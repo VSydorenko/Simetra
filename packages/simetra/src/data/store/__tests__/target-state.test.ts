@@ -662,6 +662,55 @@ describe("TargetState: політ стартував", () => {
     expect(startFlight(s, { kind: "page", epoch: 1, cause })).toEqual(s)
   })
 
+  it("службова частина пішла: строк — від миті відправки за будь-якого наслідку; осідання його не зсуває назад", () => {
+    const service = { kind: "service", cause } as const
+    const flying = startFlight(createTargetState(), { ...service, epoch: 3 })
+    expect(flying).toMatchObject({ flight: 1, flightEpoch: 3 })
+    expect(flying.refreshedAt).toBeUndefined()
+    const sent = startFlight(flying, {
+      ...service,
+      retry: true,
+      epoch: 3,
+      sentAt: 500,
+    })
+    expect(sent).toMatchObject({
+      flight: 1,
+      flightEpoch: 3,
+      refreshedAt: 500,
+      answerPending: true,
+    })
+    const evidence = { kind: "service-sent", epoch: 3 } as const
+    // Збій строку не відкочує й паузи не рахує (службове до SK-4).
+    const failed = settleFlight(
+      sent,
+      settle({ outcome: "failed", flight: "service", evidence, startedAt: 500 })
+    )
+    expect(failed).toMatchObject({ refreshedAt: 500, failures: 0 })
+    // Повторна відправка тієї самої спроби (запит, розбитий після відмови
+    // мапінгу) зсуває строк уперед.
+    expect(
+      startFlight(sent, { ...service, retry: true, epoch: 3, sentAt: 700 })
+    ).toMatchObject({ refreshedAt: 700, flightEpoch: 3 })
+    // Спроба без `sentAt` строку не чіпає.
+    expect(
+      startFlight(sent, { ...service, retry: true, epoch: 3 }).refreshedAt
+    ).toBe(500)
+  })
+
+  it("мить відправки має лише спроба службового польоту", () => {
+    const flying = startFlight(createTargetState(), {
+      kind: "load",
+      epoch: 1,
+      cause,
+    })
+    expect(() =>
+      startFlight(flying, { kind: "load", cause, retry: true, sentAt: 5 })
+    ).toThrow("service")
+    expect(() =>
+      startFlight(flying, { kind: "service", cause, sentAt: 5 })
+    ).toThrow("service")
+  })
+
   it("черга й хвіст перечитування обіцяють будь-яку епоху", () => {
     const flying = startFlight(createTargetState(), {
       kind: "load",
