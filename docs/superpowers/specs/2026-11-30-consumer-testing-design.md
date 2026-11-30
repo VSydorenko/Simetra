@@ -45,7 +45,7 @@ Parent: [спека споживача поза монорепо](2026-11-30-con
 
 **Скринька пошти.** Формат — рядки JSON `{ to, subject, text, at }` у файлі,
 шлях якого несе змінна `SIMETRA_TEST_MAIL_FILE`. Пише їх файловий транспорт
-пошти шаблону `src/server/mail-file.ts`. Блок Т додає шаблону підшлях імпорту
+пошти шаблону `src/server/mail-file.ts`. Блок Т1 додає шаблону підшлях імпорту
 `#mail` в `imports` `package.json`: умова `simetra-e2e` веде на файловий
 транспорт, `default` — на `src/server/mail.ts` застосунку; збірку з умовою
 `simetra-e2e` (`resolve.conditions` Vite; підтримку умови піном Vite і TanStack Start —

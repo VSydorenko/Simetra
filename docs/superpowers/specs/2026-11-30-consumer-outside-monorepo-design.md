@@ -7,7 +7,7 @@ Issue: #501 — статус лише в GitHub (`track`), не в цьому ф
 [ADR-0151](../../adr/0151-container-binding-chain.md),
 [ADR-0152](../../adr/0152-consumer-testing-entry.md).
 Частини: спека [запрошень](2026-11-30-invitations-design.md), спека [прав контейнера](2026-11-30-container-rights-design.md), спека
-[тестового входу](2026-11-30-consumer-testing-design.md). Огляд тримає мету, блоки, інтерфейси й малі блоки Н і Г.
+[тестового входу](2026-11-30-consumer-testing-design.md). Огляд тримає мету, блоки, інтерфейси й малі блоки Н1 і Г1.
 Уточнює [спеку прав](2026-10-17-rights-design.md) §2 (Рх21), §3, §4.1, §4.3, §4.6, §5.1,
 §5.2, §7, Додаток А, [спеку П4](2026-10-26-p4-runtime-design.md) §6.1, §6.3, §6.4, §6.6, §6.15,
 §6.16, [спеку П4-B](2026-11-05-p4-b-client-data-design.md) §9.1, [спеку
@@ -51,46 +51,46 @@ e2e. Після цієї спеки кожна з них — механізм п
 
 | Блок | Обсяг | Готово, коли | Залежить від |
 | --- | --- | --- | --- |
-| З. Запрошення | закриття прямої вставки чужого учасника; таблиці `simetra.invitations` і `simetra.invitation_journal`; ядро видачі й функція `invitation_put` з набором видачі й ключем ⊆ `invitation`; ядро `<t>_delete`, грант `DELETE` і `operations.delete` довідника членства виду з запрошеннями; функція прийняття з винятком ⊆ і дія `acceptInvitation` у реєстрі; налаштування проєкту `invitations`; операції T3 `issueInvitation`, `acceptInvitation`, читання `workspaces`; коди помилок; компілятор і каталог (спека [запрошень](2026-11-30-invitations-design.md)) | тести §9 спеки [запрошень](2026-11-30-invitations-design.md) зелені, зокрема три мутації червоні | — |
-| К. Права контейнера | скіл споживача `packages/designer/skills/simetra-metadata/references/people-and-rights.md` (форма прив'язки); `rights_container_held`, неявне читання власного рядка контейнера (`rightsPredicates`, політика, пояснення, поле знімка клієнта, обчислювач T4); `containerBinding` — один реквізит, ланцюжок з копіями; тригер переприв'язування; вкладений контейнер (спека [прав контейнера](2026-11-30-container-rights-design.md)) | тести §4 спеки [прав контейнера](2026-11-30-container-rights-design.md) зелені, зокрема конкурентне переприв'язування в ланцюжку з трьох рівнів і еквівалентність обчислювача T4; гейт планів §5.4 спеки прав на ланцюжку | — |
-| Т. Тестовий вхід | вхід `@simetrajs/designer/testing`: мапа `exports` і вхід збірки designer з типами; шаблон і база на прогін, користувач, рантайм від імені користувача, учасник в обхід запрошення, сесія, скринька пошти, стенд сигналів, перевірка бази розробника; транспорт скриньки e2e-збірки шаблону; заборони production (спека [тестового входу](2026-11-30-consumer-testing-design.md)) | `pnpm test:packaging` (з `publint` і `attw`): стороння тека-споживач імпортує вхід і проходить сценарій §5 спеки [тестового входу](2026-11-30-consumer-testing-design.md); негативні тести §4 і §5 там же зелені | З (`workspaces`, коди), Г (`VIEW_SELECTORS`), #502 (`db:setup` споживача), #503 (стек розробника) |
-| Н. Назви ролей | `title` у `Role` і `RightsSet` (T0); розділи `roles` і `rightsSets` у спільній частині каталогу (§5.4) | unit T0 і T1: `title` необов'язковий, хеш знімка проєкту без `title` незмінний; `client-catalog.json` несе розділи; `kernelHash` незмінний | — |
-| Г. Маркери подання | `data-hydrated` ставить T6; `data-view-state` і `data-writes` на `[data-region]` ставлять хости T5 (§5.5) | unit T5 і T6 на атрибути; e2e шаблону чекає маркерів замість таймерів у `settle` | — |
+| З1. Запрошення | закриття прямої вставки чужого учасника; таблиці `simetra.invitations` і `simetra.invitation_journal`; ядро видачі й функція `invitation_put` з набором видачі й ключем ⊆ `invitation`; ядро `<t>_delete`, грант `DELETE` і `operations.delete` довідника членства виду з запрошеннями; функція прийняття з винятком ⊆ і дія `acceptInvitation` у реєстрі; налаштування проєкту `invitations`; операції T3 `issueInvitation`, `acceptInvitation`, читання `workspaces`; коди помилок; компілятор і каталог (спека [запрошень](2026-11-30-invitations-design.md)) | тести §9 спеки [запрошень](2026-11-30-invitations-design.md) зелені, зокрема три мутації червоні | — |
+| К1. Права контейнера | скіл споживача `packages/designer/skills/simetra-metadata/references/people-and-rights.md` (форма прив'язки); `rights_container_held`, неявне читання власного рядка контейнера (`rightsPredicates`, політика, пояснення, поле знімка клієнта, обчислювач T4); `containerBinding` — один реквізит, ланцюжок з копіями; тригер переприв'язування; вкладений контейнер (спека [прав контейнера](2026-11-30-container-rights-design.md)) | тести §4 спеки [прав контейнера](2026-11-30-container-rights-design.md) зелені, зокрема конкурентне переприв'язування в ланцюжку з трьох рівнів і еквівалентність обчислювача T4; гейт планів §5.4 спеки прав на ланцюжку | — |
+| Т1. Тестовий вхід | вхід `@simetrajs/designer/testing`: мапа `exports` і вхід збірки designer з типами; шаблон і база на прогін, користувач, рантайм від імені користувача, учасник в обхід запрошення, сесія, скринька пошти, стенд сигналів, перевірка бази розробника; транспорт скриньки e2e-збірки шаблону; заборони production (спека [тестового входу](2026-11-30-consumer-testing-design.md)) | `pnpm test:packaging` (з `publint` і `attw`): стороння тека-споживач імпортує вхід і проходить сценарій §5 спеки [тестового входу](2026-11-30-consumer-testing-design.md); негативні тести §4 і §5 там же зелені | З1 (`workspaces`, коди), Г1 (`VIEW_SELECTORS`), #502 (`db:setup` споживача), #503 (стек розробника) |
+| Н1. Назви ролей | `title` у `Role` і `RightsSet` (T0); розділи `roles` і `rightsSets` у спільній частині каталогу (§5.4) | unit T0 і T1: `title` необов'язковий, хеш знімка проєкту без `title` незмінний; `client-catalog.json` несе розділи; `kernelHash` незмінний | — |
+| Г1. Маркери подання | `data-hydrated` ставить T6; `data-view-state` і `data-writes` на `[data-region]` ставлять хости T5 (§5.5) | unit T5 і T6 на атрибути; e2e шаблону чекає маркерів замість таймерів у `settle` | — |
 
 ## 4. Інтерфейси
 
 | Інтерфейс | Вид | Блок-власник | Споживачі | Де визначено |
 | --- | --- | --- | --- | --- |
-| `simetra.invitations`, `simetra.invitation_journal`, `simetra.invitation_journal_of` | таблиці, SQL | З | — | спека [запрошень](2026-11-30-invitations-design.md) §2 |
-| операція `issueInvitation` (`operationSchema` T0, форма передачі); методи T3 `acceptInvitation`, `workspaces` | API T0/T3 | З | Т, застосунок | спека [запрошень](2026-11-30-invitations-design.md) §4, §5, §7 |
-| коди `invitation.*` | помилки | З | Т, застосунок | спека [запрошень](2026-11-30-invitations-design.md) §4, §5 |
-| `invitations` у `project.meta.json` | файл | З | — | спека [запрошень](2026-11-30-invitations-design.md) §1 |
-| дія `acceptInvitation` довідника членства | реєстр видів | З | — | спека [запрошень](2026-11-30-invitations-design.md) §5 |
-| `operations.issueInvitation`, `operations.delete` довідника членства, прапорець `invitations` каталогу рантайму | файл | З | Т (`createTestRuntime` бере каталог) | спека [запрошень](2026-11-30-invitations-design.md) §8 |
-| `simetra.rights_container_held`; поле `heldContainers` знімка прав клієнта | SQL, схема T0 | К | T4 (обчислювач) | спека [прав контейнера](2026-11-30-container-rights-design.md) §1 |
-| політика `<t>_read_as_container` і рядок пояснення `read_as_container` | SQL | К | — | спека [прав контейнера](2026-11-30-container-rights-design.md) §1 |
-| форма `containerBinding` (один реквізит) | схема T0 | К | — | спека [прав контейнера](2026-11-30-container-rights-design.md) §2 |
-| вхід `@simetrajs/designer/testing` | API пакета | Т | застосунок | спека [тестового входу](2026-11-30-consumer-testing-design.md) §2 |
-| формат скриньки пошти (`SIMETRA_TEST_MAIL_FILE`) | файл | Т | транспорт e2e-збірки шаблону | спека [тестового входу](2026-11-30-consumer-testing-design.md) §2 |
-| `assertDevelopmentDatabase` | API пакета | Т | запобіжник даних designer, скрипти шаблону | спека [тестового входу](2026-11-30-consumer-testing-design.md) §3 |
-| `title` ролі й набору прав; розділи каталогу `roles`, `rightsSets` | схема T0, файл | Н | T5 (екран призначення) | §5.4 |
-| атрибути `data-hydrated`, `data-view-state`, `data-writes` | DOM | Г | Т (`VIEW_SELECTORS`), e2e застосунку | §5.5 |
+| `simetra.invitations`, `simetra.invitation_journal`, `simetra.invitation_journal_of` | таблиці, SQL | З1 | — | спека [запрошень](2026-11-30-invitations-design.md) §2 |
+| операція `issueInvitation` (`operationSchema` T0, форма передачі); методи T3 `acceptInvitation`, `workspaces` | API T0/T3 | З1 | Т1, застосунок | спека [запрошень](2026-11-30-invitations-design.md) §4, §5, §7 |
+| коди `invitation.*` | помилки | З1 | Т1, застосунок | спека [запрошень](2026-11-30-invitations-design.md) §4, §5 |
+| `invitations` у `project.meta.json` | файл | З1 | — | спека [запрошень](2026-11-30-invitations-design.md) §1 |
+| дія `acceptInvitation` довідника членства | реєстр видів | З1 | — | спека [запрошень](2026-11-30-invitations-design.md) §5 |
+| `operations.issueInvitation`, `operations.delete` довідника членства, прапорець `invitations` каталогу рантайму | файл | З1 | Т1 (`createTestRuntime` бере каталог) | спека [запрошень](2026-11-30-invitations-design.md) §8 |
+| `simetra.rights_container_held`; поле `heldContainers` знімка прав клієнта | SQL, схема T0 | К1 | T4 (обчислювач) | спека [прав контейнера](2026-11-30-container-rights-design.md) §1 |
+| політика `<t>_read_as_container` і рядок пояснення `read_as_container` | SQL | К1 | — | спека [прав контейнера](2026-11-30-container-rights-design.md) §1 |
+| форма `containerBinding` (один реквізит) | схема T0 | К1 | — | спека [прав контейнера](2026-11-30-container-rights-design.md) §2 |
+| вхід `@simetrajs/designer/testing` | API пакета | Т1 | застосунок | спека [тестового входу](2026-11-30-consumer-testing-design.md) §2 |
+| формат скриньки пошти (`SIMETRA_TEST_MAIL_FILE`) | файл | Т1 | транспорт e2e-збірки шаблону | спека [тестового входу](2026-11-30-consumer-testing-design.md) §2 |
+| `assertDevelopmentDatabase` | API пакета | Т1 | запобіжник даних designer, скрипти шаблону | спека [тестового входу](2026-11-30-consumer-testing-design.md) §3 |
+| `title` ролі й набору прав; розділи каталогу `roles`, `rightsSets` | схема T0, файл | Н1 | T5 (екран призначення) | §5.4 |
+| атрибути `data-hydrated`, `data-view-state`, `data-writes` | DOM | Г1 | Т1 (`VIEW_SELECTORS`), e2e застосунку | §5.5 |
 
 ## 5. Блоки докладно
 
-### 5.1 З. Запрошення
+### 5.1 З1. Запрошення
 
 Частина: [запрошення](2026-11-30-invitations-design.md).
 
-### 5.2 К. Права контейнера
+### 5.2 К1. Права контейнера
 
 Частина: [права контейнера](2026-11-30-container-rights-design.md).
 
-### 5.3 Т. Тестовий вхід
+### 5.3 Т1. Тестовий вхід
 
 Частина: [тестовий вхід](2026-11-30-consumer-testing-design.md).
 
-### 5.4 Н. Назви ролей
+### 5.4 Н1. Назви ролей
 
 - T0: `Role` і `RightsSet` мають необов'язковий `title: LocalizedString`
   (`packages/simetra/src/model/schemas/rights.ts`). Без значення за
@@ -108,7 +108,7 @@ e2e. Після цієї спеки кожна з них — механізм п
   Рядок «Ролей» несе UUID архетипу, тож назву архетипу клієнт бере з
   `roles` за `id`.
 
-### 5.5 Г. Маркери стану подання
+### 5.5 Г1. Маркери стану подання
 
 Документований контракт DOM для тестів застосунку; атрибути є й у
 production-збірці. Глобали оракула (`window.__oracle*`) лишаються лише в
@@ -127,10 +127,10 @@ e2e-збірці ([спека П4-D](2026-11-08-p4-d-hosts-design.md) §5.5).
 ## 6. Безпека й цілісність даних
 
 Безпека запрошень, прав контейнера й тестового входу — у розділах безпеки
-їхніх частин. Блок Н відкриває клієнту лише метадані ролей (імена, назви,
-рівні), які й так видно з контракту прав; блок Г даних рядків не додає.
+їхніх частин. Блок Н1 відкриває клієнту лише метадані ролей (імена, назви,
+рівні), які й так видно з контракту прав; блок Г1 даних рядків не додає.
 
-**Наслідки для наявних застосунків.** Блок З відкриває ядро `delete`
+**Наслідки для наявних застосунків.** Блок З1 відкриває ядро `delete`
 довідника членства виду з запрошеннями: наявні гранти `delete` на такому
 довіднику починають діяти (спека [запрошень](2026-11-30-invitations-design.md)
 §4); план і нотатка випуску називають це.
