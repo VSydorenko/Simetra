@@ -2333,6 +2333,9 @@ function journalColumns(
   ])
 }
 
+/** Стеля рядків функцій журналу: читання довгоживучого скоупу обмежене. */
+const JOURNAL_LIMIT = 1000
+
 /**
  * Журнал прав скоупу запиту: пара (вид, скоуп), бо uuid скоупів
  * різних видів спільно не унікальні (спека прав §5.1); новіші першими, `seq` — у
@@ -2354,7 +2357,7 @@ function journalBody(
     `  AND j.scope_kind_id = ${request.kind}`,
     `  AND j.scope = ${request.scope}`,
     `ORDER BY j.at DESC, j.seq DESC`,
-    `LIMIT greatest(0, least(${param(fn, "p_limit")}, 1000))`,
+    `LIMIT greatest(0, least(${param(fn, "p_limit")}, ${JOURNAL_LIMIT}))`,
   ].join("\n")
 }
 
@@ -2363,7 +2366,8 @@ function journalBody(
  * на «Призначеннях ролей» рівня запиту, як у журналу прав. Рядки без скоупу
  * (`failed` з невідомим секретом) рівністю скоупу не проходять ніколи, тож їх
  * не читає жодна роль застосунку. Новіші першими; `seq` — у межах однієї
- * транзакції.
+ * транзакції. Стеля — та сама, що в журналу прав, без параметра: підпис
+ * фіксує спека.
  */
 function invitationJournalBody(
   contracts: RightsFunctionContracts,
@@ -2379,6 +2383,7 @@ function invitationJournalBody(
     `  AND j.scope_kind_id = ${request.kind}`,
     `  AND j.scope = ${request.scope}`,
     `ORDER BY j.at DESC, j.seq DESC`,
+    `LIMIT ${JOURNAL_LIMIT}`,
   ].join("\n")
 }
 

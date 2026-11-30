@@ -527,4 +527,34 @@ describe("invitations: membership rules of the effects trigger", () => {
       expect(leaked).toBe(false)
     })
   })
+
+  // Журнал довгоживучого скоупу читається зі стелею, як журнал прав: 1000
+  // новіших рядків, найстаріший — поза виходом.
+  it("invitation_journal_of returns at most the 1000 newest rows", async () => {
+    await isolated("journal_limit", async () => {
+      const client = tx.client()
+      await client.query(
+        `INSERT INTO simetra.invitation_journal (event, reason, scope_kind_id, scope, member, actor, at)
+         SELECT 'cancelled', 'deleted', $1, $2, gen_random_uuid(), $3, now() - g * interval '1 second'
+           FROM generate_series(1, 1001) AS g`,
+        [key("org"), key("A"), key("root")]
+      )
+      const all = (
+        await rows(
+          `SELECT member FROM simetra.invitation_journal WHERE scope_kind_id = $1 AND scope = $2 ORDER BY at DESC, seq DESC`,
+          [key("org"), key("A")]
+        )
+      ).map((r: { member: string }) => r.member)
+      expect(all).toHaveLength(1001)
+      const result = await queryAs<{ member: string }>(
+        client,
+        "user",
+        claimsFor("user", key("root")),
+        `SELECT member FROM simetra.invitation_journal_of($1, $2)`,
+        [key("org"), key("A")]
+      )
+      if (!("rows" in result)) throw new Error(`root: ${result.code}`)
+      expect(result.rows.map((r) => r.member)).toEqual(all.slice(0, 1000))
+    })
+  })
 })
