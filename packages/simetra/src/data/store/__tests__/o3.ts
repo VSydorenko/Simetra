@@ -27,23 +27,11 @@ export type O3State =
   /** Вигляд знищений `purge` пари: доки пару не відновлено. */
   | "purged"
   /**
-   * Завантажена картка чи ТЧ без власної вимоги, польоту, черги й строку:
-   * `main` її не читає (рядки 17 і 20 §5.14, ті самі, що й виняток О2); стан, а не час.
+   * Завантажена картка без власної вимоги, польоту, черги й строку: `main` її
+   * не читає (лише рядок 17 §5.14 — немає тримача шапки; рядки 20 і 22 її
+   * зняли: вимога шапки живе в цілі, а ТЧ тримає шапку сама); стан, а не час.
    */
   | "card-without-duty"
-  /**
-   * ТЧ, чий власник `removed` у сховищі: P4-B §6.5 вимагає `ownerState: removed`
-   * без рядків, а власника повертає лише перечитування шапки; саме читання ТЧ
-   * його не відновлює (рядок 22 §5.14). Стан, а не час.
-   */
-  | "section-owner-removed"
-  /**
-   * ТЧ, чий власник у стані `stale` (значення шапки сховано): шапку читає лише
-   * вигляд, що її тримає (ключі чи картка), ТЧ перечитує рядки, не шапку (рядок 19
-   * §5.14). Стан без межі, доки такого тримача нема; з тримачем — межа від його
-   * появи (`holderSince`): інтервал плюс пауза збоїв; кінець стану — читання шапки.
-   */
-  | "section-owner-hidden"
   /**
    * Вигляд чекає повтору відкинутого за епохою читання: `sync()` показує паузу
    * (строк із причиною `retry`), її обіцянку судить О2 (читання не пізніше кінця
@@ -70,8 +58,6 @@ export interface O3View {
   /** Об'єкт вигляду і цілі його `include`: зміна будь-якого з них стосується вигляду. */
   readonly objects: readonly ObjectName[]
   readonly state: O3State
-  /** `section-owner-hidden`: мить, від якої шапку власника тримає вигляд ключів чи картки. */
-  readonly holderSince?: number
   /** Розбіжність показу з правдою сервера; `undefined` — збігається. Викликається лише в оцінці. */
   readonly truth: () => string | undefined
 }
@@ -127,29 +113,15 @@ export function lastBound(input: O3Input): number {
   let last = input.phaseStart
   for (const view of input.views) {
     if (view.state === "live") last = Math.max(last, viewBound(view, input))
-    if (view.state === "section-owner-hidden")
-      last = Math.max(last, hiddenOwnerBound(view, input) ?? last)
   }
   return last
 }
-
-/** Межа стану `section-owner-hidden` після появи тримача шапки: інтервал плюс пауза збоїв. */
-export const hiddenOwnerBound = (
-  view: Pick<O3View, "holderSince">,
-  input: Pick<O3Input, "intervalMs">
-): number | undefined =>
-  view.holderSince === undefined
-    ? undefined
-    : view.holderSince + 2 * input.intervalMs
 
 /** Миті, у які оракул щось оцінить: межі виглядів у стані `live`, за зростанням. */
 export function checkpoints(input: O3Input): number[] {
   const at = new Set<number>()
   for (const view of input.views) {
     if (view.state === "live") at.add(viewBound(view, input))
-    const held =
-      view.state === "section-owner-hidden" && hiddenOwnerBound(view, input)
-    if (typeof held === "number") at.add(held)
   }
   return [...at].sort((a, b) => a - b)
 }
@@ -208,8 +180,7 @@ export function judgeSection(
 
 /**
  * Ціль має власний обов'язок читання: вимогу, політ, чергу чи строк у `sync()`.
- * Одне означення для стану `card-without-duty` (її нема) і для тримача шапки
- * стану `section-owner-hidden` (тримач без обов'язку шапки не читає).
+ * Одне означення для стану `card-without-duty` (її нема).
  */
 export const hasOwnDuty = (
   state: Pick<SyncState, "requirements" | "flights" | "queued" | "due">
@@ -218,28 +189,6 @@ export const hasOwnDuty = (
   state.requirements.length > 0 ||
   state.flights.length > 0 ||
   state.queued.length > 0
-
-/**
- * Мить, від якої шапку власника тримає вигляд з власним обов'язком (стан
- * `section-owner-hidden`): початок фази, якщо вкладка видима й серед тримачів
- * (вигляд ключів із власником чи картка власника, підписані) є такий, що має
- * обов'язок; інакше `undefined` — тримача нема, і стан без межі.
- */
-export function headerHolderSince(input: {
-  readonly phaseStart: number
-  readonly visible: boolean
-  /** Стани `sync()` підписаних виглядів, що читають шапку власника. */
-  readonly holders: readonly (
-    Pick<SyncState, "requirements" | "flights" | "queued" | "due"> | undefined
-  )[]
-}): number | undefined {
-  if (!input.visible) return undefined
-  return input.holders.some(
-    (holder) => holder !== undefined && hasOwnDuty(holder)
-  )
-    ? input.phaseStart
-    : undefined
-}
 
 /** Лічильник нуль — О3 порожній, а не зелений. */
 export function assertEvaluated(count: number, where: string): void {
@@ -268,15 +217,8 @@ export function createO3(): O3 {
     step(input) {
       for (const view of input.views) {
         if (viewBound(view, input) > input.now) continue
-        // Названі стани: показ тримає сам стан, не час (рішення архітекторки);
-        // `section-owner-hidden` — лише поки шапку не тримає вигляд, а з тримачем
-        // — до своєї межі.
-        const heldBound =
-          view.state === "section-owner-hidden"
-            ? hiddenOwnerBound(view, input)
-            : undefined
-        const expired = heldBound !== undefined && input.now >= heldBound
-        if (view.state !== "live" && !expired) {
+        // Названі стани: показ тримає сам стан, не час (рішення архітекторки).
+        if (view.state !== "live") {
           skippedBy.set(view.state, (skippedBy.get(view.state) ?? 0) + 1)
           continue
         }

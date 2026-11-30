@@ -69,13 +69,12 @@ import {
 } from "./core-support"
 import { collectCore, type ReadCollector, type StampedEvent } from "./oracles"
 import type { AttemptEvent } from "../attempts"
-import { assertEvaluated, createO2, readsHeader } from "./o2"
+import { assertEvaluated, createO2 } from "./o2"
 import {
   assertEvaluated as assertO3Evaluated,
   checkpoints as o3Checkpoints,
   createO3,
   hasOwnDuty,
-  headerHolderSince,
   judgeRows,
   judgeSection,
   lastBound as o3LastBound,
@@ -909,14 +908,39 @@ let o3Checks = 0
 
 /** Скільки разів О3 пропустив вигляд названим станом за прогони: реплей стану його вимагає. */
 const o3Skipped = new Map<O3State, number>()
+/**
+ * Стани, які О3 тепер судить без винятків (рядки 20 і 22 закрито, Р-SK3-13):
+ * регресія доводить, що її прогін справді дійшов до свого стану й оцінив вигляд
+ * у ньому, а не пропустив названим станом.
+ */
+type O3Reach =
+  "section-owner-removed" | "section-owner-stale" | "loaded-without-duty"
+const o3Judged = new Map<O3Reach, number>()
+function o3Reach(
+  spec: ViewSpec,
+  snap: { status: string; section?: { ownerState: string } },
+  duty: Parameters<typeof hasOwnDuty>[0] | undefined
+) {
+  const seen = (reach: O3Reach) =>
+    o3Judged.set(reach, (o3Judged.get(reach) ?? 0) + 1)
+  if (spec.kind === "section" && snap.section?.ownerState === "removed")
+    seen("section-owner-removed")
+  if (spec.kind === "section" && snap.section?.ownerState === "stale")
+    seen("section-owner-stale")
+  if (
+    (spec.kind === "card" || spec.kind === "section") &&
+    snap.status === "ready" &&
+    duty !== undefined &&
+    !hasOwnDuty(duty)
+  )
+    seen("loaded-without-duty")
+}
+
 const O3_NAMED_STATES: readonly O3State[] = [
   "first-load-error",
   "discard-bound",
   "stale-object",
   "purged",
-  "card-without-duty",
-  "section-owner-removed",
-  "section-owner-hidden",
   "retry-pause",
 ]
 
@@ -4533,16 +4557,6 @@ async function runModelOn(
             ...(hiddenSince === undefined ? {} : { hiddenSince }),
             tabHidden: !core.visible,
             ...(shownAt === undefined ? {} : { shownAt }),
-            headerGone: (_object, k) => {
-              const shown = handles.flatMap((handle, v) =>
-                subs[v] === undefined
-                  ? []
-                  : handle.getSnapshot().rows.filter((r) => r.key === k)
-              )
-              return (
-                shown.length > 0 && shown.every((r) => r.state === "removed")
-              )
-            },
             rowLife: (object, k) =>
               purgeCount.get(id(object as ObjectName, k as Key)) ?? 0,
           })
@@ -4711,7 +4725,6 @@ async function runModelOn(
           ...sub.form.include.map((step) => step.target),
         ]
         let state: O3State = "live"
-        let holderSince: number | undefined
         if (snap.status === "purged") state = "purged"
         else if (inspect.versionEpochs().unavailable) state = "discard-bound"
         else if (objects.some((o) => staled.has(o))) state = "stale-object"
@@ -4721,55 +4734,17 @@ async function runModelOn(
           tracker.failures(sub.targetId) === 0
         )
           state = "first-load-error"
-        else if (
-          spec.kind === "section" &&
-          snap.section?.ownerState === "stale"
-        ) {
-          state = "section-owner-hidden"
-          // Шапку K1 читає лише вигляд ключів чи картка, що її тримає; секція
-          // перечитує рядки, не шапку.
-          // Тримач без власної вимоги чи строку (картка без обов'язку, рядки 17/20)
-          // шапки не читає: тримачем він не є.
-          holderSince = headerHolderSince({
-            phaseStart,
-            visible: core.visible,
-            holders: SPECS.flatMap((other, w) => {
-              if (
-                subs[w] === undefined ||
-                other.object !== spec.object ||
-                !readsHeader(other, spec.owner)
-              )
-                return []
-              const held = internals.registry.find(other)
-              return [
-                held === undefined
-                  ? undefined
-                  : syncedViews().get(held.targetId),
-              ]
-            }),
-          })
-        } else if (syncedViews().get(sub.targetId)?.dueCause === "retry")
+        else if (syncedViews().get(sub.targetId)?.dueCause === "retry")
           state = "retry-pause"
-        else if (
-          spec.kind === "section" &&
-          snap.section?.ownerState === "removed"
-        )
-          state = "section-owner-removed"
-        else if (
-          (spec.kind === "card" || spec.kind === "section") &&
-          sub.loaded
-        ) {
-          const duty = syncedViews().get(sub.targetId)
-          if (duty !== undefined && !hasOwnDuty(duty))
-            state = "card-without-duty"
-        }
         return [
           {
             id: sub.targetId,
             objects,
             state,
-            holderSince,
-            truth: () => o3Truth(v),
+            truth: () => {
+              o3Reach(spec, snap, syncedViews().get(sub.targetId))
+              return o3Truth(v)
+            },
           },
         ]
       })
@@ -5665,14 +5640,14 @@ describe("core model regressions", () => {
     // О3: картка без власної вимоги й строку над рядком, якого сервер не має.
     {
       issue: "O3 card without duty",
-      o3: "card-without-duty" as const,
+      reach: "loaded-without-duty" as const,
       seed: 0,
       path: "467",
     },
     // О3: ТЧ, чий власник `removed`, і шапку читає лише перечитування шапки.
     {
       issue: "O3 section over a removed owner",
-      o3: "section-owner-removed" as const,
+      reach: "section-owner-removed" as const,
       seed: -1579167006,
       path: "37:2:3:5:13:13:21:30:23:22:22:24:29:29:39:38:42:45:43:44:46:48:27:25:25:25:25:25:9:12:2:13:4:7:11:11:11:12:12:12:12:14:13:13:13:12:12:12:12:12",
     },
@@ -5726,7 +5701,7 @@ describe("core model regressions", () => {
     // CI 45601548174: вигляд бачить стару версію власника після кроків із правами.
     {
       issue: "O3 view owner version (signals)",
-      o3: "section-owner-hidden" as const,
+      reach: "section-owner-stale" as const,
       signals: true,
       seed: -372539610,
       path: "7725:6:5:9:3:1:5:5:6:8:12:4:5:4:5:5:8:10:12:12:14:14:14:14:17:17:17:17:18:18:18:18:19:20:19:20:21:20:21:22:22",
@@ -5750,7 +5725,7 @@ describe("core model regressions", () => {
     // вона не читає, тож тримачем для межі стану не є.
     {
       issue: "O3 section over a hidden owner, a card without duty",
-      o3: "section-owner-hidden" as const,
+      reach: "section-owner-stale" as const,
       seed: 580488793,
       path: "3912:8:7:19:19:21:20:20:26:26:27:27:27:30:33:39:45:49:50:51:57:57:44:55:26:51:51:59:67:75:76:3:32:29:42:43:48:47:48:51:52:54:32:49:51:51:53:53:53:53:48:48:48:49:49:49:38:14:16:21:1:16:17:17:17:17:18:17:19:19:19:20:19:20:20:20:20",
     },
@@ -5794,10 +5769,18 @@ describe("core model regressions", () => {
     },
   ])(
     "replays the counterexample of #$issue (seed $seed)",
-    async ({ seed, path, rights = false, signals = false, o2 = false, o3 }) => {
+    async ({
+      seed,
+      path,
+      rights = false,
+      signals = false,
+      o2 = false,
+      reach,
+    }) => {
       o2Checks = 0
       o3Checks = 0
       o3Skipped.clear()
+      o3Judged.clear()
       await fc.assert(property([], true, rights, signals), {
         seed,
         path,
@@ -5806,12 +5789,14 @@ describe("core model regressions", () => {
       })
       // Прогін із вимогами: без оціненого стану спокою О2 порожній.
       if (o2) assertEvaluated(o2Checks, `replay of seed ${seed}`)
-      // Реплей О3: фаза судила вигляди й справді пропустила названий стан.
-      if (o3 !== undefined) {
+      // Реплей О3: фаза судила вигляди й справді дійшла до свого стану: вигляд
+      // у ньому оцінено без винятку (Р-SK3-13), а не пропущено.
+      if (reach !== undefined) {
         assertO3Evaluated(o3Checks, `replay of seed ${seed}`)
-        expect(o3Skipped.get(o3) ?? 0, `${o3} was never used`).toBeGreaterThan(
-          0
-        )
+        expect(
+          o3Judged.get(reach) ?? 0,
+          `${reach} was never judged`
+        ).toBeGreaterThan(0)
       }
     },
     BUDGET_MS

@@ -51,12 +51,6 @@ export interface O2Input {
   /** Мить, коли модель востаннє показала вкладку (`resume`). */
   readonly shownAt?: number
   /**
-   * Шапка власника в сховищі `removed` для кожного тримача: є вигляд, що її
-   * показує, і кожен показує її рядок як `removed` (читання не знайшло рядка).
-   * Без жодного тримача це не доказ (звільнення тримача — рядок 20 §5.14).
-   */
-  readonly headerGone?: (object: string, key: string) => boolean
-  /**
    * Скільки разів ключ вилучали зі сховища (`purge`): рядок, що вийшов і
    * повернувся між двома оцінками (кроки з читаннями в польоті О2 не судить),
    * — вже не той рядок, і його вимога зникла разом з ним.
@@ -321,6 +315,75 @@ const viewRead = (w: Window, target: SyncTarget): boolean =>
       a.target.id === target.id
   )
 
+/**
+ * Застосоване завантаження чи перечитування вигляду, що стартувало у вікні: у
+ * стані спокою нічого не летить, тож старт у вікні — не раніше постановки
+ * вимоги, яка стояла вже на попередньому спокої.
+ */
+const startedInWindow = (w: Window, target: SyncTarget): boolean =>
+  target.kind === "view" &&
+  w.attempts.some(
+    (a) =>
+      a.phase === "settled" &&
+      a.outcome === "applied" &&
+      a.kind !== "page" &&
+      a.target.id === target.id &&
+      w.attempts.some((b) => b.phase === "started" && b.attempt === a.attempt)
+  )
+
+/** Запит читає ключ шапки: за `id`, за `ref in […]` чи списком без відбору. */
+const queryCovers = (
+  query: NonNullable<Window["log"][number]["query"]>,
+  object: string,
+  key: string
+): boolean => {
+  if (`${query.object.kind}.${query.object.name}` !== object) return false
+  if ("id" in query) return query.id === key
+  const where = "where" in query ? query.where : undefined
+  if (where === undefined) return true
+  return (
+    "op" in where &&
+    where.attribute === "ref" &&
+    where.op === "in" &&
+    Array.isArray(where.value) &&
+    where.value.includes(key)
+  )
+}
+
+/**
+ * Доказ (б) рядка 20 (Р-SK3-11, `settleFlight` — `coversHeader`): застосоване
+ * читання ІНШОГО польоту стартувало у вікні й його запит покриває ключ шапки
+ * власника. Те, що після нього ціль повна за предикатом, оракул не бачить —
+ * це частина переходу, яку судять його unit-тести; тут лише спостережуване.
+ */
+const headerCovered = (w: Window, target: SyncTarget): boolean => {
+  if (target.kind !== "view") return false
+  const header = ownerKeys(target)[0]
+  if (header === undefined) return false
+  const started = (attempt: number) =>
+    w.attempts.some((b) => b.phase === "started" && b.attempt === attempt)
+  return w.attempts.some(
+    (a) =>
+      a.phase === "settled" &&
+      a.outcome === "applied" &&
+      a.kind !== "page" &&
+      a.target.id !== target.id &&
+      started(a.attempt) &&
+      w.events.some(
+        (e) =>
+          e.attempt === a.attempt &&
+          w.log.some(
+            (p) =>
+              p.request === e.journal &&
+              p.response !== undefined &&
+              p.error === undefined &&
+              p.query !== undefined &&
+              queryCovers(p.query, target.object, header)
+          )
+      )
+  )
+}
+
 /** Відповідь частини службового читання, надісланої у вікні. */
 const serviceAnswered = (w: Window, target: SyncTarget): boolean => {
   if (target.kind !== "service") return false
@@ -365,10 +428,16 @@ export const PROOFS: Readonly<
   "hydration-trust": (w, t) => viewRead(w, t),
   // Запит вигляду після відповіді прав, що звузила доступ.
   "access-narrowed": (w, t) => viewRead(w, t),
-  "target-behind-header": (w, t) => viewRead(w, t),
-  // Шапка власника (рядок 22, Р-SK3-13): застосоване завантаження ТЧ несе шапку
-  // у своїй пачці, тож доказ — застосоване читання цього вигляду.
-  "owner-header": (w, t) => viewRead(w, t),
+  // «Ціль відстала від шапки» (рядок 20, Р-SK3-13): (а) застосоване завантаження
+  // цілі (бар'єр — перечитування) зі стартом у вікні, тобто не раніше постановки;
+  // (б) застосоване читання іншого польоту, що покриває ключ шапки, зі стартом у
+  // вікні (Р-SK3-11 (б)). Збій, відкинуте, звільнення й `purge` доказом не є.
+  "target-behind-header": (w, t) =>
+    startedInWindow(w, t) || headerCovered(w, t),
+  // Шапка власника (рядок 22, Р-SK3-13): застосоване завантаження ТЧ з
+  // частиною шапки, що стартувало у вікні; доказом є й перечитування ТЧ, що
+  // несе ту саму частину (Р-SK3-12).
+  "owner-header": (w, t) => startedInWindow(w, t),
   // Позначка рядка: будь-яка відповідь, що несе рядок.
   "min-version": (w, t, r) => carriesRow(w, t, r.version),
   "value-hidden": (w, t) => carriesRow(w, t, undefined),
@@ -468,17 +537,14 @@ export interface O2 {
  * Що ядро ще винне цілі, вимога якої зникла без доказу за винятком таблиці:
  * `leave` — ціль мусить піти з `sync()` до кінця затримки звільнення; `read` —
  * читання цілі, межа якого — інтервал плюс пауза збоїв від появи видимого
- * тримача; `retry` — вимогу зняла спроба, відкинута за епохою: наступне читання
- * цілі стартує не пізніше кінця паузи повтору (строк із причиною `retry` у
- * `sync()`), а для невидимого вигляду — плюс інтервал.
+ * тримача; `shown` — читання після показу вкладки. Вимоги шапки (рядки 20, 22)
+ * збій і відкинуте не знімають — тут їх немає (Р-SK3-13).
  */
 interface FollowUp {
-  readonly kind: "leave" | "read" | "retry" | "shown"
+  readonly kind: "leave" | "read" | "shown"
   readonly sinceEvent: number
   sinceTime: number | undefined
   holderSince: number | undefined
-  /** `retry`: межа початку читання — кінець паузи повтору, щойно її видно в `sync()`. */
-  deadline?: number
   /** `shown`: мить, коли вкладку показано після відкладення прихованою вкладкою. */
   shownSince?: number
 }
@@ -816,6 +882,21 @@ export function createO2(): O2 {
         continue
       }
       if (f.kind === "leave") {
+        // Власника повернуто: умови «purged» немає, борг знято.
+        const spec = target.kind === "view" ? target.spec : undefined
+        const ownerKey =
+          spec?.kind === "section"
+            ? spec.owner
+            : spec?.kind === "card"
+              ? spec.key
+              : undefined
+        if (
+          ownerKey === undefined ||
+          input.ownerPurged?.(spec!.object, ownerKey) !== true
+        ) {
+          followUps.delete(key)
+          continue
+        }
         // Відлік — від першого спостереження без утримання: мить, коли
         // утримання скінчилось, між кроками моделі не видно.
         if ((input.targetHeld ?? input.holderPresent)?.(target) !== false)
@@ -838,54 +919,6 @@ export function createO2(): O2 {
       }
       if (state.refusal !== undefined) {
         f.holderSince = undefined
-        continue
-      }
-      if (f.kind === "retry") {
-        const started = events
-          .slice(f.sinceEvent)
-          .filter((e) => startedRead(e, target))
-        // Читання, що осіло не збоєм, закриває борг; збійний чи відкинутий
-        // повтор лишає борг із давньою межею «читання» (інтервал плюс пауза).
-        if (started.some((e) => settledRead(e, target))) {
-          followUps.delete(key)
-          continue
-        }
-        if (
-          started.some(
-            (e) =>
-              e.attempt !== undefined &&
-              (outcomes.get(e.attempt) === "failed" ||
-                outcomes.get(e.attempt) === "discarded-by-epoch")
-          )
-        ) {
-          followUps.set(key, {
-            kind: "read",
-            sinceEvent: events.length,
-            sinceTime: now,
-            holderSince:
-              input.holderVisible?.(target) === true ? now : undefined,
-          })
-          continue
-        }
-        if (started.length > 0) continue
-        // Межа рухається лише вперед і лише до свого спливу: ядро, що вічно
-        // переставляє паузу й не читає, межу не відсуває.
-        if (
-          state.dueCause === "retry" &&
-          state.due !== undefined &&
-          (f.deadline === undefined || now <= f.deadline)
-        )
-          f.deadline = state.due
-        const slack =
-          input.holderVisible?.(target) === false
-            ? (input.revalidateMs ?? 0)
-            : 0
-        if (now > (f.deadline ?? f.sinceTime ?? now) + slack) {
-          problems.push(
-            `${describe(target)}: no read of the target by the end of its retry pause after a discarded load`
-          )
-          followUps.delete(key)
-        }
         continue
       }
       if (events.slice(f.sinceEvent).some((e) => settledRead(e, target))) {
@@ -1041,6 +1074,21 @@ export function createO2(): O2 {
           )
         )
         for (const requirement of was.requirements) {
+          // `purge` ключа власника вимоги шапки не знімає (Р-SK3-11): ціль
+          // стоїть під умовою «purged» і йде з `sync()`, коли її відпущено.
+          if (
+            purged &&
+            was.target.kind === "view" &&
+            (requirement.kind === "target-behind-header" ||
+              requirement.kind === "owner-header") &&
+            !followUps.has(key)
+          )
+            followUps.set(key, {
+              kind: "leave",
+              sinceEvent: events.length,
+              sinceTime: undefined,
+              holderSince: undefined,
+            })
           if (have.has(requirement.kind)) continue
           if (
             requirement.kind === "channel-rejoin" &&
@@ -1055,104 +1103,6 @@ export function createO2(): O2 {
             if (joined !== undefined) rejoined.set(key, joined)
             continue
           }
-          // «Ціль відстала від шапки» без доказу: рядок 20 таблиці прогалин, з
-          // межею за тригером; інший тригер — не виняток.
-          if (
-            requirement.kind === "target-behind-header" &&
-            was.target.kind === "view"
-          ) {
-            // Шапку власника зробило `removed` читання, яке просило її й не
-            // дістало рядка: похідна вимога «ціль відстала від шапки» втратила
-            // опору й іде з нею. Доказ — лише застосоване не-сторінкове читання
-            // у вікні, ціль якого містить ключ шапки, а відповіді — рядка шапки
-            // немає, і всі тримачі показують її `removed`. Будь-яке інше читання
-            // доказом не є; звільнення тримача — прогалина рядка 20.
-            const header = ownerKeys(was.target)[0]
-            const ownerObject = was.target.object
-            if (
-              header !== undefined &&
-              input.headerGone?.(ownerObject, header) === true &&
-              windowOf().events.some((e) => {
-                if (e.target.kind !== "view" || e.attempt === undefined)
-                  return false
-                if (outcomes.get(e.attempt) !== "applied") return false
-                const id = e.target.id
-                const read = states.find(
-                  (st) => st.target.kind === "view" && st.target.id === id
-                )
-                return (
-                  read !== undefined &&
-                  read.target.kind === "view" &&
-                  readsHeader(read.target.spec, header) &&
-                  !windowOf().rows.has(`${ownerObject}\u0000${header}`)
-                )
-              })
-            )
-              continue
-            const settledAs = (outcome: string) =>
-              windowOf().attempts.some(
-                (a) =>
-                  a.phase === "settled" &&
-                  a.outcome === outcome &&
-                  a.kind !== "page" &&
-                  a.target.id === (was.target as { id: number }).id
-              )
-            const failed = settledAs("failed")
-            // Відкинута за епохою спроба знімає вимогу так само, як збійна, але
-            // читання за нею йде повтором (M8): його строк ядро показує у `sync()`.
-            const discarded = settledAs("discarded-by-epoch")
-            // Повтор (M8) мог стартувати й осісти в тому самому вікні кроків без
-            // спокою: його наслідок судить сам, а не пауза, якої вже немає.
-            const attempts = windowOf().attempts
-            const mine = (a: AttemptEvent) =>
-              a.kind !== "page" &&
-              a.target.id === (was.target as { id: number }).id
-            let lastDiscard = -1
-            attempts.forEach((a, n) => {
-              if (
-                a.phase === "settled" &&
-                a.outcome === "discarded-by-epoch" &&
-                mine(a)
-              )
-                lastDiscard = n
-            })
-            const after = attempts
-              .slice(lastDiscard + 1)
-              .filter((a) => lastDiscard >= 0 && mine(a))
-            const retried = after.some((a) => a.phase === "started")
-            const retriedOk = after.some(
-              (a) => a.phase === "settled" && a.outcome === "applied"
-            )
-            if (discarded && !failed && retriedOk) continue
-            const held = input.holderPresent?.(was.target)
-            const trigger = purged
-              ? "leave"
-              : failed || held === false || (discarded && retried)
-                ? "read"
-                : discarded
-                  ? "retry"
-                  : undefined
-            if (trigger !== undefined) {
-              followUps.set(key, {
-                kind: trigger,
-                sinceEvent: events.length,
-                sinceTime: now,
-                holderSince:
-                  trigger === "read" &&
-                  input.holderVisible?.(was.target) === true
-                    ? now
-                    : undefined,
-                // Пауза повтору, яку цей самий стан уже показує: межа від неї.
-                ...(trigger === "retry" &&
-                state?.dueCause === "retry" &&
-                state.due !== undefined
-                  ? { deadline: state.due }
-                  : {}),
-              })
-              continue
-            }
-          }
-
           const replaced = REPLACED_BY[requirement.kind]?.some((kind) =>
             kind === "value-hidden"
               ? hiddenOwner(was.target, states, previous)

@@ -830,30 +830,209 @@ describe("O2 self-check", () => {
       expect(o2.step(input({ ...held, now: 201 }))).toMatch(/no promise/)
     })
 
-    it("lets target-behind-header go with the owner of its section", () => {
+    describe("«ціль відстала від шапки» і «шапка власника» (рядки 20, 22) ідуть лише з доказом свого виду (Р-SK3-13)", () => {
       const section: SyncTarget = {
         kind: "view",
         object: OBJECT,
-        spec: { kind: "section", object: OBJECT, owner: "o", section: "lines" },
+        spec: {
+          kind: "section",
+          object: OBJECT,
+          owner: key(1),
+          section: "lines",
+        },
         id: 1,
       }
-      const before = [
-        state(section, { requirements: [{ kind: "target-behind-header" }] }),
+      const keysOf = (id: number, owner: string): SyncTarget => ({
+        kind: "view",
+        object: OBJECT,
+        spec: { kind: "keys", object: OBJECT, keys: [owner] },
+        id,
+      })
+      const requiring = (kind: "target-behind-header" | "owner-header") => [
+        state(section, { requirements: [{ kind }] }),
       ]
-      const after = [...alive, state(section)]
-      const gone = createO2()
-      gone.step(input({ states: before, holderPresent: () => false }))
-      expect(
-        gone.step(input({ now: 5, states: after, ownerPurged: () => true }))
-      ).toBeUndefined()
-      const kept = createO2()
-      kept.step(input({ states: before, holderPresent: () => false }))
-      expect(
-        kept.step(input({ now: 5, states: after, ownerPurged: () => false }))
-      ).toMatch(/disappeared with no proof/)
+      const bare = [...alive, state(section)]
+      const model = { revalidateMs: 100, releaseDelayMs: 1_000 }
+      const held = { holderPresent: () => true, holderVisible: () => true }
+      const outcomeOf = (
+        attempt: number,
+        id: number,
+        kind: "load" | "reread",
+        outcome: "failed" | "discarded-by-epoch" | "applied"
+      ): AttemptEvent[] => [
+        ...settled(attempt, id, kind).slice(0, 1),
+        {
+          phase: "settled",
+          attempt,
+          kind,
+          target: { kind: "view", object: OBJECT, id },
+          outcome,
+        } as AttemptEvent,
+      ]
+      /** Вимога стоїть на першому спокої й зникла на другому з даним вікном. */
+      const run = (
+        kind: "target-behind-header" | "owner-header",
+        window: Partial<O2Input>,
+        states: SyncState[] = bare
+      ) => {
+        const o2 = createO2()
+        o2.step(input({ ...model, ...held, states: requiring(kind) }))
+        return o2.step(input({ ...model, ...held, now: 10, states, ...window }))
+      }
+      const noProof = /disappeared with no proof/
+
+      describe.each(["target-behind-header", "owner-header"] as const)(
+        "%s",
+        (kind) => {
+          it.each(["failed", "discarded-by-epoch"] as const)(
+            "a %s read does not lift it",
+            (outcome) => {
+              expect(
+                run(kind, {
+                  attempts: [...loaded, ...outcomeOf(8, 1, "load", outcome)],
+                  events: [read(1, 0, 8)],
+                })
+              ).toMatch(noProof)
+            }
+          )
+
+          it("the release of the holder does not lift it", () => {
+            expect(run(kind, { holderPresent: () => false })).toMatch(noProof)
+          })
+
+          it("a purge of the owner does not lift it", () => {
+            expect(run(kind, { ownerPurged: () => true })).toMatch(noProof)
+          })
+
+          it("an applied load or reread of the target that started in the window lifts it", () => {
+            for (const read of ["load", "reread"] as const)
+              expect(
+                run(kind, {
+                  attempts: [...loaded, ...settled(8, 1, read)],
+                  events: [],
+                })
+              ).toBeUndefined()
+          })
+
+          it("a read that started before the requirement stood is not a proof", () => {
+            // У вікні лише осідання: старт був до постановки.
+            expect(
+              run(kind, {
+                attempts: [...loaded, ...settled(8, 1, "load").slice(1)],
+              })
+            ).toMatch(noProof)
+          })
+
+          it("a page of the target is not a proof", () => {
+            expect(
+              run(kind, { attempts: [...loaded, ...settled(8, 1, "page")] })
+            ).toMatch(noProof)
+          })
+        }
+      )
+
+      describe("the read of another flight that covers the header key (row 20, Р-SK3-11 (б))", () => {
+        const other = keysOf(2, key(1))
+        const elsewhere = keysOf(3, key(2))
+        const states = [...bare, state(other), state(elsewhere)]
+        const answered = async (keys: string[]) => {
+          const f = createFakeSource({ objects: OBJECTS })
+          f.insert(OBJECT, taskValues(1))
+          const part = readPartToWire(f.index, {
+            type: "query",
+            query: {
+              object: { kind: "Catalog", name: "Task" },
+              where: { attribute: "ref", op: "in", value: keys },
+              limit: 10,
+            } as never,
+          })
+          if (!part.ok) throw new Error("wire")
+          const reading = f.adapter.read([part.value])
+          for (let i = 0; i < 50; i++) await Promise.resolve()
+          f.deliverAll()
+          await reading
+          return f
+        }
+        const by = async (
+          id: number,
+          keys: string[],
+          outcome: "applied" | "failed" = "applied"
+        ) => {
+          const fake = await answered(keys)
+          return {
+            fake,
+            attempts: [...loaded, ...outcomeOf(8, id, "reread", outcome)],
+            events: [read(id, 0, 8)],
+          }
+        }
+        it("lifts it when the query covers the header key", async () => {
+          expect(
+            run("target-behind-header", await by(2, [key(1)]), states)
+          ).toBeUndefined()
+        })
+        it("does not lift it when the query does not cover the header", async () => {
+          expect(
+            run("target-behind-header", await by(3, [key(2)]), states)
+          ).toMatch(noProof)
+        })
+        it("does not lift it when the read failed", async () => {
+          expect(
+            run("target-behind-header", await by(2, [key(1)], "failed"), states)
+          ).toMatch(noProof)
+        })
+        it("is not a proof of the owner header: only the load of the section is", async () => {
+          expect(run("owner-header", await by(2, [key(1)]), states)).toMatch(
+            noProof
+          )
+        })
+      })
+
+      describe("a purge of the owner keeps the requirement; the target leaves sync() within the release delay", () => {
+        const purged = {
+          ...model,
+          ownerPurged: () => true,
+          holderPresent: () => false,
+        }
+        const standing = requiring("target-behind-header")
+        it("is red when it stays past the release delay", () => {
+          const o2 = createO2()
+          o2.step(input({ ...purged, states: standing }))
+          o2.step(input({ ...purged, states: standing, now: 10 }))
+          // Відлік — від першого спостереження без утримання.
+          expect(
+            o2.step(input({ ...purged, states: standing, now: 900 }))
+          ).toBeUndefined()
+          expect(
+            o2.step(input({ ...purged, states: standing, now: 1_500 }))
+          ).toBeUndefined()
+          expect(
+            o2.step(input({ ...purged, states: standing, now: 2_000 }))
+          ).toMatch(/past the release delay/)
+        })
+        it("is green when it leaves", () => {
+          const o2 = createO2()
+          o2.step(input({ ...purged, states: standing }))
+          expect(o2.step(input({ now: 900, states: alive }))).toBeUndefined()
+        })
+        it("is green when the owner is back: the condition is gone", () => {
+          const o2 = createO2()
+          o2.step(input({ ...purged, states: standing }))
+          expect(
+            o2.step(
+              input({
+                ...model,
+                ...held,
+                states: standing,
+                now: 5_000,
+                ownerPurged: () => false,
+              })
+            )
+          ).toBeUndefined()
+        })
+      })
     })
 
-    describe("target-behind-header leaves with no proof (row 20), each trigger bounded", () => {
+    describe("the refusal exit of target-behind-header", () => {
       const section: SyncTarget = {
         kind: "view",
         object: OBJECT,
@@ -867,289 +1046,6 @@ describe("O2 self-check", () => {
       const model = { revalidateMs: 100, releaseDelayMs: 1_000 }
       const start = (o2: ReturnType<typeof createO2>) =>
         o2.step(input({ states: standing, holderPresent: () => true }))
-
-      it.each(["failed"] as const)(
-        "after a %s read: a read within the interval and the pause once a holder is visible",
-        (outcome) => {
-          const failed = [
-            ...loaded,
-            ...settled(8, 1, "reread").slice(0, 1),
-            {
-              phase: "settled",
-              attempt: 8,
-              kind: "reread",
-              target: { kind: "view", object: OBJECT, id: 1 },
-              outcome,
-            } as AttemptEvent,
-          ]
-          const run = (events: StampedEvent[], extra: AttemptEvent[] = []) => {
-            const o2 = createO2()
-            start(o2)
-            const at = (now: number, seen: StampedEvent[]) =>
-              o2.step(
-                input({
-                  ...model,
-                  now,
-                  states: bare,
-                  attempts: [...failed, ...(seen.length > 0 ? extra : [])],
-                  events: seen,
-                  holderPresent: () => true,
-                  holderVisible: () => true,
-                })
-              )
-            expect(at(10, [])).toBeUndefined()
-            return at(300, events)
-          }
-          expect(run([])).toMatch(/no read of the target within/)
-          // Збійне читання вигляду боргу не закриває.
-          expect(run([read(1, 0, 8)])).toMatch(/no read of the target within/)
-          expect(
-            run([read(1, 0, 77)], settled(77, 1, "reread"))
-          ).toBeUndefined()
-        }
-      )
-
-      it("after a read discarded by the epoch: a read by the end of the retry pause, or red", () => {
-        const discarded = [
-          ...loaded,
-          ...settled(8, 1, "reread").slice(0, 1),
-          {
-            phase: "settled",
-            attempt: 8,
-            kind: "reread",
-            target: { kind: "view", object: OBJECT, id: 1 },
-            outcome: "discarded-by-epoch",
-          } as AttemptEvent,
-        ]
-        // Після відкинутої спроби `sync()` показує паузу повтору: строк із причиною.
-        const pause = (due: number) => [
-          ...alive,
-          state(section, { due, dueCause: "retry" }),
-        ]
-        const run = (
-          steps: readonly {
-            now: number
-            states: SyncState[]
-            seen?: StampedEvent[]
-            attempts?: AttemptEvent[]
-          }[],
-          visible = true
-        ) => {
-          const o2 = createO2()
-          start(o2)
-          // Перша проблема прогону: борг після червоного кроку знято.
-          let first: string | undefined
-          for (const step of steps)
-            first ??= o2.step(
-              input({
-                ...model,
-                now: step.now,
-                states: step.states,
-                attempts: step.attempts ?? discarded,
-                events: step.seen ?? [],
-                holderPresent: () => true,
-                holderVisible: () => visible,
-              })
-            )
-          return first
-        }
-        const waiting = { now: 10, states: pause(110) }
-        // До кінця паузи — зелений; у строк і після нього без читання — червоний.
-        expect(run([waiting, { now: 100, states: pause(110) }])).toBeUndefined()
-        expect(run([waiting, { now: 111, states: pause(110) }])).toMatch(
-          /no read of the target by the end of its retry pause/
-        )
-        // Повтор стартував (подія читання цілі) — борг закрито.
-        expect(
-          run([waiting, { now: 200, states: bare, seen: [read(1, 0, 77)] }])
-        ).toBeUndefined()
-        // Ядро, що вічно переставляє паузу й не читає, межу не відсуває.
-        expect(run([waiting, { now: 150, states: pause(300) }])).toMatch(
-          /no read of the target by the end of its retry pause/
-        )
-        // Повтор, що осів збоєм чи відкинутий, боргу не закриває: далі діє давня
-        // межа читання (інтервал плюс пауза).
-        const retried = (outcome: "failed" | "discarded-by-epoch") => [
-          ...discarded,
-          ...settled(77, 1, "reread").slice(0, 1),
-          {
-            phase: "settled",
-            attempt: 77,
-            kind: "reread",
-            target: { kind: "view", object: OBJECT, id: 1 },
-            outcome,
-          } as AttemptEvent,
-        ]
-        for (const outcome of ["failed", "discarded-by-epoch"] as const)
-          expect(
-            run([
-              waiting,
-              {
-                now: 120,
-                states: bare,
-                seen: [read(1, 0, 77)],
-                attempts: retried(outcome),
-              },
-              { now: 500, states: bare, attempts: retried(outcome) },
-              { now: 5_000, states: bare, attempts: retried(outcome) },
-            ])
-          ).toMatch(/no read of the target within/)
-        // Той самий повтор, що осів застосованим, борг закриває.
-        expect(
-          run([
-            waiting,
-            {
-              now: 120,
-              states: bare,
-              seen: [read(1, 0, 77)],
-              attempts: [...discarded, ...settled(77, 1, "reread")],
-            },
-            {
-              now: 5_000,
-              states: bare,
-              attempts: [...discarded, ...settled(77, 1, "reread")],
-            },
-          ])
-        ).toBeUndefined()
-        // Відкинута спроба й застосований повтор у одному вікні кроків: повтор
-        // судить сам, пауза не потрібна.
-        expect(
-          run([
-            {
-              now: 10,
-              states: bare,
-              seen: [read(1, 0, 77)],
-              attempts: [...discarded, ...settled(77, 1, "reread")],
-            },
-            {
-              now: 500,
-              states: bare,
-              attempts: [...discarded, ...settled(77, 1, "reread")],
-            },
-          ])
-        ).toBeUndefined()
-        // Паузи в `sync()` немає й читання теж: ядро повтор не поставило.
-        expect(
-          run([
-            { now: 10, states: bare },
-            { now: 20, states: bare },
-          ])
-        ).toMatch(/no read of the target by the end of its retry pause/)
-        // Невидимий вигляд: плюс інтервал.
-        expect(
-          run([waiting, { now: 111, states: pause(110) }], false)
-        ).toBeUndefined()
-        expect(run([waiting, { now: 300, states: pause(110) }], false)).toMatch(
-          /no read of the target by the end of its retry pause/
-        )
-      })
-
-      it("goes with its header only after an applied read that asked for the header and got no row", () => {
-        const keysView = (id: number, key: string): SyncTarget => ({
-          kind: "view",
-          object: OBJECT,
-          spec: { kind: "keys", object: OBJECT, keys: [key] },
-          id,
-        })
-        const withHeader = keysView(2, "o")
-        const withoutHeader = keysView(3, "x")
-        const states = [...bare, state(withHeader), state(withoutHeader)]
-        const run = (
-          gone: boolean,
-          readOf: SyncTarget | undefined,
-          outcome: "applied" | "failed" = "applied",
-          all = states
-        ) => {
-          const o2 = createO2()
-          start(o2)
-          const id = readOf?.kind === "view" ? readOf.id : 0
-          const attempts: AttemptEvent[] = [
-            ...loaded,
-            ...(readOf === undefined
-              ? []
-              : [
-                  ...settled(8, id, "reread").slice(0, 1),
-                  {
-                    phase: "settled",
-                    attempt: 8,
-                    kind: "reread",
-                    target: { kind: "view", object: OBJECT, id },
-                    outcome,
-                  } as AttemptEvent,
-                ]),
-          ]
-          return o2.step(
-            input({
-              ...model,
-              now: 10,
-              states: all,
-              attempts,
-              events: readOf === undefined ? [] : [read(id, 0, 8)],
-              headerGone: () => gone,
-              holderPresent: () => true,
-              holderVisible: () => true,
-            })
-          )
-        }
-        // Читання секції власника шапку не читає: доказом не є.
-        const sectionRead: SyncTarget = { ...section, id: 4 }
-        expect(
-          run(true, sectionRead, "applied", [...states, state(sectionRead)])
-        ).toMatch(/disappeared with no proof/)
-        // Читання з шапкою в цілі осіло без її рядка, усі тримачі показують
-        // `removed`: вимога пішла разом із шапкою.
-        expect(run(true, withHeader)).toBeUndefined()
-        // Мутація: читання, ціль якого шапки не містить, — не доказ.
-        expect(run(true, withoutHeader)).toMatch(/disappeared with no proof/)
-        // Шапка жива (не всі тримачі показують її `removed`): не доказ.
-        expect(run(false, withHeader)).toMatch(/disappeared with no proof/)
-        // Жодного читання не було, чи воно не осіло застосованим: не доказ.
-        expect(run(true, undefined)).toMatch(/disappeared with no proof/)
-        expect(run(true, withHeader, "failed")).toMatch(
-          /disappeared with no proof/
-        )
-      })
-
-      it("after the holder is released: a read once a holder appears", () => {
-        const o2 = createO2()
-        start(o2)
-        const gone = { ...model, states: bare, holderPresent: () => false }
-        expect(o2.step(input({ ...gone, now: 10 }))).toBeUndefined()
-        // Без тримача читання не винне.
-        expect(
-          o2.step(input({ ...gone, now: 5_000, holderVisible: () => false }))
-        ).toBeUndefined()
-        const back = {
-          ...model,
-          states: bare,
-          holderPresent: () => true,
-          holderVisible: () => true,
-        }
-        expect(o2.step(input({ ...back, now: 5_010 }))).toBeUndefined()
-        expect(o2.step(input({ ...back, now: 5_300 }))).toMatch(
-          /no read of the target within/
-        )
-      })
-
-      it("after a purge of the owner: the target leaves sync() within the release delay", () => {
-        const o2 = createO2()
-        start(o2)
-        const purged = {
-          ...model,
-          states: bare,
-          ownerPurged: () => true,
-          holderPresent: () => false,
-        }
-        expect(o2.step(input({ ...purged, now: 10 }))).toBeUndefined()
-        expect(o2.step(input({ ...purged, now: 900 }))).toBeUndefined()
-        expect(o2.step(input({ ...purged, now: 1_500 }))).toMatch(
-          /past the release delay/
-        )
-        const left = createO2()
-        start(left)
-        left.step(input({ ...purged, now: 10 }))
-        expect(left.step(input({ now: 900, states: alive }))).toBeUndefined()
-      })
 
       it("is red for any other trigger", () => {
         const o2 = createO2()
