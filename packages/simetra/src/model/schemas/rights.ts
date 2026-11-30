@@ -402,6 +402,8 @@ export const objectSelectorSchema = z
     z.strictObject({
       // Лише слово словника: кастомна дія в різних об'єктах — різні UUID
       // (спека прав §4.1), тож описка тут — помилка схеми, а не тихий порожній вибір.
+      // Платформне слово схема пропускає навмисно: його відмову з власним кодом
+      // `rights.platform-action` дає компілятор (Р-З1-2), а не загальна помилка схеми.
       withAction: z
         .enum(
           STANDARD_ACTIONS.filter((action) => action !== "administerRights")

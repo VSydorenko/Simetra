@@ -13,6 +13,7 @@ import {
   type PlatformTriggerFamily,
 } from "../platform-triggers"
 import {
+  INVITATIONS,
   adminRoles,
   authorCarrier,
   commandCoreLayer,
@@ -34,6 +35,7 @@ const FAMILIES: readonly PlatformTriggerFamily[] = [
   "effects",
   "rightsGuards",
   "rightsSignals",
+  "invitations",
 ]
 
 // Тригери застосунку (генератор `subscription`) реєстр платформи не описує
@@ -46,12 +48,13 @@ beforeAll(async () => {
   models = []
   for (const files of [
     // Носії, ефекти, запобіжники; `Ticket` з авторством та ієрархією;
-    // «Мови» зі станом мови
+    // «Мови» зі станом мови; тригери існування запрошень на довіднику членства
     policyDomain(
       writeRoles(),
       adminRoles(),
       commandCoreLayer(),
-      languagesLayer()
+      languagesLayer(),
+      INVITATIONS
     ),
     // Оновлення механіки й авторства з умовою змісту — таблиця з копіями
     singleTenantRights(authorCarrier()),

@@ -35,7 +35,17 @@ import {
   type CarrierLink,
 } from "../rights/carrier-units"
 import { COMMAND_FUNCTIONS } from "../rights/command-units"
-import { hasRightsFunctions, uuidLiteral } from "../rights/functions"
+import {
+  hasRightsFunctions,
+  scopeAdministerRights,
+  uuidLiteral,
+} from "../rights/functions"
+import {
+  INVITATION_PUT_FUNCTION,
+  invitationPutFunction,
+  type InvitationPutKind,
+} from "../rights/invitation-put-units"
+import { invitationIssueFunctionName } from "../rights/invitation-names"
 import {
   rootCreatorFunction,
   rootCreatorFunctionName,
@@ -95,12 +105,22 @@ export interface CatalogCommandInput {
   catalogCommands: readonly CatalogCommandContract[]
   contracts: Pick<
     Contracts,
-    "rights" | "access" | "roles" | "users" | "membershipSources" | "membership"
+    | "rights"
+    | "access"
+    | "roles"
+    | "users"
+    | "membershipSources"
+    | "membership"
+    | "rightsCatalogs"
+    | "assignmentSources"
   >
-  /** Види скоупу: корінь і функція гранту творцю (спека П4 §6.13). */
+  /**
+   * Види скоупу: корінь і функція гранту творцю (спека П4 §6.13), запрошення
+   * (спека запрошень §4).
+   */
   scopeKinds: readonly Pick<
     CompiledScopeKind,
-    "id" | "physicalName" | "root" | "rootCreator"
+    "id" | "physicalName" | "root" | "rootCreator" | "invitations"
   >[]
   physical: PhysicalSnapshot
   attributeCase: AttributeCase
@@ -200,6 +220,31 @@ export function buildCatalogCommandUnits(
         // Функція гранту кличе перевірку членства цього генератора.
         [...input.units, ...units]
       )
+    )
+  }
+  // Запис запрошення — одна функція на проєкт (спека запрошень §4); її
+  // кличе ядро видачі довідника членства кожного виду з запрошеннями.
+  const invitations = invitationKinds(input, byObject)
+  if (invitations.length > 0) {
+    const put = (sql: string, requires?: readonly CreationNode[]): SqlUnit => ({
+      ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
+      module: input.module,
+      generator: "catalogCommand" as const,
+      ...(requires === undefined ? {} : { requires }),
+    })
+    const sql = invitationPutFunction(
+      invitations.map((i) => i.facts),
+      contracts,
+      input.physical,
+      input.attributeCase
+    )
+    units.push(
+      put(sql, bodyRequires(sql, { ...input, units: input.units })),
+      ...executeGrants(
+        `${relation(INVITATION_PUT_FUNCTION)}(uuid, bytea)`,
+        ["command"],
+        provider
+      ).map((grant) => put(grant))
     )
   }
   // Ядро кореня кличе перевірку членства й функцію гранту цього генератора.
@@ -322,6 +367,16 @@ export function buildCatalogCommandUnits(
             },
           ]),
     ]
+    const invitation = invitations.find(
+      (i) => i.member.objectId === contract.objectId
+    )
+    if (invitation !== undefined) {
+      functions.push({
+        fn: invitationIssueFunctionName(contract.table),
+        args: "uuid, bytea",
+        sql: invitationIssueFunction(contract, invitation, parts),
+      })
+    }
     for (const { fn, args, sql } of functions) {
       units.push(
         ...withGrants(unitOf(contract), `${relation(fn)}(${args})`, sql, known)
@@ -414,6 +469,78 @@ function rootCreators(
     })
   }
   return result
+}
+
+/** Вид із запрошеннями: команда довідника членства й факти запису. */
+interface InvitationKind {
+  member: CatalogCommandContract
+  facts: InvitationPutKind
+}
+
+/**
+ * Факти видачі на кожен вид із запрошеннями (`CompiledScopeKind.invitations`,
+ * спека запрошень §4). Довідник членства з таким видом завжди має ядро
+ * `update`, а «Призначення ролей» — довідник прав рівня виду: відсутність —
+ * дефект компілятора, як у функції гранту творцю.
+ */
+function invitationKinds(
+  input: Pick<
+    CatalogCommandInput,
+    "contracts" | "scopeKinds" | "attributeCase" | "physical"
+  >,
+  byObject: ReadonlyMap<string, CatalogCommandContract>
+): InvitationKind[] {
+  const { contracts } = input
+  return input.scopeKinds.flatMap((kind): InvitationKind[] => {
+    if (kind.invitations === undefined) return []
+    const {
+      membership: memberId,
+      assignments,
+      expiresInHours,
+    } = kind.invitations
+    const member = byObject.get(memberId)
+    const membership = contracts.membership.find((m) => m.objectId === memberId)
+    const catalog = contracts.rightsCatalogs.find(
+      (c) => c.assignments.objectId === assignments
+    )
+    const assignmentsLabel = contracts.rights.find(
+      (r) => r.objectId === assignments
+    )?.kindLabel
+    if (
+      member === undefined ||
+      membership === undefined ||
+      catalog === undefined ||
+      assignmentsLabel === undefined
+    ) {
+      throw new Error(
+        `internal: scope kind ${kind.id} has invitations without membership command or role assignments`
+      )
+    }
+    const deletion = findStandardColumn(
+      member.table,
+      deletionMarkColumn(),
+      input.attributeCase
+    )?.name
+    return [
+      {
+        member,
+        facts: {
+          kindId: kind.id,
+          kindLabel: member.kindLabel,
+          assignmentsLabel,
+          membership: {
+            table: member.table,
+            key: membership.keyColumn,
+            scope: membership.scopeColumn,
+            user: membership.userColumn,
+            ...(deletion === undefined ? {} : { deletion }),
+          },
+          catalog,
+          expiresInHours,
+        },
+      },
+    ]
+  })
 }
 
 /**
@@ -1846,9 +1973,12 @@ function publicationFunction(
 }
 
 /**
- * `<t>_delete` — лише «Призначення» (спека П4 §6.6): призначення не має
- * посилань на себе, тож видаляється фізично. Результат — ключ, версія й
- * скоуп видаленого рядка; читати рядок після `DELETE` нічого.
+ * `<t>_delete` — «Призначення» і довідник членства виду з запрошеннями
+ * (спека П4 §6.6): призначення не має посилань на себе, а учасник, що очікує,
+ * — лише призначення, які пакет видаляє раніше, тож обидва видаляються
+ * фізично. Рядок членства з користувачем відхиляє тригер ефектів (спека
+ * запрошень §4). Результат — ключ, версія й скоуп видаленого рядка; читати
+ * рядок після `DELETE` нічого.
  */
 function deleteFunction(
   contract: CatalogCommandContract,
@@ -1892,6 +2022,56 @@ function deleteFunction(
     fn,
     "p_id uuid, p_expected_version bigint",
     ["v_old record;", "v_count bigint;"],
+    statements
+  )
+}
+
+/**
+ * `<членство>_invitation_issue(p_member, p_hash)` (спека запрошень §4, крок 2):
+ * ядро видачі під контекстом `update` довідника членства з коренем —
+ * учасником. Рядок береться `FOR NO KEY UPDATE` під RLS: відсутній, чужий чи
+ * без права `update` — `no-right`, як будь-яка зміна. Користувач рядка
+ * заповнений чи рядок позначено — `invitation.not-pending`. Видавати може
+ * лише адміністратор прав скоупу учасника: `administerRights` на
+ * «Призначеннях ролей» рівня виду тією самою формою, що гейт функцій аналізу,
+ * — функціями фактів, тож правами початку транзакції. Запис і ⊆ — функція
+ * запису; ядро повертає строк дії, секрет у базі не з'являється.
+ */
+function invitationIssueFunction(
+  contract: CatalogCommandContract,
+  invitation: InvitationKind,
+  parts: CoreParts
+): string {
+  const { table, key } = contract
+  const root = "p_member"
+  const action = contract.actions.update
+  const m = invitation.facts.membership
+  const statements = [
+    ...parts.context(action, root),
+    `SELECT * INTO v_old FROM ${relation(table)} r WHERE r.${q(key)} = ${root} FOR NO KEY UPDATE;`,
+    // Замок застосовує `UPDATE USING`, тож відсутній і чужий рядок — та сама
+    // відмова (Рт4).
+    ...ifThen("NOT FOUND", [noRight]),
+    ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
+    ...ifThen(
+      [
+        `v_old.${q(m.user)} IS NOT NULL`,
+        ...(m.deletion === undefined ? [] : [`v_old.${q(m.deletion)}`]),
+      ].join(" OR "),
+      [
+        `RAISE EXCEPTION USING ERRCODE = '${E.invitationNotPending.errcode}', MESSAGE = '${E.invitationNotPending.message}';`,
+      ]
+    ),
+    ...ifThen(
+      `NOT ${scopeAdministerRights(invitation.facts.assignmentsLabel, invitation.facts.kindId, `v_old.${q(m.scope)}`)}`,
+      [noRight]
+    ),
+    `RETURN jsonb_build_object('expiresAt', ${relation(INVITATION_PUT_FUNCTION)}(${root}, p_hash))::text;`,
+  ]
+  return coreFunction(
+    invitationIssueFunctionName(table),
+    "p_member uuid, p_hash bytea",
+    ["v_old record;"],
     statements
   )
 }

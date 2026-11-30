@@ -337,6 +337,14 @@ export function systemCatalog(
 /** Шар перевизначень: `null` прибирає файл з проєкту. */
 export type Layer = Record<string, Record<string, unknown> | null>
 
+/**
+ * Проєкт оголошує запрошення (спека запрошень §1): вид `org` має довідник
+ * членства й системні «Призначення ролей», тож стає видом із запрошеннями.
+ */
+export const INVITATIONS: Layer = {
+  [PROJECT_FILE]: { invitations: { expiresInHours: 72 } },
+}
+
 /** Шар, що прибирає файли за шляхами. */
 export const without = (...paths: string[]): Layer =>
   Object.fromEntries(paths.map((path) => [path, null]))

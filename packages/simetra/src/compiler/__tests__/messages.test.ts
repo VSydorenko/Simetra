@@ -465,6 +465,26 @@ describe("messages catalog", () => {
     )
   })
 
+  // Платформне слово не є стандартною дією виду (спека запрошень §8): текст
+  // «повторює стандартну дію» вводив би в оману.
+  it("rights.custom-action-reserved tells a platform word from a standard action", () => {
+    for (const locale of ["en", "uk"] as const) {
+      const texts = (["standard", "platform"] as const).map((reason) =>
+        localize(
+          diagnostic("rights.custom-action-reserved", "a.meta.json", "", {
+            action: "acceptInvitation",
+            kind: "Catalog",
+            reason,
+          }),
+          locale
+        )
+      )
+      expect(new Set(texts.map((t) => t.message)).size, locale).toBe(2)
+      expect(new Set(texts.map((t) => t.hint)).size, locale).toBe(2)
+      expect(texts[1]!.message, locale).not.toContain("Catalog")
+    }
+  })
+
   it("rights.custom-action-effects gives every reason its own text and hint", () => {
     const reasons = [
       "noWrite",
@@ -1002,6 +1022,13 @@ describe("messages catalog", () => {
       { source: "OrgMember", scopeKind: "org" },
       "error",
     ],
+    [
+      "rights.invitation-subscription",
+      { source: "OrgMember", scopeKind: "org" },
+      "error",
+    ],
+    ["rights.platform-action", { action: "acceptInvitation" }, "error"],
+    ["rights.invitations-unused", {}, "warning"],
     ["rights.root-create-author", { object: "Organization" }, "error"],
     [
       "rights.root-creator-no-admin",

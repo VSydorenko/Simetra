@@ -43,6 +43,7 @@ import {
 import { hierarchyNames, hierarchyTables } from "./hierarchy-units"
 import { languageStateNames, languageStateTables } from "./language-state-units"
 import { carrierFunctions } from "./rights/carrier-units"
+import { invitationIssueFunctionName } from "./rights/invitation-names"
 import { effectsFunctionName } from "./rights/effects-names"
 import { writesByCommand } from "./rights/facts"
 import {
@@ -387,6 +388,11 @@ export interface RightsAction {
   transition?: { column: string; from?: boolean; to?: boolean }
   /** Пов'язана колонка: фізична колонка й її значення після дії (факт реєстру). */
   coupled?: { column: string; value: boolean }
+  /**
+   * Платформна дія (факт реєстру): її не дає жоден грант, набір, дельта чи
+   * `fullAccess` — рівень ролі її не дозволяє (`allowedActions`).
+   */
+  platform?: true
   extents: RightsExtent[]
 }
 
@@ -1092,6 +1098,14 @@ export function derivedFunctions(
           object,
           memberCheckFunctionName(table),
           `member check of ${object.name}`,
+          "/membership"
+        )
+        // Ядро видачі запрошення (спека запрошень §4) — з надлишком, як
+        // перевірка членства: чи має вид запрошення, тут ще невідомо.
+        add(
+          object,
+          invitationIssueFunctionName(table),
+          `invitation issue of ${object.name}`,
           "/membership"
         )
       }

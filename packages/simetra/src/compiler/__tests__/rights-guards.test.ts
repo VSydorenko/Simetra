@@ -1530,7 +1530,8 @@ async function guardsOver(
     "supabase",
     unit(model, CHECK).module,
     await loadSqlParser(),
-    { sources: [], exempt: [], unknown: [] }
+    { sources: [], exempt: [], unknown: [] },
+    model.scopeKinds
   )
 }
 

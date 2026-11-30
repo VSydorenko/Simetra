@@ -1,5 +1,4 @@
 import {
-  KIND_REGISTRY,
   METADATA_KINDS,
   PROVIDER_IDENTITY_SOURCES,
   type MetadataKind,
@@ -73,6 +72,7 @@ import { buildRightsGuardUnits } from "./rights/guard-units"
 import { snapshotExemptWriters } from "./rights/snapshot-exempt-writers"
 import { snapshotSources } from "./rights/snapshot-sources"
 import { scopeKindUnreadWarnings } from "./rights/scope-kind-warnings"
+import { invitationKinds, standardActionsOf } from "./rights/invitations"
 import { selfSignUpWarnings } from "./rights/self-sign-up-warning"
 import {
   rootCreatedByCommand,
@@ -102,6 +102,7 @@ import { buildKeyUnits } from "./key-units"
 import { buildCarrierUnits } from "./rights/carrier-units"
 import { buildCommandUnits } from "./rights/command-units"
 import { buildEffectsUnits } from "./rights/effects-units"
+import { buildInvitationUnits } from "./rights/invitation-units"
 import {
   buildSubscriptionUnits,
   subscriptionTriggerConflicts,
@@ -534,6 +535,31 @@ export async function runStages(
       rootCreator: { role: creator.roleId, membership, assignments },
     }
   }
+  // Один факт «вид із запрошеннями» для гранту й ядра видалення, підписок і
+  // генераторів видачі (спека запрошень §1).
+  const expiresInHours = stage1.project.invitations?.expiresInHours
+  const invitationKindsFound = invitationKinds(
+    stage1.objects,
+    stage2.references,
+    stage1.project
+  )
+  const invitationMembershipIds = new Set(
+    invitationKindsFound.map((k) => k.membership)
+  )
+  const invitationOf = (
+    kindId: string
+  ): Pick<CompiledScopeKind, "invitations"> => {
+    const found = invitationKindsFound.find((k) => k.scopeKindId === kindId)
+    return found === undefined || expiresInHours === undefined
+      ? {}
+      : {
+          invitations: {
+            membership: found.membership,
+            assignments: found.assignments,
+            expiresInHours,
+          },
+        }
+  }
   const scopeKinds = stage1.project.scopeKinds
     .map((kind, index): CompiledScopeKind => ({
       id: kind.id ?? "",
@@ -564,6 +590,7 @@ export async function runStages(
           ? rootIdByPointer.get(`/scopeKinds/${index}/root/object`)
           : undefined
       ),
+      ...invitationOf(kind.id ?? ""),
     }))
     .sort((a, b) => compareStrings(a.name, b.name))
   // Один контракт «Користувачів» і для шару платформи, і для функцій прав, і
@@ -861,6 +888,19 @@ export async function runStages(
       module,
       parse
     ),
+    ...buildInvitationUnits(
+      {
+        membership,
+        rights,
+        roles,
+        users,
+        membershipSources: sources.membershipSources,
+      },
+      scopeKinds,
+      stage1.project.database.provider,
+      module,
+      parse
+    ),
   ]
   // Джерела знімка актора — аналізом тіл живих варіантів над усіма
   // згенерованими й дослівними одиницями (спека прав §7): запобіжники
@@ -931,7 +971,8 @@ export async function runStages(
       stage1.project.database.provider,
       module,
       parse,
-      snapshot
+      snapshot,
+      scopeKinds
     )
   )
   // Ядро команд довідника — над рештою одиниць: функції, які кличе його
@@ -1060,6 +1101,8 @@ export async function runStages(
         users,
         membershipSources: sources.membershipSources,
         membership,
+        rightsCatalogs,
+        assignmentSources: sources.assignmentSources,
       },
       scopeKinds,
       physical,
@@ -1140,7 +1183,11 @@ export async function runStages(
     command: (unit) => `the command context function ${unit.name}`,
     effects: (unit) =>
       `the action effects check of ${name(unit.ownerObjectId)}`,
-    catalogCommand: (unit) => `the command core of ${name(unit.ownerObjectId)}`,
+    // Запис запрошення — одна функція на проєкт, без власника.
+    catalogCommand: (unit) =>
+      unit.ownerObjectId === undefined
+        ? "the invitation put function"
+        : `the command core of ${name(unit.ownerObjectId)}`,
     // Грант схеми спільний для всіх її об'єктів — власника немає.
     schemaUsage: (unit) => `the USAGE grant on schema ${unit.name}`,
     // Outbox сигналів — у кожному проєкті, власника немає.
@@ -1156,6 +1203,8 @@ export async function runStages(
       `the rights signal trigger of ${name(unit.ownerObjectId)}`,
     // Знімок прав клієнта спільний — власника немає.
     rightsClientSnapshot: (unit) => `the rights client snapshot ${unit.name}`,
+    invitations: (unit) =>
+      `the invitation existence trigger of ${name(unit.ownerObjectId)}`,
   }
   const fileById = new Map(stage1.objects.map((o) => [o.id ?? "", o.file]))
   const triggerConflicts = subscriptionTriggerConflicts(
@@ -1206,7 +1255,9 @@ export async function runStages(
     actions: objects
       .map((o) => ({
         objectId: o.id,
-        actions: KIND_REGISTRY[o.kind].actions(o.data).map((a) => a.name),
+        actions: standardActionsOf(o, invitationMembershipIds).map(
+          (a) => a.name
+        ),
       }))
       .sort((a, b) => compareStrings(a.objectId, b.objectId)),
     scopeKinds,

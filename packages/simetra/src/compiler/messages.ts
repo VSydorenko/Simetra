@@ -2721,12 +2721,22 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "rights.custom-action-reserved": {
     en: (p) =>
-      `Custom action "${p.action}" repeats a standard action of ${p.kind}`,
+      p.reason === "platform"
+        ? `Custom action "${p.action}" repeats a reserved platform action`
+        : `Custom action "${p.action}" repeats a standard action of ${p.kind}`,
     uk: (p) =>
-      `Кастомна дія "${p.action}" повторює стандартну дію виду ${p.kind}`,
+      p.reason === "platform"
+        ? `Кастомна дія "${p.action}" повторює зарезервовану дію платформи`
+        : `Кастомна дія "${p.action}" повторює стандартну дію виду ${p.kind}`,
     hint: {
-      en: "Rename the custom action: the standard action already exists.",
-      uk: "Перейменуйте кастомну дію: стандартна дія вже існує.",
+      en: (p) =>
+        p.reason === "platform"
+          ? "Rename the custom action: the platform reserves this name for its own action on every object."
+          : "Rename the custom action: the standard action already exists.",
+      uk: (p) =>
+        p.reason === "platform"
+          ? "Перейменуйте кастомну дію: платформа резервує це ім'я для власної дії на кожному об'єкті."
+          : "Перейменуйте кастомну дію: стандартна дія вже існує.",
     },
   },
   "rights.custom-action-effects": {
@@ -3310,6 +3320,36 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Move the logic into a command hook of the catalog: it sees the creator's member row before the write.",
       uk: "Перенесіть логіку в хук команди довідника: він бачить рядок учасника творця до запису.",
+    },
+  },
+  "rights.platform-action": {
+    en: (p) =>
+      `Action ${p.action} is a platform action: only a platform function performs it, so no grant, deny or selector may name it`,
+    uk: (p) =>
+      `Дія ${p.action} — платформна: її виконує лише функція платформи, тож жоден грант, deny чи селектор не може її називати`,
+    hint: {
+      en: "Remove the action from the entry; accepting an invitation needs no grant.",
+      uk: "Приберіть дію із запису: прийняття запрошення гранту не потребує.",
+    },
+  },
+  "rights.invitations-unused": {
+    en: () =>
+      "Invitations are declared, but no scope kind has a membership catalog and system role assignments of its level without adopted sources: no catalog can issue them",
+    uk: () =>
+      "Запрошення оголошено, але жоден вид скоупу не має довідника членства й системних «Призначень ролей» свого рівня без прийнятих джерел: видавати їх нема на чому",
+    hint: {
+      en: "Remove invitations from the project, or give a scope kind a membership catalog and system role assignments.",
+      uk: "Приберіть invitations із проєкту або дайте виду скоупу довідник членства й системні «Призначення ролей».",
+    },
+  },
+  "rights.invitation-subscription": {
+    en: (p) =>
+      `A write subscription on ${p.source} of scope kind "${p.scopeKind}" fires on the update that accepts an invitation, which the platform writes as the owner`,
+    uk: (p) =>
+      `Підписка запису на ${p.source} виду скоупу "${p.scopeKind}" спрацьовує на оновленні, що приймає запрошення, яке платформа пише від імені власника`,
+    hint: {
+      en: "Move the logic into a command hook of the catalog.",
+      uk: "Перенесіть логіку в хук команди довідника.",
     },
   },
   "rights.root-create-author": {

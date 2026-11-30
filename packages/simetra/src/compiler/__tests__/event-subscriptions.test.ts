@@ -13,6 +13,7 @@ import {
 import {
   COUNT_COMMENT_FILE,
   COUNT_COMMENT_SQL_FILE,
+  PROJECT_FILE,
   policyDomain,
   tenantOperator,
   tenantSelfService,
@@ -944,6 +945,80 @@ describe("subscriptions on the tenant creation tables", () => {
   ])("%s is fine", async (_, name, event) => {
     expect(
       await rootCodes(tenantSubscription(["Catalog", name], event))
+    ).toEqual([])
+  })
+})
+
+describe("subscriptions on the membership catalog of a kind with invitations", () => {
+  // Прийняття оновлює рядок членства від власника таблиць (спека запрошень
+  // §8): SQL-обробник ішов би від його імені. Подія запису завжди має тригер
+  // `UPDATE`, а `whenChanged` її не звільняє — умова судить колонки після
+  // тригерів `BEFORE`, тож правило не вгадує, що прийняття їх не змінить.
+  const memberSubscription = (
+    source: string,
+    event: string,
+    fields: { invitations?: boolean; whenChanged?: string[] } = {}
+  ) => {
+    const files = policyDomain(
+      fields.invitations === false
+        ? {}
+        : { [PROJECT_FILE]: { invitations: { expiresInHours: 72 } } },
+      {
+        [SUBSCRIPTION]: subscription({
+          sources: [{ kind: "Catalog", name: source }],
+          event,
+          whenChanged: fields.whenChanged,
+        }),
+      }
+    )
+    files.set(HANDLER_FILE, HANDLER_SQL)
+    return files
+  }
+  const invitationCodes = async (files: Map<string, string>) =>
+    (await compile(await acceptDebt(files))).diagnostics
+      .filter((d) => d.code === "rights.invitation-subscription")
+      .map((d) => [d.code, d.severity, d.file, d.pointer, d.params])
+
+  it.each([
+    ["beforeWrite", undefined],
+    ["onWrite", undefined],
+    ["onWrite", ["description"]],
+  ])(
+    "a %s subscription (whenChanged %s) is an error",
+    async (event, whenChanged) => {
+      expect(
+        await invitationCodes(
+          memberSubscription("OrgMember", event, { whenChanged })
+        )
+      ).toEqual([
+        [
+          "rights.invitation-subscription",
+          "error",
+          SUBSCRIPTION,
+          "/sources/0",
+          { source: "OrgMember", scopeKind: "org" },
+        ],
+      ])
+    }
+  )
+
+  it.each([
+    ["a delete event on the membership catalog", "OrgMember", "onDelete", {}],
+    [
+      "a write event on the role assignments",
+      "OrgRoleAssignments",
+      "onWrite",
+      {},
+    ],
+    [
+      "a write event without invitations",
+      "OrgMember",
+      "onWrite",
+      { invitations: false },
+    ],
+  ])("%s is fine", async (_, source, event, fields) => {
+    expect(
+      await invitationCodes(memberSubscription(source, event, fields))
     ).toEqual([])
   })
 })

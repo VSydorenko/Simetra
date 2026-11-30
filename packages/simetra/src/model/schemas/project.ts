@@ -669,6 +669,21 @@ export const projectSchema = z
       description:
         "Whether users may register themselves; enables the self sign-up warning and host start check.",
     }),
+    // Без дефолту, як `selfSignUp`: дефолт ліг би в канонічний знімок і змінив
+    // хеш кожного проєкту без запрошень (спека запрошень §1). Строк компілятор
+    // кладе літералом у тіло функції видачі.
+    invitations: z
+      .strictObject({
+        expiresInHours: z.number().int().min(1).max(8760).meta({
+          description:
+            "Hours an invitation secret stays valid after it is issued, 1 to 8760.",
+        }),
+      })
+      .optional()
+      .meta({
+        description:
+          "Invitations to scope kinds with a membership catalog and system role assignments; absent — no invitations.",
+      }),
     // Прийняття попередження самореєстрації (спека публічної частини §5.5):
     // автор перелічує те, що свідомо відкрив будь-кому, і попередження
     // називає лише решту. Посилання — іменами, як усюди у файлах; компілятор

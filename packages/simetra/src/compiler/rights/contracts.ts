@@ -29,7 +29,7 @@ import {
 import { compareStrings, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
 import { type ResolvedReference } from "../stages/identity"
-import { elementColumns, kindLabelOf } from "../stages/model"
+import { elementColumns, kindLabelOf, membershipUserOf } from "../stages/model"
 import {
   carrierTarget,
   elementField,
@@ -66,6 +66,7 @@ import {
   type DeclarationInput,
   type ResolvedGrant,
 } from "./expand"
+import { invitationMemberships, standardActionsOf } from "./invitations"
 import { must, objectTarget, projectTarget } from "./references"
 import { findStandardColumn } from "../standard-column"
 
@@ -98,15 +99,17 @@ export function rightsContracts(
   project: Project
 ): RightsContract[] {
   const ctx = carrierContext({ objects, references, physical, project })
+  const memberships = invitationMemberships(objects, references, project)
   return objects
     .filter((object) => KIND_REGISTRY[object.kind].rightsExtents.length > 0)
-    .map((object) => rightsContract(object, ctx))
+    .map((object) => rightsContract(object, ctx, memberships))
     .sort((a, b) => compareStrings(a.objectId, b.objectId))
 }
 
 function rightsContract(
   object: ParsedObject,
-  ctx: CarrierContext
+  ctx: CarrierContext,
+  memberships: ReadonlySet<string>
 ): RightsContract {
   const { references, physical } = ctx
   const def = KIND_REGISTRY[object.kind]
@@ -117,7 +120,7 @@ function rightsContract(
     table,
     ctx.project.naming.attributeCase
   )
-  const standard = def.actions(object.data)
+  const standard = standardActionsOf(object, memberships)
   const custom = customActionsOf(object)
     .map((action, index) => ({ action, index }))
     .sort((a, b) => compareStrings(must(a.action.id), must(b.action.id)))
@@ -272,6 +275,10 @@ function rightsContract(
           )
         )
 
+  // Шапка платформної дії — колонка користувача довідника членства: це
+  // реквізит застосунку, а не стандартний, тож реєстр його не називає (Р-З1-2).
+  const platformHeader = () =>
+    must(columnsOf.get(must(must(membershipUserOf(object)).id)))
   const actions: RightsAction[] = [
     ...standard.map((a) => ({
       action: a.name,
@@ -279,9 +286,12 @@ function rightsContract(
       requires: [...must(closed.get(a.name))],
       effects: {
         dml: [...a.effects.dml],
-        header: canonicalHeader(a.effects.header),
+        header: a.platform
+          ? platformHeader()
+          : canonicalHeader(a.effects.header),
         tabularSections: a.effects.tabularSections,
       },
+      ...(a.platform ? { platform: true as const } : {}),
       natural: a.natural ? [...a.effects.dml] : [],
       ...(a.transition
         ? {
