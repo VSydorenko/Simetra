@@ -13,8 +13,15 @@ import {
   ORG_KIND_ID,
   ORG_MEMBER_ROLE_ID,
   PROJECT_LEAD_ID,
+  REPLY_TABLE,
   RIGHTS_ADMIN_ID,
+  ROLE_FILE,
   SUPPORT_ID,
+  containerChain,
+  grant,
+  objects,
+  role,
+  type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { SNAPSHOT_TABLES } from "../../src/compiler/rights/actor-snapshot"
 import { RIGHTS_FUNCTIONS } from "../../src/compiler/rights/functions"
@@ -106,6 +113,9 @@ const SCOPE_COLUMN = /\borg_id\b/
 const TASK = "task"
 const CHECKLIST = CHECKLIST_TABLE
 const HOURS = HOURS_TABLES.movements
+/** Рівні 2 і 3 ланцюжка прив'язок до контейнера `project`. */
+const COMMENT = "task_comment"
+const REPLY = REPLY_TABLE
 const JOURNAL = "rights_journal"
 /** Таблиці прав: довідники призначень, ролей і дельт, журнал прав. */
 const RIGHTS_TABLES = [
@@ -229,6 +239,31 @@ interface Gate {
 }
 
 /**
+ * Ланцюжок `Project` ← `Task` ← `TaskComment` ← `TaskReply` поверх домену
+ * гейта; роль проєкту читає обидва нижні рівні через копію прив'язки.
+ */
+function chainLayer(): Layer {
+  const chain = containerChain()
+  return {
+    ...chain,
+    [ROLE_FILE("ProjectLead")]: role(
+      PROJECT_LEAD_ID,
+      "ProjectLead",
+      { container: { kind: "Catalog", name: "Project" } },
+      {
+        grants: [
+          grant(
+            objects(["Catalog", "TaskComment"], ["Catalog", "TaskReply"]),
+            ["read"],
+            "any"
+          ),
+        ],
+      }
+    ),
+  }
+}
+
+/**
  * Тенант гейта: учасник із кастомною роллю на `OrgMember` з `deny read@any`
  * (лишаються `own` і вимір `region`), адміністратор прав. Решта тенантів —
  * масовим засівом.
@@ -285,13 +320,33 @@ async function seed(client: pg.Client): Promise<Gate> {
   // Упорядкованість за тенантом — фізична кореляція колонки скоупу (спека прав §5.4):
   // бітова карта межі читає мало сторінок. Частина задач тенанта гейта —
   // власні для його учасника.
+  // Контейнери помітного обсягу (спека прав контейнера §1) — раніше за
+  // задачі: задача прив'язана до проєкту тенанта, ланцюжок нижче читає копію.
   await client.query(
-    `INSERT INTO public.${TASK} (id, org_id, date, region_id, assignee_id)
+    `INSERT INTO public.project (id, org_id)
+     SELECT gen_random_uuid(), o.id FROM public.organization o CROSS JOIN generate_series(1, $1) AS g
+     ORDER BY o.id, g`,
+    [PROJECTS_PER_TENANT]
+  )
+  await client.query(
+    `INSERT INTO public.${TASK} (id, org_id, date, region_id, assignee_id, project_id)
      SELECT gen_random_uuid(), r.org_id, now(), r.id,
-            CASE WHEN r.org_id = $1 AND g <= 5 THEN $2::uuid END
+            CASE WHEN r.org_id = $1 AND g <= 5 THEN $2::uuid END, p.id
      FROM public.region r CROSS JOIN generate_series(1, $3) AS g
+     JOIN (SELECT id, org_id, row_number() OVER (PARTITION BY org_id ORDER BY id) AS n FROM public.project) p
+       ON p.org_id = r.org_id AND p.n = g % $4 + 1
      ORDER BY r.org_id, g`,
-    [org, member, TASKS_PER_TENANT]
+    [org, member, TASKS_PER_TENANT, PROJECTS_PER_TENANT]
+  )
+  // Рівні 2 і 3 ланцюжка: коментар задачі й відповідь на коментар, по одному
+  // на рівень на рядок попереднього; кожен несе копію прив'язки.
+  await client.query(
+    `INSERT INTO public.${COMMENT} (id, org_id, task_id)
+     SELECT gen_random_uuid(), t.org_id, t.id FROM public.${TASK} t ORDER BY t.org_id, t.id`
+  )
+  await client.query(
+    `INSERT INTO public.${REPLY} (id, org_id, comment_id)
+     SELECT gen_random_uuid(), c.org_id, c.id FROM public.${COMMENT} c ORDER BY c.org_id, c.id`
   )
   await client.query(
     `INSERT INTO public.${CHECKLIST} (id, org_id, parent_id, line_number, note)
@@ -438,14 +493,8 @@ async function seed(client: pg.Client): Promise<Gate> {
     [full]
   )
 
-  // Контейнери помітного обсягу (спека прав контейнера §1): неявне читання
-  // рядка контейнера — та сама некорельована форма, що й множини прав.
-  await client.query(
-    `INSERT INTO public.project (id, org_id)
-     SELECT gen_random_uuid(), o.id FROM public.organization o CROSS JOIN generate_series(1, $1) AS g
-     ORDER BY o.id, g`,
-    [PROJECTS_PER_TENANT]
-  )
+  // Неявне читання рядка контейнера (спека прав контейнера §1) — та сама
+  // некорельована форма, що й множини прав.
   const lead = await signUp(client)
   const leadMember = randomUUID()
   await insert(client, "org_member", {
@@ -584,7 +633,7 @@ describe("rights plan gate", () => {
 
   beforeAll(async () => {
     // Той самий домен, що раніше, плюс умовні довідники D1 (`notice` з ТЧ)
-    const model = await publicReadPublishedModel()
+    const model = await publicReadPublishedModel(chainLayer())
     const client = await tx.open()
     await deploy(client, model)
     await client.query(
@@ -598,7 +647,7 @@ describe("rights plan gate", () => {
     // Лише засіяні таблиці: ANALYZE усієї спільної бази тримав би блокування
     // чужих таблиць до відкату й переписав би їхню статистику поза транзакцією.
     await client.query(
-      `ANALYZE public.organization, public.region, public.org_member, public.org_role_assignments, public.org_roles, public.org_roles_delta, public.users, public.global_role_assignments, public.global_roles, public.global_roles_delta, public.${TASK}, public.${CHECKLIST}, public.${HOURS}, public.${NOTICE_TABLE}, public.${NOTICE_ITEMS_TABLE}, public.project, simetra.${JOURNAL}`
+      `ANALYZE public.organization, public.region, public.org_member, public.org_role_assignments, public.org_roles, public.org_roles_delta, public.users, public.global_role_assignments, public.global_roles, public.global_roles_delta, public.${TASK}, public.${CHECKLIST}, public.${HOURS}, public.${COMMENT}, public.${REPLY}, public.${NOTICE_TABLE}, public.${NOTICE_ITEMS_TABLE}, public.project, simetra.${JOURNAL}`
     )
     // Таблиці знімка: статистика обсягу
     // паралельних знімків, а не оцінка за замовчуванням.
@@ -808,6 +857,40 @@ describe("rights plan gate", () => {
           "InitPlan, one loop"
         )
         .toEqual(held.map(() => ["InitPlan", 1]))
+    }
+  )
+
+  /**
+   * Ланцюжок прив'язок (спека прав контейнера §2): рівні 2 і 3 читає роль
+   * проєкту через копію прив'язки в самому рядку, тож список за ключем —
+   * індексом і без `SubPlan`, як і рівень 1.
+   */
+  it.each([COMMENT, REPLY])(
+    "chain level %s: the list by key reads by index without SubPlan",
+    async (table) => {
+      const sql = `SELECT * FROM public.${table} ORDER BY id LIMIT 50`
+      // Контроль: роль проєкту відкриває рядки таблиці й не відкриває чужих.
+      const control = await queryAs<{ n: number }>(
+        tx.client(),
+        "user",
+        claimsFor("user", gate.lead),
+        `SELECT count(*)::int AS n FROM public.${table}`
+      )
+      if (!("rows" in control))
+        throw new Error(`control failed: ${control.code}`)
+      expect(control.rows[0]!.n, "the lead reads the rows of one project").toBe(
+        TASKS_PER_TENANT / PROJECTS_PER_TENANT
+      )
+      const plan = await explain(gate.lead, sql)
+      const scans = scansOf(plan, table)
+      expect(scans.length, "the table is read").toBeGreaterThan(0)
+      expect.soft(subPlans(plan), "SubPlan nodes").toEqual([])
+      expect
+        .soft(
+          scans.filter((n) => n.type === "Seq Scan"),
+          "Seq Scan of the table"
+        )
+        .toEqual([])
     }
   )
 
