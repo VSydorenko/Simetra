@@ -27,6 +27,12 @@ touch it (§ 6).
 - A guard against data loss or a security hole (rights, promotion, apply,
   generated SQL) gets a test that a **mutation of the guard** turns red — one
   per guard, not one per syntactic variant of the same input.
+- Rigor follows risk (`AGENTS.md`, principle 8; ADR-0153): a rare edge case
+  whose only effect is a briefly stale screen or a redundant background
+  request, healed by the next read, interval or user action, gets one
+  known-limitation line in its spec, not a test. The oracle is the spec,
+  never "what `main` does now": a refactor proves itself with the existing
+  behaviour tests, without a characterization copy of the old behaviour.
 - Run a mutation only on a committed tree and undo it with a reverse patch.
   Never `git stash` (the stash is shared by every worktree) and never
   `git checkout -- <file>` on a file with uncommitted work.
@@ -60,7 +66,8 @@ name or a one-line comment. A full DB run is a shared, serialized
 resource (one run at a time per stack); every DB case is paid by every
 later run of every session. Prefer one DB case that walks a scenario over
 several that each rebuild the same database. Name stack objects only through
-the run-tag helpers (`AGENTS.md` § "Commands and gates").
+the run-tag helpers (`AGENTS.md` § "Commands and gates"; stacks, the guard
+and CI — [references/stacks-and-ci.md](references/stacks-and-ci.md)).
 Provider split (spec `docs/superpowers/specs/2026-11-08-postgres-profile-design.md`
 §10.5): a case whose intent carries over to both profiles goes to
 `*.postgres.db.test.ts` or the default `*.db.test.ts` and takes provider data
@@ -142,6 +149,8 @@ passes an isolation audit; then it opts into `describe.concurrent`, capped by
 - the same metadata literal in more than one file;
 - more than a handful of near-identical `it` blocks (→ table);
 - a new DB test whose assertions read only compiler output (→ unit).
+- a test that pins old behaviour or scans source for forbidden forms outside
+  security, rights or data integrity.
 
 None of these is forbidden; each needs a reason you could say in review.
 
