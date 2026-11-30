@@ -332,9 +332,9 @@ describe("rights sets and roles", () => {
       ok: false,
     },
     {
-      case: "a role with a title",
+      case: "a role with a description",
       schema: roleSchema,
-      input: role({ title: { en: "Lead" } }),
+      input: role({ description: { en: "Lead" } }),
       ok: false,
     },
     {
@@ -544,5 +544,45 @@ describe("rights sets and roles", () => {
       include: [],
       grants: [],
     })
+  })
+})
+
+describe("title of roles and rights sets", () => {
+  const title = { en: "Administrator", uk: "Адміністратор" }
+
+  it("is optional and has no default", () => {
+    const role = roleSchema.parse({
+      id: "6f0e1a3c-2b7d-4c55-8e39-0d4f7a9b1c22",
+      kind: "Role",
+      name: "Admin",
+      assignedOn: "global",
+    })
+    expect(role).not.toHaveProperty("title")
+    const set = rightsSetSchema.parse({
+      id: "6f0e1a3c-2b7d-4c55-8e39-0d4f7a9b1c23",
+      kind: "RightsSet",
+      name: "Readers",
+    })
+    expect(set).not.toHaveProperty("title")
+  })
+
+  it("keeps a localized title; description stays rejected", () => {
+    const role = roleSchema.parse({
+      id: "6f0e1a3c-2b7d-4c55-8e39-0d4f7a9b1c22",
+      kind: "Role",
+      name: "Admin",
+      assignedOn: "global",
+      title,
+    })
+    expect(role.title).toEqual(title)
+    expect(
+      roleSchema.safeParse({
+        id: "6f0e1a3c-2b7d-4c55-8e39-0d4f7a9b1c22",
+        kind: "Role",
+        name: "Admin",
+        assignedOn: "global",
+        description: title,
+      }).success
+    ).toBe(false)
   })
 })

@@ -209,6 +209,29 @@ export function kitchenSink(): Map<string, string> {
     naming: { attributeCase: "camelCase" },
     timezone: "Europe/Kyiv",
     selfSignUp: true,
+    // Обидві форми обсягу прийнятого гранту: слово й вимір (посилання індексу).
+    selfSignUpAccepted: {
+      // Другий запис — умовна форма: у `Sale` вона не відкрита, тож він
+      // застарілий (`project.self-sign-up-stale`), але поле прочитане.
+      objects: [
+        { object: ref("Document", "Sale") },
+        { object: ref("Document", "Sale"), published: true },
+      ],
+      grants: [
+        {
+          role: ref("Role", "Visitor"),
+          object: ref("Catalog", "Users"),
+          actions: ["read"],
+          extent: "own",
+        },
+        {
+          role: ref("Role", "Visitor"),
+          object: ref("Document", "Sale"),
+          actions: ["read"],
+          extent: { dimension: "item" },
+        },
+      ],
+    },
     scopeKinds: [
       {
         id: id(),
@@ -976,6 +999,7 @@ export function kitchenSink(): Map<string, string> {
   })
   const viewers = {
     ...declaration(9940, "RightsSet", "Viewers"),
+    title: { en: "Viewers" },
     grants: [
       {
         grant: {
@@ -1008,6 +1032,7 @@ export function kitchenSink(): Map<string, string> {
   }
   const admin = {
     ...declaration(9942, "Role", "Admin"),
+    title: { en: "Administrator" },
     assignedOn: "global",
     fullAccess: true,
     order: 0,

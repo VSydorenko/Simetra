@@ -8,10 +8,12 @@ import {
 import {
   batchSchema,
   readQuerySchema,
+  type Batch,
   type Change,
   type CommandError,
   type MetadataRef,
   type ReadCount,
+  type RuntimeCatalog,
   type SessionClaims,
   CommandFailure,
 } from "simetra/model"
@@ -69,9 +71,130 @@ export function summarizeData(
   const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`
   if ("count" in data)
     return `${name}: ${data.capped === true ? "over " : ""}${count(data.count, "row")} counted`
-  return "rows" in data
-    ? `${name}: ${count(data.rows.length, "row")}`
-    : `${name}: ${count(data.result.changes.length, "change")}`
+  if ("rows" in data) return `${name}: ${count(data.rows.length, "row")}`
+  // Id нового рядка людина бачить у тексті: його могли згенерувати designer
+  // чи T3 (корінь скоупу), і без нього наступна команда над рядком неможлива.
+  const created = data.result.changes
+    .filter((c) => c.operation === "create")
+    .map((c) => `created ${c.object.kind} ${c.object.name} ${c.id}`)
+  return [
+    `${name}: ${count(data.result.changes.length, "change")}`,
+    ...created,
+  ].join("\n")
+}
+
+/**
+ * `id` для `create` без нього (спека designer §3.2): ключ рядка — UUID, і викликач не
+ * мусить його вигадувати. Корінь виду скоупу лишається без `id`: його генерує
+ * T3 і відмовляє на переданий; невідомий об'єкт відхилить T3.
+ */
+export function withCreateIds(
+  catalog: RuntimeCatalog,
+  batch: Batch,
+  newId: () => string = () => crypto.randomUUID()
+): Batch {
+  return batch.map((op) => {
+    if (op.action !== "create" || op.id !== undefined) return op
+    const object = catalog.objects.find(
+      (o) => o.kind === op.object.kind && o.name === op.object.name
+    )
+    if (object === undefined || object.operations?.create?.root !== undefined)
+      return op
+    return { ...op, id: newId() }
+  })
+}
+
+/** Скоуп, членом якого є користувач: вид за id і значення скоупу. */
+export interface MyScope {
+  scopeKind: string
+  scope: string
+}
+
+/**
+ * Скоуп для `create` скоупленого об'єкта без нього (спека designer §3.2): єдиний скоуп
+ * цього виду, де користувач — учасник; інакше вибір неоднозначний, і
+ * designer відмовляє діагностикою, а не підставляє навмання. Скоупи
+ * читаються лише тоді, коли хоч одній операції скоупу бракує.
+ */
+export async function withCreateScopes(
+  model: CompiledModel,
+  catalog: RuntimeCatalog,
+  batch: Batch,
+  myScopes: () => Promise<readonly MyScope[]>
+): Promise<{ operations: Batch } | { diagnostic: Diagnostic }> {
+  let scopes: readonly MyScope[] | undefined
+  const operations: Batch = []
+  for (const [index, op] of batch.entries()) {
+    const object =
+      op.action === "create"
+        ? catalog.objects.find(
+            (o) => o.kind === op.object.kind && o.name === op.object.name
+          )
+        : undefined
+    const attribute = object?.attributes.find(
+      (a) => a.column === object.scopeColumn
+    )
+    // Скоуп, який вставка не приймає, підставлений зламав би робочий create.
+    if (
+      op.action !== "create" ||
+      object?.scopeKindId === undefined ||
+      attribute?.insert !== true ||
+      Object.hasOwn(op.values ?? {}, attribute.name)
+    ) {
+      operations.push(op)
+      continue
+    }
+    scopes ??= await myScopes()
+    const mine = [
+      ...new Set(
+        scopes
+          .filter((s) => s.scopeKind === object.scopeKindId)
+          .map((s) => s.scope)
+      ),
+    ]
+    if (mine.length !== 1) {
+      const kind = model.scopeKinds.find((k) => k.id === object.scopeKindId)
+      return {
+        diagnostic: diagnostic(
+          "data.scope-unspecified",
+          "",
+          `/operations/${index}/values`,
+          {
+            object: `${op.object.kind} ${op.object.name}`,
+            scopeKind: kind?.name ?? object.scopeKindId,
+            attribute: attribute.name,
+            scopes: mine.length,
+          }
+        ),
+      }
+    }
+    operations.push({
+      ...op,
+      values: { ...op.values, [attribute.name]: mine[0] },
+    })
+  }
+  return { operations }
+}
+
+/**
+ * Скоупи користувача сесії зі знімка прав (`members`). Проєкт без функцій
+ * прав знімка не має (`command.invalid`) — тоді скоупів немає, і рішення
+ * лишається за діагностикою, а не за помилкою рантайму.
+ */
+async function membersOf(
+  runtime: CommandRuntime,
+  session: SessionClaims
+): Promise<MyScope[]> {
+  try {
+    return (await runtime.rightsSnapshot(session)).snapshot.members
+  } catch (error) {
+    if (
+      error instanceof CommandFailure &&
+      error.error.code === "command.invalid"
+    )
+      return []
+    throw error
+  }
 }
 
 const SQLSTATE = /^[0-9A-Z]{5}$/
@@ -231,7 +354,7 @@ export const dataReadTool = defineTool({
 export const dataCommandTool = defineTool({
   name: "data-command",
   description:
-    "Change application data of the development database as the user given by --as, with that user's rights: a batch of create, update, markDeletion and delete operations in one transaction (update, markDeletion and delete need expectedVersion). A tabular section array in update replaces the section: every existing row must be in the array or in deleteIds. Rights catalogs and create of a scope root whose creator gets a role need --allow-rights-write; objects with a module are refused, and for such a root also when its membership catalog has one. BigInt values may be passed as decimal strings. Each result row has the shape of a read card: the tabular sections the operation wrote come under tabularSections. A runtime error comes as data.error with a code.",
+    "Change application data of the development database as the user given by --as, with that user's rights: a batch of create, update, markDeletion and delete operations in one transaction (update, markDeletion and delete need expectedVersion). A create without id gets a fresh one; without its scope it takes the user's only scope of that kind. A tabular section array in update replaces the section: every existing row must be in the array or in deleteIds. Rights catalogs and create of a scope root whose creator gets a role need --allow-rights-write; objects with a module are refused, and for such a root also when its membership catalog has one. BigInt values may be passed as decimal strings. Each result row has the shape of a read card: the tabular sections the operation wrote come under tabularSections. A runtime error comes as data.error with a code.",
   input: z.strictObject({ operations: batchSchema }),
   files: "read",
   database: "none",
@@ -247,9 +370,10 @@ export const dataCommandTool = defineTool({
       input.operations.map((op) => op.object)
     )
     const catalog = buildRuntimeCatalog(model)
+    const operations = withCreateIds(catalog, input.operations)
     // Політика — до з'єднання: база не бачить пакета, якому відмовлено
     const rightsWrite = ctx.allowRightsWrite === true
-    const refusal = dataPolicyRefusal(model, catalog, input.operations, {
+    const refusal = dataPolicyRefusal(model, catalog, operations, {
       rightsWrite,
     })
     if (refusal?.kind === "command")
@@ -266,19 +390,32 @@ export const dataCommandTool = defineTool({
         diagnostics: [],
         refusalReason: "rights-write-disabled",
       }
-    return onRuntime(
+    const ran = await onRuntime(
       "data-command",
       ctx,
       model,
       warnings,
       async (rt, session) => {
+        const scoped = await withCreateScopes(model, catalog, operations, () =>
+          membersOf(rt, session)
+        )
+        if ("diagnostic" in scoped) return scoped
         const result = await createAgentCore({
           runtime: rt,
           permissions: { rightsWrite },
-        }).execute(session, input.operations)
+        }).execute(session, scoped.operations)
         return { result: result as JsonCommandResult }
       }
     )
+    // Скоуп не вибрано — відмова входу, а не відповідь T3: діагностика, без
+    // даних і без запису.
+    if (ran.data !== undefined && "diagnostic" in ran.data)
+      return {
+        ok: false,
+        changes: [],
+        diagnostics: [...warnings, ran.data.diagnostic],
+      }
+    return ran as RunOutcome<DataCommandData, "read">
   },
   present: {
     structure: (data) => toJson(data) as Record<string, unknown>,

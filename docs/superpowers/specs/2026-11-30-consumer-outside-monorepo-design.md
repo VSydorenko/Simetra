@@ -99,11 +99,12 @@ e2e. Після цієї спеки кожна з них — механізм п
 - Каталог: обидва каталоги — `runtimeCatalogSchema`
   (`packages/simetra/src/model/runtime/catalog.ts`) і `clientCatalogSchema`
   (`packages/simetra/src/model/runtime/client-catalog.ts`) — отримують
-  однакові поля верхнього рівня `roles: [{ id, name, title?, level, order,
+  однакові поля верхнього рівня `roles: [{ id, name, title?, level, order?,
   assignable, fullAccess }]` і `rightsSets: [{ id, name, title? }]`
   (`level` — `global`, `everyUser`, `{ scopeKind: <id> }` чи
-  `{ container: <id> }`); порядок — за `order`, далі за `name`; полів
-  немає в проєкті без ролей. `kernelHash` записів об'єктів вони не змінюють.
+  `{ container: <id> }`); порядок — за `order`, ролі без `order` — у кінці, далі за
+  `name` (каталог віддзеркалює метадані: позицію не вигадує); полів немає в
+  проєкті без ролей. `kernelHash` записів об'єктів вони не змінюють.
 - Екран призначення показує `title` мовою інтерфейсу, без нього — `name`.
   Рядок «Ролей» несе UUID архетипу, тож назву архетипу клієнт бере з
   `roles` за `id`.
@@ -116,9 +117,9 @@ e2e-збірці ([спека П4-D](2026-11-08-p4-d-hosts-design.md) §5.5).
 
 | Атрибут | Де | Значення | Хто ставить |
 | --- | --- | --- | --- |
-| `data-hydrated="true"` | `<html>` | раз, після кінця гідратації | T6: функція оболонки (`packages/simetra/src/shell`), яку кличе корінь шаблону; зараз — код шаблону `visibility.ts` (місце в оболонці — unverified) |
-| `data-view-state` | `[data-region="list"]` і `[data-region="card"]` (внутрішні області картки — ні) | стан вибірки П4-B §6.5: `loading` — вибірка `loading` (даних ще немає); `refreshing` — вибірка `refreshing`; `ready` — решта | хости T5 |
-| `data-writes` | ті самі області | `pending` — хоч один рядок області в стані `pending` чи `unknown` (П4-B §6.5); інакше `idle` | хости T5 |
+| `data-hydrated="true"` | `<html>` | раз, після кінця гідратації | T6: `markHydrated` оболонки (`packages/simetra/src/shell/hydration.ts`), яку кличе ефект гідратації кореня шаблону (`visibility.ts`) |
+| `data-view-state` | `[data-region="list"]` і `[data-region="card"]` (внутрішні області картки — ні) | стан вибірки П4-B §6.5: `loading` — вибірка `loading` (даних ще немає); `refreshing` — вибірка `refreshing`; `ready` — решта | хости T5 (`packages/simetra/src/ui/view-markers.ts`) |
+| `data-writes` | ті самі області | `pending` — хоч один рядок області в стані `pending` чи `unknown` (П4-B §6.5); інакше `idle` | хости T5 (`packages/simetra/src/ui/view-markers.ts`) |
 
 Рядки лишаються з `data-state` (§5.5 спеки П4-D). Тест чекає селектора
 `html[data-hydrated] [data-region="list"][data-view-state="ready"][data-writes="idle"]`
