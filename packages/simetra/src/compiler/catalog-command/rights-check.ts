@@ -21,18 +21,23 @@ export type RowQualifier = string
  * (спека П4 §6.6), а літерал не залежить від того, що поставив T3. `dml` —
  * DML функції ядра, як у політики: створення кореня скоупу судить та сама
  * булева форма, що й політика `INSERT` кореня (спека прав §5.2). Один рядок —
- * AND умов одного предиката.
+ * AND умов одного предиката. `rowless` — перевірка без рядка (об'єкт без
+ * носіїв): неявне читання контейнера судить сам рядок (спека прав контейнера
+ * §1), тож його предиката там немає, як і в праві без рядка (`rowFreeGrants`).
  */
 export function rightsCheckPredicates(
   contract: RightsContract,
   action: string,
   main: ObjectTable,
   row: RowQualifier,
-  dml: PredicateDml
+  dml: PredicateDml,
+  rowless = false
 ): string[] {
-  return rightsPredicates(contract, action, main, main, dml).map((predicate) =>
-    predicate.conditions.map((c) => renderCondition(c, row)).join(" AND ")
-  )
+  return rightsPredicates(contract, action, main, main, dml)
+    .filter((predicate) => !(rowless && predicate.extent === "as_container"))
+    .map((predicate) =>
+      predicate.conditions.map((c) => renderCondition(c, row)).join(" AND ")
+    )
 }
 
 /**
@@ -46,9 +51,17 @@ export function rightsCheck(
   action: string,
   main: ObjectTable,
   row: RowQualifier,
-  dml: PredicateDml
+  dml: PredicateDml,
+  rowless = false
 ): string {
-  const predicates = rightsCheckPredicates(contract, action, main, row, dml)
+  const predicates = rightsCheckPredicates(
+    contract,
+    action,
+    main,
+    row,
+    dml,
+    rowless
+  )
   if (predicates.length === 0) return "false"
   return predicates.map((p) => `(${p})`).join(" OR ")
 }

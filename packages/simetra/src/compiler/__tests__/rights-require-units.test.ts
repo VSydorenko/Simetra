@@ -18,6 +18,7 @@ import {
   TASK_FILE,
   commandCoreLayer,
   policyDomain,
+  singleTenantRights,
   writeRoles,
   USERS_FILE,
   without,
@@ -65,6 +66,7 @@ const LABELS: Record<string, string> = {
   Announcement: "announcement",
   Ticket: "ticket",
   Users: "users",
+  Project: "project",
 }
 // Кастомна дія в запобіжнику — UUID, у декларації — ім'я.
 const ACTION_IDS: Record<string, string> = { ban: uuid(7904) }
@@ -371,6 +373,23 @@ describe("rights_require / rights_require_scope generator", () => {
       ).toBe(
         "((SELECT simetra.has_right('read', 'announcement', 'any', NULL)))"
       )
+    })
+
+    // Спека прав контейнера §1: неявне читання — рядок контейнера, тож без
+    // цілі-рядка лишається лише булеве право; умова на колонці рядка в гілці
+    // без рядка `r` не скомпілювалась би.
+    it("no target: an unscoped container keeps the boolean right without its implicit read", async () => {
+      const all = await unitsOver(singleTenantRights(), [
+        {
+          check: {
+            action: "read",
+            object: { kind: "Catalog", name: "Project" },
+          },
+        },
+      ])
+      expect(
+        branches(functionOf(all, "rights_require")).get("project/read")
+      ).toBe("((SELECT simetra.has_right('read', 'project', 'any', NULL)))")
     })
 
     // Мутація: не брати `readBoundaries` для `update` — межа «Користувачів»
