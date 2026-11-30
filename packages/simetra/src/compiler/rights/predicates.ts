@@ -12,6 +12,7 @@ import type {
   QualifiedName,
   RightsContract,
 } from "../contracts"
+import { rootFamilyKey } from "../contracts"
 import { CURRENT_USER } from "../membership-functions"
 import { COMMAND_FUNCTIONS } from "./command-units"
 import { uniformExtents } from "./contracts"
@@ -67,14 +68,21 @@ export type PredicateCondition = Exclude<
 export interface SetCall {
   fn: QualifiedName
   args: readonly string[]
+  /** Поле рядка табличної функції, що несе значення множини. */
+  field?: string
 }
 
 /**
- * Предикат прав: AND умов, з яких рівно одна залежить від гранту. Предикати
+ * Предикат прав: AND умов, з яких рівно одна залежить від гранту. Виняток —
+ * `as_container` (неявне читання рядка контейнера, спека прав контейнера §1):
+ * одна умова над контейнерами з призначенням актора, і вона не грант. Предикати
  * однієї дії з'єднує OR — одна `PERMISSIVE`-політика на предикат.
  */
 export interface RightsPredicate {
-  extent: ProjectionExtent | { container: string; inner: ProjectionExtent }
+  extent:
+    | ProjectionExtent
+    | { container: string; inner: ProjectionExtent }
+    | "as_container"
   /** Колонка носія власності, виміру чи (для `any` у контейнері) прив'язки. */
   carrier?: string
   conditions: PredicateCondition[]
@@ -194,8 +202,36 @@ export function rightsPredicates(
     }
   })
 
+  // Неявне читання рядка контейнера (спека прав контейнера §1): не грант, тож
+  // лише `read` основної таблиці, без ТЧ і частин. Множина — контейнери з
+  // дієвим призначенням актора; поле композиту, а не колонка псевдоніма, тож
+  // підзапит не має жодного посилання на колонку (некорельована форма §5.4).
+  const asContainer: RightsPredicate[] =
+    action === "read" &&
+    dml === "select" &&
+    contract.container === true &&
+    table.schema === contract.table.schema &&
+    table.name === contract.table.name
+      ? [
+          {
+            extent: "as_container",
+            conditions: [
+              {
+                kind: "column",
+                column: must(rootFamilyKey(table, main)),
+                set: {
+                  fn: F.containerHeld,
+                  args: [sqlLiteral(contract.kindLabel)],
+                  field: "container",
+                },
+                grantDependent: false,
+              },
+            ],
+          },
+        ]
+      : []
   const binding = contract.binding
-  if (binding === undefined) return atScope
+  if (binding === undefined) return [...atScope, ...asContainer]
   const bound = column(binding.carrier)
   const inContainer = inners.map(
     ({ extent, carrier, mine }): RightsPredicate => ({
@@ -212,8 +248,17 @@ export function rightsPredicates(
       ],
     })
   )
-  return [...atScope, ...inContainer]
+  return [...atScope, ...inContainer, ...asContainer]
 }
+
+/**
+ * Чи судить предикат сам рядок, а не грант: неявне читання рядка контейнера
+ * (спека прав контейнера §1). Перевірка без рядка — право без рядка й
+ * `rights_require` без цілі — його не містить. Одне визначення для обох, тож
+ * правило не розійдеться.
+ */
+export const judgedByRow = (predicate: RightsPredicate): boolean =>
+  predicate.extent === "as_container"
 
 /**
  * The row-free form of an action's right (P4-B spec §8.3): the grant part of
@@ -237,7 +282,12 @@ export function rowFreeGrants(
     main,
     "select"
   )) {
-    if (typeof predicate.extent !== "string" && "container" in predicate.extent)
+    // Неявне читання дає лише `SELECT` власного рядка контейнера (спека прав
+    // контейнера §5), а не цілий скоуп: право без рядка його не містить.
+    if (
+      judgedByRow(predicate) ||
+      (typeof predicate.extent !== "string" && "container" in predicate.extent)
+    )
       continue
     const grant = must(predicate.conditions.at(-1))
     // Кілька носіїв власності дають ту саму множину `own`.
@@ -341,7 +391,7 @@ export function renderCondition(
     row === undefined ? quoteIdent(column) : `${row}.${quoteIdent(column)}`
   switch (condition.kind) {
     case "column":
-      return `${at(condition.column)} = ANY (ARRAY(SELECT ${call(condition.set.fn, condition.set.args)}))`
+      return `${at(condition.column)} = ANY (ARRAY(SELECT ${setQuery(condition.set)}))`
     case "currentUser":
       return `${at(condition.column)} = ${CURRENT_USER}`
     case "boolean":
@@ -361,6 +411,13 @@ export function renderCondition(
     case "validUser":
       return `${CURRENT_USER} IS NOT NULL`
   }
+}
+
+/** Ціль підзапиту множини: виклик функції чи поле рядка табличної функції. */
+function setQuery({ fn, args, field }: SetCall): string {
+  return field === undefined
+    ? call(fn, args)
+    : `(${call(fn, args)}).${quoteIdent(field)}`
 }
 
 /**
