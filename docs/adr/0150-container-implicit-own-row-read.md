@@ -2,7 +2,7 @@
 
 Status: proposed
 Decided by: owner (обсяг), architect (форма)
-Spec: [спека споживача поза монорепо](../superpowers/specs/2026-11-30-consumer-outside-monorepo-design.md) §5.2.1; [спека прав](../superpowers/specs/2026-10-17-rights-design.md) §4.3
+Spec: [спека прав контейнера](../superpowers/specs/2026-11-30-container-rights-design.md) §1; [спека прав](../superpowers/specs/2026-10-17-rights-design.md) §4.3
 
 ## Context
 
