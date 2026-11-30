@@ -43,6 +43,13 @@ export const INVITATION_FAILED_LIMIT = 10
  */
 export const INVITATION_LOCK_SPACE = 0x53494d49
 
+/**
+ * Внутрішній SQLSTATE повторної звірки після кроку 8: лише ним точка
+ * збереження відкочує заповнення учасника; будь-яка інша помилка (зокрема
+ * `rights-context`) виходить далі. Клас `SI` Postgres не вживає.
+ */
+const CHANGED_STATE = "SIACH"
+
 /** Походження рядка входу знімка, дописаного прийняттям (крок 9). */
 export const INVITATION_PROVENANCE = "invitation"
 
@@ -100,6 +107,7 @@ export function invitationAcceptFunction(
       ...(m.deletion === undefined ? [] : [`NOT m.${q(m.deletion)}`]),
     ].join(" AND ")
     const gone = `DELETE FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.member = v_member AND i.scope_kind_id = ${id};`
+    const changed = `(${issueSetSql(kind.catalog, physical, style, "v_member", "v_scope")}) IS DISTINCT FROM v_assignments`
     const inputs = issueInputs(
       contracts,
       kind.catalog,
@@ -118,7 +126,7 @@ export function invitationAcceptFunction(
         "END IF;",
         // (5) Замки, потім звірка з набором видачі тією самою формою.
         ...issueSetLocks(kind.catalog, physical, style, "v_member", "v_scope"),
-        `IF (${issueSetSql(kind.catalog, physical, style, "v_member", "v_scope")}) IS DISTINCT FROM v_assignments THEN`,
+        `IF ${changed} THEN`,
         `  ${gone}`,
         ...failed("changed", record).map((l) => `  ${l}`),
         "END IF;",
@@ -126,12 +134,28 @@ export function invitationAcceptFunction(
         `IF EXISTS (SELECT 1 FROM ${qualified(m.table)} m WHERE m.${q(m.scope)} = v_scope AND m.${q(m.user)} = v_actor) THEN`,
         ...failed("already-member", record).map((l) => `  ${l}`),
         "END IF;",
-        // (7) Контекст платформної дії саме цього учасника.
         `v_context := current_setting(${sqlLiteral(COMMAND_SETTING)}, true);`,
-        `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, jsonb_build_object('action', ${sqlLiteral(acceptInvitationAction.name)}, 'object', ${sqlLiteral(kind.kindLabel)}, 'root', v_member)::text, true);`,
-        // (8) Заповнення користувача: тригер знімка бере обидва факти до зміни.
-        `UPDATE ${qualified(m.table)} m SET ${q(m.user)} = v_actor WHERE m.${q(m.key)} = v_member;`,
-        ...ifRefuse(`${header("rights")} OR ${header("scopes")}`),
+        // Кроки 7–8 і повторна звірка — у точці збереження. Замки кроку 5 не
+        // тримають дельт ролі (FK ТЧ бере `FOR KEY SHARE`), а транзакція, що
+        // вже змінює права скоупу, тримає рядок версії прав: `UPDATE` кроку 8
+        // чекає на її COMMIT, і крок 9 прочитав би нову дельту, якої видавець
+        // не судив. Та сама звірка після очікування бачить зміну — заповнення
+        // відкочується, відповідь та сама, що на кроці 5.
+        "BEGIN",
+        ...[
+          // (7) Контекст платформної дії саме цього учасника.
+          `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, jsonb_build_object('action', ${sqlLiteral(acceptInvitationAction.name)}, 'object', ${sqlLiteral(kind.kindLabel)}, 'root', v_member)::text, true);`,
+          // (8) Заповнення користувача: тригер знімка бере обидва факти до зміни.
+          `UPDATE ${qualified(m.table)} m SET ${q(m.user)} = v_actor WHERE m.${q(m.key)} = v_member;`,
+          ...ifRefuse(`${header("rights")} OR ${header("scopes")}`),
+          `IF ${changed} THEN`,
+          `  RAISE EXCEPTION USING ERRCODE = '${CHANGED_STATE}';`,
+          "END IF;",
+        ].map((line) => `  ${line}`),
+        `EXCEPTION WHEN SQLSTATE '${CHANGED_STATE}' THEN`,
+        `  ${gone}`,
+        ...failed("changed", record).map((l) => `  ${l}`),
+        "END;",
         // (9) Входи знімка — рівно набір видачі за id із запису.
         `INSERT INTO ${qualified(T.typed)} (xid, ${inputColumns("typed")}, provenance, assignment)`,
         `SELECT txid_current(), ${inputColumns("typed", "t")}, ${sqlLiteral(INVITATION_PROVENANCE)}, t.assignment FROM (${inputs.typed}) t;`,

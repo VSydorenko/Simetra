@@ -93,6 +93,22 @@ function scopeOf(table: PhysicalTable): string {
 }
 
 /**
+ * Живі призначення учасника `member` у скоупі `scope` (псевдонім `a`): одна
+ * умова для набору видачі й замків кроку 5 прийняття — замок мусить тримати
+ * рівно ті рядки, які читає звірка.
+ */
+function liveAssignments(
+  assignments: PhysicalTable,
+  style: AttributeCase,
+  member: string,
+  scope: string
+): string {
+  const a = (def: StandardColumnDef) =>
+    `a.${q(standardColumn(assignments, def, style).name)}`
+  return `${a(RIGHTS_COLUMNS.subject)} = ${member} AND a.${q(scopeOf(assignments))} = ${scope} AND NOT ${a(deletionMarkColumn())}`
+}
+
+/**
  * Набір видачі (спека запрошень §4, крок 3): відсортований за id перелік
  * живих призначень учасника `member` у скоупі `scope` — `{ id, version,
  * customRole?: { id, version, deltas } }`. `deltas` — `sha256` канонічної
@@ -129,7 +145,7 @@ export function issueSetSql(
     `SELECT coalesce(jsonb_agg(jsonb_build_object('id', ${a(KEY)}, 'version', ${a(VERSION)}) || CASE WHEN ${a(R.customRole)} IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('customRole', jsonb_build_object('id', ${c(KEY)}, 'version', ${c(VERSION)}, 'deltas', (${deltas}))) END ORDER BY ${a(KEY)}), '[]'::jsonb)`,
     `FROM ${qualified(catalog.assignments.table)} a`,
     `LEFT JOIN ${qualified(catalog.roles.table)} c ON ${c(KEY)} = ${a(R.customRole)} AND c.${q(scopeOf(roles))} = ${assignmentScope}`,
-    `WHERE ${a(R.subject)} = ${member} AND ${assignmentScope} = ${scope} AND NOT ${a(deletionMarkColumn())}`,
+    `WHERE ${liveAssignments(assignments, style, member, scope)}`,
   ].join("\n")
 }
 
@@ -154,7 +170,7 @@ export function issueSetLocks(
     q(standardColumn(table, def, style).name)
   const a = (def: StandardColumnDef) => `a.${col(assignments, def)}`
   const R = RIGHTS_COLUMNS
-  const live = `${a(R.subject)} = ${member} AND a.${q(scopeOf(assignments))} = ${scope} AND NOT ${a(deletionMarkColumn())}`
+  const live = liveAssignments(assignments, style, member, scope)
   return [
     `PERFORM 1 FROM ${qualified(catalog.assignments.table)} a WHERE ${live} FOR SHARE;`,
     `PERFORM 1 FROM ${qualified(catalog.roles.table)} c WHERE c.${q(scopeOf(roles))} = ${scope} AND c.${col(roles, keyColumn(false))} IN (SELECT ${a(R.customRole)} FROM ${qualified(catalog.assignments.table)} a WHERE ${live}) FOR SHARE;`,
