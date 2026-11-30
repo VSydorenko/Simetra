@@ -4,7 +4,11 @@ import { dirname, join } from "node:path"
 import { Client } from "@modelcontextprotocol/client"
 import { InMemoryTransport } from "@modelcontextprotocol/server"
 import pg from "pg"
-import { compile } from "simetra/compiler"
+import {
+  buildRuntimeCatalog,
+  compile,
+  type CompiledModel,
+} from "simetra/compiler"
 import { ROW_VERSION_EPOCH_FUNCTION_NAME } from "simetra/model"
 import type { CommandDatabase } from "simetra/server"
 import {
@@ -34,6 +38,8 @@ import {
   logRuntimeEntry,
   summarizeData,
   warningsFor,
+  withCreateIds,
+  withCreateScopes,
 } from "../tools/data-tools"
 import { invoke } from "../tools/invoke"
 import type { DataResource, InvokeOptions } from "../tools/types"
@@ -55,6 +61,7 @@ const MARKER = "login_marker_7f3e"
 let root: string
 let dir: string
 let hash: string
+let model: CompiledModel
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "simetra-data-tools-"))
@@ -70,6 +77,7 @@ beforeAll(async () => {
   const compiled = await compile(files)
   expect(compiled.diagnostics).toEqual([])
   hash = compiled.model!.hash
+  model = compiled.model!
 }, 60_000)
 
 afterAll(async () => {
@@ -323,6 +331,103 @@ describe("warnings of a successful data call", TOOL_PIPELINE, () => {
   })
 })
 
+// `id` і скоуп нового рядка `data-command` підставляє сам (Р-504-4): людина
+// з одним скоупом не шукає ні UUID, ні значення скоупу.
+describe("create defaults", () => {
+  const ROOT = { kind: "Catalog", name: "Organization" } as const
+  const UUID =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+  const orgKind = () => model.scopeKinds.find((k) => k.name === "org")!.id
+
+  it("gives a create without id a fresh id, except a scope root", () => {
+    const catalog = buildRuntimeCatalog(model)
+    const [plain, given, rootCreate, update] = withCreateIds(catalog, [
+      { action: "create", object: GAUGE, values: { org: ORG } },
+      { action: "create", object: GAUGE, id: ID, values: { org: ORG } },
+      { action: "create", object: ROOT },
+      updateGauge as never,
+    ])
+    expect(plain).toMatchObject({ id: expect.stringMatching(UUID) })
+    expect(given).toMatchObject({ id: ID })
+    // Id кореня генерує T3 і відмовляє на переданий
+    expect(rootCreate).not.toHaveProperty("id")
+    expect(update).toEqual(updateGauge)
+  })
+
+  it("takes the only scope of the user for a create without it", async () => {
+    const catalog = buildRuntimeCatalog(model)
+    const other = "00000000-0000-4000-8000-00000000d0b0"
+    const result = await withCreateScopes(
+      model,
+      catalog,
+      [{ action: "create", object: GAUGE, id: ID }],
+      async () => [
+        { scopeKind: orgKind(), scope: ORG },
+        // Членство іншого виду до цього скоупу не стосується
+        { scopeKind: "00000000-0000-4000-8000-0000000000ff", scope: other },
+      ]
+    )
+    expect(result).toEqual({
+      operations: [
+        { action: "create", object: GAUGE, id: ID, values: { org: ORG } },
+      ],
+    })
+  })
+
+  it.each([
+    ["no scope", 0],
+    ["two scopes", 2],
+  ])(
+    "refuses a create without scope when the user has %s",
+    async (_, count) => {
+      const catalog = buildRuntimeCatalog(model)
+      const scopes = [ORG, "00000000-0000-4000-8000-00000000d0b0"].slice(
+        0,
+        count
+      )
+      const result = await withCreateScopes(
+        model,
+        catalog,
+        [
+          { action: "create", object: GAUGE, id: ID, values: { org: ORG } },
+          { action: "create", object: GAUGE, id: ID },
+        ],
+        async () => scopes.map((scope) => ({ scopeKind: orgKind(), scope }))
+      )
+      expect(result).toEqual({
+        diagnostic: expect.objectContaining({
+          code: "data.scope-unspecified",
+          severity: "error",
+          pointer: "/operations/1/values",
+          params: {
+            object: "Catalog Gauge",
+            scopeKind: "org",
+            attribute: "org",
+            scopes: count,
+          },
+        }),
+      })
+    }
+  )
+
+  it("does not ask for the scopes when every create names its scope", async () => {
+    const catalog = buildRuntimeCatalog(model)
+    const operations = [
+      {
+        action: "create" as const,
+        object: GAUGE,
+        id: ID,
+        values: { org: ORG },
+      },
+      { action: "create" as const, object: ROOT },
+    ]
+    const result = await withCreateScopes(model, catalog, operations, () => {
+      throw new Error("scopes read without need")
+    })
+    expect(result).toEqual({ operations })
+  })
+})
+
 // Кожен виклик компілює домен прав — бюджет `TOOL_PIPELINE`
 describe("summarizeData", () => {
   it.each([
@@ -338,6 +443,23 @@ describe("summarizeData", () => {
     ],
   ])("summarizes %j", (data, text) => {
     expect(summarizeData("data-read", data)).toBe(text)
+  })
+
+  // Id нового рядка — і переданий, і згенерований designer-ом чи T3 — людина
+  // бачить у тексті, а не лише в JSON
+  it("names the id of every created row", () => {
+    expect(
+      summarizeData("data-command", {
+        result: {
+          rows: [{}],
+          epoch: null,
+          changes: [
+            { object: GAUGE, id: ID, version: 1, operation: "create" },
+            { object: LOG, id: ORG, version: 3, operation: "update" },
+          ],
+        },
+      })
+    ).toBe(`data-command: 2 changes\ncreated Catalog Gauge ${ID}`)
   })
 })
 

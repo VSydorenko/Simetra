@@ -415,6 +415,7 @@ export const COMPILER_RULES = [
   "plan.rights-full-access-lost",
   "plan.rights-orphans",
   "database.failed",
+  "data.scope-unspecified",
   "roles.create-role-denied",
   "roles.admin-option-missing",
   "roles.membership-grant-denied",

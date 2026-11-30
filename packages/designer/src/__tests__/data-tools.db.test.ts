@@ -412,6 +412,38 @@ describe("data tools over a real database", () => {
       expect(await versionOf(GAUGE_TABLE, env.mine)).toBeGreaterThan(before)
     })
 
+    // Р-504-4 на базі: скоупи користувача — зі справжнього знімка прав
+    // (`rights_my_scopes`), і їхній вид — той самий id, що й `scopeKindId`
+    // каталогу; фейк порту цього не доводить
+    it("CLI data-command create without id and scope takes the only scope of --as and prints the new id", async () => {
+      const cli = await runTool(
+        dataCommandTool,
+        {
+          _: [
+            JSON.stringify({
+              operations: [
+                { action: "create", object: GAUGE, values: { reading: 7 } },
+              ],
+            }),
+            env.dir,
+          ],
+          "data-url-env": ENV,
+          as: env.me.user,
+        },
+        () => Promise.resolve(""),
+        process.cwd(),
+        { [ENV]: env.login }
+      )
+      expect(cli.exitCode, cli.stderr + cli.stdout).toBe(0)
+      const id = /^created Catalog Gauge (\S+)$/m.exec(cli.stdout)?.[1]
+      expect(id, cli.stdout).toBeDefined()
+      const { rows } = await env.owner.query<{ org_id: string }>(
+        `SELECT org_id FROM public.${GAUGE_TABLE} WHERE id = $1`,
+        [id]
+      )
+      expect(rows).toEqual([{ org_id: env.me.org }])
+    })
+
     it("a model change between calls is command.model-mismatch until it is undone", async () => {
       // (а) Тека змінилася: наступний виклик компілює нову модель
       const file = join(env.dir, GAUGE_FILE)
