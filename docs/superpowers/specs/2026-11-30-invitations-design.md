@@ -46,7 +46,8 @@ Parent: [спека споживача поза монорепо](2026-11-30-con
 `simetra.invitation_journal_of(p_scope_kind uuid, p_scope uuid)` лише з
 `administerRights` на «Призначеннях ролей» цього скоупу, як
 `rights_journal_of`; рядки без скоупу (`failed`/`unknown`, `failed`/`actor`)
-не читає жодна роль застосунку.
+не читає жодна роль застосунку. Функція повертає щонайбільше 1000 новіших
+рядків, як `rights_journal_of`.
 
 **Існування.** Запис `simetra.invitations` живе, лише поки його учасник
 очікує. Платформний тригер `AFTER DELETE` довідника членства видаляє запис
