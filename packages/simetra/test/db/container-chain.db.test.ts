@@ -75,7 +75,11 @@ async function chainModel(): Promise<CompiledModel> {
         containerBinding: "space",
         attributes: [refAttribute(7641, "space", "space_id", SPACE)],
       },
-      [TASK_FILE]: { containerBinding: "project" },
+      // Нумерація з періодом — генерована колонка в унікальному ключі: тоді
+      // кожен `UPDATE` задачі — зміна ключа рядка, і її замок `FOR UPDATE`
+      // конфліктує з `FOR KEY SHARE` перевірки FK вставки коментаря. Такий
+      // сторонній замок сховав би відсутність `FOR SHARE` у тригері виведення.
+      [TASK_FILE]: { containerBinding: "project", numberPeriodicity: "None" },
       [COMMENT_FILE]: { containerBinding: "task" },
       [ROLE_FILE("ProjectLead")]: null,
       [ROLE_FILE("SpaceLead")]: role(
