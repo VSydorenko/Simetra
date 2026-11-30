@@ -201,34 +201,13 @@ function checkRootCreatorSubscriptions(
       targets.set(object.id, { name: object.name, scopeKind: kind.name })
     }
   }
-  return objects.flatMap((object) => {
-    const spec = KIND_REGISTRY[object.kind].subscription?.(object.data)
-    if (
-      spec === undefined ||
-      !subscriptionStatements(spec.event).includes("INSERT")
-    ) {
-      return []
-    }
-    return spec.sources.flatMap((source) => {
-      const id = references.find(
-        (r) =>
-          r.from.file === object.file &&
-          r.from.pointer === source.pointer &&
-          r.role === "eventSubscription.source"
-      )?.to.id
-      const target = id === undefined ? undefined : targets.get(id)
-      return target === undefined
-        ? []
-        : [
-            diagnostic(
-              "rights.root-creator-subscription",
-              object.file,
-              source.pointer,
-              { source: target.name, scopeKind: target.scopeKind }
-            ),
-          ]
-    })
-  })
+  return subscriptionTargetDiagnostics(
+    objects,
+    references,
+    targets,
+    "INSERT",
+    "rights.root-creator-subscription"
+  )
 }
 
 /**
@@ -254,13 +233,34 @@ function checkInvitationSubscriptions(
       }
     )
   )
+  // Прийняття — `UPDATE`, а не вставка, як у творця кореня.
+  return subscriptionTargetDiagnostics(
+    objects,
+    references,
+    targets,
+    "UPDATE",
+    "rights.invitation-subscription"
+  )
+}
+
+/**
+ * Діагностика на кожне джерело підписки, чий тригер спрацьовує на `statement`
+ * на об'єкті з `targets` (id → ім'я джерела й вид скоупу): одне правило для
+ * таблиць, які платформа пише від імені власника.
+ */
+function subscriptionTargetDiagnostics(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  targets: ReadonlyMap<string, { name: string; scopeKind: string }>,
+  statement: "INSERT" | "UPDATE",
+  code: "rights.root-creator-subscription" | "rights.invitation-subscription"
+): Diagnostic[] {
   if (targets.size === 0) return []
   return objects.flatMap((object) => {
     const spec = KIND_REGISTRY[object.kind].subscription?.(object.data)
-    // Прийняття — `UPDATE`, а не вставка, як у творця кореня.
     if (
       spec === undefined ||
-      !subscriptionStatements(spec.event).includes("UPDATE")
+      !subscriptionStatements(spec.event).includes(statement)
     ) {
       return []
     }
@@ -275,12 +275,10 @@ function checkInvitationSubscriptions(
       return target === undefined
         ? []
         : [
-            diagnostic(
-              "rights.invitation-subscription",
-              object.file,
-              source.pointer,
-              { source: target.name, scopeKind: target.scopeKind }
-            ),
+            diagnostic(code, object.file, source.pointer, {
+              source: target.name,
+              scopeKind: target.scopeKind,
+            }),
           ]
     })
   })
