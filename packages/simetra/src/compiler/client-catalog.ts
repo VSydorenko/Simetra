@@ -88,6 +88,8 @@ export function buildClientCatalog(runtime: RuntimeCatalog): ClientCatalog {
     provider: runtime.provider,
     ...present("rightsSnapshot", runtime.rightsSnapshot),
     ...present("adoptedFacts", runtime.adoptedFacts),
+    ...present("roles", runtime.roles),
+    ...present("rightsSets", runtime.rightsSets),
     objects: runtime.objects.map(entryOf),
   }
 }

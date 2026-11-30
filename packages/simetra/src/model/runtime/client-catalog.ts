@@ -1,6 +1,11 @@
 import { z } from "zod"
 import { DATABASE_PROVIDERS } from "../schemas/project"
-import { catalogAdoptedFactsSchema, catalogEntrySchema } from "./catalog"
+import {
+  catalogAdoptedFactsSchema,
+  catalogEntrySchema,
+  catalogRightsSetSchema,
+  catalogRoleSchema,
+} from "./catalog"
 
 /**
  * The client catalog (`client-catalog.json`): the shared part of each runtime
@@ -15,6 +20,8 @@ export const clientCatalogSchema = z
     rightsSnapshot: z.literal(true).optional(),
     /** Факти прийнятих джерел свіжіють за інтервалом (П4-B §8.2). */
     adoptedFacts: catalogAdoptedFactsSchema.optional(),
+    roles: z.array(catalogRoleSchema).optional(),
+    rightsSets: z.array(catalogRightsSetSchema).optional(),
     objects: z.array(catalogEntrySchema),
   })
   .superRefine((catalog, ctx) => {
