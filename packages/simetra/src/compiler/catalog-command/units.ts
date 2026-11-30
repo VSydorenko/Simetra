@@ -474,8 +474,6 @@ function rootCreators(
 /** Вид із запрошеннями: команда довідника членства й факти запису. */
 interface InvitationKind {
   member: CatalogCommandContract
-  /** Мітка «Призначень ролей» рівня виду — об'єкт гейта `administerRights`. */
-  assignmentsLabel: string
   facts: InvitationPutKind
 }
 
@@ -526,10 +524,10 @@ function invitationKinds(
     return [
       {
         member,
-        assignmentsLabel,
         facts: {
           kindId: kind.id,
           kindLabel: member.kindLabel,
+          assignmentsLabel,
           membership: {
             table: member.table,
             key: membership.keyColumn,
@@ -2065,7 +2063,7 @@ function invitationIssueFunction(
       ]
     ),
     ...ifThen(
-      `NOT ${scopeAdministerRights(invitation.assignmentsLabel, invitation.facts.kindId, `v_old.${q(m.scope)}`)}`,
+      `NOT ${scopeAdministerRights(invitation.facts.assignmentsLabel, invitation.facts.kindId, `v_old.${q(m.scope)}`)}`,
       [noRight]
     ),
     `RETURN jsonb_build_object('expiresAt', ${relation(INVITATION_PUT_FUNCTION)}(${root}, p_hash))::text;`,

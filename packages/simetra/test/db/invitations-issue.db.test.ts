@@ -673,6 +673,11 @@ describe("invitations: membership rules of the effects trigger", () => {
     message: "command.forbidden",
     detail: "no-right",
   }
+  const rightsContext: Refusal = {
+    code: "42501",
+    message: "command.forbidden",
+    detail: "rights-context",
+  }
   const notPending: Refusal = {
     code: "P0001",
     message: "invitation.not-pending",
@@ -981,6 +986,20 @@ describe("invitations: membership rules of the effects trigger", () => {
       [issue("viewer-pending@A", secret().hash)]
     )
     expect(result).toEqual({ completed: [], refusal: noRight })
+  })
+
+  // Функція запису судить `administerRights` сама (захист у глибину від
+  // сирого SQL під роллю команд): учасник без призначень дає порожній набір,
+  // і ⊆ судити нічого, тож без цього гейта видав би будь-хто з `update`.
+  it("refuses a direct put by an actor without administerRights", async () => {
+    const result = await steps("editor", [
+      {
+        context: context("update", MEMBER, key("pending@A")),
+        sql: "SELECT simetra.invitation_put($1, $2) AS r",
+        params: [key("pending@A"), secret().hash],
+      },
+    ])
+    expect(result).toEqual({ completed: [], refusal: rightsContext })
   })
 
   // Функція запису звіряє контекст сама: прямий виклик під контекстом

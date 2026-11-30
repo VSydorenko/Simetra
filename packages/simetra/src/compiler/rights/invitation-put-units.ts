@@ -25,7 +25,7 @@ import { standardColumn } from "../standard-column"
 import { SNAPSHOT_TABLES } from "./actor-snapshot"
 import { INVITATION_JOURNAL_TABLE, INVITATIONS_TABLE } from "./admin-tables"
 import { COMMAND_FUNCTIONS } from "./command-units"
-import { uuidLiteral } from "./functions"
+import { scopeAdministerRights, uuidLiteral } from "./functions"
 import {
   refusal,
   rightsSnapshotLines,
@@ -54,6 +54,8 @@ export interface InvitationPutKind {
   kindId: string
   /** Мітка довідника членства — об'єкт контексту видачі. */
   kindLabel: string
+  /** Мітка «Призначень ролей» рівня виду — об'єкт гейта `administerRights`. */
+  assignmentsLabel: string
   membership: {
     table: QualifiedName
     key: string
@@ -132,8 +134,12 @@ export function issueSetSql(
  * міткою об'єкта контексту, без динамічного SQL. Право видачі вже судило
  * INVOKER-ядро; тут — захист у глибину для прямого виклику сирим SQL під
  * `simetra_command`: claim `act` (секрет ліг би в контекст агента), чужий
- * контекст, учасник не того скоупу чи не той, що очікує, — відмова. Скоуп
- * береться з рядка учасника, а не з аргументу. Запис чужого виду з тим самим
+ * контекст, учасник не того скоупу чи не той, що очікує, актор без
+ * `administerRights` у скоупі учасника (та сама рука гейта, що в ядра) —
+ * відмова. Без власного гейта учасник без призначень (набір порожній, ⊆
+ * судити нічого) отримав би запрошення від будь-кого з контекстом `update`
+ * (критерій рев'ю Р14, як функція гранту творцю). Скоуп береться з рядка
+ * учасника, а не з аргументу. Запис чужого виду з тим самим
  * id учасника не замінюється: id задає клієнт. Знімок факту `rights` — тим
  * самим тілом, що тригер знімка: видача джерел фактів не змінює, а без знімка
  * права початку транзакції, проти яких ключ `invitation` судить ⊆, були б
@@ -165,6 +171,9 @@ export function invitationPutFunction(
       ...[
         `SELECT m.${q(m.scope)} INTO v_scope FROM ${qualified(m.table)} m WHERE ${pending};`,
         ...ifRefuse("NOT FOUND"),
+        ...ifRefuse(
+          `NOT ${scopeAdministerRights(kind.assignmentsLabel, kind.kindId, "v_scope")}`
+        ),
         ...ifRefuse(
           `EXISTS (SELECT 1 FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.member = p_member AND i.scope_kind_id <> ${id})`
         ),
