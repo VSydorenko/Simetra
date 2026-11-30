@@ -1402,7 +1402,9 @@ export interface IssueInputs extends MineInputs {
  * очікує, ще ні в чиїх «моїх скоупах». Носії `fullAccess` — за архетипом
  * прямого призначення набору, без актора: користувача в учасника ще немає.
  * Дельти — лише довідника набору: кастомна роль призначення — того самого
- * рівня й тенанта.
+ * рівня й тенанта. Рядок `typed` несе ще й id призначення (`assignment`):
+ * функція прийняття пише його в `rights_tx_typed.assignment`, а живий шлях
+ * цієї колонки не має, тож його SQL не змінюється.
  */
 export function issueInputs(
   contracts: Pick<MineInputContracts, "rights">,
@@ -1413,7 +1415,7 @@ export function issueInputs(
 ): IssueInputs {
   const typed = withCtes(
     [["assignments", catalogAssignments(catalog, physical, style, { ids })]],
-    typedCte(false)
+    typedCte(false, true)
   )
   const storage = storageSql(catalog.level)
   return {
@@ -1877,7 +1879,7 @@ function catalogAssignments(
   return [
     `SELECT ${storage.storage} AS storage, ${storage.storageId} AS storage_id, ${scope} AS scope, ${a(R.container)} AS container, ${a(R.customRole)} AS custom_role,`,
     `       CASE WHEN ${a(R.customRole)} IS NULL THEN ${a(R.archetype)} ELSE ${c(R.archetype)} END AS archetype,`,
-    `       ${storage.storageId} AS scope_kind_id, NULL::text AS source_level, NULL::uuid AS source_level_id`,
+    `       ${storage.storageId} AS scope_kind_id, NULL::text AS source_level, NULL::uuid AS source_level_id${"ids" in of ? `, ${a(KEY)} AS assignment` : ""}`,
     `FROM ${qualified(catalog.assignments.table)} a`,
     ...mine,
     `LEFT JOIN ${qualified(catalog.roles.table)} c`,
@@ -1982,10 +1984,11 @@ function sourceScopeKind(
  * зберігання ролей, покритих джерелом, — `NULL`, тож рядок джерела
  * типізується інакше (спека прав §4.7): рівень ролі мусить дорівнювати рівню джерела —
  * сталій генератора, а не даним; ключ глобальної ролі в контейнерному джерелі
- * її не вмикає.
+ * її не вмикає. `withAssignment` — колонка id призначення лише для входів
+ * набору видачі (`issueInputs`).
  */
-function typedCte(withSources: boolean): string {
-  const columns = `SELECT x.storage, x.storage_id, x.scope, x.container, x.custom_role, x.archetype, x.scope_kind_id, r.level, r.level_id`
+function typedCte(withSources: boolean, withAssignment = false): string {
+  const columns = `SELECT x.storage, x.storage_id, x.scope, x.container, x.custom_role, x.archetype, x.scope_kind_id, r.level, r.level_id${withAssignment ? ", x.assignment" : ""}`
   const roles = `JOIN ${call(RIGHTS_FUNCTIONS.roles)} r`
   return [
     columns,
