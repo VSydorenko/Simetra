@@ -19,6 +19,7 @@ import {
   refAttribute,
   role,
   withRoles,
+  withSql,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { uuid } from "../../src/compiler/__tests__/helpers"
 import { identityGrantSql } from "../../src/schema/apply/postgres-cluster"
@@ -26,6 +27,8 @@ import { authLoginRole, signUp } from "./auth"
 import { migrateBetterAuth } from "./better-auth"
 import {
   claimsFor,
+  commandAs,
+  commandSteps,
   queryAs,
   superuserClient,
   testDatabaseName,
@@ -64,6 +67,67 @@ const NUMBERED_TASK_FILE = "documents/NumberedTask/NumberedTask.meta.json"
 const NUMBERED_COMMENT_FILE =
   "catalogs/NumberedComment/NumberedComment.meta.json"
 
+/**
+ * Окремий ланцюжок з довгою ціллю (І14): таблиця обрізається в іменах
+ * тригерів, а останній збережений байт — цифра. Свій вид-нащадок, тож
+ * перелік нащадків `Project` не росте.
+ */
+const LONG_TARGET_FILE = "catalogs/LongTarget/LongTarget.meta.json"
+const LONG_LEAF_FILE = "catalogs/LongLeaf/LongLeaf.meta.json"
+const LONG_TARGET = `rebind_${"x".repeat(34)}1_target_9`
+const LONG_LEAF = "long_leaf"
+
+/** Ролі переприв'язування (спека прав контейнера §2, §4). */
+const ROLES = {
+  projectEditor: uuid(7660),
+  chainEditor: uuid(7661),
+  chainNoComment: uuid(7662),
+  chainNoTask: uuid(7663),
+  chainScope: uuid(7664),
+  taskOwn: uuid(7665),
+}
+const TASK = ["Document", "Task"] as const
+const COMMENT = ["Catalog", "TaskComment"] as const
+const NUMBERED_KINDS = [
+  ["Document", "NumberedTask"],
+  ["Catalog", "NumberedComment"],
+] as const
+/** Читання й зміна в обсязі `extent` видів `kinds`. */
+const editing = (
+  kinds: readonly (readonly [string, string])[],
+  extent = "any"
+) => ({
+  grants: [
+    grant(
+      objects(...kinds.map(([kind, name]): [string, string] => [kind, name])),
+      ["read", "update"],
+      extent
+    ),
+  ],
+})
+
+/**
+ * Обробник `beforeWrite` проєкту переносить рядок у простір `move_to`
+ * присвоєнням `NEW.space_id`: оператор `UPDATE` колонки прив'язки не називає.
+ */
+const PROJECT_MOVE = {
+  layer: {
+    "event-subscriptions/ProjectMove/ProjectMove.meta.json": {
+      id: uuid(7670),
+      kind: "EventSubscription",
+      name: "ProjectMove",
+      physicalName: "project_move",
+      sources: objects(["Catalog", "Project"]),
+      event: "beforeWrite",
+      handler: { schema: "public", name: "project_move" },
+    },
+  },
+  sql: {
+    "sql/public/project-move.sql":
+      "CREATE FUNCTION public.project_move() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN IF NEW.move_to IS NOT NULL THEN NEW.space_id := NEW.move_to; NEW.move_to := NULL; END IF; RETURN NEW; END $$;",
+  },
+}
+
 /** Задача й коментар ланцюжка: таблиці, що їх пишуть сценарії І7. */
 interface Chain {
   task: string
@@ -79,62 +143,129 @@ const NUMBERED: Chain = { task: "numbered_task", comment: "numbered_comment" }
  */
 async function chainModel(): Promise<CompiledModel> {
   const result = await compileRights(
-    withRoles(profileLayer(), {
-      [SPACE_FILE]: catalog(uuid(7640), "Space", "space", {
-        rightsContainer: true,
-      }),
-      [PROJECT_CATALOG_FILE]: {
-        rightsContainer: undefined,
-        containerBinding: "space",
-        attributes: [refAttribute(7641, "space", "space_id", SPACE)],
-      },
-      // Нумерація з періодом — генерована колонка в унікальному ключі: тоді
-      // кожен `UPDATE` задачі — зміна ключа рядка, і її замок `FOR UPDATE`
-      // конфліктує з `FOR KEY SHARE` перевірки FK вставки коментаря. Такий
-      // сторонній замок сховав би відсутність `FOR SHARE` у тригері виведення.
-      [TASK_FILE]: { containerBinding: "project", numberPeriodicity: "None" },
-      [COMMENT_FILE]: { containerBinding: "task" },
-      // Та сама пара з типовою нумерацією: замок ключа задачі там справжній,
-      // і І7 тримає лише порядок «спершу переприв'язування».
-      [NUMBERED_TASK_FILE]: {
-        id: uuid(7643),
-        kind: "Document",
-        name: "NumberedTask",
-        physicalName: NUMBERED.task,
-        kindLabel: NUMBERED.task,
-        scope: "org",
-        containerBinding: "project",
-        attributes: [
-          refAttribute(7644, "project", "project_id", {
-            kind: "Catalog",
-            name: "Project",
-          }),
-        ],
-      },
-      [NUMBERED_COMMENT_FILE]: catalog(
-        uuid(7645),
-        "NumberedComment",
-        NUMBERED.comment,
-        {
-          containerBinding: "task",
+    withSql(
+      withRoles(profileLayer(), PROJECT_MOVE.layer, {
+        [SPACE_FILE]: catalog(uuid(7640), "Space", "space", {
+          rightsContainer: true,
+        }),
+        [PROJECT_CATALOG_FILE]: {
+          rightsContainer: undefined,
+          containerBinding: "space",
           attributes: [
-            refAttribute(7646, "task", "task_id", {
-              kind: "Document",
-              name: "NumberedTask",
+            refAttribute(7641, "space", "space_id", SPACE),
+            refAttribute(7647, "moveTo", "move_to", SPACE),
+          ],
+        },
+        // Нумерація з періодом — генерована колонка в унікальному ключі: тоді
+        // кожен `UPDATE` задачі — зміна ключа рядка, і її замок `FOR UPDATE`
+        // конфліктує з `FOR KEY SHARE` перевірки FK вставки коментаря. Такий
+        // сторонній замок сховав би відсутність `FOR SHARE` у тригері виведення.
+        // Власник задачі — виконавець: обсяг `own` права переприв'язування не дає.
+        [TASK_FILE]: {
+          containerBinding: "project",
+          numberPeriodicity: "None",
+          ownership: ["assignee"],
+        },
+        [COMMENT_FILE]: { containerBinding: "task" },
+        // Та сама пара з типовою нумерацією: замок ключа задачі там справжній,
+        // і І7 тримає лише порядок «спершу переприв'язування».
+        [NUMBERED_TASK_FILE]: {
+          id: uuid(7643),
+          kind: "Document",
+          name: "NumberedTask",
+          physicalName: NUMBERED.task,
+          kindLabel: NUMBERED.task,
+          scope: "org",
+          containerBinding: "project",
+          attributes: [
+            refAttribute(7644, "project", "project_id", {
+              kind: "Catalog",
+              name: "Project",
             }),
           ],
-        }
-      ),
-      [ROLE_FILE("ProjectLead")]: null,
-      [ROLE_FILE("SpaceLead")]: role(
-        SPACE_LEAD_ID,
-        "SpaceLead",
-        { container: SPACE },
-        {
-          grants: [grant(objects(["Catalog", "TaskComment"]), ["read"], "any")],
-        }
-      ),
-    })
+        },
+        [NUMBERED_COMMENT_FILE]: catalog(
+          uuid(7645),
+          "NumberedComment",
+          NUMBERED.comment,
+          {
+            containerBinding: "task",
+            attributes: [
+              refAttribute(7646, "task", "task_id", {
+                kind: "Document",
+                name: "NumberedTask",
+              }),
+            ],
+          }
+        ),
+        [LONG_TARGET_FILE]: catalog(uuid(7648), "LongTarget", LONG_TARGET, {
+          containerBinding: "space",
+          attributes: [refAttribute(7649, "space", "space_id", SPACE)],
+        }),
+        [LONG_LEAF_FILE]: catalog(uuid(7650), "LongLeaf", LONG_LEAF, {
+          containerBinding: "target",
+          attributes: [
+            refAttribute(7651, "target", "target_id", {
+              kind: "Catalog",
+              name: "LongTarget",
+            }),
+          ],
+        }),
+        [ROLE_FILE("ProjectLead")]: null,
+        [ROLE_FILE("SpaceLead")]: role(
+          SPACE_LEAD_ID,
+          "SpaceLead",
+          { container: SPACE },
+          {
+            grants: [
+              grant(objects(["Catalog", "TaskComment"]), ["read"], "any"),
+            ],
+          }
+        ),
+        // Право на сам рядок проєкту й довгої цілі — на рівні скоупу; права на
+        // нащадків розрізняють сценарії переприв'язування.
+        [ROLE_FILE("ProjectEditor")]: role(
+          ROLES.projectEditor,
+          "ProjectEditor",
+          { scopeKind: "org" },
+          editing([
+            ["Catalog", "Project"],
+            ["Catalog", "LongTarget"],
+          ])
+        ),
+        [ROLE_FILE("ChainEditor")]: role(
+          ROLES.chainEditor,
+          "ChainEditor",
+          { container: SPACE },
+          editing([TASK, COMMENT, ...NUMBERED_KINDS])
+        ),
+        [ROLE_FILE("ChainNoComment")]: role(
+          ROLES.chainNoComment,
+          "ChainNoComment",
+          { container: SPACE },
+          editing([TASK, ...NUMBERED_KINDS])
+        ),
+        [ROLE_FILE("ChainNoTask")]: role(
+          ROLES.chainNoTask,
+          "ChainNoTask",
+          { container: SPACE },
+          editing([COMMENT, ...NUMBERED_KINDS])
+        ),
+        [ROLE_FILE("ChainScope")]: role(
+          ROLES.chainScope,
+          "ChainScope",
+          { scopeKind: "org" },
+          editing([TASK, COMMENT, ...NUMBERED_KINDS])
+        ),
+        [ROLE_FILE("TaskOwn")]: role(
+          ROLES.taskOwn,
+          "TaskOwn",
+          { scopeKind: "org" },
+          editing([TASK], "own")
+        ),
+      }),
+      PROJECT_MOVE
+    )
   )
   expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   // Без періоду в унікальному ключі нумерований випадок мовчки збігся б з
@@ -268,20 +399,57 @@ beforeAll(async () => {
         task_id: ids[`T${n}`],
       })
     }
-    for (const user of ["lead", "bare"]) {
+    // Переприв'язування: проєкт без простору, другий проєкт простору S1 і
+    // довга ціль з листом.
+    await row("P0", "project", { org_id: ids.A })
+    await row("P3", "project", { org_id: ids.A, space_id: ids.S1 })
+    await row("LT1", LONG_TARGET, { org_id: ids.A, space_id: ids.S1 })
+    await row("LL1", LONG_LEAF, { org_id: ids.A, target_id: ids.LT1 })
+    // Актор — призначення: роль і простір (без простору — рівень скоупу).
+    const actors: Record<string, [string, string?][]> = {
+      lead: [[SPACE_LEAD_ID, "S1"]],
+      bare: [],
+      mover: [
+        [ROLES.projectEditor],
+        [ROLES.chainEditor, "S1"],
+        [ROLES.chainEditor, "S2"],
+      ],
+      afterOnly: [[ROLES.projectEditor], [ROLES.chainEditor, "S2"]],
+      beforeOnly: [[ROLES.projectEditor], [ROLES.chainEditor, "S1"]],
+      noComment: [
+        [ROLES.projectEditor],
+        [ROLES.chainNoComment, "S1"],
+        [ROLES.chainNoComment, "S2"],
+      ],
+      scoper: [[ROLES.projectEditor], [ROLES.chainScope]],
+      ownTask: [
+        [ROLES.projectEditor],
+        [ROLES.chainNoTask, "S1"],
+        [ROLES.chainNoTask, "S2"],
+        [ROLES.taskOwn],
+      ],
+    }
+    for (const [user, assignments] of Object.entries(actors)) {
       ids[user] = await signUp(client)
       await row(`${user}@A`, "org_member", {
         org_id: ids.A,
         user_id: ids[user],
       })
+      for (const [archetype, space] of assignments) {
+        await insert(client, "org_role_assignments", {
+          org_id: ids.A,
+          ...assignmentRow(ids[`${user}@A`]!, {
+            archetype,
+            ...(space === undefined ? {} : { container: ids[space] }),
+          }),
+        })
+      }
     }
-    await insert(client, "org_role_assignments", {
-      org_id: ids.A,
-      ...assignmentRow(ids["lead@A"]!, {
-        archetype: SPACE_LEAD_ID,
-        container: ids.S1,
-      }),
-    })
+    // Задача T1 — «своя» для `ownTask`: обсяг `own` її покриває.
+    await client.query(
+      "UPDATE public.task SET assignee_id = $2 WHERE id = $1",
+      [ids.T1, ids["ownTask@A"]]
+    )
     await client.query("COMMIT")
   } finally {
     await client.end()
@@ -398,6 +566,141 @@ describe("a chain of container bindings", () => {
       })
       expect(await reads("lead", "task_comment", ["C1"])).toEqual([])
     })
+  })
+
+  /**
+   * Зміна рядка `id` таблиці `table` командою `update` актора `user`:
+   * `set` — колонка → ключ засіву (`null` — порожньо). `after` — копії задачі
+   * й коментаря `T1`, `C1` від власника після оператора.
+   */
+  const update = (
+    user: string,
+    table: string,
+    id: string,
+    set: Record<string, string | null>
+  ) => {
+    const columns = Object.keys(set)
+    const assignments = columns.map((c, i) => `${quoteIdent(c)} = $${i + 2}`)
+    return commandAs<{ id: string }>(
+      tx,
+      claimsFor("user", key(user)),
+      { action: "update", object: table, root: key(id) },
+      `UPDATE public.${quoteIdent(table)} SET ${assignments.join(", ")} WHERE id = $1 RETURNING id::text AS id`,
+      {
+        params: [
+          key(id),
+          ...columns.map((c) => (set[c] === null ? null : key(set[c]!))),
+        ],
+        after: `SELECT t.${TASK_COPY}::text AS task, c.${COMMENT_COPY}::text AS comment FROM public.task t, public.task_comment c WHERE t.id = '${key("T1")}' AND c.id = '${key("C1")}'`,
+      }
+    )
+  }
+  /** Перенесення `P1` (простір S1) у S2 командою актора `user`. */
+  const moveP1 = (user: string) =>
+    update(user, "project", "P1", { space_id: "S2" })
+  const passed = (id: string) => ({
+    rows: [{ id: key(id) }],
+    after: [{ task: key("S2"), comment: key("S2") }],
+  })
+  /** Відмова переприв'язування з видом-нащадком, на якому бракує права. */
+  const noRight = (kind: string) => ({
+    code: "42501",
+    message: "command.forbidden",
+    detail: "no-right",
+    hint: kind,
+  })
+
+  // І8, спека прав контейнера §4: право `update@any` на кожен вид-нащадок
+  // в обох контейнерах — контейнерна роль чи роль рівня скоупу; бракує в
+  // одному — відмова з першим за міткою видом, якому бракує.
+  it.each([
+    ["in both containers", "mover", true, undefined],
+    ["at the scope level", "scoper", true, undefined],
+    ["only in the container after", "afterOnly", false, "numbered_comment"],
+    ["only in the container before", "beforeOnly", false, "numbered_comment"],
+    ["without the level-3 kind", "noComment", false, "task_comment"],
+    ["at extent own on the task", "ownTask", false, "task"],
+  ] as const)(
+    "rebinding a project: update@any on descendants %s",
+    async (_, user, passes, kind) => {
+      expect(await moveP1(user)).toEqual(passes ? passed("P1") : noRight(kind!))
+    }
+  )
+
+  // Порожня прив'язка «до» — право рівня скоупу: контейнерна роль в S2 її
+  // не покриває.
+  it("rebinding a project from no container needs the scope-level right", async () => {
+    const fromNone = (user: string) =>
+      update(user, "project", "P0", { space_id: "S2" })
+    expect(await fromNone("mover")).toEqual(noRight("numbered_comment"))
+    expect(await fromNone("scoper")).toMatchObject({
+      rows: [{ id: key("P0") }],
+    })
+  })
+
+  // І9: прив'язку змінює присвоєння обробника `beforeWrite`, а оператор
+  // колонки прив'язки не називає — `AFTER`-тригер бачить остаточний рядок.
+  it("a rebinding assigned by a beforeWrite handler is judged the same way", async () => {
+    const viaHandler = (user: string) =>
+      update(user, "project", "P1", { move_to: "S2" })
+    expect(await viaHandler("beforeOnly")).toEqual(noRight("numbered_comment"))
+    expect(await viaHandler("mover")).toEqual(passed("P1"))
+  })
+
+  // І10: перенесення задачі між проєктами того самого простору нікого не
+  // переносить між контейнерами — права на коментарі не треба. Документ
+  // команда ще не пише (гранту `UPDATE` ролі команд немає), тож оператор —
+  // від власника під контекстом команди: тригер судить за контекстом і
+  // актором, не за роллю. Контроль — перенесення в проєкт іншого простору тим
+  // самим шляхом відхилено.
+  it("moving a task between projects of the same container needs no right on its comments", async () => {
+    const moveT1 = (project: string) =>
+      commandSteps(tx, claimsFor("user", key("noComment")), [
+        {
+          context: { action: "update", object: "task", root: key("T1") },
+          sql: "UPDATE public.task SET project_id = $2 WHERE id = $1",
+          params: [key("T1"), key(project)],
+          asOwner: true,
+        },
+        {
+          check: async (client) => ({
+            task: await valueOf(client, "task", TASK_COPY, key("T1")),
+            comment: await valueOf(
+              client,
+              "task_comment",
+              COMMENT_COPY,
+              key("C1")
+            ),
+          }),
+        },
+      ])
+    expect(await moveT1("P3")).toEqual({
+      completed: [
+        { rows: [], rowCount: 1 },
+        { task: key("S1"), comment: key("S1") },
+      ],
+    })
+    expect((await moveT1("P2")).refusal).toEqual(noRight("task_comment"))
+  })
+
+  // І11: без контексту команди жодна роль запиту не змінює прив'язки — роль
+  // команд відхиляє запобіжник контексту, роль користувача не має гранту
+  // `UPDATE`; власник поза командою (сценарій каскаду вище) не судиться.
+  it("no request role rebinds outside a command", async () => {
+    const sql = "UPDATE public.project SET space_id = $2 WHERE id = $1"
+    const params = [key("P1"), key("S2")]
+    expect(
+      await commandAs(tx, claimsFor("user", key("mover")), undefined, sql, {
+        params,
+      })
+    ).toEqual({
+      code: "42501",
+      message: "command.context",
+      detail: "missing",
+    })
+    expect(
+      await queryAs(tx, "user", claimsFor("user", key("mover")), sql, params)
+    ).toEqual({ code: "42501" })
   })
 })
 
@@ -558,4 +861,66 @@ describe("a comment inserted while its project is rebound (two sessions)", () =>
     },
     RACE_TIMEOUT
   )
+})
+
+// І14: тригер переприв'язування спрацьовує раніше за поширення копій навіть на
+// обрізаному імені таблиці з цифрою в кінці — відмова не платить каскаду.
+// Лист довгої цілі тримає замок іншої сесії: поширення стало б на нього, а
+// відмова повертається без очікування.
+describe("the rebind refusal precedes the copy cascade on a long table name", () => {
+  let holder: pg.Client
+  let actor: pg.Client
+  let observer: pg.Client
+
+  beforeAll(async () => {
+    holder = await connect()
+    actor = await connect()
+    observer = await superuserClient(database)
+  })
+
+  afterAll(async () => {
+    for (const c of [holder, actor]) {
+      await c.query("ROLLBACK").catch(() => undefined)
+      await c.end()
+    }
+    await observer.end()
+  })
+
+  it("refuses without waiting on a locked descendant", async () => {
+    await holder.query("BEGIN")
+    await holder.query(
+      `SELECT 1 FROM public.${LONG_LEAF} WHERE id = $1 FOR UPDATE`,
+      [ids.LL1]
+    )
+    await actor.query("BEGIN")
+    const pid = (
+      await actor.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")
+    ).rows[0]!.pid
+    const pending = commandAs(
+      actor,
+      claimsFor("user", ids.mover!),
+      { action: "update", object: LONG_TARGET, root: ids.LT1! },
+      `UPDATE public.${LONG_TARGET} SET space_id = $2 WHERE id = $1`,
+      { params: [ids.LT1, ids.S2] }
+    )
+    try {
+      expect({
+        state: await blockedOrDone(observer, pid, pending),
+        outcome: await pending,
+      }).toEqual({
+        state: "done",
+        outcome: {
+          code: "42501",
+          message: "command.forbidden",
+          detail: "no-right",
+          hint: LONG_LEAF,
+        },
+      })
+    } finally {
+      // Шлях збою: сесія актора не висить на замку тримача після тесту
+      await holder.query("ROLLBACK")
+      await pending.catch(() => undefined)
+      await actor.query("ROLLBACK")
+    }
+  }, 30_000)
 })
