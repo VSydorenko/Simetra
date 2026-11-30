@@ -57,6 +57,26 @@ async function removedOwner() {
 }
 
 describe("ROW 22: the section holds the header of its owner", () => {
+  it("ROW 22: on a hidden tab the standing requirement shows the condition the gate gives it", async () => {
+    const h = setup({ mode: "manual" })
+    seed(h.fake, 1, 1)
+    h.fake.setLines(TASK, key(1), "lines", lines)
+    watch(h.core.view(section))
+    await settle()
+    h.fake.deliverAll()
+    await settle()
+    h.core.suspend()
+    const { epochs } = coreInternals(h.core)
+    h.core.commit(
+      (w) => w.apply(TASK, { rows: [], absent: [key(1)] }, epochs.next(), null),
+      h.core.token()
+    )
+    await settle()
+    expect(kinds(h)).toEqual(["owner-header"])
+    // Умову вкладки `sync()` бере з колонки шлюзу, а не з окремого переліку.
+    expect(stateOf(h)?.deferral).toBe("tab-hidden")
+  })
+
   it("ROW 22: the release of the other holders of the key does not hide the slot while the section holds it", async () => {
     const h = setup()
     seed(h.fake, 1, 1)

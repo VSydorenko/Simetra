@@ -82,6 +82,7 @@ import {
   type SignalRead,
 } from "./receiver"
 import { createScheduler } from "./scheduler"
+import { HIDDEN_TAB } from "./sync/admission"
 import {
   createRegistry,
   required,
@@ -2581,7 +2582,6 @@ export function createCore(options: {
   // таблиці — лише там, де одного місця в `main` немає: хвиля приєднання
   // (`fireWave`: такт на прихованій вкладці не йде, читає лише видимі
   // вигляди) і довіра після гідратації (`readHydrated` читає лише видимий).
-  const TAB_GATED: ReadonlySet<RequirementKind> = new Set(["channel-rejoin"])
   const VISIBILITY_GATED: ReadonlySet<RequirementKind> = new Set([
     "channel-rejoin",
     "hydration-trust",
@@ -2745,7 +2745,9 @@ export function createCore(options: {
         // читання — сам виклик (умова `hydrating`, рішення архітекторки).
         if (r.kind === "hydration-trust" && hydration === "hydrated")
           return "hydrating"
-        if (gate.tabHidden() && (TAB_GATED.has(r.kind) || inRetry))
+        // Умову вкладки дає колонка «Прихована й невидима» шлюзу, а не окремий
+        // перелік: що шлюз відкладає, те `sync()` і показує.
+        if (gate.tabHidden() && (HIDDEN_TAB[r.kind] === "defer" || inRetry))
           return "tab-hidden"
         if (!readable && VISIBILITY_GATED.has(r.kind)) return "target-invisible"
         if (promised([r], flights, queued)) return "promised"
