@@ -1686,7 +1686,6 @@ export async function rereadKey(
   )
   if (!isPermit(admitted)) return
   const o = ctx.objectOf(object)
-  const token = session.token()
   // Запитувач і строк — поля польоту (Р-SK2-2): «покликано» спільне для строку
   // й осідання, тож пізня відповідь після строку проходить прохід без
   // запитувача (Р-SK2-9).
@@ -1702,6 +1701,7 @@ export async function rereadKey(
   const flight = admitted.flight({
     lease,
     kind: "keys",
+    token: session.token(),
     requester,
     deadlineMs: REREAD_TIMEOUT_MS,
     done: { fired: false },
@@ -1719,6 +1719,7 @@ export async function rereadKey(
   void session
     .sleep(required(flight.deadlineMs, "its deadline"), limit.signal)
     .then(() => {
+      const token = required(flight.token, "its token")
       if (required(flight.done, "its reply mark").fired || !token.valid) return
       session.commit(
         (scope) => reply({ kind: "failed" }, scope),
@@ -1752,11 +1753,11 @@ export async function rereadKey(
       },
     ],
     {
-      token,
+      token: required(flight.token, "its token"),
       what: `reread ${o.name}`,
       // Токен ключа недійсний: області запису немає, журналу пізньої
       // відповіді теж (як на `main`).
-      quiet: () => !token.valid,
+      quiet: () => !required(flight.token, "its token").valid,
       // Шлюз відповіді — той самий, що в `Writer.apply`: епохи частин і
       // рядків; відкинута відповідь не пише нічого.
       gate: () => {
