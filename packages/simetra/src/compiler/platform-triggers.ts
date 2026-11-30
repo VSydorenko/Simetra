@@ -160,6 +160,8 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
       carrierFns.propagate,
       carriers.propagateInsert
     ),
+    // Переприв'язування (Р-К1-8): своя функція таблиці-джерела ланцюжка
+    entry("carriers", "carriers", carrierFns.rebind, carriers.rebind),
     // Ієрархія (спека П4 §6.6): обидва тригери кличуть одну функцію таблиці
     entry("hierarchy", "mechanics", hierarchy.fn, hierarchy.insert),
     entry("hierarchy", "mechanics", hierarchy.fn, hierarchy.update),

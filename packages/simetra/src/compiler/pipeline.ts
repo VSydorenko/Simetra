@@ -100,6 +100,7 @@ import { buildLanguageStateUnits } from "./language-state-units"
 import { buildMechanicsUnits } from "./mechanics-units"
 import { buildKeyUnits } from "./key-units"
 import { buildCarrierUnits } from "./rights/carrier-units"
+import { buildRebindUnits } from "./rights/rebind-units"
 import { buildCommandUnits } from "./rights/command-units"
 import { buildEffectsUnits } from "./rights/effects-units"
 import { buildInvitationUnits } from "./rights/invitation-units"
@@ -853,6 +854,19 @@ export async function runStages(
       module,
       parse
     ),
+    ...buildRebindUnits({
+      contracts: {
+        rights,
+        roles,
+        users,
+        membershipSources: sources.membershipSources,
+      },
+      bindings: stage3.bindings,
+      physical,
+      provider: stage1.project.database.provider,
+      module,
+      parse,
+    }),
     ...buildRightsUnits(
       rightsInputs,
       physical,

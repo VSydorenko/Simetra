@@ -11,7 +11,7 @@ import {
   type ObjectTable,
 } from "simetra/model"
 import { mainTableOf, type CarrierContract } from "../contracts"
-import { diagnostic, type Diagnostic } from "../diagnostics"
+import { compareStrings, diagnostic, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
 import type { ResolvedReference } from "../stages/identity"
 import {
@@ -371,6 +371,28 @@ export function bindingValue(
  * правила розійшлося б із копіями, які стадія 3 вже поклала.
  */
 export type ObjectBinding = BindingChain<string>
+
+/**
+ * Ланцюжкові нащадки кожного виду за id (Р-К1-8): вид лежить на ланцюжку
+ * нащадка вище за його перший крок. Транзитивне замикання вже записане в
+ * кроках ланцюжків стадії 3 — другого обходу графа немає. Контейнер нащадків
+ * не має: ланцюжок кінчається на ньому, тож він лише ціль кроку. Нащадки — у
+ * порядку id: генератор впорядковує їх за міткою сам.
+ */
+export function bindingDescendants(
+  bindings: ReadonlyMap<string, ObjectBinding>
+): Map<string, string[]> {
+  const descendants = new Map<string, string[]>()
+  for (const [id, binding] of [...bindings].sort(([a], [b]) =>
+    compareStrings(a, b)
+  )) {
+    if (!binding.ok) continue
+    for (const hop of binding.hops.slice(1)) {
+      descendants.set(hop.object, [...(descendants.get(hop.object) ?? []), id])
+    }
+  }
+  return descendants
+}
 
 /**
  * Прив'язка об'єкта в контракті: контейнер — кінцевий, носій — колонка

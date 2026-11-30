@@ -1,0 +1,137 @@
+import { beforeAll, describe, expect, it } from "vitest"
+import type { CompiledModel } from "simetra/compiler"
+import { carrierTriggerNames } from "../rights/carrier-units"
+import type { SqlUnit } from "../sql/units"
+import { compileRights, containerChain, withRoles } from "./fixtures/rights"
+import {
+  bodyShape,
+  expectedFunction,
+  loadShapeParsers,
+  tree,
+} from "./fixtures/sql-shape"
+import { expectClean } from "./helpers"
+
+beforeAll(loadShapeParsers)
+
+/** Байти імені: Postgres порівнює імена тригерів побайтно (`strcmp`). */
+const bytes = (name: string) => Buffer.from(name, "utf8")
+
+// Таблиця з 42 байтів до мітки довжини 20 вміщується цілою; довша
+// обрізається. Останній збережений байт — цифра: мітка іншої довжини
+// зсунула б межу обрізання, і на цифрі (`1` < `_`) поширення стало б
+// раніше.
+const TRUNCATED = `rebind_${"x".repeat(34)}1_truncated_tail_9`
+const NAMES = [
+  "task",
+  "x".repeat(42),
+  `${"x".repeat(41)}7`,
+  TRUNCATED,
+  `${"y".repeat(62)}3`,
+  `задача_${"ж".repeat(20)}5`,
+]
+
+describe("carrierTriggerNames: the rebind trigger", () => {
+  // І14: тригери одного моменту Postgres запускає за іменем — відмова
+  // переприв'язування мусить іти раніше за каскад копій.
+  it.each(NAMES)("%s: sorts before the propagation trigger", (table) => {
+    const names = carrierTriggerNames({ schema: "public", name: table })
+    expect(bytes(names.rebind).length).toBeLessThanOrEqual(63)
+    expect(Buffer.compare(bytes(names.rebind), bytes(names.propagate))).toBe(-1)
+  })
+
+  it("keeps the same truncated table prefix as the propagation trigger", () => {
+    expect(carrierTriggerNames({ schema: "public", name: TRUNCATED })).toEqual(
+      expect.objectContaining({
+        rebind: `rebind_${"x".repeat(34)}1_simetra_carriers_bnd`,
+        propagate: `rebind_${"x".repeat(34)}1_simetra_carriers_out`,
+      })
+    )
+  })
+})
+
+describe("buildRebindUnits", () => {
+  let model: CompiledModel
+  beforeAll(async () => {
+    const result = await compileRights(withRoles(containerChain()))
+    expectClean(result)
+    model = result.model!
+  })
+
+  const unit = (identity: string): SqlUnit => {
+    const found = model.sqlUnits.find((u) => u.identity === identity)
+    expect(found, identity).toBeDefined()
+    return found!
+  }
+
+  // Р-К1-8: тригер — на кожному виді з ланцюжковими нащадками; контейнер
+  // (`project`) і лист (`note`) його не мають.
+  it("puts the trigger on every kind with chained descendants", () => {
+    expect(
+      model.sqlUnits
+        .filter((u) => u.class === "trigger" && u.name?.endsWith("_bnd"))
+        .map((u) => u.identity)
+    ).toEqual([
+      "trigger:public.reply.reply_simetra_carriers_bnd",
+      "trigger:public.task.task_simetra_carriers_bnd",
+      "trigger:public.task_comment.task_comment_simetra_carriers_bnd",
+    ])
+  })
+
+  // І10: умова — кон'юнкція реквізиту й носія; у прямої прив'язки це одна
+  // колонка.
+  it.each([
+    [
+      "task_comment",
+      "(OLD.task_id IS DISTINCT FROM NEW.task_id) AND (OLD.task_id_project_id IS DISTINCT FROM NEW.task_id_project_id)",
+    ],
+    ["task", "OLD.project_id IS DISTINCT FROM NEW.project_id"],
+  ])(
+    "%s: AFTER UPDATE when both the binding attribute and the carrier change",
+    (table, when) => {
+      expect(
+        unit(`trigger:public.${table}.${table}_simetra_carriers_bnd`).tree
+      ).toEqual(
+        tree(
+          `CREATE TRIGGER ${table}_simetra_carriers_bnd AFTER UPDATE ON public.${table} FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION public.${table}_simetra_carriers_bnd();`
+        )
+      )
+    }
+  )
+
+  // І8, І11: поза контекстом команди тіло виходить до функцій прав; кожен
+  // нащадок — `update@any` у контейнері чи на рівні скоупу, в обох станах.
+  it("leaves outside a command and demands update@any on every descendant before and after", () => {
+    const side = (row: string, label: string) =>
+      `(${row}.task_id_project_id = ANY (ARRAY(SELECT simetra.rights_container('update', '${label}', 'any', NULL))) OR ${row}.org_id = ANY (ARRAY(SELECT simetra.rights_any('update', '${label}'))))`
+    const check = (label: string) => [
+      `  IF (${side("OLD", label)} AND ${side("NEW", label)}) IS NOT TRUE THEN`,
+      `    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'command.forbidden', DETAIL = 'no-right', HINT = '${label}';`,
+      "  END IF;",
+    ]
+    expect(
+      bodyShape(unit("function:public.task_comment_simetra_carriers_bnd()").sql)
+    ).toEqual(
+      bodyShape(
+        expectedFunction(
+          "public.task_comment_simetra_carriers_bnd",
+          [
+            "DECLARE",
+            "  v_action text;",
+            "BEGIN",
+            "  SELECT c.action INTO v_action FROM simetra.command_current() AS c;",
+            "  IF v_action IS NULL THEN",
+            "    RETURN NULL;",
+            "  END IF;",
+            ...check("note"),
+            ...check("reply"),
+            "  RETURN NULL;",
+            "END",
+          ].join("\n")
+        )
+      )
+    )
+    expect(
+      unit("function:public.task_comment_simetra_carriers_bnd()").sql
+    ).toMatch(/LANGUAGE plpgsql SECURITY DEFINER\nSET search_path = ''\n/)
+  })
+})
