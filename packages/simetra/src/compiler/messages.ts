@@ -3565,8 +3565,28 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Відкрита самореєстрація дає змогу будь-кому з Інтернету стати дійсним користувачем: йому відкрито об'єкти для кожного користувача (${p.objects || "немає"}) і гранти ролей everyUser (${p.roles || "немає"})`,
     hint: {
-      en: "Check that these objects and grants are meant for anyone, or set selfSignUp to false.",
-      uk: "Переконайтеся, що ці об'єкти й гранти призначено для будь-кого, або вимкніть selfSignUp.",
+      en: "Check that these objects and grants are meant for anyone and list them in selfSignUpAccepted, or set selfSignUp to false.",
+      uk: "Переконайтеся, що ці об'єкти й гранти призначено для будь-кого, і перелічіть їх у selfSignUpAccepted, або вимкніть selfSignUp.",
+    },
+  },
+  "project.self-sign-up-role": {
+    en: (p) =>
+      `selfSignUpAccepted names ${p.kind} "${p.name}" as the role of a grant, but only a role of the everyUser level gives grants to anyone`,
+    uk: (p) =>
+      `selfSignUpAccepted називає ${p.kind} "${p.name}" роллю гранту, але гранти будь-кому дає лише роль рівня everyUser`,
+    hint: {
+      en: "Name a Role with assignedOn everyUser, or remove the entry.",
+      uk: "Назвіть Role з assignedOn everyUser або приберіть запис.",
+    },
+  },
+  "project.self-sign-up-stale": {
+    en: (p) =>
+      `selfSignUpAccepted accepts ${p.entry}, but nothing open to every signed-in user matches it: the entry would silently accept such openness when it appears`,
+    uk: (p) =>
+      `selfSignUpAccepted приймає ${p.entry}, але нічого відкритого кожному користувачу йому не відповідає: запис мовчки прийняв би таку відкритість, коли вона з'явиться`,
+    hint: {
+      en: "Remove the entry (or the actions it no longer matches); accept the openness again when it returns.",
+      uk: "Приберіть запис (чи дії, яким уже нічого не відповідає); прийміть відкритість знову, коли вона повернеться.",
     },
   },
   "rights.ownership-target": {
@@ -4054,42 +4074,50 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   // (`scopes` — причина, `at` — pointer, `table` — ключ). Усі — «вхід непридатний».
   "operation.input-invalid": {
     en: (p) =>
-      p.scopes !== undefined
-        ? `The scopes input ${
-            p.scopes === "target"
-              ? "is allowed only with the scopeKinds collection of Project"
-              : p.scopes === "table-unknown"
-                ? `names ${p.table}, which is not a CustomTable of the project`
-                : `names ${p.table}, which already declares its scope: changing a scope is another operation`
-          } (at ${p.at}); nothing was changed`
-        : p.at === undefined
-          ? "The operation needs metadata that compiles without errors; nothing was changed"
-          : `The operation input must not carry "id" (at ${p.at}): ids are assigned by the operation; nothing was changed`,
+      p.objects !== undefined
+        ? `The objects input is allowed only with the scopeKinds collection of Project (at ${p.at}); nothing was changed`
+        : p.scopes !== undefined
+          ? `The scopes input ${
+              p.scopes === "target"
+                ? "is allowed only with the scopeKinds collection of Project"
+                : p.scopes === "table-unknown"
+                  ? `names ${p.table}, which is not a CustomTable of the project`
+                  : `names ${p.table}, which already declares its scope: changing a scope is another operation`
+            } (at ${p.at}); nothing was changed`
+          : p.at === undefined
+            ? "The operation needs metadata that compiles without errors; nothing was changed"
+            : `The operation input must not carry "id" (at ${p.at}): ids are assigned by the operation; nothing was changed`,
     uk: (p) =>
-      p.scopes !== undefined
-        ? `Вхід scopes ${
-            p.scopes === "target"
-              ? "дозволено лише з колекцією scopeKinds проєкту"
-              : p.scopes === "table-unknown"
-                ? `називає ${p.table}, якої немає серед CustomTable проєкту`
-                : `називає ${p.table}, що вже оголошує скоуп: зміна скоупу — інша операція`
-          } (у ${p.at}); нічого не змінено`
-        : p.at === undefined
-          ? "Операція потребує метаданих, що компілюються без помилок; нічого не змінено"
-          : `Вхід операції не повинен містити "id" (у ${p.at}): id призначає операція; нічого не змінено`,
+      p.objects !== undefined
+        ? `Вхід objects дозволено лише з колекцією scopeKinds проєкту (у ${p.at}); нічого не змінено`
+        : p.scopes !== undefined
+          ? `Вхід scopes ${
+              p.scopes === "target"
+                ? "дозволено лише з колекцією scopeKinds проєкту"
+                : p.scopes === "table-unknown"
+                  ? `називає ${p.table}, якої немає серед CustomTable проєкту`
+                  : `називає ${p.table}, що вже оголошує скоуп: зміна скоупу — інша операція`
+            } (у ${p.at}); нічого не змінено`
+          : p.at === undefined
+            ? "Операція потребує метаданих, що компілюються без помилок; нічого не змінено"
+            : `Вхід операції не повинен містити "id" (у ${p.at}): id призначає операція; нічого не змінено`,
     hint: {
       en: (p) =>
-        p.scopes !== undefined
-          ? "Use scopes only when adding a scope kind to Project, and name only CustomTables that have no scope yet."
-          : p.at === undefined
-            ? "Fix the errors reported with this diagnostic (simetra fix handles missing ids and physical names), then repeat the operation."
-            : "Remove the id from the input; a new element gets a fresh id that is never reused.",
+        p.objects !== undefined
+          ? "Use objects only when adding a scope kind to Project; create other objects with create."
+          : p.scopes !== undefined
+            ? "Use scopes only when adding a scope kind to Project, and name only CustomTables that have no scope yet."
+            : p.at === undefined
+              ? "Fix the errors reported with this diagnostic (simetra fix handles missing ids and physical names), then repeat the operation."
+              : "Remove the id from the input; a new element gets a fresh id that is never reused.",
       uk: (p) =>
-        p.scopes !== undefined
-          ? "Використовуйте scopes лише при додаванні виду скоупу в проєкт і називайте лише CustomTable без скоупу."
-          : p.at === undefined
-            ? "Виправте помилки, наведені поряд із цією діагностикою (відсутні id і фізичні імена лагодить simetra fix), і повторіть операцію."
-            : "Приберіть id із входу; новий елемент отримує свіжий id, який ніколи не перевикористовується.",
+        p.objects !== undefined
+          ? "Використовуйте objects лише при додаванні виду скоупу в проєкт; інші об'єкти створюйте через create."
+          : p.scopes !== undefined
+            ? "Використовуйте scopes лише при додаванні виду скоупу в проєкт і називайте лише CustomTable без скоупу."
+            : p.at === undefined
+              ? "Виправте помилки, наведені поряд із цією діагностикою (відсутні id і фізичні імена лагодить simetra fix), і повторіть операцію."
+              : "Приберіть id із входу; новий елемент отримує свіжий id, який ніколи не перевикористовується.",
     },
   },
   "operation.target-not-found": {
@@ -5920,6 +5948,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "The connection itself worked; the failure happened during the database work. The text of the driver error is withheld because it may carry credentials; look up the SQLSTATE, or rerun after fixing the database.",
       uk: "Саме підключення вдалося; збій стався під час роботи з базою. Текст помилки драйвера приховано, бо він може нести облікові дані; знайдіть SQLSTATE або повторіть після виправлення бази.",
+    },
+  },
+  "data.scope-unspecified": {
+    en: (p) =>
+      `The create of ${p.object} names no ${p.attribute}, and the user is a member of ${p.scopes} scopes of kind "${p.scopeKind}": the scope of the new row is not specified. Nothing was written.`,
+    uk: (p) =>
+      `Створення ${p.object} не називає ${p.attribute}, а користувач — учасник ${p.scopes} скоупів виду "${p.scopeKind}": скоуп нового рядка не вказано. Нічого не записано.`,
+    hint: {
+      en: (p) =>
+        `Pass values.${p.attribute} with the scope of the new row; it is taken by itself only when the user is a member of exactly one scope of the kind.`,
+      uk: (p) =>
+        `Передайте values.${p.attribute} зі скоупом нового рядка; сам він береться лише тоді, коли користувач — учасник рівно одного скоупу виду.`,
     },
   },
   "roles.create-role-denied": {

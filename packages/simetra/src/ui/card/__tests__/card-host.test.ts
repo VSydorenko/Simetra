@@ -341,6 +341,31 @@ const enabledWrites = (c: HTMLElement) =>
   WRITES.filter((k) => button(c, k)?.disabled === false)
 
 describe("CardHost — показ", () => {
+  // Маркери стану подання (спека «Споживач поза монорепо» §5.5)
+  it("data-view-state і data-writes на області картки: ready й idle для прочитаного рядка", async () => {
+    const o = await opened()
+    expect(card(o.c).getAttribute("data-view-state")).toBe("ready")
+    expect(card(o.c).getAttribute("data-writes")).toBe("idle")
+    // Внутрішні області картки маркерів не мають
+    expect(
+      o.c.querySelector('[data-region="card-actions"][data-view-state]')
+    ).toBeNull()
+  })
+
+  it("data-writes стає pending, поки запис у дорозі, і знову idle після відповіді", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    o.wire.hold = true
+    click(o.c, "action.save")
+    await flush()
+    expect(draftState(o.c)).toBe("saving")
+    expect(card(o.c).getAttribute("data-writes")).toBe("pending")
+    act(() => o.wire.release())
+    await flush()
+    expect(card(o.c).getAttribute("data-writes")).toBe("idle")
+    expect(card(o.c).getAttribute("data-view-state")).toBe("ready")
+  })
+
   it("шапка в порядку каталогу; редаговане лише з update: true; ТЧ лише для читання в порядку номера рядка", async () => {
     // `status` без права зміни: той самий перерахування, але показ.
     const locked = {

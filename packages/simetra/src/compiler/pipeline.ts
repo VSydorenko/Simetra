@@ -1302,7 +1302,8 @@ export async function runStages(
     ...selfSignUpWarnings(
       { access, rights, roles, rightsProjection: projection.rows },
       stage1.objects,
-      stage1.project
+      stage1.project,
+      stage2.references
     ),
   ])
   return {

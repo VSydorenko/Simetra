@@ -132,10 +132,18 @@ export async function settle(
   log: ReturnType<typeof watchDataFn>,
   expected: number
 ): Promise<void> {
+  // Маркери подання (спека «Споживач поза монорепо» §5.5) замість здогадки за
+  // таймером: гідратація скінчилась, вибірка готова, записів у дорозі немає
+  await page
+    .locator(
+      'html[data-hydrated] [data-region="list"][data-view-state="ready"][data-writes="idle"]'
+    )
+    .waitFor()
   await expect
     .poll(async () => (await log.flush(), log.calls.length))
     .toBe(expected)
-  // Тиша: жодного запиту понад очікуване й після паузи
+  // Пауза лишається лише для негативної перевірки: жодного запиту понад
+  // очікуване (маркер не бачить запиту, якого не було)
   await page.waitForTimeout(1_500)
   await log.flush()
   expect(log.calls).toHaveLength(expected)

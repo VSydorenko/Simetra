@@ -355,14 +355,14 @@ export type RoleAssignedOn = z.infer<typeof roleAssignedOnSchema>
 /**
  * Шапка декларацій прав: без PG-схеми, скоупу й фізичного імені — у базі
  * набір і роль живуть лише в згенерованій проєкції, а в даних їх називає
- * UUID. `title`/`description` відкладено до матриці ролей (П4,
- * спека прав §4.1).
+ * UUID. `title` — необов'язкова назва для екрана призначення (без
+ * значення за замовчуванням: хеш проєкту без неї не змінюється);
+ * `description` відкладено (спека «Споживач поза монорепо» §5.4).
  */
 const rightsDeclarationHeader = z.object(objectHeaderShape).omit({
   schema: true,
   scope: true,
   physicalName: true,
-  title: true,
   description: true,
 }).shape
 
