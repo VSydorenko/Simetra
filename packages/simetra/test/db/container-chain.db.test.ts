@@ -60,6 +60,19 @@ const COMMENT_COPY = "task_id_space_id"
 
 const SPACE = { kind: "Catalog", name: "Space" }
 
+const NUMBERED_TASK_FILE = "documents/NumberedTask/NumberedTask.meta.json"
+const NUMBERED_COMMENT_FILE =
+  "catalogs/NumberedComment/NumberedComment.meta.json"
+
+/** Задача й коментар ланцюжка: таблиці, що їх пишуть сценарії І7. */
+interface Chain {
+  task: string
+  comment: string
+}
+const PLAIN: Chain = { task: "task", comment: "task_comment" }
+/** Типова нумерація з періодом — генерована колонка в унікальному ключі. */
+const NUMBERED: Chain = { task: "numbered_task", comment: "numbered_comment" }
+
 /**
  * Контейнер `Space` замість `Project`: проєкт прив'язаний до простору, задача
  * — до проєкту, коментар — до задачі. Роль простору читає коментарі.
@@ -81,6 +94,37 @@ async function chainModel(): Promise<CompiledModel> {
       // сторонній замок сховав би відсутність `FOR SHARE` у тригері виведення.
       [TASK_FILE]: { containerBinding: "project", numberPeriodicity: "None" },
       [COMMENT_FILE]: { containerBinding: "task" },
+      // Та сама пара з типовою нумерацією: замок ключа задачі там справжній,
+      // і І7 тримає лише порядок «спершу переприв'язування».
+      [NUMBERED_TASK_FILE]: {
+        id: uuid(7643),
+        kind: "Document",
+        name: "NumberedTask",
+        physicalName: NUMBERED.task,
+        kindLabel: NUMBERED.task,
+        scope: "org",
+        containerBinding: "project",
+        attributes: [
+          refAttribute(7644, "project", "project_id", {
+            kind: "Catalog",
+            name: "Project",
+          }),
+        ],
+      },
+      [NUMBERED_COMMENT_FILE]: catalog(
+        uuid(7645),
+        "NumberedComment",
+        NUMBERED.comment,
+        {
+          containerBinding: "task",
+          attributes: [
+            refAttribute(7646, "task", "task_id", {
+              kind: "Document",
+              name: "NumberedTask",
+            }),
+          ],
+        }
+      ),
       [ROLE_FILE("ProjectLead")]: null,
       [ROLE_FILE("SpaceLead")]: role(
         SPACE_LEAD_ID,
@@ -93,6 +137,17 @@ async function chainModel(): Promise<CompiledModel> {
     })
   )
   expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+  // Без періоду в унікальному ключі нумерований випадок мовчки збігся б з
+  // простим: генерована колонка ключа — те, що робить його іншим.
+  const numbered = result.model!.physical.tables.find(
+    (t) => t.name === NUMBERED.task
+  )!
+  const generated = new Set(
+    numbered.columns.filter((c) => c.generated !== undefined).map((c) => c.name)
+  )
+  expect(
+    numbered.uniques.some((u) => u.columns.some((c) => generated.has(c)))
+  ).toBe(true)
   return result.model!
 }
 
@@ -128,8 +183,15 @@ async function valueOf(
   return rows[0]?.v
 }
 
-/** Новий проєкт простору `space` з задачею, закомічені; ключі — `P<key>`, `T<key>`. */
-async function committedChain(key: string, space: string): Promise<void> {
+/**
+ * Новий проєкт простору `space` з задачею таблиці `chain.task`, закомічені;
+ * ключі — `P<key>`, `T<key>`.
+ */
+async function committedChain(
+  key: string,
+  space: string,
+  chain: Chain
+): Promise<void> {
   const client = await connect()
   try {
     ids[`P${key}`] = randomUUID()
@@ -139,7 +201,7 @@ async function committedChain(key: string, space: string): Promise<void> {
       [ids[`P${key}`], ids.A, ids[space]]
     )
     await client.query(
-      "INSERT INTO public.task (id, org_id, date, project_id) VALUES ($1, $2, now(), $3)",
+      `INSERT INTO public.${chain.task} (id, org_id, date, project_id) VALUES ($1, $2, now(), $3)`,
       [ids[`T${key}`], ids.A, ids[`P${key}`]]
     )
   } finally {
@@ -390,10 +452,10 @@ describe("a comment inserted while its project is rebound (two sessions)", () =>
   const pidOf = async (c: pg.Client) =>
     (await c.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!
       .pid
-  const insertComment = (c: pg.Client, key: string) => {
+  const insertComment = (c: pg.Client, key: string, chain: Chain) => {
     ids[`C${key}`] = randomUUID()
     return c.query(
-      "INSERT INTO public.task_comment (id, org_id, task_id) VALUES ($1, $2, $3)",
+      `INSERT INTO public.${chain.comment} (id, org_id, task_id) VALUES ($1, $2, $3)`,
       [ids[`C${key}`], ids.A, ids[`T${key}`]]
     )
   }
@@ -403,11 +465,11 @@ describe("a comment inserted while its project is rebound (two sessions)", () =>
       ids.S2,
     ])
   /** Закомічений стан: копії задачі й коментаря ланцюжка `key`. */
-  const committed = async (key: string) => ({
-    task: await valueOf(observer, "task", TASK_COPY, ids[`T${key}`]!),
+  const committed = async (key: string, chain: Chain) => ({
+    task: await valueOf(observer, chain.task, TASK_COPY, ids[`T${key}`]!),
     comment: await valueOf(
       observer,
-      "task_comment",
+      chain.comment,
       COMMENT_COPY,
       ids[`C${key}`]!
     ),
@@ -439,29 +501,61 @@ describe("a comment inserted while its project is rebound (two sessions)", () =>
     }
   }
 
-  it("the comment inserted first: the rebinding waits for it and moves its copy", async () => {
-    await committedChain("i", "S1")
-    const state = await race(
-      { client: a, run: () => insertComment(a, "i") },
-      { client: b, run: () => rebind(b, "i") }
-    )
-    expect({ state, ...(await committed("i")) }).toEqual({
-      state: "blocked",
-      task: ids.S2,
-      comment: ids.S2,
-    })
-  })
+  // Тайм-аут тесту більший за бюджет опитування `blockedOrDone` (10 с):
+  // інакше Vitest обірвав би тест раніше, ніж той назве зависання.
+  const RACE_TIMEOUT = 30_000
 
-  it("the rebinding first: the insert waits for it and reads the new binding", async () => {
-    await committedChain("r", "S1")
-    const state = await race(
-      { client: b, run: () => rebind(b, "r") },
-      { client: a, run: () => insertComment(a, "r") }
-    )
-    expect({ state, ...(await committed("r")) }).toEqual({
-      state: "blocked",
-      task: ids.S2,
-      comment: ids.S2,
-    })
-  })
+  it(
+    "the comment inserted first: the rebinding waits for it and moves its copy",
+    async () => {
+      await committedChain("i", "S1", PLAIN)
+      const state = await race(
+        { client: a, run: () => insertComment(a, "i", PLAIN) },
+        { client: b, run: () => rebind(b, "i") }
+      )
+      expect({ state, ...(await committed("i", PLAIN)) }).toEqual({
+        state: "blocked",
+        task: ids.S2,
+        comment: ids.S2,
+      })
+    },
+    RACE_TIMEOUT
+  )
+
+  it(
+    "the rebinding first: the insert waits for it and reads the new binding",
+    async () => {
+      await committedChain("r", "S1", PLAIN)
+      const state = await race(
+        { client: b, run: () => rebind(b, "r") },
+        { client: a, run: () => insertComment(a, "r", PLAIN) }
+      )
+      expect({ state, ...(await committed("r", PLAIN)) }).toEqual({
+        state: "blocked",
+        task: ids.S2,
+        comment: ids.S2,
+      })
+    },
+    RACE_TIMEOUT
+  )
+
+  // Нумерована задача: вставка коментаря чекає й на замок ключа задачі, тож
+  // стан «blocked» тут нічого не розрізняє — розрізняє закомічена копія
+  // коментаря, яку виведення бере з задачі під `FOR SHARE`.
+  it(
+    "a numbered task, the rebinding first: the comment copy follows the new binding",
+    async () => {
+      await committedChain("n", "S1", NUMBERED)
+      const state = await race(
+        { client: b, run: () => rebind(b, "n") },
+        { client: a, run: () => insertComment(a, "n", NUMBERED) }
+      )
+      expect({ state, ...(await committed("n", NUMBERED)) }).toEqual({
+        state: "blocked",
+        task: ids.S2,
+        comment: ids.S2,
+      })
+    },
+    RACE_TIMEOUT
+  )
 })
