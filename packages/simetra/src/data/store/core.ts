@@ -45,6 +45,15 @@ import {
   type Flight,
   type Permit,
 } from "./sync/flight"
+import {
+  createKeyQueue,
+  flightInvalidated,
+  flightSettled,
+  isKeyQueued,
+  keysQueued,
+  keysTaken,
+  queuedKeyCount,
+} from "./sync/key-queue"
 import { settlePass, type SettleEntry } from "./sync/settle-pass"
 import {
   createTargetState,
@@ -1264,6 +1273,7 @@ export function createCore(options: {
         .map((a) => a.name),
       rows,
       sections: createSectionStore({ object: name, session, rows }),
+      keyQueue: undefined,
     })
   }
   const objectOf = (name: ObjectName): ObjectState => {
@@ -1438,14 +1448,9 @@ export function createCore(options: {
    * `readKeys`. Результат пишеться лише для ключів, що на мить `commit` мають
    * власника (§8.4): звільнений вигляд рядка не повертає.
    */
-  const tails = new Map<
-    ObjectState,
-    { pending: Set<Key>; flying: readonly Key[] | undefined; gen: number }
-  >()
-
   function runTail(o: ObjectState) {
-    const tail = tails.get(o)
-    if (tail === undefined || tail.flying !== undefined) return
+    const queue = o.keyQueue
+    if (queue === undefined || queue.flying !== undefined) return
     const tailCause = {
       reason: "requirement",
       requirement: "row-unfinished",
@@ -1454,12 +1459,12 @@ export function createCore(options: {
     // Закриття судить шлюз (§5.3): ключі лишаються в черзі хвоста.
     const admitted = source.admit(tailCause, tailTarget, "K3")
     if (!isPermit(admitted)) return
-    const keys = [...tail.pending]
-    tail.pending.clear()
-    if (keys.length === 0) return
-    tail.flying = keys
-    const gen = tail.gen
-    const token = session.childToken(() => tail.gen === gen)
+    const taken = keysTaken(queue)
+    o.keyQueue = taken
+    const keys = taken.flying
+    if (keys === undefined) return
+    const gen = taken.gen
+    const token = session.childToken(() => o.keyQueue?.gen === gen)
     const lease = source.lease()
     // Мутації самотесту: політ підроблено чи взято з тестового входу, шлюз
     // його не видавав, тож епоху старту йому дає шлях.
@@ -1546,19 +1551,13 @@ export function createCore(options: {
         () => settleTail(undefined)
       )
       .finally(() => {
-        tail.flying = undefined
+        if (o.keyQueue !== undefined) o.keyQueue = flightSettled(o.keyQueue)
         runTail(o)
       })
   }
 
   function scheduleTail(o: ObjectState, keys: readonly Key[]) {
-    const tail = tails.get(o) ?? {
-      pending: new Set<Key>(),
-      flying: undefined,
-      gen: 0,
-    }
-    tails.set(o, tail)
-    for (const key of keys) tail.pending.add(key)
+    o.keyQueue = keysQueued(o.keyQueue ?? createKeyQueue(), keys)
     runTail(o)
   }
 
@@ -1623,7 +1622,7 @@ export function createCore(options: {
     rowViews.clear()
     dirtySections.clear()
     dirtyObjects.clear()
-    tails.clear()
+    for (const o of objects.values()) o.keyQueue = undefined
     purges.clear()
     scheduled.clear()
     wave = undefined
@@ -1635,10 +1634,7 @@ export function createCore(options: {
   // Хвіст у польоті під час purge: його відповідь могла нести рядок, якого на
   // мить purge у сховищі не було (П12); ключі перечитуються наново.
   function invalidateTail(o: ObjectState) {
-    const tail = tails.get(o)
-    if (tail === undefined) return
-    tail.gen++
-    for (const key of tail.flying ?? []) tail.pending.add(key)
+    if (o.keyQueue !== undefined) o.keyQueue = flightInvalidated(o.keyQueue)
   }
 
   const purges = new Map<ObjectName, number>()
@@ -2770,8 +2766,8 @@ export function createCore(options: {
       ])
     )
     for (const o of objects.values()) {
-      const tail = tails.get(o)
-      const flying = new Set(tail?.flying ?? [])
+      const queue = o.keyQueue
+      const flying = new Set(queue?.flying ?? [])
       // Рядок читає таймер вигляду-власника його об'єкта: строк рядка —
       // найраніший строк такого вигляду (той самий вибір цілей, що й у
       // таймерів `main`), а не причина черги.
@@ -2781,7 +2777,7 @@ export function createCore(options: {
       for (const key of o.rows.keys()) {
         const e = o.rows.get(key)!
         const retry = retries.get(`${o.name}\u0000${key.toLowerCase()}`)
-        const inTail = tail?.pending.has(key) === true || flying.has(key)
+        const inTail = isKeyQueued(queue, key)
         const requirements: SyncRequirement[] = []
         const { minVersion, hidden, epoch } = e.stale
         if (minVersion !== undefined)
@@ -2806,7 +2802,7 @@ export function createCore(options: {
         // Одне джерело черги ключа: хвіст writer і партії приймача, що чекають
         // польоту (single-flight), — разом, одним записом.
         const queued: SyncQueued[] =
-          tail?.pending.has(key) === true
+          queue?.pending.includes(key) === true
             ? [
                 {
                   kind: "keys",
@@ -2961,8 +2957,8 @@ export function createCore(options: {
         ...session.epochs.sizes(),
         revisions: views.revisions,
         rowViews: views.views,
-        tails: [...tails.values()].reduce(
-          (n, t) => n + t.pending.size + (t.flying?.length ?? 0),
+        tails: [...objects.values()].reduce(
+          (n, o) => n + queuedKeyCount(o.keyQueue),
           0
         ),
         purges: purges.size,
