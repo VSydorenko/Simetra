@@ -430,7 +430,8 @@ export async function runStages(
     stage1.objects,
     stage2.references,
     physical,
-    stage1.project
+    stage1.project,
+    stage3.bindings
   )
   const roles = roleContracts(stage1.objects, stage2.references)
   // Рівень ролі й вимоги дій видно лише на контрактах прав, а ті будуються
@@ -1375,7 +1376,8 @@ export function metadataRights(files: ReadonlyMap<string, string>):
       stage1.objects,
       stage2.references,
       stage3.physical,
-      stage1.project
+      stage1.project,
+      stage3.bindings
     )
     return {
       objects: stage1.objects.flatMap((o) =>

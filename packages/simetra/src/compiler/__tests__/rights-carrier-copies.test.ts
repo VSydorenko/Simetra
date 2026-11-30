@@ -11,11 +11,13 @@ import {
   TASK_FILE,
   TASK_HOURS_FILE,
   TASK_ID,
+  catalog,
   compileRights,
   policyDomain,
   refAttribute,
   regionDimension,
   singleTenantRights,
+  withRoles,
   type Layer,
 } from "./fixtures/rights"
 
@@ -298,6 +300,139 @@ describe("carrier copy rules", () => {
       "rights.carrier-column-taken",
       COMMENT_FILE,
       "/ownership/0",
+    ])
+  })
+})
+
+/**
+ * Ланцюжок `Level5` → … → `Level1` → `Project` (контейнер): `direct` — колонка
+ * прямої прив'язки `Level1`, `own(i)` — колонка реквізиту прив'язки `Level<i>`.
+ */
+function levels(direct: string, own: (level: number) => string): Layer {
+  const layer: Layer = {}
+  for (let i = 1; i <= 5; i++) {
+    layer[`catalogs/Level${i}/Level${i}.meta.json`] = catalog(
+      uuid(7630 + 2 * i),
+      `Level${i}`,
+      `level${i}`,
+      {
+        containerBinding: "up",
+        attributes: [
+          refAttribute(7631 + 2 * i, "up", i === 1 ? direct : own(i), {
+            kind: "Catalog",
+            name: i === 1 ? "Project" : `Level${i - 1}`,
+          }),
+        ],
+      }
+    )
+  }
+  return layer
+}
+
+// Спека прав контейнера §2 (Р-К1-3): ім'я копії — колонка реквізиту й кінцева
+// колонка прямої прив'язки, тож довжина стала на будь-якій глибині.
+describe("chain copy names", () => {
+  const long = (c: string, n: number) => c.repeat(n)
+  it.each([
+    {
+      name: "short columns",
+      direct: "project_id",
+      own: (i: number) => `up${i}_id`,
+      expected: [2, 3, 4, 5].map((i) => `up${i}_id_project_id`),
+    },
+    {
+      name: "long own and long direct columns",
+      direct: `${long("a", 56)}_l1_id`,
+      own: (i: number) => `${long("a", 56)}_l${i}_id`,
+      expected: Array(4).fill(`_${long("a", 56)}_l1_id`),
+    },
+    {
+      name: "short own and a long direct column",
+      direct: `${long("d", 58)}_id`,
+      own: (i: number) => `up${i}_id`,
+      expected: Array(4).fill(`u_${long("d", 58)}_id`),
+    },
+    {
+      name: "long own and a short direct column",
+      direct: "project_id",
+      own: (i: number) => `${long("o", 56)}_l${i}_id`,
+      expected: Array(4).fill(`${long("o", 52)}_project_id`),
+    },
+  ])("$name: levels 2…5", async ({ direct, own, expected }) => {
+    const result = await compileRights(withRoles(levels(direct, own)))
+    expectClean(result)
+    const copies = [2, 3, 4, 5].map((i) =>
+      copiesOf(tableOf(result, `level${i}`))
+    )
+    expect(copies.map((c) => c.map((copy) => copy.name))).toEqual(
+      expected.map((name) => [name])
+    )
+    for (const [i, [copy]] of copies.entries()) {
+      const level = i + 2
+      expect(Buffer.byteLength(copy!.name), copy!.name).toBeLessThanOrEqual(63)
+      // Копія читає значення прив'язки цілі: на рівні 2 — її колонку, вище —
+      // її копію.
+      expect(copy!.copyOf).toEqual({
+        table: { schema: "public", name: `level${level - 1}` },
+        column: level === 2 ? direct : expected[i - 1],
+        through: own(level),
+      })
+    }
+    // Рівень 2 — те саме ім'я, що копія шляху `[реквізит, реквізит цілі]`.
+    expect(expected[0]).toBe(makeObjectName(own(2), undefined, direct))
+  })
+
+  // Колонка цілі в 63 байти — найдовша законна: ціла як мітка `makeObjectName`
+  // вона не лишає місця під колонку кроку, тож ім'я дістає хеш пари.
+  const maxDirect = `${long("d", 60)}_id`
+  const maxNames = (
+    [
+      [2, "b7c3f32b"],
+      [3, "a30f6b81"],
+      [4, "879f4807"],
+      [5, "8decd987"],
+    ] as const
+  ).map(([i, hash]) => `up${i}_id_${long("d", 47)}_${hash}`)
+
+  it("a 63-byte direct column: levels 2…5 fit, differ and stay stable", async () => {
+    expect(Buffer.byteLength(maxDirect)).toBe(63)
+    const result = await compileRights(
+      withRoles(levels(maxDirect, (i) => `up${i}_id`))
+    )
+    expectClean(result)
+    const names = [2, 3, 4, 5].map(
+      (i) => copiesOf(tableOf(result, `level${i}`))[0]!.name
+    )
+    for (const name of names) {
+      expect(Buffer.byteLength(name), name).toBeLessThanOrEqual(63)
+    }
+    expect(new Set(names).size).toBe(4)
+    expect(names).toEqual(maxNames)
+  })
+
+  it("a 63-byte target column of an ownership path: the copy fits and stays stable", async () => {
+    const result = await compileRights(
+      withRoles({
+        [TASK_FILE]: {
+          ownership: ["assignee"],
+          attributes: [
+            refAttribute(6011, "assignee", maxDirect, {
+              kind: "Catalog",
+              name: "OrgMember",
+            }),
+          ],
+        },
+        [COMMENT_FILE]: { ownership: [["task", "assignee"]] },
+      })
+    )
+    expectClean(result)
+    expect(copiesOf(tableOf(result, COMMENT_TABLE))).toEqual([
+      {
+        name: `task_id_${long("d", 46)}_e592e481`,
+        copyOf: { table: TASK, column: maxDirect, through: "task_id" },
+        notNull: false,
+        foreignKey: false,
+      },
     ])
   })
 })

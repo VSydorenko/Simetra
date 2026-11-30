@@ -48,7 +48,7 @@ const BASE: Layer = {
     containerBinding: "project",
     customActions: [{ id: uuid(6300), name: "reassign" }],
   },
-  [COMMENT_FILE]: { containerBinding: ["task", "project"] },
+  [COMMENT_FILE]: { containerBinding: "task" },
   [SET_FILE("TaskReaders")]: { grants: [grant(TASK, ["read"], "any")] },
   [ROLE_FILE("OrgMember")]: {
     grants: [grant(TASK, ["reassign"], { dimension: "region" })],

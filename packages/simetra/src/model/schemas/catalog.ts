@@ -4,7 +4,7 @@ import {
   accessSchema,
   customActionsSchema,
   ownershipSchema,
-  rightsCarrierSchema,
+  containerBindingSchema,
 } from "./rights"
 import { localizedStringSchema } from "./localized-string"
 import { catalogAttributeSchema } from "./attribute"
@@ -147,9 +147,9 @@ export const catalogSchema = z
       description:
         "Owners of a row: users or members the own extent of a grant opens the row to.",
     }),
-    containerBinding: rightsCarrierSchema.optional().meta({
+    containerBinding: containerBindingSchema.optional().meta({
       description:
-        "Attribute (or a two-step path of attributes) that binds a row to its rights container: the catalog flagged rightsContainer.",
+        "Attribute that binds a row to its rights container (the catalog flagged rightsContainer) or to an object that is itself bound: a chain of bindings.",
     }),
     rightsContainer: z.boolean().optional().meta({
       description:
