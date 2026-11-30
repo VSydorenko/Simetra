@@ -4754,12 +4754,14 @@ async function runModelOn(
           // Облік моделі, а не поля `Subset`: вигляди, що тримають той самий ключ.
           const others = SPECS.flatMap((other, w) => {
             if (w === v || other.object !== spec.object) return []
+            // Показ вигляду (знімок) — це і є його володіння ключем: після
+            // `purge` вигляд ключа не показує і його не тримає.
             const covers =
-              other.kind === "card"
-                ? other.key === rowKey
-                : other.kind === "keys"
-                  ? other.keys.includes(rowKey)
-                  : other.kind === "section" && other.owner === rowKey
+              other.kind === "section"
+                ? other.owner === rowKey
+                : handles[w]!.getSnapshot().rows.some(
+                    (row) => row.key === rowKey
+                  )
             const held =
               subs[w] !== undefined ||
               (preloadUntil.get(w) ?? -1) > clock ||
