@@ -519,6 +519,8 @@ interface Obligation {
   due: number
   /** Лічильник кроків `suspend` на мить запису обов'язку. */
   readonly suspends?: number
+  /** Видимі вигляди-тримачі об'єкта рядка на мить запису строку (рядок 19). */
+  readonly holders?: readonly number[]
 }
 
 interface Snapshot {
@@ -854,6 +856,23 @@ export function createO2(): O2 {
       ) {
         // Строк відсунуто вчасно; після строку відсунути його вже не можна.
         promise.due = state.due
+      } else if (
+        now >= promise.due &&
+        state.target.kind === "row" &&
+        promise.holders?.some(
+          (id) =>
+            !input.states.some(
+              (x) =>
+                x.target.kind === "view" &&
+                x.target.id === id &&
+                input.holderVisible?.(x.target) === true
+            )
+        )
+      ) {
+        // Рядок 19: строк рядка виконував тримач, який відписався до строку;
+        // читання за строком інших тримачів його тепер не виправдовує, а
+        // обіцянка зникла разом з тримачем.
+        obligations.delete(key)
       } else if (now >= promise.due) {
         problems.push(
           `${describe(state.target)}: no read by its deadline ${promise.due} (now ${now})`
@@ -977,6 +996,18 @@ export function createO2(): O2 {
             since: events.length,
             due: state.due,
             suspends: input.suspends,
+            ...(state.target.kind === "row" && input.holderVisible !== undefined
+              ? {
+                  holders: input.states.flatMap((x) =>
+                    x.target.kind === "view" &&
+                    x.target.object ===
+                      (state.target as { object: string }).object &&
+                    input.holderVisible!(x.target)
+                      ? [x.target.id]
+                      : []
+                  ),
+                }
+              : {}),
           })
       } else if (excused(state, input)) {
         // Виняток таблиці прогалин `main`.

@@ -830,6 +830,39 @@ describe("O2 self-check", () => {
       expect(o2.step(input({ ...held, now: 201 }))).toMatch(/no promise/)
     })
 
+    it("a row deadline promised by a holder that unsubscribed before it is void (row 19)", () => {
+      const row: SyncTarget = { kind: "row", object: OBJECT, key: key(1) }
+      const rowState = (due: number) =>
+        state(row, { requirements: [{ kind: "value-hidden" }], due })
+      const run = (stillVisible: boolean) => {
+        const o2 = createO2()
+        o2.step(
+          input({
+            now: 0,
+            states: [rowState(400), state(view(1)), state(view(2))],
+            holderVisible: () => true,
+            revalidateMs: 100,
+          })
+        )
+        // Строк пізніше за спливлий: інший вигляд, а перший тримач пішов.
+        return o2.step(
+          input({
+            now: 1_000,
+            states: [
+              rowState(1_600),
+              ...(stillVisible ? [state(view(1))] : []),
+              state(view(2)),
+            ],
+            holderVisible: (t) =>
+              t.kind === "view" && (stillVisible || t.id === 2),
+            revalidateMs: 100,
+          })
+        )
+      }
+      expect(run(false)).toBeUndefined()
+      expect(run(true)).toMatch(/no read by its deadline/)
+    })
+
     it("excuses a row requirement under a card shown from the store without a read: a holder without a deadline (row 19)", () => {
       const row: SyncTarget = { kind: "row", object: OBJECT, key: key(1) }
       const card: SyncTarget = {
