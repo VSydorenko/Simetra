@@ -5034,6 +5034,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Нічого не записано. Поверніть ролі застосування те, що план застав (право поставити plpgsql_check чи USAGE на схему встановленого розширення), або сплануйте знову.",
     },
   },
+  "apply.extension-unavailable": {
+    en: (p) =>
+      `The plan checks function bodies with ${p.extension}, but the server has no such extension: it is neither installed in the database nor listed in pg_available_extensions. Nothing was written`,
+    uk: (p) =>
+      `План перевіряє тіла функцій через ${p.extension}, але на сервері такого розширення немає: його немає ні в базі, ні в pg_available_extensions. Нічого не записано`,
+    hint: {
+      en: (p) =>
+        `Install the package of the extension ${p.extension} on the database server (for a Debian-based Postgres image from the PGDG repository it is postgresql-<major>-${String(p.extension).replaceAll("_", "-")}), then apply again. A rehearsal copy on another server needs the package there too. When the plan found the extension installed, put it back into the database as well (\`simetra roles\` on the postgres profile), or plan again.`,
+      uk: (p) =>
+        `Поставте пакет розширення ${p.extension} на сервер бази (для образу Postgres на Debian з репозиторію PGDG це postgresql-<major>-${String(p.extension).replaceAll("_", "-")}) і застосуйте знову. Копії репетиції на іншому сервері пакет потрібен і там. Коли план застав розширення встановленим, поверніть його й у базу (\`simetra roles\` у профілі postgres) або сплануйте знову.`,
+    },
+  },
   "apply.replication-role": {
     en: (p) =>
       `The apply transaction runs with session_replication_role = ${p.value}, and the plan's data steps need origin: otherwise foreign key triggers do not fire and the written values bypass the reference checks. Nothing was written`,
@@ -5976,6 +5988,52 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Nothing was created. Login roles are cluster-wide with fixed names, so the same login would get its rights in the other application's database. Use a separate cluster for each application, or revoke the explicit CONNECT on those databases if they are not Simetra applications.",
       uk: "Нічого не створено. Ролі входу кластерні з фіксованими іменами, тож той самий логін мав би свої права в базі іншого застосунку. Використайте окремий кластер для кожного застосунку або відкличте явний CONNECT на ці бази, якщо вони не застосунки Simetra.",
+    },
+  },
+  "roles.extension-unavailable": {
+    en: (p) =>
+      `The server has no extension ${p.extension}: it is not listed in pg_available_extensions, so \`simetra roles\` cannot install it into the database or the template`,
+    uk: (p) =>
+      `На сервері немає розширення ${p.extension}: його немає в pg_available_extensions, тож \`simetra roles\` не може поставити його в базу чи шаблон`,
+    hint: {
+      en: (p) =>
+        `Nothing was written. Install the package of the extension on the database server (for a Debian-based Postgres image from the PGDG repository it is postgresql-<major>-${String(p.extension).replaceAll("_", "-")}), then run \`simetra roles\` again.`,
+      uk: (p) =>
+        `Нічого не записано. Поставте пакет розширення на сервер бази (для образу Postgres на Debian з репозиторію PGDG це postgresql-<major>-${String(p.extension).replaceAll("_", "-")}) і запустіть \`simetra roles\` знову.`,
+    },
+  },
+  "roles.dev-passwords-unsupported": {
+    en: (p) =>
+      p.provider === undefined
+        ? "devPasswords needs the provider postgres, and the directory has no project.meta.json"
+        : `devPasswords needs the provider postgres, and the project has ${p.provider}`,
+    uk: (p) =>
+      p.provider === undefined
+        ? "devPasswords потребує провайдера postgres, а в теці немає project.meta.json"
+        : `devPasswords потребує провайдера postgres, а проєкт має ${p.provider}`,
+    hint: {
+      en: "Nothing was written. Only the postgres profile creates its login roles in `simetra roles`; drop devPasswords, or run the command in a metadata directory whose project file selects postgres.",
+      uk: "Нічого не записано. Лише профіль postgres створює свої ролі входу в `simetra roles`; приберіть devPasswords або запустіть команду в теці метаданих, файл проєкту якої обирає postgres.",
+    },
+  },
+  "roles.dev-password-missing": {
+    en: (p) =>
+      `devPasswords reads the password of a login role from the environment variable ${p.variable}, and it is not set or empty`,
+    uk: (p) =>
+      `devPasswords читає пароль ролі входу зі змінної середовища ${p.variable}, а вона не задана чи порожня`,
+    hint: {
+      en: "Nothing was written. Set every SIMETRA_*_DEV_PASSWORD variable the diagnostics name in the environment of the command, then run it again.",
+      uk: "Нічого не записано. Задайте в середовищі команди кожну змінну SIMETRA_*_DEV_PASSWORD, яку називають діагностики, і запустіть її знову.",
+    },
+  },
+  "roles.dev-passwords-remote": {
+    en: (p) =>
+      `devPasswords sets known passwords only on a database of this machine, and the database host is ${p.host}`,
+    uk: (p) =>
+      `devPasswords ставить відомі паролі лише в базі цієї машини, а хост бази — ${p.host}`,
+    hint: {
+      en: "Nothing was written. Use devPasswords only with localhost, a 127.0.0.0/8 or ::1 address, or a unix socket; on any other server set the passwords of the login roles yourself.",
+      uk: "Нічого не записано. Використовуйте devPasswords лише з localhost, адресою 127.0.0.0/8 чи ::1 або unix-сокетом; на іншому сервері паролі ролей входу ставте самі.",
     },
   },
   // Режим обслуговування прав (інструмент `rights-maintenance`): усі відмови

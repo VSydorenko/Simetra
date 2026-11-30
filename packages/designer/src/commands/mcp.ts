@@ -45,6 +45,7 @@ export function mcpOptionsFrom(
     ...(data === undefined ? {} : { data }),
     ...(launch === undefined ? {} : { dataEnv: launch.urlEnv }),
     launchArgs: argv,
+    env,
   }
 }
 

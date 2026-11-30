@@ -35,9 +35,10 @@ import {
   FUNCTION_ERROR_LIMIT,
   FUNCTION_LIMIT,
   newFunctionErrors,
-  plpgsqlCheckInstalled,
+  PLPGSQL_CHECK,
   PlpgsqlCheckUnavailable,
   readBlindFunctions,
+  readPlpgsqlCheckPresence,
   readPlpgsqlErrors,
   readValidatorErrors,
   type CheckResult,
@@ -853,20 +854,27 @@ async function runAttempt(
       })
   }
 
-  // 4d. Режим `plpgsql_check` (спека промоції §7.2): план, що застав
-  // розширення встановленим, а його в базі вже немає, — ціль уже не та.
-  // Розширення на місці, але без прав ролі, — не звірка, а збій перевірки
+  // 4d. Режим `plpgsql_check` (спека промоції §7.2): план, що чекає
+  // розширення, а його немає ні в базі, ні серед доступних серверу, — відмова,
+  // що називає розширення: інакше сирий `CREATE EXTENSION` у фазі 7 чи звірка
+  // «ціль змінилася» не сказали б, що бракує пакета на сервері (копія
+  // репетиції часто живе на іншому сервері). План, що застав розширення
+  // встановленим, а його в базі вже немає, — ціль уже не та. Розширення на
+  // місці, але без прав ролі, — не звірка, а збій перевірки
   // (`apply.plpgsql-check-unavailable` у фазі 7). Перехід «тимчасове →
   // встановлене» допустимий. Копія доказу розширення цілі може не мати — там
-  // раннер бере його сам
-  if (
-    o.mode !== "proof" &&
-    plan.plpgsqlCheck === "installed" &&
-    !(await plpgsqlCheckInstalled(tx))
-  )
-    throw stop("refused", "apply.target-changed", {
-      sections: "plpgsqlCheck",
-    })
+  // раннер бере його сам або попереджає
+  if (o.mode !== "proof" && plan.plpgsqlCheck !== "unavailable") {
+    const presence = await readPlpgsqlCheckPresence(tx)
+    if (!presence.installed && !presence.available)
+      throw stop("refused", "apply.extension-unavailable", {
+        extension: PLPGSQL_CHECK,
+      })
+    if (plan.plpgsqlCheck === "installed" && !presence.installed)
+      throw stop("refused", "apply.target-changed", {
+        sections: "plpgsqlCheck",
+      })
+  }
 
   // 4e. Доказ, що база — саме та ціль, від якої план (спека
   // промоції §8): факти сервера й голова ledger. Відбиток не бачить ні

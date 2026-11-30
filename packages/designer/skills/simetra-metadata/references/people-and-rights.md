@@ -689,7 +689,8 @@ on the target only (`LOGIN NOINHERIT`, a member of `simetra_command` and, for
 `supabase`, of `authenticated` and `anon`, each `WITH INHERIT FALSE, SET TRUE`). It reads
 `database.provider` from the project file; without a project file it skips the
 login role, and the output says why. The operator sets the login role's
-password; the platform keeps no secrets.
+password; the platform keeps no secrets (the one exception, a database on your
+machine, is `--dev-passwords` below).
 
 The login role needs `ADMIN OPTION` on each of its parent roles in the role
 that runs `roles`. Without it `roles` still creates the grant roles, but
@@ -709,6 +710,19 @@ the profile, the application database owned by `simetra_owner`,
 `plpgsql_check` in that database, and the sealed template database
 `simetra_template` that shadows and proof copies are built from. Running it
 again converges the declared state and creates nothing.
+
+For a database on your machine, `simetra roles --dev-passwords` (MCP input
+`devPasswords: true`) also sets the password of each login role this run
+creates (`simetra_owner`, `simetra_auth`, `simetra_runtime`,
+`simetra_signals`) from `SIMETRA_OWNER_DEV_PASSWORD`,
+`SIMETRA_AUTH_DEV_PASSWORD`, `SIMETRA_RUNTIME_DEV_PASSWORD` and
+`SIMETRA_SIGNALS_DEV_PASSWORD` in the environment. A role that already exists
+keeps its password. It refuses before anything is written when a variable is
+missing or empty (`roles.dev-password-missing`), when the database host is not
+this machine — `localhost`, `127.0.0.0/8`, `::1` or a unix socket
+(`roles.dev-passwords-remote`), or when the provider is not `postgres`
+(`roles.dev-passwords-unsupported`). On any other server set the passwords
+yourself.
 
 The identity provider's own roles get their grants here too: the role of the
 platform owner receives `USAGE` on the `better_auth` schema and `TRIGGER` and
@@ -737,6 +751,12 @@ otherwise:
   restore it by hand around a new `roles` run (the template is only dropped).
 - `roles.shared-cluster` — a Simetra login role has an explicit `CONNECT` on
   other databases; one cluster serves one application.
+- `roles.extension-unavailable` — the server does not offer `plpgsql_check`
+  in `pg_available_extensions`; install the extension's package on the
+  database server (`postgresql-<major>-plpgsql-check` from PGDG) and run
+  `roles` again. `apply` refuses the same way with
+  `apply.extension-unavailable` before it locks any table when its plan checks
+  function bodies with the extension and the server no longer offers it.
 - `plan.owner-not-bypassrls` — the role of `plan`, `apply` or `rehearse` has
   neither `BYPASSRLS` nor superuser; run `ALTER ROLE <role> BYPASSRLS` as a
   superuser.

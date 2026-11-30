@@ -95,7 +95,8 @@ async function withSuperuser<T>(
 /**
  * Ставить `TEST_LOGIN_PASSWORD` наявним ролям входу набору від
  * суперкористувача. Тести, що входять тегованими ролями, кличуть це в
- * `beforeAll`; `roles` паролів не ставить (їх задає оператор поза платформою).
+ * `beforeAll`. `roles` ставить паролі лише з `devPasswords` і лише ролям,
+ * які створює, — тегованим ролям тестів вони не потрібні: пароль тут свій.
  */
 export async function setTestPasswords(set: PostgresClusterSet): Promise<void> {
   await withSuperuser(async (client) => {
