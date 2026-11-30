@@ -665,6 +665,34 @@ the scope kind in `project.meta.json`) says that no role reads any object of
 that scope kind, so nobody will see their rows: grant `read` to a role or
 declare one with `fullAccess`.
 
+**Open self sign-up.** `"selfSignUp": true` in `project.meta.json` declares
+that anyone may register, so whatever every signed-in user sees is open to
+anyone. The warning `project.self-sign-up` then lists the objects with
+`publicRead` `authenticated` and the grants of `everyUser` roles. List what you
+open on purpose in `selfSignUpAccepted`, and the warning names only the rest;
+a new object, action or wider form warns again:
+
+```json
+"selfSignUpAccepted": {
+  "objects": [{ "object": { "kind": "Catalog", "name": "Country" } }],
+  "grants": [
+    {
+      "role": { "kind": "Role", "name": "ClientOwner" },
+      "object": { "kind": "Catalog", "name": "Client" },
+      "actions": ["read", "update"],
+      "extent": "own"
+    }
+  ]
+}
+```
+
+`"published": true` on an object entry accepts only the published rows of the
+conditional `publicRead`. The names are references: `rename` rewrites them, and
+`delete` of an accepted object, role, custom action or dimension is refused
+until the entry is removed. An entry that matches nothing open any more warns
+with `project.self-sign-up-stale`: remove it, and accept the openness again
+when it comes back.
+
 ## Who writes what
 
 Kind tables are written **only by commands**: the write policies grant the

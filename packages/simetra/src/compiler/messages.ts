@@ -3539,6 +3539,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Переконайтеся, що ці об'єкти й гранти призначено для будь-кого, і перелічіть їх у selfSignUpAccepted, або вимкніть selfSignUp.",
     },
   },
+  "project.self-sign-up-role": {
+    en: (p) =>
+      `selfSignUpAccepted names ${p.kind} "${p.name}" as the role of a grant, but only a role of the everyUser level gives grants to anyone`,
+    uk: (p) =>
+      `selfSignUpAccepted називає ${p.kind} "${p.name}" роллю гранту, але гранти будь-кому дає лише роль рівня everyUser`,
+    hint: {
+      en: "Name a Role with assignedOn everyUser, or remove the entry.",
+      uk: "Назвіть Role з assignedOn everyUser або приберіть запис.",
+    },
+  },
+  "project.self-sign-up-stale": {
+    en: (p) =>
+      `selfSignUpAccepted accepts ${p.entry}, but nothing open to every signed-in user matches it: the entry would silently accept such openness when it appears`,
+    uk: (p) =>
+      `selfSignUpAccepted приймає ${p.entry}, але нічого відкритого кожному користувачу йому не відповідає: запис мовчки прийняв би таку відкритість, коли вона з'явиться`,
+    hint: {
+      en: "Remove the entry (or the actions it no longer matches); accept the openness again when it returns.",
+      uk: "Приберіть запис (чи дії, яким уже нічого не відповідає); прийміть відкритість знову, коли вона повернеться.",
+    },
+  },
   "rights.ownership-target": {
     en: (p) =>
       p.reason === "key"

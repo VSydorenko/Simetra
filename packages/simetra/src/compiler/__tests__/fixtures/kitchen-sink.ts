@@ -211,7 +211,12 @@ export function kitchenSink(): Map<string, string> {
     selfSignUp: true,
     // Обидві форми обсягу прийнятого гранту: слово й вимір (посилання індексу).
     selfSignUpAccepted: {
-      objects: [ref("Document", "Sale")],
+      // Другий запис — умовна форма: у `Sale` вона не відкрита, тож він
+      // застарілий (`project.self-sign-up-stale`), але поле прочитане.
+      objects: [
+        { object: ref("Document", "Sale") },
+        { object: ref("Document", "Sale"), published: true },
+      ],
       grants: [
         {
           role: ref("Role", "Visitor"),

@@ -133,6 +133,29 @@ async function promoted(
 }
 
 describe("promoteObject: catalog from one CustomTable", () => {
+  // Запис прийняття самореєстрації — посилання з файлу проєкту без
+  // власника-об'єкта: каскад промоції переписує в ньому вид і ім'я цілі, а не
+  // лишає застарілу пару `{ kind, name }` (спека публічної частини §5.5).
+  it("rewrites a selfSignUpAccepted entry to the promoted kind", async () => {
+    const files = promotionProject(PARTS)
+    files.set(
+      "project.meta.json",
+      JSON.stringify({
+        ...json(files, "project.meta.json"),
+        selfSignUp: true,
+        selfSignUpAccepted: {
+          objects: [{ object: { kind: "CustomTable", name: "Counterparty" } }],
+        },
+      })
+    )
+    const { result, after } = await promoted(files, counterpartyMapping(PARTS))
+    expect(errors(result)).toEqual([])
+    expect(result.ok).toBe(true)
+    expect(json(after, "project.meta.json").selfSignUpAccepted).toEqual({
+      objects: [{ object: { kind: "Catalog", name: "Counterparty" } }],
+    })
+  })
+
   it("promotes a catalog: ids carried, names canonical, CustomTable gone", async () => {
     const files = promotionProject(PARTS)
     const { result, after } = await promoted(files, counterpartyMapping(PARTS))

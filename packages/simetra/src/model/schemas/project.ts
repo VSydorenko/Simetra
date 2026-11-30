@@ -669,17 +669,34 @@ export const projectSchema = z
       description:
         "Whether users may register themselves; enables the self sign-up warning and host start check.",
     }),
-    // Прийняття попередження самореєстрації (спека публічної частини §5.5): автор перелічує те, що
-    // свідомо відкрив будь-кому, і попередження називає лише решту. Посилання
-    // — іменами, як усюди у файлах; компілятор резолвить їх в id, тож
-    // `rename` їх переписує. Без дефолту: як і `selfSignUp`, поле не входить у
-    // знімок моделі, а дефолт лише розмив би різницю «не приймали» і «порожньо».
+    // Прийняття попередження самореєстрації (спека публічної частини §5.5):
+    // автор перелічує те, що свідомо відкрив будь-кому, і попередження
+    // називає лише решту. Посилання — іменами, як усюди у файлах; компілятор
+    // резолвить їх в id, тож `rename` їх переписує. Без дефолту: поле
+    // необов'язкове, а «не приймали» — інша поведінка попередження, ніж
+    // «порожній перелік». У знімок моделі воно не входить (`canonical.ts`).
     selfSignUpAccepted: z
       .strictObject({
-        objects: z.array(metadataRefSchema).default([]).meta({
-          description:
-            "Objects accepted as open to every signed-in user (publicRead authenticated).",
-        }),
+        objects: z
+          .array(
+            z.strictObject({
+              object: metadataRefSchema.meta({
+                description:
+                  "Object with publicRead authenticated accepted as open to anyone.",
+              }),
+              // Форма — частина відкритості: умовна відкриває лише
+              // опубліковані рядки, і зняття умови — нова відкритість.
+              published: z.literal(true).optional().meta({
+                description:
+                  "Accept only the published rows (the conditional publicRead); without it every row is accepted.",
+              }),
+            })
+          )
+          .default([])
+          .meta({
+            description:
+              "Objects accepted as open to every signed-in user (publicRead authenticated).",
+          }),
         grants: z
           .array(
             z.strictObject({

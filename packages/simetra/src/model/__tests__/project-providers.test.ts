@@ -194,31 +194,38 @@ describe("projectSchema selfSignUp", () => {
 describe("projectSchema selfSignUpAccepted", () => {
   const ref = { kind: "Catalog", name: "Country" }
   const role = { kind: "Role", name: "Everyone" }
+  const readOwn = { role, object: ref, actions: ["read"], extent: "own" }
   it.each([
     ["absent", undefined, true, undefined],
     ["empty", {}, true, { objects: [], grants: [] }],
     [
       "objects and grants",
-      {
-        objects: [ref],
-        grants: [{ role, object: ref, actions: ["read"], extent: "own" }],
-      },
+      { objects: [{ object: ref }], grants: [readOwn] },
       true,
-      {
-        objects: [ref],
-        grants: [{ role, object: ref, actions: ["read"], extent: "own" }],
-      },
+      { objects: [{ object: ref }], grants: [readOwn] },
     ],
+    [
+      "an object of the published rows",
+      { objects: [{ object: ref, published: true }] },
+      true,
+      { objects: [{ object: ref, published: true }], grants: [] },
+    ],
+    [
+      "published false",
+      { objects: [{ object: ref, published: false }] },
+      false,
+      undefined,
+    ],
+    ["a bare reference", { objects: [ref] }, false, undefined],
     [
       "a grant without extent",
       { grants: [{ role, object: ref, actions: ["read"] }] },
       false,
       undefined,
     ],
-    ["a bare name", { objects: ["Country"] }, false, undefined],
     [
       "a grant without actions",
-      { grants: [{ role, object: ref, actions: [], extent: "own" }] },
+      { grants: [{ ...readOwn, actions: [] }] },
       false,
       undefined,
     ],

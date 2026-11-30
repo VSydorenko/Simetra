@@ -102,35 +102,49 @@
           "items": {
             "type": "object",
             "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "Catalog",
-                  "Document",
-                  "Enumeration",
-                  "InformationRegister",
-                  "AccumulationRegister",
-                  "Constant",
-                  "CustomTable",
-                  "PgEnum",
-                  "EventSubscription",
-                  "RightsSet",
-                  "Role"
+              "object": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "Catalog",
+                      "Document",
+                      "Enumeration",
+                      "InformationRegister",
+                      "AccumulationRegister",
+                      "Constant",
+                      "CustomTable",
+                      "PgEnum",
+                      "EventSubscription",
+                      "RightsSet",
+                      "Role"
+                    ],
+                    "description": "Kind of the referenced metadata object."
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Za-z0-9]*$",
+                    "description": "Logical name of the referenced object."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
                 ],
-                "description": "Kind of the referenced metadata object."
+                "additionalProperties": false,
+                "description": "Object with publicRead authenticated accepted as open to anyone."
               },
-              "name": {
-                "type": "string",
-                "pattern": "^[A-Z][A-Za-z0-9]*$",
-                "description": "Logical name of the referenced object."
+              "published": {
+                "description": "Accept only the published rows (the conditional publicRead); without it every row is accepted.",
+                "type": "boolean",
+                "const": true
               }
             },
             "required": [
-              "kind",
-              "name"
+              "object"
             ],
-            "additionalProperties": false,
-            "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
+            "additionalProperties": false
           }
         },
         "grants": {
