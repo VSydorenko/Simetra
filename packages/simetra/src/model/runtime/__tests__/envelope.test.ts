@@ -9,6 +9,7 @@ import {
   wireCommandErrorSchema,
   wireOperationSchema,
   wireRunResultSchema,
+  wireRunResultFor,
   wireReadPartSchema,
   wireReadPartsResultSchema,
   wireReadQuerySchema,
@@ -233,14 +234,57 @@ describe("wire schemas", () => {
     expect(wireChangeSchema.safeParse(value).success).toBe(ok)
   })
 
-  describe("wireRunResultSchema: the issueInvitation row", () => {
+  describe("wireRunResultFor: the issueInvitation row", () => {
     const SECRET = "A".repeat(43)
     const issued = { secret: SECRET, expiresAt: "2026-12-07T10:00:00+00:00" }
-    const result = (rows: unknown[]) => ({ rows, changes: [], epoch: EPOCH })
+    const catalogRow = { id: ID, version_col: "1" }
+    const result = (rows?: unknown[]) => ({
+      ...(rows === undefined ? {} : { rows }),
+      changes: [],
+      epoch: EPOCH,
+    })
+    const ops = [{ action: "update" }, { action: "issueInvitation" }]
+    const ok = (rows?: unknown[], operations = ops) =>
+      wireRunResultFor(operations).safeParse(result(rows)).success
 
-    it("carries the row as it is, beside a catalog row", () => {
-      const value = result([{ id: ID, version_col: "1" }, issued])
-      expect(wireRunResultSchema.parse(value)).toEqual(value)
+    it("takes the issue row at the position of its operation", () => {
+      const value = result([catalogRow, issued])
+      expect(wireRunResultFor(ops).parse(value)).toEqual(value)
+    })
+
+    it.each<[string, unknown]>([
+      ["a catalog row", catalogRow],
+      ["a short secret", { ...issued, secret: "abc" }],
+      [
+        "a secret outside base64url",
+        { ...issued, secret: `+${"A".repeat(42)}` },
+      ],
+      ["an extra field", { ...issued, version: "1" }],
+      ["no end", { secret: SECRET }],
+    ])("refuses %s at an issueInvitation position", (_, row) => {
+      expect(ok([catalogRow, row])).toBe(false)
+    })
+
+    it("refuses a result without rows for an issueInvitation", () => {
+      expect(ok(undefined)).toBe(false)
+    })
+
+    it("refuses an issue-shaped row at another operation", () => {
+      expect(ok([issued, issued])).toBe(false)
+    })
+
+    it("does not put the refused secret into an issue", () => {
+      const bad = { ...issued, secret: "SECRET-SHOULD-NOT-LEAK" }
+      const parsed = wireRunResultFor(ops).safeParse(result([catalogRow, bad]))
+      expect(JSON.stringify(parsed.error?.issues)).not.toContain("LEAK")
+    })
+
+    it("leaves a result without an issueInvitation as the plain schema", () => {
+      const plain = result([catalogRow])
+      expect(
+        wireRunResultFor([{ action: "update" }]).safeParse(plain).success
+      ).toBe(true)
+      expect(wireRunResultSchema.safeParse(plain).success).toBe(true)
     })
   })
 

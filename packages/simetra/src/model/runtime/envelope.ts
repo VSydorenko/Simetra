@@ -241,13 +241,43 @@ const runRequestSchema = z.union([
 // сховища лише в одній епосі, а шляху write-back без епохи немає (§7.2 п. 3).
 // `null` від сервера — база без епохи, дефект для клієнта.
 export const wireRunResultSchema = z.strictObject({
-  // Рядок `issueInvitation` — окремий варіант, а не рядок каталогу (спека
-  // запрошень §4): секрет і строк без фізичних колонок. Варіант першим, щоб
-  // його форма вберіглася; відрізняє його позиція в `rows`, як і решту.
-  rows: z.array(z.union([invitationIssueSchema, wireRowSchema])).optional(),
+  // Рядок `issueInvitation` форма сама не відрізняє: record приймає будь-який
+  // об'єкт. Його перевіряє `wireRunResultFor` за позицією операції.
+  rows: z.array(wireRowSchema).optional(),
   changes: z.array(wireChangeSchema),
   epoch: versionEpochSchema,
 })
+
+/**
+ * The run result checked against the operations of its request (invitations
+ * spec §4): the row of an `issueInvitation` must be an `InvitationIssue` and
+ * must be present (the response budget never cuts it); a row of any other
+ * operation must not be shaped like one. Messages carry no value, so a
+ * refused secret does not reach an error text.
+ */
+// Позиція рядка — позиція операції (`rows` — по рядку на операцію у вхідному
+// порядку), тож варіант розрізняє запит, а не вміст рядка.
+export function wireRunResultFor(operations: readonly { action: string }[]) {
+  return wireRunResultSchema.superRefine((result, ctx) => {
+    operations.forEach((op, i) => {
+      const row = result.rows?.[i]
+      const issue = op.action === "issueInvitation"
+      if (issue && !invitationIssueSchema.safeParse(row).success) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["rows", i],
+          message: "the row of issueInvitation must be { secret, expiresAt }",
+        })
+      } else if (!issue && invitationIssueSchema.safeParse(row).success) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["rows", i],
+          message: "only issueInvitation returns an invitation row",
+        })
+      }
+    })
+  })
+}
 
 /** The catalog version a `version` part returns. */
 export const versionValueSchema = z.strictObject({
