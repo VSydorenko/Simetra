@@ -1,9 +1,27 @@
 import { describe, expect, it } from "vitest"
 import { signalsConfig } from "../src/server/config"
-import { devEnvironment, renderEnvFile } from "../scripts/db-dev.mjs"
+import {
+  PLATFORM_LOGIN_ROLES,
+  PROVIDER_LOGIN_ROLES,
+  PROVIDER_OWNER_ROLES,
+} from "simetra/model"
+import {
+  LOGIN_ROLES,
+  devEnvironment,
+  renderEnvFile,
+} from "../scripts/db-dev.mjs"
 import { generateSignalsKeys } from "../scripts/signals-keys.mjs"
 
 describe("dev stack environment", () => {
+  it("names the login roles like the postgres profile of T0", () => {
+    expect(LOGIN_ROLES).toEqual({
+      owner: PROVIDER_OWNER_ROLES.postgres,
+      auth: PROVIDER_LOGIN_ROLES.postgres[0],
+      runtime: PLATFORM_LOGIN_ROLES.runtime,
+      signals: PLATFORM_LOGIN_ROLES.signals,
+    })
+  })
+
   it("names the login roles of the postgres profile and keeps passwords out of argv-sized DSN hazards", async () => {
     const env = await devEnvironment({
       port: 54555,

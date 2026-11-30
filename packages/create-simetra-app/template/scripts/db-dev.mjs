@@ -10,11 +10,6 @@ import { randomBytes } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import {
-  PLATFORM_LOGIN_ROLES,
-  PROVIDER_LOGIN_ROLES,
-  PROVIDER_OWNER_ROLES,
-} from "simetra/model"
 import { simetraBin } from "./simetra-bin.mjs"
 import { generateSignalsKeys } from "./signals-keys.mjs"
 import config from "../simetra.config.ts"
@@ -28,12 +23,21 @@ const CENTRIFUGO_CONFIG = join(ROOT, "docker/centrifugo/config.json")
 export const DATABASE = "app"
 const APP_PORT = 3000
 
+// Імена ролей входу профілю `postgres`, які створює `simetra roles`. Скрипт
+// працює в чистому Node, а `simetra/model` у монорепо — сирий TS, тож імена
+// тут літерали; тест звіряє їх із T0
+export const LOGIN_ROLES = {
+  owner: "simetra_owner",
+  auth: "simetra_auth",
+  runtime: "simetra_runtime",
+  signals: "simetra_signals",
+}
+
 const secret = () => randomBytes(18).toString("hex")
 
 /**
  * Змінні `.env.dev`: паролі розробки, адреси ролей входу й ключі сигналів.
- * Паролі — hex, тож у DSN їх не треба кодувати. Імена ролей — з T0 профілю
- * `postgres`, а не літерали.
+ * Паролі — hex, тож у DSN їх не треба кодувати. Імена ролей — `LOGIN_ROLES`.
  */
 export async function devEnvironment({
   port = 54329,
@@ -46,7 +50,6 @@ export async function devEnvironment({
   const auth = pw("auth")
   const runtime = pw("runtime")
   const signals = pw("signals")
-  const [authRole] = PROVIDER_LOGIN_ROLES.postgres
   const dsn = (role, password) =>
     `postgresql://${role}:${password}@127.0.0.1:${port}/${DATABASE}`
   const origin = `http://localhost:${APP_PORT}`
@@ -58,10 +61,10 @@ export async function devEnvironment({
     SIMETRA_RUNTIME_DEV_PASSWORD: runtime,
     SIMETRA_SIGNALS_DEV_PASSWORD: signals,
     SIMETRA_SUPERUSER_DATABASE_URL: dsn("postgres", superuser),
-    SIMETRA_OWNER_DATABASE_URL: dsn(PROVIDER_OWNER_ROLES.postgres, owner),
-    SIMETRA_AUTH_DATABASE_URL: dsn(authRole, auth),
-    SIMETRA_RUNTIME_DATABASE_URL: dsn(PLATFORM_LOGIN_ROLES.runtime, runtime),
-    SIMETRA_SIGNALS_DATABASE_URL: dsn(PLATFORM_LOGIN_ROLES.signals, signals),
+    SIMETRA_OWNER_DATABASE_URL: dsn(LOGIN_ROLES.owner, owner),
+    SIMETRA_AUTH_DATABASE_URL: dsn(LOGIN_ROLES.auth, auth),
+    SIMETRA_RUNTIME_DATABASE_URL: dsn(LOGIN_ROLES.runtime, runtime),
+    SIMETRA_SIGNALS_DATABASE_URL: dsn(LOGIN_ROLES.signals, signals),
     SIMETRA_CENTRIFUGO_PORT: String(centrifugoPort),
     SIMETRA_APP_ORIGIN: origin,
     BETTER_AUTH_SECRET: secret(),
