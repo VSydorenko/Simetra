@@ -381,6 +381,28 @@ describe("counts of snapshot builds and notifications on main", () => {
 })
 
 /*
+ * `ops.disown` (вхід #360 частини Г): звільнення одного з кількох власників
+ * ключа значень не міняє, тож ревізія шапки не рухається й вигляд, що ключ
+ * тримає, не перебудовує знімок.
+ */
+describe("disown of one of several owners of a key", () => {
+  it("the card over the key builds no snapshot when the keys view over it is released", async () => {
+    const h = await loaded(cardView, { mode: "manual" })
+    const list = h.core.view(keysView)
+    const watchedList = watch(list)
+    await settle()
+    h.fake.deliverAll()
+    await settle()
+    watchedList.unsubscribe()
+    expect(await counted(h, () => vi.advanceTimersByTimeAsync(1_500))).toEqual({
+      builds: 0,
+      notes: 0,
+      requests: 0,
+    })
+  })
+})
+
+/*
  * ROW 20 (§5.14): «ціль відстала від шапки». На `main` вимога живе в
  * предикаті, що порівнює ревізію шапки з `readRevision`, а той рухається на
  * СТАРТІ спроби: збій чи відкинуте читання знімають вимогу без застосованого

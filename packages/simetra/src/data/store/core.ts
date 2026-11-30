@@ -1330,8 +1330,14 @@ export function createCore(options: {
     },
     own: (scope, o, key) => o.rows.own(scope, key),
     disown(scope, o, key) {
+      const before = o.rows.get(key)
       o.rows.disown(scope, key)
-      rowViews.touch(o.name, key)
+      // Ревізія ключа — «шапка змінилась» для вигляду, що її тримає: вона
+      // рухається, лише коли запис справді зник чи змінився. Звільнення одного
+      // з кількох власників значень не міняє, і без цієї умови друге
+      // утримання бачило б хибну зміну шапки (рядок 20, Р-SK3-6).
+      if (before !== undefined && o.rows.get(key) !== before)
+        rowViews.touch(o.name, key)
     },
     putSection(
       scope,
