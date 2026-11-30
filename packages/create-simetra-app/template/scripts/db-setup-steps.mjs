@@ -19,15 +19,11 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
  * в `ps`); вивід — у винятку, коли команда не вдалась.
  */
 export function runSimetra(args, databaseUrl) {
-  const result = spawnSync(
-    process.execPath,
-    [simetraBin(), ...args],
-    {
-      cwd: ROOT,
-      encoding: "utf8",
-      env: { ...process.env, SIMETRA_DATABASE_URL: databaseUrl },
-    }
-  )
+  const result = spawnSync(process.execPath, [simetraBin(), ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+    env: { ...process.env, SIMETRA_DATABASE_URL: databaseUrl },
+  })
   if (result.status !== 0) {
     throw new Error(
       `simetra ${args[0]} failed\n${result.stdout}${result.stderr}`

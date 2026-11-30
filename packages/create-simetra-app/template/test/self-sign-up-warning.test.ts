@@ -13,12 +13,7 @@ type Diagnostic = { code: string; params?: Record<string, string> }
 function compileDiagnostics(): Diagnostic[] {
   const result = spawnSync(
     process.execPath,
-    [
-      simetraBin(),
-      "compile",
-      join(ROOT, config.metadataDir),
-      "--format=json",
-    ],
+    [simetraBin(), "compile", join(ROOT, config.metadataDir), "--format=json"],
     { encoding: "utf8" }
   )
   expect(result.status, result.stderr).toBe(0)
