@@ -10,6 +10,7 @@ import {
   MEMBER_EDITOR_ID,
   MEMBER_FILE,
   ORG_ADMIN_ID,
+  PROJECT_WRITER_ID,
   ROLE_FILE,
   TASK_VIEWER_ID,
   adminRoles,
@@ -18,6 +19,7 @@ import {
   objects,
   policyDomain,
   role,
+  writeRoles,
   type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
@@ -86,9 +88,11 @@ const INVITE_ADMIN_ID = "00000000-0000-4000-8000-000000007610"
 
 // Адміністратор прав без ролі власника, що може видавати: `update` учасника й
 // `administerRights` на ролях і призначеннях скоупу, `read` задач — рівно права
-// ролі `TaskViewer`, яку він видає; `fullAccess` у нього немає.
+// ролі `TaskViewer`, яку він видає; `fullAccess` у нього немає. Контейнерна
+// роль `ProjectWriter` (`create`/`update` задач у проєкті) — понад його права.
 const ISSUERS: Layer = {
   ...adminRoles(),
+  [ROLE_FILE("ProjectWriter")]: writeRoles()[ROLE_FILE("ProjectWriter")]!,
   [ROLE_FILE("InviteAdmin")]: role(
     INVITE_ADMIN_ID,
     "InviteAdmin",
@@ -191,6 +195,7 @@ describe("invitations: membership rules of the effects trigger", () => {
       ["owner-pending@A", null, false],
       ["viewer-pending@A", null, false],
       ["custom-pending@A", null, false],
+      ["dormant-pending@A", null, false],
       ["marked-pending@A", null, true],
     ] as const) {
       ids[name] = randomUUID()
@@ -208,6 +213,12 @@ describe("invitations: membership rules of the effects trigger", () => {
       ["owner-pending@A", { archetype: ORG_ADMIN_ID }],
       ["viewer-pending@A", { archetype: TASK_VIEWER_ID }],
       ["custom-pending@A", { customRole: key("custom") }],
+      // Контейнерне призначення на проєкт, якого ще немає: id контейнера
+      // задає клієнт, FK на контейнер немає, тож проєкт може з'явитися пізніше.
+      [
+        "dormant-pending@A",
+        { archetype: PROJECT_WRITER_ID, container: randomUUID() },
+      ],
     ] as const) {
       const row = assignmentRow(key(member), assignment)
       ids[`assignment:${member}`] = row.id
@@ -848,6 +859,50 @@ describe("invitations: membership rules of the effects trigger", () => {
     ).toEqual(pass)
     expect(
       await steps("inviter", [issue("owner-pending@A", secret().hash)])
+    ).toEqual({
+      completed: [expect.anything()],
+      refusal: {
+        code: "42501",
+        message: "command.forbidden",
+        detail: "escalation",
+      },
+    })
+  })
+
+  // І2 для кастомної ролі: набір судиться з дельтами — `deny` знімає право
+  // архетипу, і видача проходить; `allow` понад права видавця — `escalation`.
+  it("judges the delta rows of a custom role in the issue set", async () => {
+    expect(
+      await steps("inviter", [issue("custom-pending@A", secret().hash)])
+    ).toEqual({ completed: [expect.anything()] })
+    await isolated("issue_allow_delta", async () => {
+      const client = tx.client()
+      await inMaintenance(client, () =>
+        client.query(
+          `UPDATE public.org_roles_delta SET effect = 'allow', action = 'update' WHERE id = $1`,
+          [key("delta")]
+        )
+      )
+      expect(
+        await steps("inviter", [issue("custom-pending@A", secret().hash)])
+      ).toEqual({
+        completed: [expect.anything()],
+        refusal: {
+          code: "42501",
+          message: "command.forbidden",
+          detail: "escalation",
+        },
+      })
+    })
+  })
+
+  // І2 для контейнерного призначення, контейнера якого ще немає: суд видачі —
+  // суд ключа `assignment`, без фільтра існування контейнера. Інакше
+  // проєкт, створений пізніше з тим самим id, дав би прийнятому права, за які
+  // видавець не поручався (набір видачі існування контейнера не несе).
+  it("judges a container assignment whose container does not exist yet", async () => {
+    expect(
+      await steps("inviter", [issue("dormant-pending@A", secret().hash)])
     ).toEqual({
       completed: [expect.anything()],
       refusal: {
