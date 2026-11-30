@@ -18,6 +18,7 @@ import {
   readWindowMore,
   type GatedRead,
   type ReaderTarget,
+  type ServiceTarget,
   type StoreOps,
   type WriteReport,
 } from "./readers"
@@ -340,7 +341,7 @@ export function requirementHold(
  * Збій читання тут не повторює: його повторює пауза збоїв.
  */
 export function settleTarget(
-  s: Subset,
+  s: Subset | ServiceTarget,
   flight: Flight,
   outcome: SettleOutcome,
   failure: { readonly error: unknown } | undefined,
@@ -353,6 +354,28 @@ export function settleTarget(
     readonly report?: WriteReport
   }
 ): boolean {
+  if ("part" in s) {
+    // Службова ціль (Р-SK3-8): ознак реєстру (`status`, `error`, банери) у
+    // неї немає, тож осідання — лише перехід запису. Строк — мить відправки
+    // частини, її пише спроба польоту; осідання лишає його (успіх переписує
+    // тим самим значенням), а частина без відправки (`version`) бере час
+    // старту польоту. Збій служби паузи не рахує (`failureCounts`).
+    // Епоха відправки — запису цілі (частина `rights`), інакше старту польоту.
+    const serviceSentEpoch = s.targetState.flightEpoch ?? flight.epoch
+    if (outcome === "applied" || outcome === "failed")
+      s.targetState = settleFlight(s.targetState, {
+        outcome,
+        flight: "service",
+        evidence:
+          serviceSentEpoch === undefined || outcome !== "applied"
+            ? undefined
+            : { kind: "service-sent", epoch: serviceSentEpoch },
+        own: true,
+        startedAt: s.targetState.refreshedAt ?? flight.startedAt ?? 0,
+        loaded: true,
+      })
+    return false
+  }
   const rules = rulesOf(flight)
   // Поля запису цілі (вимоги, доказ, строк) пише перехід «політ осів»; тут —
   // лише ознаки реєстру (`loaded`, `status`, `error`, банери).

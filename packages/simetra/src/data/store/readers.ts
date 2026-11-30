@@ -19,6 +19,7 @@ import type { OwnerScope, SectionEntry } from "./section-store"
 import type { Scope, Session } from "./session"
 import type { Flight } from "./sync/flight"
 import type { Subset } from "./subsets"
+import type { ServicePart } from "./sync/vocabulary"
 import {
   addRequirement,
   requirementOf,
@@ -134,8 +135,27 @@ export interface ReaderHost extends ReaderContextBase {
 /** `C` over another source: the context a flight's readers get from {@link readGated}. */
 export type WithSource<C, S> = Omit<C, "source"> & { readonly source: S }
 
+/**
+ * The owner of a freshness record (sync kernel spec §5.6): a view, or a
+ * service part of the core. The static settle guard anchors the record field
+ * here, so every owner of a record is held by the same rules.
+ */
+export interface TargetOwner {
+  /**
+   * The freshness record of the target (sync kernel spec §5.6): requirements,
+   * proof, flights, deadline and visibility. Only a transition of
+   * `sync/target-state.ts` produces a new value; the owner stores it.
+   */
+  targetState: TargetState
+}
+
+/** The target of a service part (`version`, `rights`): the same record, no view. */
+export interface ServiceTarget extends TargetOwner {
+  readonly part: ServicePart
+}
+
 /** The part of a subset a reader's `apply` writes. */
-export interface ReaderTarget {
+export interface ReaderTarget extends TargetOwner {
   readonly form: Form
   owned: Set<Key>
   included: Map<ObjectName, Set<Key>>
@@ -155,12 +175,6 @@ export interface ReaderTarget {
    * answers in flight write nothing.
    */
   readonly paging: Map<"after" | "before", number>
-  /**
-   * The freshness record of the target (sync kernel spec §5.6): requirements,
-   * proof, flights, deadline and visibility. Only a transition of
-   * `sync/target-state.ts` produces a new value; the owner stores it.
-   */
-  targetState: TargetState
   /**
    * Section form only: the owner state a snapshot brought for a header the
    * store does not hold; any accepted read of the section drops it.
