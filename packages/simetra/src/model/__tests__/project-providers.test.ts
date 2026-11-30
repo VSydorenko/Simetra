@@ -172,6 +172,37 @@ describe("projectSchema database.provider", () => {
   })
 })
 
+describe("projectSchema invitations", () => {
+  it.each([
+    ["absent", undefined, true],
+    ["the lower bound", { expiresInHours: 1 }, true],
+    ["the upper bound", { expiresInHours: 8760 }, true],
+    ["zero", { expiresInHours: 0 }, false],
+    ["over a year", { expiresInHours: 8761 }, false],
+    ["a fraction", { expiresInHours: 1.5 }, false],
+    ["no term", {}, false],
+    ["an unknown key", { expiresInHours: 24, maxUses: 1 }, false],
+  ])("%s", (_name, value, ok) => {
+    const result = projectSchema.safeParse({
+      name: "App",
+      database: { provider: "postgres" },
+      ...(value === undefined ? {} : { invitations: value }),
+    })
+    expect(result.success).toBe(ok)
+    if (result.success) expect(result.data.invitations).toEqual(value)
+  })
+
+  // Значення за замовчуванням лягло б у канонічний знімок і змінило б хеш
+  // кожного проєкту без ключа (спека запрошень §1).
+  it("adds no key to a project without invitations", () => {
+    const parsed = projectSchema.parse({
+      name: "App",
+      database: { provider: "postgres" },
+    })
+    expect(Object.keys(parsed)).not.toContain("invitations")
+  })
+})
+
 describe("projectSchema selfSignUp", () => {
   it.each([
     ["absent", undefined, true, undefined],
