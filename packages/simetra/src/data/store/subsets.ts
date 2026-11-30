@@ -51,6 +51,7 @@ import {
   changeVisibility,
   createTargetState,
   derivedInputChanged,
+  shownFromStore,
   derivedNeedsRefresh,
   dropRequirementForDefect,
   isVisible,
@@ -279,9 +280,9 @@ export const failurePause = (failures: number, intervalMs: number): number =>
 /**
  * The due time of a loaded view (one function for the `revalidate` filter and
  * the scheduler): after failures — the end of the pause, else
- * `refreshedAt + ageMs` (the interval by default). A view never read has no
- * due time: a card shown from the store freshens with the view that holds its
- * row, a hydrated view is read by the reconciliation of the hydration.
+ * `refreshedAt + ageMs` (the interval by default). A card shown from the store
+ * is bound at its start (`shownFromStore`); a hydrated view never read has no
+ * due time: the reconciliation of the hydration reads it.
  */
 export const viewDueAt = (
   state: TargetState,
@@ -1283,7 +1284,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           s.owned = diffOwn(ops, scope, s.form.object, s.owned, [spec.key])
           s.loaded = true
           s.status = "ready"
-          s.targetState = derivedInputChanged(s.targetState, "registry-flag")
+          s.targetState = shownFromStore(
+            derivedInputChanged(s.targetState, "registry-flag"),
+            ctx.now()
+          )
         },
         token,
         `view ${s.form.specKey}`

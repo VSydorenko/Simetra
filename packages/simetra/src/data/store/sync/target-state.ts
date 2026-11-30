@@ -756,6 +756,17 @@ export function releaseTarget(state: TargetState): TargetState {
   })
 }
 
+/**
+ * Картка стартує над рядком зі сховища («готова без читання», рядок 20): її
+ * строк прив'язується до миті старту, як у завантаженого вигляду, і планувальник
+ * читає її з тим самим фільтром. Строк, що вже є, не зсувається: його рухає
+ * лише читання.
+ */
+export function shownFromStore(state: TargetState, at: number): TargetState {
+  if (state.refreshedAt !== undefined) return frozen(state)
+  return withRevision(state, { ...state, refreshedAt: at })
+}
+
 // ---------------------------------------------------------------------------
 // Перехід 6: «вхід похідних змінився»
 // ---------------------------------------------------------------------------
