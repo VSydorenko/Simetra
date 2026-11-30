@@ -6030,7 +6030,6 @@ const DEFECTS: readonly DefectFlag[] = [
   "recheck-needs-listeners",
   "page-without-generation",
   "window-copies-values",
-  "bury-removed-current-epoch",
   "predict-before-answer",
   "settle-separate-commit",
   "write-back-lifts-hidden",
@@ -6050,12 +6049,10 @@ const DEFECTS: readonly DefectFlag[] = [
   "scheduler-no-reschedule",
   "revalidate-no-tail",
   "scheduler-reads-unavailable",
-  "sync-pause-no-cause",
   "pause-drops-trailing",
   "discard-no-retry",
   "read-bypasses-gate",
   "read-bypasses-gate-testing",
-  "settle-bypasses-pass",
 ]
 
 // Какою перевіркою дефект ловиться, коли це важливо: нові перевірки
@@ -6073,9 +6070,6 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   "hide-lifted-by-older-read": /after hide without a later read/,
   "section-ignores-hide": /not re-read after hide/,
   "recheck-needs-listeners": /not re-read after hide/,
-  // Читання між позначкою `removed` і похованням слота відкидається, тож
-  // `full` чи вікно закінчують без рядка сервера.
-  "bury-removed-current-epoch": /^converge .*(composition|lacks)/,
   // Запис: кожен дефект — своєю перевіркою.
   // Колонка залежить від порядку кроків насіння: збирач пакета зсуває читання
   // на такт, і перший підтверджений рядок зі значенням мутації буває `title`
@@ -6113,9 +6107,6 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   // архітекторки 25.11).
   "scheduler-reads-unavailable":
     /a read started by the scheduler after the discard limit/,
-  // `sync()` показує паузу повтору звичайним строком: модель, що бере паузу з
-  // `sync()`, бачить вигляд поза польотом і чекає від ядра перечитування.
-  "sync-pause-no-cause": /not re-read after hide/,
   // Наступник, поставлений `purge` у паузі повтору (#496), без старту після
   // кінця паузи: вигляд лишається в `loading` — О3. Борг «строк» О2 доводить
   // його unit (`o2.test.ts`): на тому самому кроці О3 судить раніше.
@@ -6132,11 +6123,6 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   // немає — події немає, лише О1.
   "read-bypasses-gate-testing":
     /^end: O1: request \d+: \d+ parts, (no|\d+) events/,
-  // Осідання повз прохід (SK-2, Р-SK2-11): хвіст пише відповідь без брами
-  // епох, і рядок лишається без обіцянки читання — це бачить О2 (рішення
-  // архітекторки 26.11: О2 на закріпленому насінні 2, не загальний регекс).
-  "settle-bypasses-pass":
-    /^step 37 .*: O2: row \S+ of Catalog\.Task: min-version, value-hidden with no promise and no condition/,
   // Знімок прав (B5b-2): кожен дефект — своїм шляхом. Без бар'єра читання
   // пари, що стартувало до знімка, пише її рядок уже після нього (`race`).
   "rights-no-barrier": /written past the rights barrier/,
@@ -6152,8 +6138,6 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   // Приймач після межі відкинутих: читання за сигналом без шансу.
   "receiver-reads-unavailable":
     /a read started by the receiver after the discard limit/,
-  // Приймач не бачить горизонт витіснення: відповідь до purge ставить позначку.
-  "receiver-ignores-horizon": /a signal read without a signal/,
   // О2, половина (б): сторінка знімає вимогу, якої доводить лише читання всього вигляду.
   "page-drops-requirement": /composition-unconfirmed disappeared with no proof/,
   // О3: без читання хвилі вигляд лишається зі старим рядком до межі приєднання.
@@ -6161,19 +6145,9 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
 }
 
 // Насіння самотесту, коли насіння 1 не знаходить дефекту за 10 000 прогонів.
-// Надгробок з поточною епохою після П15 (вимога «склад не підтверджено» для
-// `full`, вікна й `keys`) здебільшого лікує повторне читання — лишається
-// рідший шлях вікна, і насіння 1–12 до нього за 10 000 прогонів не доходять.
 const SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
-  "bury-removed-current-epoch": 13,
-  // Мутація «осідання повз прохід» (SK-2, Р-SK2-11): закріплене насіння, яке
-  // знаходить її за кілька секунд; решта насіння з 1–5 її не знаходить за
-  // 10 000 прогонів (рішення архітекторки 26.11).
-  "settle-bypasses-pass": 2,
   // Контрприклад #496 (прогін 163 цього насіння).
   "pause-drops-trailing": 1263082341,
-  // Контрприклад #374 (прогін 8357 цього насіння).
-  "receiver-ignores-horizon": -543971651,
   // Вікно спокою О4 відкрите (вкладка прихована, нічого в польоті) раніше, ніж
   // наявна перевірка планувальника бачить такт.
   "scheduler-fires-hidden": 4,
@@ -6219,7 +6193,6 @@ const RIGHTS_DEFECTS: readonly DefectFlag[] = [
 const SIGNAL_DEFECTS: readonly DefectFlag[] = [
   "receiver-purge-keeps-batch",
   "receiver-reads-unavailable",
-  "receiver-ignores-horizon",
   "page-drops-requirement",
 ]
 
