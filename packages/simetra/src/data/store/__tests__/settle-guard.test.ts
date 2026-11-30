@@ -1078,6 +1078,7 @@ const REAL: Anchors = {
     ["writer.ts", "revalidateViews"],
     ["writer.ts", "rereadKey"],
     ["core.ts", "runTail"],
+    ["core.ts", "settleService"],
     ["receiver.ts", "land"],
   ].map(([f, n]) => [at(f!), n!] as const),
 }

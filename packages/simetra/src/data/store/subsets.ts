@@ -356,10 +356,11 @@ export function settleTarget(
 ): boolean {
   if ("part" in s) {
     // Службова ціль (Р-SK3-8): ознак реєстру (`status`, `error`, банери) у
-    // неї немає, тож осідання — лише перехід запису. Строк — мить відправки
-    // частини, її пише спроба польоту; осідання лишає його (успіх переписує
-    // тим самим значенням), а частина без відправки (`version`) бере час
-    // старту польоту. Збій служби паузи не рахує (`failureCounts`).
+    // неї немає, тож осідання — лише перехід запису. Строк `rights` — мить
+    // відправки частини: її пише спроба польоту, і осідання лишає її (успіх
+    // переписує тим самим значенням). `version` відправки не відмічає, тож
+    // кожне осідання зсуває строк на час старту свого польоту. Збій служби
+    // паузи не рахує (`failureCounts`).
     // Епоха відправки — запису цілі (частина `rights`), інакше старту польоту.
     const serviceSentEpoch = s.targetState.flightEpoch ?? flight.epoch
     if (outcome === "applied" || outcome === "failed")
@@ -371,7 +372,10 @@ export function settleTarget(
             ? undefined
             : { kind: "service-sent", epoch: serviceSentEpoch },
         own: true,
-        startedAt: s.targetState.refreshedAt ?? flight.startedAt ?? 0,
+        startedAt:
+          s.part === "rights" && s.targetState.refreshedAt !== undefined
+            ? s.targetState.refreshedAt
+            : required(flight.startedAt, "its start time"),
         loaded: true,
       })
     return false

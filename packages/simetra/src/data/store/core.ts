@@ -2206,25 +2206,30 @@ export function createCore(options: {
     outcome: SettleOutcome
   ) {
     const target = services[part]
-    settlePass<ServiceEntry>(session, [{ flight, outcome }], {
-      token: session.token(),
-      what: `service ${part}`,
-      // Закрита сесія області запису не відкриває й пізньої відповіді не
-      // журналить, як на `main`.
-      quiet: (entry) => entry.outcome === "closed" || !session.token().valid,
-      gate: (entry) =>
-        entry.outcome === "discarded-by-epoch" ? "discard" : "apply",
-      // Політ частини `rights` може бути чужим (виклик, що несе частину), без
-      // виду польоту, а збій читання (`failure`) вимагає вид у проході; тому
-      // збій частини йде збоєм застосування (крок 5) з тим самим наслідком.
-      apply: (entry) => {
-        if (entry.outcome === "failed")
-          throw new Error(`the ${part} part did not answer`)
-      },
-      settleTarget: (settled, result, _evidence, failure) => {
-        settleTarget(target, settled, result, failure, { readFailed: false })
-      },
-    })
+    settlePass<ServiceEntry>(
+      session,
+      [
+        {
+          flight,
+          outcome,
+          ...(outcome === "failed" ? { failure: { error: undefined } } : {}),
+        },
+      ],
+      {
+        token: session.token(),
+        what: `service ${part}`,
+        // Відповідь уже застосована збирачем і драбиною прав: прохід лише
+        // осаджує запис і порожнього `commit` (зайвого flush) не відкриває.
+        writeless: true,
+        // Закрита сесія нічого не осаджує й пізньої відповіді не журналить.
+        quiet: (entry) => entry.outcome === "closed" || !session.token().valid,
+        gate: (entry) =>
+          entry.outcome === "discarded-by-epoch" ? "discard" : "apply",
+        settleTarget: (settled, result, _evidence, failure) => {
+          settleTarget(target, settled, result, failure, { readFailed: false })
+        },
+      }
+    )
     // Остання спроба осіла: місце польоту стоїть до кінця ланцюга, але
     // відповіді вже не несе.
     target.targetState = slotChanged(target.targetState, { kind: "answered" })

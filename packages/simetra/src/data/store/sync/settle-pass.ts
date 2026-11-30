@@ -51,6 +51,13 @@ export interface SettleHooks<E extends SettleEntry, D = unknown> {
   /** Підпис області запису для журналу пізньої відповіді. */
   readonly what: string
   /**
+   * Гачки нічого не пишуть у сховище (службова частина: її відповідь
+   * застосувала драбина прав чи збирач), тож область запису не відкривається:
+   * порожній `commit` лише розбудив би слухачів пачки, чого на `main` немає.
+   * Гачкам дається область без права запису.
+   */
+  readonly writeless?: true
+  /**
    * Тихий вихід до області запису: шлях уже зупинено (приймач після `stop`,
    * токен ключа недійсний), і область з її журналом пізньої відповіді не
    * відкривається, як на `main`. Наслідок `closed`; оренда знімається.
@@ -176,6 +183,12 @@ function evidenceOf(flight: Flight): Evidence | undefined {
     : { kind: "session-start", epoch: flight.epoch }
 }
 
+const WRITELESS_SCOPE: Scope = {
+  assert() {
+    throw new Error("a writeless pass has no write scope")
+  },
+}
+
 /**
  * Один прохід: синхронний, коли жоден політ не чекає залежності. Оренда
  * кожного польоту знімається рівно раз — і тоді, коли гачок кидає.
@@ -202,7 +215,14 @@ export function settlePass<E extends SettleEntry, D = unknown>(
         outcomes[i] = "closed"
       else live.push(i)
     })
-    if (live.length > 0) {
+    if (live.length > 0 && hooks.writeless === true) {
+      // Область без запису: токен судить сам прохід, журналу пізньої
+      // відповіді тут немає (відповідь уже застосована).
+      if (hooks.token.valid) region(WRITELESS_SCOPE, live)
+      else
+        for (const i of live)
+          outcomes[i] = hooks.lost?.(entries[i]!) ?? "closed"
+    } else if (live.length > 0) {
       const ran = session.commit(
         (scope) => region(scope, live),
         hooks.token,
