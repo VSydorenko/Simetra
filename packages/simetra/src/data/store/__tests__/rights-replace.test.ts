@@ -19,6 +19,7 @@ import {
   seed,
   settle,
   setup,
+  takeSection,
   task,
   taskValues,
   watch,
@@ -305,7 +306,7 @@ describe("the pass on a snapshot replacement", () => {
     // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
     expect(linesOf(core, 1)?.scope).toBe(S)
     const reads = fake.log.filter(isSection).length
-    // Рядок 22: скоуп власника відомий (шапку тримає ТЧ) і пара дозволена,
+    // Рядок 22 (рішення про R12, Р-SK3-12): скоуп власника відомий (шапку тримає ТЧ) і пара дозволена,
     // тож заміна нічого не прибирає й ТЧ не перечитується.
     grant(fake, snapshotOf([readRow(S), readRow(T)], [S, T, CONTAINER]))
     core.requestRights()
@@ -331,7 +332,7 @@ describe("the pass on a snapshot replacement", () => {
     grant(fake, snapshotOf([readRow(S), readRow(T)], [S, T, CONTAINER]))
     core.requestRights()
     await settle()
-    // Рядок 22: скоуп відомий і дозволений, заміна рядків не прибрала.
+    // Рядок 22 (рішення про R12, Р-SK3-12): скоуп відомий і дозволений, заміна рядків не прибрала.
     expect(linesOf(core, 1)?.lines).toHaveLength(1)
     const reads = fake.log.filter(isSection).length
     watch(core.view(section(1)))
@@ -688,17 +689,81 @@ describe("the snapshot barrier", () => {
     })
   })
 
-  it("re-reads once the lines of an owner without a header that the barrier dropped from the first packet", async () => {
-    const { core, fake } = harness()
+  it("re-reads once the lines of an owner without a header that the barrier dropped from the first packet (row 22: a replica answers the header part with no row, R12 decision)", async () => {
+    const { core, fake } = harness({ mode: "manual" })
     seed(fake, 1, 1)
     fake.setLines(TASK, key(1), "lines", lines)
     // Та сама транзакція, що й `rights`, але бар'єр запиту не знає: ТЧ без
-    // шапки відкинуто, і вигляд читає її ще раз — уже після знімка.
+    // шапки (репліка не повертає рядка шапки) відкинуто, і вигляд читає її ще
+    // раз — уже після знімка.
     const owned = core.view(section(1))
     watch(owned)
     await settle()
+    takeSection(fake, isSection).answer(0)
+    await settle()
+    fake.deliverAll()
+    await settle()
     expect(fake.log.filter(isSection)).toHaveLength(2)
     expect(linesOf(core, 1)?.lines).toHaveLength(1)
+  })
+
+  // Рядок 22 (рішення про R12): секція, що тримає шапку, має відомий скоуп, тож
+  // бар'єр її не відкидає; єдиний обмін читає рядки зі стартом не раніше
+  // бар'єра (пачка з шапкою), і значення сервера лишається на екрані.
+  it("row 22: a section that holds the header is not dropped by the barrier; its one exchange reads the lines from a start not earlier than the barrier", async () => {
+    const { core, fake } = harness({ mode: "manual" })
+    grant(fake, snapshotOf([readRow(S, { extent: "any" }), readRow(T)]))
+    await firstSnapshot(core)
+    seed(fake, 1, 1)
+    fake.setLines(TASK, key(1), "lines", lines)
+    const owned = core.view(section(1))
+    watch(owned)
+    await settle()
+    fake.deliverAll()
+    await settle()
+    expect(linesOf(core, 1)?.scope).toBe(S)
+    const reads = fake.log.filter(isSection).length
+    // Рядки змінились на сервері; новий знімок звужує об'єкт (пара T втрачена),
+    // а пара власника S лишається (обсяг `any` → `own`): ТЧ перечитує прохід
+    // звуження, після бар'єра.
+    const edited = [{ ref: key(902), qty: 5, lineNumber: 1 }]
+    fake.setLines(TASK, key(1), "lines", edited)
+    grant(fake, snapshotOf([readRow(S, { extent: "own" }), readRow(T)]))
+    core.requestRights()
+    await settle()
+    fake.deliverAll()
+    await settle()
+    // Єдине читання рядків після знімка принесло значення сервера, що лишилось
+    // видимим, а ТЧ не відкинуто бар'єром (скоуп відомий).
+    expect(fake.log.filter(isSection)).toHaveLength(reads + 1)
+    expect(fake.log.filter(isSection).at(-1)?.issuedAt).toBeGreaterThanOrEqual(
+      fake.clock - 1
+    )
+    expect(owned.getSnapshot().section?.lines).toMatchObject([
+      { key: key(902) },
+    ])
+  })
+
+  it("row 22: a section whose row the new rights hide disappears after the barrier", async () => {
+    const { core, fake } = harness({ mode: "manual" })
+    await firstSnapshot(core)
+    seed(fake, 1, 1)
+    fake.setLines(TASK, key(1), "lines", lines)
+    const owned = core.view(section(1))
+    watch(owned)
+    await settle()
+    fake.deliverAll()
+    await settle()
+    expect(owned.getSnapshot().section?.lines).toHaveLength(1)
+    // Нові права забороняють пару власника: рядки ТЧ не лишаються на екрані.
+    grant(fake, ONLY_T())
+    fake.setVisibleScopes([T])
+    core.requestRights()
+    await settle()
+    fake.deliverAll()
+    await settle()
+    expect(linesOf(core, 1)).toBeUndefined()
+    expect(owned.getSnapshot().section?.lines ?? []).toEqual([])
   })
 
   it("keeps a pair out of a read that started before a snapshot denied it and lands after the next one allowed it", async () => {

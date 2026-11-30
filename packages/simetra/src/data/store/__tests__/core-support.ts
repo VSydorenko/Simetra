@@ -243,3 +243,28 @@ export const keysIn = (snapshot: ViewSnapshot) =>
   snapshot.rows.map((r) => r.key)
 
 export type { FakeRead }
+
+/**
+ * Рядок 22: запит ТЧ — дві частини (рядки й шапка). Бере обидві частини
+ * одного запиту; `headerAt` — мить, на яку відповідає шапка (старша за мить
+ * рядків дає ТЧ над власником, чию шапку в сховищі не підтверджено версією).
+ */
+export function takeSection(
+  fake: FakeSource,
+  which: (read: FakeRead) => boolean
+) {
+  const section = fake.take(which)
+  const header = fake.take((r) => r.log.request === section.log.request)
+  return {
+    section,
+    header,
+    answer(headerAt?: number) {
+      section.answer()
+      header.answer(headerAt)
+    },
+    fail(error: Parameters<FakeRead["fail"]>[0]) {
+      section.fail(error)
+      header.answer()
+    },
+  }
+}

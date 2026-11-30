@@ -455,6 +455,9 @@ export const EXPECTED: Readonly<Record<string, readonly string[]>> = {
   ],
   "reread applied on a never-loaded section (R12): loaded stays false": [
     "~ section.rereadEpochs=0",
+    // Рядок 22 (рішення про R12): читання ТЧ несе шапку; відповіді без шапки
+    // прибирають рядки ТЧ власника першим кроком запису.
+    "ops.clearOwner",
     "ops.putSection",
     "~ section.error=- section.okReadEpoch=set section.refreshedAt=set section.status=ready",
     "ops.sweep",

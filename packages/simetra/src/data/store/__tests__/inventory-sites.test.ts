@@ -17,6 +17,7 @@ import {
   settle,
   setup,
   task,
+  takeSection,
   watch,
 } from "./core-support"
 
@@ -78,7 +79,7 @@ describe("R12: the barrier re-reads a section nobody else promises", () => {
     (read.query as { tabularSection?: string } | undefined)?.tabularSection ===
     name
 
-  it("a section dropped by the snapshot barrier makes its idle sibling of the same owner read again", async () => {
+  it("a section dropped by the snapshot barrier makes its idle sibling of the same owner read again (row 22: a section without a confirmed header, Р-SK3-12 R12 decision)", async () => {
     const { core, fake, reads } = setup({
       rightsSnapshot: true,
       objects: [withNotes, org],
@@ -96,18 +97,17 @@ describe("R12: the barrier re-reads a section nobody else promises", () => {
     await settle()
     fake.deliverAll()
     await settle()
-    // Читання `notes` стартує до нового знімка й осідає після нього, а
-    // власника без шапки в сховищі немає: бар'єр відкидає ТЧ.
+    // Читання `notes` стартує до нового знімка й осідає після нього. Рядок 22:
+    // скоуп власника невідомий, коли шапка відповіді старша за версію рядків ТЧ
+    // (власник змінився між частинами), тож бар'єр відкидає ТЧ.
     watch(core.view(sectionOf("notes")))
     await settle()
     fake.rightsVersion = "2".padStart(64, "0")
     core.requestRights()
     await settle()
-    // Читання `lines` після знімка осідає першим, тож під час бар'єра воно
-    // не летить.
-    fake.take(named("lines")).answer()
-    await settle()
-    fake.take(named("notes")).answer()
+    const stale = fake.clock
+    fake.setLines(TASK, key(1), "notes", line)
+    takeSection(fake, named("notes")).answer(stale)
     await settle()
     expect(reads.events.map((e) => e.site)).toContain("R12")
   })

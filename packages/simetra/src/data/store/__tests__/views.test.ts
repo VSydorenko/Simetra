@@ -675,7 +675,7 @@ describe("section of a removed owner", () => {
     expect(sectionView.getSnapshot().section?.ownerVersion).toBeUndefined()
   })
 
-  it("keeps the lines of a section whose owner header the horizon would have hidden: the section holds the header (row 22)", async () => {
+  it("shows no lines under a header hidden by the horizon and shows them once the tail resolves it", async () => {
     const { core, fake } = setup({
       limits: { seenMax: 1, tombstonesMax: 1, horizonBuckets: 1 },
     })
@@ -703,10 +703,15 @@ describe("section of a removed owner", () => {
     vi.advanceTimersByTime(RELEASE)
     headerRead.answer()
     await settle()
-    // Рядок 22: шапку власника тримає вигляд ТЧ, тож рядок не вставляється
-    // заново старшим за горизонт: стану «шапку сховано горизонтом» під змонтованою
-    // ТЧ більше немає, і рядки ТЧ лишаються показаними.
-    expect(header.getSnapshot().rows[0]).toMatchObject({ state: "synced" })
+    expect(header.getSnapshot().rows[0]).toMatchObject({ state: "stale" })
+    // Рядки лишаються у сховищі, але шапку сховано: їх не показуємо.
+    expect(sectionView.getSnapshot().section).toMatchObject({
+      ownerState: "stale",
+      lines: [],
+    })
+    fake.hold = undefined
+    fake.take().answer()
+    await settle()
     expect(sectionView.getSnapshot().section).toMatchObject({
       ownerState: "synced",
       lines: [{ key: key(901) }],

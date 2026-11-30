@@ -18,6 +18,7 @@ import {
   OBJECTS,
   ORG,
   S,
+  takeSection,
   TASK,
   isCard,
   isKeys,
@@ -844,7 +845,7 @@ describe("purge", () => {
       rows: [{ key: key(1) }],
     })
     expect(lineView.getSnapshot().status).not.toBe("purged")
-    // Рядок 22: скоуп власника відомий (S), тож purge скоупу T рядків ТЧ не
+    // Рядок 22 (рішення про R12, Р-SK3-12): скоуп власника відомий (S), тож purge скоупу T рядків ТЧ не
     // зачіпає й перечитування не потрібне.
     expect(fake.log.filter(isSection).length).toBe(sectionReads)
     expect(lineView.getSnapshot().section).toMatchObject({
@@ -861,8 +862,58 @@ describe("purge", () => {
     await settle()
     // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
     expect(sectionsOf(core, 1)?.scope).toBe(S)
-    // Рядок 22: скоуп відомий, тож рядки ТЧ прибирає purge саме її скоупу.
+    // Рядок 22 (рішення про R12, Р-SK3-12): скоуп відомий, тож рядки ТЧ прибирає purge саме її скоупу.
     write(core, (w) => w.purge(TASK, { scope: S }))
+    expect(sectionsOf(core, 1)).toBeUndefined()
+    expect(lineView.getSnapshot()).toMatchObject({
+      status: "purged",
+      reason: "access-changed",
+    })
+  })
+
+  // Рядок 22: ТЧ тримає шапку, тож «невідомий скоуп» можливий лише коли відповідь
+  // репліки не принесла рядка шапки (частина шапки — на мить, коли власника ще
+  // не було). Покриття правила «невідомий скоуп усе одно очищається» лишається.
+  it("row 22: unknown-scope lines (a header part answered with no row) are wiped by a purge of another scope and the section re-reads", async () => {
+    const { core, fake } = setup({ mode: "manual" })
+    seed(fake, 1, 1)
+    fake.setLines(TASK, key(1), "lines", lines)
+    const lineView = core.view(section(1))
+    watch(lineView)
+    await settle()
+    takeSection(fake, isSection).answer(0)
+    await settle()
+    expect(sectionsOf(core, 1)?.scope).toBe("unknown")
+    const cardView = core.view(card(1))
+    watch(cardView)
+    await settle()
+    fake.deliverAll()
+    await settle()
+    expect(cardView.getSnapshot().status).toBe("ready")
+    const sectionReads = fake.log.filter(isSection).length
+    write(core, (w) => w.purge(TASK, { scope: T }))
+    await settle()
+    expect(lineView.getSnapshot().status).not.toBe("purged")
+    expect(sectionsOf(core, 1)).toBeUndefined()
+    expect(fake.log.filter(isSection).length).toBe(sectionReads + 1)
+    fake.deliverAll()
+    await settle()
+    expect(lineView.getSnapshot().section).toMatchObject({
+      lines: [{ key: key(901) }],
+    })
+  })
+
+  it("row 22: the section view of an owner without a header row is marked purged when its unknown-scope lines are wiped", async () => {
+    const { core, fake } = setup({ mode: "manual" })
+    seed(fake, 1, 1)
+    fake.setLines(TASK, key(1), "lines", lines)
+    const lineView = core.view(section(1))
+    watch(lineView)
+    await settle()
+    takeSection(fake, isSection).answer(0)
+    await settle()
+    expect(sectionsOf(core, 1)?.scope).toBe("unknown")
+    write(core, (w) => w.purge(TASK, { scope: T }))
     expect(sectionsOf(core, 1)).toBeUndefined()
     expect(lineView.getSnapshot()).toMatchObject({
       status: "purged",
