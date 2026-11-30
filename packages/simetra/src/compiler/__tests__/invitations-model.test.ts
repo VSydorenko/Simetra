@@ -1,15 +1,24 @@
 import { describe, expect, it } from "vitest"
-import { rightsDomainRows, type CompiledModel } from "simetra/compiler"
+import { PLATFORM_ROLES } from "simetra/model"
+import {
+  rightsDomainRows,
+  type CompileResult,
+  type CompiledModel,
+} from "simetra/compiler"
 import { expandedProjection } from "../rights/functions"
 import {
+  GRANT_FILE,
   ORG_ADMIN_ID,
   ORG_MEMBER_ROLE_ID,
+  PROJECT_FILE,
   ROLE_FILE,
   SET_FILE,
   compileRights,
   deny,
   grant,
   grantAll,
+  grantTable,
+  grantsSource,
   objects,
   withRoles,
   type Layer,
@@ -161,5 +170,111 @@ describe("rights.platform-action", () => {
         params: { action: ACCEPT },
       },
     ])
+  })
+})
+
+const INVITATIONS: Layer = {
+  [PROJECT_FILE]: { invitations: { expiresInHours: 72 } },
+}
+
+// Прийняте джерело контейнерних призначень виду `org`: призначення виду
+// пише застосунок, тож запрошень на ньому немає (спека запрошень §1).
+const ADOPTED_ASSIGNMENTS: Layer = {
+  [PROJECT_FILE]: {
+    invitations: { expiresInHours: 72 },
+    assignmentSources: [grantsSource()],
+  },
+  [GRANT_FILE]: grantTable(),
+}
+
+// Скасування запрошення — видалення рядка учасника, що очікує (спека
+// запрошень §4): ядро `delete`, грант `DELETE` ролі команд і операція
+// каталогу — лише на довіднику членства виду з запрошеннями.
+describe("delete of the membership catalog", () => {
+  const deletes = (model: CompiledModel) => {
+    const names = new Map(model.objects.map((o) => [o.id, o.name]))
+    const kernels = model.catalogCommands
+      .filter((c) => c.actions.delete !== undefined)
+      .map((c) => `${names.get(c.objectId)}:${c.actions.delete}`)
+      .sort()
+    const grants = model.sqlUnits
+      .filter(
+        (u) =>
+          u.generator === "access" &&
+          u.class === "grant" &&
+          u.sql.startsWith("GRANT DELETE ON TABLE ") &&
+          u.sql.endsWith(` TO ${PLATFORM_ROLES.command};`) &&
+          // Рядки ТЧ видаляє ядро `save` будь-якого довідника.
+          model.catalogCommands.some(
+            (c) => `${c.table.schema}.${c.table.name}` === u.name
+          )
+      )
+      .map((u) => u.name)
+      .sort()
+    const functions = model.catalogCommands
+      .filter((c) => c.functions.delete !== undefined)
+      .map((c) => c.functions.delete!.name)
+      .sort()
+    return { kernels, grants, functions }
+  }
+
+  it("opens on the membership catalog of a kind with invitations", async () => {
+    expect(deletes(await compiled(INVITATIONS))).toEqual({
+      kernels: [
+        "GlobalRoleAssignments:administerRights",
+        "OrgMember:delete",
+        "OrgRoleAssignments:administerRights",
+      ],
+      grants: [
+        "public.global_role_assignments",
+        "public.org_member",
+        "public.org_role_assignments",
+      ],
+      functions: [
+        "global_role_assignments_delete",
+        "org_member_delete",
+        "org_role_assignments_delete",
+      ],
+    })
+  })
+
+  it.each([
+    ["without invitations", []],
+    ["on a kind with an adopted assignment source", [ADOPTED_ASSIGNMENTS]],
+  ])("stays closed %s", async (_name, layers) => {
+    // «Призначення ролей» видаляються, як і раніше.
+    expect(deletes(await compiled(...(layers as Layer[])))).toEqual({
+      kernels: [
+        "GlobalRoleAssignments:administerRights",
+        "OrgRoleAssignments:administerRights",
+      ],
+      grants: ["public.global_role_assignments", "public.org_role_assignments"],
+      functions: [
+        "global_role_assignments_delete",
+        "org_role_assignments_delete",
+      ],
+    })
+  })
+})
+
+describe("rights.invitations-unused", () => {
+  const unused = (result: CompileResult) =>
+    result.diagnostics
+      .filter((d) => d.code === "rights.invitations-unused")
+      .map(({ severity, file, pointer }) => ({ severity, file, pointer }))
+
+  it("warns when no scope kind can carry invitations", async () => {
+    expect(unused(await compileRights(withRoles(ADOPTED_ASSIGNMENTS)))).toEqual(
+      [{ severity: "warning", file: PROJECT_FILE, pointer: "/invitations" }]
+    )
+  })
+
+  it.each([
+    ["without invitations", []],
+    ["with a kind that carries them", [INVITATIONS]],
+  ])("is silent %s", async (_name, layers) => {
+    expect(
+      unused(await compileRights(withRoles(...(layers as Layer[]))))
+    ).toEqual([])
   })
 })

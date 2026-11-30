@@ -312,14 +312,20 @@ describe("canonical snapshot and hash", () => {
     const model = await compileModel(metaFiles(entries))
     const snapshot = canonicalSnapshot(model) as { project: object }
     expect(Object.keys(snapshot.project)).not.toContain("invitations")
-    const withKey = await hashOf({
-      ...entries,
-      "project.meta.json": {
-        ...(entries["project.meta.json"] as object),
-        invitations: { expiresInHours: 72 },
-      },
+    // Видів скоупу фікстура не має, тож ключ дає лише попередження.
+    const withKey = await compile(
+      metaFiles({
+        ...entries,
+        "project.meta.json": {
+          ...(entries["project.meta.json"] as object),
+          invitations: { expiresInHours: 72 },
+        },
+      })
+    )
+    expectClean(withKey, {
+      allow: ["rights.scope-kind-unread", "rights.invitations-unused"],
     })
-    expect(withKey).not.toBe(model.hash)
+    expect(withKey.model!.hash).not.toBe(model.hash)
   })
 
   it("snapshot data holds references by id and expressions as ast", async () => {

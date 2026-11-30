@@ -58,6 +58,7 @@ import { movementWrapperName } from "../movement-functions"
 import { standardOverrideNames, type PresentationFields } from "../presentation"
 import { resolveSearch, type SearchFieldProblem } from "../search-fields"
 import { checkRights } from "../rights/checks"
+import { invitationsUnused } from "../rights/invitations"
 import { checkRoles } from "../rights/role-checks"
 import { checkSystemCatalogs } from "../rights/system-catalogs"
 import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
@@ -247,6 +248,7 @@ export function checkIntegrity(
   diagnostics.push(...checkRights(rights))
   diagnostics.push(...checkRoles(rights))
   diagnostics.push(...checkSystemCatalogs(rights))
+  diagnostics.push(...invitationsUnused(objects, references, project))
 
   for (const { file, pointer, name } of model.declaredNames) {
     if (isSqlReservedWord(name)) {

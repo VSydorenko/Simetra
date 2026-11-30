@@ -14,6 +14,8 @@ import type { Node } from "libpg-query"
 import { derivedFunctions } from "../contracts"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { movementWrapperName } from "../movement-functions"
+import { invitationKinds } from "../rights/invitations"
+import { subscriptionStatements } from "../subscription-units"
 import { CURRENT_USER_FUNCTION } from "../platform/names"
 import { closedShellProblem } from "../sql/closed-forms"
 import {
@@ -160,11 +162,9 @@ export function checkLinks(
     ...checkDeclaredCallers(declared, units),
     ...checkDefaultPrivilegesExecute(units, project.database.provider),
     ...checkRootCreatorSubscriptions(objects, references, project),
+    ...checkInvitationSubscriptions(objects, references, project),
   ]
 }
-
-/** Події, тригер яких завжди має `INSERT` (`compiler/subscription-units.ts`). */
-const WRITE_EVENTS: ReadonlySet<string> = new Set(["beforeWrite", "onWrite"])
 
 /**
  * Підписка запису на довідник членства чи «Призначення ролей» виду з творцем
@@ -203,7 +203,12 @@ function checkRootCreatorSubscriptions(
   }
   return objects.flatMap((object) => {
     const spec = KIND_REGISTRY[object.kind].subscription?.(object.data)
-    if (spec === undefined || !WRITE_EVENTS.has(spec.event)) return []
+    if (
+      spec === undefined ||
+      !subscriptionStatements(spec.event).includes("INSERT")
+    ) {
+      return []
+    }
     return spec.sources.flatMap((source) => {
       const id = references.find(
         (r) =>
@@ -217,6 +222,61 @@ function checkRootCreatorSubscriptions(
         : [
             diagnostic(
               "rights.root-creator-subscription",
+              object.file,
+              source.pointer,
+              { source: target.name, scopeKind: target.scopeKind }
+            ),
+          ]
+    })
+  })
+}
+
+/**
+ * Підписка запису на довідник членства виду з запрошеннями (спека запрошень
+ * §8): прийняття оновлює рядок учасника від імені власника, тож SQL-обробник
+ * ішов би повз команду. `whenChanged` не звільняє: умова судить рядок після
+ * тригерів `BEFORE`, і правило не вгадує, які колонки зміняться.
+ */
+function checkInvitationSubscriptions(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: Project
+): Diagnostic[] {
+  const kindNames = new Map(project.scopeKinds.map((k) => [k.id, k.name]))
+  const targets = new Map(
+    invitationKinds(objects, references, project).flatMap(
+      ({ scopeKindId, membership }) => {
+        const object = objects.find((o) => o.id === membership)
+        const scopeKind = kindNames.get(scopeKindId)
+        return object === undefined || scopeKind === undefined
+          ? []
+          : [[membership, { name: object.name, scopeKind }] as const]
+      }
+    )
+  )
+  if (targets.size === 0) return []
+  return objects.flatMap((object) => {
+    const spec = KIND_REGISTRY[object.kind].subscription?.(object.data)
+    // Прийняття — `UPDATE`, а не вставка, як у творця кореня.
+    if (
+      spec === undefined ||
+      !subscriptionStatements(spec.event).includes("UPDATE")
+    ) {
+      return []
+    }
+    return spec.sources.flatMap((source) => {
+      const id = references.find(
+        (r) =>
+          r.from.file === object.file &&
+          r.from.pointer === source.pointer &&
+          r.role === "eventSubscription.source"
+      )?.to.id
+      const target = id === undefined ? undefined : targets.get(id)
+      return target === undefined
+        ? []
+        : [
+            diagnostic(
+              "rights.invitation-subscription",
               object.file,
               source.pointer,
               { source: target.name, scopeKind: target.scopeKind }

@@ -73,6 +73,7 @@ import { buildRightsGuardUnits } from "./rights/guard-units"
 import { snapshotExemptWriters } from "./rights/snapshot-exempt-writers"
 import { snapshotSources } from "./rights/snapshot-sources"
 import { scopeKindUnreadWarnings } from "./rights/scope-kind-warnings"
+import { invitationKinds } from "./rights/invitations"
 import { selfSignUpWarnings } from "./rights/self-sign-up-warning"
 import {
   rootCreatedByCommand,
@@ -534,6 +535,28 @@ export async function runStages(
       rootCreator: { role: creator.roleId, membership, assignments },
     }
   }
+  // Один факт «вид із запрошеннями» для гранту й ядра видалення, підписок і
+  // генераторів видачі (спека запрошень §1).
+  const expiresInHours = stage1.project.invitations?.expiresInHours
+  const invitationKindsFound = invitationKinds(
+    stage1.objects,
+    stage2.references,
+    stage1.project
+  )
+  const invitationOf = (
+    kindId: string
+  ): Pick<CompiledScopeKind, "invitations"> => {
+    const found = invitationKindsFound.find((k) => k.scopeKindId === kindId)
+    return found === undefined || expiresInHours === undefined
+      ? {}
+      : {
+          invitations: {
+            membership: found.membership,
+            assignments: found.assignments,
+            expiresInHours,
+          },
+        }
+  }
   const scopeKinds = stage1.project.scopeKinds
     .map((kind, index): CompiledScopeKind => ({
       id: kind.id ?? "",
@@ -564,6 +587,7 @@ export async function runStages(
           ? rootIdByPointer.get(`/scopeKinds/${index}/root/object`)
           : undefined
       ),
+      ...invitationOf(kind.id ?? ""),
     }))
     .sort((a, b) => compareStrings(a.name, b.name))
   // Один контракт «Користувачів» і для шару платформи, і для функцій прав, і

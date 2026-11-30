@@ -24,6 +24,17 @@ const TIMING: Readonly<
 type Source = EventSubscriptionContract["sources"][number]
 
 /**
+ * Оператори, на які спрацьовує тригер події: подія запису — вставка й
+ * оновлення (з `whenChanged` чи копіями — окремими тригерами), подія
+ * видалення — видалення. Один факт для генератора й правил стадії 5.
+ */
+export function subscriptionStatements(
+  event: SubscriptionEvent
+): readonly ("INSERT" | "UPDATE" | "DELETE")[] {
+  return TIMING[event].write ? ["INSERT", "UPDATE"] : ["DELETE"]
+}
+
+/**
  * Імена тригерів підписки на джерелі. З `whenChanged` чи на таблиці з копіями
  * носіїв (`copies`) вставка йде окремим тригером: умова `OLD … IS DISTINCT
  * FROM NEW …` на вставці не має `OLD`, а вставка мусить спрацьовувати завжди.

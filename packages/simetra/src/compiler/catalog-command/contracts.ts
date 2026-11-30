@@ -214,9 +214,9 @@ export function catalogCommandContracts(input: {
       const found = actionsOf(rights, {
         users: access.objectId === input.usersObjectId,
         root: input.scopeRootIds.has(access.objectId),
-        roleAssignments:
-          KIND_REGISTRY[object.kind].rightsSystem?.(object.data) ===
-          "roleAssignments",
+        // Видалення — там, де роль команд має грант `DELETE` основної таблиці
+        // (`AccessContract.command`): ядро й грант з одного факту.
+        deletable: command.delete,
       })
       if (found === undefined) return []
 
@@ -355,7 +355,7 @@ export function catalogCommandContracts(input: {
  */
 function actionsOf(
   rights: RightsContract,
-  facts: { users: boolean; root: boolean; roleAssignments: boolean }
+  facts: { users: boolean; root: boolean; deletable: boolean }
 ): CatalogCommandContract["actions"] | undefined {
   const present = new Set(rights.actions.map((a) => a.action))
   const admin = present.has("administerRights") ? "administerRights" : undefined
@@ -364,7 +364,7 @@ function actionsOf(
   if (update === undefined) return undefined
   const create = facts.users || facts.root ? undefined : pick("create")
   const markDeletion = facts.users ? undefined : pick("markDeletion")
-  const remove = facts.roleAssignments ? pick("delete") : undefined
+  const remove = facts.deletable ? pick("delete") : undefined
   // Дії публікації є лише в умовного об'єкта (Р-D1-8), без запасної
   // `administerRights`: системні довідники прав умовними не бувають.
   const publish = present.has("publish") ? "publish" : undefined

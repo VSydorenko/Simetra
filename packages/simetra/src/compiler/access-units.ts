@@ -99,6 +99,11 @@ export function accessContracts(
     scopeKinds.flatMap((k) => ("objectId" in k.root ? [k.root.objectId] : []))
   )
   const withRights = new Set(rights.map((r) => r.objectId))
+  const invitationMemberships = new Set(
+    scopeKinds.flatMap((k) =>
+      k.invitations === undefined ? [] : [k.invitations.membership]
+    )
+  )
   return physical.tables
     .flatMap((table): AccessContract[] => {
       // Outbox сигналів (походження платформи) має RLS, але не об'єкт: його
@@ -142,8 +147,12 @@ export function accessContracts(
             transitions: main
               ? (rightsById.get(objectId)?.transitions ?? [])
               : [],
-            roleAssignments:
-              kind.rightsSystem?.(object.data) === "roleAssignments",
+            // Рядок видаляє команда лише з «Призначень ролей» і довідника
+            // членства виду з запрошеннями — скасування запрошення (спека
+            // запрошень §4); інший рядок шапки довідника видалення не має.
+            deletable:
+              kind.rightsSystem?.(object.data) === "roleAssignments" ||
+              invitationMemberships.has(objectId),
           })
         : undefined
       return [
@@ -222,7 +231,7 @@ function commandColumns(
     users: boolean
     fixed: CommandFixedColumns | undefined
     transitions: readonly { column: string }[]
-    roleAssignments: boolean
+    deletable: boolean
   }
 ): NonNullable<AccessContract["command"]> {
   const { base, update } = commandWriteColumns(table, facts)
@@ -235,7 +244,7 @@ function commandColumns(
         ? []
         : base.filter((c) => !transitions.has(c.name)).map((c) => c.name),
     update: update.map((c) => c.name),
-    delete: section || (facts.main && facts.roleAssignments),
+    delete: section || (facts.main && facts.deletable),
   }
 }
 

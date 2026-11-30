@@ -1002,6 +1002,13 @@ describe("messages catalog", () => {
       { source: "OrgMember", scopeKind: "org" },
       "error",
     ],
+    [
+      "rights.invitation-subscription",
+      { source: "OrgMember", scopeKind: "org" },
+      "error",
+    ],
+    ["rights.platform-action", { action: "acceptInvitation" }, "error"],
+    ["rights.invitations-unused", {}, "warning"],
     ["rights.root-create-author", { object: "Organization" }, "error"],
     [
       "rights.root-creator-no-admin",

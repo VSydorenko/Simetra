@@ -1,0 +1,119 @@
+import { KIND_REGISTRY, type Project } from "simetra/model"
+import { diagnostic, type Diagnostic } from "../diagnostics"
+import { PROJECT_FILE, type ParsedObject } from "../stages/files"
+import type { ResolvedReference } from "../stages/identity"
+import { isMembershipCatalog, scopeKindOf, sourceLevel } from "./facts"
+import { projectTarget } from "./references"
+
+/** Вид скоупу, на якому діють запрошення: його довідник членства й призначень. */
+export interface InvitationKind {
+  scopeKindId: string
+  /** Id довідника членства виду. */
+  membership: string
+  /** Id системних «Призначень ролей» рівня виду. */
+  assignments: string
+}
+
+type InvitationProject = Pick<
+  Project,
+  "scopeKinds" | "membershipSources" | "assignmentSources"
+>
+
+/**
+ * Види скоупу, придатні для запрошень (спека запрошень §1), без огляду на
+ * ключ `invitations`: довідник членства й системні «Призначення ролей» свого
+ * рівня, без прийнятого джерела членства чи призначень. Прийняте джерело
+ * платформа лише читає, тож ні видачі, ні прийняття в ньому немає. Одне
+ * правило для попередження, ядра видалення, гранту й підписок.
+ */
+export function invitationCapableKinds(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: InvitationProject
+): InvitationKind[] {
+  const byId = new Map(objects.map((o) => [o.id, o]))
+  const ofKind = (match: (object: ParsedObject) => boolean, kindId: string) =>
+    objects.filter((o) => match(o) && scopeKindOf(o, references) === kindId)
+  // Контейнерні призначення лежать у довідниках виду контейнера (спека прав
+  // §4.6), тож прийняте джерело контейнерного рівня теж належить виду.
+  const adoptedAssignments = new Set(
+    project.assignmentSources.flatMap((_, index) => {
+      const level = sourceLevel(project, index, references)
+      if (level === undefined) return []
+      if (level.level === "scope") return [level.scopeKindId]
+      if (level.level !== "container") return []
+      const container = byId.get(level.containerId)
+      const kindId =
+        container === undefined ? undefined : scopeKindOf(container, references)
+      return kindId === undefined ? [] : [kindId]
+    })
+  )
+  const adoptedMembership = new Set(
+    project.membershipSources.flatMap((_, index) => {
+      const kindId = projectTarget(
+        `/membershipSources/${index}/scopeKind`,
+        "source.scopeKind",
+        { references }
+      )
+      return kindId === undefined ? [] : [kindId]
+    })
+  )
+  return project.scopeKinds.flatMap((kind): InvitationKind[] => {
+    const scopeKindId = kind.id
+    if (
+      scopeKindId === undefined ||
+      adoptedMembership.has(scopeKindId) ||
+      adoptedAssignments.has(scopeKindId)
+    ) {
+      return []
+    }
+    const [membership, ...moreMembership] = ofKind(
+      isMembershipCatalog,
+      scopeKindId
+    )
+    const [assignments, ...moreAssignments] = ofKind(
+      (o) => KIND_REGISTRY[o.kind].rightsSystem?.(o.data) === "roleAssignments",
+      scopeKindId
+    )
+    // Двох довідників одного виду не буває без помилки стадії 4; тут — не
+    // вгадувати, котрий із них.
+    if (
+      membership?.id === undefined ||
+      assignments?.id === undefined ||
+      moreMembership.length > 0 ||
+      moreAssignments.length > 0
+    ) {
+      return []
+    }
+    return [
+      { scopeKindId, membership: membership.id, assignments: assignments.id },
+    ]
+  })
+}
+
+/** Види з запрошеннями: придатні, коли проєкт оголошує `invitations`. */
+export function invitationKinds(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: InvitationProject & Pick<Project, "invitations">
+): InvitationKind[] {
+  return project.invitations === undefined
+    ? []
+    : invitationCapableKinds(objects, references, project)
+}
+
+/**
+ * `invitations` без жодного придатного виду (спека запрошень §8): модель
+ * валідна, але видавати запрошення нема на чому — попередження.
+ */
+export function invitationsUnused(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: InvitationProject & Pick<Project, "invitations">
+): Diagnostic[] {
+  if (project.invitations === undefined) return []
+  if (invitationCapableKinds(objects, references, project).length > 0) {
+    return []
+  }
+  return [diagnostic("rights.invitations-unused", PROJECT_FILE, "/invitations")]
+}

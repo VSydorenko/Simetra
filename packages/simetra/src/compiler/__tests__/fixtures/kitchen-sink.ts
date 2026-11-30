@@ -209,6 +209,7 @@ export function kitchenSink(): Map<string, string> {
     naming: { attributeCase: "camelCase" },
     timezone: "Europe/Kyiv",
     selfSignUp: true,
+    invitations: { expiresInHours: 72 },
     scopeKinds: [
       {
         id: id(),
