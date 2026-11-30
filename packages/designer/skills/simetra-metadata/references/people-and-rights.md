@@ -52,6 +52,38 @@ People are platform data, not tables you write yourself:
   its scope set function from that catalog. Use it instead of a hand-written
   member table and set function. One membership catalog per scope kind.
 
+A scope kind needs its root (scoped by the kind itself) and, with
+`"setFunction": "membership"`, a membership catalog; none of the three compiles
+alone, so `add` creates them in one change with `objects`. Every existing
+object that takes a scope must already declare one (`"scope": "none"` or a
+kind), or the first kind fails with `scope.declaration-missing`:
+
+```json simetra:add
+{
+  "target": { "kind": "Project" },
+  "collection": "scopeKinds",
+  "element": {
+    "name": "org",
+    "root": { "object": { "kind": "Catalog", "name": "Organization" } },
+    "setFunction": "membership"
+  },
+  "objects": [
+    { "kind": "Catalog", "name": "Organization", "data": { "scope": "org" } },
+    {
+      "kind": "Catalog",
+      "name": "OrgMember",
+      "data": {
+        "scope": "org",
+        "membership": { "user": "user" },
+        "attributes": [
+          { "name": "user", "type": "Ref", "ref": { "kind": "Catalog", "name": "Users" } }
+        ]
+      }
+    }
+  ]
+}
+```
+
 The platform layer (identities, the current user, provisioning) lives in the
 PG schema `simetra`, generated when a users catalog exists, or when the
 project has a membership source and its provider's user id is the `sub` claim
@@ -632,6 +664,34 @@ membership source on such a provider) no right opens a row: only
 the scope kind in `project.meta.json`) says that no role reads any object of
 that scope kind, so nobody will see their rows: grant `read` to a role or
 declare one with `fullAccess`.
+
+**Open self sign-up.** `"selfSignUp": true` in `project.meta.json` declares
+that anyone may register, so whatever every signed-in user sees is open to
+anyone. The warning `project.self-sign-up` then lists the objects with
+`publicRead` `authenticated` and the grants of `everyUser` roles. List what you
+open on purpose in `selfSignUpAccepted`, and the warning names only the rest;
+a new object, action or wider form warns again:
+
+```json
+"selfSignUpAccepted": {
+  "objects": [{ "object": { "kind": "Catalog", "name": "Country" } }],
+  "grants": [
+    {
+      "role": { "kind": "Role", "name": "ClientOwner" },
+      "object": { "kind": "Catalog", "name": "Client" },
+      "actions": ["read", "update"],
+      "extent": "own"
+    }
+  ]
+}
+```
+
+`"published": true` on an object entry accepts only the published rows of the
+conditional `publicRead`. The names are references: `rename` rewrites them, and
+`delete` of an accepted object, role, custom action or dimension is refused
+until the entry is removed. An entry that matches nothing open any more warns
+with `project.self-sign-up-stale`: remove it, and accept the openness again
+when it comes back.
 
 ## Who writes what
 

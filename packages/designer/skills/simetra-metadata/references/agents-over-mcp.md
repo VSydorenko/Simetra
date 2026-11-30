@@ -156,8 +156,12 @@ Read a card with the rows its references point to:
 }
 ```
 
-Seed rows in one transaction (`id` is a new UUID you generate; `update`,
-`markDeletion` and `delete` also need `expectedVersion`):
+Seed rows in one transaction (`update`, `markDeletion` and `delete` also
+need `expectedVersion`). A `create` without `id` gets a fresh UUID, and the
+CLI text output prints `created <kind> <name> <id>` for every new row. A
+`create` of a scoped object without its scope value takes the only scope of
+that kind the `--as` user is a member of; with none or several the batch is
+refused with `data.scope-unspecified` — pass the scope in `values` then:
 
 ```json simetra:data-command
 {
@@ -165,7 +169,6 @@ Seed rows in one transaction (`id` is a new UUID you generate; `update`,
     {
       "action": "create",
       "object": { "kind": "Catalog", "name": "Currency" },
-      "id": "0b9d4c5e-8f1a-4c3b-9e2d-6a7f8b9c0d1e",
       "values": { "description": "US dollar", "symbol": "$" }
     }
   ]

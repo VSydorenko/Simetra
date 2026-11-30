@@ -14,6 +14,7 @@ import {
   type AttributeCase,
   type Expr,
   type MetadataKind,
+  type MetadataRef,
   type MovementDecl,
   type Project,
   type ReferenceRole,
@@ -41,6 +42,13 @@ import {
   type ParsedFunctionsFile,
   type ParsedObject,
 } from "./files"
+
+/**
+ * Власник посилання з файлу проєкту, що не має власного id (запис прийняття
+ * самореєстрації): жодного об'єкта, тож `delete` цілі блокується, а промоція
+ * й `explain` не приймають посилання за самопосилання цілі.
+ */
+export const PROJECT_OWNER = ""
 
 export interface ResolvedReference {
   from: { file: string; pointer: string; objectId: string }
@@ -550,6 +558,99 @@ export function checkIdentity(
       to: { kind: "ScopeKind", id: scopeKind.id },
       role: "storage.scopeKind",
     })
+  })
+  // Записи прийняття самореєстрації id не мають, а файл проєкту — не об'єкт:
+  // власника-об'єкта в посилання немає (`PROJECT_OWNER`), тож `rename` і
+  // промоція його переписують, `delete` цілі блокує, а `explain` показує.
+  // Кастомна дія й вимір обсягу — теж посилання, як у гранті ролі
+  // (`grant.customAction`, `grant.dimension`): слово словника — ні.
+  const accepted = project?.selfSignUpAccepted
+  const acceptedTo = (pointer: string, to: ResolvedReference["to"]): void => {
+    references.push({
+      from: { file: PROJECT_FILE, pointer, objectId: PROJECT_OWNER },
+      to,
+      role: "selfSignUp.accepted",
+    })
+  }
+  const resolveAccepted = (pointer: string, ref: MetadataRef) => {
+    const key = objectKey(ref.kind, ref.name)
+    const target = objectsByName.get(key)
+    if (target === undefined) {
+      if (!brokenNames.has(key)) {
+        diagnostics.push(
+          diagnostic("reference.unresolved", PROJECT_FILE, pointer, {
+            kind: ref.kind,
+            name: ref.name,
+          })
+        )
+      }
+      return undefined
+    }
+    if (target.id !== undefined)
+      acceptedTo(pointer, { kind: target.kind, id: target.id })
+    return target
+  }
+  accepted?.objects.forEach((entry, index) => {
+    resolveAccepted(`/selfSignUpAccepted/objects/${index}/object`, entry.object)
+  })
+  accepted?.grants.forEach((grant, index) => {
+    const at = `/selfSignUpAccepted/grants/${index}`
+    const role = resolveAccepted(`${at}/role`, grant.role)
+    // Попередження бачить лише ролі рівня «кожен користувач»: прийняття
+    // гранту іншої ролі нічого б не приймало, тож це помилка, а не тиша.
+    if (
+      role !== undefined &&
+      (role.kind !== "Role" ||
+        (role.data as { assignedOn?: unknown }).assignedOn !== "everyUser")
+    ) {
+      diagnostics.push(
+        diagnostic("project.self-sign-up-role", PROJECT_FILE, `${at}/role`, {
+          kind: role.kind,
+          name: role.name,
+        })
+      )
+    }
+    const object = resolveAccepted(`${at}/object`, grant.object)
+    if (object !== undefined) {
+      const standard = KIND_REGISTRY[object.kind].actions(object.data)
+      const custom = customActionsOf(object)
+      grant.actions.forEach((name, i) => {
+        if (standard.some((a) => a.name === name)) return
+        const id = custom.find((a) => a.name === name)?.id
+        if (id !== undefined) {
+          acceptedTo(`${at}/actions/${i}`, { kind: "Element", id })
+          return
+        }
+        diagnostics.push(
+          diagnostic(
+            "rights.action-unknown",
+            PROJECT_FILE,
+            `${at}/actions/${i}`,
+            {
+              action: name,
+              object: object.name,
+            }
+          )
+        )
+      })
+    }
+    if (typeof grant.extent === "object") {
+      const id = projectElements
+        .get("accessDimensions")
+        ?.get(grant.extent.dimension)?.id
+      if (id !== undefined) {
+        acceptedTo(`${at}/extent/dimension`, { kind: "Element", id })
+      } else {
+        diagnostics.push(
+          diagnostic(
+            "rights.dimension-unknown",
+            PROJECT_FILE,
+            `${at}/extent/dimension`,
+            { dimension: grant.extent.dimension }
+          )
+        )
+      }
+    }
   })
   dimensions.forEach((dimension, index) => {
     resolveDimension(
