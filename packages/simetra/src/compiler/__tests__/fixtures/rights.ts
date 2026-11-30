@@ -823,6 +823,44 @@ export async function compiledPolicyDomain(
   return compile(await acceptDebt(result))
 }
 
+export const REPLY_FILE = "catalogs/TaskReply/TaskReply.meta.json"
+export const REPLY_NOTE_FILE = "catalogs/ReplyNote/ReplyNote.meta.json"
+/** Таблиці рівнів 3 і 4 ланцюжка `containerChain`. */
+export const REPLY_TABLE = "reply"
+export const REPLY_NOTE_TABLE = "note"
+
+/**
+ * Ланцюжок прив'язок до контейнера (спека прав контейнера §2): `Project`
+ * (контейнер) ← `Task` ← `TaskComment` ← `TaskReply` ← `ReplyNote`; рівні
+ * 2–4 несуть копії прив'язки. Таблиця глибшого рівня менша за абеткою
+ * (`task_comment` > `reply` > `note`), тож порядок за іменем зворотний до
+ * порядку рівнів: те, що йде за іменем замість залежності, це видає.
+ */
+export function containerChain(): Layer {
+  return {
+    [PROJECT_CATALOG_FILE]: { rightsContainer: true },
+    [TASK_FILE]: { containerBinding: "project" },
+    [COMMENT_FILE]: { containerBinding: "task" },
+    [REPLY_FILE]: catalog(uuid(7620), "TaskReply", REPLY_TABLE, {
+      containerBinding: "comment",
+      attributes: [
+        refAttribute(
+          7621,
+          "comment",
+          "comment_id",
+          ref("Catalog", "TaskComment")
+        ),
+      ],
+    }),
+    [REPLY_NOTE_FILE]: catalog(uuid(7622), "ReplyNote", REPLY_NOTE_TABLE, {
+      containerBinding: "reply",
+      attributes: [
+        refAttribute(7623, "reply", "reply_id", ref("Catalog", "TaskReply")),
+      ],
+    }),
+  }
+}
+
 function policyLayer(): Layer {
   const readAny = objects(
     ["Document", "Task"],
