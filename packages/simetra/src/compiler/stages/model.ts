@@ -54,6 +54,7 @@ import {
   type PhysicalOrigin,
 } from "simetra/model"
 import { compareStrings, valueAt } from "../diagnostics"
+import { sha256HexSync } from "../sha256"
 import { rightsAdminTables } from "../rights/admin-tables"
 import { invitationKinds } from "../rights/invitations"
 import { identitiesTable } from "../platform/identities"
@@ -361,8 +362,19 @@ function carrierRefKey(file: string, pointer: string, role: string): string {
  * Ім'я копії носія шляху в основній таблиці: колонка першого кроку
  * й колонка цілі — копії двох шляхів через ту саму колонку не збігаються.
  */
+// Колонка цілі — ціла мітка `makeObjectName`, тож у 63 байти вона не лишає
+// місця навіть під `_`, і ім'я виходило б задовгим. Тоді обидві колонки
+// скорочуються, а мітка — хеш пари (як `generatedTableFunctionName`): дві
+// довгі колонки зі спільним початком не дають одного імені. Імена, що
+// влазять, не змінюються — на них стоять наявні бази.
 export function carrierCopyName(through: string, column: string): string {
-  return makeObjectName(through, undefined, column)
+  const plain = makeObjectName(through, undefined, column)
+  if (new TextEncoder().encode(plain).length <= 63) return plain
+  return makeObjectName(
+    through,
+    column,
+    sha256HexSync(`${through}\0${column}`).slice(0, 8)
+  )
 }
 
 /**

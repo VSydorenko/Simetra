@@ -381,4 +381,58 @@ describe("chain copy names", () => {
     // Рівень 2 — те саме ім'я, що копія шляху `[реквізит, реквізит цілі]`.
     expect(expected[0]).toBe(makeObjectName(own(2), undefined, direct))
   })
+
+  // Колонка цілі в 63 байти — найдовша законна: ціла як мітка `makeObjectName`
+  // вона не лишає місця під колонку кроку, тож ім'я дістає хеш пари.
+  const maxDirect = `${long("d", 60)}_id`
+  const maxNames = (
+    [
+      [2, "b7c3f32b"],
+      [3, "a30f6b81"],
+      [4, "879f4807"],
+      [5, "8decd987"],
+    ] as const
+  ).map(([i, hash]) => `up${i}_id_${long("d", 47)}_${hash}`)
+
+  it("a 63-byte direct column: levels 2…5 fit, differ and stay stable", async () => {
+    expect(Buffer.byteLength(maxDirect)).toBe(63)
+    const result = await compileRights(
+      withRoles(levels(maxDirect, (i) => `up${i}_id`))
+    )
+    expectClean(result)
+    const names = [2, 3, 4, 5].map(
+      (i) => copiesOf(tableOf(result, `level${i}`))[0]!.name
+    )
+    for (const name of names) {
+      expect(Buffer.byteLength(name), name).toBeLessThanOrEqual(63)
+    }
+    expect(new Set(names).size).toBe(4)
+    expect(names).toEqual(maxNames)
+  })
+
+  it("a 63-byte target column of an ownership path: the copy fits and stays stable", async () => {
+    const result = await compileRights(
+      withRoles({
+        [TASK_FILE]: {
+          ownership: ["assignee"],
+          attributes: [
+            refAttribute(6011, "assignee", maxDirect, {
+              kind: "Catalog",
+              name: "OrgMember",
+            }),
+          ],
+        },
+        [COMMENT_FILE]: { ownership: [["task", "assignee"]] },
+      })
+    )
+    expectClean(result)
+    expect(copiesOf(tableOf(result, COMMENT_TABLE))).toEqual([
+      {
+        name: `task_id_${long("d", 46)}_e592e481`,
+        copyOf: { table: TASK, column: maxDirect, through: "task_id" },
+        notNull: false,
+        foreignKey: false,
+      },
+    ])
+  })
 })
