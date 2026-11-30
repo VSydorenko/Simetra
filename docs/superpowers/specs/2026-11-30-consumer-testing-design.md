@@ -20,7 +20,9 @@ Parent: [спека споживача поза монорепо](2026-11-30-con
   ідентичність, беруть **фабрику** `auth: (pool: pg.Pool) => <інстанс Better
   Auth застосунку>` і будують інстанс самі — на пулі входу ідентичності тієї
   бази, яку вже перевірено (§3); інстанс, що тримає не переданий пул
-  (`auth.options.database`), — відмова `testing.auth-pool`. Поверхня — `auth.$context`
+  (`auth.options.database`) чи має `secondaryStorage` без
+  `session.storeSessionInDatabase` (сесія пішла б у зовнішнє сховище), —
+  відмова `testing.auth-pool`. Поверхня — `auth.$context`
   (`runMigrations`, `internalAdapter`, `password.hash`, `secret`); точні
   методи план звіряє з піном шаблону.
 - **Операції від імені користувача** — рантайм `simetra/server`
@@ -30,22 +32,26 @@ Parent: [спека споживача поза монорепо](2026-11-30-con
 
 | Функція | Що робить |
 | --- | --- |
-| `prepareRunTemplate({ adminUrl, project, auth })` | раз на прогін (`globalSetup`). Ролі кластера вже є (`db:setup` розробника, #502); кроку `roles` функція не робить — `roles` відмовляє `roles.shared-cluster` на кластері з базою розробника. Кроки: `CREATE DATABASE <шаблон з тегом> TEMPLATE <шаблон тіні провайдера>`; одразу — ознака бази розробника на новій базі; гранти `CONNECT` входам рантайму, ідентичності й сигналів; кожен наступний пул до першого запису проходить перевірку нової бази; `CREATE SCHEMA better_auth AUTHORIZATION simetra_auth`; міграція схеми Better Auth інстансом фабрики на пулі входу ідентичності; адресні гранти ідентичності; застосування моделі `project` рушієм designer; `ALTER DATABASE … IS_TEMPLATE true ALLOW_CONNECTIONS false`. Повертає `{ name, drop() }`; `drop()` знімає `IS_TEMPLATE` і видаляє базу |
-| `createRunDatabase({ adminUrl, template, tag? })` | `CREATE DATABASE <ім'я з тегом> TEMPLATE <шаблон прогону>`; гранти `CONNECT` трьом входам; ознака бази розробника на копії (налаштування бази `TEMPLATE` не копіює). Шаблон без застосованого стану (`simetra.applied_snapshot_hash()` порожній) — `testing.template-not-applied`. Повертає `{ name, urls, drop() }`; `drop()` завершує з'єднання й видаляє базу — гранти `CONNECT` зникають разом із нею |
+| `prepareRunTemplate({ adminUrl, project, auth })` | раз на прогін (`globalSetup`). Ролі кластера вже є (`db:setup` розробника, #502); кроку `roles` функція не робить — `roles` відмовляє `roles.shared-cluster` на кластері з базою розробника. Кроки: `CREATE DATABASE <шаблон з тегом> OWNER simetra_owner TEMPLATE <шаблон тіні провайдера>`; одразу — ознака бази розробника на новій базі; гранти `CONNECT` входам рантайму, ідентичності й сигналів; кожен наступний пул до першого запису проходить перевірку нової бази; `CREATE SCHEMA better_auth AUTHORIZATION simetra_auth`; міграція схеми Better Auth інстансом фабрики на пулі входу ідентичності; адресні гранти ідентичності; застосування моделі `project` рушієм designer від входу власника `simetra_owner`; `ALTER DATABASE … IS_TEMPLATE true ALLOW_CONNECTIONS false`. Повертає `{ name, drop() }`; `drop()` знімає `IS_TEMPLATE` і видаляє базу |
+| `createRunDatabase({ adminUrl, template, tag? })` | `CREATE DATABASE <ім'я з тегом> OWNER simetra_owner TEMPLATE <шаблон прогону>`; одразу — ознака бази розробника на копії (налаштування бази `TEMPLATE` не копіює); гранти `CONNECT` трьом входам. Копія без застосованого стану (`simetra.applied_snapshot_hash()` порожній на копії) — `testing.template-not-applied`, копію видалено. Повертає `{ name, urls, drop() }`; `drop()` завершує з'єднання й видаляє базу — гранти `CONNECT` зникають разом із нею |
 | `createTestUser(db, { auth, email, password?, name? })` | обліковий запис з `emailVerified: true` внутрішнім адаптером інстансу фабрики, без відкритого шляху `/sign-up`; провізія дає рядок «Користувачів». Повертає `{ id, email, password }` |
 | `createTestRuntime({ db, catalog, objectModules? })` | `createCommandRuntime` на пулі входу рантайму; `as(user)` дає `{ run, read, workspaces }` з claims `{ sub, is_anonymous: false }`. Операції — у процесі, без CLI й HTTP |
 | `addMember(db, { scopeKind, scope, user, values?, roles })` | учасник в обхід запрошення: від мігратора, у режимі обслуговування, одна транзакція — рядок членства (значення перевіряє той самий обхід T0, що `member` інструмента обслуговування) і призначення названих ролей рівня цього виду скоупу. Повертає id учасника |
 | `createTestSession(db, { auth, user })` | сесія внутрішнім адаптером інстансу фабрики й cookie, підписана його секретом; повертає `{ cookies, cookieHeader }` (cookies — у формі `storageState` Playwright). Шляхів `/sign-in/*` не кличе, тож ліміт входу не витрачається й лишається увімкненим |
 | `createTestMailbox({ file })` | читач скриньки: `lastMailTo(address)` (адреса без урахування регістру) і `clear()` над файлом формату скриньки (нижче) |
 | `startSignalStand({ db })` | контейнер Centrifugo; образ — той самий пін `docker/centrifugo-image.txt`, який збірка designer вбудовує сталою (тест звіряє їх); ключі підпису — нові на кожен стенд; споживач outbox — вхід сигналів. Повертає `{ url, wsUrl, keys, stop() }`. Потребує Docker |
-| `assertDevelopmentDatabase(client)` | перевірка бази розробника (§3) |
+| `assertDevelopmentDatabase(client, { database? })` | перевірка бази розробника (§3) |
 | `VIEW_SELECTORS` | селектори маркерів ([огляд](2026-11-30-consumer-outside-monorepo-design.md) §5.5) |
 
 **Скринька пошти.** Формат — рядки JSON `{ to, subject, text, at }` у файлі,
-шлях якого несе змінна `SIMETRA_TEST_MAIL_FILE`. Пише їх транспорт пошти
-e2e-збірки шаблону: модуль шаблону, який підставляє лише умова імпорту
-`#instrument` e2e-збірки ([спека П4-D](2026-11-08-p4-d-hosts-design.md)
-§8.2), — production-збірка його не містить. Процес сервера вхід
+шлях якого несе змінна `SIMETRA_TEST_MAIL_FILE`. Пише їх файловий транспорт
+пошти шаблону `src/server/mail-file.ts`. Блок Т додає шаблону підшлях імпорту
+`#mail` в `imports` `package.json`: умова `simetra-e2e` веде на файловий
+транспорт, `default` — на `src/server/mail.ts` застосунку; збірку з умовою
+`simetra-e2e` (`resolve.conditions` Vite) запускає лише e2e застосунку, тож
+production-збірка файлового транспорту не містить (негативний тест — пошук
+його коду в production-бандлі). Цей механізм заміняє копію шаблону з
+підмінним `mail.ts` у e2e монорепо. Процес сервера вхід
 `@simetrajs/designer/testing` не імпортує; читає скриньку лише процес тесту.
 
 ## 3. База розробника
@@ -54,7 +60,9 @@ e2e-збірки шаблону: модуль шаблону, який підс�
 'development'` рівня бази (`pg_db_role_setting`, `setrole = 0`, поточна база)
 і хостом loopback чи unix-сокетом. Перевірку робить сама база на з'єднанні,
 яким функція потім пише: `current_setting` не годиться, бо його підробляє
-`options=-c` у DSN. Одна реалізація — `assertDevelopmentDatabase`; запобіжник
+`options=-c` у DSN. Одна реалізація — `assertDevelopmentDatabase(client, { database? })`: без
+`database` — поточна база з'єднання, з `database` — названа база за спільним
+каталогом; запобіжник
 даних designer (`packages/designer/src/io/data.ts`) і скрипти шаблону, що
 кличуть копію `dev-guard.mjs` (`dev-user`, `seed`, `db-setup`), беруть її.
 Відмова — `testing.not-development`.
@@ -63,7 +71,7 @@ e2e-збірки шаблону: модуль шаблону, який підс�
 
 | Функція | База перевірки |
 | --- | --- |
-| `prepareRunTemplate`, `createRunDatabase` | база обслуговування за `adminUrl` (на стеку розробника — `postgres`, ознаку ставить `db:dev-env`; на стеку споживача — #503) до `CREATE DATABASE`; після нього — нова база на кожному пулі, яким функція пише; `createRunDatabase` — ще й шаблон |
+| `prepareRunTemplate`, `createRunDatabase` | база обслуговування за `adminUrl` (на стеку розробника — `postgres`, ознаку ставить `pnpm db:pg:start` з `docker/postgres-stack/dev-environment.sql`; на стеку споживача — #503) до `CREATE DATABASE`; після нього — нова база на кожному пулі, яким функція пише; `createRunDatabase` — ще й шаблон, з бази обслуговування за спільним каталогом (`pg_db_role_setting` з `pg_database` за іменем шаблону): до шаблону з `ALLOW_CONNECTIONS false` не під'єднатися |
 | `createTestUser`, `createTestSession` | база `db` на з'єднанні пулу входу ідентичності, на якому функція будує інстанс фабрики |
 | `createTestRuntime`, `startSignalStand` | база `db` до створення рантайму чи запуску споживача outbox (споживач видаляє доставлені рядки outbox — у чужій базі він крав би сигнали) |
 | `addMember` | база `db` на з'єднанні мігратора |
