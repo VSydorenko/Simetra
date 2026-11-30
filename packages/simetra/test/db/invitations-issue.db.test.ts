@@ -85,6 +85,7 @@ const MEMBER_SECTION = {
 }
 
 const INVITE_ADMIN_ID = "00000000-0000-4000-8000-000000007610"
+const RIGHTS_ADMIN_ID = "00000000-0000-4000-8000-000000007611"
 
 // Адміністратор прав без ролі власника, що може видавати: `create`/`update` учасника й
 // `administerRights` на ролях і призначеннях скоупу, `read` задач — рівно права
@@ -110,6 +111,23 @@ const ISSUERS: Layer = {
           "any"
         ),
         grant(objects(["Document", "Task"]), ["read"], "any"),
+      ],
+    }
+  ),
+  // Адміністратор прав скоупу без `update` учасника: видачу йому відмовляє
+  // право на рядок ядра, а не гейт `administerRights`.
+  [ROLE_FILE("RightsAdmin")]: role(
+    RIGHTS_ADMIN_ID,
+    "RightsAdmin",
+    { scopeKind: "org" },
+    {
+      grants: [
+        grant(
+          objects(["Catalog", "OrgRoles"], ["Catalog", "OrgRoleAssignments"]),
+          ["read", "administerRights"],
+          "any"
+        ),
+        grant(objects(["Catalog", "OrgMember"]), ["read"], "any"),
       ],
     }
   ),
@@ -164,6 +182,7 @@ describe("invitations: membership rules of the effects trigger", () => {
       "stranger",
       "inviter",
       "editor",
+      "rightsAdmin",
     ])
       ids[user] = await signUp(client)
     ids.A = randomUUID()
@@ -196,6 +215,7 @@ describe("invitations: membership rules of the effects trigger", () => {
     for (const [name, user, deletionMark] of [
       ["inviter@A", key("inviter"), false],
       ["editor@A", key("editor"), false],
+      ["rightsAdmin@A", key("rightsAdmin"), false],
       ["owner-pending@A", null, false],
       ["viewer-pending@A", null, false],
       ["custom-pending@A", null, false],
@@ -214,6 +234,7 @@ describe("invitations: membership rules of the effects trigger", () => {
       ["root@A", { archetype: ORG_ADMIN_ID }],
       ["inviter@A", { archetype: INVITE_ADMIN_ID }],
       ["editor@A", { archetype: MEMBER_EDITOR_ID }],
+      ["rightsAdmin@A", { archetype: RIGHTS_ADMIN_ID }],
       ["owner-pending@A", { archetype: ORG_ADMIN_ID }],
       ["viewer-pending@A", { archetype: TASK_VIEWER_ID }],
       ["custom-pending@A", { customRole: key("custom") }],
@@ -855,6 +876,15 @@ describe("invitations: membership rules of the effects trigger", () => {
     }
   })
 
+  // Навпаки: `administerRights` скоупу без `update` учасника — `no-right`
+  // від права на рядок ядра (RLS замка й перевірка права `update`), гейт
+  // адміністратора прав цей актор проходить.
+  it("refuses an issuer with administerRights but without the update right", async () => {
+    expect(
+      await steps("rightsAdmin", [issue("viewer-pending@A", secret().hash)])
+    ).toEqual({ completed: [], refusal: noRight })
+  })
+
   // І2: видавець поручається за набір видачі ⊆ своїх прав початку
   // транзакції; стан «до» — порожній, тож перша видача учасника з роллю
   // власника адміністратором прав без неї — `escalation`.
@@ -1091,7 +1121,10 @@ describe("invitations: membership rules of the effects trigger", () => {
   })
 
   // Транзакцію закріплено за іншим актором (його заголовок знімка) — та
-  // сама відмова, що в тригера знімка: права початку були б чужі.
+  // сама відмова, що в тригера знімка: права початку були б чужі. Виняток із
+  // «рівно однієї умови»: під чужим заголовком функції фактів не повертають
+  // нічого, тож відмовляє й перевірка `administerRights` функції запису —
+  // кейс тримає перевірку заголовка й перевірку `administerRights` разом.
   it("refuses a direct put in a transaction of another actor", async () => {
     expect(
       await steps("root", [
