@@ -4,6 +4,7 @@ import {
   KIND_REGISTRY,
   effectiveMaxBytes,
   isObjectTable,
+  quoteIdent,
   type LocalizedString,
   type MetadataRef,
   type PhysicalTable,
@@ -687,21 +688,16 @@ function pairOf(
 }
 
 /**
- * Колонки таблиці, які читає ключ-вираз індексу (`lower(name)`): без них
- * помилка унікальності `unique: "ignoreCase"` не мапилася б на реквізит.
- * `quoteIdent` лапкує лише складні імена, тож просте ім'я шукаємо як окреме
- * слово, а лапковане — за точним збігом.
+ * Колонка ключа-виразу `unique: "ignoreCase"`: компілятор будує його рівно як
+ * `lower(<quoteIdent(колонка)>)` (`stages/model.ts`), тож колонку знаходимо
+ * точним збігом з тією самою формою, а не пошуком по тексту — той хибно
+ * чіпляв би ім'я функції чи схожі імена. Без колонки помилка унікальності
+ * не мапилася б на реквізит.
  */
 function expressionColumns(table: PhysicalTable, expression: string): string[] {
   return table.columns
     .map((c) => c.name)
-    .filter((name) => {
-      const quoted = `"${name.replaceAll('"', '""')}"`
-      return (
-        expression.includes(quoted) ||
-        new RegExp(`(?<![\\w"])${name}(?![\\w"])`).test(expression)
-      )
-    })
+    .filter((name) => expression === `lower(${quoteIdent(name)})`)
 }
 
 /**

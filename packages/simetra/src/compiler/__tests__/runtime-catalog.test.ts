@@ -439,6 +439,14 @@ describe("constraints: unique ignoreCase", () => {
             ...gauge,
             attributes: [
               ...gauge.attributes,
+              // Колонка з ім'ям функції виразу не має чіпляти чужий індекс
+              {
+                id: uuid(7571),
+                name: "lower",
+                physicalName: "lower",
+                type: "String",
+                length: 40,
+              },
               {
                 id: uuid(7570),
                 name: "tag",
