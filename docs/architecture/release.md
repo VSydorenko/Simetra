@@ -53,6 +53,30 @@ pnpm build:packages && pnpm test:packaging
 
 `node scripts/release/publish.mts --dry-run` показує, що поїде, без публікації.
 
+## Пререліз з `main` під `next`
+
+Споживач, якому потрібна зміна до релізу, ставить `simetra@next` і
+`@simetrajs/designer@next`: обидва пакети однієї версії `<база>-next.<N>`,
+а `@simetrajs/designer` залежить від `simetra` рівно цієї версії.
+
+Запуск — власник, бо це публікація назовні: Actions → «Publish packages» →
+Run workflow на `main` з `prerelease` увімкненим. Поле `base` (`X.Y.Z`) за
+замовчуванням — наступна мінорна після версії маніфестів. Воркфлоу:
+
+1. `scripts/release/prepare-prerelease.mts` бере найбільший `<база>-next.<N>`
+   серед опублікованих версій обох пакетів, ставить `N+1` у маніфести й
+   `PLATFORM_VERSION` лише в робочому дереві раннера (коміту немає);
+2. збирає пакети, проганяє гейт пакування, публікує з dist-tag `next`;
+3. тег `vX.Y.Z` не ставить: тег означає стабільний реліз.
+
+Публікація йде тим самим файлом воркфлоу, бо trusted publisher прив'язаний до
+нього. Повтор після падіння безпечний: опубліковане пропускається, а номер
+рахується заново над реєстром.
+
+Перевірка: `npm view simetra dist-tags` показує `next`; у чистому проєкті
+`npm i simetra@next @simetrajs/designer@next` ставить пару однієї версії без
+`overrides`.
+
 ## Авторизація: Trusted Publishing
 
 CI публікує без токена: npm CLI (≥ 11.5.1) обмінює OIDC-токен GitHub Actions

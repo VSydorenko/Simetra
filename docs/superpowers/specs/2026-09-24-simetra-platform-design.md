@@ -1288,8 +1288,9 @@ zustand + zundo (undo/redo) + immer.
   (`simplyCMS: .github/workflows/publish-packages.yml`); авторизація — npm
   Trusted Publishing (OIDC) без токена в секретах, першу версію нового пакета
   публікує власник вручну (процедура — `docs/architecture/release.md`);
-  зміну до релізу споживач отримує пререлізом `X.Y.Z-rc.N` під dist-tag
-  `next`, коли вона йому потрібна; canary з кожного PR (pkg.pr.new) — за
+  зміну до релізу споживач отримує пререлізом `X.Y.Z-next.N` під dist-tag
+  `next` з `main` (ручний запуск того самого воркфлоу, версія не
+  комітиться), коли вона йому потрібна; canary з кожного PR (pkg.pr.new) — за
   потребою, не в першому випуску. Файлів змін у PR немає (changesets відхилено,
   §2).
 - **Пілот із tarball** (разом із шаблоном host, П4-D; до того поломки
