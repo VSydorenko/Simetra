@@ -118,18 +118,75 @@
 
 ## 8. Задачі
 
-| # | Задача | Файли | Готово, коли | Після | Команда |
-| --- | --- | --- | --- | --- | --- |
-| 0 | Якорі й поправки спек | цей план; спека прав контейнера §1, §2, §4, §5; спека мультимовних даних (рядок B3 блоків і §5.3); П4-B §9.1 | `orient --plan` і `doc anchors` чисті; поправки за Р-К1-1…Р-К1-3 внесено; `doc lint` чистий | — | `doc anchors && doc lint` |
-| 1 | Функція `rights_container_held` | `compiler/rights/functions.ts` (`RIGHTS_FUNCTIONS`, тіло за Р-К1-4, обидві гілки), `snapshot-sources.ts`, гранти `EXECUTE` як у сусідніх функцій фактів | unit: одиниця функції в обох гілках, `requires` на таблиці входів, ім'я в переліку; DB: функція повертає контейнери ролі без грантів і з `deny read`, не повертає позначеного призначення | 0 | `run-tests unit --changed`; `run-tests db --filter rights-container-held` |
-| 2 | Предикат, політика, пояснення | `compiler/rights/predicates.ts` (обсяг за Р-К1-5, мітка в `rightsLabel`), `compiler/access-units.ts`, `compiler/rights/explain-units.ts` (`scopeSetMatch` для нового обсягу) | unit: на основній таблиці контейнера — `<t>_read_as_container` `PERMISSIVE FOR SELECT TO authenticated, simetra_command` у некорельованій формі; на ТЧ і нескоуплених не-контейнерах — немає; рядок пояснення з тим самим ім'ям. DB (новий `test/db/container-held-read.db.test.ts` на `rights-seed.ts`): усі пункти першого абзацу §4 спеки, крім перекладів і T4; І1–І5 | 1 | `run-tests unit --changed`; `run-tests db --filter container-held-read` |
-| 3 | Схема T0 і фікстури | `model/schemas/rights.ts`, `catalog.ts`, `document.ts` (Р-К1-6), читачі типу прив'язки (`model/kinds/standard.ts`, `compiler/rights/facts.ts` — `bindingOf` повертає ім'я реквізиту), `model/__tests__/rights-schemas.test.ts`, `kind-schemas.test.ts`; кожна фікстура з формою-шляхом — `grep -rn 'containerBinding: \[' packages` і `grep -rn '"containerBinding": \[' packages template` — переписується на ланцюжок (проміжний об'єкт отримує власний `containerBinding` і з ним політики контейнера; змінені знімки — переліком у звіті) | unit T0: форма-шлях — помилка схеми; перегенеровані JSON-схеми без шляху | 2 | `run-tests unit --changed` |
-| 4 | Граф прив'язок і діагностики | `compiler/rights/carriers.ts` (Р-К1-7), `checks.ts` (`checkBinding`: ціль — контейнер чи об'єкт з `containerBinding`), `contracts.ts`, `expand.ts` (контейнерна роль бачить вид через кінцевий контейнер), `compiler/diagnostics.ts`, `messages.ts` (`rights.container-binding-cycle`; оновлені текст і підказка `rights.container-target`) | unit T1 (`rights-container.test.ts`): цикл двох видів і посилання на себе — `rights.container-binding-cycle`, компіляція завершується; ціль без прив'язки — `rights.container-target`; контейнерна роль на рівні 3 ланцюжка дає грант; ланцюжок кінчається на першому контейнері | 3 | `run-tests unit --changed` |
-| 5 | Копії ланцюжка | `compiler/stages/model.ts` (`addCarrierCopies`: копії в порядку графа, ім'я за Р-К1-3), `compiler/rights/carrier-units.ts` (без нового механізму), `schema/apply/carrier-backfill.ts` | unit: імена копій рівнів 2…5 ≤ 63 байти й не залежать від глибини (зокрема з довгими реквізитами); рівень 2 — те саме ім'я, що копія шляху; знімок одиниць тригерів для ланцюжка з трьох рівнів; кроки даних плану в порядку рівнів. DB (новий `test/db/container-chain.db.test.ts`): ланцюжок контейнер → проєкт → задача → коментар; власник ролі в контейнері читає коментар за копією; І6; І7 двома сесіями; заповнення наповненої таблиці при додаванні ланцюжка (`carrier-backfill.db.test.ts` designer — випадок ланцюжка) | 4 | `run-tests unit --changed`; `run-tests db --filter container-chain`; `run-tests db --filter carrier-backfill` |
-| 6 | Гейт планів, бенчмарк, скіл | `test/db/rights-plan-gate.db.test.ts` (випадки ланцюжка рівнів 2 і 3: `ORDER BY … LIMIT` без `SubPlan` і без `Seq Scan`); `bench/tabular.bench.db.ts` (переприв'язування рядка рівня 1 з розгалуженням нащадків на двох рівнях); скіл споживача `packages/designer/skills/simetra-metadata/references/people-and-rights.md` (ланцюжок, цикл, ієрархія — прямо, право переприв'язування, межі) | гейт зелений; бенчмарк дав числа, вони в скілі; `doc anchors` чистий | 5 | `run-tests db --filter rights-plan-gate` |
-| 7 | Тригер переприв'язування | `compiler/rights/carrier-units.ts` (одиниця й ім'я в `carrierTriggerNames` за Р-К1-8), `compiler/rights/require-units.ts` (спільний будівник відмови) | unit: ім'я тригера сортується перед `…_carriers_out` на іменах таблиць до 63 байтів, зокрема обрізаних і з цифрою в кінці (І14); `WHEN` — кон'юнкція реквізиту й носія; поза контекстом тіло виходить. DB (`container-chain.db.test.ts`): усі пункти третього абзацу §4 спеки; І8–І11; порядок тригерів на довгому імені | 6 | `run-tests unit --changed`; `run-tests db --filter container-chain` |
-| 8 | Вкладений контейнер | лише тести: фікстура контейнер C2 з прямою прив'язкою до C1 і вид, прив'язаний до C2 | DB: грант ролі C1 на вид C2 діє на рядок C2; роль C1 не дає прав на рядки виду, прив'язаного до C2; власник ролі в C2 читає рядок C2 (І12) | 7 | `run-tests db --filter container-chain` |
-| 9 | Знімок клієнта й обчислювач T4 | `compiler/rights/client-snapshot.ts` (Р-К1-9), `model/runtime/rights-snapshot.ts`, `data/store/rights.ts` (`readAllowed` за Р-К1-2; `readNarrowed` — зниклий запис `heldContainers` при дозволеній парі є звуженням; `canSubscribe` не змінюється), `test/db/rights-predicates.support.ts` (контейнерний об'єкт і роль без грантів у фікстурі еквівалентності), `test/db/rights-client-snapshot.*` | unit T4: пара контейнера читабельна лише з записом свого скоупу; І15; `rightsVersion` стабільний за порядком. DB: `readAllowed equals a visible fixture row` зелений для власника ролі без грантів; поле в знімку анонімної сесії — `[]` | SK-3 Г злито; 8 | `run-tests unit --changed`; `run-tests db --filter rights-predicates`; `run-tests db --filter rights-client-snapshot` |
+### Задача 0. Якорі й поправки спек
+
+- **Файли:** цей план; спека прав контейнера §1, §2, §4, §5; спека мультимовних даних (рядок B3 блоків і §5.3); П4-B §9.1
+- **Готово, коли:** `orient --plan` і `doc anchors` чисті; поправки за Р-К1-1…Р-К1-3 внесено; `doc lint` чистий
+- **Після:** —
+- **Команда:** `doc anchors && doc lint`
+
+### Задача 1. Функція `rights_container_held`
+
+- **Файли:** `compiler/rights/functions.ts` (`RIGHTS_FUNCTIONS`, тіло за Р-К1-4, обидві гілки), `snapshot-sources.ts`, гранти `EXECUTE` як у сусідніх функцій фактів
+- **Готово, коли:** unit: одиниця функції в обох гілках, `requires` на таблиці входів, ім'я в переліку; DB: функція повертає контейнери ролі без грантів і з `deny read`, не повертає позначеного призначення
+- **Після:** 0
+- **Команда:** `run-tests unit --changed`; `run-tests db --filter rights-container-held`
+
+### Задача 2. Предикат, політика, пояснення
+
+- **Файли:** `compiler/rights/predicates.ts` (обсяг за Р-К1-5, мітка в `rightsLabel`), `compiler/access-units.ts`, `compiler/rights/explain-units.ts` (`scopeSetMatch` для нового обсягу)
+- **Готово, коли:** unit: на основній таблиці контейнера — `<t>_read_as_container` `PERMISSIVE FOR SELECT TO authenticated, simetra_command` у некорельованій формі; на ТЧ і нескоуплених не-контейнерах — немає; рядок пояснення з тим самим ім'ям. DB (новий `test/db/container-held-read.db.test.ts` на `rights-seed.ts`): усі пункти першого абзацу §4 спеки, крім перекладів і T4; І1–І5
+- **Після:** 1
+- **Команда:** `run-tests unit --changed`; `run-tests db --filter container-held-read`
+
+### Задача 3. Схема T0 і фікстури
+
+- **Файли:** `model/schemas/rights.ts`, `catalog.ts`, `document.ts` (Р-К1-6), читачі типу прив'язки (`model/kinds/standard.ts`, `compiler/rights/facts.ts` — `bindingOf` повертає ім'я реквізиту), `model/__tests__/rights-schemas.test.ts`, `kind-schemas.test.ts`; кожна фікстура з формою-шляхом — `grep -rn 'containerBinding: \[' packages` і `grep -rn '"containerBinding": \[' packages template` — переписується на ланцюжок (проміжний об'єкт отримує власний `containerBinding` і з ним політики контейнера; змінені знімки — переліком у звіті)
+- **Готово, коли:** unit T0: форма-шлях — помилка схеми; перегенеровані JSON-схеми без шляху
+- **Після:** 2
+- **Команда:** `run-tests unit --changed`
+
+### Задача 4. Граф прив'язок і діагностики
+
+- **Файли:** `compiler/rights/carriers.ts` (Р-К1-7), `checks.ts` (`checkBinding`: ціль — контейнер чи об'єкт з `containerBinding`), `contracts.ts`, `expand.ts` (контейнерна роль бачить вид через кінцевий контейнер), `compiler/diagnostics.ts`, `messages.ts` (`rights.container-binding-cycle`; оновлені текст і підказка `rights.container-target`)
+- **Готово, коли:** unit T1 (`rights-container.test.ts`): цикл двох видів і посилання на себе — `rights.container-binding-cycle`, компіляція завершується; ціль без прив'язки — `rights.container-target`; контейнерна роль на рівні 3 ланцюжка дає грант; ланцюжок кінчається на першому контейнері
+- **Після:** 3
+- **Команда:** `run-tests unit --changed`
+
+### Задача 5. Копії ланцюжка
+
+- **Файли:** `compiler/stages/model.ts` (`addCarrierCopies`: копії в порядку графа, ім'я за Р-К1-3), `compiler/rights/carrier-units.ts` (без нового механізму), `schema/apply/carrier-backfill.ts`
+- **Готово, коли:** unit: імена копій рівнів 2…5 ≤ 63 байти й не залежать від глибини (зокрема з довгими реквізитами); рівень 2 — те саме ім'я, що копія шляху; знімок одиниць тригерів для ланцюжка з трьох рівнів; кроки даних плану в порядку рівнів. DB (новий `test/db/container-chain.db.test.ts`): ланцюжок контейнер → проєкт → задача → коментар; власник ролі в контейнері читає коментар за копією; І6; І7 двома сесіями; заповнення наповненої таблиці при додаванні ланцюжка (`carrier-backfill.db.test.ts` designer — випадок ланцюжка)
+- **Після:** 4
+- **Команда:** `run-tests unit --changed`; `run-tests db --filter container-chain`; `run-tests db --filter carrier-backfill`
+
+### Задача 6. Гейт планів, бенчмарк, скіл
+
+- **Файли:** `test/db/rights-plan-gate.db.test.ts` (випадки ланцюжка рівнів 2 і 3: `ORDER BY … LIMIT` без `SubPlan` і без `Seq Scan`); `bench/tabular.bench.db.ts` (переприв'язування рядка рівня 1 з розгалуженням нащадків на двох рівнях); скіл споживача `packages/designer/skills/simetra-metadata/references/people-and-rights.md` (ланцюжок, цикл, ієрархія — прямо, право переприв'язування, межі)
+- **Готово, коли:** гейт зелений; бенчмарк дав числа, вони в скілі; `doc anchors` чистий
+- **Після:** 5
+- **Команда:** `run-tests db --filter rights-plan-gate`
+
+### Задача 7. Тригер переприв'язування
+
+- **Файли:** `compiler/rights/carrier-units.ts` (одиниця й ім'я в `carrierTriggerNames` за Р-К1-8), `compiler/rights/require-units.ts` (спільний будівник відмови)
+- **Готово, коли:** unit: ім'я тригера сортується перед `…_carriers_out` на іменах таблиць до 63 байтів, зокрема обрізаних і з цифрою в кінці (І14); `WHEN` — кон'юнкція реквізиту й носія; поза контекстом тіло виходить. DB (`container-chain.db.test.ts`): усі пункти третього абзацу §4 спеки; І8–І11; порядок тригерів на довгому імені
+- **Після:** 6
+- **Команда:** `run-tests unit --changed`; `run-tests db --filter container-chain`
+
+### Задача 8. Вкладений контейнер
+
+- **Файли:** лише тести: фікстура контейнер C2 з прямою прив'язкою до C1 і вид, прив'язаний до C2
+- **Готово, коли:** DB: грант ролі C1 на вид C2 діє на рядок C2; роль C1 не дає прав на рядки виду, прив'язаного до C2; власник ролі в C2 читає рядок C2 (І12)
+- **Після:** 7
+- **Команда:** `run-tests db --filter container-chain`
+
+### Задача 9. Знімок клієнта й обчислювач T4
+
+- **Файли:** `compiler/rights/client-snapshot.ts` (Р-К1-9), `model/runtime/rights-snapshot.ts`, `data/store/rights.ts` (`readAllowed` за Р-К1-2; `readNarrowed` — зниклий запис `heldContainers` при дозволеній парі є звуженням; `canSubscribe` не змінюється), `test/db/rights-predicates.support.ts` (контейнерний об'єкт і роль без грантів у фікстурі еквівалентності), `test/db/rights-client-snapshot.*`
+- **Готово, коли:** unit T4: пара контейнера читабельна лише з записом свого скоупу; І15; `rightsVersion` стабільний за порядком. DB: `readAllowed equals a visible fixture row` зелений для власника ролі без грантів; поле в знімку анонімної сесії — `[]`
+- **Після:** SK-3 Г злито; 8
+- **Команда:** `run-tests unit --changed`; `run-tests db --filter rights-predicates`; `run-tests db --filter rights-client-snapshot`
 
 **Ціна й узгодженість копій (для виконавця й приймання).**
 
@@ -149,7 +206,7 @@
 - *Генерований SQL* — знімки одиниць unit T1 на фікстурі ланцюжка
   (`compiler/__tests__/fixtures/rights.ts`).
 
-## 9. Задача 0 — поправки
+## 9. Поправки задачі 0
 
 Поправки — ті, що названо в колонці «Вплив на спеку» рішень Р-К1-1…Р-К1-4,
 Р-К1-8, Р-К1-10: спека прав контейнера §1, §2, §4, §5; спека мультимовних
