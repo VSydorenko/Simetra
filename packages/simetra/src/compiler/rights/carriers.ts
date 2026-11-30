@@ -308,41 +308,43 @@ export interface BindingHop<O> {
 /**
  * Ланцюжок прив'язки від об'єкта до першого контейнера (спека прав
  * контейнера §2): `hops` — від самого об'єкта до прямо прив'язаного. Невдача
- * — `cycle`, коли об'єкт сам лежить на циклі; ланцюжок, що лише впирається в
- * цикл чи в неприв'язану ціль нижче, копій не дає, а звітує той, на чиєму
- * кроці помилка, — тож кожна діагностика одна.
+ * — `cycle`, коли об'єкт сам лежить на циклі графа видів; ланцюжок, що лише
+ * впирається в цикл чи в неприв'язану ціль нижче, копій не дає, а звітує
+ * той, на чиєму кроці помилка, — тож кожна діагностика одна.
  */
 export type BindingChain<O> =
   | { ok: true; hops: readonly BindingHop<O>[]; container: O }
   | { ok: false; cycle: boolean }
 
 /**
- * Один обхід графа для стадій 3 і 4 та контракту: крок кожна резолвить
- * власним знімком (стадія 3 — ще не зібраним), а правила ланцюжка — тут.
- * Обхід зупиняється на першому контейнері: роль зовнішнього контейнера не
- * сягає об'єктів, прив'язаних до внутрішнього (§3).
+ * Обхід графа прив'язок (Р-К1-7). Цикл судиться в графі видів, крізь
+ * контейнери теж: два контейнери, прив'язані один до одного, — коло, хоч
+ * ланцюжок кожного й кінчається на першому контейнері. Сам ланцюжок
+ * зупиняється на першому контейнері: роль зовнішнього контейнера не сягає
+ * об'єктів, прив'язаних до внутрішнього (§3).
  */
 export function bindingChain<O>(
   start: O,
   hopOf: (object: O) => BindingHop<O> | undefined,
   isContainer: (object: O) => boolean
 ): BindingChain<O> {
+  const seen = new Set<O>([start])
+  for (let hop = hopOf(start); hop !== undefined; hop = hopOf(hop.target)) {
+    if (hop.target === start) return { ok: false, cycle: true }
+    // Цикл нижче — не цей вид: його звітують види на ньому.
+    if (seen.has(hop.target)) break
+    seen.add(hop.target)
+  }
   const hops: BindingHop<O>[] = []
-  const seen = new Set<O>()
   for (let current = start; ;) {
     const hop = hopOf(current)
     if (hop === undefined) return { ok: false, cycle: false }
     hops.push(hop)
-    seen.add(current)
     const { target } = hop
-    if (isContainer(target)) {
-      // Контейнер, прив'язаний до себе прямо, — `rights.container-self`, а
-      // той, до якого ланцюжок повертається через інші об'єкти, — цикл.
-      return target === start
-        ? { ok: false, cycle: hops.length > 1 }
-        : { ok: true, hops, container: target }
+    if (isContainer(target)) return { ok: true, hops, container: target }
+    if (hops.some((h) => h.object === target)) {
+      return { ok: false, cycle: false }
     }
-    if (seen.has(target)) return { ok: false, cycle: target === start }
     current = target
   }
 }

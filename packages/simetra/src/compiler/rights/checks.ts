@@ -369,16 +369,16 @@ function checkBinding(
     }
   } else if (bindingOf(target) === undefined) {
     return [diagnostic("rights.container-target", object.file, at, params)]
-  } else {
-    const chain = bindingChainOf(object, carriers)
-    if (!chain.ok && chain.cycle) {
-      return [
-        diagnostic("rights.container-binding-cycle", object.file, at, {
-          attribute: field.name,
-          name: object.name,
-        }),
-      ]
-    }
+  }
+  // Цикл — і крізь контейнер: два контейнери, прив'язані один до одного.
+  const chain = bindingChainOf(object, carriers)
+  if (!chain.ok && chain.cycle) {
+    return [
+      diagnostic("rights.container-binding-cycle", object.file, at, {
+        attribute: field.name,
+        name: object.name,
+      }),
+    ]
   }
   return field.inScope
     ? []

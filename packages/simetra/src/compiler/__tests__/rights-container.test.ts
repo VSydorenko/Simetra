@@ -54,6 +54,33 @@ const reply = () =>
     ],
   })
 
+const fileOf = (name: string) => `catalogs/${name}/${name}.meta.json`
+
+/** Довідник `name`, прив'язаний реквізитом `next` до довідника `target`. */
+const bound = (
+  id: number,
+  name: string,
+  target: string,
+  rest: Record<string, unknown> = {}
+) =>
+  catalog(uuid(id), name, name.toLowerCase(), {
+    containerBinding: "next",
+    attributes: [
+      refAttribute(id + 1, "next", "next_id", ref("Catalog", target)),
+    ],
+    ...rest,
+  })
+
+/** Файли з діагностикою циклу, за абеткою. */
+const cycles = (result: Awaited<ReturnType<typeof compileRights>>) =>
+  errors(result)
+    .filter((d) => d.code === "rights.container-binding-cycle")
+    .map((d) => {
+      expect(d.pointer).toBe("/containerBinding")
+      return d.file
+    })
+    .sort()
+
 /** Ланцюжок Project (контейнер) ← Task ← TaskComment ← TaskReply. */
 const CHAIN = {
   [TASK_FILE]: { containerBinding: "project" },
@@ -198,10 +225,9 @@ describe("rights container", () => {
     expect(errors(result)).toHaveLength(2)
   })
 
-  // Контейнер, до якого ланцюжок повертається через інший об'єкт, — цикл на
-  // ньому самому, а не самоприв'язка; об'єкт, прив'язаний до контейнера, —
-  // пряма прив'язка без помилки.
-  it("rejects a container that a chain leads back to", async () => {
+  // Цикл судиться в графі видів, крізь контейнер теж (рішення архітекторки
+  // до спеки прав контейнера §2): звітує кожен вид на колі.
+  it("rejects a cycle through a container on each of its kinds", async () => {
     const result = await compileRights(
       rightsFiles({
         [PROJECT_CATALOG_FILE]: {
@@ -214,13 +240,46 @@ describe("rights container", () => {
         [TASK_FILE]: { containerBinding: "project" },
       })
     )
-    expect(errors(result).map((d) => [d.code, d.file, d.pointer])).toEqual([
-      [
-        "rights.container-binding-cycle",
-        PROJECT_CATALOG_FILE,
-        "/containerBinding",
-      ],
-    ])
+    expect(cycles(result)).toEqual([PROJECT_CATALOG_FILE, TASK_FILE].sort())
+    expect(errors(result)).toHaveLength(2)
+  })
+
+  it("rejects two containers bound to each other", async () => {
+    const result = await compileRights(
+      rightsFiles({
+        [PROJECT_CATALOG_FILE]: {
+          rightsContainer: true,
+          containerBinding: "next",
+          attributes: [
+            refAttribute(6022, "next", "next_id", ref("Catalog", "Program")),
+          ],
+        },
+        [fileOf("Program")]: bound(6080, "Program", "Project", {
+          rightsContainer: true,
+        }),
+      })
+    )
+    expect(cycles(result)).toEqual(
+      [PROJECT_CATALOG_FILE, fileOf("Program")].sort()
+    )
+    expect(errors(result)).toHaveLength(2)
+  })
+
+  // Коло з трьох видів і вид, прив'язаний нижче нього: звітують лише три на
+  // колі, а компіляція завершується.
+  it("rejects a cycle of three kinds and only on them", async () => {
+    const result = await compileRights(
+      rightsFiles({
+        [fileOf("ChainA")]: bound(6082, "ChainA", "ChainB"),
+        [fileOf("ChainB")]: bound(6084, "ChainB", "ChainC"),
+        [fileOf("ChainC")]: bound(6086, "ChainC", "ChainA"),
+        [fileOf("ChainD")]: bound(6088, "ChainD", "ChainA"),
+      })
+    )
+    expect(cycles(result)).toEqual(
+      [fileOf("ChainA"), fileOf("ChainB"), fileOf("ChainC")].sort()
+    )
+    expect(errors(result)).toHaveLength(3)
   })
 
   // Вид нижче циклу власної помилки не має: звітують види на циклі.
