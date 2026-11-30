@@ -198,6 +198,31 @@ describe("rights container", () => {
     expect(errors(result)).toHaveLength(2)
   })
 
+  // Контейнер, до якого ланцюжок повертається через інший об'єкт, — цикл на
+  // ньому самому, а не самоприв'язка; об'єкт, прив'язаний до контейнера, —
+  // пряма прив'язка без помилки.
+  it("rejects a container that a chain leads back to", async () => {
+    const result = await compileRights(
+      rightsFiles({
+        [PROJECT_CATALOG_FILE]: {
+          rightsContainer: true,
+          containerBinding: "task",
+          attributes: [
+            refAttribute(6021, "task", "task_id", ref("Document", "Task")),
+          ],
+        },
+        [TASK_FILE]: { containerBinding: "project" },
+      })
+    )
+    expect(errors(result).map((d) => [d.code, d.file, d.pointer])).toEqual([
+      [
+        "rights.container-binding-cycle",
+        PROJECT_CATALOG_FILE,
+        "/containerBinding",
+      ],
+    ])
+  })
+
   // Вид нижче циклу власної помилки не має: звітують види на циклі.
   it("reports a cycle only on its kinds", async () => {
     const result = await compileRights(
