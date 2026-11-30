@@ -787,3 +787,27 @@ describe("createCore feeds the gate the epoch and the clock", () => {
     expect(next.flight().startedAt).toBe(900)
   })
 })
+
+describe("settlePass: a writeless pass", () => {
+  it("gives the hooks a scope that refuses a write, and opens no commit", () => {
+    let commits = 0
+    const session = {
+      commit: () => {
+        commits++
+        return true
+      },
+    }
+    const calls: string[] = []
+    const result = settlePass(session, [{ flight: flightOf("service") }], {
+      token: { valid: true },
+      what: "service",
+      writeless: true,
+      apply: (_entry, scope) => scope.assert(),
+      settleTarget: (_flight, outcome) => calls.push(outcome),
+    })
+    // Запис у гачку без області — збій застосування (крок 5), а не тихий запис.
+    expect(result).toEqual([{ outcome: "failed" }])
+    expect(calls).toEqual(["failed"])
+    expect(commits).toBe(0)
+  })
+})

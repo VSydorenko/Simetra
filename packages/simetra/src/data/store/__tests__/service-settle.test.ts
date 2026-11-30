@@ -35,7 +35,22 @@ vi.mock("../session", async (importOriginal) => {
   }
 })
 
+// Виклики шва кроку 7 над службовими цілями: ціль (запис живий, його читають
+// після осідання) і наслідок.
+const seam = vi.hoisted(() => ({
+  calls: [] as { target: unknown; outcome: string }[],
+}))
+vi.mock("../subsets", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../subsets")>()
+  const wrapped: typeof real.settleTarget = (s, flight, outcome, ...rest) => {
+    if ("part" in s) seam.calls.push({ target: s, outcome })
+    return real.settleTarget(s, flight, outcome, ...rest)
+  }
+  return { ...real, settleTarget: wrapped }
+})
+
 const I = 60_000
+const V2 = "2".repeat(64)
 const USER = "00000000-0000-4000-8000-0000000000a1"
 const V1 = "1".repeat(64)
 const SNAPSHOT: RightsSnapshot = {
@@ -134,6 +149,51 @@ describe("a service answer opens no write region of its own", () => {
       })
     ).toBe(1)
     expect(h.fake.requests.at(-1)).toBe(1)
+  })
+})
+
+describe("a rights answer settles the record of its service target", () => {
+  const rightsCalls = () =>
+    seam.calls.filter((c) => (c.target as ServiceTarget).part === "rights")
+  const pending = () =>
+    (rightsCalls()[0]!.target as ServiceTarget).targetState.answerPending
+
+  beforeEach(() => {
+    seam.calls.length = 0
+  })
+
+  it("applied: the held answer settles the record, the part no longer awaits an answer", async () => {
+    const h = await open()
+    h.fake.holdRights = true
+    h.fake.rightsVersion = V2
+    h.fake.rightsSnapshot = { ...SNAPSHOT }
+    seam.calls.length = 0
+    await advance(I)
+    expect(rightsCalls()).toEqual([])
+    h.fake.releaseRights()
+    await settle()
+    expect(rightsCalls().map((c) => c.outcome)).toEqual(["applied"])
+    expect(pending()).toBe(false)
+  })
+
+  it("failed: the failure settles the record", async () => {
+    const h = await open()
+    h.fake.rightsError = { code: "command.unavailable" }
+    seam.calls.length = 0
+    await advance(I)
+    expect(rightsCalls().map((c) => c.outcome)).toEqual(["failed"])
+    expect(pending()).toBe(false)
+  })
+
+  it("closed: a closed session settles nothing (the pass is quiet)", async () => {
+    const h = await open()
+    h.fake.holdRights = true
+    seam.calls.length = 0
+    await advance(I)
+    h.core.close("disposed")
+    h.fake.releaseRights()
+    await settle()
+    expect(rightsCalls()).toEqual([])
   })
 })
 
