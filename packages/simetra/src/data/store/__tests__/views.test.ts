@@ -661,14 +661,11 @@ describe("section of a removed owner", () => {
     })
     // Сервер більше не повертає власника.
     fake.setVisibleScopes([])
-    // Рядок 22: картка над рядком, що тримає ТЧ, читання не потребує.
+    // Рядок 22: рядок живе лише утриманням шапки секцією — для картки це не
+    // кеш, вона читається, як на `main` (m4-common 30.11).
     const cardView = core.view(card(1))
     watch(cardView)
     await settle()
-    expect(fake.pending).toHaveLength(0)
-    sectionView.refresh()
-    await settle()
-    fake.take().answer()
     fake.take().answer()
     await settle()
     expect(sectionView.getSnapshot().section?.lines ?? []).toEqual([])

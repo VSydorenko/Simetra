@@ -1262,6 +1262,22 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   /**
+   * Рядок живе лише завдяки утриманню шапки секціями власника (рядок 22): він не
+   * кеш для нового вигляду, бо секція шапку не читає сама (m4-common 30.11).
+   * Власність — з `owned` живих виглядів реєстру, другого обліку немає.
+   */
+  function heldOnlyBySections(s: Subset, key: Key): boolean {
+    let sections = 0
+    for (const x of subsets.values()) {
+      if (x === s || !x.alive || x.form.object !== s.form.object) continue
+      if (!x.owned.has(key)) continue
+      if (x.form.spec.kind !== "section") return false
+      sections++
+    }
+    return sections > 0
+  }
+
+  /**
    * The first hold starts the subset; a card with a stored row shows it
    * without a read. A held subset is checked on mount, and a section on
    * `preload` too: a stale section (`sectionStale`) is re-read once observed.
@@ -1275,7 +1291,8 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     const spec = s.form.spec
     if (
       spec.kind === "card" &&
-      s.form.object.rows.get(spec.key) !== undefined
+      s.form.object.rows.get(spec.key) !== undefined &&
+      !heldOnlyBySections(s, spec.key)
     ) {
       const token = session.childToken(() => s.alive)
       session.commit(
