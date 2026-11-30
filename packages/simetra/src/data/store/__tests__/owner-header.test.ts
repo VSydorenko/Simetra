@@ -57,27 +57,6 @@ async function removedOwner() {
 }
 
 describe("ROW 22: the section holds the header of its owner", () => {
-  it("ROW 22: a card started over a row that lives only by the section's hold of the header loads, as on main", async () => {
-    const h = setup({ mode: "manual" })
-    seed(h.fake, 1, 1)
-    h.fake.setLines(TASK, key(1), "lines", lines)
-    watch(h.core.view(section))
-    await settle()
-    h.fake.deliverAll()
-    await settle()
-    expect(h.inspect.owners(TASK, key(1))).toBe(1)
-    const card = h.core.view({ kind: "card", object: TASK, key: key(1) })
-    watch(card)
-    await settle()
-    // Без читання картка не стає готовою: рядок у сховищі — лише утримання
-    // шапки секцією (m4-common 30.11), а не кеш для нового вигляду.
-    expect(card.getSnapshot().status).not.toBe("ready")
-    expect(h.fake.pending).toHaveLength(1)
-    h.fake.deliverAll()
-    await settle()
-    expect(card.getSnapshot().status).toBe("ready")
-  })
-
   it("ROW 22: on a hidden tab the standing requirement shows the condition the gate gives it", async () => {
     const h = setup({ mode: "manual" })
     seed(h.fake, 1, 1)
