@@ -687,8 +687,26 @@ function pairOf(
 }
 
 /**
+ * Колонки таблиці, які читає ключ-вираз індексу (`lower(name)`): без них
+ * помилка унікальності `unique: "ignoreCase"` не мапилася б на реквізит.
+ * `quoteIdent` лапкує лише складні імена, тож просте ім'я шукаємо як окреме
+ * слово, а лапковане — за точним збігом.
+ */
+function expressionColumns(table: PhysicalTable, expression: string): string[] {
+  return table.columns
+    .map((c) => c.name)
+    .filter((name) => {
+      const quoted = `"${name.replaceAll('"', '""')}"`
+      return (
+        expression.includes(quoted) ||
+        new RegExp(`(?<![\\w"])${name}(?![\\w"])`).test(expression)
+      )
+    })
+}
+
+/**
  * Обмеження таблиці — для мапінгу помилок Postgres на реквізит за іменем
- * обмеження. Ключ-вираз унікального індексу колонки не має й пропускається.
+ * обмеження. Ключ-вираз унікального індексу дає колонки, які він читає.
  */
 function constraints(table: PhysicalTable, facts: Facts): RuntimeConstraint[] {
   return [
@@ -711,7 +729,9 @@ function constraints(table: PhysicalTable, facts: Facts): RuntimeConstraint[] {
       .map((i) => ({
         name: i.name,
         kind: "unique" as const,
-        columns: i.keys.flatMap((k) => ("column" in k ? [k.column] : [])),
+        columns: i.keys.flatMap((k) =>
+          "column" in k ? [k.column] : expressionColumns(table, k.expression)
+        ),
       })),
     // Колонки — з компілятора за призначеним іменем: CHECK реквізиту —
     // його колонка, правило рядка — колонки, які воно читає. CHECK, якого

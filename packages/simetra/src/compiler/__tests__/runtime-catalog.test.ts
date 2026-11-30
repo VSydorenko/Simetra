@@ -426,6 +426,48 @@ describe("buildRuntimeCatalog", () => {
   })
 })
 
+describe("constraints: unique ignoreCase", () => {
+  it("an expression key contributes the column it reads, after the scope carrier", async () => {
+    const values = runtimeValuesLayer()
+    const file = Object.keys(values).find((f) => f.includes("/Gauge/"))!
+    const gauge = values[file] as { attributes: unknown[] }
+    const result = await compile(
+      policyDomain(
+        {
+          ...values,
+          [file]: {
+            ...gauge,
+            attributes: [
+              ...gauge.attributes,
+              {
+                id: uuid(7570),
+                name: "tag",
+                physicalName: "tag",
+                type: "String",
+                length: 40,
+                unique: "ignoreCase",
+              },
+            ],
+          },
+        },
+        {}
+      )
+    )
+    expect(result.diagnostics).toEqual([])
+    const object = buildRuntimeCatalog(result.model!).objects.find(
+      (o) => o.name === "Gauge"
+    )!
+    const index = result
+      .model!.physical.tables.find((t) => t.name === GAUGE_TABLE)!
+      .indexes.find((i) => i.keys.some((k) => "expression" in k))!
+    expect(object.constraints).toContainEqual({
+      name: index.name,
+      kind: "unique",
+      columns: ["org_id", "tag"],
+    })
+  })
+})
+
 /**
  * Ціль одноцільового `Ref` і FK власника ТЧ (спека П4-B Рд1, В12): за ними
  * будівник читання робить `include` і корелює ТЧ з власником. FK скоупленої
