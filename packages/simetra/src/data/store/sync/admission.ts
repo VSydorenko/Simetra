@@ -130,6 +130,7 @@ export const HIDDEN_TAB: Readonly<Record<RequirementKind, Answer>> = {
   // Доки звуження не ховає значень (до обчислювача блоку кешу прав).
   "access-narrowed": "admit",
   "target-behind-header": "defer",
+  "owner-header": "defer",
   // Вимога приймача; вимога запису в межах бюджету читається як
   // `write-confirm` (K4), а не цим видом.
   "min-version": "defer",

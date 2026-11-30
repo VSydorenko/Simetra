@@ -82,6 +82,7 @@ import {
   type SignalRead,
 } from "./receiver"
 import { createScheduler } from "./scheduler"
+import { HIDDEN_TAB } from "./sync/admission"
 import {
   createRegistry,
   required,
@@ -1330,8 +1331,14 @@ export function createCore(options: {
     },
     own: (scope, o, key) => o.rows.own(scope, key),
     disown(scope, o, key) {
+      const before = o.rows.get(key)
       o.rows.disown(scope, key)
-      rowViews.touch(o.name, key)
+      // Ревізія ключа — «шапка змінилась» для вигляду, що її тримає: вона
+      // рухається, лише коли запис справді зник чи змінився. Звільнення одного
+      // з кількох власників значень не міняє, і без цієї умови друге
+      // утримання бачило б хибну зміну шапки (рядок 20, Р-SK3-6).
+      if (before !== undefined && o.rows.get(key) !== before)
+        rowViews.touch(o.name, key)
     },
     putSection(
       scope,
@@ -1459,11 +1466,10 @@ export function createCore(options: {
     // Закриття судить шлюз (§5.3): ключі лишаються в черзі хвоста.
     const admitted = source.admit(tailCause, tailTarget, "K3")
     if (!isPermit(admitted)) return
-    const taken = keysTaken(queue)
-    o.keyQueue = taken
-    const keys = taken.flying
+    o.keyQueue = keysTaken(queue)
+    const keys = o.keyQueue.flying
     if (keys === undefined) return
-    const gen = taken.gen
+    const gen = o.keyQueue.gen
     const token = session.childToken(() => o.keyQueue?.gen === gen)
     const lease = source.lease()
     // Мутації самотесту: політ підроблено чи взято з тестового входу, шлюз
@@ -1556,6 +1562,18 @@ export function createCore(options: {
       })
   }
 
+  function headerReadBySections(o: ObjectState, key: Key): boolean {
+    const holders = [...registry.subsets()].filter(
+      (s) => s.form.object === o && s.owned.has(key)
+    )
+    return (
+      holders.length > 0 &&
+      holders.every(
+        (s) => s.form.spec.kind === "section" && registry.readsByCheck(s)
+      )
+    )
+  }
+
   function scheduleTail(o: ObjectState, keys: readonly Key[]) {
     o.keyQueue = keysQueued(o.keyQueue ?? createKeyQueue(), keys)
     runTail(o)
@@ -1570,7 +1588,12 @@ export function createCore(options: {
     // за бар'єром питають шлюз, і `closed` (токен недійсний із `closing`)
     // відмовляє їм без запиту; черги, які це лишає, чистить `onClose`.
     for (const o of objects.values()) {
-      const keys = o.rows.drainTail()
+      // Ключ, який тримають лише ТЧ, що самі прочитають шапку (завантаження
+      // несе її в пачці, рядок 22), хвостом не читаємо: обмінів стільки ж, як
+      // на `main`.
+      const keys = o.rows
+        .drainTail()
+        .filter((key) => !headerReadBySections(o, key))
       if (keys.length > 0) scheduleTail(o, keys)
     }
     // `hide` (права): види, що тримають сховані ключі, перечитуються після
@@ -2559,7 +2582,6 @@ export function createCore(options: {
   // таблиці — лише там, де одного місця в `main` немає: хвиля приєднання
   // (`fireWave`: такт на прихованій вкладці не йде, читає лише видимі
   // вигляди) і довіра після гідратації (`readHydrated` читає лише видимий).
-  const TAB_GATED: ReadonlySet<RequirementKind> = new Set(["channel-rejoin"])
   const VISIBILITY_GATED: ReadonlySet<RequirementKind> = new Set([
     "channel-rejoin",
     "hydration-trust",
@@ -2671,8 +2693,12 @@ export function createCore(options: {
         requirements.push({ kind: "hydration-trust", epoch: hydrationEpoch })
       if (narrowing.has(s) || beforeFirstViews.has(s))
         requirements.push({ kind: "access-narrowed" })
-      if (registry.behindHeader(s))
+      // Вимога лишається з ціллю, що її тримає `purge` (рядок 20): читати
+      // `purged` ціль не можна, але вимога йде з нею, коли її відпущено.
+      if (requirementOf(state, "target-behind-header") !== undefined)
         requirements.push({ kind: "target-behind-header" })
+      if (requirementOf(state, "owner-header") !== undefined)
+        requirements.push({ kind: "owner-header" })
       const flights: SyncFlight[] = []
       // У паузі повтору відкинутого завантаження читання немає: це строк, а не
       // політ.
@@ -2719,7 +2745,9 @@ export function createCore(options: {
         // читання — сам виклик (умова `hydrating`, рішення архітекторки).
         if (r.kind === "hydration-trust" && hydration === "hydrated")
           return "hydrating"
-        if (gate.tabHidden() && (TAB_GATED.has(r.kind) || inRetry))
+        // Умову вкладки дає колонка «Прихована й невидима» шлюзу, а не окремий
+        // перелік: що шлюз відкладає, те `sync()` і показує.
+        if (gate.tabHidden() && (HIDDEN_TAB[r.kind] === "defer" || inRetry))
           return "tab-hidden"
         if (!readable && VISIBILITY_GATED.has(r.kind)) return "target-invisible"
         if (promised([r], flights, queued)) return "promised"

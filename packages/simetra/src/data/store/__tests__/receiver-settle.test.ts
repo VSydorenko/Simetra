@@ -223,8 +223,9 @@ describe("settlement of a key read: step 9 and the single flight", () => {
     // Друга сторінка B ще в польоті, а A уже записано.
     expect(h.fake.pending.some((r) => r.object === B)).toBe(true)
     expect(refsOf()).toEqual([key(901)])
-    // Шапка осідає після польоту ТЧ власника (`sectionsOf`, Р-SK2-8).
-    expect(order).toEqual(["section", "header"])
+    // Шапка осідає після польоту ТЧ власника (`sectionsOf`, Р-SK2-8). Рядок 22:
+    // ТЧ власника першою пише й власну частину шапки.
+    expect(order).toEqual(["header", "section", "header"])
     // Друга пачка A закрилась, але перша ще не осіла: читання немає.
     const second = h.fake.edit(TASK, key(1), { title: "second" })
     signalTask(second)

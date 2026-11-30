@@ -36,6 +36,7 @@ import {
   seed,
   settle,
   setup,
+  takeSection,
   watch,
   task,
   type CoreHarness,
@@ -764,22 +765,23 @@ const RECIPES: Partial<Record<SiteCode, Recipe>> = {
       await settle()
       h.fake.deliverAll()
       await settle()
-      // Читання `notes` стартує до нового знімка й осідає після нього, а
-      // власника без шапки в сховищі немає: бар'єр відкидає ТЧ.
+      // Читання `notes` стартує до нового знімка й осідає після нього. Рядок 22:
+      // скоуп власника невідомий, коли шапка відповіді старша за версію рядків ТЧ
+      // (рішення про R12, Р-SK3-12), тож бар'єр відкидає ТЧ.
       rig.main = h.core.view(notes)
       watch(rig.main)
       await settle()
       h.fake.rightsVersion = "2".padStart(64, "0")
       h.core.requestRights()
       await settle()
+      const stale = h.fake.clock
+      h.fake.setLines(TASK, key(1), "notes", LINES)
       const named = (name: string) => (read: FakeRead) =>
         (read.query as { tabularSection?: string } | undefined)
           ?.tabularSection === name
-      h.fake.take(named("lines")).answer()
-      await settle()
-      const late = h.fake.take(named("notes"))
+      const late = takeSection(h.fake, named("notes"))
       return async () => {
-        late.answer()
+        late.answer(stale)
         await settle()
       }
     },
@@ -1272,7 +1274,9 @@ const TABLE: Record<SiteCode, Record<Condition, Cell>> = {
     },
     "discard-bound": {
       request: false,
-      then: "loading:command.unavailable",
+      // Рядок 22 (рішення про R12, Р-SK3-12): відповідь ТЧ несе й шапку, тож
+      // її відкидання межею доводить вигляд до помилки.
+      then: "error:command.unavailable",
       unreached:
         "session: acceptEpoch discards every answer after the bound, so the pass never reaches the decision of the path",
     },

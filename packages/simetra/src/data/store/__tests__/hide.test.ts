@@ -358,7 +358,7 @@ describe("Writer.hide", () => {
     await settle()
     expect(lineView.getSnapshot().section?.lines).toHaveLength(1)
   })
-  it("a lone section view without a header in the store: lines are dropped and re-read", async () => {
+  it("a lone section view holds the header of its owner (row 22): lines are dropped and re-read by one exchange", async () => {
     const { core, fake } = setup()
     seed(fake, 1, 1)
     fake.setLines(TASK, key(1), "lines", lines)
@@ -366,12 +366,13 @@ describe("Writer.hide", () => {
     watch(lineView)
     await settle()
     expect(lineView.getSnapshot().section?.lines).toHaveLength(1)
-    // Читання ТЧ пише рядки зі скоупом «невідомий», а шапки в сховищі немає.
-    expect(coreInternals(core).objects.get(TASK)!.rows.get(key(1))).toBe(
-      undefined
-    )
+    // Рядок 22: ТЧ тримає шапку власника, тож її рядок у сховищі є.
+    expect(
+      coreInternals(core).objects.get(TASK)!.rows.get(key(1))
+    ).toBeDefined()
     fake.hold = () => true
     const before = fake.log.length
+    const exchanges = fake.requests.length
     write(core, (w) => w.hide(TASK, [key(1)]))
     expect(lineView.getSnapshot().section?.lines).toEqual([])
     expect(
@@ -379,6 +380,9 @@ describe("Writer.hide", () => {
     ).toBeUndefined()
     await settle()
     expect(fake.log.length).toBeGreaterThan(before)
+    // Обмінів на `hide` стільки ж, як на `main`: перечитує сама ТЧ з шапкою в
+    // пачці, тримач і хвіст ключів її не дублюють.
+    expect(fake.requests.length - exchanges).toBe(1)
     fake.hold = undefined
     fake.deliverAll()
     await settle()

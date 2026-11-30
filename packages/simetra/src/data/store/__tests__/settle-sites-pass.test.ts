@@ -430,6 +430,9 @@ describe("the signal receiver point settles through the pass", () => {
     expect(seen.calls.filter((c) => c.startsWith("keys K1 "))).toEqual([
       "keys K1 gate",
       "keys K1 apply",
+      // Крок 7: шов стану цілі приймача — збій читання ключів ставить вимогу
+      // «склад не підтверджено» тут, а не в гачку кроку 3 (SK-3, задача 9).
+      "keys K1 settleTarget",
       "keys K1 sweep",
     ])
   })

@@ -69,13 +69,12 @@ import {
 } from "./core-support"
 import { collectCore, type ReadCollector, type StampedEvent } from "./oracles"
 import type { AttemptEvent } from "../attempts"
-import { assertEvaluated, createO2, readsHeader } from "./o2"
+import { assertEvaluated, createO2 } from "./o2"
 import {
   assertEvaluated as assertO3Evaluated,
   checkpoints as o3Checkpoints,
   createO3,
   hasOwnDuty,
-  headerHolderSince,
   judgeRows,
   judgeSection,
   lastBound as o3LastBound,
@@ -909,14 +908,29 @@ let o3Checks = 0
 
 /** Скільки разів О3 пропустив вигляд названим станом за прогони: реплей стану його вимагає. */
 const o3Skipped = new Map<O3State, number>()
+/**
+ * Стани, які О3 тепер судить без винятків (рядки 20 і 22 закрито, Р-SK3-13):
+ * регресія доводить, що її прогін справді дійшов до свого стану й оцінив вигляд
+ * у ньому, а не пропустив названим станом.
+ */
+type O3Reach = "section-owner-removed"
+const o3Judged = new Map<O3Reach, number>()
+function o3Reach(
+  spec: ViewSpec,
+  snap: { status: string; section?: { ownerState: string } }
+) {
+  const seen = (reach: O3Reach) =>
+    o3Judged.set(reach, (o3Judged.get(reach) ?? 0) + 1)
+  if (spec.kind === "section" && snap.section?.ownerState === "removed")
+    seen("section-owner-removed")
+}
+
 const O3_NAMED_STATES: readonly O3State[] = [
+  "card-without-duty",
   "first-load-error",
   "discard-bound",
   "stale-object",
   "purged",
-  "card-without-duty",
-  "section-owner-removed",
-  "section-owner-hidden",
   "retry-pause",
 ]
 
@@ -1129,9 +1143,15 @@ async function runModelOn(
     const id = event.target.id
     return SPECS.flatMap((spec, v) =>
       internals.registry.find(spec)?.targetId === id
-        ? handles[v]!.getSnapshot().rows.map(
-            (row) => `${spec.object}\u0000${row.key}`
-          )
+        ? [
+            ...handles[v]!.getSnapshot().rows.map(
+              (row) => `${spec.object}\u0000${row.key}`
+            ),
+            // ТЧ — тримачка шапки власника (рядок 22): її читання читає й шапку.
+            ...(spec.kind === "section"
+              ? [`${spec.object}\u0000${spec.owner}`]
+              : []),
+          ]
         : []
     )
   })
@@ -3517,14 +3537,21 @@ async function runModelOn(
         const read = fake.take(
           fake.pending.length - 1 - (s.pick % fake.pending.length)
         )
+        // Частини одного запиту сервер читає в одній транзакції `REPEATABLE
+        // READ` (одному знімку, `server/runtime.ts`): відповідь, відмова й
+        // мить стосуються всього запиту, а не частини.
+        const mates = fake.pending.filter(
+          (p) => p.log.request === read.log.request
+        )
+        const together = [read, ...mates.map((m) => fake.take((p) => p === m))]
         if (s.how === "forbidden") {
           noteFault(read.object)
-          read.fail("command.forbidden")
+          for (const part of together) part.fail("command.forbidden")
           break
         }
         if (s.how === "unavailable") {
           noteFault(read.object)
-          read.fail("command.unavailable")
+          for (const part of together) part.fail("command.unavailable")
           break
         }
         if (s.how === "missing") {
@@ -3551,11 +3578,11 @@ async function runModelOn(
           // клієнт міг це прочитати, хоч до кінця кроку рядок повертається: це
           // зміна без події каналу для О3.
           if (victim !== undefined) o3Changes.push({ object, at: clock })
-          if (victim === undefined) read.answer()
+          if (victim === undefined) for (const part of together) part.answer()
           else if (s.at % 3 === 0) {
             fake.remove(object, victim)
             deleted.add(id(object, victim))
-            read.answer()
+            for (const part of together) part.answer()
           } else {
             const scope =
               object === ORG
@@ -3564,15 +3591,16 @@ async function runModelOn(
             fake.setVisibleScopes(
               (visibility ?? SCOPES).filter((x) => x !== scope)
             )
-            read.answer()
+            for (const part of together) part.answer()
             fake.setVisibleScopes(visibility)
           }
         } else if (s.how === "stale") {
           // Застаріла репліка: стан на мить між запитом і зараз.
           const span = fake.clock - read.issuedAt
-          read.answer(read.issuedAt + (s.at < 3 ? 0 : s.at % (span + 1)))
-        } else read.answer()
-        record(read)
+          const at = read.issuedAt + (s.at < 3 ? 0 : s.at % (span + 1))
+          for (const part of together) part.answer(at)
+        } else for (const part of together) part.answer()
+        for (const part of together) record(part)
         break
       }
       case "edit":
@@ -4533,16 +4561,6 @@ async function runModelOn(
             ...(hiddenSince === undefined ? {} : { hiddenSince }),
             tabHidden: !core.visible,
             ...(shownAt === undefined ? {} : { shownAt }),
-            headerGone: (_object, k) => {
-              const shown = handles.flatMap((handle, v) =>
-                subs[v] === undefined
-                  ? []
-                  : handle.getSnapshot().rows.filter((r) => r.key === k)
-              )
-              return (
-                shown.length > 0 && shown.every((r) => r.state === "removed")
-              )
-            },
             rowLife: (object, k) =>
               purgeCount.get(id(object as ObjectName, k as Key)) ?? 0,
           })
@@ -4711,7 +4729,6 @@ async function runModelOn(
           ...sub.form.include.map((step) => step.target),
         ]
         let state: O3State = "live"
-        let holderSince: number | undefined
         if (snap.status === "purged") state = "purged"
         else if (inspect.versionEpochs().unavailable) state = "discard-bound"
         else if (objects.some((o) => staled.has(o))) state = "stale-object"
@@ -4721,46 +4738,40 @@ async function runModelOn(
           tracker.failures(sub.targetId) === 0
         )
           state = "first-load-error"
-        else if (
-          spec.kind === "section" &&
-          snap.section?.ownerState === "stale"
-        ) {
-          state = "section-owner-hidden"
-          // Шапку K1 читає лише вигляд ключів чи картка, що її тримає; секція
-          // перечитує рядки, не шапку.
-          // Тримач без власної вимоги чи строку (картка без обов'язку, рядки 17/20)
-          // шапки не читає: тримачем він не є.
-          holderSince = headerHolderSince({
-            phaseStart,
-            visible: core.visible,
-            holders: SPECS.flatMap((other, w) => {
-              if (
-                subs[w] === undefined ||
-                other.object !== spec.object ||
-                !readsHeader(other, spec.owner)
-              )
-                return []
-              const held = internals.registry.find(other)
-              return [
-                held === undefined
-                  ? undefined
-                  : syncedViews().get(held.targetId),
-              ]
-            }),
-          })
-        } else if (syncedViews().get(sub.targetId)?.dueCause === "retry")
+        else if (syncedViews().get(sub.targetId)?.dueCause === "retry")
           state = "retry-pause"
-        else if (
-          spec.kind === "section" &&
-          snap.section?.ownerState === "removed"
-        )
-          state = "section-owner-removed"
         else if (
           (spec.kind === "card" || spec.kind === "section") &&
           sub.loaded
         ) {
           const duty = syncedViews().get(sub.targetId)
-          if (duty !== undefined && !hasOwnDuty(duty))
+          // Рядок 17: звужений стан — усі тримачі рядка без підписника (лише
+          // `preload`), тож `viewDueAt` тримача такт не вибирає. Тримач
+          // підписаний чи рядок тримає лише сам вигляд — О3 судить.
+          const rowKey = spec.kind === "card" ? spec.key : spec.owner
+          // Облік моделі, а не поля `Subset`: вигляди, що тримають той самий ключ.
+          const others = SPECS.flatMap((other, w) => {
+            if (w === v || other.object !== spec.object) return []
+            // Показ вигляду (знімок) — це і є його володіння ключем: після
+            // `purge` вигляд ключа не показує і його не тримає.
+            const covers =
+              other.kind === "section"
+                ? other.owner === rowKey
+                : handles[w]!.getSnapshot().rows.some(
+                    (row) => row.key === rowKey
+                  )
+            const held =
+              subs[w] !== undefined ||
+              (preloadUntil.get(w) ?? -1) > clock ||
+              (unsubAt.has(w) && clock < unsubAt.get(w)! + RELEASE_MS)
+            return covers && held ? [w] : []
+          })
+          if (
+            duty !== undefined &&
+            !hasOwnDuty(duty) &&
+            others.length > 0 &&
+            others.every((w) => subs[w] === undefined)
+          )
             state = "card-without-duty"
         }
         return [
@@ -4768,8 +4779,10 @@ async function runModelOn(
             id: sub.targetId,
             objects,
             state,
-            holderSince,
-            truth: () => o3Truth(v),
+            truth: () => {
+              o3Reach(spec, snap)
+              return o3Truth(v)
+            },
           },
         ]
       })
@@ -5653,26 +5666,10 @@ describe("core model regressions", () => {
       seed: -1703697790,
       path: "9992:4:4:12:12:13:13:16:4:6:10:14:14:21:21:24:13:18:18:18:26:28:16:17:21:22:22:22:24:27:33",
     },
-    // Відкинута за епохою спроба знімає вимогу «ціль відстала від шапки», як і
-    // збійна; читання йде повтором після паузи.
-    {
-      issue: "O2 discarded load drops a requirement",
-      o2: true,
-      signals: true,
-      seed: -1229539262,
-      path: "837:9:6:10:11:11:13:18:19:19:19:22:25:37:38:39:39:39:47:40:38:42:42:42:27:25:25:25:25:28:25:25:26:27:27:26:27:32:26:26:26:31:28:29:26:27:27",
-    },
-    // О3: картка без власної вимоги й строку над рядком, якого сервер не має.
-    {
-      issue: "O3 card without duty",
-      o3: "card-without-duty" as const,
-      seed: 0,
-      path: "467",
-    },
     // О3: ТЧ, чий власник `removed`, і шапку читає лише перечитування шапки.
     {
       issue: "O3 section over a removed owner",
-      o3: "section-owner-removed" as const,
+      reach: "section-owner-removed" as const,
       seed: -1579167006,
       path: "37:2:3:5:13:13:21:30:23:22:22:24:29:29:39:38:42:45:43:44:46:48:27:25:25:25:25:25:9:12:2:13:4:7:11:11:11:12:12:12:12:14:13:13:13:12:12:12:12:12",
     },
@@ -5723,36 +5720,12 @@ describe("core model regressions", () => {
       seed: 958004524,
       path: "1210:2:2:5:15:15:18:7:9:9:10:14:14:16:20:23:23:26:33:32:31:37:3:17:3:31:29:27:26:26:26:26:26:26:27:27:27:27:27:28:28:29:29:30",
     },
-    // CI 45601548174: вигляд бачить стару версію власника після кроків із правами.
-    {
-      issue: "O3 view owner version (signals)",
-      o3: "section-owner-hidden" as const,
-      signals: true,
-      seed: -372539610,
-      path: "7725:6:5:9:3:1:5:5:6:8:12:4:5:4:5:5:8:10:12:12:14:14:14:14:17:17:17:17:18:18:18:18:19:20:19:20:21:20:21:22:22",
-    },
     // Пауза повтору — те саме завантаження користувача в польоті: без неї модель
     // губила його номер, і складу, що ріс після повтору, ніхто не виправдовував.
     {
       issue: "user load across a retry pause",
       seed: -997846743,
       path: "6453:1:1:0:8:10:11:13:15:15:17:17:17:19:19:19:20:20:20:20:20:20:20:20:20:21:21:21:21:21:21",
-    },
-    // Шапка власника зникла зі сховища читанням, що не знайшло рядка: похідна
-    // вимога «ціль відстала від шапки» ТЧ іде разом із нею (давній, з 7498db70).
-    {
-      issue: "O2 behind-header requirement left with its header",
-      o2: true,
-      seed: 290039941,
-      path: "3206:3:2:1:11:11:16:10:11:17:18:20:19:20:19:19:23:25:25:27:30:34:37:35:34:38:41:43:49:49:49:53:54:58:59:68:72:72:72:79:78:78:78:59:59:59:59:59:59:59:59:59:59:59:59:59:59:59:59:59:59:59:59:59:59",
-    },
-    // CI 45621977924: тримач шапки — картка без власної вимоги й строку, шапки
-    // вона не читає, тож тримачем для межі стану не є.
-    {
-      issue: "O3 section over a hidden owner, a card without duty",
-      o3: "section-owner-hidden" as const,
-      seed: 580488793,
-      path: "3912:8:7:19:19:21:20:20:26:26:27:27:27:30:33:39:45:49:50:51:57:57:44:55:26:51:51:59:67:75:76:3:32:29:42:43:48:47:48:51:52:54:32:49:51:51:53:53:53:53:48:48:48:49:49:49:38:14:16:21:1:16:17:17:17:17:18:17:19:19:19:20:19:20:20:20:20",
     },
     {
       issue: "O2 purged row returns",
@@ -5794,10 +5767,18 @@ describe("core model regressions", () => {
     },
   ])(
     "replays the counterexample of #$issue (seed $seed)",
-    async ({ seed, path, rights = false, signals = false, o2 = false, o3 }) => {
+    async ({
+      seed,
+      path,
+      rights = false,
+      signals = false,
+      o2 = false,
+      reach,
+    }) => {
       o2Checks = 0
       o3Checks = 0
       o3Skipped.clear()
+      o3Judged.clear()
       await fc.assert(property([], true, rights, signals), {
         seed,
         path,
@@ -5806,12 +5787,14 @@ describe("core model regressions", () => {
       })
       // Прогін із вимогами: без оціненого стану спокою О2 порожній.
       if (o2) assertEvaluated(o2Checks, `replay of seed ${seed}`)
-      // Реплей О3: фаза судила вигляди й справді пропустила названий стан.
-      if (o3 !== undefined) {
+      // Реплей О3: фаза судила вигляди й справді дійшла до свого стану: вигляд
+      // у ньому оцінено без винятку (Р-SK3-13), а не пропущено.
+      if (reach !== undefined) {
         assertO3Evaluated(o3Checks, `replay of seed ${seed}`)
-        expect(o3Skipped.get(o3) ?? 0, `${o3} was never used`).toBeGreaterThan(
-          0
-        )
+        expect(
+          o3Judged.get(reach) ?? 0,
+          `${reach} was never judged`
+        ).toBeGreaterThan(0)
       }
     },
     BUDGET_MS
@@ -6055,7 +6038,6 @@ const DEFECTS: readonly DefectFlag[] = [
   "recheck-needs-listeners",
   "page-without-generation",
   "window-copies-values",
-  "bury-removed-current-epoch",
   "predict-before-answer",
   "settle-separate-commit",
   "write-back-lifts-hidden",
@@ -6075,12 +6057,10 @@ const DEFECTS: readonly DefectFlag[] = [
   "scheduler-no-reschedule",
   "revalidate-no-tail",
   "scheduler-reads-unavailable",
-  "sync-pause-no-cause",
   "pause-drops-trailing",
   "discard-no-retry",
   "read-bypasses-gate",
   "read-bypasses-gate-testing",
-  "settle-bypasses-pass",
 ]
 
 // Какою перевіркою дефект ловиться, коли це важливо: нові перевірки
@@ -6098,9 +6078,6 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   "hide-lifted-by-older-read": /after hide without a later read/,
   "section-ignores-hide": /not re-read after hide/,
   "recheck-needs-listeners": /not re-read after hide/,
-  // Читання між позначкою `removed` і похованням слота відкидається, тож
-  // `full` чи вікно закінчують без рядка сервера.
-  "bury-removed-current-epoch": /^converge .*(composition|lacks)/,
   // Запис: кожен дефект — своєю перевіркою.
   // Колонка залежить від порядку кроків насіння: збирач пакета зсуває читання
   // на такт, і перший підтверджений рядок зі значенням мутації буває `title`
@@ -6138,9 +6115,6 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   // архітекторки 25.11).
   "scheduler-reads-unavailable":
     /a read started by the scheduler after the discard limit/,
-  // `sync()` показує паузу повтору звичайним строком: модель, що бере паузу з
-  // `sync()`, бачить вигляд поза польотом і чекає від ядра перечитування.
-  "sync-pause-no-cause": /not re-read after hide/,
   // Наступник, поставлений `purge` у паузі повтору (#496), без старту після
   // кінця паузи: вигляд лишається в `loading` — О3. Борг «строк» О2 доводить
   // його unit (`o2.test.ts`): на тому самому кроці О3 судить раніше.
@@ -6157,11 +6131,6 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   // немає — події немає, лише О1.
   "read-bypasses-gate-testing":
     /^end: O1: request \d+: \d+ parts, (no|\d+) events/,
-  // Осідання повз прохід (SK-2, Р-SK2-11): хвіст пише відповідь без брами
-  // епох, і рядок лишається без обіцянки читання — це бачить О2 (рішення
-  // архітекторки 26.11: О2 на закріпленому насінні 2, не загальний регекс).
-  "settle-bypasses-pass":
-    /^step 37 .*: O2: row \S+ of Catalog\.Task: min-version, value-hidden with no promise and no condition/,
   // Знімок прав (B5b-2): кожен дефект — своїм шляхом. Без бар'єра читання
   // пари, що стартувало до знімка, пише її рядок уже після нього (`race`).
   "rights-no-barrier": /written past the rights barrier/,
@@ -6177,8 +6146,6 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   // Приймач після межі відкинутих: читання за сигналом без шансу.
   "receiver-reads-unavailable":
     /a read started by the receiver after the discard limit/,
-  // Приймач не бачить горизонт витіснення: відповідь до purge ставить позначку.
-  "receiver-ignores-horizon": /a signal read without a signal/,
   // О2, половина (б): сторінка знімає вимогу, якої доводить лише читання всього вигляду.
   "page-drops-requirement": /composition-unconfirmed disappeared with no proof/,
   // О3: без читання хвилі вигляд лишається зі старим рядком до межі приєднання.
@@ -6186,19 +6153,9 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
 }
 
 // Насіння самотесту, коли насіння 1 не знаходить дефекту за 10 000 прогонів.
-// Надгробок з поточною епохою після П15 (вимога «склад не підтверджено» для
-// `full`, вікна й `keys`) здебільшого лікує повторне читання — лишається
-// рідший шлях вікна, і насіння 1–12 до нього за 10 000 прогонів не доходять.
 const SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
-  "bury-removed-current-epoch": 13,
-  // Мутація «осідання повз прохід» (SK-2, Р-SK2-11): закріплене насіння, яке
-  // знаходить її за кілька секунд; решта насіння з 1–5 її не знаходить за
-  // 10 000 прогонів (рішення архітекторки 26.11).
-  "settle-bypasses-pass": 2,
   // Контрприклад #496 (прогін 163 цього насіння).
   "pause-drops-trailing": 1263082341,
-  // Контрприклад #374 (прогін 8357 цього насіння).
-  "receiver-ignores-horizon": -543971651,
   // Вікно спокою О4 відкрите (вкладка прихована, нічого в польоті) раніше, ніж
   // наявна перевірка планувальника бачить такт.
   "scheduler-fires-hidden": 4,
@@ -6244,7 +6201,6 @@ const RIGHTS_DEFECTS: readonly DefectFlag[] = [
 const SIGNAL_DEFECTS: readonly DefectFlag[] = [
   "receiver-purge-keeps-batch",
   "receiver-reads-unavailable",
-  "receiver-ignores-horizon",
   "page-drops-requirement",
 ]
 

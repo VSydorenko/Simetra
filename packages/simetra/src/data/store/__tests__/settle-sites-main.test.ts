@@ -26,6 +26,7 @@ import {
   seed,
   settle,
   setup,
+  takeSection,
   task,
   type CoreHarness,
 } from "./core-support"
@@ -683,19 +684,21 @@ const REREAD: Record<string, Scenario> = {
           ?.tabularSection === name
       rec.watch(h.core.view(section("lines")), "lines")
       await settle()
-      h.fake.take(named("lines")).fail("command.unavailable")
+      takeSection(h.fake, named("lines")).fail("command.unavailable")
       await settle()
       rec.watch(h.core.view(section("notes")), "notes")
       await settle()
       h.fake.rightsVersion = "2".padStart(64, "0")
       h.core.requestRights()
       await settle()
-      // Читання `notes` стартувало до нового знімка й осідає після нього:
-      // бар'єр відкидає відповідь і перечитує `lines`, яке не летить.
-      h.fake.take(named("notes")).answer()
+      // Читання `notes` стартувало до нового знімка й осідає після нього.
+      // Рядок 22 (рішення про R12): шапки його відповіді в сховищі немає (відповідь
+      // репліки, що відстає), тож скоуп власника невідомий, бар'єр відкидає відповідь і перечитує
+      // `lines`, яке не летить.
+      takeSection(h.fake, named("notes")).answer(0)
       await settle()
       rec.mark()
-      h.fake.take(named("lines")).fail("command.unavailable")
+      takeSection(h.fake, named("lines")).fail("command.unavailable")
       await settle()
       return log(rec)
     },
@@ -730,19 +733,21 @@ const REREAD: Record<string, Scenario> = {
           ?.tabularSection === name
       rec.watch(h.core.view(section("lines")), "lines")
       await settle()
-      h.fake.take(named("lines")).fail("command.unavailable")
+      takeSection(h.fake, named("lines")).fail("command.unavailable")
       await settle()
       rec.watch(h.core.view(section("notes")), "notes")
       await settle()
       h.fake.rightsVersion = "2".padStart(64, "0")
       h.core.requestRights()
       await settle()
-      // Читання `notes` стартувало до нового знімка й осідає після нього:
-      // бар'єр відкидає відповідь і перечитує `lines`, яке не летить.
-      h.fake.take(named("notes")).answer()
+      // Читання `notes` стартувало до нового знімка й осідає після нього.
+      // Рядок 22 (рішення про R12): шапки його відповіді в сховищі немає (відповідь
+      // репліки, що відстає), тож скоуп власника невідомий, бар'єр відкидає відповідь і перечитує
+      // `lines`, яке не летить.
+      takeSection(h.fake, named("notes")).answer(0)
       await settle()
       rec.mark()
-      h.fake.take(named("lines")).answer()
+      takeSection(h.fake, named("lines")).answer(0)
       await settle()
       return log(rec)
     },
