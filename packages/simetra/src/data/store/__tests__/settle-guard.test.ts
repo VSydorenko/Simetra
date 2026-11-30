@@ -833,7 +833,16 @@ function analyze(
     }
     // `o.field ?? create()`: власник без запису отримує перший, а результат
     // одразу йде аргументом переходу.
+    // Лише для поля, що може бути порожнім: запис, який є завжди, не народжується
+    // з `??`.
+    const ownerFieldNullable =
+      ownerField !== undefined &&
+      checker.getTypeOfSymbol(ownerField).isUnion() &&
+      (checker.getTypeOfSymbol(ownerField) as ts.UnionType).types.some(
+        (t) => (t.flags & ts.TypeFlags.Undefined) !== 0
+      )
     const isLazyCreate = (n: ts.Node): boolean => {
+      if (!ownerFieldNullable) return false
       let child: ts.Node = n
       let p = n.parent
       while (ts.isParenthesizedExpression(p)) {
@@ -2147,6 +2156,20 @@ import { createKeyQueue, keysQueued, type KeyQueue } from "./key-queue.ts"
     expect(run(`  const w: unknown = q\n  void w`)).toEqual([
       "/v/b.ts::tail record:widen",
     ])
+  })
+
+  it("the lazy first record is only for a field that can be empty: red for the target record", () => {
+    const wrap = (body: string) =>
+      flagged({
+        "/v/c.ts": `import type { Subset } from "./subsets.ts"
+import { createTargetState, slotChanged } from "./target-state.ts"
+export function tail(s: Subset) {\n${body}\n}\n`,
+      })
+    expect(
+      wrap(
+        `  s.targetState = slotChanged(s.targetState ?? createTargetState(), 1)`
+      )
+    ).toEqual(["/v/c.ts::tail record:create"])
   })
 
   it("a transition result, the lazy first record and clearing the field are green", () => {
