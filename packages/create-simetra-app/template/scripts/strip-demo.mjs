@@ -6,7 +6,7 @@
 //
 //   node scripts/strip-demo.mjs [<тека копії>]   (типово — тека шаблону)
 import { createRequire } from "node:module"
-import { readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { generateCatalogs } from "./generate-catalogs.mjs"
@@ -67,6 +67,11 @@ async function regenerateRouteTree(root) {
 
 /** Прибирає демо з копії шаблону в `root` і перегенеровує похідне. */
 export async function stripDemo(root) {
+  // Повторний запуск затер би `demo-config.ts` і власні `Client`/`Country`
+  // споживача: без жодного демо-шляху скрипт нічого не робить
+  if (!DEMO_PATHS.some((path) => existsSync(join(root, path)))) {
+    throw new Error(`strip-demo: ${root} has no demo objects left`)
+  }
   for (const path of DEMO_PATHS)
     rmSync(join(root, path), { recursive: true, force: true })
   writeFileSync(join(root, "src/demo-config.ts"), EMPTY_DEMO_CONFIG)
@@ -82,6 +87,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = resolve(
     process.argv[2] ?? dirname(dirname(fileURLToPath(import.meta.url)))
   )
-  await stripDemo(root)
+  try {
+    await stripDemo(root)
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error)
+    process.exit(1)
+  }
   console.log(`strip-demo: removed the demo objects from ${root}`)
 }

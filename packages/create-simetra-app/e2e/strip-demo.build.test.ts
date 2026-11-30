@@ -100,6 +100,11 @@ describe("template without the demo objects", () => {
         },
       ],
     })
+    // Повторний запуск не затирає власні метадані й конфіг споживача
+    await expect(
+      run(dir, join(dir, "scripts/strip-demo.mjs"), [dir])
+    ).rejects.toThrow(/no demo objects left/)
+    expect(await exists(join(dir, "metadata/catalogs/Note"))).toBe(true)
     await run(dir, join(dir, "scripts/generate-catalogs.mjs"))
     const client = await readFile(
       join(dir, "generated/client-catalog.json"),

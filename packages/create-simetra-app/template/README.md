@@ -33,7 +33,7 @@ page after sign-in, the links of the header).
 node scripts/strip-demo.mjs
 ```
 
-The script removes the demo metadata, the routes, `scripts/seed.mjs` and the
+Run it once: a second run refuses, so it never overwrites your files. The script removes the demo metadata, the routes, `scripts/seed.mjs` and the
 `seed` script, writes an empty `src/demo-config.ts`, then regenerates the
 catalogs and the route tree. Add your own metadata and routes afterwards, and
 fill `src/demo-config.ts` when you need residency or header links. An object is
