@@ -47,31 +47,36 @@
 
 | # | Рішення | Вплив на спеку |
 | --- | --- | --- |
-| Р-З1-1 | Ключ перевірки `invitation` — новий вид у `rights_tx_pending`; на `COMMIT` «після» — права живих призначень з набору видачі (те саме тіло, що `rights_mine`, над входами цих призначень), «до» — ∅; порівняння — тим самим `escalationSql`, що ключ актора, проти кешу `rights_tx_start` | немає |
-| Р-З1-2 | `acceptInvitation` — дія реєстру видів з ознакою «платформна»: її не розгортають `grantAll`, `withAction`, `fullAccess`, і її немає в домені рівня; один факт реєстру, а не перелік у компіляторі | немає |
-| Р-З1-3 | `invitation_accept` — одна функція на проєкт, гілка на кожен вид скоупу з запрошеннями; відповідь — `jsonb` (`outcome`, `reason`, ключі учасника); виняток лише `rights-context` | немає |
+| Р-З1-1 | Один генератор входів фактів за id призначень — «входи набору видачі»: рядки `typed`, `containers`, `deltas`, `holders` для переліку призначень учасника, що очікує (без актора: власники `fullAccess` — за архетипом призначення, не за `h.actor`), з тими самими фільтрами дієвості, що `liveInputs` (`compiler/rights/functions.ts`). Його кличуть і ключ перевірки `invitation` на `COMMIT` («після» — права цих входів тілом `rights_mine`, «до» — ∅, порівняння — `escalationSql` проти кешу `rights_tx_start`), і функція прийняття (дописування у входи знімка). `rightsFactRows` не годиться: він прив'язаний до поточного користувача | немає |
+| Р-З1-2 | `acceptInvitation` — дія реєстру видів з ознакою «платформна». Ознаку читає одне місце — `allowedActions`/`levelActions` (`compiler/rights/expand.ts`): її не розгортають `grantAll`, `withAction`, `fullAccess`, і її немає в домені рівня (`levelDomain`, `functions.ts`). Ефект «лише колонка користувача» — реквізит застосунку, тож заголовок ефекту резолвиться в контракті (`compiler/rights/contracts.ts`) через
+`membershipUserOf` (`compiler/stages/model.ts`), а не через `canonicalHeader` стандартних реквізитів. Слово додається до `STANDARD_ACTIONS`; схема `withAction` (`model/schemas/rights.ts`) і `role-checks.ts` дають на нього `rights.platform-action` | немає |
+| Р-З1-3 | `invitation_accept` — одна функція на проєкт, гілка на кожен вид скоупу з запрошеннями; модуль поруч із `root-creator-units.ts`, генерується з `catalog-command/units.ts`, як `rootCreatorFunction`; відповідь — `jsonb`; виняток лише `rights-context` | немає |
 | Р-З1-4 | Ліміт спроб — стала компілятора `INVITATION_FAILED_LIMIT` (10 за годину), літерал у тілі функції | немає |
-| Р-З1-5 | Маршрут прийняття шаблону бере секрет із фрагмента URL (`#…`) і шле його тілом `POST` Server Function; у шлях і query секрет не потрапляє (логи проксі й сервера пишуть шлях і query). Лист застосунку будує посилання з фрагментом | §5 спеки запрошень: одне речення (задача 0) — **на затвердження архітекторки** |
-| Р-З1-6 | Квитанцій `mutationId` у T3 ще немає (`server/` не має `mutationId`): правило «квитанція без секрету» (спека §4) блок записує коментарем біля генерації секрету й тестом форми результату; тест квитанції — у блоці квитанцій | немає |
+| Р-З1-5 | Маршрут шаблону бере секрет із фрагмента URL і шле тілом `POST` лише після явної дії користувача | спека запрошень §5 — внесено в цьому PR |
+| Р-З1-6 | Квитанцій `mutationId` у T3 ще немає; правило «квитанція без секрету» належить блоку квитанцій | спека запрошень §9, П4-B §7.4 — внесено в цьому PR |
+| Р-З1-7 | Видача в сесії з `act` — `command.forbidden` у T3; запобіжник запису агента (`server/agent/write-refusal.ts`) судить `issueInvitation` як запис прав; `invitation_put` перевіряє `act` ще раз | спека запрошень §4 — внесено в цьому PR |
+| Р-З1-8 | `acceptInvitation(session, secret, origin)` і `workspaces(session, origin)` беруть `RequestOrigin`; T3 першою кличе `checkRequestOrigin` (`server/origin.ts`); `inProcess` прийняттю відмовляє; Server Functions шаблону йдуть через `guardRequest` (`template/src/server/request-guard.ts`) | спека запрошень §5, §7 — внесено в цьому PR |
+| Р-З1-9 | Результат `issueInvitation` — окремий варіант рядка операції в `CommandResult` (`model/runtime/result.ts`) і в результаті форми передачі (`model/runtime/wire.ts`, `server/data-handler.ts`), поза урізанням бюджету відповіді (`server/response-budget.ts`) | спека запрошень §4 — внесено в цьому PR |
 
 ## 5. Інтерфейси
 
 | Дає блок | Кому | Форма |
 | --- | --- | --- |
-| операція `{ action: "issueInvitation", object, id }` у `operationSchema` і формі передачі | T4, застосунок, Т1 | `packages/simetra/src/model/runtime/operation.ts`, `envelope.ts` |
-| `runtime.acceptInvitation(session, secret)` → `{ scopeKind, scope, member }` | host, Т1 | `server/runtime.ts` |
-| `runtime.workspaces(session)` → `[{ scopeKind, scope, member, root }]` | host, Т1 | `server/runtime.ts` |
-| коди `invitation.invalid`, `invitation.already-member`, `invitation.rate-limited`, `invitation.not-pending` | застосунок, Т1 | `model/runtime/errors.ts` |
-| `invitations` у `project.meta.json`; прапорець і операції каталогу рантайму | T3, Т1 | `model/schemas/project.ts`, `model/runtime/catalog.ts`, `compiler/runtime-catalog.ts` |
+| операція `{ action: "issueInvitation", object, id }` і її рядок результату `{ secret, expiresAt }` | T4, застосунок, Т1 | `model/runtime/operation.ts`, `envelope.ts`, `result.ts`, `wire.ts` |
+| `runtime.acceptInvitation(session, secret, origin)` → `{ scopeKind, scope, member }` | host, Т1 | `server/runtime.ts` |
+| `runtime.workspaces(session, origin)` → `[{ scopeKind, scope, member, root }]` | host, Т1 | `server/runtime.ts` |
+| коди `invitation.invalid`, `invitation.already-member`, `invitation.rate-limited`, `invitation.not-pending` | застосунок, Т1 | `model/runtime/core.ts` (відмови SQL), `model/runtime/errors.ts` |
+| `invitations` у `project.meta.json`; прапорець і операції каталогу рантайму | T3, Т1 | `model/schemas/project.ts`, `model/runtime/catalog.ts`, `client-catalog.ts`, `compiler/runtime-catalog.ts` |
 
 Бере блок: функції фактів, знімок актора й черга перевірок прав
 (`compiler/rights/guard-units.ts`, `functions.ts`, `actor-snapshot.ts`),
 ядра довідника (`compiler/catalog-command/*`), тригер ефектів
-(`compiler/rights/effects-units.ts`).
+(`compiler/rights/effects-units.ts`), перевірку походження (`server/origin.ts`).
 
 ## 6. Інваріанти безпеки
 
-Кожен тримає DB-тест (профіль `postgres`), що червоніє на названій мутації.
+Кожен тримає тест (DB на профілі `postgres`, де не сказано інше), що червоніє
+на названій мутації.
 
 | # | Інваріант | Мутація, на якій тест червоний |
 | --- | --- | --- |
@@ -83,44 +88,48 @@
 | І6 | Під командою рядок членства вставляється лише з порожнім користувачем чи з актором | прибрати умову вставки в тригері ефектів |
 | І7 | Прийняття відмовляє анонімній сесії, сесії з `act` і транзакції з наявним знімком актора | прибрати перевірку `act`; прибрати перевірку заголовків знімка на вході |
 | І8 | `delete` довідника членства видаляє лише рядок учасника, що очікує | прибрати умову «користувач порожній» |
-| І9 | Секрет не потрапляє в базу, журнал, лог і текст помилки | писати секрет у журнал (пошук рядка секрету в рядках `simetra.*` і захопленому лозі) |
-| І10 | `invitation_journal_of` читає лише власник `administerRights` скоупу | прибрати гейт |
+| І9 | Секрет не потрапляє в базу, журнал, лог і текст помилки; хеш не потрапляє в журнал | писати секрет чи хеш у журнал (пошук рядка секрету й хешу в рядках `simetra.*` і захопленому лозі) |
+| І10 | `invitation_journal_of` читає лише власник `administerRights` скоупу; ролі застосунку не мають грантів на таблиці запрошень, `EXECUTE` функцій — лише `simetra_command` | прибрати гейт; видати `SELECT` ролі запиту |
 | І11 | Паралельне додавання призначення після кроку 5 — `escalation` | читати призначення без `FOR SHARE` і без порівняння набору |
+| І12 | Видача в сесії з `act` — `command.forbidden` (unit T3 і DB) | прибрати перевірку `act` у T3 і в `invitation_put` |
+| І13 | Прийняття з чужого походження чи `inProcess` — відмова до бази (unit T3) | прибрати `checkRequestOrigin` з `acceptInvitation` |
 
 ## 7. Частини
 
 | Частина | Обсяг | Готово, коли |
 | --- | --- | --- |
-| A1. Видача (DB, T1) | задачі 0–4 | `run-tests db --filter invitations-issue` і цільові `unit` зелені; І2, І3 (видача), І6, І8, І10 — мутації червоні |
+| A1. Видача (DB, T1) | задачі 0–4 | `run-tests db --filter invitations-issue` і цільові `unit` зелені; І2, І3 (видача), І6, І8, І10, І12 (DB) — мутації червоні |
 | A2. Прийняття (DB, T1) | задача 5 | `run-tests db --filter invitations-accept` зелений; І1, І3, І4, І5, І7, І9 (база), І11 — мутації червоні |
-| B. T0, T3, шаблон | задачі 6–8 | цільові `unit` зелені; DB-тест T3 наскрізь зелений; І9 (лог і помилки) червоніє на мутації |
+| B. T0, T3, шаблон | задачі 6–8 | цільові `unit` зелені; DB-тест T3 наскрізь зелений; І9 (лог і помилки), І12 (T3), І13 — мутації червоні |
 
 ## 8. Задачі
 
 | # | Задача | Модулі | Готово, коли | Після | Перевірка |
 | --- | --- | --- | --- | --- | --- |
-| 0 | Якорі й поправка спеки | план, спека запрошень §5 | `orient --plan` і `doc anchors` без розбіжностей; речення Р-З1-5 у §5 спеки | — | `doc anchors` |
-| 1 | Модель і компілятор | `model/schemas/project.ts` (`invitations.expiresInHours` 1…8760, без значення за замовчуванням), `model/kinds/actions.ts` і `catalog.ts` (дія `acceptInvitation`, Р-З1-2), `compiler/catalog-command/contracts.ts` (`actionsOf`: `delete` довідника членства виду з запрошеннями), `compiler/access-units.ts` (грант `DELETE`), `compiler/diagnostics.ts`, `messages.ts` (`rights.invitations-unused`, `rights.invitation-subscription`, `rights.platform-action`), `compiler/stages/links.ts` (заборона SQL-підписки на `UPDATE`) | unit: схема відмовляє поза межами; хеш знімка проєкту без ключа незмінний (фікстура хешу); три діагностики; `grantAll`/`fullAccess` не дають `acceptInvitation`; `operations.delete` лише на довіднику членства виду з запрошеннями | 0 | `run-tests unit --changed` |
-| 2 | Правила тригера ефектів | `compiler/rights/effects-units.ts` (`membershipChecks`: вставка — користувач порожній чи актор; `DELETE` — лише порожній користувач; дія `acceptInvitation` — лише колонка користувача) | DB: І6, І8 і `effect` на чужій вставці; творець тенанта й режим обслуговування проходять (`tenant-creation.db.test.ts` зелений) | 1 | `run-tests db --filter invitations-issue` |
-| 3 | Сховище й існування | `compiler/rights/admin-tables.ts` (`invitations`, `invitation_journal`, індекс спроб, без грантів ролям застосунку), функція `invitation_journal_of` (гейт як `rights_journal_of`), тригери існування на довіднику членства (`AFTER DELETE`; `AFTER UPDATE` заповнення поза `acceptInvitation`) | DB: І10; видалення учасника → запис зник, журнал `cancelled`/`deleted`; заповнення в режимі обслуговування → `cancelled`/`filled` | 1 | `run-tests db --filter invitations-issue` |
-| 4 | Видача | ядро `<членство>_invitation_issue` (`compiler/catalog-command/units.ts`), definer `invitation_put` (новий модуль поруч із `root-creator-units.ts`): контекст, знімок факту `rights`, набір видачі з відбитками дельт, журнал, ключ `invitation` (Р-З1-1) у `guard-units.ts` | DB: видача й повторна видача; `not-pending`; `no-right` без `administerRights`; І2 (власник проходить, адміністратор прав без ролі власника — `escalation`); видача в одному пакеті зі створенням учасника й призначень проходить | 2, 3 | `run-tests db --filter invitations-issue` |
-| 5 | Прийняття | функція `invitation_accept` (Р-З1-3, Р-З1-4): кроки 1–10 спеки §5; входи знімка `rights_tx_typed`/`containers`/`deltas`/`holders`/`scopes` з фільтрами `rightsFactRows`; відповіді значенням | DB: сценарії спеки §9 (роль рівня скоупу, контейнерна, кастомна; сплилий, невідомий, використаний, змінений; ліміт; `already-member` у ліміті; паралельне призначення — `escalation`); мутації І1, І3, І4, І5, І7, І11 червоні | 4 | `run-tests db --filter invitations-accept` |
-| 6 | Контракти T0 і каталог | `model/runtime/operation.ts`, `envelope.ts` (варіант `issueInvitation`), `model/runtime/errors.ts` (чотири коди), `model/runtime/catalog.ts` і `client-catalog.ts` (`invitations: true`, `operations.issueInvitation`, `operations.delete`), `compiler/runtime-catalog.ts` | unit: форма передачі туди й назад; каталог несе операції лише на довіднику членства виду з запрошеннями; `kernelHash` інших записів незмінний | 4 | `run-tests unit --changed` |
-| 7 | T3 | `server/runtime.ts`, `server/phase.ts`, `server/errors.ts`: генерація секрету (`crypto.randomBytes(32)`, base64url), хеш, виклик ядра; `acceptInvitation` у власній транзакції, фіксація відповіді `failed` і мапінг кодів; `workspaces` над `rights_my_scopes()` і читанням кореня під claims | DB-тест T3 наскрізь: видача → прийняття → наступна команда за роллю; формат секрету; І9 — секрету немає в захопленому лозі й тексті помилки | 5, 6 | `run-tests db --filter invitations-runtime` |
-| 8 | Шаблон | `packages/create-simetra-app/template/src/server/` — Server Functions `acceptInvitation` і `workspaces`; маршрут прийняття, що читає фрагмент (Р-З1-5) | unit шаблону: Server Function бере секрет із тіла, не з URL; лінт шаблону зелений | 7 | `run-tests unit --changed` |
+| 0 | Якорі | план | `orient --plan` і `doc anchors` без розбіжностей; розбіжність — архітекторці | — | `doc anchors` |
+| 1 | Модель і компілятор | `model/schemas/project.ts` (`invitations.expiresInHours` 1…8760, без значення за замовчуванням); дія `acceptInvitation` за Р-З1-2 (`model/kinds/actions.ts`, `catalog.ts`, `compiler/rights/expand.ts`, `contracts.ts`, `model/schemas/rights.ts`, `compiler/rights/role-checks.ts`); `compiler/catalog-command/contracts.ts` (`actionsOf`: `delete` довідника членства виду з запрошеннями) і `compiler/access-units.ts` (грант `DELETE`); `compiler/diagnostics.ts`, `messages.ts` (`rights.invitations-unused`, `rights.invitation-subscription`, `rights.platform-action`); `compiler/stages/links.ts` (SQL-підписка на `UPDATE` довідника членства — наявна перевірка судить лише `WRITE_EVENTS`, тож подію `UPDATE` треба розрізнити) | unit: схема відмовляє поза межами; хеш знімка проєкту без ключа незмінний; три діагностики, зокрема `withAction` з `acceptInvitation`; `grantAll`/`fullAccess` не дають `acceptInvitation`; `operations.delete` лише на довіднику членства виду з запрошеннями; компіляція проєкту з довідником членства не падає | 0 | `run-tests unit --changed` |
+| 2 | Правила тригера ефектів | `compiler/rights/effects-units.ts` (`membershipChecks`: вставка — користувач порожній чи актор; `DELETE` — лише порожній користувач; дія `acceptInvitation` — лише колонка користувача) | DB: І6, І8 і `effect` на чужій вставці; творець тенанта й режим обслуговування проходять (`tenant-creation.db.test.ts` зелений); наявний DB-тест, що вставляє чужого учасника під командою, — розвилка архітекторці, не послаблення | 1 | `run-tests db --filter invitations-issue` |
+| 3 | Сховище й існування | `compiler/rights/admin-tables.ts` (`invitations`, `invitation_journal`, індекс спроб, без грантів ролям застосунку), функція `invitation_journal_of` (гейт як `rights_journal_of`), тригери існування на довіднику членства | DB: І10; видалення учасника → запис зник, журнал `cancelled`/`deleted`; заповнення в режимі обслуговування → `cancelled`/`filled` | 1 | `run-tests db --filter invitations-issue` |
+| 4 | Видача | генератор входів набору видачі (Р-З1-1) у `compiler/rights/functions.ts`; ядро `<членство>_invitation_issue` (`compiler/catalog-command/units.ts`); definer `invitation_put` (модуль поруч із `root-creator-units.ts`): контекст, відмова `act`, знімок факту `rights`, набір видачі з відбитками дельт, журнал; ключ `invitation` у `guard-units.ts`; відмова `not-pending` — запис у `COMMAND_CORE_ERRORS` (`model/runtime/core.ts`) | DB: видача й повторна видача; `not-pending`; `no-right` без `administerRights`; І2 (власник проходить, адміністратор прав без ролі власника — `escalation`); видача в одному пакеті зі створенням учасника й призначень проходить; І12 на рівні бази | 2, 3 | `run-tests db --filter invitations-issue` |
+| 5 | Прийняття | функція `invitation_accept` (Р-З1-3, Р-З1-4; новий модуль поруч із `root-creator-units.ts`): кроки 1–10 спеки §5; входи знімка — генератором Р-З1-1; відповіді значенням | DB: сценарії спеки §9 (роль рівня скоупу, контейнерна, кастомна, з `fullAccess`; сплилий, невідомий, використаний, змінений; ліміт; `already-member` у ліміті; паралельне призначення — `escalation`); мутації І1, І3, І4, І5, І7, І11 червоні | 4 | `run-tests db --filter invitations-accept` |
+| 6 | Контракти T0 і каталог | `model/runtime/operation.ts`, `envelope.ts` (варіант `issueInvitation`), `result.ts` і `wire.ts` (варіант рядка результату, Р-З1-9), `model/runtime/errors.ts` (чотири коди), `model/runtime/catalog.ts` і `client-catalog.ts` (`invitations: true`, `operations.issueInvitation`, `operations.delete`), `compiler/runtime-catalog.ts` | unit: форма передачі запиту й результату туди й назад; каталог несе операції лише на довіднику членства виду з запрошеннями; `kernelHash` інших записів незмінний | 4 | `run-tests unit --changed` |
+| 7 | T3 | `server/runtime.ts`, `server/phase.ts`, `server/errors.ts`, `server/data-handler.ts`, `server/response-budget.ts`, `server/agent/write-refusal.ts`: генерація секрету (`crypto.randomBytes(32)`, base64url), хеш, виклик ядра, відмова `act`; рядок результату поза урізанням; `acceptInvitation` з `checkRequestOrigin` і власною транзакцією, фіксація відповіді `failed` і мапінг кодів; `workspaces` над `rights_my_scopes()` і читанням кореня під claims | DB-тест T3 наскрізь (`invitations-runtime`): видача через обробник даних повертає секрет → прийняття → наступна команда за роллю; unit: І12 (T3), І13; І9 — секрету немає в захопленому лозі й тексті помилки | 5, 6 | `run-tests db --filter invitations-runtime`, `run-tests unit --changed` |
+| 8 | Шаблон | `packages/create-simetra-app/template/src/server/` — Server Functions `acceptInvitation` і `workspaces` через `guardRequest`; маршрут прийняття за Р-З1-5 | unit шаблону: секрет — з тіла `POST`, не з URL; виклик лише після дії користувача; лінт шаблону зелений | 7 | `run-tests unit --changed` |
 
 Нотатки виконавиці:
 
 - Порядок кроків функції прийняття, межі транзакції й форму відповідей бери
   зі спеки §5 дослівно; відхилення — розвилка до архітекторки.
 - Тест І11 — дві сесії; синхронізуй точкою в тесті, а не таймером.
+- Метаданих довідника членства з запрошеннями в шаблоні може не бути —
+  фікстуру для DB-тестів бери з `test/db/fixtures`, шаблону не змінюй.
 
 ## 9. Задача 0
 
 Перед A1: `orient --plan docs/superpowers/plans/2026-11-30-consumer-invitations.md`
-і звірка якорів §5, §8 з кодом; розбіжність — виправити план у тій самій
-гілці й сказати архітекторці. Поправка спеки за Р-З1-5 (одне речення §5
-спеки запрошень) — у PR частини A1, після затвердження архітекторкою.
+і звірка якорів §4, §5, §8 з кодом; розбіжність — виправити план у тій самій
+гілці й сказати архітекторці. Поправки спеки за Р-З1-5…Р-З1-9 уже внесено в
+PR цього плану.
 
 ## 10. Задачі власника
 
