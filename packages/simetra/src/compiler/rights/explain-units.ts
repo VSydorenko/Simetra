@@ -402,14 +402,11 @@ function explainRows(
       main,
       "select"
     )) {
+      const policy = names.rights(label(predicate, rights))
       rows.push(
-        predicateRow(
-          predicate,
-          rights,
-          names.rights(label(predicate, rights)),
-          dimensions,
-          subject
-        )
+        predicate.extent === "as_container"
+          ? asContainerRow(predicate, policy, subject)
+          : predicateRow(predicate, rights, policy, dimensions, subject)
       )
     }
   }
@@ -484,6 +481,34 @@ function predicateRow(
   }
 }
 
+/**
+ * Рядок неявного читання рядка контейнера (спека прав контейнера §1): не
+ * грант, тож без ролей і обсягу; `carrier_match` — рядок серед контейнерів з
+ * дієвим призначенням `subject`. Варіанта `_of` функція фактів не має — для
+ * іншого користувача збіг невідомий (`NULL`), як у дослівної множини
+ * (`scopeSetMatch`).
+ */
+function asContainerRow(
+  predicate: RightsPredicate,
+  policy: string,
+  subject: Subject
+): ExplainRow {
+  const [condition, ...rest] = predicate.conditions
+  if (condition?.kind !== "column" || rest.length > 0)
+    throw new Error("internal: as_container is one set condition")
+  const { fn, args, field } = condition.set
+  const match = `EXISTS (SELECT 1 FROM ${call(fn, args)} h WHERE h.${quoteIdent(must(field))} = ${row(condition.column)})`
+  return {
+    policy,
+    kind: "permissive",
+    extent: null,
+    hasRight: "TRUE",
+    carrierMatch:
+      subject.sets === "current" ? match : currentOnly(match, subject),
+    roles: NO_ROLES,
+  }
+}
+
 const isGrant = (condition: PredicateCondition) =>
   condition.kind === "boolean" ||
   (condition.kind === "column" && condition.grantDependent)
@@ -521,6 +546,8 @@ function extentOf(predicate: RightsPredicate): {
   container: boolean
 } {
   const { extent } = predicate
+  if (extent === "as_container")
+    throw new Error("internal: as_container has no grant extent")
   return typeof extent === "object" && "container" in extent
     ? { inner: extent.inner, container: true }
     : { inner: extent, container: false }

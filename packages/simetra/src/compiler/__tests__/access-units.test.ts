@@ -53,6 +53,7 @@ import {
   HOURS_TABLES,
   LANGUAGES_TABLE,
   ORG_KIND_ID,
+  PROJECT_CATALOG_FILE,
   PROJECT_FILE,
   RATE_TABLE,
   REGION_DIMENSION_ID,
@@ -96,6 +97,7 @@ import {
   project,
   salesDocument,
   scopedProject,
+  uuid,
 } from "./helpers"
 
 async function compiled(entries: Record<string, unknown>) {
@@ -1022,6 +1024,54 @@ describe("rights read and users visibility policies", () => {
     )
   })
 
+  // Спека прав контейнера §1: неявне читання — лише основна таблиця
+  // контейнера, скоупленого чи ні; ТЧ контейнера й не-контейнери його не мають.
+  it("only the main table of a rights container reads as container", async () => {
+    const held = (label: string) =>
+      `id = ANY (ARRAY(SELECT (simetra.rights_container_held('${label}')).container))`
+    const result = await compile(
+      policyDomain({
+        [PROJECT_CATALOG_FILE]: {
+          tabularSections: [
+            {
+              id: uuid(6981),
+              name: "milestones",
+              physicalName: "project_milestones",
+              attributes: [
+                {
+                  id: uuid(6982),
+                  name: "title",
+                  physicalName: "title",
+                  type: "String",
+                  length: 200,
+                },
+              ],
+            },
+          ],
+        },
+      })
+    )
+    expectClean(result)
+    const asContainer = (model: CompiledModel) =>
+      model.sqlUnits
+        .filter((u) => u.class === "policy" && u.name.endsWith("as_container"))
+        .map((u) => u.sql)
+    expect(asContainer(result.model!)).toEqual([
+      `CREATE POLICY project_read_as_container ON public.project AS PERMISSIVE FOR SELECT ${BOUNDED} USING (${held("project")});`,
+    ])
+    // Контроль: ТЧ контейнера є й має політики читання прав.
+    expect(
+      [...policiesOf(result.model!, "project_milestones").keys()].some((n) =>
+        n.includes("_read_")
+      )
+    ).toBe(true)
+    const single = await compile(singleTenantRights())
+    expectClean(single, { allow: ["rights.scope-kind-unread"] })
+    expect(asContainer(single.model!)).toEqual([
+      `CREATE POLICY project_read_as_container ON public.project AS PERMISSIVE FOR SELECT ${BOUNDED} USING (${held("project")});`,
+    ])
+  })
+
   it("a register has neither own nor container read policies", () => {
     for (const table of Object.values(HOURS_TABLES)) {
       expect(
@@ -1142,7 +1192,8 @@ describe("rights write policies", () => {
       if (extent === "own" && contract.ownership.length > 1) {
         return `own_${predicate.carrier!}`
       }
-      if (extent === "any" || extent === "own") return extent
+      if (extent === "any" || extent === "own" || extent === "as_container")
+        return extent
       if ("dimensionId" in extent) return "region"
       return `in_project_${inner(extent.inner)}`
     }
