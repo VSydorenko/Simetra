@@ -140,6 +140,7 @@ describe("invitation acceptance: commit and concurrency", () => {
           for (const user of [
             "root",
             "removed",
+            "limited",
             ...pending.map(([name]) => name),
           ])
             ids[user] = await signUp(owner)
@@ -299,7 +300,10 @@ describe("invitation acceptance: commit and concurrency", () => {
         ])
 
         // І11 (а): зміна призначення набору командою, що вже тримає рядок, —
-        // крок 5 (`FOR SHARE`) чекає на її COMMIT і бачить зміну: `changed`.
+        // прийняття чекає на її COMMIT і бачить зміну: `changed`. Чекає крок 5
+        // (`FOR SHARE` рядка призначення); без нього чекав би крок 8 (рядок
+        // версії прав скоупу), і повторна звірка дала б те саме `changed` —
+        // тож кейс доводить серіалізацію, а не саме `FOR SHARE`.
         {
           const secret = await issue("changed@A")
           const version = (
@@ -553,6 +557,40 @@ describe("invitation acceptance: commit and concurrency", () => {
             [key(name)]
           )
           expect(attempts.rows).toEqual([{ event: "failed", reason }])
+        }
+
+        // Спроби одного актора — по черзі (advisory-замок кроку 2): за 9
+        // невдалих спроб сесія один робить десяту без COMMIT, спроба сесії
+        // два чекає на неї й після COMMIT рахує вже 10 — `rate-limited`, без
+        // рядка журналу. Без замка друга спроба порахувала б 9 і пройшла б
+        // до пошуку секрету.
+        {
+          await owner.query(
+            `INSERT INTO simetra.invitation_journal (event, reason, actor)
+             SELECT 'failed', 'unknown', $1 FROM generate_series(1, 9)`,
+            [key("limited")]
+          )
+          const first = invitationSecret()
+          const second = invitationSecret()
+          secrets.push(first, second)
+          expect(await accept(one, "limited", first)).toEqual({
+            outcome: "failed",
+            reason: "unknown",
+          })
+          const pid = await pidOf(two)
+          const answer = accept(two, "limited", second)
+          await waitingOn(pid)
+          await one.query("COMMIT")
+          expect(await answer).toEqual({
+            outcome: "rate-limited",
+            reason: "rate-limited",
+          })
+          await two.query("COMMIT")
+          const attempts = await owner.query(
+            `SELECT count(*)::int AS n FROM simetra.invitation_journal WHERE actor = $1 AND event = 'failed'`,
+            [key("limited")]
+          )
+          expect(attempts.rows).toEqual([{ n: 10 }])
         }
 
         // Секрет не потрапляє ні у відповіді, ні в журнал, ні в записи; хеш —

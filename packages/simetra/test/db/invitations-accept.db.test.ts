@@ -480,27 +480,81 @@ describe("invitations: acceptance", () => {
     })
   })
 
-  // Вікно ліміту — ковзна година: 10 невдалих спроб старших за годину
-  // дійсний секрет не зупиняють.
+  // Ліміт — до пошуку секрету: понад ліміт невідомий і сплилий секрет дають
+  // `rate-limited`, а не свою відмову, і журнал не ростять. Дійсний секрет
+  // попереднього кейсу цього не доводить — пошук, перенесений за ліміт,
+  // його теж знаходить.
+  it("limits before the secret lookup: an unknown or expired secret is rate-limited", async () => {
+    await isolated("limit_before_lookup", async () => {
+      const unknown = invitationSecret()
+      const expired = await plant("viewer-pending@A")
+      const client = tx.client()
+      await client.query(
+        `UPDATE simetra.invitations SET expires_at = now() - interval '1 second' WHERE member = $1`,
+        [key("viewer-pending@A")]
+      )
+      await client.query(
+        `INSERT INTO simetra.invitation_journal (event, reason, actor)
+         SELECT 'failed', 'unknown', $1 FROM generate_series(1, 10)`,
+        [key("prober")]
+      )
+      const result = await steps(as("prober"), [
+        accept(unknown),
+        accept(expired),
+        check(
+          `SELECT count(*)::int AS n FROM simetra.invitation_journal WHERE actor = $1 AND event = 'failed'`,
+          [key("prober")]
+        ),
+      ])
+      expect(result.refusal).toBeUndefined()
+      expect(answers(result.completed.slice(0, 2))).toEqual([
+        RATE_LIMITED,
+        RATE_LIMITED,
+      ])
+      expect(result.completed[2]).toEqual([{ n: 10 }])
+      expect(leaksSecret(JSON.stringify(result), [unknown, expired])).toBe(
+        false
+      )
+    })
+  })
+
+  // Вікно ліміту — ковзна година й лише невдалі спроби: 10 невдалих спроб
+  // старших за годину чи 10 рядків видачі дійсний секрет не зупиняють, а 10
+  // невдалих спроб 59 хвилин тому — зупиняють.
   it("counts only failed attempts of the last hour towards the limit", async () => {
     await isolated("attempt_window", async () => {
       const s = await plant("viewer-pending@A")
-      await tx.client().query(
-        `INSERT INTO simetra.invitation_journal (event, reason, actor, at)
-         SELECT 'failed', 'unknown', $1, now() - interval '61 minutes'
-           FROM generate_series(1, 10)`,
-        [key("invitee")]
-      )
-      const result = await steps(as("invitee"), [accept(s)])
-      expect(result.refusal).toBeUndefined()
-      expect(answers(result.completed)).toEqual([
-        {
-          outcome: "accepted",
-          scopeKind: key("org"),
-          scope: key("A"),
-          member: key("viewer-pending@A"),
-        },
+      const client = tx.client()
+      const attempts = (actor: string, event: string, age: string) =>
+        client.query(
+          `INSERT INTO simetra.invitation_journal (event, reason, actor, at)
+           SELECT $2, CASE $2 WHEN 'failed' THEN 'unknown' END, $1, now() - $3::interval
+             FROM generate_series(1, 10)`,
+          [key(actor), event, age]
+        )
+      await attempts("invitee", "failed", "61 minutes")
+      await attempts("prober", "failed", "59 minutes")
+      await attempts("agent", "issued", "0 minutes")
+      const accepted = {
+        outcome: "accepted",
+        scopeKind: key("org"),
+        scope: key("A"),
+        member: key("viewer-pending@A"),
+      }
+      const old = await steps(as("invitee"), [accept(s)])
+      const recent = await steps(as("prober"), [accept(s)])
+      const issued = await steps(as("agent"), [accept(s)])
+      expect([old.refusal, recent.refusal, issued.refusal]).toEqual([
+        undefined,
+        undefined,
+        undefined,
       ])
+      expect(answers([old, recent, issued].map((r) => r.completed[0]))).toEqual(
+        [accepted, RATE_LIMITED, accepted]
+      )
+      expect(leaksSecret(JSON.stringify([old, recent, issued]), [s])).toBe(
+        false
+      )
     })
   })
 
