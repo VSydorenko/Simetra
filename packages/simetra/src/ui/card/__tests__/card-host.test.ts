@@ -341,6 +341,17 @@ const enabledWrites = (c: HTMLElement) =>
   WRITES.filter((k) => button(c, k)?.disabled === false)
 
 describe("CardHost — показ", () => {
+  // Маркери стану подання (спека «Споживач поза монорепо» §5.5)
+  it("data-view-state і data-writes на області картки: ready й idle для прочитаного рядка", async () => {
+    const o = await opened()
+    expect(card(o.c).getAttribute("data-view-state")).toBe("ready")
+    expect(card(o.c).getAttribute("data-writes")).toBe("idle")
+    // Внутрішні області картки маркерів не мають
+    expect(
+      o.c.querySelector('[data-region="card-actions"][data-view-state]')
+    ).toBeNull()
+  })
+
   it("шапка в порядку каталогу; редаговане лише з update: true; ТЧ лише для читання в порядку номера рядка", async () => {
     // `status` без права зміни: той самий перерахування, але показ.
     const locked = {

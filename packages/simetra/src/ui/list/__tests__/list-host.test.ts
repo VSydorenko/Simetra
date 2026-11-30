@@ -217,6 +217,21 @@ describe("ListHost", () => {
     expect(slot.querySelector("[data-state]")).toBeNull()
   })
 
+  // Маркери стану подання (спека «Споживач поза монорепо» §5.5): тест застосунку
+  // чекає їх замість таймера
+  it("data-view-state і data-writes: loading без даних, ready й idle після відповіді", async () => {
+    const harness = makeRuntime()
+    seed(harness.fake, 1, 3)
+    const view = mount(createRuntimeHolder(harness.runtime), harness.catalog)
+    const region = () =>
+      view.container.querySelector<HTMLElement>('[data-region="list"]')!
+    expect(region().getAttribute("data-view-state")).toBe("loading")
+    expect(region().getAttribute("data-writes")).toBe("idle")
+    await flush()
+    expect(region().getAttribute("data-view-state")).toBe("ready")
+    expect(region().getAttribute("data-writes")).toBe("idle")
+  })
+
   it("без даних — слот завантаження", () => {
     const { fake, runtime, catalog } = makeRuntime()
     seed(fake, 1, 3)
