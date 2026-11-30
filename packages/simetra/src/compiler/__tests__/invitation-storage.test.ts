@@ -186,6 +186,15 @@ describe("invitation storage", () => {
       "CREATE TRIGGER org_member_simetra_invitation_delete AFTER DELETE ON public.org_member FOR EACH ROW EXECUTE FUNCTION public.org_member_simetra_invitation();",
       "CREATE TRIGGER org_member_simetra_invitation_fill AFTER UPDATE ON public.org_member FOR EACH ROW WHEN (OLD.user_id IS NULL AND NEW.user_id IS NOT NULL) EXECUTE FUNCTION public.org_member_simetra_invitation();",
     ])
+    // Таблиця запрошень спільна для видів: тригер прибирає запис лише свого
+    // виду, інакше учасник іншого довідника з тим самим id скасував би його.
+    const org = model.scopeKinds.find((k) => k.name === "org")!.id
+    const fn = model.sqlUnits.find(
+      (u) => u.identity === "function:public.org_member_simetra_invitation()"
+    )!
+    expect(fn.sql).toContain(
+      `DELETE FROM simetra.invitations AS i WHERE i.member = OLD.id AND i.scope_kind_id = '${org}'::uuid RETURNING`
+    )
     // Тригерній функції `EXECUTE` не потрібен — лише відкликання.
     expect(
       model.sqlUnits

@@ -390,6 +390,46 @@ describe("invitations: membership rules of the effects trigger", () => {
     })
   })
 
+  // Пропуск вузький: прийняття іншого учасника не тримає запис цього —
+  // заповнення під чужим коренем скасовує запрошення, як поза прийняттям.
+  // Іншу мітку об'єкта контекст не прийме: пара дії й об'єкта поза списком
+  // дій відмовляє ще до тригера.
+  it("filling the user under acceptInvitation of another member removes the invitation", async () => {
+    await isolated("existence_accept_other", async () => {
+      await invite(key("pending@A"))
+      const filled = await commandSteps(
+        tx.client(),
+        claimsFor("user", key("outsider")),
+        [
+          {
+            context: context("acceptInvitation", MEMBER, key("other@A")),
+            sql: `UPDATE public.${MEMBER} SET user_id = $2 WHERE id = $1`,
+            params: [key("pending@A"), key("outsider")],
+            asOwner: true,
+          },
+          { check: () => invitationOf(key("pending@A")) },
+          { check: () => journalOf(key("pending@A")) },
+        ]
+      )
+      expect(filled).toEqual({
+        completed: [
+          { rows: [], rowCount: 1 },
+          [{ n: 0 }],
+          [
+            {
+              event: "cancelled",
+              reason: "filled",
+              scope_kind_id: key("org"),
+              scope: key("A"),
+              member: key("pending@A"),
+              actor: key("outsider"),
+            },
+          ],
+        ],
+      })
+    })
+  })
+
   // І10: таблиці запрошень закриті для кожної ролі застосунку — каталогом
   // привілеїв, а не пробою (відмова `USAGE` схеми маскувала б прямі
   // гранти); журнал читає лише функція аналізу, тригерна функція —

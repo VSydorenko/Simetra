@@ -17,7 +17,7 @@ import { sqlLiteral } from "../stages/model"
 import { INVITATION_JOURNAL_TABLE, INVITATIONS_TABLE } from "./admin-tables"
 import { COMMAND_FUNCTIONS } from "./command-units"
 import { definerTrigger } from "./definer"
-import { hasRightsFunctions } from "./functions"
+import { hasRightsFunctions, uuidLiteral } from "./functions"
 import {
   invitationFunctionName,
   invitationTriggerNames,
@@ -42,7 +42,7 @@ export function buildInvitationUnits(
     Contracts,
     "membership" | "rights" | "roles" | "users" | "membershipSources"
   >,
-  scopeKinds: readonly Pick<CompiledScopeKind, "invitations">[],
+  scopeKinds: readonly Pick<CompiledScopeKind, "id" | "invitations">[],
   provider: DatabaseProvider,
   module: string,
   parse: SqlParser
@@ -70,6 +70,9 @@ export function buildInvitationUnits(
     const names = invitationTriggerNames(table)
     const key = q(membership.keyColumn)
     const user = q(membership.userColumn)
+    // Таблиця запрошень спільна для всіх видів, а id учасника задає клієнт:
+    // без виду рядок іншого довідника з тим самим id скасував би чуже
+    // запрошення.
     const body = [
       "DECLARE",
       "  v_action text;",
@@ -84,7 +87,7 @@ export function buildInvitationUnits(
       "      RETURN NULL;",
       "    END IF;",
       "  END IF;",
-      `  DELETE FROM ${qualified(INVITATIONS_TABLE)} AS i WHERE i.member = OLD.${key} RETURNING i.scope_kind_id, i.scope INTO v_scope_kind, v_scope;`,
+      `  DELETE FROM ${qualified(INVITATIONS_TABLE)} AS i WHERE i.member = OLD.${key} AND i.scope_kind_id = ${uuidLiteral(kind.id)} RETURNING i.scope_kind_id, i.scope INTO v_scope_kind, v_scope;`,
       "  IF FOUND THEN",
       `    INSERT INTO ${qualified(INVITATION_JOURNAL_TABLE)} (event, reason, scope_kind_id, scope, member, actor)`,
       `    VALUES ('cancelled', CASE TG_OP WHEN 'DELETE' THEN 'deleted' ELSE 'filled' END, v_scope_kind, v_scope, OLD.${key}, ${qualified(CURRENT_USER_FUNCTION)}());`,
