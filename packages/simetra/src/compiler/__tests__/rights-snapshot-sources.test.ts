@@ -285,6 +285,45 @@ describe("actor snapshot sources", () => {
     ])
   })
 
+  // `rights_container_held` — факт `rights` над тими самими входами, що
+  // `rights_mine` (спека прав контейнера §1): кожне відношення обох його
+  // гілок — джерело факту `rights` з тригером знімка, виняток чи таблиця
+  // знімка. Читання поза цим переліком змінювало б неявне читання повз знімок.
+  it("covers every read of rights_container_held by the rights fact", () => {
+    const found = snapshotSources(inputOf(model))
+    expect(found.unknown).toEqual([])
+    const units: VerbatimUnit[] = model.sqlUnits.map((u) => ({
+      ...u,
+      file: u.file ?? "",
+      line: u.line ?? 0,
+    }))
+    const held = units.filter(
+      (u) =>
+        u.class === "function" &&
+        u.schema === RIGHTS_FUNCTIONS.containerHeld.schema &&
+        u.name === RIGHTS_FUNCTIONS.containerHeld.name
+    )
+    expect(held).toHaveLength(1)
+    const allowed = new Set([
+      ...found.sources.filter((s) => s.facts.includes("rights")).map(named),
+      ...found.exempt.map(named),
+      ...Object.values(SNAPSHOT_TABLES).map((t) => `${t.schema}.${t.name}`),
+    ])
+    const read = new Set<string>()
+    for (const reader of [
+      held[0]!,
+      ...reachableUnits(held[0]!, units, parse, plpgsql),
+    ])
+      for (const ref of relationReads(reader, units, parse, plpgsql))
+        read.add(`${ref.schema}.${ref.name}`)
+    expect([...read].filter((r) => !allowed.has(r))).toEqual([])
+    // Обидві гілки: таблиці входів знімка й живі джерела призначень.
+    expect(read).toContain("simetra.rights_tx_typed")
+    expect(read).toContain("simetra.rights_tx_containers")
+    expect(read).toContain("public.org_role_assignments")
+    expect(read).toContain("public.project")
+  })
+
   // З порожнім `search_path` Postgres шукає некваліфіковане відношення
   // спершу в `pg_temp` сесії: тимчасова таблиця викликача підмінила б факт
   // прав, тож таке читання — невідоме джерело, а не вбудоване.

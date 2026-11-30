@@ -7,10 +7,12 @@ import {
   COMMAND_ACTION,
   renderCondition,
   rightsPredicates,
+  rowFreeGrants,
   type PredicateDml,
   type PredicateCondition,
   type RightsPredicate,
 } from "../rights/predicates"
+import { RIGHTS_FUNCTIONS } from "../rights/functions"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { kitchenSink } from "./fixtures/kitchen-sink"
 import {
@@ -86,6 +88,27 @@ function predicatesOf(
 const grantDependent = (condition: PredicateCondition) =>
   condition.kind === "boolean" ||
   (condition.kind === "column" && condition.grantDependent)
+
+const isHeldSet = (condition: PredicateCondition) =>
+  condition.kind === "column" &&
+  condition.set.fn.schema === RIGHTS_FUNCTIONS.containerHeld.schema &&
+  condition.set.fn.name === RIGHTS_FUNCTIONS.containerHeld.name
+
+/**
+ * Рівно одна множина з гранту: без неї предикат відкрив би рядок без
+ * жодного права, з двома — декартів добуток (§5.4). Виняток — лише обсяг
+ * `as_container` (спека прав контейнера §1): одна умова над контейнерами з
+ * призначенням актора і жодної з гранту.
+ */
+function expectGrantShape(predicate: RightsPredicate): void {
+  if (predicate.extent === "as_container") {
+    expect(predicate.conditions).toHaveLength(1)
+    expect(predicate.conditions.filter(isHeldSet)).toHaveLength(1)
+    expect(predicate.conditions.filter(grantDependent)).toHaveLength(0)
+    return
+  }
+  expect(predicate.conditions.filter(grantDependent)).toHaveLength(1)
+}
 
 /** Вузли дерева з ключем `key`, у порядку обходу. */
 function nodes(value: unknown, key: string): unknown[] {
@@ -220,11 +243,7 @@ describe("rights predicates", () => {
                       ? "path"
                       : "main"
               )
-              // Рівно одна множина з гранту: без неї предикат відкрив би рядок
-              // без жодного права, з двома — декартів добуток (§5.4).
-              expect(predicate.conditions.filter(grantDependent)).toHaveLength(
-                1
-              )
+              expectGrantShape(predicate)
               for (const condition of predicate.conditions) {
                 if (condition.kind !== "boolean") {
                   expect(names).toContain(condition.column)
@@ -243,6 +262,65 @@ describe("rights predicates", () => {
       expect([...shapes].sort()).toEqual(expectedShapes)
     }
   )
+
+  // Спека прав контейнера §1: неявне читання — окремий обсяг лише дії `read`
+  // і лише `SELECT` основної таблиці контейнера; право без рядка (канал
+  // змін) його не містить.
+  it("a rights container reads as container only by read on select", async () => {
+    const model = await compiled(allCarriers())
+    const held = (p: RightsPredicate) => p.extent === "as_container"
+    const read = predicatesOf(model, PROJECT_ID, "read")
+    expect(
+      read.filter(held).map((p) => p.conditions.map((c) => renderCondition(c)))
+    ).toEqual([
+      [
+        "id = ANY (ARRAY(SELECT (simetra.rights_container_held('project')).container))",
+      ],
+    ])
+    expect(read.at(-1)!.extent).toBe("as_container")
+    for (const dml of ["insert", "update", "delete"] as const)
+      expect(predicatesOf(model, PROJECT_ID, "read", dml).filter(held)).toEqual(
+        []
+      )
+    for (const action of ["update", COMMAND_ACTION] as const)
+      expect(predicatesOf(model, PROJECT_ID, action).filter(held)).toEqual([])
+    expect(predicatesOf(model, TASK_ID, "read").filter(held)).toEqual([])
+    const project = model.contracts.rights.find(
+      (c) => c.objectId === PROJECT_ID
+    )!
+    const main = mainTableOf(model.physical, PROJECT_ID)!
+    expect(
+      rowFreeGrants(project, "read", main).map((c) => renderCondition(c))
+    ).toEqual([
+      "org_id = ANY (ARRAY(SELECT simetra.rights_any('read', 'project')))",
+    ])
+  })
+
+  // Самоперевірка оракула: виняток `as_container` не відкриває інших обсягів.
+  it("the grant oracle rejects a set without a grant outside as_container", () => {
+    const held: PredicateCondition = {
+      kind: "column",
+      column: "id",
+      set: {
+        fn: RIGHTS_FUNCTIONS.containerHeld,
+        args: ["'project'"],
+        field: "container",
+      },
+      grantDependent: false,
+    }
+    expect(() =>
+      expectGrantShape({ extent: "as_container", conditions: [held] })
+    ).not.toThrow()
+    expect(() =>
+      expectGrantShape({ extent: "any", conditions: [held] })
+    ).toThrow()
+    expect(() =>
+      expectGrantShape({
+        extent: "as_container",
+        conditions: [{ ...held, grantDependent: true }],
+      })
+    ).toThrow()
+  })
 
   it("the command action renders the context action, uncorrelated", async () => {
     // дію бере вираз контексту, а обсяги й носії — спільний набір

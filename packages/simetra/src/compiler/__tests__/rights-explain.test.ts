@@ -658,6 +658,38 @@ describe("rights_explain", () => {
     )
   })
 
+  it("the container row: read_as_container is not a grant, p_user's match is the live _of variant", () => {
+    // Спека прав контейнера §1: ім'я рядка — ім'я політики; збіг `p_user` —
+    // живий варіант `_of`, викликача — функція фактів, як у RLS.
+    const held = `EXISTS (SELECT 1 FROM simetra.rights_container_held('project') h WHERE h.container = r.id)`
+    const heldOf = `EXISTS (SELECT 1 FROM simetra.rights_container_held_of(${P("p_user")}, 'project') h WHERE h.container = r.id)`
+    expect(
+      rowNamed(rowsOf(branchOf(model, "project")!), "project_read_as_container")
+    ).toEqual({
+      policy: "project_read_as_container",
+      kind: "permissive",
+      extent: null,
+      hasRight: TRUE,
+      carrierMatch: exprTree(heldOf),
+      roles: NO_ROLES,
+    })
+    // Видимість викликачу — той самий збіг без `CASE`.
+    expect(conjuncts(branchOf(model, "project")!.whereClause).at(-1)).toEqual(
+      expect.objectContaining({
+        BoolExpr: expect.objectContaining({
+          args: expect.arrayContaining([
+            {
+              BoolExpr: {
+                boolop: "AND_EXPR",
+                args: [TRUE, exprTree(held)],
+              },
+            },
+          ]),
+        }),
+      })
+    )
+  })
+
   it("a verbatim scope set function is known only for the current user", async () => {
     const adopted = compiled(await compile(adoptedSourcesDomain()))
     const set = adopted.contracts.access.find((a) => a.table.name === "task")!

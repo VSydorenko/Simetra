@@ -960,7 +960,7 @@ function rightsLabel(
   }
 ): string {
   const inner = (extent: RightsPredicate["extent"]): string => {
-    if (extent === "any") return "any"
+    if (extent === "any" || extent === "as_container") return extent
     if (extent === "own") {
       return contract.ownership.length > 1
         ? `own_${must(predicate.carrier)}`

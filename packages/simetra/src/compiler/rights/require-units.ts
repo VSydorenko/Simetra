@@ -264,13 +264,15 @@ function branchesOf(input: RequireInput): {
           )
         : form === "scope"
           ? scopeBranch(contract, action.action, must(access))
-          : // Об'єкт без носіїв: предикати — булева форма права.
+          : // Об'єкт без носіїв: предикати — булева форма права; неявного
+            // читання контейнера без рядка немає.
             rightsCheck(
               contract,
               action.action,
               main,
               ROW,
-              dmlOf(action.action)
+              dmlOf(action.action),
+              true
             )
     found.set(key, {
       form,
