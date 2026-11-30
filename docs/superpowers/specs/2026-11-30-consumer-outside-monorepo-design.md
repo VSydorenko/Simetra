@@ -117,9 +117,9 @@ e2e-збірці ([спека П4-D](2026-11-08-p4-d-hosts-design.md) §5.5).
 
 | Атрибут | Де | Значення | Хто ставить |
 | --- | --- | --- | --- |
-| `data-hydrated="true"` | `<html>` | раз, після кінця гідратації | T6: функція оболонки (`packages/simetra/src/shell`), яку кличе корінь шаблону; зараз — код шаблону `visibility.ts` (місце в оболонці — unverified) |
-| `data-view-state` | `[data-region="list"]` і `[data-region="card"]` (внутрішні області картки — ні) | стан вибірки П4-B §6.5: `loading` — вибірка `loading` (даних ще немає); `refreshing` — вибірка `refreshing`; `ready` — решта | хости T5 |
-| `data-writes` | ті самі області | `pending` — хоч один рядок області в стані `pending` чи `unknown` (П4-B §6.5); інакше `idle` | хости T5 |
+| `data-hydrated="true"` | `<html>` | раз, після кінця гідратації | T6: `markHydrated` оболонки (`packages/simetra/src/shell/hydration.ts`), яку кличе ефект гідратації кореня шаблону (`visibility.ts`) |
+| `data-view-state` | `[data-region="list"]` і `[data-region="card"]` (внутрішні області картки — ні) | стан вибірки П4-B §6.5: `loading` — вибірка `loading` (даних ще немає); `refreshing` — вибірка `refreshing`; `ready` — решта | хости T5 (`packages/simetra/src/ui/view-markers.ts`) |
+| `data-writes` | ті самі області | `pending` — хоч один рядок області в стані `pending` чи `unknown` (П4-B §6.5); інакше `idle` | хости T5 (`packages/simetra/src/ui/view-markers.ts`) |
 
 Рядки лишаються з `data-state` (§5.5 спеки П4-D). Тест чекає селектора
 `html[data-hydrated] [data-region="list"][data-view-state="ready"][data-writes="idle"]`
