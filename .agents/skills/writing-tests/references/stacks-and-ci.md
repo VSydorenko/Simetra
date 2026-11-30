@@ -74,7 +74,6 @@ pnpm db:roles                             # apply supabase/roles.sql (additive, 
 pnpm db:stop
 ```
 
-Stop a DB run by signalling its process group (Ctrl-C, GNU `timeout` without
-`--foreground`) or the vitest pid: pnpm does not forward a signal sent to its
-own pid. Versions live in `.node-version`, `package.json` and the stack files
+Before adopting a Supabase database again, a manual `db-supabase` run and its
+repair come first, as a block of their own. Versions live in `.node-version`, `package.json` and the stack files
 (`docker/*/compose.yaml`, `Dockerfile`).

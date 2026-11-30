@@ -30,12 +30,13 @@ specs; how-to from skills. Claude Code specifics live in `CLAUDE.md`.
    `docs/adr/`).
 2. **Code** — the real state. Code and spec disagree → a defect: fix the code
    or amend the spec. Silent drift is not acceptable.
-3. **BRD** (`docs/BRD.md`) — what and for whom; **ROADMAP** (`docs/ROADMAP.md`)
+3. **BRD** (`docs/BRD.md`) — what and for whom, no mechanisms; **ROADMAP** (`docs/ROADMAP.md`)
    — milestones. Status lives only in GitHub (skill `agent-kit:track`).
 4. `docs/research/` — background for past decisions, not rules.
 
 A deviation from a spec is reported, never decided silently. A deviation
-approved mid-plan lands with its spec amendment in the same block.
+approved mid-plan lands with its spec amendment in the same block; record the
+spec impact ("none" or the § to amend) next to the decision.
 
 **Task architect.** The owner may name a session the architect of a block. It
 stands in for the owner on technical decisions (plan forks, deviations, spec
@@ -54,12 +55,13 @@ the tier table, and product choices.
   extension points — never as a special case inside the platform.
 - **This repo is public.** Never commit a consumer's private material: schema
   dumps, generated types of a real database, project refs, tenant or customer
-  names, secrets.
+  names, secrets. Spikes against real consumer data keep their results out of
+  git.
 
 ## Target architecture
 
-Each boundary below is held by a lint zone with a negative test; changing the
-tier table is an owner decision.
+The tier, framework and engine-adapter boundaries are held by lint zones with
+negative tests; changing the tier table is an owner decision.
 
 - **Tiers** (platform spec §3): one package `simetra` with tier folders — T0
   `model`, T1 `compiler`, T2 `schema`, T3 `server`, T4 `data`, T5 `ui`, T6
@@ -68,16 +70,19 @@ tier table is an owner decision.
   versions are lockstep. Held by `packages/simetra/eslint.tier-zones.js`,
   test `packages/simetra/test/tier-boundary.test.ts`.
 - **Framework boundary:** T5 imports only React, T4 contracts, the navigation
-  adapter interface and the headless UI libraries platform spec §9 names —
-  never routing, data fetching or the host framework. Framework adapters live
+  adapter interface and the headless UI libraries platform spec §9 names — a
+  library joins T5 only after that spec names it — never routing, data
+  fetching or the host framework. Framework adapters live
   in T6; only the host template and the studio (`src/studio` of `@simetrajs/designer`)
   import TanStack Start. Same lint zones, plus
   `packages/designer/eslint.zones.js`.
 - **Engine adapter:** production sources of `simetra` import neither `pg` nor
   the pg-delta engine; the schema-engine adapter lives in `@simetrajs/designer`.
-- **Consumer skills** ship inside their package, never in `.agents/skills`.
-- **`legacy/`** is a frozen prototype: read it as reference, never build,
-  test, import or extend it. A package whose fate platform spec §14 does not
+- **Consumer skills** ship inside their package, never in `.agents/skills`;
+  platform agents never load a consumer skill.
+- **`legacy/`** is a frozen prototype (the live tools are `@simetrajs/designer`):
+  read it as a reference for new code, never build, test, import or extend it.
+  Do not extend a package slated for deletion. A package whose fate platform spec §14 does not
   name — ask the owner before investing in it or removing it.
 
 ## Metamodel rules (T0 `packages/simetra/src/model`)
@@ -86,10 +91,13 @@ For T0 and every tier that reads metadata:
 
 - **Zod schemas in T0 are the single source of truth** for metadata types;
   types are `z.infer`, never re-declared elsewhere. T0 has no runtime
-  dependency except `zod`.
+  dependency except `zod`: no React, no UI, no Node APIs in library source
+  (tests may use Node).
 - Every kind schema carries a `kind` literal; no `z.any()`.
 - **Standard attributes are derived from the kind**; the kind registry
-  (`packages/simetra/src/model/kinds/`) is their source. **Every branch on the
+  (`packages/simetra/src/model/kinds/`) is their source. They are never
+  stored as custom attributes in metadata files; derivation rules change only
+  with the spec. **Every branch on the
   kind reads the registry**, never the kind name.
 - **One reference type, `Ref`** (`ref` or `allowedTypes`, mutually exclusive;
   one `MetadataRef` shape).
@@ -101,7 +109,8 @@ For T0 and every tier that reads metadata:
   `id`; files reference by logical name, the compiler resolves to ids.
   `physicalName` is assigned once (a rename emits no DDL; the one exception is
   promotion of an adopted table, recorded in the ledger). Enumeration value
-  labels, predefined-item labels and the object's kind label never change.
+  labels, predefined-item labels and the object's kind label never change; a
+  kind label never disappears (promotion keeps it or assigns one).
   Never build a mechanism on the name as identity.
 
 ## Behavioural principles
@@ -124,7 +133,9 @@ For T0 and every tier that reads metadata:
    scenarios a consumer meets. A rare edge case that only leaves a briefly
    stale screen or a redundant request and heals by itself gets one
    known-limitation line in its spec, not a test. The oracle is the spec,
-   never "what `main` does now". How: skill `writing-tests`.
+   never "what `main` does now". A fork outside full rigor that one round
+   does not settle becomes a known limitation with an issue; the block goes
+   on. How: skill `writing-tests`.
 
 ## Commands and gates
 
@@ -136,12 +147,14 @@ kit:
 ```bash
 pnpm install                                   # pnpm via corepack
 pnpm --filter <pkg> test [pattern]             # scoped; typecheck, lint the same way
-pnpm format:check && pnpm lint && pnpm typecheck && pnpm test   # what CI runs
+pnpm format:check && pnpm lint && pnpm typecheck && pnpm test   # what CI runs; locally only targeted run-tests … --changed
 pnpm format:fix
 doc anchors && doc lint                        # after editing docs or skills, or moving a file
 pnpm metadata:check                            # compile all metadata
 pnpm build:packages && pnpm test:packaging     # packed tarballs in a scratch consumer
-pnpm db:pg:start | pnpm test:db:pg | pnpm db:pg:stop   # postgres stack (SIMETRA_STACK=N picks the stack)
+pnpm db:pg:start                               # postgres stack (SIMETRA_STACK=N picks the stack)
+pnpm test:db:pg                                # the default DB suite
+pnpm db:pg:stop
 pnpm demo                                      # app template on the postgres stack
 ```
 
@@ -151,16 +164,17 @@ Stacks, the DB-run guard, run tags and what CI runs:
 - 🔴 **No `--` before a vitest pattern** with `pnpm --filter`: the pattern is
   silently ignored and the whole suite runs.
 - **Stacks are shared** by every session on the machine. Start a stack only
-  through its `pnpm db:*` command; never stop a stack you did not start; never
+  through its `pnpm db:*` command, never a global `supabase` or `docker
+  compose`; never stop a stack you did not start; never
   drop stack objects your run did not create — report an orphan. A DB test
   leaves nothing behind and names its objects through the run-tag helpers.
 - **Generated SQL** is verified by the generator's tests and fixtures, never by
   applying it to a live database from an agent.
 - **The `supabase` profile is frozen** (ADR-0117): new mechanisms only on
-  `postgres`; no new `*.supabase.db.test.ts`.
+  `postgres`, with no `supabase` adapter; no new `*.supabase.db.test.ts`.
 - `tsc` is TypeScript 7; the `typescript` package is aliased to 6 for
   typescript-eslint — don't "fix" the aliases. Formatting belongs to Prettier.
-  Strict TypeScript, no `any`. Names: `camelCase`, `PascalCase` types,
+  Strict TypeScript, no `any` — use `unknown` or a concrete type. Names: `camelCase`, `PascalCase` types,
   `UPPER_SNAKE_CASE` constants, `kebab-case` files.
 
 ## Git discipline
@@ -193,8 +207,9 @@ Applies to this file, `CLAUDE.md`, skills, BRD, README and specs.
 2. **Code is the source; docs point, not copy.**
 3. **One fact — one doc;** the rest link to it.
 4. **Docs describe state; git holds history** — no phase narrative, PR numbers
-   or "updated on" footers.
+   or "updated on" footers; a past incident stays only as a rule.
 5. **Anchors without line numbers or SHAs;** run `doc anchors` after writing one.
+   A code example only when the rule is unclear without it.
 6. **Three layers:** specs — what and why; skills — how to do a task; code —
    the truth.
 
