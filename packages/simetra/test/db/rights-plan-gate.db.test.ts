@@ -12,6 +12,7 @@ import {
   ORG_ADMIN_ID,
   ORG_KIND_ID,
   ORG_MEMBER_ROLE_ID,
+  PROJECT_LEAD_ID,
   RIGHTS_ADMIN_ID,
   SUPPORT_ID,
 } from "../../src/compiler/__tests__/fixtures/rights"
@@ -72,6 +73,7 @@ const LINES_PER_TASK = 5
 const MOVEMENTS_PER_TENANT = 10
 const NOTICES_PER_TENANT = 10
 const JOURNAL_PER_SCOPE = 20
+const PROJECTS_PER_TENANT = 5
 /**
  * Скоупи власника `fullAccess` (спека прав §5.4): досить, щоб квадратичне замикання
  * мало корельований підплан з тисячами циклів, і мало, щоб старе тіло не
@@ -135,6 +137,37 @@ const CONSTANT_FUNCTIONS = new Set(
     RIGHTS_FUNCTIONS.domain,
   ].map((f) => f.name)
 )
+/** Зв'язки, що лишають вузол у тому самому плані, що й предок. */
+const SAME_PLAN = new Set(["Outer", "Inner", "Member"])
+
+/**
+ * Вузли плану `VERBOSE`, чий вивід кличе функцію `name`, з колонкою `plan` —
+ * зв'язком підплану, у якому вони стоять (`InitPlan`, `SubPlan`; кореневий
+ * план — `undefined`).
+ */
+function callsOf(
+  plan: unknown,
+  name: string,
+  within?: string
+): { plan: string | undefined; loops: unknown }[] {
+  if (Array.isArray(plan)) return plan.flatMap((p) => callsOf(p, name, within))
+  if (typeof plan !== "object" || plan === null) return []
+  const node = plan as Record<string, unknown>
+  if (typeof node.Plan === "object") return callsOf(node.Plan, name, within)
+  const relationship = node["Parent Relationship"]
+  const here =
+    typeof relationship === "string" && !SAME_PLAN.has(relationship)
+      ? relationship
+      : within
+  const own =
+    Array.isArray(node.Output) &&
+    node.Output.some((o) => String(o).includes(`${name}(`))
+      ? [{ plan: here, loops: node["Actual Loops"] }]
+      : []
+  const children = Array.isArray(node.Plans) ? node.Plans : []
+  return [...own, ...children.flatMap((c) => callsOf(c, name, here))]
+}
+
 /** Ім'я функції для тексту запиту. */
 const fn = (name: { schema: string; name: string }) =>
   `${name.schema}.${name.name}`
@@ -188,6 +221,11 @@ interface Gate {
   fullGlobalRole: string
   /** id видимого користувачу рядка таблиці — для точкового читання. */
   point: Record<string, string>
+  /**
+   * Учасник тенанта гейта з єдиною роллю — контейнерною `ProjectLead` на
+   * одному проєкті: рядок проєкту йому відкриває лише неявне читання.
+   */
+  lead: string
 }
 
 /**
@@ -400,6 +438,33 @@ async function seed(client: pg.Client): Promise<Gate> {
     [full]
   )
 
+  // Контейнери помітного обсягу (спека прав контейнера §1): неявне читання
+  // рядка контейнера — та сама некорельована форма, що й множини прав.
+  await client.query(
+    `INSERT INTO public.project (id, org_id)
+     SELECT gen_random_uuid(), o.id FROM public.organization o CROSS JOIN generate_series(1, $1) AS g
+     ORDER BY o.id, g`,
+    [PROJECTS_PER_TENANT]
+  )
+  const lead = await signUp(client)
+  const leadMember = randomUUID()
+  await insert(client, "org_member", {
+    id: leadMember,
+    org_id: org,
+    user_id: lead,
+  })
+  const { rows: projects } = await client.query<{ id: string }>(
+    "SELECT id FROM public.project WHERE org_id = $1 ORDER BY id LIMIT 1",
+    [org]
+  )
+  await insert(client, "org_role_assignments", {
+    org_id: org,
+    ...assignmentRow(leadMember, {
+      archetype: PROJECT_LEAD_ID,
+      container: projects[0]!.id,
+    }),
+  })
+
   const { rows } = await client.query<{ task: string; line: string }>(
     `SELECT t.id AS task, c.id AS line FROM public.${TASK} t
      JOIN public.${CHECKLIST} c ON c.parent_id = t.id
@@ -417,6 +482,7 @@ async function seed(client: pg.Client): Promise<Gate> {
     fullOrg: fullOrgs[0]!,
     fullGlobalRole,
     point: { [TASK]: visible.task, [CHECKLIST]: visible.line },
+    lead,
   }
 }
 
@@ -532,7 +598,7 @@ describe("rights plan gate", () => {
     // Лише засіяні таблиці: ANALYZE усієї спільної бази тримав би блокування
     // чужих таблиць до відкату й переписав би їхню статистику поза транзакцією.
     await client.query(
-      `ANALYZE public.organization, public.region, public.org_member, public.org_role_assignments, public.org_roles, public.org_roles_delta, public.users, public.global_role_assignments, public.global_roles, public.global_roles_delta, public.${TASK}, public.${CHECKLIST}, public.${HOURS}, public.${NOTICE_TABLE}, public.${NOTICE_ITEMS_TABLE}, simetra.${JOURNAL}`
+      `ANALYZE public.organization, public.region, public.org_member, public.org_role_assignments, public.org_roles, public.org_roles_delta, public.users, public.global_role_assignments, public.global_roles, public.global_roles_delta, public.${TASK}, public.${CHECKLIST}, public.${HOURS}, public.${NOTICE_TABLE}, public.${NOTICE_ITEMS_TABLE}, public.project, simetra.${JOURNAL}`
     )
     // Таблиці знімка: статистика обсягу
     // паралельних знімків, а не оцінка за замовчуванням.
@@ -702,6 +768,48 @@ describe("rights plan gate", () => {
       await client.query("ROLLBACK TO SAVEPOINT auto_explain")
     }
   }
+
+  /**
+   * Неявне читання рядка контейнера (спека прав контейнера §1): множина
+   * контейнерів з призначенням актора — `InitPlan` з одним циклом, а не
+   * `SubPlan` на рядок. Вузол функції знаходить вивід `VERBOSE`.
+   */
+  it.each<Form>(["list", "count"])(
+    "project %s: the held containers once per query",
+    async (form) => {
+      const sql =
+        form === "count"
+          ? "SELECT count(*) FROM public.project"
+          : "SELECT * FROM public.project ORDER BY id LIMIT 50"
+      // Контроль: рядок проєкту відкриває лише неявне читання.
+      expect(
+        await queryAs(
+          tx.client(),
+          "user",
+          claimsFor("user", gate.lead),
+          "SELECT count(*)::int AS n FROM public.project"
+        )
+      ).toEqual({ rows: [{ n: 1 }] })
+      const result = await queryAs<{ "QUERY PLAN": unknown }>(
+        tx.client(),
+        "user",
+        claimsFor("user", gate.lead),
+        `EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) ${sql}`
+      )
+      if (!("rows" in result)) throw new Error(`EXPLAIN failed: ${result.code}`)
+      const plan = result.rows[0]!["QUERY PLAN"]
+      expect(scansOf(plan, "project").length).toBeGreaterThan(0)
+      expect.soft(subPlans(plan), "SubPlan nodes").toEqual([])
+      const held = callsOf(plan, RIGHTS_FUNCTIONS.containerHeld.name)
+      expect(held.length, "the held set is computed").toBeGreaterThan(0)
+      expect
+        .soft(
+          held.map((n) => [n.plan, n.loops]),
+          "InitPlan, one loop"
+        )
+        .toEqual(held.map(() => ["InitPlan", 1]))
+    }
+  )
 
   it("rights_journal_of reads the scope journal by index", async () => {
     const { plans, rows } = await autoExplain(
