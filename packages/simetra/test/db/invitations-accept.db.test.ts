@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
 import type { CommandContext } from "simetra/model"
@@ -15,6 +15,11 @@ import {
 import { LIVE, liveInputs } from "../../src/compiler/rights/functions"
 import { fullAccessHolderRows } from "../../src/compiler/rights/guard-units"
 import { signUp } from "./auth"
+import {
+  invitationSecret,
+  leaksSecret,
+  type InvitationSecret,
+} from "./invitation-secret"
 import {
   claimsFor,
   commandSteps,
@@ -58,23 +63,6 @@ const RIGHTS_CONTEXT: Refusal = {
   detail: "rights-context",
 }
 
-/** Справжній секрет T3: 32 байти base64url; у базу йде лише `sha256`. */
-const secret = () => {
-  const text = randomBytes(32).toString("base64url")
-  return { text, hash: createHash("sha256").update(text).digest() }
-}
-type Secret = ReturnType<typeof secret>
-
-/** Чи несе текст секрет чи його хеш у будь-якому з кодувань. */
-const leaks = (text: string, secrets: readonly Secret[]) =>
-  secrets.some(
-    (s) =>
-      text.includes(s.text) ||
-      text.includes(s.hash.toString("hex")) ||
-      text.includes(s.hash.toString("base64")) ||
-      text.includes(s.hash.toString("base64url"))
-  )
-
 const failed = (reason: string) => ({ outcome: "failed", reason })
 const RATE_LIMITED = { outcome: "rate-limited", reason: "rate-limited" }
 
@@ -92,7 +80,7 @@ describe("invitations: acceptance", () => {
     list: readonly CommandStep[]
   ) => commandSteps(tx.client(), claims, list, { immediate: true })
   const as = (user: string) => claimsFor("user", key(user))
-  const accept = (s: Secret): CommandStep => ({
+  const accept = (s: InvitationSecret): CommandStep => ({
     sql: "SELECT simetra.invitation_accept($1) AS r",
     params: [s.hash],
   })
@@ -139,8 +127,8 @@ describe("invitations: acceptance", () => {
    * запис — як закомічений попередньою транзакцією: видача взяла знімок
    * видавця, і в тій самій транзакції прийняття відмовило б `rights-context`.
    */
-  const plant = async (member: string): Promise<Secret> => {
-    const s = secret()
+  const plant = async (member: string): Promise<InvitationSecret> => {
+    const s = invitationSecret()
     const issued = await steps(as("root"), [
       {
         context: context("update", MEMBER, key(member)),
@@ -329,7 +317,7 @@ describe("invitations: acceptance", () => {
           [{ n: 0 }],
           [journalRow("accepted", null, member, key("invitee"))],
         ])
-        expect(leaks(JSON.stringify(result), [s])).toBe(false)
+        expect(leaksSecret(JSON.stringify(result), [s])).toBe(false)
       })
     }
   )
@@ -342,7 +330,7 @@ describe("invitations: acceptance", () => {
   it("refuses an unknown, expired, changed or gone invitation with one outcome", async () => {
     await isolated("refusals", async () => {
       const client = tx.client()
-      const unknown = secret()
+      const unknown = invitationSecret()
       const expired = await plant("viewer-pending@A")
       const gone = await plant("gone-pending@A")
       const added = await plant("container-pending@A")
@@ -410,7 +398,7 @@ describe("invitations: acceptance", () => {
         [{ n: 0 }],
         [{ n: 0 }],
       ])
-      expect(leaks(JSON.stringify(result), secrets)).toBe(false)
+      expect(leaksSecret(JSON.stringify(result), secrets)).toBe(false)
     })
   })
 
@@ -453,7 +441,7 @@ describe("invitations: acceptance", () => {
           [key(actor)]
         )
       const unknowns = (n: number) =>
-        Array.from({ length: n }, () => accept(secret()))
+        Array.from({ length: n }, () => accept(invitationSecret()))
       const prober = await steps(as("prober"), [
         ...unknowns(10),
         accept(s),
@@ -488,7 +476,7 @@ describe("invitations: acceptance", () => {
         RATE_LIMITED,
       ])
       expect(member.completed[11]).toEqual([{ n: 10 }])
-      expect(leaks(JSON.stringify([prober, member]), [s])).toBe(false)
+      expect(leaksSecret(JSON.stringify([prober, member]), [s])).toBe(false)
     })
   })
 
@@ -537,9 +525,9 @@ describe("invitations: acceptance", () => {
       expect(snapshot.completed[1]).toEqual(
         expect.arrayContaining([{ fact: "rights" }, { fact: "scopes" }])
       )
-      expect(leaks(JSON.stringify([anonymous, agent, snapshot]), [s])).toBe(
-        false
-      )
+      expect(
+        leaksSecret(JSON.stringify([anonymous, agent, snapshot]), [s])
+      ).toBe(false)
     })
   })
 })

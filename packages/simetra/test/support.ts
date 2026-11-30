@@ -95,6 +95,11 @@ export {
 } from "../src/server/__tests__/fake-database"
 export { planNodes } from "./db/explain-plan"
 export { authLoginRole, signUp } from "./db/auth"
+export {
+  invitationSecret,
+  leaksSecret,
+  type InvitationSecret,
+} from "./db/invitation-secret"
 export { insertOrphan, profileLayer } from "./db/rights-seed"
 export * from "./db/connection"
 export {

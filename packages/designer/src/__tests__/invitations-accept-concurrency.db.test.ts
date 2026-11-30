@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import pg from "pg"
 import { describe, expect, it } from "vitest"
 import { compile, type CompiledModel } from "simetra/compiler"
@@ -15,7 +15,10 @@ import {
   ORG_KIND_ID,
   PROJECT_READER_ID,
   TASK_VIEWER_ID,
+  type InvitationSecret,
   adminRoles,
+  invitationSecret,
+  leaksSecret,
   policyDomain,
   profileLayer,
   setLocalSetting,
@@ -37,10 +40,6 @@ import { seedUnderMaintenance, sessionOf, withModelTarget } from "./support/db"
 
 const MEMBER = "org_member"
 const ASSIGNMENTS = "org_role_assignments"
-
-/** Справжній секрет T3: 32 байти base64url; у базу йде лише `sha256`. */
-const secret = () =>
-  createHash("sha256").update(randomBytes(32).toString("base64url")).digest()
 
 async function session(url: string): Promise<pg.Client> {
   const client = new pg.Client({ connectionString: url })
@@ -120,6 +119,9 @@ describe("invitation acceptance: commit and concurrency", () => {
         return id
       }
       const as = (user: string) => sessionOf(key(user))
+      // Кожен виданий секрет і кожна відповідь прийняття — для пошуку секрету.
+      const secrets: InvitationSecret[] = []
+      const responses: unknown[] = []
       try {
         const pending = [
           ["viewer", { archetype: TASK_VIEWER_ID }],
@@ -131,6 +133,7 @@ describe("invitation acceptance: commit and concurrency", () => {
           ["added", { archetype: TASK_VIEWER_ID }],
           ["delta", { custom_role: "delta-role" }],
           ["global", { archetype: TASK_VIEWER_ID }],
+          ["racing", { custom_role: "race-role" }],
         ] as const
         await seedUnderMaintenance(owner, async () => {
           for (const user of ["root", ...pending.map(([name]) => name)])
@@ -145,7 +148,7 @@ describe("invitation acceptance: commit and concurrency", () => {
             "INSERT INTO public.project (id, org_id) VALUES ($1, $2)",
             [ids.project, ids.A]
           )
-          for (const role of ["custom-role", "delta-role"]) {
+          for (const role of ["custom-role", "delta-role", "race-role"]) {
             ids[role] = randomUUID()
             await owner.query(
               "INSERT INTO public.org_roles (id, org_id, archetype) VALUES ($1, $2, $3)",
@@ -194,7 +197,8 @@ describe("invitation acceptance: commit and concurrency", () => {
 
         /** Видача власником скоупу — своя закомічена транзакція. */
         const issue = async (member: string) => {
-          const hash = secret()
+          const s = invitationSecret()
+          secrets.push(s)
           await begin(one, as("root"), {
             action: "update",
             object: MEMBER,
@@ -202,23 +206,25 @@ describe("invitation acceptance: commit and concurrency", () => {
           })
           await one.query(`SELECT public.${MEMBER}_invitation_issue($1, $2)`, [
             key(member),
-            hash,
+            s.hash,
           ])
           await one.query("COMMIT")
-          return hash
+          return s
         }
         const accept = async (
           client: pg.Client,
           user: string,
-          hash: Buffer
+          s: InvitationSecret
         ) => {
           await begin(client, as(user))
-          return (
+          const { r } = (
             await client.query<{ r: unknown }>(
               "SELECT simetra.invitation_accept($1) AS r",
-              [hash]
+              [s.hash]
             )
-          ).rows[0]!.r
+          ).rows[0]!
+          responses.push(r)
+          return r
         }
         const accepted = (member: string) => ({
           outcome: "accepted",
@@ -265,12 +271,12 @@ describe("invitation acceptance: commit and concurrency", () => {
           ["container", "no-right", ["container"]],
           ["owner", "created", ["scope"]],
         ] as const) {
-          const hash = await issue(`${name}@A`)
-          expect(await accept(one, name, hash)).toEqual(accepted(`${name}@A`))
+          const secret = await issue(`${name}@A`)
+          expect(await accept(one, name, secret)).toEqual(accepted(`${name}@A`))
           await one.query("COMMIT")
           expect(await createProject(name)).toBe(project)
           expect(await readsTasks(name)).toEqual(reads)
-          expect(await accept(one, name, hash)).toEqual({
+          expect(await accept(one, name, secret)).toEqual({
             outcome: "failed",
             reason: "unknown",
           })
@@ -288,7 +294,7 @@ describe("invitation acceptance: commit and concurrency", () => {
         // І11 (а): зміна призначення набору командою, що вже тримає рядок, —
         // крок 5 (`FOR SHARE`) чекає на її COMMIT і бачить зміну: `changed`.
         {
-          const hash = await issue("changed@A")
+          const secret = await issue("changed@A")
           const version = (
             await owner.query<{ v: string }>(
               `SELECT version::text AS v FROM public.${ASSIGNMENTS} WHERE id = $1`,
@@ -311,7 +317,7 @@ describe("invitation acceptance: commit and concurrency", () => {
             ]
           )
           const pid = await pidOf(one)
-          const answer = accept(one, "changed", hash)
+          const answer = accept(one, "changed", secret)
           await waitingOn(pid)
           await two.query("COMMIT")
           expect(await answer).toEqual({ outcome: "failed", reason: "changed" })
@@ -322,8 +328,10 @@ describe("invitation acceptance: commit and concurrency", () => {
         // його COMMIT; прийняття фіксується з набором видачі, зміну потім
         // судить ⊆ адміністратора.
         {
-          const hash = await issue("waits@A")
-          expect(await accept(one, "waits", hash)).toEqual(accepted("waits@A"))
+          const secret = await issue("waits@A")
+          expect(await accept(one, "waits", secret)).toEqual(
+            accepted("waits@A")
+          )
           const version = (
             await owner.query<{ v: string }>(
               `SELECT version::text AS v FROM public.${ASSIGNMENTS} WHERE id = $1`,
@@ -360,8 +368,10 @@ describe("invitation acceptance: commit and concurrency", () => {
         // чекає на COMMIT прийняття (замок рядка учасника кроку 4 і FK
         // суб'єкта); прийняття фіксується, додавання судить ⊆ адміністратора.
         {
-          const hash = await issue("added@A")
-          expect(await accept(one, "added", hash)).toEqual(accepted("added@A"))
+          const secret = await issue("added@A")
+          expect(await accept(one, "added", secret)).toEqual(
+            accepted("added@A")
+          )
           const assignment = randomUUID()
           await begin(two, as("root"), {
             action: "administerRights",
@@ -394,8 +404,10 @@ describe("invitation acceptance: commit and concurrency", () => {
         // виклику — замки кроку 5 її не тримають (FK ТЧ бере `FOR KEY SHARE`
         // рядка ролі).
         {
-          const hash = await issue("delta@A")
-          expect(await accept(one, "delta", hash)).toEqual(accepted("delta@A"))
+          const secret = await issue("delta@A")
+          expect(await accept(one, "delta", secret)).toEqual(
+            accepted("delta@A")
+          )
           const pid = await pidOf(owner)
           const delta = failureOf(
             seedUnderMaintenance(owner, async () => {
@@ -410,12 +422,56 @@ describe("invitation acceptance: commit and concurrency", () => {
           expect(await delta).toBeUndefined()
         }
 
+        // Дельта кастомної ролі набору в режимі обслуговування, відкрита до
+        // виклику: замки кроку 5 її не тримають, звірка кроку 5 її ще не
+        // бачить, а заповнення кроку 8 чекає на рядок версії прав скоупу, який
+        // вона тримає. Повторна звірка після кроку 8 бачить нову дельту:
+        // `changed`, заповнення відкочено, запис прибрано.
+        {
+          const secret = await issue("racing@A")
+          let inserted!: () => void
+          let release!: () => void
+          const open = new Promise<void>((resolve) => (inserted = resolve))
+          const gate = new Promise<void>((resolve) => (release = resolve))
+          const delta = failureOf(
+            seedUnderMaintenance(two, async () => {
+              await two.query(
+                "INSERT INTO public.org_roles_delta (id, org_id, parent_id, line_number, object, action, extent, effect) VALUES ($1, $2, $3, 1, 'project', 'create', 'any', 'allow')",
+                [randomUUID(), key("A"), key("race-role")]
+              )
+              inserted()
+              await gate
+            })
+          )
+          await open
+          const pid = await pidOf(one)
+          const answer = accept(one, "racing", secret)
+          await waitingOn(pid)
+          release()
+          expect(await delta).toBeUndefined()
+          expect(await answer).toEqual({ outcome: "failed", reason: "changed" })
+          await one.query("COMMIT")
+          const state = await owner.query(
+            `SELECT (SELECT user_id FROM public.${MEMBER} WHERE id = $1) AS user_id,
+                    (SELECT count(*)::int FROM simetra.invitations WHERE member = $1) AS invitations,
+                    (SELECT array_agg(event || '/' || coalesce(reason, '') ORDER BY seq) FROM simetra.invitation_journal WHERE member = $1) AS journal`,
+            [key("racing@A")]
+          )
+          expect(state.rows).toEqual([
+            {
+              user_id: null,
+              invitations: 0,
+              journal: ["issued/", "failed/changed"],
+            },
+          ])
+        }
+
         // І11 (г): зміна поза замками прийняття — глобальна роль прийнятому в
         // режимі обслуговування між викликом і COMMIT: права наприкінці
         // ширші за права початку, `escalation`, fail-closed.
         {
-          const hash = await issue("global@A")
-          expect(await accept(one, "global", hash)).toEqual(
+          const secret = await issue("global@A")
+          expect(await accept(one, "global", secret)).toEqual(
             accepted("global@A")
           )
           await seedUnderMaintenance(owner, async () => {
@@ -426,6 +482,15 @@ describe("invitation acceptance: commit and concurrency", () => {
           })
           expect(await failureOf(one.query("COMMIT"))).toMatchObject(ESCALATION)
         }
+
+        // Секрет не потрапляє ні у відповіді, ні в журнал, ні в записи; хеш —
+        // лише в `secret_hash` запису, тож ця колонка поза пошуком.
+        const stored = await owner.query(
+          "SELECT (SELECT jsonb_agg(to_jsonb(j)) FROM simetra.invitation_journal j) AS journal, (SELECT jsonb_agg(to_jsonb(i) - 'secret_hash') FROM simetra.invitations i) AS invitations"
+        )
+        expect(
+          leaksSecret(JSON.stringify([responses, stored.rows]), secrets)
+        ).toBe(false)
       } finally {
         for (const client of [one, two, owner]) {
           await client.query("ROLLBACK").catch(() => undefined)
