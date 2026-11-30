@@ -4751,18 +4751,26 @@ async function runModelOn(
           // `preload`), тож `viewDueAt` тримача такт не вибирає. Тримач
           // підписаний чи рядок тримає лише сам вигляд — О3 судить.
           const rowKey = spec.kind === "card" ? spec.key : spec.owner
-          const others = [...internals.registry.subsets()].filter(
-            (x) =>
-              x !== sub &&
-              x.alive &&
-              x.form.object === sub.form.object &&
-              x.owned.has(rowKey)
-          )
+          // Облік моделі, а не поля `Subset`: вигляди, що тримають той самий ключ.
+          const others = SPECS.flatMap((other, w) => {
+            if (w === v || other.object !== spec.object) return []
+            const covers =
+              other.kind === "card"
+                ? other.key === rowKey
+                : other.kind === "keys"
+                  ? other.keys.includes(rowKey)
+                  : other.kind === "section" && other.owner === rowKey
+            const held =
+              subs[w] !== undefined ||
+              (preloadUntil.get(w) ?? -1) > clock ||
+              (unsubAt.has(w) && clock < unsubAt.get(w)! + RELEASE_MS)
+            return covers && held ? [w] : []
+          })
           if (
             duty !== undefined &&
             !hasOwnDuty(duty) &&
             others.length > 0 &&
-            others.every((x) => x.listeners.size === 0)
+            others.every((w) => subs[w] === undefined)
           )
             state = "card-without-duty"
         }
