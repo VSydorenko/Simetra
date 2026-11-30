@@ -1,6 +1,6 @@
 # ADR-0152: Тестовий вхід споживача — `@simetrajs/designer/testing`
 
-Status: proposed
+Status: accepted 2026-11-30
 Decided by: architect (за дорученням власника)
 Spec: [спека тестового входу](../superpowers/specs/2026-11-30-consumer-testing-design.md)
 

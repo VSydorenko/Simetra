@@ -1,6 +1,6 @@
 # ADR-0151: containerBinding — один реквізит; ланцюжок через прив'язані цілі з копією на кожному рівні
 
-Status: proposed
+Status: accepted 2026-11-30
 Decided by: owner (довжина без обмеження), architect (форма)
 Amends: ADR-0052 (Рх21 — лише прив'язка до контейнера)
 Spec: [спека прав контейнера](../superpowers/specs/2026-11-30-container-rights-design.md) §2; [спека прав](../superpowers/specs/2026-10-17-rights-design.md) Рх21, §4.3

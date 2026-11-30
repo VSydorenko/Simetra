@@ -1,6 +1,6 @@
 # ADR-0150: Власник ролі в контейнері неявно читає рядок цього контейнера
 
-Status: proposed
+Status: accepted 2026-11-30
 Decided by: owner (обсяг), architect (форма)
 Spec: [спека прав контейнера](../superpowers/specs/2026-11-30-container-rights-design.md) §1; [спека прав](../superpowers/specs/2026-10-17-rights-design.md) §4.3
 
