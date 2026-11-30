@@ -1153,9 +1153,15 @@ async function runModelOn(
     const id = event.target.id
     return SPECS.flatMap((spec, v) =>
       internals.registry.find(spec)?.targetId === id
-        ? handles[v]!.getSnapshot().rows.map(
-            (row) => `${spec.object}\u0000${row.key}`
-          )
+        ? [
+            ...handles[v]!.getSnapshot().rows.map(
+              (row) => `${spec.object}\u0000${row.key}`
+            ),
+            // ТЧ — тримачка шапки власника (рядок 22): її читання читає й шапку.
+            ...(spec.kind === "section"
+              ? [`${spec.object}\u0000${spec.owner}`]
+              : []),
+          ]
         : []
     )
   })
