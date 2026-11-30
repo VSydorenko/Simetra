@@ -3539,14 +3539,21 @@ async function runModelOn(
         const read = fake.take(
           fake.pending.length - 1 - (s.pick % fake.pending.length)
         )
+        // Частини одного запиту сервер читає в одній транзакції `REPEATABLE
+        // READ` (одному знімку, `server/runtime.ts`): відповідь, відмова й
+        // мить стосуються всього запиту, а не частини.
+        const mates = fake.pending.filter(
+          (p) => p.log.request === read.log.request
+        )
+        const together = [read, ...mates.map((m) => fake.take((p) => p === m))]
         if (s.how === "forbidden") {
           noteFault(read.object)
-          read.fail("command.forbidden")
+          for (const part of together) part.fail("command.forbidden")
           break
         }
         if (s.how === "unavailable") {
           noteFault(read.object)
-          read.fail("command.unavailable")
+          for (const part of together) part.fail("command.unavailable")
           break
         }
         if (s.how === "missing") {
@@ -3573,11 +3580,11 @@ async function runModelOn(
           // клієнт міг це прочитати, хоч до кінця кроку рядок повертається: це
           // зміна без події каналу для О3.
           if (victim !== undefined) o3Changes.push({ object, at: clock })
-          if (victim === undefined) read.answer()
+          if (victim === undefined) for (const part of together) part.answer()
           else if (s.at % 3 === 0) {
             fake.remove(object, victim)
             deleted.add(id(object, victim))
-            read.answer()
+            for (const part of together) part.answer()
           } else {
             const scope =
               object === ORG
@@ -3586,15 +3593,16 @@ async function runModelOn(
             fake.setVisibleScopes(
               (visibility ?? SCOPES).filter((x) => x !== scope)
             )
-            read.answer()
+            for (const part of together) part.answer()
             fake.setVisibleScopes(visibility)
           }
         } else if (s.how === "stale") {
           // Застаріла репліка: стан на мить між запитом і зараз.
           const span = fake.clock - read.issuedAt
-          read.answer(read.issuedAt + (s.at < 3 ? 0 : s.at % (span + 1)))
-        } else read.answer()
-        record(read)
+          const at = read.issuedAt + (s.at < 3 ? 0 : s.at % (span + 1))
+          for (const part of together) part.answer(at)
+        } else for (const part of together) part.answer()
+        for (const part of together) record(part)
         break
       }
       case "edit":
