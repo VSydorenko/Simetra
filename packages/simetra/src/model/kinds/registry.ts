@@ -34,6 +34,7 @@ export {
 
 export {
   PLATFORM_ACTIONS,
+  acceptInvitationAction,
   STANDARD_ACTIONS,
   actionRequires,
   closeRequires,

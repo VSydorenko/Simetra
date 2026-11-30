@@ -159,9 +159,13 @@ export const unpublishAction: KindAction = {
   transition: { column: "published", from: true, to: false },
 }
 
+// Не в `actions` виду: дія є лише там, де діють запрошення, а це рішення
+// проєкту, якого реєстр не бачить. Додає її компілятор тим самим рішенням, що
+// відкриває видалення учасника (спека запрошень §1, §4).
 /**
  * Accepting an invitation (invitations spec §5): the user column of a pending
- * member row becomes the current user.
+ * member row becomes the current user. The compiler adds it to the membership
+ * catalog of a scope kind with invitations.
  */
 export const acceptInvitationAction: KindAction = {
   name: "acceptInvitation",

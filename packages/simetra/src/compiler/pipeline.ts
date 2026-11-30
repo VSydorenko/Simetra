@@ -1,5 +1,4 @@
 import {
-  KIND_REGISTRY,
   METADATA_KINDS,
   PROVIDER_IDENTITY_SOURCES,
   type MetadataKind,
@@ -73,7 +72,7 @@ import { buildRightsGuardUnits } from "./rights/guard-units"
 import { snapshotExemptWriters } from "./rights/snapshot-exempt-writers"
 import { snapshotSources } from "./rights/snapshot-sources"
 import { scopeKindUnreadWarnings } from "./rights/scope-kind-warnings"
-import { invitationKinds } from "./rights/invitations"
+import { invitationKinds, standardActionsOf } from "./rights/invitations"
 import { selfSignUpWarnings } from "./rights/self-sign-up-warning"
 import {
   rootCreatedByCommand,
@@ -542,6 +541,9 @@ export async function runStages(
     stage1.objects,
     stage2.references,
     stage1.project
+  )
+  const invitationMembershipIds = new Set(
+    invitationKindsFound.map((k) => k.membership)
   )
   const invitationOf = (
     kindId: string
@@ -1230,7 +1232,9 @@ export async function runStages(
     actions: objects
       .map((o) => ({
         objectId: o.id,
-        actions: KIND_REGISTRY[o.kind].actions(o.data).map((a) => a.name),
+        actions: standardActionsOf(o, invitationMembershipIds).map(
+          (a) => a.name
+        ),
       }))
       .sort((a, b) => compareStrings(a.objectId, b.objectId)),
     scopeKinds,

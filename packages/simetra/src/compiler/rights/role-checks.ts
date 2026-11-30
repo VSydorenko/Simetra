@@ -388,14 +388,10 @@ function checkGrants(ctx: RightsCheckContext): Diagnostic[] {
       if (selector === undefined) continue
       // Платформну дію не називає жоден запис (спека запрошень §8): судиться
       // раніше за ціль, інакше об'єкт без неї дав би `rights.action-unknown`.
-      // Те саме слово — кастомна дія явної цілі — платформною не є.
+      // Кастомної дії з цим словом немає: його резервує `checkRights`.
       const platform = new Set(
         record.actions.flatMap((action, index) =>
-          PLATFORM_ACTIONS.has(action) &&
-          recordCustomAction(object, record, index, ctx.references) ===
-            undefined
-            ? [index]
-            : []
+          PLATFORM_ACTIONS.has(action) ? [index] : []
         )
       )
       for (const index of platform) {

@@ -1,4 +1,9 @@
-import { KIND_REGISTRY, type Project } from "simetra/model"
+import {
+  KIND_REGISTRY,
+  acceptInvitationAction,
+  type KindAction,
+  type Project,
+} from "simetra/model"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import { PROJECT_FILE, type ParsedObject } from "../stages/files"
 import type { ResolvedReference } from "../stages/identity"
@@ -100,6 +105,35 @@ export function invitationKinds(
   return project.invitations === undefined
     ? []
     : invitationCapableKinds(objects, references, project)
+}
+
+/** Id довідників членства видів із запрошеннями. */
+export function invitationMemberships(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: InvitationProject & Pick<Project, "invitations">
+): ReadonlySet<string> {
+  return new Set(
+    invitationKinds(objects, references, project).map((k) => k.membership)
+  )
+}
+
+/**
+ * Стандартні дії об'єкта: реєстр виду плюс платформна `acceptInvitation` на
+ * довіднику членства виду з запрошеннями. Те саме рішення відкриває ядро й
+ * грант видалення учасника (`CompiledScopeKind.invitations`), тож проєкт без
+ * запрошень має ті самі дії, контракт і хеш, що й без цього механізму.
+ * Останньою й не природною: природна чи перехідна зняла б колонку
+ * користувача з `update` і зі вставки учасника.
+ */
+export function standardActionsOf(
+  object: { kind: ParsedObject["kind"]; data: unknown; id?: string },
+  memberships: ReadonlySet<string>
+): readonly KindAction[] {
+  const standard = KIND_REGISTRY[object.kind].actions(object.data)
+  return object.id !== undefined && memberships.has(object.id)
+    ? [...standard, acceptInvitationAction]
+    : standard
 }
 
 /**

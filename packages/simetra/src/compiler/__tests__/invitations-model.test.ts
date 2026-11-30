@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { PLATFORM_ROLES } from "simetra/model"
 import {
+  buildRuntimeCatalog,
   rightsDomainRows,
   type CompileResult,
   type CompiledModel,
@@ -8,6 +9,8 @@ import {
 import { expandedProjection } from "../rights/functions"
 import {
   GRANT_FILE,
+  MEMBER_FILE,
+  PROJECT_CATALOG_FILE,
   ORG_ADMIN_ID,
   ORG_MEMBER_ROLE_ID,
   PROJECT_FILE,
@@ -23,8 +26,23 @@ import {
   withRoles,
   type Layer,
 } from "./fixtures/rights"
+import { uuid } from "./helpers"
 
 const ACCEPT = "acceptInvitation"
+
+const INVITATIONS: Layer = {
+  [PROJECT_FILE]: { invitations: { expiresInHours: 72 } },
+}
+
+// Прийняте джерело контейнерних призначень виду `org`: призначення виду
+// пише застосунок, тож запрошень на ньому немає (спека запрошень §1).
+const ADOPTED_ASSIGNMENTS: Layer = {
+  [PROJECT_FILE]: {
+    invitations: { expiresInHours: 72 },
+    assignmentSources: [grantsSource()],
+  },
+  [GRANT_FILE]: grantTable(),
+}
 
 async function compiled(...layers: Layer[]): Promise<CompiledModel> {
   const result = await compileRights(withRoles(...layers))
@@ -32,18 +50,21 @@ async function compiled(...layers: Layer[]): Promise<CompiledModel> {
   return result.model!
 }
 
+const runtimeEntry = (model: CompiledModel, name: string) =>
+  buildRuntimeCatalog(model).objects.find((o) => o.name === name)!
+
 const orgMember = (model: CompiledModel) =>
   model.contracts.rights.find(
     (c) => c.objectId === model.objects.find((o) => o.name === "OrgMember")!.id
   )!
 
-// Р-З1-2: дія реєстру довідника членства з ознакою «платформна»; ефект —
+// Р-З1-2: платформна дія довідника членства виду з запрошеннями; ефект —
 // лише колонка користувача, яку контракт резолвить з `membership.user`.
 describe("platform action acceptInvitation", () => {
   // Компіляція з довідником членства не падає: шапку дії резолвить контракт
   // з реквізиту застосунку, а не з реєстру стандартних колонок.
   it("is the last action of a membership catalog, its header the user column", async () => {
-    const model = await compiled()
+    const model = await compiled(INVITATIONS)
     const contract = orgMember(model)
     expect(contract.actions.map((a) => a.action)).toEqual([
       "read",
@@ -67,12 +88,41 @@ describe("platform action acceptInvitation", () => {
       (c) => c.kindLabel === "project"
     )!
     expect(project.actions.map((a) => a.action)).not.toContain(ACCEPT)
+    // Клієнт бачить дію в каталозі рантайму.
+    expect(runtimeEntry(model, "OrgMember").rights?.actions).toContainEqual(
+      expect.objectContaining({ action: ACCEPT })
+    )
+  })
+
+  // Рішення одне з ядром видалення (спека запрошень §1): без запрошень на
+  // виді дії немає ні в контракті, ні в діях моделі, ні в каталозі рантайму.
+  it.each([
+    ["without invitations", []],
+    ["on a kind with an adopted assignment source", [ADOPTED_ASSIGNMENTS]],
+  ])("is absent %s", async (_name, layers) => {
+    const model = await compiled(...(layers as Layer[]))
+    const memberId = orgMember(model).objectId
+    expect(orgMember(model).actions.map((a) => a.action)).toEqual([
+      "read",
+      "create",
+      "update",
+      "markDeletion",
+      "delete",
+    ])
+    expect(
+      model.actions.find((a) => a.objectId === memberId)!.actions
+    ).not.toContain(ACCEPT)
+    expect(
+      runtimeEntry(model, "OrgMember").rights?.actions.map((a) => a.action)
+    ).not.toContain(ACCEPT)
   })
 
   it("is given by neither grantAll, fullAccess nor the delta domain", async () => {
-    const model = await compiled({
+    const model = await compiled(INVITATIONS, {
       [ROLE_FILE("OrgMember")]: { grants: [grantAll("any")] },
     })
+    // Оракул живий: дія в контракті є.
+    expect(orgMember(model).actions.map((a) => a.action)).toContain(ACCEPT)
     const memberId = orgMember(model).objectId
     const onMember = (rows: { objectId: string; action: string }[]) =>
       rows.filter((row) => row.objectId === memberId).map((row) => row.action)
@@ -173,20 +223,6 @@ describe("rights.platform-action", () => {
   })
 })
 
-const INVITATIONS: Layer = {
-  [PROJECT_FILE]: { invitations: { expiresInHours: 72 } },
-}
-
-// Прийняте джерело контейнерних призначень виду `org`: призначення виду
-// пише застосунок, тож запрошень на ньому немає (спека запрошень §1).
-const ADOPTED_ASSIGNMENTS: Layer = {
-  [PROJECT_FILE]: {
-    invitations: { expiresInHours: 72 },
-    assignmentSources: [grantsSource()],
-  },
-  [GRANT_FILE]: grantTable(),
-}
-
 // Скасування запрошення — видалення рядка учасника, що очікує (спека
 // запрошень §4): ядро `delete`, грант `DELETE` ролі команд і операція
 // каталогу — лише на довіднику членства виду з запрошеннями.
@@ -215,7 +251,12 @@ describe("delete of the membership catalog", () => {
       .filter((c) => c.functions.delete !== undefined)
       .map((c) => c.functions.delete!.name)
       .sort()
-    return { kernels, grants, functions }
+    // Операція каталогу рантайму — те, що бачить T3 і клієнт.
+    const operations = buildRuntimeCatalog(model)
+      .objects.filter((o) => o.operations?.delete !== undefined)
+      .map((o) => `${o.name}:${o.operations!.delete!.context}`)
+      .sort()
+    return { kernels, grants, functions, operations }
   }
 
   it("opens on the membership catalog of a kind with invitations", async () => {
@@ -235,6 +276,11 @@ describe("delete of the membership catalog", () => {
         "org_member_delete",
         "org_role_assignments_delete",
       ],
+      operations: [
+        "GlobalRoleAssignments:administerRights",
+        "OrgMember:delete",
+        "OrgRoleAssignments:administerRights",
+      ],
     })
   })
 
@@ -253,9 +299,40 @@ describe("delete of the membership catalog", () => {
         "global_role_assignments_delete",
         "org_role_assignments_delete",
       ],
+      operations: [
+        "GlobalRoleAssignments:administerRights",
+        "OrgRoleAssignments:administerRights",
+      ],
     })
   })
 })
+
+// Дія з'являється на довіднику членства лише з ключем проєкту, тож кастомна
+// дія з тим самим словом заборонена на будь-якому об'єкті й без ключа.
+it.each([
+  ["the membership catalog", MEMBER_FILE],
+  ["another catalog", PROJECT_CATALOG_FILE],
+])(
+  "reserves the platform word for a custom action of %s",
+  async (_name, file) => {
+    const result = await compileRights(
+      withRoles({
+        [file]: { customActions: [{ id: uuid(7790), name: ACCEPT }] },
+      })
+    )
+    expect(
+      result.diagnostics
+        .filter((d) => d.severity === "error")
+        .map(({ code, file, pointer }) => ({ code, file, pointer }))
+    ).toEqual([
+      {
+        code: "rights.custom-action-reserved",
+        file,
+        pointer: "/customActions/0/name",
+      },
+    ])
+  }
+)
 
 describe("rights.invitations-unused", () => {
   const unused = (result: CompileResult) =>
@@ -277,4 +354,17 @@ describe("rights.invitations-unused", () => {
       unused(await compileRights(withRoles(...(layers as Layer[]))))
     ).toEqual([])
   })
+})
+
+// Проєкт з довідником членства без ключа `invitations` має той самий знімок і
+// ядро, що до механізму запрошень (спека запрошень §1): літерали обчислено на
+// коді BASE bd2da081. Зміна фікстури прав змінює й їх.
+it("a membership project without invitations keeps its hash and kernelHash", async () => {
+  const model = await compiled()
+  expect(model.hash).toBe(
+    "43c01b5c33f135236e8f554e872b850b9a7b8b4eb779b9ca201fab7d098eb375"
+  )
+  expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
+    "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"
+  )
 })
