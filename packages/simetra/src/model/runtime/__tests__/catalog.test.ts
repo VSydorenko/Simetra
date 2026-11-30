@@ -274,6 +274,53 @@ describe("runtimeCatalogSchema", () => {
   })
 })
 
+describe("runtimeCatalogSchema: issueInvitation", () => {
+  const issue = {
+    function: { schema: "public", name: "org_member_invitation_issue" },
+    context: "write",
+  }
+  const member = (withIssue: boolean): RuntimeObject => {
+    const entry = runtimeObject({ membership: { userColumn: "user_id" } })
+    return withIssue
+      ? {
+          ...entry,
+          operations: { ...entry.operations, issueInvitation: issue },
+        }
+      : entry
+  }
+  const catalog = (objects: RuntimeObject[], invitations?: true) => ({
+    format: 1,
+    snapshotHash: "hash-1",
+    provider: "supabase",
+    ...(invitations === undefined ? {} : { invitations }),
+    objects,
+  })
+
+  // Видачу кличе T3 лише на довіднику членства й лише коли каталог каже, що
+  // запрошення є: інакше секрет видали б туди, де прийняття вимкнено.
+  it.each<[string, RuntimeObject[], true | undefined, boolean]>([
+    ["a membership catalog and the flag", [member(true)], true, true],
+    ["a membership catalog without the flag", [member(true)], undefined, false],
+    [
+      "an object without membership facts",
+      [
+        {
+          ...runtimeObject(),
+          operations: { ...runtimeObject().operations, issueInvitation: issue },
+        },
+      ],
+      true,
+      false,
+    ],
+    ["the flag and no operation", [member(false)], true, true],
+    ["no flag and no operation", [member(false)], undefined, true],
+  ])("%s", (_, objects, invitations, ok) => {
+    expect(
+      runtimeCatalogSchema.safeParse(catalog(objects, invitations)).success
+    ).toBe(ok)
+  })
+})
+
 describe("runtimeSectionSchema", () => {
   const section = runtimeObject().tabularSections[0]!
   const parentKey = section.constraints[0]!

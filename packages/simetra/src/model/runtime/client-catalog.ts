@@ -18,6 +18,8 @@ export const clientCatalogSchema = z
     provider: z.enum(DATABASE_PROVIDERS),
     /** Проєкт має функції прав: без прапорця клієнт не шле `rights` (Р6). */
     rightsSnapshot: z.literal(true).optional(),
+    /** Є вид скоупу із запрошеннями: клієнт показує видачу й прийняття. */
+    invitations: z.literal(true).optional(),
     /** Факти прийнятих джерел свіжіють за інтервалом (П4-B §8.2). */
     adoptedFacts: catalogAdoptedFactsSchema.optional(),
     roles: z.array(catalogRoleSchema).optional(),

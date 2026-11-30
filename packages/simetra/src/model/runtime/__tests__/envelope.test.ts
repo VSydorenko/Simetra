@@ -8,6 +8,7 @@ import {
   wireChangeSchema,
   wireCommandErrorSchema,
   wireOperationSchema,
+  wireRunResultSchema,
   wireReadPartSchema,
   wireReadPartsResultSchema,
   wireReadQuerySchema,
@@ -86,6 +87,26 @@ describe("wire schemas", () => {
       "an unpublish",
       true,
       { action: "unpublish", object: OBJECT_ID, id: ID, expectedVersion: 1 },
+    ],
+    [
+      "an issueInvitation",
+      true,
+      { action: "issueInvitation", object: OBJECT_ID, id: ID },
+    ],
+    [
+      "an issueInvitation with a version",
+      false,
+      {
+        action: "issueInvitation",
+        object: OBJECT_ID,
+        id: ID,
+        expectedVersion: 1,
+      },
+    ],
+    [
+      "an issueInvitation by object reference",
+      false,
+      { action: "issueInvitation", object: REF, id: ID },
     ],
     [
       "a publish without a version",
@@ -169,6 +190,18 @@ describe("wire schemas", () => {
     ],
     ["an object reference", false, { code: "command.invalid", object: REF }],
     ["an unknown code", false, { code: "command.nope" }],
+    ["invitation.invalid", true, { code: "invitation.invalid" }],
+    ["invitation.already-member", true, { code: "invitation.already-member" }],
+    ["invitation.rate-limited", true, { code: "invitation.rate-limited" }],
+    [
+      "invitation.not-pending on the member object",
+      true,
+      {
+        code: "invitation.not-pending",
+        object: OBJECT_ID,
+        operation: "issueInvitation",
+      },
+    ],
   ])("wireCommandErrorSchema: %s", (_, ok, value) => {
     expect(wireCommandErrorSchema.safeParse(value).success).toBe(ok)
   })
@@ -198,6 +231,17 @@ describe("wire schemas", () => {
     ],
   ])("wireChangeSchema: %s", (_, ok, value) => {
     expect(wireChangeSchema.safeParse(value).success).toBe(ok)
+  })
+
+  describe("wireRunResultSchema: the issueInvitation row", () => {
+    const SECRET = "A".repeat(43)
+    const issued = { secret: SECRET, expiresAt: "2026-12-07T10:00:00+00:00" }
+    const result = (rows: unknown[]) => ({ rows, changes: [], epoch: EPOCH })
+
+    it("carries the row as it is, beside a catalog row", () => {
+      const value = result([{ id: ID, version_col: "1" }, issued])
+      expect(wireRunResultSchema.parse(value)).toEqual(value)
+    })
   })
 
   const where = { attribute: "title_col", op: "eq", value: "a" }

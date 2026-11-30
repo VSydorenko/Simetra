@@ -87,6 +87,7 @@ export function buildClientCatalog(runtime: RuntimeCatalog): ClientCatalog {
     snapshotHash: runtime.snapshotHash,
     provider: runtime.provider,
     ...present("rightsSnapshot", runtime.rightsSnapshot),
+    ...present("invitations", runtime.invitations),
     ...present("adoptedFacts", runtime.adoptedFacts),
     ...present("roles", runtime.roles),
     ...present("rightsSets", runtime.rightsSets),

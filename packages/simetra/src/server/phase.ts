@@ -442,6 +442,11 @@ function callOf(
         text: `SELECT ${fn(target)}($1::uuid, $2::bigint) AS r`,
         params: [op.id, String(op.expectedVersion)],
       }
+    // Видача запрошення — окрема фаза без хуків і без запису в набір змін
+    // (Р-З1-10); звичайна фаза її не виконує, а відмовляє, як операції,
+    // якої в каталозі немає.
+    case "issueInvitation":
+      return { error: withObject(invalid("action"), object) }
   }
 }
 

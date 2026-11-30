@@ -47,6 +47,7 @@ import {
   type ValueSource,
 } from "./entity-fields"
 import type { PresentationBlock } from "./presentation"
+import { invitationIssueFunctionName } from "./rights/invitation-names"
 import { hasRightsFunctions, hasVisibleUsers } from "./rights/functions"
 import { carrierColumn } from "./rights/predicates"
 import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
@@ -174,6 +175,9 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
       ? { rightsSnapshot: true as const, ...adoptedFactsOf(model) }
       : {}),
     ...(model.project.selfSignUp ? { selfSignUp: true as const } : {}),
+    ...(model.scopeKinds.some((k) => k.invitations !== undefined)
+      ? { invitations: true as const }
+      : {}),
     ...rightsDeclarationsOf(model),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)
@@ -554,6 +558,16 @@ function operationsOf(
     ...(functions.unpublish === undefined || actions.unpublish === undefined
       ? {}
       : { unpublish: target(functions.unpublish, actions.unpublish) }),
+    // Ядро видачі є лише на довіднику членства виду із запрошеннями, а його
+    // контекст — `update` того ж довідника (спека запрошень §4, крок 2).
+    ...(model.scopeKinds.some((k) => k.invitations?.membership === objectId)
+      ? {
+          issueInvitation: target(
+            invitationIssueFunctionName(contract.table),
+            actions.update
+          ),
+        }
+      : {}),
   }
 }
 

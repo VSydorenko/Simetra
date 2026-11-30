@@ -18,6 +18,7 @@ import {
   TABULAR_LINES_MAX,
   versionEpochSchema,
 } from "./read"
+import { invitationIssueSchema } from "./result"
 import { rightsValueSchema, rightsVersionSchema } from "./rights-snapshot"
 import { INTEGER_TEXT, isPlainObject } from "./values"
 
@@ -54,6 +55,7 @@ const [
   deleteSchema,
   publishSchema,
   unpublishSchema,
+  issueInvitationSchema,
 ] = operationSchema.options
 
 /** One operation of a command in wire form: object by UUID, physical columns. */
@@ -70,6 +72,7 @@ export const wireOperationSchema = z.discriminatedUnion("action", [
   deleteSchema.extend({ object: wireObjectSchema }),
   publishSchema.extend({ object: wireObjectSchema }),
   unpublishSchema.extend({ object: wireObjectSchema }),
+  issueInvitationSchema.extend({ object: wireObjectSchema }),
 ])
 
 export type WireOperation = z.infer<typeof wireOperationSchema>
@@ -238,7 +241,10 @@ const runRequestSchema = z.union([
 // сховища лише в одній епосі, а шляху write-back без епохи немає (§7.2 п. 3).
 // `null` від сервера — база без епохи, дефект для клієнта.
 export const wireRunResultSchema = z.strictObject({
-  rows: z.array(wireRowSchema).optional(),
+  // Рядок `issueInvitation` — окремий варіант, а не рядок каталогу (спека
+  // запрошень §4): секрет і строк без фізичних колонок. Варіант першим, щоб
+  // його форма вберіглася; відрізняє його позиція в `rows`, як і решту.
+  rows: z.array(z.union([invitationIssueSchema, wireRowSchema])).optional(),
   changes: z.array(wireChangeSchema),
   epoch: versionEpochSchema,
 })
