@@ -36,6 +36,7 @@ import {
 import {
   type PlanNode,
   functionScans,
+  planNodes,
   repeatedCteScans,
   scansOf,
   subPlans,
@@ -865,9 +866,12 @@ describe("rights plan gate", () => {
    * проєкту через копію прив'язки в самому рядку, тож список за ключем —
    * індексом і без `SubPlan`, як і рівень 1.
    */
-  it.each([COMMENT, REPLY])(
+  it.each([
+    [COMMENT, "task_id_project_id"],
+    [REPLY, "comment_id_project_id"],
+  ])(
     "chain level %s: the list by key reads by index without SubPlan",
-    async (table) => {
+    async (table, copy) => {
       const sql = `SELECT * FROM public.${table} ORDER BY id LIMIT 50`
       // Контроль: роль проєкту відкриває рядки таблиці й не відкриває чужих.
       const control = await queryAs<{ n: number }>(
@@ -891,6 +895,17 @@ describe("rights plan gate", () => {
           "Seq Scan of the table"
         )
         .toEqual([])
+      // Політика читає копію прив'язки самого рядка, а не з'єднує батька.
+      expect(
+        scans.map((n) => [n.filter, ...n.conditions].join(" ")),
+        "the copy column is in the scan condition"
+      ).toSatisfy((texts: string[]) => texts.every((t) => t.includes(copy)))
+      expect(
+        planNodes(plan).filter(
+          (n) => n.relation !== undefined && n.relation !== table
+        ),
+        "no other relation is read"
+      ).toEqual([])
     }
   )
 
