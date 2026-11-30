@@ -4739,7 +4739,23 @@ async function runModelOn(
           sub.loaded
         ) {
           const duty = syncedViews().get(sub.targetId)
-          if (duty !== undefined && !hasOwnDuty(duty))
+          // Рядок 17: звужений стан — усі тримачі рядка без підписника (лише
+          // `preload`), тож `viewDueAt` тримача такт не вибирає. Тримач
+          // підписаний чи рядок тримає лише сам вигляд — О3 судить.
+          const rowKey = spec.kind === "card" ? spec.key : spec.owner
+          const others = [...internals.registry.subsets()].filter(
+            (x) =>
+              x !== sub &&
+              x.alive &&
+              x.form.object === sub.form.object &&
+              x.owned.has(rowKey)
+          )
+          if (
+            duty !== undefined &&
+            !hasOwnDuty(duty) &&
+            others.length > 0 &&
+            others.every((x) => x.listeners.size === 0)
+          )
             state = "card-without-duty"
         }
         return [
