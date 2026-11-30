@@ -129,8 +129,49 @@ with a trigger on the target table, see "Carrier copies").
   reference becomes a composite foreign key within the scope.
 - **`rightsContainer`** — the catalog is a rights container: roles can be
   assigned on its rows. `"rightsContainer": true`
-- **`containerBinding`** — the carrier that binds a row to its container.
-  `"containerBinding": "<attribute>"` or `["<ref attribute>", "<attribute>"]`
+- **`containerBinding`** — the `Ref` attribute that binds a row to its
+  container. `"containerBinding": "<attribute>"`; the path form
+  `["<ref attribute>", "<attribute>"]` is a schema error (it stays valid for
+  `ownership` and `access`). The target is a `rightsContainer` catalog (a
+  direct binding) or an object with its own `containerBinding` (a chain, of
+  any length: task → project → space). The container of a row is the first
+  `rightsContainer` the chain reaches, so a container never continues the
+  chain. A hierarchy (a kind whose rows point at a parent row of the same
+  kind) is not a chain: bind every node directly to its container, never
+  through the parent attribute, because a binding to the kind itself is a
+  cycle. Any cycle in the kind graph, including a
+  reference to itself and two containers bound to each other, is
+  `rights.container-binding-cycle` on every kind of the cycle; a target that
+  is neither a container nor bound is `rights.container-target`.
+
+  A chained row carries a platform-owned copy of its binding, a standard
+  column named from the binding attribute and the end column of the direct
+  binding (`rights.carrier-column-taken` on a clash). The platform writes it;
+  a value in a request is ignored. A read policy compares only that column, so
+  the cost of a read does not grow with the chain. A container role reads the
+  chained row when the grant covers its kind.
+
+  **Rebinding.** Changing the binding attribute of a row whose kind has chained
+  descendants moves all descendants to another container. Besides the right to
+  update the row itself, the actor needs `update` at extent `any` on every
+  descendant kind, in the container before and in the container after (a
+  container role or a scope-level role); an empty binding on one side needs the
+  scope-level right. The platform trigger refuses with
+  `command.forbidden` (`no-right`) naming the descendant kind, before any copy
+  is rewritten. Moving a row between targets of the same container moves
+  nobody and needs no extra right. Outside a command (maintenance mode, a plan
+  data step) the trigger does not judge.
+
+  **Limits.** Reading costs the same at any depth. Writing pays: a rebind
+  rewrites the copies of all descendants on every level below, in the same
+  transaction, one `UPDATE` per level through the foreign key index. Measured
+  on one developer machine (16 cores, Postgres 17 on the local stack, idle
+  apart from the run), one task moved between two projects, 5 replies per
+  comment: 10 comments (60 copies) 6.5 ms median, 100 comments (600 copies)
+  47 ms, 1 000 comments (6 000 copies) 489 ms (p90 528 ms), roughly 80 µs per
+  rewritten row. Keep the number of descendants of one row that can be
+  rebound in a single command in the low thousands, and give a deep or wide
+  subtree its own container instead of rebinding it.
 - **`access`** — the project access dimensions that narrow the rows, each with
   its carrier to the dimension's value catalog.
   `"access": [{ "attribute": "<attribute>", "dimension": "<dimension>" }]` or
@@ -209,7 +250,8 @@ the role's key in an adopted assignment table of the same level).
   objects of that scope kind, only `read` on unscoped ones. The scope kind
   needs a membership.
 - `{ "container": <ref> }` — per row of a `rightsContainer` catalog: objects
-  whose `containerBinding` leads to it.
+  whose `containerBinding` chain ends in it. The holder also reads the row of
+  the container itself (implicit read), whatever the grants.
 - `"everyUser"` — every valid user without an assignment: unscoped objects,
   `own` or a dimension extent only, no `fullAccess`, no source keys.
 
