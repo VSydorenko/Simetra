@@ -186,8 +186,8 @@ describe("snapshots of the views at the start of part A", () => {
       hasNewRows: false,
       section: {
         complete: true,
-        // Шапки власника в сховищі немає: стан власника невідомий.
-        ownerState: "unknown",
+        // Рядок 22: ТЧ тримає шапку власника, тож її стан відомий.
+        ownerState: "synced",
         ownerVersionKnown: true,
         lines: 1,
       },
@@ -473,6 +473,8 @@ describe("ROW 20: the requirement «target behind header» stands until a proof 
       await headerChange[name]!(h)
       await settle()
       h.fake.take(read).fail("command.unavailable")
+      // Рядок 22: запит ТЧ має ще й частину шапки, її відповідає решта пачки.
+      if (lines) h.fake.deliverAll()
       await settle()
       return h
     }
@@ -483,6 +485,8 @@ describe("ROW 20: the requirement «target behind header» stands until a proof 
       await settle()
       const flying = probe(h)
       h.fake.take(read).fail("command.unavailable")
+      // Рядок 22: запит ТЧ має ще й частину шапки, її відповідає решта пачки.
+      if (lines) h.fake.deliverAll()
       await settle()
       expect({
         flying,
@@ -525,6 +529,8 @@ describe("ROW 20: the requirement «target behind header» stands until a proof 
       abandon("b".repeat(64))
       h.fake.epoch = "a".repeat(64)
       h.fake.take(read).answer()
+      // Рядок 22: запит ТЧ має ще й частину шапки, її відповідає решта пачки.
+      if (lines) h.fake.deliverAll()
       await settle()
       expect({ flying, discarded: probe(h) }).toEqual({
         flying: {
@@ -546,6 +552,8 @@ describe("ROW 20: the requirement «target behind header» stands until a proof 
       await settle()
       const again = probe(h)
       h.fake.take(read).answer()
+      // Рядок 22: запит ТЧ має ще й частину шапки, її відповідає решта пачки.
+      if (lines) h.fake.deliverAll()
       await settle()
       expect({ again, lifted: probe(h) }).toEqual({
         again: {
@@ -640,10 +648,11 @@ describe("ROW 20: the requirement «target behind header» stands until a proof 
 })
 
 /*
- * ROW 22 (§5.14): ТЧ над власником `removed`. На `main` `sectionStale` для
- * такого власника хибне: ТЧ шапки не читає й вимоги не ставить.
+ * ROW 22 (§5.14): ТЧ над власником `removed`. ТЧ — тримачка шапки: вимога «шапка
+ * власника» стоїть у її записі, завантаження читає шапку в пачці з рядками, і
+ * пачку судить правило сховища рядків (Р-SK3-12).
  */
-describe("ROW 22 on main: a section over an owner marked removed", () => {
+describe("ROW 22: a section over an owner marked removed holds the header and reads it", () => {
   /** Власника тримає ще й вигляд-ключ: шапка в сховищі, а потім `removed`. */
   async function removedOwner() {
     const h = await loaded(sectionView, { mode: "manual" }, true)
@@ -660,49 +669,31 @@ describe("ROW 22 on main: a section over an owner marked removed", () => {
     return { h, before }
   }
 
-  it("ROW 22 section: no requirement, no read of the header, the section is shown hidden", async () => {
+  it("ROW 22 section: the requirement stands, the load reads the header with the rows, the server returns the owner and the requirement is lifted", async () => {
     const { h, before } = await removedOwner()
     expect({
       requirements: requirementsOf(h, sectionView),
       flights: stateOf(h, sectionView)?.flights.map((f) => f.kind),
       requests: h.fake.requests.length - before,
-      snapshot: shown(h.handle.getSnapshot()),
+      parts: h.fake.requestParts.at(-1)?.length,
+      owner: h.handle.getSnapshot().section?.ownerState,
     }).toEqual({
-      requirements: [],
-      flights: [],
-      requests: 0,
-      snapshot: {
-        status: "ready",
-        keys: [],
-        states: [],
-        needsRefresh: false,
-        staleComposition: undefined,
-        hasNewRows: false,
-        section: {
-          complete: false,
-          ownerState: "removed",
-          ownerVersionKnown: false,
-          lines: 0,
-        },
-        atEnd: undefined,
-      },
+      requirements: ["owner-header"],
+      flights: ["load"],
+      requests: 1,
+      // Шапка — частина тієї самої пачки, що й рядки ТЧ (рядок 22).
+      parts: 2,
+      owner: "removed",
     })
-  })
-
-  it("ROW 22 section: the interval re-read of the keys view restores the owner, the section follows it", async () => {
-    const { h, before } = await removedOwner()
-    await vi.advanceTimersByTimeAsync(INTERVAL * 2)
-    for (let round = 0; round < 3; round++) {
-      h.fake.deliverAll()
-      await settle()
-    }
+    h.fake.deliverAll()
+    await settle()
     expect({
       requirements: requirementsOf(h, sectionView),
       requests: h.fake.requests.length - before,
       snapshot: shown(h.handle.getSnapshot()),
     }).toEqual({
-      requests: 2,
       requirements: [],
+      requests: 1,
       snapshot: {
         status: "ready",
         keys: [],
@@ -717,6 +708,51 @@ describe("ROW 22 on main: a section over an owner marked removed", () => {
           lines: 1,
         },
         atEnd: undefined,
+      },
+    })
+  })
+
+  it("ROW 22 section: no owner on the server — the mark is confirmed, the requirement is lifted, the section stays removed and nothing is asked again", async () => {
+    const { h, before } = await removedOwner()
+    h.fake.setVisibleScopes([])
+    h.fake.deliverAll()
+    await settle()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect({
+      requirements: requirementsOf(h, sectionView),
+      requests: h.fake.requests.length - before,
+      owner: h.handle.getSnapshot().section?.ownerState,
+      lines: h.handle.getSnapshot().section?.lines.length,
+    }).toEqual({
+      requirements: [],
+      requests: 1,
+      owner: "removed",
+      lines: 0,
+    })
+  })
+
+  it("ROW 22 section: the interval re-read of the keys view after the lifted requirement costs the same two requests as on main", async () => {
+    const { h } = await removedOwner()
+    h.fake.deliverAll()
+    await settle()
+    const before = h.fake.requests.length
+    await vi.advanceTimersByTimeAsync(INTERVAL * 2)
+    for (let round = 0; round < 3; round++) {
+      h.fake.deliverAll()
+      await settle()
+    }
+    expect({
+      requirements: requirementsOf(h, sectionView),
+      requests: h.fake.requests.length - before,
+      snapshot: shown(h.handle.getSnapshot()).section,
+    }).toEqual({
+      requests: 2,
+      requirements: [],
+      snapshot: {
+        complete: true,
+        ownerState: "synced",
+        ownerVersionKnown: true,
+        lines: 1,
       },
     })
   })

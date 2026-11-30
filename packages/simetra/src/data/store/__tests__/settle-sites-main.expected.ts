@@ -812,17 +812,21 @@ export const EXPECTED: Readonly<Record<string, readonly string[]>> = {
     "log revalidate-burst",
     "read keys K1/signal",
     "read view R9/signal",
+    // Рядок 22: читання ТЧ несе ще й частину шапки, а її запис (`ops.put`) і
+    // сповіщення вигляду ключів ідуть разом із рядками ТЧ.
+    "read view R9/signal",
     "~ section.rereadEpochs=0",
+    "ops.put",
     "ops.putSection",
     "ops.sweep",
     "flush",
+    "notify keys",
     "notify section",
     "attempt.settled reread applied",
     "lease.release",
     "ops.put",
     "ops.sweep",
     "flush",
-    "notify keys",
     "lease.release",
   ],
   "load applied lifts the banners": [

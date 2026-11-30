@@ -830,7 +830,8 @@ describe("purge", () => {
     const lineView = core.view(section(1))
     watch(lineView)
     await settle()
-    expect(sectionsOf(core, 1)?.scope).toBe("unknown")
+    // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
+    expect(sectionsOf(core, 1)?.scope).toBe(S)
     const cardView = core.view(card(1))
     watch(cardView)
     await settle()
@@ -843,7 +844,9 @@ describe("purge", () => {
       rows: [{ key: key(1) }],
     })
     expect(lineView.getSnapshot().status).not.toBe("purged")
-    expect(fake.log.filter(isSection).length).toBe(sectionReads + 1)
+    // Рядок 22: скоуп власника відомий (S), тож purge скоупу T рядків ТЧ не
+    // зачіпає й перечитування не потрібне.
+    expect(fake.log.filter(isSection).length).toBe(sectionReads)
     expect(lineView.getSnapshot().section).toMatchObject({
       lines: [{ key: key(901) }],
     })
@@ -856,8 +859,10 @@ describe("purge", () => {
     const lineView = core.view(section(1))
     watch(lineView)
     await settle()
-    expect(sectionsOf(core, 1)?.scope).toBe("unknown")
-    write(core, (w) => w.purge(TASK, { scope: T }))
+    // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
+    expect(sectionsOf(core, 1)?.scope).toBe(S)
+    // Рядок 22: скоуп відомий, тож рядки ТЧ прибирає purge саме її скоупу.
+    write(core, (w) => w.purge(TASK, { scope: S }))
     expect(sectionsOf(core, 1)).toBeUndefined()
     expect(lineView.getSnapshot()).toMatchObject({
       status: "purged",

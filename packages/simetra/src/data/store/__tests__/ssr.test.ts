@@ -693,7 +693,8 @@ describe("a hydrated view first shown after the reconciliation", () => {
     const t = await hydrated([section(1)])
     watch(t.core.view(section(1)))
     await settle()
-    expect(t.reads() - t.since).toBe(1)
+    // Рядок 22: одне читання ТЧ — рядки й частина шапки.
+    expect(t.reads() - t.since).toBe(2)
   })
 
   it("a hydrated view with visible false reads once on setVisible(true)", async () => {

@@ -480,6 +480,8 @@ describe("section", () => {
     fake.mode = "manual"
     handle.refresh()
     await settle()
+    // Рядок 22: запит ТЧ — дві частини (рядки й шапка), обидві пізні.
+    fake.take().answer(old)
     fake.take().answer(old)
     await settle()
     expect(handle.getSnapshot().section).toBe(before)
@@ -601,6 +603,9 @@ describe("section of a removed owner", () => {
     const sectionView = core.view(section(1))
     watch(sectionView)
     await settle()
+    // Рядок 22: запит ТЧ несе й шапку (дві частини); власника на сервері немає.
+    fake.setVisibleScopes([])
+    fake.take().answer()
     fake.take().answer()
     await settle()
     expect(sectionView.getSnapshot().section?.lines ?? []).toEqual([])
@@ -608,7 +613,7 @@ describe("section of a removed owner", () => {
     expect(inspect.violations()).toEqual([])
   })
 
-  it("re-reads a mounted section once a header re-read restores the owner", async () => {
+  it("restores the owner by its own load: a section mounted over a removed owner reads the header (row 22)", async () => {
     const { core, fake } = setup({ mode: "manual" })
     seed(fake, 1, 1)
     fake.setLines(TASK, key(1), "lines", lines)
@@ -621,22 +626,16 @@ describe("section of a removed owner", () => {
     await settle()
     hideOnce(fake)
     await settle()
+    expect(cardView.getSnapshot().rows[0]?.state).toBe("removed")
     const sectionView = core.view(section(1))
     watch(sectionView)
     await settle()
+    // Рядок 22: власник `removed` — вимога «шапка власника», запит ТЧ несе шапку.
+    expect(fake.pending.filter(isSection)).toHaveLength(1)
     fake.take().answer()
-    await settle()
-    expect(sectionView.getSnapshot().section?.lines ?? []).toEqual([])
-    expect(sectionView.getSnapshot().section?.ownerState).toBe("removed")
-    cardView.refresh()
-    await settle()
     fake.take().answer()
     await settle()
     expect(cardView.getSnapshot().rows[0]?.state).toBe("synced")
-    // Шапку відновлено: змонтований вигляд ТЧ дочитує рядки.
-    expect(fake.pending.filter(isSection)).toHaveLength(1)
-    fake.take().answer()
-    await settle()
     expect(sectionView.getSnapshot().section).toMatchObject({
       complete: true,
       ownerState: "synced",
@@ -653,22 +652,30 @@ describe("section of a removed owner", () => {
     await settle()
     fake.take().answer()
     await settle()
+    // Рядок 22: ТЧ тримає шапку власника, тож її стан відомий.
+    fake.take().answer()
+    await settle()
     expect(sectionView.getSnapshot().section).toMatchObject({
-      ownerState: "unknown",
+      ownerState: "synced",
       lines: [{ key: key(901) }],
     })
-    // Сервер більше не повертає власника; шапки в сховищі немає.
+    // Сервер більше не повертає власника.
     fake.setVisibleScopes([])
+    // Рядок 22: картка над рядком, що тримає ТЧ, читання не потребує.
     const cardView = core.view(card(1))
     watch(cardView)
     await settle()
+    expect(fake.pending).toHaveLength(0)
+    sectionView.refresh()
+    await settle()
+    fake.take().answer()
     fake.take().answer()
     await settle()
     expect(sectionView.getSnapshot().section?.lines ?? []).toEqual([])
     expect(sectionView.getSnapshot().section?.ownerVersion).toBeUndefined()
   })
 
-  it("shows no lines under a header hidden by the horizon and shows them once the tail resolves it", async () => {
+  it("keeps the lines of a section whose owner header the horizon would have hidden: the section holds the header (row 22)", async () => {
     const { core, fake } = setup({
       limits: { seenMax: 1, tombstonesMax: 1, horizonBuckets: 1 },
     })
@@ -696,15 +703,10 @@ describe("section of a removed owner", () => {
     vi.advanceTimersByTime(RELEASE)
     headerRead.answer()
     await settle()
-    expect(header.getSnapshot().rows[0]).toMatchObject({ state: "stale" })
-    // Рядки лишаються у сховищі, але шапку сховано: їх не показуємо.
-    expect(sectionView.getSnapshot().section).toMatchObject({
-      ownerState: "stale",
-      lines: [],
-    })
-    fake.hold = undefined
-    fake.take().answer()
-    await settle()
+    // Рядок 22: шапку власника тримає вигляд ТЧ, тож рядок не вставляється
+    // заново старшим за горизонт: стану «шапку сховано горизонтом» під змонтованою
+    // ТЧ більше немає, і рядки ТЧ лишаються показаними.
+    expect(header.getSnapshot().rows[0]).toMatchObject({ state: "synced" })
     expect(sectionView.getSnapshot().section).toMatchObject({
       ownerState: "synced",
       lines: [{ key: key(901) }],

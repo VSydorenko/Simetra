@@ -1187,11 +1187,14 @@ describe("core: the epoch switch", () => {
     lines.refresh()
     await settle()
     h.fake.take(isSection).answer()
+    // Рядок 22: решта пачки — частина шапки.
+    h.fake.deliverAll()
     await settle()
     expect(sections()).toMatchObject({ staleEpoch: true })
     // Одне перечитування; його `null`-відповідь нового не ставить.
     expect(h.fake.pending.filter(isSection)).toHaveLength(1)
     h.fake.take(isSection).answer()
+    h.fake.deliverAll()
     await settle()
     expect(h.fake.pending.filter(isSection)).toHaveLength(0)
     // Відповідь поточної епохи знімає позначку.

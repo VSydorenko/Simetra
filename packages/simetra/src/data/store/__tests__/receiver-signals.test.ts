@@ -491,8 +491,9 @@ describe("expected minimum version, new keys, sections and invalidate", () => {
     emit(h, change("update", key(1), version))
     await closeBatch()
     const requests = requestsSince(h, from)
-    // Шапка й ТЧ — один запит із двома частинами.
-    expect(requests).toEqual([2])
+    // Один запит: читання шапки приймачем, рядки ТЧ і (рядок 22) частина шапки
+    // самої ТЧ — число запитів те саме, частин на одну більше.
+    expect(requests).toEqual([3])
     expect(JSON.stringify(section.getSnapshot().section?.lines)).toContain(
       key(901)
     )

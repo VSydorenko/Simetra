@@ -201,7 +201,7 @@ describe("TargetState: політ осів — вимоги", () => {
         .requirements
     ).toEqual([ownerHeader(5)])
     expect(
-      settleFlight(withReqs(ownerHeader(5)), failed({ flight: "reread" }))
+      settleFlight(withReqs(ownerHeader(5)), failed({ flight: "keys" }))
         .requirements
     ).toEqual([ownerHeader(5)])
     // Повторна позначка тієї самої вимоги зсуває `since` і не забуває спроби.
@@ -257,17 +257,23 @@ describe("TargetState: політ осів — вимоги", () => {
     ).toEqual(["target-behind-header"])
   })
 
-  it("шапка власника: знімає лише завантаження ТЧ з частиною шапки", () => {
+  it("шапка власника: знімає завантаження й перечитування ТЧ з частиною шапки (спека §5.2 «шапка власника», §5.14 рядок 22)", () => {
     const state = withReqs(ownerHeader(5))
     expect(kinds(settleFlight(state, settle()))).toEqual(["owner-header"])
+    // Рядок 22: кожне читання ТЧ несе шапку, тож перечитування — теж доказ.
     expect(
       kinds(
         settleFlight(state, settle({ flight: "reread", carriedHeader: true }))
       )
-    ).toEqual(["owner-header"])
+    ).toEqual([])
     expect(kinds(settleFlight(state, settle({ carriedHeader: true })))).toEqual(
       []
     )
+    expect(
+      kinds(
+        settleFlight(state, settle({ flight: "keys", carriedHeader: true }))
+      )
+    ).toEqual(["owner-header"])
   })
 
   it("вимога, що стала після старту польоту, лишається", () => {

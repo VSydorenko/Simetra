@@ -177,6 +177,7 @@ export const O2_EXCEPTIONS: readonly O2Exception[] = [
     rows: [17],
     kinds: [
       "target-behind-header",
+      // Лише стан цього рядка (ТЧ без тримача); його прибирає SK-4 (Р-SK4-16).
       "owner-header",
       "channel-rejoin",
       "composition-unconfirmed",
@@ -203,6 +204,7 @@ export const O2_EXCEPTIONS: readonly O2Exception[] = [
       "composition-unconfirmed",
       "channel-rejoin",
       "target-behind-header",
+      // Лише стан цього рядка (вигляд без застосованого читання); його прибирає SK-4 (Р-SK4-16).
       "owner-header",
     ],
     holds: (state, input) => {
