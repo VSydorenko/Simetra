@@ -24,6 +24,9 @@ the environment of the application. For a development database
 `simetra roles --dev-passwords` sets the passwords from
 `SIMETRA_OWNER_DEV_PASSWORD`, `SIMETRA_AUTH_DEV_PASSWORD`,
 `SIMETRA_RUNTIME_DEV_PASSWORD` and `SIMETRA_SIGNALS_DEV_PASSWORD`, only for roles
-it creates in that call, and only for a loopback database address.
+it creates in that call, and only for a database on this machine (a loopback
+address or a Unix socket). The password travels in an `ALTER ROLE` statement, so
+a server with `log_statement` set to `ddl` or `all` writes it to its log: use the
+option for throwaway development databases only.
 `pnpm db:dev up` writes these variables to `.env.dev` and `pnpm db:setup` passes
 the option.
