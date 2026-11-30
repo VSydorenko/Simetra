@@ -976,6 +976,7 @@ export function kitchenSink(): Map<string, string> {
   })
   const viewers = {
     ...declaration(9940, "RightsSet", "Viewers"),
+    title: { en: "Viewers" },
     grants: [
       {
         grant: {
@@ -1008,6 +1009,7 @@ export function kitchenSink(): Map<string, string> {
   }
   const admin = {
     ...declaration(9942, "Role", "Admin"),
+    title: { en: "Administrator" },
     assignedOn: "global",
     fullAccess: true,
     order: 0,

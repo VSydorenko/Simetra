@@ -332,9 +332,9 @@ describe("rights sets and roles", () => {
       ok: false,
     },
     {
-      case: "a role with a title",
+      case: "a role with a description",
       schema: roleSchema,
-      input: role({ title: { en: "Lead" } }),
+      input: role({ description: { en: "Lead" } }),
       ok: false,
     },
     {
