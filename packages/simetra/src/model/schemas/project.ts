@@ -4,6 +4,7 @@ import { localizedStringSchema } from "./localized-string"
 import { LANGUAGE_CODE_PATTERN } from "./language-code"
 import type { SchemaRule } from "./rules"
 import { ATTRIBUTE_CASES, elementNameSchema } from "./identity"
+import { metadataRefSchema } from "./metadata-ref"
 import { NO_SCOPE, scopeKindSchema } from "./scope"
 import {
   accessDimensionSchema,
@@ -667,6 +668,43 @@ export const projectSchema = z
       description:
         "Whether users may register themselves; enables the self sign-up warning and host start check.",
     }),
+    // Прийняття попередження самореєстрації (Р-504-1): автор перелічує те, що
+    // свідомо відкрив будь-кому, і попередження називає лише решту. Посилання
+    // — іменами, як усюди у файлах; компілятор резолвить їх в id, тож
+    // `rename` їх переписує. Без дефолту: як і `selfSignUp`, поле не входить у
+    // знімок моделі, а дефолт лише розмив би різницю «не приймали» і «порожньо».
+    selfSignUpAccepted: z
+      .strictObject({
+        objects: z.array(metadataRefSchema).default([]).meta({
+          description:
+            "Objects accepted as open to every signed-in user (publicRead authenticated).",
+        }),
+        grants: z
+          .array(
+            z.strictObject({
+              role: metadataRefSchema.meta({
+                description: "Role of the everyUser level.",
+              }),
+              object: metadataRefSchema.meta({
+                description: "Object of the grant.",
+              }),
+              actions: z.array(elementNameSchema).min(1).meta({
+                description:
+                  "Accepted actions: standard words or custom action names.",
+              }),
+            })
+          )
+          .default([])
+          .meta({
+            description:
+              "Grants of everyUser roles accepted as open to anyone.",
+          }),
+      })
+      .optional()
+      .meta({
+        description:
+          "What the self sign-up warning no longer reports: it names only objects and grants open to anyone that are not listed here.",
+      }),
     scopeKinds: z.array(scopeKindSchema).default([]).meta({
       description:
         "Scope kinds of the application; leave empty for a single-tenant application.",

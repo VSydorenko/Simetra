@@ -190,3 +190,34 @@ describe("projectSchema selfSignUp", () => {
     if (result.success) expect(result.data.selfSignUp).toBe(expected)
   })
 })
+
+describe("projectSchema selfSignUpAccepted", () => {
+  const ref = { kind: "Catalog", name: "Country" }
+  const role = { kind: "Role", name: "Everyone" }
+  it.each([
+    ["absent", undefined, true, undefined],
+    ["empty", {}, true, { objects: [], grants: [] }],
+    [
+      "objects and grants",
+      { objects: [ref], grants: [{ role, object: ref, actions: ["read"] }] },
+      true,
+      { objects: [ref], grants: [{ role, object: ref, actions: ["read"] }] },
+    ],
+    ["a bare name", { objects: ["Country"] }, false, undefined],
+    [
+      "a grant without actions",
+      { grants: [{ role, object: ref, actions: [] }] },
+      false,
+      undefined,
+    ],
+    ["an unknown key", { roles: [role] }, false, undefined],
+  ])("%s", (_name, value, ok, expected) => {
+    const result = projectSchema.safeParse({
+      name: "App",
+      database: { provider: "postgres" },
+      ...(value === undefined ? {} : { selfSignUpAccepted: value }),
+    })
+    expect(result.success).toBe(ok)
+    if (result.success) expect(result.data.selfSignUpAccepted).toEqual(expected)
+  })
+})

@@ -14,6 +14,7 @@ import {
   type AttributeCase,
   type Expr,
   type MetadataKind,
+  type MetadataRef,
   type MovementDecl,
   type Project,
   type ReferenceRole,
@@ -550,6 +551,26 @@ export function checkIdentity(
       to: { kind: "ScopeKind", id: scopeKind.id },
       role: "storage.scopeKind",
     })
+  })
+  // Записи прийняття самореєстрації id не мають, тож власником посилання
+  // виступає сама ціль — як у бакета: `rename` переписує ім'я, а видалення
+  // прийнятої цілі лишає непрорезолвлене посилання і не пройде компіляції.
+  const accepted = project?.selfSignUpAccepted
+  const resolveAccepted = (pointer: string, ref: MetadataRef) => {
+    const target = objectsByName.get(objectKey(ref.kind, ref.name))
+    resolveObjectRef(
+      PROJECT_FILE,
+      target?.id,
+      { pointer, ref },
+      "selfSignUp.accepted"
+    )
+  }
+  accepted?.objects.forEach((ref, index) => {
+    resolveAccepted(`/selfSignUpAccepted/objects/${index}`, ref)
+  })
+  accepted?.grants.forEach((grant, index) => {
+    resolveAccepted(`/selfSignUpAccepted/grants/${index}/role`, grant.role)
+    resolveAccepted(`/selfSignUpAccepted/grants/${index}/object`, grant.object)
   })
   dimensions.forEach((dimension, index) => {
     resolveDimension(
