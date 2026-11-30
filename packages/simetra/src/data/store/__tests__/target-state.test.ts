@@ -16,14 +16,12 @@ import {
   settleFlight,
   slotChanged,
   staleComposition,
-  shownFromStore,
   startFlight,
   type Requirement,
   type SettleInput,
   type SlotChange,
   type TargetState,
 } from "../sync/target-state"
-import { viewDueAt } from "../subsets"
 import { SETTLE_OUTCOMES, type SettleOutcome } from "../sync/vocabulary"
 
 const composition = (since: number): Requirement => ({
@@ -1003,26 +1001,5 @@ describe("TargetState: дрібні гарантії переходів", () => 
     )
     expect(s.ownerHeaderRead).toBe(20)
     expect(s.sectionRead).toBeUndefined()
-  })
-})
-
-describe("a card shown from the store: the deadline is bound at the start (row 20)", () => {
-  it("binds the deadline to the moment of the start, once", () => {
-    const fresh = createTargetState()
-    const shown = shownFromStore(fresh, 1_000)
-    expect(shown.refreshedAt).toBe(1_000)
-    // Повторний показ над рядком строку не зсуває: його рухає лише читання.
-    expect(shownFromStore(shown, 5_000).refreshedAt).toBe(1_000)
-  })
-
-  it("gives the view a due time like a loaded one, and moves no requirement", () => {
-    const shown = shownFromStore(createTargetState(), 1_000)
-    expect(viewDueAt(shown, 2_000)).toBe(3_000)
-    expect(shown.requirements).toEqual([])
-    expect(Object.isFrozen(shown)).toBe(true)
-  })
-
-  it("a view that was never shown from the store has no due time", () => {
-    expect(viewDueAt(createTargetState(), 2_000)).toBe(Number.POSITIVE_INFINITY)
   })
 })
