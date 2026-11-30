@@ -913,13 +913,11 @@ const o3Skipped = new Map<O3State, number>()
  * регресія доводить, що її прогін справді дійшов до свого стану й оцінив вигляд
  * у ньому, а не пропустив названим станом.
  */
-type O3Reach =
-  "section-owner-removed" | "section-owner-stale" | "loaded-without-duty"
+type O3Reach = "section-owner-removed" | "section-owner-stale"
 const o3Judged = new Map<O3Reach, number>()
 function o3Reach(
   spec: ViewSpec,
-  snap: { status: string; section?: { ownerState: string } },
-  duty: Parameters<typeof hasOwnDuty>[0] | undefined
+  snap: { status: string; section?: { ownerState: string } }
 ) {
   const seen = (reach: O3Reach) =>
     o3Judged.set(reach, (o3Judged.get(reach) ?? 0) + 1)
@@ -927,16 +925,10 @@ function o3Reach(
     seen("section-owner-removed")
   if (spec.kind === "section" && snap.section?.ownerState === "stale")
     seen("section-owner-stale")
-  if (
-    (spec.kind === "card" || spec.kind === "section") &&
-    snap.status === "ready" &&
-    duty !== undefined &&
-    !hasOwnDuty(duty)
-  )
-    seen("loaded-without-duty")
 }
 
 const O3_NAMED_STATES: readonly O3State[] = [
+  "card-without-duty",
   "first-load-error",
   "discard-bound",
   "stale-object",
@@ -4742,13 +4734,21 @@ async function runModelOn(
           state = "first-load-error"
         else if (syncedViews().get(sub.targetId)?.dueCause === "retry")
           state = "retry-pause"
+        else if (
+          (spec.kind === "card" || spec.kind === "section") &&
+          sub.loaded
+        ) {
+          const duty = syncedViews().get(sub.targetId)
+          if (duty !== undefined && !hasOwnDuty(duty))
+            state = "card-without-duty"
+        }
         return [
           {
             id: sub.targetId,
             objects,
             state,
             truth: () => {
-              o3Reach(spec, snap, syncedViews().get(sub.targetId))
+              o3Reach(spec, snap)
               return o3Truth(v)
             },
           },
@@ -5646,7 +5646,7 @@ describe("core model regressions", () => {
     // О3: картка без власної вимоги й строку над рядком, якого сервер не має.
     {
       issue: "O3 card without duty",
-      reach: "loaded-without-duty" as const,
+      o3: "card-without-duty" as const,
       seed: 0,
       path: "467",
     },
@@ -5782,6 +5782,7 @@ describe("core model regressions", () => {
       signals = false,
       o2 = false,
       reach,
+      o3,
     }) => {
       o2Checks = 0
       o3Checks = 0
@@ -5797,6 +5798,12 @@ describe("core model regressions", () => {
       if (o2) assertEvaluated(o2Checks, `replay of seed ${seed}`)
       // Реплей О3: фаза судила вигляди й справді дійшла до свого стану: вигляд
       // у ньому оцінено без винятку (Р-SK3-13), а не пропущено.
+      if (o3 !== undefined) {
+        assertO3Evaluated(o3Checks, `replay of seed ${seed}`)
+        expect(o3Skipped.get(o3) ?? 0, `${o3} was never used`).toBeGreaterThan(
+          0
+        )
+      }
       if (reach !== undefined) {
         assertO3Evaluated(o3Checks, `replay of seed ${seed}`)
         expect(
