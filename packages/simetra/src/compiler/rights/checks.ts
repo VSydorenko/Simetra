@@ -32,6 +32,8 @@ import {
 } from "../stages/model"
 import { hasRootForeignKey } from "../stages/scope-root"
 import {
+  bindingChainOf,
+  bindingContract,
   carrierTarget,
   crossTenant,
   elementField,
@@ -335,9 +337,12 @@ function checkOwnership(
 }
 
 /**
- * Правило прив'язки до контейнера (спека прав §4.3): кінцева ціль
- * носія — об'єкт із `rightsContainer`, не сам об'єкт, і в межах скоупу
- * (інакше чужий контейнер відкрив би рядок).
+ * Правило прив'язки до контейнера (спека прав §4.3, спека прав контейнера
+ * §2): ціль реквізиту — об'єкт із `rightsContainer` (не сам об'єкт) чи об'єкт
+ * із власною прив'язкою, тоді ланцюжок мусить дійти до контейнера без циклу;
+ * і в межах скоупу (інакше чужий контейнер відкрив би рядок). Кожен об'єкт
+ * звітує лише свій крок: ланцюжок, що впирається в помилку нижче, звітує та
+ * ціль.
  */
 function checkBinding(
   object: ParsedObject,
@@ -345,34 +350,35 @@ function checkBinding(
 ): Diagnostic[] {
   const carrier = bindingOf(object)
   if (carrier === undefined) return []
-  const pointer = "/containerBinding"
+  const at = "/containerBinding"
   const resolved = resolveCarrier(
     object,
     carrier,
-    { pointer, field: "containerBinding" },
+    { pointer: at, field: "containerBinding" },
     carriers
   )
   if (!resolved.ok) return [resolved.diagnostic]
-  const at = typeof carrier === "string" ? pointer : `${pointer}/1`
   const { field } = resolved.terminal
   const target = carrierTarget(resolved.terminal)
+  const params = { attribute: field.name, name: target.name }
   // Спершу — чи ціль контейнер: не-контейнер, прив'язаний сам до себе,
-  // помиляється ціллю, а не самоприв'язкою контейнера.
-  if (!isRightsContainer(target)) {
-    return [
-      diagnostic("rights.container-target", object.file, at, {
-        attribute: field.name,
-        name: target.name,
-      }),
-    ]
-  }
-  if (target === object) {
-    return [
-      diagnostic("rights.container-self", object.file, at, {
-        attribute: field.name,
-        name: object.name,
-      }),
-    ]
+  // помиляється циклом, а не самоприв'язкою контейнера.
+  if (isRightsContainer(target)) {
+    if (target === object) {
+      return [diagnostic("rights.container-self", object.file, at, params)]
+    }
+  } else if (bindingOf(target) === undefined) {
+    return [diagnostic("rights.container-target", object.file, at, params)]
+  } else {
+    const chain = bindingChainOf(object, carriers)
+    if (!chain.ok && chain.cycle) {
+      return [
+        diagnostic("rights.container-binding-cycle", object.file, at, {
+          attribute: field.name,
+          name: object.name,
+        }),
+      ]
+    }
   }
   return field.inScope
     ? []
@@ -599,7 +605,13 @@ function checkCarrierCopies(
       carriers
     )
     if (!resolved.ok) continue
-    const { contract } = resolved
+    // Носій прив'язки в ланцюжку — копія прив'язки цілі, а не реквізит
+    // (Р-К1-7); ланцюжок без контейнера копій не має, його звітує checkBinding.
+    const contract =
+      field === "containerBinding"
+        ? bindingContract(object, carriers)?.carrier
+        : resolved.contract
+    if (contract === undefined) continue
     const expected: [PhysicalTable, Omit<CarrierCopyOf, "through">][] = []
     if (contract.via !== undefined) {
       expected.push([

@@ -119,9 +119,9 @@ export function ownershipOf(object: ParsedObject): readonly RightsCarrier[] {
   return (object.data as { ownership?: RightsCarrier[] }).ownership ?? []
 }
 
-/** Носій `containerBinding` об'єкта виду з фактом `rightsBinding`. */
-export function bindingOf(object: ParsedObject): RightsCarrier | undefined {
-  return (object.data as { containerBinding?: RightsCarrier }).containerBinding
+/** Ім'я реквізиту `containerBinding` об'єкта виду з фактом `rightsBinding`. */
+export function bindingOf(object: ParsedObject): string | undefined {
+  return (object.data as { containerBinding?: string }).containerBinding
 }
 
 /** Мапінги `access` об'єкта виду з обсягом `dimension`. */

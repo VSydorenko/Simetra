@@ -69,6 +69,16 @@ export const rightsCarrierSchema = z
 
 export type RightsCarrier = z.infer<typeof rightsCarrierSchema>
 
+/**
+ * Прив'язка до контейнера прав (Р-К1-6): один реквізит-посилання. Ланцюжок
+ * об'єктів будується прив'язкою кожного проміжного об'єкта, а не шляхом у
+ * одному полі: кожен крок — власний об'єкт зі своїми політиками.
+ */
+export const containerBindingSchema = elementNameSchema.meta({
+  description:
+    "Attribute of this object that binds a row to its rights container, or to an object bound to one (a chain of bindings).",
+})
+
 /** Власники рядка (спека прав §4.2): порожній перелік — це відсутність поля. */
 export const ownershipSchema = z.array(rightsCarrierSchema).min(1)
 

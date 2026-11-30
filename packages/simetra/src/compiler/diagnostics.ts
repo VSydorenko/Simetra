@@ -159,6 +159,7 @@ export const COMPILER_RULES = [
   "rights.ownership-target",
   "rights.container-target",
   "rights.container-self",
+  "rights.container-binding-cycle",
   "rights.dimension-unknown",
   "rights.dimension-target",
   "rights.dimension-relation",

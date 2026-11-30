@@ -19,7 +19,7 @@ import {
   elementColumns,
   fieldForeignKey,
 } from "../stages/model"
-import { scopeKindOf } from "./facts"
+import { bindingOf, isRightsContainer, scopeKindOf } from "./facts"
 import { must } from "./references"
 
 /**
@@ -294,6 +294,127 @@ function objectOfTable(
       t.origin.part === undefined
   )
   return table === undefined ? undefined : ctx.byId.get(table.origin.objectId)
+}
+
+// --- Граф прив'язок до контейнера (Р-К1-7) ---------------------------------
+
+/** Крок прив'язки: колонка реквізиту `containerBinding` об'єкта та його ціль. */
+export interface BindingHop<O> {
+  object: O
+  column: string
+  target: O
+}
+
+/**
+ * Ланцюжок прив'язки від об'єкта до першого контейнера (спека прав
+ * контейнера §2): `hops` — від самого об'єкта до прямо прив'язаного. Невдача
+ * — `cycle`, коли об'єкт сам лежить на циклі; ланцюжок, що лише впирається в
+ * цикл чи в неприв'язану ціль нижче, копій не дає, а звітує той, на чиєму
+ * кроці помилка, — тож кожна діагностика одна.
+ */
+export type BindingChain<O> =
+  | { ok: true; hops: readonly BindingHop<O>[]; container: O }
+  | { ok: false; cycle: boolean }
+
+/**
+ * Один обхід графа для стадій 3 і 4 та контракту: крок кожна резолвить
+ * власним знімком (стадія 3 — ще не зібраним), а правила ланцюжка — тут.
+ * Обхід зупиняється на першому контейнері: роль зовнішнього контейнера не
+ * сягає об'єктів, прив'язаних до внутрішнього (§3).
+ */
+export function bindingChain<O>(
+  start: O,
+  hopOf: (object: O) => BindingHop<O> | undefined,
+  isContainer: (object: O) => boolean
+): BindingChain<O> {
+  const hops: BindingHop<O>[] = []
+  const seen = new Set<O>()
+  for (let current = start; ;) {
+    const hop = hopOf(current)
+    if (hop === undefined) return { ok: false, cycle: false }
+    hops.push(hop)
+    seen.add(current)
+    const { target } = hop
+    if (isContainer(target)) {
+      // Контейнер, прив'язаний до себе прямо, — `rights.container-self`, а
+      // той, до якого ланцюжок повертається через інші об'єкти, — цикл.
+      return target === start
+        ? { ok: false, cycle: hops.length > 1 }
+        : { ok: true, hops, container: target }
+    }
+    if (seen.has(target)) return { ok: false, cycle: target === start }
+    current = target
+  }
+}
+
+/**
+ * Колонка зі значенням прив'язки об'єкта кроку `index` (Р-К1-3): у прямо
+ * прив'язаного — колонка реквізиту, вище — копія, названа колонкою реквізиту
+ * й кінцевою колонкою прямої прив'язки, тож ім'я не залежить від глибини.
+ */
+export function bindingValue(
+  hops: readonly BindingHop<unknown>[],
+  index: number
+): string {
+  const direct = hops[hops.length - 1]!
+  return index === hops.length - 1
+    ? direct.column
+    : carrierCopyName(hops[index]!.column, direct.column)
+}
+
+const BINDING_AT = { pointer: "/containerBinding", field: "containerBinding" }
+
+/** Крок прив'язки за фізичним знімком: резолв носія `containerBinding`. */
+export function bindingHop(
+  object: ParsedObject,
+  ctx: CarrierContext
+): BindingHop<ParsedObject> | undefined {
+  const carrier = bindingOf(object)
+  if (carrier === undefined) return undefined
+  const resolved = resolveCarrier(object, carrier, BINDING_AT, ctx)
+  if (!resolved.ok) return undefined
+  return {
+    object,
+    column: resolved.terminal.field.column,
+    target: carrierTarget(resolved.terminal),
+  }
+}
+
+/** Ланцюжок прив'язки об'єкта за фізичним знімком. */
+export function bindingChainOf(
+  object: ParsedObject,
+  ctx: CarrierContext
+): BindingChain<ParsedObject> {
+  return bindingChain(object, (o) => bindingHop(o, ctx), isRightsContainer)
+}
+
+/**
+ * Прив'язка об'єкта в контракті: контейнер — кінцевий, носій — колонка
+ * реквізиту, а в ланцюжку — копія зі значенням прив'язки цілі (`via`).
+ * `undefined` — ланцюжок не дійшов до контейнера; це звітує стадія 4.
+ */
+export function bindingContract(
+  object: ParsedObject,
+  ctx: CarrierContext
+): { containerId: string; carrier: CarrierContract } | undefined {
+  const chain = bindingChainOf(object, ctx)
+  if (!chain.ok) return undefined
+  const { hops } = chain
+  const [first] = hops
+  const carrier: CarrierContract = {
+    column: first!.column,
+    value: bindingValue(hops, 0),
+  }
+  if (hops.length > 1) {
+    const target = first!.target
+    const table = must(mainTableOf(ctx.physical, must(target.id)))
+    carrier.via = {
+      objectId: must(target.id),
+      table: { schema: table.schema, name: table.name },
+      column: bindingValue(hops, 1),
+    }
+  }
+  return { containerId: must(chain.container.id), carrier }
 }
 
 /**

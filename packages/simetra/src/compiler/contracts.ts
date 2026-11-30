@@ -399,7 +399,10 @@ export interface CarrierContract {
    * носія — `column`, у шляху — його копія (`origin.copyOf`).
    */
   value: string
-  /** Шлях: колонка в основній таблиці цілі першого кроку. */
+  /**
+   * Шлях: колонка в основній таблиці цілі першого кроку; ланцюжок прив'язки —
+   * колонка зі значенням прив'язки цілі (її реквізит чи її копія).
+   */
   via?: { objectId: string; table: QualifiedName; column: string }
 }
 

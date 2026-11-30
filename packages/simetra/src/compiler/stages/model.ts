@@ -58,7 +58,8 @@ import { rightsAdminTables } from "../rights/admin-tables"
 import { identitiesTable } from "../platform/identities"
 import { signalOutboxTable } from "../platform/outbox"
 import { storageTables } from "../platform/storage-tables"
-import { carrierDeclarations } from "../rights/facts"
+import { bindingChain, bindingValue } from "../rights/carriers"
+import { carrierDeclarations, isRightsContainer } from "../rights/facts"
 import { objectKey, type ParsedObject } from "./files"
 import {
   derivedSearchColumn,
@@ -1136,7 +1137,14 @@ class SnapshotBuilder {
   private addCarrierCopies(host: CarrierHost): void {
     const { object, main } = host
     const values: { name: string; type: string }[] = []
-    for (const { carrier, pointer, role } of carrierDeclarations(object)) {
+    for (const { carrier, pointer, field, role } of carrierDeclarations(
+      object
+    )) {
+      if (field === "containerBinding") {
+        const value = this.bindingCopy(object, main, host.scope)
+        if (value !== undefined) values.push(value)
+        continue
+      }
       const headPointer = typeof carrier === "string" ? pointer : `${pointer}/0`
       const head = this.carrierColumn(object, main, headPointer, role)
       if (head === undefined) continue
@@ -1147,24 +1155,13 @@ class SnapshotBuilder {
         if (!key) values.push(head)
         continue
       }
-      const fk = fieldForeignKey(main, head.name)
-      const target =
-        fk === undefined
-          ? undefined
-          : this.tables.find(
-              (t) =>
-                t.schema === fk.references.schema &&
-                t.name === fk.references.table &&
-                t.origin.tabularSectionId === undefined &&
-                t.origin.part === undefined
-            )
-      const targetObject =
-        target === undefined ? undefined : this.byId.get(target.origin.objectId)
+      const found = this.refTarget(main, head.name)
       // Тригер поширення лежав би на прийнятій таблиці (спека прав Рх21).
-      if (targetObject === undefined || isDeclaredTable(targetObject)) continue
+      if (found === undefined) continue
+      const { table: target, object: targetObject } = found
       const tail = this.carrierColumn(
         targetObject,
-        target!,
+        target,
         `${pointer}/1`,
         "rights.carrierPath",
         object.file
@@ -1175,7 +1172,7 @@ class SnapshotBuilder {
         type: tail.type,
       }
       this.addCopy(main, host.scope, copy, {
-        table: { schema: target!.schema, name: target!.name },
+        table: { schema: target.schema, name: target.name },
         column: tail.name,
         through: head.name,
       })
@@ -1192,6 +1189,80 @@ class SnapshotBuilder {
         })
       }
     }
+  }
+
+  /**
+   * Носій прив'язки в основній таблиці (спека прав контейнера §2, Р-К1-7):
+   * пряма прив'язка — сама колонка реквізиту (ключ — без копії), ланцюжок —
+   * копія прив'язки цілі. Граф обходить кроки за індексом посилань стадії 2
+   * й FK вже побудованих таблиць; на циклі, нижче за ним чи без контейнера
+   * носія немає — це звітує стадія 4.
+   */
+  private bindingCopy(
+    object: ParsedObject,
+    main: PendingTable,
+    scope: TableScope | undefined
+  ): { name: string; type: string } | undefined {
+    const hopOf = (o: ParsedObject) => {
+      const table = o === object ? main : mainTableIn(this.tables, o.id)
+      if (table === undefined) return undefined
+      const column = this.carrierColumn(
+        o,
+        table,
+        "/containerBinding",
+        "rights.carrier"
+      )
+      if (column === undefined) return undefined
+      const key =
+        table.primaryKey?.columns.length === 1 &&
+        table.primaryKey.columns[0] === column.name
+      const target = key ? o : this.refTarget(table, column.name)?.object
+      return target === undefined
+        ? undefined
+        : { object: o, column: column.name, target }
+    }
+    const chain = bindingChain(object, hopOf, isRightsContainer)
+    if (!chain.ok) return undefined
+    // Кроки резолвлено за цими таблицями, тож колонки й таблиці в них є.
+    const { hops } = chain
+    const direct = hops[hops.length - 1]!
+    const column = mainTableIn(this.tables, direct.object.id)!.columns.find(
+      (c) => c.name === direct.column
+    )!
+    if (hops.length === 1) return column
+    const target = mainTableIn(this.tables, hops[0]!.target.id)!
+    const copy = { name: bindingValue(hops, 0), type: column.type }
+    this.addCopy(main, scope, copy, {
+      table: { schema: target.schema, name: target.name },
+      column: bindingValue(hops, 1),
+      through: hops[0]!.column,
+    })
+    return copy
+  }
+
+  /**
+   * Ціль FK колонки на основну таблицю об'єкта виду. Прийнята таблиця цілі
+   * не дає: тригер поширення лежав би на ній (спека прав Рх21).
+   */
+  private refTarget(
+    table: PendingTable,
+    column: string
+  ): { table: PendingTable; object: ParsedObject } | undefined {
+    const fk = fieldForeignKey(table, column)
+    const target =
+      fk === undefined
+        ? undefined
+        : this.tables.find(
+            (t) =>
+              t.schema === fk.references.schema &&
+              t.name === fk.references.table &&
+              t.origin.tabularSectionId === undefined &&
+              t.origin.part === undefined
+          )
+    const object =
+      target === undefined ? undefined : this.byId.get(target.origin.objectId)
+    if (object === undefined || isDeclaredTable(object)) return undefined
+    return { table: target!, object }
   }
 
   /**

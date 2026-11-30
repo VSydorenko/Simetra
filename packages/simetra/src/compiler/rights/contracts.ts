@@ -31,6 +31,7 @@ import type { ParsedObject } from "../stages/files"
 import { type ResolvedReference } from "../stages/identity"
 import { elementColumns, kindLabelOf } from "../stages/model"
 import {
+  bindingContract,
   carrierTarget,
   elementField,
   resolveCarrier,
@@ -191,19 +192,13 @@ function rightsContract(
             carrier.via === undefined && carrier.value === authorColumn
         )?.value
       : undefined
-  const bindingCarrier = bindingOf(object)
+  // Контейнер прив'язки — кінцевий у ланцюжку (Р-К1-7): контейнерна роль
+  // бачить вид через нього, а носій рядка — колонка чи копія прив'язки.
   let binding: RightsContract["binding"]
-  if (bindingCarrier !== undefined) {
-    const resolved = resolveCarrier(
-      object,
-      bindingCarrier,
-      { pointer: "/containerBinding", field: "containerBinding" },
-      ctx
-    )
-    if (!resolved.ok) throw new Error("internal: unchecked rights carrier")
-    binding = {
-      containerId: must(carrierTarget(resolved.terminal).id),
-      carrier: resolved.contract,
+  if (bindingOf(object) !== undefined) {
+    binding = bindingContract(object, ctx)
+    if (binding === undefined) {
+      throw new Error("internal: unchecked container binding")
     }
   }
   const access = accessOf(object).map((mapping, index) => {
