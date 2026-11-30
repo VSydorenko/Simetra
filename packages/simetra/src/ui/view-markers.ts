@@ -1,4 +1,4 @@
-import type { RowState } from "../data/store/types"
+import type { RowState } from "simetra/data/react"
 
 /**
  * Маркери стану подання (спека «Споживач поза монорепо» §5.5): документований

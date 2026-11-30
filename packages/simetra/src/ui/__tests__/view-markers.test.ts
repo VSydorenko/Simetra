@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { RowState } from "../../data/store/types"
+import type { RowState } from "simetra/data/react"
 import { viewMarkers, viewStateOf, writesOf } from "../view-markers"
 
 const rows = (...states: RowState[]) => states.map((state) => ({ state }))
