@@ -86,7 +86,7 @@ const MEMBER_SECTION = {
 
 const INVITE_ADMIN_ID = "00000000-0000-4000-8000-000000007610"
 
-// Адміністратор прав без ролі власника, що може видавати: `update` учасника й
+// Адміністратор прав без ролі власника, що може видавати: `create`/`update` учасника й
 // `administerRights` на ролях і призначеннях скоупу, `read` задач — рівно права
 // ролі `TaskViewer`, яку він видає; `fullAccess` у нього немає. Контейнерна
 // роль `ProjectWriter` (`create`/`update` задач у проєкті) — понад його права.
@@ -104,7 +104,11 @@ const ISSUERS: Layer = {
           ["read", "administerRights"],
           "any"
         ),
-        grant(objects(["Catalog", "OrgMember"]), ["read", "update"], "any"),
+        grant(
+          objects(["Catalog", "OrgMember"]),
+          ["read", "create", "update"],
+          "any"
+        ),
         grant(objects(["Document", "Task"]), ["read"], "any"),
       ],
     }
@@ -852,8 +856,8 @@ describe("invitations: membership rules of the effects trigger", () => {
   })
 
   // І2: видавець поручається за набір видачі ⊆ своїх прав початку
-  // транзакції; стан «до» — порожній, тож окрема повторна видача учасника з
-  // роллю власника адміністратором прав без неї — `escalation`.
+  // транзакції; стан «до» — порожній, тож перша видача учасника з роллю
+  // власника адміністратором прав без неї — `escalation`.
   it("judges the issue set against the issuer's rights", async () => {
     const pass = { completed: [expect.anything()] }
     expect(
@@ -910,6 +914,75 @@ describe("invitations: membership rules of the effects trigger", () => {
       await steps("inviter", [issue("dormant-pending@A", secret().hash)])
     ).toEqual({
       completed: [expect.anything()],
+      refusal: {
+        code: "42501",
+        message: "command.forbidden",
+        detail: "escalation",
+      },
+    })
+  })
+
+  // І2 на повторній видачі: запис уже є (посаджено), видача адміністратором
+  // прав без ролі власника йде гілкою `reissued`, і стан «до» ключа той самий
+  // порожній — `escalation`, а не «до = після».
+  it("judges a reissue against the issuer's rights", async () => {
+    await isolated("reissue_escalation", async () => {
+      await invite(key("owner-pending@A"))
+      expect(
+        await steps("inviter", [
+          issue("owner-pending@A", secret().hash),
+          {
+            check: (c) =>
+              c
+                .query(
+                  `SELECT event FROM simetra.invitation_journal WHERE member = $1 ORDER BY seq`,
+                  [key("owner-pending@A")]
+                )
+                .then((r) => r.rows),
+          },
+        ])
+      ).toEqual({
+        completed: [expect.anything(), [{ event: "reissued" }]],
+        refusal: {
+          code: "42501",
+          message: "command.forbidden",
+          detail: "escalation",
+        },
+      })
+    })
+  })
+
+  // І2 у пакеті: адміністратор прав (не власник) створює учасника, дає йому
+  // роль власника й видає запрошення одним пакетом — `escalation`. Ключ
+  // `assignment` того самого пакета відмовляє теж, тож кейс тримає пакетний
+  // шлях загалом, а не лише ключ `invitation`.
+  it("refuses a batch by an issuer that creates a member with the owner role", async () => {
+    const member = randomUUID()
+    const assignment = randomUUID()
+    ids["inviter-batch@A"] = member
+    expect(
+      await steps("inviter", [
+        create({ id: member, org_id: key("A") }),
+        {
+          context: context(
+            "administerRights",
+            "org_role_assignments",
+            assignment
+          ),
+          sql: "SELECT public.org_role_assignments_save($1::jsonb, NULL, NULL) AS r",
+          params: [
+            JSON.stringify({
+              id: assignment,
+              org_id: key("A"),
+              subject: member,
+              archetype: ORG_ADMIN_ID,
+            }),
+          ],
+        },
+        issue("inviter-batch@A", secret().hash),
+      ])
+    ).toEqual({
+      completed: [expect.anything(), expect.anything(), expect.anything()],
       refusal: {
         code: "42501",
         message: "command.forbidden",
@@ -1000,6 +1073,70 @@ describe("invitations: membership rules of the effects trigger", () => {
       },
     ])
     expect(result).toEqual({ completed: [], refusal: rightsContext })
+  })
+
+  /** Прямий виклик функції запису під контекстом `action` на учасника. */
+  const put = (member: string, action = "update"): CommandStep => ({
+    context: context(action, MEMBER, key(member)),
+    sql: "SELECT simetra.invitation_put($1, $2) AS r",
+    params: [key(member), secret().hash],
+  })
+
+  // Кожна відмова функції запису — від власника (усі інші умови пройдено),
+  // тож відмову дає рівно ця умова. Дія контексту — лише `update`.
+  it("refuses a direct put under an action other than update", async () => {
+    expect(
+      await steps("root", [put("viewer-pending@A", "acceptInvitation")])
+    ).toEqual({ completed: [], refusal: rightsContext })
+  })
+
+  // Транзакцію закріплено за іншим актором (його заголовок знімка) — та
+  // сама відмова, що в тригера знімка: права початку були б чужі.
+  it("refuses a direct put in a transaction of another actor", async () => {
+    expect(
+      await steps("root", [
+        {
+          check: (c) =>
+            c.query(
+              `INSERT INTO simetra.rights_tx_header (xid, fact, actor) VALUES (txid_current(), 'scopes', $1)`,
+              [key("inviter")]
+            ),
+        },
+        put("viewer-pending@A"),
+      ])
+    ).toEqual({ completed: [expect.anything()], refusal: rightsContext })
+  })
+
+  // Повз ядро: учасник із користувачем — не той, що очікує, і функція запису
+  // відмовляє сама, а не покладається на `invitation.not-pending` ядра.
+  it("refuses a direct put for a member that is not pending", async () => {
+    expect(await steps("root", [put("other@A")])).toEqual({
+      completed: [],
+      refusal: rightsContext,
+    })
+  })
+
+  // Запис іншого виду з тим самим id учасника (id задає клієнт) не
+  // замінюється: інакше один секрет витіснив би запрошення іншого виду.
+  it("refuses a direct put over a record of another kind", async () => {
+    expect(
+      await steps("root", [
+        {
+          check: (c) =>
+            c.query(
+              `INSERT INTO simetra.invitations (member, scope_kind_id, scope, secret_hash, assignments, issued_by, expires_at) VALUES ($1, $2, $3, $4, '[]', $5, now() + interval '1 hour')`,
+              [
+                key("viewer-pending@A"),
+                randomUUID(),
+                key("A"),
+                secret().hash,
+                key("root"),
+              ]
+            ),
+        },
+        put("viewer-pending@A"),
+      ])
+    ).toEqual({ completed: [expect.anything()], refusal: rightsContext })
   })
 
   // Функція запису звіряє контекст сама: прямий виклик під контекстом
