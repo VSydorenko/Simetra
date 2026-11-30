@@ -134,9 +134,14 @@ describe("invitation acceptance: commit and concurrency", () => {
           ["delta", { custom_role: "delta-role" }],
           ["global", { archetype: TASK_VIEWER_ID }],
           ["racing", { custom_role: "race-role" }],
+          ["reissued", { archetype: TASK_VIEWER_ID }],
         ] as const
         await seedUnderMaintenance(owner, async () => {
-          for (const user of ["root", ...pending.map(([name]) => name)])
+          for (const user of [
+            "root",
+            "removed",
+            ...pending.map(([name]) => name),
+          ])
             ids[user] = await signUp(owner)
           ids.A = randomUUID()
           ids.project = randomUUID()
@@ -193,6 +198,8 @@ describe("invitation acceptance: commit and concurrency", () => {
             await member(`${name}@A`, null)
             await assign(`${name}@A`, row)
           }
+          // Без призначень: видалення учасника з призначенням FK не пускає.
+          await member("removed@A", null)
         })
 
         /** Видача власником скоупу — своя закомічена транзакція. */
@@ -481,6 +488,71 @@ describe("invitation acceptance: commit and concurrency", () => {
             )
           })
           expect(await failureOf(one.query("COMMIT"))).toMatchObject(ESCALATION)
+        }
+
+        // Порядок замків: перевидача й видалення учасника беруть учасника,
+        // потім запис (ядро, тригер існування). Сесія два тримає учасника
+        // замком ядра, прийняття старим секретом чекає на нього, далі сесія
+        // два доходить до запису й фіксується. Один порядок на всіх шляхах —
+        // без взаємного блокування (40P01): перевидача замінила запис, тож
+        // старий секрет — `unknown`; видалення прибрало учасника —
+        // `member-gone`.
+        for (const [name, action, lock, finish, reason] of [
+          [
+            "reissued",
+            "update",
+            "FOR NO KEY UPDATE",
+            async () => {
+              const s = invitationSecret()
+              secrets.push(s)
+              await two.query(
+                `SELECT public.${MEMBER}_invitation_issue($1, $2)`,
+                [key("reissued@A"), s.hash]
+              )
+            },
+            "unknown",
+          ],
+          [
+            "removed",
+            "delete",
+            "FOR UPDATE",
+            async () => {
+              await two.query(
+                `SELECT public.${MEMBER}_delete($1, (SELECT version FROM public.${MEMBER} WHERE id = $1))`,
+                [key("removed@A")]
+              )
+            },
+            "member-gone",
+          ],
+        ] as const) {
+          const secret = await issue(`${name}@A`)
+          await begin(two, as("root"), {
+            action,
+            object: MEMBER,
+            root: key(`${name}@A`),
+          })
+          await two.query(
+            `SELECT 1 FROM public.${MEMBER} WHERE id = $1 ${lock}`,
+            [key(`${name}@A`)]
+          )
+          const pid = await pidOf(one)
+          const answer = accept(one, name, secret)
+          await waitingOn(pid)
+          expect(
+            await failureOf(
+              (async () => {
+                await finish()
+                await two.query("COMMIT")
+              })()
+            )
+          ).toBeUndefined()
+          expect(await answer).toEqual({ outcome: "failed", reason })
+          await one.query("COMMIT")
+          const attempts = await owner.query(
+            `SELECT event, reason FROM simetra.invitation_journal WHERE actor = $1 ORDER BY seq`,
+            [key(name)]
+          )
+          expect(attempts.rows).toEqual([{ event: "failed", reason }])
         }
 
         // Секрет не потрапляє ні у відповіді, ні в журнал, ні в записи; хеш —

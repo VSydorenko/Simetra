@@ -124,6 +124,14 @@ export function invitationAcceptFunction(
         `  ${gone}`,
         ...failed("member-gone", record).map((l) => `  ${l}`),
         "END IF;",
+        // Запис — лише після учасника: перевидача й видалення учасника беруть
+        // учасника, потім запис (ядро, тригер існування); зворотний порядок
+        // тут дав би взаємне блокування. Перевидача, що чекала на учасника,
+        // запис уже замінила — старий секрет тепер невідомий.
+        `PERFORM 1 FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.secret_hash = p_hash FOR UPDATE;`,
+        "IF NOT FOUND THEN",
+        ...failed("unknown", null).map((l) => `  ${l}`),
+        "END IF;",
         // (5) Замки, потім звірка з набором видачі тією самою формою.
         ...issueSetLocks(kind.catalog, physical, style, "v_member", "v_scope"),
         `IF ${changed} THEN`,
@@ -193,8 +201,9 @@ export function invitationAcceptFunction(
     `IF (SELECT count(*) FROM ${qualified(INVITATION_JOURNAL_TABLE)} j WHERE j.actor = v_actor AND j.event = 'failed' AND j.at > now() - interval '1 hour') >= ${INVITATION_FAILED_LIMIT} THEN`,
     `  ${answer("rate-limited", "rate-limited")}`,
     "END IF;",
-    // (3) Запис за хешем.
-    `SELECT i.member, i.scope_kind_id, i.scope, i.assignments, i.expires_at INTO v_member, v_kind, v_scope, v_assignments, v_expires FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.secret_hash = p_hash FOR UPDATE;`,
+    // (3) Запис за хешем — без замка: замок запису береться після замка
+    // учасника (крок 4), у порядку решти шляхів.
+    `SELECT i.member, i.scope_kind_id, i.scope, i.assignments, i.expires_at INTO v_member, v_kind, v_scope, v_assignments, v_expires FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.secret_hash = p_hash;`,
     "IF NOT FOUND THEN",
     ...failed("unknown", null).map((l) => `  ${l}`),
     "END IF;",
