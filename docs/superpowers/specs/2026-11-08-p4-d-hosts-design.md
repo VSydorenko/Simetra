@@ -490,6 +490,11 @@ user.isAnonymous === true }`, `sub` — нижнім регістром. `is_ano
 Server Function з результатом дає лише **e2e-збірка**
 шаблону через `#instrument` (§8.2), не production.
 
+Маркери стану подання для тестів застосунку — `data-hydrated` на `<html>`
+(ставить T6), `data-view-state` і `data-writes` на кожному `[data-region]`
+(ставлять хости T5) — є й у production-збірці; значення й власники —
+[спека споживача поза монорепо](2026-11-30-consumer-outside-monorepo-design.md) §5.5.
+
 ## 6. Маршрути й навігація (T6)
 
 - **Інтерфейс навігації** — T5: `NavigationAdapter { openCard(object, key),
