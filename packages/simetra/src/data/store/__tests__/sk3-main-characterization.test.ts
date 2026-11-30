@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
 import { coreInternals, type SyncState, type SyncTarget } from "../core"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
-import type { ViewSnapshot, ViewSpec } from "../types"
+import type { ViewHandle, ViewSnapshot, ViewSpec } from "../types"
 import {
   S,
   TASK,
   key,
   seed,
   isCard,
+  isKeys,
   isSection,
   settle,
   setup,
@@ -407,22 +408,29 @@ describe("disown of one of several owners of a key", () => {
 })
 
 /*
- * ROW 20 (§5.14): «ціль відстала від шапки». На `main` вимога живе в
- * предикаті, що порівнює ревізію шапки з `readRevision`, а той рухається на
- * СТАРТІ спроби: збій чи відкинуте читання знімають вимогу без застосованого
- * завантаження. Ці блоки змінює частина Г (вимога збережена).
+ * ROW 20 (§5.14), після частини Г: «ціль відстала від шапки» — збережена
+ * вимога. На `main` вона жила в предикаті, а ревізію шапки той тримав зі
+ * СТАРТУ спроби: збій чи відкинуте читання знімали вимогу без застосованого
+ * завантаження. Тепер вимога стоїть, поки її не зніме осідання з доказом
+ * (застосоване завантаження цілі чи чуже читання, після якого ціль повна), або
+ * поки її не заберуть разом із ціллю; власний `commit` збою читати вдруге не
+ * змушує, а нова зміна шапки — змушує.
  */
-describe("ROW 20 on main: the requirement «target behind header» after a failed or discarded attempt", () => {
+describe("ROW 20: the requirement «target behind header» stands until a proof or the release of the target", () => {
+  const lists = new WeakMap<Loaded, ViewHandle>()
   /** Зміна шапки, яка лишає ціль неповною за `cardStale` / `sectionStale`. */
   const headerChange: Record<string, (h: Loaded) => Promise<void>> = {
     // Новіше читання списком піднімає версію рядка: ліниве поле картки старе.
     card: async (h) => {
-      const list = h.core.view(keysView)
-      watch(list)
-      await settle()
-      h.fake.deliverAll()
-      await settle()
-      h.fake.edit(TASK, key(1), { title: "newer" })
+      const list = lists.get(h) ?? h.core.view(keysView)
+      if (!lists.has(h)) {
+        lists.set(h, list)
+        watch(list)
+        await settle()
+        h.fake.deliverAll()
+        await settle()
+      }
+      h.fake.edit(TASK, key(1), { title: `newer ${h.fake.requests.length}` })
       list.refresh()
       await settle()
       h.fake.take().answer()
@@ -439,6 +447,7 @@ describe("ROW 20 on main: the requirement «target behind header» after a faile
   }
 
   const REQUESTS: Record<string, number> = { card: 4, section: 2 }
+  const BEHIND = ["target-behind-header"]
   const probe = (h: Loaded) => ({
     requirements: requirementsOf(h, h.spec),
     flights: stateOf(h, h.spec)?.flights.map((f) => f.kind),
@@ -449,7 +458,7 @@ describe("ROW 20 on main: the requirement «target behind header» after a faile
     expect(probe(h)).toEqual({ requirements: [], flights: [], requests: 1 })
     write(h, (w) => w.hide(TASK, [key(1)]))
     expect(probe(h)).toEqual({
-      requirements: ["target-behind-header"],
+      requirements: BEHIND,
       flights: [],
       requests: 1,
     })
@@ -457,47 +466,177 @@ describe("ROW 20 on main: the requirement «target behind header» after a faile
 
   for (const name of ["card", "section"]) {
     const [spec, lines] = specs[name]!
-    it(`ROW 20 ${name}: the failure of the load drops the requirement`, async () => {
+    const read = target[name as "card"]
+    /** Ціль після зміни шапки й збою завантаження (тримач — підписник). */
+    const failed = async () => {
+      const h = await loaded(spec, { mode: "manual" }, lines)
+      await headerChange[name]!(h)
+      await settle()
+      h.fake.take(read).fail("command.unavailable")
+      await settle()
+      return h
+    }
+
+    it(`ROW 20 ${name}: the failure of the load keeps the requirement, and the failure itself starts no read`, async () => {
       const h = await loaded(spec, { mode: "manual" }, lines)
       await headerChange[name]!(h)
       await settle()
       const flying = probe(h)
-      h.fake.take(target[name as "card"]).fail("command.unavailable")
+      h.fake.take(read).fail("command.unavailable")
       await settle()
       expect({
         flying,
         failed: probe(h),
         status: h.handle.getSnapshot().status,
       }).toEqual({
-        // Спроба стартом уже зсунула `readRevision`: вимоги немає й до збою.
         flying: {
-          requirements: [],
+          requirements: BEHIND,
           flights: ["load"],
           requests: REQUESTS[name],
         },
-        failed: { requirements: [], flights: [], requests: REQUESTS[name] },
+        failed: {
+          requirements: BEHIND,
+          flights: [],
+          requests: REQUESTS[name],
+        },
         status: "error",
       })
     })
 
-    it(`ROW 20 ${name}: the load discarded by the epoch of versions drops the requirement`, async () => {
+    it(`ROW 20 ${name}: the load discarded by the epoch of versions keeps the requirement`, async () => {
       const h = await loaded(spec, { mode: "manual" }, lines)
       await headerChange[name]!(h)
       await settle()
       const flying = probe(h)
+      // Епоха EA покинута: відповідь спроби, що летить, відкидається й чекає
+      // повтору після паузи (політом пауза не є).
+      const abandon = (epoch: string) =>
+        h.core.commit(
+          (w) =>
+            void w.apply(
+              TASK,
+              { rows: [], absent: [] },
+              h.core.readEpoch(),
+              epoch
+            ),
+          h.core.token()
+        )
+      abandon("a".repeat(64))
+      abandon("b".repeat(64))
       h.fake.epoch = "a".repeat(64)
-      h.fake.deliverAll()
+      h.fake.take(read).answer()
       await settle()
       expect({ flying, discarded: probe(h) }).toEqual({
         flying: {
-          requirements: [],
+          requirements: BEHIND,
           flights: ["load"],
           requests: REQUESTS[name],
         },
-        discarded: { requirements: [], flights: [], requests: REQUESTS[name] },
+        discarded: {
+          requirements: BEHIND,
+          flights: [],
+          requests: REQUESTS[name],
+        },
+      })
+    })
+
+    it(`ROW 20 ${name}: a new change of the header after the failure reads the target again, and the applied load lifts the requirement`, async () => {
+      const h = await failed()
+      await headerChange[name]!(h)
+      await settle()
+      const again = probe(h)
+      h.fake.take(read).answer()
+      await settle()
+      expect({ again, lifted: probe(h) }).toEqual({
+        again: {
+          requirements: BEHIND,
+          flights: ["load"],
+          requests: REQUESTS[name] + (name === "card" ? 2 : 1),
+        },
+        lifted: {
+          requirements: [],
+          flights: [],
+          requests: REQUESTS[name] + (name === "card" ? 2 : 1),
+        },
+      })
+    })
+
+    it(`ROW 20 ${name}: the release of the holder keeps the requirement until the target goes with it`, async () => {
+      const h = await failed()
+      h.watched.unsubscribe()
+      await vi.advanceTimersByTimeAsync(500)
+      const held = probe(h)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect({ held, released: stateOf(h, spec) }).toEqual({
+        held: {
+          requirements: BEHIND,
+          flights: [],
+          requests: REQUESTS[name],
+        },
+        released: undefined,
+      })
+    })
+
+    it(`ROW 20 ${name}: the purge of the owner key keeps the requirement and reads nothing`, async () => {
+      const h = await failed()
+      write(h, (w) => w.purge(TASK, { keys: [key(1)] }))
+      await settle()
+      expect(probe(h)).toEqual({
+        requirements: BEHIND,
+        flights: [],
+        requests: REQUESTS[name],
       })
     })
   }
+
+  it("ROW 20 card: the system re-read does not lift the requirement, the load applied after it does", async () => {
+    const h = await loaded(cardView, { mode: "manual" })
+    await headerChange.card!(h)
+    await settle()
+    const load = h.fake.take(isCard)
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    h.fake.take(isKeys).answer()
+    await settle()
+    const rereadApplied = probe(h)
+    load.answer()
+    await settle()
+    expect({ rereadApplied, lifted: probe(h).requirements }).toEqual({
+      rereadApplied: {
+        requirements: BEHIND,
+        flights: ["load"],
+        requests: REQUESTS.card! + 1,
+      },
+      lifted: [],
+    })
+  })
+
+  it("ROW 20 card: a target made complete by the read of another view needs no read of its own", async () => {
+    // Картку без слухача тримає лише `preload`: вимога стоїть без читання (рядок 17).
+    const h = await loaded(cardView, { mode: "manual" })
+    h.watched.unsubscribe()
+    await headerChange.card!(h)
+    await settle()
+    const before = {
+      requirements: requirementsOf(h, cardView),
+      requests: h.fake.requests.length,
+    }
+    // Те саме читання картки іншим виглядом (з `include`) робить ціль повною.
+    watch(h.core.view({ ...cardView, include: ["org"] }))
+    await settle()
+    h.fake.take(isCard).answer()
+    await settle()
+    expect({
+      before,
+      after: {
+        requirements: requirementsOf(h, cardView),
+        requests: h.fake.requests.length,
+      },
+    }).toEqual({
+      before: { requirements: BEHIND, requests: before.requests },
+      after: { requirements: [], requests: before.requests + 1 },
+    })
+  })
 })
 
 /*

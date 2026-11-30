@@ -2677,7 +2677,9 @@ export function createCore(options: {
         requirements.push({ kind: "hydration-trust", epoch: hydrationEpoch })
       if (narrowing.has(s) || beforeFirstViews.has(s))
         requirements.push({ kind: "access-narrowed" })
-      if (registry.behindHeader(s))
+      // Вимога лишається з ціллю, що її тримає `purge` (рядок 20): читати
+      // `purged` ціль не можна, але вимога йде з нею, коли її відпущено.
+      if (requirementOf(state, "target-behind-header") !== undefined)
         requirements.push({ kind: "target-behind-header" })
       const flights: SyncFlight[] = []
       // У паузі повтору відкинутого завантаження читання немає: це строк, а не

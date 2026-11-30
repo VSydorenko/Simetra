@@ -1563,6 +1563,9 @@ export async function revalidateViews(
       const again = settleTarget(entry.s, flight, outcome, failure, {
         readFailed: entry.failure !== undefined,
         ...(entry.report === undefined ? {} : { report: entry.report }),
+        ...(outcome === "applied"
+          ? { covered: ctx.registry.covered(entry.s) }
+          : {}),
       })
       if (outcome === "applied" && again)
         entry.verdict.again = repeatOf(flight, "R18")

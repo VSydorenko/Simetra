@@ -32,6 +32,7 @@ const behind = (since: number, barrier = false): Requirement => ({
   kind: "target-behind-header",
   since,
   barrier,
+  tried: undefined,
 })
 const ownerHeader = (since: number, mark = 1): Requirement => ({
   kind: "owner-header",
@@ -135,6 +136,49 @@ describe("TargetState: політ осів — вимоги", () => {
     expect(kinds(settleFlight(state, settle({ flight: "load" })))).toEqual([])
     expect(kinds(settleFlight(state, settle({ flight: "reread" })))).toEqual([
       "target-behind-header",
+    ])
+  })
+
+  it("шапка: збій і відкинуте власного завантаження вимоги не знімають, а пам'ятають ревізію й епоху старту спроби", () => {
+    const state = withReqs(behind(5))
+    for (const outcome of ["failed", "discarded-by-epoch"] as SettleOutcome[]) {
+      const next = settleFlight(
+        state,
+        settle({
+          outcome,
+          evidence: undefined,
+          headerRevision: 4,
+          epoch: 7,
+        })
+      )
+      expect(next.requirements).toEqual([
+        { ...behind(5), tried: { revision: 4, start: 7 } },
+      ])
+    }
+  })
+
+  it("шапка: спроба не пам'ятається, коли її не власний політ, не завантаження чи вимога бар'єра; повторна постановка її не забуває", () => {
+    const failed = (over: Partial<SettleInput>) =>
+      settle({
+        outcome: "failed",
+        evidence: undefined,
+        headerRevision: 4,
+        epoch: 7,
+        ...over,
+      })
+    expect(
+      settleFlight(withReqs(behind(5)), failed({ own: false })).requirements
+    ).toEqual([behind(5)])
+    expect(
+      settleFlight(withReqs(behind(5)), failed({ flight: "reread" }))
+        .requirements
+    ).toEqual([behind(5)])
+    expect(
+      settleFlight(withReqs(behind(5, true)), failed({})).requirements
+    ).toEqual([behind(5, true)])
+    const tried = settleFlight(withReqs(behind(5)), failed({}))
+    expect(addRequirement(tried, behind(6)).requirements).toEqual([
+      { ...behind(6), tried: { revision: 4, start: 7 } },
     ])
   })
 
@@ -468,19 +512,13 @@ describe("TargetState: політ осів — доказ, строк, місц�
     ).toMatchObject({ gen: 3, flight: 1, trailing: { reason: "mount" } })
   })
 
-  it("доказ на старті спроби (рядок 20 main) — лише з proofAtStart і ревізією шапки", () => {
-    const base = loading()
-    expect(attempt(base, 10, { headerRevision: 4 })).toMatchObject({
+  it("старт спроби доказу шапки не пише: ревізію шапки лише несе запис польоту (рядок 20)", () => {
+    const started = attempt(loading(), 10, { headerRevision: 4 })
+    expect(started).toMatchObject({
+      flightRevision: 4,
       readRevision: undefined,
       readStart: undefined,
     })
-    expect(attempt(base, 10, { proofAtStart: true })).toMatchObject({
-      readRevision: undefined,
-      readStart: undefined,
-    })
-    expect(
-      attempt(base, 10, { headerRevision: 4, proofAtStart: true })
-    ).toMatchObject({ readRevision: 4, readStart: 10 })
   })
 
   it("місце польоту займають без епохи: епоху старту дає перша спроба", () => {
