@@ -362,11 +362,13 @@ describe("templateState", () => {
 
 /**
  * Порт-пастка: відповідає на запити за шматком SQL і записує все, що йшло.
- * Адреса з'єднання тут — його назва.
+ * Адреса з'єднання тут — його назва. `available` — чи сервер пропонує
+ * `plpgsql_check` у `pg_available_extensions`.
  */
 function trapPort(
   answers: (sql: string) => Record<string, unknown>[],
-  version = { num: 170000, version: "17.0" }
+  version = { num: 170000, version: "17.0" },
+  available = true
 ) {
   const calls: {
     kind: "transaction" | "statement"
@@ -386,7 +388,9 @@ function trapPort(
       return fn({
         query: (async (sql: string) => {
           call.sql.push(sql)
-          return sql.includes("server_version_num") ? [version] : answers(sql)
+          if (sql.includes("server_version_num")) return [version]
+          if (sql.includes("pg_available_extensions")) return [{ available }]
+          return answers(sql)
         }) as never,
         extract: () => Promise.reject(new Error("no extract")),
       })
@@ -859,6 +863,117 @@ describe("ensurePostgresCluster", () => {
         ])
       }
     )
+  })
+
+  // Пакета розширення на сервері немає (спека профілю §3.4): відмова фази
+  // читання, що називає розширення, замість сирого `CREATE EXTENSION`
+  describe("the extension the write phase installs", () => {
+    const empty = (sql: string) =>
+      sql.includes("session_user") ? [{ ok: true, database: "x" }] : []
+
+    it("refuses before it writes when the server does not offer it", async () => {
+      const { dbs, calls } = trapPort(empty, undefined, false)
+      expect(await ensurePostgresCluster(dbs, conns, set)).toEqual({
+        ok: false,
+        error: [
+          expect.objectContaining({
+            code: "roles.extension-unavailable",
+            params: { extension: "plpgsql_check" },
+          }),
+        ],
+      })
+      expect(calls.filter((c) => c.kind === "statement")).toEqual([])
+      expect(calls.filter((c) => c.end === "commit")).toEqual([])
+    })
+
+    // Розширення вже стоїть у цілі й у запечатаному шаблоні: ставити нічого,
+    // і доступність серверу не потрібна
+    it("does not ask for it when the target and the sealed template have it", async () => {
+      const { dbs, calls } = trapPort(presentCluster(), undefined, false)
+      expect(await ensurePostgresCluster(dbs, conns, set)).toMatchObject({
+        ok: true,
+      })
+      expect(calls.flatMap((c) => c.sql).join("\n")).not.toContain(
+        "pg_available_extensions"
+      )
+    })
+  })
+
+  // Паролі розробника: лише ролям, які створив цей виклик, у транзакції
+  // створення; наявна роль свого пароля не змінює
+  describe("passwords of the login roles it creates", () => {
+    const secret = "s3cr'et\\x"
+    const passwords = new Map([
+      [set.owner, secret],
+      [set.auth, secret],
+      ...set.roles.login.map((l) => [l.name, secret] as const),
+    ])
+    // Наявна лише роль `auth`: решту виклик створює
+    const authOnly = () => {
+      const present = presentCluster()
+      return trapPort((sql) => {
+        if (sql.includes("session_user")) return [{ ok: true, database: "x" }]
+        if (sql.includes("WITH RECURSIVE reach"))
+          return present(sql).filter((r) => r.name === set.auth)
+        return []
+      })
+    }
+
+    it("sets them in the creating transaction, only on the roles it creates", async () => {
+      const { dbs, calls } = authOnly()
+      const result = await ensurePostgresCluster(dbs, conns, set, {
+        passwords,
+      })
+      const created = [set.owner, ...set.roles.login.map((l) => l.name)]
+      expect(result).toMatchObject({
+        ok: true,
+        value: { passwords: created },
+      })
+      const roleTx = calls.find(
+        (c) =>
+          c.end === "commit" &&
+          c.sql.some((q) =>
+            q.startsWith(`CREATE ROLE ${quoteIdent(set.owner)}`)
+          )
+      )!
+      const alters = roleTx.sql.filter((q) => q.includes(" PASSWORD "))
+      expect(alters).toEqual(
+        created.map(
+          (role) => `ALTER ROLE ${quoteIdent(role)} PASSWORD E's3cr''et\\\\x'`
+        )
+      )
+      // Пароль стоїть після `CREATE ROLE` своєї ролі
+      expect(
+        roleTx.sql.indexOf(alters[0]!) >
+          roleTx.sql.findIndex((q) =>
+            q.startsWith(`CREATE ROLE ${quoteIdent(set.owner)}`)
+          )
+      ).toBe(true)
+      // Секрет не виходить у результат
+      expect(JSON.stringify(result)).not.toContain("s3cr")
+    })
+
+    it("sets none when every role is present", async () => {
+      const { dbs, calls } = trapPort(presentCluster())
+      const result = await ensurePostgresCluster(dbs, conns, set, {
+        passwords,
+      })
+      expect(result).toMatchObject({ ok: true })
+      expect(result.ok && result.value.passwords).toBeUndefined()
+      expect(
+        calls.flatMap((c) => c.sql).filter((q) => q.includes("PASSWORD"))
+      ).toEqual([])
+    })
+
+    it("throws on a password for a role that is not a login role of the set", async () => {
+      const { dbs, calls } = trapPort(presentCluster())
+      await expect(
+        ensurePostgresCluster(dbs, conns, set, {
+          passwords: new Map([[set.request[0]!, secret]]),
+        })
+      ).rejects.toThrow(/not a login role of the set/)
+      expect(calls).toEqual([])
+    })
   })
 })
 

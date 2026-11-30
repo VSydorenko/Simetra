@@ -149,11 +149,11 @@ export {
   FUNCTION_SCOPE_SQL,
   newFunctionErrors,
   planFunctionChecks,
-  plpgsqlCheckInstalled,
   PLPGSQL_CHECK_MODES,
   PlpgsqlCheckUnavailable,
   readBlindFunctions,
   readPlpgsqlCheckMode,
+  readPlpgsqlCheckPresence,
   readPlpgsqlErrors,
   readValidatorErrors,
   UNAPPLIED_FUNCTION_SETTINGS,
@@ -161,6 +161,7 @@ export {
   type CheckResult,
   type FunctionError,
   type PlpgsqlCheckMode,
+  type PlpgsqlCheckPresence,
 } from "./function-checks"
 export {
   APPLY_ADVISORY_LOCK,
@@ -178,6 +179,7 @@ export {
   ENGINE_SESSION_TIMEOUTS,
   ensurePostgresCluster,
   postgresClusterSet,
+  type PostgresClusterOptions,
   type PostgresClusterOutcome,
   type PostgresClusterResult,
   type PostgresClusterSet,

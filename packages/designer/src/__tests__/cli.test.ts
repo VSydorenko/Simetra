@@ -5,7 +5,7 @@ import { runCommand } from "citty"
 import pg from "pg"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { TOOL_PIPELINE } from "./helpers/budget"
-import { commandByName, runTool, toolCommand } from "../cli/command"
+import { commandByName, runTool, toCliArgs, toolCommand } from "../cli/command"
 import { cliInput } from "../cli/input"
 import { renderResult } from "../cli/render"
 import type {
@@ -302,11 +302,29 @@ describe("cli adapter", TOOL_PIPELINE, () => {
     await expect(
       cliInput(tool("diff"), { _: [], tables: "a,,b" }, noStdin)
     ).rejects.toThrow("--tables expects a comma-separated list")
-    // `simetra roles` — без JSON: інструмент нічого не бере на вхід
+    // `simetra roles` — без JSON: єдиний вхід — прапорець паролів розробника
     expect(await cliInput(tool("roles"), { _: [] }, noStdin)).toEqual({
       input: {},
       dirs: ["./metadata"],
     })
+    expect(
+      await cliInput(
+        tool("roles"),
+        { _: ["meta"], "dev-passwords": true },
+        noStdin
+      )
+    ).toEqual({ input: { devPasswords: true }, dirs: ["meta"] })
+  })
+
+  it("declares --dev-passwords on roles only and passes it on", () => {
+    for (const t of TOOLS)
+      expect("dev-passwords" in (toolCommand(t).args ?? {}), t.name).toBe(
+        t.name === "roles"
+      )
+    // Неперенесений прапорець citty мовчки загубив би
+    expect(toCliArgs({ _: [], "dev-passwords": true })["dev-passwords"]).toBe(
+      true
+    )
   })
 
   it("database flags exist only on database tools", () => {
