@@ -22,6 +22,7 @@ import {
 } from "../fields"
 import { useMessage, type MessageKey } from "../messages"
 import { useNavigation } from "../navigation"
+import { viewMarkers } from "../view-markers"
 import { displayState, stateMessageKey } from "../list/state-cell"
 import { useCardDraft, type CardDraft } from "./use-card-draft"
 
@@ -356,6 +357,7 @@ function CardBody(props: CardHostProps): ReactElement {
       "data-key": id,
       "data-state": row === undefined ? undefined : displayState(row),
       "data-draft": draft.state,
+      ...viewMarkers(card.status, row === undefined ? [] : [row]),
     },
     createElement(
       "div",
