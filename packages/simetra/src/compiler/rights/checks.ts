@@ -137,6 +137,9 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
             {
               action: action.name,
               kind: object.kind,
+              reason: PLATFORM_ACTIONS.has(action.name)
+                ? "platform"
+                : "standard",
             }
           )
         )

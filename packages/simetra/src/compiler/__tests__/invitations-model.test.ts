@@ -310,25 +310,36 @@ describe("delete of the membership catalog", () => {
 // Дія з'являється на довіднику членства лише з ключем проєкту, тож кастомна
 // дія з тим самим словом заборонена на будь-якому об'єкті й без ключа.
 it.each([
-  ["the membership catalog", MEMBER_FILE],
-  ["another catalog", PROJECT_CATALOG_FILE],
-])(
+  ["the membership catalog", MEMBER_FILE, []],
+  [
+    "the membership catalog of a kind with invitations",
+    MEMBER_FILE,
+    [INVITATIONS],
+  ],
+  ["another catalog", PROJECT_CATALOG_FILE, []],
+] as const)(
   "reserves the platform word for a custom action of %s",
-  async (_name, file) => {
+  async (_name, file, layers) => {
     const result = await compileRights(
-      withRoles({
+      withRoles(...layers, {
         [file]: { customActions: [{ id: uuid(7790), name: ACCEPT }] },
       })
     )
     expect(
       result.diagnostics
         .filter((d) => d.severity === "error")
-        .map(({ code, file, pointer }) => ({ code, file, pointer }))
+        .map(({ code, file, pointer, params }) => ({
+          code,
+          file,
+          pointer,
+          params,
+        }))
     ).toEqual([
       {
         code: "rights.custom-action-reserved",
         file,
         pointer: "/customActions/0/name",
+        params: { action: ACCEPT, kind: "Catalog", reason: "platform" },
       },
     ])
   }

@@ -2721,12 +2721,22 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "rights.custom-action-reserved": {
     en: (p) =>
-      `Custom action "${p.action}" repeats a standard action of ${p.kind}`,
+      p.reason === "platform"
+        ? `Custom action "${p.action}" repeats a reserved platform action`
+        : `Custom action "${p.action}" repeats a standard action of ${p.kind}`,
     uk: (p) =>
-      `Кастомна дія "${p.action}" повторює стандартну дію виду ${p.kind}`,
+      p.reason === "platform"
+        ? `Кастомна дія "${p.action}" повторює зарезервовану дію платформи`
+        : `Кастомна дія "${p.action}" повторює стандартну дію виду ${p.kind}`,
     hint: {
-      en: "Rename the custom action: the standard action already exists.",
-      uk: "Перейменуйте кастомну дію: стандартна дія вже існує.",
+      en: (p) =>
+        p.reason === "platform"
+          ? "Rename the custom action: the platform reserves this name for its own action on every object."
+          : "Rename the custom action: the standard action already exists.",
+      uk: (p) =>
+        p.reason === "platform"
+          ? "Перейменуйте кастомну дію: платформа резервує це ім'я для власної дії на кожному об'єкті."
+          : "Перейменуйте кастомну дію: стандартна дія вже існує.",
     },
   },
   "rights.custom-action-effects": {
