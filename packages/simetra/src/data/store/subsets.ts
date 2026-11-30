@@ -18,6 +18,7 @@ import {
   readWindowMore,
   type GatedRead,
   type ReaderTarget,
+  type ServiceTarget,
   type StoreOps,
   type WriteReport,
 } from "./readers"
@@ -340,7 +341,7 @@ export function requirementHold(
  * Збій читання тут не повторює: його повторює пауза збоїв.
  */
 export function settleTarget(
-  s: Subset,
+  s: Subset | ServiceTarget,
   flight: Flight,
   outcome: SettleOutcome,
   failure: { readonly error: unknown } | undefined,
@@ -357,33 +358,50 @@ export function settleTarget(
   // Поля запису цілі (вимоги, доказ, строк) пише перехід «політ осів»; тут —
   // лише ознаки реєстру (`loaded`, `status`, `error`, банери).
   // Час старту потрібен лише тому осіданню, що рухає строк чи паузу збоїв.
+  const loadedBefore = "part" in s ? true : s.loaded
   const counts = (applied: boolean) =>
     applied
       ? rules.successMovesDeadline
       : context.readFailed &&
         (rules.failureCounts === "always" ||
-          (rules.failureCounts === "if-loaded" && s.loaded))
+          (rules.failureCounts === "if-loaded" && loadedBefore))
   // Вхід переходу, а не сам перехід: поле запису присвоюється лише прямим
   // результатом виклику переходу (страж Р-SK3-7).
+  // Строк `rights` — мить відправки частини: її пише спроба польоту, і
+  // осідання лишає її. `version` відправки не відмічає, тож кожне осідання
+  // зсуває строк на час старту свого польоту (Р-SK3-8).
+  const sentAt =
+    "part" in s && s.part === "rights" ? s.targetState.refreshedAt : undefined
   const settle = (applied: boolean): SettleInput => ({
     outcome: applied ? "applied" : "failed",
     flight: required(flight.kind, "its kind"),
     evidence: applied
       ? {
-          kind: "session-start",
+          // Службова частина доводить мить відправки, а не відповідь читання.
+          kind: flight.kind === "service" ? "service-sent" : "session-start",
           epoch: required(flight.epoch, "its start epoch"),
         }
       : undefined,
     own: true,
-    startedAt: counts(applied)
-      ? required(flight.startedAt, "its start time")
-      : (flight.startedAt ?? 0),
-    loaded: s.loaded,
+    startedAt:
+      sentAt ??
+      (counts(applied)
+        ? required(flight.startedAt, "its start time")
+        : (flight.startedAt ?? 0)),
+    loaded: loadedBefore,
     applyFailed: !context.readFailed,
     ...(context.report?.sectionRead === undefined
       ? {}
       : { sectionRead: context.report.sectionRead }),
   })
+  if ("part" in s) {
+    // Службова ціль (Р-SK3-8): ознак реєстру (`status`, `error`, банери) у
+    // неї немає, тож осідання — лише перехід запису; збій паузи не рахує
+    // (`failureCounts`).
+    if (outcome === "applied" || outcome === "failed")
+      s.targetState = settleFlight(s.targetState, settle(outcome === "applied"))
+    return false
+  }
   if (outcome === "applied") {
     // `loaded` ставить лише завантаження: системне перечитування його не
     // чіпає (R12 перечитує й ТЧ, що не завантажилась).

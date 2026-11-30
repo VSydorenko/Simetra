@@ -13,6 +13,7 @@ import {
 import { includeSteps, type IncludeStep } from "./include"
 import type { ObjectStore } from "./object-store"
 import type { SectionStore } from "./section-store"
+import type { KeyQueue } from "./sync/key-queue"
 import type { Key, ObjectName, Values, ViewSpec } from "./types"
 
 /*
@@ -30,6 +31,11 @@ export interface ObjectState {
   readonly lazyFields: readonly string[]
   readonly rows: ObjectStore
   readonly sections: SectionStore
+  /**
+   * Черга ключів хвоста (Р-SK3-9); поле присвоює лише результат переходу
+   * `sync/key-queue.ts`. Порожнє, доки хвіст не планували й після закриття ядра.
+   */
+  keyQueue: KeyQueue | undefined
 }
 
 /** A validated view form: what every subset and handle of it shares. */

@@ -15,7 +15,9 @@
     "test": "vitest run --project unit",
     "test:db": "vitest run --project db",
     "lint": "eslint",
-    "db:setup": "node scripts/db-setup.mjs",
+    "db:dev": "node scripts/db-dev.mjs",
+    "db:setup": "node --env-file-if-exists=.env.dev scripts/db-setup.mjs",
+    "signals:keys": "node scripts/signals-keys.mjs",
     "dev-user": "node scripts/dev-user.mjs",
     "seed": "node scripts/seed.mjs"
   },

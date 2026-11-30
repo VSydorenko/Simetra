@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { TOOL_PIPELINE } from "./helpers/budget"
 import { connectMcp } from "./helpers/mcp-client"
 import { z } from "zod"
+import { databaseResource } from "../io/database"
 import { writeChanges } from "../io/metadata-dir"
 import { UsageError } from "../io/usage-error"
 import { parseArgs } from "citty"
@@ -27,6 +28,7 @@ import { rolesTool } from "../tools/roles-tool"
 import type { DataResource, DatabaseResource } from "../tools/types"
 import {
   addAdoptedTag,
+  postgresProject,
   project,
   snapshotOf,
   tagMapping,
@@ -627,6 +629,30 @@ describe("simetra mcp", TOOL_PIPELINE, () => {
     expect(line).toBe(
       `${dir}: error operation.input-invalid The operation needs metadata that compiles without errors; nothing was changed`
     )
+  })
+
+  // Середовище сервера доходить до `roles`: без нього всі змінні паролів
+  // були б відсутні. Ціль віддалена — відмова до будь-якого з'єднання
+  it("passes the server environment to roles devPasswords", async () => {
+    const dir = await postgresProject()
+    const env = {
+      SIMETRA_DATABASE_URL: "postgres://su:pw@db.example.com:5432/app",
+      SIMETRA_OWNER_DEV_PASSWORD: "x",
+      SIMETRA_AUTH_DEV_PASSWORD: "x",
+      SIMETRA_RUNTIME_DEV_PASSWORD: "x",
+      SIMETRA_SIGNALS_DEV_PASSWORD: "x",
+    }
+    const client = await connectWith({
+      dir,
+      readOnly: false,
+      allowDatabaseWrite: true,
+      database: databaseResource(env, { url: "SIMETRA_DATABASE_URL" }),
+      env,
+    })
+    const r = await call(client, "roles", { devPasswords: true })
+    expect(r.out.diagnostics.map((d) => d.code)).toEqual([
+      "roles.dev-passwords-remote",
+    ])
   })
 
   it("rejects unknown tool fields", async () => {

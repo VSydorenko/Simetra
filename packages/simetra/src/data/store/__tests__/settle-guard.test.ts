@@ -1066,7 +1066,9 @@ const REAL: Anchors = {
     create: "createTargetState",
     owner: {
       file: at("readers.ts"),
-      iface: "ReaderTarget",
+      // Поле запису оголошене в `TargetOwner`: його мають і вигляди
+      // (`ReaderTarget`), і службові цілі ядра (`ServiceTarget`).
+      iface: "TargetOwner",
       field: "targetState",
     },
   },
@@ -1076,6 +1078,7 @@ const REAL: Anchors = {
     ["writer.ts", "revalidateViews"],
     ["writer.ts", "rereadKey"],
     ["core.ts", "runTail"],
+    ["core.ts", "settleService"],
     ["receiver.ts", "land"],
   ].map(([f, n]) => [at(f!), n!] as const),
 }

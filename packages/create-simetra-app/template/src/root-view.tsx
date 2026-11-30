@@ -9,6 +9,7 @@ import { DataRuntimeProvider } from "simetra/data/react"
 import { routerNavigation } from "simetra/shell"
 import { NavigationProvider } from "simetra/ui"
 import { app } from "./app"
+import { NAV_LINKS } from "./demo-config"
 import { errorCode } from "./host-errors"
 import type { HostScope } from "./host-scope"
 import { signOut } from "./session-actions"
@@ -83,8 +84,12 @@ export function RootLayout({ scope }: { scope: HostScope }) {
         <DataRuntimeProvider holder={scope.holder}>
           <StaleBanner scope={scope} />
           <nav>
-            <Link to="/clients">Clients</Link>{" "}
-            <Link to="/countries">Countries</Link> <SignOut scope={scope} />
+            {NAV_LINKS.map((link) => (
+              <span key={link.to}>
+                <Link to={link.to}>{link.label}</Link>{" "}
+              </span>
+            ))}
+            <SignOut scope={scope} />
           </nav>
           <Outlet />
         </DataRuntimeProvider>

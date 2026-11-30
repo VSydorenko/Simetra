@@ -31,6 +31,8 @@ export interface McpToolOptions {
   dataEnv?: string
   /** Справжній argv запуску: потрапляє в підказку відмови запису. */
   launchArgs?: readonly string[]
+  /** Середовище запуску сервера: секрети інструментів бази (`roles`). */
+  env?: Readonly<Record<string, string | undefined>>
 }
 
 const dryRun = z.boolean().optional().meta({
@@ -234,6 +236,7 @@ export function registerCatalog(server: McpServer, o: McpToolOptions): void {
           ...(o.data === undefined ? {} : { data: o.data }),
           ...(o.dataEnv === undefined ? {} : { dataEnv: o.dataEnv }),
           launchArgs: o.launchArgs,
+          ...(o.env === undefined ? {} : { env: o.env }),
         })
         return toResponse(tool, result, o, dry === true)
       }

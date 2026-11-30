@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process"
-import { createRequire } from "node:module"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import config from "../simetra.config"
+import { simetraBin } from "../scripts/simetra-bin.mjs"
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
 
@@ -11,17 +11,9 @@ type Diagnostic = { code: string; params?: Record<string, string> }
 
 /** Діагностики компіляції метаданих шаблону тим самим CLI, що й `generate`. */
 function compileDiagnostics(): Diagnostic[] {
-  const designer = dirname(
-    createRequire(import.meta.url).resolve("@simetrajs/designer/package.json")
-  )
   const result = spawnSync(
     process.execPath,
-    [
-      join(designer, "bin/simetra.mjs"),
-      "compile",
-      join(ROOT, config.metadataDir),
-      "--format=json",
-    ],
+    [simetraBin(), "compile", join(ROOT, config.metadataDir), "--format=json"],
     { encoding: "utf8" }
   )
   expect(result.status, result.stderr).toBe(0)

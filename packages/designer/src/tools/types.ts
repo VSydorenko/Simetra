@@ -113,6 +113,11 @@ export interface ToolContext {
   data?: DataResource
   /** Лише інструменту з `data: "write"`: дозвіл писати довідники прав. */
   allowRightsWrite?: boolean
+  /**
+   * Середовище запуску — лише інструменту з віссю бази: секрети (паролі
+   * розробника `roles`) інструмент бере звідси, а не з входу, який пише агент.
+   */
+  env?: Readonly<Record<string, string | undefined>>
   /** Вміст теки в `HEAD`: лише CLI його дає, MCP змін поза `fix` не перевіряє. */
   baseline?: ReadonlyMap<string, string>
 }
@@ -299,6 +304,8 @@ export interface InvokeOptions {
   dataEnv?: string
   /** Argv запуску сервера: з нього будуються підказки про прапорці запуску. */
   launchArgs?: readonly string[]
+  /** Середовище запуску (див. `ToolContext.env`). */
+  env?: Readonly<Record<string, string | undefined>>
 }
 
 /** Виводить типи входу й даних з аргументів, щоб записи не писали generics. */

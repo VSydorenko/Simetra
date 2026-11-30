@@ -107,7 +107,10 @@ export interface TargetState {
   readonly rereadWaiters: readonly (() => void)[]
 
   // строк
-  /** Старт останнього застосованого читання, що рухає строк. */
+  /**
+   * Старт останнього застосованого читання, що рухає строк; у службової цілі —
+   * мить останньої відправки її частини (`FlightStart.sentAt`).
+   */
   readonly refreshedAt: number | undefined
   /** Збої поспіль; успіх скидає. Відкинуте збоєм не є. */
   readonly failures: number
@@ -248,6 +251,13 @@ export interface FlightStart {
    */
   readonly proofAtStart?: true
   /**
+   * Лише службова частина: мить справжньої відправки спроби (монотонний
+   * годинник). Строк службової цілі рахується від неї за будь-якого наслідку
+   * (§5.7 «від миті відправки»; збій до SK-4 теж чекає строку — рядок 6
+   * §5.14), тож його пише спроба, а не осідання.
+   */
+  readonly sentAt?: number
+  /**
    * Новий запит заступає завантаження в польоті (`purge` ключа, звуження
    * прав): покоління зростає, тож поточне завантаження більше не пише, а
    * запит стає в чергу; місце польоту стоїть до кінця його ланцюга.
@@ -270,6 +280,13 @@ export function startFlight(
 }
 
 function startedFlight(state: TargetState, start: FlightStart): TargetState {
+  if (
+    start.sentAt !== undefined &&
+    (start.kind !== "service" || start.retry !== true)
+  )
+    throw new Error(
+      "only an attempt of a service flight is sent with a deadline"
+    )
   // Перевірку, хвіст і чекачів перечитування веде «місце польоту змінилось».
   switch (start.kind) {
     case "page":
@@ -302,6 +319,7 @@ function startedFlight(state: TargetState, start: FlightStart): TargetState {
           ...(start.proofAtStart === true && start.headerRevision !== undefined
             ? { readRevision: start.headerRevision, readStart: start.epoch }
             : {}),
+          ...(start.sentAt === undefined ? {} : { refreshedAt: start.sentAt }),
         }
       if (state.flight !== undefined)
         return {

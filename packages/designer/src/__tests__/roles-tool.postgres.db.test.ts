@@ -10,6 +10,7 @@ import { afterAll, describe, expect, it, onTestFinished } from "vitest"
 import {
   clusterRoleNames,
   dropTaggedCluster,
+  loginUrl,
   migrateBetterAuth,
   roleUrl,
   setTestPasswords,
@@ -18,7 +19,10 @@ import {
   testRoleName,
   testSuperuserUrl,
 } from "../../../simetra/test/support"
-import { CLUSTER_TRANSACTION_PRELUDE } from "../../../simetra/src/schema/apply/postgres-cluster"
+import {
+  CLUSTER_TRANSACTION_PRELUDE,
+  readExtensionAvailable,
+} from "../../../simetra/src/schema/apply/postgres-cluster"
 import { createApplyDatabase } from "../schema-engine"
 
 /**
@@ -993,5 +997,72 @@ describe("roles: the postgres profile cluster", () => {
     } finally {
       await client.end()
     }
+  })
+
+  // Доступність бачить лише сервер: `pg_available_extensions` читає
+  // control-файли. Сховати пакет стека не можна, тож відсутнє розширення —
+  // вигадане ім'я через ту саму функцію, яку кличе фаза читання
+  it("reads the extensions the server offers, and not a made-up one", async () => {
+    const available = (name: string) =>
+      port.transaction(
+        { url: withDatabaseName(testSuperuserUrl(), "postgres") },
+        "rollback",
+        (tx) => readExtensionAvailable(tx, name)
+      )
+    expect(await available("plpgsql_check")).toBe(true)
+    expect(await available(testRoleName("no_such_extension"))).toBe(false)
+  })
+
+  // Пароль ставить Postgres: лише DB-рівень доводить, що з ним входять, і що
+  // наявна роль його не змінила
+  it("sets the dev password on the login roles it creates only, and they log in with it", async () => {
+    const { set } = scenario("pw")
+    // Лапка й зворотний слеш — екранування рядка `E'…'`
+    const password = "dev'pass\\word"
+    const old = "kept-password"
+    // Наявна роль `auth` правильної форми зі своїм паролем
+    await sql(
+      undefined,
+      `create role ${id(set.auth)} login noinherit nosuperuser nobypassrls nocreaterole nocreatedb noreplication password '${old}'`
+    )
+    const verifier = async (role: string) =>
+      (
+        await sql<{ v: string | null }>(
+          undefined,
+          "select rolpassword as v from pg_authid where rolname = $1",
+          [role]
+        )
+      )[0]?.v
+    const before = await verifier(set.auth)
+    const result = await ensurePostgresCluster(port, connections(set), set, {
+      passwords: new Map(
+        [set.owner, set.auth, ...set.roles.login.map((l) => l.name)].map(
+          (role) => [role, password]
+        )
+      ),
+    })
+    const created = [set.owner, ...set.roles.login.map((l) => l.name)]
+    expect(result).toMatchObject({ ok: true, value: { passwords: created } })
+    expect(JSON.stringify(result)).not.toContain("dev'pass")
+    expect(await verifier(set.auth)).toBe(before)
+    const login = async (role: string, secret: string) => {
+      const url = new URL(loginUrl(testSuperuserUrl(), role, secret))
+      url.pathname = `/${set.database}`
+      const client = new pg.Client({ connectionString: url.toString() })
+      try {
+        await client.connect()
+        return (await client.query<{ u: string }>("select session_user as u"))
+          .rows[0]!.u
+      } catch (error) {
+        return (error as { code?: string }).code
+      } finally {
+        await client.end().catch(() => {})
+      }
+    }
+    for (const role of created) expect(await login(role, password)).toBe(role)
+    // Неправильний пароль не входить: вхід вище довів саме цей пароль
+    expect(await login(set.owner, "wrong")).toBe("28P01")
+    expect(await login(set.auth, password)).toBe("28P01")
+    expect(await login(set.auth, old)).toBe(set.auth)
   })
 })

@@ -3,12 +3,18 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { compile } from "simetra/compiler"
 import { PLATFORM_LOGIN_ROLES, PLATFORM_ROLES } from "simetra/model"
-import { platformRoleSet, type ApplyDatabase } from "simetra/schema"
+import {
+  platformRoleSet,
+  postgresClusterSet,
+  type ApplyDatabase,
+} from "simetra/schema"
 import { describe, expect, it } from "vitest"
 import { renderResult } from "../cli/render"
 import { toolByName } from "../tools/catalog"
 import {
   clusterRoles,
+  DEV_PASSWORD_VARIABLES,
+  devPasswordsFrom,
   projectRoleSet,
   runRoles,
   type RolesData,
@@ -288,5 +294,155 @@ describe("roles: the branch by provider", () => {
       expect(calls[0]!.url).toBe(target.target.url)
       expect(calls[0]!.sql[0]).toContain("rolcreaterole")
     }
+  })
+})
+
+// Паролі розробника (спека профілю §3.4): відмови — до будь-якого з'єднання,
+// значення паролів не потрапляють у жодну діагностику
+describe("roles: dev passwords", () => {
+  const SECRET = "dev-secret-value"
+  const env = Object.fromEntries(
+    DEV_PASSWORD_VARIABLES.map((v) => [v.variable, SECRET])
+  )
+  const local = "postgres://su:pw@127.0.0.1:5432/app"
+
+  it("names a variable for every login role the postgres profile creates", () => {
+    const set = postgresClusterSet("app")
+    expect(DEV_PASSWORD_VARIABLES.map((v) => v.role).sort()).toEqual(
+      [set.owner, set.auth, ...set.roles.login.map((l) => l.name)].sort()
+    )
+    expect(DEV_PASSWORD_VARIABLES.map((v) => v.variable)).toEqual([
+      "SIMETRA_OWNER_DEV_PASSWORD",
+      "SIMETRA_AUTH_DEV_PASSWORD",
+      "SIMETRA_RUNTIME_DEV_PASSWORD",
+      "SIMETRA_SIGNALS_DEV_PASSWORD",
+    ])
+  })
+
+  it.each([
+    ["localhost", "postgres://su:pw@localhost/app"],
+    ["an address of 127.0.0.0/8", "postgres://su:pw@127.1.2.3:5432/app"],
+    ["::1", "postgres://su:pw@[::1]:5432/app"],
+    ["a unix socket", "postgres://su:pw@/app?host=/var/run/postgresql"],
+  ])("takes %s as this machine", (_title, url) => {
+    const dev = devPasswordsFrom(env, url)
+    expect(dev.ok).toBe(true)
+    expect(dev.ok && [...dev.passwords.values()]).toEqual(
+      DEV_PASSWORD_VARIABLES.map(() => SECRET)
+    )
+  })
+
+  it.each([
+    ["a remote name", "postgres://su:pw@db.example.com/app", "db.example.com"],
+    ["a private address", "postgres://su:pw@10.0.0.5:5432/app", "10.0.0.5"],
+    [
+      "a host parameter that overrides localhost",
+      "postgres://su:pw@localhost/app?host=db.example.com",
+      "db.example.com",
+    ],
+    [
+      "a name that only starts like 127",
+      "postgres://su:pw@127.0.0.1.nip.io/app",
+      "127.0.0.1.nip.io",
+    ],
+  ])("refuses %s", (_title, url, host) => {
+    const dev = devPasswordsFrom(env, url)
+    expect(dev).toEqual({
+      ok: false,
+      diagnostics: [
+        expect.objectContaining({
+          code: "roles.dev-passwords-remote",
+          params: { host },
+        }),
+      ],
+    })
+    expect(JSON.stringify(dev)).not.toContain("pw@")
+  })
+
+  it("refuses every missing or empty variable by name, without any value", () => {
+    const dev = devPasswordsFrom(
+      {
+        ...env,
+        SIMETRA_AUTH_DEV_PASSWORD: undefined,
+        SIMETRA_SIGNALS_DEV_PASSWORD: "",
+      },
+      local
+    )
+    expect(dev.ok).toBe(false)
+    expect(!dev.ok && dev.diagnostics.map((d) => [d.code, d.params])).toEqual([
+      ["roles.dev-password-missing", { variable: "SIMETRA_AUTH_DEV_PASSWORD" }],
+      [
+        "roles.dev-password-missing",
+        { variable: "SIMETRA_SIGNALS_DEV_PASSWORD" },
+      ],
+    ])
+    expect(JSON.stringify(dev)).not.toContain(SECRET)
+  })
+
+  function noPort() {
+    const calls: string[] = []
+    const dbs: ApplyDatabase = {
+      async transaction(db) {
+        calls.push(db.url)
+        throw new Error("no database in this test")
+      },
+      async statement(db) {
+        calls.push(db.url)
+      },
+    }
+    return { dbs, calls }
+  }
+
+  it.each([["supabase"], [undefined]] as const)(
+    "refuses devPasswords for the provider %s before any connection",
+    async (provider) => {
+      const { dbs, calls } = noPort()
+      const ran = await runRoles(
+        dbs,
+        { target: { url: local }, describe: "127.0.0.1:5432/app" },
+        { provider, roles: platformRoleSet(provider) },
+        { devPasswords: env }
+      )
+      expect(ran.diagnostics.map((d) => [d.code, d.params])).toEqual([
+        [
+          "roles.dev-passwords-unsupported",
+          provider === undefined ? undefined : { provider },
+        ],
+      ])
+      expect(calls).toEqual([])
+    }
+  )
+
+  it("refuses a remote postgres target before any connection", async () => {
+    const { dbs, calls } = noPort()
+    const ran = await runRoles(
+      dbs,
+      {
+        target: { url: "postgres://su:pw@db.example.com/app" },
+        describe: "db.example.com:5432/app",
+      },
+      { provider: "postgres", roles: platformRoleSet("postgres") },
+      { devPasswords: env }
+    )
+    expect(ran.diagnostics.map((d) => d.code)).toEqual([
+      "roles.dev-passwords-remote",
+    ])
+    expect(calls).toEqual([])
+  })
+
+  it("prints the role and the variable of a password, never the value", () => {
+    const data: RolesData = {
+      roles: [],
+      skipped: [],
+      passwords: [DEV_PASSWORD_VARIABLES[0]!],
+    }
+    const text = renderResult(
+      toolByName("roles")!,
+      { ok: true, changes: [], diagnostics: [], data, written: false },
+      { dir: "meta", locale: "en", format: "text" }
+    ).stdout
+    expect(text.split("\n")).toContain(
+      `target: ${DEV_PASSWORD_VARIABLES[0]!.role} password set from SIMETRA_OWNER_DEV_PASSWORD`
+    )
   })
 })

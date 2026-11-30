@@ -1,0 +1,109 @@
+# Simetra application template
+
+A TanStack Start application over a Simetra metadata project. It is a
+working host: sign-in, the data runtime, signals and the standard list and
+card screens of the objects you declare in `metadata/`.
+
+## Use it outside the Simetra monorepo
+
+The template depends on `simetra` and `@simetrajs/designer` from npm. Its
+scripts start the `simetra` command through the `bin` entry of the installed
+`@simetrajs/designer`, so they work with the packed package as well as with
+the workspace one.
+
+```bash
+pnpm install
+pnpm generate     # compile metadata/ → generated/ (runtime and client catalogs)
+pnpm db:setup     # prepare the development database (see below)
+pnpm build
+```
+
+Prereleases from `main` are published under the `next` dist-tag: install
+`simetra@next` and `@simetrajs/designer@next` together, both at the same
+version.
+
+### Start without the demo objects
+
+The template ships the demo catalogs `Client` and `Country`, their role, their
+routes and a seed script. The host code does not name them: everything it
+knows about them is in `src/demo-config.ts` (the residency of objects, the
+page after sign-in, the links of the header).
+
+```bash
+node scripts/strip-demo.mjs
+```
+
+Run it once: a second run refuses, so it never overwrites your files. The script removes the demo metadata, the routes, `scripts/seed.mjs` and the
+`seed` script, writes an empty `src/demo-config.ts`, then regenerates the
+catalogs and the route tree. Add your own metadata and routes afterwards, and
+fill `src/demo-config.ts` when you need residency or header links. An object is
+visible in the catalogs only when some role reads it, so declare a role together
+with your first catalog.
+
+The files in `test/` name the demo objects: delete or adapt them in your copy.
+
+## Development database
+
+The quickest way is the development stack: `pnpm db:dev up`, then `pnpm db:setup`
+(see `docs/dev-stack.md`; what a cluster must offer is in
+`docs/cluster-requirements.md`). The rest of this section describes `db:setup`
+against a database you run yourself.
+
+`pnpm db:setup` needs four connection strings in the environment (never in
+arguments, `ps` shows them):
+
+| Variable                         | Role                                              |
+| -------------------------------- | ------------------------------------------------- |
+| `SIMETRA_SUPERUSER_DATABASE_URL` | creates the roles and the `better_auth` schema    |
+| `SIMETRA_AUTH_DATABASE_URL`      | `simetra_auth`: Better Auth migration and runtime |
+| `SIMETRA_OWNER_DATABASE_URL`     | `simetra_owner`: `plan` and `apply`               |
+| `SIMETRA_RUNTIME_DATABASE_URL`   | `simetra_runtime`: the server runtime             |
+
+All hosts must be loopback: the script refuses any other server.
+
+`apply` refuses plan items that destroy or reinterpret data (drift, deletions,
+repairs) unless you name them. Name them in `SIMETRA_DB_SETUP_ALLOW`, the value
+of `simetra apply --allow` (for example `drift,delete:Client.legacy`):
+
+```bash
+SIMETRA_DB_SETUP_ALLOW=drift pnpm db:setup
+```
+
+## Refuse a write from a `beforeWrite` hook
+
+A hook refuses a write with `ctx.reject(code, path?)`. The client gets
+`command.rejected` with your `code` as `reason`, the optional logical `path`
+of the attribute (`<section>.<attribute>` for a row of a tabular section) and
+the `object` of the phase:
+
+```ts
+beforeWrite({ ctx, draft }) {
+  if (draft.amount < 0) ctx.reject("amount-negative", "amount")
+  return draft
+}
+```
+
+The error carries no message and no row data: the client maps `reason` to its
+own text. An exception thrown from a hook is not a refusal: the client gets
+`command.internal` and the exception goes to the log.
+
+## Sign-in limit in end-to-end tests
+
+Better Auth counts sign-in attempts per real socket address in
+`better_auth."rateLimit"`: `/sign-in/email` allows 5 attempts in 60 seconds.
+A test suite that signs in many users from one address meets `429` after the
+fifth. Sign each user in once and reuse the session cookie, or clear the table
+between files:
+
+```sql
+TRUNCATE better_auth."rateLimit";
+```
+
+A forged `X-Forwarded-For` does not change the counter; only the address of
+the socket (or of a trusted proxy) does.
+
+## Database pools
+
+Both pools (`simetra_runtime` and `simetra_auth`) listen to the `error` event
+and log it with the `[simetra]` prefix. Without a listener, a dropped idle
+connection (a database restart) crashes the Node process.
