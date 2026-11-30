@@ -731,14 +731,15 @@ describe("the snapshot barrier", () => {
     grant(fake, snapshotOf([readRow(S, { extent: "own" }), readRow(T)]))
     core.requestRights()
     await settle()
+    // Мить бар'єра: знімок прав уже відповів, читання рядків ще не стартувало.
+    const barrier = fake.clock
     fake.deliverAll()
     await settle()
     // Єдине читання рядків після знімка принесло значення сервера, що лишилось
     // видимим, а ТЧ не відкинуто бар'єром (скоуп відомий).
-    expect(fake.log.filter(isSection)).toHaveLength(reads + 1)
-    expect(fake.log.filter(isSection).at(-1)?.issuedAt).toBeGreaterThanOrEqual(
-      fake.clock - 1
-    )
+    const rereads = fake.log.filter(isSection)
+    expect(rereads).toHaveLength(reads + 1)
+    expect(rereads.at(-1)?.issuedAt).toBeGreaterThanOrEqual(barrier)
     expect(owned.getSnapshot().section?.lines).toMatchObject([
       { key: key(902) },
     ])
@@ -756,6 +757,7 @@ describe("the snapshot barrier", () => {
     await settle()
     expect(owned.getSnapshot().section?.lines).toHaveLength(1)
     // Нові права забороняють пару власника: рядки ТЧ не лишаються на екрані.
+    const exchanges = fake.requests.length
     grant(fake, ONLY_T())
     fake.setVisibleScopes([T])
     core.requestRights()
@@ -764,6 +766,8 @@ describe("the snapshot barrier", () => {
     await settle()
     expect(linesOf(core, 1)).toBeUndefined()
     expect(owned.getSnapshot().section?.lines ?? []).toEqual([])
+    // Один обмін бар'єра (знімок прав) знімає рядок: ТЧ не перечитується.
+    expect(fake.requests.length - exchanges).toBe(1)
   })
 
   it("keeps a pair out of a read that started before a snapshot denied it and lands after the next one allowed it", async () => {

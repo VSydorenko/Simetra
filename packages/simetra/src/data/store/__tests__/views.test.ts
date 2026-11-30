@@ -675,10 +675,10 @@ describe("section of a removed owner", () => {
     expect(sectionView.getSnapshot().section?.ownerVersion).toBeUndefined()
   })
 
-  it("shows no lines under a header hidden by the horizon and shows them once the tail resolves it", async () => {
-    const { core, fake } = setup({
-      limits: { seenMax: 1, tombstonesMax: 1, horizonBuckets: 1 },
-    })
+  const horizon = { seenMax: 1, tombstonesMax: 1, horizonBuckets: 1 }
+
+  it("row 22: the horizon does not hide the header row owned by a section: the lines stay shown", async () => {
+    const { core, fake } = setup({ limits: horizon })
     seed(fake, 1, 3)
     fake.setLines(TASK, key(1), "lines", lines)
     const header = core.view(keys(1))
@@ -686,12 +686,33 @@ describe("section of a removed owner", () => {
     const sectionView = core.view(section(1))
     watch(sectionView)
     await settle()
+    // Шапку відпущено вигляд-ключем, але її рядок тримає ТЧ: його нове читання
+    // не вставляє рядок заново, тож горизонт, який підніме витіснення, його не
+    // ховає (рядок 22: ТЧ — тримачка шапки).
+    held.unsubscribe()
+    vi.advanceTimersByTime(RELEASE)
+    fake.hold = (read) => keysOf(read.query).includes(key(1))
+    watch(header)
+    await settle()
+    const headerRead = fake.take((r) => isKeys(r))
+    watch(core.view(keys(2, 3))).unsubscribe()
+    await settle()
+    vi.advanceTimersByTime(RELEASE)
+    headerRead.answer()
+    await settle()
+    expect(header.getSnapshot().rows[0]).toMatchObject({ state: "synced" })
     expect(sectionView.getSnapshot().section).toMatchObject({
       ownerState: "synced",
       lines: [{ key: key(901) }],
     })
-    // Шапку відпущено, рядки ТЧ лишились (вигляд ТЧ змонтований); нове
-    // читання шапки старіше за горизонт, який підніме витіснення.
+  })
+
+  it("row 22: a header row with no owning section, inserted anew, is still hidden by the horizon", async () => {
+    const { core, fake } = setup({ limits: horizon })
+    seed(fake, 1, 3)
+    const header = core.view(keys(1))
+    const held = watch(header)
+    await settle()
     held.unsubscribe()
     vi.advanceTimersByTime(RELEASE)
     fake.hold = (read) => keysOf(read.query).includes(key(1))
@@ -704,16 +725,32 @@ describe("section of a removed owner", () => {
     headerRead.answer()
     await settle()
     expect(header.getSnapshot().rows[0]).toMatchObject({ state: "stale" })
-    // Рядки лишаються у сховищі, але шапку сховано: їх не показуємо.
-    expect(sectionView.getSnapshot().section).toMatchObject({
-      ownerState: "stale",
-      lines: [],
-    })
-    fake.hold = undefined
-    fake.take().answer()
+  })
+
+  it("row 22: lines of a section read before the horizon rose are not shown, and the next read shows them", async () => {
+    const { core, fake } = setup({ limits: horizon, mode: "manual" })
+    seed(fake, 1, 3)
+    fake.setLines(TASK, key(1), "lines", lines)
+    const sectionView = core.view(section(1))
+    watch(sectionView)
+    await settle()
+    const first = [fake.take(), fake.take()]
+    watch(core.view(keys(2, 3))).unsubscribe()
+    await settle()
+    fake.take((r) => isKeys(r)).answer()
+    await settle()
+    vi.advanceTimersByTime(RELEASE)
+    for (const read of first) read.answer()
+    await settle()
+    expect(sectionView.getSnapshot().section?.lines ?? []).toEqual([])
+    // Читання після підйому горизонту показує рядки.
+    fake.deliverAll()
+    await settle()
+    sectionView.refresh()
+    await settle()
+    fake.deliverAll()
     await settle()
     expect(sectionView.getSnapshot().section).toMatchObject({
-      ownerState: "synced",
       lines: [{ key: key(901) }],
     })
   })
