@@ -394,7 +394,11 @@ describe("disown of one of several owners of a key", () => {
     h.fake.deliverAll()
     await settle()
     watchedList.unsubscribe()
-    expect(await counted(h, () => vi.advanceTimersByTimeAsync(1_500))).toEqual({
+    expect(
+      await counted(h, async () => {
+        await vi.advanceTimersByTimeAsync(1_500)
+      })
+    ).toEqual({
       builds: 0,
       notes: 0,
       requests: 0,

@@ -16,6 +16,7 @@ import {
   readForm,
   readGated,
   readWindowMore,
+  requireConfirmation,
   type GatedRead,
   type ReaderTarget,
   type ServiceTarget,
@@ -352,8 +353,20 @@ export function settleTarget(
     readonly tabHidden?: () => boolean
     /** Звіт запису кроку 5 (епоха читання ТЧ, яку взяло сховище). */
     readonly report?: WriteReport
+    /**
+     * Збій читання ключів приймача (клітинка `keysFailure`): вигляд об'єкта
+     * лише чекає перечитування з цієї епохи — вимога «склад не підтверджено»
+     * й банер, без `status` і паузи збоїв, яких вигляд на `main` тут не має.
+     */
+    readonly unconfirmedSince?: number
   }
 ): boolean {
+  if (context.unconfirmedSince !== undefined && !("part" in s)) {
+    s.needsRefresh = true
+    requireConfirmation(s, context.unconfirmedSince)
+    s.targetState = derivedInputChanged(s.targetState, "registry-flag")
+    return false
+  }
   const rules = rulesOf(flight)
   // Поля запису цілі (вимоги, доказ, строк) пише перехід «політ осів»; тут —
   // лише ознаки реєстру (`loaded`, `status`, `error`, банери).

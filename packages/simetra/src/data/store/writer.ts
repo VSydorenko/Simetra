@@ -159,7 +159,7 @@ export const REREAD_TIMEOUT_MS = 5_000
 const isVisible = (s: Subset) => targetVisible(s.targetState)
 
 /** Held, not purged subsets of the object. */
-function subsetsOf(ctx: WriterContext, o: ObjectState): Subset[] {
+export function subsetsOf(ctx: WriterContext, o: ObjectState): Subset[] {
   return [...ctx.registry.subsets()].filter(
     (s) => s.form.object === o && s.alive && !s.purged
   )
