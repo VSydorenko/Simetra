@@ -52,6 +52,36 @@ People are platform data, not tables you write yourself:
   its scope set function from that catalog. Use it instead of a hand-written
   member table and set function. One membership catalog per scope kind.
 
+A scope kind needs its root (scoped by the kind itself) and, with
+`"setFunction": "membership"`, a membership catalog; none of the three compiles
+alone, so `add` creates them in one change with `objects`:
+
+```json simetra:add
+{
+  "target": { "kind": "Project" },
+  "collection": "scopeKinds",
+  "element": {
+    "name": "org",
+    "root": { "object": { "kind": "Catalog", "name": "Organization" } },
+    "setFunction": "membership"
+  },
+  "objects": [
+    { "kind": "Catalog", "name": "Organization", "data": { "scope": "org" } },
+    {
+      "kind": "Catalog",
+      "name": "OrgMember",
+      "data": {
+        "scope": "org",
+        "membership": { "user": "user" },
+        "attributes": [
+          { "name": "user", "type": "Ref", "ref": { "kind": "Catalog", "name": "Users" } }
+        ]
+      }
+    }
+  ]
+}
+```
+
 The platform layer (identities, the current user, provisioning) lives in the
 PG schema `simetra`, generated when a users catalog exists, or when the
 project has a membership source and its provider's user id is the `sub` claim

@@ -323,6 +323,9 @@ system rights catalogs and tenant creation: a scope root whose creator gets a
 }
 ```
 
+A new scope kind comes with its root and membership catalog in one `add`
+(`objects`): `references/people-and-rights.md`.
+
 The PG schema `simetra` (identities, the current user, provisioning) belongs
 to the platform and is reserved (`schema.reserved`); in SQL the current user is
 `(select simetra.current_user_id())`. Both rules in full: the same reference.
