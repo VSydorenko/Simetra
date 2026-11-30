@@ -209,6 +209,24 @@ export function kitchenSink(): Map<string, string> {
     naming: { attributeCase: "camelCase" },
     timezone: "Europe/Kyiv",
     selfSignUp: true,
+    // Обидві форми обсягу прийнятого гранту: слово й вимір (посилання індексу).
+    selfSignUpAccepted: {
+      objects: [ref("Document", "Sale")],
+      grants: [
+        {
+          role: ref("Role", "Visitor"),
+          object: ref("Catalog", "Users"),
+          actions: ["read"],
+          extent: "own",
+        },
+        {
+          role: ref("Role", "Visitor"),
+          object: ref("Document", "Sale"),
+          actions: ["read"],
+          extent: { dimension: "item" },
+        },
+      ],
+    },
     scopeKinds: [
       {
         id: id(),
