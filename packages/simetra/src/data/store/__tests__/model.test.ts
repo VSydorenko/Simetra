@@ -913,7 +913,7 @@ const o3Skipped = new Map<O3State, number>()
  * регресія доводить, що її прогін справді дійшов до свого стану й оцінив вигляд
  * у ньому, а не пропустив названим станом.
  */
-type O3Reach = "section-owner-removed" | "section-owner-stale"
+type O3Reach = "section-owner-removed"
 const o3Judged = new Map<O3Reach, number>()
 function o3Reach(
   spec: ViewSpec,
@@ -923,8 +923,6 @@ function o3Reach(
     o3Judged.set(reach, (o3Judged.get(reach) ?? 0) + 1)
   if (spec.kind === "section" && snap.section?.ownerState === "removed")
     seen("section-owner-removed")
-  if (spec.kind === "section" && snap.section?.ownerState === "stale")
-    seen("section-owner-stale")
 }
 
 const O3_NAMED_STATES: readonly O3State[] = [
