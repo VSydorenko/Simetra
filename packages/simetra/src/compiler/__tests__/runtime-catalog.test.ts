@@ -480,6 +480,25 @@ describe("roles and rights sets of the catalog", () => {
     expect(EVERYONE_ID).not.toBe(PROJECT_LEAD_ID)
   })
 
+  it("sorts by order first, roles without order last, then by name", async () => {
+    const files = rolesAndSets()
+    // `order` і ім'я розходяться: Support (0) і Everyone (1) раніше за решту
+    files[ROLE_FILE("Support")] = role(SUPPORT_ID, "Support", "global", {
+      order: 0,
+    })
+    files[ROLE_FILE("Everyone")] = role(EVERYONE_ID, "Everyone", "everyUser", {
+      order: 1,
+    })
+    const { runtime } = await catalogOf(files)
+    expect(runtime.roles?.map((r) => [r.name, r.order])).toEqual([
+      ["Support", 0],
+      ["Everyone", 1],
+      ["OrgAdmin", undefined],
+      ["OrgMember", undefined],
+      ["ProjectLead", undefined],
+    ])
+  })
+
   it("carries titles; the client catalog has the same sections; kernelHash and the objects do not change", async () => {
     const plain = await catalogOf(rolesAndSets())
     const files = rolesAndSets()
@@ -493,6 +512,10 @@ describe("roles and rights sets of the catalog", () => {
     expect(
       titled.runtime.roles?.find((r) => r.name === "OrgAdmin")?.title
     ).toEqual(ADMIN_TITLE)
+    // Назва — метадані проєкту: з нею знімок інший, без неї — той самий, що
+    // й до появи поля (`kernelHash` об'єктів і розділи каталогу не залежать)
+    expect(titled.model.hash).not.toBe(plain.model.hash)
+    expect(plain.model.hash).toBe(plain.runtime.snapshotHash)
     const client = buildClientCatalog(titled.runtime)
     expect(client.roles).toEqual(titled.runtime.roles)
     expect(client.rightsSets).toEqual(titled.runtime.rightsSets)

@@ -53,14 +53,6 @@ import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
 import { triggeredRelationTable } from "./rights/relation-table"
 import { sha256HexSync } from "./sha256"
 
-/**
- * Каталог рантайму (спека П4 §6.3) — проєкція скомпільованої моделі: лише
- * довідники з контрактом ядра команд (`CompiledModel.catalogCommands`), у
- * порядку `model.objects`. Поля — тим самим обходом `entityFields`, що й тип
- * сутності кодогену, тож рядок рантайму й тип `defineObjectModule<Entity>`
- * не розходяться; прапорці `insert`/`update` — з ключів `p_item` контракту,
- * тобто з гранту ролі команд.
- */
 /** Рівень ролі контракту як його бачить каталог (спека «Споживач поза монорепо» §5.4). */
 function catalogLevel(level: CompiledRoleLevel): CatalogRole["level"] {
   switch (level.level) {
@@ -126,6 +118,14 @@ function rightsDeclarationsOf(
   }
 }
 
+/**
+ * Каталог рантайму (спека П4 §6.3) — проєкція скомпільованої моделі: лише
+ * довідники з контрактом ядра команд (`CompiledModel.catalogCommands`), у
+ * порядку `model.objects`. Поля — тим самим обходом `entityFields`, що й тип
+ * сутності кодогену, тож рядок рантайму й тип `defineObjectModule<Entity>`
+ * не розходяться; прапорці `insert`/`update` — з ключів `p_item` контракту,
+ * тобто з гранту ролі команд.
+ */
 export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
   const contracts = new Map(model.catalogCommands.map((c) => [c.objectId, c]))
   const byRef = new Map(model.objects.map((o) => [refKey(o), o]))

@@ -391,7 +391,6 @@ export const catalogAdoptedFactsSchema = z.strictObject({
   assignments: z.literal(true).optional(),
 })
 
-/** The runtime catalog: a projection of the compiled model (P4 spec §6.3). */
 /**
  * Рівень ролі в каталозі: `global`, `everyUser`, вид скоупу чи контейнер
  * (спека «Споживач поза монорепо» §5.4); вид і контейнер — за id.
@@ -421,6 +420,7 @@ export const catalogRightsSetSchema = z.strictObject({
   title: localizedStringSchema.optional(),
 })
 
+/** The runtime catalog: a projection of the compiled model (P4 spec §6.3). */
 export const runtimeCatalogSchema = z
   .strictObject({
     format: z.literal(1),
