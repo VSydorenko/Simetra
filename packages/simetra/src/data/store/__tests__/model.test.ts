@@ -1590,6 +1590,8 @@ async function runModelOn(
         frames++
         checkFrame(v)
       })
+      const id = internals.registry.find(SPECS[v]!)?.targetId
+      if (id !== undefined && !mountedAt.has(id)) mountedAt.set(id, clock)
     } catch (error) {
       if (!(error instanceof DataError) || error.code !== "data.views-limit")
         throw error
@@ -3105,11 +3107,31 @@ async function runModelOn(
   let lastResumeClock: number | undefined
 
   /** Факти строку вигляду з подій спроб (`view-facts.ts`), а не з полів `Subset`. */
-  const dueOf = (sub: Subset): DueFacts => ({
-    failures: tracker.failures(sub.targetId),
-    failedAt: tracker.failedAt(sub.targetId),
-    refreshedAt: tracker.refreshedAt(sub.targetId),
-  })
+  /**
+   * Мить монтування вигляду очима моделі: картка, що стартувала зі сховища (без
+   * жодного завантаження), поводиться як вигляд, прочитаний у цю мить (спека
+   * §5.14 рядок 20, якір віку): молода протягом min-age, строк — мить + I.
+   * Задум Р3 «не читана — без строку» цим скасовано. Ядро не читається: факт —
+   * відсутність завантажень картки в подіях спроб.
+   */
+  const mountedAt = new Map<number, number>()
+  const dueOf = (sub: Subset): DueFacts => {
+    const id = sub.targetId
+    const read = tracker.refreshedAt(id)
+    if (sub.form.spec.kind !== "card" || tracker.loads(id) > 0)
+      return {
+        failures: tracker.failures(id),
+        failedAt: tracker.failedAt(id),
+        refreshedAt: read,
+      }
+    if (!mountedAt.has(id)) mountedAt.set(id, clock)
+    const shown = mountedAt.get(id)!
+    return {
+      failures: tracker.failures(id),
+      failedAt: tracker.failedAt(id),
+      refreshedAt: read === undefined ? shown : Math.max(read, shown),
+    }
+  }
   /** Підписник вигляду очима моделі: її власні `subscribe` / `unsub` (один підписник на вигляд). */
   const listenersOf = (sub: Subset) =>
     subs[SPECS.indexOf(sub.form.spec)] === undefined ? 0 : 1
@@ -3169,8 +3191,8 @@ async function runModelOn(
       exhausted(sub) ||
       (due.failures > 0 && due.failedAt !== undefined
         ? at < modelDue(due)
-        : // Вигляд, що ще не читався (картка зі сховища, гідратований),
-          // строку не має (Р3): його рядок свіжіє виглядом-носієм.
+        : // Вигляд, що ще не читався (гідратований), строку не має; картка зі
+          // сховища має якір — мить монтування (`dueOf`, рядок 20, Р3 скасовано).
           due.refreshedAt === undefined || at - due.refreshedAt < minAge)
     )
   }
