@@ -555,10 +555,19 @@ export function checkIdentity(
   // Записи прийняття самореєстрації id не мають, тож власником посилання
   // виступає сама ціль — як у бакета: `rename` переписує ім'я, а видалення
   // прийнятої цілі лишає непрорезолвлене посилання і не пройде компіляції.
+  // Кастомна дія й вимір обсягу — теж посилання, як у гранті ролі
+  // (`grant.customAction`, `grant.dimension`): слово словника — ні.
   const accepted = project?.selfSignUpAccepted
+  const acceptedTo = (pointer: string, to: ResolvedReference["to"]): void => {
+    references.push({
+      from: { file: PROJECT_FILE, pointer, objectId: to.id },
+      to,
+      role: "selfSignUp.accepted",
+    })
+  }
   const resolveAccepted = (pointer: string, ref: MetadataRef) => {
     const target = objectsByName.get(objectKey(ref.kind, ref.name))
-    resolveObjectRef(
+    return resolveObjectRef(
       PROJECT_FILE,
       target?.id,
       { pointer, ref },
@@ -569,8 +578,22 @@ export function checkIdentity(
     resolveAccepted(`/selfSignUpAccepted/objects/${index}`, ref)
   })
   accepted?.grants.forEach((grant, index) => {
-    resolveAccepted(`/selfSignUpAccepted/grants/${index}/role`, grant.role)
-    resolveAccepted(`/selfSignUpAccepted/grants/${index}/object`, grant.object)
+    const at = `/selfSignUpAccepted/grants/${index}`
+    resolveAccepted(`${at}/role`, grant.role)
+    const object = resolveAccepted(`${at}/object`, grant.object)
+    const actions = object === undefined ? [] : customActionsOf(object)
+    grant.actions.forEach((name, i) => {
+      const id = actions.find((a) => a.name === name)?.id
+      if (id !== undefined)
+        acceptedTo(`${at}/actions/${i}`, { kind: "Element", id })
+    })
+    if (typeof grant.extent === "object") {
+      const id = projectElements
+        .get("accessDimensions")
+        ?.get(grant.extent.dimension)?.id
+      if (id !== undefined)
+        acceptedTo(`${at}/extent/dimension`, { kind: "Element", id })
+    }
   })
   dimensions.forEach((dimension, index) => {
     resolveDimension(

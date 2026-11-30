@@ -331,7 +331,7 @@ describe("warnings of a successful data call", TOOL_PIPELINE, () => {
   })
 })
 
-// `id` і скоуп нового рядка `data-command` підставляє сам (Р-504-4): людина
+// `id` і скоуп нового рядка `data-command` підставляє сам (спека designer §3.2): людина
 // з одним скоупом не шукає ні UUID, ні значення скоупу.
 describe("create defaults", () => {
   const ROOT = { kind: "Catalog", name: "Organization" } as const

@@ -8,6 +8,7 @@ import { metadataRefSchema } from "./metadata-ref"
 import { NO_SCOPE, scopeKindSchema } from "./scope"
 import {
   accessDimensionSchema,
+  extentSchema,
   assignmentSourceSchema,
   membershipSourceSchema,
 } from "./rights"
@@ -668,7 +669,7 @@ export const projectSchema = z
       description:
         "Whether users may register themselves; enables the self sign-up warning and host start check.",
     }),
-    // Прийняття попередження самореєстрації (Р-504-1): автор перелічує те, що
+    // Прийняття попередження самореєстрації (спека публічної частини §5.5): автор перелічує те, що
     // свідомо відкрив будь-кому, і попередження називає лише решту. Посилання
     // — іменами, як усюди у файлах; компілятор резолвить їх в id, тож
     // `rename` їх переписує. Без дефолту: як і `selfSignUp`, поле не входить у
@@ -692,6 +693,9 @@ export const projectSchema = z
                 description:
                   "Accepted actions: standard words or custom action names.",
               }),
+              // Обсяг — частина відкритості: `own` → `any` відкриває більше,
+              // тож прийняття одного обсягу іншого не покриває.
+              extent: extentSchema,
             })
           )
           .default([])

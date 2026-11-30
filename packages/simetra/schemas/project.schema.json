@@ -215,12 +215,40 @@
                   "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
                 },
                 "description": "Accepted actions: standard words or custom action names."
+              },
+              "extent": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "any"
+                  },
+                  {
+                    "type": "string",
+                    "const": "own"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "dimension": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                        "description": "Name of a project access dimension."
+                      }
+                    },
+                    "required": [
+                      "dimension"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "Rows the grant opens: any row, own rows, or rows with a value of an access dimension of the user."
               }
             },
             "required": [
               "role",
               "object",
-              "actions"
+              "actions",
+              "extent"
             ],
             "additionalProperties": false
           }

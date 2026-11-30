@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { applyChanges, renameElement } from "simetra/compiler"
+import { applyChanges, deleteElement, renameElement } from "simetra/compiler"
 import {
   ANNOUNCEMENT_FILE,
   PROJECT_FILE,
@@ -72,7 +72,7 @@ describe("self sign-up warning", () => {
         pointer: "/selfSignUp",
         params: {
           objects: "Announcement",
-          roles: "Everyone: Announcement.read",
+          roles: "Everyone: Announcement.read (own)",
         },
       },
     ])
@@ -95,7 +95,7 @@ describe("self sign-up warning", () => {
         pointer: "/selfSignUp",
         params: {
           objects: "Announcement, Region",
-          roles: "Everyone: Announcement.read",
+          roles: "Everyone: Announcement.read (own)",
         },
       },
     ])
@@ -105,14 +105,21 @@ describe("self sign-up warning", () => {
     expect(await selfSignUpDiagnostics(false)).toEqual([])
   })
 
-  // Р-504-1: прийняте не повторюється, а нове — знову попереджає й лише ним.
+  // Спека публічної частини §5.5: прийняте не повторюється, а нове — знову попереджає й лише ним.
   describe("acceptance", () => {
     const ANNOUNCEMENT = { kind: "Document", name: "Announcement" }
     const REGION = { kind: "Catalog", name: "Region" }
     const EVERYONE = { kind: "Role", name: "Everyone" }
     const ALL = {
       objects: [ANNOUNCEMENT],
-      grants: [{ role: EVERYONE, object: ANNOUNCEMENT, actions: ["read"] }],
+      grants: [
+        {
+          role: EVERYONE,
+          object: ANNOUNCEMENT,
+          actions: ["read"],
+          extent: "own",
+        },
+      ],
     }
     const warning = (objects: string, roles: string) => [
       {
@@ -132,7 +139,7 @@ describe("self sign-up warning", () => {
       [
         "an object without its grant",
         { objects: [ANNOUNCEMENT] },
-        warning("", "Everyone: Announcement.read"),
+        warning("", "Everyone: Announcement.read (own)"),
       ],
       [
         "a grant without its object",
@@ -140,12 +147,20 @@ describe("self sign-up warning", () => {
         warning("Announcement", ""),
       ],
       [
+        "the same action in another extent",
+        {
+          objects: [ANNOUNCEMENT],
+          grants: [{ ...ALL.grants[0], extent: "any" }],
+        },
+        warning("", "Everyone: Announcement.read (own)"),
+      ],
+      [
         "another action of the grant",
         {
           objects: [ANNOUNCEMENT],
           grants: [{ ...ALL.grants[0], actions: ["update"] }],
         },
-        warning("", "Everyone: Announcement.read"),
+        warning("", "Everyone: Announcement.read (own)"),
       ],
     ])("names only what is not accepted: %s", async (_, accepted, expected) => {
       expect(await selfSignUpDiagnostics(true, undefined, accepted)).toEqual(
@@ -200,13 +215,65 @@ describe("self sign-up warning", () => {
           .filter((d) => d.code === "project.self-sign-up")
           .map((d) => d.params)
       expect(await warnings()).toEqual([
-        { objects: "", roles: "Everyone: Announcement.pin" },
+        { objects: "", roles: "Everyone: Announcement.pin (own)" },
       ])
       expect(
         await warnings({
-          grants: [{ role: EVERYONE, object: ANNOUNCEMENT, actions: ["pin"] }],
+          grants: [
+            {
+              role: EVERYONE,
+              object: ANNOUNCEMENT,
+              actions: ["pin"],
+              extent: "own",
+            },
+          ],
         })
       ).toEqual([])
+      // Ім'я дії в прийнятті — посилання з індексу: `rename` дії його
+      // переписує, і прийняття лишається чинним.
+      const files = withPin({
+        grants: [
+          {
+            role: EVERYONE,
+            object: ANNOUNCEMENT,
+            actions: ["pin"],
+            extent: "own",
+          },
+        ],
+      })
+      const renamed = await renameElement(files, {
+        target: { kind: "Document", name: "Announcement", element: ["pin"] },
+        newName: "feature",
+      })
+      expect(renamed.ok).toBe(true)
+      const after = await compileRights(applyChanges(files, renamed.changes))
+      expect(
+        after.diagnostics.filter(
+          (d) => d.code === "project.self-sign-up" || d.severity === "error"
+        )
+      ).toEqual([])
+    })
+
+    // Видалення прийнятої цілі не пише нічого, доки запис прийняття є.
+    // `TaskComment` і роль `Everyone` інших посилань не мають: відмову дає
+    // саме запис прийняття, а `ok: false` — обгортка нічого не пише.
+    it.each([
+      ["an object", { kind: "Catalog", name: "TaskComment" }],
+      ["a role", EVERYONE],
+    ])("refuses to delete %s that is accepted", async (_, target) => {
+      const files = layers(true, undefined, {
+        ...ALL,
+        objects: [ANNOUNCEMENT, { kind: "Catalog", name: "TaskComment" }],
+      })
+      const result = await deleteElement(files, {
+        target: target as { kind: "Catalog"; name: string },
+      })
+      expect(result.ok).toBe(false)
+      expect(
+        result.diagnostics
+          .filter((d) => d.severity === "error")
+          .map((d) => [d.code, d.file])
+      ).toContainEqual(["reference.unresolved", PROJECT_FILE])
     })
 
     it("an accepted name that is not an object is reference.unresolved", async () => {

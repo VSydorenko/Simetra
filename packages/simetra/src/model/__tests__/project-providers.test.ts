@@ -199,14 +199,26 @@ describe("projectSchema selfSignUpAccepted", () => {
     ["empty", {}, true, { objects: [], grants: [] }],
     [
       "objects and grants",
-      { objects: [ref], grants: [{ role, object: ref, actions: ["read"] }] },
+      {
+        objects: [ref],
+        grants: [{ role, object: ref, actions: ["read"], extent: "own" }],
+      },
       true,
-      { objects: [ref], grants: [{ role, object: ref, actions: ["read"] }] },
+      {
+        objects: [ref],
+        grants: [{ role, object: ref, actions: ["read"], extent: "own" }],
+      },
+    ],
+    [
+      "a grant without extent",
+      { grants: [{ role, object: ref, actions: ["read"] }] },
+      false,
+      undefined,
     ],
     ["a bare name", { objects: ["Country"] }, false, undefined],
     [
       "a grant without actions",
-      { grants: [{ role, object: ref, actions: [] }] },
+      { grants: [{ role, object: ref, actions: [], extent: "own" }] },
       false,
       undefined,
     ],

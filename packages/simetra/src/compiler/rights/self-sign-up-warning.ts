@@ -1,6 +1,6 @@
 import type { Project } from "simetra/model"
 import { publicReadRoleOf } from "../access-units"
-import type { Contracts } from "../contracts"
+import type { Contracts, ProjectionExtent } from "../contracts"
 import { compareStrings, diagnostic, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
 import { PROJECT_FILE } from "../stages/files"
@@ -16,10 +16,11 @@ import { expandedProjection } from "./functions"
  * рядкової форми метаданих: `anon` теж відкриває `user`, але його бачить і
  * гість, тож самореєстрація до нього нічого не додає.
  *
- * Прийняте в `selfSignUpAccepted` (Р-504-1) попередження не називає; без
+ * Прийняте в `selfSignUpAccepted` (спека публічної частини §5.5) попередження не називає; без
  * поля воно звучить завжди, з полем — лише коли відкрито щось неприйняте, і
  * називає тільки його. Ціль прийняття — id з індексу посилань, а не ім'я:
- * новий об'єкт з іменем колишнього прийнятим не стає.
+ * новий об'єкт з іменем колишнього прийнятим не стає. Грант приймається з
+ * обсягом: ширший обсяг тієї самої дії — нова відкритість.
  */
 export function selfSignUpWarnings(
   contracts: Pick<
@@ -27,7 +28,10 @@ export function selfSignUpWarnings(
     "access" | "rights" | "roles" | "rightsProjection"
   >,
   objects: readonly Pick<ParsedObject, "id" | "name" | "data">[],
-  project: Pick<Project, "selfSignUp" | "selfSignUpAccepted">,
+  project: Pick<
+    Project,
+    "selfSignUp" | "selfSignUpAccepted" | "accessDimensions"
+  >,
   references: readonly ResolvedReference[]
 ): Diagnostic[] {
   if (project.selfSignUp !== true) return []
@@ -38,6 +42,13 @@ export function selfSignUpWarnings(
     objects.flatMap((o) => customActionsOf(o).map((a) => [a.id, a.name]))
   )
   const actionOf = (action: string) => actionNames.get(action) ?? action
+  const dimensionNames = new Map(
+    (project.accessDimensions ?? []).map((d) => [d.id, d.name])
+  )
+  const extentOf = (extent: ProjectionExtent) =>
+    typeof extent === "string"
+      ? extent
+      : (dimensionNames.get(extent.dimensionId) ?? extent.dimensionId)
 
   const accepted = project.selfSignUpAccepted
   const target = new Map(
@@ -50,11 +61,35 @@ export function selfSignUpWarnings(
       (_, i) => target.get(`/selfSignUpAccepted/objects/${i}`) ?? ""
     )
   )
+  // Ключ гранту — id ролі, об'єкта, дії (слово чи UUID кастомної) й обсягу
+  // (слово чи UUID виміру): ті самі, що в рядку проєкції.
+  const grantKey = (
+    roleId: string,
+    objectId: string,
+    action: string,
+    extent: ProjectionExtent
+  ) =>
+    JSON.stringify([
+      roleId,
+      objectId,
+      action,
+      typeof extent === "string" ? extent : extent.dimensionId,
+    ])
   const acceptedGrants = new Set(
     (accepted?.grants ?? []).flatMap((grant, i) => {
       const at = `/selfSignUpAccepted/grants/${i}`
-      const key = `${target.get(`${at}/role`) ?? ""}\0${target.get(`${at}/object`) ?? ""}`
-      return grant.actions.map((action) => `${key}\0${action}`)
+      const extent: ProjectionExtent =
+        typeof grant.extent === "string"
+          ? grant.extent
+          : { dimensionId: target.get(`${at}/extent/dimension`) ?? "" }
+      return grant.actions.map((action, j) =>
+        grantKey(
+          target.get(`${at}/role`) ?? "",
+          target.get(`${at}/object`) ?? "",
+          target.get(`${at}/actions/${j}`) ?? action,
+          extent
+        )
+      )
     })
   )
 
@@ -76,10 +111,13 @@ export function selfSignUpWarnings(
         .filter(
           (row) =>
             !acceptedGrants.has(
-              `${role.roleId}\0${row.objectId}\0${actionOf(row.action)}`
+              grantKey(role.roleId, row.objectId, row.action, row.extent)
             )
         )
-        .map((row) => `${nameOf(row.objectId)}.${actionOf(row.action)}`)
+        .map(
+          (row) =>
+            `${nameOf(row.objectId)}.${actionOf(row.action)} (${extentOf(row.extent)})`
+        )
         .sort(compareStrings),
     }))
     // Роль без неприйнятих грантів не відкриває нічого нового.

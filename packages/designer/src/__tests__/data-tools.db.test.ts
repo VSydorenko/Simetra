@@ -412,7 +412,7 @@ describe("data tools over a real database", () => {
       expect(await versionOf(GAUGE_TABLE, env.mine)).toBeGreaterThan(before)
     })
 
-    // Р-504-4 на базі: скоупи користувача — зі справжнього знімка прав
+    // Спека designer §3.2 на базі: скоупи користувача — зі справжнього знімка прав
     // (`rights_my_scopes`), і їхній вид — той самий id, що й `scopeKindId`
     // каталогу; фейк порту цього не доводить
     it("CLI data-command create without id and scope takes the only scope of --as and prints the new id", async () => {
