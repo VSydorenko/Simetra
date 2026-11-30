@@ -484,9 +484,8 @@ function predicateRow(
 /**
  * Рядок неявного читання рядка контейнера (спека прав контейнера §1): не
  * грант, тож без ролей і обсягу; `carrier_match` — рядок серед контейнерів з
- * дієвим призначенням `subject`. Варіанта `_of` функція фактів не має — для
- * іншого користувача збіг невідомий (`NULL`), як у дослівної множини
- * (`scopeSetMatch`).
+ * дієвим призначенням `subject`: для викликача — функція фактів, як у RLS,
+ * для `p_user` — її живий варіант `rights_container_held_of`.
  */
 function asContainerRow(
   predicate: RightsPredicate,
@@ -497,14 +496,16 @@ function asContainerRow(
   if (condition?.kind !== "column" || rest.length > 0)
     throw new Error("internal: as_container is one set condition")
   const { fn, args, field } = condition.set
-  const match = `EXISTS (SELECT 1 FROM ${call(fn, args)} h WHERE h.${quoteIdent(must(field))} = ${row(condition.column)})`
+  const held =
+    subject.sets === "current"
+      ? call(fn, args)
+      : call(F.containerHeldOf, [subject.user, ...args])
   return {
     policy,
     kind: "permissive",
     extent: null,
     hasRight: "TRUE",
-    carrierMatch:
-      subject.sets === "current" ? match : currentOnly(match, subject),
+    carrierMatch: `EXISTS (SELECT 1 FROM ${held} h WHERE h.${quoteIdent(must(field))} = ${row(condition.column)})`,
     roles: NO_ROLES,
   }
 }

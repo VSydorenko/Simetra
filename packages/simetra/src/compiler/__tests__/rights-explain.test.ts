@@ -658,10 +658,11 @@ describe("rights_explain", () => {
     )
   })
 
-  it("the container row: read_as_container is not a grant, its match is known only for the current user", () => {
-    // Спека прав контейнера §1: ім'я рядка — ім'я політики; функція фактів
-    // варіанта `_of` не має, тож для іншого `p_user` збіг невідомий.
+  it("the container row: read_as_container is not a grant, p_user's match is the live _of variant", () => {
+    // Спека прав контейнера §1: ім'я рядка — ім'я політики; збіг `p_user` —
+    // живий варіант `_of`, викликача — функція фактів, як у RLS.
     const held = `EXISTS (SELECT 1 FROM simetra.rights_container_held('project') h WHERE h.container = r.id)`
+    const heldOf = `EXISTS (SELECT 1 FROM simetra.rights_container_held_of(${P("p_user")}, 'project') h WHERE h.container = r.id)`
     expect(
       rowNamed(rowsOf(branchOf(model, "project")!), "project_read_as_container")
     ).toEqual({
@@ -669,9 +670,7 @@ describe("rights_explain", () => {
       kind: "permissive",
       extent: null,
       hasRight: TRUE,
-      carrierMatch: exprTree(
-        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${held} ELSE NULL END`
-      ),
+      carrierMatch: exprTree(heldOf),
       roles: NO_ROLES,
     })
     // Видимість викликачу — той самий збіг без `CASE`.

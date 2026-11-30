@@ -104,6 +104,7 @@ export const RIGHTS_FUNCTIONS = {
   visibleUsers: platform("rights_visible_users"),
   scopesOf: platform("rights_scopes_of"),
   detailOf: platform("rights_detail_of"),
+  containerHeldOf: platform("rights_container_held_of"),
   membersOf: platform("rights_members_of"),
   dimensionValuesOf: platform("rights_dimension_values_of"),
   scopeSetOf: platform("rights_scope_set_of"),
@@ -565,6 +566,18 @@ export function buildRightsUnits(
           }
         : {}),
     },
+    // Варіант аналізу факту (спека прав контейнера §1): живий, як інші `_of`,
+    // тож пояснення неявного читання для іншого користувача — відоме.
+    variant(
+      F.containerHeldOf,
+      [text("p_object")],
+      table(HELD_COLUMNS),
+      containerHeldBody(
+        liveInputs(contracts, physical, attributeCase, of(F.containerHeldOf)),
+        contracts.rights,
+        param(F.containerHeldOf, "p_object")
+      )
+    ),
     definer(
       F.hasRight,
       [

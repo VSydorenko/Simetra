@@ -344,6 +344,7 @@ const SIGNATURES = [
   "function:simetra.rights_visible_users()",
   "function:simetra.rights_scopes_of(uuid)",
   "function:simetra.rights_detail_of(uuid)",
+  "function:simetra.rights_container_held_of(uuid,text)",
   "function:simetra.rights_members_of(uuid,uuid)",
   "function:simetra.rights_dimension_values_of(uuid,uuid)",
   "function:simetra.rights_scope_set_of(uuid,uuid)",
@@ -379,6 +380,7 @@ const LIVE_VARIANTS: readonly [QualifiedName, string][] = [
 const VARIANTS = [
   RIGHTS_FUNCTIONS.scopesOf,
   RIGHTS_FUNCTIONS.detailOf,
+  RIGHTS_FUNCTIONS.containerHeldOf,
   RIGHTS_FUNCTIONS.membersOf,
   RIGHTS_FUNCTIONS.dimensionValuesOf,
   RIGHTS_FUNCTIONS.scopeSetOf,

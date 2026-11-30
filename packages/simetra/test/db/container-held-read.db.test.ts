@@ -311,23 +311,56 @@ describe("implicit read of a container row (read_as_container)", () => {
     expect.soft(await update("u3")).toEqual({ rows: [{ id: key("P1") }] })
   })
 
-  it("rights_explain names read_as_container; another user's match is unknown", async () => {
-    const explain = (user: string, row: string) =>
+  // Спека прав контейнера §1: збіг іншого користувача — живий варіант
+  // `rights_container_held_of`, як інші функції аналізу `_of`.
+  it("rights_explain names read_as_container; another user's match is known", async () => {
+    const explain = (analyst: string, user: string, row: string) =>
       queryAs<{ carrier_match: boolean | null; has_right: boolean }>(
         tx.client(),
         "user",
-        claimsFor("user", key("analyst")),
+        claimsFor("user", key(analyst)),
         "SELECT e.has_right, e.carrier_match FROM simetra.rights_explain('project', $1, $2) e WHERE e.policy = 'project_read_as_container'",
         [key(row), key(user)]
       )
+    const match = (carrier_match: boolean) => ({
+      rows: [{ has_right: true, carrier_match }],
+    })
+    expect.soft(await explain("analyst", "analyst", "P1")).toEqual(match(true))
+    expect.soft(await explain("analyst", "analyst", "P4")).toEqual(match(false))
+    // Інший користувач: власник ролі P1 і учасник без призначення — збіг за
+    // `p_user`, а не за аналітиком, що сам тримає P1.
+    expect.soft(await explain("analyst", "watcher", "P1")).toEqual(match(true))
+    expect.soft(await explain("analyst", "bare", "P1")).toEqual(match(false))
+    expect.soft(await explain("analyst", "watcher", "P4")).toEqual(match(false))
+  })
+
+  it("a non-admin of rights gets the refusal of the other _of functions", async () => {
+    // Гейт аналізу: без `administerRights` пояснення порожнє.
     expect
-      .soft(await explain("analyst", "P1"))
-      .toEqual({ rows: [{ has_right: true, carrier_match: true }] })
+      .soft(
+        await queryAs(
+          tx.client(),
+          "user",
+          claimsFor("user", key("watcher")),
+          "SELECT * FROM simetra.rights_explain('project', $1, $2)",
+          [key("P1"), key("bare")]
+        )
+      )
+      .toEqual({ rows: [] })
+    // Варіант `_of` без `EXECUTE`, як `rights_detail_of`: прямий виклик
+    // роль запиту не виконує.
+    const direct = (sql: string) =>
+      queryAs(tx.client(), "user", claimsFor("user", key("watcher")), sql, [
+        key("watcher"),
+      ])
+    const sibling = await direct("SELECT * FROM simetra.rights_detail_of($1)")
+    expect.soft(sibling).toEqual({ code: "42501" })
     expect
-      .soft(await explain("analyst", "P4"))
-      .toEqual({ rows: [{ has_right: true, carrier_match: false }] })
-    expect
-      .soft(await explain("watcher", "P1"))
-      .toEqual({ rows: [{ has_right: true, carrier_match: null }] })
+      .soft(
+        await direct(
+          "SELECT * FROM simetra.rights_container_held_of($1, 'project')"
+        )
+      )
+      .toEqual(sibling)
   })
 })
