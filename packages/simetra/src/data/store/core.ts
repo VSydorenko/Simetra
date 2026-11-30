@@ -913,11 +913,7 @@ export function createCore(options: {
         // Запит відмовлено цілком уже після відправки: відповіді частини не
         // буде, політ осідає збоєм.
         if (services.rights.targetState.answerPending)
-          settleService(
-            "rights",
-            flying,
-            session.token().valid ? "failed" : "closed"
-          )
+          settleService("rights", flying, "failed")
         throw error
       } finally {
         rightsFlight = undefined
@@ -2222,7 +2218,7 @@ export function createCore(options: {
         // осаджує запис і порожнього `commit` (зайвого flush) не відкриває.
         writeless: true,
         // Закрита сесія нічого не осаджує й пізньої відповіді не журналить.
-        quiet: (entry) => entry.outcome === "closed" || !session.token().valid,
+        quiet: (entry) => entry.outcome === "closed",
         gate: (entry) =>
           entry.outcome === "discarded-by-epoch" ? "discard" : "apply",
         settleTarget: (settled, result, _evidence, failure) => {
@@ -2253,16 +2249,12 @@ export function createCore(options: {
           settleService(
             "version",
             flight,
-            !token.valid
-              ? "closed"
-              : items[0]?.ok === true
-                ? "applied"
-                : "failed"
+            items[0]?.ok === true ? "applied" : "failed"
           )
         },
         (error: unknown) => {
           if (token.valid) log({ kind: "listener-failed", error })
-          settleService("version", flight, token.valid ? "failed" : "closed")
+          settleService("version", flight, "failed")
         }
       )
       .finally(() => {
