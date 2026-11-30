@@ -134,10 +134,11 @@ export async function withCreateScopes(
     const attribute = object?.attributes.find(
       (a) => a.column === object.scopeColumn
     )
+    // Скоуп, який вставка не приймає, підставлений зламав би робочий create.
     if (
       op.action !== "create" ||
       object?.scopeKindId === undefined ||
-      attribute === undefined ||
+      attribute?.insert !== true ||
       Object.hasOwn(op.values ?? {}, attribute.name)
     ) {
       operations.push(op)

@@ -54,7 +54,9 @@ People are platform data, not tables you write yourself:
 
 A scope kind needs its root (scoped by the kind itself) and, with
 `"setFunction": "membership"`, a membership catalog; none of the three compiles
-alone, so `add` creates them in one change with `objects`:
+alone, so `add` creates them in one change with `objects`. Every existing
+object that takes a scope must already declare one (`"scope": "none"` or a
+kind), or the first kind fails with `scope.declaration-missing`:
 
 ```json simetra:add
 {

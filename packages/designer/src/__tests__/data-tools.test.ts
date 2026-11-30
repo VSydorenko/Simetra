@@ -9,7 +9,10 @@ import {
   compile,
   type CompiledModel,
 } from "simetra/compiler"
-import { ROW_VERSION_EPOCH_FUNCTION_NAME } from "simetra/model"
+import {
+  RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME,
+  ROW_VERSION_EPOCH_FUNCTION_NAME,
+} from "simetra/model"
 import type { CommandDatabase } from "simetra/server"
 import {
   afterAll,
@@ -116,6 +119,21 @@ function answer(text: string, appliedHash = hash): Answer {
   // відкочується (П4-B §7.4).
   if (text.includes(ROW_VERSION_EPOCH_FUNCTION_NAME))
     return { rows: [{ epoch: "e".repeat(64) }] }
+  // Знімок прав користувача без членства: скоупу, який можна взяти, немає.
+  if (text.includes(RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME))
+    return {
+      rows: [
+        {
+          snapshot: JSON.stringify({
+            userId: AS,
+            scopeSets: [],
+            rights: [],
+            members: [],
+            dimensionValues: [],
+          }),
+        },
+      ],
+    }
   if (text.includes("current_user_id")) return { rows: [{ user_id: AS }] }
   const row = JSON.stringify({ id: ID, version: 2, counter: BIG, org_id: ORG })
   if (text.includes(" AS row FROM ")) return { rows: [{ row }] }
@@ -488,6 +506,36 @@ describe("data tools", TOOL_PIPELINE, () => {
     expect(r.refusal?.reason).toBe("rights-write-disabled")
     expect(r.refusal?.message).toContain("--allow-rights-write")
     expect(stub.counts.open).toBe(0)
+  })
+
+  // Скоуп не вибрано: діагностика замість даних, і жоден оператор команди
+  // до бази не доходить — пакет не виконано.
+  it("refuses a create without scope when the user has none, before the command", async () => {
+    const stub = stubData()
+    const r = await invoke(
+      dataCommandTool,
+      { operations: [{ action: "create", object: GAUGE }] },
+      options(stub.resource)
+    )
+    expect(r.ok).toBe(false)
+    expect(r.data).toBeUndefined()
+    expect(r.diagnostics.map((d) => [d.code, d.params])).toEqual([
+      [
+        "data.scope-unspecified",
+        {
+          object: "Catalog Gauge",
+          scopeKind: "org",
+          attribute: "org",
+          scopes: 0,
+        },
+      ],
+    ])
+    const texts = stub.calls.flatMap((c) => ("text" in c ? [c.text] : []))
+    expect(
+      texts.some((t) => t.includes(RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME))
+    ).toBe(true)
+    expect(texts.some((t) => t.endsWith("AS r"))).toBe(false)
+    expect(stub.counts).toEqual({ open: 1, close: 1 })
   })
 
   it("MCP data-command checks tabular arrays strictly", async () => {
