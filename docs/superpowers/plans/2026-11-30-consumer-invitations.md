@@ -54,8 +54,9 @@
 | Р-З1-4 | Ліміт спроб — стала компілятора `INVITATION_FAILED_LIMIT` (10 за годину), літерал у тілі функції | немає |
 | Р-З1-5 | Маршрут шаблону бере секрет із фрагмента URL і шле тілом `POST` лише після явної дії користувача | спека запрошень §5 — внесено в цьому PR |
 | Р-З1-6 | Квитанцій `mutationId` у T3 ще немає; правило «квитанція без секрету» належить блоку квитанцій | спека запрошень §9, П4-B §7.4 — внесено в цьому PR |
-| Р-З1-7 | Видача в сесії з `act` — `command.forbidden` у T3; запобіжник запису агента (`server/agent/write-refusal.ts`) судить `issueInvitation` як запис прав; `invitation_put` перевіряє `act` ще раз | спека запрошень §4 — внесено в цьому PR |
+| Р-З1-7 | Видача в сесії з `act` — `command.forbidden` у T3; запобіжник запису агента (`server/agent/write-refusal.ts`) судить `issueInvitation` як запис прав, а мапа дієслів агента (`server/agent/verbs.ts`, `OPERATION_VERBS`) дає їй дієслово запису прав; інструменти даних designer (`packages/designer/src/tools/data-tools.ts`) відмовляють `issueInvitation` за будь-яких прапорців; `invitation_put` перевіряє `act` ще раз | спека запрошень §4 — внесено в цьому PR |
 | Р-З1-8 | `acceptInvitation(session, secret, origin)` і `workspaces(session, origin)` беруть `RequestOrigin`; T3 першою кличе `checkRequestOrigin` (`server/origin.ts`); `inProcess` прийняттю відмовляє; Server Functions шаблону йдуть через `guardRequest` (`template/src/server/request-guard.ts`) | спека запрошень §5, §7 — внесено в цьому PR |
+| Р-З1-10 | Видача в T3 — окрема фаза (`server/phase.ts`): без хуків, без декодування рядка каталогу, без запису в набір змін і без сигналу; звичайна `runPhase` для неї не годиться | немає |
 | Р-З1-9 | Результат `issueInvitation` — окремий варіант рядка операції в `CommandResult` (`model/runtime/result.ts`) і в результаті форми передачі (`model/runtime/wire.ts`, `server/data-handler.ts`), поза урізанням бюджету відповіді (`server/response-budget.ts`) | спека запрошень §4 — внесено в цьому PR |
 
 ## 5. Інтерфейси
@@ -93,6 +94,8 @@
 | І11 | Паралельне додавання призначення після кроку 5 — `escalation` | читати призначення без `FOR SHARE` і без порівняння набору |
 | І12 | Видача в сесії з `act` — `command.forbidden` (unit T3 і DB) | прибрати перевірку `act` у T3 і в `invitation_put` |
 | І13 | Прийняття з чужого походження чи `inProcess` — відмова до бази (unit T3) | прибрати `checkRequestOrigin` з `acceptInvitation` |
+| І14 | Інструмент даних designer не виконує `issueInvitation` ні з `--agent`, ні без нього, ні з `--allow-rights-write` (DB-тест designer) | прибрати відмову з інструмента даних |
+| І15 | Рядок результату видачі не губиться урізанням бюджету відповіді; видача не дає змін і сигналу | урізати рядок видачі разом з іншими у `fitRunResult`; пустити видачу звичайною фазою |
 
 ## 7. Частини
 
@@ -100,7 +103,7 @@
 | --- | --- | --- |
 | A1. Видача (DB, T1) | задачі 0–4 | `run-tests db --filter invitations-issue` і цільові `unit` зелені; І2, І3 (видача), І6, І8, І10, І12 (DB) — мутації червоні |
 | A2. Прийняття (DB, T1) | задача 5 | `run-tests db --filter invitations-accept` зелений; І1, І3, І4, І5, І7, І9 (база), І11 — мутації червоні |
-| B. T0, T3, шаблон | задачі 6–8 | цільові `unit` зелені; DB-тест T3 наскрізь зелений; І9 (лог і помилки), І12 (T3), І13 — мутації червоні |
+| B. T0, T3, шаблон | задачі 6–8 | цільові `unit` зелені; DB-тест T3 наскрізь зелений; І9 (лог і помилки), І12 (T3), І13, І14, І15 — мутації червоні |
 
 ## 8. Задачі
 
@@ -113,7 +116,7 @@
 | 4 | Видача | генератор входів набору видачі (Р-З1-1) у `compiler/rights/functions.ts`; ядро `<членство>_invitation_issue` (`compiler/catalog-command/units.ts`); definer `invitation_put` (модуль поруч із `root-creator-units.ts`): контекст, відмова `act`, знімок факту `rights`, набір видачі з відбитками дельт, журнал; ключ `invitation` у `guard-units.ts`; відмова `not-pending` — запис у `COMMAND_CORE_ERRORS` (`model/runtime/core.ts`) | DB: видача й повторна видача; `not-pending`; `no-right` без `administerRights`; І2 (власник проходить, адміністратор прав без ролі власника — `escalation`); видача в одному пакеті зі створенням учасника й призначень проходить; І12 на рівні бази | 2, 3 | `run-tests db --filter invitations-issue` |
 | 5 | Прийняття | функція `invitation_accept` (Р-З1-3, Р-З1-4; новий модуль поруч із `root-creator-units.ts`): кроки 1–10 спеки §5; входи знімка — генератором Р-З1-1; відповіді значенням | DB: сценарії спеки §9 (роль рівня скоупу, контейнерна, кастомна, з `fullAccess`; сплилий, невідомий, використаний, змінений; ліміт; `already-member` у ліміті; паралельне призначення — `escalation`); мутації І1, І3, І4, І5, І7, І11 червоні | 4 | `run-tests db --filter invitations-accept` |
 | 6 | Контракти T0 і каталог | `model/runtime/operation.ts`, `envelope.ts` (варіант `issueInvitation`), `result.ts` і `wire.ts` (варіант рядка результату, Р-З1-9), `model/runtime/errors.ts` (чотири коди), `model/runtime/catalog.ts` і `client-catalog.ts` (`invitations: true`, `operations.issueInvitation`, `operations.delete`), `compiler/runtime-catalog.ts` | unit: форма передачі запиту й результату туди й назад; каталог несе операції лише на довіднику членства виду з запрошеннями; `kernelHash` інших записів незмінний | 4 | `run-tests unit --changed` |
-| 7 | T3 | `server/runtime.ts`, `server/phase.ts`, `server/errors.ts`, `server/data-handler.ts`, `server/response-budget.ts`, `server/agent/write-refusal.ts`: генерація секрету (`crypto.randomBytes(32)`, base64url), хеш, виклик ядра, відмова `act`; рядок результату поза урізанням; `acceptInvitation` з `checkRequestOrigin` і власною транзакцією, фіксація відповіді `failed` і мапінг кодів; `workspaces` над `rights_my_scopes()` і читанням кореня під claims | DB-тест T3 наскрізь (`invitations-runtime`): видача через обробник даних повертає секрет → прийняття → наступна команда за роллю; unit: І12 (T3), І13; І9 — секрету немає в захопленому лозі й тексті помилки | 5, 6 | `run-tests db --filter invitations-runtime`, `run-tests unit --changed` |
+| 7 | T3 | `server/runtime.ts`, `server/phase.ts`, `server/errors.ts`, `server/data-handler.ts`, `server/response-budget.ts`, `server/agent/write-refusal.ts`, `server/agent/verbs.ts`; `packages/designer/src/tools/data-tools.ts`: окрема фаза видачі (Р-З1-10); генерація секрету (`crypto.randomBytes(32)`, base64url), хеш, виклик ядра, відмова `act`; рядок результату поза урізанням; `acceptInvitation` з `checkRequestOrigin` і власною транзакцією, фіксація відповіді `failed` і мапінг кодів; `workspaces` над `rights_my_scopes()` і читанням кореня під claims | DB-тест T3 наскрізь (`invitations-runtime`): видача через обробник даних повертає секрет → прийняття → наступна команда за роллю; unit: І12 (T3), І13, І15 (великий змішаний пакет понад бюджет — рядки каталогу урізано, рядок видачі лишився; `changes` порожні, сигналу немає); DB designer: І14; І9 — секрету немає в захопленому лозі й тексті помилки | 5, 6 | `run-tests db --filter invitations-runtime`, `run-tests db --filter data-tools`, `run-tests unit --changed` |
 | 8 | Шаблон | `packages/create-simetra-app/template/src/server/` — Server Functions `acceptInvitation` і `workspaces` через `guardRequest`; маршрут прийняття за Р-З1-5 | unit шаблону: секрет — з тіла `POST`, не з URL; виклик лише після дії користувача; лінт шаблону зелений | 7 | `run-tests unit --changed` |
 
 Нотатки виконавиці:

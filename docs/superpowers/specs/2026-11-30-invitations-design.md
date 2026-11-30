@@ -84,7 +84,9 @@ Parent: [спека споживача поза монорепо](2026-11-30-con
 2. Сесія з claim `act` (агент від імені користувача) — `command.forbidden`
    до бази: секрет ліг би в контекст агента. Запобіжник запису агента T3
    (`server/agent/write-refusal.ts`) судить `issueInvitation` як запис прав;
-   `invitation_put` перевіряє відсутність `act` ще раз.
+   `invitation_put` перевіряє відсутність `act` ще раз. Інструменти даних
+   designer (MCP) `issueInvitation` не виконують за жодних прапорців, зокрема
+   без `--agent` і з `--allow-rights-write`: їхній результат читає модель.
    Ядро `<членство>_invitation_issue(p_member uuid, p_hash bytea)`
    (`SECURITY INVOKER`, `EXECUTE` лише `simetra_command`) під контекстом
    `{"action": "update", "object": <мітка довідника членства>, "root": p_member}`:
