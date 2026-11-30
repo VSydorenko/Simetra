@@ -99,11 +99,12 @@ e2e. Після цієї спеки кожна з них — механізм п
 - Каталог: обидва каталоги — `runtimeCatalogSchema`
   (`packages/simetra/src/model/runtime/catalog.ts`) і `clientCatalogSchema`
   (`packages/simetra/src/model/runtime/client-catalog.ts`) — отримують
-  однакові поля верхнього рівня `roles: [{ id, name, title?, level, order,
+  однакові поля верхнього рівня `roles: [{ id, name, title?, level, order?,
   assignable, fullAccess }]` і `rightsSets: [{ id, name, title? }]`
   (`level` — `global`, `everyUser`, `{ scopeKind: <id> }` чи
-  `{ container: <id> }`); порядок — за `order`, далі за `name`; полів
-  немає в проєкті без ролей. `kernelHash` записів об'єктів вони не змінюють.
+  `{ container: <id> }`); порядок — за `order`, ролі без `order` — у кінці, далі за
+  `name` (каталог віддзеркалює метадані: позицію не вигадує); полів немає в
+  проєкті без ролей. `kernelHash` записів об'єктів вони не змінюють.
 - Екран призначення показує `title` мовою інтерфейсу, без нього — `name`.
   Рядок «Ролей» несе UUID архетипу, тож назву архетипу клієнт бере з
   `roles` за `id`.

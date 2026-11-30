@@ -391,6 +391,35 @@ export const catalogAdoptedFactsSchema = z.strictObject({
   assignments: z.literal(true).optional(),
 })
 
+/**
+ * Рівень ролі в каталозі: `global`, `everyUser`, вид скоупу чи контейнер
+ * (спека «Споживач поза монорепо» §5.4); вид і контейнер — за id.
+ */
+export const catalogRoleLevelSchema = z.union([
+  z.literal("global"),
+  z.literal("everyUser"),
+  z.strictObject({ scopeKind: z.string() }),
+  z.strictObject({ container: z.string() }),
+])
+
+/** Роль у спільній частині каталогу: клієнт показує `title` чи `name`. */
+export const catalogRoleSchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  title: localizedStringSchema.optional(),
+  level: catalogRoleLevelSchema,
+  order: z.number().int().nonnegative().optional(),
+  assignable: z.boolean(),
+  fullAccess: z.boolean(),
+})
+
+/** Набір прав у спільній частині каталогу. */
+export const catalogRightsSetSchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  title: localizedStringSchema.optional(),
+})
+
 /** The runtime catalog: a projection of the compiled model (P4 spec §6.3). */
 export const runtimeCatalogSchema = z
   .strictObject({
@@ -402,6 +431,9 @@ export const runtimeCatalogSchema = z
     /** Проєкт дозволяє самореєстрацію: host відмовляє старту `open` без нього. */
     selfSignUp: z.literal(true).optional(),
     adoptedFacts: catalogAdoptedFactsSchema.optional(),
+    /** Немає в проєкті без ролей; порядок — за `order`, далі за `name`. */
+    roles: z.array(catalogRoleSchema).optional(),
+    rightsSets: z.array(catalogRightsSetSchema).optional(),
     objects: z.array(runtimeObjectSchema),
   })
   .superRefine((catalog, ctx) => {
@@ -445,6 +477,8 @@ export type RuntimeOperationTarget = z.infer<
 >
 export type RuntimeRootCreate = z.infer<typeof runtimeRootCreateSchema>
 export type RuntimeObject = z.infer<typeof runtimeObjectSchema>
+export type CatalogRole = z.infer<typeof catalogRoleSchema>
+export type CatalogRightsSet = z.infer<typeof catalogRightsSetSchema>
 export type RuntimeCatalog = z.infer<typeof runtimeCatalogSchema>
 export type CatalogRightsCarrier = z.infer<typeof catalogRightsCarrierSchema>
 export type CatalogRightsSubject = z.infer<typeof catalogRightsSubjectSchema>
