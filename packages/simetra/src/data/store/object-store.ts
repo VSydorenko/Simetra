@@ -81,7 +81,18 @@ export interface RowEntry {
   /** The version epoch each lazy field was read in; not listed — `null`. */
   lazyEpochs: Map<string, string | null>
   /** `divergent` — the remove came from a read older than the last write (П15). */
-  removed?: { epoch: number; divergent: boolean }
+  removed?: {
+    epoch: number
+    divergent: boolean
+    /**
+     * The identity of the mark, given when it is created (`remove`, `restore`
+     * of the hydration) and kept by a repeated mark, which moves the epoch
+     * only: the requirement «owner header» of a section names it (row 22).
+     */
+    id: number
+    /** The start epoch of the read whose answer "no row" made or renewed the mark. */
+    proof: number
+  }
   /**
    * The epoch of the last `hide` of the key while this entry lives. Unlike `stale.hidden`, no read lifts it, and unlike the
    * `Epochs` mark it is not evicted: the owner's sections read before it
@@ -350,6 +361,7 @@ export function createObjectStore(options: {
 
   const rows = new Map<Key, RowEntry>()
   const tail = new Set<Key>()
+  let nextMark = 0
   // Лічильники метрик одного commit: журнал отримує кількість без ключів.
   let restored = 0
   let hidden = 0
@@ -841,6 +853,7 @@ export function createObjectStore(options: {
         // позначки й уже мають право відновити.
         if (!divergent && readEpoch >= e.removed.epoch) {
           onRemark?.(key)
+          e.removed.proof = readEpoch
           if (!defects.has("repeated-remove-keeps-epoch"))
             e.removed.epoch = epochs.next()
         }
@@ -849,7 +862,12 @@ export function createObjectStore(options: {
       e.row = undefined
       e.lazyVersions.clear()
       e.lazyEpochs.clear()
-      e.removed = { epoch: epochs.next(), divergent }
+      e.removed = {
+        epoch: epochs.next(),
+        divergent,
+        id: nextMark++,
+        proof: readEpoch,
+      }
     },
 
     purgeKeys(scope, keys) {
@@ -1019,7 +1037,8 @@ export function createObjectStore(options: {
       }
       for (const [field, epoch] of init.lazyIn)
         e.lazyEpochs.set(field, effectiveEpoch(epoch, e.versionEpoch))
-      if (init.state === "removed") e.removed = { epoch: at, divergent: false }
+      if (init.state === "removed")
+        e.removed = { epoch: at, divergent: false, id: nextMark++, proof: at }
       if (init.state === "hidden") {
         e.stale.hidden = { epoch: at }
         e.hiddenAt = at

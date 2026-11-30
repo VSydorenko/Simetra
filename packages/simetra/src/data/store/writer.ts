@@ -1330,8 +1330,9 @@ export async function revalidateHydrated(
  * row or an `include` target, invisible views included: the
  * values return only with a read that started after the `hide`. A failed
  * read leaves them hidden. A view of another object that includes the
- * object is re-read as its own object's view. Tabular section subsets are
- * not re-read here: they go stale by the hide epoch of their owner.
+ * object is re-read as its own object's view. A tabular section holds the
+ * header of its owner (row 22), so it is re-read here like any holder, unless
+ * the check of the view already reads it for a requirement.
  */
 export async function revalidateHolders(
   ctx: WriterContext,
@@ -1342,10 +1343,9 @@ export async function revalidateHolders(
   const groups = new Map<ObjectState, Read[]>()
   for (const s of ctx.registry.subsets()) {
     if (!s.alive || s.purged || !s.loaded) continue
-    // ТЧ-підмножину перечитує сам вигляд за правилом свіжості
-    // (`sectionStale`): один механізм для змонтованої, утримуваної й тієї,
-    // чиє перше читання було в польоті.
-    if (s.form.spec.kind === "section") continue
+    // ТЧ, чию вимогу шапки вже читає перевірка вигляду (`check`), другим
+    // читанням не перечитуємо (рядок 22: обмінів на `hide` стільки ж, як на `main`).
+    if (s.form.spec.kind === "section" && ctx.registry.readsByCheck(s)) continue
     const included = s.included.get(object)
     const holds =
       (s.form.object.name === object &&

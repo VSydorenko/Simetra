@@ -251,6 +251,11 @@ export interface SubsetRegistry {
    * `by` тримає, а `complete` — ціль повна за предикатом після запису.
    */
   covered(by: Subset): readonly CoveredTarget[]
+  /**
+   * Перевірка вигляду після `commit` (`check`) сама прочитає ТЧ за вимогою
+   * шапки: другого читання тримачем не треба (рядок 22).
+   */
+  readsByCheck(s: Subset): boolean
   /** Cancels every timer, resolves waiters and forgets every subset and handle. */
   close(): void
 }
@@ -420,6 +425,8 @@ export function settleTarget(
     ...(context.report?.sectionRead === undefined
       ? {}
       : { sectionRead: context.report.sectionRead }),
+    // Читання ТЧ несло шапку власника: доказ рядка 22.
+    ...(context.report?.carriedHeader === true ? { carriedHeader: true } : {}),
   })
   if ("part" in s) {
     // Службова ціль (Р-SK3-8): ознак реєстру (`status`, `error`, банери) у
@@ -1124,7 +1131,16 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       return
     }
     placeBehindHeader(s)
+    placeOwnerHeader(s)
     if (readsBehindHeader(s)) load(s, why)
+    // Лише вимога шапки власника: читання називає її, а не вимогу рядка 20.
+    else if (readsOwnerHeader(s))
+      load(
+        s,
+        why.reason === "requirement"
+          ? { ...why, requirement: "owner-header" }
+          : why
+      )
   }
 
   /**
@@ -1177,6 +1193,51 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         rowViews.revision(s.form.object.name, header) !==
           stands.tried.revision) ||
       hiddenSinceRead(s, stands.tried.start)
+    )
+  }
+
+  /**
+   * Ставить вимогу «шапка власника» (рядок 22, Р-SK3-12): власник ТЧ `removed`
+   * позначкою, яку не покриває доказ запису цілі. Позначку покриває читання ТЧ
+   * з шапкою, що стартувало не раніше читання, яке її поставило (власна
+   * позначка завантаження покрита ним самим); `since` — епоха позначки, тож
+   * доказ — читання після неї. Повторна позначка того самого ідентифікатора
+   * зсуває лише `since`.
+   */
+  function placeOwnerHeader(s: Subset) {
+    const spec = s.form.spec
+    if (!s.alive || s.purged || spec.kind !== "section") return
+    // Мутація самотесту: ТЧ над власником `removed` вимоги не ставить.
+    if (ctx.defects.has("owner-header-not-placed")) return
+    const mark = s.form.object.rows.get(spec.owner)?.removed
+    if (mark === undefined) return
+    const proved = s.targetState.ownerHeaderRead
+    if (proved !== undefined && proved >= mark.proof) return
+    const stands = requirementOf(s.targetState, "owner-header")
+    if (
+      stands !== undefined &&
+      stands.mark === mark.id &&
+      stands.since >= mark.epoch
+    )
+      return
+    s.targetState = addRequirement(s.targetState, {
+      kind: "owner-header",
+      since: mark.epoch,
+      mark: mark.id,
+      tried: undefined,
+    })
+  }
+
+  /**
+   * Вимога шапки власника стоїть, і її є що читати: спроби ще не було, або
+   * позначка повторена після старту спроби, що збилась. Власний `commit` збою
+   * чи відкинутого завантаження повтору не дає.
+   */
+  function readsOwnerHeader(s: Subset): boolean {
+    const stands = requirementOf(s.targetState, "owner-header")
+    return (
+      stands !== undefined &&
+      (stands.tried === undefined || stands.since > stands.tried)
     )
   }
 
@@ -1669,9 +1730,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       const s = acquire(form)
       const o = form.object
       const spec = form.spec
+      // ТЧ тримає й шапку власника (рядок 22), коли її рядок у сховищі є.
       s.owned = diffOwn(ops, scope, o, new Set(), [
         ...state.layout,
         ...state.unshown,
+        ...(spec.kind === "section" ? [spec.owner] : []),
       ])
       // Картка тримає склад із ключа форми, ТЧ складу не має.
       if (spec.kind !== "card" && spec.kind !== "section") {
@@ -1730,12 +1793,21 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
 
     covered: coveredBy,
 
+    readsByCheck(s) {
+      if (!s.alive || s.purged || s.listeners.size === 0) return false
+      if (s.targetState.flight !== undefined) return false
+      placeBehindHeader(s)
+      placeOwnerHeader(s)
+      return readsBehindHeader(s) || readsOwnerHeader(s)
+    },
+
     afterCommit(closing) {
       const notify: Subset[] = []
       for (const s of subsets.values()) {
         // Вимогу шапки ставить `commit`, а не перевірка, що біжить пізніше:
         // `sync()` бачить її одразу, і в цілі без слухачів теж (рядок 17).
         placeBehindHeader(s)
+        placeOwnerHeader(s)
         if (!closing && snapshotFresh(s) && !affected(s)) continue
         // Уже застарілий кеш ревізії не потребує: повторний рух нічого не
         // змінив би.

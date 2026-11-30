@@ -177,6 +177,7 @@ export const O2_EXCEPTIONS: readonly O2Exception[] = [
     rows: [17],
     kinds: [
       "target-behind-header",
+      "owner-header",
       "channel-rejoin",
       "composition-unconfirmed",
     ],
@@ -202,6 +203,7 @@ export const O2_EXCEPTIONS: readonly O2Exception[] = [
       "composition-unconfirmed",
       "channel-rejoin",
       "target-behind-header",
+      "owner-header",
     ],
     holds: (state, input) => {
       const target = state.target

@@ -1562,6 +1562,18 @@ export function createCore(options: {
       })
   }
 
+  function headerReadBySections(o: ObjectState, key: Key): boolean {
+    const holders = [...registry.subsets()].filter(
+      (s) => s.form.object === o && s.owned.has(key)
+    )
+    return (
+      holders.length > 0 &&
+      holders.every(
+        (s) => s.form.spec.kind === "section" && registry.readsByCheck(s)
+      )
+    )
+  }
+
   function scheduleTail(o: ObjectState, keys: readonly Key[]) {
     o.keyQueue = keysQueued(o.keyQueue ?? createKeyQueue(), keys)
     runTail(o)
@@ -1576,7 +1588,12 @@ export function createCore(options: {
     // за бар'єром питають шлюз, і `closed` (токен недійсний із `closing`)
     // відмовляє їм без запиту; черги, які це лишає, чистить `onClose`.
     for (const o of objects.values()) {
-      const keys = o.rows.drainTail()
+      // Ключ, який тримають лише ТЧ, що самі прочитають шапку (завантаження
+      // несе її в пачці, рядок 22), хвостом не читаємо: обмінів стільки ж, як
+      // на `main`.
+      const keys = o.rows
+        .drainTail()
+        .filter((key) => !headerReadBySections(o, key))
       if (keys.length > 0) scheduleTail(o, keys)
     }
     // `hide` (права): види, що тримають сховані ключі, перечитуються після
@@ -2681,6 +2698,8 @@ export function createCore(options: {
       // `purged` ціль не можна, але вимога йде з нею, коли її відпущено.
       if (requirementOf(state, "target-behind-header") !== undefined)
         requirements.push({ kind: "target-behind-header" })
+      if (requirementOf(state, "owner-header") !== undefined)
+        requirements.push({ kind: "owner-header" })
       const flights: SyncFlight[] = []
       // У паузі повтору відкинутого завантаження читання немає: це строк, а не
       // політ.

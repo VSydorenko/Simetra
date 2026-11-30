@@ -415,8 +415,12 @@ function lifts(requirement: Requirement, input: SettleInput): boolean {
       return own || other
     }
     case "owner-header":
+      // Читання ТЧ одне: і завантаження, і перечитування несуть шапку в пачці
+      // (спека §5.2 «шапка власника», §5.14 рядок 22).
       return (
-        input.own && input.flight === "load" && input.carriedHeader === true
+        input.own &&
+        (input.flight === "load" || input.flight === "reread") &&
+        input.carriedHeader === true
       )
   }
 }
@@ -430,7 +434,7 @@ function withTried(requirement: Requirement, input: SettleInput): Requirement {
   if (
     requirement.kind === "owner-header" &&
     input.own &&
-    input.flight === "load" &&
+    (input.flight === "load" || input.flight === "reread") &&
     (input.outcome === "failed" || input.outcome === "discarded-by-epoch") &&
     input.epoch !== undefined
   )
@@ -502,7 +506,10 @@ export function settleFlight(
         readStart: start,
         readRevision: input.headerRevision,
       }
-    if (input.flight === "load" && input.carriedHeader === true)
+    if (
+      (input.flight === "load" || input.flight === "reread") &&
+      input.carriedHeader === true
+    )
       next = {
         ...next,
         ownerHeaderRead: Math.max(next.ownerHeaderRead ?? -1, start),
