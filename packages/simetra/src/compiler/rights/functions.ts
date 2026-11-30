@@ -59,6 +59,7 @@ import {
   type SnapshotFact,
 } from "./actor-snapshot"
 import { rightsLevelOf } from "./system-catalogs"
+import { INVITATION_JOURNAL_TABLE } from "./admin-tables"
 import { sqlLiteral } from "../stages/model"
 import { standardColumn } from "../standard-column"
 
@@ -111,6 +112,7 @@ export const RIGHTS_FUNCTIONS = {
   who: platform("rights_who"),
   explain: platform("rights_explain"),
   journalOf: platform("rights_journal_of"),
+  invitationJournalOf: platform("invitation_journal_of"),
 } as const satisfies Record<string, QualifiedName>
 
 /**
@@ -702,6 +704,23 @@ export function buildRightsUnits(
         table(journalColumns(physical)),
         journalBody(contracts, physical)
       ),
+      // Журнал запрошень (спека запрошень §2) — той самий гейт, що журнал
+      // прав; функція є лише разом із його таблицею, тобто з видом із
+      // запрошеннями.
+      ...(physical.tables.some(
+        (t) =>
+          t.schema === INVITATION_JOURNAL_TABLE.schema &&
+          t.name === INVITATION_JOURNAL_TABLE.name
+      )
+        ? [
+            analysis(
+              F.invitationJournalOf,
+              [uuid("p_scope_kind"), uuid("p_scope")],
+              table(journalColumns(physical, INVITATION_JOURNAL_TABLE)),
+              invitationJournalBody(contracts, physical)
+            ),
+          ]
+        : []),
       definer(
         F.versions,
         [],
@@ -2303,9 +2322,12 @@ function whoBody(
 
 const JOURNAL = platform("rights_journal")
 
-/** Колонки журналу прав — з його фізичної таблиці, у її порядку. */
-function journalColumns(physical: PhysicalSnapshot): Column[] {
-  return tableOf(physical, JOURNAL).columns.map((column): Column => [
+/** Колонки журналу — з його фізичної таблиці, у її порядку. */
+function journalColumns(
+  physical: PhysicalSnapshot,
+  journal: QualifiedName = JOURNAL
+): Column[] {
+  return tableOf(physical, journal).columns.map((column): Column => [
     column.name,
     column.type,
   ])
@@ -2333,6 +2355,30 @@ function journalBody(
     `  AND j.scope = ${request.scope}`,
     `ORDER BY j.at DESC, j.seq DESC`,
     `LIMIT greatest(0, least(${param(fn, "p_limit")}, 1000))`,
+  ].join("\n")
+}
+
+/**
+ * Журнал запрошень скоупу запиту (спека запрошень §2): гейт — `administerRights`
+ * на «Призначеннях ролей» рівня запиту, як у журналу прав. Рядки без скоупу
+ * (`failed` з невідомим секретом) рівністю скоупу не проходять ніколи, тож їх
+ * не читає жодна роль застосунку. Новіші першими; `seq` — у межах однієї
+ * транзакції.
+ */
+function invitationJournalBody(
+  contracts: RightsFunctionContracts,
+  physical: PhysicalSnapshot
+): string {
+  const request = analysisScope(RIGHTS_FUNCTIONS.invitationJournalOf)
+  return [
+    `SELECT ${journalColumns(physical, INVITATION_JOURNAL_TABLE)
+      .map(([name]) => `j.${quoteIdent(name)}`)
+      .join(", ")}`,
+    `FROM ${qualified(INVITATION_JOURNAL_TABLE)} j`,
+    `WHERE ${analysisGate(contracts, request)}`,
+    `  AND j.scope_kind_id = ${request.kind}`,
+    `  AND j.scope = ${request.scope}`,
+    `ORDER BY j.at DESC, j.seq DESC`,
   ].join("\n")
 }
 

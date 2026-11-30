@@ -1,6 +1,10 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import type { CommandContext } from "simetra/model"
+import {
+  PLATFORM_ROLES,
+  PROVIDER_API_ROLES,
+  type CommandContext,
+} from "simetra/model"
 import {
   INVITATIONS,
   MEMBER_FILE,
@@ -13,8 +17,10 @@ import {
   claimsFor,
   commandSteps,
   type CommandStep,
+  queryAs,
   type Refusal,
 } from "./connection"
+import { testProvider } from "./profile"
 import {
   assignmentRow,
   deploy,
@@ -108,6 +114,7 @@ describe("invitations: membership rules of the effects trigger", () => {
     expect(result.diagnostics).toEqual([])
     const client = await tx.open()
     await deploy(client, result.model!)
+    ids.org = result.model!.scopeKinds.find((k) => k.name === "org")!.id
     for (const user of ["root", "other", "outsider", "stranger"])
       ids[user] = await signUp(client)
     ids.A = randomUUID()
@@ -255,5 +262,229 @@ describe("invitations: membership rules of the effects trigger", () => {
     } finally {
       await client.query("ROLLBACK TO SAVEPOINT maintenance")
     }
+  })
+  // Запис запрошення без функції видачі (вона — задача видачі): хеш
+  // посадженого секрету, щоб пошук секрету й хешу в журналі мав що шукати.
+  const invite = async (member: string) => {
+    const secret = randomBytes(32).toString("base64url")
+    const hash = createHash("sha256").update(secret).digest()
+    await tx
+      .client()
+      .query(
+        `INSERT INTO simetra.invitations (member, scope_kind_id, scope, secret_hash, assignments, issued_by, expires_at) VALUES ($1, $2, $3, $4, '[]', $5, now() + interval '1 hour')`,
+        [member, key("org"), key("A"), hash, key("root")]
+      )
+    return { secret, hash }
+  }
+  const invitationOf = (member: string) =>
+    rows(
+      `SELECT count(*)::int AS n FROM simetra.invitations WHERE member = $1`,
+      [member]
+    )
+  const journalOf = (member: string) =>
+    rows(
+      `SELECT event, reason, scope_kind_id, scope, member, actor FROM simetra.invitation_journal WHERE member = $1 ORDER BY seq`,
+      [member]
+    )
+  /** Сценарій у точці збереження: запис і журнал не переживають кейсу. */
+  const isolated = async (name: string, fn: () => Promise<void>) => {
+    const client = tx.client()
+    await client.query(`SAVEPOINT ${name}`)
+    try {
+      await fn()
+    } finally {
+      await client.query(`ROLLBACK TO SAVEPOINT ${name}`)
+    }
+  }
+
+  // Існування (спека запрошень §2): скасування учасника, що очікує, прибирає
+  // його запис — секрет більше нічого не відкриває; журнал називає, хто
+  // скасував. Учасник без запрошення нічого не скасовує — рядка немає.
+  it("deleting a pending member removes its invitation, journal cancelled/deleted", async () => {
+    await isolated("existence_delete", async () => {
+      await invite(key("pending@A"))
+      const removed = await steps("root", [
+        remove("pending@A"),
+        { check: () => invitationOf(key("pending@A")) },
+        { check: () => journalOf(key("pending@A")) },
+      ])
+      expect(removed.refusal).toBeUndefined()
+      expect(removed.completed.slice(1)).toEqual([
+        [{ n: 0 }],
+        [
+          {
+            event: "cancelled",
+            reason: "deleted",
+            scope_kind_id: key("org"),
+            scope: key("A"),
+            member: key("pending@A"),
+            actor: key("root"),
+          },
+        ],
+      ])
+    })
+    const bare = await steps("root", [
+      remove("pending@A"),
+      { check: () => journalOf(key("pending@A")) },
+    ])
+    expect(bare).toEqual({ completed: [expect.anything(), []] })
+  })
+
+  // Режим обслуговування заповнює користувача повз запрошення: запис
+  // зникає (`cancelled`/`filled`), актора немає. Зміна іншої колонки
+  // запису не чіпає.
+  it("filling the user in maintenance removes the invitation, journal cancelled/filled", async () => {
+    await isolated("existence_fill", async () => {
+      const client = tx.client()
+      await invite(key("pending@A"))
+      await inMaintenance(client, () =>
+        client.query(
+          `UPDATE public.${MEMBER} SET description = 'kept' WHERE id = $1`,
+          [key("pending@A")]
+        )
+      )
+      expect(await invitationOf(key("pending@A"))).toEqual([{ n: 1 }])
+      expect(await journalOf(key("pending@A"))).toEqual([])
+      await inMaintenance(client, () =>
+        client.query(`UPDATE public.${MEMBER} SET user_id = $2 WHERE id = $1`, [
+          key("pending@A"),
+          key("outsider"),
+        ])
+      )
+      expect(await invitationOf(key("pending@A"))).toEqual([{ n: 0 }])
+      expect(await journalOf(key("pending@A"))).toEqual([
+        {
+          event: "cancelled",
+          reason: "filled",
+          scope_kind_id: key("org"),
+          scope: key("A"),
+          member: key("pending@A"),
+          actor: null,
+        },
+      ])
+    })
+  })
+
+  // Під прийняттям цього ж учасника запис прибирає функція прийняття (спека
+  // запрошень §5, крок 10), а не тригер: інакше крок 10 не знайшов би запису.
+  it("filling the user under acceptInvitation of the member keeps the invitation", async () => {
+    await isolated("existence_accept", async () => {
+      await invite(key("pending@A"))
+      const accepted = await commandSteps(
+        tx.client(),
+        claimsFor("user", key("outsider")),
+        [
+          {
+            context: context("acceptInvitation", MEMBER, key("pending@A")),
+            sql: `UPDATE public.${MEMBER} SET user_id = $2 WHERE id = $1`,
+            params: [key("pending@A"), key("outsider")],
+            asOwner: true,
+          },
+          { check: () => invitationOf(key("pending@A")) },
+          { check: () => journalOf(key("pending@A")) },
+        ]
+      )
+      expect(accepted).toEqual({
+        completed: [{ rows: [], rowCount: 1 }, [{ n: 1 }], []],
+      })
+    })
+  })
+
+  // І10: таблиці запрошень закриті для кожної ролі застосунку — каталогом
+  // привілеїв, а не пробою (відмова `USAGE` схеми маскувала б прямі
+  // гранти); журнал читає лише функція аналізу, тригерна функція —
+  // нікому.
+  it("application roles have no grants on the invitation tables", async () => {
+    const api = PROVIDER_API_ROLES[testProvider()]
+    const roles = [api.user, api.anonymous, api.service, PLATFORM_ROLES.command]
+      .filter((role): role is string => typeof role === "string")
+      .sort()
+    const privileges = await rows(
+      `SELECT r.role, t.name,
+              has_table_privilege(r.role, t.name, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AS tables
+         FROM unnest($1::text[]) AS r(role)
+        CROSS JOIN unnest(ARRAY['simetra.invitations', 'simetra.invitation_journal']) AS t(name)
+        ORDER BY 1, 2`,
+      [roles]
+    )
+    expect(privileges).toEqual(
+      roles.flatMap((role) =>
+        ["simetra.invitation_journal", "simetra.invitations"].map((name) => ({
+          role,
+          name,
+          tables: false,
+        }))
+      )
+    )
+    const functions = await rows(
+      `SELECT r.role,
+              has_function_privilege(r.role, 'simetra.invitation_journal_of(uuid, uuid)', 'EXECUTE') AS journal,
+              has_function_privilege(r.role, 'public.${MEMBER}_simetra_invitation()', 'EXECUTE') AS existence
+         FROM unnest($1::text[]) AS r(role) ORDER BY 1`,
+      [roles]
+    )
+    expect(functions).toEqual(
+      roles.map((role) => ({
+        role,
+        journal: role === api.user || role === PLATFORM_ROLES.command,
+        existence: false,
+      }))
+    )
+  })
+
+  // І10: журнал скоупу читає лише адміністратор прав цього скоупу; рядок без
+  // скоупу (невдала спроба з невідомим секретом) не читає ніхто. Рядки
+  // пишуть справжні тригери існування; ні секрету, ні його хешу у виході
+  // немає.
+  it("invitation_journal_of returns the scope journal only to its rights administrator", async () => {
+    await isolated("journal_gate", async () => {
+      const client = tx.client()
+      const second = randomUUID()
+      await insert(client, MEMBER, {
+        id: second,
+        org_id: key("A"),
+        user_id: null,
+      })
+      const planted = [await invite(key("pending@A")), await invite(second)]
+      await inMaintenance(client, async () => {
+        await client.query(`DELETE FROM public.${MEMBER} WHERE id = $1`, [
+          second,
+        ])
+        await client.query(
+          `UPDATE public.${MEMBER} SET user_id = $2 WHERE id = $1`,
+          [key("pending@A"), key("outsider")]
+        )
+      })
+      await client.query(
+        `INSERT INTO simetra.invitation_journal (event, reason, actor) VALUES ('failed', 'unknown', $1)`,
+        [key("root")]
+      )
+      const read = async (user: string, scope: string | null) => {
+        const result = await queryAs<Record<string, unknown>>(
+          client,
+          "user",
+          claimsFor("user", key(user)),
+          `SELECT * FROM simetra.invitation_journal_of($1, $2)`,
+          [key("org"), scope]
+        )
+        if (!("rows" in result)) throw new Error(`${user}: ${result.code}`)
+        return result.rows
+      }
+      const admin = await read("root", key("A"))
+      expect(admin.map((r) => [r.event, r.reason, r.member, r.scope])).toEqual([
+        ["cancelled", "filled", key("pending@A"), key("A")],
+        ["cancelled", "deleted", second, key("A")],
+      ])
+      expect(await read("other", key("A"))).toEqual([])
+      expect(await read("root", null)).toEqual([])
+      const text = JSON.stringify(admin)
+      const leaked = planted.some(
+        ({ secret, hash }) =>
+          text.includes(secret) ||
+          text.includes(hash.toString("hex")) ||
+          text.includes(hash.toString("base64"))
+      )
+      expect(leaked).toBe(false)
+    })
   })
 })

@@ -102,6 +102,7 @@ import { buildKeyUnits } from "./key-units"
 import { buildCarrierUnits } from "./rights/carrier-units"
 import { buildCommandUnits } from "./rights/command-units"
 import { buildEffectsUnits } from "./rights/effects-units"
+import { buildInvitationUnits } from "./rights/invitation-units"
 import {
   buildSubscriptionUnits,
   subscriptionTriggerConflicts,
@@ -887,6 +888,19 @@ export async function runStages(
       module,
       parse
     ),
+    ...buildInvitationUnits(
+      {
+        membership,
+        rights,
+        roles,
+        users,
+        membershipSources: sources.membershipSources,
+      },
+      scopeKinds,
+      stage1.project.database.provider,
+      module,
+      parse
+    ),
   ]
   // Джерела знімка актора — аналізом тіл живих варіантів над усіма
   // згенерованими й дослівними одиницями (спека прав §7): запобіжники
@@ -1182,6 +1196,8 @@ export async function runStages(
       `the rights signal trigger of ${name(unit.ownerObjectId)}`,
     // Знімок прав клієнта спільний — власника немає.
     rightsClientSnapshot: (unit) => `the rights client snapshot ${unit.name}`,
+    invitations: (unit) =>
+      `the invitation existence trigger of ${name(unit.ownerObjectId)}`,
   }
   const fileById = new Map(stage1.objects.map((o) => [o.id ?? "", o.file]))
   const triggerConflicts = subscriptionTriggerConflicts(

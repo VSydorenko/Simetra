@@ -111,6 +111,7 @@ export type UnitGenerator =
   | "signal"
   | "rightsClientSnapshot"
   | "rightsSignal"
+  | "invitations"
 
 /**
  * Чи тіло функцій генератора фіксоване платформою: таку функцію перевіряють
@@ -146,6 +147,7 @@ const FIXED_BODY: Readonly<Record<UnitGenerator, boolean>> = {
   signal: true,
   rightsClientSnapshot: true,
   rightsSignal: true,
+  invitations: true,
 }
 
 /**
