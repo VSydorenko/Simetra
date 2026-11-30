@@ -141,6 +141,8 @@ export type ReferenceRole =
   | "scopeKind.root"
   /** Вид скоупу в `project.storageBuckets[].scopeKind`. */
   | "storage.scopeKind"
+  /** Об'єкт чи роль у `project.selfSignUpAccepted` (прийняття самореєстрації). */
+  | "selfSignUp.accepted"
   /** Об'єкт-джерело підписки на подію. */
   | "eventSubscription.source"
   /** Реквізит джерела в `whenChanged` підписки. */

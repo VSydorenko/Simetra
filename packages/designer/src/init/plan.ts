@@ -9,8 +9,9 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises"
-import { basename, dirname, join } from "node:path"
-import { installedPackageDir } from "../io/package-path"
+import { basename, dirname, join, resolve } from "node:path"
+import { DEFAULT_DIR } from "../io/default-dir"
+import { installedPackageDir, posixRelative } from "../io/package-path"
 import { errorCode } from "./fs-probe"
 import { type Agent, mcpLaunch, planMcpConfigs } from "./mcp-config"
 import { DESIGNER_PACKAGE } from "./own-path"
@@ -18,21 +19,30 @@ import { isOwnSkillEntry, planSkillLinks } from "./skills"
 import type { InitAction, InitPlan } from "./types"
 
 /**
- * Повний план `init`: лише читає диск. Пакет шукається вгору від кореня тим
- * самим механізмом, що й `$schema` (спека designer §4.2); його відсутність —
- * `UsageError` з назвою пакета.
+ * Повний план `init`: лише читає диск. Пакет шукається вгору від теки
+ * метаданих тим самим механізмом, що й `$schema` (спека designer §4.2): корінь
+ * агента може лежати над проєктом, чий `node_modules` до нього не видно. Його
+ * відсутність — `UsageError` з назвою пакета. Тека метаданих іде в запис MCP
+ * відносно кореня, коли вона не типова для нього.
  */
 export async function planInit(
   root: string,
+  metadataDir: string,
   agents: readonly Agent[],
   platform: NodeJS.Platform
 ): Promise<InitPlan> {
-  const pkgDir = installedPackageDir(root, DESIGNER_PACKAGE)
+  const pkgDir = installedPackageDir(metadataDir, DESIGNER_PACKAGE)
   const skills = await planSkillLinks(root, pkgDir, platform)
+  const dir = posixRelative(root, metadataDir) || "."
   const configs = await planMcpConfigs(
     root,
     agents,
-    await mcpLaunch(root, pkgDir),
+    {
+      ...(await mcpLaunch(root, pkgDir)),
+      ...(dir === posixRelative(root, resolve(root, DEFAULT_DIR))
+        ? {}
+        : { dir }),
+    },
     platform
   )
   return {
