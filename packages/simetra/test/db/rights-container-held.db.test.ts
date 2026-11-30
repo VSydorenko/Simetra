@@ -147,10 +147,15 @@ describe("rights_container_held", () => {
 
   // Гілка знімка (спека прав §5.1, §7): після знімка функція відповідає
   // призначеннями початку транзакції, а не живими таблицями. Позначка
-  // призначення після знімка контейнера не знімає; без знімка — знімає.
+  // призначення після знімка контейнера не знімає, а нове призначення його не
+  // дає; без знімка — навпаки.
   it("answers from the actor snapshot once it is taken", async () => {
     const client = tx.client()
-    const snapshotThenMark = async (user: string, snapshot: boolean) => {
+    const snapshotThen = async (
+      user: string,
+      snapshot: boolean,
+      change: () => Promise<unknown>
+    ) => {
       await client.query("SAVEPOINT held_snapshot")
       try {
         if (snapshot) {
@@ -177,21 +182,37 @@ describe("rights_container_held", () => {
           expect(rows).toEqual([{ n: 1 }])
           await setLocalSetting(client, COMMAND_SETTING, "")
         }
-        await inMaintenance(client, () =>
-          client.query(
-            "UPDATE public.org_role_assignments SET deletion_mark = true WHERE id = $1",
-            [key(`${user}Assignment`)]
-          )
-        )
+        await change()
         return await as(user, held())
       } finally {
         await client.query("ROLLBACK TO SAVEPOINT held_snapshot")
       }
     }
+    const mark = () =>
+      inMaintenance(client, () =>
+        client.query(
+          "UPDATE public.org_role_assignments SET deletion_mark = true WHERE id = $1",
+          [key("watcherAssignment")]
+        )
+      )
+    // u3 — `OrgAdmin` без контейнерних призначень.
+    const assign = () =>
+      insert(client, "org_role_assignments", {
+        org_id: key("A"),
+        ...assignmentRow(key("u3@A"), {
+          archetype: WATCHER_ID,
+          container: key("P1"),
+        }),
+      })
+    expect.soft(await as("u3", held())).toEqual([])
     expect
-      .soft(await snapshotThenMark("watcher", true))
+      .soft(await snapshotThen("watcher", true, mark))
       .toEqual([pair("P1", "A")])
-    expect.soft(await snapshotThenMark("watcher", false)).toEqual([])
+    expect.soft(await snapshotThen("watcher", false, mark)).toEqual([])
+    expect.soft(await snapshotThen("u3", true, assign)).toEqual([])
+    expect
+      .soft(await snapshotThen("u3", false, assign))
+      .toEqual([pair("P1", "A")])
   })
 
   it("anon may not execute it", async () => {
