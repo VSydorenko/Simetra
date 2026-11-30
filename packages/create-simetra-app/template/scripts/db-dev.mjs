@@ -78,11 +78,26 @@ export const renderEnvFile = (env) =>
     .map(([name, value]) => `${name}=${value}`)
     .join("\n")}\n`
 
+/**
+ * Ім'я проєкту compose з назви застосунку: два застосунки на одній машині
+ * інакше ділили б том `pg-data`, і `down --volumes` одного стер би базу іншого.
+ */
+export function composeProject() {
+  const { name } = JSON.parse(
+    readFileSync(join(ROOT, config.metadataDir, "project.meta.json"), "utf8")
+  )
+  return `simetra-${String(name)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")}`
+}
+
 function compose(args, { signals = false } = {}) {
   const result = spawnSync(
     "docker",
     [
       "compose",
+      "-p",
+      composeProject(),
       "-f",
       COMPOSE,
       "--env-file",
@@ -139,9 +154,17 @@ async function main(argv) {
   const [command, ...flags] = argv
   if (command === "up") {
     if (!existsSync(ENV_FILE))
-      writeFileSync(ENV_FILE, renderEnvFile(await devEnvironment()), {
-        mode: 0o600,
-      })
+      writeFileSync(
+        ENV_FILE,
+        renderEnvFile(
+          await devEnvironment({
+            port: Number(process.env.SIMETRA_PG_PORT) || undefined,
+          })
+        ),
+        {
+          mode: 0o600,
+        }
+      )
     const signals = flags.includes("--signals")
     if (signals) writeCentrifugoConfig(readEnvFile())
     compose(["up", "-d", "--build", "--wait"], { signals })

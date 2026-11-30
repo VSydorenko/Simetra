@@ -3,8 +3,8 @@
 # `pnpm db:dev up|down`: the script writes `.env.dev` (passwords, connection
 # strings, signal keys) before the first start. Ports are published on
 # 127.0.0.1 only: the superuser password is a development password.
-name: simetra-app
-
+# The compose project name comes from `pnpm db:dev` (-p simetra-<project name>),
+# so two applications on one machine do not share a volume.
 services:
   postgres:
     build: ./postgres

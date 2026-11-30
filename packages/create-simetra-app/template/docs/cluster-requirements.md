@@ -26,7 +26,9 @@ the environment of the application. For a development database
 `SIMETRA_RUNTIME_DEV_PASSWORD` and `SIMETRA_SIGNALS_DEV_PASSWORD`, only for roles
 it creates in that call, and only for a database on this machine (a loopback
 address or a Unix socket). The password travels in an `ALTER ROLE` statement, so
-a server with `log_statement` set to `ddl` or `all` writes it to its log: use the
+a server with `log_statement` set to `ddl` or `all` writes it to its log, a failed
+statement is logged with its text under the default `log_min_error_statement`, and
+the text is visible in `pg_stat_activity`: use the
 option for throwaway development databases only.
 `pnpm db:dev up` writes these variables to `.env.dev` and `pnpm db:setup` passes
 the option.

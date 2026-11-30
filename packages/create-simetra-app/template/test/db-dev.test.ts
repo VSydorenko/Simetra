@@ -44,7 +44,7 @@ describe("dev stack environment", () => {
     }
   })
 
-  it("the generated env file value of the keys loads through the same parser", async () => {
+  it("the keys value of the env file is a single-quoted JSON array", async () => {
     const env = await devEnvironment()
     const quoted = env.SIMETRA_SIGNALS_KEYS
     expect(quoted.startsWith("'") && quoted.endsWith("'")).toBe(true)

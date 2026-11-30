@@ -755,7 +755,7 @@ otherwise:
   in `pg_available_extensions`; install the extension's package on the
   database server (`postgresql-<major>-plpgsql-check` from PGDG) and run
   `roles` again. `apply` refuses the same way with
-  `apply.extension-unavailable` before it takes any lock when its plan checks
+  `apply.extension-unavailable` before it locks any table when its plan checks
   function bodies with the extension and the server no longer offers it.
 - `plan.owner-not-bypassrls` — the role of `plan`, `apply` or `rehearse` has
   neither `BYPASSRLS` nor superuser; run `ALTER ROLE <role> BYPASSRLS` as a

@@ -44,6 +44,11 @@ The files in `test/` name the demo objects: delete or adapt them in your copy.
 
 ## Development database
 
+The quickest way is the development stack: `pnpm db:dev up`, then `pnpm db:setup`
+(see `docs/dev-stack.md`; what a cluster must offer is in
+`docs/cluster-requirements.md`). The rest of this section describes `db:setup`
+against a database you run yourself.
+
 `pnpm db:setup` needs four connection strings in the environment (never in
 arguments, `ps` shows them):
 

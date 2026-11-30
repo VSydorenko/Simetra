@@ -14,10 +14,22 @@ pnpm db:dev down [--volumes]
 (`SIMETRA_SIGNALS_URL`, `SIMETRA_SIGNALS_KEYS`); it is git-ignored. `pnpm db:setup`
 reads it by itself; load it for the server with `node --env-file=.env.dev`.
 
-`pnpm db:setup` passes `--dev-passwords` to `simetra roles` when the four
-`SIMETRA_*_DEV_PASSWORD` variables are set, and marks the database as a
-development database (`simetra.environment = 'development'`), which `dev-user`
-and `seed` require. It refuses any database host that is not loopback.
+`pnpm db:setup` passes `--dev-passwords` to `simetra roles` when any of the four
+`SIMETRA_*_DEV_PASSWORD` variables is set (a missing one is named by the
+refusal). It refuses any database host that is not loopback. `dev-user` and
+`seed` need the development flag of the database; set it once after `db:setup`:
+
+```sql
+ALTER DATABASE app SET simetra.environment = 'development';
+```
+
+Two applications on one machine need different ports: start the first run as
+`SIMETRA_PG_PORT=54330 pnpm db:dev up`. The compose project (and its volume) is
+named after the project in `metadata/project.meta.json`.
+
+If `.env.dev` is lost while the volume stays, the new passwords do not match the
+existing server and roles: run `pnpm db:dev down --volumes`, then `up` again.
+`roles --dev-passwords` never changes the password of a role that already exists.
 
 ## Signals
 
