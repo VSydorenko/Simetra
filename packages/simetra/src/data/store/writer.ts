@@ -19,6 +19,8 @@ import {
   aliveIncluded,
   applyIncluded,
   fetchFullAgain,
+  ownDeclaredKeys,
+  ownsDeclaredKeys,
   readFormWrite,
   readGated,
   requireConfirmation,
@@ -611,8 +613,22 @@ function applyKeys(
     let fresh = false
     for (const row of rows) {
       got.add(row.key)
-      if (s.owned.has(row.key)) ctx.ops.put(scope, o, row, startEpoch, false)
+      // Склад із фіксованими ключами бере оголошений ключ у власність, як у
+      // завантаженні (`ownDeclaredKeys`); решта форм — лише власні.
+      if (
+        s.owned.has(row.key) ||
+        (ownsDeclaredKeys(s) && s.form.keys.includes(row.key))
+      )
+        ctx.ops.put(scope, o, row, startEpoch, false)
       else if (!lostSince(ctx, o, row, startEpoch)) fresh = true
+    }
+    if (ownsDeclaredKeys(s)) {
+      // Лише ключі, що їх відповідь принесла рядком; решта власності не рухається.
+      const brought = rows
+        .map((r) => r.key)
+        .filter((k) => s.form.keys.includes(k) && !s.owned.has(k))
+      if (brought.length > 0)
+        ownDeclaredKeys(ctx.ops, scope, s, [...s.owned, ...brought])
     }
     for (const key of requested) {
       if (!got.has(key) && s.owned.has(key))

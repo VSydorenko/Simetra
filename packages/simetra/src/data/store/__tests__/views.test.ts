@@ -1038,3 +1038,33 @@ describe("window-open filter budget with the worst keyset (spec P4-B 6.4)", () =
     })
   })
 })
+
+describe("a view of a fixed composition takes the declared key on a re-read with its row (row 20)", () => {
+  it("a card that loaded with no slot owns the key once a re-read brings the row", async () => {
+    const { core, fake, inspect } = setup()
+    seed(fake, 1, 1)
+    // Сервер рядка не віддає: завантаження картки «немає», слота ключа в сховищі нема.
+    fake.setVisibleScopes([])
+    const cardView = core.view(card(1))
+    watch(cardView)
+    await settle()
+    expect(inspect.owners(TASK, key(1))).toBe(0)
+    // Рядок знову видно; слот створює ТЧ власника (її читання несе шапку).
+    fake.setVisibleScopes(undefined)
+    fake.setLines(TASK, key(1), "lines", [
+      { ref: key(901), qty: 1, lineNumber: 1 },
+    ])
+    const other = watch(core.view(section(1)))
+    await settle()
+    expect(inspect.owners(TASK, key(1))).toBe(1)
+    await core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    // Те саме правило складу, що й у завантаженні: відповідь несе рядок
+    // оголошеного ключа — вигляд бере його у власність і показує рядок.
+    expect(inspect.owners(TASK, key(1))).toBe(2)
+    expect(cardView.getSnapshot().rows.map((r) => r.state)).not.toContain(
+      "removed"
+    )
+    other.unsubscribe()
+  })
+})

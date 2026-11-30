@@ -255,6 +255,25 @@ export function diffOwn(
   return next
 }
 
+/**
+ * Правило складу картки: вона бере ключ у власність, коли відповідь
+ * (завантаження чи системне перечитування) несе рядок оголошеного ключа — одне
+ * правило для обох шляхів (рядок 20). `keys` має інше правило стабільності
+ * складу (§6.5): нові ключі лише ставлять `hasNewRows`.
+ */
+export function ownsDeclaredKeys(s: ReaderTarget): boolean {
+  return s.form.spec.kind === "card"
+}
+
+export function ownDeclaredKeys(
+  ops: StoreOps,
+  scope: Scope,
+  s: ReaderTarget,
+  keys: Iterable<Key> = s.form.keys
+): void {
+  s.owned = diffOwn(ops, scope, s.form.object, s.owned, keys)
+}
+
 function setLayout(s: ReaderTarget, layout: readonly Key[]) {
   s.layout = layout
   s.layoutSet = new Set(layout)
@@ -979,7 +998,7 @@ async function readKeysForm(
     for (const key of form.keys) {
       if (!got.has(key)) missed(ops, scope, o, key, readEpoch)
     }
-    s.owned = diffOwn(ops, scope, o, s.owned, form.keys)
+    ownDeclaredKeys(ops, scope, s, form.keys)
     setLayout(
       s,
       form.keys.filter((k) => s.owned.has(k))
@@ -1026,7 +1045,7 @@ async function readCard(
   return (scope) => {
     if (row !== undefined) ops.put(scope, o, row, readEpoch, true)
     else missed(ops, scope, o, key, readEpoch)
-    s.owned = diffOwn(ops, scope, o, s.owned, [key])
+    ownDeclaredKeys(ops, scope, s, [key])
     if (form.include.length === 0) return
     // Рядок, чий `put` відхилено, лишається `removed`: його цілей не беремо.
     const alive = o.rows.get(key)?.removed === undefined && row !== undefined
