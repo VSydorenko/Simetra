@@ -47,9 +47,15 @@ import {
 } from "./sync/flight"
 import { settlePass, type SettleEntry } from "./sync/settle-pass"
 import {
+  createTargetState,
   derivedInputChanged,
+  inFlight,
   isVisible,
   requirementOf,
+  settleFlight,
+  slotChanged,
+  startFlight,
+  type TargetState,
 } from "./sync/target-state"
 import type {
   AdmissionCondition,
@@ -58,6 +64,7 @@ import type {
   ReadWhy,
   RequirementKind,
   ServicePart,
+  SettleOutcome,
 } from "./sync/vocabulary"
 import type { ObjectState } from "./forms"
 import type { StoreOps } from "./readers"
@@ -494,6 +501,10 @@ const RIGHTS_UNCONFIRMED: ReadCause = {
   reason: "requirement",
   requirement: "rights-unconfirmed",
 }
+const VERSION_UNCONFIRMED: ReadCause = {
+  reason: "requirement",
+  requirement: "version-unconfirmed",
+}
 const HYDRATION_TRUST: ReadWhy = {
   reason: "requirement",
   requirement: "hydration-trust",
@@ -676,9 +687,17 @@ export function createCore(options: {
     // Сон сесії йде в кожне читання джерела: власного таймера джерело не має.
     sleep: session.sleep,
     // Строк знімка (Р2) — від справжньої відправки частини: пакет може
-    // чекати вільного слота читань довше за I (§8.4).
+    // чекати вільного слота читань довше за I (§8.4). Відправка — спроба
+    // польоту, що вже стоїть: епоха відправки й причина лишаються.
     onRightsSent: () => {
-      rightsSentAt = now()
+      const state = services.rights.targetState
+      services.rights.targetState = startFlight(state, {
+        kind: "service",
+        cause: state.flightCause ?? RIGHTS_UNCONFIRMED,
+        retry: true,
+        epoch: state.flightEpoch,
+        sentAt: now(),
+      })
     },
     // Слухач — діагностика: його виняток не може зірвати читання (задача
     // обмежувача), тож тут ковтається.
@@ -694,7 +713,14 @@ export function createCore(options: {
     onVersion(version) {
       if (session.token().valid) applyVersion(version.objects)
     },
-    onRights: (item) => acceptRights(item),
+    onRights: (item) => {
+      const outcome = acceptRights(item)
+      settleService(
+        "rights",
+        outcome,
+        services.rights.targetState.refreshedAt
+      )
+    },
   })
   // Оренди запису за об'єктами (§8.4, правило 2): запис відпущеного каналу
   // тримається, поки існує оренда на запис рядків його об'єкта. Видає її
@@ -854,34 +880,43 @@ export function createCore(options: {
       // летить одна й черга слотів — FIFO, тож епоха постановки дає той
       // самий порядок, що й епоха відправки. Строк (Р2) — інша річ: його
       // рахує `onRightsSent` збирача від справжньої відправки.
-      const sentRights = {
-        token: session.token(),
-        epoch: session.epochs.next(),
-        known: rights?.rightsVersion,
-      }
+      const sentEpoch = session.epochs.next()
+      rightsKnown = rights?.rightsVersion
       forward[rightsAt] =
-        sentRights.known === undefined
+        rightsKnown === undefined
           ? { type: "rights" }
-          : { type: "rights", known: sentRights.known }
+          : { type: "rights", known: rightsKnown }
       rightsFirstSent = true
-      rightsFlying = true
-      rightsSent = sentRights
+      services.rights.targetState = startFlight(services.rights.targetState, {
+        kind: "service",
+        epoch: sentEpoch,
+        cause: causeOfFlight(origins[rightsAt]!),
+      })
       try {
         answered = await batcher.read(forward, origins)
       } catch (error) {
-        if (sentRights.token.valid) log({ kind: "rights-failed" })
+        if (session.token().valid) log({ kind: "rights-failed" })
+        // Запит відмовлено цілком уже після відправки: відповіді частини не
+        // буде, політ осідає збоєм.
+        if (services.rights.targetState.answerPending)
+          settleService(
+            "rights",
+            "failed",
+            services.rights.targetState.refreshedAt
+          )
         throw error
       } finally {
-        rightsFlying = false
+        // Хвіст читає з причиною першого виклику, що його поставив (Р4); кінець
+        // ланцюга його забирає, тож його беремо до звільнення місця.
+        const tail = services.rights.targetState.trailing
+        services.rights.targetState = slotChanged(services.rights.targetState, {
+          kind: "freed",
+          alive: true,
+        })
         // Відповідь без заміни знімка нічого не комітить: строк, що повернувся
         // після польоту, планувальнику треба показати самому.
         if (!defects.has("scheduler-no-reschedule")) scheduler.request()
-        // Хвіст читає з причиною першого виклику, що його поставив (Р4).
-        const tail = rightsTail
-        if (tail !== undefined) {
-          rightsTail = undefined
-          requestRightsFor(tail)
-        }
+        if (tail !== undefined) requestRightsFor(tail)
       }
       if (injected) answered = { items: answered.items.slice(1) }
     }
@@ -896,18 +931,15 @@ export function createCore(options: {
     return { items }
   }
 
-  // Знімок прав сесії (Р1, Р4, Р8): стан і одноразовий запит у польоті.
+  // Знімок прав сесії (Р1, Р4, Р8): правило прав — стан і `known` частини в
+  // польоті; її політ, хвіст, епоха й мить відправки — запис службової цілі.
   const rightsEnabled = options.rightsSnapshot === true
   let rights: RightsState | undefined
   let rightsFirstSent = false
-  let rightsFlying = false
-  let rightsTail: ReadCause | undefined
-  // Мить ВІДПРАВКИ останньої частини `rights` (Р2): від неї рахується строк
-  // знімка; поки частина в польоті, строку немає.
-  let rightsSentAt: number | undefined
-  let rightsSent:
-    | { token: GenerationToken; epoch: number; known: string | undefined }
-    | undefined
+  // `known` частини `rights` у польоті: його звіряє лише драбина
+  // `acceptRights` (підтвердження без заміни), тож це правило прав, а не
+  // свіжість цілі (Р-SK3-3).
+  let rightsKnown: string | undefined
   // Перший знімок сесії (Р5а): епоха застосування й запит, яким він прийшов.
   let firstRights:
     { appliedEpoch: number; request: number | undefined } | undefined
@@ -1019,12 +1051,16 @@ export function createCore(options: {
   // Відповідь частини `rights`; її кличе збирач синхронно, до того як хоч
   // один виклик пакета отримав відповідь, тож перевірка користувача (Р7,
   // задача 2) бачить знімок до будь-якого `commit` з частин того ж пакета.
-  function acceptRights(item: CoreReadItem) {
-    const sentRights = rightsSent
-    if (sentRights === undefined || !sentRights.token.valid) return
+  //
+  // Наслідок кожного щабля — наслідок осідання службового польоту; сама
+  // драбина не змінюється (§5.8). Токен частини — токен сесії: він один на
+  // сесію, а епоха відправки — запису цілі.
+  function acceptRights(item: CoreReadItem): SettleOutcome {
+    const sentEpoch = services.rights.targetState.flightEpoch
+    if (sentEpoch === undefined || !session.token().valid) return "closed"
     if (!item.ok || !("type" in item) || item.type !== "rights") {
       log({ kind: "rights-failed" })
-      return
+      return "failed"
     }
     const { rightsVersion, snapshot } = item.value
     const current = rights
@@ -1034,14 +1070,14 @@ export function createCore(options: {
       // версією — дефект сервера.
       if (
         current === undefined ||
-        sentRights.known !== current.rightsVersion ||
+        rightsKnown !== current.rightsVersion ||
         rightsVersion !== current.rightsVersion
       ) {
         log({ kind: "rights-failed" })
-        return
+        return "failed"
       }
       rights = { ...current, rightsVersion }
-      return
+      return "applied"
     }
     // Інший не-`null` користувач — зміна сесії, а не заміна (Р7): що б не
     // несла відповідь, з неї нічого не пишеться.
@@ -1052,17 +1088,18 @@ export function createCore(options: {
       current.snapshot.userId !== snapshot.userId
     ) {
       rightsSessionChanged()
-      return
+      return "closed"
     }
     // Знімок замінює поточний лише з більшою `rightsEpoch` (Р4). Сьогодні
     // перевірка недосяжна: `requestRights` — один запит у польоті з хвостом,
     // тож старша відповідь не приходить після новішої; вона лишається
     // запобіжником для шляху, що колись надішле дві частини `rights` разом.
-    if (current !== undefined && sentRights.epoch <= current.rightsEpoch) return
+    if (current !== undefined && sentEpoch <= current.rightsEpoch)
+      return "discarded-by-epoch"
     const next: RightsState = {
       snapshot,
       rightsVersion,
-      rightsEpoch: sentRights.epoch,
+      rightsEpoch: sentEpoch,
       appliedEpoch: session.epochs.next(),
     }
     rights = next
@@ -1075,6 +1112,7 @@ export function createCore(options: {
       log({ kind: "listener-failed", error })
     }
     receiver?.snapshotReplaced()
+    return "applied"
   }
 
   // Правило втрати доступу й звуження на заміні знімка (§6.2 правило 4):
@@ -1962,10 +2000,12 @@ export function createCore(options: {
   // 0 мс) і сховище не порожнє.
   function rightsDueAt(): number | undefined {
     // Вкладка — запит шлюзу для таймера (Р-SK1-8, Р-SK1-9).
-    if (!rightsEnabled || gate.tabHidden() || rightsFlying) return undefined
-    if (rightsSentAt === undefined) return undefined
+    const state = services.rights.targetState
+    if (!rightsEnabled || gate.tabHidden() || inFlight(state)) return undefined
+    // Строк запису службової цілі — мить останньої відправки частини.
+    if (state.refreshedAt === undefined) return undefined
     if (![...objects.values()].some((o) => o.rows.size > 0)) return undefined
-    return rightsSentAt + limits.revalidateIntervalMs
+    return state.refreshedAt + limits.revalidateIntervalMs
   }
   let lastTickAt: number | undefined
   // Один таймер на ядро (§6.7). Такт — звірка з вікном `0,1 × I`, але без
@@ -2009,7 +2049,8 @@ export function createCore(options: {
         { minAgeMs },
         undefined,
         // Строк знімка бере те саме вікно `0,1 × I`, що й вигляди: інакше
-        // `refreshedAt` виду трохи раніший за `rightsSentAt` розколов би такт.
+        // `refreshedAt` виду трохи раніший за мить відправки знімка розколов би
+        // такт.
         rightsAt !== undefined &&
           rightsAt <= now() + 0.1 * limits.revalidateIntervalMs
           ? ["rights"]
@@ -2135,26 +2176,41 @@ export function createCore(options: {
 
   // Один запит `version` за раз і не більше одного хвоста: частина, що ще
   // стоїть у черзі збирача, зливає виклики (вона вийде з наступним пакетом),
-  // під час польоту — один хвіст.
-  let versionFlying = false
-  let versionTail = false
+  // під час польоту — один хвіст (черга запису службової цілі).
   function startVersion(permit: Permit) {
-    versionFlying = true
+    services.version.targetState = startFlight(services.version.targetState, {
+      kind: "service",
+      cause: VERSION_UNCONFIRMED,
+    })
     const token = session.token()
+    const flight = permit.flight()
     source
-      .read([{ type: "version" }], permit.flight())
+      .read([{ type: "version" }], flight)
       .then(
-        () => {
+        ({ items }) => {
           // Значення застосував збирач синхронно з відповіддю (бар'єр Р3).
+          settleService(
+            "version",
+            !token.valid ? "closed" : items[0]?.ok === true ? "applied" : "failed",
+            flight.startedAt
+          )
         },
         (error: unknown) => {
           if (token.valid) log({ kind: "listener-failed", error })
+          settleService(
+            "version",
+            token.valid ? "failed" : "closed",
+            flight.startedAt
+          )
         }
       )
       .finally(() => {
-        versionFlying = false
-        if (!versionTail) return
-        versionTail = false
+        const tail = services.version.targetState.trailing
+        services.version.targetState = slotChanged(
+          services.version.targetState,
+          { kind: "freed", alive: true }
+        )
+        if (tail === undefined) return
         core.requestVersion()
       })
   }
@@ -2169,10 +2225,15 @@ export function createCore(options: {
       "S2"
     )
     if (!isPermit(admitted)) return
-    if (!rightsFlying) {
+    if (!inFlight(services.rights.targetState)) {
       // Збій частини вже в журналі (`rights-failed`) — повтору немає (Р8).
       source.read([{ type: "rights" }], admitted.flight()).catch(() => {})
-    } else if (!batcher.hasQueuedRights()) rightsTail ??= cause
+    } else if (!batcher.hasQueuedRights())
+      // Зайняте місце польоту зливає запит у чергу з причиною першого.
+      services.rights.targetState = startFlight(services.rights.targetState, {
+        kind: "service",
+        cause,
+      })
   }
 
   // Звірка (§6.7): версія каталогу й перечитування видимих виглядів живих
@@ -2248,13 +2309,17 @@ export function createCore(options: {
     requestVersion() {
       // `closed` судить шлюз до `promised` (польоту й хвоста), як на `main`.
       const admitted = source.admit(
-        { reason: "requirement", requirement: "version-unconfirmed" },
+        VERSION_UNCONFIRMED,
         { kind: "service", service: "version" },
         "S1"
       )
       if (!isPermit(admitted)) return
-      if (!versionFlying) startVersion(admitted)
-      else if (!batcher.hasQueuedVersion()) versionTail = true
+      if (!inFlight(services.version.targetState)) startVersion(admitted)
+      else if (!batcher.hasQueuedVersion())
+        services.version.targetState = startFlight(
+          services.version.targetState,
+          { kind: "service", cause: VERSION_UNCONFIRMED }
+        )
     },
     requestRights: () => requestRightsFor(RIGHTS_UNCONFIRMED),
     rights: () => rights,
@@ -2734,11 +2799,12 @@ export function createCore(options: {
     }
 
     {
-      const requirements: SyncRequirement[] = versionTail
-        ? [{ kind: "version-unconfirmed" }]
-        : []
-      const flights: SyncFlight[] = versionFlying ? [{ kind: "service" }] : []
-      const queued: SyncQueued[] = versionTail ? [{ kind: "service" }] : []
+      const state = services.version.targetState
+      const requirements: SyncRequirement[] =
+        state.trailing === undefined ? [] : [{ kind: "version-unconfirmed" }]
+      const flights: SyncFlight[] = inFlight(state) ? [{ kind: "service" }] : []
+      const queued: SyncQueued[] =
+        state.trailing === undefined ? [] : [{ kind: "service" }]
       record(
         {
           target: { kind: "service", service: "version" },
@@ -2754,15 +2820,18 @@ export function createCore(options: {
       const requirements: SyncRequirement[] = []
       if (rights === undefined)
         requirements.push({ kind: "rights-unconfirmed" })
-      const flights: SyncFlight[] = rightsFlying
+      const state = services.rights.targetState
+      const flights: SyncFlight[] = inFlight(state)
         ? [
-            rightsSent === undefined
+            state.flightEpoch === undefined
               ? { kind: "service" }
-              : { kind: "service", epoch: rightsSent.epoch },
+              : { kind: "service", epoch: state.flightEpoch },
           ]
         : []
       const queued: SyncQueued[] =
-        rightsTail === undefined ? [] : [{ kind: "service", cause: rightsTail }]
+        state.trailing === undefined
+          ? []
+          : [{ kind: "service", cause: state.trailing }]
       record(
         withOptional(
           {
