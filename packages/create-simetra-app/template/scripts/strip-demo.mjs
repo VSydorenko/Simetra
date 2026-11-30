@@ -1,0 +1,87 @@
+// Прибирає демо-об'єкти `Client` і `Country` із копії шаблону: метадані,
+// маршрути, seed і розділ `seed` у `package.json`. Код хоста демо не знає —
+// його читає лише `src/demo-config.ts`, який скрипт замінює порожньою формою.
+// Потім перегенеровує каталоги й дерево маршрутів, тож копія з власними
+// метаданими проходить `generate`, `typecheck` і `build`.
+//
+//   node scripts/strip-demo.mjs [<тека копії>]   (типово — тека шаблону)
+import { createRequire } from "node:module"
+import { readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { generateCatalogs } from "./generate-catalogs.mjs"
+import config from "../simetra.config.ts"
+
+const DEMO_PATHS = [
+  "metadata/catalogs/Client",
+  "metadata/catalogs/Country",
+  "metadata/roles/ClientOwner",
+  "src/routes/clients",
+  "src/routes/countries",
+  "scripts/seed.mjs",
+]
+
+export const EMPTY_DEMO_CONFIG = `// Демо-об'єктів немає (\`scripts/strip-demo.mjs\`): додайте власні маршрути й
+// заповніть ці значення за потреби.
+
+/** Рд19: стратегія резидентності за об'єктом; решта об'єктів — вікном. */
+export const RESIDENCY: Readonly<Record<string, "full" | "window">> = {}
+
+/** Куди йде користувач після входу. */
+export const HOME_PATH: string = "/"
+
+/** Посилання шапки. */
+export const NAV_LINKS: readonly { to: string; label: string }[] = []
+`
+
+// Реєстр Start дописує сам плагін Vite, а не генератор маршрутів: хвіст
+// файла береться зі старого дерева
+const START_TAIL = "\nimport type { getRouter }"
+
+async function regenerateRouteTree(root) {
+  const react = createRequire(join(root, "package.json")).resolve(
+    "@tanstack/react-start/package.json"
+  )
+  const generator = createRequire(react).resolve("@tanstack/router-generator")
+  const { Generator, getConfig } = await import(generator)
+  const file = join(root, "src/routeTree.gen.ts")
+  const old = readFileSync(file, "utf8")
+  const tail = old.includes(START_TAIL)
+    ? old.slice(old.indexOf(START_TAIL))
+    : ""
+  const routerConfig = getConfig(
+    {
+      target: "react",
+      routesDirectory: "./src/routes",
+      generatedRouteTree: "./src/routeTree.gen.ts",
+      quoteStyle: "single",
+      semicolons: false,
+    },
+    root
+  )
+  await new Generator({ config: routerConfig, root }).run()
+  if (tail !== "") {
+    writeFileSync(file, readFileSync(file, "utf8").trimEnd() + "\n" + tail)
+  }
+}
+
+/** Прибирає демо з копії шаблону в `root` і перегенеровує похідне. */
+export async function stripDemo(root) {
+  for (const path of DEMO_PATHS)
+    rmSync(join(root, path), { recursive: true, force: true })
+  writeFileSync(join(root, "src/demo-config.ts"), EMPTY_DEMO_CONFIG)
+  const manifestPath = join(root, "package.json")
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
+  delete manifest.scripts?.seed
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+  await regenerateRouteTree(root)
+  generateCatalogs(join(root, config.generatedDir), root)
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const root = resolve(
+    process.argv[2] ?? dirname(dirname(fileURLToPath(import.meta.url)))
+  )
+  await stripDemo(root)
+  console.log(`strip-demo: removed the demo objects from ${root}`)
+}

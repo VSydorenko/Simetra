@@ -1,5 +1,6 @@
 import { useRouter } from "@tanstack/react-router"
 import { useState, type FormEvent } from "react"
+import { HOME_PATH } from "./demo-config"
 import type { HostScope } from "./host-scope"
 import type { LoginMethods } from "./server/login-methods"
 import {
@@ -46,7 +47,7 @@ export function LoginView({
         String(form.get("password") ?? "")
       )
     )
-    if (ok) await router.navigate({ to: "/clients" })
+    if (ok) await router.navigate({ to: HOME_PATH })
   }
 
   async function submitCode(event: FormEvent<HTMLFormElement>) {
@@ -60,7 +61,7 @@ export function LoginView({
     const ok = await run(() =>
       signInWithEmailCode(scope, codeFor, String(form.get("code") ?? ""))
     )
-    if (ok) await router.navigate({ to: "/clients" })
+    if (ok) await router.navigate({ to: HOME_PATH })
   }
 
   return (

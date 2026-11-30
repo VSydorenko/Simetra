@@ -16,9 +16,14 @@ let pool: Pool | undefined
 
 // Пул роллю `simetra_runtime` на рівні модуля (Рт17): рантайм живе довше за запит
 function getPool(): Pool {
-  pool ??= new Pool({
-    connectionString: requiredEnv("SIMETRA_RUNTIME_DATABASE_URL"),
-  })
+  if (pool === undefined) {
+    pool = new Pool({
+      connectionString: requiredEnv("SIMETRA_RUNTIME_DATABASE_URL"),
+    })
+    // Без слухача обрив вільного з'єднання (рестарт бази) — необроблена
+    // подія `error`, що валить процес; пул сам замінить з'єднання
+    pool.on("error", (error) => console.error("[simetra] runtime pool", error))
+  }
   return pool
 }
 

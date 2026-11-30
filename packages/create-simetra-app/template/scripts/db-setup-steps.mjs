@@ -4,13 +4,13 @@
 // фікстура на спільному стеку замінює його власним (там логіни Simetra мають
 // `CONNECT` до інших баз, і `roles` відмовляє, `roles.shared-cluster`).
 import { spawnSync } from "node:child_process"
-import { createRequire } from "node:module"
-import { dirname, join, resolve } from "node:path"
+import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { getMigrations } from "better-auth/db/migration"
 import pg from "pg"
 import config from "../simetra.config.ts"
 import { authSchemaOptions, withAuthOptions } from "./auth-options.mjs"
+import { simetraBin } from "./simetra-bin.mjs"
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 
@@ -19,12 +19,9 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
  * в `ps`); вивід — у винятку, коли команда не вдалась.
  */
 export function runSimetra(args, databaseUrl) {
-  const designer = dirname(
-    createRequire(import.meta.url).resolve("@simetrajs/designer/package.json")
-  )
   const result = spawnSync(
     process.execPath,
-    [join(designer, "bin/simetra.mjs"), ...args],
+    [simetraBin(), ...args],
     {
       cwd: ROOT,
       encoding: "utf8",
@@ -58,7 +55,8 @@ async function migrateBetterAuth(authUrl, { origin, secret }) {
  * Порядок кроків: `beforeMigration` (ролі й схема `better_auth`) → міграція
  * Better Auth → `afterMigration` (гранти власнику на таблицю ідентичності) →
  * `plan` і `apply` від власника. Повертає шлях застосованого плану чи
- * `undefined`, коли база вже збігається з метаданими.
+ * `undefined`, коли база вже збігається з метаданими. `allow` — значення
+ * `--allow` для `apply`.
  */
 export async function runDbSetup({
   authUrl,
@@ -67,6 +65,7 @@ export async function runDbSetup({
   afterMigration,
   origin = "http://localhost:3000",
   secret,
+  allow = undefined,
 }) {
   await beforeMigration()
   await migrateBetterAuth(authUrl, { origin, secret })
@@ -85,6 +84,9 @@ export async function runDbSetup({
       // `apply` — руйнівний інструмент, і без підтвердження CLI відмовляє;
       // рішення — за людиною, що запустила `db-setup`
       "--yes",
+      // Пункти плану, які `apply` дозволяє лише явно (`drift`, `delete:…`);
+      // перелік іде з оточення, бо рішення — за людиною, що запустила `db-setup`
+      ...(allow === undefined || allow === "" ? [] : [`--allow=${allow}`]),
     ],
     ownerUrl
   )

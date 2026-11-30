@@ -2,7 +2,8 @@
 // `simetra roles` від суперкористувача → міграція Better Auth від
 // `simetra_auth` → повторний `simetra roles` (адресні гранти на
 // `better_auth."user"`) → `simetra plan` і `simetra apply` від `simetra_owner`.
-// DSN беруться лише зі змінних оточення: argv видно в `ps`.
+// DSN беруться лише зі змінних оточення: argv видно в `ps`. Пункти плану, які
+// `apply` дозволяє лише явно, — у `SIMETRA_DB_SETUP_ALLOW` (значення `--allow`).
 import { assertLoopback, DevGuardRefusal } from "./dev-guard.mjs"
 import { runDbSetup, runSimetra } from "./db-setup-steps.mjs"
 import config from "../simetra.config.ts"
@@ -41,6 +42,7 @@ try {
     ownerUrl,
     beforeMigration: roles,
     afterMigration: roles,
+    allow: process.env.SIMETRA_DB_SETUP_ALLOW,
   })
   console.log(
     applied === undefined
