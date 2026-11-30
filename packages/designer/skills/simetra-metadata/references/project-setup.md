@@ -5,8 +5,16 @@ package skills into `.agents/skills/` and `.claude/skills/` and writes the MCP
 server entry for the chosen agents. Run it from the project root — the
 directory the agent starts in, where `metadata/` lives.
 
+When the agent starts in another directory (a monorepo root above the app),
+name it with `--root`, or run `init` from there with the metadata directory as
+the argument. The package is looked up from the metadata directory; the links
+and configs go into the root, and the MCP entry names the metadata directory
+relative to the root. A directory an own entry already names is kept.
+
 ```sh
 pnpm exec simetra init
+pnpm exec simetra init --root ..
+pnpm exec simetra init apps/app/metadata
 pnpm exec simetra init --agents claude,codex,cursor,vscode
 pnpm exec simetra init --dry-run
 pnpm exec simetra init --check --agents claude,codex
@@ -15,7 +23,7 @@ pnpm exec simetra init --check --agents claude,codex
 - Without `--agents` only Claude Code's `.mcp.json` is written. The skill
   links are made in both skill directories for every agent.
 - The links and configs belong in git. In CI run `init --check` with the same
-  `--agents`: it exits 1 when a link or an MCP entry is missing or stale, and
+  `--agents`, `--root` and metadata directory: it exits 1 when a link or an MCP entry is missing or stale, and
   changes nothing.
 - `init` never overwrites what it does not own: a skill directory with the
   same name, or a `simetra` MCP entry with another command, is left alone and

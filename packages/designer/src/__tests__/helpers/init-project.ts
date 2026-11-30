@@ -8,21 +8,23 @@ export const PKG = `node_modules/${DESIGNER_PACKAGE}`
 /**
  * Тимчасовий корінь проєкту споживача для `simetra init`: пакет-фікстура
  * designer у `node_modules` зі скілами й маніфестом з `bin.simetra`, або —
- * з `installed: false` — порожня тека, як поза проєктом.
+ * з `installed: false` — порожня тека, як поза проєктом. `app` — підтека,
+ * у якій лежить проєкт із пакетом, коли корінь агента — тека над ним.
  */
 export async function initProject(
-  options: { skills?: string[]; installed?: boolean } = {}
+  options: { skills?: string[]; installed?: boolean; app?: string } = {}
 ): Promise<{ root: string; dispose(): Promise<void> }> {
-  const { skills = ["a"], installed = true } = options
+  const { skills = ["a"], installed = true, app = "" } = options
   const root = await mkdtemp(join(tmpdir(), "simetra-init-cmd-"))
+  const pkg = join(root, app, PKG)
   if (installed) {
     for (const s of skills) {
-      await mkdir(join(root, PKG, "skills", s), { recursive: true })
-      await writeFile(join(root, PKG, "skills", s, "SKILL.md"), `# ${s}`)
+      await mkdir(join(pkg, "skills", s), { recursive: true })
+      await writeFile(join(pkg, "skills", s, "SKILL.md"), `# ${s}`)
     }
-    await mkdir(join(root, PKG), { recursive: true })
+    await mkdir(pkg, { recursive: true })
     await writeFile(
-      join(root, PKG, "package.json"),
+      join(pkg, "package.json"),
       JSON.stringify({ bin: { simetra: "./dist/main.js" } })
     )
   }

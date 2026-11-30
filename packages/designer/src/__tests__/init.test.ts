@@ -168,7 +168,7 @@ describe("simetra init", () => {
     { raw: ["--agents", ""], names: "--agents has an empty item" },
     { raw: ["--agents", "claude,"], names: "--agents has an empty item" },
     { raw: ["--agent", "codex"], names: "--agent\n" },
-    { raw: ["extra"], names: '"extra"' },
+    { raw: ["metadata", "extra"], names: '"extra"' },
     { raw: ["--check", "--dry-run"], names: "--check" },
   ])(
     "rejects bad arguments before looking for the package: $raw",
@@ -252,7 +252,12 @@ describe("simetra init", () => {
 
   it("names the action path of a file-system error while applying", async () => {
     const root = await project()
-    const plan = await planInit(root, ["claude"], "linux")
+    const plan = await planInit(
+      root,
+      join(root, "metadata"),
+      ["claude"],
+      "linux"
+    )
     // Файл на місці теки між планом і застосуванням — гонка з іншим процесом;
     // помилка не залежить від прав, тож тест чесний і під root
     await put(root, ".agents", "not a dir")
@@ -279,7 +284,12 @@ describe("simetra init", () => {
     const path = join(root, ".claude/skills", c.rel)
     await mkdir(join(root, ".claude/skills"), { recursive: true })
     await symlink(c.own, path)
-    const plan = await planInit(root, ["claude"], "linux")
+    const plan = await planInit(
+      root,
+      join(root, "metadata"),
+      ["claude"],
+      "linux"
+    )
     expect(plan.actions).toContainEqual(expect.objectContaining({ path }))
     await rm(path)
     if (c.via === "dir") await mkdir(path)
@@ -311,7 +321,12 @@ describe("simetra init", () => {
 
   it("removes the temp file when the config write fails", async () => {
     const root = await project()
-    const plan = await planInit(root, ["claude"], "linux")
+    const plan = await planInit(
+      root,
+      join(root, "metadata"),
+      ["claude"],
+      "linux"
+    )
     // Тека на місці конфігу між планом і застосуванням: `rename` падає
     await mkdir(join(root, ".mcp.json"))
     const error = await applyInit(plan, "linux").catch((e: unknown) => e)
@@ -327,6 +342,51 @@ describe("simetra init", () => {
     expect((await lstat(join(root, ".mcp.json"))).isSymbolicLink()).toBe(true)
     const config = JSON.parse(await readFile(join(root, "real.json"), "utf8"))
     expect(config.mcpServers.simetra.command).toBe("node")
+  })
+
+  // Корінь агента над проєктом (Р-504-2): пакет шукається від теки метаданих,
+  // а лінки й конфіги пишуться в корінь, і тека метаданих іде в `args`
+  // відносно нього. Обидві форми виклику дають той самий результат.
+  it.each([
+    { from: "app", raw: ["--root", ".."] },
+    { from: "", raw: ["app/metadata"] },
+  ])(
+    "writes agent files into a root above the project: $raw",
+    async ({ from, raw }) => {
+      const root = await project({ app: "app" })
+      const result = await runInit(
+        parseArgs(raw, initArgs),
+        join(root, from),
+        "linux"
+      )
+      expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+      for (const l of LINKS) {
+        expect(await readFile(join(root, l, "SKILL.md"), "utf8")).toBe("# a")
+        expect(await readlink(join(root, l))).toBe(`../../app/${PKG}/skills/a`)
+      }
+      const config = JSON.parse(await readFile(join(root, ".mcp.json"), "utf8"))
+      expect(config.mcpServers.simetra.args).toEqual([
+        `app/${PKG}/dist/main.js`,
+        "mcp",
+        "app/metadata",
+      ])
+      expect(await exists(join(root, "app/.mcp.json"))).toBe(false)
+      expect(await exists(join(root, "app/.claude"))).toBe(false)
+      const check = await runInit(
+        parseArgs([...raw, "--check"], initArgs),
+        join(root, from),
+        "linux"
+      )
+      expect(check.exitCode).toBe(0)
+    }
+  )
+
+  it("refuses a root that is not a directory", async () => {
+    const root = await project()
+    const result = await run(root, "--root", "missing")
+    expect(result.exitCode).toBe(2)
+    expect(result.stderr).toContain("--root missing is not a directory")
+    expect(await projectTree(root)).toEqual([])
   })
 
   // root обходить права теки, тож під ним запис не впаде; мапінг помилки

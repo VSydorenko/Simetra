@@ -275,8 +275,20 @@ TanStack Start у SPA-режимі), який запускає `simetra studio [
 ### 4.2 `simetra init`
 
 Явна ідемпотентна команда в проєкті споживача:
-`simetra init [--agents claude,codex,cursor,vscode] [--dry-run] [--check]`.
+`simetra init [<тека метаданих>] [--root <тека>] [--agents claude,codex,cursor,vscode] [--dry-run] [--check]`.
 Це команда командного рядка поза каталогом інструментів: у MCP її немає.
+
+- **Корінь агента й тека метаданих.** Корінь агента — тека, з якої агент
+  стартує: у ній `init` пише лінки скілів і MCP-конфіги; типово — тека
+  запуску, `--root` задає іншу (наявну теку, інакше — помилка використання).
+  Тека метаданих — позиційний аргумент, типово `./metadata` теки запуску;
+  пакет шукається вгору від неї, бо корінь агента може лежати над проєктом,
+  чий `node_modules` з кореня не видно. Шляхи лінків і bin рахуються від
+  кореня агента. Коли тека метаданих відносно кореня — не типова
+  `metadata`, запис MCP несе її третім елементом `args` (Cursor —
+  `${workspaceFolder}/<тека>`); теку, яку власний запис уже називає, `init`
+  лишає, як і решту його `args`. `--check` у CI кличуть із тими самими
+  текою й `--root`.
 
 - **Скіли:** відносні симлінки `.agents/skills/<скіл>` і `.claude/skills/<скіл>`
   → відносний шлях до найближчого вгору від кореня проєкту
@@ -296,7 +308,8 @@ TanStack Start у SPA-режимі), який запускає `simetra studio [
   за замовчуванням, §3.2): `.mcp.json` (`mcpServers`, Claude Code),
   `.vscode/mcp.json` (`servers`), `.cursor/mcp.json`, `.codex/config.toml`
   (`[mcp_servers.simetra]`). Без `--agents` — лише `claude`. Запис —
-  `node <відносний шлях до bin встановленого пакета> mcp`; `.vscode/mcp.json` і
+  `node <відносний шлях до bin встановленого пакета> mcp` (плюс тека
+  метаданих, коли вона не типова для кореня агента); `.vscode/mcp.json` і
   `.cursor/mcp.json` додають `type: "stdio"`, VS Code — `cwd:
   "${workspaceFolder}"`, а Cursor, що `cwd` не має, — `${workspaceFolder}` у
   шляху bin і теку метаданих типову для інструментів (`./metadata`) третім

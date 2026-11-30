@@ -255,6 +255,37 @@ describe("planMcpConfigs: JSON clients", () => {
     expect(await plan(root, ["cursor"])).toEqual(EMPTY)
   })
 
+  // Тека не типова для кореня (`init --root`, `init <dir>`): кожен клієнт
+  // отримує її в `args` відносно кореня, Cursor — під `${workspaceFolder}`.
+  it("passes a non-default metadata dir to every client", async () => {
+    const { root } = await project()
+    const p = await planMcpConfigs(
+      root,
+      AGENTS,
+      { ...LAUNCH, dir: "app/metadata" },
+      "linux"
+    )
+    const content = (agent: Agent) =>
+      (
+        p.actions.find(
+          (a) => a.kind === "write" && a.path === join(root, FILES[agent])
+        ) as Extract<InitAction, { kind: "write" }>
+      ).content
+    expect(
+      (entryOf(content("claude"), "claude") as { args: string[] }).args
+    ).toEqual([BIN, "mcp", "app/metadata"])
+    expect(
+      (entryOf(content("vscode"), "vscode") as { args: string[] }).args
+    ).toEqual([BIN, "mcp", "app/metadata"])
+    expect(
+      (entryOf(content("cursor"), "cursor") as { args: string[] }).args
+    ).toEqual([`${WS}/${BIN}`, "mcp", `${WS}/app/metadata`])
+    const codex = parse(content("codex")) as {
+      mcp_servers: { simetra: { args: string[] } }
+    }
+    expect(codex.mcp_servers.simetra.args).toEqual([BIN, "mcp", "app/metadata"])
+  })
+
   // Значення константи збігається з літералом, тож доказ, що тека саме з неї,
   // — підмінена константа
   it("cursor dir follows a changed DEFAULT_DIR", async () => {
