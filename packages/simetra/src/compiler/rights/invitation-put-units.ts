@@ -46,6 +46,12 @@ const PENDING_TABLE = {
   name: "rights_tx_pending",
 } as const satisfies QualifiedName
 
+/**
+ * Сесія з claim `act` — агент від імені користувача (спека запрошень §4,
+ * §5): одна умова для видачі й прийняття.
+ */
+export const ACT_CLAIM_SQL = `coalesce(nullif(current_setting(${sqlLiteral(SESSION_CLAIMS_SETTING)}, true), '')::jsonb ? 'act', false)`
+
 /** Вид ключа черги перевірок прав видачі (спека запрошень §4, крок 4). */
 const INVITATION_PENDING_KIND = "invitation"
 
@@ -128,6 +134,34 @@ export function issueSetSql(
 }
 
 /**
+ * Замки кроку 5 прийняття (спека запрошень §5): живі призначення учасника
+ * `member` у скоупі `scope` і рядки їхніх кастомних ролей `FOR SHARE` — та
+ * сама множина, що в `issueSetSql`. Зміна призначення чи ролі командою (вона
+ * бере рядок ролі `FOR NO KEY UPDATE`) чекає на COMMIT прийняття, тож набір,
+ * звірений після замків, не зміниться до перевірки ⊆. Окремими операторами
+ * до звірки: у `READ COMMITTED` новий оператор бачить рядок, на який чекав.
+ */
+export function issueSetLocks(
+  catalog: RightsCatalogContract,
+  physical: PhysicalSnapshot,
+  style: AttributeCase,
+  member: string,
+  scope: string
+): string[] {
+  const assignments = tableOf(physical, catalog.assignments.table)
+  const roles = tableOf(physical, catalog.roles.table)
+  const col = (table: PhysicalTable, def: StandardColumnDef) =>
+    q(standardColumn(table, def, style).name)
+  const a = (def: StandardColumnDef) => `a.${col(assignments, def)}`
+  const R = RIGHTS_COLUMNS
+  const live = `${a(R.subject)} = ${member} AND a.${q(scopeOf(assignments))} = ${scope} AND NOT ${a(deletionMarkColumn())}`
+  return [
+    `PERFORM 1 FROM ${qualified(catalog.assignments.table)} a WHERE ${live} FOR SHARE;`,
+    `PERFORM 1 FROM ${qualified(catalog.roles.table)} c WHERE c.${q(scopeOf(roles))} = ${scope} AND c.${col(roles, keyColumn(false))} IN (SELECT ${a(R.customRole)} FROM ${qualified(catalog.assignments.table)} a WHERE ${live}) FOR SHARE;`,
+  ]
+}
+
+/**
  * `simetra.invitation_put(p_member, p_hash)` (спека запрошень §4, кроки 2–4):
  * єдиний писар записів запрошень на шляху видачі. `SECURITY DEFINER`, бо
  * таблиці запрошень закриті для ролей застосунку; гілка на кожен вид — за
@@ -195,10 +229,7 @@ export function invitationPutFunction(
     ]
   })
   const lines = [
-    ...ifRefuse(
-      `coalesce(nullif(current_setting(${sqlLiteral(SESSION_CLAIMS_SETTING)}, true), '')::jsonb ? 'act', false)`,
-      refusal(E.noRight)
-    ),
+    ...ifRefuse(ACT_CLAIM_SQL, refusal(E.noRight)),
     `SELECT c.action, c.object, c.root INTO v_action, v_object, v_root FROM ${qualified(COMMAND_FUNCTIONS.current)}() c;`,
     `v_actor := ${CURRENT_USER};`,
     ...ifRefuse(
