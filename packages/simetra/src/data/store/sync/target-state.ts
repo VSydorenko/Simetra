@@ -18,14 +18,11 @@ import type {
  * результат переходу.
  */
 
-/**
- * Види вимог, що живуть у записі цілі. «Шапка власника» ще не в словнику:
- * вид додає задача 10 плану SK-3, тоді `Extract` лишається без другого
- * доданка.
- */
-export type StoredRequirementKind =
-  | Extract<RequirementKind, "composition-unconfirmed" | "target-behind-header">
-  | "owner-header"
+/** Види вимог, що живуть у записі цілі. */
+export type StoredRequirementKind = Extract<
+  RequirementKind,
+  "composition-unconfirmed" | "target-behind-header" | "owner-header"
+>
 
 interface RequirementBase {
   readonly kind: StoredRequirementKind
@@ -64,6 +61,13 @@ export interface BehindHeaderRequirement extends RequirementBase {
 export interface OwnerHeaderRequirement extends RequirementBase {
   readonly kind: "owner-header"
   readonly mark: number
+  /**
+   * Епоха старту власної спроби завантаження, що вимоги не зняла (збій,
+   * відкинуте за епохою); `undefined` — спроби ще не було. Вимога стоїть, але
+   * власний `commit` осідання повтору не дає: його дає лише повторна позначка
+   * після старту спроби (`since` більший за `tried`).
+   */
+  readonly tried: number | undefined
 }
 
 export type Requirement =
@@ -423,6 +427,14 @@ function lifts(requirement: Requirement, input: SettleInput): boolean {
  * але вимога лишається.
  */
 function withTried(requirement: Requirement, input: SettleInput): Requirement {
+  if (
+    requirement.kind === "owner-header" &&
+    input.own &&
+    input.flight === "load" &&
+    (input.outcome === "failed" || input.outcome === "discarded-by-epoch") &&
+    input.epoch !== undefined
+  )
+    return { ...requirement, tried: input.epoch }
   if (
     requirement.kind !== "target-behind-header" ||
     !input.own ||

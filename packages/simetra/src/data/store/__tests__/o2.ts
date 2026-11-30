@@ -362,6 +362,9 @@ export const PROOFS: Readonly<
   // Запит вигляду після відповіді прав, що звузила доступ.
   "access-narrowed": (w, t) => viewRead(w, t),
   "target-behind-header": (w, t) => viewRead(w, t),
+  // Шапка власника (рядок 22, Р-SK3-13): застосоване завантаження ТЧ несе шапку
+  // у своїй пачці, тож доказ — застосоване читання цього вигляду.
+  "owner-header": (w, t) => viewRead(w, t),
   // Позначка рядка: будь-яка відповідь, що несе рядок.
   "min-version": (w, t, r) => carriesRow(w, t, r.version),
   "value-hidden": (w, t) => carriesRow(w, t, undefined),

@@ -38,6 +38,7 @@ const ownerHeader = (since: number, mark = 1): Requirement => ({
   kind: "owner-header",
   since,
   mark,
+  tried: undefined,
 })
 
 const started = (epoch: number): Evidence => ({
@@ -179,6 +180,34 @@ describe("TargetState: політ осів — вимоги", () => {
     const tried = settleFlight(withReqs(behind(5)), failed({}))
     expect(addRequirement(tried, behind(6)).requirements).toEqual([
       { ...behind(6), tried: { revision: 4, start: 7 } },
+    ])
+  })
+
+  it("шапка власника: збій і відкинуте власного завантаження пам'ятають епоху старту спроби й вимоги не знімають; чужий політ, перечитування й успіх — ні", () => {
+    const failed = (over: Partial<SettleInput>) =>
+      settle({
+        outcome: "failed",
+        evidence: undefined,
+        carriedHeader: true,
+        epoch: 7,
+        ...over,
+      })
+    for (const outcome of ["failed", "discarded-by-epoch"] as SettleOutcome[])
+      expect(
+        settleFlight(withReqs(ownerHeader(5)), failed({ outcome })).requirements
+      ).toEqual([{ ...ownerHeader(5), tried: 7 }])
+    expect(
+      settleFlight(withReqs(ownerHeader(5)), failed({ own: false }))
+        .requirements
+    ).toEqual([ownerHeader(5)])
+    expect(
+      settleFlight(withReqs(ownerHeader(5)), failed({ flight: "reread" }))
+        .requirements
+    ).toEqual([ownerHeader(5)])
+    // Повторна позначка тієї самої вимоги зсуває `since` і не забуває спроби.
+    const tried = settleFlight(withReqs(ownerHeader(5)), failed({}))
+    expect(addRequirement(tried, ownerHeader(9)).requirements).toEqual([
+      { ...ownerHeader(9), tried: 7 },
     ])
   })
 
