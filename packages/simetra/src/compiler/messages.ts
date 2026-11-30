@@ -2907,12 +2907,12 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "rights.container-binding-cycle": {
     en: (p) =>
-      `Container binding "${p.attribute}" of "${p.name}" leads back to it and never reaches a rights container`,
+      `The binding chain of "${p.name}" through container binding "${p.attribute}" returns to "${p.name}" itself`,
     uk: (p) =>
-      `Прив'язка до контейнера "${p.attribute}" об'єкта "${p.name}" повертається до нього й не доходить до контейнера прав`,
+      `Ланцюжок прив'язок об'єкта "${p.name}" через прив'язку до контейнера "${p.attribute}" повертається до самого "${p.name}"`,
     hint: {
-      en: "Break the cycle: bind one object of the chain to a catalog with rightsContainer: true. A hierarchy parent is not a binding.",
-      uk: "Розірвіть цикл: прив'яжіть один об'єкт ланцюжка до довідника з rightsContainer: true. Батько ієрархії — не прив'язка.",
+      en: "Break the cycle: remove or redirect one binding of the chain, including a binding of a rights container, so that no object is bound back into it. A hierarchy parent is not a binding.",
+      uk: "Розірвіть цикл: приберіть чи змініть одну прив'язку ланцюжка, зокрема прив'язку контейнера прав, щоб жоден об'єкт не був прив'язаний назад у нього. Батько ієрархії — не прив'язка.",
     },
   },
   "rights.dimension-unknown": {
