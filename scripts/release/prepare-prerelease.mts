@@ -51,8 +51,16 @@ function main() {
   )
   const version = nextPrerelease(base, published)
 
+  // Коміт, з якого зібрано пререліз: за ним наступний запуск бачить, чи
+  // змінились пакети (`should-prerelease.mts`); tarball `gitHead` не несе
+  const head = spawnSync("git", ["rev-parse", "HEAD"], {
+    cwd: REPO,
+    encoding: "utf8",
+  })
+  if (head.status !== 0) throw new Error("git rev-parse HEAD failed")
   for (const m of manifests) {
     m.json.version = version
+    m.json.gitHead = head.stdout.trim()
     writeFileSync(m.path, `${JSON.stringify(m.json, null, 2)}\n`)
   }
   const versionPath = join(REPO, VERSION_FILE)

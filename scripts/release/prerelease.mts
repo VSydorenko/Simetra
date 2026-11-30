@@ -36,3 +36,55 @@ export function nextPrerelease(
   }
   return `${prefix}${max + 1}`
 }
+
+const PACKAGE_DIRS = ["packages/simetra/", "packages/designer/"]
+// Не потрапляють у пакет: тести (поряд із кодом чи в `test/`), документи
+const NOT_SHIPPED = [
+  /(^|\/)__tests__\//,
+  /(^|\/)test\//,
+  /\.test\.[cm]?[jt]sx?$/,
+  /\.(spec|bench)\.[cm]?[jt]sx?$/,
+  /\.md$/,
+]
+
+/**
+ * Чи змінює один із шляхів диффу вміст пакета `simetra` чи `@simetrajs/designer`:
+ * їхні файли, що йдуть у tarball, без тестів і документів. Зміна лише
+ * документації чи інших пакетів нової версії не потребує.
+ */
+export function changesPackage(path: string): boolean {
+  return (
+    PACKAGE_DIRS.some((dir) => path.startsWith(dir)) &&
+    !NOT_SHIPPED.some((pattern) => pattern.test(path))
+  )
+}
+
+export type PrereleaseDecision =
+  { publish: true; reason: string } | { publish: false; reason: string }
+
+/**
+ * Рішення про автоматичний пререліз з `main`. `lastHead` — `gitHead` версії
+ * під `next` (порожній, коли такого коміту невідомо); `changed` — шляхи
+ * `git diff` від нього до HEAD, `undefined`, коли коміт відсутній у репо.
+ * `releasePending` — у HEAD стабільна версія, якої ще немає в реєстрі: її
+ * публікує стабільний шлях, пререліз над нею вийшов би зайвим.
+ */
+export function decidePrerelease(o: {
+  releasePending: boolean
+  lastHead: string | undefined
+  changed: readonly string[] | undefined
+}): PrereleaseDecision {
+  if (o.releasePending)
+    return { publish: false, reason: "a stable release is pending in HEAD" }
+  if (o.lastHead === undefined || o.lastHead === "")
+    return { publish: true, reason: "the last next version has no gitHead" }
+  if (o.changed === undefined)
+    return {
+      publish: true,
+      reason: `gitHead ${o.lastHead} of the last next is not in the history`,
+    }
+  const hit = o.changed.find(changesPackage)
+  return hit === undefined
+    ? { publish: false, reason: `no package file changed since ${o.lastHead}` }
+    : { publish: true, reason: `${hit} changed since ${o.lastHead}` }
+}
