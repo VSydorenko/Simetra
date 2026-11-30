@@ -130,9 +130,12 @@ describe("rights_container_held", () => {
     expect.soft(await as("u1", held())).toEqual([pair("P1", "A")])
   })
 
-  // І2: позначка видалення призначення знімає неявне читання.
-  it("does not return the container of a marked assignment", async () => {
-    expect(await as("marked", held())).toEqual([])
+  // І2: позначка видалення призначення знімає неявне читання; призначення,
+  // чий архетип не належить рівню довідника (типізація `typed`), не діє.
+  it("does not return the container of a marked or mistyped assignment", async () => {
+    expect.soft(await as("marked", held())).toEqual([])
+    // u13: контейнерна роль `org` у глобальному довіднику призначень.
+    expect.soft(await as("u13", held())).toEqual([])
   })
 
   it("returns only the containers of the labelled kind and of the own tenant", async () => {
