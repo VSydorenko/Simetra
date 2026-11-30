@@ -387,6 +387,11 @@ export interface RightsAction {
   transition?: { column: string; from?: boolean; to?: boolean }
   /** Пов'язана колонка: фізична колонка й її значення після дії (факт реєстру). */
   coupled?: { column: string; value: boolean }
+  /**
+   * Платформна дія (факт реєстру): її не дає жоден грант, набір, дельта чи
+   * `fullAccess` — рівень ролі її не дозволяє (`allowedActions`).
+   */
+  platform?: true
   extents: RightsExtent[]
 }
 

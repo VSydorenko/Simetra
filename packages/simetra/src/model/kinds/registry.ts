@@ -33,6 +33,7 @@ export {
 } from "./catalog"
 
 export {
+  PLATFORM_ACTIONS,
   STANDARD_ACTIONS,
   actionRequires,
   closeRequires,

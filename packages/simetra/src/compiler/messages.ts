@@ -3312,6 +3312,36 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Перенесіть логіку в хук команди довідника: він бачить рядок учасника творця до запису.",
     },
   },
+  "rights.platform-action": {
+    en: (p) =>
+      `Action ${p.action} is a platform action: only a platform function performs it, so no grant, deny or selector may name it`,
+    uk: (p) =>
+      `Дія ${p.action} — платформна: її виконує лише функція платформи, тож жоден грант, deny чи селектор не може її називати`,
+    hint: {
+      en: "Remove the action from the entry; accepting an invitation needs no grant.",
+      uk: "Приберіть дію із запису: прийняття запрошення гранту не потребує.",
+    },
+  },
+  "rights.invitations-unused": {
+    en: () =>
+      "Invitations are declared, but no scope kind has a membership catalog and system role assignments of its level without adopted sources: no catalog can issue them",
+    uk: () =>
+      "Запрошення оголошено, але жоден вид скоупу не має довідника членства й системних «Призначень ролей» свого рівня без прийнятих джерел: видавати їх нема на чому",
+    hint: {
+      en: "Remove invitations from the project, or give a scope kind a membership catalog and system role assignments.",
+      uk: "Приберіть invitations із проєкту або дайте виду скоупу довідник членства й системні «Призначення ролей».",
+    },
+  },
+  "rights.invitation-subscription": {
+    en: (p) =>
+      `A write subscription on ${p.source} of scope kind "${p.scopeKind}" fires on the update that accepts an invitation, which the platform writes as the owner`,
+    uk: (p) =>
+      `Підписка запису на ${p.source} виду скоупу "${p.scopeKind}" спрацьовує на оновленні, що приймає запрошення, яке платформа пише від імені власника`,
+    hint: {
+      en: "Move the logic into a command hook of the catalog.",
+      uk: "Перенесіть логіку в хук команди довідника.",
+    },
+  },
   "rights.root-create-author": {
     en: (p) =>
       `Create on scope root ${p.object} with the own extent needs createdBy ownership: the new root has no other owner yet`,

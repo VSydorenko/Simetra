@@ -29,7 +29,7 @@ import {
 import { compareStrings, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
 import { type ResolvedReference } from "../stages/identity"
-import { elementColumns, kindLabelOf } from "../stages/model"
+import { elementColumns, kindLabelOf, membershipUserOf } from "../stages/model"
 import {
   carrierTarget,
   elementField,
@@ -272,6 +272,10 @@ function rightsContract(
           )
         )
 
+  // Шапка платформної дії — колонка користувача довідника членства: це
+  // реквізит застосунку, а не стандартний, тож реєстр його не називає (Р-З1-2).
+  const platformHeader = () =>
+    must(columnsOf.get(must(must(membershipUserOf(object)).id)))
   const actions: RightsAction[] = [
     ...standard.map((a) => ({
       action: a.name,
@@ -279,9 +283,12 @@ function rightsContract(
       requires: [...must(closed.get(a.name))],
       effects: {
         dml: [...a.effects.dml],
-        header: canonicalHeader(a.effects.header),
+        header: a.platform
+          ? platformHeader()
+          : canonicalHeader(a.effects.header),
         tabularSections: a.effects.tabularSections,
       },
+      ...(a.platform ? { platform: true as const } : {}),
       natural: a.natural ? [...a.effects.dml] : [],
       ...(a.transition
         ? {

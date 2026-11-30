@@ -1,4 +1,5 @@
 import {
+  acceptInvitationAction,
   administerRightsAction,
   markDeletionAction,
   noDeleteActions,
@@ -600,15 +601,21 @@ export const catalogKind: KindDefinition = {
       actions === "noDelete"
         ? noDeleteActions(catalogKind.tabularSectionColumns !== undefined)
         : recordActions(catalogKind.tabularSectionColumns !== undefined)
-    return parsePublicRead((obj as Catalog).publicRead)?.conditional === true
-      ? [
-          ...record.map((a) =>
-            a === markDeletionAction ? unpublishingMarkDeletionAction : a
-          ),
-          publishAction,
-          unpublishAction,
-        ]
-      : record
+    const standard =
+      parsePublicRead((obj as Catalog).publicRead)?.conditional === true
+        ? [
+            ...record.map((a) =>
+              a === markDeletionAction ? unpublishingMarkDeletionAction : a
+            ),
+            publishAction,
+            unpublishAction,
+          ]
+        : record
+    // Платформна дія — останньою й не природною: природна чи перехідна зняла б
+    // колонку користувача з `update` і зі вставки учасника (спека запрошень §5).
+    return (obj as Catalog).membership === undefined
+      ? standard
+      : [...standard, acceptInvitationAction]
   },
   rightsExtents: ["any", "own", "dimension"],
   rightsContainer: true,
