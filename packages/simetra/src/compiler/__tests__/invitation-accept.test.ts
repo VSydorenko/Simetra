@@ -12,9 +12,9 @@ import {
   type Layer,
 } from "./fixtures/rights"
 
-// Форма функції прийняття запрошення (спека запрошень §5): поведінку кроків
-// доводять DB-тести `invitations-accept`; тут — оболонка, гранти й ліміт
-// літералом, які DB-тест бачить лише непрямо.
+// Форма функції прийняття запрошення (спека запрошень §5): поведінку кроків,
+// зокрема ліміт і його вікно, доводять DB-тести `invitations-accept`; тут —
+// оболонка й гранти, які DB-тест бачить лише непрямо.
 
 async function compiled(...layers: Layer[]): Promise<CompiledModel> {
   const result = await compileRights(withRoles(...layers))
@@ -47,8 +47,6 @@ describe("invitation accept", () => {
     expect(accept).toMatch(
       /RETURNS jsonb\nLANGUAGE plpgsql VOLATILE SECURITY DEFINER\nSET search_path = ''\nSET row_security = off\n/
     )
-    // Ліміт — стала платформи літералом, а не параметр виклику.
-    expect(accept).toContain("AND j.at > now() - interval '1 hour') >= 10 THEN")
   })
 
   it("adds nothing without the key or on a kind with an adopted source", async () => {

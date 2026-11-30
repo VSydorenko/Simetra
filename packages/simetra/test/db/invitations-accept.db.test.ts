@@ -480,6 +480,30 @@ describe("invitations: acceptance", () => {
     })
   })
 
+  // Вікно ліміту — ковзна година: 10 невдалих спроб старших за годину
+  // дійсний секрет не зупиняють.
+  it("counts only failed attempts of the last hour towards the limit", async () => {
+    await isolated("attempt_window", async () => {
+      const s = await plant("viewer-pending@A")
+      await tx.client().query(
+        `INSERT INTO simetra.invitation_journal (event, reason, actor, at)
+         SELECT 'failed', 'unknown', $1, now() - interval '61 minutes'
+           FROM generate_series(1, 10)`,
+        [key("invitee")]
+      )
+      const result = await steps(as("invitee"), [accept(s)])
+      expect(result.refusal).toBeUndefined()
+      expect(answers(result.completed)).toEqual([
+        {
+          outcome: "accepted",
+          scopeKind: key("org"),
+          scope: key("A"),
+          member: key("viewer-pending@A"),
+        },
+      ])
+    })
+  })
+
   // І7: анонімна сесія й сесія з `act` — `failed`/`actor` до пошуку секрету
   // (секрет дійсний, запис лишається); транзакція, що вже взяла знімок
   // актора, — `rights-context`: дописані входи змішалися б із правами
