@@ -27,6 +27,7 @@ import {
   policyDomain,
   profileLayer,
   runtimeValuesLayer,
+  type Layer,
   testProvider,
   testRoleFor,
 } from "../../../simetra/test/support"
@@ -107,11 +108,12 @@ export async function seedRow(
  * входу; тримається, доки `close` не відпустить колбек цілі. Пул
  * через пулер — лише з `viaPooler`: стек без пулера його не має.
  */
-export const heldEnv = (viaPooler = false) =>
+export const heldEnv = (
+  viaPooler = false,
+  values: Layer = runtimeValuesLayer()
+) =>
   heldResource<Env>(async (use) => {
-    const result = await compile(
-      policyDomain(runtimeValuesLayer(), profileLayer())
-    )
+    const result = await compile(policyDomain(values, profileLayer()))
     expect(result.diagnostics).toEqual([])
     const model = result.model!
     await withModelTarget(model, async (url) => {

@@ -4,6 +4,7 @@ import {
   KIND_REGISTRY,
   effectiveMaxBytes,
   isObjectTable,
+  quoteIdent,
   type LocalizedString,
   type MetadataRef,
   type PhysicalTable,
@@ -687,8 +688,21 @@ function pairOf(
 }
 
 /**
+ * Колонка ключа-виразу `unique: "ignoreCase"`: компілятор будує його рівно як
+ * `lower(<quoteIdent(колонка)>)` (`stages/model.ts`), тож колонку знаходимо
+ * точним збігом з тією самою формою, а не пошуком по тексту — той хибно
+ * чіпляв би ім'я функції чи схожі імена. Без колонки помилка унікальності
+ * не мапилася б на реквізит.
+ */
+function expressionColumns(table: PhysicalTable, expression: string): string[] {
+  return table.columns
+    .map((c) => c.name)
+    .filter((name) => expression === `lower(${quoteIdent(name)})`)
+}
+
+/**
  * Обмеження таблиці — для мапінгу помилок Postgres на реквізит за іменем
- * обмеження. Ключ-вираз унікального індексу колонки не має й пропускається.
+ * обмеження. Ключ-вираз унікального індексу дає колонки, які він читає.
  */
 function constraints(table: PhysicalTable, facts: Facts): RuntimeConstraint[] {
   return [
@@ -711,7 +725,9 @@ function constraints(table: PhysicalTable, facts: Facts): RuntimeConstraint[] {
       .map((i) => ({
         name: i.name,
         kind: "unique" as const,
-        columns: i.keys.flatMap((k) => ("column" in k ? [k.column] : [])),
+        columns: i.keys.flatMap((k) =>
+          "column" in k ? [k.column] : expressionColumns(table, k.expression)
+        ),
       })),
     // Колонки — з компілятора за призначеним іменем: CHECK реквізиту —
     // його колонка, правило рядка — колонки, які воно читає. CHECK, якого
