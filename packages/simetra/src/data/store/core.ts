@@ -1465,11 +1465,10 @@ export function createCore(options: {
     // Закриття судить шлюз (§5.3): ключі лишаються в черзі хвоста.
     const admitted = source.admit(tailCause, tailTarget, "K3")
     if (!isPermit(admitted)) return
-    const taken = keysTaken(queue)
-    o.keyQueue = taken
-    const keys = taken.flying
+    o.keyQueue = keysTaken(queue)
+    const keys = o.keyQueue.flying
     if (keys === undefined) return
-    const gen = taken.gen
+    const gen = o.keyQueue.gen
     const token = session.childToken(() => o.keyQueue?.gen === gen)
     const lease = source.lease()
     // Мутації самотесту: політ підроблено чи взято з тестового входу, шлюз
