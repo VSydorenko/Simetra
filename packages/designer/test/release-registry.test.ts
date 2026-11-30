@@ -6,6 +6,8 @@ import {
   publishedState,
 } from "../../../scripts/release/registry.mjs"
 import {
+  changesPackage,
+  decidePrerelease,
   nextPrerelease,
   prereleaseBase,
 } from "../../../scripts/release/prerelease.mjs"
@@ -78,5 +80,55 @@ describe("nextPrerelease", () => {
     expect(
       nextPrerelease("0.3.0", ["0.3.0-rc.5", "0.3.0-next.x", "0.3.0-next.01"])
     ).toBe("0.3.0-next.1")
+  })
+})
+
+describe("changesPackage", () => {
+  it.each([
+    ["packages/simetra/src/server/runtime.ts", true],
+    ["packages/designer/skills/simetra-metadata/SKILL.md", false],
+    ["packages/designer/package.json", true],
+    ["packages/simetra/src/server/__tests__/runtime.test.ts", false],
+    ["packages/designer/test/release-registry.test.ts", false],
+    ["packages/simetra/test/db/access.db.test.ts", false],
+    ["packages/create-simetra-app/template/src/app.ts", false],
+    ["docs/architecture/release.md", false],
+    [".github/workflows/ci.yml", false],
+  ])("%s → %s", (path, expected) => {
+    expect(changesPackage(path)).toBe(expected)
+  })
+})
+
+describe("decidePrerelease", () => {
+  const base = { releasePending: false, lastHead: "abc", changed: [] }
+
+  it("skips when only documentation changed", () => {
+    const d = decidePrerelease({ ...base, changed: ["docs/ROADMAP.md"] })
+    expect(d.publish).toBe(false)
+  })
+
+  it("publishes when a package file changed and names it", () => {
+    const d = decidePrerelease({
+      ...base,
+      changed: ["docs/a.md", "packages/simetra/src/model/index.ts"],
+    })
+    expect(d).toMatchObject({ publish: true })
+    expect(d.reason).toContain("packages/simetra/src/model/index.ts")
+  })
+
+  it("publishes when the last next has no gitHead or it is unknown to git", () => {
+    expect(decidePrerelease({ ...base, lastHead: undefined }).publish).toBe(
+      true
+    )
+    expect(decidePrerelease({ ...base, changed: undefined }).publish).toBe(true)
+  })
+
+  it("skips while a stable release is pending, whatever changed", () => {
+    const d = decidePrerelease({
+      ...base,
+      releasePending: true,
+      changed: ["packages/simetra/src/model/index.ts"],
+    })
+    expect(d.publish).toBe(false)
   })
 })
