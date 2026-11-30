@@ -37,7 +37,7 @@ Parent: [спека споживача поза монорепо](2026-11-30-con
 | `createTestUser(db, { auth, email, password?, name? })` | обліковий запис з `emailVerified: true` внутрішнім адаптером інстансу фабрики, без відкритого шляху `/sign-up`; провізія дає рядок «Користувачів». Повертає `{ id, email, password }` |
 | `createTestRuntime({ db, catalog, objectModules? })` | `createCommandRuntime` на пулі входу рантайму; `as(user)` дає `{ run, read, workspaces }` з claims `{ sub, is_anonymous: false }`. Операції — у процесі, без CLI й HTTP |
 | `addMember(db, { scopeKind, scope, user, values?, roles })` | учасник в обхід запрошення: від мігратора, у режимі обслуговування, одна транзакція — рядок членства (значення перевіряє той самий обхід T0, що `member` інструмента обслуговування) і призначення названих ролей рівня цього виду скоупу. Повертає id учасника |
-| `createTestSession(db, { auth, user })` | сесія внутрішнім адаптером інстансу фабрики й cookie, підписана його секретом; повертає `{ cookies, cookieHeader }` (cookies — у формі `storageState` Playwright). Шляхів `/sign-in/*` не кличе, тож ліміт входу не витрачається й лишається увімкненим |
+| `createTestSession(db, { auth, user })` | сесія внутрішнім адаптером інстансу фабрики й cookie, підписана його секретом (формат підпису — unverified); повертає `{ cookies, cookieHeader }` (cookies — у формі `storageState` Playwright). Шляхів `/sign-in/*` не кличе, тож ліміт входу не витрачається й лишається увімкненим |
 | `createTestMailbox({ file })` | читач скриньки: `lastMailTo(address)` (адреса без урахування регістру) і `clear()` над файлом формату скриньки (нижче) |
 | `startSignalStand({ db })` | контейнер Centrifugo; образ — той самий пін `docker/centrifugo-image.txt`, який збірка designer вбудовує сталою (тест звіряє їх); ключі підпису — нові на кожен стенд; споживач outbox — вхід сигналів. Повертає `{ url, wsUrl, keys, stop() }`. Потребує Docker |
 | `assertDevelopmentDatabase(client, { database? })` | перевірка бази розробника (§3) |
@@ -48,7 +48,8 @@ Parent: [спека споживача поза монорепо](2026-11-30-con
 пошти шаблону `src/server/mail-file.ts`. Блок Т додає шаблону підшлях імпорту
 `#mail` в `imports` `package.json`: умова `simetra-e2e` веде на файловий
 транспорт, `default` — на `src/server/mail.ts` застосунку; збірку з умовою
-`simetra-e2e` (`resolve.conditions` Vite) запускає лише e2e застосунку, тож
+`simetra-e2e` (`resolve.conditions` Vite; підтримку умови піном Vite і TanStack Start —
+unverified) запускає лише e2e застосунку, тож
 production-збірка файлового транспорту не містить (негативний тест — пошук
 його коду в production-бандлі). Цей механізм заміняє копію шаблону з
 підмінним `mail.ts` у e2e монорепо. Процес сервера вхід
