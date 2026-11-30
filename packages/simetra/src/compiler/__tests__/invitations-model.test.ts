@@ -372,7 +372,7 @@ describe("rights.invitations-unused", () => {
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "c26b6a636aef0ce7bbd3e4480148725c13d9db1a0baded51bc63ea0fcdc4542d"
+    "4ce3396c1a4e1a79755acadb6f75baed969c206bea567967b1439010b75e7304"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"
