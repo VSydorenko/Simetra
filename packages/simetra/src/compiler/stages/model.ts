@@ -55,6 +55,7 @@ import {
 } from "simetra/model"
 import { compareStrings, valueAt } from "../diagnostics"
 import { rightsAdminTables } from "../rights/admin-tables"
+import { invitationKinds } from "../rights/invitations"
 import { identitiesTable } from "../platform/identities"
 import { signalOutboxTable } from "../platform/outbox"
 import { storageTables } from "../platform/storage-tables"
@@ -420,7 +421,10 @@ export function buildModel(
       ...result.physical,
       tables: [
         ...result.physical.tables,
-        ...rightsAdminTables(objects),
+        ...rightsAdminTables(
+          objects,
+          invitationKinds(objects, references, project).length > 0
+        ),
         signalOutboxTable(),
         ...storageTables(objects),
       ].sort(bySchemaAndName),

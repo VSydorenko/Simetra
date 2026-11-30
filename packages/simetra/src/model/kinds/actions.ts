@@ -11,6 +11,7 @@ export const STANDARD_ACTIONS = [
   "write",
   "publish",
   "unpublish",
+  "acceptInvitation",
 ] as const
 
 /** A word of the platform's standard action vocabulary. */
@@ -56,6 +57,17 @@ export interface KindAction {
    * action writes it, otherwise the action leaves it unchanged.
    */
   coupled?: { column: string; value: boolean }
+  // Платформна дія виконується лише функцією платформи (спека запрошень §5):
+  // її не розгортає жоден `grantAll`, `withAction` чи `fullAccess`, і жоден
+  // грант не називає — інакше право прийняти запрошення стало б правом
+  // вписати будь-кого в чужий рядок членства.
+  /**
+   * A platform action: only a platform function performs it. No grant, set,
+   * delta or `fullAccess` gives it. Its header is the user column of the
+   * membership catalog, which the rights contract resolves; `effects.header`
+   * stays empty.
+   */
+  platform?: true
 }
 
 /** The extent forms a kind can restrict an action to (rights contract). */
@@ -146,6 +158,26 @@ export const unpublishAction: KindAction = {
   },
   transition: { column: "published", from: true, to: false },
 }
+
+// Не в `actions` виду: дія є лише там, де діють запрошення, а це рішення
+// проєкту, якого реєстр не бачить. Додає її компілятор тим самим рішенням, що
+// відкриває видалення учасника (спека запрошень §1, §4).
+/**
+ * Accepting an invitation (invitations spec §5): the user column of a pending
+ * member row becomes the current user. The compiler adds it to the membership
+ * catalog of a scope kind with invitations.
+ */
+export const acceptInvitationAction: KindAction = {
+  name: "acceptInvitation",
+  requires: [],
+  effects: { dml: ["update"], header: [], tabularSections: false },
+  platform: true,
+}
+
+/** Words of the platform actions: no grant may name them. */
+export const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<string>(
+  [acceptInvitationAction].map((action) => action.name)
+)
 
 export function createAction(tabularSections: boolean): KindAction {
   return {

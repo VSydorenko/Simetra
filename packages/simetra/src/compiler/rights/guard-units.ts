@@ -35,7 +35,12 @@ import { generatedUnit, type SqlUnit } from "../sql/units"
 import { fieldForeignKey, sqlLiteral } from "../stages/model"
 import { standardColumn } from "../standard-column"
 import type { ParsedObject } from "../stages/files"
-import { ROOT_CREATOR_REASON, ROOT_MARKER_TABLE } from "./admin-tables"
+import type { CompiledScopeKind } from "../compile"
+import {
+  INVITATIONS_TABLE,
+  ROOT_CREATOR_REASON,
+  ROOT_MARKER_TABLE,
+} from "./admin-tables"
 import { COMMAND_FUNCTIONS } from "./command-units"
 import {
   FACT_TABLE,
@@ -70,6 +75,17 @@ export type GuardContracts = Pick<
   | "accessDimensions"
   | "rights"
 > & { scopeSetFunctions: readonly ScopeSetFunction[] }
+
+/** Контракти рядків факту `rights` знімка: входи `rights_mine` і носії. */
+export type RightsFactContracts = Pick<
+  GuardContracts,
+  | "rights"
+  | "rightsCatalogs"
+  | "assignmentSources"
+  | "membership"
+  | "membershipSources"
+  | "users"
+>
 
 type CatalogKind = "role" | "delta" | "assignment"
 interface CatalogTable {
@@ -363,7 +379,7 @@ const HEADER = ref(SNAPSHOT_TABLES.header)
  * (`actor IS NOT NULL`), тож порожній `v_actor` і там, і тут дає нуль рядків.
  */
 function rightsFactRows(
-  contracts: GuardContracts,
+  contracts: RightsFactContracts,
   physical: PhysicalSnapshot,
   style: AttributeCase
 ): string[] {
@@ -491,6 +507,33 @@ const factPresent = (fact: SnapshotFact) =>
   `EXISTS (SELECT 1 FROM ${HEADER} WHERE xid = txid_current() AND fact = ${sqlLiteral(fact)})`
 
 /**
+ * Знімок одного факту, якщо його ще не взято: рядки факту, потім заголовок
+ * з актором `v_actor`.
+ */
+function factBlock(fact: SnapshotFact, rows: readonly string[]): string[] {
+  return [
+    `IF NOT ${factPresent(fact)} THEN`,
+    ...rows.map((l) => `  ${l}`),
+    `  INSERT INTO ${HEADER} (xid, fact, actor) VALUES (txid_current(), ${sqlLiteral(fact)}, v_actor);`,
+    "END IF;",
+  ]
+}
+
+/**
+ * Знімок факту `rights` тим самим тілом, що тригер знімка, — для функції
+ * видачі запрошення (спека запрошень §4, крок 3): вона не змінює джерела
+ * фактів, а без знімка права початку транзакції були б порожні. Актор —
+ * змінна `v_actor` викликача.
+ */
+export function rightsSnapshotLines(
+  contracts: RightsFactContracts,
+  physical: PhysicalSnapshot,
+  style: AttributeCase
+): string[] {
+  return factBlock("rights", rightsFactRows(contracts, physical, style))
+}
+
+/**
  * Знімок фактів актора — до першої зміни їхнього джерела в транзакції
  * команди (спека прав §7): права, якими транзакція користується, — права її
  * початку, і перевірка приросту на COMMIT порівнює з ними, інакше актор, що
@@ -507,7 +550,6 @@ function snapshotBody(
 ): string {
   const currentUser = `${ref(platform(CURRENT_USER_FUNCTION_NAME))}()`
   const missing = facts.map((fact) => `(${sqlLiteral(fact)})`).join(", ")
-  const indent = (lines: readonly string[]) => lines.map((l) => `    ${l}`)
   return [
     "DECLARE",
     "  v_action text;",
@@ -528,12 +570,11 @@ function snapshotBody(
       return `    DELETE FROM ${name} WHERE ctid = ANY (ARRAY(SELECT ctid FROM ${name} WHERE xid <> txid_current() FOR UPDATE SKIP LOCKED));`
     }),
     "  END IF;",
-    ...facts.flatMap((fact) => [
-      `  IF NOT ${factPresent(fact)} THEN`,
-      ...indent(factRows(fact, contracts, physical, style)),
-      `    INSERT INTO ${HEADER} (xid, fact, actor) VALUES (txid_current(), ${sqlLiteral(fact)}, v_actor);`,
-      "  END IF;",
-    ]),
+    ...facts.flatMap((fact) =>
+      factBlock(fact, factRows(fact, contracts, physical, style)).map(
+        (l) => `  ${l}`
+      )
+    ),
     "  RETURN NULL;",
     "END",
   ].join("\n")
@@ -611,6 +652,8 @@ function pendingSql(
 interface RowMatch {
   column: string
   value: string
+  /** `value` — масив (`uuid[]`): рядки з колонкою в ньому, `= ANY`. */
+  any?: true
 }
 
 /**
@@ -629,7 +672,9 @@ function stateRows(
   style: AttributeCase
 ): string {
   const name = ref(tableName(table))
-  const live = `l.${q(match.column)} = ${match.value}`
+  const equals =
+    match.any === true ? `= ANY (${match.value})` : `= ${match.value}`
+  const live = `l.${q(match.column)} ${equals}`
   if (state === "after")
     return `SELECT to_jsonb(l) AS doc FROM ${name} l WHERE ${live}`
   const key = column(table, KEY, style)
@@ -639,8 +684,7 @@ function stateRows(
     `${ref(platform("rights_journal"))} j WHERE j.xid = v_pending.xid AND j.reason IN ('command', ${sqlLiteral(ROOT_CREATOR_REASON)})`,
     `AND j.relation = ${sqlLiteral(journalRelation(table))}`,
   ].join(" ")
-  const journalMatch =
-    match.column === key ? ` AND j.row_id = ${match.value}` : ""
+  const journalMatch = match.column === key ? ` AND j.row_id ${equals}` : ""
   return [
     `(SELECT DISTINCT ON (j.row_id) j.before AS doc FROM ${journal}${journalMatch} ORDER BY j.row_id, j.seq)`,
     "UNION ALL",
@@ -700,25 +744,37 @@ function roleGrantSet(
   ].join("\n")
 }
 
+/**
+ * Ключі набору призначень: ключ рядка черги (`assignment`) чи масив id
+ * (`uuid[]`) набору видачі запрошення — одна форма суду для обох.
+ */
+type AssignmentKeys = { key: string } | { ids: string }
+
 function assignmentGrantSet(
   catalog: RightsCatalogContract,
   physical: PhysicalSnapshot,
   state: "before" | "after",
-  style: AttributeCase
+  style: AttributeCase,
+  keys: AssignmentKeys = { key: "v_pending.key" }
 ): string {
   const table = tableOf(physical, catalog.assignments.table)
   const roles = tableOf(physical, catalog.roles.table)
   const refColumn = sqlLiteral(column(table, KEY, style))
+  const match: RowMatch =
+    "ids" in keys
+      ? { column: column(table, KEY, style), value: keys.ids, any: true }
+      : byKey(table, keys.key, style)
+  const ofKeys = "ids" in keys ? `= ANY (${keys.ids})` : `= ${keys.key}`
   const custom = `(a.doc ->> ${sqlLiteral(column(table, R.customRole, style))})::uuid`
   const direct = `(a.doc ->> ${sqlLiteral(column(table, R.archetype, style))})::uuid`
   const archetype = `coalesce((r.doc ->> ${sqlLiteral(column(roles, R.archetype, style))})::uuid, ${direct})`
   const delta = `CASE WHEN ${custom} IS NULL THEN '[]'::jsonb ELSE (${deltaArray(catalog, physical, state, custom, style)}) END`
   return [
-    `SELECT g.object, g.action, g.extent, g.dimension_id, m.level, m.level_id, ${catalog.level.level === "scope" ? `(${`a.doc ->> ${sqlLiteral(scopeColumn(table)!)}`})::uuid` : "NULL::uuid"} AS scope, (a.doc ->> ${sqlLiteral(column(table, R.container, style))})::uuid AS container FROM (${stateRows(table, state, byKey(table, "v_pending.key", style), style)}) a`,
+    `SELECT g.object, g.action, g.extent, g.dimension_id, m.level, m.level_id, ${catalog.level.level === "scope" ? `(${`a.doc ->> ${sqlLiteral(scopeColumn(table)!)}`})::uuid` : "NULL::uuid"} AS scope, (a.doc ->> ${sqlLiteral(column(table, R.container, style))})::uuid AS container FROM (${stateRows(table, state, match, style)}) a`,
     `LEFT JOIN LATERAL (${stateRows(roles, state, byKey(roles, custom, style), style)}) r ON ${custom} IS NOT NULL AND (r.doc ->> ${sqlLiteral(column(roles, KEY, style))})::uuid = ${custom} AND ${scopedDoc(roles, "r")}`,
     `JOIN ${ref(RIGHTS_FUNCTIONS.roles)}() m ON m.role_id = ${archetype}`,
     `CROSS JOIN LATERAL ${ref(RIGHTS_FUNCTIONS.roleGrants)}(m.level, m.level_id, m.role_id, ${delta}) g`,
-    `WHERE a.doc IS NOT NULL AND (a.doc ->> ${refColumn})::uuid = v_pending.key AND ${scopedDoc(table, "a")}`,
+    `WHERE a.doc IS NOT NULL AND (a.doc ->> ${refColumn})::uuid ${ofKeys} AND ${scopedDoc(table, "a")}`,
     `  AND NOT (a.doc ->> ${sqlLiteral(column(table, DELETION, style))})::boolean`,
     `  AND (${custom} IS NULL OR (r.doc IS NOT NULL AND NOT (r.doc ->> ${sqlLiteral(column(roles, DELETION, style))})::boolean))`,
   ].join("\n")
@@ -958,6 +1014,36 @@ function actorCheck(contracts: GuardContracts): string {
 }
 
 /**
+ * Ключ `invitation` (спека запрошень §4, крок 4): видавець поручається за
+ * набір видачі — права його призначень (за id з запису запрошення) мусять
+ * бути ⊆ прав актора на початок транзакції. Суд — той самий, що ключа
+ * `assignment` (`assignmentGrantSet`), а не `rights_mine` над входами набору:
+ * фільтр існування контейнера живого шляху пропустив би контейнерне
+ * призначення на ще не створений контейнер, а набір видачі існування
+ * контейнера не несе — створений пізніше контейнер дав би прийнятому права,
+ * за які видавець не поручався. Стан «до» — порожній, а не перший образ
+ * журналу прав: видача рядків призначень не змінює, тож «до = після»
+ * пропустило б будь-яку роль. Запису вже немає (учасника видалено пізніше в
+ * транзакції) — набір порожній, судити нічого.
+ */
+function invitationCheck(
+  catalog: RightsCatalogContract,
+  physical: PhysicalSnapshot,
+  style: AttributeCase
+): string {
+  const ids = `ARRAY(SELECT (e.value ->> 'id')::uuid FROM ${ref(INVITATIONS_TABLE)} i CROSS JOIN LATERAL jsonb_array_elements(i.assignments) e WHERE i.member = v_pending.key AND i.scope_kind_id = v_pending.scope_kind_id)`
+  const after = assignmentGrantSet(catalog, physical, "after", style, { ids })
+  // Порожній бік `EXCEPT` — позиційно в порядку `GRANT_COLUMNS`.
+  const before =
+    "SELECT NULL::text, NULL::text, NULL::text, NULL::uuid, NULL::text, NULL::uuid, NULL::uuid, NULL::uuid WHERE false"
+  return [
+    `IF v_pending.kind = 'invitation' AND v_pending.scope_kind_id = ${catalogStorageKind(catalog)} THEN`,
+    `  ${escalationSql(after, before, catalogStorageKind(catalog))}`,
+    "END IF;",
+  ].join("\n")
+}
+
+/**
  * Перевірка на COMMIT судить результат транзакції, а не оператор: команда
  * створює роль і її `deny`-рядки окремими операторами, і проміжний стан дав
  * би хибну ескалацію. `SET CONSTRAINTS … IMMEDIATE` лише переносить перевірку
@@ -968,7 +1054,8 @@ function actorCheck(contracts: GuardContracts): string {
 function checkBody(
   contracts: GuardContracts,
   physical: PhysicalSnapshot,
-  style: AttributeCase
+  style: AttributeCase,
+  invitations: readonly RightsCatalogContract[]
 ): string {
   return [
     "DECLARE",
@@ -979,13 +1066,14 @@ function checkBody(
     "  IF NOT FOUND THEN RETURN NULL; END IF;",
     // Кеш — до гілок, що читають права початку; режим обслуговування ⊆ не
     // судить, тож кешу не потребує.
-    "  IF v_pending.kind IN ('actor', 'role', 'assignment') AND NOT v_pending.maintenance THEN",
+    `  IF v_pending.kind IN (${["actor", "role", "assignment", ...(invitations.length === 0 ? [] : ["invitation"])].map(sqlLiteral).join(", ")}) AND NOT v_pending.maintenance THEN`,
     ...startCache("v_pending.xid").map((line) => `    ${line}`),
     "  END IF;",
     ...contracts.rightsCatalogs.map((catalog) =>
       catalogCheck(catalog, contracts, physical, style)
     ),
     actorCheck(contracts),
+    ...invitations.map((catalog) => invitationCheck(catalog, physical, style)),
     `  DELETE FROM ${ref(platform("rights_tx_pending"))} p WHERE p.xid = v_pending.xid AND p.kind = v_pending.kind AND p.scope_kind_id = v_pending.scope_kind_id AND p.key = v_pending.key;`,
     // Знімок не прибирається: пройдена `SET CONSTRAINTS ALL
     // IMMEDIATE` інакше відкрила б зміни, яких ⊆ не судить (виміри,
@@ -1190,9 +1278,24 @@ export function buildRightsGuardUnits(
   provider: DatabaseProvider,
   module: string,
   parse: SqlParser,
-  sources: SnapshotSources
+  sources: SnapshotSources,
+  scopeKinds: readonly Pick<CompiledScopeKind, "invitations">[]
 ): SqlUnit[] {
   if (!hasActorSnapshot(contracts, provider)) return []
+  // «Призначення ролей» кожного виду з запрошеннями: ключ `invitation`
+  // судиться набором видачі їхніх призначень (спека запрошень §4).
+  const invitations = scopeKinds.flatMap((kind) => {
+    if (kind.invitations === undefined) return []
+    const { assignments } = kind.invitations
+    const catalog = contracts.rightsCatalogs.find(
+      (c) => c.assignments.objectId === assignments
+    )
+    if (catalog === undefined)
+      throw new Error(
+        `internal: invitation assignments ${assignments} have no rights catalog`
+      )
+    return [catalog]
+  })
   const units: SqlUnit[] = []
   const add = (
     sql: string,
@@ -1395,20 +1498,31 @@ export function buildRightsGuardUnits(
     addTruncate(table)
   }
   const check = platform("rights_tx_check")
-  addFunction(check, checkBody(contracts, physical, attributeCase), undefined, [
-    unitNode(RIGHTS_FUNCTIONS.mineLive),
-    unitNode(RIGHTS_FUNCTIONS.roles),
-    unitNode(RIGHTS_FUNCTIONS.domain),
-    unitNode(RIGHTS_FUNCTIONS.projection),
-    unitNode(RIGHTS_FUNCTIONS.requires),
-    { type: "table", schema: PLATFORM_SCHEMA, name: "rights_tx_pending" },
-    ...[
-      SNAPSHOT_TABLES.header,
-      ...FACT_TABLE.rights,
-      SNAPSHOT_TABLES.start,
-    ].map((t) => ({ type: "table" as const, ...t })),
-    { type: "table", schema: PLATFORM_SCHEMA, name: "rights_journal" },
-  ])
+  addFunction(
+    check,
+    checkBody(contracts, physical, attributeCase, invitations),
+    undefined,
+    [
+      unitNode(RIGHTS_FUNCTIONS.mineLive),
+      unitNode(RIGHTS_FUNCTIONS.roles),
+      unitNode(RIGHTS_FUNCTIONS.domain),
+      unitNode(RIGHTS_FUNCTIONS.projection),
+      unitNode(RIGHTS_FUNCTIONS.requires),
+      { type: "table", schema: PLATFORM_SCHEMA, name: "rights_tx_pending" },
+      ...[
+        SNAPSHOT_TABLES.header,
+        ...FACT_TABLE.rights,
+        SNAPSHOT_TABLES.start,
+      ].map((t) => ({ type: "table" as const, ...t })),
+      { type: "table", schema: PLATFORM_SCHEMA, name: "rights_journal" },
+      ...(invitations.length === 0
+        ? []
+        : [
+            unitNode(RIGHTS_FUNCTIONS.fullAccessRoles),
+            { type: "table" as const, ...INVITATIONS_TABLE },
+          ]),
+    ]
+  )
   add(
     `CREATE CONSTRAINT TRIGGER ${q("rights_tx_pending_check")} AFTER INSERT ON ${ref(platform("rights_tx_pending"))} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ${ref(check)}();`
   )

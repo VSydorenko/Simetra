@@ -39,6 +39,10 @@ import {
 } from "./rights/effects-names"
 import { rightsGuardNames } from "./rights/guard-names"
 import {
+  invitationFunctionName,
+  invitationTriggerNames,
+} from "./rights/invitation-names"
+import {
   rightsSignalFunctionName,
   rightsSignalTriggerNames,
 } from "./rights/signal-names"
@@ -54,6 +58,7 @@ export type PlatformTriggerFamily =
   | "rightsGuards"
   | "rightsSignals"
   | "storage"
+  | "invitations"
 
 export interface PlatformTrigger {
   family: PlatformTriggerFamily
@@ -68,6 +73,7 @@ export interface PlatformTrigger {
     | "rightsGuards"
     | "rightsSignal"
     | "storage"
+    | "invitations"
   /** Тригер оновлення, платформний лише з умовою змісту таблиці. */
   contentUpdate: boolean
 }
@@ -96,6 +102,8 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
   const effectsFn = effectsFunctionName(table)
   const storage = storageTriggerNames(table)
   const storageFns = storageTriggerFunctions(table)
+  const invitation = invitationTriggerNames(table)
+  const invitationFn = invitationFunctionName(table)
   const entry = (
     family: PlatformTriggerFamily,
     generator: PlatformTrigger["generator"],
@@ -179,6 +187,9 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     entry("storage", "storage", storageFns.attach, storage.attach),
     entry("storage", "storage", storageFns.immutable, storage.immutable),
     entry("storage", "storage", storageFns.usage, storage.usage),
+    // Існування запрошення (спека запрошень §2): одна функція таблиці членства
+    entry("invitations", "invitations", invitationFn, invitation.delete),
+    entry("invitations", "invitations", invitationFn, invitation.fill),
   ]
 }
 

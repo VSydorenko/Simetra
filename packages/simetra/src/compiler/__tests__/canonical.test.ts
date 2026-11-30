@@ -305,6 +305,29 @@ describe("canonical snapshot and hash", () => {
     }
   })
 
+  // Ключ запрошень без дефолту (спека запрошень §1): проєкт без нього має той
+  // самий знімок проєкту, що й до появи налаштування, а з ним — інший хеш.
+  it("a project without invitations has no invitations key in the snapshot", async () => {
+    const entries = fixture()
+    const model = await compileModel(metaFiles(entries))
+    const snapshot = canonicalSnapshot(model) as { project: object }
+    expect(Object.keys(snapshot.project)).not.toContain("invitations")
+    // Видів скоупу фікстура не має, тож ключ дає лише попередження.
+    const withKey = await compile(
+      metaFiles({
+        ...entries,
+        "project.meta.json": {
+          ...(entries["project.meta.json"] as object),
+          invitations: { expiresInHours: 72 },
+        },
+      })
+    )
+    expectClean(withKey, {
+      allow: ["rights.scope-kind-unread", "rights.invitations-unused"],
+    })
+    expect(withKey.model!.hash).not.toBe(model.hash)
+  })
+
   it("snapshot data holds references by id and expressions as ast", async () => {
     const entries = fixture()
     const stockId = (entries[STOCK_FILE] as { id: string }).id

@@ -209,6 +209,7 @@ export function kitchenSink(): Map<string, string> {
     naming: { attributeCase: "camelCase" },
     timezone: "Europe/Kyiv",
     selfSignUp: true,
+    invitations: { expiresInHours: 72 },
     // Обидві форми обсягу прийнятого гранту: слово й вимір (посилання індексу).
     selfSignUpAccepted: {
       // Другий запис — умовна форма: у `Sale` вона не відкрита, тож він
