@@ -17,6 +17,7 @@ import { TOOLS, toolByName, type Tool } from "../tools/catalog"
 import { TOOL_NAMES } from "../tools/types"
 import {
   addAdoptedTag,
+  postgresProject,
   project,
   snapshotOf,
   TAG_FILE,
@@ -325,6 +326,30 @@ describe("cli adapter", TOOL_PIPELINE, () => {
     expect(toCliArgs({ _: [], "dev-passwords": true })["dev-passwords"]).toBe(
       true
     )
+  })
+
+  // Середовище запуску доходить до інструмента: без нього `roles` назвав би
+  // всі змінні відсутніми. Ціль віддалена — відмова до будь-якого з'єднання
+  it("passes the launch environment to roles --dev-passwords", async () => {
+    const dir = await postgresProject()
+    const r = await runTool(
+      tool("roles"),
+      { _: [dir], "dev-passwords": true, format: "json" },
+      noStdin,
+      process.cwd(),
+      {
+        SIMETRA_DATABASE_URL: "postgres://su:pw@db.example.com:5432/app",
+        SIMETRA_OWNER_DEV_PASSWORD: "x",
+        SIMETRA_AUTH_DEV_PASSWORD: "x",
+        SIMETRA_RUNTIME_DEV_PASSWORD: "x",
+        SIMETRA_SIGNALS_DEV_PASSWORD: "x",
+      }
+    )
+    expect(r.exitCode).toBe(1)
+    const out = JSON.parse(r.stdout) as { diagnostics: { code: string }[] }
+    expect(out.diagnostics.map((d) => d.code)).toEqual([
+      "roles.dev-passwords-remote",
+    ])
   })
 
   it("database flags exist only on database tools", () => {
