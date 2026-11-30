@@ -92,10 +92,11 @@ function makeRuntime(
 ) {
   const objects = options.objects ?? OBJECTS
   const fake = createFakeSource({ objects })
+  const wire = serverTransport(fake)
   const catalog: ClientCatalog = { ...clientCatalog(), objects: [...objects] }
   const runtime = createDataRuntime({
     catalog,
-    transport: serverTransport(fake).transport,
+    transport: wire.transport,
     subject: SUBJECT,
     log: () => {},
     sources: {
@@ -106,7 +107,13 @@ function makeRuntime(
       : { limits: { windowPage: options.windowPage } }),
   })
   runtimes.push(runtime)
-  return { fake, runtime, catalog, core: runtimeHandleOf(runtime).core }
+  return {
+    fake,
+    wire,
+    runtime,
+    catalog,
+    core: runtimeHandleOf(runtime).core,
+  }
 }
 
 const flush = () => act(async () => void (await settle()))
@@ -229,6 +236,27 @@ describe("ListHost", () => {
     expect(region().getAttribute("data-writes")).toBe("idle")
     await flush()
     expect(region().getAttribute("data-view-state")).toBe("ready")
+    expect(region().getAttribute("data-writes")).toBe("idle")
+  })
+
+  it("data-writes pending, поки запис рядка списку в дорозі, і idle після відповіді", async () => {
+    const { view, wire, runtime } = await ready()
+    const region = () =>
+      view.container.querySelector<HTMLElement>('[data-region="list"]')!
+    expect(region().getAttribute("data-writes")).toBe("idle")
+    wire.hold = true
+    act(() => {
+      void runtimeHandleOf(runtime).writer.update(
+        TASK,
+        key(1),
+        { title: "mine" },
+        { expectedVersion: 1 }
+      )
+    })
+    await flush()
+    expect(region().getAttribute("data-writes")).toBe("pending")
+    act(() => wire.release())
+    await flush()
     expect(region().getAttribute("data-writes")).toBe("idle")
   })
 
