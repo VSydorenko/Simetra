@@ -644,18 +644,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           ...(outcome === "applied" ? { covered: coveredBy(s) } : {}),
         })
         if (outcome === "applied") verdict.again = again
-        // Мутація самотесту: доказ шапки — старт спроби, як на `main` (рядок
-        // 20): збій і відкинуте за епохою знімають вимогу без застосованого
-        // завантаження.
-        if (
-          outcome !== "applied" &&
-          f.kind === "load" &&
-          ctx.defects.has("header-proof-at-start")
-        )
-          s.targetState = dropRequirementForDefect(
-            s.targetState,
-            "target-behind-header"
-          )
       },
       sweep: ops.sweep,
       finish: (_e, _outcome, scope) => extra.finish(scope),
@@ -1207,8 +1195,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   function placeOwnerHeader(s: Subset) {
     const spec = s.form.spec
     if (!s.alive || s.purged || spec.kind !== "section") return
-    // Мутація самотесту: ТЧ над власником `removed` вимоги не ставить.
-    if (ctx.defects.has("owner-header-not-placed")) return
     const mark = s.form.object.rows.get(spec.owner)?.removed
     if (mark === undefined) return
     const proved = s.targetState.ownerHeaderRead

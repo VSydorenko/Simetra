@@ -112,10 +112,6 @@ export type DefectFlag =
   | "receiver-ignores-horizon"
   /** A page settle drops the requirement "composition not confirmed" of its view. */
   | "page-drops-requirement"
-  /** A failed or discarded load lifts the requirement "target behind header": the proof is the attempt start, as on `main`. */
-  | "header-proof-at-start"
-  /** A section over an owner marked `removed` sets no requirement «owner header». */
-  | "owner-header-not-placed"
   /** A read never lifts the `hidden` mark of a row: the header values stay hidden. */
   | "reads-keep-hidden-mark"
   /** The pause before the retry of a discarded load never ends. */
