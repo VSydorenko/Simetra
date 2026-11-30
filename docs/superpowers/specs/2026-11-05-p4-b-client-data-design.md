@@ -3529,8 +3529,13 @@ SET search_path = ''`, `EXECUTE` — роль запиту користувач�
   scopeSets: [{ scopeKind, scope }],
   rights: [{ object, action, form, level, levelId, … }],
   members: [{ scopeKind, scope, member }],
+  heldContainers: [{ object, container }],
   dimensionValues: [{ dimension, values, truncated?, digest? }] }
 ```
+
+`heldContainers` (`rights_container_held`) — контейнери, де користувач має
+дієве контейнерне призначення; за ним обчислювач відповідає на `read` рядка
+контейнера ([спека прав контейнера](2026-11-30-container-rights-design.md) §1).
 
 Поля йдуть за блоками. B5b дає рівно `{ userId, scopeSets, rights }`, де
 `userId` — `null` для аноніма й недійсного користувача, а рядок `rights` —
