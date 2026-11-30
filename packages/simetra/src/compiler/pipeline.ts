@@ -971,7 +971,8 @@ export async function runStages(
       stage1.project.database.provider,
       module,
       parse,
-      snapshot
+      snapshot,
+      scopeKinds
     )
   )
   // Ядро команд довідника — над рештою одиниць: функції, які кличе його
@@ -1100,6 +1101,8 @@ export async function runStages(
         users,
         membershipSources: sources.membershipSources,
         membership,
+        rightsCatalogs,
+        assignmentSources: sources.assignmentSources,
       },
       scopeKinds,
       physical,

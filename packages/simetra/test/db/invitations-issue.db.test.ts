@@ -7,10 +7,18 @@ import {
 } from "simetra/model"
 import {
   INVITATIONS,
+  MEMBER_EDITOR_ID,
   MEMBER_FILE,
   ORG_ADMIN_ID,
+  ROLE_FILE,
+  TASK_VIEWER_ID,
+  adminRoles,
   compileRights,
+  grant,
+  objects,
   policyDomain,
+  role,
+  type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
 import {
@@ -27,6 +35,7 @@ import {
   describeTransaction,
   inMaintenance,
   insert,
+  orgDeltaRow,
   profileLayer,
   type Seed,
 } from "./rights-seed"
@@ -73,6 +82,31 @@ const MEMBER_SECTION = {
   },
 }
 
+const INVITE_ADMIN_ID = "00000000-0000-4000-8000-000000007610"
+
+// Адміністратор прав без ролі власника, що може видавати: `update` учасника й
+// `administerRights` на ролях і призначеннях скоупу, `read` задач — рівно права
+// ролі `TaskViewer`, яку він видає; `fullAccess` у нього немає.
+const ISSUERS: Layer = {
+  ...adminRoles(),
+  [ROLE_FILE("InviteAdmin")]: role(
+    INVITE_ADMIN_ID,
+    "InviteAdmin",
+    { scopeKind: "org" },
+    {
+      grants: [
+        grant(
+          objects(["Catalog", "OrgRoles"], ["Catalog", "OrgRoleAssignments"]),
+          ["read", "administerRights"],
+          "any"
+        ),
+        grant(objects(["Catalog", "OrgMember"]), ["read", "update"], "any"),
+        grant(objects(["Document", "Task"]), ["read"], "any"),
+      ],
+    }
+  ),
+}
+
 const context = (
   action: string,
   object: string,
@@ -109,13 +143,20 @@ describe("invitations: membership rules of the effects trigger", () => {
 
   beforeAll(async () => {
     const result = await compileRights(
-      policyDomain(INVITATIONS, MEMBER_SECTION, profileLayer())
+      policyDomain(INVITATIONS, MEMBER_SECTION, ISSUERS, profileLayer())
     )
     expect(result.diagnostics).toEqual([])
     const client = await tx.open()
     await deploy(client, result.model!)
     ids.org = result.model!.scopeKinds.find((k) => k.name === "org")!.id
-    for (const user of ["root", "other", "outsider", "stranger"])
+    for (const user of [
+      "root",
+      "other",
+      "outsider",
+      "stranger",
+      "inviter",
+      "editor",
+    ])
       ids[user] = await signUp(client)
     ids.A = randomUUID()
     await insert(client, "organization", { id: ids.A })
@@ -131,10 +172,47 @@ describe("invitations: membership rules of the effects trigger", () => {
         user_id: user,
       })
     }
-    await insert(client, "org_role_assignments", {
+    // Видавці й учасники, що очікують, з призначеннями: власник (`fullAccess`),
+    // роль, яку покриває адміністратор прав, і кастомна роль з дельтою.
+    ids.custom = randomUUID()
+    await insert(client, "org_roles", {
+      id: key("custom"),
       org_id: ids.A,
-      ...assignmentRow(key("root@A"), { archetype: ORG_ADMIN_ID }),
+      archetype: TASK_VIEWER_ID,
     })
+    ids.delta = randomUUID()
+    await insert(client, "org_roles_delta", {
+      ...orgDeltaRow(ids.A, key("custom"), 1, ["deny", "task", "read", "any"]),
+      id: key("delta"),
+    })
+    for (const [name, user, deletionMark] of [
+      ["inviter@A", key("inviter"), false],
+      ["editor@A", key("editor"), false],
+      ["owner-pending@A", null, false],
+      ["viewer-pending@A", null, false],
+      ["custom-pending@A", null, false],
+      ["marked-pending@A", null, true],
+    ] as const) {
+      ids[name] = randomUUID()
+      await insert(client, MEMBER, {
+        id: ids[name],
+        org_id: ids.A,
+        user_id: user,
+        deletion_mark: deletionMark,
+      })
+    }
+    for (const [member, assignment] of [
+      ["root@A", { archetype: ORG_ADMIN_ID }],
+      ["inviter@A", { archetype: INVITE_ADMIN_ID }],
+      ["editor@A", { archetype: MEMBER_EDITOR_ID }],
+      ["owner-pending@A", { archetype: ORG_ADMIN_ID }],
+      ["viewer-pending@A", { archetype: TASK_VIEWER_ID }],
+      ["custom-pending@A", { customRole: key("custom") }],
+    ] as const) {
+      const row = assignmentRow(key(member), assignment)
+      ids[`assignment:${member}`] = row.id
+      await insert(client, "org_role_assignments", { org_id: ids.A, ...row })
+    }
     await insert(client, SECTION, {
       id: randomUUID(),
       parent_id: key("pending@A"),
@@ -555,6 +633,318 @@ describe("invitations: membership rules of the effects trigger", () => {
       )
       if (!("rows" in result)) throw new Error(`root: ${result.code}`)
       expect(result.rows.map((r) => r.member)).toEqual(all.slice(0, 1000))
+    })
+  })
+
+  // --- Видача (спека запрошень §4) -----------------------------------------
+
+  /** Справжній секрет T3: 32 байти base64url; у базу йде лише `sha256`. */
+  const secret = () => {
+    const text = randomBytes(32).toString("base64url")
+    return { text, hash: createHash("sha256").update(text).digest() }
+  }
+  const issue = (member: string, hash: Buffer): CommandStep => ({
+    context: context("update", MEMBER, key(member)),
+    sql: `SELECT public.${MEMBER}_invitation_issue($1, $2) AS r`,
+    params: [key(member), hash],
+  })
+  const stored = (member: string): CommandStep => ({
+    check: (c) =>
+      c
+        .query(
+          `SELECT secret_hash, scope_kind_id, scope, assignments, issued_by, expires_at = now() + interval '72 hours' AS expires, to_jsonb(expires_at) AS expires_at FROM simetra.invitations WHERE member = $1`,
+          [key(member)]
+        )
+        .then((r) => r.rows),
+  })
+  const noRight: Refusal = {
+    code: "42501",
+    message: "command.forbidden",
+    detail: "no-right",
+  }
+  const notPending: Refusal = {
+    code: "P0001",
+    message: "invitation.not-pending",
+  }
+  /** Версія рядка — з таблиці: версії рядків бази — не лічильник рядка. */
+  const versionOf = async (table: string, id: string) =>
+    Number(
+      (await rows(`SELECT version FROM public.${table} WHERE id = $1`, [id]))[0]
+        .version
+    )
+  /** Чи несе текст секрет чи його хеш у будь-якому з кодувань. */
+  const leaks = (text: string, ...secrets: { text: string; hash: Buffer }[]) =>
+    secrets.some(
+      (s) =>
+        text.includes(s.text) ||
+        text.includes(s.hash.toString("hex")) ||
+        text.includes(s.hash.toString("base64")) ||
+        text.includes(s.hash.toString("base64url"))
+    )
+
+  // Видача й повторна видача: запис несе лише хеш, набір видачі — живі
+  // призначення учасника, строк — літерал проєкту; повторна видача замінює
+  // хеш і пише `reissued`. Ні журнал, ні функція журналу не несуть секрету
+  // чи хешу.
+  it("issues and reissues an invitation, the secret only as its hash", async () => {
+    const first = secret()
+    const second = secret()
+    const member = "viewer-pending@A"
+    const result = await steps("root", [
+      issue(member, first.hash),
+      stored(member),
+      issue(member, second.hash),
+      stored(member),
+      {
+        check: (c) =>
+          c
+            .query(
+              `SELECT to_jsonb(j) AS row FROM simetra.invitation_journal j WHERE member = $1 ORDER BY seq`,
+              [key(member)]
+            )
+            .then((r) => r.rows.map((x: { row: unknown }) => x.row)),
+      },
+      {
+        check: async (c) => {
+          const read = await queryAs<Record<string, unknown>>(
+            c,
+            "user",
+            claimsFor("user", key("root")),
+            `SELECT * FROM simetra.invitation_journal_of($1, $2)`,
+            [key("org"), key("A")]
+          )
+          if (!("rows" in read)) throw new Error(`journal: ${read.code}`)
+          return read.rows
+        },
+      },
+    ])
+    expect(result.refusal).toBeUndefined()
+    const [issued, afterFirst, reissued, afterSecond, journal, gated] =
+      result.completed as [
+        { rows: { r: string }[] },
+        Record<string, unknown>[],
+        { rows: { r: string }[] },
+        Record<string, unknown>[],
+        Record<string, unknown>[],
+        Record<string, unknown>[],
+      ]
+    const version = await versionOf(
+      "org_role_assignments",
+      key(`assignment:${member}`)
+    )
+    const row = (hash: Buffer) => ({
+      secret_hash: hash,
+      scope_kind_id: key("org"),
+      scope: key("A"),
+      assignments: [{ id: key(`assignment:${member}`), version }],
+      issued_by: key("root"),
+      expires: true,
+      expires_at: expect.any(String),
+    })
+    expect(afterFirst).toEqual([row(first.hash)])
+    expect(afterSecond).toEqual([row(second.hash)])
+    // Ядро повертає строк запису — той, що T3 віддасть разом із секретом.
+    expect(JSON.parse(issued.rows[0]!.r)).toEqual({
+      expiresAt: afterFirst[0]!.expires_at,
+    })
+    expect(JSON.parse(reissued.rows[0]!.r)).toEqual({
+      expiresAt: afterSecond[0]!.expires_at,
+    })
+    expect(
+      journal.map((r) => [r.event, r.reason, r.scope, r.member, r.actor])
+    ).toEqual([
+      ["issued", null, key("A"), key(member), key("root")],
+      ["reissued", null, key("A"), key(member), key("root")],
+    ])
+    expect(gated.map((r) => r.event)).toEqual(["reissued", "issued"])
+    expect(
+      leaks(JSON.stringify([journal, gated, issued, reissued]), first, second)
+    ).toBe(false)
+  })
+
+  // Набір видачі несе відбиток дельт кастомної ролі (І3): зміна дельти в
+  // режимі обслуговування версії ролі не змінює, але змінює відбиток.
+  it("binds the issue set to the delta rows of a custom role", async () => {
+    const member = "custom-pending@A"
+    const issued = async () => {
+      const result = await steps("root", [
+        issue(member, secret().hash),
+        stored(member),
+      ])
+      expect(result.refusal).toBeUndefined()
+      return (result.completed[1] as { assignments: unknown }[])[0]!
+        .assignments as {
+        id: string
+        customRole: { id: string; version: number; deltas: string }
+      }[]
+    }
+    await isolated("issue_deltas", async () => {
+      const before = await issued()
+      const client = tx.client()
+      await inMaintenance(client, () =>
+        client.query(
+          `UPDATE public.org_roles_delta SET effect = 'allow' WHERE id = $1`,
+          [key("delta")]
+        )
+      )
+      const after = await issued()
+      expect(before).toEqual([
+        {
+          id: key(`assignment:${member}`),
+          version: await versionOf(
+            "org_role_assignments",
+            key(`assignment:${member}`)
+          ),
+          customRole: {
+            id: key("custom"),
+            version: await versionOf("org_roles", key("custom")),
+            deltas: expect.stringMatching(/^[0-9a-f]{64}$/),
+          },
+        },
+      ])
+      expect(after).toEqual([
+        {
+          ...before[0]!,
+          customRole: {
+            ...before[0]!.customRole,
+            deltas: expect.not.stringMatching(before[0]!.customRole.deltas),
+          },
+        },
+      ])
+    })
+  })
+
+  // Видається лише учасник, що очікує: заповнений чи позначений рядок —
+  // свій код; текст відмови хешу не несе.
+  it("refuses a member that is not pending", async () => {
+    for (const member of ["other@A", "marked-pending@A"]) {
+      const s = secret()
+      const result = await steps("root", [issue(member, s.hash)])
+      expect(result).toEqual({ completed: [], refusal: notPending })
+      expect(leaks(JSON.stringify(result), s)).toBe(false)
+    }
+  })
+
+  // Видавати може лише адміністратор прав скоупу: `update` учасника без
+  // `administerRights` — `no-right`, як і без права на рядок.
+  it("refuses an issuer without administerRights or the update right", async () => {
+    for (const user of ["editor", "stranger", "other"]) {
+      expect(
+        await steps(user, [issue("viewer-pending@A", secret().hash)])
+      ).toEqual({ completed: [], refusal: noRight })
+    }
+  })
+
+  // І2: видавець поручається за набір видачі ⊆ своїх прав початку
+  // транзакції; стан «до» — порожній, тож окрема повторна видача учасника з
+  // роллю власника адміністратором прав без неї — `escalation`.
+  it("judges the issue set against the issuer's rights", async () => {
+    const pass = { completed: [expect.anything()] }
+    expect(
+      await steps("root", [issue("owner-pending@A", secret().hash)])
+    ).toEqual(pass)
+    expect(
+      await steps("inviter", [issue("viewer-pending@A", secret().hash)])
+    ).toEqual(pass)
+    expect(
+      await steps("inviter", [issue("owner-pending@A", secret().hash)])
+    ).toEqual({
+      completed: [expect.anything()],
+      refusal: {
+        code: "42501",
+        message: "command.forbidden",
+        detail: "escalation",
+      },
+    })
+  })
+
+  // Видача йде в `run`, тож буває в одному пакеті зі створенням учасника й
+  // його призначення; набір видачі бачить призначення пакета.
+  it("issues in one batch with creating the member and its assignment", async () => {
+    const member = randomUUID()
+    const assignment = randomUUID()
+    ids["batch@A"] = member
+    const result = await steps("root", [
+      create({ id: member, org_id: key("A") }),
+      {
+        context: context(
+          "administerRights",
+          "org_role_assignments",
+          assignment
+        ),
+        sql: "SELECT public.org_role_assignments_save($1::jsonb, NULL, NULL) AS r",
+        params: [
+          JSON.stringify({
+            id: assignment,
+            org_id: key("A"),
+            subject: member,
+            archetype: TASK_VIEWER_ID,
+          }),
+        ],
+      },
+      issue("batch@A", secret().hash),
+      stored("batch@A"),
+    ])
+    expect(result.refusal).toBeUndefined()
+    const saved = JSON.parse(
+      (result.completed[1] as { rows: { r: string }[] }).rows[0]!.r
+    ) as { version: string }
+    expect(
+      (result.completed[3] as { assignments: unknown }[])[0]!.assignments
+    ).toEqual([{ id: assignment, version: Number(saved.version) }])
+  })
+
+  // І10: видачу виконує лише роль команд — ядро й функцію запису; роль
+  // запиту й сервісна до них не дістаються навіть прямим SQL.
+  it("gives the issue functions to the command role only", async () => {
+    const api = PROVIDER_API_ROLES[testProvider()]
+    const roles = [api.user, api.anonymous, api.service, PLATFORM_ROLES.command]
+      .filter((role): role is string => typeof role === "string")
+      .sort()
+    expect(
+      await rows(
+        `SELECT r.role,
+                has_function_privilege(r.role, 'public.${MEMBER}_invitation_issue(uuid, bytea)', 'EXECUTE') AS issue,
+                has_function_privilege(r.role, 'simetra.invitation_put(uuid, bytea)', 'EXECUTE') AS put
+           FROM unnest($1::text[]) AS r(role) ORDER BY 1`,
+        [roles]
+      )
+    ).toEqual(
+      roles.map((role) => {
+        const command = role === PLATFORM_ROLES.command
+        return { role, issue: command, put: command }
+      })
+    )
+  })
+
+  // І12 на рівні бази: прямий виклик ядра в сесії з claim `act` — секрет
+  // ліг би в контекст агента; відмовляє функція запису.
+  it("refuses to issue in a session with an act claim", async () => {
+    const result = await commandSteps(
+      tx.client(),
+      { ...claimsFor("user", key("root")), act: { sub: "agent" } },
+      [issue("viewer-pending@A", secret().hash)]
+    )
+    expect(result).toEqual({ completed: [], refusal: noRight })
+  })
+
+  // Функція запису звіряє контекст сама: прямий виклик під контекстом
+  // іншого учасника — `rights-context`.
+  it("refuses a direct put outside the context of its member", async () => {
+    const result = await steps("root", [
+      {
+        context: context("update", MEMBER, key("viewer-pending@A")),
+        sql: "SELECT simetra.invitation_put($1, $2) AS r",
+        params: [key("owner-pending@A"), secret().hash],
+      },
+    ])
+    expect(result).toEqual({
+      completed: [],
+      refusal: {
+        code: "42501",
+        message: "command.forbidden",
+        detail: "rights-context",
+      },
     })
   })
 })

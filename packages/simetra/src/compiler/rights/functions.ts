@@ -1340,6 +1340,48 @@ export function liveInputs(
   }
 }
 
+/** Входи набору видачі: входи `rights_mine` і носії `fullAccess` набору. */
+export interface IssueInputs extends MineInputs {
+  /** `SELECT level, level_id, scope` — як рядки `rights_tx_holders`. */
+  holders: string
+}
+
+/**
+ * Входи набору видачі запрошення (Р-З1-1): ті самі генератори й фільтри
+ * дієвості, що `liveInputs`, але за переліком id призначень довідника рівня
+ * `catalog` (`ids` — SQL-вираз `uuid[]`), а не за користувачем: учасник, що
+ * очікує, ще ні в чиїх «моїх скоупах». Носії `fullAccess` — за архетипом
+ * прямого призначення набору, без актора: користувача в учасника ще немає.
+ * Дельти — лише довідника набору: кастомна роль призначення — того самого
+ * рівня й тенанта.
+ */
+export function issueInputs(
+  contracts: Pick<MineInputContracts, "rights">,
+  catalog: RightsCatalogContract,
+  physical: PhysicalSnapshot,
+  style: AttributeCase,
+  ids: string
+): IssueInputs {
+  const typed = withCtes(
+    [["assignments", catalogAssignments(catalog, physical, style, { ids })]],
+    typedCte(false)
+  )
+  const storage = storageSql(catalog.level)
+  return {
+    typed,
+    containers: containersCte(contracts.rights, physical, style),
+    deltas: deltasCte([catalog], physical, style),
+    holders: [
+      `SELECT DISTINCT ${sqlLiteral(catalog.level.level)}::text AS level, ${storage.storageId} AS level_id, t.scope`,
+      `FROM (\n${indent(typed)}\n) t`,
+      `JOIN ${call(RIGHTS_FUNCTIONS.fullAccessRoles)} f`,
+      `  ON f.role_id = t.archetype`,
+      ` AND f.storage_id IS NOT DISTINCT FROM ${storage.storageId}`,
+      `WHERE t.custom_role IS NULL`,
+    ].join("\n"),
+  }
+}
+
 /** `WITH` з CTE `[ім'я, тіло, матеріалізація?]` перед запитом `tail`. */
 function withCtes(
   ctes: readonly (readonly [string, string, string?])[],
@@ -1664,7 +1706,7 @@ function assignmentsCte(
 ): string {
   const branches = [
     ...contracts.rightsCatalogs.map((catalog) =>
-      catalogAssignments(catalog, physical, style, user)
+      catalogAssignments(catalog, physical, style, { user })
     ),
     ...contracts.assignmentSources.map((source) =>
       sourceAssignments(source, contracts.rights, user)
@@ -1675,17 +1717,24 @@ function assignmentsCte(
 }
 
 /**
+ * Чиї призначення читає `catalogAssignments`: користувача (його «мої
+ * скоупи» чи він сам) або перелік id призначень — набір видачі запрошення
+ * (Р-З1-1), у якого учасник ще без користувача, тож «моїх скоупів» немає.
+ */
+type AssignmentsOf = { user: RightsUser } | { ids: string }
+
+/**
  * Призначення довідника прав: рівень скоупу — учасник з моїх скоупів того
- * самого виду, глобальний — я сам. Кастомна роль — того самого рівня й
- * тенанта, без позначки видалення; призначення кастомної ролі, якої немає,
- * не діє. Вид скоупу рядка — рівень зберігання довідника: він і є вид
- * скоупу чи `NULL`.
+ * самого виду, глобальний — я сам; або рівно призначення з переліку id.
+ * Кастомна роль — того самого рівня й тенанта, без позначки видалення;
+ * призначення кастомної ролі, якої немає, не діє. Вид скоупу рядка — рівень
+ * зберігання довідника: він і є вид скоупу чи `NULL`.
  */
 function catalogAssignments(
   catalog: RightsCatalogContract,
   physical: PhysicalSnapshot,
   style: AttributeCase,
-  user: RightsUser
+  of: AssignmentsOf
 ): string {
   const assignments = catalogColumns(physical, catalog.assignments.table, style)
   const roles = catalogColumns(physical, catalog.roles.table, style)
@@ -1711,14 +1760,16 @@ function catalogAssignments(
   // Учасник рівня скоупу — мій лише в моїх скоупах того самого виду
   // (спека прав §5.1): id учасника задає той, хто пише.
   const mine =
-    level.level === "scope"
-      ? [
-          `JOIN my_scopes s`,
-          `  ON s.scope_kind_id = ${uuidLiteral(level.scopeKindId)}`,
-          ` AND s.scope = ${scope}`,
-          ` AND s.member = ${a(R.subject)}`,
-        ]
-      : []
+    "ids" in of
+      ? []
+      : level.level === "scope"
+        ? [
+            `JOIN my_scopes s`,
+            `  ON s.scope_kind_id = ${uuidLiteral(level.scopeKindId)}`,
+            ` AND s.scope = ${scope}`,
+            ` AND s.member = ${a(R.subject)}`,
+          ]
+        : []
   return [
     `SELECT ${storage.storage} AS storage, ${storage.storageId} AS storage_id, ${scope} AS scope, ${a(R.container)} AS container, ${a(R.customRole)} AS custom_role,`,
     `       CASE WHEN ${a(R.customRole)} IS NULL THEN ${a(R.archetype)} ELSE ${c(R.archetype)} END AS archetype,`,
@@ -1730,9 +1781,11 @@ function catalogAssignments(
     ` AND NOT ${c(DELETION)}`,
     `WHERE NOT ${a(DELETION)}`,
     `  AND (${a(R.customRole)} IS NULL) = (${c(KEY)} IS NULL)`,
-    ...(level.level === "scope"
-      ? []
-      : [`  AND ${a(R.subject)} = ${user.user}`]),
+    ...("ids" in of
+      ? [`  AND ${a(KEY)} = ANY (${of.ids})`]
+      : level.level === "scope"
+        ? []
+        : [`  AND ${a(R.subject)} = ${of.user.user}`]),
   ].join("\n")
 }
 

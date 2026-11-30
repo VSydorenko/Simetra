@@ -8,6 +8,7 @@ import { generatedTableFunctionName } from "./generated-names"
 const DELETE_LABEL = "simetra_invitation_delete"
 const FILL_LABEL = "simetra_invitation_fill"
 const FUNCTION_LABEL = "simetra_invitation"
+const ISSUE_LABEL = "invitation_issue"
 
 /**
  * Імена тригерів існування запрошення на довіднику членства (спека запрошень
@@ -30,5 +31,18 @@ export function invitationFunctionName(table: QualifiedName): QualifiedName {
   return {
     schema: table.schema,
     name: generatedTableFunctionName(table.name, FUNCTION_LABEL),
+  }
+}
+
+/**
+ * Ядро видачі запрошення довідника членства (спека запрошень §4):
+ * `<членство>_invitation_issue` у схемі таблиці.
+ */
+export function invitationIssueFunctionName(
+  table: QualifiedName
+): QualifiedName {
+  return {
+    schema: table.schema,
+    name: generatedTableFunctionName(table.name, ISSUE_LABEL),
   }
 }
