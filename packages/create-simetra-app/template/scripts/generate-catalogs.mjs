@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process"
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
-import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import config from "../simetra.config.ts"
+import { simetraBin } from "./simetra-bin.mjs"
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 // Комітяться лише каталоги рантайму й клієнта; решту артефактів `compile --out`
@@ -12,18 +12,15 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 export const CATALOG_FILES = ["runtime-catalog.json", "client-catalog.json"]
 
 /** Компілює проєкт метаданих і кладе каталоги рантайму й клієнта в `outDir`. */
-export function generateCatalogs(outDir) {
-  const designer = dirname(
-    createRequire(import.meta.url).resolve("@simetrajs/designer/package.json")
-  )
+export function generateCatalogs(outDir, root = ROOT) {
   const scratch = mkdtempSync(join(tmpdir(), "simetra-template-"))
   try {
     const result = spawnSync(
       process.execPath,
       [
-        join(designer, "bin/simetra.mjs"),
+        simetraBin(),
         "compile",
-        join(ROOT, config.metadataDir),
+        join(root, config.metadataDir),
         "--out",
         scratch,
       ],

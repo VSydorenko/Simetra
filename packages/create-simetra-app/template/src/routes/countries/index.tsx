@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { entityListRoute } from "simetra/shell"
-import { Country } from "../../app"
+import { app } from "../../app"
 
-export const Route = createFileRoute("/countries/")(entityListRoute(Country))
+const country = app.object({ kind: "Catalog", name: "Country" })
+
+export const Route = createFileRoute("/countries/")(entityListRoute(country))

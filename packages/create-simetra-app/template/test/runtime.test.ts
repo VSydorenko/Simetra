@@ -9,7 +9,17 @@ const created = vi.hoisted(() => ({
 }))
 
 vi.mock("nitro/context", () => ({ useRequest: () => current.request }))
-vi.mock("pg", () => ({ Pool: class {} }))
+// Слухачі пулу — поза екземпляром: тест порту порівнює пул з `{}`
+const listeners = vi.hoisted(() => ({
+  all: [] as { event: string; listener: (error: Error) => void }[],
+}))
+vi.mock("pg", () => ({
+  Pool: class {
+    on(event: string, listener: (error: Error) => void) {
+      listeners.all.push({ event, listener })
+    }
+  },
+}))
 vi.mock("#instrument", () => ({
   wrapDatabase: (database: unknown) => ({ wrapped: database }),
 }))
@@ -24,6 +34,7 @@ vi.mock("simetra/server", () => ({
 
 beforeEach(() => {
   created.options.length = 0
+  listeners.all.length = 0
   vi.resetModules()
   vi.stubEnv("SIMETRA_RUNTIME_DATABASE_URL", "postgres://r@h/db")
   vi.spyOn(console, "error").mockImplementation(() => undefined)
@@ -42,6 +53,20 @@ describe("runtime binding", () => {
     await Promise.all([first, second])
     expect(second).toBe(first)
     expect(created.options).toHaveLength(1)
+  })
+
+  // Обрив вільного з'єднання без слухача `error` валить процес
+  it("listens to the idle-client error of the pool and logs it", async () => {
+    const { getDataHandler } = await load()
+    await getDataHandler()
+    const [entry] = listeners.all.filter((l) => l.event === "error")
+    expect(entry).toBeDefined()
+    const failure = new Error("connection terminated")
+    entry!.listener(failure)
+    expect(console.error).toHaveBeenCalledWith(
+      "[simetra] runtime pool",
+      failure
+    )
   })
 
   it("gives one runtime to getRuntime and the data handler", async () => {

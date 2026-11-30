@@ -1,3 +1,4 @@
+import { HOME_PATH } from "./demo-config"
 import type { HostScope } from "./host-scope"
 import { createClientRuntime } from "./host-session"
 
@@ -100,7 +101,7 @@ export async function signInWithProvider(
 ): Promise<ActionResult> {
   const response = await post("/api/auth/sign-in/social", {
     provider,
-    callbackURL: "/clients",
+    callbackURL: HOME_PATH,
   })
   if (response === undefined) return { ok: false, code: "command.internal" }
   if (!response.ok) return { ok: false, code: refusalCode(response.status) }

@@ -2,18 +2,13 @@ import type { DataRuntime, DataLogEntry } from "simetra/data"
 import type { DataTransport } from "simetra/model"
 import { app } from "./app"
 import { clientTransport } from "./data-transport"
+import { RESIDENCY } from "./demo-config"
 import type { AppRouterContext, HostScope } from "./host-scope"
 
 /** Журнал рантайму даних: у журнал host-а, не клієнту. */
 function log(entry: DataLogEntry): void {
   console.warn("[simetra] data runtime", entry)
 }
-
-// Рд19: `Country` — повністю, `Client` — вікном
-const RESIDENCY = {
-  "Catalog.Country": "full",
-  "Catalog.Client": "window",
-} as const
 
 /** `strict` лише в dev-збірці: у production `full` над межею не валить екран (П4-B §6.1). */
 const STRICT = import.meta.env.DEV
