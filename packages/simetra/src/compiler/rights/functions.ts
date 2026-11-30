@@ -2187,23 +2187,59 @@ export function analysisGate(
   // Кожен довідник призначень — своя пара (спека прав §5.4): права лише
   // `administerRights` на його мітці, а не всі права викликача.
   const arms = contracts.rightsCatalogs.map((catalog) => {
-    const label = sqlLiteral(must(labels.get(catalog.assignments.objectId)))
-    const level =
-      catalog.level.level === "global"
-        ? `${globalScope(request)} AND g.level = 'global'`
-        : `${request.kind} = ${uuidLiteral(catalog.level.scopeKindId)} AND g.level = 'scope' AND g.level_id = ${uuidLiteral(catalog.level.scopeKindId)} AND g.scope = ${request.scope}`
-    return [
-      `EXISTS (`,
-      `  SELECT 1`,
-      `  FROM ${call(RIGHTS_FUNCTIONS.minePair, ["'administerRights'", label])} g`,
-      `  WHERE g.action = 'administerRights'`,
-      `    AND g.object = ${label}`,
-      `    AND ${level}`,
-      `)`,
-    ].join("\n")
+    const label = must(labels.get(catalog.assignments.objectId))
+    return catalog.level.level === "global"
+      ? administerRightsArm(
+          label,
+          `${globalScope(request)} AND g.level = 'global'`
+        )
+      : scopeAdministerRights(
+          label,
+          catalog.level.scopeKindId,
+          request.scope,
+          `${request.kind} = ${uuidLiteral(catalog.level.scopeKindId)}`
+        )
   })
   if (arms.length === 0) return "false"
   return `(${arms.join("\nOR ")})`
+}
+
+/**
+ * Рука гейта `administerRights` одного довідника призначень (спека прав §5.1):
+ * власні права актора — функцією фактів, тож правами початку транзакції.
+ * `label` — мітка довідника, `level` — умова над рядком прав `g`.
+ */
+function administerRightsArm(label: string, level: string): string {
+  const object = sqlLiteral(label)
+  return [
+    `EXISTS (`,
+    `  SELECT 1`,
+    `  FROM ${call(RIGHTS_FUNCTIONS.minePair, ["'administerRights'", object])} g`,
+    `  WHERE g.action = 'administerRights'`,
+    `    AND g.object = ${object}`,
+    `    AND ${level}`,
+    `)`,
+  ].join("\n")
+}
+
+/**
+ * `administerRights` на довіднику призначень `label` рівня скоупу виду
+ * `scopeKindId` у скоупі `scope` (SQL-вираз) — одна форма для гейта аналізу,
+ * ядра видачі запрошення й функції запису запрошення: розбіжність дала б
+ * видачу тому, хто журналу не читає, чи навпаки. `guard` — умова запиту
+ * перед рівнем (вид скоупу запиту гейта аналізу).
+ */
+export function scopeAdministerRights(
+  label: string,
+  scopeKindId: string,
+  scope: string,
+  guard?: string
+): string {
+  const kind = uuidLiteral(scopeKindId)
+  return administerRightsArm(
+    label,
+    `${guard === undefined ? "" : `${guard} AND `}g.level = 'scope' AND g.level_id = ${kind} AND g.scope = ${scope}`
+  )
 }
 
 /**

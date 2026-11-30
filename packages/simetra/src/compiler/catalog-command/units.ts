@@ -36,8 +36,8 @@ import {
 } from "../rights/carrier-units"
 import { COMMAND_FUNCTIONS } from "../rights/command-units"
 import {
-  RIGHTS_FUNCTIONS,
   hasRightsFunctions,
+  scopeAdministerRights,
   uuidLiteral,
 } from "../rights/functions"
 import {
@@ -2048,7 +2048,6 @@ function invitationIssueFunction(
   const root = "p_member"
   const action = contract.actions.update
   const m = invitation.facts.membership
-  const label = sqlLiteral(invitation.assignmentsLabel)
   const statements = [
     ...parts.context(action, root),
     `SELECT * INTO v_old FROM ${relation(table)} r WHERE r.${q(key)} = ${root} FOR NO KEY UPDATE;`,
@@ -2066,7 +2065,7 @@ function invitationIssueFunction(
       ]
     ),
     ...ifThen(
-      `NOT EXISTS (SELECT 1 FROM ${relation(RIGHTS_FUNCTIONS.minePair)}('administerRights', ${label}) g WHERE g.action = 'administerRights' AND g.object = ${label} AND g.level = 'scope' AND g.level_id = ${uuidLiteral(invitation.facts.kindId)} AND g.scope = v_old.${q(m.scope)})`,
+      `NOT ${scopeAdministerRights(invitation.assignmentsLabel, invitation.facts.kindId, `v_old.${q(m.scope)}`)}`,
       [noRight]
     ),
     `RETURN jsonb_build_object('expiresAt', ${relation(INVITATION_PUT_FUNCTION)}(${root}, p_hash))::text;`,
