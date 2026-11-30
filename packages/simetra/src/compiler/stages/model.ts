@@ -58,7 +58,11 @@ import { rightsAdminTables } from "../rights/admin-tables"
 import { identitiesTable } from "../platform/identities"
 import { signalOutboxTable } from "../platform/outbox"
 import { storageTables } from "../platform/storage-tables"
-import { bindingChain, bindingValue } from "../rights/carriers"
+import {
+  bindingChain,
+  bindingValue,
+  type ObjectBinding,
+} from "../rights/carriers"
 import { carrierDeclarations, isRightsContainer } from "../rights/facts"
 import { objectKey, type ParsedObject } from "./files"
 import {
@@ -129,6 +133,13 @@ export interface ModelStageResult {
    * рантайму мапить за нею `23514` на реквізит; у знімок не входить.
    */
   checkColumns: CheckColumn[]
+  /**
+   * Ланцюжок прив'язки кожного об'єкта з `containerBinding` за id (Р-К1-7):
+   * стадія 3 будує його раз, з індексу посилань і FK своїх таблиць, і за ним
+   * кладе копії; стадія 4 судить за ним цикл, а контракт мапить імена. У
+   * знімок не входить.
+   */
+  bindings: ReadonlyMap<string, ObjectBinding>
 }
 
 /**
@@ -481,6 +492,7 @@ class SnapshotBuilder {
   private readonly carrierRefs: Map<string, string>
   /** Об'єкти з носіями прав, чиї таблиці отримують копії носіїв у `finish`. */
   private readonly carrierHosts: CarrierHost[] = []
+  private readonly bindings = new Map<string, ObjectBinding>()
   /** Основні таблиці об'єктів, чиї поля пошуку отримують колонки в `finish`. */
   private readonly searchHosts: {
     object: ParsedObject
@@ -1102,6 +1114,7 @@ class SnapshotBuilder {
       declaredNames: this.declaredNames,
       elementChecks,
       checkColumns,
+      bindings: this.bindings,
     }
   }
 
@@ -1195,8 +1208,8 @@ class SnapshotBuilder {
    * Носій прив'язки в основній таблиці (спека прав контейнера §2, Р-К1-7):
    * пряма прив'язка — сама колонка реквізиту (ключ — без копії), ланцюжок —
    * копія прив'язки цілі. Граф обходить кроки за індексом посилань стадії 2
-   * й FK вже побудованих таблиць; на циклі, нижче за ним чи без контейнера
-   * носія немає — це звітує стадія 4.
+   * й FK вже побудованих таблиць — єдине виведення ланцюжка (`bindings`); на
+   * циклі, нижче за ним чи без контейнера носія немає — це звітує стадія 4.
    */
   private bindingCopy(
     object: ParsedObject,
@@ -1222,6 +1235,20 @@ class SnapshotBuilder {
         : { object: o, column: column.name, target }
     }
     const chain = bindingChain(object, hopOf, isRightsContainer)
+    this.bindings.set(
+      object.id!,
+      chain.ok
+        ? {
+            ok: true,
+            hops: chain.hops.map((h) => ({
+              object: h.object.id!,
+              column: h.column,
+              target: h.target.id!,
+            })),
+            container: chain.container.id!,
+          }
+        : chain
+    )
     if (!chain.ok) return undefined
     // Кроки резолвлено за цими таблицями, тож колонки й таблиці в них є.
     const { hops } = chain

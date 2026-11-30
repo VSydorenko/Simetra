@@ -29,7 +29,11 @@ import {
 import { compareStrings, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
 import { type ResolvedReference } from "../stages/identity"
-import { elementColumns, kindLabelOf } from "../stages/model"
+import {
+  elementColumns,
+  kindLabelOf,
+  type ModelStageResult,
+} from "../stages/model"
 import {
   bindingContract,
   carrierTarget,
@@ -96,18 +100,20 @@ export function rightsContracts(
   objects: readonly ParsedObject[],
   references: readonly ResolvedReference[],
   physical: PhysicalSnapshot,
-  project: Project
+  project: Project,
+  bindings: ModelStageResult["bindings"]
 ): RightsContract[] {
   const ctx = carrierContext({ objects, references, physical, project })
   return objects
     .filter((object) => KIND_REGISTRY[object.kind].rightsExtents.length > 0)
-    .map((object) => rightsContract(object, ctx))
+    .map((object) => rightsContract(object, ctx, bindings))
     .sort((a, b) => compareStrings(a.objectId, b.objectId))
 }
 
 function rightsContract(
   object: ParsedObject,
-  ctx: CarrierContext
+  ctx: CarrierContext,
+  bindings: ModelStageResult["bindings"]
 ): RightsContract {
   const { references, physical } = ctx
   const def = KIND_REGISTRY[object.kind]
@@ -196,7 +202,7 @@ function rightsContract(
   // бачить вид через нього, а носій рядка — колонка чи копія прив'язки.
   let binding: RightsContract["binding"]
   if (bindingOf(object) !== undefined) {
-    binding = bindingContract(object, ctx)
+    binding = bindingContract(bindings.get(objectId), ctx.physical)
     if (binding === undefined) {
       throw new Error("internal: unchecked container binding")
     }

@@ -32,7 +32,6 @@ import {
 } from "../stages/model"
 import { hasRootForeignKey } from "../stages/scope-root"
 import {
-  bindingChainOf,
   bindingContract,
   carrierTarget,
   crossTenant,
@@ -192,12 +191,14 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
       diagnostics.push(...checkOwnership(object, ctx, carriers))
     }
     if (def.rightsBinding) {
-      diagnostics.push(...checkBinding(object, carriers))
+      diagnostics.push(...checkBinding(object, carriers, ctx.model.bindings))
     }
     if (def.rightsExtents.includes("dimension")) {
       diagnostics.push(...checkAccess(object, ctx, carriers))
     }
-    diagnostics.push(...checkCarrierCopies(object, carriers))
+    diagnostics.push(
+      ...checkCarrierCopies(object, carriers, ctx.model.bindings)
+    )
     diagnostics.push(...checkLazyCarriers(object, ctx.references))
   }
   diagnostics.push(...checkDimensions(ctx, carriers))
@@ -346,7 +347,8 @@ function checkOwnership(
  */
 function checkBinding(
   object: ParsedObject,
-  carriers: CarrierContext
+  carriers: CarrierContext,
+  bindings: ModelStageResult["bindings"]
 ): Diagnostic[] {
   const carrier = bindingOf(object)
   if (carrier === undefined) return []
@@ -371,8 +373,9 @@ function checkBinding(
     return [diagnostic("rights.container-target", object.file, at, params)]
   }
   // Цикл — і крізь контейнер: два контейнери, прив'язані один до одного.
-  const chain = bindingChainOf(object, carriers)
-  if (!chain.ok && chain.cycle) {
+  // Ланцюжок уже вивела стадія 3 (Р-К1-7): тут — лише його вирок.
+  const chain = bindings.get(must(object.id))
+  if (chain?.ok === false && chain.cycle) {
     return [
       diagnostic("rights.container-binding-cycle", object.file, at, {
         attribute: field.name,
@@ -583,7 +586,8 @@ function checkAccess(
  */
 function checkCarrierCopies(
   object: ParsedObject,
-  carriers: CarrierContext
+  carriers: CarrierContext,
+  bindings: ModelStageResult["bindings"]
 ): Diagnostic[] {
   if (KIND_REGISTRY[object.kind].registerKeys !== undefined) return []
   const objectId = must(object.id)
@@ -609,7 +613,7 @@ function checkCarrierCopies(
     // (Р-К1-7); ланцюжок без контейнера копій не має, його звітує checkBinding.
     const contract =
       field === "containerBinding"
-        ? bindingContract(object, carriers)?.carrier
+        ? bindingContract(bindings.get(objectId), carriers.physical)?.carrier
         : resolved.contract
     if (contract === undefined) continue
     const expected: [PhysicalTable, Omit<CarrierCopyOf, "through">][] = []

@@ -19,7 +19,7 @@ import {
   elementColumns,
   fieldForeignKey,
 } from "../stages/model"
-import { bindingOf, isRightsContainer, scopeKindOf } from "./facts"
+import { scopeKindOf } from "./facts"
 import { must } from "./references"
 
 /**
@@ -364,59 +364,40 @@ export function bindingValue(
     : carrierCopyName(hops[index]!.column, direct.column)
 }
 
-const BINDING_AT = { pointer: "/containerBinding", field: "containerBinding" }
-
-/** Крок прив'язки за фізичним знімком: резолв носія `containerBinding`. */
-export function bindingHop(
-  object: ParsedObject,
-  ctx: CarrierContext
-): BindingHop<ParsedObject> | undefined {
-  const carrier = bindingOf(object)
-  if (carrier === undefined) return undefined
-  const resolved = resolveCarrier(object, carrier, BINDING_AT, ctx)
-  if (!resolved.ok) return undefined
-  return {
-    object,
-    column: resolved.terminal.field.column,
-    target: carrierTarget(resolved.terminal),
-  }
-}
-
-/** Ланцюжок прив'язки об'єкта за фізичним знімком. */
-export function bindingChainOf(
-  object: ParsedObject,
-  ctx: CarrierContext
-): BindingChain<ParsedObject> {
-  return bindingChain(object, (o) => bindingHop(o, ctx), isRightsContainer)
-}
+/**
+ * Ланцюжок прив'язки об'єкта в id — один на компіляцію: його будує стадія 3
+ * (`ModelStageResult.bindings`) з індексу посилань і FK своїх таблиць, а
+ * стадія 4 й контракт лише читають (Р-К1-7). Друге виведення того самого
+ * правила розійшлося б із копіями, які стадія 3 вже поклала.
+ */
+export type ObjectBinding = BindingChain<string>
 
 /**
  * Прив'язка об'єкта в контракті: контейнер — кінцевий, носій — колонка
- * реквізиту, а в ланцюжку — копія зі значенням прив'язки цілі (`via`).
- * `undefined` — ланцюжок не дійшов до контейнера; це звітує стадія 4.
+ * реквізиту, а в ланцюжку — копія зі значенням прив'язки цілі (`via`); з
+ * фізичного знімка — лише ім'я основної таблиці цілі. `undefined` — ланцюжок
+ * не дійшов до контейнера; це звітує стадія 4.
  */
 export function bindingContract(
-  object: ParsedObject,
-  ctx: CarrierContext
+  binding: ObjectBinding | undefined,
+  physical: PhysicalSnapshot
 ): { containerId: string; carrier: CarrierContract } | undefined {
-  const chain = bindingChainOf(object, ctx)
-  if (!chain.ok) return undefined
-  const { hops } = chain
+  if (binding === undefined || !binding.ok) return undefined
+  const { hops } = binding
   const [first] = hops
   const carrier: CarrierContract = {
     column: first!.column,
     value: bindingValue(hops, 0),
   }
   if (hops.length > 1) {
-    const target = first!.target
-    const table = must(mainTableOf(ctx.physical, must(target.id)))
+    const table = must(mainTableOf(physical, first!.target))
     carrier.via = {
-      objectId: must(target.id),
+      objectId: first!.target,
       table: { schema: table.schema, name: table.name },
       column: bindingValue(hops, 1),
     }
   }
-  return { containerId: must(chain.container.id), carrier }
+  return { containerId: binding.container, carrier }
 }
 
 /**
