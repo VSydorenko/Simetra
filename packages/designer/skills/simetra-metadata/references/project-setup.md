@@ -9,7 +9,9 @@ When the agent starts in another directory (a monorepo root above the app),
 name it with `--root`, or run `init` from there with the metadata directory as
 the argument. The package is looked up from the metadata directory; the links
 and configs go into the root, and the MCP entry names the metadata directory
-relative to the root. A directory an own entry already names is kept.
+relative to the root. A directory an own entry already names is kept. A
+named metadata directory must exist, and on Windows it must be on the same
+drive as the root.
 
 ```sh
 pnpm exec simetra init

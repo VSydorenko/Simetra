@@ -354,6 +354,7 @@ describe("simetra init", () => {
     "writes agent files into a root above the project: $raw",
     async ({ from, raw }) => {
       const root = await project({ app: "app" })
+      await mkdir(join(root, "app/metadata"))
       const result = await runInit(
         parseArgs(raw, initArgs),
         join(root, from),
@@ -362,7 +363,11 @@ describe("simetra init", () => {
       expect(result).toMatchObject({ exitCode: 0, stderr: "" })
       for (const l of LINKS) {
         expect(await readFile(join(root, l, "SKILL.md"), "utf8")).toBe("# a")
-        expect(await readlink(join(root, l))).toBe(`../../app/${PKG}/skills/a`)
+        // Windows зберігає ціль симлінка зі зворотними скісними рисками,
+        // хоч `init` пише POSIX-форму (як у тесті «relinks»)
+        expect((await readlink(join(root, l))).replaceAll("\\", "/")).toBe(
+          `../../app/${PKG}/skills/a`
+        )
       }
       const config = JSON.parse(await readFile(join(root, ".mcp.json"), "utf8"))
       expect(config.mcpServers.simetra.args).toEqual([
@@ -380,6 +385,16 @@ describe("simetra init", () => {
       expect(check.exitCode).toBe(0)
     }
   )
+
+  it("refuses a named metadata directory that does not exist", async () => {
+    const root = await project()
+    const result = await run(root, "metadta")
+    expect(result.exitCode).toBe(2)
+    expect(result.stderr).toContain(
+      "metadata directory metadta is not a directory"
+    )
+    expect(await projectTree(root)).toEqual([])
+  })
 
   it("refuses a root that is not a directory", async () => {
     const root = await project()

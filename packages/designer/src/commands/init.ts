@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises"
-import { resolve } from "node:path"
+import { isAbsolute, relative, resolve } from "node:path"
 import { defineCommand, type ArgsDef } from "citty"
 import type { RunResult } from "../cli/command"
 import { DEFAULT_DIR } from "../io/default-dir"
@@ -88,12 +88,20 @@ export async function runInit(
   try {
     const { agents, mode, dir, root: rootArg } = parseInitArgs(args)
     const root = resolve(cwd, rootArg)
-    const isDir = await stat(root).then(
-      (s) => s.isDirectory(),
-      () => false
-    )
-    if (!isDir) throw new UsageError(`--root ${rootArg} is not a directory`)
-    const plan = await planInit(root, resolve(cwd, dir), agents, platform)
+    if (!(await isDirectory(root)))
+      throw new UsageError(`--root ${rootArg} is not a directory`)
+    // Названа тека — перевіряється: описка дала б конфіг на неіснуючу теку.
+    // Типова може ще не існувати: `init` іде й до перших метаданих.
+    if (dir !== undefined && !(await isDirectory(resolve(cwd, dir))))
+      throw new UsageError(`metadata directory ${dir} is not a directory`)
+    const metadataDir = resolve(cwd, dir ?? DEFAULT_DIR)
+    // На Windows теки на різних дисках не мають відносного шляху: тека в
+    // `args` була б абсолютною, а Cursor склеїв би її з `${workspaceFolder}`.
+    if (isAbsolute(relative(root, metadataDir)))
+      throw new UsageError(
+        `metadata directory ${dir ?? DEFAULT_DIR} is on another drive than the root ${rootArg}; keep them on one drive`
+      )
+    const plan = await planInit(root, metadataDir, agents, platform)
     if (plan.refusals.length > 0) return refused(plan, rel)
     const lines = plan.actions.map(renderAction(rel))
     const notes = plan.notes.map(renderNote(rel))
@@ -114,10 +122,17 @@ export async function runInit(
   }
 }
 
+const isDirectory = (path: string): Promise<boolean> =>
+  stat(path).then(
+    (s) => s.isDirectory(),
+    () => false
+  )
+
 function parseInitArgs(args: Record<string, unknown>): {
   agents: readonly Agent[]
   mode: Mode
-  dir: string
+  /** `undefined` — теку не названо, береться типова. */
+  dir: string | undefined
   root: string
 } {
   for (const key of Object.keys(args)) {
@@ -140,7 +155,7 @@ function parseInitArgs(args: Record<string, unknown>): {
   return {
     agents: args.agents === undefined ? DEFAULT_AGENTS : agentList(args.agents),
     mode: check ? "check" : dryRun ? "dry-run" : "init",
-    dir: positional.length === 0 ? DEFAULT_DIR : String(positional[0]),
+    dir: positional.length === 0 ? undefined : String(positional[0]),
     root: (args.root as string | undefined) ?? ".",
   }
 }
