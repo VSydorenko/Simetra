@@ -1183,7 +1183,11 @@ export async function runStages(
     command: (unit) => `the command context function ${unit.name}`,
     effects: (unit) =>
       `the action effects check of ${name(unit.ownerObjectId)}`,
-    catalogCommand: (unit) => `the command core of ${name(unit.ownerObjectId)}`,
+    // Запис запрошення — одна функція на проєкт, без власника.
+    catalogCommand: (unit) =>
+      unit.ownerObjectId === undefined
+        ? "the invitation put function"
+        : `the command core of ${name(unit.ownerObjectId)}`,
     // Грант схеми спільний для всіх її об'єктів — власника немає.
     schemaUsage: (unit) => `the USAGE grant on schema ${unit.name}`,
     // Outbox сигналів — у кожному проєкті, власника немає.
