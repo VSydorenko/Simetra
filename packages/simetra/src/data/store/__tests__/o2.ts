@@ -152,13 +152,22 @@ export const O2_EXCEPTIONS: readonly O2Exception[] = [
       const target = state.target
       if (target.kind !== "row" || input.holderVisible === undefined)
         return false
-      const visible = input.states.some(
+      const visible = input.states.filter(
         (s) =>
           s.target.kind === "view" &&
           s.target.object === target.object &&
           input.holderVisible!(s.target)
       )
-      return visible ? "bounded" : true
+      // Рядок 19 (SK-4): картка, показана зі сховища, — тримач без читання
+      // (вигляд ще не застосував жодного читання): видимого тримача зі строком
+      // немає, названий стан, а не межа інтервалу.
+      const timed = visible.some(
+        (s) =>
+          s.target.kind !== "view" ||
+          s.target.spec.kind !== "card" ||
+          input.applied.has(s.target.id)
+      )
+      return visible.length > 0 && timed ? "bounded" : true
     },
     boundMs: (input) =>
       input.revalidateMs === undefined ? undefined : 2 * input.revalidateMs,

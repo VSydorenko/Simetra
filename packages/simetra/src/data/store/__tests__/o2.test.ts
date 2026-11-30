@@ -830,6 +830,32 @@ describe("O2 self-check", () => {
       expect(o2.step(input({ ...held, now: 201 }))).toMatch(/no promise/)
     })
 
+    it("excuses a row requirement under a card shown from the store without a read: a holder without a deadline (row 19)", () => {
+      const row: SyncTarget = { kind: "row", object: OBJECT, key: key(1) }
+      const card: SyncTarget = {
+        kind: "view",
+        object: OBJECT,
+        spec: { kind: "card", object: OBJECT, key: key(1) },
+        id: 5,
+      }
+      const states = [
+        state(row, { requirements: [{ kind: "value-hidden" }] }),
+        state(card),
+      ]
+      const held = { states, holderVisible: () => true, revalidateMs: 100 }
+      // Картка ще не застосувала читання: тримач без строку — названий стан.
+      const never = createO2()
+      expect(never.step(input({ ...held, now: 0 }))).toBeUndefined()
+      expect(never.step(input({ ...held, now: 10_000 }))).toBeUndefined()
+      // Картка читалась: її строк є, і виняток знову обмежений інтервалом.
+      const read = createO2()
+      const withRead = { ...held, attempts: settled(8, 5, "load") }
+      expect(read.step(input({ ...withRead, now: 0 }))).toBeUndefined()
+      expect(read.step(input({ ...withRead, now: 10_000 }))).toMatch(
+        /no promise/
+      )
+    })
+
     describe("«ціль відстала від шапки» і «шапка власника» (рядки 20, 22) ідуть лише з доказом свого виду (Р-SK3-13)", () => {
       const section: SyncTarget = {
         kind: "view",
