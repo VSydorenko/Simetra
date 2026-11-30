@@ -2165,7 +2165,7 @@ describe("executePlan", () => {
   // Пакета розширення на сервері немає: відмова до блокувань, що називає
   // розширення, а не сирий `CREATE EXTENSION` чи «ціль змінилася»
   it.each(["transient", "installed"] as const)(
-    "refuses a %s plan when the server does not offer the extension, before the locks",
+    "refuses the plan mode %s when the server does not offer the extension, before the locks",
     async (mode) => {
       const { db, log } = fakeDb({
         plpgsql: { installed: false, available: false },
