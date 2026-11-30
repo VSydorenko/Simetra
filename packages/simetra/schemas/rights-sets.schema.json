@@ -17,6 +17,21 @@
       "pattern": "^[A-Z][A-Za-z0-9]*$",
       "description": "Logical object name in PascalCase."
     },
+    "title": {
+      "description": "Human-readable title of the object.",
+      "type": "object",
+      "properties": {
+        "uk": {
+          "description": "Ukrainian text.",
+          "type": "string"
+        },
+        "en": {
+          "description": "English text.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "kind": {
       "type": "string",
       "const": "RightsSet",
@@ -172,7 +187,8 @@
                               "unpost",
                               "write",
                               "publish",
-                              "unpublish"
+                              "unpublish",
+                              "acceptInvitation"
                             ],
                             "description": "Standard action word; selects every object of the role level that has it."
                           }

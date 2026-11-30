@@ -52,6 +52,17 @@ export interface CompiledScopeKind {
    * хеш моделі не входить.
    */
   rootCreator?: { role: string; membership: string; assignments: string }
+  /**
+   * Вид із запрошеннями (спека запрошень §1): проєкт оголошує `invitations`,
+   * а вид має довідник членства й системні «Призначення ролей» без прийнятих
+   * джерел. Id обох довідників і строк, який генератор видачі кладе
+   * літералом. Похідний від проєкту й метаданих, тож у хеш моделі не входить.
+   */
+  invitations?: {
+    membership: string
+    assignments: string
+    expiresInHours: number
+  }
 }
 
 export interface CompiledModel {

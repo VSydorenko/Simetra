@@ -35,7 +35,24 @@ try {
 // Крок 1 створює ролі й схему `better_auth`; без нього міграції немає де йти.
 // Після міграції таблиця ідентичності з'явилась: повторний запуск дає
 // власнику гранти на неї
-const roles = () => runSimetra(["roles", config.metadataDir], superuserUrl)
+// Пароли ролей входу бази розробника (`pnpm db:dev up` пише їх у `.env.dev`):
+// `roles --dev-passwords` ставить їх лише ролям, яких сам щойно створив; коли
+// задано хоч одну змінну, прапорець іде, і відсутні названо відмовою `roles`
+const withDevPasswords = [
+  "SIMETRA_OWNER_DEV_PASSWORD",
+  "SIMETRA_AUTH_DEV_PASSWORD",
+  "SIMETRA_RUNTIME_DEV_PASSWORD",
+  "SIMETRA_SIGNALS_DEV_PASSWORD",
+].some((name) => (process.env[name] ?? "") !== "")
+const roles = () =>
+  runSimetra(
+    [
+      "roles",
+      config.metadataDir,
+      ...(withDevPasswords ? ["--dev-passwords"] : []),
+    ],
+    superuserUrl
+  )
 try {
   const applied = await runDbSetup({
     authUrl,

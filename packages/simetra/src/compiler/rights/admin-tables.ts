@@ -53,6 +53,18 @@ export const ROOT_MARKER_TABLE = {
   name: "rights_tx_root_marker",
 } as const satisfies QualifiedName
 
+/** Записи запрошень (спека запрошень §2): учасник, що очікує, і хеш секрету. */
+export const INVITATIONS_TABLE = {
+  schema: PLATFORM_SCHEMA,
+  name: "invitations",
+} as const satisfies QualifiedName
+
+/** Журнал запрошень (спека запрошень §2, §6): без секрету й хешу. */
+export const INVITATION_JOURNAL_TABLE = {
+  schema: PLATFORM_SCHEMA,
+  name: "invitation_journal",
+} as const satisfies QualifiedName
+
 /** Походження рядка входу й причина журналу функції гранту. */
 export const ROOT_CREATOR_REASON = "root-creator"
 
@@ -60,9 +72,12 @@ export const ROOT_CREATOR_REASON = "root-creator"
  * Стан механізму прав належить платформі, а не довіднику застосунку:
  * без FK журнал переживає видалення скоупу, без грантів API його не читає.
  * Походження детерміноване за файлом, як у решти похідних таблиць.
+ * Таблиці запрошень — лише коли є вид із запрошеннями (`invitations`): сам
+ * ключ без такого виду знімка не змінює.
  */
 export function rightsAdminTables(
-  objects: readonly ParsedObject[]
+  objects: readonly ParsedObject[],
+  invitations: boolean
 ): PhysicalTable[] {
   if (!objects.some((o) => KIND_REGISTRY[o.kind].rightsDeclaration === "role"))
     return []
@@ -85,7 +100,11 @@ export function rightsAdminTables(
     key?: string[],
     indexes: (
       PhysicalIndexKey[] | { keys: PhysicalIndexKey[]; where: string }
-    )[] = []
+    )[] = [],
+    constraints: Pick<PhysicalTable, "uniques" | "checks"> = {
+      uniques: [],
+      checks: [],
+    }
   ): PhysicalTable => ({
     schema: PLATFORM_SCHEMA,
     name,
@@ -100,8 +119,7 @@ export function rightsAdminTables(
             columns: key,
           },
         }),
-    uniques: [],
-    checks: [],
+    ...constraints,
     foreignKeys: [],
     indexes: indexes.map((index) => {
       const { keys, where } = Array.isArray(index)
@@ -329,5 +347,89 @@ export function rightsAdminTables(
       ],
       ["xid", "scope_kind_id", "root"]
     ),
+    ...(invitations ? invitationTables() : []),
   ]
+
+  // Стан запрошень (спека запрошень §2): без FK на дані застосунку — запис
+  // прибирають тригери існування довідника членства, а журнал переживає і
+  // учасника, і скоуп. Без грантів ролям застосунку: пишуть лише функції
+  // платформи від власника, читає журнал лише функція з гейтом.
+  function invitationTables(): PhysicalTable[] {
+    const timestamp = "timestamp with time zone"
+    return [
+      table(
+        INVITATIONS_TABLE.name,
+        "invitations",
+        [
+          column("member", "uuid"),
+          column("scope_kind_id", "uuid"),
+          column("scope", "uuid"),
+          column("secret_hash", "bytea"),
+          column("assignments", "jsonb"),
+          column("issued_by", "uuid"),
+          column("issued_at", timestamp, true, { default: "now()" }),
+          column("expires_at", timestamp),
+        ],
+        ["member"],
+        [],
+        {
+          // Унікальний хеш — і пошук секрету при прийнятті, і гарантія, що
+          // один секрет не відкриває двох учасників.
+          uniques: [
+            {
+              name: makeObjectName(
+                INVITATIONS_TABLE.name,
+                "secret_hash",
+                "key"
+              ),
+              columns: ["secret_hash"],
+              nullsNotDistinct: false,
+            },
+          ],
+          // `sha256` — рівно 32 байти: інший рядок не міг прийти від видачі.
+          checks: [
+            {
+              name: makeObjectName(
+                INVITATIONS_TABLE.name,
+                "secret_hash",
+                "check"
+              ),
+              expression: "octet_length(secret_hash) = 32",
+            },
+          ],
+        }
+      ),
+      table(
+        INVITATION_JOURNAL_TABLE.name,
+        "invitationJournal",
+        [
+          column("id", "uuid", true, { default: "gen_random_uuid()" }),
+          column("seq", "bigint", true, {
+            identity: {
+              generation: "always",
+              sequence: "invitation_journal_seq_seq",
+            },
+          }),
+          column("at", timestamp, true, { default: "now()" }),
+          column("event", "text"),
+          // Невдала спроба з невідомим секретом не має ні скоупу, ні
+          // учасника, а режим обслуговування — актора.
+          column("reason", "text", false),
+          column("scope_kind_id", "uuid", false),
+          column("scope", "uuid", false),
+          column("member", "uuid", false),
+          column("actor", "uuid", false),
+        ],
+        ["id"],
+        [
+          // Ліміт спроб (спека запрошень §6): невдалі спроби користувача за
+          // ковзну годину без перебору журналу.
+          { keys: asc("actor", "at"), where: "event = 'failed'" },
+          // Журнал скоупу новіші першими (`invitation_journal_of`), як у
+          // журналу прав.
+          [...asc("scope_kind_id", "scope"), desc("at"), desc("seq")],
+        ]
+      ),
+    ]
+  }
 }

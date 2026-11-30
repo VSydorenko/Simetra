@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { TOOL_PIPELINE } from "./helpers/budget"
 import { connectMcp } from "./helpers/mcp-client"
 import { z } from "zod"
+import { databaseResource } from "../io/database"
 import { writeChanges } from "../io/metadata-dir"
 import { UsageError } from "../io/usage-error"
 import { parseArgs } from "citty"
@@ -27,6 +28,7 @@ import { rolesTool } from "../tools/roles-tool"
 import type { DataResource, DatabaseResource } from "../tools/types"
 import {
   addAdoptedTag,
+  postgresProject,
   project,
   snapshotOf,
   tagMapping,
@@ -37,7 +39,13 @@ import { expectClean } from "../../../simetra/test/support"
 const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // Гейт розміру описів `tools/list` (спека designer §3.2). Правило бюджету:
 // колишній бюджет + приріст × 1,05; резерв — дубль мапінгу без `$defs`.
-// Останній замір: операції `publish` і `unpublish` (Р-D1-11) — два варіанти
+// Останній замір: опис `data-command` про `id` і скоуп, які підставляє
+// designer: 38989 символів; до цього — 38888 (дерево без зміни):
+// 39075 + ceil((38989 − 38888) × 1,05) = 39182.
+// Раніше: вхід `objects` у `add` (вид скоупу з коренем і членством
+// одним кроком): 38888 символів; до цього — 38222 (дерево без зміни):
+// 38375 + ceil((38888 − 38222) × 1,05) = 39075.
+// Раніше: операції `publish` і `unpublish` (Р-D1-11) — два варіанти
 // схеми операції у вході `data-command`: 38222 символи; до цього — 36362
 // (замір попередньої правки, дерево базового коміту не перемірювали):
 // 36422 + ceil((38222 − 36362) × 1,05) = 38375.
@@ -56,7 +64,7 @@ const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // брати: між замірами каталог міг вирости іншими змінами.
 // Вхід `promote` — 4728 символів із 15120: його визначає
 // структура мапінгу (колонки розгортаються в корені й у кожній ТЧ), а не описи
-const TOOLS_LIST_BUDGET = 38375
+const TOOLS_LIST_BUDGET = 39182
 const clients: Client[] = []
 
 useTmpProjects()
@@ -621,6 +629,30 @@ describe("simetra mcp", TOOL_PIPELINE, () => {
     expect(line).toBe(
       `${dir}: error operation.input-invalid The operation needs metadata that compiles without errors; nothing was changed`
     )
+  })
+
+  // Середовище сервера доходить до `roles`: без нього всі змінні паролів
+  // були б відсутні. Ціль віддалена — відмова до будь-якого з'єднання
+  it("passes the server environment to roles devPasswords", async () => {
+    const dir = await postgresProject()
+    const env = {
+      SIMETRA_DATABASE_URL: "postgres://su:pw@db.example.com:5432/app",
+      SIMETRA_OWNER_DEV_PASSWORD: "x",
+      SIMETRA_AUTH_DEV_PASSWORD: "x",
+      SIMETRA_RUNTIME_DEV_PASSWORD: "x",
+      SIMETRA_SIGNALS_DEV_PASSWORD: "x",
+    }
+    const client = await connectWith({
+      dir,
+      readOnly: false,
+      allowDatabaseWrite: true,
+      database: databaseResource(env, { url: "SIMETRA_DATABASE_URL" }),
+      env,
+    })
+    const r = await call(client, "roles", { devPasswords: true })
+    expect(r.out.diagnostics.map((d) => d.code)).toEqual([
+      "roles.dev-passwords-remote",
+    ])
   })
 
   it("rejects unknown tool fields", async () => {

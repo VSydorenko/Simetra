@@ -8,6 +8,7 @@ import {
   toSnakeCase,
   standardElementId,
   isObjectOrigin,
+  PLATFORM_ACTIONS,
   parsePublicRead,
   type CarrierCopyOf,
   type CustomAction,
@@ -124,7 +125,10 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
       .some((a) => a.effects.dml.length > 0)
     actions.forEach((action, index) => {
       const at = `/customActions/${index}`
-      if (standard.has(action.name)) {
+      // Платформне слово зарезервоване на кожному об'єкті: дія з'являється
+      // на довіднику членства лише з `invitations` проєкту, і кастомна з тим
+      // самим іменем розійшлася б із нею тоді (спека запрошень §8).
+      if (standard.has(action.name) || PLATFORM_ACTIONS.has(action.name)) {
         diagnostics.push(
           diagnostic(
             "rights.custom-action-reserved",
@@ -133,6 +137,9 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
             {
               action: action.name,
               kind: object.kind,
+              reason: PLATFORM_ACTIONS.has(action.name)
+                ? "platform"
+                : "standard",
             }
           )
         )

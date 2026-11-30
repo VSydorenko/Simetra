@@ -2721,12 +2721,22 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "rights.custom-action-reserved": {
     en: (p) =>
-      `Custom action "${p.action}" repeats a standard action of ${p.kind}`,
+      p.reason === "platform"
+        ? `Custom action "${p.action}" repeats a reserved platform action`
+        : `Custom action "${p.action}" repeats a standard action of ${p.kind}`,
     uk: (p) =>
-      `Кастомна дія "${p.action}" повторює стандартну дію виду ${p.kind}`,
+      p.reason === "platform"
+        ? `Кастомна дія "${p.action}" повторює зарезервовану дію платформи`
+        : `Кастомна дія "${p.action}" повторює стандартну дію виду ${p.kind}`,
     hint: {
-      en: "Rename the custom action: the standard action already exists.",
-      uk: "Перейменуйте кастомну дію: стандартна дія вже існує.",
+      en: (p) =>
+        p.reason === "platform"
+          ? "Rename the custom action: the platform reserves this name for its own action on every object."
+          : "Rename the custom action: the standard action already exists.",
+      uk: (p) =>
+        p.reason === "platform"
+          ? "Перейменуйте кастомну дію: платформа резервує це ім'я для власної дії на кожному об'єкті."
+          : "Перейменуйте кастомну дію: стандартна дія вже існує.",
     },
   },
   "rights.custom-action-effects": {
@@ -3312,6 +3322,36 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Перенесіть логіку в хук команди довідника: він бачить рядок учасника творця до запису.",
     },
   },
+  "rights.platform-action": {
+    en: (p) =>
+      `Action ${p.action} is a platform action: only a platform function performs it, so no grant, deny or selector may name it`,
+    uk: (p) =>
+      `Дія ${p.action} — платформна: її виконує лише функція платформи, тож жоден грант, deny чи селектор не може її називати`,
+    hint: {
+      en: "Remove the action from the entry; accepting an invitation needs no grant.",
+      uk: "Приберіть дію із запису: прийняття запрошення гранту не потребує.",
+    },
+  },
+  "rights.invitations-unused": {
+    en: () =>
+      "Invitations are declared, but no scope kind has a membership catalog and system role assignments of its level without adopted sources: no catalog can issue them",
+    uk: () =>
+      "Запрошення оголошено, але жоден вид скоупу не має довідника членства й системних «Призначень ролей» свого рівня без прийнятих джерел: видавати їх нема на чому",
+    hint: {
+      en: "Remove invitations from the project, or give a scope kind a membership catalog and system role assignments.",
+      uk: "Приберіть invitations із проєкту або дайте виду скоупу довідник членства й системні «Призначення ролей».",
+    },
+  },
+  "rights.invitation-subscription": {
+    en: (p) =>
+      `A write subscription on ${p.source} of scope kind "${p.scopeKind}" fires on the update that accepts an invitation, which the platform writes as the owner`,
+    uk: (p) =>
+      `Підписка запису на ${p.source} виду скоупу "${p.scopeKind}" спрацьовує на оновленні, що приймає запрошення, яке платформа пише від імені власника`,
+    hint: {
+      en: "Move the logic into a command hook of the catalog.",
+      uk: "Перенесіть логіку в хук команди довідника.",
+    },
+  },
   "rights.root-create-author": {
     en: (p) =>
       `Create on scope root ${p.object} with the own extent needs createdBy ownership: the new root has no other owner yet`,
@@ -3535,8 +3575,28 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Відкрита самореєстрація дає змогу будь-кому з Інтернету стати дійсним користувачем: йому відкрито об'єкти для кожного користувача (${p.objects || "немає"}) і гранти ролей everyUser (${p.roles || "немає"})`,
     hint: {
-      en: "Check that these objects and grants are meant for anyone, or set selfSignUp to false.",
-      uk: "Переконайтеся, що ці об'єкти й гранти призначено для будь-кого, або вимкніть selfSignUp.",
+      en: "Check that these objects and grants are meant for anyone and list them in selfSignUpAccepted, or set selfSignUp to false.",
+      uk: "Переконайтеся, що ці об'єкти й гранти призначено для будь-кого, і перелічіть їх у selfSignUpAccepted, або вимкніть selfSignUp.",
+    },
+  },
+  "project.self-sign-up-role": {
+    en: (p) =>
+      `selfSignUpAccepted names ${p.kind} "${p.name}" as the role of a grant, but only a role of the everyUser level gives grants to anyone`,
+    uk: (p) =>
+      `selfSignUpAccepted називає ${p.kind} "${p.name}" роллю гранту, але гранти будь-кому дає лише роль рівня everyUser`,
+    hint: {
+      en: "Name a Role with assignedOn everyUser, or remove the entry.",
+      uk: "Назвіть Role з assignedOn everyUser або приберіть запис.",
+    },
+  },
+  "project.self-sign-up-stale": {
+    en: (p) =>
+      `selfSignUpAccepted accepts ${p.entry}, but nothing open to every signed-in user matches it: the entry would silently accept such openness when it appears`,
+    uk: (p) =>
+      `selfSignUpAccepted приймає ${p.entry}, але нічого відкритого кожному користувачу йому не відповідає: запис мовчки прийняв би таку відкритість, коли вона з'явиться`,
+    hint: {
+      en: "Remove the entry (or the actions it no longer matches); accept the openness again when it returns.",
+      uk: "Приберіть запис (чи дії, яким уже нічого не відповідає); прийміть відкритість знову, коли вона повернеться.",
     },
   },
   "rights.ownership-target": {
@@ -4024,42 +4084,50 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   // (`scopes` — причина, `at` — pointer, `table` — ключ). Усі — «вхід непридатний».
   "operation.input-invalid": {
     en: (p) =>
-      p.scopes !== undefined
-        ? `The scopes input ${
-            p.scopes === "target"
-              ? "is allowed only with the scopeKinds collection of Project"
-              : p.scopes === "table-unknown"
-                ? `names ${p.table}, which is not a CustomTable of the project`
-                : `names ${p.table}, which already declares its scope: changing a scope is another operation`
-          } (at ${p.at}); nothing was changed`
-        : p.at === undefined
-          ? "The operation needs metadata that compiles without errors; nothing was changed"
-          : `The operation input must not carry "id" (at ${p.at}): ids are assigned by the operation; nothing was changed`,
+      p.objects !== undefined
+        ? `The objects input is allowed only with the scopeKinds collection of Project (at ${p.at}); nothing was changed`
+        : p.scopes !== undefined
+          ? `The scopes input ${
+              p.scopes === "target"
+                ? "is allowed only with the scopeKinds collection of Project"
+                : p.scopes === "table-unknown"
+                  ? `names ${p.table}, which is not a CustomTable of the project`
+                  : `names ${p.table}, which already declares its scope: changing a scope is another operation`
+            } (at ${p.at}); nothing was changed`
+          : p.at === undefined
+            ? "The operation needs metadata that compiles without errors; nothing was changed"
+            : `The operation input must not carry "id" (at ${p.at}): ids are assigned by the operation; nothing was changed`,
     uk: (p) =>
-      p.scopes !== undefined
-        ? `Вхід scopes ${
-            p.scopes === "target"
-              ? "дозволено лише з колекцією scopeKinds проєкту"
-              : p.scopes === "table-unknown"
-                ? `називає ${p.table}, якої немає серед CustomTable проєкту`
-                : `називає ${p.table}, що вже оголошує скоуп: зміна скоупу — інша операція`
-          } (у ${p.at}); нічого не змінено`
-        : p.at === undefined
-          ? "Операція потребує метаданих, що компілюються без помилок; нічого не змінено"
-          : `Вхід операції не повинен містити "id" (у ${p.at}): id призначає операція; нічого не змінено`,
+      p.objects !== undefined
+        ? `Вхід objects дозволено лише з колекцією scopeKinds проєкту (у ${p.at}); нічого не змінено`
+        : p.scopes !== undefined
+          ? `Вхід scopes ${
+              p.scopes === "target"
+                ? "дозволено лише з колекцією scopeKinds проєкту"
+                : p.scopes === "table-unknown"
+                  ? `називає ${p.table}, якої немає серед CustomTable проєкту`
+                  : `називає ${p.table}, що вже оголошує скоуп: зміна скоупу — інша операція`
+            } (у ${p.at}); нічого не змінено`
+          : p.at === undefined
+            ? "Операція потребує метаданих, що компілюються без помилок; нічого не змінено"
+            : `Вхід операції не повинен містити "id" (у ${p.at}): id призначає операція; нічого не змінено`,
     hint: {
       en: (p) =>
-        p.scopes !== undefined
-          ? "Use scopes only when adding a scope kind to Project, and name only CustomTables that have no scope yet."
-          : p.at === undefined
-            ? "Fix the errors reported with this diagnostic (simetra fix handles missing ids and physical names), then repeat the operation."
-            : "Remove the id from the input; a new element gets a fresh id that is never reused.",
+        p.objects !== undefined
+          ? "Use objects only when adding a scope kind to Project; create other objects with create."
+          : p.scopes !== undefined
+            ? "Use scopes only when adding a scope kind to Project, and name only CustomTables that have no scope yet."
+            : p.at === undefined
+              ? "Fix the errors reported with this diagnostic (simetra fix handles missing ids and physical names), then repeat the operation."
+              : "Remove the id from the input; a new element gets a fresh id that is never reused.",
       uk: (p) =>
-        p.scopes !== undefined
-          ? "Використовуйте scopes лише при додаванні виду скоупу в проєкт і називайте лише CustomTable без скоупу."
-          : p.at === undefined
-            ? "Виправте помилки, наведені поряд із цією діагностикою (відсутні id і фізичні імена лагодить simetra fix), і повторіть операцію."
-            : "Приберіть id із входу; новий елемент отримує свіжий id, який ніколи не перевикористовується.",
+        p.objects !== undefined
+          ? "Використовуйте objects лише при додаванні виду скоупу в проєкт; інші об'єкти створюйте через create."
+          : p.scopes !== undefined
+            ? "Використовуйте scopes лише при додаванні виду скоупу в проєкт і називайте лише CustomTable без скоупу."
+            : p.at === undefined
+              ? "Виправте помилки, наведені поряд із цією діагностикою (відсутні id і фізичні імена лагодить simetra fix), і повторіть операцію."
+              : "Приберіть id із входу; новий елемент отримує свіжий id, який ніколи не перевикористовується.",
     },
   },
   "operation.target-not-found": {
@@ -5034,6 +5102,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Нічого не записано. Поверніть ролі застосування те, що план застав (право поставити plpgsql_check чи USAGE на схему встановленого розширення), або сплануйте знову.",
     },
   },
+  "apply.extension-unavailable": {
+    en: (p) =>
+      `The plan checks function bodies with ${p.extension}, but the server has no such extension: it is neither installed in the database nor listed in pg_available_extensions. Nothing was written`,
+    uk: (p) =>
+      `План перевіряє тіла функцій через ${p.extension}, але на сервері такого розширення немає: його немає ні в базі, ні в pg_available_extensions. Нічого не записано`,
+    hint: {
+      en: (p) =>
+        `Install the package of the extension ${p.extension} on the database server (for a Debian-based Postgres image from the PGDG repository it is postgresql-<major>-${String(p.extension).replaceAll("_", "-")}), then apply again. A rehearsal copy on another server needs the package there too. When the plan found the extension installed, put it back into the database as well (\`simetra roles\` on the postgres profile), or plan again.`,
+      uk: (p) =>
+        `Поставте пакет розширення ${p.extension} на сервер бази (для образу Postgres на Debian з репозиторію PGDG це postgresql-<major>-${String(p.extension).replaceAll("_", "-")}) і застосуйте знову. Копії репетиції на іншому сервері пакет потрібен і там. Коли план застав розширення встановленим, поверніть його й у базу (\`simetra roles\` у профілі postgres) або сплануйте знову.`,
+    },
+  },
   "apply.replication-role": {
     en: (p) =>
       `The apply transaction runs with session_replication_role = ${p.value}, and the plan's data steps need origin: otherwise foreign key triggers do not fire and the written values bypass the reference checks. Nothing was written`,
@@ -5880,6 +5960,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Саме підключення вдалося; збій стався під час роботи з базою. Текст помилки драйвера приховано, бо він може нести облікові дані; знайдіть SQLSTATE або повторіть після виправлення бази.",
     },
   },
+  "data.scope-unspecified": {
+    en: (p) =>
+      `The create of ${p.object} names no ${p.attribute}, and the user is a member of ${p.scopes} scopes of kind "${p.scopeKind}": the scope of the new row is not specified. Nothing was written.`,
+    uk: (p) =>
+      `Створення ${p.object} не називає ${p.attribute}, а користувач — учасник ${p.scopes} скоупів виду "${p.scopeKind}": скоуп нового рядка не вказано. Нічого не записано.`,
+    hint: {
+      en: (p) =>
+        `Pass values.${p.attribute} with the scope of the new row; it is taken by itself only when the user is a member of exactly one scope of the kind.`,
+      uk: (p) =>
+        `Передайте values.${p.attribute} зі скоупом нового рядка; сам він береться лише тоді, коли користувач — учасник рівно одного скоупу виду.`,
+    },
+  },
   "roles.create-role-denied": {
     en: (p) =>
       `The connecting role cannot create the platform role ${p.role} on the ${p.server} server: it has neither CREATEROLE nor SUPERUSER`,
@@ -5976,6 +6068,52 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Nothing was created. Login roles are cluster-wide with fixed names, so the same login would get its rights in the other application's database. Use a separate cluster for each application, or revoke the explicit CONNECT on those databases if they are not Simetra applications.",
       uk: "Нічого не створено. Ролі входу кластерні з фіксованими іменами, тож той самий логін мав би свої права в базі іншого застосунку. Використайте окремий кластер для кожного застосунку або відкличте явний CONNECT на ці бази, якщо вони не застосунки Simetra.",
+    },
+  },
+  "roles.extension-unavailable": {
+    en: (p) =>
+      `The server has no extension ${p.extension}: it is not listed in pg_available_extensions, so \`simetra roles\` cannot install it into the database or the template`,
+    uk: (p) =>
+      `На сервері немає розширення ${p.extension}: його немає в pg_available_extensions, тож \`simetra roles\` не може поставити його в базу чи шаблон`,
+    hint: {
+      en: (p) =>
+        `Nothing was written. Install the package of the extension on the database server (for a Debian-based Postgres image from the PGDG repository it is postgresql-<major>-${String(p.extension).replaceAll("_", "-")}), then run \`simetra roles\` again.`,
+      uk: (p) =>
+        `Нічого не записано. Поставте пакет розширення на сервер бази (для образу Postgres на Debian з репозиторію PGDG це postgresql-<major>-${String(p.extension).replaceAll("_", "-")}) і запустіть \`simetra roles\` знову.`,
+    },
+  },
+  "roles.dev-passwords-unsupported": {
+    en: (p) =>
+      p.provider === undefined
+        ? "devPasswords needs the provider postgres, and the directory has no project.meta.json"
+        : `devPasswords needs the provider postgres, and the project has ${p.provider}`,
+    uk: (p) =>
+      p.provider === undefined
+        ? "devPasswords потребує провайдера postgres, а в теці немає project.meta.json"
+        : `devPasswords потребує провайдера postgres, а проєкт має ${p.provider}`,
+    hint: {
+      en: "Nothing was written. Only the postgres profile creates its login roles in `simetra roles`; drop devPasswords, or run the command in a metadata directory whose project file selects postgres.",
+      uk: "Нічого не записано. Лише профіль postgres створює свої ролі входу в `simetra roles`; приберіть devPasswords або запустіть команду в теці метаданих, файл проєкту якої обирає postgres.",
+    },
+  },
+  "roles.dev-password-missing": {
+    en: (p) =>
+      `devPasswords reads the password of a login role from the environment variable ${p.variable}, and it is not set or empty`,
+    uk: (p) =>
+      `devPasswords читає пароль ролі входу зі змінної середовища ${p.variable}, а вона не задана чи порожня`,
+    hint: {
+      en: "Nothing was written. Set every SIMETRA_*_DEV_PASSWORD variable the diagnostics name in the environment of the command, then run it again.",
+      uk: "Нічого не записано. Задайте в середовищі команди кожну змінну SIMETRA_*_DEV_PASSWORD, яку називають діагностики, і запустіть її знову.",
+    },
+  },
+  "roles.dev-passwords-remote": {
+    en: (p) =>
+      `devPasswords sets known passwords only on a database of this machine, and the database host is ${p.host}`,
+    uk: (p) =>
+      `devPasswords ставить відомі паролі лише в базі цієї машини, а хост бази — ${p.host}`,
+    hint: {
+      en: "Nothing was written. Use devPasswords only with localhost, a 127.0.0.0/8 or ::1 address, or a unix socket; on any other server set the passwords of the login roles yourself.",
+      uk: "Нічого не записано. Використовуйте devPasswords лише з localhost, адресою 127.0.0.0/8 чи ::1 або unix-сокетом; на іншому сервері паролі ролей входу ставте самі.",
     },
   },
   // Режим обслуговування прав (інструмент `rights-maintenance`): усі відмови

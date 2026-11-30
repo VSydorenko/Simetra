@@ -59,6 +59,7 @@ import {
   type SnapshotFact,
 } from "./actor-snapshot"
 import { rightsLevelOf } from "./system-catalogs"
+import { INVITATION_JOURNAL_TABLE } from "./admin-tables"
 import { sqlLiteral } from "../stages/model"
 import { standardColumn } from "../standard-column"
 
@@ -91,6 +92,7 @@ export const RIGHTS_FUNCTIONS = {
   own: platform("rights_own"),
   dim: platform("rights_dim"),
   container: platform("rights_container"),
+  containerHeld: platform("rights_container_held"),
   hasRight: platform("has_right"),
   require: platform("rights_require"),
   requireScope: platform("rights_require_scope"),
@@ -103,6 +105,7 @@ export const RIGHTS_FUNCTIONS = {
   visibleUsers: platform("rights_visible_users"),
   scopesOf: platform("rights_scopes_of"),
   detailOf: platform("rights_detail_of"),
+  containerHeldOf: platform("rights_container_held_of"),
   membersOf: platform("rights_members_of"),
   dimensionValuesOf: platform("rights_dimension_values_of"),
   scopeSetOf: platform("rights_scope_set_of"),
@@ -111,6 +114,7 @@ export const RIGHTS_FUNCTIONS = {
   who: platform("rights_who"),
   explain: platform("rights_explain"),
   journalOf: platform("rights_journal_of"),
+  invitationJournalOf: platform("invitation_journal_of"),
 } as const satisfies Record<string, QualifiedName>
 
 /**
@@ -431,6 +435,7 @@ export function buildRightsUnits(
           body: snapshotDispatcher(which, snapshotSql, liveSql),
         }
       : definer(fn, args, returns, current)
+  const heldObject = param(F.containerHeld, "p_object")
   const declarations: Declaration[] = [
     data(
       F.projection,
@@ -528,6 +533,52 @@ export function buildRightsUnits(
       ],
       "SETOF uuid",
       containerBody()
+    ),
+    // Контейнери з дієвим призначенням актора (спека прав контейнера §1) —
+    // факт `rights` з тими самими гілками й входами, що `rights_mine`.
+    // Диспетчер plpgsql граф залежностей не читає, тож таблиці входів знімка
+    // — явні ребра.
+    {
+      ...fact(
+        F.containerHeld,
+        [text("p_object")],
+        table(HELD_COLUMNS),
+        "rights",
+        containerHeldBody(
+          snapshotInputs(SNAPSHOT_XID),
+          contracts.rights,
+          heldObject
+        ),
+        containerHeldBody(
+          liveInputs(contracts, physical, attributeCase, LIVE),
+          contracts.rights,
+          heldObject
+        ),
+        containerHeldBody(
+          liveInputs(contracts, physical, attributeCase, CURRENT),
+          contracts.rights,
+          heldObject
+        )
+      ),
+      ...(snapshot
+        ? {
+            requires: [SNAPSHOT_TABLES.typed, SNAPSHOT_TABLES.containers].map(
+              (t): CreationNode => ({ type: "table", ...t })
+            ),
+          }
+        : {}),
+    },
+    // Варіант аналізу факту (спека прав контейнера §1): живий, як інші `_of`,
+    // тож пояснення неявного читання для іншого користувача — відоме.
+    variant(
+      F.containerHeldOf,
+      [text("p_object")],
+      table(HELD_COLUMNS),
+      containerHeldBody(
+        liveInputs(contracts, physical, attributeCase, of(F.containerHeldOf)),
+        contracts.rights,
+        param(F.containerHeldOf, "p_object")
+      )
     ),
     definer(
       F.hasRight,
@@ -702,6 +753,23 @@ export function buildRightsUnits(
         table(journalColumns(physical)),
         journalBody(contracts, physical)
       ),
+      // Журнал запрошень (спека запрошень §2) — той самий гейт, що журнал
+      // прав; функція є лише разом із його таблицею, тобто з видом із
+      // запрошеннями.
+      ...(physical.tables.some(
+        (t) =>
+          t.schema === INVITATION_JOURNAL_TABLE.schema &&
+          t.name === INVITATION_JOURNAL_TABLE.name
+      )
+        ? [
+            analysis(
+              F.invitationJournalOf,
+              [uuid("p_scope_kind"), uuid("p_scope")],
+              table(journalColumns(physical, INVITATION_JOURNAL_TABLE)),
+              invitationJournalBody(contracts, physical)
+            ),
+          ]
+        : []),
       definer(
         F.versions,
         [],
@@ -1321,6 +1389,48 @@ export function liveInputs(
   }
 }
 
+/** Входи набору видачі: входи `rights_mine` і носії `fullAccess` набору. */
+export interface IssueInputs extends MineInputs {
+  /** `SELECT level, level_id, scope` — як рядки `rights_tx_holders`. */
+  holders: string
+}
+
+/**
+ * Входи набору видачі запрошення (Р-З1-1): ті самі генератори й фільтри
+ * дієвості, що `liveInputs`, але за переліком id призначень довідника рівня
+ * `catalog` (`ids` — SQL-вираз `uuid[]`), а не за користувачем: учасник, що
+ * очікує, ще ні в чиїх «моїх скоупах». Носії `fullAccess` — за архетипом
+ * прямого призначення набору, без актора: користувача в учасника ще немає.
+ * Дельти — лише довідника набору: кастомна роль призначення — того самого
+ * рівня й тенанта.
+ */
+export function issueInputs(
+  contracts: Pick<MineInputContracts, "rights">,
+  catalog: RightsCatalogContract,
+  physical: PhysicalSnapshot,
+  style: AttributeCase,
+  ids: string
+): IssueInputs {
+  const typed = withCtes(
+    [["assignments", catalogAssignments(catalog, physical, style, { ids })]],
+    typedCte(false)
+  )
+  const storage = storageSql(catalog.level)
+  return {
+    typed,
+    containers: containersCte(contracts.rights, physical, style),
+    deltas: deltasCte([catalog], physical, style),
+    holders: [
+      `SELECT DISTINCT ${sqlLiteral(catalog.level.level)}::text AS level, ${storage.storageId} AS level_id, t.scope`,
+      `FROM (\n${indent(typed)}\n) t`,
+      `JOIN ${call(RIGHTS_FUNCTIONS.fullAccessRoles)} f`,
+      `  ON f.role_id = t.archetype`,
+      ` AND f.storage_id IS NOT DISTINCT FROM ${storage.storageId}`,
+      `WHERE t.custom_role IS NULL`,
+    ].join("\n"),
+  }
+}
+
 /** `WITH` з CTE `[ім'я, тіло, матеріалізація?]` перед запитом `tail`. */
 function withCtes(
   ctes: readonly (readonly [string, string, string?])[],
@@ -1373,32 +1483,7 @@ export function mineBody(
   const ctes: [string, string, string?][] = [
     ["typed", inputs.typed],
     ["containers", inputs.containers],
-    [
-      "held",
-      // Контейнер — лише в архетипу контейнерного рівня й лише існуючий
-      // контейнер того самого тенанта (спека прав §4.6): inner join, тож `NULL`,
-      // неіснуючий чи чужий контейнер не дає рядка. Вид скоупу контейнера
-      // зіставлено явно з видом скоупу рядка призначення, а не лише через
-      // рівень зберігання архетипу (`typed`): скоуп без виду нічого не
-      // означає (спека прав §5.1). Вид — колонка `scope_kind_id`, а не `storage_id`:
-      // у рядка джерела там id джерела (спека прав §4.7). Позначка видалення
-      // контейнера прав не відкликає (спека прав §4.6): права зникають із вилученням
-      // контейнера.
-      [
-        `SELECT t.storage, t.storage_id, t.scope, NULL::uuid AS container, t.custom_role, t.archetype, t.level, t.level_id`,
-        `FROM typed t`,
-        `WHERE t.level <> 'container'`,
-        `UNION ALL`,
-        `SELECT t.storage, t.storage_id, t.scope, k.container, t.custom_role, t.archetype, t.level, t.level_id`,
-        `FROM typed t`,
-        `JOIN containers k`,
-        `  ON k.level_id = t.level_id`,
-        ` AND k.container = t.container`,
-        ` AND k.scope_kind_id IS NOT DISTINCT FROM t.scope_kind_id`,
-        ` AND k.scope IS NOT DISTINCT FROM t.scope`,
-        `WHERE t.level = 'container'`,
-      ].join("\n"),
-    ],
+    ["held", heldCte()],
     // Дельти — не матеріалізований CTE (спека прав §5.4): гілка `allow` з'єднує їх
     // з призначеннями, і з оцінкою в кілька рядків планувальник бере
     // вкладений цикл, що перечитує матеріалізовані дельти всіх тенантів на
@@ -1481,6 +1566,86 @@ export function mineBody(
       `SELECT r.level, r.level_id, NULL::uuid, NULL::uuid, p.object, p.action, p.extent, p.dimension_id${detail ? `, r.role_id AS role_id, NULL::uuid AS custom_role${via("archetype")}` : ""}`,
       ...everyUserRows(),
       `  AND ${user.user} IS NOT NULL${also("p")}`,
+    ].join("\n")
+  )
+}
+
+/**
+ * Дієві призначення актора з їхнім контейнером (CTE `held`).
+ * Контейнер — лише в архетипу контейнерного рівня й лише існуючий
+ * контейнер того самого тенанта (спека прав §4.6): inner join, тож `NULL`,
+ * неіснуючий чи чужий контейнер не дає рядка. Вид скоупу контейнера
+ * зіставлено явно з видом скоупу рядка призначення, а не лише через
+ * рівень зберігання архетипу (`typed`): скоуп без виду нічого не
+ * означає (спека прав §5.1). Вид — колонка `scope_kind_id`, а не `storage_id`:
+ * у рядка джерела там id джерела (спека прав §4.7). Позначка видалення
+ * контейнера прав не відкликає (спека прав §4.6): права зникають із вилученням
+ * контейнера.
+ *
+ * Одне місце для `rights_mine` і `rights_container_held`: критерій
+ * «має контейнерне призначення» не розходиться з призначеннями, з яких
+ * `rights_mine` рахує права контейнера.
+ */
+function heldCte(): string {
+  return [
+    `SELECT t.storage, t.storage_id, t.scope, NULL::uuid AS container, t.custom_role, t.archetype, t.level, t.level_id`,
+    `FROM typed t`,
+    `WHERE t.level <> 'container'`,
+    `UNION ALL`,
+    `SELECT t.storage, t.storage_id, t.scope, k.container, t.custom_role, t.archetype, t.level, t.level_id`,
+    `FROM typed t`,
+    `JOIN containers k`,
+    `  ON k.level_id = t.level_id`,
+    ` AND k.container = t.container`,
+    ` AND k.scope_kind_id IS NOT DISTINCT FROM t.scope_kind_id`,
+    ` AND k.scope IS NOT DISTINCT FROM t.scope`,
+    `WHERE t.level = 'container'`,
+  ].join("\n")
+}
+
+const HELD_COLUMNS: readonly Column[] = [
+  ["container", "uuid"],
+  ["scope", "uuid"],
+]
+
+const CONTAINER_LABEL_COLUMNS: readonly Column[] = [
+  ["object", "text"],
+  ["level_id", "uuid"],
+]
+
+/**
+ * Контейнери виду з міткою `object`, у яких актор має дієве контейнерне
+ * призначення (спека прав контейнера §1), зі скоупом контейнера. Тіло — над
+ * входами `rights_mine`, а не над її виходом: роль без грантів чи з дельтою
+ * `deny read` рядків прав не дає, а критерій неявного читання — саме
+ * призначення. Мітка зіставляється з id контейнерного об'єкта сталою
+ * генератора: рівень призначення несе id, а не мітку.
+ */
+export function containerHeldBody(
+  inputs: Pick<MineInputs, "typed" | "containers">,
+  rights: readonly RightsContract[],
+  object: string
+): string {
+  const labels = valuesBody(
+    CONTAINER_LABEL_COLUMNS,
+    rights
+      .filter((c) => c.container === true)
+      .map((c) => [c.kindLabel, c.objectId])
+  )
+  return withCtes(
+    [
+      ["typed", inputs.typed],
+      ["containers", inputs.containers],
+      ["held", heldCte()],
+    ],
+    [
+      `SELECT DISTINCT h.container, h.scope`,
+      `FROM held h`,
+      `JOIN (`,
+      indent(labels),
+      `) o ON o.level_id = h.level_id`,
+      `WHERE h.level = 'container'`,
+      `  AND o.object = ${object}`,
     ].join("\n")
   )
 }
@@ -1645,7 +1810,7 @@ function assignmentsCte(
 ): string {
   const branches = [
     ...contracts.rightsCatalogs.map((catalog) =>
-      catalogAssignments(catalog, physical, style, user)
+      catalogAssignments(catalog, physical, style, { user })
     ),
     ...contracts.assignmentSources.map((source) =>
       sourceAssignments(source, contracts.rights, user)
@@ -1656,17 +1821,24 @@ function assignmentsCte(
 }
 
 /**
+ * Чиї призначення читає `catalogAssignments`: користувача (його «мої
+ * скоупи» чи він сам) або перелік id призначень — набір видачі запрошення
+ * (Р-З1-1), у якого учасник ще без користувача, тож «моїх скоупів» немає.
+ */
+type AssignmentsOf = { user: RightsUser } | { ids: string }
+
+/**
  * Призначення довідника прав: рівень скоупу — учасник з моїх скоупів того
- * самого виду, глобальний — я сам. Кастомна роль — того самого рівня й
- * тенанта, без позначки видалення; призначення кастомної ролі, якої немає,
- * не діє. Вид скоупу рядка — рівень зберігання довідника: він і є вид
- * скоупу чи `NULL`.
+ * самого виду, глобальний — я сам; або рівно призначення з переліку id.
+ * Кастомна роль — того самого рівня й тенанта, без позначки видалення;
+ * призначення кастомної ролі, якої немає, не діє. Вид скоупу рядка — рівень
+ * зберігання довідника: він і є вид скоупу чи `NULL`.
  */
 function catalogAssignments(
   catalog: RightsCatalogContract,
   physical: PhysicalSnapshot,
   style: AttributeCase,
-  user: RightsUser
+  of: AssignmentsOf
 ): string {
   const assignments = catalogColumns(physical, catalog.assignments.table, style)
   const roles = catalogColumns(physical, catalog.roles.table, style)
@@ -1692,14 +1864,16 @@ function catalogAssignments(
   // Учасник рівня скоупу — мій лише в моїх скоупах того самого виду
   // (спека прав §5.1): id учасника задає той, хто пише.
   const mine =
-    level.level === "scope"
-      ? [
-          `JOIN my_scopes s`,
-          `  ON s.scope_kind_id = ${uuidLiteral(level.scopeKindId)}`,
-          ` AND s.scope = ${scope}`,
-          ` AND s.member = ${a(R.subject)}`,
-        ]
-      : []
+    "ids" in of
+      ? []
+      : level.level === "scope"
+        ? [
+            `JOIN my_scopes s`,
+            `  ON s.scope_kind_id = ${uuidLiteral(level.scopeKindId)}`,
+            ` AND s.scope = ${scope}`,
+            ` AND s.member = ${a(R.subject)}`,
+          ]
+        : []
   return [
     `SELECT ${storage.storage} AS storage, ${storage.storageId} AS storage_id, ${scope} AS scope, ${a(R.container)} AS container, ${a(R.customRole)} AS custom_role,`,
     `       CASE WHEN ${a(R.customRole)} IS NULL THEN ${a(R.archetype)} ELSE ${c(R.archetype)} END AS archetype,`,
@@ -1711,9 +1885,11 @@ function catalogAssignments(
     ` AND NOT ${c(DELETION)}`,
     `WHERE NOT ${a(DELETION)}`,
     `  AND (${a(R.customRole)} IS NULL) = (${c(KEY)} IS NULL)`,
-    ...(level.level === "scope"
-      ? []
-      : [`  AND ${a(R.subject)} = ${user.user}`]),
+    ...("ids" in of
+      ? [`  AND ${a(KEY)} = ANY (${of.ids})`]
+      : level.level === "scope"
+        ? []
+        : [`  AND ${a(R.subject)} = ${of.user.user}`]),
   ].join("\n")
 }
 
@@ -2115,23 +2291,59 @@ export function analysisGate(
   // Кожен довідник призначень — своя пара (спека прав §5.4): права лише
   // `administerRights` на його мітці, а не всі права викликача.
   const arms = contracts.rightsCatalogs.map((catalog) => {
-    const label = sqlLiteral(must(labels.get(catalog.assignments.objectId)))
-    const level =
-      catalog.level.level === "global"
-        ? `${globalScope(request)} AND g.level = 'global'`
-        : `${request.kind} = ${uuidLiteral(catalog.level.scopeKindId)} AND g.level = 'scope' AND g.level_id = ${uuidLiteral(catalog.level.scopeKindId)} AND g.scope = ${request.scope}`
-    return [
-      `EXISTS (`,
-      `  SELECT 1`,
-      `  FROM ${call(RIGHTS_FUNCTIONS.minePair, ["'administerRights'", label])} g`,
-      `  WHERE g.action = 'administerRights'`,
-      `    AND g.object = ${label}`,
-      `    AND ${level}`,
-      `)`,
-    ].join("\n")
+    const label = must(labels.get(catalog.assignments.objectId))
+    return catalog.level.level === "global"
+      ? administerRightsArm(
+          label,
+          `${globalScope(request)} AND g.level = 'global'`
+        )
+      : scopeAdministerRights(
+          label,
+          catalog.level.scopeKindId,
+          request.scope,
+          `${request.kind} = ${uuidLiteral(catalog.level.scopeKindId)}`
+        )
   })
   if (arms.length === 0) return "false"
   return `(${arms.join("\nOR ")})`
+}
+
+/**
+ * Рука гейта `administerRights` одного довідника призначень (спека прав §5.1):
+ * власні права актора — функцією фактів, тож правами початку транзакції.
+ * `label` — мітка довідника, `level` — умова над рядком прав `g`.
+ */
+function administerRightsArm(label: string, level: string): string {
+  const object = sqlLiteral(label)
+  return [
+    `EXISTS (`,
+    `  SELECT 1`,
+    `  FROM ${call(RIGHTS_FUNCTIONS.minePair, ["'administerRights'", object])} g`,
+    `  WHERE g.action = 'administerRights'`,
+    `    AND g.object = ${object}`,
+    `    AND ${level}`,
+    `)`,
+  ].join("\n")
+}
+
+/**
+ * `administerRights` на довіднику призначень `label` рівня скоупу виду
+ * `scopeKindId` у скоупі `scope` (SQL-вираз) — одна форма для гейта аналізу,
+ * ядра видачі запрошення й функції запису запрошення: розбіжність дала б
+ * видачу тому, хто журналу не читає, чи навпаки. `guard` — умова запиту
+ * перед рівнем (вид скоупу запиту гейта аналізу).
+ */
+export function scopeAdministerRights(
+  label: string,
+  scopeKindId: string,
+  scope: string,
+  guard?: string
+): string {
+  const kind = uuidLiteral(scopeKindId)
+  return administerRightsArm(
+    label,
+    `${guard === undefined ? "" : `${guard} AND `}g.level = 'scope' AND g.level_id = ${kind} AND g.scope = ${scope}`
+  )
 }
 
 /**
@@ -2303,13 +2515,19 @@ function whoBody(
 
 const JOURNAL = platform("rights_journal")
 
-/** Колонки журналу прав — з його фізичної таблиці, у її порядку. */
-function journalColumns(physical: PhysicalSnapshot): Column[] {
-  return tableOf(physical, JOURNAL).columns.map((column): Column => [
+/** Колонки журналу — з його фізичної таблиці, у її порядку. */
+function journalColumns(
+  physical: PhysicalSnapshot,
+  journal: QualifiedName = JOURNAL
+): Column[] {
+  return tableOf(physical, journal).columns.map((column): Column => [
     column.name,
     column.type,
   ])
 }
+
+/** Стеля рядків функцій журналу: читання довгоживучого скоупу обмежене. */
+const JOURNAL_LIMIT = 1000
 
 /**
  * Журнал прав скоупу запиту: пара (вид, скоуп), бо uuid скоупів
@@ -2332,7 +2550,33 @@ function journalBody(
     `  AND j.scope_kind_id = ${request.kind}`,
     `  AND j.scope = ${request.scope}`,
     `ORDER BY j.at DESC, j.seq DESC`,
-    `LIMIT greatest(0, least(${param(fn, "p_limit")}, 1000))`,
+    `LIMIT greatest(0, least(${param(fn, "p_limit")}, ${JOURNAL_LIMIT}))`,
+  ].join("\n")
+}
+
+/**
+ * Журнал запрошень скоупу запиту (спека запрошень §2): гейт — `administerRights`
+ * на «Призначеннях ролей» рівня запиту, як у журналу прав. Рядки без скоупу
+ * (`failed` з невідомим секретом) рівністю скоупу не проходять ніколи, тож їх
+ * не читає жодна роль застосунку. Новіші першими; `seq` — у межах однієї
+ * транзакції. Стеля — та сама, що в журналу прав, без параметра: підпис
+ * фіксує спека.
+ */
+function invitationJournalBody(
+  contracts: RightsFunctionContracts,
+  physical: PhysicalSnapshot
+): string {
+  const request = analysisScope(RIGHTS_FUNCTIONS.invitationJournalOf)
+  return [
+    `SELECT ${journalColumns(physical, INVITATION_JOURNAL_TABLE)
+      .map(([name]) => `j.${quoteIdent(name)}`)
+      .join(", ")}`,
+    `FROM ${qualified(INVITATION_JOURNAL_TABLE)} j`,
+    `WHERE ${analysisGate(contracts, request)}`,
+    `  AND j.scope_kind_id = ${request.kind}`,
+    `  AND j.scope = ${request.scope}`,
+    `ORDER BY j.at DESC, j.seq DESC`,
+    `LIMIT ${JOURNAL_LIMIT}`,
   ].join("\n")
 }
 

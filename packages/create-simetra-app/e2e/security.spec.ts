@@ -138,31 +138,45 @@ test.describe("data function (dataFn)", () => {
       }
     }
     const row = read.value.items[0]!.value.rows[0]!
-    const description = `updated by e2e ${Date.now()}`
-    const result = valueOf(
-      await callData(
-        app,
-        same(app, app.users.a),
-        envelope(app.users.a, {
-          type: "run",
-          operation: {
-            action: "update",
-            object: CLIENT,
-            id: row.id,
-            expectedVersion: Number(row.version),
-            values: { description },
-          },
-          kernels: { [CLIENT]: KERNEL },
-        })
-      )
-    )
-    expect(result.error).toBeUndefined()
-    expect(result.ok).toBe(true)
-    const [stored] = await app.query<{ description: string }>(
+    // База спільна для наступних файлів воркера: перейменований рядок A
+    // перестав би бути першим у списку за `description`, і `ssr.spec`
+    // (сценарій 1) не знайшов би «Client 0». Тому значення повертається.
+    const [before] = await app.query<{ description: string }>(
       "SELECT description FROM app.client WHERE id = $1",
       [row.id]
     )
-    expect(stored?.description).toBe(description)
+    try {
+      const description = `updated by e2e ${Date.now()}`
+      const result = valueOf(
+        await callData(
+          app,
+          same(app, app.users.a),
+          envelope(app.users.a, {
+            type: "run",
+            operation: {
+              action: "update",
+              object: CLIENT,
+              id: row.id,
+              expectedVersion: Number(row.version),
+              values: { description },
+            },
+            kernels: { [CLIENT]: KERNEL },
+          })
+        )
+      )
+      expect(result.error).toBeUndefined()
+      expect(result.ok).toBe(true)
+      const [stored] = await app.query<{ description: string }>(
+        "SELECT description FROM app.client WHERE id = $1",
+        [row.id]
+      )
+      expect(stored?.description).toBe(description)
+    } finally {
+      await app.query("UPDATE app.client SET description = $1 WHERE id = $2", [
+        before!.description,
+        row.id,
+      ])
+    }
   })
 
   test("a cross-site request with a valid cookie is refused", async ({

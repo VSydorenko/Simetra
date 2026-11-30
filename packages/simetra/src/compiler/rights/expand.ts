@@ -122,7 +122,11 @@ function levelActions(
   if (contract.system !== undefined && !ownRightsLevel(level, contract)) {
     return undefined
   }
-  const all = new Set(contract.actions.map((a) => a.action))
+  // Платформну дію не дозволяє жоден рівень (Р-З1-2): одне місце, тож її не
+  // дають ні `grantAll`, ні `withAction`, ні `fullAccess`, ні домен дельт.
+  const all = new Set(
+    contract.actions.filter((a) => a.platform !== true).map((a) => a.action)
+  )
   switch (level.level) {
     case "scope":
       if (contract.scopeKindId === level.scopeKindId) return all

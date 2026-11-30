@@ -91,6 +91,201 @@
       "description": "Whether users may register themselves; enables the self sign-up warning and host start check.",
       "type": "boolean"
     },
+    "invitations": {
+      "description": "Invitations to scope kinds with a membership catalog and system role assignments; absent — no invitations.",
+      "type": "object",
+      "properties": {
+        "expiresInHours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8760,
+          "description": "Hours an invitation secret stays valid after it is issued, 1 to 8760."
+        }
+      },
+      "required": [
+        "expiresInHours"
+      ],
+      "additionalProperties": false
+    },
+    "selfSignUpAccepted": {
+      "description": "What the self sign-up warning no longer reports: it names only objects and grants open to anyone that are not listed here.",
+      "type": "object",
+      "properties": {
+        "objects": {
+          "default": [],
+          "description": "Objects accepted as open to every signed-in user (publicRead authenticated).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "Catalog",
+                      "Document",
+                      "Enumeration",
+                      "InformationRegister",
+                      "AccumulationRegister",
+                      "Constant",
+                      "CustomTable",
+                      "PgEnum",
+                      "EventSubscription",
+                      "RightsSet",
+                      "Role"
+                    ],
+                    "description": "Kind of the referenced metadata object."
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Za-z0-9]*$",
+                    "description": "Logical name of the referenced object."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ],
+                "additionalProperties": false,
+                "description": "Object with publicRead authenticated accepted as open to anyone."
+              },
+              "published": {
+                "description": "Accept only the published rows (the conditional publicRead); without it every row is accepted.",
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": [
+              "object"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "grants": {
+          "default": [],
+          "description": "Grants of everyUser roles accepted as open to anyone.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "Catalog",
+                      "Document",
+                      "Enumeration",
+                      "InformationRegister",
+                      "AccumulationRegister",
+                      "Constant",
+                      "CustomTable",
+                      "PgEnum",
+                      "EventSubscription",
+                      "RightsSet",
+                      "Role"
+                    ],
+                    "description": "Kind of the referenced metadata object."
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Za-z0-9]*$",
+                    "description": "Logical name of the referenced object."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ],
+                "additionalProperties": false,
+                "description": "Role of the everyUser level."
+              },
+              "object": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "Catalog",
+                      "Document",
+                      "Enumeration",
+                      "InformationRegister",
+                      "AccumulationRegister",
+                      "Constant",
+                      "CustomTable",
+                      "PgEnum",
+                      "EventSubscription",
+                      "RightsSet",
+                      "Role"
+                    ],
+                    "description": "Kind of the referenced metadata object."
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Za-z0-9]*$",
+                    "description": "Logical name of the referenced object."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ],
+                "additionalProperties": false,
+                "description": "Object of the grant."
+              },
+              "actions": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                  "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
+                },
+                "description": "Accepted actions: standard words or custom action names."
+              },
+              "extent": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "any"
+                  },
+                  {
+                    "type": "string",
+                    "const": "own"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "dimension": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                        "description": "Name of a project access dimension."
+                      }
+                    },
+                    "required": [
+                      "dimension"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "Rows the grant opens: any row, own rows, or rows with a value of an access dimension of the user."
+              }
+            },
+            "required": [
+              "role",
+              "object",
+              "actions",
+              "extent"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "scopeKinds": {
       "default": [],
       "description": "Scope kinds of the application; leave empty for a single-tenant application.",

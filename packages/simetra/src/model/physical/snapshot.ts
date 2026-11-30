@@ -46,6 +46,8 @@ export interface ObjectOrigin {
     | "rightsTxScopeSets"
     | "rightsTxPending"
     | "rightsTxRootMarker"
+    | "invitations"
+    | "invitationJournal"
 }
 
 /**

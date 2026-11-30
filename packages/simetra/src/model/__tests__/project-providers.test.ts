@@ -172,6 +172,37 @@ describe("projectSchema database.provider", () => {
   })
 })
 
+describe("projectSchema invitations", () => {
+  it.each([
+    ["absent", undefined, true],
+    ["the lower bound", { expiresInHours: 1 }, true],
+    ["the upper bound", { expiresInHours: 8760 }, true],
+    ["zero", { expiresInHours: 0 }, false],
+    ["over a year", { expiresInHours: 8761 }, false],
+    ["a fraction", { expiresInHours: 1.5 }, false],
+    ["no term", {}, false],
+    ["an unknown key", { expiresInHours: 24, maxUses: 1 }, false],
+  ])("%s", (_name, value, ok) => {
+    const result = projectSchema.safeParse({
+      name: "App",
+      database: { provider: "postgres" },
+      ...(value === undefined ? {} : { invitations: value }),
+    })
+    expect(result.success).toBe(ok)
+    if (result.success) expect(result.data.invitations).toEqual(value)
+  })
+
+  // Значення за замовчуванням лягло б у канонічний знімок і змінило б хеш
+  // кожного проєкту без ключа (спека запрошень §1).
+  it("adds no key to a project without invitations", () => {
+    const parsed = projectSchema.parse({
+      name: "App",
+      database: { provider: "postgres" },
+    })
+    expect(Object.keys(parsed)).not.toContain("invitations")
+  })
+})
+
 describe("projectSchema selfSignUp", () => {
   it.each([
     ["absent", undefined, true, undefined],
@@ -188,5 +219,55 @@ describe("projectSchema selfSignUp", () => {
     })
     expect(result.success).toBe(ok)
     if (result.success) expect(result.data.selfSignUp).toBe(expected)
+  })
+})
+
+describe("projectSchema selfSignUpAccepted", () => {
+  const ref = { kind: "Catalog", name: "Country" }
+  const role = { kind: "Role", name: "Everyone" }
+  const readOwn = { role, object: ref, actions: ["read"], extent: "own" }
+  it.each([
+    ["absent", undefined, true, undefined],
+    ["empty", {}, true, { objects: [], grants: [] }],
+    [
+      "objects and grants",
+      { objects: [{ object: ref }], grants: [readOwn] },
+      true,
+      { objects: [{ object: ref }], grants: [readOwn] },
+    ],
+    [
+      "an object of the published rows",
+      { objects: [{ object: ref, published: true }] },
+      true,
+      { objects: [{ object: ref, published: true }], grants: [] },
+    ],
+    [
+      "published false",
+      { objects: [{ object: ref, published: false }] },
+      false,
+      undefined,
+    ],
+    ["a bare reference", { objects: [ref] }, false, undefined],
+    [
+      "a grant without extent",
+      { grants: [{ role, object: ref, actions: ["read"] }] },
+      false,
+      undefined,
+    ],
+    [
+      "a grant without actions",
+      { grants: [{ ...readOwn, actions: [] }] },
+      false,
+      undefined,
+    ],
+    ["an unknown key", { roles: [role] }, false, undefined],
+  ])("%s", (_name, value, ok, expected) => {
+    const result = projectSchema.safeParse({
+      name: "App",
+      database: { provider: "postgres" },
+      ...(value === undefined ? {} : { selfSignUpAccepted: value }),
+    })
+    expect(result.success).toBe(ok)
+    if (result.success) expect(result.data.selfSignUpAccepted).toEqual(expected)
   })
 })

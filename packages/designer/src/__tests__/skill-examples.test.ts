@@ -19,6 +19,10 @@ const pkgDir = join(dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (name: string, file = "SKILL.md") =>
   readFileSync(join(pkgDir, `skills/${name}/${file}`), "utf8")
 const skill = read("simetra-metadata")
+const peopleAndRights = read(
+  "simetra-metadata",
+  "references/people-and-rights.md"
+)
 
 // Скіли їдуть до споживача, тож приклади в них не мають розходитися з
 // каталогом; reference з прикладами інструментів перевіряється так само.
@@ -96,9 +100,9 @@ describe("simetra-metadata skill", TOOL_PIPELINE, () => {
   it("the create example and the add examples on it compile", async () => {
     // Приклад копіюють агенти-споживачі: розбору входу замало, результат
     // мусить пройти компіляцію (зарезервоване ім'я, тип, властивість).
-    const examples = (tool: string) =>
+    const examples = (tool: string, text = skill) =>
       [
-        ...skill.matchAll(
+        ...text.matchAll(
           new RegExp(`\`\`\`json simetra:${tool}\n([\\s\\S]*?)\`\`\``, "g")
         ),
       ].map(([, body]) => JSON.parse(body!) as unknown)
@@ -106,12 +110,13 @@ describe("simetra-metadata skill", TOOL_PIPELINE, () => {
       schemaPath: () => "schema.json",
       newId: () => crypto.randomUUID(),
     }
-    let files = new Map([
+    const projectOnly = new Map([
       [
         "project.meta.json",
         JSON.stringify({ name: "Demo", database: { provider: "supabase" } }),
       ],
     ])
+    let files: Map<string, string> = projectOnly
     const [create] = examples("create")
     const created = await createObject(
       files,
@@ -120,13 +125,36 @@ describe("simetra-metadata skill", TOOL_PIPELINE, () => {
     )
     expect(created.diagnostics).toEqual([])
     files = applyChanges(files, created.changes)
-    const adds = examples("add")
+    const adds = examples("add").map((add) => addElementInput.parse(add))
     expect(adds.length).toBeGreaterThan(0)
     for (const add of adds) {
-      const result = await addElement(files, addElementInput.parse(add), o)
+      const result = await addElement(files, add, o)
       expect(result.diagnostics, JSON.stringify(add)).toEqual([])
       files = applyChanges(files, result.changes)
     }
+    // Приклад виду скоупу — на власному проєкті з «Користувачами»: вид
+    // вимагає скоупу в кожного скоуплюваного об'єкта, зокрема в `Currency`.
+    const scopeKinds = examples("add", peopleAndRights).map((add) =>
+      addElementInput.parse(add)
+    )
+    expect(scopeKinds.map((add) => add.objects !== undefined)).toEqual([true])
+    const users = await createObject(
+      projectOnly,
+      createObjectInput.parse({
+        kind: "Catalog",
+        name: "Users",
+        data: { role: "users", scope: "none" },
+      }),
+      o
+    )
+    expect(users.diagnostics).toEqual([])
+    const base = applyChanges(projectOnly, users.changes)
+    const result = await addElement(base, scopeKinds[0]!, o)
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+      JSON.stringify(scopeKinds[0])
+    ).toEqual([])
+    expect(result.ok).toBe(true)
   })
 
   it("the package ships the skills folder", () => {

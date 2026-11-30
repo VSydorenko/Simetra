@@ -71,7 +71,10 @@ export function buildEffectsUnits(
     Contracts,
     "rights" | "roles" | "users" | "membershipSources" | "membership"
   >,
-  scopeKinds: readonly Pick<CompiledScopeKind, "id" | "root" | "rootCreator">[],
+  scopeKinds: readonly Pick<
+    CompiledScopeKind,
+    "id" | "root" | "rootCreator" | "invitations"
+  >[],
   physical: PhysicalSnapshot,
   attributeCase: AttributeCase,
   provider: DatabaseProvider,
@@ -117,6 +120,13 @@ export function buildEffectsUnits(
       (entry) => entry.objectId === table.origin.objectId
     )
     const users = contracts.users?.objectId === table.origin.objectId
+    // Видалення учасника відкрите лише на довіднику членства виду з
+    // запрошеннями (спека запрошень §4) — те саме рішення, що й ядро `delete`.
+    const invitations =
+      membership !== undefined &&
+      scopeKinds.some(
+        (kind) => kind.invitations?.membership === table.origin.objectId
+      )
     // Маркер кореня — лише основній таблиці кореня виду, що має
     // творця: вид оператора створює корінь без гранту.
     const markerKind = section
@@ -135,6 +145,7 @@ export function buildEffectsUnits(
           key,
           attributeCase,
           membership,
+          invitations,
           users,
           markerKind
         )
@@ -363,6 +374,7 @@ function mainBody(
   key: string,
   attributeCase: AttributeCase,
   membership: MembershipContract | undefined,
+  invitations: boolean,
   users: boolean,
   markerKind: string | undefined
 ): string {
@@ -378,7 +390,7 @@ function mainBody(
   const lines = [
     ...contextLines(),
     ...immutableChecks(table, immutable),
-    ...membershipChecks(table, membership),
+    ...membershipChecks(table, membership, invitations),
     ...rights.transitions.flatMap(({ column, default: value }) => [
       `IF TG_OP = 'INSERT' AND NEW.${q(column)} IS DISTINCT FROM ${value} THEN`,
       `  ${refuse(table, column)}`,
@@ -430,19 +442,40 @@ function mainBody(
   )
 }
 
-/** Самоприйняття не може перепризначити чинного учасника чи обійти унікальність членства. */
+/**
+ * Правила колонки користувача членства під командою (спека прав §7, спека
+ * запрошень §3, §4). Самоприйняття не може перепризначити чинного учасника
+ * чи обійти унікальність членства. Вставка — з порожнім користувачем чи з
+ * актором: інакше адміністратор, що ділить із людиною інший тенант, додав би
+ * її за id без згоди; творець тенанта вставляє себе, а решту приводить лише
+ * запрошення чи режим обслуговування (поза командою тригер виходить раніше).
+ * На виді з запрошеннями `delete` скасовує лише запрошення: рядок із
+ * користувачем — чинний учасник, і його видалення під командою обійшло б
+ * вихід із членства.
+ */
 function membershipChecks(
   table: PhysicalTable,
-  membership: MembershipContract | undefined
+  membership: MembershipContract | undefined,
+  invitations: boolean
 ): string[] {
   if (membership === undefined) return []
   const user = q(membership.userColumn)
   const scope = q(membership.scopeColumn)
   const key = q(membership.keyColumn)
   return [
+    `IF TG_OP = 'INSERT' AND NEW.${user} IS DISTINCT FROM ${CURRENT_USER} AND NEW.${user} IS NOT NULL THEN`,
+    `  ${refuse(table, membership.userColumn)}`,
+    "END IF;",
     `IF TG_OP = 'UPDATE' AND OLD.${user} IS DISTINCT FROM NEW.${user} AND (OLD.${user} IS NOT NULL OR NEW.${user} IS DISTINCT FROM ${CURRENT_USER} OR EXISTS (SELECT 1 FROM ${relation(table)} AS member WHERE member.${scope} = NEW.${scope} AND member.${user} = NEW.${user} AND member.${key} <> NEW.${key})) THEN`,
     `  ${refuse(table, membership.userColumn)}`,
     "END IF;",
+    ...(invitations
+      ? [
+          `IF TG_OP = 'DELETE' AND OLD.${user} IS NOT NULL THEN`,
+          `  ${refuse(table, membership.userColumn)}`,
+          "END IF;",
+        ]
+      : []),
   ]
 }
 

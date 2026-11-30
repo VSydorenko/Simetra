@@ -47,6 +47,13 @@ export const COMMAND_CORE_ERRORS = {
     roleInUse: "role-in-use",
     lastFullAccess: "last-full-access",
   },
+  // Видача запрошення (спека запрошень §4): рядок учасника вже не очікує —
+  // користувач заповнений чи рядок позначено. Свій `MESSAGE` під `P0001`:
+  // T3 мапить його окремою гілкою, а доти він — `command.internal`.
+  invitationNotPending: {
+    errcode: "P0001",
+    message: "invitation.not-pending",
+  },
   conflict: {
     errcode: "P0001",
     message: "command.conflict",

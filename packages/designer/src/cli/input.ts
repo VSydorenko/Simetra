@@ -24,6 +24,7 @@ export interface CliArgs {
   "plan-hash"?: string
   allow?: string
   rehearse?: boolean
+  "dev-passwords"?: boolean
   "lock-timeout-ms"?: string
   "statement-timeout-ms"?: string
   "data-url-env"?: string
@@ -80,6 +81,7 @@ export async function cliInput(
     | "plan-hash"
     | "allow"
     | "rehearse"
+    | "dev-passwords"
     | "lock-timeout-ms"
     | "statement-timeout-ms"
   >,
@@ -142,8 +144,14 @@ export async function cliInput(
       dirs: [trimSlash(positional[0] ?? DEFAULT_DIR)],
     }
   }
-  if (tool.name === "plan" || tool.name === "roles") {
+  if (tool.name === "plan") {
     return { input: {}, dirs: [trimSlash(positional[0] ?? DEFAULT_DIR)] }
+  }
+  if (tool.name === "roles") {
+    return {
+      input: args["dev-passwords"] === true ? { devPasswords: true } : {},
+      dirs: [trimSlash(positional[0] ?? DEFAULT_DIR)],
+    }
   }
   if (tool.name === "apply") {
     const plan = positional[0]

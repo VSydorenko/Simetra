@@ -52,6 +52,38 @@ People are platform data, not tables you write yourself:
   its scope set function from that catalog. Use it instead of a hand-written
   member table and set function. One membership catalog per scope kind.
 
+A scope kind needs its root (scoped by the kind itself) and, with
+`"setFunction": "membership"`, a membership catalog; none of the three compiles
+alone, so `add` creates them in one change with `objects`. Every existing
+object that takes a scope must already declare one (`"scope": "none"` or a
+kind), or the first kind fails with `scope.declaration-missing`:
+
+```json simetra:add
+{
+  "target": { "kind": "Project" },
+  "collection": "scopeKinds",
+  "element": {
+    "name": "org",
+    "root": { "object": { "kind": "Catalog", "name": "Organization" } },
+    "setFunction": "membership"
+  },
+  "objects": [
+    { "kind": "Catalog", "name": "Organization", "data": { "scope": "org" } },
+    {
+      "kind": "Catalog",
+      "name": "OrgMember",
+      "data": {
+        "scope": "org",
+        "membership": { "user": "user" },
+        "attributes": [
+          { "name": "user", "type": "Ref", "ref": { "kind": "Catalog", "name": "Users" } }
+        ]
+      }
+    }
+  ]
+}
+```
+
 The platform layer (identities, the current user, provisioning) lives in the
 PG schema `simetra`, generated when a users catalog exists, or when the
 project has a membership source and its provider's user id is the `sub` claim
@@ -633,6 +665,34 @@ the scope kind in `project.meta.json`) says that no role reads any object of
 that scope kind, so nobody will see their rows: grant `read` to a role or
 declare one with `fullAccess`.
 
+**Open self sign-up.** `"selfSignUp": true` in `project.meta.json` declares
+that anyone may register, so whatever every signed-in user sees is open to
+anyone. The warning `project.self-sign-up` then lists the objects with
+`publicRead` `authenticated` and the grants of `everyUser` roles. List what you
+open on purpose in `selfSignUpAccepted`, and the warning names only the rest;
+a new object, action or wider form warns again:
+
+```json
+"selfSignUpAccepted": {
+  "objects": [{ "object": { "kind": "Catalog", "name": "Country" } }],
+  "grants": [
+    {
+      "role": { "kind": "Role", "name": "ClientOwner" },
+      "object": { "kind": "Catalog", "name": "Client" },
+      "actions": ["read", "update"],
+      "extent": "own"
+    }
+  ]
+}
+```
+
+`"published": true` on an object entry accepts only the published rows of the
+conditional `publicRead`. The names are references: `rename` rewrites them, and
+`delete` of an accepted object, role, custom action or dimension is refused
+until the entry is removed. An entry that matches nothing open any more warns
+with `project.self-sign-up-stale`: remove it, and accept the openness again
+when it comes back.
+
 ## Who writes what
 
 Kind tables are written **only by commands**: the write policies grant the
@@ -689,7 +749,8 @@ on the target only (`LOGIN NOINHERIT`, a member of `simetra_command` and, for
 `supabase`, of `authenticated` and `anon`, each `WITH INHERIT FALSE, SET TRUE`). It reads
 `database.provider` from the project file; without a project file it skips the
 login role, and the output says why. The operator sets the login role's
-password; the platform keeps no secrets.
+password; the platform keeps no secrets (the one exception, a database on your
+machine, is `--dev-passwords` below).
 
 The login role needs `ADMIN OPTION` on each of its parent roles in the role
 that runs `roles`. Without it `roles` still creates the grant roles, but
@@ -709,6 +770,19 @@ the profile, the application database owned by `simetra_owner`,
 `plpgsql_check` in that database, and the sealed template database
 `simetra_template` that shadows and proof copies are built from. Running it
 again converges the declared state and creates nothing.
+
+For a database on your machine, `simetra roles --dev-passwords` (MCP input
+`devPasswords: true`) also sets the password of each login role this run
+creates (`simetra_owner`, `simetra_auth`, `simetra_runtime`,
+`simetra_signals`) from `SIMETRA_OWNER_DEV_PASSWORD`,
+`SIMETRA_AUTH_DEV_PASSWORD`, `SIMETRA_RUNTIME_DEV_PASSWORD` and
+`SIMETRA_SIGNALS_DEV_PASSWORD` in the environment. A role that already exists
+keeps its password. It refuses before anything is written when a variable is
+missing or empty (`roles.dev-password-missing`), when the database host is not
+this machine — `localhost`, `127.0.0.0/8`, `::1` or a unix socket
+(`roles.dev-passwords-remote`), or when the provider is not `postgres`
+(`roles.dev-passwords-unsupported`). On any other server set the passwords
+yourself.
 
 The identity provider's own roles get their grants here too: the role of the
 platform owner receives `USAGE` on the `better_auth` schema and `TRIGGER` and
@@ -737,6 +811,12 @@ otherwise:
   restore it by hand around a new `roles` run (the template is only dropped).
 - `roles.shared-cluster` — a Simetra login role has an explicit `CONNECT` on
   other databases; one cluster serves one application.
+- `roles.extension-unavailable` — the server does not offer `plpgsql_check`
+  in `pg_available_extensions`; install the extension's package on the
+  database server (`postgresql-<major>-plpgsql-check` from PGDG) and run
+  `roles` again. `apply` refuses the same way with
+  `apply.extension-unavailable` before it locks any table when its plan checks
+  function bodies with the extension and the server no longer offers it.
 - `plan.owner-not-bypassrls` — the role of `plan`, `apply` or `rehearse` has
   neither `BYPASSRLS` nor superuser; run `ALTER ROLE <role> BYPASSRLS` as a
   superuser.

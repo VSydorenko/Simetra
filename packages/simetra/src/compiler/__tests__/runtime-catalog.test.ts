@@ -50,8 +50,15 @@ import {
   gaugeRichTextLayer,
   gaugeMaxBytesLayer,
   gaugeRowRule,
+  EVERYONE_ID,
+  ORG_ADMIN_ID,
+  PROJECT_LEAD_ID,
+  SUPPORT_ID,
+  TASK_READERS_ID,
   policyDomain,
   refAttribute,
+  role,
+  rolesAndSets,
   rootCreationDomain,
   runtimeValuesLayer,
   statusEnumeration,
@@ -62,7 +69,7 @@ import {
 } from "./fixtures/rights"
 import { kitchenSink } from "./fixtures/kitchen-sink"
 import { loadShapeParsers } from "./fixtures/sql-shape"
-import { uuid } from "./helpers"
+import { metaFiles, project, uuid } from "./helpers"
 
 /**
  * Значення, яких немає в довідниках фікстури A2: `Numeric` з точністю й
@@ -423,6 +430,121 @@ describe("buildRuntimeCatalog", () => {
         table.checks.length +
         table.foreignKeys.length
     )
+  })
+})
+
+describe("roles and rights sets of the catalog", () => {
+  const ADMIN_TITLE = { en: "Organization administrator", uk: "Адміністратор" }
+
+  async function catalogOf(layer: Layer) {
+    const result = await compile(policyDomain(layer))
+    expect(result.diagnostics).toEqual([])
+    return {
+      model: result.model!,
+      runtime: buildRuntimeCatalog(result.model!),
+    }
+  }
+
+  it("lists roles by order then name with levels by id, without a title when none is set", async () => {
+    const { model, runtime } = await catalogOf(rolesAndSets())
+    const scopeKind = model.project.scopeKinds?.find((k) => k.name === "org")
+    expect(runtime.roles?.map((r) => r.name)).toEqual([
+      "Everyone",
+      "OrgAdmin",
+      "OrgMember",
+      "ProjectLead",
+      "Support",
+    ])
+    const byName = new Map(runtime.roles!.map((r) => [r.name, r]))
+    expect(byName.get("Support")).toEqual({
+      id: SUPPORT_ID,
+      name: "Support",
+      level: "global",
+      assignable: true,
+      fullAccess: false,
+    })
+    expect(byName.get("Everyone")?.level).toBe("everyUser")
+    expect(byName.get("OrgAdmin")).toMatchObject({
+      id: ORG_ADMIN_ID,
+      level: { scopeKind: scopeKind?.id },
+      fullAccess: true,
+    })
+    expect(byName.get("ProjectLead")?.level).toEqual({
+      container: expect.any(String),
+    })
+    expect(runtime.roles!.some((r) => "title" in r)).toBe(false)
+    expect(runtime.rightsSets).toEqual([
+      { id: expect.any(String), name: "TaskEditors" },
+      { id: TASK_READERS_ID, name: "TaskReaders" },
+    ])
+    expect(EVERYONE_ID).not.toBe(PROJECT_LEAD_ID)
+  })
+
+  it("sorts by order first, roles without order last, then by name", async () => {
+    const files = rolesAndSets()
+    // `order` і ім'я розходяться: Support (0) і Everyone (1) раніше за решту
+    files[ROLE_FILE("Support")] = role(SUPPORT_ID, "Support", "global", {
+      order: 0,
+    })
+    files[ROLE_FILE("Everyone")] = role(EVERYONE_ID, "Everyone", "everyUser", {
+      order: 1,
+    })
+    const { runtime } = await catalogOf(files)
+    expect(runtime.roles?.map((r) => [r.name, r.order])).toEqual([
+      ["Support", 0],
+      ["Everyone", 1],
+      ["OrgAdmin", undefined],
+      ["OrgMember", undefined],
+      ["ProjectLead", undefined],
+    ])
+  })
+
+  it("carries titles; the client catalog has the same sections; kernelHash and the objects do not change", async () => {
+    const plain = await catalogOf(rolesAndSets())
+    const files = rolesAndSets()
+    files[ROLE_FILE("OrgAdmin")] = role(
+      ORG_ADMIN_ID,
+      "OrgAdmin",
+      { scopeKind: "org" },
+      { fullAccess: true, title: ADMIN_TITLE }
+    )
+    const titled = await catalogOf(files)
+    expect(
+      titled.runtime.roles?.find((r) => r.name === "OrgAdmin")?.title
+    ).toEqual(ADMIN_TITLE)
+    // Назва — метадані проєкту: з нею знімок інший, без неї — той самий, що
+    // й до появи поля (`kernelHash` об'єктів і розділи каталогу не залежать)
+    expect(titled.model.hash).not.toBe(plain.model.hash)
+    expect(plain.model.hash).toBe(plain.runtime.snapshotHash)
+    const client = buildClientCatalog(titled.runtime)
+    expect(client.roles).toEqual(titled.runtime.roles)
+    expect(client.rightsSets).toEqual(titled.runtime.rightsSets)
+    expect(runtimeCatalogSchema.parse(titled.runtime)).toBeDefined()
+    expect(titled.runtime.objects.map((o) => o.kernelHash)).toEqual(
+      plain.runtime.objects.map((o) => o.kernelHash)
+    )
+  })
+
+  it("has no sections in a project without roles and sets", async () => {
+    const result = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+        "catalogs/Item/Item.meta.json": {
+          id: uuid(9901),
+          kind: "Catalog",
+          name: "Item",
+          physicalName: "item",
+          kindLabel: "item",
+          publicRead: "authenticated",
+        },
+      })
+    )
+    expect(result.diagnostics).toEqual([])
+    expect(result.model!.contracts.roles).toEqual([])
+    const runtime = buildRuntimeCatalog(result.model!)
+    expect(runtime.roles).toBeUndefined()
+    expect(runtime.rightsSets).toBeUndefined()
+    expect(buildClientCatalog(runtime)).not.toHaveProperty("roles")
   })
 })
 
@@ -984,14 +1106,14 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
   // (обчислений на коміті до неї). Зміна фікстури чи платформних таблиць
   // знімка (outbox сигналів) чи нові згенеровані одиниці (знімок прав клієнта, оракул сигналу,
   // функції відправки, виклик сигналу в ядрі, тригери сигналу прав, гілки каналів прав
-  // в оракулі, опції оболонки ядра, функція порожності `RichText`), нові контракти (передвизначені рядки до засіву), нормалізовані колонки полів пошуку (і межа їхнього префікса) чи правило ідентичності одиниць (`sql/identity.ts`) змінюють і цей літерал.
+  // в оракулі, опції оболонки ядра, функція порожності `RichText`, факт неявного читання контейнера), нові контракти (передвизначені рядки до засіву), нормалізовані колонки полів пошуку (і межа їхнього префікса), правила тригера ефектів (вставка учасника, спека запрошень §3) чи правило ідентичності одиниць (`sql/identity.ts`) змінюють і цей літерал.
   it("stays outside the canonical snapshot and the hash", async () => {
     const { model: m } = await checksOf(policyDomain(runtimeValuesLayer()))
     expect(m.checkColumns.length).toBeGreaterThan(0)
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "1397d17565c1b55e87e4d2d585086673f60b25785aa35b7089ad3f05651cc21b"
+      "c770389578ca62ea2a17a8be70cbef43c7d256d05ff15c3d50024b65b1a310c9"
     )
   })
 })

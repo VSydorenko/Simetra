@@ -9,6 +9,8 @@ import {
   type MetadataRef,
   type PhysicalTable,
   type CatalogRightsCarrier,
+  type CatalogRightsSet,
+  type CatalogRole,
   type CatalogRightsSubject,
   type RuntimeAttribute,
   type RuntimeCatalog,
@@ -32,7 +34,11 @@ import type {
   CommandReference,
 } from "./catalog-command/contracts"
 import type { CompiledModel, SourceObject } from "./compile"
-import type { CarrierContract, QualifiedName } from "./contracts"
+import type {
+  CarrierContract,
+  CompiledRoleLevel,
+  QualifiedName,
+} from "./contracts"
 import {
   entityFields,
   objectEntity,
@@ -46,6 +52,71 @@ import { carrierColumn } from "./rights/predicates"
 import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
 import { triggeredRelationTable } from "./rights/relation-table"
 import { sha256HexSync } from "./sha256"
+
+/** Рівень ролі контракту як його бачить каталог (спека «Споживач поза монорепо» §5.4). */
+function catalogLevel(level: CompiledRoleLevel): CatalogRole["level"] {
+  switch (level.level) {
+    case "global":
+    case "everyUser":
+      return level.level
+    case "scope":
+      return { scopeKind: level.scopeKindId }
+    case "container":
+      return { container: level.containerId }
+  }
+}
+
+/**
+ * Розділи `roles` і `rightsSets` спільної частини каталогу: назви архетипів
+ * для екрана призначення. Порядок — за `order`, далі за `name`; у проєкті без
+ * ролей чи наборів поля немає. `title` береться з метаданих, а не з
+ * контракту: контракт у знімок не змінюється.
+ */
+function rightsDeclarationsOf(
+  model: CompiledModel
+): Pick<RuntimeCatalog, "roles" | "rightsSets"> {
+  const titleOf = (kind: "Role" | "RightsSet") =>
+    new Map(
+      model.objects
+        .filter((o) => o.kind === kind)
+        .map((o) => [o.id, (o.data as { title?: LocalizedString }).title])
+    )
+  const roleTitles = titleOf("Role")
+  const roles: CatalogRole[] = model.contracts.roles
+    .map((r) => {
+      const title = roleTitles.get(r.roleId)
+      return {
+        id: r.roleId,
+        name: r.name,
+        ...(title === undefined ? {} : { title }),
+        level: catalogLevel(r.assignedOn),
+        ...(r.order === undefined ? {} : { order: r.order }),
+        assignable: r.assignable,
+        fullAccess: r.fullAccess,
+      }
+    })
+    .sort(
+      (a, b) =>
+        (a.order ?? Number.MAX_SAFE_INTEGER) -
+          (b.order ?? Number.MAX_SAFE_INTEGER) || compareStrings(a.name, b.name)
+    )
+  const setTitles = titleOf("RightsSet")
+  const rightsSets: CatalogRightsSet[] = model.objects
+    .filter((o) => o.kind === "RightsSet")
+    .map((o) => {
+      const title = setTitles.get(o.id)
+      return {
+        id: o.id,
+        name: o.name,
+        ...(title === undefined ? {} : { title }),
+      }
+    })
+    .sort((a, b) => compareStrings(a.name, b.name))
+  return {
+    ...(roles.length === 0 ? {} : { roles }),
+    ...(rightsSets.length === 0 ? {} : { rightsSets }),
+  }
+}
 
 /**
  * Каталог рантайму (спека П4 §6.3) — проєкція скомпільованої моделі: лише
@@ -103,6 +174,7 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
       ? { rightsSnapshot: true as const, ...adoptedFactsOf(model) }
       : {}),
     ...(model.project.selfSignUp ? { selfSignUp: true as const } : {}),
+    ...rightsDeclarationsOf(model),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)
       if (contract === undefined) return []

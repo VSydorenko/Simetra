@@ -2157,8 +2157,78 @@ describe("executePlan", () => {
       check_function_bodies: "on",
     }
     expect(seen["plpgsql-check"]).toEqual([revalidation, revalidation])
-    // Режим звіряється лише для встановленого розширення
-    expect(log.indexOf("plpgsql-facts")).toBeGreaterThan(at)
+    // Наявність розширення звіряється й для тимчасового — у фазі 4, до
+    // блокувань і відбитка
+    expect(log.indexOf("plpgsql-facts")).toBeLessThan(at)
+  })
+
+  // Пакета розширення на сервері немає: відмова до блокувань, що називає
+  // розширення, а не сирий `CREATE EXTENSION` чи «ціль змінилася»
+  it.each(["transient", "installed"] as const)(
+    "refuses the plan mode %s when the server does not offer the extension, before the locks",
+    async (mode) => {
+      const { db, log } = fakeDb({
+        plpgsql: { installed: false, available: false },
+      })
+      expect(
+        await executePlan(db, target, { ...plan, plpgsqlCheck: mode }, options)
+      ).toMatchObject({
+        status: "refused",
+        diagnostics: [
+          {
+            code: "apply.extension-unavailable",
+            params: { extension: "plpgsql_check" },
+          },
+        ],
+      })
+      expect(log.some((l) => l.startsWith("LOCK TABLE"))).toBe(false)
+      expect(log.some((l) => l.startsWith("CREATE EXTENSION"))).toBe(false)
+    }
+  )
+
+  it("does not refuse when the extension is installed, though the server no longer offers it", async () => {
+    const { db } = fakeDb({
+      plpgsql: {
+        installed: true,
+        available: false,
+        schema: "ext",
+        schemaUsage: true,
+        functionExecute: true,
+      },
+    })
+    expect(
+      await executePlan(
+        db,
+        target,
+        { ...plan, plpgsqlCheck: "installed" },
+        options
+      )
+    ).toMatchObject({ status: "committed" })
+  })
+
+  // Копія доказу без пакета — не відмова фази 4: план без промоції
+  // попереджає й пропускає перевірку
+  it("leaves a proof copy without the extension to the warning path", async () => {
+    const copy = fakeDb({
+      plpgsql: { installed: false, available: false },
+      fail: (label) =>
+        label.startsWith("CREATE EXTENSION")
+          ? new ApplyDbError("could not open extension control file", "58P01")
+          : undefined,
+    })
+    expect(
+      await executePlan(
+        copy.db,
+        target,
+        { ...plan, plpgsqlCheck: "transient" },
+        { ...options, mode: "proof" }
+      )
+    ).toMatchObject({
+      status: "committed",
+      diagnostics: [
+        { code: "plan.plpgsql-check-unavailable", severity: "warning" },
+      ],
+    })
   })
 
   it("refuses a plpgsql error the steps brought in, with the trigger table", async () => {
