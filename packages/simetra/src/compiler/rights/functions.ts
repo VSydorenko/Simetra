@@ -91,6 +91,7 @@ export const RIGHTS_FUNCTIONS = {
   own: platform("rights_own"),
   dim: platform("rights_dim"),
   container: platform("rights_container"),
+  containerHeld: platform("rights_container_held"),
   hasRight: platform("has_right"),
   require: platform("rights_require"),
   requireScope: platform("rights_require_scope"),
@@ -431,6 +432,7 @@ export function buildRightsUnits(
           body: snapshotDispatcher(which, snapshotSql, liveSql),
         }
       : definer(fn, args, returns, current)
+  const heldObject = param(F.containerHeld, "p_object")
   const declarations: Declaration[] = [
     data(
       F.projection,
@@ -529,6 +531,40 @@ export function buildRightsUnits(
       "SETOF uuid",
       containerBody()
     ),
+    // Контейнери з дієвим призначенням актора (спека прав контейнера §1) —
+    // факт `rights` з тими самими гілками й входами, що `rights_mine`.
+    // Диспетчер plpgsql граф залежностей не читає, тож таблиці входів знімка
+    // — явні ребра.
+    {
+      ...fact(
+        F.containerHeld,
+        [text("p_object")],
+        table(HELD_COLUMNS),
+        "rights",
+        containerHeldBody(
+          snapshotInputs(SNAPSHOT_XID),
+          contracts.rights,
+          heldObject
+        ),
+        containerHeldBody(
+          liveInputs(contracts, physical, attributeCase, LIVE),
+          contracts.rights,
+          heldObject
+        ),
+        containerHeldBody(
+          liveInputs(contracts, physical, attributeCase, CURRENT),
+          contracts.rights,
+          heldObject
+        )
+      ),
+      ...(snapshot
+        ? {
+            requires: [SNAPSHOT_TABLES.typed, SNAPSHOT_TABLES.containers].map(
+              (t): CreationNode => ({ type: "table", ...t })
+            ),
+          }
+        : {}),
+    },
     definer(
       F.hasRight,
       [
@@ -1373,32 +1409,7 @@ export function mineBody(
   const ctes: [string, string, string?][] = [
     ["typed", inputs.typed],
     ["containers", inputs.containers],
-    [
-      "held",
-      // Контейнер — лише в архетипу контейнерного рівня й лише існуючий
-      // контейнер того самого тенанта (спека прав §4.6): inner join, тож `NULL`,
-      // неіснуючий чи чужий контейнер не дає рядка. Вид скоупу контейнера
-      // зіставлено явно з видом скоупу рядка призначення, а не лише через
-      // рівень зберігання архетипу (`typed`): скоуп без виду нічого не
-      // означає (спека прав §5.1). Вид — колонка `scope_kind_id`, а не `storage_id`:
-      // у рядка джерела там id джерела (спека прав §4.7). Позначка видалення
-      // контейнера прав не відкликає (спека прав §4.6): права зникають із вилученням
-      // контейнера.
-      [
-        `SELECT t.storage, t.storage_id, t.scope, NULL::uuid AS container, t.custom_role, t.archetype, t.level, t.level_id`,
-        `FROM typed t`,
-        `WHERE t.level <> 'container'`,
-        `UNION ALL`,
-        `SELECT t.storage, t.storage_id, t.scope, k.container, t.custom_role, t.archetype, t.level, t.level_id`,
-        `FROM typed t`,
-        `JOIN containers k`,
-        `  ON k.level_id = t.level_id`,
-        ` AND k.container = t.container`,
-        ` AND k.scope_kind_id IS NOT DISTINCT FROM t.scope_kind_id`,
-        ` AND k.scope IS NOT DISTINCT FROM t.scope`,
-        `WHERE t.level = 'container'`,
-      ].join("\n"),
-    ],
+    ["held", heldCte()],
     // Дельти — не матеріалізований CTE (спека прав §5.4): гілка `allow` з'єднує їх
     // з призначеннями, і з оцінкою в кілька рядків планувальник бере
     // вкладений цикл, що перечитує матеріалізовані дельти всіх тенантів на
@@ -1481,6 +1492,86 @@ export function mineBody(
       `SELECT r.level, r.level_id, NULL::uuid, NULL::uuid, p.object, p.action, p.extent, p.dimension_id${detail ? `, r.role_id AS role_id, NULL::uuid AS custom_role${via("archetype")}` : ""}`,
       ...everyUserRows(),
       `  AND ${user.user} IS NOT NULL${also("p")}`,
+    ].join("\n")
+  )
+}
+
+/**
+ * Дієві призначення актора з їхнім контейнером (CTE `held`).
+ * Контейнер — лише в архетипу контейнерного рівня й лише існуючий
+ * контейнер того самого тенанта (спека прав §4.6): inner join, тож `NULL`,
+ * неіснуючий чи чужий контейнер не дає рядка. Вид скоупу контейнера
+ * зіставлено явно з видом скоупу рядка призначення, а не лише через
+ * рівень зберігання архетипу (`typed`): скоуп без виду нічого не
+ * означає (спека прав §5.1). Вид — колонка `scope_kind_id`, а не `storage_id`:
+ * у рядка джерела там id джерела (спека прав §4.7). Позначка видалення
+ * контейнера прав не відкликає (спека прав §4.6): права зникають із вилученням
+ * контейнера.
+ *
+ * Одне місце для `rights_mine` і `rights_container_held`: критерій
+ * «має контейнерне призначення» не розходиться з призначеннями, з яких
+ * `rights_mine` рахує права контейнера.
+ */
+function heldCte(): string {
+  return [
+    `SELECT t.storage, t.storage_id, t.scope, NULL::uuid AS container, t.custom_role, t.archetype, t.level, t.level_id`,
+    `FROM typed t`,
+    `WHERE t.level <> 'container'`,
+    `UNION ALL`,
+    `SELECT t.storage, t.storage_id, t.scope, k.container, t.custom_role, t.archetype, t.level, t.level_id`,
+    `FROM typed t`,
+    `JOIN containers k`,
+    `  ON k.level_id = t.level_id`,
+    ` AND k.container = t.container`,
+    ` AND k.scope_kind_id IS NOT DISTINCT FROM t.scope_kind_id`,
+    ` AND k.scope IS NOT DISTINCT FROM t.scope`,
+    `WHERE t.level = 'container'`,
+  ].join("\n")
+}
+
+const HELD_COLUMNS: readonly Column[] = [
+  ["container", "uuid"],
+  ["scope", "uuid"],
+]
+
+const CONTAINER_LABEL_COLUMNS: readonly Column[] = [
+  ["object", "text"],
+  ["level_id", "uuid"],
+]
+
+/**
+ * Контейнери виду з міткою `object`, у яких актор має дієве контейнерне
+ * призначення (спека прав контейнера §1), зі скоупом контейнера. Тіло — над
+ * входами `rights_mine`, а не над її виходом: роль без грантів чи з дельтою
+ * `deny read` рядків прав не дає, а критерій неявного читання — саме
+ * призначення. Мітка зіставляється з id контейнерного об'єкта сталою
+ * генератора: рівень призначення несе id, а не мітку.
+ */
+export function containerHeldBody(
+  inputs: Pick<MineInputs, "typed" | "containers">,
+  rights: readonly RightsContract[],
+  object: string
+): string {
+  const labels = valuesBody(
+    CONTAINER_LABEL_COLUMNS,
+    rights
+      .filter((c) => c.container === true)
+      .map((c) => [c.kindLabel, c.objectId])
+  )
+  return withCtes(
+    [
+      ["typed", inputs.typed],
+      ["containers", inputs.containers],
+      ["held", heldCte()],
+    ],
+    [
+      `SELECT DISTINCT h.container, h.scope`,
+      `FROM held h`,
+      `JOIN (`,
+      indent(labels),
+      `) o ON o.level_id = h.level_id`,
+      `WHERE h.level = 'container'`,
+      `  AND o.object = ${object}`,
     ].join("\n")
   )
 }

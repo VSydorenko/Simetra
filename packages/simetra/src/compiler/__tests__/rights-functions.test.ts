@@ -18,6 +18,7 @@ import {
 import {
   LIVE,
   RIGHTS_FUNCTIONS,
+  containerHeldBody,
   hasRightsFunctions,
   hasVisibleUsers,
   liveInputs,
@@ -321,6 +322,7 @@ const SIGNATURES = [
   "function:simetra.rights_role_grants(text,uuid,uuid,jsonb)",
   "function:simetra.rights_versions()",
   "function:simetra.rights_container(text,text,text,uuid)",
+  "function:simetra.rights_container_held(text)",
   "function:simetra.rights_dim(text,text,uuid)",
   "function:simetra.rights_dimension_values(uuid)",
   "function:simetra.rights_domain()",
@@ -389,6 +391,7 @@ const VARIANTS = [
  */
 const DISPATCHERS = [
   RIGHTS_FUNCTIONS.mine,
+  RIGHTS_FUNCTIONS.containerHeld,
   RIGHTS_FUNCTIONS.myScopes,
   RIGHTS_FUNCTIONS.dimensionValues,
   RIGHTS_FUNCTIONS.scopeSet,
@@ -2005,6 +2008,7 @@ function callsTo(node: unknown, fn: QualifiedName): unknown[][] {
 
 const MINE = "function:simetra.rights_mine()"
 const MINE_PAIR = "function:simetra.rights_mine(text,text)"
+const HELD = "function:simetra.rights_container_held(text)"
 const XID = "txid_current_if_assigned()"
 
 /**
@@ -2118,6 +2122,95 @@ describe("rights functions with an actor snapshot", () => {
       }
       const { granted } = executeGrantees(compiledModel)
       expect(granted.get(RIGHTS_FUNCTIONS.mine.name)).toEqual(setRoles)
+    }
+  })
+
+  // Факт неявного читання контейнера (спека прав контейнера §1): ті самі
+  // гілки й ті самі входи, що в `rights_mine`; диспетчер plpgsql граф не
+  // читає, тож таблиці входів знімка — явні ребра створення.
+  it("dispatches rights_container_held between two generated branches", () => {
+    const api = PROVIDER_API_ROLES.supabase
+    const setRoles = [api.user, api.service, PLATFORM_ROLES.command].sort()
+    const object = `${RIGHTS_FUNCTIONS.containerHeld.name}.p_object`
+    for (const compiledModel of [model, adopted]) {
+      const { contracts, physical } = compiledModel
+      const style = compiledModel.project.naming.attributeCase
+      const unit = signatureUnit(compiledModel, HELD)
+      expectDispatcher(
+        unit,
+        "rights",
+        "TABLE (container uuid, scope uuid)",
+        containerHeldBody(snapshotInputs(XID), contracts.rights, object),
+        containerHeldBody(
+          liveInputs(contracts, physical, style, LIVE),
+          contracts.rights,
+          object
+        )
+      )
+      expect(unit.requires).toEqual([
+        { type: "table", schema: "simetra", name: "rights_tx_typed" },
+        { type: "table", schema: "simetra", name: "rights_tx_containers" },
+      ])
+      expect(
+        executeGrantees(compiledModel).granted.get(
+          RIGHTS_FUNCTIONS.containerHeld.name
+        )
+      ).toEqual(setRoles)
+    }
+  })
+
+  // Критерій — призначення, а не рядки прав (спека прав контейнера §1): тіло
+  // проєктує CTE `held` тих самих входів на контейнер виду з міткою й не
+  // читає ні виходу `rights_mine`, ні проєкції ролей, ні дельт — інакше роль
+  // без грантів чи з `deny read` неявного читання не дала б.
+  it("projects the held assignments of the labelled container kind", () => {
+    const style = model.project.naming.attributeCase
+    const inputs = liveInputs(model.contracts, model.physical, style, LIVE)
+    const expected = [
+      `WITH typed AS (${inputs.typed}),`,
+      `containers AS (${inputs.containers}),`,
+      `held AS (`,
+      `  SELECT t.storage, t.storage_id, t.scope, NULL::uuid AS container, t.custom_role, t.archetype, t.level, t.level_id FROM typed t WHERE t.level <> 'container'`,
+      `  UNION ALL`,
+      `  SELECT t.storage, t.storage_id, t.scope, k.container, t.custom_role, t.archetype, t.level, t.level_id FROM typed t`,
+      `  JOIN containers k ON k.level_id = t.level_id AND k.container = t.container AND k.scope_kind_id IS NOT DISTINCT FROM t.scope_kind_id AND k.scope IS NOT DISTINCT FROM t.scope`,
+      `  WHERE t.level = 'container'`,
+      `)`,
+      `SELECT DISTINCT h.container, h.scope`,
+      `FROM held h`,
+      `JOIN (SELECT object, level_id FROM (VALUES ('project'::text, '${PROJECT_ID}'::uuid)) AS v(object, level_id)) o ON o.level_id = h.level_id`,
+      `WHERE h.level = 'container' AND o.object = x.o`,
+    ].join("\n")
+    expect(
+      tree(containerHeldBody(inputs, model.contracts.rights, "x.o"))
+    ).toEqual(tree(expected))
+    // `held` — той самий CTE, з якого `rights_mine` рахує права контейнера.
+    const held = nodes(
+      tree(containerHeldBody(inputs, model.contracts.rights, "x.o")),
+      "CommonTableExpr"
+    ).find((cte) => (cte as { ctename: string }).ctename === "held")
+    expect(withoutLocations((held as { ctequery: unknown }).ctequery)).toEqual(
+      cteQuery(model, "held")
+    )
+    const unit = signatureUnit(model, HELD)
+    for (const query of dispatcherQueries(unit.sql)) {
+      const calls = nodes(tree(query), "FuncCall").map((c) =>
+        (c as { funcname: { String: { sval: string } }[] }).funcname
+          .map((n) => n.String.sval)
+          .join(".")
+      )
+      for (const fn of [
+        RIGHTS_FUNCTIONS.mine,
+        RIGHTS_FUNCTIONS.mineLive,
+        RIGHTS_FUNCTIONS.projection,
+        RIGHTS_FUNCTIONS.domain,
+      ])
+        expect(calls, query).not.toContain(`${fn.schema}.${fn.name}`)
+      const relations = nodes(tree(query), "RangeVar").map(
+        (r) => (r as { relname: string }).relname
+      )
+      expect(relations).not.toContain("rights_tx_deltas")
+      expect(relations).not.toContain("org_roles_delta")
     }
   })
 
@@ -2314,6 +2407,30 @@ describe("rights functions with an actor snapshot", () => {
     expect(snapshotReaders.map((u) => u.identity)).toEqual([])
     for (const access of plain.contracts.access)
       if (access.scope !== undefined) expect(access.scope.verbatim).toBe(false)
+  })
+
+  // Без довідників прав знімка немає: одне живе тіло для поточного
+  // користувача, без ребер до таблиць знімка.
+  it("renders rights_container_held as a single live body without rights catalogs", () => {
+    const unit = signatureUnit(plain, HELD)
+    expect(routineLanguage(unit.tree as never)).toBe("sql")
+    expect(option(unit, "security")?.Boolean?.boolval).toBe(true)
+    expect(unit.requires).toBeUndefined()
+    const style = plain.project.naming.attributeCase
+    expect(bodyTree(unit)).toEqual(
+      tree(
+        containerHeldBody(
+          // Поточний користувач — з публічною «мої скоупи», як у
+          // `rights_mine` без знімка.
+          liveInputs(plain.contracts, plain.physical, style, {
+            ...LIVE,
+            scopes: "simetra.rights_my_scopes()",
+          }),
+          plain.contracts.rights,
+          `${RIGHTS_FUNCTIONS.containerHeld.name}.p_object`
+        )
+      )
+    )
   })
 
   // Читання без xid не видає xid — у функціях фактів лише
