@@ -63,7 +63,7 @@
 | Р-К1-4 | `rights_container_held(p_object)` — гілки знімка й жива, як `rights_mine`: тіло над `MineInputs` (`liveInputs`/`snapshotInputs`, `compiler/rights/functions.ts`, `actor-snapshot.ts`), проєкція CTE `held` з `mineBody` (призначення рівня контейнера ⨝ наявні контейнери того самого тенанта й виду скоупу) на `container`, з фільтром мітки об'єкта; повертає `(container, scope)`, а предикат бере `ARRAY(SELECT (simetra.rights_container_held(<мітка>)).container)` — некорельована форма спеки прав контейнера §1 (поле рядка функції, без колонки псевдоніма), а знімок клієнта бере й `scope` з тієї самої функції. Не читає виходу `rights_mine()`. Ім'я — у `RIGHTS_FUNCTIONS`; нове читання таблиць факту `rights` реєструє `snapshot-sources.ts` | спека прав контейнера §1 (сигнатура й форма предиката) — task 0 |
 | Р-К1-5 | Предикат неявного читання — новий вид обсягу `RightsPredicate` (мітка `as_container`) лише для дії `read` і лише для основної таблиці довідника з `rightsContainer`; ТЧ і частини його не отримують. Мітку читають політика (`access-units.ts`, `<t>_read_as_container`) і пояснення (`explain-units.ts`, `predicateRow`), тож імена рівні. Гейт `rights.actions` у `buildAccessUnits` — дії виду, не гранти, тож роль без грантів політику має | немає |
 | Р-К1-6 | T0: `containerBinding` — окрема схема з одним `elementNameSchema`; `rightsCarrierSchema` лишається для `ownership`; JSON-схеми (`packages/simetra/schemas/*.schema.json`) перегенеровуються | немає |
-| Р-К1-7 | Один граф прив'язок видів (`compiler/rights/carriers.ts`): для кожного об'єкта з `containerBinding` — реквізит, ціль, кінцевий контейнер і кінцева колонка прямої прив'язки, або позначка циклу. Будується з індексу посилань стадії 2; читають стадія 3 (`addCarrierCopies`, `compiler/stages/model.ts`), стадія 4 (`checkBinding`, `checks.ts`) і контракт (`contracts.ts`: `binding.containerId` — кінцевий контейнер, `carrier.via` — ціль і її носій). Стадія 3 на циклі й нижче за ним копій не будує (стадія 4 звітує), тож `carrierBackfillStatements` не кидає `internal` | немає |
+| Р-К1-7 | Ланцюжок прив'язки виводиться один раз — у стадії 3: `bindingChain` (`compiler/rights/carriers.ts`) кличе лише `bindingCopy` стадії 3 (`compiler/stages/model.ts`), і ланцюжок (кроки — реквізит і ціль, кінцевий контейнер, або невдача з позначкою циклу) записано за id об'єкта в `ModelStageResult.bindings`. Стадія 4 (`checkBinding`, `checkCarrierCopies`, `checks.ts`) і контракт (`bindingContract`: `binding.containerId` — кінцевий контейнер, `carrier.via` — ціль і її носій) лише відображають імена з цього запису; другого резолвера немає. Будь-який цикл графа видів, зокрема два контейнери, прив'язані один до одного, — `rights.container-binding-cycle` на кожному виді циклу. Стадія 3 на циклі й нижче за ним копій не будує (стадія 4 звітує), тож `carrierBackfillStatements` не кидає `internal` | немає |
 | Р-К1-8 | Тригер переприв'язування — на таблиці кожного виду, що має ланцюжкових нащадків (не контейнера: ланцюжок кінчається на першому контейнері). Ім'я — `makeObjectName(<таблиця>, —, "simetra_carriers_bnd")` у `carrierTriggerNames`: мітка тієї самої довжини, що `simetra_carriers_out`, тож префікс таблиці однаковий, а `bnd` < `out`; наявні імена не змінюються. Перевірка — `rights_container('update', <вид>, 'any')` і множина скоупів рівня скоупу з правом `update@any` (`rights_any`), обидві — права початку транзакції; відмова — тим самим будівником, що `rights_require` (`require-units.ts`), код `command.forbidden`/`no-right` з міткою виду-нащадка. Список видів-нащадків — факт компіляції (транзитивне замикання графа Р-К1-7) | спека прав контейнера §2 (ім'я тригера `<t>_simetra_carriers_bnd`) — task 0 |
 | Р-К1-9 | `heldContainers` у `rights_client_snapshot` будується за мітками контейнерних об'єктів контракту, порядок `object, container`; анонімна гілка дає `[]`. SQL-поле й сувора схема T0 (`model/runtime/rights-snapshot.ts`) — в одному PR (частина D) | немає |
 | Р-К1-10 | Стелі агента (`<t>_agent`, Рх12) в коді ще немає: К1 її не будує; як `RESTRICTIVE` вона діятиме й на `read_as_container`, а тест належить блоку act-as | спека прав контейнера §4 (тест стелі — блоку act-as) — task 0 |
@@ -144,6 +144,7 @@
 - **Файли:** `model/schemas/rights.ts`, `catalog.ts`, `document.ts` (Р-К1-6), читачі типу прив'язки (`model/kinds/standard.ts`, `compiler/rights/facts.ts` — `bindingOf` повертає ім'я реквізиту), `model/__tests__/rights-schemas.test.ts`, `kind-schemas.test.ts`; кожна фікстура з формою-шляхом — `grep -rn 'containerBinding: \[' packages` і `grep -rn '"containerBinding": \[' packages template` — переписується на ланцюжок (проміжний об'єкт отримує власний `containerBinding` і з ним політики контейнера; змінені знімки — переліком у звіті)
 - **Готово, коли:** unit T0: форма-шлях — помилка схеми; перегенеровані JSON-схеми без шляху
 - **Після:** 2
+- **Виконано:** задачі 3 і 4 — одна група комітів: схема без форми-шляху не компілюється без графа задачі 4
 - **Команда:** `run-tests unit --changed`
 
 ### Задача 4. Граф прив'язок і діагностики
@@ -151,6 +152,7 @@
 - **Файли:** `compiler/rights/carriers.ts` (Р-К1-7), `checks.ts` (`checkBinding`: ціль — контейнер чи об'єкт з `containerBinding`), `contracts.ts`, `expand.ts` (контейнерна роль бачить вид через кінцевий контейнер), `compiler/diagnostics.ts`, `messages.ts` (`rights.container-binding-cycle`; оновлені текст і підказка `rights.container-target`)
 - **Готово, коли:** unit T1 (`rights-container.test.ts`): цикл двох видів і посилання на себе — `rights.container-binding-cycle`, компіляція завершується; ціль без прив'язки — `rights.container-target`; контейнерна роль на рівні 3 ланцюжка дає грант; ланцюжок кінчається на першому контейнері
 - **Після:** 3
+- **Виконано:** разом із задачею 3; копії ланцюжка стадії 3 збудовано тут
 - **Команда:** `run-tests unit --changed`
 
 ### Задача 5. Копії ланцюжка
@@ -158,6 +160,7 @@
 - **Файли:** `compiler/stages/model.ts` (`addCarrierCopies`: копії в порядку графа, ім'я за Р-К1-3), `compiler/rights/carrier-units.ts` (без нового механізму), `schema/apply/carrier-backfill.ts`
 - **Готово, коли:** unit: імена копій рівнів 2…5 ≤ 63 байти й не залежать від глибини (зокрема з довгими реквізитами); рівень 2 — те саме ім'я, що копія шляху; знімок одиниць тригерів для ланцюжка з трьох рівнів; кроки даних плану в порядку рівнів. DB (новий `test/db/container-chain.db.test.ts`): ланцюжок контейнер → проєкт → задача → коментар; власник ролі в контейнері читає коментар за копією; І6; І7 двома сесіями; заповнення наповненої таблиці при додаванні ланцюжка (`carrier-backfill.db.test.ts` designer — випадок ланцюжка)
 - **Після:** 4
+- **Виконано:** лише тести — копії задачі 4 вже відповідають Р-К1-3
 - **Команда:** `run-tests unit --changed`; `run-tests db --filter container-chain`; `run-tests db --filter carrier-backfill`
 
 ### Задача 6. Гейт планів, бенчмарк, скіл
@@ -197,8 +200,9 @@
   SHARE` вставки раніше — `UPDATE` цілі чекає її `COMMIT`, а наступний
   оператор каскаду в `READ COMMITTED` бачить зафіксований рядок; `UPDATE`
   раніше — `FOR SHARE` чекає й читає нову версію (спека прав §5.2).
-- *Ціна читання* стала за глибиною: `копія = ANY(контейнери)` за індексом
-  копії (скоуп першим); тримає гейт задачі 6.
+- *Ціна читання* стала за глибиною: межа скоупу обмежує читання індексом
+  зі скоупом першим (копія — у межах скоупу; окремий індекс носія не
+  потрібен, спека прав §5.4); тримає гейт задачі 6.
 - *Ціна запису.* Вставка — один `FOR SHARE` цілі на будь-якій глибині;
   переприв'язування рядка рівня k переписує копії всіх нащадків нижче в
   тій самій транзакції, по одному `UPDATE` за індексом FK на рівень. Межі —
