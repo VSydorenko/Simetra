@@ -252,6 +252,15 @@ export function rightsPredicates(
 }
 
 /**
+ * Чи судить предикат сам рядок, а не грант: неявне читання рядка контейнера
+ * (спека прав контейнера §1). Перевірка без рядка — право без рядка й
+ * `rights_require` без цілі — його не містить. Одне визначення для обох, тож
+ * правило не розійдеться.
+ */
+export const judgedByRow = (predicate: RightsPredicate): boolean =>
+  predicate.extent === "as_container"
+
+/**
  * The row-free form of an action's right (P4-B spec §8.3): the grant part of
  * each scope-level predicate of `rightsPredicates` — the scope sets of `any`,
  * `own` and a dimension, or `has_right` with the same extents for an unscoped
@@ -276,7 +285,7 @@ export function rowFreeGrants(
     // Неявне читання дає лише `SELECT` власного рядка контейнера (спека прав
     // контейнера §5), а не цілий скоуп: право без рядка його не містить.
     if (
-      predicate.extent === "as_container" ||
+      judgedByRow(predicate) ||
       (typeof predicate.extent !== "string" && "container" in predicate.extent)
     )
       continue

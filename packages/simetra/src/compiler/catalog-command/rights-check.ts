@@ -1,6 +1,7 @@
 import type { ObjectTable } from "simetra/model"
 import type { RightsContract } from "../contracts"
 import {
+  judgedByRow,
   renderCondition,
   rightsPredicates,
   type PredicateDml,
@@ -23,7 +24,8 @@ export type RowQualifier = string
  * булева форма, що й політика `INSERT` кореня (спека прав §5.2). Один рядок —
  * AND умов одного предиката. `rowless` — перевірка без рядка (об'єкт без
  * носіїв): неявне читання контейнера судить сам рядок (спека прав контейнера
- * §1), тож його предиката там немає, як і в праві без рядка (`rowFreeGrants`).
+ * §1), тож його предиката там немає — те саме правило `judgedByRow`, що й у
+ * праві без рядка (`rowFreeGrants`).
  */
 export function rightsCheckPredicates(
   contract: RightsContract,
@@ -34,7 +36,7 @@ export function rightsCheckPredicates(
   rowless = false
 ): string[] {
   return rightsPredicates(contract, action, main, main, dml)
-    .filter((predicate) => !(rowless && predicate.extent === "as_container"))
+    .filter((predicate) => !(rowless && judgedByRow(predicate)))
     .map((predicate) =>
       predicate.conditions.map((c) => renderCondition(c, row)).join(" AND ")
     )
