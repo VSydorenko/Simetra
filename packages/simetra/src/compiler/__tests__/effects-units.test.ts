@@ -16,6 +16,7 @@ import {
   COMMENT_TABLE,
   CHECKLIST_TABLE,
   HOURS_TABLES,
+  INVITATIONS,
   RATE_TABLE,
   REASSIGN_ACTION_ID,
   REGION_FILE,
@@ -302,6 +303,31 @@ describe("buildEffectsUnits", () => {
       ])
     )
   })
+
+  // Спека запрошень §3, §4: вставка учасника під командою — лише порожнім чи
+  // актором на будь-якому довіднику членства; видалення лише запрошення — там,
+  // де вид має запрошення й відкрите ядро `delete`.
+  it.each([
+    ["without invitations", [], false],
+    ["with invitations", [INVITATIONS], true],
+  ] as const)(
+    "membership insert and delete rules %s",
+    async (_, layers, deletes) => {
+      const result = await compileRights(policyDomain(writeRoles(), ...layers))
+      expectClean(result)
+      const conditions = bodyShape(fnOf(result.model!, "org_member").sql)
+        .flatMap((statement) => statement.expressions)
+        .filter((expression) => expression.role === "condition")
+        .map((expression) => expression.tree)
+      const insert = tree(
+        "SELECT TG_OP = 'INSERT' AND NEW.user_id IS DISTINCT FROM (SELECT simetra.current_user_id()) AND NEW.user_id IS NOT NULL"
+      )
+      const remove = tree("SELECT TG_OP = 'DELETE' AND OLD.user_id IS NOT NULL")
+      expect(conditions).toContainEqual(insert)
+      if (deletes) expect(conditions).toContainEqual(remove)
+      else expect(conditions).not.toContainEqual(remove)
+    }
+  )
 
   it("the registry and the contract forms of writing by command agree", async () => {
     // Стадія 4 судить за реєстром (`writesByCommand`), генератори — за

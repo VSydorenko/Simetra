@@ -9,6 +9,7 @@ import {
 import { expandedProjection } from "../rights/functions"
 import {
   GRANT_FILE,
+  INVITATIONS,
   MEMBER_FILE,
   PROJECT_CATALOG_FILE,
   ORG_ADMIN_ID,
@@ -29,10 +30,6 @@ import {
 import { uuid } from "./helpers"
 
 const ACCEPT = "acceptInvitation"
-
-const INVITATIONS: Layer = {
-  [PROJECT_FILE]: { invitations: { expiresInHours: 72 } },
-}
 
 // Прийняте джерело контейнерних призначень виду `org`: призначення виду
 // пише застосунок, тож запрошень на ньому немає (спека запрошень §1).
@@ -367,13 +364,15 @@ describe("rights.invitations-unused", () => {
   })
 })
 
-// Проєкт з довідником членства без ключа `invitations` має той самий знімок і
-// ядро, що до механізму запрошень (спека запрошень §1): літерали обчислено на
-// коді BASE bd2da081. Зміна фікстури прав змінює й їх.
-it("a membership project without invitations keeps its hash and kernelHash", async () => {
+// Сам ключ `invitations` нічого не змінює: без нього на довіднику членства
+// немає ні дії `acceptInvitation`, ні `delete`, тож ядро те саме, що до
+// механізму запрошень (спека запрошень §1). Правило вставки учасника (спека
+// запрошень §3) діє на весь проєкт, тож хеш моделі зсунувся раз — разом із
+// тригером ефектів. Зміна фікстури прав змінює обидва літерали.
+it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "43c01b5c33f135236e8f554e872b850b9a7b8b4eb779b9ca201fab7d098eb375"
+    "c26b6a636aef0ce7bbd3e4480148725c13d9db1a0baded51bc63ea0fcdc4542d"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"
