@@ -996,7 +996,7 @@ export function publicationReferences(obj: {
 
 /** Носій `containerBinding` об'єкта (прив'язка до контейнера прав). */
 export function bindingReferences(
-  obj: CarrierHost & { containerBinding?: RightsCarrier },
+  obj: CarrierHost & { containerBinding?: string },
   standard: readonly StandardColumnDef[]
 ): FoundElementReference[] {
   return obj.containerBinding === undefined

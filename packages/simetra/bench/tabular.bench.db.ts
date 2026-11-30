@@ -18,8 +18,12 @@ import { createCommandRuntime, fromPgPool, readRoleOf } from "simetra/server"
 import {
   GAUGE_FILE,
   GAUGE_WRITER_ID,
+  REPLY_TABLE,
+  compileRights,
+  containerChain,
   policyDomain,
   runtimeValuesLayer,
+  withRoles,
 } from "../src/compiler/__tests__/fixtures/rights"
 import { uuid } from "../src/compiler/__tests__/helpers"
 import {
@@ -30,6 +34,13 @@ import {
   setLocalSetting,
   loginUrl,
 } from "../test/db/connection"
+import {
+  deploy,
+  describeTransaction,
+  inMaintenance,
+  insert,
+  profileLayer,
+} from "../test/db/rights-seed"
 
 /**
  * Бенчмарк ТЧ: чи лишається `TABULAR_LINES_MAX`
@@ -361,4 +372,89 @@ describe("tabular section limit", () => {
         `operation ${top.operationBytes <= BYTES_MAX ? "<=" : ">"} 3 MiB; card ${top.cardBytes <= BYTES_MAX ? "<=" : ">"} 3 MiB\n`
     )
   })
+})
+
+/** Розгалуження нащадків: коментарів на задачу, відповідей на коментар. */
+const FAN_OUT = [10, 100, 1_000]
+const REPLIES_PER_COMMENT = 5
+/** Копії ланцюжка рівнів 2 і 3 (Р-К1-3): колонка реквізиту й кінцева колонка. */
+const COMMENT_COPY = "task_id_project_id"
+const REPLY_COPY = "comment_id_project_id"
+
+/**
+ * Ціна запису ланцюжка прив'язок до контейнера (спека прав контейнера §2):
+ * переприв'язування рядка рівня 1 (`task.project_id`) переписує копії всіх
+ * нащадків на двох рівнях, по одному `UPDATE` за індексом FK на рівень.
+ * Міряється час `UPDATE` задачі разом з каскадом у транзакції, що не
+ * комітиться: база спільна, а відкат лишає стек чистим.
+ */
+describe("container chain rebinding", () => {
+  const tx = describeTransaction()
+  afterAll(() => tx.close())
+
+  it("measures the copy cascade of a level-1 rebind", async () => {
+    const result = await compileRights(
+      withRoles(profileLayer(), containerChain())
+    )
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const client = await tx.open()
+    await deploy(client, result.model!)
+    const org = randomUUID()
+    const projects = [randomUUID(), randomUUID()]
+    await insert(client, "organization", { id: org })
+    for (const id of projects)
+      await insert(client, "project", { id, org_id: org })
+
+    const lines: string[] = []
+    for (const comments of FAN_OUT) {
+      const task = randomUUID()
+      await insert(client, "task", {
+        id: task,
+        org_id: org,
+        date: new Date(),
+        project_id: projects[0],
+      })
+      await client.query(
+        `INSERT INTO public.task_comment (id, org_id, task_id)
+         SELECT gen_random_uuid(), $1, $2 FROM generate_series(1, $3)`,
+        [org, task, comments]
+      )
+      await client.query(
+        `INSERT INTO public.${REPLY_TABLE} (id, org_id, comment_id)
+         SELECT gen_random_uuid(), $1, c.id FROM public.task_comment c
+         CROSS JOIN generate_series(1, $3) WHERE c.task_id = $2`,
+        [org, task, REPLIES_PER_COMMENT]
+      )
+      await client.query("ANALYZE public.task_comment, public.reply")
+      const times: number[] = []
+      // Перший прогін — прогрів; далі по колу між двома проєктами.
+      for (let round = 0; round <= RUNS; round++) {
+        const target = projects[(round + 1) % 2]!
+        const started = performance.now()
+        await inMaintenance(client, async () => {
+          await client.query(
+            "UPDATE public.task SET project_id = $2 WHERE id = $1",
+            [task, target]
+          )
+        })
+        const elapsed = performance.now() - started
+        if (round > 0) times.push(elapsed)
+        const { rows } = await client.query<{ n: number }>(
+          `SELECT (SELECT count(*) FROM public.task_comment WHERE task_id = $1 AND ${COMMENT_COPY} = $2)::int
+                + (SELECT count(*) FROM public.${REPLY_TABLE} r JOIN public.task_comment c ON c.id = r.comment_id
+                   WHERE c.task_id = $1 AND r.${REPLY_COPY} = $2)::int AS n`,
+          [task, target]
+        )
+        expect(rows[0]!.n, "every descendant copy follows the rebind").toBe(
+          comments * (1 + REPLIES_PER_COMMENT)
+        )
+      }
+      lines.push(
+        `comments=${comments} replies=${comments * REPLIES_PER_COMMENT} rebind median=${ms(median(times))} p90=${ms(p90(times))}`
+      )
+    }
+    process.stderr.write(
+      `\ncontainer chain rebind bench\n${lines.join("\n")}\n`
+    )
+  }, 300_000)
 })

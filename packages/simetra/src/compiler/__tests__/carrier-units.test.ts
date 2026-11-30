@@ -14,10 +14,12 @@ import {
   COMMENT_FILE,
   authorCarrier,
   compileRights,
+  containerChain,
   policyDomain,
   rightsFiles,
   scopeRootCarrier,
   singleTenantRights,
+  withRoles,
   writeRoles,
 } from "./fixtures/rights"
 import {
@@ -253,6 +255,111 @@ describe("buildCarrierUnits", () => {
 
   it("renders nothing for a table without copies", async () => {
     expect(carriers((await compileRights(rightsFiles())).model!)).toEqual([])
+  })
+
+  // Спека прав контейнера §2: копія ланцюжка — той самий механізм, що копія
+  // шляху; кожен рівень виводить копію з рівня вище й поширює на нижчий.
+  it("a chain of three copy levels: each derives from the level above and propagates to the one below", async () => {
+    const model = (await compileRights(withRoles(containerChain()))).model!
+    expect(
+      carriers(model)
+        .filter((u) => u.class !== "grant")
+        .map((u) => u.identity)
+    ).toEqual([
+      "function:public.note_simetra_carriers()",
+      "function:public.reply_simetra_carriers()",
+      "function:public.reply_simetra_carriers_out()",
+      "function:public.task_comment_simetra_carriers()",
+      "function:public.task_comment_simetra_carriers_out()",
+      "function:public.task_simetra_carriers_out()",
+      "trigger:public.note.note_simetra_carriers",
+      "trigger:public.reply.reply_simetra_carriers",
+      "trigger:public.reply.reply_simetra_carriers_out",
+      "trigger:public.reply.reply_simetra_carriers_out_insert",
+      "trigger:public.task.task_simetra_carriers_out",
+      "trigger:public.task.task_simetra_carriers_out_insert",
+      "trigger:public.task_comment.task_comment_simetra_carriers",
+      "trigger:public.task_comment.task_comment_simetra_carriers_out",
+      "trigger:public.task_comment.task_comment_simetra_carriers_out_insert",
+    ])
+    // Рівень `table` читає `read` рядка `source` через `through` у копію `copy`.
+    const levels = [
+      ["task_comment", "task", "task_id", "task_id_project_id", "project_id"],
+      [
+        "reply",
+        "task_comment",
+        "comment_id",
+        "comment_id_project_id",
+        "task_id_project_id",
+      ],
+      [
+        "note",
+        "reply",
+        "reply_id",
+        "reply_id_project_id",
+        "comment_id_project_id",
+      ],
+    ] as const
+    for (const [table, source, through, copy, read] of levels) {
+      const from = `FROM public.${source} s WHERE s.org_id = NEW.org_id AND s.id = NEW.${through}`
+      expect(
+        unit(model, `trigger:public.${table}.${table}_simetra_carriers`).tree
+      ).toEqual(
+        tree(
+          `CREATE TRIGGER ${table}_simetra_carriers BEFORE INSERT OR UPDATE ON public.${table} FOR EACH ROW EXECUTE FUNCTION public.${table}_simetra_carriers();`
+        )
+      )
+      expect(
+        bodyShape(
+          unit(model, `function:public.${table}_simetra_carriers()`).sql
+        )
+      ).toEqual(
+        bodyShape(
+          expectedFunction(
+            `public.${table}_simetra_carriers`,
+            [
+              "BEGIN",
+              `  IF TG_OP = 'INSERT' OR NEW.org_id IS DISTINCT FROM OLD.org_id OR NEW.${through} IS DISTINCT FROM OLD.${through} THEN`,
+              `    SELECT s.${read} INTO NEW.${copy} ${from} FOR SHARE;`,
+              "  ELSE",
+              `    IF NEW.${copy} IS DISTINCT FROM OLD.${copy} THEN`,
+              `      SELECT s.${read} INTO NEW.${copy} ${from};`,
+              "    END IF;",
+              "  END IF;",
+              "  RETURN NEW;",
+              "END",
+            ].join("\n")
+          )
+        )
+      )
+      // Поширення — на джерелі: умова за колонкою, яку читає копія рівня.
+      expect(
+        unit(model, `trigger:public.${source}.${source}_simetra_carriers_out`)
+          .tree
+      ).toEqual(
+        tree(
+          `CREATE TRIGGER ${source}_simetra_carriers_out AFTER UPDATE ON public.${source} FOR EACH ROW WHEN (OLD.${read} IS DISTINCT FROM NEW.${read}) EXECUTE FUNCTION public.${source}_simetra_carriers_out();`
+        )
+      )
+      expect(
+        bodyShape(
+          unit(model, `function:public.${source}_simetra_carriers_out()`).sql
+        )
+      ).toEqual(
+        bodyShape(
+          expectedFunction(
+            `public.${source}_simetra_carriers_out`,
+            [
+              "BEGIN",
+              `  UPDATE public.${table} d SET ${copy} = NEW.${read}`,
+              `    WHERE d.org_id = NEW.org_id AND d.${through} = NEW.id AND (d.${copy} IS DISTINCT FROM NEW.${read});`,
+              "  RETURN NULL;",
+              "END",
+            ].join("\n")
+          )
+        )
+      )
+    }
   })
 
   it("carrier and effects function names of long tables with a common start do not collide", async () => {

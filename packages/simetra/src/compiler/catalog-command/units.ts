@@ -47,6 +47,10 @@ import {
 } from "../rights/invitation-put-units"
 import { invitationIssueFunctionName } from "../rights/invitation-names"
 import {
+  INVITATION_ACCEPT_FUNCTION,
+  invitationAcceptFunction,
+} from "../rights/invitation-accept-units"
+import {
   rootCreatorFunction,
   rootCreatorFunctionName,
   type RootCreatorFacts,
@@ -238,10 +242,24 @@ export function buildCatalogCommandUnits(
       input.physical,
       input.attributeCase
     )
+    // Прийняття (спека запрошень §5) — теж одна функція на проєкт, гілка
+    // на кожен вид; кличе її T3 у власній транзакції команди.
+    const accept = invitationAcceptFunction(
+      invitations.map((i) => i.facts),
+      contracts,
+      input.physical,
+      input.attributeCase
+    )
     units.push(
       put(sql, bodyRequires(sql, { ...input, units: input.units })),
       ...executeGrants(
         `${relation(INVITATION_PUT_FUNCTION)}(uuid, bytea)`,
+        ["command"],
+        provider
+      ).map((grant) => put(grant)),
+      put(accept, bodyRequires(accept, { ...input, units: input.units })),
+      ...executeGrants(
+        `${relation(INVITATION_ACCEPT_FUNCTION)}(bytea)`,
         ["command"],
         provider
       ).map((grant) => put(grant))

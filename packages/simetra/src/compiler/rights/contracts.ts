@@ -29,8 +29,14 @@ import {
 import { compareStrings, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
 import { type ResolvedReference } from "../stages/identity"
-import { elementColumns, kindLabelOf, membershipUserOf } from "../stages/model"
 import {
+  elementColumns,
+  kindLabelOf,
+  membershipUserOf,
+  type ModelStageResult,
+} from "../stages/model"
+import {
+  bindingContract,
   carrierTarget,
   elementField,
   resolveCarrier,
@@ -96,19 +102,21 @@ export function rightsContracts(
   objects: readonly ParsedObject[],
   references: readonly ResolvedReference[],
   physical: PhysicalSnapshot,
-  project: Project
+  project: Project,
+  bindings: ModelStageResult["bindings"]
 ): RightsContract[] {
   const ctx = carrierContext({ objects, references, physical, project })
   const memberships = invitationMemberships(objects, references, project)
   return objects
     .filter((object) => KIND_REGISTRY[object.kind].rightsExtents.length > 0)
-    .map((object) => rightsContract(object, ctx, memberships))
+    .map((object) => rightsContract(object, ctx, bindings, memberships))
     .sort((a, b) => compareStrings(a.objectId, b.objectId))
 }
 
 function rightsContract(
   object: ParsedObject,
   ctx: CarrierContext,
+  bindings: ModelStageResult["bindings"],
   memberships: ReadonlySet<string>
 ): RightsContract {
   const { references, physical } = ctx
@@ -194,19 +202,13 @@ function rightsContract(
             carrier.via === undefined && carrier.value === authorColumn
         )?.value
       : undefined
-  const bindingCarrier = bindingOf(object)
+  // Контейнер прив'язки — кінцевий у ланцюжку (Р-К1-7): контейнерна роль
+  // бачить вид через нього, а носій рядка — колонка чи копія прив'язки.
   let binding: RightsContract["binding"]
-  if (bindingCarrier !== undefined) {
-    const resolved = resolveCarrier(
-      object,
-      bindingCarrier,
-      { pointer: "/containerBinding", field: "containerBinding" },
-      ctx
-    )
-    if (!resolved.ok) throw new Error("internal: unchecked rights carrier")
-    binding = {
-      containerId: must(carrierTarget(resolved.terminal).id),
-      carrier: resolved.contract,
+  if (bindingOf(object) !== undefined) {
+    binding = bindingContract(bindings.get(objectId), ctx.physical)
+    if (binding === undefined) {
+      throw new Error("internal: unchecked container binding")
     }
   }
   const access = accessOf(object).map((mapping, index) => {

@@ -103,6 +103,7 @@ export {
   accessSchema,
   assignedOnSchema,
   assignmentSourceSchema,
+  containerBindingSchema,
   customActionSchema,
   customActionsSchema,
   extentSchema,

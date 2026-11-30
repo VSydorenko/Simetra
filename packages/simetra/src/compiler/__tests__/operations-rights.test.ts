@@ -101,7 +101,7 @@ function allRights(): Map<string, string> {
     },
     [COMMENT_FILE]: {
       ownership: [["task", "assignee"]],
-      containerBinding: ["task", "project"],
+      containerBinding: "task",
     },
   })
 }
@@ -262,10 +262,8 @@ describe("designer operations over rights fields", () => {
 
     const project = await renamed(allRights(), element("project"), "workspace")
     expect(json(project, TASK_FILE).containerBinding).toBe("workspace")
-    expect(json(project, COMMENT_FILE).containerBinding).toEqual([
-      "task",
-      "workspace",
-    ])
+    // Коментар прив'язаний ланцюжком через задачу: реквізиту задачі не називає.
+    expect(json(project, COMMENT_FILE).containerBinding).toBe("task")
 
     const column = await renamed(
       adoptedMembership(),
@@ -315,10 +313,9 @@ describe("designer operations over rights fields", () => {
     expect(await roles({ kind: "Catalog", name: "Project" })).toContain(
       "attribute.ref"
     )
-    // Реквізит-контейнер тримає прив'язка задачі, а через шлях — і коментаря.
-    expect(await roles(element("project"))).toEqual(
-      expect.arrayContaining(["rights.carrier", "rights.carrierPath"])
-    )
+    // Реквізит-контейнер тримає лише прив'язка задачі: коментар прив'язаний
+    // ланцюжком через задачу, а не шляхом до її реквізиту.
+    expect(await roles(element("project"))).toEqual(["rights.carrier"])
     expect(await roles(element("assignee"))).toEqual(
       expect.arrayContaining([
         "rights.carrier",

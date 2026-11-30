@@ -12,6 +12,7 @@ import {
   accessMappingSchema,
   assignedOnSchema,
   assignmentSourceSchema,
+  containerBindingSchema,
   customActionSchema,
   extentSchema,
   grantEntrySchema,
@@ -132,6 +133,28 @@ describe("container and binding", () => {
         def.rightsContainer === true
       )
       expect("containerBinding" in shape, kind).toBe(def.rightsBinding === true)
+    }
+  })
+})
+
+describe("container binding", () => {
+  it("is one attribute: a path form is a schema error", () => {
+    expect(containerBindingSchema.safeParse("project").success).toBe(true)
+    expect(containerBindingSchema.safeParse(["task", "project"]).success).toBe(
+      false
+    )
+    for (const schema of [catalogSchema, documentSchema]) {
+      const base =
+        schema === catalogSchema
+          ? { kind: "Catalog", name: "Comment" }
+          : { kind: "Document", name: "Comment" }
+      expect(
+        schema.safeParse({ ...base, containerBinding: "task" }).success
+      ).toBe(true)
+      expect(
+        schema.safeParse({ ...base, containerBinding: ["task", "project"] })
+          .success
+      ).toBe(false)
     }
   })
 })

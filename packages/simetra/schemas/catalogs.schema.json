@@ -429,32 +429,9 @@
       }
     },
     "containerBinding": {
-      "description": "Attribute (or a two-step path of attributes) that binds a row to its rights container: the catalog flagged rightsContainer.",
-      "anyOf": [
-        {
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-          "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
-        },
-        {
-          "type": "array",
-          "prefixItems": [
-            {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
-            },
-            {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
-            }
-          ],
-          "items": false,
-          "minItems": 2,
-          "maxItems": 2
-        }
-      ]
+      "description": "Attribute that binds a row to its rights container (the catalog flagged rightsContainer) or to an object that is itself bound: a chain of bindings.",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
     },
     "rightsContainer": {
       "description": "Marks the catalog as a rights container: objects bind to its rows with containerBinding, and a grant on the container covers them.",

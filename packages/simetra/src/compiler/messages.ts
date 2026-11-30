@@ -2876,17 +2876,23 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       p.role !== undefined
         ? `Role "${p.role}" is assigned on "${p.name}", which is not a rights container`
         : p.source === undefined
-          ? `Container binding "${p.attribute}" references "${p.name}", which is not a rights container`
+          ? `Container binding "${p.attribute}" references "${p.name}", which is neither a rights container nor bound to one`
           : `Assignment source "${p.source}" is assigned on "${p.name}", which is not a rights container`,
     uk: (p) =>
       p.role !== undefined
         ? `Роль "${p.role}" має рівень "${p.name}", який не є контейнером прав`
         : p.source === undefined
-          ? `Прив'язка до контейнера "${p.attribute}" посилається на "${p.name}", який не є контейнером прав`
+          ? `Прив'язка до контейнера "${p.attribute}" посилається на "${p.name}", який не є контейнером прав і не прив'язаний до нього`
           : `Джерело призначень "${p.source}" має рівень "${p.name}", який не є контейнером прав`,
     hint: {
-      en: "Set rightsContainer: true on the target catalog or name another attribute.",
-      uk: "Задайте rightsContainer: true на довіднику-цілі або назвіть інший реквізит.",
+      en: (p) =>
+        p.attribute !== undefined
+          ? "Set rightsContainer: true on the target catalog, give the target its own containerBinding, or name another attribute."
+          : "Set rightsContainer: true on the target catalog or name another catalog.",
+      uk: (p) =>
+        p.attribute !== undefined
+          ? "Задайте rightsContainer: true на довіднику-цілі, дайте цілі власний containerBinding або назвіть інший реквізит."
+          : "Задайте rightsContainer: true на довіднику-цілі або назвіть інший довідник.",
     },
   },
   "rights.container-self": {
@@ -2897,6 +2903,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "A container is the top of its own level: bind it to nothing, or to another container.",
       uk: "Контейнер — вершина власного рівня: не прив'язуйте його або прив'яжіть до іншого контейнера.",
+    },
+  },
+  "rights.container-binding-cycle": {
+    en: (p) =>
+      `The binding chain of "${p.name}" through container binding "${p.attribute}" returns to "${p.name}" itself`,
+    uk: (p) =>
+      `Ланцюжок прив'язок об'єкта "${p.name}" через прив'язку до контейнера "${p.attribute}" повертається до самого "${p.name}"`,
+    hint: {
+      en: "Break the cycle: remove or redirect one binding of the chain, including a binding of a rights container, so that no object is bound back into it. A hierarchy parent is not a binding.",
+      uk: "Розірвіть цикл: приберіть чи змініть одну прив'язку ланцюжка, зокрема прив'язку контейнера прав, щоб жоден об'єкт не був прив'язаний назад у нього. Батько ієрархії — не прив'язка.",
     },
   },
   "rights.dimension-unknown": {
