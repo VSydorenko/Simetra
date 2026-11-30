@@ -41,3 +41,27 @@ it("publishes after CI only on a successful push run", async () => {
   )
   expect(condition).toContain("github.event.workflow_run.event == 'push'")
 })
+
+// CI старішого коміту, що завершився пізніше, не має опублікувати застарілий код
+// і не має запускати визначення воркфлоу над деревом без його скриптів
+it("skips a run whose checked commit is not HEAD of main, before any checkout", async () => {
+  const condition = await publishCondition()
+  expect(condition).toContain("needs.gate.outputs.current == 'true'")
+  const workflow = await readFile(
+    resolve(
+      import.meta.dirname,
+      "../../../.github/workflows/publish-packages.yml"
+    ),
+    "utf8"
+  )
+  const gate = workflow.slice(
+    workflow.indexOf("\n  gate:"),
+    workflow.indexOf("\n  publish:")
+  )
+  expect(gate).toContain("prerelease: skip — main moved")
+  expect(gate).toContain("commits/main")
+  expect(gate).toContain("github.event.workflow_run.head_sha")
+  // Рішення — без checkout: дерево старого коміту може не мати скриптів
+  expect(gate).not.toContain("actions/checkout")
+  expect(gate).not.toContain("node scripts/")
+})

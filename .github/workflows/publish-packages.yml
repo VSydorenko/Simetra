@@ -42,14 +42,51 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # `workflow_run` бере ВИЗНАЧЕННЯ воркфлоу з HEAD `main`, а коміт — той, CI
+  # якого щойно завершився. Якщо `main` пішов далі, цей коміт старіший за
+  # визначення (його дерево може не мати скриптів) і за код, який варто
+  # публікувати: пропускаємо, а CI новішого коміту запустить свій прогін.
+  # Перевірка — окремим job до будь-якого checkout, бо рішення не може
+  # залежати від скриптів у дереві старого коміту.
+  gate:
+    name: Check that main did not move
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      current: ${{ steps.fresh.outputs.current }}
+    steps:
+      - name: Compare the checked commit with HEAD of main
+        id: fresh
+        env:
+          EVENT: ${{ github.event_name }}
+          CHECKED: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "workflow_run" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          MAIN="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [ "$MAIN" = "$CHECKED" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease: skip — main moved ($CHECKED is not $MAIN)"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+
   publish:
     name: Publish to npmjs
+    needs: gate
     # Trusted publisher прив'язаний до файлу воркфлоу, а не до гілки: ручний
     # запуск (`workflow_dispatch`) з іншої гілки опублікував би неперевірений код
     # `workflow_run` стартує з гілки за замовчуванням, тож `github.ref` — `main`
     # і для нього; публікуємо лише після успішного CI на push у `main`
     if: >-
       github.ref == 'refs/heads/main' &&
+      needs.gate.outputs.current == 'true' &&
       (github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push'))
