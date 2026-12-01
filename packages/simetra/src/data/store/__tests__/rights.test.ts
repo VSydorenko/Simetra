@@ -10,7 +10,12 @@ import {
   catalogEntry,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
-import { canSubscribe, deniesSomePair, readAllowed } from "../rights"
+import {
+  canSubscribe,
+  deniesSomePair,
+  readAllowed,
+  readNarrowed,
+} from "../rights"
 
 const KIND = "00000000-0000-4000-8000-0000000000c1"
 const SCOPE = "00000000-0000-4000-8000-0000000000c2"
@@ -53,15 +58,29 @@ const row = (over: Partial<RightsRow> = {}): RightsRow => ({
 const snap = (
   rights: RightsRow[],
   scopeSets = [{ scopeKind: KIND, scope: SCOPE }],
-  userId: string | null = USER
+  userId: string | null = USER,
+  heldContainers: RightsSnapshot["heldContainers"] = []
 ): RightsSnapshot => ({
   userId,
   scopeSets,
   rights,
   members: [],
-  heldContainers: [],
+  heldContainers,
   dimensionValues: [],
 })
+
+const CONTAINER = "00000000-0000-4000-8000-0000000000c7"
+const CONTAINER_2 = "00000000-0000-4000-8000-0000000000c8"
+/** Контейнер мітки об'єкта, де актор має дієве контейнерне призначення. */
+const held = (
+  over: Partial<RightsSnapshot["heldContainers"][number]> = {}
+) => ({ object: LABEL, container: CONTAINER, scope: SCOPE, ...over })
+/** Знімок лише з контейнерами: роль без грантів рядків `read` не дає. */
+const holder = (
+  containers: RightsSnapshot["heldContainers"],
+  rights: RightsRow[] = [],
+  scopeSets = [{ scopeKind: KIND, scope: SCOPE }]
+) => snap(rights, scopeSets, USER, containers)
 
 const topic = (object = OBJECT, scope = SCOPE, kind = KIND) =>
   channelTopic({ kind: "changes", scopeKindId: kind, scope, object })
@@ -238,6 +257,15 @@ describe("canSubscribe", () => {
       false,
     ],
     ["чужий формат", snap([row()]), `other:${KIND}:${SCOPE}:${OBJECT}`, false],
+    // І5: неявне читання контейнера каналу змін не відкриває (спека прав
+    // контейнера §1) — підписку судить лише рядок права.
+    ["лише контейнер з heldContainers", holder([held()]), topic(), false],
+    [
+      "нескоуплений лише з heldContainers",
+      holder([held({ scope: null })], [], []),
+      topic(PLAIN, ZERO_UUID, ZERO_UUID),
+      false,
+    ],
   ]
   it.each(cases)("%s", (_name, snapshot, channel, expected) => {
     expect(canSubscribe(snapshot, channel, catalog)).toBe(expected)
@@ -372,6 +400,91 @@ describe("readAllowed", () => {
     ["нескоуплений: без read", [row({ action: "update" })], false],
   ])("%s", (_name, rights, expected) => {
     expect(readAllowed(snap(rights, []), free, unscoped())).toBe(expected)
+  })
+})
+
+// Р-К1-2: пару контейнерного об'єкта відкриває й запис `heldContainers`
+// цього об'єкта й скоупу, у межі тенанта (`scopeSets`), як політика
+// `read_as_container` під `RESTRICTIVE` межею тенанта.
+describe("readAllowed: неявне читання контейнера", () => {
+  it.each<[string, RightsSnapshot, boolean]>([
+    ["свій контейнер у скоупі пари", holder([held()]), true],
+    ["контейнер чужого скоупу", holder([held({ scope: OTHER })]), false],
+    ["контейнер іншого об'єкта", holder([held({ object: "x" })]), false],
+    ["скоуп поза scopeSets", holder([held()], [], []), false],
+    [
+      "scopeSets іншого виду",
+      holder([held()], [], [{ scopeKind: OTHER, scope: SCOPE }]),
+      false,
+    ],
+    ["без контейнерів і рядків", holder([]), false],
+  ])("скоуплений: %s", (_name, snapshot, expected) => {
+    expect(readAllowed(snapshot, { scope: SCOPE }, scoped())).toBe(expected)
+  })
+
+  it.each<[string, RightsSnapshot, boolean]>([
+    ["свій контейнер", holder([held({ scope: null })], [], []), true],
+    [
+      "контейнер іншого об'єкта",
+      holder([held({ object: "x", scope: null })], [], []),
+      false,
+    ],
+  ])("нескоуплений: %s", (_name, snapshot, expected) => {
+    expect(readAllowed(snapshot, { scope: ZERO_UUID }, unscoped())).toBe(
+      expected
+    )
+  })
+})
+
+// І15: зниклий запис `heldContainers` при дозволеній парі — звуження: рядок
+// того контейнера база більше не дає, хоч пара лишається.
+describe("readNarrowed: контейнери", () => {
+  it.each<[string, RightsSnapshot, RightsSnapshot, boolean]>([
+    [
+      "контейнер змінився в тому самому скоупі",
+      holder([held()]),
+      holder([held({ container: CONTAINER_2 })]),
+      true,
+    ],
+    [
+      "контейнер зник, пару тримає рядок read",
+      holder([held(), held({ container: CONTAINER_2 })], [row()]),
+      holder([held({ container: CONTAINER_2 })], [row()]),
+      true,
+    ],
+    [
+      "контейнер зник разом з парою",
+      holder([held()]),
+      holder([], [], []),
+      false,
+    ],
+    ["контейнер лишився", holder([held()]), holder([held()]), false],
+    [
+      "контейнер додано",
+      holder([held()]),
+      holder([held(), held({ container: CONTAINER_2 })]),
+      false,
+    ],
+    [
+      "зник контейнер іншого об'єкта",
+      holder([held(), held({ object: "x" })]),
+      holder([held()]),
+      false,
+    ],
+  ])("скоуплений: %s", (_name, prev, next, expected) => {
+    expect(readNarrowed(prev, next, scoped())).toBe(expected)
+  })
+
+  it("нескоуплений: зниклий контейнер — звуження", () => {
+    const one = held({ scope: null })
+    const two = held({ container: CONTAINER_2, scope: null })
+    expect(
+      readNarrowed(
+        holder([one, two], [], []),
+        holder([two], [], []),
+        unscoped()
+      )
+    ).toBe(true)
   })
 })
 
