@@ -800,9 +800,19 @@ export function createOverlay(deps: {
     }
     // Закриття між `commit` і відправленням уже осіло спробу: її не шлють.
     // Стерті між ними значення (слухач сповіщення того `commit`) — спроба
-    // осідає як стерта без `run`, а не шле порожнє `update`.
+    // осідає як стерта без `run`, а не шле порожнє `update`. Скасована там
+    // само спроба `run` не шле теж, але ключ відпускає: відповіді, яка
+    // звільнила б його, не буде.
     outbox.push(() => {
-      if (!attempt.live) return
+      if (!attempt.live) {
+        attempt.resolve({
+          ok: false,
+          error: new DataError("data.mutation-erased"),
+        })
+        if (queueOf(entry.object, entry.key)?.busy === attempt)
+          commit(() => release(entry, attempt), session.token())
+        return
+      }
       if (entry.values !== undefined) {
         send(entry, attempt, admitted)
         return

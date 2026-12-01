@@ -956,8 +956,124 @@ describe("the key queue (§7.1)", () => {
     expect(await first.settled).toMatchObject({ ok: true })
     expect(purged).toBe(true)
     await erasedWith(second)
+    expect(h.inspect.mutations()).toEqual([])
     expect(h.port.runs).toBe(1)
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
+  it("a cancel in the notification of the commit that starts the attempt frees the key; no run is sent", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.fake.setVisibleScopes([])
+    card.refresh()
+    await settle()
+    expect(rowOf(card).state).toBe("removed")
+    // «Скасувати» на `removed` з `pending` — у сповіщенні того самого
+    // `commit`, що стартує спробу, до відправлення її `run`.
+    let cancelled = false
+    const unsubscribe = card.subscribe(() => {
+      const mutation = rowOf(card).mutation
+      if (cancelled || mutation?.state !== "pending") return
+      cancelled = true
+      mutation.cancel!()
+    })
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    expect(cancelled).toBe(true)
+    await erasedWith(first)
+    await settle()
+    expect(h.port.runs).toBe(0)
+    expect(h.inspect.mutations()).toEqual([])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    unsubscribe()
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version }
+    )
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: second.id, state: "pending" },
+    ])
+    await second.settled
+    expect(h.port.runs).toBe(1)
+  })
+
+  it("a refusal stays and erases nothing: an update of a refused key that does not cover it grows the journal", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.refuse = { code: "command.busy" }
+    const refusal = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    await refusal.settled
+    h.port.refuse = undefined
+    h.port.hold = true
+    for (let n = 2; n <= JOURNAL_MAX; n++)
+      h.core.update(TASK, key(n), { title: "x" }, { expectedVersion: 1 })
+    expect(h.inspect.mutations()).toHaveLength(JOURNAL_MAX)
+    const runs = h.port.runs
+    // `notes` відмови `title` не покриває: журнал росте — межа.
+    const notes = await h.core.update(
+      TASK,
+      K,
+      { notes: "b" },
+      { expectedVersion: version }
+    ).settled
+    expect(notes).toMatchObject({
+      ok: false,
+      error: { code: "data.journal-full" },
+    })
+    expect(h.port.runs).toBe(runs)
+    // `title` її покриває: заміна журналу не росте — допущено.
+    const title = h.core.update(
+      TASK,
+      K,
+      { title: "c" },
+      { expectedVersion: version }
+    )
+    expect(h.port.runs).toBe(runs + 1)
+    expect(h.inspect.mutations()).toHaveLength(JOURNAL_MAX)
+    expect(h.inspect.mutations().some((m) => m.id === title.id)).toBe(true)
+    h.port.hold = false
+    h.port.release()
+    await settle()
+  })
+
+  it("an erased refusal is covered by any update of the key", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    holdReads(h.fake)
+    h.port.refuse = { code: "command.busy" }
+    const refusal = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    await refusal.settled
+    h.port.refuse = undefined
+    h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: refusal.id, state: "failed", erased: true },
+    ])
+    const next = h.core.update(
+      TASK,
+      K,
+      { notes: "b" },
+      { expectedVersion: version }
+    )
+    expect(h.inspect.mutations().map((m) => m.id)).toEqual([next.id])
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
   })
 
   it("removed erases every mutation of the queue; the erased one never starts (І6)", async () => {
