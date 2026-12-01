@@ -5,6 +5,55 @@ import { PROVIDER_IDENTITY_SOURCES } from "simetra/model"
 import { assertDevelopmentDatabase } from "./development"
 import { TestingError } from "./errors"
 
+/** The session cookie attributes of a Better Auth instance the entry reads. */
+export interface TestingAuthCookieAttributes {
+  readonly domain?: string
+  readonly path?: string
+  readonly secure?: boolean
+  readonly httpOnly?: boolean
+  readonly sameSite?: string
+}
+
+/**
+ * The part of a Better Auth context (`await auth.$context`) the testing entry
+ * uses: schema migration, the database adapter, password hashing, the
+ * session cookie and its signing secret.
+ */
+export interface TestingAuthContext {
+  runMigrations(): Promise<void>
+  readonly secret: string
+  /** The instance's static `baseURL` origin; empty when it is dynamic. */
+  readonly baseURL: string
+  readonly adapter: {
+    create(data: {
+      model: "user"
+      data: {
+        name: string
+        email: string
+        emailVerified: boolean
+        createdAt: Date
+        updatedAt: Date
+      }
+    }): Promise<{ id: string; email: string }>
+  }
+  readonly internalAdapter: {
+    linkAccount(account: {
+      userId: string
+      providerId: string
+      accountId: string
+      password: string
+    }): Promise<unknown>
+    createSession(userId: string): Promise<{ token: string; expiresAt: Date }>
+  }
+  readonly password: { hash(password: string): Promise<string> }
+  readonly authCookies: {
+    readonly sessionToken: {
+      readonly name: string
+      readonly attributes: TestingAuthCookieAttributes
+    }
+  }
+}
+
 /**
  * The part of an application's Better Auth instance the testing entry reads:
  * `options.database` and `options.secondaryStorage` (to prove where it
@@ -15,7 +64,7 @@ export interface TestingAuth {
     readonly database?: unknown
     readonly secondaryStorage?: unknown
   }
-  readonly $context: Promise<{ runMigrations(): Promise<void> }>
+  readonly $context: Promise<TestingAuthContext>
 }
 
 /**
@@ -76,5 +125,27 @@ export async function assertIdentityPool(pool: pg.Pool): Promise<void> {
     await assertDevelopmentDatabase(client)
   } finally {
     client.release()
+  }
+}
+
+/**
+ * Контекст інстансу фабрики на пулі ідентичності бази `url` — один шлях для
+ * міграції й ідентичності: база перевіряється на з'єднанні пулу до інстансу
+ * фабрики і ще раз перед записом `fn` — ініціалізація інстансу між ними лише
+ * читає.
+ */
+export async function withAuthContext<T>(
+  url: string,
+  factory: TestingAuthFactory,
+  fn: (ctx: TestingAuthContext) => Promise<T>
+): Promise<T> {
+  const pool = identityPool(url)
+  try {
+    await assertIdentityPool(pool)
+    const ctx = await authOn(factory, pool).$context
+    await assertIdentityPool(pool)
+    return await fn(ctx)
+  } finally {
+    await pool.end()
   }
 }

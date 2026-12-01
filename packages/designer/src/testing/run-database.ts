@@ -28,12 +28,7 @@ import {
 } from "simetra/schema"
 import { readMetadataDir } from "../io/metadata-dir"
 import { createApplyDatabase, createPgDeltaEngine } from "../schema-engine"
-import {
-  assertIdentityPool,
-  authOn,
-  identityPool,
-  type TestingAuthFactory,
-} from "./auth-pool"
+import { type TestingAuthFactory, withAuthContext } from "./auth-pool"
 import {
   assertDevelopmentDatabase,
   assertLocalHost,
@@ -302,24 +297,14 @@ async function applyModel(
 }
 
 /**
- * Схема Better Auth інстансом фабрики. Інстанс будується на пулі вже
- * перевіреної бази (спека §1), а перед першим записом — міграцією — база ще
- * раз перевіряється на з'єднанні того самого пулу: ініціалізація інстансу між
- * ними лише читає.
+ * Схема Better Auth інстансом фабрики, побудованим на пулі вже перевіреної
+ * бази (спека §1); перевірки пулу — у `withAuthContext`.
  */
-async function migrateIdentity(
+function migrateIdentity(
   authUrl: string,
   factory: TestingAuthFactory
 ): Promise<void> {
-  const pool = identityPool(authUrl)
-  try {
-    await assertIdentityPool(pool)
-    const ctx = await authOn(factory, pool).$context
-    await assertIdentityPool(pool)
-    await ctx.runMigrations()
-  } finally {
-    await pool.end()
-  }
+  return withAuthContext(authUrl, factory, (ctx) => ctx.runMigrations())
 }
 
 /**

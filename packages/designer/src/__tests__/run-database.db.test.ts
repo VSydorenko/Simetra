@@ -1,72 +1,23 @@
-import { resolve } from "node:path"
 import { withDatabaseName } from "@supabase/pg-delta"
-import { betterAuth } from "better-auth"
-import { anonymous } from "better-auth/plugins"
 import pg from "pg"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import {
-  devSecret,
-  LOGIN_SECRETS_FILE,
-  runTag,
-  testSuperuserUrl,
-} from "../../../simetra/test/support"
+import { runTag, testSuperuserUrl } from "../../../simetra/test/support"
 import type { TestingAuthFactory } from "../testing/auth-pool"
-import {
-  createRunDatabase,
-  prepareRunTemplate,
-  type TestingLogins,
-} from "../testing/run-database"
+import { createRunDatabase, prepareRunTemplate } from "../testing/run-database"
 import { markDevelopmentDatabase, query, withCopy } from "./support/db"
+import {
+  ADMIN,
+  appAuth,
+  appFactory,
+  databaseOfPool,
+  logins,
+  PROJECT,
+  refusal,
+  resetFlag,
+} from "./support/testing-entry"
 
 // DB-рівень: створення баз із шаблонів, ознака в каталозі кластера й
 // застосування моделі приймає лише справжній сервер
-const PROJECT = resolve(
-  __dirname,
-  "../../../create-simetra-app/template/metadata"
-)
-// Ознаку бази обслуговування ставить `db:pg:start` (`dev-environment.sql`)
-const ADMIN = withDatabaseName(testSuperuserUrl(), "postgres")
-
-const logins = (): TestingLogins => ({
-  owner: devSecret("SIMETRA_OWNER_DEV_PASSWORD", LOGIN_SECRETS_FILE),
-  auth: devSecret("SIMETRA_AUTH_DEV_PASSWORD", LOGIN_SECRETS_FILE),
-  runtime: devSecret("SIMETRA_RUNTIME_DEV_PASSWORD", LOGIN_SECRETS_FILE),
-  signals: devSecret("SIMETRA_SIGNALS_DEV_PASSWORD", LOGIN_SECRETS_FILE),
-})
-
-const refusal = (code: string) => ({ name: "TestingError", code })
-
-/** Фабрика за зразком `template/src/server/auth.ts`: сирий `Pool` як `database`. */
-function appAuth(pool: pg.Pool, extra: { secondaryStorage?: unknown } = {}) {
-  return betterAuth({
-    database: pool,
-    baseURL: "http://localhost:3000",
-    secret: "simetra-test-better-auth-secret-0123456789",
-    emailAndPassword: { enabled: true, disableSignUp: true },
-    plugins: [anonymous()],
-    rateLimit: { enabled: true, storage: "database" },
-    advanced: { database: { generateId: "uuid" } },
-    // Інстанс будується до міграції (спека §2), і звірка схеми на старті
-    // лаяла б у лог відсутніми таблицями, які міграція саме створює
-    logger: { disabled: true },
-    ...(extra as object),
-  })
-}
-
-const appFactory: TestingAuthFactory = (pool) => appAuth(pool)
-
-/** База, до якої веде пул фабрики, — без доступу до її типів. */
-const databaseOfPool = (pool: pg.Pool): string =>
-  decodeURIComponent(
-    new URL(
-      (pool.options as { connectionString: string }).connectionString
-    ).pathname.slice(1)
-  )
-
-const resetFlag = (database: string) =>
-  query(ADMIN, `ALTER DATABASE "${database}" RESET simetra.environment`).then(
-    () => undefined
-  )
 
 /** Усі бази кластера: «нічого не створено» — той самий перелік до й після. */
 const databases = async (): Promise<string[]> =>
@@ -263,6 +214,7 @@ describe("run database", () => {
               $context: auth.$context.then(async (ctx) => {
                 await resetFlag(databaseOfPool(pool))
                 return {
+                  ...ctx,
                   runMigrations: async () => {
                     migrate()
                     await ctx.runMigrations()
@@ -292,6 +244,7 @@ describe("run database", () => {
             return {
               options: auth.options,
               $context: auth.$context.then((ctx) => ({
+                ...ctx,
                 runMigrations: async () => {
                   await ctx.runMigrations()
                   await resetFlag(databaseOfPool(pool))
