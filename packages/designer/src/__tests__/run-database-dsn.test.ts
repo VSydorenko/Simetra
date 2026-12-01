@@ -1,5 +1,7 @@
 import pg from "pg"
+import { parse } from "pg-connection-string"
 import { describe, expect, it } from "vitest"
+import { withSessionOptions } from "../../../simetra/test/db/connection"
 import { runDatabaseDsn } from "../testing/run-database"
 
 // DSN ролей бази прогону: `pg` має розібрати назад саме ту роль, базу й хост,
@@ -22,7 +24,10 @@ describe("runDatabaseDsn", () => {
   it.each([
     [
       "tcp",
-      "postgresql://postgres:secret@127.0.0.1:54332/postgres?sslmode=disable&options=-c%20role%3Dx",
+      withSessionOptions(
+        "postgresql://postgres:secret@127.0.0.1:54332/postgres?sslmode=disable",
+        "-c role=x"
+      ),
       { host: "127.0.0.1", port: 54332 },
     ],
     [
@@ -43,7 +48,7 @@ describe("runDatabaseDsn", () => {
       ...at,
     })
     // Сесійні `options` адміна (стартова роль) у DSN ролі не переходять
-    expect(new URL(dsn).searchParams.has("options")).toBe(false)
+    expect(parse(dsn).options).toBeUndefined()
   })
 
   it("keeps the admin credentials without a login and other parameters of the admin URL", () => {
