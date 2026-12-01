@@ -55,7 +55,7 @@ ADR-0098, ADR-0099, ADR-0100.
   розвилка.
 - **Немодельні unit-тести, що читають поля `Subset`**
   (`freshness-state.test.ts`, `unconfirmed.test.ts`, `window.test.ts`,
-  `inventory-sites.test.ts`, allow-list `subset-opaque-guard.test.ts`),
+  allow-list `subset-opaque-guard.test.ts`),
   переходять на запис механічно: те саме значення читається з запису чи
   `sync()`, `s.dirty = true` стає переходом «вхід похідних змінився».
   Очікування (`expect`) не змінюються.
