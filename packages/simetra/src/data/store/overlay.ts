@@ -33,9 +33,19 @@ import type {
   WritePolicy,
   Writer,
 } from "./types"
+import type { RereadOutcome } from "./sync/flight"
 import type { rereadKey } from "./writer"
 
 type RereadOptions = Parameters<typeof rereadKey>[3]
+
+/** The cells of a mutation checked against one row (§7.1). */
+interface Base {
+  readonly diverged: boolean
+  /** Every cell was compared with the row. */
+  readonly checked: boolean
+  /** The `expectedVersion` the attempt sends. */
+  readonly version: number
+}
 
 /*
  * Журнал власних мутацій (спека П4-B §6.1 `Overlay`, §7.1, §7.2): лише
@@ -192,6 +202,15 @@ interface WriteQueue {
 const BASE_DIVERGED: CommandError = Object.freeze({
   code: "command.conflict",
   reason: "fields",
+})
+
+/*
+ * Перечитування не дало рядка, з яким звірити клітинки (§7.1, S2): спроба з
+ * базою не йде з версією, під якою клітинку не звірено, — `failed` з
+ * повтором, без `run`.
+ */
+const BASE_UNREAD: CommandError = Object.freeze({
+  code: "command.unavailable",
 })
 
 const sameKey = (a: Key, b: Key) => a.toLowerCase() === b.toLowerCase()
@@ -376,12 +395,19 @@ export function createOverlay(deps: {
       ),
     })
 
-  /** A mutation with no changed field (§7.1 «Локальний `noop`»): no `run`. */
-  const unchanged = (): Mutation =>
+  /**
+   * A mutation with no changed field (§7.1 «Локальний `noop`»): no `run`.
+   * Its values equal to cells inherited from predecessors are saved only
+   * when they are: it settles with their results — ok when all are ok, else
+   * the first refusal — so a host never shows «saved» for nothing saved.
+   */
+  const unchanged = (predecessors: readonly Attempt[]): Mutation =>
     Object.freeze({
       id: nextMutationId(),
-      settled: Promise.resolve<MutationResult>(
-        Object.freeze({ ok: true, rows: [undefined] })
+      settled: Promise.all(predecessors.map((a) => a.settled)).then(
+        (results): MutationResult =>
+          results.find((r) => !r.ok) ??
+          Object.freeze({ ok: true, rows: [undefined] })
       ),
     })
 
@@ -427,20 +453,24 @@ export function createOverlay(deps: {
    * The base cells of a new mutation (§7.1): for each of its fields, the
    * value of the nearest live predecessor in the key queue — `pending` or
    * `queued`, fields not erased — that carries it, not the caller's; the
-   * caller's `baseValues` give the cells of the other fields.
+   * caller's `baseValues` give the cells of the other fields. `from` — the
+   * predecessor each inherited cell comes from.
    */
   function cellsOf(
     queue: WriteQueue | undefined,
     values: Values,
-    baseValues: Values | undefined
+    baseValues: Values | undefined,
+    from: Map<string, JournalEntry>
   ): Map<string, unknown> {
     const cells = new Map<string, unknown>()
     for (const field of Object.keys(values)) {
       for (let i = (queue?.entries.length ?? 0) - 1; i >= 0; i--) {
-        const { state, values: carried } = queue!.entries[i]!
+        const predecessor = queue!.entries[i]!
+        const { state, values: carried } = predecessor
         if (state !== "pending" && state !== "queued") continue
         if (carried === undefined || !Object.hasOwn(carried, field)) continue
         cells.set(field, carried[field])
+        from.set(field, predecessor)
         break
       }
       if (
@@ -477,50 +507,71 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The base of an attempt at its start (§7.1 «База — клітинки й версія»):
-   * every cell — inherited or the caller's — against the confirmed row of
-   * the store. A cell not
-   * equal to it — `diverged`. The version is the stored one only when every
-   * changed field has a cell checked against the row of that version
-   * (`checked`); a lazy field absent or stale (`lazy` — a card form read
-   * would check it), a hidden or missing row checks nothing.
+   * The cells of the entry against one row (§7.1 «База — клітинки й
+   * версія»): `diverged` — a cell not equal to the row; `checked` — every
+   * cell compared (a field the row lacks, or that `fresh` refuses, checks
+   * nothing); the version is the row's only when every sent field has a
+   * checked cell, else the caller's.
    */
-  function baseOf(entry: JournalEntry): {
-    diverged: boolean
-    checked: boolean
-    lazy: boolean
-    version: number
-  } {
+  function against(
+    entry: JournalEntry,
+    row: { values: Values; version: number } | undefined,
+    fresh: (field: string) => boolean
+  ): Base {
     const caller = {
       diverged: false,
-      checked: false,
-      lazy: false,
+      checked: entry.cells.size === 0,
       version: entry.expectedVersion,
     }
-    if (entry.cells.size === 0) return caller
+    if (row === undefined || entry.cells.size === 0) return caller
+    let checked = 0
+    for (const [field, cell] of entry.cells) {
+      if (!Object.hasOwn(row.values, field) || !fresh(field)) continue
+      if (!equalValue(row.values[field], cell))
+        return { ...caller, diverged: true }
+      checked++
+    }
+    const all = checked === entry.cells.size
+    const full = entry.cells.size === Object.keys(entry.values ?? {}).length
+    return {
+      diverged: false,
+      checked: all,
+      version: all && full ? row.version : entry.expectedVersion,
+    }
+  }
+
+  /**
+   * The base of an attempt against the confirmed row of the store: a lazy
+   * field absent or stale, a hidden, `removed` or missing row checks
+   * nothing.
+   */
+  function baseOf(entry: JournalEntry): Base {
     const o = objectOf(entry.object)
     const e = o.rows.get(entry.key)
     // `removed` рядка не має (`object-store.ts::remove`); прихований рядок
     // не є підтвердженою базою.
     const row =
       e?.row !== undefined && e.stale.hidden === undefined ? e.row : undefined
-    if (e === undefined || row === undefined) return caller
-    let checked = 0
-    let lazy = false
-    for (const [field, cell] of entry.cells) {
-      const unread =
-        o.lazyFields.includes(field) &&
-        (!Object.hasOwn(row.values, field) || lazyFieldStale(e, field))
-      if (unread) lazy = true
-      if (unread || !Object.hasOwn(row.values, field)) continue
-      if (!equalValue(row.values[field], cell))
-        return { ...caller, diverged: true }
-      checked++
-    }
-    return checked === Object.keys(entry.values ?? {}).length
-      ? { diverged: false, checked: true, lazy, version: e.version }
-      : { ...caller, lazy }
+    return against(
+      entry,
+      row === undefined
+        ? undefined
+        : { values: row.values, version: e!.version },
+      (field) => !o.lazyFields.includes(field) || !lazyFieldStale(e!, field)
+    )
   }
+
+  /**
+   * The cells against the row a re-read by key answered (§7.1): the answer
+   * itself, not the store — so a hidden row and a key without an owner are
+   * checked too. No row — nothing is checked.
+   */
+  const answered = (entry: JournalEntry, outcome: RereadOutcome): Base =>
+    against(
+      entry,
+      outcome.kind === "read" ? outcome.row : undefined,
+      () => true
+    )
 
   /**
    * Стани умов допуску запису для спроби ключа; судить їх лише
@@ -767,16 +818,17 @@ export function createOverlay(deps: {
     )
     deps.reread(entry.object, entry.key, {
       form: lazy ? "card" : "list",
-      onCommit: () => {
+      onCommit: (outcome) => {
         queueMicrotask(sendQueued)
         if (!attempt.live && !afterCancel()) {
           attempt.resolve({ ok: false, error })
           release(entry, attempt)
           return
         }
-        // Звірка — та сама, що на старті (`baseOf`): лінива клітинка,
-        // застаріла чи відсутня, звіреною не вважається.
-        const base = entry.values === undefined ? undefined : baseOf(entry)
+        // Звірка — з рядком відповіді перечитування; без рядка — нічого не
+        // звірено.
+        const base =
+          entry.values === undefined ? undefined : answered(entry, outcome)
         if (base?.checked === true && base.version !== attempt.version) {
           attempt.version = base.version
           dispatch(
@@ -831,8 +883,7 @@ export function createOverlay(deps: {
       error.code === "command.conflict" &&
       error.reason === "version" &&
       entry.based &&
-      !attempt.rebased &&
-      owned
+      !attempt.rebased
     ) {
       attempt.rebased = true
       rebase(entry, attempt, error)
@@ -893,35 +944,43 @@ export function createOverlay(deps: {
     const admitted = judge(entry.object, entry.key, {
       diverged: base.diverged,
     })
-    // Лінива клітинка, відсутня чи застаріла, не звірена: спершу
-    // перечитування ключа формою картки (§7.1 «версія спроби»), інакше
-    // версія викликача пройшла б сервер з `beforeWrite` поверх чужої зміни.
-    // Ключ без власника перечитування не запише — тоді версія викликача.
-    if (
-      admitted.answer === "start" &&
-      entry.based &&
-      base.lazy &&
-      (objectOf(entry.object).rows.get(entry.key)?.owners ?? 0) > 0
-    ) {
+    // Інваріант (§7.1): спроба з базою не шле версії, під якою клітинку не
+    // звірено з підтвердженим рядком. Незвірена клітинка (лінива відсутня чи
+    // застаріла, прихований рядок, рядка немає) — спершу перечитування ключа
+    // формою картки й звірка з його відповіддю.
+    if (admitted.answer === "start" && entry.based && !base.checked) {
       entry.state = "pending"
       queue.busy = attempt
       changed(entry)
-      confirm(entry, attempt)
+      // Читання йде після `commit`: область запису транспорту не кличе.
+      outbox.push(() => confirm(entry, attempt))
       return
     }
     proceed(entry, attempt, base, admitted)
   }
 
   /**
-   * The start re-read of an unchecked lazy cell (§7.1 «версія спроби»): the
-   * key in card form; in the `commit` that settles it the base is checked
-   * again and the attempt goes on — still unchecked, with the caller's
-   * version. The attempt holds the key meanwhile and stays `pending`.
+   * The start re-read of an unchecked cell (§7.1 «версія спроби»): the key
+   * in card form; in the `commit` that settles it the cells are checked
+   * against the answer row. No row — failed, cancelled or timed out,
+   * discarded, refused by the gate, the key gone — the attempt settles
+   * `failed` with `retry` and sends nothing. The attempt holds the key
+   * meanwhile and stays `pending`.
    */
   function confirm(entry: JournalEntry, attempt: Attempt) {
+    if (!attempt.live) {
+      // Скасовано чи закрито між `commit` і читанням.
+      attempt.resolve({
+        ok: false,
+        error: new DataError("data.mutation-erased"),
+      })
+      if (queueOf(entry.object, entry.key)?.busy === attempt)
+        commit(() => release(entry, attempt), session.token())
+      return
+    }
     deps.reread(entry.object, entry.key, {
       form: "card",
-      onCommit: () => {
+      onCommit: (outcome) => {
         queueMicrotask(sendQueued)
         // Скасовано чи стерто до відправлення `run` (§6.5).
         if (!attempt.live && !afterCancel()) {
@@ -937,7 +996,15 @@ export function createOverlay(deps: {
           release(entry, attempt)
           return
         }
-        const base = baseOf(entry)
+        const base = answered(entry, outcome)
+        if (!base.diverged && !base.checked) {
+          entry.state = "failed"
+          entry.error = BASE_UNREAD
+          attempt.resolve({ ok: false, error: BASE_UNREAD })
+          changed(entry)
+          release(entry, attempt)
+          return
+        }
         const admitted = judge(entry.object, entry.key, {
           diverged: base.diverged,
           holder: attempt,
@@ -951,7 +1018,7 @@ export function createOverlay(deps: {
   function proceed(
     entry: JournalEntry,
     attempt: Attempt,
-    base: { diverged: boolean; version: number },
+    base: Base,
     admitted: WriteAnswer
   ) {
     // Закриття осідає спробу саме; `queue` і `defer` тут неможливі: ключ
@@ -1099,7 +1166,8 @@ export function createOverlay(deps: {
         throw new TypeError(`update: ${object} has no such attribute`)
       const baseValues = (options as Partial<UpdateOptions>).baseValues
       const based = baseValues !== undefined
-      const all = cellsOf(queueOf(object, key), values, baseValues)
+      const from = new Map<string, JournalEntry>()
+      const all = cellsOf(queueOf(object, key), values, baseValues, from)
       // Локальний `noop` (§7.1): поле, рівне своїй клітинці, не йде на
       // сервер — і для об'єкта з `beforeWrite`, який полів не звіряє.
       const sent = based
@@ -1116,7 +1184,8 @@ export function createOverlay(deps: {
       if (admitted.answer === "refuse" && admitted.condition === "closed")
         return closedMutation(session.closed ?? "disposed")
       // Мутація без змінених полів журналу не росте: межа її не відмовляє.
-      if (based && Object.keys(sent).length === 0) return unchanged()
+      if (based && Object.keys(sent).length === 0)
+        return unchanged([...new Set(from.values())].map((p) => p.attempt))
       if (admitted.answer === "refuse") return refused("data.journal-full")
       const queued = admitted.answer === "queue"
       const attempt = newAttempt({ object, key })
