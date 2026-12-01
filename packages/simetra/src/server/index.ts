@@ -5,12 +5,14 @@ export {
   createCommandRuntime,
   readRoleOf,
   sessionKind,
+  type AcceptedInvitation,
   type CommandRuntime,
   type CommandRunOptions,
   type CommandRuntimeOptions,
   type ReadPartOutcome,
   type ReadPartsOptions,
   type ReadPartsResult,
+  type Workspace,
 } from "./runtime"
 export { createDataHandler } from "./data-handler"
 export {

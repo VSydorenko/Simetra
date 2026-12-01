@@ -147,6 +147,8 @@ function counted(runtime: CommandRuntime) {
     reconcileFiles: (store, options) => runtime.reconcileFiles(store, options),
     bindFileStore: (store) => runtime.bindFileStore(store),
     rebindFileStore: (store) => runtime.rebindFileStore(store),
+    acceptInvitation: (...args) => runtime.acceptInvitation(...args),
+    workspaces: (...args) => runtime.workspaces(...args),
   }
   return { runtime: wrapped, calls }
 }

@@ -308,6 +308,26 @@ export const rootCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   objects: [...catalog.objects, organization, orgMember, branch],
 })
 
+/**
+ * Запрошення (спека запрошень §4, §8): довідник членства з ядром видачі під
+ * контекстом `update` і прапорець каталогу.
+ */
+export const invitedMember = commandObject({
+  ...orgMember,
+  table: "org_member",
+  operations: {
+    ...orgMember.operations,
+    issueInvitation: target("org_member", "invitation_issue", "update"),
+  },
+})
+export const invitationCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
+  ...rootCatalog,
+  invitations: true,
+  objects: rootCatalog.objects.map((o) =>
+    o.id === invitedMember.id ? invitedMember : o
+  ),
+})
+
 /** Ціль посилань `link`: власний id, бо об'єкти `commandObject` ділять типовий. */
 export const REGION = { kind: "Catalog" as const, name: "Region" }
 export const region = commandObject({

@@ -15,6 +15,7 @@ import {
   PROVIDER_OWNER_ROLES,
   READ_BATCH_MAX,
   READ_BATCH_STATEMENTS_MAX,
+  RIGHTS_MY_SCOPES_FUNCTION_NAME,
   SIGNAL_MERGE_THRESHOLD,
   SIGNAL_TOPIC_ALLOWED_FUNCTION_NAME,
   TABULAR_LINES_MAX,
@@ -48,6 +49,8 @@ import {
   type ReconcileSource,
 } from "./reconcile"
 import { logsDatabaseError, type ErrorPhase } from "./errors"
+import { invitationSecretHash, SECRET_TEXT } from "./invitation-secret"
+import { originRefused, type RequestOrigin } from "./origin"
 import { rejectNested } from "./hook-context"
 import {
   destroysConnection,
@@ -90,7 +93,9 @@ import {
   readSetupStatement,
   runAttach,
   releaseCommitted,
+  runAccept,
   runCommand,
+  hasActClaim,
   FileAttachFailure,
   type LogEntry,
   type RuntimeState,
@@ -345,6 +350,59 @@ export interface CommandRuntime {
    * Rejects with `command.nested` from inside a hook.
    */
   rebindFileStore(store: FileStore): Promise<void>
+  /**
+   * Accepts an invitation by its secret (invitations spec §5) in a command
+   * transaction of its own. The origin is checked first: a foreign origin
+   * and `inProcess` alike are `command.forbidden` `reason: "origin"`, before
+   * the database. Rejects with `CommandFailure` before the database:
+   * `command.invalid` in a catalog without invitations,
+   * `command.unauthenticated` for an invalid session, `command.forbidden`
+   * for an anonymous session or one with the `act` claim,
+   * `invitation.invalid` for a secret that is not 43 base64url characters.
+   * The database answer is committed whatever it is, then mapped: an unknown,
+   * expired, used or changed secret alike — `invitation.invalid`;
+   * `invitation.already-member`; `invitation.rate-limited`;
+   * `command.forbidden` when the database sees no actor.
+   */
+  acceptInvitation(
+    session: SessionClaims,
+    secret: string,
+    origin: RequestOrigin
+  ): Promise<AcceptedInvitation>
+  /**
+   * The scopes the session's user is a member of (invitations spec §7):
+   * `rights_my_scopes()` and the root row of each scope, read in one
+   * `REPEATABLE READ READ ONLY` transaction under the request role; a root
+   * the user cannot read is `null`. `inProcess` is allowed, as for reads. An
+   * anonymous session gets `[]` without a database call. Rejects with
+   * `CommandFailure`: `command.forbidden` `reason: "origin"`,
+   * `command.invalid` in a catalog without invitations,
+   * `command.unauthenticated` for an invalid session.
+   */
+  workspaces(
+    session: SessionClaims,
+    origin: RequestOrigin
+  ): Promise<Workspace[]>
+}
+
+/** The membership an accepted invitation created. */
+export interface AcceptedInvitation {
+  /** The scope kind id. */
+  scopeKind: string
+  scope: string
+  /** The member row id. */
+  member: string
+}
+
+/** One scope of {@link CommandRuntime.workspaces}. */
+export interface Workspace {
+  /** The scope kind id. */
+  scopeKind: string
+  scope: string
+  /** The user's member row id. */
+  member: string
+  /** The root row of the scope by logical names; `null` — not readable. */
+  root: Record<string, unknown> | null
 }
 
 // Межа каналів одного виклику `authorizeChannels` (Р5 плану B2).
@@ -842,8 +900,172 @@ export async function createCommandRuntime(
         )
       await store.rebind(await fileInstance(state))
     },
+    acceptInvitation: (session, secret, origin) =>
+      acceptInvitation(state, session, secret, origin),
+    workspaces: (session, origin) => workspaces(state, session, origin),
   }
   return runtime
+}
+
+// Сирий запит для правила походження: прийняття — запис, тож `inProcess`
+// йому відмовлено; робочі простори — читання.
+const ACCEPT_REQUEST = { request: { type: "acceptInvitation" } }
+const WORKSPACES_REQUEST = { request: { type: "read" } }
+const ORIGIN_REFUSED: CommandError = {
+  code: "command.forbidden",
+  reason: LIMIT_REASONS.origin,
+}
+const FORBIDDEN: CommandError = { code: "command.forbidden" }
+
+/** Без прапорця каталогу запрошень немає ні функції прийняття, ні методів. */
+function requireInvitations(state: RuntimeState): void {
+  if (state.catalog.invitations !== true) {
+    throw new CommandFailure({ code: "command.invalid" })
+  }
+}
+
+/**
+ * Прийняття запрошення (спека запрошень §5): походження — першим, бо чужий
+ * секрет, підсунутий з іншого походження, ввів би жертву до чужого тенанта;
+ * далі все, що відомо без бази, і лише тоді хеш і транзакція команди.
+ */
+async function acceptInvitation(
+  state: RuntimeState,
+  session: SessionClaims,
+  secret: string,
+  origin: RequestOrigin
+): Promise<AcceptedInvitation> {
+  if (originRefused(origin, ACCEPT_REQUEST)) {
+    throw new CommandFailure(ORIGIN_REFUSED)
+  }
+  rejectNested()
+  requireInvitations(state)
+  if (checkedKind(state.catalog.provider, session) === "anonymous") {
+    throw new CommandFailure(FORBIDDEN)
+  }
+  // Агент від імені користувача не приймає: база перевіряє те саме.
+  if (hasActClaim(claimsOf(session))) throw new CommandFailure(FORBIDDEN)
+  if (typeof secret !== "string" || !SECRET_TEXT.test(secret)) {
+    throw new CommandFailure({ code: "invitation.invalid" })
+  }
+  const answer = await runAccept(
+    state,
+    session,
+    await invitationSecretHash(secret)
+  )
+  switch (answer.outcome) {
+    case "accepted":
+      return {
+        scopeKind: answer.scopeKind,
+        scope: answer.scope,
+        member: answer.member,
+      }
+    case "rate-limited":
+      throw new CommandFailure({ code: "invitation.rate-limited" })
+    case "failed":
+      switch (answer.reason) {
+        case "actor":
+          throw new CommandFailure(FORBIDDEN)
+        case "already-member":
+          throw new CommandFailure({ code: "invitation.already-member" })
+        // Невідомий, сплилий, використаний і змінений секрет — один код:
+        // оракула «секрет був, але сплив» немає.
+        default:
+          throw new CommandFailure({ code: "invitation.invalid" })
+      }
+  }
+}
+
+const MY_SCOPES = {
+  text: `SELECT s.scope_kind_id::text AS scope_kind, s.scope::text AS scope, s.member::text AS member FROM ${ident(PLATFORM_SCHEMA)}.${ident(RIGHTS_MY_SCOPES_FUNCTION_NAME)}() s ORDER BY 1, 2, 3`,
+  params: [],
+}
+const myScopeSchema = z.strictObject({
+  scope_kind: z.guid(),
+  scope: z.guid(),
+  member: z.guid(),
+})
+
+/**
+ * Мої робочі простори (спека запрошень §7): лише про поточного користувача,
+ * і корінь — тим самим серверним читанням під claims сесії, тож невидимий
+ * корінь — `null`, без оракула наявності.
+ */
+async function workspaces(
+  state: RuntimeState,
+  session: SessionClaims,
+  origin: RequestOrigin
+): Promise<Workspace[]> {
+  if (originRefused(origin, WORKSPACES_REQUEST)) {
+    throw new CommandFailure(ORIGIN_REFUSED)
+  }
+  rejectNested()
+  requireInvitations(state)
+  // Гість не учасник жодного скоупу: до бази не йде.
+  if (checkedKind(state.catalog.provider, session) === "anonymous") return []
+  const claims = claimsOf(session)
+  const role = readRoleFor(state, session)
+  const { catalog } = state
+  return inShortTransaction(
+    state,
+    BEGIN_READ,
+    [
+      readSetupStatement(
+        claims,
+        state.readTimeout,
+        state.readBudgetMs + 1000,
+        role
+      ),
+    ],
+    async (send) => {
+      const { rows } = await send(MY_SCOPES)
+      const out: Workspace[] = []
+      for (const row of rows) {
+        const mine = myScopeSchema.parse(row)
+        // Корінь виду — об'єкт каталогу з ознакою кореня в контракті прав.
+        const object = catalog.objects.find(
+          (o) =>
+            o.scopeKindId === mine.scope_kind && o.rights?.root !== undefined
+        )
+        out.push({
+          scopeKind: mine.scope_kind,
+          scope: mine.scope,
+          member: mine.member,
+          root:
+            object === undefined
+              ? null
+              : await rootRow(catalog, object, mine.scope, send),
+        })
+      }
+      return out
+    }
+  )
+}
+
+/** Рядок кореня формою картки під роллю запиту; невидимий — `null`. */
+async function rootRow(
+  catalog: RuntimeCatalog,
+  object: RuntimeObject,
+  scope: string,
+  send: Send
+): Promise<Record<string, unknown> | null> {
+  const prepared = prepareRead(catalog, {
+    object: { kind: object.kind, name: object.name },
+    id: scope,
+  })
+  if ("error" in prepared) throw new Error("root card read was refused")
+  const value = await executeRead(
+    prepared.object,
+    prepared.plan,
+    async (statement) => (await send(statement)).rows,
+    null
+  )
+  if ("error" in value || !("rows" in value)) {
+    throw new Error("root card read answered no rows")
+  }
+  // Запит без `known`: маркерів у відповіді немає, лише рядки.
+  const [row] = value.rows
+  return row === undefined ? null : (row as Record<string, unknown>)
 }
 
 /** Заморожує дані каталогу до дна: каталог — чисті дані JSON, без циклів. */
