@@ -4,7 +4,6 @@
 // `better_auth."user"`) → `simetra plan` і `simetra apply` від `simetra_owner`.
 // DSN беруться лише зі змінних оточення: argv видно в `ps`. Пункти плану, які
 // `apply` дозволяє лише явно, — у `SIMETRA_DB_SETUP_ALLOW` (значення `--allow`).
-import { assertLoopback, DevGuardRefusal } from "./dev-guard.mjs"
 import { runDbSetup, runSimetra } from "./db-setup-steps.mjs"
 import config from "../simetra.config.ts"
 
@@ -21,14 +20,14 @@ const superuserUrl = requiredEnv("SIMETRA_SUPERUSER_DATABASE_URL")
 const authUrl = requiredEnv("SIMETRA_AUTH_DATABASE_URL")
 const ownerUrl = requiredEnv("SIMETRA_OWNER_DATABASE_URL")
 
-// Ознаки рівня бази ще немає (її ставить оператор після `roles`), тож до
-// першого запису перевіряється лише хост: суперкористувач не має бити по
-// чужому серверу
+// База застосунку ще не існує, тож до першого запису перевіряється лише хост
+// (`simetra dev-check --host-only`): суперкористувач не має бити по чужому
+// серверу
 try {
-  for (const url of [superuserUrl, authUrl, ownerUrl]) assertLoopback(url)
+  for (const url of [superuserUrl, authUrl, ownerUrl])
+    runSimetra(["dev-check", "--host-only"], url)
 } catch (error) {
-  if (!(error instanceof DevGuardRefusal)) throw error
-  console.error(`db-setup ${error.message}`)
+  console.error(`db-setup: ${error instanceof Error ? error.message : error}`)
   process.exit(1)
 }
 

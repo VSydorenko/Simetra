@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import pg from "pg"
-import { assertDevelopmentDatabase, assertLoopback } from "./dev-guard.mjs"
+import { runSimetra } from "./db-setup-steps.mjs"
 
 /** Рядки `Country` і `Client`; `code` — унікальний `varchar(9)`. */
 export async function seed(client, { count, owner }) {
@@ -57,9 +57,10 @@ if (invokedAsCommand()) {
     console.error("seed: SIMETRA_OWNER_DATABASE_URL is not set")
     process.exit(1)
   }
-  // Loopback до `connect()`: інакше пароль власника йде на чужий хост до відмови
+  // Хост — до `connect()` (інакше пароль власника йде на чужий хост), ознака
+  // — каталогом бази: та сама перевірка designer, що в `dev-user`
   try {
-    assertLoopback(dsn)
+    runSimetra(["dev-check"], dsn)
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     process.exit(1)
@@ -67,8 +68,6 @@ if (invokedAsCommand()) {
   const client = new pg.Client({ connectionString: dsn })
   await client.connect()
   try {
-    // Той самий запобіжник, що в `dev-user`: до першого запису
-    await assertDevelopmentDatabase(client, dsn)
     await client.query("BEGIN")
     await seed(client, { count, owner })
     await client.query("COMMIT")
