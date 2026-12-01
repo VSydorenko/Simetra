@@ -109,6 +109,9 @@ const editing = (
 /**
  * Обробник `beforeWrite` проєкту переносить рядок у простір `move_to`
  * присвоєнням `NEW.space_id`: оператор `UPDATE` колонки прив'язки не називає.
+ * Ім'я тригера підписки сортується після `project_simetra_carriers_bnd`:
+ * тригер переприв'язування як `BEFORE` спрацював би раніше за присвоєння й
+ * не побачив би зміни — тест це розрізняє.
  */
 const PROJECT_MOVE = {
   layer: {
@@ -116,7 +119,7 @@ const PROJECT_MOVE = {
       id: uuid(7670),
       kind: "EventSubscription",
       name: "ProjectMove",
-      physicalName: "project_move",
+      physicalName: "project_zz_move",
       sources: objects(["Catalog", "Project"]),
       event: "beforeWrite",
       handler: { schema: "public", name: "project_move" },
