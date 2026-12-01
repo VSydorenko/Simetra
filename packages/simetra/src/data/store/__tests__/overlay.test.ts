@@ -2138,7 +2138,7 @@ describe("past the discard bound a write still settles and frees the key", () =>
  * версії й іншими значеннями.
  */
 describe("a confirmed row is the only stored base (§7.1 «рядок підтверджено»)", () => {
-  const conflict = { code: "command.conflict", reason: "fields" }
+  const conflict: CommandError = { code: "command.conflict", reason: "fields" }
 
   function coreOver(fake: FakeSource) {
     const runs = { n: 0 }
@@ -2207,7 +2207,8 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
   async function refusedOver(
     fake: FakeSource,
     client: ReturnType<typeof coreOver>,
-    version: number
+    version: number,
+    error: CommandError = conflict
   ) {
     const cards = readsOf(fake, TASK).filter(isCard).length
     const m = client.core.update(
@@ -2216,7 +2217,7 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
       { title: "a" },
       { expectedVersion: version, baseValues: { title: "t1" } }
     )
-    expect(await m.settled).toEqual({ ok: false, error: conflict })
+    expect(await m.settled).toEqual({ ok: false, error })
     await settle()
     expect(readsOf(fake, TASK).filter(isCard).length).toBe(cards + 1)
     expect(client.runs.n).toBe(0)
@@ -2302,7 +2303,7 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
     await refusedOver(fake, client, version)
   })
 
-  it("a database without version epochs: no current epoch is known, no stored row is a base", async () => {
+  it("a database without version epochs: no current epoch is known, neither the stored row nor a re-read answer proves a base — failed, nothing sent", async () => {
     const fake = createFakeSource({
       objects: OBJECTS,
       epoch: null,
@@ -2318,7 +2319,7 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
     expect(e.stale).toEqual({})
     const version = fake.row(TASK, K)!.version
     ;(fake.row(TASK, K)!.values as Record<string, unknown>).title = "theirs"
-    await refusedOver(fake, client, version)
+    await refusedOver(fake, client, version, { code: "command.unavailable" })
   })
 
   it("a row with only the epoch mark (a null-epoch answer after the switch) is no base (PROBE-S)", async () => {
@@ -2352,9 +2353,72 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
     expect(e.stale.epoch).toBe(true)
     expect(e.versionEpoch).toBe(OTHER_EPOCH)
     expect(client.inspect.versionEpochs().current).toBe(OTHER_EPOCH)
+    // Перечитування на старті відповідає первинна база поточної епохи.
+    fake.epoch = OTHER_EPOCH
     const version = fake.row(TASK, K)!.version
     ;(fake.row(TASK, K)!.values as Record<string, unknown>).title = "theirs"
     await refusedOver(fake, client, version)
+  })
+
+  it("a re-read answer without an epoch proves no base — failed, nothing sent (PROBE-N)", async () => {
+    const fake = createFakeSource({
+      objects: OBJECTS,
+      epoch: EPOCH,
+      beforeWrite: [TASK],
+    })
+    seed(fake, 1, 1)
+    fake.insert(TASK, taskValues(2))
+    const client = coreOver(fake)
+    const card = client.core.view({ kind: "card", object: TASK, key: K })
+    watch(card)
+    await settle()
+    const other = client.core.view({
+      kind: "keys",
+      object: TASK,
+      keys: [key(2)],
+    })
+    watch(other)
+    await settle()
+    fake.epoch = OTHER_EPOCH
+    other.refresh()
+    await settle()
+    card.refresh()
+    await settle()
+    // Відповідь без епохи лишає рядок з позначкою епохи: база — лише через
+    // перечитування на старті.
+    fake.epoch = null
+    card.refresh()
+    await settle()
+    expect(stored(client.core).stale.epoch).toBe(true)
+    fake.epoch = OTHER_EPOCH
+    expect(client.inspect.versionEpochs().current).toBe(OTHER_EPOCH)
+    // Первинна база поточної епохи: відновлено на місці з тією самою версією.
+    const version = fake.row(TASK, K)!.version
+    const values = fake.row(TASK, K)!.values as Record<string, unknown>
+    values.title = "theirs"
+    fake.hold = (read) => isCard(read)
+    const m = client.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await settle()
+    // Перечитування на старті відповідає репліка без епохи зі старим рядком.
+    fake.epoch = null
+    values.title = "t1"
+    fake.take((read) => isCard(read)).answer()
+    values.title = "theirs"
+    fake.epoch = OTHER_EPOCH
+    fake.hold = undefined
+    expect(await m.settled).toEqual({
+      ok: false,
+      error: { code: "command.unavailable" },
+    })
+    await settle()
+    expect(client.runs.n).toBe(0)
+    expect(fake.row(TASK, K)!.values.title).toBe("theirs")
+    expect(client.inspect.keyBusy(TASK, K)).toBe(false)
   })
 
   it("past the discard bound the retry's re-read settles conflict and frees the key (PROBE-R)", async () => {

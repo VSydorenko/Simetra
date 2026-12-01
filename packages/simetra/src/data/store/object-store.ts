@@ -127,6 +127,19 @@ export interface RowEntry {
 }
 
 /**
+ * The epoch condition of a base proof (P4-B spec §7.1): the current version
+ * epoch is known (`current` — `session.versions.current()`, not `null`) and
+ * the row's version belongs to it. The one rule for both sources of a base —
+ * the stored row ({@link rowConfirmed}) and the answer of a re-read by key.
+ */
+export function epochProves(
+  versionEpoch: string | null | undefined,
+  current: string | null
+): boolean {
+  return current !== null && versionEpoch === current
+}
+
+/**
  * «Рядок підтверджено» (P4-B spec §6.2, §7.1), deny by default: the stored
  * row is a confirmed base only when it has values (not `removed`), they are
  * not hidden, it carries neither the epoch mark (`stale.epoch`) nor a known
@@ -147,8 +160,7 @@ export function rowConfirmed(
     e.stale.hidden === undefined &&
     e.stale.epoch === undefined &&
     e.stale.minVersion === undefined &&
-    current !== null &&
-    e.versionEpoch === current
+    epochProves(e.versionEpoch, current)
   )
 }
 

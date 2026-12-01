@@ -10,7 +10,12 @@ import { closedError, closedMutation, nextMutationId } from "./closed-mutation"
 import { NO_DEFECTS, type Defects } from "./defects"
 import { heldEpoch, keyId, pairId } from "./epoch"
 import type { ObjectState } from "./forms"
-import { lazyFieldStale, rowConfirmed, type RowEntry } from "./object-store"
+import {
+  epochProves,
+  lazyFieldStale,
+  rowConfirmed,
+  type RowEntry,
+} from "./object-store"
 import type { Session } from "./session"
 import { equalValue, type RowViews } from "./snapshot"
 import type { CoreRunResult, StoreSource } from "./source"
@@ -555,8 +560,7 @@ export function createOverlay(deps: {
   function baseOf(entry: JournalEntry): Base {
     const o = objectOf(entry.object)
     const e = o.rows.get(entry.key)
-    // Базою є лише підтверджений рядок: не `removed`, не прихований, не
-    // залишений перемиканням епохи версій без доказу.
+    // Базою є лише підтверджений рядок (`rowConfirmed`).
     if (!rowConfirmed(e, session.versions.current()))
       return against(entry, undefined, () => false)
     return against(
@@ -569,14 +573,18 @@ export function createOverlay(deps: {
   /**
    * The cells against the row a re-read by key answered (§7.1): the answer
    * itself, not the store — so a hidden row and a key without an owner are
-   * checked too. No row — nothing is checked.
+   * checked too. It proves under the epoch condition of the stored row
+   * (`epochProves`); no row, or a row of no or another epoch, checks nothing.
    */
-  const answered = (entry: JournalEntry, outcome: RereadOutcome): Base =>
-    against(
-      entry,
-      outcome.kind === "read" ? outcome.row : undefined,
-      () => true
-    )
+  const answered = (entry: JournalEntry, outcome: RereadOutcome): Base => {
+    const row = outcome.kind === "read" ? outcome.row : undefined
+    // Відповідь доводить базу за тією самою умовою епохи, що й рядок
+    // сховища: відповідь без епохи чи іншої епохи нічого не звіряє.
+    const proves =
+      row !== undefined &&
+      epochProves(row.versionEpoch, session.versions.current())
+    return against(entry, proves ? row : undefined, () => true)
+  }
 
   /**
    * Стани умов допуску запису для спроби ключа; судить їх лише

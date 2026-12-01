@@ -37,7 +37,7 @@ export interface DataWriter {
    * key and the bases are checked against that answer. A base that does not
    * match settles `conflict` without the transport; a re-read that gives no
    * row settles `failed` (`command.unavailable`) without the transport,
-   * with `retry`. A version refusal gets one retry over a re-read row whose
+   * with `retry` unless the row is hidden or removed. A version refusal gets one retry over a re-read row whose
    * bases still match. Without `baseValues` every given field is sent with
    * `expectedVersion`.
    */
