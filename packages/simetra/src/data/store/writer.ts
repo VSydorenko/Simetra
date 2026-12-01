@@ -1188,6 +1188,34 @@ function eligible(ctx: WriterContext, s: Subset, options: Eligibility) {
 }
 
 /**
+ * A view whose first load failed and stands idle (row 18): no row, so it is
+ * not {@link eligible} for `revalidate` — its read is a load, not a re-read.
+ * The failure pause (`viewDue`) is its only due time.
+ */
+const failedFirstLoad = (s: Subset) =>
+  s.alive &&
+  !s.purged &&
+  !s.loaded &&
+  s.status === "error" &&
+  s.targetState.failures > 0 &&
+  s.targetState.flight === undefined
+
+/**
+ * The failed first loads whose pause ended: the tick loads them again
+ * without a user action (row 18). The gate judges the read itself (M7).
+ */
+export function dueFirstLoads(
+  ctx: WriterContext,
+  object: ObjectName
+): Subset[] {
+  return [...ctx.registry.subsets()].filter((s) => {
+    if (s.form.object.name !== object || !failedFirstLoad(s)) return false
+    const at = viewDue(ctx, s)
+    return at !== undefined && ctx.now() >= at
+  })
+}
+
+/**
  * The earliest due time of the object's views the interval tick would read
  * (P4-B spec §6.7): visible, loaded, not in flight, not out of the discard
  * limit — the same filter `revalidate` applies with `minAgeMs`, so the timer
@@ -1210,6 +1238,11 @@ export function nextViewDue(
  * reads it then); `undefined` — the tick does not read it.
  */
 export function viewDue(ctx: WriterContext, s: Subset): number | undefined {
+  if (failedFirstLoad(s)) {
+    // Рядок 18: перше завантаження, що збійнуло, повторює той самий строк
+    // паузи збоїв, що й перечитування; межа відкинутих пауз не знімає.
+    return isVisible(s) && !unavailable(s) ? dueOf(ctx, s) : undefined
+  }
   if (!eligible(ctx, s, { visibleOnly: true })) return undefined
   if (
     inFlight(s) ||
