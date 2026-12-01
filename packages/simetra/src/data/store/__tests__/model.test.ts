@@ -1181,13 +1181,7 @@ async function runModelOn(
     ownAttempts.push(event)
     ownNumbers.add(event.attempt)
   })
-  const tracker = trackViews(
-    inspect,
-    () => clock,
-    (id) =>
-      [...internals.registry.subsets()].find((x) => x.targetId === id)
-        ?.loaded ?? false
-  )
+  const tracker = trackViews(inspect, () => clock)
   /**
    * Стан свіжості виглядів з `sync()`: один знімок на синхронний відрізок
    * (мікрозадача його скидає), бо `sync()` обходить сховище.
@@ -1664,6 +1658,10 @@ async function runModelOn(
             : undefined,
         loads: s === undefined ? 0 : tracker.loads(s.targetId),
         subset: s,
+        // Рядок 18: вигляд зі збійним першим завантаженням читає ще раз
+        // планувальник — це не подія, що міняє склад без причини.
+        firstLoadFailed:
+          s !== undefined && !s.loaded && tracker.failures(s.targetId) > 0,
         // Сторінки вікна в польоті: вони виправдовують ріст складу.
         paging: s === undefined ? 0 : pagesFlying(s),
       }
@@ -2761,6 +2759,7 @@ async function runModelOn(
       const a = after[v]
       if (b === undefined || a === undefined) return
       if (b.subset !== a.subset) return
+      if (b.firstLoadFailed) return
       const same =
         a.keys.length === b.keys.length &&
         a.keys.every((x, i) => x === b.keys[i])
@@ -3153,6 +3152,20 @@ async function runModelOn(
   const readsObject = (sub: Subset, names: ReadonlySet<ObjectName>) =>
     names.has(sub.form.object.name) ||
     sub.form.include.some((step) => names.has(step.target))
+
+  /**
+   * Рядок 18: вигляд зі збійним першим завантаженням (він не серед
+   * завантажених) читає свій об'єкт за кінцем паузи — об'єкт не «тихий».
+   */
+  const retriesFirstLoad = (object: ObjectName) =>
+    [...coreInternals(core).registry.subsets()].some(
+      (sub) =>
+        sub.alive &&
+        !sub.purged &&
+        !sub.loaded &&
+        tracker.failures(sub.targetId) > 0 &&
+        readsObject(sub, new Set([object]))
+    )
 
   /** Вигляд у паузі після збою: до її кінця його не читає ні такт, ні `resume()`. */
   const inPause = (sub: Subset, at: number) => {
@@ -3986,7 +3999,7 @@ async function runModelOn(
               sub.form.object.name === object ||
               sub.form.include.some((step) => step.target === object)
           )
-          if (of.every(youngNow)) quiet.add(object)
+          if (of.every(youngNow) && !retriesFirstLoad(object)) quiet.add(object)
         }
         core.requestVersion()
         for (const object of [TASK, ORG])
@@ -4160,7 +4173,7 @@ async function runModelOn(
               sub.form.object.name === object ||
               sub.form.include.some((step) => step.target === object)
           )
-          if (of.every(youngNow)) quiet.add(object)
+          if (of.every(youngNow) && !retriesFirstLoad(object)) quiet.add(object)
         }
         core.resume()
         shownAt = clock
@@ -6123,8 +6136,10 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   // перевірку планувальника (вона лишається запасною).
   "scheduler-fires-hidden": /a read in the idle window/,
   "scheduler-timer-per-object": /scheduler timers \d+ > 1/,
+  // Збійне перше завантаження (рядок 18) без паузи не має строку: його
+  // ловить межа О3, а не перевірка планувальника.
   "scheduler-no-pause":
-    /inside its failure pause|not re-read within its failure pause/,
+    /inside its failure pause|not re-read within its failure pause|o3: view \d+ past its bound/,
   "scheduler-no-reschedule": /scheduler has no timer on a visible tab/,
   "revalidate-no-tail": /left no tail pass/,
   // Своє повідомлення: шлюз під прапорцем відкриває лише коди планувальника
@@ -6203,6 +6218,7 @@ const SELF_CHECK_EXAMPLES: Partial<
 
 // Насіння прогонів з сигналами, коли ним самотест не збігається з простим.
 const SIGNAL_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
+  "scheduler-no-pause": 3,
   "scheduler-fires-hidden": 17,
 }
 

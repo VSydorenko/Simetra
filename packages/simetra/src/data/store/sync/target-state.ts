@@ -360,8 +360,6 @@ export interface SettleInput {
   readonly epoch?: number
   /** Монотонний годинник на старті польоту (строк, пауза збоїв). */
   readonly startedAt: number
-  /** Ціль уже читалась успішно: збій завантаження рахує паузу лише тоді. */
-  readonly loaded: boolean
   /** Збій став у застосуванні відповіді, а не в читанні: паузи збоїв не рахує. */
   readonly applyFailed?: boolean
   /** Ревізія шапки на старті: є в завантаження картки чи ТЧ. */
@@ -529,8 +527,7 @@ export function settleFlight(
   if (
     input.outcome === "failed" &&
     input.applyFailed !== true &&
-    (rules.failureCounts === "always" ||
-      (rules.failureCounts === "if-loaded" && input.loaded))
+    rules.failureCounts === "always"
   )
     next = { ...next, failures: next.failures + 1, failedAt: input.startedAt }
 

@@ -31,9 +31,8 @@ export type Confirms =
 
 /** Чи збій рахує паузу збоїв. */
 export type FailureCounts =
-  | "if-loaded" // завантаження: лише для вже завантаженого вигляду
   | "never" // сторінка; службове — до SK-4 (рядок 6 §5.14)
-  | "always" // системне перечитування
+  | "always" // завантаження, системне перечитування
   | "by-reason" // ключі: вирішує причина, див. `KEYS_FAILURE`
 
 /** Що робить збій ключів за причиною (§5.5, ряд «читання ключів»). */
@@ -70,7 +69,7 @@ export const FLIGHT_KIND_RULES: Readonly<Record<FlightKind, FlightKindRules>> =
       reasons: ["mount", "user", "retry", "requirement"],
       confirms: "view-with-composition",
       successMovesDeadline: true,
-      failureCounts: "if-loaded",
+      failureCounts: "always",
       liftsBanners: true,
       setsBanners: false,
       discarded: "pause-then-retry",

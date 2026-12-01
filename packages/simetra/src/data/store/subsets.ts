@@ -384,13 +384,10 @@ export function settleTarget(
   // Поля запису цілі (вимоги, доказ, строк) пише перехід «політ осів»; тут —
   // лише ознаки реєстру (`loaded`, `status`, `error`, банери).
   // Час старту потрібен лише тому осіданню, що рухає строк чи паузу збоїв.
-  const loadedBefore = "part" in s ? true : s.loaded
   const counts = (applied: boolean) =>
     applied
       ? rules.successMovesDeadline
-      : context.readFailed &&
-        (rules.failureCounts === "always" ||
-          (rules.failureCounts === "if-loaded" && loadedBefore))
+      : context.readFailed && rules.failureCounts === "always"
   // Вхід переходу, а не сам перехід: поле запису присвоюється лише прямим
   // результатом виклику переходу (страж Р-SK3-7).
   // Строк `rights` — мить відправки частини: її пише спроба польоту, і
@@ -420,7 +417,6 @@ export function settleTarget(
       (counts(applied)
         ? required(flight.startedAt, "its start time")
         : (flight.startedAt ?? 0)),
-    loaded: loadedBefore,
     applyFailed: !context.readFailed,
     ...(context.report?.sectionRead === undefined
       ? {}
