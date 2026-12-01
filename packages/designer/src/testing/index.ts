@@ -16,3 +16,12 @@ export {
   assertLocalHost,
   type DevelopmentClient,
 } from "./development"
+export type { TestingAuth, TestingAuthFactory } from "./auth-pool"
+export {
+  createRunDatabase,
+  prepareRunTemplate,
+  type RunDatabase,
+  type RunDatabaseUrls,
+  type RunTemplate,
+  type TestingLogins,
+} from "./run-database"

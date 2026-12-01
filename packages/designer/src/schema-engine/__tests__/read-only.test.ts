@@ -68,9 +68,11 @@ describe("target reads carry no session state", () => {
 
   // Пул цілі — лише сторожовий; пул, що пише, — тінь адаптера й раннер;
   // пул даних — роль входу рантайму, не мігратор, і за запобіжниками бази
-  // розробника (`io/data.ts`). Рахується кількість, а не файли: другий пул
-  // у дозволеному файлі теж мусить провалити перевірку
-  it("pools are created only by the guard, the shadows, the apply runner and the data resource", () => {
+  // розробника (`io/data.ts`); пул ідентичності входу `testing` — роль входу
+  // ідентичності бази прогону, перевіреної до міграції (Р-Т1-8). Рахується
+  // кількість, а не файли: другий пул у дозволеному файлі теж мусить провалити
+  // перевірку
+  it("pools are created only by the guard, the shadows, the apply runner, the data resource and the testing identity pool", () => {
     const counts: Record<string, number> = {}
     for (const path of sources(SRC)) {
       const n = readFileSync(path, "utf8").match(/new pg\.Pool\(/g)?.length
@@ -82,6 +84,7 @@ describe("target reads carry no session state", () => {
       [join("schema-engine", "pg-delta", "adapter.ts")]: 1,
       [join("schema-engine", "pg-delta", "template-shadow.ts")]: 1,
       [join("schema-engine", "read-only.ts")]: 1,
+      [join("testing", "auth-pool.ts")]: 1,
     })
   })
 })

@@ -179,6 +179,7 @@ export {
 export {
   ENGINE_SESSION_TIMEOUTS,
   ensurePostgresCluster,
+  identityGrantSql,
   postgresClusterSet,
   type PostgresClusterOptions,
   type PostgresClusterOutcome,
