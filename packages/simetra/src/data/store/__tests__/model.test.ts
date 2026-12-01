@@ -2489,6 +2489,12 @@ async function runModelOn(
    * рядку, стерті поля після `purge` чи `removed`.
    */
   const checkMutations = (label: string) => {
+    // Черга ключа (§7.1): спроба в польоті тримає свій ключ — модель черги
+    // не веде, але кроки `update` пропускає за `keyBusy`, тож факт звірено.
+    if (closed === undefined)
+      for (const a of attempts)
+        if (a.result === undefined && a.sent && !inspect.keyBusy(TASK, a.key))
+          fail(label, `${a.key} ${a.id}: an attempt in flight, the key free`)
     const unsettled = attempts.filter((a) => a.result === undefined).length
     const size = inspect.serviceSizes().journal
     if (size !== journal.size + unsettled)
@@ -4696,6 +4702,12 @@ async function runModelOn(
     noteGens(false)
     stability(`drain ${i}`, before, false, rightsPurgeable)
   }
+
+  // Спокій: усе осіло, тож жоден ключ не тримає спроба чи її перечитування.
+  if (closed === undefined)
+    for (const k of KEYS)
+      if (inspect.keyBusy(TASK, k))
+        fail("drain", `${k}: the key is busy with nothing in flight`)
 
   if (closed === undefined && judge) await o3Phase()
   if (closed === undefined) await converge()
