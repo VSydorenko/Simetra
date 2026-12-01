@@ -1602,6 +1602,24 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
     expect(h.fake.row(TASK, K)!.values.notes).toBe("theirs")
   })
 
+  it("a lazy cell is checked over the card form re-read: the retry goes through", async () => {
+    const h = beforeWrite()
+    const { version } = await mounted(h)
+    h.fake.edit(TASK, K, { title: "theirs" })
+    const m = h.core.update(
+      TASK,
+      K,
+      { notes: "mine" },
+      { expectedVersion: version, baseValues: { notes: "body 1" } }
+    )
+    expect(await m.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toBe(2)
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({
+      title: "theirs",
+      notes: "mine",
+    })
+  })
+
   it("without baseValues a version refusal is a conflict without a retry", async () => {
     const h = beforeWrite()
     const { version } = await mounted(h)
