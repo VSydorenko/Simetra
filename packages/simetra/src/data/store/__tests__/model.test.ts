@@ -3828,33 +3828,12 @@ async function runModelOn(
               ? (server?.version ?? 1)
               : Math.max(1, (stored?.version ?? 1) - 1)
         const values = s.lazy ? { notes: `w${n}` } : { title: `u${n}` }
-        const existing = journal.get(k)
-        const pending =
-          closed === undefined &&
-          existing !== undefined &&
-          existing.attempt.result === undefined
+        // Ключ, який тримає спроба (у польоті чи з неосілим перечитуванням
+        // підтвердження), бере нову мутацію в чергу ключа (§7.1): модель
+        // черги не веде — її тримають unit-тести журналу (Р-338-12).
+        if (closed === undefined && inspect.keyBusy(TASK, k)) break
         const attempt = begin(k)
         const mutation = core.update(TASK, k, values, { expectedVersion: base })
-        if (pending) {
-          sending = undefined
-          // Одна мутація на ключ: `pending` — відмова до журналу й
-          // транспорту, мутація осідає `failed` з кодом (§7.1).
-          if (attempt.sent)
-            fail(label, `${k}: an update of a pending key went out`)
-          if (mutation.id === existing.attempt.id)
-            fail(label, `${k}: a refused update reused the pending attempt`)
-          void mutation.settled.then((result) => {
-            if (
-              result.ok ||
-              !(result.error instanceof DataError) ||
-              result.error.code !== "data.mutation-pending"
-            )
-              asyncViolations.push(
-                `${k} ${mutation.id}: a refused update settled ${result.ok ? "ok" : result.error.code}`
-              )
-          })
-          break
-        }
         if (closed === undefined && !attempt.sent)
           fail(label, `${k}: an update sent no run`)
         track(attempt, mutation)
@@ -3915,7 +3894,14 @@ async function runModelOn(
         const shown = rowsOf(k)[0]?.mutation
         if (entry === undefined || shown?.id !== entry.attempt.id) break
         if (s.act === "retry") {
-          if (shown.retry === undefined || staled.has(TASK)) break
+          // Повтор на ключі, який ще тримає перечитування підтвердження,
+          // чекає черги ключа (§7.1) — її тримають unit-тести (Р-338-12).
+          if (
+            shown.retry === undefined ||
+            staled.has(TASK) ||
+            inspect.keyBusy(TASK, k)
+          )
+            break
           const attempt = begin(k)
           const next = shown.retry()
           if (next === undefined) {

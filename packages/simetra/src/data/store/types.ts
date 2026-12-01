@@ -95,8 +95,8 @@ export type MutationResult =
     }
   /**
    * A refusal: of the server or the transport (`CommandError`), or of the
-   * write state before the transport — `DataError` `data.mutation-pending`,
-   * `data.journal-full` (P4-B spec §7.1).
+   * write state before the transport — `DataError` `data.journal-full`
+   * (P4-B spec §7.1).
    */
   | { readonly ok: false; readonly error: CommandError | DataError }
 

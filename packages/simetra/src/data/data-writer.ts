@@ -18,9 +18,10 @@ export interface DataWriter {
    * transport, only for a caller error: `TypeError` for a name outside the
    * catalog, `DataError` `data.version-required`. A refusal by the write
    * state settles failed with its `DataError`, without the transport and
-   * with the journal unchanged: `data.mutation-pending` (the key has a
-   * `pending` mutation), `data.journal-full`. An update of a key with a
-   * `failed`, `conflict` or `unknown` mutation replaces it.
+   * with the journal unchanged: `data.journal-full`. An update of a key
+   * whose attempt is in flight waits in the key queue and starts once that
+   * attempt settles; an update of a key with a `failed`, `conflict` or
+   * `unknown` mutation replaces it.
    */
   update(
     object: ObjectName,

@@ -10,9 +10,9 @@ import { closedError, closedMutation, nextMutationId } from "./closed-mutation"
 import { NO_DEFECTS, type Defects } from "./defects"
 import { heldEpoch, keyId, pairId } from "./epoch"
 import type { ObjectState } from "./forms"
-import type { RowEntry } from "./object-store"
+import { lazyFieldStale, type RowEntry } from "./object-store"
 import type { Session } from "./session"
-import type { RowViews } from "./snapshot"
+import { equalValue, type RowViews } from "./snapshot"
 import type { CoreRunResult, StoreSource } from "./source"
 import {
   NO_WRITE_FACTS,
@@ -38,13 +38,19 @@ import type { rereadKey } from "./writer"
 type RereadOptions = Parameters<typeof rereadKey>[3]
 
 /*
- * Журнал власних мутацій (спека П4-B §6.1 `Overlay`, §7.1, §7.2). Тонкий зріз М3: лише `update` з політикою `await`, одна мутація на
- * ключ, без рядків у журналі — показ бере підтверджений рядок
- * сховища, а журнал дає рядку лише стан і дії. Кожна зміна журналу —
- * усередині `commit`, тож разом із записом рядка вона дає одне сповіщення.
+ * Журнал власних мутацій (спека П4-B §6.1 `Overlay`, §7.1, §7.2): лише
+ * `update` з політикою `await`, без рядків у журналі — показ бере
+ * підтверджений рядок сховища, а журнал дає рядку лише стан і дії. Мутації
+ * одного ключа — черга ключа (§7.1): наступна стартує лише в `commit`, що
+ * осідає попередню разом з її перечитуванням підтвердження. Кожна зміна
+ * журналу — усередині `commit`, тож разом із записом рядка вона дає одне
+ * сповіщення.
  */
 
-/** The journal limit (P4-B spec §6.2): a new key over it is `data.journal-full`. */
+/**
+ * The journal limit (P4-B spec §6.2): it counts mutations, a key queue
+ * included; a mutation over it is `data.journal-full`.
+ */
 export const JOURNAL_MAX = 500
 
 /** The options of `update`; `expectedVersion` is the base (§7.1). */
@@ -58,9 +64,10 @@ export interface Overlay {
    * Starts an `update` (P4-B spec §7.1). Throws synchronously, before the
    * journal and the transport, only for a caller error: `TypeError` for a
    * name outside the catalog, `DataError` `data.version-required`. A refusal
-   * by the write state — `data.mutation-pending`, `data.journal-full` — is a
-   * mutation that settles failed with that `DataError`, the journal and the
-   * row unchanged.
+   * by the write state — `data.journal-full` — is a mutation that settles
+   * failed with that `DataError`, the journal and the row unchanged. A key
+   * whose attempt is in flight or not yet confirmed takes the mutation into
+   * its queue (`queued`); it starts once the one before it settles.
    */
   update(
     object: ObjectName,
@@ -70,17 +77,26 @@ export interface Overlay {
   ): Mutation
   /** The mutation a row view of the entry shows (`createRowViews`). */
   mutationOf(object: ObjectName, key: Key, e: RowEntry): OwnMutation | undefined
-  /** Inside a `commit`: a purge or `removed` erased the fields. */
+  /** Inside a `commit`: a purge or `removed` erased the fields of the key queue. */
   erase(object: ObjectName, key: Key): void
-  /** Inside a `commit`: the purge of a pair erased the fields. */
+  /** Inside a `commit`: the purge of a pair erased the fields of its key queues. */
   eraseScope(object: ObjectName, scope: string | null): void
-  /** Settles every live mutation with the close and empties the journal. */
+  /** Settles every mutation, each key queue whole, and empties the journal. */
   close(reason: CloseReason): void
   /** Mutations in the journal plus attempts not yet settled (inspection). */
   size(): number
-  /** The mutations in the journal (inspection). */
+  /** The mutations in the journal, each key queue in order (inspection). */
   entries(): JournalInspection[]
+  /**
+   * Whether an attempt of the key is in flight or its confirmation re-read
+   * has not settled: a new mutation of the key waits in its queue
+   * (inspection).
+   */
+  keyBusy(object: ObjectName, key: Key): boolean
 }
+
+/** The state of a mutation in the journal: `queued` waits for the key queue. */
+export type JournalState = MutationState | "queued"
 
 /** One mutation of the journal as the model test sees it. */
 export interface JournalInspection {
@@ -89,7 +105,7 @@ export interface JournalInspection {
   /** The id of the current attempt. */
   readonly id: string
   readonly policy: WritePolicy
-  readonly state: MutationState
+  readonly state: JournalState
   /** The fields were erased by a purge or `removed`. */
   readonly erased: boolean
 }
@@ -103,6 +119,8 @@ interface Attempt {
   scope: string | null | undefined
   /** While true the attempt may write; cancel, settle or close end it. */
   live: boolean
+  /** The `expectedVersion` the attempt sends, chosen at its start. */
+  version: number
   token: GenerationToken
   readonly settled: Promise<MutationResult>
   resolve(result: MutationResult): void
@@ -120,15 +138,44 @@ interface JournalEntry {
   readonly key: Key
   /** The write mode: the row view reads the shown values through it. */
   readonly policy: WritePolicy
-  /** `undefined` — erased by a purge or `removed`: no `retry`. */
+  /** `undefined` — erased by a purge or `removed`: no `retry`, no start. */
   values: Values | undefined
+  /** The version the caller based the edit on. */
   readonly expectedVersion: number
-  state: MutationState
+  /**
+   * Base cells inherited from live predecessors in the key queue: field →
+   * the predecessor's value (§7.1 «База — клітинки й версія»).
+   */
+  readonly cells: ReadonlyMap<string, unknown>
+  state: JournalState
   error: CommandError | undefined
   attempt: Attempt
   /** Row mutation views by the flags of the entry they were built for. */
   readonly views: Map<string, RowMutation>
 }
+
+/** The key queue of the journal (§7.1 «Черга ключа»). */
+interface WriteQueue {
+  /** The mutations of the key in call order; the head is the one rows show. */
+  readonly entries: JournalEntry[]
+  /**
+   * The attempt that holds the key: in flight, or settled with its
+   * confirmation re-read still open; `undefined` — the key is free.
+   */
+  busy: Attempt | undefined
+}
+
+/*
+ * Розбіжна база — `conflict` без `run` (§7.1): та сама відповідь, яку дав би
+ * CAS за полями сервера (ADR-0096). Нею ж осідає стертий запис черги, що
+ * не стартує (І6).
+ */
+const BASE_DIVERGED: CommandError = Object.freeze({
+  code: "command.conflict",
+  reason: "fields",
+})
+
+const NO_CELLS: ReadonlyMap<string, unknown> = new Map()
 
 const sameKey = (a: Key, b: Key) => a.toLowerCase() === b.toLowerCase()
 
@@ -192,25 +239,53 @@ export function createOverlay(deps: {
   const afterCancel = () => defects.has("answer-after-cancel")
   const tokenOf = (attempt: Attempt) =>
     afterCancel() ? session.token() : attempt.token
-  // Індекс журналу — черга записів ключа (шов #208: кілька записів ключа,
-  // база з попереднього); у М3 у черзі рівно один запис, тож межа
-  // журналу рахує ключі.
-  const journal = new Map<ObjectName, Map<Key, JournalEntry[]>>()
-  let keys = 0
+  // Індекс журналу — черга ключа (§7.1): записи ключа в порядку викликів і
+  // спроба, що тримає ключ, доки не осяде разом з перечитуванням
+  // підтвердження. Межа журналу рахує мутації, а не ключі (§6.2).
+  const journal = new Map<ObjectName, Map<Key, WriteQueue>>()
+  let count = 0
+  const queueOf = (object: ObjectName, key: Key) =>
+    journal.get(object)?.get(key)
   const entryOf = (object: ObjectName, key: Key) =>
-    journal.get(object)?.get(key)?.[0]
+    queueOf(object, key)?.entries[0]
   const entriesOf = function* () {
     for (const byKey of journal.values())
-      for (const queue of byKey.values()) yield* queue
+      for (const queue of byKey.values()) yield* queue.entries
   }
+  const queueFor = (object: ObjectName, key: Key): WriteQueue => {
+    let byKey = journal.get(object)
+    if (byKey === undefined) journal.set(object, (byKey = new Map()))
+    let queue = byKey.get(key)
+    if (queue === undefined)
+      byKey.set(key, (queue = { entries: [], busy: undefined }))
+    return queue
+  }
+  /** Forgets a key queue with no mutation and no attempt holding the key. */
+  const tidy = (object: ObjectName, key: Key) => {
+    const byKey = journal.get(object)
+    const queue = byKey?.get(key)
+    if (queue === undefined || queue.entries.length > 0) return
+    if (queue.busy !== undefined) return
+    byKey!.delete(key)
+    if (byKey!.size === 0) journal.delete(object)
+  }
+  /** A new mutation replaces the settled ones of the key (§6.5 «Перезаписати»). */
   const place = (entry: JournalEntry) => {
-    let byKey = journal.get(entry.object)
-    if (byKey === undefined) journal.set(entry.object, (byKey = new Map()))
-    if (!byKey.has(entry.key)) keys++
-    byKey.set(entry.key, [entry])
+    const queue = queueFor(entry.object, entry.key)
+    count += 1 - queue.entries.length
+    queue.entries.splice(0, queue.entries.length, entry)
+  }
+  /** Takes the entry out of its key queue without a notification. */
+  const remove = (entry: JournalEntry) => {
+    const queue = queueOf(entry.object, entry.key)
+    const at = queue?.entries.indexOf(entry) ?? -1
+    if (at < 0) return
+    queue!.entries.splice(at, 1)
+    count--
+    tidy(entry.object, entry.key)
   }
   // Спроби, чий `settled` ще не розв'язано, — і ті, що вже поза журналом
-  // (скасовані в польоті): закриття розв'язує всі.
+  // (скасовані в польоті), і ті, що чекають черги: закриття розв'язує всі.
   const unsettled = new Set<Attempt>()
 
   const touch = (entry: JournalEntry) => {
@@ -236,6 +311,7 @@ export function createOverlay(deps: {
       readEpoch: session.epochs.now(),
       scope: objectOf(entry.object).rows.get(entry.key)?.scope,
       live: true,
+      version: 0,
       token: session.childToken(() => attempt.live),
       settled,
       resolve(result) {
@@ -262,28 +338,119 @@ export function createOverlay(deps: {
 
   /** Removes the entry in the current `commit` (one notification with the row). */
   function drop(entry: JournalEntry) {
-    const byKey = journal.get(entry.object)
-    if (byKey?.get(entry.key)?.[0] === entry) {
-      byKey.delete(entry.key)
-      keys--
-      if (byKey.size === 0) journal.delete(entry.object)
-    }
+    remove(entry)
     touch(entry)
   }
 
   /**
-   * Стани умов допуску запису для спроби ключа; судить їх лише
-   * `admitWrite` (спека ядра §5.3 «Допуск запису»). `fresh` — спроба нового
-   * запису ключа (`update`), а не повтор запису, що вже в журналі.
+   * Inside a `commit`: the attempt no longer holds its key — it settled, and
+   * so did its confirmation re-read, if it set one. The next mutation of the
+   * key queue starts in this very `commit` (§7.1 «Черга ключа»).
    */
-  function judge(object: ObjectName, key: Key, fresh: boolean): WriteAnswer {
-    const existing = entryOf(object, key)
+  function release(entry: JournalEntry, attempt: Attempt) {
+    const queue = queueOf(entry.object, entry.key)
+    if (queue === undefined || queue.busy !== attempt) return
+    queue.busy = undefined
+    advance(entry.object, entry.key)
+  }
+
+  /** Inside a `commit`: starts the next `queued` mutation of a free key. */
+  function advance(object: ObjectName, key: Key) {
+    const queue = queueOf(object, key)
+    while (queue !== undefined && queue.busy === undefined) {
+      const at = queue.entries.findIndex((e) => e.state === "queued")
+      if (at < 0) break
+      const next = queue.entries[at]!
+      // Перед ним — лише осілі відмови: новий запис ключа їх замінює, як
+      // «Перезаписати» над `failed`, `conflict` чи `unknown` (§6.5).
+      for (const settled of queue.entries.slice(0, at)) remove(settled)
+      begin(next, next.attempt)
+    }
+    tidy(object, key)
+  }
+
+  /**
+   * The base cells a new mutation of a busy key inherits (§7.1): for each of
+   * its fields, the value of the nearest live predecessor — `pending` or
+   * `queued`, fields not erased — that carries it, not the caller's.
+   */
+  function inherit(queue: WriteQueue, values: Values): Map<string, unknown> {
+    const cells = new Map<string, unknown>()
+    for (const field of Object.keys(values))
+      for (let i = queue.entries.length - 1; i >= 0; i--) {
+        const { state, values: carried } = queue.entries[i]!
+        if (state !== "pending" && state !== "queued") continue
+        if (carried === undefined || !Object.hasOwn(carried, field)) continue
+        cells.set(field, carried[field])
+        break
+      }
+    return cells
+  }
+
+  /** Inside a `commit`: erases the fields of every mutation of the queue (І6). */
+  function eraseQueue(queue: WriteQueue) {
+    for (const entry of queue.entries) {
+      if (entry.values === undefined) continue
+      entry.values = undefined
+      changed(entry)
+    }
+  }
+
+  /**
+   * The base of an attempt at its start (§7.1 «База — клітинки й версія»):
+   * every inherited cell against the confirmed row of the store. A cell not
+   * equal to it — `diverged`. The version is the stored one only when every
+   * changed field has a cell checked against the row of that version; a
+   * lazy field absent or stale, a hidden or missing row checks nothing.
+   */
+  function baseOf(entry: JournalEntry): { diverged: boolean; version: number } {
+    const caller = { diverged: false, version: entry.expectedVersion }
+    if (entry.cells.size === 0) return caller
+    const o = objectOf(entry.object)
+    const e = o.rows.get(entry.key)
+    const row =
+      e?.row !== undefined &&
+      e.removed === undefined &&
+      e.stale.hidden === undefined
+        ? e.row
+        : undefined
+    if (e === undefined || row === undefined) return caller
+    let checked = 0
+    for (const [field, cell] of entry.cells) {
+      if (!Object.hasOwn(row.values, field)) continue
+      if (o.lazyFields.includes(field) && lazyFieldStale(e, field)) continue
+      if (!equalValue(row.values[field], cell))
+        return { diverged: true, version: entry.expectedVersion }
+      checked++
+    }
+    return checked === Object.keys(entry.values ?? {}).length
+      ? { diverged: false, version: e.version }
+      : caller
+  }
+
+  /**
+   * Стани умов допуску запису для спроби ключа; судить їх лише
+   * `admitWrite` (спека ядра §5.3 «Допуск запису»). `fresh` — новий запис
+   * ключа (`update`), а не спроба запису, що вже в журналі; `diverged` —
+   * передперевірка бази на старті спроби.
+   */
+  function judge(
+    object: ObjectName,
+    key: Key,
+    attempt: { fresh: boolean; diverged?: boolean }
+  ): WriteAnswer {
+    const queue = queueOf(object, key)
+    const busy = queue?.busy !== undefined
+    // Новий запис росте журнал, коли стає в чергу чи ключ без записів;
+    // над осілою відмовою він її замінює.
+    const grows = attempt.fresh && (busy || (queue?.entries.length ?? 0) === 0)
     return admitWrite({
       ...NO_WRITE_FACTS,
       closed: !session.token().valid,
       "stale-object": deps.isStale(object),
-      "journal-full": fresh && existing === undefined && keys >= JOURNAL_MAX,
-      "key-busy": fresh && existing?.state === "pending",
+      "journal-full": grows && count >= JOURNAL_MAX,
+      "key-busy": busy,
+      "base-diverged": attempt.diverged ?? false,
     })
   }
 
@@ -293,7 +460,7 @@ export function createOverlay(deps: {
       action: "update",
       object: o.ref,
       id: entry.key,
-      expectedVersion: entry.expectedVersion,
+      expectedVersion: attempt.version,
       values: entry.values ?? {},
     }
     // Позначений об'єкт запису не приймає (§10): відмова без транспорту, і
@@ -329,13 +496,16 @@ export function createOverlay(deps: {
     result: CoreRunResult,
     local = false
   ) {
-    // Скасовано чи закрито: відповідь нічого не пише (токен спроби).
+    // Скасовано чи закрито: відповідь нічого не пише (токен спроби). Ключ
+    // спроба тримала до цієї відповіді: дві спроби ключа разом не летять.
     if (!attempt.live && !afterCancel()) {
       attempt.resolve(
         result.ok
           ? { ok: true, rows: result.rows.map(() => undefined) }
           : { ok: false, error: result.error }
       )
+      if (queueOf(entry.object, entry.key)?.busy === attempt)
+        commit(() => release(entry, attempt), session.token())
       return
     }
     if (!result.ok) {
@@ -356,6 +526,7 @@ export function createOverlay(deps: {
     const unread = () => {
       drop(entry)
       attempt.resolve({ ok: true, rows: [undefined] })
+      release(entry, attempt)
     }
     if (row === undefined) {
       if (!owned()) {
@@ -387,12 +558,14 @@ export function createOverlay(deps: {
           separate = true
           return
         }
-        // Запис рядка й зняття мутації — одне сповіщення (§7.2, крок 3).
+        // Запис рядка й зняття мутації — одне сповіщення (§7.2, крок 3); у
+        // ньому ж стартує наступна мутація ключа — з уже записаною базою.
         drop(entry)
         attempt.resolve({
           ok: true,
           rows: [marked(entry, attempt) ? undefined : row],
         })
+        release(entry, attempt)
       }, tokenOf(attempt))
       if (!ran) {
         attempt.resolve({ ok: true, rows: [undefined] })
@@ -405,6 +578,7 @@ export function createOverlay(deps: {
             ok: true,
             rows: [marked(entry, attempt) ? undefined : row],
           })
+          release(entry, attempt)
         }, tokenOf(attempt))
         return
       }
@@ -416,7 +590,7 @@ export function createOverlay(deps: {
         c.object.name === o.ref.name &&
         sameKey(c.id, entry.key)
     )
-    const version = row?.version ?? change?.version ?? entry.expectedVersion + 1
+    const version = row?.version ?? change?.version ?? attempt.version + 1
     reread(entry, attempt, form, { version, epoch: result.epoch })
   }
 
@@ -437,6 +611,7 @@ export function createOverlay(deps: {
       onCommit(outcome) {
         if (!attempt.live && !afterCancel()) {
           attempt.resolve({ ok: true, rows: [undefined] })
+          release(entry, attempt)
           return
         }
         const row =
@@ -445,6 +620,7 @@ export function createOverlay(deps: {
             : undefined
         drop(entry)
         attempt.resolve({ ok: true, rows: [row] })
+        release(entry, attempt)
       },
     })
   }
@@ -489,55 +665,97 @@ export function createOverlay(deps: {
       commit(() => {
         drop(entry)
         attempt.resolve({ ok: false, error })
+        release(entry, attempt)
       }, tokenOf(attempt))
       attempt.resolve({ ok: false, error })
       return
     }
+    // Значень з відповіді немає, тож ключ перечитується; ключ без
+    // власника перечитувати нема для кого.
+    const rereads =
+      policy.reread &&
+      (objectOf(entry.object).rows.get(entry.key)?.owners ?? 0) > 0
+    // Позначку `stale-client` наступник черги мусить побачити на своєму
+    // старті (відмова без транспорту), тож ключ звільняється після неї.
+    const marks = policy.stale && !local
     commit(() => {
       entry.state = policy.state as MutationState
       entry.error = error
       attempt.resolve({ ok: false, error })
       changed(entry)
+      // Без перечитування підтвердження наступник стартує в цьому ж `commit`.
+      if (!rereads && !marks) release(entry, attempt)
     }, tokenOf(attempt))
     attempt.resolve({ ok: false, error })
-    if (policy.stale && !local) deps.staleClient(entry.object)
-    // Значень з відповіді немає, тож ключ перечитується; ключ без
-    // власника перечитувати нема для кого.
-    if (
-      policy.reread &&
-      (objectOf(entry.object).rows.get(entry.key)?.owners ?? 0) > 0
-    ) {
+    if (marks) {
+      deps.staleClient(entry.object)
+      commit(() => release(entry, attempt), session.token())
+    }
+    if (rereads) {
       const lazy = objectOf(entry.object).lazyFields.some((f) =>
         Object.hasOwn(entry.values ?? {}, f)
       )
-      deps.reread(entry.object, entry.key, { form: lazy ? "card" : "list" })
+      // Наступник черги стартує в `commit` осідання перечитування чи на
+      // його строку `REREAD_TIMEOUT_MS` (§7.1 «Черга ключа»).
+      deps.reread(entry.object, entry.key, {
+        form: lazy ? "card" : "list",
+        onCommit: () => release(entry, attempt),
+      })
     }
   }
 
-  /** Starts an attempt of the entry in one `commit` and sends it. */
-  function start(
-    entry: JournalEntry,
-    attempt: Attempt,
-    replace: boolean,
-    admitted: WriteAnswer
-  ) {
-    commit(() => {
-      if (replace) place(entry)
-      entry.attempt = attempt
-      entry.state = "pending"
-      entry.error = undefined
+  /**
+   * Inside a `commit`: starts an attempt of the entry — a fresh `update`, a
+   * `retry` or the next mutation of the key queue. The admission judges it
+   * here, with the pre-check of its inherited base (§7.1): a diverged base
+   * or erased fields settle `conflict` without a `run`.
+   */
+  function begin(entry: JournalEntry, attempt: Attempt) {
+    const queue = queueFor(entry.object, entry.key)
+    attempt.readEpoch = session.epochs.now()
+    attempt.scope = objectOf(entry.object).rows.get(entry.key)?.scope
+    entry.attempt = attempt
+    entry.error = undefined
+    const conflict = () => {
+      entry.state = "conflict"
+      entry.error = BASE_DIVERGED
+      attempt.resolve({ ok: false, error: BASE_DIVERGED })
       changed(entry)
-      if (defects.has("predict-before-answer")) {
-        // Дефект самотесту: значення мутації в рядку сховища до відповіді.
-        const e = objectOf(entry.object).rows.get(entry.key)
-        if (e?.row !== undefined)
-          e.row = {
-            ...e.row,
-            versionEpoch: heldEpoch(e.row.versionEpoch),
-            values: { ...e.row.values, ...entry.values },
-          }
-      }
-    }, session.token())
+    }
+    // Стертий запис черги не стартує (І6): значень для `run` немає.
+    if (entry.values === undefined) {
+      conflict()
+      return
+    }
+    const base = baseOf(entry)
+    const admitted = judge(entry.object, entry.key, {
+      fresh: false,
+      diverged: base.diverged,
+    })
+    // Закриття осідає спробу саме; `queue` і `defer` тут неможливі: ключ
+    // вільний, а умов ТЧ `update` не має.
+    if (admitted.answer === "refuse") return
+    if (
+      admitted.answer === "refuse-state" &&
+      admitted.condition === "base-diverged"
+    ) {
+      conflict()
+      return
+    }
+    attempt.version = base.version
+    entry.state = "pending"
+    queue.busy = attempt
+    changed(entry)
+    if (defects.has("predict-before-answer")) {
+      // Дефект самотесту: значення мутації в рядку сховища до відповіді.
+      const e = objectOf(entry.object).rows.get(entry.key)
+      if (e?.row !== undefined)
+        e.row = {
+          ...e.row,
+          versionEpoch: heldEpoch(e.row.versionEpoch),
+          values: { ...e.row.values, ...entry.values },
+        }
+    }
     send(entry, attempt, admitted)
   }
 
@@ -560,7 +778,8 @@ export function createOverlay(deps: {
       state === "failed" && entry.values !== undefined && !hidden && !removed
     return Object.freeze({
       id: attempt.id,
-      state,
+      // За `await` запис у черзі рядок показує як `pending` (§7.2, крок 1).
+      state: state === "queued" ? "pending" : state,
       ...(entry.error === undefined ? {} : { error: entry.error }),
       ...(canRetry ? { retry: () => retry(entry, attempt) } : {}),
       ...(canCancel ? { cancel: drops } : {}),
@@ -570,7 +789,7 @@ export function createOverlay(deps: {
 
   function retry(entry: JournalEntry, attempt: Attempt): Mutation | undefined {
     const e = objectOf(entry.object).rows.get(entry.key)
-    const admitted = judge(entry.object, entry.key, false)
+    const admitted = judge(entry.object, entry.key, { fresh: false })
     if (
       !current(entry, attempt) ||
       entry.state !== "failed" ||
@@ -581,7 +800,18 @@ export function createOverlay(deps: {
     )
       return undefined
     const next = newAttempt(entry)
-    start(entry, next, false, admitted)
+    commit(() => {
+      if (admitted.answer !== "queue") {
+        begin(entry, next)
+        return
+      }
+      // Повтор — нова спроба ключа: поки ключ тримає перечитування
+      // підтвердження відмови, вона чекає в черзі (§7.1 «Черга ключа»).
+      entry.attempt = next
+      entry.state = "queued"
+      entry.error = undefined
+      changed(entry)
+    }, session.token())
     return mutationOfAttempt(next)
   }
 
@@ -610,13 +840,12 @@ export function createOverlay(deps: {
         throw new TypeError(`update: ${object} has no such attribute`)
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
       // сервера (`settled` з `failed`), без журналу й транспорту (§7.1).
-      const admitted = judge(object, key, true)
+      const admitted = judge(object, key, { fresh: true })
       if (admitted.answer === "refuse")
         return admitted.condition === "closed"
           ? closedMutation(session.closed ?? "disposed")
           : refused("data.journal-full")
-      // Черга ключа — задача 3: до неї спроба ключа в польоті відмовляється.
-      if (admitted.answer === "queue") return refused("data.mutation-pending")
+      const queued = admitted.answer === "queue"
       const attempt = newAttempt({ object, key })
       const entry: JournalEntry = {
         object,
@@ -624,12 +853,24 @@ export function createOverlay(deps: {
         policy: "await",
         values: Object.freeze({ ...values }),
         expectedVersion,
-        state: "pending",
+        cells: queued ? inherit(queueFor(object, key), values) : NO_CELLS,
+        state: queued ? "queued" : "pending",
         error: undefined,
         attempt,
         views: new Map(),
       }
-      start(entry, attempt, true, admitted)
+      commit(() => {
+        if (!queued) {
+          place(entry)
+          begin(entry, attempt)
+          return
+        }
+        // Ключ зайнятий: запис чекає в черзі, не злитий з попереднім (§7.1).
+        const queue = queueFor(object, key)
+        queue.entries.push(entry)
+        count++
+        if (queue.entries[0] === entry) changed(entry)
+      }, session.token())
       return mutationOfAttempt(attempt)
     },
 
@@ -646,32 +887,35 @@ export function createOverlay(deps: {
     },
 
     erase(object, key) {
-      const entry = entryOf(object, key)
-      if (entry === undefined || entry.values === undefined) return
-      entry.values = undefined
-      changed(entry)
+      const queue = queueOf(object, key)
+      if (queue !== undefined) eraseQueue(queue)
     },
 
     eraseScope(object, scope) {
+      // Скоуп — факт ключа, а не запису: черга, чий хоч один запис може
+      // бути в парі (скоуп спроби той самий чи невідомий), стирається вся.
       for (const queue of journal.get(object)?.values() ?? []) {
-        const entry = queue[0]
-        if (entry === undefined || entry.values === undefined) continue
-        const at = entry.attempt.scope
-        if (at !== undefined && at !== scope) continue
-        entry.values = undefined
-        changed(entry)
+        const inPair = queue.entries.some(
+          (entry) =>
+            entry.values !== undefined &&
+            (entry.attempt.scope === undefined || entry.attempt.scope === scope)
+        )
+        if (inPair) eraseQueue(queue)
       }
     },
 
     close(reason) {
+      // Спроби черги створено разом із записом, тож закриття осідає й їх.
       const error = closedError(reason)
       for (const attempt of [...unsettled])
         attempt.resolve({ ok: false, error })
       journal.clear()
-      keys = 0
+      count = 0
     },
 
-    size: () => keys + unsettled.size,
+    size: () => count + unsettled.size,
+
+    keyBusy: (object, key) => queueOf(object, key)?.busy !== undefined,
 
     entries: () =>
       [...entriesOf()].map((entry) => ({
