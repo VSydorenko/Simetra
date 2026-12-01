@@ -77,6 +77,17 @@ const LONG_LEAF_FILE = "catalogs/LongLeaf/LongLeaf.meta.json"
 const LONG_TARGET = `rebind_${"x".repeat(34)}1_target_9`
 const LONG_LEAF = "long_leaf"
 
+/**
+ * Вкладений контейнер (І12): дошка `Board` — сама контейнер із прямою
+ * прив'язкою до простору, картка `BoardCard` — прив'язана до дошки. Ланцюжок
+ * картки кінчається на дошці, тож роль простору прав на картки не дає.
+ */
+const BOARD_FILE = "catalogs/Board/Board.meta.json"
+const BOARD_CARD_FILE = "catalogs/BoardCard/BoardCard.meta.json"
+const BOARD_TABLE = "board"
+const BOARD_CARD_TABLE = "board_card"
+const BOARD = { kind: "Catalog", name: "Board" }
+
 /** Ролі переприв'язування (спека прав контейнера §2, §4). */
 const ROLES = {
   projectEditor: uuid(7660),
@@ -85,6 +96,10 @@ const ROLES = {
   chainNoTask: uuid(7663),
   chainScope: uuid(7664),
   taskOwn: uuid(7665),
+  /** Роль простору з читанням дошок — і нічого на картках. */
+  spaceBoards: uuid(7680),
+  /** Роль дошки з читанням карток — і нічого на самій дошці. */
+  boardCards: uuid(7681),
 }
 const TASK = ["Document", "Task"] as const
 const COMMENT = ["Catalog", "TaskComment"] as const
@@ -214,6 +229,15 @@ async function chainModel(): Promise<CompiledModel> {
             }),
           ],
         }),
+        [BOARD_FILE]: catalog(uuid(7682), "Board", BOARD_TABLE, {
+          rightsContainer: true,
+          containerBinding: "space",
+          attributes: [refAttribute(7683, "space", "space_id", SPACE)],
+        }),
+        [BOARD_CARD_FILE]: catalog(uuid(7684), "BoardCard", BOARD_CARD_TABLE, {
+          containerBinding: "board",
+          attributes: [refAttribute(7685, "board", "board_id", BOARD)],
+        }),
         [ROLE_FILE("ProjectLead")]: null,
         [ROLE_FILE("SpaceLead")]: role(
           SPACE_LEAD_ID,
@@ -259,6 +283,21 @@ async function chainModel(): Promise<CompiledModel> {
           "ChainScope",
           { scopeKind: "org" },
           editing([TASK, COMMENT, ...NUMBERED_KINDS])
+        ),
+        [ROLE_FILE("SpaceBoards")]: role(
+          ROLES.spaceBoards,
+          "SpaceBoards",
+          { container: SPACE },
+          { grants: [grant(objects(["Catalog", "Board"]), ["read"], "any")] }
+        ),
+        // Без гранту на дошку: рядок дошки читається лише неявно (as_container).
+        [ROLE_FILE("BoardCards")]: role(
+          ROLES.boardCards,
+          "BoardCards",
+          { container: BOARD },
+          {
+            grants: [grant(objects(["Catalog", "BoardCard"]), ["read"], "any")],
+          }
         ),
         [ROLE_FILE("TaskOwn")]: role(
           ROLES.taskOwn,
@@ -408,6 +447,18 @@ beforeAll(async () => {
     await row("P3", "project", { org_id: ids.A, space_id: ids.S1 })
     await row("LT1", LONG_TARGET, { org_id: ids.A, space_id: ids.S1 })
     await row("LL1", LONG_LEAF, { org_id: ids.A, target_id: ids.LT1 })
+    // Вкладений контейнер: дві дошки простору S1, одна — S2, по картці на кожну.
+    for (const [board, space] of [
+      ["B1", "S1"],
+      ["B1b", "S1"],
+      ["B2", "S2"],
+    ] as const) {
+      await row(board, BOARD_TABLE, { org_id: ids.A, space_id: ids[space] })
+      await row(`K${board}`, BOARD_CARD_TABLE, {
+        org_id: ids.A,
+        board_id: ids[board],
+      })
+    }
     // Актор — призначення: роль і простір (без простору — рівень скоупу).
     const actors: Record<string, [string, string?][]> = {
       lead: [[SPACE_LEAD_ID, "S1"]],
@@ -431,6 +482,8 @@ beforeAll(async () => {
         [ROLES.chainNoTask, "S2"],
         [ROLES.taskOwn],
       ],
+      spaceBoards: [[ROLES.spaceBoards, "S1"]],
+      boardCards: [[ROLES.boardCards, "B1"]],
     }
     for (const [user, assignments] of Object.entries(actors)) {
       ids[user] = await signUp(client)
@@ -527,6 +580,35 @@ describe("a chain of container bindings", () => {
       keys("C1")
     )
     expect(await reads("bare", "task_comment", ["C1", "C2"])).toEqual([])
+  })
+
+  // І12, спека прав контейнера §4: ланцюжок кінчається на першому
+  // контейнері. Грант ролі простору на вид дошки діє на рядки дошок свого
+  // простору, а на картки, прив'язані до дошки, роль простору прав не дає —
+  // їх дає роль дошки. `lead` — роль простору без гранту на дошку.
+  it("a grant of an outer container role on the inner container kind acts on its rows", async () => {
+    const boards = ["B1", "B1b", "B2"]
+    expect(await reads("spaceBoards", BOARD_TABLE, boards)).toEqual(
+      keys("B1", "B1b")
+    )
+    expect(await reads("lead", BOARD_TABLE, boards)).toEqual([])
+  })
+
+  it("an outer container role gives no right on the rows bound to the inner container", async () => {
+    const cards = ["KB1", "KB1b", "KB2"]
+    expect(await reads("spaceBoards", BOARD_CARD_TABLE, cards)).toEqual([])
+    expect(await reads("lead", BOARD_CARD_TABLE, cards)).toEqual([])
+    expect(await reads("boardCards", BOARD_CARD_TABLE, cards)).toEqual(
+      keys("KB1")
+    )
+  })
+
+  // Неявне читання (частина A): роль дошки без гранту на дошку читає рядок
+  // своєї дошки, а не сусідньої того самого простору.
+  it("a holder of a role in the inner container reads that container row", async () => {
+    const boards = ["B1", "B1b", "B2"]
+    expect(await reads("boardCards", BOARD_TABLE, boards)).toEqual(keys("B1"))
+    expect(await reads("bare", BOARD_TABLE, boards)).toEqual([])
   })
 
   // І6: копію ланцюжка пише лише платформа.
@@ -638,6 +720,18 @@ describe("a chain of container bindings", () => {
     expect(await fromNone("mover")).toEqual(noRight("numbered_comment"))
     expect(await fromNone("scoper")).toMatchObject({
       rows: [{ id: key("P0") }],
+    })
+  })
+
+  // Порожня прив'язка «після» — так само право рівня скоупу: контейнерна
+  // роль у S1 відв'язування від простору не покриває.
+  it("unbinding a project from its container needs the scope-level right", async () => {
+    const toNone = (user: string) =>
+      update(user, "project", "P1", { space_id: null })
+    expect(await toNone("beforeOnly")).toEqual(noRight("numbered_comment"))
+    expect(await toNone("scoper")).toEqual({
+      rows: [{ id: key("P1") }],
+      after: [{ task: null, comment: null }],
     })
   })
 
