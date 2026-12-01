@@ -904,10 +904,11 @@ describe("the rebind refusal precedes the copy cascade on a long table name", ()
       { params: [ids.LT1, ids.S2] }
     )
     try {
-      expect({
-        state: await blockedOrDone(observer, pid, pending),
-        outcome: await pending,
-      }).toEqual({
+      const state = await blockedOrDone(observer, pid, pending)
+      // Замок знято до очікування відмови: на мутації порядку сесія актора
+      // стоїть на ньому, і тест упав би за тайм-аутом, а не з відповіддю.
+      await holder.query("ROLLBACK")
+      expect({ state, outcome: await pending }).toEqual({
         state: "done",
         outcome: {
           code: "42501",
