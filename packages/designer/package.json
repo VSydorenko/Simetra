@@ -63,6 +63,7 @@
     "@types/node": "^24.19.2",
     "@types/pg": "^8.23.1",
     "@typescript/native": "npm:typescript@^7.0.2",
+    "better-auth": "1.7.12",
     "eslint": "^10.14.0",
     "publint": "0.3.25",
     "tsdown": "0.23.5",
