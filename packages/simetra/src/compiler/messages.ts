@@ -6272,6 +6272,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Запустіть інструмент ще раз: він покаже поточний стан і відмовить у тому, що вже зроблено.",
     },
   },
+  "maintenance.not-development": {
+    en: () =>
+      "The database does not carry the development flag simetra.environment = 'development'",
+    uk: () =>
+      "База не має ознаки бази розробника simetra.environment = 'development'",
+    hint: {
+      en: "Nothing was written. Adding a member past the invitation is allowed only in a development database.",
+      uk: "Нічого не записано. Додати учасника в обхід запрошення можна лише в базі розробника.",
+    },
+  },
+  "maintenance.member-exists": {
+    en: (p) => `The user ${p.user} is already a member of this scope`,
+    uk: (p) => `Користувач ${p.user} уже учасник цього скоупу`,
+    hint: {
+      en: "Nothing was written. Assign roles to an existing member through the rights administration commands.",
+      uk: "Нічого не записано. Ролі наявному учаснику призначають команди адміністрування прав.",
+    },
+  },
   "introspect.unrepresentable": {
     en: (p) =>
       `${p.object}: ${p.property} cannot be represented in metadata files: ${p.detail}`,
