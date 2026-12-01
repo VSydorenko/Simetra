@@ -795,6 +795,8 @@ interface ModelAttempt {
 /** A mutation in the journal as the model tracks it. */
 interface ModelEntry {
   readonly key: Key
+  /** The one field the mutation writes (`title` or `notes`). */
+  readonly field: string
   attempt: ModelAttempt
   /** A purge or `removed` erased its fields: no `retry`. */
   erased: boolean
@@ -3852,13 +3854,30 @@ async function runModelOn(
         // підтвердження), бере нову мутацію в чергу ключа (§7.1): модель
         // черги не веде — її тримають unit-тести журналу (Р-338-12).
         if (closed === undefined && inspect.keyBusy(TASK, k)) break
+        // «Перезаписати» замінює лише відмову тих самих полів (§6.5): відмова
+        // іншого поля лишалась би поряд, а модель тримає одну мутацію на ключ.
+        const field = s.lazy ? "notes" : "title"
+        const existing = journal.get(k)
+        if (
+          closed === undefined &&
+          existing !== undefined &&
+          !existing.erased &&
+          existing.field !== field
+        )
+          break
         const attempt = begin(k)
         const mutation = core.update(TASK, k, values, { expectedVersion: base })
         if (closed === undefined && !attempt.sent)
           fail(label, `${k}: an update sent no run`)
         track(attempt, mutation)
         if (closed === undefined)
-          journal.set(k, { key: k, attempt, erased: false, created: checks })
+          journal.set(k, {
+            key: k,
+            field,
+            attempt,
+            erased: false,
+            created: checks,
+          })
         break
       }
       case "run": {
