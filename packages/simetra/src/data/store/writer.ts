@@ -19,6 +19,8 @@ import {
   aliveIncluded,
   applyIncluded,
   fetchFullAgain,
+  ownDeclaredKeys,
+  ownsDeclaredKeys,
   readFormWrite,
   readGated,
   requireConfirmation,
@@ -159,7 +161,7 @@ export const REREAD_TIMEOUT_MS = 5_000
 const isVisible = (s: Subset) => targetVisible(s.targetState)
 
 /** Held, not purged subsets of the object. */
-function subsetsOf(ctx: WriterContext, o: ObjectState): Subset[] {
+export function subsetsOf(ctx: WriterContext, o: ObjectState): Subset[] {
   return [...ctx.registry.subsets()].filter(
     (s) => s.form.object === o && s.alive && !s.purged
   )
@@ -611,8 +613,22 @@ function applyKeys(
     let fresh = false
     for (const row of rows) {
       got.add(row.key)
-      if (s.owned.has(row.key)) ctx.ops.put(scope, o, row, startEpoch, false)
+      // Склад із фіксованими ключами бере оголошений ключ у власність, як у
+      // завантаженні (`ownDeclaredKeys`); решта форм — лише власні.
+      if (
+        s.owned.has(row.key) ||
+        (ownsDeclaredKeys(s) && s.form.keys.includes(row.key))
+      )
+        ctx.ops.put(scope, o, row, startEpoch, false)
       else if (!lostSince(ctx, o, row, startEpoch)) fresh = true
+    }
+    if (ownsDeclaredKeys(s)) {
+      // Лише ключі, що їх відповідь принесла рядком; решта власності не рухається.
+      const brought = rows
+        .map((r) => r.key)
+        .filter((k) => s.form.keys.includes(k) && !s.owned.has(k))
+      if (brought.length > 0)
+        ownDeclaredKeys(ctx.ops, scope, s, [...s.owned, ...brought])
     }
     for (const key of requested) {
       if (!got.has(key) && s.owned.has(key))
@@ -1330,8 +1346,9 @@ export async function revalidateHydrated(
  * row or an `include` target, invisible views included: the
  * values return only with a read that started after the `hide`. A failed
  * read leaves them hidden. A view of another object that includes the
- * object is re-read as its own object's view. Tabular section subsets are
- * not re-read here: they go stale by the hide epoch of their owner.
+ * object is re-read as its own object's view. A tabular section holds the
+ * header of its owner (row 22), so it is re-read here like any holder, unless
+ * the check of the view already reads it for a requirement.
  */
 export async function revalidateHolders(
   ctx: WriterContext,
@@ -1342,10 +1359,9 @@ export async function revalidateHolders(
   const groups = new Map<ObjectState, Read[]>()
   for (const s of ctx.registry.subsets()) {
     if (!s.alive || s.purged || !s.loaded) continue
-    // ТЧ-підмножину перечитує сам вигляд за правилом свіжості
-    // (`sectionStale`): один механізм для змонтованої, утримуваної й тієї,
-    // чиє перше читання було в польоті.
-    if (s.form.spec.kind === "section") continue
+    // ТЧ, чию вимогу шапки вже читає перевірка вигляду (`check`), другим
+    // читанням не перечитуємо (рядок 22: обмінів на `hide` стільки ж, як на `main`).
+    if (s.form.spec.kind === "section" && ctx.registry.readsByCheck(s)) continue
     const included = s.included.get(object)
     const holds =
       (s.form.object.name === object &&
@@ -1563,6 +1579,9 @@ export async function revalidateViews(
       const again = settleTarget(entry.s, flight, outcome, failure, {
         readFailed: entry.failure !== undefined,
         ...(entry.report === undefined ? {} : { report: entry.report }),
+        ...(outcome === "applied"
+          ? { covered: ctx.registry.covered(entry.s) }
+          : {}),
       })
       if (outcome === "applied" && again)
         entry.verdict.again = repeatOf(flight, "R18")

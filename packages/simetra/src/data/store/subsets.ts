@@ -16,6 +16,7 @@ import {
   readForm,
   readGated,
   readWindowMore,
+  requireConfirmation,
   type GatedRead,
   type ReaderTarget,
   type ServiceTarget,
@@ -46,6 +47,7 @@ import {
   type SettleHooks,
 } from "./sync/settle-pass"
 import {
+  addRequirement,
   changeVisibility,
   createTargetState,
   derivedInputChanged,
@@ -209,6 +211,12 @@ export interface AdoptedView {
 }
 
 /** The view registry of a core. */
+/** Ціль з вимогою шапки, яку покриває чуже читання, і її повнота після запису. */
+export interface CoveredTarget {
+  readonly target: Subset
+  readonly complete: boolean
+}
+
 export interface SubsetRegistry {
   view(spec: ViewSpec): ViewHandle
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<void>
@@ -237,15 +245,19 @@ export interface SubsetRegistry {
    * the subscribed ones whose snapshot changed.
    */
   afterCommit(closing: boolean): Subset[]
+  /**
+   * Вигляди, чию вимогу «ціль відстала від шапки» читання вигляду `by` може
+   * зняти як читання іншого польоту (рядок 20): вони тримають ключ шапки, який
+   * `by` тримає, а `complete` — ціль повна за предикатом після запису.
+   */
+  covered(by: Subset): readonly CoveredTarget[]
+  /**
+   * Перевірка вигляду після `commit` (`check`) сама прочитає ТЧ за вимогою
+   * шапки: другого читання тримачем не треба (рядок 22).
+   */
+  readsByCheck(s: Subset): boolean
   /** Cancels every timer, resolves waiters and forgets every subset and handle. */
   close(): void
-  /**
-   * Test-only (`inspectCore().sync()`): the card or section is behind its
-   * header — the condition under which a check reads it again (stale by
-   * `cardStale` / `sectionStale`, and the header changed or the owner was
-   * hidden since its last read).
-   */
-  behindHeader(s: Subset): boolean
 }
 
 const NO_LINES: readonly SectionLine[] = Object.freeze([])
@@ -352,8 +364,22 @@ export function settleTarget(
     readonly tabHidden?: () => boolean
     /** Звіт запису кроку 5 (епоха читання ТЧ, яку взяло сховище). */
     readonly report?: WriteReport
+    /**
+     * Збій читання ключів приймача (клітинка `keysFailure`): вигляд об'єкта
+     * лише чекає перечитування з цієї епохи — вимога «склад не підтверджено»
+     * й банер, без `status` і паузи збоїв, яких вигляд на `main` тут не має.
+     */
+    readonly unconfirmedSince?: number
+    /** Цілі, чию вимогу шапки це читання може зняти як чужий політ (рядок 20). */
+    readonly covered?: readonly CoveredTarget[]
   }
 ): boolean {
+  if (context.unconfirmedSince !== undefined && !("part" in s)) {
+    s.needsRefresh = true
+    requireConfirmation(s, context.unconfirmedSince)
+    s.targetState = derivedInputChanged(s.targetState, "registry-flag")
+    return false
+  }
   const rules = rulesOf(flight)
   // Поля запису цілі (вимоги, доказ, строк) пише перехід «політ осів»; тут —
   // лише ознаки реєстру (`loaded`, `status`, `error`, банери).
@@ -383,6 +409,12 @@ export function settleTarget(
         }
       : undefined,
     own: true,
+    epoch: required(flight.epoch, "its start epoch"),
+    // Ревізія шапки на старті спроби: доказ шапки пише осідання застосованого
+    // завантаження з неї, а не старт спроби (рядок 20).
+    ...(flight.kind === "load" && s.targetState.flightRevision !== undefined
+      ? { headerRevision: s.targetState.flightRevision }
+      : {}),
     startedAt:
       sentAt ??
       (counts(applied)
@@ -393,6 +425,8 @@ export function settleTarget(
     ...(context.report?.sectionRead === undefined
       ? {}
       : { sectionRead: context.report.sectionRead }),
+    // Читання ТЧ несло шапку власника: доказ рядка 22.
+    ...(context.report?.carriedHeader === true ? { carriedHeader: true } : {}),
   })
   if ("part" in s) {
     // Службова ціль (Р-SK3-8): ознак реєстру (`status`, `error`, банери) у
@@ -411,6 +445,15 @@ export function settleTarget(
     )
       s.loaded = true
     s.targetState = settleFlight(s.targetState, settle(true))
+    // Читання іншого польоту, що покриває ключ шапки, знімає вимогу цілі,
+    // яка після нього повна: так `main` не шле зайвого читання (рядок 20).
+    for (const { target, complete } of context.covered ?? [])
+      target.targetState = settleFlight(target.targetState, {
+        ...settle(true),
+        own: false,
+        coversHeader: true,
+        complete,
+      })
     // Підтверджене завантаженням — весь вигляд готовий; сторінка й системне
     // читання лише виправляють помилку, яку лишила попередниця.
     if (rules.confirms === "view-with-composition" || s.status === "error") {
@@ -444,6 +487,14 @@ export function settleTarget(
     s.status = "error"
     s.error = errorOf(failure.error)
   }
+  // Відкинуте за епохою вимог не знімає, доказу й строку не рухає: запис лише
+  // пам'ятає ревізію шапки на старті спроби (рядок 20), щоб власний `commit`
+  // осідання не став приводом читати вдруге.
+  if (outcome === "discarded-by-epoch")
+    s.targetState = settleFlight(s.targetState, {
+      ...settle(false),
+      outcome: "discarded-by-epoch",
+    })
   return false
 }
 
@@ -590,6 +641,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           readFailed: entry.failure !== undefined,
           tabHidden: ctx.tabHidden,
           ...(entry.report === undefined ? {} : { report: entry.report }),
+          ...(outcome === "applied" ? { covered: coveredBy(s) } : {}),
         })
         if (outcome === "applied") verdict.again = again
       },
@@ -678,14 +730,14 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
         token,
       })
       const readEpoch = required(flight.epoch, "its start epoch")
-      // Спроба польоту, що стоїть: її відповідь ще може писати рядки. Доказ
-      // шапки — на старті спроби, як на `main` (рядок 20; знімає задача 9).
+      // Спроба польоту, що стоїть: її відповідь ще може писати рядки. Ревізію
+      // шапки на старті несе запис: доказ шапки він пише лише в мить
+      // застосування завантаження (рядок 20, Р-SK3-11).
       s.targetState = startFlight(s.targetState, {
         kind: "load",
         cause: why,
         epoch: readEpoch,
         retry: true,
-        proofAtStart: true,
         ...(header === undefined
           ? {}
           : { headerRevision: rowViews.revision(s.form.object.name, header) }),
@@ -1042,11 +1094,10 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
    * been one) came after the start of its last read: the read cannot have
    * seen it, so the re-read is not a repeat of a discarded answer.
    */
-  function hiddenSinceRead(s: Subset): boolean {
+  function hiddenSinceRead(s: Subset, start = s.targetState.readStart ?? -1) {
     const spec = s.form.spec
     if (spec.kind !== "section") return false
     const o = s.form.object
-    const start = s.targetState.readStart ?? -1
     return (
       hiddenAfter(o, spec.owner, start) ||
       session.epochs.evictedSince(keyId(o.name, spec.owner), start)
@@ -1067,22 +1118,133 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       s.targetState = slotChanged(s.targetState, { kind: "recheck", why })
       return
     }
-    if (behindHeader(s)) load(s, why)
+    placeBehindHeader(s)
+    placeOwnerHeader(s)
+    if (readsBehindHeader(s)) load(s, why)
+    // Лише вимога шапки власника: читання називає її, а не вимогу рядка 20.
+    else if (readsOwnerHeader(s))
+      load(
+        s,
+        why.reason === "requirement"
+          ? { ...why, requirement: "owner-header" }
+          : why
+      )
   }
 
   /**
-   * Картка чи ТЧ відстала від шапки (вимога «ціль відстала від шапки»): одне
-   * означення для перевірки й для діагностики `sync()`.
+   * Картка чи ТЧ відстала від шапки — умова постановки вимоги «ціль відстала
+   * від шапки» (рядок 20, Р-SK3-11): ціль неповна за `cardStale`/`sectionStale`,
+   * а шапка змінилась (ревізія), чи `hide` власника новіший за застосоване
+   * завантаження. Дешеві перевірки — першими: умова питається на кожен `commit`.
    */
-  function behindHeader(s: Subset): boolean {
+  function headerChanged(s: Subset): boolean {
     const header = headerKey(s)
     if (header === undefined) return false
-    const stale = s.form.spec.kind === "card" ? cardStale(s) : sectionStale(s)
-    if (!stale) return false
     return (
       rowViews.revision(s.form.object.name, header) !==
         s.targetState.readRevision || hiddenSinceRead(s)
     )
+  }
+
+  /**
+   * Ставить вимогу «ціль відстала від шапки» (збережена, знімає її лише
+   * осідання з доказом). Стоячу вимогу не зсуває: читання, що вже летить зі
+   * стартом після неї, її знімає, а нова зміна шапки після його старту ставить
+   * вимогу наново (доказ шапки — ревізія на старті, див. `headerChanged`).
+   */
+  function placeBehindHeader(s: Subset) {
+    if (!s.alive || s.purged || headerKey(s) === undefined) return
+    if (requirementOf(s.targetState, "target-behind-header") !== undefined)
+      return
+    if (!headerChanged(s)) return
+    if (!(s.form.spec.kind === "card" ? cardStale(s) : sectionStale(s))) return
+    s.targetState = addRequirement(s.targetState, {
+      kind: "target-behind-header",
+      since: session.epochs.now(),
+      barrier: false,
+      tried: undefined,
+    })
+  }
+
+  /**
+   * Стоїть вимога шапки, і її є що читати: спроби ще не було, або шапка (ревізія
+   * чи `hide` власника) змінилась після старту спроби, що збилась. Власний `commit` збою чи відкинутого
+   * завантаження повтору не дає (ревізія та сама), як на `main`.
+   */
+  function readsBehindHeader(s: Subset): boolean {
+    const stands = requirementOf(s.targetState, "target-behind-header")
+    if (stands === undefined) return false
+    const header = headerKey(s)
+    return (
+      stands.tried === undefined ||
+      (header !== undefined &&
+        rowViews.revision(s.form.object.name, header) !==
+          stands.tried.revision) ||
+      hiddenSinceRead(s, stands.tried.start)
+    )
+  }
+
+  /**
+   * Ставить вимогу «шапка власника» (рядок 22, Р-SK3-12): власник ТЧ `removed`
+   * позначкою, яку не покриває доказ запису цілі. Позначку покриває читання ТЧ
+   * з шапкою, що стартувало не раніше читання, яке її поставило (власна
+   * позначка завантаження покрита ним самим); `since` — епоха позначки, тож
+   * доказ — читання після неї. Повторна позначка того самого ідентифікатора
+   * зсуває лише `since`.
+   */
+  function placeOwnerHeader(s: Subset) {
+    const spec = s.form.spec
+    if (!s.alive || s.purged || spec.kind !== "section") return
+    const mark = s.form.object.rows.get(spec.owner)?.removed
+    if (mark === undefined) return
+    const proved = s.targetState.ownerHeaderRead
+    if (proved !== undefined && proved >= mark.proof) return
+    const stands = requirementOf(s.targetState, "owner-header")
+    if (
+      stands !== undefined &&
+      stands.mark === mark.id &&
+      stands.since >= mark.epoch
+    )
+      return
+    s.targetState = addRequirement(s.targetState, {
+      kind: "owner-header",
+      since: mark.epoch,
+      mark: mark.id,
+      tried: undefined,
+    })
+  }
+
+  /**
+   * Вимога шапки власника стоїть, і її є що читати: спроби ще не було, або
+   * позначка повторена після старту спроби, що збилась. Власний `commit` збою
+   * чи відкинутого завантаження повтору не дає.
+   */
+  function readsOwnerHeader(s: Subset): boolean {
+    const stands = requirementOf(s.targetState, "owner-header")
+    return (
+      stands !== undefined &&
+      (stands.tried === undefined || stands.since > stands.tried)
+    )
+  }
+
+  /** Див. `SubsetRegistry.covered`. */
+  function coveredBy(by: Subset): CoveredTarget[] {
+    const found: CoveredTarget[] = []
+    for (const t of subsets.values()) {
+      if (t === by || !t.alive || t.purged || t.form.object !== by.form.object)
+        continue
+      const header = headerKey(t)
+      if (header === undefined || !by.owned.has(header)) continue
+      if (requirementOf(t.targetState, "target-behind-header") === undefined)
+        continue
+      found.push({
+        target: t,
+        complete: !(t.form.spec.kind === "card"
+          ? cardStale(t)
+          : sectionStale(t)),
+      })
+    }
+    return found
   }
 
   /**
@@ -1500,7 +1662,6 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   return {
-    behindHeader: (s) => s.alive && !s.purged && behindHeader(s),
     view(spec) {
       if (isClosed()) return closedHandle()
       const form = formOf(ctx, spec)
@@ -1555,9 +1716,11 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       const s = acquire(form)
       const o = form.object
       const spec = form.spec
+      // ТЧ тримає й шапку власника (рядок 22), коли її рядок у сховищі є.
       s.owned = diffOwn(ops, scope, o, new Set(), [
         ...state.layout,
         ...state.unshown,
+        ...(spec.kind === "section" ? [spec.owner] : []),
       ])
       // Картка тримає склад із ключа форми, ТЧ складу не має.
       if (spec.kind !== "card" && spec.kind !== "section") {
@@ -1614,9 +1777,23 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       }
     },
 
+    covered: coveredBy,
+
+    readsByCheck(s) {
+      if (!s.alive || s.purged || s.listeners.size === 0) return false
+      if (s.targetState.flight !== undefined) return false
+      placeBehindHeader(s)
+      placeOwnerHeader(s)
+      return readsBehindHeader(s) || readsOwnerHeader(s)
+    },
+
     afterCommit(closing) {
       const notify: Subset[] = []
       for (const s of subsets.values()) {
+        // Вимогу шапки ставить `commit`, а не перевірка, що біжить пізніше:
+        // `sync()` бачить її одразу, і в цілі без слухачів теж (рядок 17).
+        placeBehindHeader(s)
+        placeOwnerHeader(s)
         if (!closing && snapshotFresh(s) && !affected(s)) continue
         // Уже застарілий кеш ревізії не потребує: повторний рух нічого не
         // змінив би.

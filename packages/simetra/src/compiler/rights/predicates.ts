@@ -182,25 +182,11 @@ export function rightsPredicates(
             (c) => c.origin.scopeKindId === contract.scopeKindId
           )
         ).name
-  const atScope = inners.map(({ extent, carrier, mine }): RightsPredicate => {
-    const grant: PredicateCondition =
-      scope === undefined
-        ? {
-            kind: "boolean",
-            expression: call(F.hasRight, [...head, ...extentArgs(extent)]),
-          }
-        : {
-            kind: "column",
-            column: scope,
-            set: scopeSet(extent, head),
-            grantDependent: true,
-          }
-    return {
-      extent,
-      ...(carrier === undefined ? {} : { carrier }),
-      conditions: [...mine, grant],
-    }
-  })
+  const atScope = inners.map(({ extent, carrier, mine }): RightsPredicate => ({
+    extent,
+    ...(carrier === undefined ? {} : { carrier }),
+    conditions: [...mine, scopeGrant(extent, head, scope)],
+  }))
 
   // Неявне читання рядка контейнера (спека прав контейнера §1): не грант, тож
   // лише `read` основної таблиці, без ТЧ і частин. Множина — контейнери з
@@ -237,15 +223,7 @@ export function rightsPredicates(
     ({ extent, carrier, mine }): RightsPredicate => ({
       extent: { container: binding.containerId, inner: extent },
       carrier: carrier ?? bound,
-      conditions: [
-        ...mine,
-        {
-          kind: "column",
-          column: bound,
-          set: { fn: F.container, args: [...head, ...extentArgs(extent)] },
-          grantDependent: true,
-        },
-      ],
+      conditions: [...mine, containerGrant(extent, head, bound)],
     })
   )
   return [...atScope, ...inContainer, ...asContainer]
@@ -462,6 +440,67 @@ function actionHead(
  */
 export function anyScopeSet(contract: RightsContract, action: string): SetCall {
   return scopeSet("any", actionHead(contract, action))
+}
+
+/**
+ * Грант рівня скоупу в обсязі: колонка скоупу в множині скоупів з правом, а
+ * нескоуплений об'єкт — булева перевірка `has_right`.
+ */
+function scopeGrant(
+  extent: ProjectionExtent,
+  head: string[],
+  scope: string | undefined
+): PredicateCondition {
+  return scope === undefined
+    ? {
+        kind: "boolean",
+        expression: call(RIGHTS_FUNCTIONS.hasRight, [
+          ...head,
+          ...extentArgs(extent),
+        ]),
+      }
+    : {
+        kind: "column",
+        column: scope,
+        set: scopeSet(extent, head),
+        grantDependent: true,
+      }
+}
+
+/** Грант у контейнері: колонка прив'язки в множині контейнерів з правом. */
+function containerGrant(
+  extent: ProjectionExtent,
+  head: string[],
+  carrier: string
+): PredicateCondition {
+  return {
+    kind: "column",
+    column: carrier,
+    set: {
+      fn: RIGHTS_FUNCTIONS.container,
+      args: [...head, ...extentArgs(extent)],
+    },
+    grantDependent: true,
+  }
+}
+
+/**
+ * Право дії в обсязі `any` над рядком без його власного носія (спека прав
+ * контейнера §2, переприв'язування): у контейнері `carrier` чи на рівні
+ * скоупу `scope` (нескоуплений об'єкт — `has_right`). Ті самі будівники
+ * грантів, що й політики, тож множини не розійдуться.
+ */
+export function anyGrants(
+  contract: RightsContract,
+  action: string,
+  carrier: string,
+  scope: string | undefined
+): { container: PredicateCondition; scope: PredicateCondition } {
+  const head = actionHead(contract, action)
+  return {
+    container: containerGrant("any", head, carrier),
+    scope: scopeGrant("any", head, scope),
+  }
 }
 
 /** Скоупи з правом в обсязі: своя функція множини на кожну форму (§5.1). */

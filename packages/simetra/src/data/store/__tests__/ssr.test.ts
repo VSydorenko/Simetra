@@ -659,9 +659,16 @@ describe("a hydrated view first shown after the reconciliation", () => {
     next.core.hydrate(snapshot)
     for (const spec of options.keep ?? []) watch(next.core.view(spec))
     const since = fake.log.length
+    const sinceRequests = fake.requests.length
     next.core.endHydration()
     await settle()
-    return { ...next, fake, since, reads: () => fake.log.length }
+    return {
+      ...next,
+      fake,
+      since,
+      sinceRequests,
+      reads: () => fake.log.length,
+    }
   }
 
   it("a view preloaded into the snapshot, first subscribed after endHydration, is read once", async () => {
@@ -693,7 +700,10 @@ describe("a hydrated view first shown after the reconciliation", () => {
     const t = await hydrated([section(1)])
     watch(t.core.view(section(1)))
     await settle()
-    expect(t.reads() - t.since).toBe(1)
+    // Рядок 22: одне читання ТЧ — рядки й частина шапки; частин у журналі
+    // дві, а обмін один.
+    expect(t.reads() - t.since).toBe(2)
+    expect(t.fake.requests.length - t.sinceRequests).toBe(1)
   })
 
   it("a hydrated view with visible false reads once on setVisible(true)", async () => {

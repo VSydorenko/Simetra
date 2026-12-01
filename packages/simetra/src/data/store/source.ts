@@ -967,6 +967,48 @@ export async function readRows(
 }
 
 /**
+ * Reads the lines of a tabular section and the header of its owner (card
+ * form) in one call: the batcher sends both parts as one request (row 22,
+ * sync kernel spec §5.14). The first failed part, in the order of the parts,
+ * is the failure of the read.
+ */
+export async function readSectionWithHeader(
+  source: BoundSource,
+  entry: CatalogEntry,
+  query: RowsQuery,
+  header: RowsQuery,
+  snapshot?: KnownSnapshot
+): Promise<{
+  section: ReadRows & { epoch: string | null }
+  header: ServerRow[]
+}> {
+  const { items } = await source.read([
+    { type: "query", query },
+    {
+      type: "query",
+      query: header,
+      ...(snapshot === undefined ? {} : { known: snapshot.known }),
+    },
+  ])
+  const rowsPart = (item: (typeof items)[number] | undefined) => {
+    if (item === undefined || !item.ok || !("rows" in item)) {
+      throw new CommandFailure(
+        item !== undefined && !item.ok
+          ? item.error
+          : { code: "command.internal" }
+      )
+    }
+    return item
+  }
+  const lines = rowsPart(items[0])
+  const head = rowsPart(items[1])
+  return {
+    section: { ...lines.rows, epoch: lines.epoch },
+    header: rowsOf(entry, head.rows.rows, head.epoch, snapshot),
+  }
+}
+
+/**
  * Reads rows of the object of `entry` by keys (P4-B spec §6.1, form `keys`) — the single
  * path of every re-read by key. The list form goes by `keysPerRequest` keys
  * per request; on `response-too-large` a chunk is halved down to one key,

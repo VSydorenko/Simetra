@@ -64,7 +64,7 @@ const viaCarriers = () =>
     [COMMENT_FILE]: {
       ownership: [["task", "assignee"]],
       access: [{ ref: ["task", "region"], dimension: "region" }],
-      containerBinding: ["task", "project"],
+      containerBinding: "task",
     },
   })
 

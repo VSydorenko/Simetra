@@ -129,8 +129,51 @@ with a trigger on the target table, see "Carrier copies").
   reference becomes a composite foreign key within the scope.
 - **`rightsContainer`** — the catalog is a rights container: roles can be
   assigned on its rows. `"rightsContainer": true`
-- **`containerBinding`** — the carrier that binds a row to its container.
-  `"containerBinding": "<attribute>"` or `["<ref attribute>", "<attribute>"]`
+- **`containerBinding`** — the `Ref` attribute that binds a row to its
+  container. `"containerBinding": "<attribute>"`; the path form
+  `["<ref attribute>", "<attribute>"]` is a schema error (it stays valid for
+  `ownership` and `access`). The target is a `rightsContainer` catalog (a
+  direct binding) or an object with its own `containerBinding` (a chain, of
+  any length: comment → task → project, where only the project is a container). The container of a row is the first
+  `rightsContainer` the chain reaches, so a container never continues the
+  chain. A hierarchy (a kind whose rows point at a parent row of the same
+  kind) is not a chain: bind every node directly to its container, never
+  through the parent attribute, because a binding to the kind itself is a
+  cycle. Any cycle in the kind graph, including a
+  reference to itself and two containers bound to each other, is
+  `rights.container-binding-cycle` on every kind of the cycle; a target that
+  is neither a container nor bound is `rights.container-target`.
+
+  A chained row carries a platform-owned copy of its binding, a standard
+  column named from the binding attribute and the end column of the direct
+  binding (`rights.carrier-column-taken` on a clash). The platform writes it;
+  a value in a request is ignored. A read policy compares only that column, so
+  the cost of a read does not grow with the chain. A container role reads the
+  chained row when the grant covers its kind.
+
+  **Rebinding.** Changing the binding attribute of a row whose kind has chained
+  descendants moves all of them to another container. Besides the right to
+  update the row itself, the actor needs `update` at extent `any` on every
+  descendant kind, on every level below, in the container before and in the
+  container after: through a role on that container or a scope-level role.
+  An empty binding on either side needs the scope-level right. Otherwise the
+  command fails with `command.forbidden` / `no-right`, and the database error
+  names the descendant kind; the check runs before any copy is rewritten. A
+  change made by a `beforeWrite` handler is judged the same way. Moving a row
+  between targets of the same container needs no extra right, and neither
+  does the copy update that a rebinding cascades. Outside a command
+  (maintenance, a plan data step) the check does not run.
+
+  **Limits.** Reading costs the same at any depth. Writing pays: a rebind
+  rewrites the copies of all descendants on every level below, in the same
+  transaction, one `UPDATE` per level through the foreign key index. Measured
+  on one developer machine (16 cores, Postgres 17 on the local stack, light
+  load), one task moved between two projects, 5 replies per
+  comment: 10 comments (60 copies) 6.5 ms median, 100 comments (600 copies)
+  47 ms, 1 000 comments (6 000 copies) 489 ms (p90 528 ms), roughly 80 µs per
+  rewritten row. Keep the number of descendants of one row that can be
+  rebound in a single command in the low thousands, and give a deep or wide
+  subtree its own container instead of rebinding it.
 - **`access`** — the project access dimensions that narrow the rows, each with
   its carrier to the dimension's value catalog.
   `"access": [{ "attribute": "<attribute>", "dimension": "<dimension>" }]` or
@@ -209,7 +252,11 @@ the role's key in an adopted assignment table of the same level).
   objects of that scope kind, only `read` on unscoped ones. The scope kind
   needs a membership.
 - `{ "container": <ref> }` — per row of a `rightsContainer` catalog: objects
-  whose `containerBinding` leads to it.
+  whose `containerBinding` chain ends in it. Any such assignment also gives
+  implicit `read` of the container's own row, even for a role with no grants.
+  It covers that row only: not its tabular sections, no write, no
+  change-channel subscription, and a `rights_require` check without a target
+  row does not take it.
 - `"everyUser"` — every valid user without an assignment: unscoped objects,
   `own` or a dimension extent only, no `fullAccess`, no source keys.
 

@@ -27,8 +27,8 @@ import {
 } from "./sync/target-state"
 import {
   readKeys,
-  readOne,
   readRows,
+  readSectionWithHeader,
   rowsOf,
   tracked,
   type BoundSource,
@@ -198,6 +198,8 @@ export interface ReaderTarget extends TargetOwner {
  */
 export interface WriteReport {
   sectionRead?: number
+  /** The write of a section read carried the header of its owner (row 22). */
+  carriedHeader?: true
 }
 
 /** Writes a read result inside one `commit`; `report` collects what step 7 records. */
@@ -251,6 +253,25 @@ export function diffOwn(
   }
   for (const key of prev) if (!next.has(key)) ops.disown(scope, o, key)
   return next
+}
+
+/**
+ * Правило складу картки: вона бере ключ у власність, коли відповідь
+ * (завантаження чи системне перечитування) несе рядок оголошеного ключа — одне
+ * правило для обох шляхів (рядок 20). `keys` має інше правило стабільності
+ * складу (§6.5): нові ключі лише ставлять `hasNewRows`.
+ */
+export function ownsDeclaredKeys(s: ReaderTarget): boolean {
+  return s.form.spec.kind === "card"
+}
+
+export function ownDeclaredKeys(
+  ops: StoreOps,
+  scope: Scope,
+  s: ReaderTarget,
+  keys: Iterable<Key> = s.form.keys
+): void {
+  s.owned = diffOwn(ops, scope, s.form.object, s.owned, keys)
 }
 
 function setLayout(s: ReaderTarget, layout: readonly Key[]) {
@@ -977,7 +998,7 @@ async function readKeysForm(
     for (const key of form.keys) {
       if (!got.has(key)) missed(ops, scope, o, key, readEpoch)
     }
-    s.owned = diffOwn(ops, scope, o, s.owned, form.keys)
+    ownDeclaredKeys(ops, scope, s, form.keys)
     setLayout(
       s,
       form.keys.filter((k) => s.owned.has(k))
@@ -1024,7 +1045,7 @@ async function readCard(
   return (scope) => {
     if (row !== undefined) ops.put(scope, o, row, readEpoch, true)
     else missed(ops, scope, o, key, readEpoch)
-    s.owned = diffOwn(ops, scope, o, s.owned, [key])
+    ownDeclaredKeys(ops, scope, s, [key])
     if (form.include.length === 0) return
     // Рядок, чий `put` відхилено, лишається `removed`: його цілей не беремо.
     const alive = o.rows.get(key)?.removed === undefined && row !== undefined
@@ -1050,11 +1071,17 @@ async function readSection(
   const o = s.form.object
   const spec = s.form.spec as Extract<ViewSpec, { kind: "section" }>
   const section = o.entry.tabularSections.find((t) => t.name === spec.section)!
-  const result = await readOne(ctx.source, {
-    object: o.ref,
-    tabularSection: spec.section,
-    owner: spec.owner,
-  })
+  // ТЧ — тримачка шапки свого власника (рядок 22): кожне читання ТЧ несе шапку
+  // формою картки в тій самій пачці, що й рядки, без додаткового обміну.
+  const answer = await readSectionWithHeader(
+    ctx.source,
+    o.entry,
+    { object: o.ref, tabularSection: spec.section, owner: spec.owner },
+    { object: o.ref, id: spec.owner },
+    o.rows.knownFor([spec.owner], { owned: s.owned, form: "card" })
+  )
+  const result = answer.section
+  const header = answer.header.find((r) => r.key === spec.owner)
   const lines = result.rows.map((values) => lineOf(section, values))
   return (scope, report) => {
     // Читання прийнято (шлюз епохи пройдено), навіть коли сховище відкине
@@ -1062,8 +1089,17 @@ async function readSection(
     // відмови бар'єра знімка прав: таку ТЧ вигляд ще читатиме (нижче). Епоху
     // записує осідання (крок 7) зі звіту; звіт стоїть і тоді, коли запис далі
     // впаде, як на `main`.
-    if (report !== undefined) report.sectionRead = readEpoch
+    if (report !== undefined) {
+      report.sectionRead = readEpoch
+      report.carriedHeader = true
+    }
     s.headerState = undefined
+    // Шапка — першою, як у картці: рядки ТЧ судяться за свіжою шапкою й її
+    // скоупом, а позначку відсутності ставить правило сховища рядків
+    // (надгробки, горизонт, `hide`, епоха `removed`).
+    if (header !== undefined) ops.put(scope, o, header, readEpoch, true)
+    else missed(ops, scope, o, spec.owner, readEpoch)
+    s.owned = diffOwn(ops, scope, o, s.owned, [spec.owner])
     // Невидимий власник — рядків ТЧ не показуємо.
     if (result.ownerVersion === undefined) {
       ops.clearOwner(scope, o, spec.owner)
@@ -1076,7 +1112,7 @@ async function readSection(
     // без шапки (§6.2 правило 4). Об'єкт без колонки скоупу має один скоуп, `null`,
     // відомий і без шапки: інакше «невідомий» скоуп обминав би бар'єр
     // знімка й надгробок пари `(об'єкт, null)`, які судять лише скоуплені.
-    const header = o.rows.get(spec.owner)
+    const held = o.rows.get(spec.owner)
     const barred = ops.putSection(
       scope,
       o,
@@ -1088,11 +1124,11 @@ async function readSection(
       readEpoch,
       o.entry.scopeColumn === undefined
         ? null
-        : header === undefined ||
-            differentEpochs(result.epoch, header.versionEpoch) ||
-            header.version !== result.ownerVersion
+        : held === undefined ||
+            differentEpochs(result.epoch, held.versionEpoch) ||
+            held.version !== result.ownerVersion
           ? "unknown"
-          : header.scope
+          : held.scope
     )
     // ТЧ, відкинута бар'єром знімка, не рухає `sectionRead`: її змонтований
     // вигляд читає її ще раз, уже після знімка (§6.2 правило 4).

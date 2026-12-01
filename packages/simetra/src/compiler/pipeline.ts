@@ -100,6 +100,7 @@ import { buildLanguageStateUnits } from "./language-state-units"
 import { buildMechanicsUnits } from "./mechanics-units"
 import { buildKeyUnits } from "./key-units"
 import { buildCarrierUnits } from "./rights/carrier-units"
+import { buildRebindUnits } from "./rights/rebind-units"
 import { buildCommandUnits } from "./rights/command-units"
 import { buildEffectsUnits } from "./rights/effects-units"
 import { buildInvitationUnits } from "./rights/invitation-units"
@@ -430,7 +431,8 @@ export async function runStages(
     stage1.objects,
     stage2.references,
     physical,
-    stage1.project
+    stage1.project,
+    stage3.bindings
   )
   const roles = roleContracts(stage1.objects, stage2.references)
   // Рівень ролі й вимоги дій видно лише на контрактах прав, а ті будуються
@@ -852,6 +854,19 @@ export async function runStages(
       module,
       parse
     ),
+    ...buildRebindUnits({
+      contracts: {
+        rights,
+        roles,
+        users,
+        membershipSources: sources.membershipSources,
+      },
+      bindings: stage3.bindings,
+      physical,
+      provider: stage1.project.database.provider,
+      module,
+      parse,
+    }),
     ...buildRightsUnits(
       rightsInputs,
       physical,
@@ -1375,7 +1390,8 @@ export function metadataRights(files: ReadonlyMap<string, string>):
       stage1.objects,
       stage2.references,
       stage3.physical,
-      stage1.project
+      stage1.project,
+      stage3.bindings
     )
     return {
       objects: stage1.objects.flatMap((o) =>

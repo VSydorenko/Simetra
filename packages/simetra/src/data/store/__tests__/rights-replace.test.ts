@@ -19,6 +19,7 @@ import {
   seed,
   settle,
   setup,
+  takeSection,
   task,
   taskValues,
   watch,
@@ -261,7 +262,8 @@ describe("the pass on a snapshot replacement", () => {
     fake.setLines(TASK, key(1), "lines", lines)
     watch(core.view(section(1)))
     await settle()
-    expect(linesOf(core, 1)?.scope).toBe("unknown")
+    // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
+    expect(linesOf(core, 1)?.scope).toBe(S)
     // Пари власника в сховищі немає: судити нема за чим, тож рядки прибрано.
     grant(fake, ONLY_T())
     fake.setVisibleScopes([T])
@@ -282,7 +284,8 @@ describe("the pass on a snapshot replacement", () => {
     fake.deliverAll()
     await settle()
     expect(core.rights()).toBeUndefined()
-    expect(linesOf(core, 1)?.scope).toBe("unknown")
+    // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
+    expect(linesOf(core, 1)?.scope).toBe(S)
     fake.rightsError = undefined
     grant(fake, ONLY_T())
     fake.setVisibleScopes([T])
@@ -300,16 +303,15 @@ describe("the pass on a snapshot replacement", () => {
     const owned = core.view(section(1))
     watch(owned)
     await settle()
-    expect(linesOf(core, 1)?.scope).toBe("unknown")
+    // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
+    expect(linesOf(core, 1)?.scope).toBe(S)
     const reads = fake.log.filter(isSection).length
-    // Об'єкт нічого не втратив, але новий знімок забороняє пари поза своїми
-    // скоупами, а скоуп власника невідомий: рядки прибирає заміна, як і
-    // рядки шапки забороненої пари (§6.2 правило 4).
+    // Рядок 22 (рішення про R12, Р-SK3-12): скоуп власника відомий (шапку тримає ТЧ) і пара дозволена,
+    // тож заміна нічого не прибирає й ТЧ не перечитується.
     grant(fake, snapshotOf([readRow(S), readRow(T)], [S, T, CONTAINER]))
     core.requestRights()
     await settle()
-    // Пара власника дозволена: одне перечитування повертає рядки.
-    expect(fake.log.filter(isSection)).toHaveLength(reads + 1)
+    expect(fake.log.filter(isSection)).toHaveLength(reads)
     expect(linesOf(core, 1)?.lines).toHaveLength(1)
     expect(owned.getSnapshot().section?.lines).toHaveLength(1)
   })
@@ -321,7 +323,8 @@ describe("the pass on a snapshot replacement", () => {
     const handle = core.view(section(1))
     const first = watch(handle)
     await settle()
-    expect(linesOf(core, 1)?.scope).toBe("unknown")
+    // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
+    expect(linesOf(core, 1)?.scope).toBe(S)
     // Вигляд живий (gcTime), але без слухача: перечитування заміни його
     // не бере.
     first.unsubscribe()
@@ -329,11 +332,12 @@ describe("the pass on a snapshot replacement", () => {
     grant(fake, snapshotOf([readRow(S), readRow(T)], [S, T, CONTAINER]))
     core.requestRights()
     await settle()
-    expect(linesOf(core, 1)).toBeUndefined()
+    // Рядок 22 (рішення про R12, Р-SK3-12): скоуп відомий і дозволений, заміна рядків не прибрала.
+    expect(linesOf(core, 1)?.lines).toHaveLength(1)
     const reads = fake.log.filter(isSection).length
     watch(core.view(section(1)))
     await settle()
-    expect(fake.log.filter(isSection)).toHaveLength(reads + 1)
+    expect(fake.log.filter(isSection)).toHaveLength(reads)
     expect(linesOf(core, 1)?.lines).toHaveLength(1)
   })
 
@@ -352,7 +356,8 @@ describe("the pass on a snapshot replacement", () => {
     await settle()
     fake.deliverAll()
     await settle()
-    expect(linesOf(core, 1)?.scope).toBe("unknown")
+    // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
+    expect(linesOf(core, 1)?.scope).toBe(S)
     // Той самий заборонний знімок ще раз: об'єкт нічого не втратив, але
     // рядки без відомого скоупу заміна прибирає.
     grant(fake, ONLY_T())
@@ -398,7 +403,8 @@ describe("the pass on a snapshot replacement", () => {
     header.unsubscribe()
     vi.advanceTimersByTime(2_000)
     await settle()
-    expect(rowsOf(core).get(key(1))).toBeUndefined()
+    // Рядок 22: шапку власника тримає вигляд ТЧ, тож її рядок лишається.
+    expect(rowsOf(core).get(key(1))).toBeDefined()
     expect(linesOf(core, 1)?.scope).toBe(S)
     grant(fake, ONLY_T())
     fake.setVisibleScopes([T])
@@ -522,7 +528,8 @@ describe("the snapshot barrier", () => {
     watch(header)
     watch(owned)
     await settle()
-    expect(fake.pending).toHaveLength(2)
+    // Рядок 22: запит ТЧ — дві частини (рядки й шапка), картка — одна.
+    expect(fake.pending).toHaveLength(3)
     grant(fake, ONLY_T())
     core.requestRights()
     await settle()
@@ -551,7 +558,8 @@ describe("the snapshot barrier", () => {
     watch(owned)
     await settle()
     const reads = fake.log.filter(isSection).length
-    expect(fake.pending).toHaveLength(1)
+    // Рядок 22: запит ТЧ — дві частини (рядки й шапка).
+    expect(fake.pending).toHaveLength(2)
     // ТЧ стартувала до знімка, що забороняє T: її версія власника — у T.
     grant(fake, snapshotOf([readRow(S)]))
     core.requestRights()
@@ -593,8 +601,11 @@ describe("the snapshot barrier", () => {
     grant(fake, snapshotOf([readRow(S)]))
     core.requestRights()
     await settle()
+    // Рядок 22: запит ТЧ — дві частини (рядки й шапка), відповідь пізня в обох.
     const read = fake.take()
+    const head = fake.take()
     read.answer(inT)
+    head.answer(inT)
     await settle()
     expect(linesOf(core, 1)).toBeUndefined()
   })
@@ -678,17 +689,85 @@ describe("the snapshot barrier", () => {
     })
   })
 
-  it("re-reads once the lines of an owner without a header that the barrier dropped from the first packet", async () => {
-    const { core, fake } = harness()
+  it("re-reads once the lines of an owner without a header that the barrier dropped from the first packet (row 22: a replica answers the header part with no row, R12 decision)", async () => {
+    const { core, fake } = harness({ mode: "manual" })
     seed(fake, 1, 1)
     fake.setLines(TASK, key(1), "lines", lines)
     // Та сама транзакція, що й `rights`, але бар'єр запиту не знає: ТЧ без
-    // шапки відкинуто, і вигляд читає її ще раз — уже після знімка.
+    // шапки (репліка не повертає рядка шапки) відкинуто, і вигляд читає її ще
+    // раз — уже після знімка.
     const owned = core.view(section(1))
     watch(owned)
     await settle()
+    takeSection(fake, isSection).answer(0)
+    await settle()
+    fake.deliverAll()
+    await settle()
     expect(fake.log.filter(isSection)).toHaveLength(2)
     expect(linesOf(core, 1)?.lines).toHaveLength(1)
+  })
+
+  // Рядок 22 (рішення про R12): секція, що тримає шапку, має відомий скоуп, тож
+  // бар'єр її не відкидає; єдиний обмін читає рядки зі стартом не раніше
+  // бар'єра (пачка з шапкою), і значення сервера лишається на екрані.
+  it("row 22: a section that holds the header is not dropped by the barrier; its one exchange reads the lines from a start not earlier than the barrier", async () => {
+    const { core, fake } = harness({ mode: "manual" })
+    grant(fake, snapshotOf([readRow(S, { extent: "any" }), readRow(T)]))
+    await firstSnapshot(core)
+    seed(fake, 1, 1)
+    fake.setLines(TASK, key(1), "lines", lines)
+    const owned = core.view(section(1))
+    watch(owned)
+    await settle()
+    fake.deliverAll()
+    await settle()
+    expect(linesOf(core, 1)?.scope).toBe(S)
+    const reads = fake.log.filter(isSection).length
+    // Рядки змінились на сервері; новий знімок звужує об'єкт (пара T втрачена),
+    // а пара власника S лишається (обсяг `any` → `own`): ТЧ перечитує прохід
+    // звуження, після бар'єра.
+    const edited = [{ ref: key(902), qty: 5, lineNumber: 1 }]
+    fake.setLines(TASK, key(1), "lines", edited)
+    grant(fake, snapshotOf([readRow(S, { extent: "own" }), readRow(T)]))
+    core.requestRights()
+    await settle()
+    // Мить бар'єра: знімок прав уже відповів, читання рядків ще не стартувало.
+    const barrier = fake.clock
+    fake.deliverAll()
+    await settle()
+    // Єдине читання рядків після знімка принесло значення сервера, що лишилось
+    // видимим, а ТЧ не відкинуто бар'єром (скоуп відомий).
+    const rereads = fake.log.filter(isSection)
+    expect(rereads).toHaveLength(reads + 1)
+    expect(rereads.at(-1)?.issuedAt).toBeGreaterThanOrEqual(barrier)
+    expect(owned.getSnapshot().section?.lines).toMatchObject([
+      { key: key(902) },
+    ])
+  })
+
+  it("row 22: a section whose row the new rights hide disappears after the barrier", async () => {
+    const { core, fake } = harness({ mode: "manual" })
+    await firstSnapshot(core)
+    seed(fake, 1, 1)
+    fake.setLines(TASK, key(1), "lines", lines)
+    const owned = core.view(section(1))
+    watch(owned)
+    await settle()
+    fake.deliverAll()
+    await settle()
+    expect(owned.getSnapshot().section?.lines).toHaveLength(1)
+    // Нові права забороняють пару власника: рядки ТЧ не лишаються на екрані.
+    const exchanges = fake.requests.length
+    grant(fake, ONLY_T())
+    fake.setVisibleScopes([T])
+    core.requestRights()
+    await settle()
+    fake.deliverAll()
+    await settle()
+    expect(linesOf(core, 1)).toBeUndefined()
+    expect(owned.getSnapshot().section?.lines ?? []).toEqual([])
+    // Один обмін бар'єра (знімок прав) знімає рядок: ТЧ не перечитується.
+    expect(fake.requests.length - exchanges).toBe(1)
   })
 
   it("keeps a pair out of a read that started before a snapshot denied it and lands after the next one allowed it", async () => {
@@ -871,9 +950,15 @@ describe("the snapshot barrier", () => {
       fake.hold = () => true
       void core.revalidate(TASK, { visibleOnly: false })
       await settle()
-      expect(fake.pending).toHaveLength(1)
+      // Рядок 22: запит ТЧ — дві частини (рядки й шапка); відповідь пізня в обох.
+      expect(fake.pending).toHaveLength(2)
       fake.hold = undefined
-      return { owned, late: fake.take() }
+      const parts = [fake.take(), fake.take()]
+      const late = {
+        issuedAt: parts[0]!.issuedAt,
+        answer: (at: number) => parts.forEach((part) => part.answer(at)),
+      }
+      return { owned, late }
     }
 
     it("does not write lines in flight across a snapshot that denies the object", async () => {

@@ -24,8 +24,8 @@ import type { settlePass as SettlePass } from "../sync/settle-pass"
  * запису, хвоста й приймача осідають лише через `settlePass` (план SK-2,
  * задачі 3–5): запис ефектів проходу доводить порядок кроків, а підміна гачка
  * — що запис стану цілі йде лише через `settleTarget` (крок 7), а запис
- * відповіді — лише через `apply` (крок 5). Очікування `main` — у
- * `settle-sites-main.test.ts`; тут лише шов.
+ * відповіді — лише через `apply` (крок 5). Характеристику `main`
+ * видалено за ADR-0153; тут лише шов.
  */
 
 const seen = vi.hoisted(() => ({
@@ -430,6 +430,9 @@ describe("the signal receiver point settles through the pass", () => {
     expect(seen.calls.filter((c) => c.startsWith("keys K1 "))).toEqual([
       "keys K1 gate",
       "keys K1 apply",
+      // Крок 7: шов стану цілі приймача — збій читання ключів ставить вимогу
+      // «склад не підтверджено» тут, а не в гачку кроку 3 (SK-3, задача 9).
+      "keys K1 settleTarget",
       "keys K1 sweep",
     ])
   })

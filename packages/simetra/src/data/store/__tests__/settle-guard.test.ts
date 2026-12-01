@@ -141,13 +141,16 @@ interface Anchors {
     helpers: readonly (string | readonly [string, string])[]
   }
   readonly pass: { file: string; names: readonly string[] }
-  /** Запис цілі: файл, що його будує, тип, конструктор і поле власника. */
-  readonly record: {
+  /**
+   * Записи, які будує лише їхній файл: файл, тип, конструктор і поле власника
+   * (Р-SK3-7 — запис цілі; Р-SK2-10, розширення задачі 11 — запис черги ключів).
+   */
+  readonly records: readonly {
     file: string
     type: string
     create: string
     owner: { file: string; iface: string; field: string }
-  }
+  }[]
   /** Точки Р-SK2-1: `[файл, функція]`. */
   readonly points: readonly (readonly [string, string])[]
 }
@@ -647,282 +650,319 @@ function analyze(
 
   // Запис цілі будує лише файл запису (Р-SK3-7): інакше поле свіжості можна
   // змінити копією запису повз перехід, і правило (4) цього не побачить.
-  const recordDecl = source(A.record.file)?.statements.find(
-    (s): s is ts.InterfaceDeclaration =>
-      ts.isInterfaceDeclaration(s) && s.name.text === A.record.type
-  )
-  const recordSymbol = anchor(
-    A.record.type,
-    recordDecl === undefined
-      ? undefined
-      : checker.getSymbolAtLocation(recordDecl.name)
-  )
-  const createSymbol = anchor(
-    A.record.create,
-    functionSymbol(A.record.file, A.record.create)
-  )
-  const ownerField = anchor(
-    `${A.record.owner.iface}.${A.record.owner.field}`,
-    memberOf(A.record.owner.file, A.record.owner.iface, A.record.owner.field)
-  )
-  const ownerFieldDecl =
-    ownerField === undefined ? undefined : declOf(ownerField)
-  const ownerIface = interfaceSymbol(A.record.owner.file, A.record.owner.iface)
-  const mutableRecordFields = (recordDecl?.members ?? [])
-    .filter(
-      (m) =>
-        !(
-          ts.isPropertySignature(m) &&
-          m.modifiers?.some((k) => k.kind === ts.SyntaxKind.ReadonlyKeyword)
+  const mutableRecordFields: string[] = []
+  for (const R of A.records) {
+    const recordDecl = source(R.file)?.statements.find(
+      (s): s is ts.InterfaceDeclaration =>
+        ts.isInterfaceDeclaration(s) && s.name.text === R.type
+    )
+    const recordSymbol = anchor(
+      R.type,
+      recordDecl === undefined
+        ? undefined
+        : checker.getSymbolAtLocation(recordDecl.name)
+    )
+    const createSymbol = anchor(R.create, functionSymbol(R.file, R.create))
+    const ownerField = anchor(
+      `${R.owner.iface}.${R.owner.field}`,
+      memberOf(R.owner.file, R.owner.iface, R.owner.field)
+    )
+    const ownerFieldDecl =
+      ownerField === undefined ? undefined : declOf(ownerField)
+    const ownerIface = interfaceSymbol(R.owner.file, R.owner.iface)
+    mutableRecordFields.push(
+      ...(recordDecl?.members ?? [])
+        .filter(
+          (m) =>
+            !(
+              ts.isPropertySignature(m) &&
+              m.modifiers?.some((k) => k.kind === ts.SyntaxKind.ReadonlyKeyword)
+            )
         )
+        .map((m) => m.name?.getText() ?? "?")
     )
-    .map((m) => m.name?.getText() ?? "?")
-  const isRecord = (t: ts.Type | undefined): boolean => {
-    if (t === undefined || recordSymbol === undefined) return false
-    if (t.isUnion() || t.isIntersection()) return t.types.some(isRecord)
-    return resolve(t.getSymbol() ?? t.aliasSymbol) === recordSymbol
-  }
-  const calleeOf = (call: ts.CallExpression) =>
-    resolve(checker.getSymbolAtLocation(call.expression))
-  // Перехід — функція файлу запису `(запис, вхід) → запис`; конструктор
-  // `createTargetState` переходом не є (перший параметр — доказ).
-  const isTransition = (call: ts.CallExpression): boolean => {
-    const decl = calleeOf(call)?.declarations?.[0]
-    if (
-      decl === undefined ||
-      !ts.isFunctionDeclaration(decl) ||
-      decl.getSourceFile().fileName !== A.record.file
-    )
-      return false
-    const sig = checker.getSignatureFromDeclaration(decl)
-    const first = decl.parameters[0]
-    return (
-      sig !== undefined &&
-      first !== undefined &&
-      isRecord(checker.getReturnTypeOfSignature(sig)) &&
-      isRecord(checker.getTypeAtLocation(first))
-    )
-  }
-  const unwrap = (e: ts.Expression): ts.Expression =>
-    ts.isParenthesizedExpression(e) ? unwrap(e.expression) : e
-  const isOwnerSymbol = (symbol: ts.Symbol | undefined): boolean =>
-    ownerFieldDecl !== undefined &&
-    symbol !== undefined &&
-    declOf(resolve(symbol)!) === ownerFieldDecl
-  // Ключ елемент-доступу — за літеральним типом, а не за записом ключа:
-  // `const k = "targetState" as const; s[k]` — те саме поле.
-  const isOwnerField = (target: ts.Expression): boolean => {
-    const e = unwrap(target)
-    if (ts.isPropertyAccessExpression(e))
-      return isOwnerSymbol(checker.getSymbolAtLocation(e.name))
-    if (!ts.isElementAccessExpression(e)) return false
-    const key = checker.getTypeAtLocation(e.argumentExpression)
-    const object = checker.getTypeAtLocation(e.expression)
-    return (key.isUnion() ? key.types : [key]).some(
-      (k) => k.isStringLiteral() && isOwnerSymbol(object.getProperty(k.value))
-    )
-  }
-  // Будь-яка форма присвоєння (`&&=`, `??=` теж): дозволене лише `=`.
-  const isOwnerAssign = (n: ts.Node): n is ts.BinaryExpression =>
-    ts.isBinaryExpression(n) &&
-    isAssignOp(n.operatorToken.kind) &&
-    isOwnerField(n.left)
-  // Глобальні функції, що змінюють об'єкт-аргумент на місці: їхній
-  // узагальнений параметр виводить тип запису, тож контекстний тип запис
-  // не розширює, а зміна йде повз `readonly`.
-  const MUTATORS = new Set([
-    "Object.assign",
-    "Object.defineProperty",
-    "Object.defineProperties",
-    "Reflect.set",
-    "Reflect.defineProperty",
-  ])
-  const isMutatorArgument = (n: ts.Expression): boolean => {
-    const call = n.parent
-    return (
-      ts.isCallExpression(call) &&
-      call.arguments.includes(n) &&
-      ts.isPropertyAccessExpression(call.expression) &&
-      ts.isIdentifier(call.expression.expression) &&
-      MUTATORS.has(
-        `${call.expression.expression.text}.${call.expression.name.text}`
-      )
-    )
-  }
-  // Ціль присвоєння в будь-якій формі: ліва частина присвоєння (теж у
-  // шаблоні деструктуризації), `for…of`/`for…in`, `++`/`--` (у типізації
-  // TypeScript відповідник не публічний).
-  const isAssignmentTarget = (n: ts.Node): boolean => {
-    let child: ts.Node = n
-    let p = n.parent
-    while (
-      ts.isParenthesizedExpression(p) ||
-      (ts.isPropertyAssignment(p) && p.initializer === child) ||
-      ts.isSpreadElement(p) ||
-      ts.isSpreadAssignment(p) ||
-      ts.isArrayLiteralExpression(p) ||
-      ts.isObjectLiteralExpression(p)
-    ) {
-      child = p
-      p = p.parent
+    const isRecord = (t: ts.Type | undefined): boolean => {
+      if (t === undefined || recordSymbol === undefined) return false
+      if (t.isUnion() || t.isIntersection()) return t.types.some(isRecord)
+      return resolve(t.getSymbol() ?? t.aliasSymbol) === recordSymbol
     }
-    if (
-      ts.isBinaryExpression(p) &&
-      isAssignOp(p.operatorToken.kind) &&
-      p.left === child
-    )
-      return true
-    if (
-      (ts.isForOfStatement(p) || ts.isForInStatement(p)) &&
-      p.initializer === child
-    )
-      return true
-    return (
-      (ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p)) &&
-      child === n &&
-      (p.operator === ts.SyntaxKind.PlusPlusToken ||
-        p.operator === ts.SyntaxKind.MinusMinusToken)
-    )
-  }
-  // Ліва частина присвоєння полю власника: її судить правило «assign».
-  const isOwnerAssignLeft = (n: ts.Expression): boolean => {
-    let child: ts.Node = n
-    let p = n.parent
-    while (ts.isParenthesizedExpression(p)) {
-      child = p
-      p = p.parent
+    const calleeOf = (call: ts.CallExpression) =>
+      resolve(checker.getSymbolAtLocation(call.expression))
+    // Перехід — функція файлу запису `(запис, вхід) → запис`; конструктор
+    // `createTargetState` переходом не є (перший параметр — доказ).
+    const isTransition = (call: ts.CallExpression): boolean => {
+      const decl = calleeOf(call)?.declarations?.[0]
+      if (
+        decl === undefined ||
+        !ts.isFunctionDeclaration(decl) ||
+        decl.getSourceFile().fileName !== R.file
+      )
+        return false
+      const sig = checker.getSignatureFromDeclaration(decl)
+      const first = decl.parameters[0]
+      return (
+        sig !== undefined &&
+        first !== undefined &&
+        isRecord(checker.getReturnTypeOfSignature(sig)) &&
+        isRecord(checker.getTypeAtLocation(first))
+      )
     }
-    return isOwnerAssign(p) && p.left === child
-  }
-  // Присвоєння полю власника судить правило «assign»: другої знахідки немає.
-  const assignedToOwner = (n: ts.Expression): boolean => {
-    let p = n.parent
-    while (ts.isParenthesizedExpression(p)) p = p.parent
-    return isOwnerAssign(p) && unwrap(p.right) === n
-  }
-  // Літерал — увесь новий власник: його тип — інтерфейс власника чи його
-  // нащадок (`Subset extends ReaderTarget`), а не `Partial` чи інший
-  // відображений тип, що лише несе поле запису.
-  const isOwnerType = (t: ts.Type): boolean =>
-    resolve(t.getSymbol()) === ownerIface ||
-    (t.isClassOrInterface() && checker.getBaseTypes(t).some(isOwnerType))
-  const ownerFieldName = A.record.owner.field
-  // Ініціалізатор поля запису в літералі нового власника: запис народжується
-  // разом із власником, а не замінює живий.
-  const isOwnerInitializer = (call: ts.Node): boolean => {
-    const p = call.parent
-    if (
-      !ts.isPropertyAssignment(p) ||
-      p.initializer !== call ||
-      !ts.isIdentifier(p.name) ||
-      !ts.isObjectLiteralExpression(p.parent)
-    )
-      return false
-    const type = checker.getContextualType(p.parent)
-    const decl = type?.getProperty(p.name.text)?.declarations?.[0]
-    return (
-      type !== undefined &&
-      isOwnerType(type) &&
-      decl !== undefined &&
-      decl === ownerFieldDecl
-    )
-  }
-  const recordFinding = (n: ts.Node, what: string) =>
-    findings.push({
-      place: place(n, contextOf(n)),
-      kind: "record",
-      what,
-      line: lineOf(n),
-    })
-  for (const file of files) {
-    if (file === A.record.file) continue
-    const visit = (n: ts.Node): void => {
-      if (
-        ts.isObjectLiteralExpression(n) &&
-        isRecord(checker.getContextualType(n))
+    const unwrap = (e: ts.Expression): ts.Expression =>
+      ts.isParenthesizedExpression(e) ? unwrap(e.expression) : e
+    const isOwnerSymbol = (symbol: ts.Symbol | undefined): boolean =>
+      ownerFieldDecl !== undefined &&
+      symbol !== undefined &&
+      declOf(resolve(symbol)!) === ownerFieldDecl
+    // Ключ елемент-доступу — за літеральним типом, а не за записом ключа:
+    // `const k = "targetState" as const; s[k]` — те саме поле.
+    const isOwnerField = (target: ts.Expression): boolean => {
+      const e = unwrap(target)
+      if (ts.isPropertyAccessExpression(e))
+        return isOwnerSymbol(checker.getSymbolAtLocation(e.name))
+      if (!ts.isElementAccessExpression(e)) return false
+      const key = checker.getTypeAtLocation(e.argumentExpression)
+      const object = checker.getTypeAtLocation(e.expression)
+      return (key.isUnion() ? key.types : [key]).some(
+        (k) => k.isStringLiteral() && isOwnerSymbol(object.getProperty(k.value))
       )
-        recordFinding(n, "literal")
-      if (
-        (ts.isSpreadAssignment(n) || ts.isSpreadElement(n)) &&
-        isRecord(checker.getTypeAtLocation(n.expression))
+    }
+    // Будь-яка форма присвоєння (`&&=`, `??=` теж): дозволене лише `=`.
+    const isOwnerAssign = (n: ts.Node): n is ts.BinaryExpression =>
+      ts.isBinaryExpression(n) &&
+      isAssignOp(n.operatorToken.kind) &&
+      isOwnerField(n.left)
+    // Глобальні функції, що змінюють об'єкт-аргумент на місці: їхній
+    // узагальнений параметр виводить тип запису, тож контекстний тип запис
+    // не розширює, а зміна йде повз `readonly`.
+    const MUTATORS = new Set([
+      "Object.assign",
+      "Object.defineProperty",
+      "Object.defineProperties",
+      "Reflect.set",
+      "Reflect.defineProperty",
+    ])
+    const isMutatorArgument = (n: ts.Expression): boolean => {
+      const call = n.parent
+      return (
+        ts.isCallExpression(call) &&
+        call.arguments.includes(n) &&
+        ts.isPropertyAccessExpression(call.expression) &&
+        ts.isIdentifier(call.expression.expression) &&
+        MUTATORS.has(
+          `${call.expression.expression.text}.${call.expression.name.text}`
+        )
       )
-        recordFinding(n, "spread")
-      if (ts.isCallExpression(n)) {
-        const callee = calleeOf(n)
+    }
+    // Ціль присвоєння в будь-якій формі: ліва частина присвоєння (теж у
+    // шаблоні деструктуризації), `for…of`/`for…in`, `++`/`--` (у типізації
+    // TypeScript відповідник не публічний).
+    const isAssignmentTarget = (n: ts.Node): boolean => {
+      let child: ts.Node = n
+      let p = n.parent
+      while (
+        ts.isParenthesizedExpression(p) ||
+        (ts.isPropertyAssignment(p) && p.initializer === child) ||
+        ts.isSpreadElement(p) ||
+        ts.isSpreadAssignment(p) ||
+        ts.isArrayLiteralExpression(p) ||
+        ts.isObjectLiteralExpression(p)
+      ) {
+        child = p
+        p = p.parent
+      }
+      if (
+        ts.isBinaryExpression(p) &&
+        isAssignOp(p.operatorToken.kind) &&
+        p.left === child
+      )
+        return true
+      if (
+        (ts.isForOfStatement(p) || ts.isForInStatement(p)) &&
+        p.initializer === child
+      )
+        return true
+      return (
+        (ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p)) &&
+        child === n &&
+        (p.operator === ts.SyntaxKind.PlusPlusToken ||
+          p.operator === ts.SyntaxKind.MinusMinusToken)
+      )
+    }
+    // Ліва частина присвоєння полю власника: її судить правило «assign».
+    const isOwnerAssignLeft = (n: ts.Expression): boolean => {
+      let child: ts.Node = n
+      let p = n.parent
+      while (ts.isParenthesizedExpression(p)) {
+        child = p
+        p = p.parent
+      }
+      return isOwnerAssign(p) && p.left === child
+    }
+    // Присвоєння полю власника судить правило «assign»: другої знахідки немає.
+    const assignedToOwner = (n: ts.Expression): boolean => {
+      let p = n.parent
+      while (ts.isParenthesizedExpression(p)) p = p.parent
+      return isOwnerAssign(p) && unwrap(p.right) === n
+    }
+    // Літерал — увесь новий власник: його тип — інтерфейс власника чи його
+    // нащадок (`Subset extends ReaderTarget`), а не `Partial` чи інший
+    // відображений тип, що лише несе поле запису.
+    const isOwnerType = (t: ts.Type): boolean =>
+      resolve(t.getSymbol()) === ownerIface ||
+      (t.isClassOrInterface() && checker.getBaseTypes(t).some(isOwnerType))
+    const ownerFieldName = R.owner.field
+    // Ініціалізатор поля запису в літералі нового власника: запис народжується
+    // разом із власником, а не замінює живий.
+    const isOwnerInitializer = (call: ts.Node): boolean => {
+      const p = call.parent
+      if (
+        !ts.isPropertyAssignment(p) ||
+        p.initializer !== call ||
+        !ts.isIdentifier(p.name) ||
+        !ts.isObjectLiteralExpression(p.parent)
+      )
+        return false
+      const type = checker.getContextualType(p.parent)
+      const decl = type?.getProperty(p.name.text)?.declarations?.[0]
+      return (
+        type !== undefined &&
+        isOwnerType(type) &&
+        decl !== undefined &&
+        decl === ownerFieldDecl
+      )
+    }
+    // `o.field ?? create()`: власник без запису отримує перший, а результат
+    // одразу йде аргументом переходу.
+    // Лише для поля, що може бути порожнім: запис, який є завжди, не народжується
+    // з `??`.
+    const ownerFieldNullable =
+      ownerField !== undefined &&
+      checker.getTypeOfSymbol(ownerField).isUnion() &&
+      (checker.getTypeOfSymbol(ownerField) as ts.UnionType).types.some(
+        (t) => (t.flags & ts.TypeFlags.Undefined) !== 0
+      )
+    const isLazyCreate = (n: ts.Node): boolean => {
+      if (!ownerFieldNullable) return false
+      let child: ts.Node = n
+      let p = n.parent
+      while (ts.isParenthesizedExpression(p)) {
+        child = p
+        p = p.parent
+      }
+      return (
+        ts.isBinaryExpression(p) &&
+        p.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+        p.right === child &&
+        isOwnerField(p.left) &&
+        ts.isCallExpression(p.parent) &&
+        isTransition(p.parent)
+      )
+    }
+    const recordFinding = (n: ts.Node, what: string) =>
+      findings.push({
+        place: place(n, contextOf(n)),
+        kind: "record",
+        what,
+        line: lineOf(n),
+      })
+    for (const file of files) {
+      if (file === R.file) continue
+      const visit = (n: ts.Node): void => {
         if (
-          callee !== undefined &&
-          callee === createSymbol &&
-          !isOwnerInitializer(n) &&
-          !assignedToOwner(n)
+          ts.isObjectLiteralExpression(n) &&
+          isRecord(checker.getContextualType(n))
         )
-          recordFinding(n, "create")
-        if (isTransition(n)) {
-          const arg = n.arguments[0]
-          const t =
-            arg === undefined ? undefined : checker.getTypeAtLocation(arg)
+          recordFinding(n, "literal")
+        if (
+          (ts.isSpreadAssignment(n) || ts.isSpreadElement(n)) &&
+          isRecord(checker.getTypeAtLocation(n.expression))
+        )
+          recordFinding(n, "spread")
+        if (ts.isCallExpression(n)) {
+          const callee = calleeOf(n)
           if (
-            t === undefined ||
-            t.isUnion() ||
-            resolve(t.getSymbol()) !== recordSymbol
-          )
-            recordFinding(n, "argument")
+            callee !== undefined &&
+            callee === createSymbol &&
+            !isOwnerInitializer(n) &&
+            !assignedToOwner(n)
+          ) {
+            // Перший запис власника з порожнього поля: `o.field ?? create()`.
+            if (isLazyCreate(n)) allowedUse("record")
+            else recordFinding(n, "create")
+          }
+          if (isTransition(n)) {
+            const arg = n.arguments[0]
+            const t =
+              arg === undefined ? undefined : checker.getTypeAtLocation(arg)
+            if (
+              t === undefined ||
+              t.isUnion() ||
+              resolve(t.getSymbol()) !== recordSymbol
+            )
+              recordFinding(n, "argument")
+          }
+          if (callee === createSymbol && isOwnerInitializer(n))
+            allowedUse("record")
         }
-        if (callee === createSymbol && isOwnerInitializer(n))
-          allowedUse("record")
-      }
-      if (isOwnerAssign(n)) {
-        const right = unwrap(n.right)
+        if (isOwnerAssign(n)) {
+          const right = unwrap(n.right)
+          const plain = n.operatorToken.kind === ts.SyntaxKind.EqualsToken
+          if (plain && ts.isCallExpression(right) && isTransition(right))
+            allowedUse("record")
+          // Очищення поля (`undefined`) запису не будує: порожнє поле власника.
+          else if (
+            !plain ||
+            (checker.getTypeAtLocation(right).flags &
+              ts.TypeFlags.Undefined) ===
+              0
+          )
+            recordFinding(n, "assign")
+        }
+        // Поле власника як ціль присвоєння в будь-якій іншій формі:
+        // деструктуризація, `for…of`, інкремент.
         if (
-          n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-          ts.isCallExpression(right) &&
-          isTransition(right)
+          (ts.isPropertyAccessExpression(n) ||
+            ts.isElementAccessExpression(n)) &&
+          isOwnerField(n) &&
+          isAssignmentTarget(n) &&
+          !isOwnerAssignLeft(n)
         )
-          allowedUse("record")
-        else recordFinding(n, "assign")
-      }
-      // Поле власника як ціль присвоєння в будь-якій іншій формі:
-      // деструктуризація, `for…of`, інкремент.
-      if (
-        (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) &&
-        isOwnerField(n) &&
-        isAssignmentTarget(n) &&
-        !isOwnerAssignLeft(n)
-      )
-        recordFinding(n, "assign")
-      // Властивість поля власника в об'єктному літералі (`Object.assign(s,
-      // { targetState })`, літерал нового власника): значення — лише
-      // результат переходу чи конструктор запису (його місце судить правило
-      // «create»).
-      if (
-        (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) &&
-        ts.isObjectLiteralExpression(n.parent) &&
-        n.name.getText() === ownerFieldName
-      ) {
-        const value = ts.isPropertyAssignment(n)
-          ? unwrap(n.initializer)
-          : n.name
-        const fresh =
-          ts.isCallExpression(value) &&
-          (isTransition(value) || calleeOf(value) === createSymbol)
-        if (isRecord(checker.getTypeAtLocation(value)) && !fresh)
           recordFinding(n, "assign")
+        // Властивість поля власника в об'єктному літералі (`Object.assign(s,
+        // { targetState })`, літерал нового власника): значення — лише
+        // результат переходу чи конструктор запису (його місце судить правило
+        // «create»).
+        if (
+          (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) &&
+          ts.isObjectLiteralExpression(n.parent) &&
+          n.name.getText() === ownerFieldName
+        ) {
+          const value = ts.isPropertyAssignment(n)
+            ? unwrap(n.initializer)
+            : n.name
+          const fresh =
+            ts.isCallExpression(value) &&
+            (isTransition(value) || calleeOf(value) === createSymbol)
+          if (isRecord(checker.getTypeAtLocation(value)) && !fresh)
+            recordFinding(n, "assign")
+        }
+        // Значення запису потрапляє в тип, що не є записом (`as`, анотація
+        // змінної, параметр, аргумент `Object.assign`, присвоєння): поле в
+        // такому типі вже не `readonly`, і змінити запис на місці може будь-хто.
+        if (
+          ts.isExpression(n) &&
+          !ts.isParenthesizedExpression(n) &&
+          !ts.isObjectLiteralExpression(n) &&
+          isRecord(checker.getTypeAtLocation(n))
+        ) {
+          const into = checker.getContextualType(n)
+          if ((into !== undefined && !isRecord(into)) || isMutatorArgument(n))
+            recordFinding(n, "widen")
+        }
+        ts.forEachChild(n, visit)
       }
-      // Значення запису потрапляє в тип, що не є записом (`as`, анотація
-      // змінної, параметр, аргумент `Object.assign`, присвоєння): поле в
-      // такому типі вже не `readonly`, і змінити запис на місці може будь-хто.
-      if (
-        ts.isExpression(n) &&
-        !ts.isParenthesizedExpression(n) &&
-        !ts.isObjectLiteralExpression(n) &&
-        isRecord(checker.getTypeAtLocation(n))
-      ) {
-        const into = checker.getContextualType(n)
-        if ((into !== undefined && !isRecord(into)) || isMutatorArgument(n))
-          recordFinding(n, "widen")
-      }
-      ts.forEachChild(n, visit)
+      visit(source(file)!)
     }
-    visit(source(file)!)
   }
 
   // `settle(lease, …)` не існує: ні члена, ні функції з таким підписом.
@@ -1060,18 +1100,27 @@ const REAL: Anchors = {
     file: at("sync/settle-pass.ts"),
     names: ["settlePass", "settleAfter"],
   },
-  record: {
-    file: at("sync/target-state.ts"),
-    type: "TargetState",
-    create: "createTargetState",
-    owner: {
-      file: at("readers.ts"),
-      // Поле запису оголошене в `TargetOwner`: його мають і вигляди
-      // (`ReaderTarget`), і службові цілі ядра (`ServiceTarget`).
-      iface: "TargetOwner",
-      field: "targetState",
+  records: [
+    {
+      file: at("sync/target-state.ts"),
+      type: "TargetState",
+      create: "createTargetState",
+      owner: {
+        file: at("readers.ts"),
+        // Поле запису оголошене в `TargetOwner`: його мають і вигляди
+        // (`ReaderTarget`), і службові цілі ядра (`ServiceTarget`).
+        iface: "TargetOwner",
+        field: "targetState",
+      },
     },
-  },
+    {
+      // Черга ключів об'єкта (Р-SK3-9): запис будує лише `sync/key-queue.ts`.
+      file: at("sync/key-queue.ts"),
+      type: "KeyQueue",
+      create: "createKeyQueue",
+      owner: { file: at("forms.ts"), iface: "ObjectState", field: "keyQueue" },
+    },
+  ],
   points: [
     ["subsets.ts", "load"],
     ["subsets.ts", "loadMore"],
@@ -1247,6 +1296,22 @@ export function slotChanged(s: TargetState, flight: number): TargetState {
   return { ...s, flight }
 }
 `,
+  "/v/key-queue.ts": `export interface KeyQueue {
+  readonly pending: readonly string[]
+  readonly gen: number
+}
+export function createKeyQueue(): KeyQueue {
+  return { pending: [], gen: 0 }
+}
+export function keysQueued(q: KeyQueue, keys: readonly string[]): KeyQueue {
+  return { ...q, pending: [...q.pending, ...keys] }
+}
+`,
+  "/v/objects.ts": `import type { KeyQueue } from "./key-queue.ts"
+export interface ObjectState {
+  keyQueue: KeyQueue | undefined
+}
+`,
   "/v/subsets.ts": `import type { SettleHooks } from "./settle-pass.ts"
 import { settlePass } from "./settle-pass.ts"
 import { createTargetState, slotChanged, type TargetState } from "./target-state.ts"
@@ -1325,12 +1390,20 @@ const SELF: Anchors = {
     helpers: ["settleRequirement", "liftRequirement"],
   },
   pass: { file: "/v/settle-pass.ts", names: ["settlePass", "settleAfter"] },
-  record: {
-    file: "/v/target-state.ts",
-    type: "TargetState",
-    create: "createTargetState",
-    owner: { file: "/v/subsets.ts", iface: "Subset", field: "targetState" },
-  },
+  records: [
+    {
+      file: "/v/target-state.ts",
+      type: "TargetState",
+      create: "createTargetState",
+      owner: { file: "/v/subsets.ts", iface: "Subset", field: "targetState" },
+    },
+    {
+      file: "/v/key-queue.ts",
+      type: "KeyQueue",
+      create: "createKeyQueue",
+      owner: { file: "/v/objects.ts", iface: "ObjectState", field: "keyQueue" },
+    },
+  ],
   points: [["/v/subsets.ts", "load"]],
 }
 
@@ -2028,6 +2101,83 @@ import { createTargetState, slotChanged, type TargetState } from "./target-state
         exceptions
       )
     ).toEqual(["/v/a.ts::adopt record:assign ×2"])
+  })
+})
+
+// Розширення стража Р-SK2-10 на запис черги ключів (задача 11 SK-3): значення
+// `KeyQueue` будує лише `sync/key-queue.ts`, поле власника отримує лише
+// результат переходу. По одному випадку на кожну заборонену форму й зелені
+// дозволені форми; нових винятків реєстру немає.
+describe("settle guard self-test: the key queue record, one case per forbidden form", () => {
+  const pre = `import type { ObjectState } from "./objects.ts"
+import { createKeyQueue, keysQueued, type KeyQueue } from "./key-queue.ts"
+`
+  const run = (body: string) =>
+    flagged({
+      "/v/b.ts": `${pre}export function tail(o: ObjectState, q: KeyQueue) {\n${body}\n}\n`,
+    })
+
+  it("a KeyQueue literal is red", () => {
+    expect(
+      run(`  const t: KeyQueue = { pending: [], gen: 0 }\n  void t`)
+    ).toEqual(["/v/b.ts::tail record:literal"])
+  })
+
+  it("a spread of the queue is red", () => {
+    expect(run(`  const copy = { ...q }\n  void copy`)).toEqual([
+      "/v/b.ts::tail record:spread",
+    ])
+  })
+
+  it("createKeyQueue outside the record file, the lazy first record and a new owner is red", () => {
+    expect(run(`  const t = createKeyQueue()\n  void t`)).toEqual([
+      "/v/b.ts::tail record:create",
+    ])
+    expect(run(`  o.keyQueue = createKeyQueue()`)).toEqual([
+      "/v/b.ts::tail record:assign",
+    ])
+  })
+
+  it("a non-record value passed to a transition is red", () => {
+    expect(
+      run(`  const copy = { ...q }\n  o.keyQueue = keysQueued(copy, [])`)
+    ).toEqual(["/v/b.ts::tail record:argument", "/v/b.ts::tail record:spread"])
+  })
+
+  it("the owner field assigned with something other than a transition result is red", () => {
+    expect(run(`  const t = keysQueued(q, [])\n  o.keyQueue = t`)).toEqual([
+      "/v/b.ts::tail record:assign",
+    ])
+    expect(run(`  o.keyQueue = q`)).toEqual(["/v/b.ts::tail record:assign"])
+    expect(run(`  o.keyQueue ??= q`)).toEqual(["/v/b.ts::tail record:assign"])
+  })
+
+  it("a queue that flows into a type that is not the record is red", () => {
+    expect(run(`  const w: unknown = q\n  void w`)).toEqual([
+      "/v/b.ts::tail record:widen",
+    ])
+  })
+
+  it("the lazy first record is only for a field that can be empty: red for the target record", () => {
+    const wrap = (body: string) =>
+      flagged({
+        "/v/c.ts": `import type { Subset } from "./subsets.ts"
+import { createTargetState, slotChanged } from "./target-state.ts"
+export function tail(s: Subset) {\n${body}\n}\n`,
+      })
+    expect(
+      wrap(
+        `  s.targetState = slotChanged(s.targetState ?? createTargetState(), 1)`
+      )
+    ).toEqual(["/v/c.ts::tail record:create"])
+  })
+
+  it("a transition result, the lazy first record and clearing the field are green", () => {
+    expect(run(`  o.keyQueue = keysQueued(q, [])`)).toEqual([])
+    expect(
+      run(`  o.keyQueue = keysQueued(o.keyQueue ?? createKeyQueue(), [])`)
+    ).toEqual([])
+    expect(run(`  o.keyQueue = undefined`)).toEqual([])
   })
 })
 

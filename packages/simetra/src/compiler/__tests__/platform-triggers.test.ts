@@ -18,9 +18,11 @@ import {
   authorCarrier,
   commandCoreLayer,
   compileRights,
+  containerChain,
   languagesLayer,
   policyDomain,
   singleTenantRights,
+  withRoles,
   writeRoles,
 } from "./fixtures/rights"
 import { expectClean } from "./helpers"
@@ -58,6 +60,8 @@ beforeAll(async () => {
     ),
     // Оновлення механіки й авторства з умовою змісту — таблиця з копіями
     singleTenantRights(authorCarrier()),
+    // Ланцюжок прив'язок: тригери переприв'язування на видах з нащадками
+    withRoles(containerChain()),
   ]) {
     const result = await compileRights(files)
     expectClean(result)

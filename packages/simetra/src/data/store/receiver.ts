@@ -27,7 +27,7 @@ import type {
   ViewSpec,
   Writer,
 } from "./types"
-import { required, type Subset } from "./subsets"
+import { required, settleTarget, type Subset } from "./subsets"
 import { isPermit, type Flight } from "./sync/flight"
 import { rulesOf, settleAfter, type SettleEntry } from "./sync/settle-pass"
 import {
@@ -37,6 +37,7 @@ import {
   revalidateTargets,
   admitViews,
   singleFlight,
+  subsetsOf,
   type WriterContext,
 } from "./writer"
 
@@ -1046,11 +1047,18 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         quiet: () => stopped,
         // Збій читання не губить сигнал: вигляди об'єкта чекають перечитування
         // («склад не підтверджено», `needsRefresh`) — клітинка збою ключів, а
-        // для K2 її перевизначає код рядка.
-        readFailed: ({ flight, job: { object } }, scope) => {
-          if (rulesOf(flight).keysFailure === "composition-unconfirmed")
-            createWriter(writer, scope).markViews(object, {
-              needsRefresh: true,
+        // для K2 її перевизначає код рядка. Вимогу ставить шов кроку 7, а не
+        // гачок кроку 3: той самий вхід, що в усіх осідань стану цілі.
+        settleTarget: (flight, outcome, _evidence, failure) => {
+          if (
+            entry.failure === undefined ||
+            failure === undefined ||
+            rulesOf(flight).keysFailure !== "composition-unconfirmed"
+          )
+            return
+          for (const s of subsetsOf(writer, entry.job.o))
+            settleTarget(s, flight, outcome, failure, {
+              readFailed: true,
               unconfirmedSince: since,
             })
         },
