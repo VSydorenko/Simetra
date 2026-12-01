@@ -20,25 +20,31 @@ function fakeClient(host: string | undefined, development: boolean) {
   return { client, query }
 }
 
-/** Порт apply, що записує запити `tx` і відповідає на перший ознакою. */
+/**
+ * Порт apply: кожна транзакція — свій `tx` зі своїм журналом запитів, тож
+ * перевірка в окремій транзакції видна як другий журнал. Ознака — `development`.
+ */
 function fakeApply(development: boolean) {
-  const queries: string[] = []
-  const tx: ApplyTransaction = {
-    query: <R extends Record<string, unknown>>(sql: string) => {
-      queries.push(sql)
-      return Promise.resolve([{ development }] as unknown as R[])
-    },
-    extract: () => Promise.reject(new Error("unused")),
-  }
+  const transactions: string[][] = []
   const transaction = vi.fn(
-    (_db: unknown, _end: unknown, fn: (t: ApplyTransaction) => unknown) =>
-      Promise.resolve(fn(tx))
+    (_db: unknown, _end: unknown, fn: (t: ApplyTransaction) => unknown) => {
+      const queries: string[] = []
+      transactions.push(queries)
+      const tx: ApplyTransaction = {
+        query: <R extends Record<string, unknown>>(sql: string) => {
+          queries.push(sql)
+          return Promise.resolve([{ development }] as unknown as R[])
+        },
+        extract: () => Promise.reject(new Error("unused")),
+      }
+      return Promise.resolve(fn(tx))
+    }
   )
   const inner = {
     transaction,
     statement: vi.fn(() => Promise.resolve()),
   } as unknown as ApplyDatabase
-  return { inner, transaction, queries }
+  return { inner, transaction, transactions }
 }
 
 describe("assertLocalHost", () => {
@@ -111,7 +117,7 @@ describe("developmentApplyDatabase", () => {
   })
 
   it("checks the flag first on the same transaction and skips the body without it", async () => {
-    const { inner, queries } = fakeApply(false)
+    const { inner, transactions } = fakeApply(false)
     const body = vi.fn()
     await expect(
       developmentApplyDatabase(inner).transaction(
@@ -121,12 +127,13 @@ describe("developmentApplyDatabase", () => {
       )
     ).rejects.toMatchObject(refusal("testing.not-development"))
     expect(body).not.toHaveBeenCalled()
-    expect(queries).toHaveLength(1)
-    expect(queries[0]).toContain("pg_db_role_setting")
+    expect(transactions).toEqual([
+      [expect.stringContaining("pg_db_role_setting")],
+    ])
   })
 
   it("runs the body on the checked transaction", async () => {
-    const { inner, queries } = fakeApply(true)
+    const { inner, transactions } = fakeApply(true)
     const result = await developmentApplyDatabase(inner).transaction(
       { url: LOCAL },
       "rollback",
@@ -136,9 +143,9 @@ describe("developmentApplyDatabase", () => {
       }
     )
     expect(result).toBe(42)
-    expect(queries).toEqual([
-      expect.stringContaining("pg_db_role_setting"),
-      "SELECT 1",
+    // Одна транзакція: тіло йде на тому самому `tx`, що отримав перевірку
+    expect(transactions).toEqual([
+      [expect.stringContaining("pg_db_role_setting"), "SELECT 1"],
     ])
   })
 
