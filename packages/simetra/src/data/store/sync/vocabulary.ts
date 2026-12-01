@@ -40,6 +40,7 @@ export const REQUIREMENT_KINDS = [
   "hydration-trust",
   "access-narrowed",
   "target-behind-header",
+  "owner-header",
   "min-version",
   "value-hidden",
   "row-unfinished",

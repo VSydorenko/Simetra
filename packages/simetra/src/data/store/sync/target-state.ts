@@ -18,14 +18,11 @@ import type {
  * результат переходу.
  */
 
-/**
- * Види вимог, що живуть у записі цілі. «Шапка власника» ще не в словнику:
- * вид додає задача 10 плану SK-3, тоді `Extract` лишається без другого
- * доданка.
- */
-export type StoredRequirementKind =
-  | Extract<RequirementKind, "composition-unconfirmed" | "target-behind-header">
-  | "owner-header"
+/** Види вимог, що живуть у записі цілі. */
+export type StoredRequirementKind = Extract<
+  RequirementKind,
+  "composition-unconfirmed" | "target-behind-header" | "owner-header"
+>
 
 interface RequirementBase {
   readonly kind: StoredRequirementKind
@@ -45,6 +42,15 @@ export interface CompositionRequirement extends RequirementBase {
 export interface BehindHeaderRequirement extends RequirementBase {
   readonly kind: "target-behind-header"
   readonly barrier: boolean
+  /**
+   * Ревізія шапки й епоха старту власної спроби, що вимоги не зняла (збій,
+   * відкинуте за епохою). Вимога стоїть, але власний `commit` осідання
+   * повтору не дає: його дає лише нова зміна шапки після старту спроби —
+   * інша ревізія чи `hide` власника пізніше за епоху. `undefined` — спроби
+   * ще не було.
+   */
+  readonly tried:
+    { readonly revision: number; readonly start: number } | undefined
 }
 
 /**
@@ -55,6 +61,13 @@ export interface BehindHeaderRequirement extends RequirementBase {
 export interface OwnerHeaderRequirement extends RequirementBase {
   readonly kind: "owner-header"
   readonly mark: number
+  /**
+   * Епоха старту власної спроби завантаження, що вимоги не зняла (збій,
+   * відкинуте за епохою); `undefined` — спроби ще не було. Вимога стоїть, але
+   * власний `commit` осідання повтору не дає: його дає лише повторна позначка
+   * після старту спроби (`since` більший за `tried`).
+   */
+  readonly tried: number | undefined
 }
 
 export type Requirement =
@@ -245,12 +258,6 @@ export interface FlightStart {
    */
   readonly retry?: true
   /**
-   * Тимчасово, рядок 20 `main`: спроба одразу пише `readRevision` і
-   * `readStart` зі своєї ревізії й епохи старту, тож збій і відкинуте теж
-   * зсувають доказ. Знімає задача 9 плану SK-3 разом із рядком 20.
-   */
-  readonly proofAtStart?: true
-  /**
    * Лише службова частина: мить справжньої відправки спроби (монотонний
    * годинник). Строк службової цілі рахується від неї за будь-якого наслідку
    * (§5.7 «від миті відправки»; збій до SK-4 теж чекає строку — рядок 6
@@ -316,9 +323,6 @@ function startedFlight(state: TargetState, start: FlightStart): TargetState {
           flightRevision: start.headerRevision,
           retryAt: undefined,
           answerPending: true,
-          ...(start.proofAtStart === true && start.headerRevision !== undefined
-            ? { readRevision: start.headerRevision, readStart: start.epoch }
-            : {}),
           ...(start.sentAt === undefined ? {} : { refreshedAt: start.sentAt }),
         }
       if (state.flight !== undefined)
@@ -352,6 +356,8 @@ export interface SettleInput {
   readonly evidence: Evidence | undefined
   /** Політ — читання самої цілі, а не чужий політ, що її покриває. */
   readonly own: boolean
+  /** Епоха старту польоту: спроба, що не зняла вимоги шапки, пам'ятає її. */
+  readonly epoch?: number
   /** Монотонний годинник на старті польоту (строк, пауза збоїв). */
   readonly startedAt: number
   /** Ціль уже читалась успішно: збій завантаження рахує паузу лише тоді. */
@@ -409,9 +415,43 @@ function lifts(requirement: Requirement, input: SettleInput): boolean {
       return own || other
     }
     case "owner-header":
+      // Читання ТЧ одне: і завантаження, і перечитування несуть шапку в пачці
+      // (спека §5.2 «шапка власника», §5.14 рядок 22).
       return (
-        input.own && input.flight === "load" && input.carriedHeader === true
+        input.own &&
+        (input.flight === "load" || input.flight === "reread") &&
+        input.carriedHeader === true
       )
+  }
+}
+
+/**
+ * Власна спроба завантаження, що не зняла вимоги шапки (збій чи відкинуте за
+ * епохою): запис пам'ятає ревізію шапки й епоху її старту, як це робив `main`,
+ * але вимога лишається.
+ */
+function withTried(requirement: Requirement, input: SettleInput): Requirement {
+  if (
+    requirement.kind === "owner-header" &&
+    input.own &&
+    (input.flight === "load" || input.flight === "reread") &&
+    (input.outcome === "failed" || input.outcome === "discarded-by-epoch") &&
+    input.epoch !== undefined
+  )
+    return { ...requirement, tried: input.epoch }
+  if (
+    requirement.kind !== "target-behind-header" ||
+    !input.own ||
+    input.flight !== "load" ||
+    requirement.barrier ||
+    (input.outcome !== "failed" && input.outcome !== "discarded-by-epoch") ||
+    input.headerRevision === undefined ||
+    input.epoch === undefined
+  )
+    return requirement
+  return {
+    ...requirement,
+    tried: { revision: input.headerRevision, start: input.epoch },
   }
 }
 
@@ -433,7 +473,9 @@ export function settleFlight(
 
   let next: TargetState = {
     ...state,
-    requirements: state.requirements.filter((r) => !lifts(r, input)),
+    requirements: state.requirements
+      .filter((r) => !lifts(r, input))
+      .map((r) => withTried(r, input)),
   }
 
   // Чужий політ лише може зняти вимогу шапки (`lifts`): доказу й строку цілі
@@ -464,7 +506,10 @@ export function settleFlight(
         readStart: start,
         readRevision: input.headerRevision,
       }
-    if (input.flight === "load" && input.carriedHeader === true)
+    if (
+      (input.flight === "load" || input.flight === "reread") &&
+      input.carriedHeader === true
+    )
       next = {
         ...next,
         ownerHeaderRead: Math.max(next.ownerHeaderRead ?? -1, start),
@@ -637,11 +682,12 @@ export function addRequirement(
   if (stands !== undefined) {
     const since = Math.max(stands.since, requirement.since)
     if (stands.kind === "target-behind-header") {
+      const placed = requirement as BehindHeaderRequirement
       merged = {
         ...stands,
         since,
-        barrier:
-          stands.barrier || (requirement as BehindHeaderRequirement).barrier,
+        barrier: stands.barrier || placed.barrier,
+        tried: stands.tried,
       }
     } else if (
       stands.kind === "owner-header" &&
