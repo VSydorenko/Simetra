@@ -1256,7 +1256,11 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     expect(h.fake.row(TASK, K)!.values.title).toBe("theirs")
   })
 
-  it("beforeWrite: a stale lazy cell is not checked, so the attempt keeps the caller's version (І1)", async () => {
+  /**
+   * A beforeWrite key held by a list, its lazy `notes` read once by a card at
+   * the first version and now stale: the list brought a newer version.
+   */
+  async function staleLazy(foreign: Record<string, unknown>) {
     const h = beforeWrite()
     seed(h.fake, 1, 1)
     const list = h.core.view({ kind: "keys", object: TASK, keys: [K] })
@@ -1267,26 +1271,107 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     await settle()
     unsubscribe()
     const version = shown(rowOf(list)).version
-    h.fake.edit(TASK, K, { notes: "theirs" })
+    h.fake.edit(TASK, K, foreign)
     list.refresh()
     await settle()
     const stored = shown(rowOf(list))
     expect(stored.version).toBeGreaterThan(version)
     expect(stored.values.notes).toBe("body 1")
     expect(stored.staleFields).toEqual(["notes"])
+    return { h, list, version, current: stored.version }
+  }
+
+  it("beforeWrite: a stale lazy cell is re-read in card form before the attempt — a foreign change under the current version is a conflict without a run (І1)", async () => {
+    const { h, list, current } = await staleLazy({ notes: "theirs" })
+    const cards = readsOf(h.fake, TASK).filter(isCard).length
+    // Хост бере версію з поточного рядка, а базу — з початку редагування.
+    const m = h.core.update(
+      TASK,
+      K,
+      { notes: "mine" },
+      { expectedVersion: current, baseValues: { notes: "body 1" } }
+    )
+    expect(shown(rowOf(list)).mutation).toMatchObject({
+      id: m.id,
+      state: "pending",
+    })
+    expect(await m.settled).toEqual({ ok: false, error: conflict })
+    await settle()
+    expect(readsOf(h.fake, TASK).filter(isCard).length).toBe(cards + 1)
+    expect(h.port.runs).toBe(0)
+    expect(h.fake.row(TASK, K)!.values.notes).toBe("theirs")
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
+  it("beforeWrite: the start re-read confirms the lazy cell — the attempt goes with the stored version", async () => {
+    const { h, current } = await staleLazy({ title: "theirs" })
+    const m = h.core.update(
+      TASK,
+      K,
+      { notes: "mine" },
+      { expectedVersion: 1, baseValues: { notes: "body 1" } }
+    )
+    expect(await m.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toBe(1)
+    expect(ops(h)[0]).toMatchObject({ expectedVersion: current })
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({
+      title: "theirs",
+      notes: "mine",
+    })
+  })
+
+  it("removed during the start re-read: erased, or cancelled, the attempt frees the key without a run", async () => {
+    for (const cancel of [false, true]) {
+      const { h, list, current } = await staleLazy({ notes: "theirs" })
+      h.fake.hold = (read) => isCard(read)
+      const m = h.core.update(
+        TASK,
+        K,
+        { notes: "mine" },
+        { expectedVersion: current, baseValues: { notes: "body 1" } }
+      )
+      await settle()
+      h.fake.setVisibleScopes([])
+      list.refresh()
+      await settle()
+      expect(rowOf(list)).toMatchObject({
+        state: "removed",
+        mutation: { id: m.id, state: "pending" },
+      })
+      if (cancel) rowOf(list).mutation!.cancel!()
+      h.fake.hold = undefined
+      h.fake.deliverAll()
+      expect(await m.settled).toMatchObject({
+        ok: false,
+        error: { code: "data.mutation-erased" },
+      })
+      await settle()
+      expect(h.inspect.mutations()).toEqual([])
+      expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+      expect(h.port.runs).toBe(0)
+    }
+  })
+
+  it("beforeWrite: without the start re-read the attempt keeps the caller's version (І1)", async () => {
+    const { h, version } = await staleLazy({ notes: "theirs" })
+    h.fake.hold = (read) => isCard(read)
     const m = h.core.update(
       TASK,
       K,
       { notes: "mine" },
       { expectedVersion: version, baseValues: { notes: "body 1" } }
     )
+    await settle()
+    expect(h.port.runs).toBe(0)
+    h.fake.take((read) => isCard(read)).fail("command.unavailable")
+    h.fake.hold = undefined
     const result = await m.settled
     await settle()
+    expect(ops(h)[0]).toMatchObject({ expectedVersion: version })
     expect(result).toMatchObject({
       ok: false,
       error: { code: "command.conflict" },
     })
-    expect(ops(h)[0]).toMatchObject({ expectedVersion: version })
     expect(h.fake.row(TASK, K)!.values.notes).toBe("theirs")
   })
 

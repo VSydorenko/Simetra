@@ -482,17 +482,19 @@ export function createOverlay(deps: {
    * the store. A cell not
    * equal to it — `diverged`. The version is the stored one only when every
    * changed field has a cell checked against the row of that version
-   * (`checked`); a lazy field absent or stale, a hidden or missing row
-   * checks nothing.
+   * (`checked`); a lazy field absent or stale (`lazy` — a card form read
+   * would check it), a hidden or missing row checks nothing.
    */
   function baseOf(entry: JournalEntry): {
     diverged: boolean
     checked: boolean
+    lazy: boolean
     version: number
   } {
     const caller = {
       diverged: false,
       checked: false,
+      lazy: false,
       version: entry.expectedVersion,
     }
     if (entry.cells.size === 0) return caller
@@ -504,16 +506,20 @@ export function createOverlay(deps: {
       e?.row !== undefined && e.stale.hidden === undefined ? e.row : undefined
     if (e === undefined || row === undefined) return caller
     let checked = 0
+    let lazy = false
     for (const [field, cell] of entry.cells) {
-      if (!Object.hasOwn(row.values, field)) continue
-      if (o.lazyFields.includes(field) && lazyFieldStale(e, field)) continue
+      const unread =
+        o.lazyFields.includes(field) &&
+        (!Object.hasOwn(row.values, field) || lazyFieldStale(e, field))
+      if (unread) lazy = true
+      if (unread || !Object.hasOwn(row.values, field)) continue
       if (!equalValue(row.values[field], cell))
         return { ...caller, diverged: true }
       checked++
     }
     return checked === Object.keys(entry.values ?? {}).length
-      ? { diverged: false, checked: true, version: e.version }
-      : caller
+      ? { diverged: false, checked: true, lazy, version: e.version }
+      : { ...caller, lazy }
   }
 
   /**
@@ -887,8 +893,69 @@ export function createOverlay(deps: {
     const admitted = judge(entry.object, entry.key, {
       diverged: base.diverged,
     })
+    // Лінива клітинка, відсутня чи застаріла, не звірена: спершу
+    // перечитування ключа формою картки (§7.1 «версія спроби»), інакше
+    // версія викликача пройшла б сервер з `beforeWrite` поверх чужої зміни.
+    // Ключ без власника перечитування не запише — тоді версія викликача.
+    if (
+      admitted.answer === "start" &&
+      entry.based &&
+      base.lazy &&
+      (objectOf(entry.object).rows.get(entry.key)?.owners ?? 0) > 0
+    ) {
+      entry.state = "pending"
+      queue.busy = attempt
+      changed(entry)
+      confirm(entry, attempt)
+      return
+    }
+    proceed(entry, attempt, base, admitted)
+  }
+
+  /**
+   * The start re-read of an unchecked lazy cell (§7.1 «версія спроби»): the
+   * key in card form; in the `commit` that settles it the base is checked
+   * again and the attempt goes on — still unchecked, with the caller's
+   * version. The attempt holds the key meanwhile and stays `pending`.
+   */
+  function confirm(entry: JournalEntry, attempt: Attempt) {
+    deps.reread(entry.object, entry.key, {
+      form: "card",
+      onCommit: () => {
+        queueMicrotask(sendQueued)
+        // Скасовано чи стерто до відправлення `run` (§6.5).
+        if (!attempt.live && !afterCancel()) {
+          attempt.resolve({
+            ok: false,
+            error: new DataError("data.mutation-erased"),
+          })
+          release(entry, attempt)
+          return
+        }
+        if (entry.values === undefined) {
+          erased(entry)
+          release(entry, attempt)
+          return
+        }
+        const base = baseOf(entry)
+        const admitted = judge(entry.object, entry.key, {
+          diverged: base.diverged,
+          holder: attempt,
+        })
+        proceed(entry, attempt, base, admitted)
+      },
+    })
+  }
+
+  /** Inside a `commit`: the attempt after its base check — a conflict or its `run`. */
+  function proceed(
+    entry: JournalEntry,
+    attempt: Attempt,
+    base: { diverged: boolean; version: number },
+    admitted: WriteAnswer
+  ) {
     // Закриття осідає спробу саме; `queue` і `defer` тут неможливі: ключ
-    // вільний, а умов ТЧ `update` не має.
+    // вільний чи тримає його ця спроба, а умов ТЧ `update` не має.
     if (admitted.answer === "refuse") return
     if (
       admitted.answer === "refuse-state" &&
@@ -898,11 +965,12 @@ export function createOverlay(deps: {
       entry.error = BASE_DIVERGED
       attempt.resolve({ ok: false, error: BASE_DIVERGED })
       changed(entry)
+      release(entry, attempt)
       return
     }
     attempt.version = base.version
     entry.state = "pending"
-    queue.busy = attempt
+    queueFor(entry.object, entry.key).busy = attempt
     changed(entry)
     if (defects.has("predict-before-answer")) {
       // Дефект самотесту: значення мутації в рядку сховища до відповіді.
