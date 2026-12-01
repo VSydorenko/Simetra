@@ -3,7 +3,7 @@ import pg from "pg"
 import type { ApplyDatabase, ApplyTransaction } from "simetra/schema"
 import { describe, expect, it, vi } from "vitest"
 import { runDevCheck } from "../commands/dev-check"
-import { withAuthContext } from "../testing/auth-pool"
+import { identityPool, withAuthContext } from "../testing/auth-pool"
 import {
   assertDevelopmentDatabase,
   assertLocalHost,
@@ -192,6 +192,43 @@ describe("withAuthContext", () => {
       }
     }
   )
+})
+
+describe("identityPool", () => {
+  // Форма libpq з порожнім хостом: `URL` її не розбирає, а його
+  // `ERR_INVALID_URL` несе весь рядок з паролем у полі `input`
+  const SOCKET = "postgresql://u:secret@/app?host=/var/run/postgresql"
+
+  it("builds the pool of the libpq empty-host form, and no error out of withAuthContext carries the password", async () => {
+    const pool = identityPool(SOCKET)
+    try {
+      expect(pool.options).toMatchObject({
+        host: "/var/run/postgresql",
+        user: "u",
+        password: "secret",
+        database: "app",
+        options: "-c search_path=better_auth",
+      })
+    } finally {
+      await pool.end()
+    }
+    const connect = vi
+      .spyOn(pg.Pool.prototype, "connect")
+      .mockImplementation(() => Promise.reject(new Error("no database here")))
+    try {
+      let error: unknown
+      try {
+        await withAuthContext(SOCKET, vi.fn(), vi.fn())
+      } catch (e) {
+        error = e
+      }
+      // Відмова — від з'єднання, а не від розбору рядка
+      expect(error).toMatchObject({ message: "no database here" })
+      expect(inspect(error)).not.toContain("secret")
+    } finally {
+      connect.mockRestore()
+    }
+  })
 })
 
 describe("simetra dev-check --host-only", () => {

@@ -1,6 +1,7 @@
 // Пул ідентичності й інстанс Better Auth застосунку (Р-Т1-8). Better Auth не
 // залежність входу: тип фабрики структурний, лише те, що вхід читає.
 import pg from "pg"
+import { parseIntoClientConfig } from "pg-connection-string"
 import { PROVIDER_IDENTITY_SOURCES } from "simetra/model"
 import { assertDevelopmentDatabase, assertLocalHost } from "./development"
 import { TestingError } from "./errors"
@@ -82,12 +83,14 @@ export type TestingAuthFactory = (pool: pg.Pool) => TestingAuth
  * опцією з'єднання — так його будує й хост шаблону.
  */
 export function identityPool(url: string): pg.Pool {
-  const dsn = new URL(url)
-  dsn.searchParams.set(
-    "options",
-    `-c search_path=${PROVIDER_IDENTITY_SOURCES.postgres.table.schema}`
-  )
-  const pool = new pg.Pool({ connectionString: dsn.toString(), max: 2 })
+  // Конфігурація — розбором `pg`, а не `new URL(url)`: `URL` не розбирає
+  // форму libpq з порожнім хостом (`user:pw@/db?host=/sock`), а його
+  // `ERR_INVALID_URL` несе весь рядок з паролем; `pg` свою помилку редагує
+  const pool = new pg.Pool({
+    ...parseIntoClientConfig(url),
+    options: `-c search_path=${PROVIDER_IDENTITY_SOURCES.postgres.table.schema}`,
+    max: 2,
+  })
   // Обрив простого клієнта не має валити процес тестів: причина дійде запитом
   pool.on("error", () => {})
   return pool

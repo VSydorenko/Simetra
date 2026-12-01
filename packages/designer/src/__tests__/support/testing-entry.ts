@@ -76,12 +76,7 @@ export function appAuth(pool: pg.Pool, extra: Record<string, unknown> = {}) {
 export const appFactory: TestingAuthFactory = (pool) => appAuth(pool)
 
 /** База, до якої веде пул фабрики, — без доступу до її типів. */
-export const databaseOfPool = (pool: pg.Pool): string =>
-  decodeURIComponent(
-    new URL(
-      (pool.options as { connectionString: string }).connectionString
-    ).pathname.slice(1)
-  )
+export const databaseOfPool = (pool: pg.Pool): string => pool.options.database!
 
 export const resetFlag = (database: string) =>
   query(ADMIN, `ALTER DATABASE "${database}" RESET simetra.environment`).then(
