@@ -51,16 +51,22 @@ interface Port {
   versions: number
   /** The wire requests of every `run`, in order. */
   readonly requests: Parameters<ServerPort["run"]>[0][]
+  /** Runs on the server right before it serves a `run` (a foreign change). */
+  before: (() => void) | undefined
   release(): void
 }
 
-function harness(limits?: Partial<CoreLimits>) {
-  const fake = createFakeSource({ objects: OBJECTS, epoch: EPOCH })
+function harness(
+  limits?: Partial<CoreLimits>,
+  fakeInit: { readonly beforeWrite?: readonly string[] } = {}
+) {
+  const fake = createFakeSource({ objects: OBJECTS, epoch: EPOCH, ...fakeInit })
   const queue: (() => void)[] = []
   const port: Port = {
     hold: false,
     transform: undefined,
     refuse: undefined,
+    before: undefined,
     runs: 0,
     versions: 0,
     requests: [],
@@ -70,6 +76,7 @@ function harness(limits?: Partial<CoreLimits>) {
   }
   const serve: ServerPort["run"] = async (request) => {
     if (port.refuse !== undefined) throw new CommandFailure(port.refuse)
+    port.before?.()
     const value = (await fake.server.run(request)) as Record<string, unknown>
     return port.transform === undefined ? value : port.transform(value)
   }
@@ -1165,6 +1172,272 @@ describe("the key queue (§7.1)", () => {
     await settle()
     expect(h.port.runs).toBe(1)
     expect(h.inspect.serviceSizes().journal).toBe(0)
+  })
+})
+
+/*
+ * База — клітинки й версія (§7.1, Р-338-3, Р-338-5): `baseValues` дає
+ * клітинки змінених полів; поле, рівне клітинці, не йде на сервер; клітинка,
+ * що розійшлась із підтвердженим рядком, — `conflict` без `run`; на дроті —
+ * `expectedValues` (ADR-0096). Об'єкт з `beforeWrite` сервер звіряє лише за
+ * версією, тож розбіжну базу там тримає тільки передперевірка.
+ */
+describe("update with baseValues (§7.1 «База — клітинки й версія»)", () => {
+  const ops = (h: Harness) =>
+    h.port.requests.map((r) => r.operation as Record<string, unknown>)
+  const beforeWrite = () => harness(undefined, { beforeWrite: [TASK] })
+  const conflict = { code: "command.conflict", reason: "fields" }
+
+  it("sends only the changed fields with their cells as expectedValues; a foreign change of another field survives", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a", notes: "body 1" },
+      { expectedVersion: version, baseValues: { title: "t1", notes: "body 1" } }
+    )
+    expect(await m.settled).toMatchObject({ ok: true })
+    expect(ops(h)).toEqual([
+      {
+        action: "update",
+        object: h.fake.index.byRef.get(TASK)!.id,
+        id: K,
+        expectedVersion: version,
+        values: { title: "a" },
+        expectedValues: { title: "t1" },
+      },
+    ])
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({
+      title: "a",
+      notes: "theirs",
+    })
+  })
+
+  it("a cell that diverged from the confirmed row settles conflict without a run (І1)", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.fake.edit(TASK, K, { title: "theirs" })
+    card.refresh()
+    await settle()
+    expect(shown(rowOf(card)).values.title).toBe("theirs")
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    expect(await m.settled).toEqual({ ok: false, error: conflict })
+    expect(h.port.runs).toBe(0)
+    expect(shown(rowOf(card))).toMatchObject({
+      state: "conflict",
+      values: { title: "theirs" },
+      mutation: { id: m.id, state: "conflict" },
+    })
+  })
+
+  it("beforeWrite: a diverged cell under the current version is never sent — the server would not check fields (І1)", async () => {
+    const h = beforeWrite()
+    const { card } = await mounted(h)
+    h.fake.edit(TASK, K, { title: "theirs" })
+    card.refresh()
+    await settle()
+    // Хост бере версію з поточного рядка, а базу — з початку редагування.
+    const current = shown(rowOf(card)).version
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: current, baseValues: { title: "t1" } }
+    )
+    expect(await m.settled).toEqual({ ok: false, error: conflict })
+    expect(h.port.runs).toBe(0)
+    expect(h.fake.row(TASK, K)!.values.title).toBe("theirs")
+  })
+
+  it("beforeWrite: a stale lazy cell is not checked, so the attempt keeps the caller's version (І1)", async () => {
+    const h = beforeWrite()
+    seed(h.fake, 1, 1)
+    const list = h.core.view({ kind: "keys", object: TASK, keys: [K] })
+    watch(list)
+    // Картка дочитує ліниве поле й звільняється: його версія лишається старою.
+    const card = cardOf(h.core)
+    const unsubscribe = card.subscribe(() => {})
+    await settle()
+    unsubscribe()
+    const version = shown(rowOf(list)).version
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    list.refresh()
+    await settle()
+    const stored = shown(rowOf(list))
+    expect(stored.version).toBeGreaterThan(version)
+    expect(stored.values.notes).toBe("body 1")
+    expect(stored.staleFields).toEqual(["notes"])
+    const m = h.core.update(
+      TASK,
+      K,
+      { notes: "mine" },
+      { expectedVersion: version, baseValues: { notes: "body 1" } }
+    )
+    const result = await m.settled
+    await settle()
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict" },
+    })
+    expect(ops(h)[0]).toMatchObject({ expectedVersion: version })
+    expect(h.fake.row(TASK, K)!.values.notes).toBe("theirs")
+  })
+
+  it("an update equal to its base settles ok without a run and leaves no mutation (І5)", async () => {
+    const h = harness()
+    const { card, seen, version } = await mounted(h)
+    const before = seen.seen.length
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "t1" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    await settle()
+    expect(h.port.runs).toBe(0)
+    expect(h.inspect.mutations()).toEqual([])
+    expect(seen.seen.length).toBe(before)
+    expect(rowOf(card)).not.toHaveProperty("mutation")
+  })
+
+  it("beforeWrite: an update equal to its base settles ok without a run too (І5)", async () => {
+    const h = beforeWrite()
+    const { version } = await mounted(h)
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "t1", notes: "body 1" },
+      { expectedVersion: version, baseValues: { title: "t1", notes: "body 1" } }
+    )
+    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    await settle()
+    expect(h.port.runs).toBe(0)
+    expect(h.fake.row(TASK, K)!.values.notes).toBe("theirs")
+  })
+
+  it("two quick edits of one field: the successor's cell is the predecessor's value, not the caller's base (І3)", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    // Хост дає базу з початку редагування — значення до першої правки.
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    h.port.release()
+    await settle()
+    const written = await first.settled
+    const confirmed = written.ok ? written.rows[0]!.version : 0
+    h.port.release()
+    await settle()
+    expect(await second.settled).toMatchObject({ ok: true })
+    expect(ops(h)[1]).toMatchObject({
+      expectedVersion: confirmed,
+      values: { title: "b" },
+      expectedValues: { title: "a" },
+    })
+    expect(shown(rowOf(card)).values.title).toBe("b")
+  })
+
+  it("a refused predecessor: the successor with its field settles conflict without a run, though the caller's base matches (І3)", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    h.port.refuse = { code: "command.busy" }
+    h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    h.port.release()
+    expect(await second.settled).toEqual({ ok: false, error: conflict })
+    expect(h.port.runs).toBe(1)
+  })
+
+  it("a successor repeating a refused predecessor's value sends only its other changed field (Р-338-5)", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    h.port.refuse = { code: "command.busy" }
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "a", notes: "x" },
+      { expectedVersion: version, baseValues: { title: "t1", notes: "body 1" } }
+    )
+    h.port.release()
+    await first.settled
+    h.port.refuse = undefined
+    h.port.release()
+    expect(await second.settled).toMatchObject({ ok: true })
+    // `title` дорівнює клітинці, успадкованій від попередника: його несе
+    // відмова попередника, що лишається з діями (§6.5).
+    expect(ops(h)[1]).toMatchObject({
+      values: { notes: "x" },
+      expectedValues: { notes: "body 1" },
+    })
+    expect(Object.keys(ops(h)[1]!.values as object)).toEqual(["notes"])
+    await settle()
+    expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
+      [first.id, "failed"],
+    ])
+    expect(shown(rowOf(card)).values).toMatchObject({
+      title: "t1",
+      notes: "x",
+    })
+  })
+
+  it("a changed field without a base cell: no expectedValues, the caller's version", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a", notes: "x" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await m.settled
+    expect(ops(h)).toHaveLength(1)
+    expect(ops(h)[0]).not.toHaveProperty("expectedValues")
+    expect(ops(h)[0]).toMatchObject({
+      expectedVersion: version,
+      values: { title: "a", notes: "x" },
+    })
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
   })
 })
 

@@ -21,7 +21,15 @@ export interface DataWriter {
    * with the journal unchanged: `data.journal-full`. An update of a key
    * whose attempt is in flight waits in the key queue and starts once that
    * attempt settles; an update of a key with a `failed`, `conflict` or
-   * `unknown` mutation replaces it.
+   * `unknown` mutation replaces the ones whose fields it covers.
+   *
+   * With `baseValues` — the value of each changed field when the edit began
+   * — only the fields that differ from their base are sent, their bases go
+   * as `expectedValues` (a concurrent change of another field is kept), a
+   * base that no longer matches the confirmed row settles `conflict`
+   * without the transport, and an update with no changed field settles
+   * `{ ok: true }` without the transport. Without `baseValues` every given
+   * field is sent with `expectedVersion`.
    */
   update(
     object: ObjectName,

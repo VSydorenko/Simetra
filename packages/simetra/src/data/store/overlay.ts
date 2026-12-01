@@ -53,9 +53,20 @@ type RereadOptions = Parameters<typeof rereadKey>[3]
  */
 export const JOURNAL_MAX = 500
 
-/** The options of `update`; `expectedVersion` is the base (§7.1). */
+/** The options of `update` (P4-B spec §7.1 «База — клітинки й версія»). */
 export interface UpdateOptions {
+  /** The confirmed version of the key the edit is based on. */
   readonly expectedVersion: number
+  /**
+   * The value of each changed field when the edit began (its base cell, in
+   * the main language). With it a field equal to its base is not sent (a
+   * mutation with no changed field settles `{ ok: true }` without a `run`),
+   * the cells are checked against the confirmed row before the attempt and
+   * go on the wire as `expectedValues`, and a version refusal gets one
+   * retry over a re-read row whose cells still match. Without it — the
+   * explicit draft mode — every field is sent with `expectedVersion`.
+   */
+  readonly baseValues?: Values
 }
 
 /** The journal of own mutations of one core. */
@@ -143,10 +154,13 @@ interface JournalEntry {
   /** The version the caller based the edit on. */
   readonly expectedVersion: number
   /**
-   * Base cells inherited from live predecessors in the key queue: field →
-   * the predecessor's value (§7.1 «База — клітинки й версія»).
+   * The base cells of the sent fields (§7.1 «База — клітинки й версія»):
+   * the value of the nearest live predecessor in the key queue that carries
+   * the field, else the caller's `baseValues`.
    */
   readonly cells: ReadonlyMap<string, unknown>
+  /** The caller gave `baseValues`: `expectedValues` on the wire, one retry. */
+  readonly based: boolean
   state: JournalState
   error: CommandError | undefined
   attempt: Attempt
@@ -173,8 +187,6 @@ const BASE_DIVERGED: CommandError = Object.freeze({
   code: "command.conflict",
   reason: "fields",
 })
-
-const NO_CELLS: ReadonlyMap<string, unknown> = new Map()
 
 const sameKey = (a: Key, b: Key) => a.toLowerCase() === b.toLowerCase()
 
@@ -357,6 +369,15 @@ export function createOverlay(deps: {
       ),
     })
 
+  /** A mutation with no changed field (§7.1 «Локальний `noop`»): no `run`. */
+  const unchanged = (): Mutation =>
+    Object.freeze({
+      id: nextMutationId(),
+      settled: Promise.resolve<MutationResult>(
+        Object.freeze({ ok: true, rows: [undefined] })
+      ),
+    })
+
   const mutationOfAttempt = (attempt: Attempt): Mutation =>
     Object.freeze({ id: attempt.id, settled: attempt.settled })
 
@@ -396,20 +417,32 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The base cells a new mutation of a busy key inherits (§7.1): for each of
-   * its fields, the value of the nearest live predecessor — `pending` or
-   * `queued`, fields not erased — that carries it, not the caller's.
+   * The base cells of a new mutation (§7.1): for each of its fields, the
+   * value of the nearest live predecessor in the key queue — `pending` or
+   * `queued`, fields not erased — that carries it, not the caller's; the
+   * caller's `baseValues` give the cells of the other fields.
    */
-  function inherit(queue: WriteQueue, values: Values): Map<string, unknown> {
+  function cellsOf(
+    queue: WriteQueue | undefined,
+    values: Values,
+    baseValues: Values | undefined
+  ): Map<string, unknown> {
     const cells = new Map<string, unknown>()
-    for (const field of Object.keys(values))
-      for (let i = queue.entries.length - 1; i >= 0; i--) {
-        const { state, values: carried } = queue.entries[i]!
+    for (const field of Object.keys(values)) {
+      for (let i = (queue?.entries.length ?? 0) - 1; i >= 0; i--) {
+        const { state, values: carried } = queue!.entries[i]!
         if (state !== "pending" && state !== "queued") continue
         if (carried === undefined || !Object.hasOwn(carried, field)) continue
         cells.set(field, carried[field])
         break
       }
+      if (
+        !cells.has(field) &&
+        baseValues !== undefined &&
+        Object.hasOwn(baseValues, field)
+      )
+        cells.set(field, baseValues[field])
+    }
     return cells
   }
 
@@ -440,11 +473,20 @@ export function createOverlay(deps: {
    * The base of an attempt at its start (§7.1 «База — клітинки й версія»):
    * every inherited cell against the confirmed row of the store. A cell not
    * equal to it — `diverged`. The version is the stored one only when every
-   * changed field has a cell checked against the row of that version; a
-   * lazy field absent or stale, a hidden or missing row checks nothing.
+   * changed field has a cell checked against the row of that version
+   * (`checked`); a lazy field absent or stale, a hidden or missing row
+   * checks nothing.
    */
-  function baseOf(entry: JournalEntry): { diverged: boolean; version: number } {
-    const caller = { diverged: false, version: entry.expectedVersion }
+  function baseOf(entry: JournalEntry): {
+    diverged: boolean
+    checked: boolean
+    version: number
+  } {
+    const caller = {
+      diverged: false,
+      checked: false,
+      version: entry.expectedVersion,
+    }
     if (entry.cells.size === 0) return caller
     const o = objectOf(entry.object)
     const e = o.rows.get(entry.key)
@@ -458,11 +500,11 @@ export function createOverlay(deps: {
       if (!Object.hasOwn(row.values, field)) continue
       if (o.lazyFields.includes(field) && lazyFieldStale(e, field)) continue
       if (!equalValue(row.values[field], cell))
-        return { diverged: true, version: entry.expectedVersion }
+        return { ...caller, diverged: true }
       checked++
     }
     return checked === Object.keys(entry.values ?? {}).length
-      ? { diverged: false, version: e.version }
+      ? { diverged: false, checked: true, version: e.version }
       : caller
   }
 
@@ -496,12 +538,21 @@ export function createOverlay(deps: {
 
   function send(entry: JournalEntry, attempt: Attempt, admitted: WriteAnswer) {
     const o = objectOf(entry.object)
+    const values = entry.values ?? {}
+    const fields = Object.keys(values)
+    // Дріт (ADR-0096): `expectedValues` — клітинки рівно полів `values`;
+    // поле без клітинки лишає спробу на версійному шляху без них.
+    const expected =
+      entry.based && fields.every((f) => entry.cells.has(f))
+        ? { expectedValues: Object.fromEntries(entry.cells) }
+        : {}
     const operation: Operation = {
       action: "update",
       object: o.ref,
       id: entry.key,
       expectedVersion: attempt.version,
-      values: entry.values ?? {},
+      values,
+      ...expected,
     }
     // Позначений об'єкт запису не приймає (§10): відмова без транспорту, і
     // без `onStaleClient` — відповіді сервера не було.
@@ -903,22 +954,37 @@ export function createOverlay(deps: {
       })
       if (!mapped.ok && "unknown" in mapped)
         throw new TypeError(`update: ${object} has no such attribute`)
+      const baseValues = (options as Partial<UpdateOptions>).baseValues
+      const based = baseValues !== undefined
+      const all = cellsOf(queueOf(object, key), values, baseValues)
+      // Локальний `noop` (§7.1): поле, рівне своїй клітинці, не йде на
+      // сервер — і для об'єкта з `beforeWrite`, який полів не звіряє.
+      const sent = based
+        ? Object.fromEntries(
+            Object.entries(values).filter(
+              ([f, v]) => !all.has(f) || !equalValue(v, all.get(f))
+            )
+          )
+        : values
+      const cells = new Map([...all].filter(([f]) => Object.hasOwn(sent, f)))
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
       // сервера (`settled` з `failed`), без журналу й транспорту (§7.1).
-      const admitted = judge(object, key, { fresh: values })
-      if (admitted.answer === "refuse")
-        return admitted.condition === "closed"
-          ? closedMutation(session.closed ?? "disposed")
-          : refused("data.journal-full")
+      const admitted = judge(object, key, { fresh: sent })
+      if (admitted.answer === "refuse" && admitted.condition === "closed")
+        return closedMutation(session.closed ?? "disposed")
+      // Мутація без змінених полів журналу не росте: межа її не відмовляє.
+      if (based && Object.keys(sent).length === 0) return unchanged()
+      if (admitted.answer === "refuse") return refused("data.journal-full")
       const queued = admitted.answer === "queue"
       const attempt = newAttempt({ object, key })
       const entry: JournalEntry = {
         object,
         key,
         policy: "await",
-        values: Object.freeze({ ...values }),
+        values: Object.freeze({ ...sent }),
         expectedVersion,
-        cells: queued ? inherit(queueFor(object, key), values) : NO_CELLS,
+        cells,
+        based,
         state: queued ? "queued" : "pending",
         error: undefined,
         attempt,
