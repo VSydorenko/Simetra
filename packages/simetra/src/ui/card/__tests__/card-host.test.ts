@@ -435,6 +435,42 @@ describe("CardHost — показ", () => {
     ).not.toBeNull()
   })
 
+  // Рядок 18 §5.14 ядра синхронізації: збій першого завантаження не лишає
+  // картку без виходу — є дія повтору, як у списку.
+  it("збій першого завантаження — дія повтору, натиснута читає ще раз", async () => {
+    let broken = true
+    let reads = 0
+    const o = await opened({
+      adapter: (fake) => ({
+        capabilities: fake.adapter.capabilities,
+        async read(items) {
+          reads++
+          const answer = await fake.adapter.read(items)
+          return broken
+            ? {
+                ...answer,
+                items: answer.items.map(() => ({
+                  ok: false as const,
+                  error: { code: "command.unavailable" as const },
+                })),
+              }
+            : answer
+        },
+      }),
+    })
+    expect(o.c.querySelector("[data-error]")?.getAttribute("data-error")).toBe(
+      "command.unavailable"
+    )
+    expect(button(o.c, "action.retry")).toBeDefined()
+    const before = reads
+    broken = false
+    click(o.c, "action.retry")
+    await flush()
+    expect(reads).toBeGreaterThan(before)
+    expect(o.c.querySelector("[data-error]")).toBeNull()
+    expect(button(o.c, "action.retry")).toBeUndefined()
+  })
+
   it("tabular-too-large — причина замість рядків", async () => {
     const o = await opened({
       adapter: (fake) => ({

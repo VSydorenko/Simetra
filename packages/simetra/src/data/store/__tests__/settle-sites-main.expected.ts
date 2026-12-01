@@ -114,7 +114,7 @@ export const EXPECTED: Readonly<Record<string, readonly string[]>> = {
     "notify full",
     "attempt.start load M1",
     "read view M1/mount",
-    "~ full.error=command.unavailable full.status=error",
+    "~ full.error=command.unavailable full.failedAt=set full.failures=1 full.status=error",
     "flush",
     "notify full",
     "attempt.settled load failed (command.unavailable)",
@@ -446,7 +446,7 @@ export const EXPECTED: Readonly<Record<string, readonly string[]>> = {
     "lease.release",
   ],
   "reread failed: read refused on a section that never loaded (R12)": [
-    "~ section.failedAt=set section.failures=1 section.rereadEpochs=0",
+    "~ section.failures=2 section.rereadEpochs=0",
     "ops.sweep",
     "flush",
     "notify lines",
@@ -459,7 +459,7 @@ export const EXPECTED: Readonly<Record<string, readonly string[]>> = {
     // прибирають рядки ТЧ власника першим кроком запису.
     "ops.clearOwner",
     "ops.putSection",
-    "~ section.error=- section.okReadEpoch=set section.refreshedAt=set section.status=ready",
+    "~ section.error=- section.failedAt=- section.failures=0 section.okReadEpoch=set section.refreshedAt=set section.status=ready",
     "ops.sweep",
     "flush",
     "notify lines",

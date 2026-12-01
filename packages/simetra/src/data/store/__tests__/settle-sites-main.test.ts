@@ -1478,7 +1478,7 @@ describe("the kind table as in §5.5", () => {
         reasons: ["mount", "user", "retry", "requirement"],
         confirms: "view-with-composition",
         successMovesDeadline: true,
-        failureCounts: "if-loaded",
+        failureCounts: "always",
         liftsBanners: true,
         setsBanners: false,
         discarded: "pause-then-retry",
@@ -1572,31 +1572,30 @@ describe("the kind table against the recorded behaviour of main", () => {
   it("failureCounts: the cells of load and page say what main recorded, reread says always", () => {
     // Клітинки, які читають точки завантаження й сторінки, — з клітинки, а не
     // з копії: запис `main` незмінний, тож зміна клітинки червонить і тест.
-    const countsFor = (cell: typeof R.load.failureCounts, loaded: boolean) =>
-      cell === "always" || (cell === "if-loaded" && loaded)
+    const countsFor = (cell: typeof R.load.failureCounts) => cell === "always"
     expect(has("load failed: read refused, view loaded", /failures=1/)).toBe(
-      countsFor(R.load.failureCounts, true)
+      countsFor(R.load.failureCounts)
     )
     expect(
       has("load failed: read refused, view never loaded", /failures=/)
-    ).toBe(countsFor(R.load.failureCounts, false))
+    ).toBe(countsFor(R.load.failureCounts))
     expect(has("page failed: read refused", /failures=/)).toBe(
-      countsFor(R.page.failureCounts, true)
+      countsFor(R.page.failureCounts)
     )
     expect(
       has(
         "reread failed: read refused (the pause counts for a loaded view)",
         /failures=1/
       )
-    ).toBe(countsFor(R.reread.failureCounts, true))
+    ).toBe(countsFor(R.reread.failureCounts))
     // Вигляд, що жодного разу не завантажився (ТЧ, яку перечитує бар'єр R12):
     // збій його перечитування теж рахує паузу збоїв.
     expect(
       has(
         "reread failed: read refused on a section that never loaded (R12)",
-        /failures=1/
+        /failures=\d/
       )
-    ).toBe(countsFor(R.reread.failureCounts, false))
+    ).toBe(countsFor(R.reread.failureCounts))
   })
 
   it("a system re-read does not make a never-loaded view loaded: only a load sets `loaded`", () => {
