@@ -8,17 +8,19 @@ import {
   useState,
 } from "react"
 import {
+  useMutation,
   useWriter,
   type Mutation,
   type MutationResult,
+  type MutationStatus,
   type UseRowResult,
 } from "simetra/data/react"
 import type { CommandError } from "simetra/model"
 
 /**
  * The state of a card draft (P4-D spec §5.2, P4-B spec §7.1): `saving` while
- * an own write is in flight, `failed` / `conflict` / `unknown` from the own
- * mutation of the row, `purged` after the view was purged or the row became
+ * the own mutation waits or is in flight, `failed` / `conflict` / `unknown`
+ * from its status in the journal (`useMutation`), `purged` after the view was purged or the row became
  * `removed` (the draft is dropped), `hidden` while the values are hidden by
  * rights (the draft is kept, nothing is shown).
  */
@@ -28,8 +30,8 @@ export type CardDraftState =
 type Values = Readonly<Record<string, unknown>>
 
 /**
- * A refusal of a write: of the server or the transport, or of the write
- * state before the transport (`data.journal-full`, `data.mutation-pending`).
+ * A refusal of a write: of the server or the transport, or before the
+ * transport (`data.journal-full`, a closed runtime, `data.mutation-erased`).
  */
 export type CardWriteError = Extract<MutationResult, { ok: false }>["error"]
 
@@ -87,12 +89,12 @@ export interface CardDraft {
   overwrite(): void
   /**
    * `failed`: the mutation's `retry`, or a new save when the refusal left no
-   * mutation on the row; only while {@link canRetry}.
+   * mutation in the journal; only while {@link canRetry}.
    */
   retry(): void
-  /** Drops the draft and the own mutation; one frame back to the confirmed row. */
+  /** Drops the draft and cancels the own mutation; one frame back to the confirmed row. */
   cancel(): void
-  /** `unknown`: drops the shown mutation (`dismiss`); the draft stays. */
+  /** `unknown`: drops the shown own mutation (`dismiss`); the draft stays. */
   dismiss(): void
 }
 
@@ -131,6 +133,24 @@ interface Allowed {
   retry: boolean
 }
 
+/**
+ * The draft state by the status of its own mutation: a success is `saving`
+ * until the draft has dropped the saved fields (the reference then goes);
+ * a refusal the user acted on elsewhere is `idle`.
+ */
+function draftState(status: MutationStatus | undefined): CardDraftState {
+  if (status === undefined) return "idle"
+  switch (status.state) {
+    case "queued":
+    case "pending":
+      return "saving"
+    case "settled":
+      return status.result?.ok === true ? "saving" : "idle"
+    default:
+      return status.state
+  }
+}
+
 const freshMeta = (generation: number): DraftMeta => ({
   base: undefined,
   revision: 0,
@@ -157,14 +177,14 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const [, rendered] = useReducer((n: number) => n + 1, 0)
   const [codecErrors, setCodecErrors] =
     useState<Readonly<Record<string, CommandError>>>(NO_ERRORS)
-  // Спроба в польоті й відмова без мутації рядка (закритий writer): лише
-  // тоді стан не дає `RowView.mutation`.
-  const [attempt, setAttempt] = useState<{
-    id?: string
-    error?: CardWriteError
-  }>({})
+  // Лише посилання на власну мутацію (Е3): її стан і дії дає журнал ядра,
+  // і відмова до журналу теж — власного стану спроби чернетка не тримає.
+  const [mutation, setMutation] = useState<Mutation | undefined>(undefined)
+  const status = useMutation(mutation)
   const latest = useRef(card)
   latest.current = card
+  const own = useRef<MutationStatus | undefined>(status)
+  own.current = status
   const allowed = useRef<Allowed>({
     save: false,
     overwrite: false,
@@ -173,7 +193,6 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
 
   const row = card.row
   const live = row !== undefined && row.state !== "removed" ? row : undefined
-  const mutation = row?.mutation
   const purged = card.status === "purged" || row?.state === "removed"
   const hidden = live?.hidden === true
 
@@ -181,7 +200,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     meta.current = freshMeta(meta.current.generation + 1)
     form.reset(EMPTY as Record<string, unknown>)
     setCodecErrors(NO_ERRORS)
-    setAttempt({})
+    setMutation(undefined)
     rendered()
   }, [form])
 
@@ -194,10 +213,12 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const track = useCallback(
     (m: Mutation, sent: number) => {
       const generation = meta.current.generation
-      setAttempt({ id: m.id })
+      setMutation(m)
       void m.settled.then((result: MutationResult) => {
         const current = meta.current
         if (current.generation !== generation) return
+        // Відмову з її діями показує стан мутації з журналу; успіх ревізії —
+        // бухгалтерія самої чернетки, після якої посилання вже не потрібне.
         if (result.ok) {
           // Успіх ревізії A: поля, змінені після A, лишаються над новою базою.
           for (const [field, revision] of [...current.revisions]) {
@@ -209,14 +230,9 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
             current.revisions.size === 0
               ? undefined
               : (result.rows[0]?.version ?? current.base)
-          setAttempt({})
+          setMutation((held) => (held === m ? undefined : held))
           rendered()
-          return
         }
-        // Відмова лишає всі правки; стан показує мутація рядка, а без неї
-        // (writer без рантайму) — сама відмова.
-        const shown = latest.current.row?.mutation
-        setAttempt(shown?.id === m.id ? {} : { error: result.error })
       })
     },
     [form]
@@ -271,30 +287,30 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
 
   const retry = useCallback(() => {
     if (!allowed.current.retry) return
-    const own = latest.current.row?.mutation
-    if (own !== undefined) {
-      const next = own.retry?.()
+    const retried = own.current?.retry
+    if (retried !== undefined) {
+      const next = retried()
       if (next !== undefined) track(next, meta.current.sent)
       return
     }
-    // Відмова стану запису (`data.journal-full`) мутації в рядку не лишає:
-    // повтор — нова спроба з тією самою базою.
+    // Відмова до журналу (`data.journal-full`) чи стерта мутація повтору не
+    // мають: повтор — нова спроба з тією самою базою.
     const base = meta.current.base
     if (base !== undefined) send(base)
   }, [track, send])
 
   const cancel = useCallback(() => {
-    const own = latest.current.row?.mutation
+    const cancelled = own.current?.cancel
     reset()
-    own?.cancel?.()
+    cancelled?.()
   }, [reset])
 
   const dismiss = useCallback(() => {
-    latest.current.row?.mutation?.dismiss?.()
+    own.current?.dismiss?.()
   }, [])
 
   const edited = useMemo(() => new Set(Object.keys(draft)), [draft])
-  const failure = mutation?.error ?? attempt.error
+  const failure: CardWriteError | undefined = status?.error
   const fieldErrors = useMemo(() => {
     const server =
       failure?.code === "command.invalid" && failure.path !== undefined
@@ -306,11 +322,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   let state: CardDraftState
   if (purged) state = "purged"
   else if (hidden) state = "hidden"
-  else if (mutation?.state === "pending" || attempt.id !== undefined)
-    state = "saving"
-  else if (mutation !== undefined) state = mutation.state
-  else if (attempt.error !== undefined) state = "failed"
-  else state = "idle"
+  else state = draftState(status)
 
   // Чернетка поверх підтвердженого рядка; на `hidden` і `purged` — нічого:
   // сховане правами не потрапляє в DOM навіть значенням чернетки.
