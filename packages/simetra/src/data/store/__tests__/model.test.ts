@@ -261,6 +261,7 @@ const snapshotOf = (g: Grant): RightsSnapshot => ({
     ...g.extra.map((at) => rightsRow(at, "own")),
   ],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 })
 

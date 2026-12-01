@@ -54,6 +54,7 @@ import {
 const SNAPSHOT_SQL = `SELECT simetra.${RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME}()::text AS v`
 
 interface Row {
+  level: string
   object: string
   action: string
   scope: string | null
@@ -63,6 +64,7 @@ interface Snapshot {
   scopeSets: { scopeKind: string; scope: string }[]
   rights: Row[]
   members: { scopeKind: string; scope: string; member: string }[]
+  heldContainers: { object: string; container: string; scope: string | null }[]
   dimensionValues: {
     dimension: string
     values: string[]
@@ -76,6 +78,7 @@ const EMPTY: Snapshot = {
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 }
 
@@ -116,6 +119,8 @@ export function defineRightsClientSnapshotCases(options: {
      * тими самими ролями; `m6` — A без призначень; `u9` — без членства.
      * Регіони (значення виміру `region`): `m1` — `rA`, `m5` — `rB1`, `rB2`;
      * `big` — учасник A без призначень з регіонами на 2 понад межу.
+     * `h1` — учасник A з контейнерною `ProjectLead` (без грантів) на
+     * проєктах `PA1` і `PA2`; `PA3` — проєкт A без призначення.
      */
     async function seed(client: pg.Client): Promise<void> {
       const create = async (
@@ -156,6 +161,18 @@ export function defineRightsClientSnapshotCases(options: {
           region_id: ids[key],
         })
       }
+      ids.h1 = await signUp(client)
+      for (const p of ["PA1", "PA2", "PA3"])
+        await create(p, "project", { org_id: ids.A })
+      await create("h1@A", "org_member", { org_id: ids.A, user_id: ids.h1 })
+      for (const p of ["PA1", "PA2"])
+        await insert(client, "org_role_assignments", {
+          org_id: ids.A,
+          ...assignmentRow(ids["h1@A"]!, {
+            archetype: PROJECT_LEAD_ID,
+            container: ids[p],
+          }),
+        })
       await region("rA", "A", "m1@A")
       await region("rB1", "B", "m5@B")
       await region("rB2", "B", "m5@B")
@@ -187,7 +204,7 @@ export function defineRightsClientSnapshotCases(options: {
     }
 
     it("returns a value that passes the T0 schema", async () => {
-      for (const user of ["m1", "m5", "m6", "u9", "big", null]) {
+      for (const user of ["m1", "m5", "m6", "u9", "big", "h1", null]) {
         const { value } = await snapshot(user)
         expect(rightsSnapshotSchema.safeParse(value).success).toBe(true)
       }
@@ -290,6 +307,24 @@ export function defineRightsClientSnapshotCases(options: {
       } finally {
         await client.query("ROLLBACK TO SAVEPOINT beyond_cap")
       }
+    })
+
+    // Р-К1-9: той самий факт, що бере предикат неявного читання; роль без
+    // грантів рядків `rights` не дає, а контейнери — так.
+    it("lists the held containers of a role without grants, ordered by object and container", async () => {
+      const { value } = await snapshot("h1")
+      expect(
+        (value as Snapshot).rights.filter((r) => r.level === "container")
+      ).toEqual([])
+      expect(value.heldContainers).toEqual(
+        sorted([ids.PA1!, ids.PA2!]).map((container) => ({
+          object: "project",
+          container,
+          scope: ids.A,
+        }))
+      )
+      for (const user of ["m1", "m6", "u9"])
+        expect((await snapshot(user)).value.heldContainers).toEqual([])
     })
 
     it("carries the read right of a role in the member's scope", async () => {
@@ -397,6 +432,7 @@ export function defineRightsClientSnapshotCases(options: {
     const tx = describeTransaction()
     let support = ""
     let lead = ""
+    let p1 = ""
 
     beforeAll(async () => {
       const result = await compileRights(
@@ -414,7 +450,7 @@ export function defineRightsClientSnapshotCases(options: {
       await deploy(client, result.model!)
       support = await signUp(client)
       lead = await signUp(client)
-      const p1 = randomUUID()
+      p1 = randomUUID()
       await insert(client, "project", { id: p1 })
       await insert(
         client,
@@ -461,6 +497,21 @@ export function defineRightsClientSnapshotCases(options: {
         rights: { container: string | null }[]
       }
       expect(value.rights.some((r) => r.container !== null)).toBe(true)
+    })
+
+    it("carries an unscoped held container with a null scope", async () => {
+      const result = await queryAs<{ v: string }>(
+        tx.client(),
+        "user",
+        claimsFor("user", lead),
+        SNAPSHOT_SQL
+      )
+      if ("code" in result) throw new Error(`refused: ${result.code}`)
+      const value = JSON.parse(result.rows[0]!.v) as Snapshot
+      expect(rightsSnapshotSchema.safeParse(value).success).toBe(true)
+      expect(value.heldContainers).toEqual([
+        { object: "project", container: p1, scope: null },
+      ])
     })
   })
 }

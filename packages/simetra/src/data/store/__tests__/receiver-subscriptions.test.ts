@@ -80,6 +80,7 @@ const snapshotOf = (
   scopeSets: scopes.map((scope) => ({ scopeKind: SCOPE_KIND_ID, scope })),
   rights,
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 })
 

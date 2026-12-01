@@ -755,6 +755,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       scopeSets: [],
       rights: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     },
     rightsVersion: "0".repeat(64),

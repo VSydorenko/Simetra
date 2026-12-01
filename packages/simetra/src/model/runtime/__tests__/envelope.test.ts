@@ -450,6 +450,7 @@ describe("wire schemas", () => {
                 scopeSets: [],
                 rights: [],
                 members: [],
+                heldContainers: [],
                 dimensionValues: [],
               },
             },

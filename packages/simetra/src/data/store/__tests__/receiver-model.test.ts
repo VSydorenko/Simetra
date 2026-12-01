@@ -293,6 +293,7 @@ async function runOn(
       ...SCOPES.map((scope) => read(scope, "organization")),
     ],
     members: [],
+    heldContainers: [],
     dimensionValues: [],
   })
   h.fake.rightsSnapshot = snapshot()

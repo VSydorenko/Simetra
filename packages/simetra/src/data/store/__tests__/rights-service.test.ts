@@ -18,6 +18,7 @@ const SNAPSHOT: RightsSnapshot = {
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 }
 const list: ViewSpec = { kind: "keys", object: TASK, keys: [key(1), key(2)] }

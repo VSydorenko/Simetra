@@ -139,6 +139,7 @@ async function withSignals(
     scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
     rights: [rightsRow],
     members: [],
+    heldContainers: [],
     dimensionValues: [],
   }
   h.fake.rightsVersion = "1".repeat(64)

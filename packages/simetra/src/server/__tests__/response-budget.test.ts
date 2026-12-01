@@ -666,6 +666,7 @@ describe("fitParts: частина rights", () => {
       userId: null,
       scopeSets: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
       rights: [
         {
@@ -692,6 +693,7 @@ describe("fitParts: частина rights", () => {
       scopeSets: [{ scopeKind: uuid(2), scope: uuid(3) }],
       rights: [],
       members: [{ scopeKind: uuid(2), scope: uuid(3), member: uuid(4) }],
+      heldContainers: [],
       dimensionValues: [
         {
           dimension: uuid(5),

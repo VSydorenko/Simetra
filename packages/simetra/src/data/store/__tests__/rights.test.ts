@@ -59,6 +59,7 @@ const snap = (
   scopeSets,
   rights,
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 })
 

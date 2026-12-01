@@ -115,6 +115,7 @@ const GUEST_SNAPSHOT: RightsSnapshot = {
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 }
 
