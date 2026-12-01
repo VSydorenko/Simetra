@@ -5,6 +5,7 @@ import {
   encodeRow,
   errorToWire,
   operationFromWire,
+  operationSchema,
   readPartFromWire,
   readQuerySchema,
   readResultToWire,
@@ -572,6 +573,15 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       )
     }
     const op = decoded.value
+    // Правила схеми операції (`expectedValues` рівно за полями `values`, без
+    // ТЧ і `deleteIds`) сервер перевіряє до бази; дріт їх не несе.
+    const schema = operationSchema.safeParse(op)
+    if (!schema.success) {
+      throw new CommandFailure({
+        code: "command.invalid",
+        path: schema.error.issues[0]!.path.join("."),
+      })
+    }
     if (op.action !== "update") throw new Error("fake: only update is served")
     const entry = entryOf(op.object)
     if (request.kernels[entry.id] !== entry.kernelHash) {
@@ -583,9 +593,6 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     // версії; інакше поля перевіряються замість версії.
     const byFields =
       op.expectedValues !== undefined && !beforeWrite.has(nameOf(entry))
-    if (op.expectedValues !== undefined && op.tabularSections !== undefined) {
-      throw new CommandFailure({ code: "command.invalid" })
-    }
     if (!byFields && currentVersion !== op.expectedVersion) {
       throw new CommandFailure({
         code: "command.conflict",

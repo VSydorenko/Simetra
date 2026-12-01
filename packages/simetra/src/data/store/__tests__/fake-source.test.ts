@@ -104,4 +104,56 @@ describe("fake server: ADR-0096", () => {
       Math.max(owner, version)
     )
   })
+
+  describe.each([
+    ["a plain object", false],
+    ["an object with beforeWrite", true],
+  ])("expectedValues shape on %s", (_name, beforeWrite) => {
+    const invalid = {
+      error: { code: "command.invalid", path: "expectedValues" },
+    }
+
+    it("refuses expectedValues with a section array", async () => {
+      const { run, version } = setup(beforeWrite)
+      await expect(
+        run({
+          expectedVersion: version,
+          values: { title: "new" },
+          expectedValues: { title: "t1" },
+          tabularSections: { lines: [{ ref: key(11), qty: 1 }] },
+        })
+      ).rejects.toMatchObject(invalid)
+    })
+
+    it("refuses expectedValues with deleteIds", async () => {
+      const { run, version } = setup(beforeWrite)
+      await expect(
+        run({
+          expectedVersion: version,
+          values: { title: "new" },
+          expectedValues: { title: "t1" },
+          tabularSections: { lines: [] },
+          deleteIds: { lines: [key(11)] },
+        })
+      ).rejects.toMatchObject(invalid)
+    })
+
+    it("refuses a key set of expectedValues that differs from values", async () => {
+      const { run, version } = setup(beforeWrite)
+      await expect(
+        run({
+          expectedVersion: version,
+          values: { title: "new" },
+          expectedValues: { title: "t1", notes: "body 1" },
+        })
+      ).rejects.toMatchObject(invalid)
+    })
+
+    it("refuses empty expectedValues", async () => {
+      const { run, version } = setup(beforeWrite)
+      await expect(
+        run({ expectedVersion: version, values: {}, expectedValues: {} })
+      ).rejects.toMatchObject(invalid)
+    })
+  })
 })
