@@ -2,6 +2,11 @@ import { createHash, randomUUID } from "node:crypto"
 import type pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
+  buildClientCatalog,
+  buildRuntimeCatalog,
+  type CompiledModel,
+} from "simetra/compiler"
+import {
   PLATFORM_LOGIN_ROLES,
   PLATFORM_ROLES,
   RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME,
@@ -24,6 +29,7 @@ import {
   signalTopicDomain,
   singleTenantRights,
 } from "../../src/compiler/__tests__/fixtures/rights"
+import { readAllowed } from "../../src/data/store/rights"
 import { signUp } from "./auth"
 import {
   asRole,
@@ -433,6 +439,7 @@ export function defineRightsClientSnapshotCases(options: {
     let support = ""
     let lead = ""
     let p1 = ""
+    let model: CompiledModel
 
     beforeAll(async () => {
       const result = await compileRights(
@@ -446,8 +453,9 @@ export function defineRightsClientSnapshotCases(options: {
         )
       )
       expect(result.diagnostics).toEqual([])
+      model = result.model!
       const client = await tx.open()
-      await deploy(client, result.model!)
+      await deploy(client, model)
       support = await signUp(client)
       lead = await signUp(client)
       p1 = randomUUID()
@@ -497,6 +505,34 @@ export function defineRightsClientSnapshotCases(options: {
         rights: { container: string | null }[]
       }
       expect(value.rights.some((r) => r.container !== null)).toBe(true)
+    })
+
+    // Нескоуплений контейнер: пару T4 відкриває будь-який запис
+    // `heldContainers` мітки — оракул база, а не очікування тесту.
+    it("readAllowed of the unscoped container equals a visible project row", async () => {
+      const entry = buildClientCatalog(buildRuntimeCatalog(model)).objects.find(
+        (e) => e.name === "Project"
+      )!
+      expect(entry.rights).toBeDefined()
+      expect(entry.scopeKindId).toBeUndefined()
+      const answers: [boolean, boolean][] = []
+      for (const user of [lead, support]) {
+        const result = await queryAs<{ v: unknown; seen: boolean }>(
+          tx.client(),
+          "user",
+          claimsFor("user", user),
+          `SELECT simetra.${RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME}() AS v, EXISTS (SELECT 1 FROM public.project) AS seen`
+        )
+        if ("code" in result) throw new Error(`refused: ${result.code}`)
+        const row = result.rows[0]!
+        const snapshot = rightsSnapshotSchema.parse(row.v)
+        answers.push([readAllowed(snapshot, { scope: null }, entry), row.seen])
+      }
+      // lead — лише неявне читання p1; support — грант лише на задачі.
+      expect(answers).toEqual([
+        [true, true],
+        [false, false],
+      ])
     })
 
     it("carries an unscoped held container with a null scope", async () => {
