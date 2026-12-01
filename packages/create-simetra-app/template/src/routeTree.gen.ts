@@ -8,137 +8,150 @@
 // You should NOT make any changes in this file as it will be overwritten.
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
-import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
-import { Route as LoginRouteImport } from './routes/login'
-import { Route as ClientsIndexRouteImport } from './routes/clients/index'
-import { Route as ClientsIdRouteImport } from './routes/clients/$id'
-import { Route as CountriesIndexRouteImport } from './routes/countries/index'
-import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
-import { Route as SimetraSignalsChannelTokensRouteImport } from './routes/simetra/signals/channel-tokens'
-import { Route as SimetraSignalsConnectionTokenRouteImport } from './routes/simetra/signals/connection-token'
-import { Route as SimetraSignalsJwksRouteImport } from './routes/simetra/signals/jwks'
+import { Route as rootRouteImport } from "./routes/__root"
+import { Route as IndexRouteImport } from "./routes/index"
+import { Route as AcceptInvitationRouteImport } from "./routes/accept-invitation"
+import { Route as LoginRouteImport } from "./routes/login"
+import { Route as ClientsIndexRouteImport } from "./routes/clients/index"
+import { Route as ClientsIdRouteImport } from "./routes/clients/$id"
+import { Route as CountriesIndexRouteImport } from "./routes/countries/index"
+import { Route as ApiAuthSplatRouteImport } from "./routes/api/auth/$"
+import { Route as SimetraSignalsChannelTokensRouteImport } from "./routes/simetra/signals/channel-tokens"
+import { Route as SimetraSignalsConnectionTokenRouteImport } from "./routes/simetra/signals/connection-token"
+import { Route as SimetraSignalsJwksRouteImport } from "./routes/simetra/signals/jwks"
 
 const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+  id: "/",
+  path: "/",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AcceptInvitationRoute = AcceptInvitationRouteImport.update({
+  id: "/accept-invitation",
+  path: "/accept-invitation",
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
-  id: '/login',
-  path: '/login',
+  id: "/login",
+  path: "/login",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ClientsIndexRoute = ClientsIndexRouteImport.update({
-  id: '/clients/',
-  path: '/clients/',
+  id: "/clients/",
+  path: "/clients/",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ClientsIdRoute = ClientsIdRouteImport.update({
-  id: '/clients/$id',
-  path: '/clients/$id',
+  id: "/clients/$id",
+  path: "/clients/$id",
   getParentRoute: () => rootRouteImport,
 } as any)
 const CountriesIndexRoute = CountriesIndexRouteImport.update({
-  id: '/countries/',
-  path: '/countries/',
+  id: "/countries/",
+  path: "/countries/",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
-  id: '/api/auth/$',
-  path: '/api/auth/$',
+  id: "/api/auth/$",
+  path: "/api/auth/$",
   getParentRoute: () => rootRouteImport,
 } as any)
 const SimetraSignalsChannelTokensRoute =
   SimetraSignalsChannelTokensRouteImport.update({
-    id: '/simetra/signals/channel-tokens',
-    path: '/simetra/signals/channel-tokens',
+    id: "/simetra/signals/channel-tokens",
+    path: "/simetra/signals/channel-tokens",
     getParentRoute: () => rootRouteImport,
   } as any)
 const SimetraSignalsConnectionTokenRoute =
   SimetraSignalsConnectionTokenRouteImport.update({
-    id: '/simetra/signals/connection-token',
-    path: '/simetra/signals/connection-token',
+    id: "/simetra/signals/connection-token",
+    path: "/simetra/signals/connection-token",
     getParentRoute: () => rootRouteImport,
   } as any)
 const SimetraSignalsJwksRoute = SimetraSignalsJwksRouteImport.update({
-  id: '/simetra/signals/jwks',
-  path: '/simetra/signals/jwks',
+  id: "/simetra/signals/jwks",
+  path: "/simetra/signals/jwks",
   getParentRoute: () => rootRouteImport,
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute
-  '/login': typeof LoginRoute
-  '/clients/$id': typeof ClientsIdRoute
-  '/clients/': typeof ClientsIndexRoute
-  '/countries/': typeof CountriesIndexRoute
-  '/api/auth/$': typeof ApiAuthSplatRoute
-  '/simetra/signals/channel-tokens': typeof SimetraSignalsChannelTokensRoute
-  '/simetra/signals/connection-token': typeof SimetraSignalsConnectionTokenRoute
-  '/simetra/signals/jwks': typeof SimetraSignalsJwksRoute
+  "/": typeof IndexRoute
+  "/accept-invitation": typeof AcceptInvitationRoute
+  "/login": typeof LoginRoute
+  "/clients/$id": typeof ClientsIdRoute
+  "/clients/": typeof ClientsIndexRoute
+  "/countries/": typeof CountriesIndexRoute
+  "/api/auth/$": typeof ApiAuthSplatRoute
+  "/simetra/signals/channel-tokens": typeof SimetraSignalsChannelTokensRoute
+  "/simetra/signals/connection-token": typeof SimetraSignalsConnectionTokenRoute
+  "/simetra/signals/jwks": typeof SimetraSignalsJwksRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
-  '/login': typeof LoginRoute
-  '/clients/$id': typeof ClientsIdRoute
-  '/clients': typeof ClientsIndexRoute
-  '/countries': typeof CountriesIndexRoute
-  '/api/auth/$': typeof ApiAuthSplatRoute
-  '/simetra/signals/channel-tokens': typeof SimetraSignalsChannelTokensRoute
-  '/simetra/signals/connection-token': typeof SimetraSignalsConnectionTokenRoute
-  '/simetra/signals/jwks': typeof SimetraSignalsJwksRoute
+  "/": typeof IndexRoute
+  "/accept-invitation": typeof AcceptInvitationRoute
+  "/login": typeof LoginRoute
+  "/clients/$id": typeof ClientsIdRoute
+  "/clients": typeof ClientsIndexRoute
+  "/countries": typeof CountriesIndexRoute
+  "/api/auth/$": typeof ApiAuthSplatRoute
+  "/simetra/signals/channel-tokens": typeof SimetraSignalsChannelTokensRoute
+  "/simetra/signals/connection-token": typeof SimetraSignalsConnectionTokenRoute
+  "/simetra/signals/jwks": typeof SimetraSignalsJwksRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/': typeof IndexRoute
-  '/login': typeof LoginRoute
-  '/clients/$id': typeof ClientsIdRoute
-  '/clients/': typeof ClientsIndexRoute
-  '/countries/': typeof CountriesIndexRoute
-  '/api/auth/$': typeof ApiAuthSplatRoute
-  '/simetra/signals/channel-tokens': typeof SimetraSignalsChannelTokensRoute
-  '/simetra/signals/connection-token': typeof SimetraSignalsConnectionTokenRoute
-  '/simetra/signals/jwks': typeof SimetraSignalsJwksRoute
+  "/": typeof IndexRoute
+  "/accept-invitation": typeof AcceptInvitationRoute
+  "/login": typeof LoginRoute
+  "/clients/$id": typeof ClientsIdRoute
+  "/clients/": typeof ClientsIndexRoute
+  "/countries/": typeof CountriesIndexRoute
+  "/api/auth/$": typeof ApiAuthSplatRoute
+  "/simetra/signals/channel-tokens": typeof SimetraSignalsChannelTokensRoute
+  "/simetra/signals/connection-token": typeof SimetraSignalsConnectionTokenRoute
+  "/simetra/signals/jwks": typeof SimetraSignalsJwksRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    | '/'
-    | '/login'
-    | '/clients/$id'
-    | '/clients/'
-    | '/countries/'
-    | '/api/auth/$'
-    | '/simetra/signals/channel-tokens'
-    | '/simetra/signals/connection-token'
-    | '/simetra/signals/jwks'
+    | "/"
+    | "/accept-invitation"
+    | "/login"
+    | "/clients/$id"
+    | "/clients/"
+    | "/countries/"
+    | "/api/auth/$"
+    | "/simetra/signals/channel-tokens"
+    | "/simetra/signals/connection-token"
+    | "/simetra/signals/jwks"
   fileRoutesByTo: FileRoutesByTo
   to:
-    | '/'
-    | '/login'
-    | '/clients/$id'
-    | '/clients'
-    | '/countries'
-    | '/api/auth/$'
-    | '/simetra/signals/channel-tokens'
-    | '/simetra/signals/connection-token'
-    | '/simetra/signals/jwks'
+    | "/"
+    | "/accept-invitation"
+    | "/login"
+    | "/clients/$id"
+    | "/clients"
+    | "/countries"
+    | "/api/auth/$"
+    | "/simetra/signals/channel-tokens"
+    | "/simetra/signals/connection-token"
+    | "/simetra/signals/jwks"
   id:
-    | '__root__'
-    | '/'
-    | '/login'
-    | '/clients/$id'
-    | '/clients/'
-    | '/countries/'
-    | '/api/auth/$'
-    | '/simetra/signals/channel-tokens'
-    | '/simetra/signals/connection-token'
-    | '/simetra/signals/jwks'
+    | "__root__"
+    | "/"
+    | "/accept-invitation"
+    | "/login"
+    | "/clients/$id"
+    | "/clients/"
+    | "/countries/"
+    | "/api/auth/$"
+    | "/simetra/signals/channel-tokens"
+    | "/simetra/signals/connection-token"
+    | "/simetra/signals/jwks"
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AcceptInvitationRoute: typeof AcceptInvitationRoute
   LoginRoute: typeof LoginRoute
   ClientsIdRoute: typeof ClientsIdRoute
   ClientsIndexRoute: typeof ClientsIndexRoute
@@ -149,68 +162,75 @@ export interface RootRouteChildren {
   SimetraSignalsJwksRoute: typeof SimetraSignalsJwksRoute
 }
 
-declare module '@tanstack/react-router' {
+declare module "@tanstack/react-router" {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
+    "/": {
+      id: "/"
+      path: "/"
+      fullPath: "/"
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/login': {
-      id: '/login'
-      path: '/login'
-      fullPath: '/login'
+    "/accept-invitation": {
+      id: "/accept-invitation"
+      path: "/accept-invitation"
+      fullPath: "/accept-invitation"
+      preLoaderRoute: typeof AcceptInvitationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/login": {
+      id: "/login"
+      path: "/login"
+      fullPath: "/login"
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/clients/': {
-      id: '/clients/'
-      path: '/clients'
-      fullPath: '/clients/'
+    "/clients/": {
+      id: "/clients/"
+      path: "/clients"
+      fullPath: "/clients/"
       preLoaderRoute: typeof ClientsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/clients/$id': {
-      id: '/clients/$id'
-      path: '/clients/$id'
-      fullPath: '/clients/$id'
+    "/clients/$id": {
+      id: "/clients/$id"
+      path: "/clients/$id"
+      fullPath: "/clients/$id"
       preLoaderRoute: typeof ClientsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/countries/': {
-      id: '/countries/'
-      path: '/countries'
-      fullPath: '/countries/'
+    "/countries/": {
+      id: "/countries/"
+      path: "/countries"
+      fullPath: "/countries/"
       preLoaderRoute: typeof CountriesIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/auth/$': {
-      id: '/api/auth/$'
-      path: '/api/auth/$'
-      fullPath: '/api/auth/$'
+    "/api/auth/$": {
+      id: "/api/auth/$"
+      path: "/api/auth/$"
+      fullPath: "/api/auth/$"
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/simetra/signals/channel-tokens': {
-      id: '/simetra/signals/channel-tokens'
-      path: '/simetra/signals/channel-tokens'
-      fullPath: '/simetra/signals/channel-tokens'
+    "/simetra/signals/channel-tokens": {
+      id: "/simetra/signals/channel-tokens"
+      path: "/simetra/signals/channel-tokens"
+      fullPath: "/simetra/signals/channel-tokens"
       preLoaderRoute: typeof SimetraSignalsChannelTokensRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/simetra/signals/connection-token': {
-      id: '/simetra/signals/connection-token'
-      path: '/simetra/signals/connection-token'
-      fullPath: '/simetra/signals/connection-token'
+    "/simetra/signals/connection-token": {
+      id: "/simetra/signals/connection-token"
+      path: "/simetra/signals/connection-token"
+      fullPath: "/simetra/signals/connection-token"
       preLoaderRoute: typeof SimetraSignalsConnectionTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/simetra/signals/jwks': {
-      id: '/simetra/signals/jwks'
-      path: '/simetra/signals/jwks'
-      fullPath: '/simetra/signals/jwks'
+    "/simetra/signals/jwks": {
+      id: "/simetra/signals/jwks"
+      path: "/simetra/signals/jwks"
+      fullPath: "/simetra/signals/jwks"
       preLoaderRoute: typeof SimetraSignalsJwksRouteImport
       parentRoute: typeof rootRouteImport
     }
@@ -219,6 +239,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AcceptInvitationRoute: AcceptInvitationRoute,
   LoginRoute: LoginRoute,
   ClientsIdRoute: ClientsIdRoute,
   ClientsIndexRoute: ClientsIndexRoute,
@@ -231,12 +252,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-  }
-}
