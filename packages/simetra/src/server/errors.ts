@@ -210,6 +210,20 @@ export function mapDatabaseError(
       ? INTERNAL
       : { code: "command.rejected", reason: `storage.${reason}` }
   }
+  // Відмова видачі (спека запрошень §4): той самий `P0001`, що й конфлікт,
+  // тож лише за парою код + повідомлення, до `switch`.
+  if (
+    code === E.invitationNotPending.errcode &&
+    message === E.invitationNotPending.message
+  ) {
+    return phase?.kind === "write"
+      ? {
+          code: "invitation.not-pending",
+          object: refOf(phase.object),
+          operation: phase.operation,
+        }
+      : { code: "invitation.not-pending" }
+  }
   switch (code) {
     case E.forbidden.errcode:
       if (message === E.forbidden.message) {

@@ -386,6 +386,19 @@ function CardBody(props: CardHostProps): ReactElement {
             )
           : null
       ),
+      // Помилка першого завантаження не має рядка, тож `Actions` порожні:
+      // повтор стоїть у статусі, як у панелі списку.
+      // Несумісний клієнт нічого не читає (stale-object): повтор був би
+      // мертвою кнопкою.
+      card.status === "error" &&
+        card.error !== undefined &&
+        !card.isStale &&
+        !("reason" in card.error && card.error.reason === "tabular-too-large")
+        ? createElement(Button, {
+            messageKey: "action.retry",
+            onClick: card.refresh,
+          })
+        : null,
       createElement(
         "span",
         {

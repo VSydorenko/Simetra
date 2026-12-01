@@ -361,6 +361,17 @@ export const dataCommandTool = defineTool({
   data: "write",
   destructive: false,
   async run(ctx, input): Promise<RunOutcome<DataCommandData, "read">> {
+    // Секрет запрошення ліг би в результат, який читає модель (спека
+    // запрошень §4, Р-З1-7): видачі тут немає за жодних прапорців, і відмова —
+    // до компіляції й з'єднання.
+    if (input.operations.some((op) => op.action === "issueInvitation"))
+      return {
+        ok: false,
+        changes: [],
+        diagnostics: [],
+        refusal:
+          "data-command never runs issueInvitation: the secret would reach the model. Issue invitations in the application.",
+      }
     const compiled = await compileDir(ctx.dir)
     if ("failed" in compiled) return compiled.failed
     const { model } = compiled

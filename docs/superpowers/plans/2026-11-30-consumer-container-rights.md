@@ -64,7 +64,7 @@
 | Р-К1-5 | Предикат неявного читання — новий вид обсягу `RightsPredicate` (мітка `as_container`) лише для дії `read` і лише для основної таблиці довідника з `rightsContainer`; ТЧ і частини його не отримують. Мітку читають політика (`access-units.ts`, `<t>_read_as_container`) і пояснення (`explain-units.ts`, `predicateRow`), тож імена рівні. Гейт `rights.actions` у `buildAccessUnits` — дії виду, не гранти, тож роль без грантів політику має | немає |
 | Р-К1-6 | T0: `containerBinding` — окрема схема з одним `elementNameSchema`; `rightsCarrierSchema` лишається для `ownership`; JSON-схеми (`packages/simetra/schemas/*.schema.json`) перегенеровуються | немає |
 | Р-К1-7 | Ланцюжок прив'язки виводиться один раз — у стадії 3: `bindingChain` (`compiler/rights/carriers.ts`) має одного викликача — `bindingCopy` стадії 3 (`compiler/stages/model.ts`), і ланцюжок (кроки — реквізит і ціль, кінцевий контейнер, або невдача з позначкою циклу) записано за id об'єкта в `ModelStageResult.bindings`. Стадія 4 (`checkBinding`, `checkCarrierCopies`, `checks.ts`) і контракт (`bindingContract`: `binding.containerId` — кінцевий контейнер, `carrier.via` — ціль і її носій) лише відображають імена з цього запису; другого резолвера немає. Будь-який цикл графа видів, зокрема два контейнери, прив'язані один до одного, — `rights.container-binding-cycle` на кожному виді циклу. Стадія 3 на циклі й нижче за ним копій не будує (стадія 4 звітує), тож `carrierBackfillStatements` не кидає `internal` | немає |
-| Р-К1-8 | Тригер переприв'язування — на таблиці кожного виду, що має ланцюжкових нащадків (не контейнера: ланцюжок кінчається на першому контейнері). Ім'я — `makeObjectName(<таблиця>, —, "simetra_carriers_bnd")` у `carrierTriggerNames`: мітка тієї самої довжини, що `simetra_carriers_out`, тож префікс таблиці однаковий, а `bnd` < `out`; наявні імена не змінюються. Перевірка — `rights_container('update', <вид>, 'any')` і множина скоупів рівня скоупу з правом `update@any` (`rights_any`), обидві — права початку транзакції; відмова — тим самим будівником, що `rights_require` (`require-units.ts`), код `command.forbidden`/`no-right` з міткою виду-нащадка. Список видів-нащадків — факт компіляції (транзитивне замикання графа Р-К1-7) | спека прав контейнера §2 (ім'я тригера `<t>_simetra_carriers_bnd`) — task 0 |
+| Р-К1-8 | Тригер переприв'язування — на таблиці кожного виду, що має ланцюжкових нащадків (не контейнера: ланцюжок кінчається на першому контейнері). Ім'я — `makeObjectName(<таблиця>, —, "simetra_carriers_bnd")` у `carrierTriggerNames`: мітка тієї самої довжини, що `simetra_carriers_out`, тож префікс таблиці однаковий, а `bnd` < `out`; наявні імена не змінюються. Перевірка — `rights_container('update', <вид>, 'any')` і множина скоупів рівня скоупу з правом `update@any` (`rights_any`), обидві — права початку транзакції; відмова — тим самим будівником, що `rights_require` (`require-units.ts`), код `command.forbidden`/`no-right` з міткою виду-нащадка в `HINT` (`rightsRefusal`; клієнт бачить лише `reason`, П4 §6.10). Список видів-нащадків — факт компіляції (транзитивне замикання графа Р-К1-7) | спека прав контейнера §2 (ім'я тригера `<t>_simetra_carriers_bnd`) — task 0 |
 | Р-К1-9 | `heldContainers` у `rights_client_snapshot` будується за мітками контейнерних об'єктів контракту, порядок `object, container`; анонімна гілка дає `[]`. SQL-поле й сувора схема T0 (`model/runtime/rights-snapshot.ts`) — в одному PR (частина D) | немає |
 | Р-К1-10 | Стелі агента (`<t>_agent`, Рх12) в коді ще немає: К1 її не будує; як `RESTRICTIVE` вона діятиме й на `read_as_container`, а тест належить блоку act-as | спека прав контейнера §4 (тест стелі — блоку act-as) — task 0 |
 
@@ -76,7 +76,7 @@
 | політика `<t>_read_as_container`; рядок пояснення `read_as_container` | — | `compiler/access-units.ts`, `explain-units.ts` |
 | `heldContainers: [{ object, container, scope }]` у `rightsSnapshotSchema` | T4 (`readAllowed`) | `model/runtime/rights-snapshot.ts`, `compiler/rights/client-snapshot.ts` |
 | `containerBinding: <реквізит>` (схема T0); діагностика `rights.container-binding-cycle` | застосунок | `model/schemas/catalog.ts`, `document.ts`, `compiler/messages.ts` |
-| тригер `<t>_simetra_carriers_bnd` | — | `compiler/rights/carrier-units.ts` |
+| тригер `<t>_simetra_carriers_bnd` | — | генератор — `compiler/rights/rebind-units.ts` (окремий модуль: у `carrier-units.ts` він замикав коло імпортів); ім'я — `carrierTriggerNames` у `carrier-units.ts` |
 
 Бере блок: входи факту `rights` (`mineBody`, `liveInputs`,
 `snapshotInputs`), механізм копій носіїв (`carrier-units.ts`,
@@ -172,7 +172,7 @@
 
 ### Задача 7. Тригер переприв'язування
 
-- **Файли:** `compiler/rights/carrier-units.ts` (одиниця й ім'я в `carrierTriggerNames` за Р-К1-8), `compiler/rights/require-units.ts` (спільний будівник відмови)
+- **Файли:** `compiler/rights/rebind-units.ts` (одиниця), `compiler/rights/carrier-units.ts` (ім'я в `carrierTriggerNames` за Р-К1-8), `compiler/rights/require-units.ts` (спільний будівник відмови)
 - **Готово, коли:** unit: ім'я тригера сортується перед `…_carriers_out` на іменах таблиць до 63 байтів, зокрема обрізаних і з цифрою в кінці (І14); `WHEN` — кон'юнкція реквізиту й носія; поза контекстом тіло виходить. DB (`container-chain.db.test.ts`): усі пункти третього абзацу §4 спеки; І8–І11; порядок тригерів на довгому імені
 - **Після:** 6
 - **Команда:** `run-tests unit --changed`; `run-tests db --filter container-chain`
@@ -186,7 +186,7 @@
 
 ### Задача 9. Знімок клієнта й обчислювач T4
 
-- **Файли:** `compiler/rights/client-snapshot.ts` (Р-К1-9), `model/runtime/rights-snapshot.ts`, `data/store/rights.ts` (`readAllowed` за Р-К1-2; `readNarrowed` — зниклий запис `heldContainers` при дозволеній парі є звуженням; `canSubscribe` не змінюється), `test/db/rights-predicates.support.ts` (контейнерний об'єкт і роль без грантів у фікстурі еквівалентності), `test/db/rights-client-snapshot.*`
+- **Файли:** `compiler/rights/client-snapshot.ts` (Р-К1-9), `model/runtime/rights-snapshot.ts`, `server/rights-snapshot.ts` (канонічна форма для `rightsVersion` і анонімний знімок), `data/store/rights.ts` (`readAllowed` за Р-К1-2; `readNarrowed` — зниклий запис `heldContainers` при дозволеній парі є звуженням; `canSubscribe` не змінюється), `test/db/rights-predicates.support.ts` (контейнерний об'єкт і роль без грантів у фікстурі еквівалентності), `test/db/rights-client-snapshot.*`
 - **Готово, коли:** unit T4: пара контейнера читабельна лише з записом свого скоупу; І15; `rightsVersion` стабільний за порядком. DB: `readAllowed equals a visible fixture row` зелений для власника ролі без грантів; поле в знімку анонімної сесії — `[]`
 - **Після:** SK-3 Г злито; 8
 - **Команда:** `run-tests unit --changed`; `run-tests db --filter rights-predicates`; `run-tests db --filter rights-client-snapshot`

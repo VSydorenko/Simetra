@@ -24,6 +24,13 @@ const readRows = (snapshot: RightsSnapshot, entry: CatalogEntry) =>
   )
 
 /**
+ * Контейнери мітки об'єкта з `heldContainers` (спека прав контейнера §1):
+ * неявне читання рядка контейнера — не грант, тож рядків `read` воно не дає.
+ */
+const heldRows = (snapshot: RightsSnapshot, entry: CatalogEntry) =>
+  snapshot.heldContainers.filter((h) => h.object === entry.kindLabel)
+
+/**
  * Рядок діє в скоупі так само, як множини політики (`rights_any/own/dim` і
  * `rights_container`): рядок рівня `scope` чи `container` свого скоупу.
  * Рядки `global` і `everyUser` не мають скоупу й скоупленого об'єкта не
@@ -52,7 +59,9 @@ const publicReadCovers = (
  * покриває роль знімка, — так.
  * Скоуплений — скоуп у `scopeSets` свого виду й рядок `read`, що діє в
  * скоупі, будь-якого обсягу, зокрема контейнерний. Нескоуплений — будь-який
- * рядок `read` мітки об'єкта.
+ * рядок `read` мітки об'єкта. Пару контейнерного об'єкта відкриває й запис
+ * `heldContainers` цього об'єкта й скоупу (спека прав контейнера §1) — у
+ * межі тенанта, як політику `read_as_container`.
  */
 export function readAllowed(
   snapshot: RightsSnapshot,
@@ -62,13 +71,15 @@ export function readAllowed(
   if (entry.rights === undefined) return true
   if (publicReadCovers(snapshot, entry)) return true
   const rows = readRows(snapshot, entry)
-  if (entry.scopeKindId === undefined) return rows.length > 0
+  const held = heldRows(snapshot, entry)
+  if (entry.scopeKindId === undefined) return rows.length > 0 || held.length > 0
   const scope = pair.scope
   const kind = entry.scopeKindId
   return (
     scope !== null &&
     snapshot.scopeSets.some((s) => s.scopeKind === kind && s.scope === scope) &&
-    rows.some((r) => actsInScope(r, scope))
+    (rows.some((r) => actsInScope(r, scope)) ||
+      held.some((h) => h.scope === scope))
   )
 }
 
@@ -136,6 +147,8 @@ const tupleOf = (r: RightsRow): string =>
  * Чи звузив новий знімок читання об'єкта до B6 (P4-B spec §6.2 правило 4):
  * зник кортеж рядка `read` мітки об'єкта, а його пара лишилась дозволеною; для нескоупленого об'єкта — ще й
  * змінились `scopeSets` (межа читання «Користувачів» залежить від членства).
+ * Зниклий запис `heldContainers` при дозволеній парі — теж звуження: рядок
+ * того контейнера база більше не дає, хоч пара лишається.
  * Об'єкт без контракту `rights` знімок не описує — ні.
  */
 export function readNarrowed(
@@ -147,11 +160,20 @@ export function readNarrowed(
   const kept = new Set(readRows(next, entry).map(tupleOf))
   // Кортеж пари, яку новий знімок забороняє, — не звуження, а втрата пари:
   // її прибирає прохід, а не перечитування.
+  const pairAllowed = (scope: string | null) =>
+    entry.scopeKindId === undefined || readAllowed(next, { scope }, entry)
   const narrowed = (r: RightsRow) =>
-    !kept.has(tupleOf(r)) &&
-    (entry.scopeKindId === undefined ||
-      readAllowed(next, { scope: r.scope }, entry))
+    !kept.has(tupleOf(r)) && pairAllowed(r.scope)
   if (readRows(prev, entry).some(narrowed)) return true
+  const heldOf = (h: RightsSnapshot["heldContainers"][number]) =>
+    JSON.stringify([h.container, h.scope])
+  const keptHeld = new Set(heldRows(next, entry).map(heldOf))
+  if (
+    heldRows(prev, entry).some(
+      (h) => !keptHeld.has(heldOf(h)) && pairAllowed(h.scope)
+    )
+  )
+    return true
   if (entry.scopeKindId !== undefined) return false
   const scopes = (s: RightsSnapshot) =>
     new Set(s.scopeSets.map((x) => `${x.scopeKind}\u0000${x.scope}`))

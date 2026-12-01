@@ -601,6 +601,55 @@ describe("fitRunResult", () => {
     ).toStrictEqual({ rows, changes: [], epoch: null })
   })
 
+  // Рядок видачі запрошення (спека запрошень §4, І15): секрет не повторити,
+  // тож бюджет його не урізає, а рядки каталогу лишаються на позиціях.
+  describe("with an issueInvitation", () => {
+    const issue: WireOperation = {
+      action: "issueInvitation",
+      object: region.id,
+      id: ID,
+    }
+    const issued: WireRow = {
+      secret: "S".repeat(43),
+      expiresAt: "2026-12-07T10:00:00+00:00",
+    }
+
+    it("over the budget: catalog rows cut to key and version, the issue row whole", () => {
+      const rows: WireRow[] = [
+        { id: ID, version: "2", code: "x".repeat(5 * MIB) },
+        issued,
+        { id: uuid(7), version: "4", code: "y" },
+      ]
+      const changes = [change(1), change(2)]
+      expect(
+        fitRunResult(
+          index,
+          [update(link.id), issue, update(link.id)],
+          { rows, changes, epoch: EPOCH },
+          HASH
+        )
+      ).toStrictEqual({
+        rows: [{ id: ID, version: "2" }, issued, { id: uuid(7), version: "4" }],
+        changes,
+        epoch: EPOCH,
+      })
+    })
+
+    it("within the budget: the issue row is not filtered as a catalog row", () => {
+      // Колонка `archive_id` — лінива в `link`: рядок видачі на позиції
+      // операції над цим об'єктом свого поля не втрачає.
+      const row: WireRow = { ...issued, archive_id: "kept" }
+      expect(
+        fitRunResult(
+          index,
+          [{ ...issue, object: link.id }],
+          { rows: [row], changes: [], epoch: EPOCH },
+          HASH
+        )
+      ).toStrictEqual({ rows: [row], changes: [], epoch: EPOCH })
+    })
+  })
+
   it("ліниві колонки не рахуються в бюджет", () => {
     const rows: WireRow[] = [{ id: ID, archive_id: "x".repeat(5 * MIB) }]
     expect(
@@ -666,6 +715,7 @@ describe("fitParts: частина rights", () => {
       userId: null,
       scopeSets: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
       rights: [
         {
@@ -692,6 +742,7 @@ describe("fitParts: частина rights", () => {
       scopeSets: [{ scopeKind: uuid(2), scope: uuid(3) }],
       rights: [],
       members: [{ scopeKind: uuid(2), scope: uuid(3), member: uuid(4) }],
+      heldContainers: [],
       dimensionValues: [
         {
           dimension: uuid(5),

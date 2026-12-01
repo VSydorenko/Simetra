@@ -34,8 +34,11 @@ const claims = session as SessionClaims
 // переліку, Р-F3-11): до — 19731, після — 19906 (+175), бюджет 20 718 +
 // ceil(175 × 1,05) = 20 902. Операції `publish` і `unpublish` (Р-D1-11) —
 // два варіанти схеми пакета в `write` і `remove`: замір 23741 символ → бюджет
-// 24 929 (23741 × 1,05).
-const AGENT_TOOLS_BUDGET = 24_929
+// 24 929 (23741 × 1,05). Операція `issueInvitation` і чотири коди
+// `invitation.*` (Р-З1-7: схема пакета в `write` і `remove` їх приймає, а
+// відмовляє запобіжник запису агента): до — 23741, після — 25427 символів →
+// бюджет 26 699 (25427 × 1,05).
+const AGENT_TOOLS_BUDGET = 26_699
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({

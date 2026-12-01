@@ -344,6 +344,45 @@ describe("scheduler: the pause after a failure", () => {
     expect(moments.map((m) => (m.at - t0) / 1000)).toEqual([57, 63])
   })
 
+  // Рядок 18 §5.14 ядра синхронізації: збій першого завантаження повторює
+  // пауза збоїв без дії користувача.
+  it("the first load fails: it is read again after the pause, 6 s then 12 s, and a success makes the view ready", async () => {
+    const h = build()
+    const t0 = Date.now()
+    let down = true
+    const moments = breakServer(h, () => down)
+    const view = h.core.view(taskKeys(1, 2))
+    watch(view)
+    await settle()
+    expect(view.getSnapshot().status).toBe("error")
+    await advance(5_999)
+    expect(moments).toHaveLength(1)
+    await advance(1)
+    expect(moments.map((m) => (m.at - t0) / 1000)).toEqual([0, 6])
+    await advance(11_999)
+    expect(moments).toHaveLength(2)
+    down = false
+    await advance(1)
+    expect(view.getSnapshot().status).toBe("ready")
+    expect(moments).toHaveLength(2)
+  })
+
+  it("the first load fails on a hidden tab: 0 reads until resume(), and the view is read again after it", async () => {
+    const h = build()
+    const moments = breakServer(h, () => true)
+    const view = h.core.view(taskKeys(1, 2))
+    watch(view)
+    await settle()
+    h.core.suspend()
+    await advance(10 * I)
+    expect(moments).toHaveLength(1)
+    expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
+    h.fake.hold = undefined
+    h.core.resume()
+    await advance(I)
+    expect(view.getSnapshot().status).toBe("ready")
+  })
+
   it("refresh() fails at 30 s: 0 reads before 36 s, exactly 1 at 36 s", async () => {
     const h = build()
     const { view } = await loadedTask(h)

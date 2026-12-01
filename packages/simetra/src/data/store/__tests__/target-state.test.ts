@@ -52,7 +52,6 @@ const settle = (over: Partial<SettleInput> = {}): SettleInput => ({
   evidence: started(10),
   own: true,
   startedAt: 100,
-  loaded: true,
   ...over,
 })
 
@@ -381,14 +380,13 @@ describe("TargetState: політ осів — доказ, строк, місц�
         s,
         settle({ outcome: "failed", evidence: undefined, ...over })
       )
-    expect(failed(base, { loaded: false }).failures).toBe(0)
-    expect(failed(base, { loaded: true })).toMatchObject({
+    expect(failed(base, {})).toMatchObject({
       failures: 1,
       failedAt: 100,
     })
     expect(failed(base, { flight: "page" }).failures).toBe(0)
-    expect(failed(base, { flight: "reread", loaded: false }).failures).toBe(1)
-    const reset = settleFlight(failed(base, { loaded: true }), settle())
+    expect(failed(base, { flight: "reread" }).failures).toBe(1)
+    const reset = settleFlight(failed(base, {}), settle())
     expect(reset).toMatchObject({ failures: 0, failedAt: undefined })
   })
 

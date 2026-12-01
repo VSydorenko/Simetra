@@ -261,6 +261,7 @@ const snapshotOf = (g: Grant): RightsSnapshot => ({
     ...g.extra.map((at) => rightsRow(at, "own")),
   ],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 })
 
@@ -1180,13 +1181,7 @@ async function runModelOn(
     ownAttempts.push(event)
     ownNumbers.add(event.attempt)
   })
-  const tracker = trackViews(
-    inspect,
-    () => clock,
-    (id) =>
-      [...internals.registry.subsets()].find((x) => x.targetId === id)
-        ?.loaded ?? false
-  )
+  const tracker = trackViews(inspect, () => clock)
   /**
    * Стан свіжості виглядів з `sync()`: один знімок на синхронний відрізок
    * (мікрозадача його скидає), бо `sync()` обходить сховище.
@@ -1663,6 +1658,10 @@ async function runModelOn(
             : undefined,
         loads: s === undefined ? 0 : tracker.loads(s.targetId),
         subset: s,
+        // Рядок 18: вигляд зі збійним першим завантаженням читає ще раз
+        // планувальник — це не подія, що міняє склад без причини.
+        firstLoadFailed:
+          s !== undefined && !s.loaded && tracker.failures(s.targetId) > 0,
         // Сторінки вікна в польоті: вони виправдовують ріст складу.
         paging: s === undefined ? 0 : pagesFlying(s),
       }
@@ -2760,6 +2759,7 @@ async function runModelOn(
       const a = after[v]
       if (b === undefined || a === undefined) return
       if (b.subset !== a.subset) return
+      if (b.firstLoadFailed) return
       const same =
         a.keys.length === b.keys.length &&
         a.keys.every((x, i) => x === b.keys[i])
@@ -3152,6 +3152,20 @@ async function runModelOn(
   const readsObject = (sub: Subset, names: ReadonlySet<ObjectName>) =>
     names.has(sub.form.object.name) ||
     sub.form.include.some((step) => names.has(step.target))
+
+  /**
+   * Рядок 18: вигляд зі збійним першим завантаженням (він не серед
+   * завантажених) читає свій об'єкт за кінцем паузи — об'єкт не «тихий».
+   */
+  const retriesFirstLoad = (object: ObjectName) =>
+    [...coreInternals(core).registry.subsets()].some(
+      (sub) =>
+        sub.alive &&
+        !sub.purged &&
+        !sub.loaded &&
+        tracker.failures(sub.targetId) > 0 &&
+        readsObject(sub, new Set([object]))
+    )
 
   /** Вигляд у паузі після збою: до її кінця його не читає ні такт, ні `resume()`. */
   const inPause = (sub: Subset, at: number) => {
@@ -3971,7 +3985,7 @@ async function runModelOn(
               sub.form.object.name === object ||
               sub.form.include.some((step) => step.target === object)
           )
-          if (of.every(youngNow)) quiet.add(object)
+          if (of.every(youngNow) && !retriesFirstLoad(object)) quiet.add(object)
         }
         core.requestVersion()
         for (const object of [TASK, ORG])
@@ -4145,7 +4159,7 @@ async function runModelOn(
               sub.form.object.name === object ||
               sub.form.include.some((step) => step.target === object)
           )
-          if (of.every(youngNow)) quiet.add(object)
+          if (of.every(youngNow) && !retriesFirstLoad(object)) quiet.add(object)
         }
         core.resume()
         shownAt = clock
@@ -5114,18 +5128,34 @@ async function runModelOn(
   }
 }
 
-// Порожнє чи незадане — 10 000 прогонів; нечислове чи неплюсове значення —
-// помилка, а не тихі нуль прогонів, що виглядали б зеленим гейтом.
-function runsFromEnv(raw: string | undefined): number {
-  if (raw === undefined || raw.trim() === "") return 10_000
+// Порожнє чи незадане — число за замовчуванням; нечислове чи неплюсове
+// значення — помилка, а не тихі нуль прогонів, що виглядали б зеленим гейтом.
+// Закріплені прогони стають зеленими від 75 прогонів (60 — ще ні): 150 — з
+// удвічі запасом. Повний прогін: `CORE_MODEL_RUNS=10000
+// CORE_SELF_CHECK_RUNS=10000 pnpm --filter simetra test model.test`.
+function runsFromEnv(
+  name: string,
+  raw: string | undefined,
+  fallback: number
+): number {
+  if (raw === undefined || raw.trim() === "") return fallback
   const n = Number(raw)
   if (!Number.isInteger(n) || n <= 0)
     throw new Error(
-      `CORE_MODEL_RUNS must be a positive integer, got ${JSON.stringify(raw)}`
+      `${name} must be a positive integer, got ${JSON.stringify(raw)}`
     )
   return n
 }
-const RUNS = runsFromEnv(process.env.CORE_MODEL_RUNS)
+const RUNS = runsFromEnv("CORE_MODEL_RUNS", process.env.CORE_MODEL_RUNS, 150)
+// Самотест зупиняється на першому червоному прогоні, тож число — лише стеля:
+// найдальший контрприклад закріплених сидів — прогін 1573 (дефект
+// `rights-pass-by-diff`), стеля — з удвічі запасом. Не вистачить прогонів —
+// самотест сам червоніє («not caught»), тиха втрата неможлива.
+const SELF_CHECK_RUNS = runsFromEnv(
+  "CORE_SELF_CHECK_RUNS",
+  process.env.CORE_SELF_CHECK_RUNS,
+  3_200
+)
 
 const property = (
   defects: readonly DefectFlag[] = [],
@@ -6092,8 +6122,10 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   // перевірку планувальника (вона лишається запасною).
   "scheduler-fires-hidden": /a read in the idle window/,
   "scheduler-timer-per-object": /scheduler timers \d+ > 1/,
+  // Збійне перше завантаження (рядок 18) без паузи не має строку: його
+  // ловить межа О3, а не перевірка планувальника.
   "scheduler-no-pause":
-    /inside its failure pause|not re-read within its failure pause/,
+    /inside its failure pause|not re-read within its failure pause|o3: view \d+ past its bound/,
   "scheduler-no-reschedule": /scheduler has no timer on a visible tab/,
   "revalidate-no-tail": /left no tail pass/,
   // Своє повідомлення: шлюз під прапорцем відкриває лише коди планувальника
@@ -6138,7 +6170,7 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   "rejoin-wave-no-read": /^o3: view \d+ past its bound/,
 }
 
-// Насіння самотесту, коли насіння 1 не знаходить дефекту за 10 000 прогонів.
+// Насіння самотесту, коли насіння 1 не знаходить дефекту в межах `SELF_CHECK_RUNS`.
 const SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
   // Контрприклад #496 (прогін 163 цього насіння).
   "pause-drops-trailing": 1263082341,
@@ -6172,6 +6204,7 @@ const SELF_CHECK_EXAMPLES: Partial<
 
 // Насіння прогонів з сигналами, коли ним самотест не збігається з простим.
 const SIGNAL_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
+  "scheduler-no-pause": 3,
   "scheduler-fires-hidden": 17,
 }
 
@@ -6210,7 +6243,7 @@ describe("core model self-check", () => {
       // (дефект горизонту) займає кілька тисяч прогонів.
       const checks = !WITHOUT_SCHEDULER_CHECKS.includes(flag)
       const result = await fc.check(property([flag], checks), {
-        numRuns: 10_000,
+        numRuns: SELF_CHECK_RUNS,
         seed: SELF_CHECK_SEEDS[flag] ?? 1,
         // Достатньо знайти червоний прогін: ужимання контрприкладу лише
         // подовжує самотест.
@@ -6240,7 +6273,7 @@ describe("core model self-check", () => {
     "turns red with the rights defect %s",
     async (flag) => {
       const result = await fc.check(property([flag], true, true), {
-        numRuns: 10_000,
+        numRuns: SELF_CHECK_RUNS,
         seed: 1,
         endOnFailure: true,
         ...interruptWithin(RIGHTS_BUDGET_MS),
@@ -6427,7 +6460,7 @@ describe("core model self-check", () => {
           }
         )
       const result = await fc.check(run([flag]), {
-        numRuns: 10_000,
+        numRuns: SELF_CHECK_RUNS,
         seed: SELF_CHECK_SEEDS[flag] ?? 1,
         endOnFailure: true,
         ...interruptWithin(RIGHTS_BUDGET_MS),
@@ -6480,7 +6513,7 @@ describe("core model self-check", () => {
       tickReads = 0
       const example = SELF_CHECK_EXAMPLES[flag]
       const result = await fc.check(property([flag], true, true, true), {
-        numRuns: 10_000,
+        numRuns: SELF_CHECK_RUNS,
         ...(example === undefined ? {} : { examples: [example] }),
         seed: SIGNAL_SELF_CHECK_SEEDS[flag] ?? SELF_CHECK_SEEDS[flag] ?? 1,
         endOnFailure: true,

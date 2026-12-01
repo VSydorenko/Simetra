@@ -106,6 +106,7 @@ import {
   holdersOf,
   tailCause,
   viewDue,
+  dueFirstLoads,
   invalidateLoads,
   admitViews,
   singleFlight,
@@ -2068,12 +2069,14 @@ export function createCore(options: {
       const minAgeMs = 0.9 * limits.revalidateIntervalMs
       // Такт без цілей `lastTickAt` не рухає (шов B5b, Р10).
       let read = false
-      for (const o of objects.values())
-        if (
-          !gate.staleObject(o.name) &&
-          hasDueViews(writerContext, o.name, minAgeMs)
-        )
-          read = true
+      for (const o of objects.values()) {
+        if (gate.staleObject(o.name)) continue
+        if (hasDueViews(writerContext, o.name, minAgeMs)) read = true
+        // Рядок 18: збійне перше завантаження після паузи — те саме
+        // завантаження (M7), без дії користувача.
+        for (const s of dueFirstLoads(writerContext, o.name))
+          registry.load(s, { reason: "retry", site: "M7" })
+      }
       if (runDue()) read = true
       if (wave !== undefined && wave.at <= now()) fireWave()
       receiver?.tick()

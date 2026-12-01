@@ -16,6 +16,7 @@ const SNAPSHOT: RightsSnapshot = {
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 }
 const list: ViewSpec = { kind: "keys", object: TASK, keys: [key(1)] }
@@ -114,6 +115,7 @@ describe("rights part of the core", () => {
       scopeSets: [{ scopeKind: "Organization", scope: key(9) }],
       rights: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     }
     fake.rightsSnapshot = changed

@@ -8,7 +8,10 @@ import {
 } from "simetra/model"
 import {
   ORG_KIND_ID,
+  PROJECT_CATALOG_FILE,
   REGION_DIMENSION_ID,
+  ROLE_FILE,
+  TASK_FILE,
   compileRights,
   policyDomain,
   signalTopicDomain,
@@ -82,7 +85,7 @@ describe("rights_client_snapshot", () => {
     const { sql } = fn(model)
     expect(sql).toContain("v_user := (SELECT simetra.current_user_id());")
     expect(sql).toContain(
-      "IF v_user IS NULL THEN\n    RETURN jsonb_build_object('userId', NULL, 'scopeSets', '[]'::jsonb, 'rights', '[]'::jsonb, 'members', '[]'::jsonb, 'dimensionValues', '[]'::jsonb);"
+      "IF v_user IS NULL THEN\n    RETURN jsonb_build_object('userId', NULL, 'scopeSets', '[]'::jsonb, 'rights', '[]'::jsonb, 'members', '[]'::jsonb, 'heldContainers', '[]'::jsonb, 'dimensionValues', '[]'::jsonb);"
     )
     expect(sql).toContain("FROM simetra.rights_mine() m")
     expect(sql).toContain("FROM simetra.rights_my_scopes() s")
@@ -100,9 +103,22 @@ describe("rights_client_snapshot", () => {
     )
     expect(sql).toContain("ORDER BY s.scope_kind, s.scope)")
     expect(sql).toContain("ORDER BY s.scope_kind_id, s.scope, s.member)")
+    expect(sql).toContain("ORDER BY h.object, h.container)")
     expect(sql).toContain("ORDER BY d.dimension)")
     expect(sql).toContain("jsonb_agg(x.value ORDER BY x.value)")
     expect(sql).toContain("string_agg(x.value::text, ',' ORDER BY x.value)")
+  })
+
+  // Р-К1-9: той самий факт, що бере предикат неявного читання, — по виклику
+  // на мітку контейнерного об'єкта контракту.
+  it("lists held containers by rights_container_held of every container object label", () => {
+    expect(fn(model).sql).toContain(
+      "    'heldContainers', COALESCE((SELECT jsonb_agg(\n      jsonb_build_object('object', h.object, 'container', h.container, 'scope', h.scope)\n      ORDER BY h.object, h.container)\n    FROM (SELECT 'project'::text AS object, c.container, c.scope FROM simetra.rights_container_held('project') c) h), '[]'::jsonb),\n"
+    )
+    expect(fn(model).requires).toContainEqual({
+      type: "unit",
+      identity: "function:simetra.rights_container_held(text)",
+    })
   })
 
   it("asks dimension values for every dimension of the contracts", () => {
@@ -192,6 +208,21 @@ describe("rights_client_snapshot", () => {
     const { sql } = fn(result.model!)
     expect(sql).toContain("'scopeSets', '[]'::jsonb,")
     expect(sql).toContain("'dimensionValues', '[]'::jsonb);\nEND")
+  })
+
+  it("gives an empty held list without a container object", async () => {
+    const result = await compileRights(
+      // `undefined` JSON опускає: прапорця контейнера й прив'язки немає.
+      singleTenantRights({
+        [PROJECT_CATALOG_FILE]: { rightsContainer: undefined },
+        [TASK_FILE]: { containerBinding: undefined },
+        [ROLE_FILE("ProjectLead")]: { assignedOn: "global" },
+      })
+    )
+    expect(result.diagnostics).toEqual([])
+    const { sql } = fn(result.model!)
+    expect(sql).toContain("    'heldContainers', '[]'::jsonb,\n")
+    expect(sql).not.toContain("rights_container_held")
   })
 
   it("generates nothing without rights functions", async () => {

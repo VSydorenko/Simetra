@@ -76,6 +76,12 @@ export const RIGHTS_REQUIRE_ERROR = {
   noRight: "no-right",
 } as const
 
+/**
+ * The invitation acceptance function in the `simetra` schema (invitations
+ * spec §5): T1 generates it, T3 calls it from `acceptInvitation`.
+ */
+export const INVITATION_ACCEPT_FUNCTION_NAME = "invitation_accept"
+
 /** Тригер ієрархії відмовляє поза `READ COMMITTED` (спека П4 §6.6). */
 export const HIERARCHY_ISOLATION_ERROR = {
   errcode: "0A000",

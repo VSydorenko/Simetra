@@ -358,6 +358,8 @@ export const runtimeObjectSchema = catalogEntrySchema
         // Лише в об'єкта з умовним `publicRead` (Р-D1-11).
         publish: runtimeOperationTargetSchema.optional(),
         unpublish: runtimeOperationTargetSchema.optional(),
+        // Лише на довіднику членства виду із запрошеннями (спека запрошень §8).
+        issueInvitation: runtimeOperationTargetSchema.optional(),
       })
       .optional(),
     constraints: z.array(runtimeConstraintSchema),
@@ -430,6 +432,8 @@ export const runtimeCatalogSchema = z
     rightsSnapshot: z.literal(true).optional(),
     /** Проєкт дозволяє самореєстрацію: host відмовляє старту `open` без нього. */
     selfSignUp: z.literal(true).optional(),
+    /** Є вид скоупу із запрошеннями: T3 дозволяє `acceptInvitation` і `workspaces`. */
+    invitations: z.literal(true).optional(),
     adoptedFacts: catalogAdoptedFactsSchema.optional(),
     /** Немає в проєкті без ролей; порядок — за `order`, далі за `name`. */
     roles: z.array(catalogRoleSchema).optional(),
@@ -440,6 +444,20 @@ export const runtimeCatalogSchema = z
     // Довідник членства кореня — об'єкт цього каталогу з фактами членства:
     // інакше T3 не мав би, за чим перевірити `creatorMember`.
     catalog.objects.forEach((object, index) => {
+      // Видача — лише на довіднику членства й лише з прапорцем каталогу: без
+      // нього T3 не дозволяв би прийняття, а видані секрети лишалися б
+      // нічийними.
+      if (
+        object.operations?.issueInvitation !== undefined &&
+        (object.membership === undefined || catalog.invitations !== true)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["objects", index, "operations", "issueInvitation"],
+          message:
+            "issueInvitation needs a membership catalog and the invitations flag",
+        })
+      }
       const membership = object.operations?.create?.root?.membership
       if (membership === undefined) return
       const target = catalog.objects.find((o) => o.id === membership)

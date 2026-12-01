@@ -15,13 +15,16 @@ export class AgentWriteRefused extends Error {
  * The rights-write guard: a pure function over the runtime catalog and a batch,
  * so an adapter can call it before opening a pool. It refuses when any
  * operation of the batch (not only the first) touches a rights system catalog
- * (its operations have the `administerRights` context) or creates a scope root
- * with a creator. An object outside the catalog is skipped: the runtime schema
- * rejects it. Without `rightsWrite` the refusal comes before the database.
+ * (its operations have the `administerRights` context), creates a scope root
+ * with a creator or issues an invitation. An object outside the catalog is
+ * skipped: the runtime schema rejects it. Without `rightsWrite` the refusal
+ * comes before the database.
  */
 // T1 ставить контекст `administerRights` саме ролям `rightsRoles` і
 // `roleAssignments`, тож окремої ознаки в каталозі немає. Корінь із творцем
-// пише членство й призначення творця, тож змінює права.
+// пише членство й призначення творця, тож змінює права. Видача запрошення
+// йде під контекстом `update` довідника членства, але дає секрет входу до
+// тенанта з ролями набору видачі — запис прав (Р-З1-7).
 export function agentWriteRefusal(
   catalog: RuntimeCatalog,
   batch: Batch,
@@ -29,6 +32,7 @@ export function agentWriteRefusal(
 ): { object: MetadataRef } | undefined {
   if (permissions.rightsWrite) return undefined
   for (const op of batch) {
+    if (op.action === "issueInvitation") return { object: op.object }
     const object = catalog.objects.find(
       (o) => o.kind === op.object.kind && o.name === op.object.name
     )

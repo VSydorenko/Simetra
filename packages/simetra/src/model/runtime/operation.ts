@@ -12,6 +12,9 @@ export const OBJECT_OPERATIONS = [
   // Дописано в кінець: `envelope.ts` розбирає варіанти за позицією.
   "publish",
   "unpublish",
+  // Видача запрошення (спека запрошень §4): не змінює рядка, тож у набір
+  // змін не входить; лише каталог рантайму каже, на якому об'єкті вона є.
+  "issueInvitation",
 ] as const
 
 export type ObjectOperation = (typeof OBJECT_OPERATIONS)[number]
@@ -30,6 +33,8 @@ export const OPERATION_EVENTS: Readonly<
   delete: undefined,
   publish: "write",
   unpublish: "write",
+  // Хуки довідника членства видача не виконує (спека запрошень §4).
+  issueInvitation: undefined,
 }
 
 // `z.guid()`, а не `z.uuid()`: Postgres приймає UUID без RFC-варіанта.
@@ -191,6 +196,13 @@ export const operationSchema = z.discriminatedUnion("action", [
     object: metadataRefSchema,
     id: rowIdSchema,
     expectedVersion: expectedVersionSchema,
+  }),
+  // Видача запрошення учаснику, що очікує: лише id рядка. Версії немає — рядок
+  // операція не змінює, а відмову дає стан рядка (`invitation.not-pending`).
+  z.strictObject({
+    action: z.literal("issueInvitation"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
   }),
 ])
 

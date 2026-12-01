@@ -715,6 +715,7 @@ describe("read batch with known over the engine target", () => {
       scopeSets: [],
       rights: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     })
   })

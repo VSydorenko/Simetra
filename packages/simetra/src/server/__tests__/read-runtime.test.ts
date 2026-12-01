@@ -1397,6 +1397,7 @@ describe("CommandRuntime: частина rights", () => {
     scopeSets: [{ scopeKind: "org", scope: SCOPE }],
     rights: [rightsRow("a", "read"), rightsRow("b", "read")],
     members: [{ scopeKind: "org", scope: SCOPE, member: U }],
+    heldContainers: [],
     dimensionValues: [{ dimension: SCOPE, values: [U] }],
   }
   const reordered = {
@@ -1404,6 +1405,7 @@ describe("CommandRuntime: частина rights", () => {
     scopeSets: [{ scopeKind: "org", scope: SCOPE }],
     rights: [rightsRow("b", "read"), rightsRow("a", "read")],
     members: [{ scopeKind: "org", scope: SCOPE, member: U }],
+    heldContainers: [],
     dimensionValues: [{ dimension: SCOPE, values: [U] }],
   }
   // Свій відбиток тесту: канонічний JSON збирається вручну, не кодом сервера.
@@ -1424,6 +1426,7 @@ describe("CommandRuntime: частина rights", () => {
             dimensionId: r.dimensionId,
           })),
           members: value.members,
+          heldContainers: value.heldContainers,
           dimensionValues: value.dimensionValues,
         })
       )
@@ -1526,6 +1529,7 @@ describe("CommandRuntime: частина rights", () => {
       scopeSets: [],
       rights: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     }
     const anonymous = { ...session, is_anonymous: true }
@@ -1560,6 +1564,7 @@ describe("CommandRuntime: частина rights", () => {
           scopeSets: [],
           rights: [],
           members: [],
+          heldContainers: [],
           dimensionValues: [],
         },
       },

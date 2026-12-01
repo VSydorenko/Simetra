@@ -987,6 +987,13 @@ export function derivedFunctionLabels(
   return labels
 }
 
+/** Опис функції носіїв у діагностиці колізії імен — за її роллю. */
+const CARRIER_FUNCTION_ROLES = {
+  derive: "carrier copies",
+  propagate: "carrier propagation",
+  rebind: "carrier rebinding check",
+} as const
+
 /**
  * Усі похідні імена функцій, що їх породжує модель, — для перевірки колізій
  * на стадії 4 (спека §7). Обгортки запитів беруться з оголошених
@@ -1024,7 +1031,7 @@ export function derivedFunctions(
     add(
       object,
       fn,
-      `${role === "derive" ? "carrier copies" : "carrier propagation"} of ${table.schema}.${table.name}`
+      `${CARRIER_FUNCTION_ROLES[role]} of ${table.schema}.${table.name}`
     )
   }
   // Функції ієрархії (спека П4 §6.6) — згенеровані одиниці з іменами від таблиць,
