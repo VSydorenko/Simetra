@@ -305,33 +305,37 @@ describe("run database", () => {
   })
 
   it("refuses an auth factory that writes outside the given pool", async () => {
-    const other = new pg.Pool({ connectionString: ADMIN })
-    try {
-      for (const auth of [
-        (() => appAuth(other)) satisfies TestingAuthFactory,
-        ((pool) =>
-          appAuth(pool, {
-            secondaryStorage: {
-              get: () => null,
-              set: () => undefined,
-              delete: () => undefined,
-            },
-          })) satisfies TestingAuthFactory,
-      ])
-        await nothingCreated(
-          () =>
-            prepareRunTemplate({
-              adminUrl: ADMIN,
-              project: PROJECT,
-              auth,
-              tag: runTag(),
-              logins: logins(),
-            }),
-          "testing.auth-pool"
-        )
-    } finally {
-      await other.end()
-    }
+    // Чужий пул — на тегованій копії: зламаний запобіжник писав би в базу,
+    // яку прогін і так видаляє, а не в спільну базу стека
+    await withCopy("", async (url) => {
+      const other = new pg.Pool({ connectionString: url })
+      try {
+        for (const auth of [
+          (() => appAuth(other)) satisfies TestingAuthFactory,
+          ((pool) =>
+            appAuth(pool, {
+              secondaryStorage: {
+                get: () => null,
+                set: () => undefined,
+                delete: () => undefined,
+              },
+            })) satisfies TestingAuthFactory,
+        ])
+          await nothingCreated(
+            () =>
+              prepareRunTemplate({
+                adminUrl: ADMIN,
+                project: PROJECT,
+                auth,
+                tag: runTag(),
+                logins: logins(),
+              }),
+            "testing.auth-pool"
+          )
+      } finally {
+        await other.end()
+      }
+    })
   })
 
   it("refuses a non-local admin URL before connecting", async () => {
@@ -371,5 +375,12 @@ describe("run database", () => {
         auth: appFactory,
       })
     ).rejects.toMatchObject(refusal("testing.login-missing"))
+    // Повний набір змінних пропускає далі: відмова вже від бази, не від паролів
+    vi.stubEnv("SIMETRA_SIGNALS_DEV_PASSWORD", logins().signals)
+    await withCopy("", async (_url, template) => {
+      await expect(
+        createRunDatabase({ adminUrl: ADMIN, template })
+      ).rejects.toMatchObject(refusal("testing.not-development"))
+    })
   })
 })

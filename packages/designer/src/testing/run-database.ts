@@ -269,9 +269,10 @@ async function applyModel(
 }
 
 /**
- * Схема Better Auth інстансом фабрики. Порядок — інстанс на пулі входу, його
- * контекст (ініціалізація лише читає), перевірка бази на з'єднанні цього пулу
- * безпосередньо перед першим записом — міграцією.
+ * Схема Better Auth інстансом фабрики. Інстанс будується на пулі вже
+ * перевіреної бази (спека §1), а перед першим записом — міграцією — база ще
+ * раз перевіряється на з'єднанні того самого пулу: ініціалізація інстансу між
+ * ними лише читає.
  */
 async function migrateIdentity(
   authUrl: string,
@@ -279,6 +280,7 @@ async function migrateIdentity(
 ): Promise<void> {
   const pool = identityPool(authUrl)
   try {
+    await assertIdentityPool(pool)
     const ctx = await authOn(factory, pool).$context
     await assertIdentityPool(pool)
     await ctx.runMigrations()
