@@ -28,6 +28,7 @@ import {
   ORG_ADMIN_ID,
   policyDomain,
   refAttribute,
+  secondScopeKind,
 } from "../../../compiler/__tests__/fixtures/rights"
 import { uuid } from "../../../compiler/__tests__/helpers"
 import { UNKNOWN_NODE_SAMPLE } from "../../../model/runtime/__tests__/rich-text-sample"
@@ -42,10 +43,19 @@ import { UNKNOWN_NODE_SAMPLE } from "../../../model/runtime/__tests__/rich-text-
 let parse: SqlParser
 let model: CompiledModel
 let adopted: CompiledModel
+// Два види скоупу: роль рівня скоупу іншого виду відрізняється від ролі виду
+// запиту лише видом
+let twoKinds: CompiledModel
 beforeAll(async () => {
   parse = await loadSqlParser()
   model = (await compile(policyDomain(adminRoles(), commandCoreLayer()))).model!
   adopted = (await compile(adoptedSourcesDomain())).model!
+  twoKinds = (
+    await compile(
+      policyDomain(adminRoles(), commandCoreLayer(), secondScopeKind())
+    )
+  ).model!
+  expect(twoKinds).toBeDefined()
 })
 
 const USER = uuid(9701)
@@ -814,6 +824,22 @@ describe("runRightsMaintenance: the member action", () => {
       SCOPE,
     ])
     expect(check).toBeLessThan(indexOf(sent, isMode))
+  })
+
+  it("a scope-level role of another scope kind is role-level, before connecting", async () => {
+    const { fake, result } = run(
+      member({ roles: ["TaskViewer", "TeamLead"] }),
+      {},
+      twoKinds
+    )
+    expect(await result).toMatchObject({
+      ok: false,
+      diagnostic: {
+        code: "maintenance.role-level",
+        params: { role: "TeamLead", expected: "assignable on scope:org" },
+      },
+    })
+    expect(fake.transactions()).toBe(0)
   })
 
   it.each<[string, RightsMaintenanceRequest, string, Record<string, unknown>]>([
