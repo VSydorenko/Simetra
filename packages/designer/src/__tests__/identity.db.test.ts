@@ -151,6 +151,17 @@ describe("test identity", () => {
       sameSite: "Lax",
     })
     expect(cookie!.expires).toBeGreaterThan(Date.now() / 1000)
+    // `expires` — секунди епохи, а не мілісекунди: той самий момент, що й
+    // строк рядка сесії
+    const rows = await inRun<{ expiresAt: Date }>(
+      db,
+      'SELECT "expiresAt" FROM better_auth.session WHERE "userId" = $1',
+      [user.id]
+    )
+    expect(rows).toHaveLength(1)
+    expect(cookie!.expires).toBe(
+      Math.floor(rows[0]!.expiresAt.getTime() / 1000)
+    )
     expect(session.cookieHeader).toBe(`${cookie!.name}=${cookie!.value}`)
 
     await withApp(db, async (auth) => {
