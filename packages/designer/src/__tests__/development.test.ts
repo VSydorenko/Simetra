@@ -1,5 +1,6 @@
 import type { ApplyDatabase, ApplyTransaction } from "simetra/schema"
 import { describe, expect, it, vi } from "vitest"
+import { runDevCheck } from "../commands/dev-check"
 import {
   assertDevelopmentDatabase,
   assertLocalHost,
@@ -155,5 +156,25 @@ describe("developmentApplyDatabase", () => {
       developmentApplyDatabase(inner).statement({ url: LOCAL }, "SELECT 1")
     ).rejects.toThrow("transactions only")
     expect(inner.statement).not.toHaveBeenCalled()
+  })
+})
+
+describe("simetra dev-check --host-only", () => {
+  const env = (url: string) => ({ SIMETRA_DATABASE_URL: url })
+
+  it("passes a loopback host without connecting", async () => {
+    // Порт 1 ніхто не слухає: спроба з'єднання дала б код 1
+    const result = await runDevCheck(
+      { hostOnly: true },
+      env("postgresql://u:secret@127.0.0.1:1/app")
+    )
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+  })
+
+  it("refuses a remote host with testing.not-local", async () => {
+    const result = await runDevCheck({ hostOnly: true }, env(REMOTE))
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("testing.not-local")
+    expect(result.stderr).not.toContain("secret")
   })
 })

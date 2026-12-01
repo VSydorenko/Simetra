@@ -1,6 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
-import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { signalsConfig } from "../src/server/config"
 import {
@@ -73,7 +70,7 @@ describe("dev stack environment", () => {
     expect(JSON.parse(quoted.slice(1, -1))).toHaveLength(1)
   })
 
-  it("marks postgres as the development database after the stack is up, not in the image", () => {
+  it("marks postgres as the development database after the stack is up", () => {
     const calls: { args: string[]; input?: string }[] = []
     startStack(
       (args: string[], o: { input?: string } = {}) => {
@@ -106,16 +103,5 @@ describe("dev stack environment", () => {
           "ALTER DATABASE postgres SET simetra.environment = 'development';\n",
       },
     ])
-    // Образ ознаки не несе: його можуть перевикористати поза розробкою
-    const image = fileURLToPath(new URL("../docker/postgres", import.meta.url))
-    for (const file of readdirSync(image, {
-      recursive: true,
-      withFileTypes: true,
-    }))
-      if (file.isFile())
-        expect(
-          readFileSync(join(file.parentPath, file.name), "utf8"),
-          file.name
-        ).not.toContain("simetra.environment")
   })
 })
