@@ -798,17 +798,26 @@ const SAFE_FACTS = {
 
 /**
  * `pg.Pool` справжнього `dataResource` — фейк: запит фактів відповідає
- * `facts` (чи кидає), а журнал подій фіксує порядок `release` і `end`.
+ * `facts` (чи кидає), запит ознаки бази — полем `development` того самого
+ * рядка, а журнал подій фіксує порядок `release` і `end`.
  */
 function fakePool(facts: () => { rows: unknown[] }): string[] {
   const events: string[] = []
+  let last: { development?: boolean } | undefined
   const client = {
+    host: "127.0.0.1",
     on() {},
     query(text: string) {
       if (text === "BEGIN READ ONLY" || text === "COMMIT")
         return Promise.resolve({ rows: [] })
+      if (text.includes("pg_db_role_setting"))
+        return Promise.resolve({
+          rows: [{ development: last?.development }],
+        })
       try {
-        return Promise.resolve(facts())
+        const answer = facts()
+        last = answer.rows[0] as typeof last
+        return Promise.resolve(answer)
       } catch (error) {
         return Promise.reject(error as Error)
       }

@@ -452,6 +452,8 @@ export const COMPILER_RULES = [
   "maintenance.member-required",
   "maintenance.refused",
   "maintenance.outcome-unknown",
+  "maintenance.not-development",
+  "maintenance.member-exists",
   "introspect.unrepresentable",
   "introspect.identity-conflict",
   "introspect.project-mismatch",
