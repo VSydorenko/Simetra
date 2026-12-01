@@ -132,6 +132,8 @@ interface Attempt {
   live: boolean
   /** The `expectedVersion` the attempt sends, chosen at its start. */
   version: number
+  /** The one retry of the version path was taken (§7.1 «Конфлікт»). */
+  rebased: boolean
   token: GenerationToken
   readonly settled: Promise<MutationResult>
   resolve(result: MutationResult): void
@@ -348,6 +350,7 @@ export function createOverlay(deps: {
       scope: objectOf(entry.object).rows.get(entry.key)?.scope,
       live: true,
       version: 0,
+      rebased: false,
       token: session.childToken(() => attempt.live),
       settled,
       resolve(result) {
@@ -512,15 +515,16 @@ export function createOverlay(deps: {
    * Стани умов допуску запису для спроби ключа; судить їх лише
    * `admitWrite` (спека ядра §5.3 «Допуск запису»). `fresh` — новий запис
    * ключа (`update`), а не спроба запису, що вже в журналі; `diverged` —
-   * передперевірка бази на старті спроби.
+   * передперевірка бази на старті спроби; `holder` — спроба, що сама
+   * тримає ключ (повтор версійного шляху), тож ключ для неї не зайнятий.
    */
   function judge(
     object: ObjectName,
     key: Key,
-    attempt: { fresh?: Values; diverged?: boolean }
+    attempt: { fresh?: Values; diverged?: boolean; holder?: Attempt }
   ): WriteAnswer {
     const queue = queueOf(object, key)
-    const busy = queue?.busy !== undefined
+    const busy = queue?.busy !== undefined && queue.busy !== attempt.holder
     // Новий запис (`fresh` — його значення) росте журнал, коли стає в чергу
     // чи не покриває жодної осілої відмови вільного ключа.
     const grows =
@@ -737,6 +741,49 @@ export function createOverlay(deps: {
     )
   }
 
+  /**
+   * The one retry of the version path (§7.1 «Конфлікт», Р-338-6): the key is
+   * re-read by key — the card form for a lazy field — and in the `commit`
+   * that settles the re-read the cells are checked against the stored row
+   * as at a start. Every cell checked and equal to a row of another version
+   * — the same attempt goes once more with that version and only its
+   * changed fields; otherwise it settles `conflict` with the refusal. The
+   * mutation stays `pending` meanwhile, the attempt holds the key.
+   */
+  function rebase(entry: JournalEntry, attempt: Attempt, error: CommandError) {
+    const lazy = objectOf(entry.object).lazyFields.some((f) =>
+      Object.hasOwn(entry.values ?? {}, f)
+    )
+    deps.reread(entry.object, entry.key, {
+      form: lazy ? "card" : "list",
+      onCommit: () => {
+        queueMicrotask(sendQueued)
+        if (!attempt.live && !afterCancel()) {
+          attempt.resolve({ ok: false, error })
+          release(entry, attempt)
+          return
+        }
+        // Звірка — та сама, що на старті (`baseOf`): лінива клітинка,
+        // застаріла чи відсутня, звіреною не вважається.
+        const base = entry.values === undefined ? undefined : baseOf(entry)
+        if (base?.checked === true && base.version !== attempt.version) {
+          attempt.version = base.version
+          dispatch(
+            entry,
+            attempt,
+            judge(entry.object, entry.key, { holder: attempt })
+          )
+          return
+        }
+        entry.state = "conflict"
+        entry.error = error
+        attempt.resolve({ ok: false, error })
+        changed(entry)
+        release(entry, attempt)
+      },
+    })
+  }
+
   function fail(
     entry: JournalEntry,
     attempt: Attempt,
@@ -765,9 +812,22 @@ export function createOverlay(deps: {
     }
     // Значень з відповіді немає, тож ключ перечитується; ключ без
     // власника перечитувати нема для кого.
-    const rereads =
-      policy.reread &&
-      (objectOf(entry.object).rows.get(entry.key)?.owners ?? 0) > 0
+    const owned = (objectOf(entry.object).rows.get(entry.key)?.owners ?? 0) > 0
+    // Р-338-6: сервер з `beforeWrite` полів не звіряє, а клієнт про нього не
+    // знає — тож за відповіддю `version` спроба з базою має один повтор.
+    if (
+      !local &&
+      error.code === "command.conflict" &&
+      error.reason === "version" &&
+      entry.based &&
+      !attempt.rebased &&
+      owned
+    ) {
+      attempt.rebased = true
+      rebase(entry, attempt, error)
+      return
+    }
+    const rereads = policy.reread && owned
     // Позначку `stale-client` наступник черги мусить побачити на своєму
     // старті (відмова без транспорту), тож ключ звільняється після неї.
     const marks = policy.stale && !local
@@ -849,11 +909,21 @@ export function createOverlay(deps: {
           values: { ...e.row.values, ...entry.values },
         }
     }
-    // Закриття між `commit` і відправленням уже осіло спробу: її не шлють.
-    // Стерті між ними значення (слухач сповіщення того `commit`) — спроба
-    // осідає як стерта без `run`, а не шле порожнє `update`. Скасована там
-    // само спроба `run` не шле теж, але ключ відпускає: відповіді, яка
-    // звільнила б його, не буде.
+    dispatch(entry, attempt, admitted)
+  }
+
+  /**
+   * Inside a `commit`: queues the `run` of the attempt to go after it. Close
+   * between the `commit` and the send has already settled the attempt; values
+   * erased meanwhile (a listener of that `commit`'s notification) settle it
+   * as erased without a `run` rather than send an empty `update`; a cancel
+   * there sends no `run` either but frees the key: no answer would.
+   */
+  function dispatch(
+    entry: JournalEntry,
+    attempt: Attempt,
+    admitted: WriteAnswer
+  ) {
     outbox.push(() => {
       if (!attempt.live) {
         attempt.resolve({

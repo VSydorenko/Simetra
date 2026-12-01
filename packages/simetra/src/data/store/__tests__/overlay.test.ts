@@ -1441,6 +1441,187 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
   })
 })
 
+/*
+ * Одна повторна спроба версійного шляху (§7.1 «Конфлікт», Р-338-6): сервер
+ * з `beforeWrite` звіряє лише версію, тож на відмову `version` ядро
+ * перечитує ключ і, якщо кожна клітинка звірена й дорівнює новішому рядку,
+ * повторює спробу рівно раз — лише зі зміненими полями.
+ */
+describe("the one retry of the version path (§7.1 «Конфлікт»)", () => {
+  const ops = (h: Harness) =>
+    h.port.requests.map((r) => r.operation as Record<string, unknown>)
+  const beforeWrite = () => harness(undefined, { beforeWrite: [TASK] })
+  const versionRefusal = { code: "command.conflict", reason: "version" }
+
+  it("a foreign change of another field survives the retry; the retry carries only the changed fields (І4)", async () => {
+    const h = beforeWrite()
+    const { card, version } = await mounted(h)
+    const theirs = h.fake.edit(TASK, K, { notes: "theirs" })
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a", notes: "body 1" },
+      { expectedVersion: version, baseValues: { title: "t1", notes: "body 1" } }
+    )
+    expect(await m.settled).toMatchObject({
+      ok: true,
+      // Рядок `run` — без лінивих колонок (§4.5).
+      rows: [{ values: { title: "a" } }],
+    })
+    expect(ops(h)).toHaveLength(2)
+    expect(ops(h)[0]).toMatchObject({ expectedVersion: version })
+    expect(ops(h)[1]).toEqual({
+      action: "update",
+      object: h.fake.index.byRef.get(TASK)!.id,
+      id: K,
+      expectedVersion: theirs,
+      values: { title: "a" },
+      expectedValues: { title: "t1" },
+    })
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({
+      title: "a",
+      notes: "theirs",
+    })
+    await settle()
+    expect(shown(rowOf(card))).toMatchObject({
+      state: "synced",
+      values: { title: "a", notes: "theirs" },
+    })
+    expect(h.inspect.mutations()).toEqual([])
+  })
+
+  it("the mutation stays pending through the re-read of the retry", async () => {
+    const h = beforeWrite()
+    const { card, seen, version } = await mounted(h)
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    holdReads(h.fake)
+    const before = seen.seen.length
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await settle()
+    expect(h.port.runs).toBe(1)
+    expect(shown(rowOf(card)).mutation).toMatchObject({
+      id: m.id,
+      state: "pending",
+    })
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    expect(await m.settled).toMatchObject({ ok: true })
+    await settle()
+    expect(h.port.runs).toBe(2)
+    for (const frame of seen.seen.slice(before))
+      expect(shown(frame.rows[0]!).mutation?.state ?? "none").not.toBe(
+        "conflict"
+      )
+  })
+
+  it("a changed base cell: conflict after the re-read, no second run (І4)", async () => {
+    const h = beforeWrite()
+    const { card, version } = await mounted(h)
+    h.fake.edit(TASK, K, { title: "theirs" })
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: versionRefusal,
+    })
+    await settle()
+    expect(h.port.runs).toBe(1)
+    expect(h.fake.row(TASK, K)!.values.title).toBe("theirs")
+    expect(shown(rowOf(card))).toMatchObject({
+      state: "conflict",
+      values: { title: "theirs" },
+      mutation: { id: m.id, state: "conflict" },
+    })
+  })
+
+  it("exactly one retry: a second version refusal settles conflict (І4)", async () => {
+    const h = beforeWrite()
+    const { version } = await mounted(h)
+    // Чужа зміна іншого поля перед кожним із трьох перших `run`.
+    let edits = 0
+    h.port.before = () => {
+      if (edits < 3) h.fake.edit(TASK, K, { notes: `theirs ${++edits}` })
+    }
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: versionRefusal,
+    })
+    await settle()
+    expect(h.port.runs).toBe(2)
+    expect(h.fake.row(TASK, K)!.values.title).toBe("t1")
+  })
+
+  it("a lazy cell the re-read could not confirm is not checked: conflict, no retry (І4)", async () => {
+    const h = beforeWrite()
+    seed(h.fake, 1, 1)
+    const list = h.core.view({ kind: "keys", object: TASK, keys: [K] })
+    watch(list)
+    const card = cardOf(h.core)
+    const unsubscribe = card.subscribe(() => {})
+    await settle()
+    unsubscribe()
+    const version = shown(rowOf(list)).version
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    // Перечитування повтору (форма картки) тримається й падає, а список тим
+    // часом приносить новішу версію з лінивим полем застарілим.
+    h.fake.hold = (read) => isCard(read)
+    const m = h.core.update(
+      TASK,
+      K,
+      { notes: "mine" },
+      { expectedVersion: version, baseValues: { notes: "body 1" } }
+    )
+    await settle()
+    expect(h.port.runs).toBe(1)
+    list.refresh()
+    await settle()
+    expect(shown(rowOf(list)).staleFields).toEqual(["notes"])
+    expect(shown(rowOf(list)).values.notes).toBe("body 1")
+    h.fake.take((read) => isCard(read)).fail("command.unavailable")
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: versionRefusal,
+    })
+    await settle()
+    expect(h.port.runs).toBe(1)
+    expect(h.fake.row(TASK, K)!.values.notes).toBe("theirs")
+  })
+
+  it("without baseValues a version refusal is a conflict without a retry", async () => {
+    const h = beforeWrite()
+    const { version } = await mounted(h)
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: versionRefusal,
+    })
+    await settle()
+    expect(h.port.runs).toBe(1)
+    expect(h.fake.row(TASK, K)!.values.title).toBe("t1")
+  })
+})
+
 describe("write-back without a full row", () => {
   it("an answer without rows re-reads the key before settling, in one notification", async () => {
     const h = harness()
