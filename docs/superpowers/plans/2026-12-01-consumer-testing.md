@@ -58,7 +58,7 @@
 | Р-Т1-6 | **Cookie сесії.** Ім'я береться з `ctx.authCookies.sessionToken.name` (`await auth.$context`). Значення — `encodeURIComponent(token + "." + base64(HMAC-SHA256(token, ctx.secret)))`, Web Crypto, без імпорту `better-call`. Формат звірено з `better-call@1.4.4` `signCookieValue`/`getSignedCookie`; доказ — `auth.api.getSession` у сценарії §5. Рядок сесії створює `ctx.internalAdapter.createSession(user.id)`. | спека §2: «формат підпису — unverified» замінити посиланням на цей доказ (задача 0) |
 | Р-Т1-7 | **Користувач.** `ctx.internalAdapter.createUser({ name, email, emailVerified: true })`, далі `linkAccount({ userId, providerId: "credential", accountId: userId, password: await ctx.password.hash(p) })` — та сама послідовність, що `sign-up` 1.7.12. Міграція схеми — `ctx.runMigrations()` на пулі ідентичності (`database` — сирий `Pool`). | немає |
 | Р-Т1-8 | **Пул ідентичності.** Вхід будує пул з DSN ролі `simetra_auth` бази прогону з `options: "-c search_path=better_auth"` і передає фабриці. `testing.auth-pool` настає у двох випадках: `auth.options.database !== pool`; є `secondaryStorage` за будь-якого `session.storeSessionInDatabase`. Причина: `createSession` 1.7.12 дзеркалить сесію в `secondaryStorage` і в цьому режимі (`mirrorSessionToSecondaryStorage`), тож запис пішов би в неперевірене сховище. | спека §1: виняток `storeSessionInDatabase` прибрати (задача 0) |
-| Р-Т1-9 | **Умова `simetra-e2e`.** Шаблон задає `#mail` у `imports` (`simetra-e2e` → `./src/server/mail-file.ts`, `default` → `./src/server/mail.ts`). `vite.config.ts` додає умову в `environments.ssr.resolve.conditions` і в `resolve.conditions` клієнта поверх стандартних (`defaultServerConditions`, `defaultClientConditions` з `vite`). Додає лише тоді, коли збірку запущено скриптом `build:e2e` (змінна середовища збірки). Факти: Vite 8.3.8 `resolveSubpathImports` бере `options.conditions` середовища; верхній `resolve.conditions` у ssr не доходить (`getDefaultEnvironmentOptions`); TanStack Start 1.171.56 умов не змінює. `mail-dev.ts` і `start-checks.ts` імпортують `#mail` замість `./mail`, тож обидва шляхи бачать той самий транспорт. Умову вмикає лише режим Vite `e2e` (`vite build --mode e2e` у скрипті `build:e2e`), а не змінна середовища: успадкована змінна не потрапить у звичайний `build`. | спека §2: «unverified» зняти, назвати `environments.ssr.resolve.conditions` (задача 0) |
+| Р-Т1-9 | **Умова `simetra-e2e`.** Шаблон задає `#mail` у `imports` (`simetra-e2e` → `./src/server/mail-file.ts`, `default` → `./src/server/mail.ts`). `vite.config.ts` додає умову в `environments.ssr.resolve.conditions` і в `resolve.conditions` клієнта поверх стандартних (`defaultServerConditions`, `defaultClientConditions` з `vite`). Додає лише за `mode === "e2e"` з `defineConfig(({ mode }) => …)`. Факти: Vite 8.3.8 `resolveSubpathImports` бере `options.conditions` середовища; верхній `resolve.conditions` у ssr не доходить (`getDefaultEnvironmentOptions`); TanStack Start 1.171.56 умов не змінює. `mail-dev.ts` і `start-checks.ts` імпортують `#mail` замість `./mail`, тож обидва шляхи бачать той самий транспорт. Умову вмикає лише режим Vite `e2e` (`vite build --mode e2e` у скрипті `build:e2e`), а не змінна середовища: успадкована змінна не потрапить у звичайний `build`. | спека §2: «unverified» зняти, назвати `environments.ssr.resolve.conditions` (задача 0) |
 | Р-Т1-10 | **Скринька.** Змінна `SIMETRA_TEST_MAIL_FILE`, рядки JSON `{ to, subject, text, at }`, файловий транспорт `src/server/mail-file.ts`. Негативний тест production-бандла шукає ім'я змінної `SIMETRA_TEST_MAIL_FILE` (замість `MAIL_CAPTURE_MARKER`), з позитивним контролем на e2e-збірці. | немає |
 | Р-Т1-11 | **Пакування з базою.** Job `Packaging` у CI піднімає стек `postgres` тими самими кроками, що job `db`: збірка образу, `db:pg:start --no-build` з повторами. `timeout-minutes` переглянути. Сценарій §5 — окремий файл `*.pack.test.ts` проєкту `packaging` designer. Тест-процес монорепо бере `adminUrl` і паролі тими самими хелперами стека, що `app-database.mts` (`stackUrl`, `loginSecrets`), і передає їх сторонній теці змінними. Бази мають тег прогону й видаляються в `finally`. Docker для Centrifugo сценарій §5 не потребує; `startSignalStand` покриває DB-тест designer. | немає |
 | Р-Т1-12 | **Ознака на стеку споживача.** Спека §3 каже, що базу обслуговування стека споживача позначає #503, але `template/scripts/db-dev.mjs` і `template/docker/**` ознаки не ставлять. Т1 додає: `db-dev.mjs up` після `--wait` ідемпотентно виконує `ALTER DATABASE postgres SET simetra.environment = 'development'` через `docker compose exec psql`, як `scripts/db-stack.mjs`. Образ ознаки не несе: його можуть перевикористати поза розробкою, а `initdb` бачить лише порожній том. Без цього вхід поза монорепо відмовляє на кожній функції. | спека §3: посилання на #503 виправити на Т1 (задача 0) |
@@ -85,7 +85,7 @@
 | І4 | `createRunDatabase` перевіряє і базу обслуговування, і шаблон (через `pg_database` за іменем) | DB-тест: шаблон без ознаки на базі обслуговування з ознакою — відмова, копії немає | перевіряти лише базу обслуговування |
 | І5 | Обліковий запис і сесія створюються лише в перевіреній базі | DB-тест: фабрика, що тримає не переданий пул, — `testing.auth-pool`; фабрика з `secondaryStorage` (і з `storeSessionInDatabase: true`) — `testing.auth-pool`, і сховище не отримало запису; користувача ні в базі прогону, ні в іншій немає | прибрати порівняння `auth.options.database` з переданим пулом; пустити `secondaryStorage` з `storeSessionInDatabase` |
 | І6 | Імпорт входу за `NODE_ENV=production` кидає `testing.production` | у сценарії пакування: дочірній процес з `NODE_ENV=production` імпортує вхід — код виходу й `testing.production` | прибрати перевірку під час імпорту |
-| І7 | Production-код шаблону не імпортує вхід | негативний тест лінту шаблону: файл `src/` зі статичним імпортом і з `import("@simetrajs/designer/testing")` — помилки; файл `test/` з імпортом — без помилки. Заборона — окремий список лише для `src/` усіх розширень (`allowJs` шаблону пускає `.js`/`.mjs`), який споживають `importRestrictions` і `dynamicImportSelectors` усередині `srcBlock`. Окремого блоку конфіга немає: у flat config пізніший блок заміняє опції правила, а не зливає їх. Не `ORACLE_IMPORTS`: той діє на всі файли. Тест — і на звичайному файлі `src/`, і на файлі з грантом (`src/server/runtime.ts`) | прибрати список з `srcBlock`; прибрати його з `dynamicImportSelectors` |
+| І7 | Production-код шаблону не імпортує вхід | негативний тест лінту шаблону: файл `src/` зі статичним імпортом і з `import("@simetrajs/designer/testing")` — помилки; файл `test/` з імпортом — без помилки. Заборона — окремий список лише для `src/**/*` усіх розширень (`allowJs` шаблону пускає `.js`, `.jsx`, `.mjs`, `.cjs`; тест має й файл не-TS розширення), який споживають `importRestrictions` і `dynamicImportSelectors` усередині `srcBlock`. Окремого блоку конфіга немає: у flat config пізніший блок заміняє опції правила, а не зливає їх. Не `ORACLE_IMPORTS`: той діє на всі файли. Тест — на файлі `.jsx`, на звичайному файлі `src/`, і на файлі з грантом (`src/server/runtime.ts`) | прибрати список з `srcBlock`; прибрати його з `dynamicImportSelectors` |
 | І8 | Production-бандл шаблону не містить файлового транспорту | тест бандла: `SIMETRA_TEST_MAIL_FILE` відсутній у production-збірці й присутній в e2e-збірці (контроль) | умова `simetra-e2e` у звичайній збірці; умова за змінною середовища замість режиму |
 | І9 | Обхід запрошення — лише записи режиму обслуговування від `simetra_owner`, лише на базі розробника | DB-тест: дія `member` від ролі рантайму — відмова бази, учасника немає; `runRightsMaintenance` з дією `member` напряму (без входу) на базі без ознаки — `maintenance.not-development`, учасника немає | дозволити дію без увімкнення режиму обслуговування; прибрати перевірку ознаки з дії |
 
@@ -122,7 +122,7 @@
    - спека тестового входу §1: `secondaryStorage` — завжди відмова (Р-Т1-8);
    - §2: `logins` (Р-Т1-1), `assertLocalHost` (Р-Т1-2), доказ формату cookie (Р-Т1-6), умова в `environments.ssr.resolve.conditions` (Р-Т1-9);
    - §3: копія скриптів шаблону й обгортка apply (Р-Т1-2), ознака стека споживача — Т1 (Р-Т1-12);
-   - П4 §6.12: дія `member` поза CLI (Р-Т1-3).
+   - П4 §6.12: дія `member` поза CLI, з власною перевіркою ознаки бази (Р-Т1-3).
 3. Перевірити: `doc anchors && doc lint`.
 
 ## 10. Задачі власника
@@ -131,4 +131,24 @@
 
 ## 11. Підсумок аудиту
 
-(заповнює авторка після аудиту)
+Чотири раунди: раунд 1, раунд 2, Codex, вузький раунд.
+
+1. Раунд 1 мав дві лінзи: opus «безпека обходів» і sonnet «план проти спеки й коду». Знайдено 9 major (5 з них безпекові) і 2 minor. Прийнято всі:
+   - заборона лінту стосувалася всіх файлів і обходилась через `import()`;
+   - `db-setup` не має ознаки до першого запуску;
+   - перевірка мала стояти на з'єднанні, яким пише рушій;
+   - `secondaryStorage` дзеркалить сесію;
+   - стек споживача не мав ознаки;
+   - `start-checks.ts` імпортував `./mail`;
+   - голий `node` не вантажить вихідники designer;
+   - job `Packaging` без стека, тегу й паролів;
+   - `better-auth` бракувало в designer.
+2. Раунд 2 (opus, diff правок) знайшов другу безпекову major: окремий блок flat config заміняє опції правил `srcBlock`. Прийнято, як і 3 minor: хост в одній перевірці, обгортка лише на `writer`, ознака стека через `db-dev`, а не образ.
+3. Codex дав 1 blocker і 3 major:
+   - прийнято blocker: дія `member` публічного `runRightsMaintenance` сама перевіряє ознаку;
+   - прийнято major: умова пошти — лише режим Vite `e2e`;
+   - прийнято major: `allowJs`;
+   - відхилено major «рантайм перевіряє базу лише під час створення»: спека §3 так і каже, а зняти ознаку може лише власник чи суперкористувач.
+4. Вузький раунд opus підтвердив, що правки Codex закриті, і погодився з відхиленням. 2 minor формулювань виправлено.
+
+Підсумок: 0 blocker і 0 безпекових major лишилось.
