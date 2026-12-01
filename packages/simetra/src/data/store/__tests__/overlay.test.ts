@@ -1,7 +1,12 @@
 import { CommandFailure, LIMIT_REASONS, type CommandError } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
-import { createCore, inspectCore, type CoreSession } from "../core"
+import {
+  coreInternals,
+  createCore,
+  inspectCore,
+  type CoreSession,
+} from "../core"
 import { DISCARDS_MAX } from "../session"
 import { JOURNAL_MAX } from "../overlay"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
@@ -9,6 +14,7 @@ import { createFakeSource, type FakeSource } from "../testing/fake-source"
 import {
   DEFAULT_CORE_LIMITS,
   type CoreLimits,
+  type CoreSnapshot,
   type Mutation,
   type RowView,
   type ViewHandle,
@@ -2120,6 +2126,244 @@ describe("past the discard bound a write still settles and frees the key", () =>
     })
     expect(h.port.runs).toBe(0)
     expect(h.inspect.keyBusy(TASK, key(3))).toBe(false)
+  })
+})
+
+/*
+ * «Рядок підтверджено» (§7.1) — заборона за замовчуванням: базою запису з
+ * `baseValues` є лише рядок без позначок `epoch` і `minVersion`, з версією
+ * відомої поточної епохи. Інакше — перечитування ключа на старті й звірка з
+ * його відповіддю. Сценарії межі гідратації: серверне ядро перемкнуло епоху
+ * посеред рендера, знімок змішаний; база відновлена з тим самим номером
+ * версії й іншими значеннями.
+ */
+describe("a confirmed row is the only stored base (§7.1 «рядок підтверджено»)", () => {
+  const conflict = { code: "command.conflict", reason: "fields" }
+
+  function coreOver(fake: FakeSource) {
+    const runs = { n: 0 }
+    const source = createCoreSource(
+      () => fake.adapter,
+      fake.index,
+      createReadLimiter(DEFAULT_CORE_LIMITS.readParallel),
+      {
+        run: (request) => {
+          runs.n++
+          return fake.server.run(request)
+        },
+        read: (items) => fake.server.read(items),
+      }
+    )
+    const core = createCore({
+      subject: "u1",
+      source,
+      index: fake.index,
+      log: () => {},
+    })
+    return { core, runs, inspect: inspectCore(core) }
+  }
+
+  const stored = (core: CoreSession, k = K) =>
+    coreInternals(core).objects.get(TASK)!.rows.get(k)!
+
+  /** The snapshot of a server core that switched the epoch mid-render. */
+  async function mixedSnapshot() {
+    const fake = createFakeSource({
+      objects: OBJECTS,
+      epoch: EPOCH,
+      beforeWrite: [TASK],
+    })
+    seed(fake, 1, 1)
+    fake.insert(TASK, taskValues(2))
+    const server = coreOver(fake)
+    watch(server.core.view({ kind: "keys", object: TASK, keys: [K] }))
+    await settle()
+    const other = server.core.view({
+      kind: "keys",
+      object: TASK,
+      keys: [key(2)],
+    })
+    watch(other)
+    await settle()
+    fake.epoch = OTHER_EPOCH
+    other.refresh()
+    await settle()
+    const snapshot = JSON.parse(
+      JSON.stringify(server.core.dehydrate())
+    ) as CoreSnapshot
+    const version = fake.row(TASK, K)!.version
+    // Відновлення бази: той самий номер версії, інші значення.
+    ;(fake.row(TASK, K)!.values as Record<string, unknown>).title = "theirs"
+    expect(fake.row(TASK, K)!.version).toBe(version)
+    return { fake, snapshot, version }
+  }
+
+  /** A based write over the restored row: a start re-read, `conflict`, 0 runs. */
+  async function refusedOver(
+    fake: FakeSource,
+    client: ReturnType<typeof coreOver>,
+    version: number
+  ) {
+    const cards = readsOf(fake, TASK).filter(isCard).length
+    const m = client.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    expect(await m.settled).toEqual({ ok: false, error: conflict })
+    await settle()
+    expect(readsOf(fake, TASK).filter(isCard).length).toBe(cards + 1)
+    expect(client.runs.n).toBe(0)
+    expect(fake.row(TASK, K)!.values.title).toBe("theirs")
+    expect(client.inspect.keyBusy(TASK, K)).toBe(false)
+  }
+
+  it("after hydration with no known current epoch the row is no base (PROBE-H)", async () => {
+    const { fake, snapshot, version } = await mixedSnapshot()
+    const client = coreOver(fake)
+    client.core.hydrate(snapshot)
+    watch(client.core.view({ kind: "keys", object: TASK, keys: [K] }))
+    expect(client.inspect.versionEpochs().current).toBeNull()
+    await refusedOver(fake, client, version)
+  })
+
+  it("the first answer of another epoch sets the current one without a switch: a row of the old epoch is no base (PROBE-H2)", async () => {
+    const { fake, snapshot, version } = await mixedSnapshot()
+    const client = coreOver(fake)
+    client.core.hydrate(snapshot)
+    fake.hold = (read) => isKeys(read) && keysOf(read.query).includes(K)
+    watch(client.core.view({ kind: "keys", object: TASK, keys: [K] }))
+    const other = client.core.view({
+      kind: "keys",
+      object: TASK,
+      keys: [key(2)],
+    })
+    watch(other)
+    other.refresh()
+    await settle()
+    expect(client.inspect.versionEpochs().current).toBe(OTHER_EPOCH)
+    const e = stored(client.core)
+    expect(e.versionEpoch).toBe(EPOCH)
+    expect(e.stale.epoch).toBeUndefined()
+    fake.hold = undefined
+    await refusedOver(fake, client, version)
+  })
+
+  it("a row marked with a newer known version is no base, though of the current epoch (minVersion)", async () => {
+    const { fake, snapshot, version } = await mixedSnapshot()
+    // Клієнт читає з епохи рядка: поточна епоха — та сама.
+    fake.epoch = EPOCH
+    const client = coreOver(fake)
+    client.core.hydrate(snapshot)
+    const other = client.core.view({
+      kind: "keys",
+      object: TASK,
+      keys: [key(2)],
+    })
+    watch(other)
+    other.refresh()
+    await settle()
+    expect(client.inspect.versionEpochs().current).toBe(EPOCH)
+    const e = stored(client.core)
+    expect(e.versionEpoch).toBe(EPOCH)
+    expect(e.stale.epoch).toBeUndefined()
+    expect(e.stale.minVersion).toBeDefined()
+    await refusedOver(fake, client, version)
+  })
+
+  it("a row with only the epoch mark (a null-epoch answer after the switch) is no base (PROBE-S)", async () => {
+    const fake = createFakeSource({
+      objects: OBJECTS,
+      epoch: EPOCH,
+      beforeWrite: [TASK],
+    })
+    seed(fake, 1, 1)
+    fake.insert(TASK, taskValues(2))
+    const client = coreOver(fake)
+    const card = client.core.view({ kind: "card", object: TASK, key: K })
+    watch(card)
+    await settle()
+    const other = client.core.view({
+      kind: "keys",
+      object: TASK,
+      keys: [key(2)],
+    })
+    watch(other)
+    await settle()
+    fake.epoch = OTHER_EPOCH
+    other.refresh()
+    await settle()
+    card.refresh()
+    await settle()
+    fake.epoch = null
+    card.refresh()
+    await settle()
+    const e = stored(client.core)
+    expect(e.stale.epoch).toBe(true)
+    expect(e.versionEpoch).toBe(OTHER_EPOCH)
+    expect(client.inspect.versionEpochs().current).toBe(OTHER_EPOCH)
+    const version = fake.row(TASK, K)!.version
+    ;(fake.row(TASK, K)!.values as Record<string, unknown>).title = "theirs"
+    await refusedOver(fake, client, version)
+  })
+
+  it("past the discard bound the retry's re-read settles conflict and frees the key (PROBE-R)", async () => {
+    vi.useFakeTimers()
+    const fake = createFakeSource({
+      objects: OBJECTS,
+      epoch: EPOCH,
+      beforeWrite: [TASK],
+    })
+    seed(fake, 1, 1)
+    fake.insert(TASK, taskValues(2))
+    const client = coreOver(fake)
+    const card = client.core.view({ kind: "card", object: TASK, key: K })
+    watch(card)
+    await settle()
+    const other = client.core.view({
+      kind: "keys",
+      object: TASK,
+      keys: [key(2)],
+    })
+    watch(other)
+    await settle()
+    // K доведено в новій епосі, потім база відповідає з покинутої.
+    fake.epoch = OTHER_EPOCH
+    other.refresh()
+    await settle()
+    card.refresh()
+    await settle()
+    fake.epoch = EPOCH
+    other.refresh()
+    for (let i = 0; i < DISCARDS_MAX + 1; i++) {
+      await settle()
+      vi.advanceTimersByTime(60_000)
+    }
+    await settle()
+    expect(client.inspect.versionEpochs()).toMatchObject({ unavailable: true })
+    const version = fake.row(TASK, K)!.version
+    fake.edit(TASK, K, { notes: "theirs" })
+    const m = client.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    let result: unknown
+    void m.settled.then((r) => (result = r))
+    for (let i = 0; i < 5; i++) {
+      await settle()
+      vi.advanceTimersByTime(6_000)
+    }
+    await settle()
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(client.runs.n).toBe(1)
+    expect(client.inspect.keyBusy(TASK, K)).toBe(false)
+    expect(fake.row(TASK, K)!.values.title).toBe("t1")
   })
 })
 

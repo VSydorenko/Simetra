@@ -127,11 +127,14 @@ export interface RowEntry {
 }
 
 /**
- * «Рядок підтверджено» (P4-B spec §6.2, §7.1): the stored row is a confirmed
- * base — it has values (not `removed`), they are not hidden, no version-epoch
- * switch left it unproved (`stale.epoch`), and its version belongs to the
- * current epoch (`current` — `session.versions.current()`). The one predicate
- * a write base and the write predicate take.
+ * «Рядок підтверджено» (P4-B spec §6.2, §7.1), deny by default: the stored
+ * row is a confirmed base only when it has values (not `removed`), they are
+ * not hidden, it carries neither the epoch mark (`stale.epoch`) nor a known
+ * newer version (`stale.minVersion`), the current version epoch is known
+ * (`current` — `session.versions.current()`, not `null`) and the row's
+ * version belongs to it. A known current epoch is a condition of the proof:
+ * after hydration, until an answer carries an epoch, no row is confirmed.
+ * The one predicate a write base and the write predicate take.
  */
 export function rowConfirmed(
   e: RowEntry | undefined,
@@ -143,7 +146,9 @@ export function rowConfirmed(
     e.removed === undefined &&
     e.stale.hidden === undefined &&
     e.stale.epoch === undefined &&
-    !differentEpochs(e.versionEpoch, current)
+    e.stale.minVersion === undefined &&
+    current !== null &&
+    e.versionEpoch === current
   )
 }
 
