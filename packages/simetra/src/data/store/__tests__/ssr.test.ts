@@ -972,6 +972,7 @@ describe("the rights part of SSR", () => {
     scopeSets: [S, T].map((scope) => ({ scopeKind: SCOPE_KIND_ID, scope })),
     rights,
     members: [],
+    heldContainers: [],
     dimensionValues: [],
   })
   let versions = 0

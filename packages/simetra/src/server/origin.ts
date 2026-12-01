@@ -38,6 +38,21 @@ export function checkRequestOrigin(
   return httpAllowed(origin) ? undefined : REFUSED
 }
 
+/**
+ * {@link checkRequestOrigin} that refuses on any exception too: an untyped
+ * call without `origin`, or a hostile object, must not let a request pass.
+ */
+export function originRefused(
+  origin: RequestOrigin,
+  rawRequest: unknown
+): boolean {
+  try {
+    return checkRequestOrigin(origin, rawRequest) !== undefined
+  } catch {
+    return true
+  }
+}
+
 // Лише буквальне `true`: присутність ключа не рахується, бо нетипізований
 // виклик з `inProcess: false` інакше обійшов би перевірку заголовків.
 function isInProcess(origin: RequestOrigin): origin is { inProcess: true } {

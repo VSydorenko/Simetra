@@ -115,6 +115,7 @@ const SNAPSHOT = {
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 }
 /** Відповідь функції знімка прав — для кейсів частини `rights`. */
@@ -147,6 +148,8 @@ function counted(runtime: CommandRuntime) {
     reconcileFiles: (store, options) => runtime.reconcileFiles(store, options),
     bindFileStore: (store) => runtime.bindFileStore(store),
     rebindFileStore: (store) => runtime.rebindFileStore(store),
+    acceptInvitation: (...args) => runtime.acceptInvitation(...args),
+    workspaces: (...args) => runtime.workspaces(...args),
   }
   return { runtime: wrapped, calls }
 }

@@ -485,6 +485,7 @@ describe("runtime core", () => {
       scopeSets: [],
       rights: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     }
     fake.rightsVersion = "1".repeat(64)
@@ -522,6 +523,7 @@ describe("runtime core", () => {
       scopeSets: [],
       rights: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     }
     fake.rightsVersion = "2".repeat(64)
@@ -971,6 +973,7 @@ describe("version check and the stale mark (§10)", () => {
                   scopeSets: [],
                   rights: [],
                   members: [],
+                  heldContainers: [],
                   dimensionValues: [],
                 },
               },
@@ -1002,6 +1005,7 @@ describe("version check and the stale mark (§10)", () => {
                   scopeSets: [],
                   rights: [],
                   members: [],
+                  heldContainers: [],
                   dimensionValues: [],
                 },
               },
@@ -1048,6 +1052,7 @@ describe("version check and the stale mark (§10)", () => {
                     scopeSets: [],
                     rights: [],
                     members: [],
+                    heldContainers: [],
                     dimensionValues: [],
                   },
                 },

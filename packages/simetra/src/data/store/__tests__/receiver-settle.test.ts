@@ -70,6 +70,7 @@ function harness() {
     scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
     rights: [read],
     members: [],
+    heldContainers: [],
     dimensionValues: [],
   }
   h.fake.rightsVersion = "1".repeat(64)
@@ -154,6 +155,7 @@ describe("settlement of a key read: step 9 and the single flight", () => {
       scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
       rights: [read, { ...read, object: entry.kindLabel }],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     }
     h.fake.rightsVersion = "1".repeat(64)

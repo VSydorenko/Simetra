@@ -21,6 +21,13 @@ export const COMMAND_ERROR_CODES = [
   "command.busy",
   "command.stale-client",
   "command.internal",
+  // Запрошення (спека запрошень §4, §5): видача й прийняття. Прийняття
+  // відмовляє одним кодом `invalid` для сплилого, невідомого й використаного
+  // секрету, тож відповідь не розрізняє їх.
+  "invitation.invalid",
+  "invitation.already-member",
+  "invitation.rate-limited",
+  "invitation.not-pending",
 ] as const
 
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number]

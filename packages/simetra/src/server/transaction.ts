@@ -3,6 +3,7 @@ import {
   PLATFORM_ROLES,
   PLATFORM_SCHEMA,
   CURRENT_USER_FUNCTION_NAME,
+  INVITATION_ACCEPT_FUNCTION_NAME,
   ROW_VERSION_EPOCH_FUNCTION_NAME,
   SESSION_CLAIMS_SETTING,
   SIGNAL_INVALIDATE_FUNCTION_NAME,
@@ -19,11 +20,17 @@ import {
   type RuntimeObject,
   type SessionClaims,
   CommandFailure,
+  isPlainObject,
   versionEpochSchema,
 } from "simetra/model"
 import { logsDatabaseError, mapDatabaseError, type ErrorPhase } from "./errors"
 import { inCommand, outsideCommand, rejectNested } from "./hook-context"
-import { prepareInput, runPhase, type PreparedOperation } from "./phase"
+import {
+  issueForbidden,
+  prepareInput,
+  runPhase,
+  type PreparedOperation,
+} from "./phase"
 import {
   destroysConnection,
   normalizeError,
@@ -32,6 +39,7 @@ import {
   type DatabaseError,
 } from "./port"
 import { ident, literal } from "./read"
+import { z } from "zod"
 
 /** One bound statement of the transaction. */
 export interface Statement {
@@ -376,6 +384,11 @@ export class Transaction {
   /** The current user of the attempt (step 4 of §6.5). */
   user = ""
   act: { sub: string } | undefined
+  /**
+   * Claims сесії несуть ключ `act` за будь-якого значення — правило SQL
+   * (`claims ? 'act'`), а не лише `act` з рядковим `sub`.
+   */
+  actClaim = false
   /** Фази, які вже почав `ctx.run` у цій спробі (межа `BATCH_MAX`, Ф1). */
   nestedPhases = 0
   /**
@@ -618,9 +631,9 @@ export function releaseCommitted(
   }
 }
 
-type Outcome =
-  | { result: CommandResult; afterCommit: (() => unknown)[] }
-  | { terminal: Terminal }
+/** Зафіксована спроба `R` чи відмова, якою вона завершилась. */
+type Outcome<R = { result: CommandResult; afterCommit: (() => unknown)[] }> =
+  R | { terminal: Terminal }
 
 /**
  * Вкладення файлу в спробі `attachFile`: запис про розмір і тип
@@ -667,6 +680,7 @@ async function attempt(
   // Явний тип: виклики `never` звужують типи лише так.
   const tx: Transaction = new Transaction(client, state, deadline)
   tx.act = act
+  tx.actClaim = hasActClaim(claims)
   const rows: Record<string, unknown>[] = []
   let epoch = ""
   let tag: string
@@ -736,38 +750,56 @@ async function attempt(
       return (await tx.enqueue([COMMIT])).command
     })
   } catch (error) {
-    // Непередбачений виняток (не відмова черги) — теж термінальний.
-    if (tx.terminal === undefined) {
-      if (error instanceof CommandFailure) {
-        tx.close({ failure: error, retry: false, destroy: false })
-      } else {
-        try {
-          tx.anomaly(error)
-        } catch {
-          // відмову вже записано в `tx.terminal`
-        }
-      }
-    }
-    await tx.settled()
-    const terminal = tx.terminal!
-    await endFailed(client, terminal.destroy)
-    return { terminal }
+    return failedAttempt(tx, client, error)
   }
-  releaseCommitted(client, state.log)
-  if (tag !== "COMMIT") {
-    // Перервана транзакція відповідає на `COMMIT` тегом `ROLLBACK`: це не успіх.
-    state.log({ kind: "database", error: new Error(`COMMIT answered ${tag}`) })
-    return {
-      terminal: {
-        failure: new CommandFailure(INTERNAL),
-        retry: false,
-        destroy: false,
-      },
-    }
-  }
+  const refused = committed(client, state, tag)
+  if (refused !== undefined) return refused
   return {
     result: { rows, changes: tx.changes, epoch },
     afterCommit: tx.afterCommit,
+  }
+}
+
+/** Невдала спроба: відмова черги чи непередбачений виняток — завершення з'єднання. */
+async function failedAttempt(
+  tx: Transaction,
+  client: DatabaseClient,
+  error: unknown
+): Promise<{ terminal: Terminal }> {
+  // Непередбачений виняток (не відмова черги) — теж термінальний.
+  if (tx.terminal === undefined) {
+    if (error instanceof CommandFailure) {
+      tx.close({ failure: error, retry: false, destroy: false })
+    } else {
+      try {
+        tx.anomaly(error)
+      } catch {
+        // відмову вже записано в `tx.terminal`
+      }
+    }
+  }
+  await tx.settled()
+  const terminal = tx.terminal!
+  await endFailed(client, terminal.destroy)
+  return { terminal }
+}
+
+/** Звільнення після `COMMIT`; тег, що не `COMMIT`, — відмова, а не успіх. */
+function committed(
+  client: DatabaseClient,
+  state: RuntimeState,
+  tag: string
+): { terminal: Terminal } | undefined {
+  releaseCommitted(client, state.log)
+  if (tag === "COMMIT") return undefined
+  // Перервана транзакція відповідає на `COMMIT` тегом `ROLLBACK`: це не успіх.
+  state.log({ kind: "database", error: new Error(`COMMIT answered ${tag}`) })
+  return {
+    terminal: {
+      failure: new CommandFailure(INTERNAL),
+      retry: false,
+      destroy: false,
+    },
   }
 }
 
@@ -792,15 +824,15 @@ export async function runAfterCommit(
  * Спроби команди з повтором на серіалізацію й взаємне блокування, в межах
  * одного бюджету часу (Ф2): спільне для `run` і `attachFile`.
  */
-async function runAttempts(
+async function runAttempts<R extends object>(
   state: RuntimeState,
-  once: (command: { active: boolean }, deadline: number) => Promise<Outcome>
-): Promise<Outcome> {
+  once: (command: { active: boolean }, deadline: number) => Promise<Outcome<R>>
+): Promise<Outcome<R>> {
   const command = { active: true }
   // Бюджет — на весь виклик, разом із повторами (Ф2).
   const deadline = performance.now() + state.budgetMs
   // `maxAttempts` ≥ 1, тож хоч одна спроба відбудеться.
-  let outcome: Outcome | undefined
+  let outcome: Outcome<R> | undefined
   try {
     for (let n = 1; n <= state.maxAttempts; n++) {
       outcome = await once(command, deadline)
@@ -869,6 +901,22 @@ export class FileAttachFailure extends CommandFailure {
   }
 }
 
+/**
+ * Чи несуть claims ключ `act` — та сама умова, що в SQL видачі й прийняття
+ * (`claims ? 'act'`): за серіалізованим текстом, який отримає база. Функція
+ * тотальна: її кличуть і поза `try` спроби, а `JSON.stringify` нетипізованої
+ * сесії дає `undefined`. Нерозбірні claims — як з `act` (fail-closed): ознака
+ * лише забороняє видачу.
+ */
+export function hasActClaim(claims: string | undefined): boolean {
+  try {
+    const parsed: unknown = JSON.parse(claims as string)
+    return isPlainObject(parsed) && Object.hasOwn(parsed, "act")
+  } catch {
+    return true
+  }
+}
+
 /** A command: validation, attempts with retry, then `afterCommit` (§6.5). */
 export async function runCommand(
   state: RuntimeState,
@@ -897,6 +945,12 @@ export async function runCommand(
   } catch {
     throw new CommandFailure(INTERNAL)
   }
+  // Видача в сесії з `act` — відмова до бази (спека запрошень §4, крок 2):
+  // секрет ліг би в контекст агента. Фаза перевіряє те саме для `ctx.run`.
+  const issue = ops.find((op) => op.action === "issueInvitation")
+  if (issue !== undefined && hasActClaim(claims)) {
+    throw new CommandFailure(issueForbidden(issue.object))
+  }
   // Знімок входу одразу й копія на кожну спробу: ні викликач після виклику,
   // ні невдала спроба не змінюють того, що виконує наступна. Id, які
   // згенерував `prepareInput`, — у знімку: повтор бере ті самі.
@@ -915,6 +969,116 @@ export async function runCommand(
     )
   )
   return settleOutcome(state, outcome)
+}
+
+const ACCEPT_TEXT = `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(INVITATION_ACCEPT_FUNCTION_NAME)}(pg_catalog.decode($1, 'hex'))::text AS r`
+
+/**
+ * Відповідь `invitation_accept` (спека запрошень §5): причини `failed` —
+ * лише ті, що пише функція; інша відповідь — аномалія з відкатом, а не
+ * зафіксована невідома відмова.
+ */
+const acceptAnswerSchema = z.discriminatedUnion("outcome", [
+  z.strictObject({
+    outcome: z.literal("accepted"),
+    scopeKind: z.guid(),
+    scope: z.guid(),
+    member: z.guid(),
+  }),
+  z.strictObject({
+    outcome: z.literal("failed"),
+    reason: z.enum([
+      "actor",
+      "unknown",
+      "expired",
+      "member-gone",
+      "changed",
+      "already-member",
+    ]),
+  }),
+  z.strictObject({
+    outcome: z.literal("rate-limited"),
+    reason: z.literal("rate-limited"),
+  }),
+])
+
+/** What `invitation_accept` answered in a committed transaction. */
+export type AcceptAnswer = z.infer<typeof acceptAnswerSchema>
+
+/**
+ * Прийняття запрошення у власній транзакції команди (спека запрошень §5):
+ * claims, роль команд і одразу функція — жодного оператора, що взяв би
+ * знімок актора раніше (функція тоді відмовила б `rights-context`). Кожна
+ * відповідь функції фіксується: рядок `failed` журналу й лік спроб мусять
+ * пережити відмову. Повтор — на серіалізації й взаємному блокуванні, як у
+ * `run`; `hash` — hex `sha256` тексту секрету.
+ */
+export async function runAccept(
+  state: RuntimeState,
+  session: SessionClaims,
+  hash: string
+): Promise<AcceptAnswer> {
+  rejectNested()
+  let claims: string
+  try {
+    claims = JSON.stringify(session)
+  } catch {
+    throw new CommandFailure(INTERNAL)
+  }
+  const outcome = await runAttempts(state, (_, deadline) =>
+    acceptAttempt(state, claims, hash, deadline)
+  )
+  if ("terminal" in outcome) throw outcome.terminal.failure
+  return outcome.answer
+}
+
+async function acceptAttempt(
+  state: RuntimeState,
+  claims: string,
+  hash: string,
+  deadline: number
+): Promise<Outcome<{ answer: AcceptAnswer }>> {
+  let client: DatabaseClient
+  try {
+    client = await state.database.connect()
+  } catch (raw) {
+    return {
+      terminal: terminalOf(
+        raw,
+        state,
+        undefined,
+        false,
+        normalizeError(raw, true)
+      ),
+    }
+  }
+  const tx: Transaction = new Transaction(client, state, deadline)
+  let answer: AcceptAnswer
+  let tag: string
+  try {
+    await tx.enqueue([BEGIN])
+    await tx.claims(claims)
+    await tx.enqueue([COMMAND_ROLE])
+    const { rows } = await tx.enqueue([statement(ACCEPT_TEXT, hash)])
+    const text = rows[0]?.r
+    let parsed: ReturnType<typeof acceptAnswerSchema.safeParse> | undefined
+    try {
+      parsed =
+        typeof text === "string"
+          ? acceptAnswerSchema.safeParse(JSON.parse(text))
+          : undefined
+    } catch {
+      parsed = undefined
+    }
+    if (parsed?.success !== true) {
+      tx.anomaly(new Error("invitation_accept answered no known outcome"))
+    }
+    answer = parsed.data
+    ;({ command: tag } = await tx.enqueue([COMMIT]))
+  } catch (error) {
+    return failedAttempt(tx, client, error)
+  }
+  return committed(client, state, tag) ?? { answer }
 }
 
 /**

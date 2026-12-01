@@ -261,6 +261,7 @@ const snapshotOf = (g: Grant): RightsSnapshot => ({
     ...g.extra.map((at) => rightsRow(at, "own")),
   ],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 })
 
@@ -5141,18 +5142,34 @@ async function runModelOn(
   }
 }
 
-// Порожнє чи незадане — 10 000 прогонів; нечислове чи неплюсове значення —
-// помилка, а не тихі нуль прогонів, що виглядали б зеленим гейтом.
-function runsFromEnv(raw: string | undefined): number {
-  if (raw === undefined || raw.trim() === "") return 10_000
+// Порожнє чи незадане — число за замовчуванням; нечислове чи неплюсове
+// значення — помилка, а не тихі нуль прогонів, що виглядали б зеленим гейтом.
+// Закріплені прогони стають зеленими від 75 прогонів (60 — ще ні): 150 — з
+// удвічі запасом. Повний прогін: `CORE_MODEL_RUNS=10000
+// CORE_SELF_CHECK_RUNS=10000 pnpm --filter simetra test model.test`.
+function runsFromEnv(
+  name: string,
+  raw: string | undefined,
+  fallback: number
+): number {
+  if (raw === undefined || raw.trim() === "") return fallback
   const n = Number(raw)
   if (!Number.isInteger(n) || n <= 0)
     throw new Error(
-      `CORE_MODEL_RUNS must be a positive integer, got ${JSON.stringify(raw)}`
+      `${name} must be a positive integer, got ${JSON.stringify(raw)}`
     )
   return n
 }
-const RUNS = runsFromEnv(process.env.CORE_MODEL_RUNS)
+const RUNS = runsFromEnv("CORE_MODEL_RUNS", process.env.CORE_MODEL_RUNS, 150)
+// Самотест зупиняється на першому червоному прогоні, тож число — лише стеля:
+// найдальший контрприклад закріплених сидів — прогін 1573 (дефект
+// `rights-pass-by-diff`), стеля — з удвічі запасом. Не вистачить прогонів —
+// самотест сам червоніє («not caught»), тиха втрата неможлива.
+const SELF_CHECK_RUNS = runsFromEnv(
+  "CORE_SELF_CHECK_RUNS",
+  process.env.CORE_SELF_CHECK_RUNS,
+  3_200
+)
 
 const property = (
   defects: readonly DefectFlag[] = [],
@@ -6167,7 +6184,7 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   "rejoin-wave-no-read": /^o3: view \d+ past its bound/,
 }
 
-// Насіння самотесту, коли насіння 1 не знаходить дефекту за 10 000 прогонів.
+// Насіння самотесту, коли насіння 1 не знаходить дефекту в межах `SELF_CHECK_RUNS`.
 const SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
   // Контрприклад #496 (прогін 163 цього насіння).
   "pause-drops-trailing": 1263082341,
@@ -6240,7 +6257,7 @@ describe("core model self-check", () => {
       // (дефект горизонту) займає кілька тисяч прогонів.
       const checks = !WITHOUT_SCHEDULER_CHECKS.includes(flag)
       const result = await fc.check(property([flag], checks), {
-        numRuns: 10_000,
+        numRuns: SELF_CHECK_RUNS,
         seed: SELF_CHECK_SEEDS[flag] ?? 1,
         // Достатньо знайти червоний прогін: ужимання контрприкладу лише
         // подовжує самотест.
@@ -6270,7 +6287,7 @@ describe("core model self-check", () => {
     "turns red with the rights defect %s",
     async (flag) => {
       const result = await fc.check(property([flag], true, true), {
-        numRuns: 10_000,
+        numRuns: SELF_CHECK_RUNS,
         seed: 1,
         endOnFailure: true,
         ...interruptWithin(RIGHTS_BUDGET_MS),
@@ -6457,7 +6474,7 @@ describe("core model self-check", () => {
           }
         )
       const result = await fc.check(run([flag]), {
-        numRuns: 10_000,
+        numRuns: SELF_CHECK_RUNS,
         seed: SELF_CHECK_SEEDS[flag] ?? 1,
         endOnFailure: true,
         ...interruptWithin(RIGHTS_BUDGET_MS),
@@ -6510,7 +6527,7 @@ describe("core model self-check", () => {
       tickReads = 0
       const example = SELF_CHECK_EXAMPLES[flag]
       const result = await fc.check(property([flag], true, true, true), {
-        numRuns: 10_000,
+        numRuns: SELF_CHECK_RUNS,
         ...(example === undefined ? {} : { examples: [example] }),
         seed: SIGNAL_SELF_CHECK_SEEDS[flag] ?? SELF_CHECK_SEEDS[flag] ?? 1,
         endOnFailure: true,

@@ -14,6 +14,7 @@ import {
   ANNOUNCEMENT_ID,
   ORG_KIND_ID,
   ORG_MEMBER_ROLE_ID,
+  PROJECT_LEAD_ID,
   ROLE_FILE,
   SIGNAL_READER_ID,
   TASK_ID,
@@ -115,6 +116,7 @@ const GUEST_SNAPSHOT: RightsSnapshot = {
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 }
 
@@ -156,7 +158,9 @@ function documentEntries(objects: readonly CatalogEntry[]): CatalogEntry[] {
  * роллю `OrgMember`, де `deny read@any` + `allow read@own` звужують обсяг;
  * `x1` — права `SignalReader` лише в A, членство ще й в B без ролей;
  * `c1` — A лише з `OrgMember` (замикання включень без `SignalReader`);
- * `g2` — глобальна роль читання `Announcement`.
+ * `g2` — глобальна роль читання `Announcement`; `h1` — контейнерна
+ * `ProjectLead` без грантів на P1 (A) і на PC (C, поза межею тенанта):
+ * рядок проєкту відкриває лише неявне читання контейнера.
  */
 async function seedPredicates(client: pg.Client, ids: Seed): Promise<void> {
   const create = async (
@@ -179,7 +183,7 @@ async function seedPredicates(client: pg.Client, ids: Seed): Promise<void> {
       ...assignmentRow(ids[key]!, assignment),
     })
   }
-  for (const user of ["d1", "n1", "c1", "g2", "x1", "i1"])
+  for (const user of ["d1", "n1", "c1", "g2", "x1", "i1", "h1"])
     ids[user] = await signUp(client)
   await create("PB", "project", { org_id: ids.B })
   await create("PC", "project", { org_id: ids.C })
@@ -202,6 +206,8 @@ async function seedPredicates(client: pg.Client, ids: Seed): Promise<void> {
   // Права лише в A, членство ще й в B: рядок права чужого скоупу не відкриває B.
   await member("x1", "A", { archetype: SIGNAL_READER_ID })
   await create("x1@B", "org_member", { org_id: ids.B, user_id: ids.x1 })
+  await member("h1", "A", { archetype: PROJECT_LEAD_ID, container: ids.P1 })
+  await member("h1", "C", { archetype: PROJECT_LEAD_ID, container: ids.PC })
   await create("narrow", "org_roles", {
     org_id: ids.A,
     archetype: ORG_MEMBER_ROLE_ID,
@@ -287,6 +293,7 @@ const USERS = [
   "g2",
   "x1",
   "i1",
+  "h1",
 ]
 
 /** Об'єкти з засіяними рядками: пара «скоуп, об'єкт» для еталона читання. */
@@ -298,6 +305,7 @@ const READ_OBJECTS = [
   "Notice",
   "Bulletin",
   "OpenNotice",
+  "Project",
 ]
 
 type Topic = [kind: string, scope: string, object: string] | { raw: string }
@@ -338,6 +346,15 @@ const NAMED: [
   ["i1", "Bulletin", "B", false],
   ["i1", "Task", "A", false],
   [null, "Task", "A", false],
+  // Неявне читання контейнера (спека прав контейнера §1): роль без грантів
+  // і роль з грантами лише на задачі читають рядок свого проєкту; межа
+  // тенанта (C) його закриває.
+  ["h1", "Project", "A", true],
+  ["h1", "Project", "B", false],
+  ["h1", "Project", "C", false],
+  ["h1", "Task", "A", false],
+  ["m4", "Project", "A", true],
+  ["m6", "Project", "A", false],
 ]
 
 /** Названі пари підписки й відповідь БАЗИ: страховка від виродження оракула. */

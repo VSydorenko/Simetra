@@ -190,6 +190,11 @@ describe("operationToWire / operationFromWire", () => {
       { action: "delete", object: TASK, id: ID, expectedVersion: 2 },
       { action: "delete", object: OBJECT_ID, id: ID, expectedVersion: 2 },
     ],
+    [
+      "issueInvitation",
+      { action: "issueInvitation", object: TASK, id: ID },
+      { action: "issueInvitation", object: OBJECT_ID, id: ID },
+    ],
   ])("maps %s both ways", (_, logical, wire) => {
     expect(operationToWire(index, logical)).toEqual({ ok: true, value: wire })
     expect(operationFromWire(index, wire)).toEqual({ ok: true, value: logical })

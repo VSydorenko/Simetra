@@ -507,6 +507,7 @@ describe("watchReads in the core", () => {
         scopeSets: [],
         rights: [],
         members: [],
+        heldContainers: [],
         dimensionValues: [],
       }
       h.fake.rightsVersion = "1".repeat(64)

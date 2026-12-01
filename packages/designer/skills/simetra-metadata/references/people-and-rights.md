@@ -152,11 +152,17 @@ with a trigger on the target table, see "Carrier copies").
   chained row when the grant covers its kind.
 
   **Rebinding.** Changing the binding attribute of a row whose kind has chained
-  descendants moves all of them to another container. The platform does not
-  check a right for this yet: rebinding a row runs the whole copy cascade with
-  no rights check beyond the right to update the row itself. The target rule
-  is that the actor also needs `update` at extent `any` on every descendant
-  kind, in the container before and after.
+  descendants moves all of them to another container. Besides the right to
+  update the row itself, the actor needs `update` at extent `any` on every
+  descendant kind, on every level below, in the container before and in the
+  container after: through a role on that container or a scope-level role.
+  An empty binding on either side needs the scope-level right. Otherwise the
+  command fails with `command.forbidden` / `no-right`, and the database error
+  names the descendant kind; the check runs before any copy is rewritten. A
+  change made by a `beforeWrite` handler is judged the same way. Moving a row
+  between targets of the same container needs no extra right, and neither
+  does the copy update that a rebinding cascades. Outside a command
+  (maintenance, a plan data step) the check does not run.
 
   **Limits.** Reading costs the same at any depth. Writing pays: a rebind
   rewrites the copies of all descendants on every level below, in the same

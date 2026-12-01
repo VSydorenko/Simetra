@@ -19,6 +19,7 @@ const EMPTY = {
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 } satisfies RightsSnapshot
 const keysOf = (schema: { shape: object }) => Object.keys(schema.shape).sort()
@@ -66,6 +67,15 @@ describe("canonicalSnapshot", () => {
     )
   })
 
+  it("keeps the held container fields", () => {
+    const held = rightsSnapshotSchema.shape.heldContainers.element
+    const out = canonicalSnapshot({
+      ...EMPTY,
+      heldContainers: [Object.fromEntries(keysOf(held).map((k) => [k, "x"]))],
+    } as never)
+    expect(Object.keys(out.heldContainers[0]!).sort()).toEqual(keysOf(held))
+  })
+
   it("omits truncated and digest of a dimension under the cap", () => {
     const out = canonicalSnapshot({
       ...EMPTY,
@@ -84,6 +94,11 @@ describe("canonicalSnapshot", () => {
         { scopeKind: uuid(1), scope: uuid(2), member: uuid(1) },
         { scopeKind: uuid(2), scope: uuid(1), member: uuid(1) },
       ],
+      heldContainers: [
+        { object: "project", container: uuid(1), scope: uuid(2) },
+        { object: "project", container: uuid(2), scope: null },
+        { object: "space", container: uuid(1), scope: uuid(1) },
+      ],
       dimensionValues: [
         { dimension: uuid(1), values: [uuid(1), uuid(2)] },
         { dimension: uuid(2), values: [uuid(3)] },
@@ -92,6 +107,7 @@ describe("canonicalSnapshot", () => {
     const shuffled: RightsSnapshot = {
       ...EMPTY,
       members: [...sorted.members].reverse(),
+      heldContainers: [...sorted.heldContainers].reverse(),
       dimensionValues: [
         { dimension: uuid(2), values: [uuid(3)] },
         { dimension: uuid(1), values: [uuid(2), uuid(1)] },
@@ -125,6 +141,23 @@ describe("rightsVersionOf", () => {
     )
   })
 
+  // Р-К1-9: порядок рядків бази відбитка не змінює, а зміна контейнера — так.
+  it("is stable over the order of held containers and changes with a held container", async () => {
+    const held = (...containers: number[]): RightsSnapshot => ({
+      ...EMPTY,
+      heldContainers: containers.map((n) => ({
+        object: "project",
+        container: uuid(n),
+        scope: U,
+      })),
+    })
+    const version = async (s: RightsSnapshot) =>
+      rightsVersionOf(canonicalSnapshot(s))
+    expect(await version(held(2, 1))).toBe(await version(held(1, 2)))
+    expect(await version(held(1, 3))).not.toBe(await version(held(1, 2)))
+    expect(await version(held(1))).not.toBe(await version(EMPTY))
+  })
+
   it("changes with a member and with a dimension value", async () => {
     const base = await rightsVersionOf(canonicalSnapshot(EMPTY))
     const member = {
@@ -145,6 +178,7 @@ describe("rightsVersionOf", () => {
       scopeSets: [],
       rights: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     })
   })
