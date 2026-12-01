@@ -16,7 +16,19 @@ export {
   assertLocalHost,
   type DevelopmentClient,
 } from "./development"
-export type { TestingAuth, TestingAuthFactory } from "./auth-pool"
+export type {
+  TestingAuth,
+  TestingAuthContext,
+  TestingAuthCookieAttributes,
+  TestingAuthFactory,
+} from "./auth-pool"
+export {
+  createTestSession,
+  createTestUser,
+  type TestSession,
+  type TestSessionCookie,
+  type TestUser,
+} from "./identity"
 export {
   createRunDatabase,
   prepareRunTemplate,
