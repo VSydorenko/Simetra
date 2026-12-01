@@ -167,8 +167,7 @@ interface WriteQueue {
 
 /*
  * Розбіжна база — `conflict` без `run` (§7.1): та сама відповідь, яку дав би
- * CAS за полями сервера (ADR-0096). Нею ж осідає стертий запис черги, що
- * не стартує (І6).
+ * CAS за полями сервера (ADR-0096).
  */
 const BASE_DIVERGED: CommandError = Object.freeze({
   code: "command.conflict",
@@ -232,7 +231,19 @@ export function createOverlay(deps: {
   /** Deliberate defects of the model test's self-check. */
   defects?: Defects
 }): Overlay {
-  const { session, source, index, objectOf, rowViews, commit } = deps
+  const { session, source, index, objectOf, rowViews } = deps
+  // Спроби, стартовані всередині `commit`, ідуть на транспорт лише після
+  // нього: область запису транспорту не кличе. Свій `commit` шле одразу по
+  // виході, чужий (осідання перечитування) — мікрозадачею.
+  const outbox: (() => void)[] = []
+  const sendQueued = () => {
+    for (const go of outbox.splice(0)) go()
+  }
+  const commit: typeof deps.commit = (fn, token) => {
+    const ran = deps.commit(fn, token)
+    sendQueued()
+    return ran
+  }
   const defects = deps.defects ?? NO_DEFECTS
   // Дефект самотесту: відповідь скасованої спроби пишеться — і токеном
   // сесії, бо токен спроби її вже не пропустив би.
@@ -361,10 +372,12 @@ export function createOverlay(deps: {
       const at = queue.entries.findIndex((e) => e.state === "queued")
       if (at < 0) break
       const next = queue.entries[at]!
-      // Перед ним — лише осілі відмови: новий запис ключа їх замінює, як
-      // «Перезаписати» над `failed`, `conflict` чи `unknown` (§6.5).
-      for (const settled of queue.entries.slice(0, at)) remove(settled)
+      // Осілі відмови перед ним лишаються з діями, доки користувач не діє
+      // (§6.5): черга їх обходить, а не замінює.
       begin(next, next.attempt)
+      // Закрита сесія лишає запис `queued` (його осідає закриття): без
+      // зупинки цикл знаходив би той самий запис знову.
+      if (next.state === "queued") break
     }
     tidy(object, key)
   }
@@ -389,11 +402,25 @@ export function createOverlay(deps: {
 
   /** Inside a `commit`: erases the fields of every mutation of the queue (І6). */
   function eraseQueue(queue: WriteQueue) {
-    for (const entry of queue.entries) {
+    for (const entry of [...queue.entries]) {
       if (entry.values === undefined) continue
       entry.values = undefined
-      changed(entry)
+      if (entry.state === "queued") erased(entry)
+      else changed(entry)
     }
+  }
+
+  /**
+   * Inside a `commit`: a mutation erased before its start never starts — it
+   * leaves the journal and settles `failed` with `data.mutation-erased`
+   * (§6.5): its values are gone, so neither `retry` nor «Перезаписати».
+   */
+  function erased(entry: JournalEntry) {
+    drop(entry)
+    entry.attempt.resolve({
+      ok: false,
+      error: new DataError("data.mutation-erased"),
+    })
   }
 
   /**
@@ -408,12 +435,10 @@ export function createOverlay(deps: {
     if (entry.cells.size === 0) return caller
     const o = objectOf(entry.object)
     const e = o.rows.get(entry.key)
+    // `removed` рядка не має (`object-store.ts::remove`); прихований рядок
+    // не є підтвердженою базою.
     const row =
-      e?.row !== undefined &&
-      e.removed === undefined &&
-      e.stale.hidden === undefined
-        ? e.row
-        : undefined
+      e?.row !== undefined && e.stale.hidden === undefined ? e.row : undefined
     if (e === undefined || row === undefined) return caller
     let checked = 0
     for (const [field, cell] of entry.cells) {
@@ -612,6 +637,7 @@ export function createOverlay(deps: {
         if (!attempt.live && !afterCancel()) {
           attempt.resolve({ ok: true, rows: [undefined] })
           release(entry, attempt)
+          queueMicrotask(sendQueued)
           return
         }
         const row =
@@ -621,6 +647,7 @@ export function createOverlay(deps: {
         drop(entry)
         attempt.resolve({ ok: true, rows: [row] })
         release(entry, attempt)
+        queueMicrotask(sendQueued)
       },
     })
   }
@@ -699,16 +726,20 @@ export function createOverlay(deps: {
       // його строку `REREAD_TIMEOUT_MS` (§7.1 «Черга ключа»).
       deps.reread(entry.object, entry.key, {
         form: lazy ? "card" : "list",
-        onCommit: () => release(entry, attempt),
+        onCommit: () => {
+          release(entry, attempt)
+          queueMicrotask(sendQueued)
+        },
       })
     }
   }
 
   /**
    * Inside a `commit`: starts an attempt of the entry — a fresh `update`, a
-   * `retry` or the next mutation of the key queue. The admission judges it
-   * here, with the pre-check of its inherited base (§7.1): a diverged base
-   * or erased fields settle `conflict` without a `run`.
+   * `retry` or the next mutation of the key queue; its `run` leaves after
+   * the `commit`. The admission judges it here, with the pre-check of its
+   * inherited base (§7.1): a diverged base settles `conflict` without a
+   * `run`.
    */
   function begin(entry: JournalEntry, attempt: Attempt) {
     const queue = queueFor(entry.object, entry.key)
@@ -716,15 +747,9 @@ export function createOverlay(deps: {
     attempt.scope = objectOf(entry.object).rows.get(entry.key)?.scope
     entry.attempt = attempt
     entry.error = undefined
-    const conflict = () => {
-      entry.state = "conflict"
-      entry.error = BASE_DIVERGED
-      attempt.resolve({ ok: false, error: BASE_DIVERGED })
-      changed(entry)
-    }
-    // Стертий запис черги не стартує (І6): значень для `run` немає.
+    // Стертий запис не стартує (І6): значень для `run` немає.
     if (entry.values === undefined) {
-      conflict()
+      erased(entry)
       return
     }
     const base = baseOf(entry)
@@ -739,7 +764,10 @@ export function createOverlay(deps: {
       admitted.answer === "refuse-state" &&
       admitted.condition === "base-diverged"
     ) {
-      conflict()
+      entry.state = "conflict"
+      entry.error = BASE_DIVERGED
+      attempt.resolve({ ok: false, error: BASE_DIVERGED })
+      changed(entry)
       return
     }
     attempt.version = base.version
@@ -756,7 +784,10 @@ export function createOverlay(deps: {
           values: { ...e.row.values, ...entry.values },
         }
     }
-    send(entry, attempt, admitted)
+    // Закриття між `commit` і відправленням уже осіло спробу: її не шлють.
+    outbox.push(() => {
+      if (attempt.live) send(entry, attempt, admitted)
+    })
   }
 
   function buildView(entry: JournalEntry, e: RowEntry): RowMutation {

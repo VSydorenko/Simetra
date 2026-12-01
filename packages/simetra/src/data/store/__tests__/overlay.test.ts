@@ -408,6 +408,16 @@ describe("the key queue (§7.1)", () => {
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
 
+  /** A mutation erased before its start: terminal, never sent (§6.5). */
+  async function erasedWith(mutation: Mutation) {
+    const result = await mutation.settled
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "data.mutation-erased" },
+    })
+    expect(result.ok === false && result.error).toBeInstanceOf(DataError)
+  }
+
   it("a second update of a busy key waits queued and starts in the commit that settles the first (І2)", async () => {
     const h = harness()
     const { card, seen, version } = await mounted(h)
@@ -704,21 +714,23 @@ describe("the key queue (§7.1)", () => {
     })
     await settle()
     expect(h.port.runs).toBe(1)
-    // Наступник заміняє відмову попередника в рядку тим самим `commit`.
+    // Обидві осіли тим самим `commit`; рядок показує відмову попередника з її
+    // діями, стан наступника — журнал (§6.5).
     expect(seen.seen.length).toBe(before + 1)
     expect(shown(rowOf(card))).toMatchObject({
-      state: "conflict",
+      state: "failed",
       values: { title: "t1" },
-      mutation: { id: second.id, state: "conflict" },
+      mutation: { id: first.id, state: "failed" },
     })
     expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
+      [first.id, "failed"],
       [second.id, "conflict"],
     ])
   })
 
-  it("a refused predecessor does not stop the queue: a successor of other fields starts (І3)", async () => {
+  it("two quick edits, the first refused: the second goes through, the first stays failed with its actions (§6.5)", async () => {
     const h = harness()
-    const { version } = await mounted(h)
+    const { card, version } = await mounted(h)
     h.port.hold = true
     h.port.refuse = { code: "command.busy" }
     const first = h.core.update(
@@ -745,6 +757,116 @@ describe("the key queue (§7.1)", () => {
       values: { notes: "b" },
     })
     expect(await second.settled).toMatchObject({ ok: true })
+    await settle()
+    // Відмова `title` лишається в журналі й у рядку, доки користувач не діє.
+    expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
+      [first.id, "failed"],
+    ])
+    const view = shown(rowOf(card))
+    expect(view).toMatchObject({
+      state: "failed",
+      values: { title: "t1", notes: "b" },
+      mutation: { id: first.id, state: "failed" },
+    })
+    expect(Object.keys(view.mutation!).sort()).toEqual([
+      "cancel",
+      "error",
+      "id",
+      "retry",
+      "state",
+    ])
+    view.mutation!.cancel!()
+    expect(h.inspect.mutations()).toEqual([])
+  })
+
+  it("the stored version only when every changed field has a checked cell: a field without one sends the caller's version (Р-338-3)", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    h.core.update(
+      TASK,
+      K,
+      { title: "b", status: "Closed" },
+      { expectedVersion: version }
+    )
+    h.port.release()
+    await settle()
+    expect(await first.settled).toMatchObject({ ok: true })
+    // `title` звірено з рядком першої, `status` клітинки не має.
+    expect(ops(h).map((op) => op.expectedVersion)).toEqual([version, version])
+    h.port.release()
+    await settle()
+  })
+
+  it("a stale lazy cell is not checked: the caller's version (Р-338-3)", async () => {
+    const h = harness()
+    seed(h.fake, 1, 1)
+    const list = h.core.view({ kind: "keys", object: TASK, keys: [K] })
+    watch(list)
+    // Картка дочитує ліниве поле й звільняється: його версія лишається старою.
+    const card = cardOf(h.core)
+    const unsubscribe = card.subscribe(() => {})
+    await settle()
+    unsubscribe()
+    const version = shown(rowOf(list)).version
+    h.fake.edit(TASK, K, { title: "theirs" })
+    list.refresh()
+    await settle()
+    const stored = shown(rowOf(list))
+    expect(stored.version).toBeGreaterThan(version)
+    expect(stored.values.notes).toBe("body 1")
+    expect(stored.staleFields).toEqual(["notes"])
+    h.port.hold = true
+    h.port.refuse = { code: "command.busy" }
+    h.core.update(
+      TASK,
+      K,
+      { notes: "body 1" },
+      { expectedVersion: stored.version }
+    )
+    h.core.update(TASK, K, { notes: "mine" }, { expectedVersion: version })
+    h.port.release()
+    await settle()
+    h.port.refuse = undefined
+    expect(ops(h)[1]).toMatchObject({
+      expectedVersion: version,
+      values: { notes: "mine" },
+    })
+    h.port.release()
+    await settle()
+  })
+
+  it("a hidden row is no confirmed base: its cells are not checked (Р-338-3)", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    holdReads(h.fake)
+    h.port.hold = true
+    h.port.refuse = { code: "command.busy" }
+    h.core.update(TASK, K, { title: "a" }, { expectedVersion: version })
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version }
+    )
+    h.core.commit((w) => w.hide(TASK, [K]), h.core.token())
+    h.port.release()
+    await settle()
+    h.port.refuse = undefined
+    // Значення сховано: передперевірки немає, звіряє сервер.
+    expect(h.port.runs).toBe(2)
+    expect(ops(h)[1]).toMatchObject({ expectedVersion: version })
+    h.port.release()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(await second.settled).toMatchObject({ ok: true })
   })
 
   it("removed erases every mutation of the queue; the erased one never starts (І6)", async () => {
@@ -768,17 +890,15 @@ describe("the key queue (§7.1)", () => {
     card.refresh()
     await settle()
     expect(rowOf(card).state).toBe("removed")
+    // Запис, що ще не стартував, виходить з журналу й осідає `failed`
+    // з `data.mutation-erased`; спроба в польоті лишається без значень.
     expect(h.inspect.mutations().map((m) => [m.id, m.erased])).toEqual([
       [first.id, true],
-      [second.id, true],
     ])
+    await erasedWith(second)
     h.port.release()
     await settle()
     await first.settled
-    expect(await second.settled).toEqual({
-      ok: false,
-      error: { code: "command.conflict", reason: "fields" },
-    })
     expect(h.port.runs).toBe(1)
   })
 
@@ -803,14 +923,11 @@ describe("the key queue (§7.1)", () => {
     h.core.commit((w) => w.purge(TASK, { scope: S }), h.core.token())
     expect(h.inspect.mutations().map((m) => [m.id, m.erased])).toEqual([
       [first.id, true],
-      [second.id, true],
     ])
+    await erasedWith(second)
     h.port.release()
     await settle()
-    expect(await second.settled).toMatchObject({
-      ok: false,
-      error: { code: "command.conflict" },
-    })
+    await first.settled
     expect(h.port.runs).toBe(1)
   })
 
