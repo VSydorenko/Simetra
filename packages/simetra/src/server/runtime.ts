@@ -356,9 +356,9 @@ export interface CommandRuntime {
    * transaction of its own. The origin is checked first: a foreign origin
    * and `inProcess` alike are `command.forbidden` `reason: "origin"`, before
    * the database. Rejects with `CommandFailure` before the database:
-   * `command.invalid` in a catalog without invitations,
-   * `command.unauthenticated` for an invalid session, `command.forbidden`
-   * for an anonymous session or one with the `act` claim,
+   * `command.invalid` in a catalog without invitations, `command.forbidden`
+   * for a session without a user (invalid, no `sub`), an anonymous one or
+   * one with the `act` claim,
    * `invitation.invalid` for a secret that is not 43 base64url characters.
    * The database answer is committed whatever it is, then mapped: an unknown,
    * expired, used or changed secret alike — `invitation.invalid`;
@@ -941,11 +941,26 @@ async function acceptInvitation(
   }
   rejectNested()
   requireInvitations(state)
-  if (checkedKind(state.catalog.provider, session) === "anonymous") {
+  // Спека §5: сесія без користувача (недійсна, без `sub`), анонімна чи з
+  // `act` — одна відмова `command.forbidden` до бази; агент від імені
+  // користувача не приймає, і база перевіряє те саме.
+  let kind: ReturnType<typeof sessionKind>
+  let claims: string
+  try {
+    kind = sessionKind(state.catalog.provider, session)
+    claims = claimsOf(session)
+  } catch (error) {
+    // Claims, читання яких кидає, — збій викликача, а не відмова сесії.
+    if (
+      error instanceof CommandFailure &&
+      error.error.code !== "command.unauthenticated"
+    )
+      throw error
+    if (!(error instanceof CommandFailure)) throw new CommandFailure(INTERNAL)
     throw new CommandFailure(FORBIDDEN)
   }
-  // Агент від імені користувача не приймає: база перевіряє те саме.
-  if (hasActClaim(claimsOf(session))) throw new CommandFailure(FORBIDDEN)
+  if (kind !== "user" || hasActClaim(claims))
+    throw new CommandFailure(FORBIDDEN)
   // Форма секрету — та сама схема T0, що й рядок видачі.
   if (!invitationIssueSchema.shape.secret.safeParse(secret).success) {
     throw new CommandFailure({ code: "invitation.invalid" })

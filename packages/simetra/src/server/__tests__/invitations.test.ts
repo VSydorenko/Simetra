@@ -186,6 +186,36 @@ describe("the issue phase", () => {
     expect(db.calls).toEqual([])
   })
 
+  // Хук — довірений код (спека прав §5.3): у сесії без `act` він може
+  // видати запрошення через `ctx.run`; секрет — у рядку його фази й ніде
+  // більше: ні в журналі рантайму, ні в результаті чи `changes` пакета.
+  it("ctx.run of an issue in a session without act: the secret reaches only the hook", async () => {
+    fixedSecret()
+    const seen: unknown[] = []
+    const { runtime, log } = await setupInvitations(undefined, {
+      objectModules: {
+        "Catalog.Client": {
+          async beforeWrite({ ctx, draft }) {
+            seen.push(await ctx.run(issue))
+            return draft
+          },
+        },
+      },
+    })
+    const result = await runtime.run(session, create)
+    expect(seen).toEqual([{ secret: SECRET.text, expiresAt: EXPIRES }])
+    expect(result.changes.map((c) => c.object)).toEqual([CLIENT])
+    expect(
+      leaksSecret(
+        [
+          inspect(result, { depth: 10 }),
+          inspect(log.mock.calls, { depth: 10 }),
+        ].join("\n"),
+        [SECRET]
+      )
+    ).toBe(false)
+  })
+
   it("refuses ctx.run of an issue in a session with act before the issue core", async () => {
     const { db, runtime } = await setupInvitations(undefined, {
       objectModules: {
@@ -515,7 +545,14 @@ describe("acceptInvitation", () => {
       "a session without its anonymous claim",
       { sub: "user-1" },
       SECRET.text,
-      { code: "command.unauthenticated" },
+      { code: "command.forbidden" },
+    ],
+    // Спека §5: сесія без користувача — та сама відмова, що й анонімна.
+    [
+      "a session without sub",
+      { role: "authenticated", is_anonymous: false },
+      SECRET.text,
+      { code: "command.forbidden" },
     ],
     [
       "a short secret",
@@ -537,6 +574,69 @@ describe("acceptInvitation", () => {
       )
     ).toEqual(error)
     expect(db.calls).toEqual([])
+  })
+
+  // І13: походження — першим. Кожна інша відмова до бази (каталог без
+  // запрошень, анонім, коротка форма секрету) спрацювала б і без нього, тож
+  // лише порядок дає `origin`.
+  it.each<[string, RequestOrigin]>([
+    ["a foreign origin", { ...SAME_ORIGIN, origin: "https://evil.example" }],
+    ["an in-process call", { inProcess: true }],
+  ])("%s is refused by origin before any other refusal", async (_, origin) => {
+    const { db, runtime } = await setup(answered(ACCEPTED), {
+      catalog: rootCatalog,
+    })
+    expect(
+      await failureOf(
+        runtime.acceptInvitation(
+          { ...session, is_anonymous: true },
+          "short",
+          origin
+        )
+      )
+    ).toEqual({ code: "command.forbidden", reason: "origin" })
+    expect(db.calls).toEqual([])
+  })
+
+  // Повтор на серіалізації: спроба з відмовою відкочується разом зі своїм
+  // рядком журналу, фіксується лише остання (спека §5, §6).
+  it("retries a serialization failure: the first attempt rolls back, the second commits", async () => {
+    let calls = 0
+    const { db, runtime, log } = await setupInvitations((text) => {
+      if (!text.includes("invitation_accept")) return undefined
+      calls += 1
+      return calls === 1
+        ? {
+            error: Object.assign(new Error("could not serialize access"), {
+              code: "40001",
+            }),
+          }
+        : answered({ outcome: "failed", reason: "unknown" })(text, [])
+    })
+    expect(
+      await failureOf(
+        runtime.acceptInvitation(session, SECRET.text, SAME_ORIGIN)
+      )
+    ).toEqual({ code: "invitation.invalid" })
+    expect(db.calls).toEqual([
+      { connect: true },
+      BEGIN,
+      commandClaims(),
+      ROLE,
+      acceptCall(),
+      ROLLBACK,
+      { release: false },
+      { connect: true },
+      BEGIN,
+      commandClaims(),
+      ROLE,
+      acceptCall(),
+      COMMIT,
+      { release: false },
+    ])
+    expect(leaksSecret(inspect(log.mock.calls, { depth: 10 }), [SECRET])).toBe(
+      false
+    )
   })
 
   it("a catalog without invitations is command.invalid", async () => {
