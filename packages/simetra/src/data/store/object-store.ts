@@ -127,6 +127,27 @@ export interface RowEntry {
 }
 
 /**
+ * «Рядок підтверджено» (P4-B spec §6.2, §7.1): the stored row is a confirmed
+ * base — it has values (not `removed`), they are not hidden, no version-epoch
+ * switch left it unproved (`stale.epoch`), and its version belongs to the
+ * current epoch (`current` — `session.versions.current()`). The one predicate
+ * a write base and the write predicate take.
+ */
+export function rowConfirmed(
+  e: RowEntry | undefined,
+  current: string | null
+): e is RowEntry & { row: ServerRow } {
+  return (
+    e !== undefined &&
+    e.row !== undefined &&
+    e.removed === undefined &&
+    e.stale.hidden === undefined &&
+    e.stale.epoch === undefined &&
+    !differentEpochs(e.versionEpoch, current)
+  )
+}
+
+/**
  * A lazy field read with an older row version, or in another version epoch
  * (versions of different epochs are not ordered); a field never read counts
  * as older.

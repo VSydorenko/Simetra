@@ -1683,27 +1683,54 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     }
   })
 
-  it("a changed field without a base cell: no expectedValues, the caller's version", async () => {
-    const h = harness()
+  it("baseValues must cover every given field: a TypeError before the journal and the transport", async () => {
+    const h = beforeWrite()
+    const { card } = await mounted(h)
+    const v2 = h.fake.edit(TASK, K, { title: "theirs" })
+    expect(() =>
+      h.core.update(
+        TASK,
+        K,
+        { title: "a", notes: "x" },
+        { expectedVersion: v2, baseValues: { title: "t1" } }
+      )
+    ).toThrow(
+      new TypeError("update: baseValues must cover every changed field")
+    )
+    await settle()
+    expect(h.port.runs).toBe(0)
+    expect(h.inspect.mutations()).toEqual([])
+    expect(rowOf(card)).not.toHaveProperty("mutation")
+    expect(h.fake.row(TASK, K)!.values.title).toBe("theirs")
+  })
+
+  it("beforeWrite: a stored row the version-epoch switch left unproved is no base — the start re-read checks it (G1)", async () => {
+    const h = beforeWrite()
     const { version } = await mounted(h)
-    h.fake.edit(TASK, K, { notes: "theirs" })
+    // Сесія переходить у нову епоху версій читанням іншого ключа.
+    h.fake.insert(TASK, taskValues(2))
+    const other = h.core.view({ kind: "keys", object: TASK, keys: [key(2)] })
+    watch(other)
+    await settle()
+    h.fake.epoch = OTHER_EPOCH
+    other.refresh()
+    await settle()
+    expect(h.inspect.versionEpochs().current).toBe(OTHER_EPOCH)
+    // Відновлення бази: той самий номер версії, інші значення.
+    const server = h.fake.row(TASK, K)!
+    ;(server.values as Record<string, unknown>).title = "theirs"
+    expect(h.fake.row(TASK, K)!.version).toBe(version)
     const m = h.core.update(
       TASK,
       K,
-      { title: "a", notes: "x" },
+      { title: "a" },
       { expectedVersion: version, baseValues: { title: "t1" } }
     )
-    await m.settled
-    expect(ops(h)).toHaveLength(1)
-    expect(ops(h)[0]).not.toHaveProperty("expectedValues")
-    expect(ops(h)[0]).toMatchObject({
-      expectedVersion: version,
-      values: { title: "a", notes: "x" },
-    })
-    expect(await m.settled).toMatchObject({
-      ok: false,
-      error: { code: "command.conflict", reason: "version" },
-    })
+    expect(await m.settled).toEqual({ ok: false, error: conflict })
+    await settle()
+    expect(h.port.runs).toBe(0)
+    expect(h.fake.row(TASK, K)!.values.title).toBe("theirs")
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 })
 
@@ -2052,7 +2079,7 @@ describe("past the discard bound a write still settles and frees the key", () =>
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 
-  it("the re-read of the version-path retry", async () => {
+  it("a write with baseValues over a row the epoch switch left unproved: the start re-read settles it, nothing sent", async () => {
     const h = harness(undefined, { beforeWrite: [TASK] })
     const { version } = await pastBound(h)
     h.fake.edit(TASK, K, { notes: "theirs" })
@@ -2065,11 +2092,11 @@ describe("past the discard bound a write still settles and frees the key", () =>
     let result: unknown
     void m.settled.then((r) => (result = r))
     await settle()
-    expect(result).toMatchObject({
+    expect(result).toEqual({
       ok: false,
-      error: { code: "command.conflict", reason: "version" },
+      error: { code: "command.unavailable" },
     })
-    expect(h.port.runs).toBe(1)
+    expect(h.port.runs).toBe(0)
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 

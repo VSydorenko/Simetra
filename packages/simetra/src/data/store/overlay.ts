@@ -10,7 +10,7 @@ import { closedError, closedMutation, nextMutationId } from "./closed-mutation"
 import { NO_DEFECTS, type Defects } from "./defects"
 import { heldEpoch, keyId, pairId } from "./epoch"
 import type { ObjectState } from "./forms"
-import { lazyFieldStale, type RowEntry } from "./object-store"
+import { lazyFieldStale, rowConfirmed, type RowEntry } from "./object-store"
 import type { Session } from "./session"
 import { equalValue, type RowViews } from "./snapshot"
 import type { CoreRunResult, StoreSource } from "./source"
@@ -548,16 +548,14 @@ export function createOverlay(deps: {
   function baseOf(entry: JournalEntry): Base {
     const o = objectOf(entry.object)
     const e = o.rows.get(entry.key)
-    // `removed` рядка не має (`object-store.ts::remove`); прихований рядок
-    // не є підтвердженою базою.
-    const row =
-      e?.row !== undefined && e.stale.hidden === undefined ? e.row : undefined
+    // Базою є лише підтверджений рядок: не `removed`, не прихований, не
+    // залишений перемиканням епохи версій без доказу.
+    if (!rowConfirmed(e, session.versions.current()))
+      return against(entry, undefined, () => false)
     return against(
       entry,
-      row === undefined
-        ? undefined
-        : { values: row.values, version: e!.version },
-      (field) => !o.lazyFields.includes(field) || !lazyFieldStale(e!, field)
+      { values: e.row.values, version: e.version },
+      (field) => !o.lazyFields.includes(field) || !lazyFieldStale(e, field)
     )
   }
 
@@ -806,8 +804,9 @@ export function createOverlay(deps: {
   /**
    * The one retry of the version path (§7.1 «Конфлікт», Р-338-6): the key is
    * re-read by key — the card form for a lazy field — and in the `commit`
-   * that settles the re-read the cells are checked against the stored row
-   * as at a start. Every cell checked and equal to a row of another version
+   * that settles the re-read the cells are checked against the row the
+   * re-read answered (not the store, so a key without an owner too). Every
+   * cell checked and equal to a row of another version
    * — the same attempt goes once more with that version and only its
    * changed fields; otherwise it settles `conflict` with the refusal. The
    * mutation stays `pending` meanwhile, the attempt holds the key.
@@ -1166,6 +1165,13 @@ export function createOverlay(deps: {
         throw new TypeError(`update: ${object} has no such attribute`)
       const baseValues = (options as Partial<UpdateOptions>).baseValues
       const based = baseValues !== undefined
+      // Поле без клітинки не звірити й не покласти в `expectedValues`: така
+      // база — помилка викликача, до журналу й транспорту.
+      if (
+        based &&
+        !Object.keys(values).every((f) => Object.hasOwn(baseValues, f))
+      )
+        throw new TypeError("update: baseValues must cover every changed field")
       const from = new Map<string, JournalEntry>()
       const all = cellsOf(queueOf(object, key), values, baseValues, from)
       // Локальний `noop` (§7.1): поле, рівне своїй клітинці, не йде на

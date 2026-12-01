@@ -1748,6 +1748,10 @@ export async function rereadKey(
   }
   // Відмова шлюзу — теж наслідок для запитувача (спека ядра §5.3): без нього
   // спроба запису, що чекає перечитування, не осіла б і тримала б ключ.
+  // Вихід захисний і нині недосяжний: K4 (`write-confirm`) допускає
+  // `stale-object` і `discard-bound` перевизначеннями `sync/admission.ts`
+  // (пізня відмова, рядок 8 §5.14), відмовляє лише `closed`, а закриття
+  // осідає спроби саме. Він тримає запитувача, коли таблиця зміниться.
   if (!isPermit(admitted)) {
     const refused: RereadOutcome =
       "refused" in admitted && admitted.refused === "discard-bound"
