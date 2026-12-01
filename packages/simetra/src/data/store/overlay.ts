@@ -121,7 +121,11 @@ export interface JournalInspection {
   readonly erased: boolean
 }
 
-/** One attempt of a mutation: one `run` (§7.1). */
+/**
+ * One attempt of a mutation: one `run` (§7.1), plus at most one more after
+ * a version refusal (the retry of the version path, Р-338-6) under the same
+ * id and `settled`.
+ */
 interface Attempt {
   readonly id: string
   /** The session epoch at the start: tombstones and marks compare to it. */

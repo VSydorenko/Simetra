@@ -1620,6 +1620,62 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
     })
   })
 
+  /** A version refusal whose retry re-read is held; the row then goes `removed`. */
+  async function removedDuringRetry() {
+    const h = beforeWrite()
+    const { card, version } = await mounted(h)
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    h.fake.hold = (read) => isKeys(read)
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await settle()
+    expect(h.port.runs).toBe(1)
+    h.fake.setVisibleScopes([])
+    card.refresh()
+    await settle()
+    expect(rowOf(card)).toMatchObject({
+      state: "removed",
+      mutation: { id: m.id, state: "pending" },
+    })
+    const deliver = async () => {
+      h.fake.hold = undefined
+      h.fake.deliverAll()
+      await settle()
+    }
+    return { h, card, m, deliver }
+  }
+
+  it("a cancel during the retry re-read settles the refusal and frees the key; no second run", async () => {
+    const { h, card, m, deliver } = await removedDuringRetry()
+    rowOf(card).mutation!.cancel!()
+    expect(h.inspect.mutations()).toEqual([])
+    await deliver()
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: versionRefusal,
+    })
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    expect(h.port.runs).toBe(1)
+  })
+
+  it("values erased during the retry re-read: conflict, no second run", async () => {
+    const { h, m, deliver } = await removedDuringRetry()
+    await deliver()
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: versionRefusal,
+    })
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: m.id, state: "conflict", erased: true },
+    ])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    expect(h.port.runs).toBe(1)
+  })
+
   it("without baseValues a version refusal is a conflict without a retry", async () => {
     const h = beforeWrite()
     const { version } = await mounted(h)
