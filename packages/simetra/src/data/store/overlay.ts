@@ -474,7 +474,8 @@ export function createOverlay(deps: {
 
   /**
    * The base of an attempt at its start (§7.1 «База — клітинки й версія»):
-   * every inherited cell against the confirmed row of the store. A cell not
+   * every cell — inherited or the caller's — against the confirmed row of
+   * the store. A cell not
    * equal to it — `diverged`. The version is the stored one only when every
    * changed field has a cell checked against the row of that version
    * (`checked`); a lazy field absent or stale, a hidden or missing row
