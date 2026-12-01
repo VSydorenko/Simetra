@@ -3563,7 +3563,8 @@ sha-256 (WebCrypto) канонічного JSON знімка, hex; каноні�
 кортежів перед відбитком, незалежне від колації бази), а відбиток покриває всі
 поля, зокрема `members` і `dimensionValues` (`truncated` і `digest` — коли
 є). Анонім (сесія з роллю читання `anonymous` профілю) дістає `{ userId: null,
-scopeSets: [], rights: [], members: [], dimensionValues: [] }` без звернення до
+scopeSets: [], rights: [], members: [], dimensionValues: [],
+heldContainers: [] }` без звернення до
 бази, і `rightsVersion` — відбиток саме цього значення (схема знімка сувора:
 порожні масиви обов'язкові); недійсна сесія чи анонім у
 проєкті без анонімної ролі читання — `command.unauthenticated` на весь пакет,
