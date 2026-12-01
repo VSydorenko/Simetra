@@ -52,7 +52,7 @@ const RIGHTS_FIELDS = [
 /**
  * Генератор `rights_client_snapshot()` (P4-B spec §9.1): факти поточного
  * користувача для клієнта — `{ userId, scopeSets, rights, members,
- * dimensionValues }`. `SECURITY
+ * heldContainers, dimensionValues }`. `SECURITY
  * INVOKER`: кличе лише публічні функції фактів, які роль запиту вже
  * виконує, тож нової definer-поверхні немає. Там, де є функції прав.
  */
@@ -127,6 +127,33 @@ function dimensionValuesQuery(dimensions: readonly string[]): string {
   ].join("\n")
 }
 
+/**
+ * Мої контейнери (`rights_container_held(<мітка>)`, спека прав контейнера
+ * §1): по виклику на мітку кожного контейнерного об'єкта контракту, з тієї
+ * самої функції, що й предикат неявного читання, тож клієнт судить рядок
+ * контейнера тим самим фактом, що й база. Порядок — `object, container`:
+ * функція дає контейнер раз (`DISTINCT`), тож пара — повний кортеж.
+ */
+function heldContainersQuery(
+  rights: ClientSnapshotInput["contracts"]["rights"]
+): string {
+  const labels = rights
+    .filter((c) => c.container === true)
+    .map((c) => c.kindLabel)
+    .sort(compareStrings)
+  if (labels.length === 0) return "'[]'::jsonb"
+  const held = labels.map(
+    (label) =>
+      `SELECT ${sqlLiteral(label)}::text AS object, c.container, c.scope FROM ${call(RIGHTS_FUNCTIONS.containerHeld, [sqlLiteral(label)])} c`
+  )
+  return [
+    "COALESCE((SELECT jsonb_agg(",
+    "      jsonb_build_object('object', h.object, 'container', h.container, 'scope', h.scope)",
+    "      ORDER BY h.object, h.container)",
+    `    FROM (${held.join(" UNION ALL ")}) h), '[]'::jsonb)`,
+  ].join("\n")
+}
+
 /** Мої скоупи (`rights_my_scopes()`): вид, скоуп і мій учасник. */
 const MEMBERS = [
   "COALESCE((SELECT jsonb_agg(",
@@ -156,7 +183,7 @@ function snapshotFunction(contracts: ClientSnapshotInput["contracts"]): string {
     "BEGIN",
     `  v_user := ${CURRENT_USER};`,
     "  IF v_user IS NULL THEN",
-    "    RETURN jsonb_build_object('userId', NULL, 'scopeSets', '[]'::jsonb, 'rights', '[]'::jsonb, 'members', '[]'::jsonb, 'dimensionValues', '[]'::jsonb);",
+    "    RETURN jsonb_build_object('userId', NULL, 'scopeSets', '[]'::jsonb, 'rights', '[]'::jsonb, 'members', '[]'::jsonb, 'heldContainers', '[]'::jsonb, 'dimensionValues', '[]'::jsonb);",
     "  END IF;",
     "  RETURN jsonb_build_object(",
     "    'userId', v_user,",
@@ -164,6 +191,7 @@ function snapshotFunction(contracts: ClientSnapshotInput["contracts"]): string {
     `    'rights', COALESCE((SELECT jsonb_agg(jsonb_build_object(${row}) ORDER BY ${order})`,
     `      FROM ${call(RIGHTS_FUNCTIONS.mine)} m), '[]'::jsonb),`,
     `    'members', ${MEMBERS},`,
+    `    'heldContainers', ${heldContainersQuery(contracts.rights)},`,
     `    'dimensionValues', ${dimensionValuesQuery(contractDimensions(contracts.rights))});`,
     "END",
   ].join("\n")

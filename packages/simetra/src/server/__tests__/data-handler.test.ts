@@ -115,6 +115,7 @@ const SNAPSHOT = {
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 }
 /** Відповідь функції знімка прав — для кейсів частини `rights`. */

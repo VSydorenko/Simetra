@@ -53,6 +53,7 @@ async function open() {
     scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
     rights: [read],
     members: [],
+    heldContainers: [],
     dimensionValues: [],
   }
   h.fake.rightsVersion = "1".repeat(64)

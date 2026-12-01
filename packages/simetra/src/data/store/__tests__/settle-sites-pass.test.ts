@@ -397,6 +397,7 @@ describe("the signal receiver point settles through the pass", () => {
         },
       ],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     }
     h.fake.rightsVersion = "1".repeat(64)

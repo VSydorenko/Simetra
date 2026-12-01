@@ -115,6 +115,7 @@ function harness(scopes: readonly string[] = [S]) {
       },
     ],
     members: [],
+    heldContainers: [],
     dimensionValues: [],
   }
   h.fake.rightsVersion = "1".repeat(64)
@@ -750,6 +751,7 @@ describe("a refused connection closes the runtime", () => {
       scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
       rights: [read(S)],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     }
     fake.rightsVersion = "1".repeat(64)
@@ -1104,6 +1106,7 @@ describe("held and released channels (liveness, R-a…R-c)", () => {
     scopeSets: scopeSets.map((scope) => ({ scopeKind: SCOPE_KIND_ID, scope })),
     rights: reads.map(read),
     members: [],
+    heldContainers: [],
     dimensionValues: [],
   })
   let version = 2

@@ -94,6 +94,7 @@ function harness(
     scopeSets: scopes.map((scope) => ({ scopeKind: SCOPE_KIND_ID, scope })),
     rights: scopes.map((scope) => ({ ...read, scope })),
     members: [],
+    heldContainers: [],
     dimensionValues: [],
   }
   h.fake.rightsVersion = "1".repeat(64)
@@ -319,6 +320,7 @@ describe("budget: keys and objects of one batch", () => {
         scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
         rights: entries.map((e) => ({ ...read, object: e.kindLabel })),
         members: [],
+        heldContainers: [],
         dimensionValues: [],
       }
       h.fake.rightsVersion = "1".repeat(64)
@@ -734,6 +736,7 @@ describe("flow control", () => {
       scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
       rights: entries.map((e) => ({ ...read, object: e.kindLabel })),
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     }
     h.fake.rightsVersion = "1".repeat(64)

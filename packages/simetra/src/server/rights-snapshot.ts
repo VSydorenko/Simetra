@@ -24,6 +24,7 @@ export const ANONYMOUS_SNAPSHOT: RightsSnapshot = Object.freeze({
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 })
 
@@ -89,6 +90,13 @@ export function canonicalSnapshot(snapshot: RightsSnapshot): RightsSnapshot {
       scopeKind: m.scopeKind,
       scope: m.scope,
       member: m.member,
+    })),
+    heldContainers: byKey(snapshot.heldContainers, (h) =>
+      tupleKey(h.object, h.container, h.scope)
+    ).map((h) => ({
+      object: h.object,
+      container: h.container,
+      scope: h.scope,
     })),
     dimensionValues: byKey(snapshot.dimensionValues, (d) =>
       tupleKey(d.dimension)

@@ -186,7 +186,7 @@
 
 ### Задача 9. Знімок клієнта й обчислювач T4
 
-- **Файли:** `compiler/rights/client-snapshot.ts` (Р-К1-9), `model/runtime/rights-snapshot.ts`, `data/store/rights.ts` (`readAllowed` за Р-К1-2; `readNarrowed` — зниклий запис `heldContainers` при дозволеній парі є звуженням; `canSubscribe` не змінюється), `test/db/rights-predicates.support.ts` (контейнерний об'єкт і роль без грантів у фікстурі еквівалентності), `test/db/rights-client-snapshot.*`
+- **Файли:** `compiler/rights/client-snapshot.ts` (Р-К1-9), `model/runtime/rights-snapshot.ts`, `server/rights-snapshot.ts` (канонічна форма для `rightsVersion` і анонімний знімок), `data/store/rights.ts` (`readAllowed` за Р-К1-2; `readNarrowed` — зниклий запис `heldContainers` при дозволеній парі є звуженням; `canSubscribe` не змінюється), `test/db/rights-predicates.support.ts` (контейнерний об'єкт і роль без грантів у фікстурі еквівалентності), `test/db/rights-client-snapshot.*`
 - **Готово, коли:** unit T4: пара контейнера читабельна лише з записом свого скоупу; І15; `rightsVersion` стабільний за порядком. DB: `readAllowed equals a visible fixture row` зелений для власника ролі без грантів; поле в знімку анонімної сесії — `[]`
 - **Після:** SK-3 Г злито; 8
 - **Команда:** `run-tests unit --changed`; `run-tests db --filter rights-predicates`; `run-tests db --filter rights-client-snapshot`

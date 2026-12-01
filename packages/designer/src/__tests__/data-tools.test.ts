@@ -129,6 +129,7 @@ function answer(text: string, appliedHash = hash): Answer {
             scopeSets: [],
             rights: [],
             members: [],
+            heldContainers: [],
             dimensionValues: [],
           }),
         },
