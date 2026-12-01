@@ -100,6 +100,8 @@ const ROLES = {
   spaceBoards: uuid(7680),
   /** Роль дошки з читанням карток — і нічого на самій дошці. */
   boardCards: uuid(7681),
+  /** Роль простору з читанням усього, що прив'язане до простору (селектор). */
+  spaceReader: uuid(7686),
 }
 const TASK = ["Document", "Task"] as const
 const COMMENT = ["Catalog", "TaskComment"] as const
@@ -290,14 +292,24 @@ async function chainModel(): Promise<CompiledModel> {
           { container: SPACE },
           { grants: [grant(objects(["Catalog", "Board"]), ["read"], "any")] }
         ),
+        // Селектор `withAction` бере лише види, прив'язані до контейнера ролі,
+        // за ланцюжком стадії 3 і без діагностики на решті: якби ланцюжок ішов
+        // крізь дошку, картка потрапила б до цієї ролі мовчки — тест читання
+        // карток це ловить, а не компіляція фікстури.
+        [ROLE_FILE("SpaceReader")]: role(
+          ROLES.spaceReader,
+          "SpaceReader",
+          { container: SPACE },
+          { grants: [grant({ withAction: "read" }, ["read"], "any")] }
+        ),
         // Без гранту на дошку: рядок дошки читається лише неявно (as_container).
+        // Селектор, а не явний список: явний грант на картку мутація ланцюжка
+        // відхилила б ще в компіляції, і DB-асерція не мала б шансу почервоніти.
         [ROLE_FILE("BoardCards")]: role(
           ROLES.boardCards,
           "BoardCards",
           { container: BOARD },
-          {
-            grants: [grant(objects(["Catalog", "BoardCard"]), ["read"], "any")],
-          }
+          { grants: [grant({ withAction: "read" }, ["read"], "any")] }
         ),
         [ROLE_FILE("TaskOwn")]: role(
           ROLES.taskOwn,
@@ -484,6 +496,7 @@ beforeAll(async () => {
       ],
       spaceBoards: [[ROLES.spaceBoards, "S1"]],
       boardCards: [[ROLES.boardCards, "B1"]],
+      spaceReader: [[ROLES.spaceReader, "S1"]],
     }
     for (const [user, assignments] of Object.entries(actors)) {
       ids[user] = await signUp(client)
@@ -598,6 +611,15 @@ describe("a chain of container bindings", () => {
     const cards = ["KB1", "KB1b", "KB2"]
     expect(await reads("spaceBoards", BOARD_CARD_TABLE, cards)).toEqual([])
     expect(await reads("lead", BOARD_CARD_TABLE, cards)).toEqual([])
+    // Роль простору з читанням кожного прив'язаного до простору виду читає
+    // дошки й коментарі свого простору, а картки — жодної.
+    expect(
+      await reads("spaceReader", BOARD_TABLE, ["B1", "B1b", "B2"])
+    ).toEqual(keys("B1", "B1b"))
+    expect(await reads("spaceReader", "task_comment", ["C1", "C2"])).toEqual(
+      keys("C1")
+    )
+    expect(await reads("spaceReader", BOARD_CARD_TABLE, cards)).toEqual([])
     expect(await reads("boardCards", BOARD_CARD_TABLE, cards)).toEqual(
       keys("KB1")
     )
