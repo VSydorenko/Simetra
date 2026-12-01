@@ -190,12 +190,13 @@ export interface CoreSession {
    */
   commit(fn: (writer: Writer) => void, token: GenerationToken): boolean
   /**
-   * Starts an `update` with the `await` policy (P4-B spec §7.1): one mutation per key in the journal, one `run`. Throws
+   * Starts an `update` with the `await` policy (P4-B spec §7.1): mutations
+   * of one key go one `run` at a time through the key queue. Throws
    * synchronously, before the journal and the transport, only for a caller
    * error: `TypeError` for a name outside the catalog, `DataError`
-   * `data.version-required`. `data.mutation-pending` (the key has a
-   * `pending` mutation) and `data.journal-full` settle the mutation failed
-   * with that `DataError`. After `close` it settles with the close reason.
+   * `data.version-required`. `data.journal-full` settles the mutation
+   * failed with that `DataError`. After `close` it settles with the close
+   * reason.
    */
   update(
     object: ObjectName,
@@ -483,8 +484,10 @@ export interface CoreInspection {
    * targets (the catalog version; the rights snapshot with `rightsSnapshot`).
    */
   sync(): readonly SyncState[]
-  /** The mutations in the journal of own mutations. */
+  /** The mutations in the journal of own mutations, each key queue in order. */
   mutations(): JournalInspection[]
+  /** Whether an attempt holds the key: a new mutation of it waits in its queue. */
+  keyBusy(object: ObjectName, key: Key): boolean
   /** The plans the scheduler made (calls of one turn merge into one). */
   schedulerPlans(): number
   /** The earliest due time the scheduler would plan; `undefined` — no target. */
@@ -2962,6 +2965,7 @@ export function createCore(options: {
     },
     sync: syncState,
     mutations: () => overlay.entries(),
+    keyBusy: (object, key) => overlay.keyBusy(object, key),
     schedulerPlans: () => scheduler.plans(),
     schedulerDueAt: schedulerDue,
     scheduledDue: () =>

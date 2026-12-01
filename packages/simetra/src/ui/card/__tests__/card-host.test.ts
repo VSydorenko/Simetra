@@ -597,6 +597,8 @@ describe("useCardDraft — запис", () => {
     expect(o.frames.length).toBe(before + 1)
     expect(input(o.c, "title")?.value).toBe("theirs")
     expect(draftState(o.c)).toBe("idle")
+    // Знято саму мутацію в журналі, а не лише чернетку.
+    expect(card(o.c).getAttribute("data-state")).toBe("synced")
     expect(o.blocks.at(-1)).toBe(false)
   })
 
@@ -625,6 +627,7 @@ describe("useCardDraft — запис", () => {
     expect(input(o.c, "title")?.value).toBe("t1")
     expect(input(o.c, "notes")?.value).toBe("body 1")
     expect(draftState(o.c)).toBe("idle")
+    expect(card(o.c).getAttribute("data-state")).toBe("synced")
     expect(o.c.querySelector("[data-field-error]")).toBeNull()
     expect(o.blocks.at(-1)).toBe(false)
   })

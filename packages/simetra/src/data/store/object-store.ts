@@ -127,6 +127,44 @@ export interface RowEntry {
 }
 
 /**
+ * The epoch condition of a base proof (P4-B spec §7.1): the current version
+ * epoch is known (`current` — `session.versions.current()`, not `null`) and
+ * the row's version belongs to it. The one rule for both sources of a base —
+ * the stored row ({@link rowConfirmed}) and the answer of a re-read by key.
+ */
+export function epochProves(
+  versionEpoch: string | null | undefined,
+  current: string | null
+): boolean {
+  return current !== null && versionEpoch === current
+}
+
+/**
+ * «Рядок підтверджено» (P4-B spec §6.2, §7.1), deny by default: the stored
+ * row is a confirmed base only when it has values (not `removed`), they are
+ * not hidden, it carries neither the epoch mark (`stale.epoch`) nor a known
+ * newer version (`stale.minVersion`), the current version epoch is known
+ * (`current` — `session.versions.current()`, not `null`) and the row's
+ * version belongs to it. A known current epoch is a condition of the proof:
+ * after hydration, until an answer carries an epoch, no row is confirmed.
+ * The one predicate a write base and the write predicate take.
+ */
+export function rowConfirmed(
+  e: RowEntry | undefined,
+  current: string | null
+): e is RowEntry & { row: ServerRow } {
+  return (
+    e !== undefined &&
+    e.row !== undefined &&
+    e.removed === undefined &&
+    e.stale.hidden === undefined &&
+    e.stale.epoch === undefined &&
+    e.stale.minVersion === undefined &&
+    epochProves(e.versionEpoch, current)
+  )
+}
+
+/**
  * A lazy field read with an older row version, or in another version epoch
  * (versions of different epochs are not ordered); a field never read counts
  * as older.

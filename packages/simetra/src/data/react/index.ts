@@ -6,6 +6,7 @@ export {
   type UseRowResult,
 } from "./use-row"
 export { useRows, type UseRowsInput, type UseRowsResult } from "./use-rows"
+export { useMutation } from "./use-mutation"
 export { useWriter } from "./use-writer"
 export type { DataWriter } from "../data-writer"
 export type {
@@ -13,6 +14,7 @@ export type {
   Mutation,
   MutationResult,
   MutationState,
+  MutationStatus,
   RowMutation,
   RowState,
   RowView,
