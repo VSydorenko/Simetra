@@ -2,7 +2,7 @@
 // залежність входу: тип фабрики структурний, лише те, що вхід читає.
 import pg from "pg"
 import { PROVIDER_IDENTITY_SOURCES } from "simetra/model"
-import { assertDevelopmentDatabase } from "./development"
+import { assertDevelopmentDatabase, assertLocalHost } from "./development"
 import { TestingError } from "./errors"
 
 /** The session cookie attributes of a Better Auth instance the entry reads. */
@@ -139,6 +139,9 @@ export async function withAuthContext<T>(
   factory: TestingAuthFactory,
   fn: (ctx: TestingAuthContext) => Promise<T>
 ): Promise<T> {
+  // Хост — до пулу: інакше чужий хост отримав би з'єднання з паролем входу
+  // раніше за перевірку на ньому, а `new URL` пулу кинув би рядок з паролем
+  assertLocalHost(url)
   const pool = identityPool(url)
   try {
     await assertIdentityPool(pool)

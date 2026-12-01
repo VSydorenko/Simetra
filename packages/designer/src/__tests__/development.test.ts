@@ -1,6 +1,9 @@
+import { inspect } from "node:util"
+import pg from "pg"
 import type { ApplyDatabase, ApplyTransaction } from "simetra/schema"
 import { describe, expect, it, vi } from "vitest"
 import { runDevCheck } from "../commands/dev-check"
+import { withAuthContext } from "../testing/auth-pool"
 import {
   assertDevelopmentDatabase,
   assertLocalHost,
@@ -157,6 +160,38 @@ describe("developmentApplyDatabase", () => {
     ).rejects.toThrow("transactions only")
     expect(inner.statement).not.toHaveBeenCalled()
   })
+})
+
+describe("withAuthContext", () => {
+  // Другий рядок `URL` не розбирає: відмова має прийти раніше за `new URL`
+  // пулу ідентичності, без пароля в помилці
+  it.each([REMOTE, "postgresql://u:secret@/app?host=db.example.test"])(
+    "refuses %s before the pool connects or the factory runs",
+    async (url) => {
+      const connect = vi
+        .spyOn(pg.Pool.prototype, "connect")
+        .mockImplementation(() =>
+          Promise.reject(new Error("a connection was attempted"))
+        )
+      try {
+        const factory = vi.fn()
+        const fn = vi.fn()
+        let error: unknown
+        try {
+          await withAuthContext(url, factory, fn)
+        } catch (e) {
+          error = e
+        }
+        expect(error).toMatchObject(refusal("testing.not-local"))
+        expect(inspect(error)).not.toContain("secret")
+        expect(connect).not.toHaveBeenCalled()
+        expect(factory).not.toHaveBeenCalled()
+        expect(fn).not.toHaveBeenCalled()
+      } finally {
+        connect.mockRestore()
+      }
+    }
+  )
 })
 
 describe("simetra dev-check --host-only", () => {
