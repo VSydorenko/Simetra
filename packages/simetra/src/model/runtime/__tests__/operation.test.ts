@@ -18,7 +18,7 @@ const OBJECT = { kind: "Catalog", name: "Organization" }
  */
 describe("operationSchema", () => {
   // `envelope.ts` розбирає варіанти за позицією: нові — лише в кінці.
-  it("appends publish and unpublish: earlier variants keep their positions", () => {
+  it("appends publish, unpublish and issueInvitation: earlier variants keep their positions", () => {
     expect(OBJECT_OPERATIONS).toEqual([
       "create",
       "update",
@@ -26,6 +26,7 @@ describe("operationSchema", () => {
       "delete",
       "publish",
       "unpublish",
+      "issueInvitation",
     ])
     expect(operationSchema.options.map((o) => o.shape.action.value)).toEqual([
       "create",
@@ -34,9 +35,35 @@ describe("operationSchema", () => {
       "delete",
       "publish",
       "unpublish",
+      "issueInvitation",
     ])
     expect(OPERATION_EVENTS.publish).toBe("write")
     expect(OPERATION_EVENTS.unpublish).toBe("write")
+    // Видача не змінює рядка: подія запису довідника членства не піднімається.
+    expect(OPERATION_EVENTS.issueInvitation).toBeUndefined()
+  })
+
+  it.each<[string, unknown, boolean]>([
+    ["an id", { action: "issueInvitation", object: OBJECT, id: ID }, true],
+    ["no id", { action: "issueInvitation", object: OBJECT }, false],
+    [
+      "an id that is not a UUID",
+      { action: "issueInvitation", object: OBJECT, id: "x" },
+      false,
+    ],
+    // Рядка операція не змінює: версії й значень вона не приймає.
+    [
+      "a version",
+      { action: "issueInvitation", object: OBJECT, id: ID, expectedVersion: 1 },
+      false,
+    ],
+    [
+      "values",
+      { action: "issueInvitation", object: OBJECT, id: ID, values: {} },
+      false,
+    ],
+  ])("issueInvitation with %s", (_, op, ok) => {
+    expect(operationSchema.safeParse(op).success).toBe(ok)
   })
 
   it.each(["publish", "unpublish"])(

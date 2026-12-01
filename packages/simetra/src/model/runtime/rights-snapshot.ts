@@ -88,3 +88,9 @@ export type RightsValue = z.infer<typeof rightsValueSchema>
  * кличе, а імпортує лише `simetra/model`.
  */
 export const RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME = "rights_client_snapshot"
+
+/**
+ * The function of my scopes in the `simetra` schema (rights spec §5.1): kind,
+ * scope and my member. T1 generates it, T3 reads it for `workspaces`.
+ */
+export const RIGHTS_MY_SCOPES_FUNCTION_NAME = "rights_my_scopes"

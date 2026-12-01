@@ -39,7 +39,10 @@ import { expectClean } from "../../../simetra/test/support"
 const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // Гейт розміру описів `tools/list` (спека designer §3.2). Правило бюджету:
 // колишній бюджет + приріст × 1,05; резерв — дубль мапінгу без `$defs`.
-// Останній замір: опис `data-command` про `id` і скоуп, які підставляє
+// Останній замір: операція `issueInvitation` (вхід `data-command`) і чотири
+// коди `invitation.*` у переліку кодів помилок: 39985 символів; до цього —
+// 39142 (дерево без зміни): 39182 + ceil((39985 − 39142) × 1,05) = 40068.
+// Раніше: опис `data-command` про `id` і скоуп, які підставляє
 // designer: 38989 символів; до цього — 38888 (дерево без зміни):
 // 39075 + ceil((38989 − 38888) × 1,05) = 39182.
 // Раніше: вхід `objects` у `add` (вид скоупу з коренем і членством
@@ -64,7 +67,7 @@ const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // брати: між замірами каталог міг вирости іншими змінами.
 // Вхід `promote` — 4728 символів із 15120: його визначає
 // структура мапінгу (колонки розгортаються в корені й у кожній ТЧ), а не описи
-const TOOLS_LIST_BUDGET = 39182
+const TOOLS_LIST_BUDGET = 40068
 const clients: Client[] = []
 
 useTmpProjects()

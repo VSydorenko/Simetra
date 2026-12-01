@@ -11,6 +11,7 @@ import {
   type CommandContext,
   type CommandError,
   type Draft,
+  type MetadataRef,
   type ObjectModule,
   type Operation,
   type RuntimeCatalog,
@@ -23,7 +24,7 @@ import {
 import { decodeCoreRow as decodeCore } from "./decode"
 import { refOf, withObject, type ErrorPhase } from "./errors"
 import { callHook, type HookPhase } from "./hook-context"
-import type { z } from "zod"
+import { z } from "zod"
 import {
   decidingIssue,
   ident,
@@ -33,6 +34,7 @@ import {
 } from "./read"
 import type { Statement, Transaction } from "./transaction"
 import { encodeItem } from "./values"
+import { invitationSecretHash, newInvitationSecret } from "./invitation-secret"
 
 /** The catalog entries an operation addresses. */
 interface Target {
@@ -442,6 +444,10 @@ function callOf(
         text: `SELECT ${fn(target)}($1::uuid, $2::bigint) AS r`,
         params: [op.id, String(op.expectedVersion)],
       }
+    // Видачу виконує окрема фаза (`runIssuePhase`, Р-З1-10): сюди вона не
+    // доходить.
+    case "issueInvitation":
+      throw new Error("internal: issueInvitation outside its phase")
   }
 }
 
@@ -672,6 +678,7 @@ export async function runPhase(
 ): Promise<Record<string, unknown>> {
   const found = targetOf(tx.state.catalog, op)
   if ("error" in found) tx.abort(found.error)
+  if (op.action === "issueInvitation") return runIssuePhase(tx, found, op)
   const creation = rootCreateOf(tx.state.catalog, found.object, op)
   if (creation !== undefined) return runRootPhase(tx, found, op, creation)
   const { object } = found
@@ -803,6 +810,56 @@ async function runRootPhase(
   }
   return rootRow.row
 }
+
+/** Рядок ядра видачі: строк дії запису, як його записала база. */
+const issueCoreSchema = z.strictObject({ expiresAt: z.string().min(1) })
+
+/**
+ * Фаза видачі запрошення (спека запрошень §4, Р-З1-10): без хуків довідника
+ * членства, без декодування рядка каталогу, без запису в набір змін і без
+ * сигналу — рядка вона не змінює. Секрет T3 генерує сам; база отримує лише
+ * його хеш, а секрет іде тільки в рядок результату `{ secret, expiresAt }`.
+ * Сесія з `act` — відмова до ядра: секрет ліг би в контекст агента;
+ * `invitation_put` перевіряє те саме ще раз.
+ */
+async function runIssuePhase(
+  tx: Transaction,
+  found: Target,
+  op: PreparedOperation
+): Promise<Record<string, unknown>> {
+  const { object, target } = found
+  if (tx.actClaim) tx.abort(issueForbidden(op.object))
+  const secret = newInvitationSecret()
+  const call: Statement = {
+    text: `SELECT ${fn(target)}($1::uuid, pg_catalog.decode($2, 'hex')) AS r`,
+    params: [op.id, await invitationSecretHash(secret)],
+  }
+  const { rows } = await tx.enqueue(
+    [contextOf(found, op), call],
+    writePhase(object, op)
+  )
+  const text = rows[0]?.r
+  let parsed: ReturnType<typeof issueCoreSchema.safeParse> | undefined
+  try {
+    parsed =
+      typeof text === "string"
+        ? issueCoreSchema.safeParse(JSON.parse(text))
+        : undefined
+  } catch {
+    parsed = undefined
+  }
+  // У журнал аномалії — без відповіді ядра: секрету в ній немає, але й
+  // тексту бази журнал не потребує.
+  if (parsed?.success !== true) coreAnomaly(tx, object)
+  return { secret, expiresAt: parsed.data.expiresAt }
+}
+
+/** Відмова видачі в сесії з claim `act` (спека запрошень §4, крок 2). */
+export const issueForbidden = (object: MetadataRef): CommandError => ({
+  code: "command.forbidden",
+  object: { kind: object.kind, name: object.name },
+  operation: "issueInvitation",
+})
 
 /** Фаза відмови запису: оператори сигналу фази мапляться як її запис. */
 const writePhase = (object: RuntimeObject, op: Operation): ErrorPhase => ({

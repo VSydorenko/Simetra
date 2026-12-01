@@ -6,6 +6,7 @@ import {
   dataRequestSchema,
   encodeRow,
   errorToWire,
+  isInvitationIssue,
   LIMIT_REASONS,
   operationFromWire,
   readPartFromWire,
@@ -13,6 +14,7 @@ import {
   sessionClaimsSchema,
   wireCommandErrorSchema,
   wireReadPartSchema,
+  wireRunResultFor,
   type CatalogEntry,
   type CatalogIndex,
   type CommandError,
@@ -29,7 +31,7 @@ import {
 } from "simetra/model"
 import { z } from "zod"
 import { checkCompatibility } from "./compatibility"
-import { checkRequestOrigin, type RequestOrigin } from "./origin"
+import { originRefused, type RequestOrigin } from "./origin"
 import { decidingIssue, issueReason, operationRefusalPath } from "./read"
 import {
   fitParts,
@@ -69,16 +71,6 @@ const guid = z.guid()
 
 // Ключ ТЧ логічного рядка (`encodeRow`).
 const SECTIONS = "tabularSections"
-
-// Будь-який виняток правила походження — відмова: `origin` без аргументу
-// (нетипізований виклик) чи ворожий об'єкт не мають пропустити запит.
-function originRefused(origin: RequestOrigin, request: unknown): boolean {
-  try {
-    return checkRequestOrigin(origin, request) !== undefined
-  } catch {
-    return true
-  }
-}
 
 /**
  * Запит старого розгортання: тип, якого сервер не знає (окремий `version`,
@@ -450,21 +442,34 @@ export function createDataHandler(
       { fullTabularArrays: true }
     )
     const rows = result.rows.map((row, i) => {
+      // Рядок видачі — не рядок каталогу (спека запрошень §4): секрет іде як
+      // є, без кодека. У дефект — лише опис: рядок несе секрет.
+      if (operations[i]?.action === "issueInvitation") {
+        if (!isInvitationIssue(row)) {
+          throw new Defect("issueInvitation row of a wrong shape")
+        }
+        return row
+      }
       const entry = entryOf(index, operations[i]?.object)
       return encodeRow(entry, runHeader(entry, row))
     })
     const changes = mappedOrRefused(changesToWire(index, result.changes))
     if ("refused" in changes) throw new Defect(changes.refused)
-    return {
-      ok: true,
-      value: fitRunResult(
-        index,
-        operations,
-        { rows, changes: changes.value, epoch: result.epoch },
-        serverHash
-      ),
-      serverHash,
+    const value = fitRunResult(
+      index,
+      operations,
+      { rows, changes: changes.value, epoch: result.epoch },
+      serverHash
+    )
+    // Рядок видачі — на позиції своєї операції й цілий: клієнт розбирає
+    // результат тією самою схемою.
+    if (
+      operations.some((op) => op.action === "issueInvitation") &&
+      !wireRunResultFor(operations).safeParse(value).success
+    ) {
+      throw new Defect("run result does not match its issueInvitation rows")
     }
+    return { ok: true, value, serverHash }
   }
 
   async function handle(

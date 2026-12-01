@@ -293,6 +293,8 @@ export const checkedRuntime = (
   reconcileFiles: (store, options) => runtime.reconcileFiles(store, options),
   bindFileStore: (store) => runtime.bindFileStore(store),
   rebindFileStore: (store) => runtime.rebindFileStore(store),
+  acceptInvitation: (...args) => runtime.acceptInvitation(...args),
+  workspaces: (...args) => runtime.workspaces(...args),
 })
 
 export async function setup(
