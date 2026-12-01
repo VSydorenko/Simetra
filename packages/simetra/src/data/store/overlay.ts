@@ -14,6 +14,11 @@ import type { RowEntry } from "./object-store"
 import type { Session } from "./session"
 import type { RowViews } from "./snapshot"
 import type { CoreRunResult, StoreSource } from "./source"
+import {
+  NO_WRITE_FACTS,
+  admitWrite,
+  type WriteAnswer,
+} from "./sync/write-admission"
 import type {
   CloseReason,
   CoreLogEntry,
@@ -266,7 +271,23 @@ export function createOverlay(deps: {
     touch(entry)
   }
 
-  function send(entry: JournalEntry, attempt: Attempt) {
+  /**
+   * Стани умов допуску запису для спроби ключа; судить їх лише
+   * `admitWrite` (спека ядра §5.3 «Допуск запису»). `fresh` — спроба нового
+   * запису ключа (`update`), а не повтор запису, що вже в журналі.
+   */
+  function judge(object: ObjectName, key: Key, fresh: boolean): WriteAnswer {
+    const existing = entryOf(object, key)
+    return admitWrite({
+      ...NO_WRITE_FACTS,
+      closed: !session.token().valid,
+      "stale-object": deps.isStale(object),
+      "journal-full": fresh && existing === undefined && keys >= JOURNAL_MAX,
+      "key-busy": fresh && existing?.state === "pending",
+    })
+  }
+
+  function send(entry: JournalEntry, attempt: Attempt, admitted: WriteAnswer) {
     const o = objectOf(entry.object)
     const operation: Operation = {
       action: "update",
@@ -277,12 +298,12 @@ export function createOverlay(deps: {
     }
     // Позначений об'єкт запису не приймає (§10): відмова без транспорту, і
     // без `onStaleClient` — відповіді сервера не було.
-    if (deps.isStale(entry.object)) {
+    if (admitted.answer === "refuse-state" && admitted.code !== undefined) {
       queueMicrotask(() =>
         onResult(
           entry,
           attempt,
-          { ok: false, error: { code: "command.stale-client", object: o.ref } },
+          { ok: false, error: { code: admitted.code!, object: o.ref } },
           true
         )
       )
@@ -494,7 +515,12 @@ export function createOverlay(deps: {
   }
 
   /** Starts an attempt of the entry in one `commit` and sends it. */
-  function start(entry: JournalEntry, attempt: Attempt, replace: boolean) {
+  function start(
+    entry: JournalEntry,
+    attempt: Attempt,
+    replace: boolean,
+    admitted: WriteAnswer
+  ) {
     commit(() => {
       if (replace) place(entry)
       entry.attempt = attempt
@@ -512,7 +538,7 @@ export function createOverlay(deps: {
           }
       }
     }, session.token())
-    send(entry, attempt)
+    send(entry, attempt, admitted)
   }
 
   function buildView(entry: JournalEntry, e: RowEntry): RowMutation {
@@ -544,17 +570,18 @@ export function createOverlay(deps: {
 
   function retry(entry: JournalEntry, attempt: Attempt): Mutation | undefined {
     const e = objectOf(entry.object).rows.get(entry.key)
+    const admitted = judge(entry.object, entry.key, false)
     if (
       !current(entry, attempt) ||
       entry.state !== "failed" ||
       entry.values === undefined ||
       e?.stale.hidden !== undefined ||
       e?.removed !== undefined ||
-      !session.token().valid
+      admitted.answer === "refuse"
     )
       return undefined
     const next = newAttempt(entry)
-    start(entry, next, false)
+    start(entry, next, false, admitted)
     return mutationOfAttempt(next)
   }
 
@@ -581,14 +608,15 @@ export function createOverlay(deps: {
       })
       if (!mapped.ok && "unknown" in mapped)
         throw new TypeError(`update: ${object} has no such attribute`)
-      if (!session.token().valid)
-        return closedMutation(session.closed ?? "disposed")
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
       // сервера (`settled` з `failed`), без журналу й транспорту (§7.1).
-      const existing = entryOf(object, key)
-      if (existing?.state === "pending") return refused("data.mutation-pending")
-      if (existing === undefined && keys >= JOURNAL_MAX)
-        return refused("data.journal-full")
+      const admitted = judge(object, key, true)
+      if (admitted.answer === "refuse")
+        return admitted.condition === "closed"
+          ? closedMutation(session.closed ?? "disposed")
+          : refused("data.journal-full")
+      // Черга ключа — задача 3: до неї спроба ключа в польоті відмовляється.
+      if (admitted.answer === "queue") return refused("data.mutation-pending")
       const attempt = newAttempt({ object, key })
       const entry: JournalEntry = {
         object,
@@ -601,7 +629,7 @@ export function createOverlay(deps: {
         attempt,
         views: new Map(),
       }
-      start(entry, attempt, true)
+      start(entry, attempt, true, admitted)
       return mutationOfAttempt(attempt)
     },
 
