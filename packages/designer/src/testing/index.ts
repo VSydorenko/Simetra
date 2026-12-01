@@ -29,6 +29,12 @@ export {
   type TestSessionCookie,
   type TestUser,
 } from "./identity"
+export { addMember } from "./member"
+export {
+  createTestRuntime,
+  type TestRuntime,
+  type TestUserRuntime,
+} from "./runtime"
 export {
   createRunDatabase,
   prepareRunTemplate,

@@ -241,7 +241,7 @@ const applyFailed = (what: string, lines: string[]) =>
     `${what}:\n${lines.map((l) => `  ${l}`).join("\n")}`
   )
 
-async function compileProject(project: string): Promise<CompiledModel> {
+export async function compileProject(project: string): Promise<CompiledModel> {
   const compiled = await compile(await readMetadataDir(resolve(project)))
   if (compiled.model === undefined)
     throw applyFailed(
