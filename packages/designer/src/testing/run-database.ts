@@ -124,6 +124,7 @@ const DSN_OWN_PARAMS = new Set([
   "password",
   "db",
   "dbname",
+  "database",
   "encoding",
 ])
 
@@ -140,13 +141,21 @@ export function runDatabaseDsn(
   database: string,
   login?: { user: string; password: string }
 ): string {
+  // Параметри — з конфігурації `parse`, а не з `new URL(adminUrl)`: `URL` не
+  // розбирає форму libpq з порожнім хостом (`user:pw@/db?host=/sock`), а його
+  // `ERR_INVALID_URL` несе весь рядок з паролем; `parse` її розбирає й
+  // власну помилку редагує
   const config = parse(adminUrl)
   const out = new URL("postgresql://localhost")
   out.pathname = `/${encodeURIComponent(database)}`
-  // Форма «шлях сокета й ім'я бази через пробіл» параметрів запиту не має
-  const params = adminUrl.startsWith("/") ? [] : new URL(adminUrl).searchParams
-  for (const [key, value] of params)
-    if (!DSN_OWN_PARAMS.has(key)) out.searchParams.append(key, value)
+  for (const [key, value] of Object.entries(config)) {
+    if (DSN_OWN_PARAMS.has(key)) continue
+    // `ssl` з параметра `parse` робить прапорцем; об'єкт `ssl` він виводить з
+    // `sslmode` чи `sslcert`, які й так переносяться рядками
+    if (typeof value === "string") out.searchParams.append(key, value)
+    else if (key === "ssl" && typeof value === "boolean")
+      out.searchParams.append(key, value ? "true" : "0")
+  }
   if (config.host) out.searchParams.set("host", config.host)
   if (config.port) out.searchParams.set("port", config.port)
   const user = login?.user ?? config.user

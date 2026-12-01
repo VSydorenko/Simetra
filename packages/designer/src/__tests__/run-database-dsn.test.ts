@@ -1,3 +1,4 @@
+import { inspect } from "node:util"
 import pg from "pg"
 import { parse } from "pg-connection-string"
 import { describe, expect, it } from "vitest"
@@ -36,6 +37,11 @@ describe("runDatabaseDsn", () => {
       { host: "/var/run/postgresql", port: 5433 },
     ],
     [
+      "libpq socket with credentials and an empty host",
+      "postgresql://postgres:secret@/postgres?host=/var/run/postgresql",
+      { host: "/var/run/postgresql", port: 5432 },
+    ],
+    [
       "socket: form",
       "socket:/var/run/postgresql?db=postgres",
       { host: "/var/run/postgresql", port: 5432 },
@@ -63,5 +69,35 @@ describe("runDatabaseDsn", () => {
       host: "localhost",
     })
     expect(new URL(dsn).searchParams.get("sslmode")).toBe("disable")
+  })
+
+  it("carries ssl, which pg reads as a flag, back in a form pg reads the same way", () => {
+    for (const [ssl, expected] of [
+      ["true", true],
+      ["0", false],
+    ] as const) {
+      const dsn = runDatabaseDsn(
+        `postgresql://postgres:secret@localhost/postgres?ssl=${ssl}`,
+        "simetra_run_abc_123456"
+      )
+      expect(parse(dsn).ssl).toBe(expected)
+    }
+  })
+
+  // Помилка розбору `URL` (`ERR_INVALID_URL`) несе весь рядок у полі `input`:
+  // рядок, який не розбирається, відмовляє без пароля в жодному полі помилки
+  it("refuses an unparsable admin URL without the password in the error", () => {
+    let error: unknown
+    try {
+      runDatabaseDsn(
+        "postgresql://postgres:secret@[bad/postgres",
+        "simetra_run_abc_123456",
+        LOGIN
+      )
+    } catch (e) {
+      error = e
+    }
+    expect(error).toBeInstanceOf(Error)
+    expect(inspect(error)).not.toContain("secret")
   })
 })
