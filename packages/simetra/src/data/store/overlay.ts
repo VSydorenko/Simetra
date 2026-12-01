@@ -280,11 +280,24 @@ export function createOverlay(deps: {
     byKey!.delete(key)
     if (byKey!.size === 0) journal.delete(object)
   }
-  /** A new mutation replaces the settled ones of the key (§6.5 «Перезаписати»). */
+  /**
+   * The settled refusals of a free key a new mutation of these fields
+   * replaces (§6.5 «Перезаписати»): those whose fields it covers; an erased
+   * refusal has no fields left, so any new mutation covers it.
+   */
+  const covered = (queue: WriteQueue | undefined, values: Values) =>
+    (queue?.entries ?? []).filter(
+      (e) =>
+        e.values === undefined ||
+        Object.keys(e.values).every((f) => Object.hasOwn(values, f))
+    )
+  /** A new mutation of a free key: it replaces the refusals it covers, others stay. */
   const place = (entry: JournalEntry) => {
-    const queue = queueFor(entry.object, entry.key)
-    count += 1 - queue.entries.length
-    queue.entries.splice(0, queue.entries.length, entry)
+    const replaced = covered(queueOf(entry.object, entry.key), entry.values!)
+    for (const settled of replaced) remove(settled)
+    // Після заміни черга могла піти з індексу (`tidy`): беремо її знову.
+    queueFor(entry.object, entry.key).entries.push(entry)
+    count++
   }
   /** Takes the entry out of its key queue without a notification. */
   const remove = (entry: JournalEntry) => {
@@ -462,13 +475,15 @@ export function createOverlay(deps: {
   function judge(
     object: ObjectName,
     key: Key,
-    attempt: { fresh: boolean; diverged?: boolean }
+    attempt: { fresh?: Values; diverged?: boolean }
   ): WriteAnswer {
     const queue = queueOf(object, key)
     const busy = queue?.busy !== undefined
-    // Новий запис росте журнал, коли стає в чергу чи ключ без записів;
-    // над осілою відмовою він її замінює.
-    const grows = attempt.fresh && (busy || (queue?.entries.length ?? 0) === 0)
+    // Новий запис (`fresh` — його значення) росте журнал, коли стає в чергу
+    // чи не покриває жодної осілої відмови вільного ключа.
+    const grows =
+      attempt.fresh !== undefined &&
+      (busy || covered(queue, attempt.fresh).length === 0)
     return admitWrite({
       ...NO_WRITE_FACTS,
       closed: !session.token().valid,
@@ -754,7 +769,6 @@ export function createOverlay(deps: {
     }
     const base = baseOf(entry)
     const admitted = judge(entry.object, entry.key, {
-      fresh: false,
       diverged: base.diverged,
     })
     // Закриття осідає спробу саме; `queue` і `defer` тут неможливі: ключ
@@ -785,8 +799,18 @@ export function createOverlay(deps: {
         }
     }
     // Закриття між `commit` і відправленням уже осіло спробу: її не шлють.
+    // Стерті між ними значення (слухач сповіщення того `commit`) — спроба
+    // осідає як стерта без `run`, а не шле порожнє `update`.
     outbox.push(() => {
-      if (attempt.live) send(entry, attempt, admitted)
+      if (!attempt.live) return
+      if (entry.values !== undefined) {
+        send(entry, attempt, admitted)
+        return
+      }
+      commit(() => {
+        erased(entry)
+        release(entry, attempt)
+      }, session.token())
     })
   }
 
@@ -820,7 +844,7 @@ export function createOverlay(deps: {
 
   function retry(entry: JournalEntry, attempt: Attempt): Mutation | undefined {
     const e = objectOf(entry.object).rows.get(entry.key)
-    const admitted = judge(entry.object, entry.key, { fresh: false })
+    const admitted = judge(entry.object, entry.key, {})
     if (
       !current(entry, attempt) ||
       entry.state !== "failed" ||
@@ -871,7 +895,7 @@ export function createOverlay(deps: {
         throw new TypeError(`update: ${object} has no such attribute`)
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
       // сервера (`settled` з `failed`), без журналу й транспорту (§7.1).
-      const admitted = judge(object, key, { fresh: true })
+      const admitted = judge(object, key, { fresh: values })
       if (admitted.answer === "refuse")
         return admitted.condition === "closed"
           ? closedMutation(session.closed ?? "disposed")

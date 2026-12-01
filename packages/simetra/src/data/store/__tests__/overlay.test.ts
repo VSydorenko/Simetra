@@ -869,6 +869,97 @@ describe("the key queue (§7.1)", () => {
     expect(await second.settled).toMatchObject({ ok: true })
   })
 
+  it("«Перезаписати» replaces only the refusals whose fields it covers; a refusal of other fields stays (§6.5)", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.refuse = { code: "command.busy" }
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    await first.settled
+    h.port.refuse = undefined
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    const notes = h.core.update(
+      TASK,
+      K,
+      { notes: "b" },
+      { expectedVersion: version }
+    )
+    expect(await notes.settled).toMatchObject({ ok: true })
+    await settle()
+    // Відмова `title` лишається з діями: правка `notes` її не покриває.
+    expect(h.inspect.mutations().map((m) => [m.id, m.state])).toEqual([
+      [first.id, "failed"],
+    ])
+    expect(shown(rowOf(card)).mutation).toMatchObject({
+      id: first.id,
+      state: "failed",
+    })
+    // `title` разом з `notes` покриває її: відмову замінено.
+    const both = h.core.update(
+      TASK,
+      K,
+      { title: "c", notes: "d" },
+      { expectedVersion: shown(rowOf(card)).version }
+    )
+    expect(h.inspect.mutations().map((m) => m.id)).toEqual([both.id])
+    expect(await both.settled).toMatchObject({ ok: true })
+    // Та сама поля — так само.
+    h.port.refuse = { code: "command.busy" }
+    const again = h.core.update(
+      TASK,
+      K,
+      { title: "e" },
+      { expectedVersion: shown(rowOf(card)).version }
+    )
+    await again.settled
+    h.port.refuse = undefined
+    const over = h.core.update(
+      TASK,
+      K,
+      { title: "f" },
+      { expectedVersion: shown(rowOf(card)).version }
+    )
+    expect(h.inspect.mutations().map((m) => m.id)).toEqual([over.id])
+    expect(await over.settled).toMatchObject({ ok: true })
+  })
+
+  it("values erased between the start and the send: the attempt settles erased without a run (І6)", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version }
+    )
+    // Слухач сповіщення того `commit`, що стартує другу, стирає ключ до
+    // відправлення її `run`.
+    let purged = false
+    card.subscribe(() => {
+      if (purged || rowOf(card).mutation?.id !== second.id) return
+      purged = true
+      h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
+    })
+    h.port.release()
+    await settle()
+    expect(await first.settled).toMatchObject({ ok: true })
+    expect(purged).toBe(true)
+    await erasedWith(second)
+    expect(h.port.runs).toBe(1)
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
   it("removed erases every mutation of the queue; the erased one never starts (І6)", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
