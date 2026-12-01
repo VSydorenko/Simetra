@@ -24,13 +24,22 @@ export interface DataWriter {
    * attempt settles; an update of a key with a `failed`, `conflict` or
    * `unknown` mutation replaces the ones whose fields it covers.
    *
-   * With `baseValues` — the value of each changed field when the edit began
-   * — only the fields that differ from their base are sent, their bases go
-   * as `expectedValues` (a concurrent change of another field is kept), a
-   * base that no longer matches the confirmed row settles `conflict`
-   * without the transport, and an update with no changed field settles
-   * `{ ok: true }` without the transport. Without `baseValues` every given
-   * field is sent with `expectedVersion`.
+   * With `baseValues` — the value of each field of `values` when the edit
+   * began — only the fields that differ from their base are sent, their
+   * bases go as `expectedValues` (a concurrent change of another field is
+   * kept), and an update with no changed field settles `{ ok: true }`
+   * without the transport (or with the result of the queued updates whose
+   * values it repeats). The bases are checked before the attempt against
+   * the confirmed row; when the stored row is not confirmed — missing,
+   * removed, hidden, marked stale by a version epoch switch or a newer known
+   * version, of another epoch, or no current epoch is known yet (after
+   * hydration) — or a lazy field is not loaded, the key is first re-read by
+   * key and the bases are checked against that answer. A base that does not
+   * match settles `conflict` without the transport; a re-read that gives no
+   * row settles `failed` (`command.unavailable`) without the transport,
+   * with `retry`. A version refusal gets one retry over a re-read row whose
+   * bases still match. Without `baseValues` every given field is sent with
+   * `expectedVersion`.
    */
   update(
     object: ObjectName,

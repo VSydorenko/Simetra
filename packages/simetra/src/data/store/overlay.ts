@@ -546,9 +546,11 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The base of an attempt against the confirmed row of the store: a lazy
-   * field absent or stale, a hidden, `removed` or missing row checks
-   * nothing.
+   * The base of an attempt against the confirmed row of the store
+   * (`rowConfirmed`): a lazy field absent or stale checks nothing, and so
+   * does a row that is not confirmed — missing, `removed`, hidden, with the
+   * epoch mark or a known newer version, of another epoch than the current
+   * one, or while no current epoch is known (after hydration).
    */
   function baseOf(entry: JournalEntry): Base {
     const o = objectOf(entry.object)
@@ -608,13 +610,11 @@ export function createOverlay(deps: {
   function send(entry: JournalEntry, attempt: Attempt, admitted: WriteAnswer) {
     const o = objectOf(entry.object)
     const values = entry.values ?? {}
-    const fields = Object.keys(values)
-    // Дріт (ADR-0096): `expectedValues` — клітинки рівно полів `values`;
-    // поле без клітинки лишає спробу на версійному шляху без них.
-    const expected =
-      entry.based && fields.every((f) => entry.cells.has(f))
-        ? { expectedValues: Object.fromEntries(entry.cells) }
-        : {}
+    // Дріт (ADR-0096): `expectedValues` — клітинки рівно полів `values`
+    // (`baseValues` покривають кожне поле, інакше `update` кидає).
+    const expected = entry.based
+      ? { expectedValues: Object.fromEntries(entry.cells) }
+      : {}
     const operation: Operation = {
       action: "update",
       object: o.ref,
@@ -950,8 +950,9 @@ export function createOverlay(deps: {
     })
     // Інваріант (§7.1): спроба з базою не шле версії, під якою клітинку не
     // звірено з підтвердженим рядком. Незвірена клітинка (лінива відсутня чи
-    // застаріла, прихований рядок, рядка немає) — спершу перечитування ключа
-    // формою картки й звірка з його відповіддю.
+    // застаріла; рядок не підтверджено — немає, прихований, з позначкою епохи
+    // чи новішої версії, іншої епохи чи поточна невідома) — спершу
+    // перечитування ключа формою картки й звірка з його відповіддю.
     if (admitted.answer === "start" && entry.based && !base.checked) {
       entry.state = "pending"
       queue.busy = attempt
@@ -1176,7 +1177,9 @@ export function createOverlay(deps: {
         based &&
         !Object.keys(values).every((f) => Object.hasOwn(baseValues, f))
       )
-        throw new TypeError("update: baseValues must cover every changed field")
+        throw new TypeError(
+          "update: baseValues must cover every field of values"
+        )
       const from = new Map<string, JournalEntry>()
       const all = cellsOf(queueOf(object, key), values, baseValues, from)
       // Локальний `noop` (§7.1): поле, рівне своїй клітинці, не йде на

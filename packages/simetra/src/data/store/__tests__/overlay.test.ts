@@ -1701,7 +1701,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
         { expectedVersion: v2, baseValues: { title: "t1" } }
       )
     ).toThrow(
-      new TypeError("update: baseValues must cover every changed field")
+      new TypeError("update: baseValues must cover every field of values")
     )
     await settle()
     expect(h.port.runs).toBe(0)
@@ -2166,11 +2166,14 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
   const stored = (core: CoreSession, k = K) =>
     coreInternals(core).objects.get(TASK)!.rows.get(k)!
 
-  /** The snapshot of a server core that switched the epoch mid-render. */
-  async function mixedSnapshot() {
+  /**
+   * The snapshot of a server core; `switched` — it switched the epoch
+   * mid-render (K stays of the old one).
+   */
+  async function snapshotOf(switched: boolean, epoch: string | null = EPOCH) {
     const fake = createFakeSource({
       objects: OBJECTS,
-      epoch: EPOCH,
+      epoch,
       beforeWrite: [TASK],
     })
     seed(fake, 1, 1)
@@ -2185,9 +2188,11 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
     })
     watch(other)
     await settle()
-    fake.epoch = OTHER_EPOCH
-    other.refresh()
-    await settle()
+    if (switched) {
+      fake.epoch = OTHER_EPOCH
+      other.refresh()
+      await settle()
+    }
     const snapshot = JSON.parse(
       JSON.stringify(server.core.dehydrate())
     ) as CoreSnapshot
@@ -2220,7 +2225,7 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
   }
 
   it("after hydration with no known current epoch the row is no base (PROBE-H)", async () => {
-    const { fake, snapshot, version } = await mixedSnapshot()
+    const { fake, snapshot, version } = await snapshotOf(true)
     const client = coreOver(fake)
     client.core.hydrate(snapshot)
     watch(client.core.view({ kind: "keys", object: TASK, keys: [K] }))
@@ -2228,8 +2233,8 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
     await refusedOver(fake, client, version)
   })
 
-  it("the first answer of another epoch sets the current one without a switch: a row of the old epoch is no base (PROBE-H2)", async () => {
-    const { fake, snapshot, version } = await mixedSnapshot()
+  it("the first answer of another epoch after a mixed snapshot: a row of the old epoch is no base (PROBE-H2)", async () => {
+    const { fake, snapshot, version } = await snapshotOf(true)
     const client = coreOver(fake)
     client.core.hydrate(snapshot)
     fake.hold = (read) => isKeys(read) && keysOf(read.query).includes(K)
@@ -2250,8 +2255,33 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
     await refusedOver(fake, client, version)
   })
 
+  it("a row of a snapshot without an epoch, once an answer sets the current one: no base (row epoch ≠ current)", async () => {
+    const { fake, snapshot, version } = await snapshotOf(false, null)
+    // Знімок бази без епохи; перша відповідь клієнта несе епоху: поточна
+    // стає нею без перемикання, рядок K лишається без епохи й без позначок.
+    fake.epoch = OTHER_EPOCH
+    const client = coreOver(fake)
+    client.core.hydrate(snapshot)
+    fake.hold = (read) => isKeys(read) && keysOf(read.query).includes(K)
+    watch(client.core.view({ kind: "keys", object: TASK, keys: [K] }))
+    const other = client.core.view({
+      kind: "keys",
+      object: TASK,
+      keys: [key(2)],
+    })
+    watch(other)
+    other.refresh()
+    await settle()
+    expect(client.inspect.versionEpochs().current).toBe(OTHER_EPOCH)
+    const e = stored(client.core)
+    expect(e.versionEpoch).toBeNull()
+    expect(e.stale).toEqual({})
+    fake.hold = undefined
+    await refusedOver(fake, client, version)
+  })
+
   it("a row marked with a newer known version is no base, though of the current epoch (minVersion)", async () => {
-    const { fake, snapshot, version } = await mixedSnapshot()
+    const { fake, snapshot, version } = await snapshotOf(true)
     // Клієнт читає з епохи рядка: поточна епоха — та сама.
     fake.epoch = EPOCH
     const client = coreOver(fake)
@@ -2269,6 +2299,25 @@ describe("a confirmed row is the only stored base (§7.1 «рядок підтв
     expect(e.versionEpoch).toBe(EPOCH)
     expect(e.stale.epoch).toBeUndefined()
     expect(e.stale.minVersion).toBeDefined()
+    await refusedOver(fake, client, version)
+  })
+
+  it("a database without version epochs: no current epoch is known, no stored row is a base", async () => {
+    const fake = createFakeSource({
+      objects: OBJECTS,
+      epoch: null,
+      beforeWrite: [TASK],
+    })
+    seed(fake, 1, 1)
+    const client = coreOver(fake)
+    watch(client.core.view({ kind: "card", object: TASK, key: K }))
+    await settle()
+    expect(client.inspect.versionEpochs().current).toBeNull()
+    const e = stored(client.core)
+    expect(e.versionEpoch).toBeNull()
+    expect(e.stale).toEqual({})
+    const version = fake.row(TASK, K)!.version
+    ;(fake.row(TASK, K)!.values as Record<string, unknown>).title = "theirs"
     await refusedOver(fake, client, version)
   })
 
