@@ -119,6 +119,9 @@ describe("createTestRuntime and addMember", () => {
         })
         const org = created.rows[0]!.ref as string
         expect(org).toEqual(expect.any(String))
+        // До `addMember` b не бачить кореня: читання після нього доводить роль
+        const before = await rt.as(b).read({ object: ORGANIZATION, id: org })
+        expect(before.rows).toEqual([])
 
         const member = await addMember(db, {
           project,
