@@ -22,6 +22,9 @@ export interface TestingAuth {
  * Builds the application's Better Auth instance on the given pool. The
  * instance must use that very pool as `database` and have no
  * `secondaryStorage`; otherwise the entry refuses with `testing.auth-pool`.
+ * `prepareRunTemplate` builds the instance before migrating its tables,
+ * so a test factory may set `advanced.database.validateSchema: false` (or a
+ * `logger`) to avoid Better Auth's one-off schema-mismatch log.
  */
 export type TestingAuthFactory = (pool: pg.Pool) => TestingAuth
 

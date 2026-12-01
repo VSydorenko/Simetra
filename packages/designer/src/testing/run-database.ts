@@ -5,6 +5,7 @@
 import { randomBytes } from "node:crypto"
 import { resolve } from "node:path"
 import pg from "pg"
+import { parse } from "pg-connection-string"
 import {
   canonicalSnapshot,
   compile,
@@ -119,12 +120,45 @@ function random6(): string {
   return randomBytes(4).readUInt32BE().toString(36).padStart(6, "0").slice(-6)
 }
 
-/** Та сама адреса сервера, інша база; сесійні `options` адміна не переносяться. */
-function withDatabase(dsn: string, database: string): string {
-  const url = new URL(dsn)
-  url.pathname = `/${encodeURIComponent(database)}`
-  url.searchParams.delete("options")
-  return url.toString()
+// Параметри, які DSN ролі задає сам; сесійні `options` адміна не переносяться
+const DSN_OWN_PARAMS = new Set([
+  "options",
+  "host",
+  "port",
+  "user",
+  "password",
+  "db",
+  "dbname",
+  "encoding",
+])
+
+/**
+ * DSN до бази `database` на сервері `adminUrl` — від імені `login` або тих
+ * самих облікових даних. Будується з розібраної конфігурації, а не сетерами
+ * `URL`: у формі unix-сокета (`postgresql:///db?host=/run/…`, `socket:/run/…`)
+ * хоста в URL немає, і `URL` мовчки відкинув би роль і пароль — з'єднання
+ * пішло б від PGUSER чи користувача ОС. Тож хост, порт, роль і пароль — явні
+ * параметри запиту, які `pg` ставить понад частини URL.
+ */
+export function runDatabaseDsn(
+  adminUrl: string,
+  database: string,
+  login?: { user: string; password: string }
+): string {
+  const config = parse(adminUrl)
+  const out = new URL("postgresql://localhost")
+  out.pathname = `/${encodeURIComponent(database)}`
+  // Форма «шлях сокета й ім'я бази через пробіл» параметрів запиту не має
+  const params = adminUrl.startsWith("/") ? [] : new URL(adminUrl).searchParams
+  for (const [key, value] of params)
+    if (!DSN_OWN_PARAMS.has(key)) out.searchParams.append(key, value)
+  if (config.host) out.searchParams.set("host", config.host)
+  if (config.port) out.searchParams.set("port", config.port)
+  const user = login?.user ?? config.user
+  const password = login?.password ?? config.password
+  if (user) out.searchParams.set("user", user)
+  if (password) out.searchParams.set("password", password)
+  return out.toString()
 }
 
 function loginUrls(
@@ -132,12 +166,11 @@ function loginUrls(
   database: string,
   logins: TestingLogins
 ): RunDatabaseUrls {
-  const url = (key: keyof TestingLogins): string => {
-    const u = new URL(withDatabase(adminUrl, database))
-    u.username = encodeURIComponent(LOGIN_ROLES[key])
-    u.password = encodeURIComponent(logins[key])
-    return u.toString()
-  }
+  const url = (key: keyof TestingLogins): string =>
+    runDatabaseDsn(adminUrl, database, {
+      user: LOGIN_ROLES[key],
+      password: logins[key],
+    })
   return {
     owner: url("owner"),
     auth: url("auth"),
@@ -300,6 +333,10 @@ async function migrateIdentity(
  * `testing.login-missing`, `testing.invalid-tag`, `testing.not-local`,
  * `testing.not-development`, `testing.auth-pool`, `testing.apply-failed`; a
  * failure after the database is created drops it.
+ *
+ * The instance is built before its tables are migrated, so Better Auth logs a
+ * schema mismatch once per call; a test factory may set
+ * `advanced.database.validateSchema: false` or a `logger` to silence it.
  */
 export async function prepareRunTemplate(o: {
   adminUrl: string
@@ -323,7 +360,7 @@ export async function prepareRunTemplate(o: {
     try {
       await admin.query(FLAG_SQL(name))
       await restrictConnect(admin, name)
-      await withClient(withDatabase(o.adminUrl, name), async (su) => {
+      await withClient(runDatabaseDsn(o.adminUrl, name), async (su) => {
         await assertDevelopmentDatabase(su)
         await su.query(
           `CREATE SCHEMA ${quoteIdent(IDENTITY.schema)} AUTHORIZATION ${quoteIdent(AUTH_ROLE)}`
@@ -379,7 +416,7 @@ export async function createRunDatabase(o: {
       // Налаштування бази `TEMPLATE` не копіює: ознака — заново
       await admin.query(FLAG_SQL(name))
       await restrictConnect(admin, name)
-      await withClient(withDatabase(o.adminUrl, name), async (copy) => {
+      await withClient(runDatabaseDsn(o.adminUrl, name), async (copy) => {
         await assertDevelopmentDatabase(copy)
         const fn = `${quoteIdent(PLATFORM_SCHEMA)}.${quoteIdent(APPLIED_SNAPSHOT_HASH_FUNCTION_NAME)}()`
         const { rows } = await copy.query<{ exists: boolean }>(
