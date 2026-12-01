@@ -1,6 +1,7 @@
 import {
   COMMAND_CORE_ERRORS,
   COMMAND_SETTING,
+  INVITATION_ACCEPT_FUNCTION_NAME,
   PLATFORM_SCHEMA,
   acceptInvitationAction,
   quoteIdent,
@@ -27,7 +28,7 @@ const q = quoteIdent
 /** Функція прийняття запрошення (спека запрошень §5) — одна на проєкт. */
 export const INVITATION_ACCEPT_FUNCTION = {
   schema: PLATFORM_SCHEMA,
-  name: "invitation_accept",
+  name: INVITATION_ACCEPT_FUNCTION_NAME,
 } as const satisfies QualifiedName
 
 /**
