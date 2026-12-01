@@ -2,14 +2,22 @@ import { beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
 import { carrierTriggerNames } from "../rights/carrier-units"
 import type { SqlUnit } from "../sql/units"
-import { compileRights, containerChain, withRoles } from "./fixtures/rights"
+import {
+  COMMENT_FILE,
+  catalog,
+  compileRights,
+  containerChain,
+  refAttribute,
+  singleTenantRights,
+  withRoles,
+} from "./fixtures/rights"
 import {
   bodyShape,
   expectedFunction,
   loadShapeParsers,
   tree,
 } from "./fixtures/sql-shape"
-import { expectClean } from "./helpers"
+import { expectClean, uuid } from "./helpers"
 
 beforeAll(loadShapeParsers)
 
@@ -133,5 +141,91 @@ describe("buildRebindUnits", () => {
     expect(
       unit("function:public.task_comment_simetra_carriers_bnd()").sql
     ).toMatch(/LANGUAGE plpgsql SECURITY DEFINER\nSET search_path = ''\n/)
+  })
+
+  // Тіло plpgsql Postgres не перевіряє при створенні, тож ребра `requires` —
+  // єдине, що ставить функції прав раніше за тригер у плані.
+  it("requires the functions its body calls, each a unit of the model", () => {
+    expectRequiresResolved(model, [
+      "function:simetra.command_current()",
+      "function:simetra.rights_any(text,text)",
+      "function:simetra.rights_container(text,text,text,uuid)",
+    ])
+  })
+})
+
+/** Ребра `requires` кожної функції переприв'язування — `expected`, і всі є в моделі. */
+function expectRequiresResolved(model: CompiledModel, expected: string[]) {
+  const identities = new Set(model.sqlUnits.map((u) => u.identity))
+  const functions = model.sqlUnits.filter(
+    (u) => u.class === "function" && u.identity.endsWith("_carriers_bnd()")
+  )
+  expect(functions.length).toBeGreaterThan(0)
+  for (const fn of functions) {
+    const required = (fn.requires ?? []).map((r) =>
+      r.type === "unit" ? r.identity : `${r.type}:${r.schema}.${r.name}`
+    )
+    expect(required, fn.identity).toEqual(expected)
+    for (const identity of required)
+      expect(identities.has(identity), identity).toBe(true)
+  }
+}
+
+// Нескоуплений нащадок: право рівня скоупу — `has_right`, як у політики
+// нескоупленого об'єкта.
+describe("buildRebindUnits: an unscoped chain", () => {
+  let model: CompiledModel
+  beforeAll(async () => {
+    const result = await compileRights(
+      singleTenantRights({
+        [COMMENT_FILE]: catalog(uuid(6050), "TaskComment", "task_comment", {
+          scope: "none",
+          containerBinding: "task",
+          attributes: [
+            refAttribute(6051, "task", "task_id", {
+              kind: "Document",
+              name: "Task",
+            }),
+          ],
+        }),
+      })
+    )
+    expectClean(result)
+    model = result.model!
+  })
+
+  it("checks the descendant in the container or with has_right", () => {
+    const side = (row: string) =>
+      `(${row}.project_id = ANY (ARRAY(SELECT simetra.rights_container('update', 'task_comment', 'any', NULL))) OR (SELECT simetra.has_right('update', 'task_comment', 'any', NULL)))`
+    const fn = model.sqlUnits.find(
+      (u) => u.identity === "function:public.task_simetra_carriers_bnd()"
+    )
+    expect(bodyShape(fn!.sql)).toEqual(
+      bodyShape(
+        expectedFunction(
+          "public.task_simetra_carriers_bnd",
+          [
+            "DECLARE",
+            "  v_action text;",
+            "BEGIN",
+            "  SELECT c.action INTO v_action FROM simetra.command_current() AS c;",
+            "  IF v_action IS NULL THEN",
+            "    RETURN NULL;",
+            "  END IF;",
+            `  IF (${side("OLD")} AND ${side("NEW")}) IS NOT TRUE THEN`,
+            "    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'command.forbidden', DETAIL = 'no-right', HINT = 'task_comment';",
+            "  END IF;",
+            "  RETURN NULL;",
+            "END",
+          ].join("\n")
+        )
+      )
+    )
+    expectRequiresResolved(model, [
+      "function:simetra.command_current()",
+      "function:simetra.rights_any(text,text)",
+      "function:simetra.rights_container(text,text,text,uuid)",
+      "function:simetra.has_right(text,text,text,uuid)",
+    ])
   })
 })
