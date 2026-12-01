@@ -16,7 +16,8 @@ export interface DataWriter {
    * until the answer and has the state `pending`; `settled` resolves when
    * the attempt settles and never rejects. Throws synchronously, before the
    * transport, only for a caller error: `TypeError` for a name outside the
-   * catalog, `DataError` `data.version-required`. A refusal by the write
+   * catalog or for `baseValues` that do not cover every field of `values`,
+   * `DataError` `data.version-required`. A refusal by the write
    * state settles failed with its `DataError`, without the transport and
    * with the journal unchanged: `data.journal-full`. An update of a key
    * whose attempt is in flight waits in the key queue and starts once that

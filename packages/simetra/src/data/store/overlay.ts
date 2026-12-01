@@ -68,12 +68,16 @@ export interface UpdateOptions {
   /** The confirmed version of the key the edit is based on. */
   readonly expectedVersion: number
   /**
-   * The value of each changed field when the edit began (its base cell, in
-   * the main language). With it a field equal to its base is not sent (a
-   * mutation with no changed field settles `{ ok: true }` without a `run`),
-   * the cells are checked against the confirmed row before the attempt and
-   * go on the wire as `expectedValues`, and a version refusal gets one
-   * retry over a re-read row whose cells still match. Without it — the
+   * The value of each field of `values` when the edit began (its base
+   * cell, in the main language); a field without one is a `TypeError`.
+   * With it a field equal to its base is not sent (a mutation with no
+   * changed field settles `{ ok: true }` without a `run`, or with the result
+   * of the predecessors whose values it repeats), the cells are checked
+   * against the confirmed row — or the answer of a re-read by key — before
+   * the attempt and go on the wire as `expectedValues`; without a row to
+   * check them the attempt settles `failed` without a `run`; a version
+   * refusal gets one retry over a re-read row whose cells still match.
+   * Without it — the
    * explicit draft mode — every field is sent with `expectedVersion`.
    */
   readonly baseValues?: Values
@@ -84,7 +88,8 @@ export interface Overlay {
   /**
    * Starts an `update` (P4-B spec §7.1). Throws synchronously, before the
    * journal and the transport, only for a caller error: `TypeError` for a
-   * name outside the catalog, `DataError` `data.version-required`. A refusal
+   * name outside the catalog or for `baseValues` that do not cover every
+   * field of `values`, `DataError` `data.version-required`. A refusal
    * by the write state — `data.journal-full` — is a mutation that settles
    * failed with that `DataError`, the journal and the row unchanged. A key
    * whose attempt is in flight or not yet confirmed takes the mutation into
