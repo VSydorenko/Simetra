@@ -3,7 +3,7 @@
 One command each for the database stack and for the database setup:
 
 ```bash
-pnpm db:dev up             # Postgres with plpgsql_check; writes .env.dev on the first run
+pnpm db:dev up             # Postgres with plpgsql_check, development flag on postgres; writes .env.dev on the first run
 pnpm db:setup              # roles, Better Auth migration, plan and apply
 pnpm db:dev up --signals   # Centrifugo for signals, after db:setup (Linux: host network)
 pnpm db:dev down [--volumes]
@@ -16,8 +16,12 @@ reads it by itself; load it for the server with `node --env-file=.env.dev`.
 
 `pnpm db:setup` passes `--dev-passwords` to `simetra roles` when any of the four
 `SIMETRA_*_DEV_PASSWORD` variables is set (a missing one is named by the
-refusal). It refuses any database host that is not loopback. `dev-user` and
-`seed` need the development flag of the database; set it once after `db:setup`:
+refusal). It refuses any database host that is not loopback. `pnpm db:dev up`
+marks the maintenance database `postgres` as a development database, where the
+test entry `@simetrajs/designer/testing` creates its run databases; the image
+itself carries no flag. `dev-user` and `seed` check the database with
+`simetra dev-check` and need the development flag of the application database;
+set it once after `db:setup`:
 
 ```sql
 ALTER DATABASE app SET simetra.environment = 'development';
