@@ -29,6 +29,10 @@
   "bin": {
     "simetra": "bin/simetra.mjs"
   },
+  "exports": {
+    "./testing": "./src/testing/index.ts",
+    "./package.json": "./package.json"
+  },
   "scripts": {
     "build": "tsc --noEmit",
     "build:package": "tsdown",
@@ -71,6 +75,13 @@
     "access": "public",
     "bin": {
       "simetra": "./dist/main.js"
+    },
+    "exports": {
+      "./testing": {
+        "types": "./dist/testing/index.d.ts",
+        "import": "./dist/testing/index.js"
+      },
+      "./package.json": "./package.json"
     }
   }
 }
