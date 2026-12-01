@@ -6,11 +6,11 @@ import {
   checkEnvName,
   dataResource,
   dataSession,
-  isLocalHost,
   parseDataLaunch,
 } from "../io/data"
 import { DatabaseRefusal } from "../io/database"
 import { UsageError } from "../io/usage-error"
+import { isLocalHost } from "../testing/development"
 
 const AS = "00000000-0000-4000-8000-0000000000a1"
 const AGENT = "00000000-0000-4000-8000-0000000000a2"

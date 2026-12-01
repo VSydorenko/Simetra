@@ -11,3 +11,8 @@ if (process.env.NODE_ENV === "production") {
 }
 
 export { TestingError } from "./errors"
+export {
+  assertDevelopmentDatabase,
+  assertLocalHost,
+  type DevelopmentClient,
+} from "./development"

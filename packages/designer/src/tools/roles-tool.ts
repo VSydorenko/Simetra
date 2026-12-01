@@ -18,7 +18,7 @@ import {
   type PostgresClusterOutcome,
 } from "simetra/schema"
 import { z } from "zod"
-import { isLocalHost } from "../io/data"
+import { isLocalHost } from "../testing/development"
 import { failureDiagnostics, withDatabase } from "../io/database"
 import { readMetadataDir } from "../io/metadata-dir"
 import { fromEngine, required } from "./database-tools"
