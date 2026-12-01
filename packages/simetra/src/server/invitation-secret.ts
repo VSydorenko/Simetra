@@ -7,9 +7,6 @@
 
 const SECRET_BYTES = 32
 
-/** Текст секрету: 43 символи base64url — та сама форма, що `invitationIssueSchema`. */
-export const SECRET_TEXT = /^[A-Za-z0-9_-]{43}$/
-
 /** base64url без доповнення. */
 function base64url(bytes: Uint8Array): string {
   let binary = ""

@@ -19,6 +19,7 @@ import {
   SIGNAL_MERGE_THRESHOLD,
   SIGNAL_TOPIC_ALLOWED_FUNCTION_NAME,
   TABULAR_LINES_MAX,
+  invitationIssueSchema,
   runtimeCatalogSchema,
   sessionClaimsSchema,
   type CommandError,
@@ -49,7 +50,7 @@ import {
   type ReconcileSource,
 } from "./reconcile"
 import { logsDatabaseError, type ErrorPhase } from "./errors"
-import { invitationSecretHash, SECRET_TEXT } from "./invitation-secret"
+import { invitationSecretHash } from "./invitation-secret"
 import { originRefused, type RequestOrigin } from "./origin"
 import { rejectNested } from "./hook-context"
 import {
@@ -945,7 +946,8 @@ async function acceptInvitation(
   }
   // Агент від імені користувача не приймає: база перевіряє те саме.
   if (hasActClaim(claimsOf(session))) throw new CommandFailure(FORBIDDEN)
-  if (typeof secret !== "string" || !SECRET_TEXT.test(secret)) {
+  // Форма секрету — та сама схема T0, що й рядок видачі.
+  if (!invitationIssueSchema.shape.secret.safeParse(secret).success) {
     throw new CommandFailure({ code: "invitation.invalid" })
   }
   const answer = await runAccept(
