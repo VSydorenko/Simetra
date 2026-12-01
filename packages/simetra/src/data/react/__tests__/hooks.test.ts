@@ -26,8 +26,10 @@ import type { RowView } from "../../store/types"
 import {
   DataRuntimeProvider,
   useRow,
+  useMutation,
   useRows,
   useWriter,
+  type Mutation,
   type UseRowResult,
   type UseRowsResult,
 } from "../index"
@@ -167,6 +169,61 @@ describe("useWriter", () => {
       ok: false,
       error: { code: "command.unavailable", reason: "disposed" },
     })
+  })
+})
+
+describe("useMutation", () => {
+  it("reads the status from the journal frame by frame, actions included", async () => {
+    const { runtime } = makeRuntime()
+    const holder = createRuntimeHolder(runtime)
+    const mutation = writerOf(runtime).update(
+      TASK,
+      key(1),
+      { title: "x" },
+      { expectedVersion: 1 }
+    )
+    const view = mount(holder, () => useMutation(mutation))
+    expect(view.last()).toEqual({ id: mutation.id, state: "pending" })
+    await flush()
+    expect(view.last()).toMatchObject({
+      id: mutation.id,
+      state: "unknown",
+      error: { code: "command.unavailable" },
+    })
+    act(() => view.last()!.dismiss!())
+    expect(view.last()).toMatchObject({
+      state: "settled",
+      result: { ok: false, error: { code: "command.unavailable" } },
+    })
+  })
+
+  it("a mutation of a holder without a runtime: failed with dismiss only, no state of the host", () => {
+    const holder = createRuntimeHolder(undefined)
+    const writer = mount(holder, () => useWriter()).last()
+    const mutation = writer.update(TASK, key(1), {}, { expectedVersion: 1 })
+    const view = mount(holder, () => useMutation(mutation))
+    expect(view.last()).toMatchObject({
+      state: "failed",
+      error: { code: "command.unavailable", reason: "disposed" },
+    })
+    act(() => view.last()!.dismiss!())
+    expect(view.last()).toMatchObject({ state: "settled" })
+  })
+
+  it("no mutation — undefined; an object no data writer made — TypeError", () => {
+    const holder = createRuntimeHolder(undefined)
+    expect(mount(holder, () => useMutation(undefined)).last()).toBeUndefined()
+    const foreign: Mutation = {
+      id: "m0",
+      settled: Promise.resolve({ ok: true, rows: [] }),
+    }
+    const quiet = console.error
+    console.error = () => {}
+    try {
+      expect(() => mount(holder, () => useMutation(foreign))).toThrow(TypeError)
+    } finally {
+      console.error = quiet
+    }
   })
 })
 

@@ -8,6 +8,7 @@ import {
   type CoreSession,
 } from "../core"
 import { DISCARDS_MAX } from "../session"
+import { statusSourceOf } from "../mutation-status"
 import { JOURNAL_MAX } from "../overlay"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { createFakeSource, type FakeSource } from "../testing/fake-source"
@@ -1746,6 +1747,303 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
  * перечитує ключ і, якщо кожна клітинка звірена й дорівнює новішому рядку,
  * повторює спробу рівно раз — лише зі зміненими полями.
  */
+describe("the status of a mutation for a host (Е3, §6.5 «Стан мутації для хоста»)", () => {
+  const sourceOf = (m: Mutation) => statusSourceOf(m)!
+  const statusOf = (m: Mutation) => sourceOf(m).status()
+
+  it("in the journal: queued and pending, then settled with the result; the same object while unchanged", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version }
+    )
+    expect(statusOf(first)).toEqual({ id: first.id, state: "pending" })
+    expect(statusOf(second)).toEqual({ id: second.id, state: "queued" })
+    expect(statusOf(first)).toBe(statusOf(first))
+    const heard = vi.fn()
+    const stop = sourceOf(first).subscribe(heard)
+    h.port.release()
+    const result = await first.settled
+    expect(heard).toHaveBeenCalled()
+    expect(statusOf(first)).toEqual({ id: first.id, state: "settled", result })
+    expect(statusOf(second)).toEqual({ id: second.id, state: "pending" })
+    stop()
+  })
+
+  it("a refusal behind the head of the key queue has the state and actions of the journal; its retry runs", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    h.port.refuse = { code: "command.busy" }
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    const second = h.core.update(
+      TASK,
+      K,
+      { notes: "b" },
+      { expectedVersion: version }
+    )
+    h.port.release()
+    await first.settled
+    h.port.release()
+    await second.settled
+    await settle()
+    h.port.refuse = undefined
+    h.port.hold = false
+    // Рядок показує голову черги; стан наступниці — лише з журналу.
+    expect(shown(rowOf(card)).mutation).toMatchObject({ id: first.id })
+    const refused = statusOf(second)
+    expect(refused).toMatchObject({
+      id: second.id,
+      state: "failed",
+      error: { code: "command.busy" },
+    })
+    expect(Object.keys(refused).sort()).toEqual([
+      "cancel",
+      "error",
+      "id",
+      "retry",
+      "state",
+    ])
+    const again = refused.retry!()!
+    expect(await again.settled).toMatchObject({ ok: true })
+    await settle()
+    expect(h.port.runs).toBe(3)
+    expect(shown(rowOf(card)).values).toMatchObject({ notes: "b" })
+    // Повтор — дія користувача: стара мутація осідає термінальною.
+    expect(statusOf(second)).toMatchObject({
+      state: "settled",
+      result: { ok: false, error: { code: "command.busy" } },
+    })
+    expect(statusOf(again)).toMatchObject({ state: "settled" })
+    statusOf(first).cancel!()
+    expect(h.inspect.mutations()).toEqual([])
+    expect(statusOf(first)).toMatchObject({
+      state: "settled",
+      result: { ok: false },
+    })
+  })
+
+  it("a refusal before the journal (closed runtime): failed with dismiss only, then settled", () => {
+    const h = harness()
+    h.core.close("disposed")
+    const m = h.core.update(TASK, K, { title: "a" }, { expectedVersion: 1 })
+    const refused = statusOf(m)
+    expect(refused).toMatchObject({
+      id: m.id,
+      state: "failed",
+      error: { code: "command.unavailable" },
+    })
+    expect(Object.keys(refused).sort()).toEqual([
+      "dismiss",
+      "error",
+      "id",
+      "state",
+    ])
+    const heard = vi.fn()
+    sourceOf(m).subscribe(heard)
+    refused.dismiss!()
+    expect(heard).toHaveBeenCalledTimes(1)
+    expect(statusOf(m)).toEqual({
+      id: m.id,
+      state: "settled",
+      result: { ok: false, error: refused.error },
+    })
+  })
+
+  it("erased before its start: failed with data.mutation-erased and dismiss only", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    h.core.update(TASK, K, { title: "a" }, { expectedVersion: version })
+    const queued = h.core.update(
+      TASK,
+      K,
+      { notes: "b" },
+      { expectedVersion: version }
+    )
+    h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
+    await queued.settled
+    const erased = statusOf(queued)
+    expect(erased).toMatchObject({
+      state: "failed",
+      error: { code: "data.mutation-erased" },
+    })
+    expect(Object.keys(erased).sort()).toEqual([
+      "dismiss",
+      "error",
+      "id",
+      "state",
+    ])
+  })
+
+  it("an update equal to its base is settled at once", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "t1" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    expect(statusOf(m)).toEqual({
+      id: m.id,
+      state: "settled",
+      result: { ok: true, rows: [undefined] },
+    })
+  })
+})
+
+describe("a cancelled predecessor gives no cells (K1, §7.1 «Черга ключа»)", () => {
+  const ops = (h: Harness) =>
+    h.port.requests.map((r) => r.operation as Record<string, unknown>)
+  const base = (version: number) => ({
+    expectedVersion: version,
+    baseValues: { title: "t1" },
+  })
+
+  /**
+   * The head `{ title: "a" }` is refused with its confirmation re-read still
+   * open, so `successor` waits queued with the head's cell; the user cancels
+   * the head before the re-read settles and starts the successor.
+   */
+  async function cancelledHead(
+    successor: (h: Harness, version: number) => Mutation
+  ) {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    h.port.refuse = { code: "command.internal" }
+    const head = h.core.update(TASK, K, { title: "a" }, base(version))
+    const next = successor(h, version)
+    holdReads(h.fake)
+    h.port.release()
+    await head.settled
+    h.port.refuse = undefined
+    h.port.hold = false
+    await settle()
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    const refused = shown(rowOf(card)).mutation!
+    expect(refused).toMatchObject({ id: head.id, state: "failed" })
+    refused.cancel!()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    return { h, card, version, next }
+  }
+
+  it("the successor's cell is the caller's base again: it runs with it as expectedValues", async () => {
+    const { h, card, next } = await cancelledHead((h, version) =>
+      h.core.update(TASK, K, { title: "b" }, base(version))
+    )
+    expect(await next.settled).toMatchObject({
+      ok: true,
+      rows: [{ values: { title: "b" } }],
+    })
+    expect(h.port.runs).toBe(2)
+    expect(ops(h)[1]).toMatchObject({
+      values: { title: "b" },
+      expectedValues: { title: "t1" },
+    })
+    expect(shown(rowOf(card)).values).toMatchObject({ title: "b" })
+  })
+
+  it("without baseValues the field has no cell: the caller's version, no expectedValues", async () => {
+    const { h, version, next } = await cancelledHead((h, version) =>
+      h.core.update(TASK, K, { title: "b" }, { expectedVersion: version })
+    )
+    expect(await next.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toBe(2)
+    expect(ops(h)[1]).toEqual({
+      action: "update",
+      object: expect.anything(),
+      id: K,
+      expectedVersion: version,
+      values: { title: "b" },
+    })
+  })
+
+  it("a field left unsent as equal to the cancelled cell is sent again", async () => {
+    const { h, card, next } = await cancelledHead((h, version) =>
+      h.core.update(
+        TASK,
+        K,
+        { title: "a", notes: "n" },
+        {
+          expectedVersion: version,
+          baseValues: { title: "t1", notes: "body 1" },
+        }
+      )
+    )
+    expect(await next.settled).toMatchObject({ ok: true })
+    expect(ops(h)[1]).toMatchObject({
+      values: { title: "a", notes: "n" },
+      expectedValues: { title: "t1", notes: "body 1" },
+    })
+    expect(shown(rowOf(card)).values).toMatchObject({
+      title: "a",
+      notes: "n",
+    })
+  })
+
+  it("a successor that now equals its base settles ok without a run and leaves the journal", async () => {
+    const { h, next } = await cancelledHead((h, version) =>
+      h.core.update(TASK, K, { title: "t1" }, base(version))
+    )
+    expect(await next.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(h.port.runs).toBe(1)
+    expect(h.inspect.mutations()).toEqual([])
+  })
+
+  it("the cell falls to the predecessor before the cancelled one, though that one has settled", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    const first = h.core.update(TASK, K, { title: "a" }, base(version))
+    const second = h.core.update(TASK, K, { title: "b" }, base(version))
+    const third = h.core.update(TASK, K, { title: "c" }, base(version))
+    h.port.release()
+    expect(await first.settled).toMatchObject({ ok: true })
+    await settle()
+    // Друга стартувала з клітинкою першої; її відхиляє сервер, а
+    // перечитування підтвердження тримає ключ.
+    h.port.refuse = { code: "command.internal" }
+    holdReads(h.fake)
+    h.port.release()
+    await second.settled
+    h.port.refuse = undefined
+    h.port.hold = false
+    await settle()
+    shown(rowOf(card)).mutation!.cancel!()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(await third.settled).toMatchObject({
+      ok: true,
+      rows: [{ values: { title: "c" } }],
+    })
+    expect(h.port.runs).toBe(3)
+    expect(ops(h)[2]).toMatchObject({
+      values: { title: "c" },
+      expectedValues: { title: "a" },
+    })
+  })
+})
+
 describe("the one retry of the version path (§7.1 «Конфлікт»)", () => {
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
