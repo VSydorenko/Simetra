@@ -2,6 +2,7 @@ import { CommandFailure, LIMIT_REASONS, type CommandError } from "simetra/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { DataError } from "../../errors"
 import { createCore, inspectCore, type CoreSession } from "../core"
+import { DISCARDS_MAX } from "../session"
 import { JOURNAL_MAX } from "../overlay"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { createFakeSource, type FakeSource } from "../testing/fake-source"
@@ -1554,10 +1555,10 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     })
   })
 
-  it("the start re-read the gate refuses settles failed with retry and frees the key (S3)", async () => {
+  it("an object marked stale-client before the start re-read: failed, no run, the key free", async () => {
     const { h, list, current } = await staleLazy({ notes: "theirs" })
     // Позначка stale-client — у сповіщенні того `commit`, що стартує спробу,
-    // до її перечитування: шлюз відмовляє `stale-object`.
+    // до її перечитування: відповідь читання відмовляє пізня відмова.
     let marked = false
     list.subscribe(() => {
       if (marked || rowOf(list).mutation === undefined) return
@@ -1941,6 +1942,33 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
     expect(h.port.runs).toBe(1)
   })
 
+  it("a key without an owner: the retry checks the cells against the re-read's answer", async () => {
+    const h = beforeWrite()
+    await mounted(h)
+    seed(h.fake, 2, 2)
+    const loose = key(2)
+    const version = h.fake.row(TASK, loose)!.version
+    // Чужа зміна іншого поля — між звіркою на старті й `run`.
+    let edited = false
+    h.port.before = () => {
+      if (edited) return
+      edited = true
+      h.fake.edit(TASK, loose, { notes: "theirs" })
+    }
+    const m = h.core.update(
+      TASK,
+      loose,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t2" } }
+    )
+    expect(await m.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toBe(2)
+    expect(h.fake.row(TASK, loose)!.values).toMatchObject({
+      title: "a",
+      notes: "theirs",
+    })
+  })
+
   it("without baseValues a version refusal is a conflict without a retry", async () => {
     const h = beforeWrite()
     const { version } = await mounted(h)
@@ -1962,18 +1990,36 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
 })
 
 /*
- * Перечитування, якого шлюз не допустив (спека ядра §5.3, `write-confirm`):
- * запитувач однаково отримує наслідок, тож спроба осідає й відпускає ключ.
- * Позначка stale-client ставиться, поки спроба чекає, — шлюз відмовляє
- * `stale-object`.
+ * За межею відкинутих (спека ядра §5.3, рядок 8 §5.14 для K4): сесія перейшла
+ * в нову епоху версій, а база далі відповідає з покинутої — кожна відповідь
+ * перечитування відкинута. Запитувач однаково отримує наслідок, тож спроба
+ * осідає й відпускає ключ.
  */
-describe("a re-read the gate refuses still settles the write (S3)", () => {
-  const beforeWrite = () => harness(undefined, { beforeWrite: [TASK] })
+describe("past the discard bound a write still settles and frees the key", () => {
+  async function pastBound(h: Harness) {
+    vi.useFakeTimers()
+    const views = await mounted(h)
+    h.fake.insert(TASK, taskValues(2))
+    const other = h.core.view({ kind: "keys", object: TASK, keys: [key(2)] })
+    watch(other)
+    await settle()
+    h.fake.epoch = OTHER_EPOCH
+    other.refresh()
+    await settle()
+    h.fake.epoch = EPOCH
+    other.refresh()
+    for (let i = 0; i < DISCARDS_MAX + 1; i++) {
+      await settle()
+      vi.advanceTimersByTime(60_000)
+    }
+    await settle()
+    expect(h.inspect.versionEpochs()).toMatchObject({ unavailable: true })
+    return views
+  }
 
   it("the confirmation re-read of a refusal", async () => {
     const h = harness()
-    const { version } = await mounted(h)
-    h.port.hold = true
+    const { version } = await pastBound(h)
     h.port.refuse = { code: "command.internal" }
     const m = h.core.update(
       TASK,
@@ -1981,9 +2027,6 @@ describe("a re-read the gate refuses still settles the write (S3)", () => {
       { title: "a" },
       { expectedVersion: version }
     )
-    await settle()
-    h.core.staleClient(TASK)
-    h.port.release()
     expect(await m.settled).toMatchObject({
       ok: false,
       error: { code: "command.internal" },
@@ -1992,27 +2035,64 @@ describe("a re-read the gate refuses still settles the write (S3)", () => {
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
 
+  it("the confirmation re-read of a result without rows", async () => {
+    const h = harness()
+    const { version } = await pastBound(h)
+    h.port.transform = withoutRows
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    let result: unknown
+    void m.settled.then((r) => (result = r))
+    await settle()
+    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
   it("the re-read of the version-path retry", async () => {
-    const h = beforeWrite()
-    const { version } = await mounted(h)
+    const h = harness(undefined, { beforeWrite: [TASK] })
+    const { version } = await pastBound(h)
     h.fake.edit(TASK, K, { notes: "theirs" })
-    h.port.hold = true
     const m = h.core.update(
       TASK,
       K,
       { title: "a" },
       { expectedVersion: version, baseValues: { title: "t1" } }
     )
+    let result: unknown
+    void m.settled.then((r) => (result = r))
     await settle()
-    h.core.staleClient(TASK)
-    h.port.release()
-    expect(await m.settled).toMatchObject({
+    expect(result).toMatchObject({
       ok: false,
       error: { code: "command.conflict", reason: "version" },
     })
-    await settle()
     expect(h.port.runs).toBe(1)
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
+  it("the start re-read of an unchecked cell: failed with retry, no run", async () => {
+    const h = harness()
+    await pastBound(h)
+    // Ключ без рядка в сховищі: клітинку звіряє лише перечитування.
+    seed(h.fake, 3, 3)
+    const m = h.core.update(
+      TASK,
+      key(3),
+      { title: "a" },
+      { expectedVersion: 1, baseValues: { title: "t3" } }
+    )
+    let result: unknown
+    void m.settled.then((r) => (result = r))
+    await settle()
+    expect(result).toEqual({
+      ok: false,
+      error: { code: "command.unavailable" },
+    })
+    expect(h.port.runs).toBe(0)
+    expect(h.inspect.keyBusy(TASK, key(3))).toBe(false)
   })
 })
 
