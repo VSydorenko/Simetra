@@ -72,6 +72,12 @@ export interface FakeSourceInit {
   readonly epoch?: string | null
   /** The catalog snapshot hash a `version` part answers; default `"fake-snapshot"`. */
   readonly snapshotHash?: string
+  /**
+   * Objects whose module has `beforeWrite` (ADR-0096): the server checks the
+   * version instead of the fields (`p_expected_values` is NULL) and refuses
+   * with `reason: "version"`. Default none.
+   */
+  readonly beforeWrite?: readonly FakeObject[]
 }
 
 /** One read part the fake server received, in the order of arrival. */
@@ -121,8 +127,15 @@ export interface FakeSource {
   /** The adapter the core reads through. */
   readonly adapter: ServerFunctionAdapter
   /**
-   * The server port of the core: `run` serves one `update` (a version other
-   * than `expectedVersion` is `command.conflict`, a kernel hash other than
+   * The server port of the core: `run` serves one `update`. With
+   * `expectedValues` it is CAS by fields (ADR-0096): the version is not
+   * compared, a changed field that differs from the stored one is
+   * `command.conflict` `reason: "fields"`; for an object of
+   * {@link FakeSourceInit.beforeWrite} `expectedValues` is ignored and a
+   * version other than `expectedVersion` is `reason: "version"`. A section
+   * array replaces the section whole (a row outside it is gone) and raises
+   * the owner version. Without `expectedValues` a version other than
+   * `expectedVersion` is `command.conflict` `version`, a kernel hash other than
    * the catalog's is `command.stale-client`) and answers in a microtask with
    * the row without lazy columns, its change and {@link epoch}; `read` is the
    * {@link adapter}'s own, so the `version` part answers {@link snapshotHash}
@@ -212,6 +225,13 @@ export interface FakeSource {
     section: string,
     lines: readonly Values[]
   ): number
+  /** The lines of a section at moment `at` (default: now); none — `[]`. */
+  linesOf(
+    object: FakeObject,
+    owner: Key,
+    section: string,
+    at?: number
+  ): readonly Values[]
   /** The row at moment `at` (default: now), visibility aside. */
   row(object: FakeObject, key: Key, at?: number): ServerRow | undefined
   /**
@@ -279,6 +299,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
   const collator = filterCollator()
   const tables = new Map<ObjectName, Map<Key, Revision<Values>[]>>()
   const lines = new Map<string, Revision<readonly Values[]>[]>()
+  const beforeWrite = new Set<ObjectName>()
   const oversized = new Set<string>()
   const pending: FakeRead[] = []
   const log: FakeReadLog[] = []
@@ -304,6 +325,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     return entry
   }
   const tableOf = (object: FakeObject) => tables.get(nameOf(entryOf(object)))!
+  for (const object of init.beforeWrite ?? []) {
+    beforeWrite.add(nameOf(entryOf(object)))
+  }
   const linesId = (object: ObjectName, owner: Key, section: string) =>
     `${object}\u0000${owner}\u0000${section}`
   // Межа видимості окремого об'єкта поверх загальної, теж ревізіями.
@@ -555,14 +579,44 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     }
     const { current } = liveRow(op.object, op.id)
     const currentVersion = current[entry.versionName] as number
-    if (currentVersion !== op.expectedVersion) {
+    // ADR-0096: для `beforeWrite` T3 шле `p_expected_values = NULL` — звірка
+    // версії; інакше поля перевіряються замість версії.
+    const byFields =
+      op.expectedValues !== undefined && !beforeWrite.has(nameOf(entry))
+    if (op.expectedValues !== undefined && op.tabularSections !== undefined) {
+      throw new CommandFailure({ code: "command.invalid" })
+    }
+    if (!byFields && currentVersion !== op.expectedVersion) {
       throw new CommandFailure({
         code: "command.conflict",
         reason: "version",
         currentVersion,
       })
     }
+    if (byFields) {
+      const differs = Object.entries(op.expectedValues!).some(
+        ([name, base]) =>
+          JSON.stringify(current[name] ?? null) !== JSON.stringify(base ?? null)
+      )
+      if (differs) {
+        throw new CommandFailure({
+          code: "command.conflict",
+          reason: "fields",
+          currentVersion,
+        })
+      }
+    }
     const version = write(op.object, op.id, { ...current, ...op.values })
+    // Масив ТЧ — повна заміна: рядок поза масивом зникає (Рд27).
+    for (const [section, rows] of Object.entries(op.tabularSections ?? {})) {
+      const id = linesId(nameOf(entry), op.id, section)
+      const history = lines.get(id) ?? []
+      history.push({
+        at: version,
+        value: rows.map((line) => ({ ...(line as Values) })),
+      })
+      lines.set(id, history)
+    }
     const values = valueAt(tableOf(op.object).get(op.id)!, version)!
     // Рядок `run` — без лінивих колонок і без ТЧ, як після `fitRunResult`.
     const lazy = new Set(
@@ -856,6 +910,12 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       history.push({ at: version, value: rows.map((line) => ({ ...line })) })
       lines.set(id, history)
       return version
+    },
+    linesOf(object, owner, section, at = clock) {
+      const history = lines.get(
+        linesId(nameOf(entryOf(object)), owner, section)
+      )
+      return (history === undefined ? null : valueAt(history, at)) ?? []
     },
     row(object, key, at = clock) {
       const entry = entryOf(object)
