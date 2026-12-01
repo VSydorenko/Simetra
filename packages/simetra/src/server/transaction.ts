@@ -903,11 +903,18 @@ export class FileAttachFailure extends CommandFailure {
 
 /**
  * Чи несуть claims ключ `act` — та сама умова, що в SQL видачі й прийняття
- * (`claims ? 'act'`): за серіалізованим текстом, який отримає база.
+ * (`claims ? 'act'`): за серіалізованим текстом, який отримає база. Функція
+ * тотальна: її кличуть і поза `try` спроби, а `JSON.stringify` нетипізованої
+ * сесії дає `undefined`. Нерозбірні claims — як з `act` (fail-closed): ознака
+ * лише забороняє видачу.
  */
-export function hasActClaim(claims: string): boolean {
-  const parsed: unknown = JSON.parse(claims)
-  return isPlainObject(parsed) && Object.hasOwn(parsed, "act")
+export function hasActClaim(claims: string | undefined): boolean {
+  try {
+    const parsed: unknown = JSON.parse(claims as string)
+    return isPlainObject(parsed) && Object.hasOwn(parsed, "act")
+  } catch {
+    return true
+  }
 }
 
 /** A command: validation, attempts with retry, then `afterCommit` (§6.5). */

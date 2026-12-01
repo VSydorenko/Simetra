@@ -14,6 +14,7 @@ import {
 } from "../../../test/db/invitation-secret"
 import { agentWriteRefusal } from "../agent/write-refusal"
 import { createDataHandler } from "../data-handler"
+import { hasActClaim } from "../transaction"
 import type { RequestOrigin } from "../origin"
 import { failureOf } from "./fake-database"
 import {
@@ -330,6 +331,20 @@ describe("the issue row through the data handler", () => {
       },
       serverHash: "hash-1",
     })
+  })
+})
+
+// Ознаку `act` спроба рахує поза `try`: нерозбірні claims не кидають, а
+// забороняють видачу (fail-closed).
+describe("hasActClaim", () => {
+  it.each<[string, string | undefined, boolean]>([
+    ["claims without act", JSON.stringify(session), false],
+    ["claims with act", JSON.stringify(agentSession), true],
+    ["an act of any form", JSON.stringify({ ...session, act: null }), true],
+    ["claims that are not an object", JSON.stringify("x"), false],
+    ["no claims text", undefined, true],
+  ])("%s", (_, claims, expected) => {
+    expect(hasActClaim(claims)).toBe(expected)
   })
 })
 
