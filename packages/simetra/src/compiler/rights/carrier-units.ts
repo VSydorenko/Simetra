@@ -30,18 +30,27 @@ import { definerTrigger } from "./definer"
 const DERIVE_LABEL = "simetra_carriers"
 const PROPAGATE_LABEL = "simetra_carriers_out"
 const PROPAGATE_INSERT_LABEL = "simetra_carriers_out_insert"
+/**
+ * Мітка тригера переприв'язування (Р-К1-8): тієї самої довжини, що
+ * `PROPAGATE_LABEL`, тож алгоритм імен обрізає таблицю до того самого
+ * префікса на будь-якій довжині, а `bnd` < `out` — і тригер одного моменту
+ * спрацьовує раніше за поширення (Postgres запускає їх за іменем).
+ */
+const REBIND_LABEL = "simetra_carriers_bnd"
 
 /**
  * Імена тригерів копій носіїв на таблиці: `derive` — на таблиці з копіями,
- * обидва тригери поширення — на таблиці-джерелі. `derive` — рядковий
- * `BEFORE`, тож іде спільним префіксом групи: інакше на довгій назві він
- * спрацював би не між авторством і механікою. Поширення — `AFTER`, на `NEW`
- * не впливає, і лишається на алгоритмі Postgres, що тримає мітку цілою.
+ * обидва тригери поширення й переприв'язування — на таблиці-джерелі.
+ * `derive` — рядковий `BEFORE`, тож іде спільним префіксом групи: інакше на
+ * довгій назві він спрацював би не між авторством і механікою. Поширення й
+ * переприв'язування — `AFTER`, на `NEW` не впливають, і лишаються на
+ * алгоритмі Postgres, що тримає мітку цілою.
  */
 export function carrierTriggerNames(table: QualifiedName): {
   derive: string
   propagate: string
   propagateInsert: string
+  rebind: string
 } {
   return {
     derive: platformBeforeTriggerName(table.name, DERIVE_LABEL),
@@ -51,21 +60,25 @@ export function carrierTriggerNames(table: QualifiedName): {
       undefined,
       PROPAGATE_INSERT_LABEL
     ),
+    rebind: makeObjectName(table.name, undefined, REBIND_LABEL),
   }
 }
 
 /**
  * Функції носіїв у схемі таблиці: виведення — на таблиці з копіями,
- * поширення — одна на джерело для обох його тригерів.
+ * поширення — одна на джерело для обох його тригерів, переприв'язування —
+ * на джерелі ланцюжка.
  */
 export function carrierFunctionNames(table: QualifiedName): {
   derive: QualifiedName
   propagate: QualifiedName
+  rebind: QualifiedName
 } {
   const names = carrierTriggerNames(table)
   return {
     derive: { schema: table.schema, name: names.derive },
     propagate: { schema: table.schema, name: names.propagate },
+    rebind: { schema: table.schema, name: names.rebind },
   }
 }
 
@@ -159,12 +172,15 @@ export function carrierLinks(
 export interface CarrierFunction {
   table: ObjectTable
   fn: QualifiedName
-  role: "derive" | "propagate"
+  role: "derive" | "propagate" | "rebind"
 }
 
 /**
  * Функції носіїв знімка — спільні для генератора й перевірки колізій імен
- * функцій стадії 4 (`derivedFunctions`).
+ * функцій стадії 4 (`derivedFunctions`). Переприв'язування — з запасом, на
+ * кожному джерелі: чи має джерело ланцюжкових нащадків, вирішують контракти,
+ * яких перевірка колізій не має, а джерело ланцюжка завжди є джерелом копії.
+ * Як і функція ефектів, зайве ім'я лише резервується.
  */
 export function carrierFunctions(
   physical: PhysicalSnapshot
@@ -182,11 +198,10 @@ export function carrierFunctions(
       fn: carrierFunctionNames(table).derive,
       role: "derive",
     })),
-    ...[...sources.values()].map((table): CarrierFunction => ({
-      table,
-      fn: carrierFunctionNames(table).propagate,
-      role: "propagate",
-    })),
+    ...[...sources.values()].flatMap((table): CarrierFunction[] => [
+      { table, fn: carrierFunctionNames(table).propagate, role: "propagate" },
+      { table, fn: carrierFunctionNames(table).rebind, role: "rebind" },
+    ]),
   ]
 }
 

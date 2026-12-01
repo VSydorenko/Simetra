@@ -292,10 +292,31 @@ function branchesOf(input: RequireInput): {
 }
 
 /**
+ * Відмова права: код, повідомлення й причина з переліку T0, а `hint` — мітка
+ * виду, на якому бракує права (тригер переприв'язування, спека прав
+ * контейнера §2). Один будівник для `rights_require` і тригера, тож форма
+ * відмови не розійдеться. Мітка — не дані рядка (Рт4).
+ */
+export function rightsRefusal(
+  error: { errcode: string; message: string },
+  detail: string,
+  hint?: string
+): string {
+  return (
+    `RAISE EXCEPTION USING ERRCODE = '${error.errcode}', MESSAGE = '${error.message}', DETAIL = '${detail}'` +
+    (hint === undefined ? "" : `, HINT = ${sqlLiteral(hint)}`) +
+    ";"
+  )
+}
+
+/**
  * Відмова одна: невідома пара, немає права, немає рядка й `NULL` не
  * розрізняються (оракул наявності рядків не відкривається).
  */
-const REFUSAL = `RAISE EXCEPTION USING ERRCODE = '${RIGHTS_REQUIRE_ERROR.errcode}', MESSAGE = '${RIGHTS_REQUIRE_ERROR.message}', DETAIL = '${RIGHTS_REQUIRE_ERROR.noRight}';`
+const REFUSAL = rightsRefusal(
+  RIGHTS_REQUIRE_ERROR,
+  RIGHTS_REQUIRE_ERROR.noRight
+)
 
 function requireFunction(
   name: { schema: string; name: string },
