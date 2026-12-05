@@ -9,6 +9,7 @@ import {
 import type { QualifiedName } from "./contracts"
 import { hierarchyNames } from "./hierarchy-units"
 import { languageStateNames } from "./language-state-units"
+import { numberingNames } from "./numbering-units"
 import {
   KEY_COLUMN,
   KEY_FUNCTION,
@@ -59,6 +60,7 @@ export type PlatformTriggerFamily =
   | "rightsSignals"
   | "storage"
   | "invitations"
+  | "numbering"
 
 export interface PlatformTrigger {
   family: PlatformTriggerFamily
@@ -74,6 +76,7 @@ export interface PlatformTrigger {
     | "rightsSignal"
     | "storage"
     | "invitations"
+    | "numbering"
   /** Тригер оновлення, платформний лише з умовою змісту таблиці. */
   contentUpdate: boolean
 }
@@ -98,6 +101,7 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
   const carrierFns = carrierFunctionNames(table)
   const hierarchy = hierarchyNames(table)
   const language = languageStateNames(table)
+  const numbering = numberingNames(table)
   const effects = effectsTriggerNames(table)
   const effectsFn = effectsFunctionName(table)
   const storage = storageTriggerNames(table)
@@ -169,6 +173,22 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     // функцію таблиці
     entry("languageState", "mechanics", language.fn, language.row),
     entry("languageState", "mechanics", language.fn, language.truncate),
+    // Нумерація (нумерація §5.3): призначення — окрема функція, реєстр і
+    // очищення — одна функція таблиці на три тригери
+    entry("numbering", "numbering", numbering.assignFn, numbering.assign),
+    entry("numbering", "numbering", numbering.registryFn, numbering.registry),
+    entry(
+      "numbering",
+      "numbering",
+      numbering.registryFn,
+      numbering.registryUpdate
+    ),
+    entry(
+      "numbering",
+      "numbering",
+      numbering.registryFn,
+      numbering.registryTruncate
+    ),
     // Ефекти дії (спека прав §5.3): одна функція таблиці на обидва тригери
     entry("effects", "effects", effectsFn, effects.all),
     entry("effects", "effects", effectsFn, effects.update),

@@ -1627,7 +1627,7 @@ function immutability(
   }
 }
 
-function numberingContracts(
+export function numberingContracts(
   objects: readonly ParsedObject[],
   physical: PhysicalSnapshot,
   style: AttributeCase,

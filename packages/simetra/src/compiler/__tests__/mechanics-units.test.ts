@@ -269,8 +269,11 @@ describe("buildMechanicsUnits", () => {
     })
     // Функція незмінності ключа — теж платформна (key-units.test.ts), як і
     // функції outbox сигналів (signal-outbox.test.ts) і порожності `RichText`
-    // (platform-layer.test.ts).
+    // (platform-layer.test.ts); функції нумерації — на кожну таблицю з нумерацією
+    // (numbering-units.test.ts).
     expect(platformFunctionSignatures(model.sqlUnits)).toEqual([
+      "public.item_simetra_number()",
+      "public.item_simetra_number_registry()",
       "simetra.key_immutable()",
       "simetra.rich_text_is_empty(jsonb)",
       "simetra.signal_outbox_notify()",

@@ -34,6 +34,7 @@ const FAMILIES: readonly PlatformTriggerFamily[] = [
   "carriers",
   "hierarchy",
   "languageState",
+  "numbering",
   "effects",
   "rightsGuards",
   "rightsSignals",

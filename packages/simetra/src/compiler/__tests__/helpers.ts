@@ -38,8 +38,8 @@ export function isRichTextEmptinessUnit(
 }
 
 /**
- * Одиниці без механіки рядка, незмінності ключа, outbox сигналів і функції
- * порожності `RichText`: функції `simetra.touch()` і
+ * Одиниці без механіки рядка, незмінності ключа, нумерації, outbox сигналів і
+ * функції порожності `RichText`: функції `simetra.touch()` і
  * `simetra.key_immutable()`, їхні гранти й тригери дає кожна таблиця з
  * колонками механіки чи ключем `ref` (Catalog, Document, рядки ТЧ), а
  * об'єкти outbox і функцію порожності — кожен проєкт, тож тест іншого
@@ -53,6 +53,7 @@ export function withoutMechanics<
     (u) =>
       u.generator !== "mechanics" &&
       u.generator !== "key" &&
+      u.generator !== "numbering" &&
       u.generator !== "signalOutbox" &&
       u.generator !== "storage" &&
       !isRichTextEmptinessUnit(u)

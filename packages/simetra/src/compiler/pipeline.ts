@@ -29,6 +29,7 @@ import {
   derivedFunctions,
   eventSubscriptionContracts,
   membershipContracts,
+  numberingContracts,
   usersContractOf,
   mainTableOf,
   type RightsContract,
@@ -102,6 +103,7 @@ import { buildStorageUnits } from "./platform/storage"
 import { buildRightsSignalUnits } from "./rights/signal-triggers"
 import { buildHierarchyUnits } from "./hierarchy-units"
 import { buildLanguageStateUnits } from "./language-state-units"
+import { buildNumberingUnits } from "./numbering-units"
 import { buildMechanicsUnits } from "./mechanics-units"
 import { buildKeyUnits } from "./key-units"
 import { buildCarrierUnits } from "./rights/carrier-units"
@@ -959,6 +961,28 @@ export async function runStages(
     { roles, users, membershipSources: sources.membershipSources },
     stage1.project.database.provider
   )
+  // Нумерація — для кожного проєкту (імпорт і мігратор пишуть без команд);
+  // `command_current` для префікса є лише з функціями прав (Р-К1-7).
+  baseUnits.push(
+    ...buildNumberingUnits(
+      {
+        physical,
+        contracts: numberingContracts(
+          stage1.objects,
+          physical,
+          stage1.project.naming.attributeCase,
+          numberings
+        ),
+        objects: stage1.objects,
+        kindLabels: new Map(rights.map((r) => [r.objectId, r.kindLabel])),
+        rightsFunctions,
+        timezone: stage1.project.timezone,
+      },
+      stage1.project.database.provider,
+      module,
+      parse
+    )
+  )
   const snapshot = rightsFunctions
     ? snapshotSources({
         contracts: guardContracts,
@@ -1243,6 +1267,7 @@ export async function runStages(
     rightsClientSnapshot: (unit) => `the rights client snapshot ${unit.name}`,
     invitations: (unit) =>
       `the invitation existence trigger of ${name(unit.ownerObjectId)}`,
+    numbering: (unit) => `the numbering of ${name(unit.ownerObjectId)}`,
   }
   const fileById = new Map(stage1.objects.map((o) => [o.id ?? "", o.file]))
   const triggerConflicts = subscriptionTriggerConflicts(

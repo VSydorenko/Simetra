@@ -37,6 +37,7 @@ import type { CompiledModel, SourceObject } from "./compile"
 import type {
   CarrierContract,
   CompiledRoleLevel,
+  NumberingContract,
   QualifiedName,
 } from "./contracts"
 import {
@@ -397,8 +398,18 @@ function runtimeObject(
       : { rootCreate: true as const }),
     kernelHash: kernelHashOf(operations),
     operations,
-    constraints: constraints(table, facts),
+    constraints: constraints(table, facts, numberingOf(table, facts)),
   }
+}
+
+/** Контракт нумерації основної таблиці: відмову унікальності номера дає реєстр. */
+function numberingOf(
+  table: PhysicalTable,
+  facts: Facts
+): NumberingContract | undefined {
+  return facts.model.contracts.numbering.find(
+    (c) => isObjectTable(table) && c.objectId === table.origin.objectId
+  )
 }
 
 /**
@@ -799,7 +810,11 @@ function expressionColumns(table: PhysicalTable, expression: string): string[] {
  * Обмеження таблиці — для мапінгу помилок Postgres на реквізит за іменем
  * обмеження. Ключ-вираз унікального індексу дає колонки, які він читає.
  */
-function constraints(table: PhysicalTable, facts: Facts): RuntimeConstraint[] {
+function constraints(
+  table: PhysicalTable,
+  facts: Facts,
+  numbering?: NumberingContract
+): RuntimeConstraint[] {
   return [
     ...(table.primaryKey === undefined
       ? []
@@ -832,6 +847,18 @@ function constraints(table: PhysicalTable, facts: Facts): RuntimeConstraint[] {
       kind: "check" as const,
       columns: [...(facts.checkColumns.get(checkKey(table, c.name)) ?? [])],
     })),
+    // Унікальність номера тримає реєстр, а не таблиця: фізичного обмеження
+    // немає, тож відмову тригера (`CONSTRAINT` з імені контракту) T3 знаходить
+    // за цим записом так само, як за справжнім (Р-К1-13).
+    ...(numbering?.unique === true
+      ? [
+          {
+            name: numbering.uniqueName,
+            kind: "unique" as const,
+            columns: [numbering.column],
+          },
+        ]
+      : []),
     ...table.foreignKeys.map((f) => ({
       name: f.name,
       kind: "foreignKey" as const,

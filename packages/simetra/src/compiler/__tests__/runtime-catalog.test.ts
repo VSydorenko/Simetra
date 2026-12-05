@@ -464,8 +464,18 @@ describe("buildRuntimeCatalog", () => {
         references: fk.references.columns,
       })
     }
+    // Унікальність номера тримає реєстр, а не таблиця: запис синтетичний
+    const numbering = model.contracts.numbering.find(
+      (c) => c.objectId === objectOf("Ticket").id
+    )!
+    expect(constraints).toContainEqual({
+      name: numbering.uniqueName,
+      kind: "unique",
+      columns: [numbering.column],
+    })
     expect(constraints).toHaveLength(
       1 +
+        1 +
         table.uniques.length +
         table.indexes.filter((i) => i.unique).length +
         table.checks.length +
@@ -1154,7 +1164,7 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "2852a02256070518855f894d0ef90521918a127d1179838ac2dc781a21460775"
+      "81a1e127cca9c8d2450838f1bf71373227dc54002826965170e21895bde5016c"
     )
   })
 })

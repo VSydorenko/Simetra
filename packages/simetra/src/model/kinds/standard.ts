@@ -624,6 +624,12 @@ export interface KindDefinition {
    * `None` (знімається разом з `UNIQUE` шапки); довідник дати не має.
    */
   numberingPeriodColumn?: "numberPeriod"
+  /**
+   * Стандартна колонка дати, за якою рахується період номера; є у виду, що має
+   * дату (документ). Довідник дати не має, тож періодичність йому не
+   * призначають.
+   */
+  numberingDateColumn?: "date"
   /** Підписка на подію; є лише у виду підписок. */
   subscription?(obj: unknown): SubscriptionSpec
 }

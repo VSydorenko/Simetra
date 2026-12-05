@@ -155,6 +155,7 @@ export const documentKind: KindDefinition = {
   numbering,
   numberingColumn: "number",
   numberingPeriodColumn: "numberPeriod",
+  numberingDateColumn: "date",
   tabularSectionColumns: () => tabularRowColumns(true),
   elementReferences: (obj) => [
     ...customActionReferences(obj as Document),
