@@ -2026,9 +2026,12 @@ describe("a cancelled predecessor gives no cells (K1, §7.1 «Черга клю�
    * The head `{ title: "a" }` is refused with its confirmation re-read still
    * open, so `successor` waits queued with the head's cell; the user cancels
    * the head before the re-read settles and starts the successor.
+   * `committed` — the server did write the head's `"a"` before it answered
+   * `internal`: only the re-read can tell.
    */
   async function cancelledHead(
-    successor: (h: Harness, version: number) => Mutation
+    successor: (h: Harness, version: number) => Mutation,
+    { committed = false }: { committed?: boolean } = {}
   ) {
     const h = harness()
     const { card, version } = await mounted(h)
@@ -2037,6 +2040,7 @@ describe("a cancelled predecessor gives no cells (K1, §7.1 «Черга клю�
     const head = h.core.update(TASK, K, { title: "a" }, base(version))
     const next = successor(h, version)
     holdReads(h.fake)
+    if (committed) h.fake.edit(TASK, K, { title: "a" })
     h.port.release()
     await head.settled
     h.port.refuse = undefined
@@ -2045,11 +2049,16 @@ describe("a cancelled predecessor gives no cells (K1, §7.1 «Черга клю�
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
     const refused = shown(rowOf(card)).mutation!
     expect(refused).toMatchObject({ id: head.id, state: "failed" })
+    let settled = false
+    void next.settled.then(() => (settled = true))
     refused.cancel!()
+    await settle()
+    // Re-read still held: whatever settled by now settled at the cancel.
+    const settledAtCancel = settled
     h.fake.hold = undefined
     h.fake.deliverAll()
     await settle()
-    return { h, card, version, next }
+    return { h, card, version, next, settledAtCancel }
   }
 
   it("the successor's cell is the caller's base again: it runs with it as expectedValues", async () => {
@@ -2106,13 +2115,85 @@ describe("a cancelled predecessor gives no cells (K1, §7.1 «Черга клю�
     })
   })
 
-  it("a successor that now equals its base settles ok without a run and leaves the journal", async () => {
-    const { h, next } = await cancelledHead((h, version) =>
+  it("a successor that now equals its base does not settle at the cancel: it starts after the re-read and runs over its base", async () => {
+    const { h, next, settledAtCancel } = await cancelledHead((h, version) =>
       h.core.update(TASK, K, { title: "t1" }, base(version))
     )
-    expect(await next.settled).toEqual({ ok: true, rows: [undefined] })
+    expect(settledAtCancel).toBe(false)
+    expect(await next.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toBe(2)
+    expect(ops(h)[1]).toMatchObject({
+      values: { title: "t1" },
+      expectedValues: { title: "t1" },
+    })
+  })
+
+  it("P1: the cancelled head did commit — a successor equal to its base gets conflict against the confirmed row, not ok", async () => {
+    const { h, card, next, settledAtCancel } = await cancelledHead(
+      (h, version) => h.core.update(TASK, K, { title: "t1" }, base(version)),
+      { committed: true }
+    )
+    expect(settledAtCancel).toBe(false)
+    expect(await next.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict" },
+    })
     expect(h.port.runs).toBe(1)
-    expect(h.inspect.mutations()).toEqual([])
+    expect(h.inspect.mutations()).toMatchObject([
+      { id: next.id, state: "conflict" },
+    ])
+    expect(shown(rowOf(card)).mutation).toMatchObject({
+      id: next.id,
+      state: "conflict",
+    })
+  })
+
+  it("P2: a field equal to its new base stays sent — the run carries it", async () => {
+    const { h, next } = await cancelledHead((h, version) =>
+      h.core.update(
+        TASK,
+        K,
+        { title: "t1", notes: "n" },
+        {
+          expectedVersion: version,
+          baseValues: { title: "t1", notes: "body 1" },
+        }
+      )
+    )
+    expect(await next.settled).toMatchObject({ ok: true })
+    expect(ops(h)[1]).toMatchObject({
+      values: { title: "t1", notes: "n" },
+      expectedValues: { title: "t1", notes: "body 1" },
+    })
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({
+      title: "t1",
+      notes: "n",
+    })
+  })
+
+  it("P2: the cancelled head did commit — conflict without a run, no partial write of the other field", async () => {
+    const { h, next } = await cancelledHead(
+      (h, version) =>
+        h.core.update(
+          TASK,
+          K,
+          { title: "t1", notes: "n" },
+          {
+            expectedVersion: version,
+            baseValues: { title: "t1", notes: "body 1" },
+          }
+        ),
+      { committed: true }
+    )
+    expect(await next.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict" },
+    })
+    expect(h.port.runs).toBe(1)
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({
+      title: "a",
+      notes: "body 1",
+    })
   })
 
   it("the cell falls to the predecessor before the cancelled one, though that one has settled", async () => {

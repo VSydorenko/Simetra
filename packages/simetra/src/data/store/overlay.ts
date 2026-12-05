@@ -659,35 +659,37 @@ export function createOverlay(deps: {
           .map(([, p]) => p.attempt)
       ),
     ]
-    return { sent, cells, carriers }
+    return { sent, cells, all, carriers }
   }
 
   /**
    * Inside a `commit`: a cancelled mutation no longer gives cells (§7.1
    * «Черга ключа», §6.5): every mutation of the key queue that has not
-   * started takes its base again without it — from the predecessor before
-   * it, else the caller's `baseValues`. A field that now differs from its
-   * cell is sent; one that now equals it is not; a mutation left with no
-   * changed field leaves the journal and settles with the results of the
-   * predecessors it repeats, without a `run`.
+   * started recomputes its cells without it — from the predecessor before
+   * it, else the caller's `baseValues`. Its sent fields never shrink: a
+   * field that now differs from its cell joins them, none leaves, and the
+   * mutation never settles here.
    */
   function rebaseQueued(object: ObjectName, key: Key) {
     // По черзі: наступна бачить уже перераховані поля попередніх.
     for (const entry of [...(queueOf(object, key)?.entries ?? [])]) {
       // Стартована спроба клітинки вже звірила (`before` порожній).
       if (entry.state !== "queued" || entry.before.length === 0) continue
-      if (entry.values === undefined) continue
-      const { sent, cells, carriers } = derive(entry)
-      if (sameValues(sent, entry.values) && sameValues(cells, entry.cells))
-        continue
-      if (entry.based && Object.keys(sent).length === 0) {
-        const { attempt } = entry
-        drop(entry)
-        void Promise.all(carriers.map((a) => a.settled)).then(() =>
-          attempt.resolve(repeated(carriers)!)
+      const kept = entry.values
+      if (kept === undefined) continue
+      const { sent: differing, all } = derive(entry)
+      // Чи закомітив скасований попередник, знає лише підтверджений рядок:
+      // поле, що тепер рівне новій клітинці, лишається з нею, і його судить
+      // передперевірка старту, а не цей перерахунок (§7.1).
+      const sent = Object.freeze(
+        Object.fromEntries(
+          Object.entries(entry.given).filter(
+            ([f]) => Object.hasOwn(kept, f) || Object.hasOwn(differing, f)
+          )
         )
-        continue
-      }
+      )
+      const cells = new Map([...all].filter(([f]) => Object.hasOwn(sent, f)))
+      if (sameValues(sent, kept) && sameValues(cells, entry.cells)) continue
       entry.values = sent
       entry.cells = cells
       changed(entry)
@@ -1357,7 +1359,7 @@ export function createOverlay(deps: {
 
   /**
    * «Скасувати» (§6.5): the mutation leaves the journal; the mutations of
-   * the key queue that have not started take their base without its cells
+   * the key queue that have not started recompute their cells without it
    * (§7.1 «Черга ключа»).
    */
   function cancel(entry: JournalEntry, attempt: Attempt) {
