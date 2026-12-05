@@ -1,7 +1,15 @@
 import { operationToWire, catalogIndex } from "simetra/model"
 import { describe, expect, it } from "vitest"
-import { OBJECTS, TASK, key, taskValues } from "./core-support"
-import { createFakeSource } from "../testing/fake-source"
+import {
+  OBJECTS,
+  ORG,
+  ROOT_OBJECTS,
+  S,
+  TASK,
+  key,
+  taskValues,
+} from "./core-support"
+import { createFakeSource, type FakeSource } from "../testing/fake-source"
 
 const index = catalogIndex(OBJECTS)
 const task = OBJECTS[0]!
@@ -154,6 +162,76 @@ describe("fake server: ADR-0096", () => {
       await expect(
         run({ expectedVersion: version, values: {}, expectedValues: {} })
       ).rejects.toMatchObject(invalid)
+    })
+  })
+})
+
+describe("fake server: create (P4 spec §6.13)", () => {
+  const rootIndex = catalogIndex(ROOT_OBJECTS)
+  const kernels = Object.fromEntries(
+    ROOT_OBJECTS.map((entry) => [entry.id, entry.kernelHash])
+  )
+  const create = (fake: FakeSource, op: Record<string, unknown>) => {
+    const mapped = operationToWire(rootIndex, {
+      action: "create",
+      ...op,
+    } as never)
+    if (!mapped.ok) throw new Error("fixture: operation does not map")
+    return fake.server.run({ operation: mapped.value, kernels }) as Promise<{
+      rows: Record<string, unknown>[]
+      changes: { id: string; version: number; operation: string }[]
+    }>
+  }
+  const TASK_REF = { kind: "Catalog", name: "Task" }
+  const ORG_REF = { kind: "Catalog", name: "Organization" }
+
+  it("creates a row under the client id and answers it with its change", async () => {
+    const fake = createFakeSource({ objects: ROOT_OBJECTS })
+    const answer = await create(fake, {
+      object: TASK_REF,
+      id: key(7),
+      values: { org: S, title: "new", notes: "body" },
+    })
+    const row = fake.row(TASK, key(7))!
+    expect(row.values).toMatchObject({ org: S, title: "new", notes: "body" })
+    expect(answer.changes).toEqual([
+      expect.objectContaining({
+        id: key(7),
+        version: row.version,
+        operation: "create",
+      }),
+    ])
+    // Рядок `run` — без лінивої колонки.
+    expect(answer.rows[0]).not.toHaveProperty("notes")
+  })
+
+  it("a root takes no client id: the server generates it, creatorMember accepted", async () => {
+    const fake = createFakeSource({ objects: ROOT_OBJECTS })
+    const answer = await create(fake, {
+      object: ORG_REF,
+      values: {},
+      creatorMember: { user: "u1" },
+    })
+    const id = answer.changes[0]!.id
+    expect(fake.row(ORG, id)).toBeDefined()
+    expect(answer.rows[0]!.id).toBe(id)
+  })
+
+  it.each([
+    [
+      "a root with a client id",
+      { object: ORG_REF, id: key(8), values: {} },
+      "id",
+    ],
+    [
+      "a non-root without an id",
+      { object: TASK_REF, values: { org: S, title: "x" } },
+      "id",
+    ],
+  ])("refuses %s", async (_, op, path) => {
+    const fake = createFakeSource({ objects: ROOT_OBJECTS })
+    await expect(create(fake, op)).rejects.toMatchObject({
+      error: { code: "command.invalid", path },
     })
   })
 })

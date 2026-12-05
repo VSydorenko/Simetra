@@ -176,6 +176,12 @@ export interface ReaderTarget extends TargetOwner {
    */
   readonly paging: Map<"after" | "before", number>
   /**
+   * Keys an own `create` put first (§6.5): a system re-read takes them as in
+   * place — no `needsRefresh` for their position — until a load composes the
+   * list again by the server order (a `full` load, a new window chain).
+   */
+  placed: ReadonlySet<Key>
+  /**
    * Section form only: the owner state a snapshot brought for a header the
    * store does not hold; any accepted read of the section drops it.
    */
@@ -730,6 +736,7 @@ async function readFull(
     s.truncated = false
     s.atEnd = true
     s.window = undefined
+    s.placed = new Set()
     setLayout(s, fullLayout(s, values))
   }
 }
@@ -844,8 +851,12 @@ function writePage(
     generation: keys.length === 0 ? prev.generation : generation,
   }
   // Читання сторінок старого ланцюжка вже нічого не напишуть: їхні позначки
-  // не мають блокувати читання нового.
-  if (replace) s.paging.clear()
+  // не мають блокувати читання нового. Новий ланцюжок — серверний порядок:
+  // власні створення вже на своїх місцях.
+  if (replace) {
+    s.paging.clear()
+    s.placed = new Set()
+  }
   if (page.position !== "prepend") s.atEnd = page.end
   s.strategy = "window"
   s.truncated = false

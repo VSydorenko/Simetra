@@ -194,11 +194,12 @@ describe("catalogEntrySchema: rights", () => {
   })
 })
 
-describe("runtimeObjectSchema: creatorMembership", () => {
+describe("runtimeObjectSchema: creatorMembership and rootCreate", () => {
   const withRoot = (membership?: string): RuntimeObject => {
     const entry = runtimeObject()
     return {
       ...entry,
+      rootCreate: true,
       operations: {
         ...entry.operations,
         create: {
@@ -232,6 +233,16 @@ describe("runtimeObjectSchema: creatorMembership", () => {
     [
       "a field on a non-root entry",
       runtimeObject({ creatorMembership: MEMBERSHIP_ID }),
+      false,
+    ],
+    [
+      "rootCreate on a non-root entry",
+      runtimeObject({ rootCreate: true }),
+      false,
+    ],
+    [
+      "a root without rootCreate",
+      { ...withRoot(), rootCreate: undefined },
       false,
     ],
     [

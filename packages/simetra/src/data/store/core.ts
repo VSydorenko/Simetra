@@ -2,6 +2,7 @@ import { createAttempts, type AttemptEvent } from "./attempts"
 import {
   FILTER_IN_MAX,
   READ_LIMIT_MAX,
+  type CatalogEntry,
   type CatalogIndex,
   type SignalTransport,
 } from "simetra/model"
@@ -11,6 +12,8 @@ import { keyId, pairId, type Epochs, type PairBarrier } from "./epoch"
 import { createObjectStore } from "./object-store"
 import {
   createOverlay,
+  type CreateOptions,
+  type MarkDeletionOptions,
   type JournalInspection,
   type UpdateOptions,
 } from "./overlay"
@@ -56,6 +59,7 @@ import {
 } from "./sync/key-queue"
 import { settlePass, type SettleEntry } from "./sync/settle-pass"
 import {
+  addRequirement,
   createTargetState,
   derivedInputChanged,
   inFlight,
@@ -204,6 +208,35 @@ export interface CoreSession {
     values: Values,
     options: UpdateOptions
   ): Mutation
+  /**
+   * Starts a `create` with the `await` policy (P4-B spec §7.1): the client
+   * id, or none for a scope kind root (T3 generates it). Throws
+   * synchronously only for a caller error: `TypeError` for a name outside the
+   * catalog or for `creatorMember` on an entry without `creatorMembership`.
+   * After `close` it settles with the close reason.
+   */
+  create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
+  /**
+   * Starts a `markDeletion` with the `await` policy (P4-B spec §7.1): by id
+   * and version, through the key queue like `update`. Throws synchronously
+   * only for a caller error: `TypeError` for a name outside the catalog,
+   * `DataError` `data.version-required`. After `close` it settles with the
+   * close reason.
+   */
+  markDeletion(
+    object: ObjectName,
+    key: Key,
+    mark: boolean,
+    options: MarkDeletionOptions
+  ): Mutation
+  /**
+   * The initial values of a new row (P4-B spec §7.1, Р-338-18): the
+   * literals and `empty` of the attributes' `defaultValue`, and the
+   * attributes whose owner carrier is the user, filled with the `userId` of
+   * the rights snapshot (not without a snapshot). `fill` stays the
+   * database's. `TypeError` for a name outside the catalog.
+   */
+  defaults(object: ObjectName): Values
   /** Held views of the object, visible first. */
   activeViews(object: ObjectName): readonly ActiveView[]
   /**
@@ -341,7 +374,11 @@ export interface SyncRequirement {
   readonly epoch?: number
   /** `min-version`: the expected version `v`. */
   readonly version?: number
-  /** `min-version`: the attempt of the re-read waiting for its pause (budget). */
+  /**
+   * `min-version`: the attempt of the re-read waiting for its pause (budget);
+   * `rights-unconfirmed` after a root create: the attempt number of its read
+   * (0 — the first, then the retries of the budget).
+   */
   readonly attempt?: number
 }
 
@@ -981,12 +1018,20 @@ export function createCore(options: {
   // прохід на хід, тож вигляд, що тримає два звужені об'єкти, читається раз.
   const narrowing = new Set<Subset>()
 
+  // Виняток `create` кореня (§6.2 правило 4): скоуп R → епоха реєстрації.
+  // Один реєстр на прохід і бар'єр: `deniedBy` читає його в мить суду, тож
+  // бар'єр, поставлений до реєстрації R, теж його бачить. Новий скоуп
+  // творця з'являється в `scopeSets` лише зі знімка після осідання, тож до
+  // нього пари R не судяться; ключ — лише R, не вид скоупу.
+  const rootExceptions = new Map<string, number>()
+
   // Пара (скоуп, об'єкт), якої знімок не дозволяє читати (§6.2 правило 4).
   const deniedBy =
     (snapshot: RightsState["snapshot"]) =>
     (object: ObjectName, scope: string | null): boolean => {
       const entry = objects.get(object)?.entry
       return (
+        !(scope !== null && rootExceptions.has(scope)) &&
         entry !== undefined &&
         entry.rights !== undefined &&
         !readAllowed(snapshot, { scope }, entry)
@@ -1105,6 +1150,10 @@ export function createCore(options: {
         return "failed"
       }
       rights = { ...current, rightsVersion }
+      // Підтвердження без заміни теж знімає виняток R: пари R судить той
+      // самий прохід, звужений до них, проти застосованого знімка.
+      const lifted = liftRoots()
+      if (lifted.size > 0) replaceRights(rights, rights, item, lifted)
       return "applied"
     }
     // Інший не-`null` користувач — зміна сесії, а не заміна (Р7): що б не
@@ -1131,6 +1180,8 @@ export function createCore(options: {
       appliedEpoch: session.epochs.next(),
     }
     rights = next
+    // Знятий виняток R судить повний прохід заміни нижче.
+    liftRoots()
     if (!defects.has("rights-no-barrier"))
       session.epochs.setBarrier(barrierOf(next))
     replaceRights(current, next, item)
@@ -1143,14 +1194,33 @@ export function createCore(options: {
     return "applied"
   }
 
+  // Зняття винятку R (§6.2 правило 4): застосована відповідь частини
+  // `rights`, допущеної не раніше реєстрації R, — те саме порівняння, що
+  // знімає вимогу знімка (`start >= since`, §5.2). Повертає зняті скоупи.
+  function liftRoots(): ReadonlySet<string> {
+    const lifted = new Set<string>()
+    const start = rightsFlight?.epoch
+    if (start === undefined) return lifted
+    for (const [scope, since] of rootExceptions) {
+      if (start < since) continue
+      rootExceptions.delete(scope)
+      lifted.add(scope)
+    }
+    return lifted
+  }
+
   // Правило втрати доступу й звуження на заміні знімка (§6.2 правило 4):
   // прохід пар сховища одним `commit`, потім перечитування звужених об'єктів.
   // Перший знімок порівняти нема з чим: звужені — об'єкти частин інших
-  // запитів, що стартували до нього (Р5а).
+  // запитів, що стартували до нього (Р5а). `only` — прохід, звужений до пар
+  // знятих винятків R, на підтвердженні `known`: знімок той самий, тож ні
+  // рядків ТЧ без скоупу, ні звуження, ні відкритих пар; бар'єр — надгробок
+  // заборонених пар R з епохою зняття.
   function replaceRights(
     prev: RightsState | undefined,
     next: RightsState,
-    item: CoreReadItem
+    item: CoreReadItem,
+    only?: ReadonlySet<string>
   ) {
     rightsPassListener?.()
     const denied = deniedBy(next.snapshot)
@@ -1163,10 +1233,13 @@ export function createCore(options: {
         ? []
         : deniedPairs(
             writerContext,
-            deniedBefore === undefined
-              ? denied
-              : (object, scope) =>
-                  denied(object, scope) && !deniedBefore(object, scope)
+            only !== undefined
+              ? (object, scope) =>
+                  scope !== null && only.has(scope) && denied(object, scope)
+              : deniedBefore === undefined
+                ? denied
+                : (object, scope) =>
+                    denied(object, scope) && !deniedBefore(object, scope)
           )
     // Дефект самотесту: прохід прибирає кожну пару об'єкта, що втратив хоч одну.
     const judged = defects.has("rights-pass-purges-allowed")
@@ -1184,7 +1257,7 @@ export function createCore(options: {
     // втраченої; повертає наступне читання. На причинність сервера (читання
     // після знімка судила RLS) правило не покладається: репліка могла
     // відставати в правах.
-    const headerless = denying.flatMap((o) =>
+    const headerless = (only !== undefined ? [] : denying).flatMap((o) =>
       o.sections
         .owners()
         .filter((owner) =>
@@ -1217,6 +1290,19 @@ export function createCore(options: {
         session.token(),
         "rights"
       )
+    }
+    if (only !== undefined) {
+      // Бар'єр зняття на `known`: знімок не змінився, тож `appliedEpoch` не
+      // рухається, а пари R, які він забороняє, ховає надгробок пари з епохою
+      // зняття — читання, що стартувало у вікні винятку, їх не запише, хоч
+      // пара й не мала збережених рядків.
+      for (const o of objects.values()) {
+        if (o.entry.rights === undefined || o.entry.scopeColumn === undefined)
+          continue
+        for (const scope of only)
+          if (denied(o.name, scope)) session.epochs.buryPair(o.name, scope)
+      }
+      return
     }
     if (prev === undefined) {
       firstRights = {
@@ -2032,17 +2118,35 @@ export function createCore(options: {
     return due
   }
 
-  // Строк знімка прав (Р2): `rightsAt + I` лише на видимій вкладці, коли
-  // частина не летить (інакше прострочений строк давав би такти з таймером
-  // 0 мс) і сховище не порожнє.
-  function rightsDueAt(): number | undefined {
-    // Вкладка — запит шлюзу для таймера (Р-SK1-8, Р-SK1-9).
+  // Строк знімка прав (§5.7): найраніший зі строку вимоги після `create`
+  // кореня й інтервалу знімка; `interval` — лише інтервал (такт судить строк
+  // вимоги окремо, з її причиною).
+  function rightsDueAt(interval = false): number | undefined {
+    const required = interval ? undefined : rightsRequirementDue()
     const state = services.rights.targetState
-    if (!rightsEnabled || gate.tabHidden() || inFlight(state)) return undefined
-    // Строк запису службової цілі — мить останньої відправки частини.
-    if (state.refreshedAt === undefined) return undefined
-    if (![...objects.values()].some((o) => o.rows.size > 0)) return undefined
-    return state.refreshedAt + limits.revalidateIntervalMs
+    // Інтервал (Р2): `rightsAt + I` лише на видимій вкладці, коли частина не
+    // летить (інакше прострочений строк давав би такти з таймером 0 мс) і
+    // сховище не порожнє. Вкладка — запит шлюзу для таймера (Р-SK1-8, Р-SK1-9).
+    const periodic =
+      !rightsEnabled ||
+      gate.tabHidden() ||
+      inFlight(state) ||
+      // Строк запису службової цілі — мить останньої відправки частини.
+      state.refreshedAt === undefined ||
+      ![...objects.values()].some((o) => o.rows.size > 0)
+        ? undefined
+        : state.refreshedAt + limits.revalidateIntervalMs
+    if (required === undefined) return periodic
+    return periodic === undefined ? required : Math.min(required, periodic)
+  }
+
+  // Власний строк вимоги знімка (Р-338-15) не залежить від вкладки, строку
+  // відправки й сховища. Політ, що стоїть, дає свій наслідок осіданням
+  // (зняття чи повтор), тож строк у польоті лише крутив би таймер 0 мс.
+  function rightsRequirementDue(): number | undefined {
+    const state = services.rights.targetState
+    if (!rightsEnabled || inFlight(state)) return undefined
+    return requirementOf(state, "rights-unconfirmed")?.due
   }
   let lastTickAt: number | undefined
   // Один таймер на ядро (§6.7). Такт — звірка з вікном `0,1 × I`, але без
@@ -2082,7 +2186,10 @@ export function createCore(options: {
       receiver?.tick()
       if (read) lastTickAt = now()
       // Знімок має власний строк; без видимих виглядів пакет несе лише його.
-      const rightsAt = rightsDueAt()
+      // Строк вимоги читає знімок з причиною вимоги, а не інтервалу.
+      const requiredAt = rightsRequirementDue()
+      const required = requiredAt !== undefined && requiredAt <= now()
+      const rightsAt = rightsDueAt(true)
       reconcile(
         { reason: "interval", site: "R2" },
         { minAgeMs },
@@ -2090,11 +2197,12 @@ export function createCore(options: {
         // Строк знімка бере те саме вікно `0,1 × I`, що й вигляди: інакше
         // `refreshedAt` виду трохи раніший за мить відправки знімка розколов би
         // такт.
-        rightsAt !== undefined &&
-          rightsAt <= now() + 0.1 * limits.revalidateIntervalMs
+        required ||
+          (rightsAt !== undefined &&
+            rightsAt <= now() + 0.1 * limits.revalidateIntervalMs)
           ? ["rights"]
           : [],
-        { reason: "interval" }
+        required ? RIGHTS_UNCONFIRMED : { reason: "interval" }
       )
     },
     defects,
@@ -2247,7 +2355,10 @@ export function createCore(options: {
         gate: (entry) =>
           entry.outcome === "discarded-by-epoch" ? "discard" : "apply",
         settleTarget: (settled, result, _evidence, failure) => {
-          settleTarget(target, settled, result, failure, { readFailed: false })
+          settleTarget(target, settled, result, failure, {
+            readFailed: false,
+            settledAt: now(),
+          })
         },
       }
     )
@@ -2304,7 +2415,8 @@ export function createCore(options: {
     )
     if (!isPermit(admitted)) return
     if (!inFlight(services.rights.targetState)) {
-      // Збій частини вже в журналі (`rights-failed`) — повтору немає (Р8).
+      // Збій частини вже в журналі (`rights-failed`) — повтору немає (Р8),
+      // крім вимоги після `create` кореня: її повтор — строк вимоги (§5.2).
       source
         .read([{ type: "rights" }], admitted.flight({ kind: "service" }))
         .catch(() => {})
@@ -2533,6 +2645,12 @@ export function createCore(options: {
     },
     update: (object, key, values, updateOptions) =>
       overlay.update(object, key, values, updateOptions),
+    create: (object, values, createOptions) =>
+      overlay.create(object, values, createOptions),
+    markDeletion: (object, key, mark, markOptions) =>
+      overlay.markDeletion(object, key, mark, markOptions),
+    defaults: (object) =>
+      defaultsOf(objectOf(object).entry, rights?.snapshot.userId ?? null),
     activeViews: (object) => activeViews(writerContext, object),
     setVisible(spec, visible) {
       setVisible(writerContext, spec, visible)
@@ -2571,6 +2689,25 @@ export function createCore(options: {
     commit: core.commit,
     isStale: (object) => staleObjects.has(object),
     staleClient: (object) => core.staleClient(object),
+    requireRights() {
+      if (!rightsEnabled) return
+      // Епоха осідання — нова: частина `rights`, відправлена до неї, вимоги
+      // не знімає (§5.2 «допущеної не раніше `e`»). Строк — зараз.
+      services.rights.targetState = addRequirement(
+        services.rights.targetState,
+        {
+          kind: "rights-unconfirmed",
+          since: session.epochs.next(),
+          due: now(),
+          attempt: 0,
+        }
+      )
+    },
+    readRights: () => requestRightsFor(RIGHTS_UNCONFIRMED),
+    exceptRoot(scope) {
+      if (!rightsEnabled) return
+      rootExceptions.set(scope, session.epochs.next())
+    },
     reread(object, key, rereadOptions) {
       rereadKey(writerContext, object, key, rereadOptions).catch(
         (error: unknown) => log({ kind: "listener-failed", error })
@@ -2903,9 +3040,18 @@ export function createCore(options: {
     }
     if (rightsEnabled) {
       const requirements: SyncRequirement[] = []
-      if (rights === undefined)
-        requirements.push({ kind: "rights-unconfirmed" })
       const state = services.rights.targetState
+      // Вимога після `create` кореня стоїть у записі цілі; «знімка ще немає»
+      // — похідна від стану прав. Вид один, тож і рядок один.
+      const stored = requirementOf(state, "rights-unconfirmed")
+      if (stored !== undefined)
+        requirements.push({
+          kind: "rights-unconfirmed",
+          epoch: stored.since,
+          attempt: stored.attempt,
+        })
+      else if (rights === undefined)
+        requirements.push({ kind: "rights-unconfirmed" })
       const flights: SyncFlight[] = inFlight(state)
         ? [
             state.flightEpoch === undefined
@@ -3072,4 +3218,25 @@ export function coreInternals(session: CoreSession): CoreInternals {
   const found = internals.get(session)
   if (found === undefined) throw new TypeError("not a core session")
   return found
+}
+
+/**
+ * Початкові значення нового рядка (Р-338-18): літерал і `empty` з
+ * `defaultValue`, носій власника «користувач» — `userId` знімка прав. `fill`
+ * у клієнтський каталог не йде: його рахує база на вставці.
+ */
+function defaultsOf(entry: CatalogEntry, userId: string | null): Values {
+  const values: Record<string, unknown> = {}
+  for (const attribute of entry.attributes) {
+    const value = attribute.defaultValue
+    if (value === undefined) continue
+    values[attribute.name] =
+      typeof value !== "object" ? value : value.empty === "object" ? {} : []
+  }
+  for (const { owner, carrier } of entry.rights?.ownership ?? []) {
+    if (userId === null || !("users" in owner) || !("attribute" in carrier))
+      continue
+    values[carrier.attribute] = userId
+  }
+  return values
 }

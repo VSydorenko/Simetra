@@ -29,6 +29,7 @@ import type {
 } from "./types"
 import { required, settleTarget, type Subset } from "./subsets"
 import { isPermit, type Flight } from "./sync/flight"
+import { retryLeft, retryPause } from "./sync/retry-budget"
 import { rulesOf, settleAfter, type SettleEntry } from "./sync/settle-pass"
 import {
   activeViews,
@@ -53,15 +54,10 @@ import {
 export const QUIET_MS = 50
 /** Найдовша пачка: безперервний потік закривається не пізніше. */
 export const MAX_BATCH_MS = 2000
-/** Скільки разів дочитується ключ з очікуваною мінімальною версією. */
-export const MIN_VERSION_RETRIES = 3
 /** Джитер приєднання: одна хвиля перечитує свої об'єкти за строком у цьому вікні. */
 export const REJOIN_JITTER_MS = 2000
 /** Вікно дедуплікації: стільки останніх `id` повідомлень. */
 export const SEEN_SIGNALS_MAX = 4096
-
-// Пауза перед n-м дочитуванням — `500 × 2^(n−1)` мс.
-const MIN_VERSION_PAUSE_MS = 500
 
 /** What the receiver needs from the core. */
 export interface ReceiverContext {
@@ -804,7 +800,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const id = `${object}\u0000${key}`
     const chain = {}
     const scope = writer.objectOf(object).rows.get(key)?.scope ?? null
-    const pause = MIN_VERSION_PAUSE_MS * 2 ** (attempt - 1)
+    const pause = retryPause(attempt)
     retries.set(id, {
       chain,
       object,
@@ -894,7 +890,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       if (
         mark !== undefined &&
         mark.v >= signal.version &&
-        signal.attempt < MIN_VERSION_RETRIES
+        retryLeft(signal.attempt)
       )
         retry(object, key, signal.version, signal.attempt + 1)
     }

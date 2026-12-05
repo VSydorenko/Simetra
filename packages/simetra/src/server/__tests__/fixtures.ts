@@ -289,6 +289,7 @@ const rootObject = (name: string, table: string, membership?: string) =>
     attributes: [attr("code", "String", { column: "code", maxLength: 10 })],
     tabularSections: sample.tabularSections,
     ...(membership === undefined ? {} : { creatorMembership: membership }),
+    rootCreate: true,
     operations: {
       create: {
         ...target(table, "create_root", "create"),
