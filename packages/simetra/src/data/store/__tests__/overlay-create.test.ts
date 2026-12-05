@@ -58,6 +58,7 @@ const EPOCH = "e".repeat(64)
 const USER = "00000000-0000-4000-8000-0000000000a1"
 const T = "00000000-0000-4000-8000-0000000000b2"
 const OTHER = "00000000-0000-4000-8000-0000000000c3"
+const RELEASE_MS = 10
 
 const readRow = (scope: string): RightsRow => ({
   level: "scope",
@@ -478,7 +479,8 @@ describe("create with a client id (§7.1, invariant 19)", () => {
   // Сховище пам'ятає новішу версію ключа (картку прочитано й закрито до
   // відповіді): старіша версія відповіді не стає рядком.
   it("an answer older than the remembered version of the key is placed nowhere", async () => {
-    const h = harness({ limits: { releaseDelayMs: 1 } })
+    vi.useFakeTimers()
+    const h = harness({ limits: { releaseDelayMs: RELEASE_MS } })
     const [all] = await opened(h, [full()])
     h.port.holdAnswer = true
     const m = h.core.create(TASK, { org: S, title: "new" })
@@ -490,7 +492,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     await settle()
     expect(card.getSnapshot().rows[0]).toMatchObject({ key: id })
     unsubscribe()
-    await new Promise((resolve) => setTimeout(resolve, 5))
+    await vi.advanceTimersByTimeAsync(RELEASE_MS)
     await settle()
     expect(rowsOf(h.core).get(id)).toBeUndefined()
     h.port.release()
