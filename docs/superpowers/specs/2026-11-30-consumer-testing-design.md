@@ -56,7 +56,7 @@ Auth раз на `prepareRunTemplate` пише в лог розбіжність 
 пошти шаблону `src/server/mail-file.ts`. Блок Т1 додає шаблону підшлях імпорту
 `#mail` в `imports` `package.json`: умова `simetra-e2e` веде на файловий
 транспорт, `default` — на `src/server/mail.ts` застосунку; збірку з умовою
-`simetra-e2e` (`environments.ssr.resolve.conditions` і `resolve.conditions` клієнта Vite, лише в режимі Vite `e2e`; Vite бере умови середовища, TanStack Start їх не змінює) запускає лише e2e застосунку, тож
+`simetra-e2e` (лише в режимі Vite `e2e`: плагін `configEnvironment` з `enforce: "post"` дописує умову до чинних умов **кожного** середовища Vite — клієнта, `ssr` і `nitro`, де збирається плагін старту, — тож збірка e2e = production + рівно `simetra-e2e`) запускає лише e2e застосунку, тож
 production-збірка файлового транспорту не містить (негативний тест — пошук
 його коду в production-бандлі). Цей механізм заміняє копію шаблону з
 підмінним `mail.ts` у e2e монорепо. Процес сервера вхід
