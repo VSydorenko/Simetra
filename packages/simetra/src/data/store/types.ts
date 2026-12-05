@@ -552,7 +552,9 @@ export interface Writer {
    * journal calls it, in the `commit` that settles the attempt. `readEpoch`
    * is the start of the attempt: a key or pair tombstone newer than it — the
    * pair purged or denied by the rights after the start — rejects the row,
-   * and it reaches neither the store nor a view (`"rejected"`). Otherwise
+   * and it reaches neither the store nor a view (`"rejected"`); so does a
+   * mark the start cannot rule out (an evicted tombstone, a `hide` of the
+   * key, a newer known version). Otherwise
    * the row becomes, once and first, part of the composition of every live
    * `full` and `window` view of the object whose local filter accepts it;
    * those views own it (§6.5 stability rule, invariant 19). No accepting

@@ -426,8 +426,11 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       }
       // Суд «поховано з початку» — той самий `put`, що й у читання, з епохою
       // старту спроби: пара, прибрана чи заборонена знімком прав після
-      // старту, рядка не отримує (І12).
-      if (ctx.ops.put(scope, o, written, readEpoch, false) === "rejected")
+      // старту, рядка не отримує (І12). Позначка, якої старт спроби не
+      // виключає (витіснений надгробок ключа чи пари, `hide` ключа, новіша
+      // відома версія), — теж: читання сховало б значення до перечитування, а
+      // власний рядок без власника просто лишає склад (`sweep`).
+      if (ctx.ops.put(scope, o, written, readEpoch, false) !== "written")
         return "rejected"
       const views = subsetsOf(ctx, o).filter(
         (s) =>

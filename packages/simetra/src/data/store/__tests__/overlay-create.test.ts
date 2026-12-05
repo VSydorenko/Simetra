@@ -18,7 +18,13 @@ import { QUIET_MS, REJOIN_JITTER_MS } from "../receiver"
 import type { ServerPort } from "../source"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import type { FakeSource } from "../testing/fake-source"
-import type { MutationResult, RowView, Values, ViewSpec } from "../types"
+import type {
+  CoreLimits,
+  MutationResult,
+  RowView,
+  Values,
+  ViewSpec,
+} from "../types"
 import {
   MEMBER,
   ORG,
@@ -92,7 +98,9 @@ interface Port {
   release(): void
 }
 
-function harness(options: { signals?: boolean } = {}) {
+function harness(
+  options: { signals?: boolean; limits?: Partial<CoreLimits> } = {}
+) {
   const queue: (() => void)[] = []
   const transport = createFakeSignalTransport()
   const port: Port = {
@@ -109,6 +117,7 @@ function harness(options: { signals?: boolean } = {}) {
     epoch: EPOCH,
     objects: [taskR, orgRoot, orgMember],
     ...(options.signals === true ? { signals: transport } : {}),
+    ...(options.limits === undefined ? {} : { limits: options.limits }),
     server: (fake) => ({
       read: (items) => fake.server.read(items),
       run(request) {
@@ -307,6 +316,26 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     const snapshot = all!.handle.getSnapshot()
     expect(keysIn(snapshot.rows)).not.toContain(id)
     expect(snapshot.hasNewRows).toBe(false)
+  })
+
+  // І12 за горизонтом: надгробок пари, витіснений після старту, міг бути
+  // забороною — рядок не показується, доки його не підтвердить читання.
+  it("a pair tombstone evicted after the start (only the horizon is left) keeps the row out too", async () => {
+    const h = harness({ limits: { tombstonesMax: 1 } })
+    const [all] = await opened(h, [full()])
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    h.core.commit((w) => w.purge(TASK, { scope: S }), h.core.token())
+    // Надгробок пари S витісняє надгробок іншої пари: лишається лише горизонт.
+    h.core.commit((w) => w.purge(TASK, { scope: T }), h.core.token())
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+    expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
   })
 
   it("a refusal leaves the mutation failed in the journal and writes nothing", async () => {
