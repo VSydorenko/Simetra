@@ -374,7 +374,11 @@ export interface SyncRequirement {
   readonly epoch?: number
   /** `min-version`: the expected version `v`. */
   readonly version?: number
-  /** `min-version`: the attempt of the re-read waiting for its pause (budget). */
+  /**
+   * `min-version`: the attempt of the re-read waiting for its pause (budget);
+   * `rights-unconfirmed` after a root create: the attempt number of its read
+   * (0 — the first, then the retries of the budget).
+   */
   readonly attempt?: number
 }
 

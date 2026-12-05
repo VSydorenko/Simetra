@@ -419,8 +419,9 @@ function startOf(evidence: Evidence | undefined): number | undefined {
  */
 function lifts(requirement: Requirement, input: SettleInput): boolean {
   if (input.outcome !== "applied") return false
-  // Знімок прав підтверджує частина `rights`, відправлена не раніше `since`
-  // (§5.2): її доказ — епоха відправки, а не старту читання.
+  // Знімок прав підтверджує частина `rights`, допущена не раніше `since`
+  // (§5.2): доказ `service-sent` несе епоху допуску її польоту
+  // (`Flight.epoch`); епоху відправки (`flightEpoch`) він не несе.
   const start =
     requirement.kind === "rights-unconfirmed"
       ? input.evidence?.kind === "service-sent"
