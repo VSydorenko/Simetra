@@ -1,7 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { RightsSnapshot } from "simetra/model"
+import {
+  CommandFailure,
+  type CatalogEntry,
+  type CommandError,
+  type RightsSnapshot,
+} from "simetra/model"
+import { catalogRights } from "../../../model/runtime/__tests__/entries"
+import type { SyncState } from "../core"
 import type { ViewSpec } from "../types"
-import { TASK, key, seed, settle, setup, watch } from "./core-support"
+import {
+  ORG,
+  TASK,
+  key,
+  org,
+  orgMember,
+  seed,
+  settle,
+  setup,
+  watch,
+} from "./core-support"
 
 /*
  * Службова частина `rights` у `reconcile` і строк знімка в ядрі (спека П4-B
@@ -227,5 +244,176 @@ describe("the service parts of endHydration", () => {
     expect(h.fake.rightsReads).toEqual([undefined])
     // `version`, `rights` і перечитування виду.
     expect(h.fake.requests).toEqual([3])
+  })
+})
+
+describe("the rights requirement after a root create settles (§9.3, Р-338-11, Р-338-15, І10)", () => {
+  const orgRoot: CatalogEntry = {
+    ...org,
+    rootCreate: true,
+    creatorMembership: orgMember.id,
+    rights: catalogRights({ root: {} }),
+  }
+  const roots: ViewSpec = { kind: "full", object: ORG }
+  const UNCONFIRMED = {
+    reason: "requirement",
+    requirement: "rights-unconfirmed",
+  }
+
+  /** Rights snapshot applied, the roots' view loaded; `run` refuses with `refuse`. */
+  const opened = async () => {
+    const port: { refuse: CommandError | undefined } = { refuse: undefined }
+    const h = setup({
+      mode: "auto",
+      now: () => Date.now(),
+      limits: { revalidateIntervalMs: I },
+      rightsSnapshot: true,
+      // Власний запис фейк відповідає лише з епохою версій.
+      epoch: "e".repeat(64),
+      objects: [orgRoot, orgMember],
+      server: (fake) => ({
+        read: (items) => fake.server.read(items),
+        run: (request) =>
+          port.refuse === undefined
+            ? fake.server.run(request)
+            : Promise.reject(new CommandFailure(port.refuse)),
+      }),
+    })
+    h.fake.rightsSnapshot = SNAPSHOT
+    h.fake.rightsVersion = V1
+    watch(h.core.view(roots))
+    await settle()
+    expect(h.core.rights()).toBeDefined()
+    return { ...h, port }
+  }
+  type Opened = Awaited<ReturnType<typeof opened>>
+
+  const rightsState = (h: Opened): SyncState =>
+    h.inspect
+      .sync()
+      .find(
+        (s) => s.target.kind === "service" && s.target.service === "rights"
+      )!
+  const requirement = (h: Opened) =>
+    rightsState(h).requirements.find((r) => r.kind === "rights-unconfirmed")
+
+  const createRoot = async (h: Opened) => {
+    const result = await h.core.create(ORG, {}).settled
+    await settle()
+    return result
+  }
+
+  it.each([
+    ["committed", undefined],
+    ["a refusal", { code: "command.forbidden" } as const],
+    ["unknown", { code: "command.unavailable" } as const],
+  ])(
+    "%s: the settle asks for the snapshot at once, and its answer lifts the requirement",
+    async (_, refuse) => {
+      const h = await opened()
+      h.port.refuse = refuse
+      h.fake.holdRights = true
+      const reads = h.fake.rightsReads.length
+      const result = await createRoot(h)
+      expect(result.ok).toBe(refuse === undefined)
+      // Без руху годинника: читання дала вимога, а не строк знімка.
+      expect(h.fake.rightsReads).toHaveLength(reads + 1)
+      expect(requirement(h)).toMatchObject({ attempt: 0 })
+      h.fake.releaseRights()
+      await settle()
+      expect(requirement(h)).toBeUndefined()
+    }
+  )
+
+  it("a hidden tab: the settle's snapshot read is admitted (§5.2)", async () => {
+    const h = await opened()
+    h.core.suspend()
+    const reads = h.fake.rightsReads.length
+    await createRoot(h)
+    expect(h.fake.rightsReads).toHaveLength(reads + 1)
+    expect(requirement(h)).toBeUndefined()
+  })
+
+  it("a failed read is retried after 500, 1000 and 2000 ms; past the budget the interval read lifts it", async () => {
+    const h = await opened()
+    h.fake.rightsError = { code: "command.unavailable" }
+    const reads = h.fake.rightsReads.length
+    await createRoot(h)
+    expect(h.fake.rightsReads).toHaveLength(reads + 1)
+    for (const [pause, attempt] of [
+      [500, 1],
+      [1000, 2],
+      [2000, 3],
+    ] as const) {
+      expect(requirement(h)).toMatchObject({ attempt })
+      expect(rightsState(h).due).toBe(Date.now() + pause)
+      await advance(pause - 1)
+      expect(h.fake.rightsReads).toHaveLength(reads + attempt)
+      await advance(1)
+      expect(h.fake.rightsReads).toHaveLength(reads + attempt + 1)
+    }
+    // Бюджет вичерпано: вимога стоїть без власного строку, строк знімка —
+    // лише інтервал від останньої відправки.
+    const sentAt = Date.now()
+    expect(requirement(h)).toMatchObject({ attempt: 3 })
+    expect(rightsState(h).due).toBe(sentAt + I)
+    await advance(10_000)
+    expect(h.fake.rightsReads).toHaveLength(reads + 4)
+    h.fake.rightsError = undefined
+    await advance(I - 10_000)
+    expect(h.fake.rightsReads).toHaveLength(reads + 5)
+    expect(requirement(h)).toBeUndefined()
+  })
+
+  it("a hidden tab: a retry waits for resume(), whose rights part lifts the requirement (known limitation of §5.2)", async () => {
+    const h = await opened()
+    h.core.suspend()
+    h.fake.rightsError = { code: "command.unavailable" }
+    const reads = h.fake.rightsReads.length
+    await createRoot(h)
+    expect(requirement(h)).toMatchObject({ attempt: 1 })
+    // Планувальник на прихованій вкладці таймера не ставить (§6.7).
+    await advance(5000)
+    expect(h.fake.rightsReads).toHaveLength(reads + 1)
+    h.fake.rightsError = undefined
+    h.core.resume()
+    await settle()
+    expect(h.fake.rightsReads).toHaveLength(reads + 2)
+    expect(requirement(h)).toBeUndefined()
+  })
+
+  it("a part sent before the settle does not lift it; the read queued by the settle does", async () => {
+    const h = await opened()
+    h.fake.holdRights = true
+    h.core.requestRights()
+    await settle()
+    const reads = h.fake.rightsReads.length
+    await createRoot(h)
+    expect(rightsState(h).queued).toEqual([
+      { kind: "service", cause: UNCONFIRMED },
+    ])
+    // Строк вимоги в польоті не крутить таймера: політ дасть свій наслідок.
+    expect(rightsState(h).due).toBeUndefined()
+    await advance(1000)
+    expect(rightsState(h).due).toBeUndefined()
+    h.fake.releaseRights()
+    await settle()
+    expect(requirement(h)).toBeDefined()
+    expect(h.fake.rightsReads).toHaveLength(reads + 1)
+    h.fake.releaseRights()
+    await settle()
+    expect(requirement(h)).toBeUndefined()
+  })
+
+  it("without a root create a failed rights read is not retried (Р8)", async () => {
+    const h = await opened()
+    h.fake.rightsError = { code: "command.unavailable" }
+    const reads = h.fake.rightsReads.length
+    h.core.requestRights()
+    await settle()
+    expect(h.fake.rightsReads).toHaveLength(reads + 1)
+    await advance(10_000)
+    expect(h.fake.rightsReads).toHaveLength(reads + 1)
+    expect(requirement(h)).toBeUndefined()
   })
 })

@@ -1,0 +1,746 @@
+import {
+  CommandFailure,
+  READ_LIMIT_MAX,
+  channelTopic,
+  type CatalogEntry,
+  type CommandError,
+  type RightsRow,
+  type RightsSnapshot,
+} from "simetra/model"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  SCOPE_KIND_ID,
+  catalogEntryAttribute,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
+import { createWriter } from "../../data-writer"
+import { coreInternals, type CoreSession } from "../core"
+import { keyId, pairId } from "../epoch"
+import { statusSourceOf } from "../mutation-status"
+import { QUIET_MS, REJOIN_JITTER_MS } from "../receiver"
+import type { ServerPort } from "../source"
+import { createFakeSignalTransport } from "../testing/fake-signal-transport"
+import type { FakeSource } from "../testing/fake-source"
+import type {
+  CoreLimits,
+  MutationResult,
+  RowView,
+  Values,
+  ViewSpec,
+} from "../types"
+import {
+  MEMBER,
+  ORG,
+  S,
+  TASK,
+  isCard,
+  isKeys,
+  key,
+  keysOf,
+  org,
+  orgMember,
+  readsOf,
+  seed,
+  settle,
+  setup,
+  task,
+  taskValues,
+  watch,
+} from "./core-support"
+
+/*
+ * Власне створення (спека П4-B §7.1 «`create`», «`create` кореня виду
+ * скоупу», «`defaults`»; §6.5 правило стабільності, інваріант 19): справжнє
+ * ядро над фейковим сервером, порт запису тримає відповідь `run`.
+ */
+
+const EPOCH = "e".repeat(64)
+const USER = "00000000-0000-4000-8000-0000000000a1"
+const T = "00000000-0000-4000-8000-0000000000b2"
+const OTHER = "00000000-0000-4000-8000-0000000000c3"
+const RELEASE_MS = 10
+
+const readRow = (scope: string): RightsRow => ({
+  level: "scope",
+  levelId: null,
+  scope,
+  container: null,
+  object: "task",
+  action: "read",
+  extent: "any",
+  dimensionId: null,
+})
+
+const snapshotOf = (scopes: readonly string[]): RightsSnapshot => ({
+  userId: USER,
+  scopeSets: [S, T].map((scope) => ({ scopeKind: SCOPE_KIND_ID, scope })),
+  rights: scopes.map(readRow),
+  members: [],
+  heldContainers: [],
+  dimensionValues: [],
+})
+
+let versions = 0
+/** The fake answers this snapshot from now on, with a new `rightsVersion`. */
+function grant(fake: FakeSource, snapshot: RightsSnapshot) {
+  fake.rightsSnapshot = snapshot
+  fake.rightsVersion = (++versions).toString(16).padStart(64, "0")
+}
+
+const taskR: CatalogEntry = { ...task, rights: catalogRights() }
+const orgRoot: CatalogEntry = {
+  ...org,
+  rootCreate: true,
+  creatorMembership: orgMember.id,
+  rights: catalogRights({ root: {} }),
+}
+
+interface Port {
+  /** Holds each `run` until {@link release}; the server writes on release. */
+  hold: boolean
+  /** The server writes at once, the answer waits for {@link release}. */
+  holdAnswer: boolean
+  readonly requests: Parameters<ServerPort["run"]>[0][]
+  /** Refuses each `run` with this error instead of serving it. */
+  refuse: CommandError | undefined
+  release(): void
+}
+
+function harness(
+  options: { signals?: boolean; limits?: Partial<CoreLimits> } = {}
+) {
+  const queue: (() => void)[] = []
+  const transport = createFakeSignalTransport()
+  const port: Port = {
+    hold: false,
+    holdAnswer: false,
+    requests: [],
+    refuse: undefined,
+    release() {
+      for (const go of queue.splice(0)) go()
+    },
+  }
+  const h = setup({
+    rightsSnapshot: true,
+    epoch: EPOCH,
+    objects: [taskR, orgRoot, orgMember],
+    ...(options.signals === true ? { signals: transport } : {}),
+    ...(options.limits === undefined ? {} : { limits: options.limits }),
+    server: (fake) => ({
+      read: (items) => fake.server.read(items),
+      run(request) {
+        port.requests.push(request)
+        const serve = () =>
+          port.refuse === undefined
+            ? fake.server.run(request)
+            : Promise.reject(new CommandFailure(port.refuse))
+        if (port.holdAnswer) {
+          const answer = serve()
+          return new Promise((resolve, reject) =>
+            queue.push(() => void answer.then(resolve, reject))
+          )
+        }
+        if (!port.hold) return serve()
+        return new Promise((resolve, reject) =>
+          queue.push(() => void serve().then(resolve, reject))
+        )
+      },
+    }),
+  })
+  grant(h.fake, snapshotOf([S, T]))
+  return { ...h, port, transport }
+}
+type Harness = ReturnType<typeof harness>
+
+const rowsOf = (core: CoreSession, object = TASK) =>
+  coreInternals(core).objects.get(object)!.rows
+
+const keysIn = (rows: readonly RowView[]) => rows.map((r) => r.key)
+
+const full = (where?: Values): ViewSpec => ({
+  kind: "full",
+  object: TASK,
+  ...(where === undefined
+    ? {}
+    : {
+        where: {
+          attribute: "title",
+          op: "eq",
+          value: where.title as string,
+        },
+      }),
+})
+const window: ViewSpec = { kind: "window", object: TASK, orderBy: [] }
+
+/** Rights snapshot applied, two tasks seeded, the views mounted and loaded. */
+async function opened(h: Harness, specs: readonly ViewSpec[], rows = 2) {
+  h.core.requestRights()
+  seed(h.fake, 1, rows)
+  const views = specs.map((spec) => {
+    const handle = h.core.view(spec)
+    return { handle, ...watch(handle) }
+  })
+  await settle()
+  expect(h.core.rights()).toBeDefined()
+  return views
+}
+
+const value = (m: { settled: Promise<MutationResult> }) => m.settled
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe("create with a client id (§7.1, invariant 19)", () => {
+  it("sends the client id and the given values only; the row shows nowhere before the answer", async () => {
+    const h = harness()
+    const [list] = await opened(h, [full()])
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const sent = h.port.requests.at(-1)!.operation as Record<string, unknown>
+    expect(sent.action).toBe("create")
+    const id = sent.id as string
+    expect(id).toMatch(/^[0-9a-f-]{36}$/)
+    // `create` значень не доповнює: лише дані поля (фізичні колонки).
+    expect(Object.keys(sent.values as object).sort()).toEqual([
+      "org_id",
+      "title",
+    ])
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+    expect(keysIn(list!.handle.getSnapshot().rows)).not.toContain(id)
+    h.port.release()
+    const result = await value(m)
+    expect(result.ok && result.rows[0]?.key).toBe(id)
+  })
+
+  it("puts the confirmed row once, first, into every accepting full and window view in one notification; a view whose filter refuses it stays as it was", async () => {
+    const h = harness()
+    const [all, win, other] = await opened(h, [
+      full(),
+      window,
+      full({ title: "t1" }),
+    ])
+    const before = other!.handle.getSnapshot()
+    const counts = [all!.seen.length, win!.seen.length]
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    const id = result.ok ? result.rows[0]!.key : ""
+    expect(keysIn(all!.handle.getSnapshot().rows)).toEqual([id, key(1), key(2)])
+    expect(keysIn(win!.handle.getSnapshot().rows)).toEqual([id, key(1), key(2)])
+    expect(all!.seen.length - counts[0]!).toBe(1)
+    expect(win!.seen.length - counts[1]!).toBe(1)
+    expect(all!.handle.getSnapshot().hasNewRows).toBe(false)
+    expect(other!.handle.getSnapshot()).toBe(before)
+    expect(rowsOf(h.core).get(id)?.owners).toBe(2)
+  })
+
+  describe("a sorted view takes the own row first as in place (§6.5)", () => {
+    const byTitle = [{ attribute: "title", direction: "asc" as const }]
+    const sorted: readonly [string, ViewSpec][] = [
+      ["full", { kind: "full", object: TASK, orderBy: byTitle }],
+      ["window", { kind: "window", object: TASK, orderBy: byTitle }],
+    ]
+    // `t0` стає першим і за порядком, `zz` — лише як власне створення.
+    it.each(
+      sorted.flatMap(([name, spec]) =>
+        ["t0", "zz"].map((title) => [name, title, spec] as const)
+      )
+    )(
+      "%s, own title %s: a system re-read gives no needsRefresh; a foreign move of a sort field still does",
+      async (_, title, spec) => {
+        const h = harness({ limits: { windowPage: 2 } })
+        const [view] = await opened(h, [spec], 4)
+        const result = await value(h.core.create(TASK, { org: S, title }))
+        const id = result.ok ? result.rows[0]!.key : ""
+        await h.core.revalidate(TASK, { visibleOnly: false })
+        await settle()
+        let snapshot = view!.handle.getSnapshot()
+        expect(keysIn(snapshot.rows)[0]).toBe(id)
+        expect(snapshot.needsRefresh).toBe(false)
+        expect(snapshot.hasNewRows).toBe(false)
+        // Контроль: чужа зміна поля сортування рядка складу — `needsRefresh`.
+        h.fake.edit(TASK, key(1), { title: "zzz" })
+        await h.core.revalidate(TASK, { visibleOnly: false })
+        await settle()
+        snapshot = view!.handle.getSnapshot()
+        expect(snapshot.needsRefresh).toBe(true)
+      }
+    )
+  })
+
+  // Сторінка розміру межі запиту з власним рядком попереду більша за межу:
+  // перечитування дочитує її наступним запитом, а не просить понад межу.
+  // Власний `t0` за порядком теж перший, тож відповідь межі без нього не
+  // покриває останнього ключа сторінки — його дочитує лише продовження.
+  it("a re-read of a first page over READ_LIMIT_MAX with the own row put first keeps every query within the limit and reads the page whole", async () => {
+    const h = harness({ limits: { windowPage: READ_LIMIT_MAX } })
+    const byTitle: ViewSpec = {
+      kind: "window",
+      object: TASK,
+      orderBy: [{ attribute: "title", direction: "asc" }],
+    }
+    const [win] = await opened(h, [byTitle], 250)
+    const page = keysIn(win!.handle.getSnapshot().rows)
+    expect(page).toHaveLength(READ_LIMIT_MAX)
+    const result = await value(h.core.create(TASK, { org: S, title: "t0" }))
+    const id = result.ok ? result.rows[0]!.key : ""
+    const from = h.fake.log.length
+    await h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    // Межу видно і в запиті, що не пройшов перевірку форми (`wire`).
+    const limits = h.fake.log
+      .slice(from)
+      .flatMap((r) => ("limit" in r.wire ? [r.wire.limit] : []))
+    expect(limits.length).toBeGreaterThan(1)
+    expect(Math.max(...limits)).toBeLessThanOrEqual(READ_LIMIT_MAX)
+    // Сторінку дочитує keyset: жоден її ключ не випадає до читання за ключем.
+    expect(h.fake.log.slice(from).filter(isKeys)).toEqual([])
+    const snapshot = win!.handle.getSnapshot()
+    expect(snapshot.status).not.toBe("error")
+    expect(keysIn(snapshot.rows)).toEqual([id, ...page])
+    expect(snapshot.hasNewRows).toBe(false)
+    expect(snapshot.needsRefresh).toBe(false)
+  })
+
+  it("a system re-read after the settle keeps the row once and first, without hasNewRows", async () => {
+    const h = harness()
+    const [all, win] = await opened(h, [full(), window])
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    const result = await value(m)
+    const id = result.ok ? result.rows[0]!.key : ""
+    await h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    for (const view of [all!, win!]) {
+      const snapshot = view.handle.getSnapshot()
+      expect(keysIn(snapshot.rows)).toEqual([id, key(1), key(2)])
+      expect(snapshot.hasNewRows).toBe(false)
+    }
+  })
+
+  it("a row the user already brought into the view before the answer keeps its place: never a second copy", async () => {
+    const h = harness()
+    const [all] = await opened(h, [full()])
+    h.port.holdAnswer = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    // Відлуння раніше за відповідь (§8.6): користувач оновив список сам.
+    all!.handle.refresh()
+    await settle()
+    const shown = keysIn(all!.handle.getSnapshot().rows)
+    expect(shown).toContain(id)
+    h.port.release()
+    await value(m)
+    await settle()
+    expect(keysIn(all!.handle.getSnapshot().rows)).toEqual(shown)
+  })
+
+  it("the signal echo of the same version gives no hasNewRows and no request", async () => {
+    vi.useFakeTimers()
+    const h = harness({ signals: true })
+    const subscribe = vi.spyOn(h.transport, "subscribe")
+    const [all] = await opened(h, [full()])
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    const result = await value(m)
+    const row = result.ok ? result.rows[0]! : undefined
+    // Хвиля приєднання каналу — своє читання, не відлуння: даємо їй пройти.
+    await vi.advanceTimersByTimeAsync(REJOIN_JITTER_MS)
+    await settle()
+    const from = h.fake.requests.length
+    const channel = channelTopic({
+      kind: "changes",
+      scopeKindId: SCOPE_KIND_ID,
+      scope: S,
+      object: task.id,
+    })
+    subscribe.mock.calls[0]![1](channel, {
+      id: "1",
+      object: task.id,
+      op: "create",
+      keys: { id: row!.key },
+      row_ver: row!.version,
+    })
+    await vi.advanceTimersByTimeAsync(QUIET_MS)
+    await settle()
+    expect(h.fake.requests.slice(from)).toHaveLength(0)
+    expect(all!.handle.getSnapshot().hasNewRows).toBe(false)
+    expect(keysIn(all!.handle.getSnapshot().rows)[0]).toBe(row!.key)
+  })
+
+  // І12: власне створення в парі, забороненій знімком прав після старту
+  // спроби, не потрапляє ні в сховище, ні у вигляд.
+  it("a pair the rights denied after the start keeps the row out of the store and every view", async () => {
+    const h = harness()
+    const [all] = await opened(h, [full()])
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    grant(h.fake, snapshotOf([T]))
+    h.core.requestRights()
+    await settle()
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+    const snapshot = all!.handle.getSnapshot()
+    expect(keysIn(snapshot.rows)).not.toContain(id)
+    expect(snapshot.hasNewRows).toBe(false)
+  })
+
+  // І12 за горизонтом: надгробок пари, витіснений після старту, міг бути
+  // забороною — рядок не показується, доки його не підтвердить читання.
+  it("a pair tombstone evicted after the start (only the horizon is left) keeps the row out too", async () => {
+    const h = harness({ limits: { tombstonesMax: 1 } })
+    const [all] = await opened(h, [full()])
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    h.core.commit((w) => w.purge(TASK, { scope: S }), h.core.token())
+    // Надгробок пари S витісняє надгробок іншої пари: лишається лише горизонт.
+    h.core.commit((w) => w.purge(TASK, { scope: T }), h.core.token())
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+    expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
+  })
+
+  // Надгробок ключа без запису (`purgeKeys`), витіснений після старту:
+  // лишається лише горизонт кошика ключа, а кошик пари не піднятий — тож
+  // рядок тримає поза сховищем саме горизонт ключа.
+  it("a key tombstone of the created key evicted after the start (only the key's horizon is left) keeps the row out", async () => {
+    const h = harness({ limits: { tombstonesMax: 1 } })
+    const [all] = await opened(h, [full()])
+    const { epochs } = coreInternals(h.core)
+    const before = epochs.now()
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    h.core.commit((w) => w.purge(TASK, { keys: [id] }), h.core.token())
+    // Надгробок іншого ключа витісняє надгробок створеного.
+    h.core.commit((w) => w.purge(TASK, { keys: [OTHER] }), h.core.token())
+    expect(epochs.buriedSince(keyId(TASK, id), before)).toBe(false)
+    expect(epochs.evictedSince(keyId(TASK, id), before)).toBe(true)
+    expect(epochs.buriedOrEvictedSince(pairId(TASK, S), before)).toBe(false)
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+    expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
+  })
+
+  // `hide` ключа без запису лишає позначку в епохах (вона переживає запис):
+  // власне створення, сховане після старту, не показується до читання.
+  it("a hide of the created key after the start keeps the row out", async () => {
+    const h = harness()
+    const [all] = await opened(h, [full()])
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    h.core.commit((w) => w.hide(TASK, [id]), h.core.token())
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+    expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
+  })
+
+  // Версії різних епох не порівнянні (Рд24): відповідь іншої епохи версій,
+  // ніж поточна епоха сесії, не пишеться й не стає ні в який вигляд
+  // (відоме обмеження §8.6 — рядок покаже наступне читання).
+  it("an answer of another version epoch than the session's is placed nowhere", async () => {
+    const h = harness()
+    const [all] = await opened(h, [full()])
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    h.fake.epoch = "f".repeat(64)
+    h.port.release()
+    const result = await value(m)
+    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+    expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
+  })
+
+  // Сховище пам'ятає новішу версію ключа (картку прочитано й закрито до
+  // відповіді): старіша версія відповіді не стає рядком.
+  it("an answer older than the remembered version of the key is placed nowhere", async () => {
+    vi.useFakeTimers()
+    const h = harness({ limits: { releaseDelayMs: RELEASE_MS } })
+    const [all] = await opened(h, [full()])
+    h.port.holdAnswer = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    h.fake.edit(TASK, id, { title: "newer" })
+    const card = h.core.view({ kind: "card", object: TASK, key: id })
+    const { unsubscribe } = watch(card)
+    await settle()
+    expect(card.getSnapshot().rows[0]).toMatchObject({ key: id })
+    unsubscribe()
+    await vi.advanceTimersByTimeAsync(RELEASE_MS)
+    await settle()
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(keysIn(all!.handle.getSnapshot().rows)).not.toContain(id)
+  })
+
+  // Вимога знімка й виняток бар'єра — лише для кореня виду скоупу (§6.2
+  // правило 4, §9.3): звичайне створення прав не перечитує, а його id не
+  // стає скоупом, пари якого знімок не судить.
+  it("a non-root create settles with no rights requirement or read and no root exception", async () => {
+    const h = harness()
+    await opened(h, [full()])
+    // Частина `rights`, відправлена до осідання: її відповідь не знімала б
+    // винятку, тож виняток для id тримав би пару цього id і після заміни.
+    h.fake.holdRights = true
+    h.core.requestRights()
+    await settle()
+    const reads = h.fake.rightsReads.length
+    const result = await value(h.core.create(TASK, { org: S, title: "new" }))
+    await settle()
+    expect(result.ok).toBe(true)
+    const id = result.ok ? result.rows[0]!.key : ""
+    expect(h.fake.rightsReads).toHaveLength(reads)
+    h.fake.insert(TASK, taskValues(9, { org: id }))
+    watch(h.core.view({ kind: "card", object: TASK, key: key(9) }))
+    await settle()
+    grant(h.fake, snapshotOf([S, T]))
+    h.fake.releaseRights()
+    await settle()
+    expect(h.fake.rightsReads).toHaveLength(reads)
+    expect(rowsOf(h.core).get(id)).toBeDefined()
+    expect(rowsOf(h.core).get(key(9))).toBeUndefined()
+  })
+
+  it("a refusal leaves the mutation failed in the journal and writes nothing", async () => {
+    const h = harness()
+    await opened(h, [full()])
+    h.port.refuse = { code: "command.forbidden" }
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    const result = await value(m)
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "command.forbidden" },
+    })
+    const [entry] = h.inspect.mutations()
+    expect(entry).toMatchObject({ object: TASK, state: "failed" })
+    expect(rowsOf(h.core).get(entry!.key)).toBeUndefined()
+  })
+
+  it("unknown re-reads the client id by key (§7.3), writing nothing", async () => {
+    const h = harness()
+    await opened(h, [full()])
+    h.port.refuse = { code: "command.unavailable" }
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    const result = await value(m)
+    await settle()
+    expect(result.ok).toBe(false)
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    const byKey = readsOf(h.fake, TASK).filter(
+      (r) =>
+        keysOf(r.query).includes(id) ||
+        (r.query !== undefined && "id" in r.query && r.query.id === id)
+    )
+    expect(byKey).toHaveLength(1)
+    expect(h.inspect.mutations()).toMatchObject([{ state: "unknown" }])
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+  })
+
+  it("throws a TypeError for creatorMember on an object that is not a root with a creator", () => {
+    const h = harness()
+    expect(() =>
+      h.core.create(
+        TASK,
+        { org: S, title: "x" },
+        { creatorMember: { user: USER } }
+      )
+    ).toThrow(TypeError)
+    expect(h.port.requests).toHaveLength(0)
+    // Те саме створення без `creatorMember` викликач уже не помиляється.
+    expect(() => h.core.create(TASK, { org: S, title: "x" })).not.toThrow()
+  })
+})
+
+describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
+  const rootFull: ViewSpec = { kind: "full", object: ORG }
+
+  it("sends no id; the host learns the server's id from the answer, and the row joins the root's views", async () => {
+    const h = harness()
+    const [roots] = await opened(h, [rootFull])
+    h.port.hold = true
+    const m = h.core.create(ORG, {}, { creatorMember: { user: USER } })
+    await settle()
+    const sent = h.port.requests.at(-1)!.operation as Record<string, unknown>
+    expect(sent).not.toHaveProperty("id")
+    expect(sent.creatorMember).toBeDefined()
+    // До відповіді id немає ніде: ні в сховищі, ні в мутації.
+    expect([...rowsOf(h.core, ORG).keys()]).toEqual([])
+    expect(Object.keys(m)).toEqual(["id", "settled"])
+    // Знімок вимоги осідання чекає: до нього рядок R тримає виняток бар'єра.
+    h.fake.holdRights = true
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    const id = result.ok ? result.rows[0]!.key : ""
+    expect(h.fake.row(ORG, id)).toBeDefined()
+    expect(keysIn(roots!.handle.getSnapshot().rows)).toEqual([id])
+    expect(h.inspect.mutations()).toEqual([])
+    // Членство творця дає R у знімку після осідання (§6.2 правило 4): рядок
+    // лишається й після зняття винятку.
+    const before = snapshotOf([S, T])
+    grant(h.fake, {
+      ...before,
+      scopeSets: [...before.scopeSets, { scopeKind: SCOPE_KIND_ID, scope: id }],
+      rights: [...before.rights, { ...readRow(id), object: "organization" }],
+    })
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.snapshot.scopeSets).toHaveLength(3)
+    expect(keysIn(roots!.handle.getSnapshot().rows)).toEqual([id])
+  })
+
+  it.each([
+    ["a refusal", { code: "command.forbidden" } as const, "failed"],
+    ["unknown", { code: "command.unavailable" } as const, "unknown"],
+  ])(
+    "%s leaves nothing in the store under the local slot key and re-reads no key",
+    async (_, refusal, state) => {
+      const h = harness()
+      await opened(h, [rootFull])
+      const reads = readsOf(h.fake, ORG).filter(
+        (r) => isKeys(r) || isCard(r)
+      ).length
+      h.port.refuse = refusal
+      const m = h.core.create(ORG, {})
+      const result = await value(m)
+      await settle()
+      expect(result.ok).toBe(false)
+      const [entry] = h.inspect.mutations()
+      expect(entry).toMatchObject({ object: ORG, state })
+      expect([...rowsOf(h.core, ORG).keys()]).toEqual([])
+      expect(
+        readsOf(h.fake, ORG).filter((r) => isKeys(r) || isCard(r))
+      ).toHaveLength(reads)
+    }
+  )
+
+  it("a purge of another root's pair keeps the values of a root create in flight: retry after a refusal", async () => {
+    const h = harness()
+    await opened(h, [rootFull])
+    h.port.hold = true
+    const m = h.core.create(ORG, {})
+    await settle()
+    h.core.commit((w) => w.purge(ORG, { scope: T }), h.core.token())
+    h.port.refuse = { code: "command.busy" }
+    h.port.release()
+    await value(m)
+    await settle()
+    expect(h.inspect.mutations()).toMatchObject([
+      { state: "failed", erased: false },
+    ])
+    expect(statusSourceOf(m)!.status().retry).toBeTypeOf("function")
+  })
+
+  it("takes creatorMember only from a root with a creator", () => {
+    const h = harness()
+    expect(h.fake.index.byRef.get(MEMBER)).toBeDefined()
+    expect(() =>
+      h.core.create(ORG, {}, { creatorMember: { user: USER } })
+    ).not.toThrow()
+  })
+})
+
+describe("defaults (§7.1, Р-338-18)", () => {
+  const titled = catalogEntryAttribute({
+    name: "title",
+    defaultValue: "untitled",
+  })
+  const withDefaults: CatalogEntry = {
+    ...taskR,
+    attributes: [
+      ...taskR.attributes.filter((a) => a.name !== "title"),
+      titled,
+      catalogEntryAttribute({
+        name: "count",
+        column: "count",
+        type: "Integer",
+        defaultValue: 3,
+      }),
+      catalogEntryAttribute({
+        name: "tags",
+        column: "tags",
+        defaultValue: { empty: true },
+      }),
+      catalogEntryAttribute({
+        name: "meta",
+        column: "meta",
+        type: "Json",
+        defaultValue: { empty: "object" },
+      }),
+      catalogEntryAttribute({ name: "author", column: "author_id" }),
+      catalogEntryAttribute({ name: "region", column: "region_id" }),
+    ],
+    rights: catalogRights({
+      ownership: [
+        { carrier: { attribute: "author" }, owner: { users: true } },
+        { carrier: { attribute: "region" }, owner: { scopeKind: "region" } },
+        { carrier: { key: true }, owner: { users: true } },
+      ],
+    }),
+  }
+
+  function withCatalog() {
+    const h = setup({
+      rightsSnapshot: true,
+      epoch: EPOCH,
+      objects: [withDefaults, org],
+    })
+    grant(h.fake, snapshotOf([S]))
+    return h
+  }
+
+  it("gives the literals, empty and the user carrier from the rights snapshot; fill stays the database's", async () => {
+    const h = withCatalog()
+    h.core.requestRights()
+    await settle()
+    const writer = createWriter(h.core)
+    expect(writer.defaults(TASK)).toEqual({
+      title: "untitled",
+      count: 3,
+      tags: [],
+      meta: {},
+      author: USER,
+    })
+    // Свіжий об'єкт на кожен виклик: форма може його змінювати.
+    expect(writer.defaults(TASK)).not.toBe(writer.defaults(TASK))
+  })
+
+  it("leaves the user carrier empty without a rights snapshot", () => {
+    const h = withCatalog()
+    expect(createWriter(h.core).defaults(TASK)).not.toHaveProperty("author")
+  })
+
+  it("throws a TypeError for a name outside the catalog", () => {
+    const h = withCatalog()
+    expect(h.core.defaults(TASK)).toBeDefined()
+    expect(() => h.core.defaults("Catalog.Nope")).toThrow(TypeError)
+  })
+})

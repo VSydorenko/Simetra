@@ -1,5 +1,6 @@
 import type { Evidence } from "./evidence"
 import { FLIGHT_KIND_RULES, type FlightKind } from "./flight-kinds"
+import { retryLeft, retryPause } from "./retry-budget"
 import type {
   ReadCause,
   ReadWhy,
@@ -21,13 +22,24 @@ import type {
 /** Види вимог, що живуть у записі цілі. */
 export type StoredRequirementKind = Extract<
   RequirementKind,
-  "composition-unconfirmed" | "target-behind-header" | "owner-header"
+  | "composition-unconfirmed"
+  | "target-behind-header"
+  | "owner-header"
+  | "rights-unconfirmed"
 >
 
 interface RequirementBase {
   readonly kind: StoredRequirementKind
   /** Епоха сесії в мить постановки; доказ має стартувати не раніше неї. */
   readonly since: number
+  /**
+   * Власний строк вимоги запису (§5.2, Р-338-15): мить, коли її читання
+   * настає. Ставлять його лише вимоги запису; `undefined` — бюджет повторів
+   * вичерпано, далі вимогу читає наступна службова точка.
+   */
+  readonly due?: number | undefined
+  /** Номер спроби вимоги запису: 0 — перша, далі повтори до бюджету. */
+  readonly attempt?: number
 }
 
 /** Склад вигляду не підтверджено з `since` (§5.2). */
@@ -70,8 +82,20 @@ export interface OwnerHeaderRequirement extends RequirementBase {
   readonly tried: number | undefined
 }
 
+/**
+ * Знімок прав не підтверджено з `since` (§5.2): осів `create` кореня виду
+ * скоупу (П4-B §9.3). Вимога запису: має `due` і `attempt`.
+ */
+export interface RightsRequirement extends RequirementBase {
+  readonly kind: "rights-unconfirmed"
+  readonly attempt: number
+}
+
 export type Requirement =
-  CompositionRequirement | BehindHeaderRequirement | OwnerHeaderRequirement
+  | CompositionRequirement
+  | BehindHeaderRequirement
+  | OwnerHeaderRequirement
+  | RightsRequirement
 
 /** Запис цілі. Поля `readonly`: змінює їх лише перехід цього файлу. */
 export interface TargetState {
@@ -376,6 +400,11 @@ export interface SettleInput {
   readonly coversHeader?: boolean
   /** Після цього читання ціль повна за предикатом `cardStale`/`sectionStale`. */
   readonly complete?: boolean
+  /**
+   * Монотонний годинник у мить осідання: від нього строк повтору вимоги
+   * запису (Р-338-15). Дає його лише службова ціль.
+   */
+  readonly settledAt?: number
 }
 
 /** Старт, який доказ підтверджує; `undefined` — доказ старту не дає. */
@@ -390,7 +419,15 @@ function startOf(evidence: Evidence | undefined): number | undefined {
  */
 function lifts(requirement: Requirement, input: SettleInput): boolean {
   if (input.outcome !== "applied") return false
-  const start = startOf(input.evidence)
+  // Знімок прав підтверджує частина `rights`, допущена не раніше `since`
+  // (§5.2): доказ `service-sent` несе епоху допуску її польоту
+  // (`Flight.epoch`); епоху відправки (`flightEpoch`) він не несе.
+  const start =
+    requirement.kind === "rights-unconfirmed"
+      ? input.evidence?.kind === "service-sent"
+        ? input.evidence.epoch
+        : undefined
+      : startOf(input.evidence)
   if (start === undefined || start < requirement.since) return false
   switch (requirement.kind) {
     case "composition-unconfirmed":
@@ -420,6 +457,8 @@ function lifts(requirement: Requirement, input: SettleInput): boolean {
         (input.flight === "load" || input.flight === "reread") &&
         input.carriedHeader === true
       )
+    case "rights-unconfirmed":
+      return input.own && input.flight === "service"
   }
 }
 
@@ -454,6 +493,33 @@ function withTried(requirement: Requirement, input: SettleInput): Requirement {
 }
 
 /**
+ * Власна спроба читання вимоги запису, що її не зняла (Р-338-15): повтор з
+ * відступом і бюджетом вимоги «мінімальна версія» — `attempt` зростає, `due`
+ * відступає від миті осідання; за бюджетом строку немає, вимога лишається до
+ * наступної службової точки. Спроба, що стартувала раніше `since`, — не
+ * спроба цієї вимоги: її осідання бюджету не рахує.
+ */
+function withRetry(requirement: Requirement, input: SettleInput): Requirement {
+  if (
+    requirement.kind !== "rights-unconfirmed" ||
+    !input.own ||
+    input.flight !== "service" ||
+    input.outcome !== "failed" ||
+    input.epoch === undefined ||
+    input.epoch < requirement.since
+  )
+    return requirement
+  if (!retryLeft(requirement.attempt)) return { ...requirement, due: undefined }
+  if (input.settledAt === undefined)
+    throw new Error("a retry of a write requirement is planned at its settle")
+  return {
+    ...requirement,
+    attempt: requirement.attempt + 1,
+    due: input.settledAt + retryPause(requirement.attempt + 1),
+  }
+}
+
+/**
  * Політ осів. Вимоги знімає лише застосоване читання з доказом потрібного
  * виду польоту й старту (`lifts`); збій, відкинуте за епохою, `evicted`,
  * `after-purge` і `closed` вимог не знімають і доказу не пишуть. Місця
@@ -473,7 +539,7 @@ export function settleFlight(
     ...state,
     requirements: state.requirements
       .filter((r) => !lifts(r, input))
-      .map((r) => withTried(r, input)),
+      .map((r) => withRetry(withTried(r, input), input)),
   }
 
   // Чужий політ лише може зняти вимогу шапки (`lifts`): доказу й строку цілі
@@ -694,6 +760,9 @@ export function addRequirement(
       merged = { ...stands, since }
     } else if (stands.kind === "composition-unconfirmed") {
       merged = { ...stands, since }
+    } else if (stands.kind === "rights-unconfirmed") {
+      // Нове осідання кореня — нова вимога запису: свій строк і повний бюджет.
+      merged = { ...requirement, since }
     }
   }
   return withRevision(state, {

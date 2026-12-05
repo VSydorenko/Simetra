@@ -212,6 +212,29 @@ export const pairId = (object: string, scope: string | null): string =>
 
 const PAIR_MARK = "\u0000scope\u0000"
 
+/**
+ * A mark of an own write newer than the start of its attempt (P4-B spec
+ * §7.1): a key or pair tombstone, a `hide` of the key, or an eviction
+ * horizon — an evicted tombstone may have been the purge of this key, as on
+ * the read path (§6.2 rule 1). `scope` `undefined` — the pair is unknown and
+ * not asked.
+ */
+export function markedSince(
+  epochs: Pick<Epochs, "buriedOrEvictedSince" | "hiddenSince">,
+  object: string,
+  key: string,
+  scope: string | null | undefined,
+  readEpoch: number
+): boolean {
+  const id = keyId(object, key)
+  return (
+    epochs.buriedOrEvictedSince(id, readEpoch) ||
+    epochs.hiddenSince(id, readEpoch) ||
+    (scope !== undefined &&
+      epochs.buriedOrEvictedSince(pairId(object, scope), readEpoch))
+  )
+}
+
 /** The (object, scope) of a pair id; `undefined` for a key id. */
 function pairOf(
   id: string

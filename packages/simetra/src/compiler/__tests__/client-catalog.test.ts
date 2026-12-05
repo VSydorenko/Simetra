@@ -147,6 +147,7 @@ describe("buildClientCatalog", () => {
         "maxBytes",
         "parentConstraint",
         "creatorMembership",
+        "rootCreate",
         "scopeKindId",
         "publicRead",
         "rights",

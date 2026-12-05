@@ -101,7 +101,7 @@ type Login = Pick<Env, "login" | "direct" | "pooled">
  * рантайму: план наступної цілі відмовляє `plan.platform-role-shape`, доки
  * роль команд має чужого члена, тож роль входу — окремий ресурс (`heldLogin`).
  */
-const heldTarget = (
+export const heldTarget = (
   files: () => Map<string, string>,
   seed: (owner: pg.Client) => Promise<Record<string, string>>
 ) =>
@@ -143,7 +143,11 @@ const heldTarget = (
  * Роль входу форми `simetra_runtime` на ціль `url` — напряму, а з
  * `viaPooler` і через пулер: стек без пулера його не має.
  */
-const heldLogin = (url: () => string, label: string, viaPooler: boolean) =>
+export const heldLogin = (
+  url: () => string,
+  label: string,
+  viaPooler: boolean
+) =>
   heldResource<Login>((use) =>
     withRuntimeLogin(
       url(),
