@@ -57,7 +57,8 @@ export interface DataWriter {
    * `settled` resolves `{ ok: true }` only from the server's answer to its own
    * `run`, and the confirmed row then appears once, first, in every live
    * `full` and `window` view of the object whose filter accepts it — unless
-   * the rights lost its pair since the call (`rows: [undefined]`). A refusal
+   * its scope was purged or lost to the rights since the call; then it shows
+   * nowhere and `settled` carries `rows: [undefined]`. A refusal
    * leaves the mutation in the journal with its state and actions. Throws
    * synchronously only for a caller error: `TypeError` for a name outside the
    * catalog or for `creatorMember` on an object that is not a scope root with
