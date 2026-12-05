@@ -35,12 +35,17 @@ function tableOf(
   return found
 }
 
-/** Return direct, active holder candidates so callers can apply their own full-access role set. */
+/**
+ * Return direct, active holder candidates so callers can apply their own role
+ * set; `container` adds the assignment's container column for a per-container
+ * count.
+ */
 export function effectiveHolderRows(
   catalog: { level: RightsLevelKey; assignments: { table: QualifiedName } },
   contracts: HolderContracts,
   physical: Pick<PhysicalSnapshot, "tables">,
-  attributeCase: AttributeCase
+  attributeCase: AttributeCase,
+  options: { container?: boolean } = {}
 ): string {
   const table = tableOf(physical, catalog.assignments.table)
   const q = quoteIdent
@@ -66,7 +71,7 @@ export function effectiveHolderRows(
     member === undefined &&
     source === undefined
   ) {
-    return "SELECT NULL::uuid AS scope, NULL::uuid AS actor, NULL::uuid AS archetype WHERE false"
+    return `SELECT NULL::uuid AS scope, NULL::uuid AS actor, NULL::uuid AS archetype${options.container === true ? ", NULL::uuid AS container" : ""} WHERE false`
   }
   const actor =
     member !== undefined
@@ -90,7 +95,7 @@ export function effectiveHolderRows(
       ? ""
       : `JOIN ${qualified(contracts.users.table)} u ON u.${q(contracts.users.keyColumn)} = ${actor} AND NOT u.${q(contracts.users.invalidColumn)}`
   return [
-    `SELECT ${scope === undefined ? `${sqlLiteral(ZERO_UUID)}::uuid` : `a.${q(scope)}`} AS scope, ${actor} AS actor, ${a(R.archetype)} AS archetype FROM ${qualified(catalog.assignments.table)} a`,
+    `SELECT ${scope === undefined ? `${sqlLiteral(ZERO_UUID)}::uuid` : `a.${q(scope)}`} AS scope, ${actor} AS actor, ${a(R.archetype)} AS archetype${options.container === true ? `, ${a(R.container)} AS container` : ""} FROM ${qualified(catalog.assignments.table)} a`,
     join,
     valid,
     `WHERE ${a(R.customRole)} IS NULL AND NOT ${a(deletionMarkColumn())} AND ${actor} IS NOT NULL`,

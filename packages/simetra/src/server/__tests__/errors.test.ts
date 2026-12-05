@@ -160,6 +160,7 @@ describe("mapDatabaseError", () => {
     "delta-domain",
     "role-in-use",
     "last-full-access",
+    "max-holders",
   ])("command.forbidden keeps the allowed reason %s", (reason) => {
     expect(
       map({ code: "42501", message: "command.forbidden", detail: reason })
