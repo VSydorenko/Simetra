@@ -54,7 +54,9 @@ ADR-0124. This file holds the operating details.
   `@simetrajs/designer` split by `vitest --shard`), a `db-supabase` job
   (provider pgTAP and `*.supabase.db.test.ts` on the Supabase stack) that runs
   only on manual dispatch (`workflow_dispatch`), and a
-  `packaging` job (`pnpm build:packages && pnpm test:packaging`). A PR that
+  `packaging` job (`pnpm build:packages && pnpm test:packaging`; it needs a
+  running postgres stack, which the job starts: the scenario of the designer
+  testing entry writes to the database, locally too). A PR that
   changes only documentation (every file under `docs/` or a Markdown file
   outside `packages/`) runs only the `Checks` job, and in it only the format check
   and the tests that read `docs/` — those live in `*.docs.test.ts` files and run
