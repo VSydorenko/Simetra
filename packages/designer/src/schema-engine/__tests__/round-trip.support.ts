@@ -62,6 +62,7 @@ import {
 } from "../../../../simetra/test/support"
 import {
   inTarget as loadTarget,
+  numberingSql,
   outboxSql,
   projectPlatformSql,
 } from "../../__tests__/support/db"
@@ -365,6 +366,11 @@ const withPlatformSequence = (target: DbConnection) =>
     )
     const empty = await emptyOfProfile()
     if (rows[0]?.present !== true) await c.query(outboxSql(empty))
+    // Таблиці нумерації — в кожному проєкті: ціль із бажаного стану вже має їх
+    const { rows: numbering } = await c.query<{ present: boolean }>(
+      "SELECT to_regclass('simetra.numbers') IS NOT NULL AS present"
+    )
+    if (numbering[0]?.present !== true) await c.query(numberingSql(empty))
     await c.query(projectPlatformSql(empty))
   })
 
