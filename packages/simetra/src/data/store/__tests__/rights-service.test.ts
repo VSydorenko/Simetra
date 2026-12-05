@@ -393,7 +393,9 @@ describe("the rights requirement after a root create settles (§9.3, Р-338-11, 
       { kind: "service", cause: UNCONFIRMED },
     ])
     // Строк вимоги в польоті не крутить таймера: політ дасть свій наслідок.
+    expect(rightsState(h).due).toBeUndefined()
     await advance(1000)
+    expect(rightsState(h).due).toBeUndefined()
     h.fake.releaseRights()
     await settle()
     expect(requirement(h)).toBeDefined()
