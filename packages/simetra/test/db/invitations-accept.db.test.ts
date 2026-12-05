@@ -10,15 +10,21 @@ import {
 } from "simetra/model"
 import {
   INVITATIONS,
+  MEMBER_EDITOR_ID,
+  MEMBER_OWN_EDITOR_ID,
   ORG_ADMIN_ID,
   ORG_CAPPED_ID,
   ORG_KIND_ID,
   PROJECT_READER_ID,
+  RIGHTS_ADMIN_ID,
+  TASK_EDITOR_ID,
   TASK_VIEWER_ID,
   adminRoles,
   cappedRoles,
   compileRights,
+  memberOwnEditor,
   policyDomain,
+  rightsAdminReadingMembers,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { LIVE, liveInputs } from "../../src/compiler/rights/functions"
 import { fullAccessHolderRows } from "../../src/compiler/rights/guard-units"
@@ -46,6 +52,7 @@ import {
   insert,
   orgDeltaRow,
   profileLayer,
+  type Assignment,
   type Seed,
 } from "./rights-seed"
 
@@ -139,9 +146,12 @@ describe("invitations: acceptance", () => {
    * запис — як закомічений попередньою транзакцією: видача взяла знімок
    * видавця, і в тій самій транзакції прийняття відмовило б `rights-context`.
    */
-  const plant = async (member: string): Promise<InvitationSecret> => {
+  const plant = async (
+    member: string,
+    issuer = "root"
+  ): Promise<InvitationSecret> => {
     const s = invitationSecret()
-    const issued = await steps(as("root"), [
+    const issued = await steps(as(issuer), [
       {
         context: context("update", MEMBER, key(member)),
         sql: `SELECT public.${MEMBER}_invitation_issue($1, $2) AS r`,
@@ -163,9 +173,52 @@ describe("invitations: acceptance", () => {
     return s
   }
 
+  /**
+   * Призначення видавця після видачі — режимом обслуговування: команда взяла
+   * б знімок, і прийняття в тій самій транзакції відмовило б `rights-context`.
+   * `null` — членство видавця видалено разом із призначеннями.
+   */
+  const demote = async (
+    issuer: string,
+    assignments: readonly Assignment[] | null
+  ) => {
+    const client = tx.client()
+    const member = key(`${issuer}@A`)
+    await inMaintenance(client, async () => {
+      await client.query(
+        `DELETE FROM public.${ASSIGNMENTS} WHERE subject = $1`,
+        [member]
+      )
+      if (assignments === null)
+        await client.query(`DELETE FROM public.${MEMBER} WHERE id = $1`, [
+          member,
+        ])
+      for (const a of assignments ?? [])
+        await insert(client, ASSIGNMENTS, {
+          org_id: key("A"),
+          ...assignmentRow(member, a),
+        })
+    })
+    await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+    await client.query("SET CONSTRAINTS ALL DEFERRED")
+  }
+  const accepted = (member: string) => ({
+    outcome: "accepted",
+    scopeKind: key("org"),
+    scope: key("A"),
+    member: key(member),
+  })
+
   beforeAll(async () => {
     const result = await compileRights(
-      policyDomain(INVITATIONS, adminRoles(), cappedRoles(), profileLayer())
+      policyDomain(
+        INVITATIONS,
+        adminRoles(),
+        cappedRoles(),
+        rightsAdminReadingMembers(),
+        memberOwnEditor(),
+        profileLayer()
+      )
     )
     expect(result.diagnostics).toEqual([])
     model = result.model!
@@ -180,6 +233,7 @@ describe("invitations: acceptance", () => {
       "admin",
       "agent",
       "holder",
+      "issuer",
     ])
       ids[user] = await signUp(client)
     for (const org of ["A", "B"]) {
@@ -200,9 +254,13 @@ describe("invitations: acceptance", () => {
       id: key("delta"),
     })
     // Видавець — власник скоупу A; `member` — уже учасник A; `admin` —
-    // власник іншого скоупу B (запис до прийняття бере знімок).
+    // власник іншого скоупу B (запис до прийняття бере знімок); `issuer` —
+    // другий власник A, якого суд видавця знижує після видачі.
     for (const [name, scope, user, assignment] of [
       ["root@A", "A", key("root"), { archetype: ORG_ADMIN_ID }],
+      ["issuer@A", "A", key("issuer"), { archetype: ORG_ADMIN_ID }],
+      ["empty-pending@A", "A", null, null],
+      ["editor-pending@A", "A", null, { archetype: TASK_EDITOR_ID }],
       ["member@A", "A", key("member"), { archetype: TASK_VIEWER_ID }],
       ["admin@B", "B", key("admin"), { archetype: ORG_ADMIN_ID }],
       ["viewer-pending@A", "A", null, { archetype: TASK_VIEWER_ID }],
@@ -223,6 +281,7 @@ describe("invitations: acceptance", () => {
         org_id: ids[scope],
         user_id: user,
       })
+      if (assignment === null) continue
       const row = assignmentRow(key(name), assignment)
       ids[`assignment:${name}`] = row.id
       await insert(client, ASSIGNMENTS, { org_id: ids[scope], ...row })
@@ -671,6 +730,126 @@ describe("invitations: acceptance", () => {
     })
   })
 
+  // Суд видавця (спека запрошень §5): прийняття покриває видавець запису на
+  // мить прийняття — `administerRights` у скоупі, `update` на рядку учасника
+  // й набір видачі ⊆ його живих прав. Видавець видає власником A, далі його
+  // знижують; кожне пониження лишає все, крім однієї частини суду, тож
+  // відмовляє саме вона (контроль — кейс «covers» нижче). Відмова —
+  // значенням, як `changed`: рядок `failed`/`issuer`, запис видалено,
+  // учасника не заповнено.
+  it.each([
+    // Без `administerRights`, набір порожній: ⊆ і `update` проходять.
+    [
+      "a role without administerRights",
+      "empty-pending@A",
+      [{ archetype: MEMBER_EDITOR_ID }],
+    ],
+    // `administerRights` і `update`, але `update` задач набору видавець не має.
+    [
+      "a role with administerRights narrower than the issue set",
+      "editor-pending@A",
+      [{ archetype: RIGHTS_ADMIN_ID }, { archetype: MEMBER_EDITOR_ID }],
+    ],
+    // ⊆ і `administerRights`; на членстві — `read@any`, але не `update`.
+    [
+      "a role with administerRights but without update on the membership",
+      "viewer-pending@A",
+      [{ archetype: RIGHTS_ADMIN_ID }],
+    ],
+    // `update` лише власного рядка членства; рядок учасника — не його.
+    [
+      "update of its own membership rows only",
+      "viewer-pending@A",
+      [{ archetype: RIGHTS_ADMIN_ID }, { archetype: MEMBER_OWN_EDITOR_ID }],
+    ],
+    ["a deleted membership", "viewer-pending@A", null],
+    [
+      "a deleted membership, inviting a member without assignments",
+      "empty-pending@A",
+      null,
+    ],
+  ] as const)(
+    "refuses with issuer an issuer demoted to %s",
+    async (_, member, assignments) => {
+      await isolated("issuer_refused", async () => {
+        const s = await plant(member, "issuer")
+        await demote("issuer", assignments)
+        const result = await steps(as("invitee"), [
+          accept(s),
+          check(`SELECT user_id FROM public.${MEMBER} WHERE id = $1`, [
+            key(member),
+          ]),
+          invitation(member),
+          journalOf(key("invitee")),
+        ])
+        expect(result).toEqual({
+          completed: [
+            { rows: [{ r: failed("issuer") }], rowCount: 1 },
+            [{ user_id: null }],
+            [{ n: 0 }],
+            [journalRow("failed", "issuer", member, key("invitee"))],
+          ],
+        })
+        expect(leaksSecret(JSON.stringify(result), [s])).toBe(false)
+      })
+    }
+  )
+
+  // Покриття — права видавця, а не актора й не кешу прав початку: запрошений
+  // до заповнення прав у скоупі не має, а видавець без змін чи з правами,
+  // ширшими за набір (без `fullAccess`), прийняття покриває — і для учасника
+  // без призначень.
+  it.each([
+    ["unchanged", "viewer-pending@A", undefined],
+    [
+      "with rights wider than the issue set",
+      "viewer-pending@A",
+      [{ archetype: RIGHTS_ADMIN_ID }, { archetype: MEMBER_EDITOR_ID }],
+    ],
+    [
+      "with administerRights, inviting a member without assignments",
+      "empty-pending@A",
+      [{ archetype: RIGHTS_ADMIN_ID }, { archetype: MEMBER_EDITOR_ID }],
+    ],
+  ] as const)(
+    "accepts while the issuer covers it: %s",
+    async (_, member, assignments) => {
+      await isolated("issuer_covers", async () => {
+        const s = await plant(member, "issuer")
+        if (assignments !== undefined) await demote("issuer", assignments)
+        const result = await steps(as("invitee"), [accept(s)])
+        expect(result.refusal).toBeUndefined()
+        expect(answers(result.completed)).toEqual([accepted(member)])
+      })
+    }
+  )
+
+  // Р-531-3: видалений видавець приймає власне запрошення з набором, що сам
+  // несе `administerRights` і `fullAccess`. Суд після заповнення бачив би
+  // видавця вже учасником з цим набором і пропустив би.
+  it("refuses a deleted issuer accepting their own invitation", async () => {
+    await isolated("issuer_self", async () => {
+      const s = await plant("owner-pending@A", "issuer")
+      await demote("issuer", null)
+      const result = await steps(as("issuer"), [
+        accept(s),
+        check(`SELECT user_id FROM public.${MEMBER} WHERE id = $1`, [
+          key("owner-pending@A"),
+        ]),
+        invitation("owner-pending@A"),
+        journalOf(key("issuer")),
+      ])
+      expect(result).toEqual({
+        completed: [
+          { rows: [{ r: failed("issuer") }], rowCount: 1 },
+          [{ user_id: null }],
+          [{ n: 0 }],
+          [journalRow("failed", "issuer", "owner-pending@A", key("issuer"))],
+        ],
+      })
+    })
+  })
+
   // І7: анонімна сесія й сесія з `act` — `failed`/`actor` до пошуку секрету
   // (секрет дійсний, запис лишається); транзакція, що вже взяла знімок
   // актора, — `rights-context`: дописані входи змішалися б із правами
@@ -736,6 +915,7 @@ describe("invitations: acceptance against a command under the maxHolders limit",
   let second: pg.Client
   let observer: pg.Client
   let secret: InvitationSecret
+  let issued: InvitationSecret
 
   const begin = async (
     client: pg.Client,
@@ -766,12 +946,14 @@ describe("invitations: acceptance against a command under the maxHolders limit",
       ids.org = ORG_KIND_ID
       ids.A = randomUUID()
       await insert(client, "organization", { id: ids.A })
-      for (const user of ["root", "one", "invitee"])
+      for (const user of ["root", "one", "invitee", "issuer"])
         ids[user] = await signUp(client)
       for (const [member, user, archetype] of [
         ["root@A", "root", ORG_ADMIN_ID],
         ["one@A", "one", undefined],
         ["pending@A", null, ORG_CAPPED_ID],
+        ["issuer@A", "issuer", ORG_ADMIN_ID],
+        ["owner-pending@A", null, ORG_ADMIN_ID],
       ] as const) {
         ids[member] = randomUUID()
         await insert(client, MEMBER, {
@@ -779,11 +961,11 @@ describe("invitations: acceptance against a command under the maxHolders limit",
           org_id: ids.A,
           user_id: user === null ? null : ids[user],
         })
-        if (archetype !== undefined)
-          await insert(client, ASSIGNMENTS, {
-            org_id: ids.A,
-            ...assignmentRow(ids[member], { archetype }),
-          })
+        if (archetype !== undefined) {
+          const row = assignmentRow(ids[member], { archetype })
+          ids[`assignment:${member}`] = row.id
+          await insert(client, ASSIGNMENTS, { org_id: ids.A, ...row })
+        }
       }
       await client.query("COMMIT")
     } finally {
@@ -802,6 +984,18 @@ describe("invitations: acceptance against a command under the maxHolders limit",
     await first.query(`SELECT public.${MEMBER}_invitation_issue($1, $2)`, [
       ids["pending@A"],
       secret.hash,
+    ])
+    await first.query("COMMIT")
+    // Видача другим власником — суд видавця нижче його знижує
+    issued = invitationSecret()
+    await begin(first, "issuer", {
+      action: "update",
+      object: MEMBER,
+      root: ids["owner-pending@A"]!,
+    })
+    await first.query(`SELECT public.${MEMBER}_invitation_issue($1, $2)`, [
+      ids["owner-pending@A"],
+      issued.hash,
     ])
     await first.query("COMMIT")
   }, 120_000)
@@ -880,5 +1074,57 @@ describe("invitations: acceptance against a command under the maxHolders limit",
         )
       ).rows
     ).toEqual([{ user_id: null }])
+  }, 30_000)
+
+  // Р-531-4: пониження видавця відкритою транзакцією. Перша точка суду ще
+  // бачить видавця власником, заповнення кроку 8 чекає на рядок версії прав
+  // скоупу, який тримає пониження; після його COMMIT друга точка бачить
+  // пониження — `issuer`, заповнення відкочено, запис видалено. Набір видачі
+  // сам несе `administerRights` і `fullAccess`: суд прав актора після
+  // заповнення пропустив би. Дві сесії — лише з закоміченою моделлю.
+  it("an acceptance waits for an open demotion of its issuer and is refused with issuer", async () => {
+    const pid = (
+      await second.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")
+    ).rows[0]!.pid
+    const assignment = ids["assignment:issuer@A"]!
+    // T1: власник знижує видавця до перегляду задач — без COMMIT
+    await begin(first, "root", {
+      action: "administerRights",
+      object: ASSIGNMENTS,
+      root: assignment,
+    })
+    await first.query(
+      `UPDATE public.${ASSIGNMENTS} SET archetype = $2 WHERE id = $1`,
+      [assignment, TASK_VIEWER_ID]
+    )
+    // T2: прийняття без `await` — мусить стати на замок T1
+    const pending = (async () => {
+      await begin(second, "invitee")
+      return second.query("SELECT simetra.invitation_accept($1) AS r", [
+        issued.hash,
+      ])
+    })()
+    let answer: unknown
+    try {
+      await waitForLock(observer, pid)
+      await first.query("COMMIT")
+      answer = (await pending).rows[0]!.r
+      await second.query("COMMIT")
+    } finally {
+      // Шлях збою: друга сесія не висить на замку першої після тесту
+      await first.query("ROLLBACK").catch(() => undefined)
+      await pending.catch(() => undefined)
+      await second.query("ROLLBACK").catch(() => undefined)
+    }
+    expect(answer).toEqual({ outcome: "failed", reason: "issuer" })
+    const state = await observer.query(
+      `SELECT (SELECT user_id FROM public.${MEMBER} WHERE id = $1) AS user_id,
+              (SELECT count(*)::int FROM simetra.invitations WHERE member = $1) AS invitations,
+              (SELECT array_agg(event || '/' || coalesce(reason, '') ORDER BY seq) FROM simetra.invitation_journal WHERE member = $1) AS journal`,
+      [ids["owner-pending@A"]]
+    )
+    expect(state.rows).toEqual([
+      { user_id: null, invitations: 0, journal: ["issued/", "failed/issuer"] },
+    ])
   }, 30_000)
 })
