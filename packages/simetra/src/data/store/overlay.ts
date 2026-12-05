@@ -84,9 +84,11 @@ export interface UpdateOptions {
   /**
    * The value of each field of `values` when the edit began (its base
    * cell, in the main language); a field without one is a `TypeError`.
-   * With it a field equal to its base is not sent (a mutation with no
-   * changed field settles `{ ok: true }` without a `run`, or with the result
-   * of the predecessors whose values it repeats), the cells are checked
+   * With it, on a free key with no journal entry, a field equal to its base
+   * is not sent (a mutation with no changed field settles `{ ok: true }`
+   * without a `run`); otherwise every field is sent and only the start
+   * pre-check judges it (§7.1: the queue never judges a base against an
+   * unconfirmed value). The cells are checked
    * against the confirmed row — or the answer of a re-read by key — before
    * the attempt and go on the wire as `expectedValues`; without a row to
    * check them the attempt settles `failed` without a `run`; a version
@@ -196,9 +198,9 @@ interface JournalEntry {
   /** The write mode: the row view reads the shown values through it. */
   readonly policy: WritePolicy
   /**
-   * The sent fields: those of {@link given} that differ from their cell
-   * when it was made; a predecessor's `cancel` only adds fields, never
-   * drops one (§7.1 «Черга ключа»). `undefined` — erased by a purge or `removed`: no `retry`, no start.
+   * The sent fields: all of {@link given}, or — made on a free key with no
+   * journal entry — those that differ from the caller's `baseValues`
+   * (§7.1 «Локальний `noop`»). `undefined` — erased by a purge or `removed`: no `retry`, no start.
    */
   values: Values | undefined
   /** The values the caller gave. */
@@ -506,36 +508,16 @@ export function createOverlay(deps: {
       error: new DataError(code),
     })
 
-  /** The result of the predecessors a noop repeats, once each has settled. */
-  const repeated = (
-    predecessors: readonly Attempt[]
-  ): MutationResult | undefined => {
-    const results = predecessors.map((a) => a.result)
-    if (results.some((r) => r === undefined)) return undefined
-    return (
-      results.find((r) => r?.ok === false) ??
-      Object.freeze({ ok: true, rows: [undefined] })
-    )
-  }
-
   /**
    * A mutation with no changed field (§7.1 «Локальний `noop`»): no `run`.
-   * Its values equal to cells inherited from predecessors are saved only
-   * when they are: it settles with their results — ok when all are ok, else
-   * the first refusal — so a host never shows «saved» for nothing saved.
+   * Only on a free key with no journal entry (R2): then nothing unconfirmed
+   * stands between the caller's base and the row.
    */
-  const unchanged = (predecessors: readonly Attempt[]): Mutation => {
-    const o = outside(nextMutationId())
-    let result = repeated(predecessors)
-    const settledWith = () => (result ??= repeated(predecessors))
-    return trackedMutation(
-      o.id,
-      Promise.all(predecessors.map((a) => a.settled)).then(() =>
-        settledWith()!
-      ),
-      { status: () => outsideStatus(o, settledWith(), notify), subscribe }
+  const unchanged = (): Mutation =>
+    settledMutation(
+      nextMutationId(),
+      Object.freeze({ ok: true, rows: [undefined] })
     )
-  }
 
   const mutationOfAttempt = (attempt: Attempt): Mutation => {
     const source: MutationStatusSource = {
@@ -615,19 +597,17 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The base of a mutation from its predecessors (§7.1): the cell of each
-   * given field is the value of the nearest predecessor in `before` — not
-   * cancelled, fields not erased — that sends the field, not the caller's;
-   * the caller's `baseValues` give the cells of the other fields. With
-   * `baseValues` only a field that differs from its cell is sent.
-   * `carriers` — the predecessors whose values the unsent fields repeat.
+   * The cells of a mutation (§7.1 «успадкування»): the
+   * value of each given field in the nearest predecessor in `before` — not
+   * cancelled, fields not erased — that sends it, else the caller's
+   * `baseValues`. A predecessor's value only sets the cell the start
+   * pre-check judges; it never decides what is sent.
    */
-  function derive(
-    entry: Pick<JournalEntry, "given" | "baseValues" | "based" | "before">
-  ) {
+  function cellsOf(
+    entry: Pick<JournalEntry, "given" | "baseValues" | "before">
+  ): Map<string, unknown> {
     const { given, baseValues, before } = entry
-    const all = new Map<string, unknown>()
-    const from = new Map<string, JournalEntry>()
+    const cells = new Map<string, unknown>()
     for (const field of Object.keys(given)) {
       const carrier = before.find(
         (p) =>
@@ -635,63 +615,32 @@ export function createOverlay(deps: {
           p.values !== undefined &&
           Object.hasOwn(p.values, field)
       )
-      if (carrier !== undefined) {
-        all.set(field, carrier.values![field])
-        from.set(field, carrier)
-      } else if (baseValues !== undefined && Object.hasOwn(baseValues, field))
-        all.set(field, baseValues[field])
+      if (carrier !== undefined) cells.set(field, carrier.values![field])
+      else if (baseValues !== undefined && Object.hasOwn(baseValues, field))
+        cells.set(field, baseValues[field])
     }
-    // Локальний `noop` (§7.1): поле, рівне своїй клітинці, не йде на
-    // сервер — і для об'єкта з `beforeWrite`, який полів не звіряє.
-    const sent: Values = entry.based
-      ? Object.freeze(
-          Object.fromEntries(
-            Object.entries(given).filter(
-              ([f, v]) => !all.has(f) || !equalValue(v, all.get(f))
-            )
-          )
-        )
-      : given
-    const cells = new Map([...all].filter(([f]) => Object.hasOwn(sent, f)))
-    const carriers = [
-      ...new Set(
-        [...from]
-          .filter(([f]) => !Object.hasOwn(sent, f))
-          .map(([, p]) => p.attempt)
-      ),
-    ]
-    return { sent, cells, all, carriers }
+    return cells
   }
 
   /**
    * Inside a `commit`: a cancelled mutation no longer gives cells (§7.1
    * «Черга ключа», §6.5): every mutation of the key queue that has not
-   * started recomputes its cells without it — from the predecessor before
-   * it, else the caller's `baseValues`. Its sent fields never shrink: a
-   * field that now differs from its cell joins them, none leaves, and the
-   * mutation never settles here.
+   * started recomputes its cells without it — from the
+   * predecessor before it, else the caller's `baseValues`. Its sent fields
+   * stay as they are, and it never settles here.
    */
   function rebaseQueued(object: ObjectName, key: Key) {
-    // По черзі: наступна бачить уже перераховані поля попередніх.
-    for (const entry of [...(queueOf(object, key)?.entries ?? [])]) {
+    for (const entry of queueOf(object, key)?.entries ?? []) {
       // Стартована спроба клітинки вже звірила (`before` порожній).
       if (entry.state !== "queued" || entry.before.length === 0) continue
-      const kept = entry.values
-      if (kept === undefined) continue
-      const { sent: differing, all } = derive(entry)
+      const sent = entry.values
+      if (sent === undefined) continue
       // Чи закомітив скасований попередник, знає лише підтверджений рядок:
-      // поле, що тепер рівне новій клітинці, лишається з нею, і його судить
-      // передперевірка старту, а не цей перерахунок (§7.1).
-      const sent = Object.freeze(
-        Object.fromEntries(
-          Object.entries(entry.given).filter(
-            ([f]) => Object.hasOwn(kept, f) || Object.hasOwn(differing, f)
-          )
-        )
+      // базу судить передперевірка старту, а не цей перерахунок (§7.1).
+      const cells = new Map(
+        [...cellsOf(entry)].filter(([f]) => Object.hasOwn(sent, f))
       )
-      const cells = new Map([...all].filter(([f]) => Object.hasOwn(sent, f)))
-      if (sameValues(sent, kept) && sameValues(cells, entry.cells)) continue
-      entry.values = sent
+      if (sameValues(cells, entry.cells)) continue
       entry.cells = cells
       changed(entry)
     }
@@ -1452,9 +1401,10 @@ export function createOverlay(deps: {
         throw new TypeError(
           "update: baseValues must cover every field of values"
         )
+      const queue = queueOf(object, key)
       // Живі попередники черги ключа (§7.1): їхні значення — клітинки
       // полів, які вони несуть.
-      const before = (queueOf(object, key)?.entries ?? [])
+      const before = (queue?.entries ?? [])
         .filter(
           (p) =>
             (p.state === "pending" || p.state === "queued") &&
@@ -1468,14 +1418,35 @@ export function createOverlay(deps: {
         based,
         before,
       }
-      const { sent, cells, carriers } = derive(base)
+      // Черга не судить базу проти непідтвердженого значення (§7.1, R2):
+      // поле, рівне клітинці викликача, не йде на сервер лише на вільному
+      // ключі без жодного запису в журналі. Інакше між базою викликача й
+      // рядком стоїть значення, яке підтвердить лише передперевірка старту
+      // (R1): `unknown`, відмова `internal` чи знята з показу могли
+      // закомітити.
+      const free =
+        queue === undefined ||
+        (queue.busy === undefined && queue.entries.length === 0)
+      const sent: Values =
+        based && free
+          ? Object.freeze(
+              Object.fromEntries(
+                Object.entries(given).filter(
+                  ([f, v]) => !equalValue(v, baseValues[f])
+                )
+              )
+            )
+          : given
+      const cells = new Map(
+        [...cellsOf(base)].filter(([f]) => Object.hasOwn(sent, f))
+      )
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
       // сервера (`settled` з `failed`), без журналу й транспорту (§7.1).
       const admitted = judge(object, key, { fresh: sent })
       if (admitted.answer === "refuse" && admitted.condition === "closed")
         return closedMutation(session.closed ?? "disposed")
       // Мутація без змінених полів журналу не росте: межа її не відмовляє.
-      if (based && Object.keys(sent).length === 0) return unchanged(carriers)
+      if (based && Object.keys(sent).length === 0) return unchanged()
       if (admitted.answer === "refuse") return refused("data.journal-full")
       const queued = admitted.answer === "queue"
       const attempt = newAttempt({ object, key })
