@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { isObjectOrigin } from "simetra/model"
 import {
   applyChanges,
   compile,
@@ -169,7 +170,9 @@ describe("promoteObject: catalog from one CustomTable", () => {
     })
     expect(
       model.physical.tables
-        .find((t) => t.origin.objectId === object.id)!
+        .find(
+          (t) => isObjectOrigin(t.origin) && t.origin.objectId === object.id
+        )!
         .columns.find((c) => c.name === "code")?.type
     ).toBe("bigint")
   })
