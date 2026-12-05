@@ -29,6 +29,7 @@ import type {
 } from "./types"
 import { required, settleTarget, type Subset } from "./subsets"
 import { isPermit, type Flight } from "./sync/flight"
+import { MIN_VERSION_PAUSE_MS, MIN_VERSION_RETRIES } from "./sync/retry-budget"
 import { rulesOf, settleAfter, type SettleEntry } from "./sync/settle-pass"
 import {
   activeViews,
@@ -53,15 +54,10 @@ import {
 export const QUIET_MS = 50
 /** Найдовша пачка: безперервний потік закривається не пізніше. */
 export const MAX_BATCH_MS = 2000
-/** Скільки разів дочитується ключ з очікуваною мінімальною версією. */
-export const MIN_VERSION_RETRIES = 3
 /** Джитер приєднання: одна хвиля перечитує свої об'єкти за строком у цьому вікні. */
 export const REJOIN_JITTER_MS = 2000
 /** Вікно дедуплікації: стільки останніх `id` повідомлень. */
 export const SEEN_SIGNALS_MAX = 4096
-
-// Пауза перед n-м дочитуванням — `500 × 2^(n−1)` мс.
-const MIN_VERSION_PAUSE_MS = 500
 
 /** What the receiver needs from the core. */
 export interface ReceiverContext {
