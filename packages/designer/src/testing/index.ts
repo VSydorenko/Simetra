@@ -44,3 +44,4 @@ export {
   type RunTemplate,
   type TestingLogins,
 } from "./run-database"
+export { VIEW_SELECTORS } from "./view-selectors"
