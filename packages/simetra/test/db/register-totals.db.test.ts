@@ -4,6 +4,7 @@ import { compile, type CompiledModel } from "simetra/compiler"
 import { TOUCHED_KEYS_SETTING } from "simetra/model"
 import { renderDesiredState } from "simetra/schema"
 import {
+  CASH_ID,
   STOCK_ID,
   registersK4,
   unscopedRegistersK4,
@@ -425,6 +426,156 @@ describe("register totals: the trigger", () => {
       expect((await stockState(client, org)).turnovers).toEqual([
         { label: "x", month: "2026-02-01", receipt: "1.000", expense: "0.000" },
       ])
+    })
+  })
+})
+
+// Кожна форма тіла виконується хоч раз: plpgsql резолвить імена й типи
+// лише на першому виконанні, а `FIXED_BODY` знімає з тіл `plpgsql_check`.
+describe("register totals: other key shapes", () => {
+  it("an unscoped register keyed by dimensions, one of them a date", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, unscopedRegistersK4(testProvider()))
+      const { rows } = await client.query<{ id: string }>(
+        "INSERT INTO public.sale (date, posted) VALUES (now(), true) RETURNING id"
+      )
+      const sale = rows[0]!.id
+      const movement = (line: number, day: string, qty: number) => ({
+        period: JAN,
+        recorder_type: "sale",
+        recorder_id: sale,
+        line_number: line,
+        movement_type: "Receipt",
+        label: "x",
+        day,
+        qty,
+      })
+      // Текст дати залежить від `DateStyle` — код ні.
+      await client.query("SET LOCAL DateStyle = 'SQL, DMY'")
+      await insert(client, "stock", [
+        movement(1, "2026-01-10", 2),
+        movement(2, "infinity", 3),
+      ])
+      await client.query(
+        "UPDATE public.stock SET qty = qty + 1 WHERE recorder_id = $1",
+        [sale]
+      )
+      const written = (await touched(client))[stockKey(sale)]
+      await client.query("SET LOCAL DateStyle = 'ISO, MDY'")
+      const state = await client.query(
+        `SELECT label, day::text, qty::text,
+                public.stock_simetra_key_code(label, day) AS code
+           FROM public.stock_totals ORDER BY day`
+      )
+      expect(state.rows.map(({ code: _, ...row }) => row)).toEqual([
+        { label: "x", day: "2026-01-10", qty: "3.000" },
+        { label: "x", day: "infinity", qty: "4.000" },
+      ])
+      expect(written).toEqual(state.rows.map((r) => r.code).sort())
+      await client.query("DELETE FROM public.stock WHERE recorder_id = $1", [
+        sale,
+      ])
+      const left = await client.query(
+        `SELECT (SELECT count(*) FROM public.stock_totals)::int AS totals,
+                (SELECT count(*) FROM public.stock_turnovers_month)::int AS turnovers`
+      )
+      expect(left.rows).toEqual([{ totals: 0, turnovers: 0 }])
+    })
+  })
+
+  it("an unscoped register without dimensions keeps one singleton row", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, unscopedRegistersK4(testProvider()))
+      const { rows } = await client.query<{ id: string }>(
+        "INSERT INTO public.sale (date, posted) VALUES (now(), true) RETURNING id"
+      )
+      const sale = rows[0]!.id
+      const cash = (line: number, type: string, qty: number) => ({
+        period: JAN,
+        recorder_type: "sale",
+        recorder_id: sale,
+        line_number: line,
+        movement_type: type,
+        qty,
+      })
+      const state = async () => ({
+        totals: (
+          await client.query(
+            "SELECT singleton, qty::text FROM public.cash_totals"
+          )
+        ).rows,
+        turnovers: (
+          await client.query(
+            `SELECT month::text, qty_receipt::text AS receipt, qty_expense::text AS expense
+               FROM public.cash_turnovers_month`
+          )
+        ).rows,
+      })
+      await insert(client, "cash", [
+        cash(1, "Receipt", 5),
+        cash(2, "Expense", 2),
+      ])
+      expect(await state()).toEqual({
+        totals: [{ singleton: true, qty: "3.000" }],
+        turnovers: [
+          { month: "2026-01-01", receipt: "5.000", expense: "2.000" },
+        ],
+      })
+      expect(await touched(client)).toEqual({
+        [`${CASH_ID}:sale:${sale}`]: [""],
+      })
+      await client.query(
+        "UPDATE public.cash SET qty = 5 WHERE recorder_id = $1 AND line_number = 2",
+        [sale]
+      )
+      expect(await state()).toEqual({
+        totals: [],
+        turnovers: [
+          { month: "2026-01-01", receipt: "5.000", expense: "5.000" },
+        ],
+      })
+      await client.query("DELETE FROM public.cash WHERE recorder_id = $1", [
+        sale,
+      ])
+      expect(await state()).toEqual({ totals: [], turnovers: [] })
+    })
+  })
+
+  it("a scoped register without dimensions is keyed by the carrier", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = await organization(client)
+      const sale = await recorder(client, org)
+      await insert(client, "cash", [
+        {
+          org_id: org,
+          period: JAN,
+          recorder_type: "sale",
+          recorder_id: sale,
+          line_number: 1,
+          movement_type: "Receipt",
+          qty: 4,
+        },
+      ])
+      const totals = async () =>
+        (
+          await client.query(
+            "SELECT org_id, qty::text FROM public.cash_totals WHERE org_id = $1",
+            [org]
+          )
+        ).rows
+      expect(await totals()).toEqual([{ org_id: org, qty: "4.000" }])
+      const code = await client.query<{ code: string }>(
+        "SELECT public.cash_simetra_key_code($1::uuid) AS code",
+        [org]
+      )
+      expect(await touched(client)).toEqual({
+        [`${CASH_ID}:sale:${sale}`]: [code.rows[0]!.code],
+      })
+      await client.query("DELETE FROM public.cash WHERE recorder_id = $1", [
+        sale,
+      ])
+      expect(await totals()).toEqual([])
     })
   })
 })

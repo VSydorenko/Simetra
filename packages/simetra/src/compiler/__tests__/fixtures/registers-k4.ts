@@ -122,8 +122,9 @@ export function registersK4(
 }
 
 /**
- * Однотенантний проєкт К4: без видів скоупу ключ — лише виміри (`Stock`), а
- * без вимірів — одинак (`Cash`, функція коду без аргументів).
+ * Однотенантний проєкт К4: без видів скоупу ключ — лише виміри (`Stock`:
+ * рядок і дата), а без вимірів — одинак (`Cash`, функція коду без
+ * аргументів).
  */
 export function unscopedRegistersK4(
   provider: DatabaseProvider = "postgres"
@@ -137,7 +138,12 @@ export function unscopedRegistersK4(
     "accumulation-registers/Stock/Stock.meta.json": register(
       STOCK_ID,
       "Stock",
-      { dimensions: [attribute("label", { type: "String", length: 40 })] }
+      {
+        dimensions: [
+          attribute("label", { type: "String", length: 40 }),
+          attribute("day", { type: "Date" }),
+        ],
+      }
     ),
     "accumulation-registers/Cash/Cash.meta.json": register(CASH_ID, "Cash", {}),
   })

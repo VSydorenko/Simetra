@@ -185,6 +185,87 @@ describe("totals generator: units", () => {
     )
   })
 
+  // Повний текст двох найменших форм: одинак без скоупу (арбітр — PK,
+  // агрегат без групування, код без аргументів) й оборотний регістр (нетто,
+  // крок 0 кореня-об'єкта, без множини).
+  it("the trigger function of an unscoped balance register without dimensions", () => {
+    expect(unitSql(unscoped, "function:public.cash_simetra_totals()"))
+      .toMatchInlineSnapshot(`
+      "CREATE OR REPLACE FUNCTION public.cash_simetra_totals()
+      RETURNS trigger
+      LANGUAGE plpgsql SECURITY DEFINER
+      SET search_path = ''
+      SET row_security = off
+      AS $simetra$
+      DECLARE
+        v_turnovers tid[];
+        v_totals tid[];
+        v_set jsonb;
+      BEGIN
+        IF TG_OP = 'INSERT' THEN
+          IF NOT EXISTS (SELECT FROM new_rows) THEN RETURN NULL; END IF;
+          WITH up AS (INSERT INTO public.cash_turnovers_month AS x (month, qty_receipt, qty_expense) SELECT t.mo, coalesce(sum(t.s * t.r1) FILTER (WHERE t.a AND t.m = 'Receipt'), 0), coalesce(sum(t.s * t.r1) FILTER (WHERE t.a AND t.m = 'Expense'), 0) FROM (SELECT 1 AS s, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, n.active AS a, n.movement_type AS m, n.recorder_type AS rt, n.recorder_id AS ri, n.qty AS r1 FROM new_rows n) t GROUP BY t.mo ORDER BY t.mo ON CONFLICT ON CONSTRAINT cash_turnovers_month_month_key DO UPDATE SET qty_receipt = x.qty_receipt + excluded.qty_receipt, qty_expense = x.qty_expense + excluded.qty_expense RETURNING x.ctid AS id, x.qty_receipt = 0 AND x.qty_expense = 0 AS zero) SELECT coalesce(array_agg(up.id) FILTER (WHERE up.zero), '{}') INTO v_turnovers FROM up;
+          WITH up AS (INSERT INTO public.cash_totals AS x (qty) SELECT coalesce(sum(t.s * t.r1) FILTER (WHERE t.a AND t.m = 'Receipt'), 0) - coalesce(sum(t.s * t.r1) FILTER (WHERE t.a AND t.m = 'Expense'), 0) FROM (SELECT 1 AS s, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, n.active AS a, n.movement_type AS m, n.recorder_type AS rt, n.recorder_id AS ri, n.qty AS r1 FROM new_rows n) t ON CONFLICT ON CONSTRAINT cash_totals_pkey DO UPDATE SET qty = x.qty + excluded.qty RETURNING x.ctid AS id, x.qty = 0 AS zero) SELECT coalesce(array_agg(up.id) FILTER (WHERE up.zero), '{}') INTO v_totals FROM up;
+          DELETE FROM public.cash_turnovers_month WHERE ctid = ANY (v_turnovers);
+          DELETE FROM public.cash_totals WHERE ctid = ANY (v_totals);
+          SELECT jsonb_object_agg(g.k, g.codes) INTO v_set FROM (SELECT u.k, jsonb_agg(u.code ORDER BY u.code COLLATE "C") AS codes FROM (SELECT s.key COLLATE "C" AS k, c.code FROM jsonb_each(coalesce(nullif(current_setting('simetra.touched_keys', true), ''), '{}')::jsonb) s, jsonb_array_elements_text(s.value) c(code) UNION SELECT ('00000000-0000-4000-8000-000000007803:' || t.rt || ':' || t.ri::text) COLLATE "C", public.cash_simetra_key_code() FROM (SELECT 1 AS s, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, n.active AS a, n.movement_type AS m, n.recorder_type AS rt, n.recorder_id AS ri, n.qty AS r1 FROM new_rows n) t) u GROUP BY u.k) g;
+          IF v_set IS NOT NULL THEN PERFORM set_config('simetra.touched_keys', v_set::text, true); END IF;
+        ELSIF TG_OP = 'UPDATE' THEN
+          IF NOT EXISTS (SELECT FROM new_rows) THEN RETURN NULL; END IF;
+          WITH up AS (INSERT INTO public.cash_turnovers_month AS x (month, qty_receipt, qty_expense) SELECT t.mo, coalesce(sum(t.s * t.r1) FILTER (WHERE t.a AND t.m = 'Receipt'), 0), coalesce(sum(t.s * t.r1) FILTER (WHERE t.a AND t.m = 'Expense'), 0) FROM (SELECT -1 AS s, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, o.active AS a, o.movement_type AS m, o.recorder_type AS rt, o.recorder_id AS ri, o.qty AS r1 FROM old_rows o UNION ALL SELECT 1 AS s, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, n.active AS a, n.movement_type AS m, n.recorder_type AS rt, n.recorder_id AS ri, n.qty AS r1 FROM new_rows n) t GROUP BY t.mo ORDER BY t.mo ON CONFLICT ON CONSTRAINT cash_turnovers_month_month_key DO UPDATE SET qty_receipt = x.qty_receipt + excluded.qty_receipt, qty_expense = x.qty_expense + excluded.qty_expense RETURNING x.ctid AS id, x.qty_receipt = 0 AND x.qty_expense = 0 AS zero) SELECT coalesce(array_agg(up.id) FILTER (WHERE up.zero), '{}') INTO v_turnovers FROM up;
+          WITH up AS (INSERT INTO public.cash_totals AS x (qty) SELECT coalesce(sum(t.s * t.r1) FILTER (WHERE t.a AND t.m = 'Receipt'), 0) - coalesce(sum(t.s * t.r1) FILTER (WHERE t.a AND t.m = 'Expense'), 0) FROM (SELECT -1 AS s, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, o.active AS a, o.movement_type AS m, o.recorder_type AS rt, o.recorder_id AS ri, o.qty AS r1 FROM old_rows o UNION ALL SELECT 1 AS s, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, n.active AS a, n.movement_type AS m, n.recorder_type AS rt, n.recorder_id AS ri, n.qty AS r1 FROM new_rows n) t ON CONFLICT ON CONSTRAINT cash_totals_pkey DO UPDATE SET qty = x.qty + excluded.qty RETURNING x.ctid AS id, x.qty = 0 AS zero) SELECT coalesce(array_agg(up.id) FILTER (WHERE up.zero), '{}') INTO v_totals FROM up;
+          DELETE FROM public.cash_turnovers_month WHERE ctid = ANY (v_turnovers);
+          DELETE FROM public.cash_totals WHERE ctid = ANY (v_totals);
+          SELECT jsonb_object_agg(g.k, g.codes) INTO v_set FROM (SELECT u.k, jsonb_agg(u.code ORDER BY u.code COLLATE "C") AS codes FROM (SELECT s.key COLLATE "C" AS k, c.code FROM jsonb_each(coalesce(nullif(current_setting('simetra.touched_keys', true), ''), '{}')::jsonb) s, jsonb_array_elements_text(s.value) c(code) UNION SELECT ('00000000-0000-4000-8000-000000007803:' || t.rt || ':' || t.ri::text) COLLATE "C", public.cash_simetra_key_code() FROM (SELECT -1 AS s, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, o.active AS a, o.movement_type AS m, o.recorder_type AS rt, o.recorder_id AS ri, o.qty AS r1 FROM old_rows o UNION ALL SELECT 1 AS s, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, n.active AS a, n.movement_type AS m, n.recorder_type AS rt, n.recorder_id AS ri, n.qty AS r1 FROM new_rows n) t) u GROUP BY u.k) g;
+          IF v_set IS NOT NULL THEN PERFORM set_config('simetra.touched_keys', v_set::text, true); END IF;
+        ELSIF TG_OP = 'DELETE' THEN
+          IF NOT EXISTS (SELECT FROM old_rows) THEN RETURN NULL; END IF;
+          WITH up AS (INSERT INTO public.cash_turnovers_month AS x (month, qty_receipt, qty_expense) SELECT t.mo, coalesce(sum(t.s * t.r1) FILTER (WHERE t.a AND t.m = 'Receipt'), 0), coalesce(sum(t.s * t.r1) FILTER (WHERE t.a AND t.m = 'Expense'), 0) FROM (SELECT -1 AS s, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, o.active AS a, o.movement_type AS m, o.recorder_type AS rt, o.recorder_id AS ri, o.qty AS r1 FROM old_rows o) t GROUP BY t.mo ORDER BY t.mo ON CONFLICT ON CONSTRAINT cash_turnovers_month_month_key DO UPDATE SET qty_receipt = x.qty_receipt + excluded.qty_receipt, qty_expense = x.qty_expense + excluded.qty_expense RETURNING x.ctid AS id, x.qty_receipt = 0 AND x.qty_expense = 0 AS zero) SELECT coalesce(array_agg(up.id) FILTER (WHERE up.zero), '{}') INTO v_turnovers FROM up;
+          WITH up AS (INSERT INTO public.cash_totals AS x (qty) SELECT coalesce(sum(t.s * t.r1) FILTER (WHERE t.a AND t.m = 'Receipt'), 0) - coalesce(sum(t.s * t.r1) FILTER (WHERE t.a AND t.m = 'Expense'), 0) FROM (SELECT -1 AS s, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, o.active AS a, o.movement_type AS m, o.recorder_type AS rt, o.recorder_id AS ri, o.qty AS r1 FROM old_rows o) t ON CONFLICT ON CONSTRAINT cash_totals_pkey DO UPDATE SET qty = x.qty + excluded.qty RETURNING x.ctid AS id, x.qty = 0 AS zero) SELECT coalesce(array_agg(up.id) FILTER (WHERE up.zero), '{}') INTO v_totals FROM up;
+          DELETE FROM public.cash_turnovers_month WHERE ctid = ANY (v_turnovers);
+          DELETE FROM public.cash_totals WHERE ctid = ANY (v_totals);
+          SELECT jsonb_object_agg(g.k, g.codes) INTO v_set FROM (SELECT u.k, jsonb_agg(u.code ORDER BY u.code COLLATE "C") AS codes FROM (SELECT s.key COLLATE "C" AS k, c.code FROM jsonb_each(coalesce(nullif(current_setting('simetra.touched_keys', true), ''), '{}')::jsonb) s, jsonb_array_elements_text(s.value) c(code) UNION SELECT ('00000000-0000-4000-8000-000000007803:' || t.rt || ':' || t.ri::text) COLLATE "C", public.cash_simetra_key_code() FROM (SELECT -1 AS s, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, o.active AS a, o.movement_type AS m, o.recorder_type AS rt, o.recorder_id AS ri, o.qty AS r1 FROM old_rows o) t) u GROUP BY u.k) g;
+          IF v_set IS NOT NULL THEN PERFORM set_config('simetra.touched_keys', v_set::text, true); END IF;
+        END IF;
+        RETURN NULL;
+      END
+      $simetra$;"
+    `)
+  })
+
+  it("the trigger function of a scoped turnover register", () => {
+    expect(unitSql(scoped, "function:public.sales_simetra_totals()"))
+      .toMatchInlineSnapshot(`
+      "CREATE OR REPLACE FUNCTION public.sales_simetra_totals()
+      RETURNS trigger
+      LANGUAGE plpgsql SECURITY DEFINER
+      SET search_path = ''
+      SET row_security = off
+      AS $simetra$
+      DECLARE
+        v_turnovers tid[];
+        v_totals tid[];
+        v_set jsonb;
+      BEGIN
+        IF TG_OP = 'INSERT' THEN
+          IF NOT EXISTS (SELECT FROM new_rows) THEN RETURN NULL; END IF;
+          WITH up AS (INSERT INTO public.sales_turnovers_month AS x (org_id, label, month, qty) SELECT t.k1, t.k2, t.mo, coalesce(sum(t.s * t.r1) FILTER (WHERE t.a), 0) FROM (SELECT 1 AS s, n.org_id AS k1, n.label AS k2, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, n.active AS a, n.recorder_type AS rt, n.recorder_id AS ri, n.qty AS r1 FROM new_rows n) t WHERE NOT (NOT EXISTS (SELECT FROM public.organization simetra_root WHERE simetra_root.id = t.k1)) GROUP BY t.k1, t.k2, t.mo ORDER BY t.k1, t.k2, t.mo ON CONFLICT ON CONSTRAINT sales_turnovers_month_org_id_label_month_key DO UPDATE SET qty = x.qty + excluded.qty RETURNING x.ctid AS id, x.qty = 0 AS zero) SELECT coalesce(array_agg(up.id) FILTER (WHERE up.zero), '{}') INTO v_turnovers FROM up;
+          DELETE FROM public.sales_turnovers_month WHERE ctid = ANY (v_turnovers);
+        ELSIF TG_OP = 'UPDATE' THEN
+          IF NOT EXISTS (SELECT FROM new_rows) THEN RETURN NULL; END IF;
+          WITH up AS (INSERT INTO public.sales_turnovers_month AS x (org_id, label, month, qty) SELECT t.k1, t.k2, t.mo, coalesce(sum(t.s * t.r1) FILTER (WHERE t.a), 0) FROM (SELECT -1 AS s, o.org_id AS k1, o.label AS k2, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, o.active AS a, o.recorder_type AS rt, o.recorder_id AS ri, o.qty AS r1 FROM old_rows o UNION ALL SELECT 1 AS s, n.org_id AS k1, n.label AS k2, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, n.active AS a, n.recorder_type AS rt, n.recorder_id AS ri, n.qty AS r1 FROM new_rows n) t WHERE NOT (NOT EXISTS (SELECT FROM public.organization simetra_root WHERE simetra_root.id = t.k1)) GROUP BY t.k1, t.k2, t.mo ORDER BY t.k1, t.k2, t.mo ON CONFLICT ON CONSTRAINT sales_turnovers_month_org_id_label_month_key DO UPDATE SET qty = x.qty + excluded.qty RETURNING x.ctid AS id, x.qty = 0 AS zero) SELECT coalesce(array_agg(up.id) FILTER (WHERE up.zero), '{}') INTO v_turnovers FROM up;
+          DELETE FROM public.sales_turnovers_month WHERE ctid = ANY (v_turnovers);
+        ELSIF TG_OP = 'DELETE' THEN
+          IF NOT EXISTS (SELECT FROM old_rows) THEN RETURN NULL; END IF;
+          WITH up AS (INSERT INTO public.sales_turnovers_month AS x (org_id, label, month, qty) SELECT t.k1, t.k2, t.mo, coalesce(sum(t.s * t.r1) FILTER (WHERE t.a), 0) FROM (SELECT -1 AS s, o.org_id AS k1, o.label AS k2, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS mo, o.active AS a, o.recorder_type AS rt, o.recorder_id AS ri, o.qty AS r1 FROM old_rows o) t WHERE NOT (NOT EXISTS (SELECT FROM public.organization simetra_root WHERE simetra_root.id = t.k1)) GROUP BY t.k1, t.k2, t.mo ORDER BY t.k1, t.k2, t.mo ON CONFLICT ON CONSTRAINT sales_turnovers_month_org_id_label_month_key DO UPDATE SET qty = x.qty + excluded.qty RETURNING x.ctid AS id, x.qty = 0 AS zero) SELECT coalesce(array_agg(up.id) FILTER (WHERE up.zero), '{}') INTO v_turnovers FROM up;
+          DELETE FROM public.sales_turnovers_month WHERE ctid = ANY (v_turnovers);
+        END IF;
+        RETURN NULL;
+      END
+      $simetra$;"
+    `)
+  })
+
   it("the key code without key columns is a constant", () => {
     expect(unitSql(unscoped, "function:public.cash_simetra_key_code()")).toBe(
       [
@@ -414,7 +495,7 @@ describe("stage 3: key code indexes and array dimension shape", () => {
       )
     ).toEqual([])
     expect(keys(tableOf(unscoped, "stock_totals"))).toEqual([
-      ["public.stock_simetra_key_code(label)"],
+      ["public.stock_simetra_key_code(label, day)"],
     ])
     expect(keys(tableOf(unscoped, "cash_totals"))).toEqual([
       ["public.cash_simetra_key_code()"],
