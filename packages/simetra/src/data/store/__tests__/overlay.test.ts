@@ -2711,6 +2711,39 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
     expect(h.fake.row(TASK, K)!.values.notes).toBe("theirs")
   })
 
+  it("a retry re-read with no proving row checks nothing: no retry with the caller's older version (І4)", async () => {
+    const h = beforeWrite()
+    const { card, version } = await mounted(h)
+    // Сховище підтверджує новішу версію за чужою зміною іншого поля: спроба
+    // шле її, а не старішу версію викликача.
+    const checked = h.fake.edit(TASK, K, { notes: "x" })
+    card.refresh()
+    await settle()
+    expect(shown(rowOf(card)).version).toBe(checked)
+    let edits = 0
+    h.port.before = () => {
+      if (edits++ === 0) h.fake.edit(TASK, K, { notes: "theirs" })
+    }
+    holdReads(h.fake)
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await settle()
+    expect(ops(h)).toMatchObject([{ expectedVersion: checked }])
+    // Перечитування повтору падає: рядка, що доводить базу, немає.
+    h.fake.take(() => true).fail("command.unavailable")
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: versionRefusal,
+    })
+    await settle()
+    expect(h.port.runs).toBe(1)
+    expect(h.fake.row(TASK, K)!.values.title).toBe("t1")
+  })
+
   it("a lazy cell is checked over the card form re-read: the retry goes through", async () => {
     const h = beforeWrite()
     const { version } = await mounted(h)
