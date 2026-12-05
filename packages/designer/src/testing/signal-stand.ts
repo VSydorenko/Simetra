@@ -227,13 +227,18 @@ export async function startSignalStand(o: {
   let started = false
   let stopped = false
   const release = async () => {
-    // Лише після успішного `rm`: збій лишає повтор можливим
-    if (started) await docker(["rm", "-f", "-v", name])
-    started = false
-    if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
-    dir = undefined
-    if (jwks !== undefined) await closeServer(jwks.server)
-    jwks = undefined
+    try {
+      if (started) await docker(["rm", "-f", "-v", name])
+      // Лише після успішного `rm`: збій лишає повтор можливим
+      started = false
+    } finally {
+      // Каталог і сервер JWKS — і тоді, коли `rm` впав (Docker недоступний):
+      // живий сервер тримав би процес, а помилку старту прибирання ковтає
+      if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
+      dir = undefined
+      if (jwks !== undefined) await closeServer(jwks.server)
+      jwks = undefined
+    }
   }
   try {
     jwks = await serveJwks(tokens.jwks())

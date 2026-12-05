@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -366,6 +366,43 @@ describe("startSignalStand", () => {
       })
       expect(error).toMatchObject(refusal("testing.not-local"))
       expect(created).toEqual([])
+    })
+  }, 60_000)
+
+  // DB-рівень: до кроку Docker стенд доходить лише після перевірки ознаки
+  // на справжній базі
+  it("frees its config dir and JWKS server when Docker is unavailable and the cleanup `rm` fails too", async () => {
+    await withRunDatabase(async (db) => {
+      const scratch = await mkdtemp(join(tmpdir(), "simetra-stand-tmp-"))
+      const servers = () =>
+        process.getActiveResourcesInfo().filter((r) => r === "TCPServerWrap")
+          .length
+      const before = servers()
+      const saved = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR }
+      // Без `docker` у PATH падають і `run`, і прибиральний `rm`; TMPDIR —
+      // власний, тож залишений каталог конфігу видно
+      process.env.PATH = scratch
+      process.env.TMPDIR = scratch
+      let error: unknown
+      try {
+        await startSignalStand({ db, project, origin: APP_ORIGIN }).then(
+          (stand) => stand.stop(),
+          (e: unknown) => {
+            error = e
+          }
+        )
+      } finally {
+        process.env.PATH = saved.PATH
+        if (saved.TMPDIR === undefined) delete process.env.TMPDIR
+        else process.env.TMPDIR = saved.TMPDIR
+      }
+      try {
+        expect(String(error)).toMatch(/^Error: docker run: /)
+        expect(await readdir(scratch)).toEqual([])
+        expect(servers()).toBe(before)
+      } finally {
+        await rm(scratch, { recursive: true, force: true })
+      }
     })
   }, 60_000)
 })
