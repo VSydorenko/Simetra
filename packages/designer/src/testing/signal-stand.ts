@@ -138,6 +138,26 @@ async function serveJwks(
   return { server, port: (server.address() as { port: number }).port }
 }
 
+/**
+ * DSN споживача outbox у контейнері — з полів з'єднання, на якому перевірено
+ * ознаку, а не сирий рядок: pgx контейнера читає `?dbname=` поверх шляху й
+ * власні `PG*` змінні, а `pg` — ні, тож сирий рядок міг би назвати іншу базу,
+ * ніж перевірена. Інші параметри запиту не переносяться. Форма та сама, що в
+ * `runDatabaseDsn`: хост параметром, бо адреса IPv6 чи шлях сокета не
+ * пишуться в authority URL без екранування
+ */
+export function containerDsn(
+  client: Pick<pg.Client, "host" | "port" | "database" | "user" | "password">
+): string {
+  const out = new URL("postgresql://localhost")
+  out.pathname = `/${encodeURIComponent(client.database ?? "")}`
+  out.searchParams.set("host", client.host)
+  out.searchParams.set("port", String(client.port))
+  if (client.user) out.searchParams.set("user", client.user)
+  if (client.password) out.searchParams.set("password", client.password)
+  return out.toString()
+}
+
 const closeServer = (server: Server) =>
   new Promise<void>((resolve) => {
     server.closeAllConnections()
@@ -176,13 +196,16 @@ export async function startSignalStand(o: {
   labels?: Readonly<Record<string, string>>
 }): Promise<SignalStand> {
   const dsn = o.db.urls.signals
-  // І1 — першим кроком: хост до з'єднання, далі ознака на з'єднанні тим самим
-  // DSN, яким читатиме споживач (пул на одну базу за одним DSN)
+  // І1 — першим кроком: хост до з'єднання, далі ознака на з'єднанні; DSN
+  // споживача будується з полів саме цього з'єднання (`containerDsn`)
   assertLocalHost(dsn)
   const client = new pg.Client({ connectionString: dsn })
   await client.connect()
+  let consumerDsn: string
   try {
     await assertDevelopmentDatabase(client)
+    // Після `connect`: пароль з `.pgpass` `pg` підставляє лише під час входу
+    consumerDsn = containerDsn(client)
   } finally {
     await client.end()
   }
@@ -232,8 +255,8 @@ export async function startSignalStand(o: {
     const env = {
       CENTRIFUGO_HTTP_SERVER_ADDRESS: "127.0.0.1",
       CENTRIFUGO_HTTP_SERVER_PORT: String(port),
-      [SIGNAL_CONSUMER_ENV.dsn]: dsn,
-      [SIGNAL_CONSUMER_ENV.notificationDsn]: dsn,
+      [SIGNAL_CONSUMER_ENV.dsn]: consumerDsn,
+      [SIGNAL_CONSUMER_ENV.notificationDsn]: consumerDsn,
     }
     // До запуску: `docker run`, що впав після створення контейнера, теж
     // прибирається

@@ -39,6 +39,7 @@ import {
 } from "../testing/run-database"
 import { createTestRuntime } from "../testing/runtime"
 import { startSignalStand, type SignalStand } from "../testing/signal-stand"
+import { SIGNAL_CONSUMER_ENV } from "../tools/signals-config"
 import {
   ADMIN,
   APP_ORIGIN,
@@ -284,6 +285,58 @@ describe("startSignalStand", () => {
       }
     })
   }, 120_000)
+
+  // DB-рівень: розбіжність видно лише між `pg` перевірки й pgx контейнера,
+  // тож оракул — середовище справжнього контейнера
+  it("hands the container the checked database even when the DSN names another one in ?dbname=", async () => {
+    await withRunDatabase(async (db) => {
+      const conflicting = new URL(db.urls.signals)
+      // Бази з таким ім'ям немає: споживач з сирим DSN нічого не зачепить
+      conflicting.searchParams.set("dbname", `simetra_absent_${runTag()}`)
+      const attempt = randomUUID()
+      let stand: SignalStand | undefined
+      try {
+        stand = await startSignalStand({
+          db: { ...db, urls: { ...db.urls, signals: conflicting.toString() } },
+          project,
+          origin: APP_ORIGIN,
+          labels: standLabels(attempt),
+        })
+        const [container] = await attemptContainers(attempt)
+        const env = JSON.parse(
+          await docker(["inspect", "-f", "{{json .Config.Env}}", container!])
+        ) as string[]
+        // pgx бере `dbname` із запиту поверх шляху: база контейнера — шлях
+        // лише без `dbname`. Поля, а не рядок: diff не друкує пароль
+        const consumed = [
+          SIGNAL_CONSUMER_ENV.dsn,
+          SIGNAL_CONSUMER_ENV.notificationDsn,
+        ].map((variable) => {
+          const value = env.find((e) => e.startsWith(`${variable}=`))
+          const url = new URL(value!.slice(variable.length + 1))
+          return {
+            variable,
+            path: url.pathname,
+            dbname: url.searchParams.getAll("dbname"),
+          }
+        })
+        expect(consumed).toEqual([
+          {
+            variable: SIGNAL_CONSUMER_ENV.dsn,
+            path: `/${db.name}`,
+            dbname: [],
+          },
+          {
+            variable: SIGNAL_CONSUMER_ENV.notificationDsn,
+            path: `/${db.name}`,
+            dbname: [],
+          },
+        ])
+      } finally {
+        await stand?.stop()
+      }
+    })
+  }, 60_000)
 
   it("refuses a run database without the development flag before any container is created", async () => {
     await withRunDatabase(async (db) => {
