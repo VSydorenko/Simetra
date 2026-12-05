@@ -762,7 +762,9 @@ function indexesOf(table: PhysicalTable) {
     .filter((index) => index.where === undefined)
     .map((index) => ({
       name: index.name,
-      keys: index.keys.map((key) => ("column" in key ? key.column : "")),
+      keys: index.keys.map((key) =>
+        "column" in key ? key.column : key.expression
+      ),
     }))
 }
 
@@ -1039,6 +1041,16 @@ describe("stage 3: scope indexes", () => {
         ],
       },
       { name: "stock_org_id_period_idx", keys: ["org_id", "period"] },
+      // Код ключа (спека «Регістри» §5.1) — носій скоупу першим аргументом.
+      {
+        name: "stock_stock_simetra_key_code_period_recorder_type_recorder__idx",
+        keys: [
+          "public.stock_simetra_key_code(org_id, counterparty_id)",
+          "period",
+          "recorder_type",
+          "recorder_id",
+        ],
+      },
     ])
   })
 

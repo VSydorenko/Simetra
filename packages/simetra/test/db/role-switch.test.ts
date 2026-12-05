@@ -12,6 +12,7 @@ import {
   RIGHTS_MAINTENANCE_SETTING,
   SESSION_CLAIMS_SETTING,
   SIGNAL_MODE_SETTING,
+  TOUCHED_KEYS_SETTING,
 } from "simetra/model"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
@@ -43,6 +44,9 @@ const ALLOWED_SETTINGS = [
   RIGHTS_MAINTENANCE_SETTING,
   // Режим злиття сигналів ставить і скидає T3 (спека П4-B §8.2).
   SIGNAL_MODE_SETTING,
+  // Множину зачеплених ключів пише тригер підсумків, а DB-тест К4 її скидає
+  // (спека «Регістри» §5.1).
+  TOUCHED_KEYS_SETTING,
 ]
 
 /** Сталі налаштувань, дозволені підстановкою першим аргументом `set_config`. */
@@ -50,6 +54,7 @@ const SETTING_CONSTANTS = [
   "SESSION_CLAIMS_SETTING",
   "COMMAND_SETTING",
   "RIGHTS_MAINTENANCE_SETTING",
+  "TOUCHED_KEYS_SETTING",
 ]
 
 /** Файли, де `set_config($1` — форма помічника, а не обхід переліку. */

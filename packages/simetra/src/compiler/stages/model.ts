@@ -67,6 +67,7 @@ import {
 } from "../rights/carriers"
 import { carrierDeclarations, isRightsContainer } from "../rights/facts"
 import { objectKey, type ParsedObject } from "./files"
+import { keyCodeFunctionName } from "../totals-names"
 import {
   derivedSearchColumn,
   resolveSearch,
@@ -707,14 +708,37 @@ class SnapshotBuilder {
         field === undefined ? [] : (columnsOf.get(field) ?? [])
       const standardOf = (match: (column: StandardColumnDef) => boolean) =>
         columns([...standardFields].find(([column]) => match(column))?.[1])
+      const period = standardOf((column) => column.logicalName === PERIOD)
+      const recorder = standardOf((column) => column.ref === "recorders")
       this.addRegisterKeys(main, registerKeys, degenerate, scope, {
-        period: standardOf((column) => column.logicalName === PERIOD),
+        period,
         dimensions: dimensionFields.flatMap(columns),
-        recorder: standardOf((column) => column.ref === "recorders"),
+        recorder,
         lineNumber: standardOf((column) => column.logicalName === LINE_NUMBER),
       })
+      // Код ключа (спека «Регістри» §5.1) — лише регістр залишків: читання
+      // для контролю К3 звужує за ним рухи й обидві похідні таблиці.
+      const keyCode = registerKeys.totals
+        ? keyCodeExpression({ schema, name }, [
+            ...(scope?.carrier !== undefined ? [scope.carrier] : []),
+            ...dimensionFields.flatMap(columns),
+          ])
+        : undefined
+      if (keyCode !== undefined) {
+        // Межа моменту (`period`, реєстратор) іде за кодом: рухи ключа до
+        // моменту читаються одним діапазоном індексу.
+        main.indexes.push(
+          codeIndex(
+            keyCode,
+            [...period, ...recorder].map((c) => ({ column: c }))
+          )
+        )
+      }
+      if (registerKeys.turnoversMonth !== undefined) {
+        addArrayShapeChecks(main, dimensionFields, columnsOf)
+      }
       if (registerKeys.totals) {
-        this.addTotals(object, schema, name, origin, dimensions, scope)
+        this.addTotals(object, schema, name, origin, dimensions, scope, keyCode)
       }
       if (registerKeys.turnoversMonth !== undefined) {
         this.addTurnoversMonth(
@@ -724,7 +748,8 @@ class SnapshotBuilder {
           origin,
           dimensions,
           scope,
-          registerKeys.turnoversMonth.split
+          registerKeys.turnoversMonth.split,
+          keyCode
         )
       }
     }
@@ -988,7 +1013,8 @@ class SnapshotBuilder {
     register: string,
     origin: ObjectOrigin,
     dimensions: readonly Attribute[],
-    scope: TableScope | undefined
+    scope: TableScope | undefined,
+    keyCode: string | undefined
   ): void {
     const table = this.pendingTable(
       schema,
@@ -1012,6 +1038,8 @@ class SnapshotBuilder {
       scope,
       dimensionFields.flatMap((field) => columnsOf.get(field) ?? [])
     )
+    addArrayShapeChecks(table, dimensionFields, columnsOf)
+    if (keyCode !== undefined) table.indexes.push(codeIndex(keyCode, []))
   }
 
   /**
@@ -1028,7 +1056,8 @@ class SnapshotBuilder {
     origin: ObjectOrigin,
     dimensions: readonly Attribute[],
     scope: TableScope | undefined,
-    split: boolean
+    split: boolean,
+    keyCode: string | undefined
   ): void {
     const table = this.pendingTable(
       schema,
@@ -1058,6 +1087,15 @@ class SnapshotBuilder {
       ...dimensionFields.flatMap((field) => columnsOf.get(field) ?? []),
       ...(columnsOf.get(month) ?? []),
     ])
+    addArrayShapeChecks(table, dimensionFields, columnsOf)
+    if (keyCode !== undefined) {
+      table.indexes.push(
+        codeIndex(
+          keyCode,
+          (columnsOf.get(month) ?? []).map((column) => ({ column }))
+        )
+      )
+    }
   }
 
   /** Виміри похідної таблиці: `NOT NULL` лише `required`, без UNIQUE полів. */
@@ -2075,6 +2113,60 @@ const REQUIRED_LABEL = "required"
 
 /** Мітка CHECK непорожнього рядка (`<таблиця>_<колонка>_nonempty`). */
 const NONEMPTY_LABEL = "nonempty"
+
+/** Мітка CHECK форми виміру-масиву регістра (`<таблиця>_<колонка>_shape`). */
+const ARRAY_SHAPE_LABEL = "shape"
+
+/**
+ * Вимір-масив регістра накопичення одновимірний з нижньою межею 1 (спека
+ * «Регістри» §5.1): код ключа кодує масив поелементно без меж, тож лише так
+ * він ін'єктивний. `NULL` і порожній масив проходять (`array_lower` дає
+ * `NULL`).
+ */
+function addArrayShapeChecks(
+  table: PendingTable,
+  dimensions: readonly Field[],
+  columnsOf: ReadonlyMap<Field, string[]>
+): void {
+  for (const field of dimensions) {
+    if (!field.array) continue
+    for (const column of columnsOf.get(field) ?? []) {
+      const c = quoteIdent(column)
+      table.checks.push({
+        label: ARRAY_SHAPE_LABEL,
+        column,
+        expression: `array_ndims(${c}) <= 1 AND array_lower(${c}, 1) = 1`,
+      })
+    }
+  }
+}
+
+/**
+ * Виклик функції коду ключа над колонками ключа (носій скоупу, виміри) у
+ * формі `pg_get_indexdef` з порожнім `search_path` — так ключ індексу читає
+ * рушій, тож знімок і каталог не розходяться.
+ */
+function keyCodeExpression(
+  movements: { schema: string; name: string },
+  columns: readonly string[]
+): string {
+  const fn = keyCodeFunctionName(movements)
+  return `${quoteIdent(fn.schema)}.${quoteIdent(fn.name)}(${columns.map(quoteIdent).join(", ")})`
+}
+
+/** Індекс коду ключа: вираз коду першим, далі `rest`. */
+function codeIndex(
+  expression: string,
+  rest: { column: string }[]
+): Omit<Index, "name"> {
+  return {
+    unique: false,
+    method: "btree",
+    keys: [{ expression }, ...rest],
+    include: [],
+    nullsNotDistinct: false,
+  }
+}
 
 /** Мітки CHECK меж числа й формату рядка (`<таблиця>_<колонка>_bounds` / `_format`). */
 const BOUNDS_LABEL = "bounds"
@@ -3099,7 +3191,11 @@ function indexColumnNames(index: Omit<Index, "name">): string[] {
  * які будує сам компілятор (`lower(...)`).
  */
 function expressionColumnName(expression: string): string {
-  return /^([a-z_][a-z0-9_]*)\(/.exec(expression)?.[1] ?? "expr"
+  // Кваліфікований виклик Postgres називає останньою частиною імені.
+  return (
+    /^(?:[a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\(/.exec(expression)?.[1] ??
+    "expr"
+  )
 }
 
 /**

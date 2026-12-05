@@ -344,6 +344,10 @@ describe("CustomTable physics round-trip", () => {
     // Далі умовний `publicRead` дістав і `Item` з ТЧ: шапка — колонку
     // `published`, рядки `item_barcodes` — копії `published` і `deletion_mark`
     // шапки з індексами копій (Р-D1-9).
+    // Далі регістр залишків дістав індекси коду ключа на рухах і обох
+    // похідних таблицях, а виміри-масиви — `CHECK` форми (спека «Регістри»
+    // §5.1); вимір `Json` регістра накопичення став помилкою, тож kitchen-sink
+    // його більше не має.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -369,7 +373,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "7645d98b51d7ef6acdddf3db175eae2ab0d712ac6fa6438fb04b24b2e92cd40e"
+      "4102226e8abf1a597ff7b7986bf9f83306ce1099e9d50024236192d07befc799"
     )
   })
 })

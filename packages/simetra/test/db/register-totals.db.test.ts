@@ -1,0 +1,680 @@
+import { describe, expect, it } from "vitest"
+import type pg from "pg"
+import { compile, type CompiledModel } from "simetra/compiler"
+import { TOUCHED_KEYS_SETTING } from "simetra/model"
+import { renderDesiredState } from "simetra/schema"
+import {
+  STOCK_ID,
+  registersK4,
+  unscopedRegistersK4,
+} from "../../src/compiler/__tests__/fixtures/registers-k4"
+import { expectClean } from "../../src/compiler/__tests__/helpers"
+import {
+  KEY_CODE_BUILTINS,
+  KEY_CODE_TEXT_CASTS,
+} from "../../src/compiler/totals-units"
+import { readCatalog } from "./catalog"
+import { expectCatalogMatchesSnapshot, inSchemas } from "./compare"
+import { withRollback } from "./connection"
+import { planNodes } from "./explain-plan"
+import { testProvider } from "./profile"
+
+/**
+ * Тригер підсумків К4 на справжньому Postgres (спека «Регістри» §5.1): DB,
+ * бо доказ — що виконує й планує сам рушій (таблиці переходу, `ON CONFLICT`
+ * з `NULLS NOT DISTINCT`, налаштування транзакції, індекси виразу). Рухи
+ * пише власник напряму (Р-К4-10): оболонки проведення К4 не будує.
+ */
+
+async function compiled(files: Map<string, string>): Promise<CompiledModel> {
+  const result = await compile(files)
+  expectClean(result, { allow: ["rights.scope-kind-unread"] })
+  return result.model!
+}
+
+async function deploy(client: pg.Client, files: Map<string, string>) {
+  const model = await compiled(files)
+  await client.query(renderDesiredState(model).sql)
+  return model
+}
+
+describe("register totals: deployed shape", () => {
+  it.each([
+    ["scoped", registersK4],
+    ["unscoped", unscopedRegistersK4],
+  ])(
+    "%s: the catalog matches the snapshot, key code indexes in pg_get_indexdef form",
+    async (_, fixture) => {
+      await withRollback(async (client) => {
+        const model = await deploy(client, fixture(testProvider()))
+        expectCatalogMatchesSnapshot(
+          await readCatalog(client, ["public"]),
+          inSchemas(model.physical, ["public"])
+        )
+        // Рушій читає ключі індексів з порожнім `search_path`; знімок мусить
+        // дати той самий текст, інакше кожен план бачив би зміну індексу.
+        await client.query("SET LOCAL search_path = ''")
+        const { rows } = await client.query<{ name: string; key: string }>(
+          `SELECT ic.relname AS name, pg_get_indexdef(i.indexrelid, 1, true) AS key
+             FROM pg_index i
+             JOIN pg_class ic ON ic.oid = i.indexrelid
+             JOIN pg_namespace n ON n.oid = ic.relnamespace
+            WHERE n.nspname = 'public' AND i.indkey[0] = 0
+            ORDER BY 1`
+        )
+        const expected = model.physical.tables
+          .flatMap((t) => t.indexes)
+          .flatMap((index) => {
+            const key = index.keys[0]!
+            return "expression" in key
+              ? [{ name: index.name, key: key.expression }]
+              : []
+          })
+          .sort((a, b) => (a.name < b.name ? -1 : 1))
+        expect(expected.length).toBeGreaterThan(0)
+        expect(rows).toEqual(expected)
+      })
+    }
+  )
+})
+
+type Row = Record<string, unknown>
+
+/** Вставка рядків власником: колонки — з першого рядка. */
+async function insert(
+  client: pg.Client,
+  table: string,
+  rows: readonly Row[]
+): Promise<void> {
+  const columns = Object.keys(rows[0]!)
+  const params: unknown[] = []
+  const values = rows.map(
+    (row) =>
+      `(${columns
+        .map((c) => {
+          params.push(row[c])
+          return `$${params.length}`
+        })
+        .join(", ")})`
+  )
+  await client.query(
+    `INSERT INTO public.${table} (${columns.join(", ")}) VALUES ${values.join(", ")}`,
+    params
+  )
+}
+
+/** Організація — корінь виду `org` фікстури. */
+async function organization(client: pg.Client): Promise<string> {
+  const { rows } = await client.query<{ id: string }>(
+    "INSERT INTO public.organization (id) VALUES (gen_random_uuid()) RETURNING id"
+  )
+  return rows[0]!.id
+}
+
+/** Проведений документ-реєстратор, вставлений власником (Р-К4-10). */
+async function recorder(client: pg.Client, org: string): Promise<string> {
+  const { rows } = await client.query<{ id: string }>(
+    "INSERT INTO public.sale (org_id, date, posted) VALUES ($1, now(), true) RETURNING id",
+    [org]
+  )
+  return rows[0]!.id
+}
+
+const JAN = "2026-01-15 12:00:00+00"
+
+/** Рух `Stock`: типово прихід 1 у січні з порожніми вимірами, крім `label`. */
+function stock(
+  org: string,
+  sale: string,
+  line: number,
+  overrides: Row = {}
+): Row {
+  return {
+    org_id: org,
+    period: JAN,
+    recorder_type: "sale",
+    recorder_id: sale,
+    line_number: line,
+    active: true,
+    movement_type: "Receipt",
+    label: null,
+    at: null,
+    blob: null,
+    amount: null,
+    tags: null,
+    qty: 1,
+    ...overrides,
+  }
+}
+
+/** Підсумки й обороти `Stock` організації: лише мітка й числа, як текст. */
+async function stockState(client: pg.Client, org: string) {
+  const totals = await client.query(
+    `SELECT label, qty::text FROM public.stock_totals WHERE org_id = $1
+      ORDER BY label COLLATE "C" NULLS FIRST`,
+    [org]
+  )
+  const turnovers = await client.query(
+    `SELECT label, month::text, qty_receipt::text AS receipt, qty_expense::text AS expense
+       FROM public.stock_turnovers_month WHERE org_id = $1
+      ORDER BY label COLLATE "C" NULLS FIRST, month`,
+    [org]
+  )
+  return { totals: totals.rows, turnovers: turnovers.rows }
+}
+
+/** Множина зачеплених ключів транзакції: реєстратор → відсортовані коди. */
+async function touched(client: pg.Client): Promise<Record<string, string[]>> {
+  const { rows } = await client.query<{ value: string | null }>(
+    "SELECT current_setting($1, true) AS value",
+    [TOUCHED_KEYS_SETTING]
+  )
+  const value = rows[0]!.value
+  if (value === null || value === "") return {}
+  const parsed = JSON.parse(value) as Record<string, string[]>
+  return Object.fromEntries(
+    Object.entries(parsed).map(([k, codes]) => [k, [...codes].sort()])
+  )
+}
+
+/** Код ключа `Stock` над значеннями (носій, мітка, момент, байти, число, масив). */
+async function stockCode(
+  client: pg.Client,
+  key: {
+    org: string
+    label?: string | null
+    at?: string | null
+    blob?: string | null
+    amount?: string | null
+    tags?: string | null
+  }
+): Promise<string> {
+  const { rows } = await client.query<{ code: string }>(
+    `SELECT public.stock_simetra_key_code($1::uuid, $2::varchar, $3::timestamptz, $4::bytea, $5::numeric, $6::text[]) AS code`,
+    [
+      key.org,
+      key.label ?? null,
+      key.at ?? null,
+      key.blob ?? null,
+      key.amount ?? null,
+      key.tags ?? null,
+    ]
+  )
+  return rows[0]!.code
+}
+
+const stockKey = (sale: string) => `${STOCK_ID}:sale:${sale}`
+
+/** SQLSTATE оператора в точці збереження; `ok` — пройшов. */
+async function attempt(
+  client: pg.Client,
+  sql: string,
+  params: unknown[] = []
+): Promise<string> {
+  await client.query("SAVEPOINT attempt")
+  try {
+    await client.query(sql, params)
+  } catch (error) {
+    await client.query("ROLLBACK TO SAVEPOINT attempt")
+    return (error as { code: string }).code
+  }
+  await client.query("RELEASE SAVEPOINT attempt")
+  return "ok"
+}
+
+describe("register totals: the trigger", () => {
+  it("totals and turnovers follow a mixed sequence of statements (balance)", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = await organization(client)
+      const sale = await recorder(client, org)
+      await insert(client, "stock", [
+        stock(org, sale, 1, { label: "x", qty: 10 }),
+        stock(org, sale, 2, { label: "x", qty: 3, movement_type: "Expense" }),
+        stock(org, sale, 3, { label: "y", qty: 5 }),
+      ])
+      const row = (label: string, qty: string) => ({ label, qty })
+      const month = (label: string, receipt: string, expense: string) => ({
+        label,
+        month: "2026-01-01",
+        receipt,
+        expense,
+      })
+      expect(await stockState(client, org)).toEqual({
+        totals: [row("x", "7.000"), row("y", "5.000")],
+        turnovers: [
+          month("x", "10.000", "3.000"),
+          month("y", "5.000", "0.000"),
+        ],
+      })
+      // Зміна виміру: старий ключ обнуляється й зникає, новий з'являється.
+      await client.query(
+        "UPDATE public.stock SET label = 'z' WHERE recorder_id = $1 AND line_number = 3",
+        [sale]
+      )
+      expect(await stockState(client, org)).toEqual({
+        totals: [row("x", "7.000"), row("z", "5.000")],
+        turnovers: [
+          month("x", "10.000", "3.000"),
+          month("z", "5.000", "0.000"),
+        ],
+      })
+      // Зміна ресурсу.
+      await client.query(
+        "UPDATE public.stock SET qty = 12 WHERE recorder_id = $1 AND line_number = 1",
+        [sale]
+      )
+      expect((await stockState(client, org)).totals[0]).toEqual(
+        row("x", "9.000")
+      )
+      // Неактивна витрата в підсумки не входить.
+      await client.query(
+        "UPDATE public.stock SET active = false WHERE recorder_id = $1 AND line_number = 2",
+        [sale]
+      )
+      expect(await stockState(client, org)).toEqual({
+        totals: [row("x", "12.000"), row("z", "5.000")],
+        turnovers: [
+          month("x", "12.000", "0.000"),
+          month("z", "5.000", "0.000"),
+        ],
+      })
+      // Зміна виду руху разом з активністю: витрата стає приходом.
+      await client.query(
+        "UPDATE public.stock SET active = true, movement_type = 'Receipt' WHERE recorder_id = $1 AND line_number = 2",
+        [sale]
+      )
+      expect(await stockState(client, org)).toEqual({
+        totals: [row("x", "15.000"), row("z", "5.000")],
+        turnovers: [
+          month("x", "15.000", "0.000"),
+          month("z", "5.000", "0.000"),
+        ],
+      })
+      await client.query(
+        "DELETE FROM public.stock WHERE recorder_id = $1 AND line_number = 3",
+        [sale]
+      )
+      expect(await stockState(client, org)).toEqual({
+        totals: [row("x", "15.000")],
+        turnovers: [month("x", "15.000", "0.000")],
+      })
+    })
+  })
+
+  it("a turnover register keeps the net per month and writes no touched keys", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = await organization(client)
+      const sale = await recorder(client, org)
+      const sales = (line: number, overrides: Row) => ({
+        org_id: org,
+        period: JAN,
+        recorder_type: "sale",
+        recorder_id: sale,
+        line_number: line,
+        active: true,
+        label: "x",
+        qty: 1,
+        ...overrides,
+      })
+      const state = async () =>
+        (
+          await client.query(
+            `SELECT label, month::text, qty::text FROM public.sales_turnovers_month
+              WHERE org_id = $1 ORDER BY label, month`,
+            [org]
+          )
+        ).rows
+      await insert(client, "sales", [
+        sales(1, { qty: 4 }),
+        sales(2, { qty: 6, period: "2026-02-10 12:00:00+00" }),
+        sales(3, { qty: 2, active: false }),
+      ])
+      expect(await state()).toEqual([
+        { label: "x", month: "2026-01-01", qty: "4.000" },
+        { label: "x", month: "2026-02-01", qty: "6.000" },
+      ])
+      await client.query(
+        "UPDATE public.sales SET active = NOT active, qty = qty + 1 WHERE recorder_id = $1",
+        [sale]
+      )
+      expect(await state()).toEqual([
+        { label: "x", month: "2026-01-01", qty: "3.000" },
+      ])
+      await client.query("DELETE FROM public.sales WHERE recorder_id = $1", [
+        sale,
+      ])
+      expect(await state()).toEqual([])
+      expect(await touched(client)).toEqual({})
+    })
+  })
+
+  it("a NULL dimension is one row of totals and turnovers through the whole cycle", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = await organization(client)
+      const sale = await recorder(client, org)
+      await insert(client, "stock", [stock(org, sale, 1, { qty: 2 })])
+      await insert(client, "stock", [stock(org, sale, 2, { qty: 3 })])
+      expect(await stockState(client, org)).toEqual({
+        totals: [{ label: null, qty: "5.000" }],
+        turnovers: [
+          {
+            label: null,
+            month: "2026-01-01",
+            receipt: "5.000",
+            expense: "0.000",
+          },
+        ],
+      })
+      expect(await touched(client)).toEqual({
+        [stockKey(sale)]: [await stockCode(client, { org })],
+      })
+      await client.query("DELETE FROM public.stock WHERE recorder_id = $1", [
+        sale,
+      ])
+      expect(await stockState(client, org)).toEqual({
+        totals: [],
+        turnovers: [],
+      })
+    })
+  })
+
+  it("a zero row is removed from totals and, when both sides are zero, from turnovers", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = await organization(client)
+      const sale = await recorder(client, org)
+      await insert(client, "stock", [
+        stock(org, sale, 1, { label: "x", qty: 5 }),
+        stock(org, sale, 2, { label: "x", qty: 5, movement_type: "Expense" }),
+      ])
+      // Залишок нульовий — рядка немає; оборот місяця — ні.
+      expect(await stockState(client, org)).toEqual({
+        totals: [],
+        turnovers: [
+          {
+            label: "x",
+            month: "2026-01-01",
+            receipt: "5.000",
+            expense: "5.000",
+          },
+        ],
+      })
+      await client.query("DELETE FROM public.stock WHERE recorder_id = $1", [
+        sale,
+      ])
+      expect(await stockState(client, org)).toEqual({
+        totals: [],
+        turnovers: [],
+      })
+    })
+  })
+
+  it("the month is taken in the project time zone, not the session's", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      await client.query("SET LOCAL TimeZone = 'UTC'")
+      const org = await organization(client)
+      const sale = await recorder(client, org)
+      // 23:30 UTC 31 січня — уже 1 лютого в поясі проєкту (Київ).
+      await insert(client, "stock", [
+        stock(org, sale, 1, { label: "x", period: "2026-01-31 23:30:00+00" }),
+      ])
+      expect((await stockState(client, org)).turnovers).toEqual([
+        { label: "x", month: "2026-02-01", receipt: "1.000", expense: "0.000" },
+      ])
+    })
+  })
+})
+
+describe("register totals: touched keys", () => {
+  it("DELETE and INSERT add each key to its recorder; a savepoint rollback takes its keys back", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = await organization(client)
+      const first = await recorder(client, org)
+      const second = await recorder(client, org)
+      await insert(client, "stock", [stock(org, first, 1, { label: "gone" })])
+      // Засів теж пише множину; кейс міряє лише оператори нижче.
+      await client.query(
+        `SELECT set_config('${TOUCHED_KEYS_SETTING}', '', true)`
+      )
+      await client.query("DELETE FROM public.stock WHERE recorder_id = $1", [
+        first,
+      ])
+      await insert(client, "stock", [
+        stock(org, first, 1, { label: "idle", active: false }),
+        stock(org, second, 1, { label: "kept" }),
+      ])
+      await insert(client, "sales", [
+        {
+          org_id: org,
+          period: JAN,
+          recorder_type: "sale",
+          recorder_id: first,
+          line_number: 1,
+          label: "turnover",
+          qty: 1,
+        },
+      ])
+      const code = (label: string) => stockCode(client, { org, label })
+      const before = {
+        [stockKey(first)]: [await code("gone"), await code("idle")].sort(),
+        [stockKey(second)]: [await code("kept")],
+      }
+      expect(await touched(client)).toEqual(before)
+      await client.query("SAVEPOINT k4")
+      await insert(client, "stock", [
+        stock(org, second, 2, { label: "undone" }),
+      ])
+      await client.query("ROLLBACK TO SAVEPOINT k4")
+      expect(await touched(client)).toEqual(before)
+      await insert(client, "stock", [stock(org, second, 2, { label: "again" })])
+      expect(await touched(client)).toEqual({
+        ...before,
+        [stockKey(second)]: [await code("again"), await code("kept")].sort(),
+      })
+    })
+  })
+
+  it("the key code does not depend on session settings", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = await organization(client)
+      const sale = await recorder(client, org)
+      await client.query(
+        `SELECT set_config('${TOUCHED_KEYS_SETTING}', '', true)`
+      )
+      await client.query("SET LOCAL TimeZone = 'America/New_York'")
+      await client.query("SET LOCAL DateStyle = 'SQL, DMY'")
+      await client.query("SET LOCAL bytea_output = 'escape'")
+      await client.query("SET LOCAL extra_float_digits = 0")
+      await insert(client, "stock", [
+        stock(org, sale, 1, {
+          at: "2026-03-01 10:00:00+00",
+          blob: "\\x00ff",
+          amount: "1.0",
+        }),
+      ])
+      const written = (await touched(client))[stockKey(sale)]
+      await client.query("SET LOCAL TimeZone = 'UTC'")
+      await client.query("SET LOCAL DateStyle = 'ISO, MDY'")
+      await client.query("SET LOCAL bytea_output = 'hex'")
+      await client.query("SET LOCAL extra_float_digits = 1")
+      const { rows } = await client.query<{ code: string }>(
+        `SELECT public.stock_simetra_key_code(org_id, label, at, blob, amount, tags) AS code
+           FROM public.stock_totals WHERE org_id = $1`,
+        [org]
+      )
+      expect(written).toEqual([rows[0]!.code])
+      // 1.0 і 1.00 під UNIQUE рівні — і код у них один.
+      expect(await stockCode(client, { org, amount: "1.00" })).toBe(
+        await stockCode(client, { org, amount: "1.0" })
+      )
+    })
+  })
+
+  it("the key code tells apart keys a naive text form would merge", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = "00000000-0000-4000-8000-000000000001"
+      const keys = [
+        { tags: "{NULL}" },
+        { tags: '{"NULL"}' },
+        { tags: '{"a,b"}' },
+        { tags: "{a,b}" },
+        { tags: "{}" },
+        // Усі виміри NULL проти порожнього рядка.
+        { tags: null },
+        { label: "" },
+        { label: "a',b" },
+        { label: "a", amount: null },
+        { label: "a'" },
+        { label: "a\\" },
+      ]
+      const codes = await Promise.all(
+        keys.map((k) => stockCode(client, { org, ...k }))
+      )
+      expect(new Set(codes).size).toBe(keys.length)
+    })
+  })
+})
+
+describe("register totals: scope roots", () => {
+  it("a cascade from a root with movements, totals and turnovers passes and touches no keys", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = await organization(client)
+      const sale = await recorder(client, org)
+      await insert(client, "stock", [stock(org, sale, 1, { label: "x" })])
+      await client.query(
+        `SELECT set_config('${TOUCHED_KEYS_SETTING}', '', true)`
+      )
+      await client.query("DELETE FROM public.organization WHERE id = $1", [org])
+      const count = async (table: string) =>
+        (
+          await client.query<{ n: number }>(
+            `SELECT count(*)::int AS n FROM public.${table} WHERE org_id = $1`,
+            [org]
+          )
+        ).rows[0]!.n
+      expect([
+        await count("stock"),
+        await count("stock_totals"),
+        await count("stock_turnovers_month"),
+      ]).toEqual([0, 0, 0])
+      expect(await touched(client)).toEqual({})
+    })
+  })
+})
+
+describe("register totals: key code shape", () => {
+  it("array dimensions are one-dimensional from 1; NULL and empty pass", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = await organization(client)
+      const sale = await recorder(client, org)
+      const write = (line: number, tags: string | null) =>
+        attempt(
+          client,
+          `INSERT INTO public.stock (org_id, period, recorder_type, recorder_id, line_number, movement_type, tags, qty)
+           VALUES ($1, now(), 'sale', $2, $3, 'Receipt', $4::text[], 1)`,
+          [org, sale, line, tags]
+        )
+      expect([
+        await write(1, "[0:1]={a,b}"),
+        await write(2, "{{a},{b}}"),
+        await write(3, null),
+        await write(4, "{}"),
+      ]).toEqual(["23514", "23514", "ok", "ok"])
+      expect(
+        await attempt(
+          client,
+          "INSERT INTO public.stock_totals (org_id, tags, qty) VALUES ($1, '[2:2]={a}', 0)",
+          [org]
+        )
+      ).toBe("23514")
+    })
+  })
+
+  it("the generator's builtins and text casts are immutable in this Postgres", async () => {
+    await withRollback(async (client) => {
+      const { rows } = await client.query<{
+        signature: string
+        volatility: string | null
+      }>(
+        `SELECT s AS signature, p.provolatile::text AS volatility
+           FROM unnest($1::text[]) s
+           LEFT JOIN pg_proc p ON p.oid = to_regprocedure(s)`,
+        [KEY_CODE_BUILTINS.map((b) => b.signature)]
+      )
+      expect(rows.filter((r) => r.volatility !== "i")).toEqual([])
+      // Приведення до `text`: функція приведення, а без неї — вивід типу.
+      const casts = await client.query<{ type: string; volatility: string }>(
+        `SELECT t AS type, p.provolatile::text AS volatility
+           FROM unnest($1::text[]) t
+           JOIN pg_type ty ON ty.oid = t::regtype
+           LEFT JOIN pg_cast c ON c.castsource = ty.oid AND c.casttarget = 'text'::regtype
+           JOIN pg_proc p ON p.oid = CASE WHEN c.castfunc IS NOT NULL AND c.castfunc <> 0 THEN c.castfunc ELSE ty.typoutput END`,
+        [KEY_CODE_TEXT_CASTS]
+      )
+      expect(casts.rows.filter((r) => r.volatility !== "i")).toEqual([])
+      expect(casts.rows).toHaveLength(KEY_CODE_TEXT_CASTS.length)
+    })
+  })
+
+  it("narrowing by key code reads the code indexes, not the tables", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      await client.query(
+        `INSERT INTO public.organization (id) SELECT gen_random_uuid() FROM generate_series(1, 200)`
+      )
+      // 200 тенантів по 100 ключів: без індексу коду звуження читало б усе.
+      await client.query(
+        `WITH o AS (SELECT id, row_number() OVER (ORDER BY id) AS n FROM public.organization),
+              s AS (INSERT INTO public.sale (org_id, date, posted) SELECT id, now(), true FROM o RETURNING id, org_id)
+         INSERT INTO public.stock (org_id, period, recorder_type, recorder_id, line_number, movement_type, label, qty)
+         SELECT s.org_id, '2026-01-15 12:00:00+00', 'sale', s.id, g, 'Receipt', 'k' || g, 1
+           FROM s, generate_series(1, 100) g`
+      )
+      await client.query(
+        "ANALYZE public.stock, public.stock_totals, public.stock_turnovers_month"
+      )
+      const codes = (
+        await client.query<{ code: string }>(
+          `SELECT public.stock_simetra_key_code(org_id, label, at, blob, amount, tags) AS code
+             FROM public.stock_totals LIMIT 3`
+        )
+      ).rows.map((r) => r.code)
+      const code =
+        "public.stock_simetra_key_code(org_id, label, at, blob, amount, tags)"
+      for (const [table, extra] of [
+        ["stock_totals", ""],
+        ["stock_turnovers_month", ""],
+        ["stock", " AND period <= '2026-02-01'"],
+      ] as const) {
+        const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
+          `EXPLAIN (FORMAT JSON) SELECT * FROM public.${table} WHERE ${code} = ANY ($1::text[])${extra}`,
+          [codes]
+        )
+        const nodes = planNodes(rows[0]!["QUERY PLAN"])
+        expect(
+          nodes.filter((n) => n.type === "Seq Scan"),
+          table
+        ).toEqual([])
+        expect(
+          nodes
+            .flatMap((n) => n.arms)
+            .some(
+              (arm) =>
+                arm.index.includes("simetra_key_code") &&
+                arm.condition.includes("stock_simetra_key_code")
+            ),
+          table
+        ).toBe(true)
+      }
+    })
+  })
+})

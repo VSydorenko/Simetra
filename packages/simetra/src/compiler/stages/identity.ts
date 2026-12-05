@@ -716,6 +716,7 @@ export function checkIdentity(
       references,
       diagnostics
     )
+    checkDimensionTypes(object, diagnostics)
     resolveMembershipUser(object, references)
     resolveCustomActionRequires(object, references)
     resolveCustomActionReferences(object, objectsByName, references)
@@ -1195,6 +1196,30 @@ function columnTable(
     }
   }
   return table
+}
+
+/**
+ * Вимір регістра з похідними таблицями не має типу `Json` (і масиву `Json`,
+ * спека «Регістри» §5.1): `jsonb` під `UNIQUE` зливає `1.0` і `1.00`, а
+ * нормалізації `jsonb` для коду ключа немає. Регістр — за реєстром видів.
+ */
+function checkDimensionTypes(object: ParsedObject, diagnostics: Diagnostic[]) {
+  const keys = KIND_REGISTRY[object.kind].registerKeys?.(object.data)
+  if (keys === undefined || keys.turnoversMonth === undefined) return
+  const { dimensions } = object.data as {
+    dimensions?: { name: string; type: string }[]
+  }
+  ;(dimensions ?? []).forEach((dimension, index) => {
+    if (dimension.type !== "Json") return
+    diagnostics.push(
+      diagnostic(
+        "register.dimension-json",
+        object.file,
+        `/dimensions/${index}/type`,
+        { name: dimension.name }
+      )
+    )
+  })
 }
 
 /** Елемент усередині об'єкта, на який можна послатися у виразі за іменем. */

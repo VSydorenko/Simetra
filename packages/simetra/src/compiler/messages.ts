@@ -3792,6 +3792,15 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Рухи пише проведення, тож реєстратором має бути документ.",
     },
   },
+  "register.dimension-json": {
+    en: (p) =>
+      `Dimension "${p.name}" of an accumulation register cannot be Json`,
+    uk: (p) => `Вимір "${p.name}" регістра накопичення не може мати тип Json`,
+    hint: {
+      en: "A dimension is part of the totals key: jsonb under UNIQUE merges 1.0 and 1.00, while its text keeps them apart, so the key code of the touched keys would split one key. Use a scalar type or a reference.",
+      uk: "Вимір — частина ключа підсумків: jsonb під UNIQUE зливає 1.0 і 1.00, а його текст їх розрізняє, тож код зачепленого ключа розщепив би один ключ. Візьміть скалярний тип чи посилання.",
+    },
+  },
   "posting.register-kind": {
     en: (p) => `${p.kind} "${p.name}" is not a register`,
     uk: (p) => `${p.kind} "${p.name}" не є регістром`,

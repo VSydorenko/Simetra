@@ -1,0 +1,144 @@
+import { PROVIDER_IDENTITY_SOURCES, type DatabaseProvider } from "simetra/model"
+import {
+  attribute,
+  catalog,
+  document,
+  metaFiles,
+  project,
+  uuid,
+} from "../helpers"
+
+/**
+ * Регістри К4 «Підсумки» (#578): документи-реєстратори `Sale` (вид `org`) і
+ * `Payout` (вид `user`), регістр залишків `Stock` з nullable рядком, моментом, байтами, числом без масштабу й масивом
+ * рядків у вимірах, оборотний `Sales`, залишків без вимірів `Cash`,
+ * залишків над зовнішнім коренем `Wallet` (вид `user` над таблицею
+ * користувачів профілю). Вид `org` каскадує видалення кореня; пояс проєкту не
+ * UTC — межа місяця залежить від нього. Без файлів прав: К4 права не судить.
+ */
+
+export const STOCK_ID = uuid(7801)
+export const SALES_ID = uuid(7802)
+export const CASH_ID = uuid(7803)
+export const WALLET_ID = uuid(7804)
+/** Пояс проєкту фікстури: 23:30 UTC 31 січня тут — уже 1 лютого. */
+export const K4_TIMEZONE = "Europe/Kyiv"
+
+const SALE = { kind: "Document", name: "Sale" } as const
+
+/** Регістр накопичення фікстури; типовий реєстратор — `Sale`. */
+function register(
+  id: string,
+  name: string,
+  overrides: Record<string, unknown>
+): Record<string, unknown> {
+  return {
+    id,
+    kind: "AccumulationRegister",
+    name,
+    physicalName: name.toLowerCase(),
+    kindLabel: name.toLowerCase(),
+    registerType: "Balance",
+    recorderTypes: [SALE],
+    resources: [attribute("qty", { type: "Numeric", precision: 15, scale: 3 })],
+    ...overrides,
+  }
+}
+
+/** Скоуплений проєкт К4 на профілі `provider`. */
+export function registersK4(
+  provider: DatabaseProvider = "postgres"
+): Map<string, string> {
+  const users = PROVIDER_IDENTITY_SOURCES[provider]
+  return metaFiles({
+    "project.meta.json": project({
+      database: { provider },
+      timezone: K4_TIMEZONE,
+      scopeKinds: [
+        {
+          id: uuid(7810),
+          name: "org",
+          physicalName: "org_id",
+          root: { object: { kind: "Catalog", name: "Organization" } },
+          setFunction: { name: "org_ids" },
+          onRootDelete: "cascade",
+        },
+        {
+          id: uuid(7811),
+          name: "user",
+          physicalName: "user_id",
+          root: {
+            external: {
+              schema: users.table.schema,
+              table: users.table.name,
+              column: users.keyColumn,
+            },
+          },
+          setFunction: { name: "user_ids" },
+        },
+      ],
+    }),
+    "catalogs/Organization/Organization.meta.json": catalog("Organization", {
+      scope: "org",
+    }),
+    "documents/Sale/Sale.meta.json": document("Sale", { scope: "org" }),
+    "documents/Payout/Payout.meta.json": document("Payout", { scope: "user" }),
+    "accumulation-registers/Stock/Stock.meta.json": register(
+      STOCK_ID,
+      "Stock",
+      {
+        scope: "org",
+        dimensions: [
+          attribute("label", { type: "String", length: 40 }),
+          attribute("at", { type: "DateTime" }),
+          attribute("blob", { type: "Bytes" }),
+          attribute("amount", { type: "Numeric" }),
+          attribute("tags", { type: "Text", array: true }),
+        ],
+      }
+    ),
+    "accumulation-registers/Sales/Sales.meta.json": register(
+      SALES_ID,
+      "Sales",
+      {
+        scope: "org",
+        registerType: "Turnover",
+        dimensions: [attribute("label", { type: "String", length: 40 })],
+      }
+    ),
+    "accumulation-registers/Cash/Cash.meta.json": register(CASH_ID, "Cash", {
+      scope: "org",
+    }),
+    "accumulation-registers/Wallet/Wallet.meta.json": register(
+      WALLET_ID,
+      "Wallet",
+      {
+        scope: "user",
+        recorderTypes: [{ kind: "Document", name: "Payout" }],
+        dimensions: [attribute("label", { type: "String", length: 40 })],
+      }
+    ),
+  })
+}
+
+/**
+ * Однотенантний проєкт К4: без видів скоупу ключ — лише виміри (`Stock`), а
+ * без вимірів — одинак (`Cash`, функція коду без аргументів).
+ */
+export function unscopedRegistersK4(
+  provider: DatabaseProvider = "postgres"
+): Map<string, string> {
+  return metaFiles({
+    "project.meta.json": project({
+      database: { provider },
+      timezone: K4_TIMEZONE,
+    }),
+    "documents/Sale/Sale.meta.json": document("Sale"),
+    "accumulation-registers/Stock/Stock.meta.json": register(
+      STOCK_ID,
+      "Stock",
+      { dimensions: [attribute("label", { type: "String", length: 40 })] }
+    ),
+    "accumulation-registers/Cash/Cash.meta.json": register(CASH_ID, "Cash", {}),
+  })
+}

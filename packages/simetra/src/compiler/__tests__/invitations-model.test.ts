@@ -489,11 +489,13 @@ describe("rights.invitation-issuer-dimension", () => {
 // немає ні дії `acceptInvitation`, ні `delete`, тож ядро те саме, що до
 // механізму запрошень (спека запрошень §1). Правило вставки учасника (спека
 // запрошень §3) діє на весь проєкт, тож хеш моделі зсунувся раз — разом із
-// тригером ефектів. Зміна фікстури прав змінює обидва літерали.
+// тригером ефектів. Зміна фікстури прав змінює обидва літерали; тригер
+// підсумків і код ключа регістра фікстури (спека «Регістри» §5.1) — лише хеш
+// моделі.
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "ad31bb6eeb4a2fcbfae66f911d9a3fc8b3563a8a2150be72feccb3912d25505a"
+    "edd447e369aea43264547b528385795184465c95f6c78242f770b3b559a0babd"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"

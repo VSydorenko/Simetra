@@ -585,7 +585,9 @@ export function kitchenSink(): Map<string, string> {
         type: "Ref",
         ref: ref("Catalog", "Item"),
       },
-      ...registerFields("place"),
+      // Вимір регістра накопичення не буває `Json` (`register.dimension-json`):
+      // фільтр після побудови, тож лічильник id решти фікстури не зсувається.
+      ...registerFields("place").filter((field) => field.type !== "Json"),
     ],
     resources: [
       {

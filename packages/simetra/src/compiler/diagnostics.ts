@@ -244,6 +244,7 @@ export const COMPILER_RULES = [
   "search.field-rich-text",
   "catalog.owner-kind",
   "register.recorder-kind",
+  "register.dimension-json",
   "posting.register-kind",
   "posting.register-independent",
   "posting.register-undeclared",

@@ -134,6 +134,13 @@
   },
   {
     "op": "add",
+    "class": "index",
+    "table": "performer_settlements",
+    "name": "performer_settlements_performer_settlements_simetra_key_cod_idx",
+    "detail": "CREATE INDEX performer_settlements_performer_settlements_simetra_key_cod_idx ON <schema>.performer_settlements USING btree (<schema>.performer_settlements_simetra_key_code(org_id, performer_id, currency_id), period, recorder_type, recorder_id)"
+  },
+  {
+    "op": "add",
     "class": "table",
     "table": "performer_settlements_totals",
     "name": "performer_settlements_totals",
@@ -201,6 +208,13 @@
     "table": "performer_settlements_totals",
     "name": "performer_settlements_totals_currency_id_idx",
     "detail": "CREATE INDEX performer_settlements_totals_currency_id_idx ON <schema>.performer_settlements_totals USING btree (currency_id)"
+  },
+  {
+    "op": "add",
+    "class": "index",
+    "table": "performer_settlements_totals",
+    "name": "performer_settlements_totals_performer_settlements_simetra__idx",
+    "detail": "CREATE INDEX performer_settlements_totals_performer_settlements_simetra__idx ON <schema>.performer_settlements_totals USING btree (<schema>.performer_settlements_simetra_key_code(org_id, performer_id, currency_id))"
   },
   {
     "op": "add",
@@ -278,6 +292,13 @@
     "table": "performer_settlements_turnovers_month",
     "name": "performer_settlements_turnovers_month_org_id_performer_id_fkey",
     "detail": "FOREIGN KEY (org_id, performer_id) REFERENCES <schema>.counterparty(org_id, id)"
+  },
+  {
+    "op": "add",
+    "class": "index",
+    "table": "performer_settlements_turnovers_month",
+    "name": "performer_settlements_turnove_performer_settlements_simetra_idx",
+    "detail": "CREATE INDEX performer_settlements_turnove_performer_settlements_simetra_idx ON <schema>.performer_settlements_turnovers_month USING btree (<schema>.performer_settlements_simetra_key_code(org_id, performer_id, currency_id), month)"
   },
   {
     "op": "add",

@@ -1,0 +1,484 @@
+import { beforeAll, describe, expect, it } from "vitest"
+import type { Node } from "libpg-query"
+import { compile, type CompiledModel } from "simetra/compiler"
+import { TOUCHED_KEYS_SETTING, type PhysicalTable } from "simetra/model"
+import { loadSqlParser, type SqlParser } from "../sql/parse"
+import type { SqlUnit } from "../sql/units"
+import { KEY_CODE_BUILTINS, KEY_CODE_TEXT_CASTS } from "../totals-units"
+import {
+  CASH_ID,
+  SALES_ID,
+  STOCK_ID,
+  WALLET_ID,
+  registersK4,
+  unscopedRegistersK4,
+} from "./fixtures/registers-k4"
+import { attribute, diagnosticBrief, expectClean } from "./helpers"
+
+let scoped: CompiledModel
+let unscoped: CompiledModel
+let parse: SqlParser
+
+async function compiled(files: Map<string, string>): Promise<CompiledModel> {
+  const result = await compile(files)
+  expectClean(result, { allow: ["rights.scope-kind-unread"] })
+  return result.model!
+}
+
+beforeAll(async () => {
+  parse = await loadSqlParser()
+  scoped = await compiled(registersK4())
+  unscoped = await compiled(unscopedRegistersK4())
+})
+
+const totalsUnits = (model: CompiledModel, owner: string): SqlUnit[] =>
+  model.sqlUnits.filter(
+    (u) => u.generator === "totals" && u.ownerObjectId === owner
+  )
+
+const unitSql = (model: CompiledModel, identity: string): string => {
+  const unit = model.sqlUnits.find((u) => u.identity === identity)
+  expect(unit, identity).toBeDefined()
+  return unit!.sql
+}
+
+const tableOf = (model: CompiledModel, name: string): PhysicalTable => {
+  const table = model.physical.tables.find((t) => t.name === name)
+  expect(table, name).toBeDefined()
+  return table!
+}
+
+const triggers = (table: string) =>
+  ["insert", "update", "delete"].map(
+    (op) => `trigger:public.${table}.${table}_simetra_totals_${op}`
+  )
+
+describe("totals generator: units", () => {
+  it.each([
+    [
+      "balance",
+      () => scoped,
+      STOCK_ID,
+      "stock",
+      [
+        `function:public.stock_simetra_key_code(uuid,"varchar",timestamptz,bytea,"numeric",text[])`,
+      ],
+    ],
+    ["turnover", () => scoped, SALES_ID, "sales", []],
+    [
+      "balance without dimensions",
+      () => scoped,
+      CASH_ID,
+      "cash",
+      ["function:public.cash_simetra_key_code(uuid)"],
+    ],
+    [
+      "balance over an external root",
+      () => scoped,
+      WALLET_ID,
+      "wallet",
+      [`function:public.wallet_simetra_key_code(uuid,"varchar")`],
+    ],
+    [
+      "unscoped balance without dimensions",
+      () => unscoped,
+      CASH_ID,
+      "cash",
+      ["function:public.cash_simetra_key_code()"],
+    ],
+  ])(
+    "%s: a trigger function, three statement triggers, key code only with totals",
+    (_, model, owner, table, keyCode) => {
+      const identities = totalsUnits(model(), owner)
+        .filter((u) => u.class !== "grant")
+        .map((u) => u.identity)
+        .sort()
+      expect(identities).toEqual(
+        [
+          `function:public.${table}_simetra_totals()`,
+          ...keyCode,
+          ...triggers(table),
+        ].sort()
+      )
+    }
+  )
+
+  it("statement triggers name their transition tables", () => {
+    expect(
+      triggers("stock").map((identity) => unitSql(scoped, identity))
+    ).toEqual([
+      "CREATE TRIGGER stock_simetra_totals_insert AFTER INSERT ON public.stock REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.stock_simetra_totals();",
+      "CREATE TRIGGER stock_simetra_totals_update AFTER UPDATE ON public.stock REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.stock_simetra_totals();",
+      "CREATE TRIGGER stock_simetra_totals_delete AFTER DELETE ON public.stock REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.stock_simetra_totals();",
+    ])
+  })
+
+  it("the trigger function is a definer without row security and no grants", () => {
+    const sql = unitSql(scoped, "function:public.stock_simetra_totals()")
+    expect(sql.split("\n").slice(0, 5)).toEqual([
+      "CREATE OR REPLACE FUNCTION public.stock_simetra_totals()",
+      "RETURNS trigger",
+      "LANGUAGE plpgsql SECURITY DEFINER",
+      "SET search_path = ''",
+      "SET row_security = off",
+    ])
+    expect(
+      totalsUnits(scoped, STOCK_ID)
+        .filter(
+          (u) => u.class === "grant" && u.sql.includes("stock_simetra_totals()")
+        )
+        .map((u) => u.sql)
+        .sort()
+    ).toEqual(
+      [
+        "REVOKE EXECUTE ON FUNCTION public.stock_simetra_totals() FROM PUBLIC;",
+        "REVOKE EXECUTE ON FUNCTION public.stock_simetra_totals() FROM simetra_user;",
+        "REVOKE EXECUTE ON FUNCTION public.stock_simetra_totals() FROM simetra_anon;",
+      ].sort()
+    )
+  })
+
+  // Крок 0 — за ціллю FK носія; без скоупу його немає. Множину пише лише
+  // регістр залишків.
+  it.each([
+    [
+      "balance over an object root",
+      () => scoped,
+      "stock",
+      "public.organization",
+      true,
+    ],
+    [
+      "balance over an external root",
+      () => scoped,
+      "wallet",
+      'better_auth."user"',
+      true,
+    ],
+    ["turnover", () => scoped, "sales", "public.organization", false],
+    ["unscoped balance", () => unscoped, "stock", undefined, true],
+  ])("%s: root check and touched keys", (_, model, table, root, writesSet) => {
+    const sql = unitSql(model(), `function:public.${table}_simetra_totals()`)
+    const roots = [...sql.matchAll(/FROM (\S+(?: "\w+")?) simetra_root/g)].map(
+      (m) => m[1]
+    )
+    expect(new Set(roots)).toEqual(new Set(root === undefined ? [] : [root]))
+    // Запис множини — лише з транзакційним прапорцем (`true`).
+    expect(sql.includes(`'${TOUCHED_KEYS_SETTING}', v_set::text, true)`)).toBe(
+      writesSet
+    )
+  })
+
+  it("the key code is granted to the roles that hold grants on the register tables", () => {
+    expect(
+      totalsUnits(scoped, STOCK_ID)
+        .filter((u) => u.class === "grant" && u.sql.includes("key_code"))
+        .map((u) => u.sql)
+        .sort()
+    ).toEqual(
+      [
+        "REVOKE EXECUTE ON FUNCTION public.stock_simetra_key_code(uuid, character varying, timestamp with time zone, bytea, numeric, text[]) FROM PUBLIC;",
+        "REVOKE EXECUTE ON FUNCTION public.stock_simetra_key_code(uuid, character varying, timestamp with time zone, bytea, numeric, text[]) FROM simetra_anon;",
+        "GRANT EXECUTE ON FUNCTION public.stock_simetra_key_code(uuid, character varying, timestamp with time zone, bytea, numeric, text[]) TO simetra_user;",
+        "GRANT EXECUTE ON FUNCTION public.stock_simetra_key_code(uuid, character varying, timestamp with time zone, bytea, numeric, text[]) TO simetra_command;",
+      ].sort()
+    )
+  })
+
+  it("the key code without key columns is a constant", () => {
+    expect(unitSql(unscoped, "function:public.cash_simetra_key_code()")).toBe(
+      [
+        "CREATE OR REPLACE FUNCTION public.cash_simetra_key_code()",
+        "RETURNS text",
+        "LANGUAGE sql IMMUTABLE",
+        "SET search_path = ''",
+        "AS $simetra$",
+        "SELECT ''",
+        "$simetra$;",
+      ].join("\n")
+    )
+  })
+})
+
+// --- Тіло функції коду проти дозвільного переліку (інваріант 5) -------------
+
+const CATALOG_TYPES: Record<string, string> = {
+  varchar: "character varying",
+  timestamptz: "timestamp with time zone",
+  timestamp: "timestamp without time zone",
+  int2: "smallint",
+  int4: "integer",
+  int8: "bigint",
+  bool: "boolean",
+}
+
+type N = Record<string, unknown>
+const names = (list: unknown) =>
+  (list as { String: { sval: string } }[]).map((n) => n.String.sval)
+
+function typeName(node: N): string {
+  const base = names(node.names).at(-1)!
+  const type = CATALOG_TYPES[base] ?? base
+  return node.arrayBounds === undefined ? type : `${type}[]`
+}
+
+/**
+ * Тип виразу тіла функції коду; кожен виклик — сигнатура з
+ * `KEY_CODE_BUILTINS`, кожне `::text` — з типу `KEY_CODE_TEXT_CASTS`. Вузол
+ * поза відомою формою — помилка: тіло мусить лишатися перевірним.
+ */
+function typeOf(
+  node: Node,
+  params: string[],
+  columns: Map<string, string>
+): string {
+  const [kind, raw] = Object.entries(node)[0]! as [string, N]
+  const of = (n: unknown) => typeOf(n as Node, params, columns)
+  switch (kind) {
+    case "ParamRef":
+      return params[(raw.number as number) - 1]!
+    case "ColumnRef":
+      return columns.get(names(raw.fields).join("."))!
+    case "A_Const":
+      return "unknown"
+    case "TypeCast": {
+      const source = of(raw.arg)
+      const target = typeName(raw.typeName as N)
+      if (target !== "text" || !KEY_CODE_TEXT_CASTS.includes(source))
+        throw new Error(`cast ${source} -> ${target}`)
+      return "text"
+    }
+    case "A_Expr": {
+      const sides = [of(raw.lexpr), of(raw.rexpr)]
+      if (
+        names(raw.name).join() !== "||" ||
+        sides.some((t) => t !== "text" && t !== "unknown")
+      )
+        throw new Error(
+          `operator ${names(raw.name).join()} on ${sides.join(", ")}`
+        )
+      return "text"
+    }
+    case "FuncCall": {
+      const args = ((raw.args ?? []) as Node[]).map((a) => {
+        const t = of(a)
+        return t === "unknown" ? "text" : t.endsWith("[]") ? "anyarray" : t
+      })
+      for (const sort of (raw.agg_order ?? []) as { SortBy: { node: Node } }[])
+        of(sort.SortBy.node)
+      const signature = `${names(raw.funcname).at(-1)}(${args.join(", ")})`
+      const found = KEY_CODE_BUILTINS.find((b) => b.signature === signature)
+      if (found === undefined) throw new Error(`function ${signature}`)
+      return found.returns
+    }
+    case "CaseExpr": {
+      for (const when of raw.args as {
+        CaseWhen: { expr: { NullTest: { arg: Node } }; result: Node }
+      }[]) {
+        of(when.CaseWhen.expr.NullTest.arg)
+        of(when.CaseWhen.result)
+      }
+      return of(raw.defresult)
+    }
+    case "CoalesceExpr":
+      return (
+        (raw.args as Node[]).map(of).find((t) => t !== "unknown") ?? "unknown"
+      )
+    case "SubLink":
+      return selectType(raw.subselect as Node, params, columns)
+    default:
+      throw new Error(`node ${kind}`)
+  }
+}
+
+function selectType(
+  node: Node,
+  params: string[],
+  outer: Map<string, string>
+): string {
+  const select = (node as { SelectStmt: N }).SelectStmt
+  const columns = new Map(outer)
+  for (const from of (select.fromClause ?? []) as { RangeFunction: N }[]) {
+    // `unnest($k) WITH ORDINALITY AS e(v, n)`: елемент і порядковий номер.
+    const call = (
+      (from.RangeFunction.functions as { List: { items: Node[] } }[])[0]!.List
+        .items[0] as { FuncCall: N }
+    ).FuncCall
+    if (names(call.funcname).join() !== "unnest") throw new Error("from")
+    const array = typeOf((call.args as Node[])[0]!, params, columns)
+    const alias = from.RangeFunction.alias as {
+      aliasname: string
+      colnames: unknown
+    }
+    const [value, ordinal] = names(alias.colnames)
+    columns.set(`${alias.aliasname}.${value}`, array.slice(0, -2))
+    columns.set(`${alias.aliasname}.${ordinal}`, "bigint")
+  }
+  const targets = select.targetList as { ResTarget: { val: Node } }[]
+  if (targets.length !== 1) throw new Error("targets")
+  return typeOf(targets[0]!.ResTarget.val, params, columns)
+}
+
+/** Перевірка тіла функції коду: результат — `text`, інакше виняток. */
+function checkKeyCode(sql: string): string {
+  const parsed = parse(sql)
+  if (!parsed.ok) throw new Error(parsed.message)
+  const fn = (parsed.statements[0]!.stmt as { CreateFunctionStmt: N })
+    .CreateFunctionStmt
+  const params = (
+    (fn.parameters ?? []) as { FunctionParameter: { argType: N } }[]
+  ).map((p) => typeName(p.FunctionParameter.argType))
+  const options = fn.options as { DefElem: { defname: string; arg: N } }[]
+  const body = names(
+    (options.find((o) => o.DefElem.defname === "as")!.DefElem.arg.List as N)
+      .items
+  )[0]!
+  const statement = parse(body)
+  if (!statement.ok) throw new Error(statement.message)
+  return selectType(statement.statements[0]!.stmt, params, new Map())
+}
+
+describe("key code body: only immutable, session-independent builtins", () => {
+  const stockKeyCode = () =>
+    unitSql(
+      scoped,
+      `function:public.stock_simetra_key_code(uuid,"varchar",timestamptz,bytea,"numeric",text[])`
+    )
+
+  it("the generated body passes the allowlist", () => {
+    expect(checkKeyCode(stockKeyCode())).toBe("text")
+    expect(
+      checkKeyCode(unitSql(unscoped, "function:public.cash_simetra_key_code()"))
+    ).toBe("unknown")
+  })
+
+  // Сам перевіряч ловить заборонені форми: інакше зелений тест вище нічого не доводить.
+  it.each([
+    [
+      "array_to_string",
+      (sql: string) =>
+        sql.replace(
+          /CASE WHEN \$6 IS NULL.*END/,
+          "quote_nullable(array_to_string($6, ','))"
+        ),
+    ],
+    [
+      "quote_nullable(anyelement)",
+      (sql: string) =>
+        sql.replace("quote_nullable(($1)::text)", "quote_nullable($1)"),
+    ],
+    [
+      "timestamptz::text",
+      (sql: string) =>
+        sql.replace(
+          "(extract(epoch FROM timezone('UTC', $3)))::text",
+          "($3)::text"
+        ),
+    ],
+    [
+      "bytea::text",
+      (sql: string) => sql.replace("(encode($4, 'hex'))::text", "($4)::text"),
+    ],
+  ])("refuses %s", (_, mutate) => {
+    const mutated = mutate(stockKeyCode())
+    expect(mutated).not.toBe(stockKeyCode())
+    expect(() => checkKeyCode(mutated)).toThrow()
+  })
+})
+
+describe("stage 3: key code indexes and array dimension shape", () => {
+  const keys = (table: PhysicalTable) =>
+    table.indexes
+      .filter((i) => i.keys.some((k) => "expression" in k))
+      .map((i) => i.keys.map((k) => ("column" in k ? k.column : k.expression)))
+
+  const CODE =
+    "public.stock_simetra_key_code(org_id, label, at, blob, amount, tags)"
+
+  it("a balance register indexes the code on movements, totals and turnovers", () => {
+    expect([
+      keys(tableOf(scoped, "stock")),
+      keys(tableOf(scoped, "stock_totals")),
+      keys(tableOf(scoped, "stock_turnovers_month")),
+    ]).toEqual([
+      [[CODE, "period", "recorder_type", "recorder_id"]],
+      [[CODE]],
+      [[CODE, "month"]],
+    ])
+  })
+
+  it("a turnover register has no code index; an unscoped one codes by dimensions", () => {
+    expect(
+      ["sales", "sales_turnovers_month"].flatMap((t) =>
+        keys(tableOf(scoped, t))
+      )
+    ).toEqual([])
+    expect(keys(tableOf(unscoped, "stock_totals"))).toEqual([
+      ["public.stock_simetra_key_code(label)"],
+    ])
+    expect(keys(tableOf(unscoped, "cash_totals"))).toEqual([
+      ["public.cash_simetra_key_code()"],
+    ])
+  })
+
+  it("an array dimension is one-dimensional from 1 on all three tables", () => {
+    expect(
+      ["stock", "stock_totals", "stock_turnovers_month"].map((name) =>
+        tableOf(scoped, name).checks.filter((c) => c.name.endsWith("_shape"))
+      )
+    ).toEqual(
+      ["stock", "stock_totals", "stock_turnovers_month"].map((name) => [
+        {
+          name: `${name}_tags_shape`,
+          expression: "array_ndims(tags) <= 1 AND array_lower(tags, 1) = 1",
+        },
+      ])
+    )
+  })
+})
+
+describe("stage 2: register dimension types", () => {
+  it.each([
+    ["Json", { type: "Json" }],
+    ["Json array", { type: "Json", array: true }],
+  ])(
+    "a %s dimension of an accumulation register is an error",
+    async (_, type) => {
+      const files = registersK4()
+      const file = "accumulation-registers/Sales/Sales.meta.json"
+      const sales = JSON.parse(files.get(file)!) as { dimensions: unknown[] }
+      sales.dimensions.push(attribute("payload", type))
+      files.set(file, JSON.stringify(sales))
+      const result = await compile(files)
+      expect(
+        diagnosticBrief(result.diagnostics, ["register.dimension-json"])
+      ).toEqual([
+        { code: "register.dimension-json", file, params: { name: "payload" } },
+      ])
+      expect(
+        result.diagnostics.find((d) => d.code === "register.dimension-json")
+          ?.pointer
+      ).toBe("/dimensions/1/type")
+    }
+  )
+})
+
+describe("derived functions: totals names are reserved", () => {
+  it("a verbatim function named like the trigger or the key code collides", async () => {
+    const files = registersK4()
+    files.set(
+      "sql/public/clash.sql",
+      [
+        "CREATE FUNCTION public.stock_simetra_totals() RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 1 $$;",
+        "CREATE FUNCTION public.stock_simetra_key_code() RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 1 $$;",
+      ].join("\n")
+    )
+    const result = await compile(files)
+    expect(
+      result.diagnostics
+        .filter((d) => d.code === "physical.function-duplicate")
+        .map((d) => d.params?.name)
+        .sort()
+    ).toEqual(["stock_simetra_key_code", "stock_simetra_totals"])
+  })
+})
