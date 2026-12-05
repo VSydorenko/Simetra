@@ -3358,6 +3358,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Приберіть invitations із проєкту або дайте виду скоупу довідник членства й системні «Призначення ролей».",
     },
   },
+  "rights.invitation-set-function": {
+    en: (p) =>
+      `Scope kind "${p.scopeKind}" carries invitations but has a verbatim set function: acceptance re-judges the issuer, and an application set function computes only the current user's tenants, so it cannot be evaluated for the issuer`,
+    uk: (p) =>
+      `Вид скоупу "${p.scopeKind}" має запрошення, але дослівну функцію множини: прийняття заново судить видавця, а функція множини застосунку обчислює тенанти лише поточного користувача, тож для видавця її не обчислити`,
+    hint: {
+      en: 'Use setFunction "membership" on the scope kind, or remove invitations from the project.',
+      uk: 'Задайте виду скоупу setFunction "membership" або приберіть invitations із проєкту.',
+    },
+  },
   "rights.invitation-subscription": {
     en: (p) =>
       `A write subscription on ${p.source} of scope kind "${p.scopeKind}" fires on the update that accepts an invitation, which the platform writes as the owner`,

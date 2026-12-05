@@ -197,6 +197,7 @@ export const COMPILER_RULES = [
   "rights.root-creator-subscription",
   "rights.platform-action",
   "rights.invitations-unused",
+  "rights.invitation-set-function",
   "rights.invitation-subscription",
   "rights.root-create-author",
   "rights.root-creator-no-admin",

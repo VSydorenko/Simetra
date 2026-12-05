@@ -1,5 +1,6 @@
 import {
   KIND_REGISTRY,
+  MEMBERSHIP_SET_FUNCTION,
   acceptInvitationAction,
   type KindAction,
   type Project,
@@ -152,4 +153,36 @@ export function invitationsUnused(
     return []
   }
   return [diagnostic("rights.invitations-unused", PROJECT_FILE, "/invitations")]
+}
+
+/**
+ * Вид із запрошеннями й дослівною функцією множини (спека запрошень §1, §8):
+ * прийняття заново судить видавця (§5), а межу тенанта іншого користувача
+ * знає лише функція множини членства — дослівна функція застосунку обчислює
+ * множину поточного користувача, тож суд видавця відмовляв би завжди. Та сама
+ * межа, що в функцій аналізу `_of` (спека прав §5.1). Помилка, а не тихе
+ * виключення виду: інакше запрошення зникли б без пояснення.
+ */
+export function invitationSetFunctions(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: InvitationProject & Pick<Project, "invitations">
+): Diagnostic[] {
+  const kinds = new Set(
+    invitationKinds(objects, references, project).map((k) => k.scopeKindId)
+  )
+  return project.scopeKinds.flatMap((kind, index) =>
+    kind.id !== undefined &&
+    kinds.has(kind.id) &&
+    kind.setFunction !== MEMBERSHIP_SET_FUNCTION
+      ? [
+          diagnostic(
+            "rights.invitation-set-function",
+            PROJECT_FILE,
+            `/scopeKinds/${index}/setFunction`,
+            { scopeKind: kind.name }
+          ),
+        ]
+      : []
+  )
 }

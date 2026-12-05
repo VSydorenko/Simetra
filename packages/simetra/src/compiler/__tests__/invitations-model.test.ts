@@ -11,6 +11,7 @@ import {
   GRANT_FILE,
   INVITATIONS,
   MEMBER_FILE,
+  ORG_SCOPE_KIND,
   PROJECT_CATALOG_FILE,
   ORG_ADMIN_ID,
   ORG_MEMBER_ROLE_ID,
@@ -360,6 +361,52 @@ describe("rights.invitations-unused", () => {
   ])("is silent %s", async (_name, layers) => {
     expect(
       unused(await compileRights(withRoles(...(layers as Layer[]))))
+    ).toEqual([])
+  })
+})
+
+// Прийняття судить видавця (спека запрошень §5), а межу тенанта іншого
+// користувача знає лише функція множини членства (спека запрошень §1, §8).
+describe("rights.invitation-set-function", () => {
+  const VERBATIM: Layer = {
+    [PROJECT_FILE]: {
+      scopeKinds: [
+        {
+          ...ORG_SCOPE_KIND,
+          setFunction: { schema: "public", name: "org_ids" },
+        },
+      ],
+    },
+  }
+  const setFunction = (result: CompileResult) =>
+    result.diagnostics
+      .filter((d) => d.code === "rights.invitation-set-function")
+      .map(({ severity, file, pointer, params }) => ({
+        severity,
+        file,
+        pointer,
+        params,
+      }))
+
+  it("refuses invitations on a kind with a verbatim set function", async () => {
+    expect(
+      setFunction(await compileRights(withRoles(VERBATIM, INVITATIONS)))
+    ).toEqual([
+      {
+        severity: "error",
+        file: PROJECT_FILE,
+        pointer: "/scopeKinds/0/setFunction",
+        params: { scopeKind: "org" },
+      },
+    ])
+  })
+
+  it.each([
+    ["on a membership kind", [INVITATIONS]],
+    ["without invitations", [VERBATIM]],
+  ])("is silent %s", async (_name, layers) => {
+    expect(
+      setFunction(await compileRights(withRoles(...(layers as Layer[]))))
     ).toEqual([])
   })
 })
