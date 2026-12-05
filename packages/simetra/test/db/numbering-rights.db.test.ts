@@ -173,24 +173,42 @@ describe("numbering with the rights functions", () => {
   })
 
   // Контекст із зайвим ключем і далі відхиляється: розбір контексту
-  // `command_current` рівно три ключі; тут номер — єдиний, хто розбирає (на
-  // таблиці немає тригера авторства, а тригер ефектів іде після запису)
-  it("case 16: a context with an extra key is still refused, not read around command_current", async () => {
+  // `command_current` вимагає рівно три ключі. Тригер ефектів, який теж
+  // розбирає контекст, вимкнено на час кейсу, щоб відмову дав саме номер, а не
+  // він (інакше кейс лишився б зеленим, і коли номер читає контекст повз розбір).
+  it("case 16: a context with an extra key is still refused by the numbering trigger itself", async () => {
     const id = randomUUID()
-    await setLocalSetting(
-      tx.client(),
-      COMMAND_SETTING,
-      JSON.stringify({ action: "create", object: "client", root: id, extra: 1 })
-    )
-    const refusal = await withPrefix("AB-", () =>
-      attempt(
-        tx.client(),
-        "INSERT INTO public.client (id, description, owner_id) VALUES ($1, 'x', $2)",
-        [id, ids.A]
+    const client = tx.client()
+    await client.query("SAVEPOINT extra_key")
+    try {
+      await client.query(
+        "ALTER TABLE public.client DISABLE TRIGGER client_simetra_effects"
       )
-    )
-    await setLocalSetting(tx.client(), COMMAND_SETTING, "")
-    expect(refusal).toMatchObject({ code: "42501", message: "command.context" })
+      await setLocalSetting(
+        client,
+        COMMAND_SETTING,
+        JSON.stringify({
+          action: "create",
+          object: "client",
+          root: id,
+          extra: 1,
+        })
+      )
+      const refusal = await withPrefix("AB-", () =>
+        attempt(
+          client,
+          "INSERT INTO public.client (id, description, owner_id) VALUES ($1, 'x', $2)",
+          [id, ids.A]
+        )
+      )
+      expect(refusal).toMatchObject({
+        code: "42501",
+        message: "command.context",
+      })
+    } finally {
+      await client.query("ROLLBACK TO SAVEPOINT extra_key")
+      await setLocalSetting(client, COMMAND_SETTING, "")
+    }
   })
 
   // І6 / кейс 17: імпорт і мігратор пишуть без контексту команди
