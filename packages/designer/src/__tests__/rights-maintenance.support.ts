@@ -16,6 +16,7 @@ import type { ToolResult } from "../tools/types"
 import {
   acceptDebt,
   adminRoles,
+  cappedRoles,
   memberScopedReferences,
   policyDomain,
   profileLayer,
@@ -60,7 +61,12 @@ export async function writeProject(): Promise<string> {
   await symlink(SIMETRA, join(root, "node_modules", "simetra"), "dir")
   const dir = join(root, "metadata")
   const files = await acceptDebt(
-    policyDomain(adminRoles(), memberScopedReferences(), profileLayer())
+    policyDomain(
+      adminRoles(),
+      cappedRoles(),
+      memberScopedReferences(),
+      profileLayer()
+    )
   )
   for (const [path, content] of files) {
     await mkdir(dirname(join(dir, path)), { recursive: true })

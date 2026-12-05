@@ -19,6 +19,7 @@ import {
   MEMBER_REGIONS,
   MEMBER_TITLE,
   ORG_ADMIN_ID,
+  ORG_CAPPED_ID,
   testProvider,
   testSuperuserUrl,
 } from "../../../simetra/test/support"
@@ -542,6 +543,35 @@ describe("rights-maintenance tool over a real database", () => {
         params: expect.objectContaining(params),
       })
       expect(await orgRows(org)).toEqual({ members: 0, assignments: 0 })
+    })
+
+    // Межа `maxHolders` (спека прав §7) діє й у режимі обслуговування: гейт
+    // `NOT maintenance` її не обгортає. Перший носій `OrgCapped` — рівно на
+    // межі, другий — понад: відмова рушія як є, нічого не записано.
+    it("maxHolders: the first holder of a one-seat role passes, the second is refused and nothing is written", async () => {
+      const [first, second] = await users(2)
+      const { org } = await seedOrg()
+      const ran = await runMember(
+        env.migrator,
+        member(org, first!, ["OrgCapped"])
+      )
+      expect(ran.ok, JSON.stringify(ran)).toBe(true)
+      expect(
+        await refused(
+          await runMember(env.migrator, member(org, second!, ["OrgCapped"]))
+        )
+      ).toEqual({
+        code: "maintenance.refused",
+        params: { reason: "max-holders" },
+      })
+      expect(await orgRows(org)).toEqual({ members: 1, assignments: 1 })
+      expect(
+        await query(
+          env.url,
+          "SELECT archetype::text AS archetype FROM public.org_role_assignments WHERE org_id = $1",
+          [org]
+        )
+      ).toEqual([{ archetype: ORG_CAPPED_ID }])
     })
 
     it("member-exists: an existing member gets no second row and no role", async () => {

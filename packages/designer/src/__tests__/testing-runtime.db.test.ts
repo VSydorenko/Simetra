@@ -6,6 +6,7 @@ import { buildRuntimeCatalog } from "simetra/compiler"
 import type { MetadataRef, RuntimeCatalog } from "simetra/model"
 import {
   INVITATIONS,
+  cappedRoles,
   policyDomain,
   profileLayer,
   runTag,
@@ -50,6 +51,7 @@ beforeAll(async () => {
   project = join(root, "metadata")
   for (const [path, content] of policyDomain(
     tenantSelfService(),
+    cappedRoles(),
     INVITATIONS,
     profileLayer()
   )) {
@@ -172,6 +174,40 @@ describe("createTestRuntime and addMember", () => {
         await add()
         await expect(add()).rejects.toMatchObject(
           refusal("maintenance.member-exists")
+        )
+        expect(await membersOf(db, org)).toEqual([a.id, b.id].sort())
+      } finally {
+        await rt.close()
+      }
+    })
+  })
+
+  // Межа `maxHolders` (спека прав §7) діє в режимі обслуговування, яким
+  // `addMember` пише: код відмови рушія іде як є, учасника не записано.
+  it("maxHolders: the second holder of a one-seat role is refused and not added", async () => {
+    await withRunDatabase(async (db) => {
+      const a = await user(db, "a@example.test")
+      const b = await user(db, "b@example.test")
+      const c = await user(db, "c@example.test")
+      const rt = await createTestRuntime({ db, catalog })
+      try {
+        const created = await rt.as(a).run({
+          action: "create",
+          object: ORGANIZATION,
+          creatorMember: {},
+        })
+        const org = created.rows[0]!.ref as string
+        const add = (who: TestUser) =>
+          addMember(db, {
+            project,
+            scopeKind: "org",
+            scope: org,
+            user: who,
+            roles: ["OrgCapped"],
+          })
+        await add(b)
+        await expect(add(c)).rejects.toMatchObject(
+          refusal("maintenance.refused")
         )
         expect(await membersOf(db, org)).toEqual([a.id, b.id].sort())
       } finally {
