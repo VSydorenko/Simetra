@@ -38,8 +38,10 @@ export interface DataWriter {
    * match settles `conflict` without the transport; a re-read that gives no
    * row settles `failed` (`command.unavailable`) without the transport,
    * with `retry` unless the row is hidden or removed. A version refusal gets one retry over a re-read row whose
-   * bases still match. Without `baseValues` every given field is sent with
-   * `expectedVersion`.
+   * bases still match. Without `baseValues` every given field is sent too;
+   * the row version goes only when every sent field has a base inherited
+   * from an earlier queued update of the key and checked against the row,
+   * otherwise `expectedVersion`.
    */
   update(
     object: ObjectName,

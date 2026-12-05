@@ -91,8 +91,10 @@ export interface UpdateOptions {
    * the attempt and go on the wire as `expectedValues`; without a row to
    * check them the attempt settles `failed` without a `run`; a version
    * refusal gets one retry over a re-read row whose cells still match.
-   * Without it — the
-   * explicit draft mode — every field is sent with `expectedVersion`.
+   * Without it — the explicit draft mode — every given field is sent too;
+   * the cells are only those inherited from earlier queued mutations of the
+   * key, and the attempt sends the row version only when every sent field
+   * has such a cell checked against the row, otherwise `expectedVersion`.
    */
   readonly baseValues?: Values
 }
