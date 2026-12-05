@@ -95,8 +95,8 @@ export type MutationResult =
     }
   /**
    * A refusal: of the server or the transport (`CommandError`), or of the
-   * write state before the transport — `DataError` `data.mutation-pending`,
-   * `data.journal-full` (P4-B spec §7.1).
+   * write state before the transport — `DataError` `data.journal-full`
+   * (P4-B spec §7.1).
    */
   | { readonly ok: false; readonly error: CommandError | DataError }
 
@@ -132,6 +132,37 @@ export interface RowMutation {
   /** Drops the mutation: the row shows the confirmed values again. */
   readonly cancel?: () => void
   /** Drops an `unknown` mutation from the row. */
+  readonly dismiss?: () => void
+}
+
+/**
+ * The state of one mutation for a host (P4-B spec §6.5 «Стан мутації для
+ * хоста»), read only from the journal of its core:
+ *
+ * - `queued` — waits for the key queue; `pending` — its attempt is under
+ *   way, or it waits for the results of the queued mutations it repeats;
+ * - `failed`, `conflict`, `unknown` — a refusal held in the journal, with the
+ *   actions of its state (as {@link RowMutation}), whether or not the row
+ *   shows it;
+ * - `failed` with `dismiss` only — a refusal outside the journal: refused
+ *   before it (a closed runtime, `data.journal-full`), or erased before its
+ *   start or its `run` (`data.mutation-erased`);
+ * - `settled` with `result` — terminal: a success, or a refusal the user
+ *   acted on (`cancel`, `dismiss`, `retry`, «Перезаписати»).
+ */
+export interface MutationStatus {
+  /** The {@link Mutation.id} the status is of. */
+  readonly id: string
+  readonly state: MutationState | "queued" | "settled"
+  /** The refusal of `failed`, `conflict` and `unknown`. */
+  readonly error?: CommandError | DataError
+  /** What the mutation settled with; only in `settled`. */
+  readonly result?: MutationResult
+  /** A new attempt with the same fields and base (a new mutation). */
+  readonly retry?: () => Mutation | undefined
+  /** Drops the mutation from the journal: the row shows the confirmed values. */
+  readonly cancel?: () => void
+  /** Drops the shown refusal: `unknown` in the journal, any refusal outside it. */
   readonly dismiss?: () => void
 }
 

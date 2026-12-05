@@ -33,6 +33,20 @@ export const ADMISSION_CONDITIONS = [
 ] as const
 export type AdmissionCondition = (typeof ADMISSION_CONDITIONS)[number]
 
+/**
+ * Умови допуску запису (§5.3 «Допуск запису»), у порядку рядків таблиці
+ * спеки; пріоритет між ними задає `admitWrite`, а не цей порядок.
+ */
+export const WRITE_CONDITIONS = [
+  "closed",
+  "stale-object",
+  "journal-full",
+  "key-busy",
+  "base-diverged",
+  "section-unconfirmed",
+] as const
+export type WriteCondition = (typeof WRITE_CONDITIONS)[number]
+
 /** Види вимог свіжості (§5.2), у порядку таблиці. */
 export const REQUIREMENT_KINDS = [
   "composition-unconfirmed",

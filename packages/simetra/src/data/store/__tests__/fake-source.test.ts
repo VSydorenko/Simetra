@@ -1,0 +1,159 @@
+import { operationToWire, catalogIndex } from "simetra/model"
+import { describe, expect, it } from "vitest"
+import { OBJECTS, TASK, key, taskValues } from "./core-support"
+import { createFakeSource } from "../testing/fake-source"
+
+const index = catalogIndex(OBJECTS)
+const task = OBJECTS[0]!
+
+const setup = (beforeWrite = false) => {
+  const fake = createFakeSource({
+    objects: OBJECTS,
+    ...(beforeWrite ? { beforeWrite: [TASK] } : {}),
+  })
+  const version = fake.insert(TASK, taskValues(1))
+  const run = (op: Record<string, unknown>) => {
+    const mapped = operationToWire(index, {
+      action: "update",
+      object: { kind: "Catalog", name: "Task" },
+      id: key(1),
+      ...op,
+    } as never)
+    if (!mapped.ok) throw new Error("fixture: operation does not map")
+    return fake.server.run({
+      operation: mapped.value,
+      kernels: { [task.id]: task.kernelHash },
+    })
+  }
+  return { fake, version, run }
+}
+
+describe("fake server: ADR-0096", () => {
+  it("CAS by fields ignores a stale version when the changed field matches", async () => {
+    const { fake, version, run } = setup()
+    fake.edit(TASK, key(1), { notes: "other" })
+    await run({
+      expectedVersion: version,
+      values: { title: "new" },
+      expectedValues: { title: "t1" },
+    })
+    expect(fake.row(TASK, key(1))!.values).toMatchObject({
+      title: "new",
+      notes: "other",
+    })
+  })
+
+  it("CAS by fields refuses a diverged changed field with reason fields", async () => {
+    const { fake, version, run } = setup()
+    const current = fake.edit(TASK, key(1), { title: "theirs" })
+    await expect(
+      run({
+        expectedVersion: version,
+        values: { title: "new" },
+        expectedValues: { title: "t1" },
+      })
+    ).rejects.toMatchObject({
+      error: {
+        code: "command.conflict",
+        reason: "fields",
+        currentVersion: current,
+      },
+    })
+    expect(fake.row(TASK, key(1))!.values.title).toBe("theirs")
+  })
+
+  it("an object with beforeWrite checks the version and refuses with reason version", async () => {
+    const { fake, version, run } = setup(true)
+    fake.edit(TASK, key(1), { notes: "other" })
+    await expect(
+      run({
+        expectedVersion: version,
+        values: { title: "new" },
+        expectedValues: { title: "t1" },
+      })
+    ).rejects.toMatchObject({
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(fake.row(TASK, key(1))!.values.title).toBe("t1")
+  })
+
+  it("without expectedValues the version decides", async () => {
+    const { fake, version, run } = setup()
+    fake.edit(TASK, key(1), { notes: "other" })
+    await expect(
+      run({ expectedVersion: version, values: { title: "new" } })
+    ).rejects.toMatchObject({ error: { reason: "version" } })
+  })
+
+  it("a section array replaces the section whole and raises the owner version", async () => {
+    const { fake, version, run } = setup()
+    fake.setLines(TASK, key(1), "lines", [
+      { ref: key(11), qty: 1 },
+      { ref: key(12), qty: 2 },
+    ])
+    const owner = fake.row(TASK, key(1))!.version
+    await run({
+      expectedVersion: owner,
+      tabularSections: { lines: [{ ref: key(11), qty: 5 }] },
+      deleteIds: { lines: [key(12)] },
+    })
+    expect(fake.linesOf(TASK, key(1), "lines")).toEqual([
+      { ref: key(11), qty: 5 },
+    ])
+    expect(fake.row(TASK, key(1))!.version).toBeGreaterThan(
+      Math.max(owner, version)
+    )
+  })
+
+  describe.each([
+    ["a plain object", false],
+    ["an object with beforeWrite", true],
+  ])("expectedValues shape on %s", (_name, beforeWrite) => {
+    const invalid = {
+      error: { code: "command.invalid", path: "expectedValues" },
+    }
+
+    it("refuses expectedValues with a section array", async () => {
+      const { run, version } = setup(beforeWrite)
+      await expect(
+        run({
+          expectedVersion: version,
+          values: { title: "new" },
+          expectedValues: { title: "t1" },
+          tabularSections: { lines: [{ ref: key(11), qty: 1 }] },
+        })
+      ).rejects.toMatchObject(invalid)
+    })
+
+    it("refuses expectedValues with deleteIds", async () => {
+      const { run, version } = setup(beforeWrite)
+      await expect(
+        run({
+          expectedVersion: version,
+          values: { title: "new" },
+          expectedValues: { title: "t1" },
+          tabularSections: { lines: [] },
+          deleteIds: { lines: [key(11)] },
+        })
+      ).rejects.toMatchObject(invalid)
+    })
+
+    it("refuses a key set of expectedValues that differs from values", async () => {
+      const { run, version } = setup(beforeWrite)
+      await expect(
+        run({
+          expectedVersion: version,
+          values: { title: "new" },
+          expectedValues: { title: "t1", notes: "body 1" },
+        })
+      ).rejects.toMatchObject(invalid)
+    })
+
+    it("refuses empty expectedValues", async () => {
+      const { run, version } = setup(beforeWrite)
+      await expect(
+        run({ expectedVersion: version, values: {}, expectedValues: {} })
+      ).rejects.toMatchObject(invalid)
+    })
+  })
+})

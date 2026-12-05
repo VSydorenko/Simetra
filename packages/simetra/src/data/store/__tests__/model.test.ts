@@ -795,6 +795,8 @@ interface ModelAttempt {
 /** A mutation in the journal as the model tracks it. */
 interface ModelEntry {
   readonly key: Key
+  /** The one field the mutation writes (`title` or `notes`). */
+  readonly field: string
   attempt: ModelAttempt
   /** A purge or `removed` erased its fields: no `retry`. */
   erased: boolean
@@ -2489,6 +2491,12 @@ async function runModelOn(
    * рядку, стерті поля після `purge` чи `removed`.
    */
   const checkMutations = (label: string) => {
+    // Черга ключа (§7.1): спроба в польоті тримає свій ключ — модель черги
+    // не веде, але кроки `update` пропускає за `keyBusy`, тож факт звірено.
+    if (closed === undefined)
+      for (const a of attempts)
+        if (a.result === undefined && a.sent && !inspect.keyBusy(TASK, a.key))
+          fail(label, `${a.key} ${a.id}: an attempt in flight, the key free`)
     const unsettled = attempts.filter((a) => a.result === undefined).length
     const size = inspect.serviceSizes().journal
     if (size !== journal.size + unsettled)
@@ -3842,38 +3850,34 @@ async function runModelOn(
               ? (server?.version ?? 1)
               : Math.max(1, (stored?.version ?? 1) - 1)
         const values = s.lazy ? { notes: `w${n}` } : { title: `u${n}` }
+        // Ключ, який тримає спроба (у польоті чи з неосілим перечитуванням
+        // підтвердження), бере нову мутацію в чергу ключа (§7.1): модель
+        // черги не веде — її тримають unit-тести журналу (Р-338-12).
+        if (closed === undefined && inspect.keyBusy(TASK, k)) break
+        // «Перезаписати» замінює лише відмову тих самих полів (§6.5): відмова
+        // іншого поля лишалась би поряд, а модель тримає одну мутацію на ключ.
+        const field = s.lazy ? "notes" : "title"
         const existing = journal.get(k)
-        const pending =
+        if (
           closed === undefined &&
           existing !== undefined &&
-          existing.attempt.result === undefined
+          !existing.erased &&
+          existing.field !== field
+        )
+          break
         const attempt = begin(k)
         const mutation = core.update(TASK, k, values, { expectedVersion: base })
-        if (pending) {
-          sending = undefined
-          // Одна мутація на ключ: `pending` — відмова до журналу й
-          // транспорту, мутація осідає `failed` з кодом (§7.1).
-          if (attempt.sent)
-            fail(label, `${k}: an update of a pending key went out`)
-          if (mutation.id === existing.attempt.id)
-            fail(label, `${k}: a refused update reused the pending attempt`)
-          void mutation.settled.then((result) => {
-            if (
-              result.ok ||
-              !(result.error instanceof DataError) ||
-              result.error.code !== "data.mutation-pending"
-            )
-              asyncViolations.push(
-                `${k} ${mutation.id}: a refused update settled ${result.ok ? "ok" : result.error.code}`
-              )
-          })
-          break
-        }
         if (closed === undefined && !attempt.sent)
           fail(label, `${k}: an update sent no run`)
         track(attempt, mutation)
         if (closed === undefined)
-          journal.set(k, { key: k, attempt, erased: false, created: checks })
+          journal.set(k, {
+            key: k,
+            field,
+            attempt,
+            erased: false,
+            created: checks,
+          })
         break
       }
       case "run": {
@@ -3929,7 +3933,14 @@ async function runModelOn(
         const shown = rowsOf(k)[0]?.mutation
         if (entry === undefined || shown?.id !== entry.attempt.id) break
         if (s.act === "retry") {
-          if (shown.retry === undefined || staled.has(TASK)) break
+          // Повтор на ключі, який ще тримає перечитування підтвердження,
+          // чекає черги ключа (§7.1) — її тримають unit-тести (Р-338-12).
+          if (
+            shown.retry === undefined ||
+            staled.has(TASK) ||
+            inspect.keyBusy(TASK, k)
+          )
+            break
           const attempt = begin(k)
           const next = shown.retry()
           if (next === undefined) {
@@ -4710,6 +4721,12 @@ async function runModelOn(
     noteGens(false)
     stability(`drain ${i}`, before, false, rightsPurgeable)
   }
+
+  // Спокій: усе осіло, тож жоден ключ не тримає спроба чи її перечитування.
+  if (closed === undefined)
+    for (const k of KEYS)
+      if (inspect.keyBusy(TASK, k))
+        fail("drain", `${k}: the key is busy with nothing in flight`)
 
   if (closed === undefined && judge) await o3Phase()
   if (closed === undefined) await converge()

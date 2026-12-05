@@ -1713,7 +1713,9 @@ export async function revalidateViews(
  * `Writer.apply` and is written with its start epoch only into slots with an
  * owner (`hidden` and tombstones hold); an absent key becomes `removed`.
  * `onCommit` runs once inside that `commit`; on a failure, a discarded answer
- * or after {@link REREAD_TIMEOUT_MS}, in a `commit` of its own. An answer
+ * or after {@link REREAD_TIMEOUT_MS}, in a `commit` of its own — and so does
+ * a re-read the gate refuses (`discard-bound` — `discarded`, any other
+ * condition — `failed`), so its requester always settles. An answer
  * after the limit is still written. On a failure `unconfirmed` — the version
  * and epoch of an own write the store did not take — marks the key `stale`
  * (§7.2 step 4).
@@ -1736,19 +1738,46 @@ export async function rereadKey(
     { kind: "keys", object },
     "K4"
   )
-  if (!isPermit(admitted)) return
   const o = ctx.objectOf(object)
-  // Запитувач і строк — поля польоту (Р-SK2-2): «покликано» спільне для строку
-  // й осідання, тож пізня відповідь після строку проходить прохід без
-  // запитувача (Р-SK2-9).
-  const limit = new AbortController()
+  // Епоху старту дає політ, виданий нижче, до того як запитувач спрацює.
+  const start: { epoch?: number } = {}
   const requester = (outcome: RereadOutcome, scope: Scope) => {
     if (outcome.kind !== "read" && unconfirmed !== undefined) {
-      o.rows.markUnconfirmed(scope, key, unconfirmed.version, unconfirmed.epoch)
+      // Епоха позначки — старт польоту `write-confirm` (рядок 12 §5.14).
+      o.rows.markUnconfirmed(
+        scope,
+        key,
+        unconfirmed.version,
+        unconfirmed.epoch,
+        // Відмова шлюзу польоту не дала: позначка, як раніше, — `next()`.
+        start.epoch ?? session.epochs.next()
+      )
       if (o.rows.get(key) !== undefined) ctx.rowViews.touch(o.name, key)
     }
     onCommit?.(outcome, scope)
   }
+  // Відмова шлюзу — теж наслідок для запитувача (спека ядра §5.3): без нього
+  // спроба запису, що чекає перечитування, не осіла б і тримала б ключ.
+  // Вихід захисний і нині недосяжний: K4 (`write-confirm`) допускає
+  // `stale-object` і `discard-bound` перевизначеннями `sync/admission.ts`
+  // (пізня відмова, рядок 8 §5.14), відмовляє лише `closed`, а закриття
+  // осідає спроби саме. Він тримає запитувача, коли таблиця зміниться.
+  if (!isPermit(admitted)) {
+    const refused: RereadOutcome =
+      "refused" in admitted && admitted.refused === "discard-bound"
+        ? { kind: "discarded" }
+        : { kind: "failed" }
+    session.commit(
+      (scope) => requester(refused, scope),
+      session.token(),
+      `reread refused ${object}`
+    )
+    return
+  }
+  // Запитувач і строк — поля польоту (Р-SK2-2): «покликано» спільне для строку
+  // й осідання, тож пізня відповідь після строку проходить прохід без
+  // запитувача (Р-SK2-9).
+  const limit = new AbortController()
   const lease = ctx.source.lease()
   const flight = admitted.flight({
     lease,
@@ -1758,6 +1787,7 @@ export async function rereadKey(
     deadlineMs: REREAD_TIMEOUT_MS,
     done: { fired: false },
   })
+  start.epoch = required(flight.epoch, "its start epoch")
   const reply = (outcome: RereadOutcome, scope: Scope) => {
     const done = required(flight.done, "its reply mark")
     if (done.fired) return

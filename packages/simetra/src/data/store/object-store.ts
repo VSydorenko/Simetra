@@ -127,6 +127,44 @@ export interface RowEntry {
 }
 
 /**
+ * The epoch condition of a base proof (P4-B spec §7.1): the current version
+ * epoch is known (`current` — `session.versions.current()`, not `null`) and
+ * the row's version belongs to it. The one rule for both sources of a base —
+ * the stored row ({@link rowConfirmed}) and the answer of a re-read by key.
+ */
+export function epochProves(
+  versionEpoch: string | null | undefined,
+  current: string | null
+): boolean {
+  return current !== null && versionEpoch === current
+}
+
+/**
+ * «Рядок підтверджено» (P4-B spec §6.2, §7.1), deny by default: the stored
+ * row is a confirmed base only when it has values (not `removed`), they are
+ * not hidden, it carries neither the epoch mark (`stale.epoch`) nor a known
+ * newer version (`stale.minVersion`), the current version epoch is known
+ * (`current` — `session.versions.current()`, not `null`) and the row's
+ * version belongs to it. A known current epoch is a condition of the proof:
+ * after hydration, until an answer carries an epoch, no row is confirmed.
+ * The one predicate a write base and the write predicate take.
+ */
+export function rowConfirmed(
+  e: RowEntry | undefined,
+  current: string | null
+): e is RowEntry & { row: ServerRow } {
+  return (
+    e !== undefined &&
+    e.row !== undefined &&
+    e.removed === undefined &&
+    e.stale.hidden === undefined &&
+    e.stale.epoch === undefined &&
+    e.stale.minVersion === undefined &&
+    epochProves(e.versionEpoch, current)
+  )
+}
+
+/**
  * A lazy field read with an older row version, or in another version epoch
  * (versions of different epochs are not ordered); a field never read counts
  * as older.
@@ -246,9 +284,18 @@ export interface ObjectStore {
    * minimal version mark when `epoch` is the session's and the stored row's
    * (a later read of that version clears it), the epoch mark otherwise —
    * versions of different epochs do not compare, and a read of the current
-   * epoch clears it.
+   * epoch clears it. The mark takes `since` — the start epoch of the
+   * confirming re-read's flight, not `epochs.next()` at the moment of the
+   * mark (kernel spec §5.14, row 12): a late answer of that flight, which
+   * carries `version`, clears it.
    */
-  markUnconfirmed(scope: Scope, key: Key, version: number, epoch: string): void
+  markUnconfirmed(
+    scope: Scope,
+    key: Key,
+    version: number,
+    epoch: string,
+    since: number
+  ): void
   /**
    * Always marks `removed` (П15); a repeated non-divergent remove from a read
    * started after the mark is a new mark and moves its epoch. A no-op only for
@@ -815,7 +862,7 @@ export function createObjectStore(options: {
       return "written"
     },
 
-    markUnconfirmed(scope, key, version, epoch) {
+    markUnconfirmed(scope, key, version, epoch, since) {
       scope.assert()
       const e = rows.get(key)
       if (e === undefined) return
@@ -827,7 +874,7 @@ export function createObjectStore(options: {
             prior !== undefined && prior.versionEpoch === epoch
               ? Math.max(prior.v, version)
               : version,
-          epoch: epochs.next(),
+          epoch: since,
           // Гілка лише за рівності: епоха позначки — власна епоха запису.
           versionEpoch: heldEpoch(e.versionEpoch),
         }

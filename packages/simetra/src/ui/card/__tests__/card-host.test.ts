@@ -597,6 +597,8 @@ describe("useCardDraft — запис", () => {
     expect(o.frames.length).toBe(before + 1)
     expect(input(o.c, "title")?.value).toBe("theirs")
     expect(draftState(o.c)).toBe("idle")
+    // Знято саму мутацію в журналі, а не лише чернетку.
+    expect(card(o.c).getAttribute("data-state")).toBe("synced")
     expect(o.blocks.at(-1)).toBe(false)
   })
 
@@ -625,6 +627,7 @@ describe("useCardDraft — запис", () => {
     expect(input(o.c, "title")?.value).toBe("t1")
     expect(input(o.c, "notes")?.value).toBe("body 1")
     expect(draftState(o.c)).toBe("idle")
+    expect(card(o.c).getAttribute("data-state")).toBe("synced")
     expect(o.c.querySelector("[data-field-error]")).toBeNull()
     expect(o.blocks.at(-1)).toBe(false)
   })
@@ -1032,6 +1035,50 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
     expect(input(o.c, "title")?.value).toBe("t2")
     expect(o.blocks.at(-1)).toBe(false)
     expect(button(o.c, "action.save")?.disabled).toBe(true)
+  })
+
+  it("перемонтована картка показує відмову з журналу з «Повторити» й «Скасувати»; «Скасувати» знімає її", async () => {
+    const o = await opened()
+    seed(o.fake, 2, 2)
+    await reach(o, "failed", "host")
+    o.reopen(key(2))
+    await flush()
+    o.reopen(K)
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("failed")
+    expect(draftState(o.c)).toBe("failed")
+    expect(button(o.c, "action.retry")?.disabled).toBe(false)
+    expect(button(o.c, "action.cancel")).toBeDefined()
+    click(o.c, "action.cancel")
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("synced")
+    expect(draftState(o.c)).toBe("idle")
+    expect(input(o.c, "title")?.value).toBe("t1")
+  })
+
+  it("перемонтована картка над conflict з журналу — «Взяти серверне» знімає його; «Перезаписати» без правок вимкнено", async () => {
+    const o = await opened()
+    seed(o.fake, 2, 2)
+    await reach(o, "conflict", "host")
+    o.reopen(key(2))
+    await flush()
+    o.reopen(K)
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("conflict")
+    expect(draftState(o.c)).toBe("conflict")
+    expect(button(o.c, "action.overwrite")?.disabled).toBe(true)
+    expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
+    // Правка після перемонтування дає чернетці базу, але дій відмови не
+    // забирає: «Перезаписати» тепер шле її.
+    type(o.c, "notes", "later")
+    expect(draftState(o.c)).toBe("conflict")
+    expect(button(o.c, "action.overwrite")?.disabled).toBe(false)
+    expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
+    click(o.c, "action.takeServer")
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("synced")
+    expect(draftState(o.c)).toBe("idle")
+    expect(input(o.c, "title")?.value).toBe("theirs")
   })
 
   it("CardHost з іншим object і тим самим id — чернетку скинуто, запису немає", async () => {
