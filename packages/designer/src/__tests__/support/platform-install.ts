@@ -67,6 +67,12 @@ export interface InstallExpectation {
   objects: string[]
   /** Grant pairs the catalog shows: `<grant|revoke>|<object>|<role>`. */
   grants: string[]
+  /**
+   * Engine id of an index of an install table → the table. An engine index id
+   * names no table, and a catalog difference names the index through its
+   * table, so the comparison needs this link.
+   */
+  indexes: Record<string, string>
 }
 
 export function installObjects(
@@ -74,9 +80,19 @@ export function installObjects(
   ownedByState: (identity: string) => boolean
 ): InstallExpectation {
   const units = install.units.filter((u) => !ownedByState(u.identity))
+  const indexes = Object.fromEntries(
+    install.tables.flatMap((t) =>
+      t.indexes.map((i) => [
+        `index:${qualifiedName(t.schema, i.name)}`,
+        unitIdentity("table", t.schema, t.name),
+      ])
+    )
+  )
   return {
+    indexes,
     objects: [
       ...install.tables.map((t) => unitIdentity("table", t.schema, t.name)),
+      ...Object.keys(indexes),
       ...units.filter((u) => u.class !== "grant").map((u) => u.identity),
     ]
       .filter((id) => !ownedByState(id))
@@ -228,8 +244,15 @@ export function installMismatch(
     ...data.plan.flatMap((a) => actionObjects(a, parse)),
     ...plannedGrants,
   ])
+  const differencedObjects = data.differences.flatMap((d) =>
+    differenceObjects(d.path)
+  )
+  // Index of an install table: a difference names it through its table
   const differenced = new Set([
-    ...data.differences.flatMap((d) => differenceObjects(d.path)),
+    ...differencedObjects,
+    ...Object.entries(expected.indexes)
+      .filter(([, table]) => differencedObjects.includes(table))
+      .map(([index]) => index),
     ...differencedGrants,
   ])
   const grants = new Set(expected.grants)

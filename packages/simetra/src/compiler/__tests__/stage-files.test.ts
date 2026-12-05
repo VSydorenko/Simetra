@@ -122,7 +122,9 @@ describe("stage 1: files", () => {
       "public.audit_log",
       "public.contract",
       "public.sales_order",
-      // Outbox сигналів платформи — у кожному проєкті.
+      // Таблиці платформи — у кожному проєкті: нумерація й outbox сигналів.
+      "simetra.number_counters",
+      "simetra.numbers",
       "simetra.signal_outbox",
     ])
   })

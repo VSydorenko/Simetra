@@ -604,9 +604,12 @@ describe("stage 3: physical snapshot", () => {
       "order_description_id_idx",
       "order_description_search_idx",
     ])
-    // Поруч — лише outbox сигналів платформи, що є в кожному проєкті.
+    // Поруч — лише таблиці платформи, що є в кожному проєкті: нумерація й
+    // outbox сигналів.
     expect(physical.tables.map((t) => t.name)).toEqual([
       "order",
+      "number_counters",
+      "numbers",
       "signal_outbox",
     ])
   })

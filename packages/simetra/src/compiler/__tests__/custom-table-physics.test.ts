@@ -359,6 +359,8 @@ describe("CustomTable physics round-trip", () => {
             "role_grant",
             "source_role",
             "signal_outbox",
+            "number_counters",
+            "numbers",
             "storage_usage",
             "storage_quota",
             "storage_pending",

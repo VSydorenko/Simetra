@@ -78,10 +78,12 @@ async function compileWith(
 async function order(entries: Record<string, unknown>): Promise<string[]> {
   const result = await compileWith(entries)
   expectClean(result, { allow: ["rights.scope-kind-unread"] })
-  // Outbox сигналів і функція порожності `RichText` є в кожному проєкті; їх
-  // звіряють signal-outbox.test.ts і platform-layer.test.ts.
+  // Outbox сигналів, таблиці нумерації й функція порожності `RichText` є в
+  // кожному проєкті; їх звіряють signal-outbox.test.ts і platform-layer.test.ts.
   const outbox = new Set([
     `table:${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`,
+    "table:simetra.number_counters",
+    "table:simetra.numbers",
     ...result
       .model!.sqlUnits.filter(
         (u) =>
@@ -1035,8 +1037,11 @@ describe("creation order", () => {
       stock: "enabled",
       stock_totals: "enabled",
       stock_turnovers_month: "enabled",
-      // Outbox сигналів платформи — у кожному проєкті (спека профілю
-      // `postgres` §5.1).
+      // Таблиці платформи — у кожному проєкті: outbox сигналів (спека профілю
+      // `postgres` §5.1) і нумерація (нумерація §5.2: реєстр з RLS без
+      // політик, лічильник без RLS).
+      number_counters: "off",
+      numbers: "enabled",
       signal_outbox: "enabled",
     })
   })

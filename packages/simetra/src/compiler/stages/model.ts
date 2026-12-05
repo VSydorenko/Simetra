@@ -58,6 +58,7 @@ import { sha256HexSync } from "../sha256"
 import { rightsAdminTables } from "../rights/admin-tables"
 import { invitationKinds } from "../rights/invitations"
 import { identitiesTable } from "../platform/identities"
+import { numberingTables } from "../platform/numbering-tables"
 import { signalOutboxTable } from "../platform/outbox"
 import { storageTables } from "../platform/storage-tables"
 import {
@@ -440,6 +441,7 @@ export function buildModel(
           invitationKinds(objects, references, project).length > 0
         ),
         signalOutboxTable(),
+        ...numberingTables(),
         ...storageTables(objects),
       ].sort(bySchemaAndName),
     },

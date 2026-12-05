@@ -39,10 +39,12 @@ const unitOf = (sql: string) => {
 
 describe("platformInstall", () => {
   it.each(DATABASE_PROVIDERS)(
-    "%s: holds the signal outbox table and every unit of its generator",
+    "%s: holds the platform tables and every unit of the outbox generator",
     async (provider) => {
       const install = await platformInstall(provider)
       expect(install.tables.map((t) => [t.schema, t.name])).toEqual([
+        ["simetra", "number_counters"],
+        ["simetra", "numbers"],
         [SIGNAL_OUTBOX.schema, SIGNAL_OUTBOX.name],
       ])
       const identities = new Set(install.units.map((u) => u.identity))
@@ -63,7 +65,10 @@ describe("platformInstall", () => {
       const outbox = catalogFromSnapshot({
         tables: [...install.tables],
         enumTypes: [],
-      }).tables[0]!
+      }).tables.find(
+        (t) =>
+          t.schema === SIGNAL_OUTBOX.schema && t.name === SIGNAL_OUTBOX.name
+      )!
       expect([outbox.schema, outbox.name]).toEqual([
         SIGNAL_OUTBOX.schema,
         SIGNAL_OUTBOX.name,
