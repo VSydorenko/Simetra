@@ -1029,6 +1029,12 @@ describe("messages catalog", () => {
     ],
     ["rights.platform-action", { action: "acceptInvitation" }, "error"],
     ["rights.invitations-unused", {}, "warning"],
+    ["rights.invitation-set-function", { scopeKind: "org" }, "error"],
+    [
+      "rights.invitation-issuer-dimension",
+      { role: "RegionIssuer", catalog: "OrgMember", dimension: "region" },
+      "warning",
+    ],
     ["rights.root-create-author", { object: "Organization" }, "error"],
     [
       "rights.root-creator-no-admin",

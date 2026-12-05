@@ -1194,6 +1194,32 @@ export function rightsAdminReadingMembers(): Layer {
   }
 }
 
+export const MEMBER_OWN_EDITOR_ID = uuid(9770)
+
+/**
+ * Суд видавця запрошення (спека запрошень §5): власність `OrgMember` за
+ * користувачем рядка й `MemberOwnEditor` — `read` усіх рядків членства, а
+ * `update` лише власного. Окремий шар: власність `OrgMember` інші тести не
+ * бачать.
+ */
+export function memberOwnEditor(): Layer {
+  const member = objects(["Catalog", "OrgMember"])
+  return {
+    [MEMBER_FILE]: { ownership: ["user"] },
+    [ROLE_FILE("MemberOwnEditor")]: role(
+      MEMBER_OWN_EDITOR_ID,
+      "MemberOwnEditor",
+      { scopeKind: "org" },
+      {
+        grants: [
+          grant(member, ["read"], "any"),
+          grant(member, ["update"], "own"),
+        ],
+      }
+    ),
+  }
+}
+
 export const MEMBER_CREATOR_ID = uuid(6747)
 
 /**

@@ -197,6 +197,8 @@ export const COMPILER_RULES = [
   "rights.root-creator-subscription",
   "rights.platform-action",
   "rights.invitations-unused",
+  "rights.invitation-set-function",
+  "rights.invitation-issuer-dimension",
   "rights.invitation-subscription",
   "rights.root-create-author",
   "rights.root-creator-no-admin",
@@ -555,7 +557,11 @@ export interface Diagnostic {
  * «Користувачі»), — валідна модель без створення тенанта. Сума лінивих полів
  * понад бюджет картки (`attribute.lazy-over-budget`) — межа, а не порушення:
  * реальні значення зазвичай далекі від `maxBytes`, а картку понад бюджет
- * сервер відхиляє явною відмовою, не обрізаючи (спека П4-B Рд26).
+ * сервер відхиляє явною відмовою, не обрізаючи (спека П4-B Рд26). Роль з
+ * `update` довідника членства лише через вимір-функцію
+ * (`rights.invitation-issuer-dimension`) — теж валідна модель: видавати
+ * запрошення може інша роль, а відмову `issuer` дає прийняття (спека
+ * запрошень §8).
  */
 const WARNING_RULES: ReadonlySet<RuleCode> = new Set<RuleCode>([
   "physical.reserved-word",
@@ -571,6 +577,7 @@ const WARNING_RULES: ReadonlySet<RuleCode> = new Set<RuleCode>([
   "rights.scope-kind-unread",
   "project.self-sign-up",
   "rights.invitations-unused",
+  "rights.invitation-issuer-dimension",
   "project.self-sign-up-stale",
   "rights.root-creator-no-admin",
   "rights.root-creator-unreachable",

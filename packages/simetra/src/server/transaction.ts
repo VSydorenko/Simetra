@@ -993,6 +993,7 @@ const acceptAnswerSchema = z.discriminatedUnion("outcome", [
       "expired",
       "member-gone",
       "changed",
+      "issuer",
       "already-member",
     ]),
   }),
