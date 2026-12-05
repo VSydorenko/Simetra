@@ -657,24 +657,48 @@ function actorPending(): string {
 }
 
 /**
- * Ключ `max-holders` — пара (роль, скоуп): «носіїв ролі на скоупі могло
- * побільшати» (спека прав §7). md5, бо первинний ключ черги
- * `(xid, kind, scope_kind_id, key)` без `scope`: голий id ролі злив би два
- * скоупи однієї ролі в одній транзакції й перевірено було б лише один. Склейка
- * `роль::text || скоуп::text` однозначна: обидва — текст uuid сталої довжини.
+ * Ключ `max-holders` — роль і значення рівня: «носіїв ролі R на значенні V
+ * могло побільшати» (спека прав §7); значення рівня — скоуп, а для
+ * контейнерної ролі — пара (скоуп, контейнер), інакше контейнер понад межу
+ * відмовляв би новим носіям в інших контейнерах скоупу. md5, бо первинний
+ * ключ черги `(xid, kind, scope_kind_id, key)` без `scope`: голий id ролі злив
+ * би два скоупи однієї ролі в одній транзакції й перевірено було б лише один.
+ * Склейка `роль || скоуп || контейнер` однозначна: роль і скоуп — текст uuid
+ * сталої довжини, а контейнер — останній (`''` замість `NULL`, і в ролі без
+ * контейнера). `container` — уже текстовий вираз (`containerPart`), без
+ * нього ключ дорівнює ключу з порожнім контейнером.
  */
-function maxHoldersKey(role: string, scope: string): string {
-  return `md5(${role}::text || ${scope}::text)::uuid`
+function maxHoldersKey(
+  role: string,
+  scope: string,
+  container?: string
+): string {
+  return `md5(${role}::text || ${scope}::text${container === undefined ? "" : ` || ${container}`})::uuid`
+}
+
+/**
+ * Частина контейнера ключа `max-holders` для рядка призначень: контейнер — лише
+ * в контейнерних обмежених ролей; без них рівень частини не має.
+ */
+function containerPart(
+  capped: readonly CappedRole[],
+  archetype: string,
+  container: string
+): string | undefined {
+  const byContainer = capped.filter((role) => role.byContainer)
+  return byContainer.length === 0
+    ? undefined
+    : `CASE WHEN ${archetype} IN (${cappedIds(byContainer)}) THEN coalesce(${container}::text, '') ELSE '' END`
 }
 
 /**
  * Ключ `max-holders` від тригера призначень (спека прав §7): новий образ, що
  * став дієвим прямим рядком обмеженої ролі, — вставка, зняття позначки чи
  * зміна архетипу, суб'єкта, контейнера чи скоупу; кастомної ролі на архетипі
- * це теж стосується (`customRole` → `NULL`). Ключ — пара (архетип рядка,
- * новий скоуп). Зняття, позначка й незмінений носій ключа не ставлять:
- * значення рівня, уже понад межу, лишається виправним. Порівняння NULL-безпечне: `<>` на порожньому
- * контейнері мовчки пропустив би ключ.
+ * це теж стосується (`customRole` → `NULL`). Ключ — архетип рядка й нове
+ * значення рівня (`maxHoldersKey`). Зняття, позначка й незмінений носій ключа
+ * не ставлять: значення рівня, уже понад межу, лишається виправним. Порівняння
+ * NULL-безпечне: `<>` на порожньому контейнері мовчки пропустив би ключ.
  */
 function maxHoldersPending(
   config: CatalogTable,
@@ -695,11 +719,12 @@ function maxHoldersPending(
     column(table, R.container, style),
     ...(config.scope === undefined ? [] : [config.scope]),
   ].map((name) => `o.${q(name)} IS NOT DISTINCT FROM r.${q(name)}`)
+  const archetype = `r.${q(config.archetype!)}`
   const unchanged = before
     ? ` AND NOT EXISTS (SELECT 1 FROM old_rows o WHERE ${same.join(" AND ")} AND ${holder("o")})`
     : ""
   return [
-    `SELECT 'max-holders'::text, ${maxHoldersKey(`r.${q(config.archetype!)}`, scope)}, ${kind}, ${scope}, 0 FROM new_rows r WHERE ${holder("r")} AND r.${q(config.archetype!)} IN (${cappedIds(capped)})${unchanged}`,
+    `SELECT 'max-holders'::text, ${maxHoldersKey(archetype, scope, containerPart(capped, archetype, `r.${q(column(table, R.container, style))}`))}, ${kind}, ${scope}, 0 FROM new_rows r WHERE ${holder("r")} AND ${archetype} IN (${cappedIds(capped)})${unchanged}`,
   ]
 }
 
@@ -1079,12 +1104,13 @@ function catalogCheck(
 
 /**
  * Межа `maxHolders` (спека прав §7): різних дієвих носіїв ролі ключа на
- * значенні рівня — скоуп ключа, а для контейнерної ролі ще й
- * контейнер — не більше за межу. Контейнер рядка ролі рівня скоупу значення
- * рівня не ділить: інакше носій з контейнером обійшов би межу скоупу. Судить
- * лише роль ключа: інша роль понад межу (межу знижено в метаданих) не
- * блокує носіїв цієї. Звуження до скоупу й ролі — до агрегації, а не перебором
- * тенантів. Режим обслуговування перевірку не знімає: межу не обходить жоден
+ * значенні рівня ключа — скоуп, а для контейнерної ролі ще й контейнер — не
+ * більше за межу. Значення рівня вибирає сам перерахований ключ носія, тож
+ * групування за контейнером не потрібне. Контейнер рядка ролі рівня скоупу
+ * значення рівня не ділить: інакше носій з контейнером обійшов би межу
+ * скоупу. Судить лише роль і значення рівня ключа: інша роль чи інший
+ * контейнер понад межу (межу знижено в метаданих) не блокує нових носіїв
+ * цього. Звуження до скоупу — до агрегації, а не перебором тенантів. Режим обслуговування перевірку не знімає: межу не обходить жоден
  * шлях запису.
  */
 function maxHoldersSql(
@@ -1102,9 +1128,9 @@ function maxHoldersSql(
     .join(", ")
   return [
     `IF EXISTS (SELECT 1 FROM (${effectiveHolderRows(catalog, contracts, physical, style, { container: true })}) h`,
-    `  JOIN (VALUES ${limits}) l(role_id, max_holders, by_container) ON l.role_id = h.archetype AND ${maxHoldersKey("l.role_id", "v_pending.scope")} = v_pending.key`,
-    "  WHERE h.scope = v_pending.scope",
-    "  GROUP BY h.archetype, l.max_holders, CASE WHEN l.by_container THEN h.container END",
+    `  JOIN (VALUES ${limits}) l(role_id, max_holders, by_container) ON l.role_id = h.archetype`,
+    `  WHERE h.scope = v_pending.scope AND ${maxHoldersKey("l.role_id", "v_pending.scope", capped.some((role) => role.byContainer) ? "CASE WHEN l.by_container THEN coalesce(h.container::text, '') ELSE '' END" : undefined)} = v_pending.key`,
+    "  GROUP BY l.max_holders",
     "  HAVING count(DISTINCT h.actor) > l.max_holders)",
     `THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.maxHolders)} END IF;`,
   ].join("\n")
@@ -1326,8 +1352,9 @@ function memberEventBody(
   // Користувач з'явився чи змінився (прийняття запрошення пише лише його,
   // рядків призначень не пише) — носіїв могло побільшати лише в обмежених
   // ролей, які член має прямим дієвим призначенням у новому скоупі: ключ
-  // `max-holders` кожної такої пари (роль, скоуп) (спека прав §7). Член без
-  // обмеженої ролі ключа не ставить — чужа роль понад межу його не блокує.
+  // `max-holders` кожної такої ролі на значенні рівня призначення (скоуп, для
+  // контейнерної ролі — і контейнер; спека прав §7). Член без обмеженої ролі
+  // ключа не ставить — чужа роль понад межу його не блокує.
   const grown =
     operation === "UPDATE"
       ? contracts.rightsCatalogs.flatMap((catalog) => {
@@ -1342,7 +1369,7 @@ function memberEventBody(
           const archetype = `a.${q(column(table, R.archetype, style))}`
           return [
             [
-              `SELECT 'max-holders'::text AS kind, ${maxHoldersKey(archetype, `n.${scope}`)} AS key, ${sqlLiteral(member.scopeKindId)}::uuid AS scope_kind_id, n.${scope} AS scope, 0 AS image`,
+              `SELECT 'max-holders'::text AS kind, ${maxHoldersKey(archetype, `n.${scope}`, containerPart(capped, archetype, `a.${q(column(table, R.container, style))}`))} AS key, ${sqlLiteral(member.scopeKindId)}::uuid AS scope_kind_id, n.${scope} AS scope, 0 AS image`,
               `FROM old_rows o JOIN new_rows n ON n.${key} = o.${key}`,
               `JOIN ${ref(catalog.assignments.table)} a ON a.${q(column(table, R.subject, style))} = n.${key} AND a.${q(scopeColumn(table)!)} = n.${scope} AND a.${q(column(table, R.customRole, style))} IS NULL AND NOT a.${q(column(table, DELETION, style))} AND ${archetype} IN (${cappedIds(capped)})`,
               `WHERE n.${user} IS NOT NULL AND (o.${user} IS DISTINCT FROM n.${user} OR o.${scope} IS DISTINCT FROM n.${scope})`,

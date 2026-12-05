@@ -1739,6 +1739,36 @@ describe("rights administration guards", () => {
       }
     })
 
+    // Значення рівня контейнерної ролі — пара (скоуп, контейнер): контейнер
+    // понад межу блокує лише нових носіїв у собі, не в іншому контейнері.
+    it("a container role over its limit in one container blocks only that container", async () => {
+      const client = tx.client()
+      const project = (subject: string, container: string) =>
+        `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype, container) VALUES ('${randomUUID()}', {A}, {${subject}}, '${PROJECT_CAPPED_ID}', {${container}})`
+      await client.query("SAVEPOINT container_over_limit")
+      try {
+        await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+        // `ProjectCapped` (межа 1) на P1 — два дієві носії.
+        await inMaintenance(client, async () => {
+          await client.query(
+            sql("UPDATE public.users SET invalid = true WHERE id = {other}")
+          )
+          await client.query(
+            sql(
+              [project("target@A", "P1"), project("other@A", "P1")].join("; ")
+            )
+          )
+          await client.query(
+            sql("UPDATE public.users SET invalid = false WHERE id = {other}")
+          )
+        })
+        success(await owner(project("editor@A", "P2"), true))
+        refusal(await owner(project("editor@A", "P1"), true), MAX)
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT container_over_limit")
+      }
+    })
+
     // Одна роль у двох скоупах однієї транзакції — два ключі: голий id ролі
     // злив би їх у черзі, і другий скоуп лишився б без перевірки.
     it("the same capped role in two scopes of one transaction is judged per scope", async () => {

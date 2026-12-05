@@ -1973,6 +1973,7 @@ describe("rights guard maxHolders", () => {
       level: ORG,
       roles: [ORG_CAPPED_ID, ORG_CAPPED_PAIR_ID, PROJECT_CAPPED_ID],
       sameScope: " AND o.org_id IS NOT DISTINCT FROM r.org_id",
+      container: ` || CASE WHEN r.archetype IN ('${PROJECT_CAPPED_ID}'::uuid) THEN coalesce(r.container::text, '') ELSE '' END`,
     },
     {
       table: "global_role_assignments",
@@ -1980,17 +1981,18 @@ describe("rights guard maxHolders", () => {
       level: ZERO,
       roles: [GLOBAL_CAPPED_ID],
       sameScope: "",
+      container: "",
     },
   ])(
-    "queues the pair of role and new scope of a row that became an effective direct capped holder ($table)",
-    ({ table, scope, level, roles, sameScope }) => {
+    "queues the role and new level value of a row that became an effective direct capped holder ($table)",
+    ({ table, scope, level, roles, sameScope, container }) => {
       const [insert, update, remove] = queueOf(capped, table, "simetra_rights")
       const holder = (alias: string) =>
         `${alias}.custom_role IS NULL AND NOT ${alias}.deletion_mark`
       const ids = roles.map((id) => `'${id}'::uuid`).join(", ")
-      // Ключ — пара (архетип, скоуп): носіїв могло побільшати лише в ролі
-      // рядка на його скоупі.
-      const arm = `${MAX(`md5(r.archetype::text || ${scope}::text)::uuid, ${level}, ${scope}, 0`)} FROM new_rows r WHERE ${holder("r")} AND r.archetype IN (${ids})`
+      // Ключ — роль і значення рівня рядка: скоуп, а для контейнерної ролі
+      // ще й контейнер.
+      const arm = `${MAX(`md5(r.archetype::text || ${scope}::text${container})::uuid, ${level}, ${scope}, 0`)} FROM new_rows r WHERE ${holder("r")} AND r.archetype IN (${ids})`
       expect(maxArms(insert!)).toEqual([select(arm)])
       // Той самий носій до зміни ключа не ставить: значення рівня понад
       // межу лишається виправним (зняття, позначка, незмінений носій).
@@ -2020,23 +2022,24 @@ describe("rights guard maxHolders", () => {
       // скоупі: член без обмеженої ролі ключа не ставить.
       [
         select(
-          `SELECT 'max-holders'::text AS kind, md5(a.archetype::text || n.org_id::text)::uuid AS key, ${ORG} AS scope_kind_id, n.org_id AS scope, 0 AS image FROM old_rows o JOIN new_rows n ON n.id = o.id JOIN public.org_role_assignments a ON a.subject = n.id AND a.org_id = n.org_id AND a.custom_role IS NULL AND NOT a.deletion_mark AND a.archetype IN ('${ORG_CAPPED_ID}'::uuid, '${ORG_CAPPED_PAIR_ID}'::uuid, '${PROJECT_CAPPED_ID}'::uuid) WHERE n.user_id IS NOT NULL AND (o.user_id IS DISTINCT FROM n.user_id OR o.org_id IS DISTINCT FROM n.org_id)`
+          `SELECT 'max-holders'::text AS kind, md5(a.archetype::text || n.org_id::text || CASE WHEN a.archetype IN ('${PROJECT_CAPPED_ID}'::uuid) THEN coalesce(a.container::text, '') ELSE '' END)::uuid AS key, ${ORG} AS scope_kind_id, n.org_id AS scope, 0 AS image FROM old_rows o JOIN new_rows n ON n.id = o.id JOIN public.org_role_assignments a ON a.subject = n.id AND a.org_id = n.org_id AND a.custom_role IS NULL AND NOT a.deletion_mark AND a.archetype IN ('${ORG_CAPPED_ID}'::uuid, '${ORG_CAPPED_PAIR_ID}'::uuid, '${PROJECT_CAPPED_ID}'::uuid) WHERE n.user_id IS NOT NULL AND (o.user_id IS DISTINCT FROM n.user_id OR o.org_id IS DISTINCT FROM n.org_id)`
         ),
       ],
       [],
     ])
   })
 
-  it("counts distinct effective holders of the key's role per container on COMMIT, in maintenance mode too", () => {
+  it("counts distinct effective holders of the key's role on its level value on COMMIT, in maintenance mode too", () => {
     const count = (
       assignments: string,
       scope: string,
       actor: string,
       join: string,
-      limits: string
+      limits: string,
+      container: string
     ) =>
       tree(
-        `SELECT EXISTS (SELECT 1 FROM (SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype, a.container AS container FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL) h JOIN (VALUES ${limits}) l(role_id, max_holders, by_container) ON l.role_id = h.archetype AND md5(l.role_id::text || v_pending.scope::text)::uuid = v_pending.key WHERE h.scope = v_pending.scope GROUP BY h.archetype, l.max_holders, CASE WHEN l.by_container THEN h.container END HAVING count(DISTINCT h.actor) > l.max_holders)`
+        `SELECT EXISTS (SELECT 1 FROM (SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype, a.container AS container FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL) h JOIN (VALUES ${limits}) l(role_id, max_holders, by_container) ON l.role_id = h.archetype WHERE h.scope = v_pending.scope AND md5(l.role_id::text || v_pending.scope::text${container})::uuid = v_pending.key GROUP BY l.max_holders HAVING count(DISTINCT h.actor) > l.max_holders)`
       )
     const kind = tree("SELECT v_pending.kind = 'max-holders'")
     const checks = maxChecks(unit(capped, CHECK).sql)
@@ -2046,14 +2049,16 @@ describe("rights guard maxHolders", () => {
         ZERO,
         "a.subject",
         "JOIN public.users u ON u.id = a.subject AND NOT u.invalid",
-        `('${GLOBAL_CAPPED_ID}'::uuid, 1, false)`
+        `('${GLOBAL_CAPPED_ID}'::uuid, 1, false)`,
+        ""
       ),
       count(
         "org_role_assignments",
         "a.org_id",
         "m.user_id",
         `JOIN public.org_member m ON m.id = a.subject AND m.org_id = a.org_id ${VALID_USER}`,
-        `('${ORG_CAPPED_ID}'::uuid, 1, false), ('${ORG_CAPPED_PAIR_ID}'::uuid, 2, false), ('${PROJECT_CAPPED_ID}'::uuid, 1, true)`
+        `('${ORG_CAPPED_ID}'::uuid, 1, false), ('${ORG_CAPPED_PAIR_ID}'::uuid, 2, false), ('${PROJECT_CAPPED_ID}'::uuid, 1, true)`,
+        " || CASE WHEN l.by_container THEN coalesce(h.container::text, '') ELSE '' END"
       ),
     ])
     for (const [i, level] of [ZERO, ORG].entries()) {
