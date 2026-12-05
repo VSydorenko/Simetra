@@ -117,23 +117,6 @@
         "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
       }
     },
-    "balanceControl": {
-      "description": "Negative-balance control at posting; allowed only on a Balance register.",
-      "type": "object",
-      "properties": {
-        "resources": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Logical names of resources whose balance is controlled."
-        }
-      },
-      "required": [
-        "resources"
-      ],
-      "additionalProperties": false
-    },
     "publicRead": {
       "description": "API role that may read the object: authenticated users or anonymous visitors. A string opens every row; an object { role, published: true } opens only rows marked published. Absent means no public read.",
       "anyOf": [

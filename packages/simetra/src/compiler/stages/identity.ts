@@ -716,7 +716,6 @@ export function checkIdentity(
       references,
       diagnostics
     )
-    checkBalanceControl(object, references, diagnostics)
     resolveMembershipUser(object, references)
     resolveCustomActionRequires(object, references)
     resolveCustomActionReferences(object, objectsByName, references)
@@ -1196,53 +1195,6 @@ function columnTable(
     }
   }
   return table
-}
-
-/**
- * `balanceControl` регістра називає його ресурси за логічним іменем; як і
- * `scopeColumn`, ім'я резолвиться тут і потрапляє в індекс посилань, щоб
- * перейменування ресурсу не зламало налаштування мовчки.
- */
-function checkBalanceControl(
-  object: ParsedObject,
-  references: ResolvedReference[],
-  diagnostics: Diagnostic[]
-) {
-  const { balanceControl, resources } = object.data as {
-    balanceControl?: { resources: string[] }
-    resources?: Element[]
-  }
-  if (balanceControl === undefined) return
-  const seen = new Set<string>()
-  balanceControl.resources.forEach((name, index) => {
-    const pointer = `/balanceControl/resources/${index}`
-    // Повтор не пише друге посилання: індекс має одну дугу на ресурс, а
-    // скаржимося на повтор, не на першу появу.
-    if (seen.has(name)) {
-      diagnostics.push(
-        diagnostic("register.balance-control-duplicate", object.file, pointer, {
-          name,
-        })
-      )
-      return
-    }
-    seen.add(name)
-    const resource = (resources ?? []).find((r) => r.name === name)
-    if (resource === undefined) {
-      diagnostics.push(
-        diagnostic("register.balance-control-resource", object.file, pointer, {
-          name,
-        })
-      )
-      return
-    }
-    if (typeof resource.id !== "string" || object.id === undefined) return
-    references.push({
-      from: { file: object.file, pointer, objectId: object.id },
-      to: { kind: "Element", id: resource.id },
-      role: "register.balanceControl",
-    })
-  })
 }
 
 /** Елемент усередині об'єкта, на який можна послатися у виразі за іменем. */

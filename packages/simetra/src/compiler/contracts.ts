@@ -99,8 +99,6 @@ export interface PostingContract {
     source: "query" | "constructor"
     function: QualifiedName
   }[]
-  /** Фізичні імена ресурсів; за `registerId`. */
-  balanceControl: { registerId: string; resources: string[] }[]
 }
 
 export interface VirtualTableContract {
@@ -171,7 +169,6 @@ export interface RegisterContract {
   virtualTables: VirtualTableContract[]
   /** Перераховує й звіряє обидві похідні таблиці. */
   totalsMaintenance?: { recalculate: QualifiedName; verify: QualifiedName }
-  balanceControl?: { resources: string[] }
 }
 
 /**
@@ -1189,9 +1186,6 @@ export function buildContracts(
     .filter(isRegister)
     .map((register) => registerContract(register, physical, style, timezone))
     .sort((a, b) => compareStrings(a.registerId, b.registerId))
-  const controlById = new Map(
-    registers.map((r) => [r.registerId, r.balanceControl?.resources])
-  )
 
   const posting = objects
     .filter((object) => postsMovements(object.kind, object.data))
@@ -1213,10 +1207,6 @@ export function buildContracts(
         requiredOnPost: requiredOnPost(document, physical, elementChecks),
         immutability: immutability(document, table, physical),
         movements,
-        balanceControl: movements.flatMap(({ registerId }) => {
-          const resources = controlById.get(registerId)
-          return resources === undefined ? [] : [{ registerId, resources }]
-        }),
       }
     })
     .sort((a, b) => compareStrings(a.documentId, b.documentId))
@@ -1799,7 +1789,6 @@ function registerContract(
     dimensions: Attribute[]
     resources: Attribute[]
     attributes: Attribute[]
-    balanceControl?: { resources: string[] }
   }
   const columnsOf = (attributes: readonly Attribute[]): PhysicalColumn[] => {
     const ids = new Set(attributes.map((a) => a.id))
@@ -1863,15 +1852,6 @@ function registerContract(
 
   const totals = derivedTableOf(physical, id, "totals")
   const turnoversMonth = derivedTableOf(physical, id, "turnoversMonth")
-  const balanceControl =
-    data.balanceControl === undefined
-      ? undefined
-      : {
-          resources: data.balanceControl.resources.map((name) => {
-            const resource = must(data.resources.find((r) => r.name === name))
-            return must(columnsOf([resource])[0]).name
-          }),
-        }
   return {
     registerId: id,
     movements: { schema: table.schema, name: table.name },
@@ -1921,7 +1901,6 @@ function registerContract(
     ...(maintainsDerivedTables(keys)
       ? { totalsMaintenance: totalsFunctions(table) }
       : {}),
-    ...(balanceControl === undefined ? {} : { balanceControl }),
   }
 }
 

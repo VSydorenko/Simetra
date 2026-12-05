@@ -1178,14 +1178,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Вираз мусить компілюватися через new RegExp(pattern, "u") і не містити іменованих груп, \\p{...}, \\k<...>, \\b та \\B: Postgres читає їх інакше або не знає.',
     },
   },
-  "register.balance-control-type": {
-    en: () => "balanceControl is allowed only on a Balance register",
-    uk: () => "balanceControl дозволений лише для регістра залишків (Balance)",
-    hint: {
-      en: "A Turnover register keeps no balances to control.",
-      uk: "Регістр типу Turnover не веде залишків, тож контролювати нічого.",
-    },
-  },
   "customTable.column-type": {
     en: (p) =>
       `Field "${p.field}" does not fit the column type form (logical type, PgEnum or Raw)`,
@@ -2148,22 +2140,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Qualify the marker as <Kind>.<Name>, for example ${String(p.candidates).split(", ")[0]}.`,
       uk: (p) =>
         `Кваліфікуйте маркер як <Kind>.<Name>, наприклад ${String(p.candidates).split(", ")[0]}.`,
-    },
-  },
-  "register.balance-control-resource": {
-    en: (p) => `Register has no resource "${p.name}"`,
-    uk: (p) => `У регістрі немає ресурсу "${p.name}"`,
-    hint: {
-      en: "balanceControl lists logical names of the register's resources.",
-      uk: "balanceControl перелічує логічні імена ресурсів регістра.",
-    },
-  },
-  "register.balance-control-duplicate": {
-    en: (p) => `Resource "${p.name}" is already listed in balanceControl`,
-    uk: (p) => `Ресурс "${p.name}" уже є в balanceControl`,
-    hint: {
-      en: "List each resource once.",
-      uk: "Перелічіть кожен ресурс один раз.",
     },
   },
   "posting.field-unknown": {

@@ -572,7 +572,6 @@ export function kitchenSink(): Map<string, string> {
     publicRead: "authenticated",
     registerType: "Balance",
     recorderTypes: [ref("Document", "Sale")],
-    balanceControl: { resources: ["qty"] },
     // Регістр накопичення пишуть лише рухи: кастомна дія без ефектів.
     customActions: customActions("read", [], false),
     // Регістр мапить доступ лише на свій вимір (спека прав §5.2): шлях — на об'єктах.

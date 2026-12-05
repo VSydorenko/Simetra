@@ -87,8 +87,6 @@ export const COMPILER_RULES = [
   "reference.ambiguous",
   "customTable.column-unknown",
   "customTable.index-derived-column",
-  "register.balance-control-resource",
-  "register.balance-control-duplicate",
   "posting.field-unknown",
   "posting.register-field-unknown",
   "posting.tabular-section-unknown",

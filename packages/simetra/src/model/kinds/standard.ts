@@ -120,7 +120,6 @@ export type ReferenceRole =
   /** Реквізит довідника в `membership.user`. */
   | "catalog.membershipUser"
   | "register.recorder"
-  | "register.balanceControl"
   | "document.registerMovement"
   | "posting.register"
   | "posting.registerField"
