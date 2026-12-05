@@ -26,12 +26,10 @@ export interface DataWriter {
    *
    * With `baseValues` — the value of each field of `values` when the edit
    * began — their bases go as `expectedValues` (a concurrent change of
-   * another field is kept). On a free key with no mutation in the journal
-   * only the fields that differ from their base are sent, and an update
-   * with no changed field settles `{ ok: true }` without the transport;
-   * otherwise every given field is sent, with the value of an earlier
-   * queued update of the key as its base, and only the check below judges
-   * it. The bases are checked before the attempt against
+   * another field is kept). Every given field is sent, even one equal to
+   * its base, and the update settles `{ ok: true }` only from the server's
+   * answer to its own `run`; an earlier queued update of the key gives the
+   * base of the fields it carries. The bases are checked before the attempt against
    * the confirmed row; when the stored row is not confirmed — missing,
    * removed, hidden, marked stale by a version epoch switch or a newer known
    * version, of another epoch, or no current epoch is known yet (after

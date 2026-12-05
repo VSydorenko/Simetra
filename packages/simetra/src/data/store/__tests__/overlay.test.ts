@@ -1303,15 +1303,15 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
   const conflict = { code: "command.conflict", reason: "fields" }
   const unread = { code: "command.unavailable" }
 
-  it("sends only the changed fields with their cells as expectedValues; a foreign change of another field survives", async () => {
+  it("sends the given fields with their cells as expectedValues; a foreign change of another field survives", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.fake.edit(TASK, K, { notes: "theirs" })
     const m = h.core.update(
       TASK,
       K,
-      { title: "a", notes: "body 1" },
-      { expectedVersion: version, baseValues: { title: "t1", notes: "body 1" } }
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
     )
     expect(await m.settled).toMatchObject({ ok: true })
     expect(ops(h)).toEqual([
@@ -1541,38 +1541,67 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     await unreadWith(h, m, list)
   })
 
-  it("an update equal to its base settles ok without a run and leaves no mutation (І5)", async () => {
+  it("an update equal to its base still runs: ok only from the server's answer to its own run (І5)", async () => {
     const h = harness()
-    const { card, seen, version } = await mounted(h)
-    const before = seen.seen.length
+    const { card, version } = await mounted(h)
     const m = h.core.update(
       TASK,
       K,
       { title: "t1" },
       { expectedVersion: version, baseValues: { title: "t1" } }
     )
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    let early: unknown
+    void m.settled.then((r) => (early = r))
+    expect(h.inspect.mutations()).toMatchObject([{ id: m.id }])
+    expect(early).toBeUndefined()
+    expect(await m.settled).toMatchObject({
+      ok: true,
+      rows: [{ values: { title: "t1" } }],
+    })
+    expect(h.port.runs).toBe(1)
+    expect(ops(h)[0]).toMatchObject({
+      values: { title: "t1" },
+      expectedValues: { title: "t1" },
+    })
     await settle()
-    expect(h.port.runs).toBe(0)
     expect(h.inspect.mutations()).toEqual([])
-    expect(seen.seen.length).toBe(before)
     expect(rowOf(card)).not.toHaveProperty("mutation")
   })
 
-  it("beforeWrite: an update equal to its base settles ok without a run too (І5)", async () => {
-    const h = beforeWrite()
-    const { version } = await mounted(h)
-    h.fake.edit(TASK, K, { notes: "theirs" })
-    const m = h.core.update(
-      TASK,
-      K,
-      { title: "t1", notes: "body 1" },
-      { expectedVersion: version, baseValues: { title: "t1", notes: "body 1" } }
-    )
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
-    await settle()
-    expect(h.port.runs).toBe(0)
-    expect(h.fake.row(TASK, K)!.values.notes).toBe("theirs")
+  it("beforeWrite: a revert to the base runs with the checked row's version; over a foreign change — honest conflict (І5)", async () => {
+    for (const foreign of [false, true]) {
+      const h = beforeWrite()
+      const { version } = await mounted(h)
+      const theirs = foreign ? h.fake.edit(TASK, K, { notes: "theirs" }) : 0
+      const m = h.core.update(
+        TASK,
+        K,
+        { title: "t1", notes: "body 1" },
+        {
+          expectedVersion: version,
+          baseValues: { title: "t1", notes: "body 1" },
+        }
+      )
+      if (!foreign) {
+        expect(await m.settled).toMatchObject({ ok: true })
+        expect(h.port.runs).toBe(1)
+        expect(ops(h)[0]).toMatchObject({
+          expectedVersion: version,
+          values: { title: "t1", notes: "body 1" },
+        })
+        continue
+      }
+      // Сервер з `beforeWrite` судить версією: відмова `version`, а повтор
+      // версійного шляху бачить розбіжну клітинку `notes`.
+      expect(await m.settled).toMatchObject({
+        ok: false,
+        error: { code: "command.conflict", reason: "version" },
+      })
+      expect(h.port.runs).toBe(1)
+      await settle()
+      expect(h.fake.row(TASK, K)!.version).toBe(theirs)
+      expect(h.fake.row(TASK, K)!.values.notes).toBe("theirs")
+    }
   })
 
   it("two quick edits of one field: the successor's cell is the predecessor's value, not the caller's base (І3)", async () => {
@@ -2004,20 +2033,25 @@ describe("the status of a mutation for a host (Е3, §6.5 «Стан мутац�
     ])
   })
 
-  it("an update equal to its base is settled at once", async () => {
+  it("an update equal to its base is pending until its run answers, then settled", async () => {
     const h = harness()
     const { version } = await mounted(h)
+    h.port.hold = true
     const m = h.core.update(
       TASK,
       K,
       { title: "t1" },
       { expectedVersion: version, baseValues: { title: "t1" } }
     )
-    expect(statusOf(m)).toEqual({
+    expect(statusOf(m)).toMatchObject({ id: m.id, state: "pending" })
+    h.port.release()
+    await m.settled
+    expect(statusOf(m)).toMatchObject({
       id: m.id,
       state: "settled",
-      result: { ok: true, rows: [undefined] },
+      result: { ok: true },
     })
+    expect(h.port.runs).toBe(1)
   })
 })
 
@@ -2239,12 +2273,10 @@ describe("a cancelled predecessor gives no cells (K1, §7.1 «Черга клю�
 })
 
 /*
- * Черга не судить базу проти непідтвердженого значення (§7.1): поле лишає
- * `sent` чи спроба осідає без `run` лише передперевіркою старту проти
- * підтвердженого рядка (R1) або локальним `noop` на вільному ключі без
- * жодного запису журналу (R2).
+ * Хост чує `ok` лише з відповіді сервера на `run` цієї спроби; `run` несе
+ * кожне дане поле; локальна перевірка може лише відмовити (§7.1).
  */
-describe("the queue never judges a base against an unconfirmed value (§7.1, R1/R2)", () => {
+describe("ok only from the attempt's own run, which carries every given field (§7.1)", () => {
   const ops = (h: Harness) =>
     h.port.requests.map((r) => r.operation as Record<string, unknown>)
   const conflict = { code: "command.conflict", reason: "fields" }
@@ -2399,23 +2431,128 @@ describe("the queue never judges a base against an unconfirmed value (§7.1, R1/
     expect(h.port.runs).toBe(1)
   })
 
-  it("a free key with an empty journal: a value equal to the caller's base is a local noop without a run (R2)", async () => {
+  /**
+   * M1 `{ title: "B" }` (base t1): the server commits B, then answers with
+   * `refusal`. Reads are held; `act` acts on M1's row; the 5 s limit of the
+   * confirmation re-read passes, so the key is free and the stored row
+   * still reads t1. M2 then gives `values` back over the base.
+   */
+  async function afterTimedOutReread(
+    refusal: CommandError,
+    act: (m1: RowView) => void,
+    values: Record<string, unknown>
+  ) {
+    vi.useFakeTimers()
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.refuse = refusal
+    holdReads(h.fake)
+    h.fake.edit(TASK, K, { title: "B" })
+    const m1 = h.core.update(
+      TASK,
+      K,
+      { title: "B" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await m1.settled
+    h.port.refuse = undefined
+    await settle()
+    act(rowOf(card))
+    vi.advanceTimersByTime(5_000)
+    await settle()
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    expect(h.inspect.mutations()).toEqual([])
+    const m2 = h.core.update(TASK, K, values, both(version))
+    const result = await m2.settled
+    vi.useRealTimers()
+    return { h, result }
+  }
+
+  it("PA: M1 failed internal, cancelled, re-read timed out — M2 back to the base runs and the server refuses it", async () => {
+    const { h, result } = await afterTimedOutReread(
+      { code: "command.internal" },
+      (m1) => shown(m1).mutation!.cancel!(),
+      { title: "t1" }
+    )
+    expect(result).toMatchObject({ ok: false, error: conflict })
+    expect(h.port.runs).toBe(2)
+    expect(ops(h)[1]).toMatchObject({
+      values: { title: "t1" },
+      expectedValues: { title: "t1" },
+    })
+    expect(h.fake.row(TASK, K)!.values.title).toBe("B")
+  })
+
+  it("PA2: M1 unknown, dismissed, re-read timed out — M2 back to the base runs and the server refuses it", async () => {
+    const { h, result } = await afterTimedOutReread(
+      unknown,
+      (m1) => shown(m1).mutation!.dismiss!(),
+      { title: "t1" }
+    )
+    expect(result).toMatchObject({ ok: false, error: conflict })
+    expect(h.port.runs).toBe(2)
+    expect(h.fake.row(TASK, K)!.values.title).toBe("B")
+  })
+
+  it("PA3: as PA, M2 with another changed field — the run carries title too; nothing is written", async () => {
+    const { h, result } = await afterTimedOutReread(
+      { code: "command.internal" },
+      (m1) => shown(m1).mutation!.cancel!(),
+      { title: "t1", notes: "n" }
+    )
+    expect(result).toMatchObject({ ok: false, error: conflict })
+    expect(ops(h)[1]).toMatchObject({
+      values: { title: "t1", notes: "n" },
+      expectedValues: { title: "t1", notes: "body 1" },
+    })
+    expect(h.fake.row(TASK, K)!.values).toMatchObject({
+      title: "B",
+      notes: "body 1",
+    })
+  })
+
+  it("PB: a key without an owner — M1 committed B and answered internal, cancelled; M2 back to the base gets conflict, not ok", async () => {
+    const h = harness()
+    await mounted(h)
+    seed(h.fake, 2, 2)
+    const loose = key(2)
+    const version = h.fake.row(TASK, loose)!.version
+    h.port.hold = true
+    h.port.refuse = { code: "command.internal" }
+    const m1 = h.core.update(
+      TASK,
+      loose,
+      { title: "B" },
+      { expectedVersion: version, baseValues: { title: "t2" } }
+    )
+    await settle()
+    h.fake.edit(TASK, loose, { title: "B" })
+    h.port.release()
+    await m1.settled
+    h.port.refuse = undefined
+    h.port.hold = false
+    await settle()
+    expect(h.inspect.keyBusy(TASK, loose)).toBe(false)
+    statusSourceOf(m1)!.status().cancel!()
+    const m2 = h.core.update(
+      TASK,
+      loose,
+      { title: "t2" },
+      { expectedVersion: version, baseValues: { title: "t2" } }
+    )
+    expect(await m2.settled).toEqual({ ok: false, error: conflict })
+    expect(h.fake.row(TASK, loose)!.values.title).toBe("B")
+  })
+
+  it("a free key with an empty journal: a revert to the base still runs with every given field", async () => {
     const h = harness()
     const { version } = await mounted(h)
     const m = h.core.update(TASK, K, { title: "t1", notes: "n" }, both(version))
     expect(await m.settled).toMatchObject({ ok: true })
-    expect(Object.keys(ops(h)[0]!.values as object)).toEqual(["notes"])
-    const noop = h.core.update(
-      TASK,
-      K,
-      { title: "t1" },
-      {
-        expectedVersion: version,
-        baseValues: { title: "t1" },
-      }
-    )
-    expect(await noop.settled).toEqual({ ok: true, rows: [undefined] })
-    expect(h.port.runs).toBe(1)
+    expect(ops(h)[0]).toMatchObject({
+      values: { title: "t1", notes: "n" },
+      expectedValues: { title: "t1", notes: "body 1" },
+    })
   })
 })
 
@@ -2425,15 +2562,15 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
   const beforeWrite = () => harness(undefined, { beforeWrite: [TASK] })
   const versionRefusal = { code: "command.conflict", reason: "version" }
 
-  it("a foreign change of another field survives the retry; the retry carries only the changed fields (І4)", async () => {
+  it("a foreign change of another field survives the retry; the retry carries the given fields (І4)", async () => {
     const h = beforeWrite()
     const { card, version } = await mounted(h)
     const theirs = h.fake.edit(TASK, K, { notes: "theirs" })
     const m = h.core.update(
       TASK,
       K,
-      { title: "a", notes: "body 1" },
-      { expectedVersion: version, baseValues: { title: "t1", notes: "body 1" } }
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
     )
     expect(await m.settled).toMatchObject({
       ok: true,

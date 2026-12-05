@@ -84,11 +84,9 @@ export interface UpdateOptions {
   /**
    * The value of each field of `values` when the edit began (its base
    * cell, in the main language); a field without one is a `TypeError`.
-   * With it, on a free key with no journal entry, a field equal to its base
-   * is not sent (a mutation with no changed field settles `{ ok: true }`
-   * without a `run`); otherwise every field is sent and only the start
-   * pre-check judges it (§7.1: the queue never judges a base against an
-   * unconfirmed value). The cells are checked
+   * Every given field is sent, even one equal to its base: only the
+   * server's answer to the attempt's own `run` settles it `ok` (§7.1). The
+   * cells are checked
    * against the confirmed row — or the answer of a re-read by key — before
    * the attempt and go on the wire as `expectedValues`; without a row to
    * check them the attempt settles `failed` without a `run`; a version
@@ -198,13 +196,10 @@ interface JournalEntry {
   /** The write mode: the row view reads the shown values through it. */
   readonly policy: WritePolicy
   /**
-   * The sent fields: all of {@link given}, or — made on a free key with no
-   * journal entry — those that differ from the caller's `baseValues`
-   * (§7.1 «Локальний `noop`»). `undefined` — erased by a purge or `removed`: no `retry`, no start.
+   * The sent fields: every field the caller gave (§7.1). `undefined` —
+   * erased by a purge or `removed`: no `retry`, no start.
    */
   values: Values | undefined
-  /** The values the caller gave. */
-  readonly given: Values
   /** The caller's `baseValues`. */
   readonly baseValues: Values | undefined
   /** The version the caller based the edit on. */
@@ -508,17 +503,6 @@ export function createOverlay(deps: {
       error: new DataError(code),
     })
 
-  /**
-   * A mutation with no changed field (§7.1 «Локальний `noop`»): no `run`.
-   * Only on a free key with no journal entry (R2): then nothing unconfirmed
-   * stands between the caller's base and the row.
-   */
-  const unchanged = (): Mutation =>
-    settledMutation(
-      nextMutationId(),
-      Object.freeze({ ok: true, rows: [undefined] })
-    )
-
   const mutationOfAttempt = (attempt: Attempt): Mutation => {
     const source: MutationStatusSource = {
       status: () => statusOf(attempt),
@@ -604,11 +588,11 @@ export function createOverlay(deps: {
    * pre-check judges; it never decides what is sent.
    */
   function cellsOf(
-    entry: Pick<JournalEntry, "given" | "baseValues" | "before">
+    entry: Pick<JournalEntry, "baseValues" | "before"> & { values: Values }
   ): Map<string, unknown> {
-    const { given, baseValues, before } = entry
+    const { values, baseValues, before } = entry
     const cells = new Map<string, unknown>()
-    for (const field of Object.keys(given)) {
+    for (const field of Object.keys(values)) {
       const carrier = before.find(
         (p) =>
           !p.cancelled &&
@@ -633,13 +617,11 @@ export function createOverlay(deps: {
     for (const entry of queueOf(object, key)?.entries ?? []) {
       // Стартована спроба клітинки вже звірила (`before` порожній).
       if (entry.state !== "queued" || entry.before.length === 0) continue
-      const sent = entry.values
-      if (sent === undefined) continue
+      const values = entry.values
+      if (values === undefined) continue
       // Чи закомітив скасований попередник, знає лише підтверджений рядок:
       // базу судить передперевірка старту, а не цей перерахунок (§7.1).
-      const cells = new Map(
-        [...cellsOf(entry)].filter(([f]) => Object.hasOwn(sent, f))
-      )
+      const cells = cellsOf({ ...entry, values })
       if (sameValues(cells, entry.cells)) continue
       entry.cells = cells
       changed(entry)
@@ -981,8 +963,8 @@ export function createOverlay(deps: {
    * that settles the re-read the cells are checked against the row the
    * re-read answered (not the store, so a key without an owner too). Every
    * cell checked and equal to a row of another version
-   * — the same attempt goes once more with that version and only its
-   * changed fields; otherwise it settles `conflict` with the refusal. The
+   * — the same attempt goes once more with that version and the same
+   * fields; otherwise it settles `conflict` with the refusal. The
    * mutation stays `pending` meanwhile, the attempt holds the key.
    */
   function rebase(entry: JournalEntry, attempt: Attempt, error: CommandError) {
@@ -1411,42 +1393,21 @@ export function createOverlay(deps: {
             p.values !== undefined
         )
         .reverse()
-      const given = Object.freeze({ ...values })
+      // Хост чує `ok` лише з відповіді сервера на `run` цієї спроби, і
+      // `run` несе кожне дане поле (§7.1): поле, рівне базі, теж іде —
+      // чи значення між базою й сервером підтверджене, знає лише сервер.
+      const sent = Object.freeze({ ...values })
       const base = {
-        given,
         baseValues: based ? Object.freeze({ ...baseValues }) : undefined,
         based,
         before,
       }
-      // Черга не судить базу проти непідтвердженого значення (§7.1, R2):
-      // поле, рівне клітинці викликача, не йде на сервер лише на вільному
-      // ключі без жодного запису в журналі. Інакше між базою викликача й
-      // рядком стоїть значення, яке підтвердить лише передперевірка старту
-      // (R1): `unknown`, відмова `internal` чи знята з показу могли
-      // закомітити.
-      const free =
-        queue === undefined ||
-        (queue.busy === undefined && queue.entries.length === 0)
-      const sent: Values =
-        based && free
-          ? Object.freeze(
-              Object.fromEntries(
-                Object.entries(given).filter(
-                  ([f, v]) => !equalValue(v, baseValues[f])
-                )
-              )
-            )
-          : given
-      const cells = new Map(
-        [...cellsOf(base)].filter(([f]) => Object.hasOwn(sent, f))
-      )
+      const cells = cellsOf({ ...base, values: sent })
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
       // сервера (`settled` з `failed`), без журналу й транспорту (§7.1).
       const admitted = judge(object, key, { fresh: sent })
       if (admitted.answer === "refuse" && admitted.condition === "closed")
         return closedMutation(session.closed ?? "disposed")
-      // Мутація без змінених полів журналу не росте: межа її не відмовляє.
-      if (based && Object.keys(sent).length === 0) return unchanged()
       if (admitted.answer === "refuse") return refused("data.journal-full")
       const queued = admitted.answer === "queue"
       const attempt = newAttempt({ object, key })
@@ -1454,7 +1415,7 @@ export function createOverlay(deps: {
         object,
         key,
         policy: "await",
-        values: Object.freeze({ ...sent }),
+        values: sent,
         ...base,
         expectedVersion,
         cells,
