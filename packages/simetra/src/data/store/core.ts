@@ -59,6 +59,7 @@ import {
 } from "./sync/key-queue"
 import { settlePass, type SettleEntry } from "./sync/settle-pass"
 import {
+  addRequirement,
   createTargetState,
   derivedInputChanged,
   inFlight,
@@ -2064,17 +2065,35 @@ export function createCore(options: {
     return due
   }
 
-  // Строк знімка прав (Р2): `rightsAt + I` лише на видимій вкладці, коли
-  // частина не летить (інакше прострочений строк давав би такти з таймером
-  // 0 мс) і сховище не порожнє.
-  function rightsDueAt(): number | undefined {
-    // Вкладка — запит шлюзу для таймера (Р-SK1-8, Р-SK1-9).
+  // Строк знімка прав (§5.7): найраніший зі строку вимоги після `create`
+  // кореня й інтервалу знімка; `interval` — лише інтервал (такт судить строк
+  // вимоги окремо, з її причиною).
+  function rightsDueAt(interval = false): number | undefined {
+    const required = interval ? undefined : rightsRequirementDue()
     const state = services.rights.targetState
-    if (!rightsEnabled || gate.tabHidden() || inFlight(state)) return undefined
-    // Строк запису службової цілі — мить останньої відправки частини.
-    if (state.refreshedAt === undefined) return undefined
-    if (![...objects.values()].some((o) => o.rows.size > 0)) return undefined
-    return state.refreshedAt + limits.revalidateIntervalMs
+    // Інтервал (Р2): `rightsAt + I` лише на видимій вкладці, коли частина не
+    // летить (інакше прострочений строк давав би такти з таймером 0 мс) і
+    // сховище не порожнє. Вкладка — запит шлюзу для таймера (Р-SK1-8, Р-SK1-9).
+    const periodic =
+      !rightsEnabled ||
+      gate.tabHidden() ||
+      inFlight(state) ||
+      // Строк запису службової цілі — мить останньої відправки частини.
+      state.refreshedAt === undefined ||
+      ![...objects.values()].some((o) => o.rows.size > 0)
+        ? undefined
+        : state.refreshedAt + limits.revalidateIntervalMs
+    if (required === undefined) return periodic
+    return periodic === undefined ? required : Math.min(required, periodic)
+  }
+
+  // Власний строк вимоги знімка (Р-338-15) не залежить від вкладки, строку
+  // відправки й сховища. Політ, що стоїть, дає свій наслідок осіданням
+  // (зняття чи повтор), тож строк у польоті лише крутив би таймер 0 мс.
+  function rightsRequirementDue(): number | undefined {
+    const state = services.rights.targetState
+    if (!rightsEnabled || inFlight(state)) return undefined
+    return requirementOf(state, "rights-unconfirmed")?.due
   }
   let lastTickAt: number | undefined
   // Один таймер на ядро (§6.7). Такт — звірка з вікном `0,1 × I`, але без
@@ -2114,7 +2133,10 @@ export function createCore(options: {
       receiver?.tick()
       if (read) lastTickAt = now()
       // Знімок має власний строк; без видимих виглядів пакет несе лише його.
-      const rightsAt = rightsDueAt()
+      // Строк вимоги читає знімок з причиною вимоги, а не інтервалу.
+      const requiredAt = rightsRequirementDue()
+      const required = requiredAt !== undefined && requiredAt <= now()
+      const rightsAt = rightsDueAt(true)
       reconcile(
         { reason: "interval", site: "R2" },
         { minAgeMs },
@@ -2122,11 +2144,12 @@ export function createCore(options: {
         // Строк знімка бере те саме вікно `0,1 × I`, що й вигляди: інакше
         // `refreshedAt` виду трохи раніший за мить відправки знімка розколов би
         // такт.
-        rightsAt !== undefined &&
-          rightsAt <= now() + 0.1 * limits.revalidateIntervalMs
+        required ||
+          (rightsAt !== undefined &&
+            rightsAt <= now() + 0.1 * limits.revalidateIntervalMs)
           ? ["rights"]
           : [],
-        { reason: "interval" }
+        required ? RIGHTS_UNCONFIRMED : { reason: "interval" }
       )
     },
     defects,
@@ -2279,7 +2302,10 @@ export function createCore(options: {
         gate: (entry) =>
           entry.outcome === "discarded-by-epoch" ? "discard" : "apply",
         settleTarget: (settled, result, _evidence, failure) => {
-          settleTarget(target, settled, result, failure, { readFailed: false })
+          settleTarget(target, settled, result, failure, {
+            readFailed: false,
+            settledAt: now(),
+          })
         },
       }
     )
@@ -2336,7 +2362,8 @@ export function createCore(options: {
     )
     if (!isPermit(admitted)) return
     if (!inFlight(services.rights.targetState)) {
-      // Збій частини вже в журналі (`rights-failed`) — повтору немає (Р8).
+      // Збій частини вже в журналі (`rights-failed`) — повтору немає (Р8),
+      // крім вимоги після `create` кореня: її повтор — строк вимоги (§5.2).
       source
         .read([{ type: "rights" }], admitted.flight({ kind: "service" }))
         .catch(() => {})
@@ -2609,6 +2636,21 @@ export function createCore(options: {
     commit: core.commit,
     isStale: (object) => staleObjects.has(object),
     staleClient: (object) => core.staleClient(object),
+    requireRights() {
+      if (!rightsEnabled) return
+      // Епоха осідання — нова: частина `rights`, відправлена до неї, вимоги
+      // не знімає (§5.2 «відправленої не раніше `e`»). Строк — зараз.
+      services.rights.targetState = addRequirement(
+        services.rights.targetState,
+        {
+          kind: "rights-unconfirmed",
+          since: session.epochs.next(),
+          due: now(),
+          attempt: 0,
+        }
+      )
+    },
+    readRights: () => requestRightsFor(RIGHTS_UNCONFIRMED),
     reread(object, key, rereadOptions) {
       rereadKey(writerContext, object, key, rereadOptions).catch(
         (error: unknown) => log({ kind: "listener-failed", error })
@@ -2941,9 +2983,18 @@ export function createCore(options: {
     }
     if (rightsEnabled) {
       const requirements: SyncRequirement[] = []
-      if (rights === undefined)
-        requirements.push({ kind: "rights-unconfirmed" })
       const state = services.rights.targetState
+      // Вимога після `create` кореня стоїть у записі цілі; «знімка ще немає»
+      // — похідна від стану прав. Вид один, тож і рядок один.
+      const stored = requirementOf(state, "rights-unconfirmed")
+      if (stored !== undefined)
+        requirements.push({
+          kind: "rights-unconfirmed",
+          epoch: stored.since,
+          attempt: stored.attempt,
+        })
+      else if (rights === undefined)
+        requirements.push({ kind: "rights-unconfirmed" })
       const flights: SyncFlight[] = inFlight(state)
         ? [
             state.flightEpoch === undefined

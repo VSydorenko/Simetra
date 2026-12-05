@@ -372,6 +372,8 @@ export function settleTarget(
     readonly unconfirmedSince?: number
     /** Цілі, чию вимогу шапки це читання може зняти як чужий політ (рядок 20). */
     readonly covered?: readonly CoveredTarget[]
+    /** Мить осідання службової цілі: строк повтору її вимоги запису. */
+    readonly settledAt?: number
   }
 ): boolean {
   if (context.unconfirmedSince !== undefined && !("part" in s)) {
@@ -423,6 +425,9 @@ export function settleTarget(
       : { sectionRead: context.report.sectionRead }),
     // Читання ТЧ несло шапку власника: доказ рядка 22.
     ...(context.report?.carriedHeader === true ? { carriedHeader: true } : {}),
+    ...(context.settledAt === undefined
+      ? {}
+      : { settledAt: context.settledAt }),
   })
   if ("part" in s) {
     // Службова ціль (Р-SK3-8): ознак реєстру (`status`, `error`, банери) у

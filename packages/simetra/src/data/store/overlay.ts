@@ -380,6 +380,13 @@ export function createOverlay(deps: {
   isStale(object: ObjectName): boolean
   /** A server refusal `stale-client`: `onStaleClient` and a `version` request. */
   staleClient(object: ObjectName): void
+  /**
+   * Inside the settle `commit` of a scope kind root `create`: puts the rights
+   * snapshot requirement on the service target (P4-B §9.3).
+   */
+  requireRights(): void
+  /** Reads the rights snapshot for that requirement; called after the `commit`. */
+  readRights(): void
   /** Re-reads the key by key (`rereadKey`). */
   reread(object: ObjectName, key: Key, options: RereadOptions): void
   log(entry: CoreLogEntry): void
@@ -1094,17 +1101,30 @@ export function createOverlay(deps: {
     answer: Extract<CoreRunResult, { ok: true }> | undefined
   ): ServerRow | undefined {
     // Корінь: тут, до write-back, стане реєстрація винятку бар'єра скоупу R
-    // (§6.2, правило 4), а після нього — вимога знімка прав (§9.3).
+    // (§6.2, правило 4).
     const row = answer?.rows[0]
-    if (answer === undefined || row === undefined) return undefined
-    const skipped = writer.writeBack(
-      entry.object,
-      [row],
-      answer.epoch,
-      attempt.readEpoch,
-      { created: true }
-    )
-    return skipped.length > 0 ? undefined : row
+    const skipped =
+      answer === undefined || row === undefined
+        ? undefined
+        : writer.writeBack(
+            entry.object,
+            [row],
+            answer.epoch,
+            attempt.readEpoch,
+            {
+              created: true,
+            }
+          )
+    // Після write-back, за будь-якого результату — вимога знімка прав (§9.3,
+    // Р-338-11): права на новий корінь чи їхня відсутність приходять лише
+    // знімком. Читання — по виході з `commit`: область запису транспорту не
+    // кличе; на прихованій вкладці таймер не спрацював би, а вимогу шлюз
+    // допускає (§5.2).
+    if (entry.root) {
+      deps.requireRights()
+      outbox.push(() => deps.readRights())
+    }
+    return skipped === undefined || skipped.length > 0 ? undefined : row
   }
 
   /**
