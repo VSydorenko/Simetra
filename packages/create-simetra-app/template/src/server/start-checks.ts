@@ -1,6 +1,6 @@
 import runtimeCatalog from "../../generated/runtime-catalog.json"
 import { authSettings } from "./config"
-import { appMailTransport } from "./mail"
+import { appMailTransport } from "#mail"
 
 /**
  * Відмови старту входу (Р-D5-2): хибне значення Р-D5-1 кидає `authSettings`;

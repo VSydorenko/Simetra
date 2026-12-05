@@ -7,6 +7,7 @@ import {
   type BrowserContext,
   type Page,
 } from "@playwright/test"
+import { VIEW_SELECTORS } from "@simetrajs/designer/testing"
 import { catalogIndex, clientCatalogSchema, type OrderBy } from "simetra/model"
 import { listQuery } from "simetra/ui"
 import clientCatalogJson from "../template/generated/client-catalog.json" with { type: "json" }
@@ -134,11 +135,7 @@ export async function settle(
 ): Promise<void> {
   // Маркери подання (спека «Споживач поза монорепо» §5.5) замість здогадки за
   // таймером: гідратація скінчилась, вибірка готова, записів у дорозі немає
-  await page
-    .locator(
-      'html[data-hydrated] [data-region="list"][data-view-state="ready"][data-writes="idle"]'
-    )
-    .waitFor()
+  await page.locator(VIEW_SELECTORS.listReady).waitFor()
   await expect
     .poll(async () => (await log.flush(), log.calls.length))
     .toBe(expected)

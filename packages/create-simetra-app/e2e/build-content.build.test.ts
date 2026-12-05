@@ -6,10 +6,8 @@ import { join } from "node:path"
 import { randomBytes } from "node:crypto"
 import { appendFile, mkdir, writeFile } from "node:fs/promises"
 import { afterAll, describe, expect, it } from "vitest"
-import { MAIL_CAPTURE_MARKER } from "./mail-capture"
 import {
   copyTemplate,
-  copyTemplateWithMailCapture,
   findNeedles,
   removeCopies,
   viteBuild,
@@ -25,6 +23,14 @@ const SENTINELS = {
   BETTER_AUTH_SECRET: `sentinel-secret-${tag}`,
 }
 
+/**
+ * Ім'я змінної файлового транспорту пошти e2e (`src/server/mail-file.ts`,
+ * Р-Т1-10): літерал переживає мініфікацію, тож за ним видно, що транспорт
+ * потрапив у збірку. Літерал, а не імпорт зі шаблону: мутація імені не має
+ * зробити перевірку сліпою.
+ */
+const MAIL_FILE_VARIABLE = "SIMETRA_TEST_MAIL_FILE"
+
 /** Маркери, яких у production-збірці бути не може. */
 const MARKERS = [
   // рядкова стала `dev-user.mjs`: за нею видно, що скрипт потрапив у збірку
@@ -33,8 +39,7 @@ const MARKERS = [
   "simetra/data/testing",
   "countingTransport",
   "__oracle",
-  // захоплювач пошти e2e (Р-D5-5): лише копія з підміненим `mail.ts`
-  MAIL_CAPTURE_MARKER,
+  MAIL_FILE_VARIABLE,
 ]
 
 /**
@@ -80,7 +85,12 @@ async function leaks(dir: string) {
 describe("production build content", () => {
   it("has no sentinel in the client assets and no marker anywhere", async () => {
     const dir = await copyTemplate("clean")
-    await viteBuild(dir, SENTINELS)
+    // Змінна пошти в оточенні збірки: умова `#mail` за змінною, а не за
+    // режимом Vite, протягла б файловий транспорт і сюди
+    await viteBuild(dir, {
+      ...SENTINELS,
+      [MAIL_FILE_VARIABLE]: join(dir, "mail.jsonl"),
+    })
     expect(await leaks(dir)).toEqual({
       publicSentinels: {},
       markers: {},
@@ -173,10 +183,11 @@ console.log(DEV_USER_MARKER)
     )
   })
 
-  it("the mail capturer is found in a copy with the replaced mail module (negative control)", async () => {
-    const dir = await copyTemplateWithMailCapture("mail-capture")
-    await viteBuild(dir, SENTINELS)
+  it("the e2e build carries the mail file transport (positive control)", async () => {
+    // Режим `e2e` без змінної пошти в оточенні: умову вмикає саме режим
+    const dir = await copyTemplate("e2e-mail")
+    await viteBuild(dir, SENTINELS, "e2e")
     const found = await leaks(dir)
-    expect(Object.values(found.markers).flat()).toContain(MAIL_CAPTURE_MARKER)
+    expect(Object.values(found.markers).flat()).toContain(MAIL_FILE_VARIABLE)
   })
 })

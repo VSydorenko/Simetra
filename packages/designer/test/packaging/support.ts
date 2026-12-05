@@ -139,7 +139,13 @@ export async function installConsumer(
   }
   await writeFile(join(dir, "package.json"), JSON.stringify(manifest))
   if (manager === "npm") {
-    await exec("npm", ["install", "--no-audit", "--no-fund"], { cwd: dir })
+    // Без скриптів життєвого циклу: гейт іде і в job публікації з
+    // `id-token: write`, а дерево залежностей споживача — з реєстру
+    await exec(
+      "npm",
+      ["install", "--ignore-scripts", "--no-audit", "--no-fund"],
+      { cwd: dir }
+    )
   } else {
     await exec("pnpm", ["install"], { cwd: dir, env: consumerEnv() })
   }

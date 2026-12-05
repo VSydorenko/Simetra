@@ -113,7 +113,8 @@ Provenance звіряє `repository.url` маніфесту з репо ворк
 1. `npm login` (з 2FA), `npm whoami`; акаунт — член організації `simetrajs` з
    правом публікації.
 2. На релізному коміті: `pnpm install --frozen-lockfile && pnpm build:packages
-   && pnpm test:packaging && node scripts/release/publish.mts`. npm просить
+   && pnpm test:packaging && node scripts/release/publish.mts`. Гейт пакування
+   потребує запущеного стека postgres (`pnpm db:pg:start`). npm просить
    2FA для кожного пакета; опубліковане раніше пропускається.
 3. npmjs.com → пакет → Settings → Trusted Publisher → GitHub Actions:
    власник і репо з `repository.url`, workflow `publish-packages.yml`,

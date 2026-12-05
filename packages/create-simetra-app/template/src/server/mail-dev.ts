@@ -1,4 +1,4 @@
-import { appMailTransport, type MailMessage, type MailTransport } from "./mail"
+import { appMailTransport, type MailMessage, type MailTransport } from "#mail"
 
 /** Транспорт розробки: лист іде в журнал процесу. У production не вживається. */
 export const devMailTransport: MailTransport = {

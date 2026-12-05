@@ -195,8 +195,13 @@ export async function insertOwnClients(
   })
 }
 
-/** Production-збірка шаблону (`vite build`). */
-export async function buildTemplate(): Promise<void> {
+/**
+ * Production-збірка шаблону: `vite build`, а з `mode: "e2e"` — той самий режим,
+ * що скрипт `build:e2e` шаблону (файловий транспорт пошти за `#mail`).
+ */
+export async function buildTemplate(
+  mode: "production" | "e2e" = "production"
+): Promise<void> {
   const vite = join(
     dirname(
       createRequire(join(TEMPLATE, "package.json")).resolve("vite/package.json")
@@ -204,7 +209,8 @@ export async function buildTemplate(): Promise<void> {
     "bin/vite.js"
   )
   try {
-    await exec(process.execPath, [vite, "build"], {
+    const args = mode === "e2e" ? ["build", "--mode", "e2e"] : ["build"]
+    await exec(process.execPath, [vite, ...args], {
       cwd: TEMPLATE,
       env: { ...process.env, NODE_ENV: "production" },
       maxBuffer: 16 * 1024 * 1024,

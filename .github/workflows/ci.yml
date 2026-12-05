@@ -225,13 +225,16 @@ jobs:
         run: ${{ matrix.run }}
 
   # Гейт пакування: пакує tarball-и так, як їх побачить реєстр, і ставить їх
-  # у тимчасовий проєкт споживача через npm (імпорт ярусів, CLI, MCP)
+  # у тимчасовий проєкт споживача через npm (імпорт ярусів, CLI, MCP). Сценарій
+  # тестового входу (`testing-entry.pack.test.ts`) пише в базу, тож job
+  # піднімає стек postgres тими самими кроками, що job `db`
   packaging:
     needs: changes
     if: needs.changes.outputs.code != 'false' # agent-kit: docs-only
     name: Packaging
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Понад колишні 20 хв — збірка образу стека, його старт і сценарій входу
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Версію pnpm бере з поля packageManager у package.json
@@ -242,6 +245,9 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      # Той самий образ стека, що й у job `db`; спільна дія — і для гейта
+      # публікації (publish-packages.yml), бо гейт там той самий
+      - uses: ./.github/actions/postgres-stack
       - name: Build packages
         run: pnpm build:packages
       - name: Packaging tests

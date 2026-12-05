@@ -91,7 +91,8 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Як job `Packaging` у CI: збірка образу стека, старт і гейт пакування
+    timeout-minutes: 30
     env:
       # Пререліз: автоматичний (після CI) чи ручний із входом `prerelease`
       PRERELEASE: ${{ github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.prerelease) }}
@@ -143,6 +144,13 @@ jobs:
       - name: Build packages
         if: steps.decide.outputs.publish != 'false'
         run: pnpm build:packages
+      # Сценарій тестового входу в гейті пакування пише в базу: стек postgres
+      # тією самою дією, що в CI. Кеш шарів лише читаємо — його пише CI, а
+      # публікація не має витрачати час на експорт
+      - uses: ./.github/actions/postgres-stack
+        if: steps.decide.outputs.publish != 'false'
+        with:
+          cache-to: ""
       # Той самий гейт, що в CI: перевіряє рівно те, що поїде в реєстр
       - name: Packaging tests
         if: steps.decide.outputs.publish != 'false'

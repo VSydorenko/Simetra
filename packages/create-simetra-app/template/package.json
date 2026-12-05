@@ -6,10 +6,15 @@
   "license": "Apache-2.0",
   "type": "module",
   "imports": {
-    "#instrument": "./src/instrument.ts"
+    "#instrument": "./src/instrument.ts",
+    "#mail": {
+      "simetra-e2e": "./src/server/mail-file.ts",
+      "default": "./src/server/mail.ts"
+    }
   },
   "scripts": {
     "build": "vite build",
+    "build:e2e": "vite build --mode e2e",
     "generate": "node scripts/generate-catalogs.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",

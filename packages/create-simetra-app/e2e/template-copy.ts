@@ -1,15 +1,7 @@
 // Копії шаблону для гейтів складу збірки: збірка йде в окремій теці, тож гейти
 // не топчуть `template/.output` і не псують дерево контрольними витоками.
 import { execFile } from "node:child_process"
-import {
-  cp,
-  mkdir,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises"
+import { cp, mkdir, readdir, readFile, rm, stat } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
@@ -46,43 +38,13 @@ export async function copyTemplate(label: string): Promise<string> {
 }
 
 /**
- * Копія шаблону з підміненим `src/server/mail.ts` (Р-D5-5): модуль повертає
- * захоплювач пошти e2e, файл якого лежить у копії поруч. Збірка D7 вмикає
- * захоплювач лише так — у `src/**` шаблону гілки на це немає.
+ * Збірка копії. `mode` — режим Vite: `e2e` — той самий режим, що скрипт
+ * `build:e2e` шаблону (умова `simetra-e2e` підшляху `#mail`).
  */
-export async function copyTemplateWithMailCapture(
-  label: string
-): Promise<string> {
-  const dir = await copyTemplate(label)
-  await cp(
-    join(PACKAGE, "e2e/mail-capture.ts"),
-    join(dir, "src/server/mail-capture.ts")
-  )
-  await writeFile(
-    join(dir, "src/server/mail.ts"),
-    `import { mailCapture } from "./mail-capture"
-
-export interface MailMessage {
-  to: string
-  subject: string
-  text: string
-}
-
-export interface MailTransport {
-  send(message: MailMessage): Promise<void>
-}
-
-export function appMailTransport(): MailTransport | undefined {
-  return mailCapture()
-}
-`
-  )
-  return dir
-}
-
 export async function viteBuild(
   dir: string,
-  env: Record<string, string> = {}
+  env: Record<string, string> = {},
+  mode: "production" | "e2e" = "production"
 ): Promise<void> {
   const vite = join(
     dirname(
@@ -91,7 +53,8 @@ export async function viteBuild(
     "bin/vite.js"
   )
   try {
-    await exec(process.execPath, [vite, "build"], {
+    const args = mode === "e2e" ? ["build", "--mode", "e2e"] : ["build"]
+    await exec(process.execPath, [vite, ...args], {
       cwd: dir,
       env: { ...process.env, NODE_ENV: "production", ...env },
       maxBuffer: 64 * 1024 * 1024,
