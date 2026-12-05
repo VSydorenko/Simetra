@@ -1,5 +1,6 @@
 import {
   CommandFailure,
+  READ_LIMIT_MAX,
   keysetFilter,
   type Filter,
   type OrderBy,
@@ -267,8 +268,10 @@ export async function fetchPage(
  * row the core still holds comes back as a marker, resolved to the held row
  * (`ServerRow.marker`). A page that holds more keys than `pageSize` (an own
  * `create` put first, §6.5) reads as many rows as it holds, so the rows it
- * pushed past the page stay read in place. A page cut by the response budget (`more`) goes on
- * from its last row in the next round. The rows come per page, in the order
+ * pushed past the page stay read in place. One query asks for at most
+ * `READ_LIMIT_MAX` rows: a page cut by that limit or by the response budget
+ * (`more`) goes on from its last row in the next round, with the `known` of
+ * its keys not yet read. The rows come per page, in the order
  * of `pages`; a `from` page starts strictly after its cursor, the cursor row
  * is the caller's to confirm. `undefined` once `token` is invalid.
  */
@@ -294,18 +297,22 @@ export async function rereadPages(
   )
   let open = pages.map((_, i) => i)
   while (open.length > 0) {
-    const snapshots = open.map((i) => known(pages[i]!.keys))
+    // Продовження сторінки несе `known` лише ще не прочитаних її ключів.
+    const snapshots = open.map((i) => {
+      const read = new Set(rows[i]!.map((row) => row.key))
+      return known(pages[i]!.keys.filter((key) => !read.has(key)))
+    })
+    // Сторінка з власним `create` попереду може бути більшою за межу
+    // одного запиту: її дочитує наступний раунд від останнього рядка.
+    const limits = open.map((i) =>
+      Math.min(READ_LIMIT_MAX, sizes[i]! - rows[i]!.length)
+    )
     const { items } = await source.read(
       open.map((i, at) => {
         const snapshot = snapshots[at]
         return {
           type: "query",
-          query: pageQuery(
-            form,
-            "after",
-            cursors[i],
-            sizes[i]! - rows[i]!.length
-          ),
+          query: pageQuery(form, "after", cursors[i], limits[at]!),
           ...(snapshot === undefined ? {} : { known: snapshot.known }),
         }
       })
@@ -320,11 +327,12 @@ export async function rereadPages(
       const got = rowsOf(o.entry, item.rows.rows, item.epoch, snapshots[at])
       rows[i]!.push(...got)
       const tail = got.at(-1)
-      // Без `more` чи порожня відповідь — сторінка прочитана; обрізану
-      // бюджетом продовжує keyset від її останнього рядка.
+      // Порожня відповідь чи неповна без `more` — сторінка прочитана;
+      // обрізану бюджетом чи межею запиту продовжує keyset від її
+      // останнього рядка.
       if (
         tail !== undefined &&
-        item.rows.more === true &&
+        (item.rows.more === true || got.length >= limits[at]!) &&
         rows[i]!.length < sizes[i]!
       ) {
         cursors[i] = cursorOf(orderBy, keyName, tail.values)
