@@ -1,6 +1,7 @@
 // Фікстура e2e: тегована база прогону з ознакою `simetra.environment =
 // 'development'` рівня бази, `db-setup`, `seed`, двоє користувачів Better Auth
-// з різними власними рядками `Client`, production-збірка шаблону й сервер
+// з різними власними рядками `Client`, production-збірка шаблону в режимі Vite
+// `e2e` (відмінний лише `#mail`, умова `simetra-e2e`) і сервер
 // `node-server` на 127.0.0.1. Усе піднімає один воркерний `app`; збірку він бере
 // з метаданих проєкту Playwright (шов #210: нові ноги — рядки матриці).
 import { test as base } from "@playwright/test"
@@ -152,8 +153,9 @@ async function run(
 
 /**
  * Збірка шаблону: цільова ноги `build` матриці; поки є лише production. Режим
- * Vite — `e2e` (`build:e2e`): production-збірка, у якій `#mail` веде на
- * файловий транспорт, тож лист коду входу читає скринька тесту.
+ * Vite — `e2e` (`build:e2e`): production-збірка, від якої відмінний лише
+ * `#mail` (умова `simetra-e2e`): він веде на файловий транспорт, тож лист коду
+ * входу читає скринька тесту.
  */
 async function build(kind: string): Promise<void> {
   if (kind !== "production")
@@ -161,7 +163,7 @@ async function build(kind: string): Promise<void> {
   await buildTemplate("e2e")
 }
 
-/** Id Server Function з маніфесту production-збірки: `<sha256>` за іменем експорту. */
+/** Id Server Function з маніфесту збірки `e2e`: `<sha256>` за іменем експорту. */
 function functionIds(): Record<string, string> {
   const ids: Record<string, string> = {}
   const walk = (dir: string): void => {
