@@ -36,6 +36,7 @@ import {
   hasSessionUser,
   hasVisibleUsers,
   param,
+  rightsUserOf,
   userOf,
   uuidLiteral,
   type AnalysisScope,
@@ -303,7 +304,9 @@ function branch(
  * `restrictive` (AND) і хоч один `permissive` (OR) з `has_right AND
  * carrier_match`. `NULL` у `WHERE` — не видно, як у політики.
  */
-function visibility(rows: readonly ExplainRow[]): string {
+function visibility(
+  rows: readonly Pick<ExplainRow, "kind" | "hasRight" | "carrierMatch">[]
+): string {
   const restrictive = rows
     .filter((r) => r.kind === "restrictive")
     .map((r) => `(${r.carrierMatch})`)
@@ -428,6 +431,72 @@ function explainRows(
   return rows
 }
 
+/** Контракти суду «користувач має `update` на рядку» (`subjectUpdatesRow`). */
+export type SubjectRowContracts = Pick<
+  ExplainContracts,
+  "accessDimensions" | "membership" | "users"
+>
+
+/**
+ * «Користувач `user` (SQL-вираз) має `update` на рядку `rowId` основної
+ * таблиці об'єкта» — третя частина суду видавця на прийнятті запрошення
+ * (спека запрошень §5, «Суд видавця»): те, що ядро видачі судить замком рядка під
+ * RLS і `rightsCheck` з `dml` `update`, для іншого користувача. Рендери ті
+ * самі, що в пояснення для `p_user`: предикати — `rightsPredicates` дії
+ * `action` (мітка `update` контракту команди), права — `rights_detail_of`,
+ * множини носіїв — варіанти `_of`; межа — множина скоупів, яку судить і
+ * `scope_update`, і межа читання. Публічне читання й читання опублікованих —
+ * політики `SELECT`, права запису вони не дають, тож їхніх рядків немає.
+ * Дослівна функція виміру чи множини скоупів іншого користувача не знає: її
+ * умова — `NULL`, і `EXISTS` дає FALSE (fail-closed). Вираз — строго
+ * логічний, тож `IF NOT …` відмовляє й на невідомому. Лише для таблиць без
+ * межі «Користувачів» (`readBoundaries`): її рендер не відтворює, тож
+ * таблиця самих «Користувачів» — внутрішня помилка, а не мовчазний дозвіл.
+ */
+export function subjectUpdatesRow(
+  contracts: SubjectRowContracts,
+  access: AccessContract,
+  rights: RightsContract,
+  main: ObjectTable,
+  action: string,
+  user: string,
+  rowId: string
+): string {
+  if (access.users)
+    throw new Error(`internal: ${qualified(main)} has a users boundary`)
+  const subject: Subject = {
+    user,
+    valid: rightsUserOf(user, contracts).user,
+    granted: call(F.detailOf, [user]),
+    sets: "of",
+  }
+  const dimensions = new Map(
+    contracts.accessDimensions.map((d) => [uuidLiteral(d.dimensionId), d])
+  )
+  const { scope } = access
+  const rows: Pick<ExplainRow, "kind" | "hasRight" | "carrierMatch">[] = [
+    ...(scope === undefined
+      ? []
+      : [
+          {
+            kind: "restrictive" as const,
+            hasRight: "TRUE",
+            carrierMatch: scopeSetMatch(
+              contracts,
+              scope,
+              row(scope.carrier),
+              subject
+            ),
+          },
+        ]),
+    ...rightsPredicates(rights, action, main, main, "update").map((predicate) =>
+      predicateMatch(predicate, rights, dimensions, subject, action)
+    ),
+  ]
+  const key = must(rootFamilyKey(main, main))
+  return `EXISTS (SELECT 1 FROM ${qualified(main)} r WHERE ${row(key)} = ${rowId} AND ${visibility(rows)})`
+}
+
 /**
  * Умови будівника публічного читання для `subject`: `validUser` — дійсність
  * його користувача, як `current_user_id()` у політиці; умови рядка — над
@@ -460,14 +529,27 @@ function predicateRow(
   dimensions: ReadonlyMap<string, ExplainContracts["accessDimensions"][number]>,
   subject: Subject
 ): ExplainRow {
+  return {
+    policy,
+    ...predicateMatch(predicate, rights, dimensions, subject, "read"),
+  }
+}
+
+/** Рядок предиката без імені політики: предикат дії `action`. */
+function predicateMatch(
+  predicate: RightsPredicate,
+  rights: RightsContract,
+  dimensions: ReadonlyMap<string, ExplainContracts["accessDimensions"][number]>,
+  subject: Subject,
+  action: string
+): Omit<ExplainRow, "policy"> {
   const grants = predicate.conditions.filter(isGrant)
   if (grants.length !== 1) throw new Error("internal: one grant per predicate")
   const grant = must(grants[0])
-  const filter = grantFilter(predicate, grant, rights)
+  const filter = grantFilter(predicate, grant, rights, action)
   const mine = predicate.conditions.filter((c) => !isGrant(c))
   const { inner } = extentOf(predicate)
   return {
-    policy,
     kind: "permissive",
     extent: typeof inner === "string" ? inner : "dimension",
     hasRight: `EXISTS (SELECT 1 FROM ${subject.granted} g WHERE ${filter})`,
@@ -519,12 +601,14 @@ const isGrant = (condition: PredicateCondition) =>
  * читає функція множини політики: скоуплений об'єкт — рядки рівня
  * скоупу зі скоупом рядка (`rights_any`/`own`/`dim`), контейнерний предикат —
  * рядки рівня контейнера з контейнером рядка (`rights_container`),
- * нескоуплений — будь-які рядки, крім контейнерних (`has_right`).
+ * нескоуплений — будь-які рядки, крім контейнерних (`has_right`). `action` —
+ * дія предиката: та сама, з якою його побудував `rightsPredicates`.
  */
 function grantFilter(
   predicate: RightsPredicate,
   grant: PredicateCondition,
-  rights: RightsContract
+  rights: RightsContract,
+  action: string
 ): string {
   const { inner, container } = extentOf(predicate)
   const [name, dimension] =
@@ -538,7 +622,7 @@ function grantFilter(
       : container
         ? `g.level = 'container' AND g.container = ${row(column)}`
         : `g.level = 'scope' AND g.scope = ${row(column)}`
-  return `${level} AND g.object = ${sqlLiteral(rights.kindLabel)} AND g.action = 'read' AND g.extent = ${sqlLiteral(name)} AND g.dimension_id IS NOT DISTINCT FROM ${dimension}`
+  return `${level} AND g.object = ${sqlLiteral(rights.kindLabel)} AND g.action = ${sqlLiteral(action)} AND g.extent = ${sqlLiteral(name)} AND g.dimension_id IS NOT DISTINCT FROM ${dimension}`
 }
 
 /** Обсяг предиката без контейнера й чи це предикат у контейнері. */
@@ -600,7 +684,7 @@ function carrierMatch(
  * лише поточного користувача. Викликач — та сама множина, що в межі RLS.
  */
 function scopeSetMatch(
-  contracts: ExplainContracts,
+  contracts: Pick<ExplainContracts, "membership">,
   scope: NonNullable<AccessContract["scope"]>,
   column: string,
   subject: Subject

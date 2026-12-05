@@ -168,7 +168,18 @@ export function userOf(
   fn: QualifiedName,
   contracts: RightsFunctionContracts
 ): RightsUser {
-  const p = param(fn, "p_user")
+  return rightsUserOf(param(fn, "p_user"), contracts)
+}
+
+/**
+ * Користувач SQL-виразу `p` (не поточний) — ядро `userOf`: та сама умова
+ * дійсності й ті самі варіанти множин `_of`, тож суд над видавцем запрошення
+ * не має другої форми «дійсного користувача».
+ */
+export function rightsUserOf(
+  p: string,
+  contracts: Pick<RightsFunctionContracts, "users">
+): RightsUser {
   const { users } = contracts
   const key = users === undefined ? "" : `u.${quoteIdent(users.keyColumn)}`
   return {
@@ -2301,12 +2312,9 @@ export function analysisGate(
           label,
           `${globalScope(request)} AND g.level = 'global'`
         )
-      : scopeAdministerRights(
-          label,
-          catalog.level.scopeKindId,
-          request.scope,
-          `${request.kind} = ${uuidLiteral(catalog.level.scopeKindId)}`
-        )
+      : scopeAdministerRights(label, catalog.level.scopeKindId, request.scope, {
+          guard: `${request.kind} = ${uuidLiteral(catalog.level.scopeKindId)}`,
+        })
   })
   if (arms.length === 0) return "false"
   return `(${arms.join("\nOR ")})`
@@ -2315,14 +2323,25 @@ export function analysisGate(
 /**
  * Рука гейта `administerRights` одного довідника призначень (спека прав §5.1):
  * власні права актора — функцією фактів, тож правами початку транзакції.
- * `label` — мітка довідника, `level` — умова над рядком прав `g`.
+ * `label` — мітка довідника, `level` — умова над рядком прав `g`. `subject`
+ * (SQL-вираз користувача) замінює права актора живими правами цього
+ * користувача — тілом `rights_detail_of`: дію й мітку рядка рука фільтрує
+ * сама, тож повні права дають ту саму відповідь, що й пара.
  */
-function administerRightsArm(label: string, level: string): string {
+function administerRightsArm(
+  label: string,
+  level: string,
+  subject?: string
+): string {
   const object = sqlLiteral(label)
+  const rows =
+    subject === undefined
+      ? call(RIGHTS_FUNCTIONS.minePair, ["'administerRights'", object])
+      : call(RIGHTS_FUNCTIONS.detailOf, [subject])
   return [
     `EXISTS (`,
     `  SELECT 1`,
-    `  FROM ${call(RIGHTS_FUNCTIONS.minePair, ["'administerRights'", object])} g`,
+    `  FROM ${rows} g`,
     `  WHERE g.action = 'administerRights'`,
     `    AND g.object = ${object}`,
     `    AND ${level}`,
@@ -2335,18 +2354,22 @@ function administerRightsArm(label: string, level: string): string {
  * `scopeKindId` у скоупі `scope` (SQL-вираз) — одна форма для гейта аналізу,
  * ядра видачі запрошення й функції запису запрошення: розбіжність дала б
  * видачу тому, хто журналу не читає, чи навпаки. `guard` — умова запиту
- * перед рівнем (вид скоупу запиту гейта аналізу).
+ * перед рівнем (вид скоупу запиту гейта аналізу). `subject` — чиї права:
+ * типово факти актора (права початку транзакції), а SQL-вираз користувача —
+ * його живі права (суд видавця на прийнятті запрошення, спека запрошень §5).
  */
 export function scopeAdministerRights(
   label: string,
   scopeKindId: string,
   scope: string,
-  guard?: string
+  options: { guard?: string; subject?: string } = {}
 ): string {
+  const { guard, subject } = options
   const kind = uuidLiteral(scopeKindId)
   return administerRightsArm(
     label,
-    `${guard === undefined ? "" : `${guard} AND `}g.level = 'scope' AND g.level_id = ${kind} AND g.scope = ${scope}`
+    `${guard === undefined ? "" : `${guard} AND `}g.level = 'scope' AND g.level_id = ${kind} AND g.scope = ${scope}`,
+    subject
   )
 }
 

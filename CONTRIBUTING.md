@@ -61,11 +61,14 @@ naming the source and its licence; a modified copy says so:
 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) in the format described there, or
 extend the existing entry with the new files.
 
-**Clean-room only.** Code under GPL, LGPL, AGPL, BSL, FSL, PolyForm, SSPL or a
-proprietary licence is never copied: learn from its documentation and
-observable behaviour, and do not reproduce its code structure. Do not read
-NocoBase code at all — its licence forbids building low-code platforms on it.
-For Directus and OES Enterprise, use public documentation only.
+**Clean-room only.** Code under GPL, LGPL, AGPL, BSL, FSL, PolyForm, SSPL, a
+source-available or a proprietary licence is never copied. Its public source,
+documentation and observable behaviour may be read to learn patterns (for
+example Odoo, ERPNext, Directus, OES Enterprise): describe what you learned in
+your own words, never quote its code and do not reproduce its code structure.
+Simetra builds the pattern on its own stack (Postgres, Node), not as a port.
+Do not read NocoBase code at all — its licence forbids building low-code
+platforms on it.
 
 ## Dependencies
 

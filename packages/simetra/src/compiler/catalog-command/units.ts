@@ -117,6 +117,7 @@ export interface CatalogCommandInput {
     | "membership"
     | "rightsCatalogs"
     | "assignmentSources"
+    | "accessDimensions"
   >
   /**
    * Види скоупу: корінь і функція гранту творцю (спека П4 §6.13), запрошення
@@ -245,7 +246,15 @@ export function buildCatalogCommandUnits(
     // Прийняття (спека запрошень §5) — теж одна функція на проєкт, гілка
     // на кожен вид; кличе її T3 у власній транзакції команди.
     const accept = invitationAcceptFunction(
-      invitations.map((i) => i.facts),
+      invitations.map(({ member, facts }) => ({
+        ...facts,
+        member: {
+          access: must(accessByTable.get(relation(member.table))),
+          rights: must(rightsById.get(member.objectId)),
+          main: member.table,
+          updateAction: member.actions.update,
+        },
+      })),
       contracts,
       input.physical,
       input.attributeCase

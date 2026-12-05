@@ -44,9 +44,15 @@ export async function packWorkspace(): Promise<{
   simetra: string
   designer: string
 }> {
-  const out = await tempDir("simetra-pack-")
-  for (const dir of Object.values(PACKAGES)) {
-    await exec("pnpm", ["pack", "--pack-destination", out], { cwd: dir })
+  // Публікація пакує один раз і ганяє гейт на цих самих байтах, які потім
+  // піде публікувати окремий job: без перепакування, бо друге пакування могло б
+  // дати інші байти, ніж ті, що перевірено
+  const prepacked = process.env.SIMETRA_PACKED_DIR
+  const out = prepacked ?? (await tempDir("simetra-pack-"))
+  if (!prepacked) {
+    for (const dir of Object.values(PACKAGES)) {
+      await exec("pnpm", ["pack", "--pack-destination", out], { cwd: dir })
+    }
   }
   const tarballs = await readdir(out)
   const find = (prefix: string): string => {
