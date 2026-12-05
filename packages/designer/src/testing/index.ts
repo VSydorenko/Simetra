@@ -29,6 +29,7 @@ export {
   type TestSessionCookie,
   type TestUser,
 } from "./identity"
+export { createTestMailbox, type TestMail, type TestMailbox } from "./mailbox"
 export { addMember } from "./member"
 export {
   createTestRuntime,
