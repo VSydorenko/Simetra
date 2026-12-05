@@ -385,6 +385,12 @@ export function createOverlay(deps: {
    * snapshot requirement on the service target (P4-B §9.3).
    */
   requireRights(): void
+  /**
+   * Inside the settle `commit` of a scope kind root `create` whose answer
+   * carries the root id R, before its write-back: registers the barrier
+   * exception for the pairs of scope R (P4-B §6.2 rule 4).
+   */
+  exceptRoot(scope: Key): void
   /** Reads the rights snapshot for that requirement; called after the `commit`. */
   readRights(): void
   /** Re-reads the key by key (`rereadKey`). */
@@ -1100,9 +1106,11 @@ export function createOverlay(deps: {
     attempt: Attempt,
     answer: Extract<CoreRunResult, { ok: true }> | undefined
   ): ServerRow | undefined {
-    // Корінь: тут, до write-back, стане реєстрація винятку бар'єра скоупу R
-    // (§6.2, правило 4).
     const row = answer?.rows[0]
+    // Корінь з відомим id: виняток бар'єра скоупу R — до write-back, щоб
+    // рядок R не судив знімок, у якого R ще немає (§6.2, правило 4). Ключ
+    // винятку — id кореня з відповіді, не вид скоупу.
+    if (entry.root && row !== undefined) deps.exceptRoot(row.key)
     const skipped =
       answer === undefined || row === undefined
         ? undefined

@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CatalogEntry, RightsRow, RightsSnapshot } from "simetra/model"
+import type { ServerPort } from "../source"
 import {
   SCOPE_KIND_ID,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { coreInternals, type CoreSession } from "../core"
 import type { FakeSource } from "../testing/fake-source"
-import type { ViewSpec } from "../types"
+import type { ServerRow, ViewSpec } from "../types"
 import {
   ORG,
   S,
@@ -1331,6 +1332,225 @@ describe("a change of the user", () => {
     await settle()
     expect(changed).not.toHaveBeenCalled()
     expect(core.rights()?.snapshot.scopeSets).toHaveLength(1)
+  })
+})
+
+describe("the root create exception (§6.2 rule 4, І9)", () => {
+  // Корінь виду скоупу: його скоуп — власний id, тож R — id з відповіді.
+  const orgRoot: CatalogEntry = {
+    ...org,
+    rootCreate: true,
+    rights: catalogRights(),
+  }
+  /** Read rights on both objects in these scopes; the scope sets are theirs. */
+  const scopes = (...of: string[]) =>
+    snapshotOf(
+      of.flatMap((scope) => [
+        readRow(scope),
+        readRow(scope, { object: "organization" }),
+      ]),
+      of
+    )
+
+  /**
+   * The first snapshot (S, T) applied, rows of T in the store: the root
+   * `T` and a task in T; `run` waits for `port.release` when `port.hold`.
+   */
+  async function opened() {
+    const port: { hold: boolean; release: () => void } = {
+      hold: false,
+      release: () => {},
+    }
+    const h = setup({
+      rightsSnapshot: true,
+      objects: [taskR, orgRoot],
+      // Власний запис фейк відповідає лише з епохою версій.
+      epoch: "e".repeat(64),
+      server: (fake): ServerPort => ({
+        read: (items) => fake.server.read(items),
+        run: async (request) => {
+          if (port.hold)
+            await new Promise<void>((resolve) => (port.release = resolve))
+          return fake.server.run(request)
+        },
+      }),
+    })
+    grant(h.fake, scopes(S, T))
+    await firstSnapshot(h.core)
+    h.fake.insert(ORG, { ref: T })
+    h.fake.insert(TASK, taskValues(2, { org: T }))
+    // Власний рядок кореня тримає склад вигляду `full` коренів (Р-338-10).
+    watch(h.core.view({ kind: "full", object: ORG }))
+    watch(h.core.view(card(2)))
+    await settle()
+    expect(orgsOf(h.core).get(T)).toBeDefined()
+    expect(rowsOf(h.core).get(key(2))).toBeDefined()
+    return { ...h, port }
+  }
+  type Opened = Awaited<ReturnType<typeof opened>>
+
+  const orgsOf = (core: CoreSession) =>
+    coreInternals(core).objects.get(ORG)!.rows
+
+  /** Creates the root; R is the id of its answer row. */
+  async function createRoot(h: Opened): Promise<string> {
+    const result = await h.core.create(ORG, {}).settled
+    await settle()
+    expect(result.ok).toBe(true)
+    const row = (result as { rows: readonly (ServerRow | undefined)[] }).rows[0]
+    expect(row).toBeDefined()
+    return row!.key
+  }
+
+  /** A task of R read into the store after the settle (a child pair of R). */
+  async function childOf(h: Opened, r: string) {
+    h.fake.insert(TASK, taskValues(3, { org: r }))
+    const child = h.core.view(card(3))
+    watch(child)
+    await settle()
+    expect(rowsOf(h.core).get(key(3))?.scope).toBe(r)
+    return child
+  }
+
+  /**
+   * A snapshot part sent before the settle (held), then the root create and
+   * a child of R: the stale part's answer comes with `stale`.
+   */
+  async function staleBeforeSettle(h: Opened, stale: RightsSnapshot) {
+    h.fake.holdRights = true
+    h.core.requestRights()
+    await settle()
+    const r = await createRoot(h)
+    const child = await childOf(h, r)
+    grant(h.fake, stale)
+    // Відповідь першої частини; частина вимоги осідання йде за нею й чекає.
+    const sent = h.fake.rightsReads.length
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.snapshot).toEqual(stale)
+    expect(h.fake.rightsReads).toHaveLength(sent + 1)
+    return { r, child }
+  }
+
+  it("(а) a snapshot requested before the settle and without R keeps the rows of R", async () => {
+    const h = await opened()
+    const { r, child } = await staleBeforeSettle(h, scopes(S, T))
+    expect(orgsOf(h.core).get(r)).toBeDefined()
+    expect(child.getSnapshot()).toMatchObject({
+      status: "ready",
+      rows: [{ key: key(3) }],
+    })
+  })
+
+  it("(в) the exception is R only: the same snapshot purges another scope of the kind", async () => {
+    const h = await opened()
+    const { r, child } = await staleBeforeSettle(h, scopes(S))
+    expect(orgsOf(h.core).get(T)).toBeUndefined()
+    expect(rowsOf(h.core).get(key(2))).toBeUndefined()
+    expect(orgsOf(h.core).get(r)).toBeDefined()
+    expect(child.getSnapshot()).toMatchObject({
+      status: "ready",
+      rows: [{ key: key(3) }],
+    })
+  })
+
+  it("(б) the first snapshot requested after the settle and without R purges its pairs", async () => {
+    const h = await opened()
+    const { r, child } = await staleBeforeSettle(h, scopes(S, T))
+    grant(h.fake, scopes(S, T))
+    h.fake.releaseRights()
+    await settle()
+    expect(orgsOf(h.core).get(r)).toBeUndefined()
+    expect(rowsOf(h.core).get(key(3))).toBeUndefined()
+    expect(child.getSnapshot()).toMatchObject({
+      status: "purged",
+      reason: "access-changed",
+    })
+    // Пари поза R лишаються.
+    expect(rowsOf(h.core).get(key(2))).toBeDefined()
+  })
+
+  it("(б) a creator without rights: the known confirmation after the settle purges the pairs of R", async () => {
+    const h = await opened()
+    h.fake.holdRights = true
+    const r = await createRoot(h)
+    const child = await childOf(h, r)
+    const applied = h.core.rights()
+    const sent = h.fake.rightsReads.length
+    h.fake.releaseRights()
+    await settle()
+    // Відповідь — підтвердження `known` без нового знімка.
+    expect(h.fake.rightsReads).toHaveLength(sent)
+    expect(h.fake.rightsReads.at(-1)).toBe(applied?.rightsVersion)
+    expect(h.core.rights()?.appliedEpoch).toBe(applied?.appliedEpoch)
+    expect(orgsOf(h.core).get(r)).toBeUndefined()
+    expect(child.getSnapshot()).toMatchObject({
+      status: "purged",
+      reason: "access-changed",
+    })
+    expect(orgsOf(h.core).get(T)).toBeDefined()
+    expect(rowsOf(h.core).get(key(2))).toBeDefined()
+  })
+
+  it("a snapshot after the settle that carries R keeps its rows", async () => {
+    const h = await opened()
+    const { r, child } = await staleBeforeSettle(h, scopes(S, T))
+    grant(h.fake, scopes(S, T, r))
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.snapshot).toEqual(scopes(S, T, r))
+    expect(orgsOf(h.core).get(r)).toBeDefined()
+    expect(child.getSnapshot()).toMatchObject({
+      status: "ready",
+      rows: [{ key: key(3) }],
+    })
+  })
+
+  it("the own row lands though a snapshot without R was applied while run was in flight (registration before write-back)", async () => {
+    const h = await opened()
+    h.port.hold = true
+    h.fake.holdRights = true
+    h.core.requestRights()
+    await settle()
+    const created = h.core.create(ORG, {}).settled
+    await settle()
+    grant(h.fake, scopes(S, T))
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.snapshot).toEqual(scopes(S, T))
+    h.port.release()
+    const result = await created
+    await settle()
+    expect(result.ok).toBe(true)
+    const row = (result as { rows: readonly (ServerRow | undefined)[] }).rows[0]
+    expect(row).toBeDefined()
+    expect(orgsOf(h.core).get(row!.key)).toBeDefined()
+  })
+
+  it("the barrier lets in a read of R started before a snapshot without R", async () => {
+    const h = await opened()
+    h.fake.holdRights = true
+    h.core.requestRights()
+    await settle()
+    const r = await createRoot(h)
+    h.fake.insert(TASK, taskValues(3, { org: r }))
+    h.fake.hold = (read) => read.object === TASK
+    const child = h.core.view(card(3))
+    watch(child)
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    grant(h.fake, scopes(S, T))
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.snapshot).toEqual(scopes(S, T))
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(rowsOf(h.core).get(key(3))?.scope).toBe(r)
+    expect(child.getSnapshot()).toMatchObject({
+      status: "ready",
+      rows: [{ key: key(3) }],
+    })
   })
 })
 

@@ -439,6 +439,8 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
     // До відповіді id немає ніде: ні в сховищі, ні в мутації.
     expect([...rowsOf(h.core, ORG).keys()]).toEqual([])
     expect(Object.keys(m)).toEqual(["id", "settled"])
+    // Знімок вимоги осідання чекає: до нього рядок R тримає виняток бар'єра.
+    h.fake.holdRights = true
     h.port.release()
     const result = await value(m)
     await settle()
@@ -446,6 +448,18 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
     expect(h.fake.row(ORG, id)).toBeDefined()
     expect(keysIn(roots!.handle.getSnapshot().rows)).toEqual([id])
     expect(h.inspect.mutations()).toEqual([])
+    // Членство творця дає R у знімку після осідання (§6.2 правило 4): рядок
+    // лишається й після зняття винятку.
+    const before = snapshotOf([S, T])
+    grant(h.fake, {
+      ...before,
+      scopeSets: [...before.scopeSets, { scopeKind: SCOPE_KIND_ID, scope: id }],
+      rights: [...before.rights, { ...readRow(id), object: "organization" }],
+    })
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.snapshot.scopeSets).toHaveLength(3)
+    expect(keysIn(roots!.handle.getSnapshot().rows)).toEqual([id])
   })
 
   it.each([

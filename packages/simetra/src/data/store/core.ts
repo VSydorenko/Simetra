@@ -1018,12 +1018,20 @@ export function createCore(options: {
   // прохід на хід, тож вигляд, що тримає два звужені об'єкти, читається раз.
   const narrowing = new Set<Subset>()
 
+  // Виняток `create` кореня (§6.2 правило 4): скоуп R → епоха реєстрації.
+  // Один реєстр на прохід і бар'єр: `deniedBy` читає його в мить суду, тож
+  // бар'єр, поставлений до реєстрації R, теж його бачить. Новий скоуп
+  // творця з'являється в `scopeSets` лише зі знімка після осідання, тож до
+  // нього пари R не судяться; ключ — лише R, не вид скоупу.
+  const rootExceptions = new Map<string, number>()
+
   // Пара (скоуп, об'єкт), якої знімок не дозволяє читати (§6.2 правило 4).
   const deniedBy =
     (snapshot: RightsState["snapshot"]) =>
     (object: ObjectName, scope: string | null): boolean => {
       const entry = objects.get(object)?.entry
       return (
+        !(scope !== null && rootExceptions.has(scope)) &&
         entry !== undefined &&
         entry.rights !== undefined &&
         !readAllowed(snapshot, { scope }, entry)
@@ -1142,6 +1150,10 @@ export function createCore(options: {
         return "failed"
       }
       rights = { ...current, rightsVersion }
+      // Підтвердження без заміни теж знімає виняток R: пари R судить той
+      // самий прохід, звужений до них, проти застосованого знімка.
+      const lifted = liftRoots()
+      if (lifted.size > 0) replaceRights(rights, rights, item, lifted)
       return "applied"
     }
     // Інший не-`null` користувач — зміна сесії, а не заміна (Р7): що б не
@@ -1168,6 +1180,8 @@ export function createCore(options: {
       appliedEpoch: session.epochs.next(),
     }
     rights = next
+    // Знятий виняток R судить повний прохід заміни нижче.
+    liftRoots()
     if (!defects.has("rights-no-barrier"))
       session.epochs.setBarrier(barrierOf(next))
     replaceRights(current, next, item)
@@ -1180,14 +1194,32 @@ export function createCore(options: {
     return "applied"
   }
 
+  // Зняття винятку R (§6.2 правило 4): застосована відповідь частини
+  // `rights`, допущеної не раніше реєстрації R, — те саме порівняння, що
+  // знімає вимогу знімка (`start >= since`, §5.2). Повертає зняті скоупи.
+  function liftRoots(): ReadonlySet<string> {
+    const lifted = new Set<string>()
+    const start = rightsFlight?.epoch
+    if (start === undefined) return lifted
+    for (const [scope, since] of rootExceptions) {
+      if (start < since) continue
+      rootExceptions.delete(scope)
+      lifted.add(scope)
+    }
+    return lifted
+  }
+
   // Правило втрати доступу й звуження на заміні знімка (§6.2 правило 4):
   // прохід пар сховища одним `commit`, потім перечитування звужених об'єктів.
   // Перший знімок порівняти нема з чим: звужені — об'єкти частин інших
-  // запитів, що стартували до нього (Р5а).
+  // запитів, що стартували до нього (Р5а). `only` — прохід, звужений до пар
+  // знятих винятків R, на підтвердженні `known`: знімок той самий, тож ні
+  // рядків ТЧ без скоупу, ні звуження, ні відкритих пар.
   function replaceRights(
     prev: RightsState | undefined,
     next: RightsState,
-    item: CoreReadItem
+    item: CoreReadItem,
+    only?: ReadonlySet<string>
   ) {
     rightsPassListener?.()
     const denied = deniedBy(next.snapshot)
@@ -1200,10 +1232,13 @@ export function createCore(options: {
         ? []
         : deniedPairs(
             writerContext,
-            deniedBefore === undefined
-              ? denied
-              : (object, scope) =>
-                  denied(object, scope) && !deniedBefore(object, scope)
+            only !== undefined
+              ? (object, scope) =>
+                  scope !== null && only.has(scope) && denied(object, scope)
+              : deniedBefore === undefined
+                ? denied
+                : (object, scope) =>
+                    denied(object, scope) && !deniedBefore(object, scope)
           )
     // Дефект самотесту: прохід прибирає кожну пару об'єкта, що втратив хоч одну.
     const judged = defects.has("rights-pass-purges-allowed")
@@ -1221,7 +1256,7 @@ export function createCore(options: {
     // втраченої; повертає наступне читання. На причинність сервера (читання
     // після знімка судила RLS) правило не покладається: репліка могла
     // відставати в правах.
-    const headerless = denying.flatMap((o) =>
+    const headerless = (only !== undefined ? [] : denying).flatMap((o) =>
       o.sections
         .owners()
         .filter((owner) =>
@@ -1255,6 +1290,7 @@ export function createCore(options: {
         "rights"
       )
     }
+    if (only !== undefined) return
     if (prev === undefined) {
       firstRights = {
         appliedEpoch: next.appliedEpoch,
@@ -2655,6 +2691,10 @@ export function createCore(options: {
       )
     },
     readRights: () => requestRightsFor(RIGHTS_UNCONFIRMED),
+    exceptRoot(scope) {
+      if (!rightsEnabled) return
+      rootExceptions.set(scope, session.epochs.next())
+    },
     reread(object, key, rereadOptions) {
       rereadKey(writerContext, object, key, rereadOptions).catch(
         (error: unknown) => log({ kind: "listener-failed", error })
