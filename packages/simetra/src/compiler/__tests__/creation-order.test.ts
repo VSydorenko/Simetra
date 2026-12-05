@@ -748,7 +748,7 @@ describe("creation order", () => {
         name: "Invoice",
         physicalName: "invoice",
         kindLabel: "invoice",
-        numberPeriodicity: "Year",
+        numbering: { numberPeriodicity: "Year" },
       },
       [MISC]: `CREATE FUNCTION z.date_trunc(text, timestamp) RETURNS timestamp ${PLPGSQL};`,
     })

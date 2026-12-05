@@ -51,6 +51,7 @@ import {
   type ParsedObject,
 } from "./stages/files"
 import { checkIdentity } from "./stages/identity"
+import { effectiveNumberings } from "./numerators"
 import { checkDeclaredExpressions, checkIntegrity } from "./stages/integrity"
 import {
   accessDimensionContracts,
@@ -216,8 +217,17 @@ export async function runStages(
     loadSqlParser(),
     loadPlpgsqlParser(),
   ])
-  const { stage2, upstream, stage3, sql, declared, derived, calls, policies } =
-    sqlStage(stage1, parse, plpgsql)
+  const {
+    stage2,
+    numberings,
+    upstream,
+    stage3,
+    sql,
+    declared,
+    derived,
+    calls,
+    policies,
+  } = sqlStage(stage1, parse, plpgsql)
   // id є в кожного об'єкта, лише коли стадія 2 чиста; її помилки закривають
   // шлях до вкладення правил і далі, тож порожнє id сюди не доходить.
   const idByFile = new Map(stage1.objects.map((o) => [o.file, o.id ?? ""]))
@@ -397,7 +407,8 @@ export async function runStages(
       stage2.references,
       { ...stage3, physical },
       stage1.project,
-      sql.units
+      sql.units,
+      numberings
     ),
     ...checkDeclaredExpressions(
       stage1.objects,
@@ -1298,6 +1309,7 @@ export async function runStages(
     physical,
     sqlUnits,
     catalogCommands,
+    numberings,
     checkColumns: [...stage3.checkColumns, ...embedded.checkColumns],
     copyColumns: new Map(
       physical.tables.flatMap((table) => {
@@ -1323,7 +1335,8 @@ export async function runStages(
       sources,
       roles,
       projection.rows,
-      rightsCatalogs
+      rightsCatalogs,
+      numberings
     ),
     presentation: buildPresentation(
       stage1.objects,
@@ -1397,7 +1410,12 @@ export function metadataRights(files: ReadonlyMap<string, string>):
   )
     return undefined
   try {
-    const stage3 = buildModel(stage1.objects, stage1.project, stage2.references)
+    const stage3 = buildModel(
+      stage1.objects,
+      stage1.project,
+      stage2.references,
+      effectiveNumberings(stage1.objects, stage2.references)
+    )
     const rights = rightsContracts(
       stage1.objects,
       stage2.references,
@@ -1435,6 +1453,9 @@ export function sqlStage(
     stage1.functionsFiles
   )
   const upstream = [...stage1.diagnostics, ...stage2.diagnostics]
+  // Ефективні нумератори розв'язує стадія 2 (посилання за id): тип колонки
+  // номера читають стадія моделі й усі пізніші читачі стандартних колонок.
+  const numberings = effectiveNumberings(stage1.objects, stage2.references)
   // Стадії 3–4 спираються на резолвлені посилання й наявні id та
   // physicalName, тож на зламаній моделі не запускаються. Стадія 3 бігає до
   // розбору `.sql`: типи рядків таблиць потрібні ідентичності аргументів.
@@ -1445,7 +1466,12 @@ export function sqlStage(
     stage1.project === undefined ||
     hasErrors(upstream.filter((d) => !isRepairError(d)))
       ? undefined
-      : buildModel(stage1.objects, stage1.project, stage2.references)
+      : buildModel(
+          stage1.objects,
+          stage1.project,
+          stage2.references,
+          numberings
+        )
   // Некваліфіковані імена `.sql` беруть схему проєкту, тож без валідного
   // проєкту одиниць немає: його помилку вже названо.
   const sql =
@@ -1507,7 +1533,17 @@ export function sqlStage(
           parse,
           plpgsql,
         })
-  return { stage2, upstream, stage3, sql, declared, derived, calls, policies }
+  return {
+    stage2,
+    numberings,
+    upstream,
+    stage3,
+    sql,
+    declared,
+    derived,
+    calls,
+    policies,
+  }
 }
 
 /**

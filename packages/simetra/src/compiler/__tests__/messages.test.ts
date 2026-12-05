@@ -1111,14 +1111,14 @@ describe("messages catalog", () => {
       "Party (app.party) numbers rows on first write, but counters are not generated yet: the number stays empty"
     )
     expect(d.hint).toBe(
-      "If the object needs no number, set autonumber: false, or codeLength: 0 for a catalog; otherwise the number stays empty until the platform generates counters."
+      "If the object needs no number, set autonumber: false, or numbering: false for a catalog; otherwise the number stays empty until the platform generates counters."
     )
     const uk = localize(d, "uk")
     expect(uk.message).toBe(
       "Party (app.party) нумерує рядки першим записом, але лічильники ще не генеруються: номер лишиться порожнім"
     )
     expect(uk.hint).toBe(
-      "Якщо номер об'єкту не потрібен, задайте autonumber: false, а довіднику — codeLength: 0; інакше номер лишатиметься порожнім, доки платформа не генерує лічильників."
+      "Якщо номер об'єкту не потрібен, задайте autonumber: false, а довіднику — numbering: false; інакше номер лишатиметься порожнім, доки платформа не генерує лічильників."
     )
   })
 

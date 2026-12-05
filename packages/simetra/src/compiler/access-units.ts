@@ -210,7 +210,7 @@ function physicalOf(
 ): string {
   const def = must(
     KIND_REGISTRY[object.kind]
-      .standardColumns(object.data)
+      .standardColumns(object.data, undefined)
       .find((d) => d.logicalName === logicalName)
   )
   return standardColumn(table, def, attributeCase).name

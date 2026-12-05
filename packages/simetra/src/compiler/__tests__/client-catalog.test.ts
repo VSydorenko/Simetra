@@ -192,25 +192,25 @@ describe("presentation of a client entry", () => {
     const files = policyDomain({
       // Довідник без стандартних найменування й коду, зі своїм `description`.
       [PROJECT_CATALOG_FILE]: {
-        codeLength: 0,
+        numbering: false,
         descriptionLength: 0,
         attributes: [custom],
       },
-      [REGION_FILE]: { codeLength: 0, descriptionLength: 100 },
+      [REGION_FILE]: { numbering: false, descriptionLength: 100 },
       // Основне представлення — код; найменування немає.
       [ORGANIZATION_FILE]: {
-        codeLength: 5,
+        numbering: { numberLength: 5 },
         descriptionLength: 0,
         mainPresentation: "Code",
       },
       // Є обидва, основне — код.
       [COMMENT_FILE]: {
-        codeLength: 5,
+        numbering: { numberLength: 5 },
         descriptionLength: 100,
         mainPresentation: "Code",
       },
       // Типове основне — найменування, а його немає: представлення немає.
-      [MEMBER_FILE]: { codeLength: 5, descriptionLength: 0 },
+      [MEMBER_FILE]: { numbering: { numberLength: 5 }, descriptionLength: 0 },
     })
     const client = buildClientCatalog(
       buildRuntimeCatalog(await compiled(files))

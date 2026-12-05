@@ -344,6 +344,10 @@ describe("CustomTable physics round-trip", () => {
     // Далі умовний `publicRead` дістав і `Item` з ТЧ: шапка — колонку
     // `published`, рядки `item_barcodes` — копії `published` і `deletion_mark`
     // шапки з індексами копій (Р-D1-9).
+    // Далі додано нумератор `Orders` фікстури (спільний числовий, 12 цифр) і
+    // його споживачів — довідник `Label`, документ `Receipt`: нові таблиці
+    // `label` і `receipt`; числовий код `Item` у 12 цифр став `bigint`
+    // (Р-К1-3), решта знімка та сама.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -369,7 +373,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "7645d98b51d7ef6acdddf3db175eae2ab0d712ac6fa6438fb04b24b2e92cd40e"
+      "a85bb4a44f50cb8393857d03104d11fc0f018c8b7d19757485a3bc4ecee82245"
     )
   })
 })

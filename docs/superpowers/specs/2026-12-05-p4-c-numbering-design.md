@@ -15,7 +15,7 @@ Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) · ADR: [ADR-0156](../../adr/0
 | Поле | Тип | Типово | Зміст |
 | --- | --- | --- | --- |
 | `kind` | `"Numerator"` | — | літерал виду |
-| `id`, `name`, `title?`, `description?` | як у кожного об'єкта | — | ідентичність — UUID (`AGENTS.md`) |
+| `id`, `name` | як у кожного об'єкта | — | ідентичність — UUID (`AGENTS.md`); `title` і `description` не вводяться, доки немає читача поля (ратчет полів) |
 | `numberType` | `"String"` \| `"Number"` | `"String"` | тип колонки номера |
 | `numberLength` | ціле > 0 | `11` | довжина рядка чи кількість цифр числа; для `Number` — не більше 18 (колонка `integer` до 9 цифр, `bigint` — 10–18) |
 | `numberPeriodicity` | `"None"` \| `"Year"` \| `"Quarter"` \| `"Month"` \| `"Day"` | `"Year"` | період, у якому номер починається знову |

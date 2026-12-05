@@ -27,6 +27,7 @@ import {
 import type { PromoteInput } from "../inputs"
 import { compileInput, refused, refuseSuppliedId } from "../refuse"
 import { objectFiles } from "../target"
+import { resolveNumbering } from "../../numerators"
 import type { OperationResult } from "../types"
 import { cascadeReferences, type PromotedReferences } from "./cascade"
 import { fillStepKind, fillTargetKey, modelFunctions } from "./fill"
@@ -387,11 +388,25 @@ export async function promoteObject(
   }
   const gates = unitGates(files, input, object, settings.data)
   if (gates.length > 0) return refused(files, gates)
+  // Тип колонки номера чи коду задає ефективний нумератор: спільний — об'єкт
+  // `Numerator` моделі, якого назвала чернетка (ще не резолвлена за id).
+  const sharedName = (settings.data as { numerator?: { name: string } })
+    .numerator?.name
+  const promotedNumbering = resolveNumbering(
+    into.kind,
+    settings.data,
+    "",
+    model.objects.find(
+      (x) =>
+        x.name === sharedName &&
+        KIND_REGISTRY[x.kind].numeratorSettings !== undefined
+    )
+  )
   const target: PromotionTarget = {
     kind: into.kind,
     name: into.name,
     data: settings.data,
-    standard: def.standardColumns(settings.data),
+    standard: def.standardColumns(settings.data, promotedNumbering),
     collections: def.columnFields,
   }
 

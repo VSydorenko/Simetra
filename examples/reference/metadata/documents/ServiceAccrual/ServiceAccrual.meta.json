@@ -9,7 +9,10 @@
   "title": {
     "uk": "Нарахування за послуги"
   },
-  "numberPeriodicity": "Year",
+  "numerator": {
+    "kind": "Numerator",
+    "name": "ServiceNumbers"
+  },
   "posting": {
     "movements": [
       {

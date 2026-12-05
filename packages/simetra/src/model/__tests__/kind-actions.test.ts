@@ -134,7 +134,9 @@ describe("conditional publicRead (Р-D1-1, Р-D1-8)", () => {
     publicRead: { role: "anon", published: true },
   })
   const columnNames = (obj: unknown) =>
-    KIND_REGISTRY.Catalog.standardColumns(obj).map((c) => c.logicalName)
+    KIND_REGISTRY.Catalog.standardColumns(obj, undefined).map(
+      (c) => c.logicalName
+    )
 
   it("the schema accepts the string form and the object form, nothing else", () => {
     expect(
@@ -155,9 +157,10 @@ describe("conditional publicRead (Р-D1-1, Р-D1-8)", () => {
   })
 
   it("the column and the actions exist only for the conditional form", () => {
-    const published = KIND_REGISTRY.Catalog.standardColumns(conditional).find(
-      (c) => c.logicalName === "published"
-    )
+    const published = KIND_REGISTRY.Catalog.standardColumns(
+      conditional,
+      undefined
+    ).find((c) => c.logicalName === "published")
     expect(published).toMatchObject({
       physicalName: "published",
       type: { type: "Boolean" },

@@ -95,7 +95,7 @@ metadata, since `plan` refuses a promotion without it
 ```json simetra:promote
 {
   "target": { "name": "Tag" },
-  "into": { "kind": "Catalog", "name": "Tag", "data": { "codeLength": 0 } },
+  "into": { "kind": "Catalog", "name": "Tag", "data": { "numbering": false } },
   "columns": {
     "id": { "to": "standard", "name": "ref" },
     "name": { "to": "standard", "name": "description" }
@@ -113,7 +113,7 @@ says why a mapping is wrong, so read its diagnostics):
   scope carrier), `{to: "attribute", element: {name, ...}}` (an own attribute;
   `collection` is `dimensions` or `resources` only in registers) or
   `{to: "retire"}`. An element carries no `id` or `physicalName`.
-- `into.data` holds the kind's settings (for example `codeLength`); name, kind,
+- `into.data` holds the kind's settings (for example `numbering`); name, kind,
   schema, scope, ids and physical names come from the table and the operation
   and are refused in the input. `tabularSections` lists further adopted tables
   with their own `columns`.

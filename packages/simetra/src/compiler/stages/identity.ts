@@ -995,7 +995,7 @@ function namespacesOf(
   namespaces.push({
     scope: `${object.kind} ${object.name}`,
     styled: true,
-    reserved: style === undefined ? [] : def.standardColumns(data),
+    reserved: style === undefined ? [] : def.standardColumns(data, undefined),
     reservedSections: def.standardTabularSections?.(data) ?? [],
     elements: [...columns, ...sections, ...actions],
   })
@@ -1181,7 +1181,7 @@ function columnTable(
   const def = KIND_REGISTRY[object.kind]
   const data = object.data as Element
   const standard = def
-    .standardColumns(data)
+    .standardColumns(data, undefined)
     .filter((column) => column.polymorphic === undefined)
   if (style === undefined && standard.length > 0) return undefined
   const table = new Map<string, string | undefined>(
@@ -1411,7 +1411,7 @@ function resolveIndexAttributes(
     nameTable(
       ownerId,
       def.columnFields.flatMap((field) => (data[field] as Element[]) ?? []),
-      def.standardColumns(data),
+      def.standardColumns(data, undefined),
       style
     ),
     ""
@@ -1450,7 +1450,7 @@ function resolveSearchFields(
   const table = nameTable(
     object.id,
     def.columnFields.flatMap((field) => (data[field] as Element[]) ?? []),
-    def.standardColumns(data),
+    def.standardColumns(data, undefined),
     style
   )
   const ownerId = object.id
@@ -1602,7 +1602,7 @@ function resolveWhenChanged(
     const table = nameTable(
       target.id,
       def.columnFields.flatMap((field) => (data[field] as Element[]) ?? []),
-      def.standardColumns(data),
+      def.standardColumns(data, undefined),
       style
     )
     spec.whenChanged.forEach((name, index) => {
@@ -1650,7 +1650,7 @@ function resolveMovements(
     def.columnFields.flatMap(
       (field) => (data as Record<string, Element[]>)[field] ?? []
     ),
-    def.standardColumns(data),
+    def.standardColumns(data, undefined),
     style
   )
   const rowTables = new Map<string, NameTable>()

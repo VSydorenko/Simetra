@@ -428,12 +428,15 @@ describe("stage 1: files", () => {
       metaFiles({
         "project.meta.json": project(),
         "catalogs/Contract/Contract.meta.json": catalog("Contract", {
-          codeLength: "nine",
+          descriptionLength: "nine",
         }),
       })
     )
     expect(result.diagnostics).toEqual([
-      expect.objectContaining({ code: "file.schema", pointer: "/codeLength" }),
+      expect.objectContaining({
+        code: "file.schema",
+        pointer: "/descriptionLength",
+      }),
     ])
     expect(result.diagnostics[0]!.message.length).toBeGreaterThan(0)
   })
@@ -770,8 +773,8 @@ describe("stage 1: strict schemas", () => {
         "project.meta.json": project(),
         "catalogs/Contract/Contract.meta.json": catalog("Contract", {
           title: { uk: "Договір", a: 1, b: 2 },
-          codeLength: "nine",
-          codeType: "Hex",
+          descriptionLength: "nine",
+          hierarchyType: "Hex",
         }),
       })
     )
@@ -780,8 +783,10 @@ describe("stage 1: strict schemas", () => {
         .filter((d) => d.code === "file.schema")
         .map((d) => [d.pointer, localize(d, "uk").message])
     )
-    expect(uk["/codeLength"]).toMatch(/очікується число/)
-    expect(uk["/codeType"]).toMatch(/"String"\|"Number"/)
+    expect(uk["/descriptionLength"]).toMatch(/очікується число/)
+    expect(uk["/hierarchyType"]).toMatch(
+      /"None"\|"FoldersAndItems"\|"ItemsOnly"/
+    )
     expect(unknownKeys(result.diagnostics)).toEqual([
       ["catalogs/Contract/Contract.meta.json", "/title/a", "a"],
       ["catalogs/Contract/Contract.meta.json", "/title/b", "b"],

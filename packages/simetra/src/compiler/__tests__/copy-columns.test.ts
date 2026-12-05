@@ -13,7 +13,7 @@ beforeAll(async () => {
     metaFiles({
       "project.meta.json": project(),
       "documents/Invoice/Invoice.meta.json": document("Invoice", {
-        numberPeriodicity: "Month",
+        numbering: { numberPeriodicity: "Month" },
       }),
     })
   )

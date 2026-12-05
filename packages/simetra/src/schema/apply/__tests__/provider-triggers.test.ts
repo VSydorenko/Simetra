@@ -409,7 +409,6 @@ const party = (data: object = {}) =>
   compiled({
     "catalogs/Party/Party.meta.json": catalog("Party", {
       id: PARTY_ID,
-      codeLength: 9,
       ...data,
     }),
   })
@@ -434,7 +433,7 @@ describe("numberingNotGenerated", () => {
   })
 
   it("is silent without autonumber", async () => {
-    const model = await party({ autonumber: false })
+    const model = await party({ numbering: { autonumber: false } })
     expect(
       numberingNotGenerated({ model, live: catalogOf([]), promotions: [] })
     ).toEqual([])

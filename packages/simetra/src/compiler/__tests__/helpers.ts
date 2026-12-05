@@ -203,10 +203,17 @@ export function catalog(name: string, overrides: Record<string, unknown> = {}) {
 export function languagesCatalog(overrides: Record<string, unknown> = {}) {
   return catalog("Languages", {
     role: "languages",
-    codeLength: 12,
-    autonumber: false,
+    numbering: { numberLength: 12, autonumber: false },
     ...overrides,
   })
+}
+
+/** Нумератор: без PG-схеми, скоупу й фізичного імені (як декларації прав). */
+export function numerator(
+  name: string,
+  overrides: Record<string, unknown> = {}
+) {
+  return { id: freshId(), kind: "Numerator", name, ...overrides }
 }
 
 export function document(

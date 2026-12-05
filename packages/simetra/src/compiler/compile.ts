@@ -1,5 +1,6 @@
 import {
   SQL_DEBT_FILE,
+  type EffectiveNumbering,
   type MetadataKind,
   type PhysicalSnapshot,
   type Project,
@@ -87,6 +88,13 @@ export interface CompiledModel {
    * його не читає і хеш від нього не залежить.
    */
   catalogCommands: CatalogCommandContract[]
+  /**
+   * Ефективний нумератор кожного об'єкта з нумерацією за id (нумерація §5.1):
+   * тип колонки номера й кожен читач стандартних колонок беруть його звідси.
+   * Похідне від посилань, тож канонічний знімок його не читає і хеш від нього
+   * не залежить.
+   */
+  numberings: ReadonlyMap<string, EffectiveNumbering>
   /**
    * Колонки CHECK за призначеним іменем — колонка CHECK реквізиту чи
    * колонки, які читає правило рядка, — для мапінгу `23514` каталогом рантайму. Похідне від знімка, тож

@@ -77,7 +77,7 @@ export function languageStateTables(
     if (kind.languagesCatalog?.(object.data) !== true) continue
     const state = kind.languageState?.(object.data)
     if (state === undefined) continue
-    const defs = kind.standardColumns(object.data)
+    const defs = kind.standardColumns(object.data, undefined)
     const column = (logicalName: string) => {
       const def = defs.find((d) => d.logicalName === logicalName)
       return def === undefined
@@ -92,7 +92,7 @@ export function languageStateTables(
         )
       return name
     }
-    // Законно відсутня лише колонка коду (`codeLength: 0`): таку форму
+    // Законно відсутня лише колонка коду (`numbering: false`): таку форму
     // відмовляє правило `languages.code-form` стадії цілісності, а ця функція
     // кличеться раніше (`derivedFunctions`), тож таблиці не будує, а не падає.
     // Решта колонок ролі є завжди — їхня відсутність є дефектом реєстру.

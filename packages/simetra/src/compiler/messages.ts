@@ -1062,6 +1062,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Пишіть кожен тип як "image/png": малі літери, один слеш, без параметрів ";charset=…", без повторів.',
     },
   },
+  "numbering.exclusive": {
+    en: () => "An object sets either numerator or numbering, not both",
+    uk: () => "Об'єкт задає або numerator, або numbering, не обидва",
+    hint: {
+      en: "Keep numerator to share a numerator, or numbering for the settings of the own one.",
+      uk: "Залиште numerator для спільного нумератора або numbering для налаштувань власного.",
+    },
+  },
+  "numbering.number-length": {
+    en: () =>
+      "A Number numberLength is at most 18: the counter is a bigint and the number must fit it",
+    uk: () =>
+      "numberLength числового номера — не більше 18: лічильник — bigint, номер мусить у нього вміщатися",
+    hint: {
+      en: "Use at most 18 digits, or the String number type.",
+      uk: "Задайте не більше 18 цифр або тип номера String.",
+    },
+  },
   "attribute.lazy-not-allowed": {
     en: () => "A polymorphic Ref or a tabular section attribute cannot be lazy",
     uk: () => "Поліморфний Ref чи реквізит ТЧ не може бути лінивим",
@@ -2677,6 +2695,44 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Add a catalog with role languages, or remove primaryDataLanguage.",
       uk: "Додайте довідник із роллю languages або приберіть primaryDataLanguage.",
+    },
+  },
+  "numerator.target-kind": {
+    en: (p) => `numerator names ${p.kind} "${p.name}", not a Numerator`,
+    uk: (p) => `numerator називає ${p.kind} "${p.name}", а не Numerator`,
+    hint: {
+      en: "Name an object of kind Numerator.",
+      uk: "Назвіть об'єкт виду Numerator.",
+    },
+  },
+  "numerator.catalog-periodicity": {
+    en: (p) =>
+      `"${p.name}" has a numerator with periodicity ${p.periodicity}, but a catalog has no date`,
+    uk: (p) =>
+      `"${p.name}" має нумератор з періодичністю ${p.periodicity}, але довідник не має дати`,
+    hint: {
+      en: "Use numberPeriodicity None for a numerator assigned to a catalog.",
+      uk: "Для нумератора довідника задайте numberPeriodicity None.",
+    },
+  },
+  "numerator.scope-kind": {
+    en: (p) =>
+      `"${p.name}" shares a numerator with "${p.first}", but their scope kinds differ`,
+    uk: (p) =>
+      `"${p.name}" ділить нумератор з "${p.first}", але їхні види скоупу різні`,
+    hint: {
+      en: "The counter key holds the value of one scope kind: give the objects of one numerator the same scope kind.",
+      uk: "Ключ лічильника містить значення одного виду скоупу: дайте об'єктам одного нумератора той самий вид скоупу.",
+    },
+  },
+  "numerator.role-shared": {
+    en: (p) =>
+      `Catalog "${p.name}" has a system role and cannot share a numerator`,
+    uk: (p) =>
+      `Довідник "${p.name}" має системну роль і не може ділити нумератор`,
+    hint: {
+      en: "The role fixes the form of the code: use numbering for its own numerator.",
+      uk: "Роль задає форму коду: використайте numbering для власного нумератора.",
     },
   },
 
@@ -5928,8 +5984,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.object} (${p.table}) нумерує рядки першим записом, але лічильники ще не генеруються: номер лишиться порожнім`,
     hint: {
-      en: "If the object needs no number, set autonumber: false, or codeLength: 0 for a catalog; otherwise the number stays empty until the platform generates counters.",
-      uk: "Якщо номер об'єкту не потрібен, задайте autonumber: false, а довіднику — codeLength: 0; інакше номер лишатиметься порожнім, доки платформа не генерує лічильників.",
+      en: "If the object needs no number, set autonumber: false, or numbering: false for a catalog; otherwise the number stays empty until the platform generates counters.",
+      uk: "Якщо номер об'єкту не потрібен, задайте autonumber: false, а довіднику — numbering: false; інакше номер лишатиметься порожнім, доки платформа не генерує лічильників.",
     },
   },
   // Попередження, не відмова: заміна законна (спека промоції §8), але

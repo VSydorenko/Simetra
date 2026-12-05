@@ -2275,8 +2275,7 @@ export function languagesLayer(): Layer {
     [LANGUAGES_FILE]: catalog(uuid(7950), "Languages", LANGUAGES_TABLE, {
       scope: "none",
       role: "languages",
-      codeLength: 12,
-      autonumber: false,
+      numbering: { numberLength: 12, autonumber: false },
     }),
   }
 }
@@ -2394,7 +2393,7 @@ export function tagMapping(): PromoteInput {
     into: {
       kind: "Catalog",
       name: "Tag",
-      data: { codeLength: 0, descriptionLength: 150 },
+      data: { numbering: false, descriptionLength: 150 },
     },
     columns: {
       id: { to: "standard", name: "ref" },
@@ -2452,7 +2451,7 @@ export function taskNoteMapping(): PromoteInput {
       kind: "Catalog",
       name: "TaskNote",
       data: {
-        codeLength: 0,
+        numbering: false,
         descriptionLength: 150,
         ownership: [["task", "assignee"]],
       },

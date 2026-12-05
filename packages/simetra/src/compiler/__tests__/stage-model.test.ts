@@ -246,7 +246,7 @@ describe("stage 3: physical snapshot", () => {
   it("attribute flags: required, default, unique, indexed", async () => {
     const physical = await compileWith({
       "catalogs/Item/Item.meta.json": catalog("Item", {
-        codeLength: 0,
+        numbering: false,
         attributes: [
           attribute("note", {
             type: "String",
@@ -858,7 +858,7 @@ describe("stage 3: physical snapshot", () => {
     const physical = await compileWith({
       "project.meta.json": project({ timezone: "Europe/Kyiv" }),
       "catalogs/Item/Item.meta.json": catalog("Item", {
-        codeLength: 0,
+        numbering: false,
         attributes: [
           attribute("seenAt", {
             type: "DateTime",
@@ -1212,7 +1212,7 @@ describe("stage 3: physical snapshot", () => {
       "catalogs/Customer/Customer.meta.json": catalog("Customer"),
       "catalogs/Long/Long.meta.json": catalog("Long", {
         physicalName: longName,
-        codeLength: 0,
+        numbering: false,
         attributes: [
           attribute("customer", {
             physicalName: "customer_id",
@@ -1368,7 +1368,7 @@ describe("stage 3: physical snapshot", () => {
   it("quarter periodicity", async () => {
     const entries = {
       "documents/Invoice/Invoice.meta.json": document("Invoice", {
-        numberPeriodicity: "Quarter",
+        numbering: { numberPeriodicity: "Quarter" },
       }),
     }
     const column = async (zone?: string) =>
@@ -1393,7 +1393,7 @@ describe("stage 3: physical snapshot", () => {
     const table = tableOf(
       await compileWith({
         "documents/Invoice/Invoice.meta.json": document("Invoice", {
-          numberPeriodicity: "None",
+          numbering: { numberPeriodicity: "None" },
         }),
       }),
       "invoice"
@@ -1405,7 +1405,9 @@ describe("stage 3: physical snapshot", () => {
   it("catalog code uniqueness unchanged", async () => {
     const unique = tableOf(
       await compileWith({
-        "catalogs/Item/Item.meta.json": catalog("Item", { codeUnique: true }),
+        "catalogs/Item/Item.meta.json": catalog("Item", {
+          numbering: { unique: true },
+        }),
       }),
       "item"
     )
@@ -1419,7 +1421,9 @@ describe("stage 3: physical snapshot", () => {
     ])
     const loose = tableOf(
       await compileWith({
-        "catalogs/Item/Item.meta.json": catalog("Item", { codeUnique: false }),
+        "catalogs/Item/Item.meta.json": catalog("Item", {
+          numbering: { unique: false },
+        }),
       }),
       "item"
     )

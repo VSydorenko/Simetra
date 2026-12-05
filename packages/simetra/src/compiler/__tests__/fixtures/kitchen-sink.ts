@@ -363,13 +363,16 @@ export function kitchenSink(): Map<string, string> {
     // Умовна форма з ТЧ: рядки `barcodes` несуть копії V шапки (Р-D1-9) поруч
     // із копіями носіїв прав.
     publicRead: { role: "anon", published: true },
-    codeLength: 12,
-    codeType: "Number",
+    numbering: {
+      numberLength: 12,
+      numberType: "Number",
+      autonumber: false,
+      unique: false,
+      numberPeriodicity: "None",
+    },
     descriptionLength: 200,
     hierarchyType: "FoldersAndItems",
     owners: [ref("Catalog", "Partner")],
-    autonumber: false,
-    codeUnique: false,
     mainPresentation: "Code",
     // Код числовий: поле пошуку без нормалізованої колонки; найменування — з нею.
     search: { fields: ["code", "description"], mode: "contains" },
@@ -444,10 +447,13 @@ export function kitchenSink(): Map<string, string> {
     ...header("Document", "Sale", "sale"),
     trackAuthor: true,
     publicRead: "authenticated",
-    numberLength: 9,
-    numberType: "Number",
-    autonumber: false,
-    numberPeriodicity: "Month",
+    numbering: {
+      numberLength: 9,
+      numberType: "Number",
+      autonumber: false,
+      numberPeriodicity: "Month",
+      unique: true,
+    },
     search: { fields: ["number"], mode: "startsWith" },
     customActions: customActions("post", "all", true),
     // Обидві форми носія: рядок і шлях через товар до його автора.
@@ -1119,8 +1125,30 @@ export function kitchenSink(): Map<string, string> {
     ...header("Catalog", "Languages", "languages"),
     scope: "none",
     role: "languages",
-    codeLength: 12,
-    autonumber: false,
+    numbering: { numberLength: 12, autonumber: false },
+  }
+
+  // Спільний нумератор з усіма налаштуваннями й довідник, що його використовує:
+  // ратчет бачить споживача кожного поля виду. Оголошено останніми, щоб
+  // лічильник id не зсунув id решти фікстури.
+  const orders = {
+    ...schemaHint("Numerator"),
+    id: id(),
+    kind: "Numerator",
+    name: "Orders",
+    numberType: "Number",
+    numberLength: 12,
+    numberPeriodicity: "None",
+    unique: false,
+    autonumber: true,
+  }
+  const label = {
+    ...header("Catalog", "Label", "label"),
+    numerator: ref("Numerator", "Orders"),
+  }
+  const receipt = {
+    ...header("Document", "Receipt", "receipt"),
+    numerator: ref("Numerator", "Orders"),
   }
 
   const entries: Record<string, unknown> = {
@@ -1132,6 +1160,9 @@ export function kitchenSink(): Map<string, string> {
     "catalogs/Users/Users.meta.json": users,
     "catalogs/Member/Member.meta.json": member,
     "catalogs/Languages/Languages.meta.json": languages,
+    "catalogs/Label/Label.meta.json": label,
+    "documents/Receipt/Receipt.meta.json": receipt,
+    "numerators/Orders/Orders.meta.json": orders,
     "documents/Sale/Sale.meta.json": sale,
     "enumerations/Color/Color.meta.json": color,
     "information-registers/Prices/Prices.meta.json": prices,

@@ -627,7 +627,7 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
     const code = await emit({
       "project.meta.json": project(),
       "documents/Invoice/Invoice.meta.json": document("Invoice", {
-        numberPeriodicity: "Month",
+        numbering: { numberPeriodicity: "Month" },
         attributes: [
           attribute("customer", { type: "String", length: 10, required: true }),
         ],

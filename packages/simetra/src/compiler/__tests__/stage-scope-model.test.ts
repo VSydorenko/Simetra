@@ -4,6 +4,7 @@ import type { PhysicalSnapshot, PhysicalTable, Project } from "simetra/model"
 import { readFiles } from "../stages/files"
 import { checkIdentity } from "../stages/identity"
 import { buildModel } from "../stages/model"
+import { effectiveNumberings } from "../numerators"
 import {
   attribute,
   catalog,
@@ -73,7 +74,8 @@ function buildScoped(entries: Record<string, unknown>): PhysicalSnapshot {
   return buildModel(
     stage1.objects,
     stage1.project as Project,
-    stage2.references
+    stage2.references,
+    effectiveNumberings(stage1.objects, stage2.references)
   ).physical
 }
 
@@ -797,7 +799,7 @@ describe("stage 3: numbering uniqueness in scope", () => {
 })
 
 describe("stage 3: scope indexes", () => {
-  it("scoped catalog with codeUnique has no separate code or scope index", async () => {
+  it("scoped catalog with a unique code has no separate code or scope index", async () => {
     const physical = await compileScoped({ [CP]: counterparty() })
     // `org_id` покриває UNIQUE (org_id, id), `(org_id, code)` — UNIQUE (org_id, code);
     // найменування лишається єдиним пошуковим індексом.
@@ -813,9 +815,9 @@ describe("stage 3: scope indexes", () => {
     ])
   })
 
-  it("scoped catalog without codeUnique indexes code within the scope", async () => {
+  it("scoped catalog with a non-unique code indexes code within the scope", async () => {
     const physical = await compileScoped({
-      [CP]: counterparty({ codeUnique: false }),
+      [CP]: counterparty({ numbering: { unique: false } }),
     })
     expect(indexesOf(tableOf(physical, "counterparty"))).toEqual([
       {
@@ -1045,7 +1047,7 @@ describe("stage 3: scope indexes", () => {
   it("root and its tabular section rows lead with their own columns", async () => {
     const physical = await compileScoped({
       [ORG]: organization({
-        codeUnique: false,
+        numbering: { unique: false },
         tabularSections: [
           {
             id: uuid(915),

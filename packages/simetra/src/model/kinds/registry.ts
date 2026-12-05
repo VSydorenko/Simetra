@@ -17,6 +17,7 @@ import { documentKind } from "./document"
 import { enumerationKind } from "./enumeration"
 import { eventSubscriptionKind } from "./event-subscription"
 import { informationRegisterKind } from "./information-register"
+import { numeratorKind } from "./numerator"
 import { pgEnumKind } from "./pg-enum"
 import { rightsSetKind } from "./rights-set"
 import { roleKind } from "./role"
@@ -62,7 +63,8 @@ export {
   type FoundProjectReference,
   type FoundReference,
   type KindDefinition,
-  type NumberingSpec,
+  type EffectiveNumbering,
+  type NumberingAssignment,
   type ReferenceRole,
   type RegisterKeySpec,
   type RightsSystemCatalog,
@@ -91,6 +93,7 @@ export const KIND_REGISTRY: Readonly<Record<MetadataKind, KindDefinition>> = {
   EventSubscription: eventSubscriptionKind,
   RightsSet: rightsSetKind,
   Role: roleKind,
+  Numerator: numeratorKind,
 }
 
 const KINDS_BY_DIR = new Map(

@@ -147,7 +147,7 @@ describe("numbering contract", () => {
       }),
       "catalogs/B/B.meta.json": catalog("B", {
         id: "00000000-0000-4000-8000-000000000b02",
-        codeLength: 0,
+        numbering: false,
       }),
     })
     expect(numbering).toEqual([

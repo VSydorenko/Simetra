@@ -72,6 +72,7 @@ import {
   resolveSearch,
   searchFieldColumn,
 } from "../search-fields"
+import type { EffectiveNumberings } from "../numerators"
 import { COLUMN_NAME_ROLES, type ResolvedReference } from "./identity"
 
 type ForeignKey = PhysicalTable["foreignKeys"][number]
@@ -315,7 +316,7 @@ export function elementColumns(
   const objectId = object.id ?? ""
   const byStandard = new Map(
     KIND_REGISTRY[object.kind]
-      .standardColumns(object.data)
+      .standardColumns(object.data, undefined)
       .map((c) => [
         standardLogicalName(c, style),
         standardElementId(objectId, c),
@@ -422,9 +423,10 @@ function ascending(columns: readonly string[]): DerivedIndexKey[] {
 export function buildModel(
   objects: readonly ParsedObject[],
   project: Project,
-  references: readonly ResolvedReference[]
+  references: readonly ResolvedReference[],
+  numberings: EffectiveNumberings
 ): ModelStageResult {
-  const builder = new SnapshotBuilder(objects, project, references)
+  const builder = new SnapshotBuilder(objects, project, references, numberings)
   for (const object of objects) builder.add(object)
   const result = withIdentities(builder.finish(), objects)
   return {
@@ -529,7 +531,8 @@ class SnapshotBuilder {
   constructor(
     objects: readonly ParsedObject[],
     private readonly project: Project,
-    references: readonly ResolvedReference[]
+    references: readonly ResolvedReference[],
+    private readonly numberings: EffectiveNumberings
   ) {
     this.byKey = new Map(objects.map((o) => [objectKey(o.kind, o.name), o]))
     this.byId = new Map(objects.map((o) => [o.id ?? "", o]))
@@ -617,7 +620,10 @@ class SnapshotBuilder {
               partitioned: true,
             }
     const registerKeys = def.registerKeys?.(data)
-    const standard = def.standardColumns(data)
+    const standard = def.standardColumns(
+      data,
+      this.numberings.get(object.id ?? "")
+    )
     const dimensions =
       registerKeys === undefined ? [] : (data.dimensions as Attribute[])
     const singleton = registerSingletonOf(object)
@@ -728,7 +734,7 @@ class SnapshotBuilder {
         )
       }
     }
-    const numbering = def.numbering?.(data)
+    const numbering = this.numberings.get(object.id ?? "")
     if (numbering?.unique === true) {
       // Номер унікальний у межах носія скоупу й періоду; колонки беремо з
       // уже побудованих полів, бо їхні фізичні імена — факт реєстру.
@@ -743,8 +749,12 @@ class SnapshotBuilder {
       main.uniques.push({
         columns: [
           ...(scope?.own === true ? [scope.carrier!] : []),
-          ...named(numbering.periodColumn),
-          ...named(numbering.column),
+          ...named(
+            numbering.periodicity === "None"
+              ? undefined
+              : def.numberingPeriodColumn
+          ),
+          ...named(def.numberingColumn),
         ],
         nullsNotDistinct: false,
       })
@@ -1376,7 +1386,11 @@ class SnapshotBuilder {
     object: ParsedObject
     table: PendingTable
   }): void {
-    for (const field of resolveSearch(object, this.style).fields) {
+    for (const field of resolveSearch(
+      object,
+      this.style,
+      this.numberings.get(object.id ?? "")
+    ).fields) {
       if (!field.normalized) continue
       const column = searchFieldColumn(table.columns, field)
       if (column === undefined) continue
@@ -2157,7 +2171,7 @@ export function registerSingletonOf(
   const degenerate =
     (data.dimensions as Attribute[]).length === 0 &&
     !def
-      .standardColumns(object.data)
+      .standardColumns(object.data, undefined)
       .some((column) => column.logicalName === PERIOD)
   if (!degenerate) return undefined
   return singletonColumn(
@@ -2395,7 +2409,7 @@ function physicalColumnsById(object: ParsedObject): [string, string][] {
   if (def.materializes !== "table") return []
   const data = object.data as Element
   const found: [string, string][] = []
-  for (const column of def.standardColumns(data)) {
+  for (const column of def.standardColumns(data, undefined)) {
     if (column.polymorphic === undefined) {
       found.push([
         standardElementId(object.id ?? "", column),
@@ -2485,7 +2499,7 @@ export function keyColumnOf(object: ParsedObject): string | undefined {
     return singleUuidKeyColumn(table)?.physicalName
   }
   const keys = def
-    .standardColumns(data)
+    .standardColumns(data, undefined)
     .filter((column) => column.primaryKey === true)
   const key = keys[0]
   return keys.length === 1 &&

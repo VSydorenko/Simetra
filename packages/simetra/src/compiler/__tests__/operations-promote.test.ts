@@ -133,6 +133,47 @@ async function promoted(
 }
 
 describe("promoteObject: catalog from one CustomTable", () => {
+  // Чернетка `into.data` ще без id: спільний нумератор названо логічним іменем,
+  // а ефективний нумератор побудованого об'єкта — це нумератор з його id.
+  it("resolves the shared numerator named in into.data by its logical name", async () => {
+    const files = promotionProject(PARTS)
+    const NUMERATOR_ID = uuid(9101)
+    files.set(
+      "numerators/Codes/Codes.meta.json",
+      JSON.stringify({
+        id: NUMERATOR_ID,
+        kind: "Numerator",
+        name: "Codes",
+        numberType: "Number",
+        numberLength: 12,
+        numberPeriodicity: "None",
+      })
+    )
+    const { result, after } = await promoted(
+      files,
+      mapping((input) => {
+        input.into.data = {
+          numerator: { kind: "Numerator", name: "Codes" },
+          descriptionLength: 150,
+        }
+      })
+    )
+    expect(errors(result)).toEqual([])
+    const compiled = await compile(after)
+    const model = compiled.model!
+    const object = model.objects.find((o) => o.name === "Counterparty")!
+    expect(model.numberings.get(object.id)).toMatchObject({
+      numeratorId: NUMERATOR_ID,
+      type: "Number",
+      length: 12,
+    })
+    expect(
+      model.physical.tables
+        .find((t) => t.origin.objectId === object.id)!
+        .columns.find((c) => c.name === "code")?.type
+    ).toBe("bigint")
+  })
+
   // Запис прийняття самореєстрації — посилання з файлу проєкту без
   // власника-об'єкта: каскад промоції переписує в ньому вид і ім'я цілі, а не
   // лишає застарілу пару `{ kind, name }` (спека публічної частини §5.5).
@@ -322,7 +363,7 @@ describe("promoteObject: catalog from one CustomTable", () => {
     const files = promotionProject(PARTS)
     const cases: [(m: PromoteInput) => void, string][] = [
       [(m) => (m.columns.nope = { to: "retire" }), "/columns/nope"],
-      // codeLength 0: коду в довідника немає.
+      // numbering: false: коду в довідника немає.
       [
         (m) => (m.columns.inn = { to: "standard", name: "code" }),
         "/columns/inn/name",
@@ -336,7 +377,10 @@ describe("promoteObject: catalog from one CustomTable", () => {
         (m) => (m.conversions["Counterparty#uniques/nothing"] = "removed"),
         "/conversions/Counterparty#uniques~1nothing",
       ],
-      [(m) => (m.into.data = { codeLength: -1 }), "/into/data/codeLength"],
+      [
+        (m) => (m.into.data = { numbering: { numberLength: -1 } }),
+        "/into/data/numbering/numberLength",
+      ],
     ]
     for (const [edit, at] of cases) {
       const { result } = await promoted(files, mapping(edit))
@@ -488,7 +532,7 @@ describe("promoteObject: catalog from one CustomTable", () => {
         m.columns.createdAt = { to: "retire" }
         // Найменування само NOT NULL, тож пом'якшення показує код: його колонка
         // в реєстрі виду допускає NULL, а джерело — ні.
-        m.into.data = { codeLength: 150, descriptionLength: 0 }
+        m.into.data = { numbering: { numberLength: 150 }, descriptionLength: 0 }
         m.columns.name = { to: "standard", name: "code" }
       })
     )
@@ -704,7 +748,7 @@ describe("promoteObject: catalog from one CustomTable", () => {
     const { result, after } = await promoted(files, {
       ...mapping(),
       target: { name: "CounterpartyContact" },
-      into: { kind: "Catalog", name: "Contact", data: { codeLength: 0 } },
+      into: { kind: "Catalog", name: "Contact", data: { numbering: false } },
       columns: {
         id: { to: "standard", name: "ref" },
         counterpartyId: {
@@ -732,7 +776,7 @@ describe("promoteObject: catalog from one CustomTable", () => {
     const second = await promoted(first.after, {
       ...mapping(),
       target: { name: "CounterpartyContact" },
-      into: { kind: "Catalog", name: "Contact", data: { codeLength: 0 } },
+      into: { kind: "Catalog", name: "Contact", data: { numbering: false } },
       columns: {
         id: { to: "standard", name: "ref" },
         counterpartyId: {
@@ -1421,7 +1465,7 @@ describe("promoteObject: foreign keys and references", () => {
   ): PromoteInput => ({
     ...mapping(),
     target: { name: "CounterpartyContact" },
-    into: { kind: "Catalog", name: "Contact", data: { codeLength: 0 } },
+    into: { kind: "Catalog", name: "Contact", data: { numbering: false } },
     columns: {
       id: { to: "standard", name: "ref" },
       counterpartyId,
@@ -1510,7 +1554,7 @@ describe("promoteObject: foreign keys and references", () => {
   it("refuses a standard attribute whose target differs from the foreign key", async () => {
     const files = await counterpartyPromoted()
     const input = CONTACT_MAPPING({ to: "standard", name: "parent" })
-    input.into.data = { codeLength: 0, hierarchyType: "ItemsOnly" }
+    input.into.data = { numbering: false, hierarchyType: "ItemsOnly" }
     const { result } = await promoted(files, input)
     expect(
       result.diagnostics.map((d) => [d.code, d.pointer, d.params?.reason])
@@ -1648,7 +1692,11 @@ describe("promoteObject: cascade through subscriptions and scope kinds", () => {
     const { result, after } = await promoted(files, {
       ...mapping(),
       target: { name: "Organization" },
-      into: { kind: "Catalog", name: "Organization", data: { codeLength: 0 } },
+      into: {
+        kind: "Catalog",
+        name: "Organization",
+        data: { numbering: false },
+      },
       columns: {
         id: { to: "standard", name: "ref" },
         title: { to: "standard", name: "description" },
@@ -3207,7 +3255,7 @@ describe("promoteObject: tabular sections, documents, registers, data steps", ()
     const { result } = await promoted(first.after, {
       ...mapping(),
       target: { name: "CounterpartyContact" },
-      into: { kind: "Catalog", name: "Contact", data: { codeLength: 0 } },
+      into: { kind: "Catalog", name: "Contact", data: { numbering: false } },
       columns: {
         id: { to: "standard", name: "ref" },
         counterpartyId: {

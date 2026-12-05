@@ -174,7 +174,7 @@ async function chainModel(): Promise<CompiledModel> {
         // Власник задачі — виконавець: обсяг `own` права переприв'язування не дає.
         [TASK_FILE]: {
           containerBinding: "project",
-          numberPeriodicity: "None",
+          numbering: { numberPeriodicity: "None" },
           ownership: ["assignee"],
         },
         [COMMENT_FILE]: { containerBinding: "task" },

@@ -708,7 +708,7 @@ function beforeWriteMechanics(
           kind.languageState?.(target.data)?.stateColumn,
         ])
       : undefined
-    for (const def of kind.standardColumns(target.data)) {
+    for (const def of kind.standardColumns(target.data, undefined)) {
       if (
         standard.has(standardLogicalName(def, style)) ||
         fixed?.has(def.logicalName)

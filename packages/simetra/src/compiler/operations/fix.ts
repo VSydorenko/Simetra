@@ -371,7 +371,7 @@ class NameAssigner {
     this.assignTable(
       file,
       def.columnFields.flatMap((field) => elementsAt(raw, field)),
-      data === undefined ? [] : def.standardColumns(data)
+      data === undefined ? [] : def.standardColumns(data, undefined)
     )
     const rowColumns =
       data === undefined ? [] : (def.tabularSectionColumns?.(data) ?? [])

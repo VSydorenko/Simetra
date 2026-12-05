@@ -56,8 +56,7 @@ export function scopedCatalog(
       scope: "org",
       hierarchyType: "FoldersAndItems",
       owners: [{ kind: "Catalog", name: "Partner" }],
-      codeType: "Number",
-      codeLength: 8,
+      numbering: { numberType: "Number", numberLength: 8 },
       predefinedItems: [
         { id: uuid(51), name: "Service", physicalName: "service" },
       ],
@@ -83,7 +82,7 @@ export function saleDocument(
     "catalogs/Item/Item.meta.json": catalog("Item", { scope: "org" }),
     [SALE_FILE]: document("Sale", {
       scope: "org",
-      numberPeriodicity: "Month",
+      numbering: { numberPeriodicity: "Month" },
       attributes: [
         attribute("customer", {
           ...ref("Catalog", "Organization"),
@@ -508,7 +507,7 @@ export function movementQuery(
     "catalogs/Item/Item.meta.json": catalog("Item", { scope: "org" }),
     [SALE_FILE]: document("Sale", {
       scope: "org",
-      numberPeriodicity: "Month",
+      numbering: { numberPeriodicity: "Month" },
       registerMovements: [{ kind: "AccumulationRegister", name: "Stock" }],
       tabularSections: [
         {
