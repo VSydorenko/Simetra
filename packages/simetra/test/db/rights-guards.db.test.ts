@@ -1687,6 +1687,70 @@ describe("rights administration guards", () => {
         await client.query("ROLLBACK TO SAVEPOINT over_limit")
       }
     })
+
+    // Ключ — пара (роль, скоуп): роль понад межу (межу знижено в метаданих
+    // чи відоме обмеження) блокує лише нових носіїв себе, а не прийняття
+    // члена без неї й не призначення іншої обмеженої ролі (спека прав §7).
+    it("a role over its limit blocks only new holders of that role", async () => {
+      const client = tx.client()
+      const holder = (archetype: string, subject: string) =>
+        `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ('${randomUUID()}', {A}, {${subject}}, '${archetype}')`
+      await client.query("SAVEPOINT role_over_limit")
+      try {
+        await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+        // `OrgCapped` (межа 1) у A — три дієві носії; запрошений `invite@A`
+        // теж його має, `bareInvite@A` обмежених ролей не має.
+        await inMaintenance(client, async () => {
+          await client.query(
+            sql("UPDATE public.users SET invalid = true WHERE id = {other}")
+          )
+          await client.query(
+            sql(
+              [
+                holder(ORG_CAPPED_ID, "target@A"),
+                holder(ORG_CAPPED_ID, "other@A"),
+                holder(ORG_CAPPED_ID, "invite@A"),
+              ].join("; ")
+            )
+          )
+          await client.query(
+            sql("UPDATE public.users SET invalid = false WHERE id = {other}")
+          )
+        })
+        success(
+          await owner(
+            "UPDATE public.org_member SET user_id = {outsider} WHERE id = {bareInvite@A}",
+            true
+          )
+        )
+        success(await owner(holder(ORG_CAPPED_PAIR_ID, "editor@A"), true))
+        // Контроль: новий носій ролі понад межу — відмова, і через
+        // призначення, і через прийняття запрошення.
+        refusal(await owner(holder(ORG_CAPPED_ID, "editor@A"), true), MAX)
+        refusal(
+          await owner(
+            "UPDATE public.org_member SET user_id = {outsider} WHERE id = {invite@A}",
+            true
+          ),
+          MAX
+        )
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT role_over_limit")
+      }
+    })
+
+    // Одна роль у двох скоупах однієї транзакції — два ключі: голий id ролі
+    // злив би їх у черзі, і другий скоуп лишився б без перевірки.
+    it("the same capped role in two scopes of one transaction is judged per scope", async () => {
+      refusal(
+        await maintenance(
+          `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ('${randomUUID()}', {B}, {bAdmin@B}, '${ORG_CAPPED_ID}')`,
+          orgRow(ORG_CAPPED_ID, "target@A"),
+          orgRow(ORG_CAPPED_ID, "other@A")
+        ),
+        MAX
+      )
+    })
   })
 
   it("the pending keys are cleaned after two commands, the actor snapshot is kept", async () => {

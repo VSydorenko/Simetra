@@ -1988,7 +1988,9 @@ describe("rights guard maxHolders", () => {
       const holder = (alias: string) =>
         `${alias}.custom_role IS NULL AND NOT ${alias}.deletion_mark`
       const ids = roles.map((id) => `'${id}'::uuid`).join(", ")
-      const arm = `${MAX(`${scope}, ${level}, ${scope}, 0`)} FROM new_rows r WHERE ${holder("r")} AND r.archetype IN (${ids})`
+      // Ключ — пара (архетип, скоуп): носіїв могло побільшати лише в ролі
+      // рядка на його скоупі.
+      const arm = `${MAX(`md5(r.archetype::text || ${scope}::text)::uuid, ${level}, ${scope}, 0`)} FROM new_rows r WHERE ${holder("r")} AND r.archetype IN (${ids})`
       expect(maxArms(insert!)).toEqual([select(arm)])
       // Той самий носій до зміни ключа не ставить: значення рівня понад
       // межу лишається виправним (зняття, позначка, незмінений носій).
@@ -2001,7 +2003,7 @@ describe("rights guard maxHolders", () => {
     }
   )
 
-  it("queues the new scope when a membership row gets or changes its user or scope", () => {
+  it("queues each capped role the member holds directly in the new scope when a membership row gets or changes its user or scope", () => {
     const inserts = OPERATIONS.map(
       (o) =>
         queueOf(
@@ -2014,16 +2016,18 @@ describe("rights guard maxHolders", () => {
       // Нове членство призначень ще не має: повторну вставку id з
       // призначеннями відхиляє тригер членства.
       [],
+      // Лише ролі з межею, які член має прямим дієвим призначенням у новому
+      // скоупі: член без обмеженої ролі ключа не ставить.
       [
         select(
-          `SELECT 'max-holders'::text AS kind, n.org_id AS key, ${ORG} AS scope_kind_id, n.org_id AS scope, 0 AS image FROM old_rows o JOIN new_rows n ON n.id = o.id WHERE n.user_id IS NOT NULL AND (o.user_id IS DISTINCT FROM n.user_id OR o.org_id IS DISTINCT FROM n.org_id)`
+          `SELECT 'max-holders'::text AS kind, md5(a.archetype::text || n.org_id::text)::uuid AS key, ${ORG} AS scope_kind_id, n.org_id AS scope, 0 AS image FROM old_rows o JOIN new_rows n ON n.id = o.id JOIN public.org_role_assignments a ON a.subject = n.id AND a.org_id = n.org_id AND a.custom_role IS NULL AND NOT a.deletion_mark AND a.archetype IN ('${ORG_CAPPED_ID}'::uuid, '${ORG_CAPPED_PAIR_ID}'::uuid, '${PROJECT_CAPPED_ID}'::uuid) WHERE n.user_id IS NOT NULL AND (o.user_id IS DISTINCT FROM n.user_id OR o.org_id IS DISTINCT FROM n.org_id)`
         ),
       ],
       [],
     ])
   })
 
-  it("counts distinct effective holders per capped role and container on COMMIT, in maintenance mode too", () => {
+  it("counts distinct effective holders of the key's role per container on COMMIT, in maintenance mode too", () => {
     const count = (
       assignments: string,
       scope: string,
@@ -2032,7 +2036,7 @@ describe("rights guard maxHolders", () => {
       limits: string
     ) =>
       tree(
-        `SELECT EXISTS (SELECT 1 FROM (SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype, a.container AS container FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL) h JOIN (VALUES ${limits}) l(role_id, max_holders, by_container) ON l.role_id = h.archetype WHERE h.scope = v_pending.scope GROUP BY h.archetype, l.max_holders, CASE WHEN l.by_container THEN h.container END HAVING count(DISTINCT h.actor) > l.max_holders)`
+        `SELECT EXISTS (SELECT 1 FROM (SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype, a.container AS container FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL) h JOIN (VALUES ${limits}) l(role_id, max_holders, by_container) ON l.role_id = h.archetype AND md5(l.role_id::text || v_pending.scope::text)::uuid = v_pending.key WHERE h.scope = v_pending.scope GROUP BY h.archetype, l.max_holders, CASE WHEN l.by_container THEN h.container END HAVING count(DISTINCT h.actor) > l.max_holders)`
       )
     const kind = tree("SELECT v_pending.kind = 'max-holders'")
     const checks = maxChecks(unit(capped, CHECK).sql)

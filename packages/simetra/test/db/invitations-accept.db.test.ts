@@ -381,6 +381,60 @@ describe("invitations: acceptance", () => {
     })
   })
 
+  // Ключ межі — пара (роль, скоуп) (спека прав §7): роль понад межу (межу
+  // знижено в метаданих чи відоме обмеження `invalid` `true → false`)
+  // блокує лише прийняття її носія, а не учасника без обмеженої ролі.
+  it("a role over its limit refuses only the acceptance of its own holder", async () => {
+    /** Два дієві носії `OrgCapped` (межа 1) у A — понад межу. */
+    const overLimit = async () => {
+      const client = tx.client()
+      const late = await signUp(client)
+      // Перевірка — після кожного оператора: на відкладеному COMMIT
+      // `late` уже дієвий, і засів сам упав би на межі.
+      await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+      await inMaintenance(client, async () => {
+        await client.query(
+          "UPDATE public.users SET invalid = true WHERE id = $1",
+          [late]
+        )
+        for (const user of [key("holder"), late]) {
+          const seat = randomUUID()
+          await client.query(
+            `INSERT INTO public.${MEMBER} (id, org_id, user_id) VALUES ($1, $2, $3)`,
+            [seat, key("A"), user]
+          )
+          await client.query(
+            `INSERT INTO public.${ASSIGNMENTS} (id, org_id, subject, archetype) VALUES (gen_random_uuid(), $1, $2, $3)`,
+            [key("A"), seat, ORG_CAPPED_ID]
+          )
+        }
+        await client.query(
+          "UPDATE public.users SET invalid = false WHERE id = $1",
+          [late]
+        )
+      })
+      await client.query("SET CONSTRAINTS ALL DEFERRED")
+    }
+    await isolated("max_holders_other_role", async () => {
+      const s = await plant("viewer-pending@A")
+      await overLimit()
+      const result = await steps(as("invitee"), [accept(s)])
+      expect(result.refusal).toBeUndefined()
+      expect(answers(result.completed)).toMatchObject([{ outcome: "accepted" }])
+    })
+    // Контроль: носій тієї самої ролі понад межу — відмова.
+    await isolated("max_holders_same_role", async () => {
+      const s = await plant("capped-pending@A")
+      await overLimit()
+      const result = await steps(as("invitee"), [accept(s)])
+      expect(result.refusal).toEqual({
+        code: "42501",
+        message: "command.forbidden",
+        detail: "max-holders",
+      })
+    })
+  })
+
   // І3, І5: невідомий, сплилий, змінений секрет і зниклий учасник — одна
   // відповідь `failed` (T3 мапить у один код), точна причина — лише в
   // журналі. Кожен секрет, крім невідомого, інакше дійсний: прибрана

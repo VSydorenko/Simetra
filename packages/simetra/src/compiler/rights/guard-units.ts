@@ -657,12 +657,23 @@ function actorPending(): string {
 }
 
 /**
+ * Ключ `max-holders` — пара (роль, скоуп): «носіїв ролі на скоупі могло
+ * побільшати» (спека прав §7). md5, бо первинний ключ черги
+ * `(xid, kind, scope_kind_id, key)` без `scope`: голий id ролі злив би два
+ * скоупи однієї ролі в одній транзакції й перевірено було б лише один. Склейка
+ * `роль::text || скоуп::text` однозначна: обидва — текст uuid сталої довжини.
+ */
+function maxHoldersKey(role: string, scope: string): string {
+  return `md5(${role}::text || ${scope}::text)::uuid`
+}
+
+/**
  * Ключ `max-holders` від тригера призначень (спека прав §7): новий образ, що
  * став дієвим прямим рядком обмеженої ролі, — вставка, зняття позначки чи
  * зміна архетипу, суб'єкта, контейнера чи скоупу; кастомної ролі на архетипі
- * це теж стосується (`customRole` → `NULL`). Ключ — новий скоуп. Зняття,
- * позначка й незмінений носій ключа не ставлять: значення рівня, уже понад
- * межу, лишається виправним. Порівняння NULL-безпечне: `<>` на порожньому
+ * це теж стосується (`customRole` → `NULL`). Ключ — пара (архетип рядка,
+ * новий скоуп). Зняття, позначка й незмінений носій ключа не ставлять:
+ * значення рівня, уже понад межу, лишається виправним. Порівняння NULL-безпечне: `<>` на порожньому
  * контейнері мовчки пропустив би ключ.
  */
 function maxHoldersPending(
@@ -688,7 +699,7 @@ function maxHoldersPending(
     ? ` AND NOT EXISTS (SELECT 1 FROM old_rows o WHERE ${same.join(" AND ")} AND ${holder("o")})`
     : ""
   return [
-    `SELECT 'max-holders'::text, ${scope}, ${kind}, ${scope}, 0 FROM new_rows r WHERE ${holder("r")} AND r.${q(config.archetype!)} IN (${cappedIds(capped)})${unchanged}`,
+    `SELECT 'max-holders'::text, ${maxHoldersKey(`r.${q(config.archetype!)}`, scope)}, ${kind}, ${scope}, 0 FROM new_rows r WHERE ${holder("r")} AND r.${q(config.archetype!)} IN (${cappedIds(capped)})${unchanged}`,
   ]
 }
 
@@ -1067,11 +1078,12 @@ function catalogCheck(
 }
 
 /**
- * Межа `maxHolders` (спека прав §7): різних дієвих носіїв кожної обмеженої
- * ролі на значенні рівня — скоуп ключа, а для контейнерної ролі ще й
+ * Межа `maxHolders` (спека прав §7): різних дієвих носіїв ролі ключа на
+ * значенні рівня — скоуп ключа, а для контейнерної ролі ще й
  * контейнер — не більше за межу. Контейнер рядка ролі рівня скоупу значення
- * рівня не ділить: інакше носій з контейнером обійшов би межу скоупу.
- * Звуження до скоупу й обмежених ролей — до агрегації, а не перебором
+ * рівня не ділить: інакше носій з контейнером обійшов би межу скоупу. Судить
+ * лише роль ключа: інша роль понад межу (межу знижено в метаданих) не
+ * блокує носіїв цієї. Звуження до скоупу й ролі — до агрегації, а не перебором
  * тенантів. Режим обслуговування перевірку не знімає: межу не обходить жоден
  * шлях запису.
  */
@@ -1090,7 +1102,7 @@ function maxHoldersSql(
     .join(", ")
   return [
     `IF EXISTS (SELECT 1 FROM (${effectiveHolderRows(catalog, contracts, physical, style, { container: true })}) h`,
-    `  JOIN (VALUES ${limits}) l(role_id, max_holders, by_container) ON l.role_id = h.archetype`,
+    `  JOIN (VALUES ${limits}) l(role_id, max_holders, by_container) ON l.role_id = h.archetype AND ${maxHoldersKey("l.role_id", "v_pending.scope")} = v_pending.key`,
     "  WHERE h.scope = v_pending.scope",
     "  GROUP BY h.archetype, l.max_holders, CASE WHEN l.by_container THEN h.container END",
     "  HAVING count(DISTINCT h.actor) > l.max_holders)",
@@ -1312,21 +1324,32 @@ function memberEventBody(
         ].join("\n")
       : undefined
   // Користувач з'явився чи змінився (прийняття запрошення пише лише його,
-  // рядків призначень не пише) — носіїв могло побільшати: ключ
-  // `max-holders` нового скоупу, коли рівень має обмежені ролі (спека прав §7).
-  const capped = contracts.rightsCatalogs.some(
-    (catalog) =>
-      catalog.level.level === "scope" &&
-      catalog.level.scopeKindId === member.scopeKindId &&
-      cappedRoles(catalog, contracts).length > 0
-  )
+  // рядків призначень не пише) — носіїв могло побільшати лише в обмежених
+  // ролей, які член має прямим дієвим призначенням у новому скоупі: ключ
+  // `max-holders` кожної такої пари (роль, скоуп) (спека прав §7). Член без
+  // обмеженої ролі ключа не ставить — чужа роль понад межу його не блокує.
   const grown =
-    operation === "UPDATE" && capped
-      ? [
-          `SELECT 'max-holders'::text AS kind, n.${scope} AS key, ${sqlLiteral(member.scopeKindId)}::uuid AS scope_kind_id, n.${scope} AS scope, 0 AS image`,
-          `FROM old_rows o JOIN new_rows n ON n.${key} = o.${key} WHERE n.${user} IS NOT NULL AND (o.${user} IS DISTINCT FROM n.${user} OR o.${scope} IS DISTINCT FROM n.${scope})`,
-        ].join("\n")
-      : undefined
+    operation === "UPDATE"
+      ? contracts.rightsCatalogs.flatMap((catalog) => {
+          if (
+            catalog.level.level !== "scope" ||
+            catalog.level.scopeKindId !== member.scopeKindId
+          )
+            return []
+          const capped = cappedRoles(catalog, contracts)
+          if (capped.length === 0) return []
+          const table = tableOf(physical, catalog.assignments.table)
+          const archetype = `a.${q(column(table, R.archetype, style))}`
+          return [
+            [
+              `SELECT 'max-holders'::text AS kind, ${maxHoldersKey(archetype, `n.${scope}`)} AS key, ${sqlLiteral(member.scopeKindId)}::uuid AS scope_kind_id, n.${scope} AS scope, 0 AS image`,
+              `FROM old_rows o JOIN new_rows n ON n.${key} = o.${key}`,
+              `JOIN ${ref(catalog.assignments.table)} a ON a.${q(column(table, R.subject, style))} = n.${key} AND a.${q(scopeColumn(table)!)} = n.${scope} AND a.${q(column(table, R.customRole, style))} IS NULL AND NOT a.${q(column(table, DELETION, style))} AND ${archetype} IN (${cappedIds(capped)})`,
+              `WHERE n.${user} IS NOT NULL AND (o.${user} IS DISTINCT FROM n.${user} OR o.${scope} IS DISTINCT FROM n.${scope})`,
+            ].join("\n"),
+          ]
+        })
+      : []
   return [
     "DECLARE v_action text; v_maintenance boolean;",
     "BEGIN",
@@ -1336,11 +1359,7 @@ function memberEventBody(
     changed,
     `  ${bumpRows(operation, member.scopeKindId, member.scopeColumn)}`,
     pendingInsert(
-      [
-        ...(holder === undefined ? [] : [holder]),
-        ...(grown === undefined ? [] : [grown]),
-        actorPending(),
-      ],
+      [...(holder === undefined ? [] : [holder]), ...grown, actorPending()],
       "v_maintenance"
     ),
     "  RETURN NULL; END",
