@@ -328,8 +328,12 @@ describe("the consumer scenario on the postgres stack", () => {
       members: number
       sessions: { before: number; after: number }
     }
-    expect({ users, members }).toEqual({ users: 0, members: 0 })
-    expect(sessions.after).toBe(sessions.before)
+    // Одна звірка: червоний показує всі записи, що пройшли, а не лише перший
+    expect({ users, members, sessions: sessions.after }).toEqual({
+      users: 0,
+      members: 0,
+      sessions: sessions.before,
+    })
   })
 
   it("drop() leaves no database of the run behind", async () => {
