@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "c53bf38e5e4c36dffe79498a59fca77f26fb98921478dae7a76121636cd4f2b0",
+  "snapshotHash": "d4303fba4c04594e4c16687ca8ab5d6ba5be4c6ab90c61ebfe0dce3851311f22",
   "provider": "postgres",
   "rightsSnapshot": true,
   "selfSignUp": true,
@@ -336,6 +336,13 @@
           ]
         },
         {
+          "name": "client_number_unique",
+          "kind": "unique",
+          "columns": [
+            "code"
+          ]
+        },
+        {
           "name": "client_country_id_fkey",
           "kind": "foreignKey",
           "columns": [
@@ -540,6 +547,13 @@
           "kind": "unique",
           "columns": [
             "predefined_name"
+          ]
+        },
+        {
+          "name": "country_number_unique",
+          "kind": "unique",
+          "columns": [
+            "code"
           ]
         }
       ]
@@ -757,6 +771,13 @@
           "kind": "check",
           "columns": [
             "custom_role"
+          ]
+        },
+        {
+          "name": "global_role_assignments_number_unique",
+          "kind": "unique",
+          "columns": [
+            "code"
           ]
         },
         {
@@ -1081,6 +1102,13 @@
           "columns": [
             "predefined_name"
           ]
+        },
+        {
+          "name": "global_roles_number_unique",
+          "kind": "unique",
+          "columns": [
+            "code"
+          ]
         }
       ]
     },
@@ -1282,6 +1310,13 @@
           "kind": "check",
           "columns": [
             "user_kind"
+          ]
+        },
+        {
+          "name": "users_number_unique",
+          "kind": "unique",
+          "columns": [
+            "code"
           ]
         }
       ]
