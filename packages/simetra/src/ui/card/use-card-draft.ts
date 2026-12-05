@@ -75,7 +75,9 @@ export interface CardDraft {
   readonly canSave: boolean
   /**
    * `conflict`: the re-read of the server row has landed (its version is
-   * above {@link base}), so the shown server value is the current one.
+   * above {@link base}), so the shown server value is the current one;
+   * always for a refusal the draft took from the row's mutation (no own
+   * mutation, e.g. a remounted card).
    */
   readonly serverRead: boolean
   /** «Overwrite» is allowed now. */
@@ -348,12 +350,14 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     base !== undefined
   // `conflict` настає раніше за перечитування (оверлей T4 спершу віддає стан):
   // доти сховище тримає базовий рядок, і «Перезаписати» взяло б стару базу.
-  // Без бази чернетки (перемонтована картка над відмовою з журналу) рядок
-  // уже несе серверне: його показ — і є «Взяти серверне».
+  // Відмова з `row.mutation` (власної мутації немає — картку перемонтовано)
+  // не прив'язана до бази чернетки: її перечитування вже минуло чи осяде
+  // невдовзі, а «Перезаписати» над старою базою дістане чесний `conflict`.
+  const fromRow = mutation === undefined && status !== undefined
   const serverRead =
     state === "conflict" &&
     live !== undefined &&
-    (base === undefined || live.version > base)
+    (fromRow || (base !== undefined && live.version > base))
   // «Перезаписати» шле правки чернетки: без них перезаписувати нічого.
   const canOverwrite = serverRead && canWrite && dirty
   const canRetry = state === "failed" && canWrite

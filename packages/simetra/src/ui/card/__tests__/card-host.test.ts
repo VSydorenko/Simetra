@@ -1068,6 +1068,12 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
     expect(draftState(o.c)).toBe("conflict")
     expect(button(o.c, "action.overwrite")?.disabled).toBe(true)
     expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
+    // Правка після перемонтування дає чернетці базу, але дій відмови не
+    // забирає: «Перезаписати» тепер шле її.
+    type(o.c, "notes", "later")
+    expect(draftState(o.c)).toBe("conflict")
+    expect(button(o.c, "action.overwrite")?.disabled).toBe(false)
+    expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
     click(o.c, "action.takeServer")
     await flush()
     expect(card(o.c).getAttribute("data-state")).toBe("synced")
