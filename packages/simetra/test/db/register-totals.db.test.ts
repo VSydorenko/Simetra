@@ -763,34 +763,6 @@ describe("register totals: scope roots", () => {
         "INSERT INTO public.payout (user_id, date, posted) VALUES ($1, now(), true) RETURNING id",
         [user]
       )
-      console.log(
-        "PROBE",
-        JSON.stringify(
-          (
-            await client.query(
-              "SELECT current_user, has_table_privilege(current_user, 'better_auth.user', 'SELECT') s, has_table_privilege(current_user, 'better_auth.user', 'REFERENCES') r, (SELECT tableowner FROM pg_tables WHERE schemaname='better_auth' AND tablename='user') o"
-            )
-          ).rows
-        )
-      )
-      await client.query("SAVEPOINT pp")
-      try {
-        await insert(client, "wallet", [
-          {
-            user_id: user,
-            period: JAN,
-            recorder_type: "payout",
-            recorder_id: rows[0]!.id,
-            line_number: 9,
-            movement_type: "Receipt",
-            label: "x",
-            qty: 2,
-          },
-        ])
-      } catch (e) {
-        console.log("PROBE2", JSON.stringify(e))
-      }
-      await client.query("ROLLBACK TO SAVEPOINT pp")
       await insert(client, "wallet", [
         {
           user_id: user,

@@ -4,7 +4,11 @@ import { compile, type CompiledModel } from "simetra/compiler"
 import { TOUCHED_KEYS_SETTING, type PhysicalTable } from "simetra/model"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import type { SqlUnit } from "../sql/units"
-import { KEY_CODE_BUILTINS, KEY_CODE_TEXT_CASTS } from "../totals-units"
+import {
+  KEY_CODE_BUILTINS,
+  KEY_CODE_TEXT_CASTS,
+  rootMissingPredicate,
+} from "../totals-units"
 import {
   CASH_ID,
   SALES_ID,
@@ -178,6 +182,21 @@ describe("totals generator: units", () => {
     expect(sql.includes(`'${TOUCHED_KEYS_SETTING}', v_set::text, true)`)).toBe(
       writesSet
     )
+  })
+
+  // Будівник предиката — одне правило для тригера й К3: лише каскадний корінь.
+  it.each([
+    [
+      "cascade object root",
+      () => scoped,
+      "stock",
+      "NOT EXISTS (SELECT FROM public.organization simetra_root WHERE simetra_root.id = t.k1)",
+    ],
+    ["restrict object root", () => restrict, "stock", undefined],
+    ["external root", () => scoped, "wallet", undefined],
+    ["no scope", () => unscoped, "stock", undefined],
+  ])("rootMissingPredicate: %s", (_, model, table, expected) => {
+    expect(rootMissingPredicate(tableOf(model(), table), "t.k1")).toBe(expected)
   })
 
   it("the key code is granted to the roles that hold grants on the register tables", () => {

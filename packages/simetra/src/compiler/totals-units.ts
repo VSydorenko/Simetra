@@ -157,16 +157,20 @@ export function renderKeyCodeFunction(
 
 /**
  * Предикат «корінь скоупу відсутній» для рядка з носієм `carrier` (вираз):
- * корінь — ціль FK колонки носія таблиці рухів, чи то об'єкт, прийнята чи
- * зовнішня таблиця (Р-К4-5). Читати повз RLS мусить викликач (`DEFINER`,
- * `row_security = off`). `undefined` — таблиця без скоупу: кореня немає.
+ * корінь — ціль FK колонки носія таблиці рухів (Р-К4-5). Одне правило для
+ * тригера підсумків і К3: предикат є лише для FK носія з `onDelete: cascade`
+ * (вид скоупу з `onRootDelete: cascade`, корінь — таблиця виду). Корінь під
+ * `restrict` не зникає, поки є рядки тенанта, а зовнішній корінь завжди
+ * `restrict` — і власник не має `SELECT` на таблицю ідентичності провайдера.
+ * Читати повз RLS мусить викликач (`DEFINER`, `row_security = off`).
+ * `undefined` — без скоупу або корінь не каскадний: перевіряти нічого.
  */
 export function rootMissingPredicate(
   movements: PhysicalTable,
   carrier: string
 ): string | undefined {
   const root = rootOf(movements)
-  if (root === undefined) return undefined
+  if (root === undefined || !root.cascade) return undefined
   return `NOT EXISTS (SELECT FROM ${qualified(root.table)} simetra_root WHERE simetra_root.${q(root.column)} = ${carrier})`
 }
 
@@ -473,14 +477,9 @@ function operationBody(
   const key = shape.key.map((_, i) => `t.${keyAlias(i)}`)
   const carrier = shape.key.length > 0 ? key[0]! : ""
   // Крок 0: ключі кореня, якого вже немає (каскад від його видалення),
-  // пропускаються — ні upsert, ні видалення, ні множини. Лише для виду
-  // скоупу з `onRootDelete: cascade` (FK носія `cascade`): за `restrict`
-  // корінь не зникає, поки є рухи, а зовнішній корінь (завжди `restrict`)
-  // власник може й не читати.
-  const missing =
-    rootOf(shape.movements)?.cascade === true
-      ? rootMissingPredicate(shape.movements, carrier)
-      : undefined
+  // пропускаються — ні upsert, ні видалення, ні множини; лише для
+  // каскадного кореня (`rootMissingPredicate`).
+  const missing = rootMissingPredicate(shape.movements, carrier)
   const where = missing === undefined ? undefined : `NOT (${missing})`
   const keyColumns = shape.key.map((k) => k.name)
   const statements = [
