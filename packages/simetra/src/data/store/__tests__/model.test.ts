@@ -6240,6 +6240,14 @@ const SIGNAL_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
   "scheduler-fires-hidden": 17,
 }
 
+// Насіння прогонів зі знімком прав, коли насіння 1 не знаходить дефекту: заміна,
+// що змінює зріз фактів об'єкта, ховає рядки забороненої пари, яких прохід за
+// різницею не прибрав (Р-B62-2), тож дефект видно лише на заміні, що зрізу
+// об'єкта не змінює.
+const RIGHTS_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
+  "rights-pass-by-diff": 16,
+}
+
 // Дефекти правила втрати доступу (B5b-2): їх ловлять прогони зі знімком прав.
 const RIGHTS_DEFECTS: readonly DefectFlag[] = [
   "rights-no-barrier",
@@ -6306,7 +6314,7 @@ describe("core model self-check", () => {
     async (flag) => {
       const result = await fc.check(property([flag], true, true), {
         numRuns: SELF_CHECK_RUNS,
-        seed: 1,
+        seed: RIGHTS_SELF_CHECK_SEEDS[flag] ?? 1,
         endOnFailure: true,
         ...interruptWithin(RIGHTS_BUDGET_MS),
       })

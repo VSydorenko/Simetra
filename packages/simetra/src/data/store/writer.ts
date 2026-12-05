@@ -1438,8 +1438,9 @@ export async function revalidateHydrated(
 }
 
 /**
- * The re-read of every view that holds one of the hidden keys, as an owned
- * row or an `include` target, invisible views included: the
+ * The re-read of every view that holds one of the hidden keys (by object),
+ * as an owned row or an `include` target, invisible views included, once
+ * however many hidden objects it holds: the
  * values return only with a read that started after the `hide`. A failed
  * read leaves them hidden. A view of another object that includes the
  * object is re-read as its own object's view. A tabular section holds the
@@ -1448,22 +1449,25 @@ export async function revalidateHydrated(
  */
 export async function revalidateHolders(
   ctx: WriterContext,
-  object: ObjectName,
-  keys: ReadonlySet<Key>,
+  hidden: ReadonlyMap<ObjectName, ReadonlySet<Key>>,
   why: ReadWhy
 ): Promise<void> {
   const groups = new Map<ObjectState, Read[]>()
+  const holdsOf = (s: Subset, object: ObjectName, keys: ReadonlySet<Key>) => {
+    const included = s.included.get(object)
+    return (
+      (s.form.object.name === object &&
+        [...keys].some((k) => s.owned.has(k))) ||
+      (included !== undefined && [...keys].some((k) => included.has(k)))
+    )
+  }
   for (const s of ctx.registry.subsets()) {
     if (!s.alive || s.purged || !s.loaded) continue
     // ТЧ, чию вимогу шапки вже читає перевірка вигляду (`check`), другим
     // читанням не перечитуємо (рядок 22: обмінів на `hide` стільки ж, як на `main`).
     if (s.form.spec.kind === "section" && ctx.registry.readsByCheck(s)) continue
-    const included = s.included.get(object)
-    const holds =
-      (s.form.object.name === object &&
-        [...keys].some((k) => s.owned.has(k))) ||
-      (included !== undefined && [...keys].some((k) => included.has(k)))
-    if (!holds) continue
+    if (![...hidden].some(([object, keys]) => holdsOf(s, object, keys)))
+      continue
     // Закриття судить шлюз: відмовлений вигляд у прохід не йде.
     const read = admitViews(ctx, [s], why)
     if (read.length === 0) continue

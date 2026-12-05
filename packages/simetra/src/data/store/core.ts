@@ -25,8 +25,8 @@ import { createBatcher } from "./batcher"
 import {
   deniesSomePair,
   readAllowed,
-  readNarrowed,
   reopenedPairs,
+  rightsFactsOf,
 } from "./rights"
 import {
   ReadLimiterClosed,
@@ -1025,6 +1025,9 @@ export function createCore(options: {
   // нього пари R не судяться; ключ — лише R, не вид скоупу.
   const rootExceptions = new Map<string, number>()
 
+  const sameFacts = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((fact, i) => fact === b[i])
+
   // Пара (скоуп, об'єкт), якої знімок не дозволяє читати (§6.2 правило 4).
   const deniedBy =
     (snapshot: RightsState["snapshot"]) =>
@@ -1267,13 +1270,33 @@ export function createCore(options: {
         )
         .map((owner) => ({ o, owner }))
     )
-    if (judged.length > 0 || headerless.length > 0) {
+    // Звужені об'єкти (Р-B62-1): зріз фактів прав змінився — зник, з'явився
+    // чи змінився будь-який елемент. Клієнт не судить, які рядки лишились
+    // видимими: це вирішує перечитування під RLS.
+    const narrowed =
+      prev === undefined || only !== undefined
+        ? []
+        : [...objects.values()].filter(
+            (o) =>
+              o.entry.rights !== undefined &&
+              !sameFacts(
+                rightsFactsOf(prev.snapshot, o.entry),
+                rightsFactsOf(next.snapshot, o.entry)
+              )
+          )
+    if (judged.length > 0 || headerless.length > 0 || narrowed.length > 0) {
       session.commit(
         (scope) => {
           try {
             const writer = createWriter(writerContext, scope)
             for (const { object, scope: pair } of judged)
               writer.purge(object, { scope: pair }, { rights: true })
+            // Прохід звуження (Р-B62-2) — після purge: рядки заборонених пар
+            // уже прибрано, решту підтверджених рядків об'єкта ховає `hide`.
+            for (const o of narrowed) {
+              const keys = narrowedKeys(o)
+              if (keys.length > 0) writer.hide(o.name, keys)
+            }
             for (const { o, owner } of headerless) {
               ops.clearOwner(scope, o, owner)
               // Позначка `hide` власника — той самий шлях, що й `hide` прав:
@@ -1332,12 +1355,31 @@ export function createCore(options: {
         for (const scope of reopened)
           session.epochs.bury(pairId(o.name, scope), prev.appliedEpoch)
     }
-    narrow(
-      [...objects.values()]
-        .filter((o) => readNarrowed(prev.snapshot, next.snapshot, o.entry))
-        .flatMap((o) => holdersOf(writerContext, o.name)),
-      next.appliedEpoch
-    )
+  }
+
+  // Ключі звуженого об'єкта, які ховає прохід (Р-B62-2): усі рядки сховища й
+  // власники рядків ТЧ без шапки в сховищі — `hide` прибирає їхні рядки ТЧ.
+  // Пари скоупу R у вікні винятку не чіпаються (Р-B62-5): той самий реєстр,
+  // що й `deniedBy`.
+  function narrowedKeys(o: ObjectState): Key[] {
+    const excepted = (scope: string | null | "unknown") =>
+      scope !== null && scope !== "unknown" && rootExceptions.has(scope)
+    // Слот `removed` значення не має: ховати нічого.
+    const keys = [...o.rows.keys()].filter((key) => {
+      const e = o.rows.get(key)!
+      return e.removed === undefined && !excepted(e.scope)
+    })
+    const stored = new Set(keys)
+    for (const owner of o.sections.owners()) {
+      if (stored.has(owner) || o.rows.get(owner) !== undefined) continue
+      const scopes = o.entry.tabularSections.map(
+        (t) => o.sections.get(owner, t.name)?.scope
+      )
+      if (scopes.some((scope) => scope !== undefined && excepted(scope)))
+        continue
+      keys.push(owner)
+    }
+    return keys
   }
 
   let lastHash = options.snapshotHash
@@ -1691,20 +1733,22 @@ export function createCore(options: {
     const barredNow = [...barredSections]
     barredSections.clear()
     rereadBarred(barredNow)
-    const hiddenNow = [...hiddenKeys]
+    // Іменована перевірка «об'єкт не-цілі» (рішення архітекторки 25.11):
+    // несумісний тут — схований об'єкт, а не ціль; тримачі інших об'єктів
+    // шлюз допустив би, а значення несумісного об'єкта не повертаються.
+    // Несумісного тримача відмовляє пізня відмова (R10 × `stale-object`).
+    const hiddenNow = new Map(
+      [...hiddenKeys].filter(([name]) => !staleObjects.has(name))
+    )
     hiddenKeys.clear()
-    for (const [name, keys] of hiddenNow) {
-      // Іменована перевірка «об'єкт не-цілі» (рішення архітекторки 25.11):
-      // несумісний тут — схований об'єкт, а не ціль; тримачі інших об'єктів
-      // шлюз допустив би, а значення несумісного об'єкта не повертаються.
-      // Несумісного тримача відмовляє пізня відмова (R10 × `stale-object`).
-      if (staleObjects.has(name)) continue
-      revalidateHolders(writerContext, name, keys, {
+    // Один прохід на всі сховані об'єкти: вигляд, що тримає два з них (свій
+    // об'єкт і ціль `include`), читається раз.
+    if (hiddenNow.size > 0)
+      revalidateHolders(writerContext, hiddenNow, {
         reason: "requirement",
         requirement: "value-hidden",
         site: "R10",
       }).catch((error: unknown) => log({ kind: "listener-failed", error }))
-    }
     const notify = registry.afterCommit(closing)
     // Ревізії й кеш `RowView` — лише для рядків, що є в сховищі.
     rowViews.settle(

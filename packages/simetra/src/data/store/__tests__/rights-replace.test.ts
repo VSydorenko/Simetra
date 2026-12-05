@@ -12,6 +12,7 @@ import {
   ORG,
   S,
   TASK,
+  isPage,
   isSection,
   key,
   keysOf,
@@ -75,6 +76,12 @@ function grant(fake: FakeSource, snapshot: RightsSnapshot) {
 
 const BOTH = () => snapshotOf([readRow(S), readRow(T)])
 const ONLY_T = () => snapshotOf([readRow(T)])
+/** Ширше лише для організацій: зріз фактів задачі той самий. */
+const ORG_WIDER = () =>
+  snapshotOf([readRow(S), readRow(T), readRow(S, { object: "organization" })])
+/** Обсяг `any` → `own` у скоупі S: пара лишається дозволеною. */
+const ONLY_T_PLUS_OWN = () =>
+  snapshotOf([readRow(S, { extent: "own" }), readRow(T)])
 
 function harness(options: Parameters<typeof setup>[0] = {}) {
   const h = setup({ rightsSnapshot: true, objects: [taskR, org], ...options })
@@ -212,19 +219,23 @@ describe("the pass on a snapshot replacement", () => {
     expect(list.getSnapshot().rows[0]).toMatchObject({
       refs: { org: { key: S } },
     })
-    const listReads = readsOf(fake, TASK).length
+    const listPages = readsOf(fake, TASK).filter(isPage).length
     grant(fake, snapshotOf([readRow(T, { object: "organization" })]))
-    fake.setVisibleScopes([T])
+    // Права змінились лише на організаціях.
+    fake.setObjectScopes(ORG, [T])
     core.requestRights()
     await settle()
     expect(coreInternals(core).objects.get(ORG)!.rows.get(S)).toBeUndefined()
     expect(window.getSnapshot().rows.map((r) => r.key)).toEqual([T])
-    // Слот цілі показує причину без значень; батька не перечитано (Р6).
+    // Слот цілі показує причину без значень.
     expect(list.getSnapshot().rows[0]).toMatchObject({ refs: { org: null } })
     expect(list.getSnapshot().rows[1]).toMatchObject({
       refs: { org: { key: T } },
     })
-    expect(readsOf(fake, TASK)).toHaveLength(listReads)
+    // Звужений об'єкт (зріз фактів організацій змінився) ховає й ціль T, що
+    // лишилась дозволеною, тож батька перечитано раз (Р-B62-2; до B6-2 —
+    // жодного, Р6).
+    expect(readsOf(fake, TASK).filter(isPage)).toHaveLength(listPages + 1)
     expect(owner.getSnapshot()).toMatchObject({
       status: "purged",
       reason: "access-changed",
@@ -309,8 +320,10 @@ describe("the pass on a snapshot replacement", () => {
     expect(linesOf(core, 1)?.scope).toBe(S)
     const reads = fake.log.filter(isSection).length
     // Рядок 22 (рішення про R12, Р-SK3-12): скоуп власника відомий (шапку тримає ТЧ) і пара дозволена,
-    // тож заміна нічого не прибирає й ТЧ не перечитується.
-    grant(fake, snapshotOf([readRow(S), readRow(T)], [S, T, CONTAINER]))
+    // тож заміна нічого не прибирає й ТЧ не перечитується. Заміна змінює лише
+    // факти іншого об'єкта: зміна зрізу задачі сама ховає й перечитує
+    // (Р-B62-1).
+    grant(fake, ORG_WIDER())
     core.requestRights()
     await settle()
     expect(fake.log.filter(isSection)).toHaveLength(reads)
@@ -331,7 +344,8 @@ describe("the pass on a snapshot replacement", () => {
     // не бере.
     first.unsubscribe()
     await settle()
-    grant(fake, snapshotOf([readRow(S), readRow(T)], [S, T, CONTAINER]))
+    // Лише факти іншого об'єкта (Р-B62-1).
+    grant(fake, ORG_WIDER())
     core.requestRights()
     await settle()
     // Рядок 22 (рішення про R12, Р-SK3-12): скоуп відомий і дозволений, заміна рядків не прибрала.
@@ -1129,69 +1143,322 @@ describe("the snapshot barrier", () => {
   })
 })
 
-describe("narrowing", () => {
+describe("narrowing (Р-B62-1, Р-B62-2)", () => {
   const ORG_RIGHTS = (extent: string) =>
     snapshotOf([
       readRow(S, { object: "organization", extent }),
       readRow(T, { object: "organization" }),
     ])
 
-  it("re-reads an invisible view of a narrowed object", async () => {
+  /**
+   * Re-reads of the task held, the snapshot `next` applied: every
+   * notification of `handle` records the rights version it saw and whether
+   * the row `n` showed its values.
+   */
+  async function narrowWith(
+    h: ReturnType<typeof harness>,
+    handle: ReturnType<CoreSession["view"]>,
+    next: RightsSnapshot,
+    shown: () => boolean,
+    object = TASK
+  ) {
+    const frames: Array<[string | undefined, boolean]> = []
+    handle.subscribe(() =>
+      frames.push([h.core.rights()?.rightsVersion, shown()])
+    )
+    h.fake.hold = (read) =>
+      read.query !== undefined &&
+      `${read.query.object.kind}.${read.query.object.name}` === object
+    grant(h.fake, next)
+    h.core.requestRights()
+    await settle()
+    const version = h.core.rights()?.rightsVersion
+    expect(version).toBe(h.fake.rightsVersion)
+    // Тим самим `commit`: жодне сповіщення під новим знімком не показало
+    // значень.
+    expect(frames.filter(([v]) => v === version)).not.toEqual([])
+    expect(frames.filter(([v, values]) => v === version && values)).toEqual([])
+    expect(shown()).toBe(false)
+  }
+
+  const shownIn = (handle: ReturnType<CoreSession["view"]>, n: number) => () =>
+    handle
+      .getSnapshot()
+      .rows.some(
+        (r) =>
+          r.key === key(n) && r.state !== "removed" && r.hidden === undefined
+      )
+
+  const DIM = "00000000-0000-4000-8000-0000000000d1"
+  const MEMBER = "00000000-0000-4000-8000-0000000000d2"
+  const OTHER_KIND = "00000000-0000-4000-8000-0000000000d3"
+  const uuid = (n: number) =>
+    `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`
+  const cap = Array.from({ length: 1000 }, (_, n) => uuid(0x1000 + n))
+  const withDim = (values: string[], digest?: string) => ({
+    dimension: DIM,
+    values,
+    ...(digest === undefined ? {} : { truncated: true as const, digest }),
+  })
+  const dimTask: CatalogEntry = {
+    ...task,
+    rights: catalogRights({
+      access: [
+        { dimensionId: DIM, carrier: { attribute: "org" }, fresh: true },
+      ],
+    }),
+  }
+  const usersTask: CatalogEntry = {
+    ...task,
+    rights: catalogRights({ readBoundary: ["tenant", "users"] }),
+  }
+  const both = BOTH()
+  const plus = (over: Partial<RightsSnapshot>): RightsSnapshot => ({
+    ...both,
+    ...over,
+  })
+  const containerRow = readRow(S, { level: "container", container: CONTAINER })
+
+  // Вид зміни фактів × сторінка задачі: пара S лишається дозволеною, тож не
+  // purge, а `hide` і перечитування; сервер уже не дає рядок S.
+  it.each<[string, CatalogEntry, RightsSnapshot, RightsSnapshot]>([
+    ["обсяг any → own", taskR, both, ONLY_T_PLUS_OWN()],
+    [
+      "значення виміру зникло",
+      dimTask,
+      plus({ dimensionValues: [withDim([uuid(1), uuid(2)])] }),
+      plus({ dimensionValues: [withDim([uuid(1)])] }),
+    ],
+    [
+      "вимір урізано",
+      dimTask,
+      plus({ dimensionValues: [withDim(cap)] }),
+      plus({ dimensionValues: [withDim(cap, "1".repeat(64))] }),
+    ],
+    [
+      "лише digest",
+      dimTask,
+      plus({ dimensionValues: [withDim(cap, "1".repeat(64))] }),
+      plus({ dimensionValues: [withDim(cap, "2".repeat(64))] }),
+    ],
+    [
+      "контейнер зник (heldContainers)",
+      taskR,
+      plus({
+        heldContainers: [{ object: "task", container: CONTAINER, scope: S }],
+      }),
+      both,
+    ],
+    [
+      "рядок container зник",
+      taskR,
+      plus({ rights: [...both.rights, containerRow] }),
+      both,
+    ],
+    [
+      "скоуп свого виду додано (scopeSets)",
+      taskR,
+      both,
+      plus({
+        scopeSets: [
+          ...both.scopeSets,
+          { scopeKind: SCOPE_KIND_ID, scope: CONTAINER },
+        ],
+      }),
+    ],
+    [
+      "членство свого виду зникло",
+      taskR,
+      plus({
+        members: [{ scopeKind: SCOPE_KIND_ID, scope: S, member: MEMBER }],
+      }),
+      both,
+    ],
+    [
+      "«Користувачі»: скоуп іншого виду",
+      usersTask,
+      both,
+      plus({
+        scopeSets: [...both.scopeSets, { scopeKind: OTHER_KIND, scope: S }],
+      }),
+    ],
+  ])(
+    "%s: сховано тим самим commit, видно лише відповідь сервера",
+    async (_, entry, prev, next) => {
+      const h = harness({ objects: [entry, org] })
+      grant(h.fake, prev)
+      seed(h.fake, 1, 1)
+      h.fake.insert(TASK, taskValues(2, { org: T }))
+      const view = h.core.view(keys(1, 2))
+      watch(view)
+      await settle()
+      expect(shownIn(view, 1)()).toBe(true)
+      const requests = h.fake.requests.length
+      // Сервер уже не дає рядка S, хоча пару знімок лишив.
+      h.fake.setVisibleScopes([T])
+      await narrowWith(h, view, next, shownIn(view, 1))
+      expect(shownIn(view, 2)()).toBe(false)
+      // Перечитування тримачів — один запит після частини `rights`.
+      expect(h.fake.requests.slice(requests)).toHaveLength(2)
+      h.fake.hold = undefined
+      h.fake.deliverAll()
+      await settle()
+      expect(view.getSnapshot().rows).toMatchObject([
+        { key: key(1), state: "removed" },
+        { key: key(2), state: "synced" },
+      ])
+      expect(shownIn(view, 2)()).toBe(true)
+    }
+  )
+
+  // Вид цілі × звуження обсягу: усі тримачі, а не лише власні сторінки.
+  it.each<
+    [
+      string,
+      (h: ReturnType<typeof harness>) => Promise<{
+        handle: ReturnType<CoreSession["view"]>
+        shown: () => boolean
+        gone: () => boolean
+        object: string
+      }>,
+    ]
+  >([
+    [
+      "сторінка вікна",
+      async ({ core }) => {
+        const handle = core.view({ kind: "window", object: TASK })
+        watch(handle)
+        await settle()
+        return {
+          handle,
+          shown: shownIn(handle, 1),
+          gone: () =>
+            !handle
+              .getSnapshot()
+              .rows.some((r) => r.key === key(1) && r.state !== "removed"),
+          object: TASK,
+        }
+      },
+    ],
+    [
+      "картка",
+      async ({ core }) => {
+        const handle = core.view(card(1))
+        watch(handle)
+        await settle()
+        return {
+          handle,
+          shown: shownIn(handle, 1),
+          gone: () => handle.getSnapshot().rows[0]?.state === "removed",
+          object: TASK,
+        }
+      },
+    ],
+    [
+      "ТЧ",
+      async ({ core, fake }) => {
+        fake.setLines(TASK, key(1), "lines", lines)
+        const handle = core.view(section(1))
+        watch(handle)
+        await settle()
+        expect(linesOf(core, 1)?.lines).toHaveLength(1)
+        const has = () => (handle.getSnapshot().section?.lines.length ?? 0) > 0
+        return { handle, shown: has, gone: () => !has(), object: TASK }
+      },
+    ],
+  ])("%s: сховано тим самим commit і перечитано", async (_, mount) => {
+    const h = harness()
+    seed(h.fake, 1, 1)
+    const { handle, shown, gone, object } = await mount(h)
+    expect(shown()).toBe(true)
+    h.fake.setVisibleScopes([T])
+    await narrowWith(h, handle, ONLY_T_PLUS_OWN(), shown, object)
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(gone()).toBe(true)
+  })
+
+  it("ціль include чужого вигляду: сховано тим самим commit і перечитано", async () => {
+    const h = harness({ objects: [task, orgR] })
+    grant(h.fake, ORG_RIGHTS("any"))
+    h.fake.insert(ORG, { ref: S })
+    seed(h.fake, 1, 1)
+    const list = h.core.view({ kind: "full", object: TASK, include: ["org"] })
+    watch(list)
+    await settle()
+    const ref = () => {
+      const row = list.getSnapshot().rows[0]
+      const target = row?.state === "removed" ? undefined : row?.refs?.org
+      return target === null || target === undefined ? undefined : target
+    }
+    const shown = () => {
+      const target = ref()
+      return (
+        target !== undefined &&
+        target.state !== "removed" &&
+        target.hidden === undefined
+      )
+    }
+    expect(shown()).toBe(true)
+    const pages = h.fake.log.filter(isPage).length
+    h.fake.setObjectScopes(ORG, [T])
+    await narrowWith(h, list, ORG_RIGHTS("own"), shown, TASK)
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    // Тримача-список перечитано раз; ціль, якої сервер не дає, без значень.
+    expect(h.fake.log.filter(isPage)).toHaveLength(pages + 1)
+    expect(shown()).toBe(false)
+  })
+
+  it("re-reads an invisible view of a narrowed object as that view", async () => {
     const { core, fake } = harness({ objects: [task, orgR] })
     grant(fake, ORG_RIGHTS("any"))
     fake.insert(ORG, { ref: S })
-    const spec: ViewSpec = { kind: "keys", object: ORG, keys: [S] }
+    const spec: ViewSpec = { kind: "full", object: ORG }
     const hidden = core.view(spec)
     watch(hidden)
     await settle()
     core.setVisible(spec, false)
-    const reads = readsOf(fake, ORG).length
+    const pages = readsOf(fake, ORG).filter(isPage).length
     // `any` → `own` у тому самому скоупі: пара лишилась, обсяг звузився.
     grant(fake, ORG_RIGHTS("own"))
     core.requestRights()
     await settle()
-    expect(readsOf(fake, ORG)).toHaveLength(reads + 1)
-    expect(hidden.getSnapshot().status).toBe("ready")
-  })
-
-  it("re-reads a view of another object that holds the narrowed object as an include target", async () => {
-    const { core, fake } = harness({ objects: [task, orgR] })
-    grant(fake, ORG_RIGHTS("any"))
-    fake.insert(ORG, { ref: S })
-    seed(fake, 1, 1)
-    watch(core.view({ kind: "full", object: TASK, include: ["org"] }))
-    await settle()
-    const reads = readsOf(fake, TASK).length
-    grant(fake, ORG_RIGHTS("own"))
-    core.requestRights()
-    await settle()
-    expect(readsOf(fake, TASK).length).toBeGreaterThan(reads)
+    expect(readsOf(fake, ORG).filter(isPage)).toHaveLength(pages + 1)
+    expect(hidden.getSnapshot()).toMatchObject({
+      status: "ready",
+      rows: [{ key: S, state: "synced" }],
+    })
+    expect(hidden.getSnapshot().rows[0]).not.toHaveProperty("hidden")
   })
 
   it("re-reads a view once when one snapshot narrows its object and its include target", async () => {
     const { core, fake } = harness({ objects: [taskR, orgR] })
-    const both = (extent: string) =>
+    const rows = (extent: string) =>
       snapshotOf([
         readRow(S, { extent }),
         readRow(T),
         readRow(S, { object: "organization", extent }),
         readRow(T, { object: "organization" }),
       ])
-    grant(fake, both("any"))
+    grant(fake, rows("any"))
     fake.insert(ORG, { ref: S })
     seed(fake, 1, 1)
     watch(core.view({ kind: "full", object: TASK, include: ["org"] }))
     await settle()
-    const reads = readsOf(fake, TASK).length
-    grant(fake, both("own"))
+    const pages = readsOf(fake, TASK).filter(isPage).length
+    grant(fake, rows("own"))
     core.requestRights()
     await settle()
-    expect(readsOf(fake, TASK)).toHaveLength(reads + 1)
+    expect(readsOf(fake, TASK).filter(isPage)).toHaveLength(pages + 1)
   })
 
-  it("re-reads the views of an unscoped object with a rights contract when scopeSets change", async () => {
+  it("re-reads the views of a Users-bounded unscoped object when scopeSets change", async () => {
     const unscoped: CatalogEntry = {
       ...taskR,
+      rights: catalogRights({ readBoundary: ["users"] }),
       scopeKindId: undefined,
       scopeColumn: undefined,
     }
@@ -1207,13 +1474,13 @@ describe("narrowing", () => {
     expect(readsOf(fake, TASK).length).toBeGreaterThan(reads)
   })
 
-  it("re-reads nothing when the rights of the object did not narrow", async () => {
+  // Р-B62-1: додавання теж ховає й перечитує — ціна безпечного боку.
+  it("hides and re-reads on a widening of the object's facts too", async () => {
     const { core, fake } = harness()
     seed(fake, 1, 1)
     watch(core.view(keys(1)))
     await settle()
-    const reads = readsOf(fake, TASK).length
-    // Ширше: новий кортеж і новий скоуп у `scopeSets` — не звуження.
+    const requests = fake.requests.length
     grant(
       fake,
       snapshotOf(
@@ -1223,7 +1490,79 @@ describe("narrowing", () => {
     )
     core.requestRights()
     await settle()
-    expect(readsOf(fake, TASK).length).toBe(reads)
+    // Частина `rights` і одне перечитування.
+    expect(fake.requests.slice(requests)).toHaveLength(2)
+  })
+
+  it("hides nothing, sends nothing and writes nothing when the object's facts did not change", async () => {
+    const { core, fake, inspect } = harness({ objects: [taskR, orgR] })
+    seed(fake, 1, 1)
+    const view = core.view(keys(1))
+    const { seen } = watch(view)
+    await settle()
+    const requests = fake.requests.length
+    const frames = seen.length
+    const sizes = inspect.serviceSizes()
+    // Змінились лише факти іншого об'єкта (організації).
+    grant(
+      fake,
+      snapshotOf([
+        readRow(S),
+        readRow(T),
+        readRow(S, { object: "organization" }),
+      ])
+    )
+    core.requestRights()
+    await settle()
+    // Лише частина `rights`: 0 перечитувань, 0 позначок `hide`, 0 надгробків.
+    expect(fake.requests.slice(requests)).toHaveLength(1)
+    expect(seen).toHaveLength(frames)
+    expect(inspect.serviceSizes().hidden).toBe(sizes.hidden)
+    expect(view.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+  })
+
+  it("hides N keys of one object with one request", async () => {
+    const { core, fake } = harness()
+    seed(fake, 1, 5)
+    watch(core.view(keys(1, 2, 3, 4, 5)))
+    await settle()
+    const requests = fake.requests.length
+    grant(fake, ONLY_T_PLUS_OWN())
+    core.requestRights()
+    await settle()
+    expect(fake.requests.slice(requests)).toHaveLength(2)
+  })
+
+  // І3: збійне перечитування лишає рядки схованими; вимога стоїть, повтор —
+  // пауза збоїв, успіх показує.
+  it("a failed re-read keeps the rows hidden; the requirement stands and the failure pause retries it", async () => {
+    const h = harness()
+    seed(h.fake, 1, 1)
+    const view = h.core.view(keys(1))
+    watch(view)
+    await settle()
+    h.fake.hold = (read) => read.object === TASK
+    grant(h.fake, ONLY_T_PLUS_OWN())
+    h.core.requestRights()
+    await settle()
+    expect(h.fake.pending.length).toBeGreaterThan(0)
+    for (const read of [...h.fake.pending])
+      h.fake.take((r) => r === read).fail("command.unavailable")
+    h.fake.hold = undefined
+    await settle()
+    expect(view.getSnapshot().rows[0]).toMatchObject({ hidden: true })
+    expect(
+      h.inspect
+        .sync()
+        .find((x) => x.target.kind === "row" && x.target.key === key(1))
+        ?.requirements
+    ).toContainEqual(expect.objectContaining({ kind: "value-hidden" }))
+    const reads = readsOf(h.fake, TASK).length
+    await vi.advanceTimersByTimeAsync(60_000)
+    await settle()
+    expect(readsOf(h.fake, TASK).length).toBeGreaterThan(reads)
+    expect(view.getSnapshot().rows[0]).toMatchObject({ state: "synced" })
+    expect(view.getSnapshot().rows[0]).not.toHaveProperty("hidden")
   })
 })
 
