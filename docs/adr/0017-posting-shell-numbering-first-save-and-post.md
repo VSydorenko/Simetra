@@ -1,6 +1,6 @@
 # ADR-0017: Проведення — оболонка платформи й рухи SQL-запитом модуля; номер першим записом; `saveAndPost` в одній транзакції
 
-Status: accepted 2026-09-28
+Status: accepted 2026-09-28; частину про період номера й ключ лічильника замінює [ADR-0156](0156-numerator-kind-counter-manual-numbers.md)
 Decided by: owner
 Spec: [спека П2](../superpowers/specs/2026-09-28-p2-metamodel-compiler-design.md) §2 (М5, М21, М22), §5, §7; [спека «Платформа в Postgres»](../superpowers/specs/2026-10-01-platform-in-postgres-design.md) §2 (Р25), §5
 
