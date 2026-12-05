@@ -274,10 +274,19 @@ describe("create with a client id (§7.1, invariant 19)", () => {
 
   // Сторінка розміру межі запиту з власним рядком попереду більша за межу:
   // перечитування дочитує її наступним запитом, а не просить понад межу.
-  it("a re-read of a first page over READ_LIMIT_MAX with the own row put first keeps every query within the limit", async () => {
+  // Власний `t0` за порядком теж перший, тож відповідь межі без нього не
+  // покриває останнього ключа сторінки — його дочитує лише продовження.
+  it("a re-read of a first page over READ_LIMIT_MAX with the own row put first keeps every query within the limit and reads the page whole", async () => {
     const h = harness({ limits: { windowPage: READ_LIMIT_MAX } })
-    const [win] = await opened(h, [window], 250)
-    const result = await value(h.core.create(TASK, { org: S, title: "new" }))
+    const byTitle: ViewSpec = {
+      kind: "window",
+      object: TASK,
+      orderBy: [{ attribute: "title", direction: "asc" }],
+    }
+    const [win] = await opened(h, [byTitle], 250)
+    const page = keysIn(win!.handle.getSnapshot().rows)
+    expect(page).toHaveLength(READ_LIMIT_MAX)
+    const result = await value(h.core.create(TASK, { org: S, title: "t0" }))
     const id = result.ok ? result.rows[0]!.key : ""
     const from = h.fake.log.length
     await h.core.revalidate(TASK, { visibleOnly: false })
@@ -288,22 +297,11 @@ describe("create with a client id (§7.1, invariant 19)", () => {
       .flatMap((r) => ("limit" in r.wire ? [r.wire.limit] : []))
     expect(limits.length).toBeGreaterThan(1)
     expect(Math.max(...limits)).toBeLessThanOrEqual(READ_LIMIT_MAX)
-    // Сторінку дочитує keyset: за ключем читається лише власний рядок, що
-    // в серверному порядку лежить поза сторінкою (§6.5), — жоден рядок сервера.
-    expect(
-      h.fake.log
-        .slice(from)
-        .filter(isKeys)
-        .flatMap((r) => keysOf(r.query))
-    ).toEqual([id])
+    // Сторінку дочитує keyset: жоден її ключ не випадає до читання за ключем.
+    expect(h.fake.log.slice(from).filter(isKeys)).toEqual([])
     const snapshot = win!.handle.getSnapshot()
     expect(snapshot.status).not.toBe("error")
-    const keys = keysIn(snapshot.rows)
-    expect(keys[0]).toBe(id)
-    expect(keys).toHaveLength(READ_LIMIT_MAX + 1)
-    expect(keys.slice(1)).toEqual(
-      Array.from({ length: READ_LIMIT_MAX }, (_, n) => key(n + 1))
-    )
+    expect(keysIn(snapshot.rows)).toEqual([id, ...page])
     expect(snapshot.hasNewRows).toBe(false)
     expect(snapshot.needsRefresh).toBe(false)
   })
