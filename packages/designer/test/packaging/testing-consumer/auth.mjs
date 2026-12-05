@@ -51,7 +51,9 @@ const foreignPools = []
  * вхід мусить відмовити `testing.auth-pool`, бо перевірено лише переданий.
  */
 export const foreignPoolFactory = (pool) => {
-  const own = new pg.Pool({ ...pool.options })
+  // Пароль у `pool.options` неперелічуваний: без явного поля пул не увійшов
+  // би, і відмова нічого б не доводила про запис
+  const own = new pg.Pool({ ...pool.options, password: pool.options.password })
   foreignPools.push(own)
   return appAuth(own)
 }
