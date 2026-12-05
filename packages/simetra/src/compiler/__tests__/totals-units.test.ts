@@ -100,7 +100,7 @@ describe("totals generator: units", () => {
       ["function:public.cash_simetra_key_code()"],
     ],
   ])(
-    "%s: a trigger function, three statement triggers, key code only with totals",
+    "%s: a trigger function, three statement triggers, maintenance functions, key code only with totals",
     (_, model, owner, table, keyCode) => {
       const identities = totalsUnits(model(), owner)
         .filter((u) => u.class !== "grant")
@@ -109,6 +109,8 @@ describe("totals generator: units", () => {
       expect(identities).toEqual(
         [
           `function:public.${table}_simetra_totals()`,
+          `function:public.${table}_totals_recalculate()`,
+          `function:public.${table}_totals_verify()`,
           ...keyCode,
           ...triggers(table),
         ].sort()
@@ -308,6 +310,128 @@ describe("totals generator: units", () => {
         "$simetra$;",
       ].join("\n")
     )
+  })
+})
+
+// --- Перерахунок і перевірка (Р-К4-6, Р-К4-12) -------------------------------
+
+describe("totals generator: recalculate and verify", () => {
+  it.each([
+    ["balance", () => scoped, STOCK_ID, "stock"],
+    ["turnover", () => scoped, SALES_ID, "sales"],
+    ["unscoped balance without dimensions", () => unscoped, CASH_ID, "cash"],
+  ])(
+    "%s: owner-only definers; recalculate locks the movements first, verify is one statement",
+    (_, model, owner, table) => {
+      const recalculate = unitSql(
+        model(),
+        `function:public.${table}_totals_recalculate()`
+      )
+      const verify = unitSql(
+        model(),
+        `function:public.${table}_totals_verify()`
+      )
+      expect(recalculate.split("\n").slice(0, 8)).toEqual([
+        `CREATE OR REPLACE FUNCTION public.${table}_totals_recalculate()`,
+        "RETURNS void",
+        "LANGUAGE plpgsql SECURITY DEFINER",
+        "SET search_path = ''",
+        "SET row_security = off",
+        "AS $simetra$",
+        "BEGIN",
+        `  LOCK TABLE public.${table} IN SHARE ROW EXCLUSIVE MODE;`,
+      ])
+      expect(verify.split("\n").slice(0, 6)).toEqual([
+        `CREATE OR REPLACE FUNCTION public.${table}_totals_verify()`,
+        "RETURNS TABLE(part text, key jsonb, expected jsonb, actual jsonb)",
+        "LANGUAGE sql STABLE SECURITY DEFINER",
+        "SET search_path = ''",
+        "SET row_security = off",
+        "AS $simetra$",
+      ])
+      const body = verify.split("\n").slice(6, -1).join("\n")
+      const parsed = parse(body)
+      expect(parsed.ok && parsed.statements.length).toBe(1)
+      expect(
+        totalsUnits(model(), owner)
+          .filter((u) => u.class === "grant" && u.sql.includes("_totals_"))
+          .map((u) => u.sql)
+          .sort()
+      ).toEqual(
+        ["recalculate", "verify"]
+          .flatMap((fn) =>
+            ["PUBLIC", "simetra_user", "simetra_anon"].map(
+              (role) =>
+                `REVOKE EXECUTE ON FUNCTION public.${table}_totals_${fn}() FROM ${role};`
+            )
+          )
+          .sort()
+      )
+    }
+  )
+
+  // Повний текст найменшої форми: одинак без скоупу — без групування,
+  // ключ — `{}` для підсумків і лише місяць для обертів.
+  it("the maintenance functions of an unscoped balance register without dimensions", () => {
+    expect([
+      unitSql(unscoped, "function:public.cash_totals_recalculate()"),
+      unitSql(unscoped, "function:public.cash_totals_verify()"),
+    ]).toMatchInlineSnapshot(`
+      [
+        "CREATE OR REPLACE FUNCTION public.cash_totals_recalculate()
+      RETURNS void
+      LANGUAGE plpgsql SECURITY DEFINER
+      SET search_path = ''
+      SET row_security = off
+      AS $simetra$
+      BEGIN
+        LOCK TABLE public.cash IN SHARE ROW EXCLUSIVE MODE;
+        DELETE FROM public.cash_turnovers_month;
+        DELETE FROM public.cash_totals;
+        INSERT INTO public.cash_turnovers_month (month, qty_receipt, qty_expense) SELECT t.k1, coalesce(sum(t.r1), 0), coalesce(sum(t.r2), 0) FROM (SELECT date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS k1, CASE WHEN mv.movement_type = 'Receipt' THEN mv.qty ELSE 0 END AS r1, CASE WHEN mv.movement_type = 'Expense' THEN mv.qty ELSE 0 END AS r2 FROM public.cash mv WHERE mv.active) t GROUP BY t.k1 HAVING NOT (coalesce(sum(t.r1), 0) = 0 AND coalesce(sum(t.r2), 0) = 0);
+        INSERT INTO public.cash_totals (qty) SELECT coalesce(sum(t.r1), 0) FROM (SELECT CASE mv.movement_type WHEN 'Receipt' THEN mv.qty WHEN 'Expense' THEN -mv.qty ELSE 0 END AS r1 FROM public.cash mv WHERE mv.active) t HAVING NOT (coalesce(sum(t.r1), 0) = 0);
+      END
+      $simetra$;",
+        "CREATE OR REPLACE FUNCTION public.cash_totals_verify()
+      RETURNS TABLE(part text, key jsonb, expected jsonb, actual jsonb)
+      LANGUAGE sql STABLE SECURITY DEFINER
+      SET search_path = ''
+      SET row_security = off
+      AS $simetra$
+      SELECT 'turnovers_month'::text, jsonb_build_object('month', to_jsonb(d.k1)), CASE WHEN d.e1 = 0 AND d.e2 = 0 THEN NULL ELSE jsonb_build_object('qty_receipt', d.e1, 'qty_expense', d.e2) END, CASE WHEN d.n = 0 THEN NULL ELSE jsonb_build_object('qty_receipt', d.a1, 'qty_expense', d.a2) END FROM (SELECT u.k1, coalesce(sum(u.e1), 0) AS e1, coalesce(sum(u.e2), 0) AS e2, coalesce(sum(u.a1), 0) AS a1, coalesce(sum(u.a2), 0) AS a2, count(u.n) AS n FROM (SELECT date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS k1, CASE WHEN mv.movement_type = 'Receipt' THEN mv.qty ELSE 0 END AS e1, CASE WHEN mv.movement_type = 'Expense' THEN mv.qty ELSE 0 END AS e2, NULL AS a1, NULL AS a2, NULL AS n FROM public.cash mv WHERE mv.active UNION ALL SELECT x.month, NULL, NULL, x.qty_receipt, x.qty_expense, 1 FROM public.cash_turnovers_month x) u GROUP BY u.k1) d WHERE d.e1 <> d.a1 OR d.e2 <> d.a2 UNION ALL SELECT 'totals'::text, jsonb_build_object(), CASE WHEN d.e1 = 0 THEN NULL ELSE jsonb_build_object('qty', d.e1) END, CASE WHEN d.n = 0 THEN NULL ELSE jsonb_build_object('qty', d.a1) END FROM (SELECT coalesce(sum(u.e1), 0) AS e1, coalesce(sum(u.a1), 0) AS a1, count(u.n) AS n FROM (SELECT CASE mv.movement_type WHEN 'Receipt' THEN mv.qty WHEN 'Expense' THEN -mv.qty ELSE 0 END AS e1, NULL AS a1, NULL AS n FROM public.cash mv WHERE mv.active UNION ALL SELECT NULL, x.qty, 1 FROM public.cash_totals x) u) d WHERE d.e1 <> d.a1 ORDER BY 1, 2
+      $simetra$;",
+      ]
+    `)
+  })
+
+  it("the maintenance functions of a scoped turnover register", () => {
+    expect([
+      unitSql(scoped, "function:public.sales_totals_recalculate()"),
+      unitSql(scoped, "function:public.sales_totals_verify()"),
+    ]).toMatchInlineSnapshot(`
+      [
+        "CREATE OR REPLACE FUNCTION public.sales_totals_recalculate()
+      RETURNS void
+      LANGUAGE plpgsql SECURITY DEFINER
+      SET search_path = ''
+      SET row_security = off
+      AS $simetra$
+      BEGIN
+        LOCK TABLE public.sales IN SHARE ROW EXCLUSIVE MODE;
+        DELETE FROM public.sales_turnovers_month;
+        INSERT INTO public.sales_turnovers_month (org_id, label, month, qty) SELECT t.k1, t.k2, t.k3, coalesce(sum(t.r1), 0) FROM (SELECT mv.org_id AS k1, mv.label AS k2, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS k3, mv.qty AS r1 FROM public.sales mv WHERE mv.active) t GROUP BY t.k1, t.k2, t.k3 HAVING NOT (coalesce(sum(t.r1), 0) = 0);
+      END
+      $simetra$;",
+        "CREATE OR REPLACE FUNCTION public.sales_totals_verify()
+      RETURNS TABLE(part text, key jsonb, expected jsonb, actual jsonb)
+      LANGUAGE sql STABLE SECURITY DEFINER
+      SET search_path = ''
+      SET row_security = off
+      AS $simetra$
+      SELECT 'turnovers_month'::text, jsonb_build_object('org_id', to_jsonb(d.k1), 'label', to_jsonb(d.k2), 'month', to_jsonb(d.k3)), CASE WHEN d.e1 = 0 THEN NULL ELSE jsonb_build_object('qty', d.e1) END, CASE WHEN d.n = 0 THEN NULL ELSE jsonb_build_object('qty', d.a1) END FROM (SELECT u.k1, u.k2, u.k3, coalesce(sum(u.e1), 0) AS e1, coalesce(sum(u.a1), 0) AS a1, count(u.n) AS n FROM (SELECT mv.org_id AS k1, mv.label AS k2, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS k3, mv.qty AS e1, NULL AS a1, NULL AS n FROM public.sales mv WHERE mv.active UNION ALL SELECT x.org_id, x.label, x.month, NULL, x.qty, 1 FROM public.sales_turnovers_month x) u GROUP BY u.k1, u.k2, u.k3) d WHERE d.e1 <> d.a1 ORDER BY 1, 2
+      $simetra$;",
+      ]
+    `)
   })
 })
 

@@ -21,6 +21,7 @@ import {
 } from "./contracts"
 import { compareStrings } from "./diagnostics"
 import { closedFunction } from "./membership-functions"
+import { dollarTag } from "./movement-functions"
 import { definerTrigger } from "./rights/definer"
 import type { CreationNode } from "./sql/dependencies"
 import { executeGrants } from "./sql/execute-grants"
@@ -594,6 +595,179 @@ function triggerBody(
 }
 
 /**
+ * Похідна таблиця для перерахунку й перевірки: її ключ і ресурси як вирази
+ * над активним рухом `mv`. Внески рахуються тут окремо від дельт тригера:
+ * перевірка — незалежний оракул тригера, а не його копія.
+ */
+interface DerivedPart {
+  part: "totals" | "turnovers_month"
+  table: QualifiedName
+  /** Колонки ключа таблиці: ключ регістра, в обертах — ще й місяць. */
+  keyColumns: string[]
+  /** Ті самі колонки виразами над рухом. */
+  keyValues: string[]
+  /** Ресурсна колонка таблиці й внесок у неї одного активного руху. */
+  values: { column: string; value: string }[]
+}
+
+function derivedParts(shape: RegisterShape): DerivedPart[] {
+  const mv = (name: string) => `mv.${q(name)}`
+  const type =
+    shape.columns.movementType === undefined
+      ? undefined
+      : mv(shape.columns.movementType)
+  const only = (kind: string, value: string) =>
+    `CASE WHEN ${type} = ${kind} THEN ${value} ELSE 0 END`
+  const keyColumns = shape.key.map((k) => k.name)
+  const parts: DerivedPart[] = [
+    {
+      part: "turnovers_month",
+      table: shape.turnovers.table,
+      keyColumns: [...keyColumns, shape.turnovers.month],
+      // Вираз місяця контракту читає `period` без кваліфікатора: у FROM
+      // одна таблиця рухів.
+      keyValues: [...keyColumns.map(mv), shape.monthExpression],
+      values: shape.resources.flatMap((r) =>
+        "column" in r.turnovers
+          ? [{ column: r.turnovers.column, value: mv(r.movement) }]
+          : [
+              {
+                column: r.turnovers.receipt,
+                value: only(RECEIPT, mv(r.movement)),
+              },
+              {
+                column: r.turnovers.expense,
+                value: only(EXPENSE, mv(r.movement)),
+              },
+            ]
+      ),
+    },
+  ]
+  if (shape.totals !== undefined)
+    parts.push({
+      part: "totals",
+      table: shape.totals.table,
+      keyColumns,
+      keyValues: keyColumns.map(mv),
+      // Залишок: прихід додає, витрата віднімає.
+      values: shape.resources.map((r) => ({
+        column: r.total!,
+        value: `CASE ${type} WHEN ${RECEIPT} THEN ${mv(r.movement)} WHEN ${EXPENSE} THEN -${mv(r.movement)} ELSE 0 END`,
+      })),
+    })
+  return parts
+}
+
+/** Активні рухи під псевдонімами частини: ключ `k…`, внески `r…`. */
+function activeContributions(shape: RegisterShape, part: DerivedPart): string {
+  const list = [
+    ...part.keyValues.map((value, i) => `${value} AS ${keyAlias(i)}`),
+    ...part.values.map((v, i) => `${v.value} AS ${resourceAlias(i)}`),
+  ]
+  return `SELECT ${list.join(", ")} FROM ${qualified(shape.register.movements)} mv WHERE mv.${q(shape.columns.active)}`
+}
+
+const groupByKeys = (part: DerivedPart, alias: string) =>
+  part.keyColumns.length === 0
+    ? ""
+    : ` GROUP BY ${part.keyColumns.map((_, i) => `${alias}.${keyAlias(i)}`).join(", ")}`
+
+/**
+ * Перебудова частини з активних рухів. Нульових рядків не вставляє — те
+ * саме правило, що крок 4 тригера (Р-К4-7).
+ */
+function rebuild(shape: RegisterShape, part: DerivedPart): string {
+  const sums = part.values.map(
+    (_, i) => `coalesce(sum(t.${resourceAlias(i)}), 0)`
+  )
+  return (
+    `INSERT INTO ${qualified(part.table)} (${[...part.keyColumns, ...part.values.map((v) => v.column)].map(q).join(", ")}) ` +
+    `SELECT ${[...part.keyColumns.map((_, i) => `t.${keyAlias(i)}`), ...sums].join(", ")} ` +
+    `FROM (${activeContributions(shape, part)}) t${groupByKeys(part, "t")} ` +
+    `HAVING NOT (${sums.map((s) => `${s} = 0`).join(" AND ")});`
+  )
+}
+
+/**
+ * Тіло `recalculate` (спека «Регістри» §5.1): замок рухів першим — `SHARE ROW
+ * EXCLUSIVE` чекає писачів рухів, не пускає нових до `COMMIT` і, на відміну
+ * від `SHARE`, конфліктує сам із собою, тож два перерахунки йдуть по черзі
+ * (Р-К4-12). Далі прості `DELETE` і `INSERT`, без `ON CONFLICT`: похідні
+ * таблиці пише лише тригер рухів, а його замок не пускає.
+ */
+function recalculateBody(shape: RegisterShape): string {
+  const parts = derivedParts(shape)
+  return [
+    "BEGIN",
+    `  LOCK TABLE ${qualified(shape.register.movements)} IN SHARE ROW EXCLUSIVE MODE;`,
+    ...parts.map((p) => `  DELETE FROM ${qualified(p.table)};`),
+    ...parts.map((p) => `  ${rebuild(shape, p)}`),
+    "END",
+  ].join("\n")
+}
+
+/**
+ * Розбіжності однієї частини: обидві сторони — `UNION ALL` і групування за
+ * ключем, бо групування рівняє `NULL` так само, як `UNIQUE NULLS NOT
+ * DISTINCT` (з'єднання за `=` розщепило б ключ з `NULL` на «немає» й
+ * «зайвий»). Відсутній рядок дорівнює нульовому (Р-К4-7), але показується
+ * як `NULL`.
+ */
+function verifyPart(shape: RegisterShape, part: DerivedPart): string {
+  const keys = part.keyColumns.map((_, i) => keyAlias(i))
+  const expected = part.values.map((_, i) => `e${i + 1}`)
+  const actual = part.values.map((_, i) => `a${i + 1}`)
+  const object = (columns: string[]) =>
+    `jsonb_build_object(${part.values.map((v, i) => `${sqlLiteral(v.column)}, d.${columns[i]}`).join(", ")})`
+  const movements =
+    `SELECT ${[...part.keyValues.map((v, i) => `${v} AS ${keys[i]}`), ...part.values.map((v, i) => `${v.value} AS ${expected[i]}`), ...actual.map((a) => `NULL AS ${a}`), "NULL AS n"].join(", ")} ` +
+    `FROM ${qualified(shape.register.movements)} mv WHERE mv.${q(shape.columns.active)}`
+  const stored = `SELECT ${[...part.keyColumns.map((c) => `x.${q(c)}`), ...expected.map(() => "NULL"), ...part.values.map((v) => `x.${q(v.column)}`), "1"].join(", ")} FROM ${qualified(part.table)} x`
+  const grouped =
+    `SELECT ${[...keys.map((k) => `u.${k}`), ...[...expected, ...actual].map((c) => `coalesce(sum(u.${c}), 0) AS ${c}`), "count(u.n) AS n"].join(", ")} ` +
+    `FROM (${movements} UNION ALL ${stored}) u${groupByKeys(part, "u")}`
+  return (
+    `SELECT ${sqlLiteral(part.part)}::text, ` +
+    `jsonb_build_object(${part.keyColumns.map((c, i) => `${sqlLiteral(c)}, to_jsonb(d.${keys[i]})`).join(", ")}), ` +
+    `CASE WHEN ${expected.map((e) => `d.${e} = 0`).join(" AND ")} THEN NULL ELSE ${object(expected)} END, ` +
+    `CASE WHEN d.n = 0 THEN NULL ELSE ${object(actual)} END ` +
+    `FROM (${grouped}) d WHERE ${expected.map((e, i) => `d.${e} <> d.${actual[i]}`).join(" OR ")}`
+  )
+}
+
+/**
+ * Тіло `verify`: один оператор — один знімок для обох таблиць і рухів, тож
+ * паралельний запис рухів не дає хибної розбіжності.
+ */
+function verifyBody(shape: RegisterShape): string {
+  return `${derivedParts(shape)
+    .map((p) => verifyPart(shape, p))
+    .join(" UNION ALL ")} ORDER BY 1, 2`
+}
+
+/**
+ * Функція обслуговування підсумків (Р-К4-6): `SECURITY DEFINER` з порожнім
+ * `search_path` і `row_security = off` — бачить усі рядки повз RLS, тож
+ * результат не залежить від ролі, що кличе; виконує лише власник.
+ */
+function maintenanceFunction(
+  fn: QualifiedName,
+  returns: string,
+  language: "plpgsql" | "sql STABLE",
+  body: string
+): string {
+  const tag = dollarTag(body)
+  return (
+    `CREATE OR REPLACE FUNCTION ${qualified(fn)}()\n` +
+    `RETURNS ${returns}\n` +
+    `LANGUAGE ${language} SECURITY DEFINER\n` +
+    `SET search_path = ''\n` +
+    `SET row_security = off\n` +
+    `AS ${tag}\n${body}\n${tag};`
+  )
+}
+
+/**
  * Ролі, яким `EXECUTE` функції коду: ті, що мають гранти на три таблиці
  * регістра (`tableGrants`) — PostgreSQL перевіряє `EXECUTE` функції виразу
  * індексу, коли пише чи планує таблицю. Роль команд читає кожну таблицю з RLS.
@@ -628,7 +802,8 @@ function keyCodePurposes(
  * регістра з місячними оборотами — функція тригера `SECURITY DEFINER` від
  * власника з `row_security = off` (похідні таблиці й корінь скоупу пише й
  * читає власник повз RLS; результат не залежить від того, хто пише рухи) і
- * три операторні тригери; регістр залишків — ще й функція коду ключа.
+ * три операторні тригери, функції перерахунку й перевірки (лише власнику);
+ * регістр залишків — ще й функція коду ключа.
  * Тригер не читає режиму запису: підсумки — інваріант (ADR-0026).
  */
 export function buildTotalsUnits(input: TotalsInput): SqlUnit[] {
@@ -702,6 +877,40 @@ export function buildTotalsUnits(input: TotalsInput): SqlUnit[] {
         schema
       )
     }
+    const maintenance = register.totalsMaintenance
+    if (maintenance === undefined)
+      throw new Error(`internal: no totals maintenance for ${owner}`)
+    // Тіло plpgsql граф не читає: таблиці перерахунку — явні ребра.
+    add(
+      maintenanceFunction(
+        maintenance.recalculate,
+        "void",
+        "plpgsql",
+        recalculateBody(shape)
+      ),
+      owner,
+      schema,
+      [
+        { type: "table", ...register.movements },
+        ...derivedParts(shape).map((p) => ({
+          type: "table" as const,
+          ...p.table,
+        })),
+      ]
+    )
+    add(
+      maintenanceFunction(
+        maintenance.verify,
+        "TABLE(part text, key jsonb, expected jsonb, actual jsonb)",
+        "sql STABLE",
+        verifyBody(shape)
+      ),
+      owner,
+      schema
+    )
+    for (const fn of [maintenance.recalculate, maintenance.verify])
+      for (const sql of executeGrants(`${qualified(fn)}()`, [], input.provider))
+        add(sql, owner, schema)
   }
   return units.sort((a, b) => compareStrings(a.identity, b.identity))
 }

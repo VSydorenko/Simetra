@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
 import type pg from "pg"
 import { compile, type CompiledModel } from "simetra/compiler"
-import { TOUCHED_KEYS_SETTING } from "simetra/model"
+import {
+  PLATFORM_ROLES,
+  PROVIDER_API_ROLES,
+  TOUCHED_KEYS_SETTING,
+} from "simetra/model"
 import { renderDesiredState } from "simetra/schema"
 import {
   CASH_ID,
@@ -224,6 +228,21 @@ async function attempt(
   return "ok"
 }
 
+interface Divergence {
+  part: string
+  key: Row
+  expected: Row | null
+  actual: Row | null
+}
+
+/** Розбіжності похідних таблиць регістра `table` за його `verify`. */
+async function verify(client: pg.Client, table: string): Promise<Divergence[]> {
+  const { rows } = await client.query<Divergence>(
+    `SELECT part, key, expected, actual FROM public.${table}_totals_verify()`
+  )
+  return rows
+}
+
 describe("register totals: the trigger", () => {
   it("totals and turnovers follow a mixed sequence of statements (balance)", async () => {
     await withRollback(async (client) => {
@@ -301,6 +320,7 @@ describe("register totals: the trigger", () => {
         totals: [row("x", "15.000")],
         turnovers: [month("x", "15.000", "0.000")],
       })
+      expect(await verify(client, "stock")).toEqual([])
     })
   })
 
@@ -344,6 +364,7 @@ describe("register totals: the trigger", () => {
       expect(await state()).toEqual([
         { label: "x", month: "2026-01-01", qty: "3.000" },
       ])
+      expect(await verify(client, "sales")).toEqual([])
       await client.query("DELETE FROM public.sales WHERE recorder_id = $1", [
         sale,
       ])
@@ -427,6 +448,8 @@ describe("register totals: the trigger", () => {
       expect((await stockState(client, org)).turnovers).toEqual([
         { label: "x", month: "2026-02-01", receipt: "1.000", expense: "0.000" },
       ])
+      // Перевірка рахує місяць тим самим поясом проєкту.
+      expect(await verify(client, "stock")).toEqual([])
     })
   })
 })
@@ -889,6 +912,257 @@ describe("register totals: key code shape", () => {
           table
         ).toBe(true)
       }
+    })
+  })
+})
+
+// Інваріанти 9 і 10 (перша частина): перевірка бачить кожен вид псування, а
+// перерахунок лікує. DB, бо доказ — що рушій виконує тіла (plpgsql зв'язує
+// імена лише на першому виконанні) і рахує групування за `NULLS NOT DISTINCT`.
+describe("register totals: recalculate and verify", () => {
+  it("verify reports each kind of corruption and recalculate heals it", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = await organization(client)
+      const sale = await recorder(client, org)
+      await insert(client, "stock", [
+        stock(org, sale, 1, { label: "x", qty: 10 }),
+        stock(org, sale, 2, { label: "x", qty: 3, movement_type: "Expense" }),
+        stock(org, sale, 3, { qty: 2 }),
+        stock(org, sale, 4, { label: "even", qty: 4 }),
+        stock(org, sale, 5, {
+          label: "even",
+          qty: 4,
+          movement_type: "Expense",
+        }),
+        stock(org, sale, 6, { label: "idle", qty: 7, active: false }),
+        stock(org, sale, 7, { label: "x", period: "2026-02-10 12:00:00+00" }),
+      ])
+      const healthy = {
+        totals: [
+          { label: null, qty: "2.000" },
+          { label: "x", qty: "8.000" },
+        ],
+        turnovers: [
+          {
+            label: null,
+            month: "2026-01-01",
+            receipt: "2.000",
+            expense: "0.000",
+          },
+          {
+            label: "even",
+            month: "2026-01-01",
+            receipt: "4.000",
+            expense: "4.000",
+          },
+          {
+            label: "x",
+            month: "2026-01-01",
+            receipt: "10.000",
+            expense: "3.000",
+          },
+          {
+            label: "x",
+            month: "2026-02-01",
+            receipt: "1.000",
+            expense: "0.000",
+          },
+        ],
+      }
+      expect(await stockState(client, org)).toEqual(healthy)
+      expect(await verify(client, "stock")).toEqual([])
+
+      // Псування власником: змінений підсумок, змінений оборот, видалений
+      // рядок ключа з NULL, зайвий рядок; зайвий нульовий рядок рівний
+      // відсутньому (Р-К4-7) і розбіжністю не є.
+      await client.query(
+        "UPDATE public.stock_totals SET qty = 99 WHERE org_id = $1 AND label = 'x'",
+        [org]
+      )
+      await client.query(
+        "UPDATE public.stock_turnovers_month SET qty_expense = 1 WHERE org_id = $1 AND label = 'x' AND month = '2026-01-01'",
+        [org]
+      )
+      await client.query(
+        "DELETE FROM public.stock_totals WHERE org_id = $1 AND label IS NULL",
+        [org]
+      )
+      await client.query(
+        "DELETE FROM public.stock_turnovers_month WHERE org_id = $1 AND label IS NULL",
+        [org]
+      )
+      await insert(client, "stock_totals", [
+        { org_id: org, label: "ghost", qty: 5 },
+        { org_id: org, label: "zero", qty: 0 },
+      ])
+      const key = (label: string | null) => ({
+        org_id: org,
+        label,
+        at: null,
+        blob: null,
+        amount: null,
+        tags: null,
+      })
+      const sorted = (rows: Divergence[]) =>
+        [...rows].sort((a, b) =>
+          `${a.part}:${String(a.key.label)}` <
+          `${b.part}:${String(b.key.label)}`
+            ? -1
+            : 1
+        )
+      expect(sorted(await verify(client, "stock"))).toEqual([
+        {
+          part: "totals",
+          key: key("ghost"),
+          expected: null,
+          actual: { qty: 5 },
+        },
+        { part: "totals", key: key(null), expected: { qty: 2 }, actual: null },
+        {
+          part: "totals",
+          key: key("x"),
+          expected: { qty: 8 },
+          actual: { qty: 99 },
+        },
+        {
+          part: "turnovers_month",
+          key: { ...key(null), month: "2026-01-01" },
+          expected: { qty_receipt: 2, qty_expense: 0 },
+          actual: null,
+        },
+        {
+          part: "turnovers_month",
+          key: { ...key("x"), month: "2026-01-01" },
+          expected: { qty_receipt: 10, qty_expense: 3 },
+          actual: { qty_receipt: 10, qty_expense: 1 },
+        },
+      ])
+
+      await client.query("SELECT public.stock_totals_recalculate()")
+      expect(await verify(client, "stock")).toEqual([])
+      // Літеральний стан, а не лише порожня перевірка: перерахунок і
+      // перевірка рахують одним правилом, а нульових рядків перевірка не бачить.
+      expect(await stockState(client, org)).toEqual(healthy)
+      // Перебудований стан тригер веде далі.
+      await client.query(
+        "DELETE FROM public.stock WHERE recorder_id = $1 AND line_number = 3",
+        [sale]
+      )
+      expect(await verify(client, "stock")).toEqual([])
+    })
+  })
+
+  // Кожна форма тіла виконується хоч раз (`FIXED_BODY` знімає `plpgsql_check`):
+  // похідні таблиці стерто, перевірка це бачить, перерахунок повертає рядки.
+  it.each([
+    ["scoped", registersK4, ["stock", "sales", "cash", "wallet"]],
+    ["unscoped", unscopedRegistersK4, ["stock", "cash"]],
+  ])(
+    "%s: every register shape is verified and rebuilt",
+    async (_, fixture, tables) => {
+      await withRollback(async (client) => {
+        await deploy(client, fixture(testProvider()))
+        const scoped = tables.includes("sales")
+        const org = scoped ? await organization(client) : undefined
+        const sale = (
+          await client.query<{ id: string }>(
+            scoped
+              ? "INSERT INTO public.sale (org_id, date, posted) VALUES ($1, now(), true) RETURNING id"
+              : "INSERT INTO public.sale (date, posted) VALUES (now(), true) RETURNING id",
+            scoped ? [org] : []
+          )
+        ).rows[0]!.id
+        const user = scoped ? await signUp(client) : undefined
+        const payout = scoped
+          ? (
+              await client.query<{ id: string }>(
+                "INSERT INTO public.payout (user_id, date, posted) VALUES ($1, now(), true) RETURNING id",
+                [user]
+              )
+            ).rows[0]!.id
+          : undefined
+        const derived = (table: string) =>
+          table === "sales"
+            ? ["sales_turnovers_month"]
+            : [`${table}_totals`, `${table}_turnovers_month`]
+        for (const table of tables) {
+          const movement = (line: number, qty: number, type: string) => ({
+            ...(table === "wallet"
+              ? { user_id: user, recorder_type: "payout", recorder_id: payout }
+              : {
+                  ...(scoped ? { org_id: org } : {}),
+                  recorder_type: "sale",
+                  recorder_id: sale,
+                }),
+            period: JAN,
+            line_number: line,
+            qty,
+            ...(table === "sales" ? {} : { movement_type: type }),
+            ...(table === "cash" ? {} : { label: "x" }),
+          })
+          await insert(client, table, [
+            movement(1, 5, "Receipt"),
+            movement(2, 2, "Expense"),
+          ])
+        }
+        const state = async () => {
+          const result: Record<string, unknown[]> = {}
+          for (const table of tables.flatMap(derived))
+            result[table] = (
+              await client.query(
+                `SELECT to_jsonb(x) AS row FROM public.${table} x ORDER BY 1::text`
+              )
+            ).rows
+          return result
+        }
+        const before = await state()
+        for (const table of tables.flatMap(derived))
+          expect(before[table], table).toHaveLength(1)
+        for (const table of tables.flatMap(derived))
+          await client.query(`DELETE FROM public.${table}`)
+        for (const table of tables)
+          expect(
+            (await verify(client, table)).map((d) => [d.part, d.actual]),
+            table
+          ).toEqual(
+            (table === "sales"
+              ? ["turnovers_month"]
+              : ["totals", "turnovers_month"]
+            ).map((part) => [part, null])
+          )
+        for (const table of tables)
+          await client.query(`SELECT public.${table}_totals_recalculate()`)
+        for (const table of tables)
+          expect(await verify(client, table), table).toEqual([])
+        expect(await state()).toEqual(before)
+      })
+    }
+  )
+
+  // Інваріант 9: обслуговування й тригер — лише власнику; SQL застосунку не
+  // кличе згенерованих функцій, що пишуть (спека прав §5.3).
+  it("maintenance and trigger functions are not executable by the command and query roles", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const roles = [
+        ...Object.values(PROVIDER_API_ROLES[testProvider()]).filter(
+          (r): r is string => r !== null
+        ),
+        PLATFORM_ROLES.command,
+      ]
+      const functions = ["stock", "sales"].flatMap((table) => [
+        `public.${table}_totals_recalculate()`,
+        `public.${table}_totals_verify()`,
+        `public.${table}_simetra_totals()`,
+      ])
+      const { rows } = await client.query<{ role: string; fn: string }>(
+        `SELECT r AS role, f AS fn FROM unnest($1::text[]) r, unnest($2::text[]) f
+          WHERE has_function_privilege(r, f, 'EXECUTE')`,
+        [roles, functions]
+      )
+      expect(roles.length).toBeGreaterThan(1)
+      expect(rows).toEqual([])
     })
   })
 })
