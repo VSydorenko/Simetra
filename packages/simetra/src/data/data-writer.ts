@@ -16,11 +16,32 @@ export interface DataWriter {
    * until the answer and has the state `pending`; `settled` resolves when
    * the attempt settles and never rejects. Throws synchronously, before the
    * transport, only for a caller error: `TypeError` for a name outside the
-   * catalog, `DataError` `data.version-required`. A refusal by the write
+   * catalog or for `baseValues` that do not cover every field of `values`,
+   * `DataError` `data.version-required`. A refusal by the write
    * state settles failed with its `DataError`, without the transport and
-   * with the journal unchanged: `data.mutation-pending` (the key has a
-   * `pending` mutation), `data.journal-full`. An update of a key with a
-   * `failed`, `conflict` or `unknown` mutation replaces it.
+   * with the journal unchanged: `data.journal-full`. An update of a key
+   * whose attempt is in flight waits in the key queue and starts once that
+   * attempt settles; an update of a key with a `failed`, `conflict` or
+   * `unknown` mutation replaces the ones whose fields it covers.
+   *
+   * With `baseValues` — the value of each field of `values` when the edit
+   * began — their bases go as `expectedValues` (a concurrent change of
+   * another field is kept). Every given field is sent, even one equal to
+   * its base, and the update settles `{ ok: true }` only from the server's
+   * answer to its own `run`; an earlier queued update of the key gives the
+   * base of the fields it carries. The bases are checked before the attempt against
+   * the confirmed row; when the stored row is not confirmed — missing,
+   * removed, hidden, marked stale by a version epoch switch or a newer known
+   * version, of another epoch, or no current epoch is known yet (after
+   * hydration) — or a lazy field is not loaded, the key is first re-read by
+   * key and the bases are checked against that answer. A base that does not
+   * match settles `conflict` without the transport; a re-read that gives no
+   * row settles `failed` (`command.unavailable`) without the transport,
+   * with `retry` unless the row is hidden or removed. A version refusal gets one retry over a re-read row whose
+   * bases still match. Without `baseValues` every given field is sent too;
+   * the row version goes only when every sent field has a base inherited
+   * from an earlier queued update of the key and checked against the row,
+   * otherwise `expectedVersion`.
    */
   update(
     object: ObjectName,

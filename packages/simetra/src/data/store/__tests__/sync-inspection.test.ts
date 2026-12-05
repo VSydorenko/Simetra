@@ -358,7 +358,7 @@ describe("sync(): a requirement of each kind main holds, with its promise or con
     })
   })
 
-  // Власного повтору запис не має (§5.14, рядок 12): рядок читає лише такт
+  // Власного повтору запис не має (§5.14, рядок 4): рядок читає лише такт
   // вигляду-власника.
   it("min-version of an own write without confirmation: due at the interval of its holder view", async () => {
     const h = await loaded()

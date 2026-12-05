@@ -857,13 +857,12 @@ const PLACES: readonly Group[] = [
   {
     inventory: false,
     reason:
-      "Публічні ознаки й публічне API (Р-SK1-9, PR #433): `core.visible`, прапор знімка, відмова мутації `stale-client` журналу, відмова виклику закритого ядра (`view`, `subscribe`, `hydrate`, `dehydrate`, причина закриття мутації `update`), знімок закритого вигляду (`getSnapshot`) і токен журналу мутацій — не рішення читати",
+      "Публічні ознаки й публічне API (Р-SK1-9, PR #433): `core.visible`, прапор знімка, відмова мутації `stale-client` журналу, відмова виклику закритого ядра (`view`, `subscribe`, `hydrate`, `dehydrate`, причина закриття мутації `update`), знімок закритого вигляду (`getSnapshot`), токен журналу мутацій і збирач фактів допуску запису `admitWrite` — не рішення читати",
     sites: [
       "core.ts::createCore.core.visible gate.tabHidden",
       "subsets.ts::createRegistry.idleSnapshot staleObjects via RegistryContext.isStale",
-      "overlay.ts::createOverlay.send staleObjects via createOverlay.isStale",
-      "overlay.ts::createOverlay.retry token",
-      "overlay.ts::createOverlay.update token",
+      "overlay.ts::createOverlay.judge staleObjects via createOverlay.isStale",
+      "overlay.ts::createOverlay.judge token",
       "subsets.ts::createRegistry.view isClosed",
       "subsets.ts::createRegistry.makeHandle.subscribe isClosed ×2",
       "overlay.ts::createOverlay.update closed",

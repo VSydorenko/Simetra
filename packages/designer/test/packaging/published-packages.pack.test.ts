@@ -153,14 +153,17 @@ describe("simetra", () => {
     )
     // Винятки — чанки зі спільним станом-одинаком, який два входи одного
     // яруса мусять ділити, а не мати кожен свій: `handle` (`simetra/data` і
-    // `simetra/data/react` — `WeakMap` хендлів рантайму й лічильник id
-    // мутацій) і `channel-grant` (`simetra/server` і `simetra/server/signals`
+    // `simetra/data/react` — `WeakMap` хендлів рантайму, лічильник id
+    // мутацій і `WeakMap` джерел стану мутацій у `mutation-status`: його
+    // пише журнал (`overlay`, `simetra/data`), а читає `useMutation`
+    // (`simetra/data/react`), тож копія мусить бути одна) і `channel-grant` (`simetra/server` і `simetra/server/signals`
     // — `WeakSet` клейма гранту каналів). Тому кожен чанк несе рівно свої
     // модулі: журнал (`overlay`) чи інший модуль без спільного стану там —
     // код входу, що втік у спільний чанк.
     const CHUNKS: Record<string, string[]> = {
       handle: [
         "src/data/runtime/handle.ts",
+        "src/data/store/mutation-status.ts",
         "src/data/store/closed-mutation.ts",
       ],
       "channel-grant": ["src/server/signals/grant.ts"],
