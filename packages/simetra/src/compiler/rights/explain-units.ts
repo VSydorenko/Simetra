@@ -449,7 +449,9 @@ export type SubjectRowContracts = Pick<
  * політики `SELECT`, права запису вони не дають, тож їхніх рядків немає.
  * Дослівна функція виміру чи множини скоупів іншого користувача не знає: її
  * умова — `NULL`, і `EXISTS` дає FALSE (fail-closed). Вираз — строго
- * логічний, тож `IF NOT …` відмовляє й на невідомому.
+ * логічний, тож `IF NOT …` відмовляє й на невідомому. Лише для таблиць без
+ * межі «Користувачів» (`readBoundaries`): її рендер не відтворює, тож
+ * таблиця самих «Користувачів» — внутрішня помилка, а не мовчазний дозвіл.
  */
 export function subjectUpdatesRow(
   contracts: SubjectRowContracts,
@@ -460,6 +462,8 @@ export function subjectUpdatesRow(
   user: string,
   rowId: string
 ): string {
+  if (access.users)
+    throw new Error(`internal: ${qualified(main)} has a users boundary`)
   const subject: Subject = {
     user,
     valid: rightsUserOf(user, contracts).user,

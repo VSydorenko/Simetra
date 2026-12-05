@@ -1118,6 +1118,7 @@ export async function runStages(
         membership,
         rightsCatalogs,
         assignmentSources: sources.assignmentSources,
+        accessDimensions,
       },
       scopeKinds,
       physical,

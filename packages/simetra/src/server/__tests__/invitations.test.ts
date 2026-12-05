@@ -469,6 +469,11 @@ describe("acceptInvitation", () => {
       { code: "invitation.invalid" },
     ],
     [
+      "issuer",
+      { outcome: "failed", reason: "issuer" },
+      { code: "invitation.invalid" },
+    ],
+    [
       "already-member",
       { outcome: "failed", reason: "already-member" },
       { code: "invitation.already-member" },

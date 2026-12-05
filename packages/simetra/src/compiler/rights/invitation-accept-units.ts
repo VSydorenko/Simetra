@@ -6,16 +6,31 @@ import {
   acceptInvitationAction,
   quoteIdent,
   type AttributeCase,
+  type ObjectTable,
   type PhysicalSnapshot,
 } from "simetra/model"
-import { qualified, type QualifiedName } from "../contracts"
+import {
+  qualified,
+  type AccessContract,
+  type Contracts,
+  type QualifiedName,
+  type RightsContract,
+} from "../contracts"
 import { CURRENT_USER } from "../membership-functions"
 import { dollarTag } from "../movement-functions"
 import { sqlLiteral } from "../stages/model"
 import { SNAPSHOT_TABLES, inputColumns } from "./actor-snapshot"
 import { INVITATION_JOURNAL_TABLE, INVITATIONS_TABLE } from "./admin-tables"
-import { issueInputs, uuidLiteral, type MineInputContracts } from "./functions"
-import { refusal } from "./guard-units"
+import { subjectUpdatesRow } from "./explain-units"
+import { issueInputs, scopeAdministerRights, uuidLiteral } from "./functions"
+import {
+  NO_GRANTS,
+  assignmentGrantSet,
+  catalogStorageKind,
+  escalationSql,
+  refusal,
+  userCoverageRows,
+} from "./guard-units"
 import {
   ACT_CLAIM_SQL,
   issueSetLocks,
@@ -51,6 +66,42 @@ export const INVITATION_LOCK_SPACE = 0x53494d49
  */
 const CHANGED_STATE = "SIACH"
 
+/**
+ * Внутрішній SQLSTATE другої точки суду видавця (спека запрошень §5): свій,
+ * щоб точка збереження відрізняла відмову видавця (`issuer`) від повторної
+ * звірки набору (`changed`).
+ */
+const ISSUER_STATE = "SIAIS"
+
+/** Причина журналу й відповіді, коли видавець уже не покриває прийняття. */
+const ISSUER_REASON = "issuer"
+
+/**
+ * Вид скоупу з запрошеннями для прийняття: вид видачі плюс рядок учасника,
+ * на якому судиться `update` видавця (третя частина суду, Р-531-7), — RLS
+ * основної таблиці довідника членства, його права й дія `update` контракту
+ * команди (та сама, з якою ядро видачі судить `rightsCheck`).
+ */
+export interface InvitationAcceptKind extends InvitationPutKind {
+  member: {
+    access: AccessContract
+    rights: RightsContract
+    main: ObjectTable
+    updateAction: string
+  }
+}
+
+/** Контракти функції прийняття: входи знімка й суд видавця. */
+export type InvitationAcceptContracts = Pick<
+  Contracts,
+  | "rights"
+  | "rightsCatalogs"
+  | "membership"
+  | "membershipSources"
+  | "users"
+  | "accessDimensions"
+>
+
 /** Походження рядка входу знімка, дописаного прийняттям (крок 9). */
 export const INVITATION_PROVENANCE = "invitation"
 
@@ -63,15 +114,16 @@ export const INVITATION_PROVENANCE = "invitation"
  * рядків; так вони падають гучно (fail-closed). Гілка на кожен вид — за видом
  * запису, без динамічного SQL.
  *
- * Відмови кроків 1–6 — значення, а не виняток: T3 фіксує транзакцію, і рядок
- * `failed` лишається (ліміт спроб рахує саме їх); `rate-limited` рядка не
- * пише, тож запити понад ліміт журнал не ростять. Виняток — лише
+ * Відмови кроків 1–6 і суду видавця — значення, а не виняток: T3 фіксує
+ * транзакцію, і рядок `failed` лишається (ліміт спроб рахує саме їх);
+ * `rate-limited` рядка не пише, тож запити понад ліміт журнал не ростять.
+ * Виняток — лише
  * `rights-context`: транзакція з чужим чи наявним знімком не може дописати
  * входи знімка, і її треба відкотити.
  */
 export function invitationAcceptFunction(
-  kinds: readonly InvitationPutKind[],
-  contracts: Pick<MineInputContracts, "rights">,
+  kinds: readonly InvitationAcceptKind[],
+  contracts: InvitationAcceptContracts,
   physical: PhysicalSnapshot,
   style: AttributeCase
 ): string {
@@ -109,13 +161,37 @@ export function invitationAcceptFunction(
     ].join(" AND ")
     const gone = `DELETE FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.member = v_member AND i.scope_kind_id = ${id};`
     const changed = `(${issueSetSql(kind.catalog, physical, style, "v_member", "v_scope")}) IS DISTINCT FROM v_assignments`
-    const inputs = issueInputs(
-      contracts,
-      kind.catalog,
-      physical,
-      style,
+    const ids =
       "ARRAY(SELECT (e.value ->> 'id')::uuid FROM jsonb_array_elements(v_assignments) e)"
-    )
+    const inputs = issueInputs(contracts, kind.catalog, physical, style, ids)
+    // Суд видавця (спека запрошень §5, Р-531-2): суд видачі над `issued_by`
+    // запису — `update` на рядку учасника, `administerRights` у скоупі й
+    // набір видачі ⊆ живих прав видавця з носіями `fullAccess`. Ті самі
+    // генератори, що в ядра видачі й черги COMMIT, лише з суб'єктом-видавцем.
+    // `refuse` — що робить кожна частина, що не покриває.
+    const issuer = (refuse: string) => [
+      `IF NOT ${scopeAdministerRights(kind.assignmentsLabel, kind.kindId, "v_scope", { subject: "v_issuer" })} THEN ${refuse} END IF;`,
+      `IF NOT ${subjectUpdatesRow(contracts, kind.member.access, kind.member.rights, kind.member.main, kind.member.updateAction, "v_issuer", "v_member")} THEN ${refuse} END IF;`,
+      escalationSql(
+        assignmentGrantSet(
+          kind.catalog,
+          physical,
+          "after",
+          style,
+          { ids },
+          "v_scope"
+        ),
+        NO_GRANTS,
+        catalogStorageKind(kind.catalog),
+        {
+          coverage: {
+            from: `(${userCoverageRows(contracts, physical, style, "v_issuer")}) s`,
+          },
+          refuse,
+        }
+      ),
+    ]
+    const issuerRefused = [gone, ...failed(ISSUER_REASON, record)].join(" ")
     return [
       `IF v_kind = ${id} THEN`,
       ...[
@@ -143,6 +219,10 @@ export function invitationAcceptFunction(
         `IF EXISTS (SELECT 1 FROM ${qualified(m.table)} m WHERE m.${q(m.scope)} = v_scope AND m.${q(m.user)} = v_actor) THEN`,
         ...failed("already-member", record).map((l) => `  ${l}`),
         "END IF;",
+        // Перша точка суду видавця — до заповнення: видалений видавець, що
+        // приймає власне запрошення, інакше покрив би набір власним
+        // прийняттям (Р-531-3). Відмова — як `changed`: запис видаляється.
+        ...issuer(issuerRefused),
         `v_context := current_setting(${sqlLiteral(COMMAND_SETTING)}, true);`,
         // Кроки 7–8 і повторна звірка — у точці збереження. Замки кроку 5 не
         // тримають дельт ролі (FK ТЧ бере `FOR KEY SHARE`), а транзакція, що
@@ -160,10 +240,24 @@ export function invitationAcceptFunction(
           `IF ${changed} THEN`,
           `  RAISE EXCEPTION USING ERRCODE = '${CHANGED_STATE}';`,
           "END IF;",
+          // Друга точка суду видавця (Р-531-4): `UPDATE` вище чекав на рядок
+          // версії прав скоупу, тож відкрите пониження видавця в скоупі вже
+          // зафіксоване й видне новому оператору. Зміну прав видавця
+          // глобального рівня рядок скоупу не серіалізує — відоме обмеження
+          // (спека запрошень §10). Видавець = актор: після заповнення суд
+          // тривіальний, а перша точка вже вирішила.
+          "IF v_issuer IS DISTINCT FROM v_actor THEN",
+          ...issuer(`RAISE EXCEPTION USING ERRCODE = '${ISSUER_STATE}';`).map(
+            (line) => `  ${line}`
+          ),
+          "END IF;",
         ].map((line) => `  ${line}`),
         `EXCEPTION WHEN SQLSTATE '${CHANGED_STATE}' THEN`,
         `  ${gone}`,
         ...failed("changed", record).map((l) => `  ${l}`),
+        `WHEN SQLSTATE '${ISSUER_STATE}' THEN`,
+        `  ${gone}`,
+        ...failed(ISSUER_REASON, record).map((l) => `  ${l}`),
         "END;",
         // (9) Входи знімка — рівно набір видачі за id із запису.
         `INSERT INTO ${qualified(T.typed)} (xid, ${inputColumns("typed")}, provenance, assignment)`,
@@ -204,7 +298,7 @@ export function invitationAcceptFunction(
     "END IF;",
     // (3) Запис за хешем — без замка: замок запису береться після замка
     // учасника (крок 4), у порядку решти шляхів.
-    `SELECT i.member, i.scope_kind_id, i.scope, i.assignments, i.expires_at INTO v_member, v_kind, v_scope, v_assignments, v_expires FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.secret_hash = p_hash;`,
+    `SELECT i.member, i.scope_kind_id, i.scope, i.assignments, i.expires_at, i.issued_by INTO v_member, v_kind, v_scope, v_assignments, v_expires, v_issuer FROM ${qualified(INVITATIONS_TABLE)} i WHERE i.secret_hash = p_hash;`,
     "IF NOT FOUND THEN",
     ...failed("unknown", null).map((l) => `  ${l}`),
     "END IF;",
@@ -223,6 +317,7 @@ export function invitationAcceptFunction(
     "  v_scope uuid;",
     "  v_assignments jsonb;",
     "  v_expires timestamp with time zone;",
+    "  v_issuer uuid;",
     "  v_context text;",
     "BEGIN",
     ...lines.map((line) => `  ${line}`),
