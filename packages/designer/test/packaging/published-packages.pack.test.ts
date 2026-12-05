@@ -876,9 +876,11 @@ describe("@simetrajs/designer", () => {
           `\n${marker}\n`
         )
     )
-    await exec("npm", ["install", "--no-audit", "--no-fund", updated], {
-      cwd: consumer,
-    })
+    await exec(
+      "npm",
+      ["install", "--ignore-scripts", "--no-audit", "--no-fund", updated],
+      { cwd: consumer }
+    )
     for (const dir of SKILL_DIRS) {
       const link = join(consumer, dir, "simetra-metadata")
       expect(await readlink(link)).toBe(skillTarget("simetra-metadata"))
