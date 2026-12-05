@@ -20,7 +20,8 @@ import type { CommandError } from "simetra/model"
 /**
  * The state of a card draft (P4-D spec §5.2, P4-B spec §7.1): `saving` while
  * the own mutation waits or is in flight, `failed` / `conflict` / `unknown`
- * from its status in the journal (`useMutation`), `purged` after the view was purged or the row became
+ * from its status in the journal (`useMutation`) — or, while the draft holds
+ * no mutation (a remounted card), from the row's mutation — `purged` after the view was purged or the row became
  * `removed` (the draft is dropped), `hidden` while the values are hidden by
  * rights (the draft is kept, nothing is shown).
  */
@@ -180,7 +181,13 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   // Лише посилання на власну мутацію (Е3): її стан і дії дає журнал ядра,
   // і відмова до журналу теж — власного стану спроби чернетка не тримає.
   const [mutation, setMutation] = useState<Mutation | undefined>(undefined)
-  const status = useMutation(mutation)
+  const row = card.row
+  const live = row !== undefined && row.state !== "removed" ? row : undefined
+  // Без власного посилання (картку перемонтовано) — відмова голови черги з
+  // того самого журналу (`row.mutation`, Е3): інакше вона лишилась би на
+  // рядку без дій і тримала б місце в журналі.
+  const status: MutationStatus | undefined =
+    useMutation(mutation) ?? live?.mutation
   const latest = useRef(card)
   latest.current = card
   const own = useRef<MutationStatus | undefined>(status)
@@ -191,8 +198,6 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     retry: false,
   })
 
-  const row = card.row
-  const live = row !== undefined && row.state !== "removed" ? row : undefined
   const purged = card.status === "purged" || row?.state === "removed"
   const hidden = live?.hidden === true
 
@@ -343,12 +348,14 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
     base !== undefined
   // `conflict` настає раніше за перечитування (оверлей T4 спершу віддає стан):
   // доти сховище тримає базовий рядок, і «Перезаписати» взяло б стару базу.
+  // Без бази чернетки (перемонтована картка над відмовою з журналу) рядок
+  // уже несе серверне: його показ — і є «Взяти серверне».
   const serverRead =
     state === "conflict" &&
     live !== undefined &&
-    base !== undefined &&
-    live.version > base
-  const canOverwrite = serverRead && canWrite
+    (base === undefined || live.version > base)
+  // «Перезаписати» шле правки чернетки: без них перезаписувати нічого.
+  const canOverwrite = serverRead && canWrite && dirty
   const canRetry = state === "failed" && canWrite
   allowed.current = { save: canSave, overwrite: canOverwrite, retry: canRetry }
 
