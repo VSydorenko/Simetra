@@ -13,7 +13,7 @@ import {
   testSuperuserUrl,
 } from "../../../simetra/test/support"
 import { authSchemaOptions, withAuthOptions } from "../scripts/auth-options.mjs"
-import { DevGuardRefusal, createDevUser } from "../scripts/dev-user.mjs"
+import { createDevUser } from "../scripts/dev-user.mjs"
 
 /**
  * `dev-user` на тегованій базі прогону. DB-рівень, бо запобіжник читає
@@ -158,7 +158,7 @@ afterAll(async () => {
 
 describe("dev-user", () => {
   it("refuses a database without the database-level flag and writes nothing", async () => {
-    await expect(run(authUrl)).rejects.toThrow(DevGuardRefusal)
+    await expect(run(authUrl)).rejects.toThrow("testing.not-development")
     await expect(run(authUrl)).rejects.toThrow("database-level flag")
     expect(await userCount()).toBe(0)
   }, 60_000)
@@ -177,7 +177,9 @@ describe("dev-user", () => {
     } finally {
       await client.end()
     }
-    await expect(run(forged.toString())).rejects.toThrow(DevGuardRefusal)
+    await expect(run(forged.toString())).rejects.toThrow(
+      "testing.not-development"
+    )
     expect(await userCount()).toBe(0)
   }, 60_000)
 
@@ -189,7 +191,7 @@ describe("dev-user", () => {
         client.query(`ALTER ROLE ${role} ${scope} SET ${FLAG} = 'development'`)
       )
       try {
-        await expect(run(authUrl)).rejects.toThrow(DevGuardRefusal)
+        await expect(run(authUrl)).rejects.toThrow("testing.not-development")
         expect(await userCount()).toBe(0)
       } finally {
         await superuser((client) =>
@@ -207,11 +209,11 @@ describe("dev-user", () => {
     )
     const remote = new URL(authUrl)
     remote.hostname = "db.example.test"
-    await expect(run(remote.toString())).rejects.toThrow("not loopback")
+    await expect(run(remote.toString())).rejects.toThrow("testing.not-local")
     // `host` у параметрах DSN перекриває хост адреси: loopback у ній не рятує
     const hidden = new URL(authUrl)
     hidden.searchParams.set("host", "db.example.test")
-    await expect(run(hidden.toString())).rejects.toThrow("not loopback")
+    await expect(run(hidden.toString())).rejects.toThrow("testing.not-local")
     // Повторний `host`: `URL` бере перший, `pg` — останній, а ходить пул
     for (const order of [
       ["127.0.0.1", "db.example.test"],
@@ -219,7 +221,7 @@ describe("dev-user", () => {
     ]) {
       const twice = new URL(authUrl)
       for (const host of order) twice.searchParams.append("host", host)
-      await expect(run(twice.toString())).rejects.toThrow("not loopback")
+      await expect(run(twice.toString())).rejects.toThrow("testing.not-local")
     }
     expect(await userCount()).toBe(0)
   }, 60_000)

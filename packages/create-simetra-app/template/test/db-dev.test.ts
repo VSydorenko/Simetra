@@ -9,6 +9,7 @@ import {
   LOGIN_ROLES,
   devEnvironment,
   renderEnvFile,
+  startStack,
 } from "../scripts/db-dev.mjs"
 import { generateSignalsKeys } from "../scripts/signals-keys.mjs"
 
@@ -67,5 +68,40 @@ describe("dev stack environment", () => {
     const quoted = env.SIMETRA_SIGNALS_KEYS
     expect(quoted.startsWith("'") && quoted.endsWith("'")).toBe(true)
     expect(JSON.parse(quoted.slice(1, -1))).toHaveLength(1)
+  })
+
+  it("marks postgres as the development database after the stack is up", () => {
+    const calls: { args: string[]; input?: string }[] = []
+    startStack(
+      (args: string[], o: { input?: string } = {}) => {
+        calls.push({
+          args,
+          ...(o.input === undefined ? {} : { input: o.input }),
+        })
+      },
+      { signals: false }
+    )
+    // Ознака — після `--wait`, у базі `postgres`, від суперкористувача, SQL у stdin
+    expect(calls).toEqual([
+      { args: ["up", "-d", "--build", "--wait"] },
+      {
+        args: [
+          "exec",
+          "-T",
+          "postgres",
+          "psql",
+          "-v",
+          "ON_ERROR_STOP=1",
+          "-U",
+          "postgres",
+          "-d",
+          "postgres",
+          "-f",
+          "-",
+        ],
+        input:
+          "ALTER DATABASE postgres SET simetra.environment = 'development';\n",
+      },
+    ])
   })
 })

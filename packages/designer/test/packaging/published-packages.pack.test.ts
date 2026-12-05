@@ -811,6 +811,32 @@ describe("@simetrajs/designer", () => {
     expect(await publintMessages(tarballs.designer)).toEqual([])
   })
 
+  it("passes arethetypeswrong (esm-only)", async () => {
+    // attw завершується ненульовим кодом на будь-якій проблемі резолву типів
+    await expect(
+      exec(join(import.meta.dirname, "../../node_modules/.bin/attw"), [
+        tarballs.designer,
+        "--profile",
+        "esm-only",
+        "--format",
+        "ascii",
+      ])
+    ).resolves.toBeDefined()
+  })
+
+  it("ships the testing entry and keeps bin unchanged", async () => {
+    const files = await listPackedFiles(tarballs.designer)
+    expect(files).toContain("dist/testing/index.js")
+    expect(files).toContain("dist/testing/index.d.ts")
+    const m = await readPackedManifest(tarballs.designer)
+    expect(Object.keys(m.exports as object)).toEqual([
+      "./testing",
+      // Без явного subpath `exports` закрив би `package.json` для
+      // `require.resolve` скриптів шаблону (`simetraBin`)
+      "./package.json",
+    ])
+  })
+
   // Тести `init` нижче йдуть по черзі над тим самим проєктом споживача
   it("init links the skills and writes MCP configs", async () => {
     await run(["init", "--agents", AGENTS])

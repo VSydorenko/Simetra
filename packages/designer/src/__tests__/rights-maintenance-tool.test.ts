@@ -73,6 +73,32 @@ describe("rights-maintenance tool", () => {
     expect(database.connects()).toBe(0)
   })
 
+  // Дія `member` — лише для тестового входу (Р-Т1-3): інструмент її не приймає
+  it("does not accept the member action", async () => {
+    const dir = await project()
+    const database = countingDatabase()
+    const r = await invoke(
+      rightsMaintenanceTool,
+      {
+        action: "member",
+        scopeKind: "org",
+        scope: USER,
+        user: USER,
+        roles: ["Admin"],
+      },
+      {
+        ...opts(dir),
+        allowDatabaseWrite: true,
+        confirmed: true,
+        channel: "cli",
+        database: database.resource,
+      }
+    )
+    expect(r.ok).toBe(false)
+    expect(r.refusal?.reason).toBe("invalid-input")
+    expect(database.connects()).toBe(0)
+  })
+
   it("is absent from MCP", async () => {
     const server = createMcpServer({
       dir: await project(),

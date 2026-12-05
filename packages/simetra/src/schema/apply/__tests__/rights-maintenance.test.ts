@@ -14,6 +14,7 @@ import {
   type ApplyDatabase,
   type ApplyTransaction,
 } from "../port"
+import { DEVELOPMENT_DATABASE_SQL } from "../development-database"
 import {
   runRightsMaintenance,
   type RightsMaintenanceRequest,
@@ -27,6 +28,7 @@ import {
   ORG_ADMIN_ID,
   policyDomain,
   refAttribute,
+  secondScopeKind,
 } from "../../../compiler/__tests__/fixtures/rights"
 import { uuid } from "../../../compiler/__tests__/helpers"
 import { UNKNOWN_NODE_SAMPLE } from "../../../model/runtime/__tests__/rich-text-sample"
@@ -41,10 +43,19 @@ import { UNKNOWN_NODE_SAMPLE } from "../../../model/runtime/__tests__/rich-text-
 let parse: SqlParser
 let model: CompiledModel
 let adopted: CompiledModel
+// Два види скоупу: роль рівня скоупу іншого виду відрізняється від ролі виду
+// запиту лише видом
+let twoKinds: CompiledModel
 beforeAll(async () => {
   parse = await loadSqlParser()
   model = (await compile(policyDomain(adminRoles(), commandCoreLayer()))).model!
   adopted = (await compile(adoptedSourcesDomain())).model!
+  twoKinds = (
+    await compile(
+      policyDomain(adminRoles(), commandCoreLayer(), secondScopeKind())
+    )
+  ).model!
+  expect(twoKinds).toBeDefined()
 })
 
 const USER = uuid(9701)
@@ -54,6 +65,7 @@ const NEW_ID = uuid(9704)
 // Другий згенерований id: різні id учасника й призначення відрізняють суб'єкта
 // призначення від його власного ключа
 const SECOND_ID = uuid(9705)
+const THIRD_ID = uuid(9706)
 const TARGET = { url: "postgres://maintenance.test/db" }
 
 const first: RightsMaintenanceRequest = {
@@ -95,6 +107,8 @@ interface State {
   effective?: boolean
   /** Колонка першого порушення перевірки рядка членства; `null` — без порушень. */
   violation?: string | null
+  /** Ознака бази розробника; без значення — є. */
+  development?: boolean
   /** Помилка на операторі, що задовольняє `when`. */
   fail?: { when: (sql: string) => boolean; error: Error }
   commit?: Error
@@ -117,6 +131,7 @@ const aliasOf = (sql: string): string | undefined =>
     "member",
     "effective",
     "violation",
+    "development",
     "id",
   ].find((alias) => sql.includes(` AS ${alias}`))
 
@@ -125,7 +140,7 @@ function fakeDatabase(state: State, applied: string) {
   let transactions = 0
   // Кожен `AS id` дає наступний id: перший — учасник (якщо новий) або
   // призначення, другий — призначення після учасника
-  const generated = [NEW_ID, SECOND_ID]
+  const generated = [NEW_ID, SECOND_ID, THIRD_ID]
   let generatedCount = 0
   const rows = (sql: string): Record<string, unknown>[] => {
     const yes = (flag: boolean | undefined) => (flag === true ? [{ x: 1 }] : [])
@@ -150,6 +165,8 @@ function fakeDatabase(state: State, applied: string) {
         return yes(state.effective ?? true)
       case "violation":
         return [{ violation: state.violation ?? null }]
+      case "development":
+        return [{ development: state.development ?? true }]
       case "id":
         return [{ id: generated[generatedCount++]! }]
       default:
@@ -713,6 +730,162 @@ describe("runRightsMaintenance: refusals inside the transaction", () => {
       ok: true,
       done: { assignment: NEW_ID, member: MEMBER },
     })
+  })
+})
+
+// Дія `member` — лише для тестового входу designer (Р-Т1-3): ознака бази
+// першим оператором, без умови «нема носія», кожна названа роль рівня виду.
+describe("runRightsMaintenance: the member action", () => {
+  const member = (
+    over: Partial<Extract<RightsMaintenanceRequest, { action: "member" }>> = {}
+  ): RightsMaintenanceRequest => ({
+    action: "member",
+    scopeKind: "org",
+    scope: SCOPE,
+    user: USER,
+    roles: ["TaskViewer", "TaskEditor"],
+    ...over,
+  })
+  const isFlag = (s: Sent) => aliasOf(s.sql) === "development"
+  const roleId = (name: string) =>
+    model.contracts.roles.find((r) => r.name === name)!.roleId
+
+  it("checks the development flag first, then inserts the member and one assignment per role on it", async () => {
+    const { fake, result } = run(member())
+    expect(await result).toEqual({
+      ok: true,
+      done: {
+        assignment: SECOND_ID,
+        assignments: [SECOND_ID, THIRD_ID],
+        member: NEW_ID,
+      },
+    })
+    const sent = fake.statements()
+    expect(sent[0]).toEqual({ sql: DEVELOPMENT_DATABASE_SQL, params: [null] })
+    expect(sent[1]!.sql).toMatch(/pg_try_advisory_xact_lock/)
+    expect(sent.filter(isFlag)).toHaveLength(1)
+    const writes = sent.filter((s) => isWrite(s.sql))
+    expect(writes).toHaveLength(3)
+    expect(indexOf(sent, isMode)).toBeLessThan(
+      indexOf(sent, (s) => isWrite(s.sql))
+    )
+    // Ключ, скоуп, суб'єкт (новий учасник), архетип — кожна роль окремо
+    expect(writes.slice(1).map((w) => w.params)).toEqual([
+      [SECOND_ID, SCOPE, NEW_ID, roleId("TaskViewer")],
+      [THIRD_ID, SCOPE, NEW_ID, roleId("TaskEditor")],
+    ])
+    expect(fake.log.at(-1)).toBe("COMMIT")
+  })
+
+  it("has no holder precondition and no effectiveness check", async () => {
+    const { fake, result } = run(member(), { holder: true, effective: false })
+    expect((await result).ok).toBe(true)
+    const aliases = fake.statements().map((s) => aliasOf(s.sql))
+    expect(aliases).not.toContain("holder")
+    expect(aliases).not.toContain("effective")
+  })
+
+  it("not-development: nothing after the flag query, no lock, no mode, no write", async () => {
+    const { fake, result } = run(member(), { development: false })
+    expect(await result).toEqual({
+      ok: false,
+      diagnostic: expect.objectContaining({
+        code: "maintenance.not-development",
+      }),
+    })
+    expect(fake.statements()).toEqual([
+      { sql: DEVELOPMENT_DATABASE_SQL, params: [null] },
+    ])
+    expect(fake.log.at(-1)).toBe("ROLLBACK")
+  })
+
+  it("member-exists: an existing member of the scope is refused before any write", async () => {
+    const { fake, result } = run(member(), { member: MEMBER })
+    expect(await result).toMatchObject({
+      ok: false,
+      diagnostic: {
+        code: "maintenance.member-exists",
+        params: { user: USER },
+      },
+    })
+    const sent = fake.statements()
+    expect(sent.some(isMode)).toBe(false)
+    expect(sent.some((s) => isWrite(s.sql))).toBe(false)
+    expect(fake.log.at(-1)).toBe("ROLLBACK")
+  })
+
+  it("checks the member row by the generated function before the mode", async () => {
+    const { fake, result } = run(member({ member: { description: "x" } }))
+    expect((await result).ok).toBe(true)
+    const sent = fake.statements()
+    const check = indexOf(sent, (s) => aliasOf(s.sql) === "violation")
+    expect(sent[check]!.params).toEqual([
+      JSON.stringify({ description: "x" }),
+      SCOPE,
+    ])
+    expect(check).toBeLessThan(indexOf(sent, isMode))
+  })
+
+  it("a scope-level role of another scope kind is role-level, before connecting", async () => {
+    const { fake, result } = run(
+      member({ roles: ["TaskViewer", "TeamLead"] }),
+      {},
+      twoKinds
+    )
+    expect(await result).toMatchObject({
+      ok: false,
+      diagnostic: {
+        code: "maintenance.role-level",
+        params: { role: "TeamLead", expected: "assignable on scope:org" },
+      },
+    })
+    expect(fake.transactions()).toBe(0)
+  })
+
+  it.each<[string, RightsMaintenanceRequest, string, Record<string, unknown>]>([
+    [
+      "a global role",
+      member({ roles: ["TaskViewer", "GlobalAdmin"] }),
+      "maintenance.role-level",
+      { role: "GlobalAdmin", expected: "assignable on scope:org" },
+    ],
+    [
+      "a container role",
+      member({ roles: ["ProjectLead"] }),
+      "maintenance.role-level",
+      { role: "ProjectLead" },
+    ],
+    [
+      "no role",
+      member({ roles: [] }),
+      "maintenance.role-level",
+      { role: "(none)" },
+    ],
+    [
+      "an unknown role",
+      member({ roles: ["Nobody"] }),
+      "maintenance.unknown-role",
+      { role: "Nobody" },
+    ],
+    [
+      "an unknown scope kind",
+      member({ scopeKind: "team" }),
+      "maintenance.unknown-scope-kind",
+      { scopeKind: "team" },
+    ],
+    [
+      "a member with the forced user",
+      member({ member: { user: USER } }),
+      "maintenance.invalid-member",
+      { path: "user" },
+    ],
+  ])("%s: refused before connecting", async (_, request, code, params) => {
+    const { fake, result } = run(request)
+    expect(await result).toMatchObject({
+      ok: false,
+      diagnostic: { code, params: expect.objectContaining(params) },
+    })
+    expect(fake.transactions()).toBe(0)
   })
 })
 

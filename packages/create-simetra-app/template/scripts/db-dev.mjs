@@ -1,5 +1,6 @@
 // Стек розробника застосунку (`docker/compose.yaml`): `up` пише `.env.dev`
-// при першому запуску й піднімає Postgres із `plpgsql_check`; `up --signals`
+// при першому запуску, піднімає Postgres із `plpgsql_check` і ставить ознаку
+// бази розробника на `postgres`; `up --signals`
 // додає Centrifugo (після `pnpm db:setup`); `down [--volumes]` зупиняє.
 // Docker-а скрипт не обходить: усе йде через `docker compose` проєкту.
 //
@@ -94,7 +95,7 @@ export function composeProject() {
     .replace(/[^a-z0-9]+/g, "-")}`
 }
 
-function compose(args, { signals = false } = {}) {
+function compose(args, { signals = false, input } = {}) {
   const result = spawnSync(
     "docker",
     [
@@ -108,9 +109,51 @@ function compose(args, { signals = false } = {}) {
       ...(signals ? ["--profile", "signals"] : []),
       ...args,
     ],
-    { stdio: "inherit", cwd: ROOT }
+    {
+      // SQL — у stdin `psql`, а не в argv
+      ...(input === undefined ? { stdio: "inherit" } : { input }),
+      cwd: ROOT,
+    }
   )
-  if (result.status !== 0) process.exit(result.status ?? 1)
+  if (result.status !== 0) {
+    if (input !== undefined)
+      process.stderr.write(`${result.stdout ?? ""}${result.stderr ?? ""}`)
+    process.exit(result.status ?? 1)
+  }
+}
+
+/**
+ * Ознака бази розробника на базі обслуговування `postgres`: від неї вхід
+ * `@simetrajs/designer/testing` створює бази прогону. Повтор нічого не
+ * змінює (`ALTER DATABASE … SET` перезаписує те саме значення).
+ */
+export const DEVELOPMENT_FLAG_SQL =
+  "ALTER DATABASE postgres SET simetra.environment = 'development';\n"
+
+/** `docker compose exec … psql` від суперкористувача; SQL — у stdin. */
+export const POSTGRES_PSQL_ARGS = [
+  "exec",
+  "-T",
+  "postgres",
+  "psql",
+  "-v",
+  "ON_ERROR_STOP=1",
+  "-U",
+  "postgres",
+  "-d",
+  "postgres",
+  "-f",
+  "-",
+]
+
+/**
+ * Старт стека: `up … --wait`, потім ознака — на кожному `up`, а не лише
+ * першому: том міг пережити образ. Образ ознаки не несе: його можуть
+ * перевикористати поза розробкою, а `initdb` бачить лише порожній том.
+ */
+export function startStack(run, { signals = false } = {}) {
+  run(["up", "-d", "--build", "--wait"], { signals })
+  run(POSTGRES_PSQL_ARGS, { input: DEVELOPMENT_FLAG_SQL })
 }
 
 /** Конфіг Centrifugo: ним `simetra signals-config` (без секретів). */
@@ -170,7 +213,7 @@ async function main(argv) {
       )
     const signals = flags.includes("--signals")
     if (signals) writeCentrifugoConfig(readEnvFile())
-    compose(["up", "-d", "--build", "--wait"], { signals })
+    startStack(compose, { signals })
     console.log(
       signals
         ? "db:dev: Postgres and Centrifugo are up"

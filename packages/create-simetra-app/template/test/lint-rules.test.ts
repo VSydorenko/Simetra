@@ -219,6 +219,23 @@ describe("consumer lint", () => {
     await expectAllowed("imports", "test/x.test.ts", use("simetra/model"))
   })
 
+  it("keeps the designer testing entry out of src, every extension and grant included", async () => {
+    // І7 спеки тестового входу: тести споживача імпортують вхід, production-код
+    // — ніколи; `allowJs` пускає в `src/` і не-TS файли
+    const entry = "@simetrajs/designer/testing"
+    const dynamic = `export const m = () => import("${entry}")`
+    for (const file of [
+      "src/routes/x.tsx",
+      "src/x.jsx",
+      "src/server/runtime.ts",
+    ]) {
+      await expectRefused("imports", file, use(entry), "testing entry")
+      await expectRefused("syntax", file, dynamic, "testing entry")
+    }
+    await expectAllowed("imports", "test/x.test.ts", use(entry))
+    await expectAllowed("syntax", "test/x.test.ts", dynamic)
+  })
+
   it("lets only the named points import #instrument", async () => {
     for (const file of [
       "src/routes/index.tsx",

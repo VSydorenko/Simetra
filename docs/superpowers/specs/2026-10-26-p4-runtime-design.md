@@ -1242,6 +1242,18 @@ deltas }` (`RightsOrphans`, `packages/simetra/src/schema/apply/rights-sources.ts
   `member-required`. Нового учасника без довідника членства в
   каталозі рантайму (прийняте джерело) інструмент не вставляє — `no-catalog`.
 
+Дія `member { scopeKind, scope, user, roles, member? }` — лише для тестового
+входу designer, інструмент CLI її не відкриває: у тій самій транзакції під
+замком apply перевіряє рядок членства (`encodeAttributes` + `checkMember`),
+вмикає режим, вставляє учасника й призначає кожну названу роль рівня цього
+виду скоупу. Відмови: наявний учасник — `maintenance.member-exists`, роль не
+цього рівня — `maintenance.role-level`, недійсний рядок —
+`maintenance.invalid-member`. Умови «нема власника повного доступу» дія не має.
+`runRightsMaintenance` — публічний експорт `simetra/schema`, тож дія першим
+оператором транзакції перевіряє ознаку бази розробника сталою
+`DEVELOPMENT_DATABASE_SQL`; без ознаки — `maintenance.not-development` до
+режиму обслуговування.
+
 Одна транзакція: спершу `pg_try_advisory_xact_lock` з тим самим ключем, що
 й `apply` (зайнято — `maintenance.busy`); далі звірка
 `simetra.applied_snapshot_hash()` з хешем скомпільованої моделі

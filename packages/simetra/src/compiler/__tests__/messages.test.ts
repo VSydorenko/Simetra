@@ -1177,6 +1177,8 @@ describe("messages catalog", () => {
     ["maintenance.member-required", { attribute: "title" }],
     ["maintenance.refused", { reason: "denied" }],
     ["maintenance.outcome-unknown", {}],
+    ["maintenance.not-development", {}],
+    ["maintenance.member-exists", { user: "u1" }],
   ] as const)("%s names its parameters in both locales", (code, params) => {
     const d = diagnostic(code, "", "", params)
     expect(d.severity).toBe("error")

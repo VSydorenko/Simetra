@@ -12,7 +12,7 @@ import {
   stackUrl,
   withStackLock,
 } from "../../../../scripts/db-stack.mjs"
-import { assertLoopback } from "../../template/scripts/dev-guard.mjs"
+import { assertLocalHost } from "../../../designer/src/testing/development"
 import { createDevUser } from "../../template/scripts/dev-user.mjs"
 import { seed } from "../../template/scripts/seed.mjs"
 import {
@@ -99,7 +99,7 @@ export function demoStack(
   const dsns = appDsns(superuserUrl, DEMO_DATABASE, secrets)
   const maintenanceUrl = withDatabase(superuserUrl, "postgres")
   for (const url of [maintenanceUrl, ...Object.values(dsns)])
-    assertLoopback(url)
+    assertLocalHost(url)
   return { maintenanceUrl, dsns }
 }
 
