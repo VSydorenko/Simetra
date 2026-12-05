@@ -45,7 +45,7 @@ export function numberingTables(): PhysicalTable[] {
         column("numerator", "uuid", true),
         column("scope", "uuid", false),
         column("period", "date", false),
-        column("prefix", "text", true, { default: "''" }),
+        column("prefix", "text", true, { default: "''::text" }),
         column("last_value", "bigint", true),
       ],
       uniques: [

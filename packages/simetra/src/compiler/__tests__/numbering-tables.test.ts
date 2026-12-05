@@ -32,6 +32,11 @@ describe("numbering platform tables", () => {
         { part: "numbering" },
         { part: "numbering" },
       ])
+      // Типове значення — у формі каталогу (`''::text`): двигун читає її з бази
+      // й порівнює з еталоном установки, а `''` дало б хибну відмінність
+      expect(counters.columns.find((c) => c.name === "prefix")?.default).toBe(
+        "''::text"
+      )
       expect(counters.columns.map((c) => [c.name, c.type, c.notNull])).toEqual([
         ["numerator", "uuid", true],
         ["scope", "uuid", false],
