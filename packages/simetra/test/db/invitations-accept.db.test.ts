@@ -176,15 +176,23 @@ describe("invitations: acceptance", () => {
   /**
    * Призначення видавця після видачі — режимом обслуговування: команда взяла
    * б знімок, і прийняття в тій самій транзакції відмовило б `rights-context`.
-   * `null` — членство видавця видалено разом із призначеннями.
+   * `null` — членство видавця видалено разом із призначеннями; `"invalid"` —
+   * користувача видавця позначено недійсним, членство й призначення лишаються.
    */
   const demote = async (
     issuer: string,
-    assignments: readonly Assignment[] | null
+    assignments: readonly Assignment[] | null | "invalid"
   ) => {
     const client = tx.client()
     const member = key(`${issuer}@A`)
     await inMaintenance(client, async () => {
+      if (assignments === "invalid") {
+        await client.query(
+          "UPDATE public.users SET invalid = true WHERE id = $1",
+          [key(issuer)]
+        )
+        return
+      }
       await client.query(
         `DELETE FROM public.${ASSIGNMENTS} WHERE subject = $1`,
         [member]
@@ -763,6 +771,9 @@ describe("invitations: acceptance", () => {
       [{ archetype: RIGHTS_ADMIN_ID }, { archetype: MEMBER_OWN_EDITOR_ID }],
     ],
     ["a deleted membership", "viewer-pending@A", null],
+    // Членство й призначення власника лишаються; недійсний користувач дає
+    // порожні живі права видавця.
+    ["an invalid user", "viewer-pending@A", "invalid"],
     [
       "a deleted membership, inviting a member without assignments",
       "empty-pending@A",
@@ -824,8 +835,8 @@ describe("invitations: acceptance", () => {
     }
   )
 
-  // Спека запрошень §5, перша точка суду: видалений видавець приймає власне запрошення з набором, що сам
-  // несе `administerRights` і `fullAccess`. Суд після заповнення бачив би
+  // Спека запрошень §5, перша точка суду: видалений видавець приймає власне
+  // запрошення з набором, що сам несе `administerRights` і `fullAccess`. Суд після заповнення бачив би
   // видавця вже учасником з цим набором і пропустив би.
   it("refuses a deleted issuer accepting their own invitation", async () => {
     await isolated("issuer_self", async () => {
