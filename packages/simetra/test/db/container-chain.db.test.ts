@@ -2,11 +2,7 @@ import { randomUUID } from "node:crypto"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
-import {
-  PROVIDER_IDENTITY_SOURCES,
-  PROVIDER_OWNER_ROLES,
-  quoteIdent,
-} from "simetra/model"
+import { quoteIdent } from "simetra/model"
 import {
   COMMENT_FILE,
   PROJECT_CATALOG_FILE,
@@ -22,19 +18,13 @@ import {
   withSql,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { uuid } from "../../src/compiler/__tests__/helpers"
-import { identityGrantSql } from "../../src/schema/apply/postgres-cluster"
-import { authLoginRole, signUp } from "./auth"
-import { migrateBetterAuth } from "./better-auth"
+import { signUp } from "./auth"
 import {
   claimsFor,
   commandAs,
   commandSteps,
   queryAs,
   superuserClient,
-  testDatabaseName,
-  testDatabaseUrl,
-  testSuperuserUrl,
-  withSessionOptions,
 } from "./connection"
 import {
   type Seed,
@@ -44,6 +34,7 @@ import {
   outcome,
   profileLayer,
 } from "./rights-seed"
+import { taggedModelDatabase } from "./tagged-model-database"
 
 /**
  * Ланцюжок прив'язок до контейнера на справжньому Postgres (спека прав
@@ -336,23 +327,11 @@ async function chainModel(): Promise<CompiledModel> {
   return result.model!
 }
 
-const database = testDatabaseName("chain")
-
-/** Адреса тестів (суперкористувач з роллю власника) до тегованої бази. */
-function ownerUrl(): string {
-  const url = new URL(testDatabaseUrl())
-  url.pathname = `/${database}`
-  return url.toString()
-}
-
-async function connect(): Promise<pg.Client> {
-  const client = new pg.Client({ connectionString: ownerUrl() })
-  await client.connect()
-  return client
-}
+const db = taggedModelDatabase("chain")
+const database = db.database
+const connect = () => db.connect()
 
 const ids: Seed = {}
-let created = false
 
 /** Значення `column` рядка `id` таблиці `table`, від власника. */
 async function valueOf(
@@ -396,37 +375,7 @@ async function committedChain(
 
 beforeAll(async () => {
   const model = await chainModel()
-  const owner = PROVIDER_OWNER_ROLES.postgres
-  const identity = PROVIDER_IDENTITY_SOURCES.postgres.table
-  const auth = authLoginRole()
-  // Суперкористувач — лише на те, чого власник не зробить: база, схема
-  // ідентичності ролі сервісу автентифікації й гранти власнику на неї, як
-  // їх дає стеку `roles`.
-  const admin = await superuserClient()
-  try {
-    await admin.query(
-      `CREATE DATABASE ${quoteIdent(database)} OWNER ${quoteIdent(owner)}`
-    )
-    created = true
-  } finally {
-    await admin.end()
-  }
-  const inDatabase = await superuserClient(database)
-  try {
-    await inDatabase.query(
-      `CREATE SCHEMA ${quoteIdent(identity.schema)} AUTHORIZATION ${quoteIdent(auth)}`
-    )
-    const url = new URL(testSuperuserUrl())
-    url.pathname = `/${database}`
-    await migrateBetterAuth(
-      withSessionOptions(url.toString(), `-c role=${auth}`)
-    )
-    const grants = identityGrantSql(owner, identity)
-    await inDatabase.query(grants.usage)
-    await inDatabase.query(grants.table)
-  } finally {
-    await inDatabase.end()
-  }
+  await db.create()
   const client = await connect()
   try {
     await client.query("BEGIN")
@@ -525,17 +474,7 @@ beforeAll(async () => {
   }
 }, 120_000)
 
-afterAll(async () => {
-  if (!created) return
-  const admin = await superuserClient()
-  try {
-    await admin.query(
-      `DROP DATABASE IF EXISTS ${quoteIdent(database)} WITH (FORCE)`
-    )
-  } finally {
-    await admin.end()
-  }
-}, 60_000)
+afterAll(() => db.drop(), 60_000)
 
 describe("a chain of container bindings", () => {
   let tx: pg.Client
