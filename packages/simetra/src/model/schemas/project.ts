@@ -337,6 +337,12 @@ export const LOGIN_ROLE_REQUEST_PURPOSES: Readonly<
  */
 export const COMMAND_SETTING = "simetra.command"
 
+/**
+ * The session setting through which T3 passes the number prefix of the root
+ * row of a phase; the numbering trigger reads it.
+ */
+export const NUMBER_PREFIX_SETTING = "simetra.number_prefix"
+
 /** The session setting for platform rights maintenance. */
 export const RIGHTS_MAINTENANCE_SETTING = "simetra.rights_maintenance"
 
