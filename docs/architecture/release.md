@@ -28,8 +28,7 @@ pnpm build:packages && pnpm test:packaging
 `compile`, `fix` (шлях `$schema` у `node_modules/simetra/schemas/`), MCP,
 `simetra init` (лінки скілів, `init --check`, повторний запуск без змін,
 вміст скіла крізь лінк після оновлення пакета, запуск MCP-сервера з
-згенерованого конфігу, споживач на pnpm), publint і arethetypeswrong. Той самий гейт іде job `packaging` у CI і кроком
-перед публікацією.
+згенерованого конфігу, споживач на pnpm), publint і arethetypeswrong. Той самий гейт іде job `packaging` у CI і в job `package` воркфлоу публікації.
 
 ## Як випустити версію
 
@@ -44,6 +43,14 @@ pnpm build:packages && pnpm test:packaging
 3. Merge у `main`. Воркфлоу `.github/workflows/publish-packages.yml` збирає
    пакети, проганяє гейт пакування, публікує версії, яких ще немає в реєстрі
    (`scripts/release/publish.mts`), і ставить тег `vX.Y.Z`.
+
+Воркфлоу складається з двох job-ів, бо код залежностей, збірки й тестів не має
+виконуватись у процесі, що може отримати OIDC-токен публікації. Job `package`
+(без `id-token`) збирає, пакує tarball-и один раз (`publish.mts --pack`), ганяє
+на них гейт пакування (`SIMETRA_PACKED_DIR`) і віддає артефакт та sha256 виходом
+job-а. Job `publish` (з `id-token`) не ставить залежностей: завантажує
+артефакт, звіряє набір файлів і хеші (`verify-packed.mts`) і публікує ті самі
+байти (`publish.mts --from`, `npm publish --ignore-scripts`).
 
 Воркфлоу публікує лише з `main`: ручний запуск з іншої гілки пропускає job,
 бо trusted publisher прив'язаний до файлу воркфлоу, а не до гілки. Пререліз
