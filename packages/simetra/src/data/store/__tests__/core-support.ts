@@ -5,8 +5,10 @@ import type {
   SourceAdapter,
 } from "simetra/model"
 import {
+  MEMBERSHIP_ID,
   ORGANIZATION_ID,
   catalogEntry,
+  catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
 import { createCore, inspectCore, type CoreSession } from "../core"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
@@ -47,6 +49,26 @@ export const org: CatalogEntry = catalogEntry({
   tabularSections: [],
 })
 export const OBJECTS = [task, org]
+
+export const MEMBER = "Catalog.OrgMember"
+/** The membership catalog of the organization root with a creator. */
+export const orgMember: CatalogEntry = catalogEntry({
+  id: MEMBERSHIP_ID,
+  name: "OrgMember",
+  kindLabel: "org-member",
+  table: { schema: "public", name: "org_member" },
+  attributes: [
+    task.attributes[0]!,
+    catalogEntryAttribute({ name: "user", column: "user_id" }),
+  ],
+  tabularSections: [],
+})
+/** The catalog with a root that has a creator (`creatorMember`, P4 §6.13). */
+export const ROOT_OBJECTS = [
+  task,
+  { ...org, creatorMembership: MEMBERSHIP_ID },
+  orgMember,
+]
 
 export const key = (n: number): Key =>
   `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`

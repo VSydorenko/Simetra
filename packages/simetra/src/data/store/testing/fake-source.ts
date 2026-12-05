@@ -16,6 +16,7 @@ import {
   type Filter,
   type KnownVersions,
   type MetadataRef,
+  type Operation,
   type ReadQueryValue,
   type ReadQuery,
   type ReadRows,
@@ -30,7 +31,7 @@ import {
   fieldInfoOf,
   filterCollator,
 } from "../filter"
-import { scopeOf } from "../object-store"
+import { isScopeRoot, scopeOf } from "../object-store"
 import type { ServerFunctionAdapter } from "../../adapter"
 import type {
   CoreSource,
@@ -128,8 +129,11 @@ export interface FakeSource {
   /** The adapter the core reads through. */
   readonly adapter: ServerFunctionAdapter
   /**
-   * The server port of the core: `run` serves one `update`. With
-   * `expectedValues` it is CAS by fields (ADR-0096): the version is not
+   * The server port of the core: `run` serves one `create` or `update`. A
+   * `create` takes the client's id, and a scope kind root (`isScopeRoot`)
+   * none: the server generates it (P4 spec §6.13); `creatorMember` is
+   * accepted, no membership row is modelled. An `update` with
+   * `expectedValues` is CAS by fields (ADR-0096): the version is not
    * compared, a changed field that differs from the stored one is
    * `command.conflict` `reason: "fields"`; for an object of
    * {@link FakeSourceInit.beforeWrite} `expectedValues` is ignored and a
@@ -562,8 +566,60 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     }
   }
 
-  /** Запис `update`, як його виконав би сервер: звірка версії, рядок і зміна. */
-  const runUpdate = (request: Parameters<ServerPort["run"]>[0]) => {
+  /** Відповідь запису: рядок без лінивих колонок і без ТЧ, як після `fitRunResult`. */
+  const answerOf = (
+    object: FakeObject,
+    id: Key,
+    version: number,
+    operation: "create" | "update"
+  ) => {
+    const entry = entryOf(object)
+    const values = valueAt(tableOf(object).get(id)!, version)!
+    const lazy = new Set(
+      entry.attributes.filter((a) => a.load === "lazy").map((a) => a.name)
+    )
+    const row = Object.fromEntries(
+      Object.entries(values).filter(([name]) => !lazy.has(name))
+    )
+    const scope = scopeOf(entry, values)
+    return {
+      rows: [encodeRow(entry, row)],
+      changes: [
+        {
+          object: entry.id,
+          ...(entry.scopeKindId === undefined
+            ? {}
+            : { scopeKind: entry.scopeKindId }),
+          ...(scope === null ? {} : { scope }),
+          id,
+          version,
+          operation,
+        },
+      ],
+      epoch: fake.epoch,
+    }
+  }
+
+  /**
+   * Запис `create`: id дає клієнт, а для кореня виду скоупу — сервер (спека
+   * П4 §6.13). `creatorMember` лише приймається (мапінг дроту пускає його
+   * тільки для запису з `creatorMembership`): членства фейк не моделює.
+   */
+  const runCreate = (op: Extract<Operation, { action: "create" }>) => {
+    const entry = entryOf(op.object)
+    const root = isScopeRoot(entry)
+    if (root === (op.id !== undefined))
+      throw new CommandFailure({ code: "command.invalid", path: "id" })
+    const id = op.id ?? crypto.randomUUID()
+    const history = tableOf(op.object).get(id)
+    if (history !== undefined && valueAt(history, clock) !== null)
+      throw new Error(`fake: row ${id} exists`)
+    const version = write(op.object, id, { ...op.values })
+    return answerOf(op.object, id, version, "create")
+  }
+
+  /** Запис, як його виконав би сервер: `create` чи `update` зі звіркою версії. */
+  const runWrite = (request: Parameters<ServerPort["run"]>[0]) => {
     const decoded = operationFromWire(index, request.operation)
     if (!decoded.ok) {
       throw new CommandFailure(
@@ -582,11 +638,13 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         path: schema.error.issues[0]!.path.join("."),
       })
     }
-    if (op.action !== "update") throw new Error("fake: only update is served")
+    if (op.action !== "update" && op.action !== "create")
+      throw new Error("fake: only create and update are served")
     const entry = entryOf(op.object)
     if (request.kernels[entry.id] !== entry.kernelHash) {
       throw new CommandFailure({ code: "command.stale-client" })
     }
+    if (op.action === "create") return runCreate(op)
     const { current } = liveRow(op.object, op.id)
     const currentVersion = current[entry.versionName] as number
     // ADR-0096: для `beforeWrite` T3 шле `p_expected_values = NULL` — звірка
@@ -624,31 +682,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       })
       lines.set(id, history)
     }
-    const values = valueAt(tableOf(op.object).get(op.id)!, version)!
-    // Рядок `run` — без лінивих колонок і без ТЧ, як після `fitRunResult`.
-    const lazy = new Set(
-      entry.attributes.filter((a) => a.load === "lazy").map((a) => a.name)
-    )
-    const row = Object.fromEntries(
-      Object.entries(values).filter(([name]) => !lazy.has(name))
-    )
-    const scope = scopeOf(entry, values)
-    return {
-      rows: [encodeRow(entry, row)],
-      changes: [
-        {
-          object: entry.id,
-          ...(entry.scopeKindId === undefined
-            ? {}
-            : { scopeKind: entry.scopeKindId }),
-          ...(scope === null ? {} : { scope }),
-          id: op.id,
-          version,
-          operation: "update" as const,
-        },
-      ],
-      epoch: fake.epoch,
-    }
+    return answerOf(op.object, op.id, version, "update")
   }
 
   const rightsReads: (string | undefined)[] = []
@@ -839,7 +873,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     server: {
       // Запис і відповідь — мікрозадачею: викликач, як і з транспортом,
       // не бачить результату синхронно.
-      run: (request) => Promise.resolve().then(() => runUpdate(request)),
+      run: (request) => Promise.resolve().then(() => runWrite(request)),
       read: adapter.read,
     },
     get requests() {

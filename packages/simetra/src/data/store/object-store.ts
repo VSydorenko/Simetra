@@ -45,11 +45,18 @@ export function mergeVersioned(
   }
 }
 
+/**
+ * Whether the object is a scope kind root (P4-B plan П11): its scope column is
+ * its key. Its `create` takes no client id — T3 generates it (P4 spec §6.13).
+ */
+export const isScopeRoot = (entry: CatalogEntry): boolean =>
+  entry.scopeColumn !== undefined && entry.scopeColumn === entry.key
+
 // Логічне поле скоупу: у кореня виду скоупу — сам ключ, інакше — реквізит,
 // чия колонка є колонкою скоупу (П11).
 function scopeFieldOf(entry: CatalogEntry): string | undefined {
   if (entry.scopeColumn === undefined) return undefined
-  if (entry.scopeColumn === entry.key) return entry.keyName
+  if (isScopeRoot(entry)) return entry.keyName
   return entry.attributes.find((a) => a.column === entry.scopeColumn)?.name
 }
 
