@@ -97,6 +97,21 @@ export const catalogEntryAttributeSchema = z.strictObject({
    * UTF-8 bytes of its JSON wire form; Text, Json, Bytes and arrays only.
    */
   maxBytes: z.int().positive().optional(),
+  /**
+   * Початкове значення з метаданих для форми створення: скаляр чи `empty`.
+   * Заповнення `fill` (`now`, `today`, `newUuid`) тут немає: його рахує база
+   * на вставці, клієнт не підміняє її годинник.
+   */
+  defaultValue: z
+    .union([
+      z.string(),
+      z.number(),
+      z.boolean(),
+      z.strictObject({
+        empty: z.union([z.literal(true), z.enum(["object", "array"])]),
+      }),
+    ])
+    .optional(),
 })
 
 /** A runtime attribute: the shared part plus the database types of T3. */

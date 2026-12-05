@@ -663,6 +663,10 @@ function attributes(
             array: value.array,
             maxBytes: field.element?.maxBytes,
           })
+    // `fill` лишається базі: клієнту йде лише літерал чи `empty`.
+    const declared = field.standard?.defaultValue ?? field.element?.defaultValue
+    const defaultValue =
+      typeof declared === "object" && "fill" in declared ? undefined : declared
     const ref =
       value?.type === "Ref" &&
       enumValues === undefined &&
@@ -704,6 +708,7 @@ function attributes(
       ...(ref === undefined ? {} : { ref }),
       ...(lazy ? { load: "lazy" as const } : {}),
       ...(maxBytes === undefined ? {} : { maxBytes }),
+      ...(defaultValue === undefined ? {} : { defaultValue }),
       ...(search === undefined ? {} : { search }),
       ...labelsOf(
         field.standard === undefined

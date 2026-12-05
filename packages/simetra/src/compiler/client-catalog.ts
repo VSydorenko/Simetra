@@ -38,6 +38,7 @@ const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
   ...present("ref", a.ref),
   ...present("load", a.load),
   ...present("maxBytes", a.maxBytes),
+  ...present("defaultValue", a.defaultValue),
 })
 
 const sectionOf = (s: RuntimeSection): CatalogEntrySection => ({
