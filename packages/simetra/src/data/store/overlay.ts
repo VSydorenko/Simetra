@@ -196,8 +196,9 @@ interface JournalEntry {
   /** The write mode: the row view reads the shown values through it. */
   readonly policy: WritePolicy
   /**
-   * The sent fields: those of {@link given} that differ from their cell.
-   * `undefined` — erased by a purge or `removed`: no `retry`, no start.
+   * The sent fields: those of {@link given} that differ from their cell
+   * when it was made; a predecessor's `cancel` only adds fields, never
+   * drops one (§7.1 «Черга ключа»). `undefined` — erased by a purge or `removed`: no `retry`, no start.
    */
   values: Values | undefined
   /** The values the caller gave. */
