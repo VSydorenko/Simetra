@@ -2032,7 +2032,7 @@ describe("rights guard maxHolders", () => {
       limits: string
     ) =>
       tree(
-        `SELECT EXISTS (SELECT 1 FROM (SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype, a.container AS container FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL) h JOIN (VALUES ${limits}) l(role_id, max_holders) ON l.role_id = h.archetype WHERE h.scope = v_pending.scope GROUP BY h.archetype, h.container, l.max_holders HAVING count(DISTINCT h.actor) > l.max_holders)`
+        `SELECT EXISTS (SELECT 1 FROM (SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype, a.container AS container FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL) h JOIN (VALUES ${limits}) l(role_id, max_holders, by_container) ON l.role_id = h.archetype WHERE h.scope = v_pending.scope GROUP BY h.archetype, l.max_holders, CASE WHEN l.by_container THEN h.container END HAVING count(DISTINCT h.actor) > l.max_holders)`
       )
     const kind = tree("SELECT v_pending.kind = 'max-holders'")
     const checks = maxChecks(unit(capped, CHECK).sql)
@@ -2042,14 +2042,14 @@ describe("rights guard maxHolders", () => {
         ZERO,
         "a.subject",
         "JOIN public.users u ON u.id = a.subject AND NOT u.invalid",
-        `('${GLOBAL_CAPPED_ID}'::uuid, 1)`
+        `('${GLOBAL_CAPPED_ID}'::uuid, 1, false)`
       ),
       count(
         "org_role_assignments",
         "a.org_id",
         "m.user_id",
         `JOIN public.org_member m ON m.id = a.subject AND m.org_id = a.org_id ${VALID_USER}`,
-        `('${ORG_CAPPED_ID}'::uuid, 1), ('${ORG_CAPPED_PAIR_ID}'::uuid, 2), ('${PROJECT_CAPPED_ID}'::uuid, 1)`
+        `('${ORG_CAPPED_ID}'::uuid, 1, false), ('${ORG_CAPPED_PAIR_ID}'::uuid, 2, false), ('${PROJECT_CAPPED_ID}'::uuid, 1, true)`
       ),
     ])
     for (const [i, level] of [ZERO, ORG].entries()) {

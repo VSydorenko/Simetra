@@ -107,6 +107,8 @@ interface CatalogTable {
 interface CappedRole {
   roleId: string
   maxHolders: number
+  /** Контейнерна роль: значення рівня — пара (скоуп, контейнер). */
+  byContainer: boolean
 }
 
 /**
@@ -127,7 +129,15 @@ function cappedRoles(
       (level.level === "global" ||
         (catalog.level.level === "scope" &&
           level.scopeKindId === catalog.level.scopeKindId))
-    return same ? [{ roleId: role.roleId, maxHolders: role.maxHolders }] : []
+    return same
+      ? [
+          {
+            roleId: role.roleId,
+            maxHolders: role.maxHolders,
+            byContainer: role.assignedOn.level === "container",
+          },
+        ]
+      : []
   })
 }
 
@@ -1059,9 +1069,11 @@ function catalogCheck(
 /**
  * Межа `maxHolders` (спека прав §7): різних дієвих носіїв кожної обмеженої
  * ролі на значенні рівня — скоуп ключа, а для контейнерної ролі ще й
- * контейнер — не більше за межу. Звуження до скоупу й обмежених ролей — до
- * агрегації, а не перебором тенантів. Режим обслуговування перевірку не
- * знімає: межу не обходить жоден шлях запису.
+ * контейнер — не більше за межу. Контейнер рядка ролі рівня скоупу значення
+ * рівня не ділить: інакше носій з контейнером обійшов би межу скоупу.
+ * Звуження до скоупу й обмежених ролей — до агрегації, а не перебором
+ * тенантів. Режим обслуговування перевірку не знімає: межу не обходить жоден
+ * шлях запису.
  */
 function maxHoldersSql(
   catalog: RightsCatalogContract,
@@ -1072,14 +1084,15 @@ function maxHoldersSql(
 ): string {
   const limits = capped
     .map(
-      (role) => `(${sqlLiteral(role.roleId)}::uuid, ${String(role.maxHolders)})`
+      (role) =>
+        `(${sqlLiteral(role.roleId)}::uuid, ${String(role.maxHolders)}, ${String(role.byContainer)})`
     )
     .join(", ")
   return [
     `IF EXISTS (SELECT 1 FROM (${effectiveHolderRows(catalog, contracts, physical, style, { container: true })}) h`,
-    `  JOIN (VALUES ${limits}) l(role_id, max_holders) ON l.role_id = h.archetype`,
+    `  JOIN (VALUES ${limits}) l(role_id, max_holders, by_container) ON l.role_id = h.archetype`,
     "  WHERE h.scope = v_pending.scope",
-    "  GROUP BY h.archetype, h.container, l.max_holders",
+    "  GROUP BY h.archetype, l.max_holders, CASE WHEN l.by_container THEN h.container END",
     "  HAVING count(DISTINCT h.actor) > l.max_holders)",
     `THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.maxHolders)} END IF;`,
   ].join("\n")

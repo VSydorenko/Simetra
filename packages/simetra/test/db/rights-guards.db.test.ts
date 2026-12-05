@@ -1459,6 +1459,22 @@ describe("rights administration guards", () => {
         await maintenance(project("target@A", "P1"), project("other@A", "P1")),
         MAX
       )
+      // Контейнер рядка ролі рівня скоупу чи глобального значення рівня не
+      // ділить: рядок з ним — дієвий носій усього рівня.
+      refusal(
+        await assignEach([
+          [ORG_CAPPED_ID, "target@A"],
+          [ORG_CAPPED_ID, "other@A", "P1"],
+        ]),
+        MAX
+      )
+      refusal(
+        await maintenance(
+          `INSERT INTO public.global_role_assignments (id, subject, archetype) VALUES ('${randomUUID()}', {target}, '${GLOBAL_CAPPED_ID}')`,
+          `INSERT INTO public.global_role_assignments (id, subject, archetype, container) VALUES ('${randomUUID()}', {other}, '${GLOBAL_CAPPED_ID}', {P1})`
+        ),
+        MAX
+      )
       refusal(await overLimit(), MAX)
     })
 
@@ -1487,6 +1503,77 @@ describe("rights administration guards", () => {
       refusal(await overLimit(), MAX)
     })
 
+    // Носій з'являється й без вставки: зміна рядка, що робить його дієвим
+    // прямим рядком обмеженої ролі, ставить ключ так само (спека прав §7).
+    it.each([
+      [
+        "unmarking",
+        `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype, deletion_mark) VALUES ({row}, {A}, {other@A}, '${ORG_CAPPED_ID}', true)`,
+        "SET deletion_mark = false",
+      ],
+      [
+        "changing the archetype",
+        `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ({row}, {A}, {other@A}, '${TASK_VIEWER_ID}')`,
+        `SET archetype = '${ORG_CAPPED_ID}'`,
+      ],
+      [
+        "changing the subject",
+        `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ({row}, {A}, {target@A}, '${ORG_CAPPED_ID}')`,
+        "SET subject = {other@A}",
+      ],
+      [
+        "changing the container",
+        `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype, container) VALUES ({row}, {A}, {other@A}, '${PROJECT_CAPPED_ID}', {P2})`,
+        "SET container = {P1}",
+      ],
+      [
+        "changing the scope",
+        `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ({row}, {B}, {bAdmin@B}, '${ORG_CAPPED_ID}')`,
+        "SET org_id = {A}, subject = {bAdmin@A}",
+      ],
+      [
+        "dropping the custom role",
+        `INSERT INTO public.org_roles (id, org_id, archetype) VALUES ({custom}, {A}, '${ORG_CAPPED_ID}'); INSERT INTO public.org_role_assignments (id, org_id, subject, custom_role) VALUES ({row}, {A}, {other@A}, {custom})`,
+        `SET custom_role = NULL, archetype = '${ORG_CAPPED_ID}'`,
+      ],
+    ])(
+      "an update that makes a holder over the limit is refused: %s",
+      async (_, seed, change) => {
+        const client = tx.client()
+        const row = randomUUID()
+        const local = (text: string) =>
+          sql(
+            text
+              .replaceAll("{row}", `'${row}'`)
+              .replaceAll("{custom}", `'${randomUUID()}'`)
+          )
+        await client.query("SAVEPOINT holder_update")
+        try {
+          await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+          // Межа вже досягнута: носій `OrgCapped` у A і носій `ProjectCapped`
+          // на P1.
+          await inMaintenance(client, () =>
+            client.query(
+              local(
+                `${orgRow(ORG_CAPPED_ID, "target@A")}; INSERT INTO public.org_role_assignments (id, org_id, subject, archetype, container) VALUES ('${randomUUID()}', {A}, {target@A}, '${PROJECT_CAPPED_ID}', {P1}); ${seed}`
+              )
+            )
+          )
+          refusal(
+            await owner(
+              local(
+                `UPDATE public.org_role_assignments ${change} WHERE id = {row}`
+              ),
+              true
+            ),
+            MAX
+          )
+        } finally {
+          await client.query("ROLLBACK TO SAVEPOINT holder_update")
+        }
+      }
+    )
+
     // Прийняття запрошення пише лише користувача рядка членства, рядків
     // призначень не пише: ключ ставить тригер членства.
     it("an invited holder is not counted until a user fills the member row", async () => {
@@ -1510,6 +1597,32 @@ describe("rights administration guards", () => {
         )
       } finally {
         await client.query("ROLLBACK TO SAVEPOINT invited_holder")
+      }
+    })
+
+    // Користувач рядка членства A → B: носій, якого не рахували (A
+    // недійсний), стає дієвим — ключ ставить тригер членства.
+    it("a member row whose user changes to a valid one is judged against the limit", async () => {
+      const client = tx.client()
+      await client.query("SAVEPOINT member_change")
+      try {
+        await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+        await inMaintenance(client, () =>
+          client.query(
+            sql(
+              `UPDATE public.users SET invalid = true WHERE id = {other}; ${orgRow(ORG_CAPPED_ID, "other@A")}; ${orgRow(ORG_CAPPED_ID, "target@A")}`
+            )
+          )
+        )
+        refusal(
+          await owner(
+            "UPDATE public.org_member SET user_id = {outsider} WHERE id = {other@A}",
+            true
+          ),
+          MAX
+        )
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT member_change")
       }
     })
 
