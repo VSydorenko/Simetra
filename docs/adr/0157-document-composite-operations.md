@@ -1,6 +1,6 @@
 # ADR-0157: Складені операції документа — T3 розгортає їх у фази з версією попередньої фази; ознаку проведеності ставить ядро `post` до події `posting`
 
-Status: proposed
+Status: accepted 2026-12-05
 Decided by: architect
 Spec: [частина «Документ і проведення»](../superpowers/specs/2026-12-05-p4-c-document-design.md) §5.3, §5.5
 
