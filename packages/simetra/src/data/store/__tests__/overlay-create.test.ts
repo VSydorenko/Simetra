@@ -334,6 +334,8 @@ describe("create with a client id (§7.1, invariant 19)", () => {
       )
     ).toThrow(TypeError)
     expect(h.port.requests).toHaveLength(0)
+    // Те саме створення без `creatorMember` викликач уже не помиляється.
+    expect(() => h.core.create(TASK, { org: S, title: "x" })).not.toThrow()
   })
 })
 
@@ -467,6 +469,7 @@ describe("defaults (§7.1, Р-338-18)", () => {
 
   it("throws a TypeError for a name outside the catalog", () => {
     const h = withCatalog()
+    expect(h.core.defaults(TASK)).toBeDefined()
     expect(() => h.core.defaults("Catalog.Nope")).toThrow(TypeError)
   })
 })
