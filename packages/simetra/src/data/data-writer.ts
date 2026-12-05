@@ -1,13 +1,12 @@
 import { runtimeHandleOf } from "./runtime/handle"
 import type { DataRuntime } from "./runtime/runtime"
 import type { CoreSession } from "./store/core"
-import type { UpdateOptions } from "./store/overlay"
+import type { CreateOptions, UpdateOptions } from "./store/overlay"
 import type { Key, Mutation, ObjectName, Values } from "./store/types"
 
 /**
  * The write API of the data runtime (P4-B spec §7.1). Each call is one
- * mutation in the journal and one `run`; the thin M3 slice has `update`
- * with the `await` policy only.
+ * mutation in the journal and one `run`, with the `await` policy.
  */
 export interface DataWriter {
   /**
@@ -49,6 +48,31 @@ export interface DataWriter {
     values: Values,
     options: UpdateOptions
   ): Mutation
+  /**
+   * Creates one row. The client gives its id (`crypto.randomUUID`); a scope
+   * kind root takes none — the server generates it, and the host learns it
+   * from the row `settled` resolves with. The values go as given: `create`
+   * fills none (a missing field gets the column default; `defaults` gives
+   * the initial values of a form). The row shows nowhere until the answer;
+   * `settled` resolves `{ ok: true }` only from the server's answer to its own
+   * `run`, and the confirmed row then appears once, first, in every live
+   * `full` and `window` view of the object whose filter accepts it — unless
+   * the rights lost its pair since the call (`rows: [undefined]`). A refusal
+   * leaves the mutation in the journal with its state and actions. Throws
+   * synchronously only for a caller error: `TypeError` for a name outside the
+   * catalog or for `creatorMember` on an object that is not a scope root with
+   * a creator; `data.journal-full` settles failed without the transport.
+   */
+  create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
+  /**
+   * The initial values of a new row of the object: the literals and `empty`
+   * of its attributes' `defaultValue`, and the attributes that carry the
+   * owning user, filled with the current user's id (none before the rights
+   * snapshot arrives). Values the database computes (`now`, `today`,
+   * `newUuid`) stay out. A fresh object every call; `TypeError` for a name
+   * outside the catalog.
+   */
+  defaults(object: ObjectName): Values
 }
 
 /**
@@ -59,6 +83,8 @@ export function createWriter(core: CoreSession): DataWriter {
   return Object.freeze({
     update: (object, id, values, options) =>
       core.update(object, id, values, options),
+    create: (object, values, options) => core.create(object, values, options),
+    defaults: (object) => core.defaults(object),
   } satisfies DataWriter)
 }
 

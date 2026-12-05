@@ -1,0 +1,444 @@
+import {
+  CommandFailure,
+  channelTopic,
+  type CatalogEntry,
+  type CommandError,
+  type RightsRow,
+  type RightsSnapshot,
+} from "simetra/model"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  SCOPE_KIND_ID,
+  catalogEntryAttribute,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
+import { createWriter } from "../../data-writer"
+import { coreInternals, type CoreSession } from "../core"
+import { QUIET_MS, REJOIN_JITTER_MS } from "../receiver"
+import type { ServerPort } from "../source"
+import { createFakeSignalTransport } from "../testing/fake-signal-transport"
+import type { FakeSource } from "../testing/fake-source"
+import type { MutationResult, RowView, Values, ViewSpec } from "../types"
+import {
+  MEMBER,
+  ORG,
+  S,
+  TASK,
+  isCard,
+  isKeys,
+  key,
+  org,
+  orgMember,
+  readsOf,
+  seed,
+  settle,
+  setup,
+  task,
+  watch,
+} from "./core-support"
+
+/*
+ * Власне створення (спека П4-B §7.1 «`create`», «`create` кореня виду
+ * скоупу», «`defaults`»; §6.5 правило стабільності, інваріант 19): справжнє
+ * ядро над фейковим сервером, порт запису тримає відповідь `run`.
+ */
+
+const EPOCH = "e".repeat(64)
+const USER = "00000000-0000-4000-8000-0000000000a1"
+const T = "00000000-0000-4000-8000-0000000000b2"
+
+const readRow = (scope: string): RightsRow => ({
+  level: "scope",
+  levelId: null,
+  scope,
+  container: null,
+  object: "task",
+  action: "read",
+  extent: "any",
+  dimensionId: null,
+})
+
+const snapshotOf = (scopes: readonly string[]): RightsSnapshot => ({
+  userId: USER,
+  scopeSets: [S, T].map((scope) => ({ scopeKind: SCOPE_KIND_ID, scope })),
+  rights: scopes.map(readRow),
+  members: [],
+  heldContainers: [],
+  dimensionValues: [],
+})
+
+let versions = 0
+/** The fake answers this snapshot from now on, with a new `rightsVersion`. */
+function grant(fake: FakeSource, snapshot: RightsSnapshot) {
+  fake.rightsSnapshot = snapshot
+  fake.rightsVersion = (++versions).toString(16).padStart(64, "0")
+}
+
+const taskR: CatalogEntry = { ...task, rights: catalogRights() }
+const orgRoot: CatalogEntry = {
+  ...org,
+  creatorMembership: orgMember.id,
+  rights: catalogRights({ root: {} }),
+}
+
+interface Port {
+  hold: boolean
+  readonly requests: Parameters<ServerPort["run"]>[0][]
+  /** Refuses each `run` with this error instead of serving it. */
+  refuse: CommandError | undefined
+  release(): void
+}
+
+function harness(options: { signals?: boolean } = {}) {
+  const queue: (() => void)[] = []
+  const transport = createFakeSignalTransport()
+  const port: Port = {
+    hold: false,
+    requests: [],
+    refuse: undefined,
+    release() {
+      for (const go of queue.splice(0)) go()
+    },
+  }
+  const h = setup({
+    rightsSnapshot: true,
+    epoch: EPOCH,
+    objects: [taskR, orgRoot, orgMember],
+    ...(options.signals === true ? { signals: transport } : {}),
+    server: (fake) => ({
+      read: (items) => fake.server.read(items),
+      run(request) {
+        port.requests.push(request)
+        const serve = () =>
+          port.refuse === undefined
+            ? fake.server.run(request)
+            : Promise.reject(new CommandFailure(port.refuse))
+        if (!port.hold) return serve()
+        return new Promise((resolve, reject) =>
+          queue.push(() => void serve().then(resolve, reject))
+        )
+      },
+    }),
+  })
+  grant(h.fake, snapshotOf([S, T]))
+  return { ...h, port, transport }
+}
+type Harness = ReturnType<typeof harness>
+
+const rowsOf = (core: CoreSession, object = TASK) =>
+  coreInternals(core).objects.get(object)!.rows
+
+const keysIn = (rows: readonly RowView[]) => rows.map((r) => r.key)
+
+const full = (where?: Values): ViewSpec => ({
+  kind: "full",
+  object: TASK,
+  ...(where === undefined
+    ? {}
+    : {
+        where: {
+          attribute: "title",
+          op: "eq",
+          value: where.title as string,
+        },
+      }),
+})
+const window: ViewSpec = { kind: "window", object: TASK, orderBy: [] }
+
+/** Rights snapshot applied, two tasks seeded, the views mounted and loaded. */
+async function opened(h: Harness, specs: readonly ViewSpec[]) {
+  h.core.requestRights()
+  seed(h.fake, 1, 2)
+  const views = specs.map((spec) => {
+    const handle = h.core.view(spec)
+    return { handle, ...watch(handle) }
+  })
+  await settle()
+  expect(h.core.rights()).toBeDefined()
+  return views
+}
+
+const value = (m: { settled: Promise<MutationResult> }) => m.settled
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe("create with a client id (§7.1, invariant 19)", () => {
+  it("sends the client id and the given values only; the row shows nowhere before the answer", async () => {
+    const h = harness()
+    const [list] = await opened(h, [full()])
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const sent = h.port.requests.at(-1)!.operation as Record<string, unknown>
+    expect(sent.action).toBe("create")
+    const id = sent.id as string
+    expect(id).toMatch(/^[0-9a-f-]{36}$/)
+    // `create` значень не доповнює: лише дані поля (фізичні колонки).
+    expect(Object.keys(sent.values as object).sort()).toEqual([
+      "org_id",
+      "title",
+    ])
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+    expect(keysIn(list!.handle.getSnapshot().rows)).not.toContain(id)
+    h.port.release()
+    const result = await value(m)
+    expect(result.ok && result.rows[0]?.key).toBe(id)
+  })
+
+  it("puts the confirmed row once, first, into every accepting full and window view in one notification; a view whose filter refuses it stays as it was", async () => {
+    const h = harness()
+    const [all, win, other] = await opened(h, [
+      full(),
+      window,
+      full({ title: "t1" }),
+    ])
+    const before = other!.handle.getSnapshot()
+    const counts = [all!.seen.length, win!.seen.length]
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    const id = result.ok ? result.rows[0]!.key : ""
+    expect(keysIn(all!.handle.getSnapshot().rows)).toEqual([id, key(1), key(2)])
+    expect(keysIn(win!.handle.getSnapshot().rows)).toEqual([id, key(1), key(2)])
+    expect(all!.seen.length - counts[0]!).toBe(1)
+    expect(win!.seen.length - counts[1]!).toBe(1)
+    expect(all!.handle.getSnapshot().hasNewRows).toBe(false)
+    expect(other!.handle.getSnapshot()).toBe(before)
+    expect(rowsOf(h.core).get(id)?.owners).toBe(2)
+  })
+
+  it("a system re-read after the settle keeps the row once and first, without hasNewRows", async () => {
+    const h = harness()
+    const [all, win] = await opened(h, [full(), window])
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    const result = await value(m)
+    const id = result.ok ? result.rows[0]!.key : ""
+    await h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    for (const view of [all!, win!]) {
+      const snapshot = view.handle.getSnapshot()
+      expect(keysIn(snapshot.rows)).toEqual([id, key(1), key(2)])
+      expect(snapshot.hasNewRows).toBe(false)
+    }
+  })
+
+  it("the signal echo of the same version gives no hasNewRows and no request", async () => {
+    vi.useFakeTimers()
+    const h = harness({ signals: true })
+    const subscribe = vi.spyOn(h.transport, "subscribe")
+    const [all] = await opened(h, [full()])
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    const result = await value(m)
+    const row = result.ok ? result.rows[0]! : undefined
+    // Хвиля приєднання каналу — своє читання, не відлуння: даємо їй пройти.
+    await vi.advanceTimersByTimeAsync(REJOIN_JITTER_MS)
+    await settle()
+    const from = h.fake.requests.length
+    const channel = channelTopic({
+      kind: "changes",
+      scopeKindId: SCOPE_KIND_ID,
+      scope: S,
+      object: task.id,
+    })
+    subscribe.mock.calls[0]![1](channel, {
+      id: "1",
+      object: task.id,
+      op: "create",
+      keys: { id: row!.key },
+      row_ver: row!.version,
+    })
+    await vi.advanceTimersByTimeAsync(QUIET_MS)
+    await settle()
+    expect(h.fake.requests.slice(from)).toHaveLength(0)
+    expect(all!.handle.getSnapshot().hasNewRows).toBe(false)
+    expect(keysIn(all!.handle.getSnapshot().rows)[0]).toBe(row!.key)
+  })
+
+  // І12: власне створення в парі, забороненій знімком прав після старту
+  // спроби, не потрапляє ні в сховище, ні у вигляд.
+  it("a pair the rights denied after the start keeps the row out of the store and every view", async () => {
+    const h = harness()
+    const [all] = await opened(h, [full()])
+    h.port.hold = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    grant(h.fake, snapshotOf([T]))
+    h.core.requestRights()
+    await settle()
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+    const snapshot = all!.handle.getSnapshot()
+    expect(keysIn(snapshot.rows)).not.toContain(id)
+    expect(snapshot.hasNewRows).toBe(false)
+  })
+
+  it("a refusal leaves the mutation failed in the journal and writes nothing", async () => {
+    const h = harness()
+    await opened(h, [full()])
+    h.port.refuse = { code: "command.forbidden" }
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    const result = await value(m)
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "command.forbidden" },
+    })
+    const [entry] = h.inspect.mutations()
+    expect(entry).toMatchObject({ object: TASK, state: "failed" })
+    expect(rowsOf(h.core).get(entry!.key)).toBeUndefined()
+  })
+
+  it("throws a TypeError for creatorMember on an object that is not a root with a creator", () => {
+    const h = harness()
+    expect(() =>
+      h.core.create(
+        TASK,
+        { org: S, title: "x" },
+        { creatorMember: { user: USER } }
+      )
+    ).toThrow(TypeError)
+    expect(h.port.requests).toHaveLength(0)
+  })
+})
+
+describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
+  const rootFull: ViewSpec = { kind: "full", object: ORG }
+
+  it("sends no id; the host learns the server's id from the answer, and the row joins the root's views", async () => {
+    const h = harness()
+    const [roots] = await opened(h, [rootFull])
+    h.port.hold = true
+    const m = h.core.create(ORG, {}, { creatorMember: { user: USER } })
+    await settle()
+    const sent = h.port.requests.at(-1)!.operation as Record<string, unknown>
+    expect(sent).not.toHaveProperty("id")
+    expect(sent.creatorMember).toBeDefined()
+    // До відповіді id немає ніде: ні в сховищі, ні в мутації.
+    expect([...rowsOf(h.core, ORG).keys()]).toEqual([])
+    expect(Object.keys(m)).toEqual(["id", "settled"])
+    h.port.release()
+    const result = await value(m)
+    await settle()
+    const id = result.ok ? result.rows[0]!.key : ""
+    expect(h.fake.row(ORG, id)).toBeDefined()
+    expect(keysIn(roots!.handle.getSnapshot().rows)).toEqual([id])
+    expect(h.inspect.mutations()).toEqual([])
+  })
+
+  it.each([
+    ["a refusal", { code: "command.forbidden" } as const, "failed"],
+    ["unknown", { code: "command.unavailable" } as const, "unknown"],
+  ])(
+    "%s leaves nothing in the store under the local slot key and re-reads no key",
+    async (_, refusal, state) => {
+      const h = harness()
+      await opened(h, [rootFull])
+      const reads = readsOf(h.fake, ORG).filter(
+        (r) => isKeys(r) || isCard(r)
+      ).length
+      h.port.refuse = refusal
+      const m = h.core.create(ORG, {})
+      const result = await value(m)
+      await settle()
+      expect(result.ok).toBe(false)
+      const [entry] = h.inspect.mutations()
+      expect(entry).toMatchObject({ object: ORG, state })
+      expect([...rowsOf(h.core, ORG).keys()]).toEqual([])
+      expect(
+        readsOf(h.fake, ORG).filter((r) => isKeys(r) || isCard(r))
+      ).toHaveLength(reads)
+    }
+  )
+
+  it("takes creatorMember only from a root with a creator", () => {
+    const h = harness()
+    expect(h.fake.index.byRef.get(MEMBER)).toBeDefined()
+    expect(() =>
+      h.core.create(ORG, {}, { creatorMember: { user: USER } })
+    ).not.toThrow()
+  })
+})
+
+describe("defaults (§7.1, Р-338-18)", () => {
+  const titled = catalogEntryAttribute({
+    name: "title",
+    defaultValue: "untitled",
+  })
+  const withDefaults: CatalogEntry = {
+    ...taskR,
+    attributes: [
+      ...taskR.attributes.filter((a) => a.name !== "title"),
+      titled,
+      catalogEntryAttribute({
+        name: "count",
+        column: "count",
+        type: "Integer",
+        defaultValue: 3,
+      }),
+      catalogEntryAttribute({
+        name: "tags",
+        column: "tags",
+        defaultValue: { empty: true },
+      }),
+      catalogEntryAttribute({
+        name: "meta",
+        column: "meta",
+        type: "Json",
+        defaultValue: { empty: "object" },
+      }),
+      catalogEntryAttribute({ name: "author", column: "author_id" }),
+      catalogEntryAttribute({ name: "region", column: "region_id" }),
+    ],
+    rights: catalogRights({
+      ownership: [
+        { carrier: { attribute: "author" }, owner: { users: true } },
+        { carrier: { attribute: "region" }, owner: { scopeKind: "region" } },
+        { carrier: { key: true }, owner: { users: true } },
+      ],
+    }),
+  }
+
+  function withCatalog() {
+    const h = setup({
+      rightsSnapshot: true,
+      epoch: EPOCH,
+      objects: [withDefaults, org],
+    })
+    grant(h.fake, snapshotOf([S]))
+    return h
+  }
+
+  it("gives the literals, empty and the user carrier from the rights snapshot; fill stays the database's", async () => {
+    const h = withCatalog()
+    h.core.requestRights()
+    await settle()
+    const writer = createWriter(h.core)
+    expect(writer.defaults(TASK)).toEqual({
+      title: "untitled",
+      count: 3,
+      tags: [],
+      meta: {},
+      author: USER,
+    })
+    // Свіжий об'єкт на кожен виклик: форма може його змінювати.
+    expect(writer.defaults(TASK)).not.toBe(writer.defaults(TASK))
+  })
+
+  it("leaves the user carrier empty without a rights snapshot", () => {
+    const h = withCatalog()
+    expect(createWriter(h.core).defaults(TASK)).not.toHaveProperty("author")
+  })
+
+  it("throws a TypeError for a name outside the catalog", () => {
+    const h = withCatalog()
+    expect(() => h.core.defaults("Catalog.Nope")).toThrow(TypeError)
+  })
+})

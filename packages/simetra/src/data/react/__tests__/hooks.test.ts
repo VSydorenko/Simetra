@@ -169,6 +169,12 @@ describe("useWriter", () => {
       ok: false,
       error: { code: "command.unavailable", reason: "disposed" },
     })
+    expect(await view.last().create(TASK, { title: "x" }).settled).toEqual({
+      ok: false,
+      error: { code: "command.unavailable", reason: "disposed" },
+    })
+    // Каталогу без рантайму немає: початкових значень теж.
+    expect(view.last().defaults(TASK)).toEqual({})
   })
 })
 

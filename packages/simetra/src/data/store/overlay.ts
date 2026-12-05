@@ -20,8 +20,10 @@ import {
 import type { ObjectState } from "./forms"
 import {
   epochProves,
+  isScopeRoot,
   lazyFieldStale,
   rowConfirmed,
+  scopeFieldOf,
   type RowEntry,
 } from "./object-store"
 import type { Session } from "./session"
@@ -43,6 +45,7 @@ import type {
   MutationStatus,
   ObjectName,
   RowMutation,
+  ServerRow,
   Values,
   WritePolicy,
   Writer,
@@ -62,8 +65,8 @@ interface Base {
 }
 
 /*
- * Журнал власних мутацій (спека П4-B §6.1 `Overlay`, §7.1, §7.2): лише
- * `update` з політикою `await`, без рядків у журналі — показ бере
+ * Журнал власних мутацій (спека П4-B §6.1 `Overlay`, §7.1, §7.2): `update` і
+ * `create` з політикою `await`, без рядків у журналі — показ бере
  * підтверджений рядок сховища, а журнал дає рядку лише стан і дії. Мутації
  * одного ключа — черга ключа (§7.1): наступна стартує лише в `commit`, що
  * осідає попередню разом з її перечитуванням підтвердження. Кожна зміна
@@ -99,6 +102,16 @@ export interface UpdateOptions {
   readonly baseValues?: Values
 }
 
+/** The options of `create` (P4-B spec §7.1 «`create` кореня виду скоупу»). */
+export interface CreateOptions {
+  /**
+   * The creator's membership row of a new scope kind root, by the logical
+   * names of the membership catalog; only for an entry with
+   * `creatorMembership`, otherwise a `TypeError`.
+   */
+  readonly creatorMember?: Values
+}
+
 /** The journal of own mutations of one core. */
 export interface Overlay {
   /**
@@ -117,6 +130,17 @@ export interface Overlay {
     values: Values,
     options: UpdateOptions
   ): Mutation
+  /**
+   * Starts a `create` with the `await` policy (P4-B spec §7.1): the client
+   * gives the id (`crypto.randomUUID`), except for a scope kind root, whose id
+   * T3 generates; the values go as given, `create` fills none. The confirmed
+   * row of the answer becomes, once and first, part of every live `full` and
+   * `window` view of the object whose filter accepts it — unless its pair was
+   * purged or denied since the start of the attempt. Throws synchronously
+   * only for a caller error: `TypeError` for a name outside the catalog or
+   * for `creatorMember` on an entry without `creatorMembership`.
+   */
+  create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /** The mutation a row view of the entry shows (`createRowViews`). */
   mutationOf(object: ObjectName, key: Key, e: RowEntry): OwnMutation | undefined
   /** Inside a `commit`: a purge or `removed` erased the fields of the key queue. */
@@ -194,7 +218,17 @@ export interface OwnMutation {
 /** A mutation in the journal. */
 interface JournalEntry {
   readonly object: ObjectName
+  /**
+   * The key queue of the mutation. A root `create` has a local slot key
+   * (`crypto.randomUUID`): only the address of its journal slot, it never
+   * reaches the wire, the store or a re-read (its id comes from the answer).
+   */
   readonly key: Key
+  readonly action: "update" | "create"
+  /** A `create` of a scope kind root: no id is sent (P4 spec §6.13). */
+  readonly root: boolean
+  /** The `creatorMember` of a root `create`. */
+  readonly creatorMember: Values | undefined
   /** The write mode: the row view reads the shown values through it. */
   readonly policy: WritePolicy
   /**
@@ -469,14 +503,33 @@ export function createOverlay(deps: {
     }
   }
 
-  function newAttempt(entry: Pick<JournalEntry, "object" | "key">): Attempt {
+  /**
+   * The scope of the key at the start of an attempt: the stored row's; for a
+   * `create` — its own values' (a root's scope is its id, unknown until the
+   * answer; a scope field left to the column `DEFAULT` is unknown too).
+   */
+  function startScope(
+    entry: Pick<JournalEntry, "object" | "key" | "action" | "root" | "values">
+  ): string | null | undefined {
+    if (entry.action === "update")
+      return objectOf(entry.object).rows.get(entry.key)?.scope
+    const o = objectOf(entry.object)
+    const field = scopeFieldOf(o.entry)
+    if (field === undefined) return null
+    const value = entry.values?.[field]
+    return entry.root || typeof value !== "string" ? undefined : value
+  }
+
+  function newAttempt(
+    entry: Pick<JournalEntry, "object" | "key" | "action" | "root" | "values">
+  ): Attempt {
     let resolve!: (result: MutationResult) => void
     const settled = new Promise<MutationResult>((r) => (resolve = r))
     const id = nextMutationId()
     const attempt: Attempt = {
       id,
       readEpoch: session.epochs.now(),
-      scope: objectOf(entry.object).rows.get(entry.key)?.scope,
+      scope: startScope(entry),
       live: true,
       version: 0,
       rebased: false,
@@ -760,14 +813,26 @@ export function createOverlay(deps: {
     const expected = entry.based
       ? { expectedValues: Object.fromEntries(entry.cells) }
       : {}
-    const operation: Operation = {
-      action: "update",
-      object: o.ref,
-      id: entry.key,
-      expectedVersion: attempt.version,
-      values,
-      ...expected,
-    }
+    // Локальний ключ слота кореня на дріт не йде: id кореня дає T3.
+    const operation: Operation =
+      entry.action === "create"
+        ? {
+            action: "create",
+            object: o.ref,
+            ...(entry.root ? {} : { id: entry.key }),
+            values,
+            ...(entry.creatorMember === undefined
+              ? {}
+              : { creatorMember: entry.creatorMember }),
+          }
+        : {
+            action: "update",
+            object: o.ref,
+            id: entry.key,
+            expectedVersion: attempt.version,
+            values,
+            ...expected,
+          }
     // Позначений об'єкт запису не приймає (§10): відмова без транспорту, і
     // без `onStaleClient` — відповіді сервера не було.
     if (admitted.answer === "refuse-state" && admitted.code !== undefined) {
@@ -822,6 +887,24 @@ export function createOverlay(deps: {
     }
     if (!result.ok) {
       fail(entry, attempt, result.error, local)
+      return
+    }
+    if (entry.action === "create") {
+      const row = result.rows[0]
+      const ran = commit((writer) => {
+        const shown = settleCreate(writer, entry, attempt, {
+          row,
+          epoch: result.epoch,
+        })
+        // Запис рядка й зняття мутації — одне сповіщення (§7.2, крок 3).
+        drop(entry)
+        attempt.resolve({ ok: true, rows: [shown] })
+        release(entry, attempt)
+      }, tokenOf(attempt))
+      if (!ran) {
+        attempt.resolve({ ok: true, rows: [undefined] })
+        unlease(attempt)
+      }
       return
     }
     const o = objectOf(entry.object)
@@ -941,6 +1024,33 @@ export function createOverlay(deps: {
   }
 
   /**
+   * Inside the `commit` that settles a `create` with any result — the one
+   * place of its settle (§7.1). The answer row is written with the start
+   * epoch of the attempt through the «buried since start» judgement of its
+   * pair (`Writer.writeCreated`); a refusal and `unknown` write nothing — a
+   * root's local slot key never reaches the store. Returns the row `settled`
+   * carries: none for a rejected row or an answer without one.
+   */
+  function settleCreate(
+    writer: Writer,
+    entry: JournalEntry,
+    attempt: Attempt,
+    answer: { row: ServerRow | undefined; epoch: string } | undefined
+  ): ServerRow | undefined {
+    // Корінь: тут, до write-back, стане реєстрація винятку бар'єра скоупу R
+    // (§6.2, правило 4), а після нього — вимога знімка прав (§9.3).
+    const row = answer?.row
+    if (answer === undefined || row === undefined) return undefined
+    const written = writer.writeCreated(
+      entry.object,
+      row,
+      answer.epoch,
+      attempt.readEpoch
+    )
+    return written === "rejected" ? undefined : row
+  }
+
+  /**
    * A mark newer than the start of the attempt (§7.1): a key or pair
    * tombstone, a `hide` of the key, or an eviction horizon — an evicted
    * tombstone may have been the purge of this key, as on the read path
@@ -1049,11 +1159,16 @@ export function createOverlay(deps: {
       rebase(entry, attempt, error)
       return
     }
-    const rereads = policy.reread && owned
+    // Рядка створення в сховищі немає: перечитувати нічого, а ключ слота
+    // кореня — лише адреса в журналі (§7.3: `unknown` кореня — без
+    // перечитування ключа).
+    const rereads = policy.reread && owned && entry.action === "update"
     // Позначку `stale-client` наступник черги мусить побачити на своєму
     // старті (відмова без транспорту), тож ключ звільняється після неї.
     const marks = policy.stale && !local
-    commit(() => {
+    commit((writer) => {
+      if (entry.action === "create")
+        settleCreate(writer, entry, attempt, undefined)
       unlease(attempt)
       entry.state = policy.state as MutationState
       entry.error = error
@@ -1094,7 +1209,7 @@ export function createOverlay(deps: {
   function begin(entry: JournalEntry, attempt: Attempt) {
     const queue = queueFor(entry.object, entry.key)
     attempt.readEpoch = session.epochs.now()
-    attempt.scope = objectOf(entry.object).rows.get(entry.key)?.scope
+    attempt.scope = startScope(entry)
     entry.attempt = attempt
     entry.statuses.clear()
     entry.error = undefined
@@ -1412,10 +1527,19 @@ export function createOverlay(deps: {
         return closedMutation(session.closed ?? "disposed")
       if (admitted.answer === "refuse") return refused("data.journal-full")
       const queued = admitted.answer === "queue"
-      const attempt = newAttempt({ object, key })
+      const attempt = newAttempt({
+        object,
+        key,
+        action: "update",
+        root: false,
+        values: sent,
+      })
       const entry: JournalEntry = {
         object,
         key,
+        action: "update",
+        root: false,
+        creatorMember: undefined,
         policy: "await",
         values: sent,
         ...base,
@@ -1440,6 +1564,71 @@ export function createOverlay(deps: {
         queue.entries.push(entry)
         count++
         if (queue.entries[0] === entry) changed(entry)
+      }, session.token())
+      return mutationOfAttempt(attempt)
+    },
+
+    create(object, values, options) {
+      const o = objectOf(object)
+      const root = isScopeRoot(o.entry)
+      const creatorMember = (options as Partial<CreateOptions> | undefined)
+        ?.creatorMember
+      // `creatorMember` поза коренем з творцем — помилка викликача (§7.1).
+      if (
+        creatorMember !== undefined &&
+        o.entry.creatorMembership === undefined
+      )
+        throw new TypeError(
+          `create: ${object} takes no creatorMember (not a scope root with a creator)`
+        )
+      // Id дає клієнт; у кореня — лише ключ слота журналу, на дріт не йде.
+      const key = crypto.randomUUID()
+      const mapped = operationToWire(index, {
+        action: "create",
+        object: o.ref,
+        ...(root ? {} : { id: key }),
+        values,
+        ...(creatorMember === undefined ? {} : { creatorMember }),
+      })
+      if (!mapped.ok && "unknown" in mapped)
+        throw new TypeError(`create: ${object} has no such attribute`)
+      const sent = Object.freeze({ ...values })
+      const admitted = judge(object, key, { fresh: sent })
+      if (admitted.answer === "refuse" && admitted.condition === "closed")
+        return closedMutation(session.closed ?? "disposed")
+      if (admitted.answer === "refuse") return refused("data.journal-full")
+      const shape = {
+        object,
+        key,
+        action: "create" as const,
+        root,
+        values: sent,
+      }
+      const attempt = newAttempt(shape)
+      const entry: JournalEntry = {
+        ...shape,
+        creatorMember:
+          creatorMember === undefined
+            ? undefined
+            : Object.freeze({ ...creatorMember }),
+        policy: "await",
+        baseValues: undefined,
+        based: false,
+        before: [],
+        // Версії в рядка ще немає: `create` її не шле.
+        expectedVersion: 0,
+        cells: new Map(),
+        cancelled: false,
+        state: "pending",
+        error: undefined,
+        attempt,
+        views: new Map(),
+        statuses: new Map(),
+      }
+      attempt.entry = entry
+      commit(() => {
+        place(entry)
+        begin(entry, attempt)
       }, session.token())
       return mutationOfAttempt(attempt)
     },

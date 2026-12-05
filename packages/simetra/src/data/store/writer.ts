@@ -416,6 +416,30 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       return skipped
     },
 
+    writeCreated(object, row, epoch, readEpoch) {
+      scope.assert()
+      const o = ctx.objectOf(object)
+      if (epoch !== ctx.session.versions.current()) return "unplaced"
+      const written = {
+        ...row,
+        versionEpoch: effectiveEpoch(epoch, row.versionEpoch),
+      }
+      // Суд «поховано з початку» — той самий `put`, що й у читання, з епохою
+      // старту спроби: пара, прибрана чи заборонена знімком прав після
+      // старту, рядка не отримує (І12).
+      if (ctx.ops.put(scope, o, written, readEpoch, false) === "rejected")
+        return "rejected"
+      const views = subsetsOf(ctx, o).filter(
+        (s) =>
+          (s.form.spec.kind === "full" || s.form.spec.kind === "window") &&
+          s.form.test(row.values)
+      )
+      // Без вигляду-власника рядок у сховищі не лишається (`sweep` цього ж
+      // `commit`).
+      for (const s of views) placeFirst(ctx, scope, s, row.key)
+      return views.length === 0 ? "unplaced" : "placed"
+    },
+
     hide(object, keys) {
       scope.assert()
       const o = ctx.objectOf(object)
@@ -526,6 +550,39 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       }
     },
   }
+}
+
+/**
+ * Власне створення в складі вигляду (§6.5 правило стабільності): рядок стає
+ * першим один раз — ключ, що вже в складі, місця не змінює. Вікно (і `full`
+ * понад межу) тримає склад сторінками: ключ лягає на початок першої, без
+ * нового покоління, тож перечитування сторінок у польоті лишається чинним.
+ */
+function placeFirst(ctx: WriterContext, scope: Scope, s: Subset, key: Key) {
+  if (!s.owned.has(key)) {
+    ctx.ops.own(scope, s.form.object, key)
+    s.owned = new Set([...s.owned, key])
+  }
+  if (s.layoutSet.has(key)) return
+  const window = s.window
+  if (window === undefined) {
+    s.layout = [key, ...s.layout]
+    s.layoutSet = new Set(s.layout)
+    return
+  }
+  const [first, ...rest] = window.pages
+  const generation = window.generation + 1
+  const pages =
+    first === undefined
+      ? [{ keys: [key], lower: { kind: "start" as const }, generation }]
+      : [{ ...first, keys: [key, ...first.keys] }, ...rest]
+  s.window = {
+    ...window,
+    pages,
+    generation: first === undefined ? generation : window.generation,
+  }
+  s.layout = keysOfPages(pages)
+  s.layoutSet = new Set(s.layout)
 }
 
 /** Active views of the object, visible first (§8.4). */

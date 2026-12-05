@@ -2,6 +2,7 @@ import { createAttempts, type AttemptEvent } from "./attempts"
 import {
   FILTER_IN_MAX,
   READ_LIMIT_MAX,
+  type CatalogEntry,
   type CatalogIndex,
   type SignalTransport,
 } from "simetra/model"
@@ -11,6 +12,7 @@ import { keyId, pairId, type Epochs, type PairBarrier } from "./epoch"
 import { createObjectStore } from "./object-store"
 import {
   createOverlay,
+  type CreateOptions,
   type JournalInspection,
   type UpdateOptions,
 } from "./overlay"
@@ -204,6 +206,22 @@ export interface CoreSession {
     values: Values,
     options: UpdateOptions
   ): Mutation
+  /**
+   * Starts a `create` with the `await` policy (P4-B spec §7.1): the client
+   * id, or none for a scope kind root (T3 generates it). Throws
+   * synchronously only for a caller error: `TypeError` for a name outside the
+   * catalog or for `creatorMember` on an entry without `creatorMembership`.
+   * After `close` it settles with the close reason.
+   */
+  create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
+  /**
+   * The initial values of a new row (P4-B spec §7.1, Р-338-18): the
+   * literals and `empty` of the attributes' `defaultValue`, and the
+   * attributes whose owner carrier is the user, filled with the `userId` of
+   * the rights snapshot (not without a snapshot). `fill` stays the
+   * database's. `TypeError` for a name outside the catalog.
+   */
+  defaults(object: ObjectName): Values
   /** Held views of the object, visible first. */
   activeViews(object: ObjectName): readonly ActiveView[]
   /**
@@ -2533,6 +2551,10 @@ export function createCore(options: {
     },
     update: (object, key, values, updateOptions) =>
       overlay.update(object, key, values, updateOptions),
+    create: (object, values, createOptions) =>
+      overlay.create(object, values, createOptions),
+    defaults: (object) =>
+      defaultsOf(objectOf(object).entry, rights?.snapshot.userId ?? null),
     activeViews: (object) => activeViews(writerContext, object),
     setVisible(spec, visible) {
       setVisible(writerContext, spec, visible)
@@ -3072,4 +3094,25 @@ export function coreInternals(session: CoreSession): CoreInternals {
   const found = internals.get(session)
   if (found === undefined) throw new TypeError("not a core session")
   return found
+}
+
+/**
+ * Початкові значення нового рядка (Р-338-18): літерал і `empty` з
+ * `defaultValue`, носій власника «користувач» — `userId` знімка прав. `fill`
+ * у клієнтський каталог не йде: його рахує база на вставці.
+ */
+function defaultsOf(entry: CatalogEntry, userId: string | null): Values {
+  const values: Record<string, unknown> = {}
+  for (const attribute of entry.attributes) {
+    const value = attribute.defaultValue
+    if (value === undefined) continue
+    values[attribute.name] =
+      typeof value !== "object" ? value : value.empty === "object" ? {} : []
+  }
+  for (const { owner, carrier } of entry.rights?.ownership ?? []) {
+    if (userId === null || !("users" in owner) || !("attribute" in carrier))
+      continue
+    values[carrier.attribute] = userId
+  }
+  return values
 }

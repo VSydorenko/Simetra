@@ -52,9 +52,11 @@ export function mergeVersioned(
 export const isScopeRoot = (entry: CatalogEntry): boolean =>
   entry.scopeColumn !== undefined && entry.scopeColumn === entry.key
 
-// Логічне поле скоупу: у кореня виду скоупу — сам ключ, інакше — реквізит,
-// чия колонка є колонкою скоупу (П11).
-function scopeFieldOf(entry: CatalogEntry): string | undefined {
+/**
+ * The logical scope field (P4-B plan П11): the key of a scope kind root, the
+ * attribute on the scope column otherwise; none without a scope column.
+ */
+export function scopeFieldOf(entry: CatalogEntry): string | undefined {
   if (entry.scopeColumn === undefined) return undefined
   if (isScopeRoot(entry)) return entry.keyName
   return entry.attributes.find((a) => a.column === entry.scopeColumn)?.name

@@ -548,6 +548,24 @@ export interface Writer {
     readEpoch: number
   ): readonly Key[]
   /**
+   * Writes the row of an own `create` result (P4-B spec §7.1), and only the
+   * journal calls it, in the `commit` that settles the attempt. `readEpoch`
+   * is the start of the attempt: a key or pair tombstone newer than it — the
+   * pair purged or denied by the rights after the start — rejects the row,
+   * and it reaches neither the store nor a view (`"rejected"`). Otherwise
+   * the row becomes, once and first, part of the composition of every live
+   * `full` and `window` view of the object whose local filter accepts it;
+   * those views own it (§6.5 stability rule, invariant 19). No accepting
+   * view, or `epoch` other than the session's current one (versions of
+   * different epochs do not compare) — nothing is written (`"unplaced"`).
+   */
+  writeCreated(
+    object: ObjectName,
+    row: ServerRow,
+    epoch: string,
+    readEpoch: number
+  ): "placed" | "unplaced" | "rejected"
+  /**
    * Hides the values of the keys (rights, the eviction horizon): the only
    * entry point of rights narrowing. The values return only
    * with a read that started after this call, in every view that holds the
