@@ -38,6 +38,17 @@ const SCENARIO_MS = 540_000
 let consumer: string
 
 /**
+ * Оточення дочірнього процесу в теці споживача: без `NODE_PATH` монорепо,
+ * інакше Node знайшов би пакет, якого споживач не ставив, і сценарій ішов би
+ * не на tarball-ах.
+ */
+function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extra }
+  delete env.NODE_PATH
+  return env
+}
+
+/**
  * Споживач: tarball-и, Better Auth і `pg` фабрики, лінт шаблону — з піном
  * самого шаблону, щоб сценарій ішов на тих версіях, які отримає застосунок.
  */
@@ -95,7 +106,7 @@ const importEntry = (nodeEnv: string) =>
   exec(
     process.execPath,
     ["--input-type=module", "-e", `await import(${JSON.stringify(ENTRY)})`],
-    { cwd: consumer, env: { ...process.env, NODE_ENV: nodeEnv } }
+    { cwd: consumer, env: childEnv({ NODE_ENV: nodeEnv }) }
   )
 
 describe("the testing entry under NODE_ENV=production", () => {
@@ -136,6 +147,7 @@ describe("the template lint in the consumer", () => {
     // Код 1 — знайдені помилки; звіт тоді в stdout винятку
     const stdout = await exec(bin, ["--format", "json", file], {
       cwd: consumer,
+      env: childEnv(),
     }).then(
       (r) => r.stdout,
       (e: { code?: number; stdout?: string }) => {
@@ -227,13 +239,12 @@ describe("the consumer scenario on the postgres stack", () => {
     await exec(
       join(consumer, "node_modules/.bin/simetra"),
       ["compile", "metadata", "--out", "generated"],
-      { cwd: consumer }
+      { cwd: consumer, env: childEnv() }
     )
     const reportFile = join(consumer, "report.json")
     await exec(process.execPath, ["scenario.mjs"], {
       cwd: consumer,
-      env: {
-        ...process.env,
+      env: childEnv({
         ...loginSecrets(),
         NODE_ENV: "test",
         SCENARIO_ADMIN_URL: adminUrl("postgres"),
@@ -241,7 +252,7 @@ describe("the consumer scenario on the postgres stack", () => {
         SCENARIO_TAG: runTag(),
         SCENARIO_LABELS: JSON.stringify(labelsOf(runTag())),
         SCENARIO_REPORT: reportFile,
-      },
+      }),
       // Тайм-аут хука дочірнього процесу не вбиває: без власної межі він
       // створював би бази вже після прибирання й звільнення стека
       timeout: SCENARIO_MS,
@@ -311,7 +322,14 @@ describe("the consumer scenario on the postgres stack", () => {
       addMember: "testing.not-development",
       startSignalStand: "testing.not-development",
     })
-    expect(report.refusedWrites).toEqual({ users: 0, members: 0 })
+    // Відмова — до запису: ні користувача, ні учасника, ні рядка сесії
+    const { users, members, sessions } = report.refusedWrites as {
+      users: number
+      members: number
+      sessions: { before: number; after: number }
+    }
+    expect({ users, members }).toEqual({ users: 0, members: 0 })
+    expect(sessions.after).toBe(sessions.before)
   })
 
   it("drop() leaves no database of the run behind", async () => {

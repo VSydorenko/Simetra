@@ -185,6 +185,16 @@ try {
       "postgres",
       `ALTER DATABASE "${db.name}" RESET simetra.environment`
     )
+    // Рядки сесії користувача, на якого цілить відмовлений `createTestSession`
+    const sessionsOfA = async () =>
+      (
+        await asAdmin(
+          db.name,
+          'SELECT count(*)::int AS n FROM better_auth.session WHERE "userId" = $1',
+          [a.id]
+        )
+      )[0].n
+    const sessionsBefore = await sessionsOfA()
     report.refusals = {
       createTestUser: await refusalOf(() =>
         createTestUser(db, { auth: appFactory, email: "d@example.test" })
@@ -226,6 +236,7 @@ try {
     }
     report.refusedWrites = {
       users: await usersWith(db, "d@example.test"),
+      sessions: { before: sessionsBefore, after: await sessionsOfA() },
       members: (
         await asAdmin(
           db.name,
