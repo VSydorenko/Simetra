@@ -1,0 +1,219 @@
+import { randomUUID } from "node:crypto"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { COMMAND_SETTING, NUMBER_PREFIX_SETTING } from "simetra/model"
+import {
+  CLIENT_OWNER_ID,
+  clientOwner,
+  compileRights,
+  singleTenantRights,
+} from "../../src/compiler/__tests__/fixtures/rights"
+import { signUp } from "./auth"
+import { claimsFor, commandSteps, setLocalSetting } from "./connection"
+import { attempt } from "./numbering.support"
+import { testProvider } from "./profile"
+import {
+  assignmentRow,
+  deploy,
+  describeTransaction,
+  insert,
+  type Seed,
+} from "./rights-seed"
+
+/**
+ * Нумерація в проєкті з функціями прав (нумерація §5.3, К1 задача 2): шлях
+ * ролі команд крізь `client_save`, префікс із `simetra.number_prefix` і запис
+ * без контексту команди. Рівень DB, бо `SECURITY DEFINER` тригера, розбір
+ * контексту `command_current` і порядок тригерів вирішує Postgres. Один
+ * deploy на файл у транзакції опису; кожен кейс — у точці збереження чи
+ * з відкотом налаштувань.
+ */
+
+const SAVE =
+  "SELECT public.client_save($1::jsonb, NULL::bigint, NULL::jsonb) AS r"
+const nine = (n: number) => String(n).padStart(9, "0")
+
+describe("numbering with the rights functions", () => {
+  const tx = describeTransaction()
+  let ids: Seed = {}
+
+  beforeAll(async () => {
+    const result = await compileRights(
+      singleTenantRights(clientOwner(), testProvider())
+    )
+    expect(result.diagnostics).toEqual([])
+    const client = await tx.open()
+    await deploy(client, result.model!)
+    ids = { A: await signUp(client) }
+    await insert(
+      client,
+      "global_role_assignments",
+      assignmentRow(ids.A!, { archetype: CLIENT_OWNER_ID })
+    )
+  }, 120_000)
+
+  afterAll(() => tx.close())
+
+  /** Створення клієнта ролею команд; повертає код і число рядків реєстру. */
+  const createAs = async (
+    id: string,
+    item: Record<string, unknown> = {},
+    steps: { context?: Record<string, unknown> } = {}
+  ) => {
+    const { completed, refusal } = await commandSteps(
+      tx.client(),
+      claimsFor("user", ids.A!),
+      [
+        {
+          context: {
+            action: "create",
+            object: "client",
+            root: id,
+            ...steps.context,
+          } as never,
+          sql: SAVE,
+          params: [JSON.stringify({ id, owner_id: ids.A, ...item })],
+        },
+        {
+          check: async (client) =>
+            (
+              await client.query<{ code: string; n: string }>(
+                `SELECT c.code, (SELECT count(*) FROM simetra.numbers n WHERE n.row_id = c.id)::text AS n
+                 FROM public.client c WHERE c.id = $1`,
+                [id]
+              )
+            ).rows[0],
+        },
+      ]
+    )
+    return {
+      row: completed[1] as { code: string; n: string } | undefined,
+      refusal,
+    }
+  }
+
+  /** Префікс на час `fn`: налаштування транзакційне, тож його скидають явно. */
+  const withPrefix = async <T>(prefix: string, fn: () => Promise<T>) => {
+    await setLocalSetting(tx.client(), NUMBER_PREFIX_SETTING, prefix)
+    try {
+      return await fn()
+    } finally {
+      await setLocalSetting(tx.client(), NUMBER_PREFIX_SETTING, "")
+    }
+  }
+
+  // І2: тригер пише реєстр і лічильник від власника — роль команд не має
+  // жодного гранту на службові таблиці
+  it("I2: a catalog row written by the command role gets a number and a registry row", async () => {
+    const { row, refusal } = await createAs(randomUUID())
+    expect(refusal).toBeUndefined()
+    expect(row).toEqual({ code: nine(1), n: "1" })
+  })
+
+  // Кейс 16: префікс діє лише на порожній номер кореневого рядка фази
+  it("case 16: the prefix of the setting applies to the root row of the phase", async () => {
+    const { row, refusal } = await withPrefix("AB-", () =>
+      createAs(randomUUID())
+    )
+    expect(refusal).toBeUndefined()
+    // Довжина 9: префікс із трьох знаків, решта — нулі й число
+    expect(row?.code).toBe("AB-000001")
+  })
+
+  it("case 16: a row that is not the root of the phase gets no prefix", async () => {
+    const root = randomUUID()
+    const other = randomUUID()
+    const { completed, refusal } = await withPrefix("AB-", () =>
+      commandSteps(tx.client(), claimsFor("user", ids.A!), [
+        {
+          context: { action: "create", object: "client", root },
+          asOwner: true,
+          sql: "INSERT INTO public.client (id, description, owner_id) VALUES ($1, 'x', $2) RETURNING code",
+          params: [other, ids.A],
+        },
+      ])
+    )
+    expect(refusal).toBeUndefined()
+    expect((completed[0] as { rows: { code: string }[] }).rows[0]!.code).toBe(
+      nine(1)
+    )
+  })
+
+  it("case 16: a prefix that ends with a digit is refused as number-prefix, the value is not in the error", async () => {
+    const { refusal } = await withPrefix("AB1", () => createAs(randomUUID()))
+    expect(refusal).toMatchObject({
+      code: "22023",
+      message: "numbering.prefix",
+    })
+    expect(JSON.stringify(refusal)).not.toContain("AB1")
+  })
+
+  it("case 16: a manual number that fills the length makes the next automatic one overflow", async () => {
+    const root = randomUUID()
+    const { refusal } = await commandSteps(
+      tx.client(),
+      claimsFor("user", ids.A!),
+      [
+        {
+          asOwner: true,
+          sql: `INSERT INTO public.client (id, code, description, owner_id) VALUES (gen_random_uuid(), '${"9".repeat(9)}', 'x', $1)`,
+          params: [ids.A],
+        },
+        {
+          context: { action: "create", object: "client", root },
+          sql: SAVE,
+          params: [JSON.stringify({ id: root, owner_id: ids.A })],
+        },
+      ]
+    )
+    expect(refusal).toMatchObject({
+      code: "22023",
+      message: "numbering.overflow",
+      column: "code",
+    })
+  })
+
+  // Контекст із зайвим ключем і далі відхиляється: розбір контексту
+  // `command_current` рівно три ключі; тут номер — єдиний, хто розбирає (на
+  // таблиці немає тригера авторства, а тригер ефектів іде після запису)
+  it("case 16: a context with an extra key is still refused, not read around command_current", async () => {
+    const id = randomUUID()
+    await setLocalSetting(
+      tx.client(),
+      COMMAND_SETTING,
+      JSON.stringify({ action: "create", object: "client", root: id, extra: 1 })
+    )
+    const refusal = await withPrefix("AB-", () =>
+      attempt(
+        tx.client(),
+        "INSERT INTO public.client (id, description, owner_id) VALUES ($1, 'x', $2)",
+        [id, ids.A]
+      )
+    )
+    await setLocalSetting(tx.client(), COMMAND_SETTING, "")
+    expect(refusal).toMatchObject({ code: "42501", message: "command.context" })
+  })
+
+  // І6 / кейс 17: імпорт і мігратор пишуть без контексту команди
+  it("case 17: a write without a command context gets a number; historical numbers move the counter", async () => {
+    const client = tx.client()
+    await client.query("SAVEPOINT import")
+    try {
+      const auto = await client.query<{ code: string }>(
+        "INSERT INTO public.client (id, description, owner_id) VALUES (gen_random_uuid(), 'x', $1) RETURNING code",
+        [ids.A]
+      )
+      expect(auto.rows[0]!.code).toBe(nine(1))
+      await client.query(
+        "INSERT INTO public.client (id, code, description, owner_id) VALUES (gen_random_uuid(), $1, 'old', $2)",
+        [nine(40), ids.A]
+      )
+      const next = await client.query<{ code: string }>(
+        "INSERT INTO public.client (id, description, owner_id) VALUES (gen_random_uuid(), 'x', $1) RETURNING code",
+        [ids.A]
+      )
+      expect(next.rows[0]!.code).toBe(nine(41))
+    } finally {
+      await client.query("ROLLBACK TO SAVEPOINT import")
+    }
+  })
+})
