@@ -183,6 +183,14 @@ describe("issuer judgement on invitation acceptance", () => {
     }
   )
 
+  // Межу «Користувачів» рендер не відтворює: на їхній таблиці — внутрішня
+  // помилка, а не суд без межі.
+  it("refuses to judge update of a subject on the Users table", () => {
+    expect(() => updatesRow("users")).toThrow(
+      "internal: public.users has a users boundary"
+    )
+  })
+
   it("judges own and dimension carriers of update by the subject's sets", () => {
     const sql = updatesRow("task")
     expect([...sql.matchAll(/g\.action = '(\w+)'/g)].map((m) => m[1])).toEqual(
