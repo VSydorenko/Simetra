@@ -106,38 +106,15 @@ one level value») не отримує в базі більше носіїв н�
 
 ## Задачі
 
-**Задача 0 — якорі й спека.** `orient --plan` цього плану й `doc anchors`;
-розбіжність якоря з кодом — звіт архітекторці. Правки спеки: рядок у спеці
-прав §7 (поруч з `last-full-access`): межа `maxHolders`, носій і значення
-рівня (Р-521-1, Р-521-3), відмова `max-holders` на `COMMIT`, діє в режимі
-обслуговування, замок — рядок версії прав, відомі обмеження Р-521-8;
-у спеці запрошень §5 рядок «`maxHolders` база сьогодні не судить…» —
-заміна: прийняття судить межу на `COMMIT` (посилання на §7 спеки прав).
-Готово: `doc anchors`, `doc lint` зелені. Модель: sonnet.
+### Задачі 0–2
 
-**Задача 1 — перевірка (SQL запобіжника).** Після 0. Код відмови в T0;
-у `catalogCheck` гілка ключа `max-holders` — перевірка межі для ролей
-рівня з `maxHolders` (Р-521-1…6); обидва виробники ключа (Р-521-2). Юніт-тести генератора: перевірки немає, коли ролей з
-`maxHolders` на рівні немає; є — з константами ролей і меж. DB-тести
-інваріантів 1 (команда, `rootCreator`), 2–6, 7 у
-`packages/simetra/test/db/rights-guards.db.test.ts` з роллю з
-`maxHolders` у фікстурі прав (нова роль чи наявна, яку тести не
-призначають кільком). Готово: мутації інваріантів зроблено руками й
-побачено червоне (звіт називає кожну). Перевірка:
-`run-tests unit --filter rights-guards`,
-`run-tests db --filter rights-guards`. Модель: **opus**.
+| # | Задача | Модулі | Готово, коли | Після | Перевірка |
+| --- | --- | --- | --- | --- | --- |
+| 0 | Якорі й спека | план; спека прав §7; спека запрошень §5 | `orient --plan` без розбіжностей (розбіжність — звіт архітекторці); у §7 спеки прав поруч з `last-full-access` — рядок межі `maxHolders`: носій і значення рівня (Р-521-1, Р-521-3), ключ `max-holders` і його виробники (Р-521-2), відмова `max-holders` на `COMMIT`, діє в режимі обслуговування, замок — рядок версії прав, відомі обмеження Р-521-8; у спеці запрошень §5 рядок «`maxHolders` база сьогодні не судить…» замінено: прийняття судить межу на `COMMIT` (посилання на §7 спеки прав) | — | `doc anchors && doc lint` |
+| 1 | Перевірка (SQL запобіжника) | `packages/simetra/src/model/runtime/core.ts` (код `max-holders`); `packages/simetra/src/compiler/rights/guard-units.ts` (`catalogCheck` — гілка ключа `max-holders`; виробники в `pendingSql` і `memberEventBody`; `checkBody`); за потреби `src/compiler/rights/holders.ts`; фікстура прав DB-тестів (роль з `maxHolders`, яку тести не призначають кільком) | юніт-тести генератора: перевірки й виробників немає без ролей з `maxHolders` на рівні; є — з константами ролей і меж; DB-тести інваріантів 1 (команда `administerRights`, `rootCreator`), 2–7 у `packages/simetra/test/db/rights-guards.db.test.ts`; мутації інваріантів зроблено руками й побачено червоне (звіт називає кожну) | 0 | `run-tests unit --filter rights-guards`; `run-tests db --filter rights-guards` |
+| 2 | Шляхи запрошення й обслуговування | `packages/simetra/test/db/invitations-accept.db.test.ts`; наявний DB-тест рушія обслуговування (дія `member`); `packages/designer/src/__tests__/testing-runtime.db.test.ts` (`addMember`) | DB-тести інваріантів 1 і 3 для прийняття запрошення (відмова — як T3 мапить `command.forbidden`, спека запрошень §5), дії `member` і `addMember` (код рушія передається як є); тести червоніють без виробника ключа в тригері членства (прийняття) і з гейтом обслуговування (`member`, `addMember`) | 1 | `run-tests db --filter invitations-accept`; `run-tests db --filter testing-runtime` |
 
-**Задача 2 — шляхи запрошення й обслуговування.** Після 1. DB-тести
-інваріантів 1 і 3 для прийняття запрошення
-(`packages/simetra/test/db/invitations-accept.db.test.ts`), дії `member`
-рушія обслуговування (наявний DB-тест рушія) і `addMember`
-(`packages/designer/src/__tests__/testing-runtime.db.test.ts`). Відмова
-прийняття — як T3 мапить `command.forbidden` (спека запрошень §5: `COMMIT`
-відкочує транзакцію); `addMember` — код рушія передається як є. Готово:
-тести червоніють без виробника ключа в тригері членства (прийняття) і з
-гейтом обслуговування (`member`, `addMember`). Перевірка:
-`run-tests db --filter invitations-accept`,
-`run-tests db --filter testing-runtime`. Модель: sonnet.
+Моделі: задачі 0 і 2 — sonnet; задача 1 (SQL запобіжника) — **opus**.
 
 **Фінальне рев'ю.** Opus, лінзи `data-layer` і права (`.agents/review-criteria.md`).
 
