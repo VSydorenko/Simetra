@@ -103,7 +103,6 @@ jobs:
       publish: ${{ steps.pack.outputs.publish || 'false' }}
       version: ${{ steps.pack.outputs.version }}
       hashes: ${{ steps.pack.outputs.hashes }}
-      prerelease: ${{ env.PRERELEASE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,7 +182,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      PRERELEASE: ${{ needs.package.outputs.prerelease }}
+      # Той самий вираз, що в job `package`, а не його вихід: порожній вихід
+      # поставив би тег стабільної версії на пререліз
+      PRERELEASE: ${{ github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.prerelease) }}
       PUBLISH: ${{ needs.package.outputs.publish }}
     permissions:
       # Push тега після публікації
