@@ -288,6 +288,14 @@ describe("create with a client id (§7.1, invariant 19)", () => {
       .flatMap((r) => ("limit" in r.wire ? [r.wire.limit] : []))
     expect(limits.length).toBeGreaterThan(1)
     expect(Math.max(...limits)).toBeLessThanOrEqual(READ_LIMIT_MAX)
+    // Сторінку дочитує keyset: за ключем читається лише власний рядок, що
+    // в серверному порядку лежить поза сторінкою (§6.5), — жоден рядок сервера.
+    expect(
+      h.fake.log
+        .slice(from)
+        .filter(isKeys)
+        .flatMap((r) => keysOf(r.query))
+    ).toEqual([id])
     const snapshot = win!.handle.getSnapshot()
     expect(snapshot.status).not.toBe("error")
     const keys = keysIn(snapshot.rows)
@@ -297,6 +305,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
       Array.from({ length: READ_LIMIT_MAX }, (_, n) => key(n + 1))
     )
     expect(snapshot.hasNewRows).toBe(false)
+    expect(snapshot.needsRefresh).toBe(false)
   })
 
   it("a system re-read after the settle keeps the row once and first, without hasNewRows", async () => {
