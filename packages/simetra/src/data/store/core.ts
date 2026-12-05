@@ -1214,7 +1214,8 @@ export function createCore(options: {
   // Перший знімок порівняти нема з чим: звужені — об'єкти частин інших
   // запитів, що стартували до нього (Р5а). `only` — прохід, звужений до пар
   // знятих винятків R, на підтвердженні `known`: знімок той самий, тож ні
-  // рядків ТЧ без скоупу, ні звуження, ні відкритих пар.
+  // рядків ТЧ без скоупу, ні звуження, ні відкритих пар; бар'єр — надгробок
+  // заборонених пар R з епохою зняття.
   function replaceRights(
     prev: RightsState | undefined,
     next: RightsState,
@@ -1290,7 +1291,19 @@ export function createCore(options: {
         "rights"
       )
     }
-    if (only !== undefined) return
+    if (only !== undefined) {
+      // Бар'єр зняття на `known`: знімок не змінився, тож `appliedEpoch` не
+      // рухається, а пари R, які він забороняє, ховає надгробок пари з епохою
+      // зняття — читання, що стартувало у вікні винятку, їх не запише, хоч
+      // пара й не мала збережених рядків.
+      for (const o of objects.values()) {
+        if (o.entry.rights === undefined || o.entry.scopeColumn === undefined)
+          continue
+        for (const scope of only)
+          if (denied(o.name, scope)) session.epochs.buryPair(o.name, scope)
+      }
+      return
+    }
     if (prev === undefined) {
       firstRights = {
         appliedEpoch: next.appliedEpoch,

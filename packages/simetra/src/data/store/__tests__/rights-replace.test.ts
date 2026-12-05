@@ -1527,6 +1527,52 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     expect(orgsOf(h.core).get(row!.key)).toBeDefined()
   })
 
+  /**
+   * A read of `n` in R held from inside the window; the server hides R from
+   * then on, and the read answers with its own moment (R still visible).
+   */
+  async function heldInWindow(h: Opened, n: number, r: string) {
+    h.fake.insert(TASK, taskValues(n, { org: r }))
+    h.fake.hold = (read) => read.object === TASK
+    const view = h.core.view(card(n))
+    watch(view)
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    const held = h.fake.pending[0]!
+    h.fake.hold = undefined
+    h.fake.setVisibleScopes([S, T])
+    return { view, held }
+  }
+
+  it("(б) a read of R started in the window and answered after the known lift writes nothing", async () => {
+    const h = await opened()
+    h.fake.holdRights = true
+    const r = await createRoot(h)
+    const { view, held } = await heldInWindow(h, 3, r)
+    h.fake.releaseRights()
+    await settle()
+    expect(orgsOf(h.core).get(r)).toBeUndefined()
+    held.answer(held.issuedAt)
+    await settle()
+    expect(rowsOf(h.core).get(key(3))).toBeUndefined()
+    expect(view.getSnapshot().rows).toEqual([])
+  })
+
+  it("(б) the same for another key of a pair the known lift already purged", async () => {
+    const h = await opened()
+    h.fake.holdRights = true
+    const r = await createRoot(h)
+    await childOf(h, r)
+    const { view, held } = await heldInWindow(h, 4, r)
+    h.fake.releaseRights()
+    await settle()
+    expect(rowsOf(h.core).get(key(3))).toBeUndefined()
+    held.answer(held.issuedAt)
+    await settle()
+    expect(rowsOf(h.core).get(key(4))).toBeUndefined()
+    expect(view.getSnapshot().rows).toEqual([])
+  })
+
   it("the barrier lets in a read of R started before a snapshot without R", async () => {
     const h = await opened()
     h.fake.holdRights = true
