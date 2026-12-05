@@ -14,6 +14,7 @@ import {
   KEY_CODE_BUILTINS,
   KEY_CODE_TEXT_CASTS,
 } from "../../src/compiler/totals-units"
+import { signUp } from "./auth"
 import { readCatalog } from "./catalog"
 import { expectCatalogMatchesSnapshot, inSchemas } from "./compare"
 import { withRollback } from "./connection"
@@ -467,7 +468,9 @@ describe("register totals: other key shapes", () => {
                 public.stock_simetra_key_code(label, day) AS code
            FROM public.stock_totals ORDER BY day`
       )
-      expect(state.rows.map(({ code: _, ...row }) => row)).toEqual([
+      expect(
+        state.rows.map(({ label, day, qty }) => ({ label, day, qty }))
+      ).toEqual([
         { label: "x", day: "2026-01-10", qty: "3.000" },
         { label: "x", day: "infinity", qty: "4.000" },
       ])
@@ -576,6 +579,36 @@ describe("register totals: other key shapes", () => {
         sale,
       ])
       expect(await totals()).toEqual([])
+    })
+  })
+})
+
+describe("register totals: empty statements", () => {
+  it("an UPDATE or DELETE that matches no rows writes nothing and keeps the touched keys", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = await organization(client)
+      const sale = await recorder(client, org)
+      await insert(client, "stock", [
+        stock(org, sale, 1, { label: "x", qty: 2 }),
+      ])
+      const before = {
+        state: await stockState(client, org),
+        touched: await touched(client),
+      }
+      const none = "00000000-0000-4000-8000-000000000000"
+      await client.query(
+        "UPDATE public.stock SET qty = 9 WHERE recorder_id = $1",
+        [none]
+      )
+      await client.query("DELETE FROM public.stock WHERE recorder_id = $1", [
+        none,
+      ])
+      expect({
+        state: await stockState(client, org),
+        touched: await touched(client),
+      }).toEqual(before)
+      expect(Object.keys(before.touched)).toHaveLength(1)
     })
   })
 })
@@ -717,6 +750,64 @@ describe("register totals: scope roots", () => {
         await count("stock_turnovers_month"),
       ]).toEqual([0, 0, 0])
       expect(await touched(client)).toEqual({})
+    })
+  })
+
+  // Зовнішній корінь завжди `restrict`: кроку 0 немає, тож власник не читає
+  // таблицю ідентичності провайдера, на яку має лише `REFERENCES`.
+  it("a movement of a register scoped by an external root is written", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const user = await signUp(client)
+      const { rows } = await client.query<{ id: string }>(
+        "INSERT INTO public.payout (user_id, date, posted) VALUES ($1, now(), true) RETURNING id",
+        [user]
+      )
+      console.log(
+        "PROBE",
+        JSON.stringify(
+          (
+            await client.query(
+              "SELECT current_user, has_table_privilege(current_user, 'better_auth.user', 'SELECT') s, has_table_privilege(current_user, 'better_auth.user', 'REFERENCES') r, (SELECT tableowner FROM pg_tables WHERE schemaname='better_auth' AND tablename='user') o"
+            )
+          ).rows
+        )
+      )
+      await client.query("SAVEPOINT pp")
+      try {
+        await insert(client, "wallet", [
+          {
+            user_id: user,
+            period: JAN,
+            recorder_type: "payout",
+            recorder_id: rows[0]!.id,
+            line_number: 9,
+            movement_type: "Receipt",
+            label: "x",
+            qty: 2,
+          },
+        ])
+      } catch (e) {
+        console.log("PROBE2", JSON.stringify(e))
+      }
+      await client.query("ROLLBACK TO SAVEPOINT pp")
+      await insert(client, "wallet", [
+        {
+          user_id: user,
+          period: JAN,
+          recorder_type: "payout",
+          recorder_id: rows[0]!.id,
+          line_number: 1,
+          movement_type: "Receipt",
+          label: "x",
+          qty: 2,
+        },
+      ])
+      const totals = await client.query(
+        "SELECT label, qty::text FROM public.wallet_totals WHERE user_id = $1",
+        [user]
+      )
+      expect(totals.rows).toEqual([{ label: "x", qty: "2.000" }])
     })
   })
 })

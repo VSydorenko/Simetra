@@ -177,7 +177,7 @@ export function rootMissingPredicate(
  */
 function rootOf(
   movements: PhysicalTable
-): { table: QualifiedName; column: string } | undefined {
+): { table: QualifiedName; column: string; cascade: boolean } | undefined {
   const carrier = movements.columns.find(
     (c) => c.origin.scopeKindId !== undefined
   )
@@ -192,6 +192,7 @@ function rootOf(
   return {
     table: { schema: fk.references.schema, name: fk.references.table },
     column: fk.references.columns[0]!,
+    cascade: fk.onDelete === "cascade",
   }
 }
 
@@ -471,9 +472,15 @@ function operationBody(
   const rows = transitionRows(shape, operation)
   const key = shape.key.map((_, i) => `t.${keyAlias(i)}`)
   const carrier = shape.key.length > 0 ? key[0]! : ""
-  const missing = rootMissingPredicate(shape.movements, carrier)
   // Крок 0: ключі кореня, якого вже немає (каскад від його видалення),
-  // пропускаються — ні upsert, ні видалення, ні множини.
+  // пропускаються — ні upsert, ні видалення, ні множини. Лише для виду
+  // скоупу з `onRootDelete: cascade` (FK носія `cascade`): за `restrict`
+  // корінь не зникає, поки є рухи, а зовнішній корінь (завжди `restrict`)
+  // власник може й не читати.
+  const missing =
+    rootOf(shape.movements)?.cascade === true
+      ? rootMissingPredicate(shape.movements, carrier)
+      : undefined
   const where = missing === undefined ? undefined : `NOT (${missing})`
   const keyColumns = shape.key.map((k) => k.name)
   const statements = [
@@ -658,7 +665,8 @@ export function buildTotalsUnits(input: TotalsInput): SqlUnit[] {
         ? []
         : [{ type: "table" as const, ...shape.totals.table }]),
     ]
-    const root = rootOf(shape.movements)?.table
+    const found = rootOf(shape.movements)
+    const root = found?.cascade === true ? found.table : undefined
     if (
       root !== undefined &&
       input.physical.tables.some(

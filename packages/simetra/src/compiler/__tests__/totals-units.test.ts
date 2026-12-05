@@ -17,6 +17,8 @@ import { attribute, diagnosticBrief, expectClean } from "./helpers"
 
 let scoped: CompiledModel
 let unscoped: CompiledModel
+/** Той самий проєкт, але вид `org` — типовий `restrict`. */
+let restrict: CompiledModel
 let parse: SqlParser
 
 async function compiled(files: Map<string, string>): Promise<CompiledModel> {
@@ -29,6 +31,13 @@ beforeAll(async () => {
   parse = await loadSqlParser()
   scoped = await compiled(registersK4())
   unscoped = await compiled(unscopedRegistersK4())
+  const files = registersK4()
+  const project = JSON.parse(files.get("project.meta.json")!) as {
+    scopeKinds: { onRootDelete?: string }[]
+  }
+  delete project.scopeKinds[0]!.onRootDelete
+  files.set("project.meta.json", JSON.stringify(project))
+  restrict = await compiled(files)
 })
 
 const totalsUnits = (model: CompiledModel, owner: string): SqlUnit[] =>
@@ -138,8 +147,9 @@ describe("totals generator: units", () => {
     )
   })
 
-  // Крок 0 — за ціллю FK носія; без скоупу його немає. Множину пише лише
-  // регістр залишків.
+  // Крок 0 — за ціллю FK носія і лише для виду скоупу з `onRootDelete:
+  // cascade`: за `restrict` (і зовнішнього кореня, що завжди `restrict`) та без
+  // скоупу його немає. Множину пише лише регістр залишків.
   it.each([
     [
       "balance over an object root",
@@ -148,11 +158,12 @@ describe("totals generator: units", () => {
       "public.organization",
       true,
     ],
+    ["balance over an external root", () => scoped, "wallet", undefined, true],
     [
-      "balance over an external root",
-      () => scoped,
-      "wallet",
-      'better_auth."user"',
+      "balance over a restrict object root",
+      () => restrict,
+      "stock",
+      undefined,
       true,
     ],
     ["turnover", () => scoped, "sales", "public.organization", false],
