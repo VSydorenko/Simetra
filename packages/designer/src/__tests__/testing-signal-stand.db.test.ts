@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -17,7 +18,13 @@ import {
   profileLayer,
   runTag,
   tenantSelfService,
+  testProvider,
 } from "../../../simetra/test/support"
+import {
+  nodeExec,
+  runContainerLabels,
+  runContainers,
+} from "../../../simetra/test/db/external"
 import {
   closeAllClients,
   connectSignals,
@@ -31,11 +38,7 @@ import {
   type RunTemplate,
 } from "../testing/run-database"
 import { createTestRuntime } from "../testing/runtime"
-import {
-  SIGNAL_STAND_LABEL,
-  startSignalStand,
-  type SignalStand,
-} from "../testing/signal-stand"
+import { startSignalStand, type SignalStand } from "../testing/signal-stand"
 import {
   ADMIN,
   APP_ORIGIN,
@@ -112,29 +115,49 @@ const docker = (args: string[]) =>
 
 const lines = (out: string) => out.split("\n").filter((l) => l !== "")
 
-/** Контейнери стенда бази `db`, і живі, і зупинені. */
-const standContainers = async (db: RunDatabase) =>
+// Мітка однієї спроби старту: оракул бачить лише свій стенд, а не стенди
+// інших файлів того самого прогону
+const ATTEMPT_LABEL = "simetra-test-attempt"
+
+/**
+ * Мітки стенда: мітки прогону, за якими сторож стека шукає контейнери
+ * (`runContainerLabels` дає аргументи `--label k=v`), і мітка спроби.
+ */
+function standLabels(attempt: string): Record<string, string> {
+  const args = runContainerLabels(runTag(), testProvider())
+  const labels: Record<string, string> = { [ATTEMPT_LABEL]: attempt }
+  for (let i = 1; i < args.length; i += 2) {
+    const [key, value] = args[i]!.split("=", 2) as [string, string]
+    labels[key] = value
+  }
+  return labels
+}
+
+/** Імена контейнерів спроби `attempt`, і живих, і зупинених. */
+const attemptContainers = async (attempt: string) =>
   lines(
     await docker([
       "ps",
-      "-aq",
+      "-a",
       "--filter",
-      `label=${SIGNAL_STAND_LABEL}=${db.name}`,
+      `label=${ATTEMPT_LABEL}=${attempt}`,
+      "--format",
+      "{{.Names}}",
     ])
   )
 
 /**
  * Спроба старту стенда, що має відмовити: помилка й події `create` контейнера
- * стенда бази `db` за час спроби — прибирання після збою стирає сам контейнер,
- * а подію ні. Стенд, що всупереч очікуванню стартував, зупиняється тут же.
+ * з міткою цієї спроби — прибирання після збою стирає сам контейнер, а подію
+ * ні. Стенд, що всупереч очікуванню стартував, зупиняється тут же.
  */
 async function refusedStart(
-  db: RunDatabase,
-  options: Parameters<typeof startSignalStand>[0]
+  options: Omit<Parameters<typeof startSignalStand>[0], "labels">
 ) {
+  const attempt = randomUUID()
   const since = new Date(Date.now() - 1_000).toISOString()
   let error: unknown
-  await startSignalStand(options).then(
+  await startSignalStand({ ...options, labels: standLabels(attempt) }).then(
     (stand) => stand.stop(),
     (e: unknown) => {
       error = e
@@ -153,12 +176,12 @@ async function refusedStart(
       "--filter",
       "event=create",
       "--filter",
-      `label=${SIGNAL_STAND_LABEL}=${db.name}`,
+      `label=${ATTEMPT_LABEL}=${attempt}`,
       "--format",
       "{{.Actor.Attributes.name}}",
     ])
   )
-  return { error, created }
+  return { error, created, containers: await attemptContainers(attempt) }
 }
 
 describe("startSignalStand", () => {
@@ -177,17 +200,23 @@ describe("startSignalStand", () => {
           creatorMember: {},
         })
         const org = created.rows[0]!.ref as string
+        const attempt = randomUUID()
         stand = await startSignalStand({
           db,
           project,
           origin: APP_ORIGIN,
-          tag: runTag(),
+          labels: standLabels(attempt),
         })
         expect(stand.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
         expect(stand.wsUrl).toBe(
           `${stand.url.replace("http:", "ws:")}/connection/websocket`
         )
-        expect(await standContainers(db)).toHaveLength(1)
+        const [container] = await attemptContainers(attempt)
+        // Сторож стека бачить стенд за парою міток прогону й стека
+        expect(await runContainers(testProvider(), nodeExec)).toContainEqual({
+          name: container,
+          tag: runTag(),
+        })
 
         const claims: SessionClaims = {
           sub: a.id.toLowerCase(),
@@ -246,7 +275,7 @@ describe("startSignalStand", () => {
         outcome.client.disconnect()
 
         await stand.stop()
-        expect(await standContainers(db)).toEqual([])
+        expect(await attemptContainers(attempt)).toEqual([])
         // Повтор — без помилки
         await stand.stop()
       } finally {
@@ -259,14 +288,14 @@ describe("startSignalStand", () => {
   it("refuses a run database without the development flag before any container is created", async () => {
     await withRunDatabase(async (db) => {
       await resetFlag(db.name)
-      const { error, created } = await refusedStart(db, {
+      const { error, created, containers } = await refusedStart({
         db,
         project,
         origin: APP_ORIGIN,
       })
       expect(error).toMatchObject(refusal("testing.not-development"))
       expect(created).toEqual([])
-      expect(await standContainers(db)).toEqual([])
+      expect(containers).toEqual([])
     })
   }, 60_000)
 
@@ -277,7 +306,7 @@ describe("startSignalStand", () => {
       // Ім'я `.invalid` не розв'язується одразу: без ранньої перевірки хоста
       // спроба впала б іншою помилкою, а не зависла до тайм-ауту
       remote.searchParams.set("host", "db.example.invalid")
-      const { error, created } = await refusedStart(db, {
+      const { error, created } = await refusedStart({
         db: { ...db, urls: { ...db.urls, signals: remote.toString() } },
         project,
         origin: APP_ORIGIN,

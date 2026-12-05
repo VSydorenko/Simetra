@@ -20,12 +20,7 @@ import {
 import { SIGNAL_CONSUMER_ENV, centrifugoConfig } from "../tools/signals-config"
 import { CENTRIFUGO_IMAGE } from "./centrifugo-image"
 import { assertDevelopmentDatabase, assertLocalHost } from "./development"
-import { checkTag, compileProject, type RunDatabase } from "./run-database"
-
-/** Label every stand container carries; its value is the run database name. */
-export const SIGNAL_STAND_LABEL = "simetra-signal-stand"
-// Мітка прогону, за якою прибиральник стека монорепо шукає контейнери
-const RUN_LABEL = "simetra-run"
+import { compileProject, type RunDatabase } from "./run-database"
 
 const HEALTH_TIMEOUT_MS = 30_000
 const DOCKER_MS = 120_000
@@ -149,6 +144,13 @@ const closeServer = (server: Server) =>
     server.close(() => resolve())
   })
 
+/** Стан контейнера; `undefined`, коли docker його не знає. */
+const containerStatus = (name: string) =>
+  docker(["inspect", "-f", "{{.State.Status}}", name]).then(
+    (out) => out.trim(),
+    () => undefined
+  )
+
 /**
  * Starts a Centrifugo container (the image pinned at build time) whose outbox
  * consumer reads the run database `db` as the signals login. Its config is
@@ -157,19 +159,21 @@ const closeServer = (server: Server) =>
  * allowed origin: tokens are checked as in production. New Ed25519 signing
  * keys are made for each stand; the stand serves their JWKS on 127.0.0.1.
  * The container runs with `--network host`, HTTP on 127.0.0.1 and a free
- * port; `tag` adds the run label the stack cleaner looks for. Before anything
+ * port, and carries `labels` (for example the labels a stack cleaner looks
+ * for). The signals connection string must reach the database over TCP: a
+ * unix socket of the host is not visible in the container. Before anything
  * is started the run database is checked as a development database on a
  * connection of the signals login: the consumer deletes delivered outbox
  * rows, so in another database it would steal signals. Needs Docker. Throws
- * {@link TestingError} `testing.not-local`, `testing.not-development`,
- * `testing.invalid-tag` (nothing started) or `testing.apply-failed` (the
- * metadata does not compile).
+ * {@link TestingError} `testing.not-local`, `testing.not-development`
+ * (nothing started) or `testing.apply-failed` (the metadata does not
+ * compile).
  */
 export async function startSignalStand(o: {
-  db: Pick<RunDatabase, "name" | "urls">
+  db: Pick<RunDatabase, "urls">
   project: string
   origin: string
-  tag?: string
+  labels?: Readonly<Record<string, string>>
 }): Promise<SignalStand> {
   const dsn = o.db.urls.signals
   // І1 — першим кроком: хост до з'єднання, далі ознака на з'єднанні тим самим
@@ -182,39 +186,37 @@ export async function startSignalStand(o: {
   } finally {
     await client.end()
   }
-  if (o.tag !== undefined) checkTag(o.tag)
   const model = await compileProject(o.project)
 
   const keys = [await newSigningKey()]
-  const audience = `centrifugo:${model.project.name}`
   // JWKS — тим самим портом токенів, яким підписує host: ті самі правила
   // активних ключів
   const tokens = await createCentrifugoTokens({
     keys,
-    audience,
+    audience: `centrifugo:${model.project.name}`,
     issuer: o.origin,
   })
-  const jwks = await serveJwks(tokens.jwks())
-  const port = await freePort()
-  const url = `http://127.0.0.1:${port}`
   const name = `simetra-signal-stand-${randomBytes(6).toString("hex")}`
-  const dir = mkdtempSync(join(tmpdir(), "simetra-signal-stand-"))
-
+  // Ресурси стенда — у порядку створення; прибирання бере лише створені, тож
+  // збій будь-якого кроку старту нічого не лишає
+  let jwks: { server: Server; port: number } | undefined
+  let dir: string | undefined
+  let started = false
   let stopped = false
-  const stand: SignalStand = {
-    url,
-    wsUrl: `ws://127.0.0.1:${port}/connection/websocket`,
-    keys,
-    async stop() {
-      if (stopped) return
-      // Лише після успішного `rm`: збій лишає повтор можливим
-      await docker(["rm", "-f", "-v", name])
-      stopped = true
-      rmSync(dir, { recursive: true, force: true })
-      await closeServer(jwks.server)
-    },
+  const release = async () => {
+    // Лише після успішного `rm`: збій лишає повтор можливим
+    if (started) await docker(["rm", "-f", "-v", name])
+    started = false
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
+    dir = undefined
+    if (jwks !== undefined) await closeServer(jwks.server)
+    jwks = undefined
   }
   try {
+    jwks = await serveJwks(tokens.jwks())
+    const port = await freePort()
+    const url = `http://127.0.0.1:${port}`
+    dir = mkdtempSync(join(tmpdir(), "simetra-signal-stand-"))
     const config = centrifugoConfig({
       projectName: model.project.name,
       origin: o.origin,
@@ -233,6 +235,9 @@ export async function startSignalStand(o: {
       [SIGNAL_CONSUMER_ENV.dsn]: dsn,
       [SIGNAL_CONSUMER_ENV.notificationDsn]: dsn,
     }
+    // До запуску: `docker run`, що впав після створення контейнера, теж
+    // прибирається
+    started = true
     await docker(
       [
         "run",
@@ -241,9 +246,10 @@ export async function startSignalStand(o: {
         name,
         "--network",
         "host",
-        "--label",
-        `${SIGNAL_STAND_LABEL}=${o.db.name}`,
-        ...(o.tag === undefined ? [] : ["--label", `${RUN_LABEL}=${o.tag}`]),
+        ...Object.entries(o.labels ?? {}).flatMap(([key, value]) => [
+          "--label",
+          `${key}=${value}`,
+        ]),
         ...Object.keys(env).flatMap((variable) => ["-e", variable]),
         "-v",
         `${dir}:/stand:ro`,
@@ -254,23 +260,36 @@ export async function startSignalStand(o: {
       ],
       env
     )
+    const unhealthy = async (why: string) =>
+      new Error(
+        `Centrifugo ${name} ${why}:\n${redact(await dockerLogs(name), dsn)}`
+      )
     const until = Date.now() + HEALTH_TIMEOUT_MS
     for (;;) {
       const ok = await fetch(`${url}/health`)
         .then((r) => r.ok)
         .catch(() => false)
       if (ok) break
-      if (Date.now() > until)
-        throw new Error(
-          `Centrifugo ${name} did not become healthy:\n${redact(await dockerLogs(name), dsn)}`
-        )
+      // Контейнер, що вийшов (недосяжна база, хибний конфіг), здоровим не
+      // стане: помилка одразу, а не після тайм-ауту
+      const status = await containerStatus(name)
+      if (status !== "running" && status !== "created")
+        throw await unhealthy(`exited (${status ?? "gone"})`)
+      if (Date.now() > until) throw await unhealthy("did not become healthy")
       await new Promise((r) => setTimeout(r, 100))
     }
+    return {
+      url,
+      wsUrl: `ws://127.0.0.1:${port}/connection/websocket`,
+      keys,
+      async stop() {
+        if (stopped) return
+        await release()
+        stopped = true
+      },
+    }
   } catch (error) {
-    await stand.stop().catch(() => undefined)
-    rmSync(dir, { recursive: true, force: true })
-    await closeServer(jwks.server)
+    await release().catch(() => undefined)
     throw error
   }
-  return stand
 }

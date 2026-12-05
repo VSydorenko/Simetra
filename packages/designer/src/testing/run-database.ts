@@ -101,18 +101,13 @@ function resolveLogins(logins: TestingLogins | undefined): TestingLogins {
   return out
 }
 
-/** Тег прогону — одна форма для імен баз і мітки контейнера стенда сигналів. */
-export function checkTag(tag: string): void {
-  if (!TAG.test(tag))
+/** Ім'я бази з тегом, яке впізнає прибиральник стека: `simetra_<label>_<tag>_<хвіст>`. */
+function databaseName(label: string, tag: string | undefined): string {
+  if (tag !== undefined && !TAG.test(tag))
     throw new TestingError(
       "testing.invalid-tag",
       "The tag must be 1 to 16 characters of [a-z0-9]. Nothing changed."
     )
-}
-
-/** Ім'я бази з тегом, яке впізнає прибиральник стека: `simetra_<label>_<tag>_<хвіст>`. */
-function databaseName(label: string, tag: string | undefined): string {
-  if (tag !== undefined) checkTag(tag)
   return `simetra_${label}_${tag ?? random6()}_${random6()}`
 }
 
