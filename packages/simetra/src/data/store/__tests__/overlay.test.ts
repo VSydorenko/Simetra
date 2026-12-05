@@ -3170,8 +3170,9 @@ describe("write-back without a full row", () => {
     expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
     const stored = () => coreInternals(h.core).objects.get(TASK)!.rows.get(K)!
     expect(stored().stale.minVersion).toBeDefined()
-    h.fake.hold = undefined
-    h.fake.deliverAll()
+    // Лише політ підтвердження: решта читань тримається, тож картка мітки не знімає.
+    expect(h.fake.pending).toHaveLength(1)
+    h.fake.take().answer()
     await settle()
     expect(stored().version).toBeGreaterThan(version)
     expect(stored().stale.minVersion).toBeUndefined()
