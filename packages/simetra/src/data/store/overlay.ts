@@ -26,7 +26,7 @@ import {
 } from "./object-store"
 import type { Session } from "./session"
 import { equalValue, type RowViews } from "./snapshot"
-import type { CoreRunResult, StoreSource } from "./source"
+import type { CoreRunResult, StoreSource, WriteLease } from "./source"
 import {
   NO_WRITE_FACTS,
   admitWrite,
@@ -171,6 +171,11 @@ interface Attempt {
   /** The journal entry the attempt is of; `undefined` until it is made. */
   entry: JournalEntry | undefined
   readonly settled: Promise<MutationResult>
+  /**
+   * The write lease of the `run` in flight (§8.4, rule 2): held from the send
+   * to the `commit` of its settle; a retry of the version path takes a new one.
+   */
+  lease: WriteLease | undefined
   /** What `settled` resolved with: the status reads it synchronously. */
   result: MutationResult | undefined
   /** The status of the mutation once it is outside the journal. */
@@ -478,6 +483,7 @@ export function createOverlay(deps: {
       token: session.childToken(() => attempt.live),
       entry: undefined,
       settled,
+      lease: undefined,
       result: undefined,
       outside: outside(id),
       resolve(result) {
@@ -577,10 +583,17 @@ export function createOverlay(deps: {
    * key queue starts in this very `commit` (§7.1 «Черга ключа»).
    */
   function release(entry: JournalEntry, attempt: Attempt) {
+    unlease(attempt)
     const queue = queueOf(entry.object, entry.key)
     if (queue === undefined || queue.busy !== attempt) return
     queue.busy = undefined
     advance(entry.object, entry.key)
+  }
+
+  /** Releases the lease of the attempt's `run`: its settle is done. */
+  function unlease(attempt: Attempt) {
+    attempt.lease?.release()
+    attempt.lease = undefined
   }
 
   /** Inside a `commit`: starts the next `queued` mutation of a free key. */
@@ -832,6 +845,12 @@ export function createOverlay(deps: {
       )
       return
     }
+    // Оренда запису на об'єкт — на кожен `run`, до `commit` його осідання
+    // (П4-B §8.4, правило 2; §7.1): запис відпущеного каналу не забувається,
+    // поки відповідь може лягти в рядки.
+    const lease = source.lease()
+    lease.issue(new Set([entry.object]))
+    attempt.lease = lease
     source.run(operation).then(
       (result) => onResult(entry, attempt, result),
       (error: unknown) => {
@@ -862,6 +881,7 @@ export function createOverlay(deps: {
       )
       if (queueOf(entry.object, entry.key)?.busy === attempt)
         commit(() => release(entry, attempt), session.token())
+      unlease(attempt)
       return
     }
     if (!result.ok) {
@@ -925,6 +945,7 @@ export function createOverlay(deps: {
       }, tokenOf(attempt))
       if (!ran) {
         attempt.resolve({ ok: true, rows: [undefined] })
+        unlease(attempt)
         return
       }
       if (separate) {
@@ -1020,6 +1041,8 @@ export function createOverlay(deps: {
       form: lazy ? "card" : "list",
       onCommit: (outcome) => {
         queueMicrotask(sendQueued)
+        // Осідання першого `run`: повтор бере нову оренду.
+        unlease(attempt)
         if (!attempt.live && !afterCancel()) {
           attempt.resolve({ ok: false, error })
           release(entry, attempt)
@@ -1059,6 +1082,7 @@ export function createOverlay(deps: {
       error.reason === LIMIT_REASONS.disposed
     ) {
       attempt.resolve({ ok: false, error })
+      unlease(attempt)
       return
     }
     const policy = policyOf(error)
@@ -1094,6 +1118,7 @@ export function createOverlay(deps: {
     // старті (відмова без транспорту), тож ключ звільняється після неї.
     const marks = policy.stale && !local
     commit(() => {
+      unlease(attempt)
       entry.state = policy.state as MutationState
       entry.error = error
       attempt.resolve({ ok: false, error })
@@ -1102,6 +1127,7 @@ export function createOverlay(deps: {
       if (!rereads && !marks) release(entry, attempt)
     }, tokenOf(attempt))
     attempt.resolve({ ok: false, error })
+    unlease(attempt)
     if (marks) {
       deps.staleClient(entry.object)
       commit(() => release(entry, attempt), session.token())

@@ -160,6 +160,112 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+describe("the write lease of a run (§8.4, rule 2)", () => {
+  const leases = (h: Harness) => coreInternals(h.core).pendingWrites(TASK)
+
+  it("is held from the send to the commit that settles the run", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    expect(leases(h)).toBe(0)
+    h.port.hold = true
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "new" },
+      { expectedVersion: version }
+    )
+    await settle()
+    expect(leases(h)).toBe(1)
+    h.port.release()
+    await settle()
+    expect((await m.settled).ok).toBe(true)
+    expect(leases(h)).toBe(0)
+  })
+
+  it("is held through the confirmation re-read of a result without a row", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.transform = withoutRows
+    holdReads(h.fake)
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "new" },
+      { expectedVersion: version }
+    )
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    // Оренда `run` і оренда польоту перечитування.
+    expect(leases(h)).toBe(2)
+    h.fake.hold = undefined
+    h.fake.take().answer()
+    h.fake.deliverAll()
+    await settle()
+    expect((await m.settled).ok).toBe(true)
+    expect(leases(h)).toBe(0)
+  })
+
+  it("is released by a refusal, and a cancelled attempt holds it until its answer", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.refuse = { code: "command.unavailable" }
+    const failed = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    expect((await failed.settled).ok).toBe(false)
+    await settle()
+    expect(leases(h)).toBe(0)
+    h.port.refuse = undefined
+    h.port.hold = true
+    h.core.update(TASK, K, { title: "b" }, { expectedVersion: version })
+    await settle()
+    expect(leases(h)).toBe(1)
+    // Рядок без видимого скоупу — `removed`: тоді скасування `pending` дозволене.
+    h.fake.setVisibleScopes([])
+    card.refresh()
+    await settle()
+    rowOf(card).mutation!.cancel!()
+    expect(leases(h)).toBe(1)
+    h.port.release()
+    await settle()
+    expect(leases(h)).toBe(0)
+  })
+
+  it("each run of the version path holds its own lease and none outlives its settle", async () => {
+    const h = harness(undefined, { beforeWrite: [TASK] })
+    const { version } = await mounted(h)
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    h.port.hold = true
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await settle()
+    expect(leases(h)).toBe(1)
+    // Відмова `version` осідає в `commit` перечитування повтору: до нього
+    // оренда першого `run` тримається разом з орендою перечитування.
+    holdReads(h.fake)
+    h.port.release()
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    expect(leases(h)).toBe(2)
+    h.fake.hold = undefined
+    h.fake.take().answer()
+    await settle()
+    expect(h.port.runs).toBe(2)
+    expect(leases(h)).toBe(1)
+    h.port.release()
+    await settle()
+    expect((await m.settled).ok).toBe(true)
+    expect(leases(h)).toBe(0)
+  })
+})
+
 describe("DataWriter.update — the await policy", () => {
   it("shows the confirmed values with the state pending until the answer", async () => {
     const h = harness()
@@ -2963,6 +3069,31 @@ describe("write-back without a full row", () => {
       values: { title: "t1" },
     })
     expect(shown(rowOf(card)).mutation).toBeUndefined()
+  })
+
+  it("an unconfirmed-write mark takes the flight start epoch: the late answer after the limit clears it (row 12 of §5.14)", async () => {
+    vi.useFakeTimers()
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.transform = withoutRows
+    holdReads(h.fake)
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "new" },
+      { expectedVersion: version }
+    )
+    await settle()
+    vi.advanceTimersByTime(5_000)
+    await settle()
+    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    const stored = () => coreInternals(h.core).objects.get(TASK)!.rows.get(K)!
+    expect(stored().stale.minVersion).toBeDefined()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(stored().version).toBeGreaterThan(version)
+    expect(stored().stale.minVersion).toBeUndefined()
   })
 
   it("a core close while the re-read waits for its 5 s limit leaves no timer and the write settles", async () => {

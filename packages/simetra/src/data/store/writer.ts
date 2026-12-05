@@ -1739,9 +1739,19 @@ export async function rereadKey(
     "K4"
   )
   const o = ctx.objectOf(object)
+  // Епоху старту дає політ, виданий нижче, до того як запитувач спрацює.
+  const start: { epoch?: number } = {}
   const requester = (outcome: RereadOutcome, scope: Scope) => {
     if (outcome.kind !== "read" && unconfirmed !== undefined) {
-      o.rows.markUnconfirmed(scope, key, unconfirmed.version, unconfirmed.epoch)
+      // Епоха позначки — старт польоту `write-confirm` (рядок 12 §5.14).
+      o.rows.markUnconfirmed(
+        scope,
+        key,
+        unconfirmed.version,
+        unconfirmed.epoch,
+        // Відмова шлюзу польоту не дала: позначка, як раніше, — `next()`.
+        start.epoch ?? session.epochs.next()
+      )
       if (o.rows.get(key) !== undefined) ctx.rowViews.touch(o.name, key)
     }
     onCommit?.(outcome, scope)
@@ -1777,6 +1787,7 @@ export async function rereadKey(
     deadlineMs: REREAD_TIMEOUT_MS,
     done: { fired: false },
   })
+  start.epoch = required(flight.epoch, "its start epoch")
   const reply = (outcome: RereadOutcome, scope: Scope) => {
     const done = required(flight.done, "its reply mark")
     if (done.fired) return

@@ -284,9 +284,18 @@ export interface ObjectStore {
    * minimal version mark when `epoch` is the session's and the stored row's
    * (a later read of that version clears it), the epoch mark otherwise —
    * versions of different epochs do not compare, and a read of the current
-   * epoch clears it.
+   * epoch clears it. The mark takes `since` — the start epoch of the
+   * confirming re-read's flight, not `epochs.next()` at the moment of the
+   * mark (kernel spec §5.14, row 12): a late answer of that flight, which
+   * carries `version`, clears it.
    */
-  markUnconfirmed(scope: Scope, key: Key, version: number, epoch: string): void
+  markUnconfirmed(
+    scope: Scope,
+    key: Key,
+    version: number,
+    epoch: string,
+    since: number
+  ): void
   /**
    * Always marks `removed` (П15); a repeated non-divergent remove from a read
    * started after the mark is a new mark and moves its epoch. A no-op only for
@@ -853,7 +862,7 @@ export function createObjectStore(options: {
       return "written"
     },
 
-    markUnconfirmed(scope, key, version, epoch) {
+    markUnconfirmed(scope, key, version, epoch, since) {
       scope.assert()
       const e = rows.get(key)
       if (e === undefined) return
@@ -865,7 +874,7 @@ export function createObjectStore(options: {
             prior !== undefined && prior.versionEpoch === epoch
               ? Math.max(prior.v, version)
               : version,
-          epoch: epochs.next(),
+          epoch: since,
           // Гілка лише за рівності: епоха позначки — власна епоха запису.
           versionEpoch: heldEpoch(e.versionEpoch),
         }
