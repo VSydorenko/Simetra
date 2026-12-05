@@ -49,6 +49,39 @@ describe("invitation accept", () => {
     )
   })
 
+  // Суд видавця (спека запрошень §5) кличе варіанти `_of` прав: граф тіл
+  // plpgsql не читає, тож без явного ребра функція прийняття могла б
+  // створитися раніше за них.
+  it("requires every platform function its body calls", async () => {
+    const model = await compiled(INVITATIONS)
+    const unit = model.sqlUnits.find((u) => u.identity === ACCEPT)!
+    const called = new Set(
+      [...unit.sql.matchAll(/\bsimetra\.(\w+)\(/g)].map((m) => m[1]!)
+    )
+    expect([...called]).toEqual(
+      expect.arrayContaining([
+        "rights_detail_of",
+        "rights_scope_set_of",
+        "current_user_id",
+      ])
+    )
+    const functions = model.sqlUnits
+      .filter(
+        (u) =>
+          u.class === "function" &&
+          u.identity !== ACCEPT &&
+          called.has(u.identity.replace(/^function:simetra\.(\w+)\(.*$/, "$1"))
+      )
+      .map((u) => ({ type: "unit", identity: u.identity }))
+    expect(functions.map((f) => f.identity)).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^function:simetra\.rights_detail_of\(/),
+        expect.stringMatching(/^function:simetra\.rights_scope_set_of\(/),
+      ])
+    )
+    expect(unit.requires).toEqual(expect.arrayContaining(functions))
+  })
+
   it("adds nothing without the key or on a kind with an adopted source", async () => {
     for (const layers of [
       [],

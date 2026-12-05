@@ -361,7 +361,8 @@ export interface CommandRuntime {
    * one with the `act` claim,
    * `invitation.invalid` for a secret that is not 43 base64url characters.
    * The database answer is committed whatever it is, then mapped: an unknown,
-   * expired, used or changed secret alike — `invitation.invalid`;
+   * expired, used or changed secret and an issuer who no longer covers the
+   * acceptance alike — `invitation.invalid`;
    * `invitation.already-member`; `invitation.rate-limited`;
    * `command.forbidden` when the database sees no actor.
    */
@@ -985,8 +986,8 @@ async function acceptInvitation(
           throw new CommandFailure(FORBIDDEN)
         case "already-member":
           throw new CommandFailure({ code: "invitation.already-member" })
-        // Невідомий, сплилий, використаний і змінений секрет — один код:
-        // оракула «секрет був, але сплив» немає.
+        // Невідомий, сплилий, використаний і змінений секрет і відкликаний
+        // видавець — один код: оракула «секрет був, але сплив» немає.
         default:
           throw new CommandFailure({ code: "invitation.invalid" })
       }
