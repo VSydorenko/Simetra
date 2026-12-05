@@ -10,3 +10,10 @@ export const MIN_VERSION_RETRIES = 3
 
 /** Пауза перед n-м повтором — `MIN_VERSION_PAUSE_MS × 2^(n−1)` мс. */
 export const MIN_VERSION_PAUSE_MS = 500
+
+/** Пауза перед `n`-м повтором (від 1), мс: одне правило приймача й вимоги запису. */
+export const retryPause = (n: number): number =>
+  MIN_VERSION_PAUSE_MS * 2 ** (n - 1)
+
+/** Чи лишився повтор після `done` зроблених. */
+export const retryLeft = (done: number): boolean => done < MIN_VERSION_RETRIES

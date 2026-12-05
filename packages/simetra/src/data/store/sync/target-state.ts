@@ -1,6 +1,6 @@
 import type { Evidence } from "./evidence"
 import { FLIGHT_KIND_RULES, type FlightKind } from "./flight-kinds"
-import { MIN_VERSION_PAUSE_MS, MIN_VERSION_RETRIES } from "./retry-budget"
+import { retryLeft, retryPause } from "./retry-budget"
 import type {
   ReadCause,
   ReadWhy,
@@ -509,14 +509,13 @@ function withRetry(requirement: Requirement, input: SettleInput): Requirement {
     input.epoch < requirement.since
   )
     return requirement
-  if (requirement.attempt >= MIN_VERSION_RETRIES)
-    return { ...requirement, due: undefined }
+  if (!retryLeft(requirement.attempt)) return { ...requirement, due: undefined }
   if (input.settledAt === undefined)
     throw new Error("a retry of a write requirement is planned at its settle")
   return {
     ...requirement,
     attempt: requirement.attempt + 1,
-    due: input.settledAt + MIN_VERSION_PAUSE_MS * 2 ** requirement.attempt,
+    due: input.settledAt + retryPause(requirement.attempt + 1),
   }
 }
 

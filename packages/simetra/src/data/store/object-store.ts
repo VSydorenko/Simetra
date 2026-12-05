@@ -11,6 +11,7 @@ import {
   effectiveEpoch,
   heldEpoch,
   keyId,
+  markedSince,
   pairId,
 } from "./epoch"
 import type { Scope, Session } from "./session"
@@ -841,11 +842,15 @@ export function createObjectStore(options: {
             : Object.hasOwn(row.values, scopeField)
               ? scopeOf(entry, row.values)
               : undefined
-        const id = keyId(object, row.key)
-        if (!comparable || incoming === undefined || lost(incoming))
+        // Той самий суд «позначено з початку спроби», що й у журналу
+        // (`overlay.ts::marked`): надгробок і горизонт ключа й пари, `hide`.
+        if (
+          !comparable ||
+          incoming === undefined ||
+          markedSince(epochs, object, row.key, incoming, readEpoch)
+        )
           return "skipped"
-        if (epochs.hiddenSince(id, readEpoch)) return "skipped"
-        const memory = epochs.seen(id)
+        const memory = epochs.seen(keyId(object, row.key))
         if (
           memory !== undefined &&
           !differentEpochs(memory.versionEpoch, epoch) &&

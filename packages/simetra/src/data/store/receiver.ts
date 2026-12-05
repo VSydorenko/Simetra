@@ -29,7 +29,7 @@ import type {
 } from "./types"
 import { required, settleTarget, type Subset } from "./subsets"
 import { isPermit, type Flight } from "./sync/flight"
-import { MIN_VERSION_PAUSE_MS, MIN_VERSION_RETRIES } from "./sync/retry-budget"
+import { retryLeft, retryPause } from "./sync/retry-budget"
 import { rulesOf, settleAfter, type SettleEntry } from "./sync/settle-pass"
 import {
   activeViews,
@@ -800,7 +800,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const id = `${object}\u0000${key}`
     const chain = {}
     const scope = writer.objectOf(object).rows.get(key)?.scope ?? null
-    const pause = MIN_VERSION_PAUSE_MS * 2 ** (attempt - 1)
+    const pause = retryPause(attempt)
     retries.set(id, {
       chain,
       object,
@@ -890,7 +890,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       if (
         mark !== undefined &&
         mark.v >= signal.version &&
-        signal.attempt < MIN_VERSION_RETRIES
+        retryLeft(signal.attempt)
       )
         retry(object, key, signal.version, signal.attempt + 1)
     }

@@ -8,7 +8,7 @@ import {
 import { DataError, type DataErrorCode } from "../errors"
 import { closedError, closedMutation, nextMutationId } from "./closed-mutation"
 import { NO_DEFECTS, type Defects } from "./defects"
-import { heldEpoch, keyId, pairId } from "./epoch"
+import { heldEpoch, markedSince } from "./epoch"
 import {
   outside,
   outsideStatus,
@@ -617,6 +617,39 @@ export function createOverlay(deps: {
       : refused("data.journal-full")
   }
 
+  /**
+   * The shell of a new `update` or `markDeletion` (§7.1): a refusal of the
+   * judgement is the result; otherwise the entry is placed and begins, or —
+   * the key busy — waits in its queue, not merged with the previous one.
+   */
+  function admitNew(
+    admitted: WriteAnswer,
+    shape: Pick<JournalEntry, "object" | "key" | "action" | "root" | "values">,
+    entryOf: (
+      attempt: Attempt,
+      state: Extract<JournalEntry["state"], "queued" | "pending">
+    ) => JournalEntry
+  ): Mutation {
+    const refusal = refusedNew(admitted)
+    if (refusal !== undefined) return refusal
+    const queued = admitted.answer === "queue"
+    const attempt = newAttempt(shape)
+    const entry = entryOf(attempt, queued ? "queued" : "pending")
+    attempt.entry = entry
+    commit(() => {
+      if (!queued) {
+        place(entry)
+        begin(entry, attempt)
+        return
+      }
+      const queue = queueFor(entry.object, entry.key)
+      queue.entries.push(entry)
+      count++
+      if (queue.entries[0] === entry) changed(entry)
+    }, session.token())
+    return mutationOfAttempt(attempt)
+  }
+
   const mutationOfAttempt = (attempt: Attempt): Mutation => {
     const source: MutationStatusSource = {
       status: () => statusOf(attempt),
@@ -1136,21 +1169,16 @@ export function createOverlay(deps: {
   }
 
   /**
-   * A mark newer than the start of the attempt (§7.1): a key or pair
-   * tombstone, a `hide` of the key, or an eviction horizon — an evicted
-   * tombstone may have been the purge of this key, as on the read path
-   * (§6.2 rule 1). `settled` then carries no row.
+   * A mark newer than the start of the attempt (`markedSince`, §7.1):
+   * `settled` then carries no row.
    */
   function marked(entry: JournalEntry, attempt: Attempt): boolean {
-    const { epochs } = session
-    const since = (id: string) =>
-      epochs.buriedOrEvictedSince(id, attempt.readEpoch)
-    const id = keyId(entry.object, entry.key)
-    return (
-      since(id) ||
-      epochs.hiddenSince(id, attempt.readEpoch) ||
-      (attempt.scope !== undefined &&
-        since(pairId(entry.object, attempt.scope)))
+    return markedSince(
+      session.epochs,
+      entry.object,
+      entry.key,
+      attempt.scope,
+      attempt.readEpoch
     )
   }
 
@@ -1608,50 +1636,32 @@ export function createOverlay(deps: {
       const cells = cellsOf({ ...base, values: sent })
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
       // сервера (`settled` з `failed`), без журналу й транспорту (§7.1).
-      const admitted = judge(object, key, { fresh: sent })
-      const refusal = refusedNew(admitted)
-      if (refusal !== undefined) return refusal
-      const queued = admitted.answer === "queue"
-      const attempt = newAttempt({
+      const shape = {
         object,
         key,
-        action: "update",
+        action: "update" as const,
         root: false,
         values: sent,
-      })
-      const entry: JournalEntry = {
-        object,
-        key,
-        action: "update",
-        mark: undefined,
-        root: false,
-        creatorMember: undefined,
-        policy: "await",
-        values: sent,
-        ...base,
-        expectedVersion,
-        cells,
-        cancelled: false,
-        state: queued ? "queued" : "pending",
-        error: undefined,
-        attempt,
-        views: new Map(),
-        statuses: new Map(),
       }
-      attempt.entry = entry
-      commit(() => {
-        if (!queued) {
-          place(entry)
-          begin(entry, attempt)
-          return
-        }
-        // Ключ зайнятий: запис чекає в черзі, не злитий з попереднім (§7.1).
-        const queue = queueFor(object, key)
-        queue.entries.push(entry)
-        count++
-        if (queue.entries[0] === entry) changed(entry)
-      }, session.token())
-      return mutationOfAttempt(attempt)
+      return admitNew(
+        judge(object, key, { fresh: sent }),
+        shape,
+        (attempt, state) => ({
+          ...shape,
+          mark: undefined,
+          creatorMember: undefined,
+          policy: "await",
+          ...base,
+          expectedVersion,
+          cells,
+          cancelled: false,
+          state,
+          error: undefined,
+          attempt,
+          views: new Map(),
+          statuses: new Map(),
+        })
+      )
     },
 
     create(object, values, options) {
@@ -1742,13 +1752,6 @@ export function createOverlay(deps: {
         throw new TypeError(`markDeletion: ${object} has no such attribute`)
       // Позначка не несе полів: клітинок і бази немає, лише версія (§7.1).
       const sent = Object.freeze({})
-      const admitted = judge(object, key, {
-        fresh: sent,
-        action: "markDeletion",
-      })
-      const refusal = refusedNew(admitted)
-      if (refusal !== undefined) return refusal
-      const queued = admitted.answer === "queue"
       const shape = {
         object,
         key,
@@ -1756,37 +1759,27 @@ export function createOverlay(deps: {
         root: false,
         values: sent,
       }
-      const attempt = newAttempt(shape)
-      const entry: JournalEntry = {
-        ...shape,
-        mark,
-        creatorMember: undefined,
-        policy: "await",
-        baseValues: undefined,
-        based: false,
-        before: [],
-        expectedVersion,
-        cells: new Map(),
-        cancelled: false,
-        state: queued ? "queued" : "pending",
-        error: undefined,
-        attempt,
-        views: new Map(),
-        statuses: new Map(),
-      }
-      attempt.entry = entry
-      commit(() => {
-        if (!queued) {
-          place(entry)
-          begin(entry, attempt)
-          return
-        }
-        const queue = queueFor(object, key)
-        queue.entries.push(entry)
-        count++
-        if (queue.entries[0] === entry) changed(entry)
-      }, session.token())
-      return mutationOfAttempt(attempt)
+      return admitNew(
+        judge(object, key, { fresh: sent, action: "markDeletion" }),
+        shape,
+        (attempt, state) => ({
+          ...shape,
+          mark,
+          creatorMember: undefined,
+          policy: "await",
+          baseValues: undefined,
+          based: false,
+          before: [],
+          expectedVersion,
+          cells: new Map(),
+          cancelled: false,
+          state,
+          error: undefined,
+          attempt,
+          views: new Map(),
+          statuses: new Map(),
+        })
+      )
     },
 
     mutationOf(object, key, e) {
