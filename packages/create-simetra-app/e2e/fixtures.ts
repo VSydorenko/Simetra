@@ -150,11 +150,15 @@ async function run(
   }
 }
 
-/** Збірка шаблону: цільова ноги `build` матриці; поки є лише production. */
+/**
+ * Збірка шаблону: цільова ноги `build` матриці; поки є лише production. Режим
+ * Vite — `e2e` (`build:e2e`): production-збірка, у якій `#mail` веде на
+ * файловий транспорт, тож лист коду входу читає скринька тесту.
+ */
 async function build(kind: string): Promise<void> {
   if (kind !== "production")
     throw new Error(`the e2e build "${kind}" is not supported yet (#210)`)
-  await buildTemplate()
+  await buildTemplate("e2e")
 }
 
 /** Id Server Function з маніфесту production-збірки: `<sha256>` за іменем експорту. */
