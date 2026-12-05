@@ -4636,6 +4636,62 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
     }
   )
 
+  it("the server stores the mark; a list holding the key shows no hasNewRows after the settle", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    const list = h.core.view({ kind: "full", object: TASK })
+    watch(list)
+    await settle()
+    const result = await h.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+    }).settled
+    await settle()
+    expect(result.ok).toBe(true)
+    expect(h.fake.row(TASK, K)!.values.deletionMark).toBe(true)
+    expect(list.getSnapshot()).toMatchObject({
+      hasNewRows: false,
+      rows: [{ key: K }],
+    })
+  })
+
+  it("unknown re-reads its key (§7.3): not a root create, whose slot key is never read", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.refuse = { code: "command.unavailable" }
+    const reads = keyReads(h.fake).length
+    const m = h.core.markDeletion(TASK, K, true, { expectedVersion: version })
+    expect(await m.settled).toMatchObject({ ok: false })
+    await settle()
+    expect(shown(rowOf(card)).state).toBe("unknown")
+    expect(keyReads(h.fake).length).toBe(reads + 1)
+  })
+
+  it("the purge of a pair erases a queued markDeletion (І6)", async () => {
+    const h = harness()
+    await mounted(h)
+    h.port.hold = true
+    // Ключ без рядка в сховищі: його черги торкається лише `eraseScope`.
+    const loose = key(9)
+    const first = h.core.markDeletion(TASK, loose, true, {
+      expectedVersion: 1,
+    })
+    const second = h.core.markDeletion(TASK, loose, false, {
+      expectedVersion: 1,
+    })
+    h.core.commit((w) => w.purge(TASK, { scope: S }), h.core.token())
+    expect(h.inspect.mutations().map((m) => [m.id, m.erased])).toEqual([
+      [first.id, true],
+    ])
+    expect(await second.settled).toMatchObject({
+      ok: false,
+      error: { code: "data.mutation-erased" },
+    })
+    h.port.release()
+    await settle()
+    await first.settled
+    expect(h.port.runs).toBe(1)
+  })
+
   it("stale-client: failed, the object is marked and nothing is retried", async () => {
     const h = harness()
     const { version } = await mounted(h)

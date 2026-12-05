@@ -1356,14 +1356,14 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
    * The first snapshot (S, T) applied, rows of T in the store: the root
    * `T` and a task in T; `run` waits for `port.release` when `port.hold`.
    */
-  async function opened() {
+  async function opened(taskEntry: CatalogEntry = taskR) {
     const port: { hold: boolean; release: () => void } = {
       hold: false,
       release: () => {},
     }
     const h = setup({
       rightsSnapshot: true,
-      objects: [taskR, orgRoot],
+      objects: [taskEntry, orgRoot],
       // Власний запис фейк відповідає лише з епохою версій.
       epoch: "e".repeat(64),
       server: (fake): ServerPort => ({
@@ -1571,6 +1571,25 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     await settle()
     expect(rowsOf(h.core).get(key(4))).toBeUndefined()
     expect(view.getSnapshot().rows).toEqual([])
+  })
+
+  // Надгробок зняття — лише забороненим парам R: пара R об'єкта, якого
+  // знімок дозволяє й без R (`publicRead`), читання у вікні не губить.
+  it("(б) a read of an allowed pair of R started in the window and answered after the known lift lands", async () => {
+    const h = await opened({ ...taskR, publicRead: "anon" })
+    h.fake.holdRights = true
+    const r = await createRoot(h)
+    const { view, held } = await heldInWindow(h, 3, r)
+    h.fake.releaseRights()
+    await settle()
+    expect(orgsOf(h.core).get(r)).toBeUndefined()
+    held.answer(held.issuedAt)
+    await settle()
+    expect(rowsOf(h.core).get(key(3))?.scope).toBe(r)
+    expect(view.getSnapshot()).toMatchObject({
+      status: "ready",
+      rows: [{ key: key(3) }],
+    })
   })
 
   it("the barrier lets in a read of R started before a snapshot without R", async () => {
