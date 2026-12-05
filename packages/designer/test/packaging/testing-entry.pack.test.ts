@@ -31,6 +31,9 @@ import {
 const TEMPLATE = join(REPO, "packages/create-simetra-app/template")
 const FIXTURES = join(import.meta.dirname, "testing-consumer")
 const ENTRY = "@simetrajs/designer/testing"
+// Сторож чекає зайнятий стек до 45 хв (`LOCK_WAIT_MS`), далі — запас на старт
+const GUARD_WAIT_MS = 50 * 60_000
+const SCENARIO_MS = 540_000
 
 let consumer: string
 
@@ -207,11 +210,15 @@ describe("the consumer scenario on the postgres stack", () => {
           name !== unflagged && runObjectPatterns(runTag()).databases.test(name)
       )
 
+  // Той самий сторож, що в DB-проєктах: вільний стек пулу, тег прогону в
+  // env (дочірній процес його успадковує в `PGAPPNAME`) і звірка стека
+  // наприкінці. Лише тут: решта тестів пакування стека не потребує. Окремий
+  // хук: сторож чекає зайнятий стек довше за типову межу хука пакування
   beforeAll(async () => {
-    // Той самий сторож, що в DB-проєктах: вільний стек пулу, тег прогону в
-    // env (дочірній процес його успадковує в `PGAPPNAME`) і звірка стека
-    // наприкінці. Лише тут: решта тестів пакування стека не потребує
     releaseStack = await setupFor("postgres")()
+  }, GUARD_WAIT_MS)
+
+  beforeAll(async () => {
     // База обслуговування без ознаки — для відмови `prepareRunTemplate` і
     // `createRunDatabase`; ознаку бази `postgres` стека не чіпаємо
     unflagged = testDatabaseName("noflag")
@@ -235,12 +242,15 @@ describe("the consumer scenario on the postgres stack", () => {
         SCENARIO_LABELS: JSON.stringify(labelsOf(runTag())),
         SCENARIO_REPORT: reportFile,
       },
+      // Тайм-аут хука дочірнього процесу не вбиває: без власної межі він
+      // створював би бази вже після прибирання й звільнення стека
+      timeout: SCENARIO_MS,
     })
     report = JSON.parse(await readFile(reportFile, "utf8")) as Record<
       string,
       unknown
     >
-  })
+  }, SCENARIO_MS + 60_000)
 
   afterAll(async () => {
     try {
