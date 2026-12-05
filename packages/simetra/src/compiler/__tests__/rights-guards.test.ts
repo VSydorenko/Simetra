@@ -1982,7 +1982,7 @@ describe("rights guard maxHolders", () => {
       sameScope: "",
     },
   ])(
-    "queues the new scope of a row that became an effective direct capped holder ($table)",
+    "queues the pair of role and new scope of a row that became an effective direct capped holder ($table)",
     ({ table, scope, level, roles, sameScope }) => {
       const [insert, update, remove] = queueOf(capped, table, "simetra_rights")
       const holder = (alias: string) =>
