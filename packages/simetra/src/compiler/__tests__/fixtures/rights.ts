@@ -1221,6 +1221,51 @@ export function memberCreator(): Layer {
   }
 }
 
+export const ORG_CAPPED_ID = uuid(9760)
+export const ORG_CAPPED_PAIR_ID = uuid(9761)
+export const PROJECT_CAPPED_ID = uuid(9762)
+export const GLOBAL_CAPPED_ID = uuid(9763)
+
+/**
+ * Ролі з `maxHolders` кожного рівня (спека прав §7, межа `maxHolders`):
+ * `OrgCapped` — одна на скоуп, `OrgCappedPair` — дві (межа читається за
+ * роллю, а не одна на рівень), контейнерна `ProjectCapped` — одна на
+ * контейнер, `GlobalCapped` — одна на глобальному рівні. Окремий шар: інші
+ * тести цих ролей не призначають, тож межа їх не зачіпає.
+ */
+export function cappedRoles(): Layer {
+  const task = objects(["Document", "Task"])
+  return {
+    [ROLE_FILE("OrgCapped")]: role(
+      ORG_CAPPED_ID,
+      "OrgCapped",
+      { scopeKind: "org" },
+      { maxHolders: 1, grants: [grant(task, ["read"], "any")] }
+    ),
+    [ROLE_FILE("OrgCappedPair")]: role(
+      ORG_CAPPED_PAIR_ID,
+      "OrgCappedPair",
+      { scopeKind: "org" },
+      { maxHolders: 2, grants: [grant(task, ["read"], "any")] }
+    ),
+    [ROLE_FILE("ProjectCapped")]: role(
+      PROJECT_CAPPED_ID,
+      "ProjectCapped",
+      { container: ref("Catalog", "Project") },
+      { maxHolders: 1, grants: [grant(task, ["read"], "any")] }
+    ),
+    [ROLE_FILE("GlobalCapped")]: role(
+      GLOBAL_CAPPED_ID,
+      "GlobalCapped",
+      "global",
+      {
+        maxHolders: 1,
+        grants: [grant(objects(["Catalog", "Users"]), ["read"], "any")],
+      }
+    ),
+  }
+}
+
 export const GLOBAL_USERS_READER_ID = uuid(6950)
 export const GLOBAL_RIGHTS_ADMIN_ID = uuid(6951)
 export const GLOBAL_RIGHTS_ONLY_ID = uuid(6952)

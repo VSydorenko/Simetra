@@ -1,14 +1,22 @@
 import { randomUUID } from "node:crypto"
+import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
-import type { CommandContext } from "simetra/model"
+import {
+  COMMAND_SETTING,
+  PLATFORM_ROLES,
+  SESSION_CLAIMS_SETTING,
+  type CommandContext,
+} from "simetra/model"
 import {
   INVITATIONS,
   ORG_ADMIN_ID,
+  ORG_CAPPED_ID,
   ORG_KIND_ID,
   PROJECT_READER_ID,
   TASK_VIEWER_ID,
   adminRoles,
+  cappedRoles,
   compileRights,
   policyDomain,
 } from "../../src/compiler/__tests__/fixtures/rights"
@@ -23,9 +31,13 @@ import {
 import {
   claimsFor,
   commandSteps,
+  setLocalSetting,
+  superuserClient,
+  waitForLock,
   type CommandStep,
   type Refusal,
 } from "./connection"
+import { taggedModelDatabase } from "./tagged-model-database"
 import {
   assignmentRow,
   deploy,
@@ -153,7 +165,7 @@ describe("invitations: acceptance", () => {
 
   beforeAll(async () => {
     const result = await compileRights(
-      policyDomain(INVITATIONS, adminRoles(), profileLayer())
+      policyDomain(INVITATIONS, adminRoles(), cappedRoles(), profileLayer())
     )
     expect(result.diagnostics).toEqual([])
     model = result.model!
@@ -167,6 +179,7 @@ describe("invitations: acceptance", () => {
       "prober",
       "admin",
       "agent",
+      "holder",
     ])
       ids[user] = await signUp(client)
     for (const org of ["A", "B"]) {
@@ -202,6 +215,7 @@ describe("invitations: acceptance", () => {
       ],
       ["owner-pending@A", "A", null, { archetype: ORG_ADMIN_ID }],
       ["gone-pending@A", "A", null, { archetype: TASK_VIEWER_ID }],
+      ["capped-pending@A", "A", null, { archetype: ORG_CAPPED_ID }],
     ] as const) {
       ids[name] = randomUUID()
       await insert(client, MEMBER, {
@@ -321,6 +335,105 @@ describe("invitations: acceptance", () => {
       })
     }
   )
+
+  // Межа `maxHolders` ролі (спека прав §7; спека запрошень §5): прийняття
+  // дописує носія, тож його COMMIT судить межу так само, як команда. Рівно на
+  // межі — приймається; понад — відмова `command.forbidden` / `max-holders`
+  // на COMMIT, без даних рядка й без дописаних прав.
+  it("accepts the last free seat of a capped role and refuses one over the limit on COMMIT", async () => {
+    await isolated("max_holders_at_limit", async () => {
+      const s = await plant("capped-pending@A")
+      const result = await steps(as("invitee"), [accept(s)])
+      expect(result.refusal).toBeUndefined()
+      expect(answers(result.completed)).toEqual([
+        {
+          outcome: "accepted",
+          scopeKind: key("org"),
+          scope: key("A"),
+          member: key("capped-pending@A"),
+        },
+      ])
+    })
+    await isolated("max_holders_over", async () => {
+      const client = tx.client()
+      const s = await plant("capped-pending@A")
+      // Місце вже зайняте іншим носієм тієї ж ролі на тому самому скоупі
+      const seat = randomUUID()
+      await inMaintenance(client, async () => {
+        await client.query(
+          `INSERT INTO public.${MEMBER} (id, org_id, user_id) VALUES ($1, $2, $3)`,
+          [seat, key("A"), key("holder")]
+        )
+        await client.query(
+          `INSERT INTO public.${ASSIGNMENTS} (id, org_id, subject, archetype) VALUES (gen_random_uuid(), $1, $2, $3)`,
+          [key("A"), seat, ORG_CAPPED_ID]
+        )
+      })
+      await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+      await client.query("SET CONSTRAINTS ALL DEFERRED")
+      const result = await steps(as("invitee"), [accept(s)])
+      expect(result.refusal).toEqual({
+        code: "42501",
+        message: "command.forbidden",
+        detail: "max-holders",
+      })
+      expect(leaksSecret(JSON.stringify(result), [s])).toBe(false)
+    })
+  })
+
+  // Ключ межі — пара (роль, скоуп) (спека прав §7): роль понад межу (межу
+  // знижено в метаданих чи відоме обмеження `invalid` `true → false`)
+  // блокує лише прийняття її носія, а не учасника без обмеженої ролі.
+  it("a role over its limit refuses only the acceptance of its own holder", async () => {
+    /** Два дієві носії `OrgCapped` (межа 1) у A — понад межу. */
+    const overLimit = async () => {
+      const client = tx.client()
+      const late = await signUp(client)
+      // Перевірка — після кожного оператора: на відкладеному COMMIT
+      // `late` уже дієвий, і засів сам упав би на межі.
+      await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+      await inMaintenance(client, async () => {
+        await client.query(
+          "UPDATE public.users SET invalid = true WHERE id = $1",
+          [late]
+        )
+        for (const user of [key("holder"), late]) {
+          const seat = randomUUID()
+          await client.query(
+            `INSERT INTO public.${MEMBER} (id, org_id, user_id) VALUES ($1, $2, $3)`,
+            [seat, key("A"), user]
+          )
+          await client.query(
+            `INSERT INTO public.${ASSIGNMENTS} (id, org_id, subject, archetype) VALUES (gen_random_uuid(), $1, $2, $3)`,
+            [key("A"), seat, ORG_CAPPED_ID]
+          )
+        }
+        await client.query(
+          "UPDATE public.users SET invalid = false WHERE id = $1",
+          [late]
+        )
+      })
+      await client.query("SET CONSTRAINTS ALL DEFERRED")
+    }
+    await isolated("max_holders_other_role", async () => {
+      const s = await plant("viewer-pending@A")
+      await overLimit()
+      const result = await steps(as("invitee"), [accept(s)])
+      expect(result.refusal).toBeUndefined()
+      expect(answers(result.completed)).toMatchObject([{ outcome: "accepted" }])
+    })
+    // Контроль: носій тієї самої ролі понад межу — відмова.
+    await isolated("max_holders_same_role", async () => {
+      const s = await plant("capped-pending@A")
+      await overLimit()
+      const result = await steps(as("invitee"), [accept(s)])
+      expect(result.refusal).toEqual({
+        code: "42501",
+        message: "command.forbidden",
+        detail: "max-holders",
+      })
+    })
+  })
 
   // І3, І5: невідомий, сплилий, змінений секрет і зниклий учасник — одна
   // відповідь `failed` (T3 мапить у один код), точна причина — лише в
@@ -608,4 +721,164 @@ describe("invitations: acceptance", () => {
       ).toBe(false)
     })
   })
+})
+
+// Інваріант паралельних транзакцій межі `maxHolders` для прийняття (спека
+// прав §7): тригер членства бере рядок версії прав скоупу, тож прийняття
+// чекає на команду, що тримає останнє місце, а не бачить його порожнім.
+// Послідовні COMMIT замка не доводять — відкладена перевірка прийняття бачить
+// закомічений рядок команди й без нього, тому тест утверджує очікування на
+// замок. Дві сесії потребують закоміченої моделі — тегована база.
+describe("invitations: acceptance against a command under the maxHolders limit", () => {
+  const db = taggedModelDatabase("accept_max_holders")
+  const ids: Seed = {}
+  let first: pg.Client
+  let second: pg.Client
+  let observer: pg.Client
+  let secret: InvitationSecret
+
+  const begin = async (
+    client: pg.Client,
+    user: string,
+    command?: CommandContext
+  ) => {
+    await client.query("BEGIN")
+    await setLocalSetting(
+      client,
+      SESSION_CLAIMS_SETTING,
+      JSON.stringify(claimsFor("user", ids[user]!))
+    )
+    if (command !== undefined)
+      await setLocalSetting(client, COMMAND_SETTING, JSON.stringify(command))
+    await client.query(`SET LOCAL ROLE ${PLATFORM_ROLES.command}`)
+  }
+
+  beforeAll(async () => {
+    const result = await compileRights(
+      policyDomain(INVITATIONS, adminRoles(), cappedRoles(), profileLayer())
+    )
+    expect(result.diagnostics).toEqual([])
+    await db.create()
+    const client = await db.connect()
+    try {
+      await client.query("BEGIN")
+      await deploy(client, result.model!)
+      ids.org = ORG_KIND_ID
+      ids.A = randomUUID()
+      await insert(client, "organization", { id: ids.A })
+      for (const user of ["root", "one", "invitee"])
+        ids[user] = await signUp(client)
+      for (const [member, user, archetype] of [
+        ["root@A", "root", ORG_ADMIN_ID],
+        ["one@A", "one", undefined],
+        ["pending@A", null, ORG_CAPPED_ID],
+      ] as const) {
+        ids[member] = randomUUID()
+        await insert(client, MEMBER, {
+          id: ids[member],
+          org_id: ids.A,
+          user_id: user === null ? null : ids[user],
+        })
+        if (archetype !== undefined)
+          await insert(client, ASSIGNMENTS, {
+            org_id: ids.A,
+            ...assignmentRow(ids[member], { archetype }),
+          })
+      }
+      await client.query("COMMIT")
+    } finally {
+      await client.end()
+    }
+    first = await db.connect()
+    second = await db.connect()
+    observer = await superuserClient(db.database)
+    // Видача власником скоупу — закомічена транзакція
+    secret = invitationSecret()
+    await begin(first, "root", {
+      action: "update",
+      object: MEMBER,
+      root: ids["pending@A"]!,
+    })
+    await first.query(`SELECT public.${MEMBER}_invitation_issue($1, $2)`, [
+      ids["pending@A"],
+      secret.hash,
+    ])
+    await first.query("COMMIT")
+  }, 120_000)
+
+  afterAll(async () => {
+    for (const c of [first, second]) {
+      await c?.query("ROLLBACK").catch(() => undefined)
+      await c?.end()
+    }
+    await observer?.end()
+    await db.drop()
+  }, 60_000)
+
+  it("an acceptance waits for a command holding the last free seat and is refused on COMMIT", async () => {
+    const pid = (
+      await second.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")
+    ).rows[0]!.pid
+    // T1: команда призначає `OrgCapped` вже наявному учаснику — останнє місце
+    const id = randomUUID()
+    await begin(first, "root", {
+      action: "administerRights",
+      object: ASSIGNMENTS,
+      root: id,
+    })
+    await first.query(
+      `INSERT INTO public.${ASSIGNMENTS} (id, org_id, subject, archetype) VALUES ($1, $2, $3, $4)`,
+      [id, ids.A, ids["one@A"], ORG_CAPPED_ID]
+    )
+    // T2: прийняття без `await` — мусить стати на замок T1
+    const pending = (async () => {
+      await begin(second, "invitee")
+      return second.query("SELECT simetra.invitation_accept($1) AS r", [
+        secret.hash,
+      ])
+    })()
+    let outcome: unknown
+    try {
+      await waitForLock(observer, pid)
+      await first.query("COMMIT")
+      const accepted = await pending
+      expect(accepted.rows[0]!.r).toMatchObject({ outcome: "accepted" })
+      await second.query("COMMIT")
+      outcome = "committed"
+    } catch (error) {
+      if (!(error instanceof pg.DatabaseError)) throw error
+      outcome = {
+        code: error.code,
+        message: error.message,
+        detail: error.detail,
+      }
+    } finally {
+      // Шлях збою: друга сесія не висить на замку першої після тесту
+      await first.query("ROLLBACK").catch(() => undefined)
+      await pending.catch(() => undefined)
+      await second.query("ROLLBACK").catch(() => undefined)
+    }
+    expect(outcome).toEqual({
+      code: "42501",
+      message: "command.forbidden",
+      detail: "max-holders",
+    })
+    // T1 закомічено: відмова — від COMMIT прийняття, а не від COMMIT команди.
+    expect(
+      (
+        await observer.query(
+          `SELECT subject FROM public.${ASSIGNMENTS} WHERE id = $1`,
+          [id]
+        )
+      ).rows
+    ).toEqual([{ subject: ids["one@A"] }])
+    expect(
+      (
+        await observer.query(
+          `SELECT user_id FROM public.${MEMBER} WHERE id = $1`,
+          [ids["pending@A"]]
+        )
+      ).rows
+    ).toEqual([{ user_id: null }])
+  }, 30_000)
 })

@@ -46,6 +46,7 @@ export const COMMAND_CORE_ERRORS = {
     deltaDomain: "delta-domain",
     roleInUse: "role-in-use",
     lastFullAccess: "last-full-access",
+    maxHolders: "max-holders",
   },
   // Видача запрошення (спека запрошень §4): рядок учасника вже не очікує —
   // користувач заповнений чи рядок позначено. Свій `MESSAGE` під `P0001`:

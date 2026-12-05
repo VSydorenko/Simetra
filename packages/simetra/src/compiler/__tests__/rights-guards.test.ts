@@ -18,16 +18,23 @@ import { hasEmptySearchPath, routineLanguage } from "../sql/closed-forms"
 import { loadSqlParser } from "../sql/parse"
 import type { SqlUnit } from "../sql/units"
 import {
+  GLOBAL_CAPPED_ID,
+  ORG_CAPPED_ID,
+  ORG_CAPPED_PAIR_ID,
   ORG_KIND_ID,
+  PROJECT_CAPPED_ID,
   PROJECT_FILE,
   PROJECT_ID,
+  ROLE_FILE,
   adoptedMembership,
+  cappedRoles,
   adoptedRegionRelation,
   compileRights,
   membersSource,
   policyDomain,
   rootCreationDomain,
   singleTenantRights,
+  without,
   withRoles,
   writeRoles,
 } from "./fixtures/rights"
@@ -1888,5 +1895,184 @@ describe("rights guards of root creation", () => {
       schema: "simetra",
       name: "rights_tx_root_marker",
     })
+  })
+})
+
+describe("rights guard maxHolders", () => {
+  let capped: CompiledModel
+  beforeAll(async () => {
+    const result = await compileRights(
+      policyDomain(writeRoles(), cappedRoles())
+    )
+    expectClean(result)
+    capped = result.model!
+  })
+
+  const MAX = (sql: string) => `SELECT 'max-holders'::text, ${sql}`
+  /** Гілки ключа `max-holders` вставки черги. */
+  const maxArms = (insert: QueueInsert["InsertStmt"]) =>
+    arms(
+      insert.selectStmt.SelectStmt.fromClause[0]!.RangeSubselect.subquery
+        .SelectStmt
+    ).filter((arm) =>
+      isDeepStrictEqual(
+        arm.targetList[0]!.ResTarget.val,
+        expr("'max-holders'::text")
+      )
+    )
+  const queueOf = (model: CompiledModel, table: string, label: string) =>
+    queueInserts(fnOf(model, table, label).sql)
+  /** Перевірки межі: умова й ланцюг обгорток до верху тіла. */
+  function maxChecks(sql: string) {
+    const body = bodyShape(sql)
+    return body.flatMap((s, i) => {
+      if (
+        s.type !== "raise" ||
+        !isDeepStrictEqual(detailOf(s), tree("SELECT 'max-holders'"))
+      )
+        return []
+      const count = enclosing(body, i)
+      const wrappers: unknown[][] = []
+      for (let at = body.indexOf(count); body[at]!.depth > 0;) {
+        const outer = enclosing(body, at)
+        wrappers.push(outer.expressions.map((e) => e.tree))
+        at = body.indexOf(outer)
+      }
+      return [{ count: count.expressions[0]!.tree, wrappers }]
+    })
+  }
+
+  it("has no maxHolders key or check without a capped role on the level", async () => {
+    for (const fn of guards(domain))
+      expect(fn.sql, fn.identity).not.toContain("max-holders")
+    // Обмежена роль лише рівня скоупу: глобальний рівень ні ключа, ні
+    // перевірки не має.
+    const result = await compileRights(
+      policyDomain(
+        writeRoles(),
+        cappedRoles(),
+        without(ROLE_FILE("GlobalCapped"))
+      )
+    )
+    expectClean(result)
+    for (const operation of OPERATIONS)
+      expect(
+        maxArms(
+          queueOf(result.model!, "global_role_assignments", "simetra_rights")[
+            OPERATIONS.indexOf(operation)
+          ]!
+        )
+      ).toEqual([])
+    expect(maxChecks(unit(result.model!, CHECK).sql)).toHaveLength(1)
+  })
+
+  it.each([
+    {
+      table: "org_role_assignments",
+      scope: "r.org_id",
+      level: ORG,
+      roles: [ORG_CAPPED_ID, ORG_CAPPED_PAIR_ID, PROJECT_CAPPED_ID],
+      sameScope: " AND o.org_id IS NOT DISTINCT FROM r.org_id",
+      container: ` || CASE WHEN r.archetype IN ('${PROJECT_CAPPED_ID}'::uuid) THEN coalesce(r.container::text, '') ELSE '' END`,
+    },
+    {
+      table: "global_role_assignments",
+      scope: ZERO,
+      level: ZERO,
+      roles: [GLOBAL_CAPPED_ID],
+      sameScope: "",
+      container: "",
+    },
+  ])(
+    "queues the role and new level value of a row that became an effective direct capped holder ($table)",
+    ({ table, scope, level, roles, sameScope, container }) => {
+      const [insert, update, remove] = queueOf(capped, table, "simetra_rights")
+      const holder = (alias: string) =>
+        `${alias}.custom_role IS NULL AND NOT ${alias}.deletion_mark`
+      const ids = roles.map((id) => `'${id}'::uuid`).join(", ")
+      // Ключ — роль і значення рівня рядка: скоуп, а для контейнерної ролі
+      // ще й контейнер.
+      const arm = `${MAX(`md5(r.archetype::text || ${scope}::text${container})::uuid, ${level}, ${scope}, 0`)} FROM new_rows r WHERE ${holder("r")} AND r.archetype IN (${ids})`
+      expect(maxArms(insert!)).toEqual([select(arm)])
+      // Той самий носій до зміни ключа не ставить: значення рівня понад
+      // межу лишається виправним (зняття, позначка, незмінений носій).
+      expect(maxArms(update!)).toEqual([
+        select(
+          `${arm} AND NOT EXISTS (SELECT 1 FROM old_rows o WHERE o.id IS NOT DISTINCT FROM r.id AND o.archetype IS NOT DISTINCT FROM r.archetype AND o.subject IS NOT DISTINCT FROM r.subject AND o.container IS NOT DISTINCT FROM r.container${sameScope} AND ${holder("o")})`
+        ),
+      ])
+      expect(maxArms(remove!)).toEqual([])
+    }
+  )
+
+  it("queues each capped role the member holds directly in the new scope when a membership row gets or changes its user or scope", () => {
+    const inserts = OPERATIONS.map(
+      (o) =>
+        queueOf(
+          capped,
+          "org_member",
+          `simetra_rights_members_${o.toLowerCase()}`
+        )[0]!
+    )
+    expect(inserts.map((insert) => maxArms(insert))).toEqual([
+      // Нове членство призначень ще не має: повторну вставку id з
+      // призначеннями відхиляє тригер членства.
+      [],
+      // Лише ролі з межею, які член має прямим дієвим призначенням у новому
+      // скоупі: член без обмеженої ролі ключа не ставить.
+      [
+        select(
+          `SELECT 'max-holders'::text AS kind, md5(a.archetype::text || n.org_id::text || CASE WHEN a.archetype IN ('${PROJECT_CAPPED_ID}'::uuid) THEN coalesce(a.container::text, '') ELSE '' END)::uuid AS key, ${ORG} AS scope_kind_id, n.org_id AS scope, 0 AS image FROM old_rows o JOIN new_rows n ON n.id = o.id JOIN public.org_role_assignments a ON a.subject = n.id AND a.org_id = n.org_id AND a.custom_role IS NULL AND NOT a.deletion_mark AND a.archetype IN ('${ORG_CAPPED_ID}'::uuid, '${ORG_CAPPED_PAIR_ID}'::uuid, '${PROJECT_CAPPED_ID}'::uuid) WHERE n.user_id IS NOT NULL AND (o.user_id IS DISTINCT FROM n.user_id OR o.org_id IS DISTINCT FROM n.org_id)`
+        ),
+      ],
+      [],
+    ])
+  })
+
+  it("counts distinct effective holders of the key's role on its level value on COMMIT, in maintenance mode too", () => {
+    const count = (
+      assignments: string,
+      scope: string,
+      actor: string,
+      join: string,
+      limits: string,
+      container: string
+    ) =>
+      tree(
+        `SELECT EXISTS (SELECT 1 FROM (SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype, a.container AS container FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL) h JOIN (VALUES ${limits}) l(role_id, max_holders, by_container) ON l.role_id = h.archetype WHERE h.scope = v_pending.scope AND md5(l.role_id::text || v_pending.scope::text${container})::uuid = v_pending.key GROUP BY l.max_holders HAVING count(DISTINCT h.actor) > l.max_holders)`
+      )
+    const kind = tree("SELECT v_pending.kind = 'max-holders'")
+    const checks = maxChecks(unit(capped, CHECK).sql)
+    expect(checks.map((check) => check.count)).toEqual([
+      count(
+        "global_role_assignments",
+        ZERO,
+        "a.subject",
+        "JOIN public.users u ON u.id = a.subject AND NOT u.invalid",
+        `('${GLOBAL_CAPPED_ID}'::uuid, 1, false)`,
+        ""
+      ),
+      count(
+        "org_role_assignments",
+        "a.org_id",
+        "m.user_id",
+        `JOIN public.org_member m ON m.id = a.subject AND m.org_id = a.org_id ${VALID_USER}`,
+        `('${ORG_CAPPED_ID}'::uuid, 1, false), ('${ORG_CAPPED_PAIR_ID}'::uuid, 2, false), ('${PROJECT_CAPPED_ID}'::uuid, 1, true)`,
+        " || CASE WHEN l.by_container THEN coalesce(h.container::text, '') ELSE '' END"
+      ),
+    ])
+    for (const [i, level] of [ZERO, ORG].entries()) {
+      const { wrappers } = checks[i]!
+      // Пряма гілка ключа рівня, без кореня й без гейту режиму
+      // обслуговування: межу не обходить жоден шлях запису.
+      expect(wrappers[0]).toContainEqual(kind)
+      expect(wrappers[1]).toEqual([
+        tree(`SELECT v_pending.scope_kind_id = ${level}`),
+      ])
+      expect(contains(wrappers, expr("v_pending.maintenance"))).toBe(false)
+    }
+    // Підрахунок — лише на COMMIT: оператор бачив би проміжний стан.
+    for (const fn of guards(capped).filter((u) => u.identity !== CHECK))
+      expect(fn.sql, fn.identity).not.toContain("HAVING")
   })
 })
