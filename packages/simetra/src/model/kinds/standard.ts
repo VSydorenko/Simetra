@@ -771,6 +771,21 @@ export function periodColumn(): StandardColumnDef {
 }
 
 /**
+ * Вид руху регістра залишків: прихід додає ресурс до залишку, витрата —
+ * віднімає; тригер підсумків (T1) бере його з реєстру, а не літералом.
+ */
+export function movementTypeColumn(): StandardColumnDef {
+  return {
+    logicalName: "movementType",
+    physicalName: "movement_type",
+    type: { type: "Text" },
+    notNull: true,
+    check: "movement_type IN ('Receipt', 'Expense')",
+    title: { uk: "Вид руху", en: "Movement type" },
+  }
+}
+
+/**
  * Місяць обороту в похідній таблиці регістра: перший день місяця за поясом
  * проєкту (`truncatedPeriodExpression`), тож тип — `date`, а не момент.
  */
