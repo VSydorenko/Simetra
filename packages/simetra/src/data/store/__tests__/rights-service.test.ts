@@ -268,6 +268,8 @@ describe("the rights requirement after a root create settles (§9.3, Р-338-11, 
       now: () => Date.now(),
       limits: { revalidateIntervalMs: I },
       rightsSnapshot: true,
+      // Власний запис фейк відповідає лише з епохою версій.
+      epoch: "e".repeat(64),
       objects: [orgRoot, orgMember],
       server: (fake) => ({
         read: (items) => fake.server.read(items),
@@ -296,8 +298,9 @@ describe("the rights requirement after a root create settles (§9.3, Р-338-11, 
     rightsState(h).requirements.find((r) => r.kind === "rights-unconfirmed")
 
   const createRoot = async (h: Opened) => {
-    await h.core.create(ORG, {}).settled
+    const result = await h.core.create(ORG, {}).settled
     await settle()
+    return result
   }
 
   it.each([
@@ -311,7 +314,8 @@ describe("the rights requirement after a root create settles (§9.3, Р-338-11, 
       h.port.refuse = refuse
       h.fake.holdRights = true
       const reads = h.fake.rightsReads.length
-      await createRoot(h)
+      const result = await createRoot(h)
+      expect(result.ok).toBe(refuse === undefined)
       // Без руху годинника: читання дала вимога, а не строк знімка.
       expect(h.fake.rightsReads).toHaveLength(reads + 1)
       expect(requirement(h)).toMatchObject({ attempt: 0 })
@@ -330,7 +334,7 @@ describe("the rights requirement after a root create settles (§9.3, Р-338-11, 
     expect(requirement(h)).toBeUndefined()
   })
 
-  it("a failed read is retried after 500, 1000 and 2000 ms; past the budget the next service point lifts it", async () => {
+  it("a failed read is retried after 500, 1000 and 2000 ms; past the budget the interval read lifts it", async () => {
     const h = await opened()
     h.fake.rightsError = { code: "command.unavailable" }
     const reads = h.fake.rightsReads.length
@@ -348,16 +352,15 @@ describe("the rights requirement after a root create settles (§9.3, Р-338-11, 
       await advance(1)
       expect(h.fake.rightsReads).toHaveLength(reads + attempt + 1)
     }
-    // Бюджет вичерпано: вимога стоїть без власного строку до службової точки.
+    // Бюджет вичерпано: вимога стоїть без власного строку, строк знімка —
+    // лише інтервал від останньої відправки.
+    const sentAt = Date.now()
     expect(requirement(h)).toMatchObject({ attempt: 3 })
+    expect(rightsState(h).due).toBe(sentAt + I)
     await advance(10_000)
     expect(h.fake.rightsReads).toHaveLength(reads + 4)
     h.fake.rightsError = undefined
-    expect(rightsState(h).due).toBeUndefined()
-    // Наступна службова точка — `resume()`: вона шле частину `rights`.
-    h.core.suspend()
-    h.core.resume()
-    await settle()
+    await advance(I - 10_000)
     expect(h.fake.rightsReads).toHaveLength(reads + 5)
     expect(requirement(h)).toBeUndefined()
   })
