@@ -58,7 +58,11 @@ export interface DataWriter {
    * `run`, and the confirmed row then appears once, first, in every live
    * `full` and `window` view of the object whose filter accepts it — unless
    * its scope was purged or lost to the rights since the call; then it shows
-   * nowhere and `settled` carries `rows: [undefined]`. A refusal
+   * nowhere and `settled` carries `rows: [undefined]`; so does an answer of
+   * another row version epoch than the session's (also while no read has
+   * given one yet) — the row appears with the next load or `refresh()`. A
+   * view with `include` shows the row's references as `null` until its next
+   * re-read. A refusal
    * leaves the mutation in the journal with its state and actions. Throws
    * synchronously only for a caller error: `TypeError` for a name outside the
    * catalog or for `creatorMember` on an object that is not a scope root with

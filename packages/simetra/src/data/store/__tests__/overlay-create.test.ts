@@ -14,6 +14,7 @@ import {
 } from "../../../model/runtime/__tests__/entries"
 import { createWriter } from "../../data-writer"
 import { coreInternals, type CoreSession } from "../core"
+import { statusSourceOf } from "../mutation-status"
 import { QUIET_MS, REJOIN_JITTER_MS } from "../receiver"
 import type { ServerPort } from "../source"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
@@ -33,6 +34,7 @@ import {
   isCard,
   isKeys,
   key,
+  keysOf,
   org,
   orgMember,
   readsOf,
@@ -83,6 +85,7 @@ function grant(fake: FakeSource, snapshot: RightsSnapshot) {
 const taskR: CatalogEntry = { ...task, rights: catalogRights() }
 const orgRoot: CatalogEntry = {
   ...org,
+  rootCreate: true,
   creatorMembership: orgMember.id,
   rights: catalogRights({ root: {} }),
 }
@@ -165,9 +168,9 @@ const full = (where?: Values): ViewSpec => ({
 const window: ViewSpec = { kind: "window", object: TASK, orderBy: [] }
 
 /** Rights snapshot applied, two tasks seeded, the views mounted and loaded. */
-async function opened(h: Harness, specs: readonly ViewSpec[]) {
+async function opened(h: Harness, specs: readonly ViewSpec[], rows = 2) {
   h.core.requestRights()
-  seed(h.fake, 1, 2)
+  seed(h.fake, 1, rows)
   const views = specs.map((spec) => {
     const handle = h.core.view(spec)
     return { handle, ...watch(handle) }
@@ -229,6 +232,40 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(all!.handle.getSnapshot().hasNewRows).toBe(false)
     expect(other!.handle.getSnapshot()).toBe(before)
     expect(rowsOf(h.core).get(id)?.owners).toBe(2)
+  })
+
+  describe("a sorted view takes the own row first as in place (§6.5)", () => {
+    const byTitle = [{ attribute: "title", direction: "asc" as const }]
+    const sorted: readonly [string, ViewSpec][] = [
+      ["full", { kind: "full", object: TASK, orderBy: byTitle }],
+      ["window", { kind: "window", object: TASK, orderBy: byTitle }],
+    ]
+    // `t0` стає першим і за порядком, `zz` — лише як власне створення.
+    it.each(
+      sorted.flatMap(([name, spec]) =>
+        ["t0", "zz"].map((title) => [name, title, spec] as const)
+      )
+    )(
+      "%s, own title %s: a system re-read gives no needsRefresh; a foreign move of a sort field still does",
+      async (_, title, spec) => {
+        const h = harness({ limits: { windowPage: 2 } })
+        const [view] = await opened(h, [spec], 4)
+        const result = await value(h.core.create(TASK, { org: S, title }))
+        const id = result.ok ? result.rows[0]!.key : ""
+        await h.core.revalidate(TASK, { visibleOnly: false })
+        await settle()
+        let snapshot = view!.handle.getSnapshot()
+        expect(keysIn(snapshot.rows)[0]).toBe(id)
+        expect(snapshot.needsRefresh).toBe(false)
+        expect(snapshot.hasNewRows).toBe(false)
+        // Контроль: чужа зміна поля сортування рядка складу — `needsRefresh`.
+        h.fake.edit(TASK, key(1), { title: "zzz" })
+        await h.core.revalidate(TASK, { visibleOnly: false })
+        await settle()
+        snapshot = view!.handle.getSnapshot()
+        expect(snapshot.needsRefresh).toBe(true)
+      }
+    )
   })
 
   it("a system re-read after the settle keeps the row once and first, without hasNewRows", async () => {
@@ -353,6 +390,25 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(rowsOf(h.core).get(entry!.key)).toBeUndefined()
   })
 
+  it("unknown re-reads the client id by key (§7.3), writing nothing", async () => {
+    const h = harness()
+    await opened(h, [full()])
+    h.port.refuse = { code: "command.unavailable" }
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    const result = await value(m)
+    await settle()
+    expect(result.ok).toBe(false)
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    const byKey = readsOf(h.fake, TASK).filter(
+      (r) =>
+        keysOf(r.query).includes(id) ||
+        (r.query !== undefined && "id" in r.query && r.query.id === id)
+    )
+    expect(byKey).toHaveLength(1)
+    expect(h.inspect.mutations()).toMatchObject([{ state: "unknown" }])
+    expect(rowsOf(h.core).get(id)).toBeUndefined()
+  })
+
   it("throws a TypeError for creatorMember on an object that is not a root with a creator", () => {
     const h = harness()
     expect(() =>
@@ -416,6 +472,23 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
       ).toHaveLength(reads)
     }
   )
+
+  it("a purge of another root's pair keeps the values of a root create in flight: retry after a refusal", async () => {
+    const h = harness()
+    await opened(h, [rootFull])
+    h.port.hold = true
+    const m = h.core.create(ORG, {})
+    await settle()
+    h.core.commit((w) => w.purge(ORG, { scope: T }), h.core.token())
+    h.port.refuse = { code: "command.busy" }
+    h.port.release()
+    await value(m)
+    await settle()
+    expect(h.inspect.mutations()).toMatchObject([
+      { state: "failed", erased: false },
+    ])
+    expect(statusSourceOf(m)!.status().retry).toBeTypeOf("function")
+  })
 
   it("takes creatorMember only from a root with a creator", () => {
     const h = harness()

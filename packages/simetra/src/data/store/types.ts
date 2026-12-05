@@ -540,33 +540,24 @@ export interface Writer {
    * owner is not returned unless its `epoch` differs from the session's
    * (nothing to write — the answer row stands), nor is a row older than the
    * stored one (the store holds a newer confirmed version).
+   *
+   * `created` — the rows of an own `create` (P4-B spec §7.1): a key without
+   * an entry is inserted by the same judgement with `readEpoch` the start of
+   * the attempt, so a pair purged or denied by the rights after the start —
+   * also a tombstone evicted since (the horizon) or a `hide` of the key —
+   * keeps the row out of the store and every view, and so does another
+   * epoch; such a key is returned and nothing re-reads it. An inserted row
+   * becomes, once and first, part of every live `full` and `window` view of
+   * the object whose local filter accepts it, and those views own it (§6.5
+   * stability rule, invariant 19); with no accepting view it is not kept.
    */
   writeBack(
     object: ObjectName,
     rows: readonly ServerRow[],
     epoch: string,
-    readEpoch: number
+    readEpoch: number,
+    options?: { readonly created?: boolean }
   ): readonly Key[]
-  /**
-   * Writes the row of an own `create` result (P4-B spec §7.1), and only the
-   * journal calls it, in the `commit` that settles the attempt. `readEpoch`
-   * is the start of the attempt: a key or pair tombstone newer than it — the
-   * pair purged or denied by the rights after the start — rejects the row,
-   * and it reaches neither the store nor a view (`"rejected"`); so does a
-   * mark the start cannot rule out (an evicted tombstone, a `hide` of the
-   * key, a newer known version). Otherwise
-   * the row becomes, once and first, part of the composition of every live
-   * `full` and `window` view of the object whose local filter accepts it;
-   * those views own it (§6.5 stability rule, invariant 19). No accepting
-   * view, or `epoch` other than the session's current one (versions of
-   * different epochs do not compare) — nothing is written (`"unplaced"`).
-   */
-  writeCreated(
-    object: ObjectName,
-    row: ServerRow,
-    epoch: string,
-    readEpoch: number
-  ): "placed" | "unplaced" | "rejected"
   /**
    * Hides the values of the keys (rights, the eviction horizon): the only
    * entry point of rights narrowing. The values return only

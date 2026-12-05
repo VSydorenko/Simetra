@@ -398,9 +398,10 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
         ctx.purges.set(o.name, (ctx.purges.get(o.name) ?? 0) + 1)
     },
 
-    writeBack(object, rows, epoch, readEpoch) {
+    writeBack(object, rows, epoch, readEpoch, options) {
       scope.assert()
       const o = ctx.objectOf(object)
+      const created = options?.created === true
       const skipped: Key[] = []
       for (const row of rows) {
         // Епоха рядка — епоха результату `run`, а не епоха читання; вона
@@ -408,39 +409,15 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
         const result = o.rows.writeBack(
           scope,
           { ...row, versionEpoch: effectiveEpoch(epoch, row.versionEpoch) },
-          readEpoch
+          readEpoch,
+          created
         )
-        if (result === "skipped") skipped.push(row.key)
+        if (result === "skipped" || (created && result === "older"))
+          skipped.push(row.key)
         else if (result === "written") rowViews.touch(o.name, row.key)
+        else if (result === "inserted") placeCreated(ctx, scope, o, row)
       }
       return skipped
-    },
-
-    writeCreated(object, row, epoch, readEpoch) {
-      scope.assert()
-      const o = ctx.objectOf(object)
-      if (epoch !== ctx.session.versions.current()) return "unplaced"
-      const written = {
-        ...row,
-        versionEpoch: effectiveEpoch(epoch, row.versionEpoch),
-      }
-      // Суд «поховано з початку» — той самий `put`, що й у читання, з епохою
-      // старту спроби: пара, прибрана чи заборонена знімком прав після
-      // старту, рядка не отримує (І12). Позначка, якої старт спроби не
-      // виключає (витіснений надгробок ключа чи пари, `hide` ключа, новіша
-      // відома версія), — теж: читання сховало б значення до перечитування, а
-      // власний рядок без власника просто лишає склад (`sweep`).
-      if (ctx.ops.put(scope, o, written, readEpoch, false) !== "written")
-        return "rejected"
-      const views = subsetsOf(ctx, o).filter(
-        (s) =>
-          (s.form.spec.kind === "full" || s.form.spec.kind === "window") &&
-          s.form.test(row.values)
-      )
-      // Без вигляду-власника рядок у сховищі не лишається (`sweep` цього ж
-      // `commit`).
-      for (const s of views) placeFirst(ctx, scope, s, row.key)
-      return views.length === 0 ? "unplaced" : "placed"
     },
 
     hide(object, keys) {
@@ -556,6 +533,27 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
 }
 
 /**
+ * Вставлений рядок власного створення стає першим у складі кожного живого
+ * вигляду `full`/`window`, чий локальний фільтр його приймає (§6.5); без
+ * такого вигляду рядок у сховищі не лишається.
+ */
+function placeCreated(
+  ctx: WriterContext,
+  scope: Scope,
+  o: ObjectState,
+  row: ServerRow
+) {
+  const views = subsetsOf(ctx, o).filter(
+    (s) =>
+      (s.form.spec.kind === "full" || s.form.spec.kind === "window") &&
+      s.form.test(row.values)
+  )
+  for (const s of views) placeFirst(ctx, scope, s, row.key)
+  if (views.length === 0) o.rows.disown(scope, row.key)
+  else ctx.rowViews.touch(o.name, row.key)
+}
+
+/**
  * Власне створення в складі вигляду (§6.5 правило стабільності): рядок стає
  * першим один раз — ключ, що вже в складі, місця не змінює. Вікно (і `full`
  * понад межу) тримає склад сторінками: ключ лягає на початок першої, без
@@ -567,6 +565,7 @@ function placeFirst(ctx: WriterContext, scope: Scope, s: Subset, key: Key) {
     s.owned = new Set([...s.owned, key])
   }
   if (s.layoutSet.has(key)) return
+  s.placed = new Set([...s.placed, key])
   const window = s.window
   if (window === undefined) {
     s.layout = [key, ...s.layout]
@@ -708,6 +707,8 @@ function outOfPlace(s: Subset): boolean {
     const values = e === undefined ? undefined : visibleRow(e)
     if (values === undefined) continue
     if (!form.test(values)) return true
+    // Власне створення стоїть першим не за порядком (§6.5): на місці.
+    if (s.placed.has(key)) continue
     // Вікно понад межу тримає серверний порядок: локальний компаратор міг
     // би розійтися з ним у колації.
     if (form.compare !== undefined && !s.truncated && prev !== undefined) {
@@ -861,7 +862,8 @@ async function readFullAgain(
     if (banners && fresh) s.hasNewRows = true
     if (
       banners &&
-      (outOfPlace(s) || [...moved].some((key) => s.layoutSet.has(key)))
+      (outOfPlace(s) ||
+        [...moved].some((key) => s.layoutSet.has(key) && !s.placed.has(key)))
     )
       s.needsRefresh = true
     rebuildLayout(ctx, s)
@@ -1001,7 +1003,8 @@ async function readWindowAgain(
         continue
       }
       ctx.ops.put(scope, o, row, startEpoch, false)
-      if (!inPlace(row)) needsRefresh = true
+      // Власне створення стоїть першим не за порядком (§6.5): на місці.
+      if (!inPlace(row) && !s.placed.has(key)) needsRefresh = true
     }
     if (included !== undefined)
       applyIncluded(ctx, scope, s, included, startEpoch, true)

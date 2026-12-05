@@ -265,7 +265,9 @@ export async function fetchPage(
  * lower bound, all of them in one call of the source per round, `pageSize`
  * rows each. `known` gives the `known` of a page from its own keys (§6.7): a
  * row the core still holds comes back as a marker, resolved to the held row
- * (`ServerRow.marker`). A page cut by the response budget (`more`) goes on
+ * (`ServerRow.marker`). A page that holds more keys than `pageSize` (an own
+ * `create` put first, §6.5) reads as many rows as it holds, so the rows it
+ * pushed past the page stay read in place. A page cut by the response budget (`more`) goes on
  * from its last row in the next round. The rows come per page, in the order
  * of `pages`; a `from` page starts strictly after its cursor, the cursor row
  * is the caller's to confirm. `undefined` once `token` is invalid.
@@ -286,6 +288,7 @@ export async function rereadPages(
   const orderBy = spec.orderBy ?? []
   const keyName = o.entry.keyName
   const rows: ServerRow[][] = pages.map(() => [])
+  const sizes = pages.map(({ keys }) => Math.max(pageSize, keys.length))
   const cursors: (WindowCursor | undefined)[] = pages.map(({ lower }) =>
     lower.kind === "start" ? undefined : lower.cursor
   )
@@ -301,7 +304,7 @@ export async function rereadPages(
             form,
             "after",
             cursors[i],
-            pageSize - rows[i]!.length
+            sizes[i]! - rows[i]!.length
           ),
           ...(snapshot === undefined ? {} : { known: snapshot.known }),
         }
@@ -322,7 +325,7 @@ export async function rereadPages(
       if (
         tail !== undefined &&
         item.rows.more === true &&
-        rows[i]!.length < pageSize
+        rows[i]!.length < sizes[i]!
       ) {
         cursors[i] = cursorOf(orderBy, keyName, tail.values)
         next.push(i)

@@ -31,7 +31,7 @@ import {
   fieldInfoOf,
   filterCollator,
 } from "../filter"
-import { isScopeRoot, scopeOf } from "../object-store"
+import { scopeOf } from "../object-store"
 import type { ServerFunctionAdapter } from "../../adapter"
 import type {
   CoreSource,
@@ -130,8 +130,8 @@ export interface FakeSource {
   readonly adapter: ServerFunctionAdapter
   /**
    * The server port of the core: `run` serves one `create` or `update`. A
-   * `create` takes the client's id, and a scope kind root (`isScopeRoot`)
-   * none: the server generates it (P4 spec §6.13); `creatorMember` is
+   * `create` takes the client's id, and a scope kind root with
+   * `rootCreate` none: the server generates it (P4 spec §6.13); `creatorMember` is
    * accepted, no membership row is modelled. An `update` with
    * `expectedValues` is CAS by fields (ADR-0096): the version is not
    * compared, a changed field that differs from the stored one is
@@ -607,7 +607,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
    */
   const runCreate = (op: Extract<Operation, { action: "create" }>) => {
     const entry = entryOf(op.object)
-    const root = isScopeRoot(entry)
+    const root = entry.rootCreate === true
     if (root === (op.id !== undefined))
       throw new CommandFailure({ code: "command.invalid", path: "id" })
     const id = op.id ?? crypto.randomUUID()

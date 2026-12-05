@@ -1377,6 +1377,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       atEnd: form.spec.kind === "full",
       window: form.spec.kind === "window" ? EMPTY_WINDOW : undefined,
       paging: new Map(),
+      placed: new Set(),
       waiters: [],
       snapshotRevision: undefined,
       // Знімок без утримання — той самий LOADING: перша підписка не дає

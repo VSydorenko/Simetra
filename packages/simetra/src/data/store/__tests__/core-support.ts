@@ -66,7 +66,7 @@ export const orgMember: CatalogEntry = catalogEntry({
 /** The catalog with a root that has a creator (`creatorMember`, P4 §6.13). */
 export const ROOT_OBJECTS = [
   task,
-  { ...org, creatorMembership: MEMBERSHIP_ID },
+  { ...org, rootCreate: true as const, creatorMembership: MEMBERSHIP_ID },
   orgMember,
 ]
 

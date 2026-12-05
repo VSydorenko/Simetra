@@ -1192,8 +1192,6 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "гідратація: знімок судить власну епоху одним `acceptEpoch`, проходу в нього немає (Р-SK2-1)",
   "writer.ts::apply accept":
     "внутрішня брама `Writer.apply`, яку лишає §3 (SK-5 дає єдину форму брами): приймач гейтить двічі",
-  "writer.ts::writeCreated write":
-    "рядок відповіді власного `create` (`Writer.writeCreated`, лише з журналу в `commit` осідання): результат `run`, а не відповідь читання; суд «поховано з початку» — той самий `put` з епохою старту спроби (П4-B §7.1)",
 }
 
 function realProgram() {

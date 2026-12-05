@@ -20,7 +20,6 @@ import {
 import type { ObjectState } from "./forms"
 import {
   epochProves,
-  isScopeRoot,
   lazyFieldStale,
   rowConfirmed,
   scopeFieldOf,
@@ -558,6 +557,18 @@ export function createOverlay(deps: {
       error: new DataError(code),
     })
 
+  /**
+   * The refusal of a new mutation (`update`, `create`) by the write state
+   * before the journal (§7.1): the close reason of a closed core, else
+   * `data.journal-full`; `undefined` — admitted.
+   */
+  const refusedNew = (admitted: WriteAnswer): Mutation | undefined => {
+    if (admitted.answer !== "refuse") return undefined
+    return admitted.condition === "closed"
+      ? closedMutation(session.closed ?? "disposed")
+      : refused("data.journal-full")
+  }
+
   const mutationOfAttempt = (attempt: Attempt): Mutation => {
     const source: MutationStatusSource = {
       status: () => statusOf(attempt),
@@ -890,12 +901,8 @@ export function createOverlay(deps: {
       return
     }
     if (entry.action === "create") {
-      const row = result.rows[0]
       const ran = commit((writer) => {
-        const shown = settleCreate(writer, entry, attempt, {
-          row,
-          epoch: result.epoch,
-        })
+        const shown = settleCreate(writer, entry, attempt, result)
         // Запис рядка й зняття мутації — одне сповіщення (§7.2, крок 3).
         drop(entry)
         attempt.resolve({ ok: true, rows: [shown] })
@@ -1027,7 +1034,7 @@ export function createOverlay(deps: {
    * Inside the `commit` that settles a `create` with any result — the one
    * place of its settle (§7.1). The answer row is written with the start
    * epoch of the attempt through the «buried since start» judgement of its
-   * pair (`Writer.writeCreated`); a refusal and `unknown` write nothing — a
+   * pair (`Writer.writeBack` with `created`); a refusal and `unknown` write nothing — a
    * root's local slot key never reaches the store. Returns the row `settled`
    * carries: none for a rejected row or an answer without one.
    */
@@ -1035,19 +1042,20 @@ export function createOverlay(deps: {
     writer: Writer,
     entry: JournalEntry,
     attempt: Attempt,
-    answer: { row: ServerRow | undefined; epoch: string } | undefined
+    answer: Extract<CoreRunResult, { ok: true }> | undefined
   ): ServerRow | undefined {
     // Корінь: тут, до write-back, стане реєстрація винятку бар'єра скоупу R
     // (§6.2, правило 4), а після нього — вимога знімка прав (§9.3).
-    const row = answer?.row
+    const row = answer?.rows[0]
     if (answer === undefined || row === undefined) return undefined
-    const written = writer.writeCreated(
+    const skipped = writer.writeBack(
       entry.object,
-      row,
+      [row],
       answer.epoch,
-      attempt.readEpoch
+      attempt.readEpoch,
+      { created: true }
     )
-    return written === "rejected" ? undefined : row
+    return skipped.length > 0 ? undefined : row
   }
 
   /**
@@ -1159,10 +1167,11 @@ export function createOverlay(deps: {
       rebase(entry, attempt, error)
       return
     }
-    // Рядка створення в сховищі немає: перечитувати нічого, а ключ слота
-    // кореня — лише адреса в журналі (§7.3: `unknown` кореня — без
-    // перечитування ключа).
-    const rereads = policy.reread && owned && entry.action === "update"
+    // Ключ створення з id клієнта перечитується, хоч рядка в сховищі й
+    // немає (§7.3); ключ слота кореня — лише адреса в журналі: id кореня
+    // невідомий, тож перечитувати нічого (§7.3, рядок `unavailable`).
+    const rereads =
+      policy.reread && !entry.root && (owned || entry.action === "create")
     // Позначку `stale-client` наступник черги мусить побачити на своєму
     // старті (відмова без транспорту), тож ключ звільняється після неї.
     const marks = policy.stale && !local
@@ -1523,9 +1532,8 @@ export function createOverlay(deps: {
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
       // сервера (`settled` з `failed`), без журналу й транспорту (§7.1).
       const admitted = judge(object, key, { fresh: sent })
-      if (admitted.answer === "refuse" && admitted.condition === "closed")
-        return closedMutation(session.closed ?? "disposed")
-      if (admitted.answer === "refuse") return refused("data.journal-full")
+      const refusal = refusedNew(admitted)
+      if (refusal !== undefined) return refusal
       const queued = admitted.answer === "queue"
       const attempt = newAttempt({
         object,
@@ -1570,7 +1578,8 @@ export function createOverlay(deps: {
 
     create(object, values, options) {
       const o = objectOf(object)
-      const root = isScopeRoot(o.entry)
+      // Ознака кореня з власним ядром створення — з каталогу (§7.1).
+      const root = o.entry.rootCreate === true
       const creatorMember = (options as Partial<CreateOptions> | undefined)
         ?.creatorMember
       // `creatorMember` поза коренем з творцем — помилка викликача (§7.1).
@@ -1594,9 +1603,8 @@ export function createOverlay(deps: {
         throw new TypeError(`create: ${object} has no such attribute`)
       const sent = Object.freeze({ ...values })
       const admitted = judge(object, key, { fresh: sent })
-      if (admitted.answer === "refuse" && admitted.condition === "closed")
-        return closedMutation(session.closed ?? "disposed")
-      if (admitted.answer === "refuse") return refused("data.journal-full")
+      const refusal = refusedNew(admitted)
+      if (refusal !== undefined) return refusal
       const shape = {
         object,
         key,
@@ -1654,9 +1662,12 @@ export function createOverlay(deps: {
       // Скоуп — факт ключа, а не запису: черга, чий хоч один запис може
       // бути в парі (скоуп спроби той самий чи невідомий), стирається вся.
       for (const queue of journal.get(object)?.values() ?? []) {
+        // `create` кореня до відповіді не належить жодній наявній парі: його
+        // скоуп — новий id кореня.
         const inPair = queue.entries.some(
           (entry) =>
             entry.values !== undefined &&
+            !entry.root &&
             (entry.attempt.scope === undefined || entry.attempt.scope === scope)
         )
         if (inPair) eraseQueue(queue)
