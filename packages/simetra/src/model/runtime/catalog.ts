@@ -5,7 +5,7 @@ import { metadataKindSchema } from "../schemas/metadata-kind"
 import { metadataRefSchema } from "../schemas/metadata-ref"
 import { storageSchema } from "../schemas/storage"
 import { DATABASE_PROVIDERS } from "../schemas/project"
-import { LOGICAL_TYPES } from "../schemas/value-type"
+import { EMPTY_VALUES, LOGICAL_TYPES } from "../schemas/value-type"
 
 /**
  * Base types a bound parameter is cast to. Без `character`: `$n::character`
@@ -97,6 +97,21 @@ export const catalogEntryAttributeSchema = z.strictObject({
    * UTF-8 bytes of its JSON wire form; Text, Json, Bytes and arrays only.
    */
   maxBytes: z.int().positive().optional(),
+  /**
+   * Початкове значення з метаданих для форми створення: скаляр чи `empty`.
+   * Заповнення `fill` (`now`, `today`, `newUuid`) тут немає: його рахує база
+   * на вставці, клієнт не підміняє її годинник.
+   */
+  defaultValue: z
+    .union([
+      z.string(),
+      z.number(),
+      z.boolean(),
+      z.strictObject({
+        empty: z.literal(EMPTY_VALUES),
+      }),
+    ])
+    .optional(),
 })
 
 /** A runtime attribute: the shared part plus the database types of T3. */
@@ -290,6 +305,13 @@ export const catalogEntrySchema = z.strictObject({
    */
   creatorMembership: z.guid().optional(),
   /**
+   * The object is a scope kind root created by its own create core (P4 spec
+   * §6.13): its `create` takes no client id — T3 generates it. Equals the
+   * presence of `operations.create.root`; a root the platform provisions
+   * (Users) has none.
+   */
+  rootCreate: z.literal(true).optional(),
+  /**
    * The kernel contract hash (P4-B spec Рд12): SHA-256 of the canonical form
    * of the entry's operations.
    */
@@ -368,6 +390,16 @@ export const runtimeObjectSchema = catalogEntrySchema
     // Спільна частина несе довідник членства без `operations` (клієнтський
     // каталог), тож обидва факти мусять збігатися, інакше клієнт мапив би
     // `creatorMember` не тим довідником, що його перевіряє ядро.
+    if (
+      (object.rootCreate === true) !==
+      (object.operations?.create?.root !== undefined)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["rootCreate"],
+        message: "rootCreate differs from operations.create.root",
+      })
+    }
     if (
       object.creatorMembership !== object.operations?.create?.root?.membership
     ) {

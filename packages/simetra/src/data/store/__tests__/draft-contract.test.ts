@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
-import type { DataWriter } from "../../data-writer"
+import { createWriter, type DataWriter } from "../../data-writer"
 import { createCore, type CoreSession } from "../core"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { createFakeSource, type FakeSource } from "../testing/fake-source"
@@ -219,7 +219,7 @@ afterEach(() => {
 
 async function opened(h: ReturnType<typeof harness>) {
   seed(h.fake, 1, 1)
-  const writer: DataWriter = { update: h.core.update }
+  const writer: DataWriter = createWriter(h.core)
   const form = new FakeForm(
     writer,
     h.core.view({ kind: "card", object: TASK, key: K })

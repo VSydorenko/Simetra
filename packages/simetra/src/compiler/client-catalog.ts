@@ -38,6 +38,7 @@ const attributeOf = (a: RuntimeAttribute): CatalogEntryAttribute => ({
   ...present("ref", a.ref),
   ...present("load", a.load),
   ...present("maxBytes", a.maxBytes),
+  ...present("defaultValue", a.defaultValue),
 })
 
 const sectionOf = (s: RuntimeSection): CatalogEntrySection => ({
@@ -67,6 +68,7 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   ...present("scopeKindId", o.scopeKindId),
   ...present("scopeColumn", o.scopeColumn),
   ...present("creatorMembership", o.creatorMembership),
+  ...present("rootCreate", o.rootCreate),
   kernelHash: o.kernelHash,
   signal: o.signal,
   ...present("publicRead", o.publicRead),

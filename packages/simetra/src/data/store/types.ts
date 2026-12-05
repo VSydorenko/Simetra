@@ -540,12 +540,23 @@ export interface Writer {
    * owner is not returned unless its `epoch` differs from the session's
    * (nothing to write — the answer row stands), nor is a row older than the
    * stored one (the store holds a newer confirmed version).
+   *
+   * `created` — the rows of an own `create` (P4-B spec §7.1): a key without
+   * an entry is inserted by the same judgement with `readEpoch` the start of
+   * the attempt, so a pair purged or denied by the rights after the start —
+   * also a tombstone evicted since (the horizon) or a `hide` of the key —
+   * keeps the row out of the store and every view, and so does another
+   * epoch; such a key is returned and nothing re-reads it. An inserted row
+   * becomes, once and first, part of every live `full` and `window` view of
+   * the object whose local filter accepts it, and those views own it (§6.5
+   * stability rule, invariant 19); with no accepting view it is not kept.
    */
   writeBack(
     object: ObjectName,
     rows: readonly ServerRow[],
     epoch: string,
-    readEpoch: number
+    readEpoch: number,
+    options?: { readonly created?: boolean }
   ): readonly Key[]
   /**
    * Hides the values of the keys (rights, the eviction horizon): the only

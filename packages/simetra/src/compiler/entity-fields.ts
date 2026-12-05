@@ -3,6 +3,7 @@ import {
   standardLogicalName,
   standardElementId,
   isObjectOrigin,
+  type DefaultValue,
   type LocalizedString,
   type LogicalType,
   type MetadataRef,
@@ -42,6 +43,8 @@ export interface ElementSource extends ValueSource {
   load?: "eager" | "lazy"
   /** Явний `maxBytes` реквізиту (Рд26); типове за типом дає `effectiveMaxBytes`. */
   maxBytes?: number
+  /** `defaultValue` з метаданих; каталог бере літерал і `empty`. */
+  defaultValue?: DefaultValue
 }
 
 /** Стандартні колонки (за логічним ім'ям у стилі проєкту) й елементи таблиці. */
