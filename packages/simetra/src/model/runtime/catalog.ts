@@ -5,7 +5,7 @@ import { metadataKindSchema } from "../schemas/metadata-kind"
 import { metadataRefSchema } from "../schemas/metadata-ref"
 import { storageSchema } from "../schemas/storage"
 import { DATABASE_PROVIDERS } from "../schemas/project"
-import { LOGICAL_TYPES } from "../schemas/value-type"
+import { EMPTY_VALUES, LOGICAL_TYPES } from "../schemas/value-type"
 
 /**
  * Base types a bound parameter is cast to. Без `character`: `$n::character`
@@ -108,7 +108,7 @@ export const catalogEntryAttributeSchema = z.strictObject({
       z.number(),
       z.boolean(),
       z.strictObject({
-        empty: z.union([z.literal(true), z.enum(["object", "array"])]),
+        empty: z.literal(EMPTY_VALUES),
       }),
     ])
     .optional(),
