@@ -44,4 +44,5 @@ export {
   type RunTemplate,
   type TestingLogins,
 } from "./run-database"
+export { startSignalStand, type SignalStand } from "./signal-stand"
 export { VIEW_SELECTORS } from "./view-selectors"
