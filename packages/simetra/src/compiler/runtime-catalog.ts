@@ -391,6 +391,10 @@ function runtimeObject(
       }
     }),
     ...(creatorMembership === undefined ? {} : { creatorMembership }),
+    // Корінь з власним ядром створення: клієнт не дає йому id (§6.13 П4).
+    ...(operations.create?.root === undefined
+      ? {}
+      : { rootCreate: true as const }),
     kernelHash: kernelHashOf(operations),
     operations,
     constraints: constraints(table, facts),

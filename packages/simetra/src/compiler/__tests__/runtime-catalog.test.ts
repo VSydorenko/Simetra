@@ -1265,6 +1265,15 @@ describe("buildRuntimeCatalog: scope root creation", () => {
     expect(object("OrgMember")).not.toHaveProperty("creatorMembership")
   })
 
+  // Клієнт не має `operations`: ознаку кореня з ядром створення дає
+  // `rootCreate` (П4-B §7.1), той самий факт, що й `operations.create.root`.
+  it("rootCreate: only a root with its own create core", () => {
+    expect(object("Organization").rootCreate).toBe(true)
+    expect(object("Branch").rootCreate).toBe(true)
+    for (const name of ["OrgMember", "OrgRoleAssignments"])
+      expect(object(name)).not.toHaveProperty("rootCreate")
+  })
+
   it("a membership catalog names its user column", () => {
     expect(object("OrgMember").membership).toEqual({ userColumn: "user_id" })
     expect(object("BranchMember").membership).toEqual({
