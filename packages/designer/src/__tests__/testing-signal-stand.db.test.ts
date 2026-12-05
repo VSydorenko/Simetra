@@ -124,14 +124,24 @@ const standContainers = async (db: RunDatabase) =>
   )
 
 /**
- * Події `create` контейнера стенда бази `db` за час `fn`: прибирання після
- * збою стирає сам контейнер, а подію — ні.
+ * Спроба старту стенда, що має відмовити: помилка й події `create` контейнера
+ * стенда бази `db` за час спроби — прибирання після збою стирає сам контейнер,
+ * а подію ні. Стенд, що всупереч очікуванню стартував, зупиняється тут же.
  */
-async function createdDuring(db: RunDatabase, fn: () => Promise<unknown>) {
+async function refusedStart(
+  db: RunDatabase,
+  options: Parameters<typeof startSignalStand>[0]
+) {
   const since = new Date(Date.now() - 1_000).toISOString()
-  await fn().catch(() => undefined)
+  let error: unknown
+  await startSignalStand(options).then(
+    (stand) => stand.stop(),
+    (e: unknown) => {
+      error = e
+    }
+  )
   const until = new Date(Date.now() + 1_000).toISOString()
-  return lines(
+  const created = lines(
     await docker([
       "events",
       "--since",
@@ -148,6 +158,7 @@ async function createdDuring(db: RunDatabase, fn: () => Promise<unknown>) {
       "{{.Actor.Attributes.name}}",
     ])
   )
+  return { error, created }
 }
 
 describe("startSignalStand", () => {
@@ -248,12 +259,11 @@ describe("startSignalStand", () => {
   it("refuses a run database without the development flag before any container is created", async () => {
     await withRunDatabase(async (db) => {
       await resetFlag(db.name)
-      let error: unknown
-      const created = await createdDuring(db, () =>
-        startSignalStand({ db, project, origin: APP_ORIGIN }).catch((e) => {
-          error = e
-        })
-      )
+      const { error, created } = await refusedStart(db, {
+        db,
+        project,
+        origin: APP_ORIGIN,
+      })
       expect(error).toMatchObject(refusal("testing.not-development"))
       expect(created).toEqual([])
       expect(await standContainers(db)).toEqual([])
@@ -265,16 +275,11 @@ describe("startSignalStand", () => {
       const remote = new URL(db.urls.signals)
       // DSN прогону несе хост параметром запиту (`runDatabaseDsn`)
       remote.searchParams.set("host", "10.255.255.1")
-      let error: unknown
-      const created = await createdDuring(db, () =>
-        startSignalStand({
-          db: { ...db, urls: { ...db.urls, signals: remote.toString() } },
-          project,
-          origin: APP_ORIGIN,
-        }).catch((e) => {
-          error = e
-        })
-      )
+      const { error, created } = await refusedStart(db, {
+        db: { ...db, urls: { ...db.urls, signals: remote.toString() } },
+        project,
+        origin: APP_ORIGIN,
+      })
       expect(error).toMatchObject(refusal("testing.not-local"))
       expect(created).toEqual([])
     })
