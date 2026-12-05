@@ -48,7 +48,6 @@ import { invitationIssueFunctionName } from "./rights/invitation-names"
 import { effectsFunctionName } from "./rights/effects-names"
 import { writesByCommand } from "./rights/facts"
 import {
-  kindLabelOf,
   mainTableIn,
   usersCatalogOf,
   type ModelStageResult,
@@ -224,21 +223,27 @@ export interface PredefinedSeedContract {
 }
 
 /**
- * Нумерація першим записом (спека П2, М21): номер призначає оболонка при
- * першому записі; лічильники й генерацію — П3. Префікса поки немає.
+ * Нумерація першим записом (нумерація §5.5): номер призначає база тригером
+ * при першому записі. Генератор тригерів і кроків плану читає лише цей
+ * контракт і фізичний знімок.
  */
 export interface NumberingContract {
   objectId: string
-  /** Мітка виду об'єкта — ключ лічильника. */
-  kindLabel: string
+  /** Ключ лічильника й реєстру: id нумератора, для неявного — id об'єкта. */
+  numeratorId: string
   /** Фізичне ім'я колонки номера чи коду. */
   column: string
-  /** Фізичне ім'я генерованої колонки періоду. */
-  periodColumn?: string
   type: NumberType
   length: number
   autonumber: boolean
   periodicity: NumberPeriodicity
+  /** Номер унікальний у межах нумератора (реєстр, а не обмеження таблиці). */
+  unique: boolean
+  /**
+   * Ім'я відмови унікальності в `constraints` каталогу рантайму й у
+   * `CONSTRAINT` помилки тригера: фізичного обмеження за ним немає.
+   */
+  uniqueName: string
   /** Таблиця має власну скоуп-колонку. */
   scoped: boolean
   assignedAt: "firstWrite"
@@ -1650,15 +1655,14 @@ function numberingContracts(
       return [
         {
           objectId: object.id ?? "",
-          kindLabel: must(kindLabelOf(object)),
+          numeratorId: spec.numeratorId,
           column: columnOf(must(def.numberingColumn)),
-          ...(spec.periodicity !== "None" && def.numberingPeriodColumn
-            ? { periodColumn: columnOf(def.numberingPeriodColumn) }
-            : {}),
           type: spec.type,
           length: spec.length,
           autonumber: spec.autonumber,
           periodicity: spec.periodicity,
+          unique: spec.unique,
+          uniqueName: makeObjectName(table.name, undefined, "number_unique"),
           scoped,
           assignedAt: "firstWrite",
         },

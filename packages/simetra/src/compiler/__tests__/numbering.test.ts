@@ -312,10 +312,12 @@ describe("effective numerator", () => {
       }),
       [INVOICE]: document("Invoice", { numerator: SHARED }),
     })
+    const orders = result.model!.objects.find((o) => o.name === "Orders")!
     expect(result.model!.contracts.numbering).toEqual([
       expect.objectContaining({
         column: "number",
-        periodColumn: "number_period",
+        // Ключ лічильника — id спільного нумератора, а не документа
+        numeratorId: orders.id,
         type: "Number",
         length: 12,
         autonumber: false,

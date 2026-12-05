@@ -10,6 +10,7 @@ import {
   customTable,
   document,
   metaFiles,
+  numerator,
   organization,
   project,
   salesDocument,
@@ -127,13 +128,15 @@ describe("numbering contract", () => {
     })
     expect(numbering).toContainEqual({
       objectId: "00000000-0000-4000-8000-000000000d01",
-      kindLabel: "invoice",
+      // Неявний нумератор: ключ лічильника — id самого об'єкта
+      numeratorId: "00000000-0000-4000-8000-000000000d01",
       column: "number",
-      periodColumn: "number_period",
       type: "String",
       length: 11,
       autonumber: true,
       periodicity: "Year",
+      unique: true,
+      uniqueName: "invoice_number_unique",
       scoped: true,
       assignedAt: "firstWrite",
     })
@@ -153,15 +156,55 @@ describe("numbering contract", () => {
     expect(numbering).toEqual([
       {
         objectId: "00000000-0000-4000-8000-000000000a01",
-        kindLabel: "a",
+        numeratorId: "00000000-0000-4000-8000-000000000a01",
         column: "code",
         type: "String",
         length: 9,
         autonumber: true,
         periodicity: "None",
+        unique: true,
+        uniqueName: "a_number_unique",
         scoped: false,
         assignedAt: "firstWrite",
       },
+    ])
+  })
+})
+
+describe("numbering contract of a shared numerator", () => {
+  it("keys the counter by the numerator, not by the object", async () => {
+    const shared = "00000000-0000-4000-8000-000000000f01"
+    const { numbering } = await contracts({
+      "project.meta.json": project(),
+      "numerators/Common/Common.meta.json": numerator("Common", {
+        id: shared,
+        numberType: "Number",
+        numberLength: 12,
+        numberPeriodicity: "None",
+        unique: false,
+        autonumber: true,
+      }),
+      "catalogs/A/A.meta.json": catalog("A", {
+        id: "00000000-0000-4000-8000-000000000a01",
+        numerator: { kind: "Numerator", name: "Common" },
+      }),
+      "catalogs/B/B.meta.json": catalog("B", {
+        id: "00000000-0000-4000-8000-000000000b02",
+        numerator: { kind: "Numerator", name: "Common" },
+      }),
+    })
+    expect(
+      numbering.map((c) => [
+        c.objectId.slice(-3),
+        c.numeratorId,
+        c.type,
+        c.length,
+        c.unique,
+        c.uniqueName,
+      ])
+    ).toEqual([
+      ["a01", shared, "Number", 12, false, "a_number_unique"],
+      ["b02", shared, "Number", 12, false, "b_number_unique"],
     ])
   })
 })
