@@ -245,35 +245,9 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      # Той самий образ стека, що й у job `db`: тег із compose-файла, мітка
-      # хеша файлів стека
-      - name: Stack image inputs
-        id: image
-        run: |
-          echo "tag=$(grep -oE 'simetra-pg/postgres:[^ ]+' docker/postgres-stack/compose.yaml | head -1)" >> "$GITHUB_OUTPUT"
-          echo "files-hash=$(node scripts/db-stack.mjs files-hash postgres)" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build postgres image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: docker/postgres-stack
-          load: true
-          push: false
-          tags: ${{ steps.image.outputs.tag }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          build-args: |
-            SIMETRA_STACK_FILES_HASH=${{ steps.image.outputs.files-hash }}
-      - name: Start postgres stack
-        run: |
-          for attempt in 1 2 3; do
-            if pnpm db:pg:start --no-build; then exit 0; fi
-            if [ "$attempt" -eq 3 ]; then break; fi
-            echo "::warning::postgres stack start failed (attempt $attempt), cleaning up and retrying"
-            node scripts/db-stack.mjs stop postgres --volumes || true
-            sleep $((attempt * 30))
-          done
-          exit 1
+      # Той самий образ стека, що й у job `db`; спільна дія — і для гейта
+      # публікації (publish-packages.yml), бо гейт там той самий
+      - uses: ./.github/actions/postgres-stack
       - name: Build packages
         run: pnpm build:packages
       - name: Packaging tests
