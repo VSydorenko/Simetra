@@ -274,7 +274,9 @@ describe("startSignalStand", () => {
     await withRunDatabase(async (db) => {
       const remote = new URL(db.urls.signals)
       // DSN прогону несе хост параметром запиту (`runDatabaseDsn`)
-      remote.searchParams.set("host", "10.255.255.1")
+      // Ім'я `.invalid` не розв'язується одразу: без ранньої перевірки хоста
+      // спроба впала б іншою помилкою, а не зависла до тайм-ауту
+      remote.searchParams.set("host", "db.example.invalid")
       const { error, created } = await refusedStart(db, {
         db: { ...db, urls: { ...db.urls, signals: remote.toString() } },
         project,
