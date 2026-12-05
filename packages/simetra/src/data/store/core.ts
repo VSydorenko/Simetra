@@ -78,7 +78,11 @@ import type {
   SettleOutcome,
 } from "./sync/vocabulary"
 import type { ObjectState } from "./forms"
-import type { ServiceTarget, StoreOps } from "./readers"
+import {
+  requireConfirmation,
+  type ServiceTarget,
+  type StoreOps,
+} from "./readers"
 import {
   REJOIN_JITTER_MS,
   createReceiver,
@@ -1184,10 +1188,10 @@ export function createCore(options: {
     }
     rights = next
     // Знятий виняток R судить повний прохід заміни нижче.
-    liftRoots()
+    const lifted = liftRoots()
     if (!defects.has("rights-no-barrier"))
       session.epochs.setBarrier(barrierOf(next))
-    replaceRights(current, next, item)
+    replaceRights(current, next, item, undefined, lifted)
     try {
       options.onRightsReplaced?.(current, next)
     } catch (error) {
@@ -1223,7 +1227,8 @@ export function createCore(options: {
     prev: RightsState | undefined,
     next: RightsState,
     item: CoreReadItem,
-    only?: ReadonlySet<string>
+    only?: ReadonlySet<string>,
+    lifted: ReadonlySet<string> = new Set()
   ) {
     rightsPassListener?.()
     const denied = deniedBy(next.snapshot)
@@ -1284,6 +1289,24 @@ export function createCore(options: {
                 rightsFactsOf(next.snapshot, o.entry)
               )
           )
+    // Читання в польоті (Р-B62-3): надгробок пари з `appliedEpoch` на
+    // скоупах виду звуженого об'єкта з обох знімків і на знятих цією заміною
+    // скоупах R, які новий знімок дозволяє; пари R у вікні винятку — ні.
+    const loads: Subset[] = []
+    for (const o of narrowed) {
+      const scopes =
+        o.entry.scopeKindId === undefined
+          ? [null]
+          : [
+              ...new Set([
+                ...[...prev!.snapshot.scopeSets, ...next.snapshot.scopeSets]
+                  .filter((x) => x.scopeKind === o.entry.scopeKindId)
+                  .map((x) => x.scope),
+                ...[...lifted].filter((r) => !denied(o.name, r)),
+              ]),
+            ]
+      buryNarrowed(o, scopes, next.appliedEpoch)
+    }
     if (judged.length > 0 || headerless.length > 0 || narrowed.length > 0) {
       session.commit(
         (scope) => {
@@ -1296,6 +1319,7 @@ export function createCore(options: {
             for (const o of narrowed) {
               const keys = narrowedKeys(o)
               if (keys.length > 0) writer.hide(o.name, keys)
+              loads.push(...confirmHolders(o, next.appliedEpoch))
             }
             for (const { o, owner } of headerless) {
               ops.clearOwner(scope, o, owner)
@@ -1314,6 +1338,9 @@ export function createCore(options: {
         "rights"
       )
     }
+    // Незавантажений тримач: перше завантаження в польоті перезапускається
+    // (П12), бо його відповідь відкине надгробок пари.
+    if (loads.length > 0) invalidateLoads(loads, next.appliedEpoch)
     if (only !== undefined) {
       // Бар'єр зняття на `known`: знімок не змінився, тож `appliedEpoch` не
       // рухається, а пари R, які він забороняє, ховає надгробок пари з епохою
@@ -1355,6 +1382,41 @@ export function createCore(options: {
         for (const scope of reopened)
           session.epochs.bury(pairId(o.name, scope), prev.appliedEpoch)
     }
+  }
+
+  // Надгробок пари звуженого об'єкта (Р-B62-3): читання, що стартувало до
+  // `at`, рядків пари не пише. Пари R у вікні винятку не ховаються — той
+  // самий реєстр, що й `deniedBy` (Р-B62-5).
+  function buryNarrowed(
+    o: ObjectState,
+    scopes: readonly (string | null)[],
+    at: number
+  ) {
+    for (const scope of scopes) {
+      if (scope !== null && rootExceptions.has(scope)) continue
+      session.epochs.bury(pairId(o.name, scope), at)
+    }
+  }
+
+  // Тримачі звуженого об'єкта з польотом, старшим за `at`: надгробок пари
+  // вимоги вигляду не ставить (`rejectedSince`), тож їхній склад не
+  // підтверджено з `at`. Повертає незавантажених — їх перезапускає
+  // `invalidateLoads`.
+  function confirmHolders(o: ObjectState, at: number): Subset[] {
+    const loads: Subset[] = []
+    for (const s of holdersOf(writerContext, o.name)) {
+      if (!s.loaded) {
+        loads.push(s)
+        continue
+      }
+      const state = s.targetState
+      const older =
+        (state.flight !== undefined && (state.flightEpoch ?? 0) < at) ||
+        state.rereadEpochs.some((e) => e < at) ||
+        s.paging.size > 0
+      if (older) requireConfirmation(s, at)
+    }
+    return loads
   }
 
   // Ключі звуженого об'єкта, які ховає прохід (Р-B62-2): усі рядки сховища й

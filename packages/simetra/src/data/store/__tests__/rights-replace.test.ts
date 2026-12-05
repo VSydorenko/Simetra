@@ -1566,6 +1566,151 @@ describe("narrowing (Р-B62-1, Р-B62-2)", () => {
   })
 })
 
+// І4: читання, що стартувало до звуження, після нього не пише; тримача
+// перечитує вимога складу, і видно лише відповідь сервера після звуження.
+describe("reads in flight during a narrowing (Р-B62-3)", () => {
+  const U = CONTAINER
+  const shown = (handle: ReturnType<CoreSession["view"]>, n: number) =>
+    handle
+      .getSnapshot()
+      .rows.some(
+        (r) =>
+          r.key === key(n) && r.state !== "removed" && r.hidden === undefined
+      )
+
+  /** A loaded full list of tasks whose refresh is held from now on. */
+  async function heldRefresh(h: ReturnType<typeof harness>) {
+    const list = h.core.view({ kind: "full", object: TASK })
+    watch(list)
+    await settle()
+    return {
+      list,
+      async hold() {
+        h.fake.hold = (read) => read.object === TASK
+        list.refresh()
+        await settle()
+        expect(h.fake.pending).toHaveLength(1)
+        const held = h.fake.take(0)
+        h.fake.hold = undefined
+        return held
+      },
+    }
+  }
+
+  it("a page started before, answered after: a row of a pair without a stored row is not written; the view is re-read", async () => {
+    const h = harness()
+    seed(h.fake, 1, 1)
+    const { list, hold } = await heldRefresh(h)
+    // Рядок пари S, якого сховище не має, — лише в утриманому читанні.
+    h.fake.insert(TASK, taskValues(2))
+    const held = await hold()
+    h.fake.setVisibleScopes([T])
+    grant(h.fake, ONLY_T_PLUS_OWN())
+    h.core.requestRights()
+    await settle()
+    const pages = h.fake.log.filter(isPage).length
+    held.answer(held.issuedAt)
+    await settle()
+    expect(rowsOf(h.core).get(key(2))).toBeUndefined()
+    expect(shown(list, 1) || shown(list, 2)).toBe(false)
+    // Склад не підтверджено: вигляд перечитано читанням після звуження.
+    expect(h.fake.log.filter(isPage).length).toBeGreaterThan(pages)
+    expect(list.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
+  })
+
+  it("a scope that appeared in the new snapshot and narrowed before it applied: an older read does not write it", async () => {
+    const h = harness()
+    h.fake.setVisibleScopes([S, T])
+    seed(h.fake, 1, 1)
+    const { list, hold } = await heldRefresh(h)
+    // Сервер видав U з обсягом `any`, тоді звузив до `own` — обидва між
+    // знімками клієнта; утримане читання бачило рядок U.
+    h.fake.setVisibleScopes(undefined)
+    h.fake.insert(TASK, taskValues(3, { org: U }))
+    const held = await hold()
+    h.fake.setVisibleScopes([S, T])
+    grant(
+      h.fake,
+      snapshotOf(
+        [readRow(S), readRow(T), readRow(U, { extent: "own" })],
+        [S, T, U]
+      )
+    )
+    h.core.requestRights()
+    await settle()
+    held.answer(held.issuedAt)
+    await settle()
+    expect(rowsOf(h.core).get(key(3))).toBeUndefined()
+    expect(shown(list, 3)).toBe(false)
+    expect(shown(list, 1)).toBe(true)
+  })
+
+  it("the tabular section of a read started before is not written", async () => {
+    const h = harness()
+    seed(h.fake, 1, 1)
+    h.fake.setLines(TASK, key(1), "lines", lines)
+    const view = h.core.view(section(1))
+    watch(view)
+    await settle()
+    h.fake.hold = (read) => read.object === TASK
+    view.refresh()
+    await settle()
+    const held = takeSection(h.fake, isSection)
+    h.fake.setVisibleScopes([T])
+    grant(h.fake, ONLY_T_PLUS_OWN())
+    h.core.requestRights()
+    await settle()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    held.answer(held.section.issuedAt)
+    await settle()
+    expect(linesOf(h.core, 1)?.lines ?? []).toEqual([])
+    expect(view.getSnapshot().section?.lines ?? []).toEqual([])
+  })
+
+  it("an own command started before: settled.rows is undefined though the key has no stored row", async () => {
+    const port = { hold: true, release: () => {} }
+    const h = harness({
+      epoch: "e".repeat(64),
+      server: (fake): ServerPort => ({
+        read: (items) => fake.server.read(items),
+        run: async (request) => {
+          if (port.hold)
+            await new Promise<void>((resolve) => (port.release = resolve))
+          return fake.server.run(request)
+        },
+      }),
+    })
+    seed(h.fake, 1, 1)
+    const handle = h.core.view(card(1))
+    const { unsubscribe } = watch(handle)
+    await settle()
+    const row = handle.getSnapshot().rows[0]!
+    const version = row.state === "removed" ? 0 : row.version
+    unsubscribe()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await settle()
+    expect(rowsOf(h.core).get(key(1))).toBeUndefined()
+    const settled = h.core.update(
+      TASK,
+      key(1),
+      { title: "mine" },
+      { expectedVersion: version }
+    ).settled
+    await settle()
+    // Звуження пари S, поки `run` летить.
+    grant(h.fake, ONLY_T_PLUS_OWN())
+    h.core.requestRights()
+    await settle()
+    port.release()
+    const result = await settled
+    await settle()
+    expect(result).toEqual({ ok: true, rows: [undefined] })
+    expect(rowsOf(h.core).get(key(1))).toBeUndefined()
+  })
+})
+
 describe("the first snapshot (Р5а)", () => {
   it("re-reads the views of parts that went in another request than rights", async () => {
     const { core, fake } = harness()
