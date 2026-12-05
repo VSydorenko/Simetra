@@ -82,7 +82,10 @@ const orgRoot: CatalogEntry = {
 }
 
 interface Port {
+  /** Holds each `run` until {@link release}; the server writes on release. */
   hold: boolean
+  /** The server writes at once, the answer waits for {@link release}. */
+  holdAnswer: boolean
   readonly requests: Parameters<ServerPort["run"]>[0][]
   /** Refuses each `run` with this error instead of serving it. */
   refuse: CommandError | undefined
@@ -94,6 +97,7 @@ function harness(options: { signals?: boolean } = {}) {
   const transport = createFakeSignalTransport()
   const port: Port = {
     hold: false,
+    holdAnswer: false,
     requests: [],
     refuse: undefined,
     release() {
@@ -113,6 +117,12 @@ function harness(options: { signals?: boolean } = {}) {
           port.refuse === undefined
             ? fake.server.run(request)
             : Promise.reject(new CommandFailure(port.refuse))
+        if (port.holdAnswer) {
+          const answer = serve()
+          return new Promise((resolve, reject) =>
+            queue.push(() => void answer.then(resolve, reject))
+          )
+        }
         if (!port.hold) return serve()
         return new Promise((resolve, reject) =>
           queue.push(() => void serve().then(resolve, reject))
@@ -225,6 +235,24 @@ describe("create with a client id (§7.1, invariant 19)", () => {
       expect(keysIn(snapshot.rows)).toEqual([id, key(1), key(2)])
       expect(snapshot.hasNewRows).toBe(false)
     }
+  })
+
+  it("a row the user already brought into the view before the answer keeps its place: never a second copy", async () => {
+    const h = harness()
+    const [all] = await opened(h, [full()])
+    h.port.holdAnswer = true
+    const m = h.core.create(TASK, { org: S, title: "new" })
+    await settle()
+    const id = (h.port.requests.at(-1)!.operation as { id: string }).id
+    // Відлуння раніше за відповідь (§8.6): користувач оновив список сам.
+    all!.handle.refresh()
+    await settle()
+    const shown = keysIn(all!.handle.getSnapshot().rows)
+    expect(shown).toContain(id)
+    h.port.release()
+    await value(m)
+    await settle()
+    expect(keysIn(all!.handle.getSnapshot().rows)).toEqual(shown)
   })
 
   it("the signal echo of the same version gives no hasNewRows and no request", async () => {
