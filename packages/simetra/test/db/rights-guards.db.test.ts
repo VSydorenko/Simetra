@@ -13,22 +13,30 @@ import {
 import {
   CHECKLIST_TABLE,
   GLOBAL_ADMIN_ID,
+  GLOBAL_CAPPED_ID,
   GLOBAL_RIGHTS_ADMIN_ID,
   GLOBAL_RIGHTS_ONLY_ID,
   GLOBAL_USERS_READER_ID,
   ORG_ADMIN_ID,
+  ORG_CAPPED_ID,
+  ORG_CAPPED_PAIR_ID,
+  PROJECT_CAPPED_ID,
   PROJECT_READER_ID,
   PROJECT_WRITER_ID,
   REASSIGN_ACTION_ID,
   REGION_DIMENSION_ID,
+  ROLE_FILE,
   SUPPORT_ID,
   TASK_EDITOR_ID,
   TASK_VIEWER_ID,
   TASK_WRITER_ID,
+  TENANT_OWNER_ID,
   adminRoles,
+  cappedRoles,
   compileRights,
   globalRightsAdmins,
   policyDomain,
+  tenantSelfService,
   writeRoles,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
@@ -44,9 +52,12 @@ import {
   type Refusal,
   setLocalSetting,
   claimsFor,
+  superuserClient,
+  waitForLock,
 } from "./connection"
 import { testProvider } from "./profile"
 import { ownerLoginModel, probe, seedProbes } from "./rights-guards.support"
+import { taggedModelDatabase } from "./tagged-model-database"
 import {
   assignmentRow,
   closureRights,
@@ -215,6 +226,7 @@ describe("rights administration guards", () => {
         writeRoles(),
         adminRoles(),
         globalRightsAdmins(),
+        cappedRoles(),
         profileLayer()
       )
     )
@@ -1340,6 +1352,230 @@ describe("rights administration guards", () => {
     }
   })
 
+  describe("the maxHolders limit of a role (rights spec §7)", () => {
+    const MAX = "max-holders"
+    type Row = [archetype: string, subject: string, container?: string]
+    const value = (name: string | undefined) =>
+      name === undefined ? "NULL" : `{${name}}`
+    const rowSql = (
+      table: string,
+      id: string,
+      [archetype, subject, container]: Row
+    ) =>
+      table === "global_role_assignments"
+        ? `INSERT INTO public.global_role_assignments (id, subject, archetype) VALUES ('${id}', {${subject}}, '${archetype}')`
+        : `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype, container) VALUES ('${id}', {A}, {${subject}}, '${archetype}', ${value(container)})`
+    /**
+     * Призначення команди `administerRights` носія `fullAccess` (⊆ його не
+     * спиняє): кожен рядок — своя команда однієї транзакції, як у T3.
+     */
+    const assignEach = (
+      rows: Row[],
+      { user = "root", table = "org_role_assignments" } = {}
+    ) => {
+      const keys = rows.map(() => randomUUID())
+      return inCommand(user, admin(table, keys[0]!), async (client) => {
+        for (const [i, row] of rows.entries()) {
+          await context(client, admin(table, keys[i]!))
+          await client.query(sql(rowSql(table, keys[i]!, row)))
+        }
+        await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+      })
+    }
+    /** Оператори режиму обслуговування — одним запитом, із COMMIT-перевіркою. */
+    const maintenance = (...statements: string[]) =>
+      owner(statements.join("; "), true)
+    const orgRow = (archetype: string, subject: string, extra = "") =>
+      `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype${extra === "" ? "" : ", deletion_mark"}) VALUES ('${randomUUID()}', {A}, {${subject}}, '${archetype}'${extra === "" ? "" : `, ${extra}`})`
+    /** Контроль кейсу: два носії `OrgCapped` у A — понад межу. */
+    const overLimit = () =>
+      maintenance(
+        orgRow(ORG_CAPPED_ID, "target@A"),
+        orgRow(ORG_CAPPED_ID, "viewer@A")
+      )
+
+    it("a command over the limit is refused on COMMIT, at the limit it passes", async () => {
+      success(await assignEach([[ORG_CAPPED_ID, "target@A"]]))
+      refusal(
+        await assignEach([
+          [ORG_CAPPED_ID, "target@A"],
+          [ORG_CAPPED_ID, "other@A"],
+        ]),
+        MAX
+      )
+      // Межа — своя в кожної ролі рівня.
+      success(
+        await assignEach([
+          [ORG_CAPPED_PAIR_ID, "target@A"],
+          [ORG_CAPPED_PAIR_ID, "other@A"],
+        ])
+      )
+      refusal(
+        await assignEach([
+          [ORG_CAPPED_PAIR_ID, "target@A"],
+          [ORG_CAPPED_PAIR_ID, "other@A"],
+          [ORG_CAPPED_PAIR_ID, "viewer@A"],
+        ]),
+        MAX
+      )
+      // Рахуються різні користувачі, а не рядки.
+      success(
+        await assignEach([
+          [ORG_CAPPED_ID, "target@A"],
+          [ORG_CAPPED_ID, "target@A"],
+        ])
+      )
+      const global = { user: "gAdmin", table: "global_role_assignments" }
+      success(await assignEach([[GLOBAL_CAPPED_ID, "target"]], global))
+      refusal(
+        await assignEach(
+          [
+            [GLOBAL_CAPPED_ID, "target"],
+            [GLOBAL_CAPPED_ID, "other"],
+          ],
+          global
+        ),
+        MAX
+      )
+    })
+
+    it("maintenance mode does not bypass the limit", async () => {
+      refusal(await overLimit(), MAX)
+    })
+
+    it("level values are separate: another scope, another container", async () => {
+      success(
+        await maintenance(
+          orgRow(ORG_CAPPED_ID, "target@A"),
+          `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ('${randomUUID()}', {B}, {bAdmin@B}, '${ORG_CAPPED_ID}')`
+        )
+      )
+      const project = (subject: string, container: string) =>
+        `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype, container) VALUES ('${randomUUID()}', {A}, {${subject}}, '${PROJECT_CAPPED_ID}', {${container}})`
+      success(
+        await maintenance(project("target@A", "P1"), project("other@A", "P2"))
+      )
+      refusal(
+        await maintenance(project("target@A", "P1"), project("other@A", "P1")),
+        MAX
+      )
+      refusal(await overLimit(), MAX)
+    })
+
+    it("non-holders are not counted: a custom role, a marked row, an invalid user", async () => {
+      const custom = randomUUID()
+      success(
+        await maintenance(
+          `INSERT INTO public.org_roles (id, org_id, archetype) VALUES ('${custom}', {A}, '${ORG_CAPPED_ID}')`,
+          `INSERT INTO public.org_role_assignments (id, org_id, subject, custom_role) VALUES ('${randomUUID()}', {A}, {other@A}, '${custom}')`,
+          orgRow(ORG_CAPPED_ID, "target@A")
+        )
+      )
+      success(
+        await maintenance(
+          orgRow(ORG_CAPPED_ID, "other@A", "true"),
+          orgRow(ORG_CAPPED_ID, "target@A")
+        )
+      )
+      success(
+        await maintenance(
+          "UPDATE public.users SET invalid = true WHERE id = {other}",
+          orgRow(ORG_CAPPED_ID, "other@A"),
+          orgRow(ORG_CAPPED_ID, "target@A")
+        )
+      )
+      refusal(await overLimit(), MAX)
+    })
+
+    // Прийняття запрошення пише лише користувача рядка членства, рядків
+    // призначень не пише: ключ ставить тригер членства.
+    it("an invited holder is not counted until a user fills the member row", async () => {
+      const client = tx.client()
+      await client.query("SAVEPOINT invited_holder")
+      try {
+        await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+        await inMaintenance(client, () =>
+          client.query(
+            sql(
+              `${orgRow(ORG_CAPPED_ID, "invite@A")}; ${orgRow(ORG_CAPPED_ID, "target@A")}`
+            )
+          )
+        )
+        refusal(
+          await owner(
+            "UPDATE public.org_member SET user_id = {outsider} WHERE id = {invite@A}",
+            true
+          ),
+          MAX
+        )
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT invited_holder")
+      }
+    })
+
+    // Значення рівня понад межу (відоме обмеження: `invalid` `true → false` у
+    // режимі обслуговування межі не судить) лишається виправним: зняття,
+    // позначка й зміна, що не додає носія, ключа не ставлять.
+    it("removing a holder or keeping one over the limit passes", async () => {
+      const client = tx.client()
+      const [first, second, third] = [randomUUID(), randomUUID(), randomUUID()]
+      const holder = (id: string, subject: string) =>
+        `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ('${id}', {A}, {${subject}}, '${ORG_CAPPED_ID}')`
+      await client.query("SAVEPOINT over_limit")
+      try {
+        await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+        await inMaintenance(client, async () => {
+          await client.query(
+            sql(
+              "UPDATE public.users SET invalid = true WHERE id IN ({other}, {viewer})"
+            )
+          )
+          await client.query(
+            sql(
+              [
+                holder(first, "target@A"),
+                holder(second, "other@A"),
+                holder(third, "viewer@A"),
+              ].join("; ")
+            )
+          )
+          await client.query(
+            sql(
+              "UPDATE public.users SET invalid = false WHERE id IN ({other}, {viewer})"
+            )
+          )
+        })
+        const { rows } = await client.query<{ n: number }>(
+          sql(
+            `SELECT count(DISTINCT m.user_id)::int AS n FROM public.org_role_assignments a JOIN public.org_member m ON m.id = a.subject JOIN public.users u ON u.id = m.user_id AND NOT u.invalid WHERE a.org_id = {A} AND a.archetype = '${ORG_CAPPED_ID}' AND NOT a.deletion_mark`
+          )
+        )
+        expect(rows).toEqual([{ n: 3 }])
+        success(
+          await owner(
+            `UPDATE public.org_role_assignments SET deletion_mark = true WHERE id = '${third}'`,
+            true
+          )
+        )
+        success(
+          await owner(
+            `DELETE FROM public.org_role_assignments WHERE id = '${third}'`,
+            true
+          )
+        )
+        success(
+          await owner(
+            `UPDATE public.org_role_assignments SET archetype = archetype WHERE id = '${first}'`,
+            true
+          )
+        )
+        refusal(await owner(holder(randomUUID(), "editor@A"), true), MAX)
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT over_limit")
+      }
+    })
+  })
+
   it("the pending keys are cleaned after two commands, the actor snapshot is kept", async () => {
     const [first, second] = [randomUUID(), randomUUID()]
     success(
@@ -1473,4 +1709,252 @@ describe("maintenance only from the owner login", () => {
       ).toEqual([])
     })
   }, 120_000)
+})
+
+// Спека прав §7, межа `maxHolders`: творець кореня сам межі не перевищує
+// (скоуп порожній, межа ≥ 1), а друге пряме призначення тієї самої ролі в
+// транзакції створення — так.
+describe("the maxHolders limit of a root creator role", () => {
+  const tx = describeTransaction()
+  const ids: Seed = {}
+  beforeAll(async () => {
+    const result = await compileRights(
+      policyDomain(tenantSelfService(), profileLayer(), {
+        [ROLE_FILE("TenantOwner")]: { maxHolders: 1 },
+      })
+    )
+    expect(result.diagnostics).toEqual([])
+    const client = await tx.open()
+    await deploy(client, result.model!)
+    for (const user of ["creator", "other"]) ids[user] = await signUp(client)
+  }, 120_000)
+  afterAll(() => tx.close())
+
+  /** Ядро кореня `organization` з новим учасником-творцем `member`. */
+  const create = (root: string, member: string) => ({
+    context: { action: "create", object: "organization", root },
+    sql: "SELECT public.organization_create_root($1::jsonb, $2::jsonb, $3::uuid)::jsonb AS r",
+    params: [JSON.stringify({ id: root }), JSON.stringify({}), member],
+  })
+
+  it("the creator alone passes, a second direct holder in the same transaction is refused", async () => {
+    const run = (steps: Parameters<typeof commandSteps>[2]) =>
+      commandSteps(tx.client(), claimsFor("user", ids.creator!), steps, {
+        immediate: true,
+      })
+    expect(
+      (await run([create(randomUUID(), randomUUID())])).refusal
+    ).toBeUndefined()
+    const root = randomUUID()
+    const member = randomUUID()
+    const assignment = randomUUID()
+    const outcome = await run([
+      create(root, randomUUID()),
+      // Учасника з чужим користувачем команда не заведе (`effect`): рядок
+      // запрошеного, а користувача дає режим обслуговування — дублер
+      // прийняття, що пише лише користувача.
+      {
+        context: { action: "create", object: "org_member", root: member },
+        sql: "INSERT INTO public.org_member (id, org_id) VALUES ($1, $2)",
+        params: [member, root],
+      },
+      {
+        context: {
+          action: "administerRights",
+          object: "org_role_assignments",
+          root: assignment,
+        },
+        sql: "INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ($1, $2, $3, $4)",
+        params: [assignment, root, member, TENANT_OWNER_ID],
+      },
+      {
+        // Оператор обслуговування — поза командою: з контекстом його судив
+        // би тригер ефектів як запис команди.
+        check: async (client) => {
+          await setLocalSetting(client, COMMAND_SETTING, "")
+          return inMaintenance(client, () =>
+            client.query(
+              "UPDATE public.org_member SET user_id = $2 WHERE id = $1",
+              [member, ids.other]
+            )
+          )
+        },
+      },
+    ])
+    expect(outcome.refusal).toEqual({
+      code: "42501",
+      message: "command.forbidden",
+      detail: "max-holders",
+    })
+    expect(outcome.completed).toHaveLength(4)
+  })
+})
+
+// Інваріант паралельних транзакцій межі `maxHolders` (спека прав §7): замок —
+// рядок версії прав скоупу, який тригер призначень і тригер членства беруть
+// першим кроком. Без нього друга транзакція не чекала б першої, а без
+// утвердження очікування послідовні COMMIT замка не доводять: відкладена
+// перевірка другої бачить закомічений рядок першої й без нього. Дві сесії
+// потребують закоміченої моделі — тегована база.
+describe("the maxHolders limit under two sessions", () => {
+  const db = taggedModelDatabase("max_holders")
+  const ids: Seed = {}
+  let first: pg.Client
+  let second: pg.Client
+  let observer: pg.Client
+
+  beforeAll(async () => {
+    const result = await compileRights(
+      policyDomain(writeRoles(), adminRoles(), cappedRoles(), profileLayer())
+    )
+    expect(result.diagnostics).toEqual([])
+    await db.create()
+    const client = await db.connect()
+    try {
+      await client.query("BEGIN")
+      await deploy(client, result.model!)
+      const row = async (key: string, table: string, values = {}) => {
+        ids[key] = randomUUID()
+        await insert(client, table, { id: ids[key], ...values })
+      }
+      for (const org of ["A", "B"]) await row(org, "organization")
+      for (const user of ["root", "one", "two", "three"])
+        ids[user] = await signUp(client)
+      for (const [member, org, user] of [
+        ["root@A", "A", "root"],
+        ["one@A", "A", "one"],
+        ["two@A", "A", "two"],
+        ["root@B", "B", "root"],
+        ["one@B", "B", "one"],
+        ["invite@B", "B", null],
+      ] as const)
+        await row(member, "org_member", {
+          org_id: ids[org],
+          user_id: user === null ? null : ids[user],
+        })
+      for (const [org, member, archetype] of [
+        ["A", "root@A", ORG_ADMIN_ID],
+        ["B", "root@B", ORG_ADMIN_ID],
+        // Запрошений носій ще не рахується: користувача дасть сесія.
+        ["B", "invite@B", ORG_CAPPED_ID],
+      ] as const)
+        await insert(client, "org_role_assignments", {
+          org_id: ids[org],
+          ...assignmentRow(ids[member]!, { archetype }),
+        })
+      await client.query("COMMIT")
+    } finally {
+      await client.end()
+    }
+    first = await db.connect()
+    second = await db.connect()
+    observer = await superuserClient(db.database)
+  }, 120_000)
+
+  afterAll(async () => {
+    for (const c of [first, second]) {
+      await c?.query("ROLLBACK").catch(() => undefined)
+      await c?.end()
+    }
+    await observer?.end()
+    await db.drop()
+  }, 60_000)
+
+  /** Призначення `OrgCapped` командою `root` у транзакції, яку тримає викликач. */
+  const assign = async (client: pg.Client, org: string, member: string) => {
+    const id = randomUUID()
+    await client.query("BEGIN")
+    await setLocalSetting(
+      client,
+      SESSION_CLAIMS_SETTING,
+      JSON.stringify(claimsFor("user", ids.root!))
+    )
+    await setLocalSetting(
+      client,
+      COMMAND_SETTING,
+      JSON.stringify({
+        action: "administerRights",
+        object: "org_role_assignments",
+        root: id,
+      })
+    )
+    await client.query(`SET LOCAL ROLE ${PLATFORM_ROLES.command}`)
+    await client.query(
+      "INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ($1, $2, $3, $4)",
+      [id, ids[org], ids[member], ORG_CAPPED_ID]
+    )
+  }
+  /** Користувач запрошеного рядка — дублер прийняття: пише лише користувача. */
+  const accept = async (client: pg.Client, member: string, user: string) => {
+    await client.query("BEGIN")
+    await inMaintenance(client, () =>
+      client.query("UPDATE public.org_member SET user_id = $2 WHERE id = $1", [
+        ids[member],
+        ids[user],
+      ])
+    )
+  }
+  const pidOf = async (c: pg.Client) =>
+    (await c.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!
+      .pid
+  /**
+   * T1 тримає нового носія до межі; запис T2 стартує без `await` і мусить
+   * стати на замок T1; T1 комітиться; COMMIT T2 — відмова чи успіх.
+   */
+  const race = async (
+    hold: (c: pg.Client) => Promise<void>,
+    write: (c: pg.Client) => Promise<void>
+  ): Promise<Result> => {
+    const pid = await pidOf(second)
+    await hold(first)
+    const pending = write(second)
+    try {
+      await waitForLock(observer, pid)
+      await first.query("COMMIT")
+      await pending
+      await second.query("COMMIT")
+      return { rows: [] }
+    } catch (error) {
+      if (!(error instanceof pg.DatabaseError)) throw error
+      return {
+        code: error.code ?? "",
+        message: error.message,
+        detail: error.detail,
+      }
+    } finally {
+      // Шлях збою: друга сесія не висить на замку першої після тесту
+      await first.query("ROLLBACK").catch(() => undefined)
+      await pending.catch(() => undefined)
+      await second.query("ROLLBACK").catch(() => undefined)
+    }
+  }
+  const RACE_TIMEOUT = 30_000
+
+  it(
+    "a command waits for a command holding the last free seat and is refused",
+    async () => {
+      refusal(
+        await race(
+          (c) => assign(c, "A", "one@A"),
+          (c) => assign(c, "A", "two@A")
+        ),
+        "max-holders"
+      )
+    },
+    RACE_TIMEOUT
+  )
+
+  it(
+    "a command waits for an acceptance holding the last free seat and is refused",
+    async () => {
+      refusal(
+        await race(
+          (c) => accept(c, "invite@B", "three"),
+          (c) => assign(c, "B", "one@B")
+        ),
+        "max-holders"
+      )
+    },
+    RACE_TIMEOUT
+  )
 })
