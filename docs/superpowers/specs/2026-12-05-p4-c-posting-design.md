@@ -83,7 +83,7 @@ ADR-0153): кожен DB-кейс червоніє від названої му�
 | `<doc>_post`, `<doc>_unpost`, `<doc>_lock`, `<doc>_reopen`; `operations.post`, `operations.unpost`, адитивні поля `operations.update.lock`, `operations.unpost.reopen` і `operations.post.recorderForeignKeys` каталогу | функції SQL, тип T0 | К3 | К6 | Документ §5.4 |
 | `<doc>_post_movements`, `<doc>_unpost_movements`, `<doc>_<reg>_balance_check` | функції SQL | К3 | — | Документ §5.4, §5.5 |
 | ключі модуля `posting`, `undoPosting`; `ctx.balances`; `shortage` у `ctx.reject` і `command.rejected` | тип T0 | К3 | застосунок, К6 | Документ §5.5 |
-| `UNIQUE (id, posted)` шапки; `recorder_posted`, `rec_<мітка>`, відкладений FK і `CHECK` міток таблиць рухів; сім'я тригерів `posted` (правило стану) | обмеження, колонки, тригер | К3 | К4, К5a (таблиці рухів) | Документ §5.7 |
+| `UNIQUE (id, posted)` шапки; `recorder_posted`, `rec_<мітка>`, відкладений FK і `CHECK` міток таблиць рухів; сім'я тригерів `posted` (правило стану) | обмеження, колонки, тригер | К3 | — (К3 додає їх у таблиці рухів К4) | Документ §5.7 |
 | стандартні реквізити `postedAt`, `postedBy`; ефекти дій `post`, `unpost` | реєстр видів T0 | К3 | К6 | Документ §5.8 |
 | нові причини помилок | тип T0 | К3 | К6 | Документ §5.9 |
 | тригер підсумків; множина зачеплених ключів `simetra.touched_keys` | тригер, налаштування | К4 | К3 (інваріант замків, читання для контролю) | Регістри §5.1 |

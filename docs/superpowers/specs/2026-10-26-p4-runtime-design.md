@@ -1004,7 +1004,7 @@ INSERT OR UPDATE` лише на таблицях із `trackAuthor`, коли п
   дій ([частина П4-C «Документ і проведення»](2026-12-05-p4-c-document-design.md)
   §5.5, §5.10).
 
-Чернетка `beforeWrite` — `{ values?, tabularSections? }` (у документа — ще
+Чернетка `beforeWrite` — `{ values?, tabularSections? }` (у документа й довідника з кодом — ще
 `numberPrefix`), без `id` і `mark`:
 хук не перенаправляє операцію на інший рядок. `draft.tabularSections` несе
 лише ТЧ, які містить операція, кожну — цілком (масив операції в логічній
