@@ -2692,7 +2692,7 @@ export function createCore(options: {
     requireRights() {
       if (!rightsEnabled) return
       // Епоха осідання — нова: частина `rights`, відправлена до неї, вимоги
-      // не знімає (§5.2 «відправленої не раніше `e`»). Строк — зараз.
+      // не знімає (§5.2 «допущеної не раніше `e`»). Строк — зараз.
       services.rights.targetState = addRequirement(
         services.rights.targetState,
         {

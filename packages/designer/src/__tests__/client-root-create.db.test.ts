@@ -161,6 +161,7 @@ describe("root create with creatorMember through the data handler", () => {
   // аноніма) і сесія, `sub` якої не зареєстрований, доходять до бази й там
   // судяться `current_user_id()` = `NULL`; запит без сесії відмовляє обробник.
   it.each<[string, () => SessionClaims]>([
+    // Гість і незареєстрований `sub` за Рт8 — один шлях (`current_user_id()` = NULL).
     [
       "a guest (anonymous claim)",
       () => ({
