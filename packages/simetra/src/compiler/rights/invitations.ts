@@ -5,11 +5,12 @@ import {
   type KindAction,
   type Project,
 } from "simetra/model"
+import type { Contracts } from "../contracts"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import { PROJECT_FILE, type ParsedObject } from "../stages/files"
 import type { ResolvedReference } from "../stages/identity"
 import { isMembershipCatalog, scopeKindOf, sourceLevel } from "./facts"
-import { projectTarget } from "./references"
+import { must, projectTarget } from "./references"
 
 /** Вид скоупу, на якому діють запрошення: його довідник членства й призначень. */
 export interface InvitationKind {
@@ -185,4 +186,56 @@ export function invitationSetFunctions(
         ]
       : []
   )
+}
+
+/**
+ * `update` довідника членства виду з запрошеннями через вимір, значення
+ * якого дає дослівна функція (спека запрошень §5, §8): суд видавця на
+ * прийнятті рахує носія виміру для видавця, а функцію застосунку для іншого
+ * користувача не обчислити (спека прав §5.1). Видавець, що має `update` лише
+ * через такий вимір, отримав би відмову `issuer` на кожному прийнятті. Модель
+ * валідна — видавати може інша роль чи `update@any`, — тож це попередження.
+ * `update@any` проєкція розгортає й у кожен вимір, тому роль з ним — поза
+ * попередженням; `fullAccess` обходить перевірки прав рядка.
+ */
+export function invitationIssuerDimensionWarnings(
+  contracts: Pick<Contracts, "roles" | "rightsProjection">,
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: InvitationProject & Pick<Project, "invitations" | "accessDimensions">
+): Diagnostic[] {
+  const memberships = invitationMemberships(objects, references, project)
+  const functionDimensions = new Map(
+    project.accessDimensions.flatMap((d) =>
+      d.id !== undefined && "function" in d.values ? [[d.id, d.name]] : []
+    )
+  )
+  if (memberships.size === 0 || functionDimensions.size === 0) return []
+  return contracts.roles.flatMap((role) => {
+    if (role.fullAccess) return []
+    const updates = contracts.rightsProjection.filter(
+      (row) =>
+        row.roleId === role.roleId &&
+        row.action === "update" &&
+        memberships.has(row.objectId)
+    )
+    return updates.flatMap((row) => {
+      const extent = row.extent
+      if (typeof extent === "string") return []
+      const dimension = functionDimensions.get(extent.dimensionId)
+      const any = updates.some(
+        (r) => r.objectId === row.objectId && r.extent === "any"
+      )
+      if (dimension === undefined || any) return []
+      const file = must(objects.find((o) => o.id === role.roleId)).file
+      const catalog = must(objects.find((o) => o.id === row.objectId)).name
+      return [
+        diagnostic("rights.invitation-issuer-dimension", file, "", {
+          role: role.name,
+          catalog,
+          dimension,
+        }),
+      ]
+    })
+  })
 }

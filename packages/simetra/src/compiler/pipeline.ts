@@ -72,7 +72,11 @@ import { buildRightsGuardUnits } from "./rights/guard-units"
 import { snapshotExemptWriters } from "./rights/snapshot-exempt-writers"
 import { snapshotSources } from "./rights/snapshot-sources"
 import { scopeKindUnreadWarnings } from "./rights/scope-kind-warnings"
-import { invitationKinds, standardActionsOf } from "./rights/invitations"
+import {
+  invitationIssuerDimensionWarnings,
+  invitationKinds,
+  standardActionsOf,
+} from "./rights/invitations"
 import { selfSignUpWarnings } from "./rights/self-sign-up-warning"
 import {
   rootCreatedByCommand,
@@ -451,8 +455,9 @@ export async function runStages(
       diagnostics: sortDiagnostics([...staged, ...projection.diagnostics]),
     }
   }
-  // Вид скоупу, об'єктів якого не читає жодна роль (спека прав §5.2), і творця
-  // кореня без адміністрування прав рівня (спека П4 §6.13) видно лише на
+  // Вид скоупу, об'єктів якого не читає жодна роль (спека прав §5.2), творця
+  // кореня без адміністрування прав рівня (спека П4 §6.13) і видавця запрошень
+  // з `update` лише через вимір-функцію (спека запрошень §8) видно лише на
   // проєкції ролей — тож попередження йдуть після неї й не зупиняють компіляції.
   let diagnostics = sortDiagnostics([
     ...staged,
@@ -470,6 +475,12 @@ export async function runStages(
       stage1.objects,
       stage2.references,
       stage1.project.scopeKinds
+    ),
+    ...invitationIssuerDimensionWarnings(
+      { roles, rightsProjection: projection.rows },
+      stage1.objects,
+      stage2.references,
+      stage1.project
     ),
   ])
   // Довідники прав потрібні і контрактам, і генератору прав серед SQL-одиниць:

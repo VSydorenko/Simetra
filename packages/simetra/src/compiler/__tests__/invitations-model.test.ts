@@ -8,6 +8,7 @@ import {
 } from "simetra/compiler"
 import { expandedProjection } from "../rights/functions"
 import {
+  DIMENSION_SQL,
   GRANT_FILE,
   INVITATIONS,
   MEMBER_FILE,
@@ -20,15 +21,19 @@ import {
   SET_FILE,
   compileRights,
   deny,
+  dimensionFunction,
   grant,
   grantAll,
   grantTable,
   grantsSource,
   objects,
+  policyDomain,
+  refAttribute,
+  role,
   withRoles,
   type Layer,
 } from "./fixtures/rights"
-import { uuid } from "./helpers"
+import { acceptDebt, uuid } from "./helpers"
 
 const ACCEPT = "acceptInvitation"
 
@@ -408,6 +413,75 @@ describe("rights.invitation-set-function", () => {
     expect(
       setFunction(await compileRights(withRoles(...(layers as Layer[]))))
     ).toEqual([])
+  })
+})
+
+// Суд видавця рахує носія виміру для видавця, а дослівну функцію значень
+// для іншого користувача не обчислити (спека запрошень §8).
+describe("rights.invitation-issuer-dimension", () => {
+  const ISSUER = ROLE_FILE("RegionIssuer")
+  const MEMBER = objects(["Catalog", "OrgMember"])
+  // Учасник з носієм виміру `region`, значення якого дає функція.
+  const REGION_MEMBER: Layer = {
+    [MEMBER_FILE]: {
+      attributes: [
+        refAttribute(6005, "user", "user_id", {
+          kind: "Catalog",
+          name: "Users",
+        }),
+        refAttribute(6091, "region", "region_id", {
+          kind: "Catalog",
+          name: "Region",
+        }),
+      ],
+      access: [{ attribute: "region", dimension: "region" }],
+    },
+  }
+  const issuer = (...grants: unknown[]): Layer => ({
+    [ISSUER]: role(
+      uuid(6092),
+      "RegionIssuer",
+      { scopeKind: "org" },
+      { grants }
+    ),
+  })
+  const warnings = async (...layers: Layer[]) => {
+    const files = policyDomain(dimensionFunction(), REGION_MEMBER, ...layers)
+    files.set("sql/public/region.sql", DIMENSION_SQL)
+    const { diagnostics } = await compileRights(await acceptDebt(files))
+    // Тиша попередження доказова лише на моделі без помилок.
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    return diagnostics
+      .filter((d) => d.code === "rights.invitation-issuer-dimension")
+      .map(({ severity, file, params }) => ({ severity, file, params }))
+  }
+  const BY_REGION = grant(MEMBER, ["read", "update"], { dimension: "region" })
+
+  it("warns on update of the membership catalog only through a function dimension", async () => {
+    expect(await warnings(INVITATIONS, issuer(BY_REGION))).toEqual([
+      {
+        severity: "warning",
+        file: ISSUER,
+        params: {
+          role: "RegionIssuer",
+          catalog: "OrgMember",
+          dimension: "region",
+        },
+      },
+    ])
+  })
+
+  it.each([
+    [
+      "with update on the any extent too",
+      [
+        INVITATIONS,
+        issuer(BY_REGION, grant(MEMBER, ["read", "update"], "any")),
+      ],
+    ],
+    ["without invitations", [issuer(BY_REGION)]],
+  ])("is silent %s", async (_name, layers) => {
+    expect(await warnings(...(layers as Layer[]))).toEqual([])
   })
 })
 

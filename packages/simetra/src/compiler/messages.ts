@@ -3368,6 +3368,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Задайте виду скоупу setFunction "membership" або приберіть invitations із проєкту.',
     },
   },
+  "rights.invitation-issuer-dimension": {
+    en: (p) =>
+      `Role ${p.role} has update on ${p.catalog} through access dimension "${p.dimension}", whose values come from a function: acceptance re-judges the issuer and cannot evaluate that function for another user, so it refuses an invitation whose issuer has update only through this dimension`,
+    uk: (p) =>
+      `Роль ${p.role} має update на ${p.catalog} через вимір доступу "${p.dimension}", значення якого дає функція: прийняття заново судить видавця й не обчислює цю функцію для іншого користувача, тож відмовляє запрошенню, чий видавець має update лише через цей вимір`,
+    hint: {
+      en: "Issue invitations from a role with update on the any extent, or take the dimension values from a relation catalog.",
+      uk: "Видавайте запрошення роллю з update в обсязі any або беріть значення виміру з довідника зв'язку.",
+    },
+  },
   "rights.invitation-subscription": {
     en: (p) =>
       `A write subscription on ${p.source} of scope kind "${p.scopeKind}" fires on the update that accepts an invitation, which the platform writes as the owner`,
