@@ -446,12 +446,70 @@ function rightsFactRows(
     `INSERT INTO ${ref(T.deltas)} (xid, ${inputColumns("deltas")})`,
     `SELECT txid_current(), ${inputColumns("deltas", "d")} FROM (${inputs.deltas}) d`,
     `${held("t.storage = d.storage AND t.storage_id IS NOT DISTINCT FROM d.storage_id AND t.custom_role = d.custom_role")};`,
-    ...contracts.rightsCatalogs.flatMap((catalog) => [
-      `INSERT INTO ${ref(T.holders)} (xid, level, level_id, scope)`,
-      `SELECT txid_current(), ${sqlLiteral(catalog.level.level)}, ${catalog.level.level === "scope" ? `${sqlLiteral(catalog.level.scopeKindId)}::uuid` : "NULL::uuid"}, h.scope`,
-      `FROM (${fullAccessHolderRows(catalog, contracts, physical, style)}) h WHERE h.actor = v_actor;`,
-    ]),
+    ...contracts.rightsCatalogs.flatMap((catalog) => {
+      const holders = userHolders(
+        catalog,
+        contracts,
+        physical,
+        style,
+        "v_actor"
+      )
+      return [
+        `INSERT INTO ${ref(T.holders)} (xid, level, level_id, scope)`,
+        `SELECT txid_current(), ${holders.level}, ${holders.levelId}, h.scope`,
+        `${holders.rows};`,
+      ]
+    }),
   ]
+}
+
+/**
+ * Носії `fullAccess` користувача `user` (SQL-вираз) на рівні довідника:
+ * сталі рівня рядка й `FROM … h WHERE` над `fullAccessHolderRows`. Одне
+ * джерело для факту `rights` знімка (носії актора) і для прав видавця
+ * запрошення (`userCoverageRows`), тож носії обох рахує та сама форма.
+ */
+function userHolders(
+  catalog: RightsCatalogContract,
+  contracts: Pick<Contracts, "membership" | "membershipSources" | "users">,
+  physical: PhysicalSnapshot,
+  style: AttributeCase,
+  user: string
+): { level: string; levelId: string; rows: string } {
+  return {
+    level: sqlLiteral(catalog.level.level),
+    levelId: catalogStorageKind(catalog),
+    rows: `FROM (${fullAccessHolderRows(catalog, contracts, physical, style)}) h WHERE h.actor = ${user}`,
+  }
+}
+
+/**
+ * Права користувача `user` (SQL-вираз) рядками кешу прав початку
+ * (`rights_tx_start`: `level, level_id, scope, container, object, action,
+ * extent, dimension_id, full_access`) — джерело покриття `escalationSql` для
+ * суду видавця на прийнятті запрошення (спека запрошень §5, Р-531-2). Те
+ * саме, що кеш прав початку бере для актора, лише живе: права — тіло
+ * `rights_detail_of` (живі входи `rights_mine` від цього користувача), носії
+ * `fullAccess` — `userHolders`. Недійсний користувач дає нуль рядків в обох
+ * частинах (дійсність судять `userOf` і `fullAccessHolderRows`), тож суд
+ * відмовляє.
+ */
+export function userCoverageRows(
+  contracts: Pick<
+    Contracts,
+    "rightsCatalogs" | "membership" | "membershipSources" | "users"
+  >,
+  physical: PhysicalSnapshot,
+  style: AttributeCase,
+  user: string
+): string {
+  return [
+    `SELECT d.level, d.level_id, d.scope, d.container, d.object, d.action, d.extent, d.dimension_id, false AS full_access FROM ${ref(RIGHTS_FUNCTIONS.detailOf)}(${user}) d`,
+    ...contracts.rightsCatalogs.map((catalog) => {
+      const holders = userHolders(catalog, contracts, physical, style, user)
+      return `UNION ALL SELECT ${holders.level}::text, ${holders.levelId}, h.scope, NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::uuid, true ${holders.rows}`
+    }),
+  ].join("\n")
 }
 
 /**
@@ -829,11 +887,18 @@ const byKey = (
   value,
 })
 
-function scopedDoc(table: PhysicalTable, alias: string): string {
-  const scope = scopeColumn(table)
-  return scope === undefined
+/** Скоуп рядка черги — типовий вираз скоупу наборів прав. */
+const PENDING_SCOPE = "v_pending.scope"
+
+function scopedDoc(
+  table: PhysicalTable,
+  alias: string,
+  scope: string = PENDING_SCOPE
+): string {
+  const column = scopeColumn(table)
+  return column === undefined
     ? "TRUE"
-    : `(${alias}.doc ->> ${sqlLiteral(scope)})::uuid = v_pending.scope`
+    : `(${alias}.doc ->> ${sqlLiteral(column)})::uuid = ${scope}`
 }
 
 function deltaArray(
@@ -841,14 +906,15 @@ function deltaArray(
   physical: PhysicalSnapshot,
   state: "before" | "after",
   roleId: string,
-  style: AttributeCase
+  style: AttributeCase,
+  scope: string = PENDING_SCOPE
 ): string {
   const table = tableOf(physical, catalog.roles.delta)
   const field = (def: StandardColumnDef) =>
     `d.doc ->> ${sqlLiteral(column(table, def, style))}`
   return [
     `SELECT coalesce(jsonb_agg(jsonb_build_object('object', ${field(R.object)}, 'action', ${field(R.action)}, 'extent', ${field(R.extent)}, 'dimension', ${field(R.dimension)}, 'effect', ${field(R.effect)})), '[]'::jsonb)`,
-    `FROM (${stateRows(table, state, { column: column(table, PARENT, style), value: roleId }, style)}) d WHERE d.doc IS NOT NULL AND (${field(PARENT)})::uuid = ${roleId} AND ${scopedDoc(table, "d")}`,
+    `FROM (${stateRows(table, state, { column: column(table, PARENT, style), value: roleId }, style)}) d WHERE d.doc IS NOT NULL AND (${field(PARENT)})::uuid = ${roleId} AND ${scopedDoc(table, "d", scope)}`,
   ].join("\n")
 }
 
@@ -874,14 +940,23 @@ function roleGrantSet(
  * Ключі набору призначень: ключ рядка черги (`assignment`) чи масив id
  * (`uuid[]`) набору видачі запрошення — одна форма суду для обох.
  */
-type AssignmentKeys = { key: string } | { ids: string }
+export type AssignmentKeys = { key: string } | { ids: string }
 
-function assignmentGrantSet(
+/**
+ * Права набору призначень довідника `catalog` рядками `GRANT_COLUMNS`.
+ * `scope` — SQL-вираз скоупу, до якого належать призначення, кастомні ролі й
+ * дельти (типово скоуп рядка черги); функція прийняття запрошення судить
+ * набір видачі зі скоупом запису (спека запрошень §5). Стан «до» читає журнал
+ * транзакції рядка черги (`v_pending.xid`), тож поза перевіркою черги — лише
+ * «після».
+ */
+export function assignmentGrantSet(
   catalog: RightsCatalogContract,
   physical: PhysicalSnapshot,
   state: "before" | "after",
   style: AttributeCase,
-  keys: AssignmentKeys = { key: "v_pending.key" }
+  keys: AssignmentKeys = { key: "v_pending.key" },
+  scope: string = PENDING_SCOPE
 ): string {
   const table = tableOf(physical, catalog.assignments.table)
   const roles = tableOf(physical, catalog.roles.table)
@@ -894,13 +969,13 @@ function assignmentGrantSet(
   const custom = `(a.doc ->> ${sqlLiteral(column(table, R.customRole, style))})::uuid`
   const direct = `(a.doc ->> ${sqlLiteral(column(table, R.archetype, style))})::uuid`
   const archetype = `coalesce((r.doc ->> ${sqlLiteral(column(roles, R.archetype, style))})::uuid, ${direct})`
-  const delta = `CASE WHEN ${custom} IS NULL THEN '[]'::jsonb ELSE (${deltaArray(catalog, physical, state, custom, style)}) END`
+  const delta = `CASE WHEN ${custom} IS NULL THEN '[]'::jsonb ELSE (${deltaArray(catalog, physical, state, custom, style, scope)}) END`
   return [
     `SELECT g.object, g.action, g.extent, g.dimension_id, m.level, m.level_id, ${catalog.level.level === "scope" ? `(${`a.doc ->> ${sqlLiteral(scopeColumn(table)!)}`})::uuid` : "NULL::uuid"} AS scope, (a.doc ->> ${sqlLiteral(column(table, R.container, style))})::uuid AS container FROM (${stateRows(table, state, match, style)}) a`,
-    `LEFT JOIN LATERAL (${stateRows(roles, state, byKey(roles, custom, style), style)}) r ON ${custom} IS NOT NULL AND (r.doc ->> ${sqlLiteral(column(roles, KEY, style))})::uuid = ${custom} AND ${scopedDoc(roles, "r")}`,
+    `LEFT JOIN LATERAL (${stateRows(roles, state, byKey(roles, custom, style), style)}) r ON ${custom} IS NOT NULL AND (r.doc ->> ${sqlLiteral(column(roles, KEY, style))})::uuid = ${custom} AND ${scopedDoc(roles, "r", scope)}`,
     `JOIN ${ref(RIGHTS_FUNCTIONS.roles)}() m ON m.role_id = ${archetype}`,
     `CROSS JOIN LATERAL ${ref(RIGHTS_FUNCTIONS.roleGrants)}(m.level, m.level_id, m.role_id, ${delta}) g`,
-    `WHERE a.doc IS NOT NULL AND (a.doc ->> ${refColumn})::uuid ${ofKeys} AND ${scopedDoc(table, "a")}`,
+    `WHERE a.doc IS NOT NULL AND (a.doc ->> ${refColumn})::uuid ${ofKeys} AND ${scopedDoc(table, "a", scope)}`,
     `  AND NOT (a.doc ->> ${sqlLiteral(column(table, DELETION, style))})::boolean`,
     `  AND (${custom} IS NULL OR (r.doc IS NOT NULL AND NOT (r.doc ->> ${sqlLiteral(column(roles, DELETION, style))})::boolean))`,
   ].join("\n")
@@ -965,10 +1040,37 @@ function assignmentBeforeSet(
 }
 
 /** Вид скоупу, носій рівня скоупу якого покриває контейнерний грант довідника. */
-function catalogStorageKind(catalog: RightsCatalogContract): string {
+export function catalogStorageKind(catalog: RightsCatalogContract): string {
   return catalog.level.level === "scope"
     ? `${sqlLiteral(catalog.level.scopeKindId)}::uuid`
     : "NULL::uuid"
+}
+
+/**
+ * Чиїми правами й з якою відповіддю судить `escalationSql`. `coverage` —
+ * FROM-елемент рядків покриття з псевдонімом `s` і колонками
+ * `rights_tx_start` (`level, level_id, scope, container, object, action,
+ * extent, dimension_id, full_access`) та необов'язкова умова над ними;
+ * `when` — умова, за якої суд діє (без неї — завжди); `refuse` — оператор
+ * PL/pgSQL на непокритий приріст.
+ */
+export interface EscalationJudgement {
+  coverage: { from: string; where?: string }
+  when?: string
+  refuse: string
+}
+
+/**
+ * Типовий суд черги COMMIT: кеш прав початку транзакції рядка черги; режим
+ * обслуговування суд знімає; відмова — `escalation`.
+ */
+const START_JUDGEMENT: EscalationJudgement = {
+  coverage: {
+    from: `${ref(SNAPSHOT_TABLES.start)} s`,
+    where: "s.xid = v_pending.xid",
+  },
+  when: "NOT v_pending.maintenance",
+  refuse: refusal(COMMAND_CORE_ERRORS.forbidden.escalation),
 }
 
 /**
@@ -987,26 +1089,30 @@ function catalogStorageKind(catalog: RightsCatalogContract): string {
  * параметрами — ключами індексу `rights_tx_start`. Семантика та сама: рядок
  * покритий, якщо є рядок кешу його рівня, а рядок з невідомим чи порожнім
  * рівнем (`ELSE`) не покритий.
+ *
+ * `judgement` — чиїми правами й з якою відповіддю судити; типово — кеш прав
+ * початку актора транзакції рядка черги (`START_JUDGEMENT`).
  */
-function escalationSql(
+export function escalationSql(
   after: string,
   before: string,
-  storageKind: string
+  storageKind: string,
+  judgement: EscalationJudgement = START_JUDGEMENT
 ): string {
-  const start = ref(SNAPSHOT_TABLES.start)
+  const { coverage, when, refuse } = judgement
   const grant =
     "(s.full_access OR (s.object = g.object AND s.action = g.action AND (s.extent = 'any' OR (s.extent = g.extent AND s.dimension_id IS NOT DISTINCT FROM g.dimension_id))))"
   const covered = (level: string) =>
-    `EXISTS (SELECT 1 FROM ${start} s WHERE s.xid = v_pending.xid AND ${level} AND ${grant})`
+    `EXISTS (SELECT 1 FROM ${coverage.from} WHERE ${coverage.where === undefined ? "" : `${coverage.where} AND `}${level} AND ${grant})`
   return [
-    "IF NOT v_pending.maintenance AND EXISTS (",
+    `IF ${when === undefined ? "" : `${when} AND `}EXISTS (`,
     `  SELECT 1 FROM ((${after}) EXCEPT (${before})) g`,
     "  WHERE NOT CASE g.level",
     `    WHEN 'global' THEN ${covered("s.level = 'global'")}`,
     `    WHEN 'scope' THEN ${covered("s.level = 'scope' AND s.level_id = g.level_id AND s.scope = g.scope")}`,
     `    WHEN 'container' THEN ${covered(`((s.level = 'scope' AND s.level_id = ${storageKind} AND s.scope = g.scope) OR (s.level = 'container' AND s.level_id = g.level_id AND s.container = g.container))`)}`,
     "    ELSE false END)",
-    `THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.escalation)} END IF;`,
+    `THEN ${refuse} END IF;`,
   ].join("\n")
 }
 
@@ -1141,6 +1247,13 @@ const GRANT_COLUMNS =
   "object, action, extent, dimension_id, level, level_id, scope, container"
 
 /**
+ * Порожній набір прав — стан «до» набору видачі запрошення: позиційно в
+ * порядку `GRANT_COLUMNS`.
+ */
+export const NO_GRANTS =
+  "SELECT NULL::text, NULL::text, NULL::text, NULL::uuid, NULL::text, NULL::uuid, NULL::uuid, NULL::uuid WHERE false"
+
+/**
  * Вид скоупу контейнерного рядка `rights_mine()` — за контейнером: `held`
  * зіставляє вид скоупу контейнера з видом скоупу призначення, тож це той
  * самий вид, що сталий вид довідника в перевірці призначення. Контейнер без
@@ -1200,12 +1313,9 @@ function invitationCheck(
 ): string {
   const ids = `ARRAY(SELECT (e.value ->> 'id')::uuid FROM ${ref(INVITATIONS_TABLE)} i CROSS JOIN LATERAL jsonb_array_elements(i.assignments) e WHERE i.member = v_pending.key AND i.scope_kind_id = v_pending.scope_kind_id)`
   const after = assignmentGrantSet(catalog, physical, "after", style, { ids })
-  // Порожній бік `EXCEPT` — позиційно в порядку `GRANT_COLUMNS`.
-  const before =
-    "SELECT NULL::text, NULL::text, NULL::text, NULL::uuid, NULL::text, NULL::uuid, NULL::uuid, NULL::uuid WHERE false"
   return [
     `IF v_pending.kind = 'invitation' AND v_pending.scope_kind_id = ${catalogStorageKind(catalog)} THEN`,
-    `  ${escalationSql(after, before, catalogStorageKind(catalog))}`,
+    `  ${escalationSql(after, NO_GRANTS, catalogStorageKind(catalog))}`,
     "END IF;",
   ].join("\n")
 }
