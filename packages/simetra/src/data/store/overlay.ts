@@ -101,6 +101,12 @@ export interface UpdateOptions {
   readonly baseValues?: Values
 }
 
+/** The options of `markDeletion` (P4-B spec §7.1): the version path only. */
+export interface MarkDeletionOptions {
+  /** The confirmed version of the key the mark is based on. */
+  readonly expectedVersion: number
+}
+
 /** The options of `create` (P4-B spec §7.1 «`create` кореня виду скоупу»). */
 export interface CreateOptions {
   /**
@@ -140,6 +146,22 @@ export interface Overlay {
    * for `creatorMember` on an entry without `creatorMembership`.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
+  /**
+   * Starts a `markDeletion` with the `await` policy (P4-B spec §7.1): by id
+   * and version, no cells (the version path only). It always sends a `run`,
+   * even when the mark equals the current value, and settles `ok` only from
+   * the server's answer to it; it goes through the key queue and the write
+   * admission like `update`, and a failed one is replaced only by another
+   * `markDeletion`. Throws synchronously, before the journal and the
+   * transport, only for a caller error: `TypeError` for a name outside the
+   * catalog, `DataError` `data.version-required`.
+   */
+  markDeletion(
+    object: ObjectName,
+    key: Key,
+    mark: boolean,
+    options: MarkDeletionOptions
+  ): Mutation
   /** The mutation a row view of the entry shows (`createRowViews`). */
   mutationOf(object: ObjectName, key: Key, e: RowEntry): OwnMutation | undefined
   /** Inside a `commit`: a purge or `removed` erased the fields of the key queue. */
@@ -223,7 +245,9 @@ interface JournalEntry {
    * reaches the wire, the store or a re-read (its id comes from the answer).
    */
   readonly key: Key
-  readonly action: "update" | "create"
+  readonly action: "update" | "create" | "markDeletion"
+  /** The mark of a `markDeletion`; `undefined` for the other actions. */
+  readonly mark: boolean | undefined
   /** A `create` of a scope kind root: no id is sent (P4 spec §6.13). */
   readonly root: boolean
   /** The `creatorMember` of a root `create`. */
@@ -416,15 +440,26 @@ export function createOverlay(deps: {
    * replaces (§6.5 «Перезаписати»): those whose fields it covers; an erased
    * refusal has no fields left, so any new mutation covers it.
    */
-  const covered = (queue: WriteQueue | undefined, values: Values) =>
+  const covered = (
+    queue: WriteQueue | undefined,
+    action: JournalEntry["action"],
+    values: Values
+  ) =>
     (queue?.entries ?? []).filter(
       (e) =>
         e.values === undefined ||
-        Object.keys(e.values).every((f) => Object.hasOwn(values, f))
+        // Позначка не має полів: інакше вона порожньо «покривала» б кожен
+        // `update`, і навпаки; відмову заміняє лише така ж дія.
+        (e.action === action &&
+          Object.keys(e.values).every((f) => Object.hasOwn(values, f)))
     )
   /** A new mutation of a free key: it replaces the refusals it covers, others stay. */
   const place = (entry: JournalEntry) => {
-    const replaced = covered(queueOf(entry.object, entry.key), entry.values!)
+    const replaced = covered(
+      queueOf(entry.object, entry.key),
+      entry.action,
+      entry.values!
+    )
     for (const settled of replaced) {
       // «Перезаписати» — дія користувача над відмовою: її стан термінальний.
       settled.attempt.outside.acknowledged = true
@@ -510,7 +545,7 @@ export function createOverlay(deps: {
   function startScope(
     entry: Pick<JournalEntry, "object" | "key" | "action" | "root" | "values">
   ): string | null | undefined {
-    if (entry.action === "update")
+    if (entry.action !== "create")
       return objectOf(entry.object).rows.get(entry.key)?.scope
     const o = objectOf(entry.object)
     const field = scopeFieldOf(o.entry)
@@ -797,7 +832,12 @@ export function createOverlay(deps: {
   function judge(
     object: ObjectName,
     key: Key,
-    attempt: { fresh?: Values; diverged?: boolean; holder?: Attempt }
+    attempt: {
+      fresh?: Values
+      action?: JournalEntry["action"]
+      diverged?: boolean
+      holder?: Attempt
+    }
   ): WriteAnswer {
     const queue = queueOf(object, key)
     const busy = queue?.busy !== undefined && queue.busy !== attempt.holder
@@ -805,7 +845,8 @@ export function createOverlay(deps: {
     // чи не покриває жодної осілої відмови вільного ключа.
     const grows =
       attempt.fresh !== undefined &&
-      (busy || covered(queue, attempt.fresh).length === 0)
+      (busy ||
+        covered(queue, attempt.action ?? "update", attempt.fresh).length === 0)
     return admitWrite({
       ...NO_WRITE_FACTS,
       closed: !session.token().valid,
@@ -836,14 +877,22 @@ export function createOverlay(deps: {
               ? {}
               : { creatorMember: entry.creatorMember }),
           }
-        : {
-            action: "update",
-            object: o.ref,
-            id: entry.key,
-            expectedVersion: attempt.version,
-            values,
-            ...expected,
-          }
+        : entry.action === "markDeletion"
+          ? {
+              action: "markDeletion",
+              object: o.ref,
+              id: entry.key,
+              expectedVersion: attempt.version,
+              mark: entry.mark!,
+            }
+          : {
+              action: "update",
+              object: o.ref,
+              id: entry.key,
+              expectedVersion: attempt.version,
+              values,
+              ...expected,
+            }
     // Позначений об'єкт запису не приймає (§10): відмова без транспорту, і
     // без `onStaleClient` — відповіді сервера не було.
     if (admitted.answer === "refuse-state" && admitted.code !== undefined) {
@@ -1546,6 +1595,7 @@ export function createOverlay(deps: {
         object,
         key,
         action: "update",
+        mark: undefined,
         root: false,
         creatorMember: undefined,
         policy: "await",
@@ -1609,6 +1659,7 @@ export function createOverlay(deps: {
         object,
         key,
         action: "create" as const,
+        mark: undefined,
         root,
         values: sent,
       }
@@ -1637,6 +1688,75 @@ export function createOverlay(deps: {
       commit(() => {
         place(entry)
         begin(entry, attempt)
+      }, session.token())
+      return mutationOfAttempt(attempt)
+    },
+
+    markDeletion(object, key, mark, options) {
+      const o = objectOf(object)
+      const expectedVersion = (
+        options as Partial<MarkDeletionOptions> | undefined
+      )?.expectedVersion
+      if (
+        typeof expectedVersion !== "number" ||
+        !Number.isSafeInteger(expectedVersion) ||
+        expectedVersion < 1
+      )
+        throw new DataError("data.version-required")
+      const mapped = operationToWire(index, {
+        action: "markDeletion",
+        object: o.ref,
+        id: key,
+        expectedVersion,
+        mark,
+      })
+      if (!mapped.ok && "unknown" in mapped)
+        throw new TypeError(`markDeletion: ${object} has no such attribute`)
+      // Позначка не несе полів: клітинок і бази немає, лише версія (§7.1).
+      const sent = Object.freeze({})
+      const admitted = judge(object, key, {
+        fresh: sent,
+        action: "markDeletion",
+      })
+      const refusal = refusedNew(admitted)
+      if (refusal !== undefined) return refusal
+      const queued = admitted.answer === "queue"
+      const shape = {
+        object,
+        key,
+        action: "markDeletion" as const,
+        root: false,
+        values: sent,
+      }
+      const attempt = newAttempt(shape)
+      const entry: JournalEntry = {
+        ...shape,
+        mark,
+        creatorMember: undefined,
+        policy: "await",
+        baseValues: undefined,
+        based: false,
+        before: [],
+        expectedVersion,
+        cells: new Map(),
+        cancelled: false,
+        state: queued ? "queued" : "pending",
+        error: undefined,
+        attempt,
+        views: new Map(),
+        statuses: new Map(),
+      }
+      attempt.entry = entry
+      commit(() => {
+        if (!queued) {
+          place(entry)
+          begin(entry, attempt)
+          return
+        }
+        const queue = queueFor(object, key)
+        queue.entries.push(entry)
+        count++
+        if (queue.entries[0] === entry) changed(entry)
       }, session.token())
       return mutationOfAttempt(attempt)
     },

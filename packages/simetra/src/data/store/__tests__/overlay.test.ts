@@ -4557,3 +4557,172 @@ describe("the table of refusals of a write (§7.3)", () => {
     expect(shown(rowOf(card)).mutation!.state).toBe("failed")
   })
 })
+
+describe("DataWriter.markDeletion — the version path through the key queue (§7.1, §7.3)", () => {
+  const wire = (h: Harness) =>
+    h.port.requests.at(-1)!.operation as Record<string, unknown>
+
+  it("always runs, even when the mark equals the current value; ok only from its own answer; the row shows pending until then", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.hold = true
+    const m = h.core.markDeletion(TASK, K, false, { expectedVersion: version })
+    await settle()
+    expect(h.port.runs).toBe(1)
+    expect(wire(h)).toMatchObject({
+      action: "markDeletion",
+      id: K,
+      expectedVersion: version,
+      mark: false,
+    })
+    // Ні значень, ні `expectedValues`: лише версійний шлях.
+    expect(wire(h)).not.toHaveProperty("values")
+    expect(wire(h)).not.toHaveProperty("expectedValues")
+    expect(shown(rowOf(card))).toMatchObject({
+      state: "pending",
+      version,
+      mutation: { id: m.id, state: "pending" },
+    })
+    h.port.release()
+    const result = await m.settled
+    expect(result.ok).toBe(true)
+    await settle()
+    expect(shown(rowOf(card)).version).toBeGreaterThan(version)
+    expect(shown(rowOf(card)).mutation).toBeUndefined()
+  })
+
+  it("a second markDeletion of a busy key waits queued and starts when the first settles; the stale version is an honest conflict", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    const first = h.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+    })
+    const second = h.core.markDeletion(TASK, K, false, {
+      expectedVersion: version,
+    })
+    await settle()
+    expect(h.port.runs).toBe(1)
+    expect(h.inspect.mutations().map((x) => x.state)).toEqual([
+      "pending",
+      "queued",
+    ])
+    h.port.release()
+    expect((await first.settled).ok).toBe(true)
+    await settle()
+    h.port.release()
+    expect(await second.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(h.port.runs).toBe(2)
+  })
+
+  it.each<[CommandError, string]>([
+    [{ code: "command.conflict", reason: "version" }, "conflict"],
+    [{ code: "command.forbidden" }, "failed"],
+    [{ code: "command.busy" }, "failed"],
+    [{ code: "command.unavailable" }, "unknown"],
+  ])(
+    "the answer %j gives the state %s of the table (§7.3)",
+    async (error, state) => {
+      const h = harness()
+      const { version } = await mounted(h)
+      h.port.refuse = error
+      const m = h.core.markDeletion(TASK, K, true, { expectedVersion: version })
+      expect(await m.settled).toMatchObject({ ok: false, error })
+      await settle()
+      expect(h.inspect.mutations().map((x) => x.state)).toEqual([state])
+    }
+  )
+
+  it("stale-client: failed, the object is marked and nothing is retried", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.refuse = { code: "command.stale-client" }
+    const m = h.core.markDeletion(TASK, K, true, { expectedVersion: version })
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.stale-client" },
+    })
+    await settle()
+    expect(h.onStaleClient).toHaveBeenCalledTimes(1)
+    expect(h.port.runs).toBe(1)
+    expect(h.inspect.mutations().map((x) => x.state)).toEqual(["failed"])
+  })
+
+  it("a failed markDeletion offers retry, which runs it again", async () => {
+    const h = harness()
+    const { card, version } = await mounted(h)
+    h.port.refuse = { code: "command.busy" }
+    await h.core.markDeletion(TASK, K, true, { expectedVersion: version })
+      .settled
+    await settle()
+    h.port.refuse = undefined
+    const retried = shown(rowOf(card)).mutation!.retry!()!
+    expect((await retried.settled).ok).toBe(true)
+    expect(wire(h)).toMatchObject({ action: "markDeletion", mark: true })
+    expect(h.port.runs).toBe(2)
+  })
+
+  it("«Перезаписати»: a refused markDeletion is replaced by another one, not by an update; an update leaves it in the journal", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.refuse = { code: "command.busy" }
+    await h.core.markDeletion(TASK, K, true, { expectedVersion: version })
+      .settled
+    await h.core.update(TASK, K, { title: "a" }, { expectedVersion: version })
+      .settled
+    await settle()
+    expect(h.inspect.mutations()).toHaveLength(2)
+    h.port.refuse = undefined
+    await h.core.markDeletion(TASK, K, false, { expectedVersion: version })
+      .settled
+    await settle()
+    // Нова позначка замінила відмовлену позначку; відмовлений `update` лишився.
+    expect(h.inspect.mutations()).toHaveLength(1)
+    expect(h.inspect.mutations()[0]!.state).toBe("failed")
+  })
+
+  it(`the journal holds ${JOURNAL_MAX} mutations: markDeletion settles failed with data.journal-full without the transport`, async () => {
+    const h = harness()
+    await mounted(h)
+    h.port.hold = true
+    for (let n = 2; n <= JOURNAL_MAX + 1; n++)
+      h.core.update(TASK, key(n), { title: "x" }, { expectedVersion: 1 })
+    const runs = h.port.runs
+    const m = h.core.markDeletion(TASK, K, true, { expectedVersion: 1 })
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "data.journal-full" },
+    })
+    expect(h.port.runs).toBe(runs)
+    h.port.hold = false
+    h.port.release()
+    await settle()
+  })
+
+  it("a closed core settles with the close reason", async () => {
+    const h = harness()
+    h.core.close("disposed")
+    const m = h.core.markDeletion(TASK, K, true, { expectedVersion: 1 })
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.unavailable", reason: "disposed" },
+    })
+    expect(h.port.runs).toBe(0)
+  })
+
+  it("developer errors throw before the journal and the transport: no version, a name outside the catalog", async () => {
+    const h = harness()
+    await mounted(h)
+    expect(() =>
+      h.core.markDeletion(TASK, K, true, {} as { expectedVersion: number })
+    ).toThrow(DataError)
+    expect(() =>
+      h.core.markDeletion("nothing", K, true, { expectedVersion: 1 })
+    ).toThrow(TypeError)
+    expect(h.port.runs).toBe(0)
+    expect(h.inspect.mutations()).toHaveLength(0)
+  })
+})

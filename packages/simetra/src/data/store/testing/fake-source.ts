@@ -129,7 +129,9 @@ export interface FakeSource {
   /** The adapter the core reads through. */
   readonly adapter: ServerFunctionAdapter
   /**
-   * The server port of the core: `run` serves one `create` or `update`. A
+   * The server port of the core: `run` serves one `create`, `update` or
+   * `markDeletion` (the version check, then the `deletionMark` of the row
+   * set to the mark, even when it is the same). A
    * `create` takes the client's id, and a scope kind root with
    * `rootCreate` none: the server generates it (P4 spec §6.13); `creatorMember` is
    * accepted, no membership row is modelled. An `update` with
@@ -571,7 +573,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     object: FakeObject,
     id: Key,
     version: number,
-    operation: "create" | "update"
+    operation: "create" | "update" | "markDeletion"
   ) => {
     const entry = entryOf(object)
     const values = valueAt(tableOf(object).get(id)!, version)!
@@ -638,8 +640,12 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
         path: schema.error.issues[0]!.path.join("."),
       })
     }
-    if (op.action !== "update" && op.action !== "create")
-      throw new Error("fake: only create and update are served")
+    if (
+      op.action !== "update" &&
+      op.action !== "create" &&
+      op.action !== "markDeletion"
+    )
+      throw new Error("fake: only create, update and markDeletion are served")
     const entry = entryOf(op.object)
     if (request.kernels[entry.id] !== entry.kernelHash) {
       throw new CommandFailure({ code: "command.stale-client" })
@@ -650,7 +656,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     // ADR-0096: для `beforeWrite` T3 шле `p_expected_values = NULL` — звірка
     // версії; інакше поля перевіряються замість версії.
     const byFields =
-      op.expectedValues !== undefined && !beforeWrite.has(nameOf(entry))
+      op.action === "update" &&
+      op.expectedValues !== undefined &&
+      !beforeWrite.has(nameOf(entry))
     if (!byFields && currentVersion !== op.expectedVersion) {
       throw new CommandFailure({
         code: "command.conflict",
@@ -670,6 +678,13 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
           currentVersion,
         })
       }
+    }
+    if (op.action === "markDeletion") {
+      const marked = write(op.object, op.id, {
+        ...current,
+        deletionMark: op.mark,
+      })
+      return answerOf(op.object, op.id, marked, "markDeletion")
     }
     const version = write(op.object, op.id, { ...current, ...op.values })
     // Масив ТЧ — повна заміна: рядок поза масивом зникає (Рд27).

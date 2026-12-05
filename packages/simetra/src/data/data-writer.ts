@@ -1,7 +1,11 @@
 import { runtimeHandleOf } from "./runtime/handle"
 import type { DataRuntime } from "./runtime/runtime"
 import type { CoreSession } from "./store/core"
-import type { CreateOptions, UpdateOptions } from "./store/overlay"
+import type {
+  CreateOptions,
+  MarkDeletionOptions,
+  UpdateOptions,
+} from "./store/overlay"
 import type { Key, Mutation, ObjectName, Values } from "./store/types"
 
 /**
@@ -70,6 +74,26 @@ export interface DataWriter {
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
+   * Sets or clears the deletion mark of one row by id and the confirmed
+   * version (`expectedVersion`, the version path only: no `baseValues`).
+   * It always sends a `run`, even when the mark equals the current value,
+   * and `settled` resolves `{ ok: true }` only from the server's answer to
+   * it; the shown row keeps its values until then and has the state
+   * `pending`. The key queue, the write admission and the table of codes
+   * and states are those of `update`: a refusal leaves the mutation in the
+   * journal with its state and actions, and a failed `markDeletion` is
+   * replaced only by another one. Throws synchronously, before the
+   * transport, only for a caller error: `TypeError` for a name outside the
+   * catalog, `DataError` `data.version-required`; `data.journal-full`
+   * settles failed without the transport.
+   */
+  markDeletion(
+    object: ObjectName,
+    id: Key,
+    mark: boolean,
+    options: MarkDeletionOptions
+  ): Mutation
+  /**
    * The initial values of a new row of the object: the literals and `empty`
    * of its attributes' `defaultValue`, and the attributes that carry the
    * owning user, filled with the current user's id (none before the rights
@@ -89,6 +113,8 @@ export function createWriter(core: CoreSession): DataWriter {
     update: (object, id, values, options) =>
       core.update(object, id, values, options),
     create: (object, values, options) => core.create(object, values, options),
+    markDeletion: (object, id, mark, options) =>
+      core.markDeletion(object, id, mark, options),
     defaults: (object) => core.defaults(object),
   } satisfies DataWriter)
 }

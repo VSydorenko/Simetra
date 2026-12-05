@@ -19,6 +19,7 @@ function closedWriter(reason: CloseReason): DataWriter {
     writer = Object.freeze({
       update: () => closedMutation(reason),
       create: () => closedMutation(reason),
+      markDeletion: () => closedMutation(reason),
       defaults: () => ({}),
     } satisfies DataWriter)
     closedWriters.set(reason, writer)

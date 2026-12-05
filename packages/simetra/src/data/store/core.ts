@@ -13,6 +13,7 @@ import { createObjectStore } from "./object-store"
 import {
   createOverlay,
   type CreateOptions,
+  type MarkDeletionOptions,
   type JournalInspection,
   type UpdateOptions,
 } from "./overlay"
@@ -214,6 +215,19 @@ export interface CoreSession {
    * After `close` it settles with the close reason.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
+  /**
+   * Starts a `markDeletion` with the `await` policy (P4-B spec §7.1): by id
+   * and version, through the key queue like `update`. Throws synchronously
+   * only for a caller error: `TypeError` for a name outside the catalog,
+   * `DataError` `data.version-required`. After `close` it settles with the
+   * close reason.
+   */
+  markDeletion(
+    object: ObjectName,
+    key: Key,
+    mark: boolean,
+    options: MarkDeletionOptions
+  ): Mutation
   /**
    * The initial values of a new row (P4-B spec §7.1, Р-338-18): the
    * literals and `empty` of the attributes' `defaultValue`, and the
@@ -2553,6 +2567,8 @@ export function createCore(options: {
       overlay.update(object, key, values, updateOptions),
     create: (object, values, createOptions) =>
       overlay.create(object, values, createOptions),
+    markDeletion: (object, key, mark, markOptions) =>
+      overlay.markDeletion(object, key, mark, markOptions),
     defaults: (object) =>
       defaultsOf(objectOf(object).entry, rights?.snapshot.userId ?? null),
     activeViews: (object) => activeViews(writerContext, object),
