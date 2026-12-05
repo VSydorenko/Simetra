@@ -863,6 +863,15 @@ describe("invitations: acceptance against a command under the maxHolders limit",
       message: "command.forbidden",
       detail: "max-holders",
     })
+    // T1 закомічено: відмова — від COMMIT прийняття, а не від COMMIT команди.
+    expect(
+      (
+        await observer.query(
+          `SELECT subject FROM public.${ASSIGNMENTS} WHERE id = $1`,
+          [id]
+        )
+      ).rows
+    ).toEqual([{ subject: ids["one@A"] }])
     expect(
       (
         await observer.query(

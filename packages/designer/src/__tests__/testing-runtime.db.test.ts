@@ -206,9 +206,11 @@ describe("createTestRuntime and addMember", () => {
             roles: ["OrgCapped"],
           })
         await add(b)
-        await expect(add(c)).rejects.toMatchObject(
-          refusal("maintenance.refused")
-        )
+        // Причина відмови TestingError лишає лише в повідомленні.
+        await expect(add(c)).rejects.toMatchObject({
+          ...refusal("maintenance.refused"),
+          message: expect.stringContaining("(max-holders)"),
+        })
         expect(await membersOf(db, org)).toEqual([a.id, b.id].sort())
       } finally {
         await rt.close()
