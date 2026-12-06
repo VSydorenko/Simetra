@@ -19,12 +19,21 @@ import {
 } from "./overlay"
 import { createSectionStore } from "./section-store"
 import { createSession, type Scope } from "./session"
-import { applySnapshot, dehydrate, parseSnapshot, type SsrContext } from "./ssr"
+import {
+  applySnapshot,
+  dehydrate,
+  parseRightsPart,
+  parseSnapshot,
+  type SsrContext,
+} from "./ssr"
 import { createRowViews, purgedSnapshot } from "./snapshot"
 import { createBatcher } from "./batcher"
 import {
+  can as coarseCan,
   deniesSomePair,
   readAllowed,
+  type CanAnswer,
+  type CanOptions,
   reopenedPairs,
   rightsFactsOf,
 } from "./rights"
@@ -290,6 +299,20 @@ export interface CoreSession {
    * until the first one arrives (or without `rightsSnapshot` in the catalog).
    */
   rights(): RightsState | undefined
+  /**
+   * The coarse rights answer for `action` on `object` (P4-B spec §9.2) from
+   * the held snapshot: `unknown` without one and for a scope whose root
+   * create is still waiting for its snapshot. A closed core is judged by the
+   * runtime, which answers `unknown`. Throws `TypeError` on an object outside
+   * the catalog.
+   */
+  can(action: string, object: ObjectName, options?: CanOptions): CanAnswer
+  /**
+   * Calls `listener`, outside any `commit`, whenever an answer of
+   * {@link CoreSession.can} may have changed: a snapshot replacement, a root
+   * exception set or lifted, the close. Returns the unsubscribe.
+   */
+  onRightsChange(listener: () => void): () => void
   /**
    * Internal, for the runtime: the `serverHash` of a response that passed the
    * closed check. A change against the last seen hash asks for the version —
@@ -1032,6 +1055,25 @@ export function createCore(options: {
   // нього пари R не судяться; ключ — лише R, не вид скоупу.
   const rootExceptions = new Map<string, number>()
 
+  // Слухачі відповіді `can` (§9.2): сповіщення — поза `commit`, бо слухач
+  // host-а може читати й писати ядро. Зміна всередині `commit` (виняток R
+  // при осіданні кореня) лише позначається й сповіщається на flush.
+  const rightsListeners = new Set<() => void>()
+  let rightsChanged = false
+  const notifyRights = () => {
+    rightsChanged = false
+    for (const listener of [...rightsListeners]) {
+      try {
+        listener()
+      } catch (error) {
+        log({ kind: "listener-failed", error })
+      }
+    }
+  }
+  session.onFlush(() => {
+    if (rightsChanged) notifyRights()
+  })
+
   const sameFacts = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((fact, i) => fact === b[i])
 
@@ -1162,7 +1204,10 @@ export function createCore(options: {
       // Підтвердження без заміни теж знімає виняток R: пари R судить той
       // самий прохід, звужений до них, проти застосованого знімка.
       const lifted = liftRoots()
-      if (lifted.size > 0) replaceRights(rights, rights, item, lifted)
+      if (lifted.size > 0) {
+        replaceRights(rights, rights, item, lifted)
+        notifyRights()
+      }
       return "applied"
     }
     // Інший не-`null` користувач — зміна сесії, а не заміна (Р7): що б не
@@ -1176,10 +1221,11 @@ export function createCore(options: {
       rightsSessionChanged()
       return "closed"
     }
-    // Знімок замінює поточний лише з більшою `rightsEpoch` (Р4). Сьогодні
-    // перевірка недосяжна: `requestRights` — один запит у польоті з хвостом,
-    // тож старша відповідь не приходить після новішої; вона лишається
-    // запобіжником для шляху, що колись надішле дві частини `rights` разом.
+    // Знімок замінює поточний лише з більшою `rightsEpoch` (Р4). `requestRights`
+    // — один запит у польоті з хвостом, тож старша відповідь не приходить після
+    // новішої; досяжна перевірка лише після гідратації прав (`hydrateRights`
+    // бере нову епоху), коли читання `rights` летіло до `hydrate`: його
+    // відповідь відкидається, а свіжий знімок приносить звірка (§6.6).
     if (current !== undefined && sentEpoch <= current.rightsEpoch)
       return "discarded-by-epoch"
     const next: RightsState = {
@@ -1199,8 +1245,31 @@ export function createCore(options: {
     } catch (error) {
       log({ kind: "listener-failed", error })
     }
+    notifyRights()
     receiver?.snapshotReplaced()
     return "applied"
+  }
+
+  // Знімок прав із SSR-знімка (§6.6): той, з яким сервер прочитав рядки
+  // знімка, тож порівнювати їх нема з чим — як перший знімок без звуження.
+  // Звірка після гідратації шле частину `rights` з його `known`.
+  function hydrateRights(sent: {
+    rightsVersion: string
+    snapshot: RightsState["snapshot"]
+  }) {
+    const next: RightsState = {
+      ...sent,
+      rightsEpoch: session.epochs.next(),
+      appliedEpoch: session.epochs.next(),
+    }
+    rights = next
+    firstRights = { appliedEpoch: next.appliedEpoch, request: undefined }
+    beforeFirst.clear()
+    if (!defects.has("rights-no-barrier"))
+      session.epochs.setBarrier(barrierOf(next))
+    // Сповіщення — на flush `commit` гідратації, поза ним; той самий flush
+    // будує план каналів приймача з цього знімка (`touch`).
+    rightsChanged = true
   }
 
   // Зняття винятку R (§6.2 правило 4): застосована відповідь частини
@@ -2308,15 +2377,17 @@ export function createCore(options: {
     const required = interval ? undefined : rightsRequirementDue()
     const state = services.rights.targetState
     // Інтервал (Р2): `rightsAt + I` лише на видимій вкладці, коли частина не
-    // летить (інакше прострочений строк давав би такти з таймером 0 мс) і
-    // сховище не порожнє. Вкладка — запит шлюзу для таймера (Р-SK1-8, Р-SK1-9).
+    // летить (інакше прострочений строк давав би такти з таймером 0 мс) і є
+    // інтерес (спека ядра §5.8): рядки в сховищі або утримувач `can`
+    // (Р-B62-10). Вкладка — запит шлюзу для таймера (Р-SK1-8, Р-SK1-9).
     const periodic =
       !rightsEnabled ||
       gate.tabHidden() ||
       inFlight(state) ||
       // Строк запису службової цілі — мить останньої відправки частини.
       state.refreshedAt === undefined ||
-      ![...objects.values()].some((o) => o.rows.size > 0)
+      (rightsListeners.size === 0 &&
+        ![...objects.values()].some((o) => o.rows.size > 0))
         ? undefined
         : state.refreshedAt + limits.revalidateIntervalMs
     if (required === undefined) return periodic
@@ -2596,14 +2667,19 @@ export function createCore(options: {
   // постановки для осідання кореня, сигналу прав і відмови каналу прав.
   // Епоха постановки — нова: частина `rights`, відправлена до неї, вимоги не
   // знімає (§5.2 «допущеної не раніше `e`»). Таймера вимога не має: її строк
-  // читає планувальник (Р-B62-7). Закритій сесії вимогу не ставить ніхто:
-  // приймач і журнал мутацій зупиняються разом із нею, а її читання й таймер
-  // відмовляє шлюз (І8).
-  function requireRights(due: number, refreshTokens = false) {
+  // читає планувальник (Р-B62-7). Вимога закритої сесії (утримувач `can`
+  // після закриття) нічого не читає: її читання й таймер відмовляє шлюз (І8).
+  // `since` — епоха допуску польоту, що вже летить, коли його успіх має
+  // зняти вимогу, а збій — лишити її з паузою повтору.
+  function requireRights(
+    due: number,
+    refreshTokens = false,
+    since = session.epochs.next()
+  ) {
     if (!rightsEnabled) return
     services.rights.targetState = addRequirement(services.rights.targetState, {
       kind: "rights-unconfirmed",
-      since: session.epochs.next(),
+      since,
       due,
       attempt: 0,
       ...(refreshTokens ? { refreshTokens: true as const } : {}),
@@ -2771,14 +2847,42 @@ export function createCore(options: {
       // журнал мутацій у знімок не переходить.
       if (overlay.size() > 0)
         throw new TypeError("the journal of mutations is not empty")
-      return dehydrate(ssr)
+      // Знімок прав, з яким сервер рендерив (§6.6): `useCan` у HTML і в
+      // першому кадрі клієнта судить той самий.
+      const snapshot = dehydrate(ssr)
+      return rights === undefined
+        ? snapshot
+        : {
+            ...snapshot,
+            rights: {
+              rightsVersion: rights.rightsVersion,
+              snapshot: rights.snapshot,
+            },
+          }
     },
     hydrate(snapshot) {
       if (gate.closed()) return
       if (hydration !== "none" || [...registry.subsets()].length > 0)
         throw new TypeError("the core is hydrated or already holds views")
       const parsed = parseSnapshot(ssr, snapshot)
+      // Без `rightsSnapshot` у каталозі ядро прав не читає й не застосовує
+      // (1-Р6): частину прав знімка воно лише перевіряє на форму.
+      const parsedRights = parseRightsPart(snapshot.rights)
+      const sent = rightsEnabled ? parsedRights : undefined
+      // Знімок прав іншого користувача, ніж той, що ядро вже тримає (Р7), —
+      // відмова всього знімка: ні даних, ні прав.
+      if (
+        sent !== undefined &&
+        rights !== undefined &&
+        rights.snapshot.userId !== null &&
+        sent.snapshot.userId !== null &&
+        rights.snapshot.userId !== sent.snapshot.userId
+      )
+        throw new TypeError("the rights snapshot names another user")
       hydration = "hydrated"
+      // Знімок рендера — перший знімок сесії клієнта (Р5а), якщо свого ще
+      // немає: свій того самого користувача новіший і лишається.
+      if (sent !== undefined && rights === undefined) hydrateRights(sent)
       session.commit(
         (scope) => {
           try {
@@ -2892,6 +2996,48 @@ export function createCore(options: {
       // Черга обмежувача: жодного запиту після закриття.
       source.close()
       overlay.close(reason)
+      // Закрите ядро відповідає `unknown`: знімок цього користувача вже не
+      // діє.
+      notifyRights()
+    },
+    can(action, object, canOptions = {}) {
+      const { entry } = objectOf(object)
+      // Виняток R (§6.2 правило 4) — той самий реєстр, що й бар'єр; лише
+      // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).
+      const { scope } = canOptions
+      if (
+        entry.scopeKindId !== undefined &&
+        scope !== undefined &&
+        scope !== null &&
+        rootExceptions.has(scope)
+      )
+        return "unknown"
+      return coarseCan(rights?.snapshot, action, entry, canOptions)
+    },
+    onRightsChange(listener) {
+      // Кожна підписка — окремий утримувач, навіть з тим самим слухачем.
+      const held = () => listener()
+      rightsListeners.add(held)
+      // Перший інтерес без знімка — вимога «знімка немає» (спека ядра §5.8).
+      // Вимога, що стоїть, його вже дасть. Читання в польоті — теж, якщо
+      // осяде успіхом: вимога бере епоху його допуску, тож успіх її знімає
+      // без другого читання, а збій лишає з паузою повтору.
+      const state = services.rights.targetState
+      if (
+        rights === undefined &&
+        rightsListeners.size === 1 &&
+        requirementOf(state, "rights-unconfirmed") === undefined
+      )
+        requireRights(
+          now(),
+          false,
+          (inFlight(state) ? rightsFlight?.epoch : undefined) ??
+            session.epochs.next()
+        )
+      scheduler.request()
+      return () => {
+        if (rightsListeners.delete(held)) scheduler.request()
+      }
     },
   }
 
@@ -2910,6 +3056,7 @@ export function createCore(options: {
     exceptRoot(scope) {
       if (!rightsEnabled) return
       rootExceptions.set(scope, session.epochs.next())
+      rightsChanged = true
     },
     reread(object, key, rereadOptions) {
       rereadKey(writerContext, object, key, rereadOptions).catch(

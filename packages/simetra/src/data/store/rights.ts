@@ -5,6 +5,7 @@ import {
   type RightsRow,
   type RightsSnapshot,
 } from "simetra/model"
+import type { Values } from "./types"
 
 /**
  * Предикати знімка прав (P4-B spec §8.4, §9.1): чисті, без доступу до бази.
@@ -81,6 +82,83 @@ export function readAllowed(
     (rows.some((r) => actsInScope(r, scope)) ||
       held.some((h) => h.scope === scope))
   )
+}
+
+// Рівні, рядок яких не прив'язаний ні до скоупу, ні до контейнера.
+const GLOBAL_LEVELS: ReadonlySet<string> = new Set(["global", "everyUser"])
+
+/** The answer of the coarse rights evaluator: `unknown` — the database decides. */
+export type CanAnswer = boolean | "unknown"
+
+/** What `can` judges an action on: the scope of a scoped object, a row. */
+export interface CanOptions {
+  /** The scope of a scoped object; an unscoped object ignores it. */
+  readonly scope?: string | null
+  /**
+   * A row of the object. The coarse evaluator does not read it (row
+   * conditions answer `unknown`); the row evaluator (#589) will.
+   */
+  readonly row?: Values
+}
+
+/**
+ * Грубий обчислювач прав (P4-B spec §9.2) до рядкового (#589): судить лише
+ * факти рівня скоупу за тими самими правилами, що й `readAllowed`. `true` —
+ * лише рядок дії з обсягом `any` рівня скоупу свого скоупу (нескоуплений —
+ * рядок `any` рівня `global` чи `everyUser`) чи `publicRead` для `read`; умова
+ * рядка (`own`, вимір, контейнер, `heldContainers`) — `unknown`: її судить
+ * лише база, а кнопка з `unknown` лишається доступною. Дія, крім `read`, —
+ * `false` лише без жодного рядка цієї дії в знімку. Межа «Користувачів»
+ * (будь-яка дія) і дослівна множина скоупів виду відкривають не за знімком,
+ * тож `true` там стає `unknown`. Без знімка, без контракту й скоуплений об'єкт
+ * без скоупу — `unknown`: знімок цього не описує. `options.row` не читається.
+ */
+export function can(
+  snapshot: RightsSnapshot | undefined,
+  action: string,
+  entry: CatalogEntry,
+  options: CanOptions = {}
+): CanAnswer {
+  const contract = entry.rights
+  if (snapshot === undefined || contract === undefined) return "unknown"
+  const verbatim = contract.scopeSet === "verbatim"
+  // Стеля: межа, яку знімок не описує, ніколи не дає `true`. Межа
+  // «Користувачів» судить і дію над наявним рядком (`boundaries()`
+  // компілятора), тож — для будь-якої дії.
+  const capped = (answer: CanAnswer): CanAnswer =>
+    answer === true && (verbatim || contract.readBoundary.includes("users"))
+      ? "unknown"
+      : answer
+  if (action === "read" && publicReadCovers(snapshot, entry))
+    return capped(true)
+  const rows = snapshot.rights.filter(
+    (r) => r.action === action && r.object === entry.kindLabel
+  )
+  // Неявне читання контейнера — лише `read` (спека прав контейнера §1).
+  const held = action === "read" ? heldRows(snapshot, entry) : []
+  if (entry.scopeKindId === undefined) {
+    // Перелік дозволених рівнів, а не «не контейнер»: `level` — відкритий
+    // рядок, і новий рівень не мусить дати `true` без суду сервера.
+    if (rows.some((r) => GLOBAL_LEVELS.has(r.level) && r.extent === "any"))
+      return capped(true)
+    return rows.length > 0 || held.length > 0 ? "unknown" : false
+  }
+  const scope = options.scope
+  if (scope === undefined || scope === null) return "unknown"
+  const kind = entry.scopeKindId
+  if (
+    !snapshot.scopeSets.some((s) => s.scopeKind === kind && s.scope === scope)
+  )
+    return verbatim ? "unknown" : false
+  const acting = rows.filter((r) => actsInScope(r, scope))
+  if (acting.some((r) => r.level === "scope" && r.extent === "any"))
+    return capped(true)
+  if (acting.length > 0 || held.some((h) => h.scope === scope)) return "unknown"
+  // Іншу дію, ніж `read`, клієнт не судить за межею рядків: будь-який рядок
+  // дії (контейнерний без скоупу, чужого скоупу, глобальний) — умова, яку
+  // судить сервер; `false` — лише без жодного рядка дії. `read` дзеркалить
+  // `readAllowed`, чию еквівалентність з політикою доводить DB-тест.
+  return action !== "read" && rows.length > 0 ? "unknown" : false
 }
 
 /**

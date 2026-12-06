@@ -8,6 +8,8 @@ export {
 export { useRows, type UseRowsInput, type UseRowsResult } from "./use-rows"
 export { useMutation } from "./use-mutation"
 export { useWriter } from "./use-writer"
+export { useCan } from "./use-can"
+export type { CanAnswer, CanOptions } from "../store/rights"
 export type { DataWriter } from "../data-writer"
 export type {
   CloseReason,

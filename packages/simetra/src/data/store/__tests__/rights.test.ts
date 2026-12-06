@@ -11,6 +11,7 @@ import {
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import {
+  can,
   canSubscribe,
   deniesSomePair,
   readAllowed,
@@ -681,5 +682,350 @@ describe("deniesSomePair", () => {
     const entry = scoped()
     delete entry.rights
     expect(deniesSomePair(snap([]), entry)).toBe(false)
+  })
+})
+
+// Р-B62-9, І10: грубий `can` до #589 — `true` лише з рядка `any` рівня
+// скоупу (нескоуплений — не контейнерного), що діє в скоупі; умова рядка
+// (`own`, вимір, контейнер, `heldContainers`) — `unknown`, ніколи не `true`.
+describe("can", () => {
+  const verbatim = () =>
+    scoped({ rights: catalogRights({ scopeSet: "verbatim" }) })
+  const users = () =>
+    scoped({ rights: catalogRights({ readBoundary: ["tenant", "users"] }) })
+  const at = { scope: SCOPE }
+  const cases: [
+    string,
+    RightsSnapshot | undefined,
+    string,
+    CatalogEntry,
+    { scope?: string | null },
+    boolean | "unknown",
+  ][] = [
+    ["рядок any свого скоупу", snap([row()]), "read", scoped(), at, true],
+    [
+      "рядок any іншої дії",
+      snap([row({ action: "update" })]),
+      "update",
+      scoped(),
+      at,
+      true,
+    ],
+    ["без знімка", undefined, "read", scoped(), at, "unknown"],
+    [
+      "обсяг own",
+      snap([row({ extent: "own" })]),
+      "read",
+      scoped(),
+      at,
+      "unknown",
+    ],
+    [
+      "обсяг виміру",
+      snap([row({ extent: "dimension", dimensionId: OTHER })]),
+      "read",
+      scoped(),
+      at,
+      "unknown",
+    ],
+    [
+      "контейнерний рядок any свого скоупу",
+      snap([row({ level: "container", container: OTHER, action: "update" })]),
+      "update",
+      scoped(),
+      at,
+      "unknown",
+    ],
+    [
+      "heldContainers без рядка",
+      holder([held()]),
+      "read",
+      scoped(),
+      at,
+      "unknown",
+    ],
+    [
+      "heldContainers не дає іншої дії",
+      holder([held()]),
+      "update",
+      scoped(),
+      at,
+      false,
+    ],
+    [
+      "heldContainers чужого скоупу",
+      holder([held({ scope: OTHER })]),
+      "read",
+      scoped(),
+      at,
+      false,
+    ],
+    [
+      "глобальний рядок на скоупленому",
+      snap([row({ level: "global", scope: null })]),
+      "read",
+      scoped(),
+      at,
+      false,
+    ],
+    [
+      "everyUser на скоупленому",
+      snap([row({ level: "everyUser", scope: null })]),
+      "read",
+      scoped(),
+      at,
+      false,
+    ],
+    [
+      "update на рівні контейнера без скоупу",
+      snap([
+        row({
+          level: "container",
+          container: OTHER,
+          scope: null,
+          action: "update",
+        }),
+      ]),
+      "update",
+      scoped(),
+      at,
+      "unknown",
+    ],
+    [
+      "update лише чужого скоупу",
+      snap([row({ scope: OTHER, action: "update" })]),
+      "update",
+      scoped(),
+      at,
+      "unknown",
+    ],
+    [
+      "update лише глобальний",
+      snap([row({ level: "global", scope: null, action: "update" })]),
+      "update",
+      scoped(),
+      at,
+      "unknown",
+    ],
+    [
+      "жодного рядка дії",
+      snap([row({ action: "update" })]),
+      "read",
+      scoped(),
+      at,
+      false,
+    ],
+    [
+      "рядок чужого скоупу",
+      snap([row({ scope: OTHER })]),
+      "read",
+      scoped(),
+      at,
+      false,
+    ],
+    ["чужа мітка", snap([row({ object: "x" })]), "read", scoped(), at, false],
+    ["скоуп поза scopeSets", snap([row()], []), "read", scoped(), at, false],
+    [
+      "скоуп поза scopeSets дослівного виду",
+      snap([row()], []),
+      "read",
+      verbatim(),
+      at,
+      "unknown",
+    ],
+    [
+      "дослівний вид з рядком any",
+      snap([row()]),
+      "read",
+      verbatim(),
+      at,
+      "unknown",
+    ],
+    [
+      "дослівний вид: update з рядком any",
+      snap([row({ action: "update" })]),
+      "update",
+      verbatim(),
+      at,
+      "unknown",
+    ],
+    ["дослівний вид без рядка дії", snap([]), "update", verbatim(), at, false],
+    [
+      "read «Користувачів» з рядком any",
+      snap([row()]),
+      "read",
+      users(),
+      at,
+      "unknown",
+    ],
+    // Межа «Користувачів» обмежує й рядки дії над наявним рядком
+    // (`boundaries()` компілятора), тож стеля — для будь-якої дії.
+    [
+      "update «Користувачів» з рядком any",
+      snap([row({ action: "update" })]),
+      "update",
+      users(),
+      at,
+      "unknown",
+    ],
+    ["скоуплений без скоупу", snap([row()]), "read", scoped(), {}, "unknown"],
+    [
+      "скоуплений зі скоупом null",
+      snap([row()]),
+      "read",
+      scoped(),
+      { scope: null },
+      "unknown",
+    ],
+    [
+      "publicRead покриває роль",
+      snap([], []),
+      "read",
+      scoped({ publicRead: "authenticated" }),
+      at,
+      true,
+    ],
+    [
+      "publicRead не покриває гостя",
+      snap([], [], null),
+      "read",
+      scoped({ publicRead: "authenticated" }),
+      at,
+      false,
+    ],
+    [
+      "publicRead не відкриває іншої дії",
+      snap([], []),
+      "update",
+      scoped({ publicRead: "anon" }),
+      at,
+      false,
+    ],
+    [
+      "publicRead і межа «Користувачів»",
+      snap([], []),
+      "read",
+      scoped({
+        publicRead: "anon",
+        rights: catalogRights({ readBoundary: ["tenant", "users"] }),
+      }),
+      at,
+      "unknown",
+    ],
+    [
+      "publicRead дослівного виду",
+      snap([], []),
+      "read",
+      scoped({
+        publicRead: "anon",
+        rights: catalogRights({ scopeSet: "verbatim" }),
+      }),
+      at,
+      "unknown",
+    ],
+    [
+      "нескоуплений: global any",
+      snap([row({ level: "global", scope: null })], []),
+      "read",
+      unscoped(),
+      {},
+      true,
+    ],
+    [
+      "нескоуплений: read «Користувачів» з global any",
+      snap([row({ level: "global", scope: null })], []),
+      "read",
+      unscoped({ rights: catalogRights({ readBoundary: ["users"] }) }),
+      {},
+      "unknown",
+    ],
+    [
+      "нескоуплений: update «Користувачів» з global any",
+      snap([row({ level: "global", scope: null, action: "update" })], []),
+      "update",
+      unscoped({ rights: catalogRights({ readBoundary: ["users"] }) }),
+      {},
+      "unknown",
+    ],
+    [
+      "нескоуплений: everyUser any",
+      snap([row({ level: "everyUser", scope: null })], []),
+      "create",
+      unscoped(),
+      {},
+      false,
+    ],
+    [
+      "нескоуплений: everyUser any своєї дії",
+      snap([row({ level: "everyUser", scope: null, action: "create" })], []),
+      "create",
+      unscoped(),
+      {},
+      true,
+    ],
+    [
+      "нескоуплений: контейнерний рядок any",
+      snap([row({ level: "container", container: OTHER })], []),
+      "read",
+      unscoped(),
+      {},
+      "unknown",
+    ],
+    [
+      "нескоуплений: own",
+      snap([row({ level: "global", scope: null, extent: "own" })], []),
+      "read",
+      unscoped(),
+      {},
+      "unknown",
+    ],
+    [
+      "нескоуплений: heldContainers",
+      holder([held({ scope: null })], [], []),
+      "read",
+      unscoped(),
+      {},
+      "unknown",
+    ],
+    ["нескоуплений: без рядків", snap([], []), "read", unscoped(), {}, false],
+    [
+      "нескоуплений: невідомий рівень any",
+      snap([row({ level: "future-level", scope: null })], []),
+      "read",
+      unscoped(),
+      {},
+      "unknown",
+    ],
+    [
+      "нескоуплений: рівень scope any",
+      snap([row({ level: "scope" })], []),
+      "read",
+      unscoped(),
+      {},
+      "unknown",
+    ],
+  ]
+  it.each(cases)("%s", (_name, snapshot, action, entry, options, expected) => {
+    expect(can(snapshot, action, entry, options)).toBe(expected)
+  })
+
+  it("об'єкт без контракту rights — unknown", () => {
+    const entry = scoped()
+    delete entry.rights
+    expect(can(snap([row()]), "read", entry, at)).toBe("unknown")
+  })
+
+  it("рядок не читається: поле, що кидає при читанні, відповіді не змінює", () => {
+    const snapshot = snap([row({ extent: "own" })])
+    const touched = () => {
+      throw new Error("row read")
+    }
+    const untouchable = new Proxy(
+      {},
+      { get: touched, has: touched, ownKeys: touched }
+    )
+    expect(
+      can(snapshot, "read", scoped(), { scope: SCOPE, row: untouchable })
+    ).toBe("unknown")
   })
 })

@@ -16,6 +16,10 @@ import {
   type DataRuntime,
   type DataRuntimeOptions,
 } from "../index"
+import {
+  SCOPE_KIND_ID,
+  catalogRights,
+} from "../../model/runtime/__tests__/entries"
 import { runtimeHandleOf } from "../runtime/handle"
 import { inspectCore } from "../store/core"
 import {
@@ -534,6 +538,63 @@ describe("runtime core", () => {
     expect(seen).toEqual(["true:purged:session-changed:0"])
     expect(runtime.disposed).toBe(true)
     expect(inspectCore(core).rowCount()).toBe(0)
+  })
+
+  it("can answers from the snapshot and unknown once disposed, also inside a commit (Р-B62-9)", async () => {
+    const fake = createFakeSource({ objects: OBJECTS })
+    fake.rightsSnapshot = {
+      userId: "00000000-0000-4000-8000-0000000000a1",
+      scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
+      rights: [
+        {
+          level: "scope",
+          levelId: null,
+          scope: S,
+          container: null,
+          object: "task",
+          action: "read",
+          extent: "any",
+          dimensionId: null,
+        },
+      ],
+      members: [],
+      heldContainers: [],
+      dimensionValues: [],
+    }
+    fake.rightsVersion = "1".repeat(64)
+    const transport: DataTransport = async (body) =>
+      ok(
+        await fake.adapter.read(
+          (body.request as { items: unknown }).items as Parameters<
+            SourceAdapter["read"]
+          >[0]
+        )
+      )
+    const runtime = createDataRuntime({
+      catalog: {
+        ...catalogOf([{ ...task, rights: catalogRights() }, org]),
+        rightsSnapshot: true,
+      },
+      transport,
+      subject: SUBJECT,
+      log: () => {},
+    })
+    const core = runtimeHandleOf(runtime).core
+    expect(runtime.can("read", TASK, { scope: S })).toBe("unknown")
+    core.requestRights()
+    await settle()
+    expect(runtime.can("read", TASK, { scope: S })).toBe(true)
+    // `dispose()` усередині `commit` відкладає закриття ядра на мікрозадачу.
+    let inside: unknown
+    core.commit(() => {
+      runtime.dispose()
+      inside = runtime.can("read", TASK, { scope: S })
+    }, core.token())
+    expect(inside).toBe("unknown")
+    await settle()
+    expect(runtime.can("read", TASK, { scope: S })).toBe("unknown")
+    // Закритий рантайм каталог не перевіряє: `unknown` раніше за `TypeError`.
+    expect(runtime.can("read", "Catalog.Missing")).toBe("unknown")
   })
 
   it("purges every view in one notification before onSessionChanged", async () => {

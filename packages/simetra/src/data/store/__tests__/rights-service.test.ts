@@ -228,6 +228,137 @@ describe("the rights deadline of the snapshot", () => {
   })
 })
 
+// Р-B62-10, спека ядра §5.8: утримувач `can` — інтерес службової цілі.
+describe("the interest of a can holder (Р-B62-10)", () => {
+  it("an empty store with a holder keeps the interval; without it, none", async () => {
+    const h = build()
+    h.core.requestRights()
+    await settle()
+    const off = h.core.onRightsChange(() => {})
+    await advance(I)
+    expect(h.fake.rightsReads).toEqual([undefined, V1])
+    await advance(I)
+    expect(h.fake.rightsReads).toEqual([undefined, V1, V1])
+    off()
+    await settle()
+    expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
+    await advance(10 * I)
+    expect(h.fake.rightsReads).toHaveLength(3)
+  })
+
+  it("the first holder without a snapshot reads it at once, on a hidden tab too", async () => {
+    const h = build({ visible: false })
+    h.core.onRightsChange(() => {})
+    await settle()
+    expect(h.fake.rightsReads).toEqual([undefined])
+    expect(h.fake.requests).toEqual([1])
+    expect(h.core.rights()?.rightsVersion).toBe(V1)
+  })
+
+  it("holders added, dropped and added again while the first read flies: one read", async () => {
+    const h = build()
+    h.fake.holdRights = true
+    const off = h.core.onRightsChange(() => {})
+    h.core.onRightsChange(() => {})
+    await settle()
+    expect(h.fake.rightsReads).toEqual([undefined])
+    off()
+    const offAll = h.core.onRightsChange(() => {})
+    h.fake.releaseRights()
+    await settle()
+    offAll()
+    await settle()
+    expect(h.fake.rightsReads).toEqual([undefined])
+    expect(h.fake.requests).toEqual([1])
+  })
+
+  it("a holder while the first data packet carries rights: one read", async () => {
+    const h = build()
+    h.fake.holdRights = true
+    watch(h.core.view(list))
+    await settle()
+    expect(h.fake.rightsReads).toEqual([undefined])
+    h.core.onRightsChange(() => {})
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.rightsVersion).toBe(V1)
+    expect(h.fake.rightsReads).toEqual([undefined])
+  })
+
+  // Бюджет запитів (Рд39): утримувач поруч із першим читанням даних не додає
+  // ні запиту, ні частини — порядок підписки й вигляду не важить.
+  it.each([
+    ["view, then holder", true],
+    ["holder, then view", false],
+  ])("%s in one tick: the packet of a view alone", async (_, viewFirst) => {
+    const alone = build()
+    watch(alone.core.view(list))
+    await settle()
+    const h = build()
+    if (viewFirst) watch(h.core.view(list))
+    h.core.onRightsChange(() => {})
+    if (!viewFirst) watch(h.core.view(list))
+    await settle()
+    expect(h.fake.requests).toEqual(alone.fake.requests)
+    expect(h.fake.rightsReads).toEqual([undefined])
+  })
+
+  it("a first holder while a rights read flies: its success is the one read", async () => {
+    const h = build()
+    h.fake.holdRights = true
+    h.core.requestRights()
+    await settle()
+    h.core.onRightsChange(() => {})
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.rightsVersion).toBe(V1)
+    await advance(10_000)
+    expect(h.fake.rightsReads).toEqual([undefined])
+  })
+
+  it.each([
+    ["visible", true],
+    ["hidden", false],
+  ])(
+    "a first holder while a rights read flies that fails: retried by the failure pause (%s tab)",
+    async (_, visible) => {
+      const h = build({ visible })
+      h.fake.rightsError = { code: "command.unavailable" }
+      h.fake.holdRights = true
+      h.core.requestRights()
+      await settle()
+      h.core.onRightsChange(() => {})
+      h.fake.releaseRights()
+      await settle()
+      expect(h.core.rights()).toBeUndefined()
+      expect(h.fake.rightsReads).toHaveLength(1)
+      h.fake.rightsError = undefined
+      h.fake.holdRights = false
+      await advance(500)
+      expect(h.fake.rightsReads).toHaveLength(2)
+      expect(h.core.rights()?.rightsVersion).toBe(V1)
+    }
+  )
+
+  it("a holder with a snapshot sets no requirement", async () => {
+    const h = build()
+    h.core.requestRights()
+    await settle()
+    h.core.onRightsChange(() => {})
+    await advance(I - 1)
+    expect(h.fake.rightsReads).toEqual([undefined])
+  })
+
+  it("a holder of a closed core reads nothing and starts no timer", async () => {
+    const h = build()
+    h.core.close("disposed")
+    h.core.onRightsChange(() => {})
+    await advance(3 * I)
+    expect(h.fake.requests).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
 describe("the service parts of endHydration", () => {
   it("version and rights without known, with the views, in one request", async () => {
     const source = setup()
@@ -243,6 +374,84 @@ describe("the service parts of endHydration", () => {
     await settle()
     expect(h.fake.rightsReads).toEqual([undefined])
     // `version`, `rights` і перечитування виду.
+    expect(h.fake.requests).toEqual([3])
+  })
+
+  /** A server core with rights and a ready view, dehydrated as JSON. */
+  const rendered = async (snapshot: RightsSnapshot = SNAPSHOT) => {
+    const server = build()
+    server.fake.rightsSnapshot = snapshot
+    watch(server.core.view(list))
+    await settle()
+    expect(server.core.rights()?.snapshot).toEqual(snapshot)
+    return JSON.parse(JSON.stringify(server.core.dehydrate()))
+  }
+
+  it("the rights snapshot the server rendered with hydrates; the check sends it as known (§6.6)", async () => {
+    const snapshot = await rendered()
+    expect(snapshot.rights).toEqual({ rightsVersion: V1, snapshot: SNAPSHOT })
+    const h = build()
+    let calls = 0
+    h.core.onRightsChange(() => calls++)
+    h.core.hydrate(snapshot)
+    expect(h.core.rights()).toMatchObject({
+      snapshot: SNAPSHOT,
+      rightsVersion: V1,
+    })
+    expect(calls).toBe(1)
+    watch(h.core.view(list))
+    h.core.endHydration()
+    await settle()
+    expect(h.fake.rightsReads).toEqual([V1])
+    expect(h.fake.requests).toEqual([3])
+  })
+
+  it("a snapshot of another user than the held one is refused whole: no rows, no rights (Р7)", async () => {
+    const snapshot = await rendered({
+      ...SNAPSHOT,
+      userId: "00000000-0000-4000-8000-0000000000a2",
+    })
+    const h = build()
+    h.core.requestRights()
+    await settle()
+    const held = h.core.rights()
+    expect(() => h.core.hydrate(snapshot)).toThrow(TypeError)
+    expect(h.core.rights()).toBe(held)
+    expect(h.inspect.rowCount()).toBe(0)
+  })
+
+  it("a core without rightsSnapshot takes the rows and ignores the rights part", async () => {
+    const snapshot = await rendered()
+    const h = setup({ mode: "auto" })
+    h.core.hydrate(snapshot)
+    expect(h.core.rights()).toBeUndefined()
+    expect(h.inspect.rowCount()).toBeGreaterThan(0)
+  })
+
+  it("a malformed rights part is refused whole", async () => {
+    const snapshot = await rendered()
+    const h = build()
+    expect(() =>
+      h.core.hydrate({ ...snapshot, rights: { rightsVersion: V1 } })
+    ).toThrow(TypeError)
+    expect(h.core.rights()).toBeUndefined()
+    expect(h.inspect.rowCount()).toBe(0)
+  })
+
+  it("a can holder subscribed before endHydration adds no request", async () => {
+    const source = setup()
+    seed(source.fake, 1, 4)
+    watch(source.core.view(list))
+    await settle()
+    const snapshot = JSON.parse(JSON.stringify(source.core.dehydrate()))
+
+    const h = build()
+    h.core.hydrate(snapshot)
+    watch(h.core.view(list))
+    h.core.onRightsChange(() => {})
+    h.core.endHydration()
+    await settle()
+    expect(h.fake.rightsReads).toEqual([undefined])
     expect(h.fake.requests).toEqual([3])
   })
 })
