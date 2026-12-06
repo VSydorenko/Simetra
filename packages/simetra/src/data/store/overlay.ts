@@ -1,6 +1,7 @@
 import {
   LIMIT_REASONS,
   operationToWire,
+  headerWriteFields,
   sectionLineFields,
   type CatalogEntry,
   type CatalogIndex,
@@ -2071,32 +2072,24 @@ export function createOverlay(deps: {
 
   /**
    * Caller errors of the header `values` of `create` and `update` and of the
-   * `creatorMember` record: the key and the version of a row, or an attribute
-   * the operation does not write.
+   * `creatorMember` record: a name outside the fields the operation writes
+   * (`headerWriteFields`) — the key, the version or an attribute without the
+   * grant.
    */
   function refuseUnwritable(
     action: "create" | "update",
     entry: CatalogEntry,
     values: Values
   ): void {
-    const { keyName, versionName, attributes } = entry
-    // Ключ дає writer (`id` операції), версію — `expectedVersion`: у `values`
-    // вони пішли б на дріт колонками поза грантом, і T3 відмовив би
-    // `stale-client` — хибно, бо каталоги збігаються.
-    if (Object.hasOwn(values, keyName) || Object.hasOwn(values, versionName))
+    // Той самий перелік судить T3 (`operationFits` через `objectColumns`):
+    // поле поза ним пішло б на дріт, і T3 відмовив би `stale-client` —
+    // хибно, бо каталоги збігаються. Гранти — статичні колонки ролі команд
+    // (однакові для всіх користувачів; право судить сервер), тож це помилка
+    // викликача, а не відмова права.
+    const writes = new Set(headerWriteFields(entry, action).map((f) => f.name))
+    if (!Object.keys(values).every((name) => writes.has(name)))
       throw new TypeError(
-        `${action}: values name the key or the version of a row`
-      )
-    // Гранти вставки й зміни — статичні колонки ролі команд T3 (однакові для
-    // всіх користувачів; право користувача судить сервер), тож реквізит поза
-    // ними — помилка викликача, а не відмова права.
-    const takes = (name: string) => {
-      const a = attributes.find((x) => x.name === name)
-      return a === undefined || (action === "create" ? a.insert : a.update)
-    }
-    if (!Object.keys(values).every(takes))
-      throw new TypeError(
-        `${action}: values name an attribute the ${action} does not write`
+        `${action}: values name a field the ${action} does not write (the key, the version or an attribute without the grant)`
       )
   }
 
