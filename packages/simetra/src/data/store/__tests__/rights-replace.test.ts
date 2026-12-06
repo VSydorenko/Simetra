@@ -1630,10 +1630,15 @@ describe("reads in flight during a narrowing (Р-B62-3)", () => {
     h.core.requestRights()
     await settle()
     const pages = h.fake.log.filter(isPage).length
+    h.fake.hold = (read) => read.object === TASK
     held.answer(held.issuedAt)
     await settle()
     // Відповідь старшого читання не записано; перечитування — після звуження.
+    expect(rowsOf(h.core).get(key(2))).toBeUndefined()
     expect(h.fake.log.filter(isPage)).toHaveLength(pages + 1)
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
     expect(list.getSnapshot()).toMatchObject({
       status: "ready",
       rows: [{ key: key(2), state: "synced" }],
@@ -1682,10 +1687,13 @@ describe("reads in flight during a narrowing (Р-B62-3)", () => {
     grant(h.fake, ONLY_T_PLUS_OWN())
     h.core.requestRights()
     await settle()
+    // Перечитування ще утримано: стара відповідь ТЧ приходить першою.
+    held.answer(held.section.issuedAt)
+    await settle()
+    expect(linesOf(h.core, 1)?.lines ?? []).toEqual([])
+    expect(view.getSnapshot().section?.lines ?? []).toEqual([])
     h.fake.hold = undefined
     h.fake.deliverAll()
-    await settle()
-    held.answer(held.section.issuedAt)
     await settle()
     expect(linesOf(h.core, 1)?.lines ?? []).toEqual([])
     expect(view.getSnapshot().section?.lines ?? []).toEqual([])
