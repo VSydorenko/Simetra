@@ -1,0 +1,202 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { coreInternals, type SectionOutcome } from "../core"
+import type { FakeRead } from "../testing/fake-source"
+import type { ViewSpec } from "../types"
+import {
+  TASK,
+  key,
+  seed,
+  settle,
+  setup,
+  watch,
+  type CoreHarness,
+} from "./core-support"
+
+/*
+ * Вимога «ТЧ підтверджено перед записом» над справжнім ядром і фейковим
+ * сервером (спека ядра синхронізації §5.2, Р1 архітекторки 06.12): читання
+ * одразу, повтор за відступом «мінімальної версії», після бюджету — `gave-up`;
+ * доводить лише читання зі стартом не раніше постановки, чиї рядки й шапка
+ * однієї версії. Таймер — планувальник ядра, тож час фейковий.
+ */
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+const SECTION: ViewSpec = {
+  kind: "section",
+  object: TASK,
+  owner: key(1),
+  section: "lines",
+}
+const CARD: ViewSpec = { kind: "card", object: TASK, key: key(1) }
+
+/**
+ * Ядро з утриманим і прочитаним виглядом ТЧ задачі 1 (і, за потреби, її
+ * карткою); читання тримає тест. `confirm` — поставити вимогу одразу: її перше
+ * читання стартує в тій самій мікрозадачі планувальника.
+ */
+async function held(options: { card?: boolean; confirm?: boolean } = {}) {
+  const h = setup({
+    mode: "manual",
+    now: () => Date.now(),
+    limits: { releaseDelayMs: 100 },
+  })
+  seed(h.fake, 1, 1)
+  h.fake.setLines(TASK, key(1), "lines", [
+    { ref: key(901), qty: 1, lineNumber: 1 },
+  ])
+  const watcher = watch(h.core.view(SECTION))
+  if (options.card === true) watch(h.core.view(CARD))
+  await settle()
+  h.fake.deliverAll()
+  await settle()
+  const outcomes: SectionOutcome[] = []
+  const internals = coreInternals(h.core)
+  const confirm = () =>
+    internals.confirmSection(internals.registry.find(SECTION)!, (o) =>
+      outcomes.push(o)
+    )
+  const lift = options.confirm === false ? () => undefined : confirm()
+  return { ...h, watcher, outcomes, lift, confirm }
+}
+
+const requirement = (h: CoreHarness) =>
+  h.inspect
+    .sync()
+    .find((t) => t.target.kind === "view" && t.target.spec.kind === "section")
+    ?.requirements.find((r) => r.kind === "section-unconfirmed")
+
+const isSection = (r: FakeRead) =>
+  r.query !== undefined && "tabularSection" in r.query
+
+const sectionReads = (h: CoreHarness) => h.fake.pending.filter(isSection).length
+
+/** Забирає всі частини запиту читання ТЧ (рядки й шапка однієї пачки). */
+const takeSectionRequest = (h: CoreHarness): FakeRead[] => {
+  const request = h.fake.pending.find(isSection)!.log.request
+  const parts: FakeRead[] = []
+  while (h.fake.pending.some((r) => r.log.request === request))
+    parts.push(h.fake.take((r) => r.log.request === request))
+  return parts
+}
+
+describe("section-unconfirmed: the requirement of a line delta", () => {
+  it("is read at once by a system re-read and confirmed by its full answer", async () => {
+    const h = await held()
+    expect(requirement(h)).toEqual({
+      kind: "section-unconfirmed",
+      epoch: expect.any(Number),
+      attempt: 0,
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sectionReads(h)).toBe(1)
+    expect(h.reads.events.at(-1)).toMatchObject({
+      reason: "requirement",
+      requirement: "section-unconfirmed",
+      site: "R19",
+    })
+    h.fake.deliverAll()
+    await settle()
+    expect(h.outcomes).toEqual(["confirmed"])
+    expect(requirement(h)).toBeUndefined()
+  })
+
+  it("a read that started before the requirement does not confirm it: its own read follows", async () => {
+    const h = await held({ confirm: false })
+    void h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    expect(sectionReads(h)).toBe(1)
+    h.confirm()
+    await vi.advanceTimersByTimeAsync(0)
+    h.fake.deliverAll()
+    await settle()
+    expect(h.outcomes).toEqual([])
+    expect(requirement(h)).toMatchObject({ attempt: 0 })
+    expect(sectionReads(h)).toBe(1)
+    h.fake.deliverAll()
+    await settle()
+    expect(h.outcomes).toEqual(["confirmed"])
+  })
+
+  it("an answer older than the header in the store does not confirm it: the load of the section behind the header does", async () => {
+    const h = await held({ card: true })
+    await vi.advanceTimersByTimeAsync(0)
+    const stale = takeSectionRequest(h)
+    // Шапка в сховищі стає новішою за версію, на якій відповість читання ТЧ;
+    // перечитування ТЧ стає хвостом за читанням вимоги.
+    h.fake.edit(TASK, key(1), { title: "moved" })
+    void h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    h.fake.deliverAll()
+    await settle()
+    for (const part of stale) part.answer(part.issuedAt)
+    await settle()
+    // Шапка новіша за читання вимоги: ТЧ відстала від шапки й завантажується
+    // (M4), а перечитування, яке воно випередило, осідає `evicted` — ні
+    // доказом, ні спробою бюджету.
+    expect(h.outcomes).toEqual([])
+    expect(requirement(h)).toMatchObject({ attempt: 0 })
+    expect(h.reads.attempts.at(-1)).toMatchObject({
+      phase: "settled",
+      kind: "reread",
+      outcome: "evicted",
+    })
+    h.fake.deliverAll()
+    await settle()
+    expect(h.outcomes).toEqual(["confirmed"])
+  })
+
+  it("a failed read is retried by the budget of min-version; past the budget the requester gives up", async () => {
+    const h = await held()
+    const pauses = [500, 1000, 2000]
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt > 0) {
+        await vi.advanceTimersByTimeAsync(pauses[attempt - 1]! - 1)
+        expect(sectionReads(h), `before ${attempt}`).toBe(0)
+      }
+      await vi.advanceTimersByTimeAsync(attempt === 0 ? 0 : 1)
+      expect(sectionReads(h), `at ${attempt}`).toBe(1)
+      for (const part of takeSectionRequest(h)) part.fail("command.internal")
+      await settle()
+      if (attempt < 3)
+        expect(requirement(h), `after ${attempt}`).toMatchObject({
+          attempt: attempt + 1,
+        })
+    }
+    expect(h.outcomes).toEqual(["gave-up"])
+    expect(requirement(h)).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(sectionReads(h)).toBe(0)
+  })
+
+  it("a released section view gives up", async () => {
+    const h = await held()
+    h.watcher.unsubscribe()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(h.outcomes).toEqual(["gave-up"])
+  })
+
+  it("a closed session gives no outcome: the journal closes the attempt", async () => {
+    const h = await held()
+    h.core.close("disposed")
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(h.outcomes).toEqual([])
+  })
+
+  it("is lifted with the attempt: no outcome and no retry", async () => {
+    const h = await held()
+    await vi.advanceTimersByTimeAsync(0)
+    h.lift()
+    expect(requirement(h)).toBeUndefined()
+    for (const part of takeSectionRequest(h)) part.fail("command.internal")
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(sectionReads(h)).toBe(0)
+    h.lift()
+    expect(h.outcomes).toEqual([])
+  })
+})

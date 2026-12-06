@@ -26,6 +26,7 @@ export type StoredRequirementKind = Extract<
   | "target-behind-header"
   | "owner-header"
   | "rights-unconfirmed"
+  | "section-unconfirmed"
 >
 
 interface RequirementBase {
@@ -35,7 +36,8 @@ interface RequirementBase {
   /**
    * Власний строк вимоги запису (§5.2, Р-338-15): мить, коли її читання
    * настає. Ставлять його лише вимоги запису; `undefined` — бюджет повторів
-   * вичерпано, далі вимогу читає наступна службова точка.
+   * вичерпано: вимогу знімка далі читає наступна службова точка, а запитувач
+   * вимоги ТЧ здається (`conflict`) і знімає її.
    */
   readonly due?: number | undefined
   /** Номер спроби вимоги запису: 0 — перша, далі повтори до бюджету. */
@@ -97,11 +99,24 @@ export interface RightsRequirement extends RequirementBase {
   readonly refreshTokens?: true
 }
 
+/**
+ * ТЧ власника підтверджено перед записом (§5.2, Р1 архітекторки 06.12): її
+ * ставить старт спроби дельти рядка ТЧ на вигляд ТЧ власника. `due` — мить
+ * читання (перше — одразу, `attempt` 0), далі відступ і бюджет «мінімальної
+ * версії»; без строку — бюджет вичерпано, запитувач здається. Вимогу знімає
+ * доказ або сама спроба ({@link liftWithAttempt}).
+ */
+export interface SectionRequirement extends RequirementBase {
+  readonly kind: "section-unconfirmed"
+  readonly attempt: number
+}
+
 export type Requirement =
   | CompositionRequirement
   | BehindHeaderRequirement
   | OwnerHeaderRequirement
   | RightsRequirement
+  | SectionRequirement
 
 /** Запис цілі. Поля `readonly`: змінює їх лише перехід цього файлу. */
 export interface TargetState {
@@ -408,9 +423,28 @@ export interface SettleInput {
   readonly complete?: boolean
   /**
    * Монотонний годинник у мить осідання: від нього строк повтору вимоги
-   * запису (Р-338-15). Дає його лише службова ціль.
+   * запису (Р-338-15).
    */
   readonly settledAt?: number
+  /** Звіт запису читання ТЧ: доказ вимоги «ТЧ підтверджено перед записом». */
+  readonly section?: SectionProof
+}
+
+/**
+ * Що записало саме це читання ТЧ (крок 5): доказ вимоги «ТЧ підтверджено перед
+ * записом». Три умови окремо, бо кожна сама по собі не доводить, що дельта
+ * накладеться на весь масив рядків тієї версії, яку побачить сервер.
+ */
+export interface SectionProof {
+  /** Рядки цього читання записано в сховище (не відкинуто й не бар'єр знімка). */
+  readonly full: boolean
+  /** `ownerVersion` відповіді ТЧ. */
+  readonly ownerVersion: number
+  /**
+   * Версія шапки власника в сховищі після запису тієї самої пачки й тієї самої
+   * епохи версій; `undefined` — шапки немає чи епоха інша.
+   */
+  readonly headerVersion: number | undefined
 }
 
 /** Старт, який доказ підтверджує; `undefined` — доказ старту не дає. */
@@ -465,6 +499,14 @@ function lifts(requirement: Requirement, input: SettleInput): boolean {
       )
     case "rights-unconfirmed":
       return input.own && input.flight === "service"
+    case "section-unconfirmed":
+      // Перенесення немає: доводить лише те, що записало саме це читання.
+      return (
+        input.own &&
+        (input.flight === "load" || input.flight === "reread") &&
+        input.section?.full === true &&
+        input.section.ownerVersion === input.section.headerVersion
+      )
   }
 }
 
@@ -499,18 +541,40 @@ function withTried(requirement: Requirement, input: SettleInput): Requirement {
 }
 
 /**
+ * Чи осідання — спроба читання вимоги запису, що її не зняла: знімка —
+ * збій власної службової частини; ТЧ — власне читання ТЧ, що впало, відкинуте
+ * за епохою чи застосоване без доказу (`evicted`, `after-purge` і `closed`
+ * читання не дали).
+ */
+function triedBy(requirement: Requirement, input: SettleInput): boolean {
+  if (!input.own) return false
+  switch (requirement.kind) {
+    case "rights-unconfirmed":
+      return input.flight === "service" && input.outcome === "failed"
+    case "section-unconfirmed":
+      return (
+        (input.flight === "load" || input.flight === "reread") &&
+        (input.outcome === "failed" ||
+          input.outcome === "discarded-by-epoch" ||
+          input.outcome === "applied")
+      )
+    default:
+      return false
+  }
+}
+
+/**
  * Власна спроба читання вимоги запису, що її не зняла (Р-338-15): повтор з
  * відступом і бюджетом вимоги «мінімальна версія» — `attempt` зростає, `due`
- * відступає від миті осідання; за бюджетом строку немає, вимога лишається до
- * наступної службової точки. Спроба, що стартувала раніше `since`, — не
- * спроба цієї вимоги: її осідання бюджету не рахує.
+ * відступає від миті осідання; за бюджетом строку немає (знімок — до
+ * наступної службової точки, ТЧ — запитувач здається). Спроба, що стартувала
+ * раніше `since`, — не спроба цієї вимоги: її осідання бюджету не рахує.
  */
 function withRetry(requirement: Requirement, input: SettleInput): Requirement {
   if (
-    requirement.kind !== "rights-unconfirmed" ||
-    !input.own ||
-    input.flight !== "service" ||
-    input.outcome !== "failed" ||
+    (requirement.kind !== "rights-unconfirmed" &&
+      requirement.kind !== "section-unconfirmed") ||
+    !triedBy(requirement, input) ||
     input.epoch === undefined ||
     input.epoch < requirement.since
   )
@@ -784,6 +848,9 @@ export function addRequirement(
         due: dues.length === 0 ? undefined : Math.min(...dues),
         ...(refresh ? { refreshTokens: true as const } : {}),
       }
+    } else if (stands.kind === "section-unconfirmed") {
+      // Нова постановка — нова спроба запису: її строк і бюджет.
+      merged = { ...requirement, since }
     }
   }
   return withRevision(state, {
@@ -792,6 +859,22 @@ export function addRequirement(
       ...state.requirements.filter((r) => r.kind !== requirement.kind),
       merged,
     ],
+  })
+}
+
+/**
+ * Вимога «ТЧ підтверджено перед записом» знімається разом зі спробою, що її
+ * поставила (§5.2): спроба осіла, скасована, стерта, сесію закрито, бюджет
+ * вичерпано. Це не зняття доказом: запитувач більше не чекає підтвердження.
+ * Без вимоги — той самий запис.
+ */
+export function liftWithAttempt(state: TargetState): TargetState {
+  if (requirementOf(state, "section-unconfirmed") === undefined) return state
+  return withRevision(state, {
+    ...state,
+    requirements: state.requirements.filter(
+      (r) => r.kind !== "section-unconfirmed"
+    ),
   })
 }
 

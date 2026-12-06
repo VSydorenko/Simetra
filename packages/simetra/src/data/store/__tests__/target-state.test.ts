@@ -11,6 +11,7 @@ import {
   dropRequirementForDefect,
   inFlight,
   isVisible,
+  liftWithAttempt,
   promisedFrom,
   releaseTarget,
   requirementOf,
@@ -19,6 +20,7 @@ import {
   staleComposition,
   startFlight,
   type Requirement,
+  type SectionProof,
   type SettleInput,
   type SlotChange,
   type TargetState,
@@ -1049,5 +1051,135 @@ describe("TargetState: дрібні гарантії переходів", () => 
     )
     expect(s.ownerHeaderRead).toBe(20)
     expect(s.sectionRead).toBeUndefined()
+  })
+})
+
+describe("TargetState: ТЧ підтверджено перед записом (§5.2, Р1 06.12)", () => {
+  const confirm = (
+    since: number,
+    due: number | undefined = 100,
+    attempt = 0
+  ): Requirement => ({ kind: "section-unconfirmed", since, due, attempt })
+  const proof = (over: Partial<SectionProof> = {}): SectionProof => ({
+    full: true,
+    ownerVersion: 4,
+    headerVersion: 4,
+    ...over,
+  })
+  const read = (over: Partial<SettleInput> = {}) =>
+    settle({
+      flight: "reread",
+      evidence: started(10),
+      epoch: 10,
+      section: proof(),
+      settledAt: 1000,
+      ...over,
+    })
+  const stands = (s: TargetState) => requirementOf(s, "section-unconfirmed")
+
+  it("знімає застосоване власне читання ТЧ: старт не раніше since, повна підмножина, ownerVersion = версії шапки", () => {
+    const lifted: Record<FlightKind, boolean> = {
+      load: true,
+      reread: true,
+      page: false,
+      keys: false,
+      service: false,
+    }
+    for (const flight of FLIGHT_KINDS)
+      expect(
+        stands(settleFlight(withReqs(confirm(10)), read({ flight }))) ===
+          undefined,
+        flight
+      ).toBe(lifted[flight])
+    expect(
+      stands(settleFlight(withReqs(confirm(10)), read({ own: false })))
+    ).toEqual(confirm(10))
+  })
+
+  it("(а) читання зі стартом раніше since не знімає і спробою не рахується", () => {
+    const next = settleFlight(
+      withReqs(confirm(10)),
+      read({ evidence: started(9), epoch: 9 })
+    )
+    expect(stands(next)).toEqual(confirm(10))
+  })
+
+  it("(б) неповна підмножина не знімає: наступне читання — за відступом", () => {
+    const next = settleFlight(
+      withReqs(confirm(10)),
+      read({ section: proof({ full: false }) })
+    )
+    expect(stands(next)).toEqual(confirm(10, 1500, 1))
+  })
+
+  it("(в) ownerVersion ≠ версії шапки чи шапки немає — не знімає", () => {
+    for (const headerVersion of [5, undefined]) {
+      const next = settleFlight(
+        withReqs(confirm(10)),
+        read({ section: proof({ headerVersion }) })
+      )
+      expect(stands(next), String(headerVersion)).toEqual(confirm(10, 1500, 1))
+    }
+    // Читання без звіту ТЧ доказу не несе.
+    const bare = settleFlight(
+      withReqs(confirm(10)),
+      read({ section: undefined })
+    )
+    expect(stands(bare)).toEqual(confirm(10, 1500, 1))
+  })
+
+  it("(г) збій і відкинуте за епохою — повтор з відступом «мінімальної версії» від миті осідання", () => {
+    for (const outcome of ["failed", "discarded-by-epoch"] as const) {
+      let s = withReqs(confirm(10))
+      s = settleFlight(s, read({ outcome, evidence: undefined }))
+      expect(stands(s), outcome).toEqual(confirm(10, 1500, 1))
+      s = settleFlight(
+        s,
+        read({ outcome, evidence: undefined, epoch: 12, settledAt: 2000 })
+      )
+      expect(stands(s), outcome).toEqual(confirm(10, 3000, 2))
+    }
+  })
+
+  it("(д) бюджет вичерпано — вимога без строку: запитувач здається", () => {
+    let s = withReqs(confirm(10))
+    const dues: (number | undefined)[] = []
+    for (let n = 0; n < 4; n++) {
+      s = settleFlight(s, read({ outcome: "failed", evidence: undefined }))
+      dues.push(stands(s)?.due)
+    }
+    expect(dues).toEqual([1500, 2000, 3000, undefined])
+    expect(stands(s)).toEqual({
+      kind: "section-unconfirmed",
+      since: 10,
+      due: undefined,
+      attempt: 3,
+    })
+  })
+
+  it("evicted, after-purge і closed спробою не рахуються", () => {
+    for (const outcome of ["evicted", "after-purge", "closed"] as const)
+      expect(
+        stands(
+          settleFlight(
+            withReqs(confirm(10)),
+            read({ outcome, evidence: undefined })
+          )
+        ),
+        outcome
+      ).toEqual(confirm(10))
+  })
+
+  it("знімається разом зі спробою; інші вимоги лишаються", () => {
+    const s = withReqs(confirm(10), composition(5))
+    expect(kinds(liftWithAttempt(s))).toEqual(["composition-unconfirmed"])
+    const bare = withReqs(composition(5))
+    expect(liftWithAttempt(bare)).toBe(bare)
+  })
+
+  it("нова постановка — нова спроба: since більший, бюджет і строк нової", () => {
+    expect(
+      withReqs(confirm(10, 3000, 2), confirm(12, 200)).requirements
+    ).toEqual([confirm(12, 200)])
   })
 })

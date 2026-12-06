@@ -372,7 +372,7 @@ export function settleTarget(
     readonly unconfirmedSince?: number
     /** Цілі, чию вимогу шапки це читання може зняти як чужий політ (рядок 20). */
     readonly covered?: readonly CoveredTarget[]
-    /** Мить осідання службової цілі: строк повтору її вимоги запису. */
+    /** Мить осідання: строк повтору вимоги запису цілі (Р-338-15). */
     readonly settledAt?: number
   }
 ): boolean {
@@ -425,6 +425,11 @@ export function settleTarget(
       : { sectionRead: context.report.sectionRead }),
     // Читання ТЧ несло шапку власника: доказ рядка 22.
     ...(context.report?.carriedHeader === true ? { carriedHeader: true } : {}),
+    // Що записало саме це читання ТЧ: доказ вимоги «ТЧ підтверджено перед
+    // записом» (§5.2).
+    ...(context.report?.section === undefined
+      ? {}
+      : { section: context.report.section }),
     ...(context.settledAt === undefined
       ? {}
       : { settledAt: context.settledAt }),
@@ -643,6 +648,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           tabHidden: ctx.tabHidden,
           ...(entry.report === undefined ? {} : { report: entry.report }),
           ...(outcome === "applied" ? { covered: coveredBy(s) } : {}),
+          settledAt: ctx.now(),
         })
         if (outcome === "applied") verdict.again = again
       },

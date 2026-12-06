@@ -73,6 +73,8 @@ import {
   derivedInputChanged,
   inFlight,
   isVisible,
+  liftWithAttempt,
+  promisedFrom,
   requirementOf,
   slotChanged,
   startFlight,
@@ -406,8 +408,8 @@ export interface SyncRequirement {
   readonly version?: number
   /**
    * `min-version`: the attempt of the re-read waiting for its pause (budget);
-   * `rights-unconfirmed` after a root create: the attempt number of its read
-   * (0 — the first, then the retries of the budget).
+   * `rights-unconfirmed` after a root create and `section-unconfirmed`: the
+   * attempt number of its read (0 — the first, then the retries of the budget).
    */
   readonly attempt?: number
 }
@@ -601,6 +603,13 @@ function causeOfFlight(flight: Flight): ReadCause {
     ? { reason: "requirement", requirement: flight.requirement }
     : { reason: flight.reason }
 }
+// Читання вимоги «ТЧ підтверджено перед записом» (§5.2): системне
+// перечитування ТЧ за її строком (рядок R19).
+const SECTION_UNCONFIRMED: ReadWhy = {
+  reason: "requirement",
+  requirement: "section-unconfirmed",
+  site: "R19",
+}
 const HYDRATION_TRUST: ReadWhy = {
   reason: "requirement",
   requirement: "hydration-trust",
@@ -659,6 +668,14 @@ export function limitsOf(
  * Internals of a core for tests: the stores, the store operations that keep
  * views in step and the registry.
  */
+/**
+ * What the requester of «section confirmed before a write» hears (sync kernel
+ * spec §5.2): `confirmed` — an own read of the section proved it; `gave-up` —
+ * the retry budget ran out or the section can no longer be read (released,
+ * purged, stale object, discard limit): the write settles `conflict`.
+ */
+export type SectionOutcome = "confirmed" | "gave-up"
+
 export interface CoreInternals {
   readonly objects: ReadonlyMap<ObjectName, ObjectState>
   /** The session epochs: the channel registers of the signal receiver (§8.4). */
@@ -669,6 +686,19 @@ export interface CoreInternals {
   readonly pendingWrites: (object: ObjectName) => number
   /** The source of the core with its gate: tests call `read` with a flight of their own. */
   readonly source: StoreSource
+  /**
+   * Sets «section confirmed before a write» on the held section view `s` (an
+   * attempt of a line delta starts) and reads it at once. `done` hears the
+   * outcome once, in the flush of the `commit` that decided it (or before the
+   * return, when the section cannot be read); the returned function lifts the
+   * requirement together with the attempt (settled, cancelled, erased) and
+   * silences `done`. One requester per section at a time: the key queue of
+   * the owner serialises its deltas.
+   */
+  readonly confirmSection: (
+    s: Subset,
+    done: (outcome: SectionOutcome) => void
+  ) => () => void
 }
 
 export function createCore(options: {
@@ -1661,7 +1691,10 @@ export function createCore(options: {
         ownerScope,
         "owner-section"
       )
-      if (result === "written") touchSection(o, owner)
+      if (result === "written") {
+        touchSection(o, owner)
+        return "written"
+      }
       // ТЧ власника без шапки, відкинута бар'єром знімка: читання могло йти
       // тим самим запитом, що й `rights`, тож вигляд читає її ще раз — уже
       // після знімка, тож бар'єр її не судить.
@@ -1916,6 +1949,8 @@ export function createCore(options: {
         site: "R10",
       }).catch((error: unknown) => log({ kind: "listener-failed", error }))
     const notify = registry.afterCommit(closing)
+    // Пачку закриття вимога ТЧ не судить: спробу закриває журнал (`onClose`).
+    if (!closing) settleSectionRequests()
     // Ревізії й кеш `RowView` — лише для рядків, що є в сховищі.
     rowViews.settle(
       (object, key) =>
@@ -1948,6 +1983,9 @@ export function createCore(options: {
     for (const o of objects.values()) o.keyQueue = undefined
     purges.clear()
     scheduled.clear()
+    // Спробу закритої сесії закриває журнал мутацій (§6.5): наслідку вимоги ТЧ
+    // запитувач уже не чекає.
+    sectionRequests.clear()
     wave = undefined
     scheduler.stop()
     staleObjects.clear()
@@ -2366,6 +2404,8 @@ export function createCore(options: {
     if (timerReads(RIGHTS_UNCONFIRMED, RIGHTS_TARGET, "S2"))
       take(rightsRequirementDue())
     if (timerReads(INTERVAL, RIGHTS_TARGET, "S2")) take(rightsDueAt(true))
+    for (const s of sectionRequests.keys())
+      if (sectionReads(s)) take(sectionDue(s))
     if (wave !== undefined && waveReads()) take(wave.at)
     return due
   }
@@ -2402,6 +2442,98 @@ export function createCore(options: {
     if (!rightsEnabled || inFlight(state)) return undefined
     return requirementOf(state, "rights-unconfirmed")?.due
   }
+  // Вимога «ТЧ підтверджено перед записом» (§5.2, Р1 архітекторки 06.12):
+  // запитувач — спроба дельти рядка ТЧ, по одному на вигляд ТЧ. Строк вимоги
+  // читає планувальник, як строк вимоги знімка; наслідок запитувач чує один
+  // раз, у flush `commit`, що його вирішив.
+  const sectionRequests = new Map<Subset, (outcome: SectionOutcome) => void>()
+
+  // Строк читання вимоги ТЧ. Читання зі стартом не раніше `since`, що летить
+  // чи стоїть у черзі, її вже обіцяє (його осідання — зняття чи повтор), тож
+  // строк тоді лише крутив би таймер 0 мс; без строку — бюджет вичерпано.
+  function sectionDue(s: Subset): number | undefined {
+    const stands = requirementOf(s.targetState, "section-unconfirmed")
+    if (stands === undefined || !s.alive || s.purged) return undefined
+    if (promisedFrom(s.targetState, stands.since)) return undefined
+    return stands.due
+  }
+
+  // Запит шлюзу для таймера (Р-SK1-9): строк, якого шлюз не допускає, таймера
+  // не ставить; таку ТЧ запитувач покидає в `settleSectionRequests` (клітинки
+  // R19 — базові: відмовляють `closed`, `stale-object`, `discard-bound`).
+  const sectionReads = (s: Subset) =>
+    timerReads(
+      SECTION_UNCONFIRMED,
+      { kind: "view", object: s.form.object.name, id: s.targetId },
+      SECTION_UNCONFIRMED.site
+    )
+
+  // Такт: ТЧ, чий строк настав, перечитуються системним перечитуванням (R19);
+  // вигляд у польоті отримує хвіст, тож старт — не раніше `since`.
+  function readSections() {
+    for (const s of [...sectionRequests.keys()]) {
+      const due = sectionDue(s)
+      if (due === undefined || due > now()) continue
+      singleFlight(
+        writerContext,
+        s.form.object,
+        admitViews(writerContext, [s], SECTION_UNCONFIRMED),
+        { visibleOnly: false, why: SECTION_UNCONFIRMED }
+      ).done.catch((error: unknown) => log({ kind: "listener-failed", error }))
+    }
+  }
+
+  // Наслідок вимоги ТЧ запитувачу: доказ її зняв — `confirmed`; бюджет
+  // вичерпано чи ТЧ уже не прочитати (вигляд відпущено чи `purged`; шлюз
+  // відмовляє читанню R19: об'єкт несумісний, межа відкинутих) — `gave-up`, і
+  // вимога знімається зі спробою.
+  function settleSectionRequests() {
+    for (const [s, done] of [...sectionRequests]) {
+      const stands = requirementOf(s.targetState, "section-unconfirmed")
+      if (
+        stands !== undefined &&
+        stands.due !== undefined &&
+        s.alive &&
+        !s.purged &&
+        sectionReads(s)
+      )
+        continue
+      sectionRequests.delete(s)
+      if (stands !== undefined) s.targetState = liftWithAttempt(s.targetState)
+      try {
+        done(stands === undefined ? "confirmed" : "gave-up")
+      } catch (error) {
+        log({ kind: "listener-failed", error })
+      }
+    }
+  }
+
+  function confirmSection(
+    s: Subset,
+    done: (outcome: SectionOutcome) => void
+  ): () => void {
+    if (s.form.spec.kind !== "section" || !s.alive)
+      throw new Error("a section is confirmed on its held section view")
+    if (sectionRequests.has(s))
+      throw new Error("a section is confirmed for one write at a time")
+    // Епоха постановки — нова: читання, що стартувало раніше, вимоги не знімає.
+    s.targetState = addRequirement(s.targetState, {
+      kind: "section-unconfirmed",
+      since: session.epochs.next(),
+      due: now(),
+      attempt: 0,
+    })
+    sectionRequests.set(s, done)
+    settleSectionRequests()
+    scheduler.request()
+    return () => {
+      if (sectionRequests.get(s) !== done) return
+      sectionRequests.delete(s)
+      s.targetState = liftWithAttempt(s.targetState)
+      scheduler.request()
+    }
+  }
+
   let lastTickAt: number | undefined
   // Один таймер на ядро (§6.7). Такт — звірка з вікном `0,1 × I`, але без
   // частини `version`: версію каталогу звіряють гідратація, `resume()` і
@@ -2436,6 +2568,7 @@ export function createCore(options: {
           registry.load(s, { reason: "retry", site: "M7" })
       }
       if (runDue()) read = true
+      readSections()
       if (wave !== undefined && wave.at <= now() && waveReads()) fireWave()
       receiver?.tick()
       if (read) lastTickAt = now()
@@ -3182,6 +3315,13 @@ export function createCore(options: {
         requirements.push({ kind: "target-behind-header" })
       if (requirementOf(state, "owner-header") !== undefined)
         requirements.push({ kind: "owner-header" })
+      const confirm = requirementOf(state, "section-unconfirmed")
+      if (confirm !== undefined)
+        requirements.push({
+          kind: "section-unconfirmed",
+          epoch: confirm.since,
+          attempt: confirm.attempt,
+        })
       const flights: SyncFlight[] = []
       // У паузі повтору відкинутого завантаження читання немає: це строк, а не
       // політ.
@@ -3253,7 +3393,12 @@ export function createCore(options: {
             proof: state.okReadEpoch,
             // У паузі повтору вигляд у польоті: таймери об'єкта читають його лише
             // хвостом після польоту, тож його строк — кінець паузи.
-            due: state.retryAt ?? timerDue(s),
+            due:
+              state.retryAt ??
+              earliest(
+                timerDue(s),
+                sectionReads(s) ? sectionDue(s) : undefined
+              ),
             dueCause:
               state.retryAt !== undefined && !defects.has("sync-pause-no-cause")
                 ? "retry"
@@ -3427,6 +3572,7 @@ export function createCore(options: {
     epochs: session.epochs,
     pendingWrites: writerContext.pendingWrites,
     source,
+    confirmSection,
   })
 
   inspections.set(core, {

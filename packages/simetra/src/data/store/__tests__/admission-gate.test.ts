@@ -108,6 +108,10 @@ const SITES: Record<SiteCode, { cause: ReadCause; target: ReadTarget }> = {
   R16: { cause: { reason: "retry" }, target: VIEW },
   R17: { cause: { reason: "retry" }, target: VIEW },
   R18: { cause: { reason: "retry" }, target: VIEW },
+  R19: {
+    cause: req({ reason: "requirement", requirement: "section-unconfirmed" }),
+    target: VIEW,
+  },
   K1: { cause: { reason: "signal" }, target: KEYS },
   K2: {
     cause: req({ reason: "requirement", requirement: "min-version" }),
@@ -236,6 +240,7 @@ describe("base cells: the target table §5.3", () => {
       "value-hidden": "defer",
       "row-unfinished": "defer",
       "version-epoch-switched": "defer",
+      "section-unconfirmed": "admit",
       "rights-unconfirmed": "admit",
       "version-unconfirmed": "admit",
     })
@@ -262,6 +267,7 @@ describe("base cells: the target table §5.3", () => {
       "value-hidden": "defer",
       "row-unfinished": "defer",
       "version-epoch-switched": "defer",
+      "section-unconfirmed": "admit",
       "rights-unconfirmed": "by-setter",
       "version-unconfirmed": "by-setter",
     }
@@ -331,6 +337,8 @@ const EFFECTIVE: Record<SiteCode, Record<JudgedCondition, Verdict>> = {
   R16: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   R17: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   R18: { closed: R, "stale-object": P, "discard-bound": R, "tab-hidden": D },
+  // Новий шлях запису (§5.2): базові клітинки, вкладку не судить.
+  R19: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": P },
   K1: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   K2: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   K3: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },

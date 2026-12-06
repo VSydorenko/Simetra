@@ -18,6 +18,7 @@ import { visibleRow, type PutResult, type RestoredRow } from "./object-store"
 import type { OwnerScope, SectionEntry } from "./section-store"
 import type { Scope, Session } from "./session"
 import type { Flight } from "./sync/flight"
+import type { SectionProof } from "./sync/target-state"
 import type { Subset } from "./subsets"
 import type { ServicePart } from "./sync/vocabulary"
 import {
@@ -88,7 +89,7 @@ export interface StoreOps {
     versionEpoch: string | null,
     readEpoch: number,
     ownerScope: OwnerScope
-  ): "barred" | undefined
+  ): "written" | "barred" | undefined
   clearOwner(scope: Scope, o: ObjectState, owner: Key): void
   /** Puts a row of a core snapshot (the hydration); see `ObjectStore.restore`. */
   restore(scope: Scope, o: ObjectState, row: RestoredRow, at: number): void
@@ -206,6 +207,8 @@ export interface WriteReport {
   sectionRead?: number
   /** The write of a section read carried the header of its owner (row 22). */
   carriedHeader?: true
+  /** What the section read itself wrote: the proof of «section confirmed before a write». */
+  section?: SectionProof
 }
 
 /** Writes a read result inside one `commit`; `report` collects what step 7 records. */
@@ -1124,7 +1127,7 @@ async function readSection(
     // відомий і без шапки: інакше «невідомий» скоуп обминав би бар'єр
     // знімка й надгробок пари `(об'єкт, null)`, які судять лише скоуплені.
     const held = o.rows.get(spec.owner)
-    const barred = ops.putSection(
+    const put = ops.putSection(
       scope,
       o,
       spec.owner,
@@ -1143,8 +1146,21 @@ async function readSection(
     )
     // ТЧ, відкинута бар'єром знімка, не рухає `sectionRead`: її змонтований
     // вигляд читає її ще раз, уже після знімка (§6.2 правило 4).
-    if (barred === "barred" && report !== undefined)
-      report.sectionRead = undefined
+    if (put === "barred" && report !== undefined) report.sectionRead = undefined
+    // Доказ вимоги «ТЧ підтверджено перед записом» (§5.2) — лише з того, що
+    // записало саме це читання: рядки й шапка тієї самої пачки й епохи версій.
+    if (report !== undefined) {
+      const header = o.rows.get(spec.owner)
+      report.section = {
+        full: put === "written",
+        ownerVersion: result.ownerVersion,
+        headerVersion:
+          header === undefined ||
+          differentEpochs(result.epoch, header.versionEpoch)
+            ? undefined
+            : header.version,
+      }
+    }
   }
 }
 
