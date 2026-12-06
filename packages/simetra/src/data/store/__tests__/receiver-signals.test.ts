@@ -1468,6 +1468,30 @@ describe("signals of the rights channels (Р-B62-7, Р-B62-8)", () => {
     expect(h.inspect.rowCount()).toBe(0)
   })
 
+  it("a signal on a visible tab, then hidden inside the window: the read comes within RIGHTS_JITTER_MS without resume()", async () => {
+    const h = harness(undefined, [S], undefined, [
+      { ...task, rights: catalogRights() },
+      org,
+    ])
+    seed(h.fake, 1, 1)
+    h.core.view(keysView(key(1))).subscribe(() => {})
+    await settle()
+    expect(h.inspect.rowCount()).toBe(1)
+    vi.spyOn(Math, "random").mockReturnValue(0.9999)
+    const before = rightsReads(h)
+    revoke(h)
+    emit(h, { id: "v1" }, scopeRights)
+    await settle()
+    // Таймер вимоги поставлено на видимій вкладці; `suspend()` його знімає й
+    // мусить поставити знову — строк допущено й на прихованій.
+    h.core.suspend()
+    await advance(RIGHTS_JITTER_MS - 2)
+    expect(rightsReads(h)).toBe(before)
+    await advance(1)
+    expect(rightsReads(h)).toBe(before + 1)
+    expect(h.inspect.rowCount()).toBe(0)
+  })
+
   it("a user signal renews the channel tokens exactly once per flight; a scope signal does not", async () => {
     const h = await open(keysView(key(1)))
     const refresh = vi.spyOn(h.transport, "refreshTokens")
@@ -1502,6 +1526,43 @@ describe("signals of the rights channels (Р-B62-7, Р-B62-8)", () => {
     h.fake.holdRights = false
     h.fake.releaseRights()
     await advance(REJOIN_JITTER_MS)
+  })
+
+  it("the flight that executes the marked requirement takes the mark: its tail does not renew the tokens again", async () => {
+    const h = await open(keysView(key(1)))
+    const refresh = vi.spyOn(h.transport, "refreshTokens")
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    h.fake.holdRights = true
+    emit(h, { id: "u1" }, userChannel)
+    await settle()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    // Сигнал скоупу під час польоту — хвіст без позначки.
+    emit(h, { id: "s1" }, scopeRights)
+    await settle()
+    h.fake.releaseRights()
+    await settle()
+    h.fake.holdRights = false
+    h.fake.releaseRights()
+    await advance(RIGHTS_JITTER_MS)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it("a rights tick on a hidden tab leaves a deferred re-read to resume()", async () => {
+    const h = await open(keysView(key(1)))
+    h.core.suspend()
+    await settle()
+    // Строк перечитування на прихованій вкладці шлюз не допускає: його бере
+    // `resume()`, а не такт знімка прав.
+    h.core.freshness.requestReread([TASK], { jitterMs: 0 })
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    const before = rightsReads(h)
+    emit(h, { id: "t1" }, scopeRights)
+    await advance(10)
+    expect(rightsReads(h)).toBe(before + 1)
+    const from = h.fake.requests.length
+    h.core.resume()
+    await settle()
+    expect(keyReadsSince(h, from).length).toBeGreaterThan(0)
   })
 
   it("an auth refusal of a scope rights channel purges the pairs of the scope and reads the snapshot without jitter", async () => {
