@@ -15,6 +15,8 @@ import {
   type CreateOptions,
   type MarkDeletionOptions,
   type JournalInspection,
+  type SectionOutcome,
+  type UpdateLineOptions,
   type UpdateOptions,
 } from "./overlay"
 import { createSectionStore } from "./section-store"
@@ -246,6 +248,38 @@ export interface CoreSession {
     key: Key,
     mark: boolean,
     options: MarkDeletionOptions
+  ): Mutation
+  /**
+   * Starts a line delta of a tabular section (P4-B spec §7.1 «Дельта
+   * рядка»): a mutation of the owner key in its key queue over the confirmed
+   * full subset of the section. Throws synchronously only for a caller
+   * error: `TypeError` for a name outside the catalog or `values` that name
+   * the line key, owner or number; `DataError` `data.tabular-incomplete`
+   * without a full subset and a held `section` view. After `close` it
+   * settles with the close reason.
+   */
+  addLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key,
+    values: Values
+  ): Mutation
+  /** {@link addLine}: the changed fields of one line with their bases. */
+  updateLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key,
+    values: Values,
+    options: UpdateLineOptions
+  ): Mutation
+  /** {@link addLine}: removes one line. */
+  removeLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key
   ): Mutation
   /**
    * The initial values of a new row (P4-B spec §7.1, Р-338-18): the
@@ -668,13 +702,7 @@ export function limitsOf(
  * Internals of a core for tests: the stores, the store operations that keep
  * views in step and the registry.
  */
-/**
- * What the requester of «section confirmed before a write» hears (sync kernel
- * spec §5.2): `confirmed` — an own read of the section proved it; `gave-up` —
- * the retry budget ran out or the section can no longer be read (released,
- * purged, stale object, discard limit): the write settles `conflict`.
- */
-export type SectionOutcome = "confirmed" | "gave-up"
+export type { SectionOutcome }
 
 export interface CoreInternals {
   readonly objects: ReadonlyMap<ObjectName, ObjectState>
@@ -2485,12 +2513,19 @@ export function createCore(options: {
   }
 
   // Наслідок вимоги ТЧ запитувачу: доказ її зняв — `confirmed`; бюджет
-  // вичерпано чи ТЧ уже не прочитати (вигляд відпущено чи `purged`; шлюз
+  // вичерпано чи ТЧ уже не прочитати (вигляд відпущено чи `purged`, власник
+  // `removed`; шлюз
   // відмовляє читанню R19: об'єкт несумісний, межа відкинутих) — `gave-up`, і
   // вимога знімається зі спробою.
   function settleSectionRequests() {
     for (const s of [...sectionRequests.keys()]) settleSectionRequest(s)
   }
+
+  // Власник `removed` рядків ТЧ не має (§6.2, правило 5): читання ТЧ його
+  // не доведе, доки слот не зніме перечитування шапки.
+  const ownerRemoved = (s: Subset) =>
+    s.form.spec.kind === "section" &&
+    s.form.object.rows.get(s.form.spec.owner)?.removed !== undefined
 
   function settleSectionRequest(s: Subset) {
     const done = sectionRequests.get(s)
@@ -2501,6 +2536,7 @@ export function createCore(options: {
       stands.due !== undefined &&
       s.alive &&
       !s.purged &&
+      !ownerRemoved(s) &&
       sectionReads(s)
     )
       return
@@ -2511,6 +2547,16 @@ export function createCore(options: {
     } catch (error) {
       log({ kind: "listener-failed", error })
     }
+  }
+
+  // Утриманий вигляд ТЧ власника: на ньому стоїть вимога дельти рядка.
+  function heldSection(
+    object: ObjectName,
+    owner: Key,
+    section: string
+  ): Subset | undefined {
+    const s = registry.find({ kind: "section", object, owner, section })
+    return s?.alive === true ? s : undefined
   }
 
   function confirmSection(
@@ -3108,6 +3154,12 @@ export function createCore(options: {
       overlay.create(object, values, createOptions),
     markDeletion: (object, key, mark, markOptions) =>
       overlay.markDeletion(object, key, mark, markOptions),
+    addLine: (object, owner, section, line, values) =>
+      overlay.addLine(object, owner, section, line, values),
+    updateLine: (object, owner, section, line, values, lineOptions) =>
+      overlay.updateLine(object, owner, section, line, values, lineOptions),
+    removeLine: (object, owner, section, line) =>
+      overlay.removeLine(object, owner, section, line),
     defaults: (object) =>
       defaultsOf(objectOf(object).entry, rights?.snapshot.userId ?? null),
     activeViews: (object) => activeViews(writerContext, object),
@@ -3203,6 +3255,14 @@ export function createCore(options: {
         (error: unknown) => log({ kind: "listener-failed", error })
       )
     },
+    confirmSection(object, owner, section, done) {
+      const s = heldSection(object, owner, section)
+      if (s === undefined) return "unheld"
+      if (s.purged) return "purged"
+      return confirmSection(s, done)
+    },
+    sectionHeld: (object, owner, section) =>
+      heldSection(object, owner, section) !== undefined,
     log,
     defects,
   })

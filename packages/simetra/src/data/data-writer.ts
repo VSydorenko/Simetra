@@ -4,6 +4,7 @@ import type { CoreSession } from "./store/core"
 import type {
   CreateOptions,
   MarkDeletionOptions,
+  UpdateLineOptions,
   UpdateOptions,
 } from "./store/overlay"
 import type { Key, Mutation, ObjectName, Values } from "./store/types"
@@ -94,6 +95,60 @@ export interface DataWriter {
     options: MarkDeletionOptions
   ): Mutation
   /**
+   * Adds one line to a tabular section of the owner row: `line` is the new
+   * line's id (the client gives it, `crypto.randomUUID`), `values` its
+   * attributes. A line delta is a mutation of the owner key: it waits in the
+   * owner's key queue like `update`, with the same write admission, states
+   * and actions. At its start the core reads the section and applies the
+   * delta to the full set of its lines whose version equals the confirmed
+   * version of the owner; the whole array goes with that version, so a
+   * concurrent change of other lines or fields is kept. `settled` resolves
+   * `{ ok: true }` (with the owner row) only from the server's answer to its
+   * own `run`, after the section is re-read. It settles `conflict` without
+   * the transport when the section is not confirmed in time (reason
+   * `section-unconfirmed`), the owner is removed or purged
+   * (`owner-removed`), or the line already exists (`line-present`); a
+   * version refusal is a `conflict` without a retry. Throws synchronously,
+   * before the transport, only for a caller error: `TypeError` for a name
+   * outside the catalog or for `values` that name the line id, owner or
+   * number; `DataError` `data.tabular-incomplete` for an owner with neither
+   * the full lines of the section in the store nor a held `section` view.
+   */
+  addLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key,
+    values: Values
+  ): Mutation
+  /**
+   * Changes the given fields of one line, as {@link addLine}. `baseValues`
+   * gives the value of each field of `values` when the edit began; an
+   * earlier queued delta of the same line gives the base of the fields it
+   * carries. The bases are checked against the line in the confirmed
+   * section: a difference settles `conflict` (reason `fields`), a line that
+   * is gone `conflict` (`line-missing`), both without the transport.
+   * `TypeError` also for `baseValues` that do not cover every field.
+   */
+  updateLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key,
+    values: Values,
+    options: UpdateLineOptions
+  ): Mutation
+  /**
+   * Removes one line, as {@link addLine}; a line that is already gone
+   * settles `conflict` (`line-missing`) without the transport.
+   */
+  removeLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key
+  ): Mutation
+  /**
    * The initial values of a new row of the object: the literals and `empty`
    * of its attributes' `defaultValue`, and the attributes that carry the
    * owning user, filled with the current user's id (none before the rights
@@ -115,6 +170,12 @@ export function createWriter(core: CoreSession): DataWriter {
     create: (object, values, options) => core.create(object, values, options),
     markDeletion: (object, id, mark, options) =>
       core.markDeletion(object, id, mark, options),
+    addLine: (object, owner, section, line, values) =>
+      core.addLine(object, owner, section, line, values),
+    updateLine: (object, owner, section, line, values, options) =>
+      core.updateLine(object, owner, section, line, values, options),
+    removeLine: (object, owner, section, line) =>
+      core.removeLine(object, owner, section, line),
     defaults: (object) => core.defaults(object),
   } satisfies DataWriter)
 }

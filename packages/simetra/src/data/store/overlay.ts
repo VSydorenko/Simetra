@@ -8,7 +8,7 @@ import {
 import { DataError, type DataErrorCode } from "../errors"
 import { closedError, closedMutation, nextMutationId } from "./closed-mutation"
 import { NO_DEFECTS, type Defects } from "./defects"
-import { heldEpoch, markedSince } from "./epoch"
+import { differentEpochs, heldEpoch, markedSince } from "./epoch"
 import {
   outside,
   outsideStatus,
@@ -25,6 +25,7 @@ import {
   scopeFieldOf,
   type RowEntry,
 } from "./object-store"
+import type { SectionEntry } from "./section-store"
 import type { Session } from "./session"
 import { equalValue, type RowViews } from "./snapshot"
 import type { CoreRunResult, StoreSource, WriteLease } from "./source"
@@ -53,6 +54,15 @@ import type { RereadOutcome } from "./sync/flight"
 import type { rereadKey } from "./writer"
 
 type RereadOptions = Parameters<typeof rereadKey>[3]
+
+/**
+ * What the requester of «section confirmed before a write» hears (sync kernel
+ * spec §5.2): `confirmed` — an own read of the section proved it; `gave-up` —
+ * the retry budget ran out or the section can no longer be read (released,
+ * purged, owner removed, stale object, discard limit): the write settles
+ * `conflict`.
+ */
+export type SectionOutcome = "confirmed" | "gave-up"
 
 /** The cells of a mutation checked against one row (§7.1). */
 interface Base {
@@ -105,6 +115,17 @@ export interface UpdateOptions {
 export interface MarkDeletionOptions {
   /** The confirmed version of the key the mark is based on. */
   readonly expectedVersion: number
+}
+
+/** The options of `updateLine` (P4-B spec §7.1 «Дельта рядка»). */
+export interface UpdateLineOptions {
+  /**
+   * The value of each field of `values` in the line when the edit began (its
+   * base cell); a field without one is a `TypeError`. The cells are checked
+   * against the line in the confirmed section before the attempt: a
+   * difference settles `conflict` without a `run`.
+   */
+  readonly baseValues: Values
 }
 
 /** The options of `create` (P4-B spec §7.1 «`create` кореня виду скоупу»). */
@@ -161,6 +182,41 @@ export interface Overlay {
     key: Key,
     mark: boolean,
     options: MarkDeletionOptions
+  ): Mutation
+  /**
+   * Starts a line delta of a tabular section (P4-B spec §7.1 «Дельта
+   * рядка»): a mutation of the owner key in its key queue. At its start the
+   * section is confirmed by an own read, the delta goes over the full
+   * subset whose `ownerVersion` equals the confirmed header version, and
+   * the whole array goes with `expectedVersion` = `ownerVersion`; the
+   * section is re-read before it settles. Throws synchronously only for a
+   * caller error: `TypeError` for a name outside the catalog, for `values`
+   * that name the line key, owner or number, or for `baseValues` that do not
+   * cover every field; `DataError` `data.tabular-incomplete` for an owner
+   * without a full subset of the section and without a held `section` view.
+   */
+  addLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key,
+    values: Values
+  ): Mutation
+  /** {@link addLine}: the changed fields of one line with their bases. */
+  updateLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key,
+    values: Values,
+    options: UpdateLineOptions
+  ): Mutation
+  /** {@link addLine}: removes one line. */
+  removeLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key
   ): Mutation
   /** The mutation a row view of the entry shows (`createRowViews`). */
   mutationOf(object: ObjectName, key: Key, e: RowEntry): OwnMutation | undefined
@@ -225,6 +281,20 @@ interface Attempt {
   lease: WriteLease | undefined
   /** What `settled` resolved with: the status reads it synchronously. */
   result: MutationResult | undefined
+  /**
+   * A line delta waits for «section confirmed before a write» (sync kernel
+   * spec §5.2): lifts the requirement with the attempt; `undefined` — none
+   * stands for it.
+   */
+  lift: (() => void) | undefined
+  /** The full array of lines the delta sends, built at its start. */
+  lines: readonly Values[] | undefined
+  /**
+   * The delta's `run` committed; `written` — `writeBack` wrote the row of its
+   * answer. The attempt waits for the re-read of the section before it
+   * settles (§7.2 step 7).
+   */
+  ran: { readonly written: boolean } | undefined
   /** The status of the mutation once it is outside the journal. */
   readonly outside: Outside
   resolve(result: MutationResult): void
@@ -236,6 +306,12 @@ export interface OwnMutation {
   readonly view: RowMutation
 }
 
+/** The line of a tabular section a delta addresses. */
+interface LineDelta {
+  readonly section: string
+  readonly line: Key
+}
+
 /** A mutation in the journal. */
 interface JournalEntry {
   readonly object: ObjectName
@@ -245,9 +321,21 @@ interface JournalEntry {
    * reaches the wire, the store or a re-read (its id comes from the answer).
    */
   readonly key: Key
-  readonly action: "update" | "create" | "markDeletion"
+  readonly action:
+    | "update"
+    | "create"
+    | "markDeletion"
+    | "addLine"
+    | "updateLine"
+    | "removeLine"
   /** The mark of a `markDeletion`; `undefined` for the other actions. */
   readonly mark: boolean | undefined
+  /**
+   * The line a delta addresses (§7.1 «Дельта рядка»); `undefined` for the
+   * header actions. Its `values` are the fields of that line, never of the
+   * header: cells and «Перезаписати» match by (section, line, field).
+   */
+  readonly delta: LineDelta | undefined
   /** A `create` of a scope kind root: no id is sent (P4 spec §6.13). */
   readonly root: boolean
   /** The `creatorMember` of a root `create`. */
@@ -316,7 +404,38 @@ const BASE_UNREAD: CommandError = Object.freeze({
   code: "command.unavailable",
 })
 
+/*
+ * Відмови дельти рядка ТЧ без `run` (§7.1 «Дельта рядка»): `conflict` з
+ * причиною — передперевірка старту, а не помилка розробника.
+ */
+/** The owner is `removed` or its pair purged: no section to change. */
+const OWNER_REMOVED: CommandError = Object.freeze({
+  code: "command.conflict",
+  reason: "owner-removed",
+})
+/** No own read proved the section within the budget, or none can. */
+const SECTION_UNCONFIRMED: CommandError = Object.freeze({
+  code: "command.conflict",
+  reason: "section-unconfirmed",
+})
+/** `updateLine`, `removeLine`: the line is gone (removed in parallel). */
+const LINE_MISSING: CommandError = Object.freeze({
+  code: "command.conflict",
+  reason: "line-missing",
+})
+/** `addLine`: the line is already there; no silent second insert. */
+const LINE_PRESENT: CommandError = Object.freeze({
+  code: "command.conflict",
+  reason: "line-present",
+})
+
 const sameKey = (a: Key, b: Key) => a.toLowerCase() === b.toLowerCase()
+
+/** The same address of fields: the header, or the same line of one section. */
+const sameLine = (a: LineDelta | undefined, b: LineDelta | undefined) =>
+  a === undefined || b === undefined
+    ? a === b
+    : a.section === b.section && sameKey(a.line, b.line)
 
 /** The same fields with the same values (a values object or a cell map). */
 function sameValues(
@@ -395,6 +514,20 @@ export function createOverlay(deps: {
   readRights(): void
   /** Re-reads the key by key (`rereadKey`). */
   reread(object: ObjectName, key: Key, options: RereadOptions): void
+  /**
+   * Sets «section confirmed before a write» on the held section view of the
+   * owner (`CoreInternals.confirmSection`) and returns its lift; `done` may
+   * run before the return, inside the caller's `commit`. No requirement —
+   * `"unheld"`: no held view; `"purged"`: its pair was purged.
+   */
+  confirmSection(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    done: (outcome: SectionOutcome) => void
+  ): (() => void) | "unheld" | "purged"
+  /** A `section` view of the owner's section is held. */
+  sectionHeld(object: ObjectName, owner: Key, section: string): boolean
   log(entry: CoreLogEntry): void
   /** Deliberate defects of the model test's self-check. */
   defects?: Defects
@@ -456,14 +589,17 @@ export function createOverlay(deps: {
   const covered = (
     queue: WriteQueue | undefined,
     action: JournalEntry["action"],
-    values: Values
+    values: Values,
+    delta: LineDelta | undefined
   ) =>
     (queue?.entries ?? []).filter(
       (e) =>
         e.values === undefined ||
         // Позначка не має полів: інакше вона порожньо «покривала» б кожен
-        // `update`, і навпаки; відмову заміняє лише така ж дія.
+        // `update`, і навпаки; відмову заміняє лише така ж дія. Дельта
+        // покриває лише дельту того самого рядка: поля — його, не шапки.
         (e.action === action &&
+          sameLine(e.delta, delta) &&
           Object.keys(e.values).every((f) => Object.hasOwn(values, f)))
     )
   /** A new mutation of a free key: it replaces the refusals it covers, others stay. */
@@ -471,7 +607,8 @@ export function createOverlay(deps: {
     const replaced = covered(
       queueOf(entry.object, entry.key),
       entry.action,
-      entry.values!
+      entry.values!,
+      entry.delta
     )
     for (const settled of replaced) {
       // «Перезаписати» — дія користувача над відмовою: її стан термінальний.
@@ -585,6 +722,9 @@ export function createOverlay(deps: {
       settled,
       lease: undefined,
       result: undefined,
+      lift: undefined,
+      lines: undefined,
+      ran: undefined,
       outside: outside(id),
       resolve(result) {
         if (!unsettled.delete(attempt)) return
@@ -735,14 +875,19 @@ export function createOverlay(deps: {
    * pre-check judges; it never decides what is sent.
    */
   function cellsOf(
-    entry: Pick<JournalEntry, "baseValues" | "before"> & { values: Values }
+    entry: Pick<JournalEntry, "baseValues" | "before" | "delta"> & {
+      values: Values
+    }
   ): Map<string, unknown> {
     const { values, baseValues, before } = entry
     const cells = new Map<string, unknown>()
     for (const field of Object.keys(values)) {
+      // Клітинка — (поле) шапки чи (ТЧ, рядок, поле) дельти: поле рядка не
+      // дає клітинки шапці, і навпаки (Р2 архітекторки 06.12).
       const carrier = before.find(
         (p) =>
           !p.cancelled &&
+          sameLine(p.delta, entry.delta) &&
           p.values !== undefined &&
           Object.hasOwn(p.values, field)
       )
@@ -775,7 +920,13 @@ export function createOverlay(deps: {
     }
   }
 
-  /** Inside a `commit`: erases the fields of every mutation of the queue (І6). */
+  /**
+   * Inside a `commit`: erases the fields of every mutation of the queue (І6).
+   * A started line delta waiting for its section requirement settles with
+   * its outcome: the owner `removed` or its pair purged gives it at once
+   * (the section can no longer be read) — erased before its `run`, `ok`
+   * after it.
+   */
   function eraseQueue(queue: WriteQueue) {
     for (const entry of [...queue.entries]) {
       if (entry.values === undefined) continue
@@ -783,6 +934,25 @@ export function createOverlay(deps: {
       if (entry.state === "queued") erased(entry)
       else changed(entry)
     }
+  }
+
+  /**
+   * Inside a `commit`: a cancelled line delta that waits for its section
+   * requirement leaves it — lifted before the caller releases the key (the
+   * successor sets its own on the same section); the attempt settles erased
+   * before its `run`, or `ok` without a row after it. `false` — it did not
+   * wait.
+   */
+  function unwait(attempt: Attempt): boolean {
+    if (attempt.lift === undefined) return false
+    attempt.lift()
+    attempt.lift = undefined
+    attempt.resolve(
+      attempt.ran !== undefined
+        ? { ok: true, rows: [undefined] }
+        : { ok: false, error: new DataError("data.mutation-erased") }
+    )
+    return true
   }
 
   /**
@@ -881,7 +1051,9 @@ export function createOverlay(deps: {
     attempt: {
       fresh?: Values
       action?: JournalEntry["action"]
+      delta?: LineDelta
       diverged?: boolean
+      unconfirmed?: boolean
       holder?: Attempt
     }
   ): WriteAnswer {
@@ -892,7 +1064,8 @@ export function createOverlay(deps: {
     const grows =
       attempt.fresh !== undefined &&
       (busy ||
-        covered(queue, attempt.action ?? "update", attempt.fresh).length === 0)
+        covered(queue, attempt.action ?? "update", attempt.fresh, attempt.delta)
+          .length === 0)
     return admitWrite({
       ...NO_WRITE_FACTS,
       closed: !session.token().valid,
@@ -900,6 +1073,7 @@ export function createOverlay(deps: {
       "journal-full": grows && count >= JOURNAL_MAX,
       "key-busy": busy,
       "base-diverged": attempt.diverged ?? false,
+      "section-unconfirmed": attempt.unconfirmed ?? false,
     })
   }
 
@@ -912,33 +1086,35 @@ export function createOverlay(deps: {
       ? { expectedValues: Object.fromEntries(entry.cells) }
       : {}
     // Локальний ключ слота кореня на дріт не йде: id кореня дає T3.
-    const operation: Operation =
-      entry.action === "create"
-        ? {
-            action: "create",
-            object: o.ref,
-            ...(entry.root ? {} : { id: entry.key }),
-            values,
-            ...(entry.creatorMember === undefined
-              ? {}
-              : { creatorMember: entry.creatorMember }),
-          }
-        : entry.action === "markDeletion"
+    const operation = (): Operation =>
+      entry.delta !== undefined
+        ? deltaOperation(entry, attempt)
+        : entry.action === "create"
           ? {
-              action: "markDeletion",
+              action: "create",
               object: o.ref,
-              id: entry.key,
-              expectedVersion: attempt.version,
-              mark: entry.mark!,
-            }
-          : {
-              action: "update",
-              object: o.ref,
-              id: entry.key,
-              expectedVersion: attempt.version,
+              ...(entry.root ? {} : { id: entry.key }),
               values,
-              ...expected,
+              ...(entry.creatorMember === undefined
+                ? {}
+                : { creatorMember: entry.creatorMember }),
             }
+          : entry.action === "markDeletion"
+            ? {
+                action: "markDeletion",
+                object: o.ref,
+                id: entry.key,
+                expectedVersion: attempt.version,
+                mark: entry.mark!,
+              }
+            : {
+                action: "update",
+                object: o.ref,
+                id: entry.key,
+                expectedVersion: attempt.version,
+                values,
+                ...expected,
+              }
     // Позначений об'єкт запису не приймає (§10): відмова без транспорту, і
     // без `onStaleClient` — відповіді сервера не було.
     if (admitted.answer === "refuse-state" && admitted.code !== undefined) {
@@ -958,7 +1134,7 @@ export function createOverlay(deps: {
     const lease = source.lease()
     lease.issue(new Set([entry.object]))
     attempt.lease = lease
-    source.run(operation).then(
+    source.run(operation()).then(
       (result) => onResult(entry, attempt, result),
       (error: unknown) => {
         // Дефект шляху запису, а не відмова сервера: `settled` однаково
@@ -970,6 +1146,24 @@ export function createOverlay(deps: {
         })
       }
     )
+  }
+
+  /**
+   * The wire of a line delta (Рд27, §7.1 «Дельта рядка»): the full array of
+   * the section built at the start with `expectedVersion` = its
+   * `ownerVersion`; no `expectedValues` — CAS by fields does not cover lines.
+   */
+  function deltaOperation(entry: JournalEntry, attempt: Attempt): Operation {
+    // Порожній масив видалив би всі рядки ТЧ: без масиву старту — дефект.
+    if (attempt.lines === undefined)
+      throw new Error("a line delta is sent only with the array of its start")
+    return {
+      action: "update",
+      object: objectOf(entry.object).ref,
+      id: entry.key,
+      expectedVersion: attempt.version,
+      tabularSections: { [entry.delta!.section]: [...attempt.lines] },
+    }
   }
 
   function onResult(
@@ -993,6 +1187,10 @@ export function createOverlay(deps: {
     }
     if (!result.ok) {
       fail(entry, attempt, result.error, local)
+      return
+    }
+    if (entry.delta !== undefined) {
+      ranDelta(entry, attempt, result)
       return
     }
     if (entry.action === "create") {
@@ -1266,6 +1464,8 @@ export function createOverlay(deps: {
       error.code === "command.conflict" &&
       error.reason === "version" &&
       entry.based &&
+      // Дельта ТЧ на версійну відмову — `conflict` без повтору (Р-338-6).
+      entry.delta === undefined &&
       !attempt.rebased
     ) {
       attempt.rebased = true
@@ -1333,6 +1533,10 @@ export function createOverlay(deps: {
     // Стертий запис не стартує (І6): значень для `run` немає.
     if (entry.values === undefined) {
       erased(entry)
+      return
+    }
+    if (entry.delta !== undefined) {
+      beginDelta(entry, attempt)
       return
     }
     const base = baseOf(entry)
@@ -1410,23 +1614,305 @@ export function createOverlay(deps: {
     })
   }
 
+  /**
+   * Inside a `commit`: the start of a line delta (§7.1 «Дельта рядка»). The
+   * attempt holds the owner key and stays `pending`; the write admission
+   * defers it while «section confirmed before a write» stands, and only an
+   * own read that proves the section lets the pre-check of the line run
+   * (`deltaConfirmed`). An owner `removed`, or a section that cannot be
+   * confirmed — no held view, its pair purged — settles `conflict` without
+   * a `run`.
+   */
+  function beginDelta(entry: JournalEntry, attempt: Attempt) {
+    const header = objectOf(entry.object).rows.get(entry.key)
+    if (header?.removed !== undefined) {
+      refuseDelta(entry, attempt, OWNER_REMOVED)
+      return
+    }
+    const admitted = judge(entry.object, entry.key, {
+      holder: attempt,
+      unconfirmed: true,
+    })
+    // Закриття осідає спробу саме; позначений об'єкт — відмова без
+    // транспорту, як в `update`: ТЧ для неї не читається.
+    if (admitted.answer === "refuse") return
+    if (admitted.answer !== "defer") {
+      // Масиву немає: відмова з кодом осідає без транспорту (`send`).
+      proceed(
+        entry,
+        attempt,
+        { diverged: false, checked: false, version: entry.expectedVersion },
+        admitted
+      )
+      return
+    }
+    entry.state = "pending"
+    queueFor(entry.object, entry.key).busy = attempt
+    changed(entry)
+    waitSection(entry, attempt)
+  }
+
+  /**
+   * Inside a `commit`: sets «section confirmed before a write» for the
+   * attempt — before its pre-check, or after its `run` committed (the
+   * re-read before the settle, §7.2 step 7). The outcome comes in the
+   * flush of the deciding `commit`, or at once inside this one (the gate
+   * refuses the read): the journal is changed only in its own `commit` after
+   * it, never inside `done`.
+   */
+  function waitSection(entry: JournalEntry, attempt: Attempt) {
+    const { section } = entry.delta!
+    const lift = deps.confirmSection(
+      entry.object,
+      entry.key,
+      section,
+      (outcome) => {
+        outbox.push(() => sectionSettled(entry, attempt, outcome))
+        queueMicrotask(sendQueued)
+      }
+    )
+    if (typeof lift === "function") {
+      attempt.lift = lift
+      return
+    }
+    // Перечитувати нічого: запис уже зафіксовано — осідає одразу.
+    if (attempt.ran !== undefined) {
+      finishDelta(entry, attempt)
+      return
+    }
+    refuseDelta(
+      entry,
+      attempt,
+      lift === "purged" ? OWNER_REMOVED : SECTION_UNCONFIRMED
+    )
+  }
+
+  /** The outcome of the section requirement, in a `commit` of the journal. */
+  function sectionSettled(
+    entry: JournalEntry,
+    attempt: Attempt,
+    outcome: SectionOutcome
+  ) {
+    commit(() => {
+      // Вимогу вже знято осіданням, що дало наслідок.
+      attempt.lift = undefined
+      // Скасовано чи стерто після наслідку: осіла там же.
+      if (!attempt.live || !held(entry, attempt)) {
+        release(entry, attempt)
+        return
+      }
+      // Повтор після `run`: успіх зафіксовано за будь-якого наслідку; ТЧ,
+      // якої не підтверджено, лишається `stale` (рядки старші за шапку).
+      if (attempt.ran !== undefined) {
+        finishDelta(entry, attempt)
+        return
+      }
+      if (entry.values === undefined) {
+        erased(entry)
+        release(entry, attempt)
+        return
+      }
+      if (outcome === "gave-up") {
+        refuseDelta(entry, attempt, SECTION_UNCONFIRMED)
+        return
+      }
+      deltaConfirmed(entry, attempt)
+    }, session.token())
+  }
+
+  /**
+   * Inside a `commit`: the section is confirmed — the start pre-check of the
+   * delta. The lines and `expectedVersion` come from one entry of the
+   * section store: the full subset whose `ownerVersion` equals the confirmed
+   * header version, judged again now (a later answer of the deciding
+   * `commit` may have moved the header): not so — `conflict` without a
+   * `run`. Then the line: missing (`updateLine`, `removeLine`), present
+   * (`addLine`), or a cell not equal to it — `conflict` without a `run`;
+   * otherwise the full array with the delta goes with `ownerVersion`.
+   */
+  function deltaConfirmed(entry: JournalEntry, attempt: Attempt) {
+    const o = objectOf(entry.object)
+    const header = o.rows.get(entry.key)
+    if (header?.removed !== undefined) {
+      refuseDelta(entry, attempt, OWNER_REMOVED)
+      return
+    }
+    const subset = o.sections.get(entry.key, entry.delta!.section)
+    if (!sectionConfirmed(header, subset)) {
+      refuseDelta(entry, attempt, SECTION_UNCONFIRMED)
+      return
+    }
+    const built = applyDelta(entry, subset)
+    attempt.lines = built.lines
+    const admitted = judge(entry.object, entry.key, {
+      diverged: built.error !== undefined,
+      holder: attempt,
+    })
+    proceed(
+      entry,
+      attempt,
+      {
+        diverged: built.error !== undefined,
+        checked: true,
+        version: subset.ownerVersion,
+      },
+      admitted,
+      built.error
+    )
+  }
+
+  /**
+   * The full subset of a section (§6.2 rule 3) under a confirmed header:
+   * lines of an owner-section read, not marked stale by an epoch switch,
+   * with `ownerVersion` equal to the header version of the same epoch.
+   */
+  function sectionConfirmed(
+    header: RowEntry | undefined,
+    subset: SectionEntry | undefined
+  ): subset is SectionEntry {
+    return (
+      rowConfirmed(header, session.versions.current()) &&
+      subset !== undefined &&
+      subset.complete &&
+      subset.staleEpoch !== true &&
+      subset.ownerVersion === header.version &&
+      !differentEpochs(subset.versionEpoch, header.versionEpoch)
+    )
+  }
+
+  /**
+   * The delta over the full subset: the whole array to send, or the
+   * refusal of the pre-check. A line goes with its key and attributes; its
+   * owner and number are the server's (the array order gives the number).
+   */
+  function applyDelta(
+    entry: JournalEntry,
+    subset: SectionEntry
+  ):
+    | { lines: readonly Values[]; error?: undefined }
+    | {
+        lines: undefined
+        error: CommandError
+      } {
+    const { section, line } = entry.delta!
+    const values = entry.values!
+    const s = objectOf(entry.object).entry.tabularSections.find(
+      (t) => t.name === section
+    )!
+    const wire = (v: Values): Values => {
+      const out = { ...v }
+      delete out[s.parentName]
+      delete out[s.lineNumberName]
+      return out
+    }
+    const at = subset.lines.findIndex((l) => sameKey(l.key, line))
+    const lines = subset.lines.map((l) => wire(l.values))
+    switch (entry.action) {
+      case "addLine":
+        if (at >= 0) return { lines: undefined, error: LINE_PRESENT }
+        return { lines: [...lines, { ...values, [s.keyName]: line }] }
+      case "removeLine":
+        if (at < 0) return { lines: undefined, error: LINE_MISSING }
+        return { lines: lines.filter((_, i) => i !== at) }
+      default: {
+        if (at < 0) return { lines: undefined, error: LINE_MISSING }
+        const current = subset.lines[at]!.values
+        for (const [field, cell] of entry.cells)
+          if (!equalValue(current[field] ?? null, cell ?? null))
+            return { lines: undefined, error: BASE_DIVERGED }
+        return {
+          lines: lines.map((l, i) => (i === at ? { ...l, ...values } : l)),
+        }
+      }
+    }
+  }
+
+  /**
+   * A delta's `run` committed (§7.2 steps 3, 7, 8): the header row of its
+   * answer goes through `writeBack`, and the attempt settles only after the
+   * section is re-read — the same requirement «section confirmed», the one
+   * path of a section proof. It settles `ok` with whichever outcome (the
+   * write is committed); a section not re-read stays stale, its lines older
+   * than the header, and is no base of the next delta.
+   */
+  function ranDelta(
+    entry: JournalEntry,
+    attempt: Attempt,
+    result: Extract<CoreRunResult, { ok: true }>
+  ) {
+    const row = result.rows[0]
+    const ran = commit((writer) => {
+      const skipped =
+        row === undefined
+          ? [entry.key]
+          : writer.writeBack(
+              entry.object,
+              [row],
+              result.epoch,
+              attempt.readEpoch
+            )
+      attempt.ran = { written: skipped.length === 0 }
+      waitSection(entry, attempt)
+    }, tokenOf(attempt))
+    if (!ran) {
+      attempt.resolve({ ok: true, rows: [undefined] })
+      unlease(attempt)
+    }
+  }
+
+  /**
+   * Inside a `commit`: the delta settles `ok` with the confirmed owner row of
+   * the store — the row of its `run` or the newer one the re-read brought;
+   * none when `writeBack` skipped the answer or a mark came since the start.
+   */
+  function finishDelta(entry: JournalEntry, attempt: Attempt) {
+    attempt.lift?.()
+    attempt.lift = undefined
+    drop(entry)
+    const e = objectOf(entry.object).rows.get(entry.key)
+    const shown =
+      attempt.ran?.written === true &&
+      !marked(entry, attempt) &&
+      rowConfirmed(e, session.versions.current())
+    attempt.resolve({ ok: true, rows: [shown ? e.row : undefined] })
+    release(entry, attempt)
+  }
+
+  /** Inside a `commit`: the delta settles `conflict` without a `run`. */
+  function refuseDelta(
+    entry: JournalEntry,
+    attempt: Attempt,
+    error: CommandError
+  ) {
+    // Вимогу знімаємо до `release`: наступник стартує в цьому ж `commit` і
+    // ставить свою на ту саму ТЧ.
+    attempt.lift?.()
+    attempt.lift = undefined
+    entry.state = "conflict"
+    entry.error = error
+    attempt.resolve({ ok: false, error })
+    changed(entry)
+    release(entry, attempt)
+  }
+
   /** Inside a `commit`: the attempt after its base check — a conflict or its `run`. */
   function proceed(
     entry: JournalEntry,
     attempt: Attempt,
     base: Base,
-    admitted: WriteAnswer
+    admitted: WriteAnswer,
+    diverged: CommandError = BASE_DIVERGED
   ) {
-    // Закриття осідає спробу саме; `queue` і `defer` тут неможливі: ключ
-    // вільний чи тримає його ця спроба, а умов ТЧ `update` не має.
+    // Закриття осідає спробу саме; `queue` тут неможливий: ключ вільний чи
+    // тримає його ця спроба; `defer` дельти судить `beginDelta`.
     if (admitted.answer === "refuse") return
     if (
       admitted.answer === "refuse-state" &&
       admitted.condition === "base-diverged"
     ) {
       entry.state = "conflict"
-      entry.error = BASE_DIVERGED
-      attempt.resolve({ ok: false, error: BASE_DIVERGED })
+      entry.error = diverged
+      attempt.resolve({ ok: false, error: diverged })
       changed(entry)
       release(entry, attempt)
       return
@@ -1533,6 +2019,9 @@ export function createOverlay(deps: {
       entry.cancelled = true
       drop(entry)
       rebaseQueued(entry.object, entry.key)
+      // Дельта, що чекає вимоги ТЧ, відповіді не дочекається: ключ звільняє
+      // скасування, а наступник стартує з перерахованими клітинками.
+      if (unwait(attempt)) release(entry, attempt)
     }, session.token())
   }
 
@@ -1580,6 +2069,104 @@ export function createOverlay(deps: {
     return mutationOfAttempt(next)
   }
 
+  /** The live predecessors of a new mutation of the key, nearest first (§7.1). */
+  const liveBefore = (object: ObjectName, key: Key) =>
+    (queueOf(object, key)?.entries ?? [])
+      .filter(
+        (p) =>
+          (p.state === "pending" || p.state === "queued") &&
+          p.values !== undefined
+      )
+      .reverse()
+
+  /**
+   * A line delta of a tabular section (§7.1 «Дельта рядка»): a mutation of
+   * the owner key through the one admission shell of the journal. Caller
+   * errors throw before the journal and the transport.
+   */
+  function lineDelta(
+    action: "addLine" | "updateLine" | "removeLine",
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key,
+    values: Values,
+    baseValues?: Values
+  ): Mutation {
+    const o = objectOf(object)
+    const s = o.entry.tabularSections.find((t) => t.name === section)
+    if (s === undefined)
+      throw new TypeError(`${action}: ${object} has no section ${section}`)
+    // Ключ рядка адресує `line`, а власник і номер рядка — серверні.
+    if (
+      [s.keyName, s.parentName, s.lineNumberName].some((f) =>
+        Object.hasOwn(values, f)
+      )
+    )
+      throw new TypeError(
+        `${action}: values name the key, the owner or the number of a line`
+      )
+    const mapped = operationToWire(index, {
+      action: "update",
+      object: o.ref,
+      id: owner,
+      expectedVersion: 1,
+      tabularSections: { [section]: [{ ...values, [s.keyName]: line }] },
+    })
+    if (!mapped.ok && "unknown" in mapped)
+      throw new TypeError(`${action}: ${object} has no such attribute`)
+    if (
+      action === "updateLine" &&
+      (baseValues === undefined ||
+        !Object.keys(values).every((f) => Object.hasOwn(baseValues, f)))
+    )
+      throw new TypeError(
+        "updateLine: baseValues must cover every field of values"
+      )
+    // Неповний масив тихо видалив би незавантажені рядки: без повної
+    // підмножини й без вигляду, що її прочитає, — помилка розробника. Власник
+    // `removed` рядків не має: його дельта — `conflict` на старті.
+    if (
+      o.rows.get(owner)?.removed === undefined &&
+      !deps.sectionHeld(object, owner, section) &&
+      o.sections.get(owner, section)?.complete !== true
+    )
+      throw new DataError("data.tabular-incomplete")
+    const sent = Object.freeze({ ...values })
+    const delta: LineDelta = Object.freeze({ section, line })
+    const base = {
+      baseValues:
+        baseValues === undefined ? undefined : Object.freeze({ ...baseValues }),
+      // Дріт дельти — масив з версією власника, без `expectedValues`, і без
+      // повтору версійного шляху (Р-338-6).
+      based: false,
+      before: liveBefore(object, owner),
+      delta,
+    }
+    const cells = cellsOf({ ...base, values: sent })
+    const shape = { object, key: owner, action, root: false, values: sent }
+    return admitNew(
+      judge(object, owner, { fresh: sent, action, delta }),
+      shape,
+      (attempt, state) => ({
+        ...shape,
+        mark: undefined,
+        creatorMember: undefined,
+        policy: "await",
+        ...base,
+        // Версію дельти дає `ownerVersion` підтвердженої ТЧ на старті.
+        expectedVersion: 0,
+        cells,
+        cancelled: false,
+        state,
+        error: undefined,
+        attempt,
+        views: new Map(),
+        statuses: new Map(),
+      })
+    )
+  }
+
   return {
     update(object, key, values, options) {
       const o = objectOf(object)
@@ -1614,16 +2201,9 @@ export function createOverlay(deps: {
         throw new TypeError(
           "update: baseValues must cover every field of values"
         )
-      const queue = queueOf(object, key)
       // Живі попередники черги ключа (§7.1): їхні значення — клітинки
       // полів, які вони несуть.
-      const before = (queue?.entries ?? [])
-        .filter(
-          (p) =>
-            (p.state === "pending" || p.state === "queued") &&
-            p.values !== undefined
-        )
-        .reverse()
+      const before = liveBefore(object, key)
       // Хост чує `ok` лише з відповіді сервера на `run` цієї спроби, і
       // `run` несе кожне дане поле (§7.1): поле, рівне базі, теж іде —
       // чи значення між базою й сервером підтверджене, знає лише сервер.
@@ -1632,6 +2212,7 @@ export function createOverlay(deps: {
         baseValues: based ? Object.freeze({ ...baseValues }) : undefined,
         based,
         before,
+        delta: undefined,
       }
       const cells = cellsOf({ ...base, values: sent })
       // Стан запису — не помилка викликача: та сама форма відмови, що й від
@@ -1709,6 +2290,7 @@ export function createOverlay(deps: {
             ? undefined
             : Object.freeze({ ...creatorMember }),
         policy: "await",
+        delta: undefined,
         baseValues: undefined,
         based: false,
         before: [],
@@ -1767,6 +2349,7 @@ export function createOverlay(deps: {
           mark,
           creatorMember: undefined,
           policy: "await",
+          delta: undefined,
           baseValues: undefined,
           based: false,
           before: [],
@@ -1781,6 +2364,21 @@ export function createOverlay(deps: {
         })
       )
     },
+
+    addLine: (object, owner, section, line, values) =>
+      lineDelta("addLine", object, owner, section, line, values),
+    updateLine: (object, owner, section, line, values, options) =>
+      lineDelta(
+        "updateLine",
+        object,
+        owner,
+        section,
+        line,
+        values,
+        (options as Partial<UpdateLineOptions> | undefined)?.baseValues
+      ),
+    removeLine: (object, owner, section, line) =>
+      lineDelta("removeLine", object, owner, section, line, {}),
 
     mutationOf(object, key, e) {
       const entry = entryOf(object, key)

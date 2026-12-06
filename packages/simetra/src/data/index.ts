@@ -16,7 +16,11 @@ export {
 export { createRuntimeHolder, type RuntimeHolder } from "./runtime/holder"
 export { RIGHTS_JITTER_MS } from "./store/receiver"
 export type { CanAnswer, CanOptions } from "./store/rights"
-export type { CreateOptions, UpdateOptions } from "./store/overlay"
+export type {
+  CreateOptions,
+  UpdateLineOptions,
+  UpdateOptions,
+} from "./store/overlay"
 export type {
   CoreSnapshot,
   Mutation,

@@ -20,6 +20,9 @@ function closedWriter(reason: CloseReason): DataWriter {
       update: () => closedMutation(reason),
       create: () => closedMutation(reason),
       markDeletion: () => closedMutation(reason),
+      addLine: () => closedMutation(reason),
+      updateLine: () => closedMutation(reason),
+      removeLine: () => closedMutation(reason),
       defaults: () => ({}),
     } satisfies DataWriter)
     closedWriters.set(reason, writer)
