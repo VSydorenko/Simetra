@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest"
  * `writer.ts` поза ним не викликає ніхто: виклик в обхід `apply` записав би
  * `removed` чи рядок з відповіді покинутої епохи. Перевірка — за символом
  * (type checker), а не за іменем: псевдонім імпорту не обходить її.
+ * Відома межа: непрямі витоки (`export const o = { p: patchRows }`, функція,
+ * що її повертає) гард не ловить.
  */
 
 const DATA = join(import.meta.dirname, "..", "..")
@@ -117,6 +119,55 @@ function writerMembers(program: ts.Program, typesFile: string): string[] {
   )
 }
 
+/**
+ * Re-exports of the internal functions of `writerFile` in any form — `export
+ * { f as g }`, `export default f`, `export const g = f` — resolved by symbol,
+ * not by the exported name: the alias hides the name, not the function.
+ */
+function reexportedInternals(
+  program: ts.Program,
+  writerFile: string
+): string[] {
+  const checker = program.getTypeChecker()
+  const sf = program.getSourceFile(writerFile)!
+  const isInternalSymbol = (symbol: ts.Symbol | undefined): boolean => {
+    const decl = symbol?.valueDeclaration
+    return (
+      decl !== undefined &&
+      ts.isFunctionDeclaration(decl) &&
+      decl.getSourceFile().fileName === writerFile &&
+      INTERNAL.has(symbol!.name)
+    )
+  }
+  const isInternal = (e: ts.Expression): boolean =>
+    ts.isIdentifier(e) && isInternalSymbol(checker.getSymbolAtLocation(e))
+  const out: string[] = []
+  for (const s of sf.statements) {
+    if (
+      ts.isExportDeclaration(s) &&
+      s.moduleSpecifier === undefined &&
+      s.exportClause !== undefined &&
+      ts.isNamedExports(s.exportClause)
+    ) {
+      for (const e of s.exportClause.elements)
+        if (isInternalSymbol(checker.getExportSpecifierLocalTargetSymbol(e)))
+          out.push(e.name.text)
+    } else if (ts.isExportAssignment(s)) {
+      if (isInternal(s.expression)) out.push("default")
+    } else if (
+      ts.isVariableStatement(s) &&
+      (ts.getCombinedModifierFlags(s.declarationList.declarations[0]!) &
+        ts.ModifierFlags.Export) !==
+        0
+    ) {
+      for (const d of s.declarationList.declarations)
+        if (d.initializer !== undefined && isInternal(d.initializer))
+          out.push(d.name.getText(sf))
+    }
+  }
+  return out
+}
+
 function inlineProgram(sources: Record<string, string>) {
   const options = { ...BASE_OPTIONS, noLib: true }
   const host = ts.createCompilerHost(options, true)
@@ -167,6 +218,28 @@ describe("writer gate guard self-test", () => {
   })
 })
 
+describe("re-export guard self-test", () => {
+  const writer = `function patchRows() {}\nfunction removeKeys() {}\nexport function apply() { patchRows(); removeKeys() }\n`
+  const leaks = (tail: string) =>
+    reexportedInternals(
+      inlineProgram({ "/v/writer.ts": writer + tail }),
+      "/v/writer.ts"
+    )
+
+  it.each([
+    ["export { patchRows }", ["patchRows"]],
+    ["export { removeKeys as alias }", ["alias"]],
+    ["export default patchRows", ["default"]],
+    ["export const alias = removeKeys", ["alias"]],
+  ])("flags %s", (tail, expected) => {
+    expect(leaks(tail)).toEqual(expected)
+  })
+
+  it("passes the public apply and local non-exported aliases", () => {
+    expect(leaks("export { apply as run }\nconst a = patchRows\n")).toEqual([])
+  })
+})
+
 describe("write-back guard self-test", () => {
   const types = `export interface Writer { writeBack(): void }\nexport interface Other { writeBack(): void }\n`
   const calls = (sources: Record<string, string>) =>
@@ -214,17 +287,7 @@ describe("receiver writes go through Writer.apply", () => {
     // removeKeys`) в іншому файлі обійшло б перевірку викликів нижче.
     for (const s of own)
       expect(ts.getCombinedModifierFlags(s) & ts.ModifierFlags.Export).toBe(0)
-    const reexported = program
-      .getSourceFile(writerFile)!
-      .statements.flatMap((s) =>
-        ts.isExportDeclaration(s) &&
-        s.exportClause !== undefined &&
-        ts.isNamedExports(s.exportClause)
-          ? s.exportClause.elements.map((e) => (e.propertyName ?? e.name).text)
-          : []
-      )
-      .filter((name) => INTERNAL.has(name))
-    expect(reexported).toEqual([])
+    expect(reexportedInternals(program, writerFile)).toEqual([])
     expect(
       outsideUses(program, files, writerFile, (f) => relative(DATA, f))
     ).toEqual([])

@@ -86,12 +86,6 @@ interface Base {
  * сповіщення.
  */
 
-/**
- * The journal limit (P4-B spec §6.2): it counts mutations, a key queue
- * included; a mutation over it is `data.journal-full`.
- */
-export const JOURNAL_MAX = 500
-
 /** The options of `update` (P4-B spec §7.1 «База — клітинки й версія»). */
 export interface UpdateOptions {
   /** The confirmed version of the key the edit is based on. */
@@ -528,6 +522,8 @@ export function createOverlay(deps: {
   /** A `section` view of the owner's section is held. */
   sectionHeld(object: ObjectName, owner: Key, section: string): boolean
   log(entry: CoreLogEntry): void
+  /** `CoreLimits.journalMax`: the journal limit, a key queue included (§6.2). */
+  journalMax: number
   /** Deliberate defects of the model test's self-check. */
   defects?: Defects
 }): Overlay {
@@ -1073,7 +1069,7 @@ export function createOverlay(deps: {
       ...NO_WRITE_FACTS,
       closed: !session.token().valid,
       "stale-object": deps.isStale(object),
-      "journal-full": grows && count >= JOURNAL_MAX,
+      "journal-full": grows && count >= deps.journalMax,
       "key-busy": busy,
       "base-diverged": attempt.diverged ?? false,
       "section-unconfirmed": attempt.unconfirmed ?? false,

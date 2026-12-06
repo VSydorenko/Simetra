@@ -15,7 +15,7 @@ import { DataRuntimeProvider, useRow } from "simetra/data/react"
 import { failed } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
 import type { DataRuntime } from "../../../data/runtime/runtime"
-import { JOURNAL_MAX } from "../../../data/store/overlay"
+import { JOURNAL_MAX } from "../../../data/store/types"
 import {
   OBJECTS,
   TASK,
