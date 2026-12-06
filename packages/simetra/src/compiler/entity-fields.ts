@@ -120,7 +120,7 @@ export function objectEntity(
   const singleton = registerSingletonOf(object)
   const standard = styled([
     ...(singleton === undefined ? [] : [singleton]),
-    ...def.standardColumns(object.data),
+    ...def.standardColumns(object.data, model.numberings.get(object.id ?? "")),
   ])
   const rowColumns = def.tabularSectionColumns?.(object.data) ?? []
 

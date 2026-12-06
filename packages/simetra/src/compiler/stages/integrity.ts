@@ -57,6 +57,8 @@ import { carrierCopies } from "../rights/carrier-units"
 import { movementWrapperName } from "../movement-functions"
 import { standardOverrideNames, type PresentationFields } from "../presentation"
 import { resolveSearch, type SearchFieldProblem } from "../search-fields"
+import type { EffectiveNumberings } from "../numerators"
+import { scopeKindOf } from "../rights/facts"
 import { checkRights } from "../rights/checks"
 import {
   invitationSetFunctions,
@@ -132,7 +134,8 @@ export function checkIntegrity(
   references: readonly ResolvedReference[],
   model: ModelStageResult,
   project: Project,
-  sqlUnits: readonly VerbatimUnit[]
+  sqlUnits: readonly VerbatimUnit[],
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = []
   const style = project.naming.attributeCase
@@ -235,15 +238,18 @@ export function checkIntegrity(
   }
 
   diagnostics.push(...checkDefaultValues(references, byId))
-  diagnostics.push(...checkStandardOverrides(objects, style))
-  diagnostics.push(...checkUniqueWithinPlace(objects))
-  diagnostics.push(...checkCompositeIndexes(objects, style))
-  diagnostics.push(...checkSearchFields(objects, style))
+  diagnostics.push(...checkStandardOverrides(objects, style, numberings))
+  diagnostics.push(...checkUniqueWithinPlace(objects, numberings))
+  diagnostics.push(...checkCompositeIndexes(objects, style, numberings))
+  diagnostics.push(...checkSearchFields(objects, style, numberings))
   diagnostics.push(...checkScope(objects, references, scopeKinds, byId, byKey))
-  diagnostics.push(...checkPosting(objects, references, byKey))
+  diagnostics.push(...checkPosting(objects, references, byKey, numberings))
   diagnostics.push(...checkSubscriptions(objects, model, provider, style))
   diagnostics.push(...checkUsersCatalogs(objects, model))
-  diagnostics.push(...checkLanguagesCatalogs(objects, project, model))
+  diagnostics.push(
+    ...checkLanguagesCatalogs(objects, project, model, numberings)
+  )
+  diagnostics.push(...checkNumbering(objects, references, numberings))
   diagnostics.push(...checkAuthorTracking(objects))
   diagnostics.push(...checkMembership(objects, scopeKinds))
   diagnostics.push(...checkStorageRoot(objects, scopeKinds))
@@ -326,7 +332,8 @@ function checkUsersCatalogs(
 function checkLanguagesCatalogs(
   objects: readonly ParsedObject[],
   project: Project,
-  model: ModelStageResult
+  model: ModelStageResult,
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   const found: Diagnostic[] = []
   const catalogs = objects
@@ -356,19 +363,32 @@ function checkLanguagesCatalogs(
       )
     }
     const form = def.codeForm?.(object.data)
-    if (form !== undefined) {
-      for (const field of [
-        "codeType",
-        "codeLength",
-        "autonumber",
-        "codeUnique",
+    const own = def.numbering?.(object.data)
+    // Спільний нумератор довіднику з роллю — окрема помилка
+    // (`numerator.role-shared`); форму коду звіряють лише з власним.
+    if (form !== undefined && own?.form === "none") {
+      // Без кода тригер стану мови не будується: одна відмова на весь `numbering`.
+      found.push(
+        diagnostic("languages.code-form", file, "/numbering", {
+          name,
+          field: "numbering",
+          expected: "settings, not false",
+        })
+      )
+    } else if (form !== undefined && own?.form !== "shared") {
+      const actual = numberings.get(object.id ?? "")
+      for (const [field, expected, current] of [
+        ["numberType", form.numberType, actual?.type],
+        ["numberLength", form.numberLength, actual?.length],
+        ["autonumber", form.autonumber, actual?.autonumber],
+        ["unique", form.unique, actual?.unique],
       ] as const) {
-        if (data[field] === form[field]) continue
+        if (current === expected) continue
         found.push(
-          diagnostic("languages.code-form", file, `/${field}`, {
+          diagnostic("languages.code-form", file, `/numbering/${field}`, {
             name,
             field,
-            expected: String(form[field]),
+            expected: String(expected),
           })
         )
       }
@@ -644,6 +664,12 @@ function referenceTargetError(
     return def.materializes === "table"
       ? undefined
       : "subscription.source-not-table"
+  }
+  // Спільним нумератором може бути лише об'єкт виду `Numerator`.
+  if (role === "object.numerator") {
+    return def.numeratorSettings === undefined
+      ? "numerator.target-kind"
+      : undefined
   }
   // Включають лише набір прав: роль — вершина складання, а не група грантів.
   if (role === "rights.include") {
@@ -1015,7 +1041,8 @@ function checkDefaultValues(
  */
 function checkStandardOverrides(
   objects: readonly ParsedObject[],
-  style: AttributeCase
+  style: AttributeCase,
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   const found: Diagnostic[] = []
   for (const object of objects) {
@@ -1046,7 +1073,7 @@ function checkStandardOverrides(
     }
     report(
       data.standardAttributeOverrides,
-      def.standardColumns(object.data),
+      def.standardColumns(object.data, numberings.get(object.id ?? "")),
       []
     )
     if (def.tabularSectionColumns !== undefined) {
@@ -1073,7 +1100,8 @@ function checkStandardOverrides(
  * немає взагалі (ТЧ, документ, регістр), її не приймає схема.
  */
 function checkUniqueWithinPlace(
-  objects: readonly ParsedObject[]
+  objects: readonly ParsedObject[],
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   const found: Diagnostic[] = []
   type WithWithin = { uniqueWithin?: "owner" | "parent" }
@@ -1081,7 +1109,9 @@ function checkUniqueWithinPlace(
     const def = KIND_REGISTRY[object.kind]
     const data = object.data as Record<string, unknown>
     const standard = new Set(
-      def.standardColumns(object.data).map((column) => column.logicalName)
+      def
+        .standardColumns(object.data, numberings.get(object.id ?? ""))
+        .map((column) => column.logicalName)
     )
     for (const field of def.columnFields) {
       ;((data[field] ?? []) as WithWithin[]).forEach((attribute, index) => {
@@ -1109,7 +1139,8 @@ function checkUniqueWithinPlace(
  */
 function checkCompositeIndexes(
   objects: readonly ParsedObject[],
-  style: AttributeCase
+  style: AttributeCase,
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   const found: Diagnostic[] = []
   type Declared = {
@@ -1201,7 +1232,10 @@ function checkCompositeIndexes(
       ])
     report(
       data.indexes,
-      known(def.standardColumns(object.data), data.attributes),
+      known(
+        def.standardColumns(object.data, numberings.get(object.id ?? "")),
+        data.attributes
+      ),
       richTextOf(data.attributes),
       ""
     )
@@ -1233,6 +1267,69 @@ const SEARCH_FIELD_CODES = {
 } as const satisfies Record<SearchFieldProblem, RuleCode>
 
 /**
+ * Правила нумерації між об'єктами (нумерація §5.1). Форму поля, його
+ * взаємовиключність з `numbering` і довжину числа судить схема T0.
+ */
+function checkNumbering(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  numberings: EffectiveNumberings
+): Diagnostic[] {
+  const found: Diagnostic[] = []
+  // Об'єкти спільного нумератора за його id: за першим у порядку файлів
+  // звіряється вид скоупу решти.
+  const members = new Map<string, ParsedObject[]>()
+  for (const object of [...objects].sort((a, b) =>
+    compareStrings(a.file, b.file)
+  )) {
+    const def = KIND_REGISTRY[object.kind]
+    const effective = numberings.get(object.id ?? "")
+    const assignment = def.numbering?.(object.data)
+    if (effective === undefined || assignment === undefined) continue
+    const shared = assignment.form === "shared"
+    const at = shared ? "/numerator" : "/numbering/numberPeriodicity"
+    // Вид без колонки періоду (довідник) дати не має, тож періоду не буде.
+    if (
+      def.numberingDateColumn === undefined &&
+      effective.periodicity !== "None"
+    ) {
+      found.push(
+        diagnostic("numerator.catalog-periodicity", object.file, at, {
+          name: object.name,
+          periodicity: effective.periodicity,
+        })
+      )
+    }
+    if (shared) {
+      if (def.systemRole?.(object.data) === true) {
+        found.push(
+          diagnostic("numerator.role-shared", object.file, "/numerator", {
+            name: object.name,
+          })
+        )
+      }
+      members.set(effective.numeratorId, [
+        ...(members.get(effective.numeratorId) ?? []),
+        object,
+      ])
+    }
+  }
+  for (const group of members.values()) {
+    const first = scopeKindOf(group[0]!, references)
+    for (const object of group.slice(1)) {
+      if (scopeKindOf(object, references) === first) continue
+      found.push(
+        diagnostic("numerator.scope-kind", object.file, "/numerator", {
+          name: object.name,
+          first: group[0]!.name,
+        })
+      )
+    }
+  }
+  return found
+}
+
+/**
  * Оголошені поля пошуку (спека П2 §5, «Поля пошуку»): реквізити шапки, без
  * ТЧ, без `Ref` і без згенерованої колонки, кожен раз. Форму `search` судить
  * схема T0, зіставлення з реквізитами — `resolveSearch`, той самий, що будує
@@ -1240,16 +1337,18 @@ const SEARCH_FIELD_CODES = {
  */
 function checkSearchFields(
   objects: readonly ParsedObject[],
-  style: AttributeCase
+  style: AttributeCase,
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   return objects.flatMap((object) =>
-    resolveSearch(object, style).problems.map(({ problem, index, name }) =>
-      diagnostic(
-        SEARCH_FIELD_CODES[problem],
-        object.file,
-        `/search/fields/${index}`,
-        { kind: object.kind, object: object.name, name }
-      )
+    resolveSearch(object, style, numberings.get(object.id ?? "")).problems.map(
+      ({ problem, index, name }) =>
+        diagnostic(
+          SEARCH_FIELD_CODES[problem],
+          object.file,
+          `/search/fields/${index}`,
+          { kind: object.kind, object: object.name, name }
+        )
     )
   )
 }
@@ -1926,7 +2025,8 @@ type RegisterFieldRole = "dimensions" | "resources" | "attributes"
 function checkPosting(
   objects: readonly ParsedObject[],
   references: readonly ResolvedReference[],
-  byKey: ReadonlyMap<string, ParsedObject>
+  byKey: ReadonlyMap<string, ParsedObject>,
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   const found: Diagnostic[] = []
   // Резолвлене ім'я виразу — за полем і початком токена імені: так стадія 2
@@ -2024,7 +2124,7 @@ function checkPosting(
       if (column.ref !== undefined) return UNKNOWN
       return typeOfLogical(column.type.type)
     }
-    for (const column of def.standardColumns(data)) {
+    for (const column of def.standardColumns(data, numberings.get(ownerId))) {
       elementTypes.set(
         standardElementId(ownerId, column),
         standardType(column, ownerId)
@@ -2169,7 +2269,7 @@ function checkPosting(
       // Період — стандартна колонка регістра: без неї (неперіодичний регістр
       // відомостей) значенню періоду нема куди лягти.
       const hasPeriod = registerDef
-        .standardColumns(register.data)
+        .standardColumns(register.data, undefined)
         .some((column) => column.logicalName === "period")
       if (movement.period !== undefined && !hasPeriod) {
         found.push(
@@ -2184,7 +2284,7 @@ function checkPosting(
       // Вид руху — стандартна колонка регістра, тож її наявність і є фактом
       // реєстру про те, чи потрібен рух виду.
       const hasMovementType = registerDef
-        .standardColumns(register.data)
+        .standardColumns(register.data, undefined)
         .some((column) => column.logicalName === "movementType")
       const { movementType } = movement
       if (movementType === undefined) {

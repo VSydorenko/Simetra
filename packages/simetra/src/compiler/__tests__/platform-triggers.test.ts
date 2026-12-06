@@ -4,6 +4,10 @@ import { compile, type CompiledModel } from "simetra/compiler"
 import { AUTHOR_FUNCTION, authorUpdateTriggerName } from "../author-units"
 import { KEY_FUNCTION } from "../key-units"
 import {
+  NUMBER_ASSIGN_FUNCTION,
+  NUMBER_REGISTRY_FUNCTION,
+} from "../numbering-units"
+import {
   MECHANICS_FUNCTION,
   mechanicsUpdateTriggerName,
 } from "../mechanics-units"
@@ -35,6 +39,7 @@ const FAMILIES: readonly PlatformTriggerFamily[] = [
   "carriers",
   "hierarchy",
   "languageState",
+  "numbering",
   "effects",
   "rightsGuards",
   "rightsSignals",
@@ -153,6 +158,8 @@ describe("platformTriggers", () => {
       MECHANICS_FUNCTION,
       AUTHOR_FUNCTION,
       KEY_FUNCTION,
+      NUMBER_ASSIGN_FUNCTION,
+      NUMBER_REGISTRY_FUNCTION,
     ])
   })
 })

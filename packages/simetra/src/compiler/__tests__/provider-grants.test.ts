@@ -140,7 +140,7 @@ describe("supabase grants are unchanged", () => {
   // точний перелік звіряють signal-outbox.test.ts і signal-units.test.ts;
   // гранти знімка прав — rights-client-snapshot.test.ts; тригерів сигналу
   // прав — rights-signal-triggers.test.ts; функції порожності `RichText` —
-  // platform-layer.test.ts.
+  // platform-layer.test.ts; функцій нумерації — numbering-units.test.ts.
   it("reference domain: the GRANT/REVOKE statements equal the baseline", async () => {
     const { units } = await compileReference("supabase")
     const grants = units
@@ -151,6 +151,7 @@ describe("supabase grants are unchanged", () => {
           u.generator !== "signal" &&
           u.generator !== "rightsClientSnapshot" &&
           u.generator !== "rightsSignal" &&
+          u.generator !== "numbering" &&
           !isRichTextEmptinessUnit(u)
       )
       .map((u) => u.sql.trim())

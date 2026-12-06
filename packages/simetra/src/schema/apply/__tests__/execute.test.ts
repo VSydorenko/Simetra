@@ -1955,6 +1955,61 @@ describe("executePlan", () => {
     })
   })
 
+  describe("numbering steps", () => {
+    const engineSteps = plan.steps
+    const n = engineSteps.length + 1
+    const registry = step(
+      `s${n}`,
+      "INSERT INTO simetra.numbers (object) SELECT t.id FROM app.d AS t",
+      { origin: "numbering", class: "dataStep", lockClass: "shareRowExclusive" }
+    )
+    const carriers = step(`s${n + 1}`, "UPDATE app.c AS d SET x = NULL", {
+      origin: "carriers",
+    })
+    const withNumbering: ExecutablePlan = {
+      ...plan,
+      steps: [...engineSteps, registry, carriers],
+    }
+
+    // Реєстр наповнюється після DDL і до копій: вибірка під `FORCE ROW LEVEL
+    // SECURITY` без `row_security = off` мовчки пропустила б рядки, яких не
+    // пропускають політики, — той самий раннер, що й у кроків копій і засіву
+    it("runs numbering steps with row security off after the engine and before the carriers, in their own phase", async () => {
+      const fake = clocked()
+      const outcome = await executePlan(fake.db, target, withNumbering, {
+        ...withMode("rehearse"),
+        clock: fake.clock,
+      })
+      if (outcome.status !== "rolledBack")
+        throw new Error(`not rolled back: ${outcome.status}`)
+      const order = [...engineSteps, registry, carriers].map((s) =>
+        fake.log.indexOf(s.sql)
+      )
+      expect(order.every((i) => i >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((a, b) => a - b))
+      expect(fake.seen[registry.sql]).toEqual([
+        { ...SESSION, row_security: "off" },
+      ])
+      expect(
+        outcome.evidence.durations.steps
+          .filter((s) => s.phase === "numbering")
+          .map((s) => s.id)
+      ).toContain(registry.id)
+    })
+
+    it("refuses numbering steps in replica mode", async () => {
+      const { db, log } = fakeDb({ replicationRole: "replica" })
+      const outcome = await executePlan(db, target, withNumbering, options)
+      expect(outcome).toMatchObject({
+        status: "refused",
+        diagnostics: [
+          { code: "apply.replication-role", params: { value: "replica" } },
+        ],
+      })
+      expect(log).not.toContain(registry.sql)
+    })
+  })
+
   describe("seed steps", () => {
     const engineSteps = plan.steps
     const n = engineSteps.length + 1
@@ -2942,6 +2997,14 @@ describe("executePlan", () => {
       "whose environment step precedes a versions step",
       ["environment", "versions"] as const,
     ],
+    [
+      "whose numbering step precedes an engine step",
+      ["numbering", "engine"] as const,
+    ],
+    [
+      "whose carrier copy step precedes a numbering step",
+      ["carriers", "numbering"] as const,
+    ],
     ["whose seed step precedes an engine step", ["seeds", "engine"] as const],
     [
       "whose seed step precedes a versions step",
@@ -2965,7 +3028,7 @@ describe("executePlan", () => {
       options
     )
     await expect(run).rejects.toThrow(
-      "plan steps are out of origin order: intent, engine, carriers, versions, seeds, environment"
+      "plan steps are out of origin order: intent, engine, numbering, carriers, versions, seeds, environment"
     )
     expect(log).toEqual([])
   })

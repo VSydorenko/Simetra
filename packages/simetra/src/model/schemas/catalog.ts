@@ -19,6 +19,7 @@ import {
 import { metadataRefSchema } from "./metadata-ref"
 import { storageSchema } from "./storage"
 import { searchSchema } from "./search"
+import { numberingSettingsSchema } from "./numerator"
 import type { SchemaRule } from "./rules"
 import {
   objectHeaderShape,
@@ -54,15 +55,15 @@ export const catalogSchema = z
           "System role of the catalog: users marks the users catalog that the platform layer provisions and references (at most one per project, unscoped); rightsRoles and roleAssignments mark the custom roles and role assignments catalogs of a rights level, the level being the catalog's own scope (at most one per role and level); languages marks the catalog of data languages (unscoped, at most one per project, a code of the form language[-Script][-REGION]).",
       }),
 
-    // Нуль означає, що реквізиту (коду чи найменування) в довідника немає.
-    codeLength: z.number().int().nonnegative().default(9).meta({
-      description:
-        "Length of the code attribute; 0 means the catalog has no code.",
+    numerator: metadataRefSchema.optional().meta({
+      description: "Shared numerator of the code; excludes numbering.",
     }),
-    codeType: z
-      .enum(["String", "Number"])
-      .default("String")
-      .meta({ description: "Value type of the code attribute." }),
+    numbering: z
+      .union([numberingSettingsSchema, z.literal(false)])
+      .optional()
+      .meta({
+        description: "Own numerator settings of the code; false means no code.",
+      }),
     descriptionLength: z.number().int().nonnegative().default(150).meta({
       description:
         "Length of the description attribute; 0 means the catalog has no description.",
@@ -77,14 +78,6 @@ export const catalogSchema = z
     owners: z.array(metadataRefSchema).default([]).meta({
       description: "Objects that own items of this catalog (subordination).",
     }),
-    autonumber: z
-      .boolean()
-      .default(true)
-      .meta({ description: "Whether the code is generated automatically." }),
-    codeUnique: z
-      .boolean()
-      .default(true)
-      .meta({ description: "Whether the code must be unique." }),
     mainPresentation: z
       .enum(["Code", "Description"])
       .default(DEFAULT_MAIN_PRESENTATION)
@@ -174,6 +167,14 @@ export const catalogSchema = z
     search: searchSchema.optional(),
   })
   .superRefine((catalog, ctx) => {
+    if (catalog.numerator !== undefined && catalog.numbering !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A catalog sets either numerator or numbering, not both",
+        path: ["numbering"],
+        params: { rule: "numbering.exclusive" satisfies SchemaRule },
+      })
+    }
     if (catalog.storage === undefined) return
     // Файл — рядок довідника, який пише лише тригер вкладення; роль, членство,
     // контейнер прав, предвизначені елементи й група ієрархії мають власну

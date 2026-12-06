@@ -70,38 +70,79 @@
       "type": "string",
       "minLength": 1
     },
-    "numberLength": {
-      "default": 11,
-      "description": "Length of the document number.",
-      "type": "integer",
-      "exclusiveMinimum": 0,
-      "maximum": 9007199254740991
+    "numerator": {
+      "description": "Shared numerator of the number; excludes numbering.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "Catalog",
+            "Document",
+            "Enumeration",
+            "InformationRegister",
+            "AccumulationRegister",
+            "Constant",
+            "CustomTable",
+            "PgEnum",
+            "EventSubscription",
+            "RightsSet",
+            "Role",
+            "Numerator"
+          ],
+          "description": "Kind of the referenced metadata object."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z0-9]*$",
+          "description": "Logical name of the referenced object."
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "additionalProperties": false
     },
-    "numberType": {
-      "default": "String",
-      "description": "Value type of the document number.",
-      "type": "string",
-      "enum": [
-        "String",
-        "Number"
-      ]
-    },
-    "autonumber": {
-      "default": true,
-      "description": "Whether the number is generated automatically.",
-      "type": "boolean"
-    },
-    "numberPeriodicity": {
-      "default": "Year",
-      "description": "Period after which automatic numbering restarts.",
-      "type": "string",
-      "enum": [
-        "None",
-        "Year",
-        "Quarter",
-        "Month",
-        "Day"
-      ]
+    "numbering": {
+      "type": "object",
+      "properties": {
+        "numberType": {
+          "type": "string",
+          "enum": [
+            "String",
+            "Number"
+          ],
+          "description": "Value type of the number."
+        },
+        "numberLength": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Length of the string or digits; at most 18 for Number."
+        },
+        "numberPeriodicity": {
+          "type": "string",
+          "enum": [
+            "None",
+            "Year",
+            "Quarter",
+            "Month",
+            "Day"
+          ],
+          "description": "Period after which numbering restarts."
+        },
+        "unique": {
+          "type": "boolean",
+          "description": "Whether the number is unique in the numerator."
+        },
+        "autonumber": {
+          "type": "boolean",
+          "description": "Whether an empty number is assigned automatically."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Own numerator settings; absent values take the kind defaults."
     },
     "posting": {
       "description": "Posting declaration of the document.",
@@ -130,7 +171,8 @@
                       "PgEnum",
                       "EventSubscription",
                       "RightsSet",
-                      "Role"
+                      "Role",
+                      "Numerator"
                     ],
                     "description": "Kind of the referenced metadata object."
                   },
@@ -230,7 +272,8 @@
               "PgEnum",
               "EventSubscription",
               "RightsSet",
-              "Role"
+              "Role",
+              "Numerator"
             ],
             "description": "Kind of the referenced metadata object."
           },
@@ -603,7 +646,8 @@
                   "PgEnum",
                   "EventSubscription",
                   "RightsSet",
-                  "Role"
+                  "Role",
+                  "Numerator"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -639,7 +683,8 @@
                     "PgEnum",
                     "EventSubscription",
                     "RightsSet",
-                    "Role"
+                    "Role",
+                    "Numerator"
                   ],
                   "description": "Kind of the referenced metadata object."
                 },
@@ -998,7 +1043,8 @@
                         "PgEnum",
                         "EventSubscription",
                         "RightsSet",
-                        "Role"
+                        "Role",
+                        "Numerator"
                       ],
                       "description": "Kind of the referenced metadata object."
                     },
@@ -1034,7 +1080,8 @@
                           "PgEnum",
                           "EventSubscription",
                           "RightsSet",
-                          "Role"
+                          "Role",
+                          "Numerator"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },

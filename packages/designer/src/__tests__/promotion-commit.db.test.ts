@@ -151,7 +151,7 @@ describe("promotion commit", () => {
     ["an integer", { type: "Integer" }],
     ["a varchar", { type: "String", length: 20 }],
   ])(
-    "warns of the UPDATE OF narrowing on %s column and the numbering in a promotion plan",
+    "warns of the UPDATE OF narrowing on %s column in a promotion plan",
     async (_, type) => {
       const fixture = audited(type)
       await inTarget(EMPTY, scope, async (url) => {
@@ -182,18 +182,9 @@ describe("promotion commit", () => {
         expect(
           r.diagnostics
             .filter((d) => d.severity === "warning")
-            .filter((d) =>
-              [
-                "plan.update-of-narrowed",
-                "plan.numbering-not-generated",
-              ].includes(d.code)
-            )
+            .filter((d) => d.code === "plan.update-of-narrowed")
             .map((d) => [d.code, d.params])
         ).toEqual([
-          [
-            "plan.numbering-not-generated",
-            { object: "Member", table: "app.member" },
-          ],
           [
             "plan.update-of-narrowed",
             { trigger: AUDIT, table: "app.member", columns: "rank" },

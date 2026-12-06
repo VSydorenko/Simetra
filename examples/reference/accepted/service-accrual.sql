@@ -106,9 +106,8 @@ ALTER TABLE accepted.counterparty ADD CONSTRAINT counterparty_org_id_fkey FOREIG
 
 ALTER TABLE accepted.counterparty ADD CONSTRAINT counterparty_org_id_parent_id_fkey FOREIGN KEY (org_id, parent_id) REFERENCES accepted.counterparty (org_id, id) ON DELETE NO ACTION ON UPDATE NO ACTION;
 
--- Документ. Застосунок без платформи не має версії рядка, генерованого
--- періоду номера й унікальності номера в ньому, `UNIQUE (org_id, id)` і
--- перевірок обов'язковості під час проведення: чернетку можна зберегти
+-- Документ. Застосунок без платформи не має версії рядка, `UNIQUE (org_id, id)`
+-- і перевірок обов'язковості під час проведення: чернетку можна зберегти
 -- неповною, а посилання — звичайні FK на `id`, бо складеному FK скоупу
 -- нема на що спертися.
 CREATE TABLE accepted.service_accrual (

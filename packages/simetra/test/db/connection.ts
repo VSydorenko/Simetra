@@ -1,6 +1,7 @@
 import pg from "pg"
 import {
   COMMAND_SETTING,
+  NUMBER_PREFIX_SETTING,
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
   PROVIDER_OWNER_ROLES,
@@ -370,6 +371,7 @@ export type SimetraSetting =
   | typeof COMMAND_SETTING
   | typeof RIGHTS_MAINTENANCE_SETTING
   | typeof SIGNAL_MODE_SETTING
+  | typeof NUMBER_PREFIX_SETTING
 
 /**
  * `set_config(name, value, true)`: перший аргумент — лише названа стала

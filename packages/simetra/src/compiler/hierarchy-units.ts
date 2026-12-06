@@ -96,7 +96,7 @@ export function hierarchyTables(
     const object = byId.get(table.origin.objectId)
     if (object === undefined) continue
     const parent = KIND_REGISTRY[object.kind]
-      .standardColumns(object.data)
+      .standardColumns(object.data, undefined)
       .filter((d) => d.ref === "self")
       .map((d) => findStandardColumn(table, d, attributeCase))
       .find((c) => c !== undefined)

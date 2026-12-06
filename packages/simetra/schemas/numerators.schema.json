@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "Editor hint: path to the JSON Schema of this file.",
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+      "description": "Stable lowercase UUID v4 identity of the element. Assigned by tooling at creation and never reused; a rename keeps it."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Za-z0-9]*$",
+      "description": "Logical object name in PascalCase."
+    },
+    "kind": {
+      "type": "string",
+      "const": "Numerator",
+      "description": "Metadata kind; always Numerator."
+    },
+    "numberType": {
+      "default": "String",
+      "type": "string",
+      "enum": [
+        "String",
+        "Number"
+      ],
+      "description": "Value type of the number."
+    },
+    "numberLength": {
+      "default": 11,
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991,
+      "description": "Length of the string or digits; at most 18 for Number."
+    },
+    "numberPeriodicity": {
+      "default": "Year",
+      "type": "string",
+      "enum": [
+        "None",
+        "Year",
+        "Quarter",
+        "Month",
+        "Day"
+      ],
+      "description": "Period after which numbering restarts."
+    },
+    "unique": {
+      "default": true,
+      "type": "boolean",
+      "description": "Whether the number is unique in the numerator."
+    },
+    "autonumber": {
+      "default": true,
+      "type": "boolean",
+      "description": "Whether an empty number is assigned automatically."
+    }
+  },
+  "required": [
+    "name",
+    "kind"
+  ],
+  "additionalProperties": false,
+  "$id": "numerators.schema.json"
+}

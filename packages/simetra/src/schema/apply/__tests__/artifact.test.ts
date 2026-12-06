@@ -400,7 +400,7 @@ describe("plan artifact", () => {
     expect(parsed.diagnostic.message).toMatch(
       /plan format 1 is not supported.*rebuild the plan/i
     )
-    expect(PLAN_FORMAT).toBe(10)
+    expect(PLAN_FORMAT).toBe(11)
   })
 
   it("asks to rebuild a plan of the second format", async () => {
@@ -514,6 +514,21 @@ describe("plan artifact", () => {
     })
   })
 
+  it("asks to rebuild a plan of the tenth format", async () => {
+    // Десятий формат не знав кроків нумерації (`origin: "numbering"`, Р-К1-9):
+    // його раннер не виконав би їхнього блоку
+    const artifact = await stampPlan(draft())
+    const old: Record<string, unknown> = { ...artifact, format: 10 }
+    expect(parsePlan(JSON.stringify(old))).toMatchObject({
+      ok: false,
+      reason: "format",
+      diagnostic: {
+        code: "apply.plan-format",
+        params: { found: 10, supported: PLAN_FORMAT },
+      },
+    })
+  })
+
   it("asks to rebuild a plan of the ninth format", async () => {
     // Дев'ятий формат не знав кроків засіву (`origin: "seeds"`, Р-B2-7): його
     // раннер не виконав би їхнього блоку
@@ -612,6 +627,43 @@ describe("plan artifact", () => {
     if (!parsed.ok) throw new Error(parsed.message)
     expect(parsed.artifact).toEqual(artifact)
     expect(parsed.artifact.steps.at(-1)!.origin).toBe("versions")
+  })
+
+  it("round-trips a numbering step and covers its origin with the hash", async () => {
+    const base = draft()
+    const step = {
+      ...base.steps[0]!,
+      id: "s2",
+      origin: "numbering" as const,
+      sql: "DELETE FROM simetra.numbers AS n WHERE n.object = '00000000-0000-4000-8000-000000000001'::uuid",
+      class: "dataStep" as const,
+      lockClass: "shareRowExclusive",
+      lockedTables: [
+        { schema: "simetra", name: "numbers" },
+        { schema: "simetra", name: "number_counters" },
+      ],
+      consumes: [],
+      destroys: [],
+      destroyed: [],
+      consumed: [],
+      dataLoss: false,
+    }
+    const artifact = await stampPlan({
+      ...base,
+      steps: [...base.steps, step],
+    })
+    const parsed = parsePlan(serializePlan(artifact))
+    if (!parsed.ok) throw new Error(parsed.message)
+    expect(parsed.artifact).toEqual(artifact)
+    expect(parsed.artifact.steps.at(-1)!.origin).toBe("numbering")
+    expect(
+      (
+        await stampPlan({
+          ...base,
+          steps: [...base.steps, { ...step, origin: "carriers" as const }],
+        })
+      ).planHash
+    ).not.toBe(artifact.planHash)
   })
 
   it("round-trips a carrier copy data step", async () => {

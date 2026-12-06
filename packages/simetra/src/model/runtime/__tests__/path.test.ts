@@ -203,7 +203,7 @@ describe("STRUCTURAL_PATH_WORDS", () => {
       if (!parsed.success) continue
       const data = parsed.data
       const columns = [
-        ...def.standardColumns(data),
+        ...def.standardColumns(data, undefined),
         ...(def.tabularSectionColumns?.(data) ?? []),
       ]
       for (const c of columns) standard.add(c.logicalName)

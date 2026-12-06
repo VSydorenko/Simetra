@@ -80,6 +80,23 @@ export {
 export { hierarchyNames } from "./hierarchy-units"
 export { languageStateNames } from "./language-state-units"
 export {
+  numberingArgsFit,
+  numberingKindOf,
+  numberedTables,
+  registrySourceOf,
+  renderNumberingTrigger,
+  triggerArgs,
+} from "./numbering-units"
+export {
+  NUMBERS_TABLE,
+  REGISTRY_LIST,
+  numeratorSeed,
+  registryDelete,
+  registryInsert,
+  registrySelect,
+} from "./numbering-sql"
+export { NUMBERS, NUMBER_COUNTERS } from "./platform/numbering-tables"
+export {
   SHARED_TRIGGER_FUNCTIONS,
   platformTriggers,
   renderModelIndependentLayer,

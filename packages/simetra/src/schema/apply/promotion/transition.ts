@@ -70,7 +70,9 @@ const markerSnapshotSchema = z.looseObject({
             tabularSectionId: z.string().optional(),
             part: z.string().optional(),
           }),
-          z.looseObject({ part: z.enum(["signalOutbox", "storage"]) }),
+          z.looseObject({
+            part: z.enum(["signalOutbox", "storage", "numbering"]),
+          }),
         ]),
         rowLevelSecurity: z.string(),
         columns: z.array(

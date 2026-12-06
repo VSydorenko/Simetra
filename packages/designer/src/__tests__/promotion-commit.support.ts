@@ -98,7 +98,7 @@ export function member() {
 export const mapping = (): PromoteInput =>
   promoteInput.parse({
     target: { name: "Member" },
-    into: { kind: "Catalog", name: "Member", data: { codeLength: 0 } },
+    into: { kind: "Catalog", name: "Member", data: { numbering: false } },
     columns: {
       id: { to: "standard", name: "ref" },
       name: { to: "standard", name: "description" },
@@ -291,7 +291,11 @@ export const audited = (type: Record<string, unknown>) => ({
     const m = mapping()
     return promoteInput.parse({
       ...m,
-      into: { kind: "Catalog", name: "Member", data: { codeLength: 9 } },
+      into: {
+        kind: "Catalog",
+        name: "Member",
+        data: { numbering: { numberLength: 9 } },
+      },
       // Реквізит з іншим ім'ям: колонка `UPDATE OF` перейменовується
       columns: {
         ...m.columns,

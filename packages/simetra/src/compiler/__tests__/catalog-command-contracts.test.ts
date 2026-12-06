@@ -551,6 +551,7 @@ describe("обидва стилі: контракт за origin, не за ім�
           "subject_type",
           "subject_id",
           "watchers",
+          "external_key",
         ],
         update: [
           "code",
@@ -564,6 +565,7 @@ describe("обидва стилі: контракт за origin, не за ім�
           "subject_type",
           "subject_id",
           "watchers",
+          "external_key",
         ],
         delete: false,
       },
@@ -580,6 +582,7 @@ describe("обидва стилі: контракт за origin, не за ім�
         "subject_type",
         "subject_id",
         "watchers",
+        "external_key",
       ],
       updateKeys: [
         "code",
@@ -592,6 +595,7 @@ describe("обидва стилі: контракт за origin, не за ім�
         "subject_type",
         "subject_id",
         "watchers",
+        "external_key",
       ],
       deletionMark: "deletion_mark",
       section: [

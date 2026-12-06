@@ -13,6 +13,8 @@ import { tabularSectionSchema } from "./tabular-section"
 import { physicalNameSchema } from "./identity"
 import { metadataRefSchema } from "./metadata-ref"
 import { parseExpression } from "../posting"
+import { numberingSettingsSchema } from "./numerator"
+import type { SchemaRule } from "./rules"
 import {
   objectHeaderShape,
   standardAttributeOverridesSchema,
@@ -88,83 +90,79 @@ const movementDeclSchema = z
 export type MovementDecl = z.infer<typeof movementDeclSchema>
 
 /** Документ. */
-export const documentSchema = z.strictObject({
-  ...objectHeaderShape,
-  kind: z
-    .literal("Document")
-    .meta({ description: "Metadata kind; always Document." }),
-  // Мітка виду — дискримінатор поліморфних пар і ідентифікатор об'єкта в
-  // контракті прав; призначається раз, тож перейменування її не змінює.
-  kindLabel: physicalNameSchema.optional().meta({
-    description:
-      "Physical kind label of the object. Assigned once at creation and never changed, so a rename keeps it.",
-  }),
-
-  numberLength: z
-    .number()
-    .int()
-    .positive()
-    .default(11)
-    .meta({ description: "Length of the document number." }),
-  numberType: z
-    .enum(["String", "Number"])
-    .default("String")
-    .meta({ description: "Value type of the document number." }),
-  autonumber: z
-    .boolean()
-    .default(true)
-    .meta({ description: "Whether the number is generated automatically." }),
-  numberPeriodicity: z
-    .enum(["None", "Year", "Quarter", "Month", "Day"])
-    .default("Year")
-    .meta({
-      description: "Period after which automatic numbering restarts.",
+export const documentSchema = z
+  .strictObject({
+    ...objectHeaderShape,
+    kind: z
+      .literal("Document")
+      .meta({ description: "Metadata kind; always Document." }),
+    // Мітка виду — дискримінатор поліморфних пар і ідентифікатор об'єкта в
+    // контракті прав; призначається раз, тож перейменування її не змінює.
+    kindLabel: physicalNameSchema.optional().meta({
+      description:
+        "Physical kind label of the object. Assigned once at creation and never changed, so a rename keeps it.",
     }),
-  posting: z
-    .strictObject({
-      movements: z.array(movementDeclSchema).default([]).meta({
-        description: "Declared movements written when the document is posted.",
-      }),
+
+    numerator: metadataRefSchema.optional().meta({
+      description: "Shared numerator of the number; excludes numbering.",
+    }),
+    numbering: numberingSettingsSchema.optional(),
+    posting: z
+      .strictObject({
+        movements: z.array(movementDeclSchema).default([]).meta({
+          description:
+            "Declared movements written when the document is posted.",
+        }),
+      })
+      .optional()
+      .meta({ description: "Posting declaration of the document." }),
+    registerMovements: z.array(metadataRefSchema).default([]).meta({
+      description: "Registers the document writes movements into.",
+    }),
+
+    // Авторство посилається на «Користувачі», тож без довідника з роллю users
+    // компілятор його відхиляє (`users.catalog-missing`).
+    trackAuthor: z.boolean().default(false).meta({
+      description:
+        "Adds the standard createdBy and updatedBy attributes referencing the users catalog; requires a catalog with role users.",
+    }),
+
+    publicRead: publicReadSchema,
+    customActions: customActionsSchema,
+    access: accessSchema.optional(),
+    ownership: ownershipSchema.optional().meta({
+      description:
+        "Owners of a row: users or members the own extent of a grant opens the row to.",
+    }),
+    containerBinding: containerBindingSchema.optional().meta({
+      description:
+        "Attribute that binds a row to its rights container (the catalog flagged rightsContainer) or to an object that is itself bound: a chain of bindings.",
+    }),
+
+    standardAttributeOverrides: standardAttributeOverridesSchema,
+
+    attributes: z
+      .array(attributeSchema)
+      .default([])
+      .meta({ description: "Custom attributes of the document." }),
+    tabularSections: z
+      .array(tabularSectionSchema)
+      .default([])
+      .meta({ description: "Tabular sections of the document." }),
+    indexes: compositeIndexesSchema.meta({
+      description: "Composite indexes over the document attributes.",
+    }),
+    search: searchSchema.optional(),
+  })
+  .superRefine((document, ctx) => {
+    if (document.numerator === undefined || document.numbering === undefined)
+      return
+    ctx.addIssue({
+      code: "custom",
+      message: "A document sets either numerator or numbering, not both",
+      path: ["numbering"],
+      params: { rule: "numbering.exclusive" satisfies SchemaRule },
     })
-    .optional()
-    .meta({ description: "Posting declaration of the document." }),
-  registerMovements: z.array(metadataRefSchema).default([]).meta({
-    description: "Registers the document writes movements into.",
-  }),
-
-  // Авторство посилається на «Користувачі», тож без довідника з роллю users
-  // компілятор його відхиляє (`users.catalog-missing`).
-  trackAuthor: z.boolean().default(false).meta({
-    description:
-      "Adds the standard createdBy and updatedBy attributes referencing the users catalog; requires a catalog with role users.",
-  }),
-
-  publicRead: publicReadSchema,
-  customActions: customActionsSchema,
-  access: accessSchema.optional(),
-  ownership: ownershipSchema.optional().meta({
-    description:
-      "Owners of a row: users or members the own extent of a grant opens the row to.",
-  }),
-  containerBinding: containerBindingSchema.optional().meta({
-    description:
-      "Attribute that binds a row to its rights container (the catalog flagged rightsContainer) or to an object that is itself bound: a chain of bindings.",
-  }),
-
-  standardAttributeOverrides: standardAttributeOverridesSchema,
-
-  attributes: z
-    .array(attributeSchema)
-    .default([])
-    .meta({ description: "Custom attributes of the document." }),
-  tabularSections: z
-    .array(tabularSectionSchema)
-    .default([])
-    .meta({ description: "Tabular sections of the document." }),
-  indexes: compositeIndexesSchema.meta({
-    description: "Composite indexes over the document attributes.",
-  }),
-  search: searchSchema.optional(),
-})
+  })
 
 export type Document = z.infer<typeof documentSchema>

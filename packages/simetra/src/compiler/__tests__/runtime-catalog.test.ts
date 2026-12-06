@@ -208,6 +208,26 @@ describe("CompiledModel.catalogCommands", () => {
 })
 
 describe("buildRuntimeCatalog", () => {
+  // Р-К1-11: поле виводить компілятор з контракту нумерації, руками його не задають
+  it("names the number attribute of every object with numbering, and no other object", () => {
+    const numbered = model.contracts.numbering.map((c) => c.objectId)
+    expect(numbered.length).toBeGreaterThan(0)
+    for (const object of catalog.objects) {
+      const contract = model.contracts.numbering.find(
+        (c) => c.objectId === object.id
+      )
+      if (contract === undefined) {
+        expect(object.numbering, object.name).toBeUndefined()
+        continue
+      }
+      const attribute = object.attributes.find(
+        (a) => a.column === contract.column
+      )
+      expect(attribute, object.name).toBeDefined()
+      expect(object.numbering).toEqual({ attribute: attribute!.name })
+    }
+  })
+
   it("passes the T0 schema and carries the model hash", () => {
     expect(runtimeCatalogSchema.parse(catalog)).toEqual(catalog)
     expect(catalog.snapshotHash).toBe(model.hash)
@@ -464,8 +484,18 @@ describe("buildRuntimeCatalog", () => {
         references: fk.references.columns,
       })
     }
+    // Унікальність номера тримає реєстр, а не таблиця: запис синтетичний
+    const numbering = model.contracts.numbering.find(
+      (c) => c.objectId === objectOf("Ticket").id
+    )!
+    expect(constraints).toContainEqual({
+      name: numbering.uniqueName,
+      kind: "unique",
+      columns: [numbering.column],
+    })
     expect(constraints).toHaveLength(
       1 +
+        1 +
         table.uniques.length +
         table.indexes.filter((i) => i.unique).length +
         table.checks.length +
@@ -1147,14 +1177,14 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
   // (обчислений на коміті до неї). Зміна фікстури чи платформних таблиць
   // знімка (outbox сигналів) чи нові згенеровані одиниці (знімок прав клієнта, оракул сигналу,
   // функції відправки, виклик сигналу в ядрі, тригери сигналу прав, гілки каналів прав
-  // в оракулі, опції оболонки ядра, функція порожності `RichText`, факт неявного читання контейнера), нові контракти (передвизначені рядки до засіву), нормалізовані колонки полів пошуку (і межа їхнього префікса), тригер підсумків, код ключа і його індекси, функції перерахунку й перевірки (спека «Регістри» §5.1), правила тригера ефектів (вставка учасника, спека запрошень §3) чи правило ідентичності одиниць (`sql/identity.ts`) змінюють і цей літерал.
+  // в оракулі, опції оболонки ядра, функція порожності `RichText`, факт неявного читання контейнера), нові контракти (передвизначені рядки до засіву), нормалізовані колонки полів пошуку (і межа їхнього префікса), тригер підсумків, код ключа і його індекси, функції перерахунку й перевірки (спека «Регістри» §5.1), форма даних об'єктів у знімку (нумерація К1 замінила поля номера й коду полем `numbering`; її таблиці лічильника й реєстру — у знімку кожного проєкту; функція перезасіву нумерації — нова згенерована одиниця), зняття `number_period` і `UNIQUE` номера з шапок (#144), правила тригера ефектів (вставка учасника, спека запрошень §3) чи правило ідентичності одиниць (`sql/identity.ts`) змінюють і цей літерал.
   it("stays outside the canonical snapshot and the hash", async () => {
     const { model: m } = await checksOf(policyDomain(runtimeValuesLayer()))
     expect(m.checkColumns.length).toBeGreaterThan(0)
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "37d0b537f975edcfd1464f1c22b01cd56671ac43b7a4a6624b1bb65708f14ab0"
+      "6d701e2ad7cfa3c4f43fd7df8b1f81b54117b248bb896a044062b06bcb5856df"
     )
   })
 })

@@ -114,7 +114,7 @@ export function buildPresentation(
       const def = KIND_REGISTRY[object.kind]
       const standardAttributes = canonicalOverrides(
         data.standardAttributeOverrides,
-        def.standardColumns(object.data),
+        def.standardColumns(object.data, undefined),
         style
       )
       // Наявність ТЧ у виду — факт реєстру (`tabularSectionColumns`).

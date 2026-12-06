@@ -43,6 +43,8 @@ export const SCHEMA_RULES = [
   "type.rich-text-place",
   "storage.incompatible",
   "storage.media-type",
+  "numbering.exclusive",
+  "numbering.number-length",
   "posting.parse",
   "debt.not-canonical",
   "declarations.not-canonical",

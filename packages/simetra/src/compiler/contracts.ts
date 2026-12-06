@@ -15,7 +15,8 @@ import {
   type DatabaseProvider,
   type Dml,
   type LocalizedString,
-  type NumberingSpec,
+  type NumberPeriodicity,
+  type NumberType,
   type AttributeCase,
   type Catalog,
   type PhysicalColumn,
@@ -48,7 +49,6 @@ import { invitationIssueFunctionName } from "./rights/invitation-names"
 import { effectsFunctionName } from "./rights/effects-names"
 import { writesByCommand } from "./rights/facts"
 import {
-  kindLabelOf,
   mainTableIn,
   usersCatalogOf,
   type ModelStageResult,
@@ -56,6 +56,7 @@ import {
 import { isMovementQuery, type SqlUnit } from "./sql/units"
 import { findStyleFreeColumn } from "./standard-column"
 import { objectKey, type ParsedObject } from "./stages/files"
+import type { EffectiveNumberings } from "./numerators"
 import { type ResolvedReference } from "./stages/identity"
 
 export interface QualifiedName {
@@ -220,21 +221,27 @@ export interface PredefinedSeedContract {
 }
 
 /**
- * Нумерація першим записом (спека П2, М21): номер призначає оболонка при
- * першому записі; лічильники й генерацію — П3. Префікса поки немає.
+ * Нумерація першим записом (нумерація §5.5): номер призначає база тригером
+ * при першому записі. Генератор тригерів і кроків плану читає лише цей
+ * контракт і фізичний знімок.
  */
 export interface NumberingContract {
   objectId: string
-  /** Мітка виду об'єкта — ключ лічильника. */
-  kindLabel: string
+  /** Ключ лічильника й реєстру: id нумератора, для неявного — id об'єкта. */
+  numeratorId: string
   /** Фізичне ім'я колонки номера чи коду. */
   column: string
-  /** Фізичне ім'я генерованої колонки періоду. */
-  periodColumn?: string
-  type: NumberingSpec["type"]
+  type: NumberType
   length: number
   autonumber: boolean
-  periodicity: NumberingSpec["periodicity"]
+  periodicity: NumberPeriodicity
+  /** Номер унікальний у межах нумератора (реєстр, а не обмеження таблиці). */
+  unique: boolean
+  /**
+   * Ім'я відмови унікальності в `constraints` каталогу рантайму й у
+   * `CONSTRAINT` помилки тригера: фізичного обмеження за ним немає.
+   */
+  uniqueName: string
   /** Таблиця має власну скоуп-колонку. */
   scoped: boolean
   assignedAt: "firstWrite"
@@ -1204,7 +1211,8 @@ export function buildContracts(
   sources: Pick<Contracts, "membershipSources" | "assignmentSources">,
   roles: readonly RoleContract[],
   rightsProjection: readonly RightsProjectionRow[],
-  rightsCatalogs: readonly RightsCatalogContract[]
+  rightsCatalogs: readonly RightsCatalogContract[],
+  numberings: EffectiveNumberings
 ): Contracts {
   const registers = registerContracts(objects, physical, style, timezone)
 
@@ -1235,7 +1243,7 @@ export function buildContracts(
     posting,
     registers,
     predefined: predefinedContracts(objects, physical, style),
-    numbering: numberingContracts(objects, physical, style),
+    numbering: numberingContracts(objects, physical, style, numberings),
     predefinedSeeds: predefinedSeedContracts(objects, physical, style, project),
     access: [...access],
     storageBuckets: project.storageBuckets
@@ -1305,7 +1313,10 @@ export function usersContractOf(
   const table = must(mainTableOf(physical, objectId))
   // Фізичні імена колонок дає реєстр виду, а не літерали тут: генератор шару
   // будує з них тіла plpgsql, які Postgres при створенні не перевіряє.
-  const columns = KIND_REGISTRY[users.kind].standardColumns(users.data)
+  const columns = KIND_REGISTRY[users.kind].standardColumns(
+    users.data,
+    undefined
+  )
   const columnOf = (match: (c: (typeof columns)[number]) => boolean) =>
     must(columns.find(match)).physicalName
   return {
@@ -1627,17 +1638,19 @@ function immutability(
   }
 }
 
-function numberingContracts(
+export function numberingContracts(
   objects: readonly ParsedObject[],
   physical: PhysicalSnapshot,
-  style: AttributeCase
+  style: AttributeCase,
+  numberings: EffectiveNumberings
 ): NumberingContract[] {
   return objects
     .flatMap((object): NumberingContract[] => {
-      const spec = KIND_REGISTRY[object.kind].numbering?.(object.data)
+      const def = KIND_REGISTRY[object.kind]
+      const spec = numberings.get(object.id ?? "")
       const table = mainTableOf(physical, object.id ?? "")
       if (spec === undefined || table === undefined) return []
-      const defs = KIND_REGISTRY[object.kind].standardColumns(object.data)
+      const defs = def.standardColumns(object.data, spec)
       const columnOf = (logicalName: string) => {
         const def = must(defs.find((c) => c.logicalName === logicalName))
         const standard = standardLogicalName(def, style)
@@ -1653,15 +1666,14 @@ function numberingContracts(
       return [
         {
           objectId: object.id ?? "",
-          kindLabel: must(kindLabelOf(object)),
-          column: columnOf(spec.column),
-          ...(spec.periodColumn !== undefined
-            ? { periodColumn: columnOf(spec.periodColumn) }
-            : {}),
+          numeratorId: spec.numeratorId,
+          column: columnOf(must(def.numberingColumn)),
           type: spec.type,
           length: spec.length,
           autonumber: spec.autonumber,
           periodicity: spec.periodicity,
+          unique: spec.unique,
+          uniqueName: makeObjectName(table.name, undefined, "number_unique"),
           scoped,
           assignedAt: "firstWrite",
         },
@@ -1692,7 +1704,7 @@ function predefinedContracts(
       if (items.length === 0 || table === undefined) return []
       const def = must(
         KIND_REGISTRY[object.kind]
-          .standardColumns(object.data)
+          .standardColumns(object.data, undefined)
           .find((c) => c.logicalName === PREDEFINED_NAME)
       )
       const standard = standardLogicalName(def, style)
@@ -1753,7 +1765,7 @@ function predefinedSeedContracts(
       const seed = kind.predefinedSeed?.(object.data)
       const code = seed === undefined ? undefined : project[seed.projectField]
       if (seed === undefined || code === undefined) return []
-      const defs = kind.standardColumns(object.data)
+      const defs = kind.standardColumns(object.data, undefined)
       const physicalOf = (logicalName: string) => {
         const def = must(defs.find((d) => d.logicalName === logicalName))
         return must(
@@ -1844,7 +1856,7 @@ function registerContract(
   const dimensions = columnsOf(data.dimensions)
   const resources = columnsOf(data.resources)
   const periodDef = def
-    .standardColumns(register.data)
+    .standardColumns(register.data, undefined)
     .find((c) => c.logicalName === "period")
   const period = table.columns.filter(
     (c) =>

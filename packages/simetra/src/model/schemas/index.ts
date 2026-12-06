@@ -1,4 +1,18 @@
 // Base types
+export {
+  NUMBER_INTEGER_LENGTH,
+  NUMBER_MAX_LENGTH,
+  NUMBER_PERIODICITIES,
+  NUMBER_TYPES,
+  NUMBERING_DEFAULTS,
+  numberingSettingsSchema,
+  numeratorSchema,
+  type NumberPeriodicity,
+  type NumberType,
+  type NumberingSettings,
+  type NumberingSettingsInput,
+  type Numerator,
+} from "./numerator"
 export { localizedStringSchema, type LocalizedString } from "./localized-string"
 export {
   METADATA_KINDS,
@@ -186,6 +200,7 @@ export {
   projectSchema,
   DATABASE_PROVIDERS,
   COMMAND_SETTING,
+  NUMBER_PREFIX_SETTING,
   TOUCHED_KEYS_SETTING,
   RIGHTS_MAINTENANCE_SETTING,
   LOGIN_ROLE_PARENTS,

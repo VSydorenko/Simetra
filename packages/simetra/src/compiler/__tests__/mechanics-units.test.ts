@@ -269,9 +269,12 @@ describe("buildMechanicsUnits", () => {
     })
     // Функція незмінності ключа — теж платформна (key-units.test.ts), як і
     // функції outbox сигналів (signal-outbox.test.ts) і порожності `RichText`
-    // (platform-layer.test.ts).
+    // (platform-layer.test.ts); функції нумерації (numbering-units.test.ts).
     expect(platformFunctionSignatures(model.sqlUnits)).toEqual([
       "simetra.key_immutable()",
+      "simetra.number_assign()",
+      "simetra.number_counter_reseed(uuid,uuid)",
+      "simetra.number_registry()",
       "simetra.rich_text_is_empty(jsonb)",
       "simetra.signal_outbox_notify()",
       'simetra.signal_outbox_prune("interval")',
@@ -342,7 +345,7 @@ describe("buildMechanicsUnits", () => {
         "task_id",
       ])
     )
-    // Генерована колонка періоду номера (`number_period`) — не зміст.
+    // Генерована колонка пошуку номера (`number_search`) — не зміст.
     expect(trees("task_report")).toEqual(
       split("task_report", [
         "id",

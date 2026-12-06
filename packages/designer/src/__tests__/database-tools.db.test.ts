@@ -40,6 +40,7 @@ import {
 import {
   asSuperuser,
   dropRoles,
+  numberingSql,
   outboxSql,
   projectPlatformSql,
   query,
@@ -591,9 +592,10 @@ const withoutSequence = (model: CompiledModel): string =>
 async function applyComplete(url: string, model: CompiledModel): Promise<void> {
   await query(url, renderApplyState(model))
   await query(url, sequenceSql(model))
-  // Повне застосування створює й outbox сигналів та платформний шар проєкту
+  // Повне застосування створює й таблиці нумерації, outbox сигналів та платформний шар проєкту
   // (функцію порожності `RichText` з грантами), що є в кожному проєкті
   await query(url, outboxSql(model))
+  await query(url, numberingSql(model))
   await query(url, projectPlatformSql(model))
 }
 

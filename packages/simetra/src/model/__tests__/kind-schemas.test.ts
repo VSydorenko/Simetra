@@ -16,6 +16,8 @@ import {
   METADATA_KINDS,
   eventSubscriptionSchema,
   COMMAND_SETTING,
+  NUMBER_PREFIX_SETTING,
+  numeratorSchema,
   PROTECTED_SESSION_SETTINGS,
   PROVIDER_API_ROLES,
   PUBLIC_READ_PURPOSES,
@@ -29,7 +31,7 @@ import { unwrap } from "../format"
 const ID = "3f2b8a52-6d1e-4c0a-9b7e-5a1c2d3e4f50"
 
 describe("METADATA_KINDS", () => {
-  it("lists the 1C kinds plus CustomTable, PgEnum, EventSubscription and the rights declarations", () => {
+  it("lists the 1C kinds plus CustomTable, PgEnum, EventSubscription, the rights declarations and the numerator", () => {
     expect(METADATA_KINDS).toEqual([
       "Catalog",
       "Document",
@@ -42,6 +44,7 @@ describe("METADATA_KINDS", () => {
       "EventSubscription",
       "RightsSet",
       "Role",
+      "Numerator",
     ])
     expect(metadataKindSchema.options).toEqual([...METADATA_KINDS])
   })
@@ -174,7 +177,8 @@ describe("catalogSchema", () => {
 
   it("parses a minimal catalog with defaults", () => {
     const r = catalogSchema.parse({ kind: "Catalog", name: "Product" })
-    expect(r.codeLength).toBe(9)
+    expect(r.numbering).toBeUndefined()
+    expect(r.numerator).toBeUndefined()
     expect(r.descriptionLength).toBe(150)
     expect(r.attributes).toEqual([])
     expect(r.tabularSections).toEqual([])
@@ -196,20 +200,24 @@ describe("catalogSchema", () => {
     expect(r.title).toEqual({ uk: "Товар" })
   })
 
-  it("catalog accepts codeLength 0 and descriptionLength 0", () => {
+  it("catalog accepts numbering false and descriptionLength 0", () => {
     const r = catalogSchema.parse({
       kind: "Catalog",
       name: "Product",
-      codeLength: 0,
+      numbering: false,
       descriptionLength: 0,
     })
-    expect(r.codeLength).toBe(0)
+    expect(r.numbering).toBe(false)
     expect(r.descriptionLength).toBe(0)
   })
 
   it("rejects negative lengths and non-PascalCase names", () => {
     expect(() =>
-      catalogSchema.parse({ kind: "Catalog", name: "P", codeLength: -1 })
+      catalogSchema.parse({
+        kind: "Catalog",
+        name: "P",
+        numbering: { numberLength: -1 },
+      })
     ).toThrow()
     expect(() =>
       catalogSchema.parse({ kind: "Catalog", name: "product" })
@@ -326,7 +334,7 @@ describe("catalogSchema storage", () => {
 describe("documentSchema", () => {
   it("parses a minimal document with defaults", () => {
     const r = documentSchema.parse({ kind: "Document", name: "SalesOrder" })
-    expect(r.numberLength).toBe(11)
+    expect(r.numbering).toBeUndefined()
     expect(r.registerMovements).toEqual([])
     expect(r.posting).toBeUndefined()
   })
@@ -758,7 +766,7 @@ describe("strict metadata schemas", () => {
         { name: "goods", attributes: [{ name: "q", type: "Integer" }] },
       ],
     })
-    expect(r.numberLength).toBe(11)
+    expect(r.numbering).toBeUndefined()
     expect(r.standardAttributeOverrides).toEqual({})
     expect(r.posting?.movements).toEqual([])
     expect(r.tabularSections[0]?.standardAttributeOverrides).toEqual({})
@@ -883,7 +891,11 @@ describe("publicRead", () => {
   it("the protected session settings cover the command context and the claims", () => {
     // Перевірка SQL застосунку судить за переліком: налаштування платформи
     // поза ним стало б дірою межі довіри (спека прав §5.3).
-    for (const setting of [COMMAND_SETTING, SESSION_CLAIMS_SETTING]) {
+    for (const setting of [
+      COMMAND_SETTING,
+      NUMBER_PREFIX_SETTING,
+      SESSION_CLAIMS_SETTING,
+    ]) {
       expect(
         PROTECTED_SESSION_SETTINGS.prefixes.some((p) => setting.startsWith(p)),
         setting
@@ -900,5 +912,145 @@ describe("publicRead", () => {
         kind
       ).toBe(def.rowLevelSecurity === "enabled")
     }
+  })
+})
+
+/** Правила T0 з `params.rule` усіх issue розбору. */
+function rulesOf(schema: z.ZodType, input: unknown): string[] | "ok" {
+  const result = schema.safeParse(input)
+  if (result.success) return "ok"
+  return result.error.issues.map(
+    (i) => (i as { params?: { rule?: string } }).params?.rule ?? i.code
+  )
+}
+
+describe("numbering fields (§5.1)", () => {
+  const numerator = (more: Record<string, unknown> = {}) => ({
+    kind: "Numerator",
+    name: "Orders",
+    ...more,
+  })
+  const doc = (more: Record<string, unknown> = {}) => ({
+    kind: "Document",
+    name: "Invoice",
+    ...more,
+  })
+  const cat = (more: Record<string, unknown> = {}) => ({
+    kind: "Catalog",
+    name: "Item",
+    ...more,
+  })
+  const ref = { kind: "Numerator", name: "Orders" }
+
+  it.each<[string, z.ZodType, unknown, string[] | "ok"]>([
+    ["a numerator with defaults", numeratorSchema, numerator(), "ok"],
+    [
+      "a numerator with every setting",
+      numeratorSchema,
+      numerator({
+        numberType: "Number",
+        numberLength: 18,
+        numberPeriodicity: "Quarter",
+        unique: false,
+        autonumber: false,
+      }),
+      "ok",
+    ],
+    [
+      "a Number numerator over 18 digits",
+      numeratorSchema,
+      numerator({ numberType: "Number", numberLength: 19 }),
+      ["numbering.number-length"],
+    ],
+    [
+      "a String numerator of any length",
+      numeratorSchema,
+      numerator({ numberLength: 200 }),
+      "ok",
+    ],
+    [
+      "a zero length",
+      numeratorSchema,
+      numerator({ numberLength: 0 }),
+      ["too_small"],
+    ],
+    [
+      "an unknown periodicity",
+      numeratorSchema,
+      numerator({ numberPeriodicity: "Week" }),
+      ["invalid_value"],
+    ],
+    [
+      "a table-only key on a numerator",
+      numeratorSchema,
+      numerator({ physicalName: "orders" }),
+      ["unrecognized_keys"],
+    ],
+    [
+      "a document with a shared numerator",
+      documentSchema,
+      doc({ numerator: ref }),
+      "ok",
+    ],
+    [
+      "a document with own settings",
+      documentSchema,
+      doc({ numbering: { numberLength: 5, autonumber: false } }),
+      "ok",
+    ],
+    [
+      "a document with both fields",
+      documentSchema,
+      doc({ numerator: ref, numbering: {} }),
+      ["numbering.exclusive"],
+    ],
+    [
+      "numbering false on a document",
+      documentSchema,
+      doc({ numbering: false }),
+      ["invalid_type"],
+    ],
+    [
+      "a Number over 18 digits in own settings",
+      documentSchema,
+      doc({ numbering: { numberType: "Number", numberLength: 19 } }),
+      ["numbering.number-length"],
+    ],
+    [
+      "numbering false on a catalog",
+      catalogSchema,
+      cat({ numbering: false }),
+      "ok",
+    ],
+    [
+      "a catalog with a shared numerator",
+      catalogSchema,
+      cat({ numerator: ref }),
+      "ok",
+    ],
+    [
+      "a catalog with a numerator and numbering false",
+      catalogSchema,
+      cat({ numerator: ref, numbering: false }),
+      ["numbering.exclusive"],
+    ],
+  ])("%s", (_name, schema, input, expected) => {
+    expect(rulesOf(schema, input)).toEqual(expected)
+  })
+
+  it("own settings carry no defaults: they come from the kind", () => {
+    expect(
+      documentSchema.parse(doc({ numbering: { numberLength: 5 } })).numbering
+    ).toEqual({ numberLength: 5 })
+  })
+
+  it("the numerator kind has the facts of a declaration", () => {
+    const def = KIND_REGISTRY.Numerator
+    expect(def.dir).toBe("numerators")
+    expect(def.materializes).toBe("none")
+    expect(def.referenceable).toBe(false)
+    expect(def.rowLevelSecurity).toBe("none")
+    expect(def.physicalName).toBe(false)
+    expect(def.numbering).toBeUndefined()
   })
 })

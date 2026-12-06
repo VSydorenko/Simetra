@@ -194,7 +194,10 @@ class Context {
     const shell = new Set(
       [
         ...(singleton === undefined ? [] : [singleton]),
-        ...KIND_REGISTRY[register.kind].standardColumns(register.data),
+        ...KIND_REGISTRY[register.kind].standardColumns(
+          register.data,
+          undefined
+        ),
       ]
         .filter((c) => c.filledByShell === true || c.singleton === true)
         .map((c) => standardLogicalName(c, this.style))
@@ -298,7 +301,7 @@ class Context {
   ): string {
     const documentId = document.id ?? ""
     const def = KIND_REGISTRY[document.kind]
-    const headerDefs = def.standardColumns(document.data)
+    const headerDefs = def.standardColumns(document.data, undefined)
     const rowDefs = def.tabularSectionColumns?.(document.data) ?? []
     const documentTable = this.table(documentId)
     const base = ["posting", "movements", index]
@@ -360,7 +363,8 @@ class Context {
     // Значення кожної колонки результату: ключ — ім'я колонки.
     const values = new Map<string, string>()
     const registerDefs = KIND_REGISTRY[register.kind].standardColumns(
-      register.data
+      register.data,
+      undefined
     )
     const registerTable = this.table(register.id ?? "")
     const standardColumn = (name: string) =>

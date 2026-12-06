@@ -84,7 +84,14 @@ export function registersK4(
     "catalogs/Organization/Organization.meta.json": catalog("Organization", {
       scope: "org",
     }),
-    "documents/Sale/Sale.meta.json": document("Sale", { scope: "org" }),
+    // Реєстратори без автонумерації: тести цієї фікстури судять замки
+    // підсумків, а не нумерацію. Автонумерований документ тримає рядок
+    // лічильника до `COMMIT`, тож паралельні сесії стали б у чергу ще на
+    // створенні реєстратора (Нумерація §5.6).
+    "documents/Sale/Sale.meta.json": document("Sale", {
+      scope: "org",
+      numbering: { autonumber: false },
+    }),
     "documents/Payout/Payout.meta.json": document("Payout", { scope: "user" }),
     "accumulation-registers/Stock/Stock.meta.json": register(
       STOCK_ID,

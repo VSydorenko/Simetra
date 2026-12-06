@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "c53bf38e5e4c36dffe79498a59fca77f26fb98921478dae7a76121636cd4f2b0",
+  "snapshotHash": "3632bd55bda9399ead560a9a5c38d2b9df718da99f111bef6eebd830ccf235cb",
   "provider": "postgres",
   "rightsSnapshot": true,
   "selfSignUp": true,
@@ -104,6 +104,9 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "numbering": {
+        "attribute": "code"
       },
       "attributes": [
         {
@@ -322,17 +325,17 @@
           ]
         },
         {
-          "name": "client_code_key",
-          "kind": "unique",
-          "columns": [
-            "code"
-          ]
-        },
-        {
           "name": "client_predefined_name_idx",
           "kind": "unique",
           "columns": [
             "predefined_name"
+          ]
+        },
+        {
+          "name": "client_number_unique",
+          "kind": "unique",
+          "columns": [
+            "code"
           ]
         },
         {
@@ -424,6 +427,9 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "numbering": {
+        "attribute": "code"
       },
       "attributes": [
         {
@@ -529,17 +535,17 @@
           ]
         },
         {
-          "name": "country_code_key",
-          "kind": "unique",
-          "columns": [
-            "code"
-          ]
-        },
-        {
           "name": "country_predefined_name_idx",
           "kind": "unique",
           "columns": [
             "predefined_name"
+          ]
+        },
+        {
+          "name": "country_number_unique",
+          "kind": "unique",
+          "columns": [
+            "code"
           ]
         }
       ]
@@ -586,6 +592,9 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "numbering": {
+        "attribute": "code"
       },
       "attributes": [
         {
@@ -739,13 +748,6 @@
           ]
         },
         {
-          "name": "global_role_assignments_code_key",
-          "kind": "unique",
-          "columns": [
-            "code"
-          ]
-        },
-        {
           "name": "global_role_assignments_predefined_name_idx",
           "kind": "unique",
           "columns": [
@@ -757,6 +759,13 @@
           "kind": "check",
           "columns": [
             "custom_role"
+          ]
+        },
+        {
+          "name": "global_role_assignments_number_unique",
+          "kind": "unique",
+          "columns": [
+            "code"
           ]
         },
         {
@@ -823,6 +832,9 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "numbering": {
+        "attribute": "code"
       },
       "attributes": [
         {
@@ -1069,17 +1081,17 @@
           ]
         },
         {
-          "name": "global_roles_code_key",
-          "kind": "unique",
-          "columns": [
-            "code"
-          ]
-        },
-        {
           "name": "global_roles_predefined_name_idx",
           "kind": "unique",
           "columns": [
             "predefined_name"
+          ]
+        },
+        {
+          "name": "global_roles_number_unique",
+          "kind": "unique",
+          "columns": [
+            "code"
           ]
         }
       ]
@@ -1150,6 +1162,9 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "numbering": {
+        "attribute": "code"
       },
       "attributes": [
         {
@@ -1264,13 +1279,6 @@
           ]
         },
         {
-          "name": "users_code_key",
-          "kind": "unique",
-          "columns": [
-            "code"
-          ]
-        },
-        {
           "name": "users_predefined_name_idx",
           "kind": "unique",
           "columns": [
@@ -1282,6 +1290,13 @@
           "kind": "check",
           "columns": [
             "user_kind"
+          ]
+        },
+        {
+          "name": "users_number_unique",
+          "kind": "unique",
+          "columns": [
+            "code"
           ]
         }
       ]

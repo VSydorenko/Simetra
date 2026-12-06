@@ -338,6 +338,12 @@ export const LOGIN_ROLE_REQUEST_PURPOSES: Readonly<
 export const COMMAND_SETTING = "simetra.command"
 
 /**
+ * The session setting through which T3 passes the number prefix of the root
+ * row of a phase; the numbering trigger reads it.
+ */
+export const NUMBER_PREFIX_SETTING = "simetra.number_prefix"
+
+/**
  * The transaction setting where the totals trigger records the key codes its
  * movements touched, per register and recorder: the text of a JSON object
  * `{"<registerId>:<recorder_type>:<recorder_id>": [<key code>, …]}`.

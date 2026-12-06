@@ -80,6 +80,24 @@ export function outboxSql(model: CompiledModel): string {
 }
 
 /**
+ * Statements of the desired state of `model` that create the numbering tables
+ * of the platform (the counter and the registry with its unique index; the
+ * numbering spec §5.2), in creation order. They are in every project, so a
+ * target built from raw SQL as an applied database adds them with these.
+ */
+export function numberingSql(model: CompiledModel): string {
+  const objects = new Set([
+    "simetra.number_counters",
+    "simetra.numbers",
+    "simetra.numbers_unique",
+  ])
+  return renderDesiredState(model)
+    .statements.filter((s) => objects.has(s.object))
+    .map((s) => s.sql)
+    .join("\n")
+}
+
+/**
  * SQL of the project-level platform layer of `model`: the `platformLayer`
  * units without an owner object, which the compiler puts into every project.
  * The filter is structural on purpose: it takes every such unit the project

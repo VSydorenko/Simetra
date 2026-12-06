@@ -287,6 +287,7 @@ export const CLUSTER_ADVISORY_LOCK = "1397312837, 2"
 const ORIGIN_ORDER = [
   "intent",
   "engine",
+  "numbering",
   "carriers",
   "versions",
   "seeds",
@@ -1039,6 +1040,17 @@ async function runAttempt(
     parse,
     (id) => phase("engine", id)
   )
+  // 11а′. Кроки нумерації (Р-К1-9) — після двигуна (таблиці й тригери вже є) і
+  // до копій носіїв, `versions` і засіву: ті оновлюють рядки, а `BEFORE`-тригер
+  // дав би порожньому номеру номер з ще не засіяного лічильника. Раннер
+  // копій: `row_security = off` — під `FORCE ROW LEVEL SECURITY` вибірка
+  // реєстру інакше мовчки пропустила б рядки, яких не пропускають політики,
+  // і реєстр мав би дірки, а унікальність — ні
+  const numbering = block("numbering")
+  if (numbering.length > 0) {
+    phase("numbering")
+    await runCarrierSteps(tx, numbering, parse, (id) => phase("numbering", id))
+  }
   // 11а. Кроки копій носіїв (спека промоції §7.2) — після двигуна: колонку-копію
   // створює він, а кроки даних промоції (фаза 10) йдуть ще до нього. Фаза —
   // лише для непорожнього блоку: план без копій лишає журнал фаз як був.

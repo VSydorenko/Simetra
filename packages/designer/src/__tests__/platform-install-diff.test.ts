@@ -148,6 +148,43 @@ const OUTBOX_PLAN = [
   CONSUMER_GRANT,
 ]
 
+/** Службові таблиці нумерації: їхні об'єкти й індекс реєстру. */
+const C = "simetra.number_counters"
+const N = "simetra.numbers"
+const NUMBERING_INDEX = "index:simetra.numbers_unique"
+const NUMBERING_PLAN = [
+  action(
+    [
+      `table:${C}`,
+      ...["numerator", "scope", "period", "prefix", "last_value"].map(
+        (c) => `column:${C}.${c}`
+      ),
+      `default:${C}.prefix`,
+      `constraint:${C}.number_counters_key`,
+    ],
+    ["schema:simetra"]
+  ),
+  action(
+    [
+      `table:${N}`,
+      ...[
+        "object",
+        "row_id",
+        "numerator",
+        "scope",
+        "period",
+        "number",
+        "uniq",
+      ].map((c) => `column:${N}.${c}`),
+      `constraint:${N}.numbers_pkey`,
+    ],
+    ["schema:simetra"]
+  ),
+  // ENABLE ROW LEVEL SECURITY нічого не створює
+  action([], [`table:${N}`, "schema:simetra"]),
+  action([NUMBERING_INDEX], [`table:${N}`, `column:${N}.number`]),
+]
+
 const OUTBOX_DIFFERENCES = [
   `tables.${T}`,
   ...Object.values(U).map((f) => `units.${f}`),
@@ -165,8 +202,12 @@ const OUTBOX_DIFFERENCES = [
 ].map(extra)
 
 const dataOf = (provider: DatabaseProvider) => ({
-  plan: [...OUTBOX_PLAN, ...richTextPlan(provider)],
-  differences: [...OUTBOX_DIFFERENCES, ...richTextDifferences(provider)],
+  plan: [...OUTBOX_PLAN, ...NUMBERING_PLAN, ...richTextPlan(provider)],
+  differences: [
+    ...OUTBOX_DIFFERENCES,
+    ...[`tables.${C}`, `tables.${N}`].map(extra),
+    ...richTextDifferences(provider),
+  ],
 })
 /** Звірки нижче — на `postgres`. */
 const DATA = dataOf("postgres")

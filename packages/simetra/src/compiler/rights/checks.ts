@@ -1269,7 +1269,7 @@ function memberSubjectCatalogs(
     (o) =>
       KIND_REGISTRY[o.kind].rightsSystem?.(o.data) !== undefined &&
       KIND_REGISTRY[o.kind]
-        .standardColumns(o.data)
+        .standardColumns(o.data, undefined)
         .some((column) => column.ref === "member") &&
       scopeKindOf(o, ctx.references) === scopeKindId
   )
@@ -1385,7 +1385,7 @@ function outsideCommandUpdate(
   // `origin.standard` — ім'я в стилі проєкту, а id елемента — канонічне.
   const standardIds = new Map(
     KIND_REGISTRY[object.kind]
-      .standardColumns(object.data)
+      .standardColumns(object.data, undefined)
       .map((def) => [
         standardLogicalName(def, attributeCase),
         standardElementId(objectId, def),

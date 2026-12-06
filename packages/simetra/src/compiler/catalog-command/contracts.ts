@@ -228,7 +228,10 @@ export function catalogCommandContracts(input: {
         ...rights.transitions.map((t) => t.column),
         standardColumn(table, deletionMarkColumn(), style).name,
       ])
-      const standard = KIND_REGISTRY[object.kind].standardColumns(object.data)
+      const standard = KIND_REGISTRY[object.kind].standardColumns(
+        object.data,
+        undefined
+      )
       const parent = selfParentOf(table, standard, style)
       const scopeColumn = table.columns.find(
         (c) => c.origin.scopeKindId !== undefined

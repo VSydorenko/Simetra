@@ -66,7 +66,12 @@ async function catalogReference(
 }
 
 const outbox = (install: PlatformInstall) =>
-  catalogFromSnapshot({ tables: [...install.tables], enumTypes: [] }).tables[0]!
+  catalogFromSnapshot({
+    tables: [...install.tables],
+    enumTypes: [],
+  }).tables.find(
+    (t) => t.schema === SIGNAL_OUTBOX.schema && t.name === SIGNAL_OUTBOX.name
+  )!
 
 describe("platformRecogniser: catalog forms of the platform (Р5)", () => {
   // Кожна пара — текст каталогу ↔ текст генератора тієї самої ідентичності:

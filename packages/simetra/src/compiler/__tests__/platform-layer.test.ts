@@ -107,13 +107,14 @@ describe("platform layer", () => {
     const model = await compileOk({
       "catalogs/Currency/Currency.meta.json": catalog("Currency"),
     })
-    // Єдина таблиця схеми платформи без «Користувачів» — outbox сигналів,
-    // що є в кожному проєкті (спека профілю `postgres` §5.1).
+    // Таблиці схеми платформи без «Користувачів» — outbox сигналів
+    // (спека профілю `postgres` §5.1) і службові таблиці нумерації
+    // (нумерація §5.2), що є в кожному проєкті.
     expect(
       model.physical.tables
         .filter((t) => t.schema === PLATFORM_SCHEMA)
         .map((t) => t.name)
-    ).toEqual([SIGNAL_OUTBOX.name])
+    ).toEqual(["number_counters", "numbers", SIGNAL_OUTBOX.name])
     // Механіка рядка лежить у `simetra` і без «Користувачів» — це не шар.
     // Шукаємо кваліфіковане ім'я: роль команд `simetra_command` — не схема.
     // Функцію порожності `RichText`, що є в кожному проєкті, звіряє
