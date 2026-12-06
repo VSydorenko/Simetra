@@ -723,12 +723,17 @@ describe("refusals and breaks", () => {
     expect(h.fake.log.filter((r) => r.request >= h.from)).toHaveLength(0)
   })
 
-  it("marks the rows of the channel on a transport error with no request, and all rows without a channel", async () => {
+  it("marks the rows of the channel on a transport error with no row read, and all rows without a channel", async () => {
     const h = await open(keysView(key(1)))
+    const rightsReads = h.fake.rightsLog.length
     h.transport.fail({ kind: "transport" })
     await advance(REJOIN_JITTER_MS)
     expect(states(h)).toEqual(["stale"])
-    expect(requestsSince(h)).toHaveLength(0)
+    // Розрив з'єднання рве й утримувані канали прав: сигнал прав міг
+    // загубитись, тож читається лише знімок (Р-B62-7), рядків — ні.
+    expect(requestsSince(h)).toEqual([1])
+    expect(h.fake.rightsLog).toHaveLength(rightsReads + 1)
+    expect(keyReads(h)).toHaveLength(0)
   })
 
   it("closes the core with connection-refused on a final auth", async () => {

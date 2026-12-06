@@ -67,6 +67,7 @@ import {
   requirementOf,
   slotChanged,
   startFlight,
+  takeRefresh,
 } from "./sync/target-state"
 import type {
   AdmissionCondition,
@@ -87,6 +88,7 @@ import {
 } from "./readers"
 import {
   REJOIN_JITTER_MS,
+  RIGHTS_JITTER_MS,
   createReceiver,
   type Receiver,
   type SignalRead,
@@ -1962,10 +1964,12 @@ export function createCore(options: {
   // прихованій вкладці хвилю бере `resume()`.
   let wave: { at: number; readonly objects: Set<ObjectName> } | undefined
   let lastWaveAt: number | undefined
-  function joinWave(object: ObjectName) {
+  // Без об'єкта — приєднання каналу прав: хвиля читає лише службові частини.
+  function joinWave(object?: ObjectName) {
     // Хвиля — строк планувальника: закрита сесія й несумісний об'єкт у неї не
     // йдуть (запити умов шлюзу для таймера, Р-SK1-9).
-    if (gate.closed() || gate.staleObject(object)) return
+    if (gate.closed() || (object !== undefined && gate.staleObject(object)))
+      return
     // Мутація самотесту: хвилі немає — ні читання, ні вимоги, ні строку.
     if (defects.has("rejoin-wave-no-read")) return
     if (wave === undefined) {
@@ -1980,7 +1984,7 @@ export function createCore(options: {
         objects: new Set(),
       }
     }
-    wave.objects.add(object)
+    if (object !== undefined) wave.objects.add(object)
     scheduler.request()
   }
 
@@ -2430,6 +2434,11 @@ export function createCore(options: {
       commit: (fn, token) => core.commit(fn, token),
       filterCollator: collator,
       joinWave,
+      requireRights: ({ jitter, refreshTokens }) =>
+        requireRights(
+          jitter ? now() + Math.floor(Math.random() * RIGHTS_JITTER_MS) : now(),
+          refreshTokens
+        ),
       requestVersion: () => core.requestVersion(),
       connectionRefused,
       signalReads: () => signalReadListener,
@@ -2583,6 +2592,25 @@ export function createCore(options: {
       })
   }
 
+  // Вимога «знімок не підтверджено» службовій цілі (§5.2): одне місце
+  // постановки для осідання кореня, сигналу прав і відмови каналу прав.
+  // Епоха постановки — нова: частина `rights`, відправлена до неї, вимоги не
+  // знімає (§5.2 «допущеної не раніше `e`»). Таймера вимога не має: її строк
+  // читає планувальник (Р-B62-7). Закритій сесії вимогу не ставить ніхто:
+  // приймач і журнал мутацій зупиняються разом із нею, а її читання й таймер
+  // відмовляє шлюз (І8).
+  function requireRights(due: number, refreshTokens = false) {
+    if (!rightsEnabled) return
+    services.rights.targetState = addRequirement(services.rights.targetState, {
+      kind: "rights-unconfirmed",
+      since: session.epochs.next(),
+      due,
+      attempt: 0,
+      ...(refreshTokens ? { refreshTokens: true as const } : {}),
+    })
+    scheduler.request()
+  }
+
   // `cause` — чому знімок потрібен: вимога чи строк такту (рядок S2).
   function requestRightsFor(cause: ReadCause) {
     if (!rightsEnabled) return
@@ -2594,6 +2622,14 @@ export function createCore(options: {
     )
     if (!isPermit(admitted)) return
     if (!inFlight(services.rights.targetState)) {
+      // Старт польоту, що виконує вимогу з позначкою сигналу користувача,
+      // поновлює токени каналів раз (Р-B62-8): межа частоти — single-flight і
+      // джитер вимоги; політ, що вже летів, позначки не бере.
+      const marked =
+        requirementOf(services.rights.targetState, "rights-unconfirmed")
+          ?.refreshTokens === true
+      services.rights.targetState = takeRefresh(services.rights.targetState)
+      if (marked) receiver?.refreshTokens()
       // Збій частини вже в журналі (`rights-failed`) — повтору немає (Р8),
       // крім вимоги після `create` кореня: її повтор — строк вимоги (§5.2).
       source
@@ -2868,20 +2904,8 @@ export function createCore(options: {
     commit: core.commit,
     isStale: (object) => staleObjects.has(object),
     staleClient: (object) => core.staleClient(object),
-    requireRights() {
-      if (!rightsEnabled) return
-      // Епоха осідання — нова: частина `rights`, відправлена до неї, вимоги
-      // не знімає (§5.2 «допущеної не раніше `e`»). Строк — зараз.
-      services.rights.targetState = addRequirement(
-        services.rights.targetState,
-        {
-          kind: "rights-unconfirmed",
-          since: session.epochs.next(),
-          due: now(),
-          attempt: 0,
-        }
-      )
-    },
+    // Строк — зараз: осідання кореня читає знімок одразу (`readRights`).
+    requireRights: () => requireRights(now()),
     readRights: () => requestRightsFor(RIGHTS_UNCONFIRMED),
     exceptRoot(scope) {
       if (!rightsEnabled) return

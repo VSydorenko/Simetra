@@ -84,8 +84,17 @@ export interface ReceiverContext {
   commit(fn: (writer: Writer) => void, token: GenerationToken): boolean
   /** The collator of the runtime's filter tests (one per runtime). */
   readonly filterCollator: Intl.Collator
-  /** A channel joined (with or without `recovered`): its object joins the rejoin wave. */
-  joinWave(object: ObjectName): void
+  /**
+   * A channel joined (with or without `recovered`): its object joins the
+   * rejoin wave; a rights channel joins it without an object.
+   */
+  joinWave(object?: ObjectName): void
+  /**
+   * The core's requirement «snapshot unconfirmed» (Р-B62-7): due within the
+   * jitter window for a rights signal or gap, at once for a refusal;
+   * `refreshTokens` marks a signal of the user channel (Р-B62-8).
+   */
+  requireRights(placed: { jitter: boolean; refreshTokens: boolean }): void
   /** The core's `requestVersion` (a refusal without a channel, §10). */
   requestVersion(): void
   /** The transport refused the connection for good: the runtime closes. */
@@ -134,6 +143,11 @@ export interface Receiver {
   ): void
   /** A core tick: writes `stale-age` while an own mark exists. */
   tick(): void
+  /**
+   * Renews the tokens of every held channel once (Р-B62-8): a channel the
+   * server no longer allows is refused with `auth`.
+   */
+  refreshTokens(): void
   /**
    * Test-only (`inspectCore().sync()`): the min-version re-reads waiting for
    * their pause — the row, the wake-up time and the attempt they will make.
@@ -499,6 +513,39 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
 
   const marks = createMarkTimes(writer, pairOf)
 
+  // Канал прав (скоупу чи глобальний) або користувача: його сигнал — вимога
+  // знімка, а не читання рядків (Р-B62-7).
+  const rightsTopic = (channel: string) => {
+    const parsed = parseTopic(channel)
+    return parsed?.kind === "rights" || parsed?.kind === "user"
+      ? parsed
+      : undefined
+  }
+
+  // Відмова `auth` каналу прав (§8.4): скоупу — скоуп поза межею тенанта, тож
+  // пари скоупу кожного об'єкта його виду йдуть з пам'яті (Р12), а знімок
+  // читається без джитера; глобального чи користувача — як відмова токена
+  // з'єднання: версія й знімок. Відписка — після `purge`, як у каналу змін.
+  const rightsRefused = (
+    channel: string,
+    topic: NonNullable<ReturnType<typeof rightsTopic>>,
+    slot: Held
+  ) => {
+    const scoped =
+      topic.kind === "rights" &&
+      !(topic.scopeKindId === ZERO_UUID && topic.scope === ZERO_UUID)
+    ctx.commit((w) => {
+      if (scoped)
+        for (const entry of ctx.index.byId.values())
+          if (entry.scopeKindId === topic.scopeKindId)
+            w.purge(`${entry.kind}.${entry.name}`, { scope: topic.scope })
+      w.releaseChannel(channel)
+    }, token)
+    if (!scoped) ctx.requestVersion()
+    ctx.requireRights({ jitter: false, refreshTokens: false })
+    guarded(() => slot.off?.())
+  }
+
   const onError = (error: SignalError) => {
     if (stopped) return
     // Розрив: рядки каналу (чи всі) не знають, що пропустили (§8.4).
@@ -508,6 +555,11 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       marks.noteDisconnect(
         error.channel === undefined ? held.keys() : [error.channel]
       )
+      // Розрив каналу прав: сигнал прав міг загубитись (Р-B62-7).
+      const gapped =
+        error.channel === undefined ? [...held.keys()] : [error.channel]
+      if (gapped.some((channel) => rightsTopic(channel) !== undefined))
+        ctx.requireRights({ jitter: true, refreshTokens: false })
       return
     }
     // Друга відмова токена з'єднання поспіль: транспорт не відновиться.
@@ -519,6 +571,8 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     if (slot === undefined) return
     held.delete(error.channel)
     refused.add(error.channel)
+    const topic = rightsTopic(error.channel)
+    if (topic !== undefined) return rightsRefused(error.channel, topic, slot)
     // Дані пари, на які права зникли, не лишаються в пам'яті (Р12); `purge`
     // скидає й незакриту пачку пари через `purged`. Рядки розриву каналу
     // прибирає той самий `purge`: окремого зняття позначок немає, тож і кадру
@@ -539,6 +593,9 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   const offSubscribed = guarded(() =>
     transport.onSubscribed(({ channel }) => {
       if (stopped || !held.has(channel)) return
+      // Приєднання каналу прав — хвиля без об'єкта: вона читає знімок разом
+      // із приєднаннями каналів змін, тож запиту понад хвилю немає.
+      if (rightsTopic(channel) !== undefined) return ctx.joinWave()
       const pair = pairOf(channel)
       if (pair === undefined) return
       session.epochs.join(channel)
@@ -624,11 +681,18 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // Повідомлення каналу змін (§8.1): розібране схемою прийнятого повідомлення
   // — схема відправки `id` не несе й не пропустила б жодного.
   const onSignal = (topic: string, payload: unknown) => {
-    if (stopped) return
+    if (stopped || !held.has(topic)) return
+    // Сигнал каналу прав (будь-яке тіло, і нерозібране) — вимога знімка з
+    // джитером; користувача — ще й позначка поновлення токенів (Р-B62-7, 8).
+    const rights = rightsTopic(topic)
+    if (rights !== undefined)
+      return ctx.requireRights({
+        jitter: true,
+        refreshTokens: rights.kind === "user",
+      })
     const channel = parseTopic(topic)
-    // Топік поза моїми підписками (знятий канал, чужий формат) і канали прав
-    // (їх бере блок прав) запиту не дають.
-    if (channel?.kind !== "changes" || !held.has(topic)) return
+    // Топік чужого формату запиту не дає.
+    if (channel?.kind !== "changes") return
     const entry = ctx.index.byId.get(channel.object)
     if (entry === undefined) return
     const object: ObjectName = `${entry.kind}.${entry.name}`
@@ -1167,6 +1231,13 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         at,
         attempt,
       })),
+    refreshTokens() {
+      if (stopped || held.size === 0) return
+      const channels = [...held.keys()]
+      void guarded(() => transport.refreshTokens(channels))?.catch(
+        (error: unknown) => writer.log({ kind: "listener-failed", error })
+      )
+    },
     tick() {
       if (stopped) return
       forgetReleased()
