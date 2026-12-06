@@ -1169,6 +1169,8 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "`Writer.markViews` — позначка механізму свіжості від приймача й хвилі, не відповідь читання",
   "writer.ts::markViews field:hasNewRows":
     "`Writer.markViews` — банер нових рядків, позначка приймача",
+  "writer.ts::judgeOwnRow field:needsRefresh":
+    "власний підтверджений запис змінив поле сортування: рядок на місці з банером (§6.5), суд по спорожнінні черги ключа, не відповідь читання",
   "writer.ts::.write field:needsRefresh ×2":
     "замикання запису читача (крок 5): банер зміни складу, клітинка `setsBanners` виду польоту",
   "writer.ts::.write field:hasNewRows ×3":

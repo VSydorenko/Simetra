@@ -48,6 +48,15 @@ export interface DataWriter {
    * the row version goes only when every sent field has a base inherited
    * from an earlier queued update of the key and checked against the row,
    * otherwise `expectedVersion`.
+   *
+   * The confirmed row of the own write (its `run` answer or the
+   * confirmation re-read) is judged by the filter of every live `full` and
+   * `window` view of the object that holds the key, once the key queue
+   * empties with no refusal left unresolved (while a successor waits or a
+   * refusal awaits `cancel`, `dismiss` or `retry`, the row stays): a view whose filter
+   * refuses it drops the row without a re-read, one that still accepts it
+   * but whose sort field changed keeps it in place and gets `needsRefresh`;
+   * a refusal alone changes no composition.
    */
   update(
     object: ObjectName,
@@ -93,6 +102,9 @@ export interface DataWriter {
    * transport, only for a caller error: `TypeError` for a name outside the
    * catalog, `DataError` `data.version-required`; `data.journal-full`
    * settles failed without the transport.
+   * The confirmed row of the own write is judged once the key queue empties and no
+   * refusal is left unresolved, as for `update`: a view whose filter refuses it drops the row without a
+   * re-read.
    */
   markDeletion(
     object: ObjectName,
