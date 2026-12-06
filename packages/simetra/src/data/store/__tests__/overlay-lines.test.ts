@@ -751,7 +751,7 @@ describe("the header of a delta's run lands in the commit that settles it (§7.2
     await pump()
   })
 
-  it("stale-client while the section is re-read: the header lands hidden, the delta settles ok without a row (task 13)", async () => {
+  it("stale-client while the section is re-read: no frame shows the run's header with values — the settle writes it into the slot the mark hid, ok without a row (task 13)", async () => {
     const h = await owner()
     const card = watch(h.core.view(CARD))
     await pump()
@@ -784,6 +784,41 @@ describe("the header of a delta's run lands in the commit that settles it (§7.2
     h.fake.hold = undefined
     h.fake.deliverAll()
     await pump()
+  })
+
+  it("the own-write judge of a lone delta judges its run's header in the settle commit: a title changed on the server leaves the filtered view (#626)", async () => {
+    const h = await owner()
+    const filtered = h.core.view({
+      kind: "full",
+      object: TASK,
+      where: { attribute: "title", op: "eq", value: "t1" },
+    })
+    watch(filtered)
+    await pump()
+    expect(filtered.getSnapshot().rows.map((r) => r.key)).toEqual([K])
+    // Чужа зміна заголовка до старту дельти: читання старту приносить її, і
+    // склад вигляду чужа зміна не міняє; судить лише власний запис — шапка
+    // відповіді `run` дельти з тим самим заголовком.
+    h.fake.edit(TASK, K, { title: "zz" })
+    const delta = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { comment: "x" },
+      { baseValues: { comment: "a" } }
+    )
+    let atSettle: readonly string[] | undefined
+    const source = statusSourceOf(delta)!
+    source.subscribe(() => {
+      if (source.status().state === "settled" && atSettle === undefined)
+        atSettle = filtered.getSnapshot().rows.map((r) => r.key)
+    })
+    await pump(12)
+    expect(await delta.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toHaveLength(1)
+    expect(atSettle).toEqual([])
+    expect(filtered.getSnapshot().rows.map((r) => r.key)).toEqual([])
   })
 
   it("the own-write judge runs in the delta's settle commit: a header update queued before it leaves the filtered view only when the queue empties (#626)", async () => {
