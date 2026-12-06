@@ -228,6 +228,75 @@ describe("section-unconfirmed: the requirement of a line delta", () => {
     expect(sectionReads(h)).toBe(0)
   })
 
+  it("repeated evictions still end: each evicting load proves or counts a try, so the budget runs out", async () => {
+    const h = await held({ card: true })
+    const evictions = () =>
+      h.reads.attempts.filter(
+        (a) =>
+          a.phase === "settled" && "outcome" in a && a.outcome === "evicted"
+      ).length
+    for (let i = 0; i < 12 && h.outcomes.length === 0; i++) {
+      await vi.advanceTimersByTimeAsync(0)
+      const flying = takeSectionRequest(h)
+      const v = h.fake.edit(TASK, key(1), { title: `moved ${i}` })
+      // Чергуються: новішу шапку приносить читання картки — ТЧ відстала, і її
+      // завантаження витісняє читання, що летить (`evicted`, не спроба); і
+      // сигнал новішої версії — завантаження, що летить, осідає без доказу
+      // (спроба бюджету).
+      if (i % 2 === 0) void h.core.revalidate(TASK, { visibleOnly: false })
+      else h.core.commit((w) => w.markStale(TASK, [key(1)], v), h.core.token())
+      await settle()
+      for (const read of h.fake.pending.filter(
+        (r) =>
+          !h.fake.pending.some(
+            (q) => q.log.request === r.log.request && isSection(q)
+          )
+      ))
+        h.fake.take((r) => r === read).answer()
+      await settle()
+      // Відповідь, що летіла, — на мить свого запиту (репліка відстала).
+      for (const part of flying) part.answer(part.issuedAt)
+      await settle()
+      await vi.advanceTimersByTimeAsync(2_000)
+    }
+    expect(evictions()).toBe(4)
+    expect(h.outcomes).toEqual(["gave-up"])
+    expect(requirement(h)).toBeUndefined()
+  })
+
+  it("a header at the lines' version with a newer known version (minVersion) does not confirm it", async () => {
+    const h = await held({ preload: true })
+    await vi.advanceTimersByTimeAsync(0)
+    const flying = takeSectionRequest(h)
+    // Сигнал версії V2, потім відповідь репліки на мить V1: рядки й шапка
+    // однієї версії, але шапку відомо як стару.
+    const v = h.fake.edit(TASK, key(1), { title: "moved" })
+    h.core.commit((w) => w.markStale(TASK, [key(1)], v), h.core.token())
+    for (const part of flying) part.answer(part.issuedAt)
+    await settle()
+    expect(h.outcomes).toEqual([])
+    expect(requirement(h)).toMatchObject({ attempt: 1 })
+    await vi.advanceTimersByTimeAsync(500)
+    h.fake.deliverAll()
+    await settle()
+    expect(h.outcomes).toEqual(["confirmed"])
+  })
+
+  it("an owner that became removed gives up at once: its section can no longer be proved", async () => {
+    const h = await held({ card: true })
+    await vi.advanceTimersByTimeAsync(0)
+    const flying = takeSectionRequest(h)
+    h.fake.remove(TASK, key(1))
+    void h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    h.fake.deliverAll()
+    await settle()
+    expect(h.outcomes).toEqual(["gave-up"])
+    expect(requirement(h)).toBeUndefined()
+    for (const part of flying) part.answer()
+    await settle()
+  })
+
   it("a released section view gives up", async () => {
     const h = await held()
     h.watcher!.unsubscribe()

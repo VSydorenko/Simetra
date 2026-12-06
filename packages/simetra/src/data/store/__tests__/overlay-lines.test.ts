@@ -414,6 +414,10 @@ describe("refusals of a line delta", () => {
       h.core.updateLine(TASK, K, "lines", L1, { qty: 1 }, { baseValues: {} })
     ).toThrow(TypeError)
     expect(h.inspect.serviceSizes().journal).toBe(0)
+    // Та сама дельта з чесними значеннями — не помилка викликача.
+    const m = h.core.addLine(TASK, K, "lines", C, { qty: 1 })
+    await pump()
+    expect(await m.settled).toMatchObject({ ok: true })
   })
 
   it("removeLine after the owner became removed: conflict with a reason, not a developer error", async () => {
