@@ -1673,6 +1673,10 @@ async function runModelOn(
   // `slot` — запис сховища: слот, що зник і з'явився знову між двома
   // перевірками, — вже інший слот, і його не порівнюємо з тим, що був.
   const wasRemoved = new Map<string, { divergent: boolean; slot: object }>()
+  // Ключі задач у сховищі на попередній перевірці: слот, що зник між
+  // перевірками, міг стати `removed` і піти (витіснення, звільнення) за один
+  // крок — перехід, що стирає чергу ключа, модель тоді не бачить.
+  let storedTasks = new Set<Key>()
   const maxVersion = new Map<string, number>()
   const storeVersion = new Map<string, number>()
   // Версії порівнюються в межах однієї епохи: до першого перемикання
@@ -2319,6 +2323,9 @@ async function runModelOn(
     if (sizes.pairBurials > 2)
       fail(label, `pair burials ${sizes.pairBurials} > 2 objects`)
 
+    const tasksNow = new Set(objectOf(TASK).rows.keys())
+    for (const k of storedTasks) if (!tasksNow.has(k)) writes.mayErase(k)
+    storedTasks = tasksNow
     for (const name of [TASK, ORG]) {
       const o = objectOf(name)
       for (const k of o.rows.keys()) {

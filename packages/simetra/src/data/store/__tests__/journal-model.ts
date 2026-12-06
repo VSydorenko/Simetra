@@ -451,6 +451,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       expectedVersion: number
     }
   ): WriteCall => {
+    syncErasable()
     const ofKey = calls.filter((c) => c.key === given.key)
     const live = ofKey.filter((c) => unsettled(c) && !c.cancelled && !c.erased)
     // Новий запис вільного ключа замінює відмови, чиї поля він покриває, і
@@ -574,9 +575,17 @@ export function createWriteModel(deps: WriteModelDeps) {
     const source = statusSourceOf(attempt.mutation!)
     if (source === undefined) return
     const stop = source.subscribe(() => {
-      const now = source.status().state
+      const status = source.status()
+      const now = status.state
       if (now === "queued" || current(made) !== attempt) return
       stop()
+      // Стерта в черзі (`erase` пари чи ключа) мутація не стартувала: її
+      // скоуп лишається скоупом виклику.
+      if (
+        status.error instanceof DataError &&
+        status.error.code === "data.mutation-erased"
+      )
+        return
       attempt.startScope = deps.storedScope(made.key)
       judgeOrder(made)
       if (now === "conflict" && !deps.closed())
@@ -988,6 +997,7 @@ export function createWriteModel(deps: WriteModelDeps) {
         }
       return
     }
+    syncErasable()
     const inCore = new Map(deps.mutations().map((m) => [m.id, m]))
     const expected = new Set<string>()
     const state = (
@@ -1095,6 +1105,14 @@ export function createWriteModel(deps: WriteModelDeps) {
       )
         flag(`${at}: Ж3: retry ${status.retry !== undefined} on ${want}`)
     }
+    // Стерті поля (`purge`, `removed`, §6.5): журнал ядра показує саме їх.
+    for (const c of calls) {
+      const m = inCore.get(current(c).id)
+      if (m !== undefined && m.erased !== c.erased && !c.erasable)
+        flag(
+          `${m.id}: Ж3: erased ${m.erased} in the journal, the model ${c.erased}`
+        )
+    }
     for (const id of expected)
       if (!inCore.has(id)) flag(`${id}: Ж3: left the journal silently`)
     for (const id of inCore.keys())
@@ -1171,6 +1189,22 @@ export function createWriteModel(deps: WriteModelDeps) {
       result.error instanceof DataError &&
       result.error.code === "data.mutation-erased"
     )
+  }
+
+  /**
+   * An `erasable` call the core's journal shows erased is erased: which
+   * answer «no row» reached the store the model does not see, so for that
+   * call only the diagnostics settle the uncertainty (рядок у звіт).
+   */
+  const syncErasable = () => {
+    const erased = new Set(
+      deps
+        .mutations()
+        .filter((m) => m.erased)
+        .map((m) => m.id)
+    )
+    for (const c of calls)
+      if (c.erasable && !c.erased && erased.has(current(c).id)) c.erased = true
   }
 
   /** The key is `removed` in the store: its queue may be erased again (`erasable`). */
