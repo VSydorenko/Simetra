@@ -672,8 +672,8 @@ keeps that one snapshot fresh.
   grant acts in the scope; for another action, the user has no grant of that
   action at all;
 - `"unknown"` — the answer depends on the row (`own`, a dimension, a
-  container), on a boundary the snapshot does not describe (`read` of the
-  users catalog, a scope kind whose set function is verbatim), a scoped
+  container), on a boundary the snapshot does not describe (any action on
+  the users catalog, a scope kind whose set function is verbatim), a scoped
   object is asked without `scope`, or there is no snapshot yet. Show the
   action as available: the database decides when the command runs.
 
