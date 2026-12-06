@@ -683,10 +683,24 @@ describe("workspaces", () => {
     expect(db.calls).toEqual([])
   })
 
-  it("a catalog without invitations is command.invalid", async () => {
-    const { runtime } = await setup(undefined, { catalog: rootCatalog })
+  // Робочі простори — членство, а не запрошення: каталог без запрошень
+  // читає ті самі «мої скоупи».
+  it("a catalog without invitations reads the user's scopes", async () => {
+    const kind = "00000000-0000-4000-8000-0000000000f1"
+    const scope = "00000000-0000-4000-8000-0000000000f2"
+    const member = "00000000-0000-4000-8000-0000000000f3"
+    const { db, runtime } = await setup(
+      (text) =>
+        text.includes("rights_my_scopes")
+          ? { rows: [{ scope_kind: kind, scope, member }] }
+          : undefined,
+      { catalog: rootCatalog }
+    )
+    expect(await runtime.workspaces(session, { inProcess: true })).toEqual([
+      { scopeKind: kind, scope, member, root: null },
+    ])
     expect(
-      await failureOf(runtime.workspaces(session, { inProcess: true }))
-    ).toEqual({ code: "command.invalid" })
+      db.calls.some((c) => "text" in c && c.text.includes("rights_my_scopes"))
+    ).toBe(true)
   })
 })
