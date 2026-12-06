@@ -56,28 +56,44 @@ interface Row {
 
 // ------------------------------------------------------------- спостерігач
 
-/** Стан DOM із часом сторінки: текст і значення полів вводу (картка, що редагує, тримає значення в `<input>`). */
+/**
+ * Стан DOM із годинником сторінки: текст і значення полів вводу (картка, що
+ * редагує, тримає значення в `<input>`); `frame` — номер кадру анімації.
+ */
 interface DomSample {
   at: number
+  frame: number
   path: string
   text: string
 }
 
+/** Відповідь `dataFn`, як її отримала сторінка: кадр і тіло. */
+interface PageResponse {
+  at: number
+  frame: number
+  text: string
+}
+
 /**
- * Записувач DOM до першого скрипту сторінки: кожна зміна дерева
- * (`MutationObserver`) і кожен кадр (`requestAnimationFrame` — значення
- * `<input>` змінюються властивістю, а не деревом). Сусідні однакові стани
- * зливаються.
+ * Записувач до першого скрипту сторінки. Стан DOM — на кожну зміну дерева
+ * (`MutationObserver`) і кожен кадр (`requestAnimationFrame`: значення
+ * `<input>` змінюються властивістю, а не деревом); сусідні однакові стани
+ * зливаються. Відповіді `dataFn` — з тим самим лічильником кадрів: момент,
+ * коли сторінка отримала новий знімок прав, і стан DOM порівнюються одним
+ * годинником сторінки, а не годинником тесту.
  */
-async function recordDom(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const samples: Array<{ at: number; path: string; text: string }> = []
+async function recordDom(page: Page, dataPath: string): Promise<void> {
+  await page.addInitScript((path) => {
+    let frame = 0
+    const samples: DomSample[] = []
+    const responses: PageResponse[] = []
     const sample = () => {
       const values = [...document.querySelectorAll("input, textarea")].map(
         (node) => (node as HTMLInputElement).value
       )
       const next = {
         at: Date.now(),
+        frame,
         path: location.pathname,
         text: `${document.body?.textContent ?? ""}\n${values.join("\n")}`,
       }
@@ -85,8 +101,24 @@ async function recordDom(page: Page): Promise<void> {
       if (last?.path === next.path && last.text === next.text) return
       samples.push(next)
     }
-    ;(window as unknown as { __dom: typeof samples }).__dom = samples
+    const page = window as unknown as {
+      __dom: DomSample[]
+      __responses: PageResponse[]
+    }
+    page.__dom = samples
+    page.__responses = responses
+    const fetchOf = window.fetch.bind(window)
+    window.fetch = async (...args: Parameters<typeof fetch>) => {
+      const response = await fetchOf(...args)
+      if (new URL(response.url).pathname === path)
+        void response
+          .clone()
+          .text()
+          .then((text) => responses.push({ at: Date.now(), frame, text }))
+      return response
+    }
     const tick = () => {
+      frame += 1
       sample()
       requestAnimationFrame(tick)
     }
@@ -97,8 +129,13 @@ async function recordDom(page: Page): Promise<void> {
       characterData: true,
       attributes: true,
     })
-  })
+  }, dataPath)
 }
+
+const pageResponses = (page: Page): Promise<PageResponse[]> =>
+  page.evaluate(
+    () => (window as unknown as { __responses: PageResponse[] }).__responses
+  )
 
 const domSamples = (page: Page): Promise<DomSample[]> =>
   page.evaluate(() => (window as unknown as { __dom: DomSample[] }).__dom)
@@ -150,7 +187,7 @@ class Observer {
     })
     this.log = attached.log
     this.flush = attached.flush
-    await recordDom(this.page)
+    await recordDom(this.page, `/_serverFn/${this.app.functionId("dataFn")}`)
     await this.init?.(this.page)
     await this.page.goto(this.app.origin + this.path)
     await this.page.locator(this.ready).waitFor()
@@ -639,6 +676,7 @@ test.describe("M4 acceptance", () => {
       // несе знімок без `read any` (кожна вкладка — свій рантайм)
       // Вкладка без видимих змін (своя картка R) читає права у власний
       // строк джиттера: чекаємо свідчення в журналі, межі судить помічник
+      const snapshotRead = new Map<Observer, LoggedRequest>()
       for (const o of all) {
         const verdict = await readAfterFrame(
           o,
@@ -660,6 +698,7 @@ test.describe("M4 acceptance", () => {
             triggerAt + SIGNAL_REACTION_MS + RIGHTS_REACTION_MS - Date.now()
           )
         )
+        snapshotRead.set(o, verdict.read)
         if (o !== cardA) continue
         // Картка A — `removed` з перечитування без рядка (П4-B §6.2 правило 5)
         const reread = o.log.requests.find((q) => {
@@ -670,8 +709,12 @@ test.describe("M4 acceptance", () => {
         expect(reread, "the card re-read without the row").toBeDefined()
       }
 
-      // Від першого стану без значень A після тригера вони не з'являються
-      // жодного разу аж до кінцевого стану; своя картка R їх не мала ніколи
+      // «Жодного разу» (Р-E2E263-9, розвилка 4): прохід звуження ховає
+      // значення в тому самому `commit`, що застосовує новий знімок прав. Тож
+      // від відповіді читання `rights` з цим знімком (кадр сторінки, коли вона
+      // його отримала) стан DOM на кінець наступного кадру анімації й усі
+      // пізніші значень A не мають — аж до кінцевого стану. Запас у кадр —
+      // розбір відповіді й рендер, не стала часу
       const shows = (text: string) =>
         text.includes(aRow!.code) ||
         text.includes(aRow!.description) ||
@@ -680,16 +723,21 @@ test.describe("M4 acceptance", () => {
         const samples = await domSamples(o.page)
         const beforeTrigger = samples.filter((s) => s.at < triggerAt)
         expect(shows(beforeTrigger.at(-1)?.text ?? ""), o.path).toBe(true)
-        const after = samples.filter((s) => s.at >= triggerAt)
-        const gone = after.findIndex((s) => !shows(s.text))
+        const read = snapshotRead.get(o)!
+        const applied = (await pageResponses(o.page)).find(
+          (response) => response.text === read.text
+        )
+        expect(applied, `${o.path}: the page got the new rights`).toBeDefined()
+        // Стан, чинний на кінець кадру `applied.frame + 1`, і всі пізніші
+        const from = samples.findLastIndex((s) => s.frame <= applied!.frame + 1)
+        const after = samples.slice(Math.max(from, 0))
+        expect(after.length, o.path).toBeGreaterThan(0)
         expect(
-          gone,
-          `${o.path}: a state without A values`
-        ).toBeGreaterThanOrEqual(0)
-        expect(
-          after.slice(gone).filter((s) => shows(s.text)).length,
-          `${o.path}: A values came back`
-        ).toBe(0)
+          after
+            .filter((s) => shows(s.text))
+            .map((s) => s.frame - applied!.frame),
+          `${o.path}: A values after the new rights (frames after the response)`
+        ).toEqual([])
       }
       for (const sample of await domSamples(cardR.page))
         expect(shows(sample.text), cardR.path).toBe(false)
