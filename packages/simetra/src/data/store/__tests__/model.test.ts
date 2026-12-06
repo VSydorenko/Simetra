@@ -88,6 +88,7 @@ import {
   type O3View,
 } from "./o3"
 import { trackViews } from "./view-facts"
+import { statusSourceOf } from "../mutation-status"
 import {
   createWriteModel,
   resetWriteCounters,
@@ -381,6 +382,11 @@ type Step =
   // Власний `create` (Р-ЖМ-5; `create` — чужа вставка на сервері): скоуп і
   // заголовок по обидва боки фільтра вигляду `title >= "m"`.
   | { t: "own"; scope: number; high: boolean }
+  // Спрямований крок (Р-ЖМ-5): непорожній завантажений `full` 5 (у
+  // худорлявих профілях — вікно 11), власний `create`, який його фільтр
+  // приймає, і відповідь `ok` на його `run` тим самим кроком: «першим»
+  // судиться серед інших рядків.
+  | { t: "ownFirst"; scope: number }
   // Помилка викликача (§7.1): синхронний `TypeError`, журнал і транспорт
   // без змін.
   | { t: "typeError"; which: number }
@@ -814,14 +820,15 @@ const SIGNAL_STEP: fc.Arbitrary<Step> = fc.oneof(...SIGNAL_ENTRIES)
 
 /**
  * Профіль запису (Р-ЖМ-1): кроки сигналів, прав і решта плюс запис — сума
- * 264 проти 362, тож запис іде в кожному прогоні багато разів. `update` з
+ * 270 проти 362, тож запис іде в кожному прогоні багато разів. `update` з
  * `baseValues` (база — підтверджений рядок, сервер чи застаріла клітинка) і
  * без, значення, рівне базі; запис поверх живого виклику того самого поля
  * (`follow`); відповіді `run` у будь-якому порядку (`conflict` `fields` дає
  * CAS фейка на `ok`), відмова версії поверх чужої правки (`ahead`); дії
  * мутації над ключем з чергою, «Перезаписати» над відмовою (`overwrite`) і
  * «Скасувати» відмови з наступником у черзі (`cancelAhead`); `markDeletion`
- * (`mark`), власний `create` (`own`) і помилки викликача (`typeError`).
+ * (`mark`), власний `create` (`own`, спрямований `ownFirst`) і помилки
+ * викликача (`typeError`).
  */
 const WRITE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
   ...SIGNAL_ENTRIES,
@@ -876,6 +883,10 @@ const WRITE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
   {
     weight: 4,
     arbitrary: fc.record({ t: one("typeError"), which: fc.nat(6) }),
+  },
+  {
+    weight: 6,
+    arbitrary: fc.record({ t: one("ownFirst"), scope: fc.nat(1) }),
   },
   // Вкладка ховається й іде час: вікно спокою О4 бачить і профіль запису,
   // де `run` у польоті майже завжди.
@@ -2957,6 +2968,7 @@ async function runModelOn(
     track(attempt, mutation)
     writes.started(made)
     if (made.action === "create") watchCreate(made, mutation)
+    return made
   }
 
   /**
@@ -2965,8 +2977,32 @@ async function runModelOn(
    * у кожному живому `full` і `window` задач, чий фільтр його приймає.
    */
   const watchCreate = (made: WriteCall, mutation: Mutation) => {
+    // Склад виглядів у мить осідання: слухач статусу чує кінець `commit`
+    // осідання, до будь-якої наступної події, тож «першим» судиться саме
+    // там, а не на перевірці кроку.
+    let atSettle: Map<number, readonly Key[]> | undefined
+    const source = statusSourceOf(mutation)
+    const stop = source?.subscribe(() => {
+      if (source!.status().state !== "settled" || atSettle !== undefined) return
+      stop?.()
+      atSettle = new Map(
+        SPECS.flatMap((spec, v) =>
+          subs[v] !== undefined && closed === undefined && isList(spec)
+            ? [[v, handles[v]!.getSnapshot().rows.map((r) => r.key)] as const]
+            : []
+        )
+      )
+    })
     void mutation.settled.then((result) => {
-      if (result.ok) ownPlaced.push({ key: made.key, row: result.rows[0] })
+      stop?.()
+      if (!result.ok) return
+      const row = result.rows[0]
+      ownPlaced.push({ key: made.key, row })
+      if (atSettle === undefined)
+        asyncViolations.push(
+          `${made.key}: own create settled ok with no settle notification`
+        )
+      else placedFirst(made.key, row, atSettle)
     })
   }
 
@@ -3149,41 +3185,63 @@ async function runModelOn(
    * `settled` у `commit` осідання стає один раз першим у складі кожного
    * живого `full` чи `window` задач, чий фільтр його приймає, і в жоден
    * інший; `settled` без рядка (епоха чи пара, поховані від старту) — ні в
-   * який. Повертає склад без рядків, що стали спереду.
+   * який. Судить склад у мить осідання; лічильник — лише вигляди, де поряд є
+   * інші рядки (лише там «першим» щось розрізняє).
    */
   const placedFirst = (
+    key: Key,
+    row: ServerRow | undefined,
+    atSettle: ReadonlyMap<number, readonly Key[]>
+  ) => {
+    for (const [v, keys] of atSettle) {
+      const spec = SPECS[v]!
+      const where =
+        spec.kind === "full" || spec.kind === "window"
+          ? (spec.where as { value: unknown } | undefined)
+          : undefined
+      const accepts =
+        (spec.kind === "full" || spec.kind === "window") &&
+        spec.object === TASK &&
+        row !== undefined &&
+        (where === undefined || String(row.values.title) >= String(where.value))
+      const count = keys.filter((k) => k === key).length
+      if (!accepts) {
+        if (count > 0)
+          asyncViolations.push(
+            `view ${v}: own create ${key} entered, not accepted`
+          )
+        continue
+      }
+      if (count !== 1 || keys[0] !== key)
+        asyncViolations.push(
+          `view ${v}: own create ${key} not once first in ${keys.join()}`
+        )
+      else if (keys.length > 1) writeCounters.placed++
+    }
+  }
+
+  /**
+   * Перевірка кроку: власне створення — дія користувача (§6.5), тож його
+   * рядок спереду складу виправданий; ключ двічі в складі — червоний.
+   * Повертає склад без таких рядків.
+   */
+  const placedExcused = (
     label: string,
     v: number,
     was: readonly Key[],
     now: readonly Key[],
-    placed: readonly { key: Key; row: ServerRow | undefined }[]
+    placed: readonly { key: Key }[]
   ) => {
-    const spec = SPECS[v]!
     if (new Set(now).size !== now.length)
       fail(label, `view ${v}: a key twice in ${now.join()}`)
-    const fresh = placed.filter((p) => !was.includes(p.key))
-    const where =
-      spec.kind === "full" || spec.kind === "window"
-        ? (spec.where as { value: unknown } | undefined)
-        : undefined
-    const lead = fresh.filter(
-      (p) =>
-        (spec.kind === "full" || spec.kind === "window") &&
-        spec.object === TASK &&
-        p.row !== undefined &&
-        (where === undefined ||
-          String(p.row.values.title) >= String(where.value))
+    let rest = now
+    while (
+      rest.length > 0 &&
+      !was.includes(rest[0]!) &&
+      placed.some((p) => p.key === rest[0])
     )
-    for (const p of fresh)
-      if (!lead.includes(p) && now.includes(p.key))
-        fail(label, `view ${v}: own create ${p.key} entered, not accepted`)
-    const head = now.slice(0, lead.length)
-    for (const p of lead) {
-      writeCounters.placed++
-      if (!head.includes(p.key))
-        fail(label, `view ${v}: own create ${p.key} not first in ${now.join()}`)
-    }
-    return now.slice(lead.length)
+      rest = rest.slice(1)
+    return rest
   }
 
   /**
@@ -3209,7 +3267,10 @@ async function runModelOn(
       const a =
         placed.length === 0
           ? seen
-          : { ...seen, keys: placedFirst(label, v, b.keys, seen.keys, placed) }
+          : {
+              ...seen,
+              keys: placedExcused(label, v, b.keys, seen.keys, placed),
+            }
       if (b.firstLoadFailed) return
       const same =
         a.keys.length === b.keys.length &&
@@ -3792,7 +3853,11 @@ async function runModelOn(
       markPurged(id(TASK, K1))
     // П12: ключ, якого після purge у сховищі немає, повертає лише
     // читання, що почалось після нього.
-    for (const k of object === TASK ? KEYS : ORG_KEYS) {
+    // Рядки власних `create` (поза `KEYS`) — ті, що були в сховищі до
+    // purge: їх прибирає прохід прав. `create` у польоті рядка ще не має —
+    // його відповідь судить «поховано з початку» ядра, не цей бар'єр.
+    const own = writes.ownKeys().filter((k) => held.includes(k))
+    for (const k of object === TASK ? [...KEYS, ...own] : ORG_KEYS) {
       if (objectOf(object).rows.get(k) === undefined)
         purgeBarrier.set(id(object, k), stepStart)
     }
@@ -4417,6 +4482,47 @@ async function runModelOn(
         )
         break
       }
+      case "ownFirst": {
+        if (write === undefined || staled.has(TASK) || closed !== undefined)
+          break
+        const v = lean ? 11 : 5
+        if (subs[v] === undefined) {
+          subscribe(v, label)
+          userViews = new Set([v])
+        }
+        // Відповіді лише на читання цього кроку: завантаження вигляду.
+        for (let round = 0; round < 20; round++) {
+          await flush()
+          const own = fake.pending.filter(
+            (r) => fake.log.indexOf(r.log) >= stepStart
+          )
+          if (own.length === 0) break
+          for (const read of own) {
+            fake.take((r) => r === read).answer()
+            record(read)
+          }
+        }
+        if (handles[v]!.getSnapshot().rows.length === 0) break
+        // Заголовок `p…` приймає й фільтр `title >= "m"`.
+        const values = { org: SCOPES[s.scope]!, title: `p${n}`, notes: `o${n}` }
+        const made = invoke(
+          {
+            key: "",
+            action: "create",
+            values,
+            baseValues: undefined,
+            expectedVersion: 0,
+          },
+          () => core.create(TASK, values)
+        )
+        await flush()
+        bindRuns()
+        const at = runs.findIndex((h) => h.arrived?.bound?.call === made)
+        if (at < 0) break
+        const [held] = runs.splice(at, 1)
+        answerRun(held!, "ok", 1)
+        break
+      }
       case "typeError": {
         if (write === undefined) break
         // Ключ і версія рядка в `values` `create` і `update`, реквізит поза
@@ -4424,6 +4530,9 @@ async function runModelOn(
         // `baseValues`, що не покривають поля (§7.1): синхронний `TypeError`
         // до журналу й транспорту.
         const v = { expectedVersion: 1 }
+        // Метод, що кидає, — у тексті відмови: `TypeError` з іншого місця
+        // (не перевірка викликача) кроку не зараховується.
+        const method = s.which < 3 ? /^create: / : /^update: /
         const calls: readonly (() => unknown)[] = [
           () => core.create(TASK, { ref: key(90), org: S, title: "e" }),
           () => core.create(TASK, { version: 1, org: S, title: "e" }),
@@ -4437,18 +4546,25 @@ async function runModelOn(
         const journalBefore = inspect.mutations().map((m) => m.id)
         const sizeBefore = inspect.serviceSizes().journal
         const runsBefore = runsArrived
+        const readsBefore = fake.log.length
+        const callsBefore = writes.callCount()
         let thrown: unknown
         try {
           calls[s.which]!()
         } catch (error) {
           thrown = error
         }
-        if (!(thrown instanceof TypeError))
+        if (!(thrown instanceof TypeError) || !method.test(thrown.message))
           fail(
             label,
-            `caller error ${s.which}: ${String(thrown)}, no TypeError`
+            `caller error ${s.which}: ${String(thrown)}, no TypeError of the call`
           )
         await flush()
+        // Журнал моделі: виклику не записано, `run` і читання не пішли.
+        if (writes.callCount() !== callsBefore)
+          fail(label, `caller error ${s.which}: the model recorded a call`)
+        if (fake.log.length !== readsBefore)
+          fail(label, `caller error ${s.which}: a read went to the source`)
         if (
           JSON.stringify(inspect.mutations().map((m) => m.id)) !==
             JSON.stringify(journalBefore) ||
@@ -6269,7 +6385,7 @@ describe("core model", () => {
         expect(count, `${action} never settled ok (pinned)`).toBeGreaterThan(0)
       expect(
         writeCounters.placed,
-        "no own create judged in a full or window view (pinned)"
+        "no own create judged first among other rows (pinned)"
       ).toBeGreaterThan(0)
       expect(
         writeCounters.typeErrors,
@@ -6360,7 +6476,9 @@ describe("core model regressions", () => {
           }
         )
       )
-    ).rejects.toThrow(/values of a stale-client object/)
+    ).rejects.toThrow(
+      /drain run 0: view 11 Catalog\.Task\/[0-9a-f-]{36}: values of a stale-client object/
+    )
   })
   // Явні кроки: усічені шляхи реплеїв нижче не доводять, що без виправлення
   // прогін червоний. Завантаження вигляду відкинуто за епохою, далі його

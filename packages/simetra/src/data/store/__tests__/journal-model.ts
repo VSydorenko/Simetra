@@ -734,7 +734,11 @@ export function createWriteModel(deps: WriteModelDeps) {
           !(status.error instanceof DataError) &&
           status.error?.code === "command.stale-client")
       if (!start) return
-      attempt.startScope = deps.storedScope(made.key)
+      // Скоуп старту `create` — поле скоупу значень, а не сховища.
+      attempt.startScope =
+        made.action === "create"
+          ? createScope(made.values)
+          : deps.storedScope(made.key)
       judgeOrder(made)
       if (now === "conflict" && !deps.closed())
         judgeLocal(made, rowsNow(made.key))
@@ -1514,6 +1518,8 @@ export function createWriteModel(deps: WriteModelDeps) {
     statusOf,
     refusedCalls: () => calls.filter(refusedInJournal),
     callsOf: (key: Key) => calls.filter((c) => c.key === key),
+    /** The number of calls the model recorded. */
+    callCount: () => calls.length,
     /** The keys of own `create` calls the core already gave (Р-ЖМ-5). */
     ownKeys: () =>
       calls
