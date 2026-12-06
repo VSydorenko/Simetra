@@ -708,21 +708,21 @@ describe("numbering counter and registry in Postgres", () => {
       "assignment: the number column is gone",
       "number_assign",
       "BEFORE INSERT",
-      "NUM, 'String', '9', '', 'UTC', 'code', '', '', 'id', ''",
+      "NUM, 'String', '9', '', 'UTC', 'code', '', '', 'id', '', 'text'",
       "code",
     ],
     [
       "assignment: the scope column is gone",
       "number_assign",
       "BEFORE INSERT",
-      "NUM, 'String', '9', '', 'UTC', 'code', '', 'org', 'id', ''",
+      "NUM, 'String', '9', '', 'UTC', 'code', '', 'org', 'id', '', 'text'",
       "org",
     ],
     [
       "registry: the date column is gone",
       "number_registry",
       "AFTER INSERT",
-      "OBJ, NUM, 'String', 'year', 'UTC', 'code', 'at', '', 'id', 'false', 'u'",
+      "OBJ, NUM, 'String', 'year', 'UTC', 'code', 'at', '', 'id', 'false', 'u', 'text'",
       "at",
     ],
     [
@@ -758,6 +758,48 @@ describe("numbering counter and registry in Postgres", () => {
           table: "nm_cfg",
         })
         // Ні лічильник, ні реєстр не рухнулись
+        expect(await counters(client, numerator)).toEqual([])
+        expect(await registryCount(client, object)).toBe(0)
+      })
+    }
+  )
+
+  // Короткий перелік аргументів: `TG_ARGV[i]` поза межами — `NULL`, і без
+  // перевірки `TG_NARGS` рядок мовчки не потрапив би в реєстр
+  it.each([
+    [
+      "number_assign",
+      "BEFORE INSERT",
+      "NUM, 'String', '9', '', 'UTC', 'code', '', '', 'id', ''",
+    ],
+    [
+      "number_registry",
+      "AFTER INSERT",
+      "OBJ, NUM, 'String', '', 'UTC', 'code', '', '', 'id', 'false', 'u'",
+    ],
+  ])(
+    "a hand-written short argument list of %s refuses the write loudly",
+    async (fn, event, args) => {
+      await rolledBack(async (client) => {
+        const numerator = randomUUID()
+        const object = randomUUID()
+        const filled = args
+          .replaceAll("NUM", `'${numerator}'`)
+          .replaceAll("OBJ", `'${object}'`)
+        await client.query("CREATE TABLE public.nm_short (id uuid, code text)")
+        await client.query(
+          `CREATE TRIGGER nm_short_t ${event} ON public.nm_short FOR EACH ROW EXECUTE FUNCTION simetra.${fn}(${filled})`
+        )
+        expect(
+          await attempt(
+            client,
+            "INSERT INTO public.nm_short (id, code) VALUES (gen_random_uuid(), 'X')"
+          )
+        ).toMatchObject({
+          code: "22023",
+          message: "numbering.config",
+          table: "nm_short",
+        })
         expect(await counters(client, numerator)).toEqual([])
         expect(await registryCount(client, object)).toBe(0)
       })
@@ -1012,7 +1054,7 @@ describe("numbering counter and registry in Postgres", () => {
       const object = randomUUID()
       await client.query("CREATE TABLE public.nm_del (id uuid, code text)")
       await client.query(
-        `CREATE TRIGGER nm_del_t AFTER INSERT OR DELETE ON public.nm_del FOR EACH ROW EXECUTE FUNCTION simetra.number_registry('${object}', '${numerator}', 'String', '', 'UTC', 'code', '', '', 'id', 'false', 'u')`
+        `CREATE TRIGGER nm_del_t AFTER INSERT OR DELETE ON public.nm_del FOR EACH ROW EXECUTE FUNCTION simetra.number_registry('${object}', '${numerator}', 'String', '', 'UTC', 'code', '', '', 'id', 'false', 'u', 'text')`
       )
       await client.query(
         "INSERT INTO public.nm_del (id, code) VALUES (gen_random_uuid(), 'DEL')"

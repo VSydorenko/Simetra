@@ -244,11 +244,7 @@ function layerTriggers(
       if (
         kind !== undefined &&
         args !== undefined &&
-        numberingArgsFit(
-          kind,
-          args,
-          table.columns.map((c) => c.name)
-        )
+        numberingArgsFit(kind, args, table.columns)
       )
         found.push(
           renderNumberingTrigger(

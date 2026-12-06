@@ -180,6 +180,7 @@ export const ASSIGN_ARGS = [
   "scope column",
   "key column",
   "root label",
+  "number column type",
 ] as const
 /** Аргументи `TG_ARGV` реєстру. */
 export const REGISTRY_ARGS = [
@@ -194,7 +195,26 @@ export const REGISTRY_ARGS = [
   "key column",
   "unique",
   "unique name",
+  "number column type",
 ] as const
+
+/**
+ * Фізичний тип колонки номера (як друкує `format_type`) — останній аргумент
+ * обох сімей. Умова `WHEN` тригерів читає колонку номера, а Postgres не дає
+ * змінити тип такої колонки; зміна довжини змінює тип, а текст реєстрових
+ * тригерів від довжини не залежить. Тип в аргументах міняє визначення тригера,
+ * тож рушій скидає його перед `ALTER … TYPE` і створює після.
+ */
+function numberColumnType(entry: NumberingTable): string {
+  const column = entry.table.columns.find(
+    (c) => c.name === entry.columns.number
+  )
+  if (column === undefined)
+    throw new Error(
+      `internal: ${entry.table.name} has no number column for numbering`
+    )
+  return column.type
+}
 
 /**
  * Аргументи тригера призначення з контракту: порожній рядок — «немає»
@@ -218,6 +238,7 @@ export function assignArgs(
     columns.scope ?? "",
     columns.id,
     contract.type === "String" ? (label ?? "") : "",
+    numberColumnType(entry),
   ]
 }
 
@@ -238,6 +259,7 @@ export function registryArgs(
     columns.id,
     String(contract.unique),
     contract.uniqueName,
+    numberColumnType(entry),
   ]
 }
 
@@ -250,6 +272,14 @@ const RAISE_CODE = NUMBERING_ERRORS.errcode
  * реєстр, скоупи зливалися б, період губився б. Повідомлення без значень рядка.
  */
 const CONFIG_MESSAGE = "numbering.config"
+const argCountCheck = (count: number): string =>
+  [
+    // Коротший чи довший перелік: `TG_ARGV[i]` поза межами — `NULL`, а `jsonb ?
+    // NULL` — `NULL`, тож без цього рядок мовчки не потрапив би в реєстр
+    `  IF TG_NARGS <> ${count} THEN`,
+    `    RAISE EXCEPTION USING ERRCODE = '${RAISE_CODE}', MESSAGE = '${CONFIG_MESSAGE}', SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;`,
+    "  END IF;",
+  ].join("\n")
 const configCheck = (): string =>
   [
     "  IF NOT (v_row ? TG_ARGV[5]) OR NOT (v_row ? TG_ARGV[8])",
@@ -287,6 +317,7 @@ function assignBody(): string {
     "  v_period date;",
     "  v_n bigint;",
     "BEGIN",
+    argCountCheck(ASSIGN_ARGS.length),
     configCheck(),
     "  IF v_number IS NOT NULL AND (v_numeric OR v_number <> '') THEN",
     "    RETURN NEW;",
@@ -348,6 +379,7 @@ function registryBody(): string {
     "  v_rows integer;",
     "  v_match text[];",
     "BEGIN",
+    argCountCheck(REGISTRY_ARGS.length),
     "  IF TG_OP = 'TRUNCATE' THEN",
     `    DELETE FROM ${NUMBERS_TABLE} WHERE object = TG_ARGV[0]::uuid;`,
     "    RETURN NULL;",
@@ -609,20 +641,23 @@ export function renderNumberingTrigger(
 export function numberingArgsFit(
   kind: NumberingTriggerKind,
   args: readonly string[],
-  columns: readonly string[]
+  columns: readonly { name: string; type: string }[]
 ): boolean {
   if (args.length !== ARG_COUNT[kind]) return false
+  const names = columns.map((c) => c.name)
   const type = kind === "assign" ? args[1] : args[2]
   const unit = args[3]
   if (type !== "String" && type !== "Number") return false
   if (!Object.values(PERIOD_UNITS).includes(unit ?? "?")) return false
-  const named = [args[5], args[8]].every(
-    (c) => c !== "" && columns.includes(c!)
-  )
+  const named = [args[5], args[8]].every((c) => c !== "" && names.includes(c!))
   const optional = [args[6], args[7]].every(
-    (c) => c === "" || columns.includes(c!)
+    (c) => c === "" || names.includes(c!)
   )
-  return named && optional
+  // Тип колонки номера в аргументах — як у таблиці: інакше тригер не збігся б
+  // з еталоном теки, а зміна типу не скинула б його перед `ALTER … TYPE`
+  const typed =
+    args[args.length - 1] === columns.find((c) => c.name === args[5])?.type
+  return named && optional && typed
 }
 
 /**

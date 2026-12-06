@@ -493,11 +493,11 @@ describe("rights.invitation-issuer-dimension", () => {
 // підсумків і код ключа регістра фікстури (спека «Регістри» §5.1) — лише хеш
 // моделі. Нумерація (К1) замінила поля номера й коду налаштуванням
 // нумератора: дані об'єктів у знімку змінилися. Далі з шапок зняли
-// `number_period` і `UNIQUE` номера (#144).
+// `number_period` і `UNIQUE` номера (#144). Тип колонки номера — останній аргумент тригерів нумерації (К1).
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "2c5618fe48c06e07975a80b8569686db8ca0a4642c46a17bb20bb29135284451"
+    "25d666cf3df46e54f8307be0dd3573293d4fb45ab86a84b7479667fbbbeca5da"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"

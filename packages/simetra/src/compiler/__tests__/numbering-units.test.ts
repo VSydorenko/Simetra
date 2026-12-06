@@ -107,6 +107,9 @@ const ASSIGN = [
   "  v_period date;",
   "  v_n bigint;",
   "BEGIN",
+  "  IF TG_NARGS <> 11 THEN",
+  "    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'numbering.config', SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;",
+  "  END IF;",
   "  IF NOT (v_row ? TG_ARGV[5]) OR NOT (v_row ? TG_ARGV[8])",
   "    OR (TG_ARGV[6] <> '' AND NOT (v_row ? TG_ARGV[6]))",
   "    OR (TG_ARGV[7] <> '' AND NOT (v_row ? TG_ARGV[7])) THEN",
@@ -161,6 +164,9 @@ const REGISTRY = [
   "  v_rows integer;",
   "  v_match text[];",
   "BEGIN",
+  "  IF TG_NARGS <> 12 THEN",
+  "    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'numbering.config', SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;",
+  "  END IF;",
   "  IF TG_OP = 'TRUNCATE' THEN",
   "    DELETE FROM simetra.numbers WHERE object = TG_ARGV[0]::uuid;",
   "    RETURN NULL;",
@@ -217,7 +223,8 @@ const trigger = (model: CompiledModel, table: string, name: string) =>
   )
 
 const ARGS_INVOICE = `'${INVOICE}', 'String', '11', 'year', 'UTC', 'number', 'date', '', 'id'`
-const REGISTRY_INVOICE = `'${INVOICE}', '${INVOICE}', 'String', 'year', 'UTC', 'number', 'date', '', 'id', 'true', 'invoice_number_unique'`
+const TYPE_INVOICE = "'character varying(11)'"
+const REGISTRY_INVOICE = `'${INVOICE}', '${INVOICE}', 'String', 'year', 'UTC', 'number', 'date', '', 'id', 'true', 'invoice_number_unique', 'character varying(11)'`
 
 describe("numbering functions and triggers (нумерація §5.3)", () => {
   it("the shared assignment function takes the next counter value, refuses an overflow before lpad and reads columns only from to_jsonb(NEW)", () => {
@@ -259,14 +266,14 @@ describe("numbering functions and triggers (нумерація §5.3)", () => {
   it("the facts of the contract are the trigger arguments; the context label is empty without functions of rights and the object label with them", () => {
     expect(trigger(plain, "invoice", "invoice_simetra_number")!.tree).toEqual(
       tree(
-        `CREATE TRIGGER invoice_simetra_number BEFORE INSERT OR UPDATE ON public.invoice FOR EACH ROW WHEN (NEW.number IS NULL OR (NEW.number)::text = ''::text) EXECUTE FUNCTION simetra.number_assign(${ARGS_INVOICE}, '');`
+        `CREATE TRIGGER invoice_simetra_number BEFORE INSERT OR UPDATE ON public.invoice FOR EACH ROW WHEN (NEW.number IS NULL OR (NEW.number)::text = ''::text) EXECUTE FUNCTION simetra.number_assign(${ARGS_INVOICE}, '', ${TYPE_INVOICE});`
       )
     )
     // Призначення спрацьовує лише на порожній номер (`WHEN`): `UPDATE` іншої
     // колонки не серіалізує рядок
     const task = numberingOfTask()
     const assign = trigger(rights, task, `${task}_simetra_number`)!
-    expect(assign.sql).toContain(`'id', 'task');`)
+    expect(assign.sql).toMatch(/'id', 'task', '[^']+'\);/)
     // Скоуплена таблиця передає колонку носія скоупу
     expect(assign.sql).toMatch(
       /, 'year', 'UTC', 'number', 'date', '\w+', 'id', /
@@ -308,13 +315,13 @@ describe("numbering functions and triggers (нумерація §5.3)", () => {
     const assign = trigger(numeric, "item", "item_simetra_number")!
     expect(assign.tree).toEqual(
       tree(
-        `CREATE TRIGGER item_simetra_number BEFORE INSERT OR UPDATE ON public.item FOR EACH ROW WHEN (NEW.code IS NULL) EXECUTE FUNCTION simetra.number_assign('${SHARED}', 'Number', '12', '', 'UTC', 'code', '', '', 'id', '');`
+        `CREATE TRIGGER item_simetra_number BEFORE INSERT OR UPDATE ON public.item FOR EACH ROW WHEN (NEW.code IS NULL) EXECUTE FUNCTION simetra.number_assign('${SHARED}', 'Number', '12', '', 'UTC', 'code', '', '', 'id', '', 'bigint');`
       )
     )
     expect(
       trigger(numeric, "item", "item_simetra_number_registry")!.sql
     ).toContain(
-      `'${ITEM}', '${SHARED}', 'Number', '', 'UTC', 'code', '', '', 'id', 'false', 'item_number_unique'`
+      `'${ITEM}', '${SHARED}', 'Number', '', 'UTC', 'code', '', '', 'id', 'false', 'item_number_unique', 'bigint'`
     )
   })
 
@@ -474,8 +481,12 @@ describe("recognition by form (reverse generation without the model)", () => {
   it("the arguments read back from the trigger text fit the table and are rendered again to the same tree", () => {
     const u = live("invoice", "invoice_simetra_number_registry_update")
     const args = triggerArgs(u.sql, parse)!
-    expect(args).toHaveLength(11)
-    const columns = ["id", "number", "date"]
+    expect(args).toHaveLength(12)
+    const columns = [
+      { name: "id", type: "uuid" },
+      { name: "number", type: "character varying(11)" },
+      { name: "date", type: "timestamp with time zone" },
+    ]
     expect(numberingArgsFit("update", args, columns)).toBe(true)
     expect(
       renderNumberingTrigger(
@@ -496,9 +507,23 @@ describe("recognition by form (reverse generation without the model)", () => {
       live("invoice", "invoice_simetra_number_registry").sql,
       parse
     )!
-    const columns = ["id", "number", "date"]
+    const columns = [
+      { name: "id", type: "uuid" },
+      { name: "number", type: "character varying(11)" },
+      { name: "date", type: "timestamp with time zone" },
+    ]
     expect(numberingArgsFit("registry", args.slice(1), columns)).toBe(false)
-    expect(numberingArgsFit("registry", args, ["id", "number"])).toBe(false)
+    expect(numberingArgsFit("registry", args, columns.slice(0, 2))).toBe(false)
+    // тип колонки номера в таблиці інший, ніж в аргументах
+    expect(
+      numberingArgsFit(
+        "registry",
+        args,
+        columns.map((c) =>
+          c.name === "number" ? { ...c, type: "character varying(9)" } : c
+        )
+      )
+    ).toBe(false)
     expect(
       numberingArgsFit(
         "registry",
