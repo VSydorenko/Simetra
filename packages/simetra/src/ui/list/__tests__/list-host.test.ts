@@ -5,16 +5,11 @@ import { join } from "node:path"
 import { Profiler, createElement, type ReactNode } from "react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog } from "simetra/model"
-import { SUBJECT, clientCatalog } from "../../../data/__tests__/support"
-import { runtimeHandleOf } from "../../../data/runtime/handle"
 import {
   createRuntimeHolder,
   type RuntimeHolder,
 } from "../../../data/runtime/holder"
-import {
-  createDataRuntime,
-  type DataRuntime,
-} from "../../../data/runtime/runtime"
+import type { DataRuntime } from "../../../data/runtime/runtime"
 import {
   OBJECTS,
   ORG,
@@ -29,8 +24,12 @@ import {
   taskValues,
 } from "../../../data/store/__tests__/core-support"
 import { createFakeSource } from "../../../data/store/testing/fake-source"
+import { writerOf } from "simetra/data"
 import { DataRuntimeProvider, type RowView } from "simetra/data/react"
-import { ORGANIZATION_ID } from "../../../model/runtime/__tests__/entries"
+import {
+  ORGANIZATION_ID,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
 import { CatalogProvider } from "../../catalog"
 import { MESSAGES, type MessageKey } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
@@ -38,7 +37,11 @@ import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import { ListHost, ListRow, edgeLoader } from "../list-host"
 import { displayState } from "../state-cell"
 import { VirtualList } from "../virtual-list"
-import { serverTransport, staleKernel } from "../../__tests__/server-transport"
+import { serverEvents } from "../../../data/store/testing/server-events"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../../data/store/testing/test-runtime"
 import { headerColumns } from "../../fields"
 import { catalogIndex } from "simetra/model"
 
@@ -90,29 +93,24 @@ afterEach(() => {
 function makeRuntime(
   options: { windowPage?: number; objects?: ClientCatalog["objects"] } = {}
 ) {
-  const objects = options.objects ?? OBJECTS
+  // `rights` на записі — умова, за якої звуження прав ховає рядки.
+  const objects =
+    options.objects ?? OBJECTS.map((o) => ({ ...o, rights: catalogRights() }))
   const fake = createFakeSource({ objects })
-  const wire = serverTransport(fake)
-  const catalog: ClientCatalog = { ...clientCatalog(), objects: [...objects] }
-  const runtime = createDataRuntime({
-    catalog,
-    transport: wire.transport,
-    subject: SUBJECT,
-    log: () => {},
-    sources: {
-      override: { [TASK]: () => fake.adapter, [ORG]: () => fake.adapter },
-    },
+  const made = createTestRuntime({
+    fake,
+    catalog: testCatalog(objects),
     ...(options.windowPage === undefined
       ? {}
       : { limits: { windowPage: options.windowPage } }),
   })
-  runtimes.push(runtime)
+  runtimes.push(made.runtime)
   return {
     fake,
-    wire,
-    runtime,
-    catalog,
-    core: runtimeHandleOf(runtime).core,
+    wire: made.wire,
+    runtime: made.runtime,
+    catalog: made.catalog,
+    events: serverEvents(made.runtime),
   }
 }
 
@@ -246,7 +244,7 @@ describe("ListHost", () => {
     expect(region().getAttribute("data-writes")).toBe("idle")
     wire.hold = true
     act(() => {
-      void runtimeHandleOf(runtime).writer.update(
+      void writerOf(runtime).update(
         TASK,
         key(1),
         { title: "mine" },
@@ -306,10 +304,8 @@ describe("ListHost", () => {
   })
 
   it("stale рядка — значення видно й «Може бути застарілим»", async () => {
-    const { view, core } = await ready()
-    act(() => {
-      core.commit((w) => w.markStale(TASK, [key(1)], 99), core.token())
-    })
+    const { view, events } = await ready()
+    await act(() => events.rowStale(TASK, key(1)))
     const row = rowOf(view.container, 1)
     expect(stateOf(row)).toBe("stale")
     expect(row.querySelector('[role="gridcell"]')?.textContent).toBe(
@@ -319,17 +315,14 @@ describe("ListHost", () => {
   })
 
   it("застарілий рядок сам не піднімає банера несумісного клієнта", async () => {
-    const { view, core, fake } = await ready()
-    act(() => {
-      core.commit((w) => w.markStale(TASK, [key(1)], 99), core.token())
-    })
+    const { view, events } = await ready()
+    await act(() => events.rowStale(TASK, key(1)))
     expect(stateOf(rowOf(view.container, 1))).toBe("stale")
     expect(panel(view.container).textContent).not.toContain(
       text("app.updateRequired")
     )
     // Позитивний контроль: об'єкт, позначений несумісним, банер піднімає.
-    staleKernel(fake, task.id)
-    act(() => core.requestVersion())
+    await act(() => events.kernelChanged(TASK))
     await flush()
     expect(panel(view.container).textContent).toContain(
       text("app.updateRequired")
@@ -337,10 +330,10 @@ describe("ListHost", () => {
   })
 
   it("hidden — слот того самого розміру без значень і без відкриття картки", async () => {
-    const { view, core, nav } = await ready()
-    act(() => {
-      core.commit((w) => w.hide(TASK, [key(1)]), core.token())
-    })
+    const { view, events, nav } = await ready()
+    await act(() => events.rightsNarrowed({ hold: "except-keys" }))
+    // Рядок 2 підтверджує звичайне читання ключів: видно лише його, рядок 1 прихований.
+    await act(() => events.foreignChange(TASK, key(2), { title: "t2" }))
     const c = view.container
     const row = rowOf(c, 1)
     // Ядро віддає прихований рядок уже без значень (`visibleRow`,
@@ -353,21 +346,17 @@ describe("ListHost", () => {
     expect(slotOf(c, 1).querySelector("[data-field]")).toBeNull()
     expect(slotOf(c, 1).style.height).toBe(`${ROW_HEIGHT}px`)
     expect(slotOf(c, 1).style.height).toBe(slotOf(c, 2).style.height)
+    // Рядок 2 підтверджено читанням: його значення видно, прихований лише рядок 1.
+    expect(stateOf(rowOf(c, 2))).toBe("synced")
+    expect(slotOf(c, 2).textContent).toContain("t2")
     fireEvent.click(row)
     fireEvent.keyDown(row, { key: "Enter" })
     expect(nav.openCard).not.toHaveBeenCalled()
   })
 
   it("removed — слот без значень, «Прибрати» оновлює склад", async () => {
-    const { view, core, fake, nav } = await ready()
-    fake.remove(TASK, key(2))
-    act(() => {
-      core.commit(
-        (w) =>
-          w.apply(TASK, { rows: [], absent: [key(2)] }, core.readEpoch(), null),
-        core.token()
-      )
-    })
+    const { view, events, nav } = await ready()
+    await act(() => events.rowRemoved(TASK, key(2)))
     const c = view.container
     const row = rowOf(c, 2)
     expect(stateOf(row)).toBe("removed")
@@ -389,13 +378,11 @@ describe("ListHost", () => {
   })
 
   it("панель: hasNewRows і needsRefresh з діями, refreshing — у живому регіоні", async () => {
-    const { view, core, fake } = await ready()
+    const { view, events, fake } = await ready()
     const c = view.container
-    act(() => {
-      core.commit(
-        (w) => w.markViews(TASK, { hasNewRows: true, needsRefresh: true }),
-        core.token()
-      )
+    await act(async () => {
+      await events.rowInserted(TASK, taskValues(50))
+      await events.refreshNeeded(TASK, key(1))
     })
     expect(button(panel(c), text("action.showNew"))).toBeDefined()
     expect(button(panel(c), text("action.refreshList"))).toBeDefined()

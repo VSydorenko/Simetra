@@ -49,6 +49,11 @@ export interface UseRowResult {
    * staleness of the header is `row.state` and `row.staleFields`.
    */
   readonly isStale: boolean
+  /**
+   * The composition of a view of the card (the header or a requested
+   * section) is not confirmed (see `UseRowsResult.staleComposition`).
+   */
+  readonly staleComposition: boolean
   /** Re-reads the views of the card, as `UseRowsResult.refresh` does. */
   refresh(): void
 }
@@ -103,6 +108,7 @@ export function useRow(input: UseRowInput): UseRowResult {
     const live = row !== undefined && row.state !== "removed" ? row : undefined
     const needsRefresh = snapshots.some((s) => s.needsRefresh)
     const isStale = snapshots.some((s) => s.isStale === true)
+    const staleComposition = snapshots.some((s) => s.staleComposition === true)
     const failed = snapshots.find((s) => s.error !== undefined)
     const closed = snapshots.find((s) => s.reason !== undefined)
     return {
@@ -115,6 +121,7 @@ export function useRow(input: UseRowInput): UseRowResult {
       ...(closed?.reason === undefined ? {} : { reason: closed.reason }),
       needsRefresh,
       isStale,
+      staleComposition,
       refresh: () => {
         for (const handle of handles) handle.refresh()
       },
