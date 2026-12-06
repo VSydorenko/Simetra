@@ -2,20 +2,22 @@ import type { Defects } from "./defects"
 
 /*
  * Планувальник свіжості ядра (спека П4-B §6.7, §8.4): один таймер на ядро.
- * Строк планувальника — найраніший строк цілей; таймер спрацьовує, коли
- * вкладка видима, і кличе такт. Що є ціллю і яким є строк, знає ядро
- * (`dueAt`): планувальник не пише другого правила строку.
+ * Строк планувальника — найраніший строк цілей, чиє читання допускає шлюз
+ * зараз; таймер кличе такт. Що є ціллю, яким є строк і чи читати його на
+ * прихованій вкладці (таблиця допуску §5.3), знає ядро (`dueAt`):
+ * планувальник не пише другого правила ні строку, ні видимості.
  */
 
 /** The hooks a scheduler needs from its core. */
 export interface SchedulerContext {
   /** The monotonic clock of the core. */
   readonly now: () => number
-  /** Whether the host shows the application. */
-  readonly visible: () => boolean
   /** Whether the session is closed or closing: nothing is planned or fired. */
   readonly closed: () => boolean
-  /** The earliest due time of the targets; `undefined` — no target. */
+  /**
+   * The earliest due time of the targets the admission gate reads now (a
+   * hidden tab keeps only those its table admits there); `undefined` — none.
+   */
   readonly dueAt: () => number | undefined
   /** The tick: reads what is due, synchronously (one batch). */
   readonly tick: () => void
@@ -28,7 +30,7 @@ export interface Scheduler {
    * a microtask.
    */
   request(): void
-  /** Drops the timer: the tab is hidden. */
+  /** Drops the timer and re-plans: the tab is hidden. */
   suspend(): void
   /** Drops the timer for good: the session closes. */
   stop(): void
@@ -50,15 +52,12 @@ export function createScheduler(ctx: SchedulerContext): Scheduler {
     timers.clear()
   }
 
-  // Дефект самотесту «спрацювання на прихованій вкладці»: ні планування, ні
-  // спрацювання не питають видимість.
-  const hiddenOk = () => ctx.defects.has("scheduler-fires-hidden")
-
   const fire = (self?: ReturnType<typeof setTimeout>) => {
     if (self !== undefined) timers.delete(self)
-    // Видимість — у момент спрацювання, а не лише при постановці: таймер міг
-    // пережити `suspend()`; прихована вкладка нічого не шле (§6.7).
-    if (ctx.closed() || (!ctx.visible() && !hiddenOk())) return
+    // Прихована вкладка таймера не мовчить сама: такт судить кожне своє
+    // читання шлюзом у мить спрацювання, тож таймер, що пережив `suspend()`,
+    // читає лише допущене там (§5.3).
+    if (ctx.closed()) return
     // Синхронний збій такту не вбиває таймер: перепланування йде в будь-якому разі.
     try {
       ctx.tick()
@@ -71,7 +70,7 @@ export function createScheduler(ctx: SchedulerContext): Scheduler {
     pending = false
     plans++
     // Таймер знімають `cancel` (suspend, закриття) і постановка нового.
-    if (ctx.closed() || (!ctx.visible() && !hiddenOk())) {
+    if (ctx.closed()) {
       immediate = false
       return
     }
@@ -112,6 +111,9 @@ export function createScheduler(ctx: SchedulerContext): Scheduler {
     suspend() {
       if (ctx.defects.has("scheduler-keeps-timer-on-suspend")) return
       clear()
+      // Строк, допущений і на прихованій вкладці (вимога знімка прав від
+      // сигналу), лишається таймером.
+      request()
     },
     stop: clear,
     timers: () => timers.size,

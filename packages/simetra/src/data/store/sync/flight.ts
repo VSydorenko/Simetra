@@ -198,8 +198,9 @@ const DISCARD_DEFECTS: readonly (readonly [DefectFlag, readonly SiteCode[]])[] =
     ["receiver-reads-unavailable", ["K1", "K2", "R8", "R9"]],
   ]
 
-// Мутація «такт на прихованій вкладці» (`scheduler-fires-hidden`) вимикає
-// видимість планувальника — і відповідь шлюзу, але лише для кодів, які читає
+// Мутація «такт на прихованій вкладці» (`scheduler-fires-hidden`) відкриває
+// відповідь шлюзу на прихованій вкладці — а з нею й строк таймера, який
+// планувальник бере з тієї самої відповіді, — але лише для кодів, які читає
 // такт (R1, R3 — `runDue`, R2 — звірка, R4 — `fireWave`): інакше прапорець
 // не мав би читання, що його червонить (рішення архітекторки 25.11).
 const HIDDEN_DEFECTS: readonly (readonly [DefectFlag, readonly SiteCode[]])[] =
