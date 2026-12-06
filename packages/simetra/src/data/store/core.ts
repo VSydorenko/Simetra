@@ -2348,15 +2348,17 @@ export function createCore(options: {
     const required = interval ? undefined : rightsRequirementDue()
     const state = services.rights.targetState
     // Інтервал (Р2): `rightsAt + I` лише на видимій вкладці, коли частина не
-    // летить (інакше прострочений строк давав би такти з таймером 0 мс) і
-    // сховище не порожнє. Вкладка — запит шлюзу для таймера (Р-SK1-8, Р-SK1-9).
+    // летить (інакше прострочений строк давав би такти з таймером 0 мс) і є
+    // інтерес (спека ядра §5.8): рядки в сховищі або утримувач `can`
+    // (Р-B62-10). Вкладка — запит шлюзу для таймера (Р-SK1-8, Р-SK1-9).
     const periodic =
       !rightsEnabled ||
       gate.tabHidden() ||
       inFlight(state) ||
       // Строк запису службової цілі — мить останньої відправки частини.
       state.refreshedAt === undefined ||
-      ![...objects.values()].some((o) => o.rows.size > 0)
+      (rightsListeners.size === 0 &&
+        ![...objects.values()].some((o) => o.rows.size > 0))
         ? undefined
         : state.refreshedAt + limits.revalidateIntervalMs
     if (required === undefined) return periodic
@@ -2945,10 +2947,23 @@ export function createCore(options: {
       return coarseCan(rights?.snapshot, action, entry, canOptions)
     },
     onRightsChange(listener) {
+      // Кожна підписка — окремий утримувач, навіть з тим самим слухачем.
       const held = () => listener()
       rightsListeners.add(held)
+      // Перший інтерес без знімка — вимога «знімка немає» (спека ядра §5.8),
+      // якщо знімок ще не просили: читання в польоті чи вимога, що стоїть,
+      // його вже дадуть, а нова вимога з новою епохою — друге читання.
+      const state = services.rights.targetState
+      if (
+        rights === undefined &&
+        rightsListeners.size === 1 &&
+        !inFlight(state) &&
+        requirementOf(state, "rights-unconfirmed") === undefined
+      )
+        requireRights(now())
+      scheduler.request()
       return () => {
-        rightsListeners.delete(held)
+        if (rightsListeners.delete(held)) scheduler.request()
       }
     },
   }

@@ -228,6 +228,69 @@ describe("the rights deadline of the snapshot", () => {
   })
 })
 
+// Р-B62-10, спека ядра §5.8: утримувач `can` — інтерес службової цілі.
+describe("the interest of a can holder (Р-B62-10)", () => {
+  it("an empty store with a holder keeps the interval; without it, none", async () => {
+    const h = build()
+    h.core.requestRights()
+    await settle()
+    const off = h.core.onRightsChange(() => {})
+    await advance(I)
+    expect(h.fake.rightsReads).toEqual([undefined, V1])
+    await advance(I)
+    expect(h.fake.rightsReads).toEqual([undefined, V1, V1])
+    off()
+    await settle()
+    expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
+    await advance(10 * I)
+    expect(h.fake.rightsReads).toHaveLength(3)
+  })
+
+  it("the first holder without a snapshot reads it at once, on a hidden tab too", async () => {
+    const h = build({ visible: false })
+    h.core.onRightsChange(() => {})
+    await settle()
+    expect(h.fake.rightsReads).toEqual([undefined])
+    expect(h.fake.requests).toEqual([1])
+    expect(h.core.rights()?.rightsVersion).toBe(V1)
+  })
+
+  it("holders added, dropped and added again while the first read flies: one read", async () => {
+    const h = build()
+    h.fake.holdRights = true
+    const off = h.core.onRightsChange(() => {})
+    h.core.onRightsChange(() => {})
+    await settle()
+    expect(h.fake.rightsReads).toEqual([undefined])
+    off()
+    const offAll = h.core.onRightsChange(() => {})
+    h.fake.releaseRights()
+    await settle()
+    offAll()
+    await settle()
+    expect(h.fake.rightsReads).toEqual([undefined])
+    expect(h.fake.requests).toEqual([1])
+  })
+
+  it("a holder with a snapshot sets no requirement", async () => {
+    const h = build()
+    h.core.requestRights()
+    await settle()
+    h.core.onRightsChange(() => {})
+    await advance(I - 1)
+    expect(h.fake.rightsReads).toEqual([undefined])
+  })
+
+  it("a holder of a closed core reads nothing and starts no timer", async () => {
+    const h = build()
+    h.core.close("disposed")
+    h.core.onRightsChange(() => {})
+    await advance(3 * I)
+    expect(h.fake.requests).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
 describe("the service parts of endHydration", () => {
   it("version and rights without known, with the views, in one request", async () => {
     const source = setup()
