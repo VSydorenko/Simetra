@@ -557,7 +557,7 @@ describe("scheduler: close", () => {
 const requestsSince = (h: CoreHarness, base: number) =>
   new Set(h.fake.log.slice(base).map((l) => l.request)).size
 
-describe("scheduler: the seam of the rights block (B5b)", () => {
+describe("scheduler: the seam of the signal receiver", () => {
   /** Три об'єкти з видимими виглядами, прочитаними в момент 0. */
   async function threeObjects(visible = true) {
     const h = build({ objects: THREE, visible })

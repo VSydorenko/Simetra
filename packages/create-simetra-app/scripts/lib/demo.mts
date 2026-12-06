@@ -107,7 +107,7 @@ export const DEMO_ADMIN: SeedAdmin = {
   role: "Administrator",
 }
 
-// Власний Centrifugo демо (Р1 плану D5): мітка й ім'я окремі від контейнерів
+// Власний Centrifugo демо (спека профілю `postgres` §10.1): мітка й ім'я окремі від контейнерів
 // стека, тож залишок попереднього запуску знімається лише за нею
 export const DEMO_SIGNALS_LABEL = "simetra-demo=signals"
 const DEMO_SIGNALS_NAME = "simetra-demo-signals"
@@ -367,7 +367,7 @@ export async function demoUp(): Promise<number> {
     ),
   })
   return withStand(signals, async () => {
-    // Новий ключ і `kid` на кожен запуск (Р3): жодного ключа в git
+    // Новий ключ і `kid` на кожен запуск (спека профілю `postgres` §6.3): жодного ключа в git
     const keys = await generateSigningKeys()
     const server = startServer(
       appServerEnv({

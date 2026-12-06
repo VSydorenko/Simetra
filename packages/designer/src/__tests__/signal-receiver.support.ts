@@ -82,8 +82,8 @@ import {
 } from "./rights-admin-commands.support"
 
 /**
- * Стенд транспорту й приймача (рядок «стенд сигналу» §12 П4-B, частина B5;
- * Р7 плану B5b-4): рантайм даних справжнього клієнта — `createDataRuntime`
+ * Стенд транспорту й приймача (рядок «стенд сигналу» §12 П4-B, частина B5):
+ * рантайм даних справжнього клієнта — `createDataRuntime`
  * над обробником даних розгорнутої цілі — з транспортом
  * `createCentrifugoTransport` до Centrifugo прогону. Токени — як у host-а:
  * `authorizeChannels` на кожен виклик, відмова — `SignalAuthRefused`. Що
@@ -379,7 +379,7 @@ export function describeSignalReceiver(
         object: objectId(),
       })
 
-    // Відмова host-а рівно за Р1: `signals.no-user` гранту без користувача й
+    // Відмова host-а рівно за П4-B §8.5: `signals.no-user` гранту без користувача й
     // канал поза грантом; решта помилок (мережа, 5xx) — не відмова
     const refusalOf = (error: unknown): never => {
       if (error instanceof SignalTokenError && error.code === "signals.no-user")
@@ -387,7 +387,7 @@ export function describeSignalReceiver(
       throw error
     }
 
-    // Канали прав, які приймач тримає за знімком особи (Р-B62-6): скоуп її
+    // Канали прав, які приймач тримає за знімком особи (П4-B §8.4): скоуп її
     // організації, глобальний і користувача — і без права `read`.
     const rightsChannelsOf = (org: Org, person: Person) => [
       channelTopic({ kind: "rights", scopeKindId: ORG_KIND_ID, scope: org.id }),
@@ -622,7 +622,7 @@ export function describeSignalReceiver(
       )
       await sleep(QUIET_MS)
       // Учасник без `read` тримає канали прав свого скоупу, глобальний і
-      // користувача (Р-B62-6): права в скоупі можуть з'явитись; каналу змін — ні.
+      // користувача (П4-B §8.4): права в скоупі можуть з'явитись; каналу змін — ні.
       const rights = rightsChannelsOf(a, member)
       expect(c.channelCalls).toEqual(rights)
       expect(
@@ -840,7 +840,7 @@ export function describeSignalReceiver(
         `no auth refusal of the channel: ${JSON.stringify(c.port)}`
       )
       // `refreshTokens()` без переліку поновлює кожен утримуваний канал: канали
-      // прав (Р-B62-6) і канал змін; відмовляє лише канал змін.
+      // прав і канал змін; відмовляє лише канал змін.
       const refreshed = [...rightsChannelsOf(a, person), channelOf(a)]
       expect(c.channelCalls.slice(before)).toEqual(refreshed)
       await until(
@@ -869,7 +869,7 @@ export function describeSignalReceiver(
       })
       // Короткий токен — лише першому токену каналу змін; сигнали прав
       // загублено, тож поновлює лише сам SDK (сигнал користувача поновив би всі
-      // токени раніше, Р-B62-8).
+      // токени раніше, П4-B §8.3).
       const c = client(person, {
         channelPort: (call, channel) =>
           call === 0 && channel === channelOf(a) ? short : tokens,
@@ -1200,7 +1200,7 @@ export function describeSignalReceiver(
           expect(delivery(signals[0]!, committed)).toBeLessThan(
             SIGNAL_DELIVERY_BOUND_MS
           )
-          // Поновлення — один раз, у старті читання знімка (Р-B62-8): кожен
+          // Поновлення — один раз, у старті читання знімка (П4-B §8.3): кожен
           // утримуваний канал прав; далі — приєднання каналу змін за новим
           // знімком
           expect(x.channelCalls.slice(calls)).toEqual([
@@ -1212,7 +1212,7 @@ export function describeSignalReceiver(
           ).toEqual([])
         }, 60_000)
 
-        // Р-B62-2 і §8.4: рядки скоупу прибирає заміна знімка — без `resume()`
+        // П4-B §6.2 правило 4 і §8.4: рядки скоупу прибирає заміна знімка — без `resume()`
         // хоста. Поновлення токенів затримано, тож відмови каналів у кейсі
         // немає і `purge` дає лише знімок
         it("a membership deleted under a live subscription: the user signal re-reads the snapshot and the rows of the scope go without resume()", async () => {

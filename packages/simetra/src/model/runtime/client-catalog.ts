@@ -16,7 +16,7 @@ export const clientCatalogSchema = z
     format: z.literal(1),
     snapshotHash: z.string(),
     provider: z.enum(DATABASE_PROVIDERS),
-    /** Проєкт має функції прав: без прапорця клієнт не шле `rights` (Р6). */
+    /** Проєкт має функції прав: без прапорця клієнт не шле `rights` (П4-B §3). */
     rightsSnapshot: z.literal(true).optional(),
     /** Є вид скоупу із запрошеннями: клієнт показує видачу й прийняття. */
     invitations: z.literal(true).optional(),

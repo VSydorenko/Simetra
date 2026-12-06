@@ -124,7 +124,7 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
       unit(grant)
     ),
   ])
-  // Сигнали прав (Р8): `EXECUTE` нікому — їх кличе лише definer-тригер
+  // Сигнали прав (П4-B §8.2): `EXECUTE` нікому — їх кличе лише definer-тригер
   // сигналу прав від власника; грант дав би будь-якій ролі підробити сигнал.
   const rightsSenders = [
     {
@@ -456,7 +456,7 @@ function invalidateFunction(): string {
   )
 }
 
-/** Відмова форми сигналу прав (Р8): `22023` — недійсне значення аргументу. */
+/** Відмова форми сигналу прав (П4-B §8.2): `22023` — недійсне значення аргументу. */
 function invalidArgument(message: string): string {
   return `    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = ${sqlLiteral(message)};`
 }
@@ -473,7 +473,7 @@ function rightsOutboxInsert(channel: string): string {
 }
 
 /**
- * `simetra.signal_rights(p_scope_kind, p_scope)` (П4-B §8.2, Р8): сигнал
+ * `simetra.signal_rights(p_scope_kind, p_scope)` (П4-B §8.2): сигнал
  * прав скоупу чи глобальний (обидва нулі). Кличе лише тригер від власника,
  * для якого outbox без `FORCE` політики не судить, тож форму перевіряє сама
  * функція — кожне правило окремо. Режим злиття сигналів прав не гасить.
@@ -506,7 +506,7 @@ function rightsFunction(): string {
 }
 
 /**
- * `simetra.signal_user_rights(p_user)` (П4-B §8.2, Р8): сигнал прав одного
+ * `simetra.signal_user_rights(p_user)` (П4-B §8.2): сигнал прав одного
  * користувача; форма — як у `signal_rights`, у самій функції.
  */
 function userRightsFunction(): string {
