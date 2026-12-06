@@ -1872,6 +1872,43 @@ describe("the first snapshot (Р5а)", () => {
     expect(fake.requests).toEqual([16, 2, 16, 1])
   })
 
+  // Ціль `include` прийшла тією самою відповіддю, що й об'єкт частини: перший
+  // знімок звужує й її об'єкт.
+  it("hides the include targets a part answered before the first snapshot", async () => {
+    const { core, fake } = harness({ objects: [task, orgR] })
+    grant(
+      fake,
+      snapshotOf([
+        readRow(S, { object: "organization" }),
+        readRow(T, { object: "organization" }),
+      ])
+    )
+    fake.rightsError = { code: "command.unavailable" }
+    fake.insert(ORG, { ref: S })
+    seed(fake, 1, 1)
+    const list = core.view({ kind: "full", object: TASK, include: ["org"] })
+    watch(list)
+    await settle()
+    expect(core.rights()).toBeUndefined()
+    fake.rightsError = undefined
+    fake.hold = (read) => read.object === TASK || read.object === ORG
+    core.requestRights()
+    await settle()
+    expect(core.rights()).toBeDefined()
+    const target = () => {
+      const row = list.getSnapshot().rows[0]
+      return row === undefined || row.state === "removed"
+        ? undefined
+        : row.refs?.org
+    }
+    expect(target()).toMatchObject({ key: S, hidden: true })
+    fake.hold = undefined
+    fake.deliverAll()
+    await settle()
+    expect(target()).toMatchObject({ key: S, state: "synced" })
+    expect(target()).not.toHaveProperty("hidden")
+  })
+
   it("re-reads nothing when the first packet is one request", async () => {
     const { core, fake } = harness()
     seed(fake, 1, 3)

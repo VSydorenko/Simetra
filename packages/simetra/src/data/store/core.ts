@@ -1074,7 +1074,9 @@ export function createCore(options: {
           requestOf(item) === firstRights.request)
       )
         return
-      names.add(`${part.query.object.kind}.${part.query.object.name}`)
+      // Об'єкт частини й цілі її `include`: рядки цілей принесла та сама
+      // відповідь.
+      for (const name of writesOf([part])) names.add(name)
     })
     if (names.size === 0) return
     if (firstRights === undefined || rights === undefined) {

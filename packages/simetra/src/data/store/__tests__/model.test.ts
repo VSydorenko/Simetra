@@ -1801,13 +1801,22 @@ async function runModelOn(
         if (grantDenies(g, object, scope))
           rightsBarrier.set(pairKey(object, scope), at)
     // Звужений об'єкт: значення — лише з читання, що надійшло на сервер після
-    // заміни (Р-B62-2, Р-B62-3). Перший знімок порівняти нема з чим.
+    // заміни (Р-B62-2, Р-B62-3).
     // Бар'єр — мить початку проходу: перечитування, яке прохід сам запустив,
     // уже після звуження.
     if (!first && appliedGrant !== undefined)
       for (const object of [TASK, ORG])
         if (narrowedBy(appliedGrant, g, object))
           narrowBarrier.set(object, passStart)
+    // Перший знімок порівняти нема з чим: він звужує об'єкти читань, що
+    // осіли до нього іншим запитом, ніж частина `rights` (Р-B62-4).
+    if (first) {
+      const rightsRequest = fake.rightsLog.at(-1)?.request
+      for (const list of deliveries.values())
+        for (const d of list)
+          if (fake.log[d.index]?.request !== rightsRequest)
+            narrowBarrier.set(d.object, passStart)
+    }
     appliedGrant = g
     for (const [key, scope] of capturedScopes) {
       const [object] = key.split("\u0000") as [ObjectName]
@@ -2211,6 +2220,15 @@ async function runModelOn(
         }
         wasRemoved.delete(id(name, k))
         const values = visibleRow(e)
+        // Рядок забороненої пари прибирає прохід (`purge`), а не ховає (І6):
+        // схований рядок такої пари в сховищі — теж пропущений purge.
+        if (
+          values === undefined &&
+          e.removed === undefined &&
+          e.row !== undefined &&
+          deniedRow(name, k, e.version)
+        )
+          fail(label, `${at}: stored hidden, ${deniedHow(name, k, e.version)}`)
         if (values !== undefined) {
           const hidden = hideBarrier.get(id(name, k))
           if (hidden !== undefined && !deliveredSince(name, k, hidden))
@@ -6287,10 +6305,7 @@ const SIGNAL_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
 // звуження (Р-B62-2, Р-B62-4) ховає рядки забороненої пари, яких прохід пар не
 // прибрав, тож дефект видно лише на заміні чи першому знімку, що зрізу об'єкта
 // не змінює чи його не звужує.
-const RIGHTS_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
-  "rights-pass-by-diff": 16,
-  "rights-first-no-pass": 24,
-}
+const RIGHTS_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {}
 
 // Дефекти правила втрати доступу (B5b-2): їх ловлять прогони зі знімком прав.
 const RIGHTS_DEFECTS: readonly DefectFlag[] = [
