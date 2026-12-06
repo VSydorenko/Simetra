@@ -729,7 +729,7 @@ describe("numbering counter and registry in Postgres", () => {
       "registry: the key column is gone",
       "number_registry",
       "AFTER INSERT",
-      "OBJ, NUM, 'String', '', 'UTC', 'code', '', '', 'key', 'false', 'u'",
+      "OBJ, NUM, 'String', '', 'UTC', 'code', '', '', 'key', 'false', 'u', 'text'",
       "key",
     ],
   ])(

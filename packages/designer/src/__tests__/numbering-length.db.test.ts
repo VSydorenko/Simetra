@@ -14,7 +14,6 @@ import {
   metaFiles,
   numerator,
   project as projectFile,
-  testDatabaseUrl,
   testProvider,
   uuid,
 } from "../../../simetra/test/support"
@@ -30,8 +29,6 @@ import { inTarget, query } from "./support/db"
 const SIMETRA = resolve(__dirname, "../../../simetra")
 const ENV = "SIMETRA_DATABASE_URL"
 const scope: EngineScope = { schemas: ["app"], provider: testProvider() }
-const stack = { url: testDatabaseUrl() }
-void stack
 
 const EMPTY = "select 1;"
 
@@ -64,7 +61,7 @@ async function writeMetadata(
 }
 
 async function newProject(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "simetra-numbering-steps-"))
+  const root = await mkdtemp(join(tmpdir(), "simetra-numbering-length-"))
   await mkdir(join(root, "node_modules"))
   await symlink(SIMETRA, join(root, "node_modules", "simetra"), "dir")
   disposers.push(() => rm(root, { recursive: true }))

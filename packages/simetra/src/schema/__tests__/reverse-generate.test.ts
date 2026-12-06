@@ -2267,7 +2267,7 @@ describe("reverseGenerate", () => {
     // пасують таблиці. Двійник з іншою функцією чи подією — власний тригер
     // таблиці й іде в теку.
     const ARGS =
-      "'00000000-0000-4000-8000-0000000c0001', '00000000-0000-4000-8000-0000000c0002', 'String', '', 'UTC', 'number', '', '', 'id', 'false', 'invoice_number_unique'"
+      "'00000000-0000-4000-8000-0000000c0001', '00000000-0000-4000-8000-0000000c0002', 'String', '', 'UTC', 'number', '', '', 'id', 'false', 'invoice_number_unique', 'text'"
     const columns: CatalogColumn[] = [
       idColumn,
       { name: "number", type: "text", notNull: false },
