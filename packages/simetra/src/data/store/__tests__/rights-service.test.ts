@@ -285,6 +285,24 @@ describe("the interest of a can holder (Р-B62-10)", () => {
     expect(h.fake.rightsReads).toEqual([undefined])
   })
 
+  // Бюджет запитів (Рд39): утримувач поруч із першим читанням даних не додає
+  // ні запиту, ні частини — порядок підписки й вигляду не важить.
+  it.each([
+    ["view, then holder", true],
+    ["holder, then view", false],
+  ])("%s in one tick: the packet of a view alone", async (_, viewFirst) => {
+    const alone = build()
+    watch(alone.core.view(list))
+    await settle()
+    const h = build()
+    if (viewFirst) watch(h.core.view(list))
+    h.core.onRightsChange(() => {})
+    if (!viewFirst) watch(h.core.view(list))
+    await settle()
+    expect(h.fake.requests).toEqual(alone.fake.requests)
+    expect(h.fake.rightsReads).toEqual([undefined])
+  })
+
   it("a holder with a snapshot sets no requirement", async () => {
     const h = build()
     h.core.requestRights()
@@ -319,6 +337,23 @@ describe("the service parts of endHydration", () => {
     await settle()
     expect(h.fake.rightsReads).toEqual([undefined])
     // `version`, `rights` і перечитування виду.
+    expect(h.fake.requests).toEqual([3])
+  })
+
+  it("a can holder subscribed before endHydration adds no request", async () => {
+    const source = setup()
+    seed(source.fake, 1, 4)
+    watch(source.core.view(list))
+    await settle()
+    const snapshot = JSON.parse(JSON.stringify(source.core.dehydrate()))
+
+    const h = build()
+    h.core.hydrate(snapshot)
+    watch(h.core.view(list))
+    h.core.onRightsChange(() => {})
+    h.core.endHydration()
+    await settle()
+    expect(h.fake.rightsReads).toEqual([undefined])
     expect(h.fake.requests).toEqual([3])
   })
 })
