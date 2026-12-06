@@ -1007,13 +1007,19 @@ describe("the rights part of SSR", () => {
       .filter((r) => r.request === from)
       .reduce((sum, r) => sum + jsonBytes(r.response), 0)
 
-  it("the first packet of the server core carries rights without known; the snapshot has no rights data", async () => {
+  it("the first packet of the server core carries rights without known; the snapshot carries them only under rights (§6.6)", async () => {
     const { fake, snapshot } = await serverSnapshot()
     expect(fake.rightsReads).toEqual([undefined])
     // Частина `rights` і читання одного пакета.
     expect(fake.requests).toEqual([5])
     expect(snapshot.subsets.length).toBeGreaterThan(0)
-    const text = JSON.stringify(snapshot)
+    // Знімок, з яким сервер рендерив, — для `useCan` першого кадру (§9.2).
+    expect(snapshot.rights).toEqual({
+      rightsVersion: fake.rightsVersion,
+      snapshot: fake.rightsSnapshot,
+    })
+    const data = { ...snapshot, rights: undefined }
+    const text = JSON.stringify(data)
     for (const sentinel of [
       USER,
       "scopeSets",
@@ -1023,8 +1029,9 @@ describe("the rights part of SSR", () => {
       expect(text).not.toContain(sentinel)
   })
 
-  it("rights did not change: one request, version and rights without known and the re-reads with known, within the SSR row of spec §12", async () => {
+  it("rights did not change: one request, version and rights with the known of the snapshot and the re-reads with known, within the SSR row of spec §12", async () => {
     const { fake, snapshot } = await serverSnapshot()
+    const rendered = fake.rightsVersion
     const next = coreOver(fake, {}, true)
     next.core.hydrate(snapshot)
     const handles = [keysView(1, 2), keysView(3), card(1), card(3)].map(
@@ -1038,7 +1045,7 @@ describe("the rights part of SSR", () => {
     expect(fake.requests[from]).toBe(6)
     expect(next.versions.calls).toBe(1)
     expect(fake.rightsLog.filter((r) => r.request === from)).toMatchObject([
-      { known: undefined },
+      { known: rendered },
     ])
     const reads = fake.log.filter((r) => r.request === from)
     expect(reads).toHaveLength(4)
@@ -1058,6 +1065,7 @@ describe("the rights part of SSR", () => {
 
   it("rights changed between render and reconcile: the lost pair is purged access-changed in that same request", async () => {
     const { fake, snapshot } = await serverSnapshot()
+    const rendered = fake.rightsVersion
     grant(fake, snapshotOf([readRow(T)]))
     fake.setVisibleScopes([T])
     const next = coreOver(fake, {}, true)
@@ -1070,10 +1078,12 @@ describe("the rights part of SSR", () => {
     next.core.endHydration()
     await settle()
     // Втрата пари й причина — у відповіді того самого пакета: version,
-    // rights без known і два читання; другої частини `rights` немає.
-    expect(fake.requests).toHaveLength(from + 1)
-    expect(fake.requests[from]).toBe(6)
-    expect(fake.rightsReads).toEqual([undefined, undefined])
+    // rights з known знімка рендера й читання; другої частини `rights`
+    // немає. Заміна знімка гідратації звужує задачі (§6.2 правило 4):
+    // читання того самого пакета надгробок відкидає, тримачі пари, що
+    // лишилась, перечитуються — названа ціна звуження.
+    expect(fake.requests.slice(from)).toEqual([6, 3, 1])
+    expect(fake.rightsReads).toEqual([undefined, rendered])
     expect(lost.getSnapshot()).toMatchObject({
       status: "purged",
       reason: "access-changed",
@@ -1085,7 +1095,7 @@ describe("the rights part of SSR", () => {
     })
   })
 
-  it("an extent narrowed inside an allowed pair: the row goes removed from the re-read of the same request", async () => {
+  it("an extent narrowed inside an allowed pair: the row goes removed from the re-read", async () => {
     const { fake, snapshot } = await serverSnapshot()
     grant(fake, snapshotOf([readRow(S, { extent: "own" }), readRow(T)]))
     fake.remove(TASK, key(2))
@@ -1096,7 +1106,8 @@ describe("the rights part of SSR", () => {
     const from = fake.requests.length
     next.core.endHydration()
     await settle()
-    expect(fake.requests).toHaveLength(from + 1)
+    // Звуження обсягу після рендера — та сама ціна, що й вище.
+    expect(fake.requests.slice(from)).toEqual([6, 5, 1])
     const rows = view.getSnapshot().rows
     expect(view.getSnapshot().status).toBe("ready")
     expect(rows[0]).toMatchObject({ key: key(1), state: "synced" })

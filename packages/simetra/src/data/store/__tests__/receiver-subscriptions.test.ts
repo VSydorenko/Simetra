@@ -586,8 +586,8 @@ describe("the runtime with a rights snapshot over a fake server", () => {
     expect(transport.subscribesAfterClose()).toBe(0)
   })
 
-  it("subscribes the channel of a hydrated view once the reconciliation brings the snapshot", async () => {
-    const { make } = world()
+  it("subscribes the channels of a hydrated view from the rights snapshot of the render (§6.6)", async () => {
+    const { fake, make } = world()
     const server = make()
     runtimeHandleOf(server.runtime)
       .core.view(list(key(1)))
@@ -601,10 +601,16 @@ describe("the runtime with a rights snapshot over a fake server", () => {
       .core.view(list(key(1)))
       .subscribe(() => {})
     await settle()
-    // Знімка прав ще немає: гідрація його не несе, каналів теж.
-    expect(client.transport.subscribed().size).toBe(0)
+    // Знімок рендера приходить із гідратацією: канали — одразу, без читання.
+    expect([...client.transport.subscribed().keys()]).toEqual([
+      ...rightsOf(S),
+      taskChannel(S),
+    ])
+    expect(fake.rightsReads).toEqual([undefined])
     client.runtime.endHydration()
     await settle()
+    // Звірка підтверджує той самий знімок `known`; канали не змінюються.
+    expect(fake.rightsReads).toEqual([undefined, V1])
     expect([...client.transport.subscribed().keys()]).toEqual([
       ...rightsOf(S),
       taskChannel(S),

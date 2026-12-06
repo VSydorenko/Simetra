@@ -399,6 +399,15 @@ export interface CoreSnapshot {
   readonly objects: Readonly<Record<ObjectName, ObjectSnapshot>>
   readonly sections: Readonly<Record<ObjectName, readonly SectionSnapshot[]>>
   readonly subsets: readonly SubsetSnapshot[]
+  /**
+   * The rights snapshot the server rendered with (P4-B spec §6.6, §9.2), so
+   * `useCan` answers the same in the HTML and the first client frame. Only
+   * the user's own facts; absent when the server held none.
+   */
+  readonly rights?: {
+    readonly rightsVersion: string
+    readonly snapshot: RightsSnapshot
+  }
 }
 
 /** A generation token: async branches write only while it is valid. */

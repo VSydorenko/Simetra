@@ -19,7 +19,13 @@ import {
 } from "./overlay"
 import { createSectionStore } from "./section-store"
 import { createSession, type Scope } from "./session"
-import { applySnapshot, dehydrate, parseSnapshot, type SsrContext } from "./ssr"
+import {
+  applySnapshot,
+  dehydrate,
+  parseRightsPart,
+  parseSnapshot,
+  type SsrContext,
+} from "./ssr"
 import { createRowViews, purgedSnapshot } from "./snapshot"
 import { createBatcher } from "./batcher"
 import {
@@ -1241,6 +1247,28 @@ export function createCore(options: {
     notifyRights()
     receiver?.snapshotReplaced()
     return "applied"
+  }
+
+  // Знімок прав із SSR-знімка (§6.6): той, з яким сервер прочитав рядки
+  // знімка, тож порівнювати їх нема з чим — як перший знімок без звуження.
+  // Звірка після гідратації шле частину `rights` з його `known`.
+  function hydrateRights(sent: {
+    rightsVersion: string
+    snapshot: RightsState["snapshot"]
+  }) {
+    const next: RightsState = {
+      ...sent,
+      rightsEpoch: session.epochs.next(),
+      appliedEpoch: session.epochs.next(),
+    }
+    rights = next
+    firstRights = { appliedEpoch: next.appliedEpoch, request: undefined }
+    beforeFirst.clear()
+    if (!defects.has("rights-no-barrier"))
+      session.epochs.setBarrier(barrierOf(next))
+    // Сповіщення — на flush `commit` гідратації, поза ним.
+    rightsChanged = true
+    receiver?.snapshotReplaced()
   }
 
   // Зняття винятку R (§6.2 правило 4): застосована відповідь частини
@@ -2813,14 +2841,42 @@ export function createCore(options: {
       // журнал мутацій у знімок не переходить.
       if (overlay.size() > 0)
         throw new TypeError("the journal of mutations is not empty")
-      return dehydrate(ssr)
+      // Знімок прав, з яким сервер рендерив (§6.6): `useCan` у HTML і в
+      // першому кадрі клієнта судить той самий.
+      const snapshot = dehydrate(ssr)
+      return rights === undefined
+        ? snapshot
+        : {
+            ...snapshot,
+            rights: {
+              rightsVersion: rights.rightsVersion,
+              snapshot: rights.snapshot,
+            },
+          }
     },
     hydrate(snapshot) {
       if (gate.closed()) return
       if (hydration !== "none" || [...registry.subsets()].length > 0)
         throw new TypeError("the core is hydrated or already holds views")
       const parsed = parseSnapshot(ssr, snapshot)
+      // Без `rightsSnapshot` у каталозі ядро прав не читає й не застосовує
+      // (1-Р6): частину прав знімка воно лише перевіряє на форму.
+      const parsedRights = parseRightsPart(snapshot.rights)
+      const sent = rightsEnabled ? parsedRights : undefined
+      // Знімок прав іншого користувача, ніж той, що ядро вже тримає (Р7), —
+      // відмова всього знімка: ні даних, ні прав.
+      if (
+        sent !== undefined &&
+        rights !== undefined &&
+        rights.snapshot.userId !== null &&
+        sent.snapshot.userId !== null &&
+        rights.snapshot.userId !== sent.snapshot.userId
+      )
+        throw new TypeError("the rights snapshot names another user")
       hydration = "hydrated"
+      // Знімок рендера — перший знімок сесії клієнта (Р5а), якщо свого ще
+      // немає: свій того самого користувача новіший і лишається.
+      if (sent !== undefined && rights === undefined) hydrateRights(sent)
       session.commit(
         (scope) => {
           try {

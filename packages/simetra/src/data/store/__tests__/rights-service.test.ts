@@ -340,6 +340,67 @@ describe("the service parts of endHydration", () => {
     expect(h.fake.requests).toEqual([3])
   })
 
+  /** A server core with rights and a ready view, dehydrated as JSON. */
+  const rendered = async (snapshot: RightsSnapshot = SNAPSHOT) => {
+    const server = build()
+    server.fake.rightsSnapshot = snapshot
+    watch(server.core.view(list))
+    await settle()
+    expect(server.core.rights()?.snapshot).toEqual(snapshot)
+    return JSON.parse(JSON.stringify(server.core.dehydrate()))
+  }
+
+  it("the rights snapshot the server rendered with hydrates; the check sends it as known (§6.6)", async () => {
+    const snapshot = await rendered()
+    expect(snapshot.rights).toEqual({ rightsVersion: V1, snapshot: SNAPSHOT })
+    const h = build()
+    let calls = 0
+    h.core.onRightsChange(() => calls++)
+    h.core.hydrate(snapshot)
+    expect(h.core.rights()).toMatchObject({
+      snapshot: SNAPSHOT,
+      rightsVersion: V1,
+    })
+    expect(calls).toBe(1)
+    watch(h.core.view(list))
+    h.core.endHydration()
+    await settle()
+    expect(h.fake.rightsReads).toEqual([V1])
+    expect(h.fake.requests).toEqual([3])
+  })
+
+  it("a snapshot of another user than the held one is refused whole: no rows, no rights (Р7)", async () => {
+    const snapshot = await rendered({
+      ...SNAPSHOT,
+      userId: "00000000-0000-4000-8000-0000000000a2",
+    })
+    const h = build()
+    h.core.requestRights()
+    await settle()
+    const held = h.core.rights()
+    expect(() => h.core.hydrate(snapshot)).toThrow(TypeError)
+    expect(h.core.rights()).toBe(held)
+    expect(h.inspect.rowCount()).toBe(0)
+  })
+
+  it("a core without rightsSnapshot takes the rows and ignores the rights part", async () => {
+    const snapshot = await rendered()
+    const h = setup({ mode: "auto" })
+    h.core.hydrate(snapshot)
+    expect(h.core.rights()).toBeUndefined()
+    expect(h.inspect.rowCount()).toBeGreaterThan(0)
+  })
+
+  it("a malformed rights part is refused whole", async () => {
+    const snapshot = await rendered()
+    const h = build()
+    expect(() =>
+      h.core.hydrate({ ...snapshot, rights: { rightsVersion: V1 } })
+    ).toThrow(TypeError)
+    expect(h.core.rights()).toBeUndefined()
+    expect(h.inspect.rowCount()).toBe(0)
+  })
+
   it("a can holder subscribed before endHydration adds no request", async () => {
     const source = setup()
     seed(source.fake, 1, 4)

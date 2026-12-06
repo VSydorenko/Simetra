@@ -2,6 +2,7 @@
 import { act, cleanup, render } from "@testing-library/react"
 import { Component, StrictMode, createElement, type ReactNode } from "react"
 import { renderToString } from "react-dom/server"
+import { hydrateRoot } from "react-dom/client"
 import type {
   DataTransport,
   RightsRow,
@@ -976,6 +977,73 @@ describe("useCan", () => {
       })
     )
     expect(html).toBe("true")
+  })
+
+  it("dehydrate → hydrate: the client answers as the HTML, with no commit after the hydration (§6.6)", async () => {
+    const server = rightsRuntime()
+    server.core.requestRights()
+    await settle()
+    const Answer = () => String(useCan("read", TASK, { scope: S }))
+    const html = renderToString(
+      createElement(DataRuntimeProvider, {
+        holder: createRuntimeHolder(server.runtime),
+        children: createElement(Answer),
+      })
+    )
+    expect(html).toBe("true")
+    const snapshot = JSON.parse(JSON.stringify(server.runtime.dehydrate()))
+
+    const client = rightsRuntime()
+    client.fake.rightsSnapshot = server.fake.rightsSnapshot!
+    client.fake.rightsVersion = server.fake.rightsVersion!
+    client.runtime.hydrate(snapshot)
+    const frames: string[] = []
+    const Probe = () => {
+      const answer = String(useCan("read", TASK, { scope: S }))
+      frames.push(answer)
+      return answer
+    }
+    const container = document.createElement("div")
+    container.innerHTML = html
+    const errors: unknown[] = []
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    await act(async () => {
+      root = hydrateRoot(
+        container,
+        createElement(DataRuntimeProvider, {
+          holder: createRuntimeHolder(client.runtime),
+          children: createElement(Probe),
+        }),
+        { onRecoverableError: (error) => errors.push(error) }
+      )
+      await settle()
+    })
+    await act(async () => {
+      client.runtime.endHydration()
+      await settle()
+    })
+    expect(errors).toEqual([])
+    expect(frames).toEqual(["true"])
+    expect(container.textContent).toBe("true")
+    // Звірка підтвердила той самий знімок `known`, без заміни.
+    expect(client.fake.rightsReads).toEqual([server.fake.rightsVersion])
+    act(() => root!.unmount())
+  })
+
+  it("a snapshot of another subject brings no rights into the runtime", async () => {
+    const server = rightsRuntime()
+    server.core.requestRights()
+    await settle()
+    const snapshot = JSON.parse(JSON.stringify(server.runtime.dehydrate()))
+    const client = rightsRuntime()
+    expect(() =>
+      client.runtime.hydrate({
+        ...snapshot,
+        meta: { subject: "another-user" },
+      })
+    ).toThrow(TypeError)
+    expect(client.runtime.can("read", TASK, { scope: S })).toBe("unknown")
+    expect(client.core.rights()).toBeUndefined()
   })
 
   it("unknown once the runtime is disposed, and without a runtime in the holder", async () => {

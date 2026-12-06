@@ -1,3 +1,4 @@
+import { rightsValueSchema, type RightsSnapshot } from "simetra/model"
 import type { Defects } from "./defects"
 import { heldEpoch } from "./epoch"
 import type { Form, ObjectState } from "./forms"
@@ -335,6 +336,23 @@ function parseLower(raw: unknown): WindowLower {
 }
 
 /** A snapshot checked and resolved; nothing of the core is touched until it exists. */
+/**
+ * Частина прав знімка (§6.6): та сама сувора схема, що й відповідь частини
+ * `rights`, і обов'язковий `snapshot` — без нього знімка прав немає.
+ */
+export function parseRightsPart(
+  raw: unknown
+): { rightsVersion: string; snapshot: RightsSnapshot } | undefined {
+  if (raw === undefined) return undefined
+  const parsed = rightsValueSchema.safeParse(raw)
+  if (!parsed.success || parsed.data.snapshot === undefined)
+    return bad("rights")
+  return {
+    rightsVersion: parsed.data.rightsVersion,
+    snapshot: parsed.data.snapshot,
+  }
+}
+
 export interface ParsedSnapshot {
   readonly rows: readonly (readonly [object: ObjectState, row: RestoredRow])[]
   readonly sections: readonly {
