@@ -104,14 +104,21 @@ export interface UpdateOptions {
    * Without it — the explicit draft mode — every given field is sent too;
    * the cells are only those inherited from earlier queued mutations of the
    * key, and the attempt sends the row version only when every sent field
-   * has such a cell checked against the row, otherwise `expectedVersion`.
+   * has such a cell checked against the row, otherwise the version the
+   * server answered for the write of the nearest live predecessor that
+   * settled `ok` (§7.1 «Черга ключа»), and without one `expectedVersion`.
    */
   readonly baseValues?: Values
 }
 
 /** The options of `markDeletion` (P4-B spec §7.1): the version path only. */
 export interface MarkDeletionOptions {
-  /** The confirmed version of the key the mark is based on. */
+  /**
+   * The confirmed version of the key the mark is based on. Behind a live
+   * predecessor in the key queue the mark sends the version the server
+   * answered for the write of the nearest one that settled `ok` (§7.1
+   * «Черга ключа»).
+   */
   readonly expectedVersion: number
 }
 
@@ -177,7 +184,8 @@ export interface Overlay {
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
    * Starts a `markDeletion` with the `await` policy (P4-B spec §7.1): by id
-   * and version, no cells (the version path only). It always sends a `run`,
+   * and version, no cells (the version path only); behind a live
+   * predecessor in the key queue the version comes from it, as a cell does. It always sends a `run`,
    * even when the mark equals the current value, and settles `ok` only from
    * the server's answer to it; it goes through the key queue and the write
    * admission like `update`, and a failed one is replaced only by another
@@ -352,8 +360,12 @@ interface JournalEntry {
   values: Values | undefined
   /** The caller's `baseValues`. */
   readonly baseValues: Values | undefined
-  /** The version the caller based the edit on. */
-  readonly expectedVersion: number
+  /**
+   * The version the attempt sends without a checked cell: the caller's, or —
+   * fixed at the first start — the version of the confirmed row of the
+   * nearest live predecessor in the key queue (§7.1 «Черга ключа»).
+   */
+  expectedVersion: number
   /**
    * The base cells of the sent fields (§7.1 «База — клітинки й версія»):
    * the value of the nearest live predecessor in the key queue that carries
@@ -365,6 +377,12 @@ interface JournalEntry {
    * nearest first: its cells come from them until it starts.
    */
   before: readonly JournalEntry[]
+  /**
+   * The version the server answered for its committed write — the row of the
+   * `run` answer, else its change (§7.1 «Черга ключа»): a successor of the
+   * version path sends it.
+   */
+  writtenVersion: number | undefined
   /** Cancelled by the user: a successor's cell no longer comes from it (K1). */
   cancelled: boolean
   /** The caller gave `baseValues`: `expectedValues` on the wire, one retry. */
@@ -1301,6 +1319,16 @@ export function createOverlay(deps: {
     }
     const o = objectOf(entry.object)
     const row = result.rows[0]
+    const change = result.changes.find(
+      (c) =>
+        c.object.kind === o.ref.kind &&
+        c.object.name === o.ref.name &&
+        sameKey(c.id, entry.key)
+    )
+    // Версія власного запису — з відповіді сервера, а не з рядка сховища:
+    // ключ без власника рядка не пише, а перечитування могло принести чужий
+    // новіший рядок, який наступник шляху версії перекрив би (§7.1).
+    entry.writtenVersion = row?.version ?? change?.version
     const prior = storedValues(entry)
     // Рядок `run` — без лінивих колонок (§4.5): змінене ліниве поле він не
     // підтверджує, тож власник отримує його з форми картки до осідання.
@@ -1374,12 +1402,6 @@ export function createOverlay(deps: {
       }
       if (form === undefined) return
     }
-    const change = result.changes.find(
-      (c) =>
-        c.object.kind === o.ref.kind &&
-        c.object.name === o.ref.name &&
-        sameKey(c.id, entry.key)
-    )
     const version = row?.version ?? change?.version ?? attempt.version + 1
     reread(entry, attempt, form, { version, epoch: result.epoch }, prior)
   }
@@ -1623,6 +1645,7 @@ export function createOverlay(deps: {
     entry.attempt = attempt
     entry.statuses.clear()
     entry.error = undefined
+    inherit(entry)
     // Старт звіряє клітинки: перерахунку бази від попередників (скасування)
     // вони вже не потребують, а запис не тримає попередників у пам'яті.
     entry.before = []
@@ -1653,6 +1676,26 @@ export function createOverlay(deps: {
       return
     }
     proceed(entry, attempt, base, admitted)
+  }
+
+  /**
+   * The version of the version path (§7.1 «Черга ключа»), like the cell
+   * («успадкування»): a mutation without `baseValues` that had a live
+   * predecessor at the call takes the version of the confirmed row of the
+   * nearest one not cancelled, once it settled `ok`; a predecessor refused
+   * or without a confirmed row gives none — the caller's version, which the
+   * server judges.
+   */
+  function inherit(entry: JournalEntry) {
+    // З `baseValues` версію дає звірка клітинок, у дельти — `ownerVersion`.
+    if (entry.based || entry.delta !== undefined) return
+    const nearest = entry.before.find(
+      (p) => !p.cancelled && p.values !== undefined
+    )
+    // Версія викликача позаду власного осілого запису дала б `conflict` між
+    // своїми правками; повтор (`retry`) бере ту саму версію, як і клітинки.
+    if (nearest?.writtenVersion !== undefined)
+      entry.expectedVersion = nearest.writtenVersion
   }
 
   /**
@@ -1927,6 +1970,8 @@ export function createOverlay(deps: {
     result: Extract<CoreRunResult, { ok: true }>
   ) {
     const row = result.rows[0]
+    // Версія шапки, яку записала дельта (§7.1 «Черга ключа»).
+    entry.writtenVersion = row?.version
     const prior = storedValues(entry)
     const ran = commit((writer) => {
       const skipped =
@@ -2289,6 +2334,7 @@ export function createOverlay(deps: {
         // Версію дельти дає `ownerVersion` підтвердженої ТЧ на старті.
         expectedVersion: 0,
         cells,
+        writtenVersion: undefined,
         cancelled: false,
         state,
         error: undefined,
@@ -2368,6 +2414,7 @@ export function createOverlay(deps: {
           ...base,
           expectedVersion,
           cells,
+          writtenVersion: undefined,
           cancelled: false,
           state,
           error: undefined,
@@ -2439,6 +2486,7 @@ export function createOverlay(deps: {
         // Версії в рядка ще немає: `create` її не шле.
         expectedVersion: 0,
         cells: new Map(),
+        writtenVersion: undefined,
         cancelled: false,
         state: "pending",
         error: undefined,
@@ -2494,9 +2542,11 @@ export function createOverlay(deps: {
           delta: undefined,
           baseValues: undefined,
           based: false,
-          before: [],
+          // Позначка клітинок не дає, але версію успадковує (§7.1).
+          before: liveBefore(object, key),
           expectedVersion,
           cells: new Map(),
+          writtenVersion: undefined,
           cancelled: false,
           state,
           error: undefined,

@@ -991,6 +991,22 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
+   * Версія шляху версії позаду власного попередника (§7.1 «Черга ключа»,
+   * так само, як клітинка): найближчий попередник виклику, не скасований до
+   * його старту, що осів `ok`, — версія його підтвердженого рядка. Немає
+   * такого (попередника нема, він відмовлений чи без відповіді) —
+   * `undefined`: тоді версія викликача, і сервер судить її.
+   */
+  const inheritedVersion = (made: WriteCall): number | undefined => {
+    const nearest = made.before
+      .filter((p) => !made.recounted.has(p))
+      .sort((a, b) => b.seq - a.seq)[0]
+    if (nearest === undefined) return undefined
+    const settled = current(nearest)
+    return settled.result?.ok === true ? settled.runVersion : undefined
+  }
+
+  /**
    * Ж1 (другий `run`) і Ж2 (§7.1 «Хост чує `ok`…», «База — клітинки й
    * версія», «Конфлікт»): `run` несе дію й ключ виклику, рівно дані поля з
    * тими самими значеннями, навіть рівні базі; `expectedValues` — клітинки
@@ -1026,14 +1042,21 @@ export function createWriteModel(deps: WriteModelDeps) {
       flag(`Ж2: ${op.action} for a ${made.action} call`)
       return
     }
+    // Позаду власного осілого попередника версія викликача дала б
+    // `conflict` між своїми правками — він не чесний (§7.1 «Черга ключа»).
+    const inherited =
+      made.baseValues === undefined ? inheritedVersion(made) : undefined
     if (op.action === "markDeletion") {
-      // Позначка — за id і версією, без клітинок (§7.1): версія викликача й
-      // дана позначка, навіть рівна поточній.
+      // Позначка — за id і версією, без клітинок (§7.1): версія викликача чи
+      // успадкована й дана позначка, навіть рівна поточній.
       if (op.mark !== made.mark)
         flag(`Ж2: mark ${String(op.mark)}, the call gave ${String(made.mark)}`)
-      if (version !== made.expectedVersion)
+      const expected = inherited ?? made.expectedVersion
+      if (version !== expected)
         flag(
-          `Ж2: markDeletion at ${version}, the caller's ${made.expectedVersion}`
+          inherited === undefined
+            ? `Ж2: markDeletion at ${version}, the caller's ${made.expectedVersion}`
+            : `Ж2: markDeletion at ${version}, its own predecessor confirmed ${inherited}`
         )
       return
     }
@@ -1114,8 +1137,17 @@ export function createWriteModel(deps: WriteModelDeps) {
     }
     if (expected !== undefined)
       flag("Ж2: a call without baseValues sent expectedValues")
-    // Без `baseValues` — версія викликача, або версія рядка, з яким звірено
-    // успадковану клітинку кожного поля (§7.1, чернетка явного режиму).
+    // Без `baseValues` позаду власного осілого попередника — версія його
+    // підтвердженого рядка (§7.1 «Черга ключа»); інакше версія викликача,
+    // або версія рядка, з яким звірено успадковану клітинку кожного поля
+    // (§7.1, чернетка явного режиму).
+    if (inherited !== undefined) {
+      if (version !== inherited)
+        flag(
+          `Ж2: update at ${version}, its own predecessor confirmed ${inherited}`
+        )
+      return
+    }
     if (version === made.expectedVersion) return
     const checked =
       rowHolds &&

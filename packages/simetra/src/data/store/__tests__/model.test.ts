@@ -6447,6 +6447,41 @@ describe("the time budget of a property", () => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
+  // Задача 14 плану: позаду власного `update`, що осів `ok` на ключі, який
+  // права звузили (рядок відповіді не записано), наступник шляху версії
+  // слав версію викликача й діставав `conflict` між своїми правками (§7.1
+  // «Черга ключа»).
+  it("a version-path successor sends the version the server answered for its own predecessor", async () => {
+    const steps: Step[] = [
+      { t: "update", k: 3, lazy: false, base: 0 },
+      { t: "update", k: 3, lazy: false, base: 0 },
+      { t: "rights", what: "narrow", object: 0, scope: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "ahead", pick: 0, own: false },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "slow", v: 0 },
+      { t: "access", which: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "ahead", pick: 0, own: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "onMutation", pick: 0, what: "remove" },
+    ]
+    await modelRun(
+      runModel(
+        steps,
+        true,
+        "burial",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        { beforeWrite: false }
+      )
+    )
+  })
   // Р-ЖМ-8, знайдено в задачі 3, виправлено в задачі 13 плану: `run`
   // власного `create` летить, об'єкт стає `stale-client`, відповідь `ok` кладе
   // новий рядок першим у живе вікно. Позначка ховає значення всіх рядків
