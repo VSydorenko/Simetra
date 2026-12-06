@@ -1890,6 +1890,11 @@ async function runModelOn(
       for (const scope of SCOPES)
         if (grantDenies(g, object, scope))
           rightsBarrier.set(pairKey(object, scope), at)
+    // Прохід заміни прибирає заборонені пари, як `purge` скоупу: поля
+    // мутацій цього скоупу чи невідомого стерто (модель запису лише ширить
+    // прийнятні клітинки).
+    if (SCOPES.some((scope) => grantDenies(g, TASK, scope)))
+      writes.erase(() => true)
     // Звужений об'єкт: значення — лише з читання, що надійшло на сервер після
     // заміни (Р-B62-2, Р-B62-3).
     // Бар'єр — мить початку проходу: перечитування, яке прохід сам запустив,
