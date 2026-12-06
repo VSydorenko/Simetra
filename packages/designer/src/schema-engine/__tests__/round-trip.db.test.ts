@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { describe, expect, it } from "vitest"
+import { addElement, addElementInput, applyChanges } from "simetra/compiler"
 import { reverseGenerate } from "simetra/schema"
 import { PROVIDER_OWNER_ROLES } from "simetra/model"
 import {
@@ -16,6 +17,7 @@ import {
   describeModelPathInvariants,
 } from "./platform-content.support"
 import {
+  applicationTableKeys,
   deployedRoundTrip,
   engine,
   errors,
@@ -28,7 +30,8 @@ import {
   roundTripOf,
   schemaPath,
   scopeOf,
-  STOCK_TOTALS_REFUSALS,
+  kindsOfFiles,
+  tableKeysOfFiles,
   useRoundTrip,
   describeReferenceDomain,
 } from "./round-trip.support"
@@ -251,24 +254,138 @@ describeAdoptionFromScratch()
 describeModelPathInvariants()
 describeReferenceDomain()
 
+/**
+ * `movementQuery` з підлеглим регістром відомостей `Stock` замість регістра
+ * накопичення: предмет кейсу нижче — функції множини й рухи документа, а не
+ * вид регістра. Регістр накопичення приносить функції підсумків, з якими
+ * прийом з нуля відмовляє до промоції регістрів (#170, спека «Регістри» §5.1).
+ */
+function informationMovementQuery(): Map<string, string> {
+  const files = movementQuery(testProvider())
+  const accumulation = "accumulation-registers/Stock/Stock.meta.json"
+  const stock = JSON.parse(files.get(accumulation)!) as Record<string, unknown>
+  files.delete(accumulation)
+  delete stock.registerType
+  files.set(
+    "information-registers/Stock/Stock.meta.json",
+    JSON.stringify({
+      ...stock,
+      kind: "InformationRegister",
+      periodicity: "Month",
+      writeMode: "RecorderSubordinate",
+    })
+  )
+  const saleFile = "documents/Sale/Sale.meta.json"
+  const sale = JSON.parse(files.get(saleFile)!) as Record<string, unknown>
+  files.set(
+    saleFile,
+    JSON.stringify({
+      ...sale,
+      registerMovements: [{ kind: "InformationRegister", name: "Stock" }],
+    })
+  )
+  // Регістр відомостей не має виду руху: запит рухів без цієї колонки.
+  const movements = "documents/Sale/Sale.sql"
+  const sql = files.get(movements)!
+  const information = sql.replace(
+    "SELECT d.date, 'Expense', ",
+    "SELECT d.date, "
+  )
+  if (information === sql) throw new Error("movement query fixture changed")
+  files.set(movements, information)
+  return files
+}
+
 describe("adoption from scratch with named scope set functions", () => {
   // Після прийому `app.org_ids` кличуть дослівні політики кількох таблиць,
   // а її вивід — ключ кореня, не ключ таблиці політики: функцією політики
   // (§5.8) вона не стає, і прийом дає ще `sql.policy-helper-correlated`
-  // (`outputKey`). Фікстура має регістр залишків `Stock`: функція тригера
-  // підсумків пише `simetra.touched_keys`, тож прийом з нуля відмовляє
-  // `sql.command-context-write` і ремонту не має (спека «Регістри» §5.1).
-  // до #170: промоція регістрів повертає вид; тоді — чиста adoption, і теку
-  // знову лагодять дві мутації `add` видів `org` і `user` (Р8) до
-  // порожнього плану (Б5).
+  // (`outputKey`; відмови — у `deployedRoundTrip`). Теку прийому лагодять
+  // дві мутації `add` (Р8), записані тут буквально, без виведення
+  // `restoreScopeKinds` корпусу: вид скоупу `org` зі `scopes` — `app.org_ids`
+  // стає формою платформи й губить декларацію (`toPlatformForms`), потім вид
+  // `user` (`setFunction: user_ids`, зовнішній корінь фікстури; таблиць не
+  // має, тож `scopes` не потрібні) — так само для `app.user_ids`. Після них
+  // тека компілюється без помилок, а план проти бази порожній (Б5):
+  // `deployedRoundTrip` веде ланцюжок і застосування.
   it("movement query with named scope set functions: adoption reaches an empty plan through the add of scope kinds org and user", async () => {
-    await deployedRoundTrip(
-      movementQuery(testProvider()),
+    const { source, result, adopted } = await deployedRoundTrip(
+      informationMovementQuery(),
       new Map(),
       true,
-      undefined,
-      STOCK_TOTALS_REFUSALS
+      async (kept) => {
+        // Корінь `Organization` — сама таблиця виду без носія; решта — з FK на нього
+        const scopes: Record<string, { scope: string; scopeColumn?: string }> =
+          { Organization: { scope: "org" } }
+        for (const table of ["Item", "Sale", "SaleGoods", "Stock"]) {
+          scopes[table] = { scope: "org", scopeColumn: "orgId" }
+        }
+        const org = await addElement(
+          kept,
+          addElementInput.parse({
+            target: { kind: "Project" },
+            collection: "scopeKinds",
+            element: {
+              name: "org",
+              root: { object: { kind: "CustomTable", name: "Organization" } },
+              setFunction: { name: "org_ids" },
+            },
+            scopes,
+          }),
+          { schemaPath, newId: () => randomUUID() }
+        )
+        // `app.org_ids` стала формою платформи й декларації не має; лишається
+        // лише відмова класу ремонту для `app.user_ids` — її знімає наступний `add`
+        expect(
+          errors(org.diagnostics).map((d) => ({
+            code: d.code,
+            function: d.params?.function,
+          }))
+        ).toEqual([
+          { code: "sql.declaration-check-missing", function: "app.user_ids" },
+        ])
+        expect(org.written).toBe(true)
+        const withOrg = applyChanges(kept, org.changes)
+        const user = await addElement(
+          withOrg,
+          addElementInput.parse({
+            target: { kind: "Project" },
+            collection: "scopeKinds",
+            element: {
+              name: "user",
+              root: {
+                external: { schema: "auth", table: "users", column: "id" },
+              },
+              setFunction: { name: "user_ids" },
+            },
+          }),
+          { schemaPath, newId: () => randomUUID() }
+        )
+        expect(errors(user.diagnostics)).toEqual([])
+        expect(user.ok).toBe(true)
+        return applyChanges(withOrg, user.changes)
+      }
     )
+    // Таблиці платформної установки тека не описує — їх ставить платформа
+    expect(tableKeysOfFiles(adopted!, source.project.defaultSchema)).toEqual(
+      await applicationTableKeys(source)
+    )
+    expect(
+      kindsOfFiles(adopted!).filter(
+        (kind) => kind !== "CustomTable" && kind !== "PgEnum"
+      )
+    ).toEqual([])
+    // Б5: звірка в `compiledTrip` дає рівно втрачену механіку таблиць виду
+    // (відома втрата прийому з нуля), а функції множини й їхні гранти — форми
+    // платформи, які план не чіпає: ні дослівних грантів, ні декларацій
+    expect(
+      result!.comparison.plan.actions.filter((a) =>
+        /org_ids|user_ids/.test(a.sql)
+      )
+    ).toEqual([])
+    expect(
+      [...adopted!.keys()].filter((path) => path.endsWith(".functions.json"))
+    ).toEqual([])
   })
 })
 
