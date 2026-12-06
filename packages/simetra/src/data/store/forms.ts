@@ -32,7 +32,7 @@ export interface ObjectState {
   readonly rows: ObjectStore
   readonly sections: SectionStore
   /**
-   * Черга ключів хвоста (Р-SK3-9); поле присвоює лише результат переходу
+   * Черга ключів хвоста; поле присвоює лише результат переходу
    * `sync/key-queue.ts`. Порожнє, доки хвіст не планували й після закриття ядра.
    */
   keyQueue: KeyQueue | undefined

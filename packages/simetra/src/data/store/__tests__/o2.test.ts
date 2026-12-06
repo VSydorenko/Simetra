@@ -889,7 +889,7 @@ describe("O2 self-check", () => {
       )
     })
 
-    describe("«ціль відстала від шапки» і «шапка власника» (рядки 20, 22) ідуть лише з доказом свого виду (Р-SK3-13)", () => {
+    describe("«ціль відстала від шапки» і «шапка власника» (рядки 20, 22) ідуть лише з доказом свого виду", () => {
       const section: SyncTarget = {
         kind: "view",
         object: OBJECT,
@@ -990,7 +990,7 @@ describe("O2 self-check", () => {
         }
       )
 
-      describe("the read of another flight that covers the header key (row 20, Р-SK3-11 (б))", () => {
+      describe("the read of another flight that covers the header key (row 20)", () => {
         const other = keysOf(2, key(1))
         const elsewhere = keysOf(3, key(2))
         const states = [...bare, state(other), state(elsewhere)]

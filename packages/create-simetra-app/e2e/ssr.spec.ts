@@ -187,7 +187,7 @@ test.describe("scenario 3: list, card, list within releaseDelayMs", () => {
     const afterCard = log.calls.length
     const cardCalls = log.calls.slice(hydrationCalls)
     // Окремого читання картки (шапки) немає: шапку несе читання табличної
-    // частини в тій самій пачці (рядок 22, Р-SK3-12), тож обмін той самий
+    // частини в тій самій пачці (рядок 22), тож обмін той самий
     for (const call of cardCalls)
       if (call.text.includes("Client 0"))
         expect(call.items.length).toBeGreaterThanOrEqual(2)

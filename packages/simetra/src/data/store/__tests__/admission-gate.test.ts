@@ -26,7 +26,7 @@ import {
 } from "../sync/vocabulary"
 
 /*
- * Шлюз допуску SK-1 клітинка за клітинкою (план SK-1, задача 3, Р-SK1-3…5):
+ * Шлюз допуску клітинка за клітинкою:
  * базові клітинки — цільова таблиця §5.3 і колонка «Прихована й невидима»
  * §5.2; відповідь шлюзу на кожен код Додатка Б — те, що спека велить на цій
  * умові (характеристику `main` видалено за ADR-0153). Очікування
@@ -160,7 +160,7 @@ const answer = (code: SiteCode, condition: JudgedCondition | undefined) => {
 }
 
 describe("base cells: the target table §5.3", () => {
-  // Колонки чотирьох умов SK-1 цільової таблиці §5.3, дослівно.
+  // Колонки чотирьох умов цільової таблиці §5.3, дослівно.
   const TARGET: Record<
     ReadReason,
     Record<JudgedCondition, "admit" | "defer" | "refuse" | "by-kind">
@@ -218,7 +218,7 @@ describe("base cells: the target table §5.3", () => {
     }
   })
 
-  it("the four other conditions are judged by the path until SK-3/SK-4", () => {
+  it("the four other conditions are judged by the path until SK-4", () => {
     for (const reason of READ_REASONS)
       for (const condition of [
         "target-invisible",
@@ -252,7 +252,7 @@ describe("base cells: the target table §5.3", () => {
 
   it("every hidden-tab cell that differs from §5.2 names row 23 of §5.14, and only those", () => {
     // Колонка §5.2 літералом: `by-setter` — відповідь залежить від
-    // постановника вимоги, якого SK-1 не несе, тож одна клітинка з нею
+    // постановника вимоги, якого базова таблиця не несе, тож одна клітинка з нею
     // розходиться завжди.
     const spec: Record<
       keyof typeof HIDDEN_TAB,
@@ -298,7 +298,7 @@ describe("base cells: the target table §5.3", () => {
 /*
  * Відповідь шлюзу на кожен код за кожною умовою: база й перевизначення разом.
  * `permit` там, де шлях на `main` умови не перевіряє (його відмовляє пізня
- * відмова Р-SK1-6, рядок 8 чи 16, чи читання на прихованій вкладці — рядки 1
+ * відмова, рядок 8 чи 16, чи читання на прихованій вкладці — рядки 1
  * і 13 §5.14); `refused` / `deferred` — де перевіряє сам.
  */
 const P = "permit" as const
@@ -379,7 +379,7 @@ describe("the gate per code of Appendix Б: base and overrides", () => {
   })
 })
 
-describe("closed: the session token is invalid (Р-SK1-5)", () => {
+describe("closed: the session token is invalid", () => {
   // `closedSnapshot` шлюз не бачить узагалі: вікно «токен недійсний, знімок
   // закриття ще не виставлено» — це просто недійсний токен.
   it("refuses every code when the token is invalid, before any other condition", () => {
@@ -423,7 +423,7 @@ describe("closed: the session token is invalid (Р-SK1-5)", () => {
   })
 })
 
-describe("stale-object: the sticky mark of the object (Р-SK1-6)", () => {
+describe("stale-object: the sticky mark of the object", () => {
   it("judges the object of the target at the moment of admit", () => {
     const stale = new Set<string>()
     const gate = createGate({
@@ -463,7 +463,7 @@ describe("stale-object: the sticky mark of the object (Р-SK1-6)", () => {
   })
 })
 
-describe("discard-bound: the discard limit of the session (Р-SK1-7)", () => {
+describe("discard-bound: the discard limit of the session", () => {
   it("judges the limit at the moment of admit; the two queries ask the same predicate", () => {
     let unavailable = false
     const gate = createGate({
@@ -513,7 +513,7 @@ describe("discard-bound: the discard limit of the session (Р-SK1-7)", () => {
   )
 })
 
-describe("tab-hidden: the tab state of the core (Р-SK1-8)", () => {
+describe("tab-hidden: the tab state of the core", () => {
   it("judges the tab at the moment of admit; the query asks the same predicate", () => {
     let hidden = false
     const gate = createGate({ token: () => OPEN, tabHidden: () => hidden })
@@ -592,7 +592,7 @@ describe("the permit issues one flight (рішення архітекторки 
   })
 })
 
-describe("diagnostics queries of the gate (Р-SK1-12)", () => {
+describe("diagnostics queries of the gate", () => {
   it("refusal lists closed, stale-object and discard-bound in the order of §5.3; a service has no object", () => {
     const stale = new Set<string>()
     let unavailable = false

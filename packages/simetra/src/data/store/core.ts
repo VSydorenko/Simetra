@@ -428,9 +428,8 @@ export type { DefectFlag } from "./defects"
 
 /*
  * Проєкція стану свіжості `main` для діагностики (спека ядра синхронізації
- * §5.13 «`sync()`», план SK-0 Р-SK0-5). Тимчасова: SK-3 підміняє джерело станом
- * цілі, форму лишає. Поле, якого `main` не має, відсутнє в типі, а не
- * вигадане: зокрема причини польоту в польоті `main` не зберігає.
+ * §5.13 «`sync()`»). Поле, якого `main` не має, відсутнє в типі, а не
+ * вигадане: зокрема причину польоту зберігає лише завантаження вигляду.
  */
 
 /** A target `main` keeps freshness state for. */
@@ -469,7 +468,7 @@ export interface SyncFlight {
   /** The session epoch of its start, where `main` holds it. */
   readonly epoch?: number
   /**
-   * The cause of the call that started the flight (its origin, plan Р-SK0-1);
+   * The cause of the call that started the flight (its origin);
    * kept for the load of a view. A system re-read does not keep one on `main`.
    */
   readonly cause?: ReadCause
@@ -831,24 +830,24 @@ export function createCore(options: {
   // пише. Відмова — той самий `stale-client`, що дав би сервер.
   // Збирач (§6.7) стоїть під цим фільтром: через нього йдуть усі читання, а
   // значення `version` відповіді застосовується до видачі її частин даних.
-  // Умову `closed` шлюз судить за токеном сесії (Р-SK1-5): він недійсний уже
+  // Умову `closed` шлюз судить за токеном сесії: він недійсний уже
   // з `closing`, а `closedSnapshot` — лише публічний знімок. `stale-object` —
-  // липка позначка `staleObjects` (Р-SK1-6): той самий предикат судить `admit`
+  // липка позначка `staleObjects`: той самий предикат судить `admit`
   // і пізню відмову `dispatch`, збирача й джерела. `discard-bound` — межа
-  // відкинутих сесії (Р-SK1-7); позначка вигляду `EPOCH_UNAVAILABLE` — стан
+  // відкинутих сесії; позначка вигляду `EPOCH_UNAVAILABLE` — стан
   // відмови цілі, не умова.
   const gate = createGate({
     token: () => session.token(),
     staleObject: (object) => staleObjects.has(object),
     discardBound: () => session.versions.unavailable(),
     // `tab-hidden` — стан `visible` ядра (`suspend` / `resume`), один для ядра,
-    // приймача й вимоги складу (Р-SK1-8).
+    // приймача й вимоги складу.
     tabHidden: () => !visible,
     epoch: () => session.epochs.now(),
     now,
     defects,
   })
-  // Службові цілі частин (Р-SK3-8): той самий запис, що й у вигляду, без
+  // Службові цілі частин: той самий запис, що й у вигляду, без
   // видимості. Політ, черга, епоха відправки й строк — у записі; замикань
   // свіжості служб у ядра немає.
   const services: Record<ServicePart, ServiceTarget> = {
@@ -927,7 +926,7 @@ export function createCore(options: {
     admit: gate.admit,
     settledPastBound: gate.settledPastBound,
     read: (parts, flight) => {
-      // Політ, якого не видав шлюз цієї сесії, на дріт не йде (Р-SK1-2);
+      // Політ, якого не видав шлюз цієї сесії, на дріт не йде;
       // мутація самотесту вимикає перевірку.
       if (
         !gate.issued(flight) &&
@@ -975,7 +974,7 @@ export function createCore(options: {
     // Старт читання частин виклику: правило першого знімка (Р5а) порівнює
     // його з епохою застосування знімка.
     const startEpoch = session.epochs.now()
-    // Пізня відмова — запит шлюзу (Р-SK1-6), до збирача: частина без запиту
+    // Пізня відмова — запит шлюзу, до збирача: частина без запиту
     // не займає місця в групі. Частина без об'єкта (`version`) несумісності
     // не має.
     const isLive = (part: (typeof parts)[number]) => {
@@ -1107,7 +1106,7 @@ export function createCore(options: {
   let rightsFirstSent = false
   // `known` частини `rights` у польоті: його звіряє лише драбина
   // `acceptRights` (підтвердження без заміни), тож це правило прав, а не
-  // свіжість цілі (Р-SK3-3).
+  // свіжість цілі.
   let rightsKnown: string | undefined
   // Політ частини `rights`, що летить: осідання йде проходом над ним. Це
   // тотожність читання, а не стан свіжості (його несе запис).
@@ -1245,8 +1244,8 @@ export function createCore(options: {
   }
 
   // Відповідь частини `rights`; її кличе збирач синхронно, до того як хоч
-  // один виклик пакета отримав відповідь, тож перевірка користувача (Р7,
-  // задача 2) бачить знімок до будь-якого `commit` з частин того ж пакета.
+  // один виклик пакета отримав відповідь, тож перевірка користувача (Р7)
+  // бачить знімок до будь-якого `commit` з частин того ж пакета.
   //
   // Наслідок кожного щабля — наслідок осідання службового польоту; сама
   // драбина не змінюється (§5.8). Токен частини — токен сесії: він один на
@@ -1708,7 +1707,7 @@ export function createCore(options: {
       // Ревізія ключа — «шапка змінилась» для вигляду, що її тримає: вона
       // рухається, лише коли запис справді зник чи змінився. Звільнення одного
       // з кількох власників значень не міняє, і без цієї умови друге
-      // утримання бачило б хибну зміну шапки (рядок 20, Р-SK3-6).
+      // утримання бачило б хибну зміну шапки (рядок 20).
       if (before !== undefined && o.rows.get(key) !== before)
         rowViews.touch(o.name, key)
     },
@@ -1904,7 +1903,7 @@ export function createCore(options: {
             log({ kind: "listener-failed", error }),
         }
       )
-    // Мутація «осідання повз прохід» (самотест, Р-SK2-11): хвіст пише відповідь
+    // Мутація «осідання повз прохід» (самотест): хвіст пише відповідь
     // власним `commit` без брами епох проходу. Окрема функція, щоб виняток
     // стража (`settle-guard.test.ts`) стосувався лише цієї гілки.
     function settleBypassingPass(rows: readonly ServerRow[]) {
@@ -2089,7 +2088,7 @@ export function createCore(options: {
     views?: ReadonlySet<Subset>
   ) {
     // Несумісний об'єкт не читається (§10): строк йому не ставимо — запит
-    // умови шлюзу для таймера (Р-SK1-9).
+    // умови шлюзу для таймера.
     if (gate.staleObject(object)) return
     const at = now() + delayMs
     const held = scheduled.get(object) ?? {}
@@ -2118,7 +2117,7 @@ export function createCore(options: {
   // Без об'єкта — приєднання каналу прав: хвиля читає лише службові частини.
   function joinWave(object?: ObjectName) {
     // Хвиля — строк планувальника: закрита сесія й несумісний об'єкт у неї не
-    // йдуть (запити умов шлюзу для таймера, Р-SK1-9).
+    // йдуть (запити умов шлюзу для таймера).
     if (gate.closed() || (object !== undefined && gate.staleObject(object)))
       return
     // Мутація самотесту: хвилі немає — ні читання, ні вимоги, ні строку.
@@ -2273,7 +2272,7 @@ export function createCore(options: {
       for (const key of o.rows.keys()) rowViews.touch(o.name, key)
       // Несумісний об'єкт не перечитується (§10): його вигляди лишаються в
       // стані `isStale`, а не переходять в `error`. Строк R1 — запит умови
-      // шлюзу для таймера (Р-SK1-9).
+      // шлюзу для таймера.
       if (gate.staleObject(o.name)) continue
       if (scheduled.get(o.name)?.whole !== undefined) continue
       if (!activeViews(writerContext, o.name).some((v) => v.visible)) continue
@@ -2389,7 +2388,7 @@ export function createCore(options: {
   // відкидається, тож відкладені строки (перемикання епохи, повтор відкинутої
   // відповіді) були б читаннями без шансу й без паузи.
   // Запит скидає `scheduled`: після межі відкинутих жодне відкладене читання
-  // не має виконатися (§6.2). Наслідок осідання за межею (Р-SK1-7), не
+  // не має виконатися (§6.2). Наслідок осідання за межею, не
   // допуск: гасить строки R1, R3 і хвилю R4 разом.
   function dropDeferredWhenUnavailable() {
     if (!gate.settledPastBound()) return
@@ -2424,7 +2423,7 @@ export function createCore(options: {
     }
     dropDeferredWhenUnavailable()
     // Після межі відкинутих планувальник нічого не читає до нової сесії (§6.2):
-    // строку таймера немає (запит шлюзу для таймера, Р-SK1-9).
+    // строку таймера немає (запит шлюзу для таймера).
     if (gate.discardBound() && !defects.has("scheduler-reads-unavailable"))
       return undefined
     for (const [name, held] of scheduled) {
@@ -2440,7 +2439,7 @@ export function createCore(options: {
         take(held.retry.at)
     }
     for (const o of objects.values()) {
-      // Строк виглядів несумісного об'єкта — запит шлюзу для таймера (Р-SK1-9).
+      // Строк виглядів несумісного об'єкта — запит шлюзу для таймера.
       if (gate.staleObject(o.name)) continue
       if (!timerReads(INTERVAL, keysOf(o.name), "R2")) continue
       take(nextViewDue(writerContext, o.name))
@@ -2463,7 +2462,7 @@ export function createCore(options: {
     // Інтервал (Р2): `rightsAt + I` лише на видимій вкладці, коли частина не
     // летить (інакше прострочений строк давав би такти з таймером 0 мс) і є
     // інтерес (спека ядра §5.8): рядки в сховищі або утримувач `can`
-    // (Р-B62-10). Вкладка — запит шлюзу для таймера (Р-SK1-8, Р-SK1-9).
+    // (Р-B62-10). Вкладка — запит шлюзу для таймера.
     const periodic =
       !rightsEnabled ||
       gate.tabHidden() ||
@@ -2502,7 +2501,7 @@ export function createCore(options: {
     return stands.due
   }
 
-  // Запит шлюзу для таймера (Р-SK1-9): строк, якого шлюз не допускає, таймера
+  // Запит шлюзу для таймера: строк, якого шлюз не допускає, таймера
   // не ставить; таку ТЧ запитувач покидає в `settleSectionRequests` (клітинки
   // R19 — базові: відмовляють `closed`, `stale-object`, `discard-bound`).
   const sectionReads = (s: Subset) =>
@@ -2608,13 +2607,13 @@ export function createCore(options: {
   // `serverHash` (Р8).
   const scheduler = createScheduler({
     now,
-    // Запит умови шлюзу для таймера (Р-SK1-9): `core.close` ставить знімок
+    // Запит умови шлюзу для таймера: `core.close` ставить знімок
     // закриття й робить токен недійсним без коду між ними, тож окремої
-    // перевірки знімка не треба (Р-SK1-5).
+    // перевірки знімка не треба.
     closed: () => gate.closed(),
     dueAt: schedulerDue,
     tick() {
-      // Запит шлюзу для таймера (Р-SK1-9): охороняє не-читальні ефекти такту —
+      // Запит шлюзу для таймера: охороняє не-читальні ефекти такту —
       // такт приймача, строк знімка прав, `lastTickAt`, `scheduled.clear()`;
       // читання R2 судить `admit` у `reconcile`.
       if (gate.discardBound() && !defects.has("scheduler-reads-unavailable")) {
@@ -2781,7 +2780,7 @@ export function createCore(options: {
     for (const object of turned) notifyStaleClient(object)
   }
 
-  // Осідання службового польоту (Р-SK3-8): той самий прохід осідання, що й у
+  // Осідання службового польоту: той самий прохід осідання, що й у
   // видів, і той самий шов кроку 7 (`settleTarget` за видом цілі) — запис
   // служби змінює лише перехід «політ осів». Відповідь частин уже застосована
   // збирачем синхронно (бар'єр Р3, драбина `acceptRights`), тож кроки 4–5
@@ -2960,7 +2959,7 @@ export function createCore(options: {
     freshness: {
       lastTickAt: () => lastTickAt,
       requestReread(names, { jitterMs }) {
-        // Строк R1 — запит умови шлюзу для таймера (Р-SK1-9).
+        // Строк R1 — запит умови шлюзу для таймера.
         if (gate.closed()) return
         for (const name of names)
           schedule(name, Math.floor(Math.random() * jitterMs), {
@@ -3041,7 +3040,7 @@ export function createCore(options: {
       core.requestVersion()
     },
     dehydrate() {
-      // Запит умови шлюзу (Р-SK1-5): знімок закриття ставить `core.close`
+      // Запит умови шлюзу: знімок закриття ставить `core.close`
       // разом із недійсним токеном.
       if (gate.closed()) throw new TypeError("the core is closed")
       // SSR-рантайм нічого не пише: знімок після запису — помилка host-а, а
@@ -3125,7 +3124,7 @@ export function createCore(options: {
         reconcile(HYDRATION_TRUST)
       else reconcile(HYDRATION_TRUST, {}, fromSnapshot)
     },
-    // Публічна ознака — запит шлюзу (Р-SK1-9).
+    // Публічна ознака — запит шлюзу.
     get visible() {
       return !gate.tabHidden()
     },
@@ -3473,7 +3472,7 @@ export function createCore(options: {
         (s.form.spec.kind !== "section" || state.subscribers > 0)
       const inRetry = scheduled.get(object)?.retry?.views.has(s) === true
       // Вимогу складу судить те саме місце, що й `main` (`requirementPending`),
-      // а вкладку — шлюз (Р-SK1-8), у тому самому порядку: спершу «вимоги
+      // а вкладку — шлюз, у тому самому порядку: спершу «вимоги
       // немає», тоді вкладка, тоді решта.
       const hold = requirementHold(s)
       const conditionOf = (r: SyncRequirement): SyncDeferral | undefined => {
