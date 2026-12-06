@@ -93,8 +93,10 @@ const ident = (name: string): string => `t.${quoteIdent(name)}`
 /**
  * Вибірка рядків реєстру з таблиці об'єкта в порядку `REGISTRY_COLUMNS`: ті
  * самі рядки, що дав би тригер реєстру (непорожній номер; період із дати за
- * поясом проєкту через `periodFrom`). Її беруть `numbers_rebuild`,
- * `numbers_verify` і кроки плану, тож розбіжності з тригером тут не буде.
+ * поясом проєкту через `periodFrom`). Її беруть разовий SQL перебудови й
+ * перевірки (T2, `schema/numbering-maintenance.ts`) і кроки плану
+ * застосування (задача 4). Тригер реєстру вибірки не бере, а ділить із нею
+ * `periodFrom`, `NUMBER_PATTERNS` і `REGISTRY_COLUMNS`.
  */
 export function registrySelect(source: RegistrySource): string {
   const { columns } = source

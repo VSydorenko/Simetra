@@ -265,13 +265,6 @@ interface Project {
 }
 
 /**
- * Що round-trip свідомо втрачає: тригери механіки таблиць виду, повернутих
- * як `CustomTable`, і їхні спільні функції в `simetra` з грантами — лише
- * родини, які reverse упізнає за еталоном (`REFERENCED_FAMILIES`). Межа без
- * них — межа джерела без цих одиниць. `identities` — втрачені одиниці, які
- * звірка бачить відсутніми.
- */
-/**
  * Втрачена функція; без `types` — тригерна, без аргументів. Перезасів
  * нумерації має типи аргументів і їхні імена в формі, яку друкує каталог.
  */
@@ -290,6 +283,13 @@ const identityOf = (f: LostFunction) =>
 const catalogSignature = (f: LostFunction) =>
   `${f.schema}.${f.name}(${f.named ?? ""})`
 
+/**
+ * Що round-trip свідомо втрачає: тригери механіки таблиць виду, повернутих
+ * як `CustomTable`, і їхні спільні функції в `simetra` з грантами — лише
+ * родини, які reverse упізнає за еталоном (`REFERENCED_FAMILIES`). Межа без
+ * них — межа джерела без цих одиниць. `identities` — втрачені одиниці, які
+ * звірка бачить відсутніми.
+ */
 interface Loss {
   schemas: string[]
   triggers: { schema: string; table: string; name: string }[]
@@ -677,6 +677,14 @@ export async function applicationTableKeys(
   return tableKeys(model).filter((key) => !platform.has(key))
 }
 
+/** Перезасів нумерації: не тригерна функція, є лише з об'єктами з нумерацією. */
+const RESEED: LostFunction = {
+  schema: "simetra",
+  name: "number_counter_reseed",
+  types: ["uuid", "uuid"],
+  named: "p_numerator uuid, p_scope uuid",
+}
+
 /**
  * Родини тригерів з еталоном без теки (план #286, Р2): шар, що не залежить
  * від моделі, — механіка рядка, авторство й незмінність ключа у формі без
@@ -701,13 +709,6 @@ const REFERENCED_FAMILIES: ReadonlySet<PlatformTriggerFamily> = new Set([
  * мають: вони йдуть у теку як SQL застосунку й не втрачаються — їх
  * перелічує `R3_UNITS` тесту корпусу.
  */
-const RESEED: LostFunction = {
-  schema: "simetra",
-  name: "number_counter_reseed",
-  types: ["uuid", "uuid"],
-  named: "p_numerator uuid, p_scope uuid",
-}
-
 async function mechanicsLoss(source: CompiledModel): Promise<Loss> {
   const units = new Set(source.sqlUnits.map((u) => u.identity))
   // Кандидати — тригери родин з еталоном за реєстром; реєстр називає й

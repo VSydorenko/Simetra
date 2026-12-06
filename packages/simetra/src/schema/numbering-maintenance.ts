@@ -10,7 +10,8 @@ import {
 /**
  * Обслуговування реєстру номерів (нумерація §5.2): разовий SQL з моделі, а не
  * функції бази. Вибірка рядків реєстру з таблиці об'єкта — той самий фрагмент
- * `registrySelect`, що пише кроки плану й тригер, тож другої копії немає.
+ * `registrySelect`, що беруть кроки плану (задача 4); тригер ділить із ним
+ * `periodFrom`, `NUMBER_PATTERNS` і `REGISTRY_COLUMNS`, тож другої копії немає.
  * Оператор виконує текст від власника в одній транзакції.
  */
 
@@ -26,10 +27,12 @@ function sourcesOf(model: CompiledModel) {
 const uuid = (id: string) => `'${id.replaceAll("'", "''")}'::uuid`
 
 /**
- * Запит розбіжностей реєстру з таблицями `(object, row_id, problem)`:
- * `missing` — рядок шапки без запису, `orphan` — запис без рядка (зокрема
- * об'єкта, якого вже немає в моделі), `mismatch` — інший нумератор, скоуп,
- * період, номер чи `unique`. Без `object` — усі об'єкти моделі.
+ * Renders a read-only query of the discrepancies between the registry and the
+ * object tables, as rows `(object, row_id, problem)`: `missing` (a table row
+ * without a registry row), `orphan` (a registry row without a table row, also
+ * of an object no longer in the model) and `mismatch` (another numerator,
+ * scope, period, number or `unique`). Without `object` it covers every
+ * numbered object; an unknown object throws, rendering no SQL.
  */
 export function renderNumbersVerify(
   model: CompiledModel,
@@ -67,12 +70,12 @@ export function renderNumbersVerify(
 }
 
 /**
- * Перебудова реєстру об'єкта: рядки об'єкта видаляються й вибираються з
- * таблиці знову. Замки: `SHARE` на таблиці об'єкта (записи шапки стають у
- * чергу, поки реєстр не збігся), потім `SHARE ROW EXCLUSIVE` на реєстрі
- * (записи інших таблиць нумератора не вставлять номер, який вибірка ще
- * побачить) — у порядку, в якому пише тригер. Виконувати в одній транзакції
- * (`LOCK` поза нею відмовляє). Дублікат валить індекс `numbers_unique`.
+ * Renders the one-off SQL that rebuilds the registry rows of one object: the
+ * object's rows are deleted and selected again from its table with the shared
+ * registry select. Locks: `SHARE` on the object table, then `SHARE ROW
+ * EXCLUSIVE` on the registry (the order the trigger writes in). Run it in one
+ * transaction as the owner. A duplicate number fails on `numbers_unique`.
+ * Throws for an object without numbering in the model, rendering no SQL.
  */
 export function renderNumbersRebuild(
   model: CompiledModel,
