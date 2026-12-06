@@ -22,6 +22,7 @@ import {
   SIGNAL_REACTION_MS,
   attachPageLog,
   boundCondition,
+  epochSwitch,
   publicationsOf,
   stateFromReadAfterFrame,
   subscriptionReady,
@@ -104,9 +105,11 @@ async function recordDom(page: Page, dataPath: string): Promise<void> {
     const page = window as unknown as {
       __dom: DomSample[]
       __responses: PageResponse[]
+      __frame: number
     }
     page.__dom = samples
     page.__responses = responses
+    page.__frame = 0
     const fetchOf = window.fetch.bind(window)
     window.fetch = async (...args: Parameters<typeof fetch>) => {
       const response = await fetchOf(...args)
@@ -119,6 +122,7 @@ async function recordDom(page: Page, dataPath: string): Promise<void> {
     }
     const tick = () => {
       frame += 1
+      page.__frame = frame
       sample()
       requestAnimationFrame(tick)
     }
@@ -130,6 +134,26 @@ async function recordDom(page: Page, dataPath: string): Promise<void> {
       attributes: true,
     })
   }, dataPath)
+}
+
+/** Поточний кадр анімації сторінки: доказ, що лічильник кадрів іде. */
+const frameNow = (page: Page): Promise<number> =>
+  page.evaluate(() => (window as unknown as { __frame: number }).__frame)
+
+/**
+ * Р-E2E263-8/9: сторінка отримала відповідь (сторінкова копія з тим самим
+ * тілом, що в журналі) і після неї минув ще один кадр анімації: стан DOM на
+ * кінець кадру `frame + 1` уже записано. Повертає кадр відповіді.
+ */
+async function appliedFrame(o: Observer, read: LoggedRequest): Promise<number> {
+  const applied = (await pageResponses(o.page)).find(
+    (response) => response.text === read.text
+  )
+  expect(applied, `${o.path}: the page got the response`).toBeDefined()
+  await expect
+    .poll(() => frameNow(o.page), { message: `${o.path}: frames go on` })
+    .toBeGreaterThan(applied!.frame + 1)
+  return applied!.frame
 }
 
 const pageResponses = (page: Page): Promise<PageResponse[]> =>
@@ -152,6 +176,13 @@ function regionText(page: Page, selector: string): Promise<string> {
   }, selector)
 }
 
+interface ObserverOptions {
+  /** Скрипт до першого скрипту сторінки (`addInitScript`). */
+  init?: (page: Page) => Promise<unknown>
+  /** Передумова видимого стану після завантаження. */
+  check?: (page: Page) => Promise<void>
+}
+
 class Observer {
   page!: Page
   log!: PageLog
@@ -162,7 +193,7 @@ class Observer {
     private readonly app: App,
     readonly path: string,
     private readonly ready: string,
-    private readonly init?: (page: Page) => Promise<unknown>
+    private readonly options: ObserverOptions
   ) {}
 
   static async open(
@@ -170,10 +201,9 @@ class Observer {
     app: App,
     path: string,
     ready: string,
-    /** Скрипт до першого скрипту сторінки (`addInitScript`). */
-    init?: (page: Page) => Promise<unknown>
+    options: ObserverOptions = {}
   ): Promise<Observer> {
-    const observer = new Observer(context, app, path, ready, init)
+    const observer = new Observer(context, app, path, ready, options)
     await observer.load()
     return observer
   }
@@ -188,9 +218,11 @@ class Observer {
     this.log = attached.log
     this.flush = attached.flush
     await recordDom(this.page, `/_serverFn/${this.app.functionId("dataFn")}`)
-    await this.init?.(this.page)
+    await this.options.init?.(this.page)
     await this.page.goto(this.app.origin + this.path)
     await this.page.locator(this.ready).waitFor()
+    // Передумови видимого стану — і на вкладці, відкритій заново (`fresh`)
+    await this.options.check?.(this.page)
   }
 
   /**
@@ -257,14 +289,32 @@ async function readAfterFrame(
   return verdict as Extract<ReadAfterFrameVerdict, { ok: true }>
 }
 
-/** Умова меж у мить тригера для кожного спостерігача (Р-E2E263-6). */
+/**
+ * Умова меж у мить тригера для кожного спостерігача (Р-E2E263-6). Повертає
+ * перевірку, що кличуть після кінцевого стану: перемикання епохи від початку
+ * вікна до «зараз» ставить випадковий строк читання, і таке читання могло б
+ * зарахуватись реакцією на кадр — тоді сценарій невизначений.
+ */
 async function boundAt(
   observers: readonly Observer[],
   triggerAt: number
-): Promise<void> {
+): Promise<() => Promise<void>> {
+  const since = new Map<Observer, number>()
   for (const o of observers) {
     await o.flush()
-    expect(boundCondition(o.log, triggerAt).failures, o.path).toEqual([])
+    const verdict = boundCondition(o.log, triggerAt)
+    expect(verdict.failures, o.path).toEqual([])
+    since.set(o, verdict.since!)
+  }
+  return async () => {
+    for (const o of observers) {
+      await o.flush()
+      const switched = epochSwitch(o.log, since.get(o)!, Date.now())
+      expect(
+        switched === undefined ? undefined : `undetermined: ${switched}`,
+        o.path
+      ).toBeUndefined()
+    }
   }
 }
 
@@ -348,19 +398,39 @@ test.describe("M4 acceptance", () => {
       const card = `/clients/${row!.id}`
       // Спостерігачі — до автора; картка тримає ключ рядка, тож сигнал його
       // перечитує, а не лише підказує «нові рядки»
+      const showsRow = {
+        check: async (page: Page) =>
+          expect(await regionText(page, CARD)).toContain(row!.description),
+      }
       const observers = {
-        b: await Observer.open(ctxB, app, "/clients", VIEW_SELECTORS.listReady),
-        r: await Observer.open(ctxR, app, card, VIEW_SELECTORS.cardReady),
-        a2: await Observer.open(ctxA, app, card, VIEW_SELECTORS.cardReady),
+        b: await Observer.open(
+          ctxB,
+          app,
+          "/clients",
+          VIEW_SELECTORS.listReady,
+          {
+            check: async (page) =>
+              expect(await regionText(page, "body")).not.toMatch(A_SEED_VALUE),
+          }
+        ),
+        r: await Observer.open(
+          ctxR,
+          app,
+          card,
+          VIEW_SELECTORS.cardReady,
+          showsRow
+        ),
+        a2: await Observer.open(
+          ctxA,
+          app,
+          card,
+          VIEW_SELECTORS.cardReady,
+          showsRow
+        ),
       }
       const author = await ctxA.newPage()
       await author.goto(app.origin + card)
       await author.locator(VIEW_SELECTORS.cardReady).waitFor()
-      for (const o of [observers.r, observers.a2])
-        expect(await regionText(o.page, CARD)).toContain(row!.description)
-      expect(await regionText(observers.b.page, "body")).not.toMatch(
-        A_SEED_VALUE
-      )
 
       const all = Object.values(observers)
       for (const o of all) await o.subscribed([CLIENT_CHANNEL])
@@ -372,7 +442,7 @@ test.describe("M4 acceptance", () => {
         )
         .fill(marker)
       const triggerAt = Date.now()
-      await boundAt(all, triggerAt)
+      const noEpochSwitch = await boundAt(all, triggerAt)
       await author.getByRole("button", { name: /Save|Зберегти/ }).click()
 
       // І1: нове значення в другій вкладці A і в R у межі від тригера
@@ -431,27 +501,54 @@ test.describe("M4 acceptance", () => {
       expect(part?.value?.rows).toEqual([])
       for (const value of [marker, row!.code, row!.description, row!.id])
         expect(read.text).not.toContain(value)
-      // Лише після відповіді — інтерфейс: ні значення, ні «нових рядків»
-      const bList = await regionText(observers.b.page, "body")
-      expect(bList).not.toContain(marker)
-      expect(bList).not.toMatch(SHOW_NEW)
+      // Лише після того, як сторінка B отримала цю відповідь і минув ще
+      // кадр анімації, — інтерфейс: ні значення, ні «нових рядків»
+      const bApplied = await appliedFrame(observers.b, read)
 
-      // Маркера немає в жодній відповіді `dataFn` B за весь сценарій і в
-      // жодному стані DOM, і «нові рядки» не з'являлись жодного разу
-      await observers.b.flush()
-      for (const q of observers.b.log.requests.filter((q) => q.kind === "data"))
-        expect(q.text ?? "").not.toContain(marker)
-      for (const sample of await domSamples(observers.b.page)) {
-        expect(sample.text).not.toContain(marker)
-        expect(sample.text).not.toMatch(SHOW_NEW)
-      }
       // Серверний шлях: HTML SSR прямого переходу B на картку рядка A
       const direct = await ctxB.newPage()
       const response = await direct.goto(app.origin + card)
+      expect(response?.status()).toBe(200)
+      expect(new URL(direct.url()).pathname).toBe(card)
       const html = (await response?.text()) ?? ""
       expect(html.length).toBeGreaterThan(0)
       for (const value of [marker, row!.code, row!.description])
         expect(html).not.toContain(value)
+
+      // Маркера немає в жодній відповіді `dataFn` B за весь сценарій — кожна
+      // прийшла й розбірна — і в жодному стані DOM B, зокрема в чинному після
+      // кадру `bApplied + 1` і в останньому (після переходу SSR), і «нові
+      // рядки» не з'являлись жодного разу
+      const bReads = () =>
+        observers.b.log.requests.filter((q) => q.kind === "data")
+      await expect
+        .poll(
+          async () => (
+            await observers.b.flush(),
+            bReads().filter((q) => q.respondedAt === undefined).length
+          ),
+          { message: "B: every dataFn request answered" }
+        )
+        .toBe(0)
+      for (const q of bReads()) {
+        expect(q.text ?? "", q.url).not.toBe("")
+        expect(q.text).not.toContain(marker)
+      }
+      expect(await frameNow(observers.b.page)).toBeGreaterThan(bApplied + 1)
+      const bSamples = await domSamples(observers.b.page)
+      expect(
+        bSamples.filter((s) => s.frame <= bApplied + 1).length
+      ).toBeGreaterThan(0)
+      for (const sample of bSamples) {
+        expect(sample.text).not.toContain(marker)
+        expect(sample.text).not.toMatch(SHOW_NEW)
+      }
+      const bLast = await regionText(observers.b.page, "body")
+      expect(bLast).not.toContain(marker)
+      expect(bLast).not.toMatch(SHOW_NEW)
+
+      // Р-E2E263-6 після тригера: епоха не перемикалась у вікні
+      await noEpochSwitch()
     } finally {
       for (const context of contexts) await context.close()
       // Рядок спільний для наступних сценаріїв воркера: значення повертається
@@ -483,13 +580,15 @@ test.describe("M4 acceptance", () => {
         app,
         `/clients/${row!.id}`,
         VIEW_SELECTORS.cardReady,
-        (page) =>
-          page.addInitScript((name) => {
-            const events: Array<{ at: number; data: unknown }> = []
-            ;(window as unknown as { __bus: typeof events }).__bus = events
-            new BroadcastChannel(name).onmessage = (event) =>
-              void events.push({ at: Date.now(), data: event.data })
-          }, TAB_BUS_CHANNEL)
+        {
+          init: (page) =>
+            page.addInitScript((name) => {
+              const events: Array<{ at: number; data: unknown }> = []
+              ;(window as unknown as { __bus: typeof events }).__bus = events
+              new BroadcastChannel(name).onmessage = (event) =>
+                void events.push({ at: Date.now(), data: event.data })
+            }, TAB_BUS_CHANNEL),
+        }
       )
       const a1 = await context.newPage()
       await a1.goto(`${app.origin}/clients`)
@@ -552,32 +651,44 @@ test.describe("M4 acceptance", () => {
     const channels = [CLIENT_CHANNEL, userChannel(r.id)]
     const context = await contextWithCookie(browser, app, r.cookie)
     try {
+      // До відкликання R бачить рядки A: список і картку, і свою картку
       const list = await Observer.open(
         context,
         app,
         "/clients",
-        VIEW_SELECTORS.listReady
+        VIEW_SELECTORS.listReady,
+        {
+          check: async (page) => {
+            const text = await regionText(page, "body")
+            expect(text).toMatch(A_SEED_VALUE)
+            expect(text).toContain(rRow.description)
+          },
+        }
       )
       const cardA = await Observer.open(
         context,
         app,
         `/clients/${aRow!.id}`,
-        VIEW_SELECTORS.cardReady
+        VIEW_SELECTORS.cardReady,
+        {
+          check: async (page) => {
+            const text = await regionText(page, CARD)
+            expect(text).toContain(aRow!.code)
+            expect(text).toContain(aRow!.description)
+          },
+        }
       )
       const cardR = await Observer.open(
         context,
         app,
         `/clients/${rRow.id}`,
-        VIEW_SELECTORS.cardReady
+        VIEW_SELECTORS.cardReady,
+        {
+          check: async (page) =>
+            expect(await regionText(page, CARD)).toContain(rRow.description),
+        }
       )
       const all = [list, cardA, cardR]
-      // До відкликання R бачить рядки A: список і картку, і свою картку
-      expect(await regionText(list.page, "body")).toMatch(A_SEED_VALUE)
-      expect(await regionText(list.page, "body")).toContain(rRow.description)
-      const before = await regionText(cardA.page, CARD)
-      expect(before).toContain(aRow!.code)
-      expect(before).toContain(aRow!.description)
-      expect(await regionText(cardR.page, CARD)).toContain(rRow.description)
       for (const o of all) await o.subscribed(channels)
       for (const o of all) await o.fresh(channels)
       // Версія прав до тригера: знімок прийшов зі SSR, читання клієнта
@@ -625,7 +736,7 @@ test.describe("M4 acceptance", () => {
 
       // І3 (Р-E2E263-9): відкликання від адміністратора
       const triggerAt = Date.now()
-      await boundAt(all, triggerAt)
+      const noEpochSwitch = await boundAt(all, triggerAt)
       await revokeRole(runtime, admin.sub, r.id, "ClientReader")
 
       // Кінцевий стан (Р-E2E263-9): картка A — `removed`; у списку рядки R
@@ -720,27 +831,26 @@ test.describe("M4 acceptance", () => {
         text.includes(aRow!.description) ||
         A_SEED_VALUE.test(text)
       for (const o of [list, cardA]) {
+        // Записи DOM — після того, як минув кадр `applied + 1`
+        const applied = await appliedFrame(o, snapshotRead.get(o)!)
         const samples = await domSamples(o.page)
         const beforeTrigger = samples.filter((s) => s.at < triggerAt)
         expect(shows(beforeTrigger.at(-1)?.text ?? ""), o.path).toBe(true)
-        const read = snapshotRead.get(o)!
-        const applied = (await pageResponses(o.page)).find(
-          (response) => response.text === read.text
-        )
-        expect(applied, `${o.path}: the page got the new rights`).toBeDefined()
-        // Стан, чинний на кінець кадру `applied.frame + 1`, і всі пізніші
-        const from = samples.findLastIndex((s) => s.frame <= applied!.frame + 1)
+        // Стан, чинний на кінець кадру `applied + 1`, і всі пізніші
+        const from = samples.findLastIndex((s) => s.frame <= applied + 1)
         const after = samples.slice(Math.max(from, 0))
         expect(after.length, o.path).toBeGreaterThan(0)
         expect(
-          after
-            .filter((s) => shows(s.text))
-            .map((s) => s.frame - applied!.frame),
+          after.filter((s) => shows(s.text)).map((s) => s.frame - applied),
           `${o.path}: A values after the new rights (frames after the response)`
         ).toEqual([])
       }
       for (const sample of await domSamples(cardR.page))
         expect(shows(sample.text), cardR.path).toBe(false)
+
+      // Р-E2E263-6 після тригера: повторна підписка після зміни прав —
+      // `subscribe` на тому самому сокеті, не нове `connect`; епоха рядків та сама
+      await noEpochSwitch()
     } finally {
       await context.close()
     }
