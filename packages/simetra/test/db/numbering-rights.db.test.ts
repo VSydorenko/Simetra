@@ -247,8 +247,19 @@ describe("numbering with the rights functions", () => {
     name === "command"
       ? PLATFORM_ROLES.command
       : PROVIDER_API_ROLES[testProvider()].user
-  const switchTo = (name: "command" | "request") =>
-    tx.client().query(`SET LOCAL ROLE ${roleOf(name)}`)
+  // Цілі `SET LOCAL ROLE` — літеральні форми, які дозволяє `role-switch.test.ts`
+  const switchTo = (name: "command" | "request" | "anonymous") =>
+    name === "command"
+      ? tx.client().query(`SET LOCAL ROLE ${PLATFORM_ROLES.command}`)
+      : name === "request"
+        ? tx
+            .client()
+            .query(`SET LOCAL ROLE ${PROVIDER_API_ROLES[testProvider()].user}`)
+        : tx
+            .client()
+            .query(
+              `SET LOCAL ROLE ${PROVIDER_API_ROLES[testProvider()].anonymous}`
+            )
   describe.each(["command", "request"] as const)("the %s role", (name) => {
     it.each(["number_assign", "number_registry"])(
       "cannot call simetra.%s",
@@ -305,41 +316,44 @@ describe("numbering with the rights functions", () => {
     ["command", PLATFORM_ROLES.command],
     ["request", PROVIDER_API_ROLES[testProvider()].user],
     ["anonymous", PROVIDER_API_ROLES[testProvider()].anonymous],
-  ] as const)("I1: the %s role and the maintenance of numbering", (_, role) => {
-    it.each(["simetra.number_counters", "simetra.numbers"])(
-      "has no privilege on %s",
-      async (table) => {
-        const { rows } = await tx.client().query<{ privilege: string }>(
-          `SELECT p AS privilege FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS p
+  ] as const)(
+    "I1: the %s role and the maintenance of numbering",
+    (kind, role) => {
+      it.each(["simetra.number_counters", "simetra.numbers"])(
+        "has no privilege on %s",
+        async (table) => {
+          const { rows } = await tx.client().query<{ privilege: string }>(
+            `SELECT p AS privilege FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS p
            WHERE has_table_privilege($1, $2, p)`,
-          [role, table]
-        )
-        expect(rows).toEqual([])
-      }
-    )
-
-    it.each([
-      ["simetra.number_counter_reseed(uuid, uuid)", "(gen_random_uuid())"],
-    ])("cannot execute %s", async (signature, args) => {
-      const client = tx.client()
-      expect(
-        (
-          await client.query<{ ok: boolean }>(
-            "SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok",
-            [role, signature]
+            [role, table]
           )
-        ).rows[0]!.ok
-      ).toBe(false)
-      await client.query("SAVEPOINT roles")
-      try {
-        await client.query(`SET LOCAL ROLE ${role}`)
-        const name = signature.slice(0, signature.indexOf("("))
+          expect(rows).toEqual([])
+        }
+      )
+
+      it.each([
+        ["simetra.number_counter_reseed(uuid, uuid)", "(gen_random_uuid())"],
+      ])("cannot execute %s", async (signature, args) => {
+        const client = tx.client()
         expect(
-          await attempt(client, `SELECT * FROM ${name}${args}`)
-        ).toMatchObject({ code: "42501" })
-      } finally {
-        await client.query("ROLLBACK TO SAVEPOINT roles")
-      }
-    })
-  })
+          (
+            await client.query<{ ok: boolean }>(
+              "SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok",
+              [role, signature]
+            )
+          ).rows[0]!.ok
+        ).toBe(false)
+        await client.query("SAVEPOINT roles")
+        try {
+          await switchTo(kind)
+          const name = signature.slice(0, signature.indexOf("("))
+          expect(
+            await attempt(client, `SELECT * FROM ${name}${args}`)
+          ).toMatchObject({ code: "42501" })
+        } finally {
+          await client.query("ROLLBACK TO SAVEPOINT roles")
+        }
+      })
+    }
+  )
 })
