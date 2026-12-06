@@ -2627,6 +2627,36 @@ async function runModelOn(
     rowsOf: (key) => rowsOf(key),
     mutations: () => inspect.mutations(),
     journalSize: () => inspect.serviceSizes().journal,
+    keyReads: (key, from) => {
+      const ref = objectOf(TASK).ref
+      return fake.log.slice(from).flatMap((entry) => {
+        const q = entry.query as
+          | {
+              object?: { kind: string; name: string }
+              id?: unknown
+              where?: { op?: unknown; value?: unknown }
+            }
+          | undefined
+        if (
+          q?.object?.kind !== ref.kind ||
+          q.object.name !== ref.name ||
+          "tabularSection" in q
+        )
+          return []
+        const value = q.where?.value
+        const byKey =
+          q.id === key ||
+          (q.where?.op === "in" &&
+            Array.isArray(value) &&
+            value.length === 1 &&
+            value[0] === key)
+        return byKey
+          ? [entry.response !== undefined || entry.error !== undefined]
+          : []
+      })
+    },
+    limiterFree: () => fake.inFlight < DEFAULT_CORE_LIMITS.readParallel,
+    removed: (key) => objectOf(TASK).rows.get(key)?.removed !== undefined,
   })
   /** Binds the `run`s that arrived to the calls of the write profile. */
   const bindRuns = () => {
@@ -5996,6 +6026,14 @@ describe("core model", () => {
       expect(
         writeCounters.localJudged,
         "no local refusal judged against a confirmed row (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.freeReplace,
+        "no refusal replaced on a key the model knows free (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.removedErasures,
+        "no queue erased by a repeated «no row» judged (pinned)"
       ).toBeGreaterThan(0)
     },
     RIGHTS_BUDGET_MS
