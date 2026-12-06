@@ -152,12 +152,13 @@ export interface Overlay {
    * by the write state — `data.journal-full` — is a mutation that settles
    * failed with that `DataError`, the journal and the row unchanged. A key
    * whose attempt is in flight or not yet confirmed takes the mutation into
-   * its queue (`queued`); it starts once the one before it settles. The
-   * confirmed row of its own answer is judged by the filter of every live
-   * `full` and `window` view of the object that holds the key: a view whose
-   * filter refuses it drops the row without a re-read, one that still
-   * accepts it but whose sort field changed keeps it in place and gets
-   * `needsRefresh`.
+   * its queue (`queued`); it starts once the one before it settles. The confirmed row
+   * of the own write (its `run` answer or the confirmation re-read) is judged
+   * by the filter of every live `full` and `window` view of the object that
+   * holds the key, once the key queue empties (while a successor waits, the
+   * row stays): a view whose filter refuses it drops the row without a
+   * re-read, one that still accepts it but whose sort field changed keeps it
+   * in place and gets `needsRefresh`.
    */
   update(
     object: ObjectName,
@@ -185,10 +186,9 @@ export interface Overlay {
    * even when the mark equals the current value, and settles `ok` only from
    * the server's answer to it; it goes through the key queue and the write
    * admission like `update`, and a failed one is replaced only by another
-   * `markDeletion`. The confirmed row of its own answer is judged by the
-   * filter of every live `full` and `window` view of the object that holds
-   * the key, as for `update`: a view whose filter refuses it drops the row
-   * without a re-read. Throws synchronously, before the journal and the
+   * `markDeletion`. The confirmed row of the own write is judged once the key
+   * queue empties, as for `update`: a view whose filter refuses it drops the
+   * row without a re-read. Throws synchronously, before the journal and the
    * transport, only for a caller error: `TypeError` for a name outside the
    * catalog, `DataError` `data.version-required`.
    */
