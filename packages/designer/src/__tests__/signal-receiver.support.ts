@@ -12,7 +12,9 @@ import {
   createCentrifugoTransport,
 } from "simetra/data/centrifugo"
 import {
+  ZERO_UUID,
   channelTopic,
+  parseTopic,
   type DataRequest,
   type SignalError,
   type SignalTransport,
@@ -132,13 +134,26 @@ type PortEvent =
   | { type: "error"; error: SignalError }
   | { type: "subscribed"; channel: string; recovered: boolean }
 
-/** Транспорт, що записує кожну подію, яку дістає приймач. */
-function recorded(inner: SignalTransport, log: PortEvent[]): SignalTransport {
+/**
+ * Транспорт, що записує кожну подію, яку дістає приймач. `lostRights` —
+ * сигнали каналів прав і користувача губляться до приймача: кейс доводить шлях
+ * транспорту (відмову токена), а не реакцію приймача на сигнал прав.
+ */
+function recorded(
+  inner: SignalTransport,
+  log: PortEvent[],
+  lostRights = false
+): SignalTransport {
+  const lost = (channel: string) => {
+    const kind = parseTopic(channel)?.kind
+    return lostRights && (kind === "rights" || kind === "user")
+  }
   return {
     subscribe: (channels, onSignal, onError) =>
       inner.subscribe(
         channels,
         (channel, payload) => {
+          if (lost(channel)) return
           log.push({
             type: "signal",
             channel,
@@ -300,15 +315,29 @@ export function describeSignalReceiver(): void {
       throw error
     }
 
+    // Канали прав, які приймач тримає за знімком особи (Р-B62-6): скоуп її
+    // організації, глобальний і користувача — і без права `read`.
+    const rightsChannelsOf = (org: Org, person: Person) => [
+      channelTopic({ kind: "rights", scopeKindId: ORG_KIND_ID, scope: org.id }),
+      channelTopic({
+        kind: "rights",
+        scopeKindId: ZERO_UUID,
+        scope: ZERO_UUID,
+      }),
+      channelTopic({ kind: "user", userId: person.user }),
+    ]
+
     /**
      * Рантайм даних особи з транспортом до `url`; `channelPort` — порт
-     * токена каналу на n-й виклик (від 0), типово — порт прогону.
+     * токена каналу на n-й виклик (від 0) цього каналу, типово — порт
+     * прогону; `lostRights` — див. `recorded`.
      */
     function client(
       person: Person,
       o: {
         url?: string
-        channelPort?: (call: number) => SignalTokens
+        channelPort?: (call: number, channel: string) => SignalTokens
+        lostRights?: boolean
       } = {}
     ): Client {
       const port: PortEvent[] = []
@@ -341,8 +370,9 @@ export function describeSignalReceiver(): void {
                 }
               },
               getChannelToken: async (channel) => {
-                const call = channelCalls.push(channel) - 1
-                const issuer = o.channelPort?.(call) ?? tokens
+                const call = channelCalls.filter((c) => c === channel).length
+                channelCalls.push(channel)
+                const issuer = o.channelPort?.(call, channel) ?? tokens
                 let found: string | undefined
                 try {
                   const grant = await runtime.authorizeChannels(
@@ -359,7 +389,8 @@ export function describeSignalReceiver(): void {
                 return found
               },
             }),
-            port
+            port,
+            o.lostRights
           )
           return transport
         },
@@ -493,7 +524,7 @@ export function describeSignalReceiver(): void {
       ).toBe(false)
     }, 60_000)
 
-    it("a member without a read right: the receiver asks no channel token, and the grant gives none", async () => {
+    it("a member without a read right: the receiver asks only the tokens of its rights channels, no change channel, and the grant gives none", async () => {
       const member = a.people.member!
       const ticket = await createTicket(a.people.writer!, a)
       const c = client(member)
@@ -504,8 +535,16 @@ export function describeSignalReceiver(): void {
         "the rights snapshot never arrived"
       )
       await sleep(QUIET_MS)
-      expect(c.channelCalls).toEqual([])
-      expect(c.port.filter((e) => e.type === "subscribed")).toEqual([])
+      // Учасник без `read` тримає канали прав свого скоупу, глобальний і
+      // користувача (Р-B62-6): права в скоупі можуть з'явитись; каналу змін — ні.
+      const rights = rightsChannelsOf(a, member)
+      expect(c.channelCalls).toEqual(rights)
+      expect(
+        c.port
+          .filter((e) => e.type === "subscribed")
+          .map((e) => (e as { channel: string }).channel)
+          .sort()
+      ).toEqual([...rights].sort())
       const grant = await runtime.authorizeChannels(member.session, [
         channelOf(a),
       ])
@@ -699,7 +738,7 @@ export function describeSignalReceiver(): void {
     it("a channel token refused after the right is revoked (explicit refreshTokens): auth for the channel, the pair purged, no new token request", async () => {
       const person = a.people.refreshed!
       const ticket = await createTicket(a.people.writer!, a)
-      const c = client(person)
+      const c = client(person, { lostRights: true })
       const view = card(c, ticket.id)
       await ready(c, view, ticket.id, channelOf(a))
       await sleep(WAVE_MS)
@@ -714,7 +753,10 @@ export function describeSignalReceiver(): void {
         CONVERGE_MS,
         `no auth refusal of the channel: ${JSON.stringify(c.port)}`
       )
-      expect(c.channelCalls.slice(before)).toEqual([channelOf(a)])
+      // `refreshTokens()` без переліку поновлює кожен утримуваний канал: канали
+      // прав (Р-B62-6) і канал змін; відмовляє лише канал змін.
+      const refreshed = [...rightsChannelsOf(a, person), channelOf(a)]
+      expect(c.channelCalls.slice(before)).toEqual(refreshed)
       await until(
         () => rowOf(view.current(), ticket.id) === undefined,
         CONVERGE_MS,
@@ -725,7 +767,7 @@ export function describeSignalReceiver(): void {
         reason: "access-changed",
       })
       await sleep(NO_RETRY_MS)
-      expect(c.channelCalls.slice(before)).toEqual([channelOf(a)])
+      expect(c.channelCalls.slice(before)).toEqual(refreshed)
     }, 60_000)
 
     it("the SDK's own channel token refresh by ttl after the right is revoked: auth for the channel and the pair purged", async () => {
@@ -739,8 +781,13 @@ export function describeSignalReceiver(): void {
         issuer: jwks.origin,
         now: () => new Date(Date.now() - CHANNEL_TTL_MS + REFRESH_LEAD_MS),
       })
+      // Короткий токен — лише першому токену каналу змін; сигнали прав
+      // загублено, тож поновлює лише сам SDK (сигнал користувача поновив би всі
+      // токени раніше, Р-B62-8).
       const c = client(person, {
-        channelPort: (call) => (call === 0 ? short : tokens),
+        channelPort: (call, channel) =>
+          call === 0 && channel === channelOf(a) ? short : tokens,
+        lostRights: true,
       })
       const view = card(c, ticket.id)
       await ready(c, view, ticket.id, channelOf(a))
@@ -755,7 +802,11 @@ export function describeSignalReceiver(): void {
         `the SDK refresh was never refused: ${JSON.stringify(c.port)}`
       )
       // Відмову дало саме поновлення SDK: другий виклик токена того самого каналу
-      expect(c.channelCalls).toEqual([channelOf(a), channelOf(a)])
+      expect(c.channelCalls).toEqual([
+        ...rightsChannelsOf(a, person),
+        channelOf(a),
+        channelOf(a),
+      ])
       await until(
         () => rowOf(view.current(), ticket.id) === undefined,
         CONVERGE_MS,
