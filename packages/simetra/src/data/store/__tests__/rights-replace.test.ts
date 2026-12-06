@@ -2011,6 +2011,27 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     rootCreate: true,
     rights: catalogRights(),
   }
+  // Скоуплений об'єкт з правами іншого виду скоупу.
+  const PROJECT = "Catalog.Project"
+  const PROJECT_KIND = "00000000-0000-4000-8000-0000000000e2"
+  const project: CatalogEntry = {
+    ...taskR,
+    id: "00000000-0000-4000-8000-0000000000e1",
+    name: "Project",
+    kindLabel: "project",
+    table: { schema: "public", name: "project" },
+    scopeKindId: PROJECT_KIND,
+    tabularSections: [],
+  }
+  /** `snapshot` plus a read of projects in their own scope `CONTAINER`. */
+  const withProject = (snapshot: RightsSnapshot): RightsSnapshot => ({
+    ...snapshot,
+    scopeSets: [
+      ...snapshot.scopeSets,
+      { scopeKind: PROJECT_KIND, scope: CONTAINER },
+    ],
+    rights: [...snapshot.rights, readRow(CONTAINER, { object: "project" })],
+  })
   /** Read rights on both objects in these scopes; the scope sets are theirs. */
   const scopes = (...of: string[]) =>
     snapshotOf(
@@ -2025,14 +2046,17 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
    * The first snapshot (S, T) applied, rows of T in the store: the root
    * `T` and a task in T; `run` waits for `port.release` when `port.hold`.
    */
-  async function opened(taskEntry: CatalogEntry = taskR) {
+  async function opened(
+    taskEntry: CatalogEntry = taskR,
+    extra: readonly CatalogEntry[] = []
+  ) {
     const port: { hold: boolean; release: () => void } = {
       hold: false,
       release: () => {},
     }
     const h = setup({
       rightsSnapshot: true,
-      objects: [taskEntry, orgRoot],
+      objects: [taskEntry, orgRoot, ...extra],
       // Власний запис фейк відповідає лише з епохою версій.
       epoch: "e".repeat(64),
       server: (fake): ServerPort => ({
@@ -2427,6 +2451,46 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
       await settle()
       expect(rowsOf(h.core).get(key(3))?.scope).toBe(r)
       expect(listKeys(list)).toEqual([key(2), key(3)])
+    }
+  )
+
+  // Об'єкт іншого виду скоупу пари R не має: зняття його не звужує, тож
+  // перше завантаження його вигляду не перезапускається (Р-B62-4).
+  it.each<[string, (h: Opened) => void]>([
+    ["the known lift", () => {}],
+    [
+      "a replacement that lifts R",
+      (h) => grant(h.fake, withProject(orgOnly())),
+    ],
+  ])(
+    "%s sends no request for a view of an object of another scope kind",
+    async (_, lift) => {
+      const h = await opened(taskR, [project])
+      grant(h.fake, withProject(scopes(S, T)))
+      h.core.requestRights()
+      await settle()
+      expect(h.core.rights()?.snapshot).toEqual(withProject(scopes(S, T)))
+      h.fake.holdRights = true
+      const r = await createRoot(h)
+      h.fake.insert(PROJECT, taskValues(7, { org: CONTAINER }))
+      h.fake.hold = (read) => read.object === PROJECT
+      const view = h.core.view({ kind: "card", object: PROJECT, key: key(7) })
+      watch(view)
+      await settle()
+      expect(readsOf(h.fake, PROJECT)).toHaveLength(1)
+      lift(h)
+      h.fake.releaseRights()
+      await settle()
+      expect(orgsOf(h.core).get(r)).toBeUndefined()
+      expect(readsOf(h.fake, PROJECT)).toHaveLength(1)
+      h.fake.hold = undefined
+      h.fake.take(0).answer()
+      await settle()
+      expect(readsOf(h.fake, PROJECT)).toHaveLength(1)
+      expect(view.getSnapshot()).toMatchObject({
+        status: "ready",
+        rows: [{ key: key(7) }],
+      })
     }
   )
 

@@ -1316,7 +1316,11 @@ export function createCore(options: {
         if (o.entry.rights === undefined || o.entry.scopeColumn === undefined)
           continue
         if (whole.includes(o)) continue
-        narrowed.push({ o, only: liftedR, scopes: allowedR(o) })
+        // Без дозволеної пари R звужувати нічого: заборонені пари R прибирає
+        // прохід пар (`judged`), старше читання не пише бар'єр знімка чи
+        // `buryPair`, а прохід звуження лише будив би тримачів зайвим запитом.
+        const scopes = allowedR(o)
+        if (scopes.length > 0) narrowed.push({ o, only: liftedR, scopes })
       }
     buryNarrowed(narrowed, at)
     const loads: Subset[] = []
