@@ -197,6 +197,17 @@ const SCROLL = SPECS.flatMap((spec, v) => (spec.kind === "full" ? [] : [v]))
 const WINDOWS = SPECS.flatMap((spec, v) => (spec.kind === "window" ? [v] : []))
 const isList = (spec: ViewSpec) =>
   spec.kind === "keys" || spec.kind === "full" || spec.kind === "window"
+/**
+ * The local filter of a `full` or `window` view: `title >=` its value (the
+ * only filter `SPECS` uses); a view without one accepts every row.
+ */
+const acceptsTitle = (spec: ViewSpec, values: Values) => {
+  const where =
+    spec.kind === "full" || spec.kind === "window"
+      ? (spec.where as { value: unknown } | undefined)
+      : undefined
+  return where === undefined || String(values.title) >= String(where.value)
+}
 
 const channel = (object: ObjectName, scope: string) =>
   channelTopic({
@@ -3215,15 +3226,11 @@ async function runModelOn(
   ) => {
     for (const [v, keys] of atSettle) {
       const spec = SPECS[v]!
-      const where =
-        spec.kind === "full" || spec.kind === "window"
-          ? (spec.where as { value: unknown } | undefined)
-          : undefined
       const accepts =
         (spec.kind === "full" || spec.kind === "window") &&
         spec.object === TASK &&
         row !== undefined &&
-        (where === undefined || String(row.values.title) >= String(where.value))
+        acceptsTitle(spec, row.values)
       const count = keys.filter((k) => k === key).length
       if (!accepts) {
         if (count > 0)
@@ -3344,7 +3351,6 @@ async function runModelOn(
     const spec = SPECS[v]!
     if (spec.kind !== "full" && spec.kind !== "window") return b
     if (judged.size === 0 || spec.object !== TASK) return b
-    const where = spec.where as { value: unknown } | undefined
     const gone = new Set<Key>()
     for (const [key, judge] of judged) {
       const values = judge.values
@@ -3353,7 +3359,7 @@ async function runModelOn(
       const strict = judge.due && judge.sure
       const stays = seen.keys.includes(key)
       const title = String(values.title)
-      if (where !== undefined && title < String(where.value)) {
+      if (!acceptsTitle(spec, values)) {
         if (stays) {
           if (strict)
             fail(
@@ -6108,12 +6114,7 @@ async function runModelOn(
         const shown = snap.rows.map((r) => r.key)
         const expected = [...KEYS, ...writes.ownKeys()].filter((k) => {
           const row = fake.row(TASK, k)
-          return (
-            row !== undefined &&
-            (spec.where === undefined ||
-              String(row.values.title) >=
-                String((spec.where as { value: unknown }).value))
-          )
+          return row !== undefined && acceptsTitle(spec, row.values)
         })
         if ([...shown].sort().join() !== [...expected].sort().join())
           fail(where, `composition ${shown.join()} ≠ server ${expected.join()}`)
