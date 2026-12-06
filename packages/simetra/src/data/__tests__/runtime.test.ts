@@ -593,6 +593,8 @@ describe("runtime core", () => {
     expect(inside).toBe("unknown")
     await settle()
     expect(runtime.can("read", TASK, { scope: S })).toBe("unknown")
+    // Закритий рантайм каталог не перевіряє: `unknown` раніше за `TypeError`.
+    expect(runtime.can("read", "Catalog.Missing")).toBe("unknown")
   })
 
   it("purges every view in one notification before onSessionChanged", async () => {
