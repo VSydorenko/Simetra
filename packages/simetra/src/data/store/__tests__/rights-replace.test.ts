@@ -1618,6 +1618,28 @@ describe("reads in flight during a narrowing (Р-B62-3)", () => {
     expect(list.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
   })
 
+  // Надгробок пари вимоги вигляду не ставить: без вимоги складу вигляд, що
+  // не тримає жодного схованого рядка, не перечитався б.
+  it("a view holding no stored row: the older page is rejected and the composition requirement re-reads it", async () => {
+    const h = harness()
+    const { list, hold } = await heldRefresh(h)
+    expect(list.getSnapshot()).toMatchObject({ status: "ready", rows: [] })
+    h.fake.insert(TASK, taskValues(2))
+    const held = await hold()
+    grant(h.fake, ONLY_T_PLUS_OWN())
+    h.core.requestRights()
+    await settle()
+    const pages = h.fake.log.filter(isPage).length
+    held.answer(held.issuedAt)
+    await settle()
+    // Відповідь старшого читання не записано; перечитування — після звуження.
+    expect(h.fake.log.filter(isPage)).toHaveLength(pages + 1)
+    expect(list.getSnapshot()).toMatchObject({
+      status: "ready",
+      rows: [{ key: key(2), state: "synced" }],
+    })
+  })
+
   it("a scope that appeared in the new snapshot and narrowed before it applied: an older read does not write it", async () => {
     const h = harness()
     h.fake.setVisibleScopes([S, T])
@@ -2167,6 +2189,8 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     const { r, child } = await staleBeforeSettle(h, scopes(S))
     expect(child.getSnapshot().rows[0]).not.toHaveProperty("hidden")
     expect(orgsOf(h.core).get(r)).toBeDefined()
+    // Рядок R не ховано: його не перечитано ні хвостом, ні тримачем.
+    expect(readsOfKey(h.fake, 3)).toHaveLength(1)
     // Читання R, що стартувало до наступної заміни у вікні, пишеться.
     h.fake.insert(TASK, taskValues(4, { org: r }))
     const late = h.core.view(card(4))
