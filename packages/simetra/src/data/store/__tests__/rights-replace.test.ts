@@ -2242,9 +2242,10 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     expect(view.getSnapshot().rows).toEqual([])
   })
 
-  // Пара R, яку знімок дозволяє й без R (`publicRead`): читання у вікні
-  // зняття відкидає надгробок пари (Р-B62-3: скоупи R, які зняття знімає й
-  // знімок дозволяє), а рядок повертає перечитування під RLS.
+  // Пара R, яку знімок дозволяє й без R (`publicRead`), на незавантаженій
+  // картці: прохід перезапускає її перше завантаження (`invalidateLoads`),
+  // тож стара відповідь не пише, а рядок повертає перечитування під RLS.
+  // Надгробок пари R на завантаженому тримачі — таблиця нижче.
   it("(б) a read of an allowed pair of R started in the window and answered after the known lift: the re-read shows the row", async () => {
     const h = await opened({ ...taskR, publicRead: "anon" })
     h.fake.holdRights = true
@@ -2343,6 +2344,8 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     expect(child.getSnapshot().rows[0]).not.toHaveProperty("hidden")
   })
 
+  // Те саме на заміні, що знімає R: механізм — `invalidateLoads`
+  // незавантаженої картки, не надгробок пари (його — таблиця нижче).
   it("a replacement that lifts R: a read of an allowed pair of R started in the window writes nothing; the re-read shows the row (Р-B62-3)", async () => {
     const h = await opened({ ...taskR, publicRead: "anon" })
     h.fake.holdRights = true
@@ -2369,6 +2372,63 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
       rows: [{ key: key(3) }],
     })
   })
+
+  /**
+   * A loaded full list of tasks whose refresh, held from inside the window,
+   * carries the row `3` of R; the server keeps showing tasks of every scope
+   * (`publicRead`) and hides only the root. Reads of tasks stay held.
+   */
+  async function heldListInWindow(h: Opened, r: string) {
+    const list = h.core.view({ kind: "full", object: TASK })
+    watch(list)
+    await settle()
+    h.fake.insert(TASK, taskValues(3, { org: r }))
+    h.fake.hold = (read) => read.object === TASK
+    list.refresh()
+    await settle()
+    expect(h.fake.pending).toHaveLength(1)
+    const held = h.fake.take(0)
+    h.fake.setVisibleScopes(undefined)
+    h.fake.setObjectScopes(ORG, [S, T])
+    return { list, held }
+  }
+
+  const listKeys = (list: ReturnType<CoreSession["view"]>) =>
+    list
+      .getSnapshot()
+      .rows.filter((row) => row.state !== "removed")
+      .map((row) => row.key)
+
+  // Завантажений тримач: перезапуску (`invalidateLoads`) немає, стару
+  // сторінку відкидає лише надгробок дозволеної пари R (Р-B62-3), а вимога
+  // складу перечитує вигляд.
+  it.each<[string, (h: Opened) => void]>([
+    ["the known lift", () => {}],
+    ["a replacement that lifts R", (h) => grant(h.fake, orgOnly())],
+  ])(
+    "%s: a page of a loaded list started in the window writes no row of an allowed pair of R; the composition re-read shows it",
+    async (_, lift) => {
+      const h = await opened({ ...taskR, publicRead: "anon" })
+      h.fake.holdRights = true
+      const r = await createRoot(h)
+      const { list, held } = await heldListInWindow(h, r)
+      lift(h)
+      h.fake.releaseRights()
+      await settle()
+      expect(orgsOf(h.core).get(r)).toBeUndefined()
+      held.answer(held.issuedAt)
+      await settle()
+      expect(rowsOf(h.core).get(key(3))).toBeUndefined()
+      expect(listKeys(list)).toEqual([key(2)])
+      // Вимога складу стоїть: перечитування вигляду ще в польоті.
+      expect(h.fake.pending).toHaveLength(1)
+      h.fake.hold = undefined
+      h.fake.deliverAll()
+      await settle()
+      expect(rowsOf(h.core).get(key(3))?.scope).toBe(r)
+      expect(listKeys(list)).toEqual([key(2), key(3)])
+    }
+  )
 
   it("the barrier lets in a read of R started before a snapshot without R", async () => {
     const h = await opened()
