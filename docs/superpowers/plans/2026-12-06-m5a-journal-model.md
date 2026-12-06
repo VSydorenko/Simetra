@@ -5,7 +5,7 @@
 план. Рішення — `Р-ЖМ-<n>`.
 
 - **Анкори — `main` 1319b003** (після #601, #605): журнал і черга ключа
-  (`data/store/overlay.ts`, `JOURNAL_MAX`), модель ядра
+  (`data/store/overlay.ts`; `JOURNAL_MAX` — `data/store/types.ts`), модель ядра
   (`data/store/__tests__/model.test.ts`: `runModel`, `answerRun`,
   `settled`, `checkMutations`, `checkFrame`, `DEFECTS`, `CAUGHT_BY`,
   `SELF_CHECK_SEEDS`), фейк (`data/store/testing/fake-source.ts`: `runWrite`,
