@@ -289,6 +289,7 @@ describe("renderFilter", () => {
       error: {
         code: "command.invalid",
         path,
+        pathKind: "structural",
         ...(reason === undefined ? {} : { reason }),
       },
     })

@@ -4293,7 +4293,7 @@ describe("the table of refusals of a write (§7.3)", () => {
     },
     {
       name: "invalid",
-      error: { code: "command.invalid", path: "title" },
+      error: { code: "command.invalid", path: "title", pathKind: "attribute" },
       state: "failed",
       reread: false,
       actions: FAILED,
@@ -4462,7 +4462,7 @@ describe("the table of refusals of a write (§7.3)", () => {
     )
     expect(await m.settled).toMatchObject({
       ok: false,
-      error: { code: "command.invalid", path: "title" },
+      error: { code: "command.invalid", path: "title", pathKind: "attribute" },
     })
     await settle()
     expect(h.port.runs).toBe(0)

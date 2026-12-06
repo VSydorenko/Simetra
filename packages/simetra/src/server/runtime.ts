@@ -1377,15 +1377,17 @@ const utf8 = new TextEncoder()
  * тисячі каналів інакше тримав би з'єднання оракулом прав на кожен.
  */
 function requestedChannels(channels: readonly string[]): string[] {
-  const invalid = (error: Omit<CommandError, "code">) =>
-    new CommandFailure({ code: "command.invalid", ...error })
+  const invalid = (
+    error: { reason?: string } | { path: string; pathKind: "structural" }
+  ) => new CommandFailure({ code: "command.invalid", ...error })
   // Викликач у процесі типу не проходить: масив — із тіла запиту host-а.
   if (!Array.isArray(channels)) throw invalid({})
   if (channels.length > AUTHORIZE_CHANNELS_MAX) {
     throw invalid({ reason: LIMIT_REASONS.batchTooLarge })
   }
   channels.forEach((channel: unknown, index) => {
-    if (typeof channel !== "string") throw invalid({ path: String(index) })
+    if (typeof channel !== "string")
+      throw invalid({ path: String(index), pathKind: "structural" })
     // Межа Centrifugo — в октетах, не в символах.
     if (utf8.encode(channel).length > CENTRIFUGO_CHANNEL_MAX) {
       throw invalid({ reason: LIMIT_REASONS.tooLarge, path: String(index) })

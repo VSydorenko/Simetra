@@ -325,6 +325,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
       reason: "tabular-rows-missing",
       object: GAUGE,
       path: "lines",
+      pathKind: "attribute",
     }
     const other = randomUUID()
     expect(

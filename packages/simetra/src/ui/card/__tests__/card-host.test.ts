@@ -606,7 +606,9 @@ describe("useCardDraft — запис", () => {
     const o = await opened()
     type(o.c, "title", "bad")
     type(o.c, "notes", "kept")
-    o.wire.replies.push(failed({ code: "command.invalid", path: "title" }))
+    o.wire.replies.push(
+      failed({ code: "command.invalid", path: "title", pathKind: "attribute" })
+    )
     click(o.c, "action.save")
     await flush()
     expect(draftState(o.c)).toBe("failed")
@@ -630,6 +632,20 @@ describe("useCardDraft — запис", () => {
     expect(card(o.c).getAttribute("data-state")).toBe("synced")
     expect(o.c.querySelector("[data-field-error]")).toBeNull()
     expect(o.blocks.at(-1)).toBe(false)
+  })
+
+  // Структурний шлях може збігатися з іменем поля (`action`, `values`, …):
+  // біля поля його показувати не можна (#349).
+  it("failed зі структурним path не підсвічує однойменне поле", async () => {
+    const o = await opened()
+    type(o.c, "title", "bad")
+    o.wire.replies.push(
+      failed({ code: "command.invalid", path: "title", pathKind: "structural" })
+    )
+    click(o.c, "action.save")
+    await flush()
+    expect(draftState(o.c)).toBe("failed")
+    expect(o.c.querySelector("[data-field-error]")).toBeNull()
   })
 
   it("відмова кодека T0 — біля поля, «Зберегти» вимкнено до виправлення", async () => {

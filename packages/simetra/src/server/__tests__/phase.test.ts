@@ -68,6 +68,7 @@ const tooLarge = (object?: CommandError["object"]): CommandError => ({
   code: "command.invalid",
   reason: "tabular-too-large",
   path: "lines",
+  pathKind: "attribute",
   ...(object === undefined ? {} : { object }),
 })
 
@@ -363,7 +364,12 @@ describe("prepareRead reasons", () => {
       ]) as z.ZodError<ReadQuery>,
     })
     expect(prepareRead(catalog, {})).toEqual({
-      error: { code: "command.invalid", reason: "too-large", path: "keys" },
+      error: {
+        code: "command.invalid",
+        reason: "too-large",
+        path: "keys",
+        pathKind: "structural",
+      },
     })
   })
 })
@@ -415,6 +421,7 @@ describe("creatorMember maxBytes", () => {
       code: "command.invalid",
       reason: "too-large",
       path: "creatorMember.note",
+      pathKind: "creatorMember",
       object: ORGANIZATION,
     })
   })
@@ -492,6 +499,7 @@ describe("expectedValues of an update", () => {
     expect(refusalOf(update(extra), catalog)).toMatchObject({
       code: "command.invalid",
       path: "expectedValues",
+      pathKind: "structural",
     })
   })
 
@@ -504,6 +512,7 @@ describe("expectedValues of an update", () => {
     ).toEqual({
       code: "command.invalid",
       path: "expectedValues.code",
+      pathKind: "expectedValues",
       object: CLIENT,
     })
   })
@@ -521,6 +530,7 @@ describe("expectedValues of an update", () => {
       code: "command.invalid",
       reason: "too-large",
       path: "expectedValues.text",
+      pathKind: "expectedValues",
       object: NOTE,
     })
   })

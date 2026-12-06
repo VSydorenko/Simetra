@@ -515,7 +515,7 @@ export function throughCases(target: Targets, port: Port): void {
       "an id in the input",
       { ...createOrganization({ title: "x" }), id: randomUUID() },
       // Ключ запису в шляху — `keyName` об'єкта, не структурне `id` (П4).
-      { path: "ref" },
+      { path: "ref", pathKind: "attribute" },
     ],
     [
       "tabularSections",
@@ -523,13 +523,13 @@ export function throughCases(target: Targets, port: Port): void {
         ...createOrganization({ title: "x" }),
         tabularSections: { lines: [] },
       },
-      { path: "tabularSections" },
+      { path: "tabularSections", pathKind: "structural" },
     ],
     [
       // `23502` таблиці членства в фазі кореня — реквізит `creatorMember`
       "creatorMember without the required attribute",
       createOrganization({}),
-      { path: "creatorMember.title" },
+      { path: "creatorMember.title", pathKind: "creatorMember" },
     ],
   ])("%s is command.invalid and writes nothing", async (_, op, error) => {
     const creator = await user(a)

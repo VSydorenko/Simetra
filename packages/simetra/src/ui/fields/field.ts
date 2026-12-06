@@ -172,7 +172,12 @@ export function FieldEditor({
     return createElement(FieldView, { attribute, value })
   }
   const emit = (next: unknown) => {
-    const encoded = encodeItemValue(attribute, next, attribute.name)
+    const encoded = encodeItemValue(
+      attribute,
+      next,
+      attribute.name,
+      "attribute"
+    )
     if ("error" in encoded) onChange(next, encoded.error)
     else onChange(next)
   }

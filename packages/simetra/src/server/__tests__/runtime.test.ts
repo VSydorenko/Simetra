@@ -560,6 +560,7 @@ describe("an object without operations", () => {
     expect(error).toEqual({
       code: "command.invalid",
       path: "action",
+      pathKind: "structural",
       object: { kind: "Catalog", name: "Report" },
     })
     expect(db.calls.slice(created)).toEqual([])

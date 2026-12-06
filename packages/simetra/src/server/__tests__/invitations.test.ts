@@ -281,6 +281,7 @@ describe("the issue phase", () => {
     expect(await failureOf(runtime.run(session, issue))).toEqual({
       code: "command.invalid",
       path: "action",
+      pathKind: "structural",
       object: ORG_MEMBER,
     })
     expect(db.calls).toEqual([])

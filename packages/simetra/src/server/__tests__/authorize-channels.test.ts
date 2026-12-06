@@ -187,7 +187,7 @@ describe("runtime.authorizeChannels", () => {
       await failureOf(
         runtime.authorizeChannels(session, [A, 1 as unknown as string])
       )
-    ).toEqual({ code: "command.invalid", path: "1" })
+    ).toEqual({ code: "command.invalid", path: "1", pathKind: "structural" })
     expect(db.calls).toEqual([])
   })
 

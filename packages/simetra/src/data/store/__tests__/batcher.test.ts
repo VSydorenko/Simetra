@@ -340,7 +340,11 @@ describe("createBatcher: the rights barrier", () => {
 
 describe("createBatcher: failures of the call", () => {
   it("keeps the other reads of the tick when one query is refused by the mapping", async () => {
-    const invalid = new CommandFailure({ code: "command.invalid", path: "x" })
+    const invalid = new CommandFailure({
+      code: "command.invalid",
+      path: "x",
+      pathKind: "structural",
+    })
     const r = recording((parts) =>
       parts.some((p) => p.type === "query" && p.query.object === TASK_REF)
         ? Promise.reject(invalid)

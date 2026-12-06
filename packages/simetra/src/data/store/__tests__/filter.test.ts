@@ -211,6 +211,7 @@ describe("compareRows", () => {
   ])("refuses sorting by %s", (_, orderBy, error) => {
     expect(refusal(() => compareRows(orderBy, info, "ref", collator))).toEqual({
       code: "command.invalid",
+      pathKind: "structural",
       ...error,
     })
   })
@@ -238,6 +239,7 @@ describe("RichText", () => {
     expect(refusal(() => compileFilter(filter, richInfo, collator))).toEqual({
       code: "command.invalid",
       path: "where.op",
+      pathKind: "structural",
     })
   })
 
@@ -260,7 +262,11 @@ describe("RichText", () => {
           collator
         )
       )
-    ).toEqual({ code: "command.invalid", path: "orderBy.0.attribute" })
+    ).toEqual({
+      code: "command.invalid",
+      path: "orderBy.0.attribute",
+      pathKind: "structural",
+    })
   })
 })
 
@@ -288,6 +294,7 @@ describe("checkFilterBudget", () => {
     expect(refusal(() => checkFilterBudget(combined))).toEqual({
       code: "command.invalid",
       path: "where",
+      pathKind: "structural",
     })
   })
 
@@ -298,6 +305,7 @@ describe("checkFilterBudget", () => {
     expect(refusal(() => checkFilterBudget(wide))).toEqual({
       code: "command.invalid",
       path: "where",
+      pathKind: "structural",
     })
   })
 })

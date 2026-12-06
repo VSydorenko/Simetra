@@ -442,6 +442,7 @@ describe("server read of the second form over the engine target", () => {
       reason: "tabular-too-large",
       object: GAUGE,
       path: "lines",
+      pathKind: "attribute",
     }
     expect(
       await commandRefusal(

@@ -187,6 +187,7 @@ describe("numbering refusals through the command runtime", () => {
       code: "command.invalid",
       reason: "number-overflow",
       path: "code",
+      pathKind: "attribute",
       object: BETA,
     })
   })
