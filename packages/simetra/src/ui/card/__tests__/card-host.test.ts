@@ -471,8 +471,10 @@ describe("CardHost — показ", () => {
     expect(button(o.c, "action.retry")).toBeUndefined()
   })
 
-  it("tabular-too-large — причина замість рядків", async () => {
-    const o = await opened({
+  // Вид шляху задає продюсер: ТЧ називає лише шлях `attribute`;
+  // однойменний структурний шлях і чужа ТЧ таблицю не замінюють.
+  const tooLarge = (path: string, pathKind: "attribute" | "structural") =>
+    opened({
       adapter: (fake) => ({
         capabilities: fake.adapter.capabilities,
         async read(items) {
@@ -486,7 +488,8 @@ describe("CardHost — показ", () => {
                     error: {
                       code: "command.invalid" as const,
                       reason: "tabular-too-large",
-                      path: "lines",
+                      path,
+                      pathKind,
                     },
                   }
                 : item
@@ -495,11 +498,28 @@ describe("CardHost — показ", () => {
         },
       }),
     })
+
+  it("tabular-too-large — причина замість рядків", async () => {
+    const o = await tooLarge("lines", "attribute")
     const section = o.c.querySelector('[data-section="lines"]')!
     expect(section.getAttribute("data-section-state")).toBe("tabular-too-large")
     expect(section.textContent).toBe("tabular-too-large")
     expect(section.querySelector("tr")).toBeNull()
   })
+
+  it.each([
+    ["структурний шлях з ім'ям ТЧ", "lines", "structural"],
+    ["шлях іншої ТЧ", "other", "attribute"],
+  ] as const)(
+    "tabular-too-large — %s таблицю не замінює",
+    async (_, path, pathKind) => {
+      const o = await tooLarge(path, pathKind)
+      const section = o.c.querySelector('[data-section="lines"]')
+      expect(section?.getAttribute("data-section-state")).not.toBe(
+        "tabular-too-large"
+      )
+    }
+  )
 })
 
 describe("useCardDraft — запис", () => {
