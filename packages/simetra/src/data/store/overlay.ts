@@ -155,8 +155,9 @@ export interface Overlay {
    * its queue (`queued`); it starts once the one before it settles. The confirmed row
    * of the own write (its `run` answer or the confirmation re-read) is judged
    * by the filter of every live `full` and `window` view of the object that
-   * holds the key, once the key queue empties (while a successor waits, the
-   * row stays): a view whose filter refuses it drops the row without a
+   * holds the key, once the key queue empties with no refusal left
+   * unresolved (while a successor waits or a refusal awaits `cancel`,
+   * `dismiss` or `retry`, the row stays): a view whose filter refuses it drops the row without a
    * re-read, one that still accepts it but whose sort field changed keeps it
    * in place and gets `needsRefresh`.
    */
@@ -187,7 +188,7 @@ export interface Overlay {
    * the server's answer to it; it goes through the key queue and the write
    * admission like `update`, and a failed one is replaced only by another
    * `markDeletion`. The confirmed row of the own write is judged once the key
-   * queue empties, as for `update`: a view whose filter refuses it drops the
+   * queue empties and no refusal is left unresolved, as for `update`: a view whose filter refuses it drops the
    * row without a re-read. Throws synchronously, before the journal and the
    * transport, only for a caller error: `TypeError` for a name outside the
    * catalog, `DataError` `data.version-required`.
@@ -395,7 +396,8 @@ interface WriteQueue {
   /**
    * A confirmed own write of the current run of the queue waits to be judged
    * by the filter of the views (§6.5): `before` — the stored row values before
-   * the first of them. Judged once, when the queue empties.
+   * the first of them. Judged once, when the queue empties and no refusal
+   * (`failed`, `conflict`, `unknown`) awaits the user.
    */
   judge:
     { readonly before: Values | undefined; readonly values: Values } | undefined
@@ -879,15 +881,34 @@ export function createOverlay(deps: {
     if (queue === undefined || queue.busy !== attempt) return
     queue.busy = undefined
     advance(entry.object, entry.key)
-    // Черга ключа спорожніла: підтверджений рядок власного запису судить
-    // фільтр видів (§6.5). Поки є наступник, рядок лишається у виглядах і
-    // сховищі — з нього наступник бере базу.
+    judgeIfDone(entry.object, entry.key, queue)
+  }
+
+  /**
+   * Inside a `commit`: the key queue is empty and holds no unresolved refusal —
+   * the confirmed row of the own write is judged by the filter of the views
+   * (§6.5). While a successor waits the row stays in the views and the store
+   * (the successor takes its base from it); while a refusal (`failed`,
+   * `conflict`, `unknown`) waits for the user, the row stays too, or the
+   * refused edit would vanish from where the user saw it. The judge is
+   * pending across both until `release`, `cancel` or `dismiss` lands.
+   */
+  function judgeIfDone(object: ObjectName, key: Key, queue: WriteQueue) {
     const judged = queue.judge
     if (judged === undefined || queue.busy !== undefined) return
+    if (
+      queue.entries.some(
+        (e) =>
+          e.state === "failed" ||
+          e.state === "conflict" ||
+          e.state === "unknown"
+      )
+    )
+      return
     queue.judge = undefined
     if (current === undefined)
       throw new Error("the own write is judged outside the settle commit")
-    current.judgeOwn(entry.object, entry.key, judged.values, judged.before)
+    current.judgeOwn(object, key, judged.values, judged.before)
   }
 
   /**
@@ -998,6 +1019,8 @@ export function createOverlay(deps: {
    */
   function eraseQueue(queue: WriteQueue) {
     for (const entry of [...queue.entries]) {
+      // Ключ стерто (права, `removed`): суд відкладеного запису втрачає сенс.
+      queue.judge = undefined
       if (entry.values === undefined) continue
       entry.values = undefined
       if (entry.state === "queued") erased(entry)
@@ -2084,6 +2107,7 @@ export function createOverlay(deps: {
   function cancel(entry: JournalEntry, attempt: Attempt) {
     if (!held(entry, attempt)) return
     commit(() => {
+      const queue = queueOf(entry.object, entry.key)
       attempt.live = false
       attempt.outside.acknowledged = true
       entry.cancelled = true
@@ -2092,6 +2116,8 @@ export function createOverlay(deps: {
       // Дельта, що чекає вимоги ТЧ, відповіді не дочекається: ключ звільняє
       // скасування, а наступник стартує з перерахованими клітинками.
       if (unwait(attempt)) release(entry, attempt)
+      // Відмову розв'язано: відкладений суд власного запису (§6.5).
+      if (queue !== undefined) judgeIfDone(entry.object, entry.key, queue)
     }, session.token())
   }
 
@@ -2102,9 +2128,11 @@ export function createOverlay(deps: {
   function dismiss(entry: JournalEntry, attempt: Attempt) {
     if (!held(entry, attempt)) return
     commit(() => {
+      const queue = queueOf(entry.object, entry.key)
       attempt.live = false
       attempt.outside.acknowledged = true
       drop(entry)
+      if (queue !== undefined) judgeIfDone(entry.object, entry.key, queue)
     }, session.token())
   }
 

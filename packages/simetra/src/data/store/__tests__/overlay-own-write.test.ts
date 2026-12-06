@@ -364,7 +364,8 @@ describe("one judgement point: the key queue empties (§6.5)", () => {
     }
   )
 
-  it("a refused last mutation: the row leaves at the queue empty, judged by the confirmed row of A", async () => {
+  /** A moves the row out of the filter, the queued B on the same key is refused. */
+  async function refused(code: CommandError["code"]) {
     const { h, views, port } = await opened([filtered])
     const [view] = views
     const version = versionOf(rowsOf(view!), key(2))
@@ -378,11 +379,45 @@ describe("one judgement point: the key queue empties (§6.5)", () => {
     expect((await a.settled).ok).toBe(true)
     expect(keysIn(rowsOf(view!))).toEqual([key(2)])
     port.hold = false
-    port.refuse = { code: "command.forbidden" }
+    port.refuse = { code } as CommandError
     port.release()
     expect((await b.settled).ok).toBe(false)
     await settle()
-    expect(keysIn(rowsOf(view!))).toEqual([])
+    port.refuse = undefined
+    return { h, view: view!, port }
+  }
+  const mutationOf = (view: {
+    handle: { getSnapshot(): { rows: readonly RowView[] } }
+  }) => {
+    const row = rowsOf(view)[0]
+    if (row === undefined || row.state === "removed") throw new Error("no row")
+    return row.mutation
+  }
+
+  it.each([
+    ["command.conflict", "conflict", "cancel"],
+    ["command.forbidden", "failed", "cancel"],
+    ["command.unavailable", "unknown", "dismiss"],
+  ] as const)(
+    "a refusal (%s) left unresolved keeps the refused edit where the user saw it; resolving it judges A's confirmed row and the row leaves",
+    async (code, state, action) => {
+      const { h, view } = await refused(code)
+      expect(keysIn(rowsOf(view))).toEqual([key(2)])
+      expect(mutationOf(view)?.state).toBe(state)
+      mutationOf(view)![action]!()
+      await settle()
+      expect(keysIn(rowsOf(view))).toEqual([])
+      expect(h.inspect.violations()).toEqual([])
+    }
+  )
+
+  it("a retry of the refused B that settles ok judges B's confirmed row", async () => {
+    const { h, view } = await refused("command.forbidden")
+    expect(keysIn(rowsOf(view))).toEqual([key(2)])
+    const again = mutationOf(view)!.retry!()
+    expect((await again!.settled).ok).toBe(true)
+    await settle()
+    expect(keysIn(rowsOf(view))).toEqual([])
     expect(h.inspect.violations()).toEqual([])
   })
 
@@ -411,6 +446,13 @@ describe("one judgement point: the key queue empties (§6.5)", () => {
       port.refuse = { code }
       port.release()
       expect((await b.settled).ok).toBe(false)
+      await settle()
+      expect(keysIn(rowsOf(view!))).toEqual([key(2)])
+      // Відмову розв'язано: судить підтверджений рядок A (він приймається),
+      // а не чужий рядок, який приніс перечитування після відмови.
+      const row = rowsOf(view!)[0]
+      if (row === undefined || row.state === "removed") throw new Error("row")
+      row.mutation!.cancel!()
       await settle()
       expect(keysIn(rowsOf(view!))).toEqual([key(2)])
       expect(view!.handle.getSnapshot().needsRefresh).toBe(false)

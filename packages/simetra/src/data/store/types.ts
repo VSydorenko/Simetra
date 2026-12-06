@@ -572,7 +572,8 @@ export interface Writer {
    * Judges the row the last own settle of the key confirmed (`values`; not
    * whatever the store holds by then) by the filter of every live
    * `full`/`window` view that holds the key (§6.5), once, when the key
-   * queue of the journal empties in the `commit` of the last settle: a view
+   * queue of the journal empties and no refusal is left unresolved, in the
+   * `commit` where that happens: a view
    * whose filter refuses the row drops it without a re-read; one that still
    * accepts it but whose sort field differs from `before` (the values before
    * the first own write of the queue run) keeps it in place and gets
