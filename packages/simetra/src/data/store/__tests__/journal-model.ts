@@ -30,7 +30,8 @@ import { REREAD_TIMEOUT_MS } from "../writer"
 /** One attempt of a mutation as the model tracks it. */
 export interface ModelAttempt {
   id: string
-  readonly key: Key
+  /** The key; an own `create` learns it from its first `run` (Р-ЖМ-5). */
+  key: Key
   /**
    * The stored scope of the key at the start; `undefined` — no row. In the
    * write profile — at the arrival of its first `run`: a queued attempt
@@ -111,7 +112,16 @@ export interface ModelEntry {
  */
 export interface WriteCall {
   readonly seq: number
-  readonly key: Key
+  /**
+   * The key. An own `create` (Р-ЖМ-5) starts with a placeholder key (`NEW_KEY`
+   * and its number): the core generates the id, and the model takes it from
+   * the first `run` of the call.
+   */
+  key: Key
+  /** The write method of the call. */
+  readonly action: WriteAction
+  /** The mark a `markDeletion` sets. */
+  readonly mark?: boolean
   readonly values: Values
   readonly baseValues: Values | undefined
   readonly expectedVersion: number
@@ -150,6 +160,12 @@ export interface WriteCall {
   /** The cells, fixed once the call started (its first `run` or settle). */
   cells?: ReadonlyMap<string, Cell>
 }
+
+/** The write methods of the write profile. */
+export type WriteAction = "update" | "markDeletion" | "create"
+
+/** The prefix of the placeholder key of an own `create` before its `run`. */
+const NEW_KEY = "new:"
 
 /** The cell of a field: a value, or `NO_CELL` — the field has none. */
 type Cell =
@@ -218,6 +234,15 @@ export const writeCounters = {
   freeReplace: 0,
   /** Ж3 judged a key queue erased by a repeated answer «no row» of a `removed` slot. */
   removedErasures: 0,
+  /** Calls of each write method that settled `ok` (each action reached `ok`). */
+  settledOk: { update: 0, markDeletion: 0, create: 0 } as Record<
+    WriteAction,
+    number
+  >,
+  /** Live `full`/`window` views judged for the confirmed row of an own `create`. */
+  placed: 0,
+  /** Caller errors thrown synchronously with the journal and transport unchanged. */
+  typeErrors: 0,
   states: Object.fromEntries(JOURNAL_STATES.map((s) => [s, 0])) as Record<
     JournalStateOfCall,
     number
@@ -236,6 +261,9 @@ export function resetWriteCounters() {
   writeCounters.unsureFree = 0
   writeCounters.freeReplace = 0
   writeCounters.removedErasures = 0
+  writeCounters.settledOk = { update: 0, markDeletion: 0, create: 0 }
+  writeCounters.placed = 0
+  writeCounters.typeErrors = 0
   for (const state of JOURNAL_STATES) writeCounters.states[state] = 0
 }
 
@@ -355,6 +383,8 @@ export function createWriteModel(deps: WriteModelDeps) {
     if (deps.write) {
       judgeSettled(attempt, result, at)
       noteReread(attempt, result)
+      if (result.ok && attempt.call !== undefined)
+        writeCounters.settledOk[attempt.call.action]++
     }
     // Локальна відмова профілю запису (розбіжна база, перечитування без
     // доказу) осідає без `run`: сервер нічого не відповідав (§7.1).
@@ -528,21 +558,34 @@ export function createWriteModel(deps: WriteModelDeps) {
     attempt: ModelAttempt,
     given: {
       key: Key
+      action: WriteAction
+      mark?: boolean
       values: Values
       baseValues: Values | undefined
       expectedVersion: number
     }
   ): WriteCall => {
     syncErasable()
+    if (given.action === "create") {
+      // Власний `create` (Р-ЖМ-5): ключа ще немає — id дає ядро, модель
+      // бере його з `run`. Скоуп старту — поле скоупу значень (рядка у
+      // сховищі нема), як `startScope` ядра.
+      given = { ...given, key: `${NEW_KEY}${calls.length}` }
+      attempt.key = given.key
+      attempt.scope = attempt.startScope = createScope(given.values)
+    }
     const ofKey = calls.filter((c) => c.key === given.key)
     const live = ofKey.filter((c) => unsettled(c) && !c.cancelled && !c.erased)
     // Новий запис вільного ключа замінює відмови, чиї поля він покриває, і
     // стерті (§6.5 «Перезаписати»); на зайнятому стає в чергу.
+    // Відмову заміняє лише та сама дія (§6.5): позначка без полів інакше
+    // порожньо «покривала» б кожне `update`.
     const covered = ofKey.filter(
       (c) =>
         refusedInJournal(c) &&
         (c.erased ||
-          Object.keys(c.values).every((f) => Object.hasOwn(given.values, f)))
+          (c.action === given.action &&
+            Object.keys(c.values).every((f) => Object.hasOwn(given.values, f))))
     )
     const key = keyState(given.key)
     // Межа журналу (§6.2, Р-ЖМ-6): рахує мутації журналу; новий запис росте
@@ -575,16 +618,26 @@ export function createWriteModel(deps: WriteModelDeps) {
       full,
       key,
       covered,
-      scope: deps.storedScope(given.key),
+      // Скоуп старту `create` — поле скоупу значень (рядка ще немає).
+      scope:
+        given.action === "create"
+          ? createScope(given.values)
+          : deps.storedScope(given.key),
     })
     attempt.call = made
     calls.push(made)
     return made
   }
 
+  /** The start scope of an own `create`: the scope field of its values (the core's `startScope`). */
+  const createScope = (values: Values) =>
+    typeof values.org === "string" ? values.org : undefined
+
   /** A `retry` of the call: a new attempt of the same fields and base. */
   const retried = (made: WriteCall, attempt: ModelAttempt) => {
     attempt.call = made
+    if (made.action === "create")
+      attempt.scope = attempt.startScope = createScope(made.values)
     made.attempts.push(attempt)
   }
 
@@ -597,7 +650,10 @@ export function createWriteModel(deps: WriteModelDeps) {
       full: false,
       key: "busy",
       covered: [],
-      scope: deps.storedScope(made.key),
+      scope:
+        made.action === "create"
+          ? createScope(made.values)
+          : deps.storedScope(made.key),
     })
 
   /**
@@ -646,8 +702,12 @@ export function createWriteModel(deps: WriteModelDeps) {
       for (const c of before.covered) c.replaced = true
     }
     if (before.key === "unsure" && before.covered.length > 0) {
-      // Перечитування підтвердження модель не бачить: заміну показує статус
-      // відмови (термінальний — замінена), ключ тоді був вільний.
+      // Тут модель не розрізняє, чи тримає ключ перечитування підтвердження,
+      // тож заміну показує статус відмови (термінальний — замінена, ключ тоді
+      // був вільний). Неспостережний залишок: ключ, чиїм власником є лише
+      // `preload` чи затримка звільнення (чи перечитує його ядро, модель не
+      // знає); інше читання цього ключа одним ключем, яке може бути саме
+      // перечитуванням; повний обмежувач читань на мить перевірки.
       writeCounters.unsureFree++
       for (const c of before.covered)
         if (statusOf(current(c))?.state === "settled") c.replaced = true
@@ -723,6 +783,16 @@ export function createWriteModel(deps: WriteModelDeps) {
   const judgeLocal = (made: WriteCall, rows: readonly RowView[]) => {
     const attempt = current(made)
     if (attempt.runs.length > 0) return
+    // Позначка й `create` клітинок не мають: розбіжній клітинці нема звідки
+    // взятись, тож локальний `conflict` нічим не виправданий.
+    if (made.action !== "update") {
+      writeCounters.localJudged++
+      attempt.localJudged = true
+      deps.violation(
+        `${made.key} ${attempt.id}: local refusal: conflict without a run for a ${made.action}, which has no cells`
+      )
+      return
+    }
     const cells = cellsOf(made)
     const fields = [...cells.keys()].filter((f) => cells.get(f) !== NO_CELL)
     const row = rows.find(
@@ -838,6 +908,23 @@ export function createWriteModel(deps: WriteModelDeps) {
         continue
       }
       const key = op.id
+      // Перший `run` власного `create` дає ключ найранішому виклику `create`
+      // без `run` (Р-ЖМ-5): `create` не чекає черги, тож `run` іде в порядку
+      // викликів.
+      if (op.action === "create" && !calls.some((c) => c.key === key)) {
+        // Виклик, відмовлений до журналу (`journal-full`), `run` не шле.
+        const fresh = calls.find(
+          (c) =>
+            c.action === "create" &&
+            c.key.startsWith(NEW_KEY) &&
+            current(c).runs.length === 0 &&
+            (current(c).result === undefined || current(c).mustFail)
+        )
+        if (fresh !== undefined) {
+          fresh.key = key
+          for (const a of fresh.attempts) a.key = key
+        }
+      }
       const ofKey = calls.filter((c) => c.key === key)
       const awaiting = ofKey.find((c) => {
         const a = current(c)
@@ -887,9 +974,10 @@ export function createWriteModel(deps: WriteModelDeps) {
           deps.violation(
             `${key}: Ж4: a run of call ${made.seq} while call ${c.seq} is pending`
           )
+      // Скоуп старту `create` — поле скоупу значень (рядка ще немає).
       if (attempt.runs.length === 0) {
         attempt.startedAt = run.arrivedAt
-        attempt.scope = run.scope
+        if (made.action !== "create") attempt.scope = run.scope
       }
       attempt.sent = true
       attempt.runs.push(bound)
@@ -916,6 +1004,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       const first = attempt.runs[0]!
       if (
         index > 2 ||
+        made.action !== "update" ||
         made.baseValues === undefined ||
         first.answer !== "command.conflict" ||
         first.reason !== "version"
@@ -929,10 +1018,39 @@ export function createWriteModel(deps: WriteModelDeps) {
         flag(`Ж2: the version path retried at ${version}, not newer`)
       writeCounters.secondRuns++
     }
-    if (op.action !== "update") {
-      flag(`Ж2: ${op.action} for an update call`)
+    if (op.action !== made.action) {
+      flag(`Ж2: ${op.action} for a ${made.action} call`)
       return
     }
+    if (op.action === "markDeletion") {
+      // Позначка — за id і версією, без клітинок (§7.1): версія викликача й
+      // дана позначка, навіть рівна поточній.
+      if (op.mark !== made.mark)
+        flag(`Ж2: mark ${String(op.mark)}, the call gave ${String(made.mark)}`)
+      if (version !== made.expectedVersion)
+        flag(
+          `Ж2: markDeletion at ${version}, the caller's ${made.expectedVersion}`
+        )
+      return
+    }
+    if (op.action === "create") {
+      // Рівно дані значення, без версії й `creatorMember` (§7.1).
+      const values = op.values ?? {}
+      const given = Object.keys(made.values)
+      if (
+        Object.keys(values).length !== given.length ||
+        given.some(
+          (f) => !Object.hasOwn(values, f) || !same(values[f], made.values[f])
+        )
+      )
+        flag(
+          `Ж2: create values ${JSON.stringify(values)}, the call gave ${JSON.stringify(made.values)}`
+        )
+      if (op.creatorMember !== undefined)
+        flag("Ж2: a create sent a creatorMember the call did not give")
+      return
+    }
+    if (op.action !== "update") return
     if (op.tabularSections !== undefined)
       flag("Ж2: an update call sent tabular sections")
     // Рівно поля виклику з тими самими значеннями, навіть рівні базі.
@@ -1396,5 +1514,10 @@ export function createWriteModel(deps: WriteModelDeps) {
     statusOf,
     refusedCalls: () => calls.filter(refusedInJournal),
     callsOf: (key: Key) => calls.filter((c) => c.key === key),
+    /** The keys of own `create` calls the core already gave (Р-ЖМ-5). */
+    ownKeys: () =>
+      calls
+        .filter((c) => c.action === "create" && !c.key.startsWith(NEW_KEY))
+        .map((c) => c.key),
   }
 }
