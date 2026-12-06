@@ -5,7 +5,7 @@ import {
   type RightsSnapshot,
 } from "simetra/model"
 import type { DataRuntime } from "../../runtime/runtime"
-import { settle } from "../__tests__/core-support"
+import { isCard, isKeys, settle } from "../__tests__/core-support"
 import { scopeOf } from "../object-store"
 import { QUIET_MS } from "../receiver"
 import type { Key, Values } from "../types"
@@ -111,6 +111,21 @@ export function serverEvents(runtime: DataRuntime) {
       await afterBatch()
     },
 
+    /**
+     * A foreign change whose header arrives without the lazy fields while
+     * the card's own re-read of them fails: the row holds a stale field until
+     * {@link release}. Reads of cards are held from now on.
+     */
+    async fieldStale(object: string, key: Key, values: Values) {
+      fake.hold = isCard
+      const version = fake.edit(object, key, values)
+      emitChange(object, "update", key, version, stored(object, key).values)
+      await sleep(BATCH_WAIT_MS)
+      await settle()
+      fake.take(isCard).fail("command.unavailable")
+      await settle()
+    },
+
     /** The row was deleted on the server: the client's row turns `removed`. */
     async rowRemoved(object: string, key: Key) {
       const row = stored(object, key)
@@ -165,6 +180,7 @@ export function serverEvents(runtime: DataRuntime) {
     /** Answers the reads the fake held and goes back to answering at once. */
     async release() {
       fake.mode = "auto"
+      fake.hold = undefined
       fake.deliverAll()
       await settle()
     },
@@ -175,13 +191,13 @@ export function serverEvents(runtime: DataRuntime) {
      */
     async refreshNeeded(object: string, key: Key) {
       const row = stored(object, key)
-      const isKeys = (read: FakeRead) => read.object === object
-      fake.hold = isKeys
+      const held = (read: FakeRead) => read.object === object && isKeys(read)
+      fake.hold = held
       try {
         emitChange(object, "update", key, row.version + 1, row.values)
         await sleep(BATCH_WAIT_MS)
         await settle()
-        fake.take(isKeys).fail("command.unavailable")
+        fake.take(held).fail("command.unavailable")
       } finally {
         fake.hold = undefined
       }

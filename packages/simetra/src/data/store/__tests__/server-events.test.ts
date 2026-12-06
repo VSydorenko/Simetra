@@ -51,6 +51,15 @@ describe("serverEvents", () => {
     expect(rowState(h, 1)?.state).toBe("synced")
   })
 
+  it("fieldStale: the header is newer, the lazy field is stale while the card re-read fails", async () => {
+    const h = await open({ kind: "card", object: TASK, key: key(1) })
+    await h.events.fieldStale(TASK, key(1), { title: "theirs" })
+    expect(rowState(h, 1)).toMatchObject({
+      values: { title: "theirs" },
+      staleFields: ["notes"],
+    })
+  })
+
   it("rowRemoved: the row turns removed", async () => {
     const h = await open(full)
     await h.events.rowRemoved(TASK, key(2))
