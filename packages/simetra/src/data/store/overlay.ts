@@ -1799,12 +1799,19 @@ export function createOverlay(deps: {
     const s = objectOf(entry.object).entry.tabularSections.find(
       (t) => t.name === section
     )!
-    const wire = (v: Values): Values => {
-      const out = { ...v }
-      delete out[s.parentName]
-      delete out[s.lineNumberName]
-      return out
-    }
+    // На дроті рядок — ключ і реквізити вставки: T3 звіряє рядок ТЧ з ключами
+    // вставки (`tabularSections.insert`), інакше — `stale-client`. Решту
+    // наявного рядка ядро бази зберігає саме: `UPDATE` рядка бере колонку, якої
+    // елемент не несе, з наявного рядка (`CASE WHEN x.e ? c THEN v.c ELSE r.c`,
+    // `compiler/catalog-command/units.ts`); власника й номер дає ядро.
+    const sent = [
+      s.keyName,
+      ...s.attributes.filter((a) => a.insert).map((a) => a.name),
+    ]
+    const wire = (v: Values): Values =>
+      Object.fromEntries(
+        sent.filter((f) => Object.hasOwn(v, f)).map((f) => [f, v[f]])
+      )
     const at = subset.lines.findIndex((l) => sameKey(l.key, line))
     const lines = subset.lines.map((l) => wire(l.values))
     switch (entry.action) {
@@ -2105,6 +2112,19 @@ export function createOverlay(deps: {
     )
       throw new TypeError(
         `${action}: values name the key, the owner or the number of a line`
+      )
+    // Поле, якого T3 не приймає на рядку (не вставки) чи не змінює в наявному
+    // рядку (не зміни), загубилось би мовчки або зробило б об'єкт
+    // несумісним: помилка викликача.
+    const writable = (f: string) => {
+      const a = s.attributes.find((x) => x.name === f)
+      return (
+        a === undefined || (a.insert && (action !== "updateLine" || a.update))
+      )
+    }
+    if (!Object.keys(values).every(writable))
+      throw new TypeError(
+        `${action}: values name an attribute the line does not take`
       )
     const mapped = operationToWire(index, {
       action: "update",

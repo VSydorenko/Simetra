@@ -140,8 +140,11 @@ export interface FakeSource {
    * `command.conflict` `reason: "fields"`; for an object of
    * {@link FakeSourceInit.beforeWrite} `expectedValues` is ignored and a
    * version other than `expectedVersion` is `reason: "version"`. A section
-   * array replaces the section whole (a row outside it is gone) and raises
-   * the owner version. Without `expectedValues` a version other than
+   * array replaces the section whole (a row outside it is gone; a kept row
+   * keeps a column its element does not carry) and raises
+   * the owner version; a line naming anything but its key and the
+   * section's `insert` attributes is `command.stale-client`, as T3 refuses it.
+   * Without `expectedValues` a version other than
    * `expectedVersion` is `command.conflict` `version`, a kernel hash other than
    * the catalog's is `command.stale-client`) and answers in a microtask with
    * the row without lazy columns, its change and {@link epoch}; `read` is the
@@ -650,6 +653,19 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     if (request.kernels[entry.id] !== entry.kernelHash) {
       throw new CommandFailure({ code: "command.stale-client" })
     }
+    // Рядок ТЧ сервер звіряє з ключами вставки (ключ і реквізити з `insert`,
+    // `server/compatibility.ts`): інша колонка — застарілий клієнт.
+    for (const [name, rows] of Object.entries(
+      "tabularSections" in op ? (op.tabularSections ?? {}) : {}
+    )) {
+      const section = entry.tabularSections.find((t) => t.name === name)!
+      const allowed = new Set([
+        section.keyName,
+        ...section.attributes.filter((a) => a.insert).map((a) => a.name),
+      ])
+      if (rows.some((line) => Object.keys(line).some((f) => !allowed.has(f))))
+        throw new CommandFailure({ code: "command.stale-client" })
+    }
     if (op.action === "create") return runCreate(op)
     const { current } = liveRow(op.object, op.id)
     const currentVersion = current[entry.versionName] as number
@@ -687,13 +703,21 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       return answerOf(op.object, op.id, marked, "markDeletion")
     }
     const version = write(op.object, op.id, { ...current, ...op.values })
-    // Масив ТЧ — повна заміна: рядок поза масивом зникає (Рд27).
+    // Масив ТЧ — повна заміна: рядок поза масивом зникає (Рд27). Наявний
+    // рядок зберігає колонку, якої елемент не несе, як `UPDATE` ядра бази.
     for (const [section, rows] of Object.entries(op.tabularSections ?? {})) {
       const id = linesId(nameOf(entry), op.id, section)
       const history = lines.get(id) ?? []
+      const keyName = entry.tabularSections.find(
+        (t) => t.name === section
+      )!.keyName
+      const before = (history.length > 0 ? valueAt(history, clock) : null) ?? []
       history.push({
         at: version,
-        value: rows.map((line) => ({ ...(line as Values) })),
+        value: rows.map((line) => ({
+          ...before.find((old) => old[keyName] === line[keyName]),
+          ...(line as Values),
+        })),
       })
       lines.set(id, history)
     }

@@ -1,13 +1,24 @@
-import { CommandFailure, type CommandError } from "simetra/model"
+import {
+  CommandFailure,
+  type CatalogEntry,
+  type CommandError,
+} from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  catalogEntryAttribute,
+  catalogEntrySection,
+} from "../../../model/runtime/__tests__/entries"
 import { DataError } from "../../errors"
 import { coreInternals } from "../core"
 import { DISCARDS_MAX } from "../session"
 import type { ServerPort } from "../source"
-import type { Values, ViewHandle, ViewSpec } from "../types"
+import { statusSourceOf } from "../mutation-status"
+import type { Mutation, Values, ViewHandle, ViewSpec } from "../types"
 import {
   TASK,
   key,
+  org,
+  task,
   seed,
   settle,
   setup,
@@ -62,10 +73,40 @@ const pump = async (rounds = 4) => {
   }
 }
 
+/*
+ * ТЧ, як у скоупленого об'єкта: `stamp` читається, але не вставляється й не
+ * змінюється (як колонка скоупу рядка), `origin` вставляється, але не
+ * змінюється. T3 (і фейк) приймає на рядку лише ключ і реквізити вставки.
+ */
+const scopedTask: CatalogEntry = {
+  ...task,
+  tabularSections: [
+    catalogEntrySection({
+      attributes: [
+        ...task.tabularSections[0]!.attributes,
+        catalogEntryAttribute({
+          name: "stamp",
+          column: "stamp",
+          insert: false,
+          update: false,
+        }),
+        catalogEntryAttribute({
+          name: "origin",
+          column: "origin",
+          insert: true,
+          update: false,
+        }),
+      ],
+    }),
+  ],
+}
+
+/** Рядок, як його тримає сервер: зі `stamp`, якого клієнт не шле. */
 const line = (ref: string, qty: number, comment: string): Values => ({
   ref,
   qty,
   comment,
+  stamp: `s${ref.slice(-3)}`,
 })
 
 /** Задача 1 з рядками ТЧ `lines` і утриманим прочитаним виглядом ТЧ. */
@@ -76,6 +117,7 @@ async function owner(
   const h = setup({
     epoch: EPOCH,
     now: () => Date.now(),
+    objects: [scopedTask, org],
     server: (fake): ServerPort => ({
       run(request) {
         port.runs.push(request.operation as Record<string, unknown>)
@@ -184,7 +226,11 @@ describe("a line delta goes as the full array with the confirmed ownerVersion (�
     expect(await added.settled).toMatchObject({ ok: true })
     expect(await removed.settled).toMatchObject({ ok: true })
     expect(h.port.runs).toHaveLength(2)
-    expect(linesOf(h)).toEqual([line(L2, 2, "b"), line(C, 3, "c")])
+    // Доданий рядок несе лише ключ і реквізити вставки.
+    expect(linesOf(h)).toEqual([
+      line(L2, 2, "b"),
+      { ref: C, qty: 3, comment: "c" },
+    ])
   })
 
   it("an incomplete subset at the start is no base: conflict without a run (І7 а)", async () => {
@@ -416,9 +462,23 @@ describe("refusals of a line delta", () => {
     expect(() =>
       h.core.updateLine(TASK, K, "lines", L1, { qty: 1 }, { baseValues: {} })
     ).toThrow(TypeError)
+    // Реквізит не вставки T3 на рядку не приймає; не зміни — не змінює.
+    expect(() =>
+      h.core.addLine(TASK, K, "lines", C, { qty: 1, stamp: "x" })
+    ).toThrow(TypeError)
+    expect(() =>
+      h.core.updateLine(
+        TASK,
+        K,
+        "lines",
+        L1,
+        { origin: "x" },
+        { baseValues: { origin: null } }
+      )
+    ).toThrow(TypeError)
     expect(h.inspect.serviceSizes().journal).toBe(0)
     // Та сама дельта з чесними значеннями — не помилка викликача.
-    const m = h.core.addLine(TASK, K, "lines", C, { qty: 1 })
+    const m = h.core.addLine(TASK, K, "lines", C, { qty: 1, origin: "o" })
     await pump()
     expect(await m.settled).toMatchObject({ ok: true })
   })
@@ -499,9 +559,108 @@ describe("refusals of a line delta", () => {
     expect(h.port.runs).toHaveLength(0)
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
   })
+
+  it("the re-read after the run past its budget: ok from the server's answer, and the section stays behind its header until read (Р5)", async () => {
+    const h = await owner()
+    const isLines = (read: { query: unknown }) =>
+      typeof read.query === "object" &&
+      read.query !== null &&
+      "tabularSection" in read.query
+    h.port.before = () => {
+      h.fake.hold = isLines
+    }
+    const m = h.core.removeLine(TASK, K, "lines", L1)
+    let result: unknown
+    void m.settled.then((r) => (result = r))
+    for (let i = 0; i < 8; i++) {
+      await pump()
+      while (h.fake.pending.length > 0)
+        h.fake.take().fail("command.unavailable")
+      await vi.advanceTimersByTimeAsync(2_000)
+    }
+    await pump()
+    expect(h.port.runs).toHaveLength(1)
+    expect(result).toMatchObject({ ok: true, rows: [{ version: version(h) }] })
+    // Не «свіжа»: рядки старші за шапку, і їх читатиме наявна вимога.
+    expect(h.section.getSnapshot().section).toMatchObject({
+      ownerVersion: version(h) - 1,
+      lines: [{ key: L1 }, { key: L2 }],
+    })
+    const target = h.inspect
+      .sync()
+      .find((t) => t.target.kind === "view" && t.target.spec.kind === "section")
+    expect(target?.requirements).toEqual([{ kind: "target-behind-header" }])
+    h.fake.hold = undefined
+    await vi.advanceTimersByTimeAsync(60_000)
+    await pump()
+    expect(shownLines(h.section)).toEqual([line(L2, 2, "b")])
+  })
 })
 
 describe("the queue actions act on a delta like on any entry (Р-338-7)", () => {
+  /**
+   * Власник стає `removed`, поки дельта чекає вимоги ТЧ; хост у сповіщенні
+   * того самого `commit` бачить «Скасувати» і тисне її. Повертає зайнятість
+   * ключа одразу після `cancel`.
+   */
+  async function cancelWhileWaiting(h: Owner, m: Mutation) {
+    let busyAfterCancel: boolean | undefined
+    const source = statusSourceOf(m)!
+    source.subscribe(() => {
+      const cancel = source.status().cancel
+      if (cancel === undefined || busyAfterCancel !== undefined) return
+      cancel()
+      busyAfterCancel = h.inspect.keyBusy(TASK, K)
+    })
+    h.core.commit(
+      (w) =>
+        w.apply(
+          TASK,
+          { rows: [], absent: [K] },
+          coreInternals(h.core).epochs.next(),
+          EPOCH
+        ),
+      h.core.token()
+    )
+    await pump()
+    return busyAfterCancel
+  }
+
+  it("cancel of a delta waiting for its section before the run: erased, the key free in the same commit", async () => {
+    const h = await owner({ card: true })
+    h.fake.hold = () => true
+    const m = h.core.removeLine(TASK, K, "lines", L1)
+    await pump()
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    expect(await cancelWhileWaiting(h, m)).toBe(false)
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "data.mutation-erased" },
+    })
+    expect(h.port.runs).toHaveLength(0)
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await pump()
+  })
+
+  it("cancel of a delta waiting for the re-read after its run: ok, the key free in the same commit", async () => {
+    const h = await owner({ card: true })
+    // Перечитування ТЧ після `run` висить.
+    h.port.before = () => {
+      h.fake.hold = () => true
+    }
+    const m = h.core.removeLine(TASK, K, "lines", L1)
+    await pump()
+    expect(h.port.runs).toHaveLength(1)
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    expect(await cancelWhileWaiting(h, m)).toBe(false)
+    expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
+    expect(linesOf(h)).toEqual([line(L2, 2, "b")])
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await pump()
+  })
+
   it("the owner removed while the delta waits for its section: erased at once, the key free", async () => {
     const h = await owner({ card: true })
     h.fake.hold = () => true
