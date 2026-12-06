@@ -91,7 +91,8 @@ export interface ReceiverContext {
   joinWave(object?: ObjectName): void
   /**
    * The core's requirement «snapshot unconfirmed» (Р-B62-7): due within the
-   * jitter window for a rights signal or gap, at once for a refusal;
+   * jitter window for a rights signal or a rejoin without `recovered`, at
+   * once for a refusal;
    * `refreshTokens` marks a signal of the user channel (Р-B62-8).
    */
   requireRights(placed: { jitter: boolean; refreshTokens: boolean }): void
@@ -555,11 +556,6 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       marks.noteDisconnect(
         error.channel === undefined ? held.keys() : [error.channel]
       )
-      // Розрив каналу прав: сигнал прав міг загубитись (Р-B62-7).
-      const gapped =
-        error.channel === undefined ? [...held.keys()] : [error.channel]
-      if (gapped.some((channel) => rightsTopic(channel) !== undefined))
-        ctx.requireRights({ jitter: true, refreshTokens: false })
       return
     }
     // Друга відмова токена з'єднання поспіль: транспорт не відновиться.
@@ -591,11 +587,21 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // береться), а його об'єкт іде в хвилю приєднання ядра. Знімає позначки
   // лише читання, що почалось після цієї епохи.
   const offSubscribed = guarded(() =>
-    transport.onSubscribed(({ channel }) => {
+    transport.onSubscribed(({ channel, recovered }) => {
       if (stopped || !held.has(channel)) return
-      // Приєднання каналу прав — хвиля без об'єкта: вона читає знімок разом
-      // із приєднаннями каналів змін, тож запиту понад хвилю немає.
-      if (rightsTopic(channel) !== undefined) return ctx.joinWave()
+      if (rightsTopic(channel) !== undefined) {
+        // Перше приєднання каналу прав — хвиля без об'єкта: вікно між знімком
+        // і підпискою читається разом із приєднаннями каналів змін, тож
+        // запиту понад хвилю немає. Повторне без `recovered` — доказ втрати
+        // сигналів (той самий, що в каналу змін): вимога знімка з джитером,
+        // допущена й на прихованій вкладці; з `recovered` пропущене дійшло.
+        const rejoined = session.epochs.joinAt(channel) > 0
+        session.epochs.join(channel)
+        if (!rejoined) return ctx.joinWave()
+        if (!recovered)
+          ctx.requireRights({ jitter: true, refreshTokens: false })
+        return
+      }
       const pair = pairOf(channel)
       if (pair === undefined) return
       session.epochs.join(channel)
@@ -1105,7 +1111,8 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         for (const object of unconfirmed)
           w.markViews(object, { unconfirmedSince: since })
       }, token)
-    // Строк на `resume()`: планувальник на прихованій вкладці нічого не шле.
+    // Строк на `resume()`: вимогу складу шлюз на прихованій вкладці відкладає,
+    // тож таймера для неї планувальник там не ставить.
     for (const object of requested)
       writer.schedule(object, 0, {
         reason: "requirement",
