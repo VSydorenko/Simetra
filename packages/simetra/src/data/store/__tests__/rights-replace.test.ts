@@ -1382,6 +1382,51 @@ describe("narrowing (Р-B62-1, Р-B62-2)", () => {
     expect(gone()).toBe(true)
   })
 
+  // Чернетка `card` (І1, І2): мутація висить, звуження ховає рядок разом
+  // з чернеткою; що поверне перечитування, те й видно.
+  it.each<[string, boolean]>([
+    ["сервер ще дає рядок — видно з мутацією", true],
+    ["сервер відповів removed — чернетку скинуто", false],
+  ])("чернетка card: сховано тим самим commit; %s", async (_, visible) => {
+    const h = harness({
+      // Запис висить: мутація картки лишається `pending`.
+      server: (fake) => ({ ...fake.server, run: () => new Promise(() => {}) }),
+    })
+    seed(h.fake, 1, 1)
+    const handle = h.core.view(card(1))
+    watch(handle)
+    await settle()
+    h.core.update(TASK, key(1), { title: "mine" }, { expectedVersion: 1 })
+    await settle()
+    expect(handle.getSnapshot().rows[0]).toMatchObject({
+      state: "pending",
+      mutation: { state: "pending" },
+    })
+    expect(h.inspect.mutations()).toMatchObject([
+      { key: key(1), erased: false },
+    ])
+    if (!visible) h.fake.setVisibleScopes([T])
+    await narrowWith(h, handle, ONLY_T_PLUS_OWN(), shownIn(handle, 1))
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    if (visible) {
+      expect(handle.getSnapshot().rows[0]).toMatchObject({
+        state: "pending",
+        mutation: { state: "pending" },
+      })
+      expect(shownIn(handle, 1)()).toBe(true)
+      expect(h.inspect.mutations()).toMatchObject([
+        { key: key(1), erased: false },
+      ])
+    } else {
+      expect(handle.getSnapshot().rows[0]?.state).toBe("removed")
+      expect(h.inspect.mutations()).toMatchObject([
+        { key: key(1), erased: true },
+      ])
+    }
+  })
+
   it("ціль include чужого вигляду: сховано тим самим commit і перечитано", async () => {
     const h = harness({ objects: [task, orgR] })
     grant(h.fake, ORG_RIGHTS("any"))
