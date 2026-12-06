@@ -42,6 +42,7 @@ import type { FakeRead, FakeReadLog, FakeSource } from "../testing/fake-source"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import { REJOIN_JITTER_MS } from "../receiver"
 import { MIN_VERSION_RETRIES } from "../sync/retry-budget"
+import { REREAD_TIMEOUT_MS } from "../writer"
 import {
   DEFAULT_CORE_LIMITS,
   type CloseReason,
@@ -87,10 +88,13 @@ import {
 import { trackViews } from "./view-facts"
 import {
   createWriteModel,
+  resetWriteCounters,
+  unseenJournalStates,
   writeCounters,
   type ArrivedRun,
   type ModelAttempt,
   type ModelEntry,
+  type WriteCall,
 } from "./journal-model"
 
 /*
@@ -145,6 +149,9 @@ const LIMITS = {
   resumeMinIntervalMs: RESUME_MIN_MS,
 }
 const RELEASE_MS = 1_000
+// Межа журналу профілю запису (Р-ЖМ-6): мала, щоб `data.journal-full`
+// траплявся в прогонах, а не раз на тисячу; старі профілі тримають типову.
+const WRITE_JOURNAL_MAX = 6
 
 // Епохи версій бази: `null` — репліка чи база без епохи.
 const EA = "a".repeat(64)
@@ -360,6 +367,12 @@ type Step =
   // наступника — значення попередника, а не `baseValues` (§7.1
   // «успадкування»).
   | { t: "follow"; pick: number }
+  // «Перезаписати» (§6.5): нове `update` тих самих полів ключа над відмовою
+  // в журналі, база — підтверджений рядок.
+  | { t: "overwrite"; pick: number }
+  // «Скасувати» відмови, за якою в черзі ключа чекає наступник: клітинки
+  // наступника, що не стартував, перераховуються без неї (§7.1).
+  | { t: "cancelAhead"; pick: number }
   | { t: "run"; pick: number; how: RunHow; at: number }
   | { t: "act"; k: number; act: "retry" | "cancel" | "dismiss" }
   | {
@@ -790,12 +803,13 @@ const SIGNAL_STEP: fc.Arbitrary<Step> = fc.oneof(...SIGNAL_ENTRIES)
 
 /**
  * Профіль запису (Р-ЖМ-1): кроки сигналів, прав і решта плюс запис — сума
- * 196 проти 362, тож запис іде в кожному прогоні багато разів. `update` з
+ * 238 проти 362, тож запис іде в кожному прогоні багато разів. `update` з
  * `baseValues` (база — підтверджений рядок, сервер чи застаріла клітинка) і
  * без, значення, рівне базі; запис поверх живого виклику того самого поля
  * (`follow`); відповіді `run` у будь-якому порядку (`conflict` `fields` дає
  * CAS фейка на `ok`), відмова версії поверх чужої правки (`ahead`); дії
- * мутації над ключем з чергою.
+ * мутації над ключем з чергою, «Перезаписати» над відмовою (`overwrite`) і
+ * «Скасувати» відмови з наступником у черзі (`cancelAhead`).
  */
 const WRITE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
   ...SIGNAL_ENTRIES,
@@ -811,7 +825,7 @@ const WRITE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
     }),
   },
   {
-    weight: 30,
+    weight: 40,
     arbitrary: fc.record({
       t: one("ahead"),
       pick: fc.nat(3),
@@ -821,6 +835,14 @@ const WRITE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
   {
     weight: 20,
     arbitrary: fc.record({ t: one("follow"), pick: fc.nat(3) }),
+  },
+  {
+    weight: 10,
+    arbitrary: fc.record({ t: one("overwrite"), pick: fc.nat(3) }),
+  },
+  {
+    weight: 10,
+    arbitrary: fc.record({ t: one("cancelAhead"), pick: fc.nat(3) }),
   },
   // Вкладка ховається й іде час: вікно спокою О4 бачить і профіль запису,
   // де `run` у польоті майже завжди.
@@ -1211,7 +1233,10 @@ async function runModelOn(
     })
   const { fake, core, log, inspect, reads } = setup({
     now: () => clock,
-    limits: LIMITS,
+    limits:
+      write === undefined
+        ? LIMITS
+        : { ...LIMITS, journalMax: WRITE_JOURNAL_MAX },
     mode: "manual",
     // Сервер судить версію задач: хибна версія спроби мала б наслідок.
     ...(write?.beforeWrite === true ? { beforeWrite: [TASK] } : {}),
@@ -1253,8 +1278,21 @@ async function runModelOn(
         // під час виклику.
         if (write !== undefined) {
           const arrived = writes.arrive(request)
+          // Відповідь чує ядро: лише тоді ключ може слати наступний `run` (Ж4).
           return new Promise((resolve, reject) =>
-            runs.push({ request, resolve, reject, attempt: undefined, arrived })
+            runs.push({
+              request,
+              resolve: (value) => {
+                arrived.answered = true
+                resolve(value)
+              },
+              reject: (error) => {
+                arrived.answered = true
+                reject(error)
+              },
+              attempt: undefined,
+              arrived,
+            })
           )
         }
         const attempt = writes.takeSending()
@@ -2324,6 +2362,7 @@ async function runModelOn(
               entry.erased = true
             if (name === TASK) writes.eraseKeys([k])
           }
+          if (name === TASK) writes.mayErase(k)
           wasRemoved.set(id(name, k), {
             divergent: e.removed.divergent,
             slot: e,
@@ -2576,6 +2615,11 @@ async function runModelOn(
     violation: (message) => asyncViolations.push(message),
     write: write !== undefined,
     index: fake.index,
+    now: () => clock,
+    journalMax: WRITE_JOURNAL_MAX,
+    rowsOf: (key) => rowsOf(key),
+    mutations: () => inspect.mutations(),
+    journalSize: () => inspect.serviceSizes().journal,
   })
   /** Binds the `run`s that arrived to the calls of the write profile. */
   const bindRuns = () => {
@@ -2638,9 +2682,10 @@ async function runModelOn(
         if (a.result === undefined && a.sent && !inspect.keyBusy(TASK, a.key))
           fail(label, `${a.key} ${a.id}: an attempt in flight, the key free`)
     // Профіль запису тримає кілька мутацій ключа: розмір журналу, стани й дії
-    // судить Ж3 модуля моделі запису (задача 2 плану М5a Б), а не ця звірка
-    // однієї мутації на ключ.
+    // судять Ж3–Ж4 модуля моделі запису, а не ця звірка однієї мутації на
+    // ключ.
     if (write !== undefined) {
+      writes.judgeJournal((message) => fail(label, message))
       checks++
       return
     }
@@ -2805,42 +2850,61 @@ async function runModelOn(
   ) => {
     const attempt = begin(k)
     const given = { key: k, values, baseValues, expectedVersion }
-    writes.call(attempt, given)
+    const made = writes.call(attempt, given)
     const mutation = core.update(TASK, k, values, {
       expectedVersion,
       ...(baseValues === undefined ? {} : { baseValues }),
     })
     track(attempt, mutation)
+    writes.started(made)
   }
 
   /**
-   * A row action of the write profile (§6.5) on the mutation the row shows:
-   * a `retry` is a new attempt of its call and joins the key queue.
+   * A mutation action of the write profile (§6.5 «Стан мутації для хоста»)
+   * on the earliest call of the key whose status offers it — the head of the
+   * queue or a refusal behind it: a `retry` is a new attempt of its call and
+   * keeps its place in the key queue (§7.1).
    */
   const writeAct = (
     k: Key,
     act: "retry" | "cancel" | "dismiss",
     label: string
   ) => {
-    const shown = rowsOf(k)[0]?.mutation
-    const attempt = shown === undefined ? undefined : attemptById.get(shown.id)
-    const made = attempt?.call
-    if (shown === undefined || made === undefined) return
-    if (made.attempts[made.attempts.length - 1] !== attempt) return
+    const made = writes
+      .callsOf(k)
+      .find(
+        (c) =>
+          writes.statusOf(c.attempts[c.attempts.length - 1]!)?.[act] !==
+          undefined
+      )
+    if (made !== undefined) actOn(made, act, label)
+  }
+
+  const actOn = (
+    made: WriteCall,
+    act: "retry" | "cancel" | "dismiss",
+    label: string
+  ) => {
+    const k = made.key
+    const status = writes.statusOf(made.attempts[made.attempts.length - 1]!)
+    const action = status?.[act]
+    if (action === undefined) return
     if (act === "retry") {
-      if (shown.retry === undefined || staled.has(TASK)) return
+      if (staled.has(TASK)) return
       const next = begin(k)
-      const mutation = shown.retry()
+      writes.retrying(made)
+      const mutation = status!.retry!()
       if (mutation === undefined) fail(label, `${k}: retry offered, no attempt`)
       writes.retried(made, next)
       track(next, mutation!)
+      writes.started(made)
       return
     }
-    const action = act === "cancel" ? shown.cancel : shown.dismiss
-    if (action === undefined) return
-    action()
+    // Модель фіксує перерахунок клітинок наступників до дії: її `commit`
+    // міг би стартувати їх.
     if (act === "cancel") writes.cancel(made)
     else writes.dismiss(made)
+    ;(action as () => void)()
   }
 
   /** Drops the model entry by a user action; an unsettled attempt is cancelled. */
@@ -4161,6 +4225,56 @@ async function runModelOn(
         )
         break
       }
+      case "overwrite": {
+        if (write === undefined || staled.has(TASK)) break
+        const refused = writes.refusedCalls()
+        if (refused.length === 0) break
+        const prior = refused[s.pick % refused.length]!
+        const k = prior.key
+        const field = Object.keys(prior.values)[0]!
+        // Нова база — підтверджений рядок знімка, без нього — сервер.
+        const shown = rowsOf(k).find(
+          (r) =>
+            r.state !== "removed" &&
+            r.hidden !== true &&
+            r.stale !== true &&
+            Object.hasOwn(r.values, field)
+        )
+        const server = fake.row(TASK, k)
+        const row =
+          shown !== undefined && shown.state !== "removed"
+            ? { values: shown.values, version: shown.version }
+            : server
+        writeCall(
+          k,
+          { [field]: `o${n}` },
+          { [field]: row?.values[field] ?? null },
+          row?.version ?? 1
+        )
+        break
+      }
+      case "cancelAhead": {
+        if (write === undefined) break
+        // Відмова з «Скасувати», за якою виклик того самого ключа чекає черги.
+        const heads = KEYS.flatMap((k) => {
+          const of = writes.callsOf(k)
+          const queued = of.some(
+            (c) =>
+              writes.statusOf(c.attempts[c.attempts.length - 1]!)?.state ===
+              "queued"
+          )
+          return queued
+            ? of.filter(
+                (c) =>
+                  writes.statusOf(c.attempts[c.attempts.length - 1]!)
+                    ?.cancel !== undefined
+              )
+            : []
+        })
+        if (heads.length === 0) break
+        actOn(heads[s.pick % heads.length]!, "cancel", label)
+        break
+      }
       case "ahead": {
         if (write === undefined) break
         bindRuns()
@@ -5001,6 +5115,7 @@ async function runModelOn(
   // Профіль запису: перечитування, яке дочекалось відповіді, стартує
   // наступника черги ключа — його `run` знову чекає відповіді. Старі профілі
   // проходять один раунд.
+  let waits = 0
   for (let round = 0; ; round++) {
     // Відповіді на `run`, що лишились у польоті: сервер приймає кожен.
     for (let i = 0; runs.length > 0; i++) {
@@ -5043,9 +5158,29 @@ async function runModelOn(
       noteGens(false)
       stability(`drain ${i}`, before, false, rightsPurgeable)
     }
-    if (write === undefined || runs.length === 0) break
+    if (write === undefined) break
+    if (runs.length === 0) {
+      // Ж4 «поступ»: мутація, що ще чекає черги ключа, стартує не пізніше
+      // межі перечитування підтвердження попередника — модель дає їй цей час
+      // (Ж4 судить його на перевірці).
+      if (closed !== undefined || !writes.queuedLeft() || waits >= 3) break
+      waits++
+      const stepStart = fake.log.length
+      logAt = log.length
+      restoredInStep.clear()
+      rightsPurgeable = new Set()
+      rightsPassInStep = false
+      const before = lists()
+      advance(REREAD_TIMEOUT_MS)
+      await flush()
+      check(`drain wait ${waits}`, stepStart)
+      noteGens(false)
+      stability(`drain wait ${waits}`, before, false, rightsPurgeable)
+    }
     if (round > 50) fail("drain", "the key queues never end")
   }
+  // Ж3: після зливу жоден виклик не лишився в черзі чи в польоті.
+  if (write !== undefined) writes.judgeEnd((message) => fail("drain", message))
 
   // Спокій: усе осіло, тож жоден ключ не тримає спроба чи її перечитування.
   if (closed === undefined)
@@ -5755,10 +5890,7 @@ describe("core model", () => {
     "holds the write invariants over random interleavings",
     async () => {
       tickReads = 0
-      writeCounters.equalToBase = 0
-      writeCounters.secondRuns = 0
-      writeCounters.inherited = 0
-      writeCounters.fieldsRefusals = 0
+      resetWriteCounters()
       await fc.assert(writeProperty(searchOracles), {
         numRuns: WRITE_RUNS,
         ...interruptWithin(RIGHTS_BUDGET_MS),
@@ -5781,10 +5913,7 @@ describe("core model", () => {
       o2Checks = 0
       o3Checks = 0
       idleChecks = 0
-      writeCounters.equalToBase = 0
-      writeCounters.secondRuns = 0
-      writeCounters.inherited = 0
-      writeCounters.fieldsRefusals = 0
+      resetWriteCounters()
       pinnedRandom = !searchOracles
       try {
         await fc.assert(writeProperty(true), {
@@ -5814,6 +5943,17 @@ describe("core model", () => {
       expect(
         writeCounters.fieldsRefusals,
         "no conflict fields from the fake's CAS (pinned)"
+      ).toBeGreaterThan(0)
+      // Ж3 бачив кожен стан виклику, Ж4 — межу журналу, а нове правило
+      // судило локальну відмову над підтвердженим рядком.
+      expect(unseenJournalStates(), "Ж3 states never seen (pinned)").toEqual([])
+      expect(
+        writeCounters.journalFull,
+        "no data.journal-full (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.localJudged,
+        "no local refusal judged against a confirmed row (pinned)"
       ).toBeGreaterThan(0)
     },
     RIGHTS_BUDGET_MS
