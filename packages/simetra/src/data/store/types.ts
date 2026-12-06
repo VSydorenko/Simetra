@@ -560,12 +560,6 @@ export interface Writer {
    * becomes, once and first, part of every live `full` and `window` view of
    * the object whose local filter accepts it, and those views own it (§6.5
    * stability rule, invariant 19); with no accepting view it is not kept.
-   *
-   * A written row is the confirmed row of an own write (§6.5): a live
-   * `full`/`window` view that holds the key and whose local filter refuses
-   * the row drops it without a re-read; one that still accepts it but whose
-   * sort field changed gets `needsRefresh`. Foreign and system changes never
-   * come here — they go through `apply`.
    */
   writeBack(
     object: ObjectName,
@@ -574,6 +568,17 @@ export interface Writer {
     readEpoch: number,
     options?: { readonly created?: boolean }
   ): readonly Key[]
+  /**
+   * Judges the stored confirmed row of an own write by the filter of every
+   * live `full`/`window` view that holds the key (§6.5), once, when the key
+   * queue of the journal empties in the `commit` of the last settle: a view
+   * whose filter refuses the row drops it without a re-read; one that still
+   * accepts it but whose sort field differs from `before` (the values before
+   * the first own write of the queue run) keeps it in place and gets
+   * `needsRefresh`. Foreign and system changes never come here — they go
+   * through `apply`.
+   */
+  judgeOwn(object: ObjectName, key: Key, before: Values | undefined): void
   /**
    * Hides the values of the keys (rights, the eviction horizon): the only
    * entry point of rights narrowing. The values return only

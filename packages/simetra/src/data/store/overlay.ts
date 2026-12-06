@@ -26,10 +26,11 @@ import {
   lazyFieldStale,
   rowConfirmed,
   scopeFieldOf,
+  visibleRow,
   type RowEntry,
 } from "./object-store"
 import { sectionConfirmed, type SectionEntry } from "./section-store"
-import type { Session } from "./session"
+import type { Scope, Session } from "./session"
 import { equalValue, type RowViews } from "./snapshot"
 import type { CoreRunResult, StoreSource, WriteLease } from "./source"
 import {
@@ -391,6 +392,12 @@ interface WriteQueue {
    * confirmation re-read still open; `undefined` — the key is free.
    */
   busy: Attempt | undefined
+  /**
+   * A confirmed own write of the current run of the queue waits to be judged
+   * by the filter of the views (§6.5): `before` — the stored row values before
+   * the first of them. Judged once, when the queue empties.
+   */
+  judge: { readonly before: Values | undefined } | undefined
 }
 
 /*
@@ -519,6 +526,8 @@ export function createOverlay(deps: {
   exceptRoot(scope: Key): void
   /** Reads the rights snapshot for that requirement; called after the `commit`. */
   readRights(): void
+  /** The writer of the scope of a re-read's `commit` (`createWriter`). */
+  writerOf(scope: Scope): Writer
   /** Re-reads the key by key (`rereadKey`). */
   reread(object: ObjectName, key: Key, options: RereadOptions): void
   /**
@@ -547,11 +556,28 @@ export function createOverlay(deps: {
   const sendQueued = () => {
     for (const go of outbox.splice(0)) go()
   }
+  // Писар поточного `commit`: суд власного запису (`release`) іде в тому
+  // самому `commit`, що й осідання, а `release` писаря не отримує.
+  let current: Writer | undefined
+  const within = <T>(writer: Writer, fn: () => T): T => {
+    const outer = current
+    current = writer
+    try {
+      return fn()
+    } finally {
+      current = outer
+    }
+  }
   const commit: typeof deps.commit = (fn, token) => {
-    const ran = deps.commit(fn, token)
+    const ran = deps.commit((writer) => within(writer, () => fn(writer)), token)
     sendQueued()
     return ran
   }
+  /** `onCommit` of a re-read: the same writer for the settle inside it. */
+  const atScope =
+    (fn: (outcome: RereadOutcome) => void) =>
+    (outcome: RereadOutcome, scope: Scope) =>
+      within(deps.writerOf(scope), () => fn(outcome))
   const defects = deps.defects ?? NO_DEFECTS
   // Дефект самотесту: відповідь скасованої спроби пишеться — і токеном
   // сесії, бо токен спроби її вже не пропустив би.
@@ -576,7 +602,10 @@ export function createOverlay(deps: {
     if (byKey === undefined) journal.set(object, (byKey = new Map()))
     let queue = byKey.get(key)
     if (queue === undefined)
-      byKey.set(key, (queue = { entries: [], busy: undefined }))
+      byKey.set(
+        key,
+        (queue = { entries: [], busy: undefined, judge: undefined })
+      )
     return queue
   }
   /** Forgets a key queue with no mutation and no attempt holding the key. */
@@ -849,6 +878,32 @@ export function createOverlay(deps: {
     if (queue === undefined || queue.busy !== attempt) return
     queue.busy = undefined
     advance(entry.object, entry.key)
+    // Черга ключа спорожніла: підтверджений рядок власного запису судить
+    // фільтр видів (§6.5). Поки є наступник, рядок лишається у виглядах і
+    // сховищі — з нього наступник бере базу.
+    const judged = queue.judge
+    if (judged === undefined || queue.busy !== undefined) return
+    queue.judge = undefined
+    if (current === undefined)
+      throw new Error("the own write is judged outside the settle commit")
+    current.judgeOwn(entry.object, entry.key, judged.before)
+  }
+
+  /**
+   * Inside the settle `commit`: the own write of the key confirmed its row
+   * (the `run` answer or the confirmation re-read); `prior` — the stored
+   * values before it. The first one of the queue run fixes `before`.
+   */
+  function confirmed(entry: JournalEntry, prior: Values | undefined) {
+    const queue = queueOf(entry.object, entry.key)
+    if (queue !== undefined && queue.judge === undefined)
+      queue.judge = { before: prior }
+  }
+
+  /** The stored visible values of the key: the base of the own write's judge. */
+  function storedValues(entry: JournalEntry): Values | undefined {
+    const e = objectOf(entry.object).rows.get(entry.key)
+    return e === undefined ? undefined : visibleRow(e)
   }
 
   /** Releases the lease of the attempt's `run`: its settle is done. */
@@ -1220,6 +1275,7 @@ export function createOverlay(deps: {
     }
     const o = objectOf(entry.object)
     const row = result.rows[0]
+    const prior = storedValues(entry)
     // Рядок `run` — без лінивих колонок (§4.5): змінене ліниве поле він не
     // підтверджує, тож власник отримує його з форми картки до осідання.
     const lazy = o.lazyFields.some((f) => Object.hasOwn(entry.values ?? {}, f))
@@ -1260,6 +1316,7 @@ export function createOverlay(deps: {
           else unread()
           return
         }
+        confirmed(entry, prior)
         if (defects.has("settle-separate-commit")) {
           separate = true
           return
@@ -1298,7 +1355,7 @@ export function createOverlay(deps: {
         sameKey(c.id, entry.key)
     )
     const version = row?.version ?? change?.version ?? attempt.version + 1
-    reread(entry, attempt, form, { version, epoch: result.epoch })
+    reread(entry, attempt, form, { version, epoch: result.epoch }, prior)
   }
 
   /**
@@ -1310,12 +1367,13 @@ export function createOverlay(deps: {
     entry: JournalEntry,
     attempt: Attempt,
     form: "list" | "card",
-    unconfirmed: { version: number; epoch: string }
+    unconfirmed: { version: number; epoch: string },
+    prior: Values | undefined
   ) {
     deps.reread(entry.object, entry.key, {
       form,
       unconfirmed,
-      onCommit(outcome) {
+      onCommit: atScope((outcome) => {
         if (!attempt.live && !afterCancel()) {
           attempt.resolve({ ok: true, rows: [undefined] })
           release(entry, attempt)
@@ -1328,9 +1386,12 @@ export function createOverlay(deps: {
             : undefined
         drop(entry)
         attempt.resolve({ ok: true, rows: [row] })
+        // Рядок перечитування підтверджує власний запис так само, як рядок
+        // `run` (§6.5): суд — по спорожнінні черги.
+        if (row !== undefined) confirmed(entry, prior)
         release(entry, attempt)
         queueMicrotask(sendQueued)
-      },
+      }),
     })
   }
 
@@ -1407,7 +1468,7 @@ export function createOverlay(deps: {
     )
     deps.reread(entry.object, entry.key, {
       form: lazy ? "card" : "list",
-      onCommit: (outcome) => {
+      onCommit: atScope((outcome) => {
         queueMicrotask(sendQueued)
         // Осідання першого `run`: повтор бере нову оренду.
         unlease(attempt)
@@ -1434,7 +1495,7 @@ export function createOverlay(deps: {
         attempt.resolve({ ok: false, error })
         changed(entry)
         release(entry, attempt)
-      },
+      }),
     })
   }
 
@@ -1514,10 +1575,10 @@ export function createOverlay(deps: {
       // його строку `REREAD_TIMEOUT_MS` (§7.1 «Черга ключа»).
       deps.reread(entry.object, entry.key, {
         form: lazy ? "card" : "list",
-        onCommit: () => {
+        onCommit: atScope(() => {
           release(entry, attempt)
           queueMicrotask(sendQueued)
-        },
+        }),
       })
     }
   }
@@ -1589,7 +1650,7 @@ export function createOverlay(deps: {
     }
     deps.reread(entry.object, entry.key, {
       form: "card",
-      onCommit: (outcome) => {
+      onCommit: atScope((outcome) => {
         queueMicrotask(sendQueued)
         // Скасовано чи стерто до відправлення `run` (§6.5).
         if (!attempt.live && !afterCancel()) {
@@ -1619,7 +1680,7 @@ export function createOverlay(deps: {
           holder: attempt,
         })
         proceed(entry, attempt, base, admitted)
-      },
+      }),
     })
   }
 
@@ -1840,6 +1901,7 @@ export function createOverlay(deps: {
     result: Extract<CoreRunResult, { ok: true }>
   ) {
     const row = result.rows[0]
+    const prior = storedValues(entry)
     const ran = commit((writer) => {
       const skipped =
         row === undefined
@@ -1851,6 +1913,7 @@ export function createOverlay(deps: {
               attempt.readEpoch
             )
       attempt.ran = { written: skipped.length === 0 }
+      if (attempt.ran.written) confirmed(entry, prior)
       waitSection(entry, attempt)
     }, tokenOf(attempt))
     if (!ran) {

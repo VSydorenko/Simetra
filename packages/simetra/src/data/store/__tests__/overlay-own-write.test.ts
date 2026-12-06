@@ -1,7 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { CatalogEntry } from "simetra/model"
+import {
+  CommandFailure,
+  type CatalogEntry,
+  type CommandError,
+} from "simetra/model"
 import { catalogEntryAttribute } from "../../../model/runtime/__tests__/entries"
-import type { CoreLimits, MutationResult, RowView, ViewSpec } from "../types"
+import { coreInternals } from "../core"
+import type { ServerPort } from "../source"
+import type {
+  CoreLimits,
+  MutationResult,
+  RowView,
+  Values,
+  ViewSpec,
+} from "../types"
 import {
   OBJECTS,
   TASK,
@@ -46,6 +58,14 @@ afterEach(() => {
 
 type Harness = ReturnType<typeof setup>
 
+interface Port {
+  /** Holds each `run` until {@link Port.release}; the server writes then. */
+  hold: boolean
+  refuse: CommandError | undefined
+  queue: (() => void)[]
+  release(): void
+}
+
 const keysIn = (rows: readonly RowView[]) => rows.map((r) => r.key)
 const versionOf = (rows: readonly RowView[], k: string) => {
   const row = rows.find((r) => r.key === k)
@@ -75,8 +95,29 @@ async function opened(
   rows = 3,
   limits?: Partial<CoreLimits>
 ) {
+  const port: Port = {
+    hold: false,
+    refuse: undefined,
+    queue: [],
+    release() {
+      for (const go of port.queue.splice(0)) go()
+    },
+  }
   const h = setup({
     epoch: EPOCH,
+    server: (fake): ServerPort => ({
+      read: (items) => fake.server.read(items),
+      run(request) {
+        const serve = () =>
+          port.refuse === undefined
+            ? fake.server.run(request)
+            : Promise.reject(new CommandFailure(port.refuse))
+        if (!port.hold) return serve()
+        return new Promise((resolve, reject) =>
+          port.queue.push(() => void serve().then(resolve, reject))
+        )
+      },
+    }),
     objects: [taskMarked, ...OBJECTS.filter((o) => o !== task)],
     ...(limits === undefined ? {} : { limits }),
   })
@@ -87,7 +128,7 @@ async function opened(
     return { handle, ...watch(handle) }
   })
   await settle()
-  return { h, views }
+  return { h, views, port }
 }
 
 const rowsOf = (v: {
@@ -98,10 +139,11 @@ const rowsOf = (v: {
 const readsSince = (h: Harness, from: number) =>
   h.fake.log.slice(from).filter((r) => isKeys(r) || isCard(r) || isPage(r))
 
-async function ok(m: { settled: Promise<MutationResult> }) {
+async function ok(h: Harness, m: { settled: Promise<MutationResult> }) {
   const result = await m.settled
   expect(result.ok).toBe(true)
   await settle()
+  expect(h.inspect.violations()).toEqual([])
 }
 
 describe("an own confirmed write is judged by the filter of the live views (§6.5, §7.1)", () => {
@@ -113,6 +155,7 @@ describe("an own confirmed write is judged by the filter of the live views (§6.
       const version = versionOf(rowsOf(view!), key(2))
       const from = h.fake.log.length
       await ok(
+        h,
         h.core.markDeletion(TASK, key(2), true, { expectedVersion: version })
       )
       expect(keysIn(rowsOf(view!))).toEqual([key(1), key(3)])
@@ -145,6 +188,7 @@ describe("an own confirmed write is judged by the filter of the live views (§6.
       const version = versionOf(rowsOf(view!), key(2))
       const from = h.fake.log.length
       await ok(
+        h,
         h.core.update(
           TASK,
           key(2),
@@ -167,13 +211,20 @@ describe("an own confirmed write is judged by the filter of the live views (§6.
       const order = keysIn(rowsOf(view!))
       const notes = versionOf(rowsOf(view!), key(1))
       await ok(
+        h,
         h.core.update(TASK, key(1), { notes: "x" }, { expectedVersion: notes })
       )
       expect(keysIn(rowsOf(view!))).toEqual(order)
       expect(view!.handle.getSnapshot().needsRefresh).toBe(false)
       const version = versionOf(rowsOf(view!), key(1))
       const from = h.fake.log.length
+      const revision = () =>
+        [...coreInternals(h.core).registry.subsets()].map(
+          (s) => s.targetState.revision
+        )
+      const revisions = revision()
       await ok(
+        h,
         h.core.update(
           TASK,
           key(1),
@@ -183,6 +234,8 @@ describe("an own confirmed write is judged by the filter of the live views (§6.
       )
       expect(keysIn(rowsOf(view!))).toEqual(order)
       expect(view!.handle.getSnapshot().needsRefresh).toBe(true)
+      // Прапорець — вхід похідних цілі (`registry-flag`, як у `markViews`).
+      expect(revision().some((r, i) => r > revisions[i]!)).toBe(true)
       expect(readsSince(h, from)).toEqual([])
     }
   )
@@ -199,24 +252,46 @@ describe("an own confirmed write is judged by the filter of the live views (§6.
     }
   })
 
-  it("a window page left empty by the exit is dropped: no crash, the next pages stay consistent", async () => {
+  it("a window page left empty by the exit is dropped: no crash, loadAfter reads the next key", async () => {
     const { h, views } = await opened([unmarked("window")], 4, {
       windowPage: 1,
     })
     const [view] = views
     // Сторінка 1 — один ключ: після виходу вона порожня.
-    const first = keysIn(rowsOf(view!))
-    expect(first).toEqual([key(1)])
+    expect(keysIn(rowsOf(view!))).toEqual([key(1)])
     const version = versionOf(rowsOf(view!), key(1))
     await ok(
+      h,
       h.core.markDeletion(TASK, key(1), true, { expectedVersion: version })
     )
     expect(keysIn(rowsOf(view!))).toEqual([])
     expect(view!.handle.getSnapshot().status).not.toBe("error")
-    // Подальше читання сторінок працює від збереженого стану.
-    await h.core.revalidate(TASK, { visibleOnly: false })
+    view!.handle.loadAfter()
     await settle()
     expect(view!.handle.getSnapshot().status).not.toBe("error")
+    expect(keysIn(rowsOf(view!))).toEqual([key(2)])
+  })
+
+  it("two loaded window pages: an exit from the first keeps the second page's keys in order", async () => {
+    const { h, views } = await opened([unmarked("window")], 4, {
+      windowPage: 2,
+    })
+    const [view] = views
+    view!.handle.loadAfter()
+    await settle()
+    expect(keysIn(rowsOf(view!))).toEqual([key(1), key(2), key(3), key(4)])
+    const version = versionOf(rowsOf(view!), key(2))
+    await ok(
+      h,
+      h.core.markDeletion(TASK, key(2), true, { expectedVersion: version })
+    )
+    expect(keysIn(rowsOf(view!))).toEqual([key(1), key(3), key(4)])
+    const pages = [...coreInternals(h.core).registry.subsets()].flatMap((s) =>
+      s.window === undefined ? [] : [s.window.pages]
+    )
+    expect(pages.map((p) => p.map((page) => page.keys))).toEqual([
+      [[key(1)], [key(3), key(4)]],
+    ])
   })
 })
 
@@ -240,9 +315,122 @@ describe("foreign and system changes keep the stability rule (§6.5)", () => {
     const before = kept!.handle.getSnapshot()
     const version = versionOf(rowsOf(other!), key(2))
     await ok(
+      h,
       h.core.markDeletion(TASK, key(2), true, { expectedVersion: version })
     )
     expect(kept!.handle.getSnapshot()).toBe(before)
     expect(keysIn(rowsOf(other!))).toEqual([key(1), key(3)])
+  })
+})
+
+describe("one judgement point: the key queue empties (§6.5)", () => {
+  const filtered = full("title", "t2")
+  const update = (
+    h: Harness,
+    values: Values,
+    version: number,
+    baseValues: Values
+  ) =>
+    h.core.update(TASK, key(2), values, {
+      expectedVersion: version,
+      baseValues,
+    })
+
+  it.each([
+    ["the last mutation takes the row out of the filter", "other", false],
+    ["the last mutation brings the row back", "t2", true],
+  ] as const)(
+    "a queued successor starts from the row A left in place and settles ok; %s",
+    async (_, title, stays) => {
+      const { h, views, port } = await opened([filtered])
+      const [view] = views
+      const version = versionOf(rowsOf(view!), key(2))
+      port.hold = true
+      const a = update(h, { title: "gone" }, version, { title: "t2" })
+      await settle()
+      const b = update(h, { title }, version, { title: "t2" })
+      await settle()
+      port.release()
+      await settle()
+      // A осіла, але черга ключа не порожня: рядок лишається у виглядах.
+      expect((await a.settled).ok).toBe(true)
+      expect(keysIn(rowsOf(view!))).toEqual([key(2)])
+      port.hold = false
+      port.release()
+      const result = await b.settled
+      await settle()
+      expect(result.ok).toBe(true)
+      expect(keysIn(rowsOf(view!))).toEqual(stays ? [key(2)] : [])
+      expect(h.inspect.violations()).toEqual([])
+    }
+  )
+
+  it("a refused last mutation: the row leaves at the queue empty, judged by the confirmed row of A", async () => {
+    const { h, views, port } = await opened([filtered])
+    const [view] = views
+    const version = versionOf(rowsOf(view!), key(2))
+    port.hold = true
+    const a = update(h, { title: "gone" }, version, { title: "t2" })
+    await settle()
+    const b = update(h, { notes: "x" }, version, { notes: "body 2" })
+    await settle()
+    port.release()
+    await settle()
+    expect((await a.settled).ok).toBe(true)
+    expect(keysIn(rowsOf(view!))).toEqual([key(2)])
+    port.hold = false
+    port.refuse = { code: "command.forbidden" }
+    port.release()
+    expect((await b.settled).ok).toBe(false)
+    await settle()
+    expect(keysIn(rowsOf(view!))).toEqual([])
+    expect(h.inspect.violations()).toEqual([])
+  })
+
+  it("a sort change by A, kept by B (the row equals A's answer), still gets needsRefresh: before is the row before the whole queue run", async () => {
+    const { h, views, port } = await opened([byTitle("full")])
+    const [view] = views
+    const version = versionOf(rowsOf(view!), key(1))
+    port.hold = true
+    const a = h.core.update(
+      TASK,
+      key(1),
+      { title: "zzz" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await settle()
+    const b = h.core.update(
+      TASK,
+      key(1),
+      { title: "zzz" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await settle()
+    port.hold = false
+    port.release()
+    await settle()
+    port.release()
+    await settle()
+    expect((await a.settled).ok && (await b.settled).ok).toBe(true)
+    expect(view!.handle.getSnapshot().needsRefresh).toBe(true)
+  })
+
+  it("a lazy-field update confirmed by the re-read leaves the view", async () => {
+    const { h, views } = await opened([filtered])
+    const [view] = views
+    const version = versionOf(rowsOf(view!), key(2))
+    await ok(
+      h,
+      h.core.update(
+        TASK,
+        key(2),
+        { title: "other", notes: "x" },
+        {
+          expectedVersion: version,
+          baseValues: { title: "t2", notes: "body 2" },
+        }
+      )
+    )
+    expect(keysIn(rowsOf(view!))).toEqual([])
   })
 })

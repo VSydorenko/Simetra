@@ -405,10 +405,6 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       const created = options?.created === true
       const skipped: Key[] = []
       for (const row of rows) {
-        // Значення до запису — для суду власного запису: зміна полів
-        // сортування видна лише порівнянням старого й нового.
-        const entry = o.rows.get(row.key)
-        const before = entry === undefined ? undefined : visibleRow(entry)
         // Епоха рядка — епоха результату `run`, а не епоха читання; вона
         // непорожня, тож власна епоха рядка її не заміняє.
         const result = o.rows.writeBack(
@@ -419,12 +415,18 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
         )
         if (result === "skipped" || (created && result === "older"))
           skipped.push(row.key)
-        else if (result === "written") {
-          rowViews.touch(o.name, row.key)
-          judgeOwnRow(ctx, scope, o, row, before)
-        } else if (result === "inserted") placeCreated(ctx, scope, o, row)
+        else if (result === "written") rowViews.touch(o.name, row.key)
+        else if (result === "inserted") placeCreated(ctx, scope, o, row)
       }
       return skipped
+    },
+
+    judgeOwn(object, key, before) {
+      scope.assert()
+      const o = ctx.objectOf(object)
+      const e = o.rows.get(key)
+      const values = e === undefined ? undefined : visibleRow(e)
+      if (values !== undefined) judgeOwnRow(ctx, scope, o, key, values, before)
     },
 
     hide(object, keys) {
@@ -561,8 +563,8 @@ function placeCreated(
 }
 
 /**
- * Підтверджений власний запис (`update`, `markDeletion`) судить рядок
- * відповіді фільтром кожного живого вигляду `full`/`window`, що тримає ключ
+ * Підтверджений власний запис (`update`, `markDeletion`) судить підтверджений
+ * рядок ключа — по спорожнінні черги ключа, одним судом — фільтром кожного живого вигляду `full`/`window`, що тримає ключ
  * (§6.5): рядок, якого фільтр не приймає, виходить зі складу без перечитування;
  * прийнятий, але зі зміненим полем сортування лишається на місці, а вигляд
  * отримує `needsRefresh`. Це дія користувача, тож правило стабільності, що
@@ -573,19 +575,20 @@ function judgeOwnRow(
   ctx: WriterContext,
   scope: Scope,
   o: ObjectState,
-  row: ServerRow,
+  rowKey: Key,
+  values: Values,
   before: Values | undefined
 ) {
-  const gone = new Set([row.key])
+  const gone = new Set([rowKey])
   for (const s of subsetsOf(ctx, o)) {
     if (s.form.spec.kind !== "full" && s.form.spec.kind !== "window") continue
-    if (!s.layoutSet.has(row.key)) continue
-    if (s.form.test(row.values)) {
+    if (!s.layoutSet.has(rowKey)) continue
+    if (s.form.test(values)) {
       const { compare } = s.form
       if (
         compare !== undefined &&
         before !== undefined &&
-        compare(before, row.values) !== 0
+        compare(before, values) !== 0
       ) {
         s.needsRefresh = true
         // Як `markViews`: прапорець — вхід похідних цілі.
@@ -593,13 +596,13 @@ function judgeOwnRow(
       }
       continue
     }
-    s.layout = s.layout.filter((key) => key !== row.key)
+    s.layout = s.layout.filter((key) => key !== rowKey)
     s.layoutSet = new Set(s.layout)
     if (s.window !== undefined) s.window = dropKeys(s.window, gone)
     s.placed = without(s.placed, gone)
-    if (s.owned.has(row.key)) {
+    if (s.owned.has(rowKey)) {
       s.owned = without(s.owned, gone)
-      ctx.ops.disown(scope, o, row.key)
+      ctx.ops.disown(scope, o, rowKey)
     }
     if (s.form.include.length > 0) releaseTargets(ctx, scope, s)
     s.targetState = derivedInputChanged(s.targetState, "affected")
