@@ -322,7 +322,7 @@ describe("the pass on a snapshot replacement", () => {
     // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
     expect(linesOf(core, 1)?.scope).toBe(S)
     const reads = fake.log.filter(isSection).length
-    // Рядок 22 (рішення про R12, Р-SK3-12): скоуп власника відомий (шапку тримає ТЧ) і пара дозволена,
+    // Рядок 22 (рішення про R12): скоуп власника відомий (шапку тримає ТЧ) і пара дозволена,
     // тож заміна нічого не прибирає й ТЧ не перечитується. Заміна змінює лише
     // факти іншого об'єкта: зміна зрізу задачі сама ховає й перечитує
     // (Р-B62-1).
@@ -351,7 +351,7 @@ describe("the pass on a snapshot replacement", () => {
     grant(fake, ORG_WIDER())
     core.requestRights()
     await settle()
-    // Рядок 22 (рішення про R12, Р-SK3-12): скоуп відомий і дозволений, заміна рядків не прибрала.
+    // Рядок 22 (рішення про R12): скоуп відомий і дозволений, заміна рядків не прибрала.
     expect(linesOf(core, 1)?.lines).toHaveLength(1)
     const reads = fake.log.filter(isSection).length
     watch(core.view(section(1)))

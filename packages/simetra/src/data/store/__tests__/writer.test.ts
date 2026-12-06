@@ -168,7 +168,7 @@ describe("Writer", () => {
     expect(lineView.getSnapshot().section?.lines ?? []).toEqual([])
   })
 
-  // Ефективна видимість запису цілі рахує підписників (план SK-3, задача 3):
+  // Ефективна видимість запису цілі рахує підписників:
   // кожна зміна `listeners` доходить до запису, інакше відписаний вигляд з
   // вимогою складу лишався б «видимим» і не показував `needsRefresh`.
   it("an unconfirmed composition shows needsRefresh once its last subscriber leaves", async () => {
@@ -190,7 +190,7 @@ describe("Writer", () => {
     expect(handle.getSnapshot().needsRefresh).toBe(true)
   })
 
-  // Р-SK3-6: підписка й `setVisible`, що не змінюють ефективної видимості,
+  // Підписка й `setVisible`, що не змінюють ефективної видимості,
   // дають знімок, рівний знімку `main` після перебудови. Тест судить рівність
   // знімків, а не нерухомість ревізії: нерухомість ловить характеризація.
   it("an unconfirmed composition keeps its snapshot when the effective visibility stays", async () => {
@@ -845,7 +845,7 @@ describe("purge", () => {
       rows: [{ key: key(1) }],
     })
     expect(lineView.getSnapshot().status).not.toBe("purged")
-    // Рядок 22 (рішення про R12, Р-SK3-12): скоуп власника відомий (S), тож purge скоупу T рядків ТЧ не
+    // Рядок 22 (рішення про R12): скоуп власника відомий (S), тож purge скоупу T рядків ТЧ не
     // зачіпає й перечитування не потрібне.
     expect(fake.log.filter(isSection).length).toBe(sectionReads)
     expect(lineView.getSnapshot().section).toMatchObject({
@@ -862,7 +862,7 @@ describe("purge", () => {
     await settle()
     // Рядок 22: ТЧ тримає шапку власника, тож скоуп рядків відомий.
     expect(sectionsOf(core, 1)?.scope).toBe(S)
-    // Рядок 22 (рішення про R12, Р-SK3-12): скоуп відомий, тож рядки ТЧ прибирає purge саме її скоупу.
+    // Рядок 22 (рішення про R12): скоуп відомий, тож рядки ТЧ прибирає purge саме її скоупу.
     write(core, (w) => w.purge(TASK, { scope: S }))
     expect(sectionsOf(core, 1)).toBeUndefined()
     expect(lineView.getSnapshot()).toMatchObject({

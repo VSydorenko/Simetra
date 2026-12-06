@@ -1334,7 +1334,7 @@ function mergeOptions(
   const also = new Set([...(a.alsoViews ?? []), ...(b.alsoViews ?? [])])
   return {
     visibleOnly: a.visibleOnly && b.visibleOnly,
-    // Хвіст, що зливає кілька викликів, лишає причину першого (Р4).
+    // Хвіст, що зливає кілька викликів, лишає причину першого.
     why: a.why,
     ...(also.size === 0 ? {} : { alsoViews: also }),
   }
@@ -1401,8 +1401,8 @@ async function tailPass(
   }
   const options = tailOptions.get(s) ?? { visibleOnly: false, why }
   tailOptions.delete(s)
-  // Позначка вигляду `EPOCH_UNAVAILABLE` — стан відмови цілі, не межа сесії
-  // (Р-SK1-7): вигляд, чий політ упав збоєм, хвіст читає й за межею, тож
+  // Позначка вигляду `EPOCH_UNAVAILABLE` — стан відмови цілі, не межа сесії:
+  // вигляд, чий політ упав збоєм, хвіст читає й за межею, тож
   // шлюз R15 за межею допускає (рядок 16 §5.14).
   if (
     unavailable(s) ||
@@ -1620,7 +1620,7 @@ export async function revalidateViews(
     refused: (error) => error instanceof ReadLimiterClosed,
     failureDetail: failureOf,
     // Порядок `main`: спершу витіснені власним завантаженням, далі бар'єр
-    // purge, потім збій (Р-SK2-5 (б)).
+    // purge, потім збій.
     invalid: ({ s, flight }) => {
       if (!s.alive) return "evicted"
       if (s.purged) return "after-purge"
@@ -1720,7 +1720,7 @@ export async function revalidateViews(
   const discarded = answers.filter((e) => e.verdict.discarded)
   // Цей прохід вичерпав межу (лічильник рухається після commit): повтору
   // не буде, відкинуті вигляди — `command.unavailable`. Наслідок осідання за
-  // межею (Р-SK1-7): «помилка чи строк повтору R3», не допуск.
+  // межею: «помилка чи строк повтору R3», не допуск.
   if (discarded.length > 0 && ctx.source.settledPastBound()) {
     session.commit(
       () => {
@@ -1842,9 +1842,9 @@ export async function rereadKey(
     )
     return
   }
-  // Запитувач і строк — поля польоту (Р-SK2-2): «покликано» спільне для строку
+  // Запитувач і строк — поля польоту: «покликано» спільне для строку
   // й осідання, тож пізня відповідь після строку проходить прохід без
-  // запитувача (Р-SK2-9).
+  // запитувача.
   const limit = new AbortController()
   const lease = ctx.source.lease()
   const flight = admitted.flight({
@@ -1864,7 +1864,7 @@ export async function rereadKey(
     required(flight.requester, "its requester")(outcome, scope)
   }
   // Межа часу (§7.2, крок 4): мутація не чекає перечитування без кінця; це
-  // окрема область запису (Р-SK2-9). Очікування — сон сесії: закриття будить
+  // окрема область запису. Очікування — сон сесії: закриття будить
   // його одразу й таймера не лишає.
   void session
     .sleep(required(flight.deadlineMs, "its deadline"), limit.signal)

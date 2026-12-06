@@ -76,7 +76,7 @@ export interface ReceiverContext {
   readonly writer: WriterContext
   rights(): RightsState | undefined
   /**
-   * The gate's query of `tab-hidden` (Р-SK1-8): the batch on a hidden tab
+   * The gate's query of `tab-hidden`: the batch on a hidden tab
    * sends nothing and leaves its views to `resume()`.
    */
   tabHidden(): boolean
@@ -257,7 +257,7 @@ interface Job {
   readonly signals: ObjectBatch
   /**
    * The flight of the read: its start epoch, its write lease (released when
-   * its answer settles) and its kind are the read state (SK-2).
+   * its answer settles) and its kind are the read state.
    */
   readonly flight: Flight
   readonly epochs: Set<string | null>
@@ -267,7 +267,7 @@ interface Job {
 
 // Читання ключів одного об'єкта, що осідає: відповідь чи збій, повтори
 // мінімальної версії, які шлях ставить після області запису (K2), і
-// осідання ТЧ власника, після якого осідає ця відповідь (Р-SK2-8).
+// осідання ТЧ власника, після якого осідає ця відповідь.
 interface LandEntry extends SettleEntry {
   readonly job: Job
   readonly rows?: readonly ServerRow[]
@@ -427,7 +427,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // тож читання за сигналом — запит без шансу, як і такт планувальника. Одна
   // перевірка для всіх шляхів читання приймача: сигнали не збираються, а
   // пачка, що чекає (зокрема дочитування мінімальної версії), відкидається.
-  // Наслідок осідання за межею (Р-SK1-7), до будь-якого `admit` і без коду
+  // Наслідок осідання за межею, до будь-якого `admit` і без коду
   // й цілі: питає шлюз. Самотест (`receiver-reads-unavailable`) вимикає
   // зупинку, а шлюз під ним допускає читання приймача (K1, K2, R8, R9).
   const halted = () =>
@@ -1136,7 +1136,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         ...("rows" in answered
           ? { rows: answered.rows }
           : { failure: { error: answered.error } }),
-        // Шапка осідає після ТЧ власника (Р-SK2-8): прохід чекає його.
+        // Шапка осідає після ТЧ власника: прохід чекає його.
         ...(sectionsOf.has(job) ? { after: sectionsOf.get(job)! } : {}),
       }
       await settleAfter<LandEntry>(writer.session, [entry], {

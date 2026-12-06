@@ -9,7 +9,7 @@ import {
   queuedKeyCount,
 } from "../sync/key-queue"
 
-describe("key queue transitions (Р-SK3-9)", () => {
+describe("key queue transitions", () => {
   it("queues keys without repeats, in order of arrival", () => {
     const q = keysQueued(keysQueued(createKeyQueue(), ["a", "b"]), ["b", "c"])
     expect(q.pending).toEqual(["a", "b", "c"])
