@@ -257,7 +257,10 @@ async function bringUp(
           kind: "own",
           count: R_ROWS,
           prefix: "R",
-          description: "R-only",
+          // Цифра — перед `B-only` і `Client N` у порядку списку за описом:
+          // рядки R видно в першому екрані списку, і відкликання (acceptance,
+          // сценарій в) перевіряє, що вони там лишаються
+          description: "0 R-only",
         },
       },
     ],

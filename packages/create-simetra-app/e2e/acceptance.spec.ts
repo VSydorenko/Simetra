@@ -1,0 +1,700 @@
+// Приймання М4 (#263, Р-E2E263-7–Р-E2E263-12): зміна в одній вкладці доходить
+// до інших сигналом під RLS, користувач без права читання рядка його не
+// отримує, вихід в одній вкладці закриває іншу шиною, відкликане командою
+// право прибирає дані з клієнта. Кожне «з'явилося/зникло» доводить механізм:
+// кадр каналу → читання, надіслане після нього в межі → відповідь цього
+// читання → інтерфейс (журнал сторінки `page-log.ts`), а межі — від останнього
+// читання кожного вигляду (Р-E2E263-6), не статична довжина вікна.
+// Сценарії йдуть послідовно; відкликання — останнім, бо міняє права R до кінця
+// прогону воркера (Р-E2E263-11).
+import type { BrowserContext, Page } from "@playwright/test"
+import { VIEW_SELECTORS } from "@simetrajs/designer/testing"
+import { MAX_BATCH_MS } from "simetra/data"
+import { ZERO_UUID, type SessionClaims } from "simetra/model"
+import runtimeCatalog from "../template/generated/runtime-catalog.json" with { type: "json" }
+import { TAB_BUS_CHANNEL } from "../template/src/tab-bus"
+import { revokeRole } from "../scripts/lib/seed.mts"
+import { runTag } from "../../simetra/test/db/connection"
+import { contextWithCookie, freshSession, listRows } from "./browser"
+import { expect, R_ROWS, signalsOf, test, type App } from "./fixtures"
+import {
+  RIGHTS_REACTION_MS,
+  SIGNAL_REACTION_MS,
+  attachPageLog,
+  boundCondition,
+  publicationsOf,
+  stateFromReadAfterFrame,
+  subscriptionReady,
+  type LoggedRequest,
+  type PageLog,
+  type ReadAfterFrame,
+  type ReadAfterFrameVerdict,
+} from "./page-log"
+import { decodeResponse } from "./serialization"
+
+// Увесь файл — на застосунку з сигналами
+test.use({ signals: true })
+test.describe.configure({ mode: "serial" })
+
+const CLIENT = runtimeCatalog.objects.find((o) => o.name === "Client")!.id
+/** Канал змін нескоупленого `Client`: `simetra:<вид скоупу>:<скоуп>:<об'єкт>`. */
+const CLIENT_CHANNEL = `simetra:${ZERO_UUID}:${ZERO_UUID}:${CLIENT}`
+/** Канал прав одного користувача (П4-B §8.2). */
+const userChannel = (id: string) => `simetra-user:${id}`
+const ASSIGNMENTS = { kind: "Catalog", name: "GlobalRoleAssignments" } as const
+/** Значення засіяних рядків A (`seed.mjs`): код `C…` і опис `Client N`. */
+const A_SEED_VALUE = /C\d{8}|Client \d+/
+/** Дія «є нові рядки» панелі списку (`action.showNew`, обидві мови). */
+const SHOW_NEW = /New rows — show|Є нові рядки — показати/
+const CARD = '[data-region="card"]'
+
+interface Row {
+  id: string
+  code: string
+  description: string
+}
+
+// ------------------------------------------------------------- спостерігач
+
+/** Стан DOM із часом сторінки: текст і значення полів вводу (картка, що редагує, тримає значення в `<input>`). */
+interface DomSample {
+  at: number
+  path: string
+  text: string
+}
+
+/**
+ * Записувач DOM до першого скрипту сторінки: кожна зміна дерева
+ * (`MutationObserver`) і кожен кадр (`requestAnimationFrame` — значення
+ * `<input>` змінюються властивістю, а не деревом). Сусідні однакові стани
+ * зливаються.
+ */
+async function recordDom(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const samples: Array<{ at: number; path: string; text: string }> = []
+    const sample = () => {
+      const values = [...document.querySelectorAll("input, textarea")].map(
+        (node) => (node as HTMLInputElement).value
+      )
+      const next = {
+        at: Date.now(),
+        path: location.pathname,
+        text: `${document.body?.textContent ?? ""}\n${values.join("\n")}`,
+      }
+      const last = samples[samples.length - 1]
+      if (last?.path === next.path && last.text === next.text) return
+      samples.push(next)
+    }
+    ;(window as unknown as { __dom: typeof samples }).__dom = samples
+    const tick = () => {
+      sample()
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+    new MutationObserver(sample).observe(document, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    })
+  })
+}
+
+const domSamples = (page: Page): Promise<DomSample[]> =>
+  page.evaluate(() => (window as unknown as { __dom: DomSample[] }).__dom)
+
+/** Текст і значення полів області: те, що користувач бачить у ній зараз. */
+function regionText(page: Page, selector: string): Promise<string> {
+  return page.evaluate((s) => {
+    const region = document.querySelector(s)
+    if (region === null) return ""
+    const values = [...region.querySelectorAll("input, textarea")].map(
+      (node) => (node as HTMLInputElement).value
+    )
+    return `${region.textContent ?? ""}\n${values.join("\n")}`
+  }, selector)
+}
+
+class Observer {
+  page!: Page
+  log!: PageLog
+  flush!: () => Promise<void>
+
+  private constructor(
+    private readonly context: BrowserContext,
+    private readonly app: App,
+    readonly path: string,
+    private readonly ready: string,
+    private readonly init?: (page: Page) => Promise<unknown>
+  ) {}
+
+  static async open(
+    context: BrowserContext,
+    app: App,
+    path: string,
+    ready: string,
+    /** Скрипт до першого скрипту сторінки (`addInitScript`). */
+    init?: (page: Page) => Promise<unknown>
+  ): Promise<Observer> {
+    const observer = new Observer(context, app, path, ready, init)
+    await observer.load()
+    return observer
+  }
+
+  /** Нова вкладка того самого маршруту: журнал і запис DOM — з нуля. */
+  private async load(): Promise<void> {
+    this.page = await this.context.newPage()
+    const attached = attachPageLog(this.page, {
+      dataPath: `/_serverFn/${this.app.functionId("dataFn")}`,
+      signalsPort: new URL(signalsOf(this.app).url).port,
+    })
+    this.log = attached.log
+    this.flush = attached.flush
+    await recordDom(this.page)
+    await this.init?.(this.page)
+    await this.page.goto(this.app.origin + this.path)
+    await this.page.locator(this.ready).waitFor()
+  }
+
+  /**
+   * Р-E2E263-12: успішна відповідь `subscribe` на кожен канал і завершене
+   * читання хвилі приєднання. Вкладка видима: прихована нічого не шле на кадр.
+   */
+  async subscribed(channels: readonly string[]): Promise<void> {
+    await expect
+      .poll(
+        async () => {
+          await this.flush()
+          return channels.filter((c) => !subscriptionReady(this.log, c))
+        },
+        { message: `${this.path}: subscriptions ready` }
+      )
+      .toEqual([])
+    expect(await this.page.evaluate(() => document.visibilityState)).toBe(
+      "visible"
+    )
+  }
+
+  /**
+   * Р-E2E263-6 перед тригером: якщо вигляд застарів (не перемикання епохи),
+   * користувач відкриває вкладку заново — дія користувача, а не таймер, — і
+   * умова перевіряється ще раз.
+   */
+  async fresh(channels: readonly string[]): Promise<void> {
+    await this.flush()
+    const verdict = boundCondition(this.log, Date.now())
+    if (verdict.ok) return
+    if (verdict.failures.some((f) => f.startsWith("undetermined")))
+      throw new Error(`${this.path}: ${verdict.failures.join("; ")}`)
+    await this.page.close()
+    await this.load()
+    await this.subscribed(channels)
+  }
+}
+
+/** Межа часу від тригера, що лишилась: опитування не переживає `SIGNAL_REACTION_MS`. */
+const left = (triggerAt: number): number =>
+  Math.max(1, triggerAt + SIGNAL_REACTION_MS - Date.now())
+
+/**
+ * Р-E2E263-7: стан приніс читання, надіслане після кадру каналу в межі.
+ * Опитування лише чекає свідчень у журналі; межі судить помічник, а причина
+ * відмови — у повідомленні.
+ */
+async function readAfterFrame(
+  o: Observer,
+  want: ReadAfterFrame,
+  timeout: number
+): Promise<Extract<ReadAfterFrameVerdict, { ok: true }>> {
+  let verdict: ReadAfterFrameVerdict | undefined
+  await expect
+    .poll(
+      async () => {
+        await o.flush()
+        verdict = stateFromReadAfterFrame(o.log, want)
+        return verdict.ok ? "ok" : verdict.reason
+      },
+      { timeout, intervals: [50], message: `${o.path}: ${want.channel}` }
+    )
+    .toBe("ok")
+  return verdict as Extract<ReadAfterFrameVerdict, { ok: true }>
+}
+
+/** Умова меж у мить тригера для кожного спостерігача (Р-E2E263-6). */
+async function boundAt(
+  observers: readonly Observer[],
+  triggerAt: number
+): Promise<void> {
+  for (const o of observers) {
+    await o.flush()
+    expect(boundCondition(o.log, triggerAt).failures, o.path).toEqual([])
+  }
+}
+
+// ---------------------------------------------------------------- відповіді
+
+interface ResponsePart {
+  ok?: boolean
+  value?: {
+    rows?: Array<Record<string, unknown>>
+    rightsVersion?: string
+    snapshot?: { rights: Array<{ action: string; extent: string }> }
+  }
+}
+
+function responseParts(text: string | undefined): ResponsePart[] {
+  if (text === undefined) return []
+  try {
+    const { result } = decodeResponse(text) as {
+      result?: { value?: { items?: ResponsePart[] } }
+    }
+    return result?.value?.items ?? []
+  } catch {
+    return []
+  }
+}
+
+/** Частина запиту читання — `query` об'єкта `Client`, чий вигляд називає ключ. */
+const partOfKey = (read: LoggedRequest, key: string): number =>
+  read.items.findIndex(
+    (item) =>
+      item.type === "query" &&
+      item.object === CLIENT &&
+      item.view?.includes(key) === true
+  )
+
+/** Знімок прав відповіді, якщо вона його несе (частина `rights` зі `snapshot`). */
+function rightsIn(
+  text: string | undefined
+): Array<{ action: string; extent: string }> | undefined {
+  return responseParts(text).find((p) => p.value?.snapshot !== undefined)?.value
+    ?.snapshot?.rights
+}
+
+/** `rightsVersion` частини `rights` відповіді, якщо вона є. */
+const rightsVersionIn = (text: string | undefined): string | undefined =>
+  responseParts(text).find((p) => p.value?.rightsVersion !== undefined)?.value
+    ?.rightsVersion
+
+const readsAny = (rights: Array<{ action: string; extent: string }>) =>
+  rights.some((r) => r.action === "read" && r.extent === "any")
+
+/** Рядки `Client` з бази: ключ, код і опис. */
+const clientRows = (app: App, owner: string, limit: number) =>
+  app.query<Row>(
+    "SELECT id, code, description FROM app.client WHERE owner_id = $1 ORDER BY description, code LIMIT $2",
+    [owner, limit]
+  )
+
+// --------------------------------------------------------------- сценарії
+
+test.describe("M4 acceptance", () => {
+  test("(а) a change in one tab of A reaches the other tab and R by a signal; B never receives the row", async ({
+    app,
+    browser,
+  }) => {
+    const { a, b, r } = app.users
+    const [row] = await clientRows(app, a.id, 1)
+    expect(row).toBeDefined()
+    const marker = `acceptance-${runTag()}`
+    const contexts: BrowserContext[] = []
+    try {
+      // Нова сесія A: сценарій (б) виходить, а сесія фікстури лишається решті
+      const ctxA = await contextWithCookie(
+        browser,
+        app,
+        await freshSession(app, a)
+      )
+      const ctxR = await contextWithCookie(browser, app, r.cookie)
+      const ctxB = await contextWithCookie(browser, app, b.cookie)
+      contexts.push(ctxA, ctxR, ctxB)
+      const card = `/clients/${row!.id}`
+      // Спостерігачі — до автора; картка тримає ключ рядка, тож сигнал його
+      // перечитує, а не лише підказує «нові рядки»
+      const observers = {
+        b: await Observer.open(ctxB, app, "/clients", VIEW_SELECTORS.listReady),
+        r: await Observer.open(ctxR, app, card, VIEW_SELECTORS.cardReady),
+        a2: await Observer.open(ctxA, app, card, VIEW_SELECTORS.cardReady),
+      }
+      const author = await ctxA.newPage()
+      await author.goto(app.origin + card)
+      await author.locator(VIEW_SELECTORS.cardReady).waitFor()
+      for (const o of [observers.r, observers.a2])
+        expect(await regionText(o.page, CARD)).toContain(row!.description)
+      expect(await regionText(observers.b.page, "body")).not.toMatch(
+        A_SEED_VALUE
+      )
+
+      const all = Object.values(observers)
+      for (const o of all) await o.subscribed([CLIENT_CHANNEL])
+      for (const o of all) await o.fresh([CLIENT_CHANNEL])
+
+      await author
+        .locator(
+          'input[data-field="description"]:not([data-server] [data-field])'
+        )
+        .fill(marker)
+      const triggerAt = Date.now()
+      await boundAt(all, triggerAt)
+      await author.getByRole("button", { name: /Save|Зберегти/ }).click()
+
+      // І1: нове значення в другій вкладці A і в R у межі від тригера
+      for (const o of [observers.a2, observers.r])
+        await expect
+          .poll(() => regionText(o.page, CARD), {
+            timeout: left(triggerAt),
+            intervals: [50],
+            message: `${o.path}: the new value`,
+          })
+          .toContain(marker)
+      for (const o of [observers.a2, observers.r]) {
+        await readAfterFrame(
+          o,
+          {
+            channel: CLIENT_CHANNEL,
+            triggerAt,
+            withinMs: MAX_BATCH_MS,
+            carries: (text) => text.includes(marker),
+          },
+          left(triggerAt)
+        )
+      }
+
+      // І2 (Р-E2E263-8): B отримав кадр і перечитав ключ, якого не знає;
+      // відповідь саме цього перечитування рядка не несе
+      const reread = async () => {
+        await observers.b.flush()
+        const frames = publicationsOf(observers.b.log, CLIENT_CHANNEL).filter(
+          (at) => at >= triggerAt && at <= triggerAt + SIGNAL_REACTION_MS
+        )
+        for (const frameAt of frames) {
+          const read = observers.b.log.requests.find(
+            (q) =>
+              q.kind === "data" &&
+              q.sentAt >= frameAt &&
+              q.sentAt <= frameAt + MAX_BATCH_MS &&
+              q.respondedAt !== undefined &&
+              partOfKey(q, row!.id) >= 0
+          )
+          if (read !== undefined) return read
+        }
+        return undefined
+      }
+      await expect
+        .poll(async () => (await reread()) !== undefined, {
+          timeout: left(triggerAt),
+          intervals: [50],
+          message: "B: a frame and the re-read of the row key after it",
+        })
+        .toBe(true)
+      const read = (await reread())!
+      expect(read.status).toBe(200)
+      const part = responseParts(read.text)[partOfKey(read, row!.id)]
+      expect(part?.ok).not.toBe(false)
+      expect(part?.value?.rows).toEqual([])
+      for (const value of [marker, row!.code, row!.description, row!.id])
+        expect(read.text).not.toContain(value)
+      // Лише після відповіді — інтерфейс: ні значення, ні «нових рядків»
+      const bList = await regionText(observers.b.page, "body")
+      expect(bList).not.toContain(marker)
+      expect(bList).not.toMatch(SHOW_NEW)
+
+      // Маркера немає в жодній відповіді `dataFn` B за весь сценарій і в
+      // жодному стані DOM, і «нові рядки» не з'являлись жодного разу
+      await observers.b.flush()
+      for (const q of observers.b.log.requests.filter((q) => q.kind === "data"))
+        expect(q.text ?? "").not.toContain(marker)
+      for (const sample of await domSamples(observers.b.page)) {
+        expect(sample.text).not.toContain(marker)
+        expect(sample.text).not.toMatch(SHOW_NEW)
+      }
+      // Серверний шлях: HTML SSR прямого переходу B на картку рядка A
+      const direct = await ctxB.newPage()
+      const response = await direct.goto(app.origin + card)
+      const html = (await response?.text()) ?? ""
+      expect(html.length).toBeGreaterThan(0)
+      for (const value of [marker, row!.code, row!.description])
+        expect(html).not.toContain(value)
+    } finally {
+      for (const context of contexts) await context.close()
+      // Рядок спільний для наступних сценаріїв воркера: значення повертається
+      await app.query("UPDATE app.client SET description = $1 WHERE id = $2", [
+        row!.description,
+        row!.id,
+      ])
+    }
+  })
+
+  test("(б) sign-out in one tab of A sends the other to login by the tab bus alone", async ({
+    app,
+    browser,
+  }) => {
+    const { a } = app.users
+    const [row] = await clientRows(app, a.id, 1)
+    expect(row).toBeDefined()
+    const context = await contextWithCookie(
+      browser,
+      app,
+      await freshSession(app, a)
+    )
+    try {
+      // A2 слухає ту саму шину, що й host, і її канал створено раніше за
+      // канал host-а: подія доходить спершу до запису, тож її час не пізніший
+      // за перехід, який робить обробник host-а (годинник сторінки)
+      const a2 = await Observer.open(
+        context,
+        app,
+        `/clients/${row!.id}`,
+        VIEW_SELECTORS.cardReady,
+        (page) =>
+          page.addInitScript((name) => {
+            const events: Array<{ at: number; data: unknown }> = []
+            ;(window as unknown as { __bus: typeof events }).__bus = events
+            new BroadcastChannel(name).onmessage = (event) =>
+              void events.push({ at: Date.now(), data: event.data })
+          }, TAB_BUS_CHANNEL)
+      )
+      const a1 = await context.newPage()
+      await a1.goto(`${app.origin}/clients`)
+      await a1.locator(VIEW_SELECTORS.listReady).waitFor()
+      expect(await regionText(a2.page, CARD)).toContain(row!.description)
+      // Хвиля приєднання завершена: її читання не потрапить у вікно виходу
+      await a2.subscribed([CLIENT_CHANNEL])
+
+      const signOutAt = Date.now()
+      await a1.getByRole("button", { name: "Sign out" }).click()
+      await expect(a2.page).toHaveURL(/\/login$/, {
+        timeout: left(signOutAt),
+      })
+      await expect(a1).toHaveURL(/\/login$/)
+
+      const events = await a2.page.evaluate(
+        () =>
+          (window as unknown as { __bus: Array<{ at: number; data: unknown }> })
+            .__bus
+      )
+      expect(events.map((e) => e.data)).toEqual([
+        { type: "signed-out", subject: a.id },
+      ])
+      const samples = await domSamples(a2.page)
+      const transition = samples.findIndex((s) => s.path === "/login")
+      expect(transition).toBeGreaterThan(0)
+      // Подія раніше за перехід (обидва часи — годинник сторінки)
+      expect(events[0]!.at).toBeLessThanOrEqual(samples[transition]!.at)
+      // Між виходом і переходом A2 нічого не питала: ні `dataFn`, ні
+      // маршрутів токенів, ні документа. Loader маршруту входу
+      // (`loginMethodsFn`) — частина самого переходу, не його причина
+      await a2.flush()
+      expect(
+        a2.log.requests
+          .filter((q) => q.sentAt >= signOutAt)
+          .filter((q) => ["data", "token", "navigation"].includes(q.kind))
+          .map((q) => `${q.kind} ${q.url}`)
+      ).toEqual([])
+      // Після переходу значень рядка A сторінка не показує
+      for (const sample of samples.slice(transition)) {
+        expect(sample.text).not.toContain(row!.code)
+        expect(sample.text).not.toContain(row!.description)
+      }
+    } finally {
+      await context.close()
+    }
+  })
+
+  test("(в) a right revoked by the rights command removes the data on the client", async ({
+    app,
+    browser,
+  }) => {
+    const { a, r } = app.users
+    const { runtime, claims: admin } = app.runtimeAdmin
+    const [aRow] = await clientRows(app, a.id, 1)
+    const rRows = await clientRows(app, r.id, R_ROWS)
+    expect(aRow).toBeDefined()
+    expect(rRows).toHaveLength(R_ROWS)
+    const rRow = rRows[0]!
+    const channels = [CLIENT_CHANNEL, userChannel(r.id)]
+    const context = await contextWithCookie(browser, app, r.cookie)
+    try {
+      const list = await Observer.open(
+        context,
+        app,
+        "/clients",
+        VIEW_SELECTORS.listReady
+      )
+      const cardA = await Observer.open(
+        context,
+        app,
+        `/clients/${aRow!.id}`,
+        VIEW_SELECTORS.cardReady
+      )
+      const cardR = await Observer.open(
+        context,
+        app,
+        `/clients/${rRow.id}`,
+        VIEW_SELECTORS.cardReady
+      )
+      const all = [list, cardA, cardR]
+      // До відкликання R бачить рядки A: список і картку, і свою картку
+      expect(await regionText(list.page, "body")).toMatch(A_SEED_VALUE)
+      expect(await regionText(list.page, "body")).toContain(rRow.description)
+      const before = await regionText(cardA.page, CARD)
+      expect(before).toContain(aRow!.code)
+      expect(before).toContain(aRow!.description)
+      expect(await regionText(cardR.page, CARD)).toContain(rRow.description)
+      for (const o of all) await o.subscribed(channels)
+      for (const o of all) await o.fresh(channels)
+      // Версія прав до тригера: знімок прийшов зі SSR, читання клієнта
+      // несуть лише `rightsVersion` (`known` збігся). Що R читає рядки A,
+      // уже доводить DOM вище
+      const versionBefore = new Map(
+        all.map((o) => {
+          const last = o.log.requests
+            .filter((q) => q.kind === "data" && rightsVersionIn(q.text))
+            .at(-1)
+          expect(last, o.path).toBeDefined()
+          return [o, rightsVersionIn(last!.text)!] as const
+        })
+      )
+
+      // І4: команда прав судить актора — та сама `delete` від R відмовлена
+      const claimsR: SessionClaims = { sub: r.id, is_anonymous: false }
+      const reader = runtime.catalog.roles?.find(
+        (role) => role.name === "ClientReader"
+      )?.id
+      expect(reader).toBeDefined()
+      const assignment = async () =>
+        (
+          await runtime.read(admin, { object: ASSIGNMENTS, limit: 200 })
+        ).rows.find(
+          (row) =>
+            String(row.subject).toLowerCase() === r.id &&
+            String(row.archetype).toLowerCase() === reader
+        )
+      const held = await assignment()
+      expect(held).toBeDefined()
+      const refused = await runtime
+        .run(claimsR, {
+          action: "delete",
+          object: ASSIGNMENTS,
+          id: String(held!.ref),
+          expectedVersion: Number(held!.version),
+        })
+        .then(
+          () => undefined,
+          (error: unknown) => (error as { error?: { code?: string } }).error
+        )
+      expect(refused?.code).toBe("command.forbidden")
+      expect(await assignment()).toEqual(held)
+
+      // І3 (Р-E2E263-9): відкликання від адміністратора
+      const triggerAt = Date.now()
+      await boundAt(all, triggerAt)
+      await revokeRole(runtime, admin.sub, r.id, "ClientReader")
+
+      // Кінцевий стан (Р-E2E263-9): картка A — `removed`; у списку рядки R
+      // на своїх місцях зі значеннями, решта слотів — `removed` без значень
+      // (слот лишається, щоб не рухати сусідів, П4-B §6.5); сторінки R не на
+      // вході
+      const own = new Set(rRows.map((row) => row.id))
+      const listState = async () => {
+        const slots = await list.page.evaluate(() =>
+          [...document.querySelectorAll("[data-row-key]")].map((node) => ({
+            key: node.getAttribute("data-row-key") ?? "",
+            state: node.getAttribute("data-state") ?? "",
+            text: node.textContent ?? "",
+          }))
+        )
+        return {
+          own: slots
+            .filter((s) => own.has(s.key) && s.state === "synced")
+            .filter((s) => s.text.includes(rRow.description))
+            .map((s) => s.key)
+            .sort(),
+          others: [
+            ...new Set(
+              slots.filter((s) => !own.has(s.key)).map((s) => s.state)
+            ),
+          ],
+        }
+      }
+      await expect
+        .poll(
+          async () => ({
+            cardA: await cardA.page.locator(CARD).getAttribute("data-state"),
+            list: await listState(),
+            cardR: await regionText(cardR.page, CARD),
+            paths: all.map((o) => new URL(o.page.url()).pathname),
+          }),
+          { timeout: left(triggerAt), intervals: [50] }
+        )
+        .toEqual({
+          cardA: "removed",
+          list: { own: [...own].sort(), others: ["removed"] },
+          cardR: expect.stringContaining(rRow.description) as unknown,
+          paths: all.map((o) => o.path),
+        })
+      expect(await regionText(cardR.page, CARD)).toContain(rRow.code)
+
+      // Механізм: кадр прав → читання `rights`, надіслане після нього в межі,
+      // несе знімок без `read any` (кожна вкладка — свій рантайм)
+      // Вкладка без видимих змін (своя картка R) читає права у власний
+      // строк джиттера: чекаємо свідчення в журналі, межі судить помічник
+      for (const o of all) {
+        const verdict = await readAfterFrame(
+          o,
+          {
+            channel: userChannel(r.id),
+            triggerAt,
+            withinMs: RIGHTS_REACTION_MS,
+            carries: (text) => {
+              const rights = rightsIn(text)
+              return (
+                rights !== undefined &&
+                !readsAny(rights) &&
+                rightsVersionIn(text) !== versionBefore.get(o)
+              )
+            },
+          },
+          Math.max(
+            1,
+            triggerAt + SIGNAL_REACTION_MS + RIGHTS_REACTION_MS - Date.now()
+          )
+        )
+        if (o !== cardA) continue
+        // Картка A — `removed` з перечитування без рядка (П4-B §6.2 правило 5)
+        const reread = o.log.requests.find((q) => {
+          if (q.kind !== "data" || q.sentAt < verdict.read.sentAt) return false
+          const at = partOfKey(q, aRow!.id)
+          return at >= 0 && responseParts(q.text)[at]?.value?.rows?.length === 0
+        })
+        expect(reread, "the card re-read without the row").toBeDefined()
+      }
+
+      // Від першого стану без значень A після тригера вони не з'являються
+      // жодного разу аж до кінцевого стану; своя картка R їх не мала ніколи
+      const shows = (text: string) =>
+        text.includes(aRow!.code) ||
+        text.includes(aRow!.description) ||
+        A_SEED_VALUE.test(text)
+      for (const o of [list, cardA]) {
+        const samples = await domSamples(o.page)
+        const beforeTrigger = samples.filter((s) => s.at < triggerAt)
+        expect(shows(beforeTrigger.at(-1)?.text ?? ""), o.path).toBe(true)
+        const after = samples.filter((s) => s.at >= triggerAt)
+        const gone = after.findIndex((s) => !shows(s.text))
+        expect(
+          gone,
+          `${o.path}: a state without A values`
+        ).toBeGreaterThanOrEqual(0)
+        expect(
+          after.slice(gone).filter((s) => shows(s.text)).length,
+          `${o.path}: A values came back`
+        ).toBe(0)
+      }
+      for (const sample of await domSamples(cardR.page))
+        expect(shows(sample.text), cardR.path).toBe(false)
+    } finally {
+      await context.close()
+    }
+  })
+})
