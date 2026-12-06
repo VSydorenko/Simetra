@@ -560,13 +560,19 @@ export interface Writer {
    * becomes, once and first, part of every live `full` and `window` view of
    * the object whose local filter accepts it, and those views own it (§6.5
    * stability rule, invariant 19); with no accepting view it is not kept.
+   *
+   * `own` — the confirmed row of an own `update` or `markDeletion` (§6.5): a
+   * live `full`/`window` view that holds the key and whose local filter
+   * refuses the row drops it without a re-read; one that still accepts it but
+   * whose sort field changed gets `needsRefresh`. Only the settle of the
+   * client's own `run` passes it.
    */
   writeBack(
     object: ObjectName,
     rows: readonly ServerRow[],
     epoch: string,
     readEpoch: number,
-    options?: { readonly created?: boolean }
+    options?: { readonly created?: boolean; readonly own?: boolean }
   ): readonly Key[]
   /**
    * Hides the values of the keys (rights, the eviction horizon): the only

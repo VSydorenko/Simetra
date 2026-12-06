@@ -77,6 +77,7 @@ import type {
   Key,
   ObjectName,
   ServerRow,
+  Values,
   ViewSpec,
   Writer,
 } from "./types"
@@ -402,8 +403,13 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       scope.assert()
       const o = ctx.objectOf(object)
       const created = options?.created === true
+      const own = options?.own === true
       const skipped: Key[] = []
       for (const row of rows) {
+        // Значення до запису — для суду власного запису: зміна полів
+        // сортування видна лише порівнянням старого й нового.
+        const entry = own ? o.rows.get(row.key) : undefined
+        const before = entry === undefined ? undefined : visibleRow(entry)
         // Епоха рядка — епоха результату `run`, а не епоха читання; вона
         // непорожня, тож власна епоха рядка її не заміняє.
         const result = o.rows.writeBack(
@@ -414,8 +420,10 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
         )
         if (result === "skipped" || (created && result === "older"))
           skipped.push(row.key)
-        else if (result === "written") rowViews.touch(o.name, row.key)
-        else if (result === "inserted") placeCreated(ctx, scope, o, row)
+        else if (result === "written") {
+          rowViews.touch(o.name, row.key)
+          if (own) judgeOwnRow(ctx, scope, o, row, before)
+        } else if (result === "inserted") placeCreated(ctx, scope, o, row)
       }
       return skipped
     },
@@ -551,6 +559,49 @@ function placeCreated(
   for (const s of views) placeFirst(ctx, scope, s, row.key)
   if (views.length === 0) o.rows.disown(scope, row.key)
   else ctx.rowViews.touch(o.name, row.key)
+}
+
+/**
+ * Підтверджений власний запис (`update`, `markDeletion`) судить рядок
+ * відповіді фільтром кожного живого вигляду `full`/`window`, що тримає ключ
+ * (§6.5): рядок, якого фільтр не приймає, виходить зі складу без перечитування;
+ * прийнятий, але зі зміненим полем сортування лишається на місці, а вигляд
+ * отримує `needsRefresh`. Це дія користувача, тож правило стабільності, що
+ * береже від чужих і системних змін, на неї не поширюється. Зсув сторінок
+ * вікна за сортуванням — відоме обмеження (§8.6).
+ */
+function judgeOwnRow(
+  ctx: WriterContext,
+  scope: Scope,
+  o: ObjectState,
+  row: ServerRow,
+  before: Values | undefined
+) {
+  const gone = new Set([row.key])
+  for (const s of subsetsOf(ctx, o)) {
+    if (s.form.spec.kind !== "full" && s.form.spec.kind !== "window") continue
+    if (!s.layoutSet.has(row.key)) continue
+    if (s.form.test(row.values)) {
+      const { compare } = s.form
+      if (
+        compare !== undefined &&
+        before !== undefined &&
+        compare(before, row.values) !== 0
+      )
+        s.needsRefresh = true
+      continue
+    }
+    s.layout = s.layout.filter((key) => key !== row.key)
+    s.layoutSet = new Set(s.layout)
+    if (s.window !== undefined) s.window = dropKeys(s.window, gone)
+    s.placed = without(s.placed, gone)
+    if (s.owned.has(row.key)) {
+      s.owned = without(s.owned, gone)
+      ctx.ops.disown(scope, o, row.key)
+    }
+    if (s.form.include.length > 0) releaseTargets(ctx, scope, s)
+    s.targetState = derivedInputChanged(s.targetState, "affected")
+  }
 }
 
 /**
