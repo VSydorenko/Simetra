@@ -42,15 +42,26 @@ function nested(levels: number): unknown {
 }
 
 const profile = (path = "body") => ({
-  error: { code: "command.invalid", path, reason: "rich-text-profile" },
+  error: {
+    code: "command.invalid",
+    path,
+    pathKind: "attribute",
+    reason: "rich-text-profile",
+  },
 })
 const tooLarge = (path = "body") => ({
-  error: { code: "command.invalid", path, reason: "too-large" },
+  error: {
+    code: "command.invalid",
+    path,
+    pathKind: "attribute",
+    reason: "too-large",
+  },
 })
 
 const HEADER: EncodeAttributesOptions = {
   allowed: (a) => a.update,
   path: "values",
+  pathKind: "attribute",
   prefix: "",
 }
 
@@ -60,6 +71,7 @@ describe("encodeAttributeValue: RichText", () => {
       richText(),
       STARTER_KIT_SAMPLE,
       "body",
+      "attribute",
       { maxBytes: true }
     )
     expect(encoded).toEqual({ value: STARTER_KIT_SAMPLE })
@@ -67,14 +79,16 @@ describe("encodeAttributeValue: RichText", () => {
   })
 
   it("accepts null on a nullable attribute", () => {
-    expect(encodeAttributeValue(richText(), null, "body")).toEqual({
-      value: null,
-    })
+    expect(encodeAttributeValue(richText(), null, "body", "attribute")).toEqual(
+      {
+        value: null,
+      }
+    )
   })
 
   it("refuses an unknown node as rich-text-profile on the attribute path", () => {
     expect(
-      encodeAttributeValue(richText(), UNKNOWN_NODE_SAMPLE, "body")
+      encodeAttributeValue(richText(), UNKNOWN_NODE_SAMPLE, "body", "attribute")
     ).toEqual(profile())
   })
 
@@ -104,8 +118,10 @@ describe("encodeAttributeValue: RichText", () => {
   })
 
   it("refuses a value that is not JSON without a reason", () => {
-    expect(encodeAttributeValue(richText(), new Map(), "body")).toEqual({
-      error: { code: "command.invalid", path: "body" },
+    expect(
+      encodeAttributeValue(richText(), new Map(), "body", "attribute")
+    ).toEqual({
+      error: { code: "command.invalid", path: "body", pathKind: "attribute" },
     })
   })
 })
@@ -116,9 +132,15 @@ describe("encodeAttributeValue: RichText maxBytes", () => {
 
   it("accepts a document of exactly maxBytes", () => {
     expect(
-      encodeAttributeValue(richText({ maxBytes: exact }), doc(sized), "body", {
-        maxBytes: true,
-      })
+      encodeAttributeValue(
+        richText({ maxBytes: exact }),
+        doc(sized),
+        "body",
+        "attribute",
+        {
+          maxBytes: true,
+        }
+      )
     ).toEqual({ value: doc(sized) })
   })
 
@@ -128,6 +150,7 @@ describe("encodeAttributeValue: RichText maxBytes", () => {
         richText({ maxBytes: exact }),
         doc(paragraph("a".repeat(101))),
         "body",
+        "attribute",
         { maxBytes: true }
       )
     ).toEqual(tooLarge())
@@ -141,9 +164,15 @@ describe("encodeAttributeValue: RichText maxBytes", () => {
       paragraph("b")
     )
     expect(
-      encodeAttributeValue(richText({ maxBytes: exact }), oversize, "body", {
-        maxBytes: true,
-      })
+      encodeAttributeValue(
+        richText({ maxBytes: exact }),
+        oversize,
+        "body",
+        "attribute",
+        {
+          maxBytes: true,
+        }
+      )
     ).toEqual(tooLarge())
   })
 
@@ -160,6 +189,7 @@ describe("encodeAttributeValue: RichText maxBytes", () => {
         richText({ maxBytes: jsonBytes(value) + 100 }),
         value,
         "body",
+        "attribute",
         { maxBytes: true }
       )
     ).toEqual(tooLarge())
@@ -169,10 +199,14 @@ describe("encodeAttributeValue: RichText maxBytes", () => {
 describe("encodeAttributeValue: RichText depth", () => {
   it("accepts depth 64 and refuses depth 65 as rich-text-profile", () => {
     expect(
-      encodeAttributeValue(richText(), nested(64), "body", { maxBytes: true })
+      encodeAttributeValue(richText(), nested(64), "body", "attribute", {
+        maxBytes: true,
+      })
     ).toEqual({ value: nested(64) })
     expect(
-      encodeAttributeValue(richText(), nested(65), "body", { maxBytes: true })
+      encodeAttributeValue(richText(), nested(65), "body", "attribute", {
+        maxBytes: true,
+      })
     ).toEqual(profile())
   })
 

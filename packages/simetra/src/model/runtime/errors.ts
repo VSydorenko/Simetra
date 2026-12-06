@@ -101,23 +101,54 @@ export const PRIVILEGED_LOGIN_REASONS = {
 } as const
 
 /**
- * An error as the outside sees it: a code and fields, never Postgres text.
+ * The namespace of an error `path`, set by the producer of the error:
+ *
+ * - `structural`: envelope heads of an operation or a read query, arbitrary
+ *   application paths; never mapped between the logical and the wire form;
+ * - `attribute`: `<header attribute | keyName | versionName>[.<i>]` or
+ *   `<section>[.<i>][.<attribute | section keyName>[.<j>]]` of the error's
+ *   `object`;
+ * - `expectedValues`: `expectedValues.<header attribute>[.<i>]` (CAS base);
+ * - `creatorMember`: `creatorMember.<attribute | keyName>` (membership record).
  */
-export interface CommandError {
+export const ERROR_PATH_KINDS = [
+  "structural",
+  "attribute",
+  "expectedValues",
+  "creatorMember",
+] as const
+
+export type ErrorPathKind = (typeof ERROR_PATH_KINDS)[number]
+
+interface CommandErrorFields {
   code: CommandErrorCode
   reason?: string
   object?: MetadataRef
   operation?: ObjectOperation
-  /** Logical path of the offending input. */
-  path?: string
   detail?: string
   currentVersion?: number
   kind?: "notNull" | "unique" | "check"
-  /** Logical attributes of the violated constraint. */
+  /** Logical attributes of the violated constraint (kind `attribute`). */
   attributes?: string[]
   hashes?: { catalog: string; applied: string | null }
   role?: string
 }
+
+/**
+ * An error as the outside sees it: a code and fields, never Postgres text.
+ * `path` always comes with its `pathKind`: the producer says which namespace
+ * the path names, the mapper never guesses it from the string.
+ */
+export type CommandError = CommandErrorFields &
+  (
+    | { path?: never; pathKind?: never }
+    | {
+        /** Logical path of the offending input. */
+        path: string
+        /** The namespace of `path`. */
+        pathKind: ErrorPathKind
+      }
+  )
 
 /**
  * The rejection of `run` and `read`: `message` is the error code, no

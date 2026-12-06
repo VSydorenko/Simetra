@@ -201,9 +201,11 @@ describe("mapping on a compiled catalog", () => {
     const section = owner.tabularSections.find((s) => s.id.includes("#"))!
     const attribute = section.attributes[0]!
     const path = `${section.name}.0.${attribute.name}`
-    const wirePath = pathToWire(core.client, owner.id, path)
+    const wirePath = pathToWire(core.client, owner.id, "attribute", path)
     expect(wirePath).toBe(`${section.id}.0.${attribute.column}`)
-    expect(pathFromWire(core.runtime, owner.id, wirePath)).toBe(path)
+    expect(pathFromWire(core.runtime, owner.id, "attribute", wirePath)).toBe(
+      path
+    )
     sameWire(core, {
       action: "update",
       object: refOf(owner),
