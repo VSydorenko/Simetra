@@ -1092,17 +1092,14 @@ export function createCore(options: {
     if (narrowed.length === 0) return
     const loads: Subset[] = []
     // Надгробки — у тій самій області запису: закрита сесія нічого не пише й
-    // не ховає (надгробки чистить закриття).
+    // не ховає (надгробки чистить закриття). Рядків прохід не пише, тож
+    // `sweep` тут не потрібен.
     const ran = session.commit(
       (scope) => {
-        try {
-          buryNarrowed(narrowed, at)
-          loads.push(
-            ...hideNarrowed(createWriter(writerContext, scope), narrowed, at)
-          )
-        } finally {
-          ops.sweep(scope)
-        }
+        buryNarrowed(narrowed, at)
+        loads.push(
+          ...hideNarrowed(createWriter(writerContext, scope), narrowed, at)
+        )
       },
       session.token(),
       "rights"

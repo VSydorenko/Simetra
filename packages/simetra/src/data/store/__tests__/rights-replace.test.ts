@@ -220,6 +220,7 @@ describe("the pass on a snapshot replacement", () => {
       refs: { org: { key: S } },
     })
     const listPages = readsOf(fake, TASK).filter(isPage).length
+    const listReads = readsOf(fake, TASK).length
     grant(fake, snapshotOf([readRow(T, { object: "organization" })]))
     // Права змінились лише на організаціях.
     fake.setObjectScopes(ORG, [T])
@@ -236,6 +237,8 @@ describe("the pass on a snapshot replacement", () => {
     // лишилась дозволеною, тож батька перечитано раз (Р-B62-2; до B6-2 —
     // жодного, Р6).
     expect(readsOf(fake, TASK).filter(isPage)).toHaveLength(listPages + 1)
+    // Хвоста ключів задачі немає: сховано лише організацію.
+    expect(readsOf(fake, TASK)).toHaveLength(listReads + 1)
     expect(owner.getSnapshot()).toMatchObject({
       status: "purged",
       reason: "access-changed",
@@ -1449,10 +1452,13 @@ describe("narrowing (Р-B62-1, Р-B62-2)", () => {
     watch(core.view({ kind: "full", object: TASK, include: ["org"] }))
     await settle()
     const pages = readsOf(fake, TASK).filter(isPage).length
+    const reads = readsOf(fake, TASK).length
     grant(fake, rows("own"))
     core.requestRights()
     await settle()
     expect(readsOf(fake, TASK).filter(isPage)).toHaveLength(pages + 1)
+    // Сторінка списку раз і хвіст схованого ключа задачі.
+    expect(readsOf(fake, TASK)).toHaveLength(reads + 2)
   })
 
   it("re-reads the views of a Users-bounded unscoped object when scopeSets change", async () => {
@@ -1645,6 +1651,43 @@ describe("reads in flight during a narrowing (Р-B62-3)", () => {
     })
   })
 
+  // Сторінка вікна в польоті старша за звуження: її відповідь не пише, а склад
+  // вікна не підтверджено з епохи звуження (Р-B62-3).
+  it("a window page in flight across a narrowing writes nothing; the composition requirement stands until a later read", async () => {
+    const h = harness({ limits: { windowPage: 2 } })
+    seed(h.fake, 1, 4)
+    const spec: ViewSpec = { kind: "window", object: TASK }
+    const win = h.core.view(spec)
+    watch(win)
+    await settle()
+    expect(win.getSnapshot().rows.map((r) => r.key)).toEqual([key(1), key(2)])
+    h.fake.hold = (read) => read.object === TASK
+    win.loadAfter()
+    await settle()
+    const page = h.fake.take(0)
+    grant(h.fake, ONLY_T_PLUS_OWN())
+    h.core.requestRights()
+    await settle()
+    const requirementsOf = () =>
+      h.inspect
+        .sync()
+        .find(
+          (x) => x.target.kind === "view" && x.target.spec.kind === "window"
+        )?.requirements ?? []
+    expect(requirementsOf()).toContainEqual(
+      expect.objectContaining({ kind: "composition-unconfirmed" })
+    )
+    page.answer(page.issuedAt)
+    await settle()
+    // Рядки старої сторінки не записано.
+    expect(rowsOf(h.core).get(key(3))).toBeUndefined()
+    expect(rowsOf(h.core).get(key(4))).toBeUndefined()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(requirementsOf()).toEqual([])
+  })
+
   it("a scope that appeared in the new snapshot and narrowed before it applied: an older read does not write it", async () => {
     const h = harness()
     h.fake.setVisibleScopes([S, T])
@@ -1820,12 +1863,13 @@ describe("the first snapshot (Р5а)", () => {
     expect(fake.requests.slice(0, 2)).toEqual([16, 2])
     expect(core.rights()).toBeDefined()
     // Частини другого запиту, зокрема невидимого вигляду, перечитано.
-    expect(readsOfKey(fake, 16).length).toBeGreaterThan(1)
-    expect(readsOfKey(fake, 17).length).toBeGreaterThan(1)
+    expect(readsOfKey(fake, 16)).toHaveLength(2)
+    expect(readsOfKey(fake, 17)).toHaveLength(2)
     // Перший знімок звужує об'єкт, а прохід ховає всі його рядки — і частин
-    // запиту `rights` теж (Р-B62-4, без винятку запиту знімка).
-    for (let n = 1; n <= 15; n++)
-      expect(readsOfKey(fake, n).length).toBeGreaterThan(1)
+    // запиту `rights` теж (Р-B62-4, без винятку запиту знімка): кожен ключ
+    // перечитано раз, одним пакетом понад межу.
+    for (let n = 1; n <= 15; n++) expect(readsOfKey(fake, n)).toHaveLength(2)
+    expect(fake.requests).toEqual([16, 2, 16, 1])
   })
 
   it("re-reads nothing when the first packet is one request", async () => {
@@ -2176,10 +2220,10 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     h.fake.releaseRights()
     await settle()
     expect(orgsOf(h.core).get(r)).toBeUndefined()
-    // Незавантажену картку прохід перезапускає (`invalidateLoads`); стара
-    // відповідь, якщо ще чекає, не пише.
-    if (h.fake.pending.includes(held))
-      h.fake.take((x) => x === held).answer(held.issuedAt)
+    // Незавантажену картку прохід перезапускає (`invalidateLoads`), а стара
+    // відповідь ще чекає й приходить після зняття — і не пише.
+    expect(h.fake.pending).toContain(held)
+    h.fake.take((x) => x === held).answer(held.issuedAt)
     await settle()
     // Відповідь, почата у вікні, не пише.
     expect(rowsOf(h.core).get(key(3))).toBeUndefined()
@@ -2226,6 +2270,67 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
       rows: [{ key: key(3), state: "synced" }],
     })
     expect(child.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+  })
+
+  // Знімок без R, що змінює лише факти організацій: зріз задачі той самий,
+  // тож рядки R задачі ховає не заміна, а зняття винятку цією заміною.
+  const orgOnly = () => {
+    const base = scopes(S, T)
+    return {
+      ...base,
+      rights: [
+        ...base.rights,
+        readRow(S, { object: "organization", extent: "own" }),
+      ],
+    }
+  }
+
+  it("a replacement that lifts R hides the rows of an allowed pair of R and re-reads them (Р-B62-4)", async () => {
+    const h = await opened({ ...taskR, publicRead: "anon" })
+    h.fake.holdRights = true
+    const r = await createRoot(h)
+    const child = await childOf(h, r)
+    grant(h.fake, orgOnly())
+    h.fake.hold = (read) => read.object === TASK
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.snapshot).toEqual(orgOnly())
+    expect(child.getSnapshot().rows[0]).toMatchObject({ hidden: true })
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(child.getSnapshot()).toMatchObject({
+      status: "ready",
+      rows: [{ key: key(3), state: "synced" }],
+    })
+    expect(child.getSnapshot().rows[0]).not.toHaveProperty("hidden")
+  })
+
+  it("a replacement that lifts R: a read of an allowed pair of R started in the window writes nothing; the re-read shows the row (Р-B62-3)", async () => {
+    const h = await opened({ ...taskR, publicRead: "anon" })
+    h.fake.holdRights = true
+    const r = await createRoot(h)
+    const { view, held } = await heldInWindow(h, 3, r)
+    // `publicRead` відкриває задачі будь-якого скоупу: RLS ховає лише корені.
+    h.fake.setVisibleScopes(undefined)
+    h.fake.setObjectScopes(ORG, [S, T])
+    h.fake.hold = (read) => read.object === TASK
+    grant(h.fake, orgOnly())
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.snapshot).toEqual(orgOnly())
+    expect(h.fake.pending).toContain(held)
+    h.fake.take((x) => x === held).answer(held.issuedAt)
+    await settle()
+    expect(rowsOf(h.core).get(key(3))).toBeUndefined()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect(rowsOf(h.core).get(key(3))?.scope).toBe(r)
+    expect(view.getSnapshot()).toMatchObject({
+      status: "ready",
+      rows: [{ key: key(3) }],
+    })
   })
 
   it("the barrier lets in a read of R started before a snapshot without R", async () => {
