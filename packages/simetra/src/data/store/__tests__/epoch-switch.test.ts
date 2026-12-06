@@ -1018,9 +1018,9 @@ describe("core: the epoch switch", () => {
 
   // Половина `retryAt` предиката `invalidateLoads` (#465, доправлення): перше
   // завантаження, відкинуте за епохою, у паузі повтору — ще той самий політ,
-  // тож звуження прав перезапускає його як `access-narrowed` (M6), а не дає
+  // тож прохід звуження прав перезапускає його як `mount` (M6, як purge), а не дає
   // повтору M8 принести відповідь, старшу за звуження.
-  it("a narrowing in the pause of a discarded first load re-runs it as access-narrowed, not as the retry", async () => {
+  it("a narrowing in the pause of a discarded first load re-runs it as a mount, not as the retry", async () => {
     const h = await proven()
     h.fake.epoch = EA
     seed(h.fake, 3, 3)
@@ -1042,8 +1042,7 @@ describe("core: the epoch switch", () => {
     expect(started).toMatchObject([
       {
         kind: "load",
-        reason: "requirement",
-        requirement: "access-narrowed",
+        reason: "mount",
         site: "M6",
       },
     ])

@@ -14,7 +14,7 @@ import {
   canSubscribe,
   deniesSomePair,
   readAllowed,
-  readNarrowed,
+  rightsFactsOf,
 } from "../rights"
 
 const KIND = "00000000-0000-4000-8000-0000000000c1"
@@ -436,63 +436,226 @@ describe("readAllowed: неявне читання контейнера", () => 
   })
 })
 
-// І15: зниклий запис `heldContainers` при дозволеній парі — звуження: рядок
-// того контейнера база більше не дає, хоч пара лишається.
-describe("readNarrowed: контейнери", () => {
-  it.each<[string, RightsSnapshot, RightsSnapshot, boolean]>([
-    [
-      "контейнер змінився в тому самому скоупі",
-      holder([held()]),
-      holder([held({ container: CONTAINER_2 })]),
-      true,
+// Р-B62-1: зріз змінився — елемент зник, з'явився чи змінився; порядок у
+// знімку не важить. Очікування — літерали, а не виклик зрізу.
+describe("rightsFactsOf", () => {
+  const DIM_ACCESS = "00000000-0000-4000-8000-0000000000d1"
+  const DIM_EXTENT = "00000000-0000-4000-8000-0000000000d2"
+  const DIM_OTHER = "00000000-0000-4000-8000-0000000000d3"
+  const KIND_2 = "00000000-0000-4000-8000-0000000000c9"
+  const MEMBER = "00000000-0000-4000-8000-0000000000ca"
+  const V1 = "00000000-0000-4000-8000-0000000000e1"
+  const V2 = "00000000-0000-4000-8000-0000000000e2"
+  const DIGEST_1 = "1".repeat(64)
+  const DIGEST_2 = "2".repeat(64)
+  const carrier = { attribute: "x" }
+  const withDims = scoped({
+    rights: catalogRights({
+      actions: [
+        {
+          action: "read",
+          extents: [
+            { form: "any" },
+            { form: "dimension", dimensionId: DIM_EXTENT },
+          ],
+        },
+      ],
+      access: [{ dimensionId: DIM_ACCESS, carrier, fresh: true }],
+    }),
+  })
+  const users = unscoped({
+    rights: catalogRights({ readBoundary: ["users"] }),
+  })
+  const base = (over: Partial<RightsSnapshot> = {}): RightsSnapshot => ({
+    ...snap(
+      [row(), row({ action: "update" })],
+      [
+        { scopeKind: KIND, scope: SCOPE },
+        { scopeKind: KIND_2, scope: OTHER },
+      ]
+    ),
+    members: [
+      { scopeKind: KIND, scope: SCOPE, member: MEMBER },
+      { scopeKind: KIND_2, scope: OTHER, member: MEMBER },
     ],
-    [
-      "контейнер зник, пару тримає рядок read",
-      holder([held(), held({ container: CONTAINER_2 })], [row()]),
-      holder([held({ container: CONTAINER_2 })], [row()]),
-      true,
+    heldContainers: [held(), held({ object: "x" })],
+    dimensionValues: [
+      { dimension: DIM_ACCESS, values: [V1, V2] },
+      { dimension: DIM_EXTENT, values: [V1] },
+      { dimension: DIM_OTHER, values: [V1] },
     ],
-    // Рядки інших контейнерів, прочитані за правом скоупу, база більше не
-    // дає, а пару тримає контейнер.
-    [
-      "зник рядок read, пару тримає контейнер",
-      holder([held()], [row()]),
-      holder([held()]),
-      true,
-    ],
-    [
-      "контейнер зник разом з парою",
-      holder([held()]),
-      holder([], [], []),
-      false,
-    ],
-    ["контейнер лишився", holder([held()]), holder([held()]), false],
-    [
-      "контейнер додано",
-      holder([held()]),
-      holder([held(), held({ container: CONTAINER_2 })]),
-      false,
-    ],
-    [
-      "зник контейнер іншого об'єкта",
-      holder([held(), held({ object: "x" })]),
-      holder([held()]),
-      false,
-    ],
-  ])("скоуплений: %s", (_name, prev, next, expected) => {
-    expect(readNarrowed(prev, next, scoped())).toBe(expected)
+    ...over,
+  })
+  const prev = base()
+  const differ = (a: RightsSnapshot, b: RightsSnapshot, entry: CatalogEntry) =>
+    JSON.stringify(rightsFactsOf(a, entry)) !==
+    JSON.stringify(rightsFactsOf(b, entry))
+  const truncated = (digest: string) => ({
+    dimension: DIM_ACCESS,
+    values: Array.from({ length: 1000 }, () => V1),
+    truncated: true as const,
+    digest,
   })
 
-  it("нескоуплений: зниклий контейнер — звуження", () => {
-    const one = held({ scope: null })
-    const two = held({ container: CONTAINER_2, scope: null })
-    expect(
-      readNarrowed(
-        holder([one, two], [], []),
-        holder([two], [], []),
-        unscoped()
-      )
-    ).toBe(true)
+  it.each<[string, RightsSnapshot, CatalogEntry, boolean]>([
+    [
+      "той самий знімок в іншому порядку",
+      {
+        ...prev,
+        rights: [...prev.rights].reverse(),
+        scopeSets: [...prev.scopeSets].reverse(),
+        members: [...prev.members].reverse(),
+        heldContainers: [...prev.heldContainers].reverse(),
+        dimensionValues: [
+          { dimension: DIM_ACCESS, values: [V2, V1] },
+          ...prev.dimensionValues.slice(1).reverse(),
+        ],
+      },
+      withDims,
+      false,
+    ],
+    [
+      "обсяг any → own",
+      base({ rights: [row({ extent: "own" }), row({ action: "update" })] }),
+      withDims,
+      true,
+    ],
+    [
+      "рядок іншої дії тієї самої мітки зник",
+      base({ rights: [row()] }),
+      withDims,
+      true,
+    ],
+    [
+      "рядок іншої мітки додано",
+      base({ rights: [...prev.rights, row({ object: "x" })] }),
+      withDims,
+      false,
+    ],
+    [
+      "рядок мітки додано",
+      base({ rights: [...prev.rights, row({ scope: OTHER })] }),
+      withDims,
+      true,
+    ],
+    [
+      "скоуп свого виду зник",
+      base({ scopeSets: [{ scopeKind: KIND_2, scope: OTHER }] }),
+      withDims,
+      true,
+    ],
+    [
+      "скоуп свого виду додано",
+      base({
+        scopeSets: [...prev.scopeSets, { scopeKind: KIND, scope: OTHER }],
+      }),
+      withDims,
+      true,
+    ],
+    [
+      "скоуп іншого виду зник",
+      base({ scopeSets: [{ scopeKind: KIND, scope: SCOPE }] }),
+      withDims,
+      false,
+    ],
+    [
+      "скоуп іншого виду зник, межа «Користувачів»",
+      base({ scopeSets: [{ scopeKind: KIND, scope: SCOPE }] }),
+      users,
+      true,
+    ],
+    [
+      "членство свого виду зникло",
+      base({ members: [prev.members[1]!] }),
+      withDims,
+      true,
+    ],
+    [
+      "членство іншого виду зникло",
+      base({ members: [prev.members[0]!] }),
+      withDims,
+      false,
+    ],
+    [
+      "членство іншого виду зникло, межа «Користувачів»",
+      base({ members: [prev.members[0]!] }),
+      users,
+      true,
+    ],
+    [
+      "значення виміру доступу зникло",
+      base({
+        dimensionValues: [
+          { dimension: DIM_ACCESS, values: [V1] },
+          ...prev.dimensionValues.slice(1),
+        ],
+      }),
+      withDims,
+      true,
+    ],
+    [
+      "значення виміру обсягу змінилось",
+      base({
+        dimensionValues: [
+          prev.dimensionValues[0]!,
+          { dimension: DIM_EXTENT, values: [V2] },
+          prev.dimensionValues[2]!,
+        ],
+      }),
+      withDims,
+      true,
+    ],
+    [
+      "значення виміру поза контрактом зникло",
+      base({ dimensionValues: prev.dimensionValues.slice(0, 2) }),
+      withDims,
+      false,
+    ],
+    [
+      "контейнер мітки змінився",
+      base({
+        heldContainers: [
+          held({ container: CONTAINER_2 }),
+          held({ object: "x" }),
+        ],
+      }),
+      withDims,
+      true,
+    ],
+    [
+      "контейнер іншої мітки зник",
+      base({ heldContainers: [held()] }),
+      withDims,
+      false,
+    ],
+    ["інший користувач", base({ userId: null }), withDims, true],
+  ])("%s", (_name, next, entry, changed) => {
+    expect(differ(prev, next, entry)).toBe(changed)
+  })
+
+  it.each<[string, RightsSnapshot["dimensionValues"][number], boolean]>([
+    ["той самий урізаний набір", truncated(DIGEST_1), false],
+    ["лише digest", truncated(DIGEST_2), true],
+  ])("урізаний вимір: %s", (_name, next, changed) => {
+    const a = base({ dimensionValues: [truncated(DIGEST_1)] })
+    const b = base({ dimensionValues: [next] })
+    expect(differ(a, b, withDims)).toBe(changed)
+  })
+
+  it("урізання без зміни перших значень — зміна", () => {
+    const full = base({
+      dimensionValues: [
+        { dimension: DIM_ACCESS, values: truncated(DIGEST_1).values },
+      ],
+    })
+    const cut = base({ dimensionValues: [truncated(DIGEST_1)] })
+    expect(differ(full, cut, withDims)).toBe(true)
+  })
+
+  it("об'єкт без контракту rights — порожній зріз", () => {
+    const entry = scoped()
+    delete entry.rights
+    expect(rightsFactsOf(prev, entry)).toEqual([])
   })
 })
 

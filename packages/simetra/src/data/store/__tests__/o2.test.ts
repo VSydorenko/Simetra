@@ -1287,7 +1287,7 @@ describe("O2 self-check", () => {
 
     it("F3: other requirement kinds of a purged owner need proof", () => {
       const before = [
-        state(section, { requirements: [{ kind: "access-narrowed" }] }),
+        state(section, { requirements: [{ kind: "channel-rejoin" }] }),
       ]
       const o2 = createO2()
       o2.step(input({ states: before, holderPresent: () => true }))
@@ -1300,7 +1300,7 @@ describe("O2 self-check", () => {
             holderPresent: () => false,
           })
         )
-      ).toMatch(/access-narrowed disappeared with no proof/)
+      ).toMatch(/channel-rejoin disappeared with no proof/)
     })
 
     it("F5: row 17 does not cover a list view", () => {
@@ -1484,8 +1484,8 @@ describe("O2 self-check", () => {
         }
       })
 
-      it("access-narrowed and hydration-trust: an applied read of the view", () => {
-        for (const kind of ["access-narrowed", "hydration-trust"] as const) {
+      it("channel-rejoin and hydration-trust: an applied read of the view", () => {
+        for (const kind of ["channel-rejoin", "hydration-trust"] as const) {
           const run = (attempts: AttemptEvent[]) => {
             const o2 = createO2()
             o2.step(
