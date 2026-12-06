@@ -309,6 +309,15 @@ describe("boundCondition", () => {
     expect(boundCondition({ frames: [], requests }, trigger).ok).toBe(true)
   })
 
+  it("does not let a read after the trigger refresh an old view", () => {
+    const requests = [
+      read(trigger - 0.9 * INTERVAL, [LIST]),
+      read(trigger - 1_000, [RIGHTS]),
+      read(trigger + 10, [LIST]),
+    ]
+    expect(boundCondition({ frames: [], requests }, trigger).ok).toBe(false)
+  })
+
   it("is undetermined after a new connect following the last read", () => {
     const frames = [
       frame(T0 + 15_000, "sent", JSON.stringify({ id: 1, connect: {} }), 2),

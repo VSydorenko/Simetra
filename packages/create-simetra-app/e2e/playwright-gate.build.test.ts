@@ -1,5 +1,10 @@
 // Захист від хибно-зеленого (`playwright-gate.mjs`): `skipped`, `flaky`,
 // перервано й нуль тестів червоніють; чистий звіт проходить.
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import {
   ACCEPTANCE_MIN_TESTS,
@@ -139,6 +144,35 @@ describe("playwright-gate", () => {
         ...Array.from({ length: 3 }, () => spec("my-acceptance.spec.ts"))
       )
       expect(checkReport(report, REQUIRED_SPECS)).toHaveLength(1)
+    })
+
+    it("the command applies the required specs to the report file", () => {
+      const dir = mkdtempSync(join(tmpdir(), "gate-"))
+      const path = join(dir, "report.json")
+      writeFileSync(path, JSON.stringify(reportOf(spec("ssr.spec.ts"))))
+      const run = spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL("./playwright-gate.mjs", import.meta.url)),
+          path,
+        ],
+        { encoding: "utf8" }
+      )
+      expect(run.status).toBe(1)
+      expect(run.stderr).toContain("required spec acceptance.spec.ts")
+      writeFileSync(
+        path,
+        JSON.stringify(reportOf(spec("ssr.spec.ts"), ...acceptance(3)))
+      )
+      const clean = spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL("./playwright-gate.mjs", import.meta.url)),
+          path,
+        ],
+        { encoding: "utf8" }
+      )
+      expect(clean.status).toBe(0)
     })
   })
 })
