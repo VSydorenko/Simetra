@@ -3306,6 +3306,7 @@ export function createCore(options: {
       rootExceptions.set(scope, session.epochs.next())
       rightsChanged = true
     },
+    writerOf: (scope) => createWriter(writerContext, scope),
     reread(object, key, rereadOptions) {
       rereadKey(writerContext, object, key, rereadOptions).catch(
         (error: unknown) => log({ kind: "listener-failed", error })

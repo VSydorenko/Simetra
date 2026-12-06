@@ -77,6 +77,7 @@ import type {
   Key,
   ObjectName,
   ServerRow,
+  Values,
   ViewSpec,
   Writer,
 } from "./types"
@@ -420,6 +421,16 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       return skipped
     },
 
+    judgeOwn(object, key, values, before) {
+      scope.assert()
+      const o = ctx.objectOf(object)
+      // Рядок, якого вже немає в сховищі чи значення якого сховано (чуже
+      // видалення, права), судить не власний запис, а свій шлях.
+      const e = o.rows.get(key)
+      if (e === undefined || visibleRow(e) === undefined) return
+      judgeOwnRow(ctx, scope, o, key, values, before)
+    },
+
     hide(object, keys) {
       scope.assert()
       const o = ctx.objectOf(object)
@@ -551,6 +562,53 @@ function placeCreated(
   for (const s of views) placeFirst(ctx, scope, s, row.key)
   if (views.length === 0) o.rows.disown(scope, row.key)
   else ctx.rowViews.touch(o.name, row.key)
+}
+
+/**
+ * Підтверджений власний запис (`update`, `markDeletion`) судить підтверджений
+ * рядок ключа — по спорожнінні черги ключа, одним судом — фільтром кожного живого вигляду `full`/`window`, що тримає ключ
+ * (§6.5): рядок, якого фільтр не приймає, виходить зі складу без перечитування;
+ * прийнятий, але зі зміненим полем сортування лишається на місці, а вигляд
+ * отримує `needsRefresh`. Це дія користувача, тож правило стабільності, що
+ * береже від чужих і системних змін, на неї не поширюється. Зсув сторінок
+ * вікна за сортуванням — відоме обмеження (§8.6).
+ */
+function judgeOwnRow(
+  ctx: WriterContext,
+  scope: Scope,
+  o: ObjectState,
+  rowKey: Key,
+  values: Values,
+  before: Values | undefined
+) {
+  const gone = new Set([rowKey])
+  for (const s of subsetsOf(ctx, o)) {
+    if (s.form.spec.kind !== "full" && s.form.spec.kind !== "window") continue
+    if (!s.layoutSet.has(rowKey)) continue
+    if (s.form.test(values)) {
+      const { compare } = s.form
+      if (
+        compare !== undefined &&
+        before !== undefined &&
+        compare(before, values) !== 0
+      ) {
+        s.needsRefresh = true
+        // Як `markViews`: прапорець — вхід похідних цілі.
+        s.targetState = derivedInputChanged(s.targetState, "registry-flag")
+      }
+      continue
+    }
+    s.layout = s.layout.filter((key) => key !== rowKey)
+    s.layoutSet = new Set(s.layout)
+    if (s.window !== undefined) s.window = dropKeys(s.window, gone)
+    s.placed = without(s.placed, gone)
+    if (s.owned.has(rowKey)) {
+      s.owned = without(s.owned, gone)
+      ctx.ops.disown(scope, o, rowKey)
+    }
+    if (s.form.include.length > 0) releaseTargets(ctx, scope, s)
+    s.targetState = derivedInputChanged(s.targetState, "affected")
+  }
 }
 
 /**
