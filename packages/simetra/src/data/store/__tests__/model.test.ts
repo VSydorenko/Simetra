@@ -4271,8 +4271,43 @@ async function runModelOn(
               )
             : []
         })
-        if (heads.length === 0) break
-        actOn(heads[s.pick % heads.length]!, "cancel", label)
+        if (heads.length > 0) {
+          actOn(heads[s.pick % heads.length]!, "cancel", label)
+          break
+        }
+        // Інакше крок сам ставить стан: виклик без `baseValues` з `run` у
+        // польоті, наступник того самого поля з базою — підтвердженим
+        // значенням; сервер відмовляє попереднику (`conflict` без повтору
+        // версійного шляху), і поки ключ тримає його перечитування
+        // підтвердження, користувач скасовує відмову.
+        bindRuns()
+        const plain = runs.filter(
+          (h) =>
+            h.arrived?.bound !== undefined &&
+            h.arrived.bound.call.baseValues === undefined &&
+            h.arrived.bound.index === 1
+        )
+        if (plain.length === 0) break
+        const held = plain[s.pick % plain.length]!
+        const prior = held.arrived!.bound!.call
+        const k = prior.key
+        const field = Object.keys(prior.values)[0]!
+        const stored = objectOf(TASK).rows.get(k)
+        const server = fake.row(TASK, k)
+        const cell =
+          stored?.row !== undefined && Object.hasOwn(stored.row.values, field)
+            ? stored.row.values[field]
+            : server?.values[field]
+        writeCall(
+          k,
+          { [field]: `c${n}` },
+          { [field]: cell ?? null },
+          stored?.version ?? server?.version ?? 1
+        )
+        runs.splice(runs.indexOf(held), 1)
+        answerRun(held, "conflict", 1)
+        await flush()
+        actOn(prior, "cancel", label)
         break
       }
       case "ahead": {
