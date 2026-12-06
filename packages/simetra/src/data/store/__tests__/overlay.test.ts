@@ -4886,6 +4886,108 @@ describe("the version of a key queue successor on the version path (§7.1)", () 
     expect(h.fake.row(TASK, K)!.values.deletionMark).not.toBe(true)
   })
 
+  it("a chain of own version-path writes: an update, a mark, then an update of another field — all ok", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    const calls = [
+      h.core.update(TASK, K, { title: "a" }, { expectedVersion: version }),
+      h.core.markDeletion(TASK, K, true, { expectedVersion: version }),
+      h.core.update(TASK, K, { notes: "b" }, { expectedVersion: version }),
+    ]
+    for (const call of calls) {
+      h.port.release()
+      expect(await call.settled).toMatchObject({ ok: true })
+      await settle()
+    }
+    expect(sent(h).map((op) => op.expectedVersion)).toEqual([
+      version,
+      version + 1,
+      version + 2,
+    ])
+  })
+
+  it("a predecessor with baseValues proves no version: CAS by fields lets it pass a foreign change, so the mark gets the server's conflict", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    let foreign = true
+    h.port.before = () => {
+      if (!foreign) return
+      foreign = false
+      h.fake.edit(TASK, K, { notes: "theirs" })
+    }
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    const mark = h.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+    })
+    h.port.release()
+    expect((await first.settled).ok).toBe(true)
+    await settle()
+    h.port.release()
+    // Чужу зміну `notes` користувач не бачив: позначка її не перекриває.
+    expect(await mark.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(sent(h)[1]).toMatchObject({ expectedVersion: version })
+  })
+
+  it("a predecessor sent from another version than the caller saw proves nothing: the caller's version", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.fake.edit(TASK, K, { notes: "theirs" })
+    h.port.hold = true
+    // Перша правка — від новішої версії, друга — від тієї, що бачив викликач.
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version + 1 }
+    )
+    const mark = h.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+    })
+    h.port.release()
+    expect((await first.settled).ok).toBe(true)
+    await settle()
+    h.port.release()
+    expect(await mark.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(sent(h)[1]).toMatchObject({ expectedVersion: version })
+  })
+
+  it("an answer without rows: the mark takes the version of its change", async () => {
+    const h = harness()
+    const { version } = await mounted(h)
+    h.port.hold = true
+    h.port.transform = withoutRows
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version }
+    )
+    const mark = h.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+    })
+    h.port.release()
+    expect((await first.settled).ok).toBe(true)
+    await settle()
+    h.port.transform = undefined
+    h.port.release()
+    await settle()
+    expect(await mark.settled).toMatchObject({ ok: true })
+    expect(sent(h)[1]).toMatchObject({ expectedVersion: version + 1 })
+  })
+
   it("a cancelled predecessor gives no version: the mark takes the one before it", async () => {
     const h = harness()
     const { card, version } = await mounted(h)

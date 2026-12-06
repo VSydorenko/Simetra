@@ -414,6 +414,25 @@ describe("the start pre-check of the line (І8)", () => {
     expect(h.fake.row(TASK, K)!.values.title).toBe("new")
     expect(linesOf(h)[0]).toEqual(line(L1, 1, "x"))
   })
+
+  it("a mark behind a delta of the owner sends the header version the delta wrote (§7.1 «Черга ключа»)", async () => {
+    const h = await owner()
+    const seen = version(h)
+    const delta = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { comment: "x" },
+      { baseValues: { comment: "a" } }
+    )
+    // Дельта йде шляхом версії від версії шапки, яку бачив викликач.
+    const mark = h.core.markDeletion(TASK, K, true, { expectedVersion: seen })
+    await pump(12)
+    expect(await delta.settled).toMatchObject({ ok: true })
+    expect(await mark.settled).toMatchObject({ ok: true })
+    expect(h.fake.row(TASK, K)!.values.deletionMark).toBe(true)
+  })
 })
 
 describe("refusals of a line delta", () => {

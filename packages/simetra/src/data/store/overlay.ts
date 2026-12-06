@@ -106,7 +106,8 @@ export interface UpdateOptions {
    * key, and the attempt sends the row version only when every sent field
    * has such a cell checked against the row, otherwise the version the
    * server answered for the write of the nearest live predecessor that
-   * settled `ok` (§7.1 «Черга ключа»), and without one `expectedVersion`.
+   * settled `ok` with a proved base (§7.1 «Черга ключа»), and without one
+   * `expectedVersion`.
    */
   readonly baseValues?: Values
 }
@@ -116,8 +117,8 @@ export interface MarkDeletionOptions {
   /**
    * The confirmed version of the key the mark is based on. Behind a live
    * predecessor in the key queue the mark sends the version the server
-   * answered for the write of the nearest one that settled `ok` (§7.1
-   * «Черга ключа»).
+   * answered for the write of the nearest one that settled `ok`, when its
+   * chain proves no foreign write since this version (§7.1 «Черга ключа»).
    */
   readonly expectedVersion: number
 }
@@ -185,7 +186,8 @@ export interface Overlay {
   /**
    * Starts a `markDeletion` with the `await` policy (P4-B spec §7.1): by id
    * and version, no cells (the version path only); behind a live
-   * predecessor in the key queue the version comes from it, as a cell does. It always sends a `run`,
+   * predecessor in the key queue with a proved base the version comes from
+   * its answer. It always sends a `run`,
    * even when the mark equals the current value, and settles `ok` only from
    * the server's answer to it; it goes through the key queue and the write
    * admission like `update`, and a failed one is replaced only by another
@@ -383,6 +385,12 @@ interface JournalEntry {
    * version path sends it.
    */
   writtenVersion: number | undefined
+  /**
+   * The proved base of its version path (§7.1 «Черга ключа»): the version
+   * its chain of own version-path writes starts from, set when it inherited
+   * a version; `undefined` — the version it sent itself.
+   */
+  provedBase: number | undefined
   /** Cancelled by the user: a successor's cell no longer comes from it (K1). */
   cancelled: boolean
   /** The caller gave `baseValues`: `expectedValues` on the wire, one retry. */
@@ -1679,12 +1687,14 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The version of the version path (§7.1 «Черга ключа»), like the cell
-   * («успадкування»): a mutation without `baseValues` that had a live
-   * predecessor at the call takes the version of the confirmed row of the
-   * nearest one not cancelled, once it settled `ok`; a predecessor refused
-   * or without a confirmed row gives none — the caller's version, which the
-   * server judges.
+   * The version of the version path (§7.1 «Черга ключа»): a mutation
+   * without `baseValues` that had a live predecessor at the call takes the
+   * version the server answered for the write of the nearest one not
+   * cancelled — only with a proved base: that one went the version path (no
+   * `expectedValues`) from the version this caller saw, itself or through a
+   * chain it proved the same way. Otherwise — a predecessor refused, without
+   * an answer, with `baseValues` or from another version — the caller's
+   * version, which the server judges.
    */
   function inherit(entry: JournalEntry) {
     // З `baseValues` версію дає звірка клітинок, у дельти — `ownerVersion`.
@@ -1692,10 +1702,23 @@ export function createOverlay(deps: {
     const nearest = entry.before.find(
       (p) => !p.cancelled && p.values !== undefined
     )
-    // Версія викликача позаду власного осілого запису дала б `conflict` між
-    // своїми правками; повтор (`retry`) бере ту саму версію, як і клітинки.
-    if (nearest?.writtenVersion !== undefined)
-      entry.expectedVersion = nearest.writtenVersion
+    // Попередник з `expectedValues` (CAS за полями) версії не доводить:
+    // сервер без `beforeWrite` пропускає його й поверх чужої зміни інших
+    // полів, тож версія його відповіді мовчки перекрила б її.
+    if (
+      nearest === undefined ||
+      nearest.based ||
+      nearest.writtenVersion === undefined
+    )
+      return
+    // Доказ ланцюга: попередник ішов шляхом версії від тієї самої версії,
+    // яку бачив викликач (сам чи через доведений ланцюг), тож чужого запису
+    // між нею й відповіддю не було. Інакше — версія викликача, і `conflict`
+    // сервера чесний. Повтор (`retry`) бере ту саму версію, як і клітинки.
+    const base = nearest.provedBase ?? nearest.attempt.version
+    if (base !== entry.expectedVersion) return
+    entry.provedBase = base
+    entry.expectedVersion = nearest.writtenVersion
   }
 
   /**
@@ -2335,6 +2358,7 @@ export function createOverlay(deps: {
         expectedVersion: 0,
         cells,
         writtenVersion: undefined,
+        provedBase: undefined,
         cancelled: false,
         state,
         error: undefined,
@@ -2415,6 +2439,7 @@ export function createOverlay(deps: {
           expectedVersion,
           cells,
           writtenVersion: undefined,
+          provedBase: undefined,
           cancelled: false,
           state,
           error: undefined,
@@ -2487,6 +2512,7 @@ export function createOverlay(deps: {
         expectedVersion: 0,
         cells: new Map(),
         writtenVersion: undefined,
+        provedBase: undefined,
         cancelled: false,
         state: "pending",
         error: undefined,
@@ -2547,6 +2573,7 @@ export function createOverlay(deps: {
           expectedVersion,
           cells: new Map(),
           writtenVersion: undefined,
+          provedBase: undefined,
           cancelled: false,
           state,
           error: undefined,

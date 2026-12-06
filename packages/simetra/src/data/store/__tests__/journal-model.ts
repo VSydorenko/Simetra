@@ -159,6 +159,12 @@ export interface WriteCall {
   full: boolean
   /** The cells, fixed once the call started (its first `run` or settle). */
   cells?: ReadonlyMap<string, Cell>
+  /**
+   * The version of its version path inherited from a predecessor with a
+   * proved base (§7.1 «Черга ключа»), and that base — fixed once the call
+   * started, like the cells; `undefined` version — the caller's.
+   */
+  inherited?: { readonly version: number | undefined; readonly base?: number }
 }
 
 /** The write methods of the write profile. */
@@ -991,19 +997,38 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * Версія шляху версії позаду власного попередника (§7.1 «Черга ключа»,
-   * так само, як клітинка): найближчий попередник виклику, не скасований до
-   * його старту, що осів `ok`, — версія його підтвердженого рядка. Немає
-   * такого (попередника нема, він відмовлений чи без відповіді) —
-   * `undefined`: тоді версія викликача, і сервер судить її.
+   * Версія шляху версії позаду власного попередника (§7.1 «Черга ключа»):
+   * найближчий попередник виклику, не скасований до його старту, що осів
+   * `ok` з доведеною базою, — версія відповіді сервера на його запис.
+   * Немає такого (попередника нема, він відмовлений, без відповіді, з
+   * `baseValues` чи від іншої версії) — `undefined`: тоді версія
+   * викликача, і сервер судить її. Фіксується на старті виклику, як
+   * клітинки.
    */
   const inheritedVersion = (made: WriteCall): number | undefined => {
+    if (made.inherited !== undefined) return made.inherited.version
+    made.inherited = { version: undefined }
+    if (made.action === "create" || made.baseValues !== undefined)
+      return undefined
     const nearest = made.before
       .filter((p) => !made.recounted.has(p))
       .sort((a, b) => b.seq - a.seq)[0]
-    if (nearest === undefined) return undefined
+    // Попередник з `baseValues` версії не доводить: CAS за полями пропускає
+    // його й поверх чужої зміни інших полів.
+    if (nearest === undefined || nearest.baseValues !== undefined)
+      return undefined
     const settled = current(nearest)
-    return settled.result?.ok === true ? settled.runVersion : undefined
+    const sent = settled.runs[settled.runs.length - 1]?.version
+    if (settled.result?.ok !== true || settled.runVersion === undefined)
+      return undefined
+    // Доказ ланцюга: попередник ішов шляхом версії від версії, яку бачив
+    // викликач, сам чи через доведений ним ланцюг; інакше між ними міг бути
+    // чужий запис, і `conflict` сервера чесний.
+    inheritedVersion(nearest)
+    const base = nearest.inherited?.base ?? sent
+    if (base !== made.expectedVersion) return undefined
+    made.inherited = { version: settled.runVersion, base }
+    return settled.runVersion
   }
 
   /**
@@ -1141,14 +1166,16 @@ export function createWriteModel(deps: WriteModelDeps) {
     // підтвердженого рядка (§7.1 «Черга ключа»); інакше версія викликача,
     // або версія рядка, з яким звірено успадковану клітинку кожного поля
     // (§7.1, чернетка явного режиму).
-    if (inherited !== undefined) {
-      if (version !== inherited)
+    if (version === inherited) return
+    if (version === made.expectedVersion) {
+      // Версія викликача позаду доведеного ланцюга власних записів —
+      // `conflict` між своїми правками.
+      if (inherited !== undefined)
         flag(
-          `Ж2: update at ${version}, its own predecessor confirmed ${inherited}`
+          `Ж2: update at the caller's ${version}, its own predecessor proved ${inherited}`
         )
       return
     }
-    if (version === made.expectedVersion) return
     const checked =
       rowHolds &&
       given.every((f) => {
@@ -1171,7 +1198,10 @@ export function createWriteModel(deps: WriteModelDeps) {
     result: MutationResult,
     at: string
   ) => {
-    if (attempt.call !== undefined) cellsOf(attempt.call)
+    if (attempt.call !== undefined) {
+      cellsOf(attempt.call)
+      inheritedVersion(attempt.call)
+    }
     if (!result.ok) {
       // Локальна відмова, якої нове правило не бачило на старті (старт через
       // перечитування — звірка з його відповіддю, а не з рядком знімка).
