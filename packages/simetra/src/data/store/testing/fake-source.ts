@@ -9,6 +9,7 @@ import {
   readPartFromWire,
   readQuerySchema,
   readResultToWire,
+  sectionLineFields,
   type CatalogEntry,
   type CatalogIndex,
   type CommandError,
@@ -659,10 +660,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       "tabularSections" in op ? (op.tabularSections ?? {}) : {}
     )) {
       const section = entry.tabularSections.find((t) => t.name === name)!
-      const allowed = new Set([
-        section.keyName,
-        ...section.attributes.filter((a) => a.insert).map((a) => a.name),
-      ])
+      const allowed = new Set(sectionLineFields(section).map((f) => f.name))
       if (rows.some((line) => Object.keys(line).some((f) => !allowed.has(f))))
         throw new CommandFailure({ code: "command.stale-client" })
     }

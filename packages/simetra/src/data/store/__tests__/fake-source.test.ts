@@ -1,5 +1,9 @@
-import { operationToWire, catalogIndex } from "simetra/model"
+import { operationToWire, catalogIndex, type CatalogEntry } from "simetra/model"
 import { describe, expect, it } from "vitest"
+import {
+  catalogEntryAttribute,
+  catalogEntrySection,
+} from "../../../model/runtime/__tests__/entries"
 import {
   OBJECTS,
   ORG,
@@ -111,6 +115,57 @@ describe("fake server: ADR-0096", () => {
     expect(fake.row(TASK, key(1))!.version).toBeGreaterThan(
       Math.max(owner, version)
     )
+  })
+
+  it("a section line with a field outside its insert list is a stale client; the section stays", async () => {
+    // `stamp` рядок читає, але не вставляє: T3 звіряє рядок з ключами
+    // вставки (`sectionLineFields`), тож таке поле шле лише застарілий клієнт.
+    const stamped: CatalogEntry = {
+      ...task,
+      tabularSections: [
+        catalogEntrySection({
+          attributes: [
+            ...task.tabularSections[0]!.attributes,
+            catalogEntryAttribute({
+              name: "stamp",
+              column: "stamp",
+              insert: false,
+              update: false,
+            }),
+          ],
+        }),
+      ],
+    }
+    const objects = [stamped, ...OBJECTS.slice(1)]
+    const fake = createFakeSource({ objects })
+    fake.insert(TASK, taskValues(1))
+    const owner = fake.setLines(TASK, key(1), "lines", [
+      { ref: key(11), qty: 1 },
+    ])
+    const run = (line: Record<string, unknown>) => {
+      const mapped = operationToWire(catalogIndex(objects), {
+        action: "update",
+        object: { kind: "Catalog", name: "Task" },
+        id: key(1),
+        expectedVersion: owner,
+        tabularSections: { lines: [line] },
+      })
+      if (!mapped.ok) throw new Error("fixture: operation does not map")
+      return fake.server.run({
+        operation: mapped.value,
+        kernels: { [stamped.id]: stamped.kernelHash },
+      })
+    }
+    await expect(
+      run({ ref: key(11), qty: 5, stamp: "s" })
+    ).rejects.toMatchObject({ error: { code: "command.stale-client" } })
+    expect(fake.linesOf(TASK, key(1), "lines")).toEqual([
+      { ref: key(11), qty: 1 },
+    ])
+    await run({ ref: key(11), qty: 5 })
+    expect(fake.linesOf(TASK, key(1), "lines")).toEqual([
+      { ref: key(11), qty: 5 },
+    ])
   })
 
   describe.each([

@@ -1,6 +1,7 @@
 import {
   LIMIT_REASONS,
   operationToWire,
+  sectionLineFields,
   type CatalogIndex,
   type CommandError,
   type Operation,
@@ -1792,10 +1793,7 @@ export function createOverlay(deps: {
     // наявного рядка ядро бази зберігає саме: `UPDATE` рядка бере колонку, якої
     // елемент не несе, з наявного рядка (`CASE WHEN x.e ? c THEN v.c ELSE r.c`,
     // `compiler/catalog-command/units.ts`); власника й номер дає ядро.
-    const sent = [
-      s.keyName,
-      ...s.attributes.filter((a) => a.insert).map((a) => a.name),
-    ]
+    const sent = sectionLineFields(s).map((f) => f.name)
     const wire = (v: Values): Values =>
       Object.fromEntries(
         sent.filter((f) => Object.hasOwn(v, f)).map((f) => [f, v[f]])
@@ -2104,10 +2102,12 @@ export function createOverlay(deps: {
     // Поле, якого T3 не приймає на рядку (не вставки) чи не змінює в наявному
     // рядку (не зміни), загубилось би мовчки або зробило б об'єкт
     // несумісним: помилка викликача.
+    const carried = new Set(sectionLineFields(s).map((f) => f.name))
     const writable = (f: string) => {
       const a = s.attributes.find((x) => x.name === f)
       return (
-        a === undefined || (a.insert && (action !== "updateLine" || a.update))
+        a === undefined ||
+        (carried.has(f) && (action !== "updateLine" || a.update))
       )
     }
     if (!Object.keys(values).every(writable))
