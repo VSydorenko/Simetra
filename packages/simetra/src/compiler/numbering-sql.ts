@@ -120,6 +120,35 @@ export function registrySelect(source: RegistrySource): string {
 }
 
 /**
+ * Видалення рядків реєстру об'єкта: перший оператор перебудови. Однаковий у
+ * разовому SQL обслуговування й у кроках плану застосування (Р-К1-8).
+ */
+export const registryDelete = (objectId: string): string =>
+  `DELETE FROM ${NUMBERS_TABLE} AS n WHERE n.object = ${sqlLiteral(objectId)}::uuid`
+
+/** Наповнення реєстру об'єкта вибіркою `registrySelect`, без `ON CONFLICT`: дубль — `23505` індексу. */
+export const registryInsert = (source: RegistrySource): string =>
+  `INSERT INTO ${NUMBERS_TABLE} (${REGISTRY_LIST}) ${registrySelect(source)}`
+
+/**
+ * Засів лічильника нумератора з реєстру для плану застосування: лічильник
+ * лише росте (`GREATEST`). Шаблон розбору — за типом контракту: числовий
+ * номер не дає зайвого ключа з префіксом `-`, на відміну від перезасіву, що
+ * типу не знає.
+ */
+export const numeratorSeed = (
+  numeratorId: string,
+  type: keyof typeof NUMBER_PATTERNS
+): string =>
+  seedStatement(
+    seedSelect(
+      sqlLiteral(NUMBER_PATTERNS[type]),
+      `n.numerator = ${sqlLiteral(numeratorId)}::uuid`
+    ),
+    "greatest"
+  )
+
+/**
  * Засів лічильника з реєстру: найбільше число кожного ключа (нумератор,
  * скоуп, період, префікс) за розбором номера. Число понад `bigint` ключа не
  * просуває (як у тригері). `pattern` — SQL-вираз шаблону розбору

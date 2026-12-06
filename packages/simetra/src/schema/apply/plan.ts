@@ -63,6 +63,13 @@ import {
 } from "./backfill"
 import { planDerivedColumns } from "./derived-columns"
 import {
+  appliedNumbering,
+  legacyNumberingDrops,
+  numberingBackfillRefusals,
+  numberingSteps,
+  type AppliedNumbering,
+} from "./numbering-steps"
+import {
   carrierBackfillSteps,
   createdByPlan,
   pendingCarrierCopies,
@@ -1137,6 +1144,10 @@ export async function buildPlan(
       applied,
       appliedTables:
         state.status === "applied" ? markerTables(state.marker) : undefined,
+      appliedNumbering:
+        state.status === "applied"
+          ? appliedNumbering(state.marker.snapshot)
+          : undefined,
       file: input.file,
       diagnostics: dedupe([
         ...verdict.diagnostics,
@@ -1290,11 +1301,35 @@ export async function buildPlan(
     names: SAME_NAMES,
   })
   if (!seeded.ok) return refused([...diagnostics, ...seeded.diagnostics])
+  // 7а′. Кроки нумерації (Р-К1-9) — після кроків двигуна й до копій носіїв,
+  // `versions` і засіву: реєстр і лічильник мусять бути готові до кроків, що
+  // оновлюють рядки. Знімок marker читається лише для порівняння контрактів
+  const numbering = numberingSteps({
+    model,
+    applied:
+      state.status === "applied"
+        ? appliedNumbering(state.marker.snapshot)
+        : undefined,
+    promoted: new Set(),
+    legacyDropped: legacyNumberingDrops(
+      model,
+      live.extracted.model,
+      target.extracted.model
+    ),
+    offset: planSteps.length,
+  })
+  const numberingRefusals = numberingBackfillRefusals(
+    planSteps,
+    numbering.seededTables
+  )
+  if (numberingRefusals.length > 0)
+    return refused([...diagnostics, ...numberingRefusals])
+  const withNumbering = [...planSteps, ...numbering.steps]
   // 7а. Кроки даних нових копій носіїв (спека прав §5.2, спека промоції §7.2) — після кроків
   // двигуна, що створюють колонки-копії: копію звіряємо зі знімком marker, а
   // не з живою колонкою
   const withCarriers = [
-    ...planSteps,
+    ...withNumbering,
     ...carrierBackfillSteps(
       model.physical,
       pendingCarrierCopies(
@@ -1304,7 +1339,7 @@ export async function buildPlan(
           : undefined,
         createdByPlan(engineActions)
       ),
-      planSteps.length
+      withNumbering.length
     ),
   ]
   // 7б. Кроки середовища (спека промоції §7.2) — наприкінці плану; клас
@@ -1485,6 +1520,8 @@ interface PromotionContext {
   applied: CatalogModel | undefined
   /** Таблиці знімка marker цілі (старі імена): походження похідних колонок. */
   appliedTables: readonly PhysicalTable[] | undefined
+  /** Нумерація знімка marker цілі: з нею порівнюються бажані контракти. */
+  appliedNumbering: AppliedNumbering | undefined
   /** Файл запису в `plans/`: його називають відмови виявлення. */
   file: string
   /** Діагностики гейта, переходу й бажаного стану. */
@@ -1823,12 +1860,33 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     parse,
   })
 
+  // Кроки нумерації (Р-К1-9) — у нових іменах, після двигуна; промотований
+  // об'єкт перебудовується безумовно: його таблиця вже має рядки
+  const numbering = numberingSteps({
+    model: c.model,
+    applied: c.appliedNumbering,
+    promoted: new Set([record.objectId]),
+    legacyDropped: legacyNumberingDrops(
+      c.model,
+      cloneModel,
+      target.extracted.model
+    ),
+    offset: planSteps.length,
+  })
+  const numberingRefusals = numberingBackfillRefusals(
+    planSteps,
+    numbering.seededTables
+  )
+  if (numberingRefusals.length > 0)
+    return refused([...withClone, ...numberingRefusals])
+  const withNumbering = [...planSteps, ...numbering.steps]
+
   // Кроки даних нових копій носіїв (спека прав §5.2) — після наміру й
   // двигуна, у нових іменах: знімок marker — у старих, тож промотовану
   // таблицю в ньому шукаємо за старим; прийнята колонка з ім'ям копії копією
   // не була
   const withCarriers = [
-    ...planSteps,
+    ...withNumbering,
     ...carrierBackfillSteps(
       c.model.physical,
       pendingCarrierCopies(
@@ -1844,7 +1902,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
           return { schema, name }
         }
       ),
-      planSteps.length
+      withNumbering.length
     ),
   ]
 

@@ -1438,6 +1438,16 @@ function ticketAttributes(): Record<string, unknown>[] {
       ),
       array: true,
     },
+    // Унікальний реквізит: колонка ключа, яку змінює команда збереження, —
+    // сам код унікальності на таблиці не має (його тримає реєстр номерів)
+    {
+      id: uuid(6911),
+      name: "externalKey",
+      physicalName: "external_key",
+      type: "String",
+      length: 40,
+      unique: true,
+    },
   ]
 }
 

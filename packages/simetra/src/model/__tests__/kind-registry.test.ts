@@ -987,38 +987,25 @@ describe("numbering assignment and standard columns", () => {
     })
   })
 
-  it("the effective numerator sets the type, and the period column follows its periodicity", () => {
+  // #144: ні колонки періоду, ні індексу за номером у стандартних колонках
+  // документа: період рахує реєстр номерів
+  it("the effective numerator sets the type; the standard columns carry no period column", () => {
     const own = KIND_REGISTRY.Document.standardColumns(doc(), undefined)
     expect(column(own, "number")?.type).toEqual({ type: "String", length: 11 })
-    expect(column(own, "numberPeriod")).toBeDefined()
+    expect(column(own, "numberPeriod")).toBeUndefined()
 
-    const columns = KIND_REGISTRY.Document.standardColumns(
-      doc(),
-      effective({ periodicity: "Quarter", length: 8 })
-    )
-    const index = columns.findIndex((c) => c.logicalName === "date")
-    expect(columns[index + 1]).toEqual({
-      logicalName: "numberPeriod",
-      physicalName: "number_period",
-      type: { type: "Date" },
-      notNull: true,
-      generated: { truncate: { column: "date", unit: "quarter" } },
-      title: { uk: "Період номера", en: "Number period" },
-    })
-    expect(column(columns, "number")).toMatchObject({
-      type: { type: "String", length: 8 },
-    })
-    expect(column(columns, "number")?.indexed).toBeUndefined()
-
-    expect(
-      column(
-        KIND_REGISTRY.Document.standardColumns(
-          doc(),
-          effective({ periodicity: "None" })
-        ),
-        "numberPeriod"
+    for (const periodicity of ["Quarter", "None"] as const) {
+      const columns = KIND_REGISTRY.Document.standardColumns(
+        doc(),
+        effective({ periodicity, length: 8 })
       )
-    ).toBeUndefined()
+      expect(column(columns, "number")).toMatchObject({
+        type: { type: "String", length: 8 },
+      })
+      expect(column(columns, "number")?.indexed).toBeUndefined()
+      expect(column(columns, "numberPeriod")).toBeUndefined()
+      expect(columns.some((c) => c.generated !== undefined)).toBe(false)
+    }
   })
 
   it.each<[NumberType, number, ValueType]>([

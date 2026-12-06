@@ -1,10 +1,6 @@
 import { postAction, recordActions, unpostAction } from "./actions"
-import type { PeriodUnit } from "../physical/period"
 import { documentSchema, type Document } from "../schemas/document"
-import {
-  NUMBERING_DEFAULTS,
-  type NumberPeriodicity,
-} from "../schemas/numerator"
+import { NUMBERING_DEFAULTS } from "../schemas/numerator"
 import {
   authorColumns,
   deletionMarkColumn,
@@ -29,13 +25,6 @@ import {
   bindingReferences,
   ownershipReferences,
 } from "./standard"
-
-const periodUnits = {
-  Year: "year",
-  Quarter: "quarter",
-  Month: "month",
-  Day: "day",
-} as const satisfies Record<Exclude<NumberPeriodicity, "None">, PeriodUnit>
 
 function numbering(obj: unknown): NumberingAssignment {
   const document = obj as Document
@@ -64,9 +53,10 @@ function standardColumns(
       physicalName: "number",
       type: numberingType(settings.type, settings.length),
       notNull: false,
-      // Окремого індексу немає: UNIQUE нумерації веде пошук за номером у межах
-      // періоду (він починається з `number_period`). Глобального пошуку за
-      // одним номером індекс не обслуговує — так задумано.
+      // Індексу за номером на таблиці шапки немає: унікальність тримає реєстр
+      // номерів (`simetra.numbers`), а унікальний індекс шапки блокував би
+      // вставку рядків ТЧ (#144). Пошук за номером без власного індексу —
+      // так задумано.
       title: { uk: "Номер", en: "Number" },
     },
     {
@@ -77,25 +67,6 @@ function standardColumns(
       indexed: true,
       title: { uk: "Дата", en: "Date" },
     },
-    ...(settings.periodicity === "None"
-      ? []
-      : [
-          {
-            logicalName: "numberPeriod",
-            physicalName: "number_period",
-            type: { type: "Date" as const },
-            notNull: true,
-            // Номер унікальний у межах періоду, а період рахує база, щоб
-            // жоден клієнт не міг його розійтися з датою.
-            generated: {
-              truncate: {
-                column: "date",
-                unit: periodUnits[settings.periodicity],
-              },
-            },
-            title: { uk: "Період номера", en: "Number period" },
-          },
-        ]),
     {
       logicalName: "posted",
       physicalName: "posted",
@@ -154,7 +125,6 @@ export const documentKind: KindDefinition = {
   standardColumns,
   numbering,
   numberingColumn: "number",
-  numberingPeriodColumn: "numberPeriod",
   numberingDateColumn: "date",
   tabularSectionColumns: () => tabularRowColumns(true),
   elementReferences: (obj) => [

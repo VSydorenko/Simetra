@@ -87,7 +87,15 @@ export {
   renderNumberingTrigger,
   triggerArgs,
 } from "./numbering-units"
-export { NUMBERS_TABLE, REGISTRY_LIST, registrySelect } from "./numbering-sql"
+export {
+  NUMBERS_TABLE,
+  REGISTRY_LIST,
+  numeratorSeed,
+  registryDelete,
+  registryInsert,
+  registrySelect,
+} from "./numbering-sql"
+export { NUMBERS, NUMBER_COUNTERS } from "./platform/numbering-tables"
 export {
   SHARED_TRIGGER_FUNCTIONS,
   platformTriggers,

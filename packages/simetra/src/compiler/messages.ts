@@ -5961,6 +5961,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "План не записано. Заповніть значення NULL до застосування.",
     },
   },
+  "plan.numbering-backfill": {
+    en: (p) =>
+      `Step ${p.step} fills the NULL values of column ${p.column} of ${p.table}, but this plan also seeds the number counter of that table's numerator: the platform triggers of the table stay enabled during the fill, so empty numbers would be taken from a counter that is not seeded yet and could repeat the numbers already used`,
+    uk: (p) =>
+      `Крок ${p.step} заповнює NULL колонки ${p.column} таблиці ${p.table}, але цей самий план засіває й лічильник номерів нумератора цієї таблиці: тригери платформи таблиці під час заповнення ввімкнені, тож порожні номери взялися б з ще не засіяного лічильника й могли б повторити вже зайняті`,
+    hint: {
+      en: "No plan was written. Apply the change in two steps: first the numbering change, then the change that makes the column NOT NULL.",
+      uk: "План не записано. Застосуйте зміни окремо: спершу зміну нумерації, потім зміну, що робить колонку NOT NULL.",
+    },
+  },
   "plan.backfill-count-failed": {
     en: (p) =>
       `The plan could not count the NULL values of column ${p.column} of ${p.table} with row security off: ${p.error} (SQLSTATE ${p.sqlstate})`,

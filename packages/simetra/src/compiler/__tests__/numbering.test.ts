@@ -289,18 +289,28 @@ describe("effective numerator", () => {
     ).toBe(logical)
   })
 
-  it("the header UNIQUE follows the effective numerator", async () => {
-    const result = await physical({
-      [ORDERS]: numerator("Orders", { unique: false }),
-      [INVOICE]: document("Invoice", { numerator: SHARED }),
-      [RECEIPT]: document("Receipt"),
-    })
-    const { tables } = result.model!.physical
-    expect(tableOf(tables, "invoice").uniques).toEqual([])
-    expect(
-      tableOf(tables, "receipt").uniques.map((u) => u.columns)
-    ).toContainEqual(["number_period", "number"])
-  })
+  // #144: унікальність номера тримає реєстр номерів за ефективним
+  // нумератором, а таблиця шапки не має ні `UNIQUE`, ні колонки періоду
+  it.each([true, false])(
+    "the header has no UNIQUE and no period column whatever the unique flag of the effective numerator (%s)",
+    async (unique) => {
+      const result = await physical({
+        [ORDERS]: numerator("Orders", { unique }),
+        [INVOICE]: document("Invoice", { numerator: SHARED }),
+        [RECEIPT]: document("Receipt"),
+      })
+      const { tables } = result.model!.physical
+      for (const name of ["invoice", "receipt"]) {
+        expect(tableOf(tables, name).uniques).toEqual([])
+        expect(tableOf(tables, name).columns.map((c) => c.name)).not.toContain(
+          "number_period"
+        )
+      }
+      expect(
+        result.model!.contracts.numbering.map((c) => [c.objectId, c.unique])
+      ).toEqual(expect.arrayContaining([[expect.any(String), unique]]))
+    }
+  )
 
   it("the contract carries the settings of the shared numerator", async () => {
     const result = await physical({

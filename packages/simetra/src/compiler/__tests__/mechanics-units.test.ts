@@ -345,7 +345,7 @@ describe("buildMechanicsUnits", () => {
         "task_id",
       ])
     )
-    // Генерована колонка періоду номера (`number_period`) — не зміст.
+    // Генерована колонка пошуку номера (`number_search`) — не зміст.
     expect(trees("task_report")).toEqual(
       split("task_report", [
         "id",

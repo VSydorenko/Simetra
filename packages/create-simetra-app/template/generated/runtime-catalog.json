@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "snapshotHash": "bad3f4d55f5a0e6902b5b8aab76796f74f1e87ffc8a5a7d242c0c7549f361cc9",
+  "snapshotHash": "c83f546982fd95213922d829e0b6f2b4e54cb74899fa20e47b116ea32e4555bd",
   "provider": "postgres",
   "rightsSnapshot": true,
   "selfSignUp": true,
@@ -322,13 +322,6 @@
           ]
         },
         {
-          "name": "client_code_key",
-          "kind": "unique",
-          "columns": [
-            "code"
-          ]
-        },
-        {
           "name": "client_predefined_name_idx",
           "kind": "unique",
           "columns": [
@@ -533,13 +526,6 @@
           "kind": "primaryKey",
           "columns": [
             "id"
-          ]
-        },
-        {
-          "name": "country_code_key",
-          "kind": "unique",
-          "columns": [
-            "code"
           ]
         },
         {
@@ -750,13 +736,6 @@
           "kind": "primaryKey",
           "columns": [
             "id"
-          ]
-        },
-        {
-          "name": "global_role_assignments_code_key",
-          "kind": "unique",
-          "columns": [
-            "code"
           ]
         },
         {
@@ -1090,13 +1069,6 @@
           ]
         },
         {
-          "name": "global_roles_code_key",
-          "kind": "unique",
-          "columns": [
-            "code"
-          ]
-        },
-        {
           "name": "global_roles_predefined_name_idx",
           "kind": "unique",
           "columns": [
@@ -1289,13 +1261,6 @@
           "kind": "primaryKey",
           "columns": [
             "id"
-          ]
-        },
-        {
-          "name": "users_code_key",
-          "kind": "unique",
-          "columns": [
-            "code"
           ]
         },
         {

@@ -28,7 +28,14 @@ function files(sql: Record<string, string>) {
         attributes: [
           ref("buyer"),
           ref("seller"),
-          attribute("code", { type: "String", length: 10, required: true }),
+          // Унікальний реквізит: на таблиці `sale` є `UNIQUE` автора (номер
+          // унікальним на таблиці шапки не є — це реєстр номерів)
+          attribute("code", {
+            type: "String",
+            length: 10,
+            required: true,
+            unique: true,
+          }),
           attribute("amount", { type: "Numeric", precision: 15, scale: 2 }),
           attribute("discount", { type: "Numeric", precision: 15, scale: 2 }),
         ],

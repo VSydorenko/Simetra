@@ -65,14 +65,47 @@ const INVOICE = ID(20)
 const SERIAL = ID(21)
 const COUNTED = ID(22)
 const RESEEDED = ID(23)
+const ORG = ID(24) // корінь скоупу `org`
+const SCOPED = ID(25) // скоуплений довідник з власним унікальним нумератором
+const LOOSE = ID(26) // нумератор без `unique`
+const REWRITTEN = ID(27) // номер переписує обробник підписки
+const BUNDLE = ID(28) // документ із ТЧ, період `Year`
+const FLAT = ID(29) // документ із ТЧ без періодичності
+const SNAP = ID(30)
+const ORG_KIND = ID(31)
+
+/** Довідник з власним неявним нумератором у скоупі `org`. */
+const scopedOwn = (name: string, id: string) =>
+  [
+    `catalogs/${name}/${name}.meta.json`,
+    catalog(name, { id, scope: "org" }),
+  ] as const
+
+const SECTION_BUNDLE = ID(41)
+const SECTION_FLAT = ID(42)
 
 /** Каталог з власним неявним нумератором: рядковий код 9, `unique`, `autonumber`. */
 const own = (name: string, id: string) =>
-  [`catalogs/${name}/${name}.meta.json`, catalog(name, { id })] as const
+  [
+    `catalogs/${name}/${name}.meta.json`,
+    catalog(name, { id, scope: "none" }),
+  ] as const
 
 async function model() {
   const files = metaFiles({
-    "project.meta.json": project({ database: { provider: testProvider() } }),
+    "project.meta.json": project({
+      database: { provider: testProvider() },
+      // Скоуп `org`: його значення — частина ключа лічильника й реєстру
+      scopeKinds: [
+        {
+          id: ORG_KIND,
+          name: "org",
+          physicalName: "org_id",
+          root: { object: { kind: "Catalog", name: "Organization" } },
+          setFunction: { name: "org_ids" },
+        },
+      ],
+    }),
     "numerators/Codes/Codes.meta.json": numerator("Codes", {
       id: CODES,
       numberType: "String",
@@ -89,6 +122,7 @@ async function model() {
         `catalogs/${name}/${name}.meta.json`,
         catalog(name!, {
           id,
+          scope: "none",
           numerator: { kind: "Numerator", name: "Codes" },
         }),
       ])
@@ -114,13 +148,57 @@ async function model() {
     }),
     "catalogs/Counted/Counted.meta.json": catalog("Counted", {
       id: COUNTED,
+      scope: "none",
       numerator: { kind: "Numerator", name: "Serial" },
     }),
     // Період `Year` (типовий документа): зміна дати в інший період
-    "documents/Invoice/Invoice.meta.json": document("Invoice", { id: INVOICE }),
+    "documents/Invoice/Invoice.meta.json": document("Invoice", {
+      id: INVOICE,
+      scope: "none",
+    }),
+    "catalogs/Organization/Organization.meta.json": catalog("Organization", {
+      id: ORG,
+      scope: "org",
+    }),
+    ...Object.fromEntries([
+      scopedOwn("Scoped", SCOPED),
+      own("Rewritten", REWRITTEN),
+      own("Snap", SNAP),
+    ]),
+    "catalogs/Loose/Loose.meta.json": catalog("Loose", {
+      id: LOOSE,
+      scope: "none",
+      numbering: { unique: false },
+    }),
+    // Документи з ТЧ: рядок ТЧ бере `FOR KEY SHARE` на шапці (#144)
+    "documents/Bundle/Bundle.meta.json": document("Bundle", {
+      id: BUNDLE,
+      scope: "none",
+      tabularSections: [
+        {
+          id: SECTION_BUNDLE,
+          name: "lines",
+          physicalName: "bundle_lines",
+          attributes: [],
+        },
+      ],
+    }),
+    "documents/Flat/Flat.meta.json": document("Flat", {
+      id: FLAT,
+      scope: "none",
+      numbering: { numberPeriodicity: "None" },
+      tabularSections: [
+        {
+          id: SECTION_FLAT,
+          name: "lines",
+          physicalName: "flat_lines",
+          attributes: [],
+        },
+      ],
+    }),
   })
   const result = await compile(files)
-  expectClean(result)
+  expectClean(result, { allow: ["rights.scope-kind-unread"] })
   return result.model!
 }
 
@@ -199,6 +277,21 @@ beforeAll(async () => {
   const deployer = await connect()
   await deployer.query("BEGIN")
   await deployer.query(sql)
+  // Обробник підписки застосунку: `BEFORE`-тригер із вільним іменем, що
+  // переписує номер уже після призначення (нумерація §5.3; ім'я йде за
+  // платформним тригером призначення в алфавіті)
+  await deployer.query(`
+    CREATE FUNCTION public.rewrite_code() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.code LIKE 'ORIG%' THEN
+        NEW.code := 'REWR' || substr(NEW.code, 5);
+      END IF;
+      RETURN NEW;
+    END
+    $$;
+    CREATE TRIGGER zz_rewrite BEFORE INSERT OR UPDATE ON public.rewritten
+      FOR EACH ROW EXECUTE FUNCTION public.rewrite_code();
+  `)
   await deployer.query("COMMIT")
 }, 120_000)
 
@@ -318,6 +411,151 @@ describe("numbering counter and registry in Postgres", () => {
         { object: BETA, number: "SAMEID003" },
       ])
     })
+  })
+
+  // Кейс 5: ключ унікальності — (нумератор, скоуп, період, номер)
+  it("case 5: the same number in another period or scope passes, in the same one it is refused", async () => {
+    await rolledBack(async (client) => {
+      const insertInvoice = (number: string, date: string) =>
+        attempt(
+          client,
+          "INSERT INTO public.invoice (id, date, number) VALUES (gen_random_uuid(), $1, $2)",
+          [date, number]
+        )
+      expect(await insertInvoice("PER0000001", "2025-03-01T10:00:00Z")).toBe(
+        "ok"
+      )
+      expect(await insertInvoice("PER0000001", "2026-03-01T10:00:00Z")).toBe(
+        "ok"
+      )
+      expect(
+        await insertInvoice("PER0000001", "2026-09-09T10:00:00Z")
+      ).toMatchObject({ code: "23505", constraint: "invoice_number_unique" })
+
+      const [one, two] = [randomUUID(), randomUUID()]
+      for (const org of [one, two])
+        await client.query(
+          "INSERT INTO public.organization (id, description) VALUES ($1, 'org')",
+          [org]
+        )
+      const insertScoped = (org: string, code: string) =>
+        attempt(
+          client,
+          "INSERT INTO public.scoped (id, org_id, code, description) VALUES (gen_random_uuid(), $1, $2, 'row')",
+          [org, code]
+        )
+      expect(await insertScoped(one, "SCOPE0001")).toBe("ok")
+      expect(await insertScoped(two, "SCOPE0001")).toBe("ok")
+      expect(await insertScoped(one, "SCOPE0001")).toMatchObject({
+        code: "23505",
+        constraint: "scoped_number_unique",
+      })
+    })
+  })
+
+  // Кейс 6: `AFTER`-тригер бачить номер, який справді записано
+  it("case 6: a subscription handler that rewrites the number leaves the final value in the registry; a taken final value is refused", async () => {
+    await rolledBack(async (client) => {
+      const { rows } = await insertCatalog(client, "rewritten", "ORIG00001")
+      expect(rows[0]!.code).toBe("REWR00001")
+      expect(await registry(client, rows[0]!.id)).toEqual([
+        { object: REWRITTEN, number: "REWR00001" },
+      ])
+      // Інший вхід, який обробник приводить до того самого значення
+      expect(
+        await attempt(
+          client,
+          "INSERT INTO public.rewritten (id, code, description) VALUES (gen_random_uuid(), 'ORIG00001', 'row')"
+        )
+      ).toMatchObject({ code: "23505", constraint: "rewritten_number_unique" })
+      expect(
+        await attempt(
+          client,
+          "INSERT INTO public.rewritten (id, code, description) VALUES (gen_random_uuid(), 'REWR00001', 'row')"
+        )
+      ).toMatchObject({ code: "23505" })
+    })
+  })
+
+  // Кейс 9: `unique` нумератора — частковий індекс `WHERE uniq`
+  it("case 9: a numerator without unique accepts the same number twice, with unique it is refused", async () => {
+    await rolledBack(async (client) => {
+      await insertCatalog(client, "loose", "LOOS00001")
+      expect(
+        await attempt(
+          client,
+          "INSERT INTO public.loose (id, code, description) VALUES (gen_random_uuid(), 'LOOS00001', 'row')"
+        )
+      ).toBe("ok")
+      expect(await registryCount(client, LOOSE)).toBe(2)
+      await insertCatalog(client, "gamma", "LOOS00001")
+      expect(
+        await attempt(
+          client,
+          "INSERT INTO public.gamma (id, code, description) VALUES (gen_random_uuid(), 'LOOS00001', 'row')"
+        )
+      ).toMatchObject({ code: "23505", constraint: "gamma_number_unique" })
+    })
+  })
+
+  // Кейс 10 (#144): зміна номера шапки не бере `FOR UPDATE`, тож рядок ТЧ,
+  // що бере `FOR KEY SHARE` на шапці, не чекає. `lock_timeout` ловить
+  // очікування; оператор шапки міняє саме номер — колонку, яку мав би
+  // унікальний індекс шапки.
+  it.each([
+    ["Year", "bundle", "HDR0000001", "HDR0000002"],
+    ["None", "flat", "HDR0000011", "HDR0000012"],
+  ])(
+    "case 10 (#144): a header UPDATE of the number does not block a tabular section row insert (%s)",
+    async (_, table, from, to) => {
+      const holder = await connect()
+      const writer = await connect()
+      const id = randomUUID()
+      await writer.query(
+        `INSERT INTO public.${table} (id, date, number) VALUES ($1, now(), $2)`,
+        [id, from]
+      )
+      await holder.query("BEGIN")
+      try {
+        await holder.query(
+          `UPDATE public.${table} SET number = $2 WHERE id = $1`,
+          [id, to]
+        )
+        await writer.query("BEGIN")
+        await writer.query("SET LOCAL lock_timeout = '1500ms'")
+        expect(
+          await attempt(
+            writer,
+            `INSERT INTO public.${table}_lines (id, parent_id, line_number) VALUES (gen_random_uuid(), $1, 1)`,
+            [id]
+          )
+        ).toBe("ok")
+        await writer.query("ROLLBACK")
+      } finally {
+        await holder.query("ROLLBACK")
+      }
+    }
+  )
+
+  // Кейс 12: конфлікт із рядком, закоміченим після знімка, — `40001`, який T3
+  // повторює (властивість індексу: кейс фіксує поведінку, мутації немає)
+  it("case 12: a duplicate under REPEATABLE READ against a row committed after the snapshot is a serialization failure", async () => {
+    const reader = await connect()
+    const other = await connect()
+    await reader.query("BEGIN ISOLATION LEVEL REPEATABLE READ")
+    try {
+      // Перший запит бере знімок
+      await reader.query("SELECT count(*) FROM public.snap")
+      await insertCatalog(other, "snap", "SNAP00001")
+      expect(
+        await attempt(
+          reader,
+          "INSERT INTO public.snap (id, code, description) VALUES (gen_random_uuid(), 'SNAP00001', 'row')"
+        )
+      ).toMatchObject({ code: "40001" })
+    } finally {
+      await reader.query("ROLLBACK")
+    }
   })
 
   it("case 7: changing a number or a period frees the old number for another row", async () => {

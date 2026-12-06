@@ -1290,7 +1290,7 @@ function checkNumbering(
     const at = shared ? "/numerator" : "/numbering/numberPeriodicity"
     // Вид без колонки періоду (довідник) дати не має, тож періоду не буде.
     if (
-      def.numberingPeriodColumn === undefined &&
+      def.numberingDateColumn === undefined &&
       effective.periodicity !== "None"
     ) {
       found.push(

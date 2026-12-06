@@ -2,6 +2,8 @@ import {
   NUMBERS_TABLE,
   REGISTRY_LIST,
   numberedTables,
+  registryDelete,
+  registryInsert,
   registrySelect,
   registrySourceOf,
   type CompiledModel,
@@ -87,7 +89,7 @@ export function renderNumbersRebuild(
   return [
     `LOCK TABLE ${source.table} IN SHARE MODE;`,
     `LOCK TABLE ${NUMBERS_TABLE} IN SHARE ROW EXCLUSIVE MODE;`,
-    `DELETE FROM ${NUMBERS_TABLE} AS n WHERE n.object = ${uuid(object)};`,
-    `INSERT INTO ${NUMBERS_TABLE} (${REGISTRY_LIST}) ${registrySelect(source)};`,
+    `${registryDelete(object)};`,
+    `${registryInsert(source)};`,
   ].join("\n")
 }

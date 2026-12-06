@@ -761,31 +761,6 @@ class SnapshotBuilder {
         )
       }
     }
-    const numbering = this.numberings.get(object.id ?? "")
-    if (numbering?.unique === true) {
-      // Номер унікальний у межах носія скоупу й періоду; колонки беремо з
-      // уже побудованих полів, бо їхні фізичні імена — факт реєстру.
-      const named = (logicalName: string | undefined) =>
-        logicalName === undefined
-          ? []
-          : (columnsOf.get(
-              [...standardFields].find(
-                ([column]) => column.logicalName === logicalName
-              )![1]
-            ) ?? [])
-      main.uniques.push({
-        columns: [
-          ...(scope?.own === true ? [scope.carrier!] : []),
-          ...named(
-            numbering.periodicity === "None"
-              ? undefined
-              : def.numberingPeriodColumn
-          ),
-          ...named(def.numberingColumn),
-        ],
-        nullsNotDistinct: false,
-      })
-    }
     // Ціль складених FK у межах скоупу (спека §6).
     if (scope?.own === true && key !== undefined) {
       main.uniques.push({

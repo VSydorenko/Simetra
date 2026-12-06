@@ -352,6 +352,9 @@ describe("CustomTable physics round-trip", () => {
     // похідних таблицях, а виміри-масиви — `CHECK` форми (спека «Регістри»
     // §5.1); вимір `Json` регістра накопичення став помилкою, тож kitchen-sink
     // його більше не має.
+    // Далі з таблиць шапки зняли колонку `number_period` і `UNIQUE` номера й
+    // коду (#144: унікальність тримає реєстр номерів) — довідник отримав
+    // пошуковий індекс коду `(…, code, id)`, решта знімка та сама.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -379,7 +382,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "c060613c6181fce2cf4c71b1d6c78f0ed0d91563488018616172f0232021479e"
+      "9eef19f2d5c066ae5c8ae5a2e02d61ba334b6e2d475159187aaa1cb62af5950e"
     )
   })
 })

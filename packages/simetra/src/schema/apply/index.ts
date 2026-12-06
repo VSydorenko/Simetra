@@ -298,6 +298,14 @@ export {
   type SeedTargetRows,
   type SeedVerdict,
 } from "./predefined-seed"
+export {
+  appliedNumbering,
+  legacyNumberingDrops,
+  numberingBackfillRefusals,
+  numberingSteps,
+  type AppliedNumbering,
+  type NumberingPlan,
+} from "./numbering-steps"
 export type { RightsOrphans } from "./rights-sources"
 export {
   PROVIDER_ASSUMED_SCHEMAS,

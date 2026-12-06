@@ -574,8 +574,6 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
         number: string | null
         /** Date */
         date: string
-        /** Number period */
-        readonly numberPeriod: string
         /** Posted */
         posted: boolean
         /** Deletion mark */
@@ -623,7 +621,7 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
     expect(diagnosticsOf(code)).toEqual([])
   })
 
-  it("required document attribute is nullable and generated column is readonly", async () => {
+  it("required document attribute is nullable", async () => {
     const code = await emit({
       "project.meta.json": project(),
       "documents/Invoice/Invoice.meta.json": document("Invoice", {
@@ -641,8 +639,6 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
         number: string | null
         /** Date */
         date: string
-        /** Number period */
-        readonly numberPeriod: string
         /** Posted */
         posted: boolean
         /** Deletion mark */

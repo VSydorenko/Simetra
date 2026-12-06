@@ -741,21 +741,21 @@ describe("creation order", () => {
   })
 
   it("function in a generated column expression goes before the table", async () => {
-    // Період номера — `date_trunc(...)` без схеми; одноіменна функція моделі
-    // (некваліфіковане ім'я збігається в будь-якій схемі) мусить бути раніше.
+    // Вираз генерованої колонки — `date_trunc(...)` без схеми; одноіменна
+    // функція моделі (некваліфіковане ім'я збігається в будь-якій схемі)
+    // мусить бути раніше.
     const list = await order({
-      "documents/Invoice/Invoice.meta.json": {
-        id: uuid(9700),
-        kind: "Document",
-        name: "Invoice",
-        physicalName: "invoice",
-        kindLabel: "invoice",
-        numbering: { numberPeriodicity: "Year" },
-      },
+      [CODES]: codes([
+        column("created", { type: "DateTime" }),
+        column("day", {
+          type: "Date",
+          generated: { expression: "date_trunc('day', created)::date" },
+        }),
+      ]),
       [MISC]: `CREATE FUNCTION z.date_trunc(text, timestamp) RETURNS timestamp ${PLPGSQL};`,
     })
     expectBefore(list, [
-      ['function:z.date_trunc(text,"timestamp")', "table:public.invoice"],
+      ['function:z.date_trunc(text,"timestamp")', "table:public.codes"],
     ])
   })
 
