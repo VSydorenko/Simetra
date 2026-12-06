@@ -97,11 +97,7 @@ function Field(props: {
   // Поле редаговане лише за правом атрибута, цілою шапкою й сумісним
   // клієнтом (§5.2); тип, якого зріз не редагує, — показ.
   const editable =
-    showValues &&
-    attribute.update &&
-    card.editable &&
-    !card.isStale &&
-    isEditableType(attribute)
+    showValues && attribute.update && card.editable && isEditableType(attribute)
   const value = draft.values[name]
   const error = draft.fieldErrors[name]
   const staleField = live?.staleFields.includes(name) === true

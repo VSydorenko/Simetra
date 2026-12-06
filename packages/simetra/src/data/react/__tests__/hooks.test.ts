@@ -680,6 +680,7 @@ describe("useRow", () => {
     expect(card.last().needsRefresh).toBe(false)
     expect(card.last().version).toBe(row.version)
     expect(card.last().editable).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("section-incomplete")
   })
 
   it("is not editable while the values are hidden", async () => {
@@ -696,6 +697,7 @@ describe("useRow", () => {
       core.commit((w) => w.hide(TASK, [key(1)]), core.token())
     })
     expect(card.last().editable).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("hidden")
   })
 
   /** A mounted card of task 1, editable before the case changes one fact. */
@@ -715,6 +717,7 @@ describe("useRow", () => {
     )
     await flush()
     expect(card.last().editable).toBe(true)
+    expect(made.core.writable(TASK, key(1))).toBe("ok")
     // Перечитування, яке позначка запускає, тримає сервер: перевіряється
     // стан саме з позначкою.
     made.fake.mode = "manual"
@@ -736,6 +739,7 @@ describe("useRow", () => {
     expect(shown.needsRefresh).toBe(false)
     expect(shown.isStale).toBe(false)
     expect(shown.editable).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("stale-row")
   })
 
   it("is not editable while the object is marked stale-client, and nothing else", async () => {
@@ -754,6 +758,7 @@ describe("useRow", () => {
     expect(shown.row).toMatchObject({ hidden: true })
     expect(shown.needsRefresh).toBe(false)
     expect(shown.editable).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("stale-client")
   })
 
   it("is not editable while a field is stale, and nothing else", async () => {
@@ -781,6 +786,10 @@ describe("useRow", () => {
     expect(shown.needsRefresh).toBe(false)
     expect(shown.isStale).toBe(false)
     expect(shown.editable).toBe(false)
+    // Із назвою поля відмовляє лише воно; без назви — будь-яке застаріле.
+    expect(core.writable(TASK, key(1), "title")).toBe("ok")
+    expect(core.writable(TASK, key(1), "notes")).toBe("stale-field")
+    expect(core.writable(TASK, key(1))).toBe("stale-field")
   })
 
   it("is not editable while a view needsRefresh, and nothing else", async () => {
@@ -797,6 +806,24 @@ describe("useRow", () => {
     expect(shown.row).not.toHaveProperty("stale")
     expect(shown.isStale).toBe(false)
     expect(shown.editable).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("needs-refresh")
+  })
+
+  it("is not editable once the row is removed, and writable has the answer", async () => {
+    const { fake, core, card } = await editableCard()
+    expect(core.writable(TASK, key(9))).toBe("stale-row")
+    fake.remove(TASK, key(1))
+    await act(async () => {
+      core.commit(
+        (w) =>
+          w.apply(TASK, { rows: [], absent: [key(1)] }, core.readEpoch(), null),
+        core.token()
+      )
+      await settle()
+    })
+    expect(card.last().row).toMatchObject({ state: "removed" })
+    expect(card.last().editable).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("removed")
   })
 
   it("refresh re-reads the header and the sections, needsRefresh clears after the answer", async () => {

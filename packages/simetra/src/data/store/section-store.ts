@@ -5,7 +5,7 @@ import {
   keyId,
   pairId,
 } from "./epoch"
-import type { RowEntry } from "./object-store"
+import { rowConfirmed, type RowEntry } from "./object-store"
 import type { ObjectStore } from "./object-store"
 import type { Scope, Session } from "./session"
 import type { Key, ObjectName, SectionLine } from "./types"
@@ -44,6 +44,30 @@ export function sectionLinesStale(
   return (
     differentEpochs(lines.versionEpoch, header.versionEpoch) ||
     lines.ownerVersion < header.version
+  )
+}
+
+/**
+ * «ТЧ підтверджено» against the header (P4-B spec §6.2 rule 3, §7.1): the
+ * header is a confirmed row ({@link rowConfirmed}; `current` —
+ * `session.versions.current()`), and the lines are the full subset of an
+ * owner-section read, not marked stale by an epoch switch, with
+ * `ownerVersion` equal to the header version of the same version epoch. The
+ * one rule the proof of «section confirmed before a write» and the start
+ * check of a line delta take.
+ */
+export function sectionConfirmed(
+  header: RowEntry | undefined,
+  lines: SectionEntry | undefined,
+  current: string | null
+): lines is SectionEntry {
+  return (
+    rowConfirmed(header, current) &&
+    lines !== undefined &&
+    lines.complete &&
+    lines.staleEpoch !== true &&
+    lines.ownerVersion === header.version &&
+    !differentEpochs(lines.versionEpoch, header.versionEpoch)
   )
 }
 

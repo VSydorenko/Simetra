@@ -1,4 +1,8 @@
-import type { CatalogEntry, CatalogEntryAttribute } from "./catalog"
+import type {
+  CatalogEntry,
+  CatalogEntryAttribute,
+  CatalogEntrySection,
+} from "./catalog"
 
 /** Column lists of one table of a catalog object. */
 export interface ColumnLists {
@@ -37,6 +41,29 @@ const unique = (columns: readonly string[]): string[] => [...new Set(columns)]
 const flat = (attributes: readonly CatalogEntryAttribute[]): string[] =>
   attributes.flatMap(columnsOf)
 
+/** A field a tabular section line carries: its logical name and its columns. */
+export interface SectionLineField {
+  readonly name: string
+  readonly columns: readonly string[]
+}
+
+/**
+ * The fields a tabular section line carries in an operation: its key and the
+ * attributes with `insert`. The server accepts a line with these fields only
+ * (`objectColumns(...).tabularSections[*].insert`), and the client builds and
+ * checks a line by the same list.
+ */
+export function sectionLineFields(
+  section: CatalogEntrySection
+): readonly SectionLineField[] {
+  return [
+    { name: section.keyName, columns: [section.key] },
+    ...section.attributes
+      .filter((a) => a.insert)
+      .map((a) => ({ name: a.name, columns: columnsOf(a) })),
+  ]
+}
+
 /**
  * Column lists of a catalog object, derived from the shared part alone, so the
  * server and the client agree on them (P4-B spec §3).
@@ -60,11 +87,7 @@ export function objectColumns(entry: CatalogEntry): ObjectColumns {
       entry.tabularSections.map((section) => [
         section.id,
         {
-          // Рядок ТЧ в операції завжди несе ключ.
-          insert: unique([
-            section.key,
-            ...flat(section.attributes.filter((a) => a.insert)),
-          ]),
+          insert: unique(sectionLineFields(section).flatMap((f) => f.columns)),
           read: unique([
             section.key,
             section.parent,

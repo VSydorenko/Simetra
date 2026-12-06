@@ -221,6 +221,8 @@ export interface SubsetRegistry {
   view(spec: ViewSpec): ViewHandle
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<void>
   subsets(): Iterable<Subset>
+  /** The current snapshot of a held subset (the cached one while its record revision stands). */
+  snapshotOf(s: Subset): ViewSnapshot
   /** A released signal channel was forgotten: its cached object id goes too. */
   forgetChannel(channel: string): void
   /** The held subset of a form, if any; throws on a refused form as `view` does. */
@@ -372,7 +374,7 @@ export function settleTarget(
     readonly unconfirmedSince?: number
     /** Цілі, чию вимогу шапки це читання може зняти як чужий політ (рядок 20). */
     readonly covered?: readonly CoveredTarget[]
-    /** Мить осідання службової цілі: строк повтору її вимоги запису. */
+    /** Мить осідання: строк повтору вимоги запису цілі (Р-338-15). */
     readonly settledAt?: number
   }
 ): boolean {
@@ -425,6 +427,11 @@ export function settleTarget(
       : { sectionRead: context.report.sectionRead }),
     // Читання ТЧ несло шапку власника: доказ рядка 22.
     ...(context.report?.carriedHeader === true ? { carriedHeader: true } : {}),
+    // Що записало саме це читання ТЧ: доказ вимоги «ТЧ підтверджено перед
+    // записом» (§5.2).
+    ...(context.report?.sectionConfirmed === true
+      ? { sectionConfirmed: true }
+      : {}),
     ...(context.settledAt === undefined
       ? {}
       : { settledAt: context.settledAt }),
@@ -643,6 +650,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           tabHidden: ctx.tabHidden,
           ...(entry.report === undefined ? {} : { report: entry.report }),
           ...(outcome === "applied" ? { covered: coveredBy(s) } : {}),
+          settledAt: ctx.now(),
         })
         if (outcome === "applied") verdict.again = again
       },
@@ -1710,6 +1718,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     },
 
     subsets: () => subsets.values(),
+    snapshotOf,
     find: (spec) => subsets.get(formOf(ctx, spec).specKey),
     formOf: (spec) => formOf(ctx, spec),
     load,

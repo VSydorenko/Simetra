@@ -14,6 +14,8 @@ import {
   readQueryToWire,
   readResultFromWire,
   readResultToWire,
+  objectColumns,
+  sectionLineFields,
   type CatalogEntry,
   type CatalogIndex,
   type CommandError,
@@ -238,6 +240,43 @@ describe("mapping on a compiled catalog", () => {
         creatorMember: { [attribute.column]: TARGET_ID },
       },
     })
+  })
+})
+
+describe("section line fields on a compiled catalog", () => {
+  // Одне правило «рядок ТЧ — ключ і реквізити вставки» для обох боків: рядок
+  // з кожним полем `sectionLineFields` іде дротом рівно колонками вставки, які
+  // звіряє сервер (`objectColumns`), пари — обома колонками.
+  it("a line with every field of sectionLineFields goes on the wire as exactly the insert columns of its section", () => {
+    const sections = [core, roots].flatMap((pair) =>
+      [...pair.client.byId.values()].flatMap((entry) =>
+        entry.tabularSections.map((section) => ({ pair, entry, section }))
+      )
+    )
+    expect(
+      sections.some(({ section }) =>
+        section.attributes.some((a) => a.insert && a.pair !== undefined)
+      )
+    ).toBe(true)
+    for (const { pair, entry, section } of sections) {
+      const line = Object.fromEntries(
+        sectionLineFields(section).map((f) => [f.name, null])
+      )
+      const wire = operationToWire(pair.client, {
+        action: "update",
+        object: { kind: entry.kind, name: entry.name },
+        id: ID,
+        expectedVersion: 1,
+        tabularSections: { [section.name]: [line] },
+      })
+      expect(wire.ok, section.id).toBe(true)
+      if (!wire.ok) continue
+      const sent = (wire.value as { tabularSections: Record<string, object[]> })
+        .tabularSections[section.id]![0]!
+      expect(Object.keys(sent).sort(), section.id).toEqual(
+        [...objectColumns(entry).tabularSections.get(section.id)!.insert].sort()
+      )
+    }
   })
 })
 

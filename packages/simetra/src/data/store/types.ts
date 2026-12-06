@@ -618,3 +618,16 @@ export interface Writer {
     spec?: ViewSpec
   ): void
 }
+
+/** Why a row may not be edited now; the closed list of P4-B spec §6.4 (Р-338-17). */
+export type WritableReason =
+  | "removed"
+  | "hidden"
+  | "stale-row"
+  | "stale-field"
+  | "needs-refresh"
+  | "stale-client"
+  | "section-incomplete"
+
+/** The answer of `CoreSession.writable`: `"ok"` or the first reason. */
+export type WritableAnswer = "ok" | WritableReason

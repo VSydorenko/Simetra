@@ -135,6 +135,8 @@ export const HIDDEN_TAB: Readonly<Record<RequirementKind, Answer>> = {
   "value-hidden": "defer",
   "row-unfinished": "defer",
   "version-epoch-switched": "defer",
+  // Допущено, поки спроба запису в польоті: запис — дія користувача (§5.2).
+  "section-unconfirmed": "admit",
   // §5.2 ділить ці два види за постановником (приєднання й `resume()` —
   // відкладено, решта — допущено). Постановника вимога SK-1 не несе:
   // клітинка — допуск більшості постановників, як на `main`. Різниця з §5.2
