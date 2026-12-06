@@ -13,6 +13,7 @@ import {
   type PhysicalSnapshot,
   type PhysicalTable,
 } from "simetra/model"
+import { tableReaders } from "./access-units"
 import {
   qualified,
   type AccessContract,
@@ -768,9 +769,9 @@ function maintenanceFunction(
 }
 
 /**
- * Ролі, яким `EXECUTE` функції коду: ті, що мають гранти на три таблиці
- * регістра (`tableGrants`) — PostgreSQL перевіряє `EXECUTE` функції виразу
- * індексу, коли пише чи планує таблицю. Роль команд читає кожну таблицю з RLS.
+ * Ролі, яким `EXECUTE` функції коду: читачі трьох таблиць регістра
+ * (`tableReaders`) — PostgreSQL перевіряє `EXECUTE` функції виразу індексу,
+ * коли пише чи планує таблицю.
  */
 function keyCodePurposes(
   shape: RegisterShape,
@@ -790,10 +791,8 @@ function keyCodePurposes(
       )
     )
       continue
-    for (const purpose of ["user", ...contract.publicRead] as const)
-      purposes.add(purpose)
+    for (const purpose of tableReaders(contract)) purposes.add(purpose)
   }
-  purposes.add("command")
   return [...purposes]
 }
 
