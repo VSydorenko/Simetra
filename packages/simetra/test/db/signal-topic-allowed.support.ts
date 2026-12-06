@@ -174,7 +174,7 @@ const ANCHOR_CASES: TopicCase[] = [
 ]
 
 /**
- * Канали прав і користувача в підписці (Р10 плану B6-1, П4-B §8.3): скоуп —
+ * Канали прав і користувача в підписці (П4-B §8.3): скоуп —
  * лише в межі тенанта виду (`scopeSetCall`), без умови права; глобальний —
  * дійсний користувач; користувача — лише свій.
  */
@@ -504,7 +504,7 @@ export function defineSignalTopicCases(options: {
     const BY_POLICY = { code: "42501", policy: true }
 
     if (options.platformRoles) {
-      // Р10 плану B6-1: сигнали прав шле лише definer-код власника, тож роль
+      // П4-B §8.3: сигнали прав шле лише definer-код власника, тож роль
       // команд не вставляє їх ні в канал прав, ні в канал користувача.
       it.each([
         ["own scope rights", `simetra-rights:${ORG_KIND_ID}:{A}`],

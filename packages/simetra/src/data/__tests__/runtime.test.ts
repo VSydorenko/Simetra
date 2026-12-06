@@ -540,7 +540,7 @@ describe("runtime core", () => {
     expect(inspectCore(core).rowCount()).toBe(0)
   })
 
-  it("can answers from the snapshot and unknown once disposed, also inside a commit (Р-B62-9)", async () => {
+  it("can answers from the snapshot and unknown once disposed, also inside a commit", async () => {
     const fake = createFakeSource({ objects: OBJECTS })
     fake.rightsSnapshot = {
       userId: "00000000-0000-4000-8000-0000000000a1",
@@ -1049,7 +1049,7 @@ describe("version check and the stale mark (§10)", () => {
       const t = controlled({
         catalog: { ...catalogOf(OBJECTS), rightsSnapshot: true },
       })
-      // Перший пакет несе `rights` (Р1) сам: його відправляємо окремо, щоб
+      // Перший пакет несе `rights` (спека ядра §5.2: знімка ще немає) сам: його відправляємо окремо, щоб
       // наступний запит по зміні хеша показав, чи ядро саме просить `rights`.
       t.core.requestRights()
       await settle()

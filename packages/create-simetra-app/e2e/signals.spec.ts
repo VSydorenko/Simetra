@@ -1,4 +1,4 @@
-// Авторизація маршрутів сигналів (D5, інваріанти І1–І3, І5, І10, І11 плану) на
+// Авторизація маршрутів сигналів (П4-D Дх12) на
 // production-збірці з увімкненими сигналами: фікстура дає власний Centrifugo і
 // ключ підпису, згенерований на прогін. Кожен кейс відмови несе дійсний cookie
 // (або доводить саме відсутність сесії), тож відмова — правило маршруту, а не
@@ -119,7 +119,7 @@ test.describe("signal token routes", () => {
     await expectSignedByJwks(app, String(tokens[0]!.token))
   })
 
-  // І1
+  // Походження відхилено до сесії
   for (const [name, headers] of [
     ["a foreign Origin", { origin: EVIL, "sec-fetch-site": "same-origin" }],
     ["Sec-Fetch-Site: cross-site", { "sec-fetch-site": "cross-site" }],
@@ -140,7 +140,7 @@ test.describe("signal token routes", () => {
         expect(reply.text).not.toContain("token")
       })
 
-  // І2
+  // Без сесії й для аноніма токенів немає
   test("no session and an anonymous session get no tokens", async ({ app }) => {
     const anonymous = await anonymousSession(app)
     for (const path of [CONNECTION, CHANNELS]) {
@@ -160,7 +160,7 @@ test.describe("signal token routes", () => {
     }
   })
 
-  // І3
+  // Токен каналу — лише на канали гранту
   test("channel tokens cover only the channels of the grant", async ({
     app,
   }) => {
@@ -181,7 +181,7 @@ test.describe("signal token routes", () => {
     expect(reply.text).not.toContain(noRight)
   })
 
-  // І5
+  // JWKS без приватних членів
   test("the JWKS is public and carries no private members", async ({ app }) => {
     const reply = await send(app, { path: JWKS })
     expect(reply.status).toBe(200)
@@ -199,7 +199,7 @@ test.describe("signal token routes", () => {
     expect(keys.map((k) => k.kid)).toContain(signalsOf(app).kid)
   })
 
-  // І11 (серверна половина: заміну тримача в клієнті перевіряє частина 2)
+  // Токен лише для суб'єкта сесії (серверна половина; заміну тримача в клієнті перевіряє `template/test/signal-tokens-client.test.ts`)
   test("a token for another subject than the session is refused before the grant", async ({
     app,
   }) => {
@@ -243,7 +243,7 @@ function watchSignalFrames(page: Page, app: App) {
   }
 }
 
-// Р11: шина вкладок
+// Шина вкладок (П4-B §6.3)
 test.describe("tab bus", () => {
   test("(а) sign-out in one page of a cookie sends the other to login without its own data request", async ({
     app,
@@ -358,7 +358,7 @@ test.describe("request budget with signals", () => {
   })
 })
 
-// І10
+// Сигнали — обидві змінні або жодної (П4-D Дх12)
 test.describe("server start: signals are all or nothing", () => {
   test("signing keys without a signals url stop the server", async ({
     app,

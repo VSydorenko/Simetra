@@ -22,7 +22,7 @@ import {
 
 /*
  * Службова частина `rights` у `reconcile` і строк знімка в ядрі (спека П4-B
- * §8.4 «Склад службових частин»; план B5b-2, Р2, задача 3). Часом керують
+ * §8.4 «Склад службових частин»). Часом керують
  * фейкові таймери, годинник ядра — `Date.now()`.
  */
 
@@ -228,8 +228,8 @@ describe("the rights deadline of the snapshot", () => {
   })
 })
 
-// Р-B62-10, спека ядра §5.8: утримувач `can` — інтерес службової цілі.
-describe("the interest of a can holder (Р-B62-10)", () => {
+// Спека ядра §5.8, П4-B §9.2: утримувач `can` — інтерес службової цілі.
+describe("the interest of a can holder", () => {
   it("an empty store with a holder keeps the interval; without it, none", async () => {
     const h = build()
     h.core.requestRights()
@@ -406,7 +406,7 @@ describe("the service parts of endHydration", () => {
     expect(h.fake.requests).toEqual([3])
   })
 
-  it("a snapshot of another user than the held one is refused whole: no rows, no rights (Р7)", async () => {
+  it("a snapshot of another user than the held one is refused whole: no rows, no rights", async () => {
     const snapshot = await rendered({
       ...SNAPSHOT,
       userId: "00000000-0000-4000-8000-0000000000a2",
@@ -628,7 +628,7 @@ describe("the rights requirement after a root create settles (§9.3, Р-338-11, 
     expect(requirement(h)).toBeUndefined()
   })
 
-  it("without a root create a failed rights read is not retried (Р8)", async () => {
+  it("without a root create a failed rights read is not retried", async () => {
     const h = await opened()
     h.fake.rightsError = { code: "command.unavailable" }
     const reads = h.fake.rightsReads.length

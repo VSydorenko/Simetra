@@ -539,7 +539,7 @@ describe("the rights part of the service points", () => {
     return h
   }
 
-  /** The `rights` parts of the requests from `from` on: Р11, no snapshot back. */
+  /** The `rights` parts of the requests from `from` on: no snapshot back (P4-B spec §12). */
   const expectConfirmed = (fake: FakeSource, from: number) => {
     const parts = fake.rightsLog.filter((r) => r.request >= from)
     expect(parts).toHaveLength(1)

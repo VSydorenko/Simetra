@@ -1,6 +1,6 @@
-// Сигнали клієнта (Р10, Р12 D5). Окремий модуль: `centrifuge` тягне лише він, а
+// Сигнали клієнта (П4-D §4.6). Окремий модуль: `centrifuge` тягне лише він, а
 // кореневий роутер викликає його у клієнтській гілці `createIsomorphicFn`, тож
-// серверна збірка модуля не несе (І8).
+// серверна збірка модуля не несе.
 import { createCentrifugoTransport } from "simetra/data/centrifugo"
 import type { SignalTransport } from "simetra/model"
 import type { HostScope } from "./host-scope"

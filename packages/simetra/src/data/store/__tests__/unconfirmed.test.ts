@@ -146,7 +146,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     expect(h.fake.log.filter(isPage)).toHaveLength(2)
   })
 
-  // Прихована вкладка — гілка невидимого вигляду (§8.4, п. 7; §12, Р8):
+  // Прихована вкладка — гілка невидимого вигляду (П4-B §8.4, п. 7; §12):
   // повтору П15 на ній немає, вигляд показує `needsRefresh`, а `resume()`
   // читає його рівно раз.
   it("window, visible on a hidden tab: no repeat while hidden, one read on resume()", async () => {
@@ -243,7 +243,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
   })
 
   // Сторінка, відхилена на прихованій вкладці, — та сама гілка невидимого
-  // (§8.4, п. 7; §12, Р8): повтору на ній немає, `resume()` читає раз.
+  // (П4-B §8.4, п. 7; §12): повтору на ній немає, `resume()` читає раз.
   it("window page of loadAfter rejected on a hidden tab: no repeat while hidden, one read on resume()", async () => {
     const h = setup({ limits: { windowPage: 2 } })
     seed(h.fake, 1, 5)
