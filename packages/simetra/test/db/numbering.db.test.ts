@@ -60,6 +60,7 @@ const LAST = ID(19)
 const INVOICE = ID(20)
 const SERIAL = ID(21)
 const COUNTED = ID(22)
+const RESEEDED = ID(23)
 
 /** Каталог з власним неявним нумератором: рядковий код 9, `unique`, `autonumber`. */
 const own = (name: string, id: string) =>
@@ -96,6 +97,7 @@ async function model() {
       own("Freed", FREED),
       own("Wipe", WIPE),
       own("Last", LAST),
+      own("Reseeded", RESEEDED),
     ]),
     // Числовий номер: запис назад у цілу колонку й текст у реєстрі
     "numerators/Serial/Serial.meta.json": numerator("Serial", {
@@ -535,6 +537,257 @@ describe("numbering counter and registry in Postgres", () => {
       )
       expect(next.rows[0]!.code).toBe("41")
       expect(await counters(client, SERIAL)).toEqual([["", "41"]])
+    })
+  })
+  // Службові функції викликає лише власник; кожна гілка читає таблицю об'єкта
+  // тією самою вибіркою, що й тригер. «Верифікація після перебудови порожня» —
+  // тавтологія, коли перебудова й перевірка беруть одну вибірку, тож реєстр
+  // після перебудови порівнюється з рядками, які записав тригер: рядковий
+  // номер, числовий і періодичний.
+  describe("maintenance functions", () => {
+    const written = async (client: pg.Client) => {
+      for (let i = 0; i < 3; i++) await insertCatalog(client, "gamma", null)
+      await insertCatalog(client, "gamma", "MANUAL001")
+      for (let i = 0; i < 2; i++)
+        await client.query(
+          "INSERT INTO public.counted (id, description) VALUES (gen_random_uuid(), 'x')"
+        )
+      // Різні періоди (межа року за поясом проєкту)
+      for (const date of [
+        "2025-03-01T10:00:00Z",
+        "2025-12-31T23:30:00Z",
+        "2026-01-01T10:00:00Z",
+      ])
+        await client.query(
+          "INSERT INTO public.invoice (id, date, number) VALUES (gen_random_uuid(), $1, 'INV' || to_char($1::timestamptz, 'YYMMDD'))",
+          [date]
+        )
+    }
+    const snapshot = async (client: pg.Client, object: string) =>
+      (
+        await client.query<{ r: string }>(
+          "SELECT n::text AS r FROM simetra.numbers AS n WHERE object = $1 ORDER BY row_id",
+          [object]
+        )
+      ).rows.map((r) => r.r)
+    const verify = async (client: pg.Client, object: string | null) =>
+      (
+        await client.query<{ object: string; row_id: string; problem: string }>(
+          "SELECT object::text, row_id::text, problem FROM simetra.numbers_verify($1) ORDER BY problem, row_id",
+          [object]
+        )
+      ).rows
+
+    // Кейс 14: перевірка знаходить зіпсований запис, перебудова його лікує
+    it.each([
+      ["String", GAMMA],
+      ["Number", COUNTED],
+      ["periodic", INVOICE],
+    ])(
+      "case 14: numbers_verify finds a spoiled registry of a %s object and numbers_rebuild heals it to what the trigger wrote",
+      async (_, object) => {
+        await rolledBack(async (client) => {
+          await written(client)
+          const before = await snapshot(client, object)
+          expect(before.length).toBeGreaterThan(1)
+          expect(await verify(client, object)).toEqual([])
+          const [{ row_id: keep }, { row_id: gone }] = (
+            await client.query<{ row_id: string }>(
+              "SELECT row_id::text FROM simetra.numbers WHERE object = $1 ORDER BY row_id",
+              [object]
+            )
+          ).rows as [{ row_id: string }, { row_id: string }]
+          const orphan = randomUUID()
+          await client.query(
+            "UPDATE simetra.numbers SET number = 'SPOILED', period = DATE '1999-01-01' WHERE object = $1 AND row_id = $2",
+            [object, keep]
+          )
+          await client.query(
+            "DELETE FROM simetra.numbers WHERE object = $1 AND row_id = $2",
+            [object, gone]
+          )
+          await client.query(
+            "INSERT INTO simetra.numbers (object, row_id, numerator, number, uniq) SELECT object, $2, numerator, 'ORPHAN', uniq FROM simetra.numbers WHERE object = $1 LIMIT 1",
+            [object, orphan]
+          )
+          expect(await verify(client, object)).toEqual(
+            [
+              { object, row_id: gone, problem: "missing" },
+              { object, row_id: keep, problem: "mismatch" },
+              { object, row_id: orphan, problem: "orphan" },
+            ].sort(
+              (a, b) =>
+                a.problem.localeCompare(b.problem) ||
+                a.row_id.localeCompare(b.row_id)
+            )
+          )
+          const rebuilt = await client.query<{ n: number }>(
+            "SELECT simetra.numbers_rebuild($1) AS n",
+            [object]
+          )
+          expect(rebuilt.rows[0]!.n).toBe(before.length)
+          expect(await verify(client, object)).toEqual([])
+          expect(await snapshot(client, object)).toEqual(before)
+        })
+      }
+    )
+
+    it("case 14: an unknown object is refused loudly by both object functions", async () => {
+      await rolledBack(async (client) => {
+        for (const sql of [
+          "SELECT * FROM simetra.numbers_verify(gen_random_uuid())",
+          "SELECT simetra.numbers_rebuild(gen_random_uuid())",
+        ])
+          expect(await attempt(client, sql)).toMatchObject({
+            code: "22023",
+            message: "numbering.config",
+          })
+      })
+    })
+
+    it("numbers_verify without an object names the registry rows of an object that is not in the model", async () => {
+      await rolledBack(async (client) => {
+        const stray = randomUUID()
+        const row = randomUUID()
+        await client.query(
+          "INSERT INTO simetra.numbers (object, row_id, numerator, number, uniq) VALUES ($1, $2, gen_random_uuid(), 'X', false)",
+          [stray, row]
+        )
+        expect(
+          (await verify(client, null)).filter((r) => r.object === stray)
+        ).toEqual([{ object: stray, row_id: row, problem: "orphan" }])
+      })
+    })
+
+    // Кейс 19: ручний номер із великим числом доводить автонумерацію до
+    // переповнення; перезасів після виправлення номера повертає її
+    it("case 19: a huge manual number overflows the automatic one; number_counter_reseed after fixing the number brings it back", async () => {
+      await rolledBack(async (client) => {
+        const big = (await insertCatalog(client, "manual", "999999999"))
+          .rows[0]!
+        expect(
+          await attempt(
+            client,
+            "INSERT INTO public.manual (id, description) VALUES (gen_random_uuid(), 'x')"
+          )
+        ).toMatchObject({ code: "22023", message: "numbering.overflow" })
+        await client.query("UPDATE public.manual SET code = $2 WHERE id = $1", [
+          big.id,
+          nine(7),
+        ])
+        // Лічильник стоїть на старому числі, доки його не перезасіяно
+        expect(await counters(client, MANUAL)).toEqual([["", "999999999"]])
+        const reseeded = await client.query<{ n: number }>(
+          "SELECT simetra.number_counter_reseed($1) AS n",
+          [MANUAL]
+        )
+        expect(reseeded.rows[0]!.n).toBe(1)
+        expect(await counters(client, MANUAL)).toEqual([["", "7"]])
+        expect(
+          (await insertCatalog(client, "manual", null)).rows[0]!.code
+        ).toBe(nine(8))
+      })
+    })
+
+    it("number_counter_reseed reseeds each prefix and period of the key from the registry, the scope key is the unscoped one", async () => {
+      await rolledBack(async (client) => {
+        await insertCatalog(client, "manual", "AB0000012")
+        await insertCatalog(client, "manual", "AB0000003")
+        await insertCatalog(client, "manual", nine(5))
+        // Без кінцевих цифр лічильника не просуває
+        await insertCatalog(client, "manual", "NO-DIGITS")
+        await client.query(
+          "UPDATE simetra.number_counters SET last_value = 900 WHERE numerator = $1",
+          [MANUAL]
+        )
+        await client.query("SELECT simetra.number_counter_reseed($1)", [MANUAL])
+        expect(await counters(client, MANUAL)).toEqual([
+          ["", "5"],
+          ["AB", "12"],
+        ])
+        // Інший скоуп — інший ключ: рядків реєстру немає, лічильник не рухається
+        const scoped = await client.query<{ n: number }>(
+          "SELECT simetra.number_counter_reseed($1, gen_random_uuid()) AS n",
+          [MANUAL]
+        )
+        expect(scoped.rows[0]!.n).toBe(0)
+        expect(await counters(client, MANUAL)).toEqual([
+          ["", "5"],
+          ["AB", "12"],
+        ])
+      })
+    })
+
+    it("number_counter_reseed refuses a numerator that has neither a counter nor a number", async () => {
+      await rolledBack(async (client) => {
+        expect(
+          await attempt(
+            client,
+            "SELECT simetra.number_counter_reseed(gen_random_uuid())"
+          )
+        ).toMatchObject({ code: "22023", message: "numbering.config" })
+      })
+    })
+
+    // І8: перезасів під паралельним автоматичним записом не відкочує
+    // лічильник під виданий номер. Транзакція A видала номер 2 і не
+    // закомітила; перезасів чекає на замку таблиці лічильника, а після
+    // коміту A бачить її номер. Без замка перезасів обчислив би максимум
+    // 1 до коміту й після нього записав би 1 над виданим 2.
+    it("I8: a reseed under a concurrent uncommitted automatic write does not roll the counter back below the issued number", async () => {
+      const [writer, reseeder] = await Promise.all([connect(), connect()])
+      const observer = await superuserClient(database)
+      try {
+        await insertCatalog(writer, "reseeded", null)
+        await writer.query("BEGIN")
+        const issued = (await insertCatalog(writer, "reseeded", null)).rows[0]!
+        expect(issued.code).toBe(nine(2))
+        await reseeder.query("BEGIN")
+        const pid = (
+          await reseeder.query<{ pid: number }>(
+            "SELECT pg_backend_pid() AS pid"
+          )
+        ).rows[0]!.pid
+        const reseed = reseeder.query(
+          "SELECT simetra.number_counter_reseed($1)",
+          [RESEEDED]
+        )
+        await waitForLock(observer, pid)
+        await writer.query("COMMIT")
+        await reseed
+        await reseeder.query("COMMIT")
+        expect(await counters(observer, RESEEDED)).toEqual([["", "2"]])
+        expect(
+          (await insertCatalog(writer, "reseeded", null)).rows[0]!.code
+        ).toBe(nine(3))
+      } finally {
+        await reseeder.query("ROLLBACK").catch(() => undefined)
+        await observer.end()
+      }
+    })
+  })
+
+  // Видалення читає старий рядок: колонку ключа скинули з-під тригера, і
+  // видалення відмовляє вголос, а не лишає запис реєстру без звільнення
+  it("the registry trigger refuses a DELETE whose key column is gone, reading the old row", async () => {
+    await rolledBack(async (client) => {
+      const numerator = randomUUID()
+      const object = randomUUID()
+      await client.query("CREATE TABLE public.nm_del (id uuid, code text)")
+      await client.query(
+        `CREATE TRIGGER nm_del_t AFTER INSERT OR DELETE ON public.nm_del FOR EACH ROW EXECUTE FUNCTION simetra.number_registry('${object}', '${numerator}', 'String', '', 'UTC', 'code', '', '', 'id', 'false', 'u')`
+      )
+      await client.query(
+        "INSERT INTO public.nm_del (id, code) VALUES (gen_random_uuid(), 'DEL')"
+      )
+      expect(await registryCount(client, object)).toBe(1)
+      await client.query("ALTER TABLE public.nm_del DROP COLUMN id")
+      expect(await attempt(client, "DELETE FROM public.nm_del")).toMatchObject({
+        code: "22023",
+        message: "numbering.config",
+        table: "nm_del",
+      })
+      expect(await registryCount(client, object)).toBe(1)
     })
   })
 })
