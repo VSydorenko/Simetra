@@ -436,6 +436,21 @@ describe("refusals of a line delta", () => {
     expect(h.port.runs).toHaveLength(0)
   })
 
+  it("removeLine of a removed owner without a section view: conflict, not data.tabular-incomplete", async () => {
+    const h = await owner({ card: true, view: false })
+    h.fake.remove(TASK, K)
+    void h.core.revalidate(TASK, { visibleOnly: false })
+    await pump()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(coreInternals(h.core).registry.find(SECTION)?.alive).not.toBe(true)
+    const m = h.core.removeLine(TASK, K, "lines", L1)
+    expect(await m.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "owner-removed" },
+    })
+    expect(h.port.runs).toHaveLength(0)
+  })
+
   it("the gate refuses the section read at once (discard bound): conflict without a run, the key free", async () => {
     const h = await owner()
     h.fake.insert(TASK, taskValues(2))
@@ -505,6 +520,27 @@ describe("the queue actions act on a delta like on any entry (Р-338-7)", () => 
     })
     expect(h.port.runs).toHaveLength(0)
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    h.fake.deliverAll()
+    await pump()
+  })
+
+  it("the section view released while deltas wait: the started one gives up, the queued one starts without a view — both conflict without a run", async () => {
+    const h = await owner()
+    h.fake.hold = () => true
+    const first = h.core.removeLine(TASK, K, "lines", L1)
+    const second = h.core.removeLine(TASK, K, "lines", L2)
+    await pump()
+    h.seen!.unsubscribe()
+    await vi.advanceTimersByTimeAsync(60_000)
+    await pump()
+    for (const m of [first, second])
+      expect(await m.settled).toMatchObject({
+        ok: false,
+        error: { code: "command.conflict", reason: "section-unconfirmed" },
+      })
+    expect(h.port.runs).toHaveLength(0)
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    h.fake.hold = undefined
     h.fake.deliverAll()
     await pump()
   })

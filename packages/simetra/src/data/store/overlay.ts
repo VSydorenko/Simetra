@@ -1466,8 +1466,6 @@ export function createOverlay(deps: {
       error.code === "command.conflict" &&
       error.reason === "version" &&
       entry.based &&
-      // Дельта ТЧ на версійну відмову — `conflict` без повтору (Р-338-6).
-      entry.delta === undefined &&
       !attempt.rebased
     ) {
       attempt.rebased = true
