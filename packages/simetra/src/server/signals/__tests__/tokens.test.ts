@@ -76,6 +76,7 @@ describe("createCentrifugoTokens", () => {
   it("the public entry exposes no grant constructor", async () => {
     expect(Object.keys(await import("simetra/server/signals")).sort()).toEqual([
       "SIGNALS_JWKS_PATH",
+      "SIGNAL_TOKEN_TTLS",
       "SignalTokenError",
       "createCentrifugoTokens",
       "signingKeyProblem",

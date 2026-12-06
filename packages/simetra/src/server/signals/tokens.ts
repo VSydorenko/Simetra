@@ -102,8 +102,12 @@ const MATURE_AFTER = 65 * MINUTE
 // Найдовший TTL токена (15 хв) плюс запас: токен, підписаний перед
 // відставкою ключа, перевіряється до кінця свого строку.
 const JWKS_GRACE = 20 * MINUTE
-const CONNECTION_TTL = 15 * MINUTE
-const CHANNEL_TTL = 5 * MINUTE
+// Строки токенів — публічна межа: e2e приймання виводить з них вікна, а не
+// копіює числа.
+export const SIGNAL_TOKEN_TTLS = {
+  connection: 15 * MINUTE,
+  channel: 5 * MINUTE,
+} as const
 
 const ED25519 = { name: "Ed25519" } as const
 
@@ -290,13 +294,13 @@ export async function createCentrifugoTokens(
   return {
     // `async`: відмова — відхилений проміс, а не синхронний виняток.
     connectionToken: async (grant) =>
-      sign({ sub: subjectOf(grant) }, CONNECTION_TTL),
+      sign({ sub: subjectOf(grant) }, SIGNAL_TOKEN_TTLS.connection),
     channelTokens: async (grant) => {
       const sub = subjectOf(grant)
       return Promise.all(
         grant.channels.map(async (channel) => ({
           channel,
-          ...(await sign({ sub, channel }, CHANNEL_TTL)),
+          ...(await sign({ sub, channel }, SIGNAL_TOKEN_TTLS.channel)),
         }))
       )
     },

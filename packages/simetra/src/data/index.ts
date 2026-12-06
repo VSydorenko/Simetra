@@ -15,6 +15,7 @@ export {
 } from "./runtime/runtime"
 export { createRuntimeHolder, type RuntimeHolder } from "./runtime/holder"
 export { RIGHTS_JITTER_MS } from "./store/receiver"
+export { DEFAULT_CORE_LIMITS } from "./store/types"
 export type { CanAnswer, CanOptions } from "./store/rights"
 export type { CreateOptions, UpdateOptions } from "./store/overlay"
 export type {

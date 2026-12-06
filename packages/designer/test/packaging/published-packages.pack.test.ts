@@ -264,7 +264,7 @@ describe("simetra", () => {
       { cwd: consumer }
     )
     expect(stdout.trim()).toBe(
-      "SIGNALS_JWKS_PATH,SignalTokenError,createCentrifugoTokens,signingKeyProblem"
+      "SIGNALS_JWKS_PATH,SIGNAL_TOKEN_TTLS,SignalTokenError,createCentrifugoTokens,signingKeyProblem"
     )
   })
 
@@ -655,12 +655,12 @@ describe("simetra/data in a pnpm host", () => {
       [
         "--input-type=module",
         "-e",
-        'const r = await import("simetra/data/react"); const d = await import("simetra/data"); console.log([typeof r.useRows, typeof r.useRow, typeof r.useCan, typeof r.DataRuntimeProvider, typeof d.createRuntimeHolder, typeof d.RIGHTS_JITTER_MS].join())',
+        'const r = await import("simetra/data/react"); const d = await import("simetra/data"); console.log([typeof r.useRows, typeof r.useRow, typeof r.useCan, typeof r.DataRuntimeProvider, typeof d.createRuntimeHolder, typeof d.RIGHTS_JITTER_MS, typeof d.DEFAULT_CORE_LIMITS].join())',
       ],
       { cwd: consumer }
     )
     expect(stdout.trim()).toBe(
-      "function,function,function,function,function,number"
+      "function,function,function,function,function,number,object"
     )
   })
 
