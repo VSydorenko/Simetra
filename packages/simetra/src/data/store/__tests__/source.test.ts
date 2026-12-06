@@ -312,7 +312,7 @@ describe("createCoreSource", () => {
   it("reads each object through its own adapter", async () => {
     const a = createFakeSource({ objects: OBJECTS })
     const b = createFakeSource({ objects: OBJECTS })
-    a.insert(TASK, { ref: key(1), org: S, title: "task" })
+    a.insert(TASK, { ref: key(1), org: S, title: "task", notes: null })
     b.insert(ORG, { ref: S })
     const source = boundSource(
       (object) => (object.name === "Task" ? a.adapter : b.adapter),
@@ -421,7 +421,7 @@ describe("createFakeSource", () => {
   it("answers a read from the server state at the chosen moment", async () => {
     const fake = createFakeSource({ objects: OBJECTS, mode: "manual" })
     const { source } = setup({ fake })
-    fake.insert(TASK, { ref: key(1), org: S, title: "old" })
+    fake.insert(TASK, { ref: key(1), org: S, title: "old", notes: null })
     const before = readOne(source, { object: TASK, id: key(1) })
     const now = readOne(source, { object: TASK, id: key(1) })
     await settle()
@@ -498,7 +498,7 @@ describe("createFakeSource", () => {
     ).toBe(true)
     fake.oversize(TASK, key(1), false)
     fake.remove(TASK, key(1))
-    fake.insert(TASK, { ref: key(1), org: S, title: "again" })
+    fake.insert(TASK, { ref: key(1), org: S, title: "again", notes: null })
     expect((await readOne(source, lines)).rows).toEqual([])
     expect(fake.row(TASK, key(1), before)?.values.title).toBe("t1")
   })
@@ -570,7 +570,7 @@ function countingLimiter(parallel = 4): ReadLimiter & { runs: number } {
 }
 
 const rowFor = (n: number) => ({
-  rows: [{ id: key(n), version: "1", title: `t${n}` }],
+  rows: [{ id: key(n), version: "1", title: `t${n}`, notes: null }],
 })
 const okPart = (n: number) => ({ ok: true as const, value: rowFor(n) })
 const refusal = (code: CommandErrorCode, reason?: string) => ({
@@ -644,7 +644,7 @@ describe("CoreSource on read parts", () => {
   it("groups parts by adapter: one request each, order and epoch per part kept", async () => {
     const a = createFakeSource({ objects: OBJECTS, epoch: EPOCH_A })
     const b = createFakeSource({ objects: OBJECTS, epoch: null })
-    a.insert(TASK, { ref: key(1), org: S, title: "task" })
+    a.insert(TASK, { ref: key(1), org: S, title: "task", notes: null })
     b.insert(ORG, { ref: S })
     const source = boundSource(
       (object) => (object.name === "Task" ? a.adapter : b.adapter),
@@ -1035,7 +1035,13 @@ describe("createFakeSource: known markers", () => {
     options: { epoch: string | null; known: string; version?: number }
   ) => {
     const fake = createFakeSource({ objects, epoch: options.epoch })
-    fake.insert(TASK, { ref: key(1), org: S, title: "t", ownerOrg: S })
+    fake.insert(TASK, {
+      ref: key(1),
+      org: S,
+      title: "t",
+      ownerOrg: S,
+      notes: null,
+    })
     const version = options.version ?? fake.row(TASK, key(1))!.version
     const part = readPartToWire(catalogIndex(objects), {
       type: "query",
