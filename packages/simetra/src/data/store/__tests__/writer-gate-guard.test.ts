@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest"
  * `writer.ts` поза ним не викликає ніхто: виклик в обхід `apply` записав би
  * `removed` чи рядок з відповіді покинутої епохи. Перевірка — за символом
  * (type checker), а не за іменем: псевдонім імпорту не обходить її.
+ * Відома межа: непрямі витоки (`export const o = { p: patchRows }`, функція,
+ * що її повертає) гард не ловить.
  */
 
 const DATA = join(import.meta.dirname, "..", "..")

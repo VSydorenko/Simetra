@@ -69,9 +69,16 @@ const ALLOWED: Record<string, string> = {
   // Дефект самотесту: рядок читається з власного запису сховища (`e.row`),
   // його епоха — власна епоха запису.
   "overlay.ts proceed held-epoch-row": "reads the stored row's own epoch",
-  // Рядок відповіді вже записав `patchRows` за правилом епох; запитувач
-  // отримує його копію з тією ж епохою, що тепер у сховищі.
-  "writer.ts  held-epoch-row": "the requester's copy of an already written row",
+  // `found` — вхідний рядок повторного читання: `heldEpoch` лише зводить
+  // `undefined` до `null` для відповіді запитувачу; у сховище цей рядок не
+  // йде (його вже записав `patchRows` за правилом епох).
+  "writer.ts  held-epoch-row":
+    "normalises the requester's reply, no store write",
+  // Відновлення знімка SSR: `own` — епоха, прочитана зі знімка й перевірена
+  // `isEpoch`, а не епоха відповіді сервера; тут сховище ще порожнє.
+  "ssr.ts parseSlot held-epoch-row": "restores the epoch read from a snapshot",
+  "ssr.ts parseSnapshot held-epoch-row":
+    "restores the epoch read from a snapshot",
   // Локальна мапа рядків відповіді, не стан: у сховище вони йдуть через `put`.
   "writer.ts readFullAgain row-value got.set": "a local map of answer rows",
 }
@@ -222,6 +229,36 @@ function scan(
     return false
   }
 
+  function ownEpochArgument(
+    arg: ts.Expression | undefined,
+    depth = 0
+  ): boolean {
+    if (arg === undefined || depth > 8) return false
+    const a = stripped(arg)
+    if (a.kind === ts.SyntaxKind.NullKeyword) return true
+    if (ts.isIdentifier(a)) {
+      const decl = checker.getSymbolAtLocation(a)?.valueDeclaration
+      return (
+        decl !== undefined &&
+        ts.isVariableDeclaration(decl) &&
+        (ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const) !== 0 &&
+        decl.initializer !== undefined &&
+        ownEpochArgument(decl.initializer, depth + 1)
+      )
+    }
+    if (!ts.isPropertyAccessExpression(a) || a.name.text !== "versionEpoch")
+      return false
+    const t = checker.getNonNullableType(
+      checker.getTypeAtLocation(a.expression)
+    )
+    const parts = t.isUnion() ? t.types : [t]
+    return parts.every(
+      (p) =>
+        !(p.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) &&
+        checker.getPropertyOfType(p, "values") === undefined
+    )
+  }
+
   const flag = (n: ts.Node, form: Form, detail?: string) => {
     const at = `${label} ${enclosingFunction(n)} ${form}`
     if (allowed[detail === undefined ? at : `${at} ${detail}`] !== undefined)
@@ -313,21 +350,14 @@ function scan(
           ? `${n.expression.expression.text}.set`
           : undefined
       )
-    // `heldEpoch` копіює власну епоху запису сховища. Над рядком (тип з
-    // `values`) — вхідним чи будь-яким — вона б видала його епоху за власну,
-    // обійшовши `effectiveEpoch`: такі місця перелічені в `ALLOWED`.
+    // `heldEpoch` копіює власну епоху запису сховища. Аргумент — за походженням,
+    // а не за формою: лише `null` чи `<запис сховища>.versionEpoch` (тип без
+    // `values`, `?.`/`!` знімаються, локальний `const` розкривається до
+    // ініціалізатора). Решта — рядок (вхідний чи ні), `any`/`unknown`, голий
+    // ідентифікатор — виданий би чужу епоху за власну в обхід `effectiveEpoch`;
+    // такі місця перелічені в `ALLOWED`.
     if (ts.isCallExpression(n) && callOf(n, "heldEpoch")) {
-      const arg = n.arguments[0] && stripped(n.arguments[0])
-      if (
-        arg !== undefined &&
-        ts.isPropertyAccessExpression(arg) &&
-        arg.name.text === "versionEpoch" &&
-        checker.getPropertyOfType(
-          checker.getTypeAtLocation(arg.expression),
-          "values"
-        ) !== undefined
-      )
-        flag(n, "held-epoch-row")
+      if (!ownEpochArgument(n.arguments[0])) flag(n, "held-epoch-row")
     }
     if (
       ts.isCallExpression(n) &&
@@ -461,8 +491,18 @@ const CASES: { form: Form; bad: string; good: string }[] = [
   },
   {
     form: "held-epoch-row",
+    bad: `const mr = f.length > 0 ? row : undefined; e.versionEpoch = heldEpoch(mr?.versionEpoch)`,
+    good: `const me = f.length > 0 ? e : undefined; e.versionEpoch = heldEpoch(me?.versionEpoch)`,
+  },
+  {
+    form: "held-epoch-row",
+    bad: `const ep = row.versionEpoch; e.versionEpoch = heldEpoch(ep)`,
+    good: `const ep = e.versionEpoch; e.versionEpoch = heldEpoch(ep)`,
+  },
+  {
+    form: "held-epoch-row",
     bad: `e.versionEpoch = heldEpoch((row as Row).versionEpoch)`,
-    good: `e.versionEpoch = heldEpoch(f.length > 0 ? null : e.versionEpoch)`,
+    good: `e.versionEpoch = heldEpoch(null)`,
   },
   {
     form: "row-spread",
