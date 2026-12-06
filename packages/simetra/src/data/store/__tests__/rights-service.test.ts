@@ -303,6 +303,43 @@ describe("the interest of a can holder (Р-B62-10)", () => {
     expect(h.fake.rightsReads).toEqual([undefined])
   })
 
+  it("a first holder while a rights read flies: its success is the one read", async () => {
+    const h = build()
+    h.fake.holdRights = true
+    h.core.requestRights()
+    await settle()
+    h.core.onRightsChange(() => {})
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.rightsVersion).toBe(V1)
+    await advance(10_000)
+    expect(h.fake.rightsReads).toEqual([undefined])
+  })
+
+  it.each([
+    ["visible", true],
+    ["hidden", false],
+  ])(
+    "a first holder while a rights read flies that fails: retried by the failure pause (%s tab)",
+    async (_, visible) => {
+      const h = build({ visible })
+      h.fake.rightsError = { code: "command.unavailable" }
+      h.fake.holdRights = true
+      h.core.requestRights()
+      await settle()
+      h.core.onRightsChange(() => {})
+      h.fake.releaseRights()
+      await settle()
+      expect(h.core.rights()).toBeUndefined()
+      expect(h.fake.rightsReads).toHaveLength(1)
+      h.fake.rightsError = undefined
+      h.fake.holdRights = false
+      await advance(500)
+      expect(h.fake.rightsReads).toHaveLength(2)
+      expect(h.core.rights()?.rightsVersion).toBe(V1)
+    }
+  )
+
   it("a holder with a snapshot sets no requirement", async () => {
     const h = build()
     h.core.requestRights()

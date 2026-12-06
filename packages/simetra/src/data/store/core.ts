@@ -2666,14 +2666,19 @@ export function createCore(options: {
   // постановки для осідання кореня, сигналу прав і відмови каналу прав.
   // Епоха постановки — нова: частина `rights`, відправлена до неї, вимоги не
   // знімає (§5.2 «допущеної не раніше `e`»). Таймера вимога не має: її строк
-  // читає планувальник (Р-B62-7). Закритій сесії вимогу не ставить ніхто:
-  // приймач і журнал мутацій зупиняються разом із нею, а її читання й таймер
-  // відмовляє шлюз (І8).
-  function requireRights(due: number, refreshTokens = false) {
+  // читає планувальник (Р-B62-7). Вимога закритої сесії (утримувач `can`
+  // після закриття) нічого не читає: її читання й таймер відмовляє шлюз (І8).
+  // `since` — епоха допуску польоту, що вже летить, коли його успіх має
+  // зняти вимогу, а збій — лишити її з паузою повтору.
+  function requireRights(
+    due: number,
+    refreshTokens = false,
+    since = session.epochs.next()
+  ) {
     if (!rightsEnabled) return
     services.rights.targetState = addRequirement(services.rights.targetState, {
       kind: "rights-unconfirmed",
-      since: session.epochs.next(),
+      since,
       due,
       attempt: 0,
       ...(refreshTokens ? { refreshTokens: true as const } : {}),
@@ -3006,17 +3011,22 @@ export function createCore(options: {
       // Кожна підписка — окремий утримувач, навіть з тим самим слухачем.
       const held = () => listener()
       rightsListeners.add(held)
-      // Перший інтерес без знімка — вимога «знімка немає» (спека ядра §5.8),
-      // якщо знімок ще не просили: читання в польоті чи вимога, що стоїть,
-      // його вже дадуть, а нова вимога з новою епохою — друге читання.
+      // Перший інтерес без знімка — вимога «знімка немає» (спека ядра §5.8).
+      // Вимога, що стоїть, його вже дасть. Читання в польоті — теж, якщо
+      // осяде успіхом: вимога бере епоху його допуску, тож успіх її знімає
+      // без другого читання, а збій лишає з паузою повтору.
       const state = services.rights.targetState
       if (
         rights === undefined &&
         rightsListeners.size === 1 &&
-        !inFlight(state) &&
         requirementOf(state, "rights-unconfirmed") === undefined
       )
-        requireRights(now())
+        requireRights(
+          now(),
+          false,
+          (inFlight(state) ? rightsFlight?.epoch : undefined) ??
+            session.epochs.next()
+        )
       scheduler.request()
       return () => {
         if (rightsListeners.delete(held)) scheduler.request()
