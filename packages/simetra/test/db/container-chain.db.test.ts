@@ -8,6 +8,7 @@ import {
   PROJECT_CATALOG_FILE,
   ROLE_FILE,
   TASK_FILE,
+  TASK_ID,
   catalog,
   compileRights,
   grant,
@@ -167,10 +168,8 @@ async function chainModel(): Promise<CompiledModel> {
             refAttribute(7647, "moveTo", "move_to", SPACE),
           ],
         },
-        // Нумерація з періодом — генерована колонка в унікальному ключі: тоді
-        // кожен `UPDATE` задачі — зміна ключа рядка, і її замок `FOR UPDATE`
-        // конфліктує з `FOR KEY SHARE` перевірки FK вставки коментаря. Такий
-        // сторонній замок сховав би відсутність `FOR SHARE` у тригері виведення.
+        // Проста пара без періоду нумерації; нумерована пара нижче — з
+        // типовою (рік) нумерацією.
         // Власник задачі — виконавець: обсяг `own` права переприв'язування не дає.
         [TASK_FILE]: {
           containerBinding: "project",
@@ -178,8 +177,7 @@ async function chainModel(): Promise<CompiledModel> {
           ownership: ["assignee"],
         },
         [COMMENT_FILE]: { containerBinding: "task" },
-        // Та сама пара з типовою нумерацією: замок ключа задачі там справжній,
-        // і І7 тримає лише порядок «спершу переприв'язування».
+        // Та сама пара з типовою нумерацією.
         [NUMBERED_TASK_FILE]: {
           id: uuid(7643),
           kind: "Document",
@@ -313,17 +311,16 @@ async function chainModel(): Promise<CompiledModel> {
     )
   )
   expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
-  // Без періоду в унікальному ключі нумерований випадок мовчки збігся б з
-  // простим: генерована колонка ключа — те, що робить його іншим.
-  const numbered = result.model!.physical.tables.find(
-    (t) => t.name === NUMBERED.task
-  )!
-  const generated = new Set(
-    numbered.columns.filter((c) => c.generated !== undefined).map((c) => c.name)
-  )
-  expect(
-    numbered.uniques.some((u) => u.columns.some((c) => generated.has(c)))
-  ).toBe(true)
+  // Нумерований випадок має відрізнятися від простого: періодичність і
+  // автонумерація дають задачі призначення номера з рядком лічильника.
+  // (Колонки `number_period` в ключі більше немає: період рахує тригер.)
+  const numberingOf = (objectId: string) =>
+    result.model!.contracts.numbering.find((n) => n.objectId === objectId)
+  expect(numberingOf(uuid(7643))).toMatchObject({
+    autonumber: true,
+    periodicity: "Year",
+  })
+  expect(numberingOf(TASK_ID)).toMatchObject({ periodicity: "None" })
   return result.model!
 }
 

@@ -95,6 +95,8 @@ async function model() {
   const files = metaFiles({
     "project.meta.json": project({
       database: { provider: testProvider() },
+      // Пояс проєкту: 23:30 UTC 31 грудня тут уже 1 січня — наступний період
+      timezone: "Europe/Kyiv",
       // Скоуп `org`: його значення — частина ключа лічильника й реєстру
       scopeKinds: [
         {
@@ -594,6 +596,39 @@ describe("numbering counter and registry in Postgres", () => {
           "INSERT INTO public.invoice (id, date, number) VALUES (gen_random_uuid(), '2026-05-05T10:00:00Z', 'INV0000001')"
         )
       ).toMatchObject({ code: "23505" })
+    })
+  })
+
+  it("case 19: the period of a number is computed in the project time zone", async () => {
+    await rolledBack(async (client) => {
+      const id = randomUUID()
+      // 23:30 UTC 31 грудня — це вже 1 січня в Києві: період — 2026 (`Year`)
+      await client.query(
+        "INSERT INTO public.invoice (id, date, number) VALUES ($1, '2025-12-31T23:30:00Z', 'INV0000019')",
+        [id]
+      )
+      expect(
+        (
+          await client.query<{ period: string }>(
+            "SELECT period::text FROM simetra.numbers WHERE row_id = $1",
+            [id]
+          )
+        ).rows
+      ).toEqual([{ period: "2026-01-01" }])
+      // Той самий період за поясом проєкту: номер зайнятий
+      expect(
+        await attempt(
+          client,
+          "INSERT INTO public.invoice (id, date, number) VALUES (gen_random_uuid(), '2026-06-01T10:00:00Z', 'INV0000019')"
+        )
+      ).toMatchObject({ code: "23505" })
+      // За UTC це був би 2025 рік: у 2025-му за поясом номер вільний
+      expect(
+        await attempt(
+          client,
+          "INSERT INTO public.invoice (id, date, number) VALUES (gen_random_uuid(), '2025-12-31T10:00:00Z', 'INV0000019')"
+        )
+      ).toBe("ok")
     })
   })
 
