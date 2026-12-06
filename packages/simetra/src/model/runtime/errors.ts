@@ -103,8 +103,9 @@ export const PRIVILEGED_LOGIN_REASONS = {
 /**
  * The namespace of an error `path`, set by the producer of the error:
  *
- * - `structural`: envelope heads of an operation or a read query, arbitrary
- *   application paths; never mapped between the logical and the wire form;
+ * - `structural`: envelope heads of an operation or a read query and the
+ *   containers `values`, `expectedValues`, `creatorMember`; never mapped
+ *   between the logical and the wire form, so it is logical on the wire too;
  * - `attribute`: `<header attribute | keyName | versionName>[.<i>]` or
  *   `<section>[.<i>][.<attribute | section keyName>[.<j>]]` of the error's
  *   `object`;
