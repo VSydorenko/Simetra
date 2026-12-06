@@ -68,8 +68,9 @@ export interface Epochs {
   setBarrier(barrier: PairBarrier | undefined): void
   /**
    * Buries every pair of the object for a read that started before `at`
-   * (a snapshot opened pairs that cannot be listed, P4-B spec §6.2 rule 4);
-   * never lowers an earlier mark.
+   * (a snapshot reopened pairs the previous one denied, P4-B spec §6.2
+   * rule 4); unlike a pair tombstone it is never evicted; never lowers an
+   * earlier mark.
    */
   buryObject(object: string, at: number): void
   /**
@@ -144,10 +145,18 @@ export interface Epochs {
  * such a read on the one path both stores ask (`buriedSince`).
  */
 export interface PairBarrier {
-  /** `epochs.next()` when the snapshot was applied. */
+  /**
+   * `epochs.next()` when the snapshot was applied, or when a `known`
+   * confirmation of the same snapshot lifted root-create exceptions.
+   */
   readonly appliedEpoch: number
   /** The snapshot denies reading the pair (scope, object). */
   denies(object: string, scope: string | null): boolean
+  /**
+   * The scope is a root-create exception: neither `denies` nor an object
+   * burial (`buryObject`) judges its pairs.
+   */
+  exempts(scope: string | null): boolean
   /**
    * The snapshot judges the object's pairs (a rights contract and a scope
    * column): lines of an owner with unknown scope are not written from a
@@ -319,7 +328,13 @@ export function createEpochs(
     if (judging === undefined && objectBurials.size === 0) return false
     const pair = pairOf(id)
     if (pair === undefined) return false
-    if (readEpoch < (objectBurials.get(pair.object) ?? 0)) return true
+    // Підлога об'єкта — частина того самого бар'єра: пар R вона не судить,
+    // як і `denies` (§6.2 правило 4, виняток `create` кореня).
+    if (
+      readEpoch < (objectBurials.get(pair.object) ?? 0) &&
+      barrier?.exempts(pair.scope) !== true
+    )
+      return true
     return judging !== undefined && judging.denies(pair.object, pair.scope)
   }
 

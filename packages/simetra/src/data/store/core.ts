@@ -1093,6 +1093,7 @@ export function createCore(options: {
   const barrierOf = (state: RightsState): PairBarrier => ({
     appliedEpoch: state.appliedEpoch,
     denies: deniedBy(state.snapshot),
+    exempts: (scope) => scope !== null && rootExceptions.has(scope),
     guards: (object) => {
       const entry = objects.get(object)?.entry
       return entry?.rights !== undefined && entry.scopeColumn !== undefined
@@ -1428,16 +1429,15 @@ export function createCore(options: {
     // (П12), бо його відповідь відкине надгробок пари.
     if (loads.length > 0) invalidateLoads(loads, at)
     if (only !== undefined) {
-      // Бар'єр зняття на `known`: знімок не змінився, тож `appliedEpoch` не
-      // рухається, а пари R, які він забороняє, ховає надгробок пари з епохою
-      // зняття — читання, що стартувало у вікні винятку, їх не запише, хоч
-      // пара й не мала збережених рядків.
-      for (const o of objects.values()) {
-        if (o.entry.rights === undefined || o.entry.scopeColumn === undefined)
-          continue
-        for (const scope of only)
-          if (denied(o.name, scope)) session.epochs.buryPair(o.name, scope)
-      }
+      // Бар'єр зняття на `known`: знімок не змінився, тож `appliedEpoch` стану
+      // прав не рухається, а бар'єр того самого знімка стає з епохою зняття —
+      // читання, що стартувало у вікні винятку, пар R, які знімок забороняє,
+      // не запише, хоч пара й не мала збережених рядків. Бар'єр, а не
+      // надгробок пари: надгробок витісняє LRU (`tombstonesMax`), а гарантія
+      // прав не тримається на витіснюваному. Інших пар він не звужує: знімок
+      // той самий, тож читання у вікні вже судила RLS тих самих прав.
+      if (!defects.has("rights-no-barrier"))
+        session.epochs.setBarrier(barrierOf({ ...next, appliedEpoch: at }))
       return
     }
     if (prev === undefined) {
@@ -1450,13 +1450,16 @@ export function createCore(options: {
     }
     // Пари, які попередній знімок забороняв, а новий дозволяє: читання,
     // старше за попередній знімок, і далі їх не пише (бар'єр замінено).
+    // Поховання об'єкта, а не надгробок пари: надгробок витісняє LRU
+    // (`tombstonesMax`), і горизонт лише сховав би рядок забороненої тоді пари,
+    // а гарантія прав не тримається на витіснюваному. Ширше не стає: знову
+    // відкрита пара змінює факти прав об'єкта, тож прохід звуження вище вже
+    // поховав усі його пари новішою епохою; пар R підлога не судить, як і
+    // `buryNarrowed` (`PairBarrier.exempts`).
     for (const o of objects.values()) {
       const reopened = reopenedPairs(prev.snapshot, next.snapshot, o.entry)
-      if (reopened === "all")
+      if (reopened === "all" || reopened.length > 0)
         session.epochs.buryObject(o.name, prev.appliedEpoch)
-      else
-        for (const scope of reopened)
-          session.epochs.bury(pairId(o.name, scope), prev.appliedEpoch)
     }
   }
 
