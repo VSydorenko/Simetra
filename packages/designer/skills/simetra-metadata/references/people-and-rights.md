@@ -662,24 +662,25 @@ A screen asks whether to offer an action with `useCan(action, object,
 { scope })` from `simetra/data/react` (or `runtime.can` from `simetra/data`
 outside React). `action` is a vocabulary word (`read`, `create`, `update`, …)
 or the id of a custom action; `object` is `"<Kind>.<Name>"`. The answer comes
-from the client rights snapshot, never from a request of its own:
+from the client rights snapshot: no request per question, and a mounted hook
+keeps that one snapshot fresh.
 
 - `true` — a grant of the action with the extent `any` acts in the scope
-  (for an unscoped object, any grant that is not a container one), or
-  `publicRead` covers `read`;
+  (for an unscoped object, a global or every-user grant), or `publicRead`
+  covers `read`;
 - `false` — the scope is not one of the user's scopes; for `read`, no read
   grant acts in the scope; for another action, the user has no grant of that
   action at all;
 - `"unknown"` — the answer depends on the row (`own`, a dimension, a
   container), on a boundary the snapshot does not describe (`read` of the
   users catalog, a scope kind whose set function is verbatim), a scoped
-  object is asked without `scope`, or there is no snapshot yet. Show the action as available: the database decides when the
-  command runs.
+  object is asked without `scope`, or there is no snapshot yet. Show the
+  action as available: the database decides when the command runs.
 
 The answer is a hint for buttons, not protection: row-level security and the
-commands are the barrier. A mounted `useCan` keeps the snapshot fresh and
-re-renders only when its answer changes. Pass `row` when you have it: the
-answer does not read it yet.
+commands are the barrier. A mounted `useCan` re-renders only when its answer
+changes, and a server render answers from the same snapshot as the first
+client frame. Pass `row` when you have it: the answer does not read it yet.
 
 ## Supported limits
 

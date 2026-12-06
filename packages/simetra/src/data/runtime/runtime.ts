@@ -86,7 +86,7 @@ export interface DataRuntime {
   resume(): void
   /**
    * The coarse rights answer (P4-B spec §9.2) for `action` (a vocabulary
-   * word or the id of a custom action) on `object` (`"<kind>.<name>"`): `true`
+   * word or the id of a custom action) on `object` (`"<Kind>.<Name>"`): `true`
    * — a grant with the extent `any` acts in `options.scope`; `false` — no
    * grant of the action acts there, or the scope is outside the user's scope
    * set; `"unknown"` — the answer depends on the row (`own`, a dimension, a

@@ -954,6 +954,22 @@ describe("can", () => {
       "unknown",
     ],
     ["нескоуплений: без рядків", snap([], []), "read", unscoped(), {}, false],
+    [
+      "нескоуплений: невідомий рівень any",
+      snap([row({ level: "future-level", scope: null })], []),
+      "read",
+      unscoped(),
+      {},
+      "unknown",
+    ],
+    [
+      "нескоуплений: рівень scope any",
+      snap([row({ level: "scope" })], []),
+      "read",
+      unscoped(),
+      {},
+      "unknown",
+    ],
   ]
   it.each(cases)("%s", (_name, snapshot, action, entry, options, expected) => {
     expect(can(snapshot, action, entry, options)).toBe(expected)

@@ -3,7 +3,7 @@ import type { CanAnswer, CanOptions } from "../store/rights"
 import { useHolder } from "./provider"
 
 /**
- * The coarse rights answer for `action` on `object` (`"<kind>.<name>"`), as
+ * The coarse rights answer for `action` on `object` (`"<Kind>.<Name>"`), as
  * `DataRuntime.can` gives it (P4-B spec §9.2): `true`, `false` or
  * `"unknown"` — show an `"unknown"` action as available, the database is
  * the barrier. Re-renders only when the answer changes. While mounted, the

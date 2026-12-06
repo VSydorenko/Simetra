@@ -84,6 +84,9 @@ export function readAllowed(
   )
 }
 
+// Рівні, рядок яких не прив'язаний ні до скоупу, ні до контейнера.
+const GLOBAL_LEVELS: ReadonlySet<string> = new Set(["global", "everyUser"])
+
 /** The answer of the coarse rights evaluator: `unknown` — the database decides. */
 export type CanAnswer = boolean | "unknown"
 
@@ -102,7 +105,7 @@ export interface CanOptions {
  * Грубий обчислювач прав (P4-B spec §9.2) до рядкового (#589): судить лише
  * факти рівня скоупу за тими самими правилами, що й `readAllowed`. `true` —
  * лише рядок дії з обсягом `any` рівня скоупу свого скоупу (нескоуплений —
- * будь-який не контейнерний рядок `any`) чи `publicRead` для `read`; умова
+ * рядок `any` рівня `global` чи `everyUser`) чи `publicRead` для `read`; умова
  * рядка (`own`, вимір, контейнер, `heldContainers`) — `unknown`: її судить
  * лише база, а кнопка з `unknown` лишається доступною. Дія, крім `read`, —
  * `false` лише без жодного рядка цієї дії в знімку. Межа «Користувачів» на
@@ -133,7 +136,9 @@ export function can(
   // Неявне читання контейнера — лише `read` (спека прав контейнера §1).
   const held = action === "read" ? heldRows(snapshot, entry) : []
   if (entry.scopeKindId === undefined) {
-    if (rows.some((r) => r.level !== "container" && r.extent === "any"))
+    // Перелік дозволених рівнів, а не «не контейнер»: `level` — відкритий
+    // рядок, і новий рівень не мусить дати `true` без суду сервера.
+    if (rows.some((r) => GLOBAL_LEVELS.has(r.level) && r.extent === "any"))
       return capped(true)
     return rows.length > 0 || held.length > 0 ? "unknown" : false
   }
