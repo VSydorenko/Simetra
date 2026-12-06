@@ -40,7 +40,8 @@ import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { EPOCH_UNAVAILABLE, type Subset } from "../subsets"
 import type { FakeRead, FakeReadLog, FakeSource } from "../testing/fake-source"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
-import { MIN_VERSION_RETRIES, REJOIN_JITTER_MS } from "../receiver"
+import { REJOIN_JITTER_MS } from "../receiver"
+import { MIN_VERSION_RETRIES } from "../sync/retry-budget"
 import {
   DEFAULT_CORE_LIMITS,
   type CloseReason,

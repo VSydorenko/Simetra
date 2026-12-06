@@ -9,12 +9,19 @@ const closedWriters = new Map<CloseReason, DataWriter>()
 
 /**
  * The writer of a holder without a runtime: every mutation settles with the
- * close reason and is never sent.
+ * close reason and is never sent; without a catalog `defaults` gives no
+ * initial values.
  */
 function closedWriter(reason: CloseReason): DataWriter {
   let writer = closedWriters.get(reason)
   if (writer === undefined) {
-    writer = Object.freeze({ update: () => closedMutation(reason) })
+    // Без каталогу в спільному чанку: хендл без рантайму каталогу не має.
+    writer = Object.freeze({
+      update: () => closedMutation(reason),
+      create: () => closedMutation(reason),
+      markDeletion: () => closedMutation(reason),
+      defaults: () => ({}),
+    } satisfies DataWriter)
     closedWriters.set(reason, writer)
   }
   return writer

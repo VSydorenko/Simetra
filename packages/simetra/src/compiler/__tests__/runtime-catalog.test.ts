@@ -118,6 +118,29 @@ const bulletinValues = (): Layer => ({
         kind: "Enumeration",
         name: "Status",
       }),
+      {
+        id: uuid(7305),
+        name: "priority",
+        physicalName: "priority",
+        type: "Integer",
+        defaultValue: 3,
+      },
+      {
+        id: uuid(7306),
+        name: "labels",
+        physicalName: "labels",
+        type: "String",
+        length: 20,
+        array: true,
+        defaultValue: { empty: true },
+      },
+      {
+        id: uuid(7307),
+        name: "postedAt",
+        physicalName: "posted_at",
+        type: "DateTime",
+        defaultValue: { fill: "now" },
+      },
     ],
   },
 })
@@ -386,6 +409,24 @@ describe("buildRuntimeCatalog", () => {
         ],
       },
     })
+  })
+
+  it("defaultValue: a literal and empty reach both catalogs; fill and no default stay out", () => {
+    const clientOf = buildClientCatalog(catalog)
+    const clientAttribute = (name: string) =>
+      clientOf.objects
+        .find((o) => o.name === "Bulletin")!
+        .attributes.find((a) => a.name === name)!
+    expect(attributeOf("Bulletin", "priority").defaultValue).toBe(3)
+    expect(clientAttribute("priority").defaultValue).toBe(3)
+    expect(attributeOf("Bulletin", "labels").defaultValue).toEqual({
+      empty: true,
+    })
+    expect(clientAttribute("labels").defaultValue).toEqual({ empty: true })
+    for (const name of ["postedAt", "weight"]) {
+      expect(attributeOf("Bulletin", name)).not.toHaveProperty("defaultValue")
+      expect(clientAttribute(name)).not.toHaveProperty("defaultValue")
+    }
   })
 
   it("constraints: primary key, uniques, unique indexes, checks, foreign keys", () => {
@@ -1222,6 +1263,15 @@ describe("buildRuntimeCatalog: scope root creation", () => {
     )
     expect(object("Branch")).not.toHaveProperty("creatorMembership")
     expect(object("OrgMember")).not.toHaveProperty("creatorMembership")
+  })
+
+  // Клієнт не має `operations`: ознаку кореня з ядром створення дає
+  // `rootCreate` (П4-B §7.1), той самий факт, що й `operations.create.root`.
+  it("rootCreate: only a root with its own create core", () => {
+    expect(object("Organization").rootCreate).toBe(true)
+    expect(object("Branch").rootCreate).toBe(true)
+    for (const name of ["OrgMember", "OrgRoleAssignments"])
+      expect(object(name)).not.toHaveProperty("rootCreate")
   })
 
   it("a membership catalog names its user column", () => {
