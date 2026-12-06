@@ -1877,8 +1877,24 @@ async function runModelOn(
       if (subs[v] === undefined || !isList(spec) || closed !== undefined)
         return undefined
       const s = internals.registry.find(spec)
+      const snapshot = handles[v]!.getSnapshot()
       return {
-        keys: handles[v]!.getSnapshot().rows.map((r) => r.key),
+        keys: snapshot.rows.map((r) => r.key),
+        needsRefresh: snapshot.needsRefresh,
+        // Профіль запису: показане поле сортування — база суду власного
+        // запису (§6.5); рядок без значень (`removed`, `hidden`) її не дає.
+        titles:
+          write === undefined
+            ? undefined
+            : new Map(
+                snapshot.rows.flatMap((r) =>
+                  r.state === "removed" ||
+                  r.hidden === true ||
+                  !Object.hasOwn(r.values, "title")
+                    ? []
+                    : [[r.key, r.values.title] as const]
+                )
+              ),
         // Номер завантаження в польоті й номер останнього, що почалось.
         flight:
           s !== undefined && loadFlying(s)
@@ -2414,7 +2430,10 @@ async function runModelOn(
               entry.erased = true
             if (name === TASK) writes.eraseKeys([k])
           }
-          if (name === TASK) writes.mayErase(k)
+          if (name === TASK) {
+            writes.mayErase(k)
+            writes.removedSlot(k)
+          }
           wasRemoved.set(id(name, k), {
             divergent: e.removed.divergent,
             slot: e,
@@ -3245,9 +3264,132 @@ async function runModelOn(
   }
 
   /**
+   * Суд власного запису (§6.5 «Суд власного запису», інваріант 19): ключ із
+   * підтвердженим рядком власного `update` чи `markDeletion` чекає мить, коли
+   * черга ключа спорожніла й на ньому немає нерозв'язаної відмови. `values` —
+   * останній підтверджений рядок (`undefined` — модель його не бачить);
+   * `title` — поле сортування в знімку перед першим підтвердженням черги
+   * (`undefined` — невідоме); `sure` — жодне стирання ключа (`purge`,
+   * `removed`) не могло скасувати суд після останнього підтвердження.
+   */
+  interface OwnJudge {
+    values: Values | undefined
+    title?: { readonly value: unknown }
+    sure: boolean
+  }
+  const ownJudges = new Map<Key, OwnJudge>()
+
+  /** The shown sort field of the key in the snapshot before the step. */
+  const titleBefore = (before: ReturnType<typeof lists>, key: Key) => {
+    for (const b of before) {
+      if (b?.titles?.has(key) === true) return { value: b.titles.get(key) }
+    }
+    return undefined
+  }
+
+  /**
+   * Перевірка кроку: факти моделі запису за крок — підтвердження, стирання й
+   * стан черги ключа. Повертає ключі, чий суд настав (`due`) чи міг настати
+   * (`unsure` — модель не відрізняє перечитування підтвердження від іншого
+   * читання ключа); `due` знімає суд.
+   */
+  const ownJudged = (before: ReturnType<typeof lists>) => {
+    const judged = new Map<Key, OwnJudge & { due: boolean }>()
+    if (write === undefined) return judged
+    const erased = writes.takeOwnErased()
+    for (const { key, values } of writes.takeOwnConfirms()) {
+      // Стирання того самого кроку могло лягти й до підтвердження, й після.
+      const sure = !erased.has(key)
+      const judge = ownJudges.get(key)
+      if (judge === undefined) {
+        const title = sure ? titleBefore(before, key) : undefined
+        ownJudges.set(key, { values, sure, ...(title && { title }) })
+        continue
+      }
+      judge.values = values
+      if (sure) judge.sure = true
+    }
+    for (const key of erased) {
+      const judge = ownJudges.get(key)
+      if (judge === undefined) continue
+      judge.sure = false
+      delete judge.title
+    }
+    for (const [key, judge] of ownJudges) {
+      const state = writes.ownJudgeState(key)
+      if (state === "held") continue
+      if (state === "due") ownJudges.delete(key)
+      judged.set(key, { ...judge, due: state === "due" })
+    }
+    return judged
+  }
+
+  /**
+   * Підтверджений рядок власного запису, якого фільтр живого `full` чи
+   * `window` задач не приймає, виходить зі складу в мить суду — дія
+   * користувача (§6.5); поки черга ключа не спорожніла чи відмова чекає
+   * користувача, він лишається. Прийнятий рядок зі зміненим полем
+   * сортування стоїть на місці, а вигляд отримує `needsRefresh`. Вимагає
+   * лише суд, певний за записами моделі; невідомий рядок нічого не виправдовує.
+   * Повертає склад до кроку без рядків, що вийшли виправдано.
+   */
+  const ownLeft = (
+    label: string,
+    v: number,
+    b: NonNullable<ReturnType<typeof lists>[number]>,
+    seen: NonNullable<ReturnType<typeof lists>[number]>,
+    judged: ReadonlyMap<Key, OwnJudge & { due: boolean }>
+  ) => {
+    const spec = SPECS[v]!
+    if (spec.kind !== "full" && spec.kind !== "window") return b
+    if (judged.size === 0 || spec.object !== TASK) return b
+    const where = spec.where as { value: unknown } | undefined
+    const gone = new Set<Key>()
+    for (const [key, judge] of judged) {
+      const values = judge.values
+      if (!b.keys.includes(key) || values === undefined) continue
+      if (!Object.hasOwn(values, "title")) continue
+      const strict = judge.due && judge.sure
+      const stays = seen.keys.includes(key)
+      const title = String(values.title)
+      if (where !== undefined && title < String(where.value)) {
+        if (stays) {
+          if (strict)
+            fail(
+              label,
+              `view ${v}: the own write of ${key} confirmed «${title}» outside the filter, the row stayed`
+            )
+          continue
+        }
+        gone.add(key)
+        ownJudges.delete(key)
+        if (strict) writeCounters.ownLeft++
+        continue
+      }
+      const sorted = spec.orderBy?.some((o) => o.attribute === "title")
+      if (
+        strict &&
+        stays &&
+        sorted === true &&
+        judge.title !== undefined &&
+        !Object.is(judge.title.value, values.title) &&
+        !seen.needsRefresh
+      )
+        fail(
+          label,
+          `view ${v}: the own write of ${key} moved the sort field «${String(judge.title.value)}» → «${title}», no needsRefresh`
+        )
+    }
+    return gone.size === 0
+      ? b
+      : { ...b, keys: b.keys.filter((x) => !gone.has(x)) }
+  }
+
+  /**
    * Правило стабільності: жодна системна подія, крім `purge`, не змінює
    * складу й порядку видимого списку; завантаження користувача — дія
-   * користувача, його завершення й початок виправдані.
+   * користувача, його завершення й початок виправдані. Суд власного запису
+   * (`ownLeft`) — дія користувача.
    */
   const stability = (
     label: string,
@@ -3258,10 +3400,12 @@ async function runModelOn(
   ) => {
     const after = lists()
     const placed = ownPlaced.splice(0)
-    before.forEach((b, v) => {
+    const judged = ownJudged(before)
+    before.forEach((was, v) => {
       const seen = after[v]
-      if (b === undefined || seen === undefined) return
-      if (b.subset !== seen.subset) return
+      if (was === undefined || seen === undefined) return
+      if (was.subset !== seen.subset) return
+      const b = ownLeft(label, v, was, seen, judged)
       // Власне створення — дія користувача (§6.5): його рядок спереду
       // виправданий, решту складу судить правило як завжди.
       const a =
@@ -6447,6 +6591,113 @@ describe("the time budget of a property", () => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
+  // Задача 15 плану, спрямований прогін (§6.5 «Суд власного запису»):
+  // відмова `unknown` ключа чекає користувача, поки наступники черги
+  // осідають `ok` із заголовком, якого фільтр вигляду 6 не приймає. Рядок
+  // лишається у вигляді, доки відмову не розв'язано (`dismiss`), і виходить
+  // у мить розв'язання; у вигляді 5 він стоїть на місці з `needsRefresh`
+  // (поле сортування змінилось відносно значення до першого запису черги).
+  it("the own write rejected by the filter stays while a refusal of its key awaits the user, leaves on dismiss", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 6 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "update", k: 0, lazy: true, base: 0 },
+      { t: "run", pick: 0, how: "unavailable", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "write", k: 0, lazy: false, base: 0, based: false, same: false },
+      { t: "follow", pick: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "act", k: 0, act: "dismiss" },
+    ]
+    resetWriteCounters()
+    await modelRun(
+      runModel(
+        steps,
+        true,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        { beforeWrite: false }
+      )
+    )
+    expect(writeCounters.ownLeft, "no own row left by the filter").toBe(1)
+  })
+
+  // Задача 15 плану (§6.5 «Суд власного запису», інваріант 19): сиди
+  // 607855367 і 1865787599 випадкової властивості запису. Наступник черги
+  // ключа (`follow`, `cancelAhead` над відмовою, яку скасовано) пише
+  // заголовок, якого фільтр вигляду 6 не приймає; по спорожнінні черги
+  // рядок виходить зі складу — дія користувача, а не порушення стабільності.
+  it.each([
+    {
+      seed: 607855367,
+      steps: [
+        { t: "slow", v: 6 },
+        {
+          t: "signal",
+          org: false,
+          k: 0,
+          op: "update",
+          ch: 0,
+          ver: 0,
+          change: false,
+        },
+        { t: "unsub", v: 0, release: false },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "unavailable", at: 0 },
+        { t: "churn", v: 0, scroll: false },
+        { t: "markStale", k: 0, plus: 0 },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "follow", pick: 0 },
+        { t: "own", scope: 0, high: false },
+        { t: "access", which: 0 },
+      ],
+      preloaded: false,
+    },
+    {
+      seed: 1865787599,
+      steps: [
+        { t: "join", ch: 0, recovered: false },
+        { t: "page", w: 0, dir: "after" },
+        { t: "sub", v: 6 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "act", k: 0, act: "retry" },
+        { t: "update", k: 3, lazy: false, base: 0 },
+        { t: "answer", pick: 0, how: "missing", at: 0 },
+        { t: "cancelAhead", pick: 0 },
+        { t: "purgeKey", org: false, k: 0 },
+        { t: "update", k: 0, lazy: false, base: 0 },
+      ],
+      preloaded: true,
+    },
+  ] satisfies { seed: number; steps: Step[]; preloaded: boolean }[])(
+    "the own write rejected by the filter leaves view 6 once its key queue is empty (seed $seed)",
+    async ({ steps, preloaded }) => {
+      resetWriteCounters()
+      await modelRun(
+        runModel(
+          steps,
+          preloaded,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+      expect(writeCounters.ownLeft, "no own row left by the filter").toBe(1)
+    }
+  )
   // Задача 14, раунд 2: перша правка ліниве поле підтверджує
   // перечитуванням, перед яким прийшов чужий запис; друга, з клітинкою від
   // першої, звіряє її з рядком перечитування й шле його версію, а не

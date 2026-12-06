@@ -247,6 +247,8 @@ export const writeCounters = {
   >,
   /** Live `full`/`window` views judged for the confirmed row of an own `create`. */
   placed: 0,
+  /** Rows of an own write that left a view by its filter at the judge (§6.5). */
+  ownLeft: 0,
   /** Caller errors thrown synchronously with the journal and transport unchanged. */
   typeErrors: 0,
   states: Object.fromEntries(JOURNAL_STATES.map((s) => [s, 0])) as Record<
@@ -269,6 +271,7 @@ export function resetWriteCounters() {
   writeCounters.removedErasures = 0
   writeCounters.settledOk = { update: 0, markDeletion: 0, create: 0 }
   writeCounters.placed = 0
+  writeCounters.ownLeft = 0
   writeCounters.typeErrors = 0
   for (const state of JOURNAL_STATES) writeCounters.states[state] = 0
 }
@@ -389,6 +392,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     if (deps.write) {
       judgeSettled(attempt, result, at)
       noteReread(attempt, result)
+      if (result.ok) noteOwnConfirm(attempt, result.rows[0])
       if (result.ok && attempt.call !== undefined)
         writeCounters.settledOk[attempt.call.action]++
     }
@@ -497,17 +501,22 @@ export function createWriteModel(deps: WriteModelDeps) {
    * limiter — the core did not re-read a key without an owner); `pending` —
    * it surely still holds the key (an owner view, no such read answered, the
    * limit not passed); `unsure` — another read by the key may be it.
+   * `record` — the model remembers `closed` (a peek of the composition check
+   * does not, so it does not move the moment Ж4 judges).
    */
-  const rereadOf = (attempt: ModelAttempt): "closed" | "pending" | "unsure" => {
+  const rereadOf = (
+    attempt: ModelAttempt,
+    record = true
+  ): "closed" | "pending" | "unsure" => {
     const r = attempt.reread
     if (r === undefined || r.closed) return "closed"
     if (deps.now() >= r.until) {
-      r.closed = true
+      if (record) r.closed = true
       return "closed"
     }
     const reads = deps.keyReads(attempt.key, r.from)
     if (deps.limiterFree() && reads.every((answered) => answered)) {
-      r.closed = true
+      if (record) r.closed = true
       return "closed"
     }
     return r.owned && !reads.some((answered) => answered) ? "pending" : "unsure"
@@ -519,10 +528,10 @@ export function createWriteModel(deps: WriteModelDeps) {
    * too — or the confirming re-read of a refusal surely holds it; `unsure`
    * while the model cannot tell that re-read from another read by the key.
    */
-  const keyState = (key: Key): "busy" | "free" | "unsure" => {
+  const keyState = (key: Key, record = true): "busy" | "free" | "unsure" => {
     const own = calls.filter((c) => c.key === key).flatMap((c) => c.attempts)
     if (own.some((a) => a.result === undefined)) return "busy"
-    const rereads = own.map(rereadOf)
+    const rereads = own.map((a) => rereadOf(a, record))
     if (rereads.includes("pending")) return "busy"
     return rereads.includes("unsure") ? "unsure" : "free"
   }
@@ -1503,6 +1512,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       )
       if (hit.length === 0) continue
       writeCounters.removedErasures++
+      ownErased.add(key)
       for (const c of episode) {
         const m = inCore.get(current(c).id)
         if (m !== undefined && !m.erased)
@@ -1528,6 +1538,7 @@ export function createWriteModel(deps: WriteModelDeps) {
   /** A purge of keys or `removed` erases their key queues whole (the core's `erase`). */
   const eraseKeys = (keys: Iterable<Key>) => {
     const hit = new Set(keys)
+    for (const key of hit) ownErased.add(key)
     for (const c of calls)
       if (hit.has(c.key) && (withFields(c) || erasedNow(c))) c.erased = true
   }
@@ -1536,7 +1547,13 @@ export function createWriteModel(deps: WriteModelDeps) {
    * The purge of a pair erases every key queue one of whose mutations with
    * fields started in that scope or an unknown one (the core's `eraseScope`).
    */
-  const eraseScope = (scope: string | null) =>
+  const eraseScope = (scope: string | null) => {
+    // Суд власного запису ядро скасовує й для черги без полів: модель
+    // позначає ширше — кожен ключ із викликом цього чи невідомого скоупу.
+    for (const c of calls) {
+      const at = current(c).startScope
+      if (at === undefined || at === scope) ownErased.add(c.key)
+    }
     eraseKeys(
       calls
         .filter((c) => {
@@ -1548,6 +1565,46 @@ export function createWriteModel(deps: WriteModelDeps) {
         })
         .map((c) => c.key)
     )
+  }
+
+  // ── Суд власного запису (§6.5, інваріант 19) ──
+  // Факти для перевірки складу виглядів: підтвердження власного запису,
+  // стирання, що могли скасувати суд, і стан черги ключа. Сам склад судить
+  // перевірка стабільності `model.test.ts`.
+  let ownConfirms: { key: Key; values: Values | undefined }[] = []
+  let ownErased = new Set<Key>()
+
+  /**
+   * An own `update` or `markDeletion` settled `ok`: its row is the last
+   * confirmed row of the key (the `run` answer or the confirmation re-read).
+   * `undefined` — the model does not see it: a cancelled attempt, a row the
+   * mark of the key hid, a re-read without a row.
+   */
+  const noteOwnConfirm = (
+    attempt: ModelAttempt,
+    row: ServerRow | undefined
+  ) => {
+    const action = attempt.call?.action
+    if (action !== "update" && action !== "markDeletion") return
+    ownConfirms.push({
+      key: attempt.key,
+      values: attempt.cancelled ? undefined : row?.values,
+    })
+  }
+
+  /**
+   * Where the judge of the key's own write stands now (§6.5 «Суд власного
+   * запису»): `held` — an attempt or its confirming re-read holds the key,
+   * or a refusal awaits the user (`failed`, `conflict`, `unknown` with
+   * actions); `due` — the queue is empty and no refusal is unresolved;
+   * `unsure` — the model cannot tell the confirming re-read from another
+   * read by the key.
+   */
+  const ownJudgeState = (key: Key): "held" | "due" | "unsure" => {
+    if (calls.some((c) => c.key === key && refusedInJournal(c))) return "held"
+    const state = keyState(key, false)
+    return state === "busy" ? "held" : state === "free" ? "due" : "unsure"
+  }
 
   /** Calls live in the key queue: unsettled, not cancelled, fields not erased. */
   const liveCalls = () =>
@@ -1586,6 +1643,26 @@ export function createWriteModel(deps: WriteModelDeps) {
     queuedLeft,
     statusOf,
     refusedCalls: () => calls.filter(refusedInJournal),
+    ownJudgeState,
+    /** The own confirmations since the last take, in settle order. */
+    takeOwnConfirms: () => {
+      const taken = ownConfirms
+      ownConfirms = []
+      return taken
+    },
+    /**
+     * The slot of the key is `removed`: each answer «no row» may erase its
+     * queue again and cancel the judge of its own write (§6.5).
+     */
+    removedSlot: (key: Key) => {
+      ownErased.add(key)
+    },
+    /** The keys a purge or `removed` may have erased since the last take. */
+    takeOwnErased: () => {
+      const taken = ownErased
+      ownErased = new Set()
+      return taken
+    },
     callsOf: (key: Key) => calls.filter((c) => c.key === key),
     /** The number of calls the model recorded. */
     callCount: () => calls.length,
