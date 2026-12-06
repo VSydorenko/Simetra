@@ -21,6 +21,7 @@ import {
 import { createWriter } from "../data-writer"
 import { createCore, limitsOf } from "../store/core"
 import { createCoreSource, createReadLimiter } from "../store/source"
+import type { CanAnswer, CanOptions } from "../store/rights"
 import type {
   CloseReason,
   CoreLimits,
@@ -83,6 +84,26 @@ export interface DataRuntime {
    * than `limits.resumeMinIntervalMs` (or never), in one microtask.
    */
   resume(): void
+  /**
+   * The coarse rights answer (P4-B spec §9.2) for `action` (a vocabulary
+   * word or the id of a custom action) on `object` (`"<kind>.<name>"`): `true`
+   * — a grant with the extent `any` acts in `options.scope`; `false` — no
+   * grant of the action acts there, or the scope is outside the user's scope
+   * set; `"unknown"` — the answer depends on the row (`own`, a dimension, a
+   * container), on a boundary the snapshot does not describe, or there is no
+   * snapshot yet. A host shows an `"unknown"` action as available: the
+   * database is the barrier. `options.row` is accepted and not read yet.
+   * `"unknown"` after `dispose()`. Throws `TypeError` on an object outside
+   * the catalog.
+   */
+  can(action: string, object: string, options?: CanOptions): CanAnswer
+  /**
+   * Calls `listener` whenever an answer of {@link DataRuntime.can} may have
+   * changed; returns the unsubscribe. While subscribed, the runtime keeps
+   * the rights snapshot fresh by the revalidation interval, and reads it when
+   * there is none yet.
+   */
+  onRightsChange(listener: () => void): () => void
 }
 
 /**
@@ -542,6 +563,15 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     },
     preload: (spec, preloadOptions) => core.preload(spec, preloadOptions),
     residencyOf: (object) => core.residencyOf(object),
+    can(action, object, canOptions) {
+      // Відкладене закриття ядра (усередині `commit`) не віддає знімка
+      // попереднього користувача: рантайм уже закрито.
+      const answer = core.can(action, object, canOptions)
+      return closedWith === undefined ? answer : "unknown"
+    },
+    // Підписка закритого рантайму нічого не читає: читання й таймер закритої
+    // сесії відмовляє шлюз (І8).
+    onRightsChange: (listener) => core.onRightsChange(listener),
   }
   bindRuntimeHandle(runtime, { send, core, writer: createWriter(core) })
   return runtime

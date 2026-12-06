@@ -23,8 +23,11 @@ import { applySnapshot, dehydrate, parseSnapshot, type SsrContext } from "./ssr"
 import { createRowViews, purgedSnapshot } from "./snapshot"
 import { createBatcher } from "./batcher"
 import {
+  can as coarseCan,
   deniesSomePair,
   readAllowed,
+  type CanAnswer,
+  type CanOptions,
   reopenedPairs,
   rightsFactsOf,
 } from "./rights"
@@ -290,6 +293,20 @@ export interface CoreSession {
    * until the first one arrives (or without `rightsSnapshot` in the catalog).
    */
   rights(): RightsState | undefined
+  /**
+   * The coarse rights answer for `action` on `object` (P4-B spec §9.2) from
+   * the held snapshot: `unknown` without one and for a scope whose root
+   * create is still waiting for its snapshot. A closed core is judged by the
+   * runtime, which answers `unknown`. Throws `TypeError` on an object outside
+   * the catalog.
+   */
+  can(action: string, object: ObjectName, options?: CanOptions): CanAnswer
+  /**
+   * Calls `listener`, outside any `commit`, whenever an answer of
+   * {@link CoreSession.can} may have changed: a snapshot replacement, a root
+   * exception set or lifted, the close. Returns the unsubscribe.
+   */
+  onRightsChange(listener: () => void): () => void
   /**
    * Internal, for the runtime: the `serverHash` of a response that passed the
    * closed check. A change against the last seen hash asks for the version —
@@ -1032,6 +1049,25 @@ export function createCore(options: {
   // нього пари R не судяться; ключ — лише R, не вид скоупу.
   const rootExceptions = new Map<string, number>()
 
+  // Слухачі відповіді `can` (§9.2): сповіщення — поза `commit`, бо слухач
+  // host-а може читати й писати ядро. Зміна всередині `commit` (виняток R
+  // при осіданні кореня) лише позначається й сповіщається на flush.
+  const rightsListeners = new Set<() => void>()
+  let rightsChanged = false
+  const notifyRights = () => {
+    rightsChanged = false
+    for (const listener of [...rightsListeners]) {
+      try {
+        listener()
+      } catch (error) {
+        log({ kind: "listener-failed", error })
+      }
+    }
+  }
+  session.onFlush(() => {
+    if (rightsChanged) notifyRights()
+  })
+
   const sameFacts = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((fact, i) => fact === b[i])
 
@@ -1162,7 +1198,10 @@ export function createCore(options: {
       // Підтвердження без заміни теж знімає виняток R: пари R судить той
       // самий прохід, звужений до них, проти застосованого знімка.
       const lifted = liftRoots()
-      if (lifted.size > 0) replaceRights(rights, rights, item, lifted)
+      if (lifted.size > 0) {
+        replaceRights(rights, rights, item, lifted)
+        notifyRights()
+      }
       return "applied"
     }
     // Інший не-`null` користувач — зміна сесії, а не заміна (Р7): що б не
@@ -1199,6 +1238,7 @@ export function createCore(options: {
     } catch (error) {
       log({ kind: "listener-failed", error })
     }
+    notifyRights()
     receiver?.snapshotReplaced()
     return "applied"
   }
@@ -2892,6 +2932,24 @@ export function createCore(options: {
       // Черга обмежувача: жодного запиту після закриття.
       source.close()
       overlay.close(reason)
+      // Закрите ядро відповідає `unknown`: знімок цього користувача вже не
+      // діє.
+      notifyRights()
+    },
+    can(action, object, canOptions = {}) {
+      const { entry } = objectOf(object)
+      // Виняток R (§6.2 правило 4) — той самий реєстр, що й бар'єр.
+      const { scope } = canOptions
+      if (scope !== undefined && scope !== null && rootExceptions.has(scope))
+        return "unknown"
+      return coarseCan(rights?.snapshot, action, entry, canOptions)
+    },
+    onRightsChange(listener) {
+      const held = () => listener()
+      rightsListeners.add(held)
+      return () => {
+        rightsListeners.delete(held)
+      }
     },
   }
 
@@ -2910,6 +2968,7 @@ export function createCore(options: {
     exceptRoot(scope) {
       if (!rightsEnabled) return
       rootExceptions.set(scope, session.epochs.next())
+      rightsChanged = true
     },
     reread(object, key, rereadOptions) {
       rereadKey(writerContext, object, key, rereadOptions).catch(

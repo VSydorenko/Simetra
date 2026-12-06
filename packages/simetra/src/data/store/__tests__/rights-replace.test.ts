@@ -2230,6 +2230,22 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     expect(rowsOf(h.core).get(key(2))).toBeDefined()
   })
 
+  it("can answers unknown for R in the window and notifies on its set and on the known lift (Р-B62-9)", async () => {
+    const h = await opened()
+    let calls = 0
+    h.core.onRightsChange(() => calls++)
+    h.fake.holdRights = true
+    const r = await createRoot(h)
+    // R ще не в `scopeSets`: без винятку відповідь була б `false`.
+    expect(h.core.can("read", ORG, { scope: r })).toBe("unknown")
+    expect(calls).toBe(1)
+    h.fake.releaseRights()
+    await settle()
+    // Підтвердження `known` без заміни знімає виняток: R поза `scopeSets`.
+    expect(h.core.can("read", ORG, { scope: r })).toBe(false)
+    expect(calls).toBe(2)
+  })
+
   it("a snapshot after the settle that carries R keeps its rows", async () => {
     const h = await opened()
     const { r, child } = await staleBeforeSettle(h, scopes(S, T))
@@ -2571,3 +2587,54 @@ const inspectRows = (core: CoreSession) =>
     (n, o) => n + [...o.rows.keys()].length,
     0
   )
+
+// Р-B62-9, І10: грубий `can` ядра читає лише знімок `core.rights()`.
+describe("the coarse can of the core (§9.2)", () => {
+  it("unknown before the first snapshot; a replacement changes the answer and notifies outside commit", async () => {
+    const h = harness()
+    expect(h.core.can("read", TASK, { scope: S })).toBe("unknown")
+    const seen: (boolean | "unknown")[] = []
+    h.core.onRightsChange(() => {
+      // Поза `commit`: слухач може писати ядро.
+      h.core.commit(() => {}, h.core.token())
+      seen.push(h.core.can("read", TASK, { scope: S }))
+    })
+    await firstSnapshot(h.core)
+    expect(seen).toEqual([true])
+    grant(h.fake, ONLY_T())
+    h.core.requestRights()
+    await settle()
+    expect(h.core.can("read", TASK, { scope: S })).toBe(false)
+    expect(h.core.can("read", TASK, { scope: T })).toBe(true)
+    expect(seen).toEqual([true, false])
+    expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
+  })
+
+  it("an `own` replacement answers unknown; unsubscribe stops the notifications", async () => {
+    const h = harness()
+    await firstSnapshot(h.core)
+    let calls = 0
+    const off = h.core.onRightsChange(() => calls++)
+    grant(h.fake, ONLY_T_PLUS_OWN())
+    h.core.requestRights()
+    await settle()
+    expect(calls).toBe(1)
+    expect(h.core.can("read", TASK, { scope: S })).toBe("unknown")
+    off()
+    grant(h.fake, BOTH())
+    h.core.requestRights()
+    await settle()
+    expect(calls).toBe(1)
+  })
+
+  it("notifies on the close; an object outside the catalog throws", async () => {
+    const h = harness()
+    await firstSnapshot(h.core)
+    let calls = 0
+    h.core.onRightsChange(() => calls++)
+    expect(h.core.can("read", TASK, { scope: S })).toBe(true)
+    expect(() => h.core.can("read", "Catalog.Nope")).toThrow(TypeError)
+    h.core.close("disposed")
+    expect(calls).toBe(1)
+  })
+})
