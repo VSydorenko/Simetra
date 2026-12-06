@@ -115,23 +115,31 @@
 
 ## Задачі
 
-**0. Звірка якорів і поправки спек.** `orient --plan` цього плану проти
+### Задача 0 — Звірка якорів і поправки спек
+
+`orient --plan` цього плану проти
 `main`; для частини 2 — підтвердити на `main` форми, на які спираються Р-E2E263-6–Р-E2E263-10:
 публічні входи `DEFAULT_CORE_LIMITS`, `RIGHTS_JITTER_MS`, `CHANNEL_TTL`;
 назви каналів прав (`simetra-rights:…`, `simetra-user:<id>`); форма події шини.
 Розбіжність — розвилка архітекторці. Поправка П4-D §4 за Р-E2E263-1, якщо шаблон там
 перелічує ролі. Готово: `doc anchors && doc lint` зелені.
 
-**1a. Публічні сталі меж (Р-E2E263-6).** `DEFAULT_CORE_LIMITS` у `packages/simetra/src/data/index.ts`; `SIGNAL_TOKEN_TTLS` у `packages/simetra/src/server/signals/index.ts` (джерело — ті самі сталі `tokens.ts`, без другої копії); тест пакування публічних входів (`packages/designer/test/packaging/published-packages.pack.test.ts`) знає нові імена. Готово: `run-tests unit --package simetra --changed`; пакування — CI.
+### Задача 1a — Публічні сталі меж (Р-E2E263-6)
 
-**1. Ролі шаблону (Р-E2E263-1).** `template/metadata/roles/ClientReader/`,
+`DEFAULT_CORE_LIMITS` у `packages/simetra/src/data/index.ts`; `SIGNAL_TOKEN_TTLS` у `packages/simetra/src/server/signals/index.ts` (джерело — ті самі сталі `tokens.ts`, без другої копії); тест пакування публічних входів (`packages/designer/test/packaging/published-packages.pack.test.ts`) знає нові імена. Готово: `run-tests unit --package simetra --changed`; пакування — CI.
+
+### Задача 1 — Ролі шаблону (Р-E2E263-1)
+
+`template/metadata/roles/ClientReader/`,
 `template/metadata/roles/Administrator/` (форма — як
 `template/metadata/roles/ClientOwner/ClientOwner.meta.json`); перегенерувати
 `template/generated/*`. Готово: `pnpm metadata:check` і тест свіжості
 згенерованих файлів шаблону зелені. Команда:
 `run-tests unit --package template --changed`.
 
-**2. Засів через команду (Р-E2E263-2–Р-E2E263-5).** Модуль засіву в `packages/create-simetra-app/scripts/lib/`:
+### Задача 2 — Засів через команду (Р-E2E263-2–Р-E2E263-5)
+
+Модуль засіву в `packages/create-simetra-app/scripts/lib/`:
 адміністратор через `firstGlobalAssignment`, далі `create` призначень від
 його рантайму, рядки `seed()`/`insertOwnClients`; `createDemo` і `bringUp`
 переходять на нього; `assignClientOwner` видалено; користувач R у фікстурі
@@ -140,11 +148,15 @@ e2e зелені в CI (права `a`, `b` ті самі); DB-тест шабл
 на `assignClientOwner`, переведено. Після 1. Команди:
 `pnpm --filter create-simetra-app test seed` (пакет поза рівнем `unit` профілю kit — прогалину профілю передано архітекторці); e2e — CI.
 
-**3. Журнал сторінки, умова меж і гейт (Р-E2E263-6, Р-E2E263-7, Р-E2E263-12, Р-E2E263-13, І7, І8).** Модуль підтримки e2e: журнал сторінки (час надсилання запитів, відповіді, кадри WebSocket з розбором команд Centrifugo); помічники «підписка готова» (Р-E2E263-12), «умова меж у мить тригера» (Р-E2E263-6) і «стан Х принесло читання, надіслане після кадру каналу Y у межі» (Р-E2E263-7); перелік обов'язкових специфікацій у `playwright-gate.mjs` (Р-E2E263-13). Готово: тест помічника на записаному журналі
+### Задача 3 — Журнал сторінки, умова меж і гейт (Р-E2E263-6, Р-E2E263-7, Р-E2E263-12, Р-E2E263-13, І7, І8)
+
+Модуль підтримки e2e: журнал сторінки (час надсилання запитів, відповіді, кадри WebSocket з розбором команд Centrifugo); помічники «підписка готова» (Р-E2E263-12), «умова меж у мить тригера» (Р-E2E263-6) і «стан Х принесло читання, надіслане після кадру каналу Y у межі» (Р-E2E263-7); перелік обов'язкових специфікацій у `playwright-gate.mjs` (Р-E2E263-13). Готово: тест помічника на записаному журналі
 (кадр після читання → відмова; кадр іншого каналу → відмова; читання надіслане до кадру з відповіддю після → відмова; старе останнє читання → відмова) і unit гейту І8 у `e2e/*.build.test.ts` (конфіг `vitest.build.config.ts`, крок CI `test:build`). Після мерджу
 частини 1 і чотирьох блоків. Команда: `pnpm --filter create-simetra-app test:build`.
 
-**4. `e2e/acceptance.spec.ts` (Р-E2E263-7–Р-E2E263-12, І1–І4, І6).** Перевірки — рівно ті, що записані в Р-E2E263-8–Р-E2E263-10 і Р-E2E263-12, не їхній переказ нижче. Сценарії в одному
+### Задача 4 — `e2e/acceptance.spec.ts` (Р-E2E263-7–Р-E2E263-12, І1–І4, І6)
+
+Перевірки — рівно ті, що записані в Р-E2E263-8–Р-E2E263-10 і Р-E2E263-12, не їхній переказ нижче. Сценарії в одному
 послідовному `describe`:
 (а) A1 і A2 — одна cookie A; R і B — свої контексти (`contextWithCookie`,
 `e2e/browser.ts`); A змінює рядок у картці A1 → A2 і R показують нове
@@ -155,7 +167,9 @@ e2e зелені в CI (права `a`, `b` ті самі); DB-тест шабл
 У тілі PR — перелік мутацій з результатом (тимчасовий коміт із червоним CI,
 потім revert). Після 3. Команда: e2e — CI.
 
-**5. Ручний показ demo.** Контролер блоку: `pnpm demo`; `alice` у двох
+### Задача 5 — Ручний показ demo
+
+Контролер блоку: `pnpm demo`; `alice` у двох
 вкладках і `rita`, `bob` у своїх браузерах; зміна рядка → видно в другій
 вкладці `alice` і в `rita`, не видно в `bob`; `pnpm demo:rights revoke rita
 ClientReader` → рядки `alice` зникають у `rita`. Готово: опис кроків і
