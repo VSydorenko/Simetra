@@ -768,9 +768,6 @@ const INVENTORY: readonly Root[] = [
   [at("writer.ts"), "singleFlight"], // R9, R12, R13
   [at("core.ts"), "onFlush", "revalidateHolders"], // R10
   [at("writer.ts"), "revalidateHolders"], // R10
-  [at("core.ts"), "narrow"], // R11
-  [at("writer.ts"), "revalidateNarrowed"], // R11
-  [at("writer.ts"), "invalidateLoads"], // R11
   [at("core.ts"), "rereadBarred"], // R12
   [at("core.ts"), "readRequirement"], // R13
   [at("core.ts"), "readHydrated"], // R14

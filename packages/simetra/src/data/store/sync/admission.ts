@@ -127,8 +127,6 @@ export const HIDDEN_TAB: Readonly<Record<RequirementKind, Answer>> = {
   "composition-unconfirmed": "defer",
   "channel-rejoin": "defer",
   "hydration-trust": "defer",
-  // Доки звуження не ховає значень (до обчислювача блоку кешу прав).
-  "access-narrowed": "admit",
   "target-behind-header": "defer",
   "owner-header": "defer",
   // Вимога приймача; вимога запису в межах бюджету читається як
@@ -176,7 +174,6 @@ const LATE_STALE: readonly SiteCode[] = [
   "R7",
   "R9",
   "R10",
-  "R11",
   "R12",
   "R15",
   "R16",
@@ -206,7 +203,6 @@ const DISCARD_ROW_16: readonly SiteCode[] = [
   "R5",
   "R6",
   "R10",
-  "R11",
   "R12",
   "K3",
   "M4",

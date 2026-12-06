@@ -1994,9 +1994,9 @@ export function holdersOf(ctx: WriterContext, object: ObjectName): Subset[] {
 
 /**
  * Invalidates the first loads in flight of the views that started before
- * `before`: their answer may predate a narrowing of the read, and a view never
- * loaded has no re-read — the load runs again (П12). A load that started
- * later read under the new rights. See {@link revalidateNarrowed}.
+ * `before`: a pair tombstone of the narrowing pass (P4-B spec §6.2 rule 4)
+ * rejects their answer, and a view never loaded has no re-read — the load
+ * runs again (П12). A load that started later read under the new rights.
  */
 export function invalidateLoads(views: Iterable<Subset>, before: number) {
   for (const s of views) {
@@ -2008,40 +2008,11 @@ export function invalidateLoads(views: Iterable<Subset>, before: number) {
     // не принесе — перезапуск був би зайвим читанням. Пауза повтору
     // відкинутого — ще той самий політ.
     if (!(state.answerPending || state.retryAt !== undefined)) continue
+    // Наступне завантаження — `mount`, як після purge (П12, спека §5.3).
     s.targetState = startFlight(state, {
       kind: "load",
-      cause: { reason: "requirement", requirement: "access-narrowed" },
+      cause: { reason: "mount" },
       supersede: true,
     })
   }
-}
-
-/**
- * Re-reads the loaded views among `views` (P4-B spec §6.2 rule 4, «до B6»;
- * plan B5b-2 Р5, Р5а), invisible ones included: one single-flight pass per
- * object over the whole set, so a view that holds two narrowed objects is
- * read once (a view in flight gets the one tail). First loads in flight are
- * {@link invalidateLoads}'s.
- */
-export function revalidateNarrowed(
-  ctx: WriterContext,
-  views: Iterable<Subset>,
-  why: ReadWhy
-): Promise<void> {
-  const groups = new Map<ObjectState, Read[]>()
-  for (const s of new Set(views)) {
-    if (!eligible(ctx, s, { visibleOnly: false })) continue
-    // Закриття судить шлюз: відмовлений вигляд у прохід не йде.
-    const read = admitViews(ctx, [s], why)
-    if (read.length === 0) continue
-    const group = groups.get(s.form.object) ?? []
-    group.push(...read)
-    groups.set(s.form.object, group)
-  }
-  return Promise.all(
-    [...groups].map(
-      ([o, reads]) =>
-        singleFlight(ctx, o, reads, { visibleOnly: false, why }).done
-    )
-  ).then(() => undefined)
 }

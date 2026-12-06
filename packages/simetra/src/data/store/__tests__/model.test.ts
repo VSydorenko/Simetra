@@ -271,6 +271,22 @@ const without = (list: readonly string[], x: string) =>
 const withOne = (list: readonly string[], x: string) =>
   list.includes(x) ? list : [...list, x]
 
+/**
+ * Еталон звуження (Р-B62-1), незалежний від `rightsFactsOf`: факти об'єкта
+ * моделі — його рядки `read` (`any` і `own`), множина скоупів (вид один на
+ * обидва об'єкти) і користувач. Звужено, коли вони різні.
+ */
+const narrowedBy = (a: Grant, b: Grant, object: ObjectName): boolean => {
+  const mine = (g: Grant) =>
+    JSON.stringify([
+      g.user,
+      [...g.members].sort(),
+      g.reads.filter((x) => x.startsWith(`${LABELS[object]}\u0000`)).sort(),
+      g.extra.filter((x) => x.startsWith(`${LABELS[object]}\u0000`)).sort(),
+    ])
+  return mine(a) !== mine(b)
+}
+
 /** How the model answers a `rights` step. */
 type RightsHow =
   "lose" | "regain" | "narrow" | "same" | "fail" | "hold" | "user"
@@ -1463,6 +1479,12 @@ async function runModelOn(
   // Ключ, який сховав `hide`: значення — лише з читання, що почалось після
   // нього, а рядки ТЧ власника — лише з читання ТЧ.
   const hideBarrier = new Map<string, number>()
+  // Об'єкт, якого звузила заміна знімка: мить застосування (довжина журналу).
+  const narrowBarrier = new Map<ObjectName, number>()
+  // Застосований знімок, з яким еталон порівнює наступний, і мить початку
+  // останнього проходу заміни (довжина журналу).
+  let appliedGrant: Grant | undefined
+  let passStart = 0
   // Вигляд ТЧ (SPECS[4]) утримано `preload` цього кроку: спостереження, як
   // і слухач, вимагає перечитування після `hide` власника.
   let preloadedSection = false
@@ -1750,6 +1772,7 @@ async function runModelOn(
   // Сховище на мить перед проходом заміни (запис між доставкою знімка й
   // застосуванням теж судиться): за цими скоупами прохід судить пари.
   inspect.watchRightsPass(() => {
+    passStart = fake.log.length
     capturedScopes = new Map()
     for (const object of [TASK, ORG]) {
       const o = objectOf(object)
@@ -1777,6 +1800,15 @@ async function runModelOn(
       for (const scope of SCOPES)
         if (grantDenies(g, object, scope))
           rightsBarrier.set(pairKey(object, scope), at)
+    // Звужений об'єкт: значення — лише з читання, що надійшло на сервер після
+    // заміни (Р-B62-2, Р-B62-3). Перший знімок порівняти нема з чим.
+    // Бар'єр — мить початку проходу: перечитування, яке прохід сам запустив,
+    // уже після звуження.
+    if (!first && appliedGrant !== undefined)
+      for (const object of [TASK, ORG])
+        if (narrowedBy(appliedGrant, g, object))
+          narrowBarrier.set(object, passStart)
+    appliedGrant = g
     for (const [key, scope] of capturedScopes) {
       const [object] = key.split("\u0000") as [ObjectName]
       // Прохід прибирає збережені пари, які знімок забороняє: їхні сигнали
@@ -1867,6 +1899,14 @@ async function runModelOn(
     if (row.hidden === true && fields.length > 0)
       fail(label, `${at}: hidden with values`)
     if (fields.length === 0) return
+    const narrowed = narrowBarrier.get(object)
+    if (
+      narrowed !== undefined &&
+      !deliveredSince(object, row.key, narrowed) &&
+      (runDeliveredAt.get(`${id(object, row.key)}\u0000${row.version}`) ?? -1) <
+        narrowed
+    )
+      fail(label, `${at}: shown after a narrowing without a later read`)
     const hidden = hideBarrier.get(id(object, row.key))
     if (hidden !== undefined && !deliveredSince(object, row.key, hidden))
       fail(
@@ -6243,12 +6283,13 @@ const SIGNAL_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
   "scheduler-fires-hidden": 17,
 }
 
-// Насіння прогонів зі знімком прав, коли насіння 1 не знаходить дефекту: заміна,
-// що змінює зріз фактів об'єкта, ховає рядки забороненої пари, яких прохід за
-// різницею не прибрав (Р-B62-2), тож дефект видно лише на заміні, що зрізу
-// об'єкта не змінює.
+// Насіння прогонів зі знімком прав, коли насіння 1 не знаходить дефекту: прохід
+// звуження (Р-B62-2, Р-B62-4) ховає рядки забороненої пари, яких прохід пар не
+// прибрав, тож дефект видно лише на заміні чи першому знімку, що зрізу об'єкта
+// не змінює чи його не звужує.
 const RIGHTS_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
   "rights-pass-by-diff": 16,
+  "rights-first-no-pass": 24,
 }
 
 // Дефекти правила втрати доступу (B5b-2): їх ловлять прогони зі знімком прав.

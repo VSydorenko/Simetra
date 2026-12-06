@@ -14,7 +14,6 @@ import {
   canSubscribe,
   deniesSomePair,
   readAllowed,
-  readNarrowed,
   rightsFactsOf,
 } from "../rights"
 
@@ -434,66 +433,6 @@ describe("readAllowed: неявне читання контейнера", () => 
     expect(readAllowed(snapshot, { scope: ZERO_UUID }, unscoped())).toBe(
       expected
     )
-  })
-})
-
-// І15: зниклий запис `heldContainers` при дозволеній парі — звуження: рядок
-// того контейнера база більше не дає, хоч пара лишається.
-describe("readNarrowed: контейнери", () => {
-  it.each<[string, RightsSnapshot, RightsSnapshot, boolean]>([
-    [
-      "контейнер змінився в тому самому скоупі",
-      holder([held()]),
-      holder([held({ container: CONTAINER_2 })]),
-      true,
-    ],
-    [
-      "контейнер зник, пару тримає рядок read",
-      holder([held(), held({ container: CONTAINER_2 })], [row()]),
-      holder([held({ container: CONTAINER_2 })], [row()]),
-      true,
-    ],
-    // Рядки інших контейнерів, прочитані за правом скоупу, база більше не
-    // дає, а пару тримає контейнер.
-    [
-      "зник рядок read, пару тримає контейнер",
-      holder([held()], [row()]),
-      holder([held()]),
-      true,
-    ],
-    [
-      "контейнер зник разом з парою",
-      holder([held()]),
-      holder([], [], []),
-      false,
-    ],
-    ["контейнер лишився", holder([held()]), holder([held()]), false],
-    [
-      "контейнер додано",
-      holder([held()]),
-      holder([held(), held({ container: CONTAINER_2 })]),
-      false,
-    ],
-    [
-      "зник контейнер іншого об'єкта",
-      holder([held(), held({ object: "x" })]),
-      holder([held()]),
-      false,
-    ],
-  ])("скоуплений: %s", (_name, prev, next, expected) => {
-    expect(readNarrowed(prev, next, scoped())).toBe(expected)
-  })
-
-  it("нескоуплений: зниклий контейнер — звуження", () => {
-    const one = held({ scope: null })
-    const two = held({ container: CONTAINER_2, scope: null })
-    expect(
-      readNarrowed(
-        holder([one, two], [], []),
-        holder([two], [], []),
-        unscoped()
-      )
-    ).toBe(true)
   })
 })
 
