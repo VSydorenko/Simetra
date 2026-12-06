@@ -243,15 +243,15 @@ describe("numbering with the rights functions", () => {
   // Спільні функції пишуть реєстр і лічильник від власника: жодна роль запиту
   // чи команд не кличе їх напряму й не може створити тригер, що їх називає
   // (створення тригера вимагає `EXECUTE` функції)
-  const switchTo = (name: "command" | "request") =>
+  const roleOf = (name: "command" | "request") =>
     name === "command"
-      ? tx.client().query(`SET LOCAL ROLE ${PLATFORM_ROLES.command}`)
-      : tx
-          .client()
-          .query(`SET LOCAL ROLE ${PROVIDER_API_ROLES[testProvider()].user}`)
+      ? PLATFORM_ROLES.command
+      : PROVIDER_API_ROLES[testProvider()].user
+  const switchTo = (name: "command" | "request") =>
+    tx.client().query(`SET LOCAL ROLE ${roleOf(name)}`)
   describe.each(["command", "request"] as const)("the %s role", (name) => {
     it.each(["number_assign", "number_registry"])(
-      "cannot call simetra.%s and cannot create a trigger that names it",
+      "cannot call simetra.%s",
       async (fn) => {
         const client = tx.client()
         await client.query("SAVEPOINT roles")
@@ -260,14 +260,38 @@ describe("numbering with the rights functions", () => {
           expect(await attempt(client, `SELECT simetra.${fn}()`)).toMatchObject(
             {
               code: "42501",
+              message: `permission denied for function ${fn}`,
             }
           )
+        } finally {
+          await client.query("ROLLBACK TO SAVEPOINT roles")
+        }
+      }
+    )
+
+    // Роль має право `TRIGGER` на таблицю (її створив власник і дав це право),
+    // тож відмову дає саме `EXECUTE` функції, а не право на таблицю, яке
+    // перевіряється раніше
+    it.each(["number_assign", "number_registry"])(
+      "cannot create a trigger on a table it may trigger that names simetra.%s",
+      async (fn) => {
+        const client = tx.client()
+        await client.query("SAVEPOINT roles")
+        try {
+          await client.query("CREATE TABLE public.forged_target (id integer)")
+          await client.query(
+            `GRANT TRIGGER ON public.forged_target TO ${roleOf(name)}`
+          )
+          await switchTo(name)
           expect(
             await attempt(
               client,
-              `CREATE TRIGGER forged AFTER INSERT ON public.client FOR EACH ROW EXECUTE FUNCTION simetra.${fn}()`
+              `CREATE TRIGGER forged AFTER INSERT ON forged_target FOR EACH ROW EXECUTE FUNCTION simetra.${fn}()`
             )
-          ).toMatchObject({ code: "42501" })
+          ).toMatchObject({
+            code: "42501",
+            message: `permission denied for function simetra.${fn}`,
+          })
         } finally {
           await client.query("ROLLBACK TO SAVEPOINT roles")
         }
