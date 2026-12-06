@@ -86,7 +86,9 @@ export interface ReceiverContext {
   readonly filterCollator: Intl.Collator
   /**
    * A channel joined (with or without `recovered`): its object joins the
-   * rejoin wave; a rights channel joins it without an object.
+   * rejoin wave. A rights channel joins it without an object, and only on
+   * its first join; a repeated join without `recovered` requires the rights
+   * snapshot instead, and one with `recovered` does nothing.
    */
   joinWave(object?: ObjectName): void
   /**
