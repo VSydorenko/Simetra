@@ -761,8 +761,17 @@ export function addRequirement(
     } else if (stands.kind === "composition-unconfirmed") {
       merged = { ...stands, since }
     } else if (stands.kind === "rights-unconfirmed") {
-      // Нове осідання кореня — нова вимога запису: свій строк і повний бюджет.
-      merged = { ...requirement, since }
+      // Нова постановка — повний бюджет нової, а строк — раніший із двох:
+      // під потоком сигналів прав строк нової вимоги відсував би читання
+      // знімка (Р-B62-7). Осідання кореня має `due = now`, тож бере його.
+      const dues = [stands.due, requirement.due].filter(
+        (due): due is number => due !== undefined
+      )
+      merged = {
+        ...requirement,
+        since,
+        due: dues.length === 0 ? undefined : Math.min(...dues),
+      }
     }
   }
   return withRevision(state, {

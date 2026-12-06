@@ -806,6 +806,27 @@ describe("TargetState: вимоги, видимість, ревізія", () => 
     expect(s.requirements).toEqual([ownerHeader(2, 2)])
   })
 
+  it("знімок прав: злиття бере раніший строк і бюджет нової вимоги (Р-B62-7)", () => {
+    const rights = (since: number, due: number | undefined, attempt = 0) =>
+      ({ kind: "rights-unconfirmed", since, due, attempt }) as const
+    // Потік сигналів: строк не відсувається пізнішою вимогою.
+    expect(withReqs(rights(5, 1000), rights(6, 1800)).requirements).toEqual([
+      rights(6, 1000),
+    ])
+    // Раніший строк нової вимоги перемагає (осідання кореня — `due = now`).
+    expect(withReqs(rights(5, 1800), rights(6, 1000)).requirements).toEqual([
+      rights(6, 1000),
+    ])
+    // Бюджет — нової: повтор стоячої не переживає нової постановки.
+    expect(withReqs(rights(5, 900, 3), rights(6, 1800)).requirements).toEqual([
+      rights(6, 900),
+    ])
+    // Стояча без строку (бюджет вичерпано) — строк нової.
+    expect(
+      withReqs(rights(5, undefined, 4), rights(6, 1800)).requirements
+    ).toEqual([rights(6, 1800)])
+  })
+
   it("злиття бар'єра й шапки лишає бар'єр: завантаження не знімає, перечитування знімає", () => {
     for (const order of [
       [behind(5, true), behind(6, false)],

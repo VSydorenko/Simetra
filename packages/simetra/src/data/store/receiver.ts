@@ -56,6 +56,12 @@ export const QUIET_MS = 50
 export const MAX_BATCH_MS = 2000
 /** Джитер приєднання: одна хвиля перечитує свої об'єкти за строком у цьому вікні. */
 export const REJOIN_JITTER_MS = 2000
+/**
+ * The jitter window of a rights signal (P4-B spec §9.3): the snapshot read it
+ * requires is due at a uniform moment in `[0, RIGHTS_JITTER_MS)` after the
+ * signal, so one rights change does not make every tab read at once.
+ */
+export const RIGHTS_JITTER_MS = 2000
 /** Вікно дедуплікації: стільки останніх `id` повідомлень. */
 export const SEEN_SIGNALS_MAX = 4096
 

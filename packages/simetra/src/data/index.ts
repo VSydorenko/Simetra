@@ -14,6 +14,7 @@ export {
   type SnapshotMeta,
 } from "./runtime/runtime"
 export { createRuntimeHolder, type RuntimeHolder } from "./runtime/holder"
+export { RIGHTS_JITTER_MS } from "./store/receiver"
 export type { CreateOptions, UpdateOptions } from "./store/overlay"
 export type {
   CoreSnapshot,
