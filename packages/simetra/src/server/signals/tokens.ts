@@ -102,12 +102,11 @@ const MATURE_AFTER = 65 * MINUTE
 // Найдовший TTL токена (15 хв) плюс запас: токен, підписаний перед
 // відставкою ключа, перевіряється до кінця свого строку.
 const JWKS_GRACE = 20 * MINUTE
-// Строки токенів — публічна межа: e2e приймання виводить з них вікна, а не
-// копіює числа.
-export const SIGNAL_TOKEN_TTLS = {
+/** Lifetimes in milliseconds of the signal connection and channel tokens. */
+export const SIGNAL_TOKEN_TTLS = Object.freeze({
   connection: 15 * MINUTE,
   channel: 5 * MINUTE,
-} as const
+} as const)
 
 const ED25519 = { name: "Ed25519" } as const
 
