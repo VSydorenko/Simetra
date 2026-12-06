@@ -419,7 +419,7 @@ describe("the core over the batcher", () => {
     expect(handle.getSnapshot()).toMatchObject({ isStale: true })
   })
 
-  // Пізня відмова (Р-SK1-6): шлюз дав дозвіл, частина пішла з `dispatch`, а
+  // Пізня відмова (Додаток Б спеки ядра, «Спільне»): шлюз дав дозвіл, частина пішла з `dispatch`, а
   // об'єкт став несумісним до відправки — той самий предикат шлюзу на
   // скиданні збирача відмовляє їй без запиту.
   it("a part admitted before its object turns stale-client, still in the batcher: refused at the flush without a request", async () => {
