@@ -5,8 +5,8 @@ import {
   type DataTransport,
   type WireCommandError,
 } from "simetra/model"
-import { failed, ok } from "../../data/__tests__/support"
-import type { FakeSource } from "../../data/store/testing/fake-source"
+import { failed, ok } from "../../__tests__/support"
+import type { FakeSource } from "./fake-source"
 
 /*
  * Міст транспорту рантайму до фейкового сервера ядра для тестів хостів:

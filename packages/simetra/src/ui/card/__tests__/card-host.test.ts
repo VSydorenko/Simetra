@@ -11,13 +11,10 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog, SourceAdapter } from "simetra/model"
 import { DataRuntimeProvider, useRow } from "simetra/data/react"
-import { SUBJECT, clientCatalog, failed } from "../../../data/__tests__/support"
+import { failed } from "../../../data/__tests__/support"
 import { runtimeHandleOf } from "../../../data/runtime/handle"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
-import {
-  createDataRuntime,
-  type DataRuntime,
-} from "../../../data/runtime/runtime"
+import type { DataRuntime } from "../../../data/runtime/runtime"
 import { JOURNAL_MAX } from "../../../data/store/overlay"
 import {
   OBJECTS,
@@ -33,7 +30,11 @@ import {
   createFakeSource,
   type FakeSource,
 } from "../../../data/store/testing/fake-source"
-import { serverTransport, staleKernel } from "../../__tests__/server-transport"
+import { staleKernel } from "../../../data/store/testing/server-transport"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../../data/store/testing/test-runtime"
 import { CatalogProvider } from "../../catalog"
 import { MESSAGES, type MessageKey } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
@@ -60,24 +61,21 @@ const flush = () => act(async () => void (await settle()))
 
 function makeRuntime(
   fake: FakeSource,
-  wire: ReturnType<typeof serverTransport>,
-  adapter: (fake: FakeSource) => SourceAdapter = (f) => f.adapter,
+  adapter?: (fake: FakeSource) => SourceAdapter,
   objects: ClientCatalog["objects"] = OBJECTS
 ) {
-  const catalog: ClientCatalog = { ...clientCatalog(), objects: [...objects] }
-  const runtime = createDataRuntime({
-    catalog,
-    transport: wire.transport,
-    subject: SUBJECT,
-    log: () => {},
-    sources: {
-      override: Object.fromEntries(
-        objects.map((o) => [`${o.kind}.${o.name}`, () => adapter(fake)])
-      ),
-    },
+  const made = createTestRuntime({
+    fake,
+    catalog: testCatalog(objects),
+    ...(adapter === undefined ? {} : { adapter }),
   })
-  runtimes.push(runtime)
-  return { runtime, catalog, core: runtimeHandleOf(runtime).core }
+  runtimes.push(made.runtime)
+  return {
+    runtime: made.runtime,
+    catalog: made.catalog,
+    wire: made.wire,
+    core: runtimeHandleOf(made.runtime).core,
+  }
 }
 
 async function opened(
@@ -96,10 +94,8 @@ async function opened(
   seed(fake, 1, 1)
   if (options.lines !== undefined)
     fake.setLines(TASK, K, "lines", options.lines)
-  const wire = serverTransport(fake)
-  const { runtime, catalog, core } = makeRuntime(
+  const { runtime, catalog, core, wire } = makeRuntime(
     fake,
-    wire,
     options.adapter,
     objects
   )
@@ -891,7 +887,7 @@ describe("useCardDraft — закриття, сховування, несумі�
     expect(security.getAttribute("data-reason")).toBe("signed-out")
     expect(button(o.c, "action.reloadPage")).toBeDefined()
     // Новий рантайм з тим самим рядком: чернетки вже немає.
-    const next = makeRuntime(o.fake, serverTransport(o.fake))
+    const next = makeRuntime(o.fake)
     act(() => o.holder.replace(next.runtime))
     await flush()
     expect(input(o.c, "title")?.value).toBe("t1")
@@ -988,8 +984,7 @@ function otherRuntime() {
   // Дві правки: версія B вища за версію A навіть після власного запису A.
   fake.edit(TASK, K, { title: "b-0" })
   fake.edit(TASK, K, { title: "b-title" })
-  const wire = serverTransport(fake)
-  return { fake, wire, ...makeRuntime(fake, wire) }
+  return { fake, ...makeRuntime(fake) }
 }
 
 // Чернетка належить парі (рантайм, рядок): пряма заміна рантайму (інший

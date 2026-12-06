@@ -11,40 +11,32 @@ import { createElement, type ReactElement } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
 import type { ClientCatalog } from "simetra/model"
 import { NavigationProvider } from "simetra/ui"
-import { SUBJECT, clientCatalog } from "../../data/__tests__/support"
 import { runtimeHandleOf } from "../../data/runtime/handle"
 import {
   createRuntimeHolder,
   type RuntimeHolder,
 } from "../../data/runtime/holder"
-import {
-  OBJECTS,
-  ORG,
-  TASK,
-  seed,
-} from "../../data/store/__tests__/core-support"
+import { OBJECTS, seed } from "../../data/store/__tests__/core-support"
 import { createFakeSource } from "../../data/store/testing/fake-source"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../data/store/testing/test-runtime"
 import { simetraApp, type SimetraApp } from "../app"
 import type { SimetraRouterContext } from "../context"
 import { routerNavigation } from "../navigation"
 
-export const catalog: ClientCatalog = {
-  ...clientCatalog(),
-  objects: [...OBJECTS],
-}
+export const catalog: ClientCatalog = testCatalog(OBJECTS)
 
 /** An app and a runtime over the fake server. */
 export function harness() {
   const app = simetraApp(catalog)
   const fake = createFakeSource({ objects: OBJECTS })
   seed(fake, 1, 3)
-  const runtime = app.createRuntime({
-    transport: () => Promise.reject(new Error("unused")),
-    subject: SUBJECT,
-    log: () => {},
-    sources: {
-      override: { [TASK]: () => fake.adapter, [ORG]: () => fake.adapter },
-    },
+  const { runtime } = createTestRuntime({
+    fake,
+    catalog,
+    create: (options) => app.createRuntime(options),
   })
   return {
     app,

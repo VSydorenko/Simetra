@@ -5,16 +5,12 @@ import { join } from "node:path"
 import { Profiler, createElement, type ReactNode } from "react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog } from "simetra/model"
-import { SUBJECT, clientCatalog } from "../../../data/__tests__/support"
 import { runtimeHandleOf } from "../../../data/runtime/handle"
 import {
   createRuntimeHolder,
   type RuntimeHolder,
 } from "../../../data/runtime/holder"
-import {
-  createDataRuntime,
-  type DataRuntime,
-} from "../../../data/runtime/runtime"
+import type { DataRuntime } from "../../../data/runtime/runtime"
 import {
   OBJECTS,
   ORG,
@@ -38,7 +34,11 @@ import { LIST_HEIGHT, ROW_HEIGHT } from "../geometry"
 import { ListHost, ListRow, edgeLoader } from "../list-host"
 import { displayState } from "../state-cell"
 import { VirtualList } from "../virtual-list"
-import { serverTransport, staleKernel } from "../../__tests__/server-transport"
+import { staleKernel } from "../../../data/store/testing/server-transport"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../../data/store/testing/test-runtime"
 import { headerColumns } from "../../fields"
 import { catalogIndex } from "simetra/model"
 
@@ -92,27 +92,20 @@ function makeRuntime(
 ) {
   const objects = options.objects ?? OBJECTS
   const fake = createFakeSource({ objects })
-  const wire = serverTransport(fake)
-  const catalog: ClientCatalog = { ...clientCatalog(), objects: [...objects] }
-  const runtime = createDataRuntime({
-    catalog,
-    transport: wire.transport,
-    subject: SUBJECT,
-    log: () => {},
-    sources: {
-      override: { [TASK]: () => fake.adapter, [ORG]: () => fake.adapter },
-    },
+  const made = createTestRuntime({
+    fake,
+    catalog: testCatalog(objects),
     ...(options.windowPage === undefined
       ? {}
       : { limits: { windowPage: options.windowPage } }),
   })
-  runtimes.push(runtime)
+  runtimes.push(made.runtime)
   return {
     fake,
-    wire,
-    runtime,
-    catalog,
-    core: runtimeHandleOf(runtime).core,
+    wire: made.wire,
+    runtime: made.runtime,
+    catalog: made.catalog,
+    core: runtimeHandleOf(made.runtime).core,
   }
 }
 
