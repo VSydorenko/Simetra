@@ -1266,9 +1266,9 @@ export function createCore(options: {
     beforeFirst.clear()
     if (!defects.has("rights-no-barrier"))
       session.epochs.setBarrier(barrierOf(next))
-    // Сповіщення — на flush `commit` гідратації, поза ним.
+    // Сповіщення — на flush `commit` гідратації, поза ним; той самий flush
+    // будує план каналів приймача з цього знімка (`touch`).
     rightsChanged = true
-    receiver?.snapshotReplaced()
   }
 
   // Зняття винятку R (§6.2 правило 4): застосована відповідь частини
