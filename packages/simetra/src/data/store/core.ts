@@ -3002,9 +3002,15 @@ export function createCore(options: {
     },
     can(action, object, canOptions = {}) {
       const { entry } = objectOf(object)
-      // Виняток R (§6.2 правило 4) — той самий реєстр, що й бар'єр.
+      // Виняток R (§6.2 правило 4) — той самий реєстр, що й бар'єр; лише
+      // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).
       const { scope } = canOptions
-      if (scope !== undefined && scope !== null && rootExceptions.has(scope))
+      if (
+        entry.scopeKindId !== undefined &&
+        scope !== undefined &&
+        scope !== null &&
+        rootExceptions.has(scope)
+      )
         return "unknown"
       return coarseCan(rights?.snapshot, action, entry, canOptions)
     },

@@ -2252,6 +2252,25 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     expect(calls).toBe(2)
   })
 
+  it("can of an unscoped object ignores the scope R of the window", async () => {
+    // Нескоуплений об'єкт скоуп не читає (`CanOptions.scope`): виняток R
+    // його відповіді не змінює.
+    const note: CatalogEntry = {
+      ...taskR,
+      id: "00000000-0000-4000-8000-0000000000d1",
+      name: "Note",
+      kindLabel: "note",
+      table: { schema: "public", name: "note" },
+      scopeKindId: undefined,
+      scopeColumn: undefined,
+    }
+    const h = await opened(taskR, [note])
+    h.fake.holdRights = true
+    const r = await createRoot(h)
+    expect(h.core.can("read", ORG, { scope: r })).toBe("unknown")
+    expect(h.core.can("read", "Catalog.Note", { scope: r })).toBe(false)
+  })
+
   it("a snapshot after the settle that carries R keeps its rows", async () => {
     const h = await opened()
     const { r, child } = await staleBeforeSettle(h, scopes(S, T))
