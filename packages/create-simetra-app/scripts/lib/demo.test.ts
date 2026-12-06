@@ -3,6 +3,7 @@ import {
   DEMO_DATABASE,
   DEMO_MARK,
   busyMessage,
+  readyMark,
   demoStack,
   demoState,
   demoStep,
@@ -21,12 +22,26 @@ const SECRETS = {
 describe("demoState", () => {
   it.each<[{ comment: string | null } | undefined, DemoState]>([
     [undefined, "absent"],
-    [{ comment: DEMO_MARK.ready }, "ready"],
+    [{ comment: readyMark() }, "ready"],
     [{ comment: DEMO_MARK.incomplete }, "incomplete"],
+    // Власна застаріла база: стара гола мітка, інший хеш, інша версія засіву
+    [{ comment: "simetra-demo:ready" }, "stale"],
+    [{ comment: readyMark("other-hash") }, "stale"],
+    [{ comment: readyMark(undefined, "0") }, "stale"],
+    [{ comment: "simetra-demo:ready:" }, "stale"],
     [{ comment: null }, "foreign"],
     [{ comment: "someone else's database" }, "foreign"],
+    // Лише початок рядка мітки — ще не мітка демо: чужу базу не чіпаємо
+    [{ comment: "simetra-demo:readyX" }, "foreign"],
   ])("%j → %s", (row, state) => {
     expect(demoState(row)).toBe(state)
+  })
+
+  it("the ready mark carries the catalog hash and the seed version", () => {
+    expect(readyMark("h", "7")).toBe("simetra-demo:ready:h:7")
+    expect(
+      demoState({ comment: readyMark("h", "7") }, "simetra-demo:ready:h:7")
+    ).toBe("ready")
   })
 })
 
@@ -35,9 +50,11 @@ describe("demoStep", () => {
     ["up", "absent", "create"],
     ["up", "incomplete", "recreate"],
     ["up", "ready", "reuse"],
+    ["up", "stale", "recreate"],
     ["drop", "absent", "nothing"],
     ["drop", "incomplete", "drop"],
     ["drop", "ready", "drop"],
+    ["drop", "stale", "drop"],
   ])("%s on %s → %s", (command, state, step) => {
     expect(demoStep(command, state)).toBe(step)
   })

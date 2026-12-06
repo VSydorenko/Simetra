@@ -10,6 +10,7 @@
     "test": "vitest run",
     "demo": "node scripts/demo.mts",
     "demo:drop": "node scripts/demo.mts drop",
+    "demo:rights": "node scripts/demo.mts rights",
     "test:build": "vitest run --config vitest.build.config.ts",
     "e2e": "playwright test --config e2e/playwright.config.ts",
     "e2e:gate": "node e2e/playwright-gate.mjs",

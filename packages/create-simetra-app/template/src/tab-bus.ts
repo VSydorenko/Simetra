@@ -4,7 +4,8 @@
 // виходу, тому чужа подія за іншого суб'єкта ігнорується).
 import type { RuntimeHolder } from "simetra/data"
 
-const CHANNEL_NAME = "simetra-session"
+/** Ім'я `BroadcastChannel` шини: e2e слухає ту саму шину, що й host. */
+export const TAB_BUS_CHANNEL = "simetra-session"
 
 /** Те, що шина бере від `BroadcastChannel`: інакше її не перевірити без браузера. */
 export interface TabChannel {
@@ -32,7 +33,7 @@ export interface TabBusOptions {
 function defaultChannel(): TabChannel | undefined {
   return typeof BroadcastChannel === "undefined"
     ? undefined
-    : (new BroadcastChannel(CHANNEL_NAME) as unknown as TabChannel)
+    : (new BroadcastChannel(TAB_BUS_CHANNEL) as unknown as TabChannel)
 }
 
 /** Подія рівно такої форми: інша форма — не наша подія. */

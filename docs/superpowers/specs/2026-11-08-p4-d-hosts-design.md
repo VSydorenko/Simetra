@@ -112,7 +112,7 @@ chromium/webkit × production/dev і стиснення відповідей (§
 
 | Файл (у `template/`) | Роль |
 | --- | --- |
-| `simetra.config.ts`, `metadata/` | проєкт профілю `postgres`; довідники `Client` (стандартні `description` і `code` за налаштуваннями виду, `country: Ref → Country`, ТЧ `contacts` з `name` і `phone`) і `Country` (стандартні `description` і `code`); індекс `description` дає реєстр виду (B1d); роль з `extent: "own"` над `Client` наявною моделлю прав (носій власності — посилання `owner` на каталог користувачів профілю), тож два користувачі бачать різні рядки `Client` і e2e доводить ізоляцію значень між суб'єктами (§8.3) |
+| `simetra.config.ts`, `metadata/` | проєкт профілю `postgres`; довідники `Client` (стандартні `description` і `code` за налаштуваннями виду, `country: Ref → Country`, ТЧ `contacts` з `name` і `phone`) і `Country` (стандартні `description` і `code`); індекс `description` дає реєстр виду (B1d); роль з `extent: "own"` над `Client` наявною моделлю прав (носій власності — посилання `owner` на каталог користувачів профілю), тож два користувачі бачать різні рядки `Client` і e2e доводить ізоляцію значень між суб'єктами (§8.3). Ролі демо: `ClientOwner` (`everyUser`, `own`), `ClientReader` (глобальна, відкличне читання `Client` і `Country` з обсягом `any`) і `Administrator` (глобальна, `fullAccess`; актор команди прав); усі три — демо-засів, `strip-demo` їх прибирає |
 | `generated/` | `runtime-catalog.json`, `client-catalog.json`, браузерний каталог і файл типів імен коду ([модель інтерфейсу](2026-11-26-ui-model-design.md) §5.2) з `compile --out`; комітяться, тест свіжості |
 | `src/server/runtime.ts` | **зв'язування рантайму**: пул `simetra_runtime` на рівні модуля (Рт17) з DSN `SIMETRA_RUNTIME_DATABASE_URL`, `createCommandRuntime({ database: fromPgPool(pool), catalog, defer })`, `createDataHandler` |
 | `src/server/auth-db.ts` | пул Better Auth з DSN `SIMETRA_AUTH_DATABASE_URL` (роль `simetra_auth`, власник схеми `better_auth`) |
@@ -655,7 +655,7 @@ DOM і журнал Server Function з точним результатом). З�
   залежностями, матриця `chromium`/`webkit` × `production`/`dev`, той самий
   фільтр шляхів і агрегатор, що й job `oracle` B3-10, і ті самі захисти від
   хибно-зеленого: маніфест id тестів на ногу, `playwright-gate` (`skipped`,
-  `flaky`, `interrupted` — червоні), перевірка піна. Шлях шаблону — у
+  `flaky`, `interrupted` — червоні), перевірка піна. `playwright-gate` (`checkReport` у `e2e/playwright-gate.mjs`) вимагає іменовані файли специфікацій із мінімальною кількістю тестів (зокрема `acceptance.spec.ts`): перейменований, пропущений чи порожній файл — відмова гейту. Шлях шаблону — у
   переліку `oracle-paths`. Час ноги план записує сюди.
 
 ## 9. Інваріанти зрізу

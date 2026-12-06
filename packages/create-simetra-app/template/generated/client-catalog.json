@@ -1,13 +1,27 @@
 {
   "format": 1,
-  "snapshotHash": "3632bd55bda9399ead560a9a5c38d2b9df718da99f111bef6eebd830ccf235cb",
+  "snapshotHash": "ab52b5d9733fd3737fcdf23a81ffa5b3841b12a0df34167815154a54c2b1ba75",
   "provider": "postgres",
   "rightsSnapshot": true,
   "roles": [
     {
+      "id": "91ea1aa1-5426-4001-aede-629eafe32797",
+      "name": "Administrator",
+      "level": "global",
+      "assignable": true,
+      "fullAccess": true
+    },
+    {
       "id": "5002ab4a-3df5-41a9-a293-f577a29e9843",
       "name": "ClientOwner",
       "level": "everyUser",
+      "assignable": true,
+      "fullAccess": false
+    },
+    {
+      "id": "d5854996-3f68-4e32-828d-da650c176f76",
+      "name": "ClientReader",
+      "level": "global",
       "assignable": true,
       "fullAccess": false
     }

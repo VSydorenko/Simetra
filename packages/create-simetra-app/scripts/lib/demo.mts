@@ -12,14 +12,19 @@ import {
   stackUrl,
   withStackLock,
 } from "../../../../scripts/db-stack.mjs"
+import pg from "pg"
+import {
+  createCommandRuntime,
+  fromPgPool,
+  type CommandRuntime,
+} from "simetra/server"
 import { assertLocalHost } from "../../../designer/src/testing/development"
 import { createDevUser } from "../../template/scripts/dev-user.mjs"
-import { seed } from "../../template/scripts/seed.mjs"
+import runtimeCatalog from "../../template/generated/runtime-catalog.json" with { type: "json" }
 import {
   appDsns,
   appServerEnv,
   buildTemplate,
-  insertOwnClients,
   prepareDatabase,
   startServer,
   stopServer,
@@ -28,6 +33,15 @@ import {
   withDatabase,
   type AppDsns,
 } from "./app-database.mts"
+import {
+  SEED_VERSION,
+  databasePorts,
+  grantRole,
+  revokeRole,
+  seedStand,
+  type SeedAdmin,
+  type SeedUser,
+} from "./seed.mts"
 import {
   generateSigningKeys,
   removeSignalsContainers,
@@ -42,32 +56,83 @@ export const DEMO_ORIGIN = `http://localhost:${DEMO_PORT}`
 
 // Мітка власності — коментар бази: демо видаляє лише базу зі своєю міткою.
 // `incomplete` стоїть від `CREATE DATABASE` до кінця підготовки, тож
-// обірвана підготовка впізнається й готується заново
+// обірвана підготовка впізнається й готується заново. Готова база несе хеш
+// знімка згенерованого каталогу й версію засіву: зміна моделі чи складу
+// робить базу застарілою, і її перестворюють
 export const DEMO_MARK = {
   incomplete: "simetra-demo:incomplete",
-  ready: "simetra-demo:ready",
+  /** The bare prefix: every ready mark of this demo starts with it. */
+  readyPrefix: "simetra-demo:ready",
 } as const
 
-/** `Client` rows of each demo user; Alice's come with the shared `Country` rows. */
-export const DEMO_USERS = [
-  { email: "alice@demo.test", name: "Alice", clients: 250 },
-  { email: "bob@demo.test", name: "Bob", clients: 5 },
-] as const
+/** The ready mark of a database prepared for this catalog and this seed. */
+export const readyMark = (
+  snapshotHash: string = runtimeCatalog.snapshotHash,
+  seedVersion: string = SEED_VERSION
+): string => `${DEMO_MARK.readyPrefix}:${snapshotHash}:${seedVersion}`
+
+/**
+ * Demo users. Everyone has `ClientOwner` (`everyUser`); Rita also gets
+ * `ClientReader` by a command. `Client` rows of each; Alice's come with the
+ * shared `Country` rows.
+ */
+export const DEMO_USERS: readonly (SeedUser & { key: string })[] = [
+  {
+    key: "alice",
+    email: "alice@demo.test",
+    name: "Alice",
+    roles: [],
+    rows: { kind: "shared", count: 250 },
+  },
+  {
+    key: "bob",
+    email: "bob@demo.test",
+    name: "Bob",
+    roles: [],
+    rows: { kind: "own", count: 5, prefix: "B", description: "Bob's client" },
+  },
+  {
+    key: "rita",
+    email: "rita@demo.test",
+    name: "Rita",
+    roles: ["ClientReader"],
+    rows: { kind: "own", count: 5, prefix: "R", description: "Rita's client" },
+  },
+]
+
+/** The rights actor of the demo: holds `Administrator`, runs `demo:rights`. */
+export const DEMO_ADMIN: SeedAdmin = {
+  email: "admin@demo.test",
+  name: "Admin",
+  role: "Administrator",
+}
 
 // Власний Centrifugo демо (Р1 плану D5): мітка й ім'я окремі від контейнерів
 // стека, тож залишок попереднього запуску знімається лише за нею
 export const DEMO_SIGNALS_LABEL = "simetra-demo=signals"
 const DEMO_SIGNALS_NAME = "simetra-demo-signals"
 
-export type DemoState = "absent" | "ready" | "incomplete" | "foreign"
+export type DemoState = "absent" | "ready" | "stale" | "incomplete" | "foreign"
 
-/** State of the demo database from its row (`undefined` — no such database). */
+/**
+ * State of the demo database from its row (`undefined` — no such database).
+ * `stale` — the demo's own ready mark of another catalog or seed (or the old
+ * bare mark): recreated, never `foreign`. A comment that merely starts with
+ * the prefix (`simetra-demo:readyX`) is not the demo's.
+ */
 export function demoState(
-  row: { comment: string | null } | undefined
+  row: { comment: string | null } | undefined,
+  current: string = readyMark()
 ): DemoState {
   if (row === undefined) return "absent"
-  if (row.comment === DEMO_MARK.ready) return "ready"
-  if (row.comment === DEMO_MARK.incomplete) return "incomplete"
+  const { comment } = row
+  if (comment === current) return "ready"
+  if (comment === DEMO_MARK.incomplete) return "incomplete"
+  if (
+    comment === DEMO_MARK.readyPrefix ||
+    comment?.startsWith(`${DEMO_MARK.readyPrefix}:`) === true
+  )
+    return "stale"
   return "foreign"
 }
 
@@ -77,13 +142,13 @@ export type DemoStep = "create" | "recreate" | "reuse" | "drop" | "nothing"
 export function demoStep(command: "up" | "drop", state: DemoState): DemoStep {
   if (state === "foreign")
     throw new Error(
-      `refused: the database "${DEMO_DATABASE}" exists but was not created by the demo (no "${DEMO_MARK.ready}" comment); it is left untouched`
+      `refused: the database "${DEMO_DATABASE}" exists but was not created by the demo (no "${DEMO_MARK.readyPrefix}" comment); it is left untouched`
     )
   if (command === "drop") return state === "absent" ? "nothing" : "drop"
   // База з міткою ready до правила CONNECT лишає PUBLIC CONNECT, доки її не
   // перестворено (`pnpm demo:drop`)
   if (state === "ready") return "reuse"
-  return state === "incomplete" ? "recreate" : "create"
+  return state === "incomplete" || state === "stale" ? "recreate" : "create"
 }
 
 interface Stack {
@@ -168,33 +233,40 @@ async function createDemo(
     created: (client) =>
       client.query(comment(DEMO_MARK.incomplete)).then(() => undefined),
   })
-  const passwords = await setPasswords(dsns, origin, secret)
-  const ids = await withClient(dsns.SIMETRA_SUPERUSER_DATABASE_URL, (client) =>
-    client
-      .query<{ id: string; email: string }>(
-        'SELECT id, email FROM better_auth."user" WHERE email = ANY($1)',
-        [DEMO_USERS.map((u) => u.email)]
-      )
-      .then(
-        (r) => new Map(r.rows.map((row) => [row.email, row.id.toLowerCase()]))
-      )
-  )
-  const [alice, bob] = DEMO_USERS.map((u) => ids.get(u.email)!)
-  // `seed` дає спільний довідник `Country` і рядки Alice; рядки Bob — окремо,
-  // з іншим префіксом коду
-  await withClient(dsns.SIMETRA_OWNER_DATABASE_URL, (client) =>
-    seed(client, { count: DEMO_USERS[0].clients, owner: alice })
-  )
-  await insertOwnClients(dsns.SIMETRA_OWNER_DATABASE_URL, {
-    owner: bob!,
-    count: DEMO_USERS[1].clients,
-    prefix: "B",
-    description: "Bob's client",
+  // Користувачі, права й рядки — одна функція засіву; паролі випадкові, їх
+  // створює вона ж
+  const passwords: Record<string, string> = {}
+  await withRuntime(dsns, async (runtime) => {
+    const result = await seedStand(
+      databasePorts({ dsns, origin, secret, runtime }),
+      { admin: DEMO_ADMIN, users: DEMO_USERS }
+    )
+    passwords[DEMO_ADMIN.email] = result.admin.password
+    for (const [email, user] of result.users) passwords[email] = user.password
   })
   await withClient(stack.maintenanceUrl, (client) =>
-    client.query(comment(DEMO_MARK.ready))
+    client.query(comment(readyMark()))
   )
   return passwords
+}
+
+/** Рантайм від ролі рантайму бази демо; пул закривається на будь-якому виході. */
+async function withRuntime<T>(
+  dsns: AppDsns,
+  fn: (runtime: CommandRuntime) => Promise<T>
+): Promise<T> {
+  const pool = new pg.Pool({
+    connectionString: dsns.SIMETRA_RUNTIME_DATABASE_URL,
+  })
+  try {
+    const runtime = await createCommandRuntime({
+      database: fromPgPool(pool),
+      catalog: runtimeCatalog,
+    })
+    return await fn(runtime)
+  } finally {
+    await pool.end()
+  }
 }
 
 // Пароль випадковий і друкується щоразу (спека П4-D §4.3): повторний запуск
@@ -205,7 +277,7 @@ async function setPasswords(
   secret: string
 ): Promise<Record<string, string>> {
   const passwords: Record<string, string> = {}
-  for (const user of DEMO_USERS) {
+  for (const user of [...DEMO_USERS, DEMO_ADMIN]) {
     const result = await createDevUser({
       dsn: dsns.SIMETRA_AUTH_DATABASE_URL,
       email: user.email,
@@ -266,7 +338,7 @@ export async function demoUp(): Promise<number> {
     const step = demoStep("up", await readState(stack.maintenanceUrl))
     if (step === "recreate") {
       console.log(
-        `demo: the previous setup was interrupted; recreating ${DEMO_DATABASE}`
+        `demo: the previous setup was interrupted or is out of date; recreating ${DEMO_DATABASE}`
       )
       await dropDemo(stack.maintenanceUrl)
     }
@@ -322,10 +394,12 @@ export async function demoUp(): Promise<number> {
       [
         "",
         `Simetra demo: ${DEMO_ORIGIN}`,
-        ...DEMO_USERS.map(
+        ...[...DEMO_USERS, DEMO_ADMIN].map(
           (u) => `  ${u.name}: ${u.email}  password: ${passwords[u.email]}`
         ),
-        "Each user sees only their own clients. Ctrl-C stops the server; `pnpm demo:drop` removes the demo database.",
+        "Alice and Bob see only their own clients; Rita also holds ClientReader and reads all of them; Admin holds Administrator.",
+        "Show the revocation: `pnpm demo:rights revoke rita ClientReader` (and `grant` to give it back).",
+        "Ctrl-C stops the server; `pnpm demo:drop` removes the demo database.",
         "",
       ].join("\n")
     )
@@ -347,4 +421,53 @@ export async function demoDrop(): Promise<void> {
     await dropDemo(stack.maintenanceUrl)
     console.log(`demo: dropped the database ${DEMO_DATABASE}`)
   })
+}
+
+/**
+ * `pnpm demo:rights <grant|revoke> <user> <role>`: grants or revokes a global
+ * role of a demo user by a command of the admin's runtime (the seed's own
+ * functions). `user` is a demo key (`rita`) or an email.
+ */
+export async function demoRights(args: readonly string[]): Promise<void> {
+  const [verb, who, role] = args
+  if ((verb !== "grant" && verb !== "revoke") || !who || !role)
+    throw new Error("usage: pnpm demo:rights <grant|revoke> <user> <role>")
+  const demoUser = DEMO_USERS.find((u) => u.key === who || u.email === who)
+  if (demoUser === undefined)
+    throw new Error(
+      `unknown demo user "${who}" (${DEMO_USERS.map((u) => u.key).join(", ")})`
+    )
+  const stack = stackFromEnvironment()
+  const state = demoState(
+    (
+      await withClient(stack.maintenanceUrl, (client) =>
+        client.query<{ comment: string | null }>(
+          "SELECT pg_catalog.shobj_description(oid, 'pg_database') AS comment FROM pg_catalog.pg_database WHERE datname = $1",
+          [DEMO_DATABASE]
+        )
+      )
+    ).rows[0]
+  )
+  if (state !== "ready")
+    throw new Error(`the demo database is ${state}; run \`pnpm demo\` first`)
+  const ids = await withClient(
+    stack.dsns.SIMETRA_SUPERUSER_DATABASE_URL,
+    async (client) =>
+      new Map(
+        (
+          await client.query<{ id: string; email: string }>(
+            'SELECT id, email FROM better_auth."user" WHERE email = ANY($1)',
+            [[demoUser.email, DEMO_ADMIN.email]]
+          )
+        ).rows.map((r) => [r.email, r.id.toLowerCase()])
+      )
+  )
+  const admin = ids.get(DEMO_ADMIN.email)!
+  const user = ids.get(demoUser.email)!
+  await withRuntime(stack.dsns, (runtime) =>
+    (verb === "grant" ? grantRole : revokeRole)(runtime, admin, user, role)
+  )
+  console.log(
+    `demo: ${verb === "grant" ? "granted" : "revoked"} ${role} ${verb === "grant" ? "to" : "from"} ${demoUser.name}; the open pages catch up through signals`
+  )
 }
