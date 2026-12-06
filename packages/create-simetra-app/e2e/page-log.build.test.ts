@@ -8,6 +8,7 @@ import {
   RIGHTS_REACTION_MS,
   SIGNAL_REACTION_MS,
   boundCondition,
+  epochSwitch,
   parseCentrifugoFrame,
   stateFromReadAfterFrame,
   subscriptionReady,
@@ -407,6 +408,7 @@ describe("boundCondition", () => {
     expect(boundCondition({ frames: [], requests: fresh }, trigger)).toEqual({
       ok: true,
       failures: [],
+      since: T0 + 10_000,
     })
   })
 
@@ -497,6 +499,40 @@ describe("boundCondition", () => {
     const verdict = boundCondition({ frames: [], requests }, trigger)
     expect(verdict.ok).toBe(false)
     expect(verdict.failures.join()).toContain("epoch")
+  })
+
+  it("gives the start of the epoch window: the earliest last read", () => {
+    const requests = [
+      read(T0 + 10_000, [LIST], response(EPOCH_A)),
+      read(T0 + 12_000, [RIGHTS], response(EPOCH_A)),
+    ]
+    expect(boundCondition({ frames: [], requests }, trigger).since).toBe(
+      T0 + 10_000
+    )
+  })
+
+  it("finds a switch after the trigger only inside [since, until]", () => {
+    const connect = (at: number, socket: number) =>
+      frame(at, "sent", JSON.stringify({ id: 1, connect: {} }), socket)
+    const reconnected = {
+      frames: [connect(T0, 1), connect(trigger + 500, 2)],
+      requests: [],
+    }
+    expect(epochSwitch(reconnected, T0 + 10_000, trigger + 1_000)).toContain(
+      "reconnect"
+    )
+    expect(epochSwitch(reconnected, T0 + 10_000, trigger + 100)).toBeUndefined()
+    const newEpoch = {
+      frames: [],
+      requests: [
+        read(T0 + 10_000, [LIST], response(EPOCH_A)),
+        read(trigger + 300, [LIST], response(EPOCH_B)),
+      ],
+    }
+    expect(epochSwitch(newEpoch, T0 + 10_000, trigger + 1_000)).toContain(
+      "epoch"
+    )
+    expect(epochSwitch(newEpoch, T0 + 10_000, trigger + 100)).toBeUndefined()
   })
 
   it("passes on reads of one epoch", () => {

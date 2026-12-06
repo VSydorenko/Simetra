@@ -344,6 +344,11 @@ export interface BoundVerdict {
   ok: boolean
   /** Причини відмови; порожньо при `ok`. */
   failures: string[]
+  /**
+   * Початок вікна епохи: найраніше з останніх читань видів і `rights` до
+   * тригера. Після тригера перемикання з цієї миті перевіряє `epochSwitch`.
+   */
+  since?: number
 }
 
 /**
@@ -391,21 +396,25 @@ export function boundCondition(
         `${key}: last read ${age} ms before the trigger, ${age} + ${reaction} >= ${budget}`
       )
   }
-  if (lastRead.size > 0) {
-    const since = Math.min(...lastRead.values())
-    const epochs = epochSwitch(log, since)
-    if (epochs !== undefined)
-      failures.push(`undetermined: ${epochs} (a random due moment applies)`)
-  }
-  return { ok: failures.length === 0, failures }
+  if (lastRead.size === 0) return { ok: failures.length === 0, failures }
+  const since = Math.min(...lastRead.values())
+  const epochs = epochSwitch(log, since)
+  if (epochs !== undefined)
+    failures.push(`undetermined: ${epochs} (a random due moment applies)`)
+  return { ok: failures.length === 0, failures, since }
 }
 
 /**
- * Ознака перемикання епохи після `since`: повторне `connect` (перше —
+ * Ознака перемикання епохи у `[since, until]`: повторне `connect` (перше —
  * початкове з'єднання сторінки, не перемикання) чи інша епоха рядків у
- * відповідях читань, надісланих від `since`.
+ * відповідях читань, надісланих у цьому вікні. Після тригера — щоб читання
+ * випадкового строку перемикання не зарахувалось реакцією на кадр.
  */
-function epochSwitch(log: PageLog, since: number): string | undefined {
+export function epochSwitch(
+  log: PageLog,
+  since: number,
+  until = Infinity
+): string | undefined {
   const connects = log.frames
     .filter(
       (frame) =>
@@ -414,11 +423,11 @@ function epochSwitch(log: PageLog, since: number): string | undefined {
     )
     .map((frame) => frame.at)
     .sort((a, b) => a - b)
-  if (connects.slice(1).some((at) => at > since))
+  if (connects.slice(1).some((at) => at > since && at <= until))
     return "a reconnect after the last read"
   const epochs = new Set<string>()
   for (const read of dataReads(log)) {
-    if (read.sentAt < since) continue
+    if (read.sentAt < since || read.sentAt > until) continue
     const epoch = parseReadResponse(read.text)?.epoch
     if (epoch !== null && epoch !== undefined) epochs.add(epoch)
   }
