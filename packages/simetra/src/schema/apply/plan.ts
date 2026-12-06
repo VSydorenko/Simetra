@@ -3,7 +3,6 @@ import {
   IDENTITY_TRIGGERS,
   identityParts,
   loadSqlParser,
-  mainTableOf,
   modelFunctions,
   withoutLocations,
   type CompiledModel,
@@ -892,37 +891,6 @@ async function readIdentityTableFacts(
 }
 
 /**
- * Нумерація першим записом, якої платформа ще не генерує (спека промоції
- * §9.2): лічильників немає, тож номер лишиться порожнім. Попередження —
- * лише там, де таблиця з'являється вперше чи переходить у вид промоцією:
- * на вже наявній таблиці воно повторювалося б кожним планом.
- */
-export function numberingNotGenerated(p: {
-  model: CompiledModel
-  live: CatalogModel
-  promotions: readonly PromotionInput[]
-}): EngineDiagnostic[] {
-  const live = new Set(p.live.tables.map((t) => tableKey(t.schema, t.name)))
-  const promoted = new Set(p.promotions.map((i) => i.record.objectId))
-  return p.model.contracts.numbering.flatMap((contract) => {
-    const table = mainTableOf(p.model.physical, contract.objectId)
-    if (!contract.autonumber || table === undefined) return []
-    if (
-      live.has(tableKey(table.schema, table.name)) &&
-      !promoted.has(contract.objectId)
-    )
-      return []
-    const object = p.model.objects.find((o) => o.id === contract.objectId)
-    return [
-      applyDiagnostic("plan.numbering-not-generated", "warning", {
-        object: object?.name ?? contract.objectId,
-        table: `${table.schema}.${table.name}`,
-      }),
-    ]
-  })
-}
-
-/**
  * Конвеєр плану (платформна спека §6.2 п.2–4, §6.6):
  * стан застосування, гейт дрейфу, план від живої цілі до бажаного стану,
  * класи, лінт і дозволи, доказ на жертовній копії тим самим раннером і
@@ -1483,11 +1451,6 @@ export async function buildPlan(
       ...collected.diagnostics,
       ...undeclared,
       ...lockWarnings,
-      ...numberingNotGenerated({
-        model,
-        live: live.extracted.model,
-        promotions: [],
-      }),
       ...checkDiagnostics,
       ...blindWarning(blindFunctions.blind),
       ...proof.diagnostics,
@@ -2102,11 +2065,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
       ...withClone,
       ...collected.diagnostics,
       ...lockWarnings,
-      ...numberingNotGenerated({
-        model: c.model,
-        live: c.live.extracted.model,
-        promotions: [{ record: c.promotion.record, file: c.file }],
-      }),
       ...serviceRoleWarning(serviceAccess),
       ...narrowings,
       ...checkDiagnostics,

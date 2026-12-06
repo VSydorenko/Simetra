@@ -415,7 +415,6 @@ export const COMPILER_RULES = [
   "plan.provider-trigger-undeclared",
   "plan.trigger-function-unseedable",
   "plan.row-version-first",
-  "plan.numbering-not-generated",
   "plan.not-null-violation",
   "plan.backfill-order",
   "plan.backfill-unique",

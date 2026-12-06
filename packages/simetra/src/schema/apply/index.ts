@@ -313,7 +313,6 @@ export {
   hasIdentityTriggers,
   identityTableRefusal,
   identityTriggerLocks,
-  numberingNotGenerated,
   providerTriggerConflicts,
   providerTriggerKey,
   type IdentityTableFacts,

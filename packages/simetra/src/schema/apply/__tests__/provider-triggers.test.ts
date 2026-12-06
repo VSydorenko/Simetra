@@ -1,20 +1,13 @@
 import { describe, expect, it } from "vitest"
-import {
-  compile,
-  loadSqlParser,
-  type CompiledModel,
-  type PromotionRecord,
-} from "simetra/compiler"
-import { catalogFromSnapshot, type CatalogModel } from "simetra/model"
+import { compile, loadSqlParser, type CompiledModel } from "simetra/compiler"
+import { type CatalogModel } from "simetra/model"
 import {
   appliedCatalog,
-  numberingNotGenerated,
   providerTriggerConflicts,
   providerTriggerKey,
 } from "simetra/schema"
 import {
   catalog,
-  document,
   metaFiles,
   project,
   uuid,
@@ -22,8 +15,7 @@ import {
 
 /**
  * Перевірки плану перед кроками (спека промоції §9.2): чужий тригер
- * з ім'ям згенерованого на таблиці провайдера і нумерація, якої ще не
- * генерують лічильники.
+ * з ім'ям згенерованого на таблиці провайдера.
  */
 
 const HANDLER = `CREATE FUNCTION public.on_user() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$
@@ -401,74 +393,5 @@ describe("providerTriggerConflicts", () => {
         params: { trigger: "on_user", table: "auth.users" },
       }),
     ])
-  })
-})
-
-const PARTY_ID = uuid(7311)
-const party = (data: object = {}) =>
-  compiled({
-    "catalogs/Party/Party.meta.json": catalog("Party", {
-      id: PARTY_ID,
-      ...data,
-    }),
-  })
-
-const promotionOf = (objectId: string) => ({
-  record: { objectId } as PromotionRecord,
-  file: "plans/promotion.json",
-})
-
-describe("numberingNotGenerated", () => {
-  it("warns about numbering on a table the plan creates", async () => {
-    const model = await party()
-    expect(
-      numberingNotGenerated({ model, live: catalogOf([]), promotions: [] })
-    ).toEqual([
-      expect.objectContaining({
-        code: "plan.numbering-not-generated",
-        severity: "warning",
-        params: { object: "Party", table: "public.party" },
-      }),
-    ])
-  })
-
-  it("is silent without autonumber", async () => {
-    const model = await party({ numbering: { autonumber: false } })
-    expect(
-      numberingNotGenerated({ model, live: catalogOf([]), promotions: [] })
-    ).toEqual([])
-  })
-
-  it("is silent on a table the target already has", async () => {
-    const model = await party()
-    const live = { ...catalogOf([]), ...catalogFromSnapshot(model.physical) }
-    expect(numberingNotGenerated({ model, live, promotions: [] })).toEqual([])
-  })
-
-  it("warns about the numbering of a new document", async () => {
-    const model = await compiled({
-      "documents/Sale/Sale.meta.json": document("Sale", { id: uuid(7312) }),
-    })
-    expect(
-      numberingNotGenerated({ model, live: catalogOf([]), promotions: [] })
-    ).toEqual([
-      expect.objectContaining({
-        code: "plan.numbering-not-generated",
-        severity: "warning",
-        params: { object: "Sale", table: "public.sale" },
-      }),
-    ])
-  })
-
-  it("warns about a promotion target", async () => {
-    const model = await party()
-    const live = { ...catalogOf([]), ...catalogFromSnapshot(model.physical) }
-    expect(
-      numberingNotGenerated({
-        model,
-        live,
-        promotions: [promotionOf(PARTY_ID)],
-      })
-    ).toHaveLength(1)
   })
 })

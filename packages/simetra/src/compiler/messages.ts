@@ -5971,16 +5971,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "План не записано. Підрахунок мусить бачити всі рядки: плануйте роллю, що обходить безпеку рядків цієї таблиці (власником без FORCE ROW LEVEL SECURITY чи роллю з BYPASSRLS).",
     },
   },
-  "plan.numbering-not-generated": {
-    en: (p) =>
-      `${p.object} (${p.table}) numbers rows on first write, but counters are not generated yet: the number stays empty`,
-    uk: (p) =>
-      `${p.object} (${p.table}) нумерує рядки першим записом, але лічильники ще не генеруються: номер лишиться порожнім`,
-    hint: {
-      en: "If the object needs no number, set autonumber: false, or numbering: false for a catalog; otherwise the number stays empty until the platform generates counters.",
-      uk: "Якщо номер об'єкту не потрібен, задайте autonumber: false, а довіднику — numbering: false; інакше номер лишатиметься порожнім, доки платформа не генерує лічильників.",
-    },
-  },
   // Попередження, не відмова: заміна законна (спека промоції §8), але
   // тригер звужується, і автор має це побачити
   "plan.update-of-narrowed": {

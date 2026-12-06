@@ -1102,26 +1102,6 @@ describe("messages catalog", () => {
     )
   })
 
-  it("plan.numbering-not-generated names the object and its table", () => {
-    const d = diagnostic("plan.numbering-not-generated", "", "", {
-      object: "Party",
-      table: "app.party",
-    })
-    expect(d.message).toBe(
-      "Party (app.party) numbers rows on first write, but counters are not generated yet: the number stays empty"
-    )
-    expect(d.hint).toBe(
-      "If the object needs no number, set autonumber: false, or numbering: false for a catalog; otherwise the number stays empty until the platform generates counters."
-    )
-    const uk = localize(d, "uk")
-    expect(uk.message).toBe(
-      "Party (app.party) нумерує рядки першим записом, але лічильники ще не генеруються: номер лишиться порожнім"
-    )
-    expect(uk.hint).toBe(
-      "Якщо номер об'єкту не потрібен, задайте autonumber: false, а довіднику — numbering: false; інакше номер лишатиметься порожнім, доки платформа не генерує лічильників."
-    )
-  })
-
   it("plan.update-of-narrowed names the trigger, the table and the columns", () => {
     const d = diagnostic("plan.update-of-narrowed", "", "", {
       trigger: "items_price",
