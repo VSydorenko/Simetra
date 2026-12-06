@@ -13,7 +13,14 @@ import { coreInternals } from "../core"
 import { DISCARDS_MAX } from "../session"
 import type { ServerPort } from "../source"
 import { statusSourceOf } from "../mutation-status"
-import type { Mutation, Values, ViewHandle, ViewSpec } from "../types"
+import type {
+  Mutation,
+  MutationResult,
+  RowView,
+  Values,
+  ViewHandle,
+  ViewSpec,
+} from "../types"
 import {
   TASK,
   key,
@@ -651,6 +658,179 @@ describe("refusals of a line delta", () => {
     await vi.advanceTimersByTimeAsync(60_000)
     await pump()
     expect(shownLines(h.section)).toEqual([line(L2, 2, "b")])
+  })
+})
+
+describe("the header of a delta's run lands in the commit that settles it (§7.2 п. 3, 4, 7)", () => {
+  const isLines = (read: { query: unknown }) =>
+    typeof read.query === "object" &&
+    read.query !== null &&
+    "tabularSection" in read.query
+  const CARD: ViewSpec = { kind: "card", object: TASK, key: K }
+  /** Frames of the card that show the run's version with the mutation pending. */
+  const runFramesPending = (
+    frames: readonly { rows: readonly RowView[] }[],
+    runVersion: number
+  ) =>
+    frames.filter((f) =>
+      f.rows.some(
+        (r) =>
+          r.state !== "removed" &&
+          r.version === runVersion &&
+          r.mutation?.state === "pending"
+      )
+    )
+
+  it("while the section is re-read the card shows the old header with pending, not the row of the run", async () => {
+    const h = await owner()
+    const card = watch(h.core.view(CARD))
+    await pump()
+    const before = version(h)
+    // Перечитування ТЧ після `run` висить — і рядки, і шапка пачки: кадр між
+    // `run` і осіданням бачить версію `run` лише з її відповіді.
+    h.port.before = () => {
+      h.port.before = undefined
+      h.fake.hold = () => true
+    }
+    const m = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { qty: 5 },
+      { baseValues: { qty: 1 } }
+    )
+    await pump()
+    expect(h.port.runs).toHaveLength(1)
+    const after = version(h)
+    expect(after).toBeGreaterThan(before)
+    const waiting = card.seen.at(-1)!.rows[0]
+    expect(waiting).toMatchObject({
+      version: before,
+      mutation: { state: "pending" },
+    })
+    // Версію `run` до осідання приносить лише її відповідь: жодного кадру з
+    // нею й мутацією `pending` (перечитування з шапкою нової версії потім —
+    // доставлене читання, свій шлях).
+    expect(runFramesPending(card.seen, after)).toEqual([])
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await pump()
+    expect(await m.settled).toMatchObject({
+      ok: true,
+      rows: [{ version: after }],
+    })
+    const shown = card.seen.at(-1)!.rows[0]
+    expect(shown).toMatchObject({ version: after })
+    expect(shown?.mutation).toBeUndefined()
+  })
+
+  it("the re-read past its budget: the confirmed header is written with the settle, not lost", async () => {
+    const h = await owner()
+    const card = watch(h.core.view(CARD))
+    await pump()
+    h.port.before = () => {
+      h.fake.hold = isLines
+    }
+    const m = h.core.removeLine(TASK, K, "lines", L1)
+    let result: MutationResult | undefined
+    void m.settled.then((r) => (result = r))
+    for (let i = 0; i < 8 && result === undefined; i++) {
+      await pump()
+      while (h.fake.pending.length > 0)
+        h.fake.take().fail("command.unavailable")
+      await vi.advanceTimersByTimeAsync(2_000)
+    }
+    const after = version(h)
+    expect(result).toMatchObject({ ok: true, rows: [{ version: after }] })
+    expect(runFramesPending(card.seen, after)).toEqual([])
+    expect(card.seen.at(-1)!.rows[0]).toMatchObject({ version: after })
+    expect(card.seen.at(-1)!.rows[0]?.mutation).toBeUndefined()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await pump()
+  })
+
+  it("stale-client while the section is re-read: the header lands hidden, the delta settles ok without a row (task 13)", async () => {
+    const h = await owner()
+    const card = watch(h.core.view(CARD))
+    await pump()
+    h.port.before = () => {
+      h.port.before = undefined
+      h.fake.hold = isLines
+    }
+    const m = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { qty: 5 },
+      { baseValues: { qty: 1 } }
+    )
+    await pump()
+    expect(h.port.runs).toHaveLength(1)
+    const after = version(h)
+    h.core.staleClient(TASK)
+    await pump()
+    expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
+    // Значень об'єкта після позначки не показано: рядок шапки `run` ліг у
+    // схований слот тим самим правилом `hide`.
+    for (const frame of card.seen)
+      for (const r of frame.rows)
+        if (r.state !== "removed" && r.version === after)
+          expect(r.hidden).toBe(true)
+    const last = card.seen.at(-1)!.rows[0]
+    expect(last?.state === "removed" || last?.hidden === true).toBe(true)
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await pump()
+  })
+
+  it("the own-write judge runs in the delta's settle commit: a header update queued before it leaves the filtered view only when the queue empties (#626)", async () => {
+    const h = await owner()
+    const filtered = h.core.view({
+      kind: "full",
+      object: TASK,
+      where: { attribute: "title", op: "eq", value: "t1" },
+    })
+    watch(filtered)
+    await pump()
+    expect(filtered.getSnapshot().rows.map((r) => r.key)).toEqual([K])
+    // Перечитування ТЧ після `run` дельти (другий `run`) висить.
+    h.port.before = () => {
+      if (h.port.runs.length === 2) h.fake.hold = isLines
+    }
+    const header = h.core.update(
+      TASK,
+      K,
+      { title: "zz" },
+      { expectedVersion: version(h), baseValues: { title: "t1" } }
+    )
+    const delta = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { comment: "x" },
+      { baseValues: { comment: "a" } }
+    )
+    let atSettle: readonly string[] | undefined
+    const source = statusSourceOf(delta)!
+    source.subscribe(() => {
+      if (source.status().state === "settled" && atSettle === undefined)
+        atSettle = filtered.getSnapshot().rows.map((r) => r.key)
+    })
+    await pump(12)
+    expect(await header.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toHaveLength(2)
+    // Черга ключа не спорожніла: суд чекає дельти, рядок лишається.
+    expect(filtered.getSnapshot().rows.map((r) => r.key)).toEqual([K])
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await pump()
+    expect(await delta.settled).toMatchObject({ ok: true })
+    expect(atSettle).toEqual([])
+    expect(filtered.getSnapshot().rows.map((r) => r.key)).toEqual([])
   })
 })
 

@@ -81,6 +81,11 @@ const ALLOWED: Record<string, string> = {
     "restores the epoch read from a snapshot",
   // Локальна мапа рядків відповіді, не стан: у сховище вони йдуть через `put`.
   "writer.ts readFullAgain row-value got.set": "a local map of answer rows",
+  // Рядок шапки з відповіді `run` дельти чекає `commit` її осідання на
+  // спробі, не в сховищі: туди його пише `finishDelta` через `writeBack` за
+  // правилом епох (§7.2 п. 3, 7).
+  "overlay.ts ranDelta row-value":
+    "the run's answer row held on the attempt until its settle writeBack",
 }
 
 const BASE_OPTIONS: ts.CompilerOptions = {

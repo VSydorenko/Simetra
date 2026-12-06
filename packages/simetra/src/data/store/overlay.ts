@@ -303,11 +303,18 @@ interface Attempt {
   /** The full array of lines the delta sends, built at its start. */
   lines: readonly Values[] | undefined
   /**
-   * The delta's `run` committed; `written` — `writeBack` wrote the row of its
-   * answer. The attempt waits for the re-read of the section before it
-   * settles (§7.2 step 7).
+   * The delta's `run` committed: the header row of its answer (`undefined` —
+   * none), the epoch of the answer and the stored values before it. The
+   * attempt waits for the re-read of the section before it settles (§7.2
+   * step 7); the row is written in the `commit` of that settle.
    */
-  ran: { readonly written: boolean } | undefined
+  ran:
+    | {
+        readonly row: ServerRow | undefined
+        readonly epoch: Extract<CoreRunResult, { ok: true }>["epoch"]
+        readonly prior: Values | undefined
+      }
+    | undefined
   /** The status of the mutation once it is outside the journal. */
   readonly outside: Outside
   resolve(result: MutationResult): void
@@ -1989,12 +1996,13 @@ export function createOverlay(deps: {
   }
 
   /**
-   * A delta's `run` committed (§7.2 steps 3, 7, 8): the header row of its
-   * answer goes through `writeBack`, and the attempt settles only after the
-   * section is re-read — the same requirement «section confirmed», the one
-   * path of a section proof. It settles `ok` with whichever outcome (the
-   * write is committed); a section not re-read stays stale, its lines older
-   * than the header, and is no base of the next delta.
+   * A delta's `run` committed (§7.2 steps 3, 4, 7, 8): the attempt settles
+   * only after the section is re-read — the same requirement «section
+   * confirmed», the one path of a section proof — and the header row of its
+   * answer goes through `writeBack` in that settle `commit` (`finishDelta`).
+   * It settles `ok` with whichever outcome (the write is committed); a
+   * section not re-read stays stale, its lines older than the header, and is
+   * no base of the next delta.
    */
   function ranDelta(
     entry: JournalEntry,
@@ -2004,20 +2012,12 @@ export function createOverlay(deps: {
     const row = result.rows[0]
     // Версія шапки, яку записала дельта (§7.1 «Черга ключа»).
     entry.writtenVersion = row?.version
-    const prior = storedValues(entry)
-    const ran = commit((writer) => {
-      const skipped =
-        row === undefined
-          ? [entry.key]
-          : writer.writeBack(
-              entry.object,
-              [row],
-              result.epoch,
-              attempt.readEpoch
-            )
-      attempt.ran = { written: skipped.length === 0 }
-      if (row !== undefined && attempt.ran.written)
-        confirmed(entry, prior, row.values)
+    // Рядок шапки чекає осідання: запис підтвердженого рядка й зняття
+    // мутації — одне сповіщення (§7.2 п. 3), тож до нього кадр показує
+    // старий рядок з `pending`, а не рядок `run` з мутацією в журналі.
+    const answer = { row, epoch: result.epoch, prior: storedValues(entry) }
+    const ran = commit(() => {
+      attempt.ran = answer
       waitSection(entry, attempt)
     }, tokenOf(attempt))
     if (!ran) {
@@ -2027,17 +2027,29 @@ export function createOverlay(deps: {
   }
 
   /**
-   * Inside a `commit`: the delta settles `ok` with the confirmed owner row of
-   * the store — the row of its `run` or the newer one the re-read brought;
-   * none when `writeBack` skipped the answer or a mark came since the start.
+   * Inside a `commit`: the delta settles `ok`. The header row of its `run`
+   * goes through `writeBack` in this very `commit`, whatever the outcome of
+   * the section re-read (confirmed, budget spent, unreadable): the confirmed
+   * row and the removal of the mutation are one notification (§7.2 steps
+   * 3–4). `settled` carries the confirmed owner row of the store — the row of
+   * its `run` or the newer one the re-read brought; none when `writeBack`
+   * skipped the answer or a mark came since the start.
    */
   function finishDelta(entry: JournalEntry, attempt: Attempt) {
     attempt.lift?.()
     attempt.lift = undefined
+    const ran = attempt.ran!
+    if (current === undefined)
+      throw new Error("a delta settles outside the settle commit")
+    const written =
+      ran.row !== undefined &&
+      current.writeBack(entry.object, [ran.row], ran.epoch, attempt.readEpoch)
+        .length === 0
+    if (written) confirmed(entry, ran.prior, ran.row!.values)
     drop(entry)
     const e = objectOf(entry.object).rows.get(entry.key)
     const shown =
-      attempt.ran?.written === true &&
+      written &&
       !marked(entry, attempt) &&
       rowConfirmed(e, session.versions.current())
     attempt.resolve({ ok: true, rows: [shown ? e.row : undefined] })
