@@ -108,9 +108,9 @@ export interface CanOptions {
  * рядок `any` рівня `global` чи `everyUser`) чи `publicRead` для `read`; умова
  * рядка (`own`, вимір, контейнер, `heldContainers`) — `unknown`: її судить
  * лише база, а кнопка з `unknown` лишається доступною. Дія, крім `read`, —
- * `false` лише без жодного рядка цієї дії в знімку. Межа «Користувачів» на
- * `read` і дослівна множина скоупів виду відкривають не за знімком, тож
- * `true` там стає `unknown`. Без знімка, без контракту й скоуплений об'єкт
+ * `false` лише без жодного рядка цієї дії в знімку. Межа «Користувачів»
+ * (будь-яка дія) і дослівна множина скоупів виду відкривають не за знімком,
+ * тож `true` там стає `unknown`. Без знімка, без контракту й скоуплений об'єкт
  * без скоупу — `unknown`: знімок цього не описує. `options.row` не читається.
  */
 export function can(
@@ -122,10 +122,11 @@ export function can(
   const contract = entry.rights
   if (snapshot === undefined || contract === undefined) return "unknown"
   const verbatim = contract.scopeSet === "verbatim"
-  // Стеля: межа, яку знімок не описує, ніколи не дає `true`.
+  // Стеля: межа, яку знімок не описує, ніколи не дає `true`. Межа
+  // «Користувачів» судить і дію над наявним рядком (`boundaries()`
+  // компілятора), тож — для будь-якої дії.
   const capped = (answer: CanAnswer): CanAnswer =>
-    answer === true &&
-    (verbatim || (action === "read" && contract.readBoundary.includes("users")))
+    answer === true && (verbatim || contract.readBoundary.includes("users"))
       ? "unknown"
       : answer
   if (action === "read" && publicReadCovers(snapshot, entry))

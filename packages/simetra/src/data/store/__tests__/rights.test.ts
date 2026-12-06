@@ -858,13 +858,15 @@ describe("can", () => {
       at,
       "unknown",
     ],
+    // Межа «Користувачів» обмежує й рядки дії над наявним рядком
+    // (`boundaries()` компілятора), тож стеля — для будь-якої дії.
     [
       "update «Користувачів» з рядком any",
       snap([row({ action: "update" })]),
       "update",
       users(),
       at,
-      true,
+      "unknown",
     ],
     ["скоуплений без скоупу", snap([row()]), "read", scoped(), {}, "unknown"],
     [
@@ -933,6 +935,14 @@ describe("can", () => {
       "нескоуплений: read «Користувачів» з global any",
       snap([row({ level: "global", scope: null })], []),
       "read",
+      unscoped({ rights: catalogRights({ readBoundary: ["users"] }) }),
+      {},
+      "unknown",
+    ],
+    [
+      "нескоуплений: update «Користувачів» з global any",
+      snap([row({ level: "global", scope: null, action: "update" })], []),
+      "update",
       unscoped({ rights: catalogRights({ readBoundary: ["users"] }) }),
       {},
       "unknown",
