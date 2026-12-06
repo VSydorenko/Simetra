@@ -7,8 +7,10 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src")
 
 // Тести хостів T5/T6 стимулюють клієнта подіями сервера (`serverEvents`), а не
 // записом у ядро: інакше переробка запису непомітно змінила б зміст стимулів
-// (спека моделі інтерфейсу, Е11). Хендл рантайму — єдиний шлях до ядра.
-const FORBIDDEN = /runtimeHandleOf|data\/runtime\/handle/
+// (спека моделі інтерфейсу, Е11). Заборонено кожен шлях до ядра: хендл
+// рантайму, джерело ядра в провайдері React, сам модуль ядра і його тип.
+const FORBIDDEN =
+  /runtimeHandleOf|useCoreSource|CoreSession|data\/runtime\/handle|data\/react\/provider|data\/store\/core["']/
 
 function hostTestFiles(): string[] {
   return ["ui", "shell"].flatMap((tier) =>
@@ -29,5 +31,23 @@ describe("host tests do not reach the data core", () => {
       .filter((file) => FORBIDDEN.test(readFileSync(file, "utf8")))
       .map((file) => relative(SRC, file).replaceAll("\\", "/"))
     expect(offenders).toEqual([])
+  })
+
+  it.each([
+    'import { runtimeHandleOf } from "../../data/runtime/handle"',
+    'import { useCoreSource } from "simetra/x"',
+    'import { DataRuntimeProvider } from "../../data/react/provider"',
+    'import { coreInternals } from "../../data/store/core"',
+    'import type { CoreSession } from "../types"',
+  ])("the matcher catches %s", (line) => {
+    expect(FORBIDDEN.test(line)).toBe(true)
+  })
+
+  it("the matcher lets the support helpers through", () => {
+    expect(
+      FORBIDDEN.test(
+        'import { seed } from "../../data/store/__tests__/core-support"'
+      )
+    ).toBe(false)
   })
 })

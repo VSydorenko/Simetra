@@ -26,7 +26,7 @@ describe("entityListRoute", () => {
     await router.load()
     // Читання, яке зробив loader: хост після нього нового читання не шле.
     const loaded = events.viewRequests(TASK).length
-    render(element)
+    const { container } = render(element)
     await flush()
 
     expect(preload).toHaveBeenCalledTimes(1)
@@ -35,6 +35,12 @@ describe("entityListRoute", () => {
     // Один `spec`: хост бере те саме, що loader уже втримав, — читань сервера не більшає.
     expect(loaded).toBeGreaterThan(0)
     expect(events.viewRequests(TASK)).toHaveLength(loaded)
+    // Хост справді змонтовано й він показує дані, які втримав loader (jsdom без розкладки рядків не малює).
+    expect(
+      container
+        .querySelector('[data-region="list"]')
+        ?.getAttribute("data-view-state")
+    ).toBe("ready")
   })
 
   it("passes the options to the loader and to the host alike", async () => {
@@ -54,12 +60,18 @@ describe("entityListRoute", () => {
     })
     await router.load()
     const loaded = events.viewRequests(TASK).length
-    render(element)
+    const { container } = render(element)
     await flush()
     const preloaded = preload.mock.calls[0]![0]
     expect(preloaded).toMatchObject({ orderBy: options.orderBy })
     expect(loaded).toBeGreaterThan(0)
     expect(events.viewRequests(TASK)).toHaveLength(loaded)
+    // Хост справді змонтовано й він показує дані, які втримав loader (jsdom без розкладки рядків не малює).
+    expect(
+      container
+        .querySelector('[data-region="list"]')
+        ?.getAttribute("data-view-state")
+    ).toBe("ready")
   })
 
   it("does not preload without a runtime in the context", async () => {
@@ -131,6 +143,8 @@ describe("entityCardRoute", () => {
     // Картка й ТЧ хоста — ті самі вигляди, що втримав loader: нових читань немає.
     expect(loaded).toBeGreaterThan(0)
     expect(events.viewRequests(TASK)).toHaveLength(loaded)
+    expect(container.querySelector('[data-region="card"]')).not.toBeNull()
+    expect(container.querySelector('[data-section="lines"]')).not.toBeNull()
     // Хост узяв `id` з параметрів шляху.
     const card = container.querySelector('[data-region="card"]')
     expect(card?.getAttribute("data-key")).toBe(key(2))

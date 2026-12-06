@@ -346,6 +346,9 @@ describe("ListHost", () => {
     expect(slotOf(c, 1).querySelector("[data-field]")).toBeNull()
     expect(slotOf(c, 1).style.height).toBe(`${ROW_HEIGHT}px`)
     expect(slotOf(c, 1).style.height).toBe(slotOf(c, 2).style.height)
+    // Рядок 2 підтверджено читанням: його значення видно, прихований лише рядок 1.
+    expect(stateOf(rowOf(c, 2))).toBe("synced")
+    expect(slotOf(c, 2).textContent).toContain("t2")
     fireEvent.click(row)
     fireEvent.keyDown(row, { key: "Enter" })
     expect(nav.openCard).not.toHaveBeenCalled()
