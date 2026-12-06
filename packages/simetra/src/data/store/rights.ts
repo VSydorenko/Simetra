@@ -83,6 +83,73 @@ export function readAllowed(
   )
 }
 
+/** The answer of the coarse rights evaluator: `unknown` — the database decides. */
+export type CanAnswer = boolean | "unknown"
+
+/** What `can` judges an action on: the scope of a scoped object, a row. */
+export interface CanOptions {
+  /** The scope of a scoped object; an unscoped object ignores it. */
+  readonly scope?: string | null
+  /**
+   * A row of the object. The coarse evaluator does not read it (row
+   * conditions answer `unknown`); the row evaluator (#589) will.
+   */
+  readonly row?: Readonly<Record<string, unknown>>
+}
+
+/**
+ * Грубий обчислювач прав (P4-B spec §9.2) до рядкового (#589): судить лише
+ * факти рівня скоупу за тими самими правилами, що й `readAllowed`. `true` —
+ * лише рядок дії з обсягом `any` рівня скоупу свого скоупу (нескоуплений —
+ * будь-який не контейнерний рядок `any`) чи `publicRead` для `read`; умова
+ * рядка (`own`, вимір, контейнер, `heldContainers`) — `unknown`: її судить
+ * лише база, а кнопка з `unknown` лишається доступною. Межа «Користувачів» на
+ * `read` і дослівна множина скоупів виду відкривають не за знімком, тож
+ * `true` там стає `unknown`. Без знімка, без контракту й скоуплений об'єкт
+ * без скоупу — `unknown`: знімок цього не описує. `options.row` не читається.
+ */
+export function can(
+  snapshot: RightsSnapshot | undefined,
+  action: string,
+  entry: CatalogEntry,
+  options: CanOptions = {}
+): CanAnswer {
+  const contract = entry.rights
+  if (snapshot === undefined || contract === undefined) return "unknown"
+  const verbatim = contract.scopeSet === "verbatim"
+  // Стеля: межа, яку знімок не описує, ніколи не дає `true`.
+  const capped = (answer: CanAnswer): CanAnswer =>
+    answer === true &&
+    (verbatim || (action === "read" && contract.readBoundary.includes("users")))
+      ? "unknown"
+      : answer
+  if (action === "read" && publicReadCovers(snapshot, entry))
+    return capped(true)
+  const rows = snapshot.rights.filter(
+    (r) => r.action === action && r.object === entry.kindLabel
+  )
+  // Неявне читання контейнера — лише `read` (спека прав контейнера §1).
+  const held = action === "read" ? heldRows(snapshot, entry) : []
+  if (entry.scopeKindId === undefined) {
+    if (rows.some((r) => r.level !== "container" && r.extent === "any"))
+      return capped(true)
+    return rows.length > 0 || held.length > 0 ? "unknown" : false
+  }
+  const scope = options.scope
+  if (scope === undefined || scope === null) return "unknown"
+  const kind = entry.scopeKindId
+  if (
+    !snapshot.scopeSets.some((s) => s.scopeKind === kind && s.scope === scope)
+  )
+    return verbatim ? "unknown" : false
+  const acting = rows.filter((r) => actsInScope(r, scope))
+  if (acting.some((r) => r.level === "scope" && r.extent === "any"))
+    return capped(true)
+  return acting.length > 0 || held.some((h) => h.scope === scope)
+    ? "unknown"
+    : false
+}
+
 /**
  * Чи може користувач підписатися на канал: дзеркало режиму підписки
  * `signal_topic_allowed` (`compiler/signal/units.ts`). Канал користувача —
