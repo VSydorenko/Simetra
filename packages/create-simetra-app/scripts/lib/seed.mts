@@ -4,6 +4,7 @@
 // обслуговування бази), решта — `create` над `GlobalRoleAssignments` від
 // рантайму адміністратора. Жодного SQL призначень ролей у `scripts/`.
 // `ClientOwner` — роль `everyUser`: призначень не має, діє на кожного.
+import { randomUUID } from "node:crypto"
 import type pg from "pg"
 import type { SessionClaims } from "simetra/model"
 import type { CommandRuntime } from "simetra/server"
@@ -117,6 +118,9 @@ export async function grantRole(
   await runtime.run(claimsOf(admin), {
     action: "create",
     object: ASSIGNMENTS,
+    // Довідник призначень не має `operations.create.root`: ключ задає викликач.
+    // `description` не потрібен — колонка має типове `''`
+    id: randomUUID(),
     values: { subject: user, archetype: roleId(runtime, role) },
   })
 }

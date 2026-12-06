@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs"
 import { join, relative } from "node:path"
 import { describe, expect, it } from "vitest"
+import { operationSchema } from "simetra/model"
 import type { CommandRuntime } from "simetra/server"
 import runtimeCatalog from "../../template/generated/runtime-catalog.json" with { type: "json" }
 import {
@@ -74,12 +75,31 @@ type Op = Parameters<CommandRuntime["run"]>[1]
 const ASSIGNMENTS = { kind: "Catalog", name: "GlobalRoleAssignments" }
 const readerId = runtimeCatalog.roles.find((r) => r.name === "ClientReader")!.id
 
-/** Фейковий рантайм: записує `run` і віддає задані рядки призначень. */
+const ROW_2 = "33333333-3333-4333-8333-333333333333"
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/**
+ * Перевірка операції так, як її судить сервер: схема T0 і правило T3 «create
+ * над об'єктом без `operations.create.root` потребує `id`» з згенерованого
+ * каталогу.
+ */
+function checkOp(op: unknown): void {
+  const parsed = operationSchema.parse(op)
+  if (parsed.action !== "create") return
+  const object = runtimeCatalog.objects.find(
+    (o) => o.name === parsed.object.name
+  ) as { operations?: { create?: { root?: unknown } } } | undefined
+  if (object?.operations?.create?.root === undefined && parsed.id === undefined)
+    throw new Error(`create of ${parsed.object.name} needs an id`)
+}
+
+/** Фейковий рантайм: перевіряє й записує `run`, віддає задані рядки призначень. */
 function fakeRuntime(rows: Array<Record<string, unknown>>) {
   const runs: Array<{ sub: string; op: Op }> = []
   const runtime = {
     catalog: runtimeCatalog,
     run: async (claims: { sub: string }, op: Op) => {
+      checkOp(op)
       runs.push({ sub: claims.sub, op })
       return {}
     },
@@ -98,6 +118,7 @@ describe("grantRole / revokeRole", () => {
         op: {
           action: "create",
           object: ASSIGNMENTS,
+          id: expect.stringMatching(UUID),
           values: { subject: "user-id", archetype: readerId },
         },
       },
@@ -106,15 +127,20 @@ describe("grantRole / revokeRole", () => {
 
   it("revoke: `delete` of that user's row of that role with the version just read", async () => {
     const { runtime, runs } = fakeRuntime([
-      { ref: "other", version: "9", subject: "user-id", archetype: "x" },
       {
-        ref: "row-1",
+        ref: "22222222-2222-4222-8222-222222222222",
+        version: "9",
+        subject: "user-id",
+        archetype: "x",
+      },
+      {
+        ref: "11111111-1111-4111-8111-111111111111",
         version: "4",
         subject: "other-user",
         archetype: readerId,
       },
       {
-        ref: "row-2",
+        ref: ROW_2,
         version: "7",
         subject: "USER-ID",
         archetype: readerId.toUpperCase(),
@@ -127,7 +153,7 @@ describe("grantRole / revokeRole", () => {
         op: {
           action: "delete",
           object: ASSIGNMENTS,
-          id: "row-2",
+          id: ROW_2,
           expectedVersion: 7,
         },
       },
@@ -159,6 +185,7 @@ describe("І5: no SQL over the role assignment tables in scripts", () => {
   const roots = [
     join(packageRoot, "scripts"),
     join(packageRoot, "template/scripts"),
+    join(packageRoot, "e2e"),
   ]
   const walk = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -166,7 +193,7 @@ describe("І5: no SQL over the role assignment tables in scripts", () => {
     )
   const sources = roots
     .flatMap(walk)
-    .filter((f) => /\.m?[jt]s$/.test(f) && !/\.test\.[jt]s$/.test(f))
+    .filter((f) => /\.m?[jt]s$/.test(f) && !/\.(test|spec)\.[jt]s$/.test(f))
 
   it("scans the script sources", () => {
     expect(
