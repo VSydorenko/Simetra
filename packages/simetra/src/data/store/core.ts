@@ -446,7 +446,6 @@ export type SyncState = {
   | { readonly refusal: SyncRefusal; readonly deferral?: never }
 )
 
-/** Test-only inspection of a core. */
 /** An object the narrowing pass hides (P4-B spec §6.2 rule 4): the pair scopes its tombstone takes; `only` — the lifted root scopes alone. */
 interface Narrowed {
   readonly o: ObjectState
@@ -454,6 +453,7 @@ interface Narrowed {
   readonly scopes: readonly (string | null)[]
 }
 
+/** Test-only inspection of a core. */
 export interface CoreInspection {
   /** Broken invariants of ownership and service maps; empty when sound. */
   violations(): string[]
