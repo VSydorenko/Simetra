@@ -1450,13 +1450,15 @@ export function createCore(options: {
     }
     // Пари, які попередній знімок забороняв, а новий дозволяє: читання,
     // старше за попередній знімок, і далі їх не пише (бар'єр замінено).
+    // Поховання об'єкта, а не надгробок пари: надгробок витісняє LRU
+    // (`tombstonesMax`), і горизонт лише сховав би рядок забороненої тоді пари,
+    // а гарантія прав не тримається на витіснюваному. Ширше не стає: знову
+    // відкрита пара змінює факти прав об'єкта, тож прохід звуження вище вже
+    // поховав усі його пари новішою епохою.
     for (const o of objects.values()) {
       const reopened = reopenedPairs(prev.snapshot, next.snapshot, o.entry)
-      if (reopened === "all")
+      if (reopened === "all" || reopened.length > 0)
         session.epochs.buryObject(o.name, prev.appliedEpoch)
-      else
-        for (const scope of reopened)
-          session.epochs.bury(pairId(o.name, scope), prev.appliedEpoch)
     }
   }
 
