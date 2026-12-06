@@ -2233,12 +2233,18 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
   it("can answers unknown for R in the window and notifies on its set and on the known lift (Р-B62-9)", async () => {
     const h = await opened()
     let calls = 0
-    h.core.onRightsChange(() => calls++)
+    // Слухач host-а пише в ядро: сповіщення всередині `commit` осідання
+    // кореня кинуло б на вкладеному `commit`.
+    h.core.onRightsChange(() => {
+      calls++
+      h.core.commit(() => {}, h.core.token())
+    })
     h.fake.holdRights = true
     const r = await createRoot(h)
     // R ще не в `scopeSets`: без винятку відповідь була б `false`.
     expect(h.core.can("read", ORG, { scope: r })).toBe("unknown")
     expect(calls).toBe(1)
+    expect(h.log.filter((e) => e.kind === "listener-failed")).toEqual([])
     h.fake.releaseRights()
     await settle()
     // Підтвердження `known` без заміни знімає виняток: R поза `scopeSets`.
