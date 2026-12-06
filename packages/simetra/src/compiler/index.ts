@@ -82,9 +82,12 @@ export { languageStateNames } from "./language-state-units"
 export {
   numberingArgsFit,
   numberingKindOf,
+  numberedTables,
+  registrySourceOf,
   renderNumberingTrigger,
   triggerArgs,
 } from "./numbering-units"
+export { NUMBERS_TABLE, REGISTRY_LIST, registrySelect } from "./numbering-sql"
 export {
   SHARED_TRIGGER_FUNCTIONS,
   platformTriggers,

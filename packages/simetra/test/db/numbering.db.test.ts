@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { compile } from "simetra/compiler"
+import { compile, type CompiledModel } from "simetra/compiler"
 import { quoteIdent } from "simetra/model"
-import { renderDesiredState } from "simetra/schema"
+import {
+  renderDesiredState,
+  renderNumbersRebuild,
+  renderNumbersVerify,
+} from "simetra/schema"
 import {
   catalog,
   document,
@@ -178,8 +182,10 @@ const counters = async (client: pg.Client, numerator: string) =>
 
 const nine = (n: number) => String(n).padStart(9, "0")
 
+let built: CompiledModel
 beforeAll(async () => {
-  const sql = renderDesiredState(await model()).sql
+  built = await model()
+  const sql = renderDesiredState(built).sql
   const admin = new pg.Client({ connectionString: testSuperuserUrl() })
   await admin.connect()
   try {
@@ -570,13 +576,17 @@ describe("numbering counter and registry in Postgres", () => {
           [object]
         )
       ).rows.map((r) => r.r)
-    const verify = async (client: pg.Client, object: string | null) =>
+    // Обслуговування — разовий SQL з моделі, його виконує власник
+    const verify = async (client: pg.Client, object?: string) =>
       (
         await client.query<{ object: string; row_id: string; problem: string }>(
-          "SELECT object::text, row_id::text, problem FROM simetra.numbers_verify($1) ORDER BY problem, row_id",
-          [object]
+          `SELECT object::text, row_id::text, problem FROM (${renderNumbersVerify(built, object).replace(/;$/, "")}) AS v ORDER BY problem, row_id`
         )
       ).rows
+    const rebuild = async (client: pg.Client, object: string) => {
+      const results = await client.query(renderNumbersRebuild(built, object))
+      return (results as unknown as { rowCount: number }[]).at(-1)!.rowCount
+    }
 
     // Кейс 14: перевірка знаходить зіпсований запис, перебудова його лікує
     it.each([
@@ -584,7 +594,7 @@ describe("numbering counter and registry in Postgres", () => {
       ["Number", COUNTED],
       ["periodic", INVOICE],
     ])(
-      "case 14: numbers_verify finds a spoiled registry of a %s object and numbers_rebuild heals it to what the trigger wrote",
+      "case 14: the verification finds a spoiled registry of a %s object and the rebuild heals it to what the trigger wrote",
       async (_, object) => {
         await rolledBack(async (client) => {
           await written(client)
@@ -621,31 +631,20 @@ describe("numbering counter and registry in Postgres", () => {
                 a.row_id.localeCompare(b.row_id)
             )
           )
-          const rebuilt = await client.query<{ n: number }>(
-            "SELECT simetra.numbers_rebuild($1) AS n",
-            [object]
-          )
-          expect(rebuilt.rows[0]!.n).toBe(before.length)
+          expect(await rebuild(client, object)).toBe(before.length)
           expect(await verify(client, object)).toEqual([])
           expect(await snapshot(client, object)).toEqual(before)
         })
       }
     )
 
-    it("case 14: an unknown object is refused loudly by both object functions", async () => {
-      await rolledBack(async (client) => {
-        for (const sql of [
-          "SELECT * FROM simetra.numbers_verify(gen_random_uuid())",
-          "SELECT simetra.numbers_rebuild(gen_random_uuid())",
-        ])
-          expect(await attempt(client, sql)).toMatchObject({
-            code: "22023",
-            message: "numbering.config",
-          })
-      })
+    it("case 14: an unknown object is refused at render time by both, with no SQL", () => {
+      const unknown = randomUUID()
+      expect(() => renderNumbersVerify(built, unknown)).toThrow(/no numbering/)
+      expect(() => renderNumbersRebuild(built, unknown)).toThrow(/no numbering/)
     })
 
-    it("numbers_verify without an object names the registry rows of an object that is not in the model", async () => {
+    it("the verification without an object names the registry rows of an object that is not in the model", async () => {
       await rolledBack(async (client) => {
         const stray = randomUUID()
         const row = randomUUID()
@@ -654,7 +653,7 @@ describe("numbering counter and registry in Postgres", () => {
           [stray, row]
         )
         expect(
-          (await verify(client, null)).filter((r) => r.object === stray)
+          (await verify(client)).filter((r) => r.object === stray)
         ).toEqual([{ object: stray, row_id: row, problem: "orphan" }])
       })
     })

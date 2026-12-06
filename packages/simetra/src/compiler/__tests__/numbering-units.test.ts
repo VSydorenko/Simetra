@@ -406,25 +406,13 @@ describe("numbering functions and triggers (нумерація §5.3)", () => {
   })
 })
 
-describe("maintenance functions (нумерація §5.2, Р-К1-16)", () => {
-  const fn = (model: CompiledModel, name: string, signature: string) =>
-    model.sqlUnits.find(
-      (u) => u.identity === `function:simetra.${name}(${signature})`
-    )!
+describe("reseed function (нумерація §5.2, Р-К1-16)", () => {
   const reseed = (model: CompiledModel) =>
-    fn(model, "number_counter_reseed", "uuid,uuid")
-  const rebuild = (model: CompiledModel) => fn(model, "numbers_rebuild", "uuid")
-  const verify = (model: CompiledModel) => fn(model, "numbers_verify", "uuid")
+    model.sqlUnits.find(
+      (u) => u.identity === "function:simetra.number_counter_reseed(uuid,uuid)"
+    )!
 
-  /** Вибірка реєстру з таблиці — літерал, незалежний від фрагмента генератора. */
-  const INVOICE_SELECT = `SELECT '${INVOICE}'::uuid, t.id, '${INVOICE}'::uuid, NULL::uuid, date_trunc('year', (t.date::timestamp with time zone AT TIME ZONE 'UTC'))::date, t.number::text, true FROM public.invoice AS t WHERE t.number IS NOT NULL AND t.number::text <> ''`
-  const ITEM_SELECT = `SELECT '${ITEM}'::uuid, t.id, '${ITEM}'::uuid, NULL::uuid, NULL::date, t.code::text, true FROM public.item AS t WHERE t.code IS NOT NULL AND t.code::text <> ''`
-  // Спільний числовий нумератор: канонічний текст `n::text`, порожнього рядка немає
-  const NUMERIC_SELECT = `SELECT '${ITEM}'::uuid, t.id, '${SHARED}'::uuid, NULL::uuid, NULL::date, t.code::text, false FROM public.item AS t WHERE t.code IS NOT NULL`
-  const INSERT =
-    "INSERT INTO simetra.numbers (object, row_id, numerator, scope, period, number, uniq)"
-
-  it("the reseed takes the table lock before it computes, and assigns the registry maximum instead of GREATEST", () => {
+  it("takes the table lock before it computes, and assigns the registry maximum instead of GREATEST", () => {
     const sql = reseed(plain).sql
     const lock = sql.indexOf(
       "LOCK TABLE simetra.number_counters IN SHARE ROW EXCLUSIVE MODE;"
@@ -441,86 +429,40 @@ describe("maintenance functions (нумерація §5.2, Р-К1-16)", () => {
     )
   })
 
-  it("the reseed is the same text in every project: it reads only the registry", () => {
+  it("is the same text in every project: it reads only the registry", () => {
     expect(reseed(rights).sql).toBe(reseed(plain).sql)
     expect(reseed(numeric).sql).toBe(reseed(plain).sql)
     expect(reseed(plain).requires).toBeUndefined()
   })
 
-  it("the rebuild takes the table of the object, then the registry, and selects the rows with the same select as the verification", () => {
-    const sql = rebuild(plain).sql
-    for (const select of [INVOICE_SELECT, ITEM_SELECT])
-      expect(sql).toContain(`${INSERT} ${select};`)
-    for (const table of ["invoice", "item", "label"]) {
-      const at = sql.indexOf(`LOCK TABLE public.${table} IN SHARE MODE;`)
-      expect(at).toBeGreaterThan(-1)
-      expect(
-        sql.indexOf(
-          "LOCK TABLE simetra.numbers IN SHARE ROW EXCLUSIVE MODE;",
-          at
-        )
-      ).toBe(at + `LOCK TABLE public.${table} IN SHARE MODE;\n    `.length)
-    }
-    for (const select of [INVOICE_SELECT, ITEM_SELECT])
-      expect(verify(plain).sql).toContain(`(${select}) AS e (`)
-  })
-
-  it("both functions have one branch for each object with numbering and refuse an unknown object", () => {
-    const objects = [INVOICE, ITEM, LABEL]
-    for (const unit of [rebuild(plain), verify(plain)]) {
-      for (const id of objects) expect(unit.sql).toContain(`'${id}'::uuid`)
-      expect(unit.sql).toContain(
-        "RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'numbering.config';"
-      )
-    }
-    expect(rebuild(plain).sql.match(/LOCK TABLE public\./g)).toHaveLength(3)
-    expect(verify(plain).sql.match(/RETURN QUERY/g)).toHaveLength(4)
-  })
-
-  it("the functions are definer functions with an empty search_path and no dynamic SQL; the ones that read object tables switch row_security off", () => {
-    for (const unit of [reseed(plain), rebuild(plain), verify(plain)]) {
-      expect(unit.sql).toContain("SECURITY DEFINER")
-      expect(unit.sql).toContain("SET search_path = ''")
-      expect(unit.sql).not.toMatch(/\bEXECUTE\b(?! FUNCTION)/)
-      expect(unit.sql).not.toContain("format(")
-      expect(unit.generator).toBe("numbering")
-    }
-    expect(reseed(plain).sql).not.toContain("row_security")
-    for (const unit of [rebuild(plain), verify(plain)])
-      expect(unit.sql).toContain("SET row_security = off")
+  it("is a definer function with an empty search_path in the form the catalog prints, without dynamic SQL; there are no stored verify and rebuild", () => {
+    const { sql } = reseed(plain)
+    expect(sql).toContain("SECURITY DEFINER")
+    expect(sql).toContain("SET search_path = ''")
+    // Форма каталогу: приведення типового значення, без явного `VOLATILE`
+    expect(sql).toContain("p_scope uuid DEFAULT NULL::uuid")
+    expect(sql).not.toContain("VOLATILE")
+    expect(sql).not.toMatch(/\bEXECUTE\b(?! FUNCTION)/)
+    expect(sql).not.toContain("format(")
+    expect(reseed(plain).generator).toBe("numbering")
     expect(
-      verify(plain).sql.startsWith(
-        "CREATE OR REPLACE FUNCTION simetra.numbers_verify(p_object uuid DEFAULT NULL)\nRETURNS TABLE (object uuid, row_id uuid, problem text)"
-      )
-    ).toBe(true)
+      plain.sqlUnits.filter((u) => /numbers_(verify|rebuild)/.test(u.identity))
+    ).toEqual([])
   })
 
-  it("EXECUTE of the three functions is revoked from PUBLIC and from the roles of the API, and granted to nobody", () => {
-    for (const [name, signature] of [
-      ["number_counter_reseed", "uuid, uuid"],
-      ["numbers_verify", "uuid"],
-      ["numbers_rebuild", "uuid"],
-    ] as const) {
-      const grants = plain.sqlUnits
-        .filter(
-          (u) =>
-            u.class === "grant" &&
-            u.sql.includes(`FUNCTION simetra.${name}(${signature})`)
-        )
-        .map((u) => u.sql)
-      expect(grants).toContain(
-        `REVOKE EXECUTE ON FUNCTION simetra.${name}(${signature}) FROM PUBLIC;`
+  it("EXECUTE is revoked from PUBLIC and from the roles of the API, and granted to nobody", () => {
+    const grants = plain.sqlUnits
+      .filter(
+        (u) =>
+          u.class === "grant" &&
+          u.sql.includes("FUNCTION simetra.number_counter_reseed(uuid, uuid)")
       )
-      expect(grants.filter((sql) => sql.startsWith("GRANT"))).toEqual([])
-      expect(grants.length).toBeGreaterThan(1)
-    }
-  })
-
-  it("the functions that depend on the model are owned by no object; a project without numbering has none of them", () => {
-    expect(rebuild(plain).ownerObjectId).toBeUndefined()
-    expect(verify(plain).ownerObjectId).toBeUndefined()
-    expect(rebuild(numeric).sql).toContain(`${INSERT} ${NUMERIC_SELECT};`)
-    expect(rebuild(numeric).sql).not.toContain(INVOICE)
+      .map((u) => u.sql)
+    expect(grants).toContain(
+      "REVOKE EXECUTE ON FUNCTION simetra.number_counter_reseed(uuid, uuid) FROM PUBLIC;"
+    )
+    expect(grants.filter((sql) => sql.startsWith("GRANT"))).toEqual([])
+    expect(grants.length).toBeGreaterThan(1)
   })
 })
 

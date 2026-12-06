@@ -157,3 +157,6 @@ export function seedStatement(
     `ON CONFLICT (${COUNTER_KEY}) DO UPDATE SET last_value = ${value}`,
   ].join(" ")
 }
+
+/** Перелік колонок реєстру для `INSERT`. */
+export const REGISTRY_LIST = REGISTRY_COLUMNS.join(", ")

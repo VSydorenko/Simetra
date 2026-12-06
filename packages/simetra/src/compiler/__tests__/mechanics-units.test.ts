@@ -275,8 +275,6 @@ describe("buildMechanicsUnits", () => {
       "simetra.number_assign()",
       "simetra.number_counter_reseed(uuid,uuid)",
       "simetra.number_registry()",
-      "simetra.numbers_rebuild(uuid)",
-      "simetra.numbers_verify(uuid)",
       "simetra.rich_text_is_empty(jsonb)",
       "simetra.signal_outbox_notify()",
       'simetra.signal_outbox_prune("interval")',

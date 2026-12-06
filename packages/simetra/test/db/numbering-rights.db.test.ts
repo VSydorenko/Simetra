@@ -320,8 +320,6 @@ describe("numbering with the rights functions", () => {
 
     it.each([
       ["simetra.number_counter_reseed(uuid, uuid)", "(gen_random_uuid())"],
-      ["simetra.numbers_verify(uuid)", "(NULL)"],
-      ["simetra.numbers_rebuild(uuid)", "(gen_random_uuid())"],
     ])("cannot execute %s", async (signature, args) => {
       const client = tx.client()
       expect(

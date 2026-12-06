@@ -271,10 +271,29 @@ interface Project {
  * них — межа джерела без цих одиниць. `identities` — втрачені одиниці, які
  * звірка бачить відсутніми.
  */
+/**
+ * Втрачена функція; без `types` — тригерна, без аргументів. Перезасів
+ * нумерації має типи аргументів і їхні імена в формі, яку друкує каталог.
+ */
+interface LostFunction {
+  schema: string
+  name: string
+  /** Типи аргументів: у `DROP` через кому з пробілом, в ідентичності без нього. */
+  types?: string[]
+  /** Аргументи ідентичності каталогу з іменами. */
+  named?: string
+}
+
+const dropArgs = (f: LostFunction) => (f.types ?? []).join(", ")
+const identityOf = (f: LostFunction) =>
+  `${f.schema}.${f.name}(${(f.types ?? []).join(",")})`
+const catalogSignature = (f: LostFunction) =>
+  `${f.schema}.${f.name}(${f.named ?? ""})`
+
 interface Loss {
   schemas: string[]
   triggers: { schema: string; table: string; name: string }[]
-  functions: { schema: string; name: string }[]
+  functions: LostFunction[]
   identities: string[]
   /**
    * Функції форм платформи (множини скоупу, значень виміру), які прийом з нуля
@@ -394,8 +413,8 @@ async function emptyOfProfile(): Promise<CompiledModel> {
 const dropTrigger = (t: Loss["triggers"][number]) =>
   `DROP TRIGGER "${t.name}" ON "${t.schema}"."${t.table}"`
 
-const dropFunction = (f: Loss["functions"][number]) =>
-  `DROP FUNCTION "${f.schema}"."${f.name}"()`
+const dropFunction = (f: LostFunction) =>
+  `DROP FUNCTION "${f.schema}"."${f.name}"(${dropArgs(f)})`
 
 interface RoundTrip {
   extracted: Extracted
@@ -682,6 +701,13 @@ const REFERENCED_FAMILIES: ReadonlySet<PlatformTriggerFamily> = new Set([
  * мають: вони йдуть у теку як SQL застосунку й не втрачаються — їх
  * перелічує `R3_UNITS` тесту корпусу.
  */
+const RESEED: LostFunction = {
+  schema: "simetra",
+  name: "number_counter_reseed",
+  types: ["uuid", "uuid"],
+  named: "p_numerator uuid, p_scope uuid",
+}
+
 async function mechanicsLoss(source: CompiledModel): Promise<Loss> {
   const units = new Set(source.sqlUnits.map((u) => u.identity))
   // Кандидати — тригери родин з еталоном за реєстром; реєстр називає й
@@ -704,17 +730,21 @@ async function mechanicsLoss(source: CompiledModel): Promise<Loss> {
         .map(({ entry }) => entry.function)
         .map((f) => [`${f.schema}.${f.name}`, f])
     ).values(),
-  ].filter((f) => units.has(`function:${f.schema}.${f.name}()`))
+  ]
+    // Перезасів нумерації не тригерна функція: її тримає той самий проєкт, що й
+    // тригери нумерації, а після прийому з нуля (без об'єктів) її немає
+    .concat([RESEED])
+    .filter((f) => units.has(`function:${identityOf(f)}`))
   // З грантів функції каталог несе лише відкликання в PUBLIC: `EXECUTE` для
   // PUBLIC є в `acldefault` будь-якої функції. Відкликання в ролей, яким
   // типові привілеї схеми нічого не дали, — no-op, і introspect його не бачить
   const grants = functions.map(
-    (f) => `grant:revoke:function:${f.schema}.${f.name}():public:execute`
+    (f) => `grant:revoke:function:${identityOf(f)}:public:execute`
   )
   expect(grants.filter((g) => !units.has(g))).toEqual([])
   const identities = [
     ...triggers.map((t) => `trigger:${t.schema}.${t.table}.${t.name}`),
-    ...functions.map((f) => `function:${f.schema}.${f.name}()`),
+    ...functions.map((f) => `function:${identityOf(f)}`),
     ...grants,
   ]
   const lost = new Set(identities)
@@ -884,9 +914,7 @@ const withoutLost = (shape: OracleShape, loss: Loss): OracleShape => {
   const lost = new Set(
     loss.triggers.map((t) => `${t.schema}.${t.table} ${t.name}`)
   )
-  const lostFunctions = new Set(
-    loss.functions.map((f) => `${f.schema}.${f.name}()`)
-  )
+  const lostFunctions = new Set(loss.functions.map(catalogSignature))
   return {
     ...shape,
     catalog: {
