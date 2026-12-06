@@ -1624,12 +1624,12 @@ T5 не імпортує ядра: публічні типи T4 — знімки
 ```text
 useRows({ object, where?: Filter, orderBy?, include?, count?: true })
   → { rows, status, error?, strategy, truncated, count?, atStart, atEnd,
-      hasNewRows, needsRefresh, isStale, setVisibleRange({ first, last }),
-      loadBefore(), loadAfter(), goTo(value), goToStart(), goToEnd(),
-      refresh(), showNew() }
+      hasNewRows, needsRefresh, isStale, staleComposition,
+      setVisibleRange({ first, last }), loadBefore(), loadAfter(),
+      goTo(value), goToStart(), goToEnd(), refresh(), showNew() }
 useRow({ object, id, tabularSections? })
   → { row, tabularSections, version, editable, status, error?, needsRefresh,
-      isStale, refresh() }
+      isStale, staleComposition, refresh() }
 useCan(action, object, { scope?, row? }) → true | false | "unknown"
 ```
 
@@ -1820,7 +1820,9 @@ false` — властивість екземпляра, не опція; кон�
   відпускання, чи стоїть вимога «склад не підтверджено з e» (§8.4, пункт 7
   обробки пачки) — створення, видалення чи правка могли пройти повз.
   Похідна від епох і вимоги в мить побудови знімка, присутня лише поки
-  істинна; не плутати зі `stale` рядка й `isStale` об'єкта.
+  істинна; не плутати зі `stale` рядка й `isStale` об'єкта. Хуки віддають
+  його як `boolean`: `useRows` — з вигляду, `useRow` — `true`, коли його має
+  хоч один вигляд картки (шапка чи запитана ТЧ), як і `needsRefresh`.
 - **Пікер посилань** (RefPicker платформної §9) стоїть на `useRows` цілі:
   `full` для малого довідника, `window` з фільтром `contains` для великого.
   Окремого кешу запитів у T5 немає.
