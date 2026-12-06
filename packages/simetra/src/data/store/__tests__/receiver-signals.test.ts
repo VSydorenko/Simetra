@@ -1196,7 +1196,7 @@ describe("version epochs", () => {
     expect(requestsSince(h, from)).toHaveLength(0)
   })
 
-  // Зупинка збору — наслідок осідання за межею (Р-SK1-7), а не допуск: читання
+  // Зупинка збору — наслідок осідання за межею, а не допуск: читання
   // пачки відмовив би й шлюз, але зупинка береже й не-читальні ефекти пачки —
   // діагностику сигналу, сплеск і вимогу «склад не підтверджено» виглядам.
   it("collects no signal after the discard limit: no signal read, no burst, no requirement", async () => {

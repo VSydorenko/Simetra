@@ -340,7 +340,11 @@ describe("window", () => {
       })
     ).toThrow(
       expect.objectContaining({
-        error: { code: "command.invalid", path: "where" },
+        error: {
+          code: "command.invalid",
+          path: "where",
+          pathKind: "structural",
+        },
       }) as unknown as Error
     )
     expect(fake.log).toHaveLength(0)

@@ -114,6 +114,7 @@ describe("RichText on a live database", () => {
               ).toMatchObject({
                 code: "command.invalid",
                 path: "article",
+                pathKind: "attribute",
                 reason: "rich-text-profile",
               })
               expect(await stored()).toEqual(before)
@@ -131,6 +132,7 @@ describe("RichText on a live database", () => {
               ).toMatchObject({
                 code: "command.invalid",
                 path: "article",
+                pathKind: "attribute",
                 reason: "too-large",
               })
               expect(await stored()).toEqual(before)
@@ -150,6 +152,7 @@ describe("RichText on a live database", () => {
               ).toMatchObject({
                 code: "command.invalid",
                 path: "where.attribute",
+                pathKind: "structural",
                 reason: "lazy",
               })
             } finally {
@@ -259,6 +262,7 @@ describe("RichText on a live database", () => {
               ).toMatchObject({
                 code: "command.invalid",
                 path: "where.op",
+                pathKind: "structural",
               })
             } finally {
               await pool.end()

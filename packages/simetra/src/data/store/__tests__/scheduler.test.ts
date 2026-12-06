@@ -622,8 +622,8 @@ describe("scheduler: the seam of the rights block (B5b)", () => {
     expect(readsAt(h)).toBe(base)
   })
 
-  // Строк — таймер: несумісному об'єкту його не ставить запит умови шлюзу
-  // (Р-SK1-9), а не відмова читання, коли строк настане.
+  // Строк — таймер: несумісному об'єкту його не ставить запит умови шлюзу,
+  // а не відмова читання, коли строк настане.
   it("requestReread of a stale-client object keeps no due time while the jitter runs", async () => {
     const h = await threeObjects()
     h.core.staleClient(TASK)

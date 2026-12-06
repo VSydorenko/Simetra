@@ -255,6 +255,8 @@ const refuse = (path: string, reason?: string): never => {
   const error: CommandError = {
     code: "command.invalid",
     path,
+    // Шляхи фільтра й порядку — голови запиту читання.
+    pathKind: "structural",
     ...(reason === undefined ? {} : { reason }),
   }
   throw new CommandFailure(error)
@@ -358,11 +360,11 @@ function operand(
   }
   const attribute = field.attribute!
   if (kind === "pair") {
-    const pair = encodePair(attribute, value, path)
+    const pair = encodePair(attribute, value, path, "structural")
     if ("error" in pair) return refuse(path)
     return { label: pair.value.label!, id: pair.value.id!.toLowerCase() }
   }
-  const encoded = encodeItemValue(attribute, value, path)
+  const encoded = encodeItemValue(attribute, value, path, "structural")
   if ("error" in encoded || encoded.value === null) return refuse(path)
   // Перерахування кодується міткою — саме її порівнює база.
   if (kind === "label") return encoded.value

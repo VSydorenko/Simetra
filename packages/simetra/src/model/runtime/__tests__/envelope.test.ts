@@ -178,8 +178,29 @@ describe("wire schemas", () => {
         operation: "update",
         kind: "unique",
         path: `${SECTION_ID}.qty`,
+        pathKind: "attribute",
         attributes: ["title_col", `${SECTION_ID}.qty`],
       },
+    ],
+    [
+      "a path without its kind",
+      false,
+      { code: "command.invalid", path: "title_col" },
+    ],
+    [
+      "a kind without its path",
+      false,
+      { code: "command.invalid", pathKind: "attribute" },
+    ],
+    [
+      "an unknown kind",
+      false,
+      { code: "command.invalid", path: "title_col", pathKind: "section" },
+    ],
+    [
+      "a structural path",
+      true,
+      { code: "command.invalid", path: "action", pathKind: "structural" },
     ],
     [
       "a model mismatch",

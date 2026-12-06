@@ -156,7 +156,8 @@ function Section(props: {
     error?.code === "command.invalid" &&
     "reason" in error &&
     error.reason === "tabular-too-large" &&
-    (error.path === undefined || error.path === section.name)
+    (error.path === undefined ||
+      (error.pathKind === "attribute" && error.path === section.name))
   ) {
     return createElement(
       "div",

@@ -142,21 +142,31 @@ function invalidOf(
       membership === undefined || column === ""
         ? undefined
         : pathOf(memberTable(membership), column)
-    return { code: "command.invalid", path: path ?? MEMBER }
+    // Вид — від таблиці: колонка членства — `creatorMember`, а сам аргумент
+    // (запис не об'єкт) — структурний.
+    return path === undefined
+      ? { code: "command.invalid", path: MEMBER, pathKind: "structural" }
+      : { code: "command.invalid", path, pathKind: "creatorMember" }
   }
   const [main, ...sections] = tablesOf(object)
   const column = pathOf(main, detail)
-  if (column !== undefined) return { code: "command.invalid", path: column }
+  if (column !== undefined) {
+    return { code: "command.invalid", path: column, pathKind: "attribute" }
+  }
   for (const section of sections) {
     const head = `${E.invalid.tabular}.${section.name}`
     if (detail === head) {
-      return { code: "command.invalid", path: section.prefix.slice(0, -1) }
+      return {
+        code: "command.invalid",
+        path: section.prefix.slice(0, -1),
+        pathKind: "attribute",
+      }
     }
     if (detail.startsWith(`${head}.`)) {
       const path = pathOf(section, detail.slice(head.length + 1))
       return path === undefined
         ? { code: "command.invalid", reason: "unknown" }
-        : { code: "command.invalid", path }
+        : { code: "command.invalid", path, pathKind: "attribute" }
     }
   }
   return {
@@ -244,6 +254,7 @@ export function mapDatabaseError(
             code: "command.invalid",
             reason: NUMBERING_ERRORS.overflow.reason,
             path,
+            pathKind: "attribute",
             object: refOf(table!.object),
           }
     }
@@ -332,7 +343,12 @@ export function mapDatabaseError(
       // об'єкта (тригер, відкладене обмеження на `COMMIT`), і шлях — у ньому.
       return path === undefined
         ? INTERNAL
-        : { code: "command.invalid", path, object: refOf(table!.object) }
+        : {
+            code: "command.invalid",
+            path,
+            pathKind: "attribute",
+            object: refOf(table!.object),
+          }
     }
     case "23502": {
       // Обов'язковий реквізит рядка членства, який вставляє ядро кореня, —
@@ -348,7 +364,12 @@ export function mapDatabaseError(
         // `object` — об'єкт операції, а не довідника членства.
         return path === undefined
           ? INTERNAL
-          : { code: "command.invalid", path, object: refOf(phase!.object) }
+          : {
+              code: "command.invalid",
+              path,
+              pathKind: "creatorMember",
+              object: refOf(phase!.object),
+            }
       }
       const table = tableOf(catalog, phase, error.table)
       const path =

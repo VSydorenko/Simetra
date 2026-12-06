@@ -91,7 +91,7 @@ function encodeValues(
       out.set(attribute.column, value)
       continue
     }
-    const encoded = encodeItemValue(attribute, value, path)
+    const encoded = encodeItemValue(attribute, value, path, "attribute")
     if ("error" in encoded) throw new WireEncodeError(path)
     if (attribute.type === "DateTime") {
       out.set(attribute.column, encodeDateTime(encoded.value, path))

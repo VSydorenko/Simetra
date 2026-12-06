@@ -243,7 +243,7 @@ export interface ReadOptions {
 export type ReadEvent = ReadRecord & { readonly request: number }
 
 // Причину, ціль і код беремо із запису шлюзу за тотожністю польоту, а не з
-// його полів (Р-SK1-11): політ, якого шлюз не видавав, події не дає.
+// його полів: політ, якого шлюз не видавав, події не дає.
 const readEvent = (flight: Flight, request: number): ReadEvent | undefined => {
   const record = recordOf(flight)
   if (record === undefined) return undefined
@@ -492,7 +492,7 @@ export function createCoreSource(
   const objectOf = (part: CorePart): MetadataRef | undefined =>
     part.type === "query" ? part.query.object : undefined
 
-  // Пізня відмова шлюзу (`stale-client`, §10, Р-SK1-6): частина, що вже
+  // Пізня відмова шлюзу (`stale-client`, §10): частина, що вже
   // стоїть у черзі обмежувача, не йде на сервер, коли дійде черга. Липкість
   // дає позначка ядра, власної множини джерело не тримає.
   const isRefused = (

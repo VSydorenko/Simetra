@@ -201,14 +201,18 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
       }),
     reject(code, path) {
       if (!valid()) throw misuse()
-      // Шлях застосунку — відносно об'єкта фази хука.
+      // Шлях застосунку — відносно об'єкта фази хука, тож його простір імен —
+      // реквізити й ТЧ цього об'єкта.
       tx.abort(
         withObject(
-          {
-            code: "command.rejected",
-            reason: code,
-            ...(path === undefined ? {} : { path }),
-          },
+          path === undefined
+            ? { code: "command.rejected", reason: code }
+            : {
+                code: "command.rejected",
+                reason: code,
+                path,
+                pathKind: "attribute",
+              },
           object
         )
       )

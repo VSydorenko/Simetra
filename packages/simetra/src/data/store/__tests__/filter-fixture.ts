@@ -423,7 +423,12 @@ export const FILTER_REFUSALS: [name: string, filter: Filter, error: object][] =
     [
       "in with null",
       { attribute: "name", op: "in", value: ["a", null] },
-      { code: "command.invalid", path: "where.value.1", reason: "use-isNull" },
+      {
+        code: "command.invalid",
+        path: "where.value.1",
+        pathKind: "structural",
+        reason: "use-isNull",
+      },
     ],
     [
       "eq with null",
@@ -431,32 +436,38 @@ export const FILTER_REFUSALS: [name: string, filter: Filter, error: object][] =
       {
         code: "command.invalid",
         path: "where.and.0.value",
+        pathKind: "structural",
         reason: "use-isNull",
       },
     ],
     [
       "lt on a pair",
       { attribute: "subject", op: "lt", value: { type: PROJECT, id: U1 } },
-      { code: "command.invalid", path: "where.op" },
+      { code: "command.invalid", path: "where.op", pathKind: "structural" },
     ],
     [
       "contains on a number",
       { attribute: "count", op: "contains", value: "1" },
-      { code: "command.invalid", path: "where.op" },
+      { code: "command.invalid", path: "where.op", pathKind: "structural" },
     ],
     [
       "lazy attribute",
       { not: { attribute: "memo", op: "isNull" } },
-      { code: "command.invalid", path: "where.not.attribute", reason: "lazy" },
+      {
+        code: "command.invalid",
+        path: "where.not.attribute",
+        pathKind: "structural",
+        reason: "lazy",
+      },
     ],
     [
       "value of the wrong type",
       { attribute: "count", op: "eq", value: "1" },
-      { code: "command.invalid", path: "where.value" },
+      { code: "command.invalid", path: "where.value", pathKind: "structural" },
     ],
     [
       "value over maxLength",
       { attribute: "name", op: "contains", value: "x".repeat(21) },
-      { code: "command.invalid", path: "where.value" },
+      { code: "command.invalid", path: "where.value", pathKind: "structural" },
     ],
   ]

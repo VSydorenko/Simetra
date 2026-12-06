@@ -62,7 +62,7 @@ const ALLOWED: Record<string, string> = {
   // Вхід переходу `settleFlight` — доказ `session-start`, не запис стану:
   // `Evidence` несе `versionEpoch` лише варіантом `row-version`, а страж
   // ловить літерал через контекстний тип-об'єднання (рішення архітекторки
-  // 27.11, SK-3 Б).
+  // 27.11).
   "subsets.ts settle row-value": "a transition input, not a state write",
   // Локальна мапа рядків відповіді, не стан: у сховище вони йдуть через `put`.
   "writer.ts readFullAgain row-value got.set": "a local map of answer rows",

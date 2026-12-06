@@ -6,7 +6,12 @@ import {
   normalDateTime,
 } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
-import { LIMIT_REASONS, VALUE_REASONS, type CommandError } from "./errors"
+import {
+  LIMIT_REASONS,
+  VALUE_REASONS,
+  type CommandError,
+  type ErrorPathKind,
+} from "./errors"
 import { jsonBytes } from "./limits"
 import { checkRichText, richTextDepthOk } from "./rich-text"
 
@@ -20,8 +25,11 @@ import { checkRichText, richTextDepthOk } from "./rich-text"
 
 export type Encoded<T> = { value: T } | { error: CommandError }
 
-const invalid = (path: string): { error: CommandError } => ({
-  error: { code: "command.invalid", path },
+const invalid = (
+  path: string,
+  pathKind: ErrorPathKind
+): { error: CommandError } => ({
+  error: { code: "command.invalid", path, pathKind },
 })
 
 // Рядок, який дає `bytea_output = hex`: кодоген теж читає `Bytes` рядком.
@@ -174,7 +182,8 @@ function scalar(attribute: CatalogEntryAttribute, value: unknown): unknown {
 export function encodePair(
   attribute: CatalogEntryAttribute,
   value: unknown,
-  path: string
+  path: string,
+  pathKind: ErrorPathKind
 ): Encoded<{ label: string | null; id: string | null }> {
   if (value === null) return { value: { label: null, id: null } }
   const targets = attribute.pair?.targets ?? []
@@ -182,19 +191,20 @@ export function encodePair(
   // що кидає, чи відкликаний проксі — помилка входу, а не сирий виняток.
   try {
     if (!isPlainObject(value) || Object.keys(value).length !== 2) {
-      return invalid(path)
+      return invalid(path, pathKind)
     }
     // Кожне поле читається раз: геттер не підмінить перевірене значення.
     const { id, type } = value
-    if (typeof id !== "string" || !UUID_TEXT.test(id)) return invalid(path)
+    if (typeof id !== "string" || !UUID_TEXT.test(id))
+      return invalid(path, pathKind)
     const target = targets.find(
       (t) => `${t.object.kind}.${t.object.name}` === type
     )
     return target === undefined
-      ? invalid(path)
+      ? invalid(path, pathKind)
       : { value: { label: target.label, id } }
   } catch {
-    return invalid(path)
+    return invalid(path, pathKind)
   }
 }
 
@@ -205,12 +215,13 @@ export function encodePair(
 export function encodeItemValue(
   attribute: CatalogEntryAttribute,
   value: unknown,
-  path: string
+  path: string,
+  pathKind: ErrorPathKind
 ): Encoded<unknown> {
   try {
-    if (value === undefined) return invalid(path)
+    if (value === undefined) return invalid(path, pathKind)
     if (attribute.pair !== undefined) {
-      const pair = encodePair(attribute, value, path)
+      const pair = encodePair(attribute, value, path, pathKind)
       if ("error" in pair) return pair
       return {
         value: {
@@ -220,20 +231,20 @@ export function encodeItemValue(
       }
     }
     if (attribute.array === true && value !== null) {
-      if (!Array.isArray(value)) return invalid(path)
+      if (!Array.isArray(value)) return invalid(path, pathKind)
       const items: unknown[] = []
       for (let i = 0; i < value.length; i++) {
         const item = i in value ? scalar(attribute, value[i]) : undefined
-        if (item === undefined) return invalid(`${path}.${i}`)
+        if (item === undefined) return invalid(`${path}.${i}`, pathKind)
         items.push(item)
       }
       return { value: items }
     }
     const item = scalar(attribute, value)
-    return item === undefined ? invalid(path) : { value: item }
+    return item === undefined ? invalid(path, pathKind) : { value: item }
   } catch {
     // Геттер, що кидає, чи відкликаний проксі: значення не прочитати.
-    return invalid(path)
+    return invalid(path, pathKind)
   }
 }
 
@@ -344,8 +355,12 @@ export interface EncodeValueOptions {
   profile?: boolean
 }
 
-const refused = (path: string, reason: string): { error: CommandError } => ({
-  error: { code: "command.invalid", path, reason },
+const refused = (
+  path: string,
+  pathKind: ErrorPathKind,
+  reason: string
+): { error: CommandError } => ({
+  error: { code: "command.invalid", path, pathKind, reason },
 })
 
 /**
@@ -360,6 +375,7 @@ export function encodeAttributeValue(
   attribute: CatalogEntryAttribute,
   value: unknown,
   path: string,
+  pathKind: ErrorPathKind,
   options: EncodeValueOptions = {}
 ): Encoded<unknown> {
   const { maxBytes = false, profile = true } = options
@@ -367,9 +383,9 @@ export function encodeAttributeValue(
   // відхиляє команда, а не база — клієнт бачить `command.invalid` зі шляхом.
   // Пропущене значення лишається за типовим.
   if (value === null && attribute.notNull === true && !attribute.required) {
-    return invalid(path)
+    return invalid(path, pathKind)
   }
-  const encoded = encodeItemValue(attribute, value, path)
+  const encoded = encodeItemValue(attribute, value, path, pathKind)
   if ("error" in encoded) return encoded
   // Перевіряється копія `pureJson`, а не вхід: геттер не підмінить
   // перевірене значення.
@@ -378,7 +394,7 @@ export function encodeAttributeValue(
   // `wireBytes` поза `try` на глибокому документі переповнили б стек, а
   // `expectedValues` теж міряється.
   if (rich && !richTextDepthOk(encoded.value)) {
-    return refused(path, VALUE_REASONS.richTextProfile)
+    return refused(path, pathKind, VALUE_REASONS.richTextProfile)
   }
   // Міра — закодоване значення форми передачі, та сама, якою бюджет
   // відповіді рахує рядок: межа входу й межа читання не розходяться.
@@ -388,10 +404,10 @@ export function encodeAttributeValue(
     attribute.maxBytes !== undefined &&
     wireBytes(attribute, encoded.value) > attribute.maxBytes
   ) {
-    return refused(path, LIMIT_REASONS.tooLarge)
+    return refused(path, pathKind, LIMIT_REASONS.tooLarge)
   }
   if (rich && profile && !checkRichText(encoded.value).ok) {
-    return refused(path, VALUE_REASONS.richTextProfile)
+    return refused(path, pathKind, VALUE_REASONS.richTextProfile)
   }
   return encoded
 }
@@ -408,8 +424,13 @@ export interface EncodeAttributesOptions<
   allowed: (attribute: A) => boolean
   /** Логічні імена, які примушує платформа (ключ, скоуп, користувач учасника). */
   forced?: readonly string[]
-  /** Шлях самого контейнера: відмова, коли він не простий об'єкт. */
+  /**
+   * Шлях самого контейнера: відмова, коли він не простий об'єкт. Контейнер
+   * без реквізиту — завжди `structural`.
+   */
   path: string
+  /** Вид шляху реквізиту й невідомого ключа (контейнер — `structural`). */
+  pathKind: ErrorPathKind
   /** Префікс шляху реквізиту й невідомого ключа. */
   prefix: string
   /** Ключ рядка ТЧ: його пише викликач, а не обхід. */
@@ -441,6 +462,7 @@ export function encodeAttributes<A extends CatalogEntryAttribute>(
     allowed,
     forced = [],
     path,
+    pathKind,
     prefix,
     rowKey,
     maxBytes,
@@ -448,11 +470,11 @@ export function encodeAttributes<A extends CatalogEntryAttribute>(
   } = options
   let keys: Set<string>
   try {
-    if (!isPlainObject(values)) return invalid(path)
+    if (!isPlainObject(values)) return invalid(path, "structural")
     keys = new Set(Object.keys(values))
   } catch {
     // Відкликаний проксі: ключів не прочитати.
-    return invalid(path)
+    return invalid(path, "structural")
   }
   if (rowKey !== undefined) keys.delete(rowKey)
   const source = values as Record<string, unknown>
@@ -461,15 +483,15 @@ export function encodeAttributes<A extends CatalogEntryAttribute>(
     if (!keys.delete(attribute.name)) continue
     const at = `${prefix}${attribute.name}`
     if (!allowed(attribute) || forced.includes(attribute.name)) {
-      return invalid(at)
+      return invalid(at, pathKind)
     }
     let value: unknown
     try {
       value = source[attribute.name]
     } catch {
-      return invalid(at)
+      return invalid(at, pathKind)
     }
-    const encoded = encodeAttributeValue(attribute, value, at, {
+    const encoded = encodeAttributeValue(attribute, value, at, pathKind, {
       maxBytes,
       profile,
     })
@@ -481,5 +503,7 @@ export function encodeAttributes<A extends CatalogEntryAttribute>(
     }
   }
   const [unknown] = keys
-  return unknown === undefined ? { columns } : invalid(`${prefix}${unknown}`)
+  return unknown === undefined
+    ? { columns }
+    : invalid(`${prefix}${unknown}`, pathKind)
 }

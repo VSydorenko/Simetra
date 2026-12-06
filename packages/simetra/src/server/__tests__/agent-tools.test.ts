@@ -531,6 +531,7 @@ describe("errors (Р-F3-9)", () => {
       object: CLIENT,
       currentVersion: 5,
       path: "ref",
+      pathKind: "attribute" as const,
     }
     const f = fake({ run: () => new CommandFailure(error) })
     const r = failed(

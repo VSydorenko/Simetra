@@ -471,8 +471,10 @@ describe("CardHost — показ", () => {
     expect(button(o.c, "action.retry")).toBeUndefined()
   })
 
-  it("tabular-too-large — причина замість рядків", async () => {
-    const o = await opened({
+  // Вид шляху задає продюсер: ТЧ називає лише шлях `attribute`;
+  // однойменний структурний шлях і чужа ТЧ таблицю не замінюють.
+  const tooLarge = (path: string, pathKind: "attribute" | "structural") =>
+    opened({
       adapter: (fake) => ({
         capabilities: fake.adapter.capabilities,
         async read(items) {
@@ -486,7 +488,8 @@ describe("CardHost — показ", () => {
                     error: {
                       code: "command.invalid" as const,
                       reason: "tabular-too-large",
-                      path: "lines",
+                      path,
+                      pathKind,
                     },
                   }
                 : item
@@ -495,11 +498,28 @@ describe("CardHost — показ", () => {
         },
       }),
     })
+
+  it("tabular-too-large — причина замість рядків", async () => {
+    const o = await tooLarge("lines", "attribute")
     const section = o.c.querySelector('[data-section="lines"]')!
     expect(section.getAttribute("data-section-state")).toBe("tabular-too-large")
     expect(section.textContent).toBe("tabular-too-large")
     expect(section.querySelector("tr")).toBeNull()
   })
+
+  it.each([
+    ["структурний шлях з ім'ям ТЧ", "lines", "structural"],
+    ["шлях іншої ТЧ", "other", "attribute"],
+  ] as const)(
+    "tabular-too-large — %s таблицю не замінює",
+    async (_, path, pathKind) => {
+      const o = await tooLarge(path, pathKind)
+      const section = o.c.querySelector('[data-section="lines"]')
+      expect(section?.getAttribute("data-section-state")).not.toBe(
+        "tabular-too-large"
+      )
+    }
+  )
 })
 
 describe("useCardDraft — запис", () => {
@@ -606,7 +626,9 @@ describe("useCardDraft — запис", () => {
     const o = await opened()
     type(o.c, "title", "bad")
     type(o.c, "notes", "kept")
-    o.wire.replies.push(failed({ code: "command.invalid", path: "title" }))
+    o.wire.replies.push(
+      failed({ code: "command.invalid", path: "title", pathKind: "attribute" })
+    )
     click(o.c, "action.save")
     await flush()
     expect(draftState(o.c)).toBe("failed")
@@ -630,6 +652,20 @@ describe("useCardDraft — запис", () => {
     expect(card(o.c).getAttribute("data-state")).toBe("synced")
     expect(o.c.querySelector("[data-field-error]")).toBeNull()
     expect(o.blocks.at(-1)).toBe(false)
+  })
+
+  // Структурний шлях може збігатися з іменем поля (`action`, `values`, …):
+  // біля поля його показувати не можна (#349).
+  it("failed зі структурним path не підсвічує однойменне поле", async () => {
+    const o = await opened()
+    type(o.c, "title", "bad")
+    o.wire.replies.push(
+      failed({ code: "command.invalid", path: "title", pathKind: "structural" })
+    )
+    click(o.c, "action.save")
+    await flush()
+    expect(draftState(o.c)).toBe("failed")
+    expect(o.c.querySelector("[data-field-error]")).toBeNull()
   })
 
   it("відмова кодека T0 — біля поля, «Зберегти» вимкнено до виправлення", async () => {

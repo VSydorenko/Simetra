@@ -304,6 +304,7 @@ describe("createCoreSource", () => {
     expect((failure as CommandFailure).error).toEqual({
       code: "command.invalid",
       path: "where.value",
+      pathKind: "structural",
     })
     expect(fake.log).toHaveLength(0)
   })
@@ -683,6 +684,7 @@ describe("CoreSource on read parts", () => {
               code: "command.forbidden",
               object: OBJECT_ID,
               path: "org_id",
+              pathKind: "attribute",
             },
           },
         ],
@@ -702,6 +704,7 @@ describe("CoreSource on read parts", () => {
         code: "command.forbidden",
         object: TASK,
         path: "org",
+        pathKind: "attribute",
       },
     })
   })
@@ -1228,7 +1231,7 @@ describe("CoreSource: run and version", () => {
     // Шлях — логічне ім'я реквізиту, як його дає мапінг T0.
     expect(result).toStrictEqual({
       ok: false,
-      error: { code: "command.invalid", path: "status" },
+      error: { code: "command.invalid", path: "status", pathKind: "attribute" },
     })
     expect(p.runs).toEqual([])
   })

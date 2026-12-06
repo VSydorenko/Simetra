@@ -158,6 +158,7 @@ describe("FieldEditor — редагування за таблицею §5.3", (
     expect(onChange).toHaveBeenLastCalledWith("10.505", {
       code: "command.invalid",
       path: "f",
+      pathKind: "attribute",
     })
   })
 

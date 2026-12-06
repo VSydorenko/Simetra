@@ -74,7 +74,7 @@ export function createBatcher(
     onRightsSent?: ReadOptions["onRightsSent"]
     onRead?: ReadOptions["onRead"]
     ownFlight?: ReadOptions["ownFlight"]
-    /** The late refusal of the gate (Р-SK1-6), asked at the flush and passed to the source. */
+    /** The late refusal of the gate, asked at the flush and passed to the source. */
     staleObject?: ReadOptions["staleObject"]
     onVersion?: (version: VersionValue) => void
     onRights?: (item: CoreReadItem) => void
@@ -86,7 +86,7 @@ export function createBatcher(
 
   const objectOf = (part: CorePart) =>
     part.type === "query" ? part.query.object : undefined
-  // Пізня відмова — предикат шлюзу на скиданні (Р-SK1-6): власної множини
+  // Пізня відмова — предикат шлюзу на скиданні: власної множини
   // збирач не тримає, липкість дає позначка ядра.
   const isRefused = (part: CorePart): boolean => {
     const object = objectOf(part)

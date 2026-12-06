@@ -11,8 +11,7 @@ import {
 } from "../sync/target-state"
 
 /*
- * Страж осідання відповіді читання (план SK-2, Р-SK2-10; спека ядра синхронізації
- * §3, рядок SK-2). Кожна точка, що пише відповідь читання, кличе прохід
+ * Страж осідання відповіді читання (спека ядра синхронізації §5.5). Кожна точка, що пише відповідь читання, кличе прохід
  * осідання `settlePass`, а його кроки — єдині місця своїх дій. Правила — за
  * символами type checker-а, не за іменами: псевдонім, деструктуризація, передача
  * функції значенням і помічник в іншому модулі не обходять їх. Виняток —
@@ -28,7 +27,7 @@ import {
  *     і помічники та замикання, досяжні тільки з нього.
  * (3) `sweep` — лише гачок кроку 8.
  * (4) Перехід запису цілі «політ осів» (`settleFlight`: строк, доказ,
- *     зняття вимоги, правило збоїв — план SK-3, Р-SK3-7) і присвоєння ознак
+ *     зняття вимоги, правило збоїв) і присвоєння ознак
  *     реєстру, які шов веде (`loaded`, `status`, `error`, `needsRefresh`,
  *     `hasNewRows`) — лише в єдиному `settleTarget` (другий шов, друга копія
  *     правила збоїв чи відновлення `status` — червоні). Законні записи поза швом (гідратація,
@@ -36,8 +35,8 @@ import {
  *     у переліку винятків, точних до функції й поля. Не тримається: що саме
  *     пише такий виняток — перелік судить місце, не значення.
  * (5) `settle(lease, …)` не існує.
- * (6) Кожна точка Р-SK2-1 знайдена й досягає проходу.
- * (7) Запис цілі (план SK-3, Р-SK3-7): значення `TargetState` будує лише
+ * (6) Кожна точка проходу осідання знайдена й досягає проходу.
+ * (7) Запис цілі: значення `TargetState` будує лише
  *     `sync/target-state.ts`. Поза ним червоні:
  *     - `literal` — об'єктний літерал із контекстним типом запису;
  *     - `spread` — spread значення запису (і без контексту);
@@ -143,7 +142,7 @@ interface Anchors {
   readonly pass: { file: string; names: readonly string[] }
   /**
    * Записи, які будує лише їхній файл: файл, тип, конструктор і поле власника
-   * (Р-SK3-7 — запис цілі; Р-SK2-10, розширення задачі 11 — запис черги ключів).
+   * (запис цілі та запис черги ключів).
    */
   readonly records: readonly {
     file: string
@@ -151,7 +150,7 @@ interface Anchors {
     create: string
     owner: { file: string; iface: string; field: string }
   }[]
-  /** Точки Р-SK2-1: `[файл, функція]`. */
+  /** Точки проходу осідання: `[файл, функція]`. */
   readonly points: readonly (readonly [string, string])[]
 }
 
@@ -648,7 +647,7 @@ function analyze(
     visit(source(file)!)
   }
 
-  // Запис цілі будує лише файл запису (Р-SK3-7): інакше поле свіжості можна
+  // Запис цілі будує лише файл запису: інакше поле свіжості можна
   // змінити копією запису повз перехід, і правило (4) цього не побачить.
   const mutableRecordFields: string[] = []
   for (const R of A.records) {
@@ -1090,7 +1089,7 @@ const REAL: Anchors = {
   subset: {
     file: at("subsets.ts"),
     iface: "Subset",
-    // Строк, доказ і зняття вимоги — у записі цілі (план SK-3, задача 3):
+    // Строк, доказ і зняття вимоги — у записі цілі:
     // їх пише лише перехід `settleFlight`, а його кличе лише шов.
     fields: ["loaded", "status", "error", "needsRefresh", "hasNewRows"],
     seam: "settleTarget",
@@ -1114,7 +1113,7 @@ const REAL: Anchors = {
       },
     },
     {
-      // Черга ключів об'єкта (Р-SK3-9): запис будує лише `sync/key-queue.ts`.
+      // Черга ключів об'єкта: запис будує лише `sync/key-queue.ts`.
       file: at("sync/key-queue.ts"),
       type: "KeyQueue",
       create: "createKeyQueue",
@@ -1138,7 +1137,7 @@ const REAL: Anchors = {
  */
 const EXCEPTIONS: Readonly<Record<string, string>> = {
   "core.ts::settleBypassingPass write":
-    "самотест: мутація «осідання повз прохід» (`settle-bypasses-pass`, Р-SK2-11) пише відповідь хвоста власним `commit`; що страж бачить саме таку форму обходу, доводить його самотест `inlineProgram` («a bypass of the pass with an own commit»), а не ця мутація",
+    "самотест: мутація «осідання повз прохід» (`settle-bypasses-pass`) пише відповідь хвоста власним `commit`; що страж бачить саме таку форму обходу, доводить його самотест `inlineProgram` («a bypass of the pass with an own commit»), а не ця мутація",
   // ---- Поля стану вигляду поза швом: записи, що не є осіданням відповіді.
   "subsets.ts::adopt field:loaded":
     "гідратація знімка (`restore`): вигляд стає завантаженим зі знімка, відповіді читання немає",
@@ -1151,19 +1150,19 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
   "subsets.ts::load field:status":
     "початок завантаження (`loading`/`refreshing`) у `commit` старту, до відповіді",
   "subsets.ts::attempt field:status":
-    "межа відкинутих після проходу (Р-SK2-5(в)): `command.unavailable` у власному `commit` після області запису",
+    "межа відкинутих після проходу: `command.unavailable` у власному `commit` після області запису",
   "subsets.ts::attempt field:error":
-    "межа відкинутих після проходу (Р-SK2-5(в)): код `EPOCH_UNAVAILABLE`",
+    "межа відкинутих після проходу: код `EPOCH_UNAVAILABLE`",
   "subsets.ts::hook:discarded field:status":
-    "відкинута відповідь за межею (Р-SK2-5(в)): `error` у гачку `discarded` кроку 4",
+    "відкинута відповідь за межею: `error` у гачку `discarded` кроку 4",
   "subsets.ts::hook:discarded field:error":
-    "відкинута відповідь за межею (Р-SK2-5(в)): `EPOCH_UNAVAILABLE` у гачку `discarded`",
+    "відкинута відповідь за межею: `EPOCH_UNAVAILABLE` у гачку `discarded`",
   "writer.ts::hook:discarded field:status":
-    "відкинута відповідь системного перечитування за межею (Р-SK2-5(в))",
+    "відкинута відповідь системного перечитування за межею",
   "writer.ts::hook:discarded field:error":
     "відкинута відповідь системного перечитування за межею: `EPOCH_UNAVAILABLE`",
   "writer.ts::revalidateViews field:status":
-    "межа відкинутих після проходу пачки (Р-SK1-7): `error` у власному `commit` після області запису",
+    "межа відкинутих після проходу пачки: `error` у власному `commit` після області запису",
   "writer.ts::revalidateViews field:error":
     "межа відкинутих після проходу пачки: `EPOCH_UNAVAILABLE`",
   "writer.ts::markViews field:needsRefresh":
@@ -1174,7 +1173,7 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
     "замикання запису читача (крок 5): банер зміни складу, клітинка `setsBanners` виду польоту",
   "writer.ts::.write field:hasNewRows ×3":
     "замикання запису читача (крок 5): банер нових рядків, клітинка `setsBanners` виду польоту",
-  // ---- Запис цілі поза переходом (Р-SK3-7).
+  // ---- Запис цілі поза переходом.
   "subsets.ts::adopt record:assign":
     "гідратація знімка створює запис вигляду ТЧ з нуля (`createTargetState` з доказом знімка: епоха гідратації як `sectionRead` і `readStart`): переходу з попереднього стану немає, бо гідратація відмовляє ядру, що вже тримає вигляди (`hydrate`)",
   // ---- Решта винятків.
@@ -1183,13 +1182,13 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
   "core.ts::commit sweep":
     "запис власної мутації (`core.commit`) прибирає рядки без власника сам; це не осідання читання",
   "core.ts::hydrate sweep":
-    "гідратація знімка `ssr.ts` — знімок, не відповідь читання (Р-SK2-1)",
+    "гідратація знімка `ssr.ts` — знімок, не відповідь читання",
   "core.ts::replaceRights sweep":
     "заміна знімка прав — не відповідь читання виду",
   "core.ts::staleClient sweep":
     "перехід об'єкта в `stale-client` — стан об'єкта, не відповідь читання",
   "ssr.ts::applySnapshot accept":
-    "гідратація: знімок судить власну епоху одним `acceptEpoch`, проходу в нього немає (Р-SK2-1)",
+    "гідратація: знімок судить власну епоху одним `acceptEpoch`, проходу в нього немає",
   "writer.ts::apply accept":
     "внутрішня брама `Writer.apply`, яку лишає §3 (SK-5 дає єдину форму брами): приймач гейтить двічі",
 }
@@ -1852,7 +1851,7 @@ import { createTargetState, slotChanged, type TargetState } from "./target-state
       "/v/a.ts": `${pre}export function bad(s: Subset) {\n${body}\n}\n`,
     })
 
-  it("a spread of the record assigned to the owner (mutation Р-SK3-14)", () => {
+  it("a spread of the record assigned to the owner (mutation of the guard)", () => {
     expect(bad(`  s.targetState = { ...s.targetState, failures: 0 }`)).toEqual([
       "/v/a.ts::bad record:assign",
       "/v/a.ts::bad record:literal",
@@ -2045,10 +2044,10 @@ export function fresh(): TargetState { return { failures: 0, flight: undefined }
   })
 })
 
-// Мутація стража Р-SK3-14 (рішення архітекторки 28.11) — його самотест: по
+// Мутація стража (рішення архітекторки 28.11) — його самотест: по
 // одному червоному випадку на кожну заборонену форму правила (7) і один
 // зелений для іменованого винятку `adopt`.
-describe("settle guard self-test: mutation Р-SK3-14, one case per forbidden form", () => {
+describe("settle guard self-test: mutation, one case per forbidden form", () => {
   const pre = `import type { Subset } from "./subsets.ts"
 import { createTargetState, slotChanged, type TargetState } from "./target-state.ts"
 `
@@ -2104,7 +2103,7 @@ import { createTargetState, slotChanged, type TargetState } from "./target-state
   })
 })
 
-// Розширення стража Р-SK2-10 на запис черги ключів (задача 11 SK-3): значення
+// Розширення стража на запис черги ключів: значення
 // `KeyQueue` будує лише `sync/key-queue.ts`, поле власника отримує лише
 // результат переходу. По одному випадку на кожну заборонену форму й зелені
 // дозволені форми; нових винятків реєстру немає.
