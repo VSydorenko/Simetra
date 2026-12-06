@@ -1,19 +1,16 @@
 import { describe, expect, it } from "vitest"
 import type pg from "pg"
-import { compile, type CompiledModel } from "simetra/compiler"
 import {
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
   TOUCHED_KEYS_SETTING,
 } from "simetra/model"
-import { renderDesiredState } from "simetra/schema"
 import {
   CASH_ID,
   STOCK_ID,
   registersK4,
   unscopedRegistersK4,
 } from "../../src/compiler/__tests__/fixtures/registers-k4"
-import { expectClean } from "../../src/compiler/__tests__/helpers"
 import {
   KEY_CODE_BUILTINS,
   KEY_CODE_TEXT_CASTS,
@@ -24,6 +21,19 @@ import { expectCatalogMatchesSnapshot, inSchemas } from "./compare"
 import { withRollback } from "./connection"
 import { planNodes } from "./explain-plan"
 import { testProvider } from "./profile"
+import {
+  type Divergence,
+  JAN,
+  type Row,
+  attempt,
+  deploy,
+  insert,
+  organization,
+  recorder,
+  stock,
+  touched,
+  verify,
+} from "./register-totals.support"
 
 /**
  * Тригер підсумків К4 на справжньому Postgres (спека «Регістри» §5.1): DB,
@@ -31,18 +41,6 @@ import { testProvider } from "./profile"
  * з `NULLS NOT DISTINCT`, налаштування транзакції, індекси виразу). Рухи
  * пише власник напряму (Р-К4-10): оболонки проведення К4 не будує.
  */
-
-async function compiled(files: Map<string, string>): Promise<CompiledModel> {
-  const result = await compile(files)
-  expectClean(result, { allow: ["rights.scope-kind-unread"] })
-  return result.model!
-}
-
-async function deploy(client: pg.Client, files: Map<string, string>) {
-  const model = await compiled(files)
-  await client.query(renderDesiredState(model).sql)
-  return model
-}
 
 describe("register totals: deployed shape", () => {
   it.each([
@@ -84,75 +82,6 @@ describe("register totals: deployed shape", () => {
   )
 })
 
-type Row = Record<string, unknown>
-
-/** Вставка рядків власником: колонки — з першого рядка. */
-async function insert(
-  client: pg.Client,
-  table: string,
-  rows: readonly Row[]
-): Promise<void> {
-  const columns = Object.keys(rows[0]!)
-  const params: unknown[] = []
-  const values = rows.map(
-    (row) =>
-      `(${columns
-        .map((c) => {
-          params.push(row[c])
-          return `$${params.length}`
-        })
-        .join(", ")})`
-  )
-  await client.query(
-    `INSERT INTO public.${table} (${columns.join(", ")}) VALUES ${values.join(", ")}`,
-    params
-  )
-}
-
-/** Організація — корінь виду `org` фікстури. */
-async function organization(client: pg.Client): Promise<string> {
-  const { rows } = await client.query<{ id: string }>(
-    "INSERT INTO public.organization (id) VALUES (gen_random_uuid()) RETURNING id"
-  )
-  return rows[0]!.id
-}
-
-/** Проведений документ-реєстратор, вставлений власником (Р-К4-10). */
-async function recorder(client: pg.Client, org: string): Promise<string> {
-  const { rows } = await client.query<{ id: string }>(
-    "INSERT INTO public.sale (org_id, date, posted) VALUES ($1, now(), true) RETURNING id",
-    [org]
-  )
-  return rows[0]!.id
-}
-
-const JAN = "2026-01-15 12:00:00+00"
-
-/** Рух `Stock`: типово прихід 1 у січні з порожніми вимірами, крім `label`. */
-function stock(
-  org: string,
-  sale: string,
-  line: number,
-  overrides: Row = {}
-): Row {
-  return {
-    org_id: org,
-    period: JAN,
-    recorder_type: "sale",
-    recorder_id: sale,
-    line_number: line,
-    active: true,
-    movement_type: "Receipt",
-    label: null,
-    at: null,
-    blob: null,
-    amount: null,
-    tags: null,
-    qty: 1,
-    ...overrides,
-  }
-}
-
 /** Підсумки й обороти `Stock` організації: лише мітка й числа, як текст. */
 async function stockState(client: pg.Client, org: string) {
   const totals = await client.query(
@@ -167,20 +96,6 @@ async function stockState(client: pg.Client, org: string) {
     [org]
   )
   return { totals: totals.rows, turnovers: turnovers.rows }
-}
-
-/** Множина зачеплених ключів транзакції: реєстратор → відсортовані коди. */
-async function touched(client: pg.Client): Promise<Record<string, string[]>> {
-  const { rows } = await client.query<{ value: string | null }>(
-    "SELECT current_setting($1, true) AS value",
-    [TOUCHED_KEYS_SETTING]
-  )
-  const value = rows[0]!.value
-  if (value === null || value === "") return {}
-  const parsed = JSON.parse(value) as Record<string, string[]>
-  return Object.fromEntries(
-    Object.entries(parsed).map(([k, codes]) => [k, [...codes].sort()])
-  )
 }
 
 /** Код ключа `Stock` над значеннями (носій, мітка, момент, байти, число, масив). */
@@ -210,38 +125,6 @@ async function stockCode(
 }
 
 const stockKey = (sale: string) => `${STOCK_ID}:sale:${sale}`
-
-/** SQLSTATE оператора в точці збереження; `ok` — пройшов. */
-async function attempt(
-  client: pg.Client,
-  sql: string,
-  params: unknown[] = []
-): Promise<string> {
-  await client.query("SAVEPOINT attempt")
-  try {
-    await client.query(sql, params)
-  } catch (error) {
-    await client.query("ROLLBACK TO SAVEPOINT attempt")
-    return (error as { code: string }).code
-  }
-  await client.query("RELEASE SAVEPOINT attempt")
-  return "ok"
-}
-
-interface Divergence {
-  part: string
-  key: Row
-  expected: Row | null
-  actual: Row | null
-}
-
-/** Розбіжності похідних таблиць регістра `table` за його `verify`. */
-async function verify(client: pg.Client, table: string): Promise<Divergence[]> {
-  const { rows } = await client.query<Divergence>(
-    `SELECT part, key, expected, actual FROM public.${table}_totals_verify()`
-  )
-  return rows
-}
 
 describe("register totals: the trigger", () => {
   it("totals and turnovers follow a mixed sequence of statements (balance)", async () => {
