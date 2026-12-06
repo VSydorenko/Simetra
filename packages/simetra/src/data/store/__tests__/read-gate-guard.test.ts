@@ -4,7 +4,7 @@ import ts from "typescript"
 import { describe, expect, it } from "vitest"
 
 /*
- * Страж шлюзу читань (план SK-1, Р-SK1-10). Рішення «читати» ухвалює шлюз
+ * Страж шлюзу читань. Рішення «читати» ухвалює шлюз
  * (`store/sync/`); шлях лише питає його. Чотири правила, за символами type
  * checker-а, а не за іменами: псевдонім, деструктуризація й передача функції
  * не обходять їх.
@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest"
  * (1) Бренд польоту не згадується поза `sync/`.
  * (2) Сирий стан умов читають лише шлюз і власник стану; межу відкинутих
  *     (`versions.unavailable`) — ще й тіла зворотних викликів, переданих у
- *     `session.commit` (Р-SK1-7); решта — перелік з причиною.
+ *     `session.commit`; решта — перелік з причиною.
  * (3) Запити умов шлюзу — лише в місцях переліку, кожне з причиною.
  * (4) Функції інвентаря (Додаток Б, колонка «Файл :: функція») і помічники
  *     сховища, яких вони кличуть транзитивно, не мають читань з (2) і (3),
@@ -568,7 +568,7 @@ function analyze(
     ...gateStateDecl.members,
     ...closedMembers,
   ])
-  // Синтаксичний виняток осідання (Р-SK1-7) — лише межа відкинутих: сирі
+  // Синтаксичний виняток осідання — лише межа відкинутих: сирі
   // `session.versions.unavailable()` у тілі колбека `commit`. Решта
   // сирого стану в колбеках — місця переліку, як і будь-де.
   const exemptIn = (settled: boolean, kind: Kind) =>
@@ -796,8 +796,8 @@ interface Group {
   readonly inventory: boolean
   /**
    * Запит шлюзу може стояти в самій функції Додатка Б: правило (4) дозволяє
-   * наслідок осідання (Р-SK1-7) й іменовані перевірки (Р-SK1-8), а
-   * перелік Р-SK1-9 (таймери, діагностика, пізня відмова, ознаки) — ні.
+   * наслідок осідання й іменовані перевірки, а
+   * решту (таймери, діагностика, пізня відмова, ознаки) — ні.
    */
   readonly atInventory?: true
   readonly reason: string
@@ -805,14 +805,14 @@ interface Group {
 }
 
 const PUBLIC_CLOSED =
-  "Публічний API закритого ядра (рішення архітекторки 26.11): `preload`, `hydrate`, `dehydrate` відмовляють виклику закритого ядра запитом шлюзу `gate.closed()` до утримання, запису й читання — поведінка як на `main` (Р-SK1-5)"
+  "Публічний API закритого ядра (рішення архітекторки 26.11): `preload`, `hydrate`, `dehydrate` відмовляють виклику закритого ядра запитом шлюзу `gate.closed()` до утримання, запису й читання — поведінка як на `main`"
 
 const PLACES: readonly Group[] = [
   // ---------------------------------------------- поза замиканням (2), (3)
   {
     inventory: false,
     reason:
-      "Носій: властивість контексту передає запит шлюзу чи стан у модуль, що його кличе; місце виклику звітує саме (`via`). `scheduler.closed` — запит умови `closed` для таймера (Р-SK1-9)",
+      "Носій: властивість контексту передає запит шлюзу чи стан у модуль, що його кличе; місце виклику звітує саме (`via`). `scheduler.closed` — запит умови `closed` для таймера",
     sites: [
       "core.ts::createCore.batcher.staleObject gate.staleObject",
       "core.ts::createCore.registry.isStale staleObjects",
@@ -829,7 +829,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: false,
     reason:
-      "Запит умови шлюзу для таймера (Р-SK1-9): строк хвилі приєднання, строк R1 `freshness.requestReread` і перемикання епохи не ставиться закритій сесії й несумісному об'єкту; читання судить `admit` у такті",
+      "Запит умови шлюзу для таймера: строк хвилі приєднання, строк R1 `freshness.requestReread` і перемикання епохи не ставиться закритій сесії й несумісному об'єкту; читання судить `admit` у такті",
     sites: [
       "core.ts::createCore.joinWave gate.closed",
       "core.ts::createCore.joinWave gate.staleObject",
@@ -840,7 +840,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: false,
     reason:
-      "Діагностика `sync()` (Р-SK1-9, Р-SK1-12): відмова, відкладення й строки, які показує інспекція, беруться зі шлюзу — тим самим предикатом, що судить `admit`",
+      "Діагностика `sync()`: відмова, відкладення й строки, які показує інспекція, беруться зі шлюзу — тим самим предикатом, що судить `admit`",
     sites: [
       "core.ts::createCore.syncState gate.tabHidden",
       "core.ts::createCore.syncState gate.refusal ×4",
@@ -853,7 +853,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: false,
     reason:
-      "Публічні ознаки й публічне API (Р-SK1-9, PR #433): `core.visible`, прапор знімка, відмова мутації `stale-client` журналу, відмова виклику закритого ядра (`view`, `subscribe`, `hydrate`, `dehydrate`, причина закриття нової мутації `update` чи `create`), знімок закритого вигляду (`getSnapshot`), токен журналу мутацій і збирач фактів допуску запису `admitWrite` — не рішення читати",
+      "Публічні ознаки й публічне API: `core.visible`, прапор знімка, відмова мутації `stale-client` журналу, відмова виклику закритого ядра (`view`, `subscribe`, `hydrate`, `dehydrate`, причина закриття нової мутації `update` чи `create`), знімок закритого вигляду (`getSnapshot`), токен журналу мутацій і збирач фактів допуску запису `admitWrite` — не рішення читати",
     sites: [
       "core.ts::createCore.core.visible gate.tabHidden",
       "subsets.ts::createRegistry.idleSnapshot staleObjects via RegistryContext.isStale",
@@ -871,7 +871,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: false,
     reason:
-      "Запит умови `closed` поза `admit` для відмови мутації `stale-client` (публічна ознака, Р-SK1-9): закрита сесія не ставить позначку `commit`-ом і не просить версію (запит версії S1 далі судить `admit`)",
+      "Запит умови `closed` поза `admit` для відмови мутації `stale-client` (публічна ознака): закрита сесія не ставить позначку `commit`-ом і не просить версію (запит версії S1 далі судить `admit`)",
     sites: ["core.ts::createCore.core.staleClient gate.closed"],
   },
   {
@@ -884,7 +884,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "Пізня відмова Р-SK1-6: частини вже допущеного польоту — `dispatch` до збирача, збирач на скиданні — той самий предикат шлюзу",
+      "Пізня відмова: частини вже допущеного польоту — `dispatch` до збирача, збирач на скиданні — той самий предикат шлюзу",
     sites: [
       "core.ts::createCore.dispatch.isLive gate.staleObject",
       "core.ts::createCore.dispatch.withLiveInclude gate.staleObject",
@@ -895,7 +895,7 @@ const PLACES: readonly Group[] = [
     inventory: true,
     atInventory: true,
     reason:
-      "Наслідок осідання за межею Р-SK1-7 (`settledPastBound`): вибір «`EPOCH_UNAVAILABLE` чи повтор» після запису, строки R1/R3/R4 і зупинка збору сигналів приймача",
+      "Наслідок осідання за межею (`settledPastBound`): вибір «`EPOCH_UNAVAILABLE` чи повтор» після запису, строки R1/R3/R4 і зупинка збору сигналів приймача",
     sites: [
       "core.ts::createCore.dropDeferredWhenUnavailable gate.settledPastBound",
       "receiver.ts::createReceiver.halted gate.settledPastBound via StoreSource.settledPastBound",
@@ -918,7 +918,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "Межа відкинутих Р-SK1-7 у гачку `discarded` проходу осідання: `session.versions.unavailable()` у мить запису вирішує «`EPOCH_UNAVAILABLE` чи пауза» — той самий вибір, що на `main` стояв у колбеку `commit`; гачок кличе область запису проходу, а не шлях",
+      "Межа відкинутих у гачку `discarded` проходу осідання: `session.versions.unavailable()` у мить запису вирішує «`EPOCH_UNAVAILABLE` чи пауза» — той самий вибір, що на `main` стояв у колбеку `commit`; гачок кличе область запису проходу, а не шлях",
     sites: [
       "subsets.ts::createRegistry.settleView.discarded unavailable",
       "writer.ts::revalidateViews.discarded unavailable",
@@ -928,7 +928,7 @@ const PLACES: readonly Group[] = [
     inventory: true,
     atInventory: true,
     reason:
-      "Іменовані перевірки (рішення архітекторки 25.11, PR #433): `fireWave` — ефекти хвилі поза читанням (варіант (в)); `onFlush` — схований об'єкт не-цілі (R10); `receiver.run` — не-читальні ефекти пачки на прихованій вкладці й несумісного об'єкта (Р-SK1-8); `subsets.settleTarget` — та сама іменована перевірка над `gate.tabHidden()` у `loadMore` (раніше замикання `confirm`, злите в єдиний шов кроку 7, SK-2 В; перевірку передає параметр `tabHidden` гачка сторінки) (Р-SK1-8): мить зняття позначки сторінки до сповіщення, наслідок осідання",
+      "Іменовані перевірки (рішення архітекторки 25.11): `fireWave` — ефекти хвилі поза читанням (варіант (в)); `onFlush` — схований об'єкт не-цілі (R10); `receiver.run` — не-читальні ефекти пачки на прихованій вкладці й несумісного об'єкта; `subsets.settleTarget` — та сама іменована перевірка над `gate.tabHidden()` у `loadMore` (раніше замикання `confirm`, злите в єдиний шов кроку 7; перевірку передає параметр `tabHidden` гачка сторінки): мить зняття позначки сторінки до сповіщення, наслідок осідання",
     sites: [
       "core.ts::createCore.fireWave token",
       "core.ts::createCore.fireWave staleObjects",
@@ -941,7 +941,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "Дочірній токен цілі (`session.childToken`, M7, M8, P2, P3) — токен витіснення цілі §5.4, який SK-2 переносить у політ; `closed` у цих шляхах судить `admit` (Р-SK1-10)",
+      "Дочірній токен цілі (`session.childToken`, M7, M8, P2, P3) — токен витіснення цілі §5.4, що живе в польоті (`token` польоту); `closed` у цих шляхах судить `admit`",
     sites: [
       "subsets.ts::createRegistry.load.attempt child-token ×3",
       "subsets.ts::createRegistry.loadMore.attempt child-token ×3",
@@ -950,7 +950,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "(i) Токен продовження польоту: параметр читання (сторінки, `include`, повтори), токен покоління вигляду §5.4, який SK-2 переносить у політ; продовження причину й ціль бере з рядка, що його почав (§5.3)",
+      "(i) Токен продовження польоту: параметр читання (сторінки, `include`, повтори), токен покоління вигляду §5.4, що живе в польоті (`token` польоту); продовження причину й ціль бере з рядка, що його почав (§5.3)",
     sites: [
       "readers.ts::fetchFull token",
       "readers.ts::fetchFullAgain token",
@@ -978,7 +978,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "(iii) Публічні ознаки й відмова запису: `ops.put`/`putSection` відмовляють запису рядка несумісного об'єкта, `applyIncluded` — цілі `include`; знімок вигляду (`isStale`, `needsRefresh`) після `commit` (Р-SK1-9)",
+      "(iii) Публічні ознаки й відмова запису: `ops.put`/`putSection` відмовляють запису рядка несумісного об'єкта, `applyIncluded` — цілі `include`; знімок вигляду (`isStale`, `needsRefresh`) після `commit`",
     sites: [
       "core.ts::createCore.ops.put staleObjects",
       "core.ts::createCore.ops.putSection staleObjects",
@@ -991,7 +991,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "(iv) Таймерні запити шлюзу (Р-SK1-9), до яких шлях доходить, ставлячи строк (`schedule`, `scheduler.request`): строк і такт планувальника, строк знімка прав; читання такту судить `admit`",
+      "(iv) Таймерні запити шлюзу, до яких шлях доходить, ставлячи строк (`schedule`, `scheduler.request`): строк і такт планувальника, строк знімка прав; читання такту судить `admit`",
     sites: [
       "core.ts::createCore.schedule gate.staleObject",
       "core.ts::createCore.scheduler.tick gate.discardBound",
@@ -1023,7 +1023,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "Стан закриття для не-читальних ефектів (Р-SK1-10, п. 2: записувачі стану): `core.close` — записувач знімка закриття, повторний виклик нічого не робить; `onFlush` — пачка закриття сповіщає всі вигляди (`afterCommit(closing)`) і не сповіщає далі, коли слухач закрив ядро; читання цих шляхів судить `admit`",
+      "Стан закриття для не-читальних ефектів (правило (2) стража: власник стану): `core.close` — записувач знімка закриття, повторний виклик нічого не робить; `onFlush` — пачка закриття сповіщає всі вигляди (`afterCommit(closing)`) і не сповіщає далі, коли слухач закрив ядро; читання цих шляхів судить `admit`",
     sites: [
       "core.ts::createCore.core.close closed",
       "core.ts::createCore.onFlush closed ×2",
@@ -1032,7 +1032,7 @@ const PLACES: readonly Group[] = [
 ]
 
 /**
- * Сирі читання в самій функції Додатка Б (§3 SK-1, «Готово, коли»): лише
+ * Сирі читання в самій функції Додатка Б (критерій готовності блоку): лише
  * іменовані перевірки не-читальних ефектів, іншого об'єкта чи продовження
  * польоту — корінь, вид і рішення, на якому кожна стоїть (рішення
  * архітекторки 26.11). Кількість входжень тримає {@link PLACES}.
@@ -1056,7 +1056,7 @@ const ROOT_READS: readonly (readonly [site: string, reason: string])[] = [
   ],
   [
     "receiver.ts::createReceiver.run staleObjects via ReaderContextBase.isStale",
-    "Іменована перевірка не-читальних ефектів пачки для несумісного об'єкта (гілки `stale`, Р-SK1-8, рішення 25.11)",
+    "Іменована перевірка не-читальних ефектів пачки для несумісного об'єкта (гілки `stale`, рішення 25.11)",
   ],
   [
     "core.ts::createCore.dispatch token",
@@ -1152,7 +1152,7 @@ describe("read gate guard on the store", () => {
     expect([...places(false).keys()].filter((s) => closure.has(s))).toEqual([])
   })
 
-  it("gate queries of the Р-SK1-9 list are not at an inventory function itself", () => {
+  it("gate queries outside the settle consequence and named checks are not at an inventory function itself", () => {
     const atRoot = PLACES.filter((g) => g.atInventory !== true)
       .flatMap((g) => g.sites)
       .map((site) => parsePlace(site)[0])
@@ -1504,8 +1504,8 @@ describe("read gate guard self-test: what it passes", () => {
   })
 
   it("other raw state in commit callbacks is read like anywhere", () => {
-    // Мутація приймання PR #435: стан об'єкта, вкладки, токена й закриття в
-    // колбеку осідання — не виняток Р-SK1-7.
+    // Мутація приймання: стан об'єкта, вкладки, токена й закриття в
+    // колбеку осідання — не виняток осідання.
     const t = selfTest(
       `  function load(ctx: Ctx) {
     session.commit(() => {

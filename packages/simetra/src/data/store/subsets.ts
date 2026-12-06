@@ -93,12 +93,12 @@ import type {
 export interface RegistryContext {
   readonly session: Session
   /**
-   * The gate's query of `tab-hidden` (Р-SK1-8): the page settle point and the
+   * The gate's query of `tab-hidden`: the page settle point and the
    * public `needsRefresh` ask it, not the tab state.
    */
   readonly tabHidden: () => boolean
   /**
-   * The gate's query of `closed` (Р-SK1-5): `preload` of a closed core is
+   * The gate's query of `closed`: `preload` of a closed core is
    * refused before it holds a view, as a public call of a closed core.
    */
   readonly closed: () => boolean
@@ -178,7 +178,7 @@ export interface Subset extends ReaderTarget {
   hasNewRows: boolean
   waiters: Array<() => void>
   snapshot: ViewSnapshot | undefined
-  /** The record revision the cached `snapshot` was built at (Р-SK3-6). */
+  /** The record revision the cached `snapshot` was built at. */
   snapshotRevision: number | undefined
   refViews: Map<Key, RowView>
   checkQueued: boolean
@@ -304,7 +304,7 @@ export const viewDueAt = (
  * requirement's epoch or later is in flight or queued after the current one
  * (a `revalidate` tail, a trailing load), it is not in the failure pause. The
  * hidden tab and the discard limit of the session are judged by the gate at
- * the read (§5.3, Р-SK1-7, Р-SK1-8).
+ * the read (§5.3).
  */
 export function requirementPending(s: Subset): boolean {
   return requirementHold(s) === undefined
@@ -333,13 +333,12 @@ export function requirementHold(
   // самого.
   if (promisedFrom(state, since)) return "promised"
   // Збій читання повторює пауза збоїв (планувальник), не негайне коло.
-  // Межу відкинутих і вкладку судить шлюз у мить читання (M7, R13, R18;
-  // Р-SK1-7, Р-SK1-8).
+  // Межу відкинутих і вкладку судить шлюз у мить читання (M7, R13, R18).
   return state.failures > 0 ? "paused" : undefined
 }
 
 /**
- * Крок 7 проходу осідання (§5.5, Р-SK2-6) — єдиний шов стану цілі-вигляду для
+ * Крок 7 проходу осідання (§5.5) — єдиний шов стану цілі-вигляду для
  * завантаження, сторінки й системного перечитування. Другого тіла немає: лічильник
  * збоїв і відновлення `status` колись уже розійшлись у двох копіях. Правила —
  * клітинки виду польоту (`rulesOf`), а не гілки за точкою. Повертає, чи треба
@@ -393,10 +392,10 @@ export function settleTarget(
       ? rules.successMovesDeadline
       : context.readFailed && rules.failureCounts === "always"
   // Вхід переходу, а не сам перехід: поле запису присвоюється лише прямим
-  // результатом виклику переходу (страж Р-SK3-7).
+  // результатом виклику переходу (страж).
   // Строк `rights` — мить відправки частини: її пише спроба польоту, і
   // осідання лишає її. `version` відправки не відмічає, тож кожне осідання
-  // зсуває строк на час старту свого польоту (Р-SK3-8).
+  // зсуває строк на час старту свого польоту.
   const sentAt =
     "part" in s && s.part === "rights" ? s.targetState.refreshedAt : undefined
   const settle = (applied: boolean): SettleInput => ({
@@ -437,7 +436,7 @@ export function settleTarget(
       : { settledAt: context.settledAt }),
   })
   if ("part" in s) {
-    // Службова ціль (Р-SK3-8): ознак реєстру (`status`, `error`, банери) у
+    // Службова ціль: ознак реєстру (`status`, `error`, банери) у
     // неї немає, тож осідання — лише перехід запису; збій паузи не рахує
     // (`failureCounts`).
     if (outcome === "applied" || outcome === "failed")
@@ -697,7 +696,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     const admitted = admitView(why, target)
     if (!isPermit(admitted)) return
     // Політ стоїть: запит зливається в чергу (рядок M6), черга пам'ятає
-    // перший виклик, що її поставив (Р4).
+    // перший виклик, що її поставив.
     if (s.targetState.flight !== undefined) {
       s.targetState = startFlight(s.targetState, { kind: "load", cause: why })
       return
@@ -741,7 +740,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
       const readEpoch = required(flight.epoch, "its start epoch")
       // Спроба польоту, що стоїть: її відповідь ще може писати рядки. Ревізію
       // шапки на старті несе запис: доказ шапки він пише лише в мить
-      // застосування завантаження (рядок 20, Р-SK3-11).
+      // застосування завантаження (рядок 20).
       s.targetState = startFlight(s.targetState, {
         kind: "load",
         cause: why,
@@ -779,7 +778,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
           if (!verdict.discarded || !token.valid) return
           // Цей прохід вичерпав межу (лічильник рухається після commit):
           // повтору не буде, вигляд — `command.unavailable`. Наслідок осідання
-          // за межею (Р-SK1-7); повтор M8 після паузи судить шлюз.
+          // за межею; повтор M8 після паузи судить шлюз.
           if (ctx.source.settledPastBound()) {
             session.commit(
               () => {
@@ -1142,7 +1141,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
 
   /**
    * Картка чи ТЧ відстала від шапки — умова постановки вимоги «ціль відстала
-   * від шапки» (рядок 20, Р-SK3-11): ціль неповна за `cardStale`/`sectionStale`,
+   * від шапки» (рядок 20): ціль неповна за `cardStale`/`sectionStale`,
    * а шапка змінилась (ревізія), чи `hide` власника новіший за застосоване
    * завантаження. Дешеві перевірки — першими: умова питається на кожен `commit`.
    */
@@ -1194,7 +1193,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
   }
 
   /**
-   * Ставить вимогу «шапка власника» (рядок 22, Р-SK3-12): власник ТЧ `removed`
+   * Ставить вимогу «шапка власника» (рядок 22): власник ТЧ `removed`
    * позначкою, яку не покриває доказ запису цілі. Позначку покриває читання ТЧ
    * з шапкою, що стартувало не раніше читання, яке її поставило (власна
    * позначка завантаження покрита ним самим); `since` — епоха позначки, тож
@@ -1524,7 +1523,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     })
   }
 
-  // Кеш знімка тримає ревізію запису, з якою його побудовано (Р-SK3-6).
+  // Кеш знімка тримає ревізію запису, з якою його побудовано.
   const snapshotFresh = (s: Subset) =>
     s.snapshotRevision === s.targetState.revision
 
