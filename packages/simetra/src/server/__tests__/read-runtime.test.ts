@@ -357,6 +357,7 @@ describe("CommandRuntime.read", () => {
       expect(await failureOf(runtime.read(session, query as never))).toEqual({
         code: "command.invalid",
         ...extra,
+        pathKind: "structural",
         ...(extra.path === "object" ? {} : { object }),
       })
       expect(db.calls).toEqual([])
@@ -384,7 +385,12 @@ describe("CommandRuntime.read", () => {
       const object = name === "code" ? RIGHTS : TASK
       expect(
         await failureOf(runtime.read(session, { object, where, limit: 1 }))
-      ).toEqual({ code: "command.invalid", path: "where.value", object })
+      ).toEqual({
+        code: "command.invalid",
+        path: "where.value",
+        pathKind: "structural",
+        object,
+      })
       expect(db.calls).toEqual([])
     }
   )
@@ -575,6 +581,7 @@ describe("CommandRuntime.read", () => {
       code: "command.invalid",
       reason: "tabular-too-large",
       path: "lines",
+      pathKind: "attribute",
       object: ORGANIZATION,
     })
     expect(db.calls).toEqual([
@@ -991,7 +998,12 @@ describe("CommandRuntime.readParts", () => {
       epoch: HARNESS_EPOCH,
       items: [
         ok(valueOf(OTHER)),
-        fail({ code: "command.invalid", path: "limit", object: RIGHTS }),
+        fail({
+          code: "command.invalid",
+          path: "limit",
+          pathKind: "structural",
+          object: RIGHTS,
+        }),
         ok(valueOf(R2)),
       ],
     })
@@ -1015,7 +1027,12 @@ describe("CommandRuntime.readParts", () => {
       epoch: HARNESS_EPOCH,
       items: [
         fail(TIMEOUT),
-        fail({ code: "command.invalid", path: "limit", object: RIGHTS }),
+        fail({
+          code: "command.invalid",
+          path: "limit",
+          pathKind: "structural",
+          object: RIGHTS,
+        }),
         fail(ABORTED),
       ],
     })

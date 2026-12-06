@@ -12,7 +12,7 @@ import type {
   WireReadQuery,
   WireReadResult,
 } from "./envelope"
-import type { CommandError } from "./errors"
+import type { CommandError, ErrorPathKind } from "./errors"
 import type { Operation } from "./operation"
 import { pathFromWire, pathToWire } from "./path"
 import type {
@@ -108,10 +108,10 @@ const refuseUnknown = (unknown: MappedUnknown): never => {
   throw new Refusal({ ok: false, unknown })
 }
 
-const refuseInvalid = (path: string): never => {
+const refuseInvalid = (path: string, pathKind: ErrorPathKind): never => {
   throw new Refusal({
     ok: false,
-    invalid: { code: "command.invalid", path },
+    invalid: { code: "command.invalid", path, pathKind },
   })
 }
 
@@ -138,6 +138,8 @@ interface Level {
   attributes: readonly CatalogEntryAttribute[]
   /** Логічний префікс шляху відмови `invalid`. */
   prefix: string
+  /** Вид шляху реквізитів рівня: шапка й ТЧ — `attribute`, решта — свій. */
+  pathKind: ErrorPathKind
   /** Де шукалося ім'я — для `unknown`. */
   where: { object: string; section?: string }
 }
@@ -157,9 +159,14 @@ const MEMBER = "creatorMember"
 
 // ---------------------------------------------------------------- to wire
 
-function levelToWire(level: Level, record: unknown, path: string): Row {
-  if (!isPlainObject(record)) return refuseInvalid(path)
-  const { plain, attributes, prefix, where } = level
+function levelToWire(
+  level: Level,
+  record: unknown,
+  path: string,
+  containerKind: ErrorPathKind
+): Row {
+  if (!isPlainObject(record)) return refuseInvalid(path, containerKind)
+  const { plain, attributes, prefix, pathKind, where } = level
   // Спершу невідомі імена: це дефект T4, і він важливіший за значення.
   for (const key of Object.keys(record)) {
     if (
@@ -179,7 +186,8 @@ function levelToWire(level: Level, record: unknown, path: string): Row {
     const encoded = encodeItemValue(
       attribute,
       record[attribute.name],
-      `${prefix}${attribute.name}`
+      `${prefix}${attribute.name}`,
+      pathKind
     )
     if ("error" in encoded)
       throw new Refusal({ ok: false, invalid: encoded.error })
@@ -196,13 +204,14 @@ function levelToWire(level: Level, record: unknown, path: string): Row {
 }
 
 function sectionsToWire(entry: CatalogEntry, sections: unknown): Row {
-  if (!isPlainObject(sections)) return refuseInvalid("tabularSections")
+  if (!isPlainObject(sections))
+    return refuseInvalid("tabularSections", "structural")
   const out = new Map<string, unknown>()
   for (const name of Object.keys(sections)) {
     const section = entry.tabularSections.find((s) => s.name === name)
     if (section === undefined) return refuseUnknown({ object: entry.id, name })
     const lines = sections[name]
-    if (!Array.isArray(lines)) return refuseInvalid(name)
+    if (!Array.isArray(lines)) return refuseInvalid(name, "attribute")
     out.set(
       section.id,
       lines.map((line: unknown, i) =>
@@ -211,10 +220,12 @@ function sectionsToWire(entry: CatalogEntry, sections: unknown): Row {
             plain: linePlain(section),
             attributes: section.attributes,
             prefix: `${name}.${i}.`,
+            pathKind: "attribute",
             where: { object: entry.id, section: section.id },
           },
           line,
-          `${name}.${i}`
+          `${name}.${i}`,
+          "attribute"
         )
       )
     )
@@ -224,7 +235,8 @@ function sectionsToWire(entry: CatalogEntry, sections: unknown): Row {
 
 /** Довідник членства кореня з творцем; без нього `creatorMember` — відмова. */
 function membershipOf(index: CatalogIndex, entry: CatalogEntry): CatalogEntry {
-  if (entry.creatorMembership === undefined) return refuseInvalid(MEMBER)
+  if (entry.creatorMembership === undefined)
+    return refuseInvalid(MEMBER, "structural")
   return (
     index.byId.get(entry.creatorMembership) ??
     refuseUnknown({ object: entry.creatorMembership })
@@ -235,6 +247,7 @@ const memberLevel = (membership: CatalogEntry): Level => ({
   plain: headerPlain(membership),
   attributes: membership.attributes,
   prefix: `${MEMBER}.`,
+  pathKind: "creatorMember",
   where: { object: membership.id },
 })
 
@@ -261,10 +274,12 @@ export function operationToWire(
           plain: headerPlain(entry),
           attributes: entry.attributes,
           prefix: "",
+          pathKind: "attribute",
           where: { object: entry.id },
         },
         op.values,
-        "values"
+        "values",
+        "structural"
       )
     }
     // Ключі бази й `values` однакові: префікс відрізняє відмову бази від
@@ -275,10 +290,12 @@ export function operationToWire(
           plain: headerPlain(entry),
           attributes: entry.attributes,
           prefix: "expectedValues.",
+          pathKind: "expectedValues",
           where: { object: entry.id },
         },
         op.expectedValues,
-        "expectedValues"
+        "expectedValues",
+        "structural"
       )
     }
     if ("tabularSections" in op && op.tabularSections !== undefined) {
@@ -289,7 +306,8 @@ export function operationToWire(
       out.creatorMember = levelToWire(
         memberLevel(membership),
         op.creatorMember,
-        MEMBER
+        MEMBER,
+        "structural"
       )
     }
     return out as WireOperation
@@ -306,7 +324,8 @@ export function operationToWire(
 function enumFromWire(
   attribute: CatalogEntryAttribute,
   value: unknown,
-  path: string
+  path: string,
+  pathKind: ErrorPathKind
 ): unknown {
   const one = (item: unknown, at: string): unknown => {
     if (item === null) return null
@@ -314,11 +333,11 @@ function enumFromWire(
       typeof item === "string"
         ? attribute.enumValues?.find((v) => v.label === item)?.name
         : undefined
-    return name ?? refuseInvalid(at)
+    return name ?? refuseInvalid(at, pathKind)
   }
   if (attribute.array !== true) return one(value, path)
   if (value === null) return null
-  if (!Array.isArray(value)) return refuseInvalid(path)
+  if (!Array.isArray(value)) return refuseInvalid(path, pathKind)
   return value.map((item: unknown, i) => one(item, `${path}.${i}`))
 }
 
@@ -326,7 +345,8 @@ function enumFromWire(
 function pairFromWire(
   attribute: CatalogEntryAttribute,
   record: Row,
-  path: string
+  path: string,
+  pathKind: ErrorPathKind
 ): unknown {
   const { typeColumn, targets } = attribute.pair!
   const label = record[typeColumn]
@@ -337,13 +357,18 @@ function pairFromWire(
     both && typeof label === "string"
       ? targets.find((t) => t.label === label)
       : undefined
-  if (target === undefined) return refuseInvalid(path)
+  if (target === undefined) return refuseInvalid(path, pathKind)
   return { type: `${target.object.kind}.${target.object.name}`, id }
 }
 
-function levelFromWire(level: Level, record: unknown, path: string): Row {
-  if (!isPlainObject(record)) return refuseInvalid(path)
-  const { plain, attributes, prefix, where } = level
+function levelFromWire(
+  level: Level,
+  record: unknown,
+  path: string,
+  containerKind: ErrorPathKind
+): Row {
+  if (!isPlainObject(record)) return refuseInvalid(path, containerKind)
+  const { plain, attributes, prefix, pathKind, where } = level
   for (const key of Object.keys(record)) {
     if (
       !plain.some((f) => f.column === key) &&
@@ -363,7 +388,7 @@ function levelFromWire(level: Level, record: unknown, path: string): Row {
         own(record, attribute.pair.typeColumn) ||
         own(record, attribute.column)
       ) {
-        out.set(attribute.name, pairFromWire(attribute, record, at))
+        out.set(attribute.name, pairFromWire(attribute, record, at, pathKind))
       }
       continue
     }
@@ -376,14 +401,15 @@ function levelFromWire(level: Level, record: unknown, path: string): Row {
       attribute.name,
       attribute.enumValues === undefined
         ? value
-        : enumFromWire(attribute, value, at)
+        : enumFromWire(attribute, value, at, pathKind)
     )
   }
   return Object.fromEntries(out)
 }
 
 function sectionsFromWire(entry: CatalogEntry, sections: unknown): Row {
-  if (!isPlainObject(sections)) return refuseInvalid("tabularSections")
+  if (!isPlainObject(sections))
+    return refuseInvalid("tabularSections", "structural")
   const out = new Map<string, unknown>()
   for (const id of Object.keys(sections)) {
     const section = entry.tabularSections.find((s) => s.id === id)
@@ -391,7 +417,7 @@ function sectionsFromWire(entry: CatalogEntry, sections: unknown): Row {
       return refuseUnknown({ object: entry.id, section: id })
     }
     const lines = sections[id]
-    if (!Array.isArray(lines)) return refuseInvalid(section.name)
+    if (!Array.isArray(lines)) return refuseInvalid(section.name, "attribute")
     out.set(
       section.name,
       lines.map((line: unknown, i) =>
@@ -400,10 +426,12 @@ function sectionsFromWire(entry: CatalogEntry, sections: unknown): Row {
             plain: linePlain(section),
             attributes: section.attributes,
             prefix: `${section.name}.${i}.`,
+            pathKind: "attribute",
             where: { object: entry.id, section: section.id },
           },
           line,
-          `${section.name}.${i}`
+          `${section.name}.${i}`,
+          "attribute"
         )
       )
     )
@@ -435,10 +463,12 @@ export function operationFromWire(
           plain: headerPlain(entry),
           attributes: entry.attributes,
           prefix: "",
+          pathKind: "attribute",
           where: { object: entry.id },
         },
         wire.values,
-        "values"
+        "values",
+        "structural"
       )
     }
     // Ключі бази й `values` однакові: префікс відрізняє відмову бази від
@@ -449,10 +479,12 @@ export function operationFromWire(
           plain: headerPlain(entry),
           attributes: entry.attributes,
           prefix: "expectedValues.",
+          pathKind: "expectedValues",
           where: { object: entry.id },
         },
         wire.expectedValues,
-        "expectedValues"
+        "expectedValues",
+        "structural"
       )
     }
     if ("tabularSections" in wire && wire.tabularSections !== undefined) {
@@ -463,7 +495,8 @@ export function operationFromWire(
       out.creatorMember = levelFromWire(
         memberLevel(membership),
         wire.creatorMember,
-        MEMBER
+        MEMBER,
+        "structural"
       )
     }
     return out as Operation
@@ -474,24 +507,27 @@ export function operationFromWire(
 
 /**
  * Maps a command error to its wire form: `object` becomes its UUID, `path`
- * and `attributes` map through that object's entry. Without a known
- * `object`, `path` and `attributes` stay unchanged (the server sets `object`
- * on every error with either).
+ * maps through that object's entry by its `pathKind`, `attributes` map as
+ * `attribute` paths (constraint attributes of the object, never prefixed).
+ * Without a known `object`, `path` and `attributes` stay unchanged (the
+ * server sets `object` on every error with either).
  */
 export function errorToWire(
   index: CatalogIndex,
   error: CommandError
 ): WireCommandError {
-  const { object, path, attributes, ...rest } = error
+  const { object, path, pathKind, attributes, ...rest } = error
   const entry =
     object === undefined ? undefined : index.byRef.get(refKey(object))
-  const map = (p: string) =>
-    entry === undefined ? p : pathToWire(index, entry.id, p)
+  const map = (kind: ErrorPathKind, p: string) =>
+    entry === undefined ? p : pathToWire(index, entry.id, kind, p)
   return {
     ...rest,
     ...(entry === undefined ? {} : { object: entry.id }),
-    ...(path === undefined ? {} : { path: map(path) }),
-    ...(attributes === undefined ? {} : { attributes: attributes.map(map) }),
+    ...(path === undefined ? {} : { path: map(pathKind, path), pathKind }),
+    ...(attributes === undefined
+      ? {}
+      : { attributes: attributes.map((a) => map("attribute", a)) }),
   }
 }
 
@@ -500,18 +536,24 @@ export function errorFromWire(
   index: CatalogIndex,
   error: WireCommandError
 ): CommandError {
-  const { object, path, attributes, ...rest } = error
+  const { object, path, pathKind, attributes, ...rest } = error
   const entry = object === undefined ? undefined : index.byId.get(object)
-  const map = (p: string) =>
-    entry === undefined ? p : pathFromWire(index, entry.id, p)
-  return {
+  const map = (kind: ErrorPathKind, p: string) =>
+    entry === undefined ? p : pathFromWire(index, entry.id, kind, p)
+  const common = {
     ...rest,
     ...(entry === undefined
       ? {}
       : { object: { kind: entry.kind, name: entry.name } }),
-    ...(path === undefined ? {} : { path: map(path) }),
-    ...(attributes === undefined ? {} : { attributes: attributes.map(map) }),
+    ...(attributes === undefined
+      ? {}
+      : { attributes: attributes.map((a) => map("attribute", a)) }),
   }
+  // Схема передачі гарантує пару `path` + `pathKind`; половина пари
+  // відкидається, а не пропускається далі без виду.
+  return path === undefined || pathKind === undefined
+    ? common
+    : { ...common, path: map(pathKind, path), pathKind }
 }
 
 /** Maps the object of every change to its UUID; the rest is unchanged. */
@@ -617,17 +659,19 @@ const toWire: ReadWay = {
   value: (column, value, path) => {
     const { attribute } = column
     if (column.version === true) {
-      return Number.isSafeInteger(value) ? String(value) : refuseInvalid(path)
+      return Number.isSafeInteger(value)
+        ? String(value)
+        : refuseInvalid(path, "structural")
     }
     if (attribute?.pair !== undefined) {
-      const pair = encodePair(attribute, value, path)
-      if ("error" in pair) return refuseInvalid(path)
+      const pair = encodePair(attribute, value, path, "structural")
+      if ("error" in pair) return refuseInvalid(path, "structural")
       return { type: pair.value.label, id: pair.value.id }
     }
     if (attribute?.enumValues !== undefined) {
       return (
         attribute.enumValues.find((v) => v.name === value)?.label ??
-        refuseInvalid(path)
+        refuseInvalid(path, "structural")
       )
     }
     // Решта — як є: значення перевіряє сервер тим самим кодуванням, що й
@@ -663,7 +707,7 @@ const fromWire: ReadWay = {
           : undefined
       return number !== undefined && Number.isSafeInteger(number)
         ? number
-        : refuseInvalid(path)
+        : refuseInvalid(path, "structural")
     }
     if (attribute?.pair !== undefined) {
       if (
@@ -672,17 +716,17 @@ const fromWire: ReadWay = {
         !own(value, "type") ||
         !own(value, "id")
       ) {
-        return refuseInvalid(path)
+        return refuseInvalid(path, "structural")
       }
       const target = attribute.pair.targets.find((t) => t.label === value.type)
       return target === undefined
-        ? refuseInvalid(path)
+        ? refuseInvalid(path, "structural")
         : { type: targetRef(target), id: value.id }
     }
     if (attribute?.enumValues !== undefined) {
       return (
         attribute.enumValues.find((v) => v.label === value)?.name ??
-        refuseInvalid(path)
+        refuseInvalid(path, "structural")
       )
     }
     return value

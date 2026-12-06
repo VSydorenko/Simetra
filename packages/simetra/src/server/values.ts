@@ -6,6 +6,7 @@ import {
   type CommandError,
   type Draft,
   type Encoded,
+  type ErrorPathKind,
   type Operation,
   type RuntimeAttribute,
   type RuntimeObject,
@@ -19,8 +20,11 @@ import {
  * декодується назад у логічні імена й типи сутності кодогену.
  */
 
-const invalid = (path: string): { error: CommandError } => ({
-  error: { code: "command.invalid", path },
+const invalid = (
+  path: string,
+  pathKind: ErrorPathKind
+): { error: CommandError } => ({
+  error: { code: "command.invalid", path, pathKind },
 })
 
 /**
@@ -30,7 +34,8 @@ const invalid = (path: string): { error: CommandError } => ({
 export function encodeParam(
   attribute: RuntimeAttribute,
   value: unknown,
-  path: string
+  path: string,
+  pathKind: ErrorPathKind
 ): Encoded<string | null> {
   if (attribute.pair !== undefined) {
     // Пара — дві рівності; кожну частину дає `encodePair`.
@@ -41,9 +46,9 @@ export function encodeParam(
     attribute.type === "Json" ||
     attribute.type === "RichText"
   ) {
-    return invalid(path)
+    return invalid(path, pathKind)
   }
-  const encoded = encodeItemValue(attribute, value, path)
+  const encoded = encodeItemValue(attribute, value, path, pathKind)
   if ("error" in encoded) return encoded
   return { value: encoded.value === null ? null : String(encoded.value) }
 }
@@ -55,6 +60,7 @@ export function encodeParam(
 class InvalidInput {
   constructor(
     readonly path: string,
+    readonly pathKind: ErrorPathKind,
     readonly reason?: string
   ) {}
 }
@@ -63,20 +69,24 @@ class InvalidInput {
  * Читання чернетки: геттер, що кидає, чи відкликаний `Proxy` — помилка
  * входу на цьому шляху, а не сирий виняток (чернетку міг повернути хук).
  */
-function at<T>(path: string, read: () => T): T {
+function at<T>(path: string, pathKind: ErrorPathKind, read: () => T): T {
   try {
     return read()
   } catch {
-    throw new InvalidInput(path)
+    throw new InvalidInput(path, pathKind)
   }
 }
 
 /** Власні ключі простого об'єкта; інакше — відмова на `path`. */
-function keysOf(path: string, value: unknown): string[] {
-  const keys = at(path, () =>
+function keysOf(
+  path: string,
+  pathKind: ErrorPathKind,
+  value: unknown
+): string[] {
+  const keys = at(path, pathKind, () =>
     isPlainObject(value) ? Object.keys(value) : undefined
   )
-  if (keys === undefined) throw new InvalidInput(path)
+  if (keys === undefined) throw new InvalidInput(path, pathKind)
   return keys
 }
 
@@ -97,7 +107,7 @@ export function encodeItem(
     if (error instanceof InvalidInput) {
       return {
         error: {
-          ...invalid(error.path).error,
+          ...invalid(error.path, error.pathKind).error,
           ...(error.reason === undefined ? {} : { reason: error.reason }),
         },
       }
@@ -115,7 +125,7 @@ function itemOf(
   // `create` пише ключі гранту вставки, решта — ключі гранту оновлення.
   const allowed = (a: RuntimeAttribute) =>
     op.action === "create" ? a.insert : a.update
-  const values = at("values", () => draft.values)
+  const values = at("values", "structural", () => draft.values)
   if (values !== undefined) {
     Object.assign(
       item,
@@ -123,23 +133,29 @@ function itemOf(
         encodeAttributes(object.attributes, values, {
           allowed,
           path: "values",
+          pathKind: "attribute",
           prefix: "",
           maxBytes: true,
         })
       )
     )
   }
-  const sections = at("tabularSections", () => draft.tabularSections)
+  const sections = at(
+    "tabularSections",
+    "structural",
+    () => draft.tabularSections
+  )
   if (sections === undefined) return item
-  const names = keysOf("tabularSections", sections)
+  const names = keysOf("tabularSections", "structural", sections)
   const unknownSection = names.find(
     (name) => !object.tabularSections.some((s) => s.name === name)
   )
-  if (unknownSection !== undefined) throw new InvalidInput(unknownSection)
+  if (unknownSection !== undefined)
+    throw new InvalidInput(unknownSection, "attribute")
   const tabular: Record<string, unknown> = {}
   for (const section of object.tabularSections) {
     if (!names.includes(section.name)) continue
-    const rows = at(section.name, () => sections[section.name])
+    const rows = at(section.name, "attribute", () => sections[section.name])
     tabular[section.table.name] = encodeRows(section, rows)
   }
   item.tabular = tabular
@@ -150,22 +166,23 @@ function encodeRows(
   section: RuntimeSection,
   rows: unknown
 ): Record<string, unknown>[] {
-  const length = at(section.name, () =>
+  const length = at(section.name, "attribute", () =>
     Array.isArray(rows) ? rows.length : undefined
   )
-  if (length === undefined) throw new InvalidInput(section.name)
+  if (length === undefined) throw new InvalidInput(section.name, "attribute")
   const encoded: Record<string, unknown>[] = []
   for (let i = 0; i < length; i++) {
     const path = `${section.name}.${i}`
-    const row: unknown = at(path, () => (rows as unknown[])[i])
-    keysOf(path, row)
+    const row: unknown = at(path, "attribute", () => (rows as unknown[])[i])
+    keysOf(path, "attribute", row)
     const keyPath = `${path}.${section.keyName}`
     const key = at(
       keyPath,
+      "attribute",
       () => (row as Record<string, unknown>)[section.keyName]
     )
     if (typeof key !== "string" || !UUID_TEXT.test(key)) {
-      throw new InvalidInput(keyPath)
+      throw new InvalidInput(keyPath, "attribute")
     }
     // Ядро звіряє рядок ТЧ з ключами вставки на будь-якій операції (`rowKeys`):
     // рядок ТЧ записується заново цілком.
@@ -173,6 +190,7 @@ function encodeRows(
       encodeAttributes(section.attributes, row, {
         allowed: (a) => a.insert,
         path,
+        pathKind: "attribute",
         prefix: `${path}.`,
         rowKey: section.keyName,
         maxBytes: true,
@@ -188,7 +206,10 @@ function columnsOf(
   encoded: ReturnType<typeof encodeAttributes>
 ): Record<string, unknown> {
   if ("error" in encoded) {
-    throw new InvalidInput(encoded.error.path ?? "", encoded.error.reason)
+    const { path, pathKind } = encoded.error
+    // Обхід T0 відмовляє лише з шляхом і видом; без них — внутрішній дефект.
+    if (path === undefined) throw new Error("internal: refusal without a path")
+    throw new InvalidInput(path, pathKind, encoded.error.reason)
   }
   return encoded.columns
 }

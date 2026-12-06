@@ -319,8 +319,9 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   const edited = useMemo(() => new Set(Object.keys(draft)), [draft])
   const failure: CardWriteError | undefined = status?.error
   const fieldErrors = useMemo(() => {
+    // Лише шлях реквізиту: структурний шлях може збігатися з іменем поля.
     const server =
-      failure?.code === "command.invalid" && failure.path !== undefined
+      failure?.code === "command.invalid" && failure.pathKind === "attribute"
         ? { [failure.path]: failure }
         : undefined
     return server === undefined ? codecErrors : { ...server, ...codecErrors }

@@ -10,6 +10,7 @@ import {
   operationSchema,
   type CommandContext,
   type CommandError,
+  type ErrorPathKind,
   type Draft,
   type MetadataRef,
   type ObjectModule,
@@ -58,10 +59,15 @@ interface RootCreate {
   membership: RuntimeObject | undefined
 }
 
-const invalid = (path?: string): CommandError => ({
-  code: "command.invalid",
-  ...(path === undefined ? {} : { path }),
-})
+// Вид шляху — завжди від виробника: типового виду немає, бо хибний вид
+// мапер не відрізнить від справжнього (#349).
+function invalid(): CommandError
+function invalid(path: string, pathKind: ErrorPathKind): CommandError
+function invalid(path?: string, pathKind?: ErrorPathKind): CommandError {
+  return path === undefined || pathKind === undefined
+    ? { code: "command.invalid" }
+    : { code: "command.invalid", path, pathKind }
+}
 
 function targetOf(
   catalog: RuntimeCatalog,
@@ -71,12 +77,12 @@ function targetOf(
     (o) => o.kind === op.object.kind && o.name === op.object.name
   )
   // Невідомий об'єкт — виняток правила `object`: прив'язати шлях нема до чого.
-  if (object === undefined) return { error: invalid("object") }
+  if (object === undefined) return { error: invalid("object", "structural") }
   // Функцію ядра й дію контексту дає каталог, а не вхід: операції
   // без функції в каталозі в цього об'єкта немає.
   const target = object.operations?.[op.action]
   if (target === undefined) {
-    return { error: withObject(invalid("action"), object) }
+    return { error: withObject(invalid("action", "structural"), object) }
   }
   return { object, target }
 }
@@ -118,6 +124,7 @@ function encodeMember(membership: RuntimeObject, values: unknown) {
     allowed: (a) => a.insert,
     forced,
     path: MEMBER,
+    pathKind: "creatorMember",
     prefix: `${MEMBER}.`,
     maxBytes: true,
   })
@@ -137,21 +144,22 @@ function rootInput(
   if (op.action !== "create") return { id: op.id }
   // Ключ запису в шляху — `keyName` (спека П4-B §4.0): структурне `id` на
   // дроті не відрізнити від колонки ключа `id`.
-  const key = invalid(object.keyName)
+  const key = invalid(object.keyName, "attribute")
   if (creation === undefined) {
     if (op.id === undefined) return { error: key }
-    if (op.creatorMember !== undefined) return { error: invalid(MEMBER) }
+    if (op.creatorMember !== undefined)
+      return { error: invalid(MEMBER, "structural") }
     return { id: op.id }
   }
   if (op.id !== undefined) return { error: key }
   if (op.tabularSections !== undefined) {
-    return { error: invalid("tabularSections") }
+    return { error: invalid("tabularSections", "structural") }
   }
   const { membership } = creation
   if (membership === undefined) {
     return op.creatorMember === undefined
       ? { id: globalThis.crypto.randomUUID() }
-      : { error: invalid(MEMBER) }
+      : { error: invalid(MEMBER, "structural") }
   }
   const member = encodeMember(membership, op.creatorMember ?? {})
   if ("error" in member) return member
@@ -178,6 +186,7 @@ function encodeExpected(
   return encodeAttributes(object.attributes, op.expectedValues, {
     allowed: (a) => a.update,
     path: "expectedValues",
+    pathKind: "expectedValues",
     prefix: "expectedValues.",
     maxBytes: true,
     // Базу порівнюють зі збереженим, а не пишуть: документ поза профілем у
@@ -250,6 +259,7 @@ function schemaRefusal(
       code: "command.invalid",
       reason,
       path: String(path.at(-1)),
+      pathKind: "attribute",
       ...(object === undefined ? {} : { object: refOf(object) }),
     }
   }
@@ -265,8 +275,12 @@ function schemaRefusal(
   }
   // Без `object` операцію пакета називає лише її індекс.
   if (indexed && object === undefined) segments.unshift(String(index))
+  // Шлях Zod-відмови — голови конверта операції, навіть коли реквізит
+  // об'єкта називається так само (`action`, `values`, …): структурний.
   const refusal: CommandError = {
-    ...invalid(segments.length === 0 ? undefined : segments.join(".")),
+    ...(segments.length === 0
+      ? invalid()
+      : invalid(segments.join("."), "structural")),
     ...(reason === undefined ? {} : { reason }),
   }
   return object === undefined ? refusal : withObject(refusal, object)
@@ -302,6 +316,7 @@ function tabularOverLimit(
         code: "command.invalid",
         reason: LIMIT_REASONS.tabularTooLarge,
         path: name,
+        pathKind: "attribute",
         object: refOf(object),
       }
     }
@@ -365,7 +380,7 @@ export function prepareInput(
       const expected = encodeExpected(found.object, prepared)
       if ("error" in expected) fail(expected.error)
       const overlap = deleteOverlapOf(found.object, prepared)
-      if (overlap !== undefined) fail(invalid(overlap))
+      if (overlap !== undefined) fail(invalid(overlap, "structural"))
     }
     return prepared
   })
@@ -548,6 +563,7 @@ async function checkTabularRows(
         code: "command.invalid",
         reason: "tabular-rows-missing",
         path: section.name,
+        pathKind: "attribute",
         object: refOf(object),
       })
     }
@@ -647,10 +663,10 @@ async function beforeWrite(
   return checkDraft(tx, phase.op, returned, (key) =>
     root === undefined
       ? withObject(
-          invalid(key === "id" ? phase.object.keyName : key),
+          invalid(key === "id" ? phase.object.keyName : key, "structural"),
           phase.object
         )
-      : withObject(invalid(MEMBER), root)
+      : withObject(invalid(MEMBER, "structural"), root)
   )
 }
 
@@ -752,10 +768,12 @@ async function runRootPhase(
   // членства — теж шлях `creatorMember` операції кореня.
   const abort: (error: CommandError) => never = (error) =>
     tx.abort(withObject(error, object))
-  if (draft.tabularSections !== undefined) abort(invalid("tabularSections"))
+  if (draft.tabularSections !== undefined)
+    abort(invalid("tabularSections", "structural"))
   let memberColumns: Record<string, unknown> | undefined
   if (member !== undefined) {
-    if (member.draft.tabularSections !== undefined) abort(invalid(MEMBER))
+    if (member.draft.tabularSections !== undefined)
+      abort(invalid(MEMBER, "structural"))
     const encoded = encodeMember(member.object, member.draft.values ?? {})
     if ("error" in encoded) abort(encoded.error)
     memberColumns = encoded.columns

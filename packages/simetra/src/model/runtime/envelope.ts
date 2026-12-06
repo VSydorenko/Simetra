@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { elementIdSchema } from "../schemas/element-id"
 import { kernelHashSchema } from "./catalog"
-import { COMMAND_ERROR_CODES, LIMIT_REASONS } from "./errors"
+import { COMMAND_ERROR_CODES, ERROR_PATH_KINDS, LIMIT_REASONS } from "./errors"
 import {
   BATCH_MAX,
   lengthLimited,
@@ -78,25 +78,32 @@ export const wireOperationSchema = z.discriminatedUnion("action", [
 export type WireOperation = z.infer<typeof wireOperationSchema>
 
 /**
- * A command error in wire form: `object` by UUID; `path` and `attributes`
- * physical (`<column>` of the header, `<section id>.<column>` of a section,
+ * A command error in wire form: `object` by UUID; `path` (of `pathKind`) and
+ * `attributes` physical (`<column>` of the header, `<section id>.<column>` of a section,
  * a pair by its id column).
  */
-export const wireCommandErrorSchema = z.strictObject({
-  code: z.enum(COMMAND_ERROR_CODES),
-  reason: z.string().optional(),
-  object: wireObjectSchema.optional(),
-  operation: z.enum(OBJECT_OPERATIONS).optional(),
-  path: z.string().optional(),
-  detail: z.string().optional(),
-  currentVersion: z.int().optional(),
-  kind: z.enum(["notNull", "unique", "check"]).optional(),
-  attributes: z.array(z.string()).optional(),
-  hashes: z
-    .strictObject({ catalog: z.string(), applied: z.string().nullable() })
-    .optional(),
-  role: z.string().optional(),
-})
+export const wireCommandErrorSchema = z
+  .strictObject({
+    code: z.enum(COMMAND_ERROR_CODES),
+    reason: z.string().optional(),
+    object: wireObjectSchema.optional(),
+    operation: z.enum(OBJECT_OPERATIONS).optional(),
+    path: z.string().optional(),
+    pathKind: z.enum(ERROR_PATH_KINDS).optional(),
+    detail: z.string().optional(),
+    currentVersion: z.int().optional(),
+    kind: z.enum(["notNull", "unique", "check"]).optional(),
+    attributes: z.array(z.string()).optional(),
+    hashes: z
+      .strictObject({ catalog: z.string(), applied: z.string().nullable() })
+      .optional(),
+    role: z.string().optional(),
+  })
+  // Шлях без виду мапер вгадував би за рядком — саме це вид і забороняє.
+  .refine((e) => (e.path === undefined) === (e.pathKind === undefined), {
+    message: "path and pathKind come together",
+    path: ["pathKind"],
+  })
 
 export type WireCommandError = z.infer<typeof wireCommandErrorSchema>
 

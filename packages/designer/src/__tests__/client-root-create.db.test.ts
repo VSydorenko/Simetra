@@ -207,6 +207,7 @@ describe("root create with creatorMember through the data handler", () => {
       error: {
         code: "command.invalid",
         path: "creatorMember",
+        pathKind: "structural",
         object: branch.id,
       },
       serverHash: env.catalog.snapshotHash,

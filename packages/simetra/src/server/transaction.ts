@@ -936,6 +936,7 @@ export async function runCommand(
     throw new CommandFailure({
       code: "command.invalid",
       path: "deleteIds",
+      pathKind: "structural",
       object: withDeletes.object,
     })
   }

@@ -47,9 +47,13 @@ const body = (extra: Partial<RuntimeAttribute> = {}): RuntimeAttribute => ({
   ...extra,
 })
 
-const profile = (path: string) => ({
+const profile = (
+  path: string,
+  pathKind: "attribute" | "creatorMember" = "attribute"
+) => ({
   code: "command.invalid",
   path,
+  pathKind,
   reason: "rich-text-profile",
 })
 
@@ -134,7 +138,10 @@ describe("RichText through prepareInput", () => {
         object: ORGANIZATION,
         creatorMember: { title: "Owner", body: UNKNOWN_NODE_SAMPLE },
       })
-    ).toEqual({ ...profile("creatorMember.body"), object: ORGANIZATION })
+    ).toEqual({
+      ...profile("creatorMember.body", "creatorMember"),
+      object: ORGANIZATION,
+    })
     expect(
       refusalOf(on, {
         action: "create",
@@ -164,8 +171,10 @@ describe("RichText through prepareInput", () => {
 
 describe("RichText in reads", () => {
   it("is not a where parameter", () => {
-    expect(encodeParam(body(), STARTER_KIT_SAMPLE, "body")).toEqual({
-      error: { code: "command.invalid", path: "body" },
+    expect(
+      encodeParam(body(), STARTER_KIT_SAMPLE, "body", "structural")
+    ).toEqual({
+      error: { code: "command.invalid", path: "body", pathKind: "structural" },
     })
   })
 
@@ -193,6 +202,7 @@ describe("RichText in reads", () => {
       error: {
         code: "command.invalid",
         path: "orderBy.0.attribute",
+        pathKind: "structural",
         object: NOTE,
       },
     })

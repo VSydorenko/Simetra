@@ -251,13 +251,13 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       "невалідний конверт — invalid",
       { subject: SUBJECT },
       HTTP,
-      { code: "command.invalid", path: "request" },
+      { code: "command.invalid", path: "request", pathKind: "structural" },
     ],
     [
       "без subject",
       { request: { type: "read", items: [VERSION_PART] } },
       HTTP,
-      { code: "command.invalid", path: "subject" },
+      { code: "command.invalid", path: "subject", pathKind: "structural" },
     ],
     [
       "вхід, що кидає при читанні — invalid без path",
@@ -279,6 +279,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
         code: "command.invalid",
         reason: LIMIT_REASONS.tabularTooLarge,
         path: SECTION,
+        pathKind: "attribute",
         object: sample.id,
       },
     ],
@@ -290,6 +291,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
         code: "command.invalid",
         reason: LIMIT_REASONS.tabularTooLarge,
         path: SECTION,
+        pathKind: "attribute",
         object: sample.id,
       },
     ],
@@ -297,13 +299,23 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       "update без expectedVersion — шлях від операції, з object",
       runOf({ action: "update", object: link.id, id: ID }),
       HTTP,
-      { code: "command.invalid", path: "expectedVersion", object: link.id },
+      {
+        code: "command.invalid",
+        path: "expectedVersion",
+        pathKind: "structural",
+        object: link.id,
+      },
     ],
     [
       "пакет: шлях без batch.<i>, object операції за індексом",
       batchOf([deleteLink, { action: "update", object: client.id, id: ID }]),
       HTTP,
-      { code: "command.invalid", path: "expectedVersion", object: client.id },
+      {
+        code: "command.invalid",
+        path: "expectedVersion",
+        pathKind: "structural",
+        object: client.id,
+      },
     ],
     [
       "object не UUID — без object",
@@ -314,7 +326,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
         expectedVersion: 1,
       }),
       HTTP,
-      { code: "command.invalid", path: "object" },
+      { code: "command.invalid", path: "object", pathKind: "structural" },
     ],
     // Старий запит — нове розгортання: вкладка перезавантажується (без шимів).
     [
@@ -345,7 +357,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       "read без частин — invalid",
       readItems([]),
       HTTP,
-      { code: "command.invalid", path: "items" },
+      { code: "command.invalid", path: "items", pathKind: "structural" },
     ],
     // Крок 2: сесія.
     [
@@ -406,7 +418,12 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
     [
       "читання: шлях від запиту, з object",
       queryPart({ limit: 0 }),
-      { code: "command.invalid", path: "limit", object: region.id },
+      {
+        code: "command.invalid",
+        path: "limit",
+        pathKind: "structural",
+        object: region.id,
+      },
     ],
     [
       "known у формі, що його не бере — known-form",
@@ -422,13 +439,14 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
         code: "command.invalid",
         reason: "known-form",
         path: "known",
+        pathKind: "structural",
         object: region.id,
       },
     ],
     [
       "частина без query",
       { type: "query" },
-      { code: "command.invalid", path: "query" },
+      { code: "command.invalid", path: "query", pathKind: "structural" },
     ],
     ["частина не об'єкт", "version", { code: "command.invalid" }],
     ["частина, що кидає при читанні", revoked(), { code: "command.invalid" }],
@@ -624,7 +642,12 @@ describe("createDataHandler: steps 4–6", () => {
     )
     expect(items[0]).toStrictEqual({
       ok: false,
-      error: { code: "command.invalid", path: "limit", object: region.id },
+      error: {
+        code: "command.invalid",
+        path: "limit",
+        pathKind: "structural",
+        object: region.id,
+      },
     })
     expect(items[1]).toMatchObject({ ok: true, value: { snapshotHash: HASH } })
     expect(items[2]).toMatchObject({
@@ -1010,6 +1033,7 @@ describe("createDataHandler: steps 4–6", () => {
     expect(error).toStrictEqual({
       code: "command.invalid",
       path: "status_col",
+      pathKind: "attribute",
       object: sample.id,
     })
     expect(calls).toStrictEqual({ run: 0, read: 0, readParts: 0 })
@@ -1032,6 +1056,7 @@ describe("createDataHandler: steps 4–6", () => {
     expect(error).toMatchObject({
       code: "command.invalid",
       path: "region_id",
+      pathKind: "attribute",
       object: link.id,
     })
   })
@@ -1273,16 +1298,21 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
     expect(logicalRefusal(logical)).toMatchObject({
       code: "command.invalid",
       path,
+      pathKind: "structural",
     })
     const { handle } = await harness()
     const refusal = errorOf(await handle(session, wire, HTTP))
+    // Структурний шлях на дроті — той самий, що й логічний: мапер його не
+    // змінює в жоден бік.
     expect(refusal).toMatchObject({
       code: "command.invalid",
       object: sample.id,
+      path,
+      pathKind: "structural",
     })
     const index = catalogIndex(handlerCatalog.objects)
-    expect(pathFromWire(index, sample.id, refusal.path ?? "")).toBe(path)
-    expect(pathToWire(index, sample.id, path)).toBe(refusal.path)
+    expect(pathFromWire(index, sample.id, "structural", path)).toBe(path)
+    expect(pathToWire(index, sample.id, "structural", path)).toBe(path)
   })
 
   // Хибний ключ запису `tabularSections` (не UUID ТЧ) зберігає сегмент:
@@ -1297,7 +1327,7 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
     const { handle } = await harness()
     expect(
       errorOf(await handle(session, runOf(operation), HTTP))
-    ).toMatchObject({ code: "command.invalid", path })
+    ).toMatchObject({ code: "command.invalid", path, pathKind: "structural" })
   })
 
   // Без `object` операцію пакета називає лише індекс: шлях його зберігає.
@@ -1326,6 +1356,7 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
     expect(logicalRefusal(input)).toStrictEqual({
       code: "command.invalid",
       path,
+      pathKind: "structural",
     })
   })
 
@@ -1345,6 +1376,7 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
     expect(errorOf(await handle(session, wire, HTTP))).toStrictEqual({
       code: "command.invalid",
       path,
+      pathKind: "structural",
     })
   })
 })
@@ -1434,6 +1466,7 @@ describe("expectedValues in wire form", () => {
     ).toMatchObject({
       code: "command.invalid",
       path: "expectedValues",
+      pathKind: "structural",
       object: link.id,
     })
     expect(db.calls).toStrictEqual([])
@@ -1457,6 +1490,7 @@ describe("expectedValues in wire form", () => {
     ).toStrictEqual({
       code: "command.invalid",
       path: "expectedValues.region_id",
+      pathKind: "expectedValues",
       object: link.id,
     })
     expect(db.calls).toStrictEqual([])

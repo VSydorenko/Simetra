@@ -449,6 +449,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       throw new CommandFailure({
         code: "command.invalid",
         path: (issue?.path ?? []).map(String).join("."),
+        pathKind: "structural",
       })
     }
     const entry = entryOf(query.object)
@@ -615,7 +616,11 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     const entry = entryOf(op.object)
     const root = entry.rootCreate === true
     if (root === (op.id !== undefined))
-      throw new CommandFailure({ code: "command.invalid", path: "id" })
+      throw new CommandFailure({
+        code: "command.invalid",
+        path: "id",
+        pathKind: "attribute",
+      })
     const id = op.id ?? crypto.randomUUID()
     const history = tableOf(op.object).get(id)
     if (history !== undefined && valueAt(history, clock) !== null)
@@ -642,6 +647,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       throw new CommandFailure({
         code: "command.invalid",
         path: schema.error.issues[0]!.path.join("."),
+        pathKind: "structural",
       })
     }
     if (

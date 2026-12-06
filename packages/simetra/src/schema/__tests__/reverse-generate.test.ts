@@ -841,10 +841,9 @@ describe("reverseGenerate", () => {
     ).toBe("a_b")
   })
 
-  it("a column whose logical name is a structural path word gets a suffix", async () => {
-    // `expected_values` під camelCase — `expectedValues`, зарезервоване слово
-    // шляху помилки (`identity.name-structural`): прийом бере суфікс колізії,
-    // а не відмовляє.
+  it("a column named like an envelope head keeps its plain name", async () => {
+    // Вид шляху помилки задає виробник (#349), тож `expectedValues` не
+    // зарезервоване: суфікса колізії немає.
     const result = await reverseGenerate(
       model({
         tables: [
@@ -864,8 +863,8 @@ describe("reverseGenerate", () => {
       .columns as Json[]
     expect(columns.map((c) => [c.name, c.physicalName])).toEqual([
       ["id", "id"],
-      ["expectedValues2", "expected_values"],
-      ["creatorMember2", "creator_member"],
+      ["expectedValues", "expected_values"],
+      ["creatorMember", "creator_member"],
     ])
     expect((await compile(result.files)).diagnostics).toEqual([])
   })
