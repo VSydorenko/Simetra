@@ -1565,6 +1565,37 @@ describe("signals of the rights channels (Р-B62-7, Р-B62-8)", () => {
     expect(keyReadsSince(h, from).length).toBeGreaterThan(0)
   })
 
+  it("a rights tick on a hidden tab leaves the retry of a discarded answer to resume()", async () => {
+    const h = await open(keysView(key(1)), 3, undefined, undefined, (fake) => {
+      fake.epoch = EA
+    })
+    // Перемикання на B ставить перечитування виглядів у кінець вікна:
+    // кейс рахує лише повтор відкинутої відповіді.
+    vi.spyOn(Math, "random").mockReturnValue(0.99)
+    h.fake.epoch = EB
+    await h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    // Відповідь покинутої епохи A відкинуто: повтор — строк після паузи.
+    h.fake.epoch = EA
+    await h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    h.core.suspend()
+    await settle()
+    h.fake.epoch = EB
+    // Пауза повтору (100 мс) минула: строк настав, але шлюз прихованої
+    // вкладки його не допускає.
+    await advance(200)
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    const before = rightsReads(h)
+    emit(h, { id: "t2" }, scopeRights)
+    await advance(10)
+    expect(rightsReads(h)).toBe(before + 1)
+    const from = h.fake.requests.length
+    h.core.resume()
+    await settle()
+    expect(keyReadsSince(h, from).length).toBeGreaterThan(0)
+  })
+
   it("an auth refusal of a scope rights channel purges the pairs of the scope and reads the snapshot without jitter", async () => {
     const h = await open(keysView(key(1)))
     vi.spyOn(Math, "random").mockReturnValue(0.9999)
