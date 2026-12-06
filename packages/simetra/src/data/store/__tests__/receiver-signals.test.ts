@@ -1583,12 +1583,15 @@ describe("signals of the rights channels (Р-B62-7, Р-B62-8)", () => {
     expect(requestsSince(h, hidden)).toHaveLength(0)
     const from = h.fake.requests.length
     const before = rightsReads(h)
+    const tickAt = h.core.freshness.lastTickAt()
     vi.spyOn(Math, "random").mockReturnValue(0)
     emit(h, { id: "late-hidden" }, scopeRights)
     await advance(RIGHTS_JITTER_MS)
     expect(rightsReads(h)).toBe(before + 1)
     expect(requestsSince(h, from)).toEqual([1])
     expect(keyReadsSince(h, from)).toHaveLength(0)
+    // Такт, що прочитав лише знімок, виглядів не брав: `lastTickAt` стоїть.
+    expect(h.core.freshness.lastTickAt()).toBe(tickAt)
   })
 
   it.each([
