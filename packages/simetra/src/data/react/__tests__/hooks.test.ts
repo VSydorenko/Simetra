@@ -938,6 +938,20 @@ describe("useCan", () => {
     expect(fake.requests).toEqual([1])
   })
 
+  it("a re-render with new options keeps the one subscription", async () => {
+    const { runtime, core } = rightsRuntime()
+    core.requestRights()
+    await settle()
+    const subscribe = vi.spyOn(runtime, "onRightsChange")
+    const probe = mount(createRuntimeHolder(runtime), () =>
+      useCan("read", TASK, { scope: S })
+    )
+    probe.rerender()
+    probe.rerender()
+    expect(probe.frames).toEqual([true, true, true])
+    expect(subscribe).toHaveBeenCalledTimes(1)
+  })
+
   it("useRows and useCan mounted together: one rights read", async () => {
     const { fake, runtime } = rightsRuntime()
     seed(fake, 1, 2)

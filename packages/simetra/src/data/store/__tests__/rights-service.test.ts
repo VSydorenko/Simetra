@@ -272,6 +272,19 @@ describe("the interest of a can holder (Р-B62-10)", () => {
     expect(h.fake.requests).toEqual([1])
   })
 
+  it("a holder while the first data packet carries rights: one read", async () => {
+    const h = build()
+    h.fake.holdRights = true
+    watch(h.core.view(list))
+    await settle()
+    expect(h.fake.rightsReads).toEqual([undefined])
+    h.core.onRightsChange(() => {})
+    h.fake.releaseRights()
+    await settle()
+    expect(h.core.rights()?.rightsVersion).toBe(V1)
+    expect(h.fake.rightsReads).toEqual([undefined])
+  })
+
   it("a holder with a snapshot sets no requirement", async () => {
     const h = build()
     h.core.requestRights()
