@@ -7,6 +7,7 @@ import {
 } from "simetra/model"
 import {
   CASH_ID,
+  LEDGER_ID,
   STOCK_ID,
   registersK4,
   unscopedRegistersK4,
@@ -485,6 +486,181 @@ describe("register totals: other key shapes", () => {
         sale,
       ])
       expect(await totals()).toEqual([])
+    })
+  })
+})
+
+/** Код ключа `Ledger` над значеннями в порядку колонок ключа; решта — `NULL`. */
+async function ledgerCode(
+  client: pg.Client,
+  key: {
+    org: string
+    item?: string | null
+    placeType?: string | null
+    placeId?: string | null
+    flag?: boolean | null
+    token?: string | null
+    count?: number | null
+    colors?: string | null
+    chunks?: string | null
+  }
+): Promise<string> {
+  const { rows } = await client.query<{ code: string }>(
+    `SELECT public.ledger_simetra_key_code($1::uuid, $2::uuid, $3::text, $4::uuid, $5::boolean, $6::uuid, $7::integer, $8::text[], $9::bytea[]) AS code`,
+    [
+      key.org,
+      key.item ?? null,
+      key.placeType ?? null,
+      key.placeId ?? null,
+      key.flag ?? null,
+      key.token ?? null,
+      key.count ?? null,
+      key.colors ?? null,
+      key.chunks ?? null,
+    ]
+  )
+  return rows[0]!.code
+}
+
+describe("register totals: the other key types", () => {
+  // DB: доказ — що рушій виконує тіло коду над цими типами, пише підсумки з
+  // таким ключем і дає той самий код під іншими налаштуваннями сесії.
+  it("Ledger: movements keep literal totals, the code ignores session settings and splits tricky pairs", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      const org = await organization(client)
+      const sale = await recorder(client, org)
+      const { rows: items } = await client.query<{ id: string }>(
+        "INSERT INTO public.item (id, org_id) VALUES (gen_random_uuid(), $1), (gen_random_uuid(), $1) RETURNING id",
+        [org]
+      )
+      const [item, other] = [items[0]!.id, items[1]!.id]
+      const { rows: places } = await client.query<{ id: string }>(
+        "INSERT INTO public.warehouse (id, org_id) VALUES (gen_random_uuid(), $1) RETURNING id",
+        [org]
+      )
+      const warehouse = places[0]!.id
+      const token = "00000000-0000-4000-8000-0000000000aa"
+      const movement = (line: number, overrides: Row) => ({
+        org_id: org,
+        period: JAN,
+        recorder_type: "sale",
+        recorder_id: sale,
+        line_number: line,
+        movement_type: "Receipt",
+        item: null,
+        place_type: null,
+        place_id: null,
+        flag: null,
+        token: null,
+        count: null,
+        colors: null,
+        chunks: null,
+        qty: 1,
+        ...overrides,
+      })
+      await client.query(
+        `SELECT set_config('${TOUCHED_KEYS_SETTING}', '', true)`
+      )
+      // Текстові форми `bytea` і чисел залежать від сесії — код ні.
+      await client.query("SET LOCAL bytea_output = 'escape'")
+      await client.query("SET LOCAL extra_float_digits = 0")
+      await client.query("SET LOCAL DateStyle = 'SQL, DMY'")
+      await insert(client, "ledger", [
+        movement(1, {
+          item,
+          place_type: "warehouse",
+          place_id: warehouse,
+          flag: true,
+          token,
+          count: -7,
+          colors: "{red,blue}",
+          chunks: '{"\\\\x00ff","\\\\x"}',
+          qty: 2,
+        }),
+        movement(2, {
+          item,
+          place_type: "warehouse",
+          place_id: warehouse,
+          flag: true,
+          token,
+          count: -7,
+          colors: "{red,blue}",
+          chunks: '{"\\\\x00ff","\\\\x"}',
+          qty: 3,
+        }),
+        movement(3, { item: other, flag: false, colors: "{}", chunks: "{}" }),
+      ])
+      const written = (await touched(client))[`${LEDGER_ID}:sale:${sale}`]
+      await client.query("SET LOCAL bytea_output = 'hex'")
+      await client.query("SET LOCAL extra_float_digits = 1")
+      await client.query("SET LOCAL DateStyle = 'ISO, MDY'")
+      const state = await client.query(
+        `SELECT item = $2 AS first, place_type, place_id = $3 AS warehouse,
+                flag, token::text, count, colors::text, chunks::text, qty::text
+           FROM public.ledger_totals WHERE org_id = $1 ORDER BY flag`,
+        [org, item, warehouse]
+      )
+      expect(state.rows).toEqual([
+        {
+          first: false,
+          place_type: null,
+          warehouse: null,
+          flag: false,
+          token: null,
+          count: null,
+          colors: "{}",
+          chunks: "{}",
+          qty: "1.000",
+        },
+        {
+          first: true,
+          place_type: "warehouse",
+          warehouse: true,
+          flag: true,
+          token,
+          count: -7,
+          colors: "{red,blue}",
+          chunks: '{"\\\\x00ff","\\\\x"}',
+          qty: "5.000",
+        },
+      ])
+      const codes = await client.query<{ code: string }>(
+        `SELECT public.ledger_simetra_key_code(org_id, item, place_type, place_id, flag, token, count, colors, chunks) AS code
+           FROM public.ledger_totals WHERE org_id = $1`,
+        [org]
+      )
+      expect(written).toEqual(codes.rows.map((r) => r.code).sort())
+      // Пари, які наївна текстова форма злила б, — по одній на тип.
+      const pairs: [
+        Partial<Parameters<typeof ledgerCode>[1]>,
+        Partial<Parameters<typeof ledgerCode>[1]>,
+      ][] = [
+        [{ item }, { item: null }],
+        [
+          { placeType: "item", placeId: item },
+          { placeType: "warehouse", placeId: item },
+        ],
+        [{ placeType: "item" }, { placeType: null }],
+        [{ flag: true }, { flag: false }],
+        [{ flag: false }, { flag: null }],
+        [{ token }, { token: null }],
+        [{ count: 0 }, { count: null }],
+        [{ count: -1 }, { count: 1 }],
+        [{ colors: "{red,blue}" }, { colors: "{blue,red}" }],
+        [{ colors: "{red,blue}" }, { colors: '{"red,blue"}' }],
+        [{ colors: "{}" }, { colors: null }],
+        [{ colors: "{NULL}" }, { colors: '{"NULL"}' }],
+        [{ chunks: '{"\\\\x00","\\\\x01"}' }, { chunks: '{"\\\\x0001"}' }],
+        [{ chunks: '{"\\\\x"}' }, { chunks: "{NULL}" }],
+        [{ chunks: "{}" }, { chunks: null }],
+      ]
+      for (const [a, b] of pairs) {
+        expect(
+          await ledgerCode(client, { org, ...a }),
+          JSON.stringify([a, b])
+        ).not.toBe(await ledgerCode(client, { org, ...b }))
+      }
     })
   })
 })

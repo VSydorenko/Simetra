@@ -11,6 +11,7 @@ import {
 } from "../totals-units"
 import {
   CASH_ID,
+  LEDGER_ID,
   SALES_ID,
   STOCK_ID,
   WALLET_ID,
@@ -78,6 +79,15 @@ describe("totals generator: units", () => {
       ],
     ],
     ["turnover", () => scoped, SALES_ID, "sales", []],
+    [
+      "balance with the other key types",
+      () => scoped,
+      LEDGER_ID,
+      "ledger",
+      [
+        "function:public.ledger_simetra_key_code(uuid,uuid,text,uuid,bool,uuid,int4,text[],bytea[])",
+      ],
+    ],
     [
       "balance without dimensions",
       () => scoped,
@@ -582,6 +592,16 @@ describe("key code body: only immutable, session-independent builtins", () => {
 
   it("the generated body passes the allowlist", () => {
     expect(checkKeyCode(stockKeyCode())).toBe("text")
+    // Решта типів вимірів: посилання, поліморфне, логічний, UUID, ціле,
+    // масиви переліку й байтів.
+    expect(
+      checkKeyCode(
+        unitSql(
+          scoped,
+          "function:public.ledger_simetra_key_code(uuid,uuid,text,uuid,bool,uuid,int4,text[],bytea[])"
+        )
+      )
+    ).toBe("text")
     expect(
       checkKeyCode(unitSql(unscoped, "function:public.cash_simetra_key_code()"))
     ).toBe("unknown")

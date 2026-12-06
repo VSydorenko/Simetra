@@ -13,7 +13,9 @@ import {
  * `Payout` (вид `user`), регістр залишків `Stock` з nullable рядком, моментом, байтами, числом без масштабу й масивом
  * рядків у вимірах, оборотний `Sales`, залишків без вимірів `Cash`,
  * залишків над зовнішнім коренем `Wallet` (вид `user` над таблицею
- * користувачів профілю). Вид `org` каскадує видалення кореня; пояс проєкту не
+ * користувачів профілю), залишків `Ledger` з вимірами решти типів функції
+ * коду (посилання, поліморфне посилання, логічний, UUID, ціле, масив
+ * переліку, масив байтів). Вид `org` каскадує видалення кореня; пояс проєкту не
  * UTC — межа місяця залежить від нього. Без файлів прав: К4 права не судить.
  */
 
@@ -21,6 +23,7 @@ export const STOCK_ID = uuid(7801)
 export const SALES_ID = uuid(7802)
 export const CASH_ID = uuid(7803)
 export const WALLET_ID = uuid(7804)
+export const LEDGER_ID = uuid(7805)
 /** Пояс проєкту фікстури: 23:30 UTC 31 січня тут — уже 1 лютого. */
 export const K4_TIMEZONE = "Europe/Kyiv"
 
@@ -94,6 +97,50 @@ export function registersK4(
           attribute("blob", { type: "Bytes" }),
           attribute("amount", { type: "Numeric" }),
           attribute("tags", { type: "Text", array: true }),
+        ],
+      }
+    ),
+    "catalogs/Item/Item.meta.json": catalog("Item", { scope: "org" }),
+    "catalogs/Warehouse/Warehouse.meta.json": catalog("Warehouse", {
+      scope: "org",
+    }),
+    "enumerations/Color/Color.meta.json": {
+      id: uuid(7820),
+      kind: "Enumeration",
+      name: "Color",
+      physicalName: "color",
+      scope: "none",
+      values: [
+        { id: uuid(7821), name: "Red", physicalName: "red" },
+        { id: uuid(7822), name: "Blue", physicalName: "blue" },
+      ],
+    },
+    "accumulation-registers/Ledger/Ledger.meta.json": register(
+      LEDGER_ID,
+      "Ledger",
+      {
+        scope: "org",
+        dimensions: [
+          attribute("item", {
+            type: "Ref",
+            ref: { kind: "Catalog", name: "Item" },
+          }),
+          attribute("place", {
+            type: "Ref",
+            allowedTypes: [
+              { kind: "Catalog", name: "Item" },
+              { kind: "Catalog", name: "Warehouse" },
+            ],
+          }),
+          attribute("flag", { type: "Boolean" }),
+          attribute("token", { type: "UUID" }),
+          attribute("count", { type: "Integer" }),
+          attribute("colors", {
+            type: "Ref",
+            ref: { kind: "Enumeration", name: "Color" },
+            array: true,
+          }),
+          attribute("chunks", { type: "Bytes", array: true }),
         ],
       }
     ),
