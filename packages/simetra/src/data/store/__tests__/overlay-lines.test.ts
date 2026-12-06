@@ -278,7 +278,7 @@ describe("a line delta goes as the full array with the confirmed ownerVersion (�
     expect(linesOf(h).map((l) => l.ref)).toEqual([L1, L2, C])
   })
 
-  it("a header that moved after the proof is judged at the start: conflict without a run, the foreign line kept (І7 б)", async () => {
+  it("a header that moved after the proof is judged at the start: conflict without a run, the foreign line kept (І7 б with the start equality ownerVersion = header version)", async () => {
     const h = await owner({ card: true })
     h.fake.setLines(TASK, K, "lines", [
       line(L1, 1, "a"),
