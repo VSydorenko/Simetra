@@ -12,6 +12,7 @@ import {
   type PhysicalSnapshot,
 } from "simetra/model"
 import { platformBeforeTriggerName } from "./before-trigger-names"
+import { dollarTag } from "./movement-functions"
 import type { NumberingContract, QualifiedName } from "./contracts"
 import { compareStrings } from "./diagnostics"
 import {
@@ -19,10 +20,15 @@ import {
   COUNTER_KEY,
   COUNTER_MAX,
   NUMBERS_TABLE,
+  NUMBER_PATTERNS,
   PERIOD_UNITS,
   REGISTRY_COLUMNS,
   patternExpression,
   periodExpression,
+  registrySelect,
+  seedSelect,
+  seedStatement,
+  type RegistrySource,
 } from "./numbering-sql"
 import type { RenderedUnit } from "./mechanics-units"
 import { COMMAND_FUNCTIONS } from "./rights/command-units"
@@ -430,6 +436,228 @@ export function renderNumberingFunctions(
       [],
       provider
     ).map((sql) => unit(sql)),
+    // Перезасів не залежить від моделі: реєстр містить усе, що йому треба
+    unit(
+      definerFunction(
+        NUMBER_RESEED_FUNCTION,
+        reseedSignature,
+        "integer",
+        reseedBody()
+      )
+    ),
+    ...executeGrants(
+      `${relation(NUMBER_RESEED_FUNCTION)}(uuid, uuid)`,
+      [],
+      provider
+    ).map((sql) => unit(sql)),
+  ]
+}
+
+/**
+ * Функції обслуговування нумерації (нумерація §5.2). `SECURITY DEFINER` з
+ * порожнім `search_path`, `EXECUTE` — нікому: кличе лише власник. Перезасів
+ * бере лише реєстр, тож фіксований; перевірка й перебудова читають таблиці
+ * об'єктів, тож це гілка на кожен об'єкт зі статичним SQL (без динамічного).
+ */
+export const NUMBER_RESEED_FUNCTION: QualifiedName = {
+  schema: PLATFORM_SCHEMA,
+  name: "number_counter_reseed",
+}
+export const NUMBERS_VERIFY_FUNCTION: QualifiedName = {
+  schema: PLATFORM_SCHEMA,
+  name: "numbers_verify",
+}
+export const NUMBERS_REBUILD_FUNCTION: QualifiedName = {
+  schema: PLATFORM_SCHEMA,
+  name: "numbers_rebuild",
+}
+
+const reseedSignature = "p_numerator uuid, p_scope uuid DEFAULT NULL"
+
+/** Відмова обслуговування: невідомий об'єкт чи нумератор — не тиша. */
+const refuseConfig = (indent: string): string =>
+  `${indent}RAISE EXCEPTION USING ERRCODE = '${RAISE_CODE}', MESSAGE = '${CONFIG_MESSAGE}';`
+
+/**
+ * Функція обслуговування від власника. `row_security = off` — для тих, що
+ * читають таблиці об'єктів: політика власника дала б гучну помилку, а не
+ * мовчки відфільтровані рядки, які перебудова втратила б із реєстру.
+ */
+function definerFunction(
+  fn: QualifiedName,
+  parameters: string,
+  returns: string,
+  body: string,
+  options: { rowSecurity?: "off" } = {}
+): string {
+  const tag = dollarTag(body)
+  return (
+    `CREATE OR REPLACE FUNCTION ${relation(fn)}(${parameters})\n` +
+    `RETURNS ${returns}\n` +
+    `LANGUAGE plpgsql VOLATILE SECURITY DEFINER\n` +
+    `SET search_path = ''\n` +
+    (options.rowSecurity === "off" ? `SET row_security = off\n` : "") +
+    `AS ${tag}\n${body}\n${tag};`
+  )
+}
+
+/**
+ * Перезасів лічильника ключа (нумератор, скоуп): лічильник дорівнює реєстру,
+ * тож після виправлення номера він може й зменшитись. `p_scope = NULL` — ключ
+ * без скоупу. Замок `SHARE ROW EXCLUSIVE` береться до обчислення: записи в
+ * польоті комітяться й видні наступному оператору (`READ COMMITTED`), нові
+ * стають у чергу, інакше присвоєння із застарілого максимуму відкотило б
+ * лічильник під виданий номер. Невідомий нумератор (ні лічильника, ні
+ * реєстру) — відмова. Ключі без жодного номера в реєстрі лишаються як є.
+ */
+function reseedBody(): string {
+  return [
+    "DECLARE",
+    "  v_rows integer;",
+    "BEGIN",
+    `  LOCK TABLE ${COUNTERS_TABLE} IN SHARE ROW EXCLUSIVE MODE;`,
+    `  IF NOT EXISTS (SELECT 1 FROM ${COUNTERS_TABLE} AS c WHERE c.numerator = p_numerator)`,
+    `    AND NOT EXISTS (SELECT 1 FROM ${NUMBERS_TABLE} AS n WHERE n.numerator = p_numerator) THEN`,
+    refuseConfig("    "),
+    "  END IF;",
+    `  ${seedStatement(seedSelect(sqlLiteral(NUMBER_PATTERNS.String), "n.numerator = p_numerator AND n.scope IS NOT DISTINCT FROM p_scope"), "assign")};`,
+    "  GET DIAGNOSTICS v_rows = ROW_COUNT;",
+    "  RETURN v_rows;",
+    "END",
+  ].join("\n")
+}
+
+/** Джерело реєстру для таблиці об'єкта з нумерацією. */
+export function registrySourceOf(
+  entry: NumberingTable,
+  timezone: string
+): RegistrySource {
+  const { contract, columns, table } = entry
+  return {
+    table: relation(table),
+    objectId: contract.objectId,
+    numeratorId: contract.numeratorId,
+    numeric: contract.type === "Number",
+    unique: contract.unique,
+    unit: PERIOD_UNITS[contract.periodicity],
+    timezone,
+    columns,
+  }
+}
+
+const REGISTRY_LIST = REGISTRY_COLUMNS.join(", ")
+
+/**
+ * Перебудова реєстру об'єкта: рядки об'єкта видаляються й вибираються з
+ * таблиці знову (вибірка Р-К1-8). Замки: `SHARE` на таблиці об'єкта (записи
+ * шапки стають у чергу, поки реєстр не збігся) і `SHARE ROW EXCLUSIVE` на
+ * реєстрі (записи інших таблиць нумератора не вставлять номер, який ця
+ * вибірка ще побачить). Спершу таблиця, потім реєстр: так само, як пише
+ * тригер. Дублікат валить виклик індексом `numbers_unique`.
+ */
+function rebuildBody(sources: readonly RegistrySource[]): string {
+  const branches = sources.map((source, i) =>
+    [
+      `  ${i === 0 ? "IF" : "ELSIF"} p_object = ${sqlLiteral(source.objectId)}::uuid THEN`,
+      `    LOCK TABLE ${source.table} IN SHARE MODE;`,
+      `    LOCK TABLE ${NUMBERS_TABLE} IN SHARE ROW EXCLUSIVE MODE;`,
+      `    DELETE FROM ${NUMBERS_TABLE} AS n WHERE n.object = p_object;`,
+      `    INSERT INTO ${NUMBERS_TABLE} (${REGISTRY_LIST}) ${registrySelect(source)};`,
+    ].join("\n")
+  )
+  return [
+    "DECLARE",
+    "  v_rows integer;",
+    "BEGIN",
+    ...branches,
+    "  ELSE",
+    refuseConfig("    "),
+    "  END IF;",
+    "  GET DIAGNOSTICS v_rows = ROW_COUNT;",
+    "  RETURN v_rows;",
+    "END",
+  ].join("\n")
+}
+
+/**
+ * Розбіжності реєстру з таблицями: рядок шапки без запису (`missing`), запис
+ * без рядка (`orphan`, зокрема об'єкта, якого вже немає в моделі) і запис з
+ * іншим нумератором, скоупом, періодом, номером чи `unique` (`mismatch`).
+ * Порівняння — та сама вибірка, що в перебудові. Без `p_object` — усі об'єкти.
+ */
+function verifyBody(sources: readonly RegistrySource[]): string {
+  const known = sources.map((s) => `${sqlLiteral(s.objectId)}::uuid`)
+  const branches = sources.map((source) =>
+    [
+      `  IF p_object IS NULL OR p_object = ${sqlLiteral(source.objectId)}::uuid THEN`,
+      "    RETURN QUERY",
+      "    SELECT COALESCE(e.object, r.object), COALESCE(e.row_id, r.row_id),",
+      "      CASE WHEN r.row_id IS NULL THEN 'missing' WHEN e.row_id IS NULL THEN 'orphan' ELSE 'mismatch' END",
+      `    FROM (${registrySelect(source)}) AS e (${REGISTRY_LIST})`,
+      `    FULL JOIN (SELECT * FROM ${NUMBERS_TABLE} AS n WHERE n.object = ${sqlLiteral(source.objectId)}::uuid) AS r ON r.row_id = e.row_id`,
+      "    WHERE r.row_id IS NULL OR e.row_id IS NULL",
+      "      OR (e.numerator, e.scope, e.period, e.number, e.uniq)",
+      "        IS DISTINCT FROM (r.numerator, r.scope, r.period, r.number, r.uniq);",
+      "  END IF;",
+    ].join("\n")
+  )
+  return [
+    "BEGIN",
+    `  IF p_object IS NOT NULL AND p_object <> ALL (ARRAY[${known.join(", ")}]) THEN`,
+    refuseConfig("    "),
+    "  END IF;",
+    ...branches,
+    "  IF p_object IS NULL THEN",
+    "    RETURN QUERY",
+    "    SELECT r.object, r.row_id, 'orphan'",
+    `    FROM ${NUMBERS_TABLE} AS r WHERE r.object <> ALL (ARRAY[${known.join(", ")}]);`,
+    "  END IF;",
+    "END",
+  ].join("\n")
+}
+
+/**
+ * Функції перевірки й перебудови реєстру з гілкою на кожен об'єкт з
+ * нумерацією (нумерація §5.2). Залежать від моделі, тож не входять до шару
+ * без моделі; живуть у схемі `simetra`.
+ */
+export function renderNumberingMaintenance(
+  sources: readonly RegistrySource[],
+  provider: DatabaseProvider,
+  parse: SqlParser
+): RenderedUnit[] {
+  if (sources.length === 0) return []
+  const unit = (sql: string): RenderedUnit => ({
+    ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
+    generator: "numbering",
+  })
+  const withGrants = (fn: QualifiedName, signature: string, sql: string) => [
+    unit(sql),
+    ...executeGrants(`${relation(fn)}(${signature})`, [], provider).map(unit),
+  ]
+  return [
+    ...withGrants(
+      NUMBERS_VERIFY_FUNCTION,
+      "uuid",
+      definerFunction(
+        NUMBERS_VERIFY_FUNCTION,
+        "p_object uuid DEFAULT NULL",
+        "TABLE (object uuid, row_id uuid, problem text)",
+        verifyBody(sources),
+        { rowSecurity: "off" }
+      )
+    ),
+    ...withGrants(
+      NUMBERS_REBUILD_FUNCTION,
+      "uuid",
+      definerFunction(
+        NUMBERS_REBUILD_FUNCTION,
+        "p_object uuid",
+        "integer",
+        rebuildBody(sources),
+        { rowSecurity: "off" }
+      )
+    ),
   ]
 }
 
@@ -587,11 +815,14 @@ export function buildNumberingUnits(
 ): SqlUnit[] {
   const entries = numberedTables(input.physical, input.contracts, input.objects)
   if (entries.length === 0) return []
-  const units: SqlUnit[] = renderNumberingFunctions(
-    provider,
-    parse,
-    input.rightsFunctions
-  ).map((u) => ({ ...u, module }))
+  const units: SqlUnit[] = [
+    ...renderNumberingFunctions(provider, parse, input.rightsFunctions),
+    ...renderNumberingMaintenance(
+      entries.map((entry) => registrySourceOf(entry, input.timezone)),
+      provider,
+      parse
+    ),
+  ].map((u) => ({ ...u, module }))
   for (const entry of entries) {
     const { table, contract } = entry
     const names = numberingNames(table)

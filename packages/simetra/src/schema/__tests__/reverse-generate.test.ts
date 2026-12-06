@@ -2534,13 +2534,20 @@ describe("reverseGenerate", () => {
     expectClean(compiled)
     const catalog = model({
       tables: catalogFromSnapshot(compiled.model!.physical).tables,
-      units: compiled.model!.sqlUnits.map((u) => ({
-        class: u.class,
-        identity: u.identity,
-        schema: u.schema,
-        name: u.name,
-        sql: u.sql,
-      })),
+      // Функції перевірки й перебудови реєстру нумерації (залежать від
+      // моделі) лежать у схемі `simetra`, а її інтроспекція не читає: до
+      // прийому з нуля вони не доходять, тож у каталог тесту не потрапляють
+      units: compiled
+        .model!.sqlUnits.filter(
+          (u) => !/simetra\.numbers_(verify|rebuild)\(/.test(u.identity)
+        )
+        .map((u) => ({
+          class: u.class,
+          identity: u.identity,
+          schema: u.schema,
+          name: u.name,
+          sql: u.sql,
+        })),
     })
     const without = await reverseGenerate(catalog, options(kept))
     // Кожен тригер довідника, який рендерить тека (механіка, ключ і нумерація): усі гучні
