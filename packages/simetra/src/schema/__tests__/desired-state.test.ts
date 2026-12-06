@@ -260,8 +260,9 @@ describe("renderDesiredState", () => {
       .map((s, i) => (s.kind === "table" ? i : -1))
       .filter((i) => i >= 0)
     expect(wrapperIndex).toBeGreaterThan(-1)
-    // Обгортка читає таблиці регістра й документа: усі вони вже створені.
-    for (const name of ["sale", "stock"]) {
+    // Обгортка читає таблиці документа (шапку й ТЧ), не регістра: таблиця
+    // рухів з індексом коду ключа може стати й пізніше (спека «Регістри» §5.1).
+    for (const name of ["sale", "goods"]) {
       const at = state.statements.findIndex(
         (s) => s.kind === "table" && s.object.endsWith(`.${name}`)
       )

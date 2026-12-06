@@ -42,6 +42,7 @@ import {
   membershipsOf,
 } from "./membership-functions"
 import { hierarchyNames, hierarchyTables } from "./hierarchy-units"
+import { keyCodeFunctionName, totalsFunctionName } from "./totals-names"
 import { languageStateNames, languageStateTables } from "./language-state-units"
 import { carrierFunctions } from "./rights/carrier-units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
@@ -100,8 +101,6 @@ export interface PostingContract {
     source: "query" | "constructor"
     function: QualifiedName
   }[]
-  /** Фізичні імена ресурсів; за `registerId`. */
-  balanceControl: { registerId: string; resources: string[] }[]
 }
 
 export interface VirtualTableContract {
@@ -172,7 +171,6 @@ export interface RegisterContract {
   virtualTables: VirtualTableContract[]
   /** Перераховує й звіряє обидві похідні таблиці. */
   totalsMaintenance?: { recalculate: QualifiedName; verify: QualifiedName }
-  balanceControl?: { resources: string[] }
 }
 
 /**
@@ -1067,6 +1065,29 @@ export function derivedFunctions(
       `language state check of ${table.schema}.${table.name}`
     )
   }
+  // Функція тригера підсумків і функція коду ключа (спека «Регістри» §5.1) —
+  // згенеровані одиниці з іменами від таблиці рухів, як функції ієрархії.
+  // Код ключа лише рахує текст з аргументів, тож SQL застосунку його кличе.
+  for (const object of objects) {
+    const keys = KIND_REGISTRY[object.kind].registerKeys?.(object.data)
+    if (keys?.turnoversMonth === undefined) continue
+    const table = mainTableOf(physical, object.id ?? "")
+    if (table === undefined) continue
+    add(
+      object,
+      totalsFunctionName(table),
+      `totals trigger of ${table.schema}.${table.name}`
+    )
+    if (keys.totals) {
+      add(
+        object,
+        keyCodeFunctionName(table),
+        `key code of ${table.schema}.${table.name}`,
+        undefined,
+        { reads: true }
+      )
+    }
+  }
   // Функції ефектів — з надлишком, на кожну таблицю з кореневою
   // родиною об'єкта, що пише командою, незалежно від функцій прав: ролей
   // стадія 4 не зважує, а зайве резервування лише звужує простір імен. Об'єкт
@@ -1193,13 +1214,7 @@ export function buildContracts(
   rightsCatalogs: readonly RightsCatalogContract[],
   numberings: EffectiveNumberings
 ): Contracts {
-  const registers = objects
-    .filter(isRegister)
-    .map((register) => registerContract(register, physical, style, timezone))
-    .sort((a, b) => compareStrings(a.registerId, b.registerId))
-  const controlById = new Map(
-    registers.map((r) => [r.registerId, r.balanceControl?.resources])
-  )
+  const registers = registerContracts(objects, physical, style, timezone)
 
   const posting = objects
     .filter((object) => postsMovements(object.kind, object.data))
@@ -1221,10 +1236,6 @@ export function buildContracts(
         requiredOnPost: requiredOnPost(document, physical, elementChecks),
         immutability: immutability(document, table, physical),
         movements,
-        balanceControl: movements.flatMap(({ registerId }) => {
-          const resources = controlById.get(registerId)
-          return resources === undefined ? [] : [{ registerId, resources }]
-        }),
       }
     })
     .sort((a, b) => compareStrings(a.documentId, b.documentId))
@@ -1797,6 +1808,22 @@ function predefinedSeedContracts(
 /** Стандартний реквізит найменування: рядок засіву називається своїм кодом. */
 const DESCRIPTION = "description"
 
+/**
+ * Контракти регістрів за id. Окремо від `buildContracts`, бо їх читає й
+ * генератор підсумків, що будує одиниці до решти контрактів.
+ */
+export function registerContracts(
+  objects: readonly ParsedObject[],
+  physical: PhysicalSnapshot,
+  style: AttributeCase,
+  timezone: string
+): RegisterContract[] {
+  return objects
+    .filter(isRegister)
+    .map((register) => registerContract(register, physical, style, timezone))
+    .sort((a, b) => compareStrings(a.registerId, b.registerId))
+}
+
 function registerContract(
   register: ParsedObject,
   physical: PhysicalSnapshot,
@@ -1811,7 +1838,6 @@ function registerContract(
     dimensions: Attribute[]
     resources: Attribute[]
     attributes: Attribute[]
-    balanceControl?: { resources: string[] }
   }
   const columnsOf = (attributes: readonly Attribute[]): PhysicalColumn[] => {
     const ids = new Set(attributes.map((a) => a.id))
@@ -1875,15 +1901,6 @@ function registerContract(
 
   const totals = derivedTableOf(physical, id, "totals")
   const turnoversMonth = derivedTableOf(physical, id, "turnoversMonth")
-  const balanceControl =
-    data.balanceControl === undefined
-      ? undefined
-      : {
-          resources: data.balanceControl.resources.map((name) => {
-            const resource = must(data.resources.find((r) => r.name === name))
-            return must(columnsOf([resource])[0]).name
-          }),
-        }
   return {
     registerId: id,
     movements: { schema: table.schema, name: table.name },
@@ -1933,7 +1950,6 @@ function registerContract(
     ...(maintainsDerivedTables(keys)
       ? { totalsMaintenance: totalsFunctions(table) }
       : {}),
-    ...(balanceControl === undefined ? {} : { balanceControl }),
   }
 }
 

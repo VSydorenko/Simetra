@@ -18,6 +18,7 @@ import {
   salesDocument,
   withoutAccess,
   withoutMechanics,
+  withoutTotals,
 } from "./helpers"
 import { identityKey } from "../sql/identity"
 import { loadSqlParser } from "../sql/parse"
@@ -1076,8 +1077,11 @@ describe("sql units", () => {
       })
     )
     expect(result.diagnostics).toEqual([])
-    // Гранти таблиць виду (генератор `access`) звіряє access-units.test.ts.
-    const units = withoutMechanics(withoutAccess(result.model!.sqlUnits))
+    // Гранти таблиць виду (генератор `access`) звіряє access-units.test.ts,
+    // підсумки регістра (генератор `totals`) — totals-units.test.ts.
+    const units = withoutTotals(
+      withoutMechanics(withoutAccess(result.model!.sqlUnits))
+    )
     expect(units.map((u) => [u.class, u.identity])).toEqual([
       ["movementQuery", "function:public.sale_stock_movements(uuid)"],
       ["function", "function:public.sale_total(uuid)"],

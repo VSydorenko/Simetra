@@ -1353,7 +1353,11 @@ describe("the derived ACL leaves an API role only what the generator lists (І22
     )
 
   it.each(providers)("table of a kind, %s", (provider) => {
-    const sql = tableGrants({ schema: "public", name: "t" }, ["user"], provider)
+    const sql = tableGrants(
+      { schema: "public", name: "t" },
+      ["user", "command"],
+      provider
+    )
     const roles = apiOf(provider).map((r) => quoteIdent(r))
     expect(
       revokes(sql, "TABLE public.t", roles).every((s) => s !== undefined)

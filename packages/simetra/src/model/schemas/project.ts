@@ -343,6 +343,13 @@ export const COMMAND_SETTING = "simetra.command"
  */
 export const NUMBER_PREFIX_SETTING = "simetra.number_prefix"
 
+/**
+ * The transaction setting where the totals trigger records the key codes its
+ * movements touched, per register and recorder: the text of a JSON object
+ * `{"<registerId>:<recorder_type>:<recorder_id>": [<key code>, …]}`.
+ */
+export const TOUCHED_KEYS_SETTING = "simetra.touched_keys"
+
 /** The session setting for platform rights maintenance. */
 export const RIGHTS_MAINTENANCE_SETTING = "simetra.rights_maintenance"
 

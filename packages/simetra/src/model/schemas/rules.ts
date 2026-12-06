@@ -12,7 +12,6 @@ export const SCHEMA_RULES = [
   "type.ref-target-required",
   "type.ref-exclusive",
   "type.ref-not-allowed",
-  "register.balance-control-type",
   "customTable.column-type",
   "customTable.identity-type",
   "pgEnum.value-duplicate",

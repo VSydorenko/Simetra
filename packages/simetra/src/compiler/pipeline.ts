@@ -26,6 +26,7 @@ import {
 } from "./access-units"
 import {
   buildContracts,
+  registerContracts,
   derivedFunctions,
   eventSubscriptionContracts,
   membershipContracts,
@@ -104,6 +105,7 @@ import { buildRightsSignalUnits } from "./rights/signal-triggers"
 import { buildHierarchyUnits } from "./hierarchy-units"
 import { buildLanguageStateUnits } from "./language-state-units"
 import { buildNumberingUnits } from "./numbering-units"
+import { buildTotalsUnits } from "./totals-units"
 import { buildMechanicsUnits } from "./mechanics-units"
 import { buildKeyUnits } from "./key-units"
 import { buildCarrierUnits } from "./rights/carrier-units"
@@ -864,6 +866,22 @@ export async function runStages(
       module,
       parse
     ),
+    // Підсумки регістрів накопичення (спека «Регістри» §5.1) — незалежно від
+    // прав: інваріант «підсумки = сума рухів» діє в кожному проєкті.
+    ...buildTotalsUnits({
+      registers: registerContracts(
+        stage1.objects,
+        physical,
+        stage1.project.naming.attributeCase,
+        stage1.project.timezone
+      ),
+      access,
+      physical,
+      attributeCase: stage1.project.naming.attributeCase,
+      provider: stage1.project.database.provider,
+      module,
+      parse,
+    }),
     ...buildSubscriptionUnits(
       eventSubscriptions,
       physical,
@@ -1268,6 +1286,7 @@ export async function runStages(
     invitations: (unit) =>
       `the invitation existence trigger of ${name(unit.ownerObjectId)}`,
     numbering: (unit) => `the numbering of ${name(unit.ownerObjectId)}`,
+    totals: (unit) => `the totals of ${name(unit.ownerObjectId)}`,
   }
   const fileById = new Map(stage1.objects.map((o) => [o.id ?? "", o.file]))
   const triggerConflicts = subscriptionTriggerConflicts(

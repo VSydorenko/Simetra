@@ -48,7 +48,7 @@ describe("grant generators on a profile without the service role", () => {
       () =>
         tableGrants(
           { schema: "app", name: "t" },
-          ["user", "anonymous", "service"],
+          ["user", "anonymous", "service", "command"],
           "postgres",
           { insert: ["a"], update: ["b"], delete: true }
         ),

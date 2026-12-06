@@ -113,6 +113,7 @@ export type UnitGenerator =
   | "rightsSignal"
   | "invitations"
   | "numbering"
+  | "totals"
 
 /**
  * Чи тіло функцій генератора фіксоване платформою: таку функцію перевіряють
@@ -151,6 +152,8 @@ const FIXED_BODY: Readonly<Record<UnitGenerator, boolean>> = {
   invitations: true,
   // Функції й тригери нумерації: тіла платформи, залежать від контракту
   numbering: true,
+  // Тригер підсумків і функція коду ключа: тіло — з контракту регістра
+  totals: true,
 }
 
 /**

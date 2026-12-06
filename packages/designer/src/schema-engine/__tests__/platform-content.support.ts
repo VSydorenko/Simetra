@@ -41,8 +41,10 @@ import {
   parser,
   restoreScopeKinds,
   schemaPath,
+  STOCK_TOTALS_REFUSALS,
   tableKeys,
   withClient,
+  type Refusal as AdoptionRefusal,
 } from "./round-trip.support"
 
 /**
@@ -464,6 +466,20 @@ const POLICY_FUNCTION_FIXTURES: [
     : []
 
 /**
+ * Фікстури корпусу з регістром накопичення: прийом з нуля відмовляє рівно
+ * цими відмовами, доки промоції регістрів немає (#170, спека «Регістри»
+ * §5.1). У кожній є регістр залишків, тож відмова його тригера підсумків
+ * зупиняє компіляцію теки першою.
+ */
+const UNTIL_REGISTER_PROMOTION: Readonly<
+  Record<string, readonly AdoptionRefusal[]>
+> = {
+  "balance and turnover accumulation registers with turnovers_month and totals":
+    STOCK_TOTALS_REFUSALS,
+  "movement query wrapper and a scope set function unit": STOCK_TOTALS_REFUSALS,
+}
+
+/**
  * Прийом з нуля корпусу фікстур розгортання з їхніми видами скоупу (Р8):
  * функції множини видів після прийому — відмови класу ремонту, які лагодить
  * `restoreScopeKinds`; далі повний ланцюжок §9 до порожнього плану, втрата —
@@ -474,6 +490,18 @@ export function describeAdoptionFromScratch(): void {
   describe("adoption from scratch: the deployment fixture corpus survives the round trip", () => {
     for (const [name, fixture] of [...FIXTURES, ...POLICY_FUNCTION_FIXTURES]) {
       it(name, async () => {
+        const refused = UNTIL_REGISTER_PROMOTION[name]
+        if (refused !== undefined) {
+          // до #170: промоція регістрів повертає вид; тоді — чиста adoption
+          await deployedRoundTrip(
+            fixture(testProvider()),
+            new Map(),
+            true,
+            restoreScopeKinds,
+            refused
+          )
+          return
+        }
         const { source, result } = await deployedRoundTrip(
           fixture(testProvider()),
           new Map(),

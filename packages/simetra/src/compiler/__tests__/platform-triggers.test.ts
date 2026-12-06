@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { PLATFORM_SCHEMA } from "simetra/model"
-import type { CompiledModel } from "simetra/compiler"
+import { compile, type CompiledModel } from "simetra/compiler"
 import { AUTHOR_FUNCTION, authorUpdateTriggerName } from "../author-units"
 import { KEY_FUNCTION } from "../key-units"
 import {
@@ -29,6 +29,7 @@ import {
   withRoles,
   writeRoles,
 } from "./fixtures/rights"
+import { registersK4 } from "./fixtures/registers-k4"
 import { expectClean } from "./helpers"
 
 const FAMILIES: readonly PlatformTriggerFamily[] = [
@@ -43,6 +44,7 @@ const FAMILIES: readonly PlatformTriggerFamily[] = [
   "rightsGuards",
   "rightsSignals",
   "invitations",
+  "totals",
 ]
 
 // Тригери застосунку (генератор `subscription`) реєстр платформи не описує
@@ -72,6 +74,10 @@ beforeAll(async () => {
     expectClean(result)
     models.push(result.model!)
   }
+  // Тригери підсумків регістрів накопичення (спека «Регістри» §5.1)
+  const registers = await compile(registersK4())
+  expectClean(registers, { allow: ["rights.scope-kind-unread"] })
+  models.push(registers.model!)
 })
 
 /** Функція тригера з дерева `CreateTrigStmt` одиниці. */

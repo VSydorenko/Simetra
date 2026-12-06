@@ -254,6 +254,48 @@ describeAdoptionFromScratch()
 describeModelPathInvariants()
 describeReferenceDomain()
 
+/**
+ * `movementQuery` з підлеглим регістром відомостей `Stock` замість регістра
+ * накопичення: предмет кейсу нижче — функції множини й рухи документа, а не
+ * вид регістра. Регістр накопичення приносить функції підсумків, з якими
+ * прийом з нуля відмовляє до промоції регістрів (#170, спека «Регістри» §5.1).
+ */
+function informationMovementQuery(): Map<string, string> {
+  const files = movementQuery(testProvider())
+  const accumulation = "accumulation-registers/Stock/Stock.meta.json"
+  const stock = JSON.parse(files.get(accumulation)!) as Record<string, unknown>
+  files.delete(accumulation)
+  delete stock.registerType
+  files.set(
+    "information-registers/Stock/Stock.meta.json",
+    JSON.stringify({
+      ...stock,
+      kind: "InformationRegister",
+      periodicity: "Month",
+      writeMode: "RecorderSubordinate",
+    })
+  )
+  const saleFile = "documents/Sale/Sale.meta.json"
+  const sale = JSON.parse(files.get(saleFile)!) as Record<string, unknown>
+  files.set(
+    saleFile,
+    JSON.stringify({
+      ...sale,
+      registerMovements: [{ kind: "InformationRegister", name: "Stock" }],
+    })
+  )
+  // Регістр відомостей не має виду руху: запит рухів без цієї колонки.
+  const movements = "documents/Sale/Sale.sql"
+  const sql = files.get(movements)!
+  const information = sql.replace(
+    "SELECT d.date, 'Expense', ",
+    "SELECT d.date, "
+  )
+  if (information === sql) throw new Error("movement query fixture changed")
+  files.set(movements, information)
+  return files
+}
+
 describe("adoption from scratch with named scope set functions", () => {
   // Після прийому `app.org_ids` кличуть дослівні політики кількох таблиць,
   // а її вивід — ключ кореня, не ключ таблиці політики: функцією політики
@@ -268,21 +310,14 @@ describe("adoption from scratch with named scope set functions", () => {
   // `deployedRoundTrip` веде ланцюжок і застосування.
   it("movement query with named scope set functions: adoption reaches an empty plan through the add of scope kinds org and user", async () => {
     const { source, result, adopted } = await deployedRoundTrip(
-      movementQuery(testProvider()),
+      informationMovementQuery(),
       new Map(),
       true,
       async (kept) => {
         // Корінь `Organization` — сама таблиця виду без носія; решта — з FK на нього
         const scopes: Record<string, { scope: string; scopeColumn?: string }> =
           { Organization: { scope: "org" } }
-        for (const table of [
-          "Item",
-          "Sale",
-          "SaleGoods",
-          "Stock",
-          "StockTotals",
-          "StockTurnoversMonth",
-        ]) {
+        for (const table of ["Item", "Sale", "SaleGoods", "Stock"]) {
           scopes[table] = { scope: "org", scopeColumn: "orgId" }
         }
         const org = await addElement(

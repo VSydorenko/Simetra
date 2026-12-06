@@ -245,14 +245,7 @@ export async function tenant(
     `INSERT INTO ${schema}.stock (org_id, period, recorder_type, recorder_id, line_number, movement_type, item_id, qty) VALUES ($1, now(), 'sale', gen_random_uuid(), 1, 'Expense', $2, 1)`,
     [org, item]
   )
-  await client.query(
-    `INSERT INTO ${schema}.stock_totals (org_id, item_id, qty) VALUES ($1, $2, 1)`,
-    [org, item]
-  )
-  await client.query(
-    `INSERT INTO ${schema}.stock_turnovers_month (org_id, item_id, month) VALUES ($1, $2, date_trunc('month', now())::date)`,
-    [org, item]
-  )
+  // Рядки `stock_totals` і `stock_turnovers_month` дає тригер підсумків.
   return { org, item }
 }
 

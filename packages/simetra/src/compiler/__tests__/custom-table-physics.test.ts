@@ -348,6 +348,10 @@ describe("CustomTable physics round-trip", () => {
     // його споживачів — довідник `Label`, документ `Receipt`: нові таблиці
     // `label` і `receipt`; числовий код `Item` у 12 цифр став `bigint`
     // (Р-К1-3), решта знімка та сама.
+    // Далі регістр залишків дістав індекси коду ключа на рухах і обох
+    // похідних таблицях, а виміри-масиви — `CHECK` форми (спека «Регістри»
+    // §5.1); вимір `Json` регістра накопичення став помилкою, тож kitchen-sink
+    // його більше не має.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -375,7 +379,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "a85bb4a44f50cb8393857d03104d11fc0f018c8b7d19757485a3bc4ecee82245"
+      "c060613c6181fce2cf4c71b1d6c78f0ed0d91563488018616172f0232021479e"
     )
   })
 })
