@@ -364,8 +364,9 @@ interface JournalEntry {
   readonly baseValues: Values | undefined
   /**
    * The version the attempt sends without a checked cell: the caller's, or —
-   * fixed at the first start — the version of the confirmed row of the
-   * nearest live predecessor in the key queue (§7.1 «Черга ключа»).
+   * fixed at the first start, only with a proved base — the version the
+   * server answered for the write of the nearest live predecessor in the
+   * key queue (§7.1 «Черга ключа»).
    */
   expectedVersion: number
   /**
@@ -1715,7 +1716,15 @@ export function createOverlay(deps: {
     // яку бачив викликач (сам чи через доведений ланцюг), тож чужого запису
     // між нею й відповіддю не було. Інакше — версія викликача, і `conflict`
     // сервера чесний. Повтор (`retry`) бере ту саму версію, як і клітинки.
-    const base = nearest.provedBase ?? nearest.attempt.version
+    // Доведена база попередника рахується, лише коли його `run` слав саме
+    // успадковану версію: з клітинками, звіреними з рядком перечитування, він
+    // шле версію того рядка, і його `ok` нічого не доводить про проміжок до
+    // неї.
+    const base =
+      nearest.provedBase !== undefined &&
+      nearest.attempt.version === nearest.expectedVersion
+        ? nearest.provedBase
+        : nearest.attempt.version
     if (base !== entry.expectedVersion) return
     entry.provedBase = base
     entry.expectedVersion = nearest.writtenVersion

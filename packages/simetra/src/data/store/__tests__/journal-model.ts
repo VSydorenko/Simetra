@@ -1025,7 +1025,13 @@ export function createWriteModel(deps: WriteModelDeps) {
     // викликач, сам чи через доведений ним ланцюг; інакше між ними міг бути
     // чужий запис, і `conflict` сервера чесний.
     inheritedVersion(nearest)
-    const base = nearest.inherited?.base ?? sent
+    // База попередника рахується, лише коли його `run` слав успадковану
+    // версію; версія рядка звірених клітинок про проміжок не доводить нічого.
+    const base =
+      nearest.inherited?.base !== undefined &&
+      sent === nearest.inherited.version
+        ? nearest.inherited.base
+        : sent
     if (base !== made.expectedVersion) return undefined
     made.inherited = { version: settled.runVersion, base }
     return settled.runVersion
@@ -1081,7 +1087,7 @@ export function createWriteModel(deps: WriteModelDeps) {
         flag(
           inherited === undefined
             ? `Ж2: markDeletion at ${version}, the caller's ${made.expectedVersion}`
-            : `Ж2: markDeletion at ${version}, its own predecessor confirmed ${inherited}`
+            : `Ж2: markDeletion at ${version}, its own predecessor answered ${inherited} with a proved base`
         )
       return
     }
@@ -1162,8 +1168,9 @@ export function createWriteModel(deps: WriteModelDeps) {
     }
     if (expected !== undefined)
       flag("Ж2: a call without baseValues sent expectedValues")
-    // Без `baseValues` позаду власного осілого попередника — версія його
-    // підтвердженого рядка (§7.1 «Черга ключа»); інакше версія викликача,
+    // Без `baseValues` позаду власного осілого попередника — версія, яку
+    // сервер відповів на його запис, лише з доведеною базою (§7.1 «Черга
+    // ключа»); інакше версія викликача,
     // або версія рядка, з яким звірено успадковану клітинку кожного поля
     // (§7.1, чернетка явного режиму).
     if (version === inherited) return
