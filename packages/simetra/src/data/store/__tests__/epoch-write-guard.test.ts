@@ -37,6 +37,8 @@ type Form =
   | "row-value"
   /** `...row` not followed by `versionEpoch: effectiveEpoch(…)`. */
   | "row-spread"
+  /** `heldEpoch(<row>.versionEpoch)` over a row (it has `values`), not a held entry. */
+  | "held-epoch-row"
 
 // Місце, де запис епохи поза `effectiveEpoch` правильний, — з причиною.
 // Ключ — `файл функція форма`, а для `.set` — ще й `<мапа>.set`: виняток
@@ -64,6 +66,12 @@ const ALLOWED: Record<string, string> = {
   // ловить літерал через контекстний тип-об'єднання (рішення архітекторки
   // 27.11).
   "subsets.ts settle row-value": "a transition input, not a state write",
+  // Дефект самотесту: рядок читається з власного запису сховища (`e.row`),
+  // його епоха — власна епоха запису.
+  "overlay.ts proceed held-epoch-row": "reads the stored row's own epoch",
+  // Рядок відповіді вже записав `patchRows` за правилом епох; запитувач
+  // отримує його копію з тією ж епохою, що тепер у сховищі.
+  "writer.ts  held-epoch-row": "the requester's copy of an already written row",
   // Локальна мапа рядків відповіді, не стан: у сховище вони йдуть через `put`.
   "writer.ts readFullAgain row-value got.set": "a local map of answer rows",
 }
@@ -305,6 +313,22 @@ function scan(
           ? `${n.expression.expression.text}.set`
           : undefined
       )
+    // `heldEpoch` копіює власну епоху запису сховища. Над рядком (тип з
+    // `values`) — вхідним чи будь-яким — вона б видала його епоху за власну,
+    // обійшовши `effectiveEpoch`: такі місця перелічені в `ALLOWED`.
+    if (ts.isCallExpression(n) && callOf(n, "heldEpoch")) {
+      const arg = n.arguments[0] && stripped(n.arguments[0])
+      if (
+        arg !== undefined &&
+        ts.isPropertyAccessExpression(arg) &&
+        arg.name.text === "versionEpoch" &&
+        checker.getPropertyOfType(
+          checker.getTypeAtLocation(arg.expression),
+          "values"
+        ) !== undefined
+      )
+        flag(n, "held-epoch-row")
+    }
     if (
       ts.isCallExpression(n) &&
       ts.isPropertyAccessExpression(n.expression) &&
@@ -429,6 +453,16 @@ const CASES: { form: Form; bad: string; good: string }[] = [
     form: "row-value",
     bad: `rows.set(f, row)`,
     good: `rows.set(f, { ...row, versionEpoch: effectiveEpoch(row.versionEpoch, e.versionEpoch) })`,
+  },
+  {
+    form: "held-epoch-row",
+    bad: `e.row = { ...row, versionEpoch: heldEpoch(row.versionEpoch) }`,
+    good: `e.row = { ...row, versionEpoch: heldEpoch(e.versionEpoch) }`,
+  },
+  {
+    form: "held-epoch-row",
+    bad: `e.versionEpoch = heldEpoch((row as Row).versionEpoch)`,
+    good: `e.versionEpoch = heldEpoch(f.length > 0 ? null : e.versionEpoch)`,
   },
   {
     form: "row-spread",
