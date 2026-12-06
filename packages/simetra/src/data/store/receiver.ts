@@ -435,6 +435,28 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const state = ctx.rights()
     if (state === undefined) return channels
     const { snapshot } = state
+    // Канали прав (Р-B62-6) не залежать від виглядів: зміна прав ховає й
+    // рядки без живого вигляду. Скоуп кожного `scopeSets`, глобальний і
+    // користувача — той самий `canSubscribe`, що й канали змін.
+    const rights = [
+      ...snapshot.scopeSets.map((s) =>
+        channelTopic({
+          kind: "rights",
+          scopeKindId: s.scopeKind,
+          scope: s.scope,
+        })
+      ),
+      channelTopic({
+        kind: "rights",
+        scopeKindId: ZERO_UUID,
+        scope: ZERO_UUID,
+      }),
+      ...(snapshot.userId === null
+        ? []
+        : [channelTopic({ kind: "user", userId: snapshot.userId })]),
+    ]
+    for (const channel of rights)
+      if (canSubscribe(snapshot, channel, catalog)) channels.add(channel)
     const withViews = new Set<CatalogEntry>()
     for (const s of writer.registry.subsets())
       if (s.alive && !s.purged) withViews.add(s.form.object.entry)
