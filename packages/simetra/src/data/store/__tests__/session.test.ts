@@ -261,3 +261,9 @@ describe("session.sleep", () => {
     expect(vi.getTimerCount()).toBe(1)
   })
 })
+
+describe("DEFAULT_CORE_LIMITS", () => {
+  it("is frozen: a store cannot rewrite the shared defaults", () => {
+    expect(Object.isFrozen(DEFAULT_CORE_LIMITS)).toBe(true)
+  })
+})

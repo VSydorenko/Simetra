@@ -448,7 +448,8 @@ export interface CoreLimits {
   readonly resumeMinIntervalMs: number
 }
 
-export const DEFAULT_CORE_LIMITS: CoreLimits = {
+/** Default limits of the core; frozen, override per store through options. */
+export const DEFAULT_CORE_LIMITS: CoreLimits = Object.freeze({
   seenMax: 10_000,
   tombstonesMax: 10_000,
   horizonBuckets: 65_536,
@@ -462,7 +463,7 @@ export const DEFAULT_CORE_LIMITS: CoreLimits = {
   preloadTtlMs: 5_000,
   revalidateIntervalMs: 60_000,
   resumeMinIntervalMs: 15_000,
-}
+})
 
 /** Diagnostic events of the core. */
 export type CoreLogEntry =

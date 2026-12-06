@@ -5636,6 +5636,41 @@ describe("core model regressions", () => {
     await modelRun(runModel(steps, false, "burial", [], true, true, false))
   })
 
+  // #604: знімок, що знову відкриває пару, лишає старшим читанням підлогу
+  // поховання об'єкта, а не надгробок пари: прохід звуження наступного знімка
+  // витісняє надгробок пари (`tombstonesMax`), і відповідь читання, що
+  // стартувало до заборони, записала б рядок пари схованим горизонтом.
+  it("keeps a reopened pair from a read older than its denial after the pair tombstone is evicted (#604)", async () => {
+    const steps: Step[] = [
+      { t: "race", group: 3, settle: "later" },
+      { t: "answer", pick: 0, how: "unavailable", at: 0 },
+      { t: "unsub", v: 5, release: false },
+      { t: "churn", v: 1, scroll: false },
+      { t: "rights", what: "narrow", object: 0, scope: 0 },
+      { t: "rights", what: "hold", object: 2, scope: 1 },
+      { t: "rights", what: "same", object: 0, scope: 0 },
+      { t: "rehydrate" },
+      { t: "act", k: 0, act: "retry" },
+      { t: "unsub", v: 0, release: false },
+      { t: "update", k: 0, lazy: false, base: 0 },
+      {
+        t: "signal",
+        org: false,
+        k: 0,
+        op: "update",
+        ch: 0,
+        ver: 0,
+        change: false,
+      },
+      { t: "onMutation", pick: 0, what: "edit" },
+      { t: "rights", what: "hold", object: 0, scope: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "race", group: 0, settle: "now" },
+      { t: "sub", v: 0 },
+    ]
+    await modelRun(runModel(steps, true, "full", [], true, true, true))
+  })
+
   it.each([
     // #312: явний `revalidate` над виглядом у польоті після `unavailable`/`resume`.
     {
@@ -5862,6 +5897,14 @@ describe("core model regressions", () => {
       o2: true,
       seed: 1263082341,
       path: "163:3:1:3:10:11:13:13",
+    },
+    // #604: надгробок знову відкритої пари витіснено, старше читання писало її рядок.
+    {
+      issue: 604,
+      rights: true,
+      signals: true,
+      seed: 1619492535,
+      path: "12:5:4:12:13:13:14:14:19:23:23:28:30:29:29:29:36:49:51:51:26:26:27:26:26:27:26:26:26:26:26:26:26:26:26:26:26:26:26:26:26:26:26:26",
     },
   ])(
     "replays the counterexample of #$issue (seed $seed)",
