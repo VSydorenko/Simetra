@@ -95,9 +95,32 @@ describe("serverEvents", () => {
     expect(h.view.getSnapshot().isStale).toBe(true)
   })
 
-  it("viewRequests: the reads the fake received for the object", async () => {
+  it("viewRequests: the reads the fake received for the object, by their query", async () => {
     const h = await open(full)
-    expect(h.events.viewRequests(TASK).length).toBeGreaterThan(0)
+    const requests = h.events.viewRequests(TASK)
+    expect(requests.map((r) => r.query)).toContainEqual(
+      expect.objectContaining({
+        object: { kind: "Catalog", name: "Task" },
+        limit: expect.any(Number),
+      })
+    )
     expect(h.events.viewRequests("Catalog.Organization")).toHaveLength(0)
+  })
+
+  it("rightsNarrowed + foreignChange: only the confirmed row is shown again", async () => {
+    const h = await open(full, rights)
+    await h.events.rightsNarrowed({ hold: "except-keys" })
+    await h.events.foreignChange(TASK, key(2), { title: "t2b" })
+    expect(rowState(h, 1)).toMatchObject({ hidden: true })
+    expect(rowState(h, 2)).not.toHaveProperty("hidden")
+  })
+
+  it("kernelChanged throws when resume() sends no version check", async () => {
+    const h = await open(full)
+    h.runtime.resume()
+    await settle()
+    await expect(h.events.kernelChanged(TASK)).rejects.toThrow(
+      /no version check/
+    )
   })
 })

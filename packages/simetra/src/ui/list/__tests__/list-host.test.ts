@@ -331,7 +331,9 @@ describe("ListHost", () => {
 
   it("hidden — слот того самого розміру без значень і без відкриття картки", async () => {
     const { view, events, nav } = await ready()
-    await act(() => events.rightsNarrowed({ hold: true }))
+    await act(() => events.rightsNarrowed({ hold: "except-keys" }))
+    // Рядок 2 підтверджує звичайне читання ключів: видно лише його, рядок 1 прихований.
+    await act(() => events.foreignChange(TASK, key(2), { title: "t2" }))
     const c = view.container
     const row = rowOf(c, 1)
     // Ядро віддає прихований рядок уже без значень (`visibleRow`,

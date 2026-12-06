@@ -114,7 +114,9 @@ export function serverEvents(runtime: DataRuntime) {
     /**
      * A foreign change whose header arrives without the lazy fields while
      * the card's own re-read of them fails: the row holds a stale field until
-     * {@link release}. Reads of cards are held from now on.
+     * the next read of the card. The state lives in the window between that
+     * failure and the retry (pause 500 ms), so reads of cards are held from
+     * now on (until {@link release}) to keep it.
      */
     async fieldStale(object: string, key: Key, values: Values) {
       fake.hold = isCard
@@ -146,14 +148,18 @@ export function serverEvents(runtime: DataRuntime) {
     /**
      * The rights of the user narrowed: a new snapshot with a new version and
      * the rights signal. Objects with `rights` in the catalog hide their
-     * rows until the re-read confirms them. `hold` keeps that re-read on the
-     * server (manual mode) until {@link release}, so the test can look at
-     * `hidden`.
+     * rows until the re-read confirms them. `hold: true` keeps every read on
+     * the server until {@link release}, so the test can look at `hidden`;
+     * `hold: "except-keys"` keeps page and card reads but lets reads by keys
+     * through, so a later {@link foreignChange} of one row confirms just that
+     * row.
      */
-    async rightsNarrowed(options: { hold?: boolean } = {}) {
+    async rightsNarrowed(options: { hold?: boolean | "except-keys" } = {}) {
       fake.rightsSnapshot = narrowed()
       fake.rightsVersion = (++seq).toString(16).padStart(64, "0")
       if (options.hold === true) fake.mode = "manual"
+      else if (options.hold === "except-keys")
+        fake.hold = (read) => !isKeys(read)
       // Зсув перечитування прав випадковий; у тесті він нульовий, але лише
       // на час події.
       const random = Math.random
@@ -187,7 +193,9 @@ export function serverEvents(runtime: DataRuntime) {
 
     /**
      * The keys read that follows a change signal fails: the client cannot
-     * tell what changed and asks the user to refresh (`needsRefresh`).
+     * tell what changed and asks the user to refresh (`needsRefresh`). The
+     * state lives until the retry (pause 500 ms) or a user refresh succeeds;
+     * to keep it past that, hold the reads (`fake.hold`) after this event.
      */
     async refreshNeeded(object: string, key: Key) {
       const row = stored(object, key)
@@ -206,13 +214,26 @@ export function serverEvents(runtime: DataRuntime) {
 
     /**
      * The server runs another kernel of the object (an incompatible client):
-     * the next version check of the runtime marks it stale.
+     * the next version check of the runtime marks it stale. The check goes
+     * with `resume()`, which sends nothing when the previous accepted
+     * `resume()` was less than 1 s ago: then this throws instead of leaving
+     * the object compatible.
      */
     async kernelChanged(object: string) {
+      const checks = () =>
+        fake.requestParts.filter((parts) =>
+          parts.some((part) => part.type === "version")
+        ).length
+      const before = checks()
       staleKernel(fake, entryOf(object).id)
       runtime.suspend()
       runtime.resume()
       await settle()
+      if (checks() === before) {
+        throw new Error(
+          "kernelChanged: resume() sent no version check (a resume was accepted less than 1 s ago)"
+        )
+      }
     },
 
     /** What the fake server received so far, one entry per read of the object. */
