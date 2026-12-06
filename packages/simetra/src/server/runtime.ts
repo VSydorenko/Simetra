@@ -1192,7 +1192,7 @@ async function readParts(
         return
       }
       planned.push({ index, rights: part })
-      // Анонім до бази не йде (Р5).
+      // Анонім до бази не йде (П4-B §9.1).
       if (!anonymous) statements += 1
       return
     }

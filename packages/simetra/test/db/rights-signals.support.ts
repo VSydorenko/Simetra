@@ -49,8 +49,8 @@ import {
 } from "./rights-seed"
 
 /**
- * Сигнали прав на справжньому Postgres (спека П4-B §8.2, Р8, Р9;
- * інваріанти І1–І3 плану B6-1): що пишуть у outbox тригери сигналу прав і
+ * Сигнали прав на справжньому Postgres (спека П4-B §8.2 «Сигнали прав»):
+ * що пишуть у outbox тригери сигналу прав і
  * функції `signal_rights`/`signal_user_rights`, хто може їх кликати і що
  * відкат прибирає, — вирішує Postgres, компілятор бачить лише текст. Одне
  * розгортання на опис у транзакції опису; кожен кейс — у точці збереження.
@@ -219,7 +219,7 @@ export function defineRightsSignalCases(options: {
       channels: [...channels].sort(),
     })
 
-    // І3: канал за зміною (Р9). Рядок — один на канал оператора.
+    // Канал за зміною (П4-B §8.2). Рядок — один на канал оператора.
     it.each<[string, string, () => Outcome]>([
       [
         "a scope-level custom role signals its scope channel",
@@ -302,7 +302,7 @@ export function defineRightsSignalCases(options: {
       ).toEqual(sorted(user("target"), user("other")))
     })
 
-    // Р9: `DISTINCT` на оператор — масове членство одного користувача дає
+    // П4-B §8.2: `DISTINCT` на оператор — масове членство одного користувача дає
     // один рядок, а не тисячу.
     it("a thousand memberships of one user in one statement give one signal", async () => {
       expect(
@@ -350,7 +350,7 @@ export function defineRightsSignalCases(options: {
         ).toEqual(sorted(scope("A")))
       })
 
-      // І1: прямий рядок каналу прав від ролі команд судить політика outbox.
+      // Прямий рядок каналу прав від ролі команд судить політика outbox (П4-B §8.3).
       it.each([
         ["a scope rights channel", () => scope("A")],
         ["the global rights channel", () => GLOBAL],
@@ -367,7 +367,7 @@ export function defineRightsSignalCases(options: {
       })
     }
 
-    // І1: функции сигналів прав не кличе жодна роль, крім власника.
+    // Функції сигналів прав не кличе жодна роль, крім власника (П4-B §8.2).
     it("no platform or API role may execute the rights senders", async () => {
       const roles = [
         PLATFORM_ROLES.command,
@@ -393,7 +393,7 @@ export function defineRightsSignalCases(options: {
       expect(rows.filter((r) => r.granted)).toEqual([])
     })
 
-    // І2: форму рядка судить сама функція — кожне правило окремо, до вставки.
+    // П4-B §8.2: форму рядка судить сама функція — кожне правило окремо, до вставки.
     const call = (fn: string, args: string) => `SELECT simetra.${fn}(${args})`
     const ZERO = `'${ZERO_UUID}'::uuid`
     it.each<[string, () => string]>([
@@ -436,7 +436,7 @@ export function defineRightsSignalCases(options: {
         const client = tx.client()
         await client.query("SAVEPOINT rights_sender")
         try {
-          // Режим злиття сигналів прав не гасить (Р8).
+          // Режим злиття сигналів прав не гасить (П4-B §8.2).
           await setLocalSetting(client, SIGNAL_MODE_SETTING, SIGNAL_MERGE_MODE)
           const after = await lastId(client)
           await client.query(statement())
@@ -461,7 +461,7 @@ export function defineRightsSignalCases(options: {
     )
   })
 
-  // Р9: сигнали прав є в кожному проєкті з функціями прав, зокрема без
+  // П4-B §8.2, §9.1: сигнали прав є в кожному проєкті з функціями прав, зокрема без
   // жодного довідника прав — членство виду без довідника прав скоупу.
   describe("rights signals without rights catalogs", () => {
     const { tx, key, sql } = deployed(

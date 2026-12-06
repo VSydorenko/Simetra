@@ -29,9 +29,9 @@ import {
 
 /*
  * Правило втрати доступу й звуження на заміні знімка прав (спека П4-B §6.2
- * правило 4, §14.1; план B5b-2 Р4–Р7, Р10): прохід пар сховища, бар'єр
- * знімка як віртуальний надгробок пари в `Epochs`, звуження до B6, перший
- * знімок (Р5а) і зміна користувача.
+ * правило 4, §14.1): прохід пар сховища, бар'єр
+ * знімка як віртуальний надгробок пари в `Epochs`, звуження, перший
+ * знімок і зміна користувача.
  */
 
 const USER = "00000000-0000-4000-8000-0000000000a1"
@@ -234,8 +234,7 @@ describe("the pass on a snapshot replacement", () => {
       refs: { org: { key: T } },
     })
     // Звужений об'єкт (зріз фактів організацій змінився) ховає й ціль T, що
-    // лишилась дозволеною, тож батька перечитано раз (Р-B62-2; до B6-2 —
-    // жодного, Р6).
+    // лишилась дозволеною, тож батька перечитано раз (П4-B §6.2, правило 4, «Прохід звуження»).
     expect(readsOf(fake, TASK).filter(isPage)).toHaveLength(listPages + 1)
     // Хвоста ключів задачі немає: сховано лише організацію.
     expect(readsOf(fake, TASK)).toHaveLength(listReads + 1)
@@ -246,7 +245,7 @@ describe("the pass on a snapshot replacement", () => {
     expect(inspect.mutations()).toMatchObject([{ key: S, erased: true }])
   })
 
-  it("purges a row held only as an include target of another object's view (Р6)", async () => {
+  it("purges a row held only as an include target of another object's view", async () => {
     const { core, fake, inspect } = harness({ objects: [task, orgR] })
     grant(
       fake,
@@ -307,7 +306,7 @@ describe("the pass on a snapshot replacement", () => {
     fake.setVisibleScopes([T])
     core.requestRights()
     await settle()
-    // Перечитування Р5а ще в польоті: рядки прибрало саме правило заміни.
+    // Перечитування першого знімка ще в польоті: рядки прибрало саме правило заміни.
     expect(core.rights()?.snapshot).toEqual(ONLY_T())
     expect(linesOf(core, 1)).toBeUndefined()
   })
@@ -325,7 +324,7 @@ describe("the pass on a snapshot replacement", () => {
     // Рядок 22 (рішення про R12): скоуп власника відомий (шапку тримає ТЧ) і пара дозволена,
     // тож заміна нічого не прибирає й ТЧ не перечитується. Заміна змінює лише
     // факти іншого об'єкта: зміна зрізу задачі сама ховає й перечитує
-    // (Р-B62-1).
+    // (П4-B §6.2, правило 4, «Зріз»).
     grant(fake, ORG_WIDER())
     core.requestRights()
     await settle()
@@ -347,7 +346,7 @@ describe("the pass on a snapshot replacement", () => {
     // не бере.
     first.unsubscribe()
     await settle()
-    // Лише факти іншого об'єкта (Р-B62-1).
+    // Лише факти іншого об'єкта.
     grant(fake, ORG_WIDER())
     core.requestRights()
     await settle()
@@ -1146,7 +1145,7 @@ describe("the snapshot barrier", () => {
   })
 })
 
-describe("narrowing (Р-B62-1, Р-B62-2)", () => {
+describe("narrowing", () => {
   const ORG_RIGHTS = (extent: string) =>
     snapshotOf([
       readRow(S, { object: "organization", extent }),
@@ -1382,7 +1381,7 @@ describe("narrowing (Р-B62-1, Р-B62-2)", () => {
     expect(gone()).toBe(true)
   })
 
-  // Чернетка `card` (І1, І2): мутація висить, звуження ховає рядок разом
+  // Чернетка `card` (П4-B §6.2, правило 4): мутація висить, звуження ховає рядок разом
   // з чернеткою; що поверне перечитування, те й видно.
   it.each<[string, boolean]>([
     ["сервер ще дає рядок — видно з мутацією", true],
@@ -1525,7 +1524,7 @@ describe("narrowing (Р-B62-1, Р-B62-2)", () => {
     expect(readsOf(fake, TASK).length).toBeGreaterThan(reads)
   })
 
-  // Р-B62-1: додавання теж ховає й перечитує — ціна безпечного боку.
+  // П4-B §6.2, правило 4: додавання теж ховає й перечитує — ціна безпечного боку.
   it("hides and re-reads on a widening of the object's facts too", async () => {
     const { core, fake } = harness()
     seed(fake, 1, 1)
@@ -1584,7 +1583,7 @@ describe("narrowing (Р-B62-1, Р-B62-2)", () => {
     expect(fake.requests.slice(requests)).toHaveLength(2)
   })
 
-  // І3: збійне перечитування лишає рядки схованими; вимога стоїть, повтор —
+  // П4-B §6.2, правило 4: збійне перечитування лишає рядки схованими; вимога стоїть, повтор —
   // пауза збоїв, успіх показує.
   it("a failed re-read keeps the rows hidden; the requirement stands and the failure pause retries it", async () => {
     const h = harness()
@@ -1617,9 +1616,9 @@ describe("narrowing (Р-B62-1, Р-B62-2)", () => {
   })
 })
 
-// І4: читання, що стартувало до звуження, після нього не пише; тримача
+// П4-B §6.2, правило 4, «Читання в польоті»: читання, що стартувало до звуження, після нього не пише; тримача
 // перечитує вимога складу, і видно лише відповідь сервера після звуження.
-describe("reads in flight during a narrowing (Р-B62-3)", () => {
+describe("reads in flight during a narrowing", () => {
   const U = CONTAINER
   const shown = (handle: ReturnType<CoreSession["view"]>, n: number) =>
     handle
@@ -1697,7 +1696,7 @@ describe("reads in flight during a narrowing (Р-B62-3)", () => {
   })
 
   // Сторінка вікна в польоті старша за звуження: її відповідь не пише, а склад
-  // вікна не підтверджено з епохи звуження (Р-B62-3).
+  // вікна не підтверджено з епохи звуження.
   it("a window page in flight across a narrowing writes nothing; the composition requirement stands until a later read", async () => {
     const h = harness({ limits: { windowPage: 2 } })
     seed(h.fake, 1, 4)
@@ -1897,7 +1896,7 @@ describe("narrowing tombstones past tombstonesMax", () => {
   })
 })
 
-describe("the first snapshot (Р5а)", () => {
+describe("the first snapshot", () => {
   it("re-reads the views of parts that went in another request than rights", async () => {
     const { core, fake } = harness()
     seed(fake, 1, 17)
@@ -1911,7 +1910,7 @@ describe("the first snapshot (Р5а)", () => {
     expect(readsOfKey(fake, 16)).toHaveLength(2)
     expect(readsOfKey(fake, 17)).toHaveLength(2)
     // Перший знімок звужує об'єкт, а прохід ховає всі його рядки — і частин
-    // запиту `rights` теж (Р-B62-4, без винятку запиту знімка): кожен ключ
+    // запиту `rights` теж (П4-B §6.2, правило 4: без винятку запиту знімка): кожен ключ
     // перечитано раз, одним пакетом понад межу.
     for (let n = 1; n <= 15; n++) expect(readsOfKey(fake, n)).toHaveLength(2)
     expect(fake.requests).toEqual([16, 2, 16, 1])
@@ -2232,7 +2231,7 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     expect(rowsOf(h.core).get(key(2))).toBeDefined()
   })
 
-  it("can answers unknown for R in the window and notifies on its set and on the known lift (Р-B62-9)", async () => {
+  it("can answers unknown for R in the window and notifies on its set and on the known lift", async () => {
     const h = await opened()
     let calls = 0
     // Слухач host-а пише в ядро: сповіщення всередині `commit` осідання
@@ -2433,7 +2432,7 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     })
   })
 
-  // І5: прохід звуження читає той самий реєстр винятку, що й `deny`.
+  // П4-B §6.2, правило 4, «Виняток R один»: прохід звуження читає той самий реєстр винятку, що й `deny`.
   it("a narrowing snapshot in the window neither hides the rows of R nor buries its pairs", async () => {
     const h = await opened()
     const { r, child } = await staleBeforeSettle(h, scopes(S))
@@ -2449,7 +2448,7 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     expect(rowsOf(h.core).get(key(4))?.scope).toBe(r)
   })
 
-  it("the known lift hides the rows of an allowed pair of R and re-reads them (Р-B62-4)", async () => {
+  it("the known lift hides the rows of an allowed pair of R and re-reads them", async () => {
     const h = await opened({ ...taskR, publicRead: "anon" })
     h.fake.holdRights = true
     const r = await createRoot(h)
@@ -2481,7 +2480,7 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     }
   }
 
-  it("a replacement that lifts R hides the rows of an allowed pair of R and re-reads them (Р-B62-4)", async () => {
+  it("a replacement that lifts R hides the rows of an allowed pair of R and re-reads them", async () => {
     const h = await opened({ ...taskR, publicRead: "anon" })
     h.fake.holdRights = true
     const r = await createRoot(h)
@@ -2504,7 +2503,7 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
 
   // Те саме на заміні, що знімає R: механізм — `invalidateLoads`
   // незавантаженої картки, не надгробок пари (його — таблиця нижче).
-  it("a replacement that lifts R: a read of an allowed pair of R started in the window writes nothing; the re-read shows the row (Р-B62-3)", async () => {
+  it("a replacement that lifts R: a read of an allowed pair of R started in the window writes nothing; the re-read shows the row", async () => {
     const h = await opened({ ...taskR, publicRead: "anon" })
     h.fake.holdRights = true
     const r = await createRoot(h)
@@ -2558,7 +2557,7 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
       .map((row) => row.key)
 
   // Завантажений тримач: перезапуску (`invalidateLoads`) немає, стару
-  // сторінку відкидає лише надгробок дозволеної пари R (Р-B62-3), а вимога
+  // сторінку відкидає лише надгробок дозволеної париR, а вимога
   // складу перечитує вигляд.
   it.each<[string, (h: Opened) => void]>([
     ["the known lift", () => {}],
@@ -2589,7 +2588,7 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
   )
 
   // Об'єкт іншого виду скоупу пари R не має: зняття його не звужує, тож
-  // перше завантаження його вигляду не перезапускається (Р-B62-4).
+  // перше завантаження його вигляду не перезапускається.
   it.each<[string, (h: Opened) => void]>([
     ["the known lift", () => {}],
     [
@@ -2661,7 +2660,7 @@ const inspectRows = (core: CoreSession) =>
     0
   )
 
-// Р-B62-9, І10: грубий `can` ядра читає лише знімок `core.rights()`.
+// П4-B §9.2: грубий `can` ядра читає лише знімок `core.rights()`.
 describe("the coarse can of the core (§9.2)", () => {
   it("unknown before the first snapshot; a replacement changes the answer and notifies outside commit", async () => {
     const h = harness()

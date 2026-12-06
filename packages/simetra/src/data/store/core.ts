@@ -169,7 +169,7 @@ import {
 export interface CoreSession {
   readonly subject: string
   /**
-   * The seam of the freshness scheduler for the rights block (B5b): reads
+   * The seam of the freshness scheduler for the signal receiver (P4-B spec §8.4): reads
    * and early due times in the one scheduler of the core.
    */
   readonly freshness: {
@@ -758,7 +758,7 @@ export function createCore(options: {
   /** Initial `visible` (default `true`). */
   visible?: boolean
   /**
-   * The client catalog has `rightsSnapshot` (1-Р6): only then the core sends
+   * The client catalog has `rightsSnapshot` (P4-B spec §3): only then the core sends
    * the `rights` part; without it nothing about rights is read or applied.
    */
   rightsSnapshot?: boolean
@@ -773,7 +773,7 @@ export function createCore(options: {
   /**
    * Called, outside any `commit` and before any part of the answer is
    * written, when a `rights` answer names another user than the snapshot
-   * held (both not `null`): the session changed (plan B5b-2 Р7). The runtime
+   * held (both not `null`): the session changed (sync kernel spec §6). The runtime
    * closes itself here; a core left open closes with `session-changed`.
    */
   onSessionChanged?: () => void
@@ -860,7 +860,7 @@ export function createCore(options: {
     staleObject: gate.staleObject,
     // Сон сесії йде в кожне читання джерела: власного таймера джерело не має.
     sleep: session.sleep,
-    // Строк знімка (Р2) — від справжньої відправки частини: пакет може
+    // Строк знімка (П4-B §8.4 «Склад службових частин») — від справжньої відправки частини: пакет може
     // чекати вільного слота читань довше за I (§8.4). Відправка — спроба
     // польоту, що вже стоїть: епоха відправки й причина лишаються.
     onRightsSent: () => {
@@ -972,7 +972,7 @@ export function createCore(options: {
     parts: readonly CorePart[],
     flight: Flight
   ): Promise<CoreReadResult> {
-    // Старт читання частин виклику: правило першого знімка (Р5а) порівнює
+    // Старт читання частин виклику: правило першого знімка (П4-B §6.2, правило 4) порівнює
     // його з епохою застосування знімка.
     const startEpoch = session.epochs.now()
     // Пізня відмова — запит шлюзу, до збирача: частина без запиту
@@ -1019,7 +1019,7 @@ export function createCore(options: {
     }
     const sent = parts.map(isLive)
     const forward = parts.filter((_, slot) => sent[slot]).map(withLiveInclude)
-    // Перший пакет рантайму несе `rights` без `known` (Р1); частину
+    // Перший пакет рантайму несе `rights` без `known` (спека ядра, Додаток Б S3); частину
     // додає ядро, тож її результат викликач не бачить.
     // Частина ядра — власний рядок інвентаря (S3): її теж допускає шлюз.
     const rightsFirst =
@@ -1045,10 +1045,10 @@ export function createCore(options: {
     if (rightsAt < 0) {
       if (forward.length > 0) answered = await batcher.read(forward, origins)
     } else {
-      // Знімок один за раз: відправка бере `rightsEpoch` і `known` (Р4).
+      // Знімок один за раз: відправка бере `rightsEpoch` і `known` (П4-B §6.2, правило 4).
       // `rightsEpoch` лише впорядковує знімки між собою, а частина `rights`
       // летить одна й черга слотів — FIFO, тож епоха постановки дає той
-      // самий порядок, що й епоха відправки. Строк (Р2) — інша річ: його
+      // самий порядок, що й епоха відправки. Строк — інша річ: його
       // рахує `onRightsSent` збирача від справжньої відправки.
       const sentEpoch = session.epochs.next()
       const flying = origins[rightsAt]!
@@ -1100,7 +1100,7 @@ export function createCore(options: {
     return { items }
   }
 
-  // Знімок прав сесії (Р1, Р4, Р8): правило прав — стан і `known` частини в
+  // Знімок прав сесії (П4-B §6.2 правило 4, §9.3; спека ядра §5.8): правило прав — стан і `known` частини в
   // польоті; її політ, хвіст, епоха й мить відправки — запис службової цілі.
   const rightsEnabled = options.rightsSnapshot === true
   let rights: RightsState | undefined
@@ -1112,11 +1112,11 @@ export function createCore(options: {
   // Політ частини `rights`, що летить: осідання йде проходом над ним. Це
   // тотожність читання, а не стан свіжості (його несе запис).
   let rightsFlight: Flight | undefined
-  // Перший знімок сесії (Р5а): епоха застосування й запит, яким він прийшов.
+  // Перший знімок сесії: епоха застосування й запит, яким він прийшов.
   let firstRights:
     { appliedEpoch: number; request: number | undefined } | undefined
   // Об'єкти частин `query`, що осіли до першого знімка: їх уже не порівняти
-  // з ним, тож перший знімок їх звужує (Р-B62-4).
+  // з ним, тож перший знімок їх звужує (П4-B §6.2, правило 4).
   const beforeFirst = new Set<ObjectName>()
 
   // Виняток `create` кореня (§6.2 правило 4): скоуп R → епоха реєстрації.
@@ -1172,9 +1172,9 @@ export function createCore(options: {
   })
 
   // Частини `query`, що стартували до першого знімка й пішли іншим запитом,
-  // ніж частина `rights` (Р5а): їхні рядки могли передувати звуженню
+  // ніж частина `rights`: їхні рядки могли передувати звуженню
   // всередині дозволеної пари, а знімка, з яким їх порівняти, клієнт не має.
-  // Їхній об'єкт звужує той самий прохід (Р-B62-4): до першого знімка — сам
+  // Їхній об'єкт звужує той самий прохід (П4-B §6.2, правило 4): до першого знімка — сам
   // перший знімок, після нього — одразу, до `commit` відповіді, тож надгробок
   // пари її відкидає.
   function noteAnswered(
@@ -1234,7 +1234,7 @@ export function createCore(options: {
   }
 
   // Інший користувач у відповіді `rights` — не заміна знімка, а зміна сесії
-  // (Р7): поза `commit`, до запису будь-якої частини пакета.
+  // (спека ядра §6): поза `commit`, до запису будь-якої частини пакета.
   function rightsSessionChanged() {
     try {
       options.onSessionChanged?.()
@@ -1245,7 +1245,7 @@ export function createCore(options: {
   }
 
   // Відповідь частини `rights`; її кличе збирач синхронно, до того як хоч
-  // один виклик пакета отримав відповідь, тож перевірка користувача (Р7)
+  // один виклик пакета отримав відповідь, тож перевірка користувача
   // бачить знімок до будь-якого `commit` з частин того ж пакета.
   //
   // Наслідок кожного щабля — наслідок осідання службового польоту; сама
@@ -1282,7 +1282,7 @@ export function createCore(options: {
       }
       return "applied"
     }
-    // Інший не-`null` користувач — зміна сесії, а не заміна (Р7): що б не
+    // Інший не-`null` користувач — зміна сесії, а не заміна: що б не
     // несла відповідь, з неї нічого не пишеться.
     if (
       current !== undefined &&
@@ -1293,7 +1293,7 @@ export function createCore(options: {
       rightsSessionChanged()
       return "closed"
     }
-    // Знімок замінює поточний лише з більшою `rightsEpoch` (Р4). `requestRights`
+    // Знімок замінює поточний лише з більшою `rightsEpoch` (П4-B §6.2, правило 4). `requestRights`
     // — один запит у польоті з хвостом, тож старша відповідь не приходить після
     // новішої; досяжна перевірка лише після гідратації прав (`hydrateRights`
     // бере нову епоху), коли читання `rights` летіло до `hydrate`: його
@@ -1362,7 +1362,7 @@ export function createCore(options: {
   // Правило втрати доступу й звуження на заміні знімка (§6.2 правило 4):
   // прохід пар сховища одним `commit`, потім перечитування звужених об'єктів.
   // Перший знімок порівняти нема з чим: звужені — об'єкти частин інших
-  // запитів, що стартували до нього (Р5а). `only` — прохід, звужений до пар
+  // запитів, що стартували до нього. `only` — прохід, звужений до пар
   // знятих винятків R, на підтвердженні `known`: знімок той самий, тож ні
   // рядків ТЧ без скоупу, ні звуження, ні відкритих пар; бар'єр — надгробок
   // заборонених пар R з епохою зняття.
@@ -1418,8 +1418,8 @@ export function createCore(options: {
         )
         .map((owner) => ({ o, owner }))
     )
-    // Один прохід звуження для трьох входів (Р-B62-4): заміна — об'єкти, чий
-    // зріз фактів прав змінився (Р-B62-1: зник, з'явився чи змінився будь-який
+    // Один прохід звуження для трьох входів (П4-B §6.2, правило 4): заміна — об'єкти, чий
+    // зріз фактів прав змінився (зник, з'явився чи змінився будь-який
     // елемент; клієнт не судить, які рядки лишились видимими, — це вирішує
     // перечитування під RLS); перший знімок — об'єкти читань, що пройшли до
     // нього іншим запитом; зняття винятку R (заміною чи `known`) — пари R
@@ -1446,7 +1446,7 @@ export function createCore(options: {
     const snapshots =
       prev === undefined ? [next.snapshot] : [prev.snapshot, next.snapshot]
     // Скоупи R, які зняла ця заміна й новий знімок дозволяє: їхні читання
-    // у вікні теж у польоті (Р-B62-3).
+    // у вікні теж у польоті.
     const allowedR = (o: ObjectState) =>
       [...liftedR].filter((r) => !denied(o.name, r))
     const narrowed: Narrowed[] = whole.map((o) => ({
@@ -1476,7 +1476,7 @@ export function createCore(options: {
             const writer = createWriter(writerContext, scope)
             for (const { object, scope: pair } of judged)
               writer.purge(object, { scope: pair }, { rights: true })
-            // Прохід звуження (Р-B62-2) — після purge: рядки заборонених пар
+            // Прохід звуження (П4-B §6.2, правило 4) — після purge: рядки заборонених пар
             // уже прибрано, решту підтверджених рядків об'єкта ховає `hide`.
             loads.push(...hideNarrowed(writer, narrowed, at))
             for (const { o, owner } of headerless) {
@@ -1551,9 +1551,13 @@ export function createCore(options: {
           ),
         ]
 
-  // Надгробок пари звуженого об'єкта (Р-B62-3): читання, що стартувало до
-  // `at`, рядків пари не пише. Пари R у вікні винятку не ховаються — той
-  // самий реєстр, що й `deniedBy` (Р-B62-5); `buryObject` його не знає.
+  // Надгробок пари звуженого об'єкта (П4-B §6.2, правило 4, «Читання в
+  // польоті»): читання, що стартувало до `at`, рядків пари не пише. Пари R у
+  // вікні винятку не ховаються — той самий реєстр, що й `deniedBy`. Це
+  // надгробок пари, а не поховання об'єкта: звужено лише пари скоупів
+  // `prev ∪ next`, поховання відкинуло б і читання незвужених пар; читання,
+  // старше за знімок, судить ще й бар'єр знімка (`denies`), який не
+  // витісняється.
   function buryNarrowed(narrowed: readonly Narrowed[], at: number) {
     for (const { o, scopes } of narrowed)
       for (const scope of scopes) {
@@ -1593,10 +1597,10 @@ export function createCore(options: {
     return [...loads]
   }
 
-  // Ключі звуженого об'єкта, які ховає прохід (Р-B62-2): рядки сховища й
+  // Ключі звуженого об'єкта, які ховає прохід: рядки сховища й
   // власники рядків ТЧ без шапки в сховищі — `hide` прибирає їхні рядки ТЧ;
   // `only` — лише пари знятих скоупів R. Пари скоупу R у вікні винятку не
-  // чіпаються (Р-B62-5): той самий реєстр, що й `deniedBy`.
+  // чіпаються: той самий реєстр, що й `deniedBy`.
   function narrowedKeys(o: ObjectState, only?: ReadonlySet<string>): Key[] {
     const taken = (scope: string | null | "unknown" | undefined) =>
       scope === undefined
@@ -2107,7 +2111,7 @@ export function createCore(options: {
     scheduler.request()
   }
 
-  // Хвиля приєднання (§8.4, Р10): об'єкти каналів, що (пере)підписались,
+  // Хвиля приєднання (П4-B §8.4 «Після приєднання», п. 4): об'єкти каналів, що (пере)підписались,
   // перечитуються разом, з одним строком на хвилю — рестарт Centrifugo не дає
   // шквалу. Хвиля лише планує: свіжість після розриву доводять епохи
   // (`Epochs.channelProven`) у мить застосування відповіді, а не хвиля.
@@ -2191,7 +2195,7 @@ export function createCore(options: {
         }).catch((error: unknown) => log({ kind: "listener-failed", error }))
       }
     }
-    // Сплеск (Р13): хвиля, що справді перечитує; без читань запису немає.
+    // Сплеск (П4-B §8.4 «Метрики»): хвиля, що справді перечитує; без читань запису немає.
     if (reads > 0)
       log({
         kind: "revalidate-burst",
@@ -2460,10 +2464,10 @@ export function createCore(options: {
   function rightsDueAt(interval = false): number | undefined {
     const required = interval ? undefined : rightsRequirementDue()
     const state = services.rights.targetState
-    // Інтервал (Р2): `rightsAt + I` лише на видимій вкладці, коли частина не
+    // Інтервал (П4-B §8.4 «Склад службових частин»): `rightsAt + I` лише на видимій вкладці, коли частина не
     // летить (інакше прострочений строк давав би такти з таймером 0 мс) і є
     // інтерес (спека ядра §5.8): рядки в сховищі або утримувач `can`
-    // (Р-B62-10). Вкладка — запит шлюзу для таймера.
+    //. Вкладка — запит шлюзу для таймера.
     const periodic =
       !rightsEnabled ||
       gate.tabHidden() ||
@@ -2622,7 +2626,7 @@ export function createCore(options: {
         return
       }
       const minAgeMs = 0.9 * limits.revalidateIntervalMs
-      // Такт без цілей `lastTickAt` не рухає (шов B5b, Р10).
+      // Такт без цілей `lastTickAt` не рухає (шов приймача, П4-B §8.4).
       let read = false
       for (const o of objects.values()) {
         if (gate.staleObject(o.name)) continue
@@ -2868,8 +2872,8 @@ export function createCore(options: {
   // постановки для осідання кореня, сигналу прав і відмови каналу прав.
   // Епоха постановки — нова: частина `rights`, відправлена до неї, вимоги не
   // знімає (§5.2 «допущеної не раніше `e`»). Таймера вимога не має: її строк
-  // читає планувальник (Р-B62-7). Вимога закритої сесії (утримувач `can`
-  // після закриття) нічого не читає: її читання й таймер відмовляє шлюз (І8).
+  // читає планувальник. Вимога закритої сесії (утримувач `can`
+  // після закриття) нічого не читає: її читання й таймер відмовляє шлюз.
   // `since` — епоха допуску польоту, що вже летить, коли його успіх має
   // зняти вимогу, а збій — лишити її з паузою повтору.
   function requireRights(
@@ -2900,14 +2904,14 @@ export function createCore(options: {
     if (!isPermit(admitted)) return
     if (!inFlight(services.rights.targetState)) {
       // Старт польоту, що виконує вимогу з позначкою сигналу користувача,
-      // поновлює токени каналів раз (Р-B62-8): межа частоти — single-flight і
+      // поновлює токени каналів раз (П4-B §9.3): межа частоти — single-flight і
       // джитер вимоги; політ, що вже летів, позначки не бере.
       const marked =
         requirementOf(services.rights.targetState, "rights-unconfirmed")
           ?.refreshTokens === true
       services.rights.targetState = takeRefresh(services.rights.targetState)
       if (marked) receiver?.refreshTokens()
-      // Збій частини вже в журналі (`rights-failed`) — повтору немає (Р8),
+      // Збій частини вже в журналі (`rights-failed`) — повтору немає (П4-B §9.3),
       // крім вимоги після `create` кореня: її повтор — строк вимоги (§5.2).
       source
         .read([{ type: "rights" }], admitted.flight({ kind: "service" }))
@@ -2927,7 +2931,7 @@ export function createCore(options: {
     why: ReadWhy,
     reconcileOptions: { minAgeMs?: number } = {},
     snapshotViews?: ReadonlySet<Subset>,
-    // Склад службових частин (Р2): `endHydration` і `resume()` шлють
+    // Склад службових частин (П4-B §8.4): `endHydration` і `resume()` шлють
     // `version` і `rights`, такт — `rights`, коли настав строк знімка.
     services: readonly ServicePart[] = ["version", "rights"],
     rightsCause: ReadCause = RIGHTS_UNCONFIRMED
@@ -3010,7 +3014,7 @@ export function createCore(options: {
     serverHash(hash, parts) {
       const changed = lastHash !== undefined && hash !== lastHash
       lastHash = hash
-      // Знімок прав слідує за `version` (Р9): одна мікрозадача — один запит, а
+      // Знімок прав слідує за `version` (П4-B §9.3): одна мікрозадача — один запит, а
       // відповідь з частиною `version` нового запиту не запускає нічого (§10),
       // тож два хеші, що чергуються, не дають пінг-понгу. Знімок відповіді з
       // частиною `rights` уже від нового сервера: другий запит `rights` за
@@ -3067,10 +3071,10 @@ export function createCore(options: {
         throw new TypeError("the core is hydrated or already holds views")
       const parsed = parseSnapshot(ssr, snapshot)
       // Без `rightsSnapshot` у каталозі ядро прав не читає й не застосовує
-      // (1-Р6): частину прав знімка воно лише перевіряє на форму.
+      // (П4-B §3): частину прав знімка воно лише перевіряє на форму.
       const parsedRights = parseRightsPart(snapshot.rights)
       const sent = rightsEnabled ? parsedRights : undefined
-      // Знімок прав іншого користувача, ніж той, що ядро вже тримає (Р7), —
+      // Знімок прав іншого користувача, ніж той, що ядро вже тримає (П4-B §6.6), —
       // відмова всього знімка: ні даних, ні прав.
       if (
         sent !== undefined &&
@@ -3081,7 +3085,7 @@ export function createCore(options: {
       )
         throw new TypeError("the rights snapshot names another user")
       hydration = "hydrated"
-      // Знімок рендера — перший знімок сесії клієнта (Р5а), якщо свого ще
+      // Знімок рендера — перший знімок сесії клієнта (П4-B §6.6), якщо свого ще
       // немає: свій того самого користувача новіший і лишається.
       if (sent !== undefined && rights === undefined) hydrateRights(sent)
       session.commit(

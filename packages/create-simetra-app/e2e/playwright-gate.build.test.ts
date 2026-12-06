@@ -101,7 +101,7 @@ describe("playwright-gate", () => {
     expect(checkReport(nested)).toEqual(["skipped: deep"])
   })
 
-  // Р-E2E263-13: гейт вимагає тестів приймання
+  // Гейт вимагає тестів приймання (П4-D §8.4)
   describe("required specs", () => {
     const spec = (file: string, status = "expected", title = `t-${file}`) => ({
       title,

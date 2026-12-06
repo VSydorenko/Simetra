@@ -34,7 +34,7 @@ import {
 } from "./core-support"
 
 /*
- * Підписки приймача (план B5b-3, задача 2; спека П4-B §8.4): які канали
+ * Підписки приймача (спека П4-B §8.4): які канали
  * змін тримає ядро за знімком прав і активними виглядами.
  */
 
@@ -87,7 +87,7 @@ const snapshotOf = (
 const changes = (object: string, scope: string, kind = SCOPE_KIND_ID) =>
   channelTopic({ kind: "changes", scopeKindId: kind, scope, object })
 const taskChannel = (scope: string) => changes(task.id, scope)
-// Канали прав (Р-B62-6): скоуп кожного `scopeSets`, глобальний і користувача.
+// Канали прав (П4-B §8.4): скоуп кожного `scopeSets`, глобальний і користувача.
 const rightsChannel = (scope: string, kind = SCOPE_KIND_ID) =>
   channelTopic({ kind: "rights", scopeKindId: kind, scope })
 const GLOBAL_RIGHTS = rightsChannel(ZERO_UUID, ZERO_UUID)
@@ -198,8 +198,8 @@ describe("receiver subscriptions", () => {
     expect(h.subscribe).not.toHaveBeenCalled()
   })
 
-  it("holds the rights channels of the snapshot without any view: each scope of scopeSets, the global one and the user's (Р-B62-6)", async () => {
-    // S3 — лише в рядку прав, поза scopeSets: каналу прав він не дає (І9).
+  it("holds the rights channels of the snapshot without any view: each scope of scopeSets, the global one and the user's", async () => {
+    // S3 — лише в рядку прав, поза scopeSets: каналу прав він не дає (П4-B §8.4 «Канали прав»).
     const h = harness(snapshotOf([S, S2], [read(S), read(S3)]))
     h.core.requestRights()
     await settle()
@@ -385,7 +385,7 @@ describe("receiver subscriptions", () => {
 })
 
 // Відписка — порт транспорту: її виняток іде в журнал і не обриває кроку
-// приймача — `purge` пари (Р12), відпускання каналів і закриття (Codex P1).
+// приймача — `purge` пари (П4-B §8.4 «Відмова авторизації»), відпускання каналів і закриття (Codex P1).
 describe("an Unsubscribe that throws", () => {
   const throwingOff = (h: ReturnType<typeof harness>, bad: string) => {
     h.subscribe.mockRestore()

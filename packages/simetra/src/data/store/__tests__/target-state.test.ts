@@ -808,7 +808,7 @@ describe("TargetState: вимоги, видимість, ревізія", () => 
     expect(s.requirements).toEqual([ownerHeader(2, 2)])
   })
 
-  it("знімок прав: злиття бере раніший строк і бюджет нової вимоги (Р-B62-7)", () => {
+  it("знімок прав: злиття бере раніший строк і бюджет нової вимоги", () => {
     const rights = (since: number, due: number | undefined, attempt = 0) =>
       ({ kind: "rights-unconfirmed", since, due, attempt }) as const
     // Потік сигналів: строк не відсувається пізнішою вимогою.
@@ -829,7 +829,7 @@ describe("TargetState: вимоги, видимість, ревізія", () => 
     ).toEqual([rights(6, 1800)])
   })
 
-  it("знімок прав: позначку поновлення токенів злиття не губить, а знімає лише її взяття (Р-B62-8)", () => {
+  it("знімок прав: позначку поновлення токенів злиття не губить, а знімає лише її взяття", () => {
     const marked = {
       kind: "rights-unconfirmed",
       since: 5,

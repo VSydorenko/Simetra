@@ -134,7 +134,7 @@ export async function signOut(scope: HostScope): Promise<ActionResult> {
   if (!response.ok) return { ok: false, code: "command.internal" }
   const subject = scope.holder.current()?.subject
   scope.holder.replace(undefined, "signed-out")
-  // Решта вкладок цього браузера ділить cookie: їхня сесія теж мертва (Р11)
+  // Решта вкладок цього браузера ділить cookie: їхня сесія теж мертва (П4-B §6.3)
   if (subject !== undefined) scope.tabs.publishSignedOut(subject)
   return { ok: true }
 }

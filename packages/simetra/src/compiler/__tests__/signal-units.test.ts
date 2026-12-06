@@ -71,7 +71,7 @@ describe("signal authorization units", () => {
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${roles.service};`,
       `GRANT EXECUTE ON FUNCTION ${fn} TO ${COMMAND};`,
     ]
-    // Сигнали прав (Р8): `EXECUTE` нікому, зокрема ролі команд.
+    // Сигнали прав (П4-B §8.2): `EXECUTE` нікому, зокрема ролі команд.
     const nobody = (fn: string) => [
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM PUBLIC;`,
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${roles.anonymous};`,
@@ -135,7 +135,7 @@ describe("signal authorization units", () => {
     )
   })
 
-  it("subscribes to a rights channel by the scope set of a scope kind of the model, the global one by both zeros, a user channel by the current user; send refuses both (Р10)", () => {
+  it("subscribes to a rights channel by the scope set of a scope kind of the model, the global one by both zeros, a user channel by the current user; send refuses both", () => {
     const sql = functionSql(SIGNAL_FUNCTIONS.topicAllowed.name)
     const zero = "'00000000-0000-0000-0000-000000000000'::uuid"
     expect(sql).toContain(
@@ -256,7 +256,7 @@ describe("signal authorization units", () => {
     )
   })
 
-  it("the rights senders are VOLATILE SECURITY INVOKER with an empty search_path and return nothing (Р8)", () => {
+  it("the rights senders are VOLATILE SECURITY INVOKER with an empty search_path and return nothing", () => {
     const head = (sql: string) => sql.split("\nAS ")[0]
     expect(head(functionSql(SIGNAL_FUNCTIONS.rights.name))).toBe(
       "CREATE OR REPLACE FUNCTION simetra.signal_rights(p_scope_kind uuid, p_scope uuid)\nRETURNS void\nLANGUAGE plpgsql VOLATILE SECURITY INVOKER\nSET search_path = ''"
@@ -266,10 +266,10 @@ describe("signal authorization units", () => {
     )
   })
 
-  // Форму рядка outbox сигналу прав судить сама функція (Р8): її пише власник
+  // Форму рядка outbox сигналу прав судить сама функція (П4-B §8.2): її пише власник
   // повз політику; кожне правило — окрема відмова `22023` до вставки, без
   // перевірки режиму злиття.
-  it("signal_rights refuses a null kind, a null scope and mixed zeros before one outbox row (Р8)", () => {
+  it("signal_rights refuses a null kind, a null scope and mixed zeros before one outbox row", () => {
     const zero = "'00000000-0000-0000-0000-000000000000'::uuid"
     const shape = bodyShape(functionSql(SIGNAL_FUNCTIONS.rights.name))
     expect(shape.map((s) => s.type)).toEqual([
@@ -302,7 +302,7 @@ describe("signal authorization units", () => {
     )
   })
 
-  it("signal_user_rights refuses a null and the zero user before one outbox row (Р8)", () => {
+  it("signal_user_rights refuses a null and the zero user before one outbox row", () => {
     const zero = "'00000000-0000-0000-0000-000000000000'::uuid"
     const shape = bodyShape(functionSql(SIGNAL_FUNCTIONS.userRights.name))
     expect(shape.map((s) => s.type)).toEqual([

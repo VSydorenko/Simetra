@@ -207,7 +207,7 @@ const DISPOSED: CommandError = {
   reason: LIMIT_REASONS.disposed,
 }
 
-// Зміна сесії, яку побачило ядро у відповіді `rights` (Р7): та сама відмова,
+// Зміна сесії, яку побачило ядро у відповіді `rights` (спека ядра §6, «Зміна суб'єкта»): та сама відмова,
 // що її дає сервер, тож викликачі бачать один код.
 const SESSION_CHANGED: CommandError = {
   code: "command.unauthenticated",
@@ -464,7 +464,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     })
   }
 
-  // Без `rightsSnapshot` приймача немає (1-Р6): транспорт не створюється.
+  // Без `rightsSnapshot` приймача немає (П4-B §3): транспорт не створюється.
   const signalTransport =
     catalog.rightsSnapshot === true ? options.signals?.(subject) : undefined
   const serverFunction = serverFunctionAdapter(send)
@@ -504,7 +504,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       snapshotHash: catalog.snapshotHash,
       rightsSnapshot: catalog.rightsSnapshot === true,
       ...(signalTransport === undefined ? {} : { signals: signalTransport }),
-      // Інший користувач у відповіді `rights` (Р7) — той самий шлях, що й
+      // Інший користувач у відповіді `rights` (спека ядра §6) — той самий шлях, що й
       // відмова `session-changed` транспорту: ядро кличе це поза `commit`.
       onSessionChanged: () => sessionChanged(SESSION_CHANGED),
       // Друга відмова токена сигнального з'єднання поспіль: рантайм закривається
@@ -572,7 +572,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       return core.can(action, object, canOptions)
     },
     // Підписка закритого рантайму нічого не читає: читання й таймер закритої
-    // сесії відмовляє шлюз (І8).
+    // сесії відмовляє шлюз.
     onRightsChange: (listener) => core.onRightsChange(listener),
   }
   bindRuntimeHandle(runtime, { send, core, writer: createWriter(core) })
