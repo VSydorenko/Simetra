@@ -1687,8 +1687,10 @@ describe("reads in flight during a narrowing (Р-B62-3)", () => {
     grant(h.fake, ONLY_T_PLUS_OWN())
     h.core.requestRights()
     await settle()
-    // Перечитування ще утримано: стара відповідь ТЧ приходить першою.
-    held.answer(held.section.issuedAt)
+    // Перечитування ще утримано: стара відповідь ТЧ (обидві частини — на мить
+    // старту) приходить першою.
+    held.section.answer(held.section.issuedAt)
+    held.header.answer(held.header.issuedAt)
     await settle()
     expect(linesOf(h.core, 1)?.lines ?? []).toEqual([])
     expect(view.getSnapshot().section?.lines ?? []).toEqual([])
