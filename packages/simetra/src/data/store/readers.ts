@@ -1148,17 +1148,25 @@ async function readSection(
     // вигляд читає її ще раз, уже після знімка (§6.2 правило 4).
     if (put === "barred" && report !== undefined) report.sectionRead = undefined
     // Доказ вимоги «ТЧ підтверджено перед записом» (§5.2) — лише з того, що
-    // записало саме це читання: рядки й шапка тієї самої пачки й епохи версій.
+    // записало саме це читання: повна підмножина — рядки «ТЧ власника» з
+    // `ownerVersion`, рівною підтвердженій версії шапки (П4-B §6.2, правило
+    // 3). Шапка підтверджена, коли вона в сховищі тієї самої епохи версій і без
+    // позначки, що її значення відоме як старе чи сховане: `removed`,
+    // `hidden`, `minVersion`, перемкнута епоха. Розрив каналу (`disconnect`)
+    // її не знімає: версію щойно дала відповідь сервера.
     if (report !== undefined) {
       const header = o.rows.get(spec.owner)
+      const confirmed =
+        header !== undefined &&
+        header.removed === undefined &&
+        header.stale.hidden === undefined &&
+        header.stale.minVersion === undefined &&
+        header.stale.epoch === undefined &&
+        !differentEpochs(result.epoch, header.versionEpoch)
       report.section = {
         full: put === "written",
         ownerVersion: result.ownerVersion,
-        headerVersion:
-          header === undefined ||
-          differentEpochs(result.epoch, header.versionEpoch)
-            ? undefined
-            : header.version,
+        headerVersion: confirmed ? header.version : undefined,
       }
     }
   }

@@ -690,7 +690,8 @@ export interface CoreInternals {
    * Sets «section confirmed before a write» on the held section view `s` (an
    * attempt of a line delta starts) and reads it at once. `done` hears the
    * outcome once, in the flush of the `commit` that decided it (or before the
-   * return, when the section cannot be read); the returned function lifts the
+   * return — possibly inside the caller's `commit` — when the section cannot
+   * be read at all: refused by the gate); the returned function lifts the
    * requirement together with the attempt (settled, cancelled, erased) and
    * silences `done`. One requester per section at a time: the key queue of
    * the owner serialises its deltas.
@@ -2488,23 +2489,27 @@ export function createCore(options: {
   // відмовляє читанню R19: об'єкт несумісний, межа відкинутих) — `gave-up`, і
   // вимога знімається зі спробою.
   function settleSectionRequests() {
-    for (const [s, done] of [...sectionRequests]) {
-      const stands = requirementOf(s.targetState, "section-unconfirmed")
-      if (
-        stands !== undefined &&
-        stands.due !== undefined &&
-        s.alive &&
-        !s.purged &&
-        sectionReads(s)
-      )
-        continue
-      sectionRequests.delete(s)
-      if (stands !== undefined) s.targetState = liftWithAttempt(s.targetState)
-      try {
-        done(stands === undefined ? "confirmed" : "gave-up")
-      } catch (error) {
-        log({ kind: "listener-failed", error })
-      }
+    for (const s of [...sectionRequests.keys()]) settleSectionRequest(s)
+  }
+
+  function settleSectionRequest(s: Subset) {
+    const done = sectionRequests.get(s)
+    if (done === undefined) return
+    const stands = requirementOf(s.targetState, "section-unconfirmed")
+    if (
+      stands !== undefined &&
+      stands.due !== undefined &&
+      s.alive &&
+      !s.purged &&
+      sectionReads(s)
+    )
+      return
+    sectionRequests.delete(s)
+    if (stands !== undefined) s.targetState = liftWithAttempt(s.targetState)
+    try {
+      done(stands === undefined ? "confirmed" : "gave-up")
+    } catch (error) {
+      log({ kind: "listener-failed", error })
     }
   }
 
@@ -2524,7 +2529,9 @@ export function createCore(options: {
       attempt: 0,
     })
     sectionRequests.set(s, done)
-    settleSectionRequests()
+    // Лише ця вимога: виклик може йти всередині `commit` запитувача, а
+    // наслідки інших вимог чують у flush.
+    settleSectionRequest(s)
     scheduler.request()
     return () => {
       if (sectionRequests.get(s) !== done) return

@@ -37,10 +37,13 @@ const CARD: ViewSpec = { kind: "card", object: TASK, key: key(1) }
 
 /**
  * Ядро з утриманим і прочитаним виглядом ТЧ задачі 1 (і, за потреби, її
- * карткою); читання тримає тест. `confirm` — поставити вимогу одразу: її перше
- * читання стартує в тій самій мікрозадачі планувальника.
+ * карткою); читання тримає тест. `preload` — ТЧ тримає лише `preload`, без
+ * підписника. `confirm` — поставити вимогу одразу: її перше читання стартує в
+ * тій самій мікрозадачі планувальника.
  */
-async function held(options: { card?: boolean; confirm?: boolean } = {}) {
+async function held(
+  options: { card?: boolean; confirm?: boolean; preload?: boolean } = {}
+) {
   const h = setup({
     mode: "manual",
     now: () => Date.now(),
@@ -50,7 +53,10 @@ async function held(options: { card?: boolean; confirm?: boolean } = {}) {
   h.fake.setLines(TASK, key(1), "lines", [
     { ref: key(901), qty: 1, lineNumber: 1 },
   ])
-  const watcher = watch(h.core.view(SECTION))
+  const watcher =
+    options.preload === true
+      ? (void h.core.preload(SECTION, { ttlMs: 60_000 }), undefined)
+      : watch(h.core.view(SECTION))
   if (options.card === true) watch(h.core.view(CARD))
   await settle()
   h.fake.deliverAll()
@@ -70,6 +76,11 @@ const requirement = (h: CoreHarness) =>
     .sync()
     .find((t) => t.target.kind === "view" && t.target.spec.kind === "section")
     ?.requirements.find((r) => r.kind === "section-unconfirmed")
+
+const sectionState = (h: CoreHarness) =>
+  h.inspect
+    .sync()
+    .find((t) => t.target.kind === "view" && t.target.spec.kind === "section")
 
 const isSection = (r: FakeRead) =>
   r.query !== undefined && "tabularSection" in r.query
@@ -151,6 +162,44 @@ describe("section-unconfirmed: the requirement of a line delta", () => {
     expect(h.outcomes).toEqual(["confirmed"])
   })
 
+  it("lines read below the header the store confirms do not confirm it, also on a section held only by preload", async () => {
+    const h = await held({ preload: true, card: true })
+    await vi.advanceTimersByTimeAsync(0)
+    const stale = takeSectionRequest(h)
+    // Новішу шапку приносить читання картки, а не ТЧ: ТЧ без підписника
+    // перевірка шапки не дочитує, тож відповідь вимоги осідає застосованою.
+    h.fake.edit(TASK, key(1), { title: "moved" })
+    void h.core.revalidate(TASK, { visibleOnly: true })
+    await settle()
+    expect(sectionReads(h)).toBe(0)
+    h.fake.deliverAll()
+    await settle()
+    for (const part of stale) part.answer(part.issuedAt)
+    await settle()
+    expect(h.reads.attempts.at(-1)).toMatchObject({
+      phase: "settled",
+      kind: "reread",
+      outcome: "applied",
+    })
+    expect(h.outcomes).toEqual([])
+    expect(requirement(h)).toMatchObject({ attempt: 1 })
+    await vi.advanceTimersByTimeAsync(500)
+    h.fake.deliverAll()
+    await settle()
+    expect(h.outcomes).toEqual(["confirmed"])
+  })
+
+  it("a hide of the owner while its read flies does not confirm it", async () => {
+    const h = await held({ preload: true })
+    await vi.advanceTimersByTimeAsync(0)
+    const flying = takeSectionRequest(h)
+    h.core.commit((w) => w.hide(TASK, [key(1)]), h.core.token())
+    for (const part of flying) part.answer()
+    await settle()
+    expect(h.outcomes).toEqual([])
+    expect(requirement(h)).toMatchObject({ attempt: 1 })
+  })
+
   it("a failed read is retried by the budget of min-version; past the budget the requester gives up", async () => {
     const h = await held()
     const pauses = [500, 1000, 2000]
@@ -163,10 +212,15 @@ describe("section-unconfirmed: the requirement of a line delta", () => {
       expect(sectionReads(h), `at ${attempt}`).toBe(1)
       for (const part of takeSectionRequest(h)) part.fail("command.internal")
       await settle()
-      if (attempt < 3)
+      if (attempt < 3) {
         expect(requirement(h), `after ${attempt}`).toMatchObject({
           attempt: attempt + 1,
         })
+        // Строк повтору — від миті осідання.
+        expect(sectionState(h)?.due, `due after ${attempt}`).toBe(
+          Date.now() + pauses[attempt]!
+        )
+      }
     }
     expect(h.outcomes).toEqual(["gave-up"])
     expect(requirement(h)).toBeUndefined()
@@ -176,7 +230,7 @@ describe("section-unconfirmed: the requirement of a line delta", () => {
 
   it("a released section view gives up", async () => {
     const h = await held()
-    h.watcher.unsubscribe()
+    h.watcher!.unsubscribe()
     await vi.advanceTimersByTimeAsync(100)
     expect(h.outcomes).toEqual(["gave-up"])
   })
