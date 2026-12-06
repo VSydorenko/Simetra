@@ -768,6 +768,16 @@ export function createObjectStore(options: {
         incomingScope !== undefined &&
         incomingScope !== e.scope &&
         epochs.evictedSince(pairId(object, incomingScope), readEpoch)
+      // Слот `removed` воскрешає читання, старше за горизонт ключа чи пари:
+      // витіснений надгробок міг належати звуженню прав (§6.2 правило 4), тож
+      // значення ховаємо до перечитування, як при першому записі.
+      const revivedPastHorizon =
+        e.removed !== undefined &&
+        (epochs.evictedSince(keyId(object, row.key), readEpoch) ||
+          epochs.evictedSince(
+            pairId(object, incomingScope ?? e.scope),
+            readEpoch
+          ))
 
       let result: PutResult = "written"
       if (e.removed !== undefined) {
@@ -815,7 +825,7 @@ export function createObjectStore(options: {
       setLazy(e, row, lazyRead)
       clearMarks(e, readEpoch)
       markEpoch(e, row, readEpoch)
-      if (!moved) return result
+      if (!moved && !revivedPastHorizon) return result
       hideByHorizon(e, row.key)
       return "stale-inserted"
     },

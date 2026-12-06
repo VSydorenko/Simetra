@@ -1711,6 +1711,72 @@ describe("reads in flight during a narrowing (Р-B62-3)", () => {
   })
 })
 
+// Надгробки пар звуження упираються в `tombstonesMax`: витіснений надгробок
+// заступає горизонт кошика (§6.2 правило 1), тож старше читання значень не
+// показує й тоді.
+describe("narrowing tombstones past tombstonesMax", () => {
+  const U = CONTAINER
+  const WIDE = (extent: string) =>
+    snapshotOf([readRow(S, { extent }), readRow(T), readRow(U)], [S, T, U])
+  const valuesShown = (handle: ReturnType<CoreSession["view"]>, n: number) =>
+    handle
+      .getSnapshot()
+      .rows.some(
+        (r) =>
+          r.key === key(n) && r.state !== "removed" && r.hidden === undefined
+      )
+
+  it.each([
+    ["a key the store does not hold", false],
+    ["a removed slot of the key", true],
+  ])("%s: an older read does not show it", async (_, removedFirst) => {
+    const h = harness({ limits: { tombstonesMax: 1 } })
+    grant(h.fake, WIDE("any"))
+    seed(h.fake, 1, removedFirst ? 2 : 1)
+    const spec = keys(1, 2)
+    const view = h.core.view(spec)
+    const frames = watch(view)
+    await settle()
+    if (removedFirst) {
+      // Рядок 2 на мить зник з видимості: слот `removed`.
+      h.fake.setObjectScopes(TASK, [T, U])
+      view.refresh()
+      await settle()
+      expect(rowsOf(h.core).get(key(2))?.removed).toBeDefined()
+      h.fake.setObjectScopes(TASK, undefined)
+    } else {
+      // Рядок пари S з'явився на сервері.
+      h.fake.insert(TASK, taskValues(2))
+    }
+    frames.seen.length = 0
+    // Читання, що несе рядок 2, утримано.
+    h.fake.hold = (read) => read.object === TASK
+    view.refresh()
+    await settle()
+    const held = h.fake.take(0)
+    h.fake.hold = undefined
+    // Звуження ставить три надгробки пар (S, T, U) при межі в один.
+    h.fake.setVisibleScopes([T, U])
+    grant(h.fake, WIDE("own"))
+    h.core.requestRights()
+    await settle()
+    expect(h.inspect.serviceSizes().tombstones).toBeLessThanOrEqual(1)
+    held.answer(held.issuedAt)
+    await settle()
+    h.fake.deliverAll()
+    await settle()
+    expect(
+      frames.seen.some((snapshot) =>
+        snapshot.rows.some(
+          (r) =>
+            r.key === key(2) && r.state !== "removed" && r.hidden === undefined
+        )
+      )
+    ).toBe(false)
+    expect(valuesShown(view, 2)).toBe(false)
+  })
+})
+
 describe("the first snapshot (Р5а)", () => {
   it("re-reads the views of parts that went in another request than rights", async () => {
     const { core, fake } = harness()
