@@ -13,7 +13,7 @@ beforeAll(async () => {
     metaFiles({
       "project.meta.json": project(),
       "documents/Invoice/Invoice.meta.json": document("Invoice", {
-        numberPeriodicity: "Month",
+        numbering: { numberPeriodicity: "Month" },
       }),
     })
   )
@@ -46,10 +46,10 @@ const withColumns = (...columns: PhysicalColumn[]): PhysicalTable => ({
 })
 
 describe("copyColumns", () => {
-  it("a generated column from date (number_period) is not a copy", () => {
+  it("a generated column from a plain column (number_search) is not a copy", () => {
     // Без цього кейс нічого б не доводив: генерована колонка мусить бути.
     expect(
-      invoice.columns.find((c) => c.name === "number_period")?.generated
+      invoice.columns.find((c) => c.name === "number_search")?.generated
     ).toBeDefined()
     expect([...copyColumns(invoice, parse)]).toEqual([])
   })
@@ -97,9 +97,6 @@ describe("copyColumns", () => {
   it("an unparsed generated expression counts as a copy", () => {
     const failing: SqlParser = () => ({ ok: false, message: "x", offset: 0 })
     // Нормалізована колонка пошуку номера теж генерована — і теж копія
-    expect([...copyColumns(invoice, failing)]).toEqual([
-      "number_period",
-      "number_search",
-    ])
+    expect([...copyColumns(invoice, failing)]).toEqual(["number_search"])
   })
 })

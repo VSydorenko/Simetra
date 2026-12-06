@@ -99,7 +99,8 @@
               "PgEnum",
               "EventSubscription",
               "RightsSet",
-              "Role"
+              "Role",
+              "Numerator"
             ],
             "description": "Kind of the referenced metadata object."
           },
@@ -429,7 +430,8 @@
                   "PgEnum",
                   "EventSubscription",
                   "RightsSet",
-                  "Role"
+                  "Role",
+                  "Numerator"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -465,7 +467,8 @@
                     "PgEnum",
                     "EventSubscription",
                     "RightsSet",
-                    "Role"
+                    "Role",
+                    "Numerator"
                   ],
                   "description": "Kind of the referenced metadata object."
                 },
@@ -805,7 +808,8 @@
                   "PgEnum",
                   "EventSubscription",
                   "RightsSet",
-                  "Role"
+                  "Role",
+                  "Numerator"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -841,7 +845,8 @@
                     "PgEnum",
                     "EventSubscription",
                     "RightsSet",
-                    "Role"
+                    "Role",
+                    "Numerator"
                   ],
                   "description": "Kind of the referenced metadata object."
                 },

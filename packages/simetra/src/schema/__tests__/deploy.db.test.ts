@@ -17,7 +17,6 @@ import {
   enumerations,
   FIXTURES,
   movementQuery,
-  saleDocument,
 } from "./fixtures/e1-fixtures"
 
 /**
@@ -200,22 +199,6 @@ describe("deploy the desired state to the stack database", () => {
         code: "23505",
         constraint: "stock_turnovers_month_org_id_item_id_lot_month_key",
       })
-    })
-  })
-
-  it("number_period is generated in the project time zone", async () => {
-    const model = await compiled(saleDocument(testProvider()))
-    await withRollback(async (client) => {
-      await deploy(client, model)
-      const org = await insertOrganization(client)
-      // 23:30 UTC 31 січня — це вже 1 лютого в Києві: місяць нумерації — лютий.
-      const { rows } = await client.query<{ number_period: string }>(
-        `INSERT INTO app.sale (org_id, date)
-         VALUES ($1, '2026-01-31 23:30:00+00')
-         RETURNING number_period::text`,
-        [org]
-      )
-      expect(rows).toEqual([{ number_period: "2026-02-01" }])
     })
   })
 

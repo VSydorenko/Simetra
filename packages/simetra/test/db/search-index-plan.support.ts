@@ -65,7 +65,12 @@ const INFIX = "c0de"
 function partyLayer(): Layer {
   return {
     // Типове поле пошуку довідника — найменування (`mainPresentation`).
-    [PARTY_FILE]: catalogObject(uuid(9400), "Party", TABLE),
+    // Без автонумерації: засів — сотні тисяч рядків, і лічильник з реєстром
+    // номерів на кожен із них виводять `beforeAll` за його ліміт. Тест судить
+    // плани пошуку, а не нумерацію.
+    [PARTY_FILE]: catalogObject(uuid(9400), "Party", TABLE, {
+      numbering: { autonumber: false },
+    }),
     [ROLE_FILE("PartyReader")]: role(
       PARTY_READER_ID,
       "PartyReader",

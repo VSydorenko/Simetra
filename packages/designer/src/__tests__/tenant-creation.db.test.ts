@@ -10,6 +10,7 @@ import {
   createOrganization,
   DIRECT_PORT,
   fullAccessScopes,
+  numberedRootCases,
   parallelCases,
   throughCases,
   user,
@@ -30,7 +31,7 @@ import {
  */
 
 describe("tenant creation through runtime.run", () => {
-  const target = heldTargets(false)
+  const target = heldTargets(false, true)
 
   describe.each([DIRECT_PORT])("through %s", (_, port) => {
     throughCases(target, port)
@@ -105,4 +106,9 @@ describe("tenant creation through runtime.run", () => {
       parallelCases(target, port)
     }
   )
+
+  // Автонумерований корінь: паралельність обмежена лічильником (Нумерація §5.6)
+  describe.each([DIRECT_PORT])("numbered root through %s", (_, port) => {
+    numberedRootCases(target, port)
+  })
 })

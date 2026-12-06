@@ -62,6 +62,7 @@ import {
 } from "../../../../simetra/test/support"
 import {
   inTarget as loadTarget,
+  numberingSql,
   outboxSql,
   projectPlatformSql,
 } from "../../__tests__/support/db"
@@ -264,6 +265,25 @@ interface Project {
 }
 
 /**
+ * Втрачена функція; без `types` — тригерна, без аргументів. Перезасів
+ * нумерації має типи аргументів і їхні імена в формі, яку друкує каталог.
+ */
+interface LostFunction {
+  schema: string
+  name: string
+  /** Типи аргументів: у `DROP` через кому з пробілом, в ідентичності без нього. */
+  types?: string[]
+  /** Аргументи ідентичності каталогу з іменами. */
+  named?: string
+}
+
+const dropArgs = (f: LostFunction) => (f.types ?? []).join(", ")
+const identityOf = (f: LostFunction) =>
+  `${f.schema}.${f.name}(${(f.types ?? []).join(",")})`
+const catalogSignature = (f: LostFunction) =>
+  `${f.schema}.${f.name}(${f.named ?? ""})`
+
+/**
  * Що round-trip свідомо втрачає: тригери механіки таблиць виду, повернутих
  * як `CustomTable`, і їхні спільні функції в `simetra` з грантами — лише
  * родини, які reverse упізнає за еталоном (`REFERENCED_FAMILIES`). Межа без
@@ -273,7 +293,7 @@ interface Project {
 interface Loss {
   schemas: string[]
   triggers: { schema: string; table: string; name: string }[]
-  functions: { schema: string; name: string }[]
+  functions: LostFunction[]
   identities: string[]
   /**
    * Функції форм платформи (множини скоупу, значень виміру), які прийом з нуля
@@ -384,6 +404,11 @@ const withPlatformSequence = (target: DbConnection) =>
     )
     const empty = await emptyOfProfile()
     if (rows[0]?.present !== true) await c.query(outboxSql(empty))
+    // Таблиці нумерації — в кожному проєкті: ціль із бажаного стану вже має їх
+    const { rows: numbering } = await c.query<{ present: boolean }>(
+      "SELECT to_regclass('simetra.numbers') IS NOT NULL AS present"
+    )
+    if (numbering[0]?.present !== true) await c.query(numberingSql(empty))
     await c.query(projectPlatformSql(empty))
   })
 
@@ -407,8 +432,8 @@ async function emptyOfProfile(): Promise<CompiledModel> {
 const dropTrigger = (t: Loss["triggers"][number]) =>
   `DROP TRIGGER "${t.name}" ON "${t.schema}"."${t.table}"`
 
-const dropFunction = (f: Loss["functions"][number]) =>
-  `DROP FUNCTION "${f.schema}"."${f.name}"()`
+const dropFunction = (f: LostFunction) =>
+  `DROP FUNCTION "${f.schema}"."${f.name}"(${dropArgs(f)})`
 
 interface RoundTrip {
   extracted: Extracted
@@ -671,16 +696,27 @@ export async function applicationTableKeys(
   return tableKeys(model).filter((key) => !platform.has(key))
 }
 
+/** Перезасів нумерації: не тригерна функція, є лише з об'єктами з нумерацією. */
+const RESEED: LostFunction = {
+  schema: "simetra",
+  name: "number_counter_reseed",
+  types: ["uuid", "uuid"],
+  named: "p_numerator uuid, p_scope uuid",
+}
+
 /**
  * Родини тригерів з еталоном без теки (план #286, Р2): шар, що не залежить
  * від моделі, — механіка рядка, авторство й незмінність ключа у формі без
- * `WHEN` змісту. Перелік записано тут явно, а не взято з еталона помічника,
+ * `WHEN` змісту, а також тригери нумерації (форма за аргументами). Перелік записано тут явно, а не взято з еталона помічника,
  * інакше оракул збігався б з тим, що перевіряє.
  */
 const REFERENCED_FAMILIES: ReadonlySet<PlatformTriggerFamily> = new Set([
   "mechanics",
   "author",
   "key",
+  // Нумерація: тригер несе факти контракту в аргументах, функції спільні, тож
+  // за формою впізнаються й без моделі (нумерація §5.3)
+  "numbering",
 ])
 
 /**
@@ -714,17 +750,21 @@ async function mechanicsLoss(source: CompiledModel): Promise<Loss> {
         .map(({ entry }) => entry.function)
         .map((f) => [`${f.schema}.${f.name}`, f])
     ).values(),
-  ].filter((f) => units.has(`function:${f.schema}.${f.name}()`))
+  ]
+    // Перезасів нумерації не тригерна функція: її тримає той самий проєкт, що й
+    // тригери нумерації, а після прийому з нуля (без об'єктів) її немає
+    .concat([RESEED])
+    .filter((f) => units.has(`function:${identityOf(f)}`))
   // З грантів функції каталог несе лише відкликання в PUBLIC: `EXECUTE` для
   // PUBLIC є в `acldefault` будь-якої функції. Відкликання в ролей, яким
   // типові привілеї схеми нічого не дали, — no-op, і introspect його не бачить
   const grants = functions.map(
-    (f) => `grant:revoke:function:${f.schema}.${f.name}():public:execute`
+    (f) => `grant:revoke:function:${identityOf(f)}:public:execute`
   )
   expect(grants.filter((g) => !units.has(g))).toEqual([])
   const identities = [
     ...triggers.map((t) => `trigger:${t.schema}.${t.table}.${t.name}`),
-    ...functions.map((f) => `function:${f.schema}.${f.name}()`),
+    ...functions.map((f) => `function:${identityOf(f)}`),
     ...grants,
   ]
   const lost = new Set(identities)
@@ -894,9 +934,7 @@ const withoutLost = (shape: OracleShape, loss: Loss): OracleShape => {
   const lost = new Set(
     loss.triggers.map((t) => `${t.schema}.${t.table} ${t.name}`)
   )
-  const lostFunctions = new Set(
-    loss.functions.map((f) => `${f.schema}.${f.name}()`)
-  )
+  const lostFunctions = new Set(loss.functions.map(catalogSignature))
   return {
     ...shape,
     catalog: {

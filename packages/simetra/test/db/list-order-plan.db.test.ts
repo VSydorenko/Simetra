@@ -88,6 +88,10 @@ const integer = (
 function listingLayer(): Layer {
   return {
     [LISTING_FILE]: catalogObject(uuid(9100), "Listing", TABLE, {
+      // Без автонумерації: засів — 200 тисяч рядків, і лічильник з реєстром
+      // номерів на кожен із них виводять `beforeAll` за його ліміт. Тест судить
+      // плани списків, а не нумерацію.
+      numbering: { autonumber: false },
       attributes: [
         integer(9101, "a", { indexed: true }),
         integer(9102, "s", { indexed: true }),

@@ -17,6 +17,9 @@ const PROJECT = "project.meta.json"
 const SUBSCRIPTION = "event-subscriptions/Guard/Guard.meta.json"
 const HANDLER_FILE = "sql/app/guard.sql"
 
+/** Форма коду, яку вимагає роль: рядки таблиці міняють по одному полю. */
+const FORM = { numberLength: 12, autonumber: false }
+
 const languages = (overrides: Record<string, unknown> = {}) =>
   languagesCatalog({ id: uuid(80), ...overrides })
 
@@ -43,8 +46,7 @@ describe("languages catalog role refusals (Р-B2-2)", () => {
       base({
         "catalogs/Other/Other.meta.json": catalog("Other", {
           role: "languages",
-          codeLength: 12,
-          autonumber: false,
+          numbering: { numberLength: 12, autonumber: false },
         }),
       }),
       "languages.catalog-duplicate",
@@ -66,40 +68,42 @@ describe("languages catalog role refusals (Р-B2-2)", () => {
       "/scope",
     ],
     [
-      "codeType Number",
-      base({ [FILE]: languages({ codeType: "Number" }) }),
+      "numberType Number",
+      base({
+        [FILE]: languages({ numbering: { ...FORM, numberType: "Number" } }),
+      }),
       "languages.code-form",
       FILE,
-      "/codeType",
+      "/numbering/numberType",
     ],
     [
-      "codeLength other than the role's",
-      base({ [FILE]: languages({ codeLength: 9 }) }),
+      "numberLength other than the role's",
+      base({ [FILE]: languages({ numbering: { ...FORM, numberLength: 9 } }) }),
       "languages.code-form",
       FILE,
-      "/codeLength",
+      "/numbering/numberLength",
     ],
     [
       // Без колонки `code` тригер стану мови не будується, а не ламає компіляцію
-      "codeLength 0",
-      base({ [FILE]: languages({ codeLength: 0 }) }),
+      "numbering false",
+      base({ [FILE]: languages({ numbering: false }) }),
       "languages.code-form",
       FILE,
-      "/codeLength",
+      "/numbering",
     ],
     [
       "autonumber",
-      base({ [FILE]: languages({ autonumber: true }) }),
+      base({ [FILE]: languages({ numbering: { ...FORM, autonumber: true } }) }),
       "languages.code-form",
       FILE,
-      "/autonumber",
+      "/numbering/autonumber",
     ],
     [
-      "codeUnique false",
-      base({ [FILE]: languages({ codeUnique: false }) }),
+      "unique false",
+      base({ [FILE]: languages({ numbering: { ...FORM, unique: false } }) }),
       "languages.code-form",
       FILE,
-      "/codeUnique",
+      "/numbering/unique",
     ],
     [
       "descriptionLength 0",

@@ -1,66 +1,62 @@
 import { postAction, recordActions, unpostAction } from "./actions"
-import type { PeriodUnit } from "../physical/period"
 import { documentSchema, type Document } from "../schemas/document"
+import { NUMBERING_DEFAULTS } from "../schemas/numerator"
 import {
   authorColumns,
   deletionMarkColumn,
   keyColumn,
   keyOrderOf,
   numberingType,
+  ownNumbering,
   objectFieldReferences,
   refListReferences,
   serviceDateColumns,
   tabularRowColumns,
   versionColumn,
   type FoundReference,
+  type EffectiveNumbering,
   type KindDefinition,
-  type NumberingSpec,
+  type NumberingAssignment,
   type StandardColumnDef,
   customActionReferences,
+  numeratorReferences,
   accessDimensionReferences,
   accessReferences,
   bindingReferences,
   ownershipReferences,
 } from "./standard"
 
-const periodUnits = {
-  Year: "year",
-  Quarter: "quarter",
-  Month: "month",
-  Day: "day",
-} as const satisfies Record<
-  Exclude<Document["numberPeriodicity"], "None">,
-  PeriodUnit
->
-
-function numbering(obj: unknown): NumberingSpec {
+function numbering(obj: unknown): NumberingAssignment {
   const document = obj as Document
-  return {
-    column: "number",
-    ...(document.numberPeriodicity === "None"
-      ? {}
-      : { periodColumn: "numberPeriod" as const }),
-    type: document.numberType,
-    length: document.numberLength,
-    autonumber: document.autonumber,
-    periodicity: document.numberPeriodicity,
-    unique: true,
-  }
+  return document.numerator === undefined
+    ? {
+        form: "own",
+        settings: ownNumbering(document.numbering, NUMBERING_DEFAULTS.Document),
+      }
+    : { form: "shared", ref: document.numerator }
 }
 
-function standardColumns(obj: unknown): StandardColumnDef[] {
+function standardColumns(
+  obj: unknown,
+  effective: EffectiveNumbering | undefined
+): StandardColumnDef[] {
   const document = obj as Document
+  // Без ефективного нумератора колонки читають лише імена: тоді — власні
+  // налаштування об'єкта.
+  const settings =
+    effective ?? ownNumbering(document.numbering, NUMBERING_DEFAULTS.Document)
   return [
     // Серверний патерн: ключ призначає база.
     keyColumn(true),
     {
       logicalName: "number",
       physicalName: "number",
-      type: numberingType(document.numberType, document.numberLength),
+      type: numberingType(settings.type, settings.length),
       notNull: false,
-      // Окремого індексу немає: UNIQUE нумерації веде пошук за номером у межах
-      // періоду (він починається з `number_period`). Глобального пошуку за
-      // одним номером індекс не обслуговує — так задумано.
+      // Індексу за номером на таблиці шапки немає: унікальність тримає реєстр
+      // номерів (`simetra.numbers`), а унікальний індекс шапки блокував би
+      // вставку рядків ТЧ (#144). Пошук за номером без власного індексу —
+      // так задумано.
       title: { uk: "Номер", en: "Number" },
     },
     {
@@ -71,25 +67,6 @@ function standardColumns(obj: unknown): StandardColumnDef[] {
       indexed: true,
       title: { uk: "Дата", en: "Date" },
     },
-    ...(document.numberPeriodicity === "None"
-      ? []
-      : [
-          {
-            logicalName: "numberPeriod",
-            physicalName: "number_period",
-            type: { type: "Date" as const },
-            notNull: true,
-            // Номер унікальний у межах періоду, а період рахує база, щоб
-            // жоден клієнт не міг його розійтися з датою.
-            generated: {
-              truncate: {
-                column: "date",
-                unit: periodUnits[document.numberPeriodicity],
-              },
-            },
-            title: { uk: "Період номера", en: "Number period" },
-          },
-        ]),
     {
       logicalName: "posted",
       physicalName: "posted",
@@ -147,18 +124,21 @@ export const documentKind: KindDefinition = {
   valueElements: false,
   standardColumns,
   numbering,
+  numberingColumn: "number",
+  numberingDateColumn: "date",
   tabularSectionColumns: () => tabularRowColumns(true),
   elementReferences: (obj) => [
     ...customActionReferences(obj as Document),
-    ...ownershipReferences(obj as Document, standardColumns(obj)),
-    ...bindingReferences(obj as Document, standardColumns(obj)),
-    ...accessReferences(obj as Document, standardColumns(obj)),
+    ...ownershipReferences(obj as Document, standardColumns(obj, undefined)),
+    ...bindingReferences(obj as Document, standardColumns(obj, undefined)),
+    ...accessReferences(obj as Document, standardColumns(obj, undefined)),
   ],
   projectReferences: (obj) => accessDimensionReferences(obj as Document),
   references(obj) {
     const document = obj as Document
     return [
       ...objectFieldReferences(document),
+      ...numeratorReferences(document),
       ...refListReferences(
         document.registerMovements,
         "/registerMovements",

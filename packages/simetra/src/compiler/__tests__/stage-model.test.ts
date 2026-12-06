@@ -207,10 +207,18 @@ describe("stage 3: physical snapshot", () => {
         deferrable: "no",
       },
     ])
-    expect(contract.uniques).toEqual([
-      { name: "contract_code_key", columns: ["code"], nullsNotDistinct: false },
-    ])
+    // Унікальність коду тримає реєстр номерів, а не таблиця: код має лише
+    // пошуковий індекс
+    expect(contract.uniques).toEqual([])
     expect(searchIndexes(contract)).toEqual([
+      {
+        name: "contract_code_id_idx",
+        unique: false,
+        method: "btree",
+        keys: [{ column: "code" }, { column: "id" }],
+        include: [],
+        nullsNotDistinct: false,
+      },
       {
         name: "contract_currency_id_idx",
         unique: false,
@@ -246,7 +254,7 @@ describe("stage 3: physical snapshot", () => {
   it("attribute flags: required, default, unique, indexed", async () => {
     const physical = await compileWith({
       "catalogs/Item/Item.meta.json": catalog("Item", {
-        codeLength: 0,
+        numbering: false,
         attributes: [
           attribute("note", {
             type: "String",
@@ -599,14 +607,18 @@ describe("stage 3: physical snapshot", () => {
       },
     ])
     expect(order.foreignKeys).toEqual([])
-    // Лишився тільки індекс найменування: решта реквізитів без `indexed`.
+    // Лишилися індекси коду й найменування: решта реквізитів без `indexed`.
     expect(searchIndexes(order).map((i) => i.name)).toEqual([
+      "order_code_id_idx",
       "order_description_id_idx",
       "order_description_search_idx",
     ])
-    // Поруч — лише outbox сигналів платформи, що є в кожному проєкті.
+    // Поруч — лише таблиці платформи, що є в кожному проєкті: нумерація й
+    // outbox сигналів.
     expect(physical.tables.map((t) => t.name)).toEqual([
       "order",
+      "number_counters",
+      "numbers",
       "signal_outbox",
     ])
   })
@@ -625,8 +637,9 @@ describe("stage 3: physical snapshot", () => {
       type: "uuid[]",
     })
     expect(rate.foreignKeys).toEqual([])
-    // Масив посилань не індексується; лишились тільки індекси найменування.
+    // Масив посилань не індексується; лишились індекси коду й найменування.
     expect(searchIndexes(rate).map((i) => i.name)).toEqual([
+      "rate_code_id_idx",
       "rate_description_id_idx",
       "rate_description_search_idx",
     ])
@@ -751,6 +764,7 @@ describe("stage 3: physical snapshot", () => {
     ])
     expect(many.foreignKeys).toEqual([])
     expect(searchIndexes(many)).toEqual([
+      expect.objectContaining({ name: "many_code_id_idx" }),
       expect.objectContaining({ name: "many_description_id_idx" }),
       expect.objectContaining({ name: "many_description_search_idx" }),
       expect.objectContaining({
@@ -859,7 +873,7 @@ describe("stage 3: physical snapshot", () => {
     const physical = await compileWith({
       "project.meta.json": project({ timezone: "Europe/Kyiv" }),
       "catalogs/Item/Item.meta.json": catalog("Item", {
-        codeLength: 0,
+        numbering: false,
         attributes: [
           attribute("seenAt", {
             type: "DateTime",
@@ -1213,7 +1227,7 @@ describe("stage 3: physical snapshot", () => {
       "catalogs/Customer/Customer.meta.json": catalog("Customer"),
       "catalogs/Long/Long.meta.json": catalog("Long", {
         physicalName: longName,
-        codeLength: 0,
+        numbering: false,
         attributes: [
           attribute("customer", {
             physicalName: "customer_id",
@@ -1332,107 +1346,60 @@ describe("stage 3: physical snapshot", () => {
     expect(JSON.stringify(backward)).toBe(JSON.stringify(forward))
   })
 
-  it("document number period is generated", async () => {
-    const table = tableOf(
-      await compileWith({
-        "documents/Invoice/Invoice.meta.json": document("Invoice"),
-      }),
-      "invoice"
-    )
-    const names = table.columns.map((c) => c.name)
-    expect(names[names.indexOf("date") + 1]).toBe("number_period")
-    const column = table.columns.find((c) => c.name === "number_period")
-    expect(column).toEqual({
-      name: "number_period",
-      type: "date",
-      notNull: true,
-      generated: {
-        expression: "date_trunc('year', (date AT TIME ZONE 'UTC'))::date",
-      },
-      origin: { standard: "numberPeriod" },
-    })
-    expect(column).not.toHaveProperty("default")
-    expect(table.uniques).toEqual([
-      {
-        name: "invoice_number_period_number_key",
-        columns: ["number_period", "number"],
-        nullsNotDistinct: false,
-      },
-    ])
-    expect(
-      searchIndexes(table).filter((i) =>
-        i.keys.some((k) => "column" in k && k.column === "number")
-      )
-    ).toEqual([])
-  })
-
-  it("quarter periodicity", async () => {
-    const entries = {
-      "documents/Invoice/Invoice.meta.json": document("Invoice", {
-        numberPeriodicity: "Quarter",
-      }),
-    }
-    const column = async (zone?: string) =>
-      tableOf(
+  // #144: ні збереженої колонки періоду, ні унікального індексу номера на
+  // таблиці шапки: унікальність тримає реєстр номерів (`simetra.numbers`)
+  it.each(["Year", "Quarter", "Month", "Day", "None"] as const)(
+    "document with %s periodicity has no number period column and no unique on the header",
+    async (numberPeriodicity) => {
+      const table = tableOf(
         await compileWith({
-          ...entries,
-          ...(zone === undefined
-            ? {}
-            : { "project.meta.json": project({ timezone: zone }) }),
+          "documents/Invoice/Invoice.meta.json": document("Invoice", {
+            numbering: { numberPeriodicity },
+          }),
         }),
         "invoice"
-      ).columns.find((c) => c.name === "number_period")?.generated?.expression
-    expect(await column()).toBe(
-      "date_trunc('quarter', (date AT TIME ZONE 'UTC'))::date"
-    )
-    expect(await column("Europe/Kyiv")).toBe(
-      "date_trunc('quarter', (date AT TIME ZONE 'Europe/Kyiv'))::date"
-    )
-  })
+      )
+      expect(table.columns.map((c) => c.name)).not.toContain("number_period")
+      expect(
+        table.columns.some((c) =>
+          c.generated?.expression.includes("date_trunc")
+        )
+      ).toBe(false)
+      expect(table.uniques).toEqual([])
+      expect(
+        searchIndexes(table).filter((i) =>
+          i.keys.some((k) => "column" in k && k.column === "number")
+        )
+      ).toEqual([])
+    }
+  )
 
-  it("document without number periodicity", async () => {
-    const table = tableOf(
-      await compileWith({
-        "documents/Invoice/Invoice.meta.json": document("Invoice", {
-          numberPeriodicity: "None",
+  it.each([true, false])(
+    "catalog code has no unique on the table (unique: %s) and keeps its search index",
+    async (unique) => {
+      const table = tableOf(
+        await compileWith({
+          "catalogs/Item/Item.meta.json": catalog("Item", {
+            numbering: { unique },
+          }),
         }),
-      }),
-      "invoice"
-    )
-    expect(table.columns.map((c) => c.name)).not.toContain("number_period")
-    expect(table.uniques.map((u) => u.columns)).toEqual([["number"]])
-  })
+        "item"
+      )
+      const prefix = [
+        { column: "description_search", opclass: { name: "text_pattern_ops" } },
+      ]
+      expect(table.uniques).toEqual([])
+      expect(searchIndexes(table).map((i) => i.keys)).toEqual([
+        [{ column: "code" }, { column: "id" }],
+        [{ column: "description" }, { column: "id" }],
+        prefix,
+      ])
+    }
+  )
 
-  it("catalog code uniqueness unchanged", async () => {
-    const unique = tableOf(
-      await compileWith({
-        "catalogs/Item/Item.meta.json": catalog("Item", { codeUnique: true }),
-      }),
-      "item"
-    )
-    expect(unique.uniques.map((u) => u.columns)).toEqual([["code"]])
-    const prefix = [
-      { column: "description_search", opclass: { name: "text_pattern_ops" } },
-    ]
-    expect(searchIndexes(unique).map((i) => i.keys)).toEqual([
-      [{ column: "description" }, { column: "id" }],
-      prefix,
-    ])
-    const loose = tableOf(
-      await compileWith({
-        "catalogs/Item/Item.meta.json": catalog("Item", { codeUnique: false }),
-      }),
-      "item"
-    )
-    expect(loose.uniques).toEqual([])
-    expect(searchIndexes(loose).map((i) => i.keys)).toEqual([
-      [{ column: "code" }, { column: "id" }],
-      [{ column: "description" }, { column: "id" }],
-      prefix,
-    ])
-  })
-
-  it("user attribute named number_period", async () => {
+  // `number_period` більше не зарезервоване стандартним реквізитом: ім'я
+  // вільне для реквізиту автора
+  it("user attribute named number_period is an ordinary column", async () => {
     const result = await compile(
       metaFiles({
         "project.meta.json": project({
@@ -1443,12 +1410,19 @@ describe("stage 3: physical snapshot", () => {
         }),
       })
     )
-    expect(result.diagnostics.map((d) => d.code)).toContain(
+    expect(result.diagnostics.map((d) => d.code)).not.toContain(
       "identity.name-reserved"
     )
     expect(result.diagnostics.map((d) => d.code)).not.toContain(
       "physical.duplicate-column"
     )
+    expect(
+      tableOf(result.model!.physical, "invoice").columns.filter(
+        (c) => c.name === "number_period"
+      )
+    ).toEqual([
+      expect.objectContaining({ type: "integer", origin: expect.anything() }),
+    ])
   })
 
   describe("unique ignoreCase and uniqueWithin", () => {

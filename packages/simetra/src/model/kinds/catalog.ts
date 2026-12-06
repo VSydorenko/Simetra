@@ -10,6 +10,7 @@ import {
 } from "./actions"
 import { catalogSchema, type Catalog } from "../schemas/catalog"
 import { LANGUAGE_CODE_PATTERN } from "../schemas/language-code"
+import { NUMBERING_DEFAULTS } from "../schemas/numerator"
 import { parsePublicRead } from "../schemas/public-read"
 import {
   authorColumns,
@@ -18,13 +19,15 @@ import {
   keyColumn,
   keyOrderOf,
   numberingType,
+  ownNumbering,
   objectFieldReferences,
   standardRefReferences,
   serviceDateColumns,
   tabularRowColumns,
   versionColumn,
   type KindDefinition,
-  type NumberingSpec,
+  type EffectiveNumbering,
+  type NumberingAssignment,
   type RightsSystemCatalog,
   type RoleCodeForm,
   type RoleFixedColumns,
@@ -34,6 +37,7 @@ import {
   type StandardColumnDef,
   type StandardTabularSectionDef,
   customActionReferences,
+  numeratorReferences,
   accessDimensionReferences,
   accessReferences,
   bindingReferences,
@@ -41,13 +45,20 @@ import {
   publicationReferences,
 } from "./standard"
 
-function standardColumns(obj: unknown): StandardColumnDef[] {
+function standardColumns(
+  obj: unknown,
+  effective: EffectiveNumbering | undefined
+): StandardColumnDef[] {
   const catalog = obj as Catalog
   // Склад визначають налаштування виду (спека §5, М3): нульова довжина
   // вимикає код чи найменування, ієрархія й власники додають свої колонки.
   const columns: StandardColumnDef[] = [keyColumn(false)]
 
-  if (catalog.codeLength > 0) {
+  if (catalog.numbering !== false) {
+    // Без ефективного нумератора колонки читають лише імена: тоді — власні
+    // налаштування об'єкта.
+    const settings =
+      effective ?? ownNumbering(catalog.numbering, NUMBERING_DEFAULTS.Catalog)
     const codeCheck =
       catalog.role === undefined
         ? undefined
@@ -55,11 +66,11 @@ function standardColumns(obj: unknown): StandardColumnDef[] {
     columns.push({
       logicalName: "code",
       physicalName: "code",
-      type: numberingType(catalog.codeType, catalog.codeLength),
+      type: numberingType(settings.type, settings.length),
       notNull: false,
       ...(codeCheck === undefined ? {} : { check: codeCheck }),
       indexed: true,
-      // Унікальність коду дає NumberingSpec, тож власного `unique` немає.
+      // Унікальність коду дає нумератор, тож власного `unique` немає.
       title: { uk: "Код", en: "Code" },
     })
   }
@@ -509,10 +520,10 @@ const CATALOG_ROLES: Record<
     columns: languageColumns,
     requiredScope: "none",
     codeForm: {
-      codeType: "String",
-      codeLength: 12,
+      numberType: "String",
+      numberLength: 12,
       autonumber: false,
-      codeUnique: true,
+      unique: true,
       // Підмножина BCP 47 (спека багатомовності §5.2); регекс — спільний з проєктом.
       // NULL регекс пропустив би, а мові без коду код уже не задати й її не
       // видалити; NOT NULL — у CHECK ролі, бо колонку `code` ділять усі довідники.
@@ -560,17 +571,15 @@ function roleOf(obj: unknown): CatalogRoleDefinition {
   return role === undefined ? {} : CATALOG_ROLES[role]
 }
 
-function numbering(obj: unknown): NumberingSpec | undefined {
+function numbering(obj: unknown): NumberingAssignment {
   const catalog = obj as Catalog
-  if (catalog.codeLength === 0) return undefined
-  return {
-    column: "code",
-    type: catalog.codeType,
-    length: catalog.codeLength,
-    autonumber: catalog.autonumber,
-    periodicity: "None",
-    unique: catalog.codeUnique,
-  }
+  if (catalog.numbering === false) return { form: "none" }
+  return catalog.numerator === undefined
+    ? {
+        form: "own",
+        settings: ownNumbering(catalog.numbering, NUMBERING_DEFAULTS.Catalog),
+      }
+    : { form: "shared", ref: catalog.numerator }
 }
 
 export const catalogKind: KindDefinition = {
@@ -586,7 +595,7 @@ export const catalogKind: KindDefinition = {
       // його вимкнено нульовою довжиною, колонки немає і поле відпадає.
       const name =
         (obj as Catalog).mainPresentation === "Code" ? "code" : "description"
-      return standardColumns(obj).some((c) => c.logicalName === name)
+      return standardColumns(obj, undefined).some((c) => c.logicalName === name)
         ? [name]
         : []
     },
@@ -642,12 +651,14 @@ export const catalogKind: KindDefinition = {
   },
   rightsSystem: (obj) => roleOf(obj).rightsSystem,
   numbering,
+  numberingColumn: "code",
+  systemRole: (obj) => (obj as Catalog).role !== undefined,
   tabularSectionColumns: () => tabularRowColumns(false),
   elementReferences: (obj) => [
     ...customActionReferences(obj as Catalog),
-    ...ownershipReferences(obj as Catalog, standardColumns(obj)),
-    ...bindingReferences(obj as Catalog, standardColumns(obj)),
-    ...accessReferences(obj as Catalog, standardColumns(obj)),
+    ...ownershipReferences(obj as Catalog, standardColumns(obj, undefined)),
+    ...bindingReferences(obj as Catalog, standardColumns(obj, undefined)),
+    ...accessReferences(obj as Catalog, standardColumns(obj, undefined)),
     ...publicationReferences(obj as Catalog),
   ],
   projectReferences: (obj) => accessDimensionReferences(obj as Catalog),
@@ -655,8 +666,9 @@ export const catalogKind: KindDefinition = {
     const catalog = obj as Catalog
     return [
       ...objectFieldReferences(catalog),
+      ...numeratorReferences(catalog),
       ...standardRefReferences(
-        standardColumns(catalog),
+        standardColumns(catalog, undefined),
         "owners",
         catalog.owners,
         "/owners",

@@ -70,7 +70,7 @@ describe("buildJsonSchemas", () => {
   it("descriptions are present", () => {
     const catalogs = buildJsonSchemas()["catalogs.schema.json"] as JsonObject
     const properties = catalogs.properties as Record<string, JsonObject>
-    expect(properties.codeLength?.description).toEqual(expect.any(String))
+    expect(properties.numbering?.description).toEqual(expect.any(String))
   })
 
   it("kind is a const and required", () => {

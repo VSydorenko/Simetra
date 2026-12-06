@@ -1,9 +1,13 @@
 import type { KindAction, RightsExtentForm } from "./actions"
 import type { z } from "zod"
-import type { PeriodUnit } from "../physical/period"
 import type { Attribute } from "../schemas/attribute"
 import type { FkAction } from "../schemas/custom-table"
-import type { Document } from "../schemas/document"
+import {
+  NUMBER_INTEGER_LENGTH,
+  type NumberType,
+  type NumberingSettings,
+  type NumberingSettingsInput,
+} from "../schemas/numerator"
 import type { SubscriptionEvent } from "../schemas/event-subscription"
 import { toSnakeCase, type AttributeCase } from "../schemas/identity"
 import type { LocalizedString } from "../schemas/localized-string"
@@ -47,14 +51,6 @@ export interface StandardColumnDef {
    * не дублюється в реєстрі. Взаємовиключне з `default`.
    */
   defaultValue?: DefaultValue
-  /**
-   * Колонка, що її значення — усічення іншої колонки до дати. Структурно,
-   * бо пояс проєкту реєстр не знає: вираз будує стадія 3 через
-   * `truncatedPeriodExpression`. Завжди `STORED`; з `default` несумісна.
-   */
-  generated?: {
-    truncate: { column: string; unit: PeriodUnit }
-  }
   /** Вираз CHECK колонки (без обгортки `CHECK (...)`). */
   check?: string
   primaryKey?: true
@@ -117,6 +113,8 @@ export type ReferenceRole =
   | "constant.allowedType"
   | "constant.enumDefault"
   | "catalog.owner"
+  /** Спільний нумератор документа чи довідника (`numerator`). */
+  | "object.numerator"
   /** Реквізит довідника в `membership.user`. */
   | "catalog.membershipUser"
   | "register.recorder"
@@ -295,19 +293,22 @@ export interface RegisterKeySpec {
 }
 
 /**
- * Нумерація першим записом (спека П2, М21): факт виду про номер документа чи
- * код довідника. Лічильники генерує П3, тут — лише фізика й контракт.
+ * Призначення нумератора об'єкту без розв'язання (нумерація §5.1): власний —
+ * налаштування з типовими значеннями виду, спільний — посилання на об'єкт
+ * `Numerator`, яке розв'язує стадія посилань, чи немає. Ефективний нумератор
+ * (`EffectiveNumbering`) будує компілятор один раз і подає тим, хто читає тип.
  */
-export interface NumberingSpec {
-  /** Канонічні логічні імена стандартних колонок. */
-  column: "number" | "code"
-  periodColumn?: "numberPeriod"
-  type: Document["numberType"]
-  length: number
-  autonumber: boolean
-  periodicity: Document["numberPeriodicity"]
-  /** UNIQUE (носій, період?, колонка) у фізичному знімку. */
-  unique: boolean
+export type NumberingAssignment =
+  | { form: "own"; settings: NumberingSettings }
+  | { form: "shared"; ref: MetadataRef }
+  | { form: "none" }
+
+/**
+ * Розв'язаний нумератор об'єкта: налаштування та id — ключ лічильника й
+ * реєстру (id об'єкта для неявного нумератора, id `Numerator` для спільного).
+ */
+export interface EffectiveNumbering extends NumberingSettings {
+  numeratorId: string
 }
 
 /**
@@ -333,10 +334,10 @@ export type RightsSystemCatalog = "rightsRoles" | "roleAssignments"
  * яким роль не дозволяє бути іншими, і CHECK стандартної колонки `code`.
  */
 export interface RoleCodeForm {
-  codeType: "String" | "Number"
-  codeLength: number
+  numberType: NumberType
+  numberLength: number
   autonumber: boolean
-  codeUnique: boolean
+  unique: boolean
   /** Вираз CHECK колонки `code` (без обгортки `CHECK (...)`). */
   check: string
 }
@@ -535,7 +536,10 @@ export interface KindDefinition {
    */
   rowLevelSecurity: "enabled" | "declared" | "none"
   /** Стандартні колонки основної таблиці для розібраного файлу виду. */
-  standardColumns(obj: unknown): StandardColumnDef[]
+  standardColumns(
+    obj: unknown,
+    numbering: EffectiveNumbering | undefined
+  ): StandardColumnDef[]
   /**
    * Стандартні колонки рядка табличної частини. Є лише у видів, яким
    * дозволені ТЧ, тож його наявність і є цим дозволом.
@@ -590,8 +594,27 @@ export interface KindDefinition {
   predefinedSeed?(obj: unknown): RolePredefinedSeed | undefined
   /** Стан і переходи мови для тригера (Р-B2-4). */
   languageState?(obj: unknown): RoleLanguageState | undefined
-  /** Нумерація; `undefined` — об'єкт номера чи коду не має. */
-  numbering?(obj: unknown): NumberingSpec | undefined
+  /**
+   * Призначення нумератора без розв'язання (нумерація §5.1); немає факту —
+   * вид номера чи коду не має.
+   */
+  numbering?(obj: unknown): NumberingAssignment
+  /**
+   * Об'єкт — нумератор: його налаштування розв'язані. Є лише у виду
+   * `Numerator`; за цим фактом, а не за іменем виду, ціль `numerator` визнають
+   * нумератором.
+   */
+  numeratorSettings?(obj: unknown): NumberingSettings
+  /** Об'єкт має системну роль: спільного нумератора йому не призначають. */
+  systemRole?(obj: unknown): boolean
+  /** Канонічне логічне ім'я стандартної колонки номера; є разом з `numbering`. */
+  numberingColumn?: "number" | "code"
+  /**
+   * Стандартна колонка дати, за якою рахується період номера; є у виду, що має
+   * дату (документ). Довідник дати не має, тож періодичність йому не
+   * призначають.
+   */
+  numberingDateColumn?: "date"
   /** Підписка на подію; є лише у виду підписок. */
   subscription?(obj: unknown): SubscriptionSpec
 }
@@ -745,15 +768,32 @@ export function authorColumns(): StandardColumnDef[] {
 }
 
 /**
- * Номер чи код: рядок заданої довжини або ціле число. Тип виду береться зі
- * схеми документа (у довідника `codeType` той самий), щоб значення не
- * дублювалися літералом.
+ * Налаштування неявного власного нумератора: поля `numbering` об'єкта поверх
+ * типових значень його виду.
  */
-export function numberingType(
-  kind: Document["numberType"],
-  length: number
-): ValueType {
-  return kind === "String" ? { type: "String", length } : { type: "Integer" }
+export function ownNumbering(
+  input: NumberingSettingsInput | undefined,
+  defaults: NumberingSettings
+): NumberingSettings {
+  return {
+    type: input?.numberType ?? defaults.type,
+    length: input?.numberLength ?? defaults.length,
+    periodicity: input?.numberPeriodicity ?? defaults.periodicity,
+    unique: input?.unique ?? defaults.unique,
+    autonumber: input?.autonumber ?? defaults.autonumber,
+  }
+}
+
+/**
+ * Номер чи код: рядок заданої довжини або ціле число. Число до 9 цифр —
+ * `integer`, 10–18 — `bigint`: `integer` переповнився б раніше за перевірку
+ * довжини, а лічильник — `bigint` (нумерація §5.1).
+ */
+export function numberingType(kind: NumberType, length: number): ValueType {
+  if (kind === "String") return { type: "String", length }
+  return length <= NUMBER_INTEGER_LENGTH
+    ? { type: "Integer" }
+    : { type: "BigInt" }
 }
 
 /**
@@ -1134,6 +1174,23 @@ export function fieldListReferences(
   return fields.flatMap((field, index) =>
     valueTypeReferences(field, `${pointer}/${index}`, ATTRIBUTE_ROLES, true)
   )
+}
+
+/** Посилання `numerator` документа чи довідника на спільний нумератор. */
+export function numeratorReferences(obj: {
+  numerator?: MetadataRef | undefined
+}): FoundReference[] {
+  return obj.numerator === undefined
+    ? []
+    : [
+        {
+          pointer: "/numerator",
+          ref: obj.numerator,
+          role: "object.numerator",
+          pair: false,
+          polymorphic: false,
+        },
+      ]
 }
 
 /**

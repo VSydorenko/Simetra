@@ -82,7 +82,7 @@ describe("effectiveSearch", () => {
     expect(
       effectiveSearch(
         "Catalog",
-        catalog({ mainPresentation: "Code", codeLength: 0 })
+        catalog({ mainPresentation: "Code", numbering: false })
       )
     ).toBeUndefined()
   })

@@ -27,7 +27,7 @@ export interface CommandFixedColumns {
  * Факт ролі довідника `fixedColumns` (логічні імена) як визначення його
  * стандартних колонок: ім'я в стилі проєкту дає лише визначення реєстру.
  * Без факту — `undefined`. Законно відсутня лише колонка коду ролі
- * (`codeLength: 0`): її немає й у грантах, таку форму відмовляє
+ * (`numbering: false`): її немає й у грантах, таку форму відмовляє
  * `languages.code-form`, а компіляція доходить до правила, а не падає. Будь-яке
  * інше невідоме ім'я — дефект реєстру.
  */
@@ -37,7 +37,7 @@ export function roleFixedColumns(
   const kind = KIND_REGISTRY[object.kind]
   const fixed = kind.fixedColumns?.(object.data)
   if (fixed === undefined) return undefined
-  const defs = kind.standardColumns(object.data)
+  const defs = kind.standardColumns(object.data, undefined)
   const code = kind.languageState?.(object.data)?.codeColumn
   const of = (names: readonly string[]) =>
     names.flatMap((name) => {

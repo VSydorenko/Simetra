@@ -80,20 +80,87 @@
         "languages"
       ]
     },
-    "codeLength": {
-      "default": 9,
-      "description": "Length of the code attribute; 0 means the catalog has no code.",
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 9007199254740991
+    "numerator": {
+      "description": "Shared numerator of the code; excludes numbering.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "Catalog",
+            "Document",
+            "Enumeration",
+            "InformationRegister",
+            "AccumulationRegister",
+            "Constant",
+            "CustomTable",
+            "PgEnum",
+            "EventSubscription",
+            "RightsSet",
+            "Role",
+            "Numerator"
+          ],
+          "description": "Kind of the referenced metadata object."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z0-9]*$",
+          "description": "Logical name of the referenced object."
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "additionalProperties": false
     },
-    "codeType": {
-      "default": "String",
-      "description": "Value type of the code attribute.",
-      "type": "string",
-      "enum": [
-        "String",
-        "Number"
+    "numbering": {
+      "description": "Own numerator settings of the code; false means no code.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "numberType": {
+              "type": "string",
+              "enum": [
+                "String",
+                "Number"
+              ],
+              "description": "Value type of the number."
+            },
+            "numberLength": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Length of the string or digits; at most 18 for Number."
+            },
+            "numberPeriodicity": {
+              "type": "string",
+              "enum": [
+                "None",
+                "Year",
+                "Quarter",
+                "Month",
+                "Day"
+              ],
+              "description": "Period after which numbering restarts."
+            },
+            "unique": {
+              "type": "boolean",
+              "description": "Whether the number is unique in the numerator."
+            },
+            "autonumber": {
+              "type": "boolean",
+              "description": "Whether an empty number is assigned automatically."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Own numerator settings; absent values take the kind defaults."
+        },
+        {
+          "type": "boolean",
+          "const": false
+        }
       ]
     },
     "descriptionLength": {
@@ -133,7 +200,8 @@
               "PgEnum",
               "EventSubscription",
               "RightsSet",
-              "Role"
+              "Role",
+              "Numerator"
             ],
             "description": "Kind of the referenced metadata object."
           },
@@ -150,16 +218,6 @@
         "additionalProperties": false,
         "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
       }
-    },
-    "autonumber": {
-      "default": true,
-      "description": "Whether the code is generated automatically.",
-      "type": "boolean"
-    },
-    "codeUnique": {
-      "default": true,
-      "description": "Whether the code must be unique.",
-      "type": "boolean"
     },
     "mainPresentation": {
       "default": "Description",
@@ -613,7 +671,8 @@
                   "PgEnum",
                   "EventSubscription",
                   "RightsSet",
-                  "Role"
+                  "Role",
+                  "Numerator"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -649,7 +708,8 @@
                     "PgEnum",
                     "EventSubscription",
                     "RightsSet",
-                    "Role"
+                    "Role",
+                    "Numerator"
                   ],
                   "description": "Kind of the referenced metadata object."
                 },
@@ -1016,7 +1076,8 @@
                         "PgEnum",
                         "EventSubscription",
                         "RightsSet",
-                        "Role"
+                        "Role",
+                        "Numerator"
                       ],
                       "description": "Kind of the referenced metadata object."
                     },
@@ -1052,7 +1113,8 @@
                           "PgEnum",
                           "EventSubscription",
                           "RightsSet",
-                          "Role"
+                          "Role",
+                          "Numerator"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },

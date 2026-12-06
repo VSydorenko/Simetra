@@ -42,6 +42,7 @@ export const REHEARSAL_PHASES = [
   "intent",
   "write",
   "engine",
+  "numbering",
   "carriers",
   "versions",
   "seeds",

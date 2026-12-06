@@ -311,13 +311,6 @@
     "op": "add",
     "class": "column",
     "table": "service_accrual",
-    "name": "number_period",
-    "detail": "date NOT NULL GENERATED ALWAYS AS (date_trunc('year'::text, (date AT TIME ZONE 'Europe/Kyiv'::text)))::date STORED"
-  },
-  {
-    "op": "add",
-    "class": "column",
-    "table": "service_accrual",
     "name": "number_search",
     "detail": "text NULL GENERATED ALWAYS AS \"left\"(lower(((number)::text COLLATE \"default\")), 660) STORED"
   },
@@ -383,13 +376,6 @@
     "table": "service_accrual",
     "name": "service_accrual_org_id_id_key",
     "detail": "UNIQUE (org_id, id)"
-  },
-  {
-    "op": "add",
-    "class": "constraint",
-    "table": "service_accrual",
-    "name": "service_accrual_org_id_number_period_number_key",
-    "detail": "UNIQUE (org_id, number_period, number)"
   },
   {
     "op": "add",

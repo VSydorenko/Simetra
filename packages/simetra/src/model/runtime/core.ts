@@ -67,6 +67,17 @@ export const COMMAND_CORE_ERRORS = {
 } as const
 
 /**
+ * Відмови нумерації (нумерація §5.3): тригер призначення номера кидає
+ * `errcode` з `MESSAGE`, а T3 мапить його в `command.invalid` з `reason`.
+ * Одна константа для генератора тригера (T1) і мапінгу (T3).
+ */
+export const NUMBERING_ERRORS = {
+  errcode: "22023",
+  overflow: { message: "numbering.overflow", reason: "number-overflow" },
+  prefix: { message: "numbering.prefix", reason: "number-prefix" },
+} as const
+
+/**
  * Відмова функцій запобіжника `simetra.rights_require` і
  * `simetra.rights_require_scope` (спека декларацій функцій §5.2): одна для
  * невідомої пари, відсутнього права, відсутнього рядка і `NULL`.

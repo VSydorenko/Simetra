@@ -188,9 +188,12 @@ class `platform` only when the kind replaces it, and `plan` refuses
 - A trigger on `UPDATE` alone has no replacement: a write subscription fires
   on insert too. Give it the class `removed` (the plan then needs the
   `remove:` permission) and let the subscription's handler check `TG_OP`.
-- A numbering trigger or default has no replacement until the platform
-  generates counters: keep the table a `CustomTable`, or remove it with the
-  permission and accept that the number is no longer filled.
+- A foreign hand-written numbering trigger or default still has no
+  trigger-level replacement. The replacement is a `Numerator` / `numbering`
+  on the object after promotion: the plan registers the existing numbers and
+  seeds the counter. The platform's own numbering triggers are recognised by
+  form. Until then keep the table a `CustomTable`, or remove the trigger with
+  the permission and accept that the number is no longer filled.
 - Anything else — another `WHEN`, other events, trigger arguments, another
   function — has no replacement either.
 - A foreign trigger on a provider table (`auth.users`) that holds the name of

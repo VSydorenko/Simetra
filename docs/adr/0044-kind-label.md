@@ -1,6 +1,6 @@
 # ADR-0044: Мітка виду — читабельний дискримінатор, призначений раз і незмінний навіть промоцією
 
-Status: accepted 2026-10-07
+Status: accepted 2026-10-07; частину про ключ нумерації замінює [ADR-0156](0156-numerator-kind-counter-manual-numbers.md)
 Decided by: owner
 Spec: [промоція](../superpowers/specs/2026-10-06-promotion-design.md) §3 (Пр25), §9.11; [спека прав](../superpowers/specs/2026-10-17-rights-design.md) §2 (Рх18)
 

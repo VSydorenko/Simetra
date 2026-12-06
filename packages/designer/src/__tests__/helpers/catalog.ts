@@ -91,7 +91,7 @@ export async function addAdoptedTag(dir: string): Promise<void> {
 /** Повний мапінг `Tag` у довідник `Tag`: кожна колонка названа. */
 export const tagMapping = {
   target: { name: "Tag" },
-  into: { kind: "Catalog", name: "Tag", data: { codeLength: 0 } },
+  into: { kind: "Catalog", name: "Tag", data: { numbering: false } },
   columns: {
     id: { to: "standard", name: "ref" },
     name: { to: "standard", name: "description" },

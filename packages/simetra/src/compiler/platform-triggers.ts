@@ -10,6 +10,12 @@ import type { QualifiedName } from "./contracts"
 import { hierarchyNames } from "./hierarchy-units"
 import { languageStateNames } from "./language-state-units"
 import {
+  NUMBER_ASSIGN_FUNCTION,
+  NUMBER_REGISTRY_FUNCTION,
+  numberingNames,
+  renderNumberingFunctions,
+} from "./numbering-units"
+import {
   KEY_COLUMN,
   KEY_FUNCTION,
   keyTriggerNames,
@@ -60,6 +66,7 @@ export type PlatformTriggerFamily =
   | "rightsSignals"
   | "storage"
   | "invitations"
+  | "numbering"
   | "totals"
 
 export interface PlatformTrigger {
@@ -76,6 +83,7 @@ export interface PlatformTrigger {
     | "rightsSignal"
     | "storage"
     | "invitations"
+    | "numbering"
     | "totals"
   /** Тригер оновлення, платформний лише з умовою змісту таблиці. */
   contentUpdate: boolean
@@ -86,6 +94,8 @@ export const SHARED_TRIGGER_FUNCTIONS: readonly QualifiedName[] = [
   MECHANICS_FUNCTION,
   AUTHOR_FUNCTION,
   KEY_FUNCTION,
+  NUMBER_ASSIGN_FUNCTION,
+  NUMBER_REGISTRY_FUNCTION,
 ]
 
 /**
@@ -101,6 +111,7 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
   const carrierFns = carrierFunctionNames(table)
   const hierarchy = hierarchyNames(table)
   const language = languageStateNames(table)
+  const numbering = numberingNames(table)
   const effects = effectsTriggerNames(table)
   const effectsFn = effectsFunctionName(table)
   const storage = storageTriggerNames(table)
@@ -172,6 +183,27 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     // функцію таблиці
     entry("languageState", "mechanics", language.fn, language.row),
     entry("languageState", "mechanics", language.fn, language.truncate),
+    // Нумерація (нумерація §5.3): спільні функції, факти контракту — в
+    // аргументах тригера
+    entry("numbering", "numbering", NUMBER_ASSIGN_FUNCTION, numbering.assign),
+    entry(
+      "numbering",
+      "numbering",
+      NUMBER_REGISTRY_FUNCTION,
+      numbering.registry
+    ),
+    entry(
+      "numbering",
+      "numbering",
+      NUMBER_REGISTRY_FUNCTION,
+      numbering.registryUpdate
+    ),
+    entry(
+      "numbering",
+      "numbering",
+      NUMBER_REGISTRY_FUNCTION,
+      numbering.registryTruncate
+    ),
     // Ефекти дії (спека прав §5.3): одна функція таблиці на обидва тригери
     entry("effects", "effects", effectsFn, effects.all),
     entry("effects", "effects", effectsFn, effects.update),
@@ -249,5 +281,6 @@ export function renderSharedTriggerFunctions(
     ...renderMechanicsFunction(provider, parse),
     ...renderAuthorFunction(provider, parse),
     ...renderKeyFunction(provider, parse),
+    ...renderNumberingFunctions(provider, parse),
   ]
 }

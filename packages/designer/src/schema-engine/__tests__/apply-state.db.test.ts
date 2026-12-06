@@ -44,7 +44,14 @@ import { inTarget } from "../../__tests__/support/db"
 const engine = createPgDeltaEngine()
 const stack = { url: testDatabaseUrl() }
 
-async function partyModel(): Promise<CompiledModel> {
+// Один екземпляр на файл: фікстури видають нові id при кожній компіляції, а
+// тригери нумерації несуть id об'єкта й нумератора в аргументах, тож дві
+// компіляції дали б різні бажані стани й хибну різницю.
+let party: Promise<CompiledModel> | undefined
+
+const partyModel = (): Promise<CompiledModel> => (party ??= compilePartyModel())
+
+async function compilePartyModel(): Promise<CompiledModel> {
   const compiled = await compile(
     metaFiles({
       "project.meta.json": project({ database: { provider: testProvider() } }),

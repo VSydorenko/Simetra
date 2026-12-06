@@ -6,6 +6,7 @@ import { readFiles } from "../stages/files"
 import { checkIdentity } from "../stages/identity"
 import { checkIntegrity } from "../stages/integrity"
 import { buildModel } from "../stages/model"
+import { effectiveNumberings } from "../numerators"
 import {
   SALE_FILE,
   STOCK_FILE,
@@ -989,17 +990,20 @@ describe("stage 4: robustness", () => {
       "posting.field-unknown",
       "posting.register-field-unknown",
     ])
+    const numberings = effectiveNumberings(stage1.objects, stage2.references)
     const stage3 = buildModel(
       stage1.objects,
       stage1.project!,
-      stage2.references
+      stage2.references,
+      numberings
     )
     const stage4 = checkIntegrity(
       stage1.objects,
       stage2.references,
       stage3,
       stage1.project!,
-      []
+      [],
+      numberings
     )
     expect(stage4).toEqual([])
   })
@@ -1024,12 +1028,19 @@ describe("stage 4: robustness", () => {
       }
     ).posting.movements[0]!
     movement.fields.qty = "row.qty +"
+    const numberings = effectiveNumberings(stage1.objects, stage2.references)
     const stage4 = checkIntegrity(
       stage1.objects,
       stage2.references,
-      buildModel(stage1.objects, stage1.project!, stage2.references),
+      buildModel(
+        stage1.objects,
+        stage1.project!,
+        stage2.references,
+        numberings
+      ),
       stage1.project!,
-      []
+      [],
+      numberings
     )
     expect(stage4).toEqual([])
   })

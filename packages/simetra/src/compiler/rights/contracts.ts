@@ -230,7 +230,7 @@ function rightsContract(
     must(columnsOf.get(standardElementId(objectId, { logicalName })))
   // Колонки переходів — з `transition` стандартних дій виду (без гілки за
   // видом), значення за замовчуванням — зі стандартної колонки реєстру.
-  const standardColumns = def.standardColumns(object.data)
+  const standardColumns = def.standardColumns(object.data, undefined)
   const transitions = [
     ...new Set(
       standard.flatMap((a) => (a.transition ? [a.transition.column] : []))

@@ -439,6 +439,77 @@ describe("mapDatabaseError", () => {
     })
   })
 
+  // Нумерація: `22023` з власним `MESSAGE`, а не `command.invalid` ядра
+  it("numbering.overflow is command.invalid number-overflow with the path of the number", () => {
+    expect(
+      map({
+        code: "22023",
+        message: "numbering.overflow",
+        table: "sample",
+        column: "code_col",
+      })
+    ).toEqual({
+      code: "command.invalid",
+      reason: "number-overflow",
+      path: "code",
+      object: ref,
+    })
+  })
+
+  it("numbering.overflow on a section column keeps the section path", () => {
+    expect(
+      map({
+        code: "22023",
+        message: "numbering.overflow",
+        table: "sample_lines",
+        column: "qty_col",
+      })
+    ).toEqual({
+      code: "command.invalid",
+      reason: "number-overflow",
+      path: "lines.qty",
+      object: ref,
+    })
+  })
+
+  it("numbering.prefix is command.invalid number-prefix without a path", () => {
+    expect(map({ code: "22023", message: "numbering.prefix" })).toEqual({
+      code: "command.invalid",
+      reason: "number-prefix",
+    })
+  })
+
+  it.each([
+    // зламані аргументи тригера — не причина нумерації
+    ["numbering.config", {}],
+    ["numbering.other", {}],
+    // повідомлення причини від іншої пари коду
+    ["numbering.prefix", { code: "P0001" }],
+    [
+      "numbering.overflow",
+      { code: "P0001", table: "sample", column: "code_col" },
+    ],
+    // переповнення без таблиці чи колонки не має шляху
+    ["numbering.overflow", {}],
+    ["numbering.overflow", { table: "sample", column: "no_such_col" }],
+    ["numbering.overflow", { table: "no_such_table", column: "code_col" }],
+  ])("%s with %o is command.internal", (message, fields) => {
+    expect(map({ code: "22023", message, ...fields })).toEqual(internal)
+  })
+
+  it("a numbering message does not carry the DETAIL of a row into the error", () => {
+    expect(
+      JSON.stringify(
+        map({
+          code: "22023",
+          message: "numbering.prefix",
+          detail: "secret-row-value",
+          hint: "secret-row-value",
+        })
+      )
+    ).not.toContain("secret")
+  })
+
   it("23502 on an unknown column is command.internal", () => {
     expect(map({ code: "23502", table: "sample", column: "x" })).toEqual(
       internal

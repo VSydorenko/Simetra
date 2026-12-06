@@ -11,6 +11,11 @@ export interface Draft<E> {
   values?: Partial<E>
   /** Whole section arrays of the operation; `deleteIds` is not part of the draft. */
   tabularSections?: Record<string, Record<string, unknown>[]>
+  /**
+   * Prefix of the automatic number of the root row of the phase. The type
+   * only: `checkDraft` does not accept the key until the document block.
+   */
+  numberPrefix?: string
 }
 
 /** What a hook sees and may do within its phase (P4 spec §6.9). */

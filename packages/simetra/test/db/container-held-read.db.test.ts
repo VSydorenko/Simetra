@@ -88,6 +88,9 @@ describe("implicit read of a container row (read_as_container)", () => {
         container: { kind: "Catalog", name: "Project" },
       }),
       [PROJECT_CATALOG_FILE]: {
+        // Без автонумерації: кейс переносить проєкт між тенантами, а номер
+        // унікальний у межах скоупу — проєкт зіткнувся б з номером проєкту B.
+        numbering: { autonumber: false },
         tabularSections: [
           {
             id: uuid(6994),

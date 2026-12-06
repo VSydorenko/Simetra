@@ -17,6 +17,7 @@ export const METADATA_KINDS = [
   "EventSubscription",
   "RightsSet",
   "Role",
+  "Numerator",
 ] as const
 
 export const metadataKindSchema = z.enum(METADATA_KINDS).meta({
