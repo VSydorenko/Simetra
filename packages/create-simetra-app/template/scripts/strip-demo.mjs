@@ -16,6 +16,8 @@ const DEMO_PATHS = [
   "metadata/catalogs/Client",
   "metadata/catalogs/Country",
   "metadata/roles/ClientOwner",
+  "metadata/roles/ClientReader",
+  "metadata/roles/Administrator",
   "src/routes/clients",
   "src/routes/countries",
   "scripts/seed.mjs",

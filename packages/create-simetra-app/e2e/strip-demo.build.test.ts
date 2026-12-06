@@ -40,6 +40,8 @@ describe("template without the demo objects", () => {
       "metadata/catalogs/Client",
       "metadata/catalogs/Country",
       "metadata/roles/ClientOwner",
+      "metadata/roles/ClientReader",
+      "metadata/roles/Administrator",
       "src/routes/clients",
       "src/routes/countries",
       "scripts/seed.mjs",
@@ -53,6 +55,8 @@ describe("template without the demo objects", () => {
       const text = await readFile(join(dir, "generated", file), "utf8")
       expect(text).not.toContain('"Client"')
       expect(text).not.toContain('"Country"')
+      expect(text).not.toContain("ClientReader")
+      expect(text).not.toContain("Administrator")
     }
     const tree = await readFile(join(dir, "src/routeTree.gen.ts"), "utf8")
     expect(tree).not.toContain("clients")
