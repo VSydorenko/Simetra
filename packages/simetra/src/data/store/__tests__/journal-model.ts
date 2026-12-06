@@ -5,7 +5,8 @@ import {
   type Operation,
 } from "simetra/model"
 import type { ServerPort } from "../source"
-import type { Key, MutationResult, ServerRow, Values } from "../types"
+import { statusSourceOf } from "../mutation-status"
+import type { Key, Mutation, MutationResult, ServerRow, Values } from "../types"
 
 /*
  * Модель запису ядра (план М5a Б, Р-ЖМ-1…Р-ЖМ-4): власний журнал викликів
@@ -40,6 +41,8 @@ export interface ModelAttempt {
   /** The version the server wrote for an `ok` answer of a live attempt. */
   runVersion?: number
   result?: MutationResult
+  /** The mutation the call returned: its host status shows `queued`. */
+  mutation?: Mutation
   /** The write profile: the call of the attempt and the `run`s bound to it. */
   call?: WriteCall
   readonly runs: BoundRun[]
@@ -68,31 +71,35 @@ export interface WriteCall {
   readonly values: Values
   readonly baseValues: Values | undefined
   readonly expectedVersion: number
-  /** Earlier calls of the key unsettled at the call: they give its cells. */
+  /**
+   * The predecessors (§7.1 «успадкування», Р-ЖМ-4): earlier calls of the key
+   * live at the call — unsettled, not cancelled, fields not erased. A refusal
+   * settled before the call or an erased call gives no cell: the server does
+   * not have its value.
+   */
   readonly before: readonly WriteCall[]
   /**
-   * Earlier calls of the key settled refused and still in the journal at the
-   * call. Whether such a call gives a cell the spec does not say (§7.1
-   * «успадкування»): the oracle accepts both readings.
+   * Predecessors cancelled while this call had not started: `cancel`
+   * recounts the cells only of successors not yet started (§7.1).
    */
-  readonly lingering: readonly WriteCall[]
+  readonly recounted: Set<WriteCall>
   /** The attempts of the call: the first and each `retry`. */
   readonly attempts: ModelAttempt[]
   /** The user cancelled it: it gives no cell to a later start (§7.1). */
   cancelled: boolean
   /** «Скасувати показ» of `unknown`: it still gives its cells. */
   dismissed: boolean
-  /**
-   * A purge or `removed` may have erased its fields: whether an erased call
-   * still gives a cell the spec does not say, so the oracle accepts both.
-   */
+  /** A purge or `removed` erased its fields (the core's `erase`, `eraseScope`). */
   erased: boolean
-  /** The cells fixed at the first start of the call (a `run` or a settle). */
-  cells?: ReadonlyMap<string, readonly Cell[]>
+  /** A new call of the same fields replaced the refusal (§6.5 «Перезаписати»). */
+  replaced: boolean
+  /** The cells, fixed once the call started (its first `run` or settle). */
+  cells?: ReadonlyMap<string, Cell>
 }
 
-/** A cell an oracle accepts; `NO_CELL` — the field has none. */
-type Cell = { readonly value: unknown } | typeof NO_CELL
+/** The cell of a field: a value, or `NO_CELL` — the field has none. */
+type Cell =
+  { readonly value: unknown; readonly inherited: boolean } | typeof NO_CELL
 const NO_CELL = "none"
 
 /** A `run` the model's port received in the write profile. */
@@ -120,10 +127,16 @@ export interface BoundRun {
 
 /**
  * Лічильники прогонів профілю запису: оракул без своїх станів порожній
- * (поле, рівне базі; другий `run` версійного шляху; клітинка, яку спека
- * судить двома прочитаннями).
+ * (поле, рівне базі; другий `run` версійного шляху; клітинка від
+ * попередника, відмінна від `baseValues`; відмова `conflict` `fields` CAS
+ * фейка).
  */
-export const writeCounters = { equalToBase: 0, secondRuns: 0, ambiguous: 0 }
+export const writeCounters = {
+  equalToBase: 0,
+  secondRuns: 0,
+  inherited: 0,
+  fieldsRefusals: 0,
+}
 
 /** Значення порівнюються як їх звіряє сервер: `null` і відсутнє — одне. */
 const same = (a: unknown, b: unknown) =>
@@ -180,12 +193,10 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /** Records the mutation a call returned and watches its `settled`. */
-  const track = (
-    attempt: ModelAttempt,
-    mutation: { id: string; settled: Promise<MutationResult> }
-  ) => {
+  const track = (attempt: ModelAttempt, mutation: Mutation) => {
     sending = undefined
     attempt.id = mutation.id
+    attempt.mutation = mutation
     attempts.push(attempt)
     attemptById.set(mutation.id, attempt)
     if (deps.closed() && attempt.sent)
@@ -261,14 +272,17 @@ export function createWriteModel(deps: WriteModelDeps) {
       typeof result.error.code === "string" &&
       result.error.code.startsWith("command.") &&
       !call.cancelled &&
-      !call.dismissed
+      !call.dismissed &&
+      !call.replaced
     )
   }
 
   /**
-   * A call of the write API (Р-ЖМ-4): its predecessors are fixed now — every
-   * earlier call of the key still unsettled; a refusal still in the journal
-   * is the ambiguous reading.
+   * A call of the write API (Р-ЖМ-4, рішення архітекторки 06.12 — прочитання
+   * коду): її попередники фіксуються зараз — ранші виклики ключа, живі в
+   * черзі (неосілі, не скасовані, поля не стерто). Відмова, що осіла до
+   * виклику, і стертий виклик клітинки не дають: сервер їхнього значення не
+   * має.
    */
   const call = (
     attempt: ModelAttempt,
@@ -279,16 +293,28 @@ export function createWriteModel(deps: WriteModelDeps) {
       expectedVersion: number
     }
   ): WriteCall => {
-    const ofKey = calls.filter((c) => c.key === given.key && !c.cancelled)
+    const ofKey = calls.filter((c) => c.key === given.key)
+    const live = ofKey.filter((c) => unsettled(c) && !c.cancelled && !c.erased)
+    // Новий запис вільного ключа замінює відмови, чиї поля він покриває, і
+    // стерті (§6.5 «Перезаписати»): вони виходять з журналу.
+    if (live.length === 0)
+      for (const c of ofKey)
+        if (
+          refusedInJournal(c) &&
+          (c.erased ||
+            Object.keys(c.values).every((f) => Object.hasOwn(given.values, f)))
+        )
+          c.replaced = true
     const made: WriteCall = {
       seq: calls.length,
       ...given,
-      before: ofKey.filter(unsettled),
-      lingering: ofKey.filter(refusedInJournal),
+      before: live,
+      recounted: new Set(),
       attempts: [attempt],
       cancelled: false,
       dismissed: false,
       erased: false,
+      replaced: false,
     }
     attempt.call = made
     calls.push(made)
@@ -302,36 +328,27 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * The cells of the call (§7.1 «успадкування», Р-ЖМ-4): of each field — the
-   * value of the nearest predecessor that carries it, not cancelled, else
-   * the caller's `baseValues`. The cells a reading of the spec leaves open
-   * (a lingering refusal, an erased predecessor) are accepted both ways.
+   * The cells of the call (§7.1 «успадкування»): of each field — the value
+   * of the nearest predecessor that carries it, except one cancelled before
+   * the call started; else the caller's `baseValues`; else none.
    */
   const cellsOf = (made: WriteCall) => {
     if (made.cells !== undefined) return made.cells
-    const nearest = [...made.before, ...made.lingering]
-      .filter((p) => !p.cancelled)
+    const nearest = made.before
+      .filter((p) => !made.recounted.has(p))
       .sort((a, b) => b.seq - a.seq)
-    const cells = new Map<string, Cell[]>()
+    const cells = new Map<string, Cell>()
     for (const field of Object.keys(made.values)) {
-      const options: Cell[] = []
-      let definite = false
-      for (const p of nearest) {
-        if (!Object.hasOwn(p.values, field)) continue
-        options.push({ value: p.values[field] })
-        if (made.before.includes(p) && !p.erased) {
-          definite = true
-          break
-        }
-      }
-      if (!definite)
-        options.push(
-          made.baseValues !== undefined && Object.hasOwn(made.baseValues, field)
-            ? { value: made.baseValues[field] }
+      const carrier = nearest.find((p) => Object.hasOwn(p.values, field))
+      cells.set(
+        field,
+        carrier !== undefined
+          ? { value: carrier.values[field], inherited: true }
+          : made.baseValues !== undefined &&
+              Object.hasOwn(made.baseValues, field)
+            ? { value: made.baseValues[field], inherited: false }
             : NO_CELL
-        )
-      if (options.length > 1) writeCounters.ambiguous++
-      cells.set(field, options)
+      )
     }
     made.cells = cells
     return cells
@@ -480,12 +497,19 @@ export function createWriteModel(deps: WriteModelDeps) {
           `Ж2: expectedValues ${JSON.stringify(expected)} for fields ${given.join(",")}`
         )
       for (const f of given) {
-        const options = cells.get(f)!
-        if (!options.some((c) => c !== NO_CELL && same(c.value, expected[f])))
+        const cell = cells.get(f)!
+        if (cell === NO_CELL || !same(cell.value, expected[f]))
           flag(
-            `Ж2: cell ${f} ${JSON.stringify(expected[f])}, the model ${JSON.stringify(options)}`
+            `Ж2: cell ${f} ${JSON.stringify(expected[f])}, the model ${JSON.stringify(cell)}`
           )
         if (same(values[f], expected[f])) writeCounters.equalToBase++
+        // Успадкування судилось: клітинка від попередника, не `baseValues`.
+        if (
+          cell !== NO_CELL &&
+          cell.inherited &&
+          !same(cell.value, made.baseValues[f])
+        )
+          writeCounters.inherited++
       }
       // Версія спроби з `baseValues` — версія рядка, з яким звірено кожну
       // клітинку: рядок сервера на цій версії несе саме ці значення.
@@ -506,9 +530,10 @@ export function createWriteModel(deps: WriteModelDeps) {
     if (version === made.expectedVersion) return
     const checked =
       rowHolds &&
-      given.every((f) =>
-        cells.get(f)!.some((c) => c !== NO_CELL && same(c.value, row.values[f]))
-      )
+      given.every((f) => {
+        const cell = cells.get(f)!
+        return cell !== NO_CELL && same(cell.value, row.values[f])
+      })
     if (!checked)
       flag(
         `Ж2: version ${version}, the caller's ${made.expectedVersion}, and no inherited cell of each field matches it`
@@ -536,22 +561,57 @@ export function createWriteModel(deps: WriteModelDeps) {
       )
   }
 
-  /** The user cancelled the call (§6.5): no cell to later starts. */
+  /**
+   * The user cancelled the call (§6.5). Its successors that have not started
+   * — the host status of their mutation is `queued` — recount their cells
+   * without it; a started successor's cells are already on the wire (§7.1,
+   * рішення контролера 06.12).
+   */
   const cancel = (made: WriteCall) => {
     made.cancelled = true
     if (current(made).result === undefined) current(made).cancelled = true
+    for (const next of calls) {
+      if (next.cells !== undefined || !next.before.includes(made)) continue
+      const mutation = current(next).mutation
+      const status =
+        mutation === undefined ? undefined : statusSourceOf(mutation)?.status()
+      if (status?.state === "queued") next.recounted.add(made)
+    }
   }
 
-  /** «Скасувати показ» of `unknown`: its cells stay (§7.1). */
+  /** «Скасувати показ» of `unknown`: its cells stay with its successors (§7.1). */
   const dismiss = (made: WriteCall) => {
     made.dismissed = true
     if (current(made).result === undefined) current(made).cancelled = true
   }
 
-  /** A purge or `removed` may have erased the fields of these calls. */
-  const erase = (which: (made: WriteCall) => boolean) => {
-    for (const made of calls) if (which(made)) made.erased = true
+  /** In the journal of the core with fields: live or refused awaiting the user. */
+  const withFields = (c: WriteCall) =>
+    !c.erased && ((unsettled(c) && !c.cancelled) || refusedInJournal(c))
+
+  /** A purge of keys or `removed` erases their key queues whole (the core's `erase`). */
+  const eraseKeys = (keys: Iterable<Key>) => {
+    const hit = new Set(keys)
+    for (const c of calls) if (hit.has(c.key) && withFields(c)) c.erased = true
   }
+
+  /**
+   * The purge of a pair erases every key queue one of whose mutations with
+   * fields started in that scope or an unknown one (the core's `eraseScope`).
+   */
+  const eraseScope = (scope: string | null) =>
+    eraseKeys(
+      calls
+        .filter((c) => {
+          const at = current(c).scope
+          return withFields(c) && (at === undefined || at === scope)
+        })
+        .map((c) => c.key)
+    )
+
+  /** Calls live in the key queue: unsettled, not cancelled, fields not erased. */
+  const liveCalls = () =>
+    calls.filter((c) => unsettled(c) && !c.cancelled && !c.erased)
 
   /** Keys with a call in the journal: unsettled or refused awaiting the user. */
   const liveKeys = () => [
@@ -574,7 +634,9 @@ export function createWriteModel(deps: WriteModelDeps) {
     bind,
     cancel,
     dismiss,
-    erase,
+    eraseKeys,
+    eraseScope,
+    liveCalls,
     liveKeys,
   }
 }

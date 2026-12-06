@@ -351,9 +351,15 @@ type Step =
       based: boolean
       same: boolean
     }
-  // Сервер змінює інше поле ключа `run` у польоті й відповідає на нього
-  // відмовою версії: клітинка та сама на новішій версії — шлях повтору (§7.1).
-  | { t: "ahead"; pick: number }
+  // Сервер змінює поле ключа `run` у польоті. Інше поле (`own: false`) —
+  // відмова версії, клітинка та сама на новішій версії: шлях повтору (§7.1).
+  // Записуване поле (`own: true`) — сервер судить сам: CAS фейка дає
+  // `conflict` `fields`, з `beforeWrite` — відмову версії без повтору.
+  | { t: "ahead"; pick: number; own: boolean }
+  // Запис того самого поля ключа, чий виклик у черзі чи в польоті: клітинка
+  // наступника — значення попередника, а не `baseValues` (§7.1
+  // «успадкування»).
+  | { t: "follow"; pick: number }
   | { t: "run"; pick: number; how: RunHow; at: number }
   | { t: "act"; k: number; act: "retry" | "cancel" | "dismiss" }
   | {
@@ -784,10 +790,12 @@ const SIGNAL_STEP: fc.Arbitrary<Step> = fc.oneof(...SIGNAL_ENTRIES)
 
 /**
  * Профіль запису (Р-ЖМ-1): кроки сигналів, прав і решта плюс запис — сума
- * 106 проти 362, тож запис іде в кожному прогоні багато разів. `update` з
+ * 196 проти 362, тож запис іде в кожному прогоні багато разів. `update` з
  * `baseValues` (база — підтверджений рядок, сервер чи застаріла клітинка) і
- * без, значення, рівне базі; відповіді `run` у будь-якому порядку (`conflict`
- * `fields` дає CAS фейка на `ok`); дії мутації над ключем з чергою.
+ * без, значення, рівне базі; запис поверх живого виклику того самого поля
+ * (`follow`); відповіді `run` у будь-якому порядку (`conflict` `fields` дає
+ * CAS фейка на `ok`), відмова версії поверх чужої правки (`ahead`); дії
+ * мутації над ключем з чергою.
  */
 const WRITE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
   ...SIGNAL_ENTRIES,
@@ -804,7 +812,25 @@ const WRITE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
   },
   {
     weight: 30,
-    arbitrary: fc.record({ t: one("ahead"), pick: fc.nat(3) }),
+    arbitrary: fc.record({
+      t: one("ahead"),
+      pick: fc.nat(3),
+      own: fc.constantFrom(false, false, true),
+    }),
+  },
+  {
+    weight: 20,
+    arbitrary: fc.record({ t: one("follow"), pick: fc.nat(3) }),
+  },
+  // Вкладка ховається й іде час: вікно спокою О4 бачить і профіль запису,
+  // де `run` у польоті майже завжди.
+  { weight: 6, arbitrary: fc.record({ t: one("suspend") }) },
+  {
+    weight: 6,
+    arbitrary: fc.record({
+      t: one("time"),
+      ms: fc.constantFrom(500, RELEASE_MS, 5_000),
+    }),
   },
   // Перечитування бази й повтору версії доходять відповіддю з рядком: без неї
   // запис з `baseValues` осідає без `run`, і Ж2 нічого не судить.
@@ -1890,11 +1916,22 @@ async function runModelOn(
       for (const scope of SCOPES)
         if (grantDenies(g, object, scope))
           rightsBarrier.set(pairKey(object, scope), at)
-    // Прохід заміни прибирає заборонені пари, як `purge` скоупу: поля
-    // мутацій цього скоупу чи невідомого стерто (модель запису лише ширить
-    // прийнятні клітинки).
-    if (SCOPES.some((scope) => grantDenies(g, TASK, scope)))
-      writes.erase(() => true)
+    // Прохід заміни прибирає заборонені пари збережених рядків і ТЧ, як
+    // `purge` скоупу (`deniedPairs`): стирає черги ключів зі спробою цього
+    // скоупу чи невідомого і ключі, чиї рядки прибрано.
+    const taskScopes = [...capturedScopes]
+      .filter(([at]) => at.startsWith(`${TASK}\u0000`))
+      .map(([at, scope]) => [at.split("\u0000")[1] as Key, scope] as const)
+    const pairs = new Set<string | null>(taskScopes.map(([, scope]) => scope))
+    if (capturedLines !== undefined && capturedLines !== "unknown")
+      pairs.add(capturedLines)
+    for (const scope of pairs)
+      if (scope !== null && grantDenies(g, TASK, scope)) {
+        writes.eraseScope(scope)
+        writes.eraseKeys(
+          taskScopes.filter(([, at]) => at === scope).map(([k]) => k)
+        )
+      }
     // Звужений об'єкт: значення — лише з читання, що надійшло на сервер після
     // заміни (П4-B §6.2, правило 4: прохід звуження й надгробок пари).
     // Бар'єр — мить початку проходу: перечитування, яке прохід сам запустив,
@@ -2285,7 +2322,7 @@ async function runModelOn(
             const entry = name === TASK ? journal.get(k) : undefined
             if (entry !== undefined && entry.created < checks)
               entry.erased = true
-            if (name === TASK) writes.erase((c) => c.key === k)
+            if (name === TASK) writes.eraseKeys([k])
           }
           wasRemoved.set(id(name, k), {
             divergent: e.removed.divergent,
@@ -2683,6 +2720,9 @@ async function runModelOn(
       if (bound === undefined) return
       bound.answer = answer
       bound.reason = reason
+      // CAS фейка за полями відмовив: Ж2 судив стан, де база розійшлась.
+      if (answer === "command.conflict" && reason === "fields")
+        writeCounters.fieldsRefusals++
     }
     const refuse = (error: CommandError) => {
       if (attempt !== undefined) attempt.answer = error.code
@@ -3504,9 +3544,12 @@ async function runModelOn(
         const at = entry.attempt.scope
         if (at === undefined || at === scope) entry.erased = true
       }
-      // Стирає поля запис цього скоупу чи невідомого: модель запису не знає
-      // скоупу виклику в черзі, тож лише ширить прийнятні клітинки.
-      writes.erase(() => true)
+      // Ядро стирає черги ключів зі спробою цього скоупу чи невідомого й
+      // ключі, чиї рядки прибрано з пари (`eraseScope`, `erase`).
+      writes.eraseScope(scope)
+      writes.eraseKeys(
+        [...stored].filter(([, at]) => at === scope).map(([k]) => k)
+      )
     }
     for (const k of purgedKeys.keys) markPurged(id(object, k))
     // Власник без шапки в сховищі, чиї рядки ТЧ прибрано, — прибраний;
@@ -3861,7 +3904,7 @@ async function runModelOn(
             if (a.result === undefined && a.key === target) a.purged = true
           const entry = journal.get(target)
           if (entry !== undefined) entry.erased = true
-          writes.erase((c) => c.key === target)
+          writes.eraseKeys([target])
         }
         purgedKeys = { object, keys: [target] }
         dropOwedKey(object, target)
@@ -4096,6 +4139,28 @@ async function runModelOn(
         )
         break
       }
+      case "follow": {
+        if (write === undefined || staled.has(TASK)) break
+        const live = writes.liveCalls()
+        if (live.length === 0) break
+        const prior = live[live.length - 1 - (s.pick % live.length)]!
+        const k = prior.key
+        const field = Object.keys(prior.values)[0]!
+        const stored = objectOf(TASK).rows.get(k)
+        const server = fake.row(TASK, k)
+        // База — підтверджене значення поля, а не значення попередника.
+        const cell =
+          stored?.row !== undefined && Object.hasOwn(stored.row.values, field)
+            ? stored.row.values[field]
+            : server?.values[field]
+        writeCall(
+          k,
+          { [field]: `f${n}` },
+          { [field]: cell ?? null },
+          stored?.version ?? server?.version ?? 1
+        )
+        break
+      }
       case "ahead": {
         if (write === undefined) break
         bindRuns()
@@ -4107,17 +4172,17 @@ async function runModelOn(
         const at = runs.indexOf(based[s.pick % based.length]!)
         const made = runs[at]!.arrived!.bound!.call
         if (!live(TASK, made.key)) break
+        const title = Object.hasOwn(made.values, "title")
         fake.edit(
           TASK,
           made.key,
-          Object.hasOwn(made.values, "title")
-            ? { notes: `a${n}` }
-            : { title: `a${n}` }
+          title !== s.own ? { notes: `a${n}` } : { title: `a${n}` }
         )
         // Сервер з `beforeWrite` сам відмовляє за версією; без нього ту саму
-        // відмову дає модель, як крок `run` з `conflict`.
+        // відмову дає модель, як крок `run` з `conflict`. Записуване поле
+        // судить сам сервер.
         const [held] = runs.splice(at, 1)
-        answerRun(held!, write.beforeWrite ? "ok" : "conflict", 1)
+        answerRun(held!, write.beforeWrite || s.own ? "ok" : "conflict", 1)
         break
       }
       case "run": {
@@ -5692,7 +5757,8 @@ describe("core model", () => {
       tickReads = 0
       writeCounters.equalToBase = 0
       writeCounters.secondRuns = 0
-      writeCounters.ambiguous = 0
+      writeCounters.inherited = 0
+      writeCounters.fieldsRefusals = 0
       await fc.assert(writeProperty(searchOracles), {
         numRuns: WRITE_RUNS,
         ...interruptWithin(RIGHTS_BUDGET_MS),
@@ -5717,7 +5783,8 @@ describe("core model", () => {
       idleChecks = 0
       writeCounters.equalToBase = 0
       writeCounters.secondRuns = 0
-      writeCounters.ambiguous = 0
+      writeCounters.inherited = 0
+      writeCounters.fieldsRefusals = 0
       pinnedRandom = !searchOracles
       try {
         await fc.assert(writeProperty(true), {
@@ -5730,6 +5797,7 @@ describe("core model", () => {
       }
       assertEvaluated(o2Checks, "the write property")
       assertO3Evaluated(o3Checks, "the write property")
+      console.log(idleChecks, o2Checks, o3Checks, JSON.stringify(writeCounters))
       expect(idleChecks, "no step in an idle window (write)").toBeGreaterThan(0)
       // Ж1–Ж2 судили свої стани: поле, рівне базі, і повтор версійного шляху.
       expect(
@@ -5739,6 +5807,14 @@ describe("core model", () => {
       expect(
         writeCounters.secondRuns,
         "no second run of the version path (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.inherited,
+        "no cell inherited from a predecessor judged (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.fieldsRefusals,
+        "no conflict fields from the fake's CAS (pinned)"
       ).toBeGreaterThan(0)
     },
     RIGHTS_BUDGET_MS
