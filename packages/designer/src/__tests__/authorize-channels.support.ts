@@ -128,7 +128,7 @@ export function describeAuthorizeChannels(): void {
       GLOBAL_RIGHTS,
       "not-a-channel",
     ]
-    /** Канали прав учасника скоупу `scope` (Р10 плану B6-1): без умови права. */
+    /** Канали прав учасника скоупу `scope` (П4-B §8.3): без умови права. */
     const rightsOf = (user: string, scope: string) => [
       userChannel(user),
       rightsChannel(scope),
@@ -190,7 +190,7 @@ export function describeAuthorizeChannels(): void {
       expect(grant.channels).toEqual(await oracle(reader.session, list))
     })
 
-    // Канали прав — межа тенанта, не право (Р10 плану B6-1): учасник без
+    // Канали прав — межа тенанта, не право (П4-B §8.3): учасник без
     // права читання дізнається про зміну своїх прав, каналів змін не має.
     it("a member without a read right: the user, only the rights channels", async () => {
       const member = own.people.member!

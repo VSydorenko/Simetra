@@ -2,7 +2,7 @@ import type { SignalError } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 /*
- * Транспорт Centrifugo (план B5b-4, задача 1; спека П4-B §8.5) над фейковим
+ * Транспорт Centrifugo (спека П4-B §8.5) над фейковим
  * клієнтом `centrifuge`. Фейк повторює лише ту поведінку SDK 5.8.0, на яку
  * спирається адаптер (`build/index.mjs`): `UnauthorizedError` з `getToken`
  * підписки — `unsubscribed` з кодом `unauthorized` без повтору
@@ -394,7 +394,7 @@ afterEach(() => {
   fake.clients.length = 0
 })
 
-describe("createCentrifugoTransport: events (Р2)", () => {
+describe("createCentrifugoTransport: events", () => {
   it("maps a publication to onSignal and every subscription to onSubscribed", async () => {
     const { client, joined, h } = setup()
     await settle()
@@ -494,7 +494,7 @@ describe("createCentrifugoTransport: events (Р2)", () => {
   })
 })
 
-describe("createCentrifugoTransport: channel tokens (Р1)", () => {
+describe("createCentrifugoTransport: channel tokens", () => {
   it("maps a refused channel token to auth of the channel, without a retry, and closes it", async () => {
     const { client, h, getChannelToken } = setup(
       {
@@ -568,7 +568,7 @@ describe("createCentrifugoTransport: terminal ends", () => {
   })
 })
 
-describe("createCentrifugoTransport: connection tokens (Р1)", () => {
+describe("createCentrifugoTransport: connection tokens", () => {
   it("first refusal: auth and one connect() after setToken(''); second in a row: final, no connect()", async () => {
     const { client, h, getConnectionToken } = setup({
       connection: () => Promise.reject(new SignalAuthRefused()),
@@ -651,7 +651,7 @@ describe("createCentrifugoTransport: connection tokens (Р1)", () => {
   })
 })
 
-describe("createCentrifugoTransport: subscriptions (Р3, Р4)", () => {
+describe("createCentrifugoTransport: subscriptions", () => {
   it("keeps one client subscription per channel; Unsubscribe drops only its own channels", async () => {
     const { transport, client, h, off } = setup({}, ["a", "b"])
     const two = holder()

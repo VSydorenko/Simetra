@@ -868,7 +868,7 @@ describe("useRow", () => {
   })
 })
 
-// Р-B62-10, І10: `useCan` — `useSyncExternalStore` над `DataRuntime.can` і
+// П4-B §9.2: `useCan` — `useSyncExternalStore` над `DataRuntime.can` і
 // `onRightsChange`; знімок — лише ядра.
 describe("useCan", () => {
   const USER = "00000000-0000-4000-8000-0000000000a1"

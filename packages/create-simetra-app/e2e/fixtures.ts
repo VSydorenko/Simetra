@@ -214,7 +214,7 @@ async function bringUp(
   // отримує `ClientReader`, адміністратор — `Administrator` (засів, команди).
   // `CommandRuntime` — той самий пул ролі рантайму, каталог і шлях, що в
   // сервері: через нього засів призначає ролі від адміністратора, B пише
-  // власні рядки й міняє дані «ззовні» (D3), а відкликання (задача 4) іде
+  // власні рядки й міняє дані «ззовні» (D3), а відкликання (`acceptance.spec.ts`) іде
   // командою адміністратора
   const runtimePool = new pg.Pool({
     connectionString: dsns.SIMETRA_RUNTIME_DATABASE_URL,
@@ -308,7 +308,7 @@ async function bringUp(
       values: { description: `B-only ${i}` },
     })
 
-  // Власний Centrifugo прогону (Р1) — лише для воркера з сигналами: мітки
+  // Власний Centrifugo прогону (спека профілю `postgres` §10.1) — лише для воркера з сигналами: мітки
   // прогону дають сторожу стека лише ЗВІТУВАТИ про контейнер, що пережив
   // SIGKILL (чужого він не видаляє); на збої й у teardown контейнер знімає
   // сама фікстура
@@ -327,7 +327,7 @@ async function bringUp(
       }),
     })
     cleanups.push(() => stand.down())
-    // Новий ключ і `kid` на прогін (Р3): жодного ключа в git
+    // Новий ключ і `kid` на прогін (спека профілю `postgres` §6.3): жодного ключа в git
     const keys = await generateSigningKeys()
     signals = { wsUrl: stand.wsUrl, kid: keys.kid, keysJson: keys.json }
   }

@@ -36,11 +36,11 @@ export function createStaleBanner(): StaleBanner {
 export interface HostScope {
   readonly holder: RuntimeHolder
   readonly stale: StaleBanner
-  /** Шина вкладок: вихід в одній вкладці гасить решту (Р11). */
+  /** Шина вкладок: вихід в одній вкладці гасить решту (П4-B §6.3). */
   readonly tabs: TabBus
-  /** Адреса Centrifugo із знімка сервера (Р10); без неї клієнт працює без сигналів. */
+  /** Адреса Centrifugo із знімка сервера (П4-D §4.6); без неї клієнт працює без сигналів. */
   signalsUrl: string | undefined
-  /** Фабрика сигналів за адресою: лише клієнт (на сервері `centrifuge` не вантажиться, І8). */
+  /** Фабрика сигналів за адресою: лише клієнт (на сервері `centrifuge` не вантажиться). */
   readonly createSignals:
     | ((url: string) => ((subject: string) => SignalTransport) | undefined)
     | undefined

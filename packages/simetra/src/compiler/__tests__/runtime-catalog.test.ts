@@ -1504,7 +1504,7 @@ describe("kernelHash", () => {
   })
 })
 
-// Поля Р6 плану B5b: публічне читання, контракт прав і прапорець каталогу.
+// Поля прав клієнтського каталогу (П4-B §3): публічне читання, контракт прав і прапорець каталогу.
 describe("buildRuntimeCatalog: rights snapshot fields", () => {
   it("publicRead follows access.publicRead: authenticated for the user role only", () => {
     expect(objectOf("Bulletin").publicRead).toBe("authenticated")
@@ -1624,7 +1624,7 @@ describe("buildRuntimeCatalog: publicRead moves snapshotHash only", () => {
   })
 })
 
-// Контракт прав запису (Р1 плану B6-1, спека П4-B §9.2).
+// Контракт прав запису (спека П4-B §9.2).
 describe("buildRuntimeCatalog: rights contract", () => {
   const dimension = { form: "dimension", dimensionId: REGION_DIMENSION_ID }
   const actions = (names: readonly string[], extents: readonly unknown[]) =>

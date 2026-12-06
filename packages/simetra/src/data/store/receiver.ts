@@ -95,10 +95,10 @@ export interface ReceiverContext {
    */
   joinWave(object?: ObjectName): void
   /**
-   * The core's requirement «snapshot unconfirmed» (Р-B62-7): due within the
+   * The core's requirement «snapshot unconfirmed» (P4-B spec §8.4, «Сигнали прав»): due within the
    * jitter window for a rights signal or a rejoin without `recovered`, at
    * once for a refusal;
-   * `refreshTokens` marks a signal of the user channel (Р-B62-8).
+   * `refreshTokens` marks a signal of the user channel.
    */
   requireRights(placed: { jitter: boolean; refreshTokens: boolean }): void
   /** The core's `requestVersion` (a refusal without a channel, §10). */
@@ -150,7 +150,7 @@ export interface Receiver {
   /** A core tick: writes `stale-age` while an own mark exists. */
   tick(): void
   /**
-   * Renews the tokens of every held channel once (Р-B62-8): a channel the
+   * Renews the tokens of every held channel once: a channel the
    * server no longer allows is refused with `auth`.
    */
   refreshTokens(): void
@@ -280,7 +280,7 @@ interface LandEntry extends SettleEntry {
 }
 
 // Час власних позначок приймача (`minVersion` і «розрив»): рядок моделі часу
-// не має, а метриці (Р13) потрібен вік найстарішої. Лише читає сховище: жива
+// не має, а метриці `stale-age` (П4-B §8.4 «Метрики») потрібен вік найстарішої. Лише читає сховище: жива
 // позначка — та, що є в рядку, який не `removed` (підтверджене видалення не
 // лишає розриву, що його метрика мала б показувати). Нову позначку
 // відрізняє ідентичність, а не пам'ять про попередню: `minVersion` — чи був
@@ -379,7 +379,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   const { transport, writer } = ctx
   // Одна межа для кожного виклику порту транспорту й слухача host-а
   // (`subscribe`, `off`, `onSubscribed`, спостерігач читань): його виняток —
-  // запис у журнал, а не обірваний крок приймача (зокрема `purge` пари, Р12).
+  // запис у журнал, а не обірваний крок приймача (зокрема `purge` пари).
   const guarded = <T>(step: () => T): T | undefined => {
     try {
       return step()
@@ -455,7 +455,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const state = ctx.rights()
     if (state === undefined) return channels
     const { snapshot } = state
-    // Канали прав (Р-B62-6) не залежать від виглядів: зміна прав ховає й
+    // Канали прав (П4-B §8.4) не залежать від виглядів: зміна прав ховає й
     // рядки без живого вигляду. Скоуп кожного `scopeSets`, глобальний і
     // користувача — той самий `canSubscribe`, що й канали змін.
     const rights = [
@@ -520,7 +520,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   const marks = createMarkTimes(writer, pairOf)
 
   // Канал прав (скоупу чи глобальний) або користувача: його сигнал — вимога
-  // знімка, а не читання рядків (Р-B62-7).
+  // знімка, а не читання рядків (П4-B §8.4 «Сигнали прав»).
   const rightsTopic = (channel: string) => {
     const parsed = parseTopic(channel)
     return parsed?.kind === "rights" || parsed?.kind === "user"
@@ -529,7 +529,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   }
 
   // Відмова `auth` каналу прав (§8.4): скоупу — скоуп поза межею тенанта, тож
-  // пари скоупу кожного об'єкта його виду йдуть з пам'яті (Р12), а знімок
+  // пари скоупу кожного об'єкта його виду йдуть з пам'яті, а знімок
   // читається без джитера; глобального чи користувача — як відмова токена
   // з'єднання: версія й знімок. Відписка — після `purge`, як у каналу змін.
   const rightsRefused = (
@@ -574,7 +574,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     refused.add(error.channel)
     const topic = rightsTopic(error.channel)
     if (topic !== undefined) return rightsRefused(error.channel, topic, slot)
-    // Дані пари, на які права зникли, не лишаються в пам'яті (Р12); `purge`
+    // Дані пари, на які права зникли, не лишаються в пам'яті (П4-B §8.4 «Відмова авторизації»); `purge`
     // скидає й незакриту пачку пари через `purged`. Рядки розриву каналу
     // прибирає той самий `purge`: окремого зняття позначок немає, тож і кадру
     // з ними як свіжими. Відписка — після `purge`: її виняток не лишає рядків.
@@ -694,7 +694,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   const onSignal = (topic: string, payload: unknown) => {
     if (stopped || !held.has(topic)) return
     // Сигнал каналу прав (будь-яке тіло, і нерозібране) — вимога знімка з
-    // джитером; користувача — ще й позначка поновлення токенів (Р-B62-7, 8).
+    // джитером; користувача — ще й позначка поновлення токенів (П4-B §8.4 «Сигнали прав»).
     const rights = rightsTopic(topic)
     if (rights !== undefined)
       return ctx.requireRights({
@@ -1042,7 +1042,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
             views: reread,
           })
         )
-      // Прихована вкладка нічого не шле (Р8): вигляди чекають `resume()`.
+      // Прихована вкладка нічого не шле (П4-B §8.4, п. 7): вигляди чекають `resume()`.
       // Іменована перевірка (рішення архітекторки 25.11): вона береже не
       // читання (K1, K2, R8, R9 відкладає шлюз), а не-читальні ефекти пачки
       // на прихованій вкладці — діагностику, строк на `resume()` і вимогу
@@ -1103,7 +1103,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         sectionsOf.set(job, flight)
       }
     }
-    // Сплеск (Р13): об'єкти, що справді перечитуються, і їхні вигляди.
+    // Сплеск (П4-B §8.4 «Метрики»): об'єкти, що справді перечитуються, і їхні вигляди.
     const reading = new Set([...jobs.map((job) => job.object), ...burstObjects])
     if (reading.size > 0) {
       let views = 0

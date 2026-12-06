@@ -324,7 +324,7 @@ export const catalogEntrySchema = z.strictObject({
   /**
    * Роль, якій відкрито всі рядки на читання (`access.publicRead`, те саме
    * джерело, що й факти сигналу): `anon` — гостю й користувачу,
-   * `authenticated` — лише користувачу (P4-B spec §3, Р6).
+   * `authenticated` — лише користувачу (P4-B spec §3).
    */
   publicRead: z.enum(["anon", "authenticated"]).optional(),
   /**

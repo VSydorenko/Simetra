@@ -38,7 +38,7 @@ import {
 } from "./core-support"
 
 /*
- * Приймач сигналів: розбір, пачка й кроки 1–7 §8.4 (план B5b-3, задача 3).
+ * Приймач сигналів: розбір, пачка й кроки 1–7 §8.4 спеки П4-B.
  * Фейковий канал і справжнє ядро над фейковим сервером; кожен кейс рахує
  * запити сервера, а не виклики внутрішніх функцій.
  */
@@ -835,7 +835,7 @@ describe("flow control", () => {
     })
   })
 
-  // §8.4, п. 7 і §12 (Р8): вимога, що лишилась після читання, яке летіло,
+  // §8.4, п. 7 і §12: вимога, що лишилась після читання, яке летіло,
   // коли вкладку сховали, — гілка невидимого вигляду: на прихованій вкладці
   // 0 запитів і `needsRefresh`, на `resume()` — одне читання, що її знімає.
   it.each(["system re-read", "first load"] as const)(
@@ -1354,7 +1354,7 @@ describe("a stale-client object in a signal batch", () => {
   )
 })
 
-describe("signals of the rights channels (Р-B62-7, Р-B62-8)", () => {
+describe("signals of the rights channels", () => {
   const scopeRights = channelTopic({
     kind: "rights",
     scopeKindId: SCOPE_KIND_ID,
@@ -1445,7 +1445,7 @@ describe("signals of the rights channels (Р-B62-7, Р-B62-8)", () => {
     expect(rightsReads(h)).toBe(before + 1)
   })
 
-  it("a hidden tab: a scope signal reads the snapshot within RIGHTS_JITTER_MS and hides the rows without resume() (І7)", async () => {
+  it("a hidden tab: a scope signal reads the snapshot within RIGHTS_JITTER_MS and hides the rows without resume()", async () => {
     // Задача з контрактом прав: знімок без скоупу S її пару забороняє.
     const h = harness(undefined, [S], undefined, [
       { ...task, rights: catalogRights() },
@@ -1744,7 +1744,7 @@ describe("signals of the rights channels (Р-B62-7, Р-B62-8)", () => {
   })
 
   it.each(["disposed", "session-changed"] as const)(
-    "after close (%s) a late rights or user signal writes nothing: no request, no token renewal, no requirement, the epoch unchanged (І8)",
+    "after close (%s) a late rights or user signal writes nothing: no request, no token renewal, no requirement, the epoch unchanged",
     async (reason) => {
       const h = await open(keysView(key(1)))
       const refresh = vi.spyOn(h.transport, "refreshTokens")

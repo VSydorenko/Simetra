@@ -177,10 +177,10 @@ describe("grantRole / revokeRole", () => {
   })
 })
 
-// І5: призначення ролей — лише командами. Текстова перевірка: жодне джерело
+// Призначення ролей — лише командами. Текстова перевірка: жодне джерело
 // скриптів (не тести) не називає таблиці призначень, тож `INSERT` у неї
 // з `scripts/` не пройде.
-describe("І5: no SQL over the role assignment tables in scripts", () => {
+describe("no SQL over the role assignment tables in scripts", () => {
   const packageRoot = join(import.meta.dirname, "../..")
   const roots = [
     join(packageRoot, "scripts"),

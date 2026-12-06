@@ -93,7 +93,7 @@ export interface RightsRequirement extends RequirementBase {
   readonly kind: "rights-unconfirmed"
   readonly attempt: number
   /**
-   * Сигнал каналу користувача (Р-B62-8): старт польоту `rights`, що виконує
+   * Сигнал каналу користувача (спека ядра §5.2): старт польоту `rights`, що виконує
    * вимогу, поновлює токени каналів і знімає позначку ({@link takeRefresh}).
    */
   readonly refreshTokens?: true
@@ -819,7 +819,7 @@ export function addRequirement(
     } else if (stands.kind === "rights-unconfirmed") {
       // Нова постановка — повний бюджет нової, а строк — раніший із двох:
       // під потоком сигналів прав строк нової вимоги відсував би читання
-      // знімка (Р-B62-7). Осідання кореня має `due = now`, тож бере його.
+      // знімка (спека ядра §5.2, злиття вимоги). Осідання кореня має `due = now`, тож бере його.
       const dues = [stands.due, requirement.due].filter(
         (due): due is number => due !== undefined
       )
@@ -865,8 +865,8 @@ export function liftWithAttempt(state: TargetState): TargetState {
 }
 
 /**
- * Старт польоту `rights` узяв позначку поновлення токенів вимоги знімка
- * (Р-B62-8): вимога лишається, позначки немає. Без позначки — той самий запис.
+ * Старт польоту `rights` узяв позначку поновлення токенів вимоги знімка:
+ * вимога лишається, позначки немає. Без позначки — той самий запис.
  */
 export function takeRefresh(state: TargetState): TargetState {
   const stands = requirementOf(state, "rights-unconfirmed")
