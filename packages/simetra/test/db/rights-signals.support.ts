@@ -290,7 +290,7 @@ export function defineRightsSignalCases(options: {
       expect(await signals(statement)).toEqual(expected())
     })
 
-    // Т1: контейнер — суб'єктам призначень рівня контейнера, раз на
+    // Контейнер прав (П4-B §8.2): суб'єктам призначень рівня контейнера, раз на
     // користувача за оператор, хоч би скільки контейнерів він зачепив.
     it("deleting several containers in one statement signals each assigned user once", async () => {
       expect(

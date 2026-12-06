@@ -55,7 +55,7 @@ export interface RightsSignalInput {
 
 /**
  * Чому таблиця фактів тригера сигналу прав не має: `verbatimFunction` — її
- * читає лише дослівна функція (Т2); `adoptedOnly` — форма відома, але її
+ * читає лише дослівна функція (П4-B §8.6 «Факти дослівних функцій»); `adoptedOnly` — форма відома, але її
  * факти доходять до прав лише через прийняті джерела (контейнер без
  * довідників прав моделі). Факти обох класів свіжіють за строком знімка прав
  * клієнта (П4-B §8.2, §8.4: `rightsAt + I`), межа — `I` плюс одне читання;
@@ -298,7 +298,7 @@ function shapesOf(table: ObjectTable, input: RightsSignalInput): Shape[] {
 }
 
 /**
- * Контейнер прав (Т1): права дають призначення рівня контейнера моделі, тож
+ * Контейнер прав (П4-B §8.2): права дають призначення рівня контейнера моделі, тож
  * поява й зникнення рядка контейнера чи зміна його носія скоупу змінюють
  * права їхніх суб'єктів. Прийняті джерела призначень сигналу не мають
  * (§4.7, межа `adoptedFacts`).
@@ -401,9 +401,10 @@ export function buildRightsSignalUnits(
     const { table } = source
     const shapes = shapesOf(table, input)
     if (shapes.length === 0) {
-      // Т2: чий факт змінився, знає лише тіло дослівної функції — свіжість
-      // за строком знімка прав (`I`, див. `RightsSignalExemptReason`); Т3:
-      // невідома форма генерованого читання — помилка.
+      // Чий факт змінився, знає лише тіло дослівної функції — свіжість
+      // за строком знімка прав (`I`, див. `RightsSignalExemptReason`);
+      // невідома форма генерованого читання — помилка
+      // `rights.signal-source-unknown` (П4-B §8.2).
       if (source.verbatimOnly)
         exempt.push({ table: nameOf(table), reason: "verbatimFunction" })
       else unknown.push({ table: nameOf(table), facts: source.facts })

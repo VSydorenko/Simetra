@@ -191,7 +191,7 @@ describe("rights signal triggers: the set of tables", () => {
     ])
   })
 
-  // Т2 (умови архітекторки): таблиця, яку з фактів читає лише дослівна
+  // П4-B §8.6 «Факти дослівних функцій»: таблиця, яку з фактів читає лише дослівна
   // функція, — джерело знімка актора з тригером знімка, але без тригера
   // сигналу прав; ознаку дає справжній аналіз, а не підставлений прапорець.
   it("keeps the actor snapshot trigger on a verbatim-only table and gives it no rights signal trigger", () => {
@@ -224,7 +224,7 @@ describe("rights signal triggers: the set of tables", () => {
     }
   })
 
-  // Т2/`adoptedOnly`: контейнер, чиї призначення є лише в прийнятому джерелі,
+  // П4-B §8.6 «Факти прийнятих джерел прав», `adoptedOnly`: контейнер, чиї призначення є лише в прийнятому джерелі,
   // — форма відома, а каналу немає.
   it("names a container whose assignments are only adopted adoptedOnly", async () => {
     const result = await compileRights(polymorphicGrantsDomain())
@@ -285,7 +285,7 @@ describe("rights signal triggers: the set of tables", () => {
     for (const table of adopted) expect(tables, table).not.toContain(table)
   })
 
-  // Т3: факт, який генерований код читає з таблиці невідомої форми, — помилка.
+  // П4-B §8.2, `rights.signal-source-unknown`: факт, який генерований код читає з таблиці невідомої форми, — помилка.
   it("reports a facts table of an unknown shape instead of skipping it", () => {
     const analysis = sourcesOf(sources)
     const zone = analysis.sources.find(
@@ -544,7 +544,7 @@ describe("rights signal triggers: channels", () => {
     })
   })
 
-  // Т1: поява, зникнення чи зміна носія скоупу контейнера — суб'єктам
+  // Контейнер прав (П4-B §8.2): поява, зникнення чи зміна носія скоупу контейнера — суб'єктам
   // призначень рівня контейнера на ньому, одним оператором.
   it("a rights container signals the subjects of container-level assignments on changed containers", () => {
     const changed: Record<Op, string> = {
