@@ -5797,7 +5797,6 @@ describe("core model", () => {
       }
       assertEvaluated(o2Checks, "the write property")
       assertO3Evaluated(o3Checks, "the write property")
-      console.log(idleChecks, o2Checks, o3Checks, JSON.stringify(writeCounters))
       expect(idleChecks, "no step in an idle window (write)").toBeGreaterThan(0)
       // Ж1–Ж2 судили свої стани: поле, рівне базі, і повтор версійного шляху.
       expect(
