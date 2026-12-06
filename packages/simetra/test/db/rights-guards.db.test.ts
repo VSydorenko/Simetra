@@ -17,6 +17,7 @@ import {
   GLOBAL_RIGHTS_ADMIN_ID,
   GLOBAL_RIGHTS_ONLY_ID,
   GLOBAL_USERS_READER_ID,
+  ORG_ASSIGNMENTS_FILE,
   ORG_ADMIN_ID,
   ORG_CAPPED_ID,
   ORG_CAPPED_PAIR_ID,
@@ -227,7 +228,11 @@ describe("rights administration guards", () => {
         adminRoles(),
         globalRightsAdmins(),
         cappedRoles(),
-        profileLayer()
+        profileLayer(),
+        // Без автонумерації: кейси переносять призначення між скоупами, а номер
+        // унікальний у межах скоупу — перенесене призначення зіткнулося б з
+        // номером призначення нового скоупу. Нумерацію ці кейси не судять.
+        { [ORG_ASSIGNMENTS_FILE]: { numbering: { autonumber: false } } }
       )
     )
     expect(result.diagnostics).toEqual([])
