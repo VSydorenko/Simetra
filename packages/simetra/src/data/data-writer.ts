@@ -20,8 +20,10 @@ export interface DataWriter {
    * until the answer and has the state `pending`; `settled` resolves when
    * the attempt settles and never rejects. Throws synchronously, before the
    * transport, only for a caller error: `TypeError` for a name outside the
-   * catalog or for `baseValues` that do not cover every field of `values`,
-   * `DataError` `data.version-required`. A refusal by the write
+   * catalog, for the key or the version of the row in `values`, for an
+   * attribute the catalog does not let `update` write, or for `baseValues`
+   * that do not cover every field of `values`, `DataError`
+   * `data.version-required`. A refusal by the write
    * state settles failed with its `DataError`, without the transport and
    * with the journal unchanged: `data.journal-full`. An update of a key
    * whose attempt is in flight waits in the key queue and starts once that
@@ -54,9 +56,10 @@ export interface DataWriter {
     options: UpdateOptions
   ): Mutation
   /**
-   * Creates one row. The client gives its id (`crypto.randomUUID`); a scope
-   * kind root takes none — the server generates it, and the host learns it
-   * from the row `settled` resolves with. The values go as given: `create`
+   * Creates one row. The writer generates its id (`crypto.randomUUID`);
+   * `values` never carry the key. A scope kind root takes no id — the
+   * server generates it. The host learns the id from the row `settled`
+   * resolves with. The values go as given: `create`
    * fills none (a missing field gets the column default; `defaults` gives
    * the initial values of a form). The row shows nowhere until the answer;
    * `settled` resolves `{ ok: true }` only from the server's answer to its own
@@ -70,8 +73,11 @@ export interface DataWriter {
    * re-read. A refusal
    * leaves the mutation in the journal with its state and actions. Throws
    * synchronously only for a caller error: `TypeError` for a name outside the
-   * catalog or for `creatorMember` on an object that is not a scope root with
-   * a creator; `data.journal-full` settles failed without the transport.
+   * catalog, for the key or the version of the row in `values` or in
+   * `creatorMember`, for an attribute the catalog does not let `create`
+   * write in either, or for `creatorMember` on an object that is not a
+   * scope root with a creator;
+   * `data.journal-full` settles failed without the transport.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**

@@ -1,7 +1,9 @@
 import {
   LIMIT_REASONS,
   operationToWire,
+  headerWriteFields,
   sectionLineFields,
+  type CatalogEntry,
   type CatalogIndex,
   type CommandError,
   type Operation,
@@ -152,14 +154,17 @@ export interface Overlay {
     options: UpdateOptions
   ): Mutation
   /**
-   * Starts a `create` with the `await` policy (P4-B spec §7.1): the client
-   * gives the id (`crypto.randomUUID`), except for a scope kind root, whose id
-   * T3 generates; the values go as given, `create` fills none. The confirmed
+   * Starts a `create` with the `await` policy (P4-B spec §7.1): the writer
+   * generates the id (`crypto.randomUUID`) and `values` never carry the key,
+   * except for a scope kind root, whose id T3 generates; the values go as
+   * given, `create` fills none. The confirmed
    * row of the answer becomes, once and first, part of every live `full` and
    * `window` view of the object whose filter accepts it — unless its pair was
    * purged or denied since the start of the attempt. Throws synchronously
-   * only for a caller error: `TypeError` for a name outside the catalog or
-   * for `creatorMember` on an entry without `creatorMembership`.
+   * only for a caller error: `TypeError` for a name outside the catalog, for
+   * the key or the version of the row in `values` or in `creatorMember`, for
+   * an attribute without the insert grant in either, or for `creatorMember`
+   * on an entry without `creatorMembership`.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
@@ -2062,6 +2067,29 @@ export function createOverlay(deps: {
       .reverse()
 
   /**
+   * Caller errors of the header `values` of `create` and `update` and of the
+   * `creatorMember` record: a name outside the fields the operation writes
+   * (`headerWriteFields`) — the key, the version or an attribute without the
+   * grant.
+   */
+  function refuseUnwritable(
+    action: "create" | "update",
+    entry: CatalogEntry,
+    values: Values
+  ): void {
+    // Той самий перелік судить T3 (`operationFits` через `objectColumns`):
+    // поле поза ним пішло б на дріт, і T3 відмовив би `stale-client` —
+    // хибно, бо каталоги збігаються. Гранти — статичні колонки ролі команд
+    // (однакові для всіх користувачів; право судить сервер), тож це помилка
+    // викликача, а не відмова права.
+    const writes = new Set(headerWriteFields(entry, action).map((f) => f.name))
+    if (!Object.keys(values).every((name) => writes.has(name)))
+      throw new TypeError(
+        `${action}: values name a field the ${action} does not write (the key, the version or an attribute without the grant)`
+      )
+  }
+
+  /**
    * A line delta of a tabular section (§7.1 «Дельта рядка»): a mutation of
    * the owner key through the one admission shell of the journal. Caller
    * errors throw before the journal and the transport.
@@ -2187,6 +2215,7 @@ export function createOverlay(deps: {
       })
       if (!mapped.ok && "unknown" in mapped)
         throw new TypeError(`update: ${object} has no such attribute`)
+      refuseUnwritable("update", o.entry, values)
       const baseValues = (options as Partial<UpdateOptions>).baseValues
       const based = baseValues !== undefined
       // Поле без клітинки не звірити й не покласти в `expectedValues`: така
@@ -2256,7 +2285,7 @@ export function createOverlay(deps: {
         throw new TypeError(
           `create: ${object} takes no creatorMember (not a scope root with a creator)`
         )
-      // Id дає клієнт; у кореня — лише ключ слота журналу, на дріт не йде.
+      // Id генерує writer; у кореня — лише ключ слота журналу, на дріт не йде.
       const key = crypto.randomUUID()
       const mapped = operationToWire(index, {
         action: "create",
@@ -2267,6 +2296,15 @@ export function createOverlay(deps: {
       })
       if (!mapped.ok && "unknown" in mapped)
         throw new TypeError(`create: ${object} has no such attribute`)
+      refuseUnwritable("create", o.entry, values)
+      // Запис членства творця T3 звіряє з грантом вставки довідника членства
+      // так само, як `values` (`operationFits`): те саме правило.
+      const membership =
+        o.entry.creatorMembership === undefined
+          ? undefined
+          : index.byId.get(o.entry.creatorMembership)
+      if (creatorMember !== undefined && membership !== undefined)
+        refuseUnwritable("create", membership, creatorMember)
       const sent = Object.freeze({ ...values })
       const admitted = judge(object, key, { fresh: sent })
       const refusal = refusedNew(admitted)

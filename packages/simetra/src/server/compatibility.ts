@@ -113,6 +113,8 @@ function operationFits(
   op: WireOperation
 ): boolean {
   if (op.action !== "create" && op.action !== "update") return true
+  // Переліки шапки й членства — колонки `headerWriteFields` (T0): той самий
+  // перелік, за яким T4 відмовляє полю `TypeError` до транспорту.
   const header = new Set(
     op.action === "create" ? columns.insert : columns.update
   )
