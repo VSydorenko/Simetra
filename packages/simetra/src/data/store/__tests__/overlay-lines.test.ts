@@ -109,15 +109,18 @@ const shownLines = (section: ViewHandle) =>
   section.getSnapshot().section?.lines.map((l) => l.values)
 const version = (h: CoreHarness) => h.fake.row(TASK, K)!.version
 
-/** Записує в сховище поточну шапку сервера, як її приніс би чужий read. */
+/** Записує в сховище поточну шапку сервера, як її приносить перечитування приймача. */
 const headerFromServer = (h: Owner) =>
   h.core.commit(
     (w) =>
-      w.writeBack(
+      w.apply(
         TASK,
-        [{ ...h.fake.row(TASK, K)!, versionEpoch: EPOCH }],
-        EPOCH,
-        h.core.readEpoch()
+        {
+          rows: [{ ...h.fake.row(TASK, K)!, versionEpoch: EPOCH }],
+          absent: [],
+        },
+        coreInternals(h.core).epochs.next(),
+        EPOCH
       ),
     h.core.token()
   )
