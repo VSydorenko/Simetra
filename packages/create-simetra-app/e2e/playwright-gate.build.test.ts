@@ -1,7 +1,11 @@
 // Захист від хибно-зеленого (`playwright-gate.mjs`): `skipped`, `flaky`,
 // перервано й нуль тестів червоніють; чистий звіт проходить.
 import { describe, expect, it } from "vitest"
-import { checkReport } from "./playwright-gate.mjs"
+import {
+  ACCEPTANCE_MIN_TESTS,
+  REQUIRED_SPECS,
+  checkReport,
+} from "./playwright-gate.mjs"
 
 const report = (...statuses: Array<[string, string]>) => ({
   suites: [
@@ -62,5 +66,79 @@ describe("playwright-gate", () => {
       suites: [{ suites: [report(["deep", "skipped"]).suites[0]] }],
     }
     expect(checkReport(nested)).toEqual(["skipped: deep"])
+  })
+
+  // Р-E2E263-13: гейт вимагає тестів приймання
+  describe("required specs", () => {
+    const spec = (file: string, status = "expected") => ({
+      title: `t-${file}`,
+      file,
+      tests: [{ status, results: [{ status: "passed" }] }],
+    })
+    const acceptance = (n: number, status = "expected") =>
+      Array.from({ length: n }, () => spec("acceptance.spec.ts", status))
+    const reportOf = (...specs: Array<ReturnType<typeof spec>>) => ({
+      suites: [{ specs }],
+    })
+
+    it("requires acceptance.spec.ts with the scenario count", () => {
+      expect(REQUIRED_SPECS).toEqual([
+        { file: "acceptance.spec.ts", minTests: ACCEPTANCE_MIN_TESTS },
+      ])
+      expect(ACCEPTANCE_MIN_TESTS).toBe(3)
+    })
+
+    it("passes when the file carries every scenario", () => {
+      const report = reportOf(spec("ssr.spec.ts"), ...acceptance(3))
+      expect(checkReport(report, REQUIRED_SPECS)).toEqual([])
+    })
+
+    it("fails when the file is missing (renamed)", () => {
+      const report = reportOf(spec("ssr.spec.ts"), spec("accept.spec.ts"))
+      expect(checkReport(report, REQUIRED_SPECS)).toEqual([
+        "required spec acceptance.spec.ts has 0 passed test(s), needs 3",
+      ])
+    })
+
+    it("fails when a scenario is missing", () => {
+      expect(checkReport(reportOf(...acceptance(2)), REQUIRED_SPECS)).toEqual([
+        "required spec acceptance.spec.ts has 2 passed test(s), needs 3",
+      ])
+    })
+
+    it("fails when the file is skipped, reporting the skips too", () => {
+      const problems = checkReport(
+        reportOf(spec("ssr.spec.ts"), ...acceptance(3, "skipped")),
+        REQUIRED_SPECS
+      )
+      expect(problems).toContain("skipped: t-acceptance.spec.ts")
+      expect(problems).toContain(
+        "required spec acceptance.spec.ts has 0 passed test(s), needs 3"
+      )
+    })
+
+    it("takes the file from the enclosing suite and a nested path", () => {
+      const report = {
+        suites: [
+          {
+            file: "e2e/acceptance.spec.ts",
+            suites: [
+              {
+                specs: acceptance(3).map(({ file: _file, ...rest }) => rest),
+              },
+            ],
+          },
+        ],
+      }
+      // Файл лише на верхньому наборі: вкладений `describe` його не повторює
+      expect(checkReport(report, REQUIRED_SPECS)).toEqual([])
+    })
+
+    it("does not accept a file whose name only ends the same way", () => {
+      const report = reportOf(
+        ...Array.from({ length: 3 }, () => spec("my-acceptance.spec.ts"))
+      )
+      expect(checkReport(report, REQUIRED_SPECS)).toHaveLength(1)
+    })
   })
 })

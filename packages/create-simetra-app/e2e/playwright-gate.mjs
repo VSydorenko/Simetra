@@ -4,22 +4,39 @@
 import { readFileSync, realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
-/** Усі тести звіту: статус тесту й статуси спроб. */
-function* tests(suite) {
+/**
+ * Скільки тестів має мати специфікація приймання: по одному на сценарій
+ * (а) зміну, (б) вихід, (в) відкликання (Р-E2E263-13). Змінюється разом із
+ * `acceptance.spec.ts`.
+ */
+export const ACCEPTANCE_MIN_TESTS = 3
+
+/**
+ * Обов'язкові специфікації прогону: файл відносно `testDir` і мінімум тестів,
+ * що пройшли. Перейменований, порожній чи пропущений файл — відмова гейту.
+ */
+export const REQUIRED_SPECS = [
+  { file: "acceptance.spec.ts", minTests: ACCEPTANCE_MIN_TESTS },
+]
+
+/** Усі тести звіту: файл, статус тесту й статуси спроб. */
+function* tests(suite, inherited = "") {
+  const own = suite.file ?? inherited
   for (const spec of suite.specs ?? []) {
     for (const test of spec.tests ?? []) {
       yield {
+        file: spec.file ?? own,
         title: spec.title,
         status: test.status,
         results: test.results ?? [],
       }
     }
   }
-  for (const child of suite.suites ?? []) yield* tests(child)
+  for (const child of suite.suites ?? []) yield* tests(child, own)
 }
 
 /** Причини відмови; порожній масив — звіт чистий. */
-export function checkReport(report) {
+export function checkReport(report, required = []) {
   const found = []
   for (const suite of report.suites ?? []) found.push(...tests(suite))
   const problems = []
@@ -28,6 +45,18 @@ export function checkReport(report) {
     if (status !== "expected") problems.push(`${status}: ${title}`)
     else if (results.some((r) => r.status === "interrupted"))
       problems.push(`interrupted: ${title}`)
+  }
+  for (const { file, minTests } of required) {
+    // Лише тести, що пройшли: пропущений чи впалий не доводить сценарій
+    const passed = found.filter(
+      (t) =>
+        t.status === "expected" &&
+        (t.file === file || t.file.endsWith(`/${file}`))
+    ).length
+    if (passed < minTests)
+      problems.push(
+        `required spec ${file} has ${passed} passed test(s), needs ${minTests}`
+      )
   }
   if ((report.errors ?? []).length > 0)
     problems.push(`the report carries ${report.errors.length} error(s)`)
@@ -55,7 +84,7 @@ if (invokedAsCommand()) {
     console.error(`playwright-gate: cannot read ${path}: ${error.message}`)
     process.exit(1)
   }
-  const problems = checkReport(report)
+  const problems = checkReport(report, REQUIRED_SPECS)
   if (problems.length > 0) {
     for (const p of problems) console.error(`playwright-gate: ${p}`)
     process.exit(1)
