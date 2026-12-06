@@ -2499,11 +2499,15 @@ describe("reverseGenerate", () => {
       })),
     })
     const without = await reverseGenerate(catalog, options(kept))
-    // Кожен тригер довідника, який рендерить тека: усі три гучні
+    // Кожен тригер довідника, який рендерить тека (механіка, ключ і нумерація): усі гучні
     expect(errors(without).map((d) => [d.code, d.file])).toEqual(
       [
         "currency__currency_simetra_key",
         "currency__currency_simetra_key_after",
+        "currency__currency_simetra_number",
+        "currency__currency_simetra_number_registry",
+        "currency__currency_simetra_number_registry_truncate",
+        "currency__currency_simetra_number_registry_update",
         "currency__currency_simetra_touch",
       ].flatMap((name) => [
         ["sql.kind-table-verbatim", `sql/app/${name}.sql`],
