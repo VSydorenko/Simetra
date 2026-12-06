@@ -298,4 +298,50 @@ describe("numbering with the rights functions", () => {
       }
     )
   })
+  // І1: ролі профілю не мають жодного привілею на службові таблиці й
+  // `EXECUTE` функцій обслуговування: їх кличе лише власник. Перевіряються
+  // і каталог привілеїв за кожним типом, і сам виклик під роллю.
+  describe.each([
+    ["command", PLATFORM_ROLES.command],
+    ["request", PROVIDER_API_ROLES[testProvider()].user],
+    ["anonymous", PROVIDER_API_ROLES[testProvider()].anonymous],
+  ] as const)("I1: the %s role and the maintenance of numbering", (_, role) => {
+    it.each(["simetra.number_counters", "simetra.numbers"])(
+      "has no privilege on %s",
+      async (table) => {
+        const { rows } = await tx.client().query<{ privilege: string }>(
+          `SELECT p AS privilege FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS p
+           WHERE has_table_privilege($1, $2, p)`,
+          [role, table]
+        )
+        expect(rows).toEqual([])
+      }
+    )
+
+    it.each([
+      ["simetra.number_counter_reseed(uuid, uuid)", "(gen_random_uuid())"],
+      ["simetra.numbers_verify(uuid)", "(NULL)"],
+      ["simetra.numbers_rebuild(uuid)", "(gen_random_uuid())"],
+    ])("cannot execute %s", async (signature, args) => {
+      const client = tx.client()
+      expect(
+        (
+          await client.query<{ ok: boolean }>(
+            "SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok",
+            [role, signature]
+          )
+        ).rows[0]!.ok
+      ).toBe(false)
+      await client.query("SAVEPOINT roles")
+      try {
+        await client.query(`SET LOCAL ROLE ${role}`)
+        const name = signature.slice(0, signature.indexOf("("))
+        expect(
+          await attempt(client, `SELECT * FROM ${name}${args}`)
+        ).toMatchObject({ code: "42501" })
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT roles")
+      }
+    })
+  })
 })
