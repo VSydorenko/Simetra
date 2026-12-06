@@ -717,6 +717,7 @@ export function checkIdentity(
       diagnostics
     )
     checkDimensionTypes(object, diagnostics)
+    checkResources(object, diagnostics)
     resolveMembershipUser(object, references)
     resolveCustomActionRequires(object, references)
     resolveCustomActionReferences(object, objectsByName, references)
@@ -1220,6 +1221,25 @@ function checkDimensionTypes(object: ParsedObject, diagnostics: Diagnostic[]) {
       )
     )
   })
+}
+
+/**
+ * Регістр накопичення без ресурсу не має сенсу (спека «Регістри» §5.1, як у
+ * 1С): підсумовувати нічого, а генератор підсумків дав би порожні `SET`,
+ * `HAVING` і `CASE`. Регістр накопичення — за реєстром видів (ресурси
+ * додаються), не за ім'ям виду.
+ */
+function checkResources(object: ParsedObject, diagnostics: Diagnostic[]) {
+  const keys = KIND_REGISTRY[object.kind].registerKeys?.(object.data)
+  if (keys?.additiveResources !== true) return
+  const { name, resources } = object.data as {
+    name: string
+    resources?: unknown[]
+  }
+  if ((resources ?? []).length > 0) return
+  diagnostics.push(
+    diagnostic("register.no-resources", object.file, "/resources", { name })
+  )
 }
 
 /** Елемент усередині об'єкта, на який можна послатися у виразі за іменем. */

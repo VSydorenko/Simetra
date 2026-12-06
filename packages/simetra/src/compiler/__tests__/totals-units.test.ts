@@ -698,6 +698,29 @@ describe("stage 2: register dimension types", () => {
   )
 })
 
+describe("stage 2: an accumulation register has resources", () => {
+  it.each([
+    ["an empty list", (data: Record<string, unknown>) => (data.resources = [])],
+    ["no field", (data: Record<string, unknown>) => delete data.resources],
+  ])("%s of resources is an error", async (_, strip) => {
+    const files = registersK4()
+    const file = "accumulation-registers/Sales/Sales.meta.json"
+    const sales = JSON.parse(files.get(file)!) as Record<string, unknown>
+    strip(sales)
+    files.set(file, JSON.stringify(sales))
+    const result = await compile(files)
+    expect(
+      diagnosticBrief(result.diagnostics, ["register.no-resources"])
+    ).toEqual([
+      { code: "register.no-resources", file, params: { name: "Sales" } },
+    ])
+    expect(
+      result.diagnostics.find((d) => d.code === "register.no-resources")
+        ?.pointer
+    ).toBe("/resources")
+  })
+})
+
 describe("derived functions: totals names are reserved", () => {
   it("a verbatim function named like the trigger or the key code collides", async () => {
     const files = registersK4()

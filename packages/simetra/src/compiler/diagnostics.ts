@@ -245,6 +245,7 @@ export const COMPILER_RULES = [
   "catalog.owner-kind",
   "register.recorder-kind",
   "register.dimension-json",
+  "register.no-resources",
   "posting.register-kind",
   "posting.register-independent",
   "posting.register-undeclared",

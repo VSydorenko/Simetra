@@ -3801,6 +3801,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Вимір — частина ключа підсумків: jsonb під UNIQUE зливає 1.0 і 1.00, а його текст їх розрізняє, тож код зачепленого ключа розщепив би один ключ. Візьміть скалярний тип чи посилання.",
     },
   },
+  "register.no-resources": {
+    en: (p) => `Accumulation register "${p.name}" has no resources`,
+    uk: (p) => `Регістр накопичення "${p.name}" не має ресурсів`,
+    hint: {
+      en: "An accumulation register accumulates its resources: without one it has nothing to sum, and its totals and turnovers have no values. Add a resource of type Integer or Numeric.",
+      uk: "Регістр накопичення накопичує ресурси: без жодного йому нічого підсумовувати, а підсумки й обороти не мають значень. Додайте ресурс типу Integer чи Numeric.",
+    },
+  },
   "posting.register-kind": {
     en: (p) => `${p.kind} "${p.name}" is not a register`,
     uk: (p) => `${p.kind} "${p.name}" не є регістром`,
