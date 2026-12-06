@@ -7,7 +7,7 @@ import {
 } from "../../../model/runtime/__tests__/entries"
 import { coreInternals, type CoreSession } from "../core"
 import type { FakeSource } from "../testing/fake-source"
-import type { ServerRow, ViewSpec } from "../types"
+import type { CoreLimits, ServerRow, ViewSpec } from "../types"
 import {
   ORG,
   S,
@@ -2093,7 +2093,8 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
    */
   async function opened(
     taskEntry: CatalogEntry = taskR,
-    extra: readonly CatalogEntry[] = []
+    extra: readonly CatalogEntry[] = [],
+    limits?: Partial<CoreLimits>
   ) {
     const port: { hold: boolean; release: () => void } = {
       hold: false,
@@ -2102,6 +2103,7 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     const h = setup({
       rightsSnapshot: true,
       objects: [taskEntry, orgRoot, ...extra],
+      ...(limits === undefined ? {} : { limits }),
       // Власний запис фейк відповідає лише з епохою версій.
       epoch: "e".repeat(64),
       server: (fake): ServerPort => ({
@@ -2350,6 +2352,52 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     await settle()
     expect(rowsOf(h.core).get(key(4))).toBeUndefined()
     expect(view.getSnapshot().rows).toEqual([])
+  })
+
+  // #604: гарантія зняття не тримається на надгробку пари, який можна
+  // витіснити, — пари R, заборонені на `known`, судить бар'єр зняття.
+  it("(б) a read of R started in the window writes nothing after the known lift even once the pair tombstones are evicted", async () => {
+    const h = await opened(taskR, [], { tombstonesMax: 1 })
+    h.fake.holdRights = true
+    const r = await createRoot(h)
+    const { view, held } = await heldInWindow(h, 3, r)
+    h.fake.releaseRights()
+    await settle()
+    expect(orgsOf(h.core).get(r)).toBeUndefined()
+    // Надгробки ключів іншого об'єкта витісняють надгробки пар R; `purge`
+    // ключів самого об'єкта задач відкинув би старше читання своєю позначкою.
+    for (const other of [key(8), key(9)])
+      h.core.commit((w) => w.purge(ORG, { keys: [other] }), h.core.token())
+    held.answer(held.issuedAt)
+    await settle()
+    expect(rowsOf(h.core).get(key(3))).toBeUndefined()
+    expect(view.getSnapshot().rows).toEqual([])
+  })
+
+  // #604: підлога об'єкта знову відкритої пари (`buryObject`) не судить пар R,
+  // як і `denies`: власний рядок кореня, чия спроба стартувала до двох замін.
+  it("the own row lands though a snapshot reopened a pair of the root object while run was in flight", async () => {
+    const h = await opened()
+    h.port.hold = true
+    const created = h.core.create(ORG, {}).settled
+    await settle()
+    // Пару T заборонено, потім знову відкрито списком: R немає в жодному.
+    grant(h.fake, scopes(S))
+    h.core.requestRights()
+    await settle()
+    grant(h.fake, scopes(S, T))
+    h.core.requestRights()
+    await settle()
+    expect(h.core.rights()?.snapshot).toEqual(scopes(S, T))
+    // Вимога знімка після осідання чекає: інакше `known` зняв би виняток.
+    h.fake.holdRights = true
+    h.port.release()
+    const result = await created
+    await settle()
+    expect(result.ok).toBe(true)
+    const row = (result as { rows: readonly (ServerRow | undefined)[] }).rows[0]
+    expect(row).toBeDefined()
+    expect(orgsOf(h.core).get(row!.key)).toBeDefined()
   })
 
   // Пара R, яку знімок дозволяє й без R (`publicRead`), на незавантаженій
