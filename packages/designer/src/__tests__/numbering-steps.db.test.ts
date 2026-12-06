@@ -10,6 +10,7 @@ import { invoke } from "../tools/invoke"
 import type { InvokeOptions, ToolResult } from "../tools/types"
 import {
   acceptDebt,
+  attribute,
   catalog,
   document,
   metaFiles,
@@ -370,6 +371,65 @@ describe("numbering steps of the apply plan", () => {
       await writeMetadata(dir, item("Alpha", ALPHA))
       await committed(dir, url, await planned(dir, url))
       expect(await nextCode(url, "alpha")).toBe("000000003")
+    })
+  })
+
+  // Крок заповнення двигуна (платформна спека §6.6) іде з увімкненими
+  // тригерами платформи й узяв би номери з не засіяного лічильника: відмова
+  // охоплює й незмінну таблицю, чий спільний нумератор отримує нового члена
+  it("the plan refuses the fill of a NULL column on the unchanged table of a shared numerator that gets a new member", async () => {
+    await inTarget(EMPTY, scope, async (url) => {
+      const dir = await newProject()
+      const note = (extra: Record<string, unknown> = {}) => ({
+        attributes: [
+          attribute("note", {
+            id: uuid(9610),
+            type: "String",
+            length: 20,
+            ...extra,
+          }),
+        ],
+      })
+      await writeMetadata(dir, {
+        ...item("Alpha", ALPHA, { ...useShared, ...note() }),
+        ...item("Beta", BETA),
+        ...shared,
+      })
+      await committed(dir, url, await planned(dir, url))
+      await insertItem(url, "alpha", null)
+
+      await writeMetadata(dir, {
+        ...item("Alpha", ALPHA, {
+          ...useShared,
+          ...note({ required: true, defaultValue: "n/a" }),
+        }),
+        ...item("Beta", BETA, useShared),
+        ...shared,
+      })
+      const r = await call("plan", {}, options(dir, url))
+      expect(r.ok).toBe(false)
+      expect(errors(r)).toEqual(["plan.numbering-backfill"])
+      expect(
+        r.diagnostics.find((d) => d.code === "plan.numbering-backfill")?.params
+      ).toMatchObject({ table: "app.alpha", column: "note" })
+      expect(r.written).toBe(false)
+
+      // Окремо: спершу нумерація, потім `NOT NULL` — план є
+      await writeMetadata(dir, {
+        ...item("Alpha", ALPHA, { ...useShared, ...note() }),
+        ...item("Beta", BETA, useShared),
+        ...shared,
+      })
+      await committed(dir, url, await planned(dir, url))
+      await writeMetadata(dir, {
+        ...item("Alpha", ALPHA, {
+          ...useShared,
+          ...note({ required: true, defaultValue: "n/a" }),
+        }),
+        ...item("Beta", BETA, useShared),
+        ...shared,
+      })
+      await committed(dir, url, await planned(dir, url))
     })
   })
 
