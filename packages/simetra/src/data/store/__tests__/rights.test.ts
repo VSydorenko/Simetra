@@ -841,6 +841,14 @@ describe("can", () => {
       at,
       "unknown",
     ],
+    [
+      "дослівний вид: update з рядком any",
+      snap([row({ action: "update" })]),
+      "update",
+      verbatim(),
+      at,
+      "unknown",
+    ],
     ["дослівний вид без рядка дії", snap([]), "update", verbatim(), at, false],
     [
       "read «Користувачів» з рядком any",
@@ -859,6 +867,14 @@ describe("can", () => {
       true,
     ],
     ["скоуплений без скоупу", snap([row()]), "read", scoped(), {}, "unknown"],
+    [
+      "скоуплений зі скоупом null",
+      snap([row()]),
+      "read",
+      scoped(),
+      { scope: null },
+      "unknown",
+    ],
     [
       "publicRead покриває роль",
       snap([], []),
@@ -912,6 +928,14 @@ describe("can", () => {
       unscoped(),
       {},
       true,
+    ],
+    [
+      "нескоуплений: read «Користувачів» з global any",
+      snap([row({ level: "global", scope: null })], []),
+      "read",
+      unscoped({ rights: catalogRights({ readBoundary: ["users"] }) }),
+      {},
+      "unknown",
     ],
     [
       "нескоуплений: everyUser any",
