@@ -937,23 +937,25 @@ export function createOverlay(deps: {
   }
 
   /**
-   * Inside a `commit`: a cancelled line delta that waits for its section
-   * requirement leaves it — lifted before the caller releases the key (the
-   * successor sets its own on the same section); the attempt settles erased
-   * before its `run`, or `ok` without a row after it. `false` — it did not
-   * wait.
+   * Inside a `commit`: a cancelled line delta whose section requirement still
+   * stands leaves it — lifted before the caller releases the key (the
+   * successor sets its own on the same section) and settled as a cancel.
+   * `false` — no requirement stands: its outcome was heard, and the
+   * `commit` of that outcome settles the attempt and releases the key.
    */
   function unwait(attempt: Attempt): boolean {
     if (attempt.lift === undefined) return false
     attempt.lift()
     attempt.lift = undefined
-    attempt.resolve(
-      attempt.ran !== undefined
-        ? { ok: true, rows: [undefined] }
-        : { ok: false, error: new DataError("data.mutation-erased") }
-    )
+    attempt.resolve(cancelled(attempt))
     return true
   }
+
+  /** A cancelled delta: erased before its `run`, `ok` without a row after it. */
+  const cancelled = (attempt: Attempt): MutationResult =>
+    attempt.ran !== undefined
+      ? { ok: true, rows: [undefined] }
+      : { ok: false, error: new DataError("data.mutation-erased") }
 
   /**
    * Inside a `commit`: a mutation erased before its start never starts — it
@@ -1662,17 +1664,22 @@ export function createOverlay(deps: {
    */
   function waitSection(entry: JournalEntry, attempt: Attempt) {
     const { section } = entry.delta!
+    // Наслідок уже знято з вимогою: далі спробу осідає лише його `commit`
+    // (і скасування до нього — теж він).
+    let heard = false
     const lift = deps.confirmSection(
       entry.object,
       entry.key,
       section,
       (outcome) => {
+        heard = true
+        attempt.lift = undefined
         outbox.push(() => sectionSettled(entry, attempt, outcome))
         queueMicrotask(sendQueued)
       }
     )
     if (typeof lift === "function") {
-      attempt.lift = lift
+      if (!heard) attempt.lift = lift
       return
     }
     // Перечитувати нічого: запис уже зафіксовано — осідає одразу.
@@ -1694,10 +1701,10 @@ export function createOverlay(deps: {
     outcome: SectionOutcome
   ) {
     commit(() => {
-      // Вимогу вже знято осіданням, що дало наслідок.
-      attempt.lift = undefined
-      // Скасовано чи стерто після наслідку: осіла там же.
+      // Скасовано після наслідку (вимоги вже не було що знімати): осідання
+      // й ключ — тут. Закриття сюди не доходить: токен сесії недійсний.
       if (!attempt.live || !held(entry, attempt)) {
+        attempt.resolve(cancelled(attempt))
         release(entry, attempt)
         return
       }
