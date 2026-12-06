@@ -335,6 +335,21 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
     }
   }
 
+  function hide(o: ObjectState, keys: readonly Key[]) {
+    const hidden = o.rows.hideKeys(scope, keys)
+    // Вигляд `section` ховає рядки ТЧ лише за позначкою шапки, а шапки в
+    // сховищі може не бути (`disown`): збережені рядки ТЧ прибираємо самі
+    // для кожного ключа, їх дочитує перечитування.
+    for (const key of keys) ops.clearOwner(scope, o, key)
+    for (const key of hidden) rowViews.touch(o.name, key)
+    // ТЧ-підмножини сюди не входять: їх перечитує вигляд за правилом
+    // свіжості (`sectionStale`) — на монтуванні, `preload` і після `commit`.
+    if (hidden.length === 0) return
+    const pending = ctx.hiddenKeys.get(o.name) ?? new Set<Key>()
+    for (const key of hidden) pending.add(key)
+    ctx.hiddenKeys.set(o.name, pending)
+  }
+
   return {
     apply(object, answer, readEpoch, versionEpoch) {
       scope.assert()
@@ -415,26 +430,21 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
         if (result === "skipped" || (created && result === "older"))
           skipped.push(row.key)
         else if (result === "written") rowViews.touch(o.name, row.key)
-        else if (result === "inserted") placeCreated(ctx, scope, o, row)
+        else if (result === "inserted") {
+          placeCreated(ctx, scope, o, row)
+          // Позначка `stale-client` (§10) ховала рядки, що були на її мить;
+          // рядок власного створення, що осів після неї, ховає те саме правило:
+          // слот у складі є, значень немає. Журнал і `settled` рядок усе одно
+          // отримують — запис на сервері підтверджено.
+          if (ctx.isStale(o.name)) hide(o, [row.key])
+        }
       }
       return skipped
     },
 
     hide(object, keys) {
       scope.assert()
-      const o = ctx.objectOf(object)
-      const hidden = o.rows.hideKeys(scope, keys)
-      // Вигляд `section` ховає рядки ТЧ лише за позначкою шапки, а шапки в
-      // сховищі може не бути (`disown`): збережені рядки ТЧ прибираємо самі
-      // для кожного ключа, їх дочитує перечитування.
-      for (const key of keys) ops.clearOwner(scope, o, key)
-      for (const key of hidden) rowViews.touch(o.name, key)
-      // ТЧ-підмножини сюди не входять: їх перечитує вигляд за правилом
-      // свіжості (`sectionStale`) — на монтуванні, `preload` і після `commit`.
-      if (hidden.length === 0) return
-      const pending = ctx.hiddenKeys.get(o.name) ?? new Set<Key>()
-      for (const key of hidden) pending.add(key)
-      ctx.hiddenKeys.set(o.name, pending)
+      hide(ctx.objectOf(object), keys)
     },
 
     hideByHorizon(object, keys) {

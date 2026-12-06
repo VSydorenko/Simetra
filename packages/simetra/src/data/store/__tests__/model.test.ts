@@ -6447,37 +6447,32 @@ describe("the time budget of a property", () => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
-  // Р-ЖМ-8, знайдено в задачі 3, виправлення — задача 13 плану: `run`
-  // власного `create` летить, об'єкт стає `stale-client`, відповідь `ok` кладе новий рядок
-  // першим у живе вікно — зі значеннями, хоча позначка ховає значення всіх
-  // рядків об'єкта (§10). Реплей фіксує червоний: після виправлення ядра
-  // `rejects` зміниться на звичайний прогін.
-  it("shows values of a row an own create placed after stale-client until task 13 of the plan fixes it (Р-ЖМ-8)", async () => {
+  // Р-ЖМ-8, знайдено в задачі 3, виправлено в задачі 13 плану: `run`
+  // власного `create` летить, об'єкт стає `stale-client`, відповідь `ok` кладе
+  // новий рядок першим у живе вікно. Позначка ховає значення всіх рядків
+  // об'єкта (§10), тож і цей рядок — схований слот без значень.
+  it("hides the values of a row an own create placed after stale-client", async () => {
     const steps: Step[] = [
       { t: "sub", v: 11 },
       { t: "answer", pick: 0, how: "ok", at: 0 },
       { t: "own", scope: 0, high: false },
       { t: "stale", org: false },
     ]
-    await expect(
-      modelRun(
-        runModel(
-          steps,
-          false,
-          "full",
-          [],
-          true,
-          true,
-          true,
-          REVALIDATE_MS,
-          false,
-          {
-            beforeWrite: false,
-          }
-        )
+    await modelRun(
+      runModel(
+        steps,
+        false,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        {
+          beforeWrite: false,
+        }
       )
-    ).rejects.toThrow(
-      /drain run 0: view 11 Catalog\.Task\/[0-9a-f-]{36}: values of a stale-client object/
     )
   })
   // Явні кроки: усічені шляхи реплеїв нижче не доводять, що без виправлення
