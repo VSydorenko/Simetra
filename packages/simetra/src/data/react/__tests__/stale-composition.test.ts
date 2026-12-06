@@ -7,6 +7,7 @@ import type { DataRuntime } from "../../runtime/runtime"
 import {
   OBJECTS,
   TASK,
+  isSection,
   key,
   seed,
   settle,
@@ -48,7 +49,7 @@ async function mounted<T>(useIt: () => T) {
     })
   )
   await flush()
-  return { events: serverEvents(runtime), last: () => last! }
+  return { fake, events: serverEvents(runtime), last: () => last! }
 }
 
 describe("staleComposition у хуках", () => {
@@ -72,4 +73,28 @@ describe("staleComposition у хуках", () => {
       expect(h.last().staleComposition).toBe(false)
     }
   )
+
+  // Шапку й ТЧ судить той самий канал, тож розрив знімають разом; щоб
+  // розвести їх, читання ТЧ у хвилі повторного приєднання завершується
+  // збоєм: шапку вже підтверджено, ТЧ — ні, і картка з ТЧ усе ще показує
+  // непідтверджений склад.
+  it("useRow — true, поки склад ТЧ не підтверджено, хоча шапку вже підтверджено", async () => {
+    const h = await mounted(() => ({
+      header: useRow({ object: TASK, id: key(1) }),
+      withLines: useRow({
+        object: TASK,
+        id: key(1),
+        tabularSections: ["lines"],
+      }),
+    }))
+    await act(() => h.events.channelLost(TASK))
+    expect(h.last().withLines.staleComposition).toBe(true)
+    h.fake.hold = isSection
+    await act(() => h.events.channelRejoined(TASK))
+    h.fake.hold = undefined
+    h.fake.take(isSection).fail("command.unavailable")
+    await flush()
+    expect(h.last().header.staleComposition).toBe(false)
+    expect(h.last().withLines.staleComposition).toBe(true)
+  })
 })

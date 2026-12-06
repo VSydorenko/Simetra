@@ -243,6 +243,11 @@ export function serverEvents(runtime: DataRuntime) {
      */
     async channelLost(object: string) {
       const channel = changeTopic(entryOf(object), TEST_SCOPE)
+      // Збій каналу без підписки нічого не робить: тест мовчки перевіряв би
+      // стан без розриву.
+      if (!signals.subscribed().has(channel)) {
+        throw new Error(`channelLost: no subscription to ${channel}`)
+      }
       signals.fail({ kind: "transport", channel })
       await settle()
     },
