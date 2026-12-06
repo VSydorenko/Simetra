@@ -46,6 +46,7 @@ import {
   rightsSignalFunctionName,
   rightsSignalTriggerNames,
 } from "./rights/signal-names"
+import { totalsFunctionName, totalsTriggerNames } from "./totals-names"
 
 export type PlatformTriggerFamily =
   | "mechanics"
@@ -59,6 +60,7 @@ export type PlatformTriggerFamily =
   | "rightsSignals"
   | "storage"
   | "invitations"
+  | "totals"
 
 export interface PlatformTrigger {
   family: PlatformTriggerFamily
@@ -74,6 +76,7 @@ export interface PlatformTrigger {
     | "rightsSignal"
     | "storage"
     | "invitations"
+    | "totals"
   /** Тригер оновлення, платформний лише з умовою змісту таблиці. */
   contentUpdate: boolean
 }
@@ -192,6 +195,11 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     // Існування запрошення (спека запрошень §2): одна функція таблиці членства
     entry("invitations", "invitations", invitationFn, invitation.delete),
     entry("invitations", "invitations", invitationFn, invitation.fill),
+    // Підсумки регістра накопичення (спека «Регістри» §5.1): одна функція
+    // таблиці рухів на три операторні тригери
+    ...totalsTriggerNames(table).map(({ trigger }) =>
+      entry("totals", "totals", totalsFunctionName(table), trigger)
+    ),
   ]
 }
 

@@ -785,6 +785,7 @@ describe("stage 3: physical snapshot", () => {
     })
     expect(stock.indexes.map((i) => i.name)).toEqual([
       "stock_period_recorder_type_recorder_id_idx",
+      "stock_stock_simetra_key_code_period_recorder_type_recorder__idx",
     ])
   })
 

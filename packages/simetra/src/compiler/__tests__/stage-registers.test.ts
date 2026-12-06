@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
 import type { PhysicalSnapshot, PhysicalTable } from "simetra/model"
 import {
-  expectClean,
   attribute,
   catalog,
   document,
@@ -49,7 +48,9 @@ function tableOf(physical: PhysicalSnapshot, name: string): PhysicalTable {
 function indexesOf(table: PhysicalTable) {
   return table.indexes.map((index) => ({
     name: index.name,
-    keys: index.keys.map((key) => ("column" in key ? key.column : "")),
+    keys: index.keys.map((key) =>
+      "column" in key ? key.column : key.expression
+    ),
   }))
 }
 
@@ -155,6 +156,16 @@ describe("stage 3: register keys", () => {
           "recorder_id",
         ],
       },
+      // Код ключа регістра залишків з межею моменту (спека «Регістри» §5.1).
+      {
+        name: "stock_stock_simetra_key_code_period_recorder_type_recorder__idx",
+        keys: [
+          "public.stock_simetra_key_code(org_id, warehouse_id, item_id)",
+          "period",
+          "recorder_type",
+          "recorder_id",
+        ],
+      },
     ])
     expect(column(stock, "warehouse_id").notNull).toBe(true)
     // Необов'язковий вимір може бути NULL: ключ запису зіставляє порожні.
@@ -212,6 +223,10 @@ describe("stage 3: register keys", () => {
     ])
     expect(indexesOf(totals)).toEqual([
       { name: "stock_totals_org_id_item_id_idx", keys: ["org_id", "item_id"] },
+      {
+        name: "stock_totals_stock_simetra_key_code_idx",
+        keys: ["public.stock_simetra_key_code(org_id, warehouse_id, item_id)"],
+      },
     ])
 
     const turnover = await physicalOf(stockFiles({ registerType: "Turnover" }))
@@ -631,71 +646,6 @@ describe("derived table column collisions", () => {
       )
     ).toEqual([
       ["physical.column-duplicate", STOCK, "/resources/0/physicalName"],
-    ])
-  })
-})
-
-describe("balance control", () => {
-  it("balanceControl only for balance registers", async () => {
-    expect(
-      await diagnosticsOf(
-        stockFiles({
-          registerType: "Turnover",
-          balanceControl: { resources: ["qty"] },
-        })
-      )
-    ).toEqual([["register.balance-control-type", STOCK, "/balanceControl"]])
-  })
-
-  it("balanceControl names unknown resource", async () => {
-    expect(
-      await diagnosticsOf(
-        stockFiles({ balanceControl: { resources: ["amount"] } })
-      )
-    ).toEqual([
-      [
-        "register.balance-control-resource",
-        STOCK,
-        "/balanceControl/resources/0",
-      ],
-    ])
-  })
-
-  it("duplicate balance control resource", async () => {
-    expect(
-      await diagnosticsOf(
-        stockFiles({ balanceControl: { resources: ["qty", "qty"] } })
-      )
-    ).toEqual([
-      [
-        "register.balance-control-duplicate",
-        STOCK,
-        "/balanceControl/resources/1",
-      ],
-    ])
-  })
-
-  it("balanceControl over a known resource is in the reference index", async () => {
-    const qty = attribute("qty", { type: "Integer" })
-    const result = await compile(
-      stockFiles({ resources: [qty], balanceControl: { resources: ["qty"] } })
-    )
-    expectClean(result, { allow: ["rights.scope-kind-unread"] })
-    // Каскад перейменування ресурсу знаходить налаштування за індексом.
-    expect(
-      result.model!.references.filter(
-        (r) => r.role === "register.balanceControl"
-      )
-    ).toEqual([
-      {
-        from: {
-          file: STOCK,
-          pointer: "/balanceControl/resources/0",
-          objectId: STOCK_ID,
-        },
-        to: { kind: "Element", id: qty.id },
-        role: "register.balanceControl",
-      },
     ])
   })
 })

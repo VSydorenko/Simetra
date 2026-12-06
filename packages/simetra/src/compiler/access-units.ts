@@ -12,10 +12,10 @@ import {
   quoteIdent,
   tabularParentColumn,
   toSnakeCase,
-  type ApiRolePurpose,
   type AttributeCase,
   type DatabaseProvider,
   type Dml,
+  type GrantPurpose,
   type ObjectTable,
   type PhysicalSnapshot,
   type PublicRead,
@@ -63,6 +63,7 @@ import {
 } from "./rights/public-read"
 import { sha256HexSync } from "./sha256"
 import type { SqlParser } from "./sql/parse"
+import { grantRole } from "./sql/execute-grants"
 import { generatedUnit, type SqlUnit } from "./sql/units"
 import { isDeclaredTable, sqlLiteral } from "./stages/model"
 import {
@@ -462,6 +463,19 @@ function clipUtf8(text: string, limit: number): string {
 }
 
 /**
+ * Ролі, що читають таблицю контракту доступу (`SELECT` у `tableGrants`):
+ * користувач завжди (рядки обмежують політики), ролі `publicRead` — з ним,
+ * роль команд (спека П4 §6.2) — кожну таблицю з RLS. Одне правило й для
+ * `EXECUTE` функцій, які PostgreSQL кличе, коли ці ролі читають чи пишуть
+ * таблицю (функція коду ключа регістра, спека «Регістри» §5.1).
+ */
+export function tableReaders(
+  contract: Pick<AccessContract, "publicRead">
+): GrantPurpose[] {
+  return [...new Set<GrantPurpose>(["user", ...contract.publicRead, "command"])]
+}
+
+/**
  * Гранти таблиці виду (платформна спека §6.7): ACL таблиці належить
  * платформі. `PUBLIC` і кожна роль API спершу втрачають усе — типові привілеї
  * схеми провайдера дають їм і запис, і `TRUNCATE`, а табличний `REVOKE` знімає
@@ -470,17 +484,17 @@ function clipUtf8(text: string, limit: number): string {
  * порядок цього масиву. Кожен оператор — на одного отримувача: так гранти
  * читає extract.
  *
- * Роль команд (спека П4 §6.2) читає кожну таблицю з RLS, а з `command` —
- * ще пише перелічені колонки: окремий оператор на привілей, порожній перелік
- * — без оператора. `REVOKE` їй не потрібен: типових привілеїв провайдера
- * вона не має, а зайве знімає дифф ACL рушія.
+ * Читачі — `tableReaders` контракту; роль команд серед них, а з `command`
+ * вона ще пише перелічені колонки: окремий оператор на привілей, порожній
+ * перелік — без оператора. `REVOKE` їй не потрібен: типових привілеїв
+ * провайдера вона не має, а зайве знімає дифф ACL рушія.
  *
  * `guestColumns` — колонковий `SELECT` гостю (читання опублікованих, Р-B2-5):
  * гість не серед `readers`, тож решта колонок йому закрита.
  */
 export function tableGrants(
   table: QualifiedName,
-  readers: readonly ApiRolePurpose[],
+  readers: readonly GrantPurpose[],
   provider: DatabaseProvider,
   command?: AccessContract["command"],
   guestColumns?: readonly string[]
@@ -496,7 +510,7 @@ export function tableGrants(
       .filter((role): role is string => role !== null)
       .map((role) => `REVOKE ALL ON ${target} FROM ${quoteIdent(role)};`),
     ...readers.flatMap((purpose) => {
-      const role = apiRoles[purpose]
+      const role = grantRole(purpose, provider)
       return role === null
         ? []
         : [`GRANT SELECT ON ${target} TO ${quoteIdent(role)};`]
@@ -506,7 +520,6 @@ export function tableGrants(
       : [
           `GRANT SELECT (${columns(guestColumns)}) ON ${target} TO ${quoteIdent(apiRoles.anonymous)};`,
         ]),
-    `GRANT SELECT ON ${target} TO ${commandRole};`,
     ...(command === undefined
       ? []
       : [
@@ -651,9 +664,7 @@ export function buildAccessUnits(
   return access
     .flatMap((contract) => {
       const { table } = contract
-      const readers = [
-        ...new Set<ApiRolePurpose>(["user", ...contract.publicRead]),
-      ]
+      const readers = tableReaders(contract)
       const names = accessPolicyNames(table)
       const policies: string[] = []
       const publicRead = contract.publicRead.length > 0

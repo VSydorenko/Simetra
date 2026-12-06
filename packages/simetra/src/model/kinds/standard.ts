@@ -120,7 +120,6 @@ export type ReferenceRole =
   /** Реквізит довідника в `membership.user`. */
   | "catalog.membershipUser"
   | "register.recorder"
-  | "register.balanceControl"
   | "document.registerMovement"
   | "posting.register"
   | "posting.registerField"
@@ -768,6 +767,21 @@ export function periodColumn(): StandardColumnDef {
     type: { type: "DateTime" },
     notNull: true,
     title: { uk: "Період", en: "Period" },
+  }
+}
+
+/**
+ * Вид руху регістра залишків: прихід додає ресурс до залишку, витрата —
+ * віднімає; тригер підсумків (T1) бере його з реєстру, а не літералом.
+ */
+export function movementTypeColumn(): StandardColumnDef {
+  return {
+    logicalName: "movementType",
+    physicalName: "movement_type",
+    type: { type: "Text" },
+    notNull: true,
+    check: "movement_type IN ('Receipt', 'Expense')",
+    title: { uk: "Вид руху", en: "Movement type" },
   }
 }
 

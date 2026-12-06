@@ -433,12 +433,16 @@ describe("stage 3: list-order search indexes end with the row key", () => {
           "(org_id, item_id)",
           "(org_id, period)",
           "(org_id, warehouse_id, item_id, period, recorder_type, recorder_id)",
+          "(public.stock_simetra_key_code(org_id, warehouse_id, item_id), period, recorder_type, recorder_id)",
         ],
       },
       {
         name: "totals with an indexed dimension",
         table: "stock_totals",
-        expected: ["(org_id, item_id)"],
+        expected: [
+          "(org_id, item_id)",
+          "(public.stock_simetra_key_code(org_id, warehouse_id, item_id))",
+        ],
       },
     ])("$name", async ({ table, expected }) => {
       const physical = await physicalOf(stockEntries())

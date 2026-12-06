@@ -1178,14 +1178,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Вираз мусить компілюватися через new RegExp(pattern, "u") і не містити іменованих груп, \\p{...}, \\k<...>, \\b та \\B: Postgres читає їх інакше або не знає.',
     },
   },
-  "register.balance-control-type": {
-    en: () => "balanceControl is allowed only on a Balance register",
-    uk: () => "balanceControl дозволений лише для регістра залишків (Balance)",
-    hint: {
-      en: "A Turnover register keeps no balances to control.",
-      uk: "Регістр типу Turnover не веде залишків, тож контролювати нічого.",
-    },
-  },
   "customTable.column-type": {
     en: (p) =>
       `Field "${p.field}" does not fit the column type form (logical type, PgEnum or Raw)`,
@@ -2148,22 +2140,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Qualify the marker as <Kind>.<Name>, for example ${String(p.candidates).split(", ")[0]}.`,
       uk: (p) =>
         `Кваліфікуйте маркер як <Kind>.<Name>, наприклад ${String(p.candidates).split(", ")[0]}.`,
-    },
-  },
-  "register.balance-control-resource": {
-    en: (p) => `Register has no resource "${p.name}"`,
-    uk: (p) => `У регістрі немає ресурсу "${p.name}"`,
-    hint: {
-      en: "balanceControl lists logical names of the register's resources.",
-      uk: "balanceControl перелічує логічні імена ресурсів регістра.",
-    },
-  },
-  "register.balance-control-duplicate": {
-    en: (p) => `Resource "${p.name}" is already listed in balanceControl`,
-    uk: (p) => `Ресурс "${p.name}" уже є в balanceControl`,
-    hint: {
-      en: "List each resource once.",
-      uk: "Перелічіть кожен ресурс один раз.",
     },
   },
   "posting.field-unknown": {
@@ -3814,6 +3790,23 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Movements are written by posting, so a recorder must be a document.",
       uk: "Рухи пише проведення, тож реєстратором має бути документ.",
+    },
+  },
+  "register.dimension-json": {
+    en: (p) =>
+      `Dimension "${p.name}" of an accumulation register cannot be Json`,
+    uk: (p) => `Вимір "${p.name}" регістра накопичення не може мати тип Json`,
+    hint: {
+      en: "A dimension is part of the totals key: jsonb under UNIQUE merges 1.0 and 1.00, while its text keeps them apart, so the key code of the touched keys would split one key. Use a scalar type or a reference.",
+      uk: "Вимір — частина ключа підсумків: jsonb під UNIQUE зливає 1.0 і 1.00, а його текст їх розрізняє, тож код зачепленого ключа розщепив би один ключ. Візьміть скалярний тип чи посилання.",
+    },
+  },
+  "register.no-resources": {
+    en: (p) => `Accumulation register "${p.name}" has no resources`,
+    uk: (p) => `Регістр накопичення "${p.name}" не має ресурсів`,
+    hint: {
+      en: "An accumulation register accumulates its resources: without one it has nothing to sum, and its totals and turnovers have no values. Add a resource of type Integer or Numeric.",
+      uk: "Регістр накопичення накопичує ресурси: без жодного йому нічого підсумовувати, а підсумки й обороти не мають значень. Додайте ресурс типу Integer чи Numeric.",
     },
   },
   "posting.register-kind": {

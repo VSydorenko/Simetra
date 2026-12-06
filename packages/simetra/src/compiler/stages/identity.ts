@@ -716,7 +716,8 @@ export function checkIdentity(
       references,
       diagnostics
     )
-    checkBalanceControl(object, references, diagnostics)
+    checkDimensionTypes(object, diagnostics)
+    checkResources(object, diagnostics)
     resolveMembershipUser(object, references)
     resolveCustomActionRequires(object, references)
     resolveCustomActionReferences(object, objectsByName, references)
@@ -1199,50 +1200,46 @@ function columnTable(
 }
 
 /**
- * `balanceControl` регістра називає його ресурси за логічним іменем; як і
- * `scopeColumn`, ім'я резолвиться тут і потрапляє в індекс посилань, щоб
- * перейменування ресурсу не зламало налаштування мовчки.
+ * Вимір регістра з похідними таблицями не має типу `Json` (і масиву `Json`,
+ * спека «Регістри» §5.1): `jsonb` під `UNIQUE` зливає `1.0` і `1.00`, а
+ * нормалізації `jsonb` для коду ключа немає. Регістр — за реєстром видів.
  */
-function checkBalanceControl(
-  object: ParsedObject,
-  references: ResolvedReference[],
-  diagnostics: Diagnostic[]
-) {
-  const { balanceControl, resources } = object.data as {
-    balanceControl?: { resources: string[] }
-    resources?: Element[]
+function checkDimensionTypes(object: ParsedObject, diagnostics: Diagnostic[]) {
+  const keys = KIND_REGISTRY[object.kind].registerKeys?.(object.data)
+  if (keys === undefined || keys.turnoversMonth === undefined) return
+  const { dimensions } = object.data as {
+    dimensions?: { name: string; type: string }[]
   }
-  if (balanceControl === undefined) return
-  const seen = new Set<string>()
-  balanceControl.resources.forEach((name, index) => {
-    const pointer = `/balanceControl/resources/${index}`
-    // Повтор не пише друге посилання: індекс має одну дугу на ресурс, а
-    // скаржимося на повтор, не на першу появу.
-    if (seen.has(name)) {
-      diagnostics.push(
-        diagnostic("register.balance-control-duplicate", object.file, pointer, {
-          name,
-        })
+  ;(dimensions ?? []).forEach((dimension, index) => {
+    if (dimension.type !== "Json") return
+    diagnostics.push(
+      diagnostic(
+        "register.dimension-json",
+        object.file,
+        `/dimensions/${index}/type`,
+        { name: dimension.name }
       )
-      return
-    }
-    seen.add(name)
-    const resource = (resources ?? []).find((r) => r.name === name)
-    if (resource === undefined) {
-      diagnostics.push(
-        diagnostic("register.balance-control-resource", object.file, pointer, {
-          name,
-        })
-      )
-      return
-    }
-    if (typeof resource.id !== "string" || object.id === undefined) return
-    references.push({
-      from: { file: object.file, pointer, objectId: object.id },
-      to: { kind: "Element", id: resource.id },
-      role: "register.balanceControl",
-    })
+    )
   })
+}
+
+/**
+ * Регістр накопичення без ресурсу не має сенсу (спека «Регістри» §5.1, як у
+ * 1С): підсумовувати нічого, а генератор підсумків дав би порожні `SET`,
+ * `HAVING` і `CASE`. Регістр накопичення — за реєстром видів (ресурси
+ * додаються), не за ім'ям виду.
+ */
+function checkResources(object: ParsedObject, diagnostics: Diagnostic[]) {
+  const keys = KIND_REGISTRY[object.kind].registerKeys?.(object.data)
+  if (keys?.additiveResources !== true) return
+  const { name, resources } = object.data as {
+    name: string
+    resources?: unknown[]
+  }
+  if ((resources ?? []).length > 0) return
+  diagnostics.push(
+    diagnostic("register.no-resources", object.file, "/resources", { name })
+  )
 }
 
 /** Елемент усередині об'єкта, на який можна послатися у виразі за іменем. */

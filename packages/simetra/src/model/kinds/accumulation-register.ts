@@ -6,6 +6,7 @@ import {
 import {
   fieldListReferences,
   keyOrderOf,
+  movementTypeColumn,
   periodColumn,
   recorderColumns,
   standardRefReferences,
@@ -21,16 +22,7 @@ function standardColumns(obj: unknown): StandardColumnDef[] {
   const register = obj as AccumulationRegister
   const columns = [periodColumn(), ...recorderColumns()]
   // Вид руху потрібен лише залишковому регістру: оборотний лише накопичує.
-  if (register.registerType === "Balance") {
-    columns.push({
-      logicalName: "movementType",
-      physicalName: "movement_type",
-      type: { type: "Text" },
-      notNull: true,
-      check: "movement_type IN ('Receipt', 'Expense')",
-      title: { uk: "Вид руху", en: "Movement type" },
-    })
-  }
+  if (register.registerType === "Balance") columns.push(movementTypeColumn())
   return columns
 }
 

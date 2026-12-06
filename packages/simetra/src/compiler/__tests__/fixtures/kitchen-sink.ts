@@ -572,7 +572,6 @@ export function kitchenSink(): Map<string, string> {
     publicRead: "authenticated",
     registerType: "Balance",
     recorderTypes: [ref("Document", "Sale")],
-    balanceControl: { resources: ["qty"] },
     // Регістр накопичення пишуть лише рухи: кастомна дія без ефектів.
     customActions: customActions("read", [], false),
     // Регістр мапить доступ лише на свій вимір (спека прав §5.2): шлях — на об'єктах.
@@ -586,7 +585,9 @@ export function kitchenSink(): Map<string, string> {
         type: "Ref",
         ref: ref("Catalog", "Item"),
       },
-      ...registerFields("place"),
+      // Вимір регістра накопичення не буває `Json` (`register.dimension-json`):
+      // фільтр після побудови, тож лічильник id решти фікстури не зсувається.
+      ...registerFields("place").filter((field) => field.type !== "Json"),
     ],
     resources: [
       {

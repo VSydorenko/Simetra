@@ -846,10 +846,10 @@ describe("strict metadata schemas", () => {
         accumulationRegisterSchema.safeParse({
           kind: "AccumulationRegister",
           name: "R",
-          balanceControl: { resources: [], strict: true },
+          balanceControl: { resources: [] },
         })
       )
-    ).toEqual([["balanceControl", ["strict"]]])
+    ).toEqual([["", ["balanceControl"]]])
   })
 })
 

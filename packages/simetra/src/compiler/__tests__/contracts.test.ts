@@ -295,9 +295,7 @@ describe("predefined contract", () => {
 
 describe("posting and register contracts", () => {
   it("posting contract of a document", async () => {
-    const { posting } = await contracts(
-      withStock({ balanceControl: { resources: ["qty"] } })
-    )
+    const { posting } = await contracts(withStock({}))
     expect(posting).toHaveLength(1)
     const [sale] = posting
     expect(sale).toMatchObject({
@@ -309,11 +307,7 @@ describe("posting and register contracts", () => {
           function: { schema: "public", name: "sale_stock_movements" },
         },
       ],
-      balanceControl: [{ resources: ["qty"] }],
     })
-    expect(sale!.movements[0]!.registerId).toBe(
-      sale!.balanceControl[0]!.registerId
-    )
   })
 
   it("posting contract carries the kind label of the document", async () => {
@@ -438,7 +432,6 @@ describe("posting and register contracts", () => {
         verify: { schema: "public", name: "stock_totals_verify" },
       },
     })
-    expect(stock!.balanceControl).toBeUndefined()
     expect(stock!.virtualTables).toEqual([
       {
         kind: "balance",
@@ -487,13 +480,6 @@ describe("posting and register contracts", () => {
         ],
       },
     ])
-  })
-
-  it("balance control lists physical resource names", async () => {
-    const { registers } = await contracts(
-      withStock({ balanceControl: { resources: ["qty"] } })
-    )
-    expect(registers[0]!.balanceControl).toEqual({ resources: ["qty"] })
   })
 
   it("turnover and information registers", async () => {
