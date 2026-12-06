@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto"
 import { connect, createServer, type Server, type Socket } from "node:net"
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 import { buildClientCatalog } from "simetra/compiler"
 import {
   RIGHTS_JITTER_MS,
@@ -1113,20 +1121,27 @@ export function describeSignalReceiver(
           const requestsC = inC.x.requests.length
           const portD = inD.x.port.length
           const requestsD = inD.x.requests.length
-
-          await runtime.run(c.people.admin!.session, {
-            action: "markDeletion",
-            object: ROLES,
-            id: role.id,
-            expectedVersion: role.version,
-            mark: true,
-          })
-          const committed = performance.now()
-          await until(
-            () => rightsReadsOf(inC.x, requestsC).length > 0,
-            CONVERGE_MS + RIGHTS_JITTER_MS,
-            `the reader of C never read the snapshot: ${JSON.stringify(inC.x.port.slice(portC))}`
-          )
+          // Рантайм — у процесі тесту: джитер вимоги 0 дає межі реакції запас
+          // на все вікно джитера, а не на частку `QUIET_MS`
+          const random = vi.spyOn(Math, "random").mockReturnValue(0)
+          let committed: number
+          try {
+            await runtime.run(c.people.admin!.session, {
+              action: "markDeletion",
+              object: ROLES,
+              id: role.id,
+              expectedVersion: role.version,
+              mark: true,
+            })
+            committed = performance.now()
+            await until(
+              () => rightsReadsOf(inC.x, requestsC).length > 0,
+              CONVERGE_MS + RIGHTS_JITTER_MS,
+              `the reader of C never read the snapshot: ${JSON.stringify(inC.x.port.slice(portC))}`
+            )
+          } finally {
+            random.mockRestore()
+          }
           // Строк вимоги — у вікні джитера; далі тиша обох клієнтів
           await sleep(RIGHTS_JITTER_MS + QUIET_MS)
           const delivered = inC.x.port.slice(portC)
@@ -1207,6 +1222,7 @@ export function describeSignalReceiver(
             tokenHold: (call) => (call > 0 ? tokens.passed() : undefined),
           })
           tokens.arm()
+          const port = x.port.length
           try {
             await leave(c, person)
             await until(
@@ -1214,6 +1230,12 @@ export function describeSignalReceiver(
               CONVERGE_MS + RIGHTS_JITTER_MS,
               `the snapshot was never re-read: ${JSON.stringify(x.port)}`
             )
+            // Знімок перечитав саме сигнал користувача (§8.2: вихід зі скоупу)
+            expect(
+              x.port.slice(port).filter((e) => e.type === "signal")
+            ).toMatchObject([
+              { channel: userOf(person), data: { op: "rights" } },
+            ])
             await until(
               () => rowOf(view.current(), ticket.id) === undefined,
               CONVERGE_MS,
