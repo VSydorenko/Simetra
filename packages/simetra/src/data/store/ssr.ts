@@ -335,7 +335,6 @@ function parseLower(raw: unknown): WindowLower {
   return bad("a page lower bound")
 }
 
-/** A snapshot checked and resolved; nothing of the core is touched until it exists. */
 /**
  * Частина прав знімка (§6.6): та сама сувора схема, що й відповідь частини
  * `rights`, і обов'язковий `snapshot` — без нього знімка прав немає.
@@ -353,6 +352,7 @@ export function parseRightsPart(
   }
 }
 
+/** A snapshot checked and resolved; nothing of the core is touched until it exists. */
 export interface ParsedSnapshot {
   readonly rows: readonly (readonly [object: ObjectState, row: RestoredRow])[]
   readonly sections: readonly {
