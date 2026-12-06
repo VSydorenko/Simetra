@@ -12,6 +12,8 @@ import {
   numberingSteps,
   type AppliedNumbering,
 } from "../numbering-steps"
+import { planFootprint, footprintTables, planLocks } from "../locks"
+import { tableKey } from "../table-key"
 import type { PlanStep } from "../steps"
 import {
   catalog,
@@ -255,6 +257,30 @@ describe("numberingSteps: comparison with the marker", () => {
       ])
   })
 
+  it("the footprint and the plan locks carry the registry and the counters in SHARE ROW EXCLUSIVE", () => {
+    const steps = none(base, undefined).steps
+    const footprint = planFootprint(steps, {
+      source: { tables: [], enumTypes: [], units: [] },
+      desired: { tables: [], enumTypes: [], units: [] },
+      typeChanges: [],
+      newToOld: new Map(),
+      columnsNewToOld: new Map(),
+      live: [],
+      providerStatements: new Map(),
+      providerLocks: [],
+    })
+    const rights = new Map(
+      footprintTables(footprint).map((t) => [tableKey(t.schema, t.name), true])
+    )
+    const { locks } = planLocks({ footprint, rights })
+    for (const name of ["numbers", "number_counters", "invoice", "item"])
+      expect(locks).toContainEqual({
+        schema: name.startsWith("number") ? "simetra" : "public",
+        name,
+        mode: "shareRowExclusive",
+      })
+  })
+
   it("the fill carries no ON CONFLICT: a duplicate fails on the unique index", () => {
     for (const step of registryInserts(none(base, undefined).steps))
       expect(step.sql).not.toMatch(/ON CONFLICT/i)
@@ -353,19 +379,38 @@ describe("legacyNumberingDrops", () => {
     } as CatalogModel["tables"][number]["columns"][number])
   }
 
-  it("names the object whose live table has the header UNIQUE or the period column that the desired one has not", () => {
+  it("names the object whose live table has the header UNIQUE that the desired one has not", () => {
+    const desired = catalogOf(base, () => undefined)
+    const live = catalogOf(base, (t) =>
+      t.uniques.push({
+        name: "invoice_number_key",
+        columns: ["number"],
+        nullsNotDistinct: false,
+      })
+    )
+    expect(legacyNumberingDrops(base, live, desired)).toEqual(
+      new Set([INVOICE])
+    )
+  })
+
+  it("names the object whose live table has the period column that the desired one has not, with no header UNIQUE", () => {
+    const desired = catalogOf(base, () => undefined)
+    const live = catalogOf(base, (t) =>
+      t.columns.push({
+        name: "number_period",
+        type: "date",
+        notNull: true,
+      } as CatalogModel["tables"][number]["columns"][number])
+    )
+    expect(legacyNumberingDrops(base, live, desired)).toEqual(
+      new Set([INVOICE])
+    )
+  })
+
+  it("names the object when both the UNIQUE and the period column go", () => {
     const desired = catalogOf(base, () => undefined)
     expect(
       legacyNumberingDrops(base, catalogOf(base, withOld), desired)
-    ).toEqual(new Set([INVOICE]))
-    expect(
-      legacyNumberingDrops(
-        base,
-        catalogOf(base, (t) =>
-          withOld({ ...t, columns: [], uniques: t.uniques })
-        ),
-        desired
-      )
     ).toEqual(new Set([INVOICE]))
   })
 

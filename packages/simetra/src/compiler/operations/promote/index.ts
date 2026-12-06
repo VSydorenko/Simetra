@@ -299,10 +299,7 @@ function plannedTarget(
   if (placed !== undefined) return { placed }
   if (target.to === "standard") {
     const standard = table.target.standard.find(
-      (s) =>
-        s.logicalName === target.name &&
-        s.polymorphic === undefined &&
-        s.generated === undefined
+      (s) => s.logicalName === target.name && s.polymorphic === undefined
     )
     return standard === undefined ? undefined : { standard }
   }

@@ -1004,7 +1004,6 @@ describe("numbering assignment and standard columns", () => {
       })
       expect(column(columns, "number")?.indexed).toBeUndefined()
       expect(column(columns, "numberPeriod")).toBeUndefined()
-      expect(columns.some((c) => c.generated !== undefined)).toBe(false)
     }
   })
 

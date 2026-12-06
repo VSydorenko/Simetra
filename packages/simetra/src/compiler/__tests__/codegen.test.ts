@@ -655,6 +655,41 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
     expect(diagnosticsOf(code)).toEqual([])
   })
 
+  it("a generated column of a custom table is readonly", async () => {
+    const code = await emit({
+      "project.meta.json": project(),
+      "custom-tables/Totals/Totals.meta.json": customTable("Totals", {
+        scope: "none",
+        columns: [
+          {
+            id: uuid(20),
+            name: "id",
+            physicalName: "id",
+            type: "UUID",
+            notNull: true,
+          },
+          {
+            id: uuid(21),
+            name: "price",
+            physicalName: "price",
+            type: "Integer",
+            notNull: true,
+          },
+          {
+            id: uuid(22),
+            name: "double",
+            physicalName: "double",
+            type: "Integer",
+            generated: { expression: "(price * 2)" },
+          },
+        ],
+      }),
+    })
+    expect(code).toMatch(/readonly double: number/)
+    expect(code).not.toMatch(/readonly price/)
+    expect(diagnosticsOf(code)).toEqual([])
+  })
+
   it("standard tabular section of the roles catalog is emitted like a file section", async () => {
     const result = await compileRights(withRoles())
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])

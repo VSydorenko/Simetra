@@ -1,6 +1,5 @@
 import type { KindAction, RightsExtentForm } from "./actions"
 import type { z } from "zod"
-import type { PeriodUnit } from "../physical/period"
 import type { Attribute } from "../schemas/attribute"
 import type { FkAction } from "../schemas/custom-table"
 import {
@@ -52,14 +51,6 @@ export interface StandardColumnDef {
    * не дублюється в реєстрі. Взаємовиключне з `default`.
    */
   defaultValue?: DefaultValue
-  /**
-   * Колонка, що її значення — усічення іншої колонки до дати. Структурно,
-   * бо пояс проєкту реєстр не знає: вираз будує стадія 3 через
-   * `truncatedPeriodExpression`. Завжди `STORED`; з `default` несумісна.
-   */
-  generated?: {
-    truncate: { column: string; unit: PeriodUnit }
-  }
   /** Вираз CHECK колонки (без обгортки `CHECK (...)`). */
   check?: string
   primaryKey?: true

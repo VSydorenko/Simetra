@@ -22,7 +22,6 @@ import {
   searchPrefixNormalization,
   singletonColumn,
   standardLogicalName,
-  truncatedPeriodExpression,
   standardElementId,
   isObjectOrigin,
   type Attribute,
@@ -1525,15 +1524,6 @@ class SnapshotBuilder {
             this.enumDefaultLabels.get(object.id ?? ""),
             this.project.timezone
           )),
-      ...(column.generated !== undefined
-        ? {
-            generated: truncatedPeriodExpression(
-              column.generated.truncate.column,
-              column.generated.truncate.unit,
-              this.project.timezone
-            ),
-          }
-        : {}),
       ...(column.check !== undefined ? { check: column.check } : {}),
       primaryKey: column.primaryKey === true,
       ...(column.primaryKey === true && column.singleton !== true
