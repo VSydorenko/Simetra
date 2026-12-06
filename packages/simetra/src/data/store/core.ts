@@ -3320,6 +3320,7 @@ export function createCore(options: {
     sectionHeld: (object, owner, section) =>
       heldSection(object, owner, section) !== undefined,
     log,
+    journalMax: limits.journalMax,
     defects,
   })
 

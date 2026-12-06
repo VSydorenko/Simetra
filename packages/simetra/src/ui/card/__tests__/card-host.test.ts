@@ -18,7 +18,7 @@ import {
   createDataRuntime,
   type DataRuntime,
 } from "../../../data/runtime/runtime"
-import { JOURNAL_MAX } from "../../../data/store/overlay"
+import { JOURNAL_MAX } from "../../../data/store/types"
 import {
   OBJECTS,
   TASK,

@@ -9,11 +9,11 @@ import {
 } from "../core"
 import { DISCARDS_MAX } from "../session"
 import { statusSourceOf } from "../mutation-status"
-import { JOURNAL_MAX } from "../overlay"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { createFakeSource, type FakeSource } from "../testing/fake-source"
 import {
   DEFAULT_CORE_LIMITS,
+  JOURNAL_MAX,
   type CoreLimits,
   type CoreSnapshot,
   type Mutation,
