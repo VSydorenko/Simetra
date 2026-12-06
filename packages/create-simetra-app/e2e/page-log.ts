@@ -5,7 +5,11 @@
 // цього читання. Усе, що ухвалює рішення, — чисті функції над знімком журналу,
 // тож їх перевіряє тест на записаному журналі без браузера.
 import type { Page } from "@playwright/test"
-import { DEFAULT_CORE_LIMITS, RIGHTS_JITTER_MS } from "simetra/data"
+import {
+  DEFAULT_CORE_LIMITS,
+  MAX_BATCH_MS,
+  RIGHTS_JITTER_MS,
+} from "simetra/data"
 import { decodeResponse } from "./serialization"
 
 /**
@@ -14,9 +18,6 @@ import { decodeResponse } from "./serialization"
  * вже враховано; значення — рішення плану приймання, не платформна стала.
  */
 export const SIGNAL_REACTION_MS = 5_000
-
-/** Вікно пачкування читання-реакції на кадр (П4-B §8.4, Рд23). */
-export const BATCH_WINDOW_MS = 2_000
 
 /** Частка інтервалу перечитування, до якої такт свіжості ще не спрацював. */
 const DUE_FRACTION = 0.9
@@ -268,16 +269,59 @@ function subscribedAt(log: PageLog, channel: string): number | undefined {
   return found
 }
 
+/** Результат читання: конверт (`ok`) і епоха рядків його транзакції. */
+export function parseReadResponse(
+  text: string | undefined
+): { ok: boolean; epoch: string | null } | undefined {
+  if (text === undefined) return undefined
+  try {
+    const { result } = decodeResponse(text) as {
+      result?: {
+        ok?: boolean
+        epoch?: string | null
+        value?: { epoch?: string | null }
+      }
+    }
+    if (result === undefined) return undefined
+    return {
+      ok: result.ok !== false,
+      epoch: result.value?.epoch ?? result.epoch ?? null,
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/** Читання завершилось успіхом: 200 і конверт не відмовний (не розбирається — вважаємо добрим). */
+function succeeded(read: LoggedRequest): boolean {
+  return (
+    read.status === 200 &&
+    read.respondedAt !== undefined &&
+    parseReadResponse(read.text)?.ok !== false
+  )
+}
+
 /**
  * Р-E2E263-12: передумова тригера. Успішна відповідь `subscribe` на канал і
- * ЗАВЕРШЕНЕ читання хвилі приєднання (надіслане після відповіді): без цього
+ * ЗАВЕРШЕНЕ читання хвилі приєднання: надіслане після відповіді, зі статусом
+ * 200 і частиною, яку хвиля шле для цього каналу (`query` об'єкта каналу змін,
+ * чий UUID — останній сегмент імені; для каналів прав — `rights`). Без цього
  * публікацію до підписки втрачено, а значення принесла б хвиля, не сигнал.
  */
 export function subscriptionReady(log: PageLog, channel: string): boolean {
   const at = subscribedAt(log, channel)
   if (at === undefined) return false
+  const isChanges = channel.startsWith("simetra:")
+  const object = channel.split(":").at(-1)
   return dataReads(log).some(
-    (read) => read.sentAt >= at && read.respondedAt !== undefined
+    (read) =>
+      read.sentAt >= at &&
+      succeeded(read) &&
+      read.items.some((item) =>
+        isChanges
+          ? item.type === "query" && item.object === object
+          : item.type === "rights"
+      )
   )
 }
 
@@ -294,12 +338,13 @@ export interface BoundVerdict {
 
 /**
  * Р-E2E263-6: умова меж у мить тригера. Для кожного виду сторінки й для
- * `rights` бере час надсилання останнього читання до тригера і вимагає
+ * `rights` бере час надсилання останнього УСПІШНОГО читання до тригера (ядро
+ * зсуває `refreshedAt` лише успіхом) і вимагає
  * `тригер − читання + SIGNAL_REACTION_MS < 0.9 × revalidateIntervalMs`: вікно
  * від тригера до межі інтерфейсу цілком лежить до того, як такт свіжості сам
  * перечитав би вид (тоді стан приніс би він, не сигнал). Перемикання епохи
- * (нове `connect` сокета чи нова епоха рядків після першого читання) ставить
- * випадковий строк — вердикт «невизначено», а не зелений.
+ * (повторне `connect` сторінки чи нова епоха рядків після першого з цих
+ * читань) ставить випадковий строк — вердикт «невизначено», а не зелений.
  */
 export function boundCondition(
   log: PageLog,
@@ -313,7 +358,7 @@ export function boundCondition(
   const failures: string[] = []
   const lastRead = new Map<string, number>()
   for (const read of dataReads(log)) {
-    if (read.sentAt > triggerAt) continue
+    if (read.sentAt > triggerAt || !succeeded(read)) continue
     for (const item of read.items) {
       const key =
         item.type === "query"
@@ -345,35 +390,44 @@ export function boundCondition(
   return { ok: failures.length === 0, failures }
 }
 
-/** Ознака перемикання епохи після `since`: нове `connect` чи інша епоха рядків. */
+/**
+ * Ознака перемикання епохи після `since`: повторне `connect` (перше —
+ * початкове з'єднання сторінки, не перемикання) чи інша епоха рядків у
+ * відповідях читань, надісланих від `since`.
+ */
 function epochSwitch(log: PageLog, since: number): string | undefined {
-  const connects = log.frames.filter(
-    (frame) =>
-      frame.direction === "sent" &&
-      frame.at > since &&
-      frame.commands.some((c) => c.kind === "connect")
-  )
-  if (connects.length > 0) return "a new connect after the last read"
+  const connects = log.frames
+    .filter(
+      (frame) =>
+        frame.direction === "sent" &&
+        frame.commands.some((c) => c.kind === "connect")
+    )
+    .map((frame) => frame.at)
+    .sort((a, b) => a - b)
+  if (connects.slice(1).some((at) => at > since))
+    return "a reconnect after the last read"
   const epochs = new Set<string>()
   for (const read of dataReads(log)) {
-    for (const match of read.text?.matchAll(/versionEpoch\W+([\w-]+)/g) ?? [])
-      epochs.add(match[1]!)
+    if (read.sentAt < since) continue
+    const epoch = parseReadResponse(read.text)?.epoch
+    if (epoch !== null && epoch !== undefined) epochs.add(epoch)
   }
   return epochs.size > 1 ? "more than one row version epoch" : undefined
 }
 
 export interface ReadAfterFrame {
   channel: string
-  /** Кадри раніше за цей момент не рахуються (початок сценарію). */
-  since: number
+  /** Момент тригера: кадри раніше не рахуються, пізніші за `+ SIGNAL_REACTION_MS` — відмова. */
+  triggerAt: number
   /** Межа читання-реакції від кадру: 2 с пачкування; для прав — плюс джиттер. */
   withinMs: number
   /** Чи несе тіло відповіді потрібний стан. */
   carries: (text: string) => boolean
+  reactionMs?: number
 }
 
 /** Межа читання-реакції на кадр прав: джиттер B6-2 і вікно пачкування. */
-export const RIGHTS_REACTION_MS = RIGHTS_JITTER_MS + BATCH_WINDOW_MS
+export const RIGHTS_REACTION_MS = RIGHTS_JITTER_MS + MAX_BATCH_MS
 
 export type ReadAfterFrameVerdict =
   | { ok: true; frameAt: number; read: LoggedRequest }
@@ -381,27 +435,42 @@ export type ReadAfterFrameVerdict =
 
 /**
  * Р-E2E263-7: «стан X принесло читання, надіслане ПІСЛЯ кадру каналу Y у
- * межі». Знаходить кадр публікації саме цього каналу, а тоді читання, чий
- * час надсилання лежить у `[кадр, кадр + withinMs]` і чия завершена відповідь
- * несе стан. Читання, надіслане до кадру (хай відповідь прийшла після), і
- * кадр іншого каналу не годяться.
+ * межі». Кадр публікації саме цього каналу має прийти не пізніше
+ * `тригер + SIGNAL_REACTION_MS`; читання, чий час надсилання лежить у
+ * `[кадр, кадр + withinMs]` і чия успішна відповідь несе стан. Якщо стан
+ * несло вже читання, надіслане між тригером і кадром, — відмова: його принесло
+ * не сигнал. Читання до кадру (хай відповідь прийшла після) не годиться.
  */
 export function stateFromReadAfterFrame(
   log: PageLog,
   want: ReadAfterFrame
 ): ReadAfterFrameVerdict {
-  const frames = publicationsOf(log, want.channel).filter(
-    (at) => at >= want.since
+  const reaction = want.reactionMs ?? SIGNAL_REACTION_MS
+  const published = publicationsOf(log, want.channel).filter(
+    (at) => at >= want.triggerAt
   )
-  if (frames.length === 0)
+  if (published.length === 0)
     return { ok: false, reason: `no publication frame on ${want.channel}` }
+  const frames = published.filter((at) => at <= want.triggerAt + reaction)
+  if (frames.length === 0)
+    return {
+      ok: false,
+      reason: `the frame on ${want.channel} came later than ${reaction} ms after the trigger`,
+    }
   const carrying = dataReads(log).filter(
     (read) =>
-      read.status === 200 && read.text !== undefined && want.carries(read.text)
+      succeeded(read) &&
+      read.sentAt >= want.triggerAt &&
+      want.carries(read.text ?? "")
   )
   if (carrying.length === 0)
     return { ok: false, reason: "no read response carries the state" }
   for (const frameAt of frames) {
+    if (carrying.some((r) => r.sentAt < frameAt))
+      return {
+        ok: false,
+        reason: "a read sent before the frame already carried the state",
+      }
     const read = carrying.find(
       (r) => r.sentAt >= frameAt && r.sentAt <= frameAt + want.withinMs
     )

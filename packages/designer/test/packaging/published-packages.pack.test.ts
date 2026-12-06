@@ -655,12 +655,12 @@ describe("simetra/data in a pnpm host", () => {
       [
         "--input-type=module",
         "-e",
-        'const r = await import("simetra/data/react"); const d = await import("simetra/data"); console.log([typeof r.useRows, typeof r.useRow, typeof r.useCan, typeof r.DataRuntimeProvider, typeof d.createRuntimeHolder, typeof d.RIGHTS_JITTER_MS, typeof d.DEFAULT_CORE_LIMITS].join())',
+        'const r = await import("simetra/data/react"); const d = await import("simetra/data"); console.log([typeof r.useRows, typeof r.useRow, typeof r.useCan, typeof r.DataRuntimeProvider, typeof d.createRuntimeHolder, typeof d.RIGHTS_JITTER_MS, typeof d.MAX_BATCH_MS, typeof d.DEFAULT_CORE_LIMITS].join())',
       ],
       { cwd: consumer }
     )
     expect(stdout.trim()).toBe(
-      "function,function,function,function,function,number,object"
+      "function,function,function,function,function,number,number,object"
     )
   })
 

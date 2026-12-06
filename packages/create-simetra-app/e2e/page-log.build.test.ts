@@ -2,9 +2,9 @@
 // шлях хибно-зеленого — червоний (кадр після читання, кадр іншого каналу,
 // читання до кадру з відповіддю після, старе останнє читання).
 import { describe, expect, it } from "vitest"
-import { DEFAULT_CORE_LIMITS } from "simetra/data"
+import { DEFAULT_CORE_LIMITS, MAX_BATCH_MS } from "simetra/data"
+import { encodePayload } from "./serialization"
 import {
-  BATCH_WINDOW_MS,
   RIGHTS_REACTION_MS,
   SIGNAL_REACTION_MS,
   boundCondition,
@@ -16,8 +16,9 @@ import {
   type PageLog,
 } from "./page-log"
 
-const CHANNEL = "simetra-object:client"
-const OTHER = "simetra-object:country"
+const CHANNEL = "simetra:z:z:o1"
+const OTHER = "simetra:z:z:o2"
+const USER_CHANNEL = "simetra-user:u1"
 const T0 = 1_000_000
 const INTERVAL = DEFAULT_CORE_LIMITS.revalidateIntervalMs
 
@@ -25,16 +26,28 @@ const read = (
   sentAt: number,
   items: LoggedRequest["items"],
   text = "{}",
-  respondedAt: number | null = sentAt + 50
+  respondedAt: number | null = sentAt + 50,
+  status = 200
 ): LoggedRequest => ({
   sentAt,
   url: "/_serverFn/x",
   kind: "data",
   items,
   ...(respondedAt === null ? {} : { respondedAt }),
-  status: 200,
+  status,
   text,
 })
+/** Відповідь `dataFn` у форматі Start: `{ result: { ok, value: { epoch, items } } }`. */
+const response = (epoch: string | null, ok = true) =>
+  JSON.stringify(
+    (
+      JSON.parse(
+        encodePayload({ result: { ok, value: { epoch, items: [] } } })
+      ) as { t: { p: { v: unknown[] } } }
+    ).t.p.v[0]
+  )
+const EPOCH_A = "a".repeat(64)
+const EPOCH_B = "b".repeat(64)
 const LIST = { type: "query", object: "o1", view: '{"object":"o1","list":1}' }
 const CARD = { type: "query", object: "o1", view: '{"object":"o1","id":"r"}' }
 const RIGHTS = { type: "rights" }
@@ -97,6 +110,47 @@ describe("subscriptionReady", () => {
     ).toBe(false)
   })
 
+  it("refuses a read of another object or a failed read after the reply", () => {
+    const other = { type: "query", object: "o9", view: "{}" }
+    expect(
+      subscriptionReady(
+        { frames, requests: [read(T0 + 100, [other, RIGHTS])] },
+        CHANNEL
+      )
+    ).toBe(false)
+    expect(
+      subscriptionReady(
+        {
+          frames,
+          requests: [read(T0 + 100, [LIST], "{}", T0 + 150, 500)],
+        },
+        CHANNEL
+      )
+    ).toBe(false)
+    expect(
+      subscriptionReady(
+        { frames, requests: [read(T0 + 100, [LIST], response(null, false))] },
+        CHANNEL
+      )
+    ).toBe(false)
+  })
+
+  it("needs a rights read for a rights channel", () => {
+    const user = subscribe(T0, 3, USER_CHANNEL)
+    expect(
+      subscriptionReady(
+        { frames: user, requests: [read(T0 + 100, [LIST])] },
+        USER_CHANNEL
+      )
+    ).toBe(false)
+    expect(
+      subscriptionReady(
+        { frames: user, requests: [read(T0 + 100, [LIST, RIGHTS])] },
+        USER_CHANNEL
+      )
+    ).toBe(true)
+  })
+
   it("refuses an error reply", () => {
     const failed = [
       frame(
@@ -154,8 +208,8 @@ describe("subscriptionReady", () => {
 describe("stateFromReadAfterFrame", () => {
   const want = {
     channel: CHANNEL,
-    since: T0,
-    withinMs: BATCH_WINDOW_MS,
+    triggerAt: T0,
+    withinMs: MAX_BATCH_MS,
     carries: (text: string) => text.includes("NEW"),
   }
 
@@ -175,6 +229,62 @@ describe("stateFromReadAfterFrame", () => {
       {
         frames: [pub(T0 + 3_000, CHANNEL)],
         requests: [read(T0 + 1_500, [LIST], "NEW")],
+      },
+      want
+    )
+    expect(verdict.ok).toBe(false)
+  })
+
+  it("refuses when a read sent before the frame already carried the state", () => {
+    const verdict = stateFromReadAfterFrame(
+      {
+        frames: [pub(T0 + 1_000, CHANNEL)],
+        requests: [
+          read(T0 + 500, [LIST], "NEW"),
+          read(T0 + 1_500, [LIST], "NEW"),
+        ],
+      },
+      want
+    )
+    expect(verdict).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("before the frame"),
+    })
+  })
+
+  it("refuses a frame later than the reaction bound after the trigger", () => {
+    const late = T0 + SIGNAL_REACTION_MS + 1
+    const verdict = stateFromReadAfterFrame(
+      {
+        frames: [pub(late, CHANNEL)],
+        requests: [read(late + 100, [LIST], "NEW")],
+      },
+      want
+    )
+    expect(verdict).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("later than"),
+    })
+  })
+
+  it("accepts a frame exactly at the reaction bound", () => {
+    const edge = T0 + SIGNAL_REACTION_MS
+    expect(
+      stateFromReadAfterFrame(
+        {
+          frames: [pub(edge, CHANNEL)],
+          requests: [read(edge + 100, [LIST], "NEW")],
+        },
+        want
+      ).ok
+    ).toBe(true)
+  })
+
+  it("refuses a failed read that carries the state text", () => {
+    const verdict = stateFromReadAfterFrame(
+      {
+        frames: [pub(T0 + 1_000, CHANNEL)],
+        requests: [read(T0 + 1_500, [LIST], "NEW", T0 + 1_550, 500)],
       },
       want
     )
@@ -210,7 +320,7 @@ describe("stateFromReadAfterFrame", () => {
     const verdict = stateFromReadAfterFrame(
       {
         frames: [pub(T0 + 1_000, CHANNEL)],
-        requests: [read(T0 + 1_000 + BATCH_WINDOW_MS + 1, [LIST], "NEW")],
+        requests: [read(T0 + 1_000 + MAX_BATCH_MS + 1, [LIST], "NEW")],
       },
       want
     )
@@ -240,7 +350,7 @@ describe("stateFromReadAfterFrame", () => {
   })
 
   it("gives rights a longer reaction bound than a row change", () => {
-    expect(RIGHTS_REACTION_MS).toBeGreaterThan(BATCH_WINDOW_MS)
+    expect(RIGHTS_REACTION_MS).toBeGreaterThan(MAX_BATCH_MS)
   })
 })
 
@@ -318,13 +428,47 @@ describe("boundCondition", () => {
     expect(boundCondition({ frames: [], requests }, trigger).ok).toBe(false)
   })
 
-  it("is undetermined after a new connect following the last read", () => {
-    const frames = [
-      frame(T0 + 15_000, "sent", JSON.stringify({ id: 1, connect: {} }), 2),
-    ]
+  it("is undetermined after a reconnect following the last read", () => {
+    const connect = (at: number, socket: number) =>
+      frame(at, "sent", JSON.stringify({ id: 1, connect: {} }), socket)
+    const frames = [connect(T0 + 1_000, 1), connect(T0 + 15_000, 2)]
     const verdict = boundCondition({ frames, requests: fresh }, trigger)
     expect(verdict.ok).toBe(false)
     expect(verdict.failures.join()).toContain("undetermined")
+  })
+
+  it("does not take the first connect of the page for an epoch switch", () => {
+    const frames = [
+      frame(T0 + 10_500, "sent", JSON.stringify({ id: 1, connect: {} })),
+    ]
+    expect(boundCondition({ frames, requests: fresh }, trigger).ok).toBe(true)
+  })
+
+  it("is undetermined when the row version epoch changed", () => {
+    const requests = [
+      read(T0 + 10_000, [LIST, RIGHTS], response(EPOCH_A)),
+      read(T0 + 12_000, [LIST], response(EPOCH_B)),
+    ]
+    const verdict = boundCondition({ frames: [], requests }, trigger)
+    expect(verdict.ok).toBe(false)
+    expect(verdict.failures.join()).toContain("epoch")
+  })
+
+  it("passes on reads of one epoch", () => {
+    const requests = [
+      read(T0 + 10_000, [LIST, RIGHTS], response(EPOCH_A)),
+      read(T0 + 12_000, [LIST], response(EPOCH_A)),
+    ]
+    expect(boundCondition({ frames: [], requests }, trigger).ok).toBe(true)
+  })
+
+  it("does not count a failed read as the last read of a view", () => {
+    const requests = [
+      read(trigger - 0.9 * INTERVAL, [LIST, RIGHTS]),
+      read(trigger - 1_000, [LIST, RIGHTS], "{}", trigger - 950, 500),
+      read(trigger - 800, [LIST, RIGHTS], response(null, false)),
+    ]
+    expect(boundCondition({ frames: [], requests }, trigger).ok).toBe(false)
   })
 
   it("takes the interval from the argument for another core limit", () => {

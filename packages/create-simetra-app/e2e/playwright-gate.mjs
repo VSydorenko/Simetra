@@ -48,11 +48,17 @@ export function checkReport(report, required = []) {
   }
   for (const { file, minTests } of required) {
     // Лише тести, що пройшли: пропущений чи впалий не доводить сценарій
-    const passed = found.filter(
-      (t) =>
-        t.status === "expected" &&
-        (t.file === file || t.file.endsWith(`/${file}`))
-    ).length
+    // Різні назви: повтор тих самих тестів у кількох проєктах Playwright
+    // не набиває лічильник
+    const passed = new Set(
+      found
+        .filter(
+          (t) =>
+            t.status === "expected" &&
+            (t.file === file || t.file.endsWith(`/${file}`))
+        )
+        .map((t) => t.title)
+    ).size
     if (passed < minTests)
       problems.push(
         `required spec ${file} has ${passed} passed test(s), needs ${minTests}`

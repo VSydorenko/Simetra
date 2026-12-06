@@ -75,13 +75,15 @@ describe("playwright-gate", () => {
 
   // Р-E2E263-13: гейт вимагає тестів приймання
   describe("required specs", () => {
-    const spec = (file: string, status = "expected") => ({
-      title: `t-${file}`,
+    const spec = (file: string, status = "expected", title = `t-${file}`) => ({
+      title,
       file,
       tests: [{ status, results: [{ status: "passed" }] }],
     })
     const acceptance = (n: number, status = "expected") =>
-      Array.from({ length: n }, () => spec("acceptance.spec.ts", status))
+      Array.from({ length: n }, (_, i) =>
+        spec("acceptance.spec.ts", status, `scenario ${i}`)
+      )
     const reportOf = (...specs: Array<ReturnType<typeof spec>>) => ({
       suites: [{ specs }],
     })
@@ -116,7 +118,7 @@ describe("playwright-gate", () => {
         reportOf(spec("ssr.spec.ts"), ...acceptance(3, "skipped")),
         REQUIRED_SPECS
       )
-      expect(problems).toContain("skipped: t-acceptance.spec.ts")
+      expect(problems).toContain("skipped: scenario 0")
       expect(problems).toContain(
         "required spec acceptance.spec.ts has 0 passed test(s), needs 3"
       )
@@ -137,6 +139,13 @@ describe("playwright-gate", () => {
       }
       // Файл лише на верхньому наборі: вкладений `describe` його не повторює
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([])
+    })
+
+    it("does not count one test repeated in several projects as scenarios", () => {
+      const once = spec("acceptance.spec.ts", "expected", "scenario 0")
+      expect(checkReport(reportOf(once, once, once), REQUIRED_SPECS)).toEqual([
+        "required spec acceptance.spec.ts has 1 passed test(s), needs 3",
+      ])
     })
 
     it("does not accept a file whose name only ends the same way", () => {
