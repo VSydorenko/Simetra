@@ -1253,8 +1253,7 @@ export function createOverlay(deps: {
           entry.object,
           [row],
           result.epoch,
-          attempt.readEpoch,
-          { own: true }
+          attempt.readEpoch
         )
         if (skipped.length > 0) {
           if (owned()) form = lazy ? "card" : "list"
@@ -1849,8 +1848,7 @@ export function createOverlay(deps: {
               entry.object,
               [row],
               result.epoch,
-              attempt.readEpoch,
-              { own: true }
+              attempt.readEpoch
             )
       attempt.ran = { written: skipped.length === 0 }
       waitSection(entry, attempt)

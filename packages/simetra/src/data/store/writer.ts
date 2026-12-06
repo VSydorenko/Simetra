@@ -403,12 +403,11 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       scope.assert()
       const o = ctx.objectOf(object)
       const created = options?.created === true
-      const own = options?.own === true
       const skipped: Key[] = []
       for (const row of rows) {
         // Значення до запису — для суду власного запису: зміна полів
         // сортування видна лише порівнянням старого й нового.
-        const entry = own ? o.rows.get(row.key) : undefined
+        const entry = o.rows.get(row.key)
         const before = entry === undefined ? undefined : visibleRow(entry)
         // Епоха рядка — епоха результату `run`, а не епоха читання; вона
         // непорожня, тож власна епоха рядка її не заміняє.
@@ -422,7 +421,7 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
           skipped.push(row.key)
         else if (result === "written") {
           rowViews.touch(o.name, row.key)
-          if (own) judgeOwnRow(ctx, scope, o, row, before)
+          judgeOwnRow(ctx, scope, o, row, before)
         } else if (result === "inserted") placeCreated(ctx, scope, o, row)
       }
       return skipped
@@ -587,8 +586,11 @@ function judgeOwnRow(
         compare !== undefined &&
         before !== undefined &&
         compare(before, row.values) !== 0
-      )
+      ) {
         s.needsRefresh = true
+        // Як `markViews`: прапорець — вхід похідних цілі.
+        s.targetState = derivedInputChanged(s.targetState, "registry-flag")
+      }
       continue
     }
     s.layout = s.layout.filter((key) => key !== row.key)
