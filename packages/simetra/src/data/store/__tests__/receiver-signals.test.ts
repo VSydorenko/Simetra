@@ -1516,7 +1516,7 @@ describe("signals of the rights channels (Р-B62-7, Р-B62-8)", () => {
     expect(h.transport.subscribed().has(scopeRights)).toBe(false)
   })
 
-  it("an auth refusal of a scope rights channel purges exactly that scope of every object of its kind: rows held by include and the root too, not another scope, not another kind", async () => {
+  it("an auth refusal of a scope rights channel purges exactly that scope of every object of its kind: the root without a change channel too, not another scope, not another kind", async () => {
     const OTHER_KIND = "00000000-0000-4000-8000-0000000000c9"
     const OTHER = "Catalog.Other"
     const other: CatalogEntry = {
@@ -1528,7 +1528,10 @@ describe("signals of the rights channels (Р-B62-7, Р-B62-8)", () => {
       scopeKindId: OTHER_KIND,
       tabularSections: [],
     }
-    const h = harness(undefined, [S, S2], undefined, [task, org, other])
+    // Корінь без сигналу змін: каналу змін у нього немає, рядки тримає
+    // власний вигляд.
+    const quietRoot: CatalogEntry = { ...org, signal: false }
+    const h = harness(undefined, [S, S2], undefined, [task, quietRoot, other])
     // Той самий UUID скоупу S і в іншому виді: фільтр за видом обов'язковий.
     h.fake.rightsSnapshot = {
       ...h.fake.rightsSnapshot,
@@ -1544,10 +1547,9 @@ describe("signals of the rights channels (Р-B62-7, Р-B62-8)", () => {
     h.fake.insert(TASK, taskValues(1, { status: null, subject: null }))
     h.fake.insert(TASK, taskValues(2, { org: S2, status: null, subject: null }))
     h.fake.insert(OTHER, taskValues(3, { status: null, subject: null }))
-    // Корені організацій — лише цілі `include` задач: свого вигляду й каналу
-    // змін у них немає.
+    h.core.view(keysView(key(1), key(2))).subscribe(() => {})
     h.core
-      .view({ kind: "full", object: TASK, include: ["org"] })
+      .view({ kind: "keys", object: ORG, keys: [S, S2] })
       .subscribe(() => {})
     h.core
       .view({ kind: "keys", object: OTHER, keys: [key(3)] })
