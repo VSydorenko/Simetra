@@ -429,7 +429,8 @@ export type { DefectFlag } from "./defects"
 /*
  * Проєкція стану свіжості `main` для діагностики (спека ядра синхронізації
  * §5.13 «`sync()`»). Поле, якого `main` не має, відсутнє в типі, а не
- * вигадане: зокрема причину польоту зберігає лише завантаження вигляду.
+ * вигадане: зокрема причину польоту проєкція показує лише для завантаження
+ * вигляду (`SyncFlight.cause`).
  */
 
 /** A target `main` keeps freshness state for. */
@@ -1074,7 +1075,7 @@ export function createCore(options: {
         throw error
       } finally {
         rightsFlight = undefined
-        // Хвіст читає з причиною першого виклику, що його поставив (Р4); кінець
+        // Хвіст читає з причиною першого виклику, що його поставив; кінець
         // ланцюга його забирає, тож його беремо до звільнення місця.
         const tail = services.rights.targetState.trailing
         services.rights.targetState = slotChanged(services.rights.targetState, {

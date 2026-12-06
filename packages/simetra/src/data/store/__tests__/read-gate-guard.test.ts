@@ -1023,7 +1023,7 @@ const PLACES: readonly Group[] = [
   {
     inventory: true,
     reason:
-      "Стан закриття для не-читальних ефектів (п. 2: записувачі стану): `core.close` — записувач знімка закриття, повторний виклик нічого не робить; `onFlush` — пачка закриття сповіщає всі вигляди (`afterCommit(closing)`) і не сповіщає далі, коли слухач закрив ядро; читання цих шляхів судить `admit`",
+      "Стан закриття для не-читальних ефектів (правило (2) стража: власник стану): `core.close` — записувач знімка закриття, повторний виклик нічого не робить; `onFlush` — пачка закриття сповіщає всі вигляди (`afterCommit(closing)`) і не сповіщає далі, коли слухач закрив ядро; читання цих шляхів судить `admit`",
     sites: [
       "core.ts::createCore.core.close closed",
       "core.ts::createCore.onFlush closed ×2",
@@ -1152,7 +1152,7 @@ describe("read gate guard on the store", () => {
     expect([...places(false).keys()].filter((s) => closure.has(s))).toEqual([])
   })
 
-  it("gate queries of the timer/diagnostics list are not at an inventory function itself", () => {
+  it("gate queries outside the settle consequence and named checks are not at an inventory function itself", () => {
     const atRoot = PLACES.filter((g) => g.atInventory !== true)
       .flatMap((g) => g.sites)
       .map((site) => parsePlace(site)[0])
