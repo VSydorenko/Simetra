@@ -1577,7 +1577,10 @@ describe("signals of the rights channels (Р-B62-7, Р-B62-8)", () => {
     const h = await open(keysView(key(1)))
     h.core.suspend()
     await settle()
+    const hidden = h.fake.requests.length
     await advance(2 * 60_000)
+    // Вкладка в спокої: за 2 × I — жодного запиту.
+    expect(requestsSince(h, hidden)).toHaveLength(0)
     const from = h.fake.requests.length
     const before = rightsReads(h)
     vi.spyOn(Math, "random").mockReturnValue(0)
