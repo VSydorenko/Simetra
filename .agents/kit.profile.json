@@ -16,7 +16,7 @@
       "unit": {
         "command": ["pnpm", "exec", "vitest", "run", "--project", "unit"],
         "reporter": "vitest-json",
-        "packages": ["simetra", "designer", "template"],
+        "packages": ["simetra", "designer", "template", "e2e"],
         "timeout": 900,
         "ci": true
       },
