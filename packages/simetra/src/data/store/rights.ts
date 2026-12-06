@@ -5,6 +5,7 @@ import {
   type RightsRow,
   type RightsSnapshot,
 } from "simetra/model"
+import type { Values } from "./types"
 
 /**
  * Предикати знімка прав (P4-B spec §8.4, §9.1): чисті, без доступу до бази.
@@ -94,7 +95,7 @@ export interface CanOptions {
    * A row of the object. The coarse evaluator does not read it (row
    * conditions answer `unknown`); the row evaluator (#589) will.
    */
-  readonly row?: Readonly<Record<string, unknown>>
+  readonly row?: Values
 }
 
 /**
@@ -103,7 +104,8 @@ export interface CanOptions {
  * лише рядок дії з обсягом `any` рівня скоупу свого скоупу (нескоуплений —
  * будь-який не контейнерний рядок `any`) чи `publicRead` для `read`; умова
  * рядка (`own`, вимір, контейнер, `heldContainers`) — `unknown`: її судить
- * лише база, а кнопка з `unknown` лишається доступною. Межа «Користувачів» на
+ * лише база, а кнопка з `unknown` лишається доступною. Дія, крім `read`, —
+ * `false` лише без жодного рядка цієї дії в знімку. Межа «Користувачів» на
  * `read` і дослівна множина скоупів виду відкривають не за знімком, тож
  * `true` там стає `unknown`. Без знімка, без контракту й скоуплений об'єкт
  * без скоупу — `unknown`: знімок цього не описує. `options.row` не читається.
@@ -145,9 +147,12 @@ export function can(
   const acting = rows.filter((r) => actsInScope(r, scope))
   if (acting.some((r) => r.level === "scope" && r.extent === "any"))
     return capped(true)
-  return acting.length > 0 || held.some((h) => h.scope === scope)
-    ? "unknown"
-    : false
+  if (acting.length > 0 || held.some((h) => h.scope === scope)) return "unknown"
+  // Іншу дію, ніж `read`, клієнт не судить за межею рядків: будь-який рядок
+  // дії (контейнерний без скоупу, чужого скоупу, глобальний) — умова, яку
+  // судить сервер; `false` — лише без жодного рядка дії. `read` дзеркалить
+  // `readAllowed`, чию еквівалентність з політикою доводить DB-тест.
+  return action !== "read" && rows.length > 0 ? "unknown" : false
 }
 
 /**

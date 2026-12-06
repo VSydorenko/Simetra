@@ -667,12 +667,13 @@ from the client rights snapshot, never from a request of its own:
 - `true` — a grant of the action with the extent `any` acts in the scope
   (for an unscoped object, any grant that is not a container one), or
   `publicRead` covers `read`;
-- `false` — no grant of the action acts in the scope, or the scope is not one
-  of the user's scopes;
+- `false` — the scope is not one of the user's scopes; for `read`, no read
+  grant acts in the scope; for another action, the user has no grant of that
+  action at all;
 - `"unknown"` — the answer depends on the row (`own`, a dimension, a
   container), on a boundary the snapshot does not describe (`read` of the
-  users catalog, a scope kind whose set function is verbatim), or there is no
-  snapshot yet. Show the action as available: the database decides when the
+  users catalog, a scope kind whose set function is verbatim), a scoped
+  object is asked without `scope`, or there is no snapshot yet. Show the action as available: the database decides when the
   command runs.
 
 The answer is a hint for buttons, not protection: row-level security and the

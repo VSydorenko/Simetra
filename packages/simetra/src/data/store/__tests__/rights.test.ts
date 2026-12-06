@@ -777,6 +777,37 @@ describe("can", () => {
       false,
     ],
     [
+      "update на рівні контейнера без скоупу",
+      snap([
+        row({
+          level: "container",
+          container: OTHER,
+          scope: null,
+          action: "update",
+        }),
+      ]),
+      "update",
+      scoped(),
+      at,
+      "unknown",
+    ],
+    [
+      "update лише чужого скоупу",
+      snap([row({ scope: OTHER, action: "update" })]),
+      "update",
+      scoped(),
+      at,
+      "unknown",
+    ],
+    [
+      "update лише глобальний",
+      snap([row({ level: "global", scope: null, action: "update" })]),
+      "update",
+      scoped(),
+      at,
+      "unknown",
+    ],
+    [
       "жодного рядка дії",
       snap([row({ action: "update" })]),
       "read",
@@ -934,11 +965,17 @@ describe("can", () => {
     expect(can(snap([row()]), "read", entry, at)).toBe("unknown")
   })
 
-  it("рядок не читається: відповідь та сама з рядком і без", () => {
+  it("рядок не читається: поле, що кидає при читанні, відповіді не змінює", () => {
     const snapshot = snap([row({ extent: "own" })])
-    const row_ = { owner: USER }
-    expect(can(snapshot, "read", scoped(), { scope: SCOPE, row: row_ })).toBe(
-      "unknown"
+    const touched = () => {
+      throw new Error("row read")
+    }
+    const untouchable = new Proxy(
+      {},
+      { get: touched, has: touched, ownKeys: touched }
     )
+    expect(
+      can(snapshot, "read", scoped(), { scope: SCOPE, row: untouchable })
+    ).toBe("unknown")
   })
 })
