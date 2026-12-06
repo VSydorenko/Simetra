@@ -250,7 +250,7 @@ describe("O3 self-check", () => {
       expect(hasOwnDuty({ ...empty, due: 1 })).toBe(true)
       expect(hasOwnDuty({ ...empty, queued: [{ kind: "load" }] })).toBe(true)
       expect(
-        hasOwnDuty({ ...empty, requirements: [{ kind: "access-narrowed" }] })
+        hasOwnDuty({ ...empty, requirements: [{ kind: "channel-rejoin" }] })
       ).toBe(true)
       expect(
         hasOwnDuty({ ...empty, flights: [{ kind: "reread", epoch: 1 }] })

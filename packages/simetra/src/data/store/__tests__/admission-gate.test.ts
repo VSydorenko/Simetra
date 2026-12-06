@@ -83,10 +83,6 @@ const SITES: Record<SiteCode, { cause: ReadCause; target: ReadTarget }> = {
     cause: req({ reason: "requirement", requirement: "value-hidden" }),
     target: VIEW,
   },
-  R11: {
-    cause: req({ reason: "requirement", requirement: "access-narrowed" }),
-    target: VIEW,
-  },
   R12: {
     cause: req({ reason: "requirement", requirement: "target-behind-header" }),
     target: VIEW,
@@ -234,7 +230,6 @@ describe("base cells: the target table §5.3", () => {
       "composition-unconfirmed": "defer",
       "channel-rejoin": "defer",
       "hydration-trust": "defer",
-      "access-narrowed": "admit",
       "target-behind-header": "defer",
       "owner-header": "defer",
       "min-version": "defer",
@@ -261,7 +256,6 @@ describe("base cells: the target table §5.3", () => {
       "composition-unconfirmed": "defer",
       "channel-rejoin": "defer",
       "hydration-trust": "defer",
-      "access-narrowed": "admit",
       "target-behind-header": "defer",
       "owner-header": "defer",
       "min-version": "defer",
@@ -328,7 +322,6 @@ const EFFECTIVE: Record<SiteCode, Record<JudgedCondition, Verdict>> = {
   // R10 судить схований об'єкт, а не ціль: несумісного тримача відмовляє
   // пізня відмова (рішення архітекторки 25.11).
   R10: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
-  R11: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   R12: { closed: R, "stale-object": P, "discard-bound": P, "tab-hidden": P },
   R13: { closed: R, "stale-object": R, "discard-bound": R, "tab-hidden": D },
   R14: { closed: R, "stale-object": R, "discard-bound": P, "tab-hidden": P },

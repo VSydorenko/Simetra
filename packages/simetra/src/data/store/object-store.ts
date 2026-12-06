@@ -270,7 +270,9 @@ export interface ObjectStore {
    * Writes a row of an own command result (P4-B spec §7.2 step 3) by the version rule, without the read path's lifting of marks:
    * `hidden`, `removed`, `stale` marks and tombstones stay. `"unowned"` — no
    * entry or no owner: nothing to write, the row of the answer stands
-   * (§7.2 step 5). `"skipped"` — not written, the caller re-reads the key:
+   * (§7.2 step 5), unless a key or pair tombstone (the pair of the answer
+   * row's scope), its horizon or a `hide` of the key is newer than
+   * `readEpoch` — then `"skipped"` (§6.2 rule 4). `"skipped"` — not written, the caller re-reads the key:
    * `removed` or `hidden`, a key or pair tombstone newer than `readEpoch`, a
    * scope move, or a row epoch other than the session's (for an unowned key
    * too, once the session has one) and the stored row's. `"older"` — the
@@ -766,6 +768,16 @@ export function createObjectStore(options: {
         incomingScope !== undefined &&
         incomingScope !== e.scope &&
         epochs.evictedSince(pairId(object, incomingScope), readEpoch)
+      // Слот `removed` воскрешає читання, старше за горизонт ключа чи пари:
+      // витіснений надгробок міг належати звуженню прав (§6.2 правило 4), тож
+      // значення ховаємо до перечитування, як при першому записі.
+      const revivedPastHorizon =
+        e.removed !== undefined &&
+        (epochs.evictedSince(keyId(object, row.key), readEpoch) ||
+          epochs.evictedSince(
+            pairId(object, incomingScope ?? e.scope),
+            readEpoch
+          ))
 
       let result: PutResult = "written"
       if (e.removed !== undefined) {
@@ -813,7 +825,7 @@ export function createObjectStore(options: {
       setLazy(e, row, lazyRead)
       clearMarks(e, readEpoch)
       markEpoch(e, row, readEpoch)
-      if (!moved) return result
+      if (!moved && !revivedPastHorizon) return result
       hideByHorizon(e, row.key)
       return "stale-inserted"
     },
@@ -864,7 +876,18 @@ export function createObjectStore(options: {
         // Без власника писати нікуди; відповідь іншої епохи, ніж поточна
         // епоха сесії, перевіряє лише перечитування за ключем.
         const current = versions.current()
-        return epoch == null || (current !== null && epoch !== current)
+        if (epoch == null || (current !== null && epoch !== current))
+          return "skipped"
+        // Рядок результату, почату до звуження чи purge, не віддаємо й без
+        // збереженого рядка (§6.2 правило 4): суд надгробка ключа й пари
+        // скоупу рядка результату, як `marked` журналу.
+        const incoming =
+          scopeField === undefined
+            ? null
+            : Object.hasOwn(row.values, scopeField)
+              ? scopeOf(entry, row.values)
+              : e?.scope
+        return markedSince(epochs, object, row.key, incoming, readEpoch)
           ? "skipped"
           : "unowned"
       }

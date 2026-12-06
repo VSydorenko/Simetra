@@ -296,11 +296,11 @@ describe("O4: the idle window of a hidden tab", () => {
         request: 1,
       } as ReadEvent)
     ).toMatch(/a read in the idle window: R2/)
-    // M6 з причиною `requirement` (черга R11) — читання вкладки у спокої.
+    // M6 з причиною `requirement` — читання вкладки у спокої.
     expect(
       await window({
         reason: "requirement",
-        requirement: "access-narrowed",
+        requirement: "composition-unconfirmed",
         target,
         site: "M6",
         request: 1,

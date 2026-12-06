@@ -132,54 +132,60 @@ export function canSubscribe(
   )
 }
 
-// Кортеж обсягу рядка `read`: усе, крім об'єкта й дії, які вже відібрано.
-const tupleOf = (r: RightsRow): string =>
-  JSON.stringify([
-    r.level,
-    r.levelId,
-    r.scope,
-    r.container,
-    r.extent,
-    r.dimensionId,
-  ])
-
 /**
- * Чи звузив новий знімок читання об'єкта до B6 (P4-B spec §6.2 правило 4):
- * зник кортеж рядка `read` мітки об'єкта, а його пара лишилась дозволеною; для нескоупленого об'єкта — ще й
- * змінились `scopeSets` (межа читання «Користувачів» залежить від членства).
- * Зниклий запис `heldContainers` при дозволеній парі — теж звуження: рядок
- * того контейнера база більше не дає, хоч пара лишається.
- * Об'єкт без контракту `rights` знімок не описує — ні.
+ * Зріз фактів прав об'єкта (P4-B spec §6.2 правило 4): канонічна множина
+ * фактів знімка, від яких залежить читання об'єкта, — відсортовані рядки без
+ * повторів, тож два знімки порівнюються рівністю масивів, а порядок у знімку
+ * не важить. Рядки прав мітки — усіх дій: `own`, вимір і контейнер діють
+ * через рядок `read`, а що з них лишилось видимим, судить лише сервер.
+ * Об'єкт без контракту `rights` знімок не описує — порожній зріз.
  */
-export function readNarrowed(
-  prev: RightsSnapshot,
-  next: RightsSnapshot,
+export function rightsFactsOf(
+  snapshot: RightsSnapshot,
   entry: CatalogEntry
-): boolean {
-  if (entry.rights === undefined) return false
-  const kept = new Set(readRows(next, entry).map(tupleOf))
-  // Кортеж пари, яку новий знімок забороняє, — не звуження, а втрата пари:
-  // її прибирає прохід, а не перечитування.
-  const pairAllowed = (scope: string | null) =>
-    entry.scopeKindId === undefined || readAllowed(next, { scope }, entry)
-  const narrowed = (r: RightsRow) =>
-    !kept.has(tupleOf(r)) && pairAllowed(r.scope)
-  if (readRows(prev, entry).some(narrowed)) return true
-  const heldOf = (h: RightsSnapshot["heldContainers"][number]) =>
-    JSON.stringify([h.container, h.scope])
-  const keptHeld = new Set(heldRows(next, entry).map(heldOf))
-  if (
-    heldRows(prev, entry).some(
-      (h) => !keptHeld.has(heldOf(h)) && pairAllowed(h.scope)
-    )
-  )
-    return true
-  if (entry.scopeKindId !== undefined) return false
-  const scopes = (s: RightsSnapshot) =>
-    new Set(s.scopeSets.map((x) => `${x.scopeKind}\u0000${x.scope}`))
-  const before = scopes(prev)
-  const after = scopes(next)
-  return before.size !== after.size || [...before].some((x) => !after.has(x))
+): readonly string[] {
+  const contract = entry.rights
+  if (contract === undefined) return []
+  // Межа «Користувачів» залежить від членства в скоупах будь-якого виду.
+  const users = contract.readBoundary.includes("users")
+  const ofKind = (scopeKind: string) =>
+    users ||
+    (entry.scopeKindId !== undefined && scopeKind === entry.scopeKindId)
+  const dimensions = new Set<string>([
+    ...contract.access.map((a) => a.dimensionId),
+    ...contract.actions.flatMap((a) =>
+      a.extents.flatMap((e) => (e.form === "dimension" ? [e.dimensionId] : []))
+    ),
+  ])
+  const facts = new Set<string>([JSON.stringify(["user", snapshot.userId])])
+  const add = (fact: unknown[]) => facts.add(JSON.stringify(fact))
+  for (const r of snapshot.rights)
+    if (r.object === entry.kindLabel)
+      add([
+        "right",
+        r.action,
+        r.level,
+        r.levelId,
+        r.scope,
+        r.container,
+        r.extent,
+        r.dimensionId,
+      ])
+  for (const s of snapshot.scopeSets)
+    if (ofKind(s.scopeKind)) add(["scope", s.scopeKind, s.scope])
+  for (const m of snapshot.members)
+    if (ofKind(m.scopeKind)) add(["member", m.scopeKind, m.scope, m.member])
+  for (const d of snapshot.dimensionValues)
+    if (dimensions.has(d.dimension))
+      add([
+        "dimension",
+        d.dimension,
+        [...d.values].sort(),
+        d.truncated ?? false,
+        d.digest ?? null,
+      ])
+  for (const h of heldRows(snapshot, entry)) add(["held", h.container, h.scope])
+  return [...facts].sort()
 }
 
 /**

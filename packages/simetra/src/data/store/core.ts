@@ -25,8 +25,8 @@ import { createBatcher } from "./batcher"
 import {
   deniesSomePair,
   readAllowed,
-  readNarrowed,
   reopenedPairs,
+  rightsFactsOf,
 } from "./rights"
 import {
   ReadLimiterClosed,
@@ -78,7 +78,11 @@ import type {
   SettleOutcome,
 } from "./sync/vocabulary"
 import type { ObjectState } from "./forms"
-import type { ServiceTarget, StoreOps } from "./readers"
+import {
+  requireConfirmation,
+  type ServiceTarget,
+  type StoreOps,
+} from "./readers"
 import {
   REJOIN_JITTER_MS,
   createReceiver,
@@ -106,7 +110,6 @@ import {
   revalidateTargets,
   revalidateHolders,
   revalidateHydrated,
-  revalidateNarrowed,
   holdersOf,
   tailCause,
   viewDue,
@@ -442,6 +445,13 @@ export type SyncState = {
   | { readonly deferral?: SyncDeferral; readonly refusal?: never }
   | { readonly refusal: SyncRefusal; readonly deferral?: never }
 )
+
+/** An object the narrowing pass hides (P4-B spec §6.2 rule 4): the pair scopes its tombstone takes; `only` — the lifted root scopes alone. */
+interface Narrowed {
+  readonly o: ObjectState
+  readonly only?: ReadonlySet<string>
+  readonly scopes: readonly (string | null)[]
+}
 
 /** Test-only inspection of a core. */
 export interface CoreInspection {
@@ -864,7 +874,6 @@ export function createCore(options: {
     parts: readonly CorePart[],
     flight: Flight
   ): Promise<CoreReadResult> {
-    const { caller } = flight
     // Старт читання частин виклику: правило першого знімка (Р5а) порівнює
     // його з епохою застосування знімка.
     const startEpoch = session.epochs.now()
@@ -989,7 +998,7 @@ export function createCore(options: {
       // Об'єкт став несумісним, поки відповідь летіла: вона вже не діє.
       return isLive(part) ? item : refused(part)
     })
-    if (rightsEnabled) noteAnswered(parts, items, startEpoch, caller)
+    if (rightsEnabled) noteAnswered(parts, items, startEpoch)
     return { items }
   }
 
@@ -1008,15 +1017,9 @@ export function createCore(options: {
   // Перший знімок сесії (Р5а): епоха застосування й запит, яким він прийшов.
   let firstRights:
     { appliedEpoch: number; request: number | undefined } | undefined
-  // Вигляди (і об'єкти читань без вигляду), чиї частини осіли до першого
-  // знімка: їх уже не порівняти з ним.
-  const beforeFirst = {
-    views: new Set<Subset>(),
-    objects: new Set<ObjectName>(),
-  }
-  // Вигляди звужених об'єктів, перечитування яких ще не почалось: один
-  // прохід на хід, тож вигляд, що тримає два звужені об'єкти, читається раз.
-  const narrowing = new Set<Subset>()
+  // Об'єкти частин `query`, що осіли до першого знімка: їх уже не порівняти
+  // з ним, тож перший знімок їх звужує (Р-B62-4).
+  const beforeFirst = new Set<ObjectName>()
 
   // Виняток `create` кореня (§6.2 правило 4): скоуп R → епоха реєстрації.
   // Один реєстр на прохід і бар'єр: `deniedBy` читає його в мить суду, тож
@@ -1024,6 +1027,9 @@ export function createCore(options: {
   // творця з'являється в `scopeSets` лише зі знімка після осідання, тож до
   // нього пари R не судяться; ключ — лише R, не вид скоупу.
   const rootExceptions = new Map<string, number>()
+
+  const sameFacts = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((fact, i) => fact === b[i])
 
   // Пара (скоуп, об'єкт), якої знімок не дозволяє читати (§6.2 правило 4).
   const deniedBy =
@@ -1050,15 +1056,15 @@ export function createCore(options: {
   // Частини `query`, що стартували до першого знімка й пішли іншим запитом,
   // ніж частина `rights` (Р5а): їхні рядки могли передувати звуженню
   // всередині дозволеної пари, а знімка, з яким їх порівняти, клієнт не має.
-  // Перечитується вигляд, що читав; читання без вигляду (хвіст за ключем) —
-  // усі вигляди його об'єкта.
+  // Їхній об'єкт звужує той самий прохід (Р-B62-4): до першого знімка — сам
+  // перший знімок, після нього — одразу, до `commit` відповіді, тож надгробок
+  // пари її відкидає.
   function noteAnswered(
     parts: readonly CorePart[],
     items: readonly CoreReadItem[],
-    startEpoch: number,
-    caller: Subset | undefined
+    startEpoch: number
   ) {
-    const objects = new Set<ObjectName>()
+    const names = new Set<ObjectName>()
     parts.forEach((part, slot) => {
       const item = items[slot]!
       if (part.type !== "query" || !item.ok) return
@@ -1068,44 +1074,43 @@ export function createCore(options: {
           requestOf(item) === firstRights.request)
       )
         return
-      objects.add(`${part.query.object.kind}.${part.query.object.name}`)
+      // Об'єкт частини й цілі її `include`: рядки цілей принесла та сама
+      // відповідь.
+      for (const name of writesOf([part])) names.add(name)
     })
-    if (objects.size === 0) return
-    if (firstRights === undefined) {
-      if (caller !== undefined) beforeFirst.views.add(caller)
-      else for (const name of objects) beforeFirst.objects.add(name)
+    if (names.size === 0) return
+    if (firstRights === undefined || rights === undefined) {
+      for (const name of names) beforeFirst.add(name)
       return
     }
-    narrow(
-      caller !== undefined
-        ? [caller]
-        : [...objects].flatMap((name) => holdersOf(writerContext, name)),
-      firstRights.appliedEpoch
+    const at = firstRights.appliedEpoch
+    const snapshot = rights.snapshot
+    const narrowed = [...names].flatMap((name) => {
+      const o = objects.get(name)
+      return o === undefined || o.entry.rights === undefined
+        ? []
+        : [{ o, scopes: kindScopes(o, [snapshot]) }]
+    })
+    if (narrowed.length === 0) return
+    const loads: Subset[] = []
+    // Надгробки — у тій самій області запису: закрита сесія нічого не пише й
+    // не ховає (надгробки чистить закриття). Рядків прохід не пише, тож
+    // `sweep` тут не потрібен.
+    const ran = session.commit(
+      (scope) => {
+        buryNarrowed(narrowed, at)
+        loads.push(
+          ...hideNarrowed(createWriter(writerContext, scope), narrowed, at)
+        )
+      },
+      session.token(),
+      "rights"
     )
+    if (ran && loads.length > 0) invalidateLoads(loads, at)
   }
 
-  // Перечитування виглядів після звуження: перше завантаження, що стартувало
-  // до знімка, скасовується одразу (до `commit` його відповіді), а прохід
-  // виглядів — один на хід.
-  function narrow(views: readonly Subset[], appliedEpoch: number) {
-    // Після закриття вигляди мертві (`invalidateLoads` їх минає), а `closed`
-    // перечитування судить шлюз.
-    if (views.length === 0) return
-    invalidateLoads(views, appliedEpoch)
-    if (narrowing.size === 0) {
-      queueMicrotask(() => {
-        const pending = [...narrowing]
-        narrowing.clear()
-        revalidateNarrowed(writerContext, pending, {
-          reason: "requirement",
-          requirement: "access-narrowed",
-          site: "R11",
-        }).catch(catchNarrow)
-      })
-    }
-    for (const s of views) narrowing.add(s)
-  }
-  const catchNarrow = (error: unknown) => {
+  // Перечитування, яке закриття обірвало, помилкою слухача не є.
+  const catchClosed = (error: unknown) => {
     if (!(error instanceof ReadLimiterClosed))
       log({ kind: "listener-failed", error })
   }
@@ -1181,10 +1186,10 @@ export function createCore(options: {
     }
     rights = next
     // Знятий виняток R судить повний прохід заміни нижче.
-    liftRoots()
+    const lifted = liftRoots()
     if (!defects.has("rights-no-barrier"))
       session.epochs.setBarrier(barrierOf(next))
-    replaceRights(current, next, item)
+    replaceRights(current, next, item, undefined, lifted)
     try {
       options.onRightsReplaced?.(current, next)
     } catch (error) {
@@ -1220,7 +1225,8 @@ export function createCore(options: {
     prev: RightsState | undefined,
     next: RightsState,
     item: CoreReadItem,
-    only?: ReadonlySet<string>
+    only?: ReadonlySet<string>,
+    lifted: ReadonlySet<string> = new Set()
   ) {
     rightsPassListener?.()
     const denied = deniedBy(next.snapshot)
@@ -1267,13 +1273,67 @@ export function createCore(options: {
         )
         .map((owner) => ({ o, owner }))
     )
-    if (judged.length > 0 || headerless.length > 0) {
+    // Один прохід звуження для трьох входів (Р-B62-4): заміна — об'єкти, чий
+    // зріз фактів прав змінився (Р-B62-1: зник, з'явився чи змінився будь-який
+    // елемент; клієнт не судить, які рядки лишились видимими, — це вирішує
+    // перечитування під RLS); перший знімок — об'єкти читань, що пройшли до
+    // нього іншим запитом; зняття винятку R (заміною чи `known`) — пари R
+    // інших об'єктів, бо звуження у вікні їх минало.
+    const liftedR = only ?? lifted
+    // На `known` знімок не змінився: епоха звуження — епоха зняття.
+    const at = only !== undefined ? session.epochs.next() : next.appliedEpoch
+    const whole =
+      only !== undefined
+        ? []
+        : prev === undefined
+          ? [...beforeFirst].flatMap((name) => {
+              const o = objects.get(name)
+              return o === undefined || o.entry.rights === undefined ? [] : [o]
+            })
+          : [...objects.values()].filter(
+              (o) =>
+                o.entry.rights !== undefined &&
+                !sameFacts(
+                  rightsFactsOf(prev.snapshot, o.entry),
+                  rightsFactsOf(next.snapshot, o.entry)
+                )
+            )
+    const snapshots =
+      prev === undefined ? [next.snapshot] : [prev.snapshot, next.snapshot]
+    // Скоупи R, які зняла ця заміна й новий знімок дозволяє: їхні читання
+    // у вікні теж у польоті (Р-B62-3).
+    const allowedR = (o: ObjectState) =>
+      [...liftedR].filter((r) => !denied(o.name, r))
+    const narrowed: Narrowed[] = whole.map((o) => ({
+      o,
+      scopes:
+        o.entry.scopeKindId === undefined
+          ? [null]
+          : [...new Set([...kindScopes(o, snapshots), ...allowedR(o)])],
+    }))
+    if (liftedR.size > 0)
+      for (const o of objects.values()) {
+        if (o.entry.rights === undefined || o.entry.scopeColumn === undefined)
+          continue
+        if (whole.includes(o)) continue
+        // Без дозволеної пари R звужувати нічого: заборонені пари R прибирає
+        // прохід пар (`judged`), старше читання не пише бар'єр знімка чи
+        // `buryPair`, а прохід звуження лише будив би тримачів зайвим запитом.
+        const scopes = allowedR(o)
+        if (scopes.length > 0) narrowed.push({ o, only: liftedR, scopes })
+      }
+    buryNarrowed(narrowed, at)
+    const loads: Subset[] = []
+    if (judged.length > 0 || headerless.length > 0 || narrowed.length > 0) {
       session.commit(
         (scope) => {
           try {
             const writer = createWriter(writerContext, scope)
             for (const { object, scope: pair } of judged)
               writer.purge(object, { scope: pair }, { rights: true })
+            // Прохід звуження (Р-B62-2) — після purge: рядки заборонених пар
+            // уже прибрано, решту підтверджених рядків об'єкта ховає `hide`.
+            loads.push(...hideNarrowed(writer, narrowed, at))
             for (const { o, owner } of headerless) {
               ops.clearOwner(scope, o, owner)
               // Позначка `hide` власника — той самий шлях, що й `hide` прав:
@@ -1291,6 +1351,9 @@ export function createCore(options: {
         "rights"
       )
     }
+    // Незавантажений тримач: перше завантаження в польоті перезапускається
+    // (П12), бо його відповідь відкине надгробок пари.
+    if (loads.length > 0) invalidateLoads(loads, at)
     if (only !== undefined) {
       // Бар'єр зняття на `known`: знімок не змінився, тож `appliedEpoch` не
       // рухається, а пари R, які він забороняє, ховає надгробок пари з епохою
@@ -1309,17 +1372,7 @@ export function createCore(options: {
         appliedEpoch: next.appliedEpoch,
         request: requestOf(item),
       }
-      narrow(
-        [
-          ...beforeFirst.views,
-          ...[...beforeFirst.objects].flatMap((name) =>
-            holdersOf(writerContext, name)
-          ),
-        ],
-        next.appliedEpoch
-      )
-      beforeFirst.views.clear()
-      beforeFirst.objects.clear()
+      beforeFirst.clear()
       return
     }
     // Пари, які попередній знімок забороняв, а новий дозволяє: читання,
@@ -1332,12 +1385,94 @@ export function createCore(options: {
         for (const scope of reopened)
           session.epochs.bury(pairId(o.name, scope), prev.appliedEpoch)
     }
-    narrow(
-      [...objects.values()]
-        .filter((o) => readNarrowed(prev.snapshot, next.snapshot, o.entry))
-        .flatMap((o) => holdersOf(writerContext, o.name)),
-      next.appliedEpoch
-    )
+  }
+
+  // Скоупи виду об'єкта з цих знімків.
+  const kindScopes = (
+    o: ObjectState,
+    snapshots: readonly RightsState["snapshot"][]
+  ): (string | null)[] =>
+    o.entry.scopeKindId === undefined
+      ? [null]
+      : [
+          ...new Set(
+            snapshots.flatMap((snapshot) =>
+              snapshot.scopeSets
+                .filter((x) => x.scopeKind === o.entry.scopeKindId)
+                .map((x) => x.scope)
+            )
+          ),
+        ]
+
+  // Надгробок пари звуженого об'єкта (Р-B62-3): читання, що стартувало до
+  // `at`, рядків пари не пише. Пари R у вікні винятку не ховаються — той
+  // самий реєстр, що й `deniedBy` (Р-B62-5); `buryObject` його не знає.
+  function buryNarrowed(narrowed: readonly Narrowed[], at: number) {
+    for (const { o, scopes } of narrowed)
+      for (const scope of scopes) {
+        if (scope !== null && rootExceptions.has(scope)) continue
+        session.epochs.bury(pairId(o.name, scope), at)
+      }
+  }
+
+  // `hide` ключів звужених об'єктів і вимога складу тримачам з польотом,
+  // старшим за `at`: надгробок пари вимоги вигляду не ставить
+  // (`rejectedSince`). Повертає незавантажених тримачів — їх перезапускає
+  // `invalidateLoads` по виході з `commit`.
+  function hideNarrowed(
+    writer: Writer,
+    narrowed: readonly Narrowed[],
+    at: number
+  ): Subset[] {
+    const loads = new Set<Subset>()
+    for (const { o, only } of narrowed) {
+      const keys = narrowedKeys(o, only)
+      if (keys.length > 0) writer.hide(o.name, keys)
+      for (const s of holdersOf(writerContext, o.name)) {
+        if (!s.loaded) {
+          loads.add(s)
+          continue
+        }
+        const state = s.targetState
+        // Політ сторінки епохи не несе: будь-яка сторінка в польоті —
+        // старша за звуження, коли прохід іде в мить застосування.
+        const older =
+          (state.flight !== undefined && (state.flightEpoch ?? 0) < at) ||
+          state.rereadEpochs.some((e) => e < at) ||
+          s.paging.size > 0
+        if (older) requireConfirmation(s, at)
+      }
+    }
+    return [...loads]
+  }
+
+  // Ключі звуженого об'єкта, які ховає прохід (Р-B62-2): рядки сховища й
+  // власники рядків ТЧ без шапки в сховищі — `hide` прибирає їхні рядки ТЧ;
+  // `only` — лише пари знятих скоупів R. Пари скоупу R у вікні винятку не
+  // чіпаються (Р-B62-5): той самий реєстр, що й `deniedBy`.
+  function narrowedKeys(o: ObjectState, only?: ReadonlySet<string>): Key[] {
+    const taken = (scope: string | null | "unknown" | undefined) =>
+      scope === undefined
+        ? true
+        : scope !== null && scope !== "unknown" && rootExceptions.has(scope)
+          ? false
+          : only === undefined ||
+            (scope !== null && scope !== "unknown" && only.has(scope))
+    // Слот `removed` значення не має: ховати нічого.
+    const keys = [...o.rows.keys()].filter((key) => {
+      const e = o.rows.get(key)!
+      return e.removed === undefined && taken(e.scope)
+    })
+    const stored = new Set(keys)
+    for (const owner of o.sections.owners()) {
+      if (stored.has(owner) || o.rows.get(owner) !== undefined) continue
+      const scopes = o.entry.tabularSections.flatMap((t) => {
+        const scope = o.sections.get(owner, t.name)?.scope
+        return scope === undefined ? [] : [scope]
+      })
+      if (scopes.length > 0 && scopes.every(taken)) keys.push(owner)
+    }
+    return keys
   }
 
   let lastHash = options.snapshotHash
@@ -1691,20 +1826,22 @@ export function createCore(options: {
     const barredNow = [...barredSections]
     barredSections.clear()
     rereadBarred(barredNow)
-    const hiddenNow = [...hiddenKeys]
+    // Іменована перевірка «об'єкт не-цілі» (рішення архітекторки 25.11):
+    // несумісний тут — схований об'єкт, а не ціль; тримачі інших об'єктів
+    // шлюз допустив би, а значення несумісного об'єкта не повертаються.
+    // Несумісного тримача відмовляє пізня відмова (R10 × `stale-object`).
+    const hiddenNow = new Map(
+      [...hiddenKeys].filter(([name]) => !staleObjects.has(name))
+    )
     hiddenKeys.clear()
-    for (const [name, keys] of hiddenNow) {
-      // Іменована перевірка «об'єкт не-цілі» (рішення архітекторки 25.11):
-      // несумісний тут — схований об'єкт, а не ціль; тримачі інших об'єктів
-      // шлюз допустив би, а значення несумісного об'єкта не повертаються.
-      // Несумісного тримача відмовляє пізня відмова (R10 × `stale-object`).
-      if (staleObjects.has(name)) continue
-      revalidateHolders(writerContext, name, keys, {
+    // Один прохід на всі сховані об'єкти: вигляд, що тримає два з них (свій
+    // об'єкт і ціль `include`), читається раз.
+    if (hiddenNow.size > 0)
+      revalidateHolders(writerContext, hiddenNow, {
         reason: "requirement",
         requirement: "value-hidden",
         site: "R10",
       }).catch((error: unknown) => log({ kind: "listener-failed", error }))
-    }
     const notify = registry.afterCommit(closing)
     // Ревізії й кеш `RowView` — лише для рядків, що є в сховищі.
     rowViews.settle(
@@ -1774,7 +1911,7 @@ export function createCore(options: {
       singleFlight(writerContext, o, admitViews(writerContext, views, why), {
         visibleOnly: false,
         why,
-      }).done.catch(catchNarrow)
+      }).done.catch(catchClosed)
   }
 
   // Строки об'єктів у планувальнику (§8.4): перемикання епохи (Р5) і повтор
@@ -2811,14 +2948,6 @@ export function createCore(options: {
       out.push(deferred === undefined ? base : { ...base, deferral: deferred })
     }
 
-    // Вигляди, що чекають першого знімка прав (Р5а): кожен з них звузить
-    // його прихід.
-    const beforeFirstViews = new Set<Subset>([
-      ...beforeFirst.views,
-      ...[...beforeFirst.objects].flatMap((name) =>
-        holdersOf(writerContext, name)
-      ),
-    ])
     for (const s of registry.subsets()) {
       if (!s.alive) continue
       const object = s.form.object.name
@@ -2834,8 +2963,6 @@ export function createCore(options: {
         requirements.push({ kind: "channel-rejoin" })
       if (hydration !== "none" && overHydratedRows(s))
         requirements.push({ kind: "hydration-trust", epoch: hydrationEpoch })
-      if (narrowing.has(s) || beforeFirstViews.has(s))
-        requirements.push({ kind: "access-narrowed" })
       // Вимога лишається з ціллю, що її тримає `purge` (рядок 20): читати
       // `purged` ціль не можна, але вимога йде з нею, коли її відпущено.
       if (requirementOf(state, "target-behind-header") !== undefined)

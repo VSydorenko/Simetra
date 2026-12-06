@@ -271,6 +271,22 @@ const without = (list: readonly string[], x: string) =>
 const withOne = (list: readonly string[], x: string) =>
   list.includes(x) ? list : [...list, x]
 
+/**
+ * Еталон звуження (Р-B62-1), незалежний від `rightsFactsOf`: факти об'єкта
+ * моделі — його рядки `read` (`any` і `own`), множина скоупів (вид один на
+ * обидва об'єкти) і користувач. Звужено, коли вони різні.
+ */
+const narrowedBy = (a: Grant, b: Grant, object: ObjectName): boolean => {
+  const mine = (g: Grant) =>
+    JSON.stringify([
+      g.user,
+      [...g.members].sort(),
+      g.reads.filter((x) => x.startsWith(`${LABELS[object]}\u0000`)).sort(),
+      g.extra.filter((x) => x.startsWith(`${LABELS[object]}\u0000`)).sort(),
+    ])
+  return mine(a) !== mine(b)
+}
+
 /** How the model answers a `rights` step. */
 type RightsHow =
   "lose" | "regain" | "narrow" | "same" | "fail" | "hold" | "user"
@@ -1463,6 +1479,12 @@ async function runModelOn(
   // Ключ, який сховав `hide`: значення — лише з читання, що почалось після
   // нього, а рядки ТЧ власника — лише з читання ТЧ.
   const hideBarrier = new Map<string, number>()
+  // Об'єкт, якого звузила заміна знімка: мить застосування (довжина журналу).
+  const narrowBarrier = new Map<ObjectName, number>()
+  // Застосований знімок, з яким еталон порівнює наступний, і мить початку
+  // останнього проходу заміни (довжина журналу).
+  let appliedGrant: Grant | undefined
+  let passStart = 0
   // Вигляд ТЧ (SPECS[4]) утримано `preload` цього кроку: спостереження, як
   // і слухач, вимагає перечитування після `hide` власника.
   let preloadedSection = false
@@ -1750,6 +1772,7 @@ async function runModelOn(
   // Сховище на мить перед проходом заміни (запис між доставкою знімка й
   // застосуванням теж судиться): за цими скоупами прохід судить пари.
   inspect.watchRightsPass(() => {
+    passStart = fake.log.length
     capturedScopes = new Map()
     for (const object of [TASK, ORG]) {
       const o = objectOf(object)
@@ -1777,6 +1800,24 @@ async function runModelOn(
       for (const scope of SCOPES)
         if (grantDenies(g, object, scope))
           rightsBarrier.set(pairKey(object, scope), at)
+    // Звужений об'єкт: значення — лише з читання, що надійшло на сервер після
+    // заміни (Р-B62-2, Р-B62-3).
+    // Бар'єр — мить початку проходу: перечитування, яке прохід сам запустив,
+    // уже після звуження.
+    if (!first && appliedGrant !== undefined)
+      for (const object of [TASK, ORG])
+        if (narrowedBy(appliedGrant, g, object))
+          narrowBarrier.set(object, passStart)
+    // Перший знімок порівняти нема з чим: він звужує об'єкти читань, що
+    // осіли до нього іншим запитом, ніж частина `rights` (Р-B62-4).
+    if (first) {
+      const rightsRequest = fake.rightsLog.at(-1)?.request
+      for (const list of deliveries.values())
+        for (const d of list)
+          if (fake.log[d.index]?.request !== rightsRequest)
+            narrowBarrier.set(d.object, passStart)
+    }
+    appliedGrant = g
     for (const [key, scope] of capturedScopes) {
       const [object] = key.split("\u0000") as [ObjectName]
       // Прохід прибирає збережені пари, які знімок забороняє: їхні сигнали
@@ -1867,6 +1908,14 @@ async function runModelOn(
     if (row.hidden === true && fields.length > 0)
       fail(label, `${at}: hidden with values`)
     if (fields.length === 0) return
+    const narrowed = narrowBarrier.get(object)
+    if (
+      narrowed !== undefined &&
+      !deliveredSince(object, row.key, narrowed) &&
+      (runDeliveredAt.get(`${id(object, row.key)}\u0000${row.version}`) ?? -1) <
+        narrowed
+    )
+      fail(label, `${at}: shown after a narrowing without a later read`)
     const hidden = hideBarrier.get(id(object, row.key))
     if (hidden !== undefined && !deliveredSince(object, row.key, hidden))
       fail(
@@ -2171,6 +2220,15 @@ async function runModelOn(
         }
         wasRemoved.delete(id(name, k))
         const values = visibleRow(e)
+        // Рядок забороненої пари прибирає прохід (`purge`), а не ховає (І6):
+        // схований рядок такої пари в сховищі — теж пропущений purge.
+        if (
+          values === undefined &&
+          e.removed === undefined &&
+          e.row !== undefined &&
+          deniedRow(name, k, e.version)
+        )
+          fail(label, `${at}: stored hidden, ${deniedHow(name, k, e.version)}`)
         if (values !== undefined) {
           const hidden = hideBarrier.get(id(name, k))
           if (hidden !== undefined && !deliveredSince(name, k, hidden))
@@ -5781,14 +5839,6 @@ describe("core model regressions", () => {
       seed: 968292387,
       path: "8463:4:0:4:12:12:17:20:22:23:22:28:34:33:34:34:19:19:19:19:19:19:19:19:19:19:19:19:19:19:19:19:19:19:19:19:19:19:19:19",
     },
-    {
-      issue: "O2 purge and unsub",
-      o2: true,
-      rights: true,
-      signals: true,
-      seed: 1825111737,
-      path: "3010:3:2:26:4:7:12:11:18:31:45:26:36:32:32:39:45:32:32:38:42:41:41:51:22:36:36:36:36:37:19:17:20:15:16:16:15:15:19:15:15:15:19:15:16:15:15:15:22:15:17:22:16:15:16:15:16:16:19:11:9:8:9:8",
-    },
     // #400: оракул рахував довжину журналу після кроку `release rights`, тож
     // хвостове перечитування цього кроку не вважалося пізнішим читанням.
     {
@@ -6240,6 +6290,12 @@ const SIGNAL_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
   "scheduler-fires-hidden": 17,
 }
 
+// Насіння прогонів зі знімком прав, коли насіння 1 не знаходить дефекту.
+// Порожня: оракул судить і схований збережений рядок забороненої пари, тож
+// дефект проходу пар видно з насінням 1, хоч прохід звуження (Р-B62-2,
+// Р-B62-4) і ховає рядки, яких прохід пар не прибрав.
+const RIGHTS_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {}
+
 // Дефекти правила втрати доступу (B5b-2): їх ловлять прогони зі знімком прав.
 const RIGHTS_DEFECTS: readonly DefectFlag[] = [
   "rights-no-barrier",
@@ -6306,7 +6362,7 @@ describe("core model self-check", () => {
     async (flag) => {
       const result = await fc.check(property([flag], true, true), {
         numRuns: SELF_CHECK_RUNS,
-        seed: 1,
+        seed: RIGHTS_SELF_CHECK_SEEDS[flag] ?? 1,
         endOnFailure: true,
         ...interruptWithin(RIGHTS_BUDGET_MS),
       })

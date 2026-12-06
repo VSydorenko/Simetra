@@ -9,7 +9,7 @@
 
 - **Анкори — `main` після #569:** реєстр винятку R (`rootExceptions`,
   `liftRoots`, `deniedBy`, `replaceRights(…, only)` у `data/store/core.ts`),
-  `epochs.buryPair`, `requireRights` (`overlay.ts`), поле `due` вимоги
+  `epochs.buryPair`, `requireRights` (`data/store/core.ts`), поле `due` вимоги
   `rights-unconfirmed` (`rightsRequirementDue`, злиття в `addRequirement`).
 - **Межі.** Компілятора, SQL і схем T0 блок не змінює. Не чіпати:
   `src/data/centrifugo` (позиція підписки — SK-6, #363), `dispatch`,
