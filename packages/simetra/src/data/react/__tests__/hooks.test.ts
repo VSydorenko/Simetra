@@ -2,11 +2,21 @@
 import { act, cleanup, render } from "@testing-library/react"
 import { Component, StrictMode, createElement, type ReactNode } from "react"
 import { renderToString } from "react-dom/server"
-import type { DataTransport } from "simetra/model"
-import { afterEach, describe, expect, it } from "vitest"
-import { SUBJECT, clientCatalog } from "../../__tests__/support"
+import type {
+  DataTransport,
+  RightsRow,
+  RightsSnapshot,
+  SourceAdapter,
+} from "simetra/model"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  SCOPE_KIND_ID,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
+import { SUBJECT, clientCatalog, ok } from "../../__tests__/support"
 import { writerOf } from "../../data-writer"
 import { runtimeHandleOf } from "../../runtime/handle"
+import { coreInternals } from "../../store/core"
 import { createRuntimeHolder, type RuntimeHolder } from "../../runtime/holder"
 import { createDataRuntime, type DataRuntime } from "../../runtime/runtime"
 import {
@@ -25,6 +35,7 @@ import { createFakeSource } from "../../store/testing/fake-source"
 import type { RowView } from "../../store/types"
 import {
   DataRuntimeProvider,
+  useCan,
   useRow,
   useMutation,
   useRows,
@@ -45,12 +56,22 @@ function makeRuntime(
     limits?: { revalidateIntervalMs: number }
     objects?: typeof OBJECTS
     transport?: DataTransport
+    rightsSnapshot?: boolean
   } = {}
 ) {
-  const { objects = OBJECTS, transport, ...runtimeOptions } = options
+  const {
+    objects = OBJECTS,
+    transport,
+    rightsSnapshot = false,
+    ...runtimeOptions
+  } = options
   const fake = createFakeSource({ objects })
   const runtime = createDataRuntime({
-    catalog: { ...clientCatalog(), objects },
+    catalog: {
+      ...clientCatalog(),
+      objects,
+      ...(rightsSnapshot ? { rightsSnapshot: true } : {}),
+    },
     transport: transport ?? (() => Promise.reject(new Error("unused"))),
     subject: SUBJECT,
     log: () => {},
@@ -93,6 +114,7 @@ function mount<T>(
     frames,
     last: () => frames[frames.length - 1]!,
     rerender: () => view.rerender(tree()),
+    unmount: () => view.unmount(),
   }
 }
 
@@ -815,5 +837,177 @@ describe("useRow", () => {
     expect(card.last().status).toBe("purged")
     expect(card.last().reason).toBe("disposed")
     expect(card.last().editable).toBe(false)
+  })
+})
+
+// Р-B62-10, І10: `useCan` — `useSyncExternalStore` над `DataRuntime.can` і
+// `onRightsChange`; знімок — лише ядра.
+describe("useCan", () => {
+  const USER = "00000000-0000-4000-8000-0000000000a1"
+  const right = (over: Partial<RightsRow> = {}): RightsRow => ({
+    level: "scope",
+    levelId: null,
+    scope: S,
+    container: null,
+    object: "task",
+    action: "read",
+    extent: "any",
+    dimensionId: null,
+    ...over,
+  })
+  const snapshotOf = (rights: RightsRow[]): RightsSnapshot => ({
+    userId: USER,
+    scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
+    rights,
+    members: [],
+    heldContainers: [],
+    dimensionValues: [],
+  })
+  let versions = 0
+  const grant = (
+    fake: { rightsSnapshot?: RightsSnapshot; rightsVersion?: string },
+    snapshot: RightsSnapshot
+  ) => {
+    fake.rightsSnapshot = snapshot
+    fake.rightsVersion = (++versions).toString(16).padStart(64, "0")
+  }
+
+  /** A runtime whose transport answers the rights part from the fake. */
+  function rightsRuntime(limits?: { revalidateIntervalMs: number }) {
+    const objects = [
+      { ...OBJECTS[0]!, rights: catalogRights() },
+      ...OBJECTS.slice(1),
+    ]
+    const box: { read?: SourceAdapter["read"] } = {}
+    const transport: DataTransport = async (body) =>
+      ok(
+        await box.read!(
+          (body.request as { items: unknown }).items as Parameters<
+            SourceAdapter["read"]
+          >[0]
+        )
+      )
+    const made = makeRuntime({
+      objects,
+      transport,
+      rightsSnapshot: true,
+      ...(limits === undefined ? {} : { limits }),
+    })
+    box.read = (items) => made.fake.adapter.read(items)
+    grant(made.fake, snapshotOf([right()]))
+    return made
+  }
+
+  const reread = (core: { requestRights(): void }) =>
+    act(async () => {
+      core.requestRights()
+      await settle()
+    })
+
+  it("renders again only on a replacement that changed the answer", async () => {
+    const { fake, runtime, core } = rightsRuntime()
+    const probe = mount(createRuntimeHolder(runtime), () =>
+      useCan("read", TASK, { scope: S })
+    )
+    expect(probe.frames).toEqual(["unknown"])
+    // Перший утримувач без знімка читає його сам.
+    await flush()
+    expect(probe.frames).toEqual(["unknown", true])
+    grant(fake, snapshotOf([right(), right({ action: "update" })]))
+    await reread(core)
+    expect(core.rights()?.rightsVersion).toBe(fake.rightsVersion)
+    // Заміна знімка без зміни відповіді — 0 рендерів.
+    expect(probe.frames).toEqual(["unknown", true])
+    grant(fake, snapshotOf([right({ extent: "own" })]))
+    await reread(core)
+    expect(probe.frames).toEqual(["unknown", true, "unknown"])
+    expect(runtime.can("read", TASK, { scope: S })).toBe("unknown")
+    expect(fake.rightsReads).toHaveLength(3)
+  })
+
+  it("StrictMode: one rights read for the first interest", async () => {
+    const { fake, runtime } = rightsRuntime()
+    const probe = mount(
+      createRuntimeHolder(runtime),
+      () => useCan("read", TASK, { scope: S }),
+      { strict: true }
+    )
+    await flush()
+    expect(probe.last()).toBe(true)
+    expect(fake.rightsReads).toEqual([undefined])
+    expect(fake.requests).toEqual([1])
+  })
+
+  it("useRows and useCan mounted together: one rights read", async () => {
+    const { fake, runtime } = rightsRuntime()
+    seed(fake, 1, 2)
+    const holder = createRuntimeHolder(runtime)
+    const can = mount(holder, () => useCan("read", TASK, { scope: S }))
+    const list = mount(holder, () => useRows({ object: TASK }))
+    await flush()
+    expect(list.last().rows).toHaveLength(2)
+    expect(can.last()).toBe(true)
+    expect(fake.rightsReads).toEqual([undefined])
+  })
+
+  it("the server render answers from the same snapshot as the client", async () => {
+    const { runtime, core } = rightsRuntime()
+    core.requestRights()
+    await settle()
+    const Answer = () => String(useCan("read", TASK, { scope: S }))
+    const html = renderToString(
+      createElement(DataRuntimeProvider, {
+        holder: createRuntimeHolder(runtime),
+        children: createElement(Answer),
+      })
+    )
+    expect(html).toBe("true")
+  })
+
+  it("unknown once the runtime is disposed, and without a runtime in the holder", async () => {
+    const { runtime, core } = rightsRuntime()
+    core.requestRights()
+    await settle()
+    const holder = createRuntimeHolder(runtime)
+    const probe = mount(holder, () => useCan("read", TASK, { scope: S }))
+    expect(probe.last()).toBe(true)
+    // Тримач ще тримає рантайм: відповідь міняє сповіщення закриття.
+    act(() => runtime.dispose())
+    expect(probe.last()).toBe("unknown")
+    act(() => holder.replace(undefined))
+    expect(probe.last()).toBe("unknown")
+  })
+
+  describe("with fake timers", () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("holds the snapshot interval with no rows in the store; unmount drops it", async () => {
+      vi.useFakeTimers()
+      const I = 60_000
+      const { fake, runtime, core } = rightsRuntime({ revalidateIntervalMs: I })
+      const probe = mount(createRuntimeHolder(runtime), () =>
+        useCan("read", TASK, { scope: S })
+      )
+      await flush()
+      expect(fake.rightsReads).toEqual([undefined])
+      expect(
+        [...coreInternals(core).objects.values()].every(
+          (o) => o.rows.size === 0
+        )
+      ).toBe(true)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(I)
+        await settle()
+      })
+      expect(fake.rightsReads).toHaveLength(2)
+      probe.unmount()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * I)
+        await settle()
+      })
+      expect(fake.rightsReads).toHaveLength(2)
+    })
   })
 })
