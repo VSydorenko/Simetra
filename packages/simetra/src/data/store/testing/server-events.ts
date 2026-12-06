@@ -236,6 +236,37 @@ export function serverEvents(runtime: DataRuntime) {
       }
     },
 
+    /**
+     * The change channel of the object breaks: signals may have been missed,
+     * so the composition of its views is not confirmed (`staleComposition`)
+     * until a read that starts after {@link channelRejoined}.
+     */
+    async channelLost(object: string) {
+      const channel = changeTopic(entryOf(object), TEST_SCOPE)
+      signals.fail({ kind: "transport", channel })
+      await settle()
+    },
+
+    /**
+     * The change channel of the object joins again without recovery: the
+     * client re-reads its views in a rejoin wave, and a successful read
+     * confirms the composition again.
+     */
+    async channelRejoined(object: string) {
+      const channel = changeTopic(entryOf(object), TEST_SCOPE)
+      // Хвиля після приєднання стартує з випадковим зсувом; у тесті він
+      // нульовий, але лише на час події.
+      const random = Math.random
+      Math.random = () => 0
+      try {
+        signals.join(channel, false)
+        await sleep(10)
+        await settle()
+      } finally {
+        Math.random = random
+      }
+    },
+
     /** What the fake server received so far, one entry per read of the object. */
     viewRequests(object: string) {
       return fake.log.filter(
