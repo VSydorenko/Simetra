@@ -110,9 +110,12 @@ export interface DataWriter {
    * (`owner-removed`), or the line already exists (`line-present`); a
    * version refusal is a `conflict` without a retry. Throws synchronously,
    * before the transport, only for a caller error: `TypeError` for a name
-   * outside the catalog or for `values` that name the line id, owner or
-   * number; `DataError` `data.tabular-incomplete` for an owner with neither
-   * the full lines of the section in the store nor a held `section` view.
+   * outside the catalog, for `values` that name the line id, owner or
+   * number, or for a field the line does not take (an attribute without
+   * `insert`: on the wire a line is its key and its insert attributes);
+   * `DataError` `data.tabular-incomplete` for an owner with neither the full
+   * lines of the section in the store nor a held `section` view. An owner
+   * that is `removed` settles `conflict` (`owner-removed`) instead.
    */
   addLine(
     object: ObjectName,
@@ -128,7 +131,9 @@ export interface DataWriter {
    * carries. The bases are checked against the line in the confirmed
    * section: a difference settles `conflict` (reason `fields`), a line that
    * is gone `conflict` (`line-missing`), both without the transport.
-   * `TypeError` also for `baseValues` that do not cover every field.
+   * `TypeError` also for `baseValues` that do not cover every field, and
+   * for a field without `update`: stricter than the server on purpose, which
+   * checks a line against the insert attributes only.
    */
   updateLine(
     object: ObjectName,

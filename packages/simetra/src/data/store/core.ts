@@ -252,12 +252,9 @@ export interface CoreSession {
   ): Mutation
   /**
    * Starts a line delta of a tabular section (P4-B spec §7.1 «Дельта
-   * рядка»): a mutation of the owner key in its key queue over the confirmed
-   * full subset of the section. Throws synchronously only for a caller
-   * error: `TypeError` for a name outside the catalog or `values` that name
-   * the line key, owner or number; `DataError` `data.tabular-incomplete`
-   * without a full subset and a held `section` view. After `close` it
-   * settles with the close reason.
+   * рядка»). The contract, the synchronous errors included, is the one of
+   * `DataWriter.addLine` (`data/data-writer.ts`). After `close` it settles
+   * with the close reason.
    */
   addLine(
     object: ObjectName,

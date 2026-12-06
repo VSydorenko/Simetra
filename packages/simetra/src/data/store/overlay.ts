@@ -186,15 +186,8 @@ export interface Overlay {
   ): Mutation
   /**
    * Starts a line delta of a tabular section (P4-B spec §7.1 «Дельта
-   * рядка»): a mutation of the owner key in its key queue. At its start the
-   * section is confirmed by an own read, the delta goes over the full
-   * subset whose `ownerVersion` equals the confirmed header version, and
-   * the whole array goes with `expectedVersion` = `ownerVersion`; the
-   * section is re-read before it settles. Throws synchronously only for a
-   * caller error: `TypeError` for a name outside the catalog, for `values`
-   * that name the line key, owner or number, or for `baseValues` that do not
-   * cover every field; `DataError` `data.tabular-incomplete` for an owner
-   * without a full subset of the section and without a held `section` view.
+   * рядка»). The contract, the synchronous errors included, is the one of
+   * `DataWriter.addLine` (`data/data-writer.ts`).
    */
   addLine(
     object: ObjectName,
