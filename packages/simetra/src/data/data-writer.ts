@@ -73,9 +73,10 @@ export interface DataWriter {
    * re-read. A refusal
    * leaves the mutation in the journal with its state and actions. Throws
    * synchronously only for a caller error: `TypeError` for a name outside the
-   * catalog, for the key or the version of the row in `values`, for an
-   * attribute the catalog does not let `create` write, or for
-   * `creatorMember` on an object that is not a scope root with a creator;
+   * catalog, for the key or the version of the row in `values` or in
+   * `creatorMember`, for an attribute the catalog does not let `create`
+   * write in either, or for `creatorMember` on an object that is not a
+   * scope root with a creator;
    * `data.journal-full` settles failed without the transport.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation

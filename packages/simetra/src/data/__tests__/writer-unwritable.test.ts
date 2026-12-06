@@ -4,9 +4,12 @@ import { writerOf } from "../data-writer"
 import type { DataRuntime } from "../runtime/runtime"
 import {
   OBJECTS,
+  ORG,
+  ROOT_OBJECTS,
   S,
   TASK,
   key,
+  orgMember,
   seed,
   settle,
 } from "../store/__tests__/core-support"
@@ -42,10 +45,10 @@ const objects: CatalogEntry[] = OBJECTS.map((o) =>
     : o
 )
 
-async function opened() {
-  const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
+async function opened(on: CatalogEntry[] = objects) {
+  const fake = createFakeSource({ objects: on, epoch: "e".repeat(64) })
   seed(fake, 1, 1)
-  const made = createTestRuntime({ fake, catalog: testCatalog(objects) })
+  const made = createTestRuntime({ fake, catalog: testCatalog(on) })
   runtimes.push(made.runtime)
   await settle()
   const runs = () => made.wire.calls.filter((c) => c.request.type === "run")
@@ -56,9 +59,10 @@ const task = objects.find((o) => o.name === "Task")!
 
 describe("create and update refuse the values they cannot write", () => {
   it.each([
-    ["create: the key of the row", { org: S, [task.keyName]: key(9) }],
-    ["create: the version of the row", { org: S, [task.versionName]: 1 }],
-    ["create: an attribute outside the insert grant", { org: S, notes: "n" }],
+    // Без `org`: її грант зміни не має маскувати підставу випадку.
+    ["create: the key of the row", { [task.keyName]: key(9) }],
+    ["create: the version of the row", { [task.versionName]: 1 }],
+    ["create: an attribute outside the insert grant", { notes: "n" }],
   ])("%s is a synchronous TypeError and sends nothing", async (_, values) => {
     const h = await opened()
     expect(() => h.writer.create(TASK, values)).toThrow(TypeError)
@@ -93,4 +97,32 @@ describe("create and update refuse the values they cannot write", () => {
     expect(await updated.settled).toMatchObject({ ok: true })
     expect(h.runs()).toHaveLength(2)
   })
+
+  // Запис членства творця кореня T3 звіряє з грантом вставки довідника
+  // членства так само, як `values`.
+  const members = ROOT_OBJECTS.map((o) =>
+    o.name === orgMember.name
+      ? {
+          ...o,
+          attributes: o.attributes.map((a) =>
+            a.name === "user" ? { ...a, insert: false } : a
+          ),
+        }
+      : o
+  )
+  it.each([
+    ["the key of the member row", { [orgMember.keyName]: key(9) }],
+    ["the version of the member row", { [orgMember.versionName]: 1 }],
+    ["a member attribute outside the insert grant", { user: key(8) }],
+  ])(
+    "creatorMember: %s is a synchronous TypeError and sends nothing",
+    async (_, creatorMember) => {
+      const h = await opened(members)
+      expect(() => h.writer.create(ORG, {}, { creatorMember })).toThrow(
+        TypeError
+      )
+      await settle()
+      expect(h.runs()).toHaveLength(0)
+    }
+  )
 })

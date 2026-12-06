@@ -2,6 +2,7 @@ import {
   LIMIT_REASONS,
   operationToWire,
   sectionLineFields,
+  type CatalogEntry,
   type CatalogIndex,
   type CommandError,
   type Operation,
@@ -166,9 +167,9 @@ export interface Overlay {
    * `window` view of the object whose filter accepts it — unless its pair was
    * purged or denied since the start of the attempt. Throws synchronously
    * only for a caller error: `TypeError` for a name outside the catalog, for
-   * the key or the version of the row in `values`, for an attribute without
-   * the insert grant, or for `creatorMember` on an entry without
-   * `creatorMembership`.
+   * the key or the version of the row in `values` or in `creatorMember`, for
+   * an attribute without the insert grant in either, or for `creatorMember`
+   * on an entry without `creatorMembership`.
    */
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
@@ -2069,15 +2070,16 @@ export function createOverlay(deps: {
       .reverse()
 
   /**
-   * Caller errors of the header `values` of `create` and `update`: the key
-   * and the version of a row, or an attribute the operation does not write.
+   * Caller errors of the header `values` of `create` and `update` and of the
+   * `creatorMember` record: the key and the version of a row, or an attribute
+   * the operation does not write.
    */
   function refuseUnwritable(
     action: "create" | "update",
-    o: ObjectState,
+    entry: CatalogEntry,
     values: Values
   ): void {
-    const { keyName, versionName, attributes } = o.entry
+    const { keyName, versionName, attributes } = entry
     // Ключ дає writer (`id` операції), версію — `expectedVersion`: у `values`
     // вони пішли б на дріт колонками поза грантом, і T3 відмовив би
     // `stale-client` — хибно, бо каталоги збігаються.
@@ -2224,7 +2226,7 @@ export function createOverlay(deps: {
       })
       if (!mapped.ok && "unknown" in mapped)
         throw new TypeError(`update: ${object} has no such attribute`)
-      refuseUnwritable("update", o, values)
+      refuseUnwritable("update", o.entry, values)
       const baseValues = (options as Partial<UpdateOptions>).baseValues
       const based = baseValues !== undefined
       // Поле без клітинки не звірити й не покласти в `expectedValues`: така
@@ -2305,7 +2307,15 @@ export function createOverlay(deps: {
       })
       if (!mapped.ok && "unknown" in mapped)
         throw new TypeError(`create: ${object} has no such attribute`)
-      refuseUnwritable("create", o, values)
+      refuseUnwritable("create", o.entry, values)
+      // Запис членства творця T3 звіряє з грантом вставки довідника членства
+      // так само, як `values` (`operationFits`): те саме правило.
+      const membership =
+        o.entry.creatorMembership === undefined
+          ? undefined
+          : index.byId.get(o.entry.creatorMembership)
+      if (creatorMember !== undefined && membership !== undefined)
+        refuseUnwritable("create", membership, creatorMember)
       const sent = Object.freeze({ ...values })
       const admitted = judge(object, key, { fresh: sent })
       const refusal = refusedNew(admitted)
