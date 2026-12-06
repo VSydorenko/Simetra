@@ -6447,6 +6447,40 @@ describe("the time budget of a property", () => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
+  // Задача 14, раунд 2: перша правка ліниве поле підтверджує
+  // перечитуванням, перед яким прийшов чужий запис; друга, з клітинкою від
+  // першої, звіряє її з рядком перечитування й шле його версію, а не
+  // успадковану. Її `ok` не доводить проміжку від версії викликача, тож
+  // позначка позаду шле версію викликача, і модель не чекає успадкованої.
+  it("a predecessor that sent the version of its checked row, not the inherited one, gives no chain base", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 2 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "update", k: 0, lazy: true, base: 0 },
+      { t: "update", k: 0, lazy: true, base: 0 },
+      { t: "mark", k: 0, mark: true, base: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "edit", k: 0, title: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+    ]
+    await modelRun(
+      runModel(
+        steps,
+        false,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        { beforeWrite: false }
+      )
+    )
+  })
   // Задача 14 плану: позаду власного `update`, що осів `ok` на ключі, який
   // права звузили (рядок відповіді не записано), наступник шляху версії
   // слав версію викликача й діставав `conflict` між своїми правками (§7.1
