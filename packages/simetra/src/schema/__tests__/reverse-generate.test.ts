@@ -2261,6 +2261,50 @@ describe("reverseGenerate", () => {
     )
   })
 
+  describe("numbering triggers over a table with the numbering columns", () => {
+    // Нумерація впізнається за формою без моделі (нумерація §5.3): лише тригер
+    // з тим самим іменем, подією й функцією платформи та з аргументами, що
+    // пасують таблиці. Двійник з іншою функцією чи подією — власний тригер
+    // таблиці й іде в теку.
+    const ARGS =
+      "'00000000-0000-4000-8000-0000000c0001', '00000000-0000-4000-8000-0000000c0002', 'String', '', 'UTC', 'number', '', '', 'id', 'false', 'invoice_number_unique'"
+    const columns: CatalogColumn[] = [
+      idColumn,
+      { name: "number", type: "text", notNull: false },
+    ]
+    const NAME = "invoice_simetra_number_registry"
+    const OTHER_FN =
+      "CREATE FUNCTION app.other() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;"
+    const run = (sql: string) =>
+      reverseGenerate(
+        model({
+          tables: [table("app", "invoice", { columns })],
+          units: units(sql),
+        }),
+        options()
+      )
+
+    it("keeps a namesake that calls another function", async () => {
+      const namesake = `CREATE TRIGGER ${NAME} AFTER INSERT OR DELETE ON app.invoice FOR EACH ROW EXECUTE FUNCTION app.other(${ARGS});`
+      const result = await run([OTHER_FN, namesake].join("\n"))
+      expect(errors(result)).toEqual([])
+      expect(result.files.get("custom-tables/Invoice/Invoice.sql")).toContain(
+        namesake.slice(0, -1)
+      )
+    })
+
+    it("keeps a namesake with another event, the platform call in it is loud", async () => {
+      const namesake = `CREATE TRIGGER ${NAME} AFTER INSERT ON app.invoice FOR EACH ROW EXECUTE FUNCTION simetra.number_registry(${ARGS});`
+      const result = await run(namesake)
+      expect(errors(result).map((d) => d.code)).toEqual([
+        "sql.platform-function-call",
+      ])
+      expect(result.files.get("custom-tables/Invoice/Invoice.sql")).toContain(
+        namesake.slice(0, -1)
+      )
+    })
+  })
+
   it("refuses the deferred rights check of the platform schema instead of adopting it", async () => {
     // Схему `simetra` інтроспекція не читає; якщо її одиниці все ж дійшли,
     // генератор не пише їх у модуль користувача мовчки, а відмовляє
