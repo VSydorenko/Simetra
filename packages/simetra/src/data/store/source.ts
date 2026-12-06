@@ -476,6 +476,29 @@ export function createCoreSource(
         const carried = carriedNames(entry, query)
         if (markers.some((row) => !carries(row, carried))) return internal()
       }
+      // Форма картки (П4-B §5.1): відповідь несе кожну ліниву колонку, а
+      // відсутнє значення — `null`. Рядок без ключа поля не можна записати:
+      // ядро вважало б картку неповною й читало б її без кінця (#640).
+      if (entry !== undefined && "id" in query) {
+        const lazy = entry.attributes
+          .filter((a) => a.load === "lazy")
+          .map((a) => a.name)
+        const missing = lazy.filter((name) =>
+          value.rows.some(
+            (row) => !isMarker(entry, row) && !Object.hasOwn(row, name)
+          )
+        )
+        if (missing.length > 0) {
+          return {
+            ok: false,
+            error: {
+              code: "command.internal",
+              object: query.object,
+              detail: `card answer of ${query.object.kind}.${query.object.name} lacks lazy field(s): ${missing.join(", ")}`,
+            },
+          }
+        }
+      }
       return { ok: true, rows: value as ReadRows, epoch }
     } catch (error) {
       // Сира форма відповіді — дефект джерела, а не вводу ядра: назовні
