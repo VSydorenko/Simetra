@@ -111,11 +111,17 @@ const line = (ref: string, qty: number, comment: string): Values => ({
 
 /** Задача 1 з рядками ТЧ `lines` і утриманим прочитаним виглядом ТЧ. */
 async function owner(
-  options: { lines?: readonly Values[]; card?: boolean; view?: boolean } = {}
+  options: {
+    lines?: readonly Values[]
+    card?: boolean
+    view?: boolean
+    /** The version epoch of the server; `null` — a database without one. */
+    epoch?: string | null
+  } = {}
 ) {
   const port: Port = { runs: [], refuse: undefined, before: undefined }
   const h = setup({
-    epoch: EPOCH,
+    ...(options.epoch === null ? {} : { epoch: options.epoch ?? EPOCH }),
     now: () => Date.now(),
     objects: [scopedTask, org],
     server: (fake): ServerPort => ({
@@ -558,6 +564,38 @@ describe("refusals of a line delta", () => {
     })
     expect(h.port.runs).toHaveLength(0)
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+  })
+
+  it("the proof and the start agree: without a known version epoch no read lifts the requirement, so the delta reads its whole budget before the conflict", async () => {
+    // Старт не приймає ТЧ без відомої епохи версій (`rowConfirmed`); доказ,
+    // що зняв би вимогу там, дав би `conflict` одразу після першого читання.
+    const h = await owner({ epoch: null })
+    const sectionReads = () =>
+      h.fake.log.filter(
+        (r) => r.query !== undefined && "tabularSection" in r.query
+      ).length
+    const loaded = sectionReads()
+    const m = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { qty: 5 },
+      { baseValues: { qty: 1 } }
+    )
+    let result: unknown
+    void m.settled.then((r) => (result = r))
+    for (let i = 0; i < 6 && result === undefined; i++) {
+      await pump()
+      await vi.advanceTimersByTimeAsync(2_000)
+    }
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "section-unconfirmed" },
+    })
+    // Бюджет «мінімальної версії»: перше читання й три повтори.
+    expect(sectionReads() - loaded).toBe(4)
+    expect(h.port.runs).toHaveLength(0)
   })
 
   it("the re-read after the run past its budget: ok from the server's answer, and the section stays behind its header until read (Р5)", async () => {

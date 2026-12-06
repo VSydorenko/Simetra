@@ -20,7 +20,6 @@ import {
   staleComposition,
   startFlight,
   type Requirement,
-  type SectionProof,
   type SettleInput,
   type SlotChange,
   type TargetState,
@@ -1060,24 +1059,18 @@ describe("TargetState: ТЧ підтверджено перед записом (
     due: number | undefined = 100,
     attempt = 0
   ): Requirement => ({ kind: "section-unconfirmed", since, due, attempt })
-  const proof = (over: Partial<SectionProof> = {}): SectionProof => ({
-    full: true,
-    ownerVersion: 4,
-    headerVersion: 4,
-    ...over,
-  })
   const read = (over: Partial<SettleInput> = {}) =>
     settle({
       flight: "reread",
       evidence: started(10),
       epoch: 10,
-      section: proof(),
+      sectionConfirmed: true,
       settledAt: 1000,
       ...over,
     })
   const stands = (s: TargetState) => requirementOf(s, "section-unconfirmed")
 
-  it("знімає застосоване власне читання ТЧ: старт не раніше since, повна підмножина, ownerVersion = версії шапки", () => {
+  it("знімає застосоване власне читання ТЧ: старт не раніше since, записана підтверджена ТЧ", () => {
     const lifted: Record<FlightKind, boolean> = {
       load: true,
       reread: true,
@@ -1104,28 +1097,15 @@ describe("TargetState: ТЧ підтверджено перед записом (
     expect(stands(next)).toEqual(confirm(10))
   })
 
-  it("(б) неповна підмножина не знімає: наступне читання — за відступом", () => {
+  it("(б) читання, що не записало підтвердженої ТЧ, не знімає: наступне читання — за відступом", () => {
+    // Умови підтвердження судить предикат сховища (`sectionConfirmed`, тести
+    // `section-store.test.ts` і `section-confirm.test.ts`); перехід читає лише
+    // звіт читання.
     const next = settleFlight(
       withReqs(confirm(10)),
-      read({ section: proof({ full: false }) })
+      read({ sectionConfirmed: undefined })
     )
     expect(stands(next)).toEqual(confirm(10, 1500, 1))
-  })
-
-  it("(в) ownerVersion ≠ версії шапки чи шапки немає — не знімає", () => {
-    for (const headerVersion of [5, undefined]) {
-      const next = settleFlight(
-        withReqs(confirm(10)),
-        read({ section: proof({ headerVersion }) })
-      )
-      expect(stands(next), String(headerVersion)).toEqual(confirm(10, 1500, 1))
-    }
-    // Читання без звіту ТЧ доказу не несе.
-    const bare = settleFlight(
-      withReqs(confirm(10)),
-      read({ section: undefined })
-    )
-    expect(stands(bare)).toEqual(confirm(10, 1500, 1))
   })
 
   it("(г) збій і відкинуте за епохою — повтор з відступом «мінімальної версії» від миті осідання", () => {

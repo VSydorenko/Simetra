@@ -426,26 +426,12 @@ export interface SettleInput {
    * запису (Р-338-15).
    */
   readonly settledAt?: number
-  /** Звіт запису читання ТЧ: доказ вимоги «ТЧ підтверджено перед записом». */
-  readonly section?: SectionProof
-}
-
-/**
- * Що записало саме це читання ТЧ (крок 5): доказ вимоги «ТЧ підтверджено перед
- * записом». Три умови окремо, бо кожна сама по собі не доводить, що дельта
- * накладеться на весь масив рядків тієї версії, яку побачить сервер.
- */
-export interface SectionProof {
-  /** Рядки цього читання записано в сховище (не відкинуто й не бар'єр знімка). */
-  readonly full: boolean
-  /** `ownerVersion` відповіді ТЧ. */
-  readonly ownerVersion: number
   /**
-   * Підтверджена версія шапки власника (П4-B §6.2, правило 3): шапка в
-   * сховищі після запису тієї самої пачки, тієї самої епохи версій, без
-   * позначки старого чи схованого значення; `undefined` — такої немає.
+   * Рядки, які записало саме це читання ТЧ, — підтверджена ТЧ
+   * (`section-store.ts::sectionConfirmed`, той самий предикат, що й старт
+   * дельти рядка): доказ вимоги «ТЧ підтверджено перед записом».
    */
-  readonly headerVersion: number | undefined
+  readonly sectionConfirmed?: true
 }
 
 /** Старт, який доказ підтверджує; `undefined` — доказ старту не дає. */
@@ -505,8 +491,7 @@ function lifts(requirement: Requirement, input: SettleInput): boolean {
       return (
         input.own &&
         (input.flight === "load" || input.flight === "reread") &&
-        input.section?.full === true &&
-        input.section.ownerVersion === input.section.headerVersion
+        input.sectionConfirmed === true
       )
   }
 }

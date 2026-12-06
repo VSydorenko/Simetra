@@ -34,6 +34,7 @@ const SECTION: ViewSpec = {
   section: "lines",
 }
 const CARD: ViewSpec = { kind: "card", object: TASK, key: key(1) }
+const EPOCH = "e".repeat(64)
 
 /**
  * Ядро з утриманим і прочитаним виглядом ТЧ задачі 1 (і, за потреби, її
@@ -48,6 +49,9 @@ async function held(
     mode: "manual",
     now: () => Date.now(),
     limits: { releaseDelayMs: 100 },
+    // Рядок підтверджено лише за відомої епохи версій (§7.1): сесія без неї
+    // нічого не підтверджує, тож гарнітура несе епоху бази платформи.
+    epoch: EPOCH,
   })
   seed(h.fake, 1, 1)
   h.fake.setLines(TASK, key(1), "lines", [
@@ -280,6 +284,49 @@ describe("section-unconfirmed: the requirement of a line delta", () => {
     h.fake.deliverAll()
     await settle()
     expect(h.outcomes).toEqual(["confirmed"])
+  })
+
+  it("an answer the store rejects does not confirm it, although the store holds a confirmed section of a newer version", async () => {
+    const h = await held({ preload: true })
+    await vi.advanceTimersByTimeAsync(0)
+    const flying = takeSectionRequest(h)
+    // Новіші шапку й повні рядки її версії записано повз це читання;
+    // відповідь репліки на мить старту — старша, і сховище її відкидає: доказ
+    // — лише те, що записало саме читання вимоги, а не стан сховища.
+    const v = h.fake.setLines(TASK, key(1), "lines", [
+      { ref: key(902), qty: 2, lineNumber: 1 },
+    ])
+    const internals = coreInternals(h.core)
+    const o = internals.objects.get(TASK)!
+    h.core.commit(
+      (w) =>
+        w.apply(
+          TASK,
+          {
+            rows: [{ ...h.fake.row(TASK, key(1))!, versionEpoch: EPOCH }],
+            absent: [],
+          },
+          internals.epochs.next(),
+          EPOCH
+        ),
+      h.core.token()
+    )
+    o.sections.put(
+      { assert: () => {} },
+      key(1),
+      "lines",
+      [{ key: key(902), values: { ref: key(902), qty: 2, lineNumber: 1 } }],
+      v,
+      EPOCH,
+      h.core.readEpoch(),
+      o.sections.get(key(1), "lines")!.scope,
+      "owner-section"
+    )
+    for (const part of flying) part.answer(part.issuedAt)
+    await settle()
+    expect(o.sections.get(key(1), "lines")?.ownerVersion).toBe(v)
+    expect(h.outcomes).toEqual([])
+    expect(requirement(h)).toMatchObject({ attempt: 1 })
   })
 
   it("an owner that became removed gives up at once: its section can no longer be proved", async () => {

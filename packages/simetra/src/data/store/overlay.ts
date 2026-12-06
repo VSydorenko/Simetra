@@ -8,7 +8,7 @@ import {
 import { DataError, type DataErrorCode } from "../errors"
 import { closedError, closedMutation, nextMutationId } from "./closed-mutation"
 import { NO_DEFECTS, type Defects } from "./defects"
-import { differentEpochs, heldEpoch, markedSince } from "./epoch"
+import { heldEpoch, markedSince } from "./epoch"
 import {
   outside,
   outsideStatus,
@@ -25,7 +25,7 @@ import {
   scopeFieldOf,
   type RowEntry,
 } from "./object-store"
-import type { SectionEntry } from "./section-store"
+import { sectionConfirmed, type SectionEntry } from "./section-store"
 import type { Session } from "./session"
 import { equalValue, type RowViews } from "./snapshot"
 import type { CoreRunResult, StoreSource, WriteLease } from "./source"
@@ -1745,7 +1745,7 @@ export function createOverlay(deps: {
       return
     }
     const subset = o.sections.get(entry.key, entry.delta!.section)
-    if (!sectionConfirmed(header, subset)) {
+    if (!sectionConfirmed(header, subset, session.versions.current())) {
       refuseDelta(entry, attempt, SECTION_UNCONFIRMED)
       return
     }
@@ -1765,25 +1765,6 @@ export function createOverlay(deps: {
       },
       admitted,
       built.error
-    )
-  }
-
-  /**
-   * The full subset of a section (§6.2 rule 3) under a confirmed header:
-   * lines of an owner-section read, not marked stale by an epoch switch,
-   * with `ownerVersion` equal to the header version of the same epoch.
-   */
-  function sectionConfirmed(
-    header: RowEntry | undefined,
-    subset: SectionEntry | undefined
-  ): subset is SectionEntry {
-    return (
-      rowConfirmed(header, session.versions.current()) &&
-      subset !== undefined &&
-      subset.complete &&
-      subset.staleEpoch !== true &&
-      subset.ownerVersion === header.version &&
-      !differentEpochs(subset.versionEpoch, header.versionEpoch)
     )
   }
 

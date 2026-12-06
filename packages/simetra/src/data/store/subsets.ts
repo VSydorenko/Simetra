@@ -429,9 +429,9 @@ export function settleTarget(
     ...(context.report?.carriedHeader === true ? { carriedHeader: true } : {}),
     // Що записало саме це читання ТЧ: доказ вимоги «ТЧ підтверджено перед
     // записом» (§5.2).
-    ...(context.report?.section === undefined
-      ? {}
-      : { section: context.report.section }),
+    ...(context.report?.sectionConfirmed === true
+      ? { sectionConfirmed: true }
+      : {}),
     ...(context.settledAt === undefined
       ? {}
       : { settledAt: context.settledAt }),

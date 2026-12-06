@@ -15,10 +15,13 @@ import {
 } from "./include"
 import { differentEpochs, keyId } from "./epoch"
 import { visibleRow, type PutResult, type RestoredRow } from "./object-store"
-import type { OwnerScope, SectionEntry } from "./section-store"
+import {
+  sectionConfirmed,
+  type OwnerScope,
+  type SectionEntry,
+} from "./section-store"
 import type { Scope, Session } from "./session"
 import type { Flight } from "./sync/flight"
-import type { SectionProof } from "./sync/target-state"
 import type { Subset } from "./subsets"
 import type { ServicePart } from "./sync/vocabulary"
 import {
@@ -111,7 +114,10 @@ export interface StoreOps {
 
 /** What the readers need from the core, but the source. */
 export interface ReaderContextBase {
-  readonly session: Pick<Session, "acceptEpoch" | "acceptEpochs" | "epochs">
+  readonly session: Pick<
+    Session,
+    "acceptEpoch" | "acceptEpochs" | "epochs" | "versions"
+  >
   readonly limits: CoreLimits
   readonly strict: boolean
   readonly log: (entry: CoreLogEntry) => void
@@ -207,8 +213,11 @@ export interface WriteReport {
   sectionRead?: number
   /** The write of a section read carried the header of its owner (row 22). */
   carriedHeader?: true
-  /** What the section read itself wrote: the proof of «section confirmed before a write». */
-  section?: SectionProof
+  /**
+   * What the section read itself wrote is a confirmed section (`sectionConfirmed`):
+   * the proof of «section confirmed before a write».
+   */
+  sectionConfirmed?: boolean
 }
 
 /** Writes a read result inside one `commit`; `report` collects what step 7 records. */
@@ -1148,27 +1157,18 @@ async function readSection(
     // вигляд читає її ще раз, уже після знімка (§6.2 правило 4).
     if (put === "barred" && report !== undefined) report.sectionRead = undefined
     // Доказ вимоги «ТЧ підтверджено перед записом» (§5.2) — лише з того, що
-    // записало саме це читання: повна підмножина — рядки «ТЧ власника» з
-    // `ownerVersion`, рівною підтвердженій версії шапки (П4-B §6.2, правило
-    // 3). Шапка підтверджена, коли вона в сховищі тієї самої епохи версій і без
-    // позначки, що її значення відоме як старе чи сховане: `removed`,
-    // `hidden`, `minVersion`, перемкнута епоха. Розрив каналу (`disconnect`)
-    // її не знімає: версію щойно дала відповідь сервера.
-    if (report !== undefined) {
-      const header = o.rows.get(spec.owner)
-      const confirmed =
-        header !== undefined &&
-        header.removed === undefined &&
-        header.stale.hidden === undefined &&
-        header.stale.minVersion === undefined &&
-        header.stale.epoch === undefined &&
-        !differentEpochs(result.epoch, header.versionEpoch)
-      report.section = {
-        full: put === "written",
-        ownerVersion: result.ownerVersion,
-        headerVersion: confirmed ? header.version : undefined,
-      }
-    }
+    // записало саме це читання, за тим самим предикатом, яким старт дельти
+    // рядка судить сховище (`sectionConfirmed`): доказ, що старт відкинув би,
+    // зняв би вимогу й дав `conflict` без повтору. Розрив каналу
+    // (`disconnect`) шапки не знімає: версію щойно дала відповідь сервера.
+    if (report !== undefined)
+      report.sectionConfirmed =
+        put === "written" &&
+        sectionConfirmed(
+          o.rows.get(spec.owner),
+          o.sections.get(spec.owner, spec.section),
+          ctx.session.versions.current()
+        )
   }
 }
 
