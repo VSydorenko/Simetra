@@ -656,6 +656,30 @@ return nothing in maintenance mode or without a session user. Build a client
 rights snapshot from these functions and cache it by the rights cache key
 above.
 
+## Rights in the client: `useCan`
+
+A screen asks whether to offer an action with `useCan(action, object,
+{ scope })` from `simetra/data/react` (or `runtime.can` from `simetra/data`
+outside React). `action` is a vocabulary word (`read`, `create`, `update`, …)
+or the id of a custom action; `object` is `"<Kind>.<Name>"`. The answer comes
+from the client rights snapshot, never from a request of its own:
+
+- `true` — a grant of the action with the extent `any` acts in the scope
+  (for an unscoped object, any grant that is not a container one), or
+  `publicRead` covers `read`;
+- `false` — no grant of the action acts in the scope, or the scope is not one
+  of the user's scopes;
+- `"unknown"` — the answer depends on the row (`own`, a dimension, a
+  container), on a boundary the snapshot does not describe (`read` of the
+  users catalog, a scope kind whose set function is verbatim), or there is no
+  snapshot yet. Show the action as available: the database decides when the
+  command runs.
+
+The answer is a hint for buttons, not protection: row-level security and the
+commands are the barrier. A mounted `useCan` keeps the snapshot fresh and
+re-renders only when its answer changes. Pass `row` when you have it: the
+answer does not read it yet.
+
 ## Supported limits
 
 Measured on one developer machine (PostgreSQL 17.6, local Supabase stack;

@@ -655,11 +655,13 @@ describe("simetra/data in a pnpm host", () => {
       [
         "--input-type=module",
         "-e",
-        'const r = await import("simetra/data/react"); const d = await import("simetra/data"); console.log([typeof r.useRows, typeof r.useRow, typeof r.DataRuntimeProvider, typeof d.createRuntimeHolder].join())',
+        'const r = await import("simetra/data/react"); const d = await import("simetra/data"); console.log([typeof r.useRows, typeof r.useRow, typeof r.useCan, typeof r.DataRuntimeProvider, typeof d.createRuntimeHolder, typeof d.RIGHTS_JITTER_MS].join())',
       ],
       { cwd: consumer }
     )
-    expect(stdout.trim()).toBe("function,function,function,function")
+    expect(stdout.trim()).toBe(
+      "function,function,function,function,function,number"
+    )
   })
 
   it("imports simetra/ui in plain Node with the peers", async () => {
