@@ -554,7 +554,10 @@ export function createWriteModel(deps: WriteModelDeps) {
       return
     }
     // Старт усередині виклику бере скоуп рядка на ту мить (`startScope`).
-    if (status.state !== "queued") attempt.startScope = before.scope
+    if (status.state !== "queued") {
+      attempt.startScope = before.scope
+      judgeOrder(made)
+    }
     if (before.key === "free") for (const c of before.covered) c.replaced = true
     if (before.key === "unsure" && before.covered.length > 0) {
       // Перечитування підтвердження модель не бачить: заміну показує статус
@@ -575,9 +578,36 @@ export function createWriteModel(deps: WriteModelDeps) {
       if (now === "queued" || current(made) !== attempt) return
       stop()
       attempt.startScope = deps.storedScope(made.key)
+      judgeOrder(made)
       if (now === "conflict" && !deps.closed())
         judgeLocal(made, rowsNow(made.key))
     })
+  }
+
+  /**
+   * Ж4 «порядок» (§7.1 «Черга ключа»): спроба стартує, лише коли ключ не
+   * тримає інший виклик (`pending`) і жоден ранніший виклик ключа не чекає
+   * черги — «Повторити» лишає запис на його місці, тож ранніший стартує
+   * першим.
+   */
+  const judgeOrder = (made: WriteCall) => {
+    if (deps.closed()) return
+    // Слухач чує кінець `commit`: спроба, що вже осіла в ньому, могла
+    // звільнити ключ наступнику — двох власників ключа судить лише живий
+    // старт.
+    const holds = statusOf(current(made))?.state === "pending"
+    for (const c of calls) {
+      if (c === made || c.key !== made.key) continue
+      const state = statusOf(current(c))?.state
+      if (holds && state === "pending")
+        deps.violation(
+          `${made.key}: Ж4: call ${made.seq} started while call ${c.seq} is pending`
+        )
+      if (state === "queued" && c.seq < made.seq)
+        deps.violation(
+          `${made.key}: Ж4: call ${made.seq} started ahead of queued call ${c.seq}`
+        )
+    }
   }
 
   /**
@@ -719,8 +749,12 @@ export function createWriteModel(deps: WriteModelDeps) {
           (a.result === undefined || (settledToo && a.mustFail))
         )
       }
+      // Виклик, що чекав черги в мить `run`, його не слав: «Повторити»
+      // раннішого виклику стає в чергу, поки пізніший уже стартував.
+      const started = (c: WriteCall) => run.statuses.get(c) !== "queued"
       const made =
         awaiting ??
+        ofKey.find((c) => fresh(c, false) && started(c)) ??
         ofKey.find((c) => fresh(c, false)) ??
         // Закриття в тому самому кроці осіло спробу після її `run`.
         ofKey.find((c) => fresh(c, true))
@@ -739,20 +773,18 @@ export function createWriteModel(deps: WriteModelDeps) {
         index: attempt.runs.length + 1,
         version,
       }
-      // Ж4: `run` іде лише від голови черги ключа — жоден інший виклик
-      // ключа не тримає його (`pending`), і жоден раніший не чекає черги
-      // (`queued`; «Повторити» лишає запис на його місці).
-      for (const [c, state] of run.statuses) {
-        if (c === made) continue
-        if (state === "pending")
+      // Ж4: `run` іде лише від спроби, що стартувала й тримає ключ: жоден
+      // інший виклик ключа не тримає його (`pending`), і сам виклик не чекає
+      // черги. Порядок старту судить `started`.
+      if (!started(made))
+        deps.violation(
+          `${key}: Ж4: a run of call ${made.seq} that waits in the key queue`
+        )
+      for (const [c, state] of run.statuses)
+        if (c !== made && state === "pending")
           deps.violation(
             `${key}: Ж4: a run of call ${made.seq} while call ${c.seq} is pending`
           )
-        if (state === "queued" && c.seq < made.seq)
-          deps.violation(
-            `${key}: Ж4: a run of call ${made.seq} ahead of queued call ${c.seq}`
-          )
-      }
       if (attempt.runs.length === 0) {
         attempt.startedAt = run.arrivedAt
         attempt.scope = run.scope
