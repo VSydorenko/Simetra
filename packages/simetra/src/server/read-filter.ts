@@ -60,6 +60,8 @@ const refuse = (path: string, reason?: string): never => {
   throw new Refusal({
     code: "command.invalid",
     path,
+    // Шляхи умови читання — голови запиту (`where`, `orderBy`, …).
+    pathKind: "structural",
     ...(reason === undefined ? {} : { reason }),
   })
 }
@@ -120,7 +122,7 @@ function scalar(column: FilterColumn, value: unknown, path: string): string {
         ? String(value)
         : refuse(path)
     default: {
-      const encoded = encodeParam(column.attribute!, value, path)
+      const encoded = encodeParam(column.attribute!, value, path, "structural")
       return "error" in encoded ? refuse(path) : (encoded.value ?? refuse(path))
     }
   }
@@ -133,7 +135,7 @@ function pairEquals(
   path: string
 ): Part[] {
   const attribute = column.attribute!
-  const pair = encodePair(attribute, value, path)
+  const pair = encodePair(attribute, value, path, "structural")
   if ("error" in pair) return refuse(path)
   return [
     `(${qualified(attribute.pair!.typeColumn)} = `,

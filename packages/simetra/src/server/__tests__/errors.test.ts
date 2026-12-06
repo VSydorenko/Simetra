@@ -327,7 +327,7 @@ describe("mapDatabaseError", () => {
     expect(map({ code: "22023", message: "command.invalid", detail })).toEqual({
       code: "command.invalid",
       ...fields,
-      ...("path" in fields ? { object: ref } : {}),
+      ...("path" in fields ? { pathKind: "attribute", object: ref } : {}),
     })
   })
 
@@ -350,6 +350,7 @@ describe("mapDatabaseError", () => {
       expect(map({ code: "23503", table, constraint })).toEqual({
         code: "command.invalid",
         ...f,
+        pathKind: "attribute",
         object: ref,
       })
     }
@@ -416,7 +417,12 @@ describe("mapDatabaseError", () => {
         phase,
         [mirror]
       )
-    ).toEqual({ code: "command.invalid", path: "link", object: ref })
+    ).toEqual({
+      code: "command.invalid",
+      path: "link",
+      pathKind: "attribute",
+      object: ref,
+    })
   })
 
   it.each([
@@ -452,6 +458,7 @@ describe("mapDatabaseError", () => {
       code: "command.invalid",
       reason: "number-overflow",
       path: "code",
+      pathKind: "attribute",
       object: ref,
     })
   })
@@ -468,6 +475,7 @@ describe("mapDatabaseError", () => {
       code: "command.invalid",
       reason: "number-overflow",
       path: "lines.qty",
+      pathKind: "attribute",
       object: ref,
     })
   })
@@ -579,7 +587,12 @@ describe("mapDatabaseError", () => {
         table: "sample_lines",
         constraint: "sample_lines_qty_fkey",
       },
-      { code: "command.invalid", path: "lines.qty", object: ref },
+      {
+        code: "command.invalid",
+        path: "lines.qty",
+        pathKind: "attribute",
+        object: ref,
+      },
     ],
     [
       "23505 deferred to COMMIT",
@@ -813,6 +826,13 @@ describe("mapDatabaseError in a scope root phase", () => {
     expect(mapRoot(invalidDetail(detail))).toEqual({
       code: "command.invalid",
       path,
+      // Сам аргумент — структурний шлях, колонка членства — `creatorMember`.
+      pathKind:
+        path === "creatorMember"
+          ? "structural"
+          : path.startsWith("creatorMember.")
+            ? "creatorMember"
+            : "attribute",
       object: ORGANIZATION,
     })
   })
@@ -823,6 +843,7 @@ describe("mapDatabaseError in a scope root phase", () => {
     ).toEqual({
       code: "command.invalid",
       path: "creatorMember.title",
+      pathKind: "creatorMember",
       // `creatorMember.` мапиться через членство кореня: об'єкт — операції.
       object: ORGANIZATION,
     })

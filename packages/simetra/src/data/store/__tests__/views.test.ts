@@ -1028,6 +1028,7 @@ describe("window-open filter budget with the worst keyset (spec P4-B 6.4)", () =
     expect(refusal(() => open(where(room + 1, FILTER_DEPTH_MAX - 1)))).toEqual({
       code: "command.invalid",
       path: "where",
+      pathKind: "structural",
     })
   })
 
@@ -1035,6 +1036,7 @@ describe("window-open filter budget with the worst keyset (spec P4-B 6.4)", () =
     expect(refusal(() => open(where(10, FILTER_DEPTH_MAX)))).toEqual({
       code: "command.invalid",
       path: "where",
+      pathKind: "structural",
     })
   })
 })

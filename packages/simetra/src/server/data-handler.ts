@@ -202,13 +202,24 @@ function envelopeRefusal(
       code: "command.invalid",
       reason,
       path: segments.at(-1) ?? "",
+      pathKind: "attribute",
       ...(object === undefined ? {} : { object }),
     }
   }
-  // Сегмент `id` операції чи картки — ключ запису: на дроті це колонка
-  // ключа відомого об'єкта (спека П4-B §4.0).
+  // Сегмент `id` операції чи картки — ключ запису: шлях відмови називає
+  // `keyName` відомого об'єкта (спека П4-B §4.0). Шлях структурний, тож
+  // мапер його не змінить — логічне ім'я стає на дріт одразу.
   const entry = object === undefined ? undefined : index.byId.get(object)
-  if (entry !== undefined && segments[0] === "id") segments[0] = entry.key
+  if (entry !== undefined && segments[0] === "id") {
+    segments[0] = entry.keyName
+  }
+  // Шлях структурний, мапер його не торкнеться: ТЧ на дроті — вже логічне
+  // ім'я, як і в логічному шарі (спека П4-B §4.0: шлях однаковий в обох).
+  const section =
+    entry !== undefined && operation
+      ? entry.tabularSections.find((s) => s.id === segments[0])
+      : undefined
+  if (section !== undefined) segments[0] = section.name
   // Без `object` операцію пакета називає лише її індекс.
   if (opIndex !== undefined && object === undefined) {
     segments.unshift(String(opIndex))
@@ -216,7 +227,9 @@ function envelopeRefusal(
   return {
     code: "command.invalid",
     ...(reason === undefined ? {} : { reason }),
-    ...(segments.length === 0 ? {} : { path: segments.join(".") }),
+    ...(segments.length === 0
+      ? {}
+      : { path: segments.join("."), pathKind: "structural" as const }),
     ...(object === undefined ? {} : { object }),
   }
 }

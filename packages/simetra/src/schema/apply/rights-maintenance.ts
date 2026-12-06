@@ -343,6 +343,8 @@ function prepare(
       allowed: (a) => a.insert,
       forced,
       path: "member",
+      // Шлях відмови інструмента — без `creatorMember.`: імена членства.
+      pathKind: "attribute",
       prefix: "",
     })
     if ("error" in encoded)

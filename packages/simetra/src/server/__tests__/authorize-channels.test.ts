@@ -168,7 +168,12 @@ describe("runtime.authorizeChannels", () => {
     ]) {
       expect(
         await failureOf(runtime.authorizeChannels(session, [A, long]))
-      ).toEqual({ code: "command.invalid", reason: "too-large", path: "1" })
+      ).toEqual({
+        code: "command.invalid",
+        reason: "too-large",
+        path: "1",
+        pathKind: "structural",
+      })
     }
     // Анонім теж: межі — до розгалуження за видом сесії.
     expect(
@@ -177,7 +182,12 @@ describe("runtime.authorizeChannels", () => {
           "x".repeat(CENTRIFUGO_CHANNEL_MAX + 1),
         ])
       )
-    ).toEqual({ code: "command.invalid", reason: "too-large", path: "0" })
+    ).toEqual({
+      code: "command.invalid",
+      reason: "too-large",
+      path: "0",
+      pathKind: "structural",
+    })
     expect(db.calls).toEqual([])
   })
 
@@ -187,7 +197,7 @@ describe("runtime.authorizeChannels", () => {
       await failureOf(
         runtime.authorizeChannels(session, [A, 1 as unknown as string])
       )
-    ).toEqual({ code: "command.invalid", path: "1" })
+    ).toEqual({ code: "command.invalid", path: "1", pathKind: "structural" })
     expect(db.calls).toEqual([])
   })
 

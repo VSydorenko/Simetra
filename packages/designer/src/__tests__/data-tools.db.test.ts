@@ -282,6 +282,7 @@ describe("data tools over a real database", () => {
         reason: "tabular-rows-missing",
         object: GAUGE,
         path: "lines",
+        pathKind: "attribute",
       })
       resultOf(await command([{ ...update, deleteIds: { lines: [dropped] } }]))
       const { rows } = await env.owner.query<{ id: string }>(

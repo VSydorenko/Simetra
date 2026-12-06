@@ -814,13 +814,23 @@ describe("command transaction", () => {
       "a value of the second operation",
       [create, { ...rights, values: { code: 1 } }],
       () => undefined,
-      { code: "command.invalid", path: "code", object: RIGHTS },
+      {
+        code: "command.invalid",
+        path: "code",
+        pathKind: "attribute",
+        object: RIGHTS,
+      },
     ],
     [
       "a schema refusal of the second operation's key",
       [create, { ...rights, id: "x" }],
       () => undefined,
-      { code: "command.invalid", path: "ref", object: RIGHTS },
+      {
+        code: "command.invalid",
+        path: "ref",
+        pathKind: "structural",
+        object: RIGHTS,
+      },
     ],
     [
       // Об'єкта немає в каталозі: шлях лишається структурним (`id`, не
@@ -828,7 +838,7 @@ describe("command transaction", () => {
       "a schema refusal of an operation of an unknown object",
       [create, { ...rights, object: NOPE, id: "x" }],
       () => undefined,
-      { code: "command.invalid", path: "1.id" },
+      { code: "command.invalid", path: "1.id", pathKind: "structural" },
     ],
     [
       "a database error in the second phase",
@@ -1009,6 +1019,12 @@ describe("scope root creation", () => {
     expect(await failureOf(runtime.run(session, input as Operation))).toEqual({
       code: "command.invalid",
       path,
+      // Контейнери — структурні, `creatorMember.<ім'я>` — запис членства.
+      pathKind: ["tabularSections", "creatorMember"].includes(path)
+        ? "structural"
+        : path.startsWith("creatorMember.")
+          ? "creatorMember"
+          : "attribute",
       object: (input as Operation).object,
     })
     expect(db.calls).toEqual([])

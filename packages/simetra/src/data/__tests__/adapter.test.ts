@@ -82,12 +82,18 @@ describe("createServerFunctionAdapter", () => {
 
   it("rejects with the logical CommandFailure of a failed response", async () => {
     const { adapter } = adapterOver(
-      failed({ code: "command.forbidden", object: OBJECT_ID, path: "org_id" })
+      failed({
+        code: "command.forbidden",
+        object: OBJECT_ID,
+        path: "org_id",
+        pathKind: "attribute",
+      })
     )
     expect(await failureOf(adapter.read([PART]))).toEqual({
       code: "command.forbidden",
       object: { kind: "Catalog", name: "Task" },
       path: "org",
+      pathKind: "attribute",
     })
   })
 

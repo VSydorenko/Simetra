@@ -148,7 +148,13 @@ describe("rowBytesOf: the input limit bounds the wire", () => {
     const encoded = encodeAttributes(
       [column],
       { c: input },
-      { allowed: () => true, path: "values", prefix: "", maxBytes: true }
+      {
+        allowed: () => true,
+        path: "values",
+        pathKind: "attribute",
+        prefix: "",
+        maxBytes: true,
+      }
     )
     if ("columns" in encoded) {
       expect(rowBytesOf([column])).toBeGreaterThanOrEqual(jsonBytes(wire))

@@ -3,6 +3,7 @@ import {
   BATCH_MAX,
   batchSchema,
   castTypeSchema,
+  ERROR_PATH_KINDS,
   defineObjectModule,
   OPERATION_EVENTS,
   operationSchema,
@@ -11,6 +12,7 @@ import {
   TABULAR_LINES_MAX,
   runtimeCatalogSchema,
   sessionClaimsSchema,
+  type CommandError,
   type ObjectModule,
 } from "../runtime"
 
@@ -464,5 +466,33 @@ describe("object module", () => {
     }
     expectTypeOf(typed).toExtend<ObjectModule<object>>()
     expect(modules["Catalog.Client"]).toBe(typed)
+  })
+})
+
+describe("CommandError path kind", () => {
+  it("lists the namespaces of a path", () => {
+    expect(ERROR_PATH_KINDS).toEqual([
+      "structural",
+      "attribute",
+      "expectedValues",
+      "creatorMember",
+    ])
+  })
+
+  it("a path comes with its kind, an error without a path has neither", () => {
+    const withPath: CommandError = {
+      code: "command.invalid",
+      path: "title",
+      pathKind: "attribute",
+    }
+    const withoutPath: CommandError = { code: "command.invalid" }
+    // @ts-expect-error `path` without `pathKind` must not compile (#349)
+    const noKind: CommandError = { code: "command.invalid", path: "title" }
+    // @ts-expect-error `pathKind` without `path` must not compile
+    const noPath: CommandError = {
+      code: "command.invalid",
+      pathKind: "attribute",
+    }
+    expect([withPath, withoutPath, noKind, noPath]).toHaveLength(4)
   })
 })

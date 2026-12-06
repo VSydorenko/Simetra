@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { standardElementId } from "../../schemas/element-id"
 import { catalogIndex } from "../mapping"
-import { KIND_REGISTRY } from "../../kinds/registry"
-import { STRUCTURAL_PATH_WORDS, pathFromWire, pathToWire } from "../path"
+import type { ErrorPathKind } from "../errors"
+import { pathFromWire, pathToWire } from "../path"
 import {
   MEMBERSHIP_ID,
   OBJECT_ID,
@@ -74,157 +74,232 @@ const odd = catalogEntry({
 const index = catalogIndex([root, membership, odd])
 
 describe("pathToWire / pathFromWire", () => {
-  it.each([
-    ["a header attribute", "title", "title_col"],
-    ["an array item", "tags.1", "tag_list.1"],
-    ["a pair by its id column", "subject", "subject_id"],
-    ["the key", "ref", "id"],
-    ["the version", "version", "version_no"],
-    ["a section", "lines", SECTION_ID],
-    ["a section line", "lines.0", `${SECTION_ID}.0`],
-    ["a line attribute", "lines.0.qty", `${SECTION_ID}.0.qty_col`],
-    ["a line key", "lines.0.ref", `${SECTION_ID}.0.id`],
-    ["a line array item", "lines.0.marks.2", `${SECTION_ID}.0.mark_list.2`],
-    ["a section attribute without index", "lines.qty", `${SECTION_ID}.qty_col`],
-    ["a standard section", "roles.1.role", `${ROLES_ID}.1.role_id`],
-    ["an unknown line name", "lines.0.nope", `${SECTION_ID}.0.nope`],
-    ["creatorMember", "creatorMember", "creatorMember"],
-    ["a member attribute", "creatorMember.user", "creatorMember.user_id"],
-    ["the member key", "creatorMember.ref", "creatorMember.member_id"],
-    ["values", "values", "values"],
-    ["expectedValues", "expectedValues", "expectedValues"],
-    ["a base value", "expectedValues.title", "expectedValues.title_col"],
-    ["a base pair", "expectedValues.subject", "expectedValues.subject_id"],
-    ["a base array item", "expectedValues.tags.1", "expectedValues.tag_list.1"],
-    ["an unknown base name", "expectedValues.nope", "expectedValues.nope"],
-    ["a read path", "orderBy.0.attribute", "orderBy.0.attribute"],
-    ["expectedVersion", "expectedVersion", "expectedVersion"],
-    ["an application path", "invoice.total.1", "invoice.total.1"],
-    ["__proto__", "__proto__", "__proto__"],
-    ["a line __proto__", "lines.0.__proto__", `${SECTION_ID}.0.__proto__`],
-  ])("maps %s", (_, logical, wire) => {
-    expect(pathToWire(index, OBJECT_ID, logical)).toBe(wire)
-    expect(pathFromWire(index, OBJECT_ID, wire)).toBe(logical)
+  it.each<[string, ErrorPathKind, string, string]>([
+    ["a header attribute", "attribute", "title", "title_col"],
+    ["an array item", "attribute", "tags.1", "tag_list.1"],
+    ["a pair by its id column", "attribute", "subject", "subject_id"],
+    ["the key", "attribute", "ref", "id"],
+    ["the version", "attribute", "version", "version_no"],
+    ["a section", "attribute", "lines", SECTION_ID],
+    ["a section line", "attribute", "lines.0", `${SECTION_ID}.0`],
+    ["a line attribute", "attribute", "lines.0.qty", `${SECTION_ID}.0.qty_col`],
+    ["a line key", "attribute", "lines.0.ref", `${SECTION_ID}.0.id`],
+    [
+      "a line array item",
+      "attribute",
+      "lines.0.marks.2",
+      `${SECTION_ID}.0.mark_list.2`,
+    ],
+    [
+      "a section attribute without index",
+      "attribute",
+      "lines.qty",
+      `${SECTION_ID}.qty_col`,
+    ],
+    [
+      "a standard section",
+      "attribute",
+      "roles.1.role",
+      `${ROLES_ID}.1.role_id`,
+    ],
+    [
+      "an unknown line name",
+      "attribute",
+      "lines.0.nope",
+      `${SECTION_ID}.0.nope`,
+    ],
+    ["__proto__", "attribute", "__proto__", "__proto__"],
+    [
+      "a line __proto__",
+      "attribute",
+      "lines.0.__proto__",
+      `${SECTION_ID}.0.__proto__`,
+    ],
+    [
+      "a member attribute",
+      "creatorMember",
+      "creatorMember.user",
+      "creatorMember.user_id",
+    ],
+    [
+      "the member key",
+      "creatorMember",
+      "creatorMember.ref",
+      "creatorMember.member_id",
+    ],
+    [
+      "a base value",
+      "expectedValues",
+      "expectedValues.title",
+      "expectedValues.title_col",
+    ],
+    [
+      "a base pair",
+      "expectedValues",
+      "expectedValues.subject",
+      "expectedValues.subject_id",
+    ],
+    [
+      "a base array item",
+      "expectedValues",
+      "expectedValues.tags.1",
+      "expectedValues.tag_list.1",
+    ],
+    [
+      "an unknown base name",
+      "expectedValues",
+      "expectedValues.nope",
+      "expectedValues.nope",
+    ],
+    [
+      "the creatorMember container",
+      "structural",
+      "creatorMember",
+      "creatorMember",
+    ],
+    ["the values container", "structural", "values", "values"],
+    [
+      "the expectedValues container",
+      "structural",
+      "expectedValues",
+      "expectedValues",
+    ],
+    ["a read path", "structural", "orderBy.0.attribute", "orderBy.0.attribute"],
+    ["expectedVersion", "structural", "expectedVersion", "expectedVersion"],
+    ["an application path", "structural", "invoice.total.1", "invoice.total.1"],
+  ])("maps %s (%s)", (_, kind, logical, wire) => {
+    expect(pathToWire(index, OBJECT_ID, kind, logical)).toBe(wire)
+    expect(pathFromWire(index, OBJECT_ID, kind, wire)).toBe(logical)
   })
 
-  it.each([
-    "action",
-    "values",
-    "tabularSections",
-    "creatorMember",
-    "orderBy.0.attribute",
-    "include.0",
-    "tabularSections.0",
-    "tabularSection",
-    "expectedVersion",
-    "title",
-    "lines.0.qty",
-    "creatorMember.user",
-    "expectedValues.title",
+  it.each<[ErrorPathKind, string]>([
+    ["structural", "action"],
+    ["structural", "values"],
+    ["structural", "tabularSections"],
+    ["structural", "creatorMember"],
+    ["structural", "orderBy.0.attribute"],
+    ["structural", "include.0"],
+    ["structural", "tabularSections.0"],
+    ["structural", "tabularSection"],
+    ["structural", "expectedVersion"],
+    ["attribute", "title"],
+    ["attribute", "lines.0.qty"],
+    ["creatorMember", "creatorMember.user"],
+    ["expectedValues", "expectedValues.title"],
     // Ключ запису: T3 називає його лише `keyName` (колонка `id` на дроті).
-    "ref",
-    "lines.0.ref",
-  ])("pathFromWire inverts pathToWire for %s", (path) => {
+    ["attribute", "ref"],
+    ["attribute", "lines.0.ref"],
+  ])("pathFromWire inverts pathToWire for %s %s", (kind, path) => {
     expect(
-      pathFromWire(index, OBJECT_ID, pathToWire(index, OBJECT_ID, path))
+      pathFromWire(
+        index,
+        OBJECT_ID,
+        kind,
+        pathToWire(index, OBJECT_ID, kind, path)
+      )
     ).toBe(path)
   })
 
-  it("maps a structural prefix before a same-named attribute or column", () => {
-    // Ім'я каталогу не перехоплює структурне слово: компілятор забороняє
-    // такі імена (`identity.name-structural`), а фізичну колонку — ні.
+  // Вид задає виробник, тож реквізит з іменем структурного слова не губиться,
+  // а структурний шлях не мапиться як реквізит (#349).
+  describe("names equal to structural heads", () => {
+    const WORDS = [
+      "action",
+      "object",
+      "mark",
+      "values",
+      "expectedValues",
+      "creatorMember",
+      "where",
+      "owner",
+    ]
     const named = catalogEntry({
       id: ODD_ID,
       name: "Odd",
+      creatorMembership: MEMBERSHIP_ID,
       attributes: [
         catalogEntryAttribute({ name: "title", column: "title_col" }),
-        catalogEntryAttribute({ name: "ev", column: "expectedValues" }),
-        catalogEntryAttribute({ name: "cm", column: "creatorMember" }),
-        catalogEntryAttribute({ name: "vals", column: "values" }),
-        catalogEntryAttribute({ name: "mk", column: "mark" }),
-        catalogEntryAttribute({ name: "expv", column: "expectedVersion" }),
-        catalogEntryAttribute({ name: "secs", column: "tabularSections" }),
-        catalogEntryAttribute({ name: "dels", column: "deleteIds" }),
+        ...WORDS.map((w) =>
+          catalogEntryAttribute({ name: w, column: `${w}_col` })
+        ),
       ],
       tabularSections: [],
     })
-    const own = catalogIndex([named])
-    expect(pathToWire(own, ODD_ID, "expectedValues.title")).toBe(
-      "expectedValues.title_col"
+    const own = catalogIndex([named, membership])
+
+    it.each(WORDS)(
+      "maps the attribute %s and keeps the structural path",
+      (w) => {
+        expect(pathToWire(own, ODD_ID, "attribute", w)).toBe(`${w}_col`)
+        expect(pathFromWire(own, ODD_ID, "attribute", `${w}_col`)).toBe(w)
+        expect(pathToWire(own, ODD_ID, "attribute", `${w}.1`)).toBe(
+          `${w}_col.1`
+        )
+        expect(pathToWire(own, ODD_ID, "structural", w)).toBe(w)
+        expect(pathFromWire(own, ODD_ID, "structural", w)).toBe(w)
+        expect(pathToWire(own, ODD_ID, "structural", `${w}.1`)).toBe(`${w}.1`)
+        expect(pathFromWire(own, ODD_ID, "structural", `${w}_col`)).toBe(
+          `${w}_col`
+        )
+      }
     )
-    expect(pathFromWire(own, ODD_ID, "expectedValues.title_col")).toBe(
-      "expectedValues.title"
-    )
-    expect(pathToWire(own, ODD_ID, "expectedValues")).toBe("expectedValues")
-    expect(pathFromWire(own, ODD_ID, "expectedValues")).toBe("expectedValues")
-    expect(pathToWire(own, ODD_ID, "creatorMember.user")).toBe(
-      "creatorMember.user"
-    )
-    expect(pathFromWire(own, ODD_ID, "creatorMember")).toBe("creatorMember")
-    // Кожне структурне слово проходить як префікс в обидва боки, навіть коли
-    // колонка названа так само (`values`, `mark`, …).
-    for (const word of [
-      "values",
-      "mark",
-      "expectedVersion",
-      "tabularSections",
-      "deleteIds",
-    ]) {
-      expect(pathFromWire(own, ODD_ID, word)).toBe(word)
-      expect(pathToWire(own, ODD_ID, word)).toBe(word)
-      expect(pathFromWire(own, ODD_ID, `${word}.0`)).toBe(`${word}.0`)
-    }
+
+    it("maps expectedValues.<attr> by kind with an attribute expectedValues", () => {
+      expect(
+        pathToWire(own, ODD_ID, "expectedValues", "expectedValues.title")
+      ).toBe("expectedValues.title_col")
+      expect(
+        pathFromWire(
+          own,
+          ODD_ID,
+          "expectedValues",
+          "expectedValues.expectedValues_col"
+        )
+      ).toBe("expectedValues.expectedValues")
+      expect(
+        pathToWire(own, ODD_ID, "expectedValues", "expectedValues.values")
+      ).toBe("expectedValues.values_col")
+    })
+
+    it("maps creatorMember.<attr> by kind with an attribute creatorMember", () => {
+      expect(
+        pathToWire(own, ODD_ID, "creatorMember", "creatorMember.user")
+      ).toBe("creatorMember.user_id")
+      expect(
+        pathFromWire(own, ODD_ID, "creatorMember", "creatorMember.user_id")
+      ).toBe("creatorMember.user")
+    })
+
+    it("never maps a structural path, whatever the columns are called", () => {
+      expect(
+        pathToWire(own, ODD_ID, "structural", "expectedValues.title")
+      ).toBe("expectedValues.title")
+      expect(pathToWire(own, ODD_ID, "structural", "creatorMember.user")).toBe(
+        "creatorMember.user"
+      )
+    })
   })
 
   it("keeps the path of an unknown object", () => {
     const unknown = "00000000-0000-4000-8000-000000000999"
-    expect(pathToWire(index, unknown, "lines.0.qty")).toBe("lines.0.qty")
-    expect(pathFromWire(index, unknown, `${SECTION_ID}.0`)).toBe(
+    expect(pathToWire(index, unknown, "attribute", "lines.0.qty")).toBe(
+      "lines.0.qty"
+    )
+    expect(pathFromWire(index, unknown, "attribute", `${SECTION_ID}.0`)).toBe(
       `${SECTION_ID}.0`
     )
   })
 
   it("keeps creatorMember paths of an object without a membership catalog", () => {
-    expect(pathToWire(index, ODD_ID, "creatorMember.user")).toBe(
-      "creatorMember.user"
-    )
-  })
-})
-
-describe("STRUCTURAL_PATH_WORDS", () => {
-  // Стандартне ім'я елемента виду не резервується: діагностика обходить лише
-  // названі елементи, тож резерв зробив би стандартний реквізит недійсним.
-  it("shares no word with the standard names of the kind registry", () => {
-    const standard = new Set<string>()
-    for (const [kind, def] of Object.entries(KIND_REGISTRY)) {
-      // Вид, якому мінімального файлу замало (власні обов'язкові поля), не
-      // має стандартних колонок, що залежали б від них.
-      const parsed = def.schema.safeParse({ kind, name: "Sample" })
-      if (!parsed.success) continue
-      const data = parsed.data
-      const columns = [
-        ...def.standardColumns(data, undefined),
-        ...(def.tabularSectionColumns?.(data) ?? []),
-      ]
-      for (const c of columns) standard.add(c.logicalName)
-      for (const s of def.standardTabularSections?.(data) ?? [])
-        standard.add(s.logicalName)
-    }
-    expect(standard.size).toBeGreaterThan(0)
-    expect(STRUCTURAL_PATH_WORDS.filter((w) => standard.has(w))).toEqual([])
+    expect(
+      pathToWire(index, ODD_ID, "creatorMember", "creatorMember.user")
+    ).toBe("creatorMember.user")
   })
 
-  it("lists the head of every operation form", () => {
-    expect([...STRUCTURAL_PATH_WORDS].sort()).toEqual(
-      [
-        "creatorMember",
-        "deleteIds",
-        "expectedValues",
-        "expectedVersion",
-        "mark",
-        "tabularSections",
-        "values",
-      ].sort()
+  it("leaves a path of another form alone under creatorMember and expectedValues", () => {
+    expect(pathToWire(index, OBJECT_ID, "creatorMember", "title")).toBe("title")
+    expect(pathToWire(index, OBJECT_ID, "expectedValues", "title")).toBe(
+      "title"
     )
   })
 })
