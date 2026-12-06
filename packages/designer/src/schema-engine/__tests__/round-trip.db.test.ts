@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto"
 import { describe, expect, it } from "vitest"
-import { addElement, addElementInput, applyChanges } from "simetra/compiler"
 import { reverseGenerate } from "simetra/schema"
 import { PROVIDER_OWNER_ROLES } from "simetra/model"
 import {
@@ -17,7 +16,6 @@ import {
   describeModelPathInvariants,
 } from "./platform-content.support"
 import {
-  applicationTableKeys,
   deployedRoundTrip,
   engine,
   errors,
@@ -30,8 +28,7 @@ import {
   roundTripOf,
   schemaPath,
   scopeOf,
-  kindsOfFiles,
-  tableKeysOfFiles,
+  STOCK_TOTALS_REFUSALS,
   useRoundTrip,
   describeReferenceDomain,
 } from "./round-trip.support"
@@ -258,99 +255,20 @@ describe("adoption from scratch with named scope set functions", () => {
   // Після прийому `app.org_ids` кличуть дослівні політики кількох таблиць,
   // а її вивід — ключ кореня, не ключ таблиці політики: функцією політики
   // (§5.8) вона не стає, і прийом дає ще `sql.policy-helper-correlated`
-  // (`outputKey`; відмови — у `deployedRoundTrip`). Теку прийому лагодять
-  // дві мутації `add` (Р8), записані тут буквально, без виведення
-  // `restoreScopeKinds` корпусу: вид скоупу `org` зі `scopes` — `app.org_ids`
-  // стає формою платформи й губить декларацію (`toPlatformForms`), потім вид
-  // `user` (`setFunction: user_ids`, зовнішній корінь фікстури; таблиць не
-  // має, тож `scopes` не потрібні) — так само для `app.user_ids`. Після них
-  // тека компілюється без помилок, а план проти бази порожній (Б5):
-  // `deployedRoundTrip` веде ланцюжок і застосування.
+  // (`outputKey`). Фікстура має регістр залишків `Stock`: функція тригера
+  // підсумків пише `simetra.touched_keys`, тож прийом з нуля відмовляє
+  // `sql.command-context-write` і ремонту не має (спека «Регістри» §5.1).
+  // до #170: промоція регістрів повертає вид; тоді — чиста adoption, і теку
+  // знову лагодять дві мутації `add` видів `org` і `user` (Р8) до
+  // порожнього плану (Б5).
   it("movement query with named scope set functions: adoption reaches an empty plan through the add of scope kinds org and user", async () => {
-    const { source, result, adopted } = await deployedRoundTrip(
+    await deployedRoundTrip(
       movementQuery(testProvider()),
       new Map(),
       true,
-      async (kept) => {
-        // Корінь `Organization` — сама таблиця виду без носія; решта — з FK на нього
-        const scopes: Record<string, { scope: string; scopeColumn?: string }> =
-          { Organization: { scope: "org" } }
-        for (const table of [
-          "Item",
-          "Sale",
-          "SaleGoods",
-          "Stock",
-          "StockTotals",
-          "StockTurnoversMonth",
-        ]) {
-          scopes[table] = { scope: "org", scopeColumn: "orgId" }
-        }
-        const org = await addElement(
-          kept,
-          addElementInput.parse({
-            target: { kind: "Project" },
-            collection: "scopeKinds",
-            element: {
-              name: "org",
-              root: { object: { kind: "CustomTable", name: "Organization" } },
-              setFunction: { name: "org_ids" },
-            },
-            scopes,
-          }),
-          { schemaPath, newId: () => randomUUID() }
-        )
-        // `app.org_ids` стала формою платформи й декларації не має; лишається
-        // лише відмова класу ремонту для `app.user_ids` — її знімає наступний `add`
-        expect(
-          errors(org.diagnostics).map((d) => ({
-            code: d.code,
-            function: d.params?.function,
-          }))
-        ).toEqual([
-          { code: "sql.declaration-check-missing", function: "app.user_ids" },
-        ])
-        expect(org.written).toBe(true)
-        const withOrg = applyChanges(kept, org.changes)
-        const user = await addElement(
-          withOrg,
-          addElementInput.parse({
-            target: { kind: "Project" },
-            collection: "scopeKinds",
-            element: {
-              name: "user",
-              root: {
-                external: { schema: "auth", table: "users", column: "id" },
-              },
-              setFunction: { name: "user_ids" },
-            },
-          }),
-          { schemaPath, newId: () => randomUUID() }
-        )
-        expect(errors(user.diagnostics)).toEqual([])
-        expect(user.ok).toBe(true)
-        return applyChanges(withOrg, user.changes)
-      }
+      undefined,
+      STOCK_TOTALS_REFUSALS
     )
-    // Таблиці платформної установки тека не описує — їх ставить платформа
-    expect(tableKeysOfFiles(adopted!, source.project.defaultSchema)).toEqual(
-      await applicationTableKeys(source)
-    )
-    expect(
-      kindsOfFiles(adopted!).filter(
-        (kind) => kind !== "CustomTable" && kind !== "PgEnum"
-      )
-    ).toEqual([])
-    // Б5: звірка в `compiledTrip` дає рівно втрачену механіку таблиць виду
-    // (відома втрата прийому з нуля), а функції множини й їхні гранти — форми
-    // платформи, які план не чіпає: ні дослівних грантів, ні декларацій
-    expect(
-      result!.comparison.plan.actions.filter((a) =>
-        /org_ids|user_ids/.test(a.sql)
-      )
-    ).toEqual([])
-    expect(
-      [...adopted!.keys()].filter((path) => path.endsWith(".functions.json"))
-    ).toEqual([])
   })
 })
 

@@ -309,6 +309,23 @@ export interface Refusal {
   reason?: string
 }
 
+/**
+ * Відмови прийому з нуля корпусу з регістром залишків `Stock`, доки промоції
+ * регістрів немає (#170): функція тригера підсумків пише
+ * `simetra.touched_keys`, і компіляція теки зупиняється до стадії декларацій
+ * (`sql.declaration-check-missing` функцій множини її не досягає). Решта —
+ * функція множини `org` під дослівними політиками кількох таблиць.
+ */
+export const STOCK_TOTALS_REFUSALS: readonly Refusal[] = [
+  { code: "sql.command-context-write", name: "app.stock_simetra_totals" },
+  {
+    code: "sql.policy-helper-correlated",
+    schema: "app",
+    name: "org_ids",
+    reason: "outputKey",
+  },
+]
+
 /** Помилки прийому — рівно відмови `refusals`, решти немає. */
 function expectRefusals(
   diagnostics: readonly {
@@ -1015,6 +1032,10 @@ const functionAcls = (shape: OracleShape, names: readonly string[]) =>
  * Розгортає скомпільовану теку в ціль і веде її ланцюжком §9. Без збереженої
  * теки (`existing` порожній) механіка видів — відома втрата, і вона гучна.
  * `endToEnd` веде повернуту модель ще й повним конвеєром плану й застосування.
+ * `untilPromotion` — рівно ті відмови, якими прийом з нуля закінчується, доки
+ * промоції регістрів немає (#170): функція тригера підсумків пише
+ * `simetra.touched_keys` (`sql.command-context-write`), ремонту немає, тож
+ * ланцюжок тут обривається.
  */
 export async function deployedRoundTrip(
   files: Map<string, string>,
@@ -1023,7 +1044,8 @@ export async function deployedRoundTrip(
   chain?: (
     adopted: Map<string, string>,
     source: CompiledModel
-  ) => Promise<Map<string, string>>
+  ) => Promise<Map<string, string>>,
+  untilPromotion?: readonly Refusal[]
 ): Promise<{
   source: CompiledModel
   result?: RoundTrip
@@ -1040,6 +1062,13 @@ export async function deployedRoundTrip(
     defaultSchema: source.project.defaultSchema,
     attributeCase: source.project.naming.attributeCase,
     databaseProvider: source.project.database.provider,
+  }
+  if (untilPromotion !== undefined) {
+    // до #170: промоція регістрів повертає вид; тоді — чиста adoption
+    await inTarget(renderDesiredState(source).sql, scope, (target) =>
+      refusedAdoption(target, scope, project, untilPromotion)
+    )
+    return { source }
   }
   if (loss.definers.length > 0) {
     // Без ланцюжка мутацій така фікстура — помилка тесту, не очікувана відмова
