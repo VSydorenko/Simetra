@@ -3,6 +3,7 @@ import { connect, createServer, type Server, type Socket } from "node:net"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { buildClientCatalog } from "simetra/compiler"
 import {
+  RIGHTS_JITTER_MS,
   createDataRuntime,
   type DataLogEntry,
   type DataRuntime,
@@ -32,7 +33,10 @@ import {
   type SigningKey,
 } from "simetra/server/signals"
 import {
+  ORG_ADMIN_ID,
   ORG_KIND_ID,
+  RIGHTS_ADMIN_ID,
+  TASK_VIEWER_ID,
   TICKET_READER_ID,
   TICKET_WRITER_ID,
   runTag,
@@ -49,11 +53,17 @@ import {
 import { runtimeHandleOf } from "../../../simetra/src/data/runtime/handle"
 import { REJOIN_JITTER_MS } from "../../../simetra/src/data/store/receiver"
 import type { ViewSnapshot } from "../../../simetra/src/data/store/types"
-import { centrifugoConfig } from "../tools/signals-config"
+import {
+  SIGNAL_POLL_INTERVAL_MS,
+  centrifugoConfig,
+} from "../tools/signals-config"
 import { seedUnderMaintenance } from "./support/db"
 import { heldStandConsumer } from "./support/stand-consumer"
 import {
+  ROLES,
   TICKET,
+  assign,
+  deltaLine,
   type Env,
   type Org,
   type Person,
@@ -100,6 +110,9 @@ const LIMITS = { revalidateIntervalMs: 30 * MINUTE }
 // Хвиля першої підписки перечитує й знімок прав: відкликання до неї дало б
 // `purge` заміною знімка, а не відмовою токена, яку доводять кейси відкликання
 const WAVE_MS = REJOIN_JITTER_MS + QUIET_MS
+// Доставка сигналу прав (від повернення `run` до події порту) — тим самим
+// шляхом `LISTEN`, що й сигнал змін: менше за такт опитування споживача
+const SIGNAL_DELIVERY_BOUND_MS = SIGNAL_POLL_INTERVAL_MS
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -128,11 +141,54 @@ async function signingKey(kid: string, addedAt: Date): Promise<SigningKey> {
   }
 }
 
-/** Подія порту, як її бачить приймач, з міткою часу отримання. */
+/** Подія порту, як її бачить приймач. */
 type PortEvent =
   | { type: "signal"; channel: string; data: Record<string, unknown> }
   | { type: "error"; error: SignalError }
   | { type: "subscribed"; channel: string; recovered: boolean }
+
+// Мітка часу отримання події — поза її формою: кейси порівнюють події цілком
+const arrivals = new WeakMap<PortEvent, number>()
+const logged = (log: PortEvent[], event: PortEvent) => {
+  arrivals.set(event, performance.now())
+  log.push(event)
+}
+
+/**
+ * Затримка, яку кейс вмикає (`arm`) і відпускає (`release`); до `arm` і після
+ * `release` — прозора. Так кейс лишає один шлях реакції з кількох, що дають
+ * той самий наслідок (знімок, відмова каналу змін, відмова каналу прав).
+ */
+interface Hold {
+  arm(): void
+  release(): void
+  /** Проміс, якого чекає затриманий виклик; `undefined` — не затримано. */
+  passed(): Promise<void> | undefined
+}
+
+function hold(): Hold {
+  let pending: Promise<void> | undefined
+  let open = () => {}
+  return {
+    arm() {
+      pending = new Promise((resolve) => {
+        open = () => {
+          pending = undefined
+          resolve()
+        }
+      })
+    },
+    release: () => open(),
+    passed: () => pending,
+  }
+}
+
+/** Запит із частиною `rights` — читання знімка прав. */
+const readsRights = (request: DataRequest) =>
+  request.request.type === "read" &&
+  request.request.items.some(
+    (item) => (item as { type?: unknown }).type === "rights"
+  )
 
 /**
  * Транспорт, що записує кожну подію, яку дістає приймач. `lostRights` —
@@ -154,7 +210,7 @@ function recorded(
         channels,
         (channel, payload) => {
           if (lost(channel)) return
-          log.push({
+          logged(log, {
             type: "signal",
             channel,
             data: payload as Record<string, unknown>,
@@ -162,13 +218,13 @@ function recorded(
           onSignal(channel, payload)
         },
         (error) => {
-          log.push({ type: "error", error })
+          logged(log, { type: "error", error })
           onError(error)
         }
       ),
     onSubscribed: (handler) =>
       inner.onSubscribed((event) => {
-        log.push({ type: "subscribed", ...event })
+        logged(log, { type: "subscribed", ...event })
         handler(event)
       }),
     refreshTokens: (channels) => inner.refreshTokens(channels),
@@ -183,6 +239,8 @@ interface Client {
   /** Канали кожного виклику `getChannelToken`, по порядку. */
   readonly channelCalls: string[]
   readonly requests: DataRequest[]
+  /** Мітка `performance.now()` кожного запиту, паралельно `requests`. */
+  readonly requestedAt: number[]
   /** Журнал рантайму: метрики приймача йдуть сюди, а не в консоль прогону. */
   readonly journal: DataLogEntry[]
   transport(): SignalTransport
@@ -195,7 +253,13 @@ interface Card {
   release(): void
 }
 
-export function describeSignalReceiver(): void {
+/**
+ * `rightsDelivery` — гейт доставки сигналів прав (Рд16, §12 «стенд сигналу»):
+ * лише профіль postgres, профіль Supabase заморожено (ADR-0117).
+ */
+export function describeSignalReceiver(
+  options: { rightsDelivery?: boolean } = {}
+): void {
   describe("the signal receiver over the Centrifugo transport on the signal stand", () => {
     const target = heldEnv()
     let env: Env
@@ -330,7 +394,9 @@ export function describeSignalReceiver(): void {
     /**
      * Рантайм даних особи з транспортом до `url`; `channelPort` — порт
      * токена каналу на n-й виклик (від 0) цього каналу, типово — порт
-     * прогону; `lostRights` — див. `recorded`.
+     * прогону; `lostRights` — див. `recorded`; `rightsReads` — затримка
+     * читань знімка прав; `tokenHold` — затримка n-го виклику токена каналу
+     * до запиту гранту.
      */
     function client(
       person: Person,
@@ -338,11 +404,14 @@ export function describeSignalReceiver(): void {
         url?: string
         channelPort?: (call: number, channel: string) => SignalTokens
         lostRights?: boolean
+        rightsReads?: Hold
+        tokenHold?: (call: number, channel: string) => Promise<void> | undefined
       } = {}
     ): Client {
       const port: PortEvent[] = []
       const channelCalls: string[] = []
       const requests: DataRequest[] = []
+      const requestedAt: number[] = []
       const journal: DataLogEntry[] = []
       let transport: SignalTransport | undefined
       const data = createDataRuntime({
@@ -352,7 +421,13 @@ export function describeSignalReceiver(): void {
         log: (entry) => journal.push(entry),
         transport: (request) => {
           requests.push(request)
-          return handler(person.session, request, { inProcess: true })
+          requestedAt.push(performance.now())
+          const read = () =>
+            handler(person.session, request, { inProcess: true })
+          const held = readsRights(request)
+            ? o.rightsReads?.passed()
+            : undefined
+          return held === undefined ? read() : held.then(read)
         },
         signals: () => {
           transport = recorded(
@@ -373,6 +448,8 @@ export function describeSignalReceiver(): void {
                 const call = channelCalls.filter((c) => c === channel).length
                 channelCalls.push(channel)
                 const issuer = o.channelPort?.(call, channel) ?? tokens
+                const held = o.tokenHold?.(call, channel)
+                if (held !== undefined) await held
                 let found: string | undefined
                 try {
                   const grant = await runtime.authorizeChannels(
@@ -401,6 +478,7 @@ export function describeSignalReceiver(): void {
         port,
         channelCalls,
         requests,
+        requestedAt,
         journal,
         transport: () => transport!,
       }
@@ -932,5 +1010,315 @@ export function describeSignalReceiver(): void {
       )
       expect(left.map((container) => container.name)).toEqual([stand.name])
     }, 120_000)
+
+    // Гейт доставки сигналів прав (Рд16): сигнал прав, а не канал змін, веде
+    // приймач до перечитування знімка, поновлення токенів і `purge`. Що
+    // Centrifugo доставляє сигнал прав лише підписнику свого каналу й
+    // відмовляє токен каналу прав після виходу зі скоупу — вирішує справжній
+    // сервер; фейк SDK цього не доводить.
+    if (options.rightsDelivery)
+      describe("rights signals", () => {
+        let c: Org
+        let d: Org
+        let role: { id: string; version: number }
+        beforeAll(async () => {
+          c = await seedOrg(env.owner, {
+            // Видає роль читача квитків: лише з `RightsAdmin` команда
+            // відмовляє `command.forbidden` (права квитків поза його ролями)
+            admin: [ORG_ADMIN_ID, RIGHTS_ADMIN_ID],
+            writer: [TICKET_WRITER_ID],
+            reader: [TICKET_READER_ID],
+            candidate: [],
+            gone: [TICKET_READER_ID],
+            refused: [TICKET_READER_ID],
+            revoked: [TICKET_READER_ID],
+          })
+          d = await seedOrg(env.owner, {
+            writer: [TICKET_WRITER_ID],
+            reader: [TICKET_READER_ID],
+          })
+          // Роль скоупу, чию позначку видалення кейс змінює командою
+          const id = randomUUID()
+          const { rows } = await runtime.run(c.people.admin!.session, {
+            action: "create",
+            object: ROLES,
+            id,
+            values: { org: c.id, archetype: TASK_VIEWER_ID },
+            tabularSections: { delta: [deltaLine("allow")] },
+          })
+          role = { id, version: rows[0]!.version as number }
+        }, 60_000)
+
+        const ticketsOf = (org: Org) => channelOf(org)
+        const rightsOf = (org: Org) =>
+          channelTopic({
+            kind: "rights",
+            scopeKindId: ORG_KIND_ID,
+            scope: org.id,
+          })
+        const userOf = (person: Person) =>
+          channelTopic({ kind: "user", userId: person.user })
+        const rightsReadsOf = (x: Client, from: number) =>
+          x.requests
+            .map((r, i) => ({ r, at: x.requestedAt[i]! }))
+            .slice(from)
+            .filter(({ r }) => readsRights(r))
+        const authOf = (x: Client, channel: string) =>
+          errorsOf(x).some((e) => e.kind === "auth" && e.channel === channel)
+        const snapshotOf = (x: Client) =>
+          runtimeHandleOf(x.runtime).core.rights()
+        const scopesOf = (x: Client) =>
+          snapshotOf(x)?.snapshot.scopeSets.map((s) => s.scope) ?? []
+        // Вихід зі скоупу: призначення й членство одним оператором (тригер
+        // бачить користувача рядка членства) — сигнал каналу користувача
+        const leave = (org: Org, person: Person) =>
+          seedUnderMaintenance(env.owner, async () => {
+            await env.owner.query(
+              "WITH gone AS (DELETE FROM public.org_role_assignments WHERE subject = $1 RETURNING 1) DELETE FROM public.org_member WHERE id = $1",
+              [person.member]
+            )
+          })
+        // Від повернення `run` до події порту, як у гейті доставки змін
+        // (`signal-delivery.support.ts`): подія раніше за повернення — нуль
+        const delivery = (event: PortEvent, committed: number) =>
+          Math.max(0, arrivals.get(event)! - committed)
+
+        /** Особа з карткою квитка свого скоупу, канали якої вже підписано. */
+        async function holding(
+          person: Person,
+          org: Org,
+          o: Parameters<typeof client>[1] = {}
+        ) {
+          const x = client(person, o)
+          const ticket = await createTicket(org.people.writer!, org)
+          const view = card(x, ticket.id)
+          await ready(x, view, ticket.id, ticketsOf(org))
+          await until(
+            () =>
+              [rightsOf(org), userOf(person)].every(
+                (ch) => subscribedOf(x, ch).length > 0
+              ),
+            CONVERGE_MS,
+            `the rights channels were never subscribed: ${JSON.stringify(x.port)}`
+          )
+          // Хвиля першої підписки ще може читати: лічильники — після неї
+          await sleep(WAVE_MS)
+          return { x, ticket, view }
+        }
+
+        it("a change of a scope role reaches the rights channel of its scope exactly once and starts a snapshot read within the jitter; the reader of another scope gets nothing and sends no request", async () => {
+          const inC = await holding(c.people.reader!, c)
+          const inD = await holding(d.people.reader!, d)
+          const portC = inC.x.port.length
+          const requestsC = inC.x.requests.length
+          const portD = inD.x.port.length
+          const requestsD = inD.x.requests.length
+
+          await runtime.run(c.people.admin!.session, {
+            action: "markDeletion",
+            object: ROLES,
+            id: role.id,
+            expectedVersion: role.version,
+            mark: true,
+          })
+          const committed = performance.now()
+          await until(
+            () => rightsReadsOf(inC.x, requestsC).length > 0,
+            CONVERGE_MS + RIGHTS_JITTER_MS,
+            `the reader of C never read the snapshot: ${JSON.stringify(inC.x.port.slice(portC))}`
+          )
+          // Строк вимоги — у вікні джитера; далі тиша обох клієнтів
+          await sleep(RIGHTS_JITTER_MS + QUIET_MS)
+          const delivered = inC.x.port.slice(portC)
+          expect(delivered).toMatchObject([
+            {
+              type: "signal",
+              channel: rightsOf(c),
+              data: { op: "rights" },
+            },
+          ])
+          const [read, ...more] = rightsReadsOf(inC.x, requestsC)
+          expect(more).toEqual([])
+          const signalAt = arrivals.get(delivered[0]!)!
+          expect(read!.at - signalAt).toBeLessThan(RIGHTS_JITTER_MS + QUIET_MS)
+          expect(delivery(delivered[0]!, committed)).toBeLessThan(
+            SIGNAL_DELIVERY_BOUND_MS
+          )
+          expect(inD.x.port.slice(portD)).toEqual([])
+          expect(inD.x.requests).toHaveLength(requestsD)
+        }, 60_000)
+
+        it("an assignment by a command reaches the user channel of its subject only: the read at the requirement refreshes the channel tokens once and the new snapshot joins the change channel", async () => {
+          const candidate = c.people.candidate!
+          const x = client(candidate)
+          const ticket = await createTicket(c.people.writer!, c)
+          card(x, ticket.id)
+          await until(
+            () =>
+              rightsChannelsOf(c, candidate).every(
+                (ch) => subscribedOf(x, ch).length > 0
+              ),
+            CONVERGE_MS,
+            `the rights channels were never subscribed: ${JSON.stringify(x.port)}`
+          )
+          const other = await holding(c.people.reader!, c)
+          await sleep(WAVE_MS)
+          const port = x.port.length
+          const calls = x.channelCalls.length
+          const otherPort = other.x.port.length
+
+          await runtime.run(
+            c.people.admin!.session,
+            assign(c.id, candidate.member, { archetype: TICKET_READER_ID })
+          )
+          const committed = performance.now()
+          await until(
+            () => subscribedOf(x, ticketsOf(c)).length > 0,
+            CONVERGE_MS + RIGHTS_JITTER_MS,
+            `the change channel was never joined: ${JSON.stringify(x.port.slice(port))}`
+          )
+          await sleep(QUIET_MS)
+          const signals = x.port.slice(port).filter((e) => e.type === "signal")
+          expect(signals).toMatchObject([
+            { channel: userOf(candidate), data: { op: "rights" } },
+          ])
+          expect(delivery(signals[0]!, committed)).toBeLessThan(
+            SIGNAL_DELIVERY_BOUND_MS
+          )
+          // Поновлення — один раз, у старті читання знімка (Р-B62-8): кожен
+          // утримуваний канал прав; далі — приєднання каналу змін за новим
+          // знімком
+          expect(x.channelCalls.slice(calls)).toEqual([
+            ...rightsChannelsOf(c, candidate),
+            ticketsOf(c),
+          ])
+          expect(
+            other.x.port.slice(otherPort).filter((e) => e.type === "signal")
+          ).toEqual([])
+        }, 60_000)
+
+        // Р-B62-2 і §8.4: рядки скоупу прибирає заміна знімка — без `resume()`
+        // хоста. Поновлення токенів затримано, тож відмови каналів у кейсі
+        // немає і `purge` дає лише знімок
+        it("a membership deleted under a live subscription: the user signal re-reads the snapshot and the rows of the scope go without resume()", async () => {
+          const person = c.people.gone!
+          const tokens = hold()
+          const { x, ticket, view } = await holding(person, c, {
+            tokenHold: (call) => (call > 0 ? tokens.passed() : undefined),
+          })
+          tokens.arm()
+          try {
+            await leave(c, person)
+            await until(
+              () => !scopesOf(x).includes(c.id),
+              CONVERGE_MS + RIGHTS_JITTER_MS,
+              `the snapshot was never re-read: ${JSON.stringify(x.port)}`
+            )
+            await until(
+              () => rowOf(view.current(), ticket.id) === undefined,
+              CONVERGE_MS,
+              `the rows of the scope stayed: ${JSON.stringify(view.current())}`
+            )
+            expect(view.current()).toMatchObject({
+              status: "purged",
+              reason: "access-changed",
+            })
+            expect(errorsOf(x).filter((e) => e.kind === "auth")).toEqual([])
+          } finally {
+            tokens.release()
+          }
+        }, 60_000)
+
+        // Відмова токена каналу прав скоупу (§8.4): `purge` пар скоупу. Читання
+        // знімка й поновлення токена каналу змін затримано — інший шлях
+        // `purge` у кейсі не відкривається
+        it("the token of a scope rights channel refused after the membership is deleted: auth for the rights channel and the pairs of the scope purged before the snapshot", async () => {
+          const person = c.people.refused!
+          const reads = hold()
+          const changes = hold()
+          const { x, ticket, view } = await holding(person, c, {
+            rightsReads: reads,
+            tokenHold: (call, channel) =>
+              call > 0 && channel === ticketsOf(c)
+                ? changes.passed()
+                : undefined,
+          })
+          const before = snapshotOf(x)
+          reads.arm()
+          changes.arm()
+          try {
+            await leave(c, person)
+            await until(
+              () => authOf(x, rightsOf(c)),
+              CONVERGE_MS + RIGHTS_JITTER_MS,
+              `the rights channel was never refused: ${JSON.stringify(x.port)}`
+            )
+            await until(
+              () => rowOf(view.current(), ticket.id) === undefined,
+              CONVERGE_MS,
+              `the pair was not purged: ${JSON.stringify(view.current())}`
+            )
+            expect(view.current()).toMatchObject({
+              status: "purged",
+              reason: "access-changed",
+            })
+            expect(snapshotOf(x)).toBe(before)
+            expect(authOf(x, ticketsOf(c))).toBe(false)
+          } finally {
+            reads.release()
+            changes.release()
+          }
+          await until(
+            () => !scopesOf(x).includes(c.id),
+            CONVERGE_MS,
+            "the snapshot was never re-read after the refusal"
+          )
+        }, 60_000)
+
+        // Наскрізно з живими сигналами прав (без `lostRights`): відкликання →
+        // сигнал користувача → `refreshTokens` у старті читання знімка →
+        // `auth` каналу змін → `purge`. Читання знімка затримано, тож `purge`
+        // дає саме відмова токена
+        it("a revoked reader end to end: the user signal refreshes every channel token, the change channel is refused with auth and the pair purged before the snapshot", async () => {
+          const person = c.people.revoked!
+          const reads = hold()
+          const { x, ticket, view } = await holding(person, c, {
+            rightsReads: reads,
+          })
+          const before = snapshotOf(x)
+          const calls = x.channelCalls.length
+          reads.arm()
+          try {
+            await revoke(c.assignments[`revoked:${TICKET_READER_ID}`]!)
+            await until(
+              () => authOf(x, ticketsOf(c)),
+              CONVERGE_MS + RIGHTS_JITTER_MS,
+              `the change channel was never refused: ${JSON.stringify(x.port)}`
+            )
+            expect(x.channelCalls.slice(calls)).toEqual([
+              ...rightsChannelsOf(c, person),
+              ticketsOf(c),
+            ])
+            await until(
+              () => rowOf(view.current(), ticket.id) === undefined,
+              CONVERGE_MS,
+              `the pair was not purged: ${JSON.stringify(view.current())}`
+            )
+            expect(view.current()).toMatchObject({
+              status: "purged",
+              reason: "access-changed",
+            })
+            expect(snapshotOf(x)).toBe(before)
+          } finally {
+            reads.release()
+          }
+          await until(
+            () => snapshotOf(x) !== before,
+            CONVERGE_MS,
+            "the snapshot was never re-read after the revoke"
+          )
+          expect(scopesOf(x)).toContain(c.id)
+        }, 60_000)
+      })
   })
 }
