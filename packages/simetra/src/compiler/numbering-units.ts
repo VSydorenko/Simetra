@@ -22,6 +22,7 @@ import {
   PERIOD_UNITS,
   REGISTRY_COLUMNS,
   patternExpression,
+  periodExpression,
 } from "./numbering-sql"
 import type { RenderedUnit } from "./mechanics-units"
 import { COMMAND_FUNCTIONS } from "./rights/command-units"
@@ -238,6 +239,22 @@ export function registryArgs(
 const RAISE_CODE = NUMBERING_ERRORS.errcode
 
 /**
+ * Відмова тригера з аргументами, що називають колонку, якої рядок не має
+ * (колонку скинули з-під тригера: залежності від аргументів немає). Без цього
+ * номер зникав би мовчки: лічильник просувався б, а рядок не потрапляв би в
+ * реєстр, скоупи зливалися б, період губився б. Повідомлення без значень рядка.
+ */
+const CONFIG_MESSAGE = "numbering.config"
+const configCheck = (): string =>
+  [
+    "  IF NOT (v_row ? TG_ARGV[5]) OR NOT (v_row ? TG_ARGV[8])",
+    "    OR (TG_ARGV[6] <> '' AND NOT (v_row ? TG_ARGV[6]))",
+    "    OR (TG_ARGV[7] <> '' AND NOT (v_row ? TG_ARGV[7])) THEN",
+    `    RAISE EXCEPTION USING ERRCODE = '${RAISE_CODE}', MESSAGE = '${CONFIG_MESSAGE}', SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;`,
+    "  END IF;",
+  ].join("\n")
+
+/**
  * Тіло призначення (`BEFORE INSERT OR UPDATE`): порожній номер за
  * `autonumber` дістає наступний з лічильника ключа (нумератор, скоуп, період,
  * префікс). Рядок лічильника замкнений до `COMMIT`, тож паралельні записи
@@ -265,6 +282,7 @@ function assignBody(): string {
     "  v_period date;",
     "  v_n bigint;",
     "BEGIN",
+    configCheck(),
     "  IF v_number IS NOT NULL AND (v_numeric OR v_number <> '') THEN",
     "    RETURN NEW;",
     "  END IF;",
@@ -286,7 +304,7 @@ function assignBody(): string {
     "    v_scope := (v_row ->> TG_ARGV[7])::uuid;",
     "  END IF;",
     "  IF TG_ARGV[3] <> '' THEN",
-    "    v_period := date_trunc(TG_ARGV[3], ((v_row ->> TG_ARGV[6])::timestamp with time zone AT TIME ZONE TG_ARGV[4]))::date;",
+    `    v_period := ${periodExpression("v_row")};`,
     "  END IF;",
     `  INSERT INTO ${COUNTERS_TABLE} AS c (numerator, scope, period, prefix, last_value)`,
     "  VALUES (TG_ARGV[0]::uuid, v_scope, v_period, v_prefix, 1)",
@@ -329,6 +347,10 @@ function registryBody(): string {
     `    DELETE FROM ${NUMBERS_TABLE} WHERE object = TG_ARGV[0]::uuid;`,
     "    RETURN NULL;",
     "  END IF;",
+    // Колонки перевіряються за рядком, який тригер читає: старим при
+    // видаленні, новим в іншому разі
+    "  v_row := CASE WHEN TG_OP = 'DELETE' THEN to_jsonb(OLD) ELSE to_jsonb(NEW) END;",
+    configCheck(),
     // Зміна номера, періоду чи скоупу звільняє старий номер: старий рядок
     // реєстру йде до вставки нового.
     "  IF TG_OP IN ('UPDATE', 'DELETE') THEN",
@@ -337,7 +359,6 @@ function registryBody(): string {
     "  IF TG_OP = 'DELETE' THEN",
     "    RETURN NULL;",
     "  END IF;",
-    "  v_row := to_jsonb(NEW);",
     "  v_number := v_row ->> TG_ARGV[5];",
     "  IF v_number IS NULL OR (NOT v_numeric AND v_number = '') THEN",
     "    RETURN NULL;",
@@ -346,7 +367,7 @@ function registryBody(): string {
     "    v_scope := (v_row ->> TG_ARGV[7])::uuid;",
     "  END IF;",
     "  IF TG_ARGV[3] <> '' THEN",
-    "    v_period := date_trunc(TG_ARGV[3], ((v_row ->> TG_ARGV[6])::timestamp with time zone AT TIME ZONE TG_ARGV[4]))::date;",
+    `    v_period := ${periodExpression("v_row")};`,
     "  END IF;",
     `  INSERT INTO ${NUMBERS_TABLE} (${REGISTRY_COLUMNS.join(", ")})`,
     "  VALUES (TG_ARGV[0]::uuid, (v_row ->> TG_ARGV[8])::uuid, TG_ARGV[1]::uuid, v_scope, v_period, v_number, v_unique)",
@@ -458,7 +479,21 @@ export function renderNumberingTrigger(
     truncate: "AFTER TRUNCATE",
   }[kind]
   const scope = kind === "truncate" ? "STATEMENT" : "ROW"
-  const condition = kind === "update" ? ` WHEN (${when})` : ""
+  // Призначення спрацьовує лише на порожній номер: `UPDATE` іншої колонки не
+  // серіалізує рядок. Форма — як у `pg_get_triggerdef` (`''::text`, `varchar` із
+  // `::text`), щоб тригер каталогу впізнавався за деревом.
+  const numberColumn = args[5] ?? ""
+  const emptyString = `${side("NEW", numberColumn)} = ''::text`
+  const assignWhen =
+    args[1] === "Number"
+      ? `NEW.${q(numberColumn)} IS NULL`
+      : `NEW.${q(numberColumn)} IS NULL OR ${emptyString}`
+  const condition =
+    kind === "update"
+      ? ` WHEN (${when})`
+      : kind === "assign"
+        ? ` WHEN (${assignWhen})`
+        : ""
   return {
     ...generatedUnit(
       `CREATE TRIGGER ${q(name)} ${event} ON ${relation(table)} FOR EACH ${scope}${condition} EXECUTE FUNCTION ${relation(fn)}(${args.map(sqlLiteral).join(", ")});`,
@@ -481,7 +516,7 @@ export function numberingArgsFit(
 ): boolean {
   if (args.length !== ARG_COUNT[kind]) return false
   const type = kind === "assign" ? args[1] : args[2]
-  const unit = kind === "assign" ? args[3] : args[3]
+  const unit = args[3]
   if (type !== "String" && type !== "Number") return false
   if (!Object.values(PERIOD_UNITS).includes(unit ?? "?")) return false
   const named = [args[5], args[8]].every(

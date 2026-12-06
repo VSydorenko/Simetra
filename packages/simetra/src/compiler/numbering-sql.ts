@@ -1,10 +1,10 @@
-import type { NumberPeriodicity } from "simetra/model"
+import { periodFrom, type NumberPeriodicity } from "simetra/model"
 import { NUMBER_COUNTERS, NUMBERS } from "./platform/numbering-tables"
 import { sqlLiteral } from "./stages/model"
 
 /**
- * Єдине джерело SQL нумерації (Р-К1-8): розбір номера, межа лічильника й
- * таблиці служби. Його беруть спільні функції тригерів, кроки плану й функції
+ * Єдине джерело SQL нумерації (Р-К1-8): розбір номера, межа лічильника,
+ * вираз періоду й таблиці служби. Його беруть спільні функції тригерів, кроки плану й функції
  * обслуговування; другої копії розбору чи вибірки немає, бо розбіжність між
  * тригером і планом дала б номер, який реєстр бачить інакше, ніж тригер.
  */
@@ -45,6 +45,19 @@ export const PERIOD_UNITS: Record<NumberPeriodicity, string> = {
   Month: "month",
   Day: "day",
 }
+
+/**
+ * Період дати в тілі тригера: той самий вираз, що `truncatedPeriodExpression`
+ * моделі (спільний `periodFrom`), але одиниця й пояс — аргументи тригера
+ * (`TG_ARGV[3]`, `TG_ARGV[4]`), дата — `TG_ARGV[6]` рядка. Беруть обидва тіла й
+ * функції обслуговування.
+ */
+export const periodExpression = (row: string): string =>
+  periodFrom(
+    `(${row} ->> TG_ARGV[6])::timestamp with time zone`,
+    "TG_ARGV[3]",
+    "TG_ARGV[4]"
+  )
 
 /** Колонки рядка реєстру в порядку значень вставки. */
 export const REGISTRY_COLUMNS = [

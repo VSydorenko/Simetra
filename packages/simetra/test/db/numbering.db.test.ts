@@ -58,6 +58,8 @@ const FREED = ID(17)
 const WIPE = ID(18)
 const LAST = ID(19)
 const INVOICE = ID(20)
+const SERIAL = ID(21)
+const COUNTED = ID(22)
 
 /** Каталог з власним неявним нумератором: рядковий код 9, `unique`, `autonumber`. */
 const own = (name: string, id: string) =>
@@ -95,6 +97,19 @@ async function model() {
       own("Wipe", WIPE),
       own("Last", LAST),
     ]),
+    // Числовий номер: запис назад у цілу колонку й текст у реєстрі
+    "numerators/Serial/Serial.meta.json": numerator("Serial", {
+      id: SERIAL,
+      numberType: "Number",
+      numberLength: 9,
+      numberPeriodicity: "None",
+      unique: true,
+      autonumber: true,
+    }),
+    "catalogs/Counted/Counted.meta.json": catalog("Counted", {
+      id: COUNTED,
+      numerator: { kind: "Numerator", name: "Serial" },
+    }),
     // Період `Year` (типовий документа): зміна дати в інший період
     "documents/Invoice/Invoice.meta.json": document("Invoice", { id: INVOICE }),
   })
@@ -436,6 +451,90 @@ describe("numbering counter and registry in Postgres", () => {
       expect(refusal).toMatchObject({ code: "23505" })
       const text = JSON.stringify(refusal)
       expect(text).not.toContain("SECRET007")
+    })
+  })
+
+  // Дані рядка читаються за іменами з аргументів тригера: колонку, яку скинули
+  // з-під тригера (залежності від аргументів немає), тригер називає вголос, а
+  // не губить номер, скоуп чи період мовчки
+  it.each([
+    [
+      "assignment: the number column is gone",
+      "number_assign",
+      "BEFORE INSERT",
+      "NUM, 'String', '9', '', 'UTC', 'code', '', '', 'id', ''",
+      "code",
+    ],
+    [
+      "assignment: the scope column is gone",
+      "number_assign",
+      "BEFORE INSERT",
+      "NUM, 'String', '9', '', 'UTC', 'code', '', 'org', 'id', ''",
+      "org",
+    ],
+    [
+      "registry: the date column is gone",
+      "number_registry",
+      "AFTER INSERT",
+      "OBJ, NUM, 'String', 'year', 'UTC', 'code', 'at', '', 'id', 'false', 'u'",
+      "at",
+    ],
+    [
+      "registry: the key column is gone",
+      "number_registry",
+      "AFTER INSERT",
+      "OBJ, NUM, 'String', '', 'UTC', 'code', '', '', 'key', 'false', 'u'",
+      "key",
+    ],
+  ])(
+    "a trigger whose named column is gone refuses the write loudly (%s)",
+    async (_, fn, event, args, dropped) => {
+      await rolledBack(async (client) => {
+        const numerator = randomUUID()
+        const object = randomUUID()
+        const filled = args
+          .replaceAll("NUM", `'${numerator}'`)
+          .replaceAll("OBJ", `'${object}'`)
+        await client.query(
+          "CREATE TABLE public.nm_cfg (id uuid, code text, org uuid, at timestamptz, key uuid)"
+        )
+        await client.query(
+          `CREATE TRIGGER nm_cfg_t ${event} ON public.nm_cfg FOR EACH ROW EXECUTE FUNCTION simetra.${fn}(${filled})`
+        )
+        await client.query(`ALTER TABLE public.nm_cfg DROP COLUMN ${dropped}`)
+        const refusal = await attempt(
+          client,
+          "INSERT INTO public.nm_cfg (id) VALUES (gen_random_uuid())"
+        )
+        expect(refusal).toMatchObject({
+          code: "22023",
+          message: "numbering.config",
+          table: "nm_cfg",
+        })
+        // Ні лічильник, ні реєстр не рухнулись
+        expect(await counters(client, numerator)).toEqual([])
+        expect(await registryCount(client, object)).toBe(0)
+      })
+    }
+  )
+
+  it("a Number numerator writes the integer back and registers its text", async () => {
+    await rolledBack(async (client) => {
+      const first = await client.query<{ id: string; code: string }>(
+        "INSERT INTO public.counted (id, description) VALUES (gen_random_uuid(), 'x') RETURNING id, code::text"
+      )
+      expect(first.rows[0]!.code).toBe("1")
+      expect(await registry(client, first.rows[0]!.id)).toEqual([
+        { object: COUNTED, number: "1" },
+      ])
+      await client.query(
+        "INSERT INTO public.counted (id, code, description) VALUES (gen_random_uuid(), 40, 'old')"
+      )
+      const next = await client.query<{ code: string }>(
+        "INSERT INTO public.counted (id, description) VALUES (gen_random_uuid(), 'x') RETURNING code::text"
+      )
+      expect(next.rows[0]!.code).toBe("41")
+      expect(await counters(client, SERIAL)).toEqual([["", "41"]])
     })
   })
 })

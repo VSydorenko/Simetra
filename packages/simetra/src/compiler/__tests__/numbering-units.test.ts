@@ -107,6 +107,11 @@ const ASSIGN = [
   "  v_period date;",
   "  v_n bigint;",
   "BEGIN",
+  "  IF NOT (v_row ? TG_ARGV[5]) OR NOT (v_row ? TG_ARGV[8])",
+  "    OR (TG_ARGV[6] <> '' AND NOT (v_row ? TG_ARGV[6]))",
+  "    OR (TG_ARGV[7] <> '' AND NOT (v_row ? TG_ARGV[7])) THEN",
+  "    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'numbering.config', SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;",
+  "  END IF;",
   "  IF v_number IS NOT NULL AND (v_numeric OR v_number <> '') THEN",
   "    RETURN NEW;",
   "  END IF;",
@@ -160,13 +165,18 @@ const REGISTRY = [
   "    DELETE FROM simetra.numbers WHERE object = TG_ARGV[0]::uuid;",
   "    RETURN NULL;",
   "  END IF;",
+  "  v_row := CASE WHEN TG_OP = 'DELETE' THEN to_jsonb(OLD) ELSE to_jsonb(NEW) END;",
+  "  IF NOT (v_row ? TG_ARGV[5]) OR NOT (v_row ? TG_ARGV[8])",
+  "    OR (TG_ARGV[6] <> '' AND NOT (v_row ? TG_ARGV[6]))",
+  "    OR (TG_ARGV[7] <> '' AND NOT (v_row ? TG_ARGV[7])) THEN",
+  "    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'numbering.config', SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;",
+  "  END IF;",
   "  IF TG_OP IN ('UPDATE', 'DELETE') THEN",
   "    DELETE FROM simetra.numbers WHERE object = TG_ARGV[0]::uuid AND row_id = (to_jsonb(OLD) ->> TG_ARGV[8])::uuid;",
   "  END IF;",
   "  IF TG_OP = 'DELETE' THEN",
   "    RETURN NULL;",
   "  END IF;",
-  "  v_row := to_jsonb(NEW);",
   "  v_number := v_row ->> TG_ARGV[5];",
   "  IF v_number IS NULL OR (NOT v_numeric AND v_number = '') THEN",
   "    RETURN NULL;",
@@ -249,9 +259,11 @@ describe("numbering functions and triggers (нумерація §5.3)", () => {
   it("the facts of the contract are the trigger arguments; the context label is empty without functions of rights and the object label with them", () => {
     expect(trigger(plain, "invoice", "invoice_simetra_number")!.tree).toEqual(
       tree(
-        `CREATE TRIGGER invoice_simetra_number BEFORE INSERT OR UPDATE ON public.invoice FOR EACH ROW EXECUTE FUNCTION simetra.number_assign(${ARGS_INVOICE}, '');`
+        `CREATE TRIGGER invoice_simetra_number BEFORE INSERT OR UPDATE ON public.invoice FOR EACH ROW WHEN (NEW.number IS NULL OR (NEW.number)::text = ''::text) EXECUTE FUNCTION simetra.number_assign(${ARGS_INVOICE}, '');`
       )
     )
+    // Призначення спрацьовує лише на порожній номер (`WHEN`): `UPDATE` іншої
+    // колонки не серіалізує рядок
     const task = numberingOfTask()
     const assign = trigger(rights, task, `${task}_simetra_number`)!
     expect(assign.sql).toContain(`'id', 'task');`)
@@ -294,8 +306,10 @@ describe("numbering functions and triggers (нумерація §5.3)", () => {
 
   it("a numeric number has no context label and registers as the canonical text", () => {
     const assign = trigger(numeric, "item", "item_simetra_number")!
-    expect(assign.sql).toContain(
-      `'${SHARED}', 'Number', '12', '', 'UTC', 'code', '', '', 'id', ''`
+    expect(assign.tree).toEqual(
+      tree(
+        `CREATE TRIGGER item_simetra_number BEFORE INSERT OR UPDATE ON public.item FOR EACH ROW WHEN (NEW.code IS NULL) EXECUTE FUNCTION simetra.number_assign('${SHARED}', 'Number', '12', '', 'UTC', 'code', '', '', 'id', '');`
+      )
     )
     expect(
       trigger(numeric, "item", "item_simetra_number_registry")!.sql
