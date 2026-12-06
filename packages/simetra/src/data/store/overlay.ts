@@ -397,7 +397,8 @@ interface WriteQueue {
    * by the filter of the views (§6.5): `before` — the stored row values before
    * the first of them. Judged once, when the queue empties.
    */
-  judge: { readonly before: Values | undefined } | undefined
+  judge:
+    { readonly before: Values | undefined; readonly values: Values } | undefined
 }
 
 /*
@@ -886,7 +887,7 @@ export function createOverlay(deps: {
     queue.judge = undefined
     if (current === undefined)
       throw new Error("the own write is judged outside the settle commit")
-    current.judgeOwn(entry.object, entry.key, judged.before)
+    current.judgeOwn(entry.object, entry.key, judged.values, judged.before)
   }
 
   /**
@@ -894,10 +895,16 @@ export function createOverlay(deps: {
    * (the `run` answer or the confirmation re-read); `prior` — the stored
    * values before it. The first one of the queue run fixes `before`.
    */
-  function confirmed(entry: JournalEntry, prior: Values | undefined) {
+  function confirmed(
+    entry: JournalEntry,
+    prior: Values | undefined,
+    values: Values
+  ) {
     const queue = queueOf(entry.object, entry.key)
-    if (queue !== undefined && queue.judge === undefined)
-      queue.judge = { before: prior }
+    // Судиться саме останній підтверджений рядок власного запису, а не рядок
+    // сховища: після відмови перечитування могло принести чужий (§6.5).
+    if (queue !== undefined)
+      queue.judge = { before: queue.judge?.before ?? prior, values }
   }
 
   /** The stored visible values of the key: the base of the own write's judge. */
@@ -1316,7 +1323,7 @@ export function createOverlay(deps: {
           else unread()
           return
         }
-        confirmed(entry, prior)
+        confirmed(entry, prior, row.values)
         if (defects.has("settle-separate-commit")) {
           separate = true
           return
@@ -1388,7 +1395,7 @@ export function createOverlay(deps: {
         attempt.resolve({ ok: true, rows: [row] })
         // Рядок перечитування підтверджує власний запис так само, як рядок
         // `run` (§6.5): суд — по спорожнінні черги.
-        if (row !== undefined) confirmed(entry, prior)
+        if (row !== undefined) confirmed(entry, prior, row.values)
         release(entry, attempt)
         queueMicrotask(sendQueued)
       }),
@@ -1913,7 +1920,8 @@ export function createOverlay(deps: {
               attempt.readEpoch
             )
       attempt.ran = { written: skipped.length === 0 }
-      if (attempt.ran.written) confirmed(entry, prior)
+      if (row !== undefined && attempt.ran.written)
+        confirmed(entry, prior, row.values)
       waitSection(entry, attempt)
     }, tokenOf(attempt))
     if (!ran) {

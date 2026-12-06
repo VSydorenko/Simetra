@@ -569,8 +569,9 @@ export interface Writer {
     options?: { readonly created?: boolean }
   ): readonly Key[]
   /**
-   * Judges the stored confirmed row of an own write by the filter of every
-   * live `full`/`window` view that holds the key (§6.5), once, when the key
+   * Judges the row the last own settle of the key confirmed (`values`; not
+   * whatever the store holds by then) by the filter of every live
+   * `full`/`window` view that holds the key (§6.5), once, when the key
    * queue of the journal empties in the `commit` of the last settle: a view
    * whose filter refuses the row drops it without a re-read; one that still
    * accepts it but whose sort field differs from `before` (the values before
@@ -578,7 +579,12 @@ export interface Writer {
    * `needsRefresh`. Foreign and system changes never come here — they go
    * through `apply`.
    */
-  judgeOwn(object: ObjectName, key: Key, before: Values | undefined): void
+  judgeOwn(
+    object: ObjectName,
+    key: Key,
+    values: Values,
+    before: Values | undefined
+  ): void
   /**
    * Hides the values of the keys (rights, the eviction horizon): the only
    * entry point of rights narrowing. The values return only

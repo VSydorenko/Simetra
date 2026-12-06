@@ -421,12 +421,14 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
       return skipped
     },
 
-    judgeOwn(object, key, before) {
+    judgeOwn(object, key, values, before) {
       scope.assert()
       const o = ctx.objectOf(object)
+      // Рядок, якого вже немає в сховищі чи значення якого сховано (чуже
+      // видалення, права), судить не власний запис, а свій шлях.
       const e = o.rows.get(key)
-      const values = e === undefined ? undefined : visibleRow(e)
-      if (values !== undefined) judgeOwnRow(ctx, scope, o, key, values, before)
+      if (e === undefined || visibleRow(e) === undefined) return
+      judgeOwnRow(ctx, scope, o, key, values, before)
     },
 
     hide(object, keys) {

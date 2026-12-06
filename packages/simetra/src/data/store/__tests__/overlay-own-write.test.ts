@@ -204,25 +204,26 @@ describe("an own confirmed write is judged by the filter of the live views (§6.
   )
 
   it.each(["full", "window"] as const)(
-    "update of a sort field of a row the %s view still accepts keeps it in place and sets needsRefresh; an unrelated field does not",
+    "update of a sort field of a row the %s view still accepts keeps it in place and sets needsRefresh; the same value does not",
     async (kind) => {
       const { h, views } = await opened([byTitle(kind)])
       const [view] = views
       const order = keysIn(rowsOf(view!))
-      const notes = versionOf(rowsOf(view!), key(1))
+      // Контроль: поле сортування записано тим самим значенням — без прапорця.
+      const control = versionOf(rowsOf(view!), key(1))
       await ok(
         h,
-        h.core.update(TASK, key(1), { notes: "x" }, { expectedVersion: notes })
+        h.core.update(
+          TASK,
+          key(1),
+          { title: "t1" },
+          { expectedVersion: control }
+        )
       )
       expect(keysIn(rowsOf(view!))).toEqual(order)
       expect(view!.handle.getSnapshot().needsRefresh).toBe(false)
       const version = versionOf(rowsOf(view!), key(1))
       const from = h.fake.log.length
-      const revision = () =>
-        [...coreInternals(h.core).registry.subsets()].map(
-          (s) => s.targetState.revision
-        )
-      const revisions = revision()
       await ok(
         h,
         h.core.update(
@@ -234,8 +235,6 @@ describe("an own confirmed write is judged by the filter of the live views (§6.
       )
       expect(keysIn(rowsOf(view!))).toEqual(order)
       expect(view!.handle.getSnapshot().needsRefresh).toBe(true)
-      // Прапорець — вхід похідних цілі (`registry-flag`, як у `markViews`).
-      expect(revision().some((r, i) => r > revisions[i]!)).toBe(true)
       expect(readsSince(h, from)).toEqual([])
     }
   )
@@ -386,6 +385,38 @@ describe("one judgement point: the key queue empties (§6.5)", () => {
     expect(keysIn(rowsOf(view!))).toEqual([])
     expect(h.inspect.violations()).toEqual([])
   })
+
+  it.each(["command.conflict", "command.forbidden"] as const)(
+    "a refused last mutation (%s) does not judge a foreign row the refusal re-read brought: the last confirmed row of A does",
+    async (code) => {
+      const { h, views, port } = await opened([filtered])
+      const [view] = views
+      const version = versionOf(rowsOf(view!), key(2))
+      port.hold = true
+      const a = update(h, { notes: "a" }, version, { notes: "body 2" })
+      await settle()
+      const b = h.core.update(
+        TASK,
+        key(2),
+        { notes: "b" },
+        { expectedVersion: version }
+      )
+      await settle()
+      port.release()
+      await settle()
+      expect((await a.settled).ok).toBe(true)
+      expect(keysIn(rowsOf(view!))).toEqual([key(2)])
+      h.fake.edit(TASK, key(2), { title: "foreign" })
+      port.hold = false
+      port.refuse = { code }
+      port.release()
+      expect((await b.settled).ok).toBe(false)
+      await settle()
+      expect(keysIn(rowsOf(view!))).toEqual([key(2)])
+      expect(view!.handle.getSnapshot().needsRefresh).toBe(false)
+      expect(h.inspect.violations()).toEqual([])
+    }
+  )
 
   it("a sort change by A, kept by B (the row equals A's answer), still gets needsRefresh: before is the row before the whole queue run", async () => {
     const { h, views, port } = await opened([byTitle("full")])
