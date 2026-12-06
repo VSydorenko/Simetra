@@ -65,6 +65,8 @@ const SERVER_ONLY = [
   "pgType",
   "castType",
   "function",
+  // Реквізит-номер для перевірки префікса в T3 (Р-К1-11): клієнт його не бачить
+  "numbering",
   // Нормалізована колонка поля пошуку — лише для читання T3
   "search",
   // Мітки метаданих — для каталогу інструментів агента T3 (П4 §6.3)
@@ -131,6 +133,10 @@ describe("buildClientCatalog", () => {
     const keys = new Set(clients.flatMap(keysOf))
     // Без цього тест мовчки пройшов би на порожньому дереві.
     expect(keys.has("ref")).toBe(true)
+    // Нумерація є в рантайм-каталозі, а клієнтський каталог її не несе
+    expect(
+      runtimes.some((r) => r.objects.some((o) => o.numbering !== undefined))
+    ).toBe(true)
     expect(SERVER_ONLY.filter((key) => keys.has(key))).toEqual([])
   })
 

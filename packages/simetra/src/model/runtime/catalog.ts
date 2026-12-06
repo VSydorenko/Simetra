@@ -365,6 +365,12 @@ export const runtimeObjectSchema = catalogEntrySchema
      * скоупом примушує платформа (`creatorMember`, спека П4 §6.13).
      */
     membership: z.strictObject({ userColumn: z.string() }).optional(),
+    /**
+     * Реквізит-номер об'єкта з нумерацією. Лише рантайм-частина (T3 перевіряє
+     * префікс за його типом і довжиною): виводить компілятор з реєстру видів і
+     * ефективного нумератора, а клієнтського каталогу поля не має.
+     */
+    numbering: z.strictObject({ attribute: z.string() }).optional(),
     title: localizedStringSchema.optional(),
     description: localizedStringSchema.optional(),
     attributes: z.array(runtimeAttributeSchema),
@@ -387,6 +393,16 @@ export const runtimeObjectSchema = catalogEntrySchema
     constraints: z.array(runtimeConstraintSchema),
   })
   .superRefine((object, ctx) => {
+    if (
+      object.numbering !== undefined &&
+      !object.attributes.some((a) => a.name === object.numbering?.attribute)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["numbering", "attribute"],
+        message: "numbering.attribute is not an attribute of the object",
+      })
+    }
     // Спільна частина несе довідник членства без `operations` (клієнтський
     // каталог), тож обидва факти мусять збігатися, інакше клієнт мапив би
     // `creatorMember` не тим довідником, що його перевіряє ядро.

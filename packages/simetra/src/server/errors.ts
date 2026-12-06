@@ -1,5 +1,6 @@
 import {
   COMMAND_CORE_ERRORS,
+  NUMBERING_ERRORS,
   STORAGE_ERRORS,
   STORAGE_REASONS,
   type CommandError,
@@ -223,6 +224,29 @@ export function mapDatabaseError(
           operation: phase.operation,
         }
       : { code: "invitation.not-pending" }
+  }
+  // Відмови нумерації мають той самий `errcode`, що й `command.invalid`, але
+  // власні `MESSAGE`: чужий `MESSAGE` (зокрема `numbering.config` зламаних
+  // аргументів тригера) лишається `command.internal`, а не причиною нумерації.
+  if (code === NUMBERING_ERRORS.errcode) {
+    if (message === NUMBERING_ERRORS.prefix.message) {
+      return { code: "command.invalid", reason: NUMBERING_ERRORS.prefix.reason }
+    }
+    if (message === NUMBERING_ERRORS.overflow.message) {
+      const table = tableOf(catalog, phase, error.table)
+      const path =
+        table === undefined || error.column === undefined
+          ? undefined
+          : pathOf(table, error.column)
+      return path === undefined
+        ? INTERNAL
+        : {
+            code: "command.invalid",
+            reason: NUMBERING_ERRORS.overflow.reason,
+            path,
+            object: refOf(table!.object),
+          }
+    }
   }
   switch (code) {
     case E.forbidden.errcode:

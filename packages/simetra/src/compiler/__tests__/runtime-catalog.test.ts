@@ -208,6 +208,26 @@ describe("CompiledModel.catalogCommands", () => {
 })
 
 describe("buildRuntimeCatalog", () => {
+  // Р-К1-11: поле виводить компілятор з контракту нумерації, руками його не задають
+  it("names the number attribute of every object with numbering, and no other object", () => {
+    const numbered = model.contracts.numbering.map((c) => c.objectId)
+    expect(numbered.length).toBeGreaterThan(0)
+    for (const object of catalog.objects) {
+      const contract = model.contracts.numbering.find(
+        (c) => c.objectId === object.id
+      )
+      if (contract === undefined) {
+        expect(object.numbering, object.name).toBeUndefined()
+        continue
+      }
+      const attribute = object.attributes.find(
+        (a) => a.column === contract.column
+      )
+      expect(attribute, object.name).toBeDefined()
+      expect(object.numbering).toEqual({ attribute: attribute!.name })
+    }
+  })
+
   it("passes the T0 schema and carries the model hash", () => {
     expect(runtimeCatalogSchema.parse(catalog)).toEqual(catalog)
     expect(catalog.snapshotHash).toBe(model.hash)

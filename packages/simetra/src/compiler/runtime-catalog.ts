@@ -320,6 +320,7 @@ function runtimeObject(
     },
     facts
   )
+  const numbering = numberingOf(table, facts)
   // Той самий UUID, що в ядра кореня: клієнт мапить `creatorMember`
   // записом довідника членства без `operations` (В8).
   const creatorMembership = operations.create?.root?.membership
@@ -345,6 +346,16 @@ function runtimeObject(
     ...(membership === undefined
       ? {}
       : { membership: { userColumn: membership.userColumn } }),
+    ...(numbering === undefined
+      ? {}
+      : {
+          numbering: {
+            attribute: must(
+              header.find((a) => a.column === numbering.column),
+              numbering.column
+            ).name,
+          },
+        }),
     attributes: header,
     tabularSections: contract.tabularSections.map((section): RuntimeSection => {
       const source = must(
@@ -398,7 +409,7 @@ function runtimeObject(
       : { rootCreate: true as const }),
     kernelHash: kernelHashOf(operations),
     operations,
-    constraints: constraints(table, facts, numberingOf(table, facts)),
+    constraints: constraints(table, facts, numbering),
   }
 }
 

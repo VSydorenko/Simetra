@@ -105,6 +105,9 @@
       "presentation": {
         "attribute": "description"
       },
+      "numbering": {
+        "attribute": "code"
+      },
       "attributes": [
         {
           "name": "code",
@@ -425,6 +428,9 @@
       "presentation": {
         "attribute": "description"
       },
+      "numbering": {
+        "attribute": "code"
+      },
       "attributes": [
         {
           "name": "code",
@@ -586,6 +592,9 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "numbering": {
+        "attribute": "code"
       },
       "attributes": [
         {
@@ -823,6 +832,9 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "numbering": {
+        "attribute": "code"
       },
       "attributes": [
         {
@@ -1150,6 +1162,9 @@
       },
       "presentation": {
         "attribute": "description"
+      },
+      "numbering": {
+        "attribute": "code"
       },
       "attributes": [
         {
