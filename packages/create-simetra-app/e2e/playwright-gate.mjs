@@ -19,7 +19,7 @@ export const REQUIRED_SPECS = [
   { file: "acceptance.spec.ts", minTests: ACCEPTANCE_MIN_TESTS },
 ]
 
-/** Усі тести звіту: файл, статус тесту й статуси спроб. */
+/** Усі тести звіту: файл, статус, очікуваний статус і статуси спроб. */
 function* tests(suite, inherited = "") {
   const own = suite.file ?? inherited
   for (const spec of suite.specs ?? []) {
@@ -28,6 +28,7 @@ function* tests(suite, inherited = "") {
         file: spec.file ?? own,
         title: spec.title,
         status: test.status,
+        expectedStatus: test.expectedStatus,
         results: test.results ?? [],
       }
     }
@@ -41,8 +42,12 @@ export function checkReport(report, required = []) {
   for (const suite of report.suites ?? []) found.push(...tests(suite))
   const problems = []
   if (found.length === 0) problems.push("the report has no tests")
-  for (const { title, status, results } of found) {
+  for (const { title, status, expectedStatus, results } of found) {
     if (status !== "expected") problems.push(`${status}: ${title}`)
+    // `test.fail()` з упалим тілом дає `expected` + `expectedStatus: failed`:
+    // тест, що «очікувано падає», не доводить жодного сценарію
+    else if (expectedStatus !== "passed")
+      problems.push(`expected to ${expectedStatus}: ${title}`)
     else if (results.some((r) => r.status === "interrupted"))
       problems.push(`interrupted: ${title}`)
   }
@@ -55,6 +60,7 @@ export function checkReport(report, required = []) {
         .filter(
           (t) =>
             t.status === "expected" &&
+            t.expectedStatus === "passed" &&
             (t.file === file || t.file.endsWith(`/${file}`))
         )
         .map((t) => t.title)

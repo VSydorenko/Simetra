@@ -17,7 +17,9 @@ const report = (...statuses: Array<[string, string]>) => ({
     {
       specs: statuses.map(([title, status]) => ({
         title,
-        tests: [{ status, results: [{ status: "passed" }] }],
+        tests: [
+          { status, expectedStatus: "passed", results: [{ status: "passed" }] },
+        ],
       })),
     },
   ],
@@ -52,7 +54,11 @@ describe("playwright-gate", () => {
             {
               title: "a",
               tests: [
-                { status: "expected", results: [{ status: "interrupted" }] },
+                {
+                  status: "expected",
+                  expectedStatus: "passed",
+                  results: [{ status: "interrupted" }],
+                },
               ],
             },
           ],
@@ -60,6 +66,28 @@ describe("playwright-gate", () => {
       ],
     }
     expect(checkReport(interrupted)).toEqual(["interrupted: a"])
+  })
+
+  it("fails on a test.fail() test whose body fails, in an ordinary spec", () => {
+    const failing = {
+      suites: [
+        {
+          specs: [
+            {
+              title: "a",
+              tests: [
+                {
+                  status: "expected",
+                  expectedStatus: "failed",
+                  results: [{ status: "failed" }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+    expect(checkReport(failing)).toEqual(["expected to failed: a"])
   })
 
   it("fails on a report with no tests", () => {
@@ -78,7 +106,9 @@ describe("playwright-gate", () => {
     const spec = (file: string, status = "expected", title = `t-${file}`) => ({
       title,
       file,
-      tests: [{ status, results: [{ status: "passed" }] }],
+      tests: [
+        { status, expectedStatus: "passed", results: [{ status: "passed" }] },
+      ],
     })
     const acceptance = (n: number, status = "expected") =>
       Array.from({ length: n }, (_, i) =>
@@ -139,6 +169,28 @@ describe("playwright-gate", () => {
       }
       // Файл лише на верхньому наборі: вкладений `describe` його не повторює
       expect(checkReport(report, REQUIRED_SPECS)).toEqual([])
+    })
+
+    it("does not count a test.fail() scenario as passed", () => {
+      const failing = (i: number) => ({
+        title: `scenario ${i}`,
+        file: "acceptance.spec.ts",
+        tests: [
+          {
+            status: "expected",
+            expectedStatus: "failed",
+            results: [{ status: "failed" }],
+          },
+        ],
+      })
+      const problems = checkReport(
+        reportOf(...[0, 1, 2].map(failing)),
+        REQUIRED_SPECS
+      )
+      expect(problems).toContain("expected to failed: scenario 0")
+      expect(problems).toContain(
+        "required spec acceptance.spec.ts has 0 passed test(s), needs 3"
+      )
     })
 
     it("does not count one test repeated in several projects as scenarios", () => {
