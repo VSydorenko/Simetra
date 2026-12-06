@@ -221,6 +221,8 @@ export interface SubsetRegistry {
   view(spec: ViewSpec): ViewHandle
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<void>
   subsets(): Iterable<Subset>
+  /** The current snapshot of a held subset (the cached one while its record revision stands). */
+  snapshotOf(s: Subset): ViewSnapshot
   /** A released signal channel was forgotten: its cached object id goes too. */
   forgetChannel(channel: string): void
   /** The held subset of a form, if any; throws on a refused form as `view` does. */
@@ -1716,6 +1718,7 @@ export function createRegistry(ctx: RegistryContext): SubsetRegistry {
     },
 
     subsets: () => subsets.values(),
+    snapshotOf,
     find: (spec) => subsets.get(formOf(ctx, spec).specKey),
     formOf: (spec) => formOf(ctx, spec),
     load,

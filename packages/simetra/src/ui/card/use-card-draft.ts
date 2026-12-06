@@ -122,7 +122,7 @@ interface DraftMeta {
  * лише кнопки. `editable` хука вже несе `removed`, `hidden`, застарілий рядок
  * і несумісний клієнт; кодек лишається фактом самої чернетки.
  */
-function writable(
+function draftWritable(
   card: UseRowResult,
   codecErrors: Readonly<Record<string, CommandError>>
 ): boolean {
@@ -342,7 +342,7 @@ export function useCardDraft(input: UseCardDraftInput): CardDraft {
   )
   const dirty = !purged && edited.size > 0
   const base = meta.current.base
-  const canWrite = writable(card, codecErrors)
+  const canWrite = draftWritable(card, codecErrors)
   const canSave =
     dirty &&
     (state === "idle" || state === "failed") &&

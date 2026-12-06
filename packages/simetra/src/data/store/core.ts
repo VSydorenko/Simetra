@@ -155,6 +155,7 @@ import {
   type ViewHandle,
   type ViewSnapshot,
   type ViewSpec,
+  type WritableAnswer,
   type Writer,
 } from "./types"
 
@@ -343,6 +344,20 @@ export interface CoreSession {
    * the catalog.
    */
   can(action: string, object: ObjectName, options?: CanOptions): CanAnswer
+  /**
+   * Whether the row `key` of `object` may be edited now (P4-B spec §6.4,
+   * Р-338-17): `"ok"` or the first reason in this order — `stale-client`
+   * (the object is marked stale-client); `stale-row` (no row in the store);
+   * `removed`; `stale-row` (the row carries the stale mark); `hidden`;
+   * `stale-field` (`field` given: it is in the row's `staleFields`; without
+   * it: any field is stale); `needs-refresh` (a live card view of the key or
+   * section view of the owner has `needsRefresh`); `section-incomplete` (a
+   * section view of the owner shows a version other than the confirmed header
+   * version). The judge reads the live views
+   * of the key only; an own `pending` mutation does not forbid (the next one
+   * queues), and the right of the action is {@link CoreSession.can}.
+   */
+  writable(object: ObjectName, key: Key, field?: string): WritableAnswer
   /**
    * Calls `listener`, outside any `commit`, whenever an answer of
    * {@link CoreSession.can} may have changed: a snapshot replacement, a root
@@ -3191,6 +3206,43 @@ export function createCore(options: {
       // Закрите ядро відповідає `unknown`: знімок цього користувача вже не
       // діє.
       notifyRights()
+    },
+    writable(object, key, field) {
+      // Ознаку «несумісний клієнт» несе знімок кожного вигляду об'єкта.
+      const held = holdersOf(writerContext, object)
+      if (held.some((s) => registry.snapshotOf(s).isStale === true))
+        return "stale-client"
+      const o = objectOf(object)
+      const row = rowViews.get(object, key, o.rows.get(key), o.lazyFields)
+      if (row === undefined) return "stale-row"
+      if (row.state === "removed") return "removed"
+      if (row.stale === true) return "stale-row"
+      if (row.hidden === true) return "hidden"
+      if (
+        field === undefined
+          ? row.staleFields.length > 0
+          : row.staleFields.includes(field)
+      )
+        return "stale-field"
+      // Вигляди ключа: картки ключа й розділи власника з наявного списку
+      // тримачів; нового індексу чи полів знімка немає (Р4, 06.12).
+      const snapshots = held
+        .filter((s) => {
+          const spec = s.form.spec
+          return spec.kind === "card"
+            ? spec.key === key
+            : spec.kind === "section" && spec.owner === key
+        })
+        .map((s) => registry.snapshotOf(s))
+      if (snapshots.some((s) => s.needsRefresh)) return "needs-refresh"
+      if (
+        snapshots.some(
+          (s) =>
+            s.section !== undefined && s.section.ownerVersion !== row.version
+        )
+      )
+        return "section-incomplete"
+      return "ok"
     },
     can(action, object, canOptions = {}) {
       const { entry } = objectOf(object)
