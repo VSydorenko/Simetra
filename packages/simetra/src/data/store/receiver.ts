@@ -52,7 +52,10 @@ import {
 
 /** Тиша, після якої пачка сигналів закривається. */
 export const QUIET_MS = 50
-/** Найдовша пачка: безперервний потік закривається не пізніше. */
+/**
+ * The longest signal batch: a continuous stream is closed no later than this
+ * many milliseconds after its first signal.
+ */
 export const MAX_BATCH_MS = 2000
 /** Джитер приєднання: одна хвиля перечитує свої об'єкти за строком у цьому вікні. */
 export const REJOIN_JITTER_MS = 2000

@@ -22,10 +22,19 @@ const USER_CHANNEL = "simetra-user:u1"
 const T0 = 1_000_000
 const INTERVAL = DEFAULT_CORE_LIMITS.revalidateIntervalMs
 
+/** Відповідь `dataFn` у форматі Start: `{ result: { ok, value: { epoch, items } } }`. */
+const response = (epoch: string | null, ok = true, items: unknown[] = []) =>
+  JSON.stringify(
+    (
+      JSON.parse(
+        encodePayload({ result: { ok, value: { epoch, items } } })
+      ) as { t: { p: { v: unknown[] } } }
+    ).t.p.v[0]
+  )
 const read = (
   sentAt: number,
   items: LoggedRequest["items"],
-  text = "{}",
+  text = response(null),
   respondedAt: number | null = sentAt + 50,
   status = 200
 ): LoggedRequest => ({
@@ -37,15 +46,6 @@ const read = (
   status,
   text,
 })
-/** Відповідь `dataFn` у форматі Start: `{ result: { ok, value: { epoch, items } } }`. */
-const response = (epoch: string | null, ok = true) =>
-  JSON.stringify(
-    (
-      JSON.parse(
-        encodePayload({ result: { ok, value: { epoch, items: [] } } })
-      ) as { t: { p: { v: unknown[] } } }
-    ).t.p.v[0]
-  )
 const EPOCH_A = "a".repeat(64)
 const EPOCH_B = "b".repeat(64)
 const LIST = { type: "query", object: "o1", view: '{"object":"o1","list":1}' }
@@ -111,7 +111,7 @@ describe("subscriptionReady", () => {
   })
 
   it("refuses a read of another object or a failed read after the reply", () => {
-    const other = { type: "query", object: "o9", view: "{}" }
+    const other = { type: "query", object: "o9", view: response(null) }
     expect(
       subscriptionReady(
         { frames, requests: [read(T0 + 100, [other, RIGHTS])] },
@@ -122,7 +122,7 @@ describe("subscriptionReady", () => {
       subscriptionReady(
         {
           frames,
-          requests: [read(T0 + 100, [LIST], "{}", T0 + 150, 500)],
+          requests: [read(T0 + 100, [LIST], response(null), T0 + 150, 500)],
         },
         CHANNEL
       )
@@ -130,6 +130,30 @@ describe("subscriptionReady", () => {
     expect(
       subscriptionReady(
         { frames, requests: [read(T0 + 100, [LIST], response(null, false))] },
+        CHANNEL
+      )
+    ).toBe(false)
+  })
+
+  it("does not take an undecodable or empty body for a success", () => {
+    for (const text of ["", "not json", '{"t":99}']) {
+      expect(
+        subscriptionReady(
+          { frames, requests: [read(T0 + 100, [LIST], text)] },
+          CHANNEL
+        )
+      ).toBe(false)
+    }
+  })
+
+  it("does not take a refused part for the join wave", () => {
+    const refused = response(null, true, [
+      { ok: false, error: { code: "x" } },
+      { ok: true, value: {} },
+    ])
+    expect(
+      subscriptionReady(
+        { frames, requests: [read(T0 + 100, [LIST, RIGHTS], refused)] },
         CHANNEL
       )
     ).toBe(false)
@@ -179,7 +203,7 @@ describe("subscriptionReady", () => {
       subscriptionReady(
         {
           frames,
-          requests: [read(T0 + 100, [LIST], "{}", null)],
+          requests: [read(T0 + 100, [LIST], response(null), null)],
         },
         CHANNEL
       )
@@ -217,7 +241,7 @@ describe("stateFromReadAfterFrame", () => {
     const verdict = stateFromReadAfterFrame(
       {
         frames: [pub(T0 + 1_000, CHANNEL)],
-        requests: [read(T0 + 1_500, [LIST], "NEW")],
+        requests: [read(T0 + 1_500, [LIST], response("NEW"))],
       },
       want
     )
@@ -228,7 +252,7 @@ describe("stateFromReadAfterFrame", () => {
     const verdict = stateFromReadAfterFrame(
       {
         frames: [pub(T0 + 3_000, CHANNEL)],
-        requests: [read(T0 + 1_500, [LIST], "NEW")],
+        requests: [read(T0 + 1_500, [LIST], response("NEW"))],
       },
       want
     )
@@ -240,8 +264,8 @@ describe("stateFromReadAfterFrame", () => {
       {
         frames: [pub(T0 + 1_000, CHANNEL)],
         requests: [
-          read(T0 + 500, [LIST], "NEW"),
-          read(T0 + 1_500, [LIST], "NEW"),
+          read(T0 + 500, [LIST], response("NEW")),
+          read(T0 + 1_500, [LIST], response("NEW")),
         ],
       },
       want
@@ -257,7 +281,7 @@ describe("stateFromReadAfterFrame", () => {
     const verdict = stateFromReadAfterFrame(
       {
         frames: [pub(late, CHANNEL)],
-        requests: [read(late + 100, [LIST], "NEW")],
+        requests: [read(late + 100, [LIST], response("NEW"))],
       },
       want
     )
@@ -273,29 +297,48 @@ describe("stateFromReadAfterFrame", () => {
       stateFromReadAfterFrame(
         {
           frames: [pub(edge, CHANNEL)],
-          requests: [read(edge + 100, [LIST], "NEW")],
+          requests: [read(edge + 100, [LIST], response("NEW"))],
         },
         want
       ).ok
     ).toBe(true)
   })
 
-  it("refuses a failed read that carries the state text", () => {
+  it("refuses a status-200 read with a failed envelope that still carries the state text", () => {
+    const failed = response("NEW", false)
+    expect(failed).toContain("NEW")
     const verdict = stateFromReadAfterFrame(
       {
         frames: [pub(T0 + 1_000, CHANNEL)],
-        requests: [read(T0 + 1_500, [LIST], "NEW", T0 + 1_550, 500)],
+        requests: [read(T0 + 1_500, [LIST], failed)],
       },
       want
     )
     expect(verdict.ok).toBe(false)
   })
 
+  it("refuses a read sent just before the trigger and answered after it that carried the state", () => {
+    const verdict = stateFromReadAfterFrame(
+      {
+        frames: [pub(T0 + 1_000, CHANNEL)],
+        requests: [
+          read(T0 - 20, [LIST], response("NEW"), T0 + 300),
+          read(T0 + 1_500, [LIST], response("NEW")),
+        ],
+      },
+      want
+    )
+    expect(verdict).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("before the frame"),
+    })
+  })
+
   it("refuses a frame of another channel", () => {
     const verdict = stateFromReadAfterFrame(
       {
         frames: [pub(T0 + 1_000, OTHER)],
-        requests: [read(T0 + 1_500, [LIST], "NEW")],
+        requests: [read(T0 + 1_500, [LIST], response("NEW"))],
       },
       want
     )
@@ -309,7 +352,7 @@ describe("stateFromReadAfterFrame", () => {
     const verdict = stateFromReadAfterFrame(
       {
         frames: [pub(T0 + 1_000, CHANNEL)],
-        requests: [read(T0 + 900, [LIST], "NEW", T0 + 1_400)],
+        requests: [read(T0 + 900, [LIST], response("NEW"), T0 + 1_400)],
       },
       want
     )
@@ -320,7 +363,9 @@ describe("stateFromReadAfterFrame", () => {
     const verdict = stateFromReadAfterFrame(
       {
         frames: [pub(T0 + 1_000, CHANNEL)],
-        requests: [read(T0 + 1_000 + MAX_BATCH_MS + 1, [LIST], "NEW")],
+        requests: [
+          read(T0 + 1_000 + MAX_BATCH_MS + 1, [LIST], response("NEW")),
+        ],
       },
       want
     )
@@ -331,7 +376,7 @@ describe("stateFromReadAfterFrame", () => {
     const verdict = stateFromReadAfterFrame(
       {
         frames: [pub(T0 + 1_000, CHANNEL)],
-        requests: [read(T0 + 1_500, [LIST], "OLD")],
+        requests: [read(T0 + 1_500, [LIST], response("OLD"))],
       },
       want
     )
@@ -342,7 +387,7 @@ describe("stateFromReadAfterFrame", () => {
     const verdict = stateFromReadAfterFrame(
       {
         frames: [pub(T0 - 500, CHANNEL)],
-        requests: [read(T0 - 400, [LIST], "NEW")],
+        requests: [read(T0 - 400, [LIST], response("NEW"))],
       },
       want
     )
@@ -465,10 +510,24 @@ describe("boundCondition", () => {
   it("does not count a failed read as the last read of a view", () => {
     const requests = [
       read(trigger - 0.9 * INTERVAL, [LIST, RIGHTS]),
-      read(trigger - 1_000, [LIST, RIGHTS], "{}", trigger - 950, 500),
+      read(trigger - 1_000, [LIST, RIGHTS], response(null), trigger - 950, 500),
       read(trigger - 800, [LIST, RIGHTS], response(null, false)),
     ]
     expect(boundCondition({ frames: [], requests }, trigger).ok).toBe(false)
+  })
+
+  it("does not count a refused part as the last read of its view", () => {
+    const refusedList = response(null, true, [
+      { ok: false, error: { code: "x" } },
+      { ok: true, value: {} },
+    ])
+    const requests = [
+      read(trigger - 0.9 * INTERVAL, [LIST, RIGHTS]),
+      read(trigger - 1_000, [LIST, RIGHTS], refusedList),
+    ]
+    const verdict = boundCondition({ frames: [], requests }, trigger)
+    expect(verdict.ok).toBe(false)
+    expect(verdict.failures.join()).toContain("view")
   })
 
   it("takes the interval from the argument for another core limit", () => {

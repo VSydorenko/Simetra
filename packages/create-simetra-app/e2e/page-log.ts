@@ -269,36 +269,47 @@ function subscribedAt(log: PageLog, channel: string): number | undefined {
   return found
 }
 
-/** Результат читання: конверт (`ok`) і епоха рядків його транзакції. */
+/**
+ * Розібрана відповідь читання: конверт (`ok`), епоха рядків транзакції й
+ * успіх кожної частини за порядком запиту. `undefined` — тіло не
+ * розбирається (порожнє, не відповідь Start): це не успіх.
+ */
 export function parseReadResponse(
   text: string | undefined
-): { ok: boolean; epoch: string | null } | undefined {
+): { ok: boolean; epoch: string | null; parts: boolean[] } | undefined {
   if (text === undefined) return undefined
   try {
     const { result } = decodeResponse(text) as {
       result?: {
         ok?: boolean
-        epoch?: string | null
-        value?: { epoch?: string | null }
+        value?: { epoch?: string | null; items?: Array<{ ok?: boolean }> }
       }
     }
     if (result === undefined) return undefined
     return {
       ok: result.ok !== false,
-      epoch: result.value?.epoch ?? result.epoch ?? null,
+      epoch: result.value?.epoch ?? null,
+      parts: (result.value?.items ?? []).map((item) => item.ok !== false),
     }
   } catch {
     return undefined
   }
 }
 
-/** Читання завершилось успіхом: 200 і конверт не відмовний (не розбирається — вважаємо добрим). */
+/** Читання завершилось успіхом: 200 і розбірна відповідь з не відмовним конвертом. */
 function succeeded(read: LoggedRequest): boolean {
   return (
     read.status === 200 &&
     read.respondedAt !== undefined &&
-    parseReadResponse(read.text)?.ok !== false
+    parseReadResponse(read.text)?.ok === true
   )
+}
+
+/** Частини запиту читання, які сервер виконав (відмовна частина не рахується). */
+function okItems(read: LoggedRequest): ReadItem[] {
+  if (!succeeded(read)) return []
+  const parts = parseReadResponse(read.text)!.parts
+  return read.items.filter((_, i) => parts[i] !== false)
 }
 
 /**
@@ -316,8 +327,7 @@ export function subscriptionReady(log: PageLog, channel: string): boolean {
   return dataReads(log).some(
     (read) =>
       read.sentAt >= at &&
-      succeeded(read) &&
-      read.items.some((item) =>
+      okItems(read).some((item) =>
         isChanges
           ? item.type === "query" && item.object === object
           : item.type === "rights"
@@ -359,7 +369,7 @@ export function boundCondition(
   const lastRead = new Map<string, number>()
   for (const read of dataReads(log)) {
     if (read.sentAt > triggerAt || !succeeded(read)) continue
-    for (const item of read.items) {
+    for (const item of okItems(read)) {
       const key =
         item.type === "query"
           ? `view ${item.view ?? item.object ?? "?"}`
@@ -460,7 +470,7 @@ export function stateFromReadAfterFrame(
   const carrying = dataReads(log).filter(
     (read) =>
       succeeded(read) &&
-      read.sentAt >= want.triggerAt &&
+      (read.respondedAt ?? 0) >= want.triggerAt &&
       want.carries(read.text ?? "")
   )
   if (carrying.length === 0)
@@ -471,6 +481,7 @@ export function stateFromReadAfterFrame(
         ok: false,
         reason: "a read sent before the frame already carried the state",
       }
+    // Читання, надіслане до тригера й відповіджене після, теж «до кадру»
     const read = carrying.find(
       (r) => r.sentAt >= frameAt && r.sentAt <= frameAt + want.withinMs
     )
