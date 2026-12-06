@@ -1221,10 +1221,11 @@ export function createCore(options: {
       rightsSessionChanged()
       return "closed"
     }
-    // Знімок замінює поточний лише з більшою `rightsEpoch` (Р4). Сьогодні
-    // перевірка недосяжна: `requestRights` — один запит у польоті з хвостом,
-    // тож старша відповідь не приходить після новішої; вона лишається
-    // запобіжником для шляху, що колись надішле дві частини `rights` разом.
+    // Знімок замінює поточний лише з більшою `rightsEpoch` (Р4). `requestRights`
+    // — один запит у польоті з хвостом, тож старша відповідь не приходить після
+    // новішої; досяжна перевірка лише після гідратації прав (`hydrateRights`
+    // бере нову епоху), коли читання `rights` летіло до `hydrate`: його
+    // відповідь відкидається, а свіжий знімок приносить звірка (§6.6).
     if (current !== undefined && sentEpoch <= current.rightsEpoch)
       return "discarded-by-epoch"
     const next: RightsState = {
