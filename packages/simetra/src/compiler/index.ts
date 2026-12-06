@@ -80,6 +80,12 @@ export {
 export { hierarchyNames } from "./hierarchy-units"
 export { languageStateNames } from "./language-state-units"
 export {
+  numberingArgsFit,
+  numberingKindOf,
+  renderNumberingTrigger,
+  triggerArgs,
+} from "./numbering-units"
+export {
   SHARED_TRIGGER_FUNCTIONS,
   platformTriggers,
   renderModelIndependentLayer,

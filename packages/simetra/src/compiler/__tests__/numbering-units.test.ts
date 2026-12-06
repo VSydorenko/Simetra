@@ -6,12 +6,23 @@ import {
 } from "simetra/compiler"
 import { isObjectTable } from "simetra/model"
 import { platformBeforeTriggerName } from "../before-trigger-names"
-import { numberingNames } from "../numbering-units"
+import {
+  NUMBER_ASSIGN_FUNCTION,
+  NUMBER_REGISTRY_FUNCTION,
+  numberingArgsFit,
+  numberingNames,
+  renderNumberingTrigger,
+  triggerArgs,
+} from "../numbering-units"
+import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { COMMAND_FUNCTIONS } from "../rights/command-units"
 import { hasEmptySearchPath, routineLanguage } from "../sql/closed-forms"
 import { executeGrants } from "../sql/execute-grants"
 import { functionIdentity } from "../sql/identity"
-import { platformTriggers } from "../platform-triggers"
+import {
+  SHARED_TRIGGER_FUNCTIONS,
+  platformTriggers,
+} from "../platform-triggers"
 import { TASK_ID, compiledPolicyDomain } from "./fixtures/rights"
 import {
   bodyShape,
@@ -39,8 +50,10 @@ let plain: CompiledModel
 let rights: CompiledModel
 /** Спільний числовий нумератор без періоду й без `unique`. */
 let numeric: CompiledModel
+let parse: SqlParser
 beforeAll(async () => {
   await loadShapeParsers()
+  parse = await loadSqlParser()
   const compiled = await compile(
     metaFiles({
       "project.meta.json": project({ database: { provider: "postgres" } }),
@@ -60,7 +73,7 @@ beforeAll(async () => {
   const withRights = await compiledPolicyDomain({})
   expectClean(withRights, { allow: ["rights.scope-kind-unread"] })
   rights = withRights.model!
-  const shared = await compile(
+  const sharedProject = await compile(
     metaFiles({
       "project.meta.json": project({ database: { provider: "postgres" } }),
       "numerators/Common/Common.meta.json": numerator("Common", {
@@ -76,126 +89,151 @@ beforeAll(async () => {
       }),
     })
   )
-  expectClean(shared)
-  numeric = shared.model!
+  expectClean(sharedProject)
+  numeric = sharedProject.model!
 })
 
-const unitsOf = (model: CompiledModel, table: string) =>
-  model.sqlUnits.filter(
-    (u) =>
-      u.generator === "numbering" &&
-      (u.identity.includes(`public.${table}_`) ||
-        u.identity.includes(`public.${table}.`))
-  )
-const fn = (model: CompiledModel, name: string) =>
-  model.sqlUnits.find((u) => u.identity === `function:public.${name}()`)!
-
-const OVERFLOW =
-  "RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'numbering.overflow', SCHEMA = 'public', TABLE = 'invoice', COLUMN = 'number';"
-
-/** Оракул призначення документа: рядковий 11, період `Year`, без скоупу й без функцій прав. */
-const ASSIGN_INVOICE = [
+const ASSIGN = [
   "DECLARE",
+  "  v_row jsonb := to_jsonb(NEW);",
+  "  v_numeric boolean := TG_ARGV[1] = 'Number';",
+  "  v_length integer := TG_ARGV[2]::integer;",
+  "  v_number text := v_row ->> TG_ARGV[5];",
   "  v_prefix text := '';",
-  "  v_n bigint;",
+  "  v_setting text;",
+  "  v_object text;",
+  "  v_root uuid;",
+  "  v_scope uuid;",
   "  v_period date;",
-  "  v_at timestamp with time zone;",
+  "  v_n bigint;",
   "BEGIN",
-  "  IF NOT (NEW.number IS NULL OR NEW.number = '') THEN",
+  "  IF v_number IS NOT NULL AND (v_numeric OR v_number <> '') THEN",
   "    RETURN NEW;",
   "  END IF;",
-  "  v_at := NEW.date;",
-  "  v_period := date_trunc('year', (v_at AT TIME ZONE 'UTC'))::date;",
+  "  IF NOT v_numeric AND TG_ARGV[9] <> '' THEN",
+  "    v_setting := pg_catalog.current_setting('simetra.number_prefix', true);",
+  "    IF v_setting IS NOT NULL AND v_setting <> '' THEN",
+  "      SELECT c.object, c.root INTO v_object, v_root FROM simetra.command_current() AS c;",
+  "      IF v_object = TG_ARGV[9] AND v_root = (v_row ->> TG_ARGV[8])::uuid THEN",
+  "        IF v_setting ~ '[0-9]$' THEN",
+  "          RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'numbering.prefix';",
+  "        END IF;",
+  "        v_prefix := v_setting;",
+  "      END IF;",
+  "    END IF;",
+  "  END IF;",
+  "  IF TG_ARGV[7] <> '' THEN",
+  "    v_scope := (v_row ->> TG_ARGV[7])::uuid;",
+  "  END IF;",
+  "  IF TG_ARGV[3] <> '' THEN",
+  "    v_period := date_trunc(TG_ARGV[3], ((v_row ->> TG_ARGV[6])::timestamp with time zone AT TIME ZONE TG_ARGV[4]))::date;",
+  "  END IF;",
   "  INSERT INTO simetra.number_counters AS c (numerator, scope, period, prefix, last_value)",
-  `  VALUES ('${INVOICE}'::uuid, NULL::uuid, v_period, v_prefix, 1)`,
+  "  VALUES (TG_ARGV[0]::uuid, v_scope, v_period, v_prefix, 1)",
   "  ON CONFLICT (numerator, scope, period, prefix) DO UPDATE SET last_value = c.last_value + 1",
   "  RETURNING c.last_value INTO v_n;",
-  "  IF pg_catalog.char_length(v_n::text) > 11 - pg_catalog.char_length(v_prefix) THEN",
-  `    ${OVERFLOW}`,
+  "  IF pg_catalog.char_length(v_n::text) > v_length - pg_catalog.char_length(v_prefix) THEN",
+  "    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'numbering.overflow', SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME, COLUMN = TG_ARGV[5];",
   "  END IF;",
-  "  NEW.number := v_prefix || pg_catalog.lpad(v_n::text, 11 - pg_catalog.char_length(v_prefix), '0');",
+  "  IF v_numeric THEN",
+  "    v_number := v_n::text;",
+  "  ELSE",
+  "    v_number := v_prefix || pg_catalog.lpad(v_n::text, v_length - pg_catalog.char_length(v_prefix), '0');",
+  "  END IF;",
+  "  NEW := jsonb_populate_record(NEW, jsonb_build_object(TG_ARGV[5], v_number));",
   "  RETURN NEW;",
   "END",
 ].join("\n")
 
-/** Оракул реєстру довідника: рядковий код, без періоду й скоупу, `unique`. */
-const REGISTRY_ITEM = [
+const REGISTRY = [
   "DECLARE",
+  "  v_row jsonb;",
+  "  v_numeric boolean := TG_ARGV[2] = 'Number';",
+  "  v_unique boolean := TG_ARGV[9]::boolean;",
+  "  v_number text;",
+  "  v_scope uuid;",
+  "  v_period date;",
   "  v_rows integer;",
   "  v_match text[];",
-  "  v_period date;",
   "BEGIN",
   "  IF TG_OP = 'TRUNCATE' THEN",
-  `    DELETE FROM simetra.numbers WHERE object = '${ITEM}'::uuid;`,
+  "    DELETE FROM simetra.numbers WHERE object = TG_ARGV[0]::uuid;",
   "    RETURN NULL;",
   "  END IF;",
   "  IF TG_OP IN ('UPDATE', 'DELETE') THEN",
-  `    DELETE FROM simetra.numbers WHERE object = '${ITEM}'::uuid AND row_id = OLD.id;`,
+  "    DELETE FROM simetra.numbers WHERE object = TG_ARGV[0]::uuid AND row_id = (to_jsonb(OLD) ->> TG_ARGV[8])::uuid;",
   "  END IF;",
   "  IF TG_OP = 'DELETE' THEN",
   "    RETURN NULL;",
   "  END IF;",
-  "  IF (NEW.code IS NULL OR NEW.code = '') THEN",
+  "  v_row := to_jsonb(NEW);",
+  "  v_number := v_row ->> TG_ARGV[5];",
+  "  IF v_number IS NULL OR (NOT v_numeric AND v_number = '') THEN",
   "    RETURN NULL;",
   "  END IF;",
-  "  v_period := NULL::date;",
+  "  IF TG_ARGV[7] <> '' THEN",
+  "    v_scope := (v_row ->> TG_ARGV[7])::uuid;",
+  "  END IF;",
+  "  IF TG_ARGV[3] <> '' THEN",
+  "    v_period := date_trunc(TG_ARGV[3], ((v_row ->> TG_ARGV[6])::timestamp with time zone AT TIME ZONE TG_ARGV[4]))::date;",
+  "  END IF;",
   "  INSERT INTO simetra.numbers (object, row_id, numerator, scope, period, number, uniq)",
-  `  VALUES ('${ITEM}'::uuid, NEW.id, '${ITEM}'::uuid, NULL::uuid, v_period, NEW.code, true)`,
+  "  VALUES (TG_ARGV[0]::uuid, (v_row ->> TG_ARGV[8])::uuid, TG_ARGV[1]::uuid, v_scope, v_period, v_number, v_unique)",
   "  ON CONFLICT DO NOTHING;",
   "  GET DIAGNOSTICS v_rows = ROW_COUNT;",
-  "  IF v_rows = 0 THEN",
-  `    RAISE EXCEPTION USING ERRCODE = 'unique_violation', MESSAGE = 'duplicate key value violates unique constraint "item_number_unique"', CONSTRAINT = 'item_number_unique', SCHEMA = 'public', TABLE = 'item';`,
+  "  IF v_rows = 0 AND v_unique THEN",
+  "    RAISE EXCEPTION USING ERRCODE = 'unique_violation', MESSAGE = 'duplicate key value violates unique constraint \"' || TG_ARGV[10] || '\"', CONSTRAINT = TG_ARGV[10], SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;",
   "  END IF;",
-  "  v_match := regexp_match(NEW.code, '^(.*?)([0-9]+)$');",
+  "  v_match := regexp_match(v_number, CASE WHEN v_numeric THEN '^()([0-9]+)$' ELSE '^(.*?)([0-9]+)$' END);",
   "  IF v_match IS NOT NULL AND v_match[2]::numeric <= 9223372036854775807 THEN",
   "    INSERT INTO simetra.number_counters AS c (numerator, scope, period, prefix, last_value)",
-  `    VALUES ('${ITEM}'::uuid, NULL::uuid, v_period, v_match[1], v_match[2]::bigint)`,
+  "    VALUES (TG_ARGV[1]::uuid, v_scope, v_period, v_match[1], v_match[2]::bigint)",
   "    ON CONFLICT (numerator, scope, period, prefix) DO UPDATE SET last_value = GREATEST(c.last_value, EXCLUDED.last_value);",
   "  END IF;",
   "  RETURN NULL;",
   "END",
 ].join("\n")
 
-describe("buildNumberingUnits (нумерація §5.3)", () => {
-  it("the assignment of a periodic string number takes the next counter value and refuses an overflow before lpad", () => {
-    expect(bodyShape(fn(plain, "invoice_simetra_number").sql)).toEqual(
-      bodyShape(
-        expectedFunction("public.invoice_simetra_number", ASSIGN_INVOICE)
-      )
+const unitsOf = (model: CompiledModel, table: string) =>
+  model.sqlUnits.filter(
+    (u) =>
+      u.generator === "numbering" && u.identity.includes(`public.${table}.`)
+  )
+const shared = (model: CompiledModel, name: string) =>
+  model.sqlUnits.find((u) => u.identity === `function:simetra.${name}()`)!
+const trigger = (model: CompiledModel, table: string, name: string) =>
+  unitsOf(model, table).find(
+    (u) => u.identity === `trigger:public.${table}.${name}`
+  )
+
+const ARGS_INVOICE = `'${INVOICE}', 'String', '11', 'year', 'UTC', 'number', 'date', '', 'id'`
+const REGISTRY_INVOICE = `'${INVOICE}', '${INVOICE}', 'String', 'year', 'UTC', 'number', 'date', '', 'id', 'true', 'invoice_number_unique'`
+
+describe("numbering functions and triggers (нумерація §5.3)", () => {
+  it("the shared assignment function takes the next counter value, refuses an overflow before lpad and reads columns only from to_jsonb(NEW)", () => {
+    expect(bodyShape(shared(plain, "number_assign").sql)).toEqual(
+      bodyShape(expectedFunction("simetra.number_assign", ASSIGN))
     )
   })
 
-  it("the registry function removes the old row, inserts the new one and moves the counter of the parsed prefix", () => {
-    expect(bodyShape(fn(plain, "item_simetra_number_registry").sql)).toEqual(
-      bodyShape(
-        expectedFunction("public.item_simetra_number_registry", REGISTRY_ITEM)
-      )
+  it("the shared registry function removes the old row, inserts the new one and moves the counter of the parsed prefix", () => {
+    expect(bodyShape(shared(plain, "number_registry").sql)).toEqual(
+      bodyShape(expectedFunction("simetra.number_registry", REGISTRY))
     )
   })
 
-  it("without functions of rights the context is never read and the function has no edge to command_current", () => {
-    const assign = fn(plain, "invoice_simetra_number")
-    expect(assign.sql).not.toContain("command_current")
-    expect(assign.sql).not.toContain("number_prefix")
-    expect(assign.requires).toBeUndefined()
+  it("no dynamic SQL: the function bodies have no EXECUTE and no format()", () => {
+    for (const name of ["number_assign", "number_registry"]) {
+      expect(shared(plain, name).sql).not.toMatch(/\bEXECUTE\b(?! FUNCTION)/)
+      expect(shared(plain, name).sql).not.toContain("format(")
+    }
   })
 
-  it("with functions of rights the prefix is read from the setting, then the non-strict context is asked for the root row", () => {
-    const task = numberingOfTask()
-    const assign = fn(rights, `${task}_simetra_number`)
-    expect(assign.sql).toContain(
-      "current_setting('simetra.number_prefix', true)"
-    )
-    // Безвинятковий `command_current`, не строгий `command_root`: імпорт і
-    // мігратор пишуть без контексту
-    expect(assign.sql).toContain(
-      "SELECT c.object, c.root INTO v_object, v_root FROM simetra.command_current() AS c"
-    )
-    expect(assign.sql).not.toContain("command_root")
-    expect(assign.sql).toContain("v_object = 'task' AND v_root = NEW.id")
-    expect(assign.sql).toContain("IF v_setting ~ '[0-9]$' THEN")
-    expect(assign.sql).toContain("MESSAGE = 'numbering.prefix'")
-    expect(assign.requires).toEqual([
+  it("the shared functions are the same text in a project with and without the rights functions; only the edge to command_current differs", () => {
+    for (const name of ["number_assign", "number_registry"])
+      expect(shared(rights, name).sql).toBe(shared(plain, name).sql)
+    expect(shared(plain, "number_assign").requires).toBeUndefined()
+    expect(shared(rights, "number_assign").requires).toEqual([
       {
         type: "unit",
         identity: functionIdentity(
@@ -205,141 +243,137 @@ describe("buildNumberingUnits (нумерація §5.3)", () => {
         ),
       },
     ])
+    expect(shared(rights, "number_registry").requires).toBeUndefined()
   })
 
-  it("a scoped table keys the counter by the scope carrier of the row", () => {
+  it("the facts of the contract are the trigger arguments; the context label is empty without functions of rights and the object label with them", () => {
+    expect(trigger(plain, "invoice", "invoice_simetra_number")!.tree).toEqual(
+      tree(
+        `CREATE TRIGGER invoice_simetra_number BEFORE INSERT OR UPDATE ON public.invoice FOR EACH ROW EXECUTE FUNCTION simetra.number_assign(${ARGS_INVOICE}, '');`
+      )
+    )
     const task = numberingOfTask()
-    const assign = fn(rights, `${task}_simetra_number`).sql
-    expect(assign).toMatch(/v_scope := NEW\.\w+;/)
-    expect(assign).toContain("VALUES (")
-    expect(assign).toContain(", v_scope, v_period, v_prefix, 1)")
-    const update = unitsOf(rights, task).find((u) =>
-      u.identity.endsWith("_simetra_number_registry_update")
+    const assign = trigger(rights, task, `${task}_simetra_number`)!
+    expect(assign.sql).toContain(`'id', 'task');`)
+    // Скоуплена таблиця передає колонку носія скоупу
+    expect(assign.sql).toMatch(
+      /, 'year', 'UTC', 'number', 'date', '\w+', 'id', /
+    )
+  })
+
+  it("the triggers: BEFORE assignment, AFTER row registry, AFTER UPDATE only on a changed number, date or scope, AFTER TRUNCATE", () => {
+    const sql = (name: string) =>
+      trigger(plain, "invoice", `invoice_simetra_number${name}`)?.tree
+    expect({
+      registry: sql("_registry"),
+      truncate: sql("_registry_truncate"),
+      update: sql("_registry_update"),
+    }).toEqual({
+      registry: tree(
+        `CREATE TRIGGER invoice_simetra_number_registry AFTER INSERT OR DELETE ON public.invoice FOR EACH ROW EXECUTE FUNCTION simetra.number_registry(${REGISTRY_INVOICE});`
+      ),
+      truncate: tree(
+        `CREATE TRIGGER invoice_simetra_number_registry_truncate AFTER TRUNCATE ON public.invoice FOR EACH STATEMENT EXECUTE FUNCTION simetra.number_registry(${REGISTRY_INVOICE});`
+      ),
+      // `varchar` у умові — із `::text`, як друкує каталог
+      update: tree(
+        `CREATE TRIGGER invoice_simetra_number_registry_update AFTER UPDATE ON public.invoice FOR EACH ROW WHEN ((OLD.number)::text IS DISTINCT FROM (NEW.number)::text OR OLD.date IS DISTINCT FROM NEW.date) EXECUTE FUNCTION simetra.number_registry(${REGISTRY_INVOICE});`
+      ),
+    })
+  })
+
+  it("a scoped table also watches its scope carrier", () => {
+    const task = numberingOfTask()
+    const update = trigger(
+      rights,
+      task,
+      `${task}_simetra_number_registry_update`
     )!
-    // Умова зміни: номер, дата й носій скоупу
     expect(update.sql.match(/IS DISTINCT FROM/g)).toHaveLength(3)
   })
 
-  it("a numeric number has no prefix and overflows by digits; it registers as the canonical text", () => {
-    const assign = fn(numeric, "item_simetra_number").sql
-    expect(assign).toContain("IF pg_catalog.char_length(v_n::text) > 12 THEN")
-    expect(assign).toContain("NEW.code := v_n;")
-    expect(assign).not.toContain("v_prefix ||")
-    expect(assign).not.toContain("current_setting")
-    const registry = fn(numeric, "item_simetra_number_registry").sql
-    expect(registry).toContain("NEW.code::text")
-    expect(registry).toContain("regexp_match(NEW.code::text, '^()([0-9]+)$')")
-    // `unique` вимкнено: відмови унікальності в тригері немає
-    expect(registry).not.toContain("unique_violation")
-    expect(registry).toContain("false)")
+  it("a numeric number has no context label and registers as the canonical text", () => {
+    const assign = trigger(numeric, "item", "item_simetra_number")!
+    expect(assign.sql).toContain(
+      `'${SHARED}', 'Number', '12', '', 'UTC', 'code', '', '', 'id', ''`
+    )
+    expect(
+      trigger(numeric, "item", "item_simetra_number_registry")!.sql
+    ).toContain(
+      `'${ITEM}', '${SHARED}', 'Number', '', 'UTC', 'code', '', '', 'id', 'false', 'item_number_unique'`
+    )
   })
 
-  it("without autonumber there is no assignment function or trigger, the registry stays", () => {
+  it("without autonumber there is no assignment trigger, the registry stays", () => {
     const label = unitsOf(plain, "label").map((u) => u.identity)
-    expect(label.filter((i) => i.includes("simetra_number()"))).toEqual([])
-    expect(label).toContain("function:public.label_simetra_number_registry()")
-    expect(label.some((i) => i.endsWith("label_simetra_number"))).toBe(false)
+    expect(label).toEqual([
+      "trigger:public.label.label_simetra_number_registry",
+      "trigger:public.label.label_simetra_number_registry_truncate",
+      "trigger:public.label.label_simetra_number_registry_update",
+    ])
   })
 
   it("the functions are SECURITY DEFINER with an empty search_path, executable by nobody", () => {
-    const create = (name: string) =>
-      (
-        fn(plain, name).tree as {
+    for (const name of ["number_assign", "number_registry"]) {
+      const unit = shared(plain, name)
+      const create = (
+        unit.tree as {
           CreateFunctionStmt: {
             options: { DefElem: { defname: string; arg?: unknown } }[]
           }
         }
       ).CreateFunctionStmt
-    for (const name of [
-      "invoice_simetra_number",
-      "invoice_simetra_number_registry",
-    ]) {
-      expect(routineLanguage(fn(plain, name).tree as never)).toBe("plpgsql")
+      expect(routineLanguage(unit.tree as never)).toBe("plpgsql")
       expect(
-        create(name).options.find((o) => o.DefElem.defname === "security")
-          ?.DefElem.arg
+        create.options.find((o) => o.DefElem.defname === "security")?.DefElem
+          .arg
       ).toEqual({ Boolean: { boolval: true } })
-      expect(hasEmptySearchPath(fn(plain, name).tree as never)).toBe(true)
+      expect(hasEmptySearchPath(unit.tree as never)).toBe(true)
       expect(
-        unitsOf(plain, "invoice")
-          .filter((u) => u.class === "grant" && u.sql.includes(`${name}()`))
+        plain.sqlUnits
+          .filter(
+            (u) => u.class === "grant" && u.sql.includes(`simetra.${name}()`)
+          )
           .map((u) => u.sql)
           .sort()
-      ).toEqual(executeGrants(`public.${name}()`, [], "postgres").sort())
+      ).toEqual(executeGrants(`simetra.${name}()`, [], "postgres").sort())
     }
   })
 
-  it("the triggers: BEFORE assignment, AFTER row registry, AFTER UPDATE only on a changed number, date or scope, AFTER TRUNCATE", () => {
-    const trigger = (name: string) =>
-      unitsOf(plain, "invoice").find(
-        (u) => u.identity === `trigger:public.invoice.${name}`
-      )?.tree
-    expect({
-      invoice_simetra_number: trigger("invoice_simetra_number"),
-      invoice_simetra_number_registry: trigger(
-        "invoice_simetra_number_registry"
-      ),
-      invoice_simetra_number_registry_truncate: trigger(
-        "invoice_simetra_number_registry_truncate"
-      ),
-      invoice_simetra_number_registry_update: trigger(
-        "invoice_simetra_number_registry_update"
-      ),
-    }).toEqual({
-      invoice_simetra_number: tree(
-        "CREATE TRIGGER invoice_simetra_number BEFORE INSERT OR UPDATE ON public.invoice FOR EACH ROW EXECUTE FUNCTION public.invoice_simetra_number();"
-      ),
-      invoice_simetra_number_registry: tree(
-        "CREATE TRIGGER invoice_simetra_number_registry AFTER INSERT OR DELETE ON public.invoice FOR EACH ROW EXECUTE FUNCTION public.invoice_simetra_number_registry();"
-      ),
-      invoice_simetra_number_registry_truncate: tree(
-        "CREATE TRIGGER invoice_simetra_number_registry_truncate AFTER TRUNCATE ON public.invoice FOR EACH STATEMENT EXECUTE FUNCTION public.invoice_simetra_number_registry();"
-      ),
-      invoice_simetra_number_registry_update: tree(
-        "CREATE TRIGGER invoice_simetra_number_registry_update AFTER UPDATE ON public.invoice FOR EACH ROW WHEN (OLD.number IS DISTINCT FROM NEW.number OR OLD.date IS DISTINCT FROM NEW.date) EXECUTE FUNCTION public.invoice_simetra_number_registry();"
-      ),
-    })
+  it("the units of an object belong to it, the shared functions to nobody", () => {
+    expect(
+      new Set(unitsOf(plain, "invoice").map((u) => u.ownerObjectId))
+    ).toEqual(new Set([INVOICE]))
+    expect(shared(plain, "number_assign").ownerObjectId).toBeUndefined()
   })
 
-  it("the units belong to the object and use the numbering generator", () => {
-    const owners = new Set(
-      unitsOf(plain, "invoice").map((u) =>
-        [u.generator, u.ownerObjectId].join()
-      )
-    )
-    expect([...owners]).toEqual([`numbering,${INVOICE}`])
-  })
-
-  it("platformTriggers lists the four triggers of the family with their functions", () => {
+  it("platformTriggers lists the four triggers of the family with the shared functions; they are shared trigger functions", () => {
     const table = { schema: "public", name: "invoice" }
     expect(
       platformTriggers(table)
         .filter((e) => e.family === "numbering")
         .map((e) => [e.trigger, e.function.name, e.generator])
     ).toEqual([
-      ["invoice_simetra_number", "invoice_simetra_number", "numbering"],
-      [
-        "invoice_simetra_number_registry",
-        "invoice_simetra_number_registry",
-        "numbering",
-      ],
+      ["invoice_simetra_number", "number_assign", "numbering"],
+      ["invoice_simetra_number_registry", "number_registry", "numbering"],
       [
         "invoice_simetra_number_registry_update",
-        "invoice_simetra_number_registry",
+        "number_registry",
         "numbering",
       ],
       [
         "invoice_simetra_number_registry_truncate",
-        "invoice_simetra_number_registry",
+        "number_registry",
         "numbering",
       ],
     ])
+    expect(SHARED_TRIGGER_FUNCTIONS).toContainEqual(NUMBER_ASSIGN_FUNCTION)
+    expect(SHARED_TRIGGER_FUNCTIONS).toContainEqual(NUMBER_REGISTRY_FUNCTION)
   })
 
   it("the assignment trigger sorts between the language state and the touch trigger: Postgres orders BEFORE triggers by name bytes", () => {
     const table = "a".repeat(60)
     const names = numberingNames({ schema: "public", name: table })
-    expect(names.assignFn).toEqual({ schema: "public", name: names.assign })
     const order = [
       platformBeforeTriggerName(table, "simetra_language"),
       names.assign,
@@ -353,9 +387,51 @@ describe("buildNumberingUnits (нумерація §5.3)", () => {
       names.registry,
       names.registryUpdate,
       names.registryTruncate,
-      names.registryFn.name,
     ])
       expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(63)
+  })
+})
+
+describe("recognition by form (reverse generation without the model)", () => {
+  const live = (table: string, name: string) => ({
+    sql: trigger(plain, table, name)!.sql,
+  })
+
+  it("the arguments read back from the trigger text fit the table and are rendered again to the same tree", () => {
+    const u = live("invoice", "invoice_simetra_number_registry_update")
+    const args = triggerArgs(u.sql, parse)!
+    expect(args).toHaveLength(11)
+    const columns = ["id", "number", "date"]
+    expect(numberingArgsFit("update", args, columns)).toBe(true)
+    expect(
+      renderNumberingTrigger(
+        { schema: "public", name: "invoice" },
+        "update",
+        "invoice_simetra_number_registry_update",
+        args,
+        parse,
+        new Map([["number", "character varying(11)"]])
+      ).tree
+    ).toEqual(
+      trigger(plain, "invoice", "invoice_simetra_number_registry_update")!.tree
+    )
+  })
+
+  it("arguments of another shape or naming a missing column are not the platform's", () => {
+    const args = triggerArgs(
+      live("invoice", "invoice_simetra_number_registry").sql,
+      parse
+    )!
+    const columns = ["id", "number", "date"]
+    expect(numberingArgsFit("registry", args.slice(1), columns)).toBe(false)
+    expect(numberingArgsFit("registry", args, ["id", "number"])).toBe(false)
+    expect(
+      numberingArgsFit(
+        "registry",
+        args.map((a) => (a === "String" ? "Text" : a)),
+        columns
+      )
+    ).toBe(false)
   })
 })
 

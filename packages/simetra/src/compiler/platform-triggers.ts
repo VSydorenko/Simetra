@@ -9,7 +9,12 @@ import {
 import type { QualifiedName } from "./contracts"
 import { hierarchyNames } from "./hierarchy-units"
 import { languageStateNames } from "./language-state-units"
-import { numberingNames } from "./numbering-units"
+import {
+  NUMBER_ASSIGN_FUNCTION,
+  NUMBER_REGISTRY_FUNCTION,
+  numberingNames,
+  renderNumberingFunctions,
+} from "./numbering-units"
 import {
   KEY_COLUMN,
   KEY_FUNCTION,
@@ -86,6 +91,8 @@ export const SHARED_TRIGGER_FUNCTIONS: readonly QualifiedName[] = [
   MECHANICS_FUNCTION,
   AUTHOR_FUNCTION,
   KEY_FUNCTION,
+  NUMBER_ASSIGN_FUNCTION,
+  NUMBER_REGISTRY_FUNCTION,
 ]
 
 /**
@@ -173,20 +180,25 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     // функцію таблиці
     entry("languageState", "mechanics", language.fn, language.row),
     entry("languageState", "mechanics", language.fn, language.truncate),
-    // Нумерація (нумерація §5.3): призначення — окрема функція, реєстр і
-    // очищення — одна функція таблиці на три тригери
-    entry("numbering", "numbering", numbering.assignFn, numbering.assign),
-    entry("numbering", "numbering", numbering.registryFn, numbering.registry),
+    // Нумерація (нумерація §5.3): спільні функції, факти контракту — в
+    // аргументах тригера
+    entry("numbering", "numbering", NUMBER_ASSIGN_FUNCTION, numbering.assign),
     entry(
       "numbering",
       "numbering",
-      numbering.registryFn,
+      NUMBER_REGISTRY_FUNCTION,
+      numbering.registry
+    ),
+    entry(
+      "numbering",
+      "numbering",
+      NUMBER_REGISTRY_FUNCTION,
       numbering.registryUpdate
     ),
     entry(
       "numbering",
       "numbering",
-      numbering.registryFn,
+      NUMBER_REGISTRY_FUNCTION,
       numbering.registryTruncate
     ),
     // Ефекти дії (спека прав §5.3): одна функція таблиці на обидва тригери
@@ -261,5 +273,6 @@ export function renderSharedTriggerFunctions(
     ...renderMechanicsFunction(provider, parse),
     ...renderAuthorFunction(provider, parse),
     ...renderKeyFunction(provider, parse),
+    ...renderNumberingFunctions(provider, parse),
   ]
 }

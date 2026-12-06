@@ -2499,24 +2499,17 @@ describe("reverseGenerate", () => {
       })),
     })
     const without = await reverseGenerate(catalog, options(kept))
-    // Кожен тригер довідника, який рендерить тека, гучний; тригери механіки й
-    // ключа ще й кличуть платформну функцію. Тригери нумерації кличуть функції
-    // таблиці, що залежать від моделі, тож вони йдуть у теку і самі гучні.
-    const loud = (name: string, call: boolean) => [
-      ["sql.kind-table-verbatim", `sql/app/${name}.sql`],
-      ...(call ? [["sql.platform-function-call", `sql/app/${name}.sql`]] : []),
-    ]
-    expect(errors(without).map((d) => [d.code, d.file])).toEqual([
-      ...loud("currency__currency_simetra_key", true),
-      ...loud("currency__currency_simetra_key_after", true),
-      ...loud("currency__currency_simetra_number", false),
-      ...loud("currency__currency_simetra_number_registry", false),
-      ...loud("currency__currency_simetra_number_registry_truncate", false),
-      ...loud("currency__currency_simetra_number_registry_update", false),
-      ...loud("currency__currency_simetra_touch", true),
-      ...loud("currency_simetra_number", false),
-      ...loud("currency_simetra_number_registry", false),
-    ])
+    // Кожен тригер довідника, який рендерить тека: усі три гучні
+    expect(errors(without).map((d) => [d.code, d.file])).toEqual(
+      [
+        "currency__currency_simetra_key",
+        "currency__currency_simetra_key_after",
+        "currency__currency_simetra_touch",
+      ].flatMap((name) => [
+        ["sql.kind-table-verbatim", `sql/app/${name}.sql`],
+        ["sql.platform-function-call", `sql/app/${name}.sql`],
+      ])
+    )
     expect(without.changes).toEqual([])
     const withReference = await reverseGenerate(
       catalog,

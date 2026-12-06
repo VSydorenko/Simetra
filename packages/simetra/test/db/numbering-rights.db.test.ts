@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { COMMAND_SETTING, NUMBER_PREFIX_SETTING } from "simetra/model"
+import {
+  COMMAND_SETTING,
+  NUMBER_PREFIX_SETTING,
+  PLATFORM_ROLES,
+  PROVIDER_API_ROLES,
+} from "simetra/model"
 import {
   CLIENT_OWNER_ID,
   clientOwner,
@@ -233,5 +238,40 @@ describe("numbering with the rights functions", () => {
     } finally {
       await client.query("ROLLBACK TO SAVEPOINT import")
     }
+  })
+
+  // Спільні функції пишуть реєстр і лічильник від власника: жодна роль запиту
+  // чи команд не кличе їх напряму й не може створити тригер, що їх називає
+  // (створення тригера вимагає `EXECUTE` функції)
+  const switchTo = (name: "command" | "request") =>
+    name === "command"
+      ? tx.client().query(`SET LOCAL ROLE ${PLATFORM_ROLES.command}`)
+      : tx
+          .client()
+          .query(`SET LOCAL ROLE ${PROVIDER_API_ROLES[testProvider()].user}`)
+  describe.each(["command", "request"] as const)("the %s role", (name) => {
+    it.each(["number_assign", "number_registry"])(
+      "cannot call simetra.%s and cannot create a trigger that names it",
+      async (fn) => {
+        const client = tx.client()
+        await client.query("SAVEPOINT roles")
+        try {
+          await switchTo(name)
+          expect(await attempt(client, `SELECT simetra.${fn}()`)).toMatchObject(
+            {
+              code: "42501",
+            }
+          )
+          expect(
+            await attempt(
+              client,
+              `CREATE TRIGGER forged AFTER INSERT ON public.client FOR EACH ROW EXECUTE FUNCTION simetra.${fn}()`
+            )
+          ).toMatchObject({ code: "42501" })
+        } finally {
+          await client.query("ROLLBACK TO SAVEPOINT roles")
+        }
+      }
+    )
   })
 })

@@ -2,6 +2,7 @@ import {
   KIND_REGISTRY,
   NUMBERING_ERRORS,
   NUMBER_PREFIX_SETTING,
+  PLATFORM_SCHEMA,
   keyColumn,
   makeObjectName,
   quoteIdent,
@@ -16,18 +17,15 @@ import { compareStrings } from "./diagnostics"
 import {
   COUNTERS_TABLE,
   COUNTER_KEY,
+  COUNTER_MAX,
   NUMBERS_TABLE,
+  PERIOD_UNITS,
   REGISTRY_COLUMNS,
-  counterFits,
-  numberIsEmpty,
-  numberMatch,
-  numberText,
-  periodExpression,
-  registryValues,
+  patternExpression,
 } from "./numbering-sql"
+import type { RenderedUnit } from "./mechanics-units"
 import { COMMAND_FUNCTIONS } from "./rights/command-units"
 import { definerTrigger } from "./rights/definer"
-import { generatedTableFunctionName } from "./rights/generated-names"
 import { executeGrants } from "./sql/execute-grants"
 import { functionIdentity } from "./sql/identity"
 import type { SqlParser } from "./sql/parse"
@@ -42,31 +40,34 @@ const UPDATE_LABEL = "simetra_number_registry_update"
 const TRUNCATE_LABEL = "simetra_number_registry_truncate"
 
 /**
- * Імена сім'ї тригерів `numbering` на основній таблиці (нумерація §5.3).
- * Призначення — `BEFORE`-тригер групи платформи між станом мови й штампом
- * (відмовлений запис не бере версії), його функція носить ім'я тригера, як у
- * стану мови. Реєстр — `AFTER`-тригери `INSERT OR DELETE`, `UPDATE` з умовою
- * зміни й `TRUNCATE` з однією функцією таблиці.
+ * Спільні функції тригерів нумерації (Р-К1-6): тіло фіксоване платформою й не
+ * залежить від моделі, факти контракту йдуть у аргументах тригера
+ * (`TG_ARGV`). Тому з'єднання з нуля впізнає тригери за формою, як
+ * `simetra.touch()`, а функції в теку не потрапляють.
  */
+export const NUMBER_ASSIGN_FUNCTION: QualifiedName = {
+  schema: PLATFORM_SCHEMA,
+  name: "number_assign",
+}
+export const NUMBER_REGISTRY_FUNCTION: QualifiedName = {
+  schema: PLATFORM_SCHEMA,
+  name: "number_registry",
+}
+
+/** Імена сім'ї тригерів `numbering` на основній таблиці (нумерація §5.3). */
 export function numberingNames(table: QualifiedName): {
   assign: string
-  assignFn: QualifiedName
   registry: string
   registryUpdate: string
   registryTruncate: string
-  registryFn: QualifiedName
 } {
-  const assign = platformBeforeTriggerName(table.name, ASSIGN_LABEL)
   return {
-    assign,
-    assignFn: { schema: table.schema, name: assign },
+    // `BEFORE`-тригер групи платформи між станом мови й штампом: відмовлений
+    // запис не бере версії
+    assign: platformBeforeTriggerName(table.name, ASSIGN_LABEL),
     registry: makeObjectName(table.name, undefined, REGISTRY_LABEL),
     registryUpdate: makeObjectName(table.name, undefined, UPDATE_LABEL),
     registryTruncate: makeObjectName(table.name, undefined, TRUNCATE_LABEL),
-    registryFn: {
-      schema: table.schema,
-      name: generatedTableFunctionName(table.name, REGISTRY_LABEL),
-    },
   }
 }
 
@@ -161,95 +162,149 @@ const q = quoteIdent
 const relation = (t: { schema: string; name: string }) =>
   `${q(t.schema)}.${q(t.name)}`
 
-/** Відмова нумерації кодом `22023` з назвою об'єкта й колонки (без значення). */
-function overflow(entry: NumberingTable): string {
-  const E = NUMBERING_ERRORS
-  const { table, columns } = entry
-  return `RAISE EXCEPTION USING ERRCODE = '${E.errcode}', MESSAGE = '${E.overflow.message}', SCHEMA = ${sqlLiteral(table.schema)}, TABLE = ${sqlLiteral(table.name)}, COLUMN = ${sqlLiteral(columns.number)};`
+/** Аргументи `TG_ARGV` призначення (порядок — частина форми тригера). */
+export const ASSIGN_ARGS = [
+  "numerator",
+  "type",
+  "length",
+  "period unit",
+  "time zone",
+  "number column",
+  "date column",
+  "scope column",
+  "key column",
+  "root label",
+] as const
+/** Аргументи `TG_ARGV` реєстру. */
+export const REGISTRY_ARGS = [
+  "object",
+  "numerator",
+  "type",
+  "period unit",
+  "time zone",
+  "number column",
+  "date column",
+  "scope column",
+  "key column",
+  "unique",
+  "unique name",
+] as const
+
+/**
+ * Аргументи тригера призначення з контракту: порожній рядок — «немає»
+ * (колонки дати й скоупу, мітка кореня префікса). Мітка є лише з функціями
+ * прав: без них `command_current` немає (Р-К1-7).
+ */
+export function assignArgs(
+  entry: NumberingTable,
+  label: string | undefined,
+  timezone: string
+): string[] {
+  const { contract, columns } = entry
+  return [
+    contract.numeratorId,
+    contract.type,
+    String(contract.length),
+    PERIOD_UNITS[contract.periodicity],
+    timezone,
+    columns.number,
+    columns.date ?? "",
+    columns.scope ?? "",
+    columns.id,
+    contract.type === "String" ? (label ?? "") : "",
+  ]
 }
+
+export function registryArgs(
+  entry: NumberingTable,
+  timezone: string
+): string[] {
+  const { contract, columns } = entry
+  return [
+    contract.objectId,
+    contract.numeratorId,
+    contract.type,
+    PERIOD_UNITS[contract.periodicity],
+    timezone,
+    columns.number,
+    columns.date ?? "",
+    columns.scope ?? "",
+    columns.id,
+    String(contract.unique),
+    contract.uniqueName,
+  ]
+}
+
+const RAISE_CODE = NUMBERING_ERRORS.errcode
 
 /**
  * Тіло призначення (`BEFORE INSERT OR UPDATE`): порожній номер за
  * `autonumber` дістає наступний з лічильника ключа (нумератор, скоуп, період,
  * префікс). Рядок лічильника замкнений до `COMMIT`, тож паралельні записи
- * того самого ключа йдуть по черзі.
+ * того самого ключа йдуть по черзі. Колонки читаються з `to_jsonb(NEW)` за
+ * іменами з аргументів, ім'я ніколи не потрапляє в текст SQL: динамічного SQL
+ * немає. Номер записується назад `jsonb_populate_record`.
  *
- * Префікс читається лише з налаштування `simetra.number_prefix`, і лише коли
- * воно непорожнє, питається контекст команди: імпорт і мігратор пишуть без
- * контексту, а строгий `command_root` відмовив би. Тож тригер кличе безвинятковий
- * `command_current` і не кличе `command_root`. Без функцій прав команд немає
- * (Р-К1-7), і префікс завжди порожній.
+ * Префікс читається з налаштування `simetra.number_prefix`, і лише коли воно
+ * непорожнє й задана мітка кореня, питається контекст команди: імпорт і
+ * мігратор пишуть без контексту, а строгий `command_root` відмовив би. Тож
+ * кличеться безвинятковий `command_current`. Префікс — лише рядковому номеру.
  */
-function assignBody(
-  entry: NumberingTable,
-  prefixLabel: string | undefined,
-  timezone: string
-): string {
-  const { contract, columns } = entry
-  const row = (column: string) => `NEW.${q(column)}`
-  const numeric = contract.type === "Number"
-  const useContext = !numeric && prefixLabel !== undefined
-  const E = NUMBERING_ERRORS
-  const declare = [
-    "  v_prefix text := '';",
-    "  v_n bigint;",
-    "  v_period date;",
-    ...(useContext
-      ? ["  v_setting text;", "  v_object text;", "  v_root uuid;"]
-      : []),
-    ...(columns.scope === undefined ? [] : ["  v_scope uuid;"]),
-    ...(columns.date === undefined ? [] : ["  v_at timestamp with time zone;"]),
-  ]
-  const lines = [
+function assignBody(): string {
+  return [
     "DECLARE",
-    ...declare,
+    "  v_row jsonb := to_jsonb(NEW);",
+    "  v_numeric boolean := TG_ARGV[1] = 'Number';",
+    "  v_length integer := TG_ARGV[2]::integer;",
+    "  v_number text := v_row ->> TG_ARGV[5];",
+    "  v_prefix text := '';",
+    "  v_setting text;",
+    "  v_object text;",
+    "  v_root uuid;",
+    "  v_scope uuid;",
+    "  v_period date;",
+    "  v_n bigint;",
     "BEGIN",
-    `  IF NOT ${numberIsEmpty(row(columns.number), contract.type)} THEN`,
+    "  IF v_number IS NOT NULL AND (v_numeric OR v_number <> '') THEN",
     "    RETURN NEW;",
     "  END IF;",
-    ...(useContext
-      ? [
-          `  v_setting := pg_catalog.current_setting(${sqlLiteral(NUMBER_PREFIX_SETTING)}, true);`,
-          "  IF v_setting IS NOT NULL AND v_setting <> '' THEN",
-          `    SELECT c.object, c.root INTO v_object, v_root FROM ${relation(COMMAND_FUNCTIONS.current)}() AS c;`,
-          // Префікс діє лише на кореневий рядок фази: контекст називає об'єкт і
-          // корінь, інший рядок тієї самої фази префікса не дістає.
-          `    IF v_object = ${sqlLiteral(prefixLabel)} AND v_root = ${row(columns.id)} THEN`,
-          "      IF v_setting ~ '[0-9]$' THEN",
-          `        RAISE EXCEPTION USING ERRCODE = '${E.errcode}', MESSAGE = '${E.prefix.message}';`,
-          "      END IF;",
-          "      v_prefix := v_setting;",
-          "    END IF;",
-          "  END IF;",
-        ]
-      : []),
-    ...(columns.scope === undefined
-      ? []
-      : [`  v_scope := ${row(columns.scope)};`]),
-    ...(columns.date === undefined ? [] : [`  v_at := ${row(columns.date)};`]),
-    `  v_period := ${periodExpression("v_at", contract.periodicity, timezone)};`,
+    "  IF NOT v_numeric AND TG_ARGV[9] <> '' THEN",
+    `    v_setting := pg_catalog.current_setting(${sqlLiteral(NUMBER_PREFIX_SETTING)}, true);`,
+    "    IF v_setting IS NOT NULL AND v_setting <> '' THEN",
+    `      SELECT c.object, c.root INTO v_object, v_root FROM ${relation(COMMAND_FUNCTIONS.current)}() AS c;`,
+    // Префікс діє лише на кореневий рядок фази: контекст називає об'єкт і
+    // корінь, інший рядок тієї самої фази префікса не дістає.
+    "      IF v_object = TG_ARGV[9] AND v_root = (v_row ->> TG_ARGV[8])::uuid THEN",
+    "        IF v_setting ~ '[0-9]$' THEN",
+    `          RAISE EXCEPTION USING ERRCODE = '${RAISE_CODE}', MESSAGE = '${NUMBERING_ERRORS.prefix.message}';`,
+    "        END IF;",
+    "        v_prefix := v_setting;",
+    "      END IF;",
+    "    END IF;",
+    "  END IF;",
+    "  IF TG_ARGV[7] <> '' THEN",
+    "    v_scope := (v_row ->> TG_ARGV[7])::uuid;",
+    "  END IF;",
+    "  IF TG_ARGV[3] <> '' THEN",
+    "    v_period := date_trunc(TG_ARGV[3], ((v_row ->> TG_ARGV[6])::timestamp with time zone AT TIME ZONE TG_ARGV[4]))::date;",
+    "  END IF;",
     `  INSERT INTO ${COUNTERS_TABLE} AS c (numerator, scope, period, prefix, last_value)`,
-    `  VALUES (${sqlLiteral(contract.numeratorId)}::uuid, ${columns.scope === undefined ? "NULL::uuid" : "v_scope"}, v_period, v_prefix, 1)`,
+    "  VALUES (TG_ARGV[0]::uuid, v_scope, v_period, v_prefix, 1)",
     `  ON CONFLICT (${COUNTER_KEY}) DO UPDATE SET last_value = c.last_value + 1`,
     "  RETURNING c.last_value INTO v_n;",
     // `lpad` мовчки обрізає: переповнення перевіряється до нього.
-    ...(numeric
-      ? [
-          `  IF pg_catalog.char_length(v_n::text) > ${contract.length} THEN`,
-          `    ${overflow(entry)}`,
-          "  END IF;",
-          `  ${row(columns.number)} := v_n;`,
-        ]
-      : [
-          `  IF pg_catalog.char_length(v_n::text) > ${contract.length} - pg_catalog.char_length(v_prefix) THEN`,
-          `    ${overflow(entry)}`,
-          "  END IF;",
-          `  ${row(columns.number)} := v_prefix || pg_catalog.lpad(v_n::text, ${contract.length} - pg_catalog.char_length(v_prefix), '0');`,
-        ]),
+    "  IF pg_catalog.char_length(v_n::text) > v_length - pg_catalog.char_length(v_prefix) THEN",
+    `    RAISE EXCEPTION USING ERRCODE = '${RAISE_CODE}', MESSAGE = '${NUMBERING_ERRORS.overflow.message}', SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME, COLUMN = TG_ARGV[5];`,
+    "  END IF;",
+    "  IF v_numeric THEN",
+    "    v_number := v_n::text;",
+    "  ELSE",
+    "    v_number := v_prefix || pg_catalog.lpad(v_n::text, v_length - pg_catalog.char_length(v_prefix), '0');",
+    "  END IF;",
+    "  NEW := jsonb_populate_record(NEW, jsonb_build_object(TG_ARGV[5], v_number));",
     "  RETURN NEW;",
     "END",
-  ]
-  return lines.join("\n")
+  ].join("\n")
 }
 
 /**
@@ -258,63 +313,54 @@ function assignBody(
  * `ON CONFLICT DO NOTHING` не вставляє рядка, а `RAISE` називає лише реквізит
  * і таблицю, без значення номера (воно потрапило б у журнал).
  */
-function registryBody(entry: NumberingTable, timezone: string): string {
-  const { contract, columns, table } = entry
-  const NEW = (column: string) => `NEW.${q(column)}`
-  const number = NEW(columns.number)
-  const object = sqlLiteral(contract.objectId)
-  const scope = columns.scope === undefined ? "NULL::uuid" : "v_scope"
-  const values = registryValues(contract, {
-    rowId: NEW(columns.id),
-    scope,
-    period: "v_period",
-    number: numberText(number, contract.type),
-  })
+function registryBody(): string {
   return [
     "DECLARE",
+    "  v_row jsonb;",
+    "  v_numeric boolean := TG_ARGV[2] = 'Number';",
+    "  v_unique boolean := TG_ARGV[9]::boolean;",
+    "  v_number text;",
+    "  v_scope uuid;",
+    "  v_period date;",
     "  v_rows integer;",
     "  v_match text[];",
-    "  v_period date;",
-    ...(columns.scope === undefined ? [] : ["  v_scope uuid;"]),
-    ...(columns.date === undefined ? [] : ["  v_at timestamp with time zone;"]),
     "BEGIN",
     "  IF TG_OP = 'TRUNCATE' THEN",
-    `    DELETE FROM ${NUMBERS_TABLE} WHERE object = ${object}::uuid;`,
+    `    DELETE FROM ${NUMBERS_TABLE} WHERE object = TG_ARGV[0]::uuid;`,
     "    RETURN NULL;",
     "  END IF;",
     // Зміна номера, періоду чи скоупу звільняє старий номер: старий рядок
     // реєстру йде до вставки нового.
     "  IF TG_OP IN ('UPDATE', 'DELETE') THEN",
-    `    DELETE FROM ${NUMBERS_TABLE} WHERE object = ${object}::uuid AND row_id = OLD.${q(columns.id)};`,
+    `    DELETE FROM ${NUMBERS_TABLE} WHERE object = TG_ARGV[0]::uuid AND row_id = (to_jsonb(OLD) ->> TG_ARGV[8])::uuid;`,
     "  END IF;",
     "  IF TG_OP = 'DELETE' THEN",
     "    RETURN NULL;",
     "  END IF;",
-    `  IF ${numberIsEmpty(number, contract.type)} THEN`,
+    "  v_row := to_jsonb(NEW);",
+    "  v_number := v_row ->> TG_ARGV[5];",
+    "  IF v_number IS NULL OR (NOT v_numeric AND v_number = '') THEN",
     "    RETURN NULL;",
     "  END IF;",
-    ...(columns.scope === undefined
-      ? []
-      : [`  v_scope := ${NEW(columns.scope)};`]),
-    ...(columns.date === undefined ? [] : [`  v_at := ${NEW(columns.date)};`]),
-    `  v_period := ${periodExpression("v_at", contract.periodicity, timezone)};`,
+    "  IF TG_ARGV[7] <> '' THEN",
+    "    v_scope := (v_row ->> TG_ARGV[7])::uuid;",
+    "  END IF;",
+    "  IF TG_ARGV[3] <> '' THEN",
+    "    v_period := date_trunc(TG_ARGV[3], ((v_row ->> TG_ARGV[6])::timestamp with time zone AT TIME ZONE TG_ARGV[4]))::date;",
+    "  END IF;",
     `  INSERT INTO ${NUMBERS_TABLE} (${REGISTRY_COLUMNS.join(", ")})`,
-    `  VALUES (${values.join(", ")})`,
+    "  VALUES (TG_ARGV[0]::uuid, (v_row ->> TG_ARGV[8])::uuid, TG_ARGV[1]::uuid, v_scope, v_period, v_number, v_unique)",
     "  ON CONFLICT DO NOTHING;",
-    ...(contract.unique
-      ? [
-          "  GET DIAGNOSTICS v_rows = ROW_COUNT;",
-          "  IF v_rows = 0 THEN",
-          `    RAISE EXCEPTION USING ERRCODE = 'unique_violation', MESSAGE = ${sqlLiteral(`duplicate key value violates unique constraint "${contract.uniqueName}"`)}, CONSTRAINT = ${sqlLiteral(contract.uniqueName)}, SCHEMA = ${sqlLiteral(table.schema)}, TABLE = ${sqlLiteral(table.name)};`,
-          "  END IF;",
-        ]
-      : []),
+    "  GET DIAGNOSTICS v_rows = ROW_COUNT;",
+    "  IF v_rows = 0 AND v_unique THEN",
+    "    RAISE EXCEPTION USING ERRCODE = 'unique_violation', MESSAGE = 'duplicate key value violates unique constraint \"' || TG_ARGV[10] || '\"', CONSTRAINT = TG_ARGV[10], SCHEMA = TG_TABLE_SCHEMA, TABLE = TG_TABLE_NAME;",
+    "  END IF;",
     // Записаний вручну номер, більший за лічильник свого префікса й періоду,
     // просуває лічильник; без кінцевих цифр чи понад `bigint` — не просуває.
-    `  v_match := ${numberMatch(numberText(number, contract.type), contract.type)};`,
-    `  IF v_match IS NOT NULL AND ${counterFits("v_match")} THEN`,
+    `  v_match := regexp_match(v_number, ${patternExpression("v_numeric")});`,
+    `  IF v_match IS NOT NULL AND v_match[2]::numeric <= ${COUNTER_MAX} THEN`,
     `    INSERT INTO ${COUNTERS_TABLE} AS c (numerator, scope, period, prefix, last_value)`,
-    `    VALUES (${sqlLiteral(contract.numeratorId)}::uuid, ${scope}, v_period, v_match[1], v_match[2]::bigint)`,
+    "    VALUES (TG_ARGV[1]::uuid, v_scope, v_period, v_match[1], v_match[2]::bigint)",
     `    ON CONFLICT (${COUNTER_KEY}) DO UPDATE SET last_value = GREATEST(c.last_value, EXCLUDED.last_value);`,
     "  END IF;",
     "  RETURN NULL;",
@@ -323,23 +369,170 @@ function registryBody(entry: NumberingTable, timezone: string): string {
 }
 
 /**
- * Умова `AFTER UPDATE`: номер, дата (лише при періодичності) чи носій скоупу
- * різні в `OLD` і `NEW`. `IS DISTINCT FROM`, щоб перехід `NULL` → номер теж
- * спрацьовував; без переліку колонок у `UPDATE OF` — зміну номера обробником
- * підписки такий тригер пропустив би.
+ * Спільні функції нумерації з грантами: текст не залежить від моделі, тож його
+ * рендерить одне місце — і генератор, і еталон зворотної генерації.
+ * `SECURITY DEFINER` з порожнім `search_path`, `EXECUTE` — нікому: тригер
+ * спрацьовує без права виконання, а роль команд не має ні прямого виклику, ні
+ * права створити такий тригер (він вимагає `EXECUTE`). `requires` — ребро до
+ * `command_current`, коли функції прав є в проєкті.
  */
-function updateCondition({ columns }: NumberingTable): string {
-  return [columns.number, columns.date, columns.scope]
-    .flatMap((column) => (column === undefined ? [] : [column]))
-    .map((column) => `OLD.${q(column)} IS DISTINCT FROM NEW.${q(column)}`)
-    .join(" OR ")
+export function renderNumberingFunctions(
+  provider: DatabaseProvider,
+  parse: SqlParser,
+  withContext = false
+): RenderedUnit[] {
+  const requires = withContext
+    ? [
+        {
+          type: "unit" as const,
+          identity: functionIdentity(
+            COMMAND_FUNCTIONS.current.schema,
+            COMMAND_FUNCTIONS.current.name,
+            []
+          ),
+        },
+      ]
+    : undefined
+  const unit = (sql: string, edge = false): RenderedUnit => ({
+    ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
+    generator: "numbering",
+    ...(edge && requires !== undefined ? { requires } : {}),
+  })
+  return [
+    unit(definerTrigger(NUMBER_ASSIGN_FUNCTION, assignBody()), true),
+    ...executeGrants(`${relation(NUMBER_ASSIGN_FUNCTION)}()`, [], provider).map(
+      (sql) => unit(sql)
+    ),
+    unit(definerTrigger(NUMBER_REGISTRY_FUNCTION, registryBody())),
+    ...executeGrants(
+      `${relation(NUMBER_REGISTRY_FUNCTION)}()`,
+      [],
+      provider
+    ).map((sql) => unit(sql)),
+  ]
+}
+
+export type NumberingTriggerKind = "assign" | "registry" | "update" | "truncate"
+
+/** Кількість аргументів тригера за видом: форма, за якою його впізнають. */
+const ARG_COUNT: Record<NumberingTriggerKind, number> = {
+  assign: ASSIGN_ARGS.length,
+  registry: REGISTRY_ARGS.length,
+  update: REGISTRY_ARGS.length,
+  truncate: REGISTRY_ARGS.length,
 }
 
 /**
- * Одиниці сім'ї `numbering` для кожного об'єкта з нумерацією (нумерація §5.3):
- * функції `SECURITY DEFINER` з порожнім `search_path` і тригери. Тригер є для
- * будь-якого автора запису й у режимі імпорту: нумерація — інваріант бази.
- * `EXECUTE` не видається нікому — тригер спрацьовує без права виконання.
+ * Тригер нумерації за видом, ім'ям і аргументами. `AFTER UPDATE` має умову
+ * зміни: номер, дата (лише при періодичності) чи носій скоупу різні в `OLD` і
+ * `NEW`; `IS DISTINCT FROM`, щоб перехід `NULL` → номер теж спрацьовував, без
+ * переліку колонок у `UPDATE OF` (зміну обробником підписки той пропустив би).
+ * Умова не дає динамічному доступу до рядка спрацювати на кожен запис.
+ */
+export function renderNumberingTrigger(
+  table: QualifiedName,
+  kind: NumberingTriggerKind,
+  name: string,
+  args: readonly string[],
+  parse: SqlParser,
+  types: ReadonlyMap<string, string> = new Map()
+): RenderedUnit {
+  const watched = [args[5], args[6], args[7]].filter(
+    (c): c is string => c !== undefined && c !== ""
+  )
+  const fn =
+    kind === "assign" ? NUMBER_ASSIGN_FUNCTION : NUMBER_REGISTRY_FUNCTION
+  // Колонка `varchar` у `pg_get_triggerdef` стоїть із `::text`; тригер
+  // пишеться так само, щоб форма генератора й форма каталогу збігалися.
+  const side = (row: string, c: string) =>
+    types.get(c)?.startsWith("character varying") === true
+      ? `(${row}.${q(c)})::text`
+      : `${row}.${q(c)}`
+  const when = watched
+    .map((c) => `${side("OLD", c)} IS DISTINCT FROM ${side("NEW", c)}`)
+    .join(" OR ")
+  const event = {
+    assign: "BEFORE INSERT OR UPDATE",
+    registry: "AFTER INSERT OR DELETE",
+    update: `AFTER UPDATE`,
+    truncate: "AFTER TRUNCATE",
+  }[kind]
+  const scope = kind === "truncate" ? "STATEMENT" : "ROW"
+  const condition = kind === "update" ? ` WHEN (${when})` : ""
+  return {
+    ...generatedUnit(
+      `CREATE TRIGGER ${q(name)} ${event} ON ${relation(table)} FOR EACH ${scope}${condition} EXECUTE FUNCTION ${relation(fn)}(${args.map(sqlLiteral).join(", ")});`,
+      table.schema,
+      parse
+    ),
+    generator: "numbering",
+  }
+}
+
+/**
+ * Чи аргументи тригера живої бази мають форму платформи для цієї таблиці:
+ * потрібна кількість, типи з переліку, колонки (номера, ключа, а також дати й
+ * скоупу, коли вони названі) є в таблиці. Така форма впізнається без моделі.
+ */
+export function numberingArgsFit(
+  kind: NumberingTriggerKind,
+  args: readonly string[],
+  columns: readonly string[]
+): boolean {
+  if (args.length !== ARG_COUNT[kind]) return false
+  const type = kind === "assign" ? args[1] : args[2]
+  const unit = kind === "assign" ? args[3] : args[3]
+  if (type !== "String" && type !== "Number") return false
+  if (!Object.values(PERIOD_UNITS).includes(unit ?? "?")) return false
+  const named = [args[5], args[8]].every(
+    (c) => c !== "" && columns.includes(c!)
+  )
+  const optional = [args[6], args[7]].every(
+    (c) => c === "" || columns.includes(c!)
+  )
+  return named && optional
+}
+
+/**
+ * Аргументи тригера з тексту `CREATE TRIGGER` живої бази: рядкові літерали
+ * після `EXECUTE FUNCTION`; інша форма аргументів — `undefined`.
+ */
+export function triggerArgs(
+  sql: string,
+  parse: SqlParser
+): string[] | undefined {
+  const parsed = parse(sql)
+  if (!parsed.ok || parsed.statements.length !== 1) return undefined
+  const node = (
+    parsed.statements[0]!.stmt as {
+      CreateTrigStmt?: { args?: { String?: { sval?: string } }[] }
+    }
+  ).CreateTrigStmt
+  const args = node?.args ?? []
+  const values = args.map((a) => a.String?.sval)
+  return values.every((v): v is string => v !== undefined) ? values : undefined
+}
+
+/** Вид тригера нумерації за його ім'ям у реєстрі `numberingNames`. */
+export function numberingKindOf(
+  table: QualifiedName,
+  trigger: string
+): NumberingTriggerKind | undefined {
+  const names = numberingNames(table)
+  return (
+    [
+      [names.assign, "assign"],
+      [names.registry, "registry"],
+      [names.registryUpdate, "update"],
+      [names.registryTruncate, "truncate"],
+    ] as const
+  ).find(([name]) => name === trigger)?.[1]
+}
+
+/**
+ * Одиниці сім'ї `numbering` (нумерація §5.3): спільні функції, коли в проєкті
+ * є нумерація, і тригери на основну таблицю кожного об'єкта з нею. Тригер є
+ * для будь-якого автора запису й у режимі імпорту: нумерація — інваріант бази.
  * Призначення є лише за `autonumber`.
  */
 export function buildNumberingUnits(
@@ -357,62 +550,69 @@ export function buildNumberingUnits(
   module: string,
   parse: SqlParser
 ): SqlUnit[] {
-  const units: SqlUnit[] = []
-  const current = functionIdentity(
-    COMMAND_FUNCTIONS.current.schema,
-    COMMAND_FUNCTIONS.current.name,
-    []
-  )
-  for (const entry of numberedTables(
-    input.physical,
-    input.contracts,
-    input.objects
-  )) {
+  const entries = numberedTables(input.physical, input.contracts, input.objects)
+  if (entries.length === 0) return []
+  const units: SqlUnit[] = renderNumberingFunctions(
+    provider,
+    parse,
+    input.rightsFunctions
+  ).map((u) => ({ ...u, module }))
+  for (const entry of entries) {
     const { table, contract } = entry
     const names = numberingNames(table)
     const label = input.rightsFunctions
       ? input.kindLabels.get(contract.objectId)
       : undefined
-    const unit = (sql: string, requires = false): SqlUnit => ({
-      ...generatedUnit(sql, table.schema, parse),
+    const owned = (unit: RenderedUnit): SqlUnit => ({
+      ...unit,
       ownerObjectId: table.origin.objectId,
       module,
-      generator: "numbering",
-      ...(requires
-        ? { requires: [{ type: "unit" as const, identity: current }] }
-        : {}),
     })
-    const execute = (fn: QualifiedName) => `EXECUTE FUNCTION ${relation(fn)}();`
-    const grants = (fn: QualifiedName) =>
-      executeGrants(`${relation(fn)}()`, [], provider).map((sql) => unit(sql))
-    if (contract.autonumber) {
+    const registry = registryArgs(entry, input.timezone)
+    const types = new Map(table.columns.map((c) => [c.name, c.type]))
+    if (contract.autonumber)
       units.push(
-        unit(
-          definerTrigger(
-            names.assignFn,
-            assignBody(entry, label, input.timezone)
-          ),
-          label !== undefined && contract.type === "String"
-        ),
-        ...grants(names.assignFn),
-        unit(
-          `CREATE TRIGGER ${q(names.assign)} BEFORE INSERT OR UPDATE ON ${relation(table)} FOR EACH ROW ${execute(names.assignFn)}`
+        owned(
+          renderNumberingTrigger(
+            table,
+            "assign",
+            names.assign,
+            assignArgs(entry, label, input.timezone),
+            parse,
+            types
+          )
         )
       )
-    }
     units.push(
-      unit(
-        definerTrigger(names.registryFn, registryBody(entry, input.timezone))
+      owned(
+        renderNumberingTrigger(
+          table,
+          "registry",
+          names.registry,
+          registry,
+          parse,
+          types
+        )
       ),
-      ...grants(names.registryFn),
-      unit(
-        `CREATE TRIGGER ${q(names.registry)} AFTER INSERT OR DELETE ON ${relation(table)} FOR EACH ROW ${execute(names.registryFn)}`
+      owned(
+        renderNumberingTrigger(
+          table,
+          "update",
+          names.registryUpdate,
+          registry,
+          parse,
+          types
+        )
       ),
-      unit(
-        `CREATE TRIGGER ${q(names.registryUpdate)} AFTER UPDATE ON ${relation(table)} FOR EACH ROW WHEN (${updateCondition(entry)}) ${execute(names.registryFn)}`
-      ),
-      unit(
-        `CREATE TRIGGER ${q(names.registryTruncate)} AFTER TRUNCATE ON ${relation(table)} FOR EACH STATEMENT ${execute(names.registryFn)}`
+      owned(
+        renderNumberingTrigger(
+          table,
+          "truncate",
+          names.registryTruncate,
+          registry,
+          parse,
+          types
+        )
       )
     )
   }

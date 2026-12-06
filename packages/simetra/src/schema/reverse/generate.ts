@@ -14,9 +14,13 @@ import {
   sortDiagnostics,
   platformInstall,
   platformRecogniser,
+  numberingArgsFit,
+  numberingKindOf,
   platformTriggers,
   renderModelIndependentLayer,
+  renderNumberingTrigger,
   renderSharedTriggerFunctions,
+  triggerArgs,
   unitTarget,
   type CompileResult,
   type CompiledModel,
@@ -231,6 +235,33 @@ function layerTriggers(
     const table = tables.get(key)
     if (table === undefined || kinds.has(key)) continue
     const entry = platformTriggers(table).find((e) => e.trigger === unit.name)
+    // Нумерація: тригер несе факти контракту в аргументах і впізнається за
+    // формою (без моделі): еталон — той самий тригер, відрендерений із його
+    // власних аргументів, якщо вони пасують таблиці
+    if (entry?.family === "numbering") {
+      const kind = numberingKindOf(table, unit.name)
+      const args = triggerArgs(unit.sql, parse)
+      if (
+        kind !== undefined &&
+        args !== undefined &&
+        numberingArgsFit(
+          kind,
+          args,
+          table.columns.map((c) => c.name)
+        )
+      )
+        found.push(
+          renderNumberingTrigger(
+            table,
+            kind,
+            unit.name,
+            args,
+            parse,
+            new Map(table.columns.map((c) => [c.name, c.type]))
+          )
+        )
+      continue
+    }
     const needed = entry === undefined ? undefined : LAYER_COLUMNS[entry.family]
     if (
       needed === undefined ||
