@@ -3,6 +3,7 @@ import type { Evidence } from "../sync/evidence"
 import { FLIGHT_KINDS, type FlightKind } from "../sync/flight-kinds"
 import {
   addRequirement,
+  takeRefresh,
   changeVisibility,
   createTargetState,
   derivedInputChanged,
@@ -804,6 +805,55 @@ describe("TargetState: вимоги, видимість, ревізія", () => 
     expect(s.requirements).toEqual([ownerHeader(8, 1)])
     s = withReqs(ownerHeader(5, 1), ownerHeader(2, 2))
     expect(s.requirements).toEqual([ownerHeader(2, 2)])
+  })
+
+  it("знімок прав: злиття бере раніший строк і бюджет нової вимоги (Р-B62-7)", () => {
+    const rights = (since: number, due: number | undefined, attempt = 0) =>
+      ({ kind: "rights-unconfirmed", since, due, attempt }) as const
+    // Потік сигналів: строк не відсувається пізнішою вимогою.
+    expect(withReqs(rights(5, 1000), rights(6, 1800)).requirements).toEqual([
+      rights(6, 1000),
+    ])
+    // Раніший строк нової вимоги перемагає (осідання кореня — `due = now`).
+    expect(withReqs(rights(5, 1800), rights(6, 1000)).requirements).toEqual([
+      rights(6, 1000),
+    ])
+    // Бюджет — нової: повтор стоячої не переживає нової постановки.
+    expect(withReqs(rights(5, 900, 3), rights(6, 1800)).requirements).toEqual([
+      rights(6, 900),
+    ])
+    // Стояча без строку (бюджет вичерпано) — строк нової.
+    expect(
+      withReqs(rights(5, undefined, 4), rights(6, 1800)).requirements
+    ).toEqual([rights(6, 1800)])
+  })
+
+  it("знімок прав: позначку поновлення токенів злиття не губить, а знімає лише її взяття (Р-B62-8)", () => {
+    const marked = {
+      kind: "rights-unconfirmed",
+      since: 5,
+      due: 1000,
+      attempt: 0,
+      refreshTokens: true,
+    } as const
+    const plain = {
+      kind: "rights-unconfirmed",
+      since: 6,
+      due: 900,
+      attempt: 0,
+    } as const
+    for (const order of [
+      [marked, plain],
+      [plain, marked],
+    ]) {
+      const s = withReqs(...order)
+      expect(requirementOf(s, "rights-unconfirmed")?.refreshTokens).toBe(true)
+      const taken = takeRefresh(s)
+      expect(taken.requirements).toEqual([
+        { kind: "rights-unconfirmed", since: 6, due: 900, attempt: 0 },
+      ])
+      expect(takeRefresh(taken)).toBe(taken)
+    }
   })
 
   it("злиття бар'єра й шапки лишає бар'єр: завантаження не знімає, перечитування знімає", () => {

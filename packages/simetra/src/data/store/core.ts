@@ -67,15 +67,18 @@ import {
   requirementOf,
   slotChanged,
   startFlight,
+  takeRefresh,
 } from "./sync/target-state"
 import type {
   AdmissionCondition,
   DueCause,
   ReadCause,
+  ReadTarget,
   ReadWhy,
   RequirementKind,
   ServicePart,
   SettleOutcome,
+  SiteCode,
 } from "./sync/vocabulary"
 import type { ObjectState } from "./forms"
 import {
@@ -85,6 +88,7 @@ import {
 } from "./readers"
 import {
   REJOIN_JITTER_MS,
+  RIGHTS_JITTER_MS,
   createReceiver,
   type Receiver,
   type SignalRead,
@@ -1960,10 +1964,12 @@ export function createCore(options: {
   // прихованій вкладці хвилю бере `resume()`.
   let wave: { at: number; readonly objects: Set<ObjectName> } | undefined
   let lastWaveAt: number | undefined
-  function joinWave(object: ObjectName) {
+  // Без об'єкта — приєднання каналу прав: хвиля читає лише службові частини.
+  function joinWave(object?: ObjectName) {
     // Хвиля — строк планувальника: закрита сесія й несумісний об'єкт у неї не
     // йдуть (запити умов шлюзу для таймера, Р-SK1-9).
-    if (gate.closed() || gate.staleObject(object)) return
+    if (gate.closed() || (object !== undefined && gate.staleObject(object)))
+      return
     // Мутація самотесту: хвилі немає — ні читання, ні вимоги, ні строку.
     if (defects.has("rejoin-wave-no-read")) return
     if (wave === undefined) {
@@ -1978,7 +1984,7 @@ export function createCore(options: {
         objects: new Set(),
       }
     }
-    wave.objects.add(object)
+    if (object !== undefined) wave.objects.add(object)
     scheduler.request()
   }
 
@@ -2058,14 +2064,20 @@ export function createCore(options: {
     if (session.token().valid) core.close("connection-refused")
   }
 
-  // Бере строки, що настали, й перечитує їх зараз (тільки на видимій вкладці:
-  // кличуть такт і `resume()`). Істина — чи було читання.
+  // Бере строки, що настали й що шлюз допускає зараз, і перечитує їх (кличуть
+  // такт і `resume()`). Істина — чи було читання.
   function runDue(): boolean {
     let ran = false
     dropDeferredWhenUnavailable()
     const catchLog = (error: unknown) => log({ kind: "listener-failed", error })
     for (const [name, held] of [...scheduled]) {
-      if (held.whole !== undefined && held.whole.at <= now()) {
+      // Строк, якого шлюз зараз не допускає (прихована вкладка), лишається
+      // до `resume()`: такт його не споживає.
+      if (
+        held.whole !== undefined &&
+        held.whole.at <= now() &&
+        timerReads(held.whole.cause, keysOf(name), "R1")
+      ) {
         const { cause } = held.whole
         held.whole = undefined
         // Строк об'єкта без видимих виглядів нічого не читає: такту з читанням
@@ -2077,7 +2089,11 @@ export function createCore(options: {
           why: { ...cause, site: "R1" },
         }).catch(catchLog)
       }
-      if (held.retry !== undefined && held.retry.at <= now()) {
+      if (
+        held.retry !== undefined &&
+        held.retry.at <= now() &&
+        timerReads(held.retry.cause, keysOf(name), "R3")
+      ) {
         const views = [...held.retry.views].filter((s) => s.alive && !s.purged)
         const cause = held.retry.cause
         held.retry = undefined
@@ -2230,28 +2246,58 @@ export function createCore(options: {
     wave = undefined
   }
 
+  // Чи читає шлюз строк такту зараз (§5.3): та сама таблиця допуску, що судить
+  // політ, і на прихованій вкладці (колонка «Прихована й невидима» §5.2).
+  // Строк, якого шлюз зараз не допускає, таймера не ставить, а такт його не
+  // бере; гілки за видом вимоги немає. Ціль строку об'єкта — його ключі:
+  // умови шлюзу відповідають для вигляду й ключів однаково, інакше — лише для
+  // служби.
+  const timerReads = (cause: ReadCause, target: ReadTarget, site: SiteCode) =>
+    isPermit(gate.admit(cause, target, site))
+  const keysOf = (object: ObjectName): ReadTarget => ({ kind: "keys", object })
+  const INTERVAL: ReadCause = { reason: "interval" }
+  const RIGHTS_TARGET: ReadTarget = { kind: "service", service: "rights" }
+  // Хвиля читає службові частини завжди, а об'єкти — лише сумісні (`joinWave`):
+  // її допуск судиться за службовою ціллю.
+  const waveReads = () =>
+    timerReads(
+      { reason: "requirement", requirement: "channel-rejoin" },
+      RIGHTS_TARGET,
+      "R4"
+    )
+
   function schedulerDue(): number | undefined {
     let due: number | undefined
+    const take = (at: number | undefined) => {
+      if (at !== undefined && (due === undefined || at < due)) due = at
+    }
     dropDeferredWhenUnavailable()
     // Після межі відкинутих планувальник нічого не читає до нової сесії (§6.2):
     // строку таймера немає (запит шлюзу для таймера, Р-SK1-9).
     if (gate.discardBound() && !defects.has("scheduler-reads-unavailable"))
       return undefined
-    for (const held of scheduled.values()) {
-      for (const at of [held.whole?.at, held.retry?.at])
-        if (at !== undefined && (due === undefined || at < due)) due = at
+    for (const [name, held] of scheduled) {
+      if (
+        held.whole !== undefined &&
+        timerReads(held.whole.cause, keysOf(name), "R1")
+      )
+        take(held.whole.at)
+      if (
+        held.retry !== undefined &&
+        timerReads(held.retry.cause, keysOf(name), "R3")
+      )
+        take(held.retry.at)
     }
     for (const o of objects.values()) {
       // Строк виглядів несумісного об'єкта — запит шлюзу для таймера (Р-SK1-9).
       if (gate.staleObject(o.name)) continue
-      const at = nextViewDue(writerContext, o.name)
-      if (at !== undefined && (due === undefined || at < due)) due = at
+      if (!timerReads(INTERVAL, keysOf(o.name), "R2")) continue
+      take(nextViewDue(writerContext, o.name))
     }
-    const rightsAt = rightsDueAt()
-    if (rightsAt !== undefined && (due === undefined || rightsAt < due))
-      due = rightsAt
-    if (wave !== undefined && (due === undefined || wave.at < due))
-      due = wave.at
+    if (timerReads(RIGHTS_UNCONFIRMED, RIGHTS_TARGET, "S2"))
+      take(rightsRequirementDue())
+    if (timerReads(INTERVAL, RIGHTS_TARGET, "S2")) take(rightsDueAt(true))
+    if (wave !== undefined && waveReads()) take(wave.at)
     return due
   }
 
@@ -2291,9 +2337,6 @@ export function createCore(options: {
   // `serverHash` (Р8).
   const scheduler = createScheduler({
     now,
-    // Запит шлюзу для таймера (Р-SK1-8, Р-SK1-9): прихована вкладка таймера
-    // не ставить і не спрацьовує.
-    visible: () => !gate.tabHidden(),
     // Запит умови шлюзу для таймера (Р-SK1-9): `core.close` ставить знімок
     // закриття й робить токен недійсним без коду між ними, тож окремої
     // перевірки знімка не треба (Р-SK1-5).
@@ -2312,6 +2355,9 @@ export function createCore(options: {
       let read = false
       for (const o of objects.values()) {
         if (gate.staleObject(o.name)) continue
+        // Такт на прихованій вкладці (строк, допущений там) виглядів не бере:
+        // їхній інтервал шлюз відкладає.
+        if (!timerReads(INTERVAL, keysOf(o.name), "R2")) continue
         if (hasDueViews(writerContext, o.name, minAgeMs)) read = true
         // Рядок 18: збійне перше завантаження після паузи — те саме
         // завантаження (M7), без дії користувача.
@@ -2319,7 +2365,7 @@ export function createCore(options: {
           registry.load(s, { reason: "retry", site: "M7" })
       }
       if (runDue()) read = true
-      if (wave !== undefined && wave.at <= now()) fireWave()
+      if (wave !== undefined && wave.at <= now() && waveReads()) fireWave()
       receiver?.tick()
       if (read) lastTickAt = now()
       // Знімок має власний строк; без видимих виглядів пакет несе лише його.
@@ -2388,6 +2434,11 @@ export function createCore(options: {
       commit: (fn, token) => core.commit(fn, token),
       filterCollator: collator,
       joinWave,
+      requireRights: ({ jitter, refreshTokens }) =>
+        requireRights(
+          jitter ? now() + Math.floor(Math.random() * RIGHTS_JITTER_MS) : now(),
+          refreshTokens
+        ),
       requestVersion: () => core.requestVersion(),
       connectionRefused,
       signalReads: () => signalReadListener,
@@ -2541,6 +2592,25 @@ export function createCore(options: {
       })
   }
 
+  // Вимога «знімок не підтверджено» службовій цілі (§5.2): одне місце
+  // постановки для осідання кореня, сигналу прав і відмови каналу прав.
+  // Епоха постановки — нова: частина `rights`, відправлена до неї, вимоги не
+  // знімає (§5.2 «допущеної не раніше `e`»). Таймера вимога не має: її строк
+  // читає планувальник (Р-B62-7). Закритій сесії вимогу не ставить ніхто:
+  // приймач і журнал мутацій зупиняються разом із нею, а її читання й таймер
+  // відмовляє шлюз (І8).
+  function requireRights(due: number, refreshTokens = false) {
+    if (!rightsEnabled) return
+    services.rights.targetState = addRequirement(services.rights.targetState, {
+      kind: "rights-unconfirmed",
+      since: session.epochs.next(),
+      due,
+      attempt: 0,
+      ...(refreshTokens ? { refreshTokens: true as const } : {}),
+    })
+    scheduler.request()
+  }
+
   // `cause` — чому знімок потрібен: вимога чи строк такту (рядок S2).
   function requestRightsFor(cause: ReadCause) {
     if (!rightsEnabled) return
@@ -2552,6 +2622,14 @@ export function createCore(options: {
     )
     if (!isPermit(admitted)) return
     if (!inFlight(services.rights.targetState)) {
+      // Старт польоту, що виконує вимогу з позначкою сигналу користувача,
+      // поновлює токени каналів раз (Р-B62-8): межа частоти — single-flight і
+      // джитер вимоги; політ, що вже летів, позначки не бере.
+      const marked =
+        requirementOf(services.rights.targetState, "rights-unconfirmed")
+          ?.refreshTokens === true
+      services.rights.targetState = takeRefresh(services.rights.targetState)
+      if (marked) receiver?.refreshTokens()
       // Збій частини вже в журналі (`rights-failed`) — повтору немає (Р8),
       // крім вимоги після `create` кореня: її повтор — строк вимоги (§5.2).
       source
@@ -2826,20 +2904,8 @@ export function createCore(options: {
     commit: core.commit,
     isStale: (object) => staleObjects.has(object),
     staleClient: (object) => core.staleClient(object),
-    requireRights() {
-      if (!rightsEnabled) return
-      // Епоха осідання — нова: частина `rights`, відправлена до неї, вимоги
-      // не знімає (§5.2 «допущеної не раніше `e`»). Строк — зараз.
-      services.rights.targetState = addRequirement(
-        services.rights.targetState,
-        {
-          kind: "rights-unconfirmed",
-          since: session.epochs.next(),
-          due: now(),
-          attempt: 0,
-        }
-      )
-    },
+    // Строк — зараз: осідання кореня читає знімок одразу (`readRights`).
+    requireRights: () => requireRights(now()),
     readRights: () => requestRightsFor(RIGHTS_UNCONFIRMED),
     exceptRoot(scope) {
       if (!rightsEnabled) return

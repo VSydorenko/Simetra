@@ -365,20 +365,34 @@ describe("the rights requirement after a root create settles (§9.3, Р-338-11, 
     expect(requirement(h)).toBeUndefined()
   })
 
-  it("a hidden tab: a retry waits for resume(), whose rights part lifts the requirement (known limitation of §5.2)", async () => {
+  it("a hidden tab: the retries go by the requirement's due without resume(); past the budget the interval waits for resume() (#571)", async () => {
     const h = await opened()
     h.core.suspend()
     h.fake.rightsError = { code: "command.unavailable" }
     const reads = h.fake.rightsReads.length
     await createRoot(h)
-    expect(requirement(h)).toMatchObject({ attempt: 1 })
-    // Планувальник на прихованій вкладці таймера не ставить (§6.7).
-    await advance(5000)
     expect(h.fake.rightsReads).toHaveLength(reads + 1)
+    // Вимогу знімка шлюз допускає на прихованій вкладці (§5.2), тож її строк —
+    // таймер планувальника й там.
+    for (const [pause, attempt] of [
+      [500, 1],
+      [1000, 2],
+      [2000, 3],
+    ] as const) {
+      expect(requirement(h)).toMatchObject({ attempt })
+      await advance(pause - 1)
+      expect(h.fake.rightsReads).toHaveLength(reads + attempt)
+      await advance(1)
+      expect(h.fake.rightsReads).toHaveLength(reads + attempt + 1)
+    }
+    // За бюджетом лишається інтервал знімка: його прихована вкладка відкладає.
+    await advance(2 * I)
+    expect(h.fake.rightsReads).toHaveLength(reads + 4)
+    expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
     h.fake.rightsError = undefined
     h.core.resume()
     await settle()
-    expect(h.fake.rightsReads).toHaveLength(reads + 2)
+    expect(h.fake.rightsReads).toHaveLength(reads + 5)
     expect(requirement(h)).toBeUndefined()
   })
 

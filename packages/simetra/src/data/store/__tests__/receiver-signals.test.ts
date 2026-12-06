@@ -1,5 +1,6 @@
 import {
   READ_BATCH_MAX,
+  ZERO_UUID,
   channelTopic,
   jsonBytes,
   type CatalogEntry,
@@ -9,10 +10,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   SCOPE_KIND_ID,
   catalogEntry,
+  catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import { coreInternals } from "../core"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
-import { MAX_BATCH_MS, QUIET_MS, SEEN_SIGNALS_MAX } from "../receiver"
+import {
+  MAX_BATCH_MS,
+  QUIET_MS,
+  REJOIN_JITTER_MS,
+  RIGHTS_JITTER_MS,
+  SEEN_SIGNALS_MAX,
+} from "../receiver"
 import { DISCARDS_MAX } from "../session"
 import type { CoreLimits, Key, ViewSpec, Writer } from "../types"
 import {
@@ -26,6 +34,7 @@ import {
   setup,
   task,
   taskValues,
+  ORG,
 } from "./core-support"
 
 /*
@@ -35,6 +44,7 @@ import {
  */
 
 const USER = "00000000-0000-4000-8000-0000000000a1"
+const OTHER_USER = "00000000-0000-4000-8000-0000000000a2"
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -80,7 +90,8 @@ const channelOf = (scope: string) =>
 function harness(
   server?: NonNullable<Parameters<typeof setup>[0]>["server"],
   scopes: readonly string[] = [S],
-  limits?: Partial<CoreLimits>
+  limits?: Partial<CoreLimits>,
+  objects?: readonly CatalogEntry[]
 ) {
   const transport = createFakeSignalTransport()
   const h = setup({
@@ -88,6 +99,7 @@ function harness(
     signals: transport,
     ...(server === undefined ? {} : { server }),
     ...(limits === undefined ? {} : { limits }),
+    ...(objects === undefined ? {} : { objects }),
   })
   h.fake.rightsSnapshot = {
     userId: USER,
@@ -121,6 +133,14 @@ const closeBatch = async () => {
 }
 
 const requestsSince = (h: Harness, from: number) => h.fake.requests.slice(from)
+
+/** Рядок у сховищі ядра, не `removed`. */
+const held = (h: Harness, object: string, k: Key) => {
+  const row = coreInternals(h.core)
+    .objects.get(object as `Catalog.${string}`)
+    ?.rows.get(k)
+  return row !== undefined && row.removed === undefined
+}
 
 /** Відкриті на мить виклику читання ключів (запити пачки). */
 const keyReadsSince = (h: Harness, from: number) =>
@@ -666,9 +686,20 @@ describe("forward compatibility and topics", () => {
     ).toBe(1)
   })
 
-  it("ignores a channel that is not a change channel and a change topic outside the subscriptions: 0 requests", async () => {
+  it("ignores a rights or user topic and a change topic outside the subscriptions: 0 requests", async () => {
     const h = await open(keysView(key(1)))
-    h.deliver(`simetra-user:${USER}`, { id: "5", op: "rights" })
+    // Строк сигналу прав був би одразу: тиша нижче — не джитер.
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    // Канали прав, яких ядро не тримає: чужий користувач і скоуп поза знімком.
+    h.deliver(`simetra-user:${OTHER_USER}`, { id: "5", op: "rights" })
+    h.deliver(
+      channelTopic({
+        kind: "rights",
+        scopeKindId: SCOPE_KIND_ID,
+        scope: "00000000-0000-4000-8000-0000000000e1",
+      }),
+      { id: "6" }
+    )
     h.deliver(
       channelTopic({
         kind: "changes",
@@ -680,6 +711,8 @@ describe("forward compatibility and topics", () => {
     )
     h.deliver("not-a-topic", change("create", key(61), 9))
     await closeBatch()
+    await vi.advanceTimersByTimeAsync(RIGHTS_JITTER_MS)
+    await settle()
     expect(requestsSince(h, h.from)).toHaveLength(0)
   })
 })
@@ -1317,6 +1350,415 @@ describe("a stale-client object in a signal batch", () => {
           }
         }
       }
+    }
+  )
+})
+
+describe("signals of the rights channels (Р-B62-7, Р-B62-8)", () => {
+  const scopeRights = channelTopic({
+    kind: "rights",
+    scopeKindId: SCOPE_KIND_ID,
+    scope: S,
+  })
+  const globalRights = channelTopic({
+    kind: "rights",
+    scopeKindId: ZERO_UUID,
+    scope: ZERO_UUID,
+  })
+  const userChannel = channelTopic({ kind: "user", userId: USER })
+  const rightsReads = (h: Harness) => h.fake.rightsLog.length
+  const rightsRequirement = (h: Harness) =>
+    h.inspect
+      .sync()
+      .find((s) => s.target.kind === "service" && s.target.service === "rights")
+      ?.requirements.find((r) => r.kind === "rights-unconfirmed")
+  const advance = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms)
+    await settle()
+  }
+  // Права на S зникли: сервер віддає знімок без скоупу.
+  const revoke = (h: Harness) => {
+    h.fake.rightsSnapshot = {
+      ...h.fake.rightsSnapshot,
+      scopeSets: [],
+      rights: [],
+    }
+    h.fake.rightsVersion = "2".repeat(64)
+  }
+
+  it.each([
+    [0, 0],
+    [0.9999, RIGHTS_JITTER_MS - 1],
+  ])(
+    "random %s: the first rights read comes %s ms after the signal, a requirement and no own timer",
+    async (random, at) => {
+      const h = await open(keysView(key(1)))
+      vi.spyOn(Math, "random").mockReturnValue(random)
+      const before = rightsReads(h)
+      emit(h, { id: "r1" }, scopeRights)
+      await settle()
+      if (at > 0) {
+        await advance(at - 1)
+        expect(rightsReads(h)).toBe(before)
+        await advance(1)
+      }
+      expect(rightsReads(h)).toBe(before + 1)
+      // Лише знімок: рядків сигнал прав не читає.
+      expect(keyReadsSince(h, h.from)).toHaveLength(0)
+    }
+  )
+
+  it("a stream of signals every 500 ms for 10 s: the first rights read is not later than RIGHTS_JITTER_MS after the first signal", async () => {
+    const h = await open(keysView(key(1)))
+    vi.spyOn(Math, "random").mockReturnValue(0.9999)
+    const before = rightsReads(h)
+    let first: number | undefined
+    for (let t = 0; t <= 10_000; t += 500) {
+      emit(h, { id: `s${t}` }, scopeRights)
+      for (let step = 0; step < 500; step += 100) {
+        await advance(100)
+        if (first === undefined && rightsReads(h) > before)
+          first = t + step + 100
+      }
+    }
+    expect(first).toBeDefined()
+    expect(first!).toBeLessThanOrEqual(RIGHTS_JITTER_MS)
+  })
+
+  it("1 000 signals within the window — 1 rights request", async () => {
+    const h = await open(keysView(key(1)))
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    const before = rightsReads(h)
+    for (let i = 0; i < 1000; i++)
+      emit(h, { id: `n${i}` }, i % 2 === 0 ? scopeRights : globalRights)
+    await advance(RIGHTS_JITTER_MS)
+    expect(rightsReads(h)).toBe(before + 1)
+    expect(requestsSince(h, h.from)).toHaveLength(1)
+  })
+
+  it("an unparsable rights message is a signal too", async () => {
+    const h = await open(keysView(key(1)))
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    const before = rightsReads(h)
+    emit(h, "garbage", globalRights)
+    await settle()
+    expect(rightsReads(h)).toBe(before + 1)
+  })
+
+  it("a hidden tab: a scope signal reads the snapshot within RIGHTS_JITTER_MS and hides the rows without resume() (І7)", async () => {
+    // Задача з контрактом прав: знімок без скоупу S її пару забороняє.
+    const h = harness(undefined, [S], undefined, [
+      { ...task, rights: catalogRights() },
+      org,
+    ])
+    seed(h.fake, 1, 1)
+    h.core.view(keysView(key(1))).subscribe(() => {})
+    await settle()
+    expect(h.inspect.rowCount()).toBe(1)
+    h.core.suspend()
+    await settle()
+    vi.spyOn(Math, "random").mockReturnValue(0.9999)
+    const before = rightsReads(h)
+    revoke(h)
+    emit(h, { id: "h1" }, scopeRights)
+    await advance(RIGHTS_JITTER_MS - 2)
+    expect(rightsReads(h)).toBe(before)
+    await advance(1)
+    expect(rightsReads(h)).toBe(before + 1)
+    expect(h.inspect.rowCount()).toBe(0)
+  })
+
+  it("a signal on a visible tab, then hidden inside the window: the read comes within RIGHTS_JITTER_MS without resume()", async () => {
+    const h = harness(undefined, [S], undefined, [
+      { ...task, rights: catalogRights() },
+      org,
+    ])
+    seed(h.fake, 1, 1)
+    h.core.view(keysView(key(1))).subscribe(() => {})
+    await settle()
+    expect(h.inspect.rowCount()).toBe(1)
+    vi.spyOn(Math, "random").mockReturnValue(0.9999)
+    const before = rightsReads(h)
+    revoke(h)
+    emit(h, { id: "v1" }, scopeRights)
+    await settle()
+    // Таймер вимоги поставлено на видимій вкладці; `suspend()` його знімає й
+    // мусить поставити знову — строк допущено й на прихованій.
+    h.core.suspend()
+    await advance(RIGHTS_JITTER_MS - 2)
+    expect(rightsReads(h)).toBe(before)
+    await advance(1)
+    expect(rightsReads(h)).toBe(before + 1)
+    expect(h.inspect.rowCount()).toBe(0)
+  })
+
+  it("a user signal renews the channel tokens exactly once per flight; a scope signal does not", async () => {
+    const h = await open(keysView(key(1)))
+    const refresh = vi.spyOn(h.transport, "refreshTokens")
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    for (let i = 0; i < 3; i++) emit(h, { id: `u${i}` }, userChannel)
+    await advance(RIGHTS_JITTER_MS)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect([...refresh.mock.calls[0]![0]!].sort()).toEqual(
+      [...h.transport.subscribed().keys()].sort()
+    )
+    emit(h, { id: "s1" }, scopeRights)
+    await advance(RIGHTS_JITTER_MS)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    emit(h, { id: "u3" }, userChannel)
+    await advance(RIGHTS_JITTER_MS)
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it("a rights flight already in the air does not take the mark: its tail does", async () => {
+    const h = await open(keysView(key(1)))
+    const refresh = vi.spyOn(h.transport, "refreshTokens")
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    h.fake.holdRights = true
+    h.core.requestRights()
+    await settle()
+    emit(h, { id: "u1" }, userChannel)
+    await advance(10)
+    expect(refresh).not.toHaveBeenCalled()
+    h.fake.releaseRights()
+    await settle()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    h.fake.holdRights = false
+    h.fake.releaseRights()
+    await advance(REJOIN_JITTER_MS)
+  })
+
+  it("the flight that executes the marked requirement takes the mark: its tail does not renew the tokens again", async () => {
+    const h = await open(keysView(key(1)))
+    const refresh = vi.spyOn(h.transport, "refreshTokens")
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    h.fake.holdRights = true
+    emit(h, { id: "u1" }, userChannel)
+    await settle()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    // Сигнал скоупу під час польоту — хвіст без позначки.
+    emit(h, { id: "s1" }, scopeRights)
+    await settle()
+    h.fake.releaseRights()
+    await settle()
+    h.fake.holdRights = false
+    h.fake.releaseRights()
+    await advance(RIGHTS_JITTER_MS)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it("a rights tick on a hidden tab leaves a deferred re-read to resume()", async () => {
+    const h = await open(keysView(key(1)))
+    h.core.suspend()
+    await settle()
+    // Строк перечитування на прихованій вкладці шлюз не допускає: його бере
+    // `resume()`, а не такт знімка прав.
+    h.core.freshness.requestReread([TASK], { jitterMs: 0 })
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    const before = rightsReads(h)
+    emit(h, { id: "t1" }, scopeRights)
+    await advance(10)
+    expect(rightsReads(h)).toBe(before + 1)
+    const from = h.fake.requests.length
+    h.core.resume()
+    await settle()
+    expect(keyReadsSince(h, from).length).toBeGreaterThan(0)
+  })
+
+  it("a rights tick on a hidden tab leaves the retry of a discarded answer to resume()", async () => {
+    const h = await open(keysView(key(1)), 3, undefined, undefined, (fake) => {
+      fake.epoch = EA
+    })
+    // Перемикання на B ставить перечитування виглядів у кінець вікна:
+    // кейс рахує лише повтор відкинутої відповіді.
+    vi.spyOn(Math, "random").mockReturnValue(0.99)
+    h.fake.epoch = EB
+    await h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    // Відповідь покинутої епохи A відкинуто: повтор — строк після паузи.
+    h.fake.epoch = EA
+    await h.core.revalidate(TASK, { visibleOnly: false })
+    await settle()
+    h.core.suspend()
+    await settle()
+    h.fake.epoch = EB
+    // Пауза повтору (100 мс) минула: строк настав, але шлюз прихованої
+    // вкладки його не допускає.
+    await advance(200)
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    const before = rightsReads(h)
+    emit(h, { id: "t2" }, scopeRights)
+    await advance(10)
+    expect(rightsReads(h)).toBe(before + 1)
+    const from = h.fake.requests.length
+    h.core.resume()
+    await settle()
+    expect(keyReadsSince(h, from).length).toBeGreaterThan(0)
+  })
+
+  it("an auth refusal of a scope rights channel purges the pairs of the scope and reads the snapshot without jitter", async () => {
+    const h = await open(keysView(key(1)))
+    vi.spyOn(Math, "random").mockReturnValue(0.9999)
+    const before = rightsReads(h)
+    expect(h.inspect.rowCount()).toBe(1)
+    h.transport.fail({ kind: "auth", channel: scopeRights })
+    await settle()
+    expect(h.inspect.rowCount()).toBe(0)
+    expect(rightsReads(h)).toBe(before + 1)
+    expect(h.transport.subscribed().has(scopeRights)).toBe(false)
+  })
+
+  it("an auth refusal of a scope rights channel purges exactly that scope of every object of its kind: the root without a change channel too, not another scope, not another kind", async () => {
+    const OTHER_KIND = "00000000-0000-4000-8000-0000000000c9"
+    const OTHER = "Catalog.Other"
+    const other: CatalogEntry = {
+      ...task,
+      id: "00000000-0000-4000-8000-0000000000d9",
+      name: "Other",
+      kindLabel: "other",
+      table: { schema: "public", name: "other" },
+      scopeKindId: OTHER_KIND,
+      tabularSections: [],
+    }
+    // Корінь без сигналу змін: каналу змін у нього немає, рядки тримає
+    // власний вигляд.
+    const quietRoot: CatalogEntry = { ...org, signal: false }
+    const h = harness(undefined, [S, S2], undefined, [task, quietRoot, other])
+    // Той самий UUID скоупу S і в іншому виді: фільтр за видом обов'язковий.
+    h.fake.rightsSnapshot = {
+      ...h.fake.rightsSnapshot,
+      scopeSets: [
+        { scopeKind: SCOPE_KIND_ID, scope: S },
+        { scopeKind: SCOPE_KIND_ID, scope: S2 },
+        { scopeKind: OTHER_KIND, scope: S },
+      ],
+    }
+    h.fake.epoch = "a".repeat(64)
+    h.fake.insert(ORG, { ref: S })
+    h.fake.insert(ORG, { ref: S2 })
+    h.fake.insert(TASK, taskValues(1, { status: null, subject: null }))
+    h.fake.insert(TASK, taskValues(2, { org: S2, status: null, subject: null }))
+    h.fake.insert(OTHER, taskValues(3, { status: null, subject: null }))
+    h.core.view(keysView(key(1), key(2))).subscribe(() => {})
+    h.core
+      .view({ kind: "keys", object: ORG, keys: [S, S2] })
+      .subscribe(() => {})
+    h.core
+      .view({ kind: "keys", object: OTHER, keys: [key(3)] })
+      .subscribe(() => {})
+    await settle()
+    const rows = () => ({
+      task: [key(1), key(2)].filter((k) => held(h, TASK, k)),
+      org: [S, S2].filter((k) => held(h, ORG, k)),
+      other: [key(3)].filter((k) => held(h, OTHER, k)),
+    })
+    expect(rows()).toEqual({
+      task: [key(1), key(2)],
+      org: [S, S2],
+      other: [key(3)],
+    })
+    expect(
+      [...h.transport.subscribed().keys()].some((c) => c.endsWith(org.id))
+    ).toBe(false)
+    h.transport.fail({ kind: "auth", channel: scopeRights })
+    await settle()
+    expect(rows()).toEqual({ task: [key(2)], org: [S2], other: [key(3)] })
+  })
+
+  it("a hidden tab hidden longer than I: a rights signal sends the rights part only", async () => {
+    const h = await open(keysView(key(1)))
+    h.core.suspend()
+    await settle()
+    const hidden = h.fake.requests.length
+    await advance(2 * 60_000)
+    // Вкладка в спокої: за 2 × I — жодного запиту.
+    expect(requestsSince(h, hidden)).toHaveLength(0)
+    const from = h.fake.requests.length
+    const before = rightsReads(h)
+    const tickAt = h.core.freshness.lastTickAt()
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    emit(h, { id: "late-hidden" }, scopeRights)
+    await advance(RIGHTS_JITTER_MS)
+    expect(rightsReads(h)).toBe(before + 1)
+    expect(requestsSince(h, from)).toEqual([1])
+    expect(keyReadsSince(h, from)).toHaveLength(0)
+    // Такт, що прочитав лише знімок, виглядів не брав: `lastTickAt` стоїть.
+    expect(h.core.freshness.lastTickAt()).toBe(tickAt)
+  })
+
+  it.each([
+    ["the user channel", userChannel],
+    ["the global rights channel", globalRights],
+  ])(
+    "an auth refusal of %s asks for the version and the snapshot at once and purges nothing",
+    async (_, refused) => {
+      const h = await open(keysView(key(1)))
+      vi.spyOn(Math, "random").mockReturnValue(0.9999)
+      const before = rightsReads(h)
+      h.transport.fail({ kind: "auth", channel: refused })
+      await settle()
+      expect(rightsReads(h)).toBe(before + 1)
+      expect(requestsSince(h, h.from)).toEqual([2])
+      expect(h.inspect.rowCount()).toBe(1)
+    }
+  )
+
+  it("the first join of a rights channel joins the wave: version and snapshot after the jitter, no row read", async () => {
+    const h = await open(keysView(key(1)))
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    const before = rightsReads(h)
+    h.transport.join(scopeRights, false)
+    await advance(REJOIN_JITTER_MS)
+    expect(rightsReads(h)).toBe(before + 1)
+    expect(requestsSince(h, h.from)).toEqual([2])
+    expect(keyReadsSince(h, h.from)).toHaveLength(0)
+  })
+
+  it("a rejoin of a rights channel without recovered on a hidden tab: the snapshot is read within RIGHTS_JITTER_MS, without resume()", async () => {
+    const h = await open(keysView(key(1)))
+    h.transport.join(scopeRights, false)
+    await advance(REJOIN_JITTER_MS)
+    h.core.suspend()
+    await settle()
+    vi.spyOn(Math, "random").mockReturnValue(0.9999)
+    const before = rightsReads(h)
+    const from = h.fake.requests.length
+    h.transport.join(scopeRights, false)
+    await advance(RIGHTS_JITTER_MS - 2)
+    expect(rightsReads(h)).toBe(before)
+    await advance(1)
+    expect(rightsReads(h)).toBe(before + 1)
+    expect(requestsSince(h, from)).toEqual([1])
+  })
+
+  it("a rejoin of a rights channel with recovered and a transport gap set nothing: 0 requests", async () => {
+    const h = await open(keysView(key(1)))
+    h.transport.join(scopeRights, false)
+    await advance(REJOIN_JITTER_MS)
+    vi.spyOn(Math, "random").mockReturnValue(0)
+    const from = h.fake.requests.length
+    h.transport.fail({ kind: "transport", channel: scopeRights })
+    h.transport.join(scopeRights, true)
+    await advance(RIGHTS_JITTER_MS)
+    expect(requestsSince(h, from)).toHaveLength(0)
+  })
+
+  it.each(["disposed", "session-changed"] as const)(
+    "after close (%s) a late rights or user signal writes nothing: no request, no token renewal, no requirement, the epoch unchanged (І8)",
+    async (reason) => {
+      const h = await open(keysView(key(1)))
+      const refresh = vi.spyOn(h.transport, "refreshTokens")
+      vi.spyOn(Math, "random").mockReturnValue(0)
+      h.core.close(reason)
+      const epoch = coreInternals(h.core).epochs.now()
+      h.deliver(userChannel, { id: "late1" })
+      h.deliver(scopeRights, { id: "late2" })
+      expect(coreInternals(h.core).epochs.now()).toBe(epoch)
+      expect(rightsRequirement(h)).toBeUndefined()
+      await advance(RIGHTS_JITTER_MS)
+      expect(requestsSince(h, h.from)).toHaveLength(0)
+      expect(refresh).not.toHaveBeenCalled()
+      expect(coreInternals(h.core).epochs.now()).toBe(epoch)
     }
   )
 })

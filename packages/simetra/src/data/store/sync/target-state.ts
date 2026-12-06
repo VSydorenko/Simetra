@@ -84,11 +84,17 @@ export interface OwnerHeaderRequirement extends RequirementBase {
 
 /**
  * Знімок прав не підтверджено з `since` (§5.2): осів `create` кореня виду
- * скоупу (П4-B §9.3). Вимога запису: має `due` і `attempt`.
+ * скоупу (П4-B §9.3), прийшов сигнал прав чи відмова каналу прав. Має `due`
+ * і `attempt`.
  */
 export interface RightsRequirement extends RequirementBase {
   readonly kind: "rights-unconfirmed"
   readonly attempt: number
+  /**
+   * Сигнал каналу користувача (Р-B62-8): старт польоту `rights`, що виконує
+   * вимогу, поновлює токени каналів і знімає позначку ({@link takeRefresh}).
+   */
+  readonly refreshTokens?: true
 }
 
 export type Requirement =
@@ -761,8 +767,23 @@ export function addRequirement(
     } else if (stands.kind === "composition-unconfirmed") {
       merged = { ...stands, since }
     } else if (stands.kind === "rights-unconfirmed") {
-      // Нове осідання кореня — нова вимога запису: свій строк і повний бюджет.
-      merged = { ...requirement, since }
+      // Нова постановка — повний бюджет нової, а строк — раніший із двох:
+      // під потоком сигналів прав строк нової вимоги відсував би читання
+      // знімка (Р-B62-7). Осідання кореня має `due = now`, тож бере його.
+      const dues = [stands.due, requirement.due].filter(
+        (due): due is number => due !== undefined
+      )
+      // Позначка поновлення токенів не губиться злиттям: її знімає лише старт
+      // польоту, що її виконує.
+      const refresh =
+        stands.refreshTokens === true ||
+        (requirement as RightsRequirement).refreshTokens === true
+      merged = {
+        ...requirement,
+        since,
+        due: dues.length === 0 ? undefined : Math.min(...dues),
+        ...(refresh ? { refreshTokens: true as const } : {}),
+      }
     }
   }
   return withRevision(state, {
@@ -771,6 +792,25 @@ export function addRequirement(
       ...state.requirements.filter((r) => r.kind !== requirement.kind),
       merged,
     ],
+  })
+}
+
+/**
+ * Старт польоту `rights` узяв позначку поновлення токенів вимоги знімка
+ * (Р-B62-8): вимога лишається, позначки немає. Без позначки — той самий запис.
+ */
+export function takeRefresh(state: TargetState): TargetState {
+  const stands = requirementOf(state, "rights-unconfirmed")
+  if (stands?.refreshTokens !== true) return state
+  const taken: RightsRequirement = {
+    kind: stands.kind,
+    since: stands.since,
+    due: stands.due,
+    attempt: stands.attempt,
+  }
+  return withRevision(state, {
+    ...state,
+    requirements: state.requirements.map((r) => (r === stands ? taken : r)),
   })
 }
 

@@ -590,6 +590,16 @@ describe("scheduler: the seam of the rights block (B5b)", () => {
     expect(readsAt(h) - base).toBeGreaterThanOrEqual(2)
   })
 
+  it("a hidden tab sets no timer for a due the admission table defers there: requestReread (a requirement) and the interval", async () => {
+    const h = await threeObjects()
+    h.core.suspend()
+    await settle()
+    expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
+    h.core.freshness.requestReread([TASK, ORG], { jitterMs: 1_000 })
+    await settle()
+    expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
+  })
+
   it("requestReread spreads the due time over [0, jitterMs): nothing before it, 1 read at it", async () => {
     const h = await threeObjects()
     vi.spyOn(Math, "random").mockReturnValue(0.5)
@@ -664,7 +674,6 @@ describe("scheduler: a synchronous failure of the tick", () => {
     let ticks = 0
     const scheduler = createScheduler({
       now: () => Date.now(),
-      visible: () => true,
       closed: () => false,
       dueAt: () => (ticks < 2 ? Date.now() + 10 : undefined),
       tick() {
