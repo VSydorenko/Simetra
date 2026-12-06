@@ -14,9 +14,8 @@ afterEach(cleanup)
 
 describe("entityListRoute", () => {
   it("preloads the very view the host subscribes to", async () => {
-    const { app, runtime, core, holder } = harness()
+    const { app, runtime, events, holder } = harness()
     const preload = vi.spyOn(runtime, "preload")
-    const view = vi.spyOn(core, "view")
     const entity = app.object(task)
     const { router, element } = memoryRouter({
       app,
@@ -25,20 +24,22 @@ describe("entityListRoute", () => {
       routes: (root) => [route(root, "/tasks", entityListRoute(entity))],
     })
     await router.load()
+    // Читання, яке зробив loader: хост після нього нового читання не шле.
+    const loaded = events.viewRequests(TASK).length
     render(element)
     await flush()
 
     expect(preload).toHaveBeenCalledTimes(1)
     const preloaded = preload.mock.calls[0]![0]
     expect(preloaded).toMatchObject({ kind: "window", object: TASK })
-    // Один `spec`: хост просить те саме, що loader уже втримав.
-    expect(view.mock.calls.map((call) => call[0])).toContainEqual(preloaded)
+    // Один `spec`: хост бере те саме, що loader уже втримав, — читань сервера не більшає.
+    expect(loaded).toBeGreaterThan(0)
+    expect(events.viewRequests(TASK)).toHaveLength(loaded)
   })
 
   it("passes the options to the loader and to the host alike", async () => {
-    const { app, runtime, core, holder } = harness()
+    const { app, runtime, events, holder } = harness()
     const preload = vi.spyOn(runtime, "preload")
-    const view = vi.spyOn(core, "view")
     const options = {
       orderBy: [{ attribute: "title", direction: "desc" as const }],
       include: [],
@@ -52,11 +53,13 @@ describe("entityListRoute", () => {
       ],
     })
     await router.load()
+    const loaded = events.viewRequests(TASK).length
     render(element)
     await flush()
     const preloaded = preload.mock.calls[0]![0]
     expect(preloaded).toMatchObject({ orderBy: options.orderBy })
-    expect(view.mock.calls.map((call) => call[0])).toContainEqual(preloaded)
+    expect(loaded).toBeGreaterThan(0)
+    expect(events.viewRequests(TASK)).toHaveLength(loaded)
   })
 
   it("does not preload without a runtime in the context", async () => {
@@ -105,9 +108,8 @@ describe("entityListRoute", () => {
 
 describe("entityCardRoute", () => {
   it("preloads the very card and section views the host subscribes to", async () => {
-    const { app, runtime, core, holder } = harness()
+    const { app, runtime, events, holder } = harness()
     const preload = vi.spyOn(runtime, "preload")
-    const view = vi.spyOn(core, "view")
     const { router, element } = memoryRouter({
       app,
       data: holder,
@@ -117,6 +119,7 @@ describe("entityCardRoute", () => {
       ],
     })
     await router.load()
+    const loaded = events.viewRequests(TASK).length
     const { container } = render(element)
     await flush()
 
@@ -125,8 +128,9 @@ describe("entityCardRoute", () => {
       { kind: "card", object: TASK, key: key(2) },
       { kind: "section", object: TASK, owner: key(2), section: "lines" },
     ])
-    const viewed = view.mock.calls.map((call) => call[0])
-    for (const spec of preloaded) expect(viewed).toContainEqual(spec)
+    // Картка й ТЧ хоста — ті самі вигляди, що втримав loader: нових читань немає.
+    expect(loaded).toBeGreaterThan(0)
+    expect(events.viewRequests(TASK)).toHaveLength(loaded)
     // Хост узяв `id` з параметрів шляху.
     const card = container.querySelector('[data-region="card"]')
     expect(card?.getAttribute("data-key")).toBe(key(2))

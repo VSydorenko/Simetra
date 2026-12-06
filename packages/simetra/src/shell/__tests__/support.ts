@@ -11,13 +11,13 @@ import { createElement, type ReactElement } from "react"
 import { DataRuntimeProvider } from "simetra/data/react"
 import type { ClientCatalog } from "simetra/model"
 import { NavigationProvider } from "simetra/ui"
-import { runtimeHandleOf } from "../../data/runtime/handle"
 import {
   createRuntimeHolder,
   type RuntimeHolder,
 } from "../../data/runtime/holder"
 import { OBJECTS, seed } from "../../data/store/__tests__/core-support"
 import { createFakeSource } from "../../data/store/testing/fake-source"
+import { serverEvents } from "../../data/store/testing/server-events"
 import {
   createTestRuntime,
   testCatalog,
@@ -42,7 +42,7 @@ export function harness() {
     app,
     fake,
     runtime,
-    core: runtimeHandleOf(runtime).core,
+    events: serverEvents(runtime),
     holder: createRuntimeHolder(runtime),
   }
 }
