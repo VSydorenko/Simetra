@@ -318,6 +318,8 @@ export interface WriteModelDeps {
   readonly limiterFree: () => boolean
   /** The stored slot of the task key is `removed`. */
   readonly removed: (key: Key) => boolean
+  /** The task object is marked stale-client: the core sends no more reads of it (§10). */
+  readonly staleClient: () => boolean
 }
 
 export function createWriteModel(deps: WriteModelDeps) {
@@ -500,7 +502,9 @@ export function createWriteModel(deps: WriteModelDeps) {
    * the limiter holds nothing back, or the limit passed; no read with a free
    * limiter — the core did not re-read a key without an owner); `pending` —
    * it surely still holds the key (an owner view, no such read answered, the
-   * limit not passed); `unsure` — another read by the key may be it.
+   * limit not passed); `unsure` — another read by the key may be it, or the
+   * object is marked stale-client: the core sends no more reads of it (§10),
+   * so the re-read may settle with a local refusal the fake never sees.
    * `record` — the model remembers `closed` (a peek of the composition check
    * does not, so it does not move the moment Ж4 judges).
    */
@@ -519,7 +523,9 @@ export function createWriteModel(deps: WriteModelDeps) {
       if (record) r.closed = true
       return "closed"
     }
-    return r.owned && !reads.some((answered) => answered) ? "pending" : "unsure"
+    return r.owned && !deps.staleClient() && !reads.some((answered) => answered)
+      ? "pending"
+      : "unsure"
   }
 
   /**

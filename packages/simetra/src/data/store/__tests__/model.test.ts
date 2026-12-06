@@ -2721,6 +2721,7 @@ async function runModelOn(
     },
     limiterFree: () => fake.inFlight < DEFAULT_CORE_LIMITS.readParallel,
     removed: (key) => objectOf(TASK).rows.get(key)?.removed !== undefined,
+    staleClient: () => staled.has(TASK),
   })
   /** Binds the `run`s that arrived to the calls of the write profile. */
   const bindRuns = () => {
@@ -6591,6 +6592,33 @@ describe("the time budget of a property", () => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
+  // Ж4, знайдено пошуком задачі 15 (сид 1, прогін 617): позначка
+  // stale-client лягла, поки перечитування підтвердження відмови чекало
+  // обмежувача читань. Ядро більше не шле читань застарілого об'єкта (§10):
+  // перечитування осідає локальною відмовою без запиту, і наступник черги
+  // стартує. Модель вважала перечитування певним (`pending`), бо фейк
+  // жодного читання ключа не бачив.
+  it("a confirming re-read of a stale-client object does not hold the key queue by the model", async () => {
+    const steps: Step[] = [
+      { t: "rights", what: "lose", object: 0, scope: 0 },
+      { t: "update", k: 0, lazy: false, base: 0 },
+      { t: "cancelAhead", pick: 0 },
+      { t: "write", k: 2, lazy: false, base: 0, based: false, same: false },
+      { t: "sub", v: 6 },
+      { t: "onMutation", pick: 0, what: "purge" },
+      { t: "answer", pick: 2, how: "missing", at: 1 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "cancelAhead", pick: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "stale", org: false },
+    ]
+    await modelRun(
+      runModel(steps, true, "full", [], true, true, true, REVALIDATE_MS, true, {
+        beforeWrite: false,
+      })
+    )
+  })
+
   // Задача 15 плану, спрямований прогін (§6.5 «Суд власного запису»):
   // відмова `unknown` ключа чекає користувача, поки наступники черги
   // осідають `ok` із заголовком, якого фільтр вигляду 6 не приймає. Рядок
