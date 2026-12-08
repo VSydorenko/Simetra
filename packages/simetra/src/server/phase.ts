@@ -1,6 +1,7 @@
 import {
   BATCH_MAX,
   COMMAND_SETTING,
+  NUMBER_PREFIX_SETTING,
   LIMIT_REASONS,
   OPERATION_EVENTS,
   batchSchema,
@@ -34,6 +35,7 @@ import {
   operationRefusalPath,
 } from "./read"
 import type { Statement, Transaction } from "./transaction"
+import { checkNumberPrefix } from "./number-prefix"
 import { encodeItem } from "./values"
 import { invitationSecretHash, newInvitationSecret } from "./invitation-secret"
 
@@ -466,19 +468,30 @@ function callOf(
   }
 }
 
-const CONTEXT_TEXT = `SELECT pg_catalog.set_config(${literal(COMMAND_SETTING)}, $1, true)`
+// Обидва налаштування — одним оператором, і префікс без ключа в чернетці — це
+// порожній рядок, а не відсутність: інакше префікс однієї фази пережив би її в
+// транзакції пакета й дістався б номеру наступної фази.
+const CONTEXT_TEXT = `SELECT pg_catalog.set_config(${literal(COMMAND_SETTING)}, $1, true), pg_catalog.set_config(${literal(NUMBER_PREFIX_SETTING)}, $2, true)`
 
-/** Оператор контексту команди фази (Рт5): той самий перед перевіркою ТЧ і ядром. */
+/**
+ * Оператор контексту команди фази (Рт5): той самий перед перевіркою ТЧ і
+ * ядром. `numberPrefix` — з чернетки фази; де чернетки ще немає, префікс
+ * порожній.
+ */
 function contextOf(
   { object, target }: Target,
-  op: PreparedOperation
+  op: PreparedOperation,
+  numberPrefix = ""
 ): Statement {
   const context: CommandContext = {
     action: target.context,
     object: object.kindLabel,
     root: op.id,
   }
-  return { text: CONTEXT_TEXT, params: [JSON.stringify(context)] }
+  return {
+    text: CONTEXT_TEXT,
+    params: [JSON.stringify(context), numberPrefix],
+  }
 }
 
 const tableOf = ({ schema, name }: { schema: string; name: string }) =>
@@ -577,17 +590,26 @@ async function checkTabularRows(
  */
 function checkDraft(
   tx: Transaction,
+  object: RuntimeObject,
   op: Operation,
   draft: unknown,
   refusal: (key: string) => CommandError
 ): Draft<object> {
   // Чернетка переходу публікації, як і позначки, порожня.
-  const keys =
+  const keys: string[] =
     op.action === "markDeletion" ||
     op.action === "publish" ||
     op.action === "unpublish"
       ? []
       : ["values", "tabularSections"]
+  // Префікс приймає лише запис об'єкта з нумерацією; на іншому об'єкті ключ —
+  // така сама структурна відмова, як невідомий (гучно, а не тихо ігнорується).
+  if (
+    (op.action === "create" || op.action === "update") &&
+    object.numbering !== undefined
+  ) {
+    keys.push("numberPrefix")
+  }
   let bad: string | undefined
   try {
     if (!isPlainObject(draft)) {
@@ -602,7 +624,16 @@ function checkDraft(
     tx.abort({ code: "command.internal" })
   }
   if (bad !== undefined) tx.abort(refusal(bad))
-  return draft as Draft<object>
+  const checked = draft as Draft<object>
+  if (checked.numberPrefix !== undefined) {
+    // Не рядок — дефект хука того самого роду, що й чужий ключ.
+    if (typeof checked.numberPrefix !== "string") {
+      tx.abort(refusal("numberPrefix"))
+    }
+    const refused = checkNumberPrefix(object, checked.numberPrefix)
+    if (refused !== undefined) tx.abort(withObject(refused, object))
+  }
+  return checked
 }
 
 /** Фаза `ctx.run`: той самий вхід, що й у команди, — копія й перевірка. */
@@ -660,7 +691,7 @@ async function beforeWrite(
   // Ключ поза чернеткою членства — дефект `creatorMember` операції кореня:
   // і шлях, і `object` — її, а не довідника членства. `id` чернетки — ключ
   // запису, тож у шляху — `keyName` (спека П4-B §4.0).
-  return checkDraft(tx, phase.op, returned, (key) =>
+  return checkDraft(tx, phase.object, phase.op, returned, (key) =>
     root === undefined
       ? withObject(
           invalid(key === "id" ? phase.object.keyName : key, "structural"),
@@ -707,7 +738,15 @@ export async function runPhase(
   const draft = await beforeWrite(tx, phase, module, draftOf(op))
   const call = callOf(found, op, draft, module?.beforeWrite === undefined)
   if ("error" in call) tx.abort(call.error)
-  const { text, merged } = await callCore(tx, found, op, call, object.signal)
+  const { text, merged } = await callCore(
+    tx,
+    found,
+    op,
+    call,
+    object.signal,
+    undefined,
+    draft.numberPrefix
+  )
   const row = decodeCoreRow(tx, object, () => JSON.parse(text) as unknown)
   if (merged) await tx.invalidate(object, row.scope, writePhase(object, op))
   recordChange(tx, object, op, row)
@@ -795,7 +834,8 @@ async function runRootPhase(
     op,
     call,
     phaseSignals(object, membership),
-    membership
+    membership,
+    draft.numberPrefix
   )
   let result: unknown
   const rootRow = decodeCoreRow(tx, object, () => {
@@ -911,13 +951,17 @@ async function callCore(
   op: PreparedOperation,
   call: Statement,
   signals: boolean,
-  membership?: RuntimeObject
+  membership?: RuntimeObject,
+  numberPrefix?: string
 ): Promise<{ text: string; merged: boolean }> {
   const phase: ErrorPhase = {
     ...writePhase(object, op),
     ...(membership === undefined ? {} : { membership }),
   }
-  const core = tx.enqueue([contextOf({ object, target }, op), call], phase)
+  const core = tx.enqueue(
+    [contextOf({ object, target }, op, numberPrefix), call],
+    phase
+  )
   // Лік — одразу за постановкою ядра в чергу, без `await` між ними.
   const { merged, switched } = tx.signalPhase(signals, phase)
   const { rows } = await core
