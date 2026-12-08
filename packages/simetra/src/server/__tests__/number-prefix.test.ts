@@ -37,11 +37,14 @@ describe("checkNumberPrefix", () => {
     }
   )
 
-  it("refuses a prefix longer than the number, counting code points", () => {
+  it("refuses a prefix not shorter than the number, counting code points", () => {
+    // Число — дев'ять символів: префікс мусить лишити місце хоч для цифри.
     expect(checkNumberPrefix(numbered(), "ABCDEFGHI-")).toEqual(REFUSED)
-    expect(checkNumberPrefix(numbered(), "ABCDEFGH-")).toBeUndefined()
-    // дев'ять кодових точок у вісімнадцяти одиницях UTF-16
-    expect(checkNumberPrefix(numbered(), "😀".repeat(8) + "-")).toBeUndefined()
+    expect(checkNumberPrefix(numbered(), "ABCDEFGH-")).toEqual(REFUSED)
+    expect(checkNumberPrefix(numbered(), "ABCDEFG-")).toBeUndefined()
+    // вісім кодових точок у п'ятнадцяти одиницях UTF-16
+    expect(checkNumberPrefix(numbered(), "😀".repeat(7) + "-")).toBeUndefined()
+    expect(checkNumberPrefix(numbered(), "😀".repeat(8) + "-")).toEqual(REFUSED)
   })
 
   it.each(["Integer", "BigInt"] as const)(

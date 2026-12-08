@@ -92,7 +92,7 @@ const K = `'${ORG_KIND_ID}'::uuid`
 const ROLE = `'${TENANT_OWNER_ID}'::uuid`
 const ME = "(SELECT simetra.current_user_id())"
 const context = (action: string, object: string, root: string) =>
-  `SELECT set_config('simetra.command', jsonb_build_object('action', '${action}', 'object', '${object}', 'root', ${root})::text, true)`
+  `SELECT set_config('simetra.command', jsonb_build_object('action', '${action}', 'object', '${object}', 'root', ${root})::text, true), set_config('simetra.number_prefix', '', true)`
 
 /** Очікуване тіло функції гранту виду `org`; `holders` — лише з `fullAccess`. */
 function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
@@ -148,6 +148,12 @@ function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
     ],
     ["refuse"],
     ["assign", "v_context := current_setting('simetra.command', true)"],
+    // префікс кореня скидається з кожним перемиканням контексту й
+    // повертається разом із контекстом кореня
+    [
+      "assign",
+      "v_prefix := coalesce(current_setting('simetra.number_prefix', true), '')",
+    ],
     ["perform", context("create", "org_member", "p_member_id")],
     [
       "assign",
@@ -194,7 +200,10 @@ function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
       `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES (v_assignment, p_root, p_member_id, ${ROLE})`,
     ],
     // (9) контекст кореня
-    ["perform", "SELECT set_config('simetra.command', v_context, true)"],
+    [
+      "perform",
+      "SELECT set_config('simetra.command', v_context, true), set_config('simetra.number_prefix', v_prefix, true)",
+    ],
   ]
 }
 

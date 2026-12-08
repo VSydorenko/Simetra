@@ -3220,6 +3220,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Використайте рядкову форму publicRead або винесіть опубліковані рядки в довідник.",
     },
   },
+  "rights.public-read-published-immutable": {
+    en: (p) =>
+      `publicRead with published on "${p.object}" is not allowed for this kind: the publish and unpublish actions would change the header of an immutable (posted) object`,
+    uk: (p) =>
+      `publicRead з published на "${p.object}" не дозволено для цього виду: дії publish і unpublish змінювали б шапку незмінного (проведеного) об'єкта`,
+    hint: {
+      en: "Use the string form of publicRead, or move the published rows to a catalog.",
+      uk: "Використайте рядкову форму publicRead або винесіть опубліковані рядки в довідник.",
+    },
+  },
   "rights.public-read-published-rights": {
     en: (p) =>
       `publicRead with published on "${p.object}" needs the rights functions of the project: a draft row is shown by the rights, not by the condition`,

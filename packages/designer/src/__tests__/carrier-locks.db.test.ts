@@ -116,7 +116,7 @@ describe("carrier copy locks", () => {
       expect(
         await errorCode(
           second.query(
-            `INSERT INTO public.${CHECKLIST_TABLE} (org_id, parent_id, line_number) VALUES ($1, $2, 2)`,
+            `INSERT INTO public.${CHECKLIST_TABLE} (id, org_id, parent_id, line_number) VALUES (gen_random_uuid(), $1, $2, 2)`,
             [ids.org, ids.task]
           )
         )

@@ -216,15 +216,16 @@ describe("deploy the desired state to the stack database", () => {
            INSERT INTO app.item (id, org_id) VALUES (gen_random_uuid(), $1)
            RETURNING id
          ), sale AS (
-           INSERT INTO app.sale (org_id, date)
-           VALUES ($1, '2026-03-10 12:00:00+00') RETURNING id
+           INSERT INTO app.sale (id, org_id, date)
+           VALUES (gen_random_uuid(), $1, '2026-03-10 12:00:00+00') RETURNING id
          )
          SELECT item.id AS item, sale.id AS sale FROM item, sale`,
         [org]
       )
       await client.query(
-        `INSERT INTO app.sale_goods (org_id, parent_id, line_number, item_id, qty)
-         VALUES ($1, $2, 2, $3, 5), ($1, $2, 1, $3, 3)`,
+        `INSERT INTO app.sale_goods (id, org_id, parent_id, line_number, item_id, qty)
+         VALUES (gen_random_uuid(), $1, $2, 2, $3, 5),
+                (gen_random_uuid(), $1, $2, 1, $3, 3)`,
         [org, ids!.sale, ids!.item]
       )
       const { rows } = await client.query(

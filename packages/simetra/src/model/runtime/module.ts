@@ -12,8 +12,10 @@ export interface Draft<E> {
   /** Whole section arrays of the operation; `deleteIds` is not part of the draft. */
   tabularSections?: Record<string, Record<string, unknown>[]>
   /**
-   * Prefix of the automatic number of the root row of the phase. The type
-   * only: `checkDraft` does not accept the key until the document block.
+   * Prefix of the automatic number of the root row of the phase. Accepted
+   * only in the draft of `create`/`update` of an object with `numbering`;
+   * on any other object the key is refused like an unknown one. An invalid
+   * prefix is refused with `command.invalid` `reason: "number-prefix"`.
    */
   numberPrefix?: string
 }
