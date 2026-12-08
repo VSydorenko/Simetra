@@ -337,11 +337,17 @@ function renderBody(
   )
   const alias = (index: number, slot: Slot) =>
     valueAlias(slots.findIndex((s) => s.index === index && s.slot === slot))
+  // Нуль слоту, якого гілка не дає, — типу ресурсу: гілки `UNION ALL` тих
+  // самих типів Postgres розгортає в один `Append` (`is_simple_union_all`),
+  // а голий `0` (`integer`) поруч із `numeric` цьому завадив би.
+  const zeroOf = (index: number) =>
+    `0::${measured.find((m) => m.index === index)!.column.type}`
   const renderArm = (arm: Arm) => {
     const list = [
       ...arm.key.map((value, i) => `${value} AS ${keyAlias(i)}`),
       ...slots.map(
-        (s, i) => `${arm.values[s.slot]?.(s.index) ?? "0"} AS ${valueAlias(i)}`
+        (s, i) =>
+          `${arm.values[s.slot]?.(s.index) ?? zeroOf(s.index)} AS ${valueAlias(i)}`
       ),
     ]
     const where =
