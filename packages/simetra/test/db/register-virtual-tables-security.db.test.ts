@@ -12,7 +12,13 @@ import {
   policyDomain,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
-import { claimsFor, queryAs, testRoleName, withRollback } from "./connection"
+import {
+  asRole,
+  claimsFor,
+  queryAs,
+  testRoleName,
+  withRollback,
+} from "./connection"
 import { type PlanNode, planNodes } from "./explain-plan"
 import { testProvider } from "./profile"
 import { type Row, deploy, organization } from "./register-totals.support"
@@ -42,7 +48,7 @@ import {
 
 /**
  * Безпека, інлайнинг і інтерфейс К3 віртуальних таблиць регістрів
- * накопичення К5a (спека «Регістри» §5.2, §5.5; інваріанти І1–І4, Ш-1):
+ * накопичення К5a (спека «Регістри» §5.2, §5.5; інваріанти І1–І4, Ш-1, Ш-2):
  * DB, бо доказ — що Postgres сам робить з функцією: чи інлайнить її, під чиїм
  * RLS читає три таблиці, за яким шляхом розв'язує імена тіла й які індекси
  * бере в загальному плані. Оракул — пряма сума рухів
@@ -509,6 +515,25 @@ function scans(
   return found
 }
 
+/**
+ * `fn` від ролі запиту з `sub` користувача в точці збереження: кілька
+ * операторів (`PREPARE`, `EXPLAIN EXECUTE`) під однією роллю; відкат точки
+ * повертає власника.
+ */
+async function asUser<T>(
+  client: pg.Client,
+  user: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  await client.query("SAVEPOINT as_user")
+  try {
+    await asRole(client, "user", claimsFor("user", user))
+    return await fn()
+  } finally {
+    await client.query("ROLLBACK TO SAVEPOINT as_user")
+  }
+}
+
 const literal = (client: pg.Client, value: string) =>
   client.escapeLiteral(value)
 
@@ -624,6 +649,116 @@ describe("register virtual tables: Ш-1 the K3 path narrows by key code through 
         .sort((a, b) => (a.name < b.name ? -1 : 1))
       expect(expected).toHaveLength(3)
       expect(rows).toEqual(expected)
+    })
+  }, 300_000)
+})
+
+describe("register virtual tables: Ш-2 a reader under RLS narrows by dimensions", () => {
+  // Мутації: умова виміру через функцію, що не leakproof (`::text`); гілка
+  // проєктує колонку ключа виразом (`COALESCE`).
+  it("totals and turnovers take the dimension into the index condition in a generic plan, the tail in a custom plan; narrowing by key code stays a filter", async () => {
+    await withRollback(async (client) => {
+      await deployRights(client, await rightsModel())
+      await client.query(
+        `INSERT INTO public.organization (id) SELECT gen_random_uuid() FROM generate_series(1, 200)`
+      )
+      await client.query(
+        `INSERT INTO public.region (id, org_id) SELECT gen_random_uuid(), o.id FROM public.organization o, generate_series(1, 100)`
+      )
+      // 200 тенантів × 100 регіонів × 12 місяців × 2 рухи (обсяг плану).
+      await client.query(
+        `INSERT INTO public.${HOURS_TABLES.movements} (org_id, period, recorder_type, recorder_id, line_number, active, movement_type, region_id, hours)
+         SELECT r.org_id, make_timestamptz(2026, m, 10 + 5 * h, 12, 0, 0, 'UTC'), 'doc', r.id, (m - 1) * 2 + h + 1, true,
+                CASE WHEN h = 0 THEN 'Receipt' ELSE 'Expense' END, r.id, CASE WHEN h = 0 THEN 3 ELSE 1 END
+           FROM public.region r, generate_series(1, 12) m, generate_series(0, 1) h`
+      )
+      await client.query(
+        `ANALYZE public.${HOURS_TABLES.movements}, public.${HOURS_TABLES.totals}, public.${HOURS_TABLES.turnoversMonth}`
+      )
+      const org = (
+        await client.query<{ id: string }>(
+          "SELECT id FROM public.organization ORDER BY id LIMIT 1"
+        )
+      ).rows[0]!.id
+      const regions = (
+        await client.query<{ id: string }>(
+          "SELECT id FROM public.region WHERE org_id = $1 ORDER BY id LIMIT 2",
+          [org]
+        )
+      ).rows.map((r) => r.id) as [string, string]
+      const readers = await seedReaders(client, org, regions)
+      const balanceArgs = [
+        literal(client, "2026-06-15T12:00:00Z"),
+        literal(client, "doc"),
+        literal(client, regions[0]),
+        "true",
+      ]
+      const balanceTypes = ["timestamptz", "text", "uuid", "boolean"]
+      const counts = {
+        [HOURS_TABLES.totals]: 1,
+        [HOURS_TABLES.turnoversMonth]: 1,
+        [HOURS_TABLES.movements]: 1,
+      }
+
+      const dimensionSql = `SELECT * FROM public.${HOURS_TABLES.movements}_balance($1, $2, $3, $4) b WHERE b.org_id = $5 AND b.region_id = $6`
+      const dimensionArms = (scan: PlanNode, where: string) => {
+        expect(scan.arms.length, where).toBeGreaterThan(0)
+        expect(
+          scan.arms.some((arm) =>
+            /region_id = (\$\d+|'[^']+'::uuid)/.test(arm.condition)
+          ),
+          where
+        ).toBe(true)
+      }
+      const generic = await asUser(client, readers.narrow, () =>
+        genericPlan(client, [...balanceTypes, "uuid", "uuid"], dimensionSql, [
+          ...balanceArgs,
+          literal(client, org),
+          literal(client, readers.r1),
+        ])
+      )
+      for (const relation of [HOURS_TABLES.totals, HOURS_TABLES.turnoversMonth])
+        for (const scan of scans(generic, relation, 1, "generic"))
+          dimensionArms(scan, `generic: ${relation} ${scan.type}`)
+      // Хвіст — у custom-плані: загальний план хвоста бере `(носій, period)`,
+      // вимір лише у `Filter` (бенч і рішення — #669).
+      const custom = await asUser(client, readers.narrow, async () => {
+        const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
+          `EXPLAIN (FORMAT JSON) ${dimensionSql}`,
+          ["2026-06-15T12:00:00Z", "doc", regions[0], true, org, readers.r1]
+        )
+        return planNodes(rows[0]!["QUERY PLAN"])
+      })
+      for (const scan of scans(custom, HOURS_TABLES.movements, 1, "custom"))
+        dimensionArms(scan, `custom: ${HOURS_TABLES.movements} ${scan.type}`)
+
+      // Р-К5a-5: функція коду не leakproof — під RLS вона лише фільтр.
+      const keyCode = `public.${HOURS_TABLES.movements}_simetra_key_code`
+      const code = (
+        await client.query<{ code: string }>(
+          `SELECT ${keyCode}($1::uuid, $2::uuid) AS code`,
+          [org, readers.r1]
+        )
+      ).rows[0]!.code
+      const byCode = await asUser(client, readers.narrow, () =>
+        genericPlan(
+          client,
+          [...balanceTypes, "text[]"],
+          `SELECT * FROM public.${HOURS_TABLES.movements}_balance($1, $2, $3, $4) b WHERE ${keyCode}(b.org_id, b.region_id) = ANY ($5)`,
+          [...balanceArgs, `ARRAY[${literal(client, code)}]::text[]`]
+        )
+      )
+      for (const [relation, count] of Object.entries(counts))
+        for (const scan of scans(byCode, relation, count, "code")) {
+          const where = `code: ${relation} ${scan.type}`
+          expect(
+            scan.arms.filter((arm) =>
+              arm.condition.includes("simetra_key_code")
+            ),
+            where
+          ).toEqual([])
+          expect(scan.filter ?? "", where).toContain("simetra_key_code")
+        }
     })
   }, 300_000)
 })
