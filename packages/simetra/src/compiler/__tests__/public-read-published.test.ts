@@ -189,7 +189,7 @@ describe("conditional publicRead in the compiled model (Р-D1-8)", () => {
         kind: "Catalog",
         name: "Region",
         id: region.id,
-        data: { publicRead: CONDITIONAL },
+        data: { publicRead: CONDITIONAL, owners: [] },
       },
     ]
     const build = (snapshot: PhysicalSnapshot) =>

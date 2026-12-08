@@ -69,6 +69,7 @@ import { isDeclaredTable, sqlLiteral } from "./stages/model"
 import {
   findStandardColumn,
   standardColumn,
+  transitionWrittenOf,
   styleFreeColumn,
 } from "./standard-column"
 import type { ParsedObject } from "./stages/files"
@@ -95,7 +96,6 @@ export function accessContracts(
   snapshotSets: ReadonlySet<string>
 ): AccessContract[] {
   const byId = new Map(objects.map((o) => [o.id ?? "", o]))
-  const rightsById = new Map(rights.map((r) => [r.objectId, r]))
   const roots = new Set(
     scopeKinds.flatMap((k) => ("objectId" in k.root ? [k.root.objectId] : []))
   )
@@ -146,7 +146,9 @@ export function accessContracts(
             users,
             fixed: roleFixedColumns(object),
             transitions: main
-              ? transitionWritten(rightsById.get(objectId))
+              ? transitionWrittenOf(object, table, attributeCase).map(
+                  (column) => ({ column })
+                )
               : [],
             // Рядок видаляє команда лише з «Призначень ролей» і довідника
             // членства виду з запрошеннями — скасування запрошення (спека
@@ -247,24 +249,6 @@ function commandColumns(
     update: update.map((c) => c.name),
     delete: section || (facts.main && facts.deletable),
   }
-}
-
-/**
- * Колонки, які пише лише дія-перехід: колонки переходів і шапка ефектів дії з
- * переходом (`posted_at`, `posted_by_id` поряд з `posted`). Вставка їх не
- * задає — ні грантом, ні значенням (спека П4-C §5.7).
- */
-function transitionWritten(
-  contract: RightsContract | undefined
-): { column: string }[] {
-  if (contract === undefined) return []
-  const columns = new Set([
-    ...contract.transitions.map((t) => t.column),
-    ...contract.actions.flatMap((a) =>
-      a.transition === undefined ? [] : a.effects.header
-    ),
-  ])
-  return [...columns].map((column) => ({ column }))
 }
 
 /**

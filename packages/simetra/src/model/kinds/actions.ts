@@ -70,6 +70,29 @@ export interface KindAction {
   platform?: true
 }
 
+/**
+ * Canonical names of the columns only a transition action writes: the
+ * transition column and the header of every action with a transition
+ * (`posted_at`, `posted_by_id` next to `posted`). The one source for `"all"`
+ * expansion, the save keys, the insert grant and the custom-action check.
+ */
+export function transitionWrittenColumns(
+  actions: readonly KindAction[]
+): string[] {
+  return [
+    ...new Set(
+      actions.flatMap((a) =>
+        a.transition === undefined
+          ? []
+          : [
+              a.transition.column,
+              ...(a.effects.header === "all" ? [] : a.effects.header),
+            ]
+      )
+    ),
+  ]
+}
+
 /** The extent forms a kind can restrict an action to (rights contract). */
 export type RightsExtentForm = "any" | "own" | "dimension"
 

@@ -21,6 +21,7 @@ import {
   type RightsSystemCatalog,
   type ScopeKind,
   type SourceCondition,
+  transitionWrittenColumns,
 } from "simetra/model"
 import { mainTableOf } from "../contracts"
 import { diagnostic, type Diagnostic } from "../diagnostics"
@@ -94,14 +95,8 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
     const custom = new Set(actions.map((a) => a.name))
     // Колонки переходів — з `transition` стандартних дій виду (спека прав §5.3).
     const transitionIds = new Set(
-      def.actions(object.data).flatMap((a) =>
-        a.transition === undefined
-          ? []
-          : [
-              standardElementId(must(object.id), {
-                logicalName: a.transition.column,
-              }),
-            ]
+      transitionWrittenColumns(def.actions(object.data)).map((logicalName) =>
+        standardElementId(must(object.id), { logicalName })
       )
     )
     // Незмінні для шапки колонки. Вид з `commandWrites` (довідник) — усе поза

@@ -12,6 +12,7 @@ import {
   type Project,
   type Role,
   type SourceCondition,
+  transitionWrittenColumns,
 } from "simetra/model"
 import {
   mainTableOf,
@@ -261,11 +262,7 @@ function rightsContract(
   // порівнює їх, як будь-які колонки поза ефектом дії.
   const transitionColumns = new Set([
     ...transitions.map((t) => t.column),
-    ...standard.flatMap((a) =>
-      a.transition && a.effects.header !== "all"
-        ? a.effects.header.flatMap(physicalOrAbsent)
-        : []
-    ),
+    ...transitionWrittenColumns(standard).flatMap(physicalOrAbsent),
   ])
   // Ключ `ref` незмінний за будь-якої дії (спека прав §5.3): змінений ключ — зміна
   // ідентичності кореня, тож у шапку дії він не входить.

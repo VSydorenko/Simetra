@@ -40,6 +40,7 @@ import {
   findStyleFreeColumn,
   standardColumn,
   styleFreeColumn,
+  transitionWrittenOf,
 } from "../standard-column"
 import { objectKey, type ParsedObject } from "../stages/files"
 import { handlerAssigns } from "../stages/links"
@@ -225,7 +226,7 @@ export function catalogCommandContracts(input: {
       // дія-перехід: обидва вилучаються з ключів однаково, хоч у системних
       // довідниках прав позначка й не перехід.
       const excluded = new Set([
-        ...rights.transitions.map((t) => t.column),
+        ...transitionWrittenOf(object, table, style),
         standardColumn(table, deletionMarkColumn(), style).name,
       ])
       const standard = KIND_REGISTRY[object.kind].standardColumns(

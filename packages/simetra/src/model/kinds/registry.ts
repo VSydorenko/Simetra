@@ -39,6 +39,7 @@ export {
   STANDARD_ACTIONS,
   actionRequires,
   closeRequires,
+  transitionWrittenColumns,
   type ActionEffects,
   type Dml,
   type KindAction,

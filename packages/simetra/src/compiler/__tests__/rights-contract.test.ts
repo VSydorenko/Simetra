@@ -508,6 +508,29 @@ describe("rights contract", () => {
       )
     })
 
+    it("a custom action may not name the columns a transition action writes", async () => {
+      const result = await compileRights(
+        policyDomain({
+          [TASK_FILE]: {
+            customActions: [
+              {
+                id: uuid(7902),
+                name: "forge",
+                effects: { header: ["postedAt", "postedBy"] },
+              },
+            ],
+          },
+        })
+      )
+      expect(errors(result).map((d) => [d.code, d.pointer, d.params])).toEqual(
+        [0, 1].map((at) => [
+          "rights.custom-action-effects",
+          `/customActions/0/effects/header/${at}`,
+          { action: "forge", reason: "transitionColumn" },
+        ])
+      )
+    })
+
     // Незмінну колонку тригер ефектів відмовляє за будь-якої дії (спека прав §5.3),
     // тож її назва в шапці — декларація, що тихо нічого не дає
     // (спека прав §6.2). Колонку скоупу шапка назвати не може: платформа додає її без
