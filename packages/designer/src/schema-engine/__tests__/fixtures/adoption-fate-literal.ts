@@ -43,22 +43,24 @@ export const SHARED_PLATFORM_OBJECTS: readonly string[] = [
 ]
 
 /**
- * Що прийом з нуля робить з одиницею: лишає дослівно в теці (`files`) чи не
+ * Що прийом з нуля робить з одиницею: лишає дослівно в теці (`files`); не
  * пише, бо тека виводить її знову (`derived`: є в каталогі, немає у файлах,
- * є в бажаному стані прийнятої теки). Об'єкти стану застосування не судяться:
- * їх веде раннер (`applyState`).
+ * є в бажаному стані прийнятої теки); не пише й не виводить (`dropped`: є в
+ * каталогі, немає ні у файлах, ні в бажаному стані). Об'єкти стану
+ * застосування не судяться: їх веде раннер (`applyState`).
  */
-export type Observed = "files" | "derived" | "applyState"
+export type Observed = "files" | "derived" | "dropped" | "applyState"
 
 /**
  * Похідні гранти на цілі застосунку бази без видів (фікстура 3) — за
  * поведінкою до змін блоку: `EXECUTE` і `USAGE` для ролі користувача та
- * відкликання в `PUBLIC` прийом лишає дослівними, а відкликання в ролі, якій
- * нічого не давали, тека виводить знову з декларації функції.
+ * відкликання в `PUBLIC` прийом лишає дослівними, а відкликання в анонімної
+ * ролі, якій нічого не давали, не пише й прийнята тека його не виводить
+ * (привілею немає ні в базі, ні в бажаному стані).
  */
 export const DERIVED_GRANTS: Readonly<Record<string, Observed>> = {
   "grant:grant:function:app.invoker_fn():simetra_user:execute": "files",
   "grant:grant:schema:app:simetra_user:usage": "files",
   "grant:revoke:function:app.invoker_fn():public:execute": "files",
-  "grant:revoke:function:app.invoker_fn():simetra_anon:execute": "derived",
+  "grant:revoke:function:app.invoker_fn():simetra_anon:execute": "dropped",
 }

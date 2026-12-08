@@ -1,7 +1,5 @@
-import type { CompiledModel } from "simetra/compiler"
+import { platformTriggers, type CompiledModel } from "simetra/compiler"
 import { isObjectTable } from "simetra/model"
-import { readApplyState, type MarkerRecord } from "simetra/schema"
-import { createApplyDatabase } from "../../schema-engine"
 import { POLICY_SHELL } from "../../../../simetra/src/compiler/__tests__/fixtures/policy-function"
 import {
   INVITATIONS,
@@ -21,7 +19,6 @@ import {
   project,
   uuid,
 } from "../../../../simetra/test/support"
-import { applyOn, ownerLoginOf, withIdentityTarget } from "./db"
 
 /**
  * Folders of a Simetra database for adoption tests (#661): the probe of
@@ -195,29 +192,38 @@ export function simetraManaged(model: CompiledModel): {
 }
 
 /**
- * Runs `fn` on a target where `model` is deployed by plan and apply, so the
- * database has its apply state (a marker), on the profile of the run.
+ * Folders of a Simetra database with kinds for the adoption corpus (#661):
+ * rights, storage and a call guard; a kind with a root creator (#593); the
+ * Users catalog only.
  */
-export function withAppliedTarget<T>(
-  model: CompiledModel,
-  fn: (url: string) => Promise<T>
-): Promise<T> {
-  return withIdentityTarget(async (url) => {
-    const applied = await applyOn(url, model)
-    if (applied.status !== "committed")
-      throw new Error(`the model did not apply: ${applied.status}`)
-    return fn(url)
-  })
-}
+export const SIMETRA_FOLDERS: [string, () => Map<string, string>][] = [
+  [
+    "rights, storage and a call guard",
+    () => withCallGuard(rightsStorageFolder()),
+  ],
+  ["a kind with a root creator (#593)", rootCreatorFolder],
+  ["the Users catalog only", usersOnlyFolder],
+]
 
-/** The marker of an applied target, read as the owner login. */
-export async function appliedMarker(url: string): Promise<MarkerRecord> {
-  const state = await createApplyDatabase({ readOnly: true }).transaction(
-    { url: ownerLoginOf(url) },
-    "rollback",
-    readApplyState
-  )
-  if (state.status !== "applied")
-    throw new Error(`the target has no applied state: ${state.status}`)
-  return state.marker
+/**
+ * Members of the adoption fate record (`generator:…`, `family:…`) among the
+ * source units of `model`: generators of its generated units and trigger
+ * families of the platform triggers it has.
+ */
+export function fateMembers(model: CompiledModel): Set<string> {
+  const identities = new Set(model.sqlUnits.map((u) => u.identity))
+  return new Set([
+    ...model.sqlUnits.flatMap((u) =>
+      u.file === undefined && u.generator !== undefined
+        ? [`generator:${u.generator}`]
+        : []
+    ),
+    ...model.physical.tables.flatMap((t) =>
+      platformTriggers(t)
+        .filter((e) =>
+          identities.has(`trigger:${t.schema}.${t.name}.${e.trigger}`)
+        )
+        .map((e) => `family:${e.family}`)
+    ),
+  ])
 }

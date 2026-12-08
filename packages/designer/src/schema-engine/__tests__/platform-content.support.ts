@@ -22,6 +22,8 @@ import {
 import {
   applyStateOwnership,
   engineScope,
+  readApplyState,
+  type MarkerRecord,
   renderDesiredState,
   reverseGenerate,
 } from "simetra/schema"
@@ -33,18 +35,20 @@ import {
   testProvider,
   testRoleName,
 } from "../../../../simetra/test/support"
-import { dropRoles } from "../../__tests__/support/db"
 import {
-  appliedMarker,
+  applyOn,
+  dropRoles,
+  ownerLoginOf,
+  withIdentityTarget,
+} from "../../__tests__/support/db"
+import {
+  SIMETRA_FOLDERS,
+  fateMembers,
   kindlessDefinerFolder,
   kindlessInvokerFolder,
-  rightsStorageFolder,
-  rootCreatorFolder,
   simetraManaged,
-  usersOnlyFolder,
-  withAppliedTarget,
-  withCallGuard,
 } from "../../__tests__/support/adoption-fixtures"
+import { createApplyDatabase } from ".."
 import {
   DOCS_GRANT,
   POLICY_DEBT,
@@ -69,6 +73,7 @@ import {
   expectRefusals,
   extractWithFacts,
   inTarget,
+  kindsOf,
   parser,
   schemaPath,
   tableKeys,
@@ -299,23 +304,32 @@ const POLICY_FUNCTION_FIXTURES: [string, () => Map<string, string>][] =
       ]
     : []
 
-/** Члени запису долі (`генератор:…`, `родина:…`) серед одиниць джерела. */
-function membersOf(model: CompiledModel): Set<string> {
-  const identities = new Set(model.sqlUnits.map((u) => u.identity))
-  return new Set([
-    ...model.sqlUnits.flatMap((u) =>
-      u.file === undefined && u.generator !== undefined
-        ? [`generator:${u.generator}`]
-        : []
-    ),
-    ...model.physical.tables.flatMap((t) =>
-      platformTriggers(t)
-        .filter((e) =>
-          identities.has(`trigger:${t.schema}.${t.name}.${e.trigger}`)
-        )
-        .map((e) => `family:${e.family}`)
-    ),
-  ])
+/**
+ * Runs `fn` on a target where `model` is deployed by plan and apply, so the
+ * database has its apply state (a marker), on the profile of the run.
+ */
+function withAppliedTarget<T>(
+  model: CompiledModel,
+  fn: (url: string) => Promise<T>
+): Promise<T> {
+  return withIdentityTarget(async (url) => {
+    const applied = await applyOn(url, model)
+    if (applied.status !== "committed")
+      throw new Error(`the model did not apply: ${applied.status}`)
+    return fn(url)
+  })
+}
+
+/** The marker of an applied target, read as the owner login. */
+async function appliedMarker(url: string): Promise<MarkerRecord> {
+  const state = await createApplyDatabase({ readOnly: true }).transaction(
+    { url: ownerLoginOf(url) },
+    "rollback",
+    readApplyState
+  )
+  if (state.status !== "applied")
+    throw new Error(`the target has no applied state: ${state.status}`)
+  return state.marker
 }
 
 /**
@@ -379,7 +393,7 @@ async function expectSimetraManaged(
     expect(reversed.changes).toEqual([])
     expect([...reversed.files.keys()]).toEqual([])
   })
-  for (const member of membersOf(source))
+  for (const member of fateMembers(source))
     note(observed.refused, member, fixture)
 }
 
@@ -492,8 +506,9 @@ async function expectedFates(
  * Спостережена доля кожної одиниці й таблиці джерела (Р-ДП-5): `files` —
  * тека прийому має її дослівно; `derived` — вона є в прочитаному каталозі,
  * її немає у файлах, і бажаний стан прийнятої теки її має. Гранти — атомами
- * дерева розбору; відкликання без власної одиниці є в каталозі й бажаному
- * стані як відсутність привілею, який воно відкликає. Об'єкти стану застосування
+ * ідентичності; відкликання без власної одиниці є в каталозі як відсутність
+ * привілею, який воно відкликає; `dropped` — є в каталозі, але ні у файлах, ні
+ * в бажаному стані прийнятої теки. Об'єкти стану застосування
  * витяг уже не має: їх названо тим самим правилом.
  */
 async function observedFates(
@@ -534,13 +549,15 @@ async function observedFates(
       ? "files"
       : inCatalog && inDesired
         ? "derived"
-        : `lost (catalog: ${inCatalog}, desired: ${inDesired})`
-  // Відкликання без власної одиниці — це відсутність привілею, який воно
-  // відкликає: так його несуть і каталог, і бажаний стан теки
-  const holds = (atoms: ReadonlySet<string>) => (atom: string) =>
-    atoms.has(atom) ||
+        : inCatalog
+          ? "dropped"
+          : `not read (desired: ${inDesired})`
+  // Відкликання без власної одиниці каталог несе як відсутність привілею,
+  // який воно відкликає; бажаний стан теки — лише як одиницю
+  const inCatalogAtom = (atom: string) =>
+    catalogAtoms.has(atom) ||
     (atom.startsWith("revoke|") &&
-      !atoms.has(`grant|${atom.slice("revoke|".length)}`))
+      !catalogAtoms.has(`grant|${atom.slice("revoke|".length)}`))
   return Object.fromEntries([
     ...source.sqlUnits.map((u) => {
       if (owns(u.identity)) return [unitKey(u), "applyState"]
@@ -558,8 +575,8 @@ async function observedFates(
         unitKey(u),
         fate(
           atoms.every((a) => fileAtoms.has(a)),
-          atoms.every(holds(catalogAtoms)),
-          atoms.every(holds(desiredAtoms))
+          atoms.every(inCatalogAtom),
+          atoms.every((a) => desiredAtoms.has(a))
         ),
       ]
     }),
@@ -605,7 +622,13 @@ export function describeAdoptionFromScratch(): void {
           true
         )
         const model = result!.model
+        // Таблиці повертаються як `CustomTable` з тими самими фізичними іменами
         expect(tableKeys(model)).toEqual(tableKeys(source))
+        expect(
+          kindsOf(model).filter(
+            (kind) => kind !== "CustomTable" && kind !== "PgEnum"
+          )
+        ).toEqual([])
         // Усі файли `.sql` повернутої теки, а не фільтр за шляхом: понад
         // джерело тека має лише коментар схеми `public` з пресета Supabase
         // (таблиці фікстури стоять у `public`, тож схема в межі прийому)
@@ -618,6 +641,11 @@ export function describeAdoptionFromScratch(): void {
             "comment:schema:public",
           ].sort()
         )
+        expect(
+          verbatim
+            .filter((u) => u.schema === SIGNAL_OUTBOX.schema)
+            .map((u) => u.identity)
+        ).toEqual([])
         // Функція політики після прийому — знову форма: без декларації й
         // дослівних грантів `EXECUTE`, а виведений грант ціль і тінь мають
         // однаковий — роль політики-викликача
@@ -657,21 +685,6 @@ export function describeAdoptionFromScratch(): void {
 }
 
 /**
- * Фікстури бази Simetra (проба #661) на профілі `postgres`: права, сховище й
- * запобіжник виклику; творець кореня (#593); лише «Користувачі» (інакше
- * перший план знищив би механіку `app.users`, тригери таблиці ідентичностей
- * провайдера й шар у `simetra`).
- */
-const SIMETRA_FIXTURES: [string, () => Map<string, string>][] = [
-  [
-    "rights, storage and a call guard",
-    () => withCallGuard(rightsStorageFolder()),
-  ],
-  ["a kind with a root creator (#593)", rootCreatorFolder],
-  ["the Users catalog only", usersOnlyFolder],
-]
-
-/**
  * Оракул долі прийому (Р-ДП-5, И-ДП-4, И-ДП-6) на профілі `postgres`:
  * фікстури бази Simetra з видами — точна помилка бази Simetra; фікстура без
  * видів приймається, і доля кожної її одиниці дорівнює літералу; наприкінці —
@@ -680,7 +693,7 @@ const SIMETRA_FIXTURES: [string, () => Map<string, string>][] = [
  */
 export function describeAdoptionFate(): void {
   describe("adoption fate: a Simetra database with kinds is refused as Simetra-managed", () => {
-    for (const [name, fixture] of SIMETRA_FIXTURES)
+    for (const [name, fixture] of SIMETRA_FOLDERS)
       it(name, () => expectSimetraManaged(name, fixture()), 300_000)
   })
 
