@@ -113,14 +113,6 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
     `${kind}.attributes.maxBytes`,
     "a register attribute cannot set maxBytes: registers are not in the runtime catalog yet (Рд1)",
   ]),
-  // Документ ще не пишеться командами (`commandWrites` — лише в довідника),
-  // тож каталог рантайму його не має й `maxBytes` не читає. Межу документа
-  // схема приймає свідомо: поле має той самий зміст, щойно документ увійде в
-  // ядро команд, — тоді виняток знімуть.
-  ...["attributes", "tabularSections.attributes"].map((path) => [
-    `Document.${path}.maxBytes`,
-    "межа запису; документ ще не пишеться командами — каталог прочитає поле разом з ними",
-  ]),
 ])
 
 /**

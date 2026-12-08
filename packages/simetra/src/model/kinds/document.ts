@@ -46,8 +46,7 @@ function standardColumns(
   const settings =
     effective ?? ownNumbering(document.numbering, NUMBERING_DEFAULTS.Document)
   return [
-    // Серверний патерн: ключ призначає база.
-    keyColumn(true),
+    keyColumn(false),
     {
       logicalName: "number",
       physicalName: "number",
@@ -105,6 +104,7 @@ export const documentKind: KindDefinition = {
   search: { defaultFields: () => ["number"] },
   writePattern: "server",
   conditionalPublicRead: false,
+  commandWrites: true,
   actions: () => [
     ...recordActions(documentKind.tabularSectionColumns !== undefined),
     postAction,
@@ -127,7 +127,7 @@ export const documentKind: KindDefinition = {
   numbering,
   numberingColumn: "number",
   numberingDateColumn: "date",
-  tabularSectionColumns: () => tabularRowColumns(true),
+  tabularSectionColumns: () => tabularRowColumns(false),
   elementReferences: (obj) => [
     ...customActionReferences(obj as Document),
     ...ownershipReferences(obj as Document, standardColumns(obj, undefined)),

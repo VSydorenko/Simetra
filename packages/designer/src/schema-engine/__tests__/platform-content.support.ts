@@ -263,6 +263,36 @@ const catalogGrants = (table: string, columns: string[] = []) => [
 ]
 
 /**
+ * Гранти документа за контрактом доступу: як у довідника, але без `code` і
+ * `description` — стандартні реквізити документа `number` і `date`; колонка
+ * переходу `posted` — у гранті зміни (ядро `<doc>_post` К3 — INVOKER під
+ * роллю команд).
+ */
+const documentGrants = (table: string, columns: string[] = []) => [
+  ...readGrants(table),
+  `grant:grant:table:app.${table}:${COMMAND}:insert(id)`,
+  `grant:grant:table:app.${table}:${COMMAND}:update(deletion_mark)`,
+  `grant:grant:table:app.${table}:${COMMAND}:update(posted)`,
+  ...["number", "date", ...columns].map(
+    (c) => `grant:grant:table:app.${table}:${COMMAND}:insert(${c}),update(${c})`
+  ),
+]
+
+/**
+ * Гранти ТЧ документа: рядки команда і вставляє, і змінює, і видаляє (повна
+ * заміна ТЧ), а `parent_id` після вставки не змінює.
+ */
+const sectionGrants = (table: string, columns: string[]) => [
+  `grant:grant:table:app.${table}:${USER}:select`,
+  `grant:grant:table:app.${table}:${COMMAND}:delete,select`,
+  `grant:grant:table:app.${table}:${COMMAND}:insert(id)`,
+  `grant:grant:table:app.${table}:${COMMAND}:insert(parent_id)`,
+  ...["line_number", ...columns].map(
+    (c) => `grant:grant:table:app.${table}:${COMMAND}:insert(${c}),update(${c})`
+  ),
+]
+
+/**
  * `USAGE` схеми `app` кожному отримувачу гранту в ній: сервісна роль
  * (є лише на Supabase) отримує `EXECUTE` функцій множини видів скоупу.
  */
@@ -327,9 +357,14 @@ const FOLDER_UNITS: Readonly<
     access: [
       ...catalogGrants("item"),
       ...catalogGrants("organization"),
-      ...["sale", "sale_goods", "sale_services"].flatMap(readGrants),
+      ...documentGrants("sale", ["customer_id"]),
+      ...sectionGrants("sale_goods", ["item_id", "qty"]),
+      ...sectionGrants("sale_services", ["note"]),
     ],
-    scope: orgScope(["item", "sale", "sale_goods", "sale_services"], ["item"]),
+    scope: orgScope(
+      ["item", "sale", "sale_goods", "sale_services"],
+      ["item", "sale", "sale_goods", "sale_services"]
+    ),
     schemaUsage,
   },
   "balance and turnover accumulation registers with turnovers_month and totals":
@@ -372,9 +407,10 @@ const FOLDER_UNITS: Readonly<
       access: [
         ...catalogGrants("item"),
         ...catalogGrants("organization"),
-        ...["prices", "rates", "sale"].flatMap(readGrants),
+        ...["prices", "rates"].flatMap(readGrants),
+        ...documentGrants("sale", ["item_id", "rate"]),
       ],
-      scope: orgScope(["item", "prices", "rates", "sale"], ["item"]),
+      scope: orgScope(["item", "prices", "rates", "sale"], ["item", "sale"]),
       schemaUsage,
     },
   "scoped and global constants": {

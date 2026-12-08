@@ -454,6 +454,15 @@ describe("posting and register contracts", () => {
     })
   })
 
+  it("save name collision: the name belongs to the command core", async () => {
+    const entries = withStock({})
+    entries[CLASH_SQL] = clashFunction("sale_save")
+    const found = (await compile(metaFiles(entries))).diagnostics.filter(
+      (d) => d.code === "physical.function-duplicate"
+    )
+    expect(found).toHaveLength(1)
+  })
+
   it("post name collision", async () => {
     const entries = withStock({})
     entries[CLASH_SQL] = clashFunction("sale_post")

@@ -1184,7 +1184,7 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "19061e64395557317685763a34966a80b5a3896852569ef60135d9b3d9504af6"
+      "d1e4a13bc3753844553d3657df92c6e2049ee73eb85006538278b2fbdd63994d"
     )
   })
 })
@@ -1212,8 +1212,12 @@ describe("buildRuntimeCatalog: copy", () => {
       .map(([name]) => name)
       .sort()
   const expected = [
+    "Task.checklist.assignee_id",
+    "Task.checklist.project_id",
+    "Task.checklist.region_id",
     "TaskComment.attachments.task_id_assignee_id",
     "TaskComment.task_id_assignee_id",
+    "TaskReport.task_id_assignee_id",
     "Ticket.checklist.assignee_id",
     "Ticket.checklist.project_id",
     "Ticket.checklist.region_id",

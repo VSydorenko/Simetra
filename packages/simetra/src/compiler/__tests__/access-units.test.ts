@@ -1602,7 +1602,7 @@ describe("simetra_command table grants", () => {
    * Домен політик з ієрархією й авторством на `TaskComment`: довідник зі
    * скоупом, переходом `deletion_mark`, `predefined_name`, копією носія,
    * ієрархічним `parent_id` і ТЧ; «Користувачі» з ТЧ; системні довідники
-   * прав; документ `Task` (вид без запису командою).
+   * прав; документ `Task`.
    */
   let camel: CompiledModel
   /**
@@ -1704,12 +1704,35 @@ describe("simetra_command table grants", () => {
         del("users_devices"),
       ],
     ],
-    ["document main table: select only", () => camel, "task", [select("task")]],
     [
-      "document tabular section: select only",
+      // Колонка переходу `posted` лишається в гранті `UPDATE`: ядро `<doc>_post`
+      // (К3) — INVOKER під цією роллю; сторож переходів — тригер ефектів, а
+      // ядро `save` ключ `posted` відхиляє само.
+      "document main table",
+      () => camel,
+      "task",
+      [
+        select("task"),
+        insert(
+          "task",
+          "id, org_id, number, date, assignee_id, project_id, region_id"
+        ),
+        update(
+          "task",
+          "number, date, posted, deletion_mark, assignee_id, project_id, region_id"
+        ),
+      ],
+    ],
+    [
+      "document tabular section",
       () => camel,
       CHECKLIST_TABLE,
-      [select(CHECKLIST_TABLE)],
+      [
+        select(CHECKLIST_TABLE),
+        insert(CHECKLIST_TABLE, "id, org_id, parent_id, line_number, note"),
+        update(CHECKLIST_TABLE, "line_number, note"),
+        del(CHECKLIST_TABLE),
+      ],
     ],
     [
       "snake_case users main table",
