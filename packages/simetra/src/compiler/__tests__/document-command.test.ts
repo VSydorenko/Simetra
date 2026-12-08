@@ -4,44 +4,12 @@ import type { CatalogCommandContract } from "../catalog-command/contracts"
 import { buildRuntimeCatalog } from "../runtime-catalog"
 import {
   CHECKLIST_TABLE,
-  TASK_FILE,
   commandCoreLayer,
   compileRights,
   policyDomain,
-  refAttribute,
+  taskChecklistWithRef,
   writeRoles,
 } from "./fixtures/rights"
-import { uuid } from "./helpers"
-
-/**
- * ТЧ `checklist` документа `Task` з `Ref` на `Region`: у типовому домені ТЧ
- * документа посилань не має, а перевірку видимості `Ref` рядка ТЧ доводить
- * лише вона. Не `region_id`: це ім'я займає копія носія `region` шапки.
- */
-const checklistWithRef = () => ({
-  [TASK_FILE]: {
-    tabularSections: [
-      {
-        id: uuid(6511),
-        name: "checklist",
-        physicalName: CHECKLIST_TABLE,
-        attributes: [
-          {
-            id: uuid(6512),
-            name: "note",
-            physicalName: "note",
-            type: "Text",
-            maxBytes: 300,
-          },
-          refAttribute(6513, "line", "line_region_id", {
-            kind: "Catalog",
-            name: "Region",
-          }),
-        ],
-      },
-    ],
-  },
-})
 
 // Документ — вид з `commandWrites` (Р-К2-2): ядро команд, гранти й запис
 // каталогу рантайму той самі, що в довідника, але без `<doc>_delete` (Р-К2-4).
@@ -49,7 +17,7 @@ let model: CompiledModel
 let contract: CatalogCommandContract
 beforeAll(async () => {
   const { model: m, diagnostics } = await compileRights(
-    policyDomain(writeRoles(), commandCoreLayer(), checklistWithRef())
+    policyDomain(writeRoles(), commandCoreLayer(), taskChecklistWithRef())
   )
   expect(diagnostics).toEqual([])
   model = m!

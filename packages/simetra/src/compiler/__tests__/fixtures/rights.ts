@@ -1401,6 +1401,36 @@ export function memberScopedReferences(): Layer {
   }
 }
 
+/**
+ * ТЧ `checklist` документа `Task` з `Ref` на `Region`: у типовому домені ТЧ
+ * документа посилань не має, а перевірку видимості `Ref` рядка ТЧ доводить
+ * лише вона. Не `region_id`: це ім'я займає копія носія `region` шапки.
+ */
+export const taskChecklistWithRef = () => ({
+  [TASK_FILE]: {
+    tabularSections: [
+      {
+        id: uuid(6511),
+        name: "checklist",
+        physicalName: CHECKLIST_TABLE,
+        attributes: [
+          {
+            id: uuid(6512),
+            name: "note",
+            physicalName: "note",
+            type: "Text",
+            maxBytes: 300,
+          },
+          refAttribute(6513, "line", "line_region_id", {
+            kind: "Catalog",
+            name: "Region",
+          }),
+        ],
+      },
+    ],
+  },
+})
+
 export const TICKET_FILE = "catalogs/Ticket/Ticket.meta.json"
 export const TICKET_ID = uuid(6901)
 export const TICKET_TABLE = "ticket"
