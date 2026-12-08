@@ -1287,6 +1287,8 @@ export async function runStages(
       `the invitation existence trigger of ${name(unit.ownerObjectId)}`,
     numbering: (unit) => `the numbering of ${name(unit.ownerObjectId)}`,
     totals: (unit) => `the totals of ${name(unit.ownerObjectId)}`,
+    virtualTables: (unit) =>
+      `the virtual tables of ${name(unit.ownerObjectId)}`,
   }
   const fileById = new Map(stage1.objects.map((o) => [o.id ?? "", o.file]))
   const triggerConflicts = subscriptionTriggerConflicts(

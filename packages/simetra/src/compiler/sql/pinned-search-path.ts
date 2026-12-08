@@ -1,8 +1,15 @@
 import {
   alterTouchesSearchPath,
+  functionSettingsOf,
   hasEffectiveEmptySearchPath,
+  isInvokerSqlWithoutSettings,
 } from "./closed-forms"
 import type { SqlUnit } from "./units"
+
+type JudgedUnit = Pick<
+  SqlUnit,
+  "class" | "identity" | "schema" | "name" | "tree" | "generator"
+>
 
 /**
  * Інваріант конвеєра: кожна згенерована функція має ефективний
@@ -14,13 +21,16 @@ import type { SqlUnit } from "./units"
  * точкових тестів кожного генератора. SQL застосунку (без `generator`) судить
  * гейт закритих форм, а не цей інваріант: там порушення — діагностика, не
  * дефект платформи. Тому й `ALTER FUNCTION` застосунку тут не враховується.
+ *
+ * Єдиний виняток — функції генератора `virtualTables` (спека «Регістри» §5.2):
+ * будь-яка опція `SET` вимикає інлайнинг функції-множини в запит, тож шлях не
+ * закріплюють. Виняток — за формою, а не за довірою: `LANGUAGE sql STABLE`,
+ * не `SECURITY DEFINER`, без жодної опції `SET` і без `ALTER FUNCTION` на неї.
+ * Така функція виконується з правами того, хто кличе, тож підміна шляху шкодить
+ * лише йому; кваліфікацію тіла вартують тести генератора. Функція цього
+ * генератора поза формою судиться як решта.
  */
-export function assertPinnedSearchPath(
-  units: readonly Pick<
-    SqlUnit,
-    "class" | "identity" | "schema" | "name" | "tree" | "generator"
-  >[]
-): void {
+export function assertPinnedSearchPath(units: readonly JudgedUnit[]): void {
   const generated = units.filter((unit) => unit.generator !== undefined)
   for (const unit of generated) {
     if (alterTouchesSearchPath(unit.tree)) {
@@ -31,10 +41,26 @@ export function assertPinnedSearchPath(
     const isFunction =
       (unit.tree as { CreateFunctionStmt?: unknown }).CreateFunctionStmt !==
       undefined
-    if (isFunction && !hasEffectiveEmptySearchPath(unit, generated)) {
+    if (
+      isFunction &&
+      !hasEffectiveEmptySearchPath(unit, generated) &&
+      !isUnpinnedVirtualTable(unit, generated)
+    ) {
       throw new Error(
         `internal: generated function ${unit.identity} without SET search_path = ''`
       )
     }
   }
+}
+
+/** Функція віртуальної таблиці у формі винятку інваріанту. */
+function isUnpinnedVirtualTable(
+  unit: JudgedUnit,
+  generated: readonly JudgedUnit[]
+): boolean {
+  return (
+    unit.generator === "virtualTables" &&
+    isInvokerSqlWithoutSettings(unit.tree) &&
+    functionSettingsOf(unit, generated).length === 0
+  )
 }

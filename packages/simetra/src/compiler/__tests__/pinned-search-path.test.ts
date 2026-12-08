@@ -67,6 +67,68 @@ describe("assertPinnedSearchPath", () => {
     ).toThrow(/^internal: /)
   })
 
+  // Виняток функцій віртуальних таблиць (спека «Регістри» §5.2): за формою
+  // функції, а не за генератором.
+  const virtualTable = (sql: string): SqlUnit => ({
+    ...unit(sql),
+    generator: "virtualTables",
+  })
+  const vt = (header: string) =>
+    `CREATE FUNCTION public.f() RETURNS TABLE(n int) ${header} AS $$ SELECT 1 $$;`
+
+  it.each([
+    ["the default security", "LANGUAGE sql STABLE"],
+    ["SECURITY INVOKER", "LANGUAGE sql STABLE SECURITY INVOKER"],
+  ])(
+    "accepts a virtual table function: sql, STABLE, %s, no SET",
+    (_, header) => {
+      expect(() =>
+        assertPinnedSearchPath([virtualTable(vt(header))])
+      ).not.toThrow()
+    }
+  )
+
+  it.each([
+    ["SECURITY DEFINER", "LANGUAGE sql STABLE SECURITY DEFINER"],
+    [
+      "SET row_security",
+      "LANGUAGE sql STABLE SECURITY INVOKER SET row_security = off",
+    ],
+    [
+      "a non-empty search_path",
+      "LANGUAGE sql STABLE SECURITY INVOKER SET search_path = public",
+    ],
+    ["VOLATILE", "LANGUAGE sql VOLATILE SECURITY INVOKER"],
+    ["IMMUTABLE", "LANGUAGE sql IMMUTABLE SECURITY INVOKER"],
+    ["plpgsql", "LANGUAGE plpgsql STABLE SECURITY INVOKER"],
+  ])(
+    "rejects a virtual table function with %s and no empty path",
+    (_, header) => {
+      expect(() => assertPinnedSearchPath([virtualTable(vt(header))])).toThrow(
+        /^internal: generated function function:public\.f\(\) without SET search_path = ''$/
+      )
+    }
+  )
+
+  it("rejects a virtual table function in form that an ALTER FUNCTION sets", () => {
+    expect(() =>
+      assertPinnedSearchPath([
+        virtualTable(vt("LANGUAGE sql STABLE SECURITY INVOKER")),
+        unit("ALTER FUNCTION public.f() SET work_mem = '64MB';"),
+      ])
+    ).toThrow(
+      /^internal: generated function function:public\.f\(\) without SET search_path = ''$/
+    )
+  })
+
+  it("rejects the same form from another generator", () => {
+    expect(() =>
+      assertPinnedSearchPath([unit(vt("LANGUAGE sql STABLE SECURITY INVOKER"))])
+    ).toThrow(
+      /^internal: generated function function:public\.f\(\) without SET search_path = ''$/
+    )
+  })
+
   // Судження SQL застосунку — гейт закритих форм, з діагностикою.
   it("leaves application SQL to the closed-forms gate", () => {
     expect(() =>
