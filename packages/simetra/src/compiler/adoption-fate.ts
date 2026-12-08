@@ -55,6 +55,7 @@ export const GENERATOR_FATE: Readonly<
   invitations: "kindBound",
   numbering: "kindBound",
   totals: "kindBound",
+  virtualTables: "kindBound",
 }
 
 /**
