@@ -36,6 +36,7 @@ import {
 } from "./fixtures/sql-shape"
 import { metaFiles, project, uuid } from "./helpers"
 
+const STOCK_FILE = "accumulation-registers/RegionStock/RegionStock.meta.json"
 const CONDITIONAL = { role: "anon", published: true }
 const LINES_TABLE = "region_lines"
 const LINES = {
@@ -230,10 +231,50 @@ describe("rules of the conditional publicRead (Р-D1-13)", () => {
       case: "a kind without command writes",
       files: () =>
         withRoles({
+          [STOCK_FILE]: {
+            id: uuid(7811),
+            kind: "AccumulationRegister",
+            name: "RegionStock",
+            physicalName: "region_stock",
+            kindLabel: "region_stock",
+            scope: "org",
+            registerType: "Turnover",
+            publicRead: CONDITIONAL,
+            dimensions: [
+              {
+                id: uuid(7812),
+                name: "region",
+                physicalName: "region_id",
+                type: "Ref",
+                ref: { kind: "Catalog", name: "Region" },
+              },
+            ],
+            resources: [
+              {
+                id: uuid(7813),
+                name: "qty",
+                physicalName: "qty",
+                type: "Numeric",
+                precision: 15,
+                scale: 3,
+              },
+            ],
+          },
+        }),
+      expected: [
+        [STOCK_FILE, "rights.public-read-published-kind", "/publicRead"],
+      ],
+    },
+    {
+      // Документ має ядро команд, але опублікований рядок незмінний за
+      // Документом §5.1: умовне публічне читання йому заборонене фактом виду.
+      case: "a kind with command writes whose rows are immutable once published",
+      files: () =>
+        withRoles({
           [TASK_FILE]: { publicRead: CONDITIONAL },
         }),
       expected: [
-        [TASK_FILE, "rights.public-read-published-kind", "/publicRead"],
+        [TASK_FILE, "rights.public-read-published-immutable", "/publicRead"],
       ],
     },
     {
@@ -320,6 +361,35 @@ describe("rights.public-read-published-read (Р-D1-13)", () => {
       ])
     } finally {
       spy.mockRestore()
+    }
+  })
+})
+
+describe("rights.public-read-published-immutable (Р-К2-7)", () => {
+  it("fires for a kind with command writes but without the conditional publicRead fact", () => {
+    // Через файли недосяжне до задачі, що вмикає `commandWrites` у документа:
+    // факт підміняємо на довіднику, а контекст — мінімальний виклик перевірки.
+    const ctx = {
+      objects: [
+        {
+          file: "page.json",
+          kind: "Catalog",
+          name: "Page",
+          data: { name: "Page", publicRead: CONDITIONAL },
+        },
+      ],
+      project: { database: { provider: "supabase" }, membershipSources: [] },
+    } as unknown as RightsCheckContext
+    const run = () =>
+      checkPublishedPublicRead(ctx).map((d) => [d.file, d.code, d.pointer])
+    const catalog = KIND_REGISTRY.Catalog as { conditionalPublicRead: boolean }
+    catalog.conditionalPublicRead = false
+    try {
+      expect(run()).toEqual([
+        ["page.json", "rights.public-read-published-immutable", "/publicRead"],
+      ])
+    } finally {
+      catalog.conditionalPublicRead = true
     }
   })
 })

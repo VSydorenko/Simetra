@@ -1,6 +1,7 @@
 import {
   COMMAND_CORE_ERRORS,
   COMMAND_SETTING,
+  NUMBER_PREFIX_SETTING,
   PLATFORM_SCHEMA,
   quoteIdent,
 } from "simetra/model"
@@ -86,8 +87,11 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
   const archetype = `${sqlLiteral(facts.role.roleId)}::uuid`
   const T = SNAPSHOT_TABLES
   const { membership: m, assignments: a } = facts
+  // Префікс — налаштування фази кореня: перемикання контексту на учасника чи
+  // призначення скидає його тим самим оператором, інакше тригер нумерації
+  // дав би рядкові учасника префікс кореня (Р-К2-8).
   const context = (action: string, label: string, root: string) =>
-    `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, jsonb_build_object('action', ${sqlLiteral(action)}, 'object', ${sqlLiteral(label)}, 'root', ${root})::text, true);`
+    `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, jsonb_build_object('action', ${sqlLiteral(action)}, 'object', ${sqlLiteral(label)}, 'root', ${root})::text, true), set_config(${sqlLiteral(NUMBER_PREFIX_SETTING)}, '', true);`
   const forced: Record<string, string> = {
     [m.key]: "p_member_id",
     [m.scope]: "p_root",
@@ -142,6 +146,7 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
       `${qualified(m.check)}(p_member - ARRAY[${Object.keys(forced).map(sqlLiteral).join(", ")}]::text[], p_root) IS NOT NULL`
     ),
     `v_context := current_setting(${sqlLiteral(COMMAND_SETTING)}, true);`,
+    `v_prefix := coalesce(current_setting(${sqlLiteral(NUMBER_PREFIX_SETTING)}, true), '');`,
     context(m.action, m.kindLabel, "p_member_id"),
     `v_in := jsonb_populate_record(NULL::${qualified(m.table)}, p_member);`,
     `INSERT INTO ${qualified(m.table)} (${memberColumns.map(q).join(", ")}) VALUES (${memberColumns.map(memberValue).join(", ")});`,
@@ -164,7 +169,7 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
     context(a.action, a.kindLabel, "v_assignment"),
     `INSERT INTO ${qualified(a.table)} (${[a.key, a.scope, a.subject, a.archetype].map(q).join(", ")}) VALUES (v_assignment, p_root, p_member_id, ${archetype});`,
     // (9) Контекст кореня — як до виклику.
-    `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, v_context, true);`,
+    `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, v_context, true), set_config(${sqlLiteral(NUMBER_PREFIX_SETTING)}, v_prefix, true);`,
   ]
   const body = [
     "DECLARE",
@@ -173,6 +178,7 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
     "  v_root uuid;",
     "  v_count bigint;",
     "  v_context text;",
+    "  v_prefix text;",
     "  v_in record;",
     "  v_assignment uuid;",
     "BEGIN",

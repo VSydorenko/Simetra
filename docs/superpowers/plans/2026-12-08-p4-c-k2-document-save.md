@@ -142,21 +142,75 @@ Postgres (RLS, гранти, `NOT NULL`, тригер); unit — для прав
 ## 8. Задачі
 
 Порядок тримає дерево зеленим після кожної задачі. Кожна задача — свій
-коміт; цільові форми `run-tests` — у колонці «Доказ».
+коміт; цільові форми `run-tests` — у рядку «Доказ».
 
-| # | Задача | Файли / модулі | Готово, коли | Після | Доказ |
-| --- | --- | --- | --- | --- | --- |
-| 1 | Факт `conditionalPublicRead` (Р-К2-7) | `model/kinds/standard.ts` (`KindDefinition`), кожен файл виду в `model/kinds/`, `compiler/rights/checks.ts` (`checkPublishedPublicRead`), `compiler/diagnostics.ts` і `compiler/messages.ts` (новий код `rights.public-read-published-immutable`), `test/field-ratchet.test.ts` (фільтр винятку `publicRead`), `compiler/__tests__/public-read-published.test.ts`, `model/__tests__/kind-registry.test.ts` | поле обов'язкове в типі (вид без нього не компілюється); значення — за Документ §5.1; гілка `-immutable` у `checkPublishedPublicRead` (до задачі 3 вона недосяжна для документа: `!commandWrites` іде першою); ратчет зелений | 0 | `run-tests unit --filter public-read-published`; `run-tests unit --filter kind-registry`; `run-tests unit --filter field-ratchet` |
-| 2 | Прибрати `save` оболонки ADR-0017 (Р-К2-6) | `compiler/contracts.ts` (`POSTING_LABELS`, `postingFunctions`, `PostingContract`), споживачі (`compiler/explain.ts`), їхні тести й знімки | `PostingContract` без `save`; резерв імен документа з проведенням не дає мітки `save` двічі | 0 | `run-tests unit --changed` |
-| 3 | Перемикач документа (Р-К2-2, Р-К2-3) | `model/kinds/document.ts` (`commandWrites: true`, `keyColumn(false)`, `tabularRowColumns(false)`); тести й знімки компілятора, що міняються (`compiler/__tests__/catalog-command-*.test.ts`, `runtime-catalog.test.ts`, `access-units`, `rights`); фікстури з `customActions` документа; DB-тести, що вставляють документ без id: `src/schema/__tests__/deploy.db.test.ts` (`app.sale`, `app.sale_goods`), `src/schema/__tests__/reference-domain.db.test.ts` (`app.service_accrual` і дві ТЧ), `test/db/register-totals.support.ts`, `test/db/register-totals.db.test.ts` (вставки `sale`) — виконавець повторює пошук вставок у таблиці документів і в багаторядкових формах; паперовий тест `src/schema/__tests__/paper-test.db.test.ts` з еталоном `examples/reference/accepted/service-accrual.sql` (`DEFAULT gen_random_uuid()` ключа шапки й двох ТЧ) і `examples/reference/accepted/expected-diff.json` — різниця «прийнята → скомпільована» тепер знімає `DEFAULT` ключа; виконавець вирішує за змістом тесту (еталон — прийнята таблиця споживача, тож очікувано — нова зміна в `expected-diff.json`) і пише вибір у звіт | unit-тести генератора доводять для документа з ТЧ і `Ref`: одиниці `<doc>_save` і `<doc>_mark_deletion`, ключі `p_item` без `posted`, перевірки видимості `Ref` шапки й ТЧ, гранти ролі команд; `<doc>_delete` немає (Р-К2-4); запис каталогу документа має `operations` `create`/`update`/`markDeletion`, `constraints` із записом унікальності номера, `numbering`, `signal`, `maxBytes` реквізитів; DDL ключа шапки й ТЧ без `DEFAULT`; І9 зелений і червоніє від мутації (наявний кейс `-kind` у `public-read-published.test.ts` на документі переходить на регістр накопичення); `pnpm metadata:check` зелений; перелічені DB-файли зелені | 1, 2 | `run-tests unit --changed`; `run-tests unit --filter public-read-published`; `run-tests db --filter src/schema/__tests__/deploy.db.test.ts`; `run-tests db --filter src/schema/__tests__/reference-domain.db.test.ts`; `run-tests db --filter test/db/register-totals.db.test.ts`; `run-tests db --filter src/schema/__tests__/paper-test.db.test.ts`; DB-тести, що компілюють документ: `run-tests db --filter test/db/container-chain.db.test.ts`, `run-tests db --filter test/db/numbering.db.test.ts`, `run-tests db --filter test/db/function-declarations.db.test.ts`, `run-tests db --filter numbering-steps.db.test.ts`, `run-tests db --filter apply-lifecycle.db.test.ts`, `run-tests db --filter fix-default-privileges.db.test.ts`, `run-tests db --filter round-trip.db.test.ts` |
-| 4 | Відмова `posted` у `mark_deletion` (Р-К2-5) | `model/runtime/core.ts` (пара помилки), `compiler/catalog-command/units.ts` (гілка, коли таблиця має колонку переходу дії `post` — факт з `rights.transitions`, не вид), `server/errors.ts`, unit-тести генератора й мапінгу | ядро `mark_deletion` документа рендерить перевірку після замка й версії до DML; ядро довідника не змінилося (знімок); мапінг дає `command.invalid` `reason: "posted"` без `path`; чужий `MESSAGE` під тим самим `errcode` лишається `command.internal` | 3 | `run-tests unit --filter catalog-command-mark`; `run-tests unit --filter src/server/__tests__/errors.test.ts` |
-| 5 | Префікс у T3 (Р-К2-8) | `server/phase.ts` (`checkDraft`, `CONTEXT_TEXT`, `contextOf` і кожен його виклик), `server/number-prefix.ts`, `model/runtime/module.ts` (JSDoc `numberPrefix` — без «not accepted until the document block»), unit-тести сервера (`src/server/__tests__/`) | І8 зелений і червоніє від своїх мутацій; unit доводить, що кожен оператор контексту ставить обидва налаштування одним оператором і порожній префікс без ключа; хук, що повертає префікс, на довіднику з нумерацією теж працює (правило не залежить від виду) | 3 | `run-tests unit --filter src/server/__tests__/number-prefix.test.ts`; `run-tests unit --filter src/server/__tests__/phase.test.ts`; `run-tests unit --changed` |
-| 6 | Зняти виняток ратчета `Document.*.maxBytes` (#143) | `test/field-ratchet.test.ts` (рядки винятку й коментар) | винятку немає; ратчет зелений, бо каталог читає `maxBytes` реквізитів документа й ТЧ | 3 | `run-tests unit --filter field-ratchet` |
-| 7 | DB-кейси ядра документа | новий файл `document-command.db.test.ts` у `packages/simetra/test/db/` поруч із `catalog-command.db.test.ts` (той самий будівник фікстур `compiler/__tests__/fixtures/rights.ts`, сіди `test/db/rights-seed.ts`); документ з ТЧ, одноцільовим `Ref` шапки й ТЧ, `autonumber: false` | І1–І5 і DB-половина І6 зелені; кожен червоніє від своєї мутації (виконавець прогоняє мутації й називає їх у звіті) | 4 | `run-tests db --filter test/db/document-command.db.test.ts` |
-| 8 | Документ через рантайм | новий файл `document-runtime.db.test.ts` у `packages/designer/src/__tests__/` поруч із `numbering-runtime.db.test.ts` (`createCommandRuntime`, `withModelTarget`, `sessionOf`) | `runtime.run` створює й змінює документ з ТЧ, `runtime.read` читає картку, список і ТЧ власника; хук `beforeWrite` з `numberPrefix` дає номер із префіксом; T3-половина І6, І7 і І10 зелені й червоніють від мутацій | 5 | `run-tests db --filter document-runtime.db.test.ts` |
-| 9 | Закриття | PR body: рядки Р-К2-4 (без `<doc>_delete`, #657) і Р-К2-9 (проміжний стан); `writePattern` — у звіт | `doc anchors` і `doc lint` зелені; `orient --plan` без розбіжностей | 1–8 | `run-tests unit --changed` |
+### Задача 1. Факт `conditionalPublicRead` (Р-К2-7)
+
+- Файли / модулі: `model/kinds/standard.ts` (`KindDefinition`), кожен файл виду в `model/kinds/`, `compiler/rights/checks.ts` (`checkPublishedPublicRead`), `compiler/diagnostics.ts` і `compiler/messages.ts` (новий код `rights.public-read-published-immutable`), `test/field-ratchet.test.ts` (фільтр винятку `publicRead`), `compiler/__tests__/public-read-published.test.ts`, `model/__tests__/kind-registry.test.ts`
+- Готово, коли: поле обов'язкове в типі (вид без нього не компілюється); значення — за Документ §5.1; гілка `-immutable` у `checkPublishedPublicRead` (до задачі 3 вона недосяжна для документа: `!commandWrites` іде першою); ратчет зелений
+- Після: 0
+- Доказ: `run-tests unit --filter public-read-published`; `run-tests unit --filter kind-registry`; `run-tests unit --filter field-ratchet`
+
+### Задача 2. Прибрати `save` оболонки ADR-0017 (Р-К2-6)
+
+- Файли / модулі: `compiler/contracts.ts` (`POSTING_LABELS`, `postingFunctions`, `PostingContract`), споживачі (`compiler/explain.ts`), їхні тести й знімки
+- Готово, коли: `PostingContract` без `save`; резерв імен документа з проведенням не дає мітки `save` двічі
+- Після: 0
+- Доказ: `run-tests unit --changed`
+
+### Задача 3. Перемикач документа (Р-К2-2, Р-К2-3)
+
+- Файли / модулі: `model/kinds/document.ts` (`commandWrites: true`, `keyColumn(false)`, `tabularRowColumns(false)`); тести й знімки компілятора, що міняються (`compiler/__tests__/catalog-command-*.test.ts`, `runtime-catalog.test.ts`, `access-units`, `rights`); фікстури з `customActions` документа; DB-тести, що вставляють документ без id: `src/schema/__tests__/deploy.db.test.ts` (`app.sale`, `app.sale_goods`), `src/schema/__tests__/reference-domain.db.test.ts` (`app.service_accrual` і дві ТЧ), `test/db/register-totals.support.ts`, `test/db/register-totals.db.test.ts` (вставки `sale`) — виконавець повторює пошук вставок у таблиці документів і в багаторядкових формах; паперовий тест `src/schema/__tests__/paper-test.db.test.ts` з еталоном `examples/reference/accepted/service-accrual.sql` (`DEFAULT gen_random_uuid()` ключа шапки й двох ТЧ) і `examples/reference/accepted/expected-diff.json` — різниця «прийнята → скомпільована» тепер знімає `DEFAULT` ключа; виконавець вирішує за змістом тесту (еталон — прийнята таблиця споживача, тож очікувано — нова зміна в `expected-diff.json`) і пише вибір у звіт
+- Готово, коли: unit-тести генератора доводять для документа з ТЧ і `Ref`: одиниці `<doc>_save` і `<doc>_mark_deletion`, ключі `p_item` без `posted`, перевірки видимості `Ref` шапки й ТЧ, гранти ролі команд; `<doc>_delete` немає (Р-К2-4); запис каталогу документа має `operations` `create`/`update`/`markDeletion`, `constraints` із записом унікальності номера, `numbering`, `signal`, `maxBytes` реквізитів; DDL ключа шапки й ТЧ без `DEFAULT`; І9 зелений і червоніє від мутації (наявний кейс `-kind` у `public-read-published.test.ts` на документі переходить на регістр накопичення); `pnpm metadata:check` зелений; перелічені DB-файли зелені
+- Після: 1, 2
+- Доказ: `run-tests unit --changed`; `run-tests unit --filter public-read-published`; `run-tests db --filter src/schema/__tests__/deploy.db.test.ts`; `run-tests db --filter src/schema/__tests__/reference-domain.db.test.ts`; `run-tests db --filter test/db/register-totals.db.test.ts`; `run-tests db --filter src/schema/__tests__/paper-test.db.test.ts`; DB-тести, що компілюють документ: `run-tests db --filter test/db/container-chain.db.test.ts`, `run-tests db --filter test/db/numbering.db.test.ts`, `run-tests db --filter test/db/function-declarations.db.test.ts`, `run-tests db --filter numbering-steps.db.test.ts`, `run-tests db --filter apply-lifecycle.db.test.ts`, `run-tests db --filter fix-default-privileges.db.test.ts`, `run-tests db --filter round-trip.db.test.ts`
+
+### Задача 4. Відмова `posted` у `mark_deletion` (Р-К2-5)
+
+- Файли / модулі: `model/runtime/core.ts` (пара помилки), `compiler/catalog-command/units.ts` (гілка, коли таблиця має колонку переходу дії `post` — факт з `rights.transitions`, не вид), `server/errors.ts`, unit-тести генератора й мапінгу
+- Готово, коли: ядро `mark_deletion` документа рендерить перевірку після замка й версії до DML; ядро довідника не змінилося (знімок); мапінг дає `command.invalid` `reason: "posted"` без `path`; чужий `MESSAGE` під тим самим `errcode` лишається `command.internal`
+- Після: 3
+- Доказ: `run-tests unit --filter catalog-command-mark`; `run-tests unit --filter src/server/__tests__/errors.test.ts`
+
+### Задача 5. Префікс у T3 (Р-К2-8)
+
+- Файли / модулі: `server/phase.ts` (`checkDraft`, `CONTEXT_TEXT`, `contextOf` і кожен його виклик), `server/number-prefix.ts`, `model/runtime/module.ts` (JSDoc `numberPrefix` — без «not accepted until the document block»), unit-тести сервера (`src/server/__tests__/`)
+- Готово, коли: І8 зелений і червоніє від своїх мутацій; unit доводить, що кожен оператор контексту ставить обидва налаштування одним оператором і порожній префікс без ключа; хук, що повертає префікс, на довіднику з нумерацією теж працює (правило не залежить від виду)
+- Після: 3
+- Доказ: `run-tests unit --filter src/server/__tests__/number-prefix.test.ts`; `run-tests unit --filter src/server/__tests__/phase.test.ts`; `run-tests unit --changed`
+
+### Задача 6. Зняти виняток ратчета `Document.*.maxBytes` (#143)
+
+- Файли / модулі: `test/field-ratchet.test.ts` (рядки винятку й коментар)
+- Готово, коли: винятку немає; ратчет зелений, бо каталог читає `maxBytes` реквізитів документа й ТЧ
+- Після: 3
+- Доказ: `run-tests unit --filter field-ratchet`
+
+### Задача 7. DB-кейси ядра документа
+
+- Файли / модулі: новий файл `document-command.db.test.ts` у `packages/simetra/test/db/` поруч із `catalog-command.db.test.ts` (той самий будівник фікстур `compiler/__tests__/fixtures/rights.ts`, сіди `test/db/rights-seed.ts`); документ з ТЧ, одноцільовим `Ref` шапки й ТЧ, `autonumber: false`
+- Готово, коли: І1–І5 і DB-половина І6 зелені; кожен червоніє від своєї мутації (виконавець прогоняє мутації й називає їх у звіті)
+- Після: 4
+- Доказ: `run-tests db --filter test/db/document-command.db.test.ts`
+
+### Задача 8. Документ через рантайм
+
+- Файли / модулі: новий файл `document-runtime.db.test.ts` у `packages/designer/src/__tests__/` поруч із `numbering-runtime.db.test.ts` (`createCommandRuntime`, `withModelTarget`, `sessionOf`)
+- Готово, коли: `runtime.run` створює й змінює документ з ТЧ, `runtime.read` читає картку, список і ТЧ власника; хук `beforeWrite` з `numberPrefix` дає номер із префіксом; T3-половина І6, І7 і І10 зелені й червоніють від мутацій
+- Після: 5
+- Доказ: `run-tests db --filter document-runtime.db.test.ts`
+
+### Задача 9. Закриття
+
+- Файли / модулі: PR body: рядки Р-К2-4 (без `<doc>_delete`, #657) і Р-К2-9 (проміжний стан); `writePattern` — у звіт
+- Готово, коли: `doc anchors` і `doc lint` зелені; `orient --plan` без розбіжностей
+- Після: 1–8
+- Доказ: `run-tests unit --changed`
+
 
 ## 9. Задача 0
+
+### Задача 0. Якорі й правки спеки
 
 - `orient --plan docs/superpowers/plans/2026-12-08-p4-c-k2-document-save.md`
   і `doc anchors` на цьому плані; розбіжність якоря з кодом — у звіт

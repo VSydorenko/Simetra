@@ -62,7 +62,7 @@ export async function recorder(
   org: string
 ): Promise<string> {
   const { rows } = await client.query<{ id: string }>(
-    "INSERT INTO public.sale (org_id, date, posted) VALUES ($1, now(), true) RETURNING id",
+    "INSERT INTO public.sale (id, org_id, date, posted) VALUES (gen_random_uuid(), $1, now(), true) RETURNING id",
     [org]
   )
   return rows[0]!.id

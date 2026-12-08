@@ -355,6 +355,8 @@ describe("CustomTable physics round-trip", () => {
     // Далі з таблиць шапки зняли колонку `number_period` і `UNIQUE` номера й
     // коду (#144: унікальність тримає реєстр номерів) — довідник отримав
     // пошуковий індекс коду `(…, code, id)`, решта знімка та сама.
+    // Далі документ і ключ ТЧ втратили `DEFAULT gen_random_uuid()`: документ
+    // пише ядро команд з клієнтським id (К2), решта знімка та сама.
     // Далі колонки ключа з typmod у виразах індексів коду приведено до
     // базового типу (`label::character varying`) — єдина різниця знімка.
     const derived = {
@@ -384,7 +386,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "4626637afd3c54360c8dde79abacde2db18b0a0392ed7c773bae519cd04ae450"
+      "4945b8c40ed4c0c6886577edf812280dcd8bee456fa5d0b2fa90a9a2bd6101f5"
     )
   })
 })

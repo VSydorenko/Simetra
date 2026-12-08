@@ -12,6 +12,7 @@ export const enumerationKind: KindDefinition = {
   keyOrder: keyOrderOf(enumerationSchema),
   referenceable: true,
   writePattern: "none",
+  conditionalPublicRead: false,
   actions: () => [],
   rightsExtents: [],
   sqlModule: "closed",

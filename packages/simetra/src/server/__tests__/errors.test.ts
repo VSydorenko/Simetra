@@ -505,6 +505,27 @@ describe("mapDatabaseError", () => {
     expect(map({ code: "22023", message, ...fields })).toEqual(internal)
   })
 
+  it("posted is command.invalid posted without a path", () => {
+    expect(
+      map({
+        code: "P0001",
+        message: "document.posted",
+        detail: "secret-row-value",
+        table: "sample",
+        column: "code_col",
+      })
+    ).toEqual({ code: "command.invalid", reason: "posted" })
+  })
+
+  it.each([
+    ["app.posted", {}],
+    ["posted", {}],
+    // повідомлення причини від іншої пари коду
+    ["document.posted", { code: "22023" }],
+  ])("%s with %o is command.internal", (message, fields) => {
+    expect(map({ code: "P0001", message, ...fields })).toEqual(internal)
+  })
+
   it("a numbering message does not carry the DETAIL of a row into the error", () => {
     expect(
       JSON.stringify(

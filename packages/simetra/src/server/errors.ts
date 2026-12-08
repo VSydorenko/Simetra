@@ -259,6 +259,11 @@ export function mapDatabaseError(
           }
     }
   }
+  // Відмова проведеного: `P0001`, як і конфлікт, тож лише за парою код +
+  // повідомлення, до `switch`; причина — константа T0, а не `DETAIL` (він шляху не несе).
+  if (code === E.posted.errcode && message === E.posted.message) {
+    return { code: "command.invalid", reason: E.posted.reason }
+  }
   switch (code) {
     case E.forbidden.errcode:
       if (message === E.forbidden.message) {

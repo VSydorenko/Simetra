@@ -79,18 +79,20 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
     "InformationRegister.access.ref",
     "register path is an error (спека прав §5.2)",
   ],
-  // Виняток знімуть, коли ядро команд документа дозволить умовний `publicRead`
-  // на документі (спека М5d §2); список — з реєстру, а не вручну: вид з
-  // командами не потрапить сюди сам.
-  // Об'єктна форма `publicRead` спільна для видів з RLS, а вид без команд
+  // Об'єктна форма `publicRead` спільна для видів з RLS, але вид без команд
   // (`commandWrites`) відмовляє їй правилом `rights.public-read-published-kind`,
-  // тож валідна модель шляху не має. Форму ратчет бачить на довіднику (`Partner`).
+  // а вид без факту `conditionalPublicRead` (шапку тримає незмінність) —
+  // `-immutable`, тож валідна модель шляху не має. Форму ратчет бачить на
+  // довіднику (`Partner`); список — з реєстру, а не вручну.
   ...Object.values(KIND_REGISTRY)
-    .filter(({ commandWrites }) => !commandWrites)
+    .filter(
+      ({ commandWrites, conditionalPublicRead }) =>
+        !commandWrites || conditionalPublicRead === false
+    )
     .flatMap(({ kind }) =>
       ["role", "published"].map((field) => [
         `${kind}.publicRead.${field}`,
-        "rights.public-read-published-kind: a kind without command writes",
+        "rights.public-read-published-kind or -immutable: no conditional publicRead on this kind",
       ])
     ),
   // `load` — подання (спека П4-B Рд25, В3): реквізит ТЧ лінивим не буває, а
@@ -110,14 +112,6 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
   ...["AccumulationRegister", "InformationRegister"].map((kind) => [
     `${kind}.attributes.maxBytes`,
     "a register attribute cannot set maxBytes: registers are not in the runtime catalog yet (Рд1)",
-  ]),
-  // Документ ще не пишеться командами (`commandWrites` — лише в довідника),
-  // тож каталог рантайму його не має й `maxBytes` не читає. Межу документа
-  // схема приймає свідомо: поле має той самий зміст, щойно документ увійде в
-  // ядро команд, — тоді виняток знімуть.
-  ...["attributes", "tabularSections.attributes"].map((path) => [
-    `Document.${path}.maxBytes`,
-    "межа запису; документ ще не пишеться командами — каталог прочитає поле разом з ними",
   ]),
 ])
 

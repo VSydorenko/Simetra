@@ -85,6 +85,7 @@ const invalid = (detail: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.invalid.errcode}', MESSAGE = '${E.invalid.message}', DETAIL = ${detail};`
 const forbidden = (reason: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.forbidden.errcode}', MESSAGE = '${E.forbidden.message}', DETAIL = '${reason}';`
+const posted = `RAISE EXCEPTION USING ERRCODE = '${E.posted.errcode}', MESSAGE = '${E.posted.message}';`
 const noRight = forbidden(E.forbidden.noRight)
 const contextRefused = `RAISE EXCEPTION USING ERRCODE = '${E.context.errcode}', MESSAGE = '${E.context.message}', DETAIL = '${E.context.detail}';`
 const conflict = (detail: string, hint?: string) =>
@@ -1852,6 +1853,16 @@ function markDeletionFunction(
     coupled === undefined
       ? undefined
       : { column: q(coupled.column), value: sqlLiteral(coupled.value) }
+  const postTransition = parts.facts.rights.actions.find(
+    (a) => a.action === "post"
+  )?.transition
+  const postedGuard =
+    postTransition?.to === undefined
+      ? undefined
+      : {
+          column: q(postTransition.column),
+          value: sqlLiteral(postTransition.to),
+        }
   // Позначка змінює лише себе, пов'язану колонку й автора зміни:
   // перевиводяться лише зв'язки через ці колонки (зв'язок через автора — з
   // функції джерел, спека П4 §6.7).
@@ -1871,6 +1882,15 @@ function markDeletionFunction(
     ...(contract.hierarchy?.lockAlways === true ? [parts.lock] : []),
     ...parts.lockedOld(root, "NO KEY UPDATE"),
     ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
+    // Колонка й значення — з переходу дії `post` (факт реєстру), не з виду:
+    // проведений документ не позначається. Після права, щоб без права стан
+    // проведення не розкривався (Рт4); до будь-якого DML.
+    ...(postedGuard === undefined
+      ? []
+      : ifThen(
+          `v_old.${postedGuard.column} IS NOT DISTINCT FROM ${postedGuard.value}`,
+          [posted]
+        )),
     "v_new := v_old;",
     `v_new.${mark} := p_mark;`,
     ...(couple === undefined

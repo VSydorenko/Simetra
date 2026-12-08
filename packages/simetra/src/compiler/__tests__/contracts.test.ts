@@ -359,9 +359,9 @@ describe("posting and register contracts", () => {
     expect(posting[0]!.kindLabel).toBe("sale")
   })
 
-  it("posting contract names save", async () => {
+  it("posting contract has no save: the name belongs to the command core", async () => {
     const { posting } = await contracts(withStock({}))
-    expect(posting[0]!.save).toEqual({ schema: "public", name: "sale_save" })
+    expect(posting[0]).not.toHaveProperty("save")
   })
 
   it("required on post lists header and rows", async () => {
@@ -455,9 +455,18 @@ describe("posting and register contracts", () => {
     })
   })
 
-  it("save name collision", async () => {
+  it("save name collision: the name belongs to the command core", async () => {
     const entries = withStock({})
     entries[CLASH_SQL] = clashFunction("sale_save")
+    const found = (await compile(metaFiles(entries))).diagnostics.filter(
+      (d) => d.code === "physical.function-duplicate"
+    )
+    expect(found).toHaveLength(1)
+  })
+
+  it("post name collision", async () => {
+    const entries = withStock({})
+    entries[CLASH_SQL] = clashFunction("sale_post")
     const found = (await compile(metaFiles(entries))).diagnostics.filter(
       (d) => d.code === "physical.function-duplicate"
     )
