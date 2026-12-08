@@ -510,6 +510,9 @@ async function expectedFates(
  * в бажаному стані прийнятої теки. Об'єкти стану застосування
  * витяг уже не має: їх названо тим самим правилом.
  */
+/** Класи об'єктів, на які `PUBLIC` має привілей за замовчуванням. */
+const PUBLIC_DEFAULT_CLASSES: readonly string[] = ["function", "type", "domain"]
+
 async function observedFates(
   source: CompiledModel,
   catalog: CatalogModel,
@@ -552,11 +555,16 @@ async function observedFates(
           ? "dropped"
           : `not read (desired: ${inDesired})`
   // Відкликання без власної одиниці каталог несе як відсутність привілею,
-  // який воно відкликає; бажаний стан теки — лише як одиницю
-  const inCatalogAtom = (atom: string) =>
-    catalogAtoms.has(atom) ||
-    (atom.startsWith("revoke|") &&
-      !catalogAtoms.has(`grant|${atom.slice("revoke|".length)}`))
+  // який воно відкликає; бажаний стан теки — лише як одиницю. `PUBLIC` має
+  // типові привілеї на функції й типи (`acldefault`), а двигун читає лише
+  // відхилення від них: там відкликання — лише явний атом каталогу
+  const inCatalogAtom = (atom: string) => {
+    if (catalogAtoms.has(atom)) return true
+    const [action, cls, , role] = atom.split("|")
+    if (action !== "revoke") return false
+    if (role === "public" && PUBLIC_DEFAULT_CLASSES.includes(cls!)) return false
+    return !catalogAtoms.has(`grant|${atom.slice("revoke|".length)}`)
+  }
   return Object.fromEntries([
     ...source.sqlUnits.map((u) => {
       if (owns(u.identity)) return [unitKey(u), "applyState"]
