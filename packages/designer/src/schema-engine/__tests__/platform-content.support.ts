@@ -513,6 +513,45 @@ async function expectedFates(
 /** Класи об'єктів, на які `PUBLIC` має привілей за замовчуванням. */
 const PUBLIC_DEFAULT_CLASSES: readonly string[] = ["function", "type", "domain"]
 
+/**
+ * Що тека прийому має понад джерело: дослівна одиниця, атом гранту чи
+ * таблиця, яким у джерелі не відповідає одиниця чи таблиця з очікуваною
+ * долею `files`. Без цього спостереження за одиницями джерела не бачило б
+ * зайвого дослівного SQL.
+ */
+function folderExtras(
+  source: CompiledModel,
+  expected: Readonly<Record<string, string>>,
+  files: ReadonlyMap<string, string>
+): string[] {
+  const read = readSqlUnits(
+    [...files]
+      .filter(([path]) => path.endsWith(".sql"))
+      .map(([file, text]) => ({
+        file,
+        text,
+        schema:
+          /^sql\/([^/]+)\//.exec(file)?.[1] ?? source.project.defaultSchema,
+      })),
+    parser(),
+    []
+  )
+  const verbatim = source.sqlUnits.filter(
+    (u) => expected[unitKey(u)] === "files"
+  )
+  const atoms = grantAtomsOf(verbatim)
+  return [
+    ...read.units
+      .filter((u) => u.class !== "grant")
+      .map(unitKey)
+      .filter((key) => expected[key] !== "files"),
+    ...[...grantAtomsOf(read.units)].filter((atom) => !atoms.has(atom)),
+    ...tableKeysOfFiles(files, source.project.defaultSchema)
+      .map((key) => `table|${key}`)
+      .filter((key) => expected[key] !== "files"),
+  ]
+}
+
 async function observedFates(
   source: CompiledModel,
   catalog: CatalogModel,
@@ -714,6 +753,7 @@ export function describeAdoptionFate(): void {
         expect(await observedFates(source, catalog, reversed.files)).toEqual(
           expected
         )
+        expect(folderExtras(source, expected, reversed.files)).toEqual([])
       })
       for (const u of source.sqlUnits) {
         if (expected[unitKey(u)] !== "derived" || u.generator === undefined)
