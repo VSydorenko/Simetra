@@ -152,7 +152,7 @@ describe("document through the command runtime", () => {
     delete withoutId.id
     expect(await commandRefusal(commands.run(writer(), withoutId))).toEqual({
       code: "command.invalid",
-      path: task().keyName,
+      path: "ref",
       pathKind: "attribute",
       object: TASK,
     })
@@ -208,7 +208,7 @@ describe("document through the command runtime", () => {
     ).toEqual({
       code: "command.constraint",
       kind: "unique",
-      attributes: [number],
+      attributes: ["number"],
       object: TASK,
     })
   })
