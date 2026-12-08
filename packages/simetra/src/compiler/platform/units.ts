@@ -251,7 +251,9 @@ function currentPinUnits(
  * Читач закріплення (Р-F1-2): ключа `pin` у claims немає (чи claims немає
  * взагалі) — `NULL`, закріплення немає. Значення — лише JSON-рядок формату
  * uuid, тієї самої форми, що claim T0: приведення `::uuid` прийняло б і
- * дужки, і форму без дефісів. Будь-що інше — відмова, а не `NULL`: `NULL`
+ * дужки, і форму без дефісів. Окремої перевірки типу немає: текст `->>`
+ * числа, булевого, об'єкта чи масиву ніколи не збігається з повним зразком
+ * uuid. Будь-що інше — відмова, а не `NULL`: `NULL`
  * означав би «без закріплення» (fail-open). Відмова — останній оператор, тож
  * перевірка, що дала `NULL`, теж падає в неї. Наявність ключа — через `?`, а
  * не `->> 'pin' IS NULL`: JSON `null` інакше читався б як «ключа немає».
@@ -268,8 +270,7 @@ function currentPinFunction(): string {
       "  IF v_claims IS NULL OR NOT v_claims ? 'pin' THEN",
       "    RETURN NULL;",
       "  END IF;",
-      "  IF jsonb_typeof(v_claims -> 'pin') = 'string'",
-      `    AND (v_claims ->> 'pin') ~ ${sqlLiteral(UUID_PATTERN)} THEN`,
+      `  IF (v_claims ->> 'pin') ~ ${sqlLiteral(UUID_PATTERN)} THEN`,
       "    RETURN (v_claims ->> 'pin')::uuid;",
       "  END IF;",
       `  RAISE EXCEPTION USING ERRCODE = '${SCOPE_PIN_ERROR.errcode}', MESSAGE = '${SCOPE_PIN_ERROR.message}';`,
