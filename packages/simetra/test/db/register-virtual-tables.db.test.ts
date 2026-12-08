@@ -688,6 +688,15 @@ describe("register virtual tables: K-2 the moment bound with a recorder", () => 
       // Мітка межі порівнюється побайтово: `Sale` < `act` < `sale`, тож
       // кожен рух моменту — у хвості (у колляції бази `sale` < `Sale`).
       expect(await sum({ type: "Sale", id: doc })).toEqual([qty(160)])
+      // Колляція аргумента порядку не змінює: аргумент типової колляції
+      // поступився б колляції "C" колонки й сам, а явна інша колляція
+      // викликача — лише `COLLATE "C"` у межі.
+      const collated = await client.query<{ qty: string }>(
+        `SELECT qty::text AS qty
+           FROM public.stock_balance($1::timestamptz, $2::text COLLATE "und-x-icu", $3::uuid, false)`,
+        [iso(at), "Sale", doc]
+      )
+      expect(collated.rows).toEqual([{ qty: qty(160) }])
       // Типовий `p_inclusive` — `false`.
       const { rows } = await client.query<{ qty: string }>(
         "SELECT qty::text AS qty FROM public.stock_balance($1::timestamptz, 'sale', $2::uuid)",
