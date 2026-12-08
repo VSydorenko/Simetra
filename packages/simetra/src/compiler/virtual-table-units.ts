@@ -164,11 +164,21 @@ function armsOf(sources: Sources) {
   // `turnovers_month` (спільна проєкція).
   const monthOf = (at: string) =>
     qualifiedPeriodFrom(at, "'month'", sqlLiteral(sources.timezone))
-  // Початок місяця дати в поясі проєкту як момент.
+  // Належність руху до місяця моменту — тим самим виразом, що ключ
+  // `turnovers_month`: північ 1-го в поясі проєкту буває неоднозначною
+  // (перехід з літнього часу о 01:00 1-го), тож момент початку місяця з
+  // ключем рухів не збігається.
+  const inMonthOf = (at: string) =>
+    `${projection.month} ${op("=")} ${monthOf(at)}`
+  // Межі моментів місяця — лише умова індексу рухів, тож з запасом на день
+  // назовні. Зсув — над датою до `AT TIME ZONE`: `timestamptz ± interval`
+  // залежав би від поясу сесії.
   const startOf = (date: string) =>
     `((${date})::pg_catalog.timestamp AT TIME ZONE ${sqlLiteral(sources.timezone)})`
-  const nextMonthOf = (at: string) =>
-    startOf(`${monthOf(at)} ${op("+")} '1 month'::pg_catalog.interval`)
+  const afterMonthOf = (at: string) =>
+    startOf(`${monthOf(at)} ${op("+")} '1 month 1 day'::pg_catalog.interval`)
+  const beforeMonthOf = (at: string) =>
+    startOf(`${monthOf(at)} ${op("-")} '1 day'::pg_catalog.interval`)
   const storedTurnover = (i: number) => sources.resources[i]!.turnovers
   const storedNet = (i: number) => {
     const t = storedTurnover(i)
@@ -200,8 +210,9 @@ function armsOf(sources: Sources) {
     /**
      * Формула B (Р-К5a-1): `totals` мінус обороти місяців після місяця
      * моменту `at` мінус активні рухи місяця моменту з межі `tail` і далі.
-     * Діапазон рухів `[at, початок наступного місяця)` — умова індексу,
-     * `tail` — фільтр над ним. `at` NULL порожнить обидві гілки віднімання.
+     * Місяць руху — ключем `turnovers_month`, діапазон моментів `[at, кінець
+     * місяця + день)` — лише умова індексу, `tail` — фільтр над ним. `at`
+     * NULL порожнить обидві гілки віднімання.
      */
     balance(at: string, tail?: string, guard?: string): Arm[] {
       if (sources.totals === undefined)
@@ -228,7 +239,8 @@ function armsOf(sources: Sources) {
           where: [
             projection.active,
             `${projection.period} ${op(">=")} ${at}`,
-            `${projection.period} ${op("<")} ${nextMonthOf(at)}`,
+            `${projection.period} ${op("<")} ${afterMonthOf(at)}`,
+            inMonthOf(at),
             ...(tail === undefined ? [] : [tail]),
           ],
           values: {
@@ -267,7 +279,8 @@ function armsOf(sources: Sources) {
           where: [
             projection.active,
             `${projection.period} ${op(">=")} ${from}`,
-            `${projection.period} ${op("<")} ${nextMonthOf(from)}`,
+            `${projection.period} ${op("<")} ${afterMonthOf(from)}`,
+            inMonthOf(from),
             `(${to} IS NULL OR ${projection.period} ${op("<=")} ${to})`,
           ],
           values: movementTurnovers,
@@ -277,8 +290,9 @@ function armsOf(sources: Sources) {
           from: movements,
           where: [
             projection.active,
-            `${projection.period} ${op(">=")} ${startOf(monthOf(to))}`,
+            `${projection.period} ${op(">=")} ${beforeMonthOf(to)}`,
             `${projection.period} ${op("<=")} ${to}`,
+            inMonthOf(to),
             `(${from} IS NULL OR ${monthOf(to)} ${op(">")} ${monthOf(from)})`,
           ],
           values: movementTurnovers,

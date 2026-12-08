@@ -69,6 +69,21 @@ export function registersK5a(): Map<string, string> {
   return files
 }
 
+/**
+ * Фікстура К4 з поясом проєкту `America/Havana`: перехід з літнього часу
+ * там — о 01:00 1 листопада 2020 (на 00:00), тож північ 1-го неоднозначна і
+ * момент 04:30Z — уже листопад за ключем `turnovers_month`, хоч раніший за
+ * `'2020-11-01'::timestamp AT TIME ZONE` (05:00Z).
+ */
+export function registersHavana(): Map<string, string> {
+  const files = registersK4(testProvider())
+  const path = "project.meta.json"
+  const project = JSON.parse(files.get(path)!) as { timezone: string }
+  project.timezone = "America/Havana"
+  files.set(path, JSON.stringify(project))
+  return files
+}
+
 /** Рух у формі оракула: ключ текстом, момент у мс, ресурси в мінорних одиницях. */
 export interface Movement {
   key: Record<string, string | null>

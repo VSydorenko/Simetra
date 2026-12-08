@@ -28,6 +28,7 @@ import {
   movement,
   ms,
   recorderId,
+  registersHavana,
   registersK5a,
   sorted,
   write,
@@ -404,6 +405,51 @@ describe("register virtual tables: K-3 the month in the project time zone", () =
         ])
         const net = await expectPeriod(client, SALES, sales, ms(from), ms(to))
         expect(net.map((r) => r.qty)).toEqual([qty(receipt)])
+      }
+    })
+  })
+})
+
+describe("register virtual tables: K-3 the month at an ambiguous midnight", () => {
+  it("a movement in the repeated hour before midnight of the 1st belongs to the month of its turnovers key", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersHavana())
+      const org = await organization(client)
+      const periods: [string, number][] = [
+        ["2020-10-20T12:00:00Z", 10],
+        // 00:30 1 листопада за Гаваною (ще літній час): ключ — листопад, а
+        // `'2020-11-01'::timestamp AT TIME ZONE` — 05:00Z.
+        ["2020-11-01T04:30:00Z", 7],
+        ["2020-11-10T12:00:00Z", 1],
+        ["2020-12-05T12:00:00Z", 2],
+      ]
+      const stock = periods.map(([period, units], i) =>
+        movement({ org_id: org, label: "h" }, period, [units * 1000], {
+          id: recorderId(i + 1),
+        })
+      )
+      const sales = periods.map(([period, units], i) =>
+        movement({ org_id: org, label: "h" }, period, [units * 1000], {
+          id: recorderId(i + 1),
+        })
+      )
+      await write(client, STOCK, stock)
+      await write(client, SALES, sales)
+
+      for (const at of [
+        "2020-10-15T00:00:00Z",
+        "2020-11-01T04:15:00Z",
+        "2020-11-01T04:45:00Z",
+      ])
+        await expectBalance(client, STOCK, stock, ms(at))
+      for (const [from, to] of [
+        ["2020-10-15T00:00:00Z", "2020-12-20T00:00:00Z"],
+        ["2020-10-15T00:00:00Z", "2020-11-20T00:00:00Z"],
+        [null, "2020-11-20T00:00:00Z"],
+      ] as const) {
+        const bound = (v: string | null) => (v === null ? null : ms(v))
+        await expectPeriod(client, STOCK, stock, bound(from), bound(to))
+        await expectPeriod(client, SALES, sales, bound(from), bound(to))
       }
     })
   })
