@@ -6461,6 +6461,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Відбиток прав знімка (функції й схеми межі, ролі профілю та їхнє членство) відрізняється від свіжого читання каталогу (check: fingerprint), або факти EXECUTE, виведені зі знімка, розходяться з власною перевіркою привілеїв бази для ролі профілю (check: privilege; параметри function, role, privilege), або SECURITY DEFINER функція теки не має факту EXECUTE у знімку (check: fact; параметр function). Нічого не записано.",
     },
   },
+  "introspect.simetra-managed": {
+    en: (p) =>
+      `The database is managed by Simetra, and the metadata folder does not describe its kind objects: ${p.objects}; kind tables: ${p.tables}`,
+    uk: (p) =>
+      `База під керуванням Simetra, а тека метаданих не описує її об'єктів видів: ${p.objects}; таблиць видів: ${p.tables}`,
+    hint: {
+      en: "Introspection adopts a Simetra database only over the metadata folder it was applied from. Restore the metadata folder from git and introspect again; recovering the folder from the marker snapshot is tracked in issue #170. Nothing was written.",
+      uk: "Інтроспекція приймає базу Simetra лише над текою метаданих, з якої її застосовано. Відновіть теку метаданих з git і повторіть інтроспекцію; відновлення теки зі знімка marker — задача #170. Нічого не записано.",
+    },
+  },
 }
 
 /** Причини `engine.out-of-scope`: параметр `reason` межі моделі (T2). */

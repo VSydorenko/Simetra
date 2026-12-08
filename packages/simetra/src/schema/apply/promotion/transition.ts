@@ -57,7 +57,13 @@ export type TransitionVerdict =
  * частин не ламає читання.
  */
 const markerSnapshotSchema = z.looseObject({
-  objects: z.array(z.looseObject({ id: z.string(), kind: metadataKindSchema })),
+  objects: z.array(
+    z.looseObject({
+      id: z.string(),
+      kind: metadataKindSchema,
+      name: z.string(),
+    })
+  ),
   physical: z.looseObject({
     tables: z.array(
       z.looseObject({
@@ -109,12 +115,20 @@ const markerSnapshotSchema = z.looseObject({
   }),
 })
 
-interface MarkerSnapshot {
+export interface MarkerSnapshot {
+  objects: readonly { id: string; kind: MetadataKind; name: string }[]
   kinds: ReadonlyMap<string, MetadataKind>
   tables: PhysicalTable[]
 }
 
-function markerSnapshot(marker: MarkerRecord): MarkerSnapshot {
+/**
+ * Reads the marker snapshot narrowly: object kinds by id and the physical
+ * tables. A snapshot of another shape throws: the platform writes it, so
+ * another shape is a platform defect, not a state of the target.
+ */
+export function markerSnapshot(
+  marker: Pick<MarkerRecord, "snapshot">
+): MarkerSnapshot {
   const parsed = markerSnapshotSchema.safeParse(marker.snapshot)
   // Знімок пише сама платформа під перевіреною формою стану: інша форма —
   // помилка платформи, а не стан цілі, який план уміє назвати.
@@ -123,6 +137,11 @@ function markerSnapshot(marker: MarkerRecord): MarkerSnapshot {
       `marker snapshot does not have the canonical form: ${parsed.error.message}`
     )
   return {
+    objects: parsed.data.objects.map(({ id, kind, name }) => ({
+      id,
+      kind,
+      name,
+    })),
     kinds: new Map(parsed.data.objects.map((o) => [o.id, o.kind])),
     tables: parsed.data.physical.tables as unknown as PhysicalTable[],
   }
