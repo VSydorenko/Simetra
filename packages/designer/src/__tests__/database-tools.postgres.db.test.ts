@@ -2,7 +2,6 @@ import { mkdir, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { compile, type CompiledModel } from "simetra/compiler"
-import { isObjectTable } from "simetra/model"
 import { testDatabaseUrl } from "../../../simetra/test/support"
 import { createApplyDatabase } from "../schema-engine"
 import {
@@ -16,6 +15,7 @@ import {
 } from "./database-tools.support"
 import {
   rightsStorageFolder,
+  simetraManaged,
   usersOnlyFolder,
 } from "./support/adoption-fixtures"
 import { withModelTarget } from "./support/db"
@@ -52,27 +52,6 @@ describe("sessions", () => {
  * застосування, і читає його інструмент своїм підключенням.
  */
 describe("introspect reads the apply state of the target", () => {
-  /** Види, які прийом генерує сам; решта — види marker. */
-  const GENERATED = new Set(["CustomTable", "PgEnum"])
-
-  /** Неописане без теки — усі таблиці й об'єкти видів моделі джерела. */
-  function managedOf(model: CompiledModel) {
-    const kinds = new Map(
-      model.objects.filter((o) => !GENERATED.has(o.kind)).map((o) => [o.id, o])
-    )
-    const listed = (list: string[]) =>
-      list.length === 0 ? "none" : list.sort().join(", ")
-    return {
-      tables: listed(
-        model.physical.tables
-          .filter(isObjectTable)
-          .filter((t) => kinds.has(t.origin.objectId))
-          .map((t) => `${t.schema}.${t.name}`)
-      ),
-      objects: listed([...kinds.values()].map((o) => `${o.kind} ${o.name}`)),
-    }
-  }
-
   const deployed = async (files: Map<string, string>) => {
     const compiled = await compile(files)
     expect(compiled.diagnostics.filter((d) => d.severity === "error")).toEqual(
@@ -124,7 +103,7 @@ describe("introspect reads the apply state of the target", () => {
         options(dir, env)
       )
       expect(projection(scratch)).toEqual([
-        { code: "introspect.simetra-managed", params: managedOf(model) },
+        { code: "introspect.simetra-managed", params: simetraManaged(model) },
       ])
       expect(scratch.written).toBe(false)
       expect(scratch.changes).toEqual([])
