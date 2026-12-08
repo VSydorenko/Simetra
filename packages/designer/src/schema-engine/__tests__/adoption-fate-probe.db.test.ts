@@ -38,25 +38,21 @@ import {
   type ExecuteFacts,
 } from "simetra/schema"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
-import {
-  INVITATIONS,
-  adminRoles,
-  catalog as rightsCatalog,
-  commandCoreLayer,
-  languagesLayer,
-  policyDomain,
-  rootCreationDomain,
-  writeRoles,
-} from "../../../../simetra/src/compiler/__tests__/fixtures/rights"
+import { rootCreationDomain } from "../../../../simetra/src/compiler/__tests__/fixtures/rights"
 import { POLICY_SHELL } from "../../../../simetra/src/compiler/__tests__/fixtures/policy-function"
 import {
   acceptDebt,
   customTable,
   metaFiles,
-  profileLayer,
   project,
   uuid,
 } from "../../../../simetra/test/support"
+import {
+  ADOPTION_PROVIDER as PROVIDER,
+  onPostgres,
+  rightsStorageFolder,
+  usersOnlyFolder,
+} from "../../__tests__/support/adoption-fixtures"
 import {
   ENV,
   call,
@@ -84,7 +80,6 @@ import { errors, schemaPath } from "./round-trip.support"
 
 useDatabaseToolsCleanup()
 
-const PROVIDER = "postgres" as const
 const engine = createPgDeltaEngine()
 const reader = createApplyDatabase({ readOnly: true })
 
@@ -132,53 +127,14 @@ afterAll(async () => {
   await writeFile(path, `${JSON.stringify(out, null, 1)}\n`)
 })
 
-/** Рядок `project.meta.json` на профіль `postgres`. */
-function onPostgres(files: Map<string, string>): Map<string, string> {
-  const meta = JSON.parse(files.get("project.meta.json")!) as object
-  files.set(
-    "project.meta.json",
-    JSON.stringify({ ...meta, database: { provider: PROVIDER } })
-  )
-  return files
-}
-
-const STORAGE = { maxBytes: 1024, mediaTypes: ["image/png"] }
-const ATTACHMENT_FILE = "catalogs/Attachment/Attachment.meta.json"
-
 /** Фікстура 1: права, творець кореня, сховище (спробою — одна тека). */
-const fixture1 = () =>
-  policyDomain(
-    writeRoles(),
-    adminRoles(),
-    commandCoreLayer(),
-    languagesLayer(),
-    INVITATIONS,
-    profileLayer(),
-    {
-      [ATTACHMENT_FILE]: rightsCatalog(uuid(9990), "Attachment", "attachment", {
-        scope: "none",
-        storage: STORAGE,
-      }),
-    }
-  )
+const fixture1 = rightsStorageFolder
 
 /** Фікстура 1б: вид із `rootCreator` (як `rights-root-creator.test.ts`). */
 const fixture1b = () => onPostgres(rootCreationDomain())
 
 /** Фікстура 2: модель лише з «Користувачами». */
-const fixture2 = () =>
-  metaFiles({
-    "project.meta.json": project({
-      defaultSchema: "app",
-      database: { provider: PROVIDER },
-    }),
-    "catalogs/Users/Users.meta.json": rightsCatalog(
-      uuid(6003),
-      "Users",
-      "users",
-      { role: "users", scope: "none" }
-    ),
-  })
+const fixture2 = usersOnlyFolder
 
 /** Фікстура 3: без видів — `CustomTable`, definer- та invoker-функції, схема `app`. */
 async function fixture3(): Promise<Map<string, string>> {
