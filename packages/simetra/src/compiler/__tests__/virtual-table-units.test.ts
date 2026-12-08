@@ -37,8 +37,12 @@ const virtualTableUnits = (model: CompiledModel, owner?: string): SqlUnit[] =>
       (owner === undefined || u.ownerObjectId === owner)
   )
 
-const functions = (model: CompiledModel) =>
-  virtualTableUnits(model).filter((u) => u.class === "function")
+/** Функції генератора; порожній перелік зробив би перевірки циклів порожніми. */
+const functions = (model: CompiledModel): SqlUnit[] => {
+  const found = virtualTableUnits(model).filter((u) => u.class === "function")
+  expect(found.length).toBeGreaterThan(0)
+  return found
+}
 
 const unitSql = (model: CompiledModel, identity: string): string => {
   const unit = model.sqlUnits.find((u) => u.identity === identity)
@@ -197,7 +201,6 @@ describe("virtual tables generator: the body does not rely on search_path", () =
     "%s: every relation, function, operator, type and collation is qualified",
     (_, model) => {
       const bodies = functions(model())
-      expect(bodies.length).toBeGreaterThan(0)
       for (const unit of bodies)
         expect(unqualified(body(unit)), unit.identity).toEqual([])
     }
@@ -236,21 +239,23 @@ describe("virtual tables generator: the body does not rely on search_path", () =
           const unit = functions(model()).find(
             (u) => u.name === table.function.name
           )
-          if (unit === undefined) continue
-          const select = body(unit).SelectStmt as N
+          // Кожна віртуальна таблиця регістра накопичення має функцію.
+          if (table.key === undefined) continue
+          expect(unit, table.function.name).toBeDefined()
+          const select = body(unit!).SelectStmt as N
           const from = (
             select.fromClause as { RangeSubselect: { subquery: N } }[]
           )[0]!.RangeSubselect.subquery
           const arms: N[] = []
           const walk = (stmt: N) => {
             if (stmt.op === "SETOP_UNION") {
-              expect(stmt.all, unit.identity).toBe(true)
+              expect(stmt.all, unit!.identity).toBe(true)
               walk(stmt.larg as N)
               walk(stmt.rarg as N)
             } else arms.push(stmt)
           }
           walk(from.SelectStmt as N)
-          expect(arms.length, unit.identity).toBeGreaterThan(1)
+          expect(arms.length, unit!.identity).toBeGreaterThan(1)
           for (const arm of arms) {
             const targets = (arm.targetList as { ResTarget: { val: N } }[])
               .slice(0, table.key!.length)
@@ -263,7 +268,7 @@ describe("virtual tables generator: the body does not rely on search_path", () =
                   .map((f) => f.String.sval)
                   .at(-1)
               )
-            expect(targets, unit.identity).toEqual(table.key)
+            expect(targets, unit!.identity).toEqual(table.key)
           }
         }
     }
