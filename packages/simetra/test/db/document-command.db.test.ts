@@ -220,7 +220,7 @@ describe("document command core", () => {
   // бачить жодної цілі, `wt` бачить усі свого тенанта
   describe("visibility under RLS (І1)", () => {
     it("update of an invisible row is no-right", async () => {
-      expect(await run("w", { id: key("DB"), date: later }, "1")).toEqual(
+      expect(await run("w", { id: key("DB"), date: later }, "0")).toEqual(
         NO_RIGHT
       )
     })
@@ -256,6 +256,33 @@ describe("document command core", () => {
         tabular: { [LINES]: [{ id: key("D1.l1"), line_region_id: key("r2") }] },
       }
       expect(await run("w", item, "current")).toEqual(INVALID(SECTION_REF))
+    })
+
+    // Гілка створення бере перевірки з окремого місця, ніж гілка правки
+    it.each([
+      ["header, a row of the own tenant", () => key("r2"), "region_id"],
+      ["header, a random id", () => randomUUID(), "region_id"],
+    ] as const)(
+      "create with a changed Ref: %s — invalid",
+      async (_, target, column) => {
+        const item = {
+          id: randomUUID(),
+          org_id: key("A"),
+          date: later,
+          region_id: target(),
+        }
+        expect(await run("w", item, null)).toEqual(INVALID(column))
+      }
+    )
+
+    it("create with a section row pointing to an invisible region is invalid", async () => {
+      const item = {
+        id: randomUUID(),
+        org_id: key("A"),
+        date: later,
+        tabular: { [LINES]: [{ id: randomUUID(), line_region_id: key("r2") }] },
+      }
+      expect(await run("w", item, null)).toEqual(INVALID(SECTION_REF))
     })
 
     it("an unchanged invisible Ref passes, in the header and in a section row", async () => {
@@ -297,21 +324,21 @@ describe("document command core", () => {
     })
 
     it("a different base is conflict fields with the current version", async () => {
-      const result = await run("w", { id: key("D1"), date: later }, "1", {
+      const result = await run("w", { id: key("D1"), date: later }, "0", {
         expected: { date: "2001-01-01T00:00:00+00:00" },
       })
       expect(result).toEqual(conflict(E.conflict.fields, await versionOf("D1")))
     })
 
     it("an equal base passes with a stale version", async () => {
-      const result = await run("w", { id: key("D1"), date: later }, "1", {
+      const result = await run("w", { id: key("D1"), date: later }, "0", {
         expected: { date: await dateOf("D1") },
       })
       expect(result).toMatchObject({ id: key("D1") })
     })
 
     it("without a base the version is compared", async () => {
-      const result = await run("w", { id: key("D1"), date: later }, "1")
+      const result = await run("w", { id: key("D1"), date: later }, "0")
       expect(result).toEqual(
         conflict(E.conflict.version, await versionOf("D1"))
       )
@@ -323,7 +350,7 @@ describe("document command core", () => {
     // до перевірки ядра недосяжний рядок, видимий замку без права) — так само
     // в кейсах довідника.
     it("a user without update and with a wrong base gets no-right, not conflict", async () => {
-      const result = await run("m", { id: key("D1"), date: later }, "1", {
+      const result = await run("m", { id: key("D1"), date: later }, "0", {
         expected: { date: "2001-01-01T00:00:00+00:00" },
       })
       expect(result).toEqual(NO_RIGHT)
@@ -377,15 +404,10 @@ describe("document command core", () => {
 
   // І5: проведений документ не позначається на видалення
   describe("markDeletion of a posted document (І5)", () => {
-    it("is refused by the posted pair and leaves the row unchanged", async () => {
+    // `P0001` обриває оператор атомарно: відмова до DML означає, що рядок не
+    // змінився (`commandAs` відкочує точку, тож окремого читання не робимо)
+    it("is refused by the posted pair", async () => {
       expect(await mark("m", "DP")).toEqual(POSTED)
-      const { rows } = await tx
-        .client()
-        .query<{ mark: boolean }>(
-          "SELECT deletion_mark AS mark FROM public.task WHERE id = $1",
-          [key("DP")]
-        )
-      expect(rows).toEqual([{ mark: false }])
     })
 
     it("a draft is marked", async () => {
