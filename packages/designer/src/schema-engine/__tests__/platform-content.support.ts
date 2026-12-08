@@ -376,9 +376,9 @@ const FOLDER_UNITS: Readonly<
       access: [
         ...catalogGrants("item"),
         ...catalogGrants("organization"),
+        ...documentGrants("sale"),
+        ...sectionGrants("sale_goods", ["item_id", "lot", "qty"]),
         ...[
-          "sale",
-          "sale_goods",
           "sales",
           "sales_turnovers_month",
           "stock",
@@ -397,7 +397,7 @@ const FOLDER_UNITS: Readonly<
           "stock_totals",
           "stock_turnovers_month",
         ],
-        ["item"]
+        ["item", "sale", "sale_goods"]
       ),
       schemaUsage,
     },
@@ -441,13 +441,9 @@ const FOLDER_UNITS: Readonly<
     access: [
       ...catalogGrants("item"),
       ...catalogGrants("organization"),
-      ...[
-        "sale",
-        "sale_goods",
-        "stock",
-        "stock_totals",
-        "stock_turnovers_month",
-      ].flatMap(readGrants),
+      ...documentGrants("sale"),
+      ...sectionGrants("sale_goods", ["item_id", "qty"]),
+      ...["stock", "stock_totals", "stock_turnovers_month"].flatMap(readGrants),
     ],
     scope: orgScope(
       [
@@ -458,7 +454,7 @@ const FOLDER_UNITS: Readonly<
         "stock_totals",
         "stock_turnovers_month",
       ],
-      ["item"]
+      ["item", "sale", "sale_goods"]
     ),
     schemaUsage,
   },
