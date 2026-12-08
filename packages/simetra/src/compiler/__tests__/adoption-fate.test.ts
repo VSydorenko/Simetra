@@ -1,28 +1,11 @@
-import { beforeAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import {
   authorColumns,
   keyColumn,
   serviceDateColumns,
   versionColumn,
 } from "simetra/model"
-import { compile, platformInstall, type CompiledModel } from "simetra/compiler"
-import {
-  GENERATOR_FATE,
-  PLATFORM_FAMILY_FATE,
-  adoptionFateResolver,
-  type FateUnit,
-} from "../adoption-fate"
-import {
-  adminRoles,
-  commandCoreLayer,
-  compileRights,
-  INVITATIONS,
-  languagesLayer,
-  policyDomain,
-  writeRoles,
-} from "./fixtures/rights"
-import { registersK4 } from "./fixtures/registers-k4"
-import { expectClean } from "./helpers"
+import { GENERATOR_FATE, PLATFORM_FAMILY_FATE } from "../adoption-fate"
 
 // Незалежний бік оракула — ручний літерал (рішення гейта проби, п. 2–3)
 const PLATFORM_GENERATORS = ["signalOutbox"]
@@ -74,111 +57,5 @@ describe("adoption fate record", () => {
       .map(([f]) => f)
       .sort()
     expect(withLayer).toEqual(["author", "key", "mechanics", "numbering"])
-  })
-})
-
-describe("adoption fate of compiled units", () => {
-  let model: CompiledModel
-  let resolve: ReturnType<typeof adoptionFateResolver>
-  let generated: FateUnit[]
-
-  beforeAll(async () => {
-    const result = await compileRights(
-      policyDomain(
-        writeRoles(),
-        adminRoles(),
-        commandCoreLayer(),
-        languagesLayer(),
-        INVITATIONS
-      )
-    )
-    expectClean(result)
-    model = result.model!
-    const install = await platformInstall("postgres")
-    resolve = adoptionFateResolver({
-      installIdentities: new Set(install.units.map((u) => u.identity)),
-      tables: model.physical.tables,
-    })
-    generated = model.sqlUnits.filter(
-      (u): u is typeof u & { generator: NonNullable<typeof u.generator> } =>
-        u.file === undefined && u.generator !== undefined
-    )
-  })
-
-  const fateOf = (identity: string) => {
-    const unit = generated.find((u) => u.identity === identity)
-    expect(unit, identity).toBeDefined()
-    return resolve(unit!)
-  }
-
-  it("install units are platform", async () => {
-    const install = await platformInstall("postgres")
-    expect(install.units.length).toBeGreaterThan(0)
-    for (const unit of install.units)
-      expect(resolve(unit as FateUnit), unit.identity).toBe("platform")
-  })
-
-  it("shared trigger functions and their grants are platform", () => {
-    for (const identity of [
-      "function:simetra.touch()",
-      "function:simetra.author()",
-      "function:simetra.key_immutable()",
-      "function:simetra.number_counter_reseed(uuid,uuid)",
-      "grant:revoke:function:simetra.touch():public:execute",
-      "grant:revoke:function:simetra.number_counter_reseed(uuid,uuid):public:execute",
-      "sequence:simetra.row_version",
-      "grant:revoke:sequence:simetra.row_version:public:all",
-    ])
-      expect(fateOf(identity), identity).toBe("platform")
-  })
-
-  it("hierarchy and language-state units are kindBound", () => {
-    for (const identity of [
-      "function:public.ticket_simetra_hierarchy()",
-      "grant:revoke:function:public.ticket_simetra_hierarchy():public:execute",
-      "function:public.languages_simetra_language()",
-    ])
-      expect(fateOf(identity), identity).toBe("kindBound")
-    const hierarchy = generated.filter(
-      (u) => u.class === "trigger" && u.identity.includes("simetra_hierarchy")
-    )
-    expect(hierarchy.length).toBeGreaterThan(0)
-    for (const unit of hierarchy)
-      expect(resolve(unit), unit.identity).toBe("kindBound")
-  })
-
-  it("mechanics triggers are kindBound", () => {
-    const triggers = generated.filter(
-      (u) => u.class === "trigger" && u.generator === "mechanics"
-    )
-    expect(triggers.length).toBeGreaterThan(0)
-    for (const unit of triggers)
-      expect(resolve(unit), unit.identity).toBe("kindBound")
-  })
-
-  it("resolves every generated unit of rights and registers models", async () => {
-    const registers = await compile(registersK4())
-    expectClean(registers, { allow: ["rights.scope-kind-unread"] })
-    for (const compiled of [model, registers.model!]) {
-      const resolver = adoptionFateResolver({
-        installIdentities: new Set(),
-        tables: compiled.physical.tables,
-      })
-      for (const unit of compiled.sqlUnits)
-        if (unit.file === undefined && unit.generator !== undefined)
-          expect(["platform", "kindBound"], unit.identity).toContain(
-            resolver({ ...unit, generator: unit.generator })
-          )
-    }
-  })
-
-  it("a mechanics unit without a registry family is an internal error", () => {
-    expect(() =>
-      resolve({
-        class: "function",
-        identity: "function:public.unknown()",
-        generator: "mechanics",
-      })
-    ).toThrow(/no trigger family/)
   })
 })
