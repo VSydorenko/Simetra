@@ -117,9 +117,11 @@ export interface VirtualTableContract {
    * Без реєстратора `p_inclusive` не діє. `p_at` NULL — поточні `totals`.
    *
    * Параметр `p_recorder_type` лишається `text`: Postgres не приймає COLLATE
-   * в оголошенні аргумента функції. Колонка `recorder_type` має колляцію "C",
-   * тож порівняння моменту SQL П3 пише `p_recorder_type COLLATE "C"` явно
-   * (`momentCollation`), інакше порядок міток залежав би від колляції бази.
+   * в оголошенні аргумента функції. Колонка `recorder_type` має неявну
+   * колляцію "C", яка перемагає параметр у дефолтній колляції; явний
+   * `p_recorder_type COLLATE "C"` (`momentCollation`) потрібен для аргументу з
+   * недефолтною колляцією: без нього виклик падає з помилкою «could not
+   * determine which collation to use».
    */
   parameters: {
     name:
