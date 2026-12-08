@@ -22,19 +22,19 @@ import {
 import { grantObjects, type SqlUnit, type UnitGenerator } from "./sql/units"
 
 /**
- * Доля згенерованого об'єкта під час прийому чужої бази Simetra (спека П2 §9).
- * `platform` — незалежне від моделі й не прив'язане до таблиці виду: установка
- * провайдера, спільні функції тригерів. `kindBound` — усе, що компілятор
- * виводить з виду, навіть коли воно проходить правила SQL застосунку. Третьої
- * долі немає: вона була б розвилкою архітекторці з доказом з проби.
+ * Fate of a generated object when a Simetra database is adopted (P2 spec §9).
+ * `platform` is independent of the model and bound to no kind table: the
+ * provider install and the shared trigger functions. `kindBound` is anything
+ * the compiler derives from a kind, even when it passes the application SQL
+ * rules. There is no third fate.
  */
 export type AdoptionFate = "platform" | "kindBound"
 
 /**
- * Запис на кожен генератор. `mechanics` змішує одиниці кількох родин
- * (механіка, авторство, ієрархія, стан мови), тож його долю дає запис родини
- * `PLATFORM_FAMILY_FATE`. Один запис і без другого переліку: новий генератор
- * без долі не компілюється (И-ДП-5).
+ * The fate of every unit generator. `mechanics` mixes units of several
+ * trigger families (mechanics, author, hierarchy, language state), so its
+ * fate comes from the family record `PLATFORM_FAMILY_FATE`. A closed record:
+ * a new generator without a fate does not compile.
  */
 export const GENERATOR_FATE: Readonly<
   Record<UnitGenerator, AdoptionFate | "byTriggerFamily">
@@ -70,13 +70,15 @@ export const GENERATOR_FATE: Readonly<
 }
 
 /**
- * Еталон шару для шляху 2 (повторний прийом над текою): або фізичні колонки,
- * які тригер родини вимагає від таблиці, або форма «за аргументами тригера» —
- * нумерація несе факти контракту в аргументах і впізнається за формою.
+ * The layer reference of a trigger family for reverse generation: either the
+ * physical columns the family's trigger requires of a table, or the
+ * "by trigger arguments" form — numbering carries its contract facts in the
+ * trigger arguments and is recognised by form.
  */
 export type AdoptionLayer =
   { form: "columns"; columns: readonly string[] } | { form: "triggerArguments" }
 
+/** The fate of a trigger family and, when it has one, its layer reference. */
 export interface FamilyFate {
   fate: AdoptionFate
   layer?: AdoptionLayer
@@ -88,9 +90,9 @@ const columns = (names: readonly string[]): AdoptionLayer => ({
 })
 
 /**
- * Запис на кожну родину реєстру `platformTriggers`. Колонки шару беруться з
- * реєстру стандартних реквізитів T0 (їх `attributeCase` не змінює), як і
- * раніше в зворотній генерації.
+ * The fate of every family of the `platformTriggers` registry. Layer columns
+ * come from the T0 registry of standard attributes (`attributeCase` does not
+ * change them).
  */
 export const PLATFORM_FAMILY_FATE: Readonly<
   Record<PlatformTriggerFamily, FamilyFate>
@@ -124,17 +126,18 @@ export const PLATFORM_FAMILY_FATE: Readonly<
   totals: { fate: "kindBound" },
 }
 
-/** Що потрібно, щоб визначити долю: установка провайдера й таблиці моделі. */
+/** What resolving a fate needs: the provider install and the model tables. */
 export interface AdoptionFateContext {
   /**
-   * Ідентичності одиниць установки (`platformInstall(provider).units`):
-   * вона асинхронна й кешована, тож викликач передає її сам.
+   * Identities of the install units (`platformInstall(provider).units`); the
+   * install is async and cached, so the caller passes it.
    */
   installIdentities: ReadonlySet<string>
-  /** Таблиці моделі: реєстр родин називає тригери й функції за таблицею. */
+  /** Model tables: the family registry names triggers and functions per table. */
   tables: readonly QualifiedName[]
 }
 
+/** A unit whose fate is resolved: its class, identity and generator. */
 export type FateUnit = Pick<SqlUnit, "class" | "identity"> & {
   generator: UnitGenerator
 }
@@ -175,11 +178,12 @@ function objectsOf(unit: FateUnit): string[] {
 }
 
 /**
- * Функція долі одиниці. Спершу «установка»: ідентичність в установці
- * провайдера, спільна функція тригера (з грантами) чи послідовність версій
- * рядка — `platform`. Інакше запис: родина реєстру для тригера й функцій, що
- * він кличе, генератор — для решти. Генератор `mechanics` без родини — помилка
- * компілятора, не мовчазна доля.
+ * Builds the fate function of a unit. Install first: an identity of the
+ * provider install, a shared trigger function (with its grants) or the row
+ * version sequence is `platform`. Otherwise the record decides: the registry
+ * family for a trigger and the functions it calls, the generator for the
+ * rest. A `mechanics` unit without a family throws: a compiler defect, not a
+ * silent fate.
  */
 export function adoptionFateResolver(
   context: AdoptionFateContext
