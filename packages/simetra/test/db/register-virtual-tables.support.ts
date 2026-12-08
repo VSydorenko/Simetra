@@ -84,13 +84,15 @@ export function registersHavana(): Map<string, string> {
   return files
 }
 
-/** Фікстура К4, де ресурс `qty` оборотного `Sales` — `Integer`. */
-export function registersIntegerSales(): Map<string, string> {
+/** Фікстура К4, де ресурс `qty` оборотного `Sales` і залишків `Cash` — `Integer`. */
+export function registersIntegerResources(): Map<string, string> {
   const files = registersK4(testProvider())
-  const path = "accumulation-registers/Sales/Sales.meta.json"
-  const sales = JSON.parse(files.get(path)!) as { resources: unknown[] }
-  sales.resources = [attribute("qty", { type: "Integer" })]
-  files.set(path, JSON.stringify(sales))
+  for (const name of ["Sales", "Cash"]) {
+    const path = `accumulation-registers/${name}/${name}.meta.json`
+    const register = JSON.parse(files.get(path)!) as { resources: unknown[] }
+    register.resources = [attribute("qty", { type: "Integer" })]
+    files.set(path, JSON.stringify(register))
+  }
   return files
 }
 

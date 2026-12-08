@@ -29,7 +29,7 @@ import {
   ms,
   recorderId,
   registersHavana,
-  registersIntegerSales,
+  registersIntegerResources,
   registersK5a,
   sorted,
   write,
@@ -768,7 +768,7 @@ describe("register virtual tables: K-6 period bounds", () => {
 describe("register virtual tables: the measure type widens the resource type", () => {
   it("turnovers of an Integer resource over two months beyond integer return a bigint", async () => {
     await withRollback(async (client) => {
-      await deploy(client, registersIntegerSales())
+      await deploy(client, registersIntegerResources())
       const org = await organization(client)
       // Кожен місяць уміщується в `integer` (рядок `turnovers_month`), сума —
       // ні: міра з приведенням до типу ресурсу впала б `out of range`.
@@ -794,6 +794,52 @@ describe("register virtual tables: the measure type widens the resource type", (
           ).rows,
           `${from}..${to}`
         ).toEqual([{ label: "big", qty: "4000000000", type: "bigint" }])
+    })
+  })
+
+  // Мутація: різниця обороту місяця `receipt - expense` у типі ресурсу.
+  it("a month row whose receipt minus a negative expense exceeds integer still gives the balance", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersIntegerResources())
+      const org = await organization(client)
+      // Рух ресурсу може бути від'ємним (обмеження знака вид не має): лютий —
+      // прихід 2e9 і витрата −2e9, тож різниця рядка місяця — 4e9; березнева
+      // витрата 2e9 тримає `totals` у межах `integer`.
+      await client.query(
+        `INSERT INTO public.cash (org_id, period, recorder_type, recorder_id, line_number, movement_type, qty)
+         VALUES ($1, '2026-01-10T10:00:00Z', 'sale', $2, 1, 'Receipt', 5),
+                ($1, '2026-02-10T10:00:00Z', 'sale', $2, 2, 'Receipt', 2000000000),
+                ($1, '2026-02-11T10:00:00Z', 'sale', $2, 3, 'Expense', -2000000000),
+                ($1, '2026-03-10T10:00:00Z', 'sale', $2, 4, 'Expense', 2000000000)`,
+        [org, recorderId(1)]
+      )
+      const at = "2026-01-20T00:00:00Z"
+      expect(
+        (
+          await client.query(
+            `SELECT qty::text AS qty, pg_typeof(qty)::text AS type
+               FROM public.cash_balance($1::timestamptz, NULL, NULL)`,
+            [at]
+          )
+        ).rows
+      ).toEqual([{ qty: "5", type: "bigint" }])
+      expect(
+        (
+          await client.query(
+            `SELECT qty_opening::text AS opening, qty_receipt::text AS receipt,
+                    qty_expense::text AS expense, qty_closing::text AS closing
+               FROM public.cash_balance_and_turnovers($1::timestamptz, NULL)`,
+            [at]
+          )
+        ).rows
+      ).toEqual([
+        {
+          opening: "5",
+          receipt: "2000000000",
+          expense: "0",
+          closing: "2000000005",
+        },
+      ])
     })
   })
 })

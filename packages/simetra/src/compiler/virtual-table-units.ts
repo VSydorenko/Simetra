@@ -65,12 +65,13 @@ interface Arm {
 interface Sources {
   projection: MovementProjection
   /**
-   * Ресурси в порядку проєкції: тип ресурсу (колонки рухів), колонка `totals`
-   * і колонки оборотів.
+   * Ресурси в порядку проєкції: тип ресурсу (колонки рухів), тип міри
+   * (контракт), колонка `totals` і колонки оборотів.
    */
   resources: {
     resourceId: string
     type: string
+    measure: string
     total?: string
     turnovers: { receipt: string; expense: string } | { column: string }
   }[]
@@ -95,6 +96,16 @@ function resourceColumn(table: PhysicalTable, resourceId: string) {
   return found
 }
 
+/** Тип міри ресурсу — з контракту: однаковий у кожній мірі кожної таблиці. */
+function measureOf(register: RegisterContract, resourceId: string): string {
+  const found = register.virtualTables
+    .flatMap((t) => t.columns)
+    .find((c) => c.source?.resourceId === resourceId)
+  if (found === undefined)
+    throw new Error(`internal: no measure of resource ${resourceId}`)
+  return found.type
+}
+
 function sourcesOf(
   register: RegisterContract,
   physical: PhysicalSnapshot,
@@ -113,6 +124,7 @@ function sourcesOf(
     resources: turnovers.resources.map((r) => ({
       resourceId: r.resourceId,
       type: resourceColumn(movements, r.resourceId).type,
+      measure: measureOf(register, r.resourceId),
       ...(totals === undefined
         ? {}
         : { total: resourceColumn(totals, r.resourceId).name }),
@@ -148,6 +160,15 @@ function contribution(
   return found
 }
 
+/**
+ * Значення ресурсу `i` у типі міри: арифметика рядка (різниця обороту,
+ * мінус) рахується вже в розширеному типі, тож рядок місяця не переповнює
+ * тип ресурсу; `numeric` без typmod зберігає масштаб значення.
+ */
+function widened(sources: Sources, value: string, i: number): string {
+  return `(${value})::${sources.resources[i]!.measure}`
+}
+
 const must = (value: string | undefined, what: string): string => {
   if (value === undefined) throw new Error(`internal: no ${what}`)
   return value
@@ -160,6 +181,7 @@ const must = (value: string | undefined, what: string): string => {
  */
 function armsOf(sources: Sources) {
   const { projection } = sources
+  const widen = (value: string, i: number) => widened(sources, value, i)
   const mv = projection.alias
   const movements = `${qualified(projection.movements)} ${mv}`
   const stored = (table: QualifiedName) => `${qualified(table)} ${STORED}`
@@ -189,22 +211,27 @@ function armsOf(sources: Sources) {
   const storedNet = (i: number) => {
     const t = storedTurnover(i)
     return "column" in t
-      ? `${STORED}.${q(t.column)}`
-      : minus(`${STORED}.${q(t.receipt)}`, `${STORED}.${q(t.expense)}`)
+      ? widen(`${STORED}.${q(t.column)}`, i)
+      : minus(
+          widen(`${STORED}.${q(t.receipt)}`, i),
+          widen(`${STORED}.${q(t.expense)}`, i)
+        )
   }
   const storedPart = (part: "receipt" | "expense") => (i: number) => {
     const t = storedTurnover(i)
     if ("column" in t) throw new Error(`internal: no ${part} turnover`)
-    return `${STORED}.${q(t[part])}`
+    return widen(`${STORED}.${q(t[part])}`, i)
   }
   const movementPart = (part: "receipt" | "expense") => (i: number) => {
     const t = contribution(sources, i).turnover
     if ("net" in t) throw new Error(`internal: no ${part} contribution`)
-    return t[part]
+    return widen(t[part], i)
   }
   const movementNet = (i: number) => {
     const t = contribution(sources, i).turnover
-    return "net" in t ? t.net : minus(t.receipt, t.expense)
+    return "net" in t
+      ? widen(t.net, i)
+      : minus(widen(t.receipt, i), widen(t.expense, i))
   }
   const movementTurnovers = {
     receipt: movementPart("receipt"),
@@ -230,7 +257,10 @@ function armsOf(sources: Sources) {
           where: guard === undefined ? [] : [guard],
           values: {
             balance: (i) =>
-              `${STORED}.${q(must(sources.resources[i]!.total, "total"))}`,
+              widen(
+                `${STORED}.${q(must(sources.resources[i]!.total, "total"))}`,
+                i
+              ),
           },
         },
         {
@@ -251,7 +281,9 @@ function armsOf(sources: Sources) {
           ],
           values: {
             balance: (i) =>
-              negate(must(contribution(sources, i).balance, "balance")),
+              negate(
+                widen(must(contribution(sources, i).balance, "balance"), i)
+              ),
           },
         },
       ]
@@ -357,12 +389,12 @@ function renderBody(
   )
   const alias = (index: number, slot: Slot) =>
     valueAlias(slots.findIndex((s) => s.index === index && s.slot === slot))
-  // Нуль слоту, якого гілка не дає, — типу ресурсу з typmod: гілки `UNION
-  // ALL` тих самих типів Postgres розгортає в один `Append`
-  // (`is_simple_union_all`), а голий `0` (`integer`) поруч із `numeric` цьому
-  // завадив би; масштаб нуля — масштаб ресурсу, тож і міра з самих нулів його
-  // має. Розширює тип `sum` (`integer` → `bigint`, `numeric` — без typmod).
-  const zeroOf = (index: number) => `0::${sources.resources[index]!.type}`
+  // Нуль слоту, якого гілка не дає, — у типі міри, як і внески гілок: гілки
+  // `UNION ALL` тих самих типів Postgres розгортає в один `Append`
+  // (`is_simple_union_all`). Нуль спершу — типу ресурсу з typmod: масштаб
+  // нуля — масштаб ресурсу, тож і міра з самих нулів його має.
+  const zeroOf = (index: number) =>
+    widened(sources, `0::${sources.resources[index]!.type}`, index)
   const renderArm = (arm: Arm) => {
     const list = [
       ...arm.key.map((value, i) => `${value} AS ${keyAlias(i)}`),
