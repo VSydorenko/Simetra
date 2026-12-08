@@ -698,7 +698,7 @@ describe("stage 3: key code indexes and array dimension shape", () => {
       .map((i) => i.keys.map((k) => ("column" in k ? k.column : k.expression)))
 
   const CODE =
-    "public.stock_simetra_key_code(org_id, label::character varying, at, blob, amount, tags)"
+    "public.stock_simetra_key_code(org_id, (label)::character varying, at, blob, amount, tags)"
 
   it("a balance register indexes the code on movements, totals and turnovers", () => {
     expect([
@@ -719,7 +719,7 @@ describe("stage 3: key code indexes and array dimension shape", () => {
       )
     ).toEqual([])
     expect(keys(tableOf(unscoped, "stock_totals"))).toEqual([
-      ["public.stock_simetra_key_code(label::character varying, day)"],
+      ["public.stock_simetra_key_code((label)::character varying, day)"],
     ])
     expect(keys(tableOf(unscoped, "cash_totals"))).toEqual([
       ["public.cash_simetra_key_code()"],

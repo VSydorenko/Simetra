@@ -646,7 +646,7 @@ describe("register virtual tables: Ш-1 the K3 path narrows by key code through 
       // план перестворював би індекс.
       await client.query("SET LOCAL search_path = ''")
       const { rows } = await client.query<{ name: string; key: string }>(
-        `SELECT ic.relname AS name, pg_get_indexdef(i.indexrelid, 1, true) AS key
+        `SELECT ic.relname AS name, pg_get_indexdef(i.indexrelid, 1, false) AS key
            FROM pg_catalog.pg_index i
            JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
            JOIN pg_catalog.pg_class t ON t.oid = i.indrelid

@@ -267,7 +267,7 @@ describe("stage 3: register keys", () => {
     expect(column(stock, "grade").type).toBe("numeric(10,2)")
     expect(column(stock, "note").type).toBe("text")
     const expected =
-      "public.stock_simetra_key_code(org_id, warehouse_id, label::character varying, grade::numeric, note)"
+      "public.stock_simetra_key_code(org_id, warehouse_id, (label)::character varying, (grade)::numeric, note)"
     for (const name of ["stock", "stock_totals", "stock_turnovers_month"]) {
       const keys = tableOf(physical, name).indexes.flatMap((index) =>
         index.keys.flatMap((key) =>

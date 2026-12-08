@@ -581,8 +581,8 @@ describe("posting and register contracts", () => {
     const args = expression
       .slice(expression.indexOf(fn) + fn.length, expression.lastIndexOf(")"))
       .split(", ")
-      // Колонка з typmod стоїть у виразі як `колонка::базовий тип`.
-      .map((a) => a.replace(/^(.*)::.*$/, "$1").replace(/^"|"$/g, ""))
+      // Колонка з typmod стоїть у виразі як `(колонка)::базовий тип`.
+      .map((a) => a.replace(/^\((.*)\)::.*$/, "$1").replace(/^"|"$/g, ""))
     expect(args.length).toBeGreaterThan(1)
     for (const t of wallet.virtualTables) expect(t.key).toEqual(args)
   })

@@ -361,6 +361,8 @@ describe("CustomTable physics round-trip", () => {
     // (виміри, ресурси)` (Р-К5a-9).
     // Далі колонки ключа з typmod у виразах індексів коду приведено до
     // базового типу (`label::character varying`).
+    // Далі вираз коду ключа — у канонічному (не pretty) друці
+    // `pg_get_indexdef`, як його читає designer: `(label)::character varying`.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -388,7 +390,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "4945b8c40ed4c0c6886577edf812280dcd8bee456fa5d0b2fa90a9a2bd6101f5"
+      "f53f7575f111f46447155fce057e3d7637610be955edb60066daec7eda492bf4"
     )
   })
 })

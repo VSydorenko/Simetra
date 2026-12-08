@@ -2146,12 +2146,13 @@ function addArrayShapeChecks(
 
 /**
  * Виклик функції коду ключа над колонками ключа (носій скоупу, виміри) у
- * формі `pg_get_indexdef` з порожнім `search_path` — так ключ індексу читає
- * рушій, тож знімок і каталог не розходяться. Колонка з typmod
- * (`varchar(n)`, `numeric(p,s)`) приводиться до базового типу: інлайн функції
- * віртуальної таблиці дає запиту `col::<тип без typmod>`, і лише такий
- * вираз індекс упізнає. Колонка без typmod лишається голою — Postgres
- * друкує її без приведення.
+ * канонічному (не pretty) друці `pg_get_indexdef` з порожнім `search_path` —
+ * так ключ індексу читає витяг каталогу designer, тож знімок і каталог не
+ * розходяться. Колонка з typmod (`varchar(n)`, `numeric(p,s)`) приводиться до
+ * базового типу: інлайн функції віртуальної таблиці дає запиту
+ * `col::<тип без typmod>`, і лише такий вираз індекс упізнає; канонічний друк
+ * бере операнд приведення в дужки — `(col)::<тип>`. Колонка без typmod
+ * лишається голою — Postgres друкує її без приведення.
  */
 function keyCodeExpression(
   movements: { schema: string; name: string },
@@ -2160,7 +2161,7 @@ function keyCodeExpression(
   const fn = keyCodeFunctionName(movements)
   const args = columns.map(({ name, type }) => {
     const base = baseType(type)
-    return base === type ? quoteIdent(name) : `${quoteIdent(name)}::${base}`
+    return base === type ? quoteIdent(name) : `(${quoteIdent(name)})::${base}`
   })
   return `${quoteIdent(fn.schema)}.${quoteIdent(fn.name)}(${args.join(", ")})`
 }
