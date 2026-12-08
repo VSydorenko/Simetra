@@ -811,7 +811,11 @@ async function runRootPhase(
     abort(invalid("tabularSections", "structural"))
   let memberColumns: Record<string, unknown> | undefined
   if (member !== undefined) {
-    if (member.draft.tabularSections !== undefined)
+    // Префікс — для кореня фази: учасник-творець його не бере (Р-К2-8).
+    if (
+      member.draft.tabularSections !== undefined ||
+      member.draft.numberPrefix !== undefined
+    )
       abort(invalid(MEMBER, "structural"))
     const encoded = encodeMember(member.object, member.draft.values ?? {})
     if ("error" in encoded) abort(encoded.error)

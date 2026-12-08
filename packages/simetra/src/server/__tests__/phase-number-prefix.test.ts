@@ -1,7 +1,16 @@
 import { runtimeCatalogSchema, type ObjectModule } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { failureOf } from "./fake-database"
-import { COMPANY, ID, OTHER, catalog, client } from "./fixtures"
+import {
+  COMPANY,
+  ID,
+  OTHER,
+  catalog,
+  client,
+  organization,
+  orgMember,
+  rootCatalog,
+} from "./fixtures"
 import {
   CLIENT,
   OPEN,
@@ -10,8 +19,10 @@ import {
   call,
   context,
   create,
+  createOrganization,
   session,
   setup,
+  setupRoots,
 } from "./harness"
 
 /**
@@ -150,5 +161,55 @@ describe("the number prefix in a phase", () => {
     // Код — до 10 символів: дев'ять лишає місце для однієї цифри.
     const { attempt } = await run(withPrefix("ABCDEFGHI"))
     await expect(attempt()).resolves.toBeDefined()
+  })
+})
+
+describe("the number prefix in the root phase", () => {
+  // Корінь і його учасник-творець — обидва з нумерацією.
+  const numberedRoots = runtimeCatalogSchema.parse({
+    ...rootCatalog,
+    objects: rootCatalog.objects.map((o) =>
+      o.id === organization.id
+        ? { ...o, numbering: { attribute: "code" } }
+        : o.id === orgMember.id
+          ? { ...o, numbering: { attribute: "title" } }
+          : o
+    ),
+  })
+
+  it("passes the root prefix to the root core, in its one context statement", async () => {
+    const { db, runtime } = await setupRoots(undefined, {
+      catalog: numberedRoots,
+      objectModules: {
+        "Catalog.Organization": {
+          beforeWrite: ({ draft }) => ({ ...draft, numberPrefix: "AB-" }),
+        },
+      },
+    })
+    await runtime.run(session, createOrganization)
+    const at = db.calls.findIndex(
+      (c) => "text" in c && c.text.includes("_create_root")
+    )
+    expect(db.calls[at - 1]).toMatchObject({
+      params: [expect.stringContaining('"organization"'), "AB-"],
+    })
+  })
+
+  it("refuses numberPrefix in the draft of the creator member", async () => {
+    const { runtime } = await setupRoots(undefined, {
+      catalog: numberedRoots,
+      objectModules: {
+        "Catalog.OrgMember": {
+          beforeWrite: ({ draft }) => ({ ...draft, numberPrefix: "AB-" }),
+        },
+      },
+    })
+    expect(
+      await failureOf(runtime.run(session, createOrganization))
+    ).toMatchObject({
+      code: "command.invalid",
+      path: "creatorMember",
+      pathKind: "structural",
+    })
   })
 })
