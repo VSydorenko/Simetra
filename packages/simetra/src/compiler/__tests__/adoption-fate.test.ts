@@ -48,8 +48,7 @@ describe("adoption fate record", () => {
   })
 
   it("carries the layer reference form of mechanics, author, key and numbering", () => {
-    // Ті самі колонки, що тримає `LAYER_COLUMNS` зворотної генерації, поки
-    // задача 3 її не видалить
+    // Еталон шару, який шлях 1 (чужа база без теки) звіряє з колонками
     const layerColumns = {
       mechanics: [
         ...serviceDateColumns().filter((c) => c.logicalName === "updatedAt"),

@@ -56,6 +56,13 @@ describe("the adoption fate record equals the corpus literal", () => {
     )
   })
 
+  it("every literal entry is a key of the record, so a stale entry goes red", () => {
+    for (const g of [...PLATFORM_GENERATORS, ...BY_TRIGGER_FAMILY])
+      expect(Object.keys(GENERATOR_FATE), g).toContain(g)
+    for (const f of [...PLATFORM_FAMILIES, ...LAYER_FAMILIES])
+      expect(Object.keys(PLATFORM_FAMILY_FATE), f).toContain(f)
+  })
+
   it("the literal's shared platform objects are the compiler's shared objects", () => {
     // Перезасів нумерації — не тригерна функція: компілятор не експортує її
     // імені, тож вона лишається лише в літералі
