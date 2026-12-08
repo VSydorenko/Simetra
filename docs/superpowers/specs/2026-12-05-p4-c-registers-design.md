@@ -223,7 +223,7 @@ false)`:
 - `p_at IS NULL` — поточні `totals`;
 - реєстратор заданий, коли `p_recorder_type` і `p_recorder_id` не `NULL`
   обидва; інакше — половинний реєстратор — як без реєстратора, а `p_inclusive`
-  не діє;
+  не діє; `p_inclusive NULL` діє як `false`;
 - без реєстратора — рухи з `period <= p_at`;
 - з реєстратором — рухи, чий `(period, recorder_type, recorder_id)` `<` (за
   `p_inclusive` — `<=`) `(p_at, p_recorder_type COLLATE pg_catalog."C",

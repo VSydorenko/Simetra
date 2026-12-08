@@ -98,6 +98,8 @@ async function now(client: pg.Client): Promise<number> {
   return rows[0]!.now.getTime()
 }
 
+// Мутації: знак у спільній проєкції; хвіст без `active`; `HAVING` за першим
+// ресурсом; місяць у поясі сесії; групування без носія.
 describe("register virtual tables: K-1 the oracle on a seeded set", () => {
   it("balance, balance_and_turnovers and turnovers equal the direct sum of movements on a grid of moments", async () => {
     await withRollback(async (client) => {
@@ -279,6 +281,8 @@ describe("register virtual tables: K-1 the oracle on a seeded set", () => {
 /** Мінорні одиниці `qty` (масштаб 3) як текст. */
 const qty = (units: number) => decimal(units * 1000, 3)
 
+// Мутації: `>=`/`>` хвоста поміняно; `p_inclusive` проігноровано; межа без
+// `COLLATE pg_catalog."C"`; половина пари як реєстратор.
 describe("register virtual tables: K-2 the moment bound with a recorder", () => {
   it("the recorder tuple orders movements of one period; without a full pair the bound is the moment itself", async () => {
     await withRollback(async (client) => {
@@ -325,6 +329,7 @@ describe("register virtual tables: K-2 the moment bound with a recorder", () => 
       // за мітки рухів моменту, відрізняє межу без реєстратора від кортежу:
       // порівняння рядків з `NULL` інших половин не розрізняє.
       expect(await sum()).toEqual([qty(191)])
+      // `{act, NULL}` — заради мутації «половина пари як реєстратор».
       for (const recorder of [
         { type: "act", id: null },
         { type: "sale", id: null, inclusive: true },
@@ -335,6 +340,7 @@ describe("register virtual tables: K-2 the moment bound with a recorder", () => 
       // Мітка межі порівнюється побайтово: `Sale` < `act` < `sale`, тож
       // кожен рух моменту — у хвості (у колляції бази `sale` < `Sale`).
       expect(await sum({ type: "Sale", id: doc })).toEqual([qty(160)])
+      // Мутація «межа без `COLLATE pg_catalog."C"»: червоніє лише тут.
       // Колляція аргумента порядку не змінює: аргумент типової колляції
       // поступився б колляції "C" колонки й сам, а явна інша колляція
       // викликача — лише `COLLATE "C"` у межі.
@@ -354,6 +360,7 @@ describe("register virtual tables: K-2 the moment bound with a recorder", () => 
   })
 })
 
+// Мутація: місяць моменту в поясі сесії (`date_trunc` без поясу проєкту).
 describe("register virtual tables: K-3 the month in the project time zone", () => {
   it("around 23:30 UTC on the last day of a month the session time zone does not move the tail", async () => {
     await withRollback(async (client) => {
@@ -411,6 +418,8 @@ describe("register virtual tables: K-3 the month in the project time zone", () =
   })
 })
 
+// Мутація: межа місяця моментом `(місяць)::timestamp AT TIME ZONE` без фільтра
+// за ключем `turnovers_month` — у хвості, нижньому чи верхньому краї.
 describe("register virtual tables: K-3 the month at an ambiguous midnight", () => {
   it("a movement in the repeated hour before midnight of the 1st belongs to the month of its turnovers key", async () => {
     await withRollback(async (client) => {
@@ -456,6 +465,7 @@ describe("register virtual tables: K-3 the month at an ambiguous midnight", () =
   })
 })
 
+// Мутація: обчислення вперед (F) — залишок збігся б з оракулом.
 describe("register virtual tables: K-4 the price of formula B", () => {
   it("a corrupted totals row is found by verify and shows in a past balance", async () => {
     await withRollback(async (client) => {
@@ -629,6 +639,7 @@ const KEY_FORMS: [string, KeyForm][] = [
   ],
 ]
 
+// Мутації: групування без носія; `turnovers` з гілками `totals`.
 describe("register virtual tables: K-5 key forms", () => {
   it.each(KEY_FORMS)("%s", async (_, form) => {
     await withRollback(async (client) => {
@@ -664,6 +675,8 @@ describe("register virtual tables: K-5 key forms", () => {
   })
 })
 
+// Мутації: нижній край `>` замість `>=`; верхній `<` замість `<=`; верхній
+// край без умови «місяць `p_to` пізніший»; `<>` у ній замість `>`.
 describe("register virtual tables: K-6 period bounds", () => {
   it("whole months come from turnovers, edges from movements; an inverted or open period follows the oracle", async () => {
     await withRollback(async (client) => {
@@ -751,6 +764,7 @@ describe("register virtual tables: K-6 period bounds", () => {
   })
 })
 
+// Мутація: міра в типі ресурсу (`::integer`) — `integer out of range`.
 describe("register virtual tables: the measure type widens the resource type", () => {
   it("turnovers of an Integer resource over two months beyond integer return a bigint", async () => {
     await withRollback(async (client) => {
