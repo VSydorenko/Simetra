@@ -42,7 +42,11 @@ import {
   membershipsOf,
 } from "./membership-functions"
 import { hierarchyNames, hierarchyTables } from "./hierarchy-units"
-import { keyCodeFunctionName, totalsFunctionName } from "./totals-names"
+import {
+  baseType,
+  keyCodeFunctionName,
+  totalsFunctionName,
+} from "./totals-names"
 import { languageStateNames, languageStateTables } from "./language-state-units"
 import { carrierFunctions } from "./rights/carrier-units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
@@ -790,6 +794,19 @@ const ACCUMULATION_KINDS: ReadonlySet<VirtualTableKind> = new Set([
 ])
 
 const MEASURES = ["opening", "receipt", "expense", "closing"] as const
+
+/**
+ * Тип міри віртуальної таблиці (спека «Регістри» §5.2) — розширений тип
+ * ресурсу, однаковий для всіх мір: сума оборотів за багато місяців, залишок
+ * на минулий момент (його ніколи не було в `totals`) і проміжні суми формули
+ * B виходять за тип ресурсу. Ресурс регістра накопичення — `Integer` чи
+ * `Numeric` (T0).
+ */
+function measureType(resourceType: string): string {
+  if (resourceType === "integer") return "bigint"
+  if (baseType(resourceType) === "numeric") return "numeric"
+  throw new Error(`internal: no measure type for ${resourceType}`)
+}
 
 /** Основна таблиця об'єкта (не ТЧ і не підсумки). */
 export function mainTableOf(
@@ -1897,31 +1914,36 @@ function registerContract(
     ...columnsOf(data.attributes),
   ].map(column)
   // Колонка ресурсу з джерелом: id елемента беремо з origin, а не з імені.
-  const measured = (r: PhysicalColumn, measure: ResourceMeasure) => ({
-    ...column(r),
+  const measured = (
+    r: PhysicalColumn,
+    measure: ResourceMeasure,
+    name = r.name
+  ) => ({
+    name,
+    type: measureType(r.type),
     source: { resourceId: must(r.origin.elementId), measure },
   })
-  const columnsFor: Record<VirtualTableKind, VirtualTableColumn[]> = {
-    balance: [
+  // Колонки будуються лише для видів регістра: міри є лише в регістра
+  // накопичення, а ресурс регістра відомостей — будь-якого типу.
+  const columnsFor: Record<VirtualTableKind, () => VirtualTableColumn[]> = {
+    balance: () => [
       ...[...carrier, ...dimensions].map(column),
       ...resources.map((r) => measured(r, "closing")),
     ],
-    balanceAndTurnovers: [
+    balanceAndTurnovers: () => [
       ...[...carrier, ...dimensions].map(column),
       ...resources.flatMap((r) =>
-        MEASURES.map((measure) => ({
-          name: makeObjectName(r.name, undefined, measure),
-          type: r.type,
-          source: { resourceId: must(r.origin.elementId), measure },
-        }))
+        MEASURES.map((measure) =>
+          measured(r, measure, makeObjectName(r.name, undefined, measure))
+        )
       ),
     ],
-    turnovers: [
+    turnovers: () => [
       ...[...carrier, ...dimensions].map(column),
       ...resources.map((r) => measured(r, "net")),
     ],
-    sliceLast: slice,
-    sliceFirst: slice,
+    sliceLast: () => slice,
+    sliceFirst: () => slice,
   }
 
   const totals = derivedTableOf(physical, id, "totals")
@@ -1975,7 +1997,7 @@ function registerContract(
       ...(ACCUMULATION_KINDS.has(kind)
         ? { key: [...carrier, ...dimensions].map((c) => c.name) }
         : {}),
-      columns: columnsFor[kind],
+      columns: columnsFor[kind](),
     })),
     ...(maintainsDerivedTables(keys)
       ? { totalsMaintenance: totalsFunctions(table) }

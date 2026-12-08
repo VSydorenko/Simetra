@@ -84,6 +84,16 @@ export function registersHavana(): Map<string, string> {
   return files
 }
 
+/** Фікстура К4, де ресурс `qty` оборотного `Sales` — `Integer`. */
+export function registersIntegerSales(): Map<string, string> {
+  const files = registersK4(testProvider())
+  const path = "accumulation-registers/Sales/Sales.meta.json"
+  const sales = JSON.parse(files.get(path)!) as { resources: unknown[] }
+  sales.resources = [attribute("qty", { type: "Integer" })]
+  files.set(path, JSON.stringify(sales))
+  return files
+}
+
 /** Рух у формі оракула: ключ текстом, момент у мс, ресурси в мінорних одиницях. */
 export interface Movement {
   key: Record<string, string | null>

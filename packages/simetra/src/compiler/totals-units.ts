@@ -665,19 +665,25 @@ function projectionOf(shape: RegisterShape): MovementProjection {
     ),
     resources: shape.resources.map((r) => {
       const value = mv(r.movement)
+      // Нуль — типу ресурсу з typmod: міра віртуальної таблиці з самих нулів
+      // тоді має масштаб ресурсу (`0.000`, а не `0`), спека «Регістри» §5.2.
+      const column = shape.movements.columns.find((c) => c.name === r.movement)
+      if (column === undefined)
+        throw new Error(`internal: missing resource ${r.movement}`)
+      const zero = `0::${column.type}`
       return {
         resourceId: r.resourceId,
         turnover:
           "column" in r.turnovers
             ? { net: value }
             : {
-                receipt: `CASE WHEN ${is(RECEIPT)} THEN ${value} ELSE 0 END`,
-                expense: `CASE WHEN ${is(EXPENSE)} THEN ${value} ELSE 0 END`,
+                receipt: `CASE WHEN ${is(RECEIPT)} THEN ${value} ELSE ${zero} END`,
+                expense: `CASE WHEN ${is(EXPENSE)} THEN ${value} ELSE ${zero} END`,
               },
         ...(shape.totals === undefined
           ? {}
           : {
-              balance: `CASE WHEN ${is(RECEIPT)} THEN ${value} WHEN ${is(EXPENSE)} THEN (${NEGATE} ${value}) ELSE 0 END`,
+              balance: `CASE WHEN ${is(RECEIPT)} THEN ${value} WHEN ${is(EXPENSE)} THEN (${NEGATE} ${value}) ELSE ${zero} END`,
             }),
       }
     }),

@@ -29,6 +29,7 @@ import {
   ms,
   recorderId,
   registersHavana,
+  registersIntegerSales,
   registersK5a,
   sorted,
   write,
@@ -746,6 +747,39 @@ describe("register virtual tables: K-6 period bounds", () => {
           `${iso(from)}..${iso(to)}`
         ).toEqual(net === null ? [] : [qty(net)])
       }
+    })
+  })
+})
+
+describe("register virtual tables: the measure type widens the resource type", () => {
+  it("turnovers of an Integer resource over two months beyond integer return a bigint", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersIntegerSales())
+      const org = await organization(client)
+      // Кожен місяць уміщується в `integer` (рядок `turnovers_month`), сума —
+      // ні: міра з приведенням до типу ресурсу впала б `out of range`.
+      await client.query(
+        `INSERT INTO public.sales (org_id, period, recorder_type, recorder_id, line_number, label, qty)
+         VALUES ($1, '2026-01-10T10:00:00Z', 'sale', $2, 1, 'big', 2000000000),
+                ($1, '2026-02-10T10:00:00Z', 'sale', $2, 2, 'big', 2000000000)`,
+        [org, recorderId(1)]
+      )
+      for (const [from, to] of [
+        // Лише цілі місяці з оборотів.
+        [null, null],
+        // Лише краї з рухів.
+        ["2026-01-05T00:00:00Z", "2026-02-20T00:00:00Z"],
+      ])
+        expect(
+          (
+            await client.query(
+              `SELECT label, qty::text AS qty, pg_typeof(qty)::text AS type
+                 FROM public.sales_turnovers($1::timestamptz, $2::timestamptz)`,
+              [from, to]
+            )
+          ).rows,
+          `${from}..${to}`
+        ).toEqual([{ label: "big", qty: "4000000000", type: "bigint" }])
     })
   })
 })

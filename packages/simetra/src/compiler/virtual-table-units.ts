@@ -64,9 +64,13 @@ interface Arm {
 /** Таблиці й колонки регістра, з яких читають гілки. */
 interface Sources {
   projection: MovementProjection
-  /** Ресурси в порядку проєкції: колонка `totals` і колонки оборотів. */
+  /**
+   * Ресурси в порядку проєкції: тип ресурсу (колонки рухів), колонка `totals`
+   * і колонки оборотів.
+   */
   resources: {
     resourceId: string
+    type: string
     total?: string
     turnovers: { receipt: string; expense: string } | { column: string }
   }[]
@@ -84,11 +88,11 @@ function tableOf(physical: PhysicalSnapshot, name: QualifiedName) {
   return found
 }
 
-function resourceColumn(table: PhysicalTable, resourceId: string): string {
+function resourceColumn(table: PhysicalTable, resourceId: string) {
   const found = table.columns.find((c) => c.origin.elementId === resourceId)
   if (found === undefined)
     throw new Error(`internal: missing resource on ${table.name}`)
-  return found.name
+  return found
 }
 
 function sourcesOf(
@@ -103,13 +107,15 @@ function sourcesOf(
     register.totals === undefined
       ? undefined
       : tableOf(physical, register.totals)
+  const movements = tableOf(physical, register.movements)
   return {
     projection,
     resources: turnovers.resources.map((r) => ({
       resourceId: r.resourceId,
+      type: resourceColumn(movements, r.resourceId).type,
       ...(totals === undefined
         ? {}
-        : { total: resourceColumn(totals, r.resourceId) }),
+        : { total: resourceColumn(totals, r.resourceId).name }),
       turnovers:
         "column" in r
           ? { column: r.column }
@@ -351,11 +357,12 @@ function renderBody(
   )
   const alias = (index: number, slot: Slot) =>
     valueAlias(slots.findIndex((s) => s.index === index && s.slot === slot))
-  // Нуль слоту, якого гілка не дає, — типу ресурсу: гілки `UNION ALL` тих
-  // самих типів Postgres розгортає в один `Append` (`is_simple_union_all`),
-  // а голий `0` (`integer`) поруч із `numeric` цьому завадив би.
-  const zeroOf = (index: number) =>
-    `0::${measured.find((m) => m.index === index)!.column.type}`
+  // Нуль слоту, якого гілка не дає, — типу ресурсу з typmod: гілки `UNION
+  // ALL` тих самих типів Postgres розгортає в один `Append`
+  // (`is_simple_union_all`), а голий `0` (`integer`) поруч із `numeric` цьому
+  // завадив би; масштаб нуля — масштаб ресурсу, тож і міра з самих нулів його
+  // має. Розширює тип `sum` (`integer` → `bigint`, `numeric` — без typmod).
+  const zeroOf = (index: number) => `0::${sources.resources[index]!.type}`
   const renderArm = (arm: Arm) => {
     const list = [
       ...arm.key.map((value, i) => `${value} AS ${keyAlias(i)}`),

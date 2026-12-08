@@ -501,7 +501,7 @@ describe("posting and register contracts", () => {
           { name: "item_id", type: "uuid" },
           {
             name: "qty",
-            type: "numeric(15,3)",
+            type: "numeric",
             source: { resourceId: expect.any(String), measure: "closing" },
           },
         ],
@@ -515,22 +515,22 @@ describe("posting and register contracts", () => {
           { name: "item_id", type: "uuid" },
           {
             name: "qty_opening",
-            type: "numeric(15,3)",
+            type: "numeric",
             source: { resourceId: expect.any(String), measure: "opening" },
           },
           {
             name: "qty_receipt",
-            type: "numeric(15,3)",
+            type: "numeric",
             source: { resourceId: expect.any(String), measure: "receipt" },
           },
           {
             name: "qty_expense",
-            type: "numeric(15,3)",
+            type: "numeric",
             source: { resourceId: expect.any(String), measure: "expense" },
           },
           {
             name: "qty_closing",
-            type: "numeric(15,3)",
+            type: "numeric",
             source: { resourceId: expect.any(String), measure: "closing" },
           },
         ],
@@ -606,7 +606,7 @@ describe("posting and register contracts", () => {
           { name: "item_id", type: "uuid" },
           {
             name: "qty",
-            type: "numeric(15,3)",
+            type: "numeric",
             source: { resourceId: expect.any(String), measure: "net" },
           },
         ],
@@ -783,6 +783,51 @@ describe("posting and register contracts", () => {
       ["qty", { resourceId: salesQtyId, measure: "net" }],
     ])
   })
+
+  // Тип міри — розширений тип ресурсу (спека «Регістри» §5.2): сума за
+  // багато місяців і залишок на минулий момент виходять за тип ресурсу.
+  it.each([
+    [{ type: "Integer" }, "bigint"],
+    [{ type: "Numeric", precision: 15, scale: 3 }, "numeric"],
+  ])(
+    "every measure of a %o resource is the widened type",
+    async (resource, measure) => {
+      const { registers } = await contracts({
+        "project.meta.json": project(),
+        "accumulation-registers/Stock/Stock.meta.json": {
+          id: uuid(905),
+          kind: "AccumulationRegister",
+          name: "Stock",
+          physicalName: "stock",
+          kindLabel: "stock",
+          resources: [attribute("qty", resource)],
+        },
+        "accumulation-registers/Sales/Sales.meta.json": {
+          id: uuid(906),
+          kind: "AccumulationRegister",
+          name: "Sales",
+          physicalName: "sales",
+          kindLabel: "sales",
+          registerType: "Turnover",
+          resources: [attribute("qty", resource)],
+        },
+      })
+      expect(
+        registers.flatMap((r) =>
+          r.virtualTables.flatMap((t) =>
+            t.columns.map((c) => [t.kind, c.name, c.type])
+          )
+        )
+      ).toEqual([
+        ["balance", "qty", measure],
+        ["balanceAndTurnovers", "qty_opening", measure],
+        ["balanceAndTurnovers", "qty_receipt", measure],
+        ["balanceAndTurnovers", "qty_expense", measure],
+        ["balanceAndTurnovers", "qty_closing", measure],
+        ["turnovers", "qty", measure],
+      ])
+    }
+  )
 
   it("turnover register maintains derived tables", async () => {
     const register = (await contracts(turnoverStock())).registers[0]!
