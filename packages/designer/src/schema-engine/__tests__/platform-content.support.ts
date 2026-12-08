@@ -47,6 +47,7 @@ import {
   kindlessInvokerFolder,
   simetraManaged,
 } from "../../__tests__/support/adoption-fixtures"
+import { PUBLIC_DEFAULT_CLASSES } from "../../__tests__/support/platform-install"
 import { createApplyDatabase } from ".."
 import {
   DOCS_GRANT,
@@ -450,9 +451,25 @@ const grantTargets = (identity: string) =>
   })
 
 /**
+ * Ідентичності стану застосування в фікстурі без видів, ручним списком
+ * (ключ `клас|ідентичність`), а не з `applyStateOwnership`: очікуваний бік
+ * не залежить від предиката, який перевіряє. Таблиць стану в джерелі такої
+ * фікстури немає.
+ */
+const KINDLESS_APPLY_STATE: ReadonlySet<string> = new Set([
+  "grant|grant:grant:schema:simetra:simetra_signal_consumer:usage",
+  "grant|grant:revoke:sequence:simetra.row_version:public:all",
+  "grant|grant:revoke:sequence:simetra.row_version:simetra_anon:all",
+  "grant|grant:revoke:sequence:simetra.row_version:simetra_user:all",
+  "sequence|sequence:simetra.row_version",
+])
+
+/**
  * Очікувана доля одиниці фікстури без видів — лише з літералів
  * (`adoption-fate-literal.ts`) і установки провайдера, ніколи з запису:
- * установка, генератори й спільні об'єкти долі `platform` — `derived`;
+ * установка й генератори долі `platform` — `derived`; спільні об'єкти
+ * платформи в такій фікстурі не з'являються (їх спостерігає шлях 1 і
+ * `mechanicsLoss`);
  * дослівний SQL і таблиці `CustomTable` — `files`; похідні гранти — ручна
  * таблиця; стан застосування — `applyState`; решта — `kindBound`, якої
  * в базі без видів бути не може, тож вона червоніє як нова розбіжність.
@@ -463,7 +480,6 @@ async function expectedFates(
   const install = await platformInstall(source.project.database.provider)
   const installUnits = new Set(install.units.map(unitKey))
   const installTables = new Set(install.tables.map(tableKey))
-  const { owns } = applyStateOwnership(source)
   const shared = (u: SqlUnit) =>
     u.class === "grant"
       ? grantTargets(u.identity).every((o) =>
@@ -475,7 +491,7 @@ async function expectedFates(
   )
   return Object.fromEntries([
     ...source.sqlUnits.map((u) => {
-      const fate: string = owns(u.identity)
+      const fate: string = KINDLESS_APPLY_STATE.has(unitKey(u))
         ? "applyState"
         : u.file !== undefined
           ? "files"
@@ -489,9 +505,8 @@ async function expectedFates(
     }),
     ...source.physical.tables.map((t) => {
       const key = tableKey(t)
-      const fate = owns(`table:${key}`)
-        ? "applyState"
-        : isObjectTable(t) && custom.has(t.origin.objectId)
+      const fate =
+        isObjectTable(t) && custom.has(t.origin.objectId)
           ? "files"
           : installTables.has(key)
             ? "derived"
@@ -510,8 +525,6 @@ async function expectedFates(
  * в бажаному стані прийнятої теки. Об'єкти стану застосування
  * витяг уже не має: їх названо тим самим правилом.
  */
-/** Класи об'єктів, на які `PUBLIC` має привілей за замовчуванням. */
-const PUBLIC_DEFAULT_CLASSES: readonly string[] = ["function", "type", "domain"]
 
 /**
  * Що тека прийому має понад джерело: дослівна одиниця, атом гранту чи
@@ -601,7 +614,7 @@ async function observedFates(
     if (catalogAtoms.has(atom)) return true
     const [action, cls, , role] = atom.split("|")
     if (action !== "revoke") return false
-    if (role === "public" && PUBLIC_DEFAULT_CLASSES.includes(cls!)) return false
+    if (role === "public" && PUBLIC_DEFAULT_CLASSES.has(cls!)) return false
     return !catalogAtoms.has(`grant|${atom.slice("revoke|".length)}`)
   }
   return Object.fromEntries([
