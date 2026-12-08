@@ -345,7 +345,7 @@ describe("register totals: other key shapes", () => {
     await withRollback(async (client) => {
       await deploy(client, unscopedRegistersK4(testProvider()))
       const { rows } = await client.query<{ id: string }>(
-        "INSERT INTO public.sale (date, posted) VALUES (now(), true) RETURNING id"
+        "INSERT INTO public.sale (id, date, posted) VALUES (gen_random_uuid(), now(), true) RETURNING id"
       )
       const sale = rows[0]!.id
       const movement = (line: number, day: string, qty: number) => ({
@@ -397,7 +397,7 @@ describe("register totals: other key shapes", () => {
     await withRollback(async (client) => {
       await deploy(client, unscopedRegistersK4(testProvider()))
       const { rows } = await client.query<{ id: string }>(
-        "INSERT INTO public.sale (date, posted) VALUES (now(), true) RETURNING id"
+        "INSERT INTO public.sale (id, date, posted) VALUES (gen_random_uuid(), now(), true) RETURNING id"
       )
       const sale = rows[0]!.id
       const cash = (line: number, type: string, qty: number) => ({
@@ -842,7 +842,7 @@ describe("register totals: scope roots", () => {
       await deploy(client, registersK4(testProvider()))
       const user = await signUp(client)
       const { rows } = await client.query<{ id: string }>(
-        "INSERT INTO public.payout (user_id, date, posted) VALUES ($1, now(), true) RETURNING id",
+        "INSERT INTO public.payout (id, user_id, date, posted) VALUES (gen_random_uuid(), $1, now(), true) RETURNING id",
         [user]
       )
       await insert(client, "wallet", [
@@ -930,7 +930,7 @@ describe("register totals: key code shape", () => {
       // 200 тенантів по 100 ключів: без індексу коду звуження читало б усе.
       await client.query(
         `WITH o AS (SELECT id, row_number() OVER (ORDER BY id) AS n FROM public.organization),
-              s AS (INSERT INTO public.sale (org_id, date, posted) SELECT id, now(), true FROM o RETURNING id, org_id)
+              s AS (INSERT INTO public.sale (id, org_id, date, posted) SELECT gen_random_uuid(), id, now(), true FROM o RETURNING id, org_id)
          INSERT INTO public.stock (org_id, period, recorder_type, recorder_id, line_number, movement_type, label, qty)
          SELECT s.org_id, '2026-01-15 12:00:00+00', 'sale', s.id, g, 'Receipt', 'k' || g, 1
            FROM s, generate_series(1, 100) g`
@@ -1127,8 +1127,8 @@ describe("register totals: recalculate and verify", () => {
         const sale = (
           await client.query<{ id: string }>(
             scoped
-              ? "INSERT INTO public.sale (org_id, date, posted) VALUES ($1, now(), true) RETURNING id"
-              : "INSERT INTO public.sale (date, posted) VALUES (now(), true) RETURNING id",
+              ? "INSERT INTO public.sale (id, org_id, date, posted) VALUES (gen_random_uuid(), $1, now(), true) RETURNING id"
+              : "INSERT INTO public.sale (id, date, posted) VALUES (gen_random_uuid(), now(), true) RETURNING id",
             scoped ? [org] : []
           )
         ).rows[0]!.id
@@ -1136,7 +1136,7 @@ describe("register totals: recalculate and verify", () => {
         const payout = scoped
           ? (
               await client.query<{ id: string }>(
-                "INSERT INTO public.payout (user_id, date, posted) VALUES ($1, now(), true) RETURNING id",
+                "INSERT INTO public.payout (id, user_id, date, posted) VALUES (gen_random_uuid(), $1, now(), true) RETURNING id",
                 [user]
               )
             ).rows[0]!.id

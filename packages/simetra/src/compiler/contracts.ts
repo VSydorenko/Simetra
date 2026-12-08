@@ -73,8 +73,6 @@ export interface PostingContract {
   documentId: string
   /** Мітка виду документа — значення, яке оболонка пише в `recorder_type`. */
   kindLabel: string
-  /** `<doc>_save(p_document jsonb, p_expected_version bigint)`. */
-  save: QualifiedName
   /** `<doc>_post(p_id uuid)`. */
   post: QualifiedName
   /** `<doc>_unpost(p_id uuid)`. */
@@ -852,7 +850,7 @@ export function derived(table: PhysicalTable, label: string): QualifiedName {
   }
 }
 
-const POSTING_LABELS = { save: "save", post: "post", unpost: "unpost" } as const
+const POSTING_LABELS = { post: "post", unpost: "unpost" } as const
 const TOTALS_LABELS = {
   recalculate: "totals_recalculate",
   verify: "totals_verify",
@@ -864,12 +862,10 @@ const PREDEFINED_LABEL = "predefined"
  * перевірки колізій стадії 4: розбіжність пропустила б колізію до `CREATE` П3.
  */
 function postingFunctions(table: PhysicalTable): {
-  save: QualifiedName
   post: QualifiedName
   unpost: QualifiedName
 } {
   return {
-    save: derived(table, POSTING_LABELS.save),
     post: derived(table, POSTING_LABELS.post),
     unpost: derived(table, POSTING_LABELS.unpost),
   }
@@ -943,7 +939,6 @@ export function derivedFunctionLabels(
   }
   if (postsMovements(object.kind, object.data)) {
     labels.push(
-      { label: POSTING_LABELS.save, description: "save" },
       { label: POSTING_LABELS.post, description: "post" },
       { label: POSTING_LABELS.unpost, description: "unpost" }
     )

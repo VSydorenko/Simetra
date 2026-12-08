@@ -9,6 +9,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
   COMMAND_SETTING,
+  NUMBER_PREFIX_SETTING,
   RIGHTS_MAINTENANCE_SETTING,
   SESSION_CLAIMS_SETTING,
   SIGNAL_MODE_SETTING,
@@ -41,6 +42,8 @@ const ALLOWED_SETTINGS = [
   "jit",
   SESSION_CLAIMS_SETTING,
   COMMAND_SETTING,
+  // Префікс номера ставить T3 разом із контекстом команди (Р-К2-8).
+  NUMBER_PREFIX_SETTING,
   RIGHTS_MAINTENANCE_SETTING,
   // Режим злиття сигналів ставить і скидає T3 (спека П4-B §8.2).
   SIGNAL_MODE_SETTING,
@@ -53,6 +56,7 @@ const ALLOWED_SETTINGS = [
 const SETTING_CONSTANTS = [
   "SESSION_CLAIMS_SETTING",
   "COMMAND_SETTING",
+  "NUMBER_PREFIX_SETTING",
   "RIGHTS_MAINTENANCE_SETTING",
   // Тригер підсумків пише множину, а DB-тест К4 її скидає (спека «Регістри»
   // §5.1).

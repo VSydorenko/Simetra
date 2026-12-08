@@ -601,6 +601,7 @@ export const catalogKind: KindDefinition = {
     },
   },
   writePattern: "optimistic",
+  conditionalPublicRead: true,
   actions(obj) {
     const actions = roleOf(obj).actions
     if (actions === "read") return [readAction]

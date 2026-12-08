@@ -183,6 +183,7 @@ export const COMPILER_RULES = [
   "rights.users-missing",
   "rights.public-read-forbidden",
   "rights.public-read-published-kind",
+  "rights.public-read-published-immutable",
   "rights.public-read-published-rights",
   "rights.public-read-published-read",
   "rights.include-target",

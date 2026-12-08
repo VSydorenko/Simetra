@@ -9,7 +9,8 @@ const REFUSED: CommandError = {
 /**
  * Перевірка префікса номера до бази (нумерація §5.3, Р-К1-12): `undefined` —
  * префікс допустимий, інакше `command.invalid` `reason: "number-prefix"`.
- * Відмова: префікс у числового нумератора, довший за довжину номера чи такий,
+ * Відмова: префікс у числового нумератора, не коротший за довжину номера (місця
+ * лишається хоч на одну цифру) чи такий,
  * що закінчується цифрою (розбір «кінцеві цифри — число, решта — префікс»
  * тоді неоднозначний). Порожній префікс допустимий завжди; об'єкт без
  * нумерації префікса не читає, тож перевіряти нічого. Довжину тригер рахує в
@@ -29,7 +30,10 @@ export function checkNumberPrefix(
   }
   if (number.type !== "String") return REFUSED
   if (/\d$/u.test(prefix)) return REFUSED
-  if (number.maxLength !== undefined && [...prefix].length > number.maxLength) {
+  if (
+    number.maxLength !== undefined &&
+    [...prefix].length >= number.maxLength
+  ) {
     return REFUSED
   }
   return undefined

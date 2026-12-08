@@ -33,6 +33,7 @@ export const informationRegisterKind: KindDefinition = {
   keyOrder: keyOrderOf(informationRegisterSchema),
   referenceable: false,
   writePattern: "server",
+  conditionalPublicRead: false,
   // Підлеглий регістр пишуть рухи реєстратора, тож власної дії запису він не має.
   actions: (obj) =>
     (obj as InformationRegister).writeMode === "Independent"

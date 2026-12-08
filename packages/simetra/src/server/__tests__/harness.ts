@@ -130,9 +130,16 @@ export const OPEN: Call[] = [
   CURRENT_USER,
 ]
 
-export const context = (action: string, object: string, root: string) => ({
-  text: "SELECT pg_catalog.set_config('simetra.command', $1, true)",
-  params: [JSON.stringify({ action, object, root })],
+export const context = (
+  action: string,
+  object: string,
+  root: string,
+  prefix = ""
+) => ({
+  text:
+    "SELECT pg_catalog.set_config('simetra.command', $1, true), " +
+    "pg_catalog.set_config('simetra.number_prefix', $2, true)",
+  params: [JSON.stringify({ action, object, root }), prefix],
 })
 export const call = (fn: string, args: string, params: (string | null)[]) => ({
   text: `SELECT "public"."${fn}"(${args}) AS r`,

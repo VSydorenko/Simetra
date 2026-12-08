@@ -540,10 +540,8 @@ describe("stage 3: physical snapshot", () => {
       }),
     })
     const invoice = tableOf(physical, "invoice")
-    expect(invoice.columns[0]).toMatchObject({
-      name: "id",
-      default: "gen_random_uuid()",
-    })
+    expect(invoice.columns[0]).toMatchObject({ name: "id" })
+    expect(invoice.columns[0]?.default).toBeUndefined()
     const lines = tableOf(physical, "invoice_lines")
     expect(lines.origin).toEqual({
       objectId: uuid(10),
@@ -555,7 +553,7 @@ describe("stage 3: physical snapshot", () => {
       "line_number",
       "qty",
     ])
-    expect(lines.columns[0]).toMatchObject({ default: "gen_random_uuid()" })
+    expect(lines.columns[0]?.default).toBeUndefined()
     expect(lines.columns[2]).toMatchObject({
       type: "integer",
       notNull: true,

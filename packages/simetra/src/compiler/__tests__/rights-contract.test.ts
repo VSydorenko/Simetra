@@ -132,7 +132,7 @@ describe("rights contract", () => {
           {
             id: uuid(7704),
             name: "stamp",
-            effects: { header: ["createdAt"] },
+            effects: { header: ["date"] },
           },
         ],
       },
@@ -156,7 +156,7 @@ describe("rights contract", () => {
     expect(archive!.effects.header).toContain("assignee_id")
     expect(archive!.effects.header).not.toContain("deletion_mark")
     // Стандартні реквізити — за ім'ям у стилі проєкту.
-    expect(stamp!.effects.header).toEqual(["created_at"])
+    expect(stamp!.effects.header).toEqual(["date"])
     expect(stamp!.requires).toEqual(["read"])
   })
 
@@ -631,14 +631,25 @@ describe("rights contract", () => {
       }
     )
 
-    it.each(["createdAt", "predefinedName", "updatedAt", "version"])(
-      "a document custom action naming %s gets no immutable-column refusal",
+    // Документ — вид з `commandWrites`: його шапка теж називає лише колонки
+    // зміни ролі команд (Р-К2-3), тож службові колонки відмовляє те саме
+    // правило, що й для довідника; `number` і `date` — у гранті зміни.
+    it.each(["ref", "createdAt", "updatedAt", "version"])(
+      "a document custom action naming %s outside the command update columns is refused",
       async (name) => {
-        expect(
-          (await headerErrors(TASK_FILE, name)).filter(
-            ([code]) => code === "rights.custom-action-effects"
-          )
-        ).toEqual([])
+        expect(await headerErrors(TASK_FILE, name)).toEqual([
+          [
+            "rights.custom-action-effects",
+            { action: "stamp", reason: "immutableColumn" },
+          ],
+        ])
+      }
+    )
+
+    it.each(["number", "date"])(
+      "a document custom action naming update column %s is not refused as immutable",
+      async (name) => {
+        expect(await headerErrors(TASK_FILE, name)).toEqual([])
       }
     )
 

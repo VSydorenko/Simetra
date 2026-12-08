@@ -355,6 +355,8 @@ describe("CustomTable physics round-trip", () => {
     // Далі з таблиць шапки зняли колонку `number_period` і `UNIQUE` номера й
     // коду (#144: унікальність тримає реєстр номерів) — довідник отримав
     // пошуковий індекс коду `(…, code, id)`, решта знімка та сама.
+    // Далі документ і ключ ТЧ втратили `DEFAULT gen_random_uuid()`: документ
+    // пише ядро команд з клієнтським id (К2), решта знімка та сама.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -382,7 +384,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "9eef19f2d5c066ae5c8ae5a2e02d61ba334b6e2d475159187aaa1cb62af5950e"
+      "c38065bf742ad5876006356c7ccc9242b0339c65c62d7a46d60b4bae6d20d79b"
     )
   })
 })
