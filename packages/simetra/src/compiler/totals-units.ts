@@ -689,10 +689,11 @@ function projectionOf(shape: RegisterShape): MovementProjection {
 }
 
 /**
- * Спільна проєкція регістра з місячними оборотами; без них — `undefined`
- * (рухів, які треба проєктувати, немає).
+ * Спільна проєкція (`MovementProjection`) регістра з місячними оборотами;
+ * без них — `undefined` (похідних частин немає). Частини `totals` і
+ * `turnovers_month` для перерахунку й перевірки К4 будує з неї `partsOf`.
  */
-export function movementProjection(
+export function derivedParts(
   register: RegisterContract,
   physical: PhysicalSnapshot,
   attributeCase: AttributeCase
@@ -717,7 +718,7 @@ interface DerivedPart {
   values: { column: string; value: string }[]
 }
 
-function derivedParts(shape: RegisterShape): DerivedPart[] {
+function partsOf(shape: RegisterShape): DerivedPart[] {
   const projection = projectionOf(shape)
   const keyColumns = projection.key.map((k) => k.column)
   const keyValues = projection.key.map((k) => k.value)
@@ -800,7 +801,7 @@ function rebuild(shape: RegisterShape, part: DerivedPart): string {
  * таблиці пише лише тригер рухів, а його замок не пускає.
  */
 function recalculateBody(shape: RegisterShape): string {
-  const parts = derivedParts(shape)
+  const parts = partsOf(shape)
   return [
     "BEGIN",
     `  LOCK TABLE ${qualified(shape.register.movements)} IN SHARE ROW EXCLUSIVE MODE;`,
@@ -844,7 +845,7 @@ function verifyPart(shape: RegisterShape, part: DerivedPart): string {
  * паралельний запис рухів не дає хибної розбіжності.
  */
 function verifyBody(shape: RegisterShape): string {
-  return `${derivedParts(shape)
+  return `${partsOf(shape)
     .map((p) => verifyPart(shape, p))
     .join(" UNION ALL ")} ORDER BY 1, 2`
 }
@@ -994,7 +995,7 @@ export function buildTotalsUnits(input: TotalsInput): SqlUnit[] {
       schema,
       [
         { type: "table", ...register.movements },
-        ...derivedParts(shape).map((p) => ({
+        ...partsOf(shape).map((p) => ({
           type: "table" as const,
           ...p.table,
         })),

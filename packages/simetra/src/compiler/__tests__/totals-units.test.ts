@@ -7,7 +7,7 @@ import type { SqlUnit } from "../sql/units"
 import {
   KEY_CODE_BUILTINS,
   KEY_CODE_TEXT_CASTS,
-  movementProjection,
+  derivedParts,
   rootMissingPredicate,
 } from "../totals-units"
 import {
@@ -682,7 +682,7 @@ describe("shared movement projection: fully qualified over bare columns", () => 
     const register = model().contracts.registers.find(
       (r) => r.registerId === id
     )!
-    const projection = movementProjection(
+    const projection = derivedParts(
       register,
       model().physical,
       model().project.naming.attributeCase
