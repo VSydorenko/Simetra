@@ -1,0 +1,322 @@
+import { beforeAll, describe, expect, it } from "vitest"
+import { compile, type CompiledModel } from "simetra/compiler"
+import { loadSqlParser, type SqlParser } from "../sql/parse"
+import type { SqlUnit } from "../sql/units"
+import {
+  CASH_ID,
+  LEDGER_ID,
+  SALES_ID,
+  STOCK_ID,
+  WALLET_ID,
+  registersK4,
+  unscopedRegistersK4,
+} from "./fixtures/registers-k4"
+import { expectClean, unqualified } from "./helpers"
+
+let scoped: CompiledModel
+let unscoped: CompiledModel
+let parse: SqlParser
+
+beforeAll(async () => {
+  parse = await loadSqlParser()
+  const compiled = async (files: Map<string, string>) => {
+    const result = await compile(files)
+    expectClean(result, { allow: ["rights.scope-kind-unread"] })
+    return result.model!
+  }
+  scoped = await compiled(registersK4())
+  unscoped = await compiled(unscopedRegistersK4())
+})
+
+type N = Record<string, unknown>
+
+const virtualTableUnits = (model: CompiledModel, owner?: string): SqlUnit[] =>
+  model.sqlUnits.filter(
+    (u) =>
+      u.generator === "virtualTables" &&
+      (owner === undefined || u.ownerObjectId === owner)
+  )
+
+const functions = (model: CompiledModel) =>
+  virtualTableUnits(model).filter((u) => u.class === "function")
+
+const unitSql = (model: CompiledModel, identity: string): string => {
+  const unit = model.sqlUnits.find((u) => u.identity === identity)
+  expect(unit, identity).toBeDefined()
+  return unit!.sql
+}
+
+/** Дерево `CREATE FUNCTION` одиниці. */
+const createFunction = (unit: SqlUnit): N =>
+  (unit.tree as { CreateFunctionStmt: N }).CreateFunctionStmt
+
+/** Тіло функції (рядок `AS`), розібране окремо: дерево `CREATE` його не містить. */
+function body(unit: SqlUnit): N {
+  const options = createFunction(unit).options as {
+    DefElem: { defname: string; arg: N }
+  }[]
+  const as = options.find((o) => o.DefElem.defname === "as")!.DefElem.arg
+  const text = (as.List as { items: { String: { sval: string } }[] }).items[0]!
+    .String.sval
+  const parsed = parse(text)
+  if (!parsed.ok) throw new Error(parsed.message)
+  return parsed.statements[0]!.stmt as N
+}
+
+/** Обидва проєкти фікстури: зі скоупом і без нього. */
+const both = () => [
+  ["scoped", () => scoped] as const,
+  ["unscoped", () => unscoped] as const,
+]
+
+describe("virtual tables generator: units", () => {
+  it.each([
+    [
+      "balance",
+      () => scoped,
+      STOCK_ID,
+      ["stock_balance", "stock_balance_and_turnovers"],
+    ],
+    ["turnover", () => scoped, SALES_ID, ["sales_turnovers"]],
+    [
+      "balance with the other key types",
+      () => scoped,
+      LEDGER_ID,
+      ["ledger_balance", "ledger_balance_and_turnovers"],
+    ],
+    [
+      "balance without dimensions",
+      () => scoped,
+      CASH_ID,
+      ["cash_balance", "cash_balance_and_turnovers"],
+    ],
+    [
+      "balance over an external root",
+      () => scoped,
+      WALLET_ID,
+      ["wallet_balance", "wallet_balance_and_turnovers"],
+    ],
+    [
+      "unscoped balance without dimensions",
+      () => unscoped,
+      CASH_ID,
+      ["cash_balance", "cash_balance_and_turnovers"],
+    ],
+  ])(
+    "%s: a function per accumulation virtual table of the contract",
+    (_, model, owner, names) => {
+      expect(
+        virtualTableUnits(model(), owner)
+          .filter((u) => u.class === "function")
+          .map((u) => u.name)
+          .sort()
+      ).toEqual(names)
+    }
+  )
+
+  // Форма, яку Postgres інлайнить (`inline_set_returning_function`): мова
+  // SQL, `STABLE`, `SECURITY INVOKER`, без `SET` і без `STRICT`.
+  it.each(both())(
+    "%s: sql, STABLE, SECURITY INVOKER, no SET, no STRICT",
+    (_, model) => {
+      for (const unit of functions(model())) {
+        const options = (
+          createFunction(unit).options as {
+            DefElem: { defname: string; arg: N }
+          }[]
+        ).map((o) => o.DefElem)
+        expect(
+          options.filter((o) => o.defname !== "as"),
+          unit.identity
+        ).toEqual([
+          {
+            defname: "language",
+            arg: { String: { sval: "sql" } },
+            defaction: "DEFELEM_UNSPEC",
+          },
+          {
+            defname: "volatility",
+            arg: { String: { sval: "stable" } },
+            defaction: "DEFELEM_UNSPEC",
+          },
+          {
+            defname: "security",
+            arg: { Boolean: { boolval: false } },
+            defaction: "DEFELEM_UNSPEC",
+          },
+        ])
+      }
+    }
+  )
+
+  it("p_inclusive defaults to false; result columns are the contract's", () => {
+    expect(
+      unitSql(
+        scoped,
+        "function:public.stock_balance(timestamptz,text,uuid,bool)"
+      )
+        .split("\n")
+        .slice(0, 3)
+    ).toEqual([
+      "CREATE OR REPLACE FUNCTION public.stock_balance(p_at timestamp with time zone, p_recorder_type text, p_recorder_id uuid, p_inclusive boolean DEFAULT false)",
+      "RETURNS TABLE(org_id uuid, label character varying(40), at timestamp with time zone, blob bytea, amount numeric, tags text[], qty numeric(15,3))",
+      "LANGUAGE sql STABLE SECURITY INVOKER",
+    ])
+  })
+
+  // `EXECUTE` — читачам таблиці рухів (`tableReaders`), `PUBLIC` і гостю — ні.
+  it.each(both())(
+    "%s: EXECUTE to the readers of the movements, not PUBLIC",
+    (_, model) => {
+      for (const fn of functions(model())) {
+        const signature = fn.identity.slice("function:".length)
+        const grants = virtualTableUnits(model())
+          .filter(
+            (u) =>
+              u.class === "grant" &&
+              u.identity.includes(`:function:${signature}:`)
+          )
+          .map((u) => u.identity)
+          .sort()
+        expect(grants, fn.identity).toEqual(
+          [
+            `grant:revoke:function:${signature}:public:execute`,
+            `grant:revoke:function:${signature}:simetra_anon:execute`,
+            `grant:grant:function:${signature}:simetra_user:execute`,
+            `grant:grant:function:${signature}:simetra_command:execute`,
+          ].sort()
+        )
+      }
+    }
+  )
+})
+
+describe("virtual tables generator: the body does not rely on search_path", () => {
+  // І5: тіло розбирається зі шляхом того, хто кличе.
+  it.each(both())(
+    "%s: every relation, function, operator, type and collation is qualified",
+    (_, model) => {
+      const bodies = functions(model())
+      expect(bodies.length).toBeGreaterThan(0)
+      for (const unit of bodies)
+        expect(unqualified(body(unit)), unit.identity).toEqual([])
+    }
+  )
+
+  // Перевіряч сам ловить кожну некваліфіковану форму: інакше зелений тест
+  // вище нічого не доводить.
+  it.each([
+    ["function", "pg_catalog.sum(", "sum("],
+    ["operator", "OPERATOR(pg_catalog.=)", "="],
+    ["type", "::pg_catalog.date", "::date"],
+    ["collation", 'COLLATE pg_catalog."C"', 'COLLATE "C"'],
+    ["relation", "FROM public.stock_totals", "FROM stock_totals"],
+  ])("the check catches an unqualified %s", (_, from, to) => {
+    const unit = virtualTableUnits(scoped).find(
+      (u) => u.name === "stock_balance" && u.class === "function"
+    )!
+    const mutated = unit.sql.replace(from, to)
+    expect(mutated).not.toBe(unit.sql)
+    const parsed = parse(mutated)
+    if (!parsed.ok) throw new Error(parsed.message)
+    expect(
+      unqualified(
+        body({ ...unit, tree: parsed.statements[0]!.stmt } as SqlUnit)
+      ).length
+    ).toBeGreaterThan(0)
+  })
+
+  // Р-К5a-4: умову на код ключа планувальник переносить у гілку `UNION ALL`
+  // лише над голою колонкою; ключ результату — `key` контракту.
+  it.each(both())(
+    "%s: every arm projects the key as bare table columns",
+    (_, model) => {
+      for (const register of model().contracts.registers)
+        for (const table of register.virtualTables) {
+          const unit = functions(model()).find(
+            (u) => u.name === table.function.name
+          )
+          if (unit === undefined) continue
+          const select = body(unit).SelectStmt as N
+          const from = (
+            select.fromClause as { RangeSubselect: { subquery: N } }[]
+          )[0]!.RangeSubselect.subquery
+          const arms: N[] = []
+          const walk = (stmt: N) => {
+            if (stmt.op === "SETOP_UNION") {
+              expect(stmt.all, unit.identity).toBe(true)
+              walk(stmt.larg as N)
+              walk(stmt.rarg as N)
+            } else arms.push(stmt)
+          }
+          walk(from.SelectStmt as N)
+          expect(arms.length, unit.identity).toBeGreaterThan(1)
+          for (const arm of arms) {
+            const targets = (arm.targetList as { ResTarget: { val: N } }[])
+              .slice(0, table.key!.length)
+              .map((t) =>
+                (
+                  (t.ResTarget.val.ColumnRef as N).fields as {
+                    String: { sval: string }
+                  }[]
+                )
+                  .map((f) => f.String.sval)
+                  .at(-1)
+              )
+            expect(targets, unit.identity).toEqual(table.key)
+          }
+        }
+    }
+  )
+})
+
+/**
+ * Повний текст найменших форм: одинак без скоупу (без ключа й групування) і
+ * оборотний регістр (нетто). Значення формул доводять DB-тести.
+ */
+describe("virtual tables generator: whole statements", () => {
+  it("balance of an unscoped register without dimensions", () => {
+    expect(
+      unitSql(
+        unscoped,
+        "function:public.cash_balance(timestamptz,text,uuid,bool)"
+      )
+    )
+      .toBe(`CREATE OR REPLACE FUNCTION public.cash_balance(p_at timestamp with time zone, p_recorder_type text, p_recorder_id uuid, p_inclusive boolean DEFAULT false)
+RETURNS TABLE(qty numeric(15,3))
+LANGUAGE sql STABLE SECURITY INVOKER
+AS $simetra$
+SELECT (pg_catalog.sum(u.v1))::numeric(15,3) AS qty FROM (SELECT x.qty AS v1 FROM public.cash_totals x UNION ALL SELECT (OPERATOR(pg_catalog.-) (x.qty_receipt OPERATOR(pg_catalog.-) x.qty_expense)) AS v1 FROM public.cash_turnovers_month x WHERE x.month OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date UNION ALL SELECT (OPERATOR(pg_catalog.-) (CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN (OPERATOR(pg_catalog.-) mv.qty) ELSE 0 END)) AS v1 FROM public.cash mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) $1 AND mv.period OPERATOR(pg_catalog.<) ((pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.+) '1 month'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND CASE WHEN $2 IS NULL OR $3 IS NULL THEN mv.period OPERATOR(pg_catalog.>) $1 WHEN $4 THEN ROW(mv.period, mv.recorder_type, mv.recorder_id) OPERATOR(pg_catalog.>) ROW($1, $2 COLLATE pg_catalog."C", $3) ELSE ROW(mv.period, mv.recorder_type, mv.recorder_id) OPERATOR(pg_catalog.>=) ROW($1, $2 COLLATE pg_catalog."C", $3) END) u HAVING NOT (pg_catalog.sum(u.v1) OPERATOR(pg_catalog.=) 0)
+$simetra$;`)
+  })
+
+  it("balance and turnovers of an unscoped register without dimensions", () => {
+    expect(
+      unitSql(
+        unscoped,
+        "function:public.cash_balance_and_turnovers(timestamptz,timestamptz)"
+      )
+    )
+      .toBe(`CREATE OR REPLACE FUNCTION public.cash_balance_and_turnovers(p_from timestamp with time zone, p_to timestamp with time zone)
+RETURNS TABLE(qty_opening numeric(15,3), qty_receipt numeric(15,3), qty_expense numeric(15,3), qty_closing numeric(15,3))
+LANGUAGE sql STABLE SECURITY INVOKER
+AS $simetra$
+SELECT (pg_catalog.sum(u.v1))::numeric(15,3) AS qty_opening, (pg_catalog.sum(u.v2))::numeric(15,3) AS qty_receipt, (pg_catalog.sum(u.v3))::numeric(15,3) AS qty_expense, (pg_catalog.sum(u.v1) OPERATOR(pg_catalog.+) pg_catalog.sum(u.v2) OPERATOR(pg_catalog.-) pg_catalog.sum(u.v3))::numeric(15,3) AS qty_closing FROM (SELECT x.qty AS v1, 0 AS v2, 0 AS v3 FROM public.cash_totals x WHERE $1 IS NOT NULL UNION ALL SELECT (OPERATOR(pg_catalog.-) (x.qty_receipt OPERATOR(pg_catalog.-) x.qty_expense)) AS v1, 0 AS v2, 0 AS v3 FROM public.cash_turnovers_month x WHERE x.month OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date UNION ALL SELECT (OPERATOR(pg_catalog.-) (CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN (OPERATOR(pg_catalog.-) mv.qty) ELSE 0 END)) AS v1, 0 AS v2, 0 AS v3 FROM public.cash mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) $1 AND mv.period OPERATOR(pg_catalog.<) ((pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.+) '1 month'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') UNION ALL SELECT 0 AS v1, x.qty_receipt AS v2, x.qty_expense AS v3 FROM public.cash_turnovers_month x WHERE ($1 IS NULL OR x.month OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) AND ($2 IS NULL OR x.month OPERATOR(pg_catalog.<) pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) UNION ALL SELECT 0 AS v1, CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty ELSE 0 END AS v2, CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN mv.qty ELSE 0 END AS v3 FROM public.cash mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) $1 AND mv.period OPERATOR(pg_catalog.<) ((pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.+) '1 month'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND ($2 IS NULL OR mv.period OPERATOR(pg_catalog.<=) $2) UNION ALL SELECT 0 AS v1, CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty ELSE 0 END AS v2, CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN mv.qty ELSE 0 END AS v3 FROM public.cash mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) ((pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND mv.period OPERATOR(pg_catalog.<=) $2 AND ($1 IS NULL OR pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date)) u HAVING NOT (pg_catalog.sum(u.v1) OPERATOR(pg_catalog.=) 0 AND pg_catalog.sum(u.v2) OPERATOR(pg_catalog.=) 0 AND pg_catalog.sum(u.v3) OPERATOR(pg_catalog.=) 0)
+$simetra$;`)
+  })
+
+  it("turnovers of a scoped turnover register", () => {
+    expect(
+      unitSql(
+        scoped,
+        "function:public.sales_turnovers(timestamptz,timestamptz)"
+      )
+    )
+      .toBe(`CREATE OR REPLACE FUNCTION public.sales_turnovers(p_from timestamp with time zone, p_to timestamp with time zone)
+RETURNS TABLE(org_id uuid, label character varying(40), qty numeric(15,3))
+LANGUAGE sql STABLE SECURITY INVOKER
+AS $simetra$
+SELECT u.k1, u.k2, (pg_catalog.sum(u.v1))::numeric(15,3) AS qty FROM (SELECT x.org_id AS k1, x.label AS k2, x.qty AS v1 FROM public.sales_turnovers_month x WHERE ($1 IS NULL OR x.month OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) AND ($2 IS NULL OR x.month OPERATOR(pg_catalog.<) pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date) UNION ALL SELECT mv.org_id AS k1, mv.label AS k2, mv.qty AS v1 FROM public.sales mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) $1 AND mv.period OPERATOR(pg_catalog.<) ((pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.+) '1 month'::pg_catalog.interval)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND ($2 IS NULL OR mv.period OPERATOR(pg_catalog.<=) $2) UNION ALL SELECT mv.org_id AS k1, mv.label AS k2, mv.qty AS v1 FROM public.sales mv WHERE mv.active AND mv.period OPERATOR(pg_catalog.>=) ((pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date)::pg_catalog.timestamp AT TIME ZONE 'Europe/Kyiv') AND mv.period OPERATOR(pg_catalog.<=) $2 AND ($1 IS NULL OR pg_catalog.date_trunc('month', ($2 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date OPERATOR(pg_catalog.>) pg_catalog.date_trunc('month', ($1 AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date)) u GROUP BY u.k1, u.k2 HAVING NOT (pg_catalog.sum(u.v1) OPERATOR(pg_catalog.=) 0)
+$simetra$;`)
+  })
+})

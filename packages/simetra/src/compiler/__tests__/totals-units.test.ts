@@ -19,7 +19,7 @@ import {
   registersK4,
   unscopedRegistersK4,
 } from "./fixtures/registers-k4"
-import { attribute, diagnosticBrief, expectClean } from "./helpers"
+import { attribute, diagnosticBrief, expectClean, unqualified } from "./helpers"
 
 let scoped: CompiledModel
 let unscoped: CompiledModel
@@ -643,35 +643,6 @@ describe("key code body: only immutable, session-independent builtins", () => {
 })
 
 // --- Спільна проєкція рухів (Р-К5a-6, Р-К5a-7) ------------------------------
-
-/**
- * Некваліфіковані місця дерева розбору: функція, оператор, тип чи відношення
- * без схеми й проста форма `CASE x WHEN`, що бере `=` через `search_path`.
- */
-function unqualified(node: unknown, found: string[] = []): string[] {
-  if (Array.isArray(node)) {
-    for (const item of node) unqualified(item, found)
-    return found
-  }
-  if (node === null || typeof node !== "object") return found
-  for (const [kind, raw] of Object.entries(node as N)) {
-    const value = raw as N
-    const check = (what: string, list: unknown) => {
-      const parts = names(list)
-      if (parts.length !== 2 || parts[0] !== "pg_catalog")
-        found.push(`${what} ${parts.join(".")}`)
-    }
-    if (kind === "FuncCall") check("function", value.funcname)
-    if (kind === "A_Expr") check("operator", value.name)
-    if (kind === "TypeCast") check("type", (value.typeName as N).names)
-    if (kind === "CaseExpr" && value.arg !== undefined)
-      found.push("simple CASE")
-    if (kind === "RangeVar" && value.schemaname === undefined)
-      found.push(`relation ${String(value.relname)}`)
-    unqualified(raw, found)
-  }
-  return found
-}
 
 describe("shared movement projection: fully qualified over bare columns", () => {
   it.each([

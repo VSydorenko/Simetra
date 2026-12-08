@@ -1,0 +1,534 @@
+import {
+  monthColumn,
+  qualifiedPeriodFrom,
+  quoteIdent,
+  type AttributeCase,
+  type DatabaseProvider,
+  type PhysicalSnapshot,
+  type PhysicalTable,
+} from "simetra/model"
+import { tableReaders } from "./access-units"
+import {
+  qualified,
+  type AccessContract,
+  type QualifiedName,
+  type RegisterContract,
+  type VirtualTableContract,
+} from "./contracts"
+import { compareStrings } from "./diagnostics"
+import { dollarTag } from "./movement-functions"
+import type { CreationNode } from "./sql/dependencies"
+import { executeGrants } from "./sql/execute-grants"
+import type { SqlParser } from "./sql/parse"
+import { generatedUnit, type SqlUnit } from "./sql/units"
+import { sqlLiteral } from "./stages/model"
+import { standardColumn } from "./standard-column"
+import { derivedParts, type MovementProjection } from "./totals-units"
+
+const q = quoteIdent
+
+/**
+ * Тіло не має `search_path` (спека «Регістри» §5.2): кожен оператор — зі
+ * схемою, навіть `=` і унарний мінус.
+ */
+const op = (operator: string) => `OPERATOR(pg_catalog.${operator})`
+const negate = (value: string) => `(${op("-")} (${value}))`
+const minus = (a: string, b: string) => `${a} ${op("-")} ${b}`
+const sum = (value: string) => `pg_catalog.sum(${value})`
+
+/** Псевдоніми: рядок `totals`, оборотів, гілок `UNION ALL`. */
+const STORED = "x"
+const ARMS = "u"
+const keyAlias = (i: number) => `k${i + 1}`
+const valueAlias = (i: number) => `v${i + 1}`
+
+/**
+ * Внесок гілки в залишок (формула B), у прихід і витрату чи в нетто
+ * періоду. Залишок — і `closing` таблиці `balance`, і `opening` таблиці
+ * періоду: формула та сама, різниться межа.
+ */
+type Slot = "balance" | "receipt" | "expense" | "net"
+
+/**
+ * Гілка `UNION ALL`: ключ — голі колонки таблиці (умову на код ключа
+ * планувальник переносить у гілку лише над колонкою, Р-К5a-4), внески — за
+ * слотом на ресурс; слот, якого гілка не дає, — нуль.
+ */
+interface Arm {
+  key: string[]
+  from: string
+  where: string[]
+  values: Partial<Record<Slot, (resource: number) => string>>
+}
+
+/** Таблиці й колонки регістра, з яких читають гілки. */
+interface Sources {
+  projection: MovementProjection
+  /** Ресурси в порядку проєкції: колонка `totals` і колонки оборотів. */
+  resources: {
+    resourceId: string
+    total?: string
+    turnovers: { receipt: string; expense: string } | { column: string }
+  }[]
+  totals?: QualifiedName
+  turnovers: { table: QualifiedName; month: string }
+  timezone: string
+}
+
+function tableOf(physical: PhysicalSnapshot, name: QualifiedName) {
+  const found = physical.tables.find(
+    (t) => t.schema === name.schema && t.name === name.name
+  )
+  if (found === undefined)
+    throw new Error(`internal: missing register table ${qualified(name)}`)
+  return found
+}
+
+function resourceColumn(table: PhysicalTable, resourceId: string): string {
+  const found = table.columns.find((c) => c.origin.elementId === resourceId)
+  if (found === undefined)
+    throw new Error(`internal: missing resource on ${table.name}`)
+  return found.name
+}
+
+function sourcesOf(
+  register: RegisterContract,
+  physical: PhysicalSnapshot,
+  attributeCase: AttributeCase
+): Sources | undefined {
+  const turnovers = register.turnoversMonth
+  const projection = derivedParts(register, physical, attributeCase)
+  if (turnovers === undefined || projection === undefined) return undefined
+  const totals =
+    register.totals === undefined
+      ? undefined
+      : tableOf(physical, register.totals)
+  return {
+    projection,
+    resources: turnovers.resources.map((r) => ({
+      resourceId: r.resourceId,
+      ...(totals === undefined
+        ? {}
+        : { total: resourceColumn(totals, r.resourceId) }),
+      turnovers:
+        "column" in r
+          ? { column: r.column }
+          : { receipt: r.receipt, expense: r.expense },
+    })),
+    ...(register.totals === undefined ? {} : { totals: register.totals }),
+    turnovers: {
+      table: turnovers.table,
+      month: standardColumn(
+        tableOf(physical, turnovers.table),
+        monthColumn(),
+        attributeCase
+      ).name,
+    },
+    timezone: turnovers.timezone,
+  }
+}
+
+/**
+ * Внески ресурсу `i` зі спільної проєкції: її ресурси й ресурси оборотів
+ * контракту — той самий список у тому самому порядку, розбіжність — дефект.
+ */
+function contribution(
+  sources: Sources,
+  i: number
+): MovementProjection["resources"][number] {
+  const found = sources.projection.resources[i]
+  if (found?.resourceId !== sources.resources[i]!.resourceId)
+    throw new Error(`internal: projection resources of ${i}`)
+  return found
+}
+
+const must = (value: string | undefined, what: string): string => {
+  if (value === undefined) throw new Error(`internal: no ${what}`)
+  return value
+}
+
+/**
+ * Будівник гілок одного регістра. Параметри — позиційні (`$n`): у тілі
+ * SQL-функції ім'я колонки перемагає ім'я параметра, а імена вимірів дає
+ * застосунок.
+ */
+function armsOf(sources: Sources) {
+  const { projection } = sources
+  const mv = projection.alias
+  const movements = `${qualified(projection.movements)} ${mv}`
+  const stored = (table: QualifiedName) => `${qualified(table)} ${STORED}`
+  const storedKey = projection.key.map((k) => `${STORED}.${q(k.column)}`)
+  const movementKey = projection.key.map((k) => k.value)
+  const month = `${STORED}.${q(sources.turnovers.month)}`
+  // Місяць моменту в поясі проєкту — той самий вираз, що ключ
+  // `turnovers_month` (спільна проєкція).
+  const monthOf = (at: string) =>
+    qualifiedPeriodFrom(at, "'month'", sqlLiteral(sources.timezone))
+  // Початок місяця дати в поясі проєкту як момент.
+  const startOf = (date: string) =>
+    `((${date})::pg_catalog.timestamp AT TIME ZONE ${sqlLiteral(sources.timezone)})`
+  const nextMonthOf = (at: string) =>
+    startOf(`${monthOf(at)} ${op("+")} '1 month'::pg_catalog.interval`)
+  const storedTurnover = (i: number) => sources.resources[i]!.turnovers
+  const storedNet = (i: number) => {
+    const t = storedTurnover(i)
+    return "column" in t
+      ? `${STORED}.${q(t.column)}`
+      : minus(`${STORED}.${q(t.receipt)}`, `${STORED}.${q(t.expense)}`)
+  }
+  const storedPart = (part: "receipt" | "expense") => (i: number) => {
+    const t = storedTurnover(i)
+    if ("column" in t) throw new Error(`internal: no ${part} turnover`)
+    return `${STORED}.${q(t[part])}`
+  }
+  const movementPart = (part: "receipt" | "expense") => (i: number) => {
+    const t = contribution(sources, i).turnover
+    if ("net" in t) throw new Error(`internal: no ${part} contribution`)
+    return t[part]
+  }
+  const movementNet = (i: number) => {
+    const t = contribution(sources, i).turnover
+    return "net" in t ? t.net : minus(t.receipt, t.expense)
+  }
+  const movementTurnovers = {
+    receipt: movementPart("receipt"),
+    expense: movementPart("expense"),
+    net: movementNet,
+  }
+
+  return {
+    /**
+     * Формула B (Р-К5a-1): `totals` мінус обороти місяців після місяця
+     * моменту `at` мінус активні рухи місяця моменту з межі `tail` і далі.
+     * Діапазон рухів `[at, початок наступного місяця)` — умова індексу,
+     * `tail` — фільтр над ним. `at` NULL порожнить обидві гілки віднімання.
+     */
+    balance(at: string, tail?: string, guard?: string): Arm[] {
+      if (sources.totals === undefined)
+        throw new Error("internal: balance without totals")
+      return [
+        {
+          key: storedKey,
+          from: stored(sources.totals),
+          where: guard === undefined ? [] : [guard],
+          values: {
+            balance: (i) =>
+              `${STORED}.${q(must(sources.resources[i]!.total, "total"))}`,
+          },
+        },
+        {
+          key: storedKey,
+          from: stored(sources.turnovers.table),
+          where: [`${month} ${op(">")} ${monthOf(at)}`],
+          values: { balance: (i) => negate(storedNet(i)) },
+        },
+        {
+          key: movementKey,
+          from: movements,
+          where: [
+            projection.active,
+            `${projection.period} ${op(">=")} ${at}`,
+            `${projection.period} ${op("<")} ${nextMonthOf(at)}`,
+            ...(tail === undefined ? [] : [tail]),
+          ],
+          values: {
+            balance: (i) =>
+              negate(must(contribution(sources, i).balance, "balance")),
+          },
+        },
+      ]
+    },
+
+    /**
+     * Рухи періоду `[from, to]` (Р-К5a-3): цілі місяці — з оборотів, краї —
+     * з рухів. Нижній край — місяць `from` до `to`, верхній — місяць `to`,
+     * лише коли він пізніший за місяць `from`: рух одного місяця рахується
+     * одним краєм. `NULL` — межа відкрита: краю немає, місяці не обмежені.
+     * `from > to` порожнить кожну гілку.
+     */
+    turnovers(from: string, to: string): Arm[] {
+      return [
+        {
+          key: storedKey,
+          from: stored(sources.turnovers.table),
+          where: [
+            `(${from} IS NULL OR ${month} ${op(">")} ${monthOf(from)})`,
+            `(${to} IS NULL OR ${month} ${op("<")} ${monthOf(to)})`,
+          ],
+          values: {
+            receipt: storedPart("receipt"),
+            expense: storedPart("expense"),
+            net: storedNet,
+          },
+        },
+        {
+          key: movementKey,
+          from: movements,
+          where: [
+            projection.active,
+            `${projection.period} ${op(">=")} ${from}`,
+            `${projection.period} ${op("<")} ${nextMonthOf(from)}`,
+            `(${to} IS NULL OR ${projection.period} ${op("<=")} ${to})`,
+          ],
+          values: movementTurnovers,
+        },
+        {
+          key: movementKey,
+          from: movements,
+          where: [
+            projection.active,
+            `${projection.period} ${op(">=")} ${startOf(monthOf(to))}`,
+            `${projection.period} ${op("<=")} ${to}`,
+            `(${from} IS NULL OR ${monthOf(to)} ${op(">")} ${monthOf(from)})`,
+          ],
+          values: movementTurnovers,
+        },
+      ]
+    },
+  }
+}
+
+/** Слоти, з яких складаються міри колонок результату. */
+const MEASURE_SLOTS: Record<
+  NonNullable<VirtualTableContract["columns"][number]["source"]>["measure"],
+  Slot[]
+> = {
+  opening: ["balance"],
+  receipt: ["receipt"],
+  expense: ["expense"],
+  net: ["net"],
+  // Залишок на кінець — залишок на початок плюс рух періоду; у таблиці
+  // `balance` періоду немає, тож це сам залишок на момент.
+  closing: ["balance", "receipt", "expense"],
+}
+
+/**
+ * Тіло функції: один `UNION ALL` гілок, групування за ключем, рядок зникає,
+ * лише коли нульові всі слоти (тоді нульові й усі міри).
+ */
+function renderBody(
+  table: VirtualTableContract,
+  key: readonly string[],
+  sources: Sources,
+  arms: readonly Arm[]
+): string {
+  const measured = table.columns.slice(key.length).map((column) => {
+    if (column.source === undefined)
+      throw new Error(`internal: unmeasured column ${column.name}`)
+    const index = sources.resources.findIndex(
+      (r) => r.resourceId === column.source!.resourceId
+    )
+    if (index < 0) throw new Error(`internal: unknown resource ${column.name}`)
+    return { column, index, measure: column.source.measure }
+  })
+  // Слоти, яких потребує хоча б одна гілка й міра: `closing` таблиці
+  // `balance` бере лише `balance`.
+  const given = new Set(arms.flatMap((a) => Object.keys(a.values) as Slot[]))
+  const slots = sources.resources.flatMap((_, index) =>
+    (["balance", "receipt", "expense", "net"] as const)
+      .filter(
+        (slot) =>
+          given.has(slot) &&
+          measured.some(
+            (m) => m.index === index && MEASURE_SLOTS[m.measure].includes(slot)
+          )
+      )
+      .map((slot) => ({ index, slot }))
+  )
+  const alias = (index: number, slot: Slot) =>
+    valueAlias(slots.findIndex((s) => s.index === index && s.slot === slot))
+  const renderArm = (arm: Arm) => {
+    const list = [
+      ...arm.key.map((value, i) => `${value} AS ${keyAlias(i)}`),
+      ...slots.map(
+        (s, i) => `${arm.values[s.slot]?.(s.index) ?? "0"} AS ${valueAlias(i)}`
+      ),
+    ]
+    const where =
+      arm.where.length === 0 ? "" : ` WHERE ${arm.where.join(" AND ")}`
+    return `SELECT ${list.join(", ")} FROM ${arm.from}${where}`
+  }
+  const total = (index: number, slot: Slot) =>
+    sum(`${ARMS}.${alias(index, slot)}`)
+  const measure = ({ index, measure }: (typeof measured)[number]) => {
+    const present = MEASURE_SLOTS[measure].filter((slot) =>
+      slots.some((s) => s.index === index && s.slot === slot)
+    )
+    const [first, ...rest] = present
+    if (first === undefined) throw new Error(`internal: no slot for ${measure}`)
+    return rest.reduce(
+      (value, slot) =>
+        `${value} ${op(slot === "expense" ? "-" : "+")} ${total(index, slot)}`,
+      total(index, first)
+    )
+  }
+  const keys = key.map((_, i) => `${ARMS}.${keyAlias(i)}`)
+  const select = [
+    ...keys,
+    ...measured.map(
+      (m) => `(${measure(m)})::${m.column.type} AS ${q(m.column.name)}`
+    ),
+  ]
+  const zero = slots
+    .map((s, i) => `${sum(`${ARMS}.${valueAlias(i)}`)} ${op("=")} 0`)
+    .join(" AND ")
+  return (
+    `SELECT ${select.join(", ")} FROM (${arms.map(renderArm).join(" UNION ALL ")}) ${ARMS}` +
+    (keys.length === 0 ? "" : ` GROUP BY ${keys.join(", ")}`) +
+    ` HAVING NOT (${zero})`
+  )
+}
+
+/** Позиційне посилання на параметр контракту. */
+function parameters(table: VirtualTableContract) {
+  return (name: VirtualTableContract["parameters"][number]["name"]) => {
+    const index = table.parameters.findIndex((p) => p.name === name)
+    if (index < 0) throw new Error(`internal: no parameter ${name}`)
+    return `$${index + 1}`
+  }
+}
+
+/**
+ * Межа хвоста `balance` — строге доповнення межі залишку (Р-К5a-2): без
+ * реєстратора (хоч один із пари `NULL`) — `period > p_at`; з ним — кортеж
+ * `>=`, за `p_inclusive` — `>`. `CASE`, а не `OR`: `p_inclusive` `NULL` діє
+ * як `false`, а не порожнить хвіст.
+ */
+function balanceTail(
+  table: VirtualTableContract,
+  projection: MovementProjection
+): string {
+  const $ = parameters(table)
+  const collation = table.momentCollation
+  if (collation === undefined)
+    throw new Error(`internal: no moment collation on ${table.function.name}`)
+  const tuple = `ROW(${projection.period}, ${projection.recorderType}, ${projection.recorderId})`
+  const bound = `ROW(${$("p_at")}, ${$("p_recorder_type")} COLLATE pg_catalog.${q(collation)}, ${$("p_recorder_id")})`
+  return (
+    `CASE WHEN ${$("p_recorder_type")} IS NULL OR ${$("p_recorder_id")} IS NULL ` +
+    `THEN ${projection.period} ${op(">")} ${$("p_at")} ` +
+    `WHEN ${$("p_inclusive")} THEN ${tuple} ${op(">")} ${bound} ` +
+    `ELSE ${tuple} ${op(">=")} ${bound} END`
+  )
+}
+
+/** Гілки віртуальної таблиці виду; зрізи регістра відомостей — поза М6. */
+function armsFor(
+  table: VirtualTableContract,
+  sources: Sources
+): Arm[] | undefined {
+  const arms = armsOf(sources)
+  const $ = parameters(table)
+  switch (table.kind) {
+    case "balance":
+      return arms.balance($("p_at"), balanceTail(table, sources.projection))
+    case "balanceAndTurnovers":
+      // Залишок на початок — з `period < p_from`: хвіст — увесь діапазон
+      // `[p_from, …)`; без `p_from` залишок нульовий, тож і `totals` немає.
+      return [
+        ...arms.balance($("p_from"), undefined, `${$("p_from")} IS NOT NULL`),
+        ...arms.turnovers($("p_from"), $("p_to")),
+      ]
+    case "turnovers":
+      return arms.turnovers($("p_from"), $("p_to"))
+    case "sliceLast":
+    case "sliceFirst":
+      return undefined
+  }
+}
+
+const DEFAULTS: Partial<
+  Record<VirtualTableContract["parameters"][number]["name"], string>
+> = { p_inclusive: "false" }
+
+/**
+ * Функція віртуальної таблиці (спека «Регістри» §5.2): `LANGUAGE sql STABLE
+ * SECURITY INVOKER`, без `SET` і без `STRICT` — лише таку Postgres інлайнить
+ * у запит, тож три таблиці регістра читаються під RLS того, хто кличе.
+ */
+function renderFunction(table: VirtualTableContract, body: string): string {
+  const tag = dollarTag(body)
+  const params = table.parameters.map((p) =>
+    [
+      p.name,
+      p.type,
+      ...(DEFAULTS[p.name] === undefined
+        ? []
+        : [`DEFAULT ${DEFAULTS[p.name]}`]),
+    ].join(" ")
+  )
+  const columns = table.columns.map((c) => `${q(c.name)} ${c.type}`)
+  return (
+    `CREATE OR REPLACE FUNCTION ${qualified(table.function)}(${params.join(", ")})\n` +
+    `RETURNS TABLE(${columns.join(", ")})\n` +
+    `LANGUAGE sql STABLE SECURITY INVOKER\n` +
+    `AS ${tag}\n${body}\n${tag};`
+  )
+}
+
+export interface VirtualTableInput {
+  registers: readonly RegisterContract[]
+  access: readonly Pick<AccessContract, "table" | "publicRead">[]
+  physical: PhysicalSnapshot
+  attributeCase: AttributeCase
+  provider: DatabaseProvider
+  module: string
+  parse: SqlParser
+}
+
+/**
+ * Генератор `virtualTables` (спека «Регістри» §5.2): функції віртуальних
+ * таблиць кожного регістра накопичення з контракту. `EXECUTE` — читачам
+ * таблиці рухів (`tableReaders`, те саме правило, що `SELECT` трьох таблиць
+ * регістра), `PUBLIC` — ні.
+ */
+export function buildVirtualTableUnits(input: VirtualTableInput): SqlUnit[] {
+  const units: SqlUnit[] = []
+  for (const register of input.registers) {
+    const sources = sourcesOf(register, input.physical, input.attributeCase)
+    if (sources === undefined) continue
+    const key = sources.projection.key.map((k) => k.column)
+    const movementsAccess = input.access.find(
+      (a) =>
+        a.table.schema === register.movements.schema &&
+        a.table.name === register.movements.name
+    )
+    const readers =
+      movementsAccess === undefined ? [] : tableReaders(movementsAccess)
+    const requires: CreationNode[] = [
+      { type: "table", ...register.movements },
+      { type: "table", ...sources.turnovers.table },
+      ...(sources.totals === undefined
+        ? []
+        : [{ type: "table" as const, ...sources.totals }]),
+    ]
+    const add = (sql: string, extra: Partial<SqlUnit> = {}) =>
+      units.push({
+        ...generatedUnit(sql, register.movements.schema, input.parse),
+        module: input.module,
+        generator: "virtualTables",
+        ownerObjectId: register.registerId,
+        ...extra,
+      })
+    for (const table of register.virtualTables) {
+      const arms = armsFor(table, sources)
+      if (arms === undefined) continue
+      // Ключ результату — той самий, що в проєкції: К3 рендерить умову коду
+      // за `key` контракту, а гілки проєктують ключ проєкції.
+      const contractKey = table.key ?? []
+      if (
+        contractKey.length !== key.length ||
+        contractKey.some((c, i) => c !== key[i]) ||
+        table.columns.slice(0, key.length).some((c, i) => c.name !== key[i])
+      )
+        throw new Error(`internal: key of ${table.function.name}`)
+      add(renderFunction(table, renderBody(table, key, sources, arms)), {
+        requires,
+      })
+      const signature = `${qualified(table.function)}(${table.parameters.map((p) => p.type).join(", ")})`
+      for (const sql of executeGrants(signature, readers, input.provider))
+        add(sql)
+    }
+  }
+  return units.sort((a, b) => compareStrings(a.identity, b.identity))
+}
