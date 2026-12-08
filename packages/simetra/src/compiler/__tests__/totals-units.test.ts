@@ -7,6 +7,7 @@ import type { SqlUnit } from "../sql/units"
 import {
   KEY_CODE_BUILTINS,
   KEY_CODE_TEXT_CASTS,
+  movementProjection,
   rootMissingPredicate,
 } from "../totals-units"
 import {
@@ -398,8 +399,8 @@ describe("totals generator: recalculate and verify", () => {
         LOCK TABLE public.cash IN SHARE ROW EXCLUSIVE MODE;
         DELETE FROM public.cash_turnovers_month;
         DELETE FROM public.cash_totals;
-        INSERT INTO public.cash_turnovers_month (month, qty_receipt, qty_expense) SELECT t.k1, coalesce(sum(t.r1), 0), coalesce(sum(t.r2), 0) FROM (SELECT date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS k1, CASE WHEN mv.movement_type = 'Receipt' THEN mv.qty ELSE 0 END AS r1, CASE WHEN mv.movement_type = 'Expense' THEN mv.qty ELSE 0 END AS r2 FROM public.cash mv WHERE mv.active) t GROUP BY t.k1 HAVING NOT (coalesce(sum(t.r1), 0) = 0 AND coalesce(sum(t.r2), 0) = 0);
-        INSERT INTO public.cash_totals (qty) SELECT coalesce(sum(t.r1), 0) FROM (SELECT CASE mv.movement_type WHEN 'Receipt' THEN mv.qty WHEN 'Expense' THEN -mv.qty ELSE 0 END AS r1 FROM public.cash mv WHERE mv.active) t HAVING NOT (coalesce(sum(t.r1), 0) = 0);
+        INSERT INTO public.cash_turnovers_month (month, qty_receipt, qty_expense) SELECT t.k1, coalesce(sum(t.r1), 0), coalesce(sum(t.r2), 0) FROM (SELECT pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AS k1, CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty ELSE 0 END AS r1, CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN mv.qty ELSE 0 END AS r2 FROM public.cash mv WHERE mv.active) t GROUP BY t.k1 HAVING NOT (coalesce(sum(t.r1), 0) = 0 AND coalesce(sum(t.r2), 0) = 0);
+        INSERT INTO public.cash_totals (qty) SELECT coalesce(sum(t.r1), 0) FROM (SELECT CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN (OPERATOR(pg_catalog.-) mv.qty) ELSE 0 END AS r1 FROM public.cash mv WHERE mv.active) t HAVING NOT (coalesce(sum(t.r1), 0) = 0);
       END
       $simetra$;",
         "CREATE OR REPLACE FUNCTION public.cash_totals_verify()
@@ -408,7 +409,7 @@ describe("totals generator: recalculate and verify", () => {
       SET search_path = ''
       SET row_security = off
       AS $simetra$
-      SELECT 'turnovers_month'::text, jsonb_build_object('month', to_jsonb(d.k1)), CASE WHEN d.e1 = 0 AND d.e2 = 0 THEN NULL ELSE jsonb_build_object('qty_receipt', d.e1, 'qty_expense', d.e2) END, CASE WHEN d.n = 0 THEN NULL ELSE jsonb_build_object('qty_receipt', d.a1, 'qty_expense', d.a2) END FROM (SELECT u.k1, coalesce(sum(u.e1), 0) AS e1, coalesce(sum(u.e2), 0) AS e2, coalesce(sum(u.a1), 0) AS a1, coalesce(sum(u.a2), 0) AS a2, count(u.n) AS n FROM (SELECT date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS k1, CASE WHEN mv.movement_type = 'Receipt' THEN mv.qty ELSE 0 END AS e1, CASE WHEN mv.movement_type = 'Expense' THEN mv.qty ELSE 0 END AS e2, NULL AS a1, NULL AS a2, NULL AS n FROM public.cash mv WHERE mv.active UNION ALL SELECT x.month, NULL, NULL, x.qty_receipt, x.qty_expense, 1 FROM public.cash_turnovers_month x) u GROUP BY u.k1) d WHERE d.e1 <> d.a1 OR d.e2 <> d.a2 UNION ALL SELECT 'totals'::text, jsonb_build_object(), CASE WHEN d.e1 = 0 THEN NULL ELSE jsonb_build_object('qty', d.e1) END, CASE WHEN d.n = 0 THEN NULL ELSE jsonb_build_object('qty', d.a1) END FROM (SELECT coalesce(sum(u.e1), 0) AS e1, coalesce(sum(u.a1), 0) AS a1, count(u.n) AS n FROM (SELECT CASE mv.movement_type WHEN 'Receipt' THEN mv.qty WHEN 'Expense' THEN -mv.qty ELSE 0 END AS e1, NULL AS a1, NULL AS n FROM public.cash mv WHERE mv.active UNION ALL SELECT NULL, x.qty, 1 FROM public.cash_totals x) u) d WHERE d.e1 <> d.a1 ORDER BY 1, 2
+      SELECT 'turnovers_month'::text, jsonb_build_object('month', to_jsonb(d.k1)), CASE WHEN d.e1 = 0 AND d.e2 = 0 THEN NULL ELSE jsonb_build_object('qty_receipt', d.e1, 'qty_expense', d.e2) END, CASE WHEN d.n = 0 THEN NULL ELSE jsonb_build_object('qty_receipt', d.a1, 'qty_expense', d.a2) END FROM (SELECT u.k1, coalesce(sum(u.e1), 0) AS e1, coalesce(sum(u.e2), 0) AS e2, coalesce(sum(u.a1), 0) AS a1, coalesce(sum(u.a2), 0) AS a2, count(u.n) AS n FROM (SELECT pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AS k1, CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty ELSE 0 END AS e1, CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN mv.qty ELSE 0 END AS e2, NULL AS a1, NULL AS a2, NULL AS n FROM public.cash mv WHERE mv.active UNION ALL SELECT x.month, NULL, NULL, x.qty_receipt, x.qty_expense, 1 FROM public.cash_turnovers_month x) u GROUP BY u.k1) d WHERE d.e1 <> d.a1 OR d.e2 <> d.a2 UNION ALL SELECT 'totals'::text, jsonb_build_object(), CASE WHEN d.e1 = 0 THEN NULL ELSE jsonb_build_object('qty', d.e1) END, CASE WHEN d.n = 0 THEN NULL ELSE jsonb_build_object('qty', d.a1) END FROM (SELECT coalesce(sum(u.e1), 0) AS e1, coalesce(sum(u.a1), 0) AS a1, count(u.n) AS n FROM (SELECT CASE WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Receipt' THEN mv.qty WHEN mv.movement_type OPERATOR(pg_catalog.=) 'Expense' THEN (OPERATOR(pg_catalog.-) mv.qty) ELSE 0 END AS e1, NULL AS a1, NULL AS n FROM public.cash mv WHERE mv.active UNION ALL SELECT NULL, x.qty, 1 FROM public.cash_totals x) u) d WHERE d.e1 <> d.a1 ORDER BY 1, 2
       $simetra$;",
       ]
     `)
@@ -429,7 +430,7 @@ describe("totals generator: recalculate and verify", () => {
       BEGIN
         LOCK TABLE public.sales IN SHARE ROW EXCLUSIVE MODE;
         DELETE FROM public.sales_turnovers_month;
-        INSERT INTO public.sales_turnovers_month (org_id, label, month, qty) SELECT t.k1, t.k2, t.k3, coalesce(sum(t.r1), 0) FROM (SELECT mv.org_id AS k1, mv.label AS k2, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS k3, mv.qty AS r1 FROM public.sales mv WHERE mv.active) t GROUP BY t.k1, t.k2, t.k3 HAVING NOT (coalesce(sum(t.r1), 0) = 0);
+        INSERT INTO public.sales_turnovers_month (org_id, label, month, qty) SELECT t.k1, t.k2, t.k3, coalesce(sum(t.r1), 0) FROM (SELECT mv.org_id AS k1, mv.label AS k2, pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AS k3, mv.qty AS r1 FROM public.sales mv WHERE mv.active) t GROUP BY t.k1, t.k2, t.k3 HAVING NOT (coalesce(sum(t.r1), 0) = 0);
       END
       $simetra$;",
         "CREATE OR REPLACE FUNCTION public.sales_totals_verify()
@@ -438,7 +439,7 @@ describe("totals generator: recalculate and verify", () => {
       SET search_path = ''
       SET row_security = off
       AS $simetra$
-      SELECT 'turnovers_month'::text, jsonb_build_object('org_id', to_jsonb(d.k1), 'label', to_jsonb(d.k2), 'month', to_jsonb(d.k3)), CASE WHEN d.e1 = 0 THEN NULL ELSE jsonb_build_object('qty', d.e1) END, CASE WHEN d.n = 0 THEN NULL ELSE jsonb_build_object('qty', d.a1) END FROM (SELECT u.k1, u.k2, u.k3, coalesce(sum(u.e1), 0) AS e1, coalesce(sum(u.a1), 0) AS a1, count(u.n) AS n FROM (SELECT mv.org_id AS k1, mv.label AS k2, date_trunc('month', (period AT TIME ZONE 'Europe/Kyiv'))::date AS k3, mv.qty AS e1, NULL AS a1, NULL AS n FROM public.sales mv WHERE mv.active UNION ALL SELECT x.org_id, x.label, x.month, NULL, x.qty, 1 FROM public.sales_turnovers_month x) u GROUP BY u.k1, u.k2, u.k3) d WHERE d.e1 <> d.a1 ORDER BY 1, 2
+      SELECT 'turnovers_month'::text, jsonb_build_object('org_id', to_jsonb(d.k1), 'label', to_jsonb(d.k2), 'month', to_jsonb(d.k3)), CASE WHEN d.e1 = 0 THEN NULL ELSE jsonb_build_object('qty', d.e1) END, CASE WHEN d.n = 0 THEN NULL ELSE jsonb_build_object('qty', d.a1) END FROM (SELECT u.k1, u.k2, u.k3, coalesce(sum(u.e1), 0) AS e1, coalesce(sum(u.a1), 0) AS a1, count(u.n) AS n FROM (SELECT mv.org_id AS k1, mv.label AS k2, pg_catalog.date_trunc('month', (mv.period AT TIME ZONE 'Europe/Kyiv'))::pg_catalog.date AS k3, mv.qty AS e1, NULL AS a1, NULL AS n FROM public.sales mv WHERE mv.active UNION ALL SELECT x.org_id, x.label, x.month, NULL, x.qty, 1 FROM public.sales_turnovers_month x) u GROUP BY u.k1, u.k2, u.k3) d WHERE d.e1 <> d.a1 ORDER BY 1, 2
       $simetra$;",
       ]
     `)
@@ -638,6 +639,84 @@ describe("key code body: only immutable, session-independent builtins", () => {
     const mutated = mutate(stockKeyCode())
     expect(mutated).not.toBe(stockKeyCode())
     expect(() => checkKeyCode(mutated)).toThrow()
+  })
+})
+
+// --- Спільна проєкція рухів (Р-К5a-6, Р-К5a-7) ------------------------------
+
+/**
+ * Некваліфіковані місця дерева розбору: функція, оператор, тип чи відношення
+ * без схеми й проста форма `CASE x WHEN`, що бере `=` через `search_path`.
+ */
+function unqualified(node: unknown, found: string[] = []): string[] {
+  if (Array.isArray(node)) {
+    for (const item of node) unqualified(item, found)
+    return found
+  }
+  if (node === null || typeof node !== "object") return found
+  for (const [kind, raw] of Object.entries(node as N)) {
+    const value = raw as N
+    const check = (what: string, list: unknown) => {
+      const parts = names(list)
+      if (parts.length !== 2 || parts[0] !== "pg_catalog")
+        found.push(`${what} ${parts.join(".")}`)
+    }
+    if (kind === "FuncCall") check("function", value.funcname)
+    if (kind === "A_Expr") check("operator", value.name)
+    if (kind === "TypeCast") check("type", (value.typeName as N).names)
+    if (kind === "CaseExpr" && value.arg !== undefined)
+      found.push("simple CASE")
+    if (kind === "RangeVar" && value.schemaname === undefined)
+      found.push(`relation ${String(value.relname)}`)
+    unqualified(raw, found)
+  }
+  return found
+}
+
+describe("shared movement projection: fully qualified over bare columns", () => {
+  it.each([
+    ["balance", () => scoped, STOCK_ID],
+    ["turnover", () => scoped, SALES_ID],
+    ["unscoped balance without dimensions", () => unscoped, CASH_ID],
+  ])("%s", (_, model, id) => {
+    const register = model().contracts.registers.find(
+      (r) => r.registerId === id
+    )!
+    const projection = movementProjection(
+      register,
+      model().physical,
+      model().project.naming.attributeCase
+    )!
+    const { alias } = projection
+    const expressions = [
+      projection.active,
+      ...projection.key.map((k) => k.value),
+      projection.period,
+      projection.recorderType,
+      projection.recorderId,
+      projection.month,
+      ...projection.resources.flatMap((r) => [
+        ...Object.values(r.turnover),
+        ...(r.balance === undefined ? [] : [r.balance]),
+      ]),
+    ]
+    const parsed = parse(
+      `SELECT ${expressions.join(", ")} FROM ${projection.movements.schema}.${projection.movements.name} ${alias}`
+    )
+    expect(parsed.ok).toBe(true)
+    expect(unqualified(parsed.ok && parsed.statements)).toEqual([])
+    // Ключ — голі колонки рухів: звуження за кодом ключа (Р-К5a-4).
+    expect(projection.key.map((k) => k.value)).toEqual(
+      projection.key.map((k) => `${alias}.${k.column}`)
+    )
+    // Місяць руху — той самий вираз, що ключ обертів тригера.
+    expect(
+      projection.month.replaceAll("pg_catalog.", "").replace(`${alias}.`, "")
+    ).toBe(register.turnoversMonth!.monthExpression)
+    // Внесок у залишок — рівно в регістра з `totals`.
+    expect(projection.resources.map((r) => r.balance !== undefined)).toEqual(
+      projection.resources.map(() => register.totals !== undefined)
+    )
   })
 })
 
