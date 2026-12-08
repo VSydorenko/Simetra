@@ -186,6 +186,22 @@ describe("<t>_mark_deletion", () => {
     )
   })
 
+  // Відмова проведеного (Р-К2-5): гілка — за переходом дії `post`, а не за
+  // видом; довідник такої дії не має, тож його ядро без неї.
+  it("проведений: відмова posted після права «до» й до будь-якого DML; довідник її не має", () => {
+    const s = markSteps(domain, "task", "markDeletion")
+    const refused = ifAt(s.shape, "v_old.posted IS NOT DISTINCT FROM true")
+    expect(refused).toBeGreaterThan(s.before)
+    expect(refused).toBeLessThan(s.assign)
+    expect(refused).toBeLessThan(s.update)
+    expect(s.version).toBeLessThan(refused)
+    expect(raiseDetail(s.shape[refused + 1]!)).toEqual(
+      expect.arrayContaining(["22023", "command.posted"])
+    )
+    expect(markSql(domain, "ticket")).not.toContain("posted")
+    expect(markSql(domain, "region")).not.toContain("posted")
+  })
+
   // Інакше відмова без права розкривала б, що рядок предвизначений (Рт4).
   it("предвизначений — після обох перевірок права, відмова 'predefined'", () => {
     const s = markSteps(domain, "ticket", "markDeletion")
