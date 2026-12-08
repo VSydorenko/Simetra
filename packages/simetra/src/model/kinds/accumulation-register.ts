@@ -33,6 +33,7 @@ export const accumulationRegisterKind: KindDefinition = {
   keyOrder: keyOrderOf(accumulationRegisterSchema),
   referenceable: false,
   writePattern: "server",
+  conditionalPublicRead: false,
   actions: () => [readAction],
   rightsExtents: ["any", "dimension"],
   sqlModule: "closed",

@@ -272,12 +272,14 @@ export function checkPublishedPublicRead(
     const def = KIND_REGISTRY[object.kind]
     const code = !def.commandWrites
       ? "rights.public-read-published-kind"
-      : !rightsFunctions
-        ? "rights.public-read-published-rights"
-        : def.rightsExtents.length === 0 ||
-            !def.actions(object.data).some((a) => a.name === "read")
-          ? "rights.public-read-published-read"
-          : undefined
+      : !def.conditionalPublicRead
+        ? "rights.public-read-published-immutable"
+        : !rightsFunctions
+          ? "rights.public-read-published-rights"
+          : def.rightsExtents.length === 0 ||
+              !def.actions(object.data).some((a) => a.name === "read")
+            ? "rights.public-read-published-read"
+            : undefined
     return code === undefined
       ? []
       : [diagnostic(code, object.file, "/publicRead", { object: object.name })]

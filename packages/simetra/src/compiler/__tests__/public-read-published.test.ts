@@ -324,6 +324,35 @@ describe("rights.public-read-published-read (Р-D1-13)", () => {
   })
 })
 
+describe("rights.public-read-published-immutable (Р-К2-7)", () => {
+  it("fires for a kind with command writes but without the conditional publicRead fact", () => {
+    // Через файли недосяжне до задачі, що вмикає `commandWrites` у документа:
+    // факт підміняємо на довіднику, а контекст — мінімальний виклик перевірки.
+    const ctx = {
+      objects: [
+        {
+          file: "page.json",
+          kind: "Catalog",
+          name: "Page",
+          data: { name: "Page", publicRead: CONDITIONAL },
+        },
+      ],
+      project: { database: { provider: "supabase" }, membershipSources: [] },
+    } as unknown as RightsCheckContext
+    const run = () =>
+      checkPublishedPublicRead(ctx).map((d) => [d.file, d.code, d.pointer])
+    const catalog = KIND_REGISTRY.Catalog as { conditionalPublicRead: boolean }
+    catalog.conditionalPublicRead = false
+    try {
+      expect(run()).toEqual([
+        ["page.json", "rights.public-read-published-immutable", "/publicRead"],
+      ])
+    } finally {
+      catalog.conditionalPublicRead = true
+    }
+  })
+})
+
 describe("copies of the publication condition in tabular sections (Р-D1-9)", () => {
   beforeAll(loadShapeParsers)
   const unitOf = (model: CompiledModel, identity: string) => {

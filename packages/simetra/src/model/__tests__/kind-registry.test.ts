@@ -134,6 +134,16 @@ describe("KIND_REGISTRY", () => {
     ).toBeDefined()
   })
 
+  it("conditionalPublicRead is true only for Catalog (Документ §5.1)", () => {
+    expect(
+      Object.fromEntries(
+        METADATA_KINDS.map((k) => [k, KIND_REGISTRY[k].conditionalPublicRead])
+      )
+    ).toEqual(
+      Object.fromEntries(METADATA_KINDS.map((k) => [k, k === "Catalog"]))
+    )
+  })
+
   it("materialization and write pattern follow the kind", () => {
     expect(KIND_REGISTRY.Catalog.writePattern).toBe("optimistic")
     expect(KIND_REGISTRY.Document.writePattern).toBe("server")

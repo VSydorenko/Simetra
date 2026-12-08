@@ -104,6 +104,7 @@ export const documentKind: KindDefinition = {
   compositeIndexes: true,
   search: { defaultFields: () => ["number"] },
   writePattern: "server",
+  conditionalPublicRead: false,
   actions: () => [
     ...recordActions(documentKind.tabularSectionColumns !== undefined),
     postAction,

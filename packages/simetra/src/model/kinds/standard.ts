@@ -410,6 +410,13 @@ export interface KindDefinition {
   referenceable: boolean
   writePattern: WritePattern
   /**
+   * Вид може мати умовний `publicRead` (колонка `published`, спека публічної
+   * частини §5.1): лише той, чию шапку не тримає незмінність проведення
+   * (спека «Документ» §5.1). Обов'язковий, без значення за замовчуванням, щоб
+   * новий вид вирішив це свідомо.
+   */
+  conditionalPublicRead: boolean
+  /**
    * Standard actions of the object, a function of its settings (rights
    * contract): the vocabulary, requirements and effects are kind facts.
    */
