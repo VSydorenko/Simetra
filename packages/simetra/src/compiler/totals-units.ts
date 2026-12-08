@@ -33,6 +33,7 @@ import { generatedUnit, type SqlUnit } from "./sql/units"
 import { sqlLiteral } from "./stages/model"
 import { findStandardColumn, standardColumn } from "./standard-column"
 import {
+  baseType,
   keyCodeFunctionName,
   totalsFunctionName,
   totalsTriggerNames,
@@ -84,11 +85,6 @@ export const KEY_CODE_TEXT_CASTS: readonly string[] = [
   "character varying",
   "numeric",
 ]
-
-/** Тип колонки без typmod — так його друкує підпис функції в каталозі. */
-function baseType(pgType: string): string {
-  return pgType.replace(/\(\d+(?:,\d+)?\)/, "")
-}
 
 /**
  * Код одного значення скалярного типу `type`: текст, однаковий у кожній

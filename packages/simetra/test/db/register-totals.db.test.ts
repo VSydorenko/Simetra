@@ -945,7 +945,7 @@ describe("register totals: key code shape", () => {
         )
       ).rows.map((r) => r.code)
       const code =
-        "public.stock_simetra_key_code(org_id, label, at, blob, amount, tags)"
+        "public.stock_simetra_key_code(org_id, label::character varying, at, blob, amount, tags)"
       for (const [table, extra] of [
         ["stock_totals", ""],
         ["stock_turnovers_month", ""],

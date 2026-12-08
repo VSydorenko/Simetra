@@ -244,6 +244,40 @@ describe("stage 3: register keys", () => {
     expect(turnover.tables.map((t) => t.name)).not.toContain("stock_totals")
   })
 
+  it("key code index casts typmod columns to the base type, on all three tables", async () => {
+    // Інлайн віртуальної таблиці дає запиту `col::<тип без typmod>`: без
+    // такого приведення в індексі він не збігається. `uuid` і `text` лишаються
+    // голими — Postgres друкує їх без приведення.
+    const physical = await physicalOf(
+      stockFiles({
+        dimensions: [
+          attribute("warehouse", {
+            physicalName: "warehouse_id",
+            required: true,
+            ...ref("Catalog", "Warehouse"),
+          }),
+          attribute("label", { type: "String", length: 40 }),
+          attribute("grade", { type: "Numeric", precision: 10, scale: 2 }),
+          attribute("note", { type: "Text" }),
+        ],
+      })
+    )
+    const stock = tableOf(physical, "stock")
+    expect(column(stock, "label").type).toBe("character varying(40)")
+    expect(column(stock, "grade").type).toBe("numeric(10,2)")
+    expect(column(stock, "note").type).toBe("text")
+    const expected =
+      "public.stock_simetra_key_code(org_id, warehouse_id, label::character varying, grade::numeric, note)"
+    for (const name of ["stock", "stock_totals", "stock_turnovers_month"]) {
+      const keys = tableOf(physical, name).indexes.flatMap((index) =>
+        index.keys.flatMap((key) =>
+          "expression" in key ? [key.expression] : []
+        )
+      )
+      expect(keys, name).toEqual([expected])
+    }
+  })
+
   it("accumulation movement resources are NOT NULL without a default", async () => {
     const stock = tableOf(await physicalOf(stockFiles()), "stock")
     expect(column(stock, "qty").notNull).toBe(true)

@@ -355,6 +355,8 @@ describe("CustomTable physics round-trip", () => {
     // Далі з таблиць шапки зняли колонку `number_period` і `UNIQUE` номера й
     // коду (#144: унікальність тримає реєстр номерів) — довідник отримав
     // пошуковий індекс коду `(…, code, id)`, решта знімка та сама.
+    // Далі колонки ключа з typmod у виразах індексів коду приведено до
+    // базового типу (`label::character varying`) — єдина різниця знімка.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -382,7 +384,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "7c6b7c6764bf3a73ee57b0de7390f73e93856de38782cab28106fafcfee7b7bc"
+      "4626637afd3c54360c8dde79abacde2db18b0a0392ed7c773bae519cd04ae450"
     )
   })
 })
