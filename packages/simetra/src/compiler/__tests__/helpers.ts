@@ -61,14 +61,17 @@ export function withoutMechanics<
 }
 
 /**
- * Одиниці без підсумків регістрів накопичення (генератор `totals`): їх дає
- * кожен регістр з місячними оборотами, тож тест іншого генератора звіряє свої
- * одиниці без них; їх звіряє totals-units.test.ts.
+ * Одиниці без підсумків і віртуальних таблиць регістрів накопичення
+ * (генератори `totals` і `virtualTables`): їх дає кожен регістр з місячними
+ * оборотами, тож тест іншого генератора звіряє свої одиниці без них; їх
+ * звіряють totals-units.test.ts і virtual-table-units.test.ts.
  */
 export function withoutTotals<T extends Pick<SqlUnit, "generator">>(
   units: readonly T[]
 ): T[] {
-  return units.filter((u) => u.generator !== "totals")
+  return units.filter(
+    (u) => u.generator !== "totals" && u.generator !== "virtualTables"
+  )
 }
 
 /**
@@ -463,4 +466,39 @@ export async function acceptDebt(
       }),
     ],
   ])
+}
+
+/**
+ * Некваліфіковані місця дерева розбору (спека «Регістри» §5.2): функція,
+ * оператор, тип чи колляція не з `pg_catalog`, відношення без схеми й проста
+ * форма `CASE x WHEN`, що бере `=` через `search_path`. Для тіл, що не
+ * спираються на `search_path`: спільної проєкції рухів і віртуальних таблиць.
+ */
+export function unqualified(node: unknown, found: string[] = []): string[] {
+  if (Array.isArray(node)) {
+    for (const item of node) unqualified(item, found)
+    return found
+  }
+  if (node === null || typeof node !== "object") return found
+  const names = (list: unknown) =>
+    (list as { String: { sval: string } }[]).map((n) => n.String.sval)
+  for (const [kind, raw] of Object.entries(node as Record<string, unknown>)) {
+    const value = raw as Record<string, unknown>
+    const check = (what: string, list: unknown) => {
+      const parts = names(list)
+      if (parts.length !== 2 || parts[0] !== "pg_catalog")
+        found.push(`${what} ${parts.join(".")}`)
+    }
+    if (kind === "FuncCall") check("function", value.funcname)
+    if (kind === "A_Expr") check("operator", value.name)
+    if (kind === "TypeCast")
+      check("type", (value.typeName as Record<string, unknown>).names)
+    if (kind === "CollateClause") check("collation", value.collname)
+    if (kind === "CaseExpr" && value.arg !== undefined)
+      found.push("simple CASE")
+    if (kind === "RangeVar" && value.schemaname === undefined)
+      found.push(`relation ${String(value.relname)}`)
+    unqualified(raw, found)
+  }
+  return found
 }

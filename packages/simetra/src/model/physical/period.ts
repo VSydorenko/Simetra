@@ -29,3 +29,18 @@ export function truncatedPeriodExpression(
 export function periodFrom(value: string, unit: string, zone: string): string {
   return `date_trunc(${unit}, (${value} AT TIME ZONE ${zone}))::date`
 }
+
+/**
+ * Той самий вираз, що `periodFrom`, але кожна функція й тип зі схемою: для
+ * тіл, що не спираються на `search_path` (спека «Регістри» §5.2 —
+ * віртуальні таблиці й спільна проєкція рухів). `AT TIME ZONE` парсер сам
+ * перетворює на `pg_catalog.timezone`. Значення те саме, що в `periodFrom`,
+ * тож місяць тут і в ключі похідної таблиці збігається.
+ */
+export function qualifiedPeriodFrom(
+  value: string,
+  unit: string,
+  zone: string
+): string {
+  return `pg_catalog.date_trunc(${unit}, (${value} AT TIME ZONE ${zone}))::pg_catalog.date`
+}

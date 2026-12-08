@@ -106,6 +106,7 @@ import { buildHierarchyUnits } from "./hierarchy-units"
 import { buildLanguageStateUnits } from "./language-state-units"
 import { buildNumberingUnits } from "./numbering-units"
 import { buildTotalsUnits } from "./totals-units"
+import { buildVirtualTableUnits } from "./virtual-table-units"
 import { buildMechanicsUnits } from "./mechanics-units"
 import { buildKeyUnits } from "./key-units"
 import { buildCarrierUnits } from "./rights/carrier-units"
@@ -781,6 +782,22 @@ export async function runStages(
         : [[object.id, label] as const]
     })
   )
+  // Одні контракти регістрів для підсумків і віртуальних таблиць: обидва
+  // генератори читають ту саму спільну проєкцію рухів.
+  const registerUnitsInput = {
+    registers: registerContracts(
+      stage1.objects,
+      physical,
+      stage1.project.naming.attributeCase,
+      stage1.project.timezone
+    ),
+    access,
+    physical,
+    attributeCase: stage1.project.naming.attributeCase,
+    provider: stage1.project.database.provider,
+    module,
+    parse,
+  }
   const baseUnits = [
     ...sql.units.map((unit) => verbatimUnit(unit, ownerId, module)),
     ...wrappers,
@@ -868,20 +885,9 @@ export async function runStages(
     ),
     // Підсумки регістрів накопичення (спека «Регістри» §5.1) — незалежно від
     // прав: інваріант «підсумки = сума рухів» діє в кожному проєкті.
-    ...buildTotalsUnits({
-      registers: registerContracts(
-        stage1.objects,
-        physical,
-        stage1.project.naming.attributeCase,
-        stage1.project.timezone
-      ),
-      access,
-      physical,
-      attributeCase: stage1.project.naming.attributeCase,
-      provider: stage1.project.database.provider,
-      module,
-      parse,
-    }),
+    ...buildTotalsUnits(registerUnitsInput),
+    // Віртуальні таблиці регістрів накопичення (спека «Регістри» §5.2).
+    ...buildVirtualTableUnits(registerUnitsInput),
     ...buildSubscriptionUnits(
       eventSubscriptions,
       physical,
@@ -1287,6 +1293,8 @@ export async function runStages(
       `the invitation existence trigger of ${name(unit.ownerObjectId)}`,
     numbering: (unit) => `the numbering of ${name(unit.ownerObjectId)}`,
     totals: (unit) => `the totals of ${name(unit.ownerObjectId)}`,
+    virtualTables: (unit) =>
+      `the virtual tables of ${name(unit.ownerObjectId)}`,
   }
   const fileById = new Map(stage1.objects.map((o) => [o.id ?? "", o.file]))
   const triggerConflicts = subscriptionTriggerConflicts(

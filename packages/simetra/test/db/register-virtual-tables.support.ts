@@ -1,0 +1,442 @@
+import { expect } from "vitest"
+import type pg from "pg"
+import { attribute, document } from "../../src/compiler/__tests__/helpers"
+import { registersK4 } from "../../src/compiler/__tests__/fixtures/registers-k4"
+import { testProvider } from "./profile"
+import { type Row, insert } from "./register-totals.support"
+
+/**
+ * Оракул віртуальних таблиць регістрів накопичення К5a (спека «Регістри»
+ * §5.2): пряма сума рухів, написана тут — без місяців, поясу, `totals` і без
+ * нічого з генератора; рядки рухів, виклики функцій і звірка з оракулом.
+ * Спільний для DB-тестів коректності й безпеки віртуальних таблиць.
+ */
+
+/** Ресурс регістра: ім'я колонки й масштаб (оракул рахує в мінорних одиницях). */
+export interface Resource {
+  name: string
+  scale: number
+}
+
+/** Регістр, яким його бачить тест: таблиця рухів, ключ результату, ресурси. */
+export interface Shape {
+  table: string
+  /** Колонки ключа результату; тест читає їх текстом. */
+  key: string[]
+  resources: Resource[]
+  /** Регістр залишків: рух має вид (прихід чи витрата). */
+  balance: boolean
+}
+
+const STOCK_KEY = ["org_id", "label", "at", "blob", "amount", "tags"]
+const QTY: Resource = { name: "qty", scale: 3 }
+
+/** `Stock` фікстури К4: один ресурс. */
+export const STOCK: Shape = {
+  table: "stock",
+  key: STOCK_KEY,
+  resources: [QTY],
+  balance: true,
+}
+/** `Stock` варіанта К5a: другий ресурс `cost` і другий реєстратор `Act`. */
+export const STOCK_K5A: Shape = {
+  ...STOCK,
+  resources: [QTY, { name: "cost", scale: 2 }],
+}
+/**
+ * Варіант фікстури К4: `Stock` з другим ресурсом (рядок зникає, лише коли
+ * нульові всі ресурси) і другим реєстратором `Act` (мітка `act` у кортежі
+ * межі стоїть перед `sale`).
+ */
+export function registersK5a(): Map<string, string> {
+  const files = registersK4(testProvider())
+  const path = "accumulation-registers/Stock/Stock.meta.json"
+  const stock = JSON.parse(files.get(path)!) as {
+    resources: unknown[]
+    recorderTypes: unknown[]
+  }
+  stock.resources.push(
+    attribute("cost", { type: "Numeric", precision: 15, scale: 2 })
+  )
+  stock.recorderTypes.push({ kind: "Document", name: "Act" })
+  files.set(path, JSON.stringify(stock))
+  files.set(
+    "documents/Act/Act.meta.json",
+    JSON.stringify(
+      document("Act", { scope: "org", numbering: { autonumber: false } })
+    )
+  )
+  return files
+}
+
+/**
+ * Фікстура К4 з поясом проєкту `America/Havana`: перехід з літнього часу
+ * там — о 01:00 1 листопада 2020 (на 00:00), тож північ 1-го неоднозначна і
+ * момент 04:30Z — уже листопад за ключем `turnovers_month`, хоч раніший за
+ * `'2020-11-01'::timestamp AT TIME ZONE` (05:00Z).
+ */
+export function registersHavana(): Map<string, string> {
+  const files = registersK4(testProvider())
+  const path = "project.meta.json"
+  const project = JSON.parse(files.get(path)!) as { timezone: string }
+  project.timezone = "America/Havana"
+  files.set(path, JSON.stringify(project))
+  return files
+}
+
+/** Фікстура К4, де ресурс `qty` оборотного `Sales` і залишків `Cash` — `Integer`. */
+export function registersIntegerResources(): Map<string, string> {
+  const files = registersK4(testProvider())
+  for (const name of ["Sales", "Cash"]) {
+    const path = `accumulation-registers/${name}/${name}.meta.json`
+    const register = JSON.parse(files.get(path)!) as { resources: unknown[] }
+    register.resources = [attribute("qty", { type: "Integer" })]
+    files.set(path, JSON.stringify(register))
+  }
+  return files
+}
+
+/** Рух у формі оракула: ключ текстом, момент у мс, ресурси в мінорних одиницях. */
+export interface Movement {
+  key: Record<string, string | null>
+  period: number
+  type: string
+  id: string
+  active: boolean
+  receipt: boolean
+  amounts: number[]
+}
+
+/** Мінорні одиниці → текст `numeric(p, scale)`, як його друкує Postgres. */
+export function decimal(minor: number, scale: number): string {
+  const unit = 10 ** scale
+  const abs = Math.abs(minor)
+  const fraction = String(abs % unit).padStart(scale, "0")
+  return `${minor < 0 ? "-" : ""}${Math.floor(abs / unit)}.${fraction}`
+}
+
+export const ms = (iso: string) => Date.parse(iso)
+export const iso = (moment: number | null) =>
+  moment === null ? null : new Date(moment).toISOString()
+
+/** Ідентифікатор реєстратора: зростає з `n` (порядок uuid — побайтовий). */
+export const recorderId = (n: number) =>
+  `a0000000-0000-4000-8000-${n.toString().padStart(12, "0")}`
+
+/** Записує рухи регістра; номер рядка — порядковий, тож ключ рухів унікальний. */
+export async function write(
+  client: pg.Client,
+  shape: Shape,
+  movements: readonly Movement[]
+): Promise<void> {
+  const rows: Row[] = movements.map((m, i) => ({
+    ...Object.fromEntries(shape.key.map((k) => [k, m.key[k] ?? null])),
+    period: iso(m.period),
+    recorder_type: m.type,
+    recorder_id: m.id,
+    line_number: i + 1,
+    active: m.active,
+    ...(shape.balance
+      ? { movement_type: m.receipt ? "Receipt" : "Expense" }
+      : {}),
+    ...Object.fromEntries(
+      shape.resources.map((r, j) => [r.name, decimal(m.amounts[j]!, r.scale)])
+    ),
+  }))
+  await insert(client, shape.table, rows)
+}
+
+/** Межа залишку з реєстратором (Р-К5a-2): заданий, коли не `NULL` обидва. */
+export interface Recorder {
+  type: string | null
+  id: string | null
+  inclusive?: boolean
+}
+
+/**
+ * Рух входить у залишок на момент `at`: без реєстратора — `period <= at`;
+ * з ним — кортеж `(period, тип, id)` менший за межу (з `inclusive` — не
+ * більший). Мітки й uuid порівнюються побайтово (колляція "C").
+ */
+function counted(m: Movement, at: number | null, recorder?: Recorder) {
+  if (at === null) return true
+  if (recorder?.type == null || recorder.id == null) return m.period <= at
+  if (m.period !== at) return m.period < at
+  if (m.type !== recorder.type) return m.type < recorder.type
+  return recorder.inclusive === true ? m.id <= recorder.id : m.id < recorder.id
+}
+
+const signed = (m: Movement, j: number) =>
+  m.receipt ? m.amounts[j]! : -m.amounts[j]!
+
+/** Групування активних рухів за ключем результату. */
+function grouped(shape: Shape, movements: readonly Movement[]) {
+  const groups = new Map<string, Movement[]>()
+  for (const m of movements) {
+    if (!m.active) continue
+    const id = JSON.stringify(shape.key.map((k) => m.key[k] ?? null))
+    groups.set(id, [...(groups.get(id) ?? []), m])
+  }
+  return [...groups.values()].map((group) => ({
+    key: Object.fromEntries(
+      shape.key.map((k) => [k, group[0]!.key[k] ?? null])
+    ),
+    group,
+  }))
+}
+
+const total = (group: Movement[], take: (m: Movement) => number) =>
+  group.reduce((s, m) => s + take(m), 0)
+
+/** Оракул `<reg>_balance`: рядок зникає, лише коли нульові всі ресурси. */
+export function balanceOracle(
+  shape: Shape,
+  movements: readonly Movement[],
+  at: number | null,
+  recorder?: Recorder
+): Row[] {
+  return grouped(shape, movements).flatMap(({ key, group }) => {
+    const sums = shape.resources.map((_, j) =>
+      total(group, (m) => (counted(m, at, recorder) ? signed(m, j) : 0))
+    )
+    if (sums.every((s) => s === 0)) return []
+    return [
+      {
+        ...key,
+        ...Object.fromEntries(
+          shape.resources.map((r, j) => [r.name, decimal(sums[j]!, r.scale)])
+        ),
+      },
+    ]
+  })
+}
+
+const within = (m: Movement, from: number | null, to: number | null) =>
+  (from === null || m.period >= from) && (to === null || m.period <= to)
+
+/**
+ * Оракул `<reg>_balance_and_turnovers`: залишок до `from` (строго), прихід
+ * і витрата `[from, to]`; рядок зникає, коли нульові всі міри всіх ресурсів.
+ */
+export function balanceAndTurnoversOracle(
+  shape: Shape,
+  movements: readonly Movement[],
+  from: number | null,
+  to: number | null
+): Row[] {
+  return grouped(shape, movements).flatMap(({ key, group }) => {
+    const measures = shape.resources.map((_, j) => {
+      const opening = total(group, (m) =>
+        from !== null && m.period < from ? signed(m, j) : 0
+      )
+      const receipt = total(group, (m) =>
+        m.receipt && within(m, from, to) ? m.amounts[j]! : 0
+      )
+      const expense = total(group, (m) =>
+        !m.receipt && within(m, from, to) ? m.amounts[j]! : 0
+      )
+      return { opening, receipt, expense }
+    })
+    if (measures.every((m) => !m.opening && !m.receipt && !m.expense)) return []
+    return [
+      {
+        ...key,
+        ...Object.fromEntries(
+          shape.resources.flatMap((r, j) => {
+            const { opening, receipt, expense } = measures[j]!
+            return [
+              [`${r.name}_opening`, decimal(opening, r.scale)],
+              [`${r.name}_receipt`, decimal(receipt, r.scale)],
+              [`${r.name}_expense`, decimal(expense, r.scale)],
+              [
+                `${r.name}_closing`,
+                decimal(opening + receipt - expense, r.scale),
+              ],
+            ]
+          })
+        ),
+      },
+    ]
+  })
+}
+
+/** Оракул `<reg>_turnovers`: нетто `[from, to]`, нульовий рядок зникає. */
+export function turnoversOracle(
+  shape: Shape,
+  movements: readonly Movement[],
+  from: number | null,
+  to: number | null
+): Row[] {
+  return grouped(shape, movements).flatMap(({ key, group }) => {
+    const sums = shape.resources.map((_, j) =>
+      total(group, (m) => (within(m, from, to) ? m.amounts[j]! : 0))
+    )
+    if (sums.every((s) => s === 0)) return []
+    return [
+      {
+        ...key,
+        ...Object.fromEntries(
+          shape.resources.map((r, j) => [r.name, decimal(sums[j]!, r.scale)])
+        ),
+      },
+    ]
+  })
+}
+
+/** Рядки в сталому порядку: порівнюється множина, а не порядок функції. */
+export const sorted = (rows: readonly Row[]): Row[] =>
+  [...rows].sort((a, b) => {
+    const x = JSON.stringify(Object.entries(a).sort())
+    const y = JSON.stringify(Object.entries(b).sort())
+    return x < y ? -1 : x > y ? 1 : 0
+  })
+
+/** Колонки результату текстом: ключ і міри ресурсів. */
+function selectList(shape: Shape, measures: string[]): string {
+  return [
+    ...shape.key.map((k) => `${k}::text AS ${k}`),
+    ...shape.resources.flatMap((r) =>
+      measures.map((m) => {
+        const column = m === "" ? r.name : `${r.name}_${m}`
+        return `${column}::text AS ${column}`
+      })
+    ),
+  ].join(", ")
+}
+
+async function read(
+  client: pg.Client,
+  sql: string,
+  params: unknown[]
+): Promise<Row[]> {
+  return sorted((await client.query(sql, params)).rows as Row[])
+}
+
+/** Запит до віртуальної таблиці: текст і параметри. */
+export interface Call {
+  sql: string
+  params: unknown[]
+}
+
+/** Виклик `<reg>_balance` з усіма чотирма аргументами. */
+export function balanceCall(
+  shape: Shape,
+  at: number | null,
+  recorder?: Recorder
+): Call {
+  return {
+    sql: `SELECT ${selectList(shape, [""])}
+       FROM public.${shape.table}_balance($1::timestamptz, $2::text, $3::uuid, $4::boolean)`,
+    params: [
+      iso(at),
+      recorder?.type ?? null,
+      recorder?.id ?? null,
+      recorder?.inclusive ?? false,
+    ],
+  }
+}
+
+/** Виклик `<reg>_balance_and_turnovers`. */
+export function balanceAndTurnoversCall(
+  shape: Shape,
+  from: number | null,
+  to: number | null
+): Call {
+  return {
+    sql: `SELECT ${selectList(shape, ["opening", "receipt", "expense", "closing"])}
+       FROM public.${shape.table}_balance_and_turnovers($1::timestamptz, $2::timestamptz)`,
+    params: [iso(from), iso(to)],
+  }
+}
+
+/** `<reg>_balance` з усіма чотирма аргументами. */
+export function balance(
+  client: pg.Client,
+  shape: Shape,
+  at: number | null,
+  recorder?: Recorder
+): Promise<Row[]> {
+  const { sql, params } = balanceCall(shape, at, recorder)
+  return read(client, sql, params)
+}
+
+export function balanceAndTurnovers(
+  client: pg.Client,
+  shape: Shape,
+  from: number | null,
+  to: number | null
+): Promise<Row[]> {
+  const { sql, params } = balanceAndTurnoversCall(shape, from, to)
+  return read(client, sql, params)
+}
+
+export function turnovers(
+  client: pg.Client,
+  shape: Shape,
+  from: number | null,
+  to: number | null
+): Promise<Row[]> {
+  return read(
+    client,
+    `SELECT ${selectList(shape, [""])}
+       FROM public.${shape.table}_turnovers($1::timestamptz, $2::timestamptz)`,
+    [iso(from), iso(to)]
+  )
+}
+
+/** Звірка функції з оракулом; повідомлення називає функцію й точку. */
+export async function expectBalance(
+  client: pg.Client,
+  shape: Shape,
+  movements: readonly Movement[],
+  at: number | null,
+  recorder?: Recorder
+): Promise<Row[]> {
+  const actual = await balance(client, shape, at, recorder)
+  expect(
+    actual,
+    `${shape.table}_balance(${iso(at)}, ${JSON.stringify(recorder ?? null)})`
+  ).toEqual(sorted(balanceOracle(shape, movements, at, recorder)))
+  return actual
+}
+
+export async function expectPeriod(
+  client: pg.Client,
+  shape: Shape,
+  movements: readonly Movement[],
+  from: number | null,
+  to: number | null
+): Promise<Row[]> {
+  const label = `(${iso(from)}, ${iso(to)})`
+  if (shape.balance) {
+    const actual = await balanceAndTurnovers(client, shape, from, to)
+    expect(actual, `${shape.table}_balance_and_turnovers${label}`).toEqual(
+      sorted(balanceAndTurnoversOracle(shape, movements, from, to))
+    )
+    return actual
+  }
+  const actual = await turnovers(client, shape, from, to)
+  expect(actual, `${shape.table}_turnovers${label}`).toEqual(
+    sorted(turnoversOracle(shape, movements, from, to))
+  )
+  return actual
+}
+
+/** Рух з типовими полями: активний прихід `sale` реєстратора 1. */
+export function movement(
+  key: Record<string, string | null>,
+  period: string | number,
+  amounts: number[],
+  overrides: Partial<Movement> = {}
+): Movement {
+  return {
+    key,
+    period: typeof period === "number" ? period : ms(period),
+    type: "sale",
+    id: recorderId(1),
+    active: true,
+    receipt: true,
+    amounts,
+    ...overrides,
+  }
+}

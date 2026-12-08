@@ -67,7 +67,7 @@ import {
 } from "../rights/carriers"
 import { carrierDeclarations, isRightsContainer } from "../rights/facts"
 import { objectKey, type ParsedObject } from "./files"
-import { keyCodeFunctionName } from "../totals-names"
+import { baseType, keyCodeFunctionName } from "../totals-names"
 import {
   derivedSearchColumn,
   resolveSearch,
@@ -726,10 +726,16 @@ class SnapshotBuilder {
       // Код ключа (спека «Регістри» §5.1) — лише регістр залишків: читання
       // для контролю К3 звужує за ним рухи й обидві похідні таблиці.
       const keyCode = registerKeys.totals
-        ? keyCodeExpression({ schema, name }, [
-            ...(scope?.carrier !== undefined ? [scope.carrier] : []),
-            ...dimensionFields.flatMap(columns),
-          ])
+        ? keyCodeExpression(
+            { schema, name },
+            [
+              ...(scope?.carrier !== undefined ? [scope.carrier] : []),
+              ...dimensionFields.flatMap(columns),
+            ].map((column) => ({
+              name: column,
+              type: main.columns.find((c) => c.name === column)!.type,
+            }))
+          )
         : undefined
       if (keyCode !== undefined) {
         // Межа моменту (`period`, реєстратор) іде за кодом: рухи ключа до
@@ -939,8 +945,8 @@ class SnapshotBuilder {
    * Ключі й індекси таблиці рухів (спека §7): PK реєстратора (за його
    * наявності), UNIQUE NULLS NOT DISTINCT ключа запису і, де їх вимагає вид,
    * індекси рухів `(носій, виміри…, period, recorder_type, recorder_id)` та
-   * `(носій, period)`. Реєстратор у кінці індексу: вікно «строго до документа»
-   * (`balance` з реєстратором) читає рухи за впорядкованою трійкою
+   * `(носій, period)`. Реєстратор у кінці індексу: межа `balance` з
+   * реєстратором (Р-К5a-2) читає рухи за впорядкованою трійкою
    * `(period, recorder_type, recorder_id)`. Покриті префіксом ключів індекси
    * відкидає materializeIndexes.
    */
@@ -1082,6 +1088,22 @@ class SnapshotBuilder {
         )
       )
     }
+    // Покривний індекс гілки оборотів (Р-К5a-9): читання по тенанту й місяцю
+    // бере виміри й ресурси з індексу, не звертаючись до таблиці.
+    const monthColumns = columnsOf.get(month) ?? []
+    table.indexes.push({
+      unique: false,
+      method: "btree",
+      keys: [
+        ...(scope?.carrier !== undefined ? [scope.carrier] : []),
+        ...monthColumns,
+      ].map((column) => ({ column })),
+      include: [
+        ...dimensionFields.flatMap((field) => columnsOf.get(field) ?? []),
+        ...resourceFields.flatMap((field) => columnsOf.get(field) ?? []),
+      ],
+      nullsNotDistinct: false,
+    })
   }
 
   /** Виміри похідної таблиці: `NOT NULL` лише `required`, без UNIQUE полів. */
@@ -2124,15 +2146,24 @@ function addArrayShapeChecks(
 
 /**
  * Виклик функції коду ключа над колонками ключа (носій скоупу, виміри) у
- * формі `pg_get_indexdef` з порожнім `search_path` — так ключ індексу читає
- * рушій, тож знімок і каталог не розходяться.
+ * канонічному (не pretty) друці `pg_get_indexdef` з порожнім `search_path` —
+ * так ключ індексу читає витяг каталогу designer, тож знімок і каталог не
+ * розходяться. Колонка з typmod (`varchar(n)`, `numeric(p,s)`) приводиться до
+ * базового типу: інлайн функції віртуальної таблиці дає запиту
+ * `col::<тип без typmod>`, і лише такий вираз індекс упізнає; канонічний друк
+ * бере операнд приведення в дужки — `(col)::<тип>`. Колонка без typmod
+ * лишається голою — Postgres друкує її без приведення.
  */
 function keyCodeExpression(
   movements: { schema: string; name: string },
-  columns: readonly string[]
+  columns: readonly { name: string; type: string }[]
 ): string {
   const fn = keyCodeFunctionName(movements)
-  return `${quoteIdent(fn.schema)}.${quoteIdent(fn.name)}(${columns.map(quoteIdent).join(", ")})`
+  const args = columns.map(({ name, type }) => {
+    const base = baseType(type)
+    return base === type ? quoteIdent(name) : `(${quoteIdent(name)})::${base}`
+  })
+  return `${quoteIdent(fn.schema)}.${quoteIdent(fn.name)}(${args.join(", ")})`
 }
 
 /** Індекс коду ключа: вираз коду першим, далі `rest`. */

@@ -357,6 +357,12 @@ describe("CustomTable physics round-trip", () => {
     // пошуковий індекс коду `(…, code, id)`, решта знімка та сама.
     // Далі документ і ключ ТЧ втратили `DEFAULT gen_random_uuid()`: документ
     // пише ядро команд з клієнтським id (К2), решта знімка та сама.
+    // Далі `turnovers_month` дістав покривний індекс `(носій, month) INCLUDE
+    // (виміри, ресурси)` (Р-К5a-9).
+    // Далі колонки ключа з typmod у виразах індексів коду приведено до
+    // базового типу (`label::character varying`).
+    // Далі вираз коду ключа — у канонічному (не pretty) друці
+    // `pg_get_indexdef`, як його читає designer: `(label)::character varying`.
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -384,7 +390,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "c38065bf742ad5876006356c7ccc9242b0339c65c62d7a46d60b4bae6d20d79b"
+      "f53f7575f111f46447155fce057e3d7637610be955edb60066daec7eda492bf4"
     )
   })
 })

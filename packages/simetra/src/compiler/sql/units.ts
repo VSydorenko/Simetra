@@ -114,6 +114,7 @@ export type UnitGenerator =
   | "invitations"
   | "numbering"
   | "totals"
+  | "virtualTables"
 
 /**
  * Чи тіло функцій генератора фіксоване платформою: таку функцію перевіряють
@@ -154,6 +155,8 @@ const FIXED_BODY: Readonly<Record<UnitGenerator, boolean>> = {
   numbering: true,
   // Тригер підсумків і функція коду ключа: тіло — з контракту регістра
   totals: true,
+  // Функції віртуальних таблиць регістра: тіло — з контракту регістра
+  virtualTables: true,
 }
 
 /**

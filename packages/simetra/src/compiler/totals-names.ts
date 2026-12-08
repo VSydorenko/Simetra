@@ -19,6 +19,11 @@ export function totalsFunctionName(movements: QualifiedName): QualifiedName {
   }
 }
 
+/** Тип колонки без typmod — так його друкує підпис функції в каталозі. */
+export function baseType(pgType: string): string {
+  return pgType.replace(/\(\d+(?:,\d+)?\)/, "")
+}
+
 /**
  * Функція коду ключа регістра (спека «Регістри» §5.1, крок 5): одне ім'я для
  * тригера, індексів виразу й читання для контролю К3.

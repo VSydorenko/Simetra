@@ -60,7 +60,7 @@ describe("register totals: deployed shape", () => {
         // дати той самий текст, інакше кожен план бачив би зміну індексу.
         await client.query("SET LOCAL search_path = ''")
         const { rows } = await client.query<{ name: string; key: string }>(
-          `SELECT ic.relname AS name, pg_get_indexdef(i.indexrelid, 1, true) AS key
+          `SELECT ic.relname AS name, pg_get_indexdef(i.indexrelid, 1, false) AS key
              FROM pg_index i
              JOIN pg_class ic ON ic.oid = i.indexrelid
              JOIN pg_namespace n ON n.oid = ic.relnamespace
@@ -945,7 +945,7 @@ describe("register totals: key code shape", () => {
         )
       ).rows.map((r) => r.code)
       const code =
-        "public.stock_simetra_key_code(org_id, label, at, blob, amount, tags)"
+        "public.stock_simetra_key_code(org_id, (label)::character varying, at, blob, amount, tags)"
       for (const [table, extra] of [
         ["stock_totals", ""],
         ["stock_turnovers_month", ""],
