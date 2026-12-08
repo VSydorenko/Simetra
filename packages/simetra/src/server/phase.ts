@@ -593,7 +593,8 @@ function checkDraft(
   object: RuntimeObject,
   op: Operation,
   draft: unknown,
-  refusal: (key: string) => CommandError
+  refusal: (key: string) => CommandError,
+  isMemberDraft = false
 ): Draft<object> {
   // Чернетка переходу публікації, як і позначки, порожня.
   const keys: string[] =
@@ -602,9 +603,11 @@ function checkDraft(
     op.action === "unpublish"
       ? []
       : ["values", "tabularSections"]
-  // Префікс приймає лише запис об'єкта з нумерацією; на іншому об'єкті ключ —
-  // така сама структурна відмова, як невідомий (гучно, а не тихо ігнорується).
+  // Префікс приймає лише запис кореня з нумерацією; на іншому об'єкті й у
+  // чернетці членства ключ — така сама структурна відмова, як невідомий
+  // (гучно, а не тихо ігнорується).
   if (
+    !isMemberDraft &&
     (op.action === "create" || op.action === "update") &&
     object.numbering !== undefined
   ) {
@@ -691,13 +694,19 @@ async function beforeWrite(
   // Ключ поза чернеткою членства — дефект `creatorMember` операції кореня:
   // і шлях, і `object` — її, а не довідника членства. `id` чернетки — ключ
   // запису, тож у шляху — `keyName` (спека П4-B §4.0).
-  return checkDraft(tx, phase.object, phase.op, returned, (key) =>
-    root === undefined
-      ? withObject(
-          invalid(key === "id" ? phase.object.keyName : key, "structural"),
-          phase.object
-        )
-      : withObject(invalid(MEMBER, "structural"), root)
+  return checkDraft(
+    tx,
+    phase.object,
+    phase.op,
+    returned,
+    (key) =>
+      root === undefined
+        ? withObject(
+            invalid(key === "id" ? phase.object.keyName : key, "structural"),
+            phase.object
+          )
+        : withObject(invalid(MEMBER, "structural"), root),
+    root !== undefined
   )
 }
 
@@ -811,11 +820,8 @@ async function runRootPhase(
     abort(invalid("tabularSections", "structural"))
   let memberColumns: Record<string, unknown> | undefined
   if (member !== undefined) {
-    // Префікс — для кореня фази: учасник-творець його не бере (Р-К2-8).
-    if (
-      member.draft.tabularSections !== undefined ||
-      member.draft.numberPrefix !== undefined
-    )
+    // Префікс учасника-творця `checkDraft` відмовляє ще в `beforeWrite`.
+    if (member.draft.tabularSections !== undefined)
       abort(invalid(MEMBER, "structural"))
     const encoded = encodeMember(member.object, member.draft.values ?? {})
     if ("error" in encoded) abort(encoded.error)

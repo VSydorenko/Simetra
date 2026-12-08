@@ -195,21 +195,26 @@ describe("the number prefix in the root phase", () => {
     })
   })
 
-  it("refuses numberPrefix in the draft of the creator member", async () => {
-    const { runtime } = await setupRoots(undefined, {
-      catalog: numberedRoots,
-      objectModules: {
-        "Catalog.OrgMember": {
-          beforeWrite: ({ draft }) => ({ ...draft, numberPrefix: "AB-" }),
+  // Невалідний префікс не має давати іншої відмови, ніж валідний: ключ
+  // чернетки членства — структурний дефект `creatorMember` за будь-якого значення.
+  it.each(["AB-", "AB1"])(
+    "refuses numberPrefix %j in the draft of the creator member",
+    async (numberPrefix) => {
+      const { runtime } = await setupRoots(undefined, {
+        catalog: numberedRoots,
+        objectModules: {
+          "Catalog.OrgMember": {
+            beforeWrite: ({ draft }) => ({ ...draft, numberPrefix }),
+          },
         },
-      },
-    })
-    expect(
-      await failureOf(runtime.run(session, createOrganization))
-    ).toMatchObject({
-      code: "command.invalid",
-      path: "creatorMember",
-      pathKind: "structural",
-    })
-  })
+      })
+      expect(
+        await failureOf(runtime.run(session, createOrganization))
+      ).toMatchObject({
+        code: "command.invalid",
+        path: "creatorMember",
+        pathKind: "structural",
+      })
+    }
+  )
 })
