@@ -107,10 +107,14 @@ export interface VirtualTableContract {
   kind: VirtualTableKind
   function: QualifiedName
   /**
-   * `balance`: без реєстратора — рухи з `period <= p_at` включно; з
-   * реєстратором — `(period, recorder_type, recorder_id) <
-   * (p_at, p_recorder_type, p_recorder_id)`, строго до документа. `p_at` NULL —
-   * поточні `totals`. SQL — П3.
+   * `balance` (формула B, Р-К5a-1): `totals` мінус `turnovers_month` місяців
+   * після місяця моменту мінус активні рухи місяця моменту після межі. Межа
+   * (Р-К5a-2) — строге доповнення: реєстратор заданий, коли не `NULL` обидва
+   * `p_recorder_type` і `p_recorder_id`. Без реєстратора — залишок на `p_at`
+   * включно (хвіст: `period > p_at`); з ним — залишок до кортежу `(period,
+   * recorder_type, recorder_id) < (p_at, p_recorder_type, p_recorder_id)`
+   * (хвіст: `>=`), а з `p_inclusive` — включно з самим кортежем (хвіст: `>`).
+   * Без реєстратора `p_inclusive` не діє. `p_at` NULL — поточні `totals`.
    *
    * Параметр `p_recorder_type` лишається `text`: Postgres не приймає COLLATE
    * в оголошенні аргумента функції. Колонка `recorder_type` має колляцію "C",
@@ -118,9 +122,21 @@ export interface VirtualTableContract {
    * (`momentCollation`), інакше порядок міток залежав би від колляції бази.
    */
   parameters: {
-    name: "p_at" | "p_from" | "p_to" | "p_recorder_type" | "p_recorder_id"
+    name:
+      | "p_at"
+      | "p_from"
+      | "p_to"
+      | "p_recorder_type"
+      | "p_recorder_id"
+      | "p_inclusive"
     type: string
   }[]
+  /**
+   * Колонки ключа результату (носій скоупу, виміри) у порядку аргументів
+   * функції коду ключа (Р-К5a-4); є в кожній віртуальній таблиці регістра
+   * накопичення. Читач пише над результатом `<keyCode>(<key>) = ANY(<коди>)`.
+   */
+  key?: string[]
   /** Є рівно тоді, коли серед параметрів є `p_recorder_type`. */
   momentCollation?: "C"
   columns: VirtualTableColumn[]
@@ -152,10 +168,14 @@ export interface RegisterContract {
    * `origin.elementId` однозначний, тож П3 не шукає тут `resources`.
    */
   totals?: QualifiedName
+  /** Функція коду ключа К4: є рівно тоді, коли регістр має `totals`. */
+  keyCode?: QualifiedName
   turnoversMonth?: {
     table: QualifiedName
     /** `truncatedPeriodExpression("period", "month", <timezone проєкту>)`. */
     monthExpression: string
+    /** Пояс проєкту, з якого побудовано `monthExpression`. */
+    timezone: string
     /** Пара `<r>_receipt`/`<r>_expense` на ресурс замість `<r>`. */
     split: boolean
     /**
@@ -735,6 +755,7 @@ const VIRTUAL_TABLES: Record<
       { name: "p_at", type: TIMESTAMP },
       { name: "p_recorder_type", type: "text" },
       { name: "p_recorder_id", type: "uuid" },
+      { name: "p_inclusive", type: "boolean" },
     ],
   },
   balanceAndTurnovers: {
@@ -760,6 +781,12 @@ const VIRTUAL_TABLES: Record<
     parameters: [{ name: "p_at", type: TIMESTAMP }],
   },
 }
+
+const ACCUMULATION_KINDS: ReadonlySet<VirtualTableKind> = new Set([
+  "balance",
+  "balanceAndTurnovers",
+  "turnovers",
+])
 
 const MEASURES = ["opening", "receipt", "expense", "closing"] as const
 
@@ -1909,6 +1936,7 @@ function registerContract(
     ...(!keys.totals
       ? {}
       : { totals: { schema: must(totals).schema, name: must(totals).name } }),
+    ...(!keys.totals ? {} : { keyCode: keyCodeFunctionName(table) }),
     ...(keys.turnoversMonth === undefined
       ? {}
       : {
@@ -1922,6 +1950,7 @@ function registerContract(
               "month",
               timezone
             ),
+            timezone,
             split: keys.turnoversMonth.split,
             resources: data.resources.map((resource) => {
               const resourceId = must(resource.id)
@@ -1944,6 +1973,9 @@ function registerContract(
         (p) => p.name === "p_recorder_type"
       )
         ? { momentCollation: "C" as const }
+        : {}),
+      ...(ACCUMULATION_KINDS.has(kind)
+        ? { key: [...carrier, ...dimensions].map((c) => c.name) }
         : {}),
       columns: columnsFor[kind],
     })),

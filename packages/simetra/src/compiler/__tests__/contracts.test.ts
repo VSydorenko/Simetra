@@ -17,6 +17,7 @@ import {
   scopedProject,
   uuid,
 } from "./helpers"
+import { WALLET_ID, registersK4 } from "./fixtures/registers-k4"
 
 async function contracts(entries: Record<string, unknown>) {
   const result = await compile(metaFiles(entries))
@@ -483,8 +484,10 @@ describe("posting and register contracts", () => {
           at,
           { name: "p_recorder_type", type: "text" },
           { name: "p_recorder_id", type: "uuid" },
+          { name: "p_inclusive", type: "boolean" },
         ],
         momentCollation: "C",
+        key: ["item_id"],
         columns: [
           { name: "item_id", type: "uuid" },
           {
@@ -498,6 +501,7 @@ describe("posting and register contracts", () => {
         kind: "balanceAndTurnovers",
         function: { schema: "public", name: "stock_balance_and_turnovers" },
         parameters: [from, to],
+        key: ["item_id"],
         columns: [
           { name: "item_id", type: "uuid" },
           {
@@ -525,6 +529,54 @@ describe("posting and register contracts", () => {
     ])
   })
 
+  it("balance register contract carries key code, project time zone and the key", async () => {
+    const { registers } = await contracts(withStock({}))
+    const [stock] = registers
+    expect(stock!.keyCode).toEqual({
+      schema: "public",
+      name: "stock_simetra_key_code",
+    })
+    expect(stock!.turnoversMonth!.timezone).toBe("UTC")
+    expect(stock!.turnoversMonth!.monthExpression).toContain("UTC")
+    // `p_inclusive` лише в `balance`.
+    for (const t of stock!.virtualTables) {
+      expect(t.parameters.some((p) => p.name === "p_inclusive")).toBe(
+        t.kind === "balance"
+      )
+    }
+  })
+
+  it("turnover register has a key but no key code", async () => {
+    const { registers } = await contracts(turnoverStock())
+    expect(registers[0]).not.toHaveProperty("keyCode")
+    expect(registers[0]!.virtualTables[0]!.key).toEqual(["item_id"])
+  })
+
+  it("scoped balance key lists the result columns in key code argument order", async () => {
+    const result = await compile(registersK4())
+    expectClean(result, { allow: ["rights.scope-kind-unread"] })
+    const model = result.model!
+    const wallet = model.contracts.registers.find(
+      (r) => r.registerId === WALLET_ID
+    )!
+    const movements = model.physical.tables.find(
+      (t) => t.name === wallet.movements.name
+    )!
+    // Аргументи функції коду беремо з виразу індексу знімка, а не з порядку
+    // колонок контракту.
+    const fn = `${wallet.keyCode!.name}(`
+    const expression = movements.indexes
+      .flatMap((i) => i.keys)
+      .map((k) => ("expression" in k ? k.expression : ""))
+      .find((e) => e.includes(fn))!
+    const args = expression
+      .slice(expression.indexOf(fn) + fn.length, expression.lastIndexOf(")"))
+      .split(", ")
+      .map((a) => a.replace(/^"|"$/g, ""))
+    expect(args.length).toBeGreaterThan(1)
+    for (const t of wallet.virtualTables) expect(t.key).toEqual(args)
+  })
+
   it("turnover and information registers", async () => {
     const entries = withStock({ registerType: "Turnover" })
     const sale = entries[SALE_FILE] as {
@@ -539,6 +591,7 @@ describe("posting and register contracts", () => {
         kind: "turnovers",
         function: { schema: "public", name: "stock_turnovers" },
         parameters: [from, to],
+        key: ["item_id"],
         columns: [
           { name: "item_id", type: "uuid" },
           {
@@ -595,6 +648,7 @@ describe("posting and register contracts", () => {
       at,
       { name: "p_recorder_type", type: "text" },
       { name: "p_recorder_id", type: "uuid" },
+      { name: "p_inclusive", type: "boolean" },
     ])
   })
 
@@ -610,6 +664,7 @@ describe("posting and register contracts", () => {
     expect(balance.turnoversMonth).toEqual({
       table: { schema: "public", name: "stock_turnovers_month" },
       monthExpression: expression,
+      timezone: "Europe/Kyiv",
       split: true,
       resources: [
         {
@@ -628,6 +683,7 @@ describe("posting and register contracts", () => {
     expect(turnover.turnoversMonth).toEqual({
       table: { schema: "public", name: "stock_turnovers_month" },
       monthExpression: expression,
+      timezone: "Europe/Kyiv",
       split: false,
       resources: [{ resourceId: expect.any(String), column: "qty" }],
     })
@@ -724,6 +780,7 @@ describe("posting and register contracts", () => {
     expect(register.turnoversMonth).toEqual({
       table: { schema: "public", name: "stock_turnovers_month" },
       monthExpression: expect.any(String),
+      timezone: expect.any(String),
       split: false,
       resources: [{ resourceId: expect.any(String), column: "qty" }],
     })
