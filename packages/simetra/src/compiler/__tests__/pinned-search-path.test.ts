@@ -73,6 +73,8 @@ describe("assertPinnedSearchPath", () => {
     ...unit(sql),
     generator: "virtualTables",
   })
+  const VIRTUAL_TABLE_FORM =
+    /^internal: generated virtual table function function:public\.f\(\) is not LANGUAGE sql STABLE SECURITY INVOKER without SET$/
   const vt = (header: string) =>
     `CREATE FUNCTION public.f() RETURNS TABLE(n int) ${header} AS $$ SELECT 1 $$;`
 
@@ -101,14 +103,20 @@ describe("assertPinnedSearchPath", () => {
     ["VOLATILE", "LANGUAGE sql VOLATILE SECURITY INVOKER"],
     ["IMMUTABLE", "LANGUAGE sql IMMUTABLE SECURITY INVOKER"],
     ["plpgsql", "LANGUAGE plpgsql STABLE SECURITY INVOKER"],
-  ])(
-    "rejects a virtual table function with %s and no empty path",
-    (_, header) => {
-      expect(() => assertPinnedSearchPath([virtualTable(vt(header))])).toThrow(
-        /^internal: generated function function:public\.f\(\) without SET search_path = ''$/
-      )
-    }
-  )
+    // Порожній шлях не рятує: форма — єдиний суддя функцій цього генератора.
+    [
+      "SECURITY DEFINER and the empty search_path",
+      "LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''",
+    ],
+    [
+      "the empty search_path",
+      "LANGUAGE sql STABLE SECURITY INVOKER SET search_path = ''",
+    ],
+  ])("rejects a virtual table function with %s", (_, header) => {
+    expect(() => assertPinnedSearchPath([virtualTable(vt(header))])).toThrow(
+      VIRTUAL_TABLE_FORM
+    )
+  })
 
   it("rejects a virtual table function in form that an ALTER FUNCTION sets", () => {
     expect(() =>
@@ -116,9 +124,7 @@ describe("assertPinnedSearchPath", () => {
         virtualTable(vt("LANGUAGE sql STABLE SECURITY INVOKER")),
         unit("ALTER FUNCTION public.f() SET work_mem = '64MB';"),
       ])
-    ).toThrow(
-      /^internal: generated function function:public\.f\(\) without SET search_path = ''$/
-    )
+    ).toThrow(VIRTUAL_TABLE_FORM)
   })
 
   it("rejects the same form from another generator", () => {

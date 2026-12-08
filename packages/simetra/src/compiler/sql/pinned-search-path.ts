@@ -27,8 +27,10 @@ type JudgedUnit = Pick<
  * закріплюють. Виняток — за формою, а не за довірою: `LANGUAGE sql STABLE`,
  * не `SECURITY DEFINER`, без жодної опції `SET` і без `ALTER FUNCTION` на неї.
  * Така функція виконується з правами того, хто кличе, тож підміна шляху шкодить
- * лише йому; кваліфікацію тіла вартують тести генератора. Функція цього
- * генератора поза формою судиться як решта.
+ * лише йому; кваліфікацію тіла вартують тести генератора. Для функцій цього
+ * генератора форма — єдиний суддя: поза нею (`SECURITY DEFINER`, будь-яка
+ * опція `SET`, навіть `search_path = ''`) — помилка, бо `DEFINER` читав би
+ * таблиці регістра правами власника повз RLS того, хто кличе.
  */
 export function assertPinnedSearchPath(units: readonly JudgedUnit[]): void {
   const generated = units.filter((unit) => unit.generator !== undefined)
@@ -41,11 +43,15 @@ export function assertPinnedSearchPath(units: readonly JudgedUnit[]): void {
     const isFunction =
       (unit.tree as { CreateFunctionStmt?: unknown }).CreateFunctionStmt !==
       undefined
-    if (
-      isFunction &&
-      !hasEffectiveEmptySearchPath(unit, generated) &&
-      !isUnpinnedVirtualTable(unit, generated)
-    ) {
+    if (!isFunction) continue
+    if (unit.generator === "virtualTables") {
+      if (!isUnpinnedVirtualTable(unit, generated))
+        throw new Error(
+          `internal: generated virtual table function ${unit.identity} is not LANGUAGE sql STABLE SECURITY INVOKER without SET`
+        )
+      continue
+    }
+    if (!hasEffectiveEmptySearchPath(unit, generated)) {
       throw new Error(
         `internal: generated function ${unit.identity} without SET search_path = ''`
       )
@@ -59,7 +65,6 @@ function isUnpinnedVirtualTable(
   generated: readonly JudgedUnit[]
 ): boolean {
   return (
-    unit.generator === "virtualTables" &&
     isInvokerSqlWithoutSettings(unit.tree) &&
     functionSettingsOf(unit, generated).length === 0
   )
