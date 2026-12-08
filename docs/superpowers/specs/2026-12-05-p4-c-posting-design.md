@@ -75,7 +75,7 @@ ADR-0153): кожен DB-кейс червоніє від названої му�
 | `simetra.number_counters`; крок засіву лічильника в плані застосування | таблиця, крок плану T2 | К1 | тригер `numbering` | Нумерація §5.2 |
 | сім'я тригерів `numbering`; налаштування `simetra.number_prefix`; `simetra.number_counter_reseed`; причини `number-overflow`, `number-prefix`, їхній мапінг і перевірка префікса в T3 | тригер, налаштування, функція SQL, тип T0, поведінка T3 | К1 | К2 (лише ставить налаштування з чернетки), оператор | Нумерація §5.2–§5.4 |
 | реєстр номерів `simetra.numbers` з індексом `numbers_unique`; разовий SQL перевірки й перебудови реєстру (T2, `renderNumbersVerify`, `renderNumbersRebuild`); ім'я відмови унікальності в `constraints` каталогу | таблиця, тригер, рендер SQL T2, тип | К1 | К2 (мапінг відмови унікальності), оператор | Нумерація §5.2–§5.4 |
-| `<doc>_save`, `<doc>_mark_deletion`, `<doc>_delete` | функції SQL | К2 | К3 (фази пакета) | Документ §5.1 |
+| `<doc>_save`, `<doc>_mark_deletion` | функції SQL | К2 | К3 (фази пакета) | Документ §5.1 |
 | запис документа в `objects` каталогу рантайму; факт `conditionalPublicRead` реєстру видів і код `rights.public-read-published-immutable` | тип T0, файл | К2 | К3, К6, К7, П4-B | Документ §5.1 |
 | `numberPrefix` чернетки `beforeWrite` (тип; `checkDraft` у К1 ключа не приймає — відмова, не ігнорування); функція T3 перевірки префікса; поле `numbering` рантайм-частини об'єкта каталогу | тип T0, поведінка T3 | К1 | К2 (приймає ключ, кличе перевірку, ставить `simetra.number_prefix`), застосунок | Нумерація §5.3; Документ §5.1 |
 | операції `post`, `unpost` (`operationSchema`, `OBJECT_OPERATIONS`, `OPERATION_EVENTS`); `expectedVersion` необов'язковий за правилом пакета у варіантах `update`, `markDeletion`, `post`, `unpost`, `customAction` (і в конверті) | тип T0, дріт | К3 | К6, К7 (порядок варіантів) | Документ §5.2 |
@@ -85,7 +85,7 @@ ADR-0153): кожен DB-кейс червоніє від названої му�
 | ключі модуля `posting`, `undoPosting`; `ctx.balances`; `shortage` у `ctx.reject` і `command.rejected` | тип T0 | К3 | застосунок, К6 | Документ §5.5 |
 | `UNIQUE (id, posted)` шапки; `recorder_posted`, `rec_<мітка>`, відкладений FK і `CHECK` міток таблиць рухів; сім'я тригерів `posted` (правило стану) | обмеження, колонки, тригер | К3 | — (К3 додає їх у таблиці рухів К4) | Документ §5.7 |
 | стандартні реквізити `postedAt`, `postedBy`; ефекти дій `post`, `unpost` | реєстр видів T0 | К3 | К6 | Документ §5.8 |
-| нові причини помилок | тип T0 | К3 | К6 | Документ §5.9 |
+| нові причини помилок (причину `posted` вводить К2) | тип T0 | К3 (причина `posted` — К2) | К6 | Документ §5.9 |
 | тригер підсумків; множина зачеплених ключів `simetra.touched_keys` | тригер, налаштування | К4 | К3 (інваріант замків, читання для контролю) | Регістри §5.1 |
 | `<reg>_totals_recalculate`, `<reg>_totals_verify` | функції SQL | К4 | оператор, designer, DB-тести | Регістри §5.1 |
 | `<reg>_balance` з `p_inclusive`, `<reg>_balance_and_turnovers`, `<reg>_turnovers`; параметр `p_inclusive` у `VirtualTableContract` | функції SQL, тип T1 | К5a | К3 (читання для контролю), К6 | Регістри §5.2 |
