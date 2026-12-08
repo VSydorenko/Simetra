@@ -136,6 +136,9 @@ describe("introspect reads the apply state of the target", () => {
         await writeFile(join(dir, path), text)
       }
       const kept = await call("introspect", {}, options(dir, env))
+      // Відмова без діагностик теж дала б порожні помилки: прийом мусить дійти до кінця
+      expect(kept.refusal).toBeUndefined()
+      expect(kept.data).toBeDefined()
       expect(projection(kept)).toEqual([])
     })
   })
