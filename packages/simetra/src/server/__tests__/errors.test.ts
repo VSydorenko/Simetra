@@ -508,8 +508,8 @@ describe("mapDatabaseError", () => {
   it("posted is command.invalid posted without a path", () => {
     expect(
       map({
-        code: "22023",
-        message: "command.posted",
+        code: "P0001",
+        message: "document.posted",
         detail: "secret-row-value",
         table: "sample",
         column: "code_col",
@@ -521,9 +521,9 @@ describe("mapDatabaseError", () => {
     ["app.posted", {}],
     ["posted", {}],
     // повідомлення причини від іншої пари коду
-    ["command.posted", { code: "P0001" }],
+    ["document.posted", { code: "22023" }],
   ])("%s with %o is command.internal", (message, fields) => {
-    expect(map({ code: "22023", message, ...fields })).toEqual(internal)
+    expect(map({ code: "P0001", message, ...fields })).toEqual(internal)
   })
 
   it("a numbering message does not carry the DETAIL of a row into the error", () => {

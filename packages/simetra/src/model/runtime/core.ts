@@ -55,13 +55,13 @@ export const COMMAND_CORE_ERRORS = {
     errcode: "P0001",
     message: "invitation.not-pending",
   },
-  // Відмова проведеного документа (Р-К2-5): `mark_deletion` на рядку зі
-  // станом «проведено»; К3 ділить пару з `post` і тригером незмінності. Свій
-  // `MESSAGE` під `22023`: причина — не колонка каталогу, тож T3 мапить її
-  // окремою гілкою без шляху, а чужий `MESSAGE` лишається `command.internal`.
+  // Відмова проведеного документа (Документ §5.7, Р-К2-5): `mark_deletion` на
+  // рядку зі станом «проведено»; К3 ділить пару з `post` і тригером
+  // незмінності. `P0001` — той самий `errcode`, що й `command.conflict`, тож T3
+  // мапить пару окремою гілкою до `switch` за кодом і повідомленням разом.
   posted: {
-    errcode: "22023",
-    message: "command.posted",
+    errcode: "P0001",
+    message: "document.posted",
     reason: "posted",
   },
   conflict: {

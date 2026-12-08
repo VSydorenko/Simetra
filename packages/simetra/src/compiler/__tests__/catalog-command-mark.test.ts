@@ -196,7 +196,7 @@ describe("<t>_mark_deletion", () => {
     expect(refused).toBeLessThan(s.update)
     expect(s.version).toBeLessThan(refused)
     expect(raiseDetail(s.shape[refused + 1]!)).toEqual(
-      expect.arrayContaining(["22023", "command.posted"])
+      expect.arrayContaining(["P0001", "document.posted"])
     )
     expect(markSql(domain, "ticket")).not.toContain("posted")
     expect(markSql(domain, "region")).not.toContain("posted")
