@@ -9,7 +9,8 @@ import {
   catalog,
   customTable,
   document,
-  metaFiles,
+  metaFiles as plainMetaFiles,
+  withMovements,
   numerator,
   organization,
   project,
@@ -18,6 +19,10 @@ import {
   uuid,
 } from "./helpers"
 import { WALLET_ID, registersK4 } from "./fixtures/registers-k4"
+
+/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+const metaFiles = (entries: Record<string, unknown>) =>
+  plainMetaFiles(withMovements(entries))
 
 async function contracts(entries: Record<string, unknown>) {
   const result = await compile(metaFiles(entries))
@@ -726,11 +731,13 @@ describe("posting and register contracts", () => {
         name,
         physicalName: name.toLowerCase(),
         kindLabel: name.toLowerCase(),
+        recorderTypes: [{ kind: "Document", name: "Sale" }],
         ...extra,
       },
     })
     const { registers } = await contracts({
       "project.meta.json": project(),
+      "documents/Sale/Sale.meta.json": document("Sale"),
       ...register(uuid(1), "Stock", {
         resources: resourcesOf(amountId, qtyId),
       }),
@@ -794,12 +801,14 @@ describe("posting and register contracts", () => {
     async (resource, measure) => {
       const { registers } = await contracts({
         "project.meta.json": project(),
+        "documents/Sale/Sale.meta.json": document("Sale"),
         "accumulation-registers/Stock/Stock.meta.json": {
           id: uuid(905),
           kind: "AccumulationRegister",
           name: "Stock",
           physicalName: "stock",
           kindLabel: "stock",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", resource)],
         },
         "accumulation-registers/Sales/Sales.meta.json": {
@@ -809,6 +818,7 @@ describe("posting and register contracts", () => {
           physicalName: "sales",
           kindLabel: "sales",
           registerType: "Turnover",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", resource)],
         },
       })
@@ -906,6 +916,7 @@ describe("posting and register contracts", () => {
         physicalName: "sales",
         kindLabel: "sales",
         registerType: "Turnover",
+        recorderTypes: [{ kind: "Document", name: "Sale" }],
         resources: [
           attribute("amount", { type: "Numeric", precision: 15, scale: 2 }),
         ],
@@ -919,6 +930,7 @@ describe("posting and register contracts", () => {
         kindLabel: "rates",
         periodicity: "Day",
         writeMode: "RecorderSubordinate",
+        recorderTypes: [{ kind: "Document", name: "Sale" }],
         resources: [
           attribute("rate", { type: "Numeric", precision: 15, scale: 4 }),
         ],

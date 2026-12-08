@@ -221,6 +221,24 @@ describe("rights contract", () => {
     const stock = (effects: Record<string, unknown>) =>
       compileRights(
         rightsFiles({
+          // Реєстратор називає регістр, як регістр — реєстратора.
+          [TASK_FILE]: {
+            registerMovements: [
+              { kind: "AccumulationRegister", name: "RegionStock" },
+            ],
+            posting: {
+              movements: [
+                {
+                  register: {
+                    kind: "AccumulationRegister",
+                    name: "RegionStock",
+                  },
+                  source: "document",
+                  fields: { qty: "1" },
+                },
+              ],
+            },
+          },
           [STOCK_FILE]: {
             id: uuid(7751),
             kind: "AccumulationRegister",
@@ -229,6 +247,7 @@ describe("rights contract", () => {
             kindLabel: "region_stock",
             scope: "org",
             registerType: "Turnover",
+            recorderTypes: [{ kind: "Document", name: "Task" }],
             dimensions: [
               {
                 id: uuid(7752),

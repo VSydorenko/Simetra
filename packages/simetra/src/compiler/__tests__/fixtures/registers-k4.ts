@@ -48,6 +48,30 @@ function register(
   }
 }
 
+/**
+ * Рухи документа-реєстратора в регістри фікстури: регістр і документ згодні в
+ * обидва боки (`registerMovements` ↔ `recorderTypes`). Рух постійний і не
+ * читає таблиць регістрів — тести цієї фікстури пишуть рухи напряму.
+ */
+function movementsInto(
+  ...registers: { name: string; turnover?: true }[]
+): Record<string, unknown> {
+  return {
+    registerMovements: registers.map(({ name }) => ({
+      kind: "AccumulationRegister",
+      name,
+    })),
+    posting: {
+      movements: registers.map(({ name, turnover }) => ({
+        register: { kind: "AccumulationRegister", name },
+        source: "document",
+        ...(turnover === true ? {} : { movementType: "Receipt" }),
+        fields: { qty: "1" },
+      })),
+    },
+  }
+}
+
 /** Скоуплений проєкт К4 на профілі `provider`. */
 export function registersK4(
   provider: DatabaseProvider = "postgres"
@@ -91,8 +115,17 @@ export function registersK4(
     "documents/Sale/Sale.meta.json": document("Sale", {
       scope: "org",
       numbering: { autonumber: false },
+      ...movementsInto(
+        { name: "Stock" },
+        { name: "Ledger" },
+        { name: "Sales", turnover: true },
+        { name: "Cash" }
+      ),
     }),
-    "documents/Payout/Payout.meta.json": document("Payout", { scope: "user" }),
+    "documents/Payout/Payout.meta.json": document("Payout", {
+      scope: "user",
+      ...movementsInto({ name: "Wallet" }),
+    }),
     "accumulation-registers/Stock/Stock.meta.json": register(
       STOCK_ID,
       "Stock",
@@ -188,7 +221,10 @@ export function unscopedRegistersK4(
       database: { provider },
       timezone: K4_TIMEZONE,
     }),
-    "documents/Sale/Sale.meta.json": document("Sale"),
+    "documents/Sale/Sale.meta.json": document(
+      "Sale",
+      movementsInto({ name: "Stock" }, { name: "Cash" })
+    ),
     "accumulation-registers/Stock/Stock.meta.json": register(
       STOCK_ID,
       "Stock",

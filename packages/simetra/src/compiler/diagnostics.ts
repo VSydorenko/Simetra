@@ -258,6 +258,8 @@ export const COMPILER_RULES = [
   "posting.query-not-select",
   "posting.query-order-missing",
   "posting.recorder-not-allowed",
+  "posting.recorder-movements-undeclared",
+  "register.recorder-types-empty",
   "posting.fields-incomplete",
   "posting.row-in-document-source",
   "posting.aggregate-in-section-source",

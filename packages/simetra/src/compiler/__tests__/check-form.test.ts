@@ -7,6 +7,7 @@ import {
   refAttribute,
   ROLE_FILE,
   USERS_FILE,
+  TASK_FILE,
   STATUS_FILE,
   without,
   withRoles,
@@ -290,6 +291,28 @@ describe("sql.declaration-check-form", () => {
   describe("rowKey: a row target on a register", () => {
     const ref = (kind: string, name: string) => ({ kind, name })
     const registers: Layer = {
+      // Реєстратор називає обидва регістри — зв'язок у обидва боки.
+      [TASK_FILE]: {
+        registerMovements: [
+          ref("InformationRegister", "Recorded"),
+          ref("AccumulationRegister", "Hours"),
+        ],
+        posting: {
+          movements: [
+            {
+              register: ref("InformationRegister", "Recorded"),
+              source: "document",
+              fields: {},
+            },
+            {
+              register: ref("AccumulationRegister", "Hours"),
+              source: "document",
+              movementType: "Receipt",
+              fields: { hours: "1" },
+            },
+          ],
+        },
+      },
       "information-registers/Recorded/Recorded.meta.json": {
         id: uuid(7920),
         kind: "InformationRegister",
@@ -311,6 +334,7 @@ describe("sql.declaration-check-form", () => {
         kindLabel: "hours_reg",
         scope: "org",
         registerType: "Balance",
+        recorderTypes: [ref("Document", "Task")],
         dimensions: [
           refAttribute(7931, "region", "region_id", ref("Catalog", "Region")),
         ],

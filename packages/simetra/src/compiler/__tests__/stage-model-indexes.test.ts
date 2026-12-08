@@ -5,11 +5,16 @@ import {
   attribute,
   catalog,
   document,
-  metaFiles,
+  metaFiles as plainMetaFiles,
+  withMovements,
   organization,
   scopedProject,
   uuid,
 } from "./helpers"
+
+/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+const metaFiles = (entries: Record<string, unknown>) =>
+  plainMetaFiles(withMovements(entries))
 
 const PROJECT = "project.meta.json"
 const ORG = "catalogs/Organization/Organization.meta.json"

@@ -3944,6 +3944,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Додайте документ до recorderTypes регістра.",
     },
   },
+  "posting.recorder-movements-undeclared": {
+    en: (p) =>
+      `Document "${p.document}" is a recorder of register "${p.name}" but does not list it in registerMovements`,
+    uk: (p) =>
+      `Документ "${p.document}" є реєстратором регістра "${p.name}", але не називає його в registerMovements`,
+    hint: {
+      en: "Add the register to the document's registerMovements, or remove the document from the register's recorderTypes.",
+      uk: "Додайте регістр до registerMovements документа або приберіть документ із recorderTypes регістра.",
+    },
+  },
+  "register.recorder-types-empty": {
+    en: (p) => `${p.kind} "${p.name}" has no recorderTypes`,
+    uk: (p) => `${p.kind} "${p.name}" не має recorderTypes`,
+    hint: {
+      en: "List at least one document in recorderTypes: movements of a recorder-keyed register are bound to their recorder by a CHECK and a foreign key.",
+      uk: "Додайте до recorderTypes хоча б один документ: рухи регістра з реєстратором прив'язані до нього CHECK і зовнішнім ключем.",
+    },
+  },
   "posting.fields-incomplete": {
     en: (p) => `Movement does not set register fields: ${p.missing}`,
     uk: (p) => `Рух не задає поля регістра: ${p.missing}`,

@@ -5,12 +5,17 @@ import {
   attribute,
   catalog,
   document,
-  metaFiles,
+  metaFiles as plainMetaFiles,
+  withMovements,
   organization,
   project,
   scopedProject,
   uuid,
 } from "./helpers"
+
+/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+const metaFiles = (entries: Record<string, unknown>) =>
+  plainMetaFiles(withMovements(entries))
 
 const PROJECT = "project.meta.json"
 const ORG = "catalogs/Organization/Organization.meta.json"
@@ -293,12 +298,14 @@ describe("stage 3: register keys", () => {
     const physical = await physicalOf(
       metaFiles({
         [PROJECT]: project(),
+        [SALE]: document("Sale"),
         [STOCK]: {
           id: STOCK_ID,
           kind: "AccumulationRegister",
           name: "Stock",
           physicalName: "stock",
           kindLabel: "stock",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", { type: "Integer" })],
         },
       })
@@ -568,6 +575,7 @@ describe("stage 3: register keys", () => {
   it("scoped register without dimensions", async () => {
     const physical = await physicalOf(
       scopedFiles({
+        [SALE]: document("Sale", { scope: "org" }),
         [STOCK]: {
           id: STOCK_ID,
           kind: "AccumulationRegister",
@@ -575,6 +583,7 @@ describe("stage 3: register keys", () => {
           physicalName: "stock",
           kindLabel: "stock",
           scope: "org",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", { type: "Integer" })],
         },
       })
@@ -594,12 +603,14 @@ describe("stage 3: register keys", () => {
     const physical = await physicalOf(
       metaFiles({
         [PROJECT]: project(),
+        [SALE]: document("Sale"),
         [STOCK]: {
           id: STOCK_ID,
           kind: "AccumulationRegister",
           name: "Stock",
           physicalName: "stock",
           kindLabel: "stock",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", { type: "Integer" })],
         },
       })
@@ -618,12 +629,14 @@ describe("stage 3: register keys", () => {
       await physicalOf(
         metaFiles({
           [PROJECT]: project(),
+          [SALE]: document("Sale"),
           [STOCK]: {
             id: STOCK_ID,
             kind: "AccumulationRegister",
             name: "Stock",
             physicalName: "stock",
             kindLabel: "stock",
+            recorderTypes: [{ kind: "Document", name: "Sale" }],
             resources: [attribute("qty", { type: "Integer" })],
           },
         })
@@ -704,12 +717,14 @@ describe("derived table column collisions", () => {
   function registerWith(patch: Record<string, unknown>) {
     return metaFiles({
       [PROJECT]: project(),
+      [SALE]: document("Sale"),
       [STOCK]: {
         id: STOCK_ID,
         kind: "AccumulationRegister",
         name: "Stock",
         physicalName: "stock",
         kindLabel: "stock",
+        recorderTypes: [{ kind: "Document", name: "Sale" }],
         resources: [attribute("qty", { type: "Integer" })],
         ...patch,
       },

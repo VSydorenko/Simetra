@@ -3,6 +3,7 @@ import { compile, type CompileResult } from "simetra/compiler"
 import {
   expectClean,
   SALE_FILE,
+  STOCK_FILE,
   SCOPE_FUNCTIONS_FILE,
   acceptDebt,
   attribute,
@@ -75,10 +76,12 @@ describe("stage 5: movement sources", () => {
       sql: BLOCK,
       sale: { registerMovements: [] },
     })
+    // Регістр досі називає документ у recorderTypes — зв'язок розірвано з обох боків.
     expect(codes(result)).toEqual([
+      ["posting.recorder-movements-undeclared", STOCK_FILE, "/recorderTypes/0"],
       ["posting.register-undeclared", SALE_SQL, ""],
     ])
-    expect(result.diagnostics[0]!.params).toEqual(
+    expect(result.diagnostics[1]!.params).toEqual(
       expect.objectContaining({ name: "Stock", line: 1 })
     )
   })

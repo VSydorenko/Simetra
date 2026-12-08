@@ -358,7 +358,7 @@ async function seed(client: pg.Client): Promise<Gate> {
   )
   await client.query(
     `INSERT INTO public.${HOURS} (org_id, period, recorder_type, recorder_id, line_number, movement_type, region_id, hours)
-     SELECT t.org_id, now(), '${TASK}', t.id, 1, 'Receipt', t.region_id, 1
+     SELECT t.org_id, now(), 'task_report', t.id, 1, 'Receipt', t.region_id, 1
      FROM (SELECT *, row_number() OVER (PARTITION BY org_id ORDER BY id) AS n FROM public.${TASK}) t
      WHERE t.n <= $1
      ORDER BY t.org_id, t.id`,
