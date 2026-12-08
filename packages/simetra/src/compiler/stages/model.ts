@@ -622,10 +622,14 @@ class SnapshotBuilder {
               partitioned: true,
             }
     const registerKeys = def.registerKeys?.(data)
-    const standard = def.standardColumns(
-      data,
-      this.numberings.get(object.id ?? "")
-    )
+    // Колонка «лише коли є ціль» без цілі не створюється (без помилки).
+    const standard = def
+      .standardColumns(data, this.numberings.get(object.id ?? ""))
+      .filter(
+        (column) =>
+          column.onlyWithTarget !== true ||
+          standardTargetRefs(column, data, this.targets).length > 0
+      )
     const dimensions =
       registerKeys === undefined ? [] : (data.dimensions as Attribute[])
     const singleton = registerSingletonOf(object)

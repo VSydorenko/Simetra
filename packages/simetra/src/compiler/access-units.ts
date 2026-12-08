@@ -146,7 +146,7 @@ export function accessContracts(
             users,
             fixed: roleFixedColumns(object),
             transitions: main
-              ? (rightsById.get(objectId)?.transitions ?? [])
+              ? transitionWritten(rightsById.get(objectId))
               : [],
             // Рядок видаляє команда лише з «Призначень ролей» і довідника
             // членства виду з запрошеннями — скасування запрошення (спека
@@ -247,6 +247,24 @@ function commandColumns(
     update: update.map((c) => c.name),
     delete: section || (facts.main && facts.deletable),
   }
+}
+
+/**
+ * Колонки, які пише лише дія-перехід: колонки переходів і шапка ефектів дії з
+ * переходом (`posted_at`, `posted_by_id` поряд з `posted`). Вставка їх не
+ * задає — ні грантом, ні значенням (спека П4-C §5.7).
+ */
+function transitionWritten(
+  contract: RightsContract | undefined
+): { column: string }[] {
+  if (contract === undefined) return []
+  const columns = new Set([
+    ...contract.transitions.map((t) => t.column),
+    ...contract.actions.flatMap((a) =>
+      a.transition === undefined ? [] : a.effects.header
+    ),
+  ])
+  return [...columns].map((column) => ({ column }))
 }
 
 /**

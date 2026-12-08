@@ -97,6 +97,12 @@ export interface StandardColumnDef {
    * пара за будь-якої кількості цілей (реєстратор).
    */
   polymorphic?: "whenMany" | "always"
+  /**
+   * Колонка є лише там, де є ціль її `ref` (напр. «Користувачі»): без цілі
+   * стадія 3 її не створює, і помилки немає — на відміну від авторства, що
+   * вмикає сам застосунок (`trackAuthor`).
+   */
+  onlyWithTarget?: true
   title: LocalizedString
 }
 
@@ -770,6 +776,32 @@ export function authorColumns(): StandardColumnDef[] {
       ref: "users",
       indexed: true,
       title: { uk: "Автор зміни", en: "Updated by" },
+    },
+  ]
+}
+
+/**
+ * Ознака проведення: коли й ким. Колонки не залежать від `trackAuthor` — їх
+ * пише ядро `post`; `postedBy` без довідника користувачів не існує.
+ */
+export function postedColumns(): StandardColumnDef[] {
+  return [
+    {
+      logicalName: "postedAt",
+      physicalName: "posted_at",
+      type: { type: "DateTime" },
+      notNull: false,
+      title: { uk: "Проведено", en: "Posted at" },
+    },
+    {
+      logicalName: "postedBy",
+      physicalName: "posted_by_id",
+      type: { type: "UUID" },
+      notNull: false,
+      ref: "users",
+      onlyWithTarget: true,
+      indexed: true,
+      title: { uk: "Провів", en: "Posted by" },
     },
   ]
 }

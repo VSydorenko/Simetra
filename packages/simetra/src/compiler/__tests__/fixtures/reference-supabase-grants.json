@@ -196,7 +196,7 @@
   "GRANT SELECT ON TABLE app.service_accrual TO authenticated;",
   "GRANT INSERT (id, org_id, number, date, counterparty_id, contract_id, accrual_kind, comment) ON TABLE app.service_accrual TO simetra_command;",
   "GRANT SELECT ON TABLE app.service_accrual TO simetra_command;",
-  "GRANT UPDATE (number, date, posted, deletion_mark, counterparty_id, contract_id, accrual_kind, comment) ON TABLE app.service_accrual TO simetra_command;",
+  "GRANT UPDATE (number, date, posted, posted_at, posted_by_id, deletion_mark, counterparty_id, contract_id, accrual_kind, comment) ON TABLE app.service_accrual TO simetra_command;",
   "GRANT SELECT ON TABLE app.service_accrual_performers TO authenticated;",
   "GRANT DELETE ON TABLE app.service_accrual_performers TO simetra_command;",
   "GRANT INSERT (id, org_id, parent_id, line_number, performer_id, amount) ON TABLE app.service_accrual_performers TO simetra_command;",

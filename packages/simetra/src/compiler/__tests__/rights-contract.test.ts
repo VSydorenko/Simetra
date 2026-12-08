@@ -457,6 +457,13 @@ describe("rights contract", () => {
       expect(action("markDeletion").transition).toEqual({
         column: "deletion_mark",
       })
+      for (const name of ["post", "unpost"]) {
+        expect(action(name).effects.header).toEqual([
+          "posted",
+          "posted_at",
+          "posted_by_id",
+        ])
+      }
       expect(task.transitions).toEqual([
         { column: "deletion_mark", default: "false" },
         { column: "posted", default: "false" },
@@ -467,6 +474,9 @@ describe("rights contract", () => {
         expect(header).not.toBe("all")
         expect(header).toContain("assignee_id")
         expect(header).not.toContain("posted")
+        // Колонки, які пише дія-перехід, теж поза «all» (спека К3 §5.7).
+        expect(header).not.toContain("posted_at")
+        expect(header).not.toContain("posted_by_id")
         expect(header).not.toContain("id")
         expect(header).not.toContain("deletion_mark")
       }

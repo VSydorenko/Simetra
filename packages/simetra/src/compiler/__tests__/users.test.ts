@@ -353,7 +353,7 @@ describe("trackAuthor", () => {
     const sale = tableOf(physical, "sale")
     expect(
       sale.columns
-        .filter((c) => c.name.endsWith("_by_id"))
+        .filter((c) => c.name.endsWith("_by_id") && c.name !== "posted_by_id")
         .map((c) => [c.name, c.type, c.notNull])
     ).toEqual([
       ["created_by_id", "uuid", false],
@@ -370,6 +370,41 @@ describe("trackAuthor", () => {
       expect(sale.indexes).toContainEqual(
         expect.objectContaining({ keys: [{ column }] })
       )
+    }
+  })
+
+  it("a document has posted_at and posted_by_id without trackAuthor", async () => {
+    const { physical } = await compileOk({
+      [USERS_FILE]: usersCatalog(),
+      [SALE]: document("Sale"),
+    })
+    const sale = tableOf(physical, "sale")
+    expect(
+      sale.columns
+        .filter((c) => c.name.startsWith("posted_"))
+        .map((c) => [c.name, c.type, c.notNull])
+    ).toEqual([
+      ["posted_at", "timestamp with time zone", false],
+      ["posted_by_id", "uuid", false],
+    ])
+    expect(sale.foreignKeys).toContainEqual(
+      expect.objectContaining({
+        columns: ["posted_by_id"],
+        references: { schema: "public", table: "users", columns: ["id"] },
+      })
+    )
+  })
+
+  it("without a users catalog posted_by_id is absent, nothing is raised, and the effects of post and unpost keep posted_at", async () => {
+    const model = await compileOk({ [SALE]: document("Sale") })
+    const names = tableOf(model.physical, "sale").columns.map((c) => c.name)
+    expect(names).toContain("posted_at")
+    expect(names).not.toContain("posted_by_id")
+    const sale = model.contracts.rights.find((c) => c.table.name === "sale")!
+    for (const name of ["post", "unpost"]) {
+      expect(
+        sale.actions.find((a) => a.action === name)!.effects.header
+      ).toEqual(["posted", "posted_at"])
     }
   })
 
