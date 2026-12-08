@@ -17,6 +17,7 @@ import {
   numberingArgsFit,
   numberingKindOf,
   platformTriggers,
+  PLATFORM_FAMILY_FATE,
   renderModelIndependentLayer,
   renderNumberingTrigger,
   renderSharedTriggerFunctions,
@@ -29,7 +30,6 @@ import {
   type IdSource,
   type PlatformRecogniser,
   type PlatformReference,
-  type PlatformTriggerFamily,
   type KindKey,
   type SchemaPathResolver,
   type SqlParser,
@@ -38,12 +38,8 @@ import {
 import {
   KIND_REGISTRY,
   SQL_DEBT_FILE,
-  authorColumns,
   formatProjectFile,
   isObjectTable,
-  keyColumn,
-  serviceDateColumns,
-  versionColumn,
   DATABASE_PROVIDERS,
   type AttributeCase,
   type CatalogModel,
@@ -196,22 +192,6 @@ function describedElsewhere(model: CompiledModel | undefined): Elsewhere {
 }
 
 /**
- * Колонки, яких вимагає тригер родини шару, що не залежить від моделі, — за
- * фізичними іменами реєстру стандартних реквізитів (їх `attributeCase` не
- * змінює). Родини поза переліком без теки еталону не мають.
- */
-const LAYER_COLUMNS: Partial<
-  Readonly<Record<PlatformTriggerFamily, readonly string[]>>
-> = {
-  mechanics: [
-    ...serviceDateColumns().filter((c) => c.logicalName === "updatedAt"),
-    versionColumn(),
-  ].map((c) => c.physicalName),
-  author: authorColumns().map((c) => c.physicalName),
-  key: [keyColumn(false).physicalName],
-}
-
-/**
  * Еталонні тригери шару для тригерів каталогу: лише тригер з тим самим
  * іменем на тій самій таблиці каталогу, і лише коли таблиця має колонки
  * його генератора. Інакше еталона немає, і тригер іде в теку. Таблиця виду
@@ -235,10 +215,15 @@ function layerTriggers(
     const table = tables.get(key)
     if (table === undefined || kinds.has(key)) continue
     const entry = platformTriggers(table).find((e) => e.trigger === unit.name)
-    // Нумерація: тригер несе факти контракту в аргументах і впізнається за
-    // формою (без моделі): еталон — той самий тригер, відрендерений із його
-    // власних аргументів, якщо вони пасують таблиці
-    if (entry?.family === "numbering") {
+    // Еталон шару — із запису долі родини (`PLATFORM_FAMILY_FATE`); родина
+    // без еталону шару без теки не впізнається
+    const layer =
+      entry === undefined ? undefined : PLATFORM_FAMILY_FATE[entry.family].layer
+    if (layer === undefined) continue
+    // Форма «за аргументами тригера» (нумерація): тригер несе факти контракту
+    // в аргументах і впізнається за формою (без моделі): еталон — той самий
+    // тригер, відрендерений із його власних аргументів, якщо вони пасують таблиці
+    if (layer.form === "triggerArguments") {
       const kind = numberingKindOf(table, unit.name)
       const args = triggerArgs(unit.sql, parse)
       if (
@@ -258,10 +243,8 @@ function layerTriggers(
         )
       continue
     }
-    const needed = entry === undefined ? undefined : LAYER_COLUMNS[entry.family]
     if (
-      needed === undefined ||
-      !needed.every((name) => table.columns.some((c) => c.name === name))
+      !layer.columns.every((name) => table.columns.some((c) => c.name === name))
     )
       continue
     const own = renderModelIndependentLayer(table, provider, parse).find(
