@@ -2292,6 +2292,16 @@ describe("reverseGenerate", () => {
         options()
       )
 
+    it("recognizes the platform form by its own arguments and writes nothing for it", async () => {
+      const platform = `CREATE TRIGGER ${NAME} AFTER INSERT OR DELETE ON app.invoice FOR EACH ROW EXECUTE FUNCTION simetra.number_registry(${ARGS});`
+      const result = await run(platform)
+      expect(errors(result)).toEqual([])
+      expect(result.files.get("custom-tables/Invoice/Invoice.sql")).toBe(
+        undefined
+      )
+      expect([...result.files.values()].join("\n")).not.toContain(NAME)
+    })
+
     it("keeps a namesake that calls another function", async () => {
       const namesake = `CREATE TRIGGER ${NAME} AFTER INSERT OR DELETE ON app.invoice FOR EACH ROW EXECUTE FUNCTION app.other(${ARGS});`
       const result = await run([OTHER_FN, namesake].join("\n"))
