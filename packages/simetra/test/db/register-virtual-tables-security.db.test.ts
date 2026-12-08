@@ -257,7 +257,8 @@ function virtualTableSignatures(model: CompiledModel): string[] {
 }
 
 describe("register virtual tables: І2 EXECUTE", () => {
-  // Мутація: `executeGrants` без відкликання `PUBLIC`.
+  // Мутації: `executeGrants` без відкликання `PUBLIC` — у всіх функціях і
+  // лише в одній (`sales_turnovers`).
   it("readers of the register tables execute the functions; PUBLIC and a role without read do not", async () => {
     await withRollback(async (client) => {
       const model = await deploy(client, registersK4(testProvider()))
@@ -270,23 +271,42 @@ describe("register virtual tables: І2 EXECUTE", () => {
         ])
       )
       const roles = PROVIDER_API_ROLES[testProvider()]
-      const { rows } = await client.query<{ role: string; allowed: boolean }>(
-        `SELECT r AS role, bool_and(has_function_privilege(r, f::regprocedure, 'EXECUTE')) AS allowed
-           FROM unnest($1::text[]) r, unnest($2::text[]) f
-          GROUP BY r ORDER BY r`,
-        [
-          [roles.user, PLATFORM_ROLES.command, roles.anonymous!, "public"],
-          functions,
-        ]
+      const expected = [
+        [roles.user, true],
+        [PLATFORM_ROLES.command, true],
+        [roles.anonymous!, false],
+        ["public", false],
+      ] as const
+      // Матриця «роль × функція»: відкликання, пропущене в одній функції,
+      // дає свій рядок, а не губиться в агрегаті по ролі.
+      const { rows } = await client.query<{
+        role: string
+        fn: string
+        allowed: boolean
+      }>(
+        `SELECT r AS role, f AS fn, has_function_privilege(r, f::regprocedure, 'EXECUTE') AS allowed
+           FROM unnest($1::text[]) r, unnest($2::text[]) f`,
+        [expected.map(([role]) => role), functions]
       )
-      expect(rows).toEqual(
-        [
-          { role: roles.user, allowed: true },
-          { role: PLATFORM_ROLES.command, allowed: true },
-          { role: roles.anonymous, allowed: false },
-          { role: "public", allowed: false },
-        ].sort((a, b) => (a.role < b.role ? -1 : 1))
+      const key = (x: { role: string; fn: string }) => `${x.role} ${x.fn}`
+      const order = (a: { role: string; fn: string }, b: typeof a) =>
+        key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0
+      expect([...rows].sort(order)).toEqual(
+        expected
+          .flatMap(([role, allowed]) =>
+            functions.map((fn) => ({ role, fn, allowed }))
+          )
+          .sort(order)
       )
+      // Справжній виклик роллю без читання — відмова доступу, а не порожній результат.
+      expect(
+        await queryAs(
+          client,
+          "anonymous",
+          claimsFor("anonymous"),
+          "SELECT * FROM public.stock_balance(NULL::timestamptz, NULL::text, NULL::uuid)"
+        )
+      ).toEqual({ code: "42501" })
     })
   })
 })
@@ -701,11 +721,12 @@ describe("register virtual tables: Ш-2 a reader under RLS narrows by dimensions
       }
 
       const dimensionSql = `SELECT * FROM public.${HOURS_TABLES.movements}_balance($1, $2, $3, $4) b WHERE b.org_id = $5 AND b.region_id = $6`
-      const dimensionArms = (scan: PlanNode, where: string) => {
+      // Загальний план — лише параметр `$n`; custom-план — літерал значення.
+      const dimensionArms = (scan: PlanNode, where: string, value: RegExp) => {
         expect(scan.arms.length, where).toBeGreaterThan(0)
         expect(
           scan.arms.some((arm) =>
-            /region_id = (\$\d+|'[^']+'::uuid)/.test(arm.condition)
+            new RegExp(`region_id = ${value.source}`).test(arm.condition)
           ),
           where
         ).toBe(true)
@@ -719,7 +740,7 @@ describe("register virtual tables: Ш-2 a reader under RLS narrows by dimensions
       )
       for (const relation of [HOURS_TABLES.totals, HOURS_TABLES.turnoversMonth])
         for (const scan of scans(generic, relation, 1, "generic"))
-          dimensionArms(scan, `generic: ${relation} ${scan.type}`)
+          dimensionArms(scan, `generic: ${relation} ${scan.type}`, /\$\d+/)
       // Хвіст — у custom-плані: загальний план хвоста бере `(носій, period)`,
       // вимір лише у `Filter` (бенч і рішення — #669).
       const custom = await asUser(client, readers.narrow, async () => {
@@ -730,7 +751,11 @@ describe("register virtual tables: Ш-2 a reader under RLS narrows by dimensions
         return planNodes(rows[0]!["QUERY PLAN"])
       })
       for (const scan of scans(custom, HOURS_TABLES.movements, 1, "custom"))
-        dimensionArms(scan, `custom: ${HOURS_TABLES.movements} ${scan.type}`)
+        dimensionArms(
+          scan,
+          `custom: ${HOURS_TABLES.movements} ${scan.type}`,
+          /'[^']+'::uuid/
+        )
 
       // Р-К5a-5: функція коду не leakproof — під RLS вона лише фільтр.
       const keyCode = `public.${HOURS_TABLES.movements}_simetra_key_code`
