@@ -1082,6 +1082,22 @@ class SnapshotBuilder {
         )
       )
     }
+    // Покривний індекс гілки оборотів (Р-К5a-9): читання по тенанту й місяцю
+    // бере виміри й ресурси з індексу, не звертаючись до таблиці.
+    const monthColumns = columnsOf.get(month) ?? []
+    table.indexes.push({
+      unique: false,
+      method: "btree",
+      keys: [
+        ...(scope?.carrier !== undefined ? [scope.carrier] : []),
+        ...monthColumns,
+      ].map((column) => ({ column })),
+      include: [
+        ...dimensionFields.flatMap((field) => columnsOf.get(field) ?? []),
+        ...resourceFields.flatMap((field) => columnsOf.get(field) ?? []),
+      ],
+      nullsNotDistinct: false,
+    })
   }
 
   /** Виміри похідної таблиці: `NOT NULL` лише `required`, без UNIQUE полів. */

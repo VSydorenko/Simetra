@@ -106,6 +106,13 @@
   },
   {
     "op": "add",
+    "class": "index",
+    "table": "income_expenses_turnovers_month",
+    "name": "income_expenses_turnovers_mon_org_id_month_counterparty_id__idx",
+    "detail": "CREATE INDEX income_expenses_turnovers_mon_org_id_month_counterparty_id__idx ON <schema>.income_expenses_turnovers_month USING btree (org_id, month) INCLUDE (counterparty_id, accrual_kind, income, expense)"
+  },
+  {
+    "op": "add",
     "class": "constraint",
     "table": "performer_settlements",
     "name": "performer_settlements_org_id_performer_id_fkey",
@@ -292,6 +299,13 @@
     "table": "performer_settlements_turnovers_month",
     "name": "performer_settlements_turnovers_month_org_id_performer_id_fkey",
     "detail": "FOREIGN KEY (org_id, performer_id) REFERENCES <schema>.counterparty(org_id, id)"
+  },
+  {
+    "op": "add",
+    "class": "index",
+    "table": "performer_settlements_turnovers_month",
+    "name": "performer_settlements_turnove_org_id_month_performer_id_cur_idx",
+    "detail": "CREATE INDEX performer_settlements_turnove_org_id_month_performer_id_cur_idx ON <schema>.performer_settlements_turnovers_month USING btree (org_id, month) INCLUDE (performer_id, currency_id, amount_receipt, amount_expense)"
   },
   {
     "op": "add",

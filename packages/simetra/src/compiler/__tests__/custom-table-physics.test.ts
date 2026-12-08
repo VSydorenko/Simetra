@@ -382,7 +382,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "9eef19f2d5c066ae5c8ae5a2e02d61ba334b6e2d475159187aaa1cb62af5950e"
+      "7c6b7c6764bf3a73ee57b0de7390f73e93856de38782cab28106fafcfee7b7bc"
     )
   })
 })

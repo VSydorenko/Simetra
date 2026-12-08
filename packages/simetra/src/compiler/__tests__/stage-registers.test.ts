@@ -54,6 +54,17 @@ function indexesOf(table: PhysicalTable) {
   }))
 }
 
+/** Покривний індекс оборотів: ключі й INCLUDE (без індексу посилання й коду ключа). */
+function coveringOf(table: PhysicalTable) {
+  return table.indexes
+    .filter((index) => index.include.length > 0)
+    .map((index) => ({
+      keys: index.keys.map((key) => ("column" in key ? key.column : "")),
+      include: index.include,
+      name: index.name,
+    }))
+}
+
 function column(table: PhysicalTable, name: string) {
   const found = table.columns.find((c) => c.name === name)
   expect(found, name).toBeDefined()
@@ -461,6 +472,20 @@ describe("stage 3: register keys", () => {
     ])
   })
 
+  it("balance register turnovers_month has a covering index", async () => {
+    const month = tableOf(
+      await physicalOf(stockFiles()),
+      "stock_turnovers_month"
+    )
+    expect(coveringOf(month)).toEqual([
+      {
+        keys: ["org_id", "month"],
+        include: ["warehouse_id", "item_id", "qty_receipt", "qty_expense"],
+        name: expect.stringMatching(/^stock_turnovers_month_/),
+      },
+    ])
+  })
+
   it("turnover register monthly turnovers", async () => {
     const physical = await physicalOf(stockFiles({ registerType: "Turnover" }))
     const month = tableOf(physical, "stock_turnovers_month")
@@ -473,6 +498,21 @@ describe("stage 3: register keys", () => {
     ])
     expect(column(month, "qty")).toMatchObject({ notNull: true, default: "0" })
     expect(physical.tables.map((t) => t.name)).not.toContain("stock_totals")
+  })
+
+  it("turnover register turnovers_month has a covering index", async () => {
+    const month = tableOf(
+      await physicalOf(stockFiles({ registerType: "Turnover" })),
+      "stock_turnovers_month"
+    )
+    expect(
+      coveringOf(month).map(({ keys, include }) => ({ keys, include }))
+    ).toEqual([
+      {
+        keys: ["org_id", "month"],
+        include: ["warehouse_id", "item_id", "qty"],
+      },
+    ])
   })
 
   it("information register has no monthly turnovers", async () => {
@@ -537,6 +577,28 @@ describe("stage 3: register keys", () => {
     expect(tableOf(physical, "stock_totals").primaryKey?.columns).toEqual([
       "singleton",
     ])
+  })
+
+  it("unscoped turnovers_month covering index starts at month", async () => {
+    const month = tableOf(
+      await physicalOf(
+        metaFiles({
+          [PROJECT]: project(),
+          [STOCK]: {
+            id: STOCK_ID,
+            kind: "AccumulationRegister",
+            name: "Stock",
+            physicalName: "stock",
+            kindLabel: "stock",
+            resources: [attribute("qty", { type: "Integer" })],
+          },
+        })
+      ),
+      "stock_turnovers_month"
+    )
+    expect(
+      coveringOf(month).map(({ keys, include }) => ({ keys, include }))
+    ).toEqual([{ keys: ["month"], include: ["qty_receipt", "qty_expense"] }])
   })
 
   it("movement indexes end with recorder", async () => {
