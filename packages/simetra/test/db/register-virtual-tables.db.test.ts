@@ -369,7 +369,7 @@ function turnovers(
   )
 }
 
-/** Звірка трьох функцій з оракулом; `label` називає точку в повідомленні. */
+/** Звірка функції з оракулом; повідомлення називає функцію й точку. */
 async function expectBalance(
   client: pg.Client,
   shape: Shape,
