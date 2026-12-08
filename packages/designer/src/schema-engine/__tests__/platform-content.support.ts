@@ -5,10 +5,24 @@ import {
   PROVIDER_API_ROLES,
   PROVIDER_OWNER_ROLES,
   SIGNAL_OUTBOX,
+  isObjectTable,
+  type CatalogModel,
 } from "simetra/model"
-import { compile } from "simetra/compiler"
 import {
+  GENERATOR_FATE,
+  PLATFORM_FAMILY_FATE,
+  compile,
+  grantAtoms,
+  platformInstall,
+  readSqlUnits,
+  type CompiledModel,
+  type SqlUnit,
+} from "simetra/compiler"
+import {
+  applyStateOwnership,
   engineScope,
+  readApplyState,
+  type MarkerRecord,
   renderDesiredState,
   reverseGenerate,
 } from "simetra/schema"
@@ -20,7 +34,21 @@ import {
   testProvider,
   testRoleName,
 } from "../../../../simetra/test/support"
-import { dropRoles } from "../../__tests__/support/db"
+import {
+  applyOn,
+  dropRoles,
+  ownerLoginOf,
+  withIdentityTarget,
+} from "../../__tests__/support/db"
+import {
+  SIMETRA_FOLDERS,
+  fateMembers,
+  kindlessDefinerFolder,
+  kindlessInvokerFolder,
+  simetraManaged,
+} from "../../__tests__/support/adoption-fixtures"
+import { PUBLIC_DEFAULT_CLASSES } from "../../__tests__/support/platform-install"
+import { createApplyDatabase } from ".."
 import {
   DOCS_GRANT,
   POLICY_DEBT,
@@ -33,18 +61,24 @@ import {
   CATALOG_UNIT_FORMS,
 } from "../../../../simetra/src/compiler/__tests__/fixtures/platform-catalog-forms"
 import {
+  DERIVED_GRANTS,
+  PLATFORM_FAMILIES,
+  PLATFORM_GENERATORS,
+  SHARED_PLATFORM_OBJECTS,
+} from "./fixtures/adoption-fate-literal"
+import {
   deployedRoundTrip,
   engine,
   errors,
+  expectRefusals,
+  extractWithFacts,
   inTarget,
   kindsOf,
   parser,
-  restoreScopeKinds,
   schemaPath,
-  STOCK_TOTALS_REFUSALS,
   tableKeys,
+  tableKeysOfFiles,
   withClient,
-  type Refusal as AdoptionRefusal,
 } from "./round-trip.support"
 
 /**
@@ -240,250 +274,23 @@ export function describeModelPathInvariants(): void {
   })
 }
 
-const COMMAND = PLATFORM_ROLES.command
 const OWNER = PROVIDER_OWNER_ROLES[testProvider()]
 const USER = PROVIDER_API_ROLES[testProvider()].user
-const SERVICE = PROVIDER_API_ROLES[testProvider()].service
-
-/** Гранти читання таблиці виду ролям команд і користувача API. */
-const readGrants = (table: string) =>
-  [COMMAND, USER].map((role) => `grant:grant:table:app.${table}:${role}:select`)
-
-/**
- * Гранти довідника за контрактом доступу: читання, вставка й зміна колонок
- * команд (`code`, `description` і `columns`), позначка вилучення.
- */
-const catalogGrants = (table: string, columns: string[] = []) => [
-  ...readGrants(table),
-  `grant:grant:table:app.${table}:${COMMAND}:insert(id)`,
-  `grant:grant:table:app.${table}:${COMMAND}:update(deletion_mark)`,
-  ...["code", "description", ...columns].map(
-    (c) => `grant:grant:table:app.${table}:${COMMAND}:insert(${c}),update(${c})`
-  ),
-]
-
-/**
- * Гранти документа за контрактом доступу: як у довідника, але без `code` і
- * `description` — стандартні реквізити документа `number` і `date`; колонка
- * переходу `posted` — у гранті зміни (ядро `<doc>_post` К3 — INVOKER під
- * роллю команд).
- */
-const documentGrants = (table: string, columns: string[] = []) => [
-  ...readGrants(table),
-  `grant:grant:table:app.${table}:${COMMAND}:insert(id)`,
-  `grant:grant:table:app.${table}:${COMMAND}:update(deletion_mark)`,
-  `grant:grant:table:app.${table}:${COMMAND}:update(posted)`,
-  ...["number", "date", ...columns].map(
-    (c) => `grant:grant:table:app.${table}:${COMMAND}:insert(${c}),update(${c})`
-  ),
-]
-
-/**
- * Гранти ТЧ документа: рядки команда і вставляє, і змінює, і видаляє (повна
- * заміна ТЧ), а `parent_id` після вставки не змінює.
- */
-const sectionGrants = (table: string, columns: string[]) => [
-  `grant:grant:table:app.${table}:${USER}:select`,
-  `grant:grant:table:app.${table}:${COMMAND}:delete,select`,
-  `grant:grant:table:app.${table}:${COMMAND}:insert(id)`,
-  `grant:grant:table:app.${table}:${COMMAND}:insert(parent_id)`,
-  ...["line_number", ...columns].map(
-    (c) => `grant:grant:table:app.${table}:${COMMAND}:insert(${c}),update(${c})`
-  ),
-]
-
-/**
- * `USAGE` схеми `app` кожному отримувачу гранту в ній: сервісна роль
- * (є лише на Supabase) отримує `EXECUTE` функцій множини видів скоупу.
- */
-const schemaUsage = [COMMAND, USER, ...(SERVICE === null ? [] : [SERVICE])].map(
-  (role) => `grant:grant:schema:app:${role}:usage`
-)
-
-/**
- * Межа тенанта виду `org` після прийому з нуля й повернення виду (Р8):
- * дослівні політики скоупу кореня `organization` (без вставки — ключ кореня
- * і є значенням скоупу) і кожної таблиці `tables`, а в скоуплених довідниках
- * `catalogs` — вставка носія `org_id` роллю команд.
- */
-const orgScope = (tables: string[], catalogs: string[] = []) => [
-  ...["delete", "read", "update"].map(
-    (command) => `policy:app.organization.organization_scope_${command}`
-  ),
-  ...tables.flatMap((table) =>
-    ["delete", "insert", "read", "update"].map(
-      (command) => `policy:app.${table}.${table}_scope_${command}`
-    )
-  ),
-  ...catalogs.map(
-    (table) => `grant:grant:table:app.${table}:${COMMAND}:insert(org_id)`
-  ),
-]
-
-/**
- * Одиниці, які прийом з нуля кладе в теку дослівно, бо їхній вміст залежить
- * від моделі видів і еталона без теки не має (Р2, Р3), — за фікстурою й
- * родиною, записані явно (умова архітекторки 2): виведений з еталона
- * помічника перелік зробив би оракул порожнім. Таблиця виду стає
- * `CustomTable` без контракту доступу, тож її гранти — SQL застосунку;
- * обгортка запиту рухів несе запит автора. Корпус без «Користувачів» і прав,
- * тож носіїв, ефектів і guards у ньому немає (Р8).
- */
-const FOLDER_UNITS: Readonly<
-  Record<string, Readonly<Record<string, string[]>>>
-> = {
-  "scoped catalog with hierarchy, owner, code numbering and predefined items": {
-    hierarchy: [
-      "function:app.item_simetra_hierarchy()",
-      "grant:revoke:function:app.item_simetra_hierarchy():public:execute",
-      "trigger:app.item.item_simetra_hierarchy",
-      "trigger:app.item.item_simetra_hierarchy_update",
-    ],
-    access: [
-      ...catalogGrants("item", [
-        "is_folder",
-        "owner_id",
-        "parent_id",
-        "price",
-        "sku",
-      ]),
-      ...catalogGrants("organization"),
-      ...catalogGrants("partner"),
-    ],
-    scope: orgScope(["item", "partner"], ["item", "partner"]),
-    schemaUsage,
-  },
-  "document with two tabular sections, number_period and required check": {
-    access: [
-      ...catalogGrants("item"),
-      ...catalogGrants("organization"),
-      ...documentGrants("sale", ["customer_id"]),
-      ...sectionGrants("sale_goods", ["item_id", "qty"]),
-      ...sectionGrants("sale_services", ["note"]),
-    ],
-    scope: orgScope(
-      ["item", "sale", "sale_goods", "sale_services"],
-      ["item", "sale", "sale_goods", "sale_services"]
-    ),
-    schemaUsage,
-  },
-  "balance and turnover accumulation registers with turnovers_month and totals":
-    {
-      movementQuery: [
-        "function:app.sale_sales_movements(uuid)",
-        "function:app.sale_stock_movements(uuid)",
-      ],
-      access: [
-        ...catalogGrants("item"),
-        ...catalogGrants("organization"),
-        ...documentGrants("sale"),
-        ...sectionGrants("sale_goods", ["item_id", "lot", "qty"]),
-        ...[
-          "sales",
-          "sales_turnovers_month",
-          "stock",
-          "stock_totals",
-          "stock_turnovers_month",
-        ].flatMap(readGrants),
-      ],
-      scope: orgScope(
-        [
-          "item",
-          "sale",
-          "sale_goods",
-          "sales",
-          "sales_turnovers_month",
-          "stock",
-          "stock_totals",
-          "stock_turnovers_month",
-        ],
-        ["item", "sale", "sale_goods"]
-      ),
-      schemaUsage,
-    },
-  "independent and subordinate information registers with nullable dimensions":
-    {
-      movementQuery: ["function:app.sale_rates_movements(uuid)"],
-      access: [
-        ...catalogGrants("item"),
-        ...catalogGrants("organization"),
-        ...["prices", "rates"].flatMap(readGrants),
-        ...documentGrants("sale", ["item_id", "rate"]),
-      ],
-      scope: orgScope(["item", "prices", "rates", "sale"], ["item", "sale"]),
-      schemaUsage,
-    },
-  "scoped and global constants": {
-    access: [
-      ...catalogGrants("item"),
-      ...catalogGrants("organization"),
-      ...["main_item", "vat_rate"].flatMap(readGrants),
-    ],
-    scope: orgScope(["item", "main_item"], ["item"]),
-    schemaUsage,
-  },
-  "custom table with composite key, FK to auth.users, partial expression index, generated column, deferrable unique":
-    {
-      access: [...catalogGrants("organization"), ...catalogGrants("partner")],
-      scope: orgScope(["partner"], ["partner"]),
-      schemaUsage,
-    },
-  "enumeration reference with check and pg enum column": {
-    access: [
-      ...catalogGrants("item", ["color"]),
-      ...catalogGrants("organization"),
-    ],
-    scope: orgScope(["item"], ["item"]),
-    schemaUsage,
-  },
-  "movement query wrapper and a scope set function unit": {
-    movementQuery: ["function:app.sale_stock_movements(uuid)"],
-    access: [
-      ...catalogGrants("item"),
-      ...catalogGrants("organization"),
-      ...documentGrants("sale"),
-      ...sectionGrants("sale_goods", ["item_id", "qty"]),
-      ...["stock", "stock_totals", "stock_turnovers_month"].flatMap(readGrants),
-    ],
-    scope: orgScope(
-      [
-        "item",
-        "sale",
-        "sale_goods",
-        "stock",
-        "stock_totals",
-        "stock_turnovers_month",
-      ],
-      ["item", "sale", "sale_goods"]
-    ),
-    schemaUsage,
-  },
-  // Функція політики й її викликачі — уже дослівний борг джерела, а її
-  // `EXECUTE` — форма платформи. Понад джерело тека має лише коментар схеми
-  // `public` з пресета Supabase: таблиці фікстури стоять у `public`, тож
-  // схема в межі прийому
-  "a policy function of debt called by a verbatim policy": {
-    presetComment: ["comment:schema:public"],
-  },
-}
 
 const POLICY_FUNCTION_FIXTURE =
   "a policy function of debt called by a verbatim policy"
 
 /**
- * Фікстура корпусу з функцією політики (спека декларацій функцій §5.8):
- * функцію множини без параметрів кличе дослівна політика `SELECT` прийнятої
- * таблиці, і вона проходить форму — зворотна генерація не пише їй ні
- * декларації, ні дослівного гранту, а `EXECUTE` виводить платформа. Форма
- * існує лише на `supabase`: актор — `auth.uid()`. На `postgres` актор —
- * лише `simetra.current_user_id()`, яку дає шар «Користувачів», а прийом з
- * нуля бази зі схемою `simetra` не визначений (спека користувачів §12);
- * сирий вираз над `current_setting` — `actorUnbound`.
+ * Фікстура з функцією політики (спека декларацій функцій §5.8): функцію
+ * множини без параметрів кличе дослівна політика `SELECT` прийнятої таблиці,
+ * і вона проходить форму — зворотна генерація не пише їй ні декларації, ні
+ * дослівного гранту, а `EXECUTE` виводить платформа. Форма існує лише на
+ * `supabase`: актор — `auth.uid()`. На `postgres` актор — лише
+ * `simetra.current_user_id()`, яку дає шар «Користувачів»; сирий вираз над
+ * `current_setting` — `actorUnbound`. Видів у ній немає, а предмет — форма
+ * функції політики, не доля прийому: ціль — рендер бажаного стану (шлях 1).
  */
-const POLICY_FUNCTION_FIXTURES: [
-  string,
-  (provider: ReturnType<typeof testProvider>) => Map<string, string>,
-][] =
+const POLICY_FUNCTION_FIXTURES: [string, () => Map<string, string>][] =
   testProvider() === "supabase"
     ? [
         [
@@ -498,68 +305,399 @@ const POLICY_FUNCTION_FIXTURES: [
     : []
 
 /**
- * Фікстури корпусу з регістром накопичення: прийом з нуля відмовляє рівно
- * цими відмовами, доки промоції регістрів немає (#170, спека «Регістри»
- * §5.1). У кожній є регістр залишків, тож відмова його тригера підсумків
- * зупиняє компіляцію теки першою.
+ * Runs `fn` on a target where `model` is deployed by plan and apply, so the
+ * database has its apply state (a marker), on the profile of the run.
  */
-const UNTIL_REGISTER_PROMOTION: Readonly<
-  Record<string, readonly AdoptionRefusal[]>
-> = {
-  "balance and turnover accumulation registers with turnovers_month and totals":
-    STOCK_TOTALS_REFUSALS,
-  "movement query wrapper and a scope set function unit": STOCK_TOTALS_REFUSALS,
+function withAppliedTarget<T>(
+  model: CompiledModel,
+  fn: (url: string) => Promise<T>
+): Promise<T> {
+  return withIdentityTarget(async (url) => {
+    const applied = await applyOn(url, model)
+    if (applied.status !== "committed")
+      throw new Error(`the model did not apply: ${applied.status}`)
+    return fn(url)
+  })
+}
+
+/** The marker of an applied target, read as the owner login. */
+async function appliedMarker(url: string): Promise<MarkerRecord> {
+  const state = await createApplyDatabase({ readOnly: true }).transaction(
+    { url: ownerLoginOf(url) },
+    "rollback",
+    readApplyState
+  )
+  if (state.status !== "applied")
+    throw new Error(`the target has no applied state: ${state.status}`)
+  return state.marker
 }
 
 /**
- * Прийом з нуля корпусу фікстур розгортання з їхніми видами скоупу (Р8):
- * функції множини видів після прийому — відмови класу ремонту, які лагодить
- * `restoreScopeKinds`; далі повний ланцюжок §9 до порожнього плану, втрата —
- * лише родини з еталоном (`mechanicsLoss`), а тека дослівних одиниць — рівно
- * одиниці застосунку фікстури плюс `FOLDER_UNITS` (И8).
+ * Спостереження прогону для повноти (И-ДП-6): член `kindBound` — серед
+ * одиниць джерела фікстури, яку прийом відмовив помилкою бази Simetra; член
+ * `platform` і похідні гранти — спостережені тестом еквівалентності на
+ * фікстурі без видів. Наповнюють ті самі кейси корпусу, не окрема компіляція.
+ */
+const observed = {
+  refused: new Map<string, Set<string>>(),
+  derived: new Map<string, Set<string>>(),
+  grants: new Set<string>(),
+}
+
+const note = (map: Map<string, Set<string>>, member: string, fixture: string) =>
+  map.set(member, (map.get(member) ?? new Set()).add(fixture))
+
+/** Проєкт нової теки прийому з проєкту джерела. */
+const projectOf = (model: CompiledModel) => ({
+  name: model.project.name,
+  defaultSchema: model.project.defaultSchema,
+  attributeCase: model.project.naming.attributeCase,
+  databaseProvider: model.project.database.provider,
+})
+
+async function compiledSource(
+  files: Map<string, string>
+): Promise<CompiledModel> {
+  const compiled = await compile(files)
+  expect(errors(compiled.diagnostics)).toEqual([])
+  return compiled.model!
+}
+
+/**
+ * База Simetra з видами, розгорнута застосуванням (marker є), без теки:
+ * рівно одна помилка `introspect.simetra-managed` з таблицями й об'єктами
+ * видів компіляції джерела, і нічого не записано (Р-ДП-3, Р-ДП-6). Межа
+ * читання — межа моделі з `simetra`, як у корпусі.
+ */
+async function expectSimetraManaged(
+  fixture: string,
+  files: Map<string, string>
+): Promise<void> {
+  const source = await compiledSource(files)
+  const { scope } = await engineScope(source)
+  await withAppliedTarget(source, async (url) => {
+    const marker = await appliedMarker(url)
+    const { extracted, facts } = await extractWithFacts({ url }, scope)
+    const reversed = await reverseGenerate(extracted.model, {
+      project: projectOf(source),
+      existing: new Map(),
+      newId: () => randomUUID(),
+      schemaPath,
+      parse: parser(),
+      executeFacts: facts,
+      marker,
+    })
+    expectRefusals(reversed.diagnostics, [
+      { code: "introspect.simetra-managed", ...simetraManaged(source) },
+    ])
+    expect(reversed.changes).toEqual([])
+    expect([...reversed.files.keys()]).toEqual([])
+  })
+  for (const member of fateMembers(source))
+    note(observed.refused, member, fixture)
+}
+
+/**
+ * Прийом з нуля бази без видів, розгорнутої застосуванням: межа моделі з
+ * `simetra`, а об'єкти стану застосування з витягу прибирає те саме правило,
+ * що й звірка плану (`applyStateOwnership`): їх веде раннер, а не тека.
+ */
+async function adoptedKindless(
+  source: CompiledModel,
+  url: string
+): Promise<{
+  catalog: CatalogModel
+  reversed: Awaited<ReturnType<typeof reverseGenerate>>
+}> {
+  const marker = await appliedMarker(url)
+  const { scope } = await engineScope(source)
+  const { extracted, facts } = await extractWithFacts({ url }, scope)
+  const { owns } = applyStateOwnership(source)
+  const catalog: CatalogModel = {
+    ...extracted.model,
+    tables: extracted.model.tables.filter(
+      (t) => !owns(`table:${t.schema}.${t.name}`)
+    ),
+    units: extracted.model.units.filter((u) => !owns(u.identity)),
+  }
+  const reversed = await reverseGenerate(catalog, {
+    project: projectOf(source),
+    existing: new Map(),
+    newId: () => randomUUID(),
+    schemaPath,
+    parse: parser(),
+    executeFacts: facts,
+    marker,
+  })
+  return { catalog, reversed }
+}
+
+const tableKey = (t: { schema: string; name: string }) =>
+  `${t.schema}.${t.name}`
+const unitKey = (u: { class: string; identity: string }) =>
+  `${u.class}|${u.identity}`
+const grantAtomsOf = (units: readonly { class: string; identity: string }[]) =>
+  new Set(
+    units
+      .filter((u) => u.class === "grant")
+      .flatMap((u) => grantAtoms(u.identity))
+  )
+
+/** Об'єкти гранту без підпису: `function:simetra.touch`. */
+const grantTargets = (identity: string) =>
+  grantAtoms(identity).map((atom) => {
+    const [, cls, object] = atom.split("|")
+    return `${cls}:${object!.split("(")[0]}`
+  })
+
+/**
+ * Ідентичності стану застосування в фікстурі без видів, ручним списком
+ * (ключ `клас|ідентичність`), а не з `applyStateOwnership`: очікуваний бік
+ * не залежить від предиката, який перевіряє. Таблиць стану в джерелі такої
+ * фікстури немає.
+ */
+const KINDLESS_APPLY_STATE: ReadonlySet<string> = new Set([
+  "grant|grant:grant:schema:simetra:simetra_signal_consumer:usage",
+  "grant|grant:revoke:sequence:simetra.row_version:public:all",
+  "grant|grant:revoke:sequence:simetra.row_version:simetra_anon:all",
+  "grant|grant:revoke:sequence:simetra.row_version:simetra_user:all",
+  "sequence|sequence:simetra.row_version",
+])
+
+/**
+ * Очікувана доля одиниці фікстури без видів — лише з літералів
+ * (`adoption-fate-literal.ts`) і установки провайдера, ніколи з запису:
+ * установка й генератори долі `platform` — `derived`; спільні об'єкти
+ * платформи в такій фікстурі не з'являються (їх спостерігає шлях 1 і
+ * `mechanicsLoss`);
+ * дослівний SQL і таблиці `CustomTable` — `files`; похідні гранти — ручна
+ * таблиця; стан застосування — `applyState`; решта — `kindBound`, якої
+ * в базі без видів бути не може, тож вона червоніє як нова розбіжність.
+ */
+async function expectedFates(
+  source: CompiledModel
+): Promise<Record<string, string>> {
+  const install = await platformInstall(source.project.database.provider)
+  const installUnits = new Set(install.units.map(unitKey))
+  const installTables = new Set(install.tables.map(tableKey))
+  const shared = (u: SqlUnit) =>
+    u.class === "grant"
+      ? grantTargets(u.identity).every((o) =>
+          SHARED_PLATFORM_OBJECTS.includes(o)
+        )
+      : SHARED_PLATFORM_OBJECTS.includes(`${u.class}:${u.schema}.${u.name}`)
+  const custom = new Set(
+    source.objects.filter((o) => o.kind === "CustomTable").map((o) => o.id)
+  )
+  return Object.fromEntries([
+    ...source.sqlUnits.map((u) => {
+      const fate: string = KINDLESS_APPLY_STATE.has(unitKey(u))
+        ? "applyState"
+        : u.file !== undefined
+          ? "files"
+          : (DERIVED_GRANTS[u.identity] ??
+            (installUnits.has(unitKey(u)) ||
+            PLATFORM_GENERATORS.includes(u.generator ?? "") ||
+            shared(u)
+              ? "derived"
+              : "kindBound"))
+      return [unitKey(u), fate]
+    }),
+    ...source.physical.tables.map((t) => {
+      const key = tableKey(t)
+      const fate =
+        isObjectTable(t) && custom.has(t.origin.objectId)
+          ? "files"
+          : installTables.has(key)
+            ? "derived"
+            : "kindBound"
+      return [`table|${key}`, fate]
+    }),
+  ])
+}
+
+/**
+ * Спостережена доля кожної одиниці й таблиці джерела (Р-ДП-5): `files` —
+ * тека прийому має її дослівно; `derived` — вона є в прочитаному каталозі,
+ * її немає у файлах, і бажаний стан прийнятої теки її має. Гранти — атомами
+ * ідентичності; відкликання без власної одиниці є в каталозі як відсутність
+ * привілею, який воно відкликає; `dropped` — є в каталозі, але ні у файлах, ні
+ * в бажаному стані прийнятої теки. Об'єкти стану застосування
+ * витяг уже не має: їх названо тим самим правилом.
+ */
+
+/**
+ * Що тека прийому має понад джерело: дослівна одиниця, атом гранту чи
+ * таблиця, яким у джерелі не відповідає одиниця чи таблиця з очікуваною
+ * долею `files`. Без цього спостереження за одиницями джерела не бачило б
+ * зайвого дослівного SQL.
+ */
+function folderExtras(
+  source: CompiledModel,
+  expected: Readonly<Record<string, string>>,
+  files: ReadonlyMap<string, string>
+): string[] {
+  const read = readSqlUnits(
+    [...files]
+      .filter(([path]) => path.endsWith(".sql"))
+      .map(([file, text]) => ({
+        file,
+        text,
+        schema:
+          /^sql\/([^/]+)\//.exec(file)?.[1] ?? source.project.defaultSchema,
+      })),
+    parser(),
+    []
+  )
+  const verbatim = source.sqlUnits.filter(
+    (u) => expected[unitKey(u)] === "files"
+  )
+  const atoms = grantAtomsOf(verbatim)
+  return [
+    ...read.units
+      .filter((u) => u.class !== "grant")
+      .map(unitKey)
+      .filter((key) => expected[key] !== "files"),
+    ...[...grantAtomsOf(read.units)].filter((atom) => !atoms.has(atom)),
+    ...tableKeysOfFiles(files, source.project.defaultSchema)
+      .map((key) => `table|${key}`)
+      .filter((key) => expected[key] !== "files"),
+  ]
+}
+
+async function observedFates(
+  source: CompiledModel,
+  catalog: CatalogModel,
+  files: ReadonlyMap<string, string>
+): Promise<Record<string, string>> {
+  const adopted = await compile(new Map(files))
+  expect(errors(adopted.diagnostics)).toEqual([])
+  const desired = adopted.model!
+  const read = readSqlUnits(
+    [...files]
+      .filter(([path]) => path.endsWith(".sql"))
+      .map(([file, text]) => ({
+        file,
+        text,
+        schema:
+          /^sql\/([^/]+)\//.exec(file)?.[1] ?? source.project.defaultSchema,
+      })),
+    parser(),
+    []
+  )
+  expect(read.diagnostics).toEqual([])
+  const fileUnits = new Set(read.units.map(unitKey))
+  const fileAtoms = grantAtomsOf(read.units)
+  const fileTables = new Set(
+    tableKeysOfFiles(files, source.project.defaultSchema)
+  )
+  const catalogUnits = new Set(catalog.units.map(unitKey))
+  const catalogAtoms = grantAtomsOf(catalog.units)
+  const desiredUnits = new Set(desired.sqlUnits.map(unitKey))
+  const desiredAtoms = grantAtomsOf(desired.sqlUnits)
+  const desiredTables = new Set(desired.physical.tables.map(tableKey))
+  const catalogTables = new Set(catalog.tables.map(tableKey))
+  const { owns } = applyStateOwnership(source)
+  const fate = (inFiles: boolean, inCatalog: boolean, inDesired: boolean) =>
+    inFiles
+      ? "files"
+      : inCatalog && inDesired
+        ? "derived"
+        : inCatalog
+          ? "dropped"
+          : `not read (desired: ${inDesired})`
+  // Відкликання без власної одиниці каталог несе як відсутність привілею,
+  // який воно відкликає; бажаний стан теки — лише як одиницю. `PUBLIC` має
+  // типові привілеї на функції й типи (`acldefault`), а двигун читає лише
+  // відхилення від них: там відкликання — лише явний атом каталогу
+  const inCatalogAtom = (atom: string) => {
+    if (catalogAtoms.has(atom)) return true
+    const [action, cls, , role] = atom.split("|")
+    if (action !== "revoke") return false
+    if (role === "public" && PUBLIC_DEFAULT_CLASSES.has(cls!)) return false
+    return !catalogAtoms.has(`grant|${atom.slice("revoke|".length)}`)
+  }
+  return Object.fromEntries([
+    ...source.sqlUnits.map((u) => {
+      if (owns(u.identity)) return [unitKey(u), "applyState"]
+      if (u.class !== "grant")
+        return [
+          unitKey(u),
+          fate(
+            fileUnits.has(unitKey(u)),
+            catalogUnits.has(unitKey(u)),
+            desiredUnits.has(unitKey(u))
+          ),
+        ]
+      const atoms = grantAtoms(u.identity)
+      return [
+        unitKey(u),
+        fate(
+          atoms.every((a) => fileAtoms.has(a)),
+          atoms.every(inCatalogAtom),
+          atoms.every((a) => desiredAtoms.has(a))
+        ),
+      ]
+    }),
+    ...source.physical.tables.map((t) => {
+      const key = tableKey(t)
+      if (owns(`table:${key}`)) return [`table|${key}`, "applyState"]
+      return [
+        `table|${key}`,
+        fate(
+          fileTables.has(key),
+          catalogTables.has(key),
+          desiredTables.has(key)
+        ),
+      ]
+    }),
+  ])
+}
+
+/**
+ * Корпус прийому з нуля фікстур розгортання (Р-ДП-3, Р-ДП-6): кожна має
+ * види, розгортається застосуванням (marker є) і без теки дає точну помилку
+ * бази Simetra. Фікстура функції політики (лише `supabase`) видів не має:
+ * вона йде повним ланцюжком §9 чужої бази.
  */
 export function describeAdoptionFromScratch(): void {
-  describe("adoption from scratch: the deployment fixture corpus survives the round trip", () => {
-    for (const [name, fixture] of [...FIXTURES, ...POLICY_FUNCTION_FIXTURES]) {
+  describe("adoption from scratch: a deployed fixture with kinds is refused as Simetra-managed", () => {
+    for (const [name, fixture] of FIXTURES)
+      it(
+        name,
+        () => expectSimetraManaged(name, fixture(testProvider())),
+        300_000
+      )
+  })
+
+  // Порожній `describe` vitest вважає помилкою файлу
+  if (POLICY_FUNCTION_FIXTURES.length === 0) return
+  describe("adoption from scratch: a policy function survives the round trip", () => {
+    for (const [name, fixture] of POLICY_FUNCTION_FIXTURES) {
       it(name, async () => {
-        const refused = UNTIL_REGISTER_PROMOTION[name]
-        if (refused !== undefined) {
-          // до #170: промоція регістрів повертає вид; тоді — чиста adoption
-          await deployedRoundTrip(
-            fixture(testProvider()),
-            new Map(),
-            true,
-            restoreScopeKinds,
-            refused
-          )
-          return
-        }
         const { source, result } = await deployedRoundTrip(
-          fixture(testProvider()),
+          fixture(),
           new Map(),
-          true,
-          restoreScopeKinds
+          true
         )
         const model = result!.model
-        // Види 1С повертаються як `CustomTable` з тими самими фізичними іменами
+        // Таблиці повертаються як `CustomTable` з тими самими фізичними іменами
         expect(tableKeys(model)).toEqual(tableKeys(source))
         expect(
           kindsOf(model).filter(
             (kind) => kind !== "CustomTable" && kind !== "PgEnum"
           )
         ).toEqual([])
-        // Усі файли `.sql` повернутої теки, а не фільтр за шляхом: нормалізація
-        // не сховала платформної одиниці (зайва одиниця тут — хибне «чуже»)
+        // Усі файли `.sql` повернутої теки, а не фільтр за шляхом: понад
+        // джерело тека має лише коментар схеми `public` з пресета Supabase
+        // (таблиці фікстури стоять у `public`, тож схема в межі прийому)
         const verbatim = model.sqlUnits.filter((u) => u.file !== undefined)
-        const families = FOLDER_UNITS[name]
-        // Фікстура без запису — новий кейс корпусу: перелік пишуть явно
-        expect(families).toBeDefined()
         expect(verbatim.map((u) => u.identity).sort()).toEqual(
           [
             ...source.sqlUnits
               .filter((u) => u.file !== undefined)
               .map((u) => u.identity),
-            ...Object.values(families!).flat(),
+            "comment:schema:public",
           ].sort()
         )
         expect(
@@ -567,43 +705,122 @@ export function describeAdoptionFromScratch(): void {
             .filter((u) => u.schema === SIGNAL_OUTBOX.schema)
             .map((u) => u.identity)
         ).toEqual([])
-        if (name === POLICY_FUNCTION_FIXTURE) {
-          // Функція політики після прийому — знову форма: без декларації й
-          // дослівних грантів `EXECUTE`, а виведений грант ціль і тінь мають
-          // однаковий — роль політики-викликача
-          expect(
-            [...result!.files.keys()].filter((path) =>
-              path.endsWith(".functions.json")
+        // Функція політики після прийому — знову форма: без декларації й
+        // дослівних грантів `EXECUTE`, а виведений грант ціль і тінь мають
+        // однаковий — роль політики-викликача
+        expect(
+          [...result!.files.keys()].filter((path) =>
+            path.endsWith(".functions.json")
+          )
+        ).toEqual([])
+        expect(
+          verbatim
+            .filter(
+              (u) =>
+                u.class === "grant" &&
+                u.identity.includes("function:public.f()")
             )
-          ).toEqual([])
+            .map((u) => u.identity)
+        ).toEqual([])
+        expect(
+          model.sqlUnits
+            .filter(
+              (u) =>
+                u.generator === "functionExecute" && u.sql.startsWith("GRANT ")
+            )
+            .map((u) => u.sql)
+        ).toEqual([`GRANT EXECUTE ON FUNCTION public.f() TO ${USER};`])
+        for (const shape of [result!.target, result!.shadow])
           expect(
-            verbatim
-              .filter(
-                (u) =>
-                  u.class === "grant" &&
-                  u.identity.includes("function:public.f()")
-              )
-              .map((u) => u.identity)
-          ).toEqual([])
-          expect(
-            model.sqlUnits
-              .filter(
-                (u) =>
-                  u.generator === "functionExecute" &&
-                  u.sql.startsWith("GRANT ")
-              )
-              .map((u) => u.sql)
-          ).toEqual([`GRANT EXECUTE ON FUNCTION public.f() TO ${USER};`])
-          for (const shape of [result!.target, result!.shadow])
-            expect(
-              shape.acls
-                .find((a) => a.object === "f:public.f()")
-                ?.acl.map((item) => item.split("=")[0])
-                .filter((role) => role !== "" && role !== OWNER)
-                .sort()
-            ).toEqual([USER])
-        }
+            shape.acls
+              .find((a) => a.object === "f:public.f()")
+              ?.acl.map((item) => item.split("=")[0])
+              .filter((role) => role !== "" && role !== OWNER)
+              .sort()
+          ).toEqual([USER])
       })
     }
+  })
+}
+
+/**
+ * Оракул долі прийому (Р-ДП-5, И-ДП-4, И-ДП-6) на профілі `postgres`:
+ * фікстури бази Simetra з видами — точна помилка бази Simetra; фікстура без
+ * видів приймається, і доля кожної її одиниці дорівнює літералу; наприкінці —
+ * повнота спостережень цього прогону. Реєструється після
+ * `describeAdoptionFromScratch`: його фікстури теж спостереження повноти.
+ */
+export function describeAdoptionFate(): void {
+  describe("adoption fate: a Simetra database with kinds is refused as Simetra-managed", () => {
+    for (const [name, fixture] of SIMETRA_FOLDERS)
+      it(name, () => expectSimetraManaged(name, fixture()), 300_000)
+  })
+
+  describe("adoption fate: a Simetra database without kinds is adopted, and every unit has the literal's fate", () => {
+    it("a table and an invoker function", async () => {
+      const source = await compiledSource(await kindlessInvokerFolder())
+      const expected = await expectedFates(source)
+      await withAppliedTarget(source, async (url) => {
+        const { catalog, reversed } = await adoptedKindless(source, url)
+        expectRefusals(reversed.diagnostics, [])
+        expect(await observedFates(source, catalog, reversed.files)).toEqual(
+          expected
+        )
+        expect(folderExtras(source, expected, reversed.files)).toEqual([])
+      })
+      for (const u of source.sqlUnits) {
+        if (expected[unitKey(u)] !== "derived" || u.generator === undefined)
+          continue
+        note(observed.derived, `generator:${u.generator}`, "kindless")
+      }
+      for (const identity of Object.keys(DERIVED_GRANTS))
+        if (expected[`grant|${identity}`] !== undefined)
+          observed.grants.add(identity)
+    }, 300_000)
+
+    it("a definer function nobody may call keeps the caller refusal (#665)", async () => {
+      // Після застосування функція має `EXECUTE` для ролей API, хоч джерело
+      // їх відкликало (#665), тож прийом бачить викликачів, яких декларація
+      // не дозволяє: відмова класу ремонту, як до блоку
+      const source = await compiledSource(await kindlessDefinerFolder())
+      await withAppliedTarget(source, async (url) => {
+        const { reversed } = await adoptedKindless(source, url)
+        expectRefusals(reversed.diagnostics, [
+          {
+            code: "sql.definer-caller-unchecked",
+            schema: "app",
+            name: "definer_fn",
+          },
+        ])
+      })
+    }, 300_000)
+  })
+
+  describe("adoption fate: completeness of the corpus", () => {
+    it("every member of the fate record was observed by this run", () => {
+      // Домен — ключі запису; бік спостереження — з літерала
+      const members = [
+        ...Object.keys(GENERATOR_FATE).map((g) => ({
+          member: `generator:${g}`,
+          platform: PLATFORM_GENERATORS.includes(g),
+        })),
+        ...Object.keys(PLATFORM_FAMILY_FATE).map((f) => ({
+          member: `family:${f}`,
+          platform: PLATFORM_FAMILIES.includes(f),
+        })),
+      ]
+      expect(
+        members
+          .filter(({ member, platform }) =>
+            platform
+              ? !observed.derived.has(member)
+              : !observed.refused.has(member)
+          )
+          .map(({ member }) => member)
+      ).toEqual([])
+      expect([...observed.grants].sort()).toEqual(
+        Object.keys(DERIVED_GRANTS).sort()
+      )
+    })
   })
 }
