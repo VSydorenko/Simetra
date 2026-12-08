@@ -1,0 +1,214 @@
+# План К3 «Оболонка проведення» (#577)
+
+## 1. Заголовок
+
+- Статус: чернетка на приймання архітекторкою `m6-architect`. Гілка
+  `issue-577-k3-plan`; виконавця призначає архітекторка. Розвилку «мапінг
+  для `ctx.balances`» вирішила архітекторка 08.12 (Р-К3-6). На затвердження
+  при прийманні: Р-К3-2, Р-К3-4, Р-К3-8, Р-К3-12, Р-К3-16.
+- Якорі — `main` 6abe343e. К1 (#591), К2 (#659), К4 (#588), К5a (#660) і
+  запис долі #661 (#664) злито: позначок «після X» план не має. Бриф ще
+  називав К5a й #661 незлитими — застаріло.
+- Правила серії — бриф m6-common (тека briefs основного checkout, поза git;
+  читати першим). Строгість повна (ADR-0153): кожен DB-кейс червоніє від
+  названої мутації; мутацію виконавець робить руками на закоміченому дереві й
+  називає в звіті задачі.
+- Спільні ресурси: DB-рівень — лише `run-tests db --filter <файл>` (вільний
+  стек пулу); не більше 4 DB-важких сесій на машині; чужих стеків не
+  зупиняти, чужих об'єктів не чіпати. Об'єкти стека — run-tag-хелперами
+  (`packages/simetra/test/db/connection.ts`); тест прибирає за собою.
+- Лише CI: повні рівні `unit`, `db`, `db-supabase`, `e2e` (`ci: true` у
+  `.agents/kit.profile.json`). Жодна задача не закінчується повним локальним
+  прогоном. Профіль `supabase` заморожено (ADR-0117): нових
+  `*.supabase.db.test.ts` немає.
+- DB-фікстури, що не тестують нумерацію, — об'єкти з `autonumber: false`.
+- Сусідні зони не редагувати: T4 `src/data/**`, `src/ui/card` — m4-sk-architect;
+  designer `src/tools` — tooling-architect (Р-К3-17).
+
+## 2. Мета / Архітектура / Спека
+
+**Мета.** Документ проводиться й скасовується через `runCommand`: пакети
+`[post]`, `[unpost]`, `[create, post]`, `[update, post]` і `[unpost,
+markDeletion]`. Рухи пише привілейований шлях, обмежений документом. Події
+`posting` і `undoPosting` читають залишки зачеплених ключів під замками й
+відмовляють `ctx.reject` зі `shortage`. Інваріант «рухи ⇒ проведена шапка» і
+незмінність проведеного тримає база для будь-якого автора запису.
+
+**Архітектура.** Три шари, кожен на наявному механізмі:
+
+- **Схема** (T0 реєстр видів, T1 стадія 3): `UNIQUE (id, posted)` шапки,
+  колонки `recorder_posted` і `rec_<мітка>` з відкладеним FK на таблицях рухів
+  (`addRegisterKeys`, `packages/simetra/src/compiler/stages/model.ts`),
+  стандартні `postedAt`/`postedBy` (`authorColumns` — зразок,
+  `packages/simetra/src/model/kinds/standard.ts`), ефекти дій `post`/`unpost`
+  (`postAction`, `packages/simetra/src/model/kinds/actions.ts`), сім'я
+  тригерів `posted` у реєстрі `platformTriggers`
+  (`packages/simetra/src/compiler/platform-triggers.ts`).
+- **Ядра й привілейований шлях** (T1): ядра `post`, `unpost`, `lock`, `reopen`
+  — у генераторі `catalogCommand` на частинах `coreParts`
+  (`packages/simetra/src/compiler/catalog-command/units.ts`); функції рухів і
+  читання для контролю — новий генератор `posting` у формі `definerTrigger`
+  (`packages/simetra/src/compiler/rights/definer.ts`), як тригер ієрархії
+  (`buildHierarchyUnits`, `packages/simetra/src/compiler/hierarchy-units.ts`).
+  Попередні замки рендерить той самий будівник, що й тригер підсумків К4
+  (`upsert`, `transitionRows`, `packages/simetra/src/compiler/totals-units.ts`).
+- **Рантайм** (T0 дріт, T3): нові варіанти `operationSchema`
+  (`packages/simetra/src/model/runtime/operation.ts`), версія в пакеті й фази
+  замка й повторного відкриття в `runPhase`
+  (`packages/simetra/src/server/phase.ts`), події в `ObjectModule`
+  (`packages/simetra/src/model/runtime/module.ts`), `ctx.balances` і `ctx.reject`
+  у `callHook` (`packages/simetra/src/server/hook-context.ts`), мапінг у
+  `mapDatabaseError` (`packages/simetra/src/server/errors.ts`).
+
+**Спека.** `docs/superpowers/specs/2026-12-05-p4-c-posting-design.md` §3
+(рядок К3), §4; `docs/superpowers/specs/2026-12-05-p4-c-document-design.md`
+§5.2–§5.9, §5.11 (рядки К3), §6; `docs/superpowers/specs/2026-12-05-p4-c-registers-design.md`
+§5.1 (тригер підсумків, зачеплені ключі, порядок), §5.2 (`<reg>_balance`),
+§5.3 (запис регістра — частина К3); ADR-0154, ADR-0155, ADR-0157; спека П4
+§6.4–§6.10; спека прав §5.3.
+
+## 3. Глобальні обмеження
+
+- Ізоляція — лише `READ COMMITTED` (`BEGIN` у
+  `packages/simetra/src/server/transaction.ts`); `SERIALIZABLE` відхилено
+  (ADR-0154, примітка в задачі 0).
+- Одна точка запису — `runCommand`. Жодного другого шляху з T3 у базу.
+- Кожна гілка за видом читає реєстр видів чи факти контракту; назву виду в
+  генераторах не порівнювати (AGENTS.md).
+- Без шару сумісності (принцип 5): залишки оболонки ADR-0017 у
+  `PostingContract` (`post`, `unpost`, `immutability` з міткою `immutable`,
+  `packages/simetra/src/compiler/contracts.ts`) замінюються формою К3 в тій
+  самій зміні; `ctx.reject(code, path)` замінюється формою спеки.
+- Генерований SQL перевіряють тести генератора й DB-тести, не застосування
+  до живої бази агентом.
+- Наявні тести лишаються зеленими; знімки компілятора, що змінюються від
+  нових колонок і функцій, оновлюються в задачі, що їх змінила, з поясненням.
+
+## 4. Рішення
+
+| # | Рішення | Правка спеки |
+| --- | --- | --- |
+| Р-К3-1 | **Три частини послідовно: А → Б → В** (§7). Кожна лишає `main` зеленим; зливаються окремими PR з `Refs #577`. | немає |
+| Р-К3-2 | **Слот попередніх замків — у `<doc>_post_movements`, після замка шапки й до видалення рухів.** Одна загальна черговість замків ключів: регістри документа за іменем таблиці рухів; у кожному — рядки `<reg>_turnovers_month` за `(ключ, місяць)`, потім `<reg>_totals` за ключем, кожні відсортовані. Слот бере саме цю черговість для множини «ключі наявних рухів `p_id`» ∪ «ключі нових рядків»: upsert з нульовою дельтою, відрендерений тим самим будівником К4, що й кроки 2–3 тригера підсумків (той самий вираз місяця, арбітр і `ORDER BY`). Нової SQL-функції й другого автора підсумків немає. Тригер у `DELETE` і `INSERT` далі лише знову чіпає вже замкнені рядки; крок 4 тригера прибирає нульові. Регістр без `totals` (оборотний) — лише `turnovers_month`; регістр без похідних таблиць (підпорядкований регістр відомостей) — нічого. `unpost` слоту не має: один `DELETE` на регістр у тому самому порядку вже відповідає черговості. Оператор рядків з одним оператором (імпорт власника) бере ту саму черговість, тож циклу немає; кілька операторів власника — його відповідальність (повтор `40P01`). Оголошені префікси М10 (#652) стануть перед повними ключами в тому самому слоті — у К3 лише місце в спеці. | Документ §5.4 (кроки), §5.6; Регістри §5.1 «Порядок» |
+| Р-К3-3 | **Запит рухів виконується один раз на `post`.** Його рядки матеріалізує змінна plpgsql (масив рядків); і множина ключів слоту, і `INSERT` читають її. Тимчасової таблиці немає (`search_path = ''`). Друге виконання під `READ COMMITTED` могло б дати ключ поза замкненими. Одне виконання безпечне саме тому, що запит рухів не читає регістрів (Р-К3-4): інакше множина ключів залежала б від залишків, які слот іще не замкнув. | Документ §5.4 |
+| Р-К3-4 | **Помилка компілятора `posting.movements-reads-register`** на стадії перевірки запитів рухів (`checkMovementQueries`, `packages/simetra/src/compiler/stages/links.ts`): запит читає таблицю рухів, `_totals` чи `_turnovers_month` будь-якого регістра накопичення або кличе функцію віртуальної таблиці. Замикання — по `queryTree` (`unitRelations`, `unitCalls`, `packages/simetra/src/compiler/sql/dependencies.ts`) і транзитивно через подання й SQL-функції застосунку, тіла яких знає модель. Залишок — відоме обмеження в спеці: функції поза моделлю й динамічний SQL (`EXECUTE`) у функціях застосунку компілятор не бачить. Джерело-конструктор регістрів не читає. Знімається в М10 (#652). | Документ §5.4 «Межі шляху»; П2 §7 (перелік помилок); промоція §10 (рядок порядку перепроведення) |
+| Р-К3-5 | **Сім'я тригерів `posted` — одна:** правило стану (`AFTER … FOR EACH ROW`, `SECURITY DEFINER`, `search_path = ''`) на шапці й таблицях ТЧ документа і `BEFORE TRUNCATE` на шапці, ТЧ і кожній таблиці рухів з колонками реєстратора (регістр накопичення й підпорядкований регістр відомостей). Форма `TRUNCATE` — як `addTruncate` (`packages/simetra/src/compiler/rights/guard-units.ts`). Генератор — новий `posting`. Список «колонки механіки й копії носіїв», які можуть змінитися на проведеному рядку, обчислює компілятор з реєстру видів і контракту носіїв (`packages/simetra/src/compiler/copy-columns.ts`), не перелічує вручну. | немає (Документ §5.7) |
+| Р-К3-6 | **Запис регістра в серверному каталозі рантайму — частина К3** (рішення архітекторки 08.12, варіант Б). Розділ `registers` каталогу рантайму отримує запис регістра лише з полями, які споживає К3: id, логічне ім'я, функція `balance`, колонки результату (логічне ім'я, фізичне, тип) і `key` = `VirtualTableContract.key`. Запис є лише за фактами контракту «є `balance` + є `keyCode`», не за видом регістра. Запис документа посилається на регістри через `registerMovements`: на кожен регістр — id і функція `<doc>_<reg>_balance_check`, коли запис регістра є; це входить у `kernelHash` документа. К5b додає свої поля до того самого запису адитивно. Клієнтський каталог К3 не змінює. | П4-C §4; Документ §5.5; Регістри §5.3 (запис регістра: частина К3, частина К5b) |
+| Р-К3-7 | **Читання для контролю** `<doc>_<reg>_balance_check(p_id, p_moment, p_at)`: `p_moment` `document` → `<reg>_balance(<date шапки>, <мітка>, p_id, true)`; `current` → `p_at` = `NULL`; `date` → `(p_at, NULL, NULL)`. Звуження — дві умови разом: носій скоупу = носій документа (прочитаний за `p_id`) і `<keyCode>(b.<key…>) = ANY(<коди>)`, де коди — значення `simetra.touched_keys` за ключем `<registerId>:<мітка>:<p_id>`. Функція відмовляє поза `READ COMMITTED` (перевірка — як у `hierarchyBody`): під знімком транзакції читання не бачило б закоміченого до замка. Рядки — у колонках і формі ключа віртуальної таблиці. | Документ §5.5 |
+| Р-К3-8 | **`shortage = { register, resource, key }`**: `key` — `{ <логічне ім'я колонки ключа віртуальної таблиці>: значення }` замість `dimensions` (r12, акаунтний регістр М11). `ctx.reject(code, { path?, shortage? })` замінює `reject(code, path?)` без шару сумісності. До К5b `shortage` лише в процесі. | Документ §5.5 |
+| Р-К3-9 | **Версія в пакеті — у межах одного `run`.** T3 перевіряє правило статично в `prepareInput` до бази: операція без `expectedVersion` мусить мати попередню операцію пакета над тим самим ключем (`create` з цим `id` теж рахується). Ефективна версія — з результату попередньої фази над ключем (замок, повторне відкриття, `save`, `post`, `unpost`) — пишеться в підготовлену операцію до `checkTabularRows`. `ctx.run` — окремий `run`: його операція несе версію сама. `checkTabularRows` без версії відмовляє `command.invalid`, а не пропускає. | Документ §5.3 (уточнення про `ctx.run`) |
+| Р-К3-10 | **Фаза замка й повторного відкриття — у T3**, за полями каталогу `operations.update.lock` і `operations.unpost.reopen`. Порядок для `update` документа: контекст `update` + `<doc>_lock` → якщо рядок проведений і далі в пакеті немає `post` того самого ключа — `reopen-without-post` до повторного відкриття; інакше контекст `unpost` + `<doc>_reopen` → `beforeWrite` → `save` з ефективною версією. Кожен контекст іде наявним `contextOf` (налаштування `simetra.number_prefix` скидається в тому самому операторі). | немає |
+| Р-К3-11 | **Перемикання контексту в SQL T1 К3 не додає** (за принципом #668): привілейовані функції контекст лише перевіряють, перемикає його T3 через `contextOf`. Помічник #668 не потрібен. | немає |
+| Р-К3-12 | **`rec_<мітка>` — чиста функція `kindLabel`**: ім'я колонки, FK, часткового індексу й `CHECK` виводить алгоритм імен з мітки (мітка — `ASSIGNED_ONCE`), без суфікса-лічильника. Збіг з наявною колонкою таблиці рухів — помилка компілятора, не перейменування. Вираз генерованої колонки, предикат часткового індексу й `CHECK` у знімку — канонічний друк, який дає витяг каталогу designer (як вираз індексу коду К4). Корпус round-trip отримує таблицю рухів з цими об'єктами. | немає |
+| Р-К3-13 | **Доля прийому** (#661, запис `GENERATOR_FATE`, `packages/simetra/src/compiler/adoption-fate.ts`): ядра `post`/`unpost`/`lock`/`reopen` — наявний генератор `catalogCommand` (`kindBound`); новий генератор `posting` (функції рухів, читання для контролю, сім'я `posted`) — `kindBound`; сім'я `posted` у `PLATFORM_FAMILY_FATE` — `kindBound`. `UNIQUE (id, posted)`, `recorder_posted`, `rec_<мітка>`, FK і індекс — колонки й обмеження канонічних таблиць стадії 3, не одиниці генератора: їхня доля — доля таблиці виду (`kindBound`, відмова `introspect.simetra-managed`). Літерал корпусу designer і тест повноти оновлюються. | немає |
+| Р-К3-14 | **`postedBy` пише ядро `post`** значенням тієї самої функції актора, що й тригер автора (`simetra.current_user_id()`, `packages/simetra/src/compiler/author-units.ts`); `postedAt` — `now()`. Без довідника користувачів колонки `postedBy` немає, ефекти дій її не називають. | немає |
+| Р-К3-15 | **Фікстури.** `registersK4` (`packages/simetra/src/compiler/__tests__/fixtures/registers-k4.ts`) отримує `registerMovements` і блоки рухів для `Sale` і `Payout`: інакше нова помилка `posting.recorder-movements-undeclared` ламає К4 і К5a. DB-кейси К3 — на новій фікстурі К3 поверх фікстури прав документа К2 (`document-command.db.test.ts`): документ з ТЧ і обов'язковим при проведенні реквізитом ТЧ, регістр залишків, оборотний регістр, підпорядкований регістр відомостей, довідник користувачів, ролі з `update` без `unpost`, документ — корінь свого виду скоупу. | немає |
+| Р-К3-16 | **Рання відмова й `23503` на `COMMIT`.** Запис документа несе імена FK реєстратора в `operations.post.recorderForeignKeys`; T3 мапить `23503` з таким іменем у `command.invalid` `reopen-without-post` з `object` документа — і на `COMMIT`, і всередині фази. Нові пари ядра (`not-posted`, `deletion-marked`) — у `COMMAND_CORE_ERRORS` (`packages/simetra/src/model/runtime/core.ts`) поряд з `posted`. | немає |
+| Р-К3-17 | **Каталог агента.** `OPERATION_VERBS` (`packages/simetra/src/server/agent/verbs.ts`): `post`, `unpost` → `"write"` без питання (правило серії). Опис інструмента даних designer (`packages/designer/src/tools/data-tools.ts`, «update, markDeletion and delete need expectedVersion») стане неточним — К3 його не редагує; рядок для tooling-architect іде через архітекторку разом з остаточною формою привілейованого шляху. | немає |
+
+## 5. Інтерфейси
+
+| Інтерфейс | Бере / дає | Форма |
+| --- | --- | --- |
+| `<doc>_save`, `<doc>_mark_deletion`, `contextOf` з префіксом | бере з К2 | наявні |
+| тригер підсумків, `simetra.touched_keys`, будівник upsert (`upsert`, `transitionRows`), функція коду ключа | бере з К4 | `totals-units.ts`; К3 виносить спільний рендер слоту поруч, не копіює |
+| `<reg>_balance(p_at, p_recorder_type, p_recorder_id, p_inclusive)`, `VirtualTableContract.key`, `RegisterContract.keyCode` | бере з К5a | `packages/simetra/src/compiler/contracts.ts` |
+| `GENERATOR_FATE`, `PLATFORM_FAMILY_FATE`, літерал корпусу | бере з #661 | доповнює записами Р-К3-13 |
+| операції `post`, `unpost` (кінець `operationSchema`, `OBJECT_OPERATIONS`, `OPERATION_EVENTS`); `expectedVersion?` у `update`, `markDeletion`, `post`, `unpost` і конверті | дає К6, К7 | К7 дописує `customAction` після `unpost` і бере правило версії в пакеті як є |
+| `operations.post`, `operations.unpost`, `operations.update.lock`, `operations.unpost.reopen`, `operations.post.recorderForeignKeys` | дає К6 | запис документа каталогу рантайму |
+| розділ `registers` каталогу рантайму (частина К3 за Р-К3-6) | дає К5b | К5b додає поля адитивно |
+| `<doc>_post_movements`, `<doc>_unpost_movements` | дає К5b | К5b додає виклик сигналу `invalidate` у ці функції |
+| ключі модуля `posting`, `undoPosting`; `ctx.balances`; `ctx.reject(code, { path?, shortage? })` | дає застосунку, К6 | `module.ts`, `hook-context.ts` |
+| `OPERATION_VERBS` `post`/`unpost`; остаточна форма привілейованого шляху | дає tooling-architect (F2 #388) | через архітекторку |
+
+## 6. Інваріанти безпеки
+
+Повний перелік DB-кейсів з мутаціями — Документ §5.11, рядки К3-1…К3-42
+(ідентифікатори й нові рядки К3-39…К3-42 вносить задача 0). Тут — інваріанти,
+що тримають межу довіри, з кейсом-доказом.
+
+| # | Інваріант | Кейс | Мутація |
+| --- | --- | --- | --- |
+| І1 | Привілейовані функції пишуть, видаляють і читають лише в межах документа `p_id`; скоуп руху — скоуп документа | К3-1, К3-2, К3-14 | прибрати `recorder_id = p_id` з `DELETE`; брати скоуп з рядка запиту; прибрати звуження |
+| І2 | Вхід у привілейований шлях — лише під контекстом своєї дії з коренем `p_id` і з повторним судом права над рядком | К3-3, К3-17, К3-33 | прибрати повторну перевірку права; прибрати перевірку контексту; судити `post` у фазі `unpost` |
+| І3 | Читання для контролю не виходить за носій документа: код ключа чужого скоупу під тим самим реєстратором (прямий рух власника) не читається | К3-40 | прибрати умову носія, лишивши звуження кодами |
+| І4 | Читання для контролю — лише під `READ COMMITTED` і в тій самій транзакції, без походу до клієнта між замком і `COMMIT` | К3-41, К3-42; unit T3 «`BEGIN` — `READ COMMITTED`» | прибрати перевірку ізоляції; читати окремим з'єднанням; `SERIALIZABLE` у `BEGIN` |
+| І5 | Рухи реєстратора ⇒ шапка є й проведена — для будь-якого автора запису, на `COMMIT` | К3-24, К3-25, К3-27, К3-28 | прибрати FK; FK `NOT DEFERRABLE`; FK лише на `(id)`; FK лише на регістрах накопичення |
+| І6 | Проведений документ незмінний для будь-якого автора; `posted` змінюють лише `post`/`unpost` під своїм контекстом | К3-5, К3-7, К3-11, К3-12, К3-30…К3-32 | прибрати правило стану чи гілку «без контексту»; правило в `BEFORE`; дати `update` перехід `posted` |
+| І7 | Зміна проведеного вимагає права `unpost` | К3-35 | судити право `unpost` у фазі замка |
+| І8 | Функції шляху не мають `EXECUTE` у `PUBLIC`, ролей запиту й `authenticated` | К3-38 | прибрати `REVOKE … FROM PUBLIC` |
+| І9 | Підсумки = сума рухів після паралельних проведень; перепроведення з переставленими ключами не дає `40P01` | К3-36, К3-39 | upsert без сортування; прибрати слот попередніх замків |
+| І10 | Префікс номера не перетікає між фазами | unit T3: оператор контексту фаз замка, повторного відкриття, `post`, `unpost` і читання для контролю ставить `simetra.number_prefix` = `''` | передати префікс чернетки в контекст фази `post` |
+
+## 7. Частини
+
+| Частина | Зміст | Готово, коли | Після |
+| --- | --- | --- | --- |
+| **А. Схема й незмінність** | Р-К3-5, -12, -13 (сім'я `posted`), -14 (колонки), -15 (`registersK4`); `UNIQUE (id, posted)`, `recorder_posted`, `rec_<мітка>`, FK, `CHECK`; `postedAt`/`postedBy`; ефекти й виключення з `"all"`; помилки `posting.recorder-movements-undeclared`, `register.recorder-types-empty` | К3-5…К3-9, К3-11, К3-12 (тригер застосунку), К3-25…К3-27, К3-29…К3-32 зелені з мутаціями; `pnpm metadata:check` зелений; тести К4 і К5a зелені | 0 |
+| **Б. Ядра й привілейований шлях** | Р-К3-2, -3, -4, -6 (компілятор), -7, -13 (`posting`), -16 (пари); ядра `post`, `unpost`, `lock`, `reopen`; функції рухів; читання для контролю; поля каталогу | К3-1…К3-4, К3-10, К3-13, К3-14, К3-17, К3-19, К3-24, К3-28, К3-33, К3-36…К3-41 зелені з мутаціями; unit T1 генераторів зелений | А |
+| **В. Рантайм** | Р-К3-8…К3-10, -16 (мапінг), -17; дріт, конверт, версія в пакеті, фази замка й повторного відкриття, події, `ctx.balances`, `shortage` | К3-12 (`ctx.run`), К3-15, К3-16, К3-18, К3-20…К3-23, К3-34, К3-35, К3-42 зелені з мутаціями; unit T3 зелений; #577 «Done when» виконано | Б |
+
+## 8. Задачі
+
+| # | Задача | Файли | Готово, коли | Після | Перевірка |
+| --- | --- | --- | --- | --- | --- |
+| 0 | Якорі й правки спек | план; спеки й ADR з колонки «Правка спеки» §4 | `orient --plan` і `doc anchors` без зламаних якорів; правки одним комітом (§9); `doc lint` чистий | — | `doc anchors && doc lint` |
+| А1 | Факти реєстру видів | `model/kinds/document.ts`, `standard.ts`, `actions.ts` | `postedAt`, `postedBy` у стандартних колонках документа (`postedBy` — `ref: "users"`, без умови `trackAuthor`); ефекти `post`/`unpost` з цими колонками; unit T0 зелений | 0 | `run-tests unit --filter kinds` |
+| А2 | Виключення колонок переходів з `"all"` | `compiler/rights/contracts.ts` | `expandAll` виключає колонки `effects.header` дій з переходом; unit: `update` з `"all"` не має `posted_at`, `posted_by_id` | А1 | `run-tests unit --filter rights` |
+| А3 | Помилки реєстратора | `compiler/stages/integrity.ts`, `compiler/messages.ts`, `compiler/diagnostics.ts` | `posting.recorder-movements-undeclared` і `register.recorder-types-empty` з unit-кейсами; повідомлення англійською | 0 | `run-tests unit --filter integrity` |
+| А4 | Міграція фікстур | `compiler/__tests__/fixtures/registers-k4.ts`, `kitchen-sink.ts`, `examples/reference/metadata` (за потреби) | усі фікстури компілюються без нових помилок; `pnpm metadata:check` зелений; `run-tests db --filter register-totals` і `--filter register-virtual-tables` зелені | А3 | `run-tests unit --changed`; DB-фільтри з колонки «Готово» |
+| А5 | Схема інваріанта реєстратора (Р-К3-12) | `compiler/stages/model.ts` (`addRegisterKeys`, `assignNames`), `compiler/movement-functions.ts` (колонки результату без нових) | `UNIQUE (id, posted)`; `recorder_posted`, `rec_<мітка>`, FK `DEFERRABLE INITIALLY DEFERRED`, частковий індекс; збіг імені — помилка; знімок у канонічному друку; кейс корпусу round-trip | А4 | `run-tests unit --filter model` і `--filter round-trip` |
+| А6 | Сім'я `posted` (Р-К3-5, -13) | `compiler/platform-triggers.ts`, `compiler/sql/units.ts`, `compiler/adoption-fate.ts`, новий модуль генератора `posting`, літерал корпусу designer | правило стану й `TRUNCATE`; запис долі й тест повноти зелені; `platform-triggers.test.ts` знає сім'ю | А5 | `run-tests unit --filter platform-triggers` і `--filter adoption-fate` |
+| А7 | DB-кейси частини А | новий `test/db/posting-schema.db.test.ts`, фікстура К3 (Р-К3-15) | кейси частини А §7 зелені; мутація кожного названа в звіті | А6 | `run-tests db --filter posting-schema` |
+| Б1 | Імена й контракт проведення | `compiler/contracts.ts` (`POSTING_LABELS`, `derivedFunctionLabels`, `PostingContract`), `catalog-command/contracts.ts` | зарезервовано `lock`, `reopen`, `post_movements`, `unpost_movements`, `<doc>_<reg>_balance_check`; `PostingContract` у формі К3 без полів ADR-0017 | А | `run-tests unit --filter contracts` |
+| Б2 | `posting.movements-reads-register` (Р-К3-4) | `compiler/stages/links.ts`, `compiler/sql/dependencies.ts`, `compiler/messages.ts` | unit: прямі таблиці трьох видів, функція віртуальної таблиці, подання й функція застосунку транзитивно — помилка; запит без регістрів — чисто | Б1 | `run-tests unit --filter links` |
+| Б3 | Ядра `post`, `unpost`, `lock`, `reopen` | `catalog-command/units.ts` | форма §5.4 спеки на `coreParts`; ТЧ `requiredOnPost.sections` у `post`; нові пари в `core.ts` (Р-К3-16); unit генератора | Б1 | `run-tests unit --filter catalog-command` |
+| Б4 | Функції рухів зі слотом (Р-К3-2, -3) | модуль генератора `posting`, `totals-units.ts` (спільний рендер слоту) | `<doc>_post_movements`, `<doc>_unpost_movements` у формі §5.4; слот рендерить будівник К4; unit генератора | Б3 | `run-tests unit --filter posting` |
+| Б5 | Читання для контролю й запис регістра (Р-К3-6, -7) | модуль `posting`, `compiler/runtime-catalog.ts`, `model/runtime/catalog.ts` | `<doc>_<reg>_balance_check`; розділ `registers` і посилання документа; `operations.post`/`unpost`, `update.lock`, `unpost.reopen`, `post.recorderForeignKeys`; `kernelHash`; згенеровані файли шаблону свіжі | Б4 | `run-tests unit --filter runtime-catalog` |
+| Б6 | DB-кейси частини Б | новий `test/db/posting-kernels.db.test.ts`, `posting-concurrency.db.test.ts` | кейси частини Б §7 зелені з мутаціями; К3-39 — на рівні функцій під `simetra_command` двома з'єднаннями з бар'єром (запит рухів фікстури чекає advisory-замка тесту), не через T3 (T3 повторює `40P01`) | Б5 | `run-tests db --filter posting-kernels` і `--filter posting-concurrency` |
+| В1 | Дріт | `model/runtime/operation.ts`, `envelope.ts`, `module.ts`, `server/agent/verbs.ts` | `post`, `unpost` у кінці; `expectedVersion?` за §5.2; `OPERATION_EVENTS` з `posting`/`undoPosting`; ключі модуля; unit T0 | Б | `run-tests unit --filter operation` |
+| В2 | Версія в пакеті й фази (Р-К3-9, -10) | `server/phase.ts`, `server/transaction.ts` | unit T3 §5.11: статична перевірка, ефективна версія до `checkTabularRows`, відмова без версії, фаза замка, повторне відкриття лише проведеного, рання відмова, І10, `BEGIN` — `READ COMMITTED` | В1 | `run-tests unit --filter phase` |
+| В3 | Події, `ctx.balances`, `ctx.reject` (Р-К3-8) | `server/hook-context.ts`, `server/phase.ts` | `ctx.balances` лише в `posting`/`undoPosting` (тип і рантайм); пара «контекст + виклик» після `ctx.run`; `shortage` у `command.rejected` у процесі | В2 | `run-tests unit --filter hooks` |
+| В4 | Мапінг помилок (Р-К3-16) | `server/errors.ts` | `not-posted`, `deletion-marked`, `posted`, `reopen-without-post` (і `23503` на `COMMIT`), `command.constraint` рядка ТЧ; unit T3 | В2 | `run-tests unit --filter errors` |
+| В5 | DB-кейси рантайму | новий `posting-runtime.db.test.ts` у `packages/designer/src/__tests__/` (поруч із `document-runtime.db.test.ts`) | кейси частини В §7 зелені з мутаціями | В3, В4 | `run-tests db --filter posting-runtime` |
+| В6 | Закриття | тіло #577 | «Done when» #577 звірено з §7; PR з `Refs #577` | В5 | `run-tests unit --changed` |
+
+Виконавцю: `orient --plan` перед кожною частиною. Наявні DB-тести документа
+(`document-command`, `document-runtime`) мусять лишитися зеленими після А і В.
+
+## 9. Задача 0
+
+Перевірити якорі (`orient --plan`, `doc anchors`) і внести правки одним
+комітом:
+
+- Документ §5.4: кроки `post_movements` — матеріалізація запиту, слот
+  попередніх замків (Р-К3-2, -3); «Межі шляху» — `posting.movements-reads-register`
+  з відомим обмеженням (Р-К3-4). §5.5: запис регістра й посилання документа
+  (Р-К3-6), звуження носієм і `READ COMMITTED` (Р-К3-7), `shortage.key` і
+  форма `ctx.reject` (Р-К3-8). §5.3: `ctx.run` — окремий `run` (Р-К3-9). §5.6:
+  слот попередніх замків і загальна черговість. §5.11: ідентифікатори
+  К3-1…К3-38 рядків К3 за порядком і нові К3-39 (два перепроведення з
+  переставленими ключами без `40P01`, бар'єр; мутація — без слоту), К3-40
+  (код чужого носія під тим самим реєстратором не читається; мутація — без
+  умови носія), К3-41 (`balance_check` під `REPEATABLE READ` — відмова;
+  мутація — без перевірки), К3-42 (`posting` бачить власні незакомічені рухи
+  тієї самої транзакції; мутація — читання іншим з'єднанням); unit T1
+  `posting.movements-reads-register`; unit T3 — І10 і ізоляція `BEGIN`.
+- Регістри §5.1 «Порядок» — слот і загальна черговість; §5.3 — запис
+  регістра: частина К3 і частина К5b.
+- П4-C §4 — рядок запису регістра (власник К3, К5b доповнює); П2 §7 — нова
+  помилка.
+- Промоція §10, рядок порядку перепроведення: до М10 запит рухів не читає
+  регістрів (помилка компілятора), тож порядок не важливий; з М10 (#652) —
+  послідовно в порядку моменту.
+- ADR-0154 — примітка: `SERIALIZABLE` відхилено (лавина `40001` на гарячих
+  ключах: писач того самого рядка `totals` отримує `40001` і без читання),
+  ізоляція — `READ COMMITTED`.
+
+## 10. Задачі власника
+
+Немає.
+
+## 11. Підсумок аудиту
+
+Заповнює авторка після аудиту.
