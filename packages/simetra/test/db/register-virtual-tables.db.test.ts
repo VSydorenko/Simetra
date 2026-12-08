@@ -6,6 +6,7 @@ import {
   unscopedRegistersK4,
 } from "../../src/compiler/__tests__/fixtures/registers-k4"
 import { withRollback } from "./connection"
+import { planNodes } from "./explain-plan"
 import { testProvider } from "./profile"
 import {
   type Row,
@@ -1058,6 +1059,64 @@ describe("register virtual tables: K-6 period bounds", () => {
           `${iso(from)}..${iso(to)}`
         ).toEqual(net === null ? [] : [qty(net)])
       }
+    })
+  })
+})
+
+// Ш-3 (спека «Регістри» §5.5, швидкодія): залишок по тенанту на момент читає
+// гілку оборотів покривним індексом `turnovers_month` (місяць в умові
+// індексу), а гілку хвоста — індексом рухів з `period` в умові. Тип скану не
+// фіксується: тест у транзакції без `VACUUM`, карта видимості порожня.
+describe("register virtual tables: Ш-3 the balance of one tenant at a moment", () => {
+  it("the turnovers branch reads the covering index by month, the tail reads the movements index by period", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      await client.query(
+        `INSERT INTO public.organization (id) SELECT gen_random_uuid() FROM generate_series(1, 100)`
+      )
+      // 100 тенантів по 50 ключів у п'ять місяців: без індексів тенанта
+      // читання скануло б усе.
+      await client.query(
+        `WITH o AS (SELECT id FROM public.organization),
+              s AS (INSERT INTO public.sale (org_id, date, posted) SELECT id, now(), true FROM o RETURNING id, org_id)
+         INSERT INTO public.stock (org_id, period, recorder_type, recorder_id, line_number, movement_type, label, qty)
+         SELECT s.org_id, make_timestamptz(2026, m, 15, 12, 0, 0, 'UTC'), 'sale', s.id, (m - 1) * 50 + g, 'Receipt', 'k' || g, 1
+           FROM s, generate_series(1, 50) g, generate_series(1, 5) m`
+      )
+      await client.query(
+        "ANALYZE public.stock, public.stock_totals, public.stock_turnovers_month"
+      )
+      const org = (
+        await client.query<{ id: string }>(
+          "SELECT id FROM public.organization LIMIT 1"
+        )
+      ).rows[0]!.id
+      // Покривний індекс Р-К5a-9 — єдиний індекс `turnovers_month` з INCLUDE.
+      const covering = (
+        await client.query<{ indexname: string }>(
+          `SELECT indexname FROM pg_indexes
+            WHERE schemaname = 'public' AND tablename = 'stock_turnovers_month'
+              AND indexdef LIKE '%INCLUDE%'`
+        )
+      ).rows.map((r) => r.indexname)
+      expect(covering).toHaveLength(1)
+      const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
+        `EXPLAIN (FORMAT JSON) SELECT * FROM public.stock_balance('2026-03-20T00:00:00Z'::timestamptz, NULL::text, NULL::uuid, false) WHERE org_id = $1`,
+        [org]
+      )
+      const nodes = planNodes(rows[0]!["QUERY PLAN"])
+      const arms = (relation: string) =>
+        nodes.filter((n) => n.relation === relation).flatMap((n) => n.arms)
+      expect(
+        arms("stock_turnovers_month").some(
+          (arm) => arm.index === covering[0] && arm.condition.includes("month")
+        ),
+        "turnovers_month"
+      ).toBe(true)
+      expect(
+        arms("stock").some((arm) => arm.condition.includes("period")),
+        "stock"
+      ).toBe(true)
     })
   })
 })
