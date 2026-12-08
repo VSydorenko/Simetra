@@ -88,7 +88,7 @@ ADR-0153): кожен DB-кейс червоніє від названої му�
 | нові причини помилок | тип T0 | К3 | К6 | Документ §5.9 |
 | тригер підсумків; множина зачеплених ключів `simetra.touched_keys` | тригер, налаштування | К4 | К3 (інваріант замків, читання для контролю) | Регістри §5.1 |
 | `<reg>_totals_recalculate`, `<reg>_totals_verify` | функції SQL | К4 | оператор, designer, DB-тести | Регістри §5.1 |
-| `<reg>_balance` з `p_inclusive`, `<reg>_balance_and_turnovers`, `<reg>_turnovers`; параметр `p_inclusive` у `VirtualTableContract` | функції SQL, тип T1 | К5a | К3 (читання для контролю), К6 | Регістри §5.2 |
+| `<reg>_balance` з `p_inclusive`, `<reg>_balance_and_turnovers`, `<reg>_turnovers`; параметр `p_inclusive` і колонки ключа `key` у `VirtualTableContract`; функція коду `keyCode` у `RegisterContract` | функції SQL, тип T1 | К5a | К3 (читання для контролю), К6 | Регістри §5.2 |
 | розділ `registers` каталогу рантайму; `shortage` у формі передачі | тип T0, файл | К5b | К6, П4-B | Регістри §5.3; Документ §5.5 |
 | форми читання регістра (`readQuerySchema`) | тип T0 | К5b | К6 | Регістри §5.3 |
 | сигнал `invalidate` регістра | outbox | К5b | К6 | Регістри §5.3 |

@@ -163,7 +163,7 @@ EXECUTE на функції запису. `authenticated`/`anon` — ролі AP
 | Елемент | Регістр залишків | Оборотний регістр |
 | --- | --- | --- |
 | рухи `<reg>` | PK `(recorder_type, recorder_id, line_number)`; індекси `(носій, виміри…, period, recorder_type, recorder_id)` і `(носій, period)` | так само |
-| `<reg>_turnovers_month` | `(носій, виміри…, month)` + на кожен ресурс пара `<r>_receipt`, `<r>_expense` (нетто — різниця; так «залишки й обороти за період» читаються з таблиці); `UNIQUE NULLS NOT DISTINCT` за ключем | `(носій, виміри…, month)` + ресурси `<r>` (нетто) |
+| `<reg>_turnovers_month` | `(носій, виміри…, month)` + на кожен ресурс пара `<r>_receipt`, `<r>_expense` (нетто — різниця; так «залишки й обороти за період» читаються з таблиці); `UNIQUE NULLS NOT DISTINCT` за ключем; індекс `(носій, month) INCLUDE (виміри, ресурси)` | `(носій, виміри…, month)` + ресурси `<r>` (нетто); той самий індекс |
 | `<reg>_totals` | `(носій, виміри…)` + ресурси; `UNIQUE NULLS NOT DISTINCT` | немає |
 | тригер підсумків | три тригери рівня оператора (`INSERT`, `UPDATE`, `DELETE` — PostgreSQL не дозволяє кількох подій з таблицями переходів) з однією функцією; оновлює обидві похідні таблиці й замикає рядок кожного зачепленого ключа, нульова дельта теж | оновлює `turnovers_month` |
 | `_totals_recalculate`, `_totals_verify` | обидві таблиці | `turnovers_month` |
@@ -184,12 +184,14 @@ IMMUTABLE і не залежать від поясу сесії (пряме `tim
 **Віртуальні таблиці** (контракт виду, функції `LANGUAGE sql STABLE`
 `SECURITY INVOKER` без опцій `SET`, що інлайняться; форма — [частина П4-C «Регістри»](2026-12-05-p4-c-registers-design.md) §5.2):
 
-- `balance(p_at, p_recorder_type, p_recorder_id, p_inclusive)` — сума
-  `turnovers_month` за місяці до місяця `p_at` плюс рухи поточного місяця з
+- `balance(p_at, p_recorder_type, p_recorder_id, p_inclusive)` — залишок
+  читається назад від `totals`: `totals` мінус `turnovers_month` місяців
+  після місяця `p_at` мінус активні рухи місяця `p_at` від межі
   `(period, recorder_type, recorder_id) < (p_at, …)` — строго, «до цього
   документа» (Р26, спека П2 §7), а з `p_inclusive` — `<=`, «включно з
   документом» (читання для контролю); без реєстратора — `period <= p_at`;
-  `p_at IS NULL` — поточні `totals`;
+  `p_at IS NULL` — поточні `totals`; форма й межа — [частина П4-C
+  «Регістри»](2026-12-05-p4-c-registers-design.md) §5.2;
 - `balance_and_turnovers(p_from, p_to)` — залишок на початок за формулою
   `balance`, обороти періоду — цілі місяці з таблиці плюс краї з рухів;
 - `turnovers(p_from, p_to)` — так само без залишків;
