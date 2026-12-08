@@ -569,7 +569,7 @@ describe("register virtual tables: Ш-1 the K3 path narrows by key code through 
       // 200 тенантів × 100 ключів × 12 місяців × 2 рухи (обсяг плану): без
       // індексу коду звуження читало б усе.
       await client.query(
-        `WITH s AS (INSERT INTO public.sale (org_id, date, posted) SELECT id, now(), true FROM public.organization RETURNING id, org_id)
+        `WITH s AS (INSERT INTO public.sale (id, org_id, date, posted) SELECT gen_random_uuid(), id, now(), true FROM public.organization RETURNING id, org_id)
          INSERT INTO public.stock (org_id, period, recorder_type, recorder_id, line_number, movement_type, label, at, blob, amount, tags, price, codes, qty)
          SELECT s.org_id, make_timestamptz(2026, m, 10 + 5 * h, 12, 0, 0, 'UTC'), 'sale', s.id, ((m - 1) * 2 + h) * 100 + g,
                 CASE WHEN h = 0 THEN 'Receipt' ELSE 'Expense' END, 'k' || g,

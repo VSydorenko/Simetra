@@ -719,7 +719,7 @@ describe("register virtual tables: Ш-3 the balance of one tenant at a moment", 
       // читання скануло б усе.
       await client.query(
         `WITH o AS (SELECT id FROM public.organization),
-              s AS (INSERT INTO public.sale (org_id, date, posted) SELECT id, now(), true FROM o RETURNING id, org_id)
+              s AS (INSERT INTO public.sale (id, org_id, date, posted) SELECT gen_random_uuid(), id, now(), true FROM o RETURNING id, org_id)
          INSERT INTO public.stock (org_id, period, recorder_type, recorder_id, line_number, movement_type, label, qty)
          SELECT s.org_id, make_timestamptz(2026, m, 15, 12, 0, 0, 'UTC'), 'sale', s.id, (m - 1) * 50 + g, 'Receipt', 'k' || g, 1
            FROM s, generate_series(1, 50) g, generate_series(1, 5) m`
