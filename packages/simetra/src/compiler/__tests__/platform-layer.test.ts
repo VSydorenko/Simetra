@@ -11,6 +11,7 @@ import {
   SIGNAL_OUTBOX,
   type IdentitySource,
 } from "simetra/model"
+import { CURRENT_PIN as CURRENT_PIN_CALL } from "../platform/names"
 import { buildPlatformUnits, platformSchemaGrants } from "../platform/units"
 import { hasEmptySearchPath, routineLanguage } from "../sql/closed-forms"
 import { loadSqlParser } from "../sql/parse"
@@ -101,6 +102,21 @@ const RICH_TEXT_UNITS = [
 
 const identities = (units: readonly SqlUnit[]) =>
   units.map((u) => u.identity).sort()
+
+const CURRENT_PIN = "function:simetra.current_pin()"
+
+/**
+ * Одиниці читача закріплення на `supabase` (Р-F1-2): він є лише в проєкті з
+ * видами скоупу — з «Користувачами» й без них.
+ */
+const PIN_UNITS = [
+  CURRENT_PIN,
+  "grant:grant:function:simetra.current_pin():anon:execute",
+  "grant:grant:function:simetra.current_pin():authenticated:execute",
+  "grant:grant:function:simetra.current_pin():service_role:execute",
+  `grant:grant:function:simetra.current_pin():${PLATFORM_ROLES.command}:execute`,
+  "grant:revoke:function:simetra.current_pin():public:execute",
+].sort()
 
 describe("platform layer", () => {
   it("no users catalog — no platform layer", async () => {
@@ -552,7 +568,9 @@ describe("platform layer without users", () => {
 
   const subjectFunction = (): SqlUnit => {
     const functions = layer(model).filter((u) => u.class === "function")
+    // Фікстура має вид скоупу `org`, тож шар несе й читач закріплення (Р-F1-2).
     expect(functions.map((u) => u.identity).sort()).toEqual([
+      CURRENT_PIN,
       CURRENT_USER,
       RICH_TEXT_IS_EMPTY,
     ])
@@ -620,6 +638,10 @@ describe("platform layer without users", () => {
       .map((u) => u.sql)
       .sort()
     expect(grants).toEqual([
+      "GRANT EXECUTE ON FUNCTION simetra.current_pin() TO anon;",
+      "GRANT EXECUTE ON FUNCTION simetra.current_pin() TO authenticated;",
+      "GRANT EXECUTE ON FUNCTION simetra.current_pin() TO service_role;",
+      `GRANT EXECUTE ON FUNCTION simetra.current_pin() TO ${PLATFORM_ROLES.command};`,
       "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO anon;",
       "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO authenticated;",
       "GRANT EXECUTE ON FUNCTION simetra.current_user_id() TO service_role;",
@@ -628,6 +650,7 @@ describe("platform layer without users", () => {
       "GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO authenticated;",
       "GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO service_role;",
       `GRANT EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) TO ${PLATFORM_ROLES.command};`,
+      "REVOKE EXECUTE ON FUNCTION simetra.current_pin() FROM PUBLIC;",
       "REVOKE EXECUTE ON FUNCTION simetra.current_user_id() FROM PUBLIC;",
       "REVOKE EXECUTE ON FUNCTION simetra.rich_text_is_empty(jsonb) FROM PUBLIC;",
     ])
@@ -675,9 +698,9 @@ describe("platform layer without users", () => {
       parse,
       PROVIDER_IDENTITY_SOURCES.supabase
     )
-    // Лишаються outbox сигналів і функція порожності `RichText` — вони не
-    // залежать від сесії.
-    expect(withoutMechanics(units)).toEqual([])
+    // Лишаються outbox сигналів, функція порожності `RichText` і читач
+    // закріплення виду скоупу `org` (Р-F1-2) — вони не залежать від сесії.
+    expect(identities(withoutMechanics(units))).toEqual(PIN_UNITS)
     // Проєкт без «Користувачів» і без джерела членства: ні функції сесії, ні
     // прав.
     const plain = await compileOk({
@@ -843,5 +866,103 @@ describe("platform layer: rich_text_is_empty", () => {
     expect(path.replace(literal!, "<class>")).toBe(
       'strict $.** ? ((@.type == "text" && @.text like_regex <class>))'
     )
+  })
+})
+
+/**
+ * Читач закріплення скоупу (Р-F1-2): одиниця проєкту шару платформи без
+ * власника-об'єкта, лише в проєкті з видами скоупу — незалежно від
+ * «Користувачів» і функції поточного користувача, бо обгортка дослівного виду
+ * існує й без неї. Відповідь на claims перевіряє DB-тест `scope-pin`; тут —
+ * де одиниці є і форма функції.
+ */
+describe("platform layer: current_pin", () => {
+  beforeAll(loadShapeParsers)
+
+  const rightsModel = async (files: ReadonlyMap<string, string>) => {
+    const result = await compileRights(files)
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    return result.model!
+  }
+  const mentionsPin = (model: CompiledModel) =>
+    model.sqlUnits.filter((u) => u.sql.includes("current_pin"))
+
+  it("is a project unit of the layer with scope kinds, with and without users", async () => {
+    const models = [
+      await rightsModel(withRoles()),
+      await rightsModel(adoptedSourcesDomain(withoutUsers())),
+    ]
+    expect(models.map((m) => m.contracts.users === undefined)).toEqual([
+      false,
+      true,
+    ])
+    for (const model of models) {
+      expect(model.project.scopeKinds.length).toBeGreaterThan(0)
+      const units = mentionsPin(model)
+      expect(identities(units)).toEqual(PIN_UNITS)
+      expect(unit(model, CURRENT_PIN).schema).toBe(PLATFORM_SCHEMA)
+      for (const u of units) {
+        expect(u).toMatchObject({
+          generator: "platformLayer",
+          module: model.project.name,
+        })
+        expect(u.ownerObjectId).toBeUndefined()
+        expect(u.file).toBeUndefined()
+      }
+    }
+  })
+
+  it("a project without scope kinds has no reader", async () => {
+    // И-F1-10 (unit): ні з «Користувачами», ні без них жодна одиниця не
+    // згадує читача — SQL такого проєкту той самий, що без F1.
+    for (const model of [
+      await compileOk({
+        "catalogs/Currency/Currency.meta.json": catalog("Currency"),
+      }),
+      await withUsers(),
+    ]) {
+      expect(model.project.scopeKinds).toEqual([])
+      expect(mentionsPin(model)).toEqual([])
+    }
+  })
+
+  it("is plpgsql STABLE SECURITY DEFINER with an empty search_path and refuses last", async () => {
+    const model = await rightsModel(withRoles())
+    const fn = unit(model, CURRENT_PIN)
+    expect(routineLanguage(fn.tree as never)).toBe("plpgsql")
+    expect(hasEmptySearchPath(fn.tree as never)).toBe(true)
+    const options = nodes(fn.tree, "DefElem") as {
+      defname: string
+      arg?: { String?: { sval?: string }; Boolean?: { boolval?: boolean } }
+    }[]
+    const option = (name: string) => options.find((o) => o.defname === name)
+    expect(option("volatility")?.arg?.String?.sval).toBe("stable")
+    expect(option("security")?.arg?.Boolean?.boolval).toBe(true)
+    expect(fn.sql).toContain("RETURNS uuid")
+    expect(fnArgs(fn.sql)).toBe("")
+    // Fail-closed: останній оператор автора — відмова, тож умова з `NULL` у
+    // будь-якій перевірці значення падає в неї, а не в «без закріплення».
+    // Кінцевий `RETURN` без значення дописує парсер plpgsql за `RAISE`.
+    const shape = bodyShape(fn.sql)
+    expect(
+      shape
+        .filter((s) => s.type !== "declare")
+        .map((s) => [s.type, s.depth, s.returns])
+    ).toEqual([
+      ["block", 0, undefined],
+      ["if", 1, undefined],
+      ["return", 2, { null: true }],
+      ["if", 1, undefined],
+      ["return", 2, undefined],
+      ["raise", 1, undefined],
+      ["return", 1, undefined],
+    ])
+    expect(fn.sql).toContain(
+      "RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'session.pin';"
+    )
+  })
+
+  it("the uncorrelated call for set and membership bodies", () => {
+    expect(CURRENT_PIN_CALL).toBe("(SELECT simetra.current_pin())")
   })
 })

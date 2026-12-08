@@ -29,7 +29,12 @@ import type { ParsedObject } from "../stages/files"
 import { kindLabelOf, sqlLiteral } from "../stages/model"
 import { IDENTITIES_TABLE } from "./identities"
 import { outboxUnits } from "./outbox"
-import { CURRENT_USER_FUNCTION, RICH_TEXT_IS_EMPTY_FUNCTION } from "./names"
+import {
+  CURRENT_PIN_FUNCTION,
+  CURRENT_USER_FUNCTION,
+  RICH_TEXT_IS_EMPTY_FUNCTION,
+  SCOPE_PIN_ERROR,
+} from "./names"
 
 /**
  * Призначення ролей, що кличуть функцію сесії: у політиці її виконує роль
@@ -87,7 +92,7 @@ export interface PlatformLayerInput {
   objects: readonly ParsedObject[]
   physical: PhysicalSnapshot
   contracts: Pick<Contracts, "users" | "membershipSources">
-  project: Pick<Project, "name" | "database">
+  project: Pick<Project, "name" | "database" | "scopeKinds">
 }
 
 /**
@@ -121,11 +126,18 @@ export function buildPlatformUnits(
   // від «Користувачів».
   const outbox = outboxUnits(input.project.name, provider, parse)
   const richText = richTextEmptinessUnits(input.project.name, provider, parse)
+  // Читач закріплення — лише з видами скоупу (Р-F1-2), але незалежно від
+  // «Користувачів» і функції сесії: обгортка дослівного виду кличе його й у
+  // проєкті без них.
+  const pin =
+    input.project.scopeKinds.length > 0
+      ? currentPinUnits(input.project.name, provider, parse)
+      : []
   if (users === undefined) {
     const subject = hasSessionUser(input.contracts, provider)
       ? subjectUserUnits(input.project.name, provider, parse, source)
       : []
-    return [...subject, ...richText, ...outbox].sort((a, b) =>
+    return [...subject, ...pin, ...richText, ...outbox].sort((a, b) =>
       compareStrings(a.identity, b.identity)
     )
   }
@@ -175,6 +187,7 @@ export function buildPlatformUnits(
     ]),
     ...triggers(source).map((sql) => unit(sql)),
     unit(kindLabelsView(input.objects, input.physical)),
+    ...pin,
     ...richText,
     ...outbox,
   ]
@@ -206,6 +219,63 @@ function subjectUserUnits(
       provider
     ).map(unit),
   ].sort((a, b) => compareStrings(a.identity, b.identity))
+}
+
+/**
+ * Читач закріплення і його `EXECUTE` тим самим ролям сесії, що й функція
+ * поточного користувача: його кличуть тіла множин і членства від ролі запиту
+ * й ролі команд. Одиниця проєкту без власника-об'єкта, як `rich_text_is_empty`:
+ * читач не залежить від «Користувачів».
+ */
+function currentPinUnits(
+  module: string,
+  provider: DatabaseProvider,
+  parse: SqlParser
+): SqlUnit[] {
+  const unit = (sql: string): SqlUnit => ({
+    ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
+    module,
+    generator: "platformLayer",
+  })
+  return [
+    unit(currentPinFunction()),
+    ...executeGrants(
+      `${qualified(CURRENT_PIN_FUNCTION)}()`,
+      SESSION_ROLES,
+      provider
+    ).map(unit),
+  ].sort((a, b) => compareStrings(a.identity, b.identity))
+}
+
+/**
+ * Читач закріплення (Р-F1-2): ключа `pin` у claims немає (чи claims немає
+ * взагалі) — `NULL`, закріплення немає. Значення — лише JSON-рядок формату
+ * uuid, тієї самої форми, що claim T0: приведення `::uuid` прийняло б і
+ * дужки, і форму без дефісів. Будь-що інше — відмова, а не `NULL`: `NULL`
+ * означав би «без закріплення» (fail-open). Відмова — останній оператор, тож
+ * перевірка, що дала `NULL`, теж падає в неї. Наявність ключа — через `?`, а
+ * не `->> 'pin' IS NULL`: JSON `null` інакше читався б як «ключа немає».
+ */
+function currentPinFunction(): string {
+  return plpgsqlFunction(
+    `${qualified(CURRENT_PIN_FUNCTION)}()`,
+    "uuid",
+    "STABLE",
+    [
+      "DECLARE",
+      `  v_claims jsonb := nullif(current_setting(${sqlLiteral(SESSION_CLAIMS_SETTING)}, true), '')::jsonb;`,
+      "BEGIN",
+      "  IF v_claims IS NULL OR NOT v_claims ? 'pin' THEN",
+      "    RETURN NULL;",
+      "  END IF;",
+      "  IF jsonb_typeof(v_claims -> 'pin') = 'string'",
+      `    AND (v_claims ->> 'pin') ~ ${sqlLiteral(UUID_PATTERN)} THEN`,
+      "    RETURN (v_claims ->> 'pin')::uuid;",
+      "  END IF;",
+      `  RAISE EXCEPTION USING ERRCODE = '${SCOPE_PIN_ERROR.errcode}', MESSAGE = '${SCOPE_PIN_ERROR.message}';`,
+      "END",
+    ]
+  )
 }
 
 /**

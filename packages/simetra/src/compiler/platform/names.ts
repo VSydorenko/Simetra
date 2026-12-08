@@ -1,4 +1,8 @@
-import { CURRENT_USER_FUNCTION_NAME, PLATFORM_SCHEMA } from "simetra/model"
+import {
+  CURRENT_USER_FUNCTION_NAME,
+  PLATFORM_SCHEMA,
+  quoteIdent,
+} from "simetra/model"
 import type { QualifiedName } from "../contracts"
 
 /**
@@ -11,6 +15,33 @@ export const CURRENT_USER_FUNCTION: QualifiedName = {
   schema: PLATFORM_SCHEMA,
   name: CURRENT_USER_FUNCTION_NAME,
 }
+
+/**
+ * Читач закріплення скоупу (Р-F1-2, П4-F §5.1): claim `pin` сесії як `uuid` чи
+ * `NULL`. Одне ім'я на генератор шару й виклики в тілах множин і членства.
+ */
+export const CURRENT_PIN_FUNCTION: QualifiedName = {
+  schema: PLATFORM_SCHEMA,
+  name: "current_pin",
+}
+
+/**
+ * Некорельований виклик читача для тіл множин і членства: підзапит без
+ * посилань на рядок Postgres обчислює раз на запит (`InitPlan`, спека прав
+ * §5.4), а не на кожен рядок.
+ */
+export const CURRENT_PIN = `(SELECT ${quoteIdent(CURRENT_PIN_FUNCTION.schema)}.${quoteIdent(CURRENT_PIN_FUNCTION.name)}())`
+
+/**
+ * Відмова читача на хибному значенні `pin` (Р-F1-2): `NULL` означав би «без
+ * закріплення» (fail-open). Свій `MESSAGE` під `22023`: T3 мапить `22023` лише
+ * з `command.invalid`, тож ця відмова — `command.internal`, як і належить
+ * дефекту сервера, що один ставить claims.
+ */
+export const SCOPE_PIN_ERROR = {
+  errcode: "22023",
+  message: "session.pin",
+} as const
 
 /**
  * Функції схеми платформи, які SQL застосунку може кликати (спека прав §5.3): лише
