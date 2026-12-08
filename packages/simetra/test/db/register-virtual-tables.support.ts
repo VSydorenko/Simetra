@@ -1,5 +1,8 @@
 import { expect } from "vitest"
 import type pg from "pg"
+import { attribute, document } from "../../src/compiler/__tests__/helpers"
+import { registersK4 } from "../../src/compiler/__tests__/fixtures/registers-k4"
+import { testProvider } from "./profile"
 import { type Row, insert } from "./register-totals.support"
 
 /**
@@ -23,6 +26,47 @@ export interface Shape {
   resources: Resource[]
   /** Регістр залишків: рух має вид (прихід чи витрата). */
   balance: boolean
+}
+
+const STOCK_KEY = ["org_id", "label", "at", "blob", "amount", "tags"]
+const QTY: Resource = { name: "qty", scale: 3 }
+
+/** `Stock` фікстури К4: один ресурс. */
+export const STOCK: Shape = {
+  table: "stock",
+  key: STOCK_KEY,
+  resources: [QTY],
+  balance: true,
+}
+/** `Stock` варіанта К5a: другий ресурс `cost` і другий реєстратор `Act`. */
+export const STOCK_K5A: Shape = {
+  ...STOCK,
+  resources: [QTY, { name: "cost", scale: 2 }],
+}
+/**
+ * Варіант фікстури К4: `Stock` з другим ресурсом (рядок зникає, лише коли
+ * нульові всі ресурси) і другим реєстратором `Act` (мітка `act` у кортежі
+ * межі стоїть перед `sale`).
+ */
+export function registersK5a(): Map<string, string> {
+  const files = registersK4(testProvider())
+  const path = "accumulation-registers/Stock/Stock.meta.json"
+  const stock = JSON.parse(files.get(path)!) as {
+    resources: unknown[]
+    recorderTypes: unknown[]
+  }
+  stock.resources.push(
+    attribute("cost", { type: "Numeric", precision: 15, scale: 2 })
+  )
+  stock.recorderTypes.push({ kind: "Document", name: "Act" })
+  files.set(path, JSON.stringify(stock))
+  files.set(
+    "documents/Act/Act.meta.json",
+    JSON.stringify(
+      document("Act", { scope: "org", numbering: { autonumber: false } })
+    )
+  )
+  return files
 }
 
 /** Рух у формі оракула: ключ текстом, момент у мс, ресурси в мінорних одиницях. */
@@ -221,7 +265,7 @@ export const sorted = (rows: readonly Row[]): Row[] =>
   })
 
 /** Колонки результату текстом: ключ і міри ресурсів. */
-export function selectList(shape: Shape, measures: string[]): string {
+function selectList(shape: Shape, measures: string[]): string {
   return [
     ...shape.key.map((k) => `${k}::text AS ${k}`),
     ...shape.resources.flatMap((r) =>
@@ -241,6 +285,43 @@ async function read(
   return sorted((await client.query(sql, params)).rows as Row[])
 }
 
+/** Запит до віртуальної таблиці: текст і параметри. */
+export interface Call {
+  sql: string
+  params: unknown[]
+}
+
+/** Виклик `<reg>_balance` з усіма чотирма аргументами. */
+export function balanceCall(
+  shape: Shape,
+  at: number | null,
+  recorder?: Recorder
+): Call {
+  return {
+    sql: `SELECT ${selectList(shape, [""])}
+       FROM public.${shape.table}_balance($1::timestamptz, $2::text, $3::uuid, $4::boolean)`,
+    params: [
+      iso(at),
+      recorder?.type ?? null,
+      recorder?.id ?? null,
+      recorder?.inclusive ?? false,
+    ],
+  }
+}
+
+/** Виклик `<reg>_balance_and_turnovers`. */
+export function balanceAndTurnoversCall(
+  shape: Shape,
+  from: number | null,
+  to: number | null
+): Call {
+  return {
+    sql: `SELECT ${selectList(shape, ["opening", "receipt", "expense", "closing"])}
+       FROM public.${shape.table}_balance_and_turnovers($1::timestamptz, $2::timestamptz)`,
+    params: [iso(from), iso(to)],
+  }
+}
+
 /** `<reg>_balance` з усіма чотирма аргументами. */
 export function balance(
   client: pg.Client,
@@ -248,17 +329,8 @@ export function balance(
   at: number | null,
   recorder?: Recorder
 ): Promise<Row[]> {
-  return read(
-    client,
-    `SELECT ${selectList(shape, [""])}
-       FROM public.${shape.table}_balance($1::timestamptz, $2::text, $3::uuid, $4::boolean)`,
-    [
-      iso(at),
-      recorder?.type ?? null,
-      recorder?.id ?? null,
-      recorder?.inclusive ?? false,
-    ]
-  )
+  const { sql, params } = balanceCall(shape, at, recorder)
+  return read(client, sql, params)
 }
 
 export function balanceAndTurnovers(
@@ -267,12 +339,8 @@ export function balanceAndTurnovers(
   from: number | null,
   to: number | null
 ): Promise<Row[]> {
-  return read(
-    client,
-    `SELECT ${selectList(shape, ["opening", "receipt", "expense", "closing"])}
-       FROM public.${shape.table}_balance_and_turnovers($1::timestamptz, $2::timestamptz)`,
-    [iso(from), iso(to)]
-  )
+  const { sql, params } = balanceAndTurnoversCall(shape, from, to)
+  return read(client, sql, params)
 }
 
 export function turnovers(

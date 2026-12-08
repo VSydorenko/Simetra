@@ -1,0 +1,446 @@
+import { randomUUID } from "node:crypto"
+import { describe, expect, it } from "vitest"
+import type pg from "pg"
+import type { CompiledModel } from "simetra/compiler"
+import { PLATFORM_ROLES, PROVIDER_API_ROLES, quoteIdent } from "simetra/model"
+import { registersK4 } from "../../src/compiler/__tests__/fixtures/registers-k4"
+import {
+  HOURS_TABLES,
+  ORG_MEMBER_ROLE_ID,
+  compileRights,
+  policyDomain,
+} from "../../src/compiler/__tests__/fixtures/rights"
+import { signUp } from "./auth"
+import { claimsFor, queryAs, testRoleName, withRollback } from "./connection"
+import { planNodes } from "./explain-plan"
+import { testProvider } from "./profile"
+import { type Row, deploy, organization } from "./register-totals.support"
+import {
+  type Call,
+  type Movement,
+  type Shape,
+  balanceAndTurnoversCall,
+  balanceAndTurnoversOracle,
+  balanceCall,
+  balanceOracle,
+  movement,
+  STOCK_K5A,
+  ms,
+  recorderId,
+  registersK5a,
+  sorted,
+  write,
+} from "./register-virtual-tables.support"
+import {
+  assignmentRow,
+  deploy as deployRights,
+  insert as seedRow,
+  orgDeltaRow,
+  profileLayer,
+} from "./rights-seed"
+
+/**
+ * Безпека, інлайнинг і інтерфейс К3 віртуальних таблиць регістрів
+ * накопичення К5a (спека «Регістри» §5.2, §5.5; інваріанти І1–І4, Ш-1, Ш-2):
+ * DB, бо доказ — що Postgres сам робить з функцією: чи інлайнить її, під чиїм
+ * RLS читає три таблиці, за яким шляхом розв'язує імена тіла й які індекси
+ * бере в загальному плані. Оракул — пряма сума рухів
+ * (`register-virtual-tables.support.ts`).
+ */
+
+const HOURS: Shape = {
+  table: HOURS_TABLES.movements,
+  key: ["org_id", "region_id"],
+  resources: [{ name: "hours", scale: 2 }],
+  balance: true,
+}
+
+/** Домен політик (`TaskHours` з виміром доступу `region`) під профілем прогону. */
+async function rightsModel(): Promise<CompiledModel> {
+  const result = await compileRights(policyDomain(profileLayer()))
+  expect(result.diagnostics).toEqual([])
+  return result.model!
+}
+
+/** Читачі `TaskHours` організації: `full` — усе, `narrow` — лише регіон `r1`. */
+interface Readers {
+  org: string
+  r1: string
+  r2: string
+  full: string
+  narrow: string
+}
+
+/**
+ * Читачі регістра `TaskHours` в організації `org`: `full` — `OrgMember`
+ * (читає все), `narrow` — кастомна роль на `OrgMember` з `deny read@any` на
+ * годинах і регіоном `r1` у `MemberRegion`: лишається лише вимір.
+ */
+async function seedReaders(
+  client: pg.Client,
+  org: string,
+  regions: [string, string]
+): Promise<Readers> {
+  const [r1, r2] = regions
+  const full = await signUp(client)
+  const narrow = await signUp(client)
+  const member = async (user: string) => {
+    const id = randomUUID()
+    await seedRow(client, "org_member", { id, org_id: org, user_id: user })
+    return id
+  }
+  const fullMember = await member(full)
+  const narrowMember = await member(narrow)
+  const denyRead = randomUUID()
+  await seedRow(client, "org_roles", {
+    id: denyRead,
+    org_id: org,
+    archetype: ORG_MEMBER_ROLE_ID,
+  })
+  await seedRow(
+    client,
+    "org_roles_delta",
+    orgDeltaRow(org, denyRead, 1, [
+      "deny",
+      HOURS_TABLES.movements,
+      "read",
+      "any",
+    ])
+  )
+  await seedRow(client, "org_role_assignments", {
+    org_id: org,
+    ...assignmentRow(fullMember, { archetype: ORG_MEMBER_ROLE_ID }),
+  })
+  await seedRow(client, "org_role_assignments", {
+    org_id: org,
+    ...assignmentRow(narrowMember, { customRole: denyRead }),
+  })
+  await seedRow(client, "member_region", {
+    org_id: org,
+    member_id: narrowMember,
+    region_id: r1,
+  })
+  return { org, r1, r2, full, narrow }
+}
+
+async function region(client: pg.Client, org: string): Promise<string> {
+  const id = randomUUID()
+  await seedRow(client, "region", { id, org_id: org })
+  return id
+}
+
+/** Рядки виклику від ролі запиту з `sub` користувача. */
+async function readAs(
+  client: pg.Client,
+  user: string,
+  { sql, params }: Call
+): Promise<Row[]> {
+  const result = await queryAs<Row>(
+    client,
+    "user",
+    claimsFor("user", user),
+    sql,
+    params
+  )
+  if (!("rows" in result)) throw new Error(`read as user: ${result.code}`)
+  return sorted(result.rows)
+}
+
+describe("register virtual tables: І1 SECURITY INVOKER under the caller's RLS", () => {
+  // Мутації: функція `SECURITY DEFINER`; політика `turnovers_month` без виміру доступу.
+  it("a reader of one dimension value sees only its keys in every branch, with the sums of its movements", async () => {
+    await withRollback(async (client) => {
+      await deployRights(client, await rightsModel())
+      const org = randomUUID()
+      const other = randomUUID()
+      await seedRow(client, "organization", { id: org })
+      await seedRow(client, "organization", { id: other })
+      const regions: [string, string] = [
+        await region(client, org),
+        await region(client, org),
+      ]
+      const foreign = await region(client, other)
+      const readers = await seedReaders(client, org, regions)
+
+      const at = ms("2026-02-10T12:00:00Z")
+      const to = ms("2026-04-05T00:00:00Z")
+      const doc = recorderId(5)
+      // Кожен ключ має рядок `totals`, обороти місяців після моменту, рухи
+      // місяця моменту після межі й рухи країв періоду: ключ, видимий хоч в
+      // одній гілці, дав би фантомний рядок.
+      const movements = (
+        [
+          [org, regions[0], 1],
+          [org, regions[1], 100],
+          [other, foreign, 10_000],
+        ] as const
+      ).flatMap(([orgId, regionId, scale]) => {
+        const m = (
+          period: string | number,
+          units: number,
+          overrides: Partial<Movement> = {}
+        ) =>
+          movement(
+            { org_id: orgId, region_id: regionId },
+            period,
+            [units * scale * 100],
+            { type: "doc", id: recorderId(3), ...overrides }
+          )
+        return [
+          m("2026-01-10T10:00:00Z", 64),
+          m(at - 1000, 32),
+          m(at, 1, { id: recorderId(1) }),
+          m(at, 2, { id: doc }),
+          m(at, 4, { id: recorderId(9) }),
+          m("2026-02-20T10:00:00Z", 8, { receipt: false }),
+          m("2026-03-10T10:00:00Z", 16),
+          m("2026-04-03T10:00:00Z", 2, { receipt: false }),
+        ]
+      })
+      await write(client, HOURS, movements)
+      const of = (pick: (m: Movement) => boolean) => movements.filter(pick)
+      const narrowRows = of((m) => m.key.region_id === readers.r1)
+      const fullRows = of((m) => m.key.org_id === readers.org)
+
+      const calls: [string, Call, (rows: Movement[]) => Row[]][] = [
+        [
+          "balance(NULL)",
+          balanceCall(HOURS, null),
+          (rows) => balanceOracle(HOURS, rows, null),
+        ],
+        ...[false, true].map(
+          (inclusive): [string, Call, (rows: Movement[]) => Row[]] => {
+            const recorder = { type: "doc", id: doc, inclusive }
+            return [
+              `balance(at, doc, inclusive ${inclusive})`,
+              balanceCall(HOURS, at, recorder),
+              (rows) => balanceOracle(HOURS, rows, at, recorder),
+            ]
+          }
+        ),
+        [
+          "balance_and_turnovers(at, April)",
+          balanceAndTurnoversCall(HOURS, at, to),
+          (rows) => balanceAndTurnoversOracle(HOURS, rows, at, to),
+        ],
+      ]
+      for (const [label, call, oracle] of calls) {
+        const narrow = await readAs(client, readers.narrow, call)
+        expect(narrow, `narrow ${label}`).toEqual(sorted(oracle(narrowRows)))
+        expect(narrow.length, `narrow ${label}`).toBe(1)
+        // Повний читач бачить обидва регіони організації: дані є, ховає їх
+        // лише RLS вузького читача.
+        expect(
+          await readAs(client, readers.full, call),
+          `full ${label}`
+        ).toEqual(sorted(oracle(fullRows)))
+      }
+    })
+  })
+})
+
+/** Сигнатури функцій віртуальних таблиць регістрів моделі, як `regprocedure`. */
+function virtualTableSignatures(model: CompiledModel): string[] {
+  return model.contracts.registers.flatMap((r) =>
+    r.virtualTables.map(
+      (t) =>
+        `${quoteIdent(t.function.schema)}.${quoteIdent(t.function.name)}(${t.parameters.map((p) => p.type).join(", ")})`
+    )
+  )
+}
+
+describe("register virtual tables: І2 EXECUTE", () => {
+  // Мутація: `executeGrants` без відкликання `PUBLIC`.
+  it("readers of the register tables execute the functions; PUBLIC and a role without read do not", async () => {
+    await withRollback(async (client) => {
+      const model = await deploy(client, registersK4(testProvider()))
+      const functions = virtualTableSignatures(model)
+      expect(functions).toEqual(
+        expect.arrayContaining([
+          "public.stock_balance(timestamp with time zone, text, uuid, boolean)",
+          "public.stock_balance_and_turnovers(timestamp with time zone, timestamp with time zone)",
+          "public.sales_turnovers(timestamp with time zone, timestamp with time zone)",
+        ])
+      )
+      const roles = PROVIDER_API_ROLES[testProvider()]
+      const { rows } = await client.query<{ role: string; allowed: boolean }>(
+        `SELECT r AS role, bool_and(has_function_privilege(r, f::regprocedure, 'EXECUTE')) AS allowed
+           FROM unnest($1::text[]) r, unnest($2::text[]) f
+          GROUP BY r ORDER BY r`,
+        [
+          [roles.user, PLATFORM_ROLES.command, roles.anonymous!, "public"],
+          functions,
+        ]
+      )
+      expect(rows).toEqual(
+        [
+          { role: roles.user, allowed: true },
+          { role: PLATFORM_ROLES.command, allowed: true },
+          { role: roles.anonymous, allowed: false },
+          { role: "public", allowed: false },
+        ].sort((a, b) => (a.role < b.role ? -1 : 1))
+      )
+    })
+  })
+})
+
+/**
+ * Тіньова схема `schema`: оператори `=` (`numeric`) і `>=`
+ * (`timestamptz`), функція `date_trunc(text, timestamp)` і колляція `"C"`
+ * (ICU) тих самих типів і імен, що в `pg_catalog`, але з іншою відповіддю.
+ * Під шляхом `schema, pg_catalog` некваліфіковане ім'я тіла взяло б тінь.
+ */
+async function shadow(client: pg.Client, schema: string): Promise<void> {
+  const s = quoteIdent(schema)
+  await client.query(`CREATE SCHEMA ${s}`)
+  await client.query(
+    `CREATE FUNCTION ${s}.not_eq(numeric, numeric) RETURNS boolean LANGUAGE sql IMMUTABLE
+       AS 'SELECT NOT ($1 OPERATOR(pg_catalog.=) $2)'`
+  )
+  await client.query(
+    `CREATE OPERATOR ${s}.= (LEFTARG = numeric, RIGHTARG = numeric, FUNCTION = ${s}.not_eq)`
+  )
+  await client.query(
+    `CREATE FUNCTION ${s}.gt(timestamptz, timestamptz) RETURNS boolean LANGUAGE sql IMMUTABLE
+       AS 'SELECT $1 OPERATOR(pg_catalog.>) $2'`
+  )
+  await client.query(
+    `CREATE OPERATOR ${s}.>= (LEFTARG = timestamptz, RIGHTARG = timestamptz, FUNCTION = ${s}.gt)`
+  )
+  await client.query(
+    `CREATE FUNCTION ${s}.date_trunc(text, timestamp) RETURNS timestamp LANGUAGE sql IMMUTABLE
+       AS 'SELECT pg_catalog.date_trunc(''year'', $2)'`
+  )
+  await client.query(
+    `CREATE COLLATION ${s}."C" (provider = icu, locale = 'und')`
+  )
+}
+
+describe("register virtual tables: І3 the body does not depend on the caller's search_path", () => {
+  // Мутації: прибрати кваліфікацію оператора `>=` хвоста, `=` у HAVING,
+  // функції `date_trunc` місяця моменту, колляції `"C"` межі реєстратора.
+  it("under a shadowing path the functions return the same rows as under an empty path", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK5a())
+      const org = await organization(client)
+      const at = ms("2026-02-10T12:00:00Z")
+      const doc = recorderId(5)
+      const m = (
+        label: string,
+        period: string | number,
+        units: number,
+        overrides: Partial<Movement> = {}
+      ) =>
+        movement({ org_id: org, label }, period, [units * 1000, units * 10], {
+          id: recorderId(3),
+          ...overrides,
+        })
+      // Мітки моменту в порядку "C": `Sale` < `act` < `sale`; в ICU —
+      // `act` < `sale` < `Sale`. Ключ `z` — нульовий залишок.
+      const movements = [
+        m("k", "2026-01-10T10:00:00Z", 128),
+        m("k", at - 1000, 32),
+        m("k", at, 16, { type: "act", id: recorderId(9) }),
+        m("k", at, 1, { type: "sale", id: recorderId(1) }),
+        m("k", "2026-02-20T10:00:00Z", 64),
+        m("k", "2026-03-10T10:00:00Z", 256),
+        m("z", "2026-01-05T10:00:00Z", 4),
+        m("z", "2026-01-06T10:00:00Z", 4, { receipt: false }),
+      ]
+      await write(client, STOCK_K5A, movements)
+      const schema = testRoleName("k5a_shadow")
+      await shadow(client, schema)
+
+      const bound = { type: "Sale", id: doc }
+      const calls: [string, Call, Row[]][] = [
+        [
+          "balance(at, Sale)",
+          balanceCall(STOCK_K5A, at, bound),
+          balanceOracle(STOCK_K5A, movements, at, bound),
+        ],
+        [
+          "balance(mid-February)",
+          balanceCall(STOCK_K5A, ms("2026-02-15T00:00:00Z")),
+          balanceOracle(STOCK_K5A, movements, ms("2026-02-15T00:00:00Z")),
+        ],
+        [
+          "balance_and_turnovers(February 15, March 15)",
+          balanceAndTurnoversCall(
+            STOCK_K5A,
+            ms("2026-02-15T00:00:00Z"),
+            ms("2026-03-15T00:00:00Z")
+          ),
+          balanceAndTurnoversOracle(
+            STOCK_K5A,
+            movements,
+            ms("2026-02-15T00:00:00Z"),
+            ms("2026-03-15T00:00:00Z")
+          ),
+        ],
+      ]
+      const run = async (path: string) => {
+        await client.query(`SET LOCAL search_path = ${path}`)
+        const rows: Row[][] = []
+        for (const [, { sql, params }] of calls)
+          rows.push(sorted((await client.query(sql, params)).rows as Row[]))
+        return rows
+      }
+      const empty = await run("''")
+      const shadowed = await run(`${quoteIdent(schema)}, pg_catalog`)
+      // Тінь жива: некваліфіковані імена тих самих типів беруть її.
+      const live = await client.query<Record<string, unknown>>(
+        `SELECT '2026-02-10'::timestamptz >= '2026-02-10'::timestamptz AS ge,
+                1::numeric = 1::numeric AS eq,
+                date_trunc('month', '2026-02-10'::timestamp)::text AS month,
+                'Sale' < 'act' COLLATE "C" AS c`
+      )
+      expect(live.rows).toEqual([
+        { ge: false, eq: false, month: "2026-01-01 00:00:00", c: false },
+      ])
+      calls.forEach(([label, , oracle], i) => {
+        expect(empty[i], `empty path: ${label}`).toEqual(sorted(oracle))
+        expect(shadowed[i], `shadow path: ${label}`).toEqual(sorted(oracle))
+      })
+      // Літерал: межа `Sale` відрізає обидва рухи моменту (у "C" вони після неї).
+      expect(empty[0]).toEqual([
+        {
+          org_id: org,
+          label: "k",
+          at: null,
+          blob: null,
+          amount: null,
+          tags: null,
+          qty: "160.000",
+          cost: "16.00",
+        },
+      ])
+    })
+  })
+})
+
+describe("register virtual tables: І4 the functions are inlined", () => {
+  // Мутація: `STRICT` у функції віртуальної таблиці.
+  it("a plan over each virtual table has no Function Scan", async () => {
+    await withRollback(async (client) => {
+      await deploy(client, registersK4(testProvider()))
+      for (const sql of [
+        "SELECT * FROM public.stock_balance('2026-02-10T12:00:00Z', 'sale', 'a0000000-0000-4000-8000-000000000005', true)",
+        "SELECT * FROM public.stock_balance_and_turnovers('2026-02-01', '2026-03-15')",
+        "SELECT * FROM public.sales_turnovers('2026-02-01', '2026-03-15')",
+      ]) {
+        const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
+          `EXPLAIN (FORMAT JSON) ${sql}`
+        )
+        const nodes = planNodes(rows[0]!["QUERY PLAN"])
+        expect(
+          nodes.filter((n) => n.type === "Function Scan"),
+          sql
+        ).toEqual([])
+        expect(
+          nodes.some((n) => n.relation !== undefined),
+          sql
+        ).toBe(true)
+      }
+    })
+  })
+})

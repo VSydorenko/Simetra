@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 import type pg from "pg"
-import { attribute, document } from "../../src/compiler/__tests__/helpers"
 import {
   registersK4,
   unscopedRegistersK4,
@@ -17,8 +16,9 @@ import {
 import {
   type Movement,
   type Recorder,
-  type Resource,
   type Shape,
+  STOCK,
+  STOCK_K5A,
   balance,
   balanceOracle,
   decimal,
@@ -28,6 +28,7 @@ import {
   movement,
   ms,
   recorderId,
+  registersK5a,
   sorted,
   write,
 } from "./register-virtual-tables.support"
@@ -40,21 +41,8 @@ import {
  * власник напряму (Р-К4-10).
  */
 
-const STOCK_KEY = ["org_id", "label", "at", "blob", "amount", "tags"]
-const QTY: Resource = { name: "qty", scale: 3 }
+const QTY = STOCK.resources[0]!
 
-/** `Stock` фікстури К4: один ресурс. */
-const STOCK: Shape = {
-  table: "stock",
-  key: STOCK_KEY,
-  resources: [QTY],
-  balance: true,
-}
-/** `Stock` варіанта К5a: другий ресурс `cost` і другий реєстратор `Act`. */
-const STOCK_K5A: Shape = {
-  ...STOCK,
-  resources: [QTY, { name: "cost", scale: 2 }],
-}
 const SALES: Shape = {
   table: "sales",
   key: ["org_id", "label"],
@@ -78,32 +66,6 @@ const UNSCOPED_CASH: Shape = {
   key: [],
   resources: [QTY],
   balance: true,
-}
-
-/**
- * Варіант фікстури К4: `Stock` з другим ресурсом (рядок зникає, лише коли
- * нульові всі ресурси) і другим реєстратором `Act` (мітка `act` у кортежі
- * межі стоїть перед `sale`).
- */
-function registersK5a(): Map<string, string> {
-  const files = registersK4(testProvider())
-  const path = "accumulation-registers/Stock/Stock.meta.json"
-  const stock = JSON.parse(files.get(path)!) as {
-    resources: unknown[]
-    recorderTypes: unknown[]
-  }
-  stock.resources.push(
-    attribute("cost", { type: "Numeric", precision: 15, scale: 2 })
-  )
-  stock.recorderTypes.push({ kind: "Document", name: "Act" })
-  files.set(path, JSON.stringify(stock))
-  files.set(
-    "documents/Act/Act.meta.json",
-    JSON.stringify(
-      document("Act", { scope: "org", numbering: { autonumber: false } })
-    )
-  )
-  return files
 }
 
 /**
