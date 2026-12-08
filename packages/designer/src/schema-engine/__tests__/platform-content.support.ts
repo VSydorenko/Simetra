@@ -14,7 +14,6 @@ import {
   compile,
   grantAtoms,
   platformInstall,
-  platformTriggers,
   readSqlUnits,
   type CompiledModel,
   type SqlUnit,
