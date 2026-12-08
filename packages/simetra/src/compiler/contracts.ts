@@ -749,8 +749,9 @@ const VIRTUAL_TABLES: Record<
 > = {
   balance: {
     label: "balance",
-    // Реєстратор межує вікно «строго до документа»: проведення читає
-    // залишок, не бачачи власних рухів.
+    // Реєстратор межує залишок кортежем `(period, recorder_type,
+    // recorder_id)`: без `p_inclusive` — до документа без його рухів (так
+    // читає проведення), з ним — разом із ними (Р-К5a-2).
     parameters: [
       { name: "p_at", type: TIMESTAMP },
       { name: "p_recorder_type", type: "text" },
