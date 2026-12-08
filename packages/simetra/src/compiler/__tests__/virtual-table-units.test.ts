@@ -168,6 +168,22 @@ describe("virtual tables generator: units", () => {
     ])
   })
 
+  // Ребра порядку створення — до трьох таблиць регістра (Р-К5a-8): тіло
+  // функції читає їх, тож функція створюється після них.
+  it.each([
+    ["stock_balance", ["stock", "stock_turnovers_month", "stock_totals"]],
+    [
+      "stock_balance_and_turnovers",
+      ["stock", "stock_turnovers_month", "stock_totals"],
+    ],
+    ["sales_turnovers", ["sales", "sales_turnovers_month"]],
+  ])("%s requires the register tables", (name, tables) => {
+    const unit = functions(scoped).find((u) => u.name === name)!
+    expect(unit.requires).toEqual(
+      tables.map((table) => ({ type: "table", schema: "public", name: table }))
+    )
+  })
+
   // `EXECUTE` — читачам таблиці рухів (`tableReaders`), `PUBLIC` і гостю — ні.
   it.each(both())(
     "%s: EXECUTE to the readers of the movements, not PUBLIC",
