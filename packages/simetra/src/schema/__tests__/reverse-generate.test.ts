@@ -3341,6 +3341,30 @@ describe("reverseGenerate: a database managed by Simetra", () => {
     ])
   })
 
+  it("a marker table whose object the snapshot does not list counts as a kind table", async () => {
+    // Невідомий вид не можна прийняти як SQL застосунку: відмова, не прийом
+    const first = await reverseGenerate(
+      model({ tables: [table("app", "note")] }),
+      options()
+    )
+    const compiled = await compile(first.files)
+    expectClean(compiled)
+    const { snapshot } = markerOf(compiled.model!)
+    const result = await reverseGenerate(
+      catalogOf(compiled.model!),
+      options(new Map(), {
+        marker: { snapshot: { ...(snapshot as object), objects: [] } },
+      })
+    )
+    expect(managed(result)).toEqual([
+      {
+        code: "introspect.simetra-managed",
+        params: { tables: "app.note" },
+        repair: false,
+      },
+    ])
+  })
+
   it("without a marker the kind tables are judged as application SQL, as before", async () => {
     // База без стану застосування — не база Simetra (відоме обмеження П2 §9)
     const compiled = await deployed(applied())
