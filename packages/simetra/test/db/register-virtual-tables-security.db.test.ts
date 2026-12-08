@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import type pg from "pg"
-import type { CompiledModel } from "simetra/compiler"
+import type { CompiledModel, RegisterContract } from "simetra/compiler"
 import { PLATFORM_ROLES, PROVIDER_API_ROLES, quoteIdent } from "simetra/model"
+import { attribute } from "../../src/compiler/__tests__/helpers"
 import { registersK4 } from "../../src/compiler/__tests__/fixtures/registers-k4"
 import {
   HOURS_TABLES,
@@ -12,7 +13,7 @@ import {
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
 import { claimsFor, queryAs, testRoleName, withRollback } from "./connection"
-import { planNodes } from "./explain-plan"
+import { type PlanNode, planNodes } from "./explain-plan"
 import { testProvider } from "./profile"
 import { type Row, deploy, organization } from "./register-totals.support"
 import {
@@ -41,7 +42,7 @@ import {
 
 /**
  * Безпека, інлайнинг і інтерфейс К3 віртуальних таблиць регістрів
- * накопичення К5a (спека «Регістри» §5.2, §5.5; інваріанти І1–І4, Ш-1, Ш-2):
+ * накопичення К5a (спека «Регістри» §5.2, §5.5; інваріанти І1–І4, Ш-1):
  * DB, бо доказ — що Postgres сам робить з функцією: чи інлайнить її, під чиїм
  * RLS читає три таблиці, за яким шляхом розв'язує імена тіла й які індекси
  * бере в загальному плані. Оракул — пряма сума рухів
@@ -443,4 +444,186 @@ describe("register virtual tables: І4 the functions are inlined", () => {
       }
     })
   })
+})
+
+/**
+ * Варіант фікстури К4 з усіма формами typmod мапи типів у ключі `Stock`:
+ * `varchar(n)` (`label`), `numeric(p,s)` і `varchar(n)[]`. Спільну
+ * фікстуру не змінює.
+ */
+function registersTypmod(): Map<string, string> {
+  const files = registersK4(testProvider())
+  const path = "accumulation-registers/Stock/Stock.meta.json"
+  const stock = JSON.parse(files.get(path)!) as { dimensions: unknown[] }
+  stock.dimensions.push(
+    attribute("price", { type: "Numeric", precision: 10, scale: 2 }),
+    attribute("codes", { type: "String", length: 8, array: true })
+  )
+  files.set(path, JSON.stringify(stock))
+  return files
+}
+
+/** Регістр контракту моделі за таблицею рухів. */
+function registerOf(model: CompiledModel, movements: string): RegisterContract {
+  const found = model.contracts.registers.find(
+    (r) => r.movements.name === movements
+  )
+  if (found === undefined) throw new Error(`no register ${movements}`)
+  return found
+}
+
+/**
+ * Загальний план запиту (шлях К3 — функція з параметрами): `PREPARE` +
+ * `plan_cache_mode = force_generic_plan` + `EXPLAIN EXECUTE` з літералами.
+ * `EXPLAIN` зі зв'язаними значеннями дав би custom-план.
+ */
+async function genericPlan(
+  client: pg.Client,
+  types: readonly string[],
+  sql: string,
+  args: readonly string[]
+): Promise<PlanNode[]> {
+  const name = `k5a_${randomUUID().replaceAll("-", "")}`
+  await client.query(`PREPARE ${name}(${types.join(", ")}) AS ${sql}`)
+  try {
+    await client.query("SET LOCAL plan_cache_mode = force_generic_plan")
+    const { rows } = await client.query<{ "QUERY PLAN": unknown }>(
+      `EXPLAIN (FORMAT JSON) EXECUTE ${name}(${args.join(", ")})`
+    )
+    return planNodes(rows[0]!["QUERY PLAN"])
+  } finally {
+    // Підготовлений оператор живе в сесії, а не в транзакції.
+    await client.query(`DEALLOCATE ${name}`).catch(() => undefined)
+  }
+}
+
+/** Вузли читання таблиці `relation`; їх рівно `count` — по одному на гілку. */
+function scans(
+  nodes: readonly PlanNode[],
+  relation: string,
+  count: number,
+  label: string
+): PlanNode[] {
+  const found = nodes.filter((n) => n.relation === relation)
+  expect(found.length, `${label}: branches over ${relation}`).toBe(count)
+  return found
+}
+
+const literal = (client: pg.Client, value: string) =>
+  client.escapeLiteral(value)
+
+describe("register virtual tables: Ш-1 the K3 path narrows by key code through the code indexes", () => {
+  // Мутації: індекс коду без приведення колонки з typmod (`keyCodeExpression`);
+  // гілка проєктує колонку ключа виразом (`COALESCE`); функція `STRICT`.
+  it("every branch of balance and balance_and_turnovers reads a key code index in a generic plan; index keys round-trip", async () => {
+    await withRollback(async (client) => {
+      const model = await deploy(client, registersTypmod())
+      await client.query(
+        `INSERT INTO public.organization (id) SELECT gen_random_uuid() FROM generate_series(1, 200)`
+      )
+      // 200 тенантів × 100 ключів × 12 місяців × 2 рухи (обсяг плану): без
+      // індексу коду звуження читало б усе.
+      await client.query(
+        `WITH s AS (INSERT INTO public.sale (org_id, date, posted) SELECT id, now(), true FROM public.organization RETURNING id, org_id)
+         INSERT INTO public.stock (org_id, period, recorder_type, recorder_id, line_number, movement_type, label, at, blob, amount, tags, price, codes, qty)
+         SELECT s.org_id, make_timestamptz(2026, m, 10 + 5 * h, 12, 0, 0, 'UTC'), 'sale', s.id, ((m - 1) * 2 + h) * 100 + g,
+                CASE WHEN h = 0 THEN 'Receipt' ELSE 'Expense' END, 'k' || g,
+                make_timestamptz(2026, 1, 1, 0, 0, 0, 'UTC') + g * interval '1 day', pg_catalog.convert_to('b' || g, 'UTF8'),
+                g, ARRAY['t' || g], g / 100.0, ARRAY['c' || g], CASE WHEN h = 0 THEN 3 ELSE 1 END
+           FROM s, generate_series(1, 100) g, generate_series(1, 12) m, generate_series(0, 1) h`
+      )
+      await client.query(
+        "ANALYZE public.stock, public.stock_totals, public.stock_turnovers_month"
+      )
+      const register = registerOf(model, "stock")
+      const keyCode = register.keyCode!
+      const table = (kind: string) =>
+        register.virtualTables.find((t) => t.kind === kind)!
+      // Умова К3 — з контракту: функція коду над колонками ключа результату.
+      const code = (alias: string, key: readonly string[]) =>
+        `${quoteIdent(keyCode.schema)}.${quoteIdent(keyCode.name)}(${key.map((k) => `${alias}.${quoteIdent(k)}`).join(", ")})`
+      const totalsKey = table("balance").key!
+      const codes = (
+        await client.query<{ code: string }>(
+          `SELECT ${code("t", totalsKey)} AS code FROM public.stock_totals t LIMIT 3`
+        )
+      ).rows.map((r) => literal(client, r.code))
+      expect(codes).toHaveLength(3)
+      const array = `ARRAY[${codes.join(", ")}]::text[]`
+      const fn = keyCode.name
+
+      const cases: [string, PlanNode[], Record<string, number>][] = [
+        [
+          "balance",
+          await genericPlan(
+            client,
+            ["timestamptz", "text", "uuid", "boolean", "text[]"],
+            `SELECT * FROM public.stock_balance($1, $2, $3, $4) b WHERE ${code("b", table("balance").key!)} = ANY ($5)`,
+            [
+              literal(client, "2026-06-15T12:00:00Z"),
+              literal(client, "sale"),
+              literal(client, recorderId(5)),
+              "true",
+              array,
+            ]
+          ),
+          { stock_totals: 1, stock_turnovers_month: 1, stock: 1 },
+        ],
+        [
+          "balance_and_turnovers",
+          await genericPlan(
+            client,
+            ["timestamptz", "timestamptz", "text[]"],
+            `SELECT * FROM public.stock_balance_and_turnovers($1, $2) b WHERE ${code("b", table("balanceAndTurnovers").key!)} = ANY ($3)`,
+            [
+              literal(client, "2026-03-15T12:00:00Z"),
+              literal(client, "2026-08-15T12:00:00Z"),
+              array,
+            ]
+          ),
+          { stock_totals: 1, stock_turnovers_month: 2, stock: 3 },
+        ],
+      ]
+      // Ознака загального плану — `$n`, а не літерал, в умові індексу.
+      const narrowed = new RegExp(`${fn}\\(.*\\) = ANY \\(\\$\\d+\\)`)
+      for (const [label, nodes, counts] of cases)
+        for (const [relation, count] of Object.entries(counts))
+          for (const scan of scans(nodes, relation, count, label)) {
+            const where = `${label}: ${relation} ${scan.type}`
+            expect(scan.arms.length, where).toBeGreaterThan(0)
+            for (const arm of scan.arms) {
+              expect(arm.index, where).toContain("simetra_key_code")
+              expect(arm.condition, where).toMatch(narrowed)
+            }
+          }
+
+      // Ключі індексів коду в друці Postgres дорівнюють знімку: інакше кожен
+      // план перестворював би індекс.
+      await client.query("SET LOCAL search_path = ''")
+      const { rows } = await client.query<{ name: string; key: string }>(
+        `SELECT ic.relname AS name, pg_get_indexdef(i.indexrelid, 1, true) AS key
+           FROM pg_catalog.pg_index i
+           JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+           JOIN pg_catalog.pg_class t ON t.oid = i.indrelid
+           JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+          WHERE n.nspname = 'public' AND i.indkey[0] = 0
+            AND t.relname IN ('stock', 'stock_totals', 'stock_turnovers_month')
+          ORDER BY 1`
+      )
+      const expected = model.physical.tables
+        .filter((t) =>
+          ["stock", "stock_totals", "stock_turnovers_month"].includes(t.name)
+        )
+        .flatMap((t) => t.indexes)
+        .flatMap((index) => {
+          const key = index.keys[0]!
+          return "expression" in key
+            ? [{ name: index.name, key: key.expression }]
+            : []
+        })
+        .sort((a, b) => (a.name < b.name ? -1 : 1))
+      expect(expected).toHaveLength(3)
+      expect(rows).toEqual(expected)
+    })
+  }, 300_000)
 })
