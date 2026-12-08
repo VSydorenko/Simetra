@@ -109,12 +109,19 @@ const markerSnapshotSchema = z.looseObject({
   }),
 })
 
-interface MarkerSnapshot {
+export interface MarkerSnapshot {
   kinds: ReadonlyMap<string, MetadataKind>
   tables: PhysicalTable[]
 }
 
-function markerSnapshot(marker: MarkerRecord): MarkerSnapshot {
+/**
+ * Reads the marker snapshot narrowly: object kinds by id and the physical
+ * tables. A snapshot of another shape throws: the platform writes it, so
+ * another shape is a platform defect, not a state of the target.
+ */
+export function markerSnapshot(
+  marker: Pick<MarkerRecord, "snapshot">
+): MarkerSnapshot {
   const parsed = markerSnapshotSchema.safeParse(marker.snapshot)
   // Знімок пише сама платформа під перевіреною формою стану: інша форма —
   // помилка платформи, а не стан цілі, який план уміє назвати.

@@ -73,6 +73,11 @@ import {
   type TablesContext,
 } from "./tables"
 import { layoutUnits } from "./units"
+import {
+  markerSnapshot,
+  type MarkerSnapshot,
+} from "../apply/promotion/transition"
+import type { MarkerRecord } from "../apply/state"
 
 export interface ReverseOptions {
   /** Проєкт нової теки; наявний `project.meta.json` не переписується. */
@@ -102,6 +107,14 @@ export interface ReverseOptions {
    * функцій §5.5).
    */
   executeFacts?: ExecuteFacts
+  /**
+   * The marker of the database's apply state (`readApplyState`), when it has
+   * one: the database is managed by Simetra. Only its snapshot is read,
+   * narrowly (`markerSnapshot`); a snapshot of another shape throws. Absent —
+   * the database has no apply state, and its objects are adopted as
+   * application SQL.
+   */
+  marker?: Pick<MarkerRecord, "snapshot">
 }
 
 export interface ReverseResult {
@@ -189,6 +202,29 @@ function describedElsewhere(model: CompiledModel | undefined): Elsewhere {
   for (const { handler } of model.contracts.eventSubscriptions)
     found.handlers.add(qualified(handler.schema, handler.name))
   return found
+}
+
+/**
+ * Таблиці видів marker, яких не описує збережена тека (спека П2 §9): таблиця
+ * знімка з об'єкта, чий вид — не вид зворотного генератора. Таблиця платформи
+ * без об'єкта (outbox, сховище, нумерація) — не таблиця виду. Об'єкт без
+ * запису в `objects` — теж таблиця виду: невідомий вид не можна прийняти як
+ * SQL застосунку.
+ */
+function undescribedKindTables(
+  marker: MarkerSnapshot,
+  described: ReadonlySet<string>
+): string[] {
+  const generated: ReadonlySet<string> = new Set(GENERATED_KINDS)
+  return marker.tables
+    .filter(isObjectTable)
+    .filter((t) => {
+      const kind = marker.kinds.get(t.origin.objectId)
+      return kind === undefined || !generated.has(kind)
+    })
+    .map((t) => qualified(t.schema, t.name))
+    .filter((key) => !described.has(key))
+    .sort()
 }
 
 /**
@@ -507,6 +543,8 @@ export async function reverseGenerate(
   model: CatalogModel,
   o: ReverseOptions
 ): Promise<ReverseResult> {
+  // Знімок читається першим: інша форма — гучна відмова до будь-якої роботи
+  const marker = o.marker === undefined ? undefined : markerSnapshot(o.marker)
   const folder = readExisting(o.existing, o.project.defaultSchema)
   const defaultSchema = folder.project?.defaultSchema ?? o.project.defaultSchema
   const style = folder.project?.attributeCase ?? o.project.attributeCase
@@ -516,6 +554,25 @@ export async function reverseGenerate(
   ]
   const kept = await keptModel(o.existing)
   const elsewhere = describedElsewhere(kept)
+  // База Simetra, чиїх таблиць видів тека не описує, не приймається зовсім
+  // (спека П2 §9): її об'єкти виду інакше стали б SQL застосунку. Одна
+  // помилка на базу; описане беремо до таблиць платформи, які додає нижче
+  // розпізнавач, — таблиця виду ними не описується
+  const managed =
+    marker === undefined
+      ? []
+      : undescribedKindTables(marker, elsewhere.relations)
+  if (managed.length > 0)
+    return {
+      files: new Map(o.existing),
+      changes: [],
+      diagnostics: sortDiagnostics([
+        ...diagnostics,
+        diagnostic("introspect.simetra-managed", "", "", {
+          tables: managed.join(", "),
+        }),
+      ]),
+    }
   const platform = await platformOf(
     folder.project?.databaseProvider ?? o.project.databaseProvider,
     kept,

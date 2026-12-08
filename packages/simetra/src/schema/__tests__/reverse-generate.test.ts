@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import {
   authorTriggerName,
+  canonicalSnapshot,
   compile,
   isRepairError,
   keyTriggerNames,
@@ -12,6 +13,7 @@ import {
   type SchemaPathResolver,
   type SqlParser,
   withoutLocations,
+  type CompiledModel,
 } from "simetra/compiler"
 import {
   catalogFromSnapshot,
@@ -28,6 +30,7 @@ import {
 import {
   reverseGenerate,
   type ExecuteFacts,
+  type MarkerRecord,
   type ReverseResult,
 } from "simetra/schema"
 import {
@@ -71,9 +74,11 @@ function options(
     databaseProvider?: DatabaseProvider
     reference?: CatalogModel
     executeFacts?: ExecuteFacts
+    marker?: Pick<MarkerRecord, "snapshot">
   } = {}
 ) {
   return {
+    ...(overrides.marker === undefined ? {} : { marker: overrides.marker }),
     ...(overrides.reference === undefined
       ? {}
       : { reference: overrides.reference }),
@@ -3210,4 +3215,166 @@ describe("reverseGenerate: the normalized search column", () => {
       ])
     }
   )
+})
+
+describe("reverseGenerate: a database managed by Simetra", () => {
+  // Ознака бази Simetra — marker стану застосування (спека П2 §9): тека, що
+  // не описує таблиць видів marker, не приймається зовсім, одна помилка на
+  // базу. Знімок — справжній `canonicalSnapshot` застосованої моделі після
+  // JSON, як його повертає рядок marker
+  const markerOf = (
+    compiled: CompiledModel
+  ): Pick<MarkerRecord, "snapshot"> => ({
+    snapshot: JSON.parse(JSON.stringify(canonicalSnapshot(compiled))),
+  })
+  const catalogOf = (compiled: CompiledModel): CatalogModel =>
+    model({
+      ...catalogFromSnapshot(compiled.physical),
+      units: compiled.sqlUnits.map((u) => ({
+        class: u.class,
+        identity: u.identity,
+        schema: u.schema,
+        name: u.name,
+        sql: u.sql,
+      })),
+    })
+  /** Застосована тека: `Currency` і `Warehouse` з ТЧ `bins`. */
+  const applied = () =>
+    keptCatalog({
+      "catalogs/Warehouse/Warehouse.meta.json": catalog("Warehouse", {
+        schema: "app",
+        tabularSections: [
+          { id: uuid(9201), name: "bins", physicalName: "bins" },
+        ],
+      }),
+    })
+  // Ідентифікатори фікстур свіжі на кожен виклик, а аргументи тригерів
+  // нумерації їх несуть: тека й застосована модель — з одних файлів
+  const deployed = async (files: ReadonlyMap<string, string>) => {
+    const compiled = await compile(files)
+    expectClean(compiled)
+    return compiled.model!
+  }
+  const managed = (result: ReverseResult) =>
+    errors(result).map((d) => ({
+      code: d.code,
+      params: d.params,
+      repair: isRepairError(d),
+    }))
+
+  it("without a kept folder refuses with one error naming every kind table, and writes nothing", async () => {
+    const compiled = await deployed(applied())
+    const result = await reverseGenerate(
+      catalogOf(compiled),
+      options(new Map(), { marker: markerOf(compiled) })
+    )
+    expect(managed(result)).toEqual([
+      {
+        code: "introspect.simetra-managed",
+        params: { tables: "app.bins, app.currency, app.warehouse" },
+        repair: false,
+      },
+    ])
+    expect(result.changes).toEqual([])
+    expect([...result.files.keys()]).toEqual([])
+  })
+
+  it("over a stale kept folder names only the kind tables the folder does not describe", async () => {
+    const compiled = await deployed(applied())
+    const kept = keptCatalog()
+    const result = await reverseGenerate(
+      catalogOf(compiled),
+      options(kept, {
+        reference: await renderedFolder(kept),
+        marker: markerOf(compiled),
+      })
+    )
+    expect(managed(result)).toEqual([
+      {
+        code: "introspect.simetra-managed",
+        params: { tables: "app.bins, app.warehouse" },
+        repair: false,
+      },
+    ])
+    expect(result.changes).toEqual([])
+  })
+
+  it("over the full kept folder adopts as before", async () => {
+    const kept = applied()
+    const compiled = await deployed(kept)
+    const result = await reverseGenerate(
+      catalogOf(compiled),
+      options(kept, {
+        reference: await renderedFolder(kept),
+        marker: markerOf(compiled),
+      })
+    )
+    expect(result.diagnostics).toEqual([])
+    expect(result.changes.map((c) => c.path)).toEqual(["sql-debt.json"])
+  })
+
+  it("a marker of only CustomTable and PgEnum objects is adopted as before", async () => {
+    // База Simetra без видів: об'єктів, прив'язаних до виду, у ній немає, тож
+    // прийом з нуля — той самий, що й без marker
+    const live = model({
+      tables: [table("app", "note")],
+      enumTypes: [{ schema: "app", name: "mood", values: ["calm", "busy"] }],
+    })
+    const first = await reverseGenerate(live, options())
+    expect(first.diagnostics).toEqual([])
+    const compiled = await compile(first.files)
+    expectClean(compiled)
+    expect(compiled.model!.objects.map((o) => o.kind).sort()).toEqual([
+      "CustomTable",
+      "PgEnum",
+    ])
+    const result = await reverseGenerate(
+      catalogOf(compiled.model!),
+      options(new Map(), { marker: markerOf(compiled.model!) })
+    )
+    expect(result.diagnostics).toEqual([])
+    expect([...result.files.keys()].sort()).toEqual([
+      "custom-tables/Note/Note.meta.json",
+      "pg-enums/Mood/Mood.meta.json",
+      "project.meta.json",
+      "sql-debt.json",
+    ])
+  })
+
+  it("without a marker the kind tables are judged as application SQL, as before", async () => {
+    // База без стану застосування — не база Simetra (відоме обмеження П2 §9)
+    const compiled = await deployed(applied())
+    const result = await reverseGenerate(catalogOf(compiled), options())
+    expect(result.diagnostics.map((d) => d.code)).not.toContain(
+      "introspect.simetra-managed"
+    )
+    expect(
+      result.files.has("custom-tables/Warehouse/Warehouse.meta.json")
+    ).toBe(true)
+  })
+
+  it("a marker snapshot of another shape is a loud refusal, not a foreign database", async () => {
+    const compiled = await deployed(applied())
+    await expect(
+      reverseGenerate(
+        catalogOf(compiled),
+        options(new Map(), { marker: { snapshot: { objects: "none" } } })
+      )
+    ).rejects.toThrow("marker snapshot does not have the canonical form")
+  })
+
+  it("an application function writing the command context is refused without a marker, as before", async () => {
+    // Правила SQL застосунку не змінюються (И-ДП-2): чужа база без marker
+    const result = await reverseGenerate(
+      model({
+        units: units(
+          "CREATE FUNCTION app.act() RETURNS text LANGUAGE sql VOLATILE AS $$ SELECT pg_catalog.set_config('simetra.command', 'x', true) $$;"
+        ),
+      }),
+      options()
+    )
+    expect(errors(result).map((d) => d.code)).toEqual([
+      "sql.command-context-write",
+    ])
+  })
 })

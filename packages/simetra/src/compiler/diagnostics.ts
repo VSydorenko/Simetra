@@ -469,6 +469,7 @@ export const COMPILER_RULES = [
   "introspect.definer-foreign-grant",
   "introspect.definer-callers-drift",
   "introspect.definer-acl-changed",
+  "introspect.simetra-managed",
 ] as const
 
 export type CompilerRule = (typeof COMPILER_RULES)[number]
