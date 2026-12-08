@@ -677,9 +677,12 @@ describe("register virtual tables: K-2 the moment bound with a recorder", () => 
         await sum({ type: "act", id: recorderId(9), inclusive: true })
       ).toEqual([qty(176)])
       // Без реєстратора рух на самому моменті входить; половина пари — те
-      // саме, і `p_inclusive` тоді не діє.
+      // саме, і `p_inclusive` тоді не діє. Половина пари з міткою, меншою
+      // за мітки рухів моменту, відрізняє межу без реєстратора від кортежу:
+      // порівняння рядків з `NULL` інших половин не розрізняє.
       expect(await sum()).toEqual([qty(191)])
       for (const recorder of [
+        { type: "act", id: null },
         { type: "sale", id: null, inclusive: true },
         { type: null, id: doc, inclusive: true },
         { type: null, id: null, inclusive: true },
