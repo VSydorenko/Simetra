@@ -6453,9 +6453,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "introspect.simetra-managed": {
     en: (p) =>
-      `The database is managed by Simetra, and the metadata folder does not describe its kind tables: ${p.tables}`,
+      `The database is managed by Simetra, and the metadata folder does not describe its kind objects: ${p.objects}; kind tables: ${p.tables}`,
     uk: (p) =>
-      `База під керуванням Simetra, а тека метаданих не описує її таблиць видів: ${p.tables}`,
+      `База під керуванням Simetra, а тека метаданих не описує її об'єктів видів: ${p.objects}; таблиць видів: ${p.tables}`,
     hint: {
       en: "Introspection adopts a Simetra database only over the metadata folder it was applied from. Restore the metadata folder from git and introspect again; recovering the folder from the marker snapshot is tracked in issue #170. Nothing was written.",
       uk: "Інтроспекція приймає базу Simetra лише над текою метаданих, з якої її застосовано. Відновіть теку метаданих з git і повторіть інтроспекцію; відновлення теки зі знімка marker — задача #170. Нічого не записано.",

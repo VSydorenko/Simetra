@@ -155,7 +155,9 @@ interface Elsewhere {
  * Що в базі вже описує тека поза файлами генератора: таблиці видів 1С та
  * одиниці їхніх `.sql` і обгортки рухів. Їх не можна описати вдруге — інакше
  * підсумкова тека мала б два описи одного об'єкта. Тека, що не компілюється,
- * цього не каже; тоді причину назве компіляція результату. Згенеровані
+ * цього не каже: над базою без marker причину назве компіляція результату, а
+ * над базою Simetra — власні помилки теки поряд з `introspect.simetra-managed`
+ * (жодна таблиця виду тоді не описана). Згенеровані
  * одиниці теки сюди не входять: платформні серед них упізнає за вмістом
  * `platformOf`, а решта — розбіжність, яку судить компілятор.
  */
@@ -205,27 +207,40 @@ function describedElsewhere(model: CompiledModel | undefined): Elsewhere {
 }
 
 /**
- * Таблиці видів marker, яких не описує збережена тека (спека П2 §9): таблиця
- * знімка з об'єкта, чий вид — не вид зворотного генератора. Таблиця платформи
- * без об'єкта (outbox, сховище, нумерація) — не таблиця виду. Об'єкт без
- * запису в `objects` — теж таблиця виду: невідомий вид не можна прийняти як
- * SQL застосунку.
+ * Що з marker не описує збережена тека (спека П2 §9). Об'єкт виду — об'єкт
+ * знімка, чий вид не вид зворотного генератора; описаний він, коли тека має
+ * об'єкт з тим самим id. Таких об'єктів не всі мають таблицю (підписка, роль,
+ * набір прав), а їхні одиниці теж виводить вид, тож рахуються всі. Таблиця
+ * виду — таблиця знімка з об'єкта поза видами генератора, не описана текою;
+ * таблиця платформи без об'єкта (outbox, сховище, нумерація) — не таблиця
+ * виду, а таблиця об'єкта без запису в `objects` — таблиця виду: невідомий вид
+ * не можна прийняти як SQL застосунку.
  */
-function undescribedKindTables(
+function undescribedKind(
   marker: MarkerSnapshot,
-  described: ReadonlySet<string>
-): string[] {
+  relations: ReadonlySet<string>,
+  keptIds: ReadonlySet<string>
+): { tables: string[]; objects: string[] } {
   const generated: ReadonlySet<string> = new Set(GENERATED_KINDS)
-  return marker.tables
-    .filter(isObjectTable)
-    .filter((t) => {
-      const kind = marker.kinds.get(t.origin.objectId)
-      return kind === undefined || !generated.has(kind)
-    })
-    .map((t) => qualified(t.schema, t.name))
-    .filter((key) => !described.has(key))
-    .sort()
+  return {
+    tables: marker.tables
+      .filter(isObjectTable)
+      .filter((t) => {
+        const kind = marker.kinds.get(t.origin.objectId)
+        return kind === undefined || !generated.has(kind)
+      })
+      .map((t) => qualified(t.schema, t.name))
+      .filter((key) => !relations.has(key))
+      .sort(),
+    objects: marker.objects
+      .filter((o) => !generated.has(o.kind) && !keptIds.has(o.id))
+      .map((o) => `${o.kind} ${o.name}`)
+      .sort(),
+  }
 }
+
+const listed = (list: readonly string[]) =>
+  list.length === 0 ? "none" : list.join(", ")
 
 /**
  * Еталонні тригери шару для тригерів каталогу: лише тригер з тим самим
@@ -376,12 +391,13 @@ export type KeptModel = CompiledModel & Pick<CompileResult, "functionExecute">
 export async function keptModel(
   existing: ReadonlyMap<string, string>
 ): Promise<KeptModel | undefined> {
-  if (
-    ![...existing.keys()].some((p) => p !== PROJECT_FILE && !isGeneratedPath(p))
-  )
-    return undefined
+  if (!hasKeptFiles(existing)) return undefined
   return compiledExisting(existing)
 }
+
+/** Чи є в теці файл поза генератором і файлом проєкту. */
+const hasKeptFiles = (existing: ReadonlyMap<string, string>): boolean =>
+  [...existing.keys()].some((p) => p !== PROJECT_FILE && !isGeneratedPath(p))
 
 /**
  * Модель наявної теки для `keptModel`. Ігнорується лише ратчет боргу
@@ -554,25 +570,40 @@ export async function reverseGenerate(
   ]
   const kept = await keptModel(o.existing)
   const elsewhere = describedElsewhere(kept)
-  // База Simetra, чиїх таблиць видів тека не описує, не приймається зовсім
+  // База Simetra, чиїх об'єктів виду тека не описує, не приймається зовсім
   // (спека П2 §9): її об'єкти виду інакше стали б SQL застосунку. Одна
   // помилка на базу; описане беремо до таблиць платформи, які додає нижче
   // розпізнавач, — таблиця виду ними не описується
   const managed =
     marker === undefined
-      ? []
-      : undescribedKindTables(marker, elsewhere.relations)
-  if (managed.length > 0)
+      ? undefined
+      : undescribedKind(
+          marker,
+          elsewhere.relations,
+          new Set(kept?.objects.map((k) => k.id))
+        )
+  if (
+    managed !== undefined &&
+    (managed.tables.length > 0 || managed.objects.length > 0)
+  ) {
+    // Тека є, але не компілюється: її власні помилки — поряд, а не замість
+    const own =
+      kept === undefined && hasKeptFiles(o.existing)
+        ? (await compile(o.existing, { repair: true })).diagnostics
+        : []
     return {
       files: new Map(o.existing),
       changes: [],
       diagnostics: sortDiagnostics([
         ...diagnostics,
+        ...own,
         diagnostic("introspect.simetra-managed", "", "", {
-          tables: managed.join(", "),
+          tables: listed(managed.tables),
+          objects: listed(managed.objects),
         }),
       ]),
     }
+  }
   const platform = await platformOf(
     folder.project?.databaseProvider ?? o.project.databaseProvider,
     kept,

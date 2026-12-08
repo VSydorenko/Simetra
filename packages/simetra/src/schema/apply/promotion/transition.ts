@@ -57,7 +57,13 @@ export type TransitionVerdict =
  * частин не ламає читання.
  */
 const markerSnapshotSchema = z.looseObject({
-  objects: z.array(z.looseObject({ id: z.string(), kind: metadataKindSchema })),
+  objects: z.array(
+    z.looseObject({
+      id: z.string(),
+      kind: metadataKindSchema,
+      name: z.string(),
+    })
+  ),
   physical: z.looseObject({
     tables: z.array(
       z.looseObject({
@@ -110,6 +116,7 @@ const markerSnapshotSchema = z.looseObject({
 })
 
 export interface MarkerSnapshot {
+  objects: readonly { id: string; kind: MetadataKind; name: string }[]
   kinds: ReadonlyMap<string, MetadataKind>
   tables: PhysicalTable[]
 }
@@ -130,6 +137,11 @@ export function markerSnapshot(
       `marker snapshot does not have the canonical form: ${parsed.error.message}`
     )
   return {
+    objects: parsed.data.objects.map(({ id, kind, name }) => ({
+      id,
+      kind,
+      name,
+    })),
     kinds: new Map(parsed.data.objects.map((o) => [o.id, o.kind])),
     tables: parsed.data.physical.tables as unknown as PhysicalTable[],
   }

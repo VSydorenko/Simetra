@@ -36,6 +36,7 @@ import {
 import {
   expectClean,
   catalog,
+  customTable,
   metaFiles,
   project,
   salesDocument,
@@ -43,6 +44,9 @@ import {
 } from "../../compiler/__tests__/helpers"
 import {
   COMMENT_FILE,
+  ROLE_FILE,
+  rightsSet,
+  role,
   authorCarrier,
   policyDomain,
   singleTenantRights,
@@ -3219,8 +3223,8 @@ describe("reverseGenerate: the normalized search column", () => {
 
 describe("reverseGenerate: a database managed by Simetra", () => {
   // Ознака бази Simetra — marker стану застосування (спека П2 §9): тека, що
-  // не описує таблиць видів marker, не приймається зовсім, одна помилка на
-  // базу. Знімок — справжній `canonicalSnapshot` застосованої моделі після
+  // не описує об'єктів видів marker (за id), не приймається зовсім, одна
+  // помилка на базу. Знімок — справжній `canonicalSnapshot` застосованої моделі після
   // JSON, як його повертає рядок marker
   const markerOf = (
     compiled: CompiledModel
@@ -3238,10 +3242,14 @@ describe("reverseGenerate: a database managed by Simetra", () => {
         sql: u.sql,
       })),
     })
+  const WAREHOUSE_FILE = "catalogs/Warehouse/Warehouse.meta.json"
+  /** Тека без файлу `path`: застаріла тека тих самих об'єктів (ті самі id). */
+  const without = (files: ReadonlyMap<string, string>, path: string) =>
+    new Map([...files].filter(([p]) => p !== path))
   /** Застосована тека: `Currency` і `Warehouse` з ТЧ `bins`. */
   const applied = () =>
     keptCatalog({
-      "catalogs/Warehouse/Warehouse.meta.json": catalog("Warehouse", {
+      [WAREHOUSE_FILE]: catalog("Warehouse", {
         schema: "app",
         tabularSections: [
           { id: uuid(9201), name: "bins", physicalName: "bins" },
@@ -3271,7 +3279,10 @@ describe("reverseGenerate: a database managed by Simetra", () => {
     expect(managed(result)).toEqual([
       {
         code: "introspect.simetra-managed",
-        params: { tables: "app.bins, app.currency, app.warehouse" },
+        params: {
+          tables: "app.bins, app.currency, app.warehouse",
+          objects: "Catalog Currency, Catalog Warehouse",
+        },
         repair: false,
       },
     ])
@@ -3279,9 +3290,10 @@ describe("reverseGenerate: a database managed by Simetra", () => {
     expect([...result.files.keys()]).toEqual([])
   })
 
-  it("over a stale kept folder names only the kind tables the folder does not describe", async () => {
-    const compiled = await deployed(applied())
-    const kept = keptCatalog()
+  it("over a stale kept folder names only the kind objects and tables the folder does not describe", async () => {
+    const files = applied()
+    const compiled = await deployed(files)
+    const kept = without(files, WAREHOUSE_FILE)
     const result = await reverseGenerate(
       catalogOf(compiled),
       options(kept, {
@@ -3292,7 +3304,10 @@ describe("reverseGenerate: a database managed by Simetra", () => {
     expect(managed(result)).toEqual([
       {
         code: "introspect.simetra-managed",
-        params: { tables: "app.bins, app.warehouse" },
+        params: {
+          tables: "app.bins, app.warehouse",
+          objects: "Catalog Warehouse",
+        },
         repair: false,
       },
     ])
@@ -3359,10 +3374,130 @@ describe("reverseGenerate: a database managed by Simetra", () => {
     expect(managed(result)).toEqual([
       {
         code: "introspect.simetra-managed",
-        params: { tables: "app.note" },
+        params: { tables: "app.note", objects: "none" },
         repair: false,
       },
     ])
+  })
+
+  describe("kinds without a table", () => {
+    // Підписка, роль і набір прав таблиці не мають, але їхні одиниці виводить
+    // вид: тригер підписки на прийнятій таблиці без теки став би SQL таблиці
+    const SUBSCRIPTION = "event-subscriptions/Stamp/Stamp.meta.json"
+    const HANDLER =
+      "CREATE FUNCTION app.stamp() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN RETURN NEW; END $$;"
+    const subscribed = () =>
+      keptCatalog({
+        "custom-tables/Item/Item.meta.json": customTable("Item", {
+          schema: "app",
+        }),
+        [SUBSCRIPTION]: {
+          id: uuid(990_101),
+          kind: "EventSubscription",
+          name: "Stamp",
+          physicalName: "stamp",
+          sources: [{ kind: "CustomTable", name: "Item" }],
+          event: "beforeWrite",
+          handler: { schema: "app", name: "stamp" },
+        },
+        "sql/app/stamp.sql": `${HANDLER}\n`,
+      })
+
+    it("an event subscription over a CustomTable without a kept folder is refused", async () => {
+      const compiled = await deployed(subscribed())
+      const result = await reverseGenerate(
+        catalogOf(compiled),
+        options(new Map(), { marker: markerOf(compiled) })
+      )
+      expect(managed(result)).toEqual([
+        {
+          code: "introspect.simetra-managed",
+          params: {
+            tables: "app.currency",
+            objects: "Catalog Currency, EventSubscription Stamp",
+          },
+          repair: false,
+        },
+      ])
+      expect(result.changes).toEqual([])
+    })
+
+    it("an event subscription the stale kept folder lacks is refused, with no kind table", async () => {
+      const files = subscribed()
+      const compiled = await deployed(files)
+      const kept = without(files, SUBSCRIPTION)
+      const result = await reverseGenerate(
+        catalogOf(compiled),
+        options(kept, {
+          reference: await renderedFolder(kept),
+          marker: markerOf(compiled),
+        })
+      )
+      expect(managed(result)).toEqual([
+        {
+          code: "introspect.simetra-managed",
+          params: { tables: "none", objects: "EventSubscription Stamp" },
+          repair: false,
+        },
+      ])
+    })
+
+    it("a role and a rights set the stale kept folder lacks are refused, with no kind table", async () => {
+      // Теці лишається роль `ProjectLead`, тож шар прав у ній той самий
+      const SET = "rights-sets/ItemReaders/ItemReaders.meta.json"
+      const ROLE = ROLE_FILE("Reviewer")
+      const files = singleTenantRights({
+        "custom-tables/Item/Item.meta.json": customTable("Item"),
+        [SET]: rightsSet(uuid(990_201), "ItemReaders"),
+        [ROLE]: role(uuid(990_202), "Reviewer", {
+          container: { kind: "Catalog", name: "Project" },
+        }),
+      })
+      const compiled = await deployed(files)
+      const kept = without(without(files, SET), ROLE)
+      const result = await reverseGenerate(
+        catalogOf(compiled),
+        options(kept, {
+          name: "SingleTenantRights",
+          defaultSchema: "public",
+          attributeCase: "camelCase",
+          reference: await renderedFolder(kept),
+          marker: markerOf(compiled),
+        })
+      )
+      expect(managed(result)).toEqual([
+        {
+          code: "introspect.simetra-managed",
+          params: {
+            tables: "none",
+            objects: "RightsSet ItemReaders, Role Reviewer",
+          },
+          repair: false,
+        },
+      ])
+    })
+  })
+
+  it("a kept folder that does not compile reports its own errors beside the refusal", async () => {
+    const files = applied()
+    const compiled = await deployed(files)
+    const broken = new Map(files)
+    const currency = JSON.parse(
+      broken.get("catalogs/Currency/Currency.meta.json")!
+    ) as Json
+    broken.set(
+      "catalogs/Currency/Currency.meta.json",
+      JSON.stringify({ ...currency, unknownKey: true })
+    )
+    const result = await reverseGenerate(
+      catalogOf(compiled),
+      options(broken, { marker: markerOf(compiled) })
+    )
+    expect(errors(result).map((d) => d.code)).toEqual([
+      "introspect.simetra-managed",
+      "file.unknown-key",
+    ])
+    expect(result.changes).toEqual([])
   })
 
   it("without a marker the kind tables are judged as application SQL, as before", async () => {
