@@ -6,7 +6,7 @@
   `issue-576-k2-plan`; виконавця призначає архітекторка. Розвилки плану
   затверджено архітекторкою (08.12): Р-К2-1, Р-К2-4…Р-К2-6, Р-К2-9. На
   затвердження архітекторки при прийманні плану: Р-К2-2, Р-К2-3, Р-К2-7,
-  Р-К2-8, Р-К2-10 і вплив Р-К2-4 на спеку.
+  Р-К2-8, Р-К2-10.
 - Якорі — `main` f0ac1a00. К1 (#591) і К4 злито; незлитої роботи план не
   потребує. К3 іде після К2 і бере інтерфейси §5.
 - Правила серії — бриф архітекторки m6-common (тека briefs основного
@@ -89,7 +89,7 @@ Consequences); П4-B §4.1 (серверне читання), §8.1 (сигна�
 | Р-К2-1 | Межа К2/К3 за П4-C §3–§4: `lock`, версія в пакеті й реквізити «хто й коли провів» — К3 (затверджено архітекторкою 08.12; бриф помилявся). | немає |
 | Р-К2-2 | `Document` отримує `commandWrites: true`, ключ шапки `keyColumn(false)` і рядків ТЧ `tabularRowColumns(false)`: вставка без `id` падає `NOT NULL`. Коментар «Серверний патерн: ключ призначає база» зникає. Факт `writePattern: "server"` поза тестом `kind-registry.test.ts` ніхто не читає — К2 його не чіпає (мертвий факт — у звіт архітекторці). Тип `CatalogCommandContract` не перейменовується. | немає (П2 §5 уже має «ключ документа без `DEFAULT`») |
 | Р-К2-3 | Правило шапки кастомної дії на документі стає правилом виду з `commandWrites` (`immutableIds` у `packages/simetra/src/compiler/rights/checks.ts` → `outsideCommandUpdate`): незмінні — колонки поза колонками зміни ролі команд. Це наслідок факту, не нова гілка; фікстури з `customActions` документа, що пишуть таку колонку, виправляються. | немає (спека прав уже описує вид з `commandWrites`) |
-| Р-К2-4 | `<doc>_delete` — тим самим шляхом `deletable`, що й довідник (`commandColumns`, резерв у `derivedFunctionLabels`), без нового факту й без винятку для документа. Сьогодні жоден документ ядра `delete` не отримує; `operations.delete` у записі документа немає. Кейс «`delete` проведеного — `posted`» недосяжний — рядок у PR (затверджено архітекторкою 08.12). | Документ §5.1: «де контракт прав має `delete`» уточнити — «де роль команд має грант `DELETE` шапки (спека П4 §6.6), як у довідника»; Документ §5.11, рядок К2 «`markDeletion` і `delete` проведеного»: `delete` — «за наявності гранту `DELETE`»; П4-C §4, рядок `<doc>_delete`: «лише за грантом `DELETE`» (задача 0) |
+| Р-К2-4 | У М6 жодного `<doc>_delete`: ядро `delete` вмикає лише `deletable` (`commandColumns`, резерв у `derivedFunctionLabels`) — «Призначення ролей» і членство із запрошеннями; код `deletable` не змінюється. Контракт прав документа (як і довідника) має дію `delete` (`recordActions`), але ядра для неї немає: видалення документа командою — як у довідника, лише позначка; спільний механізм видалення позначених — #657. `operations.delete` у записі документа немає; відмова `posted` — лише в `markDeletion` (затверджено архітекторкою 08.12). | Документ §5.1, §5.9 (рядок `posted`), §5.11 (кейс К2 «`markDeletion` і `delete` проведеного» → лише `markDeletion`; кейс К3 «`[reopen, delete]`» прибрати), П4-C §4 (рядок `<doc>_delete`) — прибрати `<doc>_delete` і `operations.delete` документа; рядок відомого обмеження «видалення документа командою — як у довідника: лише позначка; ядро `delete` — за `deletable`; спільний механізм видалення позначених — #657» (задача 0) |
 | Р-К2-5 | Причину `posted` вводить К2: пара помилки ядра в `COMMAND_CORE_ERRORS` (`packages/simetra/src/model/runtime/core.ts`) і гілка `mapDatabaseError` → `command.invalid` `reason: "posted"` без `path`. Ядро `mark_deletion` після замка рядка й звірки версії відмовляє цією парою на рядку з `posted = true` до DML. К3 використовує ту саму пару в `post`, привілейованих функціях і тригері незмінності; решта причин §5.9 — К3 (затверджено 08.12). | П4-C §4, рядок «нові причини помилок»: «К3 (причина `posted` — К2)» (задача 0) |
 | Р-К2-6 | `POSTING_LABELS.save` і поле `PostingContract.save` (`packages/simetra/src/compiler/contracts.ts`) видаляються: це залишок оболонки ADR-0017, SQL з нього ніхто не генерує (читає лише `explain.ts`), а ім'я `<doc>_save` тепер резервує ядро команд. `post`/`unpost` контракту лишаються для К3 (затверджено 08.12). | немає (ADR-0157 уже замінив оболонку) |
 | Р-К2-7 | Факт реєстру видів `conditionalPublicRead: boolean` — обов'язковий у `KindDefinition` (без `?` і без значення за замовчуванням): `true` — `Catalog`, `false` — решта видів (Документ §5.1). `checkPublishedPublicRead`: `!commandWrites` → `rights.public-read-published-kind`; інакше `conditionalPublicRead === false` → `rights.public-read-published-immutable`; далі наявні гілки `-rights` і `-read`. Фільтр винятку ратчета полів у `packages/simetra/test/field-ratchet.test.ts` — `!commandWrites \|\| conditionalPublicRead === false`; коментар про М5d і ядро документа там прибирається. | немає |
@@ -107,8 +107,8 @@ Consequences); П4-B §4.1 (серверне читання), §8.1 (сигна�
 
 | Дає К2 | Кому | Форма |
 | --- | --- | --- |
-| `<doc>_save(p_item jsonb, p_expected_version bigint, p_expected_values jsonb)`, `<doc>_mark_deletion(p_id uuid, p_expected_version bigint)` | К3 (фази пакета) | форма ядра довідника, спека П4 §6.6 |
-| запис документа в `objects` каталогу рантайму: `operations.create`, `operations.update`, `operations.markDeletion` (`delete` — лише за `deletable`), `constraints` (зокрема запис унікальності номера К1), `numbering`, `kernelHash`, `maxBytes` реквізитів шапки й ТЧ | К3 (додає `post`, `unpost`, `update.lock`), К6, К7, П4-B | `runtimeObjectSchema` (`packages/simetra/src/model/runtime/catalog.ts`) без змін форми |
+| `<doc>_save(p_item jsonb, p_expected_version bigint, p_expected_values jsonb)`, `<doc>_mark_deletion(p_id uuid, p_expected_version bigint)`; `<doc>_delete` немає (Р-К2-4) | К3 (фази пакета) | форма ядра довідника, спека П4 §6.6 |
+| запис документа в `objects` каталогу рантайму: `operations.create`, `operations.update`, `operations.markDeletion` (без `delete`, Р-К2-4), `constraints` (зокрема запис унікальності номера К1), `numbering`, `kernelHash`, `maxBytes` реквізитів шапки й ТЧ | К3 (додає `post`, `unpost`, `update.lock`), К6, К7, П4-B | `runtimeObjectSchema` (`packages/simetra/src/model/runtime/catalog.ts`) без змін форми |
 | пара помилки `posted` у `COMMAND_CORE_ERRORS` і мапінг у `command.invalid` `reason: "posted"` | К3 | Р-К2-5 |
 | факт `conditionalPublicRead`; код `rights.public-read-published-immutable` | К3, П4-B | Р-К2-7 |
 | ключ `numberPrefix` чернетки прийнято; оператор контексту ставить `simetra.number_prefix` | застосунок, К3 (фази `post` теж ставлять порожній префікс тим самим оператором) | Р-К2-8 |
@@ -154,7 +154,7 @@ Postgres (RLS, гранти, `NOT NULL`, тригер); unit — для прав
 | 6 | Зняти виняток ратчета `Document.*.maxBytes` (#143) | `test/field-ratchet.test.ts` (рядки винятку й коментар) | винятку немає; ратчет зелений, бо каталог читає `maxBytes` реквізитів документа й ТЧ | 3 | `run-tests unit --filter field-ratchet` |
 | 7 | DB-кейси ядра документа | новий файл `document-command.db.test.ts` у `packages/simetra/test/db/` поруч із `catalog-command.db.test.ts` (той самий будівник фікстур `compiler/__tests__/fixtures/rights.ts`, сіди `test/db/rights-seed.ts`); документ з ТЧ, одноцільовим `Ref` шапки й ТЧ, `autonumber: false` | І1–І5 і DB-половина І6 зелені; кожен червоніє від своєї мутації (виконавець прогоняє мутації й називає їх у звіті) | 4 | `run-tests db --filter test/db/document-command.db.test.ts` |
 | 8 | Документ через рантайм | новий файл `document-runtime.db.test.ts` у `packages/designer/src/__tests__/` поруч із `numbering-runtime.db.test.ts` (`createCommandRuntime`, `withModelTarget`, `sessionOf`) | `runtime.run` створює й змінює документ з ТЧ, `runtime.read` читає картку, список і ТЧ власника; хук `beforeWrite` з `numberPrefix` дає номер із префіксом; T3-половина І6, І7 і І10 зелені й червоніють від мутацій | 5 | `run-tests db --filter document-runtime.db.test.ts` |
-| 9 | Закриття | PR body: рядки Р-К2-4 (недосяжний `delete`) і Р-К2-9 (проміжний стан); `writePattern` — у звіт | `doc anchors` і `doc lint` зелені; `orient --plan` без розбіжностей | 1–8 | `run-tests unit --changed` |
+| 9 | Закриття | PR body: рядки Р-К2-4 (без `<doc>_delete`, #657) і Р-К2-9 (проміжний стан); `writePattern` — у звіт | `doc anchors` і `doc lint` зелені; `orient --plan` без розбіжностей | 1–8 | `run-tests unit --changed` |
 
 ## 9. Задача 0
 
@@ -162,8 +162,9 @@ Postgres (RLS, гранти, `NOT NULL`, тригер); unit — для прав
   і `doc anchors` на цьому плані; розбіжність якоря з кодом — у звіт
   архітекторці до початку задачі 1.
 - Правки спеки в тій самій гілці (окремий коміт `docs(spec)`):
-  - Документ §5.1, §5.11 (рядок К2 про `delete`) і П4-C §4 (рядок
-    `<doc>_delete`) — `delete` лише за грантом `DELETE` (Р-К2-4);
+  - Документ §5.1, §5.9, §5.11 (кейси К2 про `delete` і К3 `[reopen,
+    delete]`), П4-C §4 — без `<doc>_delete` і `operations.delete`
+    документа; рядок відомого обмеження з #657 (Р-К2-4);
   - Документ §5.11, рядок К2 «`save` під RLS» — оракул (Р-К2-10);
   - П4-C §4, рядок «нові причини помилок» — `posted` у К2 (Р-К2-5);
   - Нумерація §5.3 — «не коротший» і гучна відмова без нумерації (Р-К2-8);
@@ -183,7 +184,7 @@ Postgres (RLS, гранти, `NOT NULL`, тригер); unit — для прав
 (`DEFAULT` ключа) не був у задачі 3, виправлено; major безпеки — оракул І3
 на рядку чужого тенанта не червонів від мутації фільтра (його стереже RLS),
 виправлено на форму кейсу довідника. Minor, виправлені в плані: правки спеки
-Р-К2-4 у §5.11 і П4-C §4; І9 перенесено в задачу 3 (гілка недосяжна до
+Р-К2-4 у §5.11 і П4-C §4 (після — Р-К2-4 переглянуто архітекторкою: без `<doc>_delete`, правки ширші); І9 перенесено в задачу 3 (гілка недосяжна до
 перемикача); T3-половина І6 — у задачу 8 (харнес `test/db` іде повз T3);
 мутація `create` в І4; мутація І8 — у `checkDraft`. Відкинуто: нічого. Раунд
 2 (тригер — major безпеки) — один Opus на різницю правок: 0 знахідок. Codex
