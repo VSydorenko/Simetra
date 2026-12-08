@@ -104,6 +104,16 @@ export {
   type PlatformTrigger,
   type PlatformTriggerFamily,
 } from "./platform-triggers"
+export {
+  GENERATOR_FATE,
+  PLATFORM_FAMILY_FATE,
+  adoptionFateResolver,
+  type AdoptionFate,
+  type AdoptionFateContext,
+  type AdoptionLayer,
+  type FamilyFate,
+  type FateUnit,
+} from "./adoption-fate"
 export { KEY_FUNCTION, keyTriggerNames } from "./key-units"
 export {
   MECHANICS_FUNCTION,
