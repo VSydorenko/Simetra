@@ -20,8 +20,11 @@ import { uuid } from "../helpers"
  * Реєстратор — `TaskReport`: ТЧ `lines` з обов'язковим при проведенні
  * реквізитом, носії прав зі шляху `task.assignee` (копії в шапці й ТЧ),
  * автонумерації немає (DB-кейси не тестують нумерацію). Рухи пише в регістр
- * залишків `TaskHours`, оборотний `TaskTurnover` і підпорядкований регістр
- * відомостей `ReportNote`. Вид `org` каскадує видалення кореня; документ
+ * залишків `TaskHours` (рядок ТЧ — рух: ключ — `region` рядка), оборотний
+ * `TaskTurnover` і підпорядкований регістр відомостей `ReportNote` (рядок
+ * шапки з `text` довшим за реквізит регістра відмовляє `22001`): значення
+ * рухів ідуть з даних документа, тож кейси частини Б керують ключем,
+ * місяцем і кількістю рядків. Роль `ReportController` додає `unpost`. Вид `org` каскадує видалення кореня; документ
  * `Crew` — корінь власного виду скоупу `crew`. Роль `ReportWriter` має
  * `update` і `post`, але не `unpost`. Частини Б і В беруть цей самий шар.
  */
@@ -36,6 +39,7 @@ export const MEMO_ROWS_TABLE = "memo_rows"
 export const CREW_TABLE = "crew"
 export const CREW_LINES_TABLE = "crew_lines"
 export const REPORT_WRITER_ID = uuid(9801)
+export const REPORT_CONTROLLER_ID = uuid(9803)
 export const CREW_KIND_ID = uuid(9802)
 
 const TURNOVER_FILE =
@@ -65,6 +69,13 @@ export function postingK3Layer(): Layer {
       numbering: { autonumber: false },
       attributes: [
         refAttribute(6541, "task", "task_id", ref("Document", "Task")),
+        {
+          id: uuid(9812),
+          name: "text",
+          physicalName: "text",
+          type: "String",
+          length: 300,
+        },
       ],
       tabularSections: [
         {
@@ -77,10 +88,11 @@ export function postingK3Layer(): Layer {
               name: "spent",
               physicalName: "spent",
               type: "Numeric",
-              precision: 10,
-              scale: 2,
+              precision: 12,
+              scale: 4,
               required: true,
             },
+            refAttribute(9813, "region", "region_id", ref("Catalog", "Region")),
           ],
         },
       ],
@@ -93,19 +105,19 @@ export function postingK3Layer(): Layer {
         movements: [
           {
             register: ref("AccumulationRegister", "TaskHours"),
-            source: "document",
+            source: { tabularSection: "lines" },
             movementType: "Receipt",
-            fields: { hours: "1" },
+            fields: { hours: "row.spent", region: "row.region" },
           },
           {
             register: ref("AccumulationRegister", "TaskTurnover"),
-            source: "document",
-            fields: { hours: "1" },
+            source: { tabularSection: "lines" },
+            fields: { hours: "row.spent" },
           },
           {
             register: ref("InformationRegister", "ReportNote"),
             source: "document",
-            fields: { note: "'x'" },
+            fields: { note: "doc.text" },
           },
         ],
       },
@@ -211,6 +223,20 @@ export function postingK3Layer(): Layer {
           grant(
             objects(["Document", "TaskReport"], ["Document", "Memo"]),
             ["read", "create", "update", "post"],
+            "any"
+          ),
+        ],
+      }
+    ),
+    [ROLE_FILE("ReportController")]: role(
+      REPORT_CONTROLLER_ID,
+      "ReportController",
+      { scopeKind: "org" },
+      {
+        grants: [
+          grant(
+            objects(["Document", "TaskReport"]),
+            ["read", "update", "post", "unpost"],
             "any"
           ),
         ],
