@@ -60,21 +60,38 @@ const doc: RuntimeObject = {
   attributes: [...base.attributes, posted],
   tabularSections: sample.tabularSections,
 }
+const column = (
+  name: string,
+  physical: string,
+  type: string,
+  pgType: string
+) => ({
+  name,
+  column: physical,
+  type,
+  pgType,
+  castType: pgType.replace(/\(.*\)/, ""),
+  required: false,
+  insert: false,
+  update: false,
+})
 const virtual = (name: string) => ({
   id: name === "Stock" ? STOCK : FOREIGN,
+  kind: "AccumulationRegister" as const,
   name,
   virtualTables: [
     {
       kind: "balance" as const,
       function: { schema: "public", name: `${name.toLowerCase()}_balance` },
       columns: [
-        { name: "org", column: "org_id", type: "uuid" },
-        { name: "item", column: "item_id", type: "uuid" },
-        { name: "quantity", column: "qty", type: "numeric(18,4)" },
-        { name: "orders", column: "orders", type: "bigint" },
-        { name: "lines", column: "lines", type: "integer" },
-        { name: "active", column: "active", type: "boolean" },
-        { name: "note", column: "note", type: "text" },
+        column("org", "org_id", "UUID", "uuid"),
+        column("item", "item_id", "UUID", "uuid"),
+        column("quantity", "qty", "Numeric", "numeric(18,4)"),
+        column("orders", "orders", "BigInt", "bigint"),
+        column("lines", "lines", "Integer", "integer"),
+        column("active", "active", "Boolean", "boolean"),
+        column("note", "note", "Text", "text"),
+        column("at", "at", "DateTime", "timestamp with time zone"),
       ],
       key: ["org_id", "item_id"],
     },
@@ -86,28 +103,29 @@ const docCatalog = runtimeCatalogSchema.parse({
   registers: [virtual("Stock"), virtual("Foreign")],
 })
 
-const BALANCE_ROW = {
-  org: ORG,
-  item: ITEM,
-  quantity: "1234567890123456.1200",
+// Рядок так, як його дає проєкція картки: `to_jsonb` із `numeric`/`bigint`
+// текстом (Рт1); `timestamptz` — у форматі `to_jsonb` сесії.
+const BALANCE_ROW = JSON.stringify({
+  org_id: ORG,
+  item_id: ITEM,
+  qty: "1234567890123456.1200",
   orders: "9007199254740993",
-  lines: "7",
-  active: "t",
+  lines: 7,
+  active: true,
   note: null,
-}
+  at: "2026-01-05T13:00:00+03:00",
+})
 const BALANCE_SQL =
-  'SELECT c."org_id"::text AS "org", c."item_id"::text AS "item", ' +
-  'c."qty"::text AS "quantity", c."orders"::text AS "orders", ' +
-  'c."lines"::text AS "lines", c."active"::text AS "active", ' +
-  'c."note"::text AS "note" ' +
-  'FROM "public"."doc_stock_balance_check"($1::uuid, $2::text, $3::timestamptz) c'
+  "SELECT (to_jsonb(t) || jsonb_build_object('qty', t.\"qty\"::text, " +
+  "'orders', t.\"orders\"::text))::text AS row " +
+  'FROM "public"."doc_stock_balance_check"($1::uuid, $2::text, $3::timestamptz) t'
 
-function world() {
+function world(balanceRow = BALANCE_ROW) {
   let version = 10
   let isPosted = false
   const override: Override = (text) => {
     if (text.includes("doc_stock_balance_check")) {
-      return { rows: [BALANCE_ROW] }
+      return { rows: [{ row: balanceRow }] }
     }
     const fn = /"public"\."doc_(\w+)"/.exec(text)?.[1]
     if (fn === undefined) return undefined
@@ -136,9 +154,10 @@ const act = (action: "post" | "unpost", id = ID) =>
 
 const run = async (
   input: Operation | Operation[],
-  modules: Record<string, ObjectModule<object>>
+  modules: Record<string, ObjectModule<object>>,
+  balanceRow = BALANCE_ROW
 ) => {
-  const { db, runtime, log } = await setup(world(), {
+  const { db, runtime, log } = await setup(world(balanceRow), {
     catalog: docCatalog,
     objectModules: modules,
   })
@@ -241,19 +260,24 @@ describe("posting and undoPosting events", () => {
 describe("ctx.balances", () => {
   const read = async (
     hook: (ctx: PostingContext) => unknown,
-    op: Operation = act("post")
+    op: Operation = act("post"),
+    balanceRow = BALANCE_ROW
   ) => {
     const out: { rows?: unknown } = {}
-    const { db, result } = await run(op, {
-      "Document.Doc": {
-        posting: async ({ ctx }) => {
-          out.rows = await hook(ctx)
-        },
-        undoPosting: async ({ ctx }) => {
-          out.rows = await hook(ctx)
+    const { db, result } = await run(
+      op,
+      {
+        "Document.Doc": {
+          posting: async ({ ctx }) => {
+            out.rows = await hook(ctx)
+          },
+          undoPosting: async ({ ctx }) => {
+            out.rows = await hook(ctx)
+          },
         },
       },
-    })
+      balanceRow
+    )
     await result
     return { db, rows: out.rows }
   }
@@ -318,13 +342,14 @@ describe("ctx.balances", () => {
     const { rows } = await read((ctx) => ctx.balances("Stock"))
     expect(rows).toEqual([
       {
-        org: ORG.toLowerCase(),
-        item: ITEM.toLowerCase(),
+        org: ORG,
+        item: ITEM,
         quantity: "1234567890123456.1200",
-        orders: "9007199254740993",
+        orders: 9007199254740993n,
         lines: 7,
         active: true,
         note: null,
+        at: "2026-01-05T10:00:00.000000Z",
       },
     ])
   })
@@ -333,6 +358,7 @@ describe("ctx.balances", () => {
     ["an unknown name", "Nowhere", undefined],
     ["a register outside the document references", "Foreign", undefined],
     ["a wrong shape", 42, undefined],
+    ["a ref of another kind", { kind: "Catalog", name: "Stock" }, undefined],
     ["an unknown option", "Stock", { since: 1 }],
     ["a bad moment", "Stock", { at: "yesterday" }],
     ["a bad date", "Stock", { at: { date: "not a date" } }],
@@ -353,7 +379,8 @@ describe("ctx.balances", () => {
     expect(balanceCalls(db)).toEqual([])
   })
 
-  it("is refused outside posting and undoPosting", async () => {
+  it("is refused outside posting and undoPosting even when the hook catches it", async () => {
+    const caught: unknown[] = []
     const { db, result } = await run(
       {
         action: "update",
@@ -364,16 +391,62 @@ describe("ctx.balances", () => {
       },
       {
         "Document.Doc": {
-          beforeWrite: ({ ctx, draft }) => {
+          beforeWrite: async ({ ctx, draft }) => {
             // @ts-expect-error `balances` є лише в контексті проведення
-            void ctx.balances("Stock")
+            await ctx.balances("Stock").catch((e: unknown) => caught.push(e))
             return draft
           },
         },
       }
     )
     expect(await failureOf(result)).toEqual({ code: "command.internal" })
+    expect(caught).toHaveLength(1)
     expect(balanceCalls(db)).toEqual([])
+  })
+
+  it("fails the command also from onWrite when the hook swallows the refusal", async () => {
+    const { result } = await run(
+      {
+        action: "update",
+        object: DOC,
+        id: ID,
+        values: { code: "B" },
+        expectedVersion: 10,
+      },
+      {
+        "Document.Doc": {
+          onWrite: async ({ ctx }) => {
+            try {
+              await (ctx as unknown as PostingContext).balances("Stock")
+            } catch {
+              // хук проковтнув відмову
+            }
+          },
+        },
+      }
+    )
+    expect(await failureOf(result)).toEqual({ code: "command.internal" })
+  })
+
+  it("decodes false and refuses a row outside the catalog with command.internal", async () => {
+    const { rows } = await read(
+      (ctx) => ctx.balances("Stock"),
+      act("post"),
+      JSON.stringify({ ...JSON.parse(BALANCE_ROW), active: false })
+    )
+    expect(rows).toMatchObject([{ active: false }])
+    const { result } = await run(
+      act("post"),
+      {
+        "Document.Doc": {
+          posting: async ({ ctx }) => {
+            await ctx.balances("Stock")
+          },
+        },
+      },
+      JSON.stringify({ ...JSON.parse(BALANCE_ROW), active: "t" })
+    )
+    expect(await failureOf(result)).toEqual({ code: "command.internal" })
   })
 })
 

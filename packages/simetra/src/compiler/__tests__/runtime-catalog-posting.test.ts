@@ -35,28 +35,43 @@ describe("розділ registers", () => {
     expect(catalog.registers?.map((r) => r.name)).toEqual(["TaskHours"])
   })
 
-  it("поля: id, ім'я, функція balance, колонки результату (логічне, фізичне, тип), key", () => {
+  it("поля: id, вид, ім'я, функція balance, колонки результату (описи реквізитів), key", () => {
     const [hours] = catalog.registers!
     const balance = model.contracts.registers
       .find((r) => r.registerId === HOURS)!
       .virtualTables.find((t) => t.kind === "balance")!
-    expect(hours).toEqual({
+    expect(hours).toMatchObject({
       id: HOURS,
+      kind: "AccumulationRegister",
       name: "TaskHours",
       virtualTables: [
         {
           kind: "balance",
           function: balance.function,
-          columns: [
-            { name: "org", column: "org_id", type: "uuid" },
-            { name: "region", column: "region_id", type: "uuid" },
-            { name: "grade", column: "grade", type: "numeric(12,2)" },
-            { name: "hours", column: "hours", type: "numeric" },
-          ],
           key: balance.key,
         },
       ],
     })
+    // Колонки — ті самі описи, що й реквізити об'єктів каталогу.
+    expect(hours!.virtualTables[0]!.columns).toMatchObject([
+      { name: "org", column: "org_id", type: "UUID", pgType: "uuid" },
+      { name: "region", column: "region_id", type: "Ref", pgType: "uuid" },
+      {
+        name: "grade",
+        column: "grade",
+        type: "Numeric",
+        pgType: "numeric(12,2)",
+        castType: "numeric",
+        precision: 12,
+        scale: 2,
+      },
+      {
+        name: "hours",
+        column: "hours",
+        type: "Numeric",
+        pgType: "numeric(10,2)",
+      },
+    ])
   })
 
   it("клієнтський каталог розділу й операцій проведення не несе", () => {

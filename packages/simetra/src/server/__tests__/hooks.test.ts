@@ -1446,7 +1446,11 @@ describe("hook context", () => {
         const expected = Object.keys(KEYS).filter(
           (k) => k !== "mark" || mark !== undefined
         )
-        expect(Reflect.ownKeys(ctx).sort()).toEqual(expected.sort())
+        // `balances` є в кожному `ctx` часу виконання (поза проведенням —
+        // зловживання), а типом дається лише проведенню (спека документа §5.5).
+        expect(Reflect.ownKeys(ctx).sort()).toEqual(
+          [...expected, "balances"].sort()
+        )
       }
       expect(seen).toHaveLength(2)
     }

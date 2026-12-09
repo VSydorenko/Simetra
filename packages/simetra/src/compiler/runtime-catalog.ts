@@ -35,6 +35,7 @@ import type {
   CommandReference,
 } from "./catalog-command/contracts"
 import type { CompiledModel, SourceObject } from "./compile"
+import { referenceResolver } from "./catalog-command/contracts"
 import { balanceReadOf } from "./contracts"
 import type {
   CarrierContract,
@@ -182,7 +183,7 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
       ? { invitations: true as const }
       : {}),
     ...rightsDeclarationsOf(model),
-    ...registersOf(model),
+    ...registersOf(model, facts),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)
       if (contract === undefined) return []
@@ -198,8 +199,12 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
  * кодогені; колонка віртуальної таблиці збігається з колонкою регістра за
  * фізичним іменем (ресурс `balance` — теж: міра `closing` ім'я не міняє).
  */
-function registersOf(model: CompiledModel): Pick<RuntimeCatalog, "registers"> {
+function registersOf(
+  model: CompiledModel,
+  facts: Facts
+): Pick<RuntimeCatalog, "registers"> {
   const registers: RuntimeRegister[] = []
+  const resolver = referenceResolver(model.objects, model.physical)
   for (const contract of model.contracts.registers) {
     const read = balanceReadOf(contract)
     if (read === undefined) continue
@@ -223,6 +228,7 @@ function registersOf(model: CompiledModel): Pick<RuntimeCatalog, "registers"> {
     })
     registers.push({
       id: contract.registerId,
+      kind: object.kind,
       name: object.name,
       virtualTables: [
         {
@@ -231,14 +237,34 @@ function registersOf(model: CompiledModel): Pick<RuntimeCatalog, "registers"> {
             schema: balance.function.schema,
             name: balance.function.name,
           },
-          columns: balance.columns.map((c) => ({
-            name: must(
-              fields.find((f) => f.columns.includes(c.name)),
-              `${object.name}.${c.name}`
-            ).name,
-            column: c.name,
-            type: c.type,
-          })),
+          // Колонка результату — поле таблиці рухів з тим самим описом, що й
+          // реквізит каталогу; пара (тип + id) — одне поле.
+          columns: attributes(
+            [
+              ...new Set(
+                balance.columns.map((c) =>
+                  must(
+                    fields.find((f) => f.columns.includes(c.name)),
+                    `${object.name}.${c.name}`
+                  )
+                )
+              ),
+            ],
+            table,
+            {
+              insert: new Set(),
+              update: new Set(),
+              // Цілі пар — з метаданих регістра, як у ядра об'єкта.
+              references: resolver.attributes(
+                [...entity.elements.values()].flatMap((e) =>
+                  e.id === undefined ? [] : [{ ...e, id: e.id }]
+                ),
+                table
+              ),
+              header: false,
+            },
+            facts
+          ),
           key: [...read.key],
         },
       ],

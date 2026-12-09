@@ -1,4 +1,5 @@
 import {
+  decodeValues,
   isPlainObject,
   metadataRefSchema,
   type BalanceRow,
@@ -6,7 +7,7 @@ import {
   type RuntimeObject,
   type RuntimeRegister,
 } from "simetra/model"
-import { ident } from "./read"
+import { ident, rowProjection } from "./read"
 import type { Statement } from "./transaction"
 
 /*
@@ -27,24 +28,27 @@ export interface BalanceTarget {
 }
 
 /**
- * Регістр з посилань документа за логічним іменем чи `MetadataRef`; інший —
- * `undefined` (`command.invalid`). Вид посилання каталог регістра не несе, тож
- * збіг — за іменем: посилання документа однозначні в межах його регістрів.
+ * Регістр з посилань документа за логічним іменем чи `MetadataRef` (вид і ім'я
+ * мусять збігтися); інший — `undefined` (`command.invalid`).
  */
 export function targetOf(
   catalog: RuntimeCatalog,
   object: RuntimeObject,
   register: unknown
 ): BalanceTarget | undefined {
-  const name =
+  const ref =
     typeof register === "string"
-      ? register
-      : metadataRefSchema.safeParse(register).data?.name
-  if (name === undefined) return undefined
+      ? { name: register }
+      : metadataRefSchema.safeParse(register).data
+  if (ref === undefined) return undefined
   for (const reference of object.operations?.post?.registers ?? []) {
     const entry = catalog.registers?.find((r) => r.id === reference.register)
     const table = entry?.virtualTables.find((t) => t.kind === "balance")
-    if (entry?.name === name && table !== undefined) {
+    if (
+      entry?.name === ref.name &&
+      (!("kind" in ref) || entry.kind === ref.kind) &&
+      table !== undefined
+    ) {
       return { reference, table }
     }
   }
@@ -72,58 +76,41 @@ export function momentOf(
 }
 
 /**
- * Виклик функції контролю. Усі колонки йдуть текстом: `numeric` і `bigint`
- * інакше пройшли б через число драйвера з утратою (Рт1), а розбір за типом
- * каталогу — в {@link decodeBalanceRows}.
+ * Виклик функції контролю: рядок — проєкція картки читання (`to_jsonb` і
+ * `numeric`/`bigint` текстом, Рт1), тож його декодує той самий декодер, що й
+ * рядок читання.
  */
 export function balanceCall(
   { reference, table }: BalanceTarget,
   id: string,
   moment: { moment: string; date: string | null }
 ): Statement {
-  const columns = table.columns.map(
-    (c) => `c.${ident(c.column)}::text AS ${ident(c.name)}`
-  )
   const { schema, name } = reference.balanceCheck
   return {
     text:
-      `SELECT ${columns.join(", ")} FROM ${ident(schema)}.${ident(name)}` +
-      "($1::uuid, $2::text, $3::timestamptz) c",
+      `SELECT ${rowProjection(table.columns)} AS row FROM ${ident(schema)}.${ident(name)}` +
+      "($1::uuid, $2::text, $3::timestamptz) t",
     params: [id, moment.moment, moment.date],
   }
 }
 
-const INTEGER_TYPES = /^(smallint|integer|int|int2|int4)$/
-const FLOAT_TYPES = /^(real|float4|float8|double precision)$/
-
-function valueOf(type: string, text: string): unknown {
-  const sql = type.trim().toLowerCase()
-  if (INTEGER_TYPES.test(sql) || FLOAT_TYPES.test(sql)) return Number(text)
-  if (sql === "boolean" || sql === "bool") return text === "t"
-  if (sql === "uuid") return text.toLowerCase()
-  // `numeric` і `bigint` лишаються рядком десяткового запису: число драйвера
-  // втратило б точність (Рт1); решта типів — текст бази.
-  return text
-}
-
 /**
- * Рядки бази за логічними іменами колонок віртуальної таблиці. Рядок не тієї
- * форми — `undefined` (аномалія).
+ * Рядки бази за логічними іменами колонок віртуальної таблиці — суворий
+ * декодер читання. Рядок не тієї форми чи значення поза каталогом —
+ * `undefined` (аномалія, `command.internal`).
  */
 export function decodeBalanceRows(
   { table }: BalanceTarget,
   rows: readonly Record<string, unknown>[]
 ): BalanceRow[] | undefined {
-  const decoded: BalanceRow[] = []
-  for (const row of rows) {
-    const out: BalanceRow = {}
-    for (const { name, type } of table.columns) {
-      const cell = row[name]
-      if (cell === null) out[name] = null
-      else if (typeof cell === "string") out[name] = valueOf(type, cell)
-      else return undefined
-    }
-    decoded.push(out)
+  try {
+    return rows.map((row) => {
+      if (typeof row.row !== "string") throw new Error("row is not text")
+      const raw = JSON.parse(row.row) as unknown
+      if (!isPlainObject(raw)) throw new Error("row is not an object")
+      return decodeValues(table.columns, raw, { strict: true })
+    })
+  } catch {
+    return undefined
   }
-  return decoded
 }

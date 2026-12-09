@@ -145,7 +145,15 @@ function attributePairs(
  * Картка віддає й ліниві колонки (Рд25).
  */
 function cardProjection(object: RuntimeObject): string {
-  const text = object.attributes.flatMap((a) => {
+  return rowProjection(object.attributes)
+}
+
+/**
+ * Проєкція рядка за описами реквізитів (рядок картки): її ж використовує
+ * читання для контролю, тож форма рядка й декодер в обох читань одні.
+ */
+export function rowProjection(attributes: readonly RuntimeAttribute[]): string {
+  const text = attributes.flatMap((a) => {
     const cast = textCast(a)
     return cast === undefined ? [] : [pairOf(a.column, cast)]
   })
@@ -153,7 +161,7 @@ function cardProjection(object: RuntimeObject): string {
   // правилом, що й результат ядра.
   const json = rowWithoutSearch(
     "to_jsonb(t)",
-    object.attributes.flatMap((a) =>
+    attributes.flatMap((a) =>
       a.search === undefined ? [] : [{ name: a.search }]
     )
   )

@@ -224,11 +224,14 @@ export const runtimePostTargetSchema = runtimeOperationTargetSchema.extend({
 /**
  * Запис регістра серверного каталогу — частина К3 (спека документа §5.5):
  * читання залишку для контролю. `virtualTables[]` несе віртуальну таблицю
- * `balance`: `columns` — колонки результату (логічне ім'я, фізичне, SQL-тип),
- * `key` — фізичні колонки ключа. Решту полів додає К5b адитивно.
+ * `balance`: `columns` — колонки результату тими самими описами, що й реквізити
+ * об'єктів каталогу (логічне ім'я, колонка, тип моделі, перерахування, ціль
+ * посилання), тож рядок декодує той самий декодер, що й рядок читання; `key` —
+ * фізичні колонки ключа. Решту полів додає К5b адитивно.
  */
 export const runtimeRegisterSchema = z.strictObject({
   id: z.guid(),
+  kind: metadataKindSchema,
   name: z.string(),
   // Розкладка спеки «Регістри» §5.3: К5b додає до запису решту полів і інші
   // віртуальні таблиці, не зсуваючи поля К3.
@@ -236,13 +239,7 @@ export const runtimeRegisterSchema = z.strictObject({
     z.strictObject({
       kind: z.literal("balance"),
       function: qualifiedNameSchema,
-      columns: z.array(
-        z.strictObject({
-          name: z.string(),
-          column: z.string(),
-          type: z.string(),
-        })
-      ),
+      columns: z.array(runtimeAttributeSchema),
       key: z.array(z.string()),
     })
   ),

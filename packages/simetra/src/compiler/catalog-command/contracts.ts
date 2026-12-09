@@ -537,17 +537,23 @@ interface ReferenceResolver {
   ): Extract<CommandReference, { form: "pair" }>["targets"]
   /** Посилання реквізитів `Ref` таблиці; колонку знаходить `origin.elementId`. */
   attributes(
-    attributes: readonly Attribute[],
+    attributes: readonly ReferenceSource[],
     table: PhysicalTable
   ): CommandReference[]
 }
+
+/** Що резолвер читає з реквізиту: елемент реєстру з `id` має те саме. */
+export type ReferenceSource = Pick<
+  Attribute,
+  "id" | "array" | "crossScope" | "ref" | "allowedTypes"
+> & { type: string }
 
 /**
  * Цілі посилань — з метаданих, не з FK: масив `Ref` FK не має, а мітки пари
  * в знімку — лише текст CHECK. Ціль без таблиці (перерахування — мітка, а не
  * рядок) посиланням ядра не є.
  */
-function referenceResolver(
+export function referenceResolver(
   objects: readonly ParsedObject[],
   physical: PhysicalSnapshot
 ): ReferenceResolver {

@@ -3,7 +3,6 @@ import { BATCH_MAX, CommandFailure } from "simetra/model"
 import type {
   CommandError,
   BalanceRow,
-  HookContext,
   PostingContext,
   ReadQuery,
   ReadResultOf,
@@ -155,7 +154,7 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
     promise.catch(() => undefined)
     return promise
   }
-  const ctx: HookContext & Pick<Partial<PostingContext>, "balances"> = {
+  const ctx: PostingContext = {
     object: { kind: object.kind, name: object.name },
     id: op.id,
     action: op.action,
@@ -203,14 +202,16 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
           tx.anomaly(error)
         }
       }),
-    // Лише фаза проведення має читання: в інших хуках властивості немає, і
-    // виклик — виняток хука (`command.internal`, журнал).
-    ...(phase.balances === undefined
-      ? {}
-      : {
-          balances: (register: unknown, options: unknown) =>
-            track(() => phase.balances!(register, options)),
-        }),
+    // Властивість є в кожному `ctx`, а тип її дає лише проведенню: хук, що
+    // перехопив би `TypeError` поза проведенням, інакше закомітив би команду
+    // з пропущеним читанням для контролю. Зловживання закриває чергу.
+    balances: (register: unknown, options: unknown) =>
+      track(async () => {
+        if (phase.balances === undefined) {
+          throw misuse("ctx.balances outside posting and undoPosting")
+        }
+        return phase.balances(register, options)
+      }),
     reject(code, options) {
       if (!valid()) throw misuse()
       const { path, shortage } = options ?? {}
@@ -234,5 +235,5 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
     },
   }
   // Типи розділяють контекст запису й проведення; рантайм — одна форма.
-  return Object.freeze(ctx) as PostingContext
+  return Object.freeze(ctx)
 }
