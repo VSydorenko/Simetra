@@ -35,6 +35,7 @@ import { verify } from "./register-totals.support"
 const session = postingSession("concurrency")
 const { key } = session
 const LOCK_TIMEOUT = 30_000
+const KEYS = 60
 const FEB = "2031-02-03T04:05:06+00:00"
 // Другий документ К3-13 — в іншому місяці: єдиний спільний рядок лишається `totals` ключа
 const MARCH = "2031-03-03T04:05:06+00:00"
@@ -381,22 +382,27 @@ describe("post and unpost of two documents over shared keys (К3-36)", () => {
   it(
     "the totals are the sum of the movements after both, and the locks follow the key order",
     async () => {
-      const [x, y, z] = await regions(3)
+      // Багато ключів: на малій множині планувальник сортує й без `ORDER BY`,
+      // а на великій групує хешем, і порядок ключів тримає лише він
+      const keys = await regions(KEYS)
+      const middle = keys[KEYS / 2]!
       const line = (region: string, spent: string) => ({ spent, region })
-      // `unpost` видаляє рухи в порядку рядків (x, y, z), `post` пише їх
-      // у зворотному (z, y, x): без сортування ключів сесії зустрілися б навхрест
+      // `unpost` видаляє рухи в порядку рядків (за зростанням ключа), `post`
+      // пише їх у зворотному: без сортування ключів сесії зустрілися б навхрест
       const posted = await report(
-        [line(x!, "1"), line(y!, "2"), line(z!, "3")],
+        keys.map((k, i) => line(k, String(i + 1))),
         { posted: true }
       )
-      const draft = await report([line(z!, "4"), line(y!, "5"), line(x!, "6")])
+      const draft = await report(
+        keys.map((k, i) => line(k, String(i + 2))).reverse()
+      )
       const pending: Promise<unknown>[] = []
       try {
-        // Бар'єр: рядок оборотів ключа y
+        // Бар'єр: рядок оборотів середнього ключа
         await c.query("BEGIN")
         await c.query(
           "SELECT 1 FROM public.task_hours_turnovers_month WHERE region_id = $1 FOR UPDATE",
-          [y]
+          [middle]
         )
         await begin(a, "c")
         const unpost = outcome(kernel(a, "unpost", posted))
