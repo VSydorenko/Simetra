@@ -85,6 +85,8 @@ export function buildPostingUnits(
           schema: header!.schema,
           name: header!.name,
         })
+        if (rightsFunctions && updatedByOf(table, attributeCase) !== undefined)
+          requires.push(current)
       } else if (rightsFunctions) {
         requires.push(current)
       }
@@ -173,29 +175,43 @@ function rootGone(
 }
 
 /**
- * Колонки, які на проведеному рядку можуть змінитися: механіка (`version`,
- * `updated_at`), `updated_by_id`, який `BEFORE`-тригер авторства пише на
- * кожному записі, і копії носіїв. Решта (без генерованих — вони випливають зі
- * змістових) — зміст. Одне джерело — реєстр видів і контракт носіїв.
+ * Колонки, які на проведеному рядку можуть змінитися без умов: механіка
+ * (`version`, `updated_at`) і копії носіїв. Решта (без генерованих — вони
+ * випливають зі змістових) — зміст. `updated_by_id` — окремо: `BEFORE`-тригер
+ * авторства пише його лише під контекстом команди, тож без контексту його
+ * зміна — підробка, а не механіка. Одне джерело — реєстр видів і контракт
+ * носіїв.
  */
 function contentColumnsOf(
   table: ObjectTable,
   attributeCase: AttributeCase,
   parse: SqlParser
-): string[] {
+): { content: string[]; updatedBy: string | undefined } {
   const allowed = new Set([
     ...mechanicsStandardNames(attributeCase),
     standardLogicalName(UPDATED_BY, attributeCase),
   ])
   const copies = copyColumns(table, parse)
-  return table.columns
-    .filter(
-      (c) =>
-        c.generated === undefined &&
-        !copies.has(c.name) &&
-        !allowed.has(c.origin.standard ?? "")
-    )
-    .map((c) => c.name)
+  return {
+    content: table.columns
+      .filter(
+        (c) =>
+          c.generated === undefined &&
+          !copies.has(c.name) &&
+          !allowed.has(c.origin.standard ?? "")
+      )
+      .map((c) => c.name),
+    updatedBy: updatedByOf(table, attributeCase),
+  }
+}
+
+/** Колонка `updated_by_id` таблиці (за `origin.standard`), якщо вона є. */
+function updatedByOf(
+  table: ObjectTable,
+  attributeCase: AttributeCase
+): string | undefined {
+  const standard = standardLogicalName(UPDATED_BY, attributeCase)
+  return table.columns.find((c) => c.origin.standard === standard)?.name
 }
 
 function stateBody(
@@ -212,10 +228,25 @@ function stateBody(
       `internal: posted table ${table.schema}.${table.name} has no root family key`
     )
   }
-  const content = contentColumnsOf(table, attributeCase, parse)
-  const root = scopeRoot(table, header)
   const changed = (columns: readonly string[]) =>
     columns.map((c) => `OLD.${q(c)} IS DISTINCT FROM NEW.${q(c)}`).join(" OR ")
+  const { content, updatedBy } = contentColumnsOf(table, attributeCase, parse)
+  // Контекст читається лише заради `updated_by_id`; без функцій прав контексту
+  // немає ніколи, і зміна `updated_by_id` — зміст.
+  const readsContext = rightsFunctions && updatedBy !== undefined
+  const authorChange =
+    updatedBy === undefined
+      ? []
+      : [
+          readsContext
+            ? `(v_action IS NULL AND ${changed([updatedBy])})`
+            : changed([updatedBy]),
+        ]
+  const contentChanged = [
+    ...(content.length === 0 ? [] : [changed(content)]),
+    ...authorChange,
+  ].join(" OR ")
+  const root = scopeRoot(table, header)
   const lines = [
     "BEGIN",
     "  IF TG_OP = 'TRUNCATE' THEN",
@@ -234,19 +265,19 @@ function stateBody(
       "    END IF;",
       "    RETURN NULL;",
       "  END IF;",
+      ...(rightsFunctions
+        ? [
+            `  SELECT c.action, c.root INTO v_action, v_root FROM ${relation(COMMAND_FUNCTIONS.current)}() AS c;`,
+          ]
+        : []),
       `  IF OLD.${p} IS TRUE AND NEW.${p} IS TRUE THEN`,
-      ...(content.length === 0
+      ...(contentChanged === ""
         ? []
-        : [
-            `    IF ${changed(content)} THEN`,
-            `      ${REFUSE}`,
-            "    END IF;",
-          ]),
+        : [`    IF ${contentChanged} THEN`, `      ${REFUSE}`, "    END IF;"]),
       `  ELSIF OLD.${p} IS DISTINCT FROM NEW.${p} THEN`
     )
     if (rightsFunctions) {
       lines.push(
-        `    SELECT c.action, c.root INTO v_action, v_root FROM ${relation(COMMAND_FUNCTIONS.current)}() AS c;`,
         // Без контексту команди зміна `posted` — відмова: власник без
         // контексту не перемкне `posted` туди й назад, щоб змінити зміст.
         // `NULL NOT IN (…)` — `NULL`, тож «немає контексту» названо явно.
@@ -266,7 +297,7 @@ function stateBody(
   const hp = q(posted)
   const hk = q(key)
   const exceptions = [
-    `      IF TG_OP = 'UPDATE' AND NOT (${changed([...new Set([key, ...content])])}) THEN`,
+    `      IF TG_OP = 'UPDATE' AND NOT (${[changed([...new Set([key, ...content])]), ...authorChange].join(" OR ")}) THEN`,
     "        CONTINUE;",
     "      END IF;",
     ...(root === undefined
@@ -277,6 +308,11 @@ function stateBody(
           "      END IF;",
         ]),
   ]
+  if (readsContext) {
+    lines.push(
+      `  SELECT c.action INTO v_action FROM ${relation(COMMAND_FUNCTIONS.current)}() AS c;`
+    )
+  }
   lines.push(
     `  FOR v_owner IN SELECT DISTINCT o FROM unnest(ARRAY[OLD.${hk}, NEW.${hk}]) AS o WHERE o IS NOT NULL LOOP`,
     `    SELECT h.${hp} INTO v_posted FROM ${relation(header)} h WHERE h.${q(headerKey(header))} = v_owner FOR KEY SHARE;`,
@@ -288,9 +324,13 @@ function stateBody(
     "  RETURN NULL;",
     "END"
   )
-  return ["DECLARE", "  v_owner uuid;", "  v_posted boolean;", ...lines].join(
-    "\n"
-  )
+  return [
+    "DECLARE",
+    "  v_owner uuid;",
+    "  v_posted boolean;",
+    ...(readsContext ? ["  v_action text;"] : []),
+    ...lines,
+  ].join("\n")
 }
 
 function withDeclare(lines: string[], rightsFunctions: boolean): string {

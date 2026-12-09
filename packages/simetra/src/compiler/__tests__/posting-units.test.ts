@@ -109,12 +109,12 @@ describe("buildPostingUnits: state rule of a posted header", () => {
       "    END IF;",
       "    RETURN NULL;",
       "  END IF;",
+      "  SELECT c.action, c.root INTO v_action, v_root FROM simetra.command_current() AS c;",
       "  IF OLD.posted IS TRUE AND NEW.posted IS TRUE THEN",
       "    IF OLD.id IS DISTINCT FROM NEW.id OR OLD.number IS DISTINCT FROM NEW.number OR OLD.date IS DISTINCT FROM NEW.date OR OLD.posted IS DISTINCT FROM NEW.posted OR OLD.posted_at IS DISTINCT FROM NEW.posted_at OR OLD.posted_by_id IS DISTINCT FROM NEW.posted_by_id OR OLD.deletion_mark IS DISTINCT FROM NEW.deletion_mark OR OLD.created_at IS DISTINCT FROM NEW.created_at THEN",
       `      ${REFUSE}`,
       "    END IF;",
       "  ELSIF OLD.posted IS DISTINCT FROM NEW.posted THEN",
-      "    SELECT c.action, c.root INTO v_action, v_root FROM simetra.command_current() AS c;",
       "    IF v_action IS NULL OR v_action NOT IN ('post', 'unpost') OR v_root IS DISTINCT FROM NEW.id THEN",
       `      ${REFUSE}`,
       "    END IF;",
@@ -145,8 +145,16 @@ describe("buildPostingUnits: state rule of a posted header", () => {
           columns.map((c) => c.name),
           `${table}.${column}`
         ).toContain(column)
-      for (const column of [...platform, ...copies])
+      for (const column of [...platform, ...copies].filter(
+        (c) => c !== "updated_by_id"
+      ))
         expect(line, `${table}.${column}`).not.toContain(`OLD.${column} `)
+      // `updated_by_id` пише тригер авторства лише під контекстом команди:
+      // без контексту його зміна — зміст, а не механіка
+      if (platform.includes("updated_by_id" as never))
+        expect(line).toContain(
+          "(v_action IS NULL AND OLD.updated_by_id IS DISTINCT FROM NEW.updated_by_id)"
+        )
       expect(line).toContain("OLD.created_at ")
     }
     const copies = rights.physical.tables
