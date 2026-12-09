@@ -1,8 +1,18 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { buildClientCatalog } from "../client-catalog"
 import type { CompiledModel } from "simetra/compiler"
-import { runtimeCatalogSchema, type RuntimeCatalog } from "simetra/model"
-import { kernelHashOf, buildRuntimeCatalog } from "../runtime-catalog"
+import {
+  decodeValues,
+  isTextEncodedType,
+  runtimeCatalogSchema,
+  type RuntimeAttribute,
+  type RuntimeCatalog,
+} from "simetra/model"
+import {
+  kernelHashOf,
+  buildRuntimeCatalog,
+  measuresOf,
+} from "../runtime-catalog"
 import {
   commandCoreLayer,
   compileRights,
@@ -66,12 +76,66 @@ describe("розділ registers", () => {
         scale: 2,
       },
       {
+        // Міра — сума, тип якої з контракту віртуальної таблиці: `numeric`
+        // без точності поля рухів
         name: "hours",
         column: "hours",
         type: "Numeric",
-        pgType: "numeric(10,2)",
+        pgType: "numeric",
+        castType: "numeric",
       },
     ])
+  })
+
+  it("колонка-міра Integer-ресурсу має тип міри bigint: сума понад 2^53 декодується без втрат", () => {
+    const [hours] = catalog.registers!
+    const template = hours!.virtualTables[0]!.columns.find(
+      (c) => c.name === "hours"
+    )!
+    // Ресурс `Integer` у таблиці рухів — `integer`; `balance` віддає його
+    // як `bigint` (контракт віртуальної таблиці).
+    const field: RuntimeAttribute = {
+      ...template,
+      type: "Integer",
+      pgType: "integer",
+      castType: "integer",
+    }
+    delete field.precision
+    delete field.scale
+    const [measure] = measuresOf(
+      [
+        {
+          name: "hours",
+          type: "bigint",
+          source: { resourceId: "r", measure: "closing" },
+        },
+      ],
+      [field]
+    )
+    expect(measure).toMatchObject({
+      type: "BigInt",
+      pgType: "bigint",
+      castType: "bigint",
+    })
+    // Проєкція читання кладе таку колонку текстом (Рт1)
+    expect(isTextEncodedType(measure!.pgType)).toBe(true)
+    expect(
+      decodeValues([measure!], { hours: "9007199254740993" }, { strict: true })
+    ).toEqual({ hours: 9007199254740993n })
+    // Поле, що не міра, не змінюється
+    const other = { ...field, name: "other", column: "other" }
+    expect(
+      measuresOf(
+        [
+          {
+            name: "hours",
+            type: "bigint",
+            source: { resourceId: "r", measure: "closing" },
+          },
+        ],
+        [other]
+      )
+    ).toEqual([other])
   })
 
   it("клієнтський каталог розділу й операцій проведення не несе", () => {

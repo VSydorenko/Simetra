@@ -36,7 +36,7 @@ import type {
 } from "./catalog-command/contracts"
 import type { CompiledModel, SourceObject } from "./compile"
 import { referenceResolver } from "./catalog-command/contracts"
-import { balanceReadOf } from "./contracts"
+import { balanceReadOf, type VirtualTableColumn } from "./contracts"
 import type {
   CarrierContract,
   CompiledRoleLevel,
@@ -239,43 +239,46 @@ function registersOf(
           },
           // Колонка результату — поле таблиці рухів з тим самим описом, що й
           // реквізит каталогу; пара (тип + id) — одне поле.
-          columns: attributes(
-            [
-              ...new Set(
-                balance.columns.map((c) =>
-                  must(
-                    fields.find((f) => f.columns.includes(c.name)),
-                    `${object.name}.${c.name}`
+          columns: measuresOf(
+            balance.columns,
+            attributes(
+              [
+                ...new Set(
+                  balance.columns.map((c) =>
+                    must(
+                      fields.find((f) => f.columns.includes(c.name)),
+                      `${object.name}.${c.name}`
+                    )
                   )
-                )
-              ),
-            ],
-            table,
-            {
-              insert: new Set(),
-              update: new Set(),
-              // Цілі пар — з метаданих регістра, як у ядра об'єкта.
-              references: resolver.attributes(
-                [...entity.elements.values()].flatMap((e) =>
-                  e.id === undefined
-                    ? []
-                    : [
-                        // Поля по одному, без spread: ратчет метамоделі
-                        // рахує спред прочитаним усіма полями.
-                        {
-                          id: e.id,
-                          type: e.type,
-                          array: e.array,
-                          ref: e.ref,
-                          allowedTypes: e.allowedTypes,
-                        },
-                      ]
                 ),
-                table
-              ),
-              header: false,
-            },
-            facts
+              ],
+              table,
+              {
+                insert: new Set(),
+                update: new Set(),
+                // Цілі пар — з метаданих регістра, як у ядра об'єкта.
+                references: resolver.attributes(
+                  [...entity.elements.values()].flatMap((e) =>
+                    e.id === undefined
+                      ? []
+                      : [
+                          // Поля по одному, без spread: ратчет метамоделі
+                          // рахує спред прочитаним усіма полями.
+                          {
+                            id: e.id,
+                            type: e.type,
+                            array: e.array,
+                            ref: e.ref,
+                            allowedTypes: e.allowedTypes,
+                          },
+                        ]
+                  ),
+                  table
+                ),
+                header: false,
+              },
+              facts
+            )
           ),
           key: [...read.key],
         },
@@ -285,6 +288,36 @@ function registersOf(
   return registers.length === 0
     ? {}
     : { registers: registers.sort((a, b) => compareStrings(a.id, b.id)) }
+}
+
+/**
+ * Колонки-міри (ресурс у `balance`) мають тип міри, а не тип поля таблиці
+ * рухів: `balance` віддає суму `integer`-ресурсу як `bigint`, а `numeric(p,s)` —
+ * як `numeric` без обмеження точності. Опис, скопійований з поля рухів
+ * (`integer`, `numeric(p,s)`), віддав би суму числом JSON (округлення понад
+ * 2^53) і чекав би точності, якої сума не обіцяє. Тип міри — з контракту
+ * віртуальної таблиці, тож проєкція читання кладе міру текстом, а суворий
+ * декодер повертає її без втрат.
+ */
+export function measuresOf(
+  columns: readonly VirtualTableColumn[],
+  described: RuntimeAttribute[]
+): RuntimeAttribute[] {
+  return described.map((attribute) => {
+    const measure = columns.find(
+      (c) => c.source !== undefined && c.name === attribute.column
+    )
+    if (measure === undefined) return attribute
+    const copy: RuntimeAttribute = {
+      ...attribute,
+      pgType: measure.type,
+      castType: castTypeOf(measure.type),
+      type: measure.type === "bigint" ? "BigInt" : attribute.type,
+    }
+    delete copy.precision
+    delete copy.scale
+    return copy
+  })
 }
 
 /**
