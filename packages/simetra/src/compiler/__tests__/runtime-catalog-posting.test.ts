@@ -43,13 +43,18 @@ describe("розділ registers", () => {
     expect(hours).toEqual({
       id: HOURS,
       name: "TaskHours",
-      balance: balance.function,
-      columns: [
-        { name: "org", column: "org_id", type: "uuid" },
-        { name: "region", column: "region_id", type: "uuid" },
-        { name: "hours", column: "hours", type: "numeric" },
+      virtualTables: [
+        {
+          kind: "balance",
+          function: balance.function,
+          columns: [
+            { name: "org", column: "org_id", type: "uuid" },
+            { name: "region", column: "region_id", type: "uuid" },
+            { name: "hours", column: "hours", type: "numeric" },
+          ],
+          key: balance.key,
+        },
       ],
-      key: balance.key,
     })
   })
 

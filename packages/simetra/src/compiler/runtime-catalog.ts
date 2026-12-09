@@ -35,6 +35,7 @@ import type {
   CommandReference,
 } from "./catalog-command/contracts"
 import type { CompiledModel, SourceObject } from "./compile"
+import { balanceReadOf } from "./contracts"
 import type {
   CarrierContract,
   CompiledRoleLevel,
@@ -200,8 +201,9 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
 function registersOf(model: CompiledModel): Pick<RuntimeCatalog, "registers"> {
   const registers: RuntimeRegister[] = []
   for (const contract of model.contracts.registers) {
-    const balance = contract.virtualTables.find((t) => t.kind === "balance")
-    if (contract.keyCode === undefined || balance?.key === undefined) continue
+    const read = balanceReadOf(contract)
+    if (read === undefined) continue
+    const balance = read.table
     const object = must(
       model.objects.find((o) => o.id === contract.registerId),
       contract.registerId
@@ -222,16 +224,24 @@ function registersOf(model: CompiledModel): Pick<RuntimeCatalog, "registers"> {
     registers.push({
       id: contract.registerId,
       name: object.name,
-      balance: { schema: balance.function.schema, name: balance.function.name },
-      columns: balance.columns.map((c) => ({
-        name: must(
-          fields.find((f) => f.columns.includes(c.name)),
-          `${object.name}.${c.name}`
-        ).name,
-        column: c.name,
-        type: c.type,
-      })),
-      key: [...balance.key],
+      virtualTables: [
+        {
+          kind: "balance",
+          function: {
+            schema: balance.function.schema,
+            name: balance.function.name,
+          },
+          columns: balance.columns.map((c) => ({
+            name: must(
+              fields.find((f) => f.columns.includes(c.name)),
+              `${object.name}.${c.name}`
+            ).name,
+            column: c.name,
+            type: c.type,
+          })),
+          key: [...read.key],
+        },
+      ],
     })
   }
   return registers.length === 0

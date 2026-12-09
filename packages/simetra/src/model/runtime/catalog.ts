@@ -230,11 +230,22 @@ export const runtimePostTargetSchema = runtimeOperationTargetSchema.extend({
 export const runtimeRegisterSchema = z.strictObject({
   id: z.guid(),
   name: z.string(),
-  balance: qualifiedNameSchema,
-  columns: z.array(
-    z.strictObject({ name: z.string(), column: z.string(), type: z.string() })
+  // Розкладка спеки «Регістри» §5.3: К5b додає до запису решту полів і інші
+  // віртуальні таблиці, не зсуваючи поля К3.
+  virtualTables: z.array(
+    z.strictObject({
+      kind: z.literal("balance"),
+      function: qualifiedNameSchema,
+      columns: z.array(
+        z.strictObject({
+          name: z.string(),
+          column: z.string(),
+          type: z.string(),
+        })
+      ),
+      key: z.array(z.string()),
+    })
   ),
-  key: z.array(z.string()),
 })
 
 /**

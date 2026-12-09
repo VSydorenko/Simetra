@@ -5,6 +5,10 @@ import {
   COMMAND_CORE_ERRORS,
   objectTable,
 } from "simetra/model"
+import { buildMovementFunctionUnits } from "../posting-units"
+import { isMovementQuery } from "../sql/units"
+import { loadSqlParser } from "../sql/parse"
+import { loadPlpgsqlParser } from "../sql/plpgsql"
 import { rightsCheck } from "../catalog-command/rights-check"
 import { executeGrants } from "../sql/execute-grants"
 import { hasEmptySearchPath } from "../sql/closed-forms"
@@ -230,5 +234,30 @@ describe("<doc>_<reg>_balance_check: тіло", () => {
       expect.arrayContaining([E.invalid.errcode, E.invalid.message, "p_at"])
     )
     expect(unit().sql).toContain("DETAIL = 'p_moment'")
+  })
+})
+
+describe("<doc>_<reg>_balance_check: носій не губиться мовчки (fail closed)", () => {
+  const build = async (strip: boolean) =>
+    buildMovementFunctionUnits({
+      catalogCommands: model.catalogCommands.map((c) => {
+        return strip ? { ...c, scopeColumn: undefined } : c
+      }),
+      rights: model.contracts.rights,
+      registers: model.contracts.registers,
+      objects: model.objects as never,
+      movementQueries: model.sqlUnits.filter(isMovementQuery),
+      physical: model.physical,
+      attributeCase: model.project.naming.attributeCase,
+      provider: model.project.database.provider,
+      module: "test",
+      units: model.sqlUnits,
+      parse: await loadSqlParser(),
+      plpgsql: await loadPlpgsqlParser(),
+    })
+
+  it("документ без колонки скоупу проти скоупленого регістра — внутрішня помилка, не читання без носія", async () => {
+    await expect(build(false)).resolves.toBeDefined()
+    await expect(build(true)).rejects.toThrow(/internal/)
   })
 })

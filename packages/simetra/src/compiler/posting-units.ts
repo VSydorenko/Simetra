@@ -29,6 +29,7 @@ import {
 import { copyColumns } from "./copy-columns"
 import { standardColumn } from "./standard-column"
 import {
+  balanceReadOf,
   mainTableOf,
   qualified,
   rootFamilyKey,
@@ -740,20 +741,17 @@ function balanceCheckFunction(
   r: MovementRegister,
   input: MovementFunctionsInput
 ): { fn: QualifiedName; sql: string } | undefined {
-  const balance = r.register.virtualTables.find((t) => t.kind === "balance")
-  const { keyCode } = r.register
-  if (
-    balance === undefined ||
-    keyCode === undefined ||
-    balance.key === undefined
-  )
-    return undefined
+  const found = balanceReadOf(r.register)
+  if (found === undefined) return undefined
+  const { keyCode } = found
+  const balance = { ...found.table, key: found.key }
   const fn: QualifiedName = {
     schema: contract.table.schema,
     name: balanceCheckName(contract.table, r.table),
   }
   const label = sqlLiteral(contract.kindLabel)
-  // Колонка дати — за визначенням реєстру виду, як у нумерації.
+  // Дата проведення — стандартна колонка `date` документа; її джерело —
+  // `numberingDateColumn` реєстру виду (так само, як у нумерації), а не літерал.
   const document = must(input.objects.find((o) => o.id === contract.objectId))
   const def = KIND_REGISTRY[document.kind]
   const dateDef = must(
@@ -772,9 +770,11 @@ function balanceCheckFunction(
   const narrowing = [
     // Код ключа чужого носія під тим самим реєстратором не читається: носій
     // документа — з шапки за `p_id`, не з параметра.
-    ...(carrier === undefined || contract.scopeColumn === undefined
+    // Fail closed: пропуск лише коли регістр без носія; документ без колонки
+    // скоупу в скоуплений регістр — дефект компілятора, не мовчазне читання всіх.
+    ...(carrier === undefined
       ? []
-      : [`b.${q(carrier.name)} = v_old.${q(contract.scopeColumn)}`]),
+      : [`b.${q(carrier.name)} = v_old.${q(must(contract.scopeColumn))}`]),
     `${qualified(keyCode)}(${balance.key.map((k) => `b.${q(k)}`).join(", ")}) = ANY(v_codes)`,
   ]
   const read = (at: string, recorder: string) =>

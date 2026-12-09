@@ -128,6 +128,22 @@ export interface PostingContract {
   }[]
 }
 
+/**
+ * Читання залишку для контролю (К3): віртуальна таблиця `balance` з ключем і
+ * код ключа регістра — факти контракту, не вид регістра. Одне правило для
+ * `PostingContract.balanceCheck`, функції `balance_check` і запису каталогу.
+ */
+export function balanceReadOf(
+  register: RegisterContract
+):
+  | { table: VirtualTableContract; key: string[]; keyCode: QualifiedName }
+  | undefined {
+  const table = register.virtualTables.find((t) => t.kind === "balance")
+  if (table?.key === undefined || register.keyCode === undefined)
+    return undefined
+  return { table, key: table.key, keyCode: register.keyCode }
+}
+
 export interface VirtualTableContract {
   kind: VirtualTableKind
   function: QualifiedName
@@ -1348,8 +1364,8 @@ export function buildContracts(
           // Факти контракту регістра, не його вид: контроль звужує рухи за
           // кодом ключа й читає залишок віртуальної таблицею `balance`.
           const checks =
-            register?.keyCode !== undefined &&
-            register.virtualTables.some((t) => t.kind === "balance") &&
+            register !== undefined &&
+            balanceReadOf(register) !== undefined &&
             registerTable !== undefined
           return checks
             ? {
