@@ -1,19 +1,7 @@
 import pg from "pg"
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import {
-  COMMAND_CORE_ERRORS,
-  COMMAND_SETTING,
-  type CommandContext,
-} from "simetra/model"
-import {
-  commandCoreLayer,
-  compileRights,
-  policyDomain,
-  TASK_WRITER_ID,
-  withSql,
-  writeRoles,
-} from "../../src/compiler/__tests__/fixtures/rights"
+import { COMMAND_SETTING, type CommandContext } from "simetra/model"
 import {
   CREW_LINES_TABLE,
   CREW_TABLE,
@@ -21,13 +9,8 @@ import {
   MEMO_ROWS_TABLE,
   NOTE_TABLE,
   REPORT_LINES_TABLE,
-  REPORT_WRITER_ID,
   TURNOVER_TABLE,
-  postedEditHandler,
-  postingK3Layer,
 } from "../../src/compiler/__tests__/fixtures/posting-k3"
-import { expectClean } from "../../src/compiler/__tests__/helpers"
-import { signUp } from "./auth"
 import {
   type Refusal,
   claimsFor,
@@ -35,15 +18,17 @@ import {
   commandSteps,
   setLocalSetting,
 } from "./connection"
+import { inMaintenance } from "./rights-seed"
 import {
-  type Seed,
-  assignmentRow,
-  deploy,
-  inMaintenance,
-  insert,
-  profileLayer,
-} from "./rights-seed"
-import { taggedModelDatabase } from "./tagged-model-database"
+  type Draft,
+  EFFECT,
+  NOW,
+  OTHER,
+  POSTED,
+  REGISTERS,
+  postingSession,
+  refusalOf,
+} from "./posting.support"
 
 /**
  * Схема й незмінність проведеного (К3, частина А; Документ §5.7, §5.11):
@@ -51,268 +36,38 @@ import { taggedModelDatabase } from "./tagged-model-database"
  * `(id, posted)` з `CHECK` пари. DB, бо вердикт виносять тригери й
  * відкладені обмеження Postgres, а не текст SQL. Тегована база: кейс
  * К3-29 потребує закоміченої моделі й двох сесій; решта кейсів — у
- * транзакції, кожен у точці збереження, яку відкочує. Проведений документ
- * власник засіває як чернетку з рядками й рухами і перемикає `posted` під
- * контекстом `post` (вставка проведеного ТЧ не пускає); контекст далі
- * знімається. Відмову дає лише названий тригер чи обмеження — кейси
- * порівнюють відмову цілком (код, повідомлення, деталь, колонку), а не
+ * транзакції, кожен у точці збереження, яку відкочує (помічники — у
+ * `posting.support.ts`). Відмову дає лише названий тригер чи обмеження —
+ * кейси порівнюють відмову цілком (код, повідомлення, деталь, колонку), а не
  * «була відмова».
  */
 
-const E = COMMAND_CORE_ERRORS
-const POSTED: Refusal = { code: E.posted.errcode, message: E.posted.message }
-const EFFECT = (column: string): Refusal => ({
-  code: E.forbidden.errcode,
-  message: E.forbidden.message,
-  detail: "effect",
-  column,
-})
-
-const db = taggedModelDatabase("posting")
-const ids: Seed = {}
-const key = (name: string) => {
-  const id = ids[name]
-  if (id === undefined) throw new Error(`unknown seed key ${name}`)
-  return id
-}
-const NOW = "2031-02-03T04:05:06+00:00"
-const OTHER = "2032-02-03T04:05:06+00:00"
-
-// Регістри з колонками руху (окрім ключа реєстратора): прихід, оборот і
-// підпорядкований регістр відомостей
-const REGISTERS = [
-  { table: "task_hours", row: { movement_type: "Receipt", hours: 1 } },
-  { table: TURNOVER_TABLE, row: { hours: 1 } },
-  { table: NOTE_TABLE, row: { note: "x" } },
-] as const
-const PERIODIC = new Set(["task_hours", TURNOVER_TABLE])
+const session = postingSession("posting")
+const {
+  key,
+  scenario,
+  owner,
+  deferred,
+  insertRow,
+  post,
+  draftTask,
+  draftReport,
+  movement,
+  count,
+} = session
 
 let tx: pg.Client
 let other: pg.Client
 
 beforeAll(async () => {
-  const handler = postedEditHandler()
-  const result = await compileRights(
-    withSql(
-      policyDomain(
-        writeRoles(),
-        commandCoreLayer(),
-        postingK3Layer(),
-        handler.layer,
-        profileLayer()
-      ),
-      handler
-    )
-  )
-  // Вид `crew` — корінь-документ без ролі, що читає його рядки
-  expectClean(result, { allow: ["rights.scope-kind-unread"] })
-  await db.create()
-  const client = await db.connect()
-  try {
-    await client.query("BEGIN")
-    await deploy(client, result.model!)
-    const row = async (name: string, table: string, values = {}) => {
-      ids[name] = randomUUID()
-      await insert(client, table, { id: ids[name], ...values })
-    }
-    await row("A", "organization")
-    // `w` проводить і править звіти й задачі, але не скасовує проведення
-    ids.w = await signUp(client)
-    await row("w@A", "org_member", { org_id: ids.A, user_id: ids.w })
-    for (const archetype of [REPORT_WRITER_ID, TASK_WRITER_ID])
-      await insert(client, "org_role_assignments", {
-        org_id: ids.A,
-        ...assignmentRow(ids["w@A"]!, { archetype }),
-      })
-    ids.w2 = await signUp(client)
-    await row("w2@A", "org_member", { org_id: ids.A, user_id: ids.w2 })
+  ;({ tx, other } = await session.setup(async (_client, row) => {
     // Чернетка К3-29 закомічена: її тримає сесія A, а сесія B пише поруч
-    await row("R0", "task_report", { org_id: ids.A, date: new Date() })
-    await row("M0", "memo", { org_id: ids.A, date: new Date() })
-    await client.query("COMMIT")
-  } finally {
-    await client.end()
-  }
-  tx = await db.connect()
-  await tx.query("BEGIN")
-  other = await db.connect()
+    await row("R0", "task_report", { org_id: session.ids.A, date: new Date() })
+    await row("M0", "memo", { org_id: session.ids.A, date: new Date() })
+  }))
 }, 120_000)
 
-afterAll(async () => {
-  await tx?.query("ROLLBACK").catch(() => undefined)
-  await tx?.end()
-  await other?.query("ROLLBACK").catch(() => undefined)
-  await other?.end()
-  await db.drop()
-}, 60_000)
-
-/** `fn` у точці збереження, яку відкочує: сценарії не бачать змін один одного. */
-async function scenario(fn: () => Promise<void>): Promise<void> {
-  await tx.query("SAVEPOINT scenario")
-  try {
-    await fn()
-  } finally {
-    await tx.query("ROLLBACK TO SAVEPOINT scenario")
-  }
-}
-
-function refusalOf(error: unknown): Refusal {
-  if (!(error instanceof pg.DatabaseError)) throw error
-  const { code, message, detail, column, hint } = error
-  return {
-    code: code ?? "",
-    message,
-    ...(detail === undefined ? {} : { detail }),
-    ...(column === undefined ? {} : { column }),
-    ...(hint === undefined ? {} : { hint }),
-  }
-}
-
-/** Оператор власника в точці збереження: `ok` (кількість рядків) чи відмова. */
-async function owner(
-  sql: string,
-  params: unknown[] = []
-): Promise<{ rowCount: number | null } | Refusal> {
-  await tx.query("SAVEPOINT owner")
-  try {
-    const { rowCount } = await tx.query(sql, params)
-    return { rowCount }
-  } catch (error) {
-    return refusalOf(error)
-  } finally {
-    await tx.query("ROLLBACK TO SAVEPOINT owner")
-  }
-}
-
-/**
- * Оператор власника й відкладені обмеження одразу після нього, як на
- * `COMMIT`: `dml` — відмова самого оператора, `check` — відмова перевірки.
- * Режим обмежень відкочується разом із точкою збереження.
- */
-async function deferred(
-  sql: string,
-  params: unknown[] = []
-): Promise<{ dml: Refusal | null; check: Refusal | null }> {
-  await tx.query("SAVEPOINT deferred")
-  try {
-    try {
-      await tx.query(sql, params)
-    } catch (error) {
-      return { dml: refusalOf(error), check: null }
-    }
-    try {
-      await tx.query("SET CONSTRAINTS ALL IMMEDIATE")
-    } catch (error) {
-      return { dml: null, check: refusalOf(error) }
-    }
-    return { dml: null, check: null }
-  } finally {
-    await tx.query("ROLLBACK TO SAVEPOINT deferred")
-  }
-}
-
-async function insertRow(
-  table: string,
-  values: Record<string, unknown>
-): Promise<void> {
-  const columns = Object.keys(values)
-  await tx.query(
-    `INSERT INTO public.${table} (${columns.join(", ")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(", ")})`,
-    Object.values(values)
-  )
-}
-
-/** Проведення власником: перехід `posted` лише під контекстом `post`. */
-async function post(object: string, table: string, id: string): Promise<void> {
-  await setLocalSetting(
-    tx,
-    COMMAND_SETTING,
-    JSON.stringify({ action: "post", object, root: id })
-  )
-  await tx.query(`UPDATE public.${table} SET posted = true WHERE id = $1`, [id])
-  await setLocalSetting(tx, COMMAND_SETTING, "")
-  // Далі кейси «без контексту» справді без нього
-  const { rows } = await tx.query<{ action: string | null }>(
-    "SELECT action FROM simetra.command_current()"
-  )
-  expect(rows[0]!.action).toBeNull()
-}
-
-interface Draft {
-  id: string
-  lines: string[]
-}
-
-/** Чернетка `Task` з рядками ТЧ `checklist`. */
-async function draftTask(
-  lines = 1,
-  values: Record<string, unknown> = {}
-): Promise<Draft> {
-  const id = randomUUID()
-  await insertRow("task", { id, org_id: key("A"), date: NOW, ...values })
-  const ownLines: string[] = []
-  for (let n = 1; n <= lines; n++) {
-    const line = randomUUID()
-    ownLines.push(line)
-    await insertRow("task_checklist", {
-      id: line,
-      org_id: key("A"),
-      parent_id: id,
-      line_number: n,
-    })
-  }
-  return { id, lines: ownLines }
-}
-
-/** Чернетка `TaskReport` у тенанті `org` з рядками ТЧ. */
-async function draftReport(
-  lines = 1,
-  org = key("A"),
-  values: Record<string, unknown> = {}
-): Promise<Draft> {
-  const id = randomUUID()
-  await insertRow("task_report", { id, org_id: org, date: NOW, ...values })
-  const ownLines: string[] = []
-  for (let n = 1; n <= lines; n++) {
-    const line = randomUUID()
-    ownLines.push(line)
-    await insertRow(REPORT_LINES_TABLE, {
-      id: line,
-      org_id: org,
-      parent_id: id,
-      line_number: n,
-    })
-  }
-  return { id, lines: ownLines }
-}
-
-/** Рух регістра `table` документа `recorder`; ключ реєстратора — мітка. */
-function movement(
-  register: (typeof REGISTERS)[number],
-  org: string,
-  recorder: string,
-  overrides: Record<string, unknown> = {}
-): Record<string, unknown> {
-  return {
-    org_id: org,
-    ...(PERIODIC.has(register.table) ? { period: NOW } : {}),
-    recorder_type: "task_report",
-    recorder_id: recorder,
-    line_number: 1,
-    ...register.row,
-    ...overrides,
-  }
-}
-
-const count = async (table: string, where = "true", params: unknown[] = []) =>
-  Number(
-    (
-      await tx.query<{ n: string }>(
-        `SELECT count(*)::text AS n FROM public.${table} WHERE ${where}`,
-        params
-      )
-    ).rows[0]!.n
-  )
+afterAll(() => session.teardown(), 60_000)
 
 describe("immutability of a posted document (К3-5, К3-7)", () => {
   // Гілки правила стану шапки й ТЧ; без правила кожен оператор проходить
