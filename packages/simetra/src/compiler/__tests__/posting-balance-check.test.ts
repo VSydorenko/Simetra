@@ -148,7 +148,7 @@ describe("<doc>_<reg>_balance_check: тіло", () => {
       ifAt(s, "current_setting('transaction_isolation') <> 'read committed'"),
       ifAt(
         s,
-        "v_action IS NULL OR v_action NOT IN ('post', 'unpost') OR (SELECT simetra.command_root('task_report')) IS DISTINCT FROM p_id"
+        "(SELECT simetra.command_action()) IS NULL OR (SELECT simetra.command_action()) NOT IN ('post', 'unpost') OR (SELECT simetra.command_root('task_report')) IS DISTINCT FROM p_id"
       ),
       ifAt(s, "NOT FOUND"),
       ifAt(s, rightsIf("post")),
@@ -177,7 +177,7 @@ describe("<doc>_<reg>_balance_check: тіло", () => {
     const s = shape()
     const i = ifAt(
       s,
-      "v_action IS NULL OR v_action NOT IN ('post', 'unpost') OR (SELECT simetra.command_root('task_report')) IS DISTINCT FROM p_id"
+      "(SELECT simetra.command_action()) IS NULL OR (SELECT simetra.command_action()) NOT IN ('post', 'unpost') OR (SELECT simetra.command_root('task_report')) IS DISTINCT FROM p_id"
     )
     expect(raiseValues(s[i + 1]!)).toEqual(
       expect.arrayContaining([E.context.errcode, E.context.message])

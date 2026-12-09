@@ -111,13 +111,26 @@ const textArray = (values: readonly string[]) =>
 /**
  * Перевірка контексту фази (спека П4 §6.6): дія й корінь команди — ті, що
  * чекає функція. Одне джерело для ядер і привілейованих функцій рухів
- * (`label` — SQL-літерал мітки виду).
+ * (`label` — SQL-літерал мітки виду). Дій може бути кілька (читання для
+ * контролю йде в `post` і в `unpost`); без контексту дія — `NULL`, тож
+ * відмова.
  */
-export const contextGuard = (label: string, action: string, root: string) =>
-  ifThen(
-    `(SELECT ${relation(COMMAND_FUNCTIONS.action)}()) IS DISTINCT FROM ${sqlLiteral(action)} OR (SELECT ${relation(COMMAND_FUNCTIONS.root)}(${label})) IS DISTINCT FROM ${root}`,
+export const contextGuard = (
+  label: string,
+  actions: string | readonly string[],
+  root: string
+) => {
+  const current = `(SELECT ${relation(COMMAND_FUNCTIONS.action)}())`
+  const list = typeof actions === "string" ? [actions] : actions
+  const action =
+    list.length === 1
+      ? `${current} IS DISTINCT FROM ${sqlLiteral(list[0]!)}`
+      : `${current} IS NULL OR ${current} NOT IN (${list.map(sqlLiteral).join(", ")})`
+  return ifThen(
+    `${action} OR (SELECT ${relation(COMMAND_FUNCTIONS.root)}(${label})) IS DISTINCT FROM ${root}`,
     [contextRefused]
   )
+}
 
 /** Вхід генератора ядра довідника. */
 export interface CatalogCommandInput {

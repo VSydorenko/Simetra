@@ -19,7 +19,6 @@ import { rightsCheck } from "./catalog-command/rights-check"
 import {
   bodyRequires,
   contextGuard,
-  contextRefused,
   ifThen,
   indent,
   noRight,
@@ -807,11 +806,8 @@ export function balanceCheckFunction(
       `RAISE EXCEPTION USING ERRCODE = '${BALANCE_CHECK_ISOLATION_ERROR.errcode}', MESSAGE = '${BALANCE_CHECK_ISOLATION_ERROR.message}';`,
     ]),
     // 2. Контекст фази: `post` чи `unpost` цього документа.
+    ...contextGuard(label, ["post", "unpost"], "p_id"),
     `v_action := (SELECT ${relation(COMMAND_FUNCTIONS.action)}());`,
-    ...ifThen(
-      `v_action IS NULL OR v_action NOT IN ('post', 'unpost') OR (SELECT ${relation(COMMAND_FUNCTIONS.root)}(${label})) IS DISTINCT FROM p_id`,
-      [contextRefused]
-    ),
     // 3. Шапка повз RLS і право саме дії контексту.
     `SELECT * INTO v_old FROM ${qualified(contract.table)} r WHERE r.${q(contract.key)} = p_id;`,
     ...ifThen("NOT FOUND", [noRight]),
