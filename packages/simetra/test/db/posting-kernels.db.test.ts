@@ -2,6 +2,7 @@ import pg from "pg"
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
+  BALANCE_CHECK_ISOLATION_ERROR,
   COMMAND_CORE_ERRORS,
   PLATFORM_ROLES,
   PROVIDER_OWNER_ROLES,
@@ -618,19 +619,21 @@ describe("the kernels set and clear posted_at and posted_by (К3-37)", () => {
 
       // Проведеному документу `update` не дає інших значень
       await post("task_report", "task_report", id)
-      const forged = await commandAs(
-        tx,
-        claimsFor("user", key("w")),
-        context("update", id),
-        "UPDATE public.task_report SET posted_by_id = $2 WHERE id = $1",
-        { params: [id, key("w")] }
-      )
-      expect(forged).toEqual({
-        code: E.forbidden.errcode,
-        message: E.forbidden.message,
-        detail: E.forbidden.effect,
-        column: "posted_by_id",
-      })
+      for (const column of ["posted_by_id", "posted_at"] as const) {
+        const forged = await commandAs(
+          tx,
+          claimsFor("user", key("w")),
+          context("update", id),
+          `UPDATE public.task_report SET ${column} = ${column === "posted_at" ? "now()" : "$2"} WHERE id = $1`,
+          { params: column === "posted_at" ? [id] : [id, key("w")] }
+        )
+        expect(forged).toEqual({
+          code: E.forbidden.errcode,
+          message: E.forbidden.message,
+          detail: E.forbidden.effect,
+          column,
+        })
+      }
     })
   })
 })
@@ -770,8 +773,8 @@ describe("the balance read for the check (К3-13, К3-14, К3-17, К3-40, К3-41
     await other.query("BEGIN ISOLATION LEVEL REPEATABLE READ")
     try {
       expect(await call(other)).toEqual({
-        code: "0A000",
-        message: "balance-check.isolation",
+        code: BALANCE_CHECK_ISOLATION_ERROR.errcode,
+        message: BALANCE_CHECK_ISOLATION_ERROR.message,
       })
     } finally {
       await other.query("ROLLBACK")
