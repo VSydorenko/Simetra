@@ -22,7 +22,12 @@ import {
   CommandFailure,
 } from "simetra/model"
 import { decodeCoreRow as decodeCore } from "./decode"
-import { refOf, withObject, type ErrorPhase } from "./errors"
+import {
+  REOPEN_WITHOUT_POST,
+  refOf,
+  withObject,
+  type ErrorPhase,
+} from "./errors"
 import {
   balanceCall,
   decodeBalanceRows,
@@ -858,8 +863,6 @@ async function kernelPhase(
   }
   return decoded
 }
-
-const REOPEN_WITHOUT_POST = "reopen-without-post"
 
 /**
  * Фаза замка й повторного відкриття `update` документа (Р-К3-10): замок з
