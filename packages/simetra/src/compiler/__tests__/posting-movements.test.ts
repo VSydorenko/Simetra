@@ -291,6 +291,32 @@ describe("<doc>_post_movements", () => {
     ).toBeUndefined()
   })
 
+  it("слот: наявні рухи беруться лише цього реєстратора й p_id, нові — з масиву запиту, знак нульовий", () => {
+    const sql = unitOf("post_movements").sql
+    const slots = sql
+      .split("\n")
+      .filter((l) => l.trim().startsWith("WITH up AS (INSERT INTO"))
+    expect(slots).toHaveLength(3)
+    for (const [table, array] of [
+      ["task_hours", "v_m2"],
+      ["task_turnover", "v_m3"],
+    ] as const) {
+      const mine = slots.filter((l) =>
+        l.includes(`FROM public.${table} o WHERE`)
+      )
+      expect(mine.length).toBeGreaterThan(0)
+      for (const line of mine) {
+        expect(line).toContain(
+          `FROM public.${table} o WHERE o.recorder_type = 'task_report' AND o.recorder_id = p_id UNION ALL`
+        )
+        expect(line).toContain(`FROM unnest(${array}) n`)
+        // Дельти немає: лише замки (знак внеску — нуль).
+        expect(line).toContain("SELECT 0 AS s,")
+        expect(line).not.toContain("1 AS s")
+      }
+    }
+  })
+
   it("слот будує той самий будівник, що тригер: збігається з upsert-ом INSERT-гілки без рядків і цілі", () => {
     const trigger = unitOf("post_movements").sql
     const strip = (sql: string) =>
