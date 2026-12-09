@@ -499,10 +499,11 @@ describe("rights.invitation-issuer-dimension", () => {
 // Інваріант реєстратора (К3, Р-К3-12): `UNIQUE (id, posted)` шапки, `recorder_posted` і `rec_<мітка>` рухів — теж.
 // Незмінність проведеного (К3, Р-К3-5): правило стану й запобіжники `TRUNCATE` — нові згенеровані одиниці.
 // Контракт проведення К3 (імена й форма `PostingContract`, задача 2.1) зсунув хеш моделі.
+// Ядра `post`, `unpost`, `lock`, `reopen` документа (К3, задача 2.3) — нові згенеровані одиниці.
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "d854c24c3d743dee8faf7e58c1093afc8b3746fb7d0b5531ce9941f58aa3b238"
+    "dffb73afd625e7d70cfb9027771fa68dd6b8ad8728ae11f18f48ca3b2eb1e0ac"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"

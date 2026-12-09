@@ -938,7 +938,7 @@ const PREDEFINED_LABEL = "predefined"
  * Функції оболонки проведення документа. Одне джерело імен для контракту й
  * перевірки колізій стадії 4: розбіжність пропустила б колізію до `CREATE` П3.
  */
-function postingFunctions(table: PhysicalTable): {
+export function postingFunctions(table: PhysicalTable): {
   [K in keyof typeof POSTING_LABELS]: QualifiedName
 } {
   return {
@@ -1679,10 +1679,7 @@ function requiredOnPost(
   physical: PhysicalSnapshot,
   elementChecks: ModelStageResult["elementChecks"]
 ): PostingContract["requiredOnPost"] {
-  const data = document.data as {
-    attributes: Attribute[]
-    tabularSections: { id?: string; attributes: Attribute[] }[]
-  }
+  const data = document.data as { attributes: Attribute[] }
   const table = must(mainTableOf(physical, document.id ?? ""))
   const header = data.attributes
     .filter((attribute) => attribute.required)
@@ -1700,9 +1697,24 @@ function requiredOnPost(
         )
       ).check,
     }))
-  // Лише ТЧ з файлу: обов'язковість при проведенні — властивість
-  // реквізиту, а стандартна ТЧ реквізитів не має.
-  const sections = data.tabularSections.flatMap((section) => {
+  const sections = requiredOnPostSections(document, physical)
+  return { header, sections }
+}
+
+/**
+ * ТЧ з обов'язковими при проведенні реквізитами. Лише ТЧ з файлу:
+ * обов'язковість при проведенні — властивість реквізиту, а стандартна ТЧ
+ * реквізитів не має. Ядро `post` (генератор `catalogCommand`) бере ті самі
+ * факти до того, як будується контракт проведення, тож функція одна.
+ */
+export function requiredOnPostSections(
+  document: ParsedObject,
+  physical: PhysicalSnapshot
+): PostingContract["requiredOnPost"]["sections"] {
+  const data = document.data as {
+    tabularSections: { id?: string; attributes: Attribute[] }[]
+  }
+  return data.tabularSections.flatMap((section) => {
     const sectionTable = must(
       physical.tables.find(
         (t) =>
@@ -1725,7 +1737,6 @@ function requiredOnPost(
           },
         ]
   })
-  return { header, sections }
 }
 
 /**

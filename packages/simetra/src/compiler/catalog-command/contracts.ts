@@ -13,6 +13,7 @@ import {
   type AttributeCase,
   type Catalog,
   type MetadataRef,
+  postsMovements,
   type PhysicalSnapshot,
   type PhysicalTable,
   type StandardColumnDef,
@@ -21,6 +22,8 @@ import {
 import {
   derived,
   mainTableOf,
+  postingFunctions,
+  requiredOnPostSections,
   writesByCommandContract,
   type AccessContract,
   type EventSubscriptionContract,
@@ -111,6 +114,16 @@ export interface CatalogCommandContract {
   carrierLinks: CarrierLink[]
   predefinedColumn?: string
   versionColumn: string
+  /**
+   * Оболонка проведення документа (спека документа §5.4): ядра `post`,
+   * `unpost`, `lock`, `reopen` і функції рухів, які кличуть перші два, та ТЧ
+   * з обов'язковими при проведенні реквізитами. Ті самі факти, що й
+   * `PostingContract`: контракт будується вже після SQL, а ядро — до нього.
+   */
+  posting?: {
+    functions: ReturnType<typeof postingFunctions>
+    requiredSections: ReturnType<typeof requiredOnPostSections>
+  }
   /** `lockAlways` — обробник `beforeWrite` може присвоїти батька (спека П4 §6.6). */
   hierarchy?: { parent: string; lockAlways: boolean }
 }
@@ -331,6 +344,14 @@ export function catalogCommandContracts(input: {
           ),
           ...(predefinedColumn === undefined ? {} : { predefinedColumn }),
           versionColumn: standardColumn(table, versionColumn(), style).name,
+          ...(postsMovements(object.kind, object.data)
+            ? {
+                posting: {
+                  functions: postingFunctions(table),
+                  requiredSections: requiredOnPostSections(object, physical),
+                },
+              }
+            : {}),
           ...(parent === undefined
             ? {}
             : {

@@ -55,6 +55,7 @@ export {
   monthColumn,
   movementTypeColumn,
   periodColumn,
+  postedColumns,
   publicationCarriers,
   recorderColumns,
   publishedColumn,
