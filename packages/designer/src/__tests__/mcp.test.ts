@@ -67,7 +67,7 @@ const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // Раніше: гілка функції входу `explain` — 37145 символів; до неї —
 // 36817 (бюджет 36955): 36955 + ceil((37145 − 36817) × 1,05) = 37300.
 // Раніше: інструмент `declare-function` — 36817 символів; до нього — 34226.
-// Як заміряти: тимчасово поставити `TOOLS_LIST_BUDGET = 47353` і запустити
+// Як заміряти: тимчасово поставити `TOOLS_LIST_BUDGET = 0` і запустити
 // `pnpm --filter @simetrajs/designer test mcp -t "within the size budget"` —
 // падіння друкує розмір («expected N to be less than or equal to 0»). Обидва
 // заміри — свіжі: «до» — на дереві без зміни (база гілки чи коміт перед

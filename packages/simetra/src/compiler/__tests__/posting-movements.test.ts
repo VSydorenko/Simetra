@@ -2,6 +2,10 @@ import { beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
 import { COMMAND_CORE_ERRORS, objectTable } from "simetra/model"
 import { rightsCheck } from "../catalog-command/rights-check"
+import { buildMovementFunctionUnits } from "../posting-units"
+import { isMovementQuery } from "../sql/units"
+import { loadSqlParser } from "../sql/parse"
+import { loadPlpgsqlParser } from "../sql/plpgsql"
 import { registerSlot } from "../totals-units"
 import { executeGrants } from "../sql/execute-grants"
 import { hasEmptySearchPath } from "../sql/closed-forms"
@@ -496,6 +500,41 @@ describe("функції рухів: invalidate регістра (К5b)", () => 
         ([, id]) => id
       )
     ).toEqual([HOURS_ID, TURNOVER_ID])
+  })
+
+  // Регістр без скоупу в контракті доступу: канал не прив'язано до виду, тож
+  // `invalidate` іде з нульовими видом і скоупом (канал без скоупу). Контракт
+  // доступу знято в наявного регістра: модель із політиками без скоупу — інша
+  // фікстура, а тіло залежить лише від цього факту.
+  it("регістр без скоупу: invalidate з нульовими видом і скоупом", async () => {
+    const units = buildMovementFunctionUnits({
+      catalogCommands: model.catalogCommands,
+      rights: model.contracts.rights,
+      access: model.contracts.access.map((a) =>
+        a.objectId === HOURS_ID ? { ...a, scope: undefined } : a
+      ),
+      registers: model.contracts.registers,
+      objects: model.objects as never,
+      movementQueries: model.sqlUnits.filter(isMovementQuery),
+      physical: model.physical,
+      attributeCase: model.project.naming.attributeCase,
+      provider: model.project.database.provider,
+      module: "test",
+      units: model.sqlUnits,
+      parse: await loadSqlParser(),
+      plpgsql: await loadPlpgsqlParser(),
+    })
+    const ZERO = "00000000-0000-0000-0000-000000000000"
+    for (const name of ["post_movements", "unpost_movements"]) {
+      const sql = units.find((u) => u.identity === identity(name))!.sql
+      expect(tailOf(sql)).toContain(
+        invalidate(HOURS_ID, ZERO, `'${ZERO}'::uuid`)
+      )
+      // Регістр зі скоупом не змінився.
+      expect(tailOf(sql)).toContain(
+        invalidate(TURNOVER_ID, ORG_KIND_ID, "v_old.org_id")
+      )
+    }
   })
 
   it.each(["post_movements", "unpost_movements"])(
