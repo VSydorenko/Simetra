@@ -42,6 +42,7 @@ import {
   membershipsOf,
 } from "./membership-functions"
 import { hierarchyNames, hierarchyTables } from "./hierarchy-units"
+import { postedTables, postingNames } from "./posting-names"
 import {
   baseType,
   keyCodeFunctionName,
@@ -1129,6 +1130,17 @@ export function derivedFunctions(
         { reads: true }
       )
     }
+  }
+  // Функція незмінності проведеного (спека документа §5.7): одна на таблицю
+  // шапки, ТЧ чи рухів, ім'я від таблиці.
+  for (const { table } of postedTables(physical, objects)) {
+    const object = byId.get(table.origin.objectId)
+    if (object === undefined) continue
+    add(
+      object,
+      postingNames(table).fn,
+      `posted state guard of ${table.schema}.${table.name}`
+    )
   }
   // Функції ефектів — з надлишком, на кожну таблицю з кореневою
   // родиною об'єкта, що пише командою, незалежно від функцій прав: ролей

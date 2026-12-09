@@ -38,7 +38,7 @@ export function isRichTextEmptinessUnit(
 }
 
 /**
- * Одиниці без механіки рядка, незмінності ключа, нумерації, outbox сигналів і
+ * Одиниці без механіки рядка, незмінності ключа, незмінності проведеного, нумерації, outbox сигналів і
  * функції порожності `RichText`: функції `simetra.touch()` і
  * `simetra.key_immutable()`, їхні гранти й тригери дає кожна таблиця з
  * колонками механіки чи ключем `ref` (Catalog, Document, рядки ТЧ), а
@@ -56,6 +56,7 @@ export function withoutMechanics<
       u.generator !== "numbering" &&
       u.generator !== "signalOutbox" &&
       u.generator !== "storage" &&
+      u.generator !== "posting" &&
       !isRichTextEmptinessUnit(u)
   )
 }

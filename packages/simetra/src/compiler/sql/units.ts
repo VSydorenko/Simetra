@@ -114,6 +114,7 @@ export type UnitGenerator =
   | "invitations"
   | "numbering"
   | "totals"
+  | "posting"
   | "virtualTables"
 
 /**
@@ -155,6 +156,8 @@ const FIXED_BODY: Readonly<Record<UnitGenerator, boolean>> = {
   numbering: true,
   // Тригер підсумків і функція коду ключа: тіло — з контракту регістра
   totals: true,
+  // Правило стану й запобіжники `TRUNCATE` проведеного: тіла платформи
+  posting: true,
   // Функції віртуальних таблиць регістра: тіло — з контракту регістра
   virtualTables: true,
 }

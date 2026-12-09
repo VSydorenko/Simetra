@@ -105,6 +105,7 @@ import { buildRightsSignalUnits } from "./rights/signal-triggers"
 import { buildHierarchyUnits } from "./hierarchy-units"
 import { buildLanguageStateUnits } from "./language-state-units"
 import { buildNumberingUnits } from "./numbering-units"
+import { buildPostingUnits } from "./posting-units"
 import { buildTotalsUnits } from "./totals-units"
 import { buildVirtualTableUnits } from "./virtual-table-units"
 import { buildMechanicsUnits } from "./mechanics-units"
@@ -985,6 +986,19 @@ export async function runStages(
     { roles, users, membershipSources: sources.membershipSources },
     stage1.project.database.provider
   )
+  // Незмінність проведеного — для кожного проєкту: правило діє для будь-якого
+  // автора запису; `command_current` є лише з функціями прав.
+  baseUnits.push(
+    ...buildPostingUnits(
+      physical,
+      stage1.objects,
+      stage1.project.naming.attributeCase,
+      stage1.project.database.provider,
+      rightsFunctions,
+      module,
+      parse
+    )
+  )
   // Нумерація — для кожного проєкту (імпорт і мігратор пишуть без команд);
   // `command_current` для префікса є лише з функціями прав (Р-К1-7).
   baseUnits.push(
@@ -1293,6 +1307,7 @@ export async function runStages(
       `the invitation existence trigger of ${name(unit.ownerObjectId)}`,
     numbering: (unit) => `the numbering of ${name(unit.ownerObjectId)}`,
     totals: (unit) => `the totals of ${name(unit.ownerObjectId)}`,
+    posting: (unit) => `the posted-state guard of ${name(unit.ownerObjectId)}`,
     virtualTables: (unit) =>
       `the virtual tables of ${name(unit.ownerObjectId)}`,
   }
