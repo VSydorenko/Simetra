@@ -785,6 +785,9 @@ describe("stage 3: physical snapshot", () => {
       "period timestamp with time zone",
       "recorder_type text",
       "recorder_id uuid",
+      // Інваріант реєстратора стоїть одразу за парою (К3, Р-К3-12).
+      "recorder_posted boolean",
+      "rec_sale uuid",
       "line_number integer",
       "active boolean",
       "movement_type text",
@@ -792,9 +795,10 @@ describe("stage 3: physical snapshot", () => {
     ])
     expect(stock.checks.map((c) => c.name)).toEqual([
       "stock_movement_type_check",
+      "stock_recorder_posted_check",
       "stock_recorder_type_check",
     ])
-    expect(stock.checks[1]!.expression).toBe("recorder_type IN ('sale')")
+    expect(stock.checks[2]!.expression).toBe("recorder_type IN ('sale')")
     expect(
       stock.columns.find((c) => c.name === "recorder_type")!.collation
     ).toEqual({
@@ -802,6 +806,7 @@ describe("stage 3: physical snapshot", () => {
     })
     expect(stock.indexes.map((i) => i.name)).toEqual([
       "stock_period_recorder_type_recorder_id_idx",
+      "stock_rec_sale_idx",
       "stock_stock_simetra_key_code_period_recorder_type_recorder__idx",
     ])
   })
@@ -1368,7 +1373,8 @@ describe("stage 3: physical snapshot", () => {
           c.generated?.expression.includes("date_trunc")
         )
       ).toBe(false)
-      expect(table.uniques).toEqual([])
+      // Єдиний UNIQUE шапки — ціль FK рухів реєстратора (К3, Р-К3-12).
+      expect(table.uniques.map((u) => u.columns)).toEqual([["id", "posted"]])
       expect(
         searchIndexes(table).filter((i) =>
           i.keys.some((k) => "column" in k && k.column === "number")

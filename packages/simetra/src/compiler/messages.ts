@@ -4044,8 +4044,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `Column ${p.name} is already declared in table ${p.table}`,
     uk: (p) => `Колонка ${p.name} уже оголошена в таблиці ${p.table}`,
     hint: {
-      en: "Standard columns of the kind and polymorphic <name>_type/<name>_id pairs take column names too.",
-      uk: "Стандартні колонки виду та поліморфні пари <ім'я>_type/<ім'я>_id теж займають імена колонок.",
+      en: "Standard columns of the kind, polymorphic <name>_type/<name>_id pairs and, in recorder-keyed registers, recorder_posted and rec_<kind label> of each recorder take column names too.",
+      uk: "Стандартні колонки виду, поліморфні пари <ім'я>_type/<ім'я>_id і в регістрах з реєстратором recorder_posted та rec_<мітка> кожного реєстратора теж займають імена колонок.",
     },
   },
   "physical.function-duplicate": {

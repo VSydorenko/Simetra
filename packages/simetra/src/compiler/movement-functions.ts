@@ -184,7 +184,8 @@ class Context {
   /**
    * Колонки `RETURNS TABLE`: колонки рухів у порядку таблиці мінус ті, що
    * заповнює оболонка (реєстратор, номер рядка, активність, носій скоупу), і
-   * ключ-одинак, значення якого дає DEFAULT (спека §7).
+   * ключ-одинак, значення якого дає DEFAULT (спека §7), і колонки інваріанта
+   * реєстратора (`recorderGuard`).
    */
   private resultColumns(
     register: ParsedObject,
@@ -205,6 +206,7 @@ class Context {
     return table.columns.filter(
       (c) =>
         c.origin.scopeKindId === undefined &&
+        c.origin.recorderGuard !== true &&
         (c.origin.standard === undefined || !shell.has(c.origin.standard))
     )
   }

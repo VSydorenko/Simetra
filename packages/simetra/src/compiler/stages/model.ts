@@ -24,6 +24,7 @@ import {
   standardLogicalName,
   standardElementId,
   isObjectOrigin,
+  postsMovements,
   type Attribute,
   type CatalogAttribute,
   type AttributeCase,
@@ -513,6 +514,16 @@ class SnapshotBuilder {
   /** Об'єкти з носіями прав, чиї таблиці отримують копії носіїв у `finish`. */
   private readonly carrierHosts: CarrierHost[] = []
   private readonly bindings = new Map<string, ObjectBinding>()
+  /**
+   * Таблиці рухів з парою реєстратора: інваріант реєстратора (спека документа
+   * §5.7) добудовується в `finish`, коли основні таблиці документів уже є.
+   */
+  private readonly recorderHosts: {
+    table: PendingTable
+    /** `recorder_type`, `recorder_id`. */
+    recorder: string[]
+    documents: ParsedObject[]
+  }[] = []
   /** Основні таблиці об'єктів, чиї поля пошуку отримують колонки в `finish`. */
   private readonly searchHosts: {
     object: ParsedObject
@@ -727,6 +738,14 @@ class SnapshotBuilder {
         recorder,
         lineNumber: standardOf((column) => column.logicalName === LINE_NUMBER),
       })
+      const recorderColumn = standard.find((c) => c.ref === "recorders")
+      if (recorderColumn !== undefined && recorder.length === 2) {
+        this.recorderHosts.push({
+          table: main,
+          recorder,
+          documents: this.standardTargets(recorderColumn, object),
+        })
+      }
       // Код ключа (спека «Регістри» §5.1) — лише регістр залишків: читання
       // для контролю К3 звужує за ним рухи й обидві похідні таблиці.
       const keyCode = registerKeys.totals
@@ -778,6 +797,16 @@ class SnapshotBuilder {
       })
     }
     this.addMembershipKey(main, object, scope)
+    // Ціль складеного FK інваріанта реєстратора: рухи посилаються на пару
+    // `(id, posted)` шапки, тож вона мусить бути унікальною (спека §5.7).
+    if (postsMovements(object.kind, data)) {
+      const posted = [...standardFields].find(
+        ([column]) => column.logicalName === "posted"
+      )?.[1].name
+      if (key !== undefined && posted !== undefined) {
+        main.uniques.push({ columns: [key, posted], nullsNotDistinct: false })
+      }
+    }
 
     const sections =
       def.tabularSectionColumns === undefined
@@ -1163,6 +1192,7 @@ class SnapshotBuilder {
     // могла бути побудована пізніше за об'єкт носія.
     for (const host of this.carrierHosts) this.addCarrierCopies(host)
     for (const host of this.searchHosts) this.addSearchColumns(host)
+    for (const host of this.recorderHosts) this.addRecorderInvariant(host)
     // Імена призначаються в порядку знімка, а явні імена резервуються наперед
     // в усій схемі, тож знімок самоузгоджений: жодне похідне ім'я не збігається
     // з іншим. Postgres за колізій обрав би інакше (він не знає наперед про
@@ -1453,6 +1483,103 @@ class SnapshotBuilder {
         keys: [{ column: name, opclass: { name: "text_pattern_ops" } }],
       })
     }
+  }
+
+  /**
+   * Інваріант реєстратора (спека документа §5.7): `recorder_posted` з
+   * `CHECK`, на кожну мітку документа з `recorderTypes` — збережена
+   * генерована `rec_<мітка>` (її значення — `recorder_id` лише для цієї
+   * мітки), відкладений складений FK `(rec_<мітка>, recorder_posted)` на
+   * `(id, posted)` шапки й частковий індекс FK. Імена — чиста функція мітки
+   * (`ASSIGNED_ONCE`), без лічильника: зайняте ім'я не обходиться, а дає
+   * `physical.column-duplicate`, як і нормалізована колонка пошуку. Колонки
+   * стоять одразу за парою реєстратора. Вирази генерованої колонки й предиката
+   * індексу — у канонічному друці, який віддає витяг designer (pretty-друк
+   * `pg_get_expr`, предикат без зовнішніх дужок): інакше кожен план бачив би
+   * зміну.
+   */
+  private addRecorderInvariant({
+    table,
+    recorder,
+    documents,
+  }: {
+    table: PendingTable
+    recorder: string[]
+    documents: ParsedObject[]
+  }): void {
+    const [typeColumn, idColumn] = recorder as [string, string]
+    const source = this.sources.find(
+      (s) => s.schema === table.schema && s.name === table.name
+    )
+    const taken = new Set(table.columns.map((c) => c.name))
+    const added: PhysicalColumn[] = []
+    const add = (column: PhysicalColumn): boolean => {
+      // Ім'я йде в джерела таблиці й за збігу дає помилку стадії 4.
+      source?.columns.push({ name: column.name })
+      if (taken.has(column.name)) return false
+      taken.add(column.name)
+      added.push(column)
+      return true
+    }
+    add({
+      name: RECORDER_POSTED,
+      type: "boolean",
+      notNull: true,
+      default: "true",
+      origin: { recorderGuard: true },
+    })
+    table.checks.push({
+      column: RECORDER_POSTED,
+      expression: quoteIdent(RECORDER_POSTED),
+    })
+    for (const document of documents) {
+      const label = kindLabelOf(document)
+      const target = mainTableIn(this.tables, document.id)
+      const keyColumn = keyColumnOf(document)
+      const postedColumn = postedColumnOf(document)
+      if (
+        label === undefined ||
+        target === undefined ||
+        keyColumn === undefined ||
+        postedColumn === undefined
+      ) {
+        continue
+      }
+      const name = `${RECORDER_PREFIX}${label}`
+      const generated = add({
+        name,
+        type: "uuid",
+        notNull: false,
+        generated: {
+          // Друк `pg_get_expr` з відступами (його й повертає витяг): початок
+          // з нового рядка — частина тексту каталогу.
+          expression: `\nCASE\n    WHEN (${quoteIdent(typeColumn)} = ${sqlLiteral(label)}::text) THEN ${quoteIdent(idColumn)}\n    ELSE NULL::uuid\nEND`,
+        },
+        origin: { recorderGuard: true },
+      })
+      if (!generated) continue
+      table.foreignKeys.push({
+        columns: [name, RECORDER_POSTED],
+        references: {
+          schema: target.schema,
+          table: target.name,
+          columns: [keyColumn, postedColumn],
+        },
+        onDelete: "noAction",
+        onUpdate: "noAction",
+        deferrable: "initiallyDeferred",
+      })
+      table.indexes.push({
+        unique: false,
+        method: "btree",
+        keys: [{ column: name }],
+        include: [],
+        where: `${quoteIdent(name)} IS NOT NULL`,
+        nullsNotDistinct: false,
+      })
+    }
+    const position = table.columns.findIndex((c) => c.name === idColumn) + 1
+    table.columns.splice(position, 0, ...added)
   }
 
   // --- Таблиці видів ------------------------------------------------------
@@ -2184,6 +2311,10 @@ function codeIndex(
   }
 }
 
+/** Колонка рухів «шапка реєстратора проведена» і префікс колонок за мітками. */
+const RECORDER_POSTED = "recorder_posted"
+const RECORDER_PREFIX = "rec_"
+
 /** Мітки CHECK меж числа й формату рядка (`<таблиця>_<колонка>_bounds` / `_format`). */
 const BOUNDS_LABEL = "bounds"
 const FORMAT_LABEL = "format"
@@ -2578,6 +2709,17 @@ export function kindKeyColumns(
     (c) => c.origin.scopeKindId !== undefined && c.name !== ref
   )
   return scope === undefined ? undefined : [scope.name, ref]
+}
+
+/** Колонка шапки документа, яку змінює перехід `post` (`posted`). */
+function postedColumnOf(object: ParsedObject): string | undefined {
+  const def = KIND_REGISTRY[object.kind]
+  const transition = def
+    .actions(object.data)
+    .find((action) => action.name === "post")?.transition?.column
+  return def
+    .standardColumns(object.data, undefined)
+    .find((column) => column.logicalName === transition)?.physicalName
 }
 
 /**

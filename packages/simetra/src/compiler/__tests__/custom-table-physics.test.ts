@@ -363,6 +363,9 @@ describe("CustomTable physics round-trip", () => {
     // базового типу (`label::character varying`).
     // Далі вираз коду ключа — у канонічному (не pretty) друці
     // `pg_get_indexdef`, як його читає designer: `(label)::character varying`.
+    // Далі шапка документа дістала `UNIQUE (id, posted)`, а рухи реєстратора —
+    // `recorder_posted`, `rec_<мітка>`, відкладений FK і частковий індекс
+    // (К3, Р-К3-12).
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -390,7 +393,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "3281ac05370d2bd5b2c5f5f3bfaaf66cf99a53c96b708e42d0be3b797695c812"
+      "8c23765f97581d414de89996da4afc3788754a522efd4b7a4c8c4ef7f79ac735"
     )
   })
 })

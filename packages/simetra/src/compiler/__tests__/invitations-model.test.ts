@@ -496,10 +496,11 @@ describe("rights.invitation-issuer-dimension", () => {
 // `number_period` і `UNIQUE` номера (#144). Документ і ключ ТЧ без `DEFAULT`,
 // ядро команд документа (К2), відмова `posted` у `mark_deletion` документа (Р-К2-5). Тип колонки номера — останній аргумент тригерів нумерації (К1).
 // Колонки `posted_at`, `posted_by_id` документа (К3, Р-К3-14) зсунули хеш моделі; їх немає в ключах `save`.
+// Інваріант реєстратора (К3, Р-К3-12): `UNIQUE (id, posted)` шапки, `recorder_posted` і `rec_<мітка>` рухів — теж.
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "dddcbc087984a2e98f44c9fbf6b9a709dd4f833bd315b22e86e1b5749527d91d"
+    "73be496f96b26ff519e9afcefc2d6d6702d0c8e82a9e35a2b3a1c7c7683dc8c6"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"

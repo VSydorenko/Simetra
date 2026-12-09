@@ -172,6 +172,8 @@ describe("stage 3: register keys", () => {
           "recorder_id",
         ],
       },
+      // Частковий індекс FK інваріанта реєстратора (спека документа §5.7).
+      { name: "stock_rec_sale_idx", keys: ["rec_sale"] },
       // Код ключа регістра залишків з межею моменту (спека «Регістри» §5.1).
       {
         name: "stock_stock_simetra_key_code_period_recorder_type_recorder__idx",
@@ -396,7 +398,11 @@ describe("stage 3: register keys", () => {
         nullsNotDistinct: true,
       },
     ])
-    expect(indexesOf(rates)).toEqual([])
+    // Лише частковий індекс FK інваріанта реєстратора: індексів рухів за
+    // ключем регістр відомостей не має.
+    expect(indexesOf(rates)).toEqual([
+      { name: "rates_rec_sale_idx", keys: ["rec_sale"] },
+    ])
   })
 
   it("subordinate register without dimensions, period or scope", async () => {
@@ -436,7 +442,9 @@ describe("stage 3: register keys", () => {
       default: "true",
     })
     expect(settings.checks.map((c) => c.expression)).toContain("singleton")
-    expect(settings.indexes).toEqual([])
+    expect(indexesOf(settings)).toEqual([
+      { name: "settings_rec_sale_idx", keys: ["rec_sale"] },
+    ])
   })
 
   it("independent non-periodic register without dimensions or scope", async () => {
