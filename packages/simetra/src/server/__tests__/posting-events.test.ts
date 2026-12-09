@@ -92,6 +92,10 @@ const virtual = (name: string) => ({
         column("active", "active", "Boolean", "boolean"),
         column("note", "note", "Text", "text"),
         column("at", "at", "DateTime", "timestamp with time zone"),
+        {
+          ...column("status", "status", "Ref", "text"),
+          enumValues: [{ name: "Open", label: "open" }],
+        },
       ],
       key: ["org_id", "item_id"],
     },
@@ -114,6 +118,7 @@ const BALANCE_ROW = JSON.stringify({
   active: true,
   note: null,
   at: "2026-01-05T13:00:00+03:00",
+  status: "open",
 })
 const BALANCE_SQL =
   "SELECT (to_jsonb(t) || jsonb_build_object('qty', t.\"qty\"::text, " +
@@ -350,6 +355,7 @@ describe("ctx.balances", () => {
         active: true,
         note: null,
         at: "2026-01-05T10:00:00.000000Z",
+        status: "Open",
       },
     ])
   })
@@ -424,6 +430,21 @@ describe("ctx.balances", () => {
           },
         },
       }
+    )
+    expect(await failureOf(result)).toEqual({ code: "command.internal" })
+  })
+
+  it("refuses an unknown enumeration label with command.internal (strict decoding)", async () => {
+    const { result } = await run(
+      act("post"),
+      {
+        "Document.Doc": {
+          posting: async ({ ctx }) => {
+            await ctx.balances("Stock")
+          },
+        },
+      },
+      JSON.stringify({ ...JSON.parse(BALANCE_ROW), status: "zzz" })
     )
     expect(await failureOf(result)).toEqual({ code: "command.internal" })
   })
