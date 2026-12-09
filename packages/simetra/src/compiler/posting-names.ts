@@ -42,6 +42,18 @@ export function postingNames(table: QualifiedName): {
   }
 }
 
+/**
+ * Читання для контролю залишку `<doc>_<reg>_balance_check` (Р-К3-7): ім'я від
+ * таблиць документа й регістра, як обгортка запиту рухів; спільне для
+ * контракту й резервування імен стадії 4.
+ */
+export function balanceCheckName(
+  document: QualifiedName,
+  register: QualifiedName
+): string {
+  return makeObjectName(document.name, register.name, "balance_check")
+}
+
 /** Роль таблиці в сім'ї: шапка документа, його ТЧ або таблиця рухів. */
 export type PostedRole = "header" | "section" | "movements"
 

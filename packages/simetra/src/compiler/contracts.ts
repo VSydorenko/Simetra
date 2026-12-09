@@ -8,7 +8,6 @@ import {
   truncatedPeriodExpression,
   standardLogicalName,
   tabularParentColumn,
-  standardElementId,
   isObjectOrigin,
   isObjectTable,
   type Attribute,
@@ -42,7 +41,7 @@ import {
   membershipsOf,
 } from "./membership-functions"
 import { hierarchyNames, hierarchyTables } from "./hierarchy-units"
-import { postedTables, postingNames } from "./posting-names"
+import { balanceCheckName, postedTables, postingNames } from "./posting-names"
 import {
   baseType,
   keyCodeFunctionName,
@@ -55,6 +54,7 @@ import { effectsFunctionName } from "./rights/effects-names"
 import { writesByCommand } from "./rights/facts"
 import {
   mainTableIn,
+  RECORDER_POSTED,
   usersCatalogOf,
   type ModelStageResult,
 } from "./stages/model"
@@ -78,10 +78,18 @@ export interface PostingContract {
   documentId: string
   /** Мітка виду документа — значення, яке оболонка пише в `recorder_type`. */
   kindLabel: string
-  /** `<doc>_post(p_id uuid)`. */
+  /** Ядра команд оболонки (спека документа §5.4): `<doc>_post(p_id uuid)` тощо. */
   post: QualifiedName
-  /** `<doc>_unpost(p_id uuid)`. */
   unpost: QualifiedName
+  lock: QualifiedName
+  reopen: QualifiedName
+  /**
+   * Привілейовані функції рухів: ядро `post` кличе `postMovements`, яка
+   * бере попередні замки ключів, видаляє старі рухи й пише нові; `unpost` —
+   * `unpostMovements` (Р-К3-2).
+   */
+  postMovements: QualifiedName
+  unpostMovements: QualifiedName
   /**
    * Обов'язкові при проведенні реквізити: шапку стереже CHECK таблиці, рядки
    * ТЧ — лише оболонка (CHECK рядка не знає, чи проведена шапка). Порядок —
@@ -96,13 +104,27 @@ export interface PostingContract {
       columns: { attributeId: string; columns: string[] }[]
     }[]
   }
-  /** Тригер незмінності проведеного: одне ім'я на шапку й кожну ТЧ. */
-  immutability: { trigger: string; tables: QualifiedName[] }
   /** За `registerId`. */
   movements: {
     registerId: string
     source: "query" | "constructor"
     function: QualifiedName
+    /**
+     * `<doc>_<reg>_balance_check` — читання для контролю залишку (Р-К3-7).
+     * Є лише за фактами контракту регістра: віртуальна таблиця `balance` і
+     * код ключа `keyCode`, не за видом регістра.
+     */
+    balanceCheck?: QualifiedName
+  }[]
+  /**
+   * Складені FK реєстратора на шапку (`rec_<мітка>, recorder_posted` →
+   * `(ключ, posted)`), за таблицею рухів і регістром: ім'я призначила стадія 3,
+   * його несе відмова `23503` оболонки.
+   */
+  recorderForeignKeys: {
+    registerId: string
+    table: QualifiedName
+    name: string
   }[]
 }
 
@@ -898,7 +920,14 @@ export function derived(table: PhysicalTable, label: string): QualifiedName {
   }
 }
 
-const POSTING_LABELS = { post: "post", unpost: "unpost" } as const
+const POSTING_LABELS = {
+  post: "post",
+  unpost: "unpost",
+  lock: "lock",
+  reopen: "reopen",
+  postMovements: "post_movements",
+  unpostMovements: "unpost_movements",
+} as const
 const TOTALS_LABELS = {
   recalculate: "totals_recalculate",
   verify: "totals_verify",
@@ -910,12 +939,15 @@ const PREDEFINED_LABEL = "predefined"
  * перевірки колізій стадії 4: розбіжність пропустила б колізію до `CREATE` П3.
  */
 function postingFunctions(table: PhysicalTable): {
-  post: QualifiedName
-  unpost: QualifiedName
+  [K in keyof typeof POSTING_LABELS]: QualifiedName
 } {
   return {
     post: derived(table, POSTING_LABELS.post),
     unpost: derived(table, POSTING_LABELS.unpost),
+    lock: derived(table, POSTING_LABELS.lock),
+    reopen: derived(table, POSTING_LABELS.reopen),
+    postMovements: derived(table, POSTING_LABELS.postMovements),
+    unpostMovements: derived(table, POSTING_LABELS.unpostMovements),
   }
 }
 
@@ -988,7 +1020,17 @@ export function derivedFunctionLabels(
   if (postsMovements(object.kind, object.data)) {
     labels.push(
       { label: POSTING_LABELS.post, description: "post" },
-      { label: POSTING_LABELS.unpost, description: "unpost" }
+      { label: POSTING_LABELS.unpost, description: "unpost" },
+      { label: POSTING_LABELS.lock, description: "lock" },
+      { label: POSTING_LABELS.reopen, description: "reopen" },
+      {
+        label: POSTING_LABELS.postMovements,
+        description: "post movements",
+      },
+      {
+        label: POSTING_LABELS.unpostMovements,
+        description: "unpost movements",
+      }
     )
   }
   // Функції ядра команд (спека П4 §6.6) — з надлишком, як функції ефектів:
@@ -1234,6 +1276,16 @@ export function derivedFunctions(
       description: `movement query of ${document.name} into ${register.name}`,
       movementQuery: true,
     })
+    // Читання для контролю (Р-К3-7) — з надлишком, як обгортка: чи має регістр
+    // `balance` і код ключа, тут ще не зважується, зайве резервування лише
+    // звужує простір імен.
+    result.push({
+      schema: documentTable.schema,
+      name: balanceCheckName(documentTable, registerTable),
+      file: document.file,
+      pointer: reference.from.pointer,
+      description: `balance check of ${document.name} against ${register.name}`,
+    })
   }
   return result
 }
@@ -1288,8 +1340,28 @@ export function buildContracts(
         kindLabel: must((document.data as { kindLabel?: string }).kindLabel),
         ...postingFunctions(table),
         requiredOnPost: requiredOnPost(document, physical, elementChecks),
-        immutability: immutability(document, table, physical),
-        movements,
+        movements: movements.map((movement) => {
+          const register = registers.find(
+            (r) => r.registerId === movement.registerId
+          )
+          const registerTable = mainTableOf(physical, movement.registerId)
+          // Факти контракту регістра, не його вид: контроль звужує рухи за
+          // кодом ключа й читає залишок віртуальної таблицею `balance`.
+          const checks =
+            register?.keyCode !== undefined &&
+            register.virtualTables.some((t) => t.kind === "balance") &&
+            registerTable !== undefined
+          return checks
+            ? {
+                ...movement,
+                balanceCheck: {
+                  schema: table.schema,
+                  name: balanceCheckName(table, registerTable),
+                },
+              }
+            : movement
+        }),
+        recorderForeignKeys: recorderForeignKeys(document, table, physical),
       }
     })
     .sort((a, b) => compareStrings(a.documentId, b.documentId))
@@ -1657,39 +1729,37 @@ function requiredOnPost(
 }
 
 /**
- * Один тригер на шапку й усі ТЧ: імена тригерів живуть у просторі своєї
- * таблиці, тож однакове ім'я не колізує, а П3 створює їх одним циклом.
+ * FK реєстратора документа на таблицях рухів: складений FK, що веде на шапку
+ * колонками `(ключ, posted)`; його ім'я призначила стадія 3.
  */
-function immutability(
+function recorderForeignKeys(
   document: ParsedObject,
   table: PhysicalTable,
   physical: PhysicalSnapshot
-): PostingContract["immutability"] {
-  // Проведений документ незмінний у всіх своїх таблицях: стандартна ТЧ —
-  // така сама ТЧ, як із файлу.
-  const ids = [
-    ...(
-      document.data as { tabularSections: { id?: string }[] }
-    ).tabularSections.map((section) => section.id),
-    ...(
-      KIND_REGISTRY[document.kind].standardTabularSections?.(document.data) ??
-      []
-    ).map((section) => standardElementId(document.id ?? "", section)),
-  ]
-  const sections = ids.map((id) =>
-    must(
-      physical.tables.find(
-        (t) => isObjectOrigin(t.origin) && t.origin.tabularSectionId === id
-      )
+): PostingContract["recorderForeignKeys"] {
+  return physical.tables
+    .flatMap((movements) =>
+      !isObjectTable(movements) ||
+      !movements.columns.some((c) => c.origin.recorderGuard === true)
+        ? []
+        : movements.foreignKeys
+            .filter(
+              (fk) =>
+                fk.references.schema === table.schema &&
+                fk.references.table === table.name &&
+                fk.columns.includes(RECORDER_POSTED)
+            )
+            .map((fk) => ({
+              registerId: movements.origin.objectId,
+              table: { schema: movements.schema, name: movements.name },
+              name: fk.name,
+            }))
     )
-  )
-  return {
-    trigger: makeObjectName(table.name, undefined, "immutable"),
-    tables: [table, ...sections].map((t) => ({
-      schema: t.schema,
-      name: t.name,
-    })),
-  }
+    .sort(
+      (a, b) =>
+        compareStrings(a.registerId, b.registerId) ||
+        compareStrings(a.name, b.name)
+    )
 }
 
 export function numberingContracts(

@@ -449,15 +449,53 @@ describe("posting and register contracts", () => {
     )
   })
 
-  it("immutability covers header and sections", async () => {
+  it("posting contract has the К3 shape: kernels, privileged functions, no ADR-0017 fields", async () => {
     const { posting } = await contracts(withStock({}))
-    expect(posting[0]!.immutability).toEqual({
-      trigger: "sale_immutable",
-      tables: [
-        { schema: "public", name: "sale" },
-        { schema: "public", name: "goods" },
-      ],
+    expect(posting[0]).toMatchObject({
+      post: { schema: "public", name: "sale_post" },
+      unpost: { schema: "public", name: "sale_unpost" },
+      lock: { schema: "public", name: "sale_lock" },
+      reopen: { schema: "public", name: "sale_reopen" },
+      postMovements: { schema: "public", name: "sale_post_movements" },
+      unpostMovements: { schema: "public", name: "sale_unpost_movements" },
     })
+    expect(posting[0]).not.toHaveProperty("immutability")
+  })
+
+  it("balanceCheck is gated by the register contract facts: balance and keyCode", async () => {
+    const built = await contracts(withStock({}))
+    const [register] = built.registers
+    expect(register!.keyCode).toBeDefined()
+    expect(register!.virtualTables.map((t) => t.kind)).toContain("balance")
+    expect(built.posting[0]!.movements[0]!.balanceCheck).toEqual({
+      schema: "public",
+      name: "sale_stock_balance_check",
+    })
+  })
+
+  it("turnover register has no balance: no balanceCheck", async () => {
+    const built = await contracts(turnoverStock())
+    expect(built.registers[0]!.virtualTables.map((t) => t.kind)).not.toContain(
+      "balance"
+    )
+    expect(built.posting[0]!.movements[0]).not.toHaveProperty("balanceCheck")
+  })
+
+  it("recorder foreign keys of the movement table carry the stage 3 names", async () => {
+    const result = await compile(metaFiles(withStock({})))
+    expectClean(result, { allow: ["rights.scope-kind-unread"] })
+    const model = result.model!
+    const stock = model.physical.tables.find((t) => t.name === "stock")!
+    const fk = stock.foreignKeys.find((f) =>
+      f.columns.includes("recorder_posted")
+    )!
+    expect(model.contracts.posting[0]!.recorderForeignKeys).toEqual([
+      {
+        registerId: model.contracts.registers[0]!.registerId,
+        table: { schema: "public", name: "stock" },
+        name: fk.name,
+      },
+    ])
   })
 
   it("save name collision: the name belongs to the command core", async () => {
@@ -884,11 +922,17 @@ describe("posting and register contracts", () => {
     const names = [
       posting!.post.name,
       posting!.unpost.name,
+      posting!.lock.name,
+      posting!.reopen.name,
+      posting!.postMovements.name,
+      posting!.unpostMovements.name,
+      posting!.movements[0]!.balanceCheck!.name,
       ...register!.virtualTables.map((t) => t.function.name),
       register!.totalsMaintenance!.recalculate.name,
       register!.totalsMaintenance!.verify.name,
     ]
     expect(names).toContain("sale_unpost")
+    expect(names).toContain("sale_stock_balance_check")
     for (const name of names) {
       const entries = withStock({})
       entries[CLASH_SQL] = clashFunction(name)

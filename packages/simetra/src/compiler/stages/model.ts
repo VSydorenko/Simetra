@@ -2311,7 +2311,7 @@ function codeIndex(
 }
 
 /** Колонка рухів «шапка реєстратора проведена» і префікс колонок за мітками. */
-const RECORDER_POSTED = "recorder_posted"
+export const RECORDER_POSTED = "recorder_posted"
 const RECORDER_PREFIX = "rec_"
 
 /** Мітки CHECK меж числа й формату рядка (`<таблиця>_<колонка>_bounds` / `_format`). */
