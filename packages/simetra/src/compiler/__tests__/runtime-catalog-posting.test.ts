@@ -50,6 +50,7 @@ describe("розділ registers", () => {
           columns: [
             { name: "org", column: "org_id", type: "uuid" },
             { name: "region", column: "region_id", type: "uuid" },
+            { name: "grade", column: "grade", type: "numeric(12,2)" },
             { name: "hours", column: "hours", type: "numeric" },
           ],
           key: balance.key,

@@ -110,7 +110,11 @@ async function addLine(
   report: string,
   org: string,
   line: number,
-  values: { spent?: string | null; region?: string | null } = {}
+  values: {
+    spent?: string | null
+    region?: string | null
+    grade?: string | null
+  } = {}
 ): Promise<void> {
   await insertRow(REPORT_LINES_TABLE, {
     id: randomUUID(),
@@ -119,6 +123,7 @@ async function addLine(
     line_number: line,
     spent: values.spent === undefined ? "1" : values.spent,
     region_id: values.region ?? null,
+    grade: values.grade ?? null,
   })
 }
 
@@ -130,7 +135,11 @@ async function region(org: string): Promise<string> {
 
 /** Звіт із рядками `lines` (сума, ключ) у тенанті `org`. */
 async function report(
-  lines: { spent?: string | null; region?: string | null }[],
+  lines: {
+    spent?: string | null
+    region?: string | null
+    grade?: string | null
+  }[],
   values: Record<string, unknown> = {},
   org = key("A")
 ): Promise<string> {
@@ -479,6 +488,46 @@ describe("what the movement function writes (runtime of the shell)", () => {
         [true, true, id],
         [true, true, id],
       ])
+    })
+  })
+
+  it("values that differ only beyond the scale of a dimension are one key (coercion before the arbiter)", async () => {
+    await scenario(async () => {
+      const r1 = await region(key("A"))
+      // `numeric(12,2)` виміру округлює обидва значення до `1.00`: без
+      // приведення рядків до типів колонок слот бачив би два ключі арбітра
+      // і відмовляв `21000`
+      const id = await report(
+        [
+          { spent: "1", region: r1, grade: "1.001" },
+          { spent: "2", region: r1, grade: "1.002" },
+        ],
+        { text: "t" }
+      )
+      const { completed, refusal } = await run("w", [
+        postStep(id),
+        check(async (c) => ({
+          grades: (
+            await c.query(
+              "SELECT grade::text AS grade FROM public.task_hours WHERE recorder_id = $1 ORDER BY line_number",
+              [id]
+            )
+          ).rows,
+          totals: (
+            await c.query(
+              "SELECT grade::text AS grade, hours::text AS hours FROM public.task_hours_totals WHERE region_id = $1",
+              [r1]
+            )
+          ).rows,
+          divergences: await verify(c, "task_hours"),
+        })),
+      ])
+      expect(refusal).toBeUndefined()
+      expect(completed[1]).toEqual({
+        grades: [{ grade: "1.00" }, { grade: "1.00" }],
+        totals: [{ grade: "1.00", hours: "3.00" }],
+        divergences: [],
+      })
     })
   })
 

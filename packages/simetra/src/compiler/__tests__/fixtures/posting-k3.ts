@@ -54,7 +54,11 @@ const HOURS_MOVEMENT = {
   register: ref("AccumulationRegister", "TaskHours"),
   source: { tabularSection: "lines" },
   movementType: "Receipt",
-  fields: { hours: "row.spent", region: "row.region" },
+  fields: {
+    hours: "row.spent",
+    region: "row.region",
+    grade: "row.grade",
+  },
 }
 const TURNOVER_MOVEMENT = {
   register: ref("AccumulationRegister", "TaskTurnover"),
@@ -110,6 +114,15 @@ export function postingK3Layer(): Layer {
               required: true,
             },
             refAttribute(9813, "region", "region_id", ref("Catalog", "Region")),
+            // Точніше за вимір регістра `grade` (К3: приведення до типу колонки)
+            {
+              id: uuid(9814),
+              name: "grade",
+              physicalName: "grade",
+              type: "Numeric",
+              precision: 12,
+              scale: 4,
+            },
           ],
         },
       ],
@@ -122,7 +135,22 @@ export function postingK3Layer(): Layer {
         movements: [HOURS_MOVEMENT, TURNOVER_MOVEMENT, NOTE_MOVEMENT],
       },
     },
-    [TASK_HOURS_FILE]: { recorderTypes: reportRecorder },
+    // Вимір `grade` — число з масштабом 2: два значення, що різняться лише
+    // далі масштабу, мають дати один ключ
+    [TASK_HOURS_FILE]: {
+      recorderTypes: reportRecorder,
+      dimensions: [
+        refAttribute(6531, "region", "region_id", ref("Catalog", "Region")),
+        {
+          id: uuid(9815),
+          name: "grade",
+          physicalName: "grade",
+          type: "Numeric",
+          precision: 12,
+          scale: 2,
+        },
+      ],
+    },
     [TURNOVER_FILE]: {
       id: uuid(9820),
       kind: "AccumulationRegister",
@@ -317,7 +345,7 @@ export function foreignRegionBlock(): HandlerFixture {
     },
     sql: {
       "documents/TaskReport/TaskReport.sql": `-- @movements TaskHours
-SELECT d.date, 'Receipt', (SELECT r.id FROM public.region r WHERE r.org_id <> d.org_id ORDER BY r.id LIMIT 1), 1::numeric
+SELECT d.date, 'Receipt', (SELECT r.id FROM public.region r WHERE r.org_id <> d.org_id ORDER BY r.id LIMIT 1), NULL::numeric, 1::numeric
 FROM public.task_report d
 WHERE d.id = p_document_id
 ORDER BY 1

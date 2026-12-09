@@ -69,7 +69,7 @@ const rightsIf = (action: string) => {
 }
 const KEY = "00000000-0000-4000-8000-000000006530"
 const READ = (at: string, recorder: string) =>
-  `SELECT b.* FROM public.task_hours_balance(${at}, ${recorder}) b WHERE b.org_id = v_old.org_id AND public.task_hours_simetra_key_code(b.org_id, b.region_id) = ANY(v_codes)`
+  `SELECT b.* FROM public.task_hours_balance(${at}, ${recorder}) b WHERE b.org_id = v_old.org_id AND public.task_hours_simetra_key_code(b.org_id, b.region_id, b.grade) = ANY(v_codes)`
 const NONE = "NULL::text, NULL::uuid, false"
 
 describe("<doc>_<reg>_balance_check: форма одиниці", () => {
@@ -131,7 +131,7 @@ describe("<doc>_<reg>_balance_check: форма одиниці", () => {
     expect(needs).toEqual(
       expect.arrayContaining([
         "function:public.task_hours_balance(timestamptz,text,uuid,bool)",
-        "function:public.task_hours_simetra_key_code(uuid,uuid)",
+        'function:public.task_hours_simetra_key_code(uuid,uuid,"numeric")',
         "function:simetra.command_action()",
         "function:simetra.command_root(text)",
         "public.task_report",

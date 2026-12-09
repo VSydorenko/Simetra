@@ -252,7 +252,7 @@ describe("<doc>_post_movements", () => {
       .split("\n")
       .filter((l) => l.includes("INSERT INTO public.task_hours "))[0]!
     expect(insert).toContain(
-      "(org_id, period, recorder_type, recorder_id, line_number, active, movement_type, region_id, hours)"
+      "(org_id, period, recorder_type, recorder_id, line_number, active, movement_type, region_id, grade, hours)"
     )
     expect(insert).not.toContain("recorder_posted")
     expect(insert).not.toContain("rec_task_report")
