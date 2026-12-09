@@ -255,7 +255,9 @@ describe("<doc>_post_movements", () => {
     const end = lines.findIndex((l, i) => i > at && l.trim() === "END LOOP;")
     const body = lines.slice(at + 1, end)
     const lines2 = body.map((l) => l.trim())
-    expect(lines2[0]).toBe("SELECT (NULL::public.task_hours).* INTO v_r2;")
+    expect(lines2[0]).toBe(
+      "SELECT n.* INTO v_r2 FROM public.task_hours n WHERE false;"
+    )
     expect(lines2).toContain("v_r2.period := v_q.period;")
     expect(lines2.slice(-2)).toEqual([
       "v_t2 := v_r2;",
