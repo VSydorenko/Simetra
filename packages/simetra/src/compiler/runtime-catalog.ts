@@ -257,7 +257,19 @@ function registersOf(
               // Цілі пар — з метаданих регістра, як у ядра об'єкта.
               references: resolver.attributes(
                 [...entity.elements.values()].flatMap((e) =>
-                  e.id === undefined ? [] : [{ ...e, id: e.id }]
+                  e.id === undefined
+                    ? []
+                    : [
+                        // Поля по одному, без spread: ратчет метамоделі
+                        // рахує спред прочитаним усіма полями.
+                        {
+                          id: e.id,
+                          type: e.type,
+                          array: e.array,
+                          ref: e.ref,
+                          allowedTypes: e.allowedTypes,
+                        },
+                      ]
                 ),
                 table
               ),
