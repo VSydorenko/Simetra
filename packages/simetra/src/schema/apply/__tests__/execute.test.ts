@@ -2196,6 +2196,30 @@ describe("executePlan", () => {
       expect(log.at(-1)).toBe("ROLLBACK")
     })
 
+    it("re-issues in a proof run as well", async () => {
+      const { db, log } = fakeDb()
+      await executePlan(db, target, onPostgres, withMode("proof"))
+      expect(log).toContain("reissue-set")
+      for (const d of definitions) expect(log).toContain(d)
+    })
+
+    it("retries the whole attempt on a lock conflict while re-issuing and commits", async () => {
+      const { db, log } = fakeDb({
+        fail: (label, attempt) =>
+          label === definitions[0] && attempt === 1
+            ? new ApplyDbError(
+                "canceling statement due to lock timeout",
+                "55P03"
+              )
+            : undefined,
+      })
+      expect(await executePlan(db, target, onPostgres, options)).toMatchObject({
+        status: "committed",
+      })
+      expect(log.filter((l) => l === "BEGIN")).toHaveLength(2)
+      expect(log.at(-1)).toBe("COMMIT")
+    })
+
     it("records the phase in the rehearsal evidence and the report", async () => {
       const fake = clocked()
       const outcome = await executePlan(fake.db, target, onPostgres, {
