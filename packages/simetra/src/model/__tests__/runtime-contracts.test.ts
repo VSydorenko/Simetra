@@ -48,11 +48,10 @@ describe("operationSchema", () => {
       "create with expectedVersion",
       { action: "create", object, id, expectedVersion: 1 },
     ],
-    // Сторож умови безпеки `deleteIds` (Ф3): сувора перевірка ТЧ без замка
-    // покладається на обов'язковий `expectedVersion` у `update`. Якщо поле
-    // колись стане необов'язковим, перевірка без нього мусить відмовляти,
-    // а не пропускати (`checkTabularRows`, `server/phase.ts`).
-    ["update without expectedVersion", { action: "update", object, id }],
+    // `expectedVersion` в `update` необов'язковий (К3): умову безпеки
+    // `deleteIds` тепер тримає запобіжник `prepareInput` (тест у
+    // `server/__tests__/phase.test.ts`); у `delete` версія обов'язкова.
+    ["delete without expectedVersion", { action: "delete", object, id }],
     [
       "markDeletion without mark",
       { action: "markDeletion", object, id, expectedVersion: 1 },

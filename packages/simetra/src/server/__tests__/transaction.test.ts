@@ -330,9 +330,15 @@ describe("command transaction", () => {
       undefined,
     ],
     [
+      "delete without expectedVersion",
+      { action: "delete", object: CLIENT, id: ID },
+      "expectedVersion",
+    ],
+    [
+      // Тимчасовий запобіжник T3 до завдання 3.2: шляху немає.
       "update without expectedVersion",
       { ...create, action: "update" },
-      "expectedVersion",
+      undefined,
     ],
     [
       "markDeletion without mark",

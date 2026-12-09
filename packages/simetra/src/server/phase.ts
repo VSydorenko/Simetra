@@ -357,6 +357,18 @@ export function prepareInput(
   }
   const batch = Array.isArray(input)
   return parsed.data.map((op, i) => {
+    // Тимчасово fail-closed: носій версії й фази проведення — завдання 3.2,
+    // воно замінює цей запобіжник. До того операція без `expectedVersion` і
+    // будь-яке `post`/`unpost` відмовляють до бази: `String(undefined)` не
+    // має дійти до SQL.
+    if (
+      op.action === "post" ||
+      op.action === "unpost" ||
+      ((op.action === "update" || op.action === "markDeletion") &&
+        op.expectedVersion === undefined)
+    ) {
+      throw new CommandFailure(invalid())
+    }
     const found = targetOf(catalog, op)
     if ("error" in found) {
       // Невідомий об'єкт `object` не дає: операцію пакета називає індекс.
@@ -465,6 +477,11 @@ function callOf(
     // доходить.
     case "issueInvitation":
       throw new Error("internal: issueInvitation outside its phase")
+    // Фази проведення з'являються в завданні 3.2; `prepareInput` до них не
+    // пропускає.
+    case "post":
+    case "unpost":
+      throw new Error("internal: posting phase is not wired yet")
   }
 }
 
@@ -540,9 +557,9 @@ function tabularCheckOf(
  * Замка рядка немає: перевірка бачить надмножину рядків ядра — fail-closed;
  * замок перевернув би порядок замків ієрархічного довідника. Коректність без
  * замка тримається на двох умовах механіки:
- * (1) `expectedVersion` обов'язковий для `update` (`operationSchema` T0) —
- *     якщо поле стане необов'язковим, перевірка без нього мусить відмовляти,
- *     а не пропускати;
+ * (1) `update` без `expectedVersion` (поле необов'язкове в T0) не доходить
+ *     сюди: його відмовляє `prepareInput` (тимчасово, до завдання 3.2) — а
+ *     перевірка без версії мусила б відмовляти, а не пропускати;
  * (2) кожна зміна змістових колонок рядків ТЧ підвищує версію власника (Рд27),
  *     тож паралельна вставка між перевіркою й ядром дає `command.conflict`.
  * Власника не видно чи версія інша — вердикт за ядром.

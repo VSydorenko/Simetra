@@ -90,6 +90,36 @@ describe("wire schemas", () => {
       { action: "unpublish", object: OBJECT_ID, id: ID, expectedVersion: 1 },
     ],
     [
+      "a post without a version",
+      true,
+      { action: "post", object: OBJECT_ID, id: ID },
+    ],
+    [
+      "an unpost with a version",
+      true,
+      { action: "unpost", object: OBJECT_ID, id: ID, expectedVersion: 1 },
+    ],
+    [
+      "a post by object reference",
+      false,
+      { action: "post", object: REF, id: ID },
+    ],
+    [
+      "a post with values",
+      false,
+      { action: "post", object: OBJECT_ID, id: ID, values: {} },
+    ],
+    [
+      "an update without a version",
+      true,
+      { action: "update", object: OBJECT_ID, id: ID },
+    ],
+    [
+      "a delete without a version",
+      false,
+      { action: "delete", object: OBJECT_ID, id: ID },
+    ],
+    [
       "an issueInvitation",
       true,
       { action: "issueInvitation", object: OBJECT_ID, id: ID },

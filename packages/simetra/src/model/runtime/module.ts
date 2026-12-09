@@ -49,10 +49,19 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
     draft: Draft<E>
   }): Draft<E> | Promise<Draft<E>>
   onWrite?(args: { ctx: HookContext; row: E }): void | Promise<void>
+  /** Проведення документа (спека документа §5.5). */
+  posting?(args: { ctx: HookContext }): void | Promise<void>
+  /** Скасування проведення (спека документа §5.5). */
+  undoPosting?(args: { ctx: HookContext }): void | Promise<void>
 }
 
 /** Keys an object module may define. */
-export const OBJECT_MODULE_KEYS = ["beforeWrite", "onWrite"] as const
+export const OBJECT_MODULE_KEYS = [
+  "beforeWrite",
+  "onWrite",
+  "posting",
+  "undoPosting",
+] as const
 
 /** Types an object module by its generated entity type; returns it as is. */
 export function defineObjectModule<E extends object>(

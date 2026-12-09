@@ -115,6 +115,26 @@ describe("prepareInput reasons", () => {
   })
 })
 
+// Тимчасовий запобіжник, доки завдання 3.2 не дасть носія версії й фази
+// проведення: відмова ще до бази, без `String(undefined)` у параметрах.
+describe("prepareInput fail-closed for posting and a missing version", () => {
+  it.each<[string, unknown]>([
+    ["a post", { action: "post", object: CLIENT, id: ID, expectedVersion: 1 }],
+    ["an unpost", { action: "unpost", object: CLIENT, id: ID }],
+    [
+      "an update without a version",
+      { action: "update", object: CLIENT, id: ID, values: { code: "B" } },
+    ],
+    [
+      "a markDeletion without a version",
+      { action: "markDeletion", object: CLIENT, id: ID, mark: true },
+    ],
+    ["a post inside a batch", [{ action: "post", object: CLIENT, id: ID }]],
+  ])("refuses %s as command.invalid", (_, input) => {
+    expect(refusalOf(input, catalog)).toEqual({ code: "command.invalid" })
+  })
+})
+
 describe("issueReason", () => {
   const issue = (reason?: string): z.core.$ZodIssue => ({
     code: "custom",
@@ -183,7 +203,7 @@ describe("issueReason over the data envelope", () => {
       // Гілка `operation` забороняє наявний `batch` (`never`): її відсутня
       // `operation` не ховає відмови самої операції пакета.
       "a batch with a bad operation",
-      run({ batch: [{ action: "update", object: OBJECT, id: OBJECT }] }),
+      run({ batch: [{ action: "delete", object: OBJECT, id: ID }] }),
       undefined,
       ["request", "batch", 0, "expectedVersion"],
     ],
