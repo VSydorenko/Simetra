@@ -22,19 +22,35 @@ let tx: pg.Client
 
 beforeAll(async () => {
   ;({ tx } = await session.setup(async (client) => {
-    // `grade` і `hours` міняються місцями в живій таблиці (типи збережено):
-    // позиційне присвоєння мовчки поміняло б їхні значення
+    // `grade` і `hours` міняються місцями в живій таблиці, типи ті самі
+    // (`numeric(12,2)` і `numeric(10,2)`): позиційне присвоєння мовчки поміняло
+    // б їхні значення. `DROP COLUMN` знімає й індекси з цією колонкою (код
+    // ключа), тож їх відтворюємо з їхніх визначень.
+    const indexes = (
+      await client.query(
+        "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'task_hours'"
+      )
+    ).rows.map((r) => r.indexdef as string)
     await client.query("ALTER TABLE public.task_hours DROP COLUMN grade")
     await client.query("ALTER TABLE public.task_hours DROP COLUMN hours")
     await client.query(
-      "ALTER TABLE public.task_hours ADD COLUMN hours numeric(10,2), ADD COLUMN grade numeric(10,2)"
+      "ALTER TABLE public.task_hours ADD COLUMN hours numeric(10,2), ADD COLUMN grade numeric(12,2)"
     )
+    const kept = new Set(
+      (
+        await client.query(
+          "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'task_hours'"
+        )
+      ).rows.map((r) => r.indexdef as string)
+    )
+    for (const definition of indexes)
+      if (!kept.has(definition)) await client.query(definition)
   }))
 }, 120_000)
 
 afterAll(() => session.teardown(), 60_000)
 
-describe("column order of the movements table (К3-44)", () => {
+describe("column order of the movements table", () => {
   it("post writes every value into its own column when the live order differs from the snapshot", async () => {
     await session.scenario(async () => {
       const region = randomUUID()
