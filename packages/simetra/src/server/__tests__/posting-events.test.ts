@@ -312,6 +312,12 @@ describe("ctx.balances", () => {
       { at: { date: "2026-01-05T10:00:00.123+02:00" } },
       [ID, "date", "2026-01-05T10:00:00.123+02:00"],
     ],
+    // `Date.UTC` читає роки 0–99 як 1900–1999 і відмовив би справжній день.
+    [
+      "date in a year below 100",
+      { at: { date: "0099-03-01T00:00:00Z" } },
+      [ID, "date", "0099-03-01T00:00:00Z"],
+    ],
   ])("maps `at` %s to the parameters", async (_, options, params) => {
     const { db } = await read((ctx) => ctx.balances("Stock", options))
     expect(balanceCalls(db).map((c) => c.params)).toEqual([params])

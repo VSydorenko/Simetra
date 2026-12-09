@@ -58,9 +58,13 @@ export function targetOf(
 const ISO_DATE_TIME =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-](\d{2}):(\d{2}))$/i
 
-/** Справжній день календаря: `2024-02-31` не існує, `Date.parse` його б прийняв. */
+/**
+ * Справжній день календаря: `2024-02-31` не існує, `Date.parse` його б прийняв.
+ * `setUTCFullYear`, а не `Date.UTC`: той читає роки 0–99 як 1900–1999.
+ */
 const isCalendarDay = (year: number, month: number, day: number): boolean => {
-  const date = new Date(Date.UTC(year, month - 1, day))
+  const date = new Date(0)
+  date.setUTCFullYear(year, month - 1, day)
   return (
     date.getUTCFullYear() === year &&
     date.getUTCMonth() === month - 1 &&
