@@ -130,6 +130,15 @@ export const HIERARCHY_ISOLATION_ERROR = {
 } as const
 
 /**
+ * Читання для контролю залишку відмовляє поза `READ COMMITTED` (спека
+ * «Документ» §5.5): знімок транзакції не бачив би закоміченого до замка.
+ */
+export const BALANCE_CHECK_ISOLATION_ERROR = {
+  errcode: "0A000",
+  message: "balance-check.isolation",
+} as const
+
+/**
  * Типи, які ядро віддає текстом, щоб `jsonb` не округлив їх (Рт1): `numeric` і
  * `bigint`, у тому числі з модифікатором та масивом.
  */

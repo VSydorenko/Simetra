@@ -1,4 +1,6 @@
 import {
+  BALANCE_CHECK_ISOLATION_ERROR,
+  KIND_REGISTRY,
   COMMAND_CORE_ERRORS,
   authorColumns,
   quoteIdent,
@@ -10,12 +12,14 @@ import {
   type ObjectTable,
   type PhysicalColumn,
   type PhysicalSnapshot,
+  TOUCHED_KEYS_SETTING,
 } from "simetra/model"
 import type { CatalogCommandContract } from "./catalog-command/contracts"
 import { rightsCheck } from "./catalog-command/rights-check"
 import {
   bodyRequires,
   contextGuard,
+  contextRefused,
   ifThen,
   indent,
   noRight,
@@ -23,6 +27,7 @@ import {
   posted,
 } from "./catalog-command/units"
 import { copyColumns } from "./copy-columns"
+import { standardColumn } from "./standard-column"
 import {
   mainTableOf,
   qualified,
@@ -40,6 +45,7 @@ import {
   postingNames,
   type PostedTable,
 } from "./posting-names"
+import { balanceCheckName } from "./posting-names"
 import { COMMAND_FUNCTIONS } from "./rights/command-units"
 import { definerTrigger } from "./rights/definer"
 import type { CreationNode } from "./sql/dependencies"
@@ -500,6 +506,27 @@ export function buildMovementFunctionUnits(
         ).map((grant) => unit(grant))
       )
     }
+    for (const register of registers) {
+      const check = balanceCheckFunction(contract, rights, register, input)
+      if (check === undefined) continue
+      const requires = new Map(
+        [
+          ...bodyRequires(check.sql, input),
+          ...[contract.table, register.table].map((t): CreationNode => ({
+            type: "table",
+            ...tableName(t),
+          })),
+        ].map((node) => [JSON.stringify(node), node])
+      )
+      units.push(
+        unit(check.sql, [...requires.values()]),
+        ...executeGrants(
+          `${qualified(check.fn)}(uuid, text, timestamp with time zone)`,
+          ["command"],
+          input.provider
+        ).map((grant) => unit(grant))
+      )
+    }
   }
   return units.sort((a, b) => compareStrings(a.identity, b.identity))
 }
@@ -694,4 +721,125 @@ function materialise(registers: readonly MovementRegister[]): string[] {
       "END LOOP;",
     ]
   })
+}
+
+/**
+ * Читання для контролю залишку `<doc>_<reg>_balance_check(p_id, p_moment, p_at)`
+ * (спека документа §5.5, Р-К3-7): `SECURITY DEFINER` з порожнім `search_path` і
+ * `row_security = off`, `EXECUTE` лише ролі команд. Функція `VOLATILE`: у
+ * `READ COMMITTED` кожен оператор бере новий знімок, тож читання бачить
+ * закомічене до замка; в іншій ізоляції вона відмовляє (як тіло ієрархії).
+ * Сама перевіряє контекст фази (`post` чи `unpost`, корінь — `p_id`) і право
+ * саме цієї дії. Результат — рядки віртуальної таблиці `balance` у її колонках,
+ * звужені разом носієм документа й кодами зачеплених ключів цього реєстратора.
+ * Регістр без `balance` чи коду ключа читання не має — `undefined`.
+ */
+function balanceCheckFunction(
+  contract: CatalogCommandContract,
+  rights: RightsContract,
+  r: MovementRegister,
+  input: MovementFunctionsInput
+): { fn: QualifiedName; sql: string } | undefined {
+  const balance = r.register.virtualTables.find((t) => t.kind === "balance")
+  const { keyCode } = r.register
+  if (
+    balance === undefined ||
+    keyCode === undefined ||
+    balance.key === undefined
+  )
+    return undefined
+  const fn: QualifiedName = {
+    schema: contract.table.schema,
+    name: balanceCheckName(contract.table, r.table),
+  }
+  const label = sqlLiteral(contract.kindLabel)
+  // Колонка дати — за визначенням реєстру виду, як у нумерації.
+  const document = must(input.objects.find((o) => o.id === contract.objectId))
+  const def = KIND_REGISTRY[document.kind]
+  const dateDef = must(
+    def
+      .standardColumns(document.data, undefined)
+      .find((d) => d.logicalName === def.numberingDateColumn)
+  )
+  const date = q(
+    standardColumn(contract.table, dateDef, input.attributeCase).name
+  )
+  const carrier = r.table.columns.find(
+    (c) => c.origin.scopeKindId !== undefined
+  )
+  const touched = sqlLiteral(`${r.register.registerId}:${contract.kindLabel}:`)
+  const codes = `ARRAY(SELECT jsonb_array_elements_text(coalesce(nullif(current_setting(${sqlLiteral(TOUCHED_KEYS_SETTING)}, true), ''), '{}')::jsonb -> (${touched} || p_id::text)))`
+  const narrowing = [
+    // Код ключа чужого носія під тим самим реєстратором не читається: носій
+    // документа — з шапки за `p_id`, не з параметра.
+    ...(carrier === undefined || contract.scopeColumn === undefined
+      ? []
+      : [`b.${q(carrier.name)} = v_old.${q(contract.scopeColumn)}`]),
+    `${qualified(keyCode)}(${balance.key.map((k) => `b.${q(k)}`).join(", ")}) = ANY(v_codes)`,
+  ]
+  const read = (at: string, recorder: string) =>
+    `RETURN QUERY SELECT b.* FROM ${qualified(balance.function)}(${at}, ${recorder}) b WHERE ${narrowing.join(" AND ")};`
+  const judge = (action: "post" | "unpost") =>
+    ifThen(
+      `(${rightsCheck(rights, action, contract.table, "v_old", "update")}) IS NOT TRUE`,
+      [noRight]
+    )
+  const invalidArgument = (name: string) =>
+    `RAISE EXCEPTION USING ERRCODE = '${COMMAND_CORE_ERRORS.invalid.errcode}', MESSAGE = '${COMMAND_CORE_ERRORS.invalid.message}', DETAIL = '${name}';`
+  const none = "NULL::text, NULL::uuid, false"
+  const statements = [
+    // 1. Лише `READ COMMITTED`: до замка й до читання шапки.
+    ...ifThen("current_setting('transaction_isolation') <> 'read committed'", [
+      `RAISE EXCEPTION USING ERRCODE = '${BALANCE_CHECK_ISOLATION_ERROR.errcode}', MESSAGE = '${BALANCE_CHECK_ISOLATION_ERROR.message}';`,
+    ]),
+    // 2. Контекст фази: `post` чи `unpost` цього документа.
+    `v_action := (SELECT ${relation(COMMAND_FUNCTIONS.action)}());`,
+    ...ifThen(
+      `v_action IS NULL OR v_action NOT IN ('post', 'unpost') OR (SELECT ${relation(COMMAND_FUNCTIONS.root)}(${label})) IS DISTINCT FROM p_id`,
+      [contextRefused]
+    ),
+    // 3. Шапка повз RLS і право саме дії контексту.
+    `SELECT * INTO v_old FROM ${qualified(contract.table)} r WHERE r.${q(contract.key)} = p_id;`,
+    ...ifThen("NOT FOUND", [noRight]),
+    "IF v_action = 'post' THEN",
+    ...indent(judge("post")),
+    "ELSE",
+    ...indent(judge("unpost")),
+    "END IF;",
+    // 4. Звужені ключами документа: коди — з множини реєстратора цього документа.
+    `v_codes := ${codes};`,
+    // 5. Момент (Р-К3-7).
+    "IF p_moment = 'document' THEN",
+    ...indent([read(`v_old.${date}`, `${label}, p_id, true`)]),
+    "ELSIF p_moment = 'current' THEN",
+    ...indent([read("NULL::timestamptz", none)]),
+    "ELSIF p_moment = 'date' THEN",
+    ...indent([
+      ...ifThen("p_at IS NULL", [invalidArgument("p_at")]),
+      read("p_at", none),
+    ]),
+    "ELSE",
+    ...indent([invalidArgument("p_moment")]),
+    "END IF;",
+    "RETURN;",
+  ]
+  const body = [
+    "DECLARE",
+    ...indent(["v_old record;", "v_action text;", "v_codes text[];"]),
+    "BEGIN",
+    ...indent(statements),
+    "END",
+  ].join("\n")
+  const tag = dollarTag(body)
+  const columns = balance.columns.map((c) => `${q(c.name)} ${c.type}`)
+  return {
+    fn,
+    sql:
+      `CREATE OR REPLACE FUNCTION ${qualified(fn)}(p_id uuid, p_moment text, p_at timestamptz)\n` +
+      `RETURNS TABLE(${columns.join(", ")})\n` +
+      `LANGUAGE plpgsql VOLATILE SECURITY DEFINER\n` +
+      `SET search_path = ''\n` +
+      `SET row_security = off\n` +
+      `AS ${tag}\n${body}\n${tag};`,
+  }
 }

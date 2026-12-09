@@ -90,7 +90,7 @@ export const posted = `RAISE EXCEPTION USING ERRCODE = '${E.posted.errcode}', ME
 export const notPosted = `RAISE EXCEPTION USING ERRCODE = '${E.notPosted.errcode}', MESSAGE = '${E.notPosted.message}';`
 const deletionMarked = `RAISE EXCEPTION USING ERRCODE = '${E.deletionMarked.errcode}', MESSAGE = '${E.deletionMarked.message}';`
 export const noRight = forbidden(E.forbidden.noRight)
-const contextRefused = `RAISE EXCEPTION USING ERRCODE = '${E.context.errcode}', MESSAGE = '${E.context.message}', DETAIL = '${E.context.detail}';`
+export const contextRefused = `RAISE EXCEPTION USING ERRCODE = '${E.context.errcode}', MESSAGE = '${E.context.message}', DETAIL = '${E.context.detail}';`
 const conflict = (detail: string, hint?: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.conflict.errcode}', MESSAGE = '${E.conflict.message}', DETAIL = '${detail}'` +
   (hint === undefined ? "" : `, HINT = ${hint}`) +
