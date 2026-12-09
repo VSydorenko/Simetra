@@ -800,9 +800,8 @@ class SnapshotBuilder {
     // Ціль складеного FK інваріанта реєстратора: рухи посилаються на пару
     // `(id, posted)` шапки, тож вона мусить бути унікальною (спека §5.7).
     if (postsMovements(object.kind, data)) {
-      const posted = [...standardFields].find(
-        ([column]) => column.logicalName === "posted"
-      )?.[1].name
+      // Те саме джерело, що й ціль FK реєстратора (`addRecorderInvariant`).
+      const posted = postedColumnOf(object)
       if (key !== undefined && posted !== undefined) {
         main.uniques.push({ columns: [key, posted], nullsNotDistinct: false })
       }
@@ -2712,7 +2711,7 @@ export function kindKeyColumns(
 }
 
 /** Колонка шапки документа, яку змінює перехід `post` (`posted`). */
-function postedColumnOf(object: ParsedObject): string | undefined {
+export function postedColumnOf(object: ParsedObject): string | undefined {
   const def = KIND_REGISTRY[object.kind]
   const transition = def
     .actions(object.data)
