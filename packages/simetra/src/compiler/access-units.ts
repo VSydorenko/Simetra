@@ -625,9 +625,9 @@ export function isSignalObject(
 /**
  * The access contract of a register's movements table when the register
  * takes a change channel (P4-C registers spec §5.3): the movements table has
- * an access contract and every virtual table of the register has a key —
- * a register with slices has none. The one entry for the channel oracle and
- * the signal of the movement functions.
+ * an access contract, and the register has virtual tables, each with a key —
+ * a register with slices or with no virtual table has none. The one entry for
+ * the channel oracle and the signal of the movement functions.
  */
 export function registerChannelAccess(
   access: readonly AccessContract[],
