@@ -445,6 +445,7 @@ const QUERY_ROW = "v_q"
 
 const arrayOf = (r: MovementRegister) => `v_m${r.index + 1}`
 const rowOf = (r: MovementRegister) => `v_r${r.index + 1}`
+const typedOf = (r: MovementRegister) => `v_t${r.index + 1}`
 
 const tableName = (t: QualifiedName) => ({ schema: t.schema, name: t.name })
 
@@ -693,7 +694,8 @@ function movementFunction(
             ? [`${SLOT_TARGET} tid[];`]
             : []),
           ...registers.flatMap((r) => [
-            `${rowOf(r)} ${qualified(r.table)};`,
+            `${rowOf(r)} record;`,
+            `${typedOf(r)} ${qualified(r.table)};`,
             `${arrayOf(r)} ${qualified(r.table)}[];`,
           ]),
         ]
@@ -721,7 +723,7 @@ function movementFunction(
  * Матеріалізація запиту рухів: один виклик обгортки на регістр, рядки — у
  * масив типу рядка таблиці рухів у порядку запиту. Цикл читає рядок запиту в
  * `record` і збирає з нього змінну типу таблиці за іменем колонок
- * (`jsonb_populate_record`), тож значення приводяться до типів колонок
+ * (поле за полем), тож значення приводяться до типів колонок
  * (з typmod) так само, як у `INSERT`: `numeric(p,s)` округлюється, а завеликий
  * `varchar(n)` відмовляє (`22001`), не обрізається мовчки. Без приведення
  * два сирі значення давали б один ключ арбітра слота.
@@ -733,12 +735,18 @@ function materialise(registers: readonly MovementRegister[]): string[] {
       `FOR ${QUERY_ROW} IN SELECT ${r.values.map((v) => `${v.value} AS ${q(v.column)}`).join(", ")} FROM ${qualified(r.wrapper)}(p_id) WITH ORDINALITY AS q(${aliases}) ORDER BY q.${ORDINAL} LOOP`,
       ...indent([
         // За іменем колонки, не за позицією: порядок колонок живої таблиці —
-        // історія її `ALTER`, а не знімок. Присвоєння поля змінної типу таблиці
-        // парсер plpgsql не розбирає (тип поза його каталогом), тож рядок
-        // збирає `jsonb_populate_record`; відсутні поля — `NULL`, а typmod
-        // застосовується, як при присвоєнні (`numeric(p,s)`, `varchar(n)`).
-        `${rowOf(r)} := jsonb_populate_record(NULL::${qualified(r.table)}, to_jsonb(${QUERY_ROW}));`,
-        `${arrayOf(r)} := array_append(${arrayOf(r)}, ${rowOf(r)});`,
+        // історія її `ALTER`, а не знімок. `record` дозволяє статичному
+        // парсеру plpgsql прийняти присвоєння поля; `NULL::<таблиця>` дає
+        // змінній структуру таблиці, тож кожне присвоєння поля приводиться до
+        // типу й typmod колонки. Значення не проходять через JSON. У масив рядок
+        // іде через змінну типу таблиці (`record` не підходить `array_append`):
+        // структура `record` — власна структура таблиці, тож перенесення без зсуву.
+        `SELECT (NULL::${qualified(r.table)}).* INTO ${rowOf(r)};`,
+        ...r.values.map(
+          (v) => `${rowOf(r)}.${q(v.column)} := ${QUERY_ROW}.${q(v.column)};`
+        ),
+        `${typedOf(r)} := ${rowOf(r)};`,
+        `${arrayOf(r)} := array_append(${arrayOf(r)}, ${typedOf(r)});`,
       ]),
       "END LOOP;",
     ]

@@ -254,10 +254,14 @@ describe("<doc>_post_movements", () => {
     expect(sql).not.toMatch(/FOR v_r\d+ IN/)
     const end = lines.findIndex((l, i) => i > at && l.trim() === "END LOOP;")
     const body = lines.slice(at + 1, end)
-    expect(body.map((l) => l.trim())).toEqual([
-      "v_r2 := jsonb_populate_record(NULL::public.task_hours, to_jsonb(v_q));",
-      "v_m2 := array_append(v_m2, v_r2);",
+    const lines2 = body.map((l) => l.trim())
+    expect(lines2[0]).toBe("SELECT (NULL::public.task_hours).* INTO v_r2;")
+    expect(lines2).toContain("v_r2.period := v_q.period;")
+    expect(lines2.slice(-2)).toEqual([
+      "v_t2 := v_r2;",
+      "v_m2 := array_append(v_m2, v_t2);",
     ])
+    expect(sql).not.toContain("jsonb_populate_record")
     // Генеровані й колонки інваріанта реєстратора — у вставку не входять.
     const insert = sql
       .split("\n")

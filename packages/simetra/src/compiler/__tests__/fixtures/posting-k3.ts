@@ -354,3 +354,47 @@ ORDER BY 1
     },
   }
 }
+
+/**
+ * Значення `Json` у рухах (К3, рядок рухів збирається за іменем без
+ * реінтерпретації JSON): вимір-масив `payload` з елементами-масивами різної
+ * довжини, JSON `null` в обов'язковому вимірі `meta`. Запит `TaskHours` —
+ * блок SQL, що повертає ці значення; `TaskTurnover` і `ReportNote` лишаються
+ * конструктором.
+ */
+export function jsonValuesBlock(): HandlerFixture {
+  return {
+    layer: {
+      [TASK_HOURS_FILE]: {
+        attributes: [
+          {
+            id: uuid(9816),
+            name: "payload",
+            physicalName: "payload",
+            type: "Json",
+            array: true,
+          },
+          {
+            id: uuid(9817),
+            name: "meta",
+            physicalName: "meta",
+            type: "Json",
+            required: true,
+          },
+        ],
+      },
+      [TASK_REPORT_FILE]: {
+        posting: { movements: [TURNOVER_MOVEMENT, NOTE_MOVEMENT] },
+      },
+    },
+    sql: {
+      "documents/TaskReport/TaskReport.sql": `-- @movements TaskHours
+SELECT d.date, 'Receipt', NULL::uuid, NULL::numeric, 1::numeric, ARRAY['[1,2]'::jsonb, '[3]'::jsonb, 'null'::jsonb], 'null'::jsonb
+FROM public.task_report d
+WHERE d.id = p_document_id
+ORDER BY 1
+-- @end
+`,
+    },
+  }
+}
