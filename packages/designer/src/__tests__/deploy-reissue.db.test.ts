@@ -1,26 +1,63 @@
-import type pg from "pg"
-import { describe, expect, it } from "vitest"
+import { randomUUID } from "node:crypto"
+import pg from "pg"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
+  canonicalSnapshot,
   compile,
   FUNCTION_CLASSES,
   identityKey,
   type CompiledModel,
   type SqlUnit,
 } from "simetra/compiler"
-import { renderApplyState, renderDesiredState } from "simetra/schema"
+import { COMMAND_SETTING, PLATFORM_ROLES } from "simetra/model"
+import {
+  executePlan,
+  renderApplyState,
+  renderDesiredState,
+  type PlanArtifact,
+} from "simetra/schema"
+import { createApplyDatabase } from "../schema-engine"
+import { readSetupStatement } from "../../../simetra/src/server/transaction"
+import {
+  TASK_HOURS_FILE,
+  TASK_WRITER_ID,
+} from "../../../simetra/src/compiler/__tests__/fixtures/rights"
+import {
+  REPORT_LINES_TABLE,
+  REPORT_WRITER_ID,
+  postingK3Layer,
+  reportNoteBlock,
+} from "../../../simetra/src/compiler/__tests__/fixtures/posting-k3"
 import {
   acceptDebt,
   adminRoles,
+  claimsFor,
   commandCoreLayer,
+  GAUGE_FILE,
+  GAUGE_TABLE,
+  GAUGE_WRITER_ID,
   policyDomain,
   profileLayer,
   readQueryLayer,
+  refAttribute,
+  runtimeValuesLayer,
+  setLocalSetting,
   superuserClient,
   uuid,
   withSql,
+  writeRoles,
   type Layer,
 } from "../../../simetra/test/support"
-import { applyOn, planOn, withModelTarget } from "./support/db"
+import {
+  applyOn,
+  heldResource,
+  ownerLoginOf,
+  planOn,
+  seedRuntimeActor,
+  withIdentityTarget,
+  withModelTarget,
+  type RuntimeActor,
+} from "./support/db"
 
 /**
  * Перевидання функцій раннером деплою (#679, спека промоції §7.2): після
@@ -174,11 +211,12 @@ interface WitnessRow {
 }
 
 /** Те, що перевидання мусить зберегти: текст, гранти, налаштування, власник. */
-async function witnessRows(
-  client: pg.Client
+async function functionFacts(
+  client: pg.Client,
+  signatures: readonly string[]
 ): Promise<Record<string, WitnessRow>> {
   const out: Record<string, WitnessRow> = {}
-  for (const sig of Object.values(WITNESSES)) {
+  for (const sig of signatures) {
     const { rows } = await client.query<WitnessRow>(
       `SELECT p.oid::text AS oid,
               pg_catalog.pg_get_functiondef(p.oid) AS def,
@@ -194,6 +232,9 @@ async function witnessRows(
   }
   return out
 }
+
+const witnessRows = (client: pg.Client) =>
+  functionFacts(client, Object.values(WITNESSES))
 
 /** Категорія свідка з каталогу: свідок справді той, за кого його мають. */
 async function category(client: pg.Client) {
@@ -338,5 +379,563 @@ describe("І1, І3, І4: the apply runner reissues every model function", () => 
       // І4: перевидання не змінило бажаного стану
       expect((await planOn(url, v2)).status).toBe("unchanged")
     })
+  }, 180_000)
+})
+
+/**
+ * І2, вартова матриця теплої сесії (#679, задача 3): сесія пулу, що вже
+ * виконала функцію моделі до деплою, після нього пише так само, як свіжа.
+ * Кожна клітинка — справжнє застосування зміни моделі, що не чіпає цільової
+ * функції (каталог і кроки плану це доводять); без перевидання тепла сесія
+ * лишилася б із планом чи формою рядка до зміни. DB, бо кеш планів plpgsql
+ * живе лише в бекенді справжнього Postgres. Сценарій кумулятивний: одна ціль,
+ * кожна клітинка додає свою зміну до вже застосованих.
+ *
+ * - Власна функція застосунку з `(NULL::<t>).*` × зсув колонок — вартова
+ *   клітинка зсуву: план цього оператора таблиці не містить, і `ALTER` його
+ *   не скидає.
+ * - Команда довідника × typmod, `post_movements` × typmod ресурсу й виміру —
+ *   ширша точність `numeric` з тим самим масштабом. Зміну масштабу (план:
+ *   «30,8 → 32,10») планувальник відмовляє: сторож типу приймає для
+ *   `numeric` лише ширшу точність без зміни масштабу (`isLossless`,
+ *   `packages/simetra/src/schema/apply/type-guard.ts`); це найближча прийнята
+ *   зміна.
+ * - `post_movements` × зсув після того, як документ перестав писати у
+ *   спільний регістр, — регресійна клітинка, БЕЗ вимоги червоніти від
+ *   «вимкнути фазу» (рішення архітекторки 09.12): шаблон К3
+ *   `SELECT n.* … FROM <регістр> n WHERE false` читає саму таблицю, тож
+ *   її `ALTER` сам скидає кешований план.
+ * - Команда довідника × зсув недосяжна через деплой: кожна зміна набору чи
+ *   порядку колонок довідника міняє текст `<t>_save` (оракул
+ *   `packages/simetra/src/compiler/__tests__/catalog-save-reissue-oracle.test.ts`).
+ */
+
+const NOW = "2031-02-03T04:05:06+00:00"
+const SHIFT_FILE = "custom-tables/ReissueShift/ReissueShift.meta.json"
+const MEMO_FILE = "documents/Memo/Memo.meta.json"
+const TURNOVER_FILE =
+  "accumulation-registers/TaskTurnover/TaskTurnover.meta.json"
+
+/** Цільові функції клітинок — літерали сигнатур. */
+const TARGETS = {
+  shiftPut: "public.reissue_shift_put(uuid,text,text)",
+  gaugeSave: "public.gauge_save(jsonb,bigint,jsonb)",
+  postMovements: "public.task_report_post_movements(uuid)",
+  post: "public.task_report_post(uuid,bigint)",
+} as const
+
+/** Стан моделі матриці: кожна клітинка змінює одне поле. */
+interface Variant {
+  /** Колонка `alpha` таблиці `reissue_shift` — перед `beta` і `gamma`. */
+  alpha: boolean
+  amountPrecision: number
+  hoursPrecision: number
+  gradePrecision: number
+  /** `Memo` — другий реєстратор `TaskHours`: колонка `rec_memo` посеред таблиці рухів. */
+  memoRecords: boolean
+}
+
+const V1: Variant = {
+  alpha: true,
+  amountPrecision: 30,
+  hoursPrecision: 10,
+  gradePrecision: 10,
+  memoRecords: true,
+}
+
+/**
+ * Власна функція застосунку: рядок-шаблон з `(NULL::<t>).*`, поля — за
+ * іменем, у таблицю — через змінну типу таблиці (позиційно). Тип таблиці в
+ * плані оператора є, самої таблиці — ні.
+ */
+const SHIFT_SQL =
+  "CREATE FUNCTION public.reissue_shift_put(p_key uuid, p_beta text, p_gamma text) RETURNS void LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ DECLARE v_r record; v_t public.reissue_shift; BEGIN SELECT (NULL::public.reissue_shift).* INTO v_r; v_r.key := p_key; v_r.beta := p_beta; v_r.gamma := p_gamma; v_t := v_r; INSERT INTO public.reissue_shift (key, beta, gamma) VALUES (v_t.key, v_t.beta, v_t.gamma); END $$;"
+
+/** Рухи `Memo` у `TaskHours` запитом: проведення `Memo` тест не викликає. */
+const MEMO_BLOCK = `-- @movements TaskHours
+SELECT d.date, 'Receipt', NULL::uuid, NULL::numeric, 1::numeric
+FROM public.memo d
+WHERE d.id = p_document_id
+ORDER BY 1
+-- @end
+`
+
+const ref = (kind: string, name: string) => ({ kind, name })
+const text = (id: number, name: string) => ({
+  id: uuid(id),
+  name,
+  physicalName: name,
+  type: "Text",
+  notNull: false,
+})
+const numeric = (id: number, name: string, precision: number) => ({
+  id: uuid(id),
+  name,
+  physicalName: name,
+  type: "Numeric",
+  precision,
+  scale: 2,
+})
+
+/** Шари матриці поверх фікстур `Gauge` і К3. */
+function matrixLayer(v: Variant): Layer {
+  return {
+    [SHIFT_FILE]: {
+      id: uuid(67910),
+      kind: "CustomTable",
+      name: "ReissueShift",
+      physicalName: "reissue_shift",
+      scope: "none",
+      columns: [
+        {
+          id: uuid(67911),
+          name: "key",
+          physicalName: "key",
+          type: "UUID",
+          notNull: true,
+        },
+        ...(v.alpha ? [text(67912, "alpha")] : []),
+        text(67913, "beta"),
+        text(67914, "gamma"),
+      ],
+    },
+    // Оборот К3 бере ту саму `spent`, що й `TaskHours.hours`: ширший ресурс
+    // у кожному стані, щоб відмовляла лише клітинка, а не оборот
+    [TURNOVER_FILE]: { resources: [numeric(9821, "hours", 14)] },
+    [TASK_HOURS_FILE]: {
+      recorderTypes: [
+        ...(v.memoRecords ? [ref("Document", "Memo")] : []),
+        ref("Document", "TaskReport"),
+      ],
+      dimensions: [
+        refAttribute(6531, "region", "region_id", ref("Catalog", "Region")),
+        numeric(9815, "grade", v.gradePrecision),
+      ],
+      resources: [numeric(6532, "hours", v.hoursPrecision)],
+    },
+    ...(v.memoRecords
+      ? {
+          [MEMO_FILE]: {
+            registerMovements: [ref("AccumulationRegister", "TaskHours")],
+            posting: { movements: [] },
+          },
+        }
+      : {}),
+  }
+}
+
+async function matrixModel(v: Variant): Promise<CompiledModel> {
+  const values = runtimeValuesLayer()
+  const gauge = values[GAUGE_FILE] as { attributes: { name: string }[] }
+  const note = reportNoteBlock()
+  const files = withSql(
+    policyDomain(
+      writeRoles(),
+      commandCoreLayer(),
+      {
+        ...values,
+        [GAUGE_FILE]: {
+          ...gauge,
+          attributes: gauge.attributes.map((a) =>
+            a.name === "amount" ? { ...a, precision: v.amountPrecision } : a
+          ),
+        },
+      },
+      postingK3Layer(),
+      note.layer,
+      matrixLayer(v),
+      profileLayer()
+    ),
+    note,
+    {
+      layer: {},
+      sql: {
+        "sql/public/reissue-shift.sql": SHIFT_SQL,
+        ...(v.memoRecords ? { "documents/Memo/Memo.sql": MEMO_BLOCK } : {}),
+      },
+    }
+  )
+  const result = await compile(files)
+  expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+  return result.model!
+}
+
+/**
+ * Кроки плану, чиї `produced`, `consumed` чи `destroyed` називають функцію
+ * `sig` (схема й ім'я; перевантаження теж рахуються).
+ */
+function stepsNaming(artifact: PlanArtifact, sig: string): string[] {
+  const schema = sig.slice(0, sig.indexOf("."))
+  const name = sig.slice(sig.indexOf(".") + 1, sig.indexOf("("))
+  return artifact.steps
+    .filter((step) =>
+      [...step.produced, ...step.consumed, ...step.destroyed].some(
+        (r) =>
+          r.schema === schema &&
+          (r.name === name || r.name.startsWith(`${name}(`))
+      )
+    )
+    .map((step) => step.id)
+}
+
+/** Застосування саме того артефакту, який тест перевірив. */
+function applyPlanned(
+  url: string,
+  model: CompiledModel,
+  artifact: PlanArtifact
+) {
+  return executePlan(
+    createApplyDatabase({ readOnly: false }),
+    { url: ownerLoginOf(url) },
+    artifact,
+    {
+      mode: "apply",
+      planHash: artifact.planHash,
+      allow: artifact.requiredPermissions,
+      snapshot: canonicalSnapshot(model),
+    }
+  )
+}
+
+interface MatrixEnv {
+  url: string
+  /** Спостерігач каталогу й записаних рядків — суперкористувач стека. */
+  observer: pg.Client
+  owner: pg.Client
+  /** Тепла сесія: одне з'єднання на весь сценарій. */
+  warm: pg.Client
+  actor: RuntimeActor
+  region: string
+  /** План v0→v1: позитивний контроль збігача кроків. */
+  control: PlanArtifact
+  state: Variant
+}
+
+const databaseOf = (url: string) =>
+  decodeURIComponent(new URL(url).pathname.slice(1))
+
+const matrix = heldResource<MatrixEnv>(async (use) => {
+  await withIdentityTarget(async (url) => {
+    const model = await matrixModel(V1)
+    const planned = await planOn(url, model)
+    if (planned.status !== "planned")
+      throw new Error(`v1 did not plan: ${planned.status}`)
+    const applied = await applyPlanned(url, model, planned.artifact)
+    if (applied.status !== "committed")
+      throw new Error(`v1 did not apply: ${applied.status}`)
+    const owner = new pg.Client({ connectionString: url })
+    await owner.connect()
+    try {
+      const observer = await superuserClient(databaseOf(url))
+      try {
+        const actor = await seedRuntimeActor(owner, [
+          GAUGE_WRITER_ID,
+          REPORT_WRITER_ID,
+          TASK_WRITER_ID,
+        ])
+        const region = randomUUID()
+        await owner.query(
+          "INSERT INTO public.region (id, org_id) VALUES ($1, $2)",
+          [region, actor.org]
+        )
+        const warm = new pg.Client({ connectionString: url })
+        await warm.connect()
+        try {
+          await use({
+            url,
+            observer,
+            owner,
+            warm,
+            actor,
+            region,
+            control: planned.artifact,
+            state: V1,
+          })
+        } finally {
+          await warm.end()
+        }
+      } finally {
+        await observer.end()
+      }
+    } finally {
+      await owner.end()
+    }
   })
+})
+
+/**
+ * Застосування зміни `change` поверх стану цілі. Передумова каталожна: у
+ * цільових функцій до й після незмінні oid, текст, гранти, налаштування й
+ * власник, і жоден крок плану на них не посилається — а той самий збігач
+ * знаходить кожну в плані v0→v1.
+ */
+async function deploy(
+  env: MatrixEnv,
+  change: Partial<Variant>,
+  targets: readonly string[]
+): Promise<void> {
+  const next = { ...env.state, ...change }
+  const model = await matrixModel(next)
+  const before = await functionFacts(env.observer, targets)
+  const planned = await planOn(env.url, model)
+  if (planned.status !== "planned")
+    throw new Error(
+      `${planned.status}: ${planned.diagnostics
+        .filter((d) => d.severity === "error")
+        .map((d) => `${d.code} ${d.message}`)
+        .join("; ")}`
+    )
+  expect(planned.artifact.steps.length).toBeGreaterThan(0)
+  for (const sig of targets) {
+    expect(stepsNaming(env.control, sig)).not.toEqual([])
+    expect(stepsNaming(planned.artifact, sig)).toEqual([])
+  }
+  const applied = await applyPlanned(env.url, model, planned.artifact)
+  expect(applied.status).toBe("committed")
+  env.state = next
+  expect(await functionFacts(env.observer, targets)).toEqual(before)
+}
+
+/** Записані рядки або SQLSTATE відмови запису. */
+type Written<R> = { row: R } | { error: string }
+
+async function written<R>(
+  write: () => Promise<unknown>,
+  read: () => Promise<R>
+): Promise<Written<R>> {
+  try {
+    await write()
+  } catch (error) {
+    if (error instanceof pg.DatabaseError) return { error: error.code ?? "" }
+    throw error
+  }
+  return { row: await read() }
+}
+
+/** Оракул: свіжий `pg.Client`, відкритий після `COMMIT` застосування. */
+async function withFresh<T>(
+  url: string,
+  fn: (client: pg.Client) => Promise<T>
+): Promise<T> {
+  const client = new pg.Client({ connectionString: url })
+  await client.connect()
+  try {
+    return await fn(client)
+  } finally {
+    await client.end()
+  }
+}
+
+const backendPid = async (client: pg.Client) =>
+  (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid"))
+    .rows[0]!.pid
+
+/**
+ * Одна команда в транзакції, як її веде T3: claims і роль команд
+ * (`readSetupStatement`), контекст фази, виклик, `COMMIT`.
+ */
+async function command(
+  client: pg.Client,
+  user: string,
+  context: { action: string; object: string; root: string },
+  sql: string,
+  params: unknown[]
+): Promise<void> {
+  await client.query("BEGIN")
+  try {
+    const setup = readSetupStatement(
+      JSON.stringify(claimsFor("user", user)),
+      15_000,
+      16_000,
+      PLATFORM_ROLES.command
+    )
+    await client.query(setup.text, [...setup.params])
+    await setLocalSetting(client, COMMAND_SETTING, JSON.stringify(context))
+    await client.query(sql, params)
+    await client.query("COMMIT")
+  } catch (error) {
+    await client.query("ROLLBACK")
+    throw error
+  }
+}
+
+describe("І2: a warm pooled session writes after a deploy exactly like a fresh one", () => {
+  let env: MatrixEnv
+
+  beforeAll(async () => {
+    env = await matrix.open()
+  }, 240_000)
+  afterAll(() => matrix.close(), 60_000)
+
+  /**
+   * Тепла сесія пише до застосування (рядок перевірено спостерігачем — тож
+   * закомічено), `change` застосовується, той самий бекенд і свіжа сесія
+   * пишуть той самий вхід. Свіжа — проти літерала, тепла — проти свіжої.
+   */
+  async function cell<R>(options: {
+    change: Partial<Variant>
+    targets: readonly string[]
+    before: { write: (client: pg.Client) => Promise<Written<R>>; row: R }
+    after: (client: pg.Client) => Promise<Written<R>>
+    expected: R
+  }): Promise<void> {
+    const pid = await backendPid(env.warm)
+    expect(await options.before.write(env.warm)).toEqual({
+      row: options.before.row,
+    })
+    await deploy(env, options.change, options.targets)
+    expect(await backendPid(env.warm)).toBe(pid)
+    const warm = await options.after(env.warm)
+    const fresh = await withFresh(env.url, options.after)
+    expect(fresh).toEqual({ row: options.expected })
+    expect(warm).toEqual(fresh)
+  }
+
+  it("application's own function with (NULL::<t>).* after a column before the others is dropped", async () => {
+    const put = (client: pg.Client) => {
+      const key = randomUUID()
+      return written(
+        () =>
+          client.query("SELECT public.reissue_shift_put($1, 'b', 'g')", [key]),
+        async () =>
+          (
+            await env.observer.query(
+              "SELECT beta, gamma FROM public.reissue_shift WHERE key = $1",
+              [key]
+            )
+          ).rows
+      )
+    }
+    await cell({
+      change: { alpha: false },
+      targets: [TARGETS.shiftPut],
+      before: { write: put, row: [{ beta: "b", gamma: "g" }] },
+      after: put,
+      expected: [{ beta: "b", gamma: "g" }],
+    })
+  }, 240_000)
+
+  it("catalog command save after the precision of a numeric attribute grows", async () => {
+    const save = (amount: string) => async (client: pg.Client) => {
+      const id = randomUUID()
+      await env.owner.query(
+        `INSERT INTO public.${GAUGE_TABLE} (id, org_id) VALUES ($1, $2)`,
+        [id, env.actor.org]
+      )
+      const { rows } = await env.owner.query<{ v: string }>(
+        `SELECT version::text AS v FROM public.${GAUGE_TABLE} WHERE id = $1`,
+        [id]
+      )
+      return written(
+        () =>
+          command(
+            client,
+            env.actor.user,
+            { action: "update", object: GAUGE_TABLE, root: id },
+            `SELECT public.${GAUGE_TABLE}_save($1::jsonb, $2::bigint, NULL::jsonb)`,
+            [JSON.stringify({ id, amount }), rows[0]!.v]
+          ),
+        async () =>
+          (
+            await env.observer.query(
+              `SELECT amount::text AS amount FROM public.${GAUGE_TABLE} WHERE id = $1`,
+              [id]
+            )
+          ).rows
+      )
+    }
+    // 22 цілі цифри: `numeric(32,10)` їх вміщає, `numeric(30,10)` — ні
+    const big = "1234567890123456789012.5"
+    await cell({
+      change: { amountPrecision: 32 },
+      targets: [TARGETS.gaugeSave],
+      before: { write: save("1.5"), row: [{ amount: "1.5000000000" }] },
+      after: save(big),
+      expected: [{ amount: "1234567890123456789012.5000000000" }],
+    })
+  }, 240_000)
+
+  /** Проведення звіту з одним рядком: рухи `TaskHours` цього реєстратора. */
+  const post = (spent: string, grade: string) => async (client: pg.Client) => {
+    const id = randomUUID()
+    await env.owner.query(
+      "INSERT INTO public.task_report (id, org_id, date) VALUES ($1, $2, $3)",
+      [id, env.actor.org, NOW]
+    )
+    await env.owner.query(
+      `INSERT INTO public.${REPORT_LINES_TABLE} (id, org_id, parent_id, line_number, spent, region_id, grade) VALUES ($1, $2, $3, 1, $4, $5, $6)`,
+      [randomUUID(), env.actor.org, id, spent, env.region, grade]
+    )
+    const { rows } = await env.owner.query<{ v: string }>(
+      "SELECT version::text AS v FROM public.task_report WHERE id = $1",
+      [id]
+    )
+    return written(
+      () =>
+        command(
+          client,
+          env.actor.user,
+          { action: "post", object: "task_report", root: id },
+          "SELECT public.task_report_post($1::uuid, $2::bigint)",
+          [id, rows[0]!.v]
+        ),
+      async () =>
+        (
+          await env.observer.query(
+            `SELECT grade::text AS grade, hours::text AS hours,
+                      movement_type, region_id = $2 AS own_region,
+                      line_number, active, recorder_type,
+                      rec_task_report = recorder_id AS own_recorder
+                 FROM public.task_hours WHERE recorder_id = $1`,
+            [id, env.region]
+          )
+        ).rows
+    )
+  }
+  const movement = (grade: string, hours: string) => [
+    {
+      grade,
+      hours,
+      movement_type: "Receipt",
+      own_region: true,
+      line_number: 1,
+      active: true,
+      recorder_type: "task_report",
+      own_recorder: true,
+    },
+  ]
+  const POSTING = [TARGETS.postMovements, TARGETS.post]
+
+  // `spent` — `numeric(12,4)`: 99999999.9999 округлюється до 100000000.00,
+  // що виходить за `numeric(10,2)` і вміщається в `numeric(12,2)`
+  it("post_movements after the precision of a register resource grows", async () => {
+    await cell({
+      change: { hoursPrecision: 12 },
+      targets: POSTING,
+      before: { write: post("1.5", "1.5"), row: movement("1.50", "1.50") },
+      after: post("99999999.9999", "1.5"),
+      expected: movement("1.50", "100000000.00"),
+    })
+  }, 240_000)
+
+  it("post_movements after the precision of a register dimension grows", async () => {
+    await cell({
+      change: { gradePrecision: 12 },
+      targets: POSTING,
+      before: { write: post("1.5", "1.5"), row: movement("1.50", "1.50") },
+      after: post("1.5", "99999999.9999"),
+      expected: movement("100000000.00", "1.50"),
+    })
+  }, 240_000)
+
+  // Регресійна клітинка: зелена й без фази (шапка розділу)
+  it("regression: post_movements after another recorder of the shared register is dropped", async () => {
+    await cell({
+      change: { memoRecords: false },
+      targets: POSTING,
+      before: { write: post("2.5", "2.5"), row: movement("2.50", "2.50") },
+      after: post("2.5", "2.5"),
+      expected: movement("2.50", "2.50"),
+    })
+  }, 240_000)
 })
