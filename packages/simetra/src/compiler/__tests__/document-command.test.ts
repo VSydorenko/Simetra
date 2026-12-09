@@ -49,6 +49,14 @@ describe("document command core", () => {
     expect(contract.updateKeys).toContain("assignee_id")
   })
 
+  it("keeps posted_at and posted_by_id out of the p_item keys of both paths", () => {
+    // Їх пише лише ядро post (спека Документ §5.1, §5.7), не `save`.
+    for (const column of ["posted_at", "posted_by_id"]) {
+      expect(contract.createKeys).not.toContain(column)
+      expect(contract.updateKeys).not.toContain(column)
+    }
+  })
+
   it("checks the visibility of the header and section Ref columns", () => {
     expect(
       contract.references.flatMap((r) =>
@@ -106,9 +114,12 @@ describe("document entry of the runtime catalog", () => {
     const entry = buildRuntimeCatalog(model).objects.find(
       (o) => o.name === "Task"
     )!
+    // `post` і `unpost` — операції проведення документа з рухами (К3).
     expect(Object.keys(entry.operations ?? {}).sort()).toEqual([
       "create",
       "markDeletion",
+      "post",
+      "unpost",
       "update",
     ])
     expect(entry.operations?.update?.function).toEqual({

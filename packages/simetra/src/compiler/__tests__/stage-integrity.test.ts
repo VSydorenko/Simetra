@@ -391,6 +391,12 @@ describe("stage 4: integrity", () => {
       }),
     })
     expect(result.diagnostics.map((d) => [d.code, d.file, d.pointer])).toEqual([
+      // Invoice — документ, але регістра в registerMovements не називає.
+      [
+        "posting.recorder-movements-undeclared",
+        "information-registers/Log/Log.meta.json",
+        "/recorderTypes/0",
+      ],
       [
         "register.recorder-kind",
         "information-registers/Log/Log.meta.json",

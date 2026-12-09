@@ -495,10 +495,16 @@ describe("rights.invitation-issuer-dimension", () => {
 // нумератора: дані об'єктів у знімку змінилися. Далі з шапок зняли
 // `number_period` і `UNIQUE` номера (#144). Документ і ключ ТЧ без `DEFAULT`,
 // ядро команд документа (К2), відмова `posted` у `mark_deletion` документа (Р-К2-5). Тип колонки номера — останній аргумент тригерів нумерації (К1).
+// Колонки `posted_at`, `posted_by_id` документа (К3, Р-К3-14) зсунули хеш моделі; їх немає в ключах `save`.
+// Інваріант реєстратора (К3, Р-К3-12): `UNIQUE (id, posted)` шапки, `recorder_posted` і `rec_<мітка>` рухів — теж.
+// Незмінність проведеного (К3, Р-К3-5): правило стану й запобіжники `TRUNCATE` — нові згенеровані одиниці.
+// Контракт проведення К3 (імена й форма `PostingContract`, задача 2.1) зсунув хеш моделі.
+// Ядра `post`, `unpost`, `lock`, `reopen` документа (К3, задача 2.3) — нові згенеровані одиниці.
+// Функції рухів `post_movements`, `unpost_movements` документа (К3, задача 2.4) — теж.
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "223c64d963dcc77f487cec5d45506175081ece1cff9a6f6d89d6955f6052cc49"
+    "ed5f45688498dae3a5d2b7cfbf7fb175507eb1e527116d58e0f24878112f1442"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"

@@ -310,6 +310,86 @@ export function classFixtures(
       ],
     },
     {
+      // Інваріант реєстратора (спека документа §5.7): збережена генерована
+      // колонка з `CASE`, відкладений складений FK на `(id, posted)` шапки,
+      // частковий індекс за нею й `CHECK` булевої колонки — у тому вигляді,
+      // який компілятор пише в знімок (`stages/model.ts`, `addRecorderInvariant`).
+      name: "recorder invariant: generated column, deferred composite foreign key, partial index",
+      schemas: ["app"],
+      sql: `
+      CREATE SCHEMA app;
+      CREATE TABLE app.sale (
+        id uuid PRIMARY KEY,
+        posted boolean NOT NULL DEFAULT false,
+        CONSTRAINT sale_id_posted_key UNIQUE (id, posted)
+      );
+      CREATE TABLE app.stock (
+        recorder_type text COLLATE "C" NOT NULL,
+        recorder_id uuid NOT NULL,
+        recorder_posted boolean NOT NULL DEFAULT true,
+        rec_sale uuid GENERATED ALWAYS AS (
+          CASE WHEN recorder_type = 'sale' THEN recorder_id END
+        ) STORED,
+        line_number integer NOT NULL,
+        CONSTRAINT stock_recorder_posted_check CHECK (recorder_posted),
+        CONSTRAINT stock_rec_sale_recorder_posted_fkey
+          FOREIGN KEY (rec_sale, recorder_posted) REFERENCES app.sale (id, posted)
+          ON UPDATE NO ACTION ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED
+      );
+      CREATE INDEX stock_rec_sale_idx ON app.stock (rec_sale) WHERE rec_sale IS NOT NULL;
+    `,
+      property: (shape) => {
+        const stock = table(shape, "app.stock")
+        return {
+          // Оракул друкує вираз із відступами (pretty); форма — та сама
+          generated: stock.columns
+            .find((c) => c.name === "rec_sale")
+            ?.generated?.expression.replace(/\s+/g, " ")
+            .trim(),
+          check: stock.constraints.find(
+            (c) => c.name === "stock_recorder_posted_check"
+          )?.definition,
+          foreignKey: stock.constraints
+            .filter((c) => c.type === "foreignKey")
+            .map((c) => ({
+              columns: c.columns,
+              deferrable: c.deferrable,
+              initiallyDeferred: c.initiallyDeferred,
+              references: c.references,
+            })),
+          index: stock.indexes
+            .filter((i) => i.constraint === undefined)
+            .map((i) => ({ name: i.name, keys: i.keys, where: i.where })),
+        }
+      },
+      expected: {
+        generated:
+          "CASE WHEN (recorder_type = 'sale'::text) THEN recorder_id ELSE NULL::uuid END",
+        check: "CHECK (recorder_posted)",
+        foreignKey: [
+          {
+            columns: ["rec_sale", "recorder_posted"],
+            deferrable: true,
+            initiallyDeferred: true,
+            references: {
+              schema: "app",
+              table: "sale",
+              columns: ["id", "posted"],
+              onDelete: "noAction",
+              onUpdate: "noAction",
+            },
+          },
+        ],
+        index: [
+          {
+            name: "stock_rec_sale_idx",
+            keys: [{ column: "rec_sale" }],
+            where: "(rec_sale IS NOT NULL)",
+          },
+        ],
+      },
+    },
+    {
       name: "table without a primary key",
       schemas: ["app"],
       sql: `

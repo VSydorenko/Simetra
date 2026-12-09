@@ -894,6 +894,7 @@ function policyLayer(): Layer {
       kindLabel: HOURS_TABLES.movements,
       scope: "org",
       registerType: "Balance",
+      recorderTypes: [ref("Document", "TaskReport")],
       access: [{ attribute: "region", dimension: "region" }],
       dimensions: [
         refAttribute(6531, "region", "region_id", ref("Catalog", "Region")),
@@ -917,6 +918,18 @@ function policyLayer(): Layer {
       kindLabel: "task_report",
       scope: "org",
       ownership: [["task", "assignee"]],
+      // Регістр і реєстратор згодні в обидва боки; рух постійний.
+      registerMovements: [ref("AccumulationRegister", "TaskHours")],
+      posting: {
+        movements: [
+          {
+            register: ref("AccumulationRegister", "TaskHours"),
+            source: "document",
+            movementType: "Receipt",
+            fields: { hours: "1" },
+          },
+        ],
+      },
       attributes: [
         refAttribute(6541, "task", "task_id", ref("Document", "Task")),
       ],

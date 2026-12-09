@@ -3934,6 +3934,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Додайте ORDER BY, щоб рядки рухів видавалися в детермінованому порядку.",
     },
   },
+  "posting.movements-reads-register": {
+    en: (p) =>
+      `The movement query block at line ${p.line} reads accumulation register "${p.register}" (${p.relation}), directly or through a view or SQL function`,
+    uk: (p) =>
+      `Блок запиту рухів у рядку ${p.line} читає регістр накопичення "${p.register}" (${p.relation}) прямо або через подання чи SQL-функцію`,
+    hint: {
+      en: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement.",
+      uk: "Запит рухів виконується один раз до замків ключів, тож його рядки не мають залежати від залишків регістра: читайте лише документи й довідники або використайте рух конструктора.",
+    },
+  },
   "posting.recorder-not-allowed": {
     en: (p) =>
       `Register "${p.name}" does not list document "${p.document}" in its recorderTypes`,
@@ -3942,6 +3952,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Add the document to the register's recorderTypes.",
       uk: "Додайте документ до recorderTypes регістра.",
+    },
+  },
+  "posting.recorder-movements-undeclared": {
+    en: (p) =>
+      `Document "${p.document}" is a recorder of register "${p.name}" but does not list it in registerMovements`,
+    uk: (p) =>
+      `Документ "${p.document}" є реєстратором регістра "${p.name}", але не називає його в registerMovements`,
+    hint: {
+      en: "Add the register to the document's registerMovements, or remove the document from the register's recorderTypes.",
+      uk: "Додайте регістр до registerMovements документа або приберіть документ із recorderTypes регістра.",
+    },
+  },
+  "register.recorder-types-empty": {
+    en: (p) => `${p.kind} "${p.name}" has no recorderTypes`,
+    uk: (p) => `${p.kind} "${p.name}" не має recorderTypes`,
+    hint: {
+      en: "List at least one document in recorderTypes: movements of a recorder-keyed register are bound to their recorder by a CHECK and a foreign key.",
+      uk: "Додайте до recorderTypes хоча б один документ: рухи регістра з реєстратором прив'язані до нього CHECK і зовнішнім ключем.",
     },
   },
   "posting.fields-incomplete": {
@@ -4026,8 +4054,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `Column ${p.name} is already declared in table ${p.table}`,
     uk: (p) => `Колонка ${p.name} уже оголошена в таблиці ${p.table}`,
     hint: {
-      en: "Standard columns of the kind and polymorphic <name>_type/<name>_id pairs take column names too.",
-      uk: "Стандартні колонки виду та поліморфні пари <ім'я>_type/<ім'я>_id теж займають імена колонок.",
+      en: "Standard columns of the kind, polymorphic <name>_type/<name>_id pairs and, in recorder-keyed registers, recorder_posted and rec_<kind label> of each recorder take column names too.",
+      uk: "Стандартні колонки виду, поліморфні пари <ім'я>_type/<ім'я>_id і в регістрах з реєстратором recorder_posted та rec_<мітка> кожного реєстратора теж займають імена колонок.",
     },
   },
   "physical.function-duplicate": {

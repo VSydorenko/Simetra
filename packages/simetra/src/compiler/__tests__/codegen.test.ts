@@ -576,6 +576,8 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
         date: string
         /** Posted */
         posted: boolean
+        /** Posted at */
+        postedAt: string | null
         /** Deletion mark */
         deletionMark: boolean
         /** Version */
@@ -641,6 +643,8 @@ describe("emitEntityTypes", { timeout: 30_000 }, () => {
         date: string
         /** Posted */
         posted: boolean
+        /** Posted at */
+        postedAt: string | null
         /** Deletion mark */
         deletionMark: boolean
         /** Version */

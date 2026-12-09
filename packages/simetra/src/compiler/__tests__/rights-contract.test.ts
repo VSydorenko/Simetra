@@ -221,6 +221,24 @@ describe("rights contract", () => {
     const stock = (effects: Record<string, unknown>) =>
       compileRights(
         rightsFiles({
+          // Реєстратор називає регістр, як регістр — реєстратора.
+          [TASK_FILE]: {
+            registerMovements: [
+              { kind: "AccumulationRegister", name: "RegionStock" },
+            ],
+            posting: {
+              movements: [
+                {
+                  register: {
+                    kind: "AccumulationRegister",
+                    name: "RegionStock",
+                  },
+                  source: "document",
+                  fields: { qty: "1" },
+                },
+              ],
+            },
+          },
           [STOCK_FILE]: {
             id: uuid(7751),
             kind: "AccumulationRegister",
@@ -229,6 +247,7 @@ describe("rights contract", () => {
             kindLabel: "region_stock",
             scope: "org",
             registerType: "Turnover",
+            recorderTypes: [{ kind: "Document", name: "Task" }],
             dimensions: [
               {
                 id: uuid(7752),
@@ -457,6 +476,13 @@ describe("rights contract", () => {
       expect(action("markDeletion").transition).toEqual({
         column: "deletion_mark",
       })
+      for (const name of ["post", "unpost"]) {
+        expect(action(name).effects.header).toEqual([
+          "posted",
+          "posted_at",
+          "posted_by_id",
+        ])
+      }
       expect(task.transitions).toEqual([
         { column: "deletion_mark", default: "false" },
         { column: "posted", default: "false" },
@@ -467,6 +493,9 @@ describe("rights contract", () => {
         expect(header).not.toBe("all")
         expect(header).toContain("assignee_id")
         expect(header).not.toContain("posted")
+        // Колонки, які пише дія-перехід, теж поза «all» (спека К3 §5.7).
+        expect(header).not.toContain("posted_at")
+        expect(header).not.toContain("posted_by_id")
         expect(header).not.toContain("id")
         expect(header).not.toContain("deletion_mark")
       }
@@ -495,6 +524,29 @@ describe("rights contract", () => {
       ])
       expect(localize(errors(result)[0]!, "uk").message).not.toBe(
         localize(errors(result)[0]!, "en").message
+      )
+    })
+
+    it("a custom action may not name the columns a transition action writes", async () => {
+      const result = await compileRights(
+        policyDomain({
+          [TASK_FILE]: {
+            customActions: [
+              {
+                id: uuid(7902),
+                name: "forge",
+                effects: { header: ["postedAt", "postedBy"] },
+              },
+            ],
+          },
+        })
+      )
+      expect(errors(result).map((d) => [d.code, d.pointer, d.params])).toEqual(
+        [0, 1].map((at) => [
+          "rights.custom-action-effects",
+          `/customActions/0/effects/header/${at}`,
+          { action: "forge", reason: "transitionColumn" },
+        ])
       )
     })
 

@@ -82,6 +82,7 @@ ADR-0153): кожен DB-кейс червоніє від названої му�
 | версія в пакеті, повторне відкриття перед `update` документа, рання відмова `reopen-without-post` | поведінка T3 | К3 | К6 | Документ §5.3 |
 | `<doc>_post`, `<doc>_unpost`, `<doc>_lock`, `<doc>_reopen`; `operations.post`, `operations.unpost`, адитивні поля `operations.update.lock`, `operations.unpost.reopen` і `operations.post.recorderForeignKeys` каталогу | функції SQL, тип T0 | К3 | К6 | Документ §5.4 |
 | `<doc>_post_movements`, `<doc>_unpost_movements`, `<doc>_<reg>_balance_check` | функції SQL | К3 | — | Документ §5.4, §5.5 |
+| запис регістра в розділі `registers` каталогу рантайму: `id`, `kind`, логічне ім'я, функція `balance`, колонки результату (описи реквізитів каталогу), `key`; посилання запису документа на регістри з функцією `<doc>_<reg>_balance_check` | тип T0, файл | К3 (К5b додає решту полів адитивно) | К5b, К6 | Документ §5.5; Регістри §5.3 |
 | ключі модуля `posting`, `undoPosting`; `ctx.balances`; `shortage` у `ctx.reject` і `command.rejected` | тип T0 | К3 | застосунок, К6 | Документ §5.5 |
 | `UNIQUE (id, posted)` шапки; `recorder_posted`, `rec_<мітка>`, відкладений FK і `CHECK` міток таблиць рухів; сім'я тригерів `posted` (правило стану) | обмеження, колонки, тригер | К3 | — (К3 додає їх у таблиці рухів К4) | Документ §5.7 |
 | стандартні реквізити `postedAt`, `postedBy`; ефекти дій `post`, `unpost` | реєстр видів T0 | К3 | К6 | Документ §5.8 |

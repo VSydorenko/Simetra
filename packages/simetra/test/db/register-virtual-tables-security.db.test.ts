@@ -191,7 +191,7 @@ describe("register virtual tables: І1 SECURITY INVOKER under the caller's RLS",
             { org_id: orgId, region_id: regionId },
             period,
             [units * scale * 100],
-            { type: "doc", id: recorderId(3), ...overrides }
+            { type: "task_report", id: recorderId(3), ...overrides }
           )
         return [
           m("2026-01-10T10:00:00Z", 64),
@@ -217,7 +217,7 @@ describe("register virtual tables: І1 SECURITY INVOKER under the caller's RLS",
         ],
         ...[false, true].map(
           (inclusive): [string, Call, (rows: Movement[]) => Row[]] => {
-            const recorder = { type: "doc", id: doc, inclusive }
+            const recorder = { type: "task_report", id: doc, inclusive }
             return [
               `balance(at, doc, inclusive ${inclusive})`,
               balanceCall(HOURS, at, recorder),
@@ -688,7 +688,7 @@ describe("register virtual tables: Ш-2 a reader under RLS narrows by dimensions
       // 200 тенантів × 100 регіонів × 12 місяців × 2 рухи (обсяг плану).
       await client.query(
         `INSERT INTO public.${HOURS_TABLES.movements} (org_id, period, recorder_type, recorder_id, line_number, active, movement_type, region_id, hours)
-         SELECT r.org_id, make_timestamptz(2026, m, 10 + 5 * h, 12, 0, 0, 'UTC'), 'doc', r.id, (m - 1) * 2 + h + 1, true,
+         SELECT r.org_id, make_timestamptz(2026, m, 10 + 5 * h, 12, 0, 0, 'UTC'), 'task_report', r.id, (m - 1) * 2 + h + 1, true,
                 CASE WHEN h = 0 THEN 'Receipt' ELSE 'Expense' END, r.id, CASE WHEN h = 0 THEN 3 ELSE 1 END
            FROM public.region r, generate_series(1, 12) m, generate_series(0, 1) h`
       )

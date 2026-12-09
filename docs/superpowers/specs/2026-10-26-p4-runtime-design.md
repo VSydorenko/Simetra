@@ -1028,7 +1028,7 @@ INSERT OR UPDATE` лише на таблицях із `trackAuthor`, коли п
 - `ctx.read(query)` — той самий будівник запитів, що й серверне читання
   (§6.11), у транзакції команди під `simetra_command`; розширення будівника в
   П4-B діють і тут;
-- `ctx.reject(code, path?)` — відмова `command.rejected` з кодом застосунку
+- `ctx.reject(code, { path?, shortage? })` — відмова `command.rejected` з кодом застосунку
   (аналог `Отказ`, але перериває фазу одразу);
 - `ctx.afterCommit(fn)` — дія після `COMMIT` (§6.5; аналог
   `ПослеЗаписиНаСервере`).

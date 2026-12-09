@@ -12,6 +12,7 @@ import {
   type Project,
   type Role,
   type SourceCondition,
+  transitionWrittenColumns,
 } from "simetra/model"
 import {
   mainTableOf,
@@ -228,6 +229,15 @@ function rightsContract(
   const extents = supportedExtents(object, references)
   const physicalOf = (logicalName: string) =>
     must(columnsOf.get(standardElementId(objectId, { logicalName })))
+  // Колонка «лише коли є ціль» може не існувати: ефект дії зводиться до
+  // наявних колонок (без довідника користувачів немає `posted_by_id`). Решта —
+  // дрейф реєстру, якщо колонки немає.
+  const physicalOrAbsent = (logicalName: string) =>
+    def
+      .standardColumns(object.data, undefined)
+      .find((c) => c.logicalName === logicalName)?.onlyWithTarget === true
+      ? (columnsOf.get(standardElementId(objectId, { logicalName })) ?? [])
+      : physicalOf(logicalName)
   // Колонки переходів — з `transition` стандартних дій виду (без гілки за
   // видом), значення за замовчуванням — зі стандартної колонки реєстру.
   const standardColumns = def.standardColumns(object.data, undefined)
@@ -246,10 +256,14 @@ function rightsContract(
       }))
     })
     .sort((a, b) => compareStrings(a.column, b.column))
-  const transitionColumns = new Set(transitions.map((t) => t.column))
-  // Колонки переходів змінює лише дія-перехід, тож `"all"` розгортається в
-  // явний перелік без них (спека прав §5.3): тригер ефектів порівнює їх, як будь-які
-  // колонки поза ефектом дії.
+  // Колонки переходів і колонки, що дія-перехід пише в шапці (`posted_at`,
+  // `posted_by_id` поряд з `posted`), змінює лише дія-перехід, тож `"all"`
+  // розгортається в явний перелік без них (спека прав §5.3): тригер ефектів
+  // порівнює їх, як будь-які колонки поза ефектом дії.
+  const transitionColumns = new Set([
+    ...transitions.map((t) => t.column),
+    ...transitionWrittenColumns(standard).flatMap(physicalOrAbsent),
+  ])
   // Ключ `ref` незмінний за будь-якої дії (спека прав §5.3): змінений ключ — зміна
   // ідентичності кореня, тож у шапку дії він не входить.
   const keyColumns = new Set(
@@ -263,7 +277,7 @@ function rightsContract(
   // Ім'я шапки стандартної дії — факт реєстру; без фізичної колонки це дрейф
   // реєстру, а не порожній ефект.
   const canonicalHeader = (header: ActionEffects["header"]) =>
-    header === "all" ? expandAll : header.flatMap(physicalOf)
+    header === "all" ? expandAll : header.flatMap(physicalOrAbsent)
   // Ім'я шапки кастомної дії резолвила стадія 2 і перевірила стадія 4, тож
   // відсутня колонка — дефект компілятора, а не тихо порожній ефект.
   const customHeader = (index: number, header: ActionEffects["header"]) =>

@@ -18,7 +18,7 @@ const OBJECT = { kind: "Catalog", name: "Organization" }
  */
 describe("operationSchema", () => {
   // `envelope.ts` розбирає варіанти за позицією: нові — лише в кінці.
-  it("appends publish, unpublish and issueInvitation: earlier variants keep their positions", () => {
+  it("appends publish, unpublish, issueInvitation, post and unpost: earlier variants keep their positions", () => {
     expect(OBJECT_OPERATIONS).toEqual([
       "create",
       "update",
@@ -27,6 +27,8 @@ describe("operationSchema", () => {
       "publish",
       "unpublish",
       "issueInvitation",
+      "post",
+      "unpost",
     ])
     expect(operationSchema.options.map((o) => o.shape.action.value)).toEqual([
       "create",
@@ -36,11 +38,45 @@ describe("operationSchema", () => {
       "publish",
       "unpublish",
       "issueInvitation",
+      "post",
+      "unpost",
     ])
     expect(OPERATION_EVENTS.publish).toBe("write")
     expect(OPERATION_EVENTS.unpublish).toBe("write")
     // Видача не змінює рядка: подія запису довідника членства не піднімається.
     expect(OPERATION_EVENTS.issueInvitation).toBeUndefined()
+    expect(OPERATION_EVENTS.post).toBe("posting")
+    expect(OPERATION_EVENTS.unpost).toBe("undoPosting")
+  })
+
+  it.each(["post", "unpost"])(
+    "%s takes an id and an optional version",
+    (action) => {
+      const op = { action, object: OBJECT, id: ID }
+      expect(operationSchema.safeParse(op).success).toBe(true)
+      expect(
+        operationSchema.safeParse({ ...op, expectedVersion: 3 }).success
+      ).toBe(true)
+      expect(
+        operationSchema.safeParse({ ...op, expectedVersion: 0 }).success
+      ).toBe(false)
+      // Значень немає: проведення читає рядок, а не приймає його зміни.
+      expect(operationSchema.safeParse({ ...op, values: {} }).success).toBe(
+        false
+      )
+      expect(
+        operationSchema.safeParse({ action, object: OBJECT }).success
+      ).toBe(false)
+    }
+  )
+
+  it.each(["update", "markDeletion"])("%s may omit the version", (action) => {
+    const op = { action, object: OBJECT, id: ID, mark: true }
+    expect(
+      operationSchema.safeParse(
+        action === "update" ? { action, object: OBJECT, id: ID } : op
+      ).success
+    ).toBe(true)
   })
 
   it.each<[string, unknown, boolean]>([
@@ -216,6 +252,11 @@ describe("operationSchema", () => {
         expectedVersion: 1,
         mark: true,
       },
+      false,
+    ],
+    [
+      "delete without a version",
+      { action: "delete", object: OBJECT, id: ID },
       false,
     ],
     [

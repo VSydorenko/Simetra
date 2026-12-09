@@ -581,6 +581,26 @@ describe("errorToWire / errorFromWire", () => {
     expect(errorFromWire(index, wire)).toEqual(logical)
   })
 
+  it("drops the in-process shortage of a rejection from the wire form", () => {
+    const logical: CommandError = {
+      code: "command.rejected",
+      reason: "not-enough-stock",
+      object: TASK,
+      shortage: {
+        register: { kind: "AccumulationRegister", name: "Stock" },
+        resource: "quantity",
+        key: { item: "ABCDEF00-0000-4000-8000-00000000A1B2" },
+      },
+    }
+    const wire = errorToWire(index, logical)
+    expect(wire).toEqual({
+      code: "command.rejected",
+      reason: "not-enough-stock",
+      object: OBJECT_ID,
+    })
+    expect(wire).not.toHaveProperty("shortage")
+  })
+
   it("keeps the path and the attributes of an error without an object", () => {
     const bare = {
       code: "command.invalid" as const,

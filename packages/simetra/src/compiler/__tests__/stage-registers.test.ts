@@ -5,12 +5,17 @@ import {
   attribute,
   catalog,
   document,
-  metaFiles,
+  metaFiles as plainMetaFiles,
+  withMovements,
   organization,
   project,
   scopedProject,
   uuid,
 } from "./helpers"
+
+/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+const metaFiles = (entries: Record<string, unknown>) =>
+  plainMetaFiles(withMovements(entries))
 
 const PROJECT = "project.meta.json"
 const ORG = "catalogs/Organization/Organization.meta.json"
@@ -167,6 +172,8 @@ describe("stage 3: register keys", () => {
           "recorder_id",
         ],
       },
+      // Частковий індекс FK інваріанта реєстратора (спека документа §5.7).
+      { name: "stock_rec_sale_idx", keys: ["rec_sale"] },
       // Код ключа регістра залишків з межею моменту (спека «Регістри» §5.1).
       {
         name: "stock_stock_simetra_key_code_period_recorder_type_recorder__idx",
@@ -293,12 +300,14 @@ describe("stage 3: register keys", () => {
     const physical = await physicalOf(
       metaFiles({
         [PROJECT]: project(),
+        [SALE]: document("Sale"),
         [STOCK]: {
           id: STOCK_ID,
           kind: "AccumulationRegister",
           name: "Stock",
           physicalName: "stock",
           kindLabel: "stock",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", { type: "Integer" })],
         },
       })
@@ -389,7 +398,11 @@ describe("stage 3: register keys", () => {
         nullsNotDistinct: true,
       },
     ])
-    expect(indexesOf(rates)).toEqual([])
+    // Лише частковий індекс FK інваріанта реєстратора: індексів рухів за
+    // ключем регістр відомостей не має.
+    expect(indexesOf(rates)).toEqual([
+      { name: "rates_rec_sale_idx", keys: ["rec_sale"] },
+    ])
   })
 
   it("subordinate register without dimensions, period or scope", async () => {
@@ -429,7 +442,9 @@ describe("stage 3: register keys", () => {
       default: "true",
     })
     expect(settings.checks.map((c) => c.expression)).toContain("singleton")
-    expect(settings.indexes).toEqual([])
+    expect(indexesOf(settings)).toEqual([
+      { name: "settings_rec_sale_idx", keys: ["rec_sale"] },
+    ])
   })
 
   it("independent non-periodic register without dimensions or scope", async () => {
@@ -568,6 +583,7 @@ describe("stage 3: register keys", () => {
   it("scoped register without dimensions", async () => {
     const physical = await physicalOf(
       scopedFiles({
+        [SALE]: document("Sale", { scope: "org" }),
         [STOCK]: {
           id: STOCK_ID,
           kind: "AccumulationRegister",
@@ -575,6 +591,7 @@ describe("stage 3: register keys", () => {
           physicalName: "stock",
           kindLabel: "stock",
           scope: "org",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", { type: "Integer" })],
         },
       })
@@ -594,12 +611,14 @@ describe("stage 3: register keys", () => {
     const physical = await physicalOf(
       metaFiles({
         [PROJECT]: project(),
+        [SALE]: document("Sale"),
         [STOCK]: {
           id: STOCK_ID,
           kind: "AccumulationRegister",
           name: "Stock",
           physicalName: "stock",
           kindLabel: "stock",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", { type: "Integer" })],
         },
       })
@@ -618,12 +637,14 @@ describe("stage 3: register keys", () => {
       await physicalOf(
         metaFiles({
           [PROJECT]: project(),
+          [SALE]: document("Sale"),
           [STOCK]: {
             id: STOCK_ID,
             kind: "AccumulationRegister",
             name: "Stock",
             physicalName: "stock",
             kindLabel: "stock",
+            recorderTypes: [{ kind: "Document", name: "Sale" }],
             resources: [attribute("qty", { type: "Integer" })],
           },
         })
@@ -704,12 +725,14 @@ describe("derived table column collisions", () => {
   function registerWith(patch: Record<string, unknown>) {
     return metaFiles({
       [PROJECT]: project(),
+      [SALE]: document("Sale"),
       [STOCK]: {
         id: STOCK_ID,
         kind: "AccumulationRegister",
         name: "Stock",
         physicalName: "stock",
         kindLabel: "stock",
+        recorderTypes: [{ kind: "Document", name: "Sale" }],
         resources: [attribute("qty", { type: "Integer" })],
         ...patch,
       },

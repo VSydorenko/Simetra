@@ -70,6 +70,29 @@ export interface KindAction {
   platform?: true
 }
 
+/**
+ * Canonical names of the columns only a transition action writes: the
+ * transition column and the header of every action with a transition
+ * (`posted_at`, `posted_by_id` next to `posted`). The one source for `"all"`
+ * expansion, the save keys, the insert grant and the custom-action check.
+ */
+export function transitionWrittenColumns(
+  actions: readonly KindAction[]
+): string[] {
+  return [
+    ...new Set(
+      actions.flatMap((a) =>
+        a.transition === undefined
+          ? []
+          : [
+              a.transition.column,
+              ...(a.effects.header === "all" ? [] : a.effects.header),
+            ]
+      )
+    ),
+  ]
+}
+
 /** The extent forms a kind can restrict an action to (rights contract). */
 export type RightsExtentForm = "any" | "own" | "dimension"
 
@@ -201,18 +224,29 @@ export function updateAction(
 }
 
 // Рухи пише оболонка проведення привілейованим шляхом, а не дія, тож ефект
-// post/unpost — лише ознака проведення в шапці.
+// post/unpost — ознака проведення в шапці й коли/ким (`postedBy` лише там, де є
+// довідник користувачів: контракт зводить шапку до наявних колонок).
+const POSTING_HEADER = ["posted", "postedAt", "postedBy"] as const
+
 export const postAction: KindAction = {
   name: "post",
   requires: ["update"],
-  effects: { dml: ["update"], header: ["posted"], tabularSections: false },
+  effects: {
+    dml: ["update"],
+    header: POSTING_HEADER,
+    tabularSections: false,
+  },
   transition: { column: "posted", from: false, to: true },
 }
 
 export const unpostAction: KindAction = {
   name: "unpost",
   requires: ["post"],
-  effects: { dml: ["update"], header: ["posted"], tabularSections: false },
+  effects: {
+    dml: ["update"],
+    header: POSTING_HEADER,
+    tabularSections: false,
+  },
   transition: { column: "posted", from: true, to: false },
 }
 

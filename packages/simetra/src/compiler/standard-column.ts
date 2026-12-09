@@ -1,5 +1,7 @@
 import {
+  KIND_REGISTRY,
   standardLogicalName,
+  transitionWrittenColumns,
   type AttributeCase,
   type PhysicalColumn,
   type StandardColumnDef,
@@ -25,6 +27,29 @@ export function findStandardColumn<C extends StandardCarrier>(
 ): C | undefined {
   const name = standardLogicalName(def, attributeCase)
   return table.columns.find((c) => c.origin.standard === name)
+}
+
+/**
+ * Фізичні колонки таблиці, які пише лише дія-перехід (переходи й шапка їхніх
+ * дій): факт реєстру виду, колонки «лише коли є ціль» без цілі — поза списком.
+ */
+export function transitionWrittenOf(
+  object: { kind: string; data: unknown },
+  table: { columns: readonly (StandardCarrier & { name: string })[] },
+  attributeCase: AttributeCase
+): string[] {
+  const def = KIND_REGISTRY[object.kind as keyof typeof KIND_REGISTRY]
+  const defs = def.standardColumns(object.data, undefined)
+  return transitionWrittenColumns(def.actions(object.data)).flatMap(
+    (logicalName) => {
+      const column = defs.find((d) => d.logicalName === logicalName)
+      const found =
+        column === undefined
+          ? undefined
+          : findStandardColumn(table, column, attributeCase)
+      return found === undefined ? [] : [found.name]
+    }
+  )
 }
 
 /** Те саме, що `findStandardColumn`, але відсутня колонка — внутрішня помилка. */

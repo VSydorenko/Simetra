@@ -304,7 +304,9 @@ describe("the signal flag of the runtime catalog", () => {
             u.ownerObjectId === object.id &&
             // Перевірка рядка членства й грант творцю кореня — не ядра запису.
             !u.identity.includes("_simetra_member_check(") &&
-            !u.identity.includes("_root_creator(")
+            !u.identity.includes("_root_creator(") &&
+            // `<doc>_lock` лише замикає рядок і нічого не пише — сигналу немає.
+            !u.identity.includes("_lock(")
         )
         if (own.length === 0) return []
         return own.map((u) => ({

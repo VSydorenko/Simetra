@@ -23,11 +23,14 @@ describe("adoption fate record", () => {
     }
     expect(GENERATOR_FATE.functionExecute).toBe("kindBound")
     expect(GENERATOR_FATE.schemaUsage).toBe("kindBound")
+    // Незмінність проведеного — обмеження таблиць виду, не частина установки
+    expect(GENERATOR_FATE.posting).toBe("kindBound")
   })
 
   it("every trigger family is kindBound", () => {
     for (const [family, entry] of Object.entries(PLATFORM_FAMILY_FATE))
       expect(entry.fate, family).toBe("kindBound")
+    expect(PLATFORM_FAMILY_FATE.posted).toEqual({ fate: "kindBound" })
   })
 
   it("carries the layer reference form of mechanics, author, key and numbering", () => {

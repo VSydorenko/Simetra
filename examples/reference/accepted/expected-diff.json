@@ -1,5 +1,19 @@
 [
   {
+    "op": "add",
+    "class": "column",
+    "table": "income_expenses",
+    "name": "rec_service_accrual",
+    "detail": "uuid NULL GENERATED ALWAYS AS \nCASE\n    WHEN (recorder_type = 'service_accrual'::text) THEN recorder_id\n    ELSE NULL::uuid\nEND STORED"
+  },
+  {
+    "op": "add",
+    "class": "column",
+    "table": "income_expenses",
+    "name": "recorder_posted",
+    "detail": "boolean NOT NULL DEFAULT true"
+  },
+  {
     "op": "drop",
     "class": "constraint",
     "table": "income_expenses",
@@ -22,10 +36,31 @@
   },
   {
     "op": "add",
+    "class": "constraint",
+    "table": "income_expenses",
+    "name": "income_expenses_rec_service_accrual_recorder_posted_fkey",
+    "detail": "FOREIGN KEY (rec_service_accrual, recorder_posted) REFERENCES <schema>.service_accrual(id, posted) DEFERRABLE INITIALLY DEFERRED DEFERRABLE INITIALLY DEFERRED"
+  },
+  {
+    "op": "add",
+    "class": "constraint",
+    "table": "income_expenses",
+    "name": "income_expenses_recorder_posted_check",
+    "detail": "CHECK (recorder_posted)"
+  },
+  {
+    "op": "add",
     "class": "index",
     "table": "income_expenses",
     "name": "income_expenses_org_id_counterparty_id_accrual_kind_period__idx",
     "detail": "CREATE INDEX income_expenses_org_id_counterparty_id_accrual_kind_period__idx ON <schema>.income_expenses USING btree (org_id, counterparty_id, accrual_kind, period, recorder_type, recorder_id)"
+  },
+  {
+    "op": "add",
+    "class": "index",
+    "table": "income_expenses",
+    "name": "income_expenses_rec_service_accrual_idx",
+    "detail": "CREATE INDEX income_expenses_rec_service_accrual_idx ON <schema>.income_expenses USING btree (rec_service_accrual) WHERE (rec_service_accrual IS NOT NULL)"
   },
   {
     "op": "add",
@@ -113,6 +148,20 @@
   },
   {
     "op": "add",
+    "class": "column",
+    "table": "performer_settlements",
+    "name": "rec_service_accrual",
+    "detail": "uuid NULL GENERATED ALWAYS AS \nCASE\n    WHEN (recorder_type = 'service_accrual'::text) THEN recorder_id\n    ELSE NULL::uuid\nEND STORED"
+  },
+  {
+    "op": "add",
+    "class": "column",
+    "table": "performer_settlements",
+    "name": "recorder_posted",
+    "detail": "boolean NOT NULL DEFAULT true"
+  },
+  {
+    "op": "add",
     "class": "constraint",
     "table": "performer_settlements",
     "name": "performer_settlements_org_id_performer_id_fkey",
@@ -134,6 +183,20 @@
   },
   {
     "op": "add",
+    "class": "constraint",
+    "table": "performer_settlements",
+    "name": "performer_settlements_rec_service_accrual_recorder_posted_fkey",
+    "detail": "FOREIGN KEY (rec_service_accrual, recorder_posted) REFERENCES <schema>.service_accrual(id, posted) DEFERRABLE INITIALLY DEFERRED DEFERRABLE INITIALLY DEFERRED"
+  },
+  {
+    "op": "add",
+    "class": "constraint",
+    "table": "performer_settlements",
+    "name": "performer_settlements_recorder_posted_check",
+    "detail": "CHECK (recorder_posted)"
+  },
+  {
+    "op": "add",
     "class": "index",
     "table": "performer_settlements",
     "name": "performer_settlements_org_id_performer_id_currency_id_perio_idx",
@@ -145,6 +208,13 @@
     "table": "performer_settlements",
     "name": "performer_settlements_performer_settlements_simetra_key_cod_idx",
     "detail": "CREATE INDEX performer_settlements_performer_settlements_simetra_key_cod_idx ON <schema>.performer_settlements USING btree (<schema>.performer_settlements_simetra_key_code(org_id, performer_id, currency_id), period, recorder_type, recorder_id)"
+  },
+  {
+    "op": "add",
+    "class": "index",
+    "table": "performer_settlements",
+    "name": "performer_settlements_rec_service_accrual_idx",
+    "detail": "CREATE INDEX performer_settlements_rec_service_accrual_idx ON <schema>.performer_settlements USING btree (rec_service_accrual) WHERE (rec_service_accrual IS NOT NULL)"
   },
   {
     "op": "add",
@@ -332,6 +402,20 @@
     "op": "add",
     "class": "column",
     "table": "service_accrual",
+    "name": "posted_at",
+    "detail": "timestamp with time zone NULL"
+  },
+  {
+    "op": "add",
+    "class": "column",
+    "table": "service_accrual",
+    "name": "posted_by_id",
+    "detail": "uuid NULL"
+  },
+  {
+    "op": "add",
+    "class": "column",
+    "table": "service_accrual",
     "name": "version",
     "detail": "bigint NOT NULL DEFAULT 1"
   },
@@ -374,6 +458,13 @@
     "op": "add",
     "class": "constraint",
     "table": "service_accrual",
+    "name": "service_accrual_id_posted_key",
+    "detail": "UNIQUE (id, posted)"
+  },
+  {
+    "op": "add",
+    "class": "constraint",
+    "table": "service_accrual",
     "name": "service_accrual_org_id_contract_id_fkey",
     "detail": "FOREIGN KEY (org_id, contract_id) REFERENCES <schema>.contract(org_id, id)"
   },
@@ -390,6 +481,13 @@
     "table": "service_accrual",
     "name": "service_accrual_org_id_id_key",
     "detail": "UNIQUE (org_id, id)"
+  },
+  {
+    "op": "add",
+    "class": "constraint",
+    "table": "service_accrual",
+    "name": "service_accrual_posted_by_id_fkey",
+    "detail": "FOREIGN KEY (posted_by_id) REFERENCES <schema>.users(id)"
   },
   {
     "op": "add",
@@ -411,6 +509,13 @@
     "table": "service_accrual",
     "name": "service_accrual_org_id_date_idx",
     "detail": "CREATE INDEX service_accrual_org_id_date_idx ON <schema>.service_accrual USING btree (org_id, date)"
+  },
+  {
+    "op": "add",
+    "class": "index",
+    "table": "service_accrual",
+    "name": "service_accrual_posted_by_id_idx",
+    "detail": "CREATE INDEX service_accrual_posted_by_id_idx ON <schema>.service_accrual USING btree (posted_by_id)"
   },
   {
     "op": "add",

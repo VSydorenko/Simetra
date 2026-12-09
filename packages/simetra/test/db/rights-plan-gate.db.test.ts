@@ -356,12 +356,22 @@ async function seed(client: pg.Client): Promise<Gate> {
      ORDER BY t.org_id, t.id, g`,
     [LINES_PER_TASK]
   )
+  // Інваріант реєстратора (спека документа §5.7): рухи мають проведену шапку
+  // свого реєстратора; рядок, вставлений одразу проведеним, правило стану не
+  // зачіпає, а реєстратор без ТЧ не потребує переходу `post`.
   await client.query(
-    `INSERT INTO public.${HOURS} (org_id, period, recorder_type, recorder_id, line_number, movement_type, region_id, hours)
-     SELECT t.org_id, now(), '${TASK}', t.id, 1, 'Receipt', t.region_id, 1
-     FROM (SELECT *, row_number() OVER (PARTITION BY org_id ORDER BY id) AS n FROM public.${TASK}) t
-     WHERE t.n <= $1
-     ORDER BY t.org_id, t.id`,
+    `WITH src AS (
+       SELECT t.org_id, t.region_id, gen_random_uuid() AS report_id
+       FROM (SELECT *, row_number() OVER (PARTITION BY org_id ORDER BY id) AS n FROM public.${TASK}) t
+       WHERE t.n <= $1
+     ), reports AS (
+       INSERT INTO public.task_report (id, org_id, date, posted)
+       SELECT report_id, org_id, now(), true FROM src
+     )
+     INSERT INTO public.${HOURS} (org_id, period, recorder_type, recorder_id, line_number, movement_type, region_id, hours)
+     SELECT org_id, now(), 'task_report', report_id, 1, 'Receipt', region_id, 1
+     FROM src
+     ORDER BY org_id, report_id`,
     [MOVEMENTS_PER_TENANT]
   )
   // Умовний об'єкт D1 (права §5.4): половина рядків опублікована, кожен має
