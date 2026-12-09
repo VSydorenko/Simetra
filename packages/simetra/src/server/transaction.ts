@@ -25,6 +25,7 @@ import {
 } from "simetra/model"
 import { logsDatabaseError, mapDatabaseError, type ErrorPhase } from "./errors"
 import { inCommand, outsideCommand, rejectNested } from "./hook-context"
+import type { Chain } from "./batch-version"
 import {
   issueForbidden,
   prepareInput,
@@ -711,8 +712,10 @@ async function attempt(
           COMMAND_ROLE,
         ])
       }
+      // Носій версій пакета — на спробу: повтор починає з порожнього.
+      const chain: Chain = new Map()
       for (const op of ops) {
-        rows.push(await runPhase(tx, op, fullTabularArrays))
+        rows.push(await runPhase(tx, op, fullTabularArrays, chain))
       }
       if (attach !== undefined) {
         // Запис, який не забрав тригер вкладення, означає, що `create` не

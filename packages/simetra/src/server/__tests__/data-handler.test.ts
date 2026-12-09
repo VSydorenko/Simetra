@@ -35,6 +35,7 @@ import {
   link,
   region,
   sample,
+  PREPARE,
 } from "./fixtures"
 import { HARNESS_EPOCH, session, setup, type Override } from "./harness"
 
@@ -1270,7 +1271,7 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
 
   const logicalRefusal = (input: unknown): CommandError | undefined => {
     try {
-      prepareInput(handlerCatalog, input)
+      prepareInput(handlerCatalog, input, PREPARE)
     } catch (e) {
       if (e instanceof CommandFailure) return e.error
       throw e

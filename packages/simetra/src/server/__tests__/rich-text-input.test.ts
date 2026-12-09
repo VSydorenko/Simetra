@@ -25,6 +25,7 @@ import {
   orgMember,
   rootCatalog,
   sample,
+  PREPARE,
 } from "./fixtures"
 
 /**
@@ -82,7 +83,7 @@ const refusalOf = (
   input: unknown
 ): CommandError | undefined => {
   try {
-    prepareInput(on, input)
+    prepareInput(on, input, PREPARE)
   } catch (e) {
     if (e instanceof CommandFailure) return e.error
     throw e

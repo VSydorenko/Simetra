@@ -335,7 +335,8 @@ describe("command transaction", () => {
       "expectedVersion",
     ],
     [
-      // Тимчасовий запобіжник T3 до завдання 3.2: шляху немає.
+      // Правило версії в пакеті (Р-К3-9): операція без версії й без попередньої
+      // операції над ключем — `command.invalid` без шляху.
       "update without expectedVersion",
       { ...create, action: "update" },
       undefined,

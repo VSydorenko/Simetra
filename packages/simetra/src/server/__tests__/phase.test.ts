@@ -30,7 +30,7 @@ import {
   issueReason,
   prepareRead,
 } from "../read"
-import { ID, catalog, commandObject, rootCatalog } from "./fixtures"
+import { PREPARE, ID, catalog, commandObject, rootCatalog } from "./fixtures"
 import { CLIENT, ORGANIZATION } from "./harness"
 
 const refusalOf = (
@@ -38,7 +38,7 @@ const refusalOf = (
   on: RuntimeCatalog = rootCatalog
 ): CommandError | undefined => {
   try {
-    prepareInput(on, input)
+    prepareInput(on, input, PREPARE)
   } catch (e) {
     if (e instanceof CommandFailure) return e.error
     throw e
@@ -112,26 +112,6 @@ describe("prepareInput reasons", () => {
     ],
   ])("%s", (_, input, error) => {
     expect(refusalOf(input)).toEqual(error)
-  })
-})
-
-// Тимчасовий запобіжник, доки завдання 3.2 не дасть носія версії й фази
-// проведення: відмова ще до бази, без `String(undefined)` у параметрах.
-describe("prepareInput fail-closed for posting and a missing version", () => {
-  it.each<[string, unknown]>([
-    ["a post", { action: "post", object: CLIENT, id: ID, expectedVersion: 1 }],
-    ["an unpost", { action: "unpost", object: CLIENT, id: ID }],
-    [
-      "an update without a version",
-      { action: "update", object: CLIENT, id: ID, values: { code: "B" } },
-    ],
-    [
-      "a markDeletion without a version",
-      { action: "markDeletion", object: CLIENT, id: ID, mark: true },
-    ],
-    ["a post inside a batch", [{ action: "post", object: CLIENT, id: ID }]],
-  ])("refuses %s as command.invalid", (_, input) => {
-    expect(refusalOf(input, catalog)).toEqual({ code: "command.invalid" })
   })
 })
 

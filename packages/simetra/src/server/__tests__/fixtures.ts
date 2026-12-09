@@ -1,4 +1,6 @@
 import {
+  BATCH_MAX,
+  TABULAR_LINES_MAX,
   runtimeCatalogSchema,
   runtimeObjectSchema,
   type RuntimeAttribute,
@@ -370,3 +372,10 @@ export const linkCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   ...catalog,
   objects: [...catalog.objects, region, link],
 })
+
+/** Третій аргумент `prepareInput`: межі сталі, модулів об'єктів немає. */
+export const PREPARE = {
+  maxBatch: BATCH_MAX,
+  maxTabularLines: TABULAR_LINES_MAX,
+  objectModules: {},
+}
