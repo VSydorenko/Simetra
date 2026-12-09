@@ -36,6 +36,8 @@ const session = postingSession("concurrency")
 const { key } = session
 const LOCK_TIMEOUT = 30_000
 const FEB = "2031-02-03T04:05:06+00:00"
+// Другий документ К3-13 — в іншому місяці: єдиний спільний рядок лишається `totals` ключа
+const MARCH = "2031-03-03T04:05:06+00:00"
 
 let setup: pg.Client
 let a: pg.Client
@@ -317,7 +319,10 @@ describe("the key of a movement is locked until COMMIT (К3-13)", () => {
       const org = isNull ? key("A2") : key("A")
       const [k] = isNull ? [null] : await regions(1)
       const zero = await report([{ spent: "0", region: k! }], { org })
-      const next = await report([{ spent: "1", region: k! }], { org })
+      const next = await report([{ spent: "1", region: k! }], {
+        org,
+        date: MARCH,
+      })
       const pending: Promise<unknown>[] = []
       try {
         await begin(a, "c")
@@ -346,7 +351,9 @@ describe("the key of a movement is locked until COMMIT (К3-13)", () => {
     async () => {
       const [k] = await regions(1)
       const zero = await report([{ spent: "0", region: k! }], { posted: true })
-      const next = await report([{ spent: "1", region: k! }])
+      const next = await report([{ spent: "1", region: k! }], {
+        date: MARCH,
+      })
       const pending: Promise<unknown>[] = []
       try {
         await begin(a, "c")
