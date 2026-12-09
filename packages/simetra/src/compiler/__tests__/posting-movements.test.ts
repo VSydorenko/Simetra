@@ -459,7 +459,7 @@ describe("функції рухів: invalidate регістра (К5b)", () => 
     ])
   })
 
-  it("виклик — рівно для регістрів із гілкою в оракулі: регістр відомостей зі зрізами — без обох", () => {
+  it("виклик — рівно для регістрів із гілкою в оракулі: регістр відомостей без віртуальних таблиць — без обох", () => {
     const branches = oracleBranches(model)
     expect(branches).toEqual(expect.arrayContaining([HOURS_ID, TURNOVER_ID]))
     expect(branches).not.toContain(NOTE_ID)
@@ -469,6 +469,33 @@ describe("функції рухів: invalidate регістра (К5b)", () => 
       ].map(([, id]) => id)
       expect(called).toEqual([HOURS_ID, TURNOVER_ID])
     }
+  })
+
+  it("періодичний регістр відомостей (зрізи без ключа) — без гілки й без виклику (Р-К5b-5)", async () => {
+    const { model: sliced, diagnostics } = await compileRights(
+      policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer(), {
+        "information-registers/ReportNote/ReportNote.meta.json": {
+          periodicity: "Day",
+        },
+      })
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const note = sliced!.contracts.registers.find(
+      (r) => r.registerId === NOTE_ID
+    )!
+    expect(note.virtualTables.map((t) => t.kind)).toEqual([
+      "sliceLast",
+      "sliceFirst",
+    ])
+    expect(oracleBranches(sliced!)).not.toContain(NOTE_ID)
+    const post = sliced!.sqlUnits.find(
+      (u) => u.identity === identity("post_movements")
+    )!.sql
+    expect(
+      [...post.matchAll(/signal_invalidate\('([0-9a-f-]+)'/g)].map(
+        ([, id]) => id
+      )
+    ).toEqual([HOURS_ID, TURNOVER_ID])
   })
 
   it.each(["post_movements", "unpost_movements"])(
