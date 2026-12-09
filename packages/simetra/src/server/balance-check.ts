@@ -55,7 +55,59 @@ export function targetOf(
   return undefined
 }
 
-/** `at` дроту: тип дати не перевіряє нічого, окрім того, що база її прийме. */
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
+const ISO_DATE_TIME =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-](\d{2}):(\d{2}))$/i
+
+/** Справжній день календаря: `2024-02-31` не існує, `Date.parse` його б прийняв. */
+const isCalendarDay = (year: number, month: number, day: number): boolean => {
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  )
+}
+
+/**
+ * `at: { date }` дроту → `p_at` функції контролю: лише строгий ISO. Дата
+ * `YYYY-MM-DD` — справжній день календаря й означає кінець цього дня за UTC
+ * («рухи до дати включно», спека документа §5.5); момент `YYYY-MM-DDTHH:MM[:SS[.f]]`
+ * мусить мати явний пояс (`Z` чи `±HH:MM`): без нього база взяла б пояс сесії.
+ * Усе інше (`"1"`, `"March 7"`, `2024-02-31`) — `undefined`, тобто
+ * `command.invalid`, а не `22008` з бази.
+ */
+function strictMoment(text: string): string | undefined {
+  const day = ISO_DATE.exec(text)
+  if (day !== null) {
+    return isCalendarDay(+day[1]!, +day[2]!, +day[3]!)
+      ? `${text}T23:59:59.999999Z`
+      : undefined
+  }
+  const time = ISO_DATE_TIME.exec(text)
+  if (time === null) return undefined
+  const [
+    ,
+    year,
+    month,
+    date,
+    hours,
+    minutes,
+    seconds,
+    offsetHours,
+    offsetMinutes,
+  ] = time
+  return isCalendarDay(+year!, +month!, +date!) &&
+    +hours! <= 23 &&
+    +minutes! <= 59 &&
+    +(seconds ?? 0) <= 59 &&
+    +(offsetHours ?? 0) <= 15 &&
+    +(offsetMinutes ?? 0) <= 59
+    ? text
+    : undefined
+}
+
+/** `at` дроту: `"document"` (типово), `"current"` чи `{ date }` строгого ISO. */
 export function momentOf(
   at: unknown
 ):
@@ -67,10 +119,10 @@ export function momentOf(
   if (
     isPlainObject(at) &&
     Object.keys(at).join() === "date" &&
-    typeof at.date === "string" &&
-    !Number.isNaN(Date.parse(at.date))
+    typeof at.date === "string"
   ) {
-    return { moment: "date", date: at.date }
+    const date = strictMoment(at.date)
+    return date === undefined ? undefined : { moment: "date", date }
   }
   return undefined
 }

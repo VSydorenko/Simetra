@@ -307,6 +307,17 @@ describe("ctx.balances", () => {
       { at: { date: "2026-01-05T10:00:00Z" } },
       [ID, "date", "2026-01-05T10:00:00Z"],
     ],
+    [
+      "date with an offset and a fraction",
+      { at: { date: "2026-01-05T10:00:00.123+02:00" } },
+      [ID, "date", "2026-01-05T10:00:00.123+02:00"],
+    ],
+    // «До дати включно»: дата без часу — кінець цього дня за UTC
+    [
+      "a calendar date (the end of that day, UTC)",
+      { at: { date: "2024-02-29" } },
+      [ID, "date", "2024-02-29T23:59:59.999999Z"],
+    ],
   ])("maps `at` %s to the parameters", async (_, options, params) => {
     const { db } = await read((ctx) => ctx.balances("Stock", options))
     expect(balanceCalls(db).map((c) => c.params)).toEqual([params])
@@ -368,6 +379,21 @@ describe("ctx.balances", () => {
     ["an unknown option", "Stock", { since: 1 }],
     ["a bad moment", "Stock", { at: "yesterday" }],
     ["a bad date", "Stock", { at: { date: "not a date" } }],
+    // `Date.parse` приймає це, а база відмовила б `22008` (`command.internal`)
+    ["an impossible calendar day", "Stock", { at: { date: "2024-02-31" } }],
+    ["a bare number", "Stock", { at: { date: "1" } }],
+    ["a month name", "Stock", { at: { date: "March 7" } }],
+    [
+      "a datetime without an offset",
+      "Stock",
+      { at: { date: "2026-01-05T10:00:00" } },
+    ],
+    ["an hour out of range", "Stock", { at: { date: "2026-01-05T24:00:00Z" } }],
+    [
+      "a leap day of a common year",
+      "Stock",
+      { at: { date: "2026-02-29T10:00:00Z" } },
+    ],
   ])("refuses %s with command.invalid", async (_, register, options) => {
     const { db, result } = await run(act("post"), {
       "Document.Doc": {
