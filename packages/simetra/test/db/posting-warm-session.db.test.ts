@@ -194,9 +194,9 @@ describe("warm session after a committed ALTER from another session", () => {
       "SELECT public.task_report_post($1::uuid, (SELECT version FROM public.task_report WHERE id = $1))",
       [first]
     )
-    await a.query("RESET ROLE")
-    expect(await read(a, first)).toEqual([{ grade: "1.50", hours: "3.00" }])
+    // `SET LOCAL ROLE` знімає `COMMIT`: читання — уже власником
     await a.query("COMMIT")
+    expect(await read(a, first)).toEqual([{ grade: "1.50", hours: "3.00" }])
 
     // Сесія B: той самий `DROP`/`ADD`, що в posting-column-order, комітиться
     await b.query("BEGIN")
