@@ -179,7 +179,7 @@ describe("buildPostingUnits: state rule of a posted header", () => {
   it("lets a posted header go only with the cascade of its scope root", () => {
     const body = bodyOf(noRights, "sale")
     expect(body).toContain(
-      "    IF OLD.posted IS TRUE AND NOT EXISTS (SELECT 1 FROM public.organization r WHERE r.id = OLD.org_id) THEN"
+      "    IF OLD.posted IS TRUE AND EXISTS (SELECT 1 FROM public.organization r WHERE r.id = OLD.org_id) THEN"
     )
     // Корінь скоупу з `restrict` каскаду не має: проведений не видаляється
     expect(bodyOf(rights, "task")).toContain("    IF OLD.posted IS TRUE THEN")
@@ -194,7 +194,7 @@ describe("buildPostingUnits: state rule of a posted header", () => {
       "    IF OLD.posted IS TRUE THEN"
     )
     expect(bodyOf(rootDocument, "child")).toContain(
-      "    IF OLD.posted IS TRUE AND NOT EXISTS (SELECT 1 FROM public.org r WHERE r.id = OLD.org_id) THEN"
+      "    IF OLD.posted IS TRUE AND EXISTS (SELECT 1 FROM public.org r WHERE r.id = OLD.org_id) THEN"
     )
   })
 })

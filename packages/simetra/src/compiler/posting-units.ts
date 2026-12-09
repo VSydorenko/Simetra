@@ -166,12 +166,16 @@ function scopeRoot(
   return undefined
 }
 
-/** `true`, коли кореня скоупу рядка вже немає (читання повз RLS). */
-function rootGone(
+/**
+ * Умова на корінь скоупу рядка (читання повз RLS): `gone` — кореня вже немає
+ * (каскад його видалення), інакше — корінь є.
+ */
+function rootCondition(
   root: NonNullable<ReturnType<typeof scopeRoot>>,
-  column: string
+  column: string,
+  gone: boolean
 ): string {
-  return `NOT EXISTS (SELECT 1 FROM ${relation({ schema: root.references.schema, name: root.references.table })} r WHERE r.${q(root.references.columns[0]!)} = OLD.${q(column)})`
+  return `${gone ? "NOT " : ""}EXISTS (SELECT 1 FROM ${relation({ schema: root.references.schema, name: root.references.table })} r WHERE r.${q(root.references.columns[0]!)} = OLD.${q(column)})`
 }
 
 /**
@@ -258,9 +262,10 @@ function stateBody(
     const actions = postedTransitionActions(document).map(sqlLiteral).join(", ")
     lines.push(
       "  IF TG_OP = 'DELETE' THEN",
-      // Каскад від кореня скоупу: рядка кореня вже немає. Нескоуплений
-      // документ (і корінь власного виду) проведеним не видаляється.
-      `    IF OLD.${p} IS TRUE${root === undefined ? "" : ` AND ${rootGone(root, root.column)}`} THEN`,
+      // Відмова, поки корінь скоупу є; каскад від кореня (його вже немає)
+      // проходить. Нескоуплений документ (і корінь власного виду)
+      // проведеним не видаляється.
+      `    IF OLD.${p} IS TRUE${root === undefined ? "" : ` AND ${rootCondition(root, root.column, false)}`} THEN`,
       `      ${REFUSE}`,
       "    END IF;",
       "    RETURN NULL;",
@@ -303,7 +308,7 @@ function stateBody(
     ...(root === undefined
       ? []
       : [
-          `      IF TG_OP = 'DELETE' AND ${rootGone(root, root.column)} THEN`,
+          `      IF TG_OP = 'DELETE' AND ${rootCondition(root, root.column, true)} THEN`,
           "        CONTINUE;",
           "      END IF;",
         ]),
