@@ -1753,6 +1753,9 @@ async function runModelOn(
   const record = (read: FakeRead) => {
     const response = read.log.response
     if (response === undefined || read.query === undefined) return
+    // Відповідь частини об'єкта з позначкою stale-client ядро відмовляє
+    // (`isLive`), тож це не доставка, яку оракул вправі судити.
+    if (read.object !== undefined && staled.has(read.object)) return
     const index = fake.log.indexOf(read.log)
     const result = readResultFromWire(
       fake.index,
@@ -7230,6 +7233,13 @@ describe("core model regressions", () => {
       signals: true,
       seed: 1619492535,
       path: "12:5:4:12:13:13:14:14:19:23:23:28:30:29:29:29:36:49:51:51:26:26:27:26:26:27:26:26:26:26:26:26:26:26:26:26:26:26:26:26:26:26:26:26",
+    },
+    // #646: відповідь частини stale-client об'єкта не є доставкою для оракула.
+    {
+      issue: 646,
+      rights: true,
+      seed: 1425462532,
+      path: "115:4:3:10:13:14:13:13:13:13:13:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11",
     },
   ])(
     "replays the counterexample of #$issue (seed $seed)",
