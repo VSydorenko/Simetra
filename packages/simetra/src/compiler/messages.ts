@@ -3934,6 +3934,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Додайте ORDER BY, щоб рядки рухів видавалися в детермінованому порядку.",
     },
   },
+  "posting.movements-reads-register": {
+    en: (p) =>
+      `The movement query block at line ${p.line} reads accumulation register "${p.register}" (${p.relation}), directly or through a view or SQL function`,
+    uk: (p) =>
+      `Блок запиту рухів у рядку ${p.line} читає регістр накопичення "${p.register}" (${p.relation}) прямо або через подання чи SQL-функцію`,
+    hint: {
+      en: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement.",
+      uk: "Запит рухів виконується один раз до замків ключів, тож його рядки не мають залежати від залишків регістра: читайте лише документи й довідники або використайте рух конструктора.",
+    },
+  },
   "posting.recorder-not-allowed": {
     en: (p) =>
       `Register "${p.name}" does not list document "${p.document}" in its recorderTypes`,

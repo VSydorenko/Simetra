@@ -257,6 +257,7 @@ export const COMPILER_RULES = [
   "posting.source-ambiguous",
   "posting.query-not-select",
   "posting.query-order-missing",
+  "posting.movements-reads-register",
   "posting.recorder-not-allowed",
   "posting.recorder-movements-undeclared",
   "register.recorder-types-empty",

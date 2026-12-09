@@ -56,6 +56,7 @@ import {
   checkPolicyFunctionHeads,
   type PolicyFunctions,
 } from "../sql/policy-functions"
+import { unitCalls, unitRelations } from "../sql/dependencies"
 import { type VerbatimUnit } from "../sql/units"
 import { objectKey, type ParsedObject } from "./files"
 import { registerTargetError, type ResolvedReference } from "./identity"
@@ -100,7 +101,15 @@ export function checkLinks(
   ])
   const shells = [
     ...checkMovementSources(objects, references),
-    ...checkMovementQueries(objects, parse, skip),
+    ...checkMovementQueries(
+      objects,
+      references,
+      project,
+      physical,
+      units,
+      parse,
+      skip
+    ),
     ...checkSetFunctions(objects, project, units, plpgsql, skip),
     ...checkSubscriptionHandlers(
       objects,
@@ -422,10 +431,17 @@ function hasBareCurrentUser(value: unknown, wrapped: Set<unknown>): boolean {
  */
 function checkMovementQueries(
   objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: Project,
+  physical: PhysicalSnapshot,
+  units: readonly VerbatimUnit[],
   parse: SqlParser,
   skip: Set<string>
 ): Diagnostic[] {
   const found: Diagnostic[] = []
+  const registers = lazy(() =>
+    accumulationRegisterNames(objects, references, project, physical)
+  )
   for (const object of objects) {
     for (const block of object.movementBlocks ?? []) {
       const parsed = parse(block.sql)
@@ -456,16 +472,157 @@ function checkMovementQueries(
                 }),
           })
         )
-      } else if ((stmt.sortClause ?? []).length === 0) {
-        found.push(
-          diagnostic("posting.query-order-missing", block.file, "", {
-            line: block.line,
-          })
+      } else {
+        if ((stmt.sortClause ?? []).length === 0) {
+          found.push(
+            diagnostic("posting.query-order-missing", block.file, "", {
+              line: block.line,
+            })
+          )
+        }
+        const read = registerRead(
+          parsed.ok ? parsed.statements[0]!.stmt : undefined,
+          registers(),
+          units,
+          parse
         )
+        if (read !== undefined) {
+          found.push(
+            diagnostic("posting.movements-reads-register", block.file, "", {
+              line: block.line,
+              relation: read.name,
+              register: read.register,
+            })
+          )
+        }
       }
     }
   }
   return found
+}
+
+function lazy<T>(make: () => T): () => T {
+  let value: T | undefined
+  return () => (value ??= make())
+}
+
+/** Згенеровані імена регістрів накопичення: `схема.ім'я` → ім'я регістра. */
+interface RegisterNames {
+  relations: ReadonlyMap<string, string>
+  functions: ReadonlyMap<string, string>
+}
+
+/**
+ * Таблиці (рухів, підсумків, оборотів за місяць) і згенеровані функції
+ * (віртуальні таблиці, перерахунок, код ключа) регістрів накопичення.
+ * Регістр накопичення — за фактом реєстру видів (`additiveResources`), не за
+ * іменем виду; регістр відомостей запит рухів читати може.
+ */
+function accumulationRegisterNames(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: Project,
+  physical: PhysicalSnapshot
+): RegisterNames {
+  const registers = objects.filter(
+    (o) => KIND_REGISTRY[o.kind].registerKeys?.(o.data).additiveResources
+  )
+  const relations = new Map<string, string>()
+  const functions = new Map<string, string>()
+  for (const register of registers) {
+    for (const table of physical.tables) {
+      if (
+        isObjectOrigin(table.origin) &&
+        table.origin.objectId === register.id
+      ) {
+        relations.set(`${table.schema}.${table.name}`, register.name)
+      }
+    }
+  }
+  const byFile = new Map(registers.map((r) => [r.file, r.name]))
+  for (const fn of derivedFunctions(
+    objects,
+    references,
+    physical,
+    movementWrapperName,
+    project.scopeKinds,
+    project.naming.attributeCase
+  )) {
+    const register = byFile.get(fn.file)
+    if (register !== undefined)
+      functions.set(`${fn.schema}.${fn.name}`, register)
+  }
+  return { relations, functions }
+}
+
+/**
+ * Перше читання регістра накопичення запитом рухів: прямо або транзитивно
+ * через подання й SQL-функції моделі. Запит не читає регістрів, бо його
+ * виконують один раз до замків ключів: інакше множина ключів залежала б від
+ * незамкнених залишків (Р-К3-3). Функції поза моделлю й динамічний SQL
+ * не простежуються — відоме обмеження.
+ */
+function registerRead(
+  tree: unknown,
+  names: RegisterNames,
+  units: readonly VerbatimUnit[],
+  parse: SqlParser
+): { name: string; register: string } | undefined {
+  const reachable = units.filter(
+    (u) =>
+      u.class === "view" ||
+      u.class === "materializedView" ||
+      u.class === "function"
+  )
+  const visited = new Set<string>()
+  const find = (
+    set: ReadonlyMap<string, string>,
+    ref: { schema?: string; name: string }
+  ) =>
+    ref.schema !== undefined
+      ? set.has(`${ref.schema}.${ref.name}`)
+        ? {
+            name: `${ref.schema}.${ref.name}`,
+            register: set.get(`${ref.schema}.${ref.name}`)!,
+          }
+        : undefined
+      : // Некваліфіковане ім'я Postgres резолвить за `search_path`, якого
+        // компілятор не знає: fail-closed за голим іменем.
+        [...set].flatMap(([qualified, register]) =>
+          qualified.split(".").at(-1) === ref.name
+            ? [{ name: qualified, register }]
+            : []
+        )[0]
+  const walk = (
+    node: unknown
+  ): { name: string; register: string } | undefined => {
+    for (const ref of unitRelations({ tree: node }, parse)) {
+      const hit = find(names.relations, ref)
+      if (hit !== undefined) return hit
+    }
+    for (const ref of unitCalls({ tree: node }, parse)) {
+      const hit = find(names.functions, ref)
+      if (hit !== undefined) return hit
+    }
+    const next = [
+      ...unitRelations({ tree: node }, parse),
+      ...unitCalls({ tree: node }, parse),
+    ].flatMap((ref) =>
+      reachable.filter(
+        (u) =>
+          u.name === ref.name &&
+          (ref.schema === undefined || u.schema === ref.schema)
+      )
+    )
+    for (const unit of next) {
+      if (visited.has(unit.identity)) continue
+      visited.add(unit.identity)
+      const hit = walk(unit.tree)
+      if (hit !== undefined) return hit
+    }
+    return undefined
+  }
+  return tree === undefined ? undefined : walk(tree)
 }
 
 /** 0-базний рядок усередині тексту за індексом UTF-16. */
