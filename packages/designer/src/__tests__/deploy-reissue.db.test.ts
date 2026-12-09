@@ -958,3 +958,111 @@ describe("І2: a warm pooled session writes after a deploy exactly like a fresh 
     })
   }, 240_000)
 })
+
+/**
+ * Проба в'юх (Р-679-7, #679): в'юха застосунку з `SELECT *` над таблицею
+ * моделі зберігає розгорнутий список колонок, тож після зміни колонок моделі
+ * її мусить замінити сам деплой. Генератори платформи `*` не пишуть, але
+ * застосунок може. Тут доводиться поведінка двигуна на справжньому Postgres:
+ * знята колонка посеред таблиці й нова колонка в кінці.
+ */
+const VIEW_FILE = "custom-tables/ReissueView/ReissueView.meta.json"
+const VIEW_SQL = {
+  "sql/public/reissue-view.sql":
+    "CREATE VIEW public.reissue_view AS SELECT * FROM public.reissue_vtable;",
+}
+
+const viewLayer = (withAlpha: boolean, withDelta: boolean): Layer => ({
+  [VIEW_FILE]: {
+    id: uuid(67920),
+    kind: "CustomTable",
+    name: "ReissueView",
+    physicalName: "reissue_vtable",
+    scope: "none",
+    columns: [
+      {
+        id: uuid(67921),
+        name: "key",
+        physicalName: "key",
+        type: "UUID",
+        notNull: true,
+      },
+      ...(withAlpha ? [text(67922, "alpha")] : []),
+      text(67923, "beta"),
+      text(67924, "gamma"),
+      ...(withDelta ? [text(67925, "delta")] : []),
+    ],
+  },
+})
+
+async function viewModel(
+  withAlpha: boolean,
+  withDelta: boolean
+): Promise<CompiledModel> {
+  const files = withSql(
+    policyDomain(
+      readQueryLayer(),
+      profileLayer(),
+      commandCoreLayer(),
+      adminRoles(),
+      viewLayer(withAlpha, withDelta)
+    ),
+    { layer: {}, sql: VIEW_SQL }
+  )
+  const result = await compile(await acceptDebt(files))
+  expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+  return result.model!
+}
+
+describe("Р-679-7: an application view with SELECT * follows the table after a deploy", () => {
+  it("the view lists the new column set and a warm session reads fresh values", async () => {
+    const v1 = await viewModel(true, false)
+    const v2 = await viewModel(false, true)
+    await withModelTarget(v1, async (url) => {
+      const observer = await superuserClient(databaseOf(url))
+      const warm = new pg.Client({ connectionString: url })
+      await warm.connect()
+      try {
+        const key = randomUUID()
+        await observer.query(
+          "INSERT INTO public.reissue_vtable (key, alpha, beta, gamma) VALUES ($1, 'a', 'b', 'g')",
+          [key]
+        )
+        const read = (client: pg.Client) =>
+          client.query<Record<string, string | null>>(
+            "SELECT * FROM public.reissue_view WHERE key = $1",
+            [key]
+          )
+        const viewdef = async () =>
+          (
+            await observer.query<{ def: string }>(
+              "SELECT pg_catalog.pg_get_viewdef('public.reissue_view'::pg_catalog.regclass) AS def"
+            )
+          ).rows[0]!.def
+        // Тепла сесія читає в'юху до застосування — на тому самому бекенді
+        const pid = await backendPid(warm)
+        const first = await read(warm)
+        expect(first.rows).toEqual([{ key, alpha: "a", beta: "b", gamma: "g" }])
+        const defBefore = await viewdef()
+        expect(defBefore).toContain("alpha")
+        expect(defBefore).not.toContain("delta")
+
+        expect((await applyOn(url, v2)).status).toBe("committed")
+
+        // `def` — нові колонки: `alpha` знято, `delta` додано
+        const defAfter = await viewdef()
+        expect(defAfter).not.toContain("alpha")
+        expect(defAfter).toContain("delta")
+        // Та сама тепла сесія бачить нові колонки зі свіжими значеннями
+        expect(await backendPid(warm)).toBe(pid)
+        const expected = [{ key, beta: "b", gamma: "g", delta: null }]
+        expect((await read(warm)).rows).toEqual(expected)
+        expect((await withFresh(url, read)).rows).toEqual(expected)
+      } finally {
+        await warm.end()
+        await observer.end()
+      }
+      expect((await planOn(url, v2)).status).toBe("unchanged")
+    })
+  }, 240_000)
+})
