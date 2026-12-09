@@ -264,14 +264,57 @@ describe("the version carrier", () => {
     expect(kernelParams(db, "post")).toEqual([[ID, "2"]])
   })
 
+  // Id з літерами a–f: без них верхній регістр збігається з нижнім і тест
+  // нічого б не доводив.
+  const LETTERED = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
   it("a lower-case key matches an upper-case id", async () => {
     const w = world({ version: 10, posted: false })
     const { db, result } = await run(w, [
-      upd({ id: ID.toUpperCase() }),
-      { ...act("post"), id: ID },
+      upd({ id: LETTERED.toUpperCase() }),
+      { ...act("post"), id: LETTERED },
     ])
     await result
-    expect(kernelParams(db, "post")).toEqual([[ID, "11"]])
+    expect(kernelParams(db, "post")).toEqual([[LETTERED, "11"]])
+  })
+
+  it("finds the later post of a mixed-case key on a posted row", async () => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(w, [
+      upd({ id: LETTERED.toUpperCase() }),
+      { ...act("post"), id: LETTERED },
+    ])
+    await result
+    expect(w.log).toEqual(["lock", "reopen", "save", "post"])
+  })
+
+  it("the tabular check of a posted row gets the version of reopen", async () => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(
+      {
+        ...w,
+        override: (text, params) =>
+          text.includes(" AS missing ")
+            ? // Версія власника — після reopen (11); рядок «пропущено».
+              {
+                rows: [
+                  {
+                    version: String(w.row.version),
+                    missing: "44444444-4444-4444-8444-444444444441",
+                  },
+                ],
+              }
+            : w.override(text, params),
+      },
+      [
+        upd({ tabularSections: { lines: [{ ref: OTHER, qty: 1 }] } }),
+        act("post"),
+      ]
+    )
+    expect(await failureOf(result)).toMatchObject({
+      reason: "tabular-rows-missing",
+    })
+    expect(w.log).toEqual(["lock", "reopen"])
   })
 
   it("the version of an inheriting update reaches the tabular check", async () => {
