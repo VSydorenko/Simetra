@@ -16,13 +16,17 @@ import {
   sessionOf,
   type RecordedStatement,
 } from "./support/db"
-import { heldLogin, objectOf, runtime } from "./tenant-creation.support"
+import {
+  heldLogin,
+  objectOf,
+  runtime,
+  type Env,
+} from "./tenant-creation.support"
 import {
   BIG,
   ENTRY,
   LEDGER,
   heldPostingTarget,
-  type PostingTarget,
 } from "./posting-runtime.support"
 
 /**
@@ -42,7 +46,7 @@ const HOURS = { kind: "AccumulationRegister", name: "TaskHours" } as const
 const target = heldPostingTarget()
 let url = ""
 const login = heldLogin(() => url, "posting_runtime", false)
-let env: PostingTarget & Awaited<ReturnType<typeof login.open>>
+let env: Env
 
 beforeAll(async () => {
   const opened = await target.open()
@@ -83,7 +87,7 @@ async function region(): Promise<string> {
   const id = randomUUID()
   await env.owner.query(
     "INSERT INTO public.region (id, org_id) VALUES ($1, $2)",
-    [id, env.org]
+    [id, env.users.org]
   )
   return id
 }
@@ -99,7 +103,7 @@ const createOp = (id: string, lines: readonly Line[]): Operation =>
     action: "create",
     object: REPORT,
     id,
-    values: { org: env.org, date: new Date().toISOString() },
+    values: { org: env.users.org, date: new Date().toISOString() },
     tabularSections: { lines: wire(lines) },
   }) as Operation
 const updateOp = (
@@ -309,6 +313,42 @@ describe("a batch of the document carries the version (К3-20, К3-21, К3-22, �
   })
 })
 
+/**
+ * Порт, що на тому самому з'єднанні одразу після виклику ядра повторного
+ * відкриття, до `post`, вмикає відкладені обмеження в точці збереження й
+ * записує код відмови (`ok` — без відмови). Рухи лишилися за непроведеною
+ * шапкою — відкладений FK реєстратора відмовляє `23503`; рухи за таблицею
+ * читає RLS, тож лічити їх на з'єднанні рантайму не можна.
+ */
+function probingAfterReopen(
+  inner: CommandDatabase,
+  probes: string[]
+): CommandDatabase {
+  const reopen = report().operations!.unpost!.reopen!.function.name
+  return {
+    async connect() {
+      const client = await inner.connect()
+      return {
+        async query(text, params) {
+          const result = await client.query(text, params)
+          if (text.includes(reopen)) {
+            await client.query("SAVEPOINT reopen_probe", [])
+            try {
+              await client.query("SET CONSTRAINTS ALL IMMEDIATE", [])
+              probes.push("ok")
+            } catch (error) {
+              probes.push((error as { code?: string }).code ?? "?")
+            }
+            await client.query("ROLLBACK TO SAVEPOINT reopen_probe", [])
+          }
+          return result
+        },
+        release: (destroy) => client.release(destroy),
+      }
+    },
+  }
+}
+
 describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-23)", () => {
   const shortage = (x: string) => ({
     code: "command.rejected",
@@ -366,12 +406,16 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
     // ключ старих рухів `d` записано
     await posted([line("3", x)])
     const { seen, modules } = spy()
+    const afterReopen: string[] = []
     await (
-      await rt(modules)
+      await rt(modules, probingAfterReopen(fromPgPool(env.direct), afterReopen))
     ).run(as("c"), [
       updateOp(d, [{ ...d.lines[0]!, region: y }], d.version),
       op("post", d),
     ])
+    // Повторне відкриття лишає рухи: до `post` вони ще за непроведеною
+    // шапкою, і відкладений FK реєстратора це бачить
+    expect(afterReopen).toEqual(["23503"])
     expect(
       Object.fromEntries(seen[0]!.map((r) => [r.region, r.hours]))
     ).toEqual({ [x]: "3.00", [y]: "10.00" })
@@ -442,8 +486,9 @@ describe("unpost with markDeletion and the guard of a posted document (К3-12, �
         )
       ).run(as("w"), op("post", d, d.version))
     )
-    // Рання відмова T3 (спека §5.9 для цього кейсу називає `posted`; код дає
-    // `reopen-without-post`, див. звіт) до повторного відкриття
+    // Спека §5.11 К3-12: вкладений `update` свого проведеного документа —
+    // рання відмова §5.3 (`ctx.run` не бере пакета, `post` слідом немислимий)
+    // до повторного відкриття
     expect(refusal).toMatchObject({
       code: "command.invalid",
       reason: "reopen-without-post",
@@ -467,7 +512,7 @@ describe("unpost with markDeletion and the guard of a posted document (К3-12, �
           op("post", d),
         ])
       )
-    ).toMatchObject({ code: "command.forbidden" })
+    ).toMatchObject({ code: "command.forbidden", reason: "no-right" })
     expect((await stateOf(d.id)).lines).toMatchObject([{ spent: "1.0000" }])
     const e = await draft([line("1", x)])
     await commands.run(
@@ -598,7 +643,7 @@ describe("ctx.balances decodes with the card projection (Also of 3.3)", () => {
         })
       ).run(as("w"), op("post", d, d.version))
     )
-    expect(refusal).toMatchObject({ code: "command.invalid" })
+    expect(refusal).toEqual({ code: "command.invalid" })
   })
 
   it("every column type comes back without loss: boolean, UTC DateTime, pair, big integer, numeric with scale, integer", async () => {
@@ -618,14 +663,14 @@ describe("ctx.balances decodes with the card projection (Also of 3.3)", () => {
         action: "create",
         object: ENTRY,
         id,
-        values: { org: env.org, date: at, place: x },
+        values: { org: env.users.org, date: at, place: x },
       } as Operation,
       { action: "post", object: ENTRY, id } as Operation,
     ])
     expect(seen).toEqual([
       [
         {
-          org: env.org,
+          org: env.users.org,
           flag: true,
           at,
           place: { type: "Catalog.Region", id: x },

@@ -1,12 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
-import pg from "pg"
-import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
   acceptDebt,
-  expectClean,
   uuid,
 } from "../../../simetra/src/compiler/__tests__/helpers"
 import {
@@ -28,14 +22,8 @@ import {
   reportNoteBlock,
 } from "../../../simetra/src/compiler/__tests__/fixtures/posting-k3"
 import { profileLayer, signUp } from "../../../simetra/test/support"
-import {
-  heldResource,
-  seedMarker,
-  seedRuntimeActor,
-  seedUnderMaintenance,
-  withModelTarget,
-} from "./support/db"
-import type { Env } from "./tenant-creation.support"
+import { seedRuntimeActor, seedUnderMaintenance } from "./support/db"
+import { heldTarget } from "./tenant-creation.support"
 
 /**
  * Спільне для DB-кейсів рантайму проведення (К3, частина В): фікстура К3
@@ -213,74 +201,41 @@ export async function postingRuntimeFiles(): Promise<Map<string, string>> {
   return acceptDebt(files)
 }
 
-export interface PostingTarget extends Omit<
-  Env,
-  "login" | "direct" | "pooled"
-> {
-  org: string
-}
-
 /**
- * Ціль моделі рантайму проведення (як `heldTarget`, але діагностика
- * `rights.scope-kind-unread` вид `crew` фікстури К3 дозволена) із двома
- * акторами тенанта.
+ * Ціль моделі рантайму проведення: `heldTarget` з дозволеною діагностикою
+ * `rights.scope-kind-unread` (вид `crew` фікстури К3) і двома акторами
+ * тенанта; тенант — `users.org`.
  */
 export const heldPostingTarget = () =>
-  heldResource<PostingTarget>(async (use) => {
-    const metadata = await postingRuntimeFiles()
-    const result = await compile(metadata)
-    expectClean(result, { allow: ["rights.scope-kind-unread"] })
-    const model = result.model!
-    const dir = join(await mkdtemp(join(tmpdir(), "simetra-posting-")), "md")
-    for (const [path, content] of metadata) {
-      await mkdir(dirname(join(dir, path)), { recursive: true })
-      await writeFile(join(dir, path), content)
-    }
-    try {
-      await withModelTarget(model, async (url) => {
-        const owner = new pg.Client({ connectionString: url })
-        await owner.connect()
-        try {
-          await seedMarker(owner, model.hash)
-          const w = await seedRuntimeActor(owner, [
-            REPORT_WRITER_ID,
-            TASK_WRITER_ID,
-            ENTRY_WRITER_ID,
-            REGION_READER_ID,
-          ])
-          let c = ""
-          await seedUnderMaintenance(owner, async () => {
-            c = await signUp(owner)
-            const member = randomUUID()
-            await owner.query(
-              "INSERT INTO public.org_member (id, org_id, user_id) VALUES ($1, $2, $3)",
-              [member, w.org, c]
-            )
-            for (const archetype of [
-              REPORT_CONTROLLER_ID,
-              TASK_WRITER_ID,
-              REGION_READER_ID,
-              REPORT_MARKER_ID,
-            ])
-              await owner.query(
-                "INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ($1, $2, $3, $4)",
-                [randomUUID(), w.org, member, archetype]
-              )
-          })
-          await use({
-            dir,
-            url,
-            model,
-            catalog: buildRuntimeCatalog(model),
-            owner,
-            users: { w: w.user, c, org: w.org },
-            org: w.org,
-          })
-        } finally {
-          await owner.end()
-        }
+  heldTarget(
+    postingRuntimeFiles,
+    async (owner) => {
+      const w = await seedRuntimeActor(owner, [
+        REPORT_WRITER_ID,
+        TASK_WRITER_ID,
+        ENTRY_WRITER_ID,
+        REGION_READER_ID,
+      ])
+      let c = ""
+      await seedUnderMaintenance(owner, async () => {
+        c = await signUp(owner)
+        const member = randomUUID()
+        await owner.query(
+          "INSERT INTO public.org_member (id, org_id, user_id) VALUES ($1, $2, $3)",
+          [member, w.org, c]
+        )
+        for (const archetype of [
+          REPORT_CONTROLLER_ID,
+          TASK_WRITER_ID,
+          REGION_READER_ID,
+          REPORT_MARKER_ID,
+        ])
+          await owner.query(
+            "INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ($1, $2, $3, $4)",
+            [randomUUID(), w.org, member, archetype]
+          )
       })
-    } finally {
-      await rm(dirname(dir), { recursive: true, force: true })
-    }
-  })
+      return { w: w.user, c, org: w.org }
+    },
+    ["rights.scope-kind-unread"]
+  )
