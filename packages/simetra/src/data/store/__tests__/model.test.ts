@@ -2898,6 +2898,11 @@ async function runModelOn(
     // Власний `create` (Р-ЖМ-5) пише рядок, якого ще немає; скоуп — з його
     // значень.
     const made = held.arrived?.bound?.call
+    // База суду власного запису (А, задача 19): показаний рядок у мить
+    // відповіді `run` першого запису черги — до того, як відповідь ляже.
+    const first = k === undefined ? undefined : ownFirst.get(k)
+    if (first !== undefined && first.call === made && shownTitle(k!))
+      first.shown = true
     const creating = made?.action === "create"
     if (k === undefined || (!creating && !live(TASK, k))) {
       refuse({ code: "command.forbidden" })
@@ -2998,6 +3003,7 @@ async function runModelOn(
   ) => {
     const attempt = begin(given.key)
     const made = writes.call(attempt, given)
+    noteOwnFirst(made)
     const mutation = run()
     track(attempt, mutation)
     writes.started(made)
@@ -3299,6 +3305,21 @@ async function runModelOn(
   }
 
   /**
+   * Перший власний запис (`update`, `markDeletion`) поточного прогону черги
+   * ключа: `shown` — рядок був показаний у мить його виклику чи відповіді
+   * `run`. Без цього база суду поля сортування невідома (§6.5).
+   */
+  const ownFirst = new Map<Key, { call: WriteCall; shown: boolean }>()
+  const shownTitle = (key: Key) => titleBefore(lists(), key) !== undefined
+  /** A call of the write profile: the first one of an empty key queue. */
+  const noteOwnFirst = (made: WriteCall) => {
+    if (made.action !== "update" && made.action !== "markDeletion") return
+    if (ownJudges.has(made.key)) return
+    if (writes.liveCalls().some((c) => c.key === made.key && c !== made)) return
+    ownFirst.set(made.key, { call: made, shown: shownTitle(made.key) })
+  }
+
+  /**
    * Перевірка кроку: факти моделі запису за крок — підтвердження, стирання й
    * стан черги ключа. Повертає ключі, чий суд настав (`due`) чи міг настати
    * (`unsure` — модель не відрізняє перечитування підтвердження від іншого
@@ -3313,7 +3334,17 @@ async function runModelOn(
       const sure = !erased.has(key)
       const judge = ownJudges.get(key)
       if (judge === undefined) {
-        const title = sure ? titleBefore(before, key) : undefined
+        // База поля сортування — лише коли рядок був показаний у мить виклику
+        // чи відповіді `run` першого запису черги (рішення архітекторки
+        // 09.12, задача 19): над схованим рядком база невідома, і ядро не
+        // судить (§6.5). До #691: знімок перед підтвердженням може вже
+        // показувати чужу зміну поля сортування, яку принесло читання за
+        // ключем без `needsRefresh` (позначка — лише з перечитуванням
+        // вигляду, відхилення від §6.5); модель цей шлях не судить.
+        const first = ownFirst.get(key)
+        ownFirst.delete(key)
+        const title =
+          sure && first?.shown === true ? titleBefore(before, key) : undefined
         ownJudges.set(key, { values, sure, ...(title && { title }) })
         continue
       }
@@ -6789,6 +6820,40 @@ describe("core model regressions", () => {
         steps,
         true,
         "burial",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        { beforeWrite: false }
+      )
+    )
+  })
+  // Задача 19 плану (сид 1387297005 випадкової властивості запису),
+  // мінімізовано: перший власний запис черги (`markDeletion`) викликано й
+  // осів над рядком без видимих значень (крок 3 сховав його), тож бази суду
+  // поля сортування немає ні в ядра, ні в моделі (рішення архітекторки
+  // 09.12). Заголовок `a7` — чужа правка, яку принесло читання за ключем
+  // (до #691).
+  it("does not judge the sort field of a queue whose first own write found the row hidden (seed 1387297005)", async () => {
+    const steps: Step[] = [
+      { t: "rights", what: "lose", object: 1, scope: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 1, how: "stale", at: 0 },
+      { t: "answer", pick: 7, how: "missing", at: 4 },
+      { t: "mark", k: 0, mark: false, base: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 1, how: "stale", at: 0 },
+      { t: "onMutation", pick: 0, what: "edit" },
+      { t: "write", k: 0, lazy: true, base: 0, based: true, same: false },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+    ]
+    await modelRun(
+      runModel(
+        steps,
+        true,
+        "full",
         [],
         true,
         true,

@@ -958,7 +958,9 @@ export function createOverlay(deps: {
   /**
    * Inside the settle `commit`: the own write of the key confirmed its row
    * (the `run` answer or the confirmation re-read); `prior` — the stored
-   * values before it. The first one of the queue run fixes `before`.
+   * values before it. The first one of the queue run fixes `before`, also
+   * when it is `undefined` (the values were not visible): the judge then
+   * has no baseline for the sort field.
    */
   function confirmed(
     entry: JournalEntry,
@@ -968,8 +970,15 @@ export function createOverlay(deps: {
     const queue = queueOf(entry.object, entry.key)
     // Судиться саме останній підтверджений рядок власного запису, а не рядок
     // сховища: після відмови перечитування могло принести чужий (§6.5).
+    // База — лише значення перед першим записом черги: невідома база не
+    // підміняється значеннями перед наступником, які вже могло принести
+    // чуже читання за ключем (задача 19 плану М5a Б, рішення архітекторки
+    // 09.12) — без бази поле сортування не судиться.
     if (queue !== undefined)
-      queue.judge = { before: queue.judge?.before ?? prior, values }
+      queue.judge = {
+        before: queue.judge === undefined ? prior : queue.judge.before,
+        values,
+      }
   }
 
   /** The stored visible values of the key: the base of the own write's judge. */
