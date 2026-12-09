@@ -5075,6 +5075,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : "Нічого не записано. Крок лишає рядки, що порушують обмеження DEFERRABLE, або їх відхиляє відкладений тригер: виправте крок або дані, з якими він працює.",
     },
   },
+  "apply.function-reissue-failed": {
+    en: (p) =>
+      `Re-issuing function ${p.function} with its own text after the plan's steps failed with SQLSTATE ${p.sqlstate}: ${p.error}. The transaction was rolled back`,
+    uk: (p) =>
+      `Перевидання функції ${p.function} її ж текстом після кроків плану завершилося помилкою SQLSTATE ${p.sqlstate}: ${p.error}. Транзакцію відкочено`,
+    hint: {
+      en: "Nothing was written. Apply re-issues every function of the plan's schemas so that pooled sessions recompile them; the apply role must be able to replace each one, usually as its owner. Fix what the database reports and apply again.",
+      uk: "Нічого не записано. Застосування перевидає кожну функцію схем плану, щоб сесії пулу перекомпілювали їх; роль застосування мусить мати змогу замінити кожну, зазвичай як її власник. Виправте те, про що повідомляє база, і застосуйте знову.",
+    },
+  },
   "apply.not-null-violation": {
     en: (p) =>
       p.detail === "rows"

@@ -10,6 +10,7 @@ import {
   FINGERPRINT_VERSION,
   rehearsalHash,
   rehearsalReport,
+  rehearsalReportSchema,
   type ApplyDatabase,
   type CatalogFingerprint,
   type DataTable,
@@ -298,7 +299,26 @@ interface Script {
   written?: number
   /** `count(*)` кожного заміру збереження; типово `1`. */
   measured?: string
+  /** Набір перевидання функцій (фаза 12a); типово `REISSUED`. */
+  reissue?: { name: string; definition: string }[]
 }
+
+/**
+ * Набір перевидання фейкової цілі: дві функції, тож відмова однієї видно
+ * серед інших. Тексти без слів, за якими `labelOf` ховає оператор.
+ */
+const REISSUED = [
+  {
+    name: "app.f()",
+    definition:
+      "CREATE OR REPLACE FUNCTION app.f()\n RETURNS integer\n LANGUAGE sql\nAS $function$select 1$function$\n",
+  },
+  {
+    name: "simetra.g(integer)",
+    definition:
+      "CREATE OR REPLACE FUNCTION simetra.g(x integer)\n RETURNS integer\n LANGUAGE plpgsql\nAS $function$begin return x; end$function$\n",
+  },
+]
 
 /** Факти бази: розширення немає, роль може його поставити. */
 const PLPGSQL_FACTS = {
@@ -329,6 +349,10 @@ const SESSION = { search_path: '"$user", public', check_function_bodies: "on" }
 
 /** Мітка оператора для журналу: що саме виконав раннер. */
 function labelOf(sql: string): string | undefined {
+  // Набір перевидання (фаза 12a) — до сліпих функцій: обидва запити
+  // друкують `regprocedure`
+  if (sql.includes("pg_get_functiondef(p.oid) AS definition"))
+    return "reissue-set"
   // Оператори кроків даних (фази 8 і 10)
   if (sql.includes("current_setting('session_replication_role')"))
     return "replication-role"
@@ -412,6 +436,7 @@ function dataRows(
   script: Script
 ): Record<string, unknown>[] | undefined {
   const computed = script.computed ?? 3
+  if (label === "reissue-set") return script.reissue ?? REISSUED
   if (label === "replication-role")
     return [{ role: script.replicationRole ?? "origin" }]
   if (label === "temp-name") return [{ taken: script.tempTaken ?? false }]
@@ -2060,6 +2085,146 @@ describe("executePlan", () => {
         ],
       })
       expect(log).not.toContain(seed.sql)
+    })
+  })
+
+  // Фаза 12a (спека промоції §7.2, «Перевидання функцій»): І5 — умова
+  // кроків і профілю, І3 (unit) — та сама транзакція після кроків і до стану,
+  // І6 — відмова з іменем функції
+  describe("function re-issue (phase 12a)", () => {
+    const environment = step("s4", "GRANT SELECT ON app.n TO simetra_user", {
+      origin: "environment",
+    })
+    const onPostgres: ExecutablePlan = {
+      ...plan,
+      scope: { schemas: ["app", "simetra"], provider: "postgres" },
+      providerLocks: PROVIDER_LOCKS.postgres.sources.map((source) => ({
+        setting: source.setting,
+        statements: [...source.statements],
+        tables: [],
+      })),
+      steps: [...plan.steps, environment],
+    }
+    const definitions = REISSUED.map((f) => f.definition)
+
+    it("re-issues every function of the set after the steps, in the same transaction, before the state", async () => {
+      const { db, log, params } = fakeDb()
+      expect(await executePlan(db, target, onPostgres, options)).toMatchObject({
+        status: "committed",
+      })
+      const set = log.indexOf("reissue-set")
+      expect(set).toBeGreaterThan(-1)
+      // Під власними налаштуваннями фази, одразу після кроку середовища
+      expect(log.slice(set - 3, set + 5)).toEqual([
+        environment.sql,
+        "get-settings",
+        "set-settings",
+        "reissue-set",
+        ...definitions,
+        "set-settings",
+        "set-constraints",
+      ])
+      expect(params["reissue-set"]).toEqual([onPostgres.scope.schemas])
+      for (const s of onPostgres.steps)
+        expect(log.indexOf(s.sql)).toBeLessThan(set)
+      expect(log.indexOf("marker")).toBeGreaterThan(set + 3)
+      expect(log.filter((l) => l === "BEGIN")).toHaveLength(1)
+      expect(log.at(-1)).toBe("COMMIT")
+    })
+
+    it("reads and re-issues under the allowed preamble pairs, not the plan's preamble", async () => {
+      const { db, seen } = fakeDb()
+      expect(await executePlan(db, target, onPostgres, options)).toMatchObject({
+        status: "committed",
+      })
+      // Преамбула плану — лише `search_path`: без власних пар фази валідатор
+      // мови перевірив би тіла
+      expect(onPostgres.preamble).toEqual([
+        { name: "search_path", value: "pg_catalog" },
+      ])
+      const pinned = {
+        search_path: "pg_catalog",
+        check_function_bodies: "off",
+      }
+      for (const label of ["reissue-set", ...definitions])
+        expect(seen[label], label).toEqual([pinned])
+    })
+
+    it.each([
+      ["a plan without steps on postgres", { ...onPostgres, steps: [] }],
+      [
+        "a plan with steps on supabase",
+        { ...onPostgres, scope: plan.scope, providerLocks: NO_PROVIDER_TABLES },
+      ],
+    ])("re-issues nothing for %s", async (_, subject) => {
+      const { db, log } = fakeDb()
+      // План без кроків відбитка не змінює: результат — той самий стан
+      const outcome = await executePlan(
+        db,
+        target,
+        subject.steps.length === 0
+          ? { ...subject, desiredFingerprint: TARGET }
+          : subject,
+        options
+      )
+      expect(outcome).toMatchObject({ status: "committed" })
+      expect(log).not.toContain("reissue-set")
+      for (const d of definitions) expect(log).not.toContain(d)
+    })
+
+    it("stops with the function's name when it cannot be re-issued", async () => {
+      const { db, log } = fakeDb({
+        fail: (label) =>
+          label === REISSUED[1]!.definition
+            ? new ApplyDbError("must be owner of function g", "42501")
+            : undefined,
+      })
+      expect(await executePlan(db, target, onPostgres, options)).toMatchObject({
+        status: "failed",
+        diagnostics: [
+          {
+            code: "apply.function-reissue-failed",
+            params: {
+              function: "simetra.g(integer)",
+              sqlstate: "42501",
+              error: "must be owner of function g",
+            },
+          },
+        ],
+      })
+      expect(log).not.toContain("marker")
+      expect(log.at(-1)).toBe("ROLLBACK")
+    })
+
+    it("records the phase in the rehearsal evidence and the report", async () => {
+      const fake = clocked()
+      const outcome = await executePlan(fake.db, target, onPostgres, {
+        ...withMode("rehearse"),
+        clock: fake.clock,
+      })
+      if (outcome.status !== "rolledBack")
+        throw new Error(`not rolled back: ${outcome.status}`)
+      const report = rehearsalReport(PLAN_HASH, outcome.evidence)
+      const phases = report.durations.phases.map((p) => p.phase)
+      expect(
+        phases.slice(
+          phases.indexOf("environment"),
+          phases.indexOf("environment") + 3
+        )
+      ).toEqual(["environment", "reissue", "deferred"])
+      expect(
+        outcome.evidence.durations.steps
+          .filter((s) => s.phase === "reissue")
+          .map((s) => s.id)
+      ).toEqual([
+        "reissue-1",
+        "reissue-2",
+        "reissue-3",
+        "reissue-4",
+        "reissue-5",
+        "reissue-6",
+      ])
+      expect(rehearsalReportSchema.safeParse(report).success).toBe(true)
     })
   })
 

@@ -10,6 +10,7 @@ import {
   quoteIdent,
 } from "simetra/model"
 import {
+  ENGINE_PREAMBLE_ALLOWED,
   PROVIDER_EXPECTED_BLIND_FUNCTIONS,
   PROVIDER_LOCKS,
   type DbConnection,
@@ -34,6 +35,7 @@ import {
   CheckNameTaken,
   FUNCTION_ERROR_LIMIT,
   FUNCTION_LIMIT,
+  FUNCTION_SCOPE_SQL,
   newFunctionErrors,
   PLPGSQL_CHECK,
   PlpgsqlCheckUnavailable,
@@ -1085,6 +1087,16 @@ async function runAttempt(
     phase("environment", id)
   )
 
+  // 12a. Перевидання функцій (спека промоції §7.2, «Перевидання функцій»):
+  // тепла сесія пулу інакше лишається з планом plpgsql, скомпільованим до
+  // кроків. Після середовища — щоб кожна перевірка після кроків бачила вже
+  // перевидане; на верхньому рівні, без SAVEPOINT — у тій самій транзакції,
+  // що й зміна. Фаза — лише коли вона йде: план без кроків журнал не змінює
+  if (plan.steps.length > 0 && plan.scope.provider === "postgres") {
+    phase("reissue")
+    await reissueFunctions(tx, plan.scope.schemas)
+  }
+
   // 13. Відкладені обмеження спрацьовують тут, а не при `COMMIT`: `ROLLBACK`
   // репетиції їх не запускає, і порушення лишилося б непоміченим. Стоїть до
   // замірів «після», бо відкладений тригер користувача може змінити рядки
@@ -1250,6 +1262,63 @@ async function runAttempt(
           },
         }),
   }
+}
+
+/**
+ * Налаштування фази 12a — допустимі пари преамбули двигуна, а не
+ * `plan.preamble`: двигун прибирає з преамбули `check_function_bodies`, коли
+ * план не чіпає функцій, а саме такий план — випадок перевидання; з увімкненою
+ * перевіркою валідатор мови впав би на тілі з некваліфікованими іменами під
+ * `search_path = pg_catalog`. Той самий шлях — і для друку тексту, і для
+ * його розбору: текст розбирається так, як надрукований.
+ */
+const REISSUE_SETTINGS: readonly EngineSetting[] = Object.entries(
+  ENGINE_PREAMBLE_ALLOWED
+).map(([name, value]) => ({ name, value }))
+
+/**
+ * Набір перевидання: функції схем межі плану без агрегатів
+ * (`pg_get_functiondef` їх не друкує) і без членів розширень — обсяг той
+ * самий, що в перевірки тіл (`FUNCTION_SCOPE_SQL`), звужений до межі. Фільтра
+ * власника немає: чужу функцію не пропускаємо мовчки, її відмова зупиняє
+ * спробу. Порядок детермінований — репетиція й робота йдуть однаково.
+ */
+const REISSUE_SET_SQL = `SELECT p.oid::pg_catalog.regprocedure::text AS name,
+       pg_catalog.pg_get_functiondef(p.oid) AS definition
+  FROM pg_catalog.pg_proc p
+  JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+ WHERE ${FUNCTION_SCOPE_SQL}
+   AND n.nspname = ANY($1::text[])
+   AND p.prokind <> 'a'
+ ORDER BY n.nspname, p.oid::pg_catalog.regprocedure::text`
+
+/**
+ * Фаза 12a: кожна функція набору — `CREATE OR REPLACE` її ж текстом окремим
+ * оператором. Збій, що не повторюється, — відмова з іменем функції, а не
+ * пропуск: інакше тепла сесія мовчки лишилася б зі старим планом.
+ */
+async function reissueFunctions(
+  tx: ApplyTransaction,
+  schemas: readonly string[]
+): Promise<void> {
+  await withLocalSettings(tx, REISSUE_SETTINGS, async () => {
+    const functions = await tx.query<{ name: string; definition: string }>(
+      REISSUE_SET_SQL,
+      [schemas]
+    )
+    for (const f of functions) {
+      try {
+        await tx.query(f.definition)
+      } catch (error) {
+        if (!(error instanceof ApplyDbError) || retryable(error)) throw error
+        throw stop("failed", "apply.function-reissue-failed", {
+          function: f.name,
+          sqlstate: error.sqlstate ?? "unknown",
+          error: error.message,
+        })
+      }
+    }
+  })
 }
 
 /**
