@@ -228,13 +228,15 @@ describe("numbering steps of the apply plan", () => {
       expect(originsOf(data)).toContain("numbering")
       await committed(dir, url, data)
 
-      // Знято `UNIQUE` шапки й колонку періоду; реєстр і лічильник наповнено
+      // Знято `UNIQUE` номера шапки й колонку періоду; лишився лише
+      // `UNIQUE (id, posted)` — ціль FK реєстратора (спека документа §5.7).
+      // Реєстр і лічильник наповнено
       expect(
         await query(
           url,
           "select conname from pg_constraint where conrelid = 'app.orders'::regclass and contype = 'u'"
         )
-      ).toEqual([])
+      ).toEqual([{ conname: "orders_id_posted_key" }])
       expect(
         await query(
           url,
