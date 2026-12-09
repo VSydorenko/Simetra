@@ -23,6 +23,7 @@ import {
   TURNOVER_TABLE,
   postedEditHandler,
   postingK3Layer,
+  reportNoteBlock,
 } from "../../src/compiler/__tests__/fixtures/posting-k3"
 import { expectClean } from "../../src/compiler/__tests__/helpers"
 import { signUp } from "./auth"
@@ -94,10 +95,11 @@ export type Seeder = (
 
 /**
  * Тегована база К3 з розгорнутою фікстурою. `setup` компілює й розгортає
- * модель, сіє організацію `A`, користувачів `w` (проводить і править, без
- * `unpost`), `w2` (без ролі), `c` (роль `ReportController` з `unpost`),
- * закомічує їх і відкриває `tx` та `other`; `seed` додає закомічені рядки
- * набору.
+ * модель, сіє тенанти `A` і `A2` та користувачів: `w` (проводить і править,
+ * без `unpost`), `w2` (без ролі), `c` (роль `ReportController` з `unpost`) і
+ * `r` (проводить звіти, задач не читає; лише в `A`). Усе закомічено; далі
+ * відкриває `tx` (транзакція власника для сценаріїв) та `other`. `seed` додає
+ * закомічені рядки набору.
  */
 export function postingSession(label: string) {
   const db = taggedModelDatabase(label)
@@ -115,6 +117,7 @@ export function postingSession(label: string) {
     other: pg.Client
   }> {
     const handler: HandlerFixture = postedEditHandler()
+    const block: HandlerFixture = reportNoteBlock()
     const result = await compileRights(
       withSql(
         policyDomain(
@@ -122,9 +125,11 @@ export function postingSession(label: string) {
           commandCoreLayer(),
           postingK3Layer(),
           handler.layer,
+          block.layer,
           profileLayer()
         ),
-        handler
+        handler,
+        block
       )
     )
     // Вид `crew` — корінь-документ без ролі, що читає його рядки
@@ -139,22 +144,31 @@ export function postingSession(label: string) {
         await insert(client, table, { id: ids[name], ...values })
       }
       await row("A", "organization")
-      const member = async (name: string, archetypes: string[]) => {
-        ids[name] = await signUp(client)
-        await row(`${name}@A`, "org_member", {
-          org_id: ids.A,
+      const join = async (name: string, org: string, archetypes: string[]) => {
+        await row(`${name}@${org}`, "org_member", {
+          org_id: ids[org],
           user_id: ids[name],
         })
         for (const archetype of archetypes)
           await insert(client, "org_role_assignments", {
-            org_id: ids.A,
-            ...assignmentRow(ids[`${name}@A`]!, { archetype }),
+            org_id: ids[org],
+            ...assignmentRow(ids[`${name}@${org}`]!, { archetype }),
           })
+      }
+      const member = async (name: string, archetypes: string[]) => {
+        ids[name] = await signUp(client)
+        await join(name, "A", archetypes)
       }
       // `w` проводить і править звіти й задачі, але не скасовує проведення
       await member("w", [REPORT_WRITER_ID, TASK_WRITER_ID])
       await member("w2", [])
       await member("c", [REPORT_CONTROLLER_ID, TASK_WRITER_ID])
+      // `r` проводить звіти, але задач не бачить (К3-4)
+      await member("r", [REPORT_WRITER_ID])
+      // Другий тенант для кейсів, яким потрібен ключ без жодного руху в історії
+      await row("A2", "organization")
+      await join("w", "A2", [REPORT_WRITER_ID, TASK_WRITER_ID])
+      await join("c", "A2", [REPORT_CONTROLLER_ID, TASK_WRITER_ID])
       await seed?.(client, row)
       await client.query("COMMIT")
     } finally {

@@ -50,6 +50,23 @@ const CREW_FILE = "documents/Crew/Crew.meta.json"
 
 const reportRecorder = [ref("Document", "TaskReport")]
 
+const HOURS_MOVEMENT = {
+  register: ref("AccumulationRegister", "TaskHours"),
+  source: { tabularSection: "lines" },
+  movementType: "Receipt",
+  fields: { hours: "row.spent", region: "row.region" },
+}
+const TURNOVER_MOVEMENT = {
+  register: ref("AccumulationRegister", "TaskTurnover"),
+  source: { tabularSection: "lines" },
+  fields: { hours: "row.spent" },
+}
+const NOTE_MOVEMENT = {
+  register: ref("InformationRegister", "ReportNote"),
+  source: "document",
+  fields: { note: "doc.text" },
+}
+
 export function postingK3Layer(): Layer {
   return {
     [PROJECT_FILE]: {
@@ -102,24 +119,7 @@ export function postingK3Layer(): Layer {
         ref("InformationRegister", "ReportNote"),
       ],
       posting: {
-        movements: [
-          {
-            register: ref("AccumulationRegister", "TaskHours"),
-            source: { tabularSection: "lines" },
-            movementType: "Receipt",
-            fields: { hours: "row.spent", region: "row.region" },
-          },
-          {
-            register: ref("AccumulationRegister", "TaskTurnover"),
-            source: { tabularSection: "lines" },
-            fields: { hours: "row.spent" },
-          },
-          {
-            register: ref("InformationRegister", "ReportNote"),
-            source: "document",
-            fields: { note: "doc.text" },
-          },
-        ],
+        movements: [HOURS_MOVEMENT, TURNOVER_MOVEMENT, NOTE_MOVEMENT],
       },
     },
     [TASK_HOURS_FILE]: { recorderTypes: reportRecorder },
@@ -270,6 +270,32 @@ export function postedEditHandler(): HandlerFixture {
     },
     sql: {
       "sql/public/zz-posted-edit.sql": `CREATE FUNCTION public.zz_posted_edit() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path = '' AS $$ BEGIN IF TG_OP = 'UPDATE' AND OLD.posted AND NEW.posted AND NEW.date = timestamptz '${EDIT_SENTINEL}' THEN NEW.date := NEW.date + interval '1 day'; END IF; RETURN NEW; END $$;`,
+    },
+  }
+}
+
+/**
+ * Запит рухів `ReportNote` блоком SQL замість конструктора (К3-4): запит читає
+ * `task`, якого користувач-реєстратор не бачить, тож лише виконання повз RLS
+ * дає повний рахунок. Порожній `text` — порожній запит. Шар переписує перелік
+ * рухів документа без `ReportNote`: блок і конструктор того самого регістра
+ * не співіснують.
+ */
+export function reportNoteBlock(): HandlerFixture {
+  return {
+    layer: {
+      [TASK_REPORT_FILE]: {
+        posting: { movements: [HOURS_MOVEMENT, TURNOVER_MOVEMENT] },
+      },
+    },
+    sql: {
+      "documents/TaskReport/TaskReport.sql": `-- @movements ReportNote
+SELECT d.text || ':' || (SELECT count(*) FROM public.task)
+FROM public.task_report d
+WHERE d.id = p_document_id AND d.text IS NOT NULL
+ORDER BY 1
+-- @end
+`,
     },
   }
 }
