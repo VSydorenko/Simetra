@@ -344,6 +344,47 @@ describe("section-unconfirmed: the requirement of a line delta", () => {
     await settle()
   })
 
+  it("a first load that fails under the requirement's tail leaves no due-now timer without a read: the re-read follows at once", async () => {
+    const h = setup({
+      mode: "manual",
+      now: () => Date.now(),
+      limits: { releaseDelayMs: 100 },
+      epoch: EPOCH,
+    })
+    seed(h.fake, 1, 1)
+    h.fake.setLines(TASK, key(1), "lines", [
+      { ref: key(901), qty: 1, lineNumber: 1 },
+    ])
+    watch(h.core.view(SECTION))
+    await settle()
+    const load = takeSectionRequest(h)
+    const outcomes: SectionOutcome[] = []
+    const internals = coreInternals(h.core)
+    internals.confirmSection(internals.registry.find(SECTION)!, (o) =>
+      outcomes.push(o)
+    )
+    // Завантаження стартувало раніше за вимогу: її обіцяє хвіст R19 за ним.
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sectionReads(h)).toBe(0)
+    for (const part of load) part.fail("command.unavailable")
+    await settle()
+    // Хвіст неприйнятого вигляду не читає, а строк вимоги — «зараз»:
+    // планувальник читає її одразу, а не чекає паузи збоїв завантаження, і
+    // поки читання летить, строку «зараз» не лишається.
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sectionReads(h)).toBe(1)
+    expect(h.inspect.schedulerDueAt() ?? Infinity).toBeGreaterThan(Date.now())
+    expect(h.reads.events.at(-1)).toMatchObject({
+      reason: "requirement",
+      requirement: "section-unconfirmed",
+      site: "R19",
+    })
+    h.fake.deliverAll()
+    await settle()
+    expect(outcomes).toEqual(["confirmed"])
+    expect(requirement(h)).toBeUndefined()
+  })
+
   it("a released section view gives up", async () => {
     const h = await held()
     h.watcher!.unsubscribe()
