@@ -419,8 +419,11 @@ export interface MovementRegister {
   register: RegisterContract
   /** Колонки вставки: у порядку таблиці, без генерованих. */
   insert: string[]
-  /** Значення колонок таблиці за її порядком — вибірка циклу матеріалізації. */
-  values: string[]
+  /**
+   * Джерела колонок рядка рухів (без колонок без джерела) — вибірка циклу
+   * матеріалізації; рядок збирається за іменем колонки, не за позицією.
+   */
+  values: { column: string; value: string }[]
   /** Усі колонки результату обгортки (з генерованими) — для аліасу `q`. */
   result: string[]
   recorderType: string
@@ -429,6 +432,9 @@ export interface MovementRegister {
 
 /** Колонка порядкового номера рядка запиту в `WITH ORDINALITY`. */
 const ORDINAL = q("simetra_line")
+
+/** Змінна рядка запиту рухів у циклі матеріалізації. */
+const QUERY_ROW = "v_q"
 
 const arrayOf = (r: MovementRegister) => `v_m${r.index + 1}`
 const rowOf = (r: MovementRegister) => `v_r${r.index + 1}`
@@ -563,23 +569,20 @@ export function movementRegisters(
     const result = movementResultColumns(object, table, input.attributeCase)
     const resultNames = new Set(result.map((c) => c.name))
     const insert: string[] = []
-    const values: string[] = []
+    const values: { column: string; value: string }[] = []
     let recorderType: string | undefined
     let recorderId: string | undefined
     const assign = (column: PhysicalColumn, value: string) => {
-      values.push(value)
+      values.push({ column: column.name, value })
       if (column.generated === undefined) insert.push(column.name)
     }
-    // Колонка без джерела (генерована, інваріант реєстратора, одинак): місце в
-    // рядку масиву займає `NULL`, у вставку вона не входить.
-    const empty = (column: PhysicalColumn) =>
-      values.push(`NULL::${column.type}`)
+    // Колонка без джерела (генерована, інваріант реєстратора, одинак) у
+    // вибірку не входить: поле рядка лишається `NULL`, у вставку теж.
     for (const column of table.columns) {
       const name = column.origin.standard
       if (resultNames.has(column.name)) {
         if (column.generated === undefined)
           assign(column, `q.${q(column.name)}`)
-        else empty(column)
       } else if (name !== undefined && name === standard(recorderDef)) {
         if (column.type === "text") {
           recorderType = column.name
@@ -596,7 +599,7 @@ export function movementRegisters(
         // Носій скоупу — шапка документа, прочитана за `p_id`, не рядок запиту.
         assign(column, `v_old.${q(must(contract.scopeColumn))}`)
       } else if (column.origin.recorderGuard === true || name === singleton) {
-        empty(column)
+        // без джерела
       } else {
         throw new Error(
           `internal: movement column ${table.name}.${column.name} has no source`
@@ -678,6 +681,7 @@ function movementFunction(
     "v_old record;",
     ...(post
       ? [
+          ...(registers.length > 0 ? [`${QUERY_ROW} record;`] : []),
           ...(slots.some((s) => s !== undefined)
             ? [`${SLOT_TARGET} tid[];`]
             : []),
@@ -708,9 +712,10 @@ function movementFunction(
 
 /**
  * Матеріалізація запиту рухів: один виклик обгортки на регістр, рядки — у
- * масив типу рядка таблиці рухів у порядку запиту. Цикл читає рядки в змінну
- * типу таблиці, тож значення приводяться до типів колонок (з typmod) тим
- * самим присвоєнням, що й `INSERT`: `numeric(p,s)` округлюється, а завеликий
+ * масив типу рядка таблиці рухів у порядку запиту. Цикл читає рядок запиту в
+ * `record` і збирає з нього змінну типу таблиці за іменем колонок
+ * (`jsonb_populate_record`), тож значення приводяться до типів колонок
+ * (з typmod) так само, як у `INSERT`: `numeric(p,s)` округлюється, а завеликий
  * `varchar(n)` відмовляє (`22001`), не обрізається мовчки. Без приведення
  * два сирі значення давали б один ключ арбітра слота.
  */
@@ -718,8 +723,16 @@ function materialise(registers: readonly MovementRegister[]): string[] {
   return registers.flatMap((r) => {
     const aliases = [...r.result.map(q), ORDINAL].join(", ")
     return [
-      `FOR ${rowOf(r)} IN SELECT ${r.values.join(", ")} FROM ${qualified(r.wrapper)}(p_id) WITH ORDINALITY AS q(${aliases}) ORDER BY q.${ORDINAL} LOOP`,
-      ...indent([`${arrayOf(r)} := array_append(${arrayOf(r)}, ${rowOf(r)});`]),
+      `FOR ${QUERY_ROW} IN SELECT ${r.values.map((v) => `${v.value} AS ${q(v.column)}`).join(", ")} FROM ${qualified(r.wrapper)}(p_id) WITH ORDINALITY AS q(${aliases}) ORDER BY q.${ORDINAL} LOOP`,
+      ...indent([
+        // За іменем колонки, не за позицією: порядок колонок живої таблиці —
+        // історія її `ALTER`, а не знімок. Присвоєння поля змінної типу таблиці
+        // парсер plpgsql не розбирає (тип поза його каталогом), тож рядок
+        // збирає `jsonb_populate_record`; відсутні поля — `NULL`, а typmod
+        // застосовується, як при присвоєнні (`numeric(p,s)`, `varchar(n)`).
+        `${rowOf(r)} := jsonb_populate_record(NULL::${qualified(r.table)}, to_jsonb(${QUERY_ROW}));`,
+        `${arrayOf(r)} := array_append(${arrayOf(r)}, ${rowOf(r)});`,
+      ]),
       "END LOOP;",
     ]
   })

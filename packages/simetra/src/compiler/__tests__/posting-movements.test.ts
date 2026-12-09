@@ -237,16 +237,27 @@ describe("<doc>_post_movements", () => {
     }
   })
 
-  it("колонки оболонки: реєстратор і носій скоупу — з шапки й p_id, не з рядка запиту", () => {
+  it("колонки оболонки: реєстратор і носій скоупу — з шапки й p_id, не з рядка запиту; рядок збирається за іменем", () => {
     const sql = unitOf("post_movements").sql
-    const loop = sql
-      .split("\n")
-      .filter((l) => l.trim().startsWith("FOR v_r2"))[0]!
+    const lines = sql.split("\n")
+    const at = lines.findIndex(
+      (l) => l.trim().startsWith("FOR v_q IN") && l.includes("q.period")
+    )
+    const loop = lines[at]!
     expect(loop).toContain(
-      "SELECT v_old.org_id, q.period, 'task_report', p_id, NULL::boolean, NULL::uuid, q.simetra_line, true,"
+      "SELECT v_old.org_id AS org_id, q.period AS period, 'task_report' AS recorder_type, p_id AS recorder_id,"
     )
     expect(loop).not.toContain("q.org_id")
     expect(loop).not.toContain("q.recorder")
+    expect(loop).not.toContain("NULL::")
+    // Рядок збирається за іменем колонки, не позиційним `FOR <рядок> IN SELECT`.
+    expect(sql).not.toMatch(/FOR v_r\d+ IN/)
+    const end = lines.findIndex((l, i) => i > at && l.trim() === "END LOOP;")
+    const body = lines.slice(at + 1, end)
+    expect(body.map((l) => l.trim())).toEqual([
+      "v_r2 := jsonb_populate_record(NULL::public.task_hours, to_jsonb(v_q));",
+      "v_m2 := array_append(v_m2, v_r2);",
+    ])
     // Генеровані й колонки інваріанта реєстратора — у вставку не входять.
     const insert = sql
       .split("\n")
