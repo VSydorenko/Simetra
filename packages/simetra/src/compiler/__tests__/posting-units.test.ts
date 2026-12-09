@@ -126,18 +126,33 @@ describe("buildPostingUnits: state rule of a posted header", () => {
 
   it("leaves mechanics, the author of the update and carrier copies out of the content", () => {
     // version, updated_at, updated_by_id (trackAuthor) і копії пише платформа
-    const line = bodyOf(rights, "task_report").find((l) =>
-      l.includes("OLD.id IS DISTINCT")
-    )!
-    for (const column of ["version", "updated_at", "updated_by_id"])
-      expect(line, column).not.toContain(`OLD.${column} `)
-    expect(line).toContain("OLD.created_at ")
+    for (const [table, platform] of [
+      ["task", ["version", "updated_at", "updated_by_id"]],
+      ["task_report", ["version", "updated_at"]],
+    ] as const) {
+      const columns = rights.physical.tables.find(
+        (t) => t.name === table
+      )!.columns
+      const line = bodyOf(rights, table).find((l) =>
+        l.includes("OLD.id IS DISTINCT")
+      )!
+      const copies = columns
+        .filter((c) => c.origin.copyOf !== undefined)
+        .map((c) => c.name)
+      // Колонки є в таблиці: без них перевірка нічого б не доводила
+      for (const column of platform)
+        expect(
+          columns.map((c) => c.name),
+          `${table}.${column}`
+        ).toContain(column)
+      for (const column of [...platform, ...copies])
+        expect(line, `${table}.${column}`).not.toContain(`OLD.${column} `)
+      expect(line).toContain("OLD.created_at ")
+    }
     const copies = rights.physical.tables
       .find((t) => t.name === "task_report")!
       .columns.filter((c) => c.origin.copyOf !== undefined)
-      .map((c) => c.name)
     expect(copies.length).toBeGreaterThan(0)
-    for (const copy of copies) expect(line, copy).not.toContain(`OLD.${copy} `)
   })
 
   it("without rights functions any transition of posted is refused", () => {
