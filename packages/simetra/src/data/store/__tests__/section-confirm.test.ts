@@ -355,7 +355,7 @@ describe("section-unconfirmed: the requirement of a line delta", () => {
     h.fake.setLines(TASK, key(1), "lines", [
       { ref: key(901), qty: 1, lineNumber: 1 },
     ])
-    watch(h.core.view(SECTION))
+    const w = watch(h.core.view(SECTION))
     await settle()
     const load = takeSectionRequest(h)
     const outcomes: SectionOutcome[] = []
@@ -383,6 +383,11 @@ describe("section-unconfirmed: the requirement of a line delta", () => {
     await settle()
     expect(outcomes).toEqual(["confirmed"])
     expect(requirement(h)).toBeUndefined()
+    // Читання вимоги вигляду не завантажує: збійне перше завантаження
+    // замінює завантаження цілі, що відстала від шапки (M4), і вигляд готовий.
+    h.fake.deliverAll()
+    await settle()
+    expect(w.seen.at(-1)?.status).toBe("ready")
   })
 
   it("a released section view gives up", async () => {
