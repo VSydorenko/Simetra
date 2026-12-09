@@ -5,7 +5,7 @@ import {
   COMMAND_CORE_ERRORS,
   objectTable,
 } from "simetra/model"
-import { buildMovementFunctionUnits } from "../posting-units"
+import { balanceCheckFunction, movementRegisters } from "../posting-units"
 import { isMovementQuery } from "../sql/units"
 import { loadSqlParser } from "../sql/parse"
 import { loadPlpgsqlParser } from "../sql/plpgsql"
@@ -238,26 +238,41 @@ describe("<doc>_<reg>_balance_check: тіло", () => {
 })
 
 describe("<doc>_<reg>_balance_check: носій не губиться мовчки (fail closed)", () => {
-  const build = async (strip: boolean) =>
-    buildMovementFunctionUnits({
-      catalogCommands: model.catalogCommands.map((c) => {
-        return strip ? { ...c, scopeColumn: undefined } : c
-      }),
-      rights: model.contracts.rights,
-      registers: model.contracts.registers,
-      objects: model.objects as never,
-      movementQueries: model.sqlUnits.filter(isMovementQuery),
-      physical: model.physical,
-      attributeCase: model.project.naming.attributeCase,
-      provider: model.project.database.provider,
-      module: "test",
-      units: model.sqlUnits,
-      parse: await loadSqlParser(),
-      plpgsql: await loadPlpgsqlParser(),
-    })
+  // `movementRegisters` проходить на справжньому контракті; до
+  // `balanceCheckFunction` іде контракт без `scopeColumn`.
+  const input = async () => ({
+    catalogCommands: model.catalogCommands,
+    rights: model.contracts.rights,
+    registers: model.contracts.registers,
+    objects: model.objects as never,
+    movementQueries: model.sqlUnits.filter(isMovementQuery),
+    physical: model.physical,
+    attributeCase: model.project.naming.attributeCase,
+    provider: model.project.database.provider,
+    module: "test",
+    units: model.sqlUnits,
+    parse: await loadSqlParser(),
+    plpgsql: await loadPlpgsqlParser(),
+  })
+  const call = async (strip: boolean) => {
+    const i = await input()
+    const contract = i.catalogCommands.find(
+      (c) => c.table.name === "task_report"
+    )!
+    const hours = movementRegisters(contract, i).find(
+      (r) => r.table.name === "task_hours"
+    )!
+    const rights = i.rights.find((r) => r.objectId === contract.objectId)!
+    return balanceCheckFunction(
+      strip ? { ...contract, scopeColumn: undefined } : contract,
+      rights,
+      hours,
+      i
+    )
+  }
 
   it("документ без колонки скоупу проти скоупленого регістра — внутрішня помилка, не читання без носія", async () => {
-    await expect(build(false)).resolves.toBeDefined()
-    await expect(build(true)).rejects.toThrow(/internal/)
+    expect((await call(false))?.sql).toContain("b.org_id = v_old.org_id")
+    await expect(call(true)).rejects.toThrow(/internal/)
   })
 })

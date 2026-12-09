@@ -410,7 +410,7 @@ export interface MovementFunctionsInput {
 }
 
 /** Регістр документа: обгортка запиту, таблиця рухів і значення колонок оболонки. */
-interface MovementRegister {
+export interface MovementRegister {
   wrapper: QualifiedName
   /** Ідентичність одиниці обгортки. */
   identity: string
@@ -537,7 +537,8 @@ export function buildMovementFunctionUnits(
  * §5.6) і розклад колонок таблиці рухів: що пише запит (колонки результату
  * обгортки), що оболонка, а що бере DEFAULT чи генерація бази.
  */
-function movementRegisters(
+// Експорт лише для тесту `balance_check` без проходу через `movementRegisters`.
+export function movementRegisters(
   contract: CatalogCommandContract,
   input: MovementFunctionsInput
 ): MovementRegister[] {
@@ -735,7 +736,7 @@ function materialise(registers: readonly MovementRegister[]): string[] {
  * звужені разом носієм документа й кодами зачеплених ключів цього реєстратора.
  * Регістр без `balance` чи коду ключа читання не має — `undefined`.
  */
-function balanceCheckFunction(
+export function balanceCheckFunction(
   contract: CatalogCommandContract,
   rights: RightsContract,
   r: MovementRegister,

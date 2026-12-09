@@ -223,9 +223,9 @@ export const runtimePostTargetSchema = runtimeOperationTargetSchema.extend({
 
 /**
  * Запис регістра серверного каталогу — частина К3 (спека документа §5.5):
- * читання залишку для контролю. `columns` — колонки результату `balance`
- * (логічне ім'я, фізичне, SQL-тип), `key` — фізичні колонки ключа віртуальної
- * таблиці. Решту полів додає К5b адитивно.
+ * читання залишку для контролю. `virtualTables[]` несе віртуальну таблицю
+ * `balance`: `columns` — колонки результату (логічне ім'я, фізичне, SQL-тип),
+ * `key` — фізичні колонки ключа. Решту полів додає К5b адитивно.
  */
 export const runtimeRegisterSchema = z.strictObject({
   id: z.guid(),
