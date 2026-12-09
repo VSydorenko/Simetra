@@ -498,10 +498,11 @@ describe("rights.invitation-issuer-dimension", () => {
 // Колонки `posted_at`, `posted_by_id` документа (К3, Р-К3-14) зсунули хеш моделі; їх немає в ключах `save`.
 // Інваріант реєстратора (К3, Р-К3-12): `UNIQUE (id, posted)` шапки, `recorder_posted` і `rec_<мітка>` рухів — теж.
 // Незмінність проведеного (К3, Р-К3-5): правило стану й запобіжники `TRUNCATE` — нові згенеровані одиниці.
+// Контракт проведення К3 (імена й форма `PostingContract`, задача 2.1) зсунув хеш моделі.
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "1712c04dfa5a167d8455fbd449bf9ae2b189706d661c6516d149bf3b40f55dd7"
+    "d854c24c3d743dee8faf7e58c1093afc8b3746fb7d0b5531ce9941f58aa3b238"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"
