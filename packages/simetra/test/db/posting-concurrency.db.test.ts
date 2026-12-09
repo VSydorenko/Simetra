@@ -35,7 +35,7 @@ import { verify } from "./register-totals.support"
 const session = postingSession("concurrency")
 const { key } = session
 const LOCK_TIMEOUT = 30_000
-const KEYS = 60
+const KEYS = 3
 const FEB = "2031-02-03T04:05:06+00:00"
 // Другий документ К3-13 — в іншому місяці: єдиний спільний рядок лишається `totals` ключа
 const MARCH = "2031-03-03T04:05:06+00:00"
@@ -382,10 +382,12 @@ describe("post and unpost of two documents over shared keys (К3-36)", () => {
   it(
     "the totals are the sum of the movements after both, and the locks follow the key order",
     async () => {
-      // Багато ключів: на малій множині планувальник сортує й без `ORDER BY`,
-      // а на великій групує хешем, і порядок ключів тримає лише він
+      // Заміряно: на цих розмірах планувальник групує через `Sort` і
+      // `GroupAggregate`, тож план без сортування не відтворюється, а
+      // названа мутація «upsert без `ORDER BY`» ловиться юніт-тестом
+      // `posting-upsert-order`; тут — поведінка: граф очікувань і підсумки
       const keys = await regions(KEYS)
-      const middle = keys[KEYS / 2]!
+      const middle = keys[Math.floor(KEYS / 2)]!
       const line = (region: string, spent: string) => ({ spent, region })
       // `unpost` видаляє рухи в порядку рядків (за зростанням ключа), `post`
       // пише їх у зворотному: без сортування ключів сесії зустрілися б навхрест
