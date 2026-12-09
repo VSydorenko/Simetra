@@ -646,7 +646,7 @@ describe("ctx.balances decodes with the card projection (Also of 3.3)", () => {
     expect(refusal).toEqual({ code: "command.invalid" })
   })
 
-  it("every column type comes back without loss: boolean, UTC DateTime, pair, big integer, numeric with scale, integer", async () => {
+  it("every column type comes back without loss: boolean, UTC DateTime, pair, big integer, numeric with scale, integer measure", async () => {
     const x = await region()
     const id = randomUUID()
     const at = "2031-02-03T04:05:06.123456Z"
@@ -676,7 +676,8 @@ describe("ctx.balances decodes with the card projection (Also of 3.3)", () => {
           place: { type: "Catalog.Region", id: x },
           big: BIG,
           rate: "1.5000",
-          count: 7,
+          // Міра — сума: `balance` віддає її як `bigint`
+          count: 7n,
           money: "1.2300",
         },
       ],
