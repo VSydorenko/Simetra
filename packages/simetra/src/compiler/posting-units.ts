@@ -409,7 +409,7 @@ interface MovementRegister {
   identity: string
   table: ObjectTable
   index: number
-  register: RegisterContract | undefined
+  register: RegisterContract
   /** Колонки вставки: у порядку таблиці, без генерованих. */
   insert: string[]
   /** Значення колонок таблиці за її порядком — вибірка циклу матеріалізації. */
@@ -483,10 +483,10 @@ export function buildMovementFunctionUnits(
             contract.table,
             ...registers.flatMap((r) => [
               r.table,
-              ...(r.register?.turnoversMonth === undefined
+              ...(r.register.turnoversMonth === undefined
                 ? []
                 : [r.register.turnoversMonth.table]),
-              ...(r.register?.totals === undefined ? [] : [r.register.totals]),
+              ...(r.register.totals === undefined ? [] : [r.register.totals]),
             ]),
           ].map((t): CreationNode => ({ type: "table", ...tableName(t) })),
         ].map((node) => [JSON.stringify(node), node])
@@ -579,7 +579,9 @@ function movementRegisters(
       identity: u.identity,
       table,
       index,
-      register: input.registers.find((r) => r.registerId === u.registerId),
+      register: must(
+        input.registers.find((r) => r.registerId === u.registerId)
+      ),
       insert,
       values,
       result: result.map((c) => c.name),
@@ -604,13 +606,11 @@ function movementFunction(
   const label = sqlLiteral(contract.kindLabel)
   const slots = post
     ? registers.map((r) =>
-        r.register === undefined
-          ? undefined
-          : registerSlot(r.register, input.physical, input.attributeCase, {
-              array: arrayOf(r),
-              recorderType: label,
-              recorderId: "p_id",
-            })
+        registerSlot(r.register, input.physical, input.attributeCase, {
+          array: arrayOf(r),
+          recorderType: label,
+          recorderId: "p_id",
+        })
       )
     : []
   const statements = [

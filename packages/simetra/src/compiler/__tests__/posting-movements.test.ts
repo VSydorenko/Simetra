@@ -285,10 +285,11 @@ describe("<doc>_post_movements", () => {
         tree(sql.replace(/;$/, "").replace(" INTO v_slot FROM up", " FROM up"))
       )
     )
-    expect(
-      model.contracts.registers.find((r) => r.movements.name === "report_note")
-        ?.turnoversMonth
-    ).toBeUndefined()
+    const note = model.contracts.registers.find(
+      (r) => r.movements.name === "report_note"
+    )
+    expect(note, "контракт report_note").toBeDefined()
+    expect(note!.turnoversMonth).toBeUndefined()
   })
 
   it("слот: наявні рухи беруться лише цього реєстратора й p_id, нові — з масиву запиту, знак нульовий", () => {
