@@ -6,7 +6,7 @@ import {
   SIGNAL_MERGE_MODE,
   SIGNAL_MODE_SETTING,
 } from "simetra/model"
-import { isSignalObject } from "../access-units"
+import { isSignalObject, registerChannelAccess } from "../access-units"
 import { SIGNAL_FUNCTIONS } from "../signal/names"
 import { loadSqlParser } from "../sql/parse"
 import { loadPlpgsqlParser } from "../sql/plpgsql"
@@ -32,6 +32,7 @@ import { bodyShape, loadShapeParsers, tree } from "./fixtures/sql-shape"
 
 const USERS_ID = uuid(6003)
 const ORGANIZATION_ID = uuid(6002)
+const TASK_HOURS_ID = uuid(6530)
 const COMMAND = PLATFORM_ROLES.command
 
 let model: CompiledModel
@@ -109,17 +110,59 @@ describe("signal authorization units", () => {
     )
   })
 
-  it("has a branch for every signal object and none for Users", () => {
+  it("has a branch for every signal object and every register with a channel, none for Users", () => {
     const ids = [...branches().keys()]
     expect(ids).toContain(TASK_ID)
     expect(ids).toContain(ANNOUNCEMENT_ID)
     expect(ids).toContain(ORGANIZATION_ID)
+    expect(ids).toContain(TASK_HOURS_ID)
     expect(ids).not.toContain(USERS_ID)
-    // Одне рішення для оракула й каталогу рантайму (спека П4-B §8.3).
-    const signal = [...new Set(model.contracts.access.map((a) => a.objectId))]
-      .filter((id) => isSignalObject(model, id))
-      .sort()
+    // Регістр — окрема гілка (Р-К5b-11), не сигнальний об'єкт: ключ рухів не
+    // одна колонка `uuid`.
+    expect(isSignalObject(model, TASK_HOURS_ID)).toBe(false)
+    // Одне рішення для оракула й каталогу рантайму (спека П4-B §8.3); для
+    // регістра — той самий факт, що й виклик у функціях рухів.
+    const signal = [
+      ...[...new Set(model.contracts.access.map((a) => a.objectId))].filter(
+        (id) => isSignalObject(model, id)
+      ),
+      ...model.contracts.registers
+        .filter((r) => registerChannelAccess(model.contracts.access, r))
+        .map((r) => r.registerId),
+    ].sort()
     expect(ids).toEqual(signal)
+  })
+
+  it("a register channel: the kind and tenant of the movements table, a row-free read right of the register with a dimension (Р-К5b-11, -16)", () => {
+    const scope =
+      "v_scope = ANY (ARRAY(SELECT public.org_member_member_scopes()))"
+    const read = (fn: string, extra = "") =>
+      `v_scope = ANY (ARRAY(SELECT simetra.${fn}('read', 'task_hours'${extra})))`
+    expect(branches().get(TASK_HOURS_ID)).toBe(
+      `v_kind = '${ORG_KIND_ID}'::uuid AND CASE WHEN p_send THEN ${scope} ELSE ${scope} AND (${read("rights_any")} OR ${read("rights_dim", ", '00000000-0000-4000-8000-000000006060'::uuid")}) END`
+    )
+  })
+
+  it("the shape rule refuses a register channel before the invalidate branch and keeps it out of the key (Р-К5b-11)", () => {
+    const lines = functionSql(SIGNAL_FUNCTIONS.payloadAllowed.name).split("\n")
+    const parsed = lines.findIndex((l) =>
+      l.startsWith("  v_parts := regexp_match(p_payload ->> 'channel', ")
+    )
+    const refusal = lines.indexOf(
+      `  IF v_parts[3]::uuid IN ('${TASK_HOURS_ID}'::uuid) THEN`
+    )
+    expect(lines.slice(refusal, refusal + 3)).toEqual([
+      `  IF v_parts[3]::uuid IN ('${TASK_HOURS_ID}'::uuid) THEN`,
+      "    RETURN false;",
+      "  END IF;",
+    ])
+    expect(parsed).toBe(refusal - 1)
+    expect(refusal).toBeLessThan(
+      lines.indexOf("  IF (v_data ->> 'op') = 'invalidate' THEN")
+    )
+    expect(lines.find((l) => l.startsWith("  v_key := CASE"))).not.toContain(
+      TASK_HOURS_ID
+    )
   })
 
   it("subscribes to a scoped object by the scope and a row-free read right, without the container (invariant 8)", () => {

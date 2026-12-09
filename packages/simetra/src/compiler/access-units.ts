@@ -32,6 +32,7 @@ import {
   type AccessContract,
   type Contracts,
   type QualifiedName,
+  type RegisterContract,
   type RightsContract,
 } from "./contracts"
 import { compareStrings } from "./diagnostics"
@@ -618,6 +619,33 @@ export function isSignalObject(
       contract,
       hasVisibleUsers(model.contracts, model.project.database.provider)
     )
+  )
+}
+
+/**
+ * The access contract of a register's movements table when the register
+ * takes a change channel (P4-C registers spec §5.3): the movements table has
+ * an access contract and every virtual table of the register has a key —
+ * a register with slices has none. The one entry for the channel oracle and
+ * the signal of the movement functions.
+ */
+export function registerChannelAccess(
+  access: readonly AccessContract[],
+  register: RegisterContract
+): AccessContract | undefined {
+  // Канал регістра — для того самого запису, що читається з каталогу
+  // (Р-К5b-5): лише віртуальні таблиці з ключем, тож зрізи сюди не входять.
+  const { virtualTables } = register
+  if (
+    virtualTables.length === 0 ||
+    virtualTables.some((t) => t.key === undefined)
+  )
+    return undefined
+  return access.find(
+    (a) =>
+      a.objectId === register.registerId &&
+      a.table.schema === register.movements.schema &&
+      a.table.name === register.movements.name
   )
 }
 

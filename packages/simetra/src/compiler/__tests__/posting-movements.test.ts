@@ -6,12 +6,19 @@ import { registerSlot } from "../totals-units"
 import { executeGrants } from "../sql/execute-grants"
 import { hasEmptySearchPath } from "../sql/closed-forms"
 import {
+  ORG_KIND_ID,
   commandCoreLayer,
   compileRights,
   policyDomain,
   writeRoles,
 } from "./fixtures/rights"
-import { postingK3Layer } from "./fixtures/posting-k3"
+import {
+  CREW_KIND_ID,
+  CREW_STOCK_ID,
+  crewStockLayer,
+  postingK3Layer,
+} from "./fixtures/posting-k3"
+import { uuid } from "./helpers"
 import {
   bodyShape,
   loadShapeParsers,
@@ -387,5 +394,127 @@ describe("<doc>_unpost_movements", () => {
     expect(withNode(s, "InsertStmt")).toEqual([])
     expect(s.some((x) => x.type === "fors")).toBe(false)
     expect(s.filter((x) => x.target?.variable === "v_slot")).toEqual([])
+  })
+})
+
+// К5b (Р-К5b-9, -11): `invalidate` регістра з каналом — у тій самій функції
+// рухів, після його `DELETE` і `INSERT`, за числом змінених рядків.
+const HOURS_ID = uuid(6530)
+const TURNOVER_ID = uuid(9820)
+const NOTE_ID = uuid(9830)
+const invalidate = (register: string, kind: string, scope: string) =>
+  `PERFORM simetra.signal_invalidate('${register}'::uuid, '${kind}'::uuid, ${scope});`
+/** Оператори тіла від першого `DELETE` до кінця функції, без відступів. */
+const tailOf = (sql: string) => {
+  const lines = sql.split("\n").map((l) => l.trim())
+  const from = lines.findIndex((l) => l.startsWith("DELETE FROM "))
+  return lines.slice(from, lines.indexOf("END", from))
+}
+const oracleBranches = (m: CompiledModel) =>
+  [
+    ...m.sqlUnits
+      .find((u) =>
+        u.identity.startsWith("function:simetra.signal_topic_allowed(")
+      )!
+      .sql.matchAll(/^ {4}WHEN '([0-9a-f-]+)'::uuid THEN /gm),
+  ].map(([, id]) => id!)
+
+describe("функції рухів: invalidate регістра (К5b)", () => {
+  it("post: лічильник після DELETE і INSERT кожного регістра з каналом, далі invalidate за ненульовим", () => {
+    expect(tailOf(unitOf("post_movements").sql)).toEqual([
+      `${del("report_note")};`,
+      `${del("task_hours")};`,
+      "GET DIAGNOSTICS v_c2 = ROW_COUNT;",
+      `${del("task_turnover")};`,
+      "GET DIAGNOSTICS v_c3 = ROW_COUNT;",
+      expect.stringMatching(/^INSERT INTO public\.report_note \(/),
+      expect.stringMatching(/^INSERT INTO public\.task_hours \(/),
+      "GET DIAGNOSTICS v_rows = ROW_COUNT;",
+      "v_c2 := v_c2 + v_rows;",
+      expect.stringMatching(/^INSERT INTO public\.task_turnover \(/),
+      "GET DIAGNOSTICS v_rows = ROW_COUNT;",
+      "v_c3 := v_c3 + v_rows;",
+      "IF v_c2 > 0 THEN",
+      invalidate(HOURS_ID, ORG_KIND_ID, "v_old.org_id"),
+      "END IF;",
+      "IF v_c3 > 0 THEN",
+      invalidate(TURNOVER_ID, ORG_KIND_ID, "v_old.org_id"),
+      "END IF;",
+    ])
+  })
+
+  it("unpost: лічильник після DELETE, invalidate за ненульовим", () => {
+    expect(tailOf(unitOf("unpost_movements").sql)).toEqual([
+      `${del("report_note")};`,
+      `${del("task_hours")};`,
+      "GET DIAGNOSTICS v_c2 = ROW_COUNT;",
+      `${del("task_turnover")};`,
+      "GET DIAGNOSTICS v_c3 = ROW_COUNT;",
+      "IF v_c2 > 0 THEN",
+      invalidate(HOURS_ID, ORG_KIND_ID, "v_old.org_id"),
+      "END IF;",
+      "IF v_c3 > 0 THEN",
+      invalidate(TURNOVER_ID, ORG_KIND_ID, "v_old.org_id"),
+      "END IF;",
+    ])
+  })
+
+  it("виклик — рівно для регістрів із гілкою в оракулі: регістр відомостей зі зрізами — без обох", () => {
+    const branches = oracleBranches(model)
+    expect(branches).toEqual(expect.arrayContaining([HOURS_ID, TURNOVER_ID]))
+    expect(branches).not.toContain(NOTE_ID)
+    for (const name of ["post_movements", "unpost_movements"]) {
+      const called = [
+        ...unitOf(name).sql.matchAll(/signal_invalidate\('([0-9a-f-]+)'/g),
+      ].map(([, id]) => id)
+      expect(called).toEqual([HOURS_ID, TURNOVER_ID])
+    }
+  })
+
+  it.each(["post_movements", "unpost_movements"])(
+    "<doc>_%s має ребро requires до signal_invalidate",
+    (name) => {
+      expect(unitOf(name).requires).toContainEqual({
+        type: "unit",
+        identity: "function:simetra.signal_invalidate(uuid,uuid,uuid)",
+      })
+    }
+  )
+})
+
+describe("документ-корінь свого виду скоупу — реєстратор (Р-К5b-10)", () => {
+  let root: CompiledModel
+  beforeAll(async () => {
+    const { model: compiled, diagnostics } = await compileRights(
+      policyDomain(
+        writeRoles(),
+        commandCoreLayer(),
+        postingK3Layer(),
+        crewStockLayer()
+      )
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    root = compiled!
+  })
+  const sqlOf = (identity: string) =>
+    root.sqlUnits.find((u) => u.identity === identity)!.sql
+
+  it("носій рухів, звуження balance_check і скоуп invalidate — id документа", () => {
+    const post = sqlOf("function:public.crew_post_movements(uuid)")
+    expect(post).toContain("FOR v_q IN SELECT v_old.id AS crew_id, ")
+    expect(tailOf(post).slice(-3)).toEqual([
+      "IF v_c1 > 0 THEN",
+      invalidate(CREW_STOCK_ID, CREW_KIND_ID, "v_old.id"),
+      "END IF;",
+    ])
+    expect(
+      tailOf(sqlOf("function:public.crew_unpost_movements(uuid)")).slice(-2)
+    ).toEqual([invalidate(CREW_STOCK_ID, CREW_KIND_ID, "v_old.id"), "END IF;"])
+    expect(
+      sqlOf(
+        "function:public.crew_crew_stock_balance_check(uuid,text,timestamptz)"
+      )
+    ).toContain("WHERE b.crew_id = v_old.id AND ")
+    expect(oracleBranches(root)).toContain(CREW_STOCK_ID)
   })
 })
