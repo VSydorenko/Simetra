@@ -1,0 +1,640 @@
+import { randomUUID } from "node:crypto"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import {
+  COMMAND_SETTING,
+  type BalanceRow,
+  type CommandContext,
+  type MetadataRef,
+  type ObjectModule,
+  type Operation,
+  type PostingContext,
+} from "simetra/model"
+import { fromPgPool, type CommandDatabase } from "simetra/server"
+import {
+  commandRefusal,
+  recordingDatabase,
+  sessionOf,
+  type RecordedStatement,
+} from "./support/db"
+import { heldLogin, objectOf, runtime } from "./tenant-creation.support"
+import {
+  BIG,
+  ENTRY,
+  LEDGER,
+  heldPostingTarget,
+  type PostingTarget,
+} from "./posting-runtime.support"
+
+/**
+ * Рантайм проведення наскрізь через справжній T3 (К3 частина В, спека
+ * документа §5.3, §5.5, §5.11): пакети з версією від попередньої операції,
+ * події `posting`/`undoPosting` із читанням для контролю й відмовою
+ * `shortage`, рання відмова повторного відкриття й `23503` на `COMMIT`. DB,
+ * бо вердикт виносять замки, права, відкладений FK і база. Модель
+ * фікстури К3 розгорнуто й закомічено один раз; кожен кейс бере власний
+ * `Region`, тож залишки різних кейсів не змішуються. «Продаж» — звіт з
+ * від'ємною сумою: рух регістра `TaskHours` завжди прихід.
+ */
+
+const REPORT: MetadataRef = { kind: "Document", name: "TaskReport" }
+const HOURS = { kind: "AccumulationRegister", name: "TaskHours" } as const
+
+const target = heldPostingTarget()
+let url = ""
+const login = heldLogin(() => url, "posting_runtime", false)
+let env: PostingTarget & Awaited<ReturnType<typeof login.open>>
+
+beforeAll(async () => {
+  const opened = await target.open()
+  url = opened.url
+  env = { ...opened, ...(await login.open()) }
+}, 120_000)
+// Роль входу — раніше за ціль: її прибирання відкликає `CONNECT` на базі цілі
+afterAll(async () => {
+  try {
+    await login.close()
+  } finally {
+    await target.close()
+  }
+}, 60_000)
+
+type Modules = Record<string, ObjectModule<object>>
+const rt = (modules: Modules = {}, database?: CommandDatabase) =>
+  runtime(env, database ?? fromPgPool(env.direct), { objectModules: modules })
+const report = () => objectOf(env, REPORT)
+const as = (name: "w" | "c") => sessionOf(env.users[name]!)
+const versionOf = (row: Record<string, unknown>) =>
+  row[report().versionName] as number
+const lineKey = () =>
+  report().tabularSections.find((s) => s.name === "lines")!.keyName
+
+interface Line {
+  id: string
+  spent: string
+  region: string | null
+}
+interface Doc {
+  id: string
+  version: number
+  lines: Line[]
+}
+
+async function region(): Promise<string> {
+  const id = randomUUID()
+  await env.owner.query(
+    "INSERT INTO public.region (id, org_id) VALUES ($1, $2)",
+    [id, env.org]
+  )
+  return id
+}
+const line = (spent: string, region: string | null): Line => ({
+  id: randomUUID(),
+  spent,
+  region,
+})
+const wire = (lines: readonly Line[]) =>
+  lines.map((l) => ({ [lineKey()]: l.id, spent: l.spent, region: l.region }))
+const createOp = (id: string, lines: readonly Line[]): Operation =>
+  ({
+    action: "create",
+    object: REPORT,
+    id,
+    values: { org: env.org, date: new Date().toISOString() },
+    tabularSections: { lines: wire(lines) },
+  }) as Operation
+const updateOp = (
+  d: Pick<Doc, "id">,
+  lines: readonly Line[],
+  expectedVersion?: number
+): Operation =>
+  ({
+    action: "update",
+    object: REPORT,
+    id: d.id,
+    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+    tabularSections: { lines: wire(lines) },
+  }) as Operation
+const op = (
+  action: "post" | "unpost",
+  d: Pick<Doc, "id">,
+  expectedVersion?: number
+): Operation =>
+  ({
+    action,
+    object: REPORT,
+    id: d.id,
+    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+  }) as Operation
+
+/** Лічильники й залишки, які бачать події (за замовчуванням — з відмовою на мінус). */
+function spy() {
+  const calls = { posting: 0, undoPosting: 0 }
+  const seen: BalanceRow[][] = []
+  const guard = async (ctx: PostingContext) => {
+    const rows = await ctx.balances("TaskHours", { at: "current" })
+    seen.push(rows)
+    const bad = rows.find((r) => Number(r.hours) < 0)
+    if (bad !== undefined)
+      ctx.reject("shortage", {
+        shortage: {
+          register: HOURS,
+          resource: "hours",
+          key: { region: bad.region },
+        },
+      })
+  }
+  const modules: Modules = {
+    "Document.TaskReport": {
+      posting: async ({ ctx }) => {
+        calls.posting++
+        await guard(ctx)
+      },
+      undoPosting: async ({ ctx }) => {
+        calls.undoPosting++
+        await guard(ctx)
+      },
+    },
+  }
+  return { calls, seen, modules }
+}
+
+/** Чернетка звіту від імені `w` без подій. */
+async function draft(lines: readonly Line[]): Promise<Doc> {
+  const id = randomUUID()
+  const done = await (await rt()).run(as("w"), createOp(id, lines))
+  return { id, version: versionOf(done.rows[0]!), lines: [...lines] }
+}
+
+/** Проведений звіт: чернетка й `post` від імені `w`, події з відмовою на мінус. */
+async function posted(lines: readonly Line[]): Promise<Doc> {
+  const d = await draft(lines)
+  const done = await (
+    await rt(spy().modules)
+  ).run(as("w"), op("post", d, d.version))
+  return { ...d, version: versionOf(done.rows[0]!) }
+}
+
+const stateOf = async (id: string) => ({
+  header: (
+    await env.owner.query(
+      "SELECT posted, deletion_mark FROM public.task_report WHERE id = $1",
+      [id]
+    )
+  ).rows[0],
+  lines: (
+    await env.owner.query(
+      "SELECT id, spent::text AS spent, region_id FROM public.task_report_lines WHERE parent_id = $1 ORDER BY line_number",
+      [id]
+    )
+  ).rows,
+  movements: (
+    await env.owner.query(
+      "SELECT region_id, hours::text AS hours FROM public.task_hours WHERE recorder_id = $1 ORDER BY line_number",
+      [id]
+    )
+  ).rows,
+})
+const sumOf = async (table: string, region: string) =>
+  (
+    await env.owner.query<{ s: string }>(
+      `SELECT coalesce(sum(hours), 0)::text AS s FROM public.${table} WHERE region_id = $1`,
+      [region]
+    )
+  ).rows[0]!.s
+
+/** Прихід 10 і продаж 8 на одному ключі `x`: залишок 2. */
+async function receiptAndSale() {
+  const x = await region()
+  const receipt = await posted([line("10", x)])
+  const sale = await posted([line("-8", x)])
+  return { x, receipt, sale }
+}
+
+describe("a batch of the document carries the version (К3-20, К3-21, К3-22, К3-34)", () => {
+  it("К3-34 and К3-42: [create, post] without a version; posting reads its own uncommitted movements", async () => {
+    const x = await region()
+    const l = line("10", x)
+    const id = randomUUID()
+    const { seen, modules } = spy()
+    const outside: number[] = []
+    const commands = await rt({
+      "Document.TaskReport": {
+        posting: async (args) => {
+          await modules["Document.TaskReport"]!.posting!(args)
+          // Інше з'єднання власника рухів ще не бачить: вони незакомічені
+          outside.push(
+            (
+              await env.owner.query<{ n: number }>(
+                "SELECT count(*)::int AS n FROM public.task_hours WHERE recorder_id = $1",
+                [id]
+              )
+            ).rows[0]!.n
+          )
+        },
+      },
+    })
+    await commands.run(as("w"), [createOp(id, [l]), op("post", { id })])
+    expect(outside).toEqual([0])
+    expect(seen[0]).toEqual([
+      expect.objectContaining({ region: x, hours: "10.00" }),
+    ])
+    expect((await stateOf(id)).movements).toEqual([
+      { region_id: x, hours: "10.00" },
+    ])
+  })
+
+  it("К3-20: [update, post] of a posted document passes the version on, a foreign change in between is a conflict, a price change of a spent receipt is not a refusal", async () => {
+    const { x, receipt } = await receiptAndSale()
+    const { calls, modules } = spy()
+    const commands = await rt(modules)
+    const spent = receipt.lines[0]!
+    // Версію `post` бере з результату `update`: власної в нього немає
+    const done = await commands.run(as("c"), [
+      updateOp(receipt, [{ ...spent, spent: "12" }], receipt.version),
+      op("post", receipt),
+    ])
+    // Прихід 12, продаж 8: ціна змінилась, хоч з приходу вже витрачено,
+    // і `undoPosting` при повторному відкритті не викликається
+    expect(calls).toEqual({ posting: 1, undoPosting: 0 })
+    expect((await stateOf(receipt.id)).header).toMatchObject({ posted: true })
+    expect(await sumOf("task_hours", x)).toBe("4.00")
+    expect(versionOf(done.rows.at(-1)!)).toBeGreaterThan(receipt.version)
+
+    // Читач бачив `receipt.version`, чужа правка його вже змінила
+    expect(
+      await commandRefusal(
+        commands.run(as("c"), [
+          updateOp(receipt, [spent], receipt.version),
+          op("post", receipt),
+        ])
+      )
+    ).toMatchObject({ code: "command.conflict" })
+    expect(await sumOf("task_hours", x)).toBe("4.00")
+  })
+
+  it("К3-21: [update, post] with an array that skips a row read on the client's version is tabular-rows-missing, the row stays", async () => {
+    const x = await region()
+    const d = await posted([line("1", x), line("2", x)])
+    const refusal = await commandRefusal(
+      (await rt()).run(as("c"), [
+        updateOp(d, [d.lines[0]!], d.version),
+        op("post", d),
+      ])
+    )
+    expect(refusal).toMatchObject({
+      code: "command.invalid",
+      reason: "tabular-rows-missing",
+    })
+    const state = await stateOf(d.id)
+    expect(state.lines.map((r) => r.id)).toEqual(d.lines.map((l) => l.id))
+    expect(state.header).toMatchObject({ posted: true })
+  })
+
+  it("К3-22: a second update without a version is judged on the effective version: tabular-rows-missing", async () => {
+    const d = await draft([line("1", null)])
+    const added = line("2", null)
+    const refusal = await commandRefusal(
+      (await rt()).run(as("w"), [
+        updateOp(d, [d.lines[0]!, added], d.version),
+        updateOp(d, [d.lines[0]!]),
+      ])
+    )
+    expect(refusal).toMatchObject({
+      code: "command.invalid",
+      reason: "tabular-rows-missing",
+    })
+    expect((await stateOf(d.id)).lines.map((r) => r.id)).toEqual([
+      d.lines[0]!.id,
+    ])
+  })
+})
+
+describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-23)", () => {
+  const shortage = (x: string) => ({
+    code: "command.rejected",
+    reason: "shortage",
+    shortage: { register: HOURS, resource: "hours", key: { region: x } },
+  })
+
+  it("К3-15: a repost that dropped the receipt of a key is refused on that key, the transaction rolled back", async () => {
+    const { x, receipt } = await receiptAndSale()
+    const y = await region()
+    const { modules } = spy()
+    const refusal = await commandRefusal(
+      (await rt(modules)).run(as("c"), [
+        updateOp(
+          receipt,
+          [{ ...receipt.lines[0]!, region: y }],
+          receipt.version
+        ),
+        op("post", receipt),
+      ])
+    )
+    expect(refusal).toMatchObject(shortage(x))
+    expect(await stateOf(receipt.id)).toMatchObject({
+      header: { posted: true },
+      movements: [{ region_id: x, hours: "10.00" }],
+    })
+    expect(await sumOf("task_hours", x)).toBe("2.00")
+    expect(await sumOf("task_hours", y)).toBe("0")
+  })
+
+  it("К3-16: an unpost of a spent receipt is refused by undoPosting, the document stays posted", async () => {
+    const { x, receipt, sale } = await receiptAndSale()
+    const { calls, modules } = spy()
+    const commands = await rt(modules)
+    expect(
+      await commandRefusal(
+        commands.run(as("c"), op("unpost", receipt, receipt.version))
+      )
+    ).toMatchObject(shortage(x))
+    expect(calls.undoPosting).toBe(1)
+    expect((await stateOf(receipt.id)).header).toMatchObject({ posted: true })
+    expect(await sumOf("task_hours", x)).toBe("2.00")
+    // Контроль: після скасування продажу прихід скасовується
+    await commands.run(as("c"), op("unpost", sale, sale.version))
+    await commands.run(as("c"), op("unpost", receipt, receipt.version))
+    expect(await sumOf("task_hours", x)).toBe("0")
+  })
+
+  it("К3-23: the reopen keeps the movements, posting sees the keys of the old and the new movements", async () => {
+    const x = await region()
+    const y = await region()
+    const d = await posted([line("10", x)])
+    // Другий прихід на ключі `x`: після повторного проведення `d` на `y` його
+    // залишок не нульовий, тож рядок ключа `x` у читанні є лише тоді, коли
+    // ключ старих рухів `d` записано
+    await posted([line("3", x)])
+    const { seen, modules } = spy()
+    await (
+      await rt(modules)
+    ).run(as("c"), [
+      updateOp(d, [{ ...d.lines[0]!, region: y }], d.version),
+      op("post", d),
+    ])
+    expect(
+      Object.fromEntries(seen[0]!.map((r) => [r.region, r.hours]))
+    ).toEqual({ [x]: "3.00", [y]: "10.00" })
+    expect((await stateOf(d.id)).movements).toEqual([
+      { region_id: y, hours: "10.00" },
+    ])
+  })
+})
+
+describe("unpost with markDeletion and the guard of a posted document (К3-12, К3-18, К3-35)", () => {
+  it("К3-18: [unpost, markDeletion] deletes the movements, lowers the totals, runs undoPosting once; markDeletion alone of a posted document is posted", async () => {
+    const x = await region()
+    const d = await posted([line("5", x)])
+    expect(await sumOf("task_hours_totals", x)).toBe("5.00")
+    const { calls, modules } = spy()
+    const commands = await rt(modules)
+    expect(
+      await commandRefusal(
+        commands.run(as("c"), {
+          action: "markDeletion",
+          object: REPORT,
+          id: d.id,
+          expectedVersion: d.version,
+          mark: true,
+        } as Operation)
+      )
+    ).toMatchObject({ code: "command.invalid", reason: "posted" })
+    expect((await stateOf(d.id)).movements).toHaveLength(1)
+
+    await commands.run(as("c"), [
+      op("unpost", d, d.version),
+      {
+        action: "markDeletion",
+        object: REPORT,
+        id: d.id,
+        mark: true,
+      } as Operation,
+    ])
+    expect(calls.undoPosting).toBe(1)
+    expect(await stateOf(d.id)).toMatchObject({
+      header: { posted: false, deletion_mark: true },
+      movements: [],
+    })
+    expect(await sumOf("task_hours_totals", x)).toBe("0")
+  })
+
+  it("К3-12: a ctx.run in posting that changes its own document is refused, the movements roll back with it", async () => {
+    const x = await region()
+    const d = await draft([line("3", x)])
+    const rec = recordingDatabase(fromPgPool(env.direct))
+    const refusal = await commandRefusal(
+      (
+        await rt(
+          {
+            "Document.TaskReport": {
+              posting: async ({ ctx, row }) => {
+                await ctx.run({
+                  action: "update",
+                  object: REPORT,
+                  id: ctx.id,
+                  expectedVersion: versionOf(row as Record<string, unknown>),
+                  values: { text: "edited" },
+                })
+              },
+            },
+          },
+          rec.database
+        )
+      ).run(as("w"), op("post", d, d.version))
+    )
+    // Рання відмова T3 (спека §5.9 для цього кейсу називає `posted`; код дає
+    // `reopen-without-post`, див. звіт) до повторного відкриття
+    expect(refusal).toMatchObject({
+      code: "command.invalid",
+      reason: "reopen-without-post",
+    })
+    const reopen = report().operations!.unpost!.reopen!.function.name
+    expect(rec.statements.some((s) => s.text.includes(reopen))).toBe(false)
+    expect(await stateOf(d.id)).toMatchObject({
+      header: { posted: false },
+      movements: [],
+    })
+  })
+
+  it("К3-35: a user with update but without unpost is forbidden on a posted document and succeeds on a draft", async () => {
+    const x = await region()
+    const d = await posted([line("1", x)])
+    const commands = await rt()
+    expect(
+      await commandRefusal(
+        commands.run(as("w"), [
+          updateOp(d, [{ ...d.lines[0]!, spent: "2" }], d.version),
+          op("post", d),
+        ])
+      )
+    ).toMatchObject({ code: "command.forbidden" })
+    expect((await stateOf(d.id)).lines).toMatchObject([{ spent: "1.0000" }])
+    const e = await draft([line("1", x)])
+    await commands.run(
+      as("w"),
+      updateOp(e, [{ ...e.lines[0]!, spent: "2" }], e.version)
+    )
+    expect((await stateOf(e.id)).lines).toMatchObject([{ spent: "2.0000" }])
+  })
+})
+
+describe("the reopen without post (К3-24)", () => {
+  /**
+   * Порт, що перед `COMMIT` пакета шле на тому самому з'єднанні контекст і
+   * ядро повторного відкриття: так обходиться рання відмова T3, як прямий
+   * виклик ядер під `simetra_command`.
+   */
+  function reopeningBeforeCommit(
+    inner: CommandDatabase,
+    id: string
+  ): CommandDatabase {
+    const reopen = report().operations!.unpost!.reopen!
+    const context: CommandContext = {
+      action: reopen.context,
+      object: report().kindLabel,
+      root: id,
+    }
+    return {
+      async connect() {
+        const client = await inner.connect()
+        // Проба рантайму при старті теж кінчається `COMMIT`: чіпаємо лише
+        // транзакцію команди
+        let command = false
+        return {
+          async query(text, params) {
+            if (text === "BEGIN ISOLATION LEVEL READ COMMITTED") command = true
+            if (text === "COMMIT" && command) {
+              await client.query(
+                `SELECT pg_catalog.set_config('${COMMAND_SETTING}', $1, true)`,
+                [JSON.stringify(context)]
+              )
+              const current = await client.query(
+                `SELECT ${report().versionColumn}::text AS v FROM ${report().table.schema}.${report().table.name} WHERE ${report().key} = $1::uuid`,
+                [id]
+              )
+              await client.query(
+                `SELECT "${reopen.function.schema}"."${reopen.function.name}"($1::uuid, $2::bigint)`,
+                [id, String(current.rows[0]!.v)]
+              )
+            }
+            return client.query(text, params)
+          },
+          release: (destroy) => client.release(destroy),
+        }
+      },
+    }
+  }
+  const failed = (statements: RecordedStatement[]) =>
+    statements.find((s) => s.failed !== undefined)
+
+  it("an early refusal: [update] of a posted document never reaches the reopen call", async () => {
+    const x = await region()
+    const d = await posted([line("1", x)])
+    const rec = recordingDatabase(fromPgPool(env.direct))
+    const refusal = await commandRefusal(
+      (await rt({}, rec.database)).run(
+        as("c"),
+        updateOp(d, [d.lines[0]!], d.version)
+      )
+    )
+    expect(refusal).toEqual({
+      code: "command.invalid",
+      reason: "reopen-without-post",
+      object: REPORT,
+    })
+    const reopen = report().operations!.unpost!.reopen!.function.name
+    expect(rec.statements.some((s) => s.text.includes(reopen))).toBe(false)
+    // Відмова — відкат після замка, без ядра повторного відкриття
+    expect(rec.statements.at(-1)!.text).toBe("ROLLBACK")
+  })
+
+  it("the deferred FK at COMMIT: a reopen with no post after it is mapped by T3 to reopen-without-post, the transaction rolled back", async () => {
+    const x = await region()
+    const d = await posted([line("1", x)])
+    const rec = recordingDatabase(fromPgPool(env.direct))
+    const commands = await rt({}, reopeningBeforeCommit(rec.database, d.id))
+    const refusal = await commandRefusal(
+      commands.run(as("c"), [
+        updateOp(d, [d.lines[0]!], d.version),
+        op("post", d),
+      ])
+    )
+    expect(refusal).toEqual({
+      code: "command.invalid",
+      reason: "reopen-without-post",
+      object: REPORT,
+    })
+    // Відмовляє саме `COMMIT`: негайний FK відмовив би на ядрі повторного відкриття
+    expect(failed(rec.statements)).toMatchObject({
+      text: "COMMIT",
+      failed: { code: "23503" },
+    })
+    expect(await stateOf(d.id)).toMatchObject({
+      header: { posted: true },
+      movements: [{ region_id: x, hours: "1.00" }],
+    })
+    // Контроль: без втручання той самий пакет проходить
+    await (
+      await rt()
+    ).run(as("c"), [updateOp(d, [d.lines[0]!], d.version), op("post", d)])
+  })
+})
+
+describe("ctx.balances decodes with the card projection (Also of 3.3)", () => {
+  it("a wrong kind of the register is command.invalid", async () => {
+    const x = await region()
+    const d = await draft([line("1", x)])
+    const refusal = await commandRefusal(
+      (
+        await rt({
+          "Document.TaskReport": {
+            posting: async ({ ctx }) => {
+              await ctx.balances({
+                kind: "InformationRegister",
+                name: "TaskHours",
+              })
+            },
+          },
+        })
+      ).run(as("w"), op("post", d, d.version))
+    )
+    expect(refusal).toMatchObject({ code: "command.invalid" })
+  })
+
+  it("every column type comes back without loss: boolean, UTC DateTime, pair, big integer, numeric with scale, integer", async () => {
+    const x = await region()
+    const id = randomUUID()
+    const at = "2031-02-03T04:05:06.123456Z"
+    const seen: BalanceRow[][] = []
+    const commands = await rt({
+      "Document.Entry": {
+        posting: async ({ ctx }) => {
+          seen.push(await ctx.balances(LEDGER))
+        },
+      },
+    })
+    await commands.run(as("w"), [
+      {
+        action: "create",
+        object: ENTRY,
+        id,
+        values: { org: env.org, date: at, place: x },
+      } as Operation,
+      { action: "post", object: ENTRY, id } as Operation,
+    ])
+    expect(seen).toEqual([
+      [
+        {
+          org: env.org,
+          flag: true,
+          at,
+          place: { type: "Catalog.Region", id: x },
+          big: BIG,
+          rate: "1.5000",
+          count: 7,
+          money: "1.2300",
+        },
+      ],
+    ])
+  })
+})
