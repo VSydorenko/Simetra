@@ -667,12 +667,16 @@ const matrix = heldResource<MatrixEnv>(async (use) => {
  * Застосування зміни `change` поверх стану цілі. Передумова каталожна: у
  * цільових функцій до й після незмінні oid, текст, гранти, налаштування й
  * власник, і жоден крок плану на них не посилається — а той самий збігач
- * знаходить кожну в плані v0→v1.
+ * знаходить кожну в плані v0→v1. `warmUp` іде між планом і застосуванням:
+ * план (копія, доказ, тіні) лише передує деплою, як у справжньому циклі
+ * `plan` → `apply`, і тепла сесія мусить бути теплою саме на старті
+ * застосування.
  */
 async function deploy(
   env: MatrixEnv,
   change: Partial<Variant>,
-  targets: readonly string[]
+  targets: readonly string[],
+  warmUp: () => Promise<void>
 ): Promise<void> {
   const next = { ...env.state, ...change }
   const model = await matrixModel(next)
@@ -690,8 +694,12 @@ async function deploy(
     expect(stepsNaming(env.control, sig)).not.toEqual([])
     expect(stepsNaming(planned.artifact, sig)).toEqual([])
   }
+  await warmUp()
   const applied = await applyPlanned(env.url, model, planned.artifact)
-  expect(applied.status).toBe("committed")
+  expect({
+    status: applied.status,
+    errors: applied.diagnostics.filter((d) => d.severity === "error"),
+  }).toEqual({ status: "committed", errors: [] })
   env.state = next
   expect(await functionFacts(env.observer, targets)).toEqual(before)
 }
@@ -768,9 +776,10 @@ describe("І2: a warm pooled session writes after a deploy exactly like a fresh 
   afterAll(() => matrix.close(), 60_000)
 
   /**
-   * Тепла сесія пише до застосування (рядок перевірено спостерігачем — тож
-   * закомічено), `change` застосовується, той самий бекенд і свіжа сесія
-   * пишуть той самий вхід. Свіжа — проти літерала, тепла — проти свіжої.
+   * Тепла сесія пише після плану й до застосування (рядок перевірено
+   * спостерігачем — тож закомічено), `change` застосовується, той самий
+   * бекенд і свіжа сесія пишуть той самий вхід. Свіжа — проти літерала,
+   * тепла — проти свіжої.
    */
   async function cell<R>(options: {
     change: Partial<Variant>
@@ -779,11 +788,13 @@ describe("І2: a warm pooled session writes after a deploy exactly like a fresh 
     after: (client: pg.Client) => Promise<Written<R>>
     expected: R
   }): Promise<void> {
-    const pid = await backendPid(env.warm)
-    expect(await options.before.write(env.warm)).toEqual({
-      row: options.before.row,
+    let pid = 0
+    await deploy(env, options.change, options.targets, async () => {
+      pid = await backendPid(env.warm)
+      expect(await options.before.write(env.warm)).toEqual({
+        row: options.before.row,
+      })
     })
-    await deploy(env, options.change, options.targets)
     expect(await backendPid(env.warm)).toBe(pid)
     const warm = await options.after(env.warm)
     const fresh = await withFresh(env.url, options.after)
