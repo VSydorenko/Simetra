@@ -199,6 +199,45 @@ export const runtimeOperationTargetSchema = z.strictObject({
 })
 
 /**
+ * `post` документа (спека документа §5.4, §5.5): імена відкладених FK реєстратора
+ * (T3 мапить `23503` з таким іменем у `reopen-without-post`) і регістри з
+ * читанням для контролю. Обидва переліки йдуть у `kernelHash` разом з рештою
+ * `operations`: перейменування чи нова функція — інший контракт ядра.
+ */
+export const runtimePostTargetSchema = runtimeOperationTargetSchema.extend({
+  recorderForeignKeys: z.array(
+    z.strictObject({
+      registerId: z.guid(),
+      table: qualifiedNameSchema,
+      name: z.string(),
+    })
+  ),
+  /** Регістри рухів документа із записом у `registers`: `<doc>_<reg>_balance_check`. */
+  registers: z.array(
+    z.strictObject({
+      register: z.guid(),
+      balanceCheck: qualifiedNameSchema,
+    })
+  ),
+})
+
+/**
+ * Запис регістра серверного каталогу — частина К3 (спека документа §5.5):
+ * читання залишку для контролю. `columns` — колонки результату `balance`
+ * (логічне ім'я, фізичне, SQL-тип), `key` — фізичні колонки ключа віртуальної
+ * таблиці. Решту полів додає К5b адитивно.
+ */
+export const runtimeRegisterSchema = z.strictObject({
+  id: z.guid(),
+  name: z.string(),
+  balance: qualifiedNameSchema,
+  columns: z.array(
+    z.strictObject({ name: z.string(), column: z.string(), type: z.string() })
+  ),
+  key: z.array(z.string()),
+})
+
+/**
  * `create` кореня виду скоупу (спека П4 §6.13): T3 генерує id і відхиляє `id` і
  * `tabularSections`; `membership` — id довідника членства каталогу, коли вид
  * має роль з `rootCreator`: тоді `creatorMember` дозволений.
@@ -380,7 +419,16 @@ export const runtimeObjectSchema = catalogEntrySchema
         create: runtimeOperationTargetSchema
           .extend({ root: runtimeRootCreateSchema.optional() })
           .optional(),
-        update: runtimeOperationTargetSchema.optional(),
+        // `lock` — ядро фази замка документа (спека документа §5.4).
+        update: runtimeOperationTargetSchema
+          .extend({ lock: runtimeOperationTargetSchema.optional() })
+          .optional(),
+        // Лише в документа з рухами (`post`/`unpost` разом).
+        post: runtimePostTargetSchema.optional(),
+        // `reopen` — ядро повторного відкриття проведеного документа.
+        unpost: runtimeOperationTargetSchema
+          .extend({ reopen: runtimeOperationTargetSchema.optional() })
+          .optional(),
         markDeletion: runtimeOperationTargetSchema.optional(),
         delete: runtimeOperationTargetSchema.optional(),
         // Лише в об'єкта з умовним `publicRead` (Р-D1-11).
@@ -486,12 +534,24 @@ export const runtimeCatalogSchema = z
     /** Немає в проєкті без ролей; порядок — за `order`, далі за `name`. */
     roles: z.array(catalogRoleSchema).optional(),
     rightsSets: z.array(catalogRightsSetSchema).optional(),
+    /** Серверний розділ: регістри для читання залишку (частина К3). */
+    registers: z.array(runtimeRegisterSchema).optional(),
     objects: z.array(runtimeObjectSchema),
   })
   .superRefine((catalog, ctx) => {
     // Довідник членства кореня — об'єкт цього каталогу з фактами членства:
     // інакше T3 не мав би, за чим перевірити `creatorMember`.
     catalog.objects.forEach((object, index) => {
+      // Посилання документа на регістр — лише на запис розділу `registers`.
+      object.operations?.post?.registers.forEach((r, i) => {
+        if (catalog.registers?.some((x) => x.id === r.register) !== true) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["objects", index, "operations", "post", "registers", i],
+            message: "register is not an entry of the registers section",
+          })
+        }
+      })
       // Видача — лише на довіднику членства й лише з прапорцем каталогу: без
       // нього T3 не дозволяв би прийняття, а видані секрети лишалися б
       // нічийними.
@@ -541,6 +601,7 @@ export type RuntimeSection = z.infer<typeof runtimeSectionSchema>
 export type RuntimeOperationTarget = z.infer<
   typeof runtimeOperationTargetSchema
 >
+export type RuntimeRegister = z.infer<typeof runtimeRegisterSchema>
 export type RuntimeRootCreate = z.infer<typeof runtimeRootCreateSchema>
 export type RuntimeObject = z.infer<typeof runtimeObjectSchema>
 export type CatalogRole = z.infer<typeof catalogRoleSchema>

@@ -17,6 +17,7 @@ import {
   type Storage,
   type RuntimeConstraint,
   type RuntimeObject,
+  type RuntimeRegister,
   type RuntimeOperationTarget,
   type RuntimeRootCreate,
   type RuntimeSection,
@@ -180,12 +181,62 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
       ? { invitations: true as const }
       : {}),
     ...rightsDeclarationsOf(model),
+    ...registersOf(model),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)
       if (contract === undefined) return []
       return [runtimeObject(object, contract, facts)]
     }),
   }
+}
+
+/**
+ * Розділ `registers` (частина К3, спека документа §5.5): запис є за фактами
+ * контракту регістра — є віртуальна таблиця `balance` і код ключа, — не за
+ * видом. Логічні імена колонок результату — ті самі поля сутності, що й у
+ * кодогені; колонка віртуальної таблиці збігається з колонкою регістра за
+ * фізичним іменем (ресурс `balance` — теж: міра `closing` ім'я не міняє).
+ */
+function registersOf(model: CompiledModel): Pick<RuntimeCatalog, "registers"> {
+  const registers: RuntimeRegister[] = []
+  for (const contract of model.contracts.registers) {
+    const balance = contract.virtualTables.find((t) => t.kind === "balance")
+    if (contract.keyCode === undefined || balance?.key === undefined) continue
+    const object = must(
+      model.objects.find((o) => o.id === contract.registerId),
+      contract.registerId
+    )
+    const table = must(
+      model.physical.tables.find(
+        (t) =>
+          t.schema === contract.movements.schema &&
+          t.name === contract.movements.name
+      ),
+      contract.movements.name
+    )
+    const entity = must(objectEntity(model, object), object.name)
+    const fields = entityFields(model, table, {
+      standard: entity.standard,
+      elements: entity.elements,
+    })
+    registers.push({
+      id: contract.registerId,
+      name: object.name,
+      balance: { schema: balance.function.schema, name: balance.function.name },
+      columns: balance.columns.map((c) => ({
+        name: must(
+          fields.find((f) => f.columns.includes(c.name)),
+          `${object.name}.${c.name}`
+        ).name,
+        column: c.name,
+        type: c.type,
+      })),
+      key: [...balance.key],
+    })
+  }
+  return registers.length === 0
+    ? {}
+    : { registers: registers.sort((a, b) => compareStrings(a.id, b.id)) }
 }
 
 /**
@@ -568,7 +619,13 @@ function operationsOf(
             root: rootCreate(objectId, model),
           },
         }),
-    update: target(functions.save, actions.update),
+    update: {
+      ...target(functions.save, actions.update),
+      ...(contract.posting === undefined
+        ? {}
+        : { lock: target(contract.posting.functions.lock, actions.update) }),
+    },
+    ...postingOperations(contract, model),
     ...(functions.markDeletion === undefined ||
     actions.markDeletion === undefined
       ? {}
@@ -594,6 +651,55 @@ function operationsOf(
           ),
         }
       : {}),
+  }
+}
+
+/**
+ * `post` і `unpost` документа з рухами (спека документа §5.4): контекст — дія
+ * з тим самим іменем, `reopen` працює в контексті `unpost`. Регістри в `post`
+ * — ті, що мають запис у розділі `registers` (за читанням для контролю).
+ */
+function postingOperations(
+  contract: CatalogCommandContract,
+  model: CompiledModel
+): Pick<NonNullable<RuntimeObject["operations"]>, "post" | "unpost"> {
+  const { posting } = contract
+  const document = model.contracts.posting.find(
+    (p) => p.documentId === contract.objectId
+  )
+  if (posting === undefined || document === undefined) return {}
+  const qualified = (fn: QualifiedName) => ({
+    schema: fn.schema,
+    name: fn.name,
+  })
+  return {
+    post: {
+      function: qualified(posting.functions.post),
+      context: "post",
+      recorderForeignKeys: document.recorderForeignKeys.map((fk) => ({
+        registerId: fk.registerId,
+        table: qualified(fk.table),
+        name: fk.name,
+      })),
+      registers: document.movements.flatMap((m) =>
+        m.balanceCheck === undefined
+          ? []
+          : [
+              {
+                register: m.registerId,
+                balanceCheck: qualified(m.balanceCheck),
+              },
+            ]
+      ),
+    },
+    unpost: {
+      function: qualified(posting.functions.unpost),
+      context: "unpost",
+      reopen: {
+        function: qualified(posting.functions.reopen),
+        context: "unpost",
+      },
+    },
   }
 }
 
