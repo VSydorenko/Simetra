@@ -23,6 +23,12 @@ import {
 } from "simetra/model"
 import { decodeCoreRow as decodeCore } from "./decode"
 import { refOf, withObject, type ErrorPhase } from "./errors"
+import {
+  balanceCall,
+  decodeBalanceRows,
+  momentOf,
+  targetOf as balanceTargetOf,
+} from "./balance-check"
 import { callHook, type HookPhase } from "./hook-context"
 import { z } from "zod"
 import {
@@ -913,9 +919,44 @@ async function runLockPhases(
 }
 
 /**
+ * `ctx.balances` фази проведення: регістр з посилань документа, момент і
+ * неподільна пара «контекст фази + виклик» (спека документа §5.5): `ctx.run`
+ * події міг змінити контекст, тож його ставимо знову, з порожнім префіксом
+ * номера (І10) — `contextOf` без префікса.
+ */
+function balancesOf(
+  tx: Transaction,
+  found: Target,
+  op: PreparedOperation
+): NonNullable<HookPhase["balances"]> {
+  const { object } = found
+  return async (register, options) => {
+    const refused = (): never => tx.abort(withObject(invalid(), object))
+    const target = balanceTargetOf(tx.state.catalog, object, register)
+    if (target === undefined) refused()
+    const at =
+      options === undefined
+        ? undefined
+        : isPlainObject(options) &&
+            Object.keys(options).every((k) => k === "at")
+          ? options.at
+          : refused()
+    const moment = momentOf(at)
+    if (moment === undefined) refused()
+    const { rows } = await tx.enqueue(
+      [contextOf(found, op), balanceCall(target!, op.id, moment!)],
+      writePhase(object, op)
+    )
+    const decoded = decodeBalanceRows(target!, rows)
+    if (decoded === undefined) coreAnomaly(tx, object)
+    return decoded
+  }
+}
+
+/**
  * Фази `post` і `unpost`: ядро з каталогу (`operations.post`/`unpost`, інакше
- * `targetOf` уже відмовив до бази), версія з носія. Події й `ctx.balances` —
- * не тут.
+ * `targetOf` уже відмовив до бази), версія з носія, потім подія `posting` чи
+ * `undoPosting` над копією рядка (ознаку проведеності ставить ядро до події).
  */
 async function runPostingPhase(
   tx: Transaction,
@@ -929,6 +970,21 @@ async function runPostingPhase(
   const decoded = await kernelPhase(tx, found, op, version, object.signal)
   ov.record(decoded.row[object.versionName] as number)
   recordChange(tx, object, op, decoded)
+  const event = OPERATION_EVENTS[op.action]
+  const module = tx.state.objectModules[`${object.kind}.${object.name}`]
+  const hook =
+    event === "posting" || event === "undoPosting"
+      ? module?.[event]?.bind(module)
+      : undefined
+  if (hook !== undefined) {
+    const phase = {
+      ...phaseOf(tx, object, op),
+      balances: balancesOf(tx, found, op),
+    }
+    await callHook(tx, phase, (ctx) =>
+      hook({ ctx, row: structuredClone(decoded.row) })
+    )
+  }
   return decoded.row
 }
 

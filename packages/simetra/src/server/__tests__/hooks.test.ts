@@ -916,7 +916,7 @@ describe("hook failures", () => {
           },
         },
         "Catalog.RightsRole": {
-          onWrite: ({ ctx }) => ctx.reject("nope", "code"),
+          onWrite: ({ ctx }) => ctx.reject("nope", { path: "code" }),
         },
       })
       // `ctx.reject` — об'єкт фази хука, а не операції команди.

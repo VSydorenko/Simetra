@@ -59,7 +59,7 @@ export const client = defineObjectModule<Catalogs.Client>({
 - Hook time counts toward the command's time budget: a command past it
   fails with `command.timeout`, and a lock wait past the lock timeout with
   `command.busy`. Keep hooks short.
-- `ctx.reject(code, path?)` fails the command with `command.rejected`.
+- `ctx.reject(code, { path?, shortage? })` fails the command with `command.rejected`.
 - A `ctx` method works only while its hook runs. Never keep `ctx` for later:
   a late call fails the command (`command.internal`).
 - A failure the hook catches still fails the command; await every `ctx.run`.

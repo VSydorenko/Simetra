@@ -38,7 +38,10 @@ describe("wire schemas", () => {
   // Помилка й зміна — інтерфейси, не схеми: поле, додане до логічної форми
   // без форми передачі, має зламати перевірку типів.
   it("carry the same fields as the logical error and change", () => {
-    expectTypeOf<keyof WireCommandError>().toEqualTypeOf<keyof CommandError>()
+    // `shortage` до К5b лише в процесі (спека документа §5.5): дріт його не несе.
+    expectTypeOf<keyof WireCommandError>().toEqualTypeOf<
+      Exclude<keyof CommandError, "shortage">
+    >()
     expectTypeOf<keyof WireChange>().toEqualTypeOf<keyof Change>()
   })
 
