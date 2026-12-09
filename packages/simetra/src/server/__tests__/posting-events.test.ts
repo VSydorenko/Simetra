@@ -75,28 +75,34 @@ const column = (
   insert: false,
   update: false,
 })
+const virtualColumns = [
+  column("org", "org_id", "UUID", "uuid"),
+  column("item", "item_id", "UUID", "uuid"),
+  column("quantity", "qty", "Numeric", "numeric(18,4)"),
+  column("orders", "orders", "BigInt", "bigint"),
+  column("lines", "lines", "Integer", "integer"),
+  column("active", "active", "Boolean", "boolean"),
+  column("note", "note", "Text", "text"),
+  column("at", "at", "DateTime", "timestamp with time zone"),
+  {
+    ...column("status", "status", "Ref", "text"),
+    enumValues: [{ name: "Open", label: "open" }],
+  },
+]
 const virtual = (name: string) => ({
   id: name === "Stock" ? STOCK : FOREIGN,
   kind: "AccumulationRegister" as const,
   name,
+  kindLabel: name.toLowerCase(),
+  fields: [],
+  movements: { columns: virtualColumns, key: ["org_id"] },
+  readHash: "0".repeat(64),
   virtualTables: [
     {
       kind: "balance" as const,
       function: { schema: "public", name: `${name.toLowerCase()}_balance` },
-      columns: [
-        column("org", "org_id", "UUID", "uuid"),
-        column("item", "item_id", "UUID", "uuid"),
-        column("quantity", "qty", "Numeric", "numeric(18,4)"),
-        column("orders", "orders", "BigInt", "bigint"),
-        column("lines", "lines", "Integer", "integer"),
-        column("active", "active", "Boolean", "boolean"),
-        column("note", "note", "Text", "text"),
-        column("at", "at", "DateTime", "timestamp with time zone"),
-        {
-          ...column("status", "status", "Ref", "text"),
-          enumValues: [{ name: "Open", label: "open" }],
-        },
-      ],
+      parameters: ["at" as const],
+      columns: virtualColumns,
       key: ["org_id", "item_id"],
     },
   ],
