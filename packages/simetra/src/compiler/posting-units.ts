@@ -2,16 +2,38 @@ import {
   COMMAND_CORE_ERRORS,
   authorColumns,
   quoteIdent,
+  recorderColumns,
+  singletonColumn,
   standardLogicalName,
   type AttributeCase,
   type DatabaseProvider,
   type ObjectTable,
+  type PhysicalColumn,
   type PhysicalSnapshot,
 } from "simetra/model"
+import type { CatalogCommandContract } from "./catalog-command/contracts"
+import { rightsCheck } from "./catalog-command/rights-check"
+import {
+  bodyRequires,
+  contextGuard,
+  ifThen,
+  indent,
+  noRight,
+  notPosted,
+  posted,
+} from "./catalog-command/units"
 import { copyColumns } from "./copy-columns"
-import { mainTableOf, rootFamilyKey } from "./contracts"
+import {
+  mainTableOf,
+  qualified,
+  rootFamilyKey,
+  type QualifiedName,
+  type RegisterContract,
+  type RightsContract,
+} from "./contracts"
 import { compareStrings } from "./diagnostics"
 import { mechanicsStandardNames } from "./mechanics-units"
+import { dollarTag, movementResultColumns } from "./movement-functions"
 import {
   postedTables,
   postedTransitionActions,
@@ -24,9 +46,15 @@ import type { CreationNode } from "./sql/dependencies"
 import { executeGrants } from "./sql/execute-grants"
 import { functionIdentity } from "./sql/identity"
 import type { SqlParser } from "./sql/parse"
-import { generatedUnit, type SqlUnit } from "./sql/units"
+import type { PlpgsqlParser } from "./sql/plpgsql"
+import {
+  generatedUnit,
+  type MovementQueryUnit,
+  type SqlUnit,
+} from "./sql/units"
 import type { ParsedObject } from "./stages/files"
 import { sqlLiteral } from "./stages/model"
+import { SLOT_TARGET, registerSlot } from "./totals-units"
 
 const q = quoteIdent
 const relation = (t: { schema: string; name: string }) =>
@@ -353,4 +381,317 @@ function headerKey(header: ObjectTable): string {
     )
   }
   return key
+}
+
+/** Вхід функцій рухів оболонки проведення (спека документа §5.4). */
+export interface MovementFunctionsInput {
+  /** Контракти ядер: функції рухів є рівно там, де є `posting` (як ядра). */
+  catalogCommands: readonly CatalogCommandContract[]
+  rights: readonly RightsContract[]
+  registers: readonly RegisterContract[]
+  objects: readonly ParsedObject[]
+  /** Обгортки запитів рухів: по одній на регістр документа. */
+  movementQueries: readonly MovementQueryUnit[]
+  physical: PhysicalSnapshot
+  attributeCase: AttributeCase
+  provider: DatabaseProvider
+  module: string
+  /** Одиниці, на які тіло може спиратися (функції прав, обгортки). */
+  units: readonly SqlUnit[]
+  parse: SqlParser
+  plpgsql: PlpgsqlParser
+}
+
+/** Регістр документа: обгортка запиту, таблиця рухів і значення колонок оболонки. */
+interface MovementRegister {
+  wrapper: QualifiedName
+  /** Ідентичність одиниці обгортки. */
+  identity: string
+  table: ObjectTable
+  index: number
+  register: RegisterContract | undefined
+  /** Колонки вставки: у порядку таблиці, без генерованих. */
+  insert: string[]
+  /** Значення колонок таблиці за її порядком — вибірка циклу матеріалізації. */
+  values: string[]
+  /** Усі колонки результату обгортки (з генерованими) — для аліасу `q`. */
+  result: string[]
+  recorderType: string
+  recorderId: string
+}
+
+/** Колонка порядкового номера рядка запиту в `WITH ORDINALITY`. */
+const ORDINAL = q("simetra_line")
+
+const arrayOf = (r: MovementRegister) => `v_m${r.index + 1}`
+const rowOf = (r: MovementRegister) => `v_r${r.index + 1}`
+
+const tableName = (t: QualifiedName) => ({ schema: t.schema, name: t.name })
+
+function must<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("internal: missing posting input")
+  return value
+}
+
+/**
+ * Привілейовані функції рухів документа (спека документа §5.4, ADR-0155):
+ * `<doc>_post_movements(p_id)` і `<doc>_unpost_movements(p_id)` — `SECURITY
+ * DEFINER` з порожнім `search_path` і `row_security = off`, `EXECUTE` лише
+ * ролі команд. Кожна сама перевіряє контекст фази, замикає шапку, судить
+ * стан і право дії; межа документа — лише в цьому SQL: `DELETE` і `INSERT`
+ * мають реєстратором лише `p_id`, скоуп руху — скоуп шапки, прочитаної за
+ * `p_id`, а не рядок запиту. Ядра `post`/`unpost` кличуть їх `PERFORM`-ом.
+ */
+export function buildMovementFunctionUnits(
+  input: MovementFunctionsInput
+): SqlUnit[] {
+  const units: SqlUnit[] = []
+  for (const contract of input.catalogCommands) {
+    const { posting } = contract
+    if (posting === undefined) continue
+    const rights = must(
+      input.rights.find((r) => r.objectId === contract.objectId)
+    )
+    const registers = movementRegisters(contract, input)
+    const unit = (
+      sql: string,
+      requires?: readonly CreationNode[]
+    ): SqlUnit => ({
+      ...generatedUnit(sql, contract.table.schema, input.parse),
+      ownerObjectId: contract.objectId,
+      module: input.module,
+      generator: "posting",
+      ...(requires === undefined ? {} : { requires }),
+    })
+    for (const post of [true, false]) {
+      const fn = post
+        ? posting.functions.postMovements
+        : posting.functions.unpostMovements
+      const sql = movementFunction(contract, rights, registers, fn, post, input)
+      // Тіло plpgsql граф не читає: функції (прав, обгортки) бере
+      // `bodyRequires`, а таблиці, які називає лише DML і типи, — явні ребра.
+      const requires = new Map(
+        [
+          ...bodyRequires(sql, input),
+          // Обгортки запитів — одиниці класу `movementQuery`: `bodyRequires`
+          // бере лише функції, тож їхні ребра — явні.
+          ...(post ? registers : []).map((r): CreationNode => ({
+            type: "unit",
+            identity: r.identity,
+          })),
+          ...[
+            contract.table,
+            ...registers.flatMap((r) => [
+              r.table,
+              ...(r.register?.turnoversMonth === undefined
+                ? []
+                : [r.register.turnoversMonth.table]),
+              ...(r.register?.totals === undefined ? [] : [r.register.totals]),
+            ]),
+          ].map((t): CreationNode => ({ type: "table", ...tableName(t) })),
+        ].map((node) => [JSON.stringify(node), node])
+      )
+      units.push(
+        unit(sql, [...requires.values()]),
+        ...executeGrants(
+          `${qualified(fn)}(uuid)`,
+          ["command"],
+          input.provider
+        ).map((grant) => unit(grant))
+      )
+    }
+  }
+  return units.sort((a, b) => compareStrings(a.identity, b.identity))
+}
+
+/**
+ * Регістри документа у фіксованому порядку (за іменем таблиці рухів, спека
+ * §5.6) і розклад колонок таблиці рухів: що пише запит (колонки результату
+ * обгортки), що оболонка, а що бере DEFAULT чи генерація бази.
+ */
+function movementRegisters(
+  contract: CatalogCommandContract,
+  input: MovementFunctionsInput
+): MovementRegister[] {
+  const [recorderDef, lineDef, activeDef] = recorderColumns() as [
+    ReturnType<typeof recorderColumns>[number],
+    ReturnType<typeof recorderColumns>[number],
+    ReturnType<typeof recorderColumns>[number],
+  ]
+  const standard = (def: typeof recorderDef) =>
+    standardLogicalName(def, input.attributeCase)
+  const singleton = standardLogicalName(singletonColumn(), input.attributeCase)
+  const label = sqlLiteral(contract.kindLabel)
+  const found = input.movementQueries
+    .filter((u) => u.documentId === contract.objectId)
+    .map((u) => ({
+      u,
+      object: must(input.objects.find((o) => o.id === u.registerId)),
+      table: must(mainTableOf(input.physical, u.registerId)),
+    }))
+    .sort((a, b) => compareStrings(qualified(a.table), qualified(b.table)))
+  return found.map(({ u, object, table }, index) => {
+    const result = movementResultColumns(object, table, input.attributeCase)
+    const resultNames = new Set(result.map((c) => c.name))
+    const insert: string[] = []
+    const values: string[] = []
+    let recorderType: string | undefined
+    let recorderId: string | undefined
+    const assign = (column: PhysicalColumn, value: string) => {
+      values.push(value)
+      if (column.generated === undefined) insert.push(column.name)
+    }
+    // Колонка без джерела (генерована, інваріант реєстратора, одинак): місце в
+    // рядку масиву займає `NULL`, у вставку вона не входить.
+    const empty = (column: PhysicalColumn) =>
+      values.push(`NULL::${column.type}`)
+    for (const column of table.columns) {
+      const name = column.origin.standard
+      if (resultNames.has(column.name)) {
+        if (column.generated === undefined)
+          assign(column, `q.${q(column.name)}`)
+        else empty(column)
+      } else if (name !== undefined && name === standard(recorderDef)) {
+        if (column.type === "text") {
+          recorderType = column.name
+          assign(column, label)
+        } else {
+          recorderId = column.name
+          assign(column, "p_id")
+        }
+      } else if (name !== undefined && name === standard(lineDef)) {
+        assign(column, `q.${ORDINAL}`)
+      } else if (name !== undefined && name === standard(activeDef)) {
+        assign(column, "true")
+      } else if (column.origin.scopeKindId !== undefined) {
+        // Носій скоупу — шапка документа, прочитана за `p_id`, не рядок запиту.
+        assign(column, `v_old.${q(must(contract.scopeColumn))}`)
+      } else if (column.origin.recorderGuard === true || name === singleton) {
+        empty(column)
+      } else {
+        throw new Error(
+          `internal: movement column ${table.name}.${column.name} has no source`
+        )
+      }
+    }
+    return {
+      wrapper: { schema: u.schema, name: u.name },
+      identity: u.identity,
+      table,
+      index,
+      register: input.registers.find((r) => r.registerId === u.registerId),
+      insert,
+      values,
+      result: result.map((c) => c.name),
+      recorderType: must(recorderType),
+      recorderId: must(recorderId),
+    }
+  })
+}
+
+function movementFunction(
+  contract: CatalogCommandContract,
+  rights: RightsContract,
+  registers: readonly MovementRegister[],
+  fn: QualifiedName,
+  post: boolean,
+  input: MovementFunctionsInput
+): string {
+  const action = post ? "post" : "unpost"
+  const column = q(
+    must(rights.actions.find((a) => a.action === "post")?.transition?.column)
+  )
+  const label = sqlLiteral(contract.kindLabel)
+  const slots = post
+    ? registers.map((r) =>
+        r.register === undefined
+          ? undefined
+          : registerSlot(r.register, input.physical, input.attributeCase, {
+              array: arrayOf(r),
+              recorderType: label,
+              recorderId: "p_id",
+            })
+      )
+    : []
+  const statements = [
+    // 1. Контекст фази: функцію кличе лише ядро `post`/`unpost` команди.
+    ...contextGuard(label, action, "p_id"),
+    // 2. Замок шапки сам (у транзакції ядра він уже є) і стан на вході.
+    `SELECT * INTO v_old FROM ${qualified(contract.table)} r WHERE r.${q(contract.key)} = p_id FOR UPDATE;`,
+    ...ifThen("NOT FOUND", [noRight]),
+    ...(post
+      ? ifThen(`v_old.${column} IS DISTINCT FROM false`, [posted])
+      : ifThen(`v_old.${column} IS DISTINCT FROM true`, [notPosted])),
+    // 3. Право дії тими самими предикатами, що й ядро.
+    ...ifThen(
+      `(${rightsCheck(rights, action, contract.table, "v_old", "update")}) IS NOT TRUE`,
+      [noRight]
+    ),
+    // 4. Запит рухів — один раз на регістр.
+    ...(post ? materialise(registers) : []),
+    // 5. Слот попередніх замків: до видалення рухів, регістри за порядком.
+    ...slots.flatMap((slot) => slot ?? []),
+    // 6. Видалення рухів цього реєстратора, регістри за порядком.
+    ...registers.map(
+      (r) =>
+        `DELETE FROM ${qualified(r.table)} WHERE ${q(r.recorderType)} = ${label} AND ${q(r.recorderId)} = p_id;`
+    ),
+    // 7. Вставка з масиву запиту: явний перелік колонок без генерованих.
+    ...(post
+      ? registers.map(
+          (r) =>
+            `INSERT INTO ${qualified(r.table)} (${r.insert.map(q).join(", ")}) SELECT ${r.insert.map((c) => `n.${q(c)}`).join(", ")} FROM unnest(${arrayOf(r)}) n;`
+        )
+      : []),
+    // К5b: тут стане виклик `invalidate` зачеплених множин ключів.
+  ]
+  const declarations = [
+    "v_old record;",
+    ...(post
+      ? [
+          ...(slots.some((s) => s !== undefined)
+            ? [`${SLOT_TARGET} tid[];`]
+            : []),
+          ...registers.flatMap((r) => [
+            `${rowOf(r)} ${qualified(r.table)};`,
+            `${arrayOf(r)} ${qualified(r.table)}[];`,
+          ]),
+        ]
+      : []),
+  ]
+  const body = [
+    "DECLARE",
+    ...indent(declarations),
+    "BEGIN",
+    ...indent(statements),
+    "END",
+  ].join("\n")
+  const tag = dollarTag(body)
+  return (
+    `CREATE OR REPLACE FUNCTION ${qualified(fn)}(p_id uuid)\n` +
+    `RETURNS void\n` +
+    `LANGUAGE plpgsql VOLATILE SECURITY DEFINER\n` +
+    `SET search_path = ''\n` +
+    `SET row_security = off\n` +
+    `AS ${tag}\n${body}\n${tag};`
+  )
+}
+
+/**
+ * Матеріалізація запиту рухів: один виклик обгортки на регістр, рядки — у
+ * масив типу рядка таблиці рухів у порядку запиту. Цикл читає рядки в змінну
+ * типу таблиці, тож значення приводяться до типів колонок (з typmod) тим
+ * самим присвоєнням, що й `INSERT`: `numeric(p,s)` округлюється, а завеликий
+ * `varchar(n)` відмовляє (`22001`), не обрізається мовчки. Без приведення
+ * два сирі значення давали б один ключ арбітра слота.
+ */
+function materialise(registers: readonly MovementRegister[]): string[] {
+  return registers.flatMap((r) => {
+    const aliases = [...r.result.map(q), ORDINAL].join(", ")
+    return [
+      `FOR ${rowOf(r)} IN SELECT ${r.values.join(", ")} FROM ${qualified(r.wrapper)}(p_id) WITH ORDINALITY AS q(${aliases}) ORDER BY q.${ORDINAL} LOOP`,
+      ...indent([`${arrayOf(r)} := array_append(${arrayOf(r)}, ${rowOf(r)});`]),
+      "END LOOP;",
+    ]
+  })
 }

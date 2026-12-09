@@ -105,7 +105,7 @@ import { buildRightsSignalUnits } from "./rights/signal-triggers"
 import { buildHierarchyUnits } from "./hierarchy-units"
 import { buildLanguageStateUnits } from "./language-state-units"
 import { buildNumberingUnits } from "./numbering-units"
-import { buildPostingUnits } from "./posting-units"
+import { buildMovementFunctionUnits, buildPostingUnits } from "./posting-units"
 import { buildTotalsUnits } from "./totals-units"
 import { buildVirtualTableUnits } from "./virtual-table-units"
 import { buildMechanicsUnits } from "./mechanics-units"
@@ -1098,6 +1098,25 @@ export async function runStages(
         plpgsql,
       })
     : []
+  // Функції рухів оболонки проведення — до ядер: ядра `post`/`unpost` кличуть
+  // їх, і ребро `requires` бере їхню одиницю з `baseUnits`. Ті самі контракти
+  // ядер, тож функції є рівно там, де є ядра.
+  baseUnits.push(
+    ...buildMovementFunctionUnits({
+      catalogCommands,
+      rights,
+      registers: registerUnitsInput.registers,
+      objects: stage1.objects,
+      movementQueries: wrappers,
+      physical,
+      attributeCase: stage1.project.naming.attributeCase,
+      provider: stage1.project.database.provider,
+      module,
+      units: baseUnits,
+      parse,
+      plpgsql,
+    })
+  )
   // Оракул каналу, відправка сигналу й політика `INSERT` outbox — за тією
   // самою умовою, що ядро: сигнали шле лише воно (спека П4-B §8.2). Першими:
   // ядро кличе `simetra.signal`, і ребро `requires` бере її одиницю.

@@ -86,20 +86,20 @@ const invalid = (detail: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.invalid.errcode}', MESSAGE = '${E.invalid.message}', DETAIL = ${detail};`
 const forbidden = (reason: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.forbidden.errcode}', MESSAGE = '${E.forbidden.message}', DETAIL = '${reason}';`
-const posted = `RAISE EXCEPTION USING ERRCODE = '${E.posted.errcode}', MESSAGE = '${E.posted.message}';`
-const notPosted = `RAISE EXCEPTION USING ERRCODE = '${E.notPosted.errcode}', MESSAGE = '${E.notPosted.message}';`
+export const posted = `RAISE EXCEPTION USING ERRCODE = '${E.posted.errcode}', MESSAGE = '${E.posted.message}';`
+export const notPosted = `RAISE EXCEPTION USING ERRCODE = '${E.notPosted.errcode}', MESSAGE = '${E.notPosted.message}';`
 const deletionMarked = `RAISE EXCEPTION USING ERRCODE = '${E.deletionMarked.errcode}', MESSAGE = '${E.deletionMarked.message}';`
-const noRight = forbidden(E.forbidden.noRight)
+export const noRight = forbidden(E.forbidden.noRight)
 const contextRefused = `RAISE EXCEPTION USING ERRCODE = '${E.context.errcode}', MESSAGE = '${E.context.message}', DETAIL = '${E.context.detail}';`
 const conflict = (detail: string, hint?: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.conflict.errcode}', MESSAGE = '${E.conflict.message}', DETAIL = '${detail}'` +
   (hint === undefined ? "" : `, HINT = ${hint}`) +
   ";"
 
-const indent = (lines: readonly string[], depth = 1) =>
+export const indent = (lines: readonly string[], depth = 1) =>
   lines.map((line) => `${"  ".repeat(depth)}${line}`)
 
-const ifThen = (condition: string, then: readonly string[]) => [
+export const ifThen = (condition: string, then: readonly string[]) => [
   `IF ${condition} THEN`,
   ...indent(then),
   "END IF;",
@@ -107,6 +107,17 @@ const ifThen = (condition: string, then: readonly string[]) => [
 
 const textArray = (values: readonly string[]) =>
   `ARRAY[${values.map(sqlLiteral).join(", ")}]::text[]`
+
+/**
+ * Перевірка контексту фази (спека П4 §6.6): дія й корінь команди — ті, що
+ * чекає функція. Одне джерело для ядер і привілейованих функцій рухів
+ * (`label` — SQL-літерал мітки виду).
+ */
+export const contextGuard = (label: string, action: string, root: string) =>
+  ifThen(
+    `(SELECT ${relation(COMMAND_FUNCTIONS.action)}()) IS DISTINCT FROM ${sqlLiteral(action)} OR (SELECT ${relation(COMMAND_FUNCTIONS.root)}(${label})) IS DISTINCT FROM ${root}`,
+    [contextRefused]
+  )
 
 /** Вхід генератора ядра довідника. */
 export interface CatalogCommandInput {
@@ -960,11 +971,7 @@ function coreParts(
     ownScopeKind,
     authors: authors.map((a) => a.column),
     updatedBy: authors.find((a) => a.def.logicalName === "updatedBy")?.column,
-    context: (action, root) =>
-      ifThen(
-        `(SELECT ${relation(COMMAND_FUNCTIONS.action)}()) IS DISTINCT FROM ${sqlLiteral(action)} OR (SELECT ${relation(COMMAND_FUNCTIONS.root)}(${label})) IS DISTINCT FROM ${root}`,
-        [contextRefused]
-      ),
+    context: (action, root) => contextGuard(label, action, root),
     lock: `PERFORM ${hierarchyLockSql(table)};`,
     copyRead,
     relink: (links) =>
