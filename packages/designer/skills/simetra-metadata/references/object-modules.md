@@ -77,8 +77,8 @@ transaction, and a failure rolls back everything, movements included.
   `registerMovements` (its logical name or a `MetadataRef`), otherwise the
   command fails with `command.invalid`. `at` is `"document"` (default: the
   document's moment, its own movements included), `"current"` or
-  `{ date }` (movements up to the date inclusive; a strict ISO date, or a
-  datetime with `Z` or an offset). The result holds the rows of the keys this
+  `{ date }` (movements up to the moment inclusive; an ISO datetime with `Z` or an
+  offset, a date without a time is `command.invalid`). The result holds the rows of the keys this
   document touched, with dimensions and resources by logical names; sums of
   `Integer` resources are `bigint`, `Numeric` ones strings.
 - `ctx.reject(code, { path?, shortage? })` with `shortage: { register,

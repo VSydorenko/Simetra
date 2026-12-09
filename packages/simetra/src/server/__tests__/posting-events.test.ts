@@ -312,12 +312,6 @@ describe("ctx.balances", () => {
       { at: { date: "2026-01-05T10:00:00.123+02:00" } },
       [ID, "date", "2026-01-05T10:00:00.123+02:00"],
     ],
-    // «До дати включно»: дата без часу — кінець цього дня за UTC
-    [
-      "a calendar date (the end of that day, UTC)",
-      { at: { date: "2024-02-29" } },
-      [ID, "date", "2024-02-29T23:59:59.999999Z"],
-    ],
   ])("maps `at` %s to the parameters", async (_, options, params) => {
     const { db } = await read((ctx) => ctx.balances("Stock", options))
     expect(balanceCalls(db).map((c) => c.params)).toEqual([params])
@@ -383,6 +377,8 @@ describe("ctx.balances", () => {
     ["an impossible calendar day", "Stock", { at: { date: "2024-02-31" } }],
     ["a bare number", "Stock", { at: { date: "1" } }],
     ["a month name", "Stock", { at: { date: "March 7" } }],
+    // Дата без часу: межу дня визначає часовий пояс проєкту, якого T3 не бачить
+    ["a calendar date without a time", "Stock", { at: { date: "2024-02-29" } }],
     [
       "a datetime without an offset",
       "Stock",

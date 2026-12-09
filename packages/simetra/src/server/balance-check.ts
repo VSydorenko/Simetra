@@ -55,7 +55,6 @@ export function targetOf(
   return undefined
 }
 
-const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 const ISO_DATE_TIME =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-](\d{2}):(\d{2}))$/i
 
@@ -70,20 +69,14 @@ const isCalendarDay = (year: number, month: number, day: number): boolean => {
 }
 
 /**
- * `at: { date }` дроту → `p_at` функції контролю: лише строгий ISO. Дата
- * `YYYY-MM-DD` — справжній день календаря й означає кінець цього дня за UTC
- * («рухи до дати включно», спека документа §5.5); момент `YYYY-MM-DDTHH:MM[:SS[.f]]`
- * мусить мати явний пояс (`Z` чи `±HH:MM`): без нього база взяла б пояс сесії.
- * Усе інше (`"1"`, `"March 7"`, `2024-02-31`) — `undefined`, тобто
+ * `at: { date }` дроту → `p_at` функції контролю: лише момент ISO з явним
+ * поясом (`YYYY-MM-DDTHH:MM[:SS[.f]]` і `Z` чи `±HH:MM`) і справжнім днем
+ * календаря. Дата без часу відмовляє: день у платформі визначає часовий пояс
+ * проєкту, якого T3 не бачить, а пояс сесії бази дав би довільну межу. Усе
+ * інше (`"1"`, `"March 7"`, `2024-02-31`, `2024-02-29`) — `undefined`, тобто
  * `command.invalid`, а не `22008` з бази.
  */
 function strictMoment(text: string): string | undefined {
-  const day = ISO_DATE.exec(text)
-  if (day !== null) {
-    return isCalendarDay(+day[1]!, +day[2]!, +day[3]!)
-      ? `${text}T23:59:59.999999Z`
-      : undefined
-  }
   const time = ISO_DATE_TIME.exec(text)
   if (time === null) return undefined
   const [
@@ -107,7 +100,7 @@ function strictMoment(text: string): string | undefined {
     : undefined
 }
 
-/** `at` дроту: `"document"` (типово), `"current"` чи `{ date }` строгого ISO. */
+/** `at` дроту: `"document"` (типово), `"current"` чи `{ date }` — момент ISO з поясом. */
 export function momentOf(
   at: unknown
 ):
