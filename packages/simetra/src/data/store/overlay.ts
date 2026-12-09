@@ -901,16 +901,30 @@ export function createOverlay(deps: {
   }
 
   /**
+   * Inside a `commit`: the attempt no longer holds its key — its lease is
+   * released and the key is free; nothing starts here. Returns the queue it
+   * freed, `undefined` — the attempt did not hold the key.
+   */
+  function free(entry: JournalEntry, attempt: Attempt): WriteQueue | undefined {
+    unlease(attempt)
+    const queue = queueOf(entry.object, entry.key)
+    if (queue === undefined || queue.busy !== attempt) return undefined
+    queue.busy = undefined
+    tidy(entry.object, entry.key)
+    return queue
+  }
+
+  /**
    * Inside a `commit`: the attempt no longer holds its key — it settled, and
    * so did its confirmation re-read, if it set one. The next mutation of the
    * key queue starts in this very `commit` (§7.1 «Черга ключа»).
    */
   function release(entry: JournalEntry, attempt: Attempt) {
-    unlease(attempt)
-    const queue = queueOf(entry.object, entry.key)
-    if (queue === undefined || queue.busy !== attempt) return
-    queue.busy = undefined
+    const queue = free(entry, attempt)
+    if (queue === undefined) return
     advance(entry.object, entry.key)
+    // Суд власного запису — після старту наступника: `judgeIfDone` бачить
+    // зайнятий ключ і чекає кінця черги.
     judgeIfDone(entry.object, entry.key, queue)
   }
 
@@ -1042,20 +1056,30 @@ export function createOverlay(deps: {
 
   /**
    * Inside a `commit`: erases the fields of every mutation of the queue (І6).
-   * A started line delta waiting for its section requirement settles with
-   * its outcome: the owner `removed` or its pair purged gives it at once
-   * (the section can no longer be read) — erased before its `run`, `ok`
-   * after it.
+   * A started line delta whose section requirement stands before its `run`
+   * leaves it and settles erased at once, as on a cancel (sync kernel spec
+   * §5.2: the requirement lifts with an erased attempt). After its `run` it
+   * settles `ok` with the outcome of the re-read.
    */
   function eraseQueue(queue: WriteQueue) {
+    let waiting: JournalEntry | undefined
     for (const entry of [...queue.entries]) {
       // Ключ стерто (права, `removed`): суд відкладеного запису втрачає сенс.
       queue.judge = undefined
       if (entry.values === undefined) continue
       entry.values = undefined
       if (entry.state === "queued") erased(entry)
-      else changed(entry)
+      else if (entry.attempt.ran === undefined && unwait(entry.attempt)) {
+        // Без полів `run` уже не піде: вимога ТЧ лише перечитувала б ТЧ до
+        // бюджету (§5.2, «стерта» поряд зі «скасована»).
+        drop(entry)
+        waiting = entry
+      } else changed(entry)
     }
+    // Лише звільнення, без `advance`: стерто всю чергу, тож стартувати нікому,
+    // а стирання йде й у `commit` осідання читання, де старту запису не місце.
+    // Суд власного запису цикл уже зняв.
+    if (waiting !== undefined) free(waiting, waiting.attempt)
   }
 
   /**

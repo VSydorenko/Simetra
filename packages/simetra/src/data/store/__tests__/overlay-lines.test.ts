@@ -22,6 +22,7 @@ import type {
   ViewSpec,
 } from "../types"
 import {
+  S,
   TASK,
   key,
   org,
@@ -898,13 +899,30 @@ describe("the queue actions act on a delta like on any entry (Р-338-7)", () => 
     return busyAfterCancel
   }
 
-  it("cancel of a delta waiting for its section before the run: erased, the key free in the same commit", async () => {
+  it("the owner removed while a delta waits for its section before the run: erased in the removal commit — «Скасувати» is never offered, the key free at once", async () => {
+    // Стирання до відправлення `run` осідає спробу одразу (§6.5; ядро §5.2 —
+    // вимога знімається зі стертою спробою): чекати «Скасувати» нема чого.
     const h = await owner({ card: true })
     h.fake.hold = () => true
     const m = h.core.removeLine(TASK, K, "lines", L1)
     await pump()
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-    expect(await cancelWhileWaiting(h, m)).toBe(false)
+    const source = statusSourceOf(m)!
+    const offered: boolean[] = []
+    source.subscribe(() => offered.push(source.status().cancel !== undefined))
+    h.core.commit(
+      (w) =>
+        w.apply(
+          TASK,
+          { rows: [], absent: [K] },
+          coreInternals(h.core).epochs.next(),
+          EPOCH
+        ),
+      h.core.token()
+    )
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    await pump()
+    expect(offered).not.toContain(true)
     expect(await m.settled).toMatchObject({
       ok: false,
       error: { code: "data.mutation-erased" },
@@ -953,6 +971,65 @@ describe("the queue actions act on a delta like on any entry (Р-338-7)", () => 
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
     h.fake.deliverAll()
     await pump()
+  })
+
+  it("a purge that erases a delta waiting for its section before the run: erased at once, the requirement lifted, the queued header update erased too, nothing sent", async () => {
+    // Шапки в сховищі немає (скоуп спроби невідомий, її стирає будь-який
+    // `purge` скоупу), а ТЧ ще не прочитано: `purge` не робить ТЧ
+    // непрочитною, тож наслідку вимоги немає — її знімає лише стирання.
+    const h = await owner({ view: false })
+    h.fake.hold = () => true
+    const seen = watch(h.core.view(SECTION))
+    await pump()
+    const first = h.core.addLine(TASK, K, "lines", C, { qty: 3 })
+    // Наступник — запис шапки: стирання осідає й його, і жодного `run` немає.
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "new" },
+      { expectedVersion: version(h) }
+    )
+    await pump()
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    h.core.commit((w) => w.purge(TASK, { scope: S }), h.core.token())
+    const outcomes: MutationResult[] = []
+    for (const m of [first, second])
+      void m.settled.then((r) => outcomes.push(r))
+    await pump()
+    expect(outcomes).toHaveLength(2)
+    for (const result of outcomes)
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: "data.mutation-erased" },
+      })
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    const requirements = h.inspect
+      .sync()
+      .find((t) => t.target.kind === "view" && t.target.spec.kind === "section")
+      ?.requirements.filter((r) => r.kind === "section-unconfirmed")
+    expect(requirements).toEqual([])
+    // Вимога ТЧ не перечитує ТЧ (R19) ні одразу, ні після пауз збоїв, аж до
+    // бюджету: її знято зі спробою. Хвіст R15, обіцяний вимозі, поки летіло
+    // перше завантаження, іде ще раз — стирання його не відкликає.
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await vi.advanceTimersByTimeAsync(60_000)
+    await pump()
+    expect(h.reads.events.filter((e) => e.site === "R19")).toEqual([])
+    expect(h.port.runs).toHaveLength(0)
+    // Ключ вільний: наступний виклик стартує одразу, а не стає в чергу.
+    const next = h.core.update(
+      TASK,
+      K,
+      { title: "next" },
+      { expectedVersion: version(h) }
+    )
+    expect(statusSourceOf(next)!.status().state).toBe("pending")
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    await pump()
+    expect(await next.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toHaveLength(1)
+    seen.unsubscribe()
   })
 
   it("the section view released while deltas wait: the started one gives up, the queued one starts without a view — both conflict without a run", async () => {
