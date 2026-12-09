@@ -1,12 +1,16 @@
 import { z } from "zod"
-import { describe, expect, it } from "vitest"
+import { describe, expect, expectTypeOf, it } from "vitest"
 import {
   FILTER_OPERATORS,
   READ_LIMIT_MAX,
   filterSchema,
   knownFormAllowed,
   knownSchema,
+  readQuerySchema,
   type Filter,
+  type ReadQuery,
+  type RegisterReadQuery,
+  type ServerReadQuery,
 } from "../read"
 
 // Шлях — від поля запиту `where`: так його побачить `prepareRead`.
@@ -170,7 +174,166 @@ describe("knownFormAllowed", () => {
     ["a card with sections", false, { id: ID, tabularSections: true }],
     ["a card with include", true, { id: ID, include: ["org"] }],
     ["a list with include", true, { limit: 1, include: ["org"] }],
+    [
+      "a register page",
+      false,
+      { register: { kind: "AccumulationRegister", name: "R" }, limit: 1 },
+    ],
+    [
+      "a register count",
+      false,
+      { register: { kind: "AccumulationRegister", name: "R" }, count: true },
+    ],
   ])("%s -> %s", (_, allowed, query) => {
     expect(knownFormAllowed(query)).toBe(allowed)
+  })
+})
+
+describe("register read forms", () => {
+  const register = { kind: "AccumulationRegister", name: "Stock" }
+  const DOC = "11111111-1111-4111-8111-111111111111"
+  const page = (source: unknown, extra: object = {}) => ({
+    register,
+    source,
+    limit: 10,
+    ...extra,
+  })
+  const failure = (query: unknown) => {
+    const parsed = readQuerySchema.safeParse(query)
+    expect(parsed.success).toBe(false)
+    return parsed.error?.issues[0]
+  }
+
+  it.each<[string, unknown]>([
+    ["movements page", page("movements")],
+    [
+      "movements page with where, orderBy and offset",
+      page("movements", {
+        where: { attribute: "quantity", op: "gt", value: 0 },
+        orderBy: [{ attribute: "period", direction: "desc" }],
+        offset: 5,
+      }),
+    ],
+    ["movements count", { register, source: "movements", count: true }],
+    ["balance without parameters", page({ virtualTable: "balance" })],
+    [
+      "balance with at, recorder and inclusive",
+      page({
+        virtualTable: "balance",
+        at: "2026-03-01T10:00:00+02:00",
+        recorder: { object: { kind: "Document", name: "Receipt" }, id: DOC },
+        inclusive: true,
+      }),
+    ],
+    [
+      "balanceAndTurnovers with a closed range",
+      page({
+        virtualTable: "balanceAndTurnovers",
+        from: "2026-01-01T00:00:00Z",
+        to: "2026-02-01T00:00:00.5Z",
+      }),
+    ],
+    [
+      "turnovers with open bounds",
+      page({ virtualTable: "turnovers", from: null, to: null }),
+    ],
+    [
+      "turnovers count",
+      {
+        register,
+        source: { virtualTable: "turnovers", from: null, to: null },
+        count: true,
+      },
+    ],
+  ])("accepts %s", (_, query) => {
+    expect(readQuerySchema.safeParse(query).success).toBe(true)
+  })
+
+  it("refuses an unknown virtual table at its path", () => {
+    expect(failure(page({ virtualTable: "slice" }))?.path).toEqual([
+      "source",
+      "virtualTable",
+    ])
+    expect(failure(page({ at: "2026-03-01T10:00:00Z" }))?.path).toEqual([
+      "source",
+      "virtualTable",
+    ])
+  })
+
+  it("refuses a source that is neither movements nor an object", () => {
+    expect(failure(page("totals"))?.path).toEqual(["source"])
+    expect(failure(page(null))?.path).toEqual(["source"])
+  })
+
+  it.each(["2026-03-01", "2026-03-01T10:00:00", "2026-02-31T10:00:00Z", "x"])(
+    "refuses at %s without a zone or a real day",
+    (at) => {
+      expect(failure(page({ virtualTable: "balance", at }))?.path).toEqual([
+        "source",
+        "at",
+      ])
+    }
+  )
+
+  it("refuses from and to without a value, null is open", () => {
+    const range = { virtualTable: "turnovers" as const }
+    expect(failure(page({ ...range, to: null }))?.path).toEqual([
+      "source",
+      "from",
+    ])
+    expect(failure(page({ ...range, from: null }))?.path).toEqual([
+      "source",
+      "to",
+    ])
+    expect(
+      failure(page({ ...range, from: undefined, to: null }))?.path
+    ).toEqual(["source", "from"])
+    expect(
+      failure(page({ ...range, from: "2026-01-01", to: null }))?.path
+    ).toEqual(["source", "from"])
+  })
+
+  it("refuses parameters of another virtual table", () => {
+    expect(
+      failure(
+        page({ virtualTable: "turnovers", from: null, to: null, at: "x" })
+      )?.path
+    ).toEqual(["source"])
+    expect(
+      failure(page({ virtualTable: "balance", from: null }))?.path
+    ).toEqual(["source"])
+  })
+
+  it.each<[string, object]>([
+    ["id", { id: DOC }],
+    ["include", { include: ["org"] }],
+    ["tabularSection", { tabularSection: "lines" }],
+    ["tabularSections", { tabularSections: true }],
+    ["object", { object: register }],
+  ])("refuses %s in a register form", (_, extra) => {
+    expect(readQuerySchema.safeParse(page("movements", extra)).success).toBe(
+      false
+    )
+  })
+
+  it("keeps the path of a register form refusal", () => {
+    expect(failure(page("movements", { limit: 0 }))?.path).toEqual(["limit"])
+    expect(failure({ register, source: "movements" })?.path).toEqual(["limit"])
+  })
+
+  it("does not take a register form for an object form", () => {
+    const parsed = readQuerySchema.safeParse({
+      object: register,
+      limit: 1,
+      register,
+    })
+    expect(parsed.success).toBe(false)
+  })
+
+  it("types the forms from one schema", () => {
+    expectTypeOf<
+      ReadQuery | RegisterReadQuery
+    >().toEqualTypeOf<ServerReadQuery>()
+    expectTypeOf<ReadQuery>().not.toHaveProperty("register")
   })
 })

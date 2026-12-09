@@ -443,6 +443,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
 
   /** Виконання логічного запиту на мить `at` — як серверне читання під RLS. */
   const execute = (query: ReadQuery, at: number): ReadRows => {
+    if ("register" in query) {
+      throw new Error("fake: registers are not served until К6")
+    }
     const parsed = readQuerySchema.safeParse(query)
     if (!parsed.success) {
       const [issue] = parsed.error.issues

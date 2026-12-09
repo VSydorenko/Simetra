@@ -1046,6 +1046,16 @@ export function prepareRead(
   }
   if (!parsed.success)
     return { error: readRefusal(catalog, query, parsed.error) }
+  // Форми регістра будує А4; до нього — відмова на ключі `register`.
+  if ("register" in parsed.data) {
+    return {
+      error: {
+        code: "command.invalid",
+        path: "register",
+        pathKind: "structural",
+      },
+    }
+  }
   const object = objectOf(catalog, parsed.data.object)
   // Невідомий об'єкт — виняток правила `object`: прив'язати шлях нема до чого.
   if (object === undefined) {

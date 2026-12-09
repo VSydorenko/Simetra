@@ -73,7 +73,9 @@ const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // брати: між замірами каталог міг вирости іншими змінами.
 // Вхід `promote` — 4728 символів із 15120: його визначає
 // структура мапінгу (колонки розгортаються в корені й у кожній ТЧ), а не описи
-const TOOLS_LIST_BUDGET = 42217
+// Форми регістра К5b (Р-К5b-2): до 42031, після 47846 символів → бюджет
+// 50239 (47846 × 1,05).
+const TOOLS_LIST_BUDGET = 50239
 const clients: Client[] = []
 
 useTmpProjects()
