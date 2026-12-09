@@ -591,8 +591,7 @@ describe("saving a draft does not lock what is written beside it (К3-29)", () =
     ).toMatchObject({ rowCount: 1 })
   })
 
-  it("a movement is inserted while the save is open; its check reaches the verdict without waiting", async () => {
-    // Рух чернетки відхиляє FK на перевірці (23503), а не черга за замком
+  it("a movement's FK check does not wait on the open save", async () => {
     // Рух чернетки відхиляє FK-перевірка: рядок `(id, true)` шапки немає,
     // замка на ньому не береться
     const row = movement(REGISTERS[0], key("A"), key("R0"))
