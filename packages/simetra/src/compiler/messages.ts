@@ -3869,6 +3869,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Регістр накопичення накопичує ресурси: без жодного йому нічого підсумовувати, а підсумки й обороти не мають значень. Додайте ресурс типу Integer чи Numeric.",
     },
   },
+  "register.measure-name-clash": {
+    en: (p) =>
+      `Measure "${p.measure}" of resource "${p.name}" has the name of another field of the register`,
+    uk: (p) =>
+      `Міра "${p.measure}" ресурсу "${p.name}" має ім'я іншого поля регістра`,
+    hint: {
+      en: "The balanceAndTurnovers virtual table names a measure <resource><Measure> (quantityOpening, quantity_opening in snake_case projects); a field with that name would be shadowed in the result. Rename the field or the resource.",
+      uk: "Віртуальна таблиця balanceAndTurnovers називає міру <ресурс><Міра> (quantityOpening, а в проєкті зі snake_case — quantity_opening); поле з таким іменем затінилося б у результаті. Перейменуйте поле чи ресурс.",
+    },
+  },
   "posting.register-kind": {
     en: (p) => `${p.kind} "${p.name}" is not a register`,
     uk: (p) => `${p.kind} "${p.name}" не є регістром`,

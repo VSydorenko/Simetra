@@ -34,6 +34,7 @@ import {
   grantRecords,
   isRightsDeclaration,
 } from "../rights/facts"
+import { MEASURES, measureLogicalName } from "../measure-names"
 import { derivedSearchColumn } from "../search-fields"
 import {
   PROJECT_FILE,
@@ -708,6 +709,7 @@ export function checkIdentity(
     resolveCustomActionRequires(object, references)
     resolveCustomActionReferences(object, objectsByName, references)
     if (style !== undefined) {
+      checkMeasureNames(object, style, diagnostics)
       resolveMovements(object, objectsByName, style, references, diagnostics)
       resolveIndexAttributes(object, style, references)
       resolveSearchFields(object, style, references)
@@ -1226,6 +1228,54 @@ function checkResources(object: ParsedObject, diagnostics: Diagnostic[]) {
   diagnostics.push(
     diagnostic("register.no-resources", object.file, "/resources", { name })
   )
+}
+
+/**
+ * Похідне ім'я міри `balanceAndTurnovers` (`<ресурс><Міра>`, Р-К5b-6) не
+ * збігається з іменем іншого поля регістра чи стандартного реквізиту: два
+ * поля результату з одним іменем клієнт прочитав би як одне, тож збіг — помилка,
+ * а не затінення. Віртуальна таблиця — за реєстром видів.
+ */
+function checkMeasureNames(
+  object: ParsedObject,
+  style: AttributeCase,
+  diagnostics: Diagnostic[]
+) {
+  const def = KIND_REGISTRY[object.kind]
+  if (
+    def
+      .registerKeys?.(object.data)
+      .virtualTables.includes("balanceAndTurnovers") !== true
+  )
+    return
+  const data = object.data as Record<string, unknown> & { scope?: unknown }
+  // Поля результату: носій скоупу (ім'я виду), стандартні реквізити й
+  // елементи колонок регістра.
+  const taken = new Set<string>([
+    ...def
+      .standardColumns(object.data, undefined)
+      .map((column) => standardLogicalName(column, style)),
+    ...(typeof data.scope === "string" ? [data.scope] : []),
+  ])
+  for (const field of def.columnFields) {
+    for (const element of (data[field] ?? []) as { name: string }[]) {
+      taken.add(element.name)
+    }
+  }
+  ;((data.resources ?? []) as { name: string }[]).forEach((resource, index) => {
+    for (const measure of MEASURES) {
+      const derived = measureLogicalName(resource.name, measure, style)
+      if (!taken.has(derived)) continue
+      diagnostics.push(
+        diagnostic(
+          "register.measure-name-clash",
+          object.file,
+          `/resources/${index}/name`,
+          { name: resource.name, measure: derived }
+        )
+      )
+    }
+  })
 }
 
 /** Елемент усередині об'єкта, на який можна послатися у виразі за іменем. */
