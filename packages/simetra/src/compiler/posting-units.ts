@@ -59,14 +59,14 @@ import {
   type SqlUnit,
 } from "./sql/units"
 import type { ParsedObject } from "./stages/files"
-import { sqlLiteral } from "./stages/model"
+import { kindLabelOf, sqlLiteral } from "./stages/model"
 import { SLOT_TARGET, registerSlot } from "./totals-units"
 
 const q = quoteIdent
 const relation = (t: { schema: string; name: string }) =>
   `${q(t.schema)}.${q(t.name)}`
 
-const REFUSE = `RAISE EXCEPTION USING ERRCODE = '${COMMAND_CORE_ERRORS.posted.errcode}', MESSAGE = '${COMMAND_CORE_ERRORS.posted.message}';`
+const REFUSE = posted
 
 const UPDATED_BY = authorColumns().find((c) => c.logicalName === "updatedBy")!
 
@@ -306,7 +306,7 @@ function stateBody(
       "  END IF;",
       ...(rightsFunctions
         ? [
-            `  SELECT c.action, c.root INTO v_action, v_root FROM ${relation(COMMAND_FUNCTIONS.current)}() AS c;`,
+            `  SELECT c.action, c.object, c.root INTO v_action, v_object, v_root FROM ${relation(COMMAND_FUNCTIONS.current)}() AS c;`,
           ]
         : []),
       `  IF OLD.${p} IS TRUE AND NEW.${p} IS TRUE THEN`,
@@ -320,7 +320,9 @@ function stateBody(
         // Без контексту команди зміна `posted` — відмова: власник без
         // контексту не перемкне `posted` туди й назад, щоб змінити зміст.
         // `NULL NOT IN (…)` — `NULL`, тож «немає контексту» названо явно.
-        `    IF v_action IS NULL OR v_action NOT IN (${actions}) OR v_root IS DISTINCT FROM NEW.${q(key)} THEN`
+        // Контекст — саме цього документа: той самий `id` у контексті іншого
+        // виду корінь цього документа не називає (як `command_root(<мітка>)`).
+        `    IF v_action IS NULL OR v_action NOT IN (${actions}) OR v_object IS DISTINCT FROM ${sqlLiteral(must(kindLabelOf(document)))} OR v_root IS DISTINCT FROM NEW.${q(key)} THEN`
       )
       lines.push(`      ${REFUSE}`, "    END IF;")
     } else {
@@ -374,7 +376,13 @@ function stateBody(
 
 function withDeclare(lines: string[], rightsFunctions: boolean): string {
   return rightsFunctions
-    ? ["DECLARE", "  v_action text;", "  v_root uuid;", ...lines].join("\n")
+    ? [
+        "DECLARE",
+        "  v_action text;",
+        "  v_object text;",
+        "  v_root uuid;",
+        ...lines,
+      ].join("\n")
     : lines.join("\n")
 }
 

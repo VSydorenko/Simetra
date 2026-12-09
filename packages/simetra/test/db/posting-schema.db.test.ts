@@ -139,6 +139,33 @@ describe("immutability of a posted document (К3-5, К3-7)", () => {
     })
   })
 
+  it("a context of the same id under another document kind does not let posted move (К3-7)", async () => {
+    await scenario(async () => {
+      const draft = await draftTask()
+      const flip = "UPDATE public.task SET posted = true WHERE id = $1"
+      // Дія й корінь ті самі, мітка виду — чужого документа. Першим відмовляє
+      // тригер ефектів; перевірка виду в правилі стану (генераторний тест
+      // `posting-units`) — другий рубіж, окремо недосяжний на цій таблиці.
+      await setLocalSetting(
+        tx,
+        COMMAND_SETTING,
+        JSON.stringify({
+          action: "post",
+          object: "task_report",
+          root: draft.id,
+        })
+      )
+      expect(await owner(flip, [draft.id])).toEqual(EFFECT("posted"))
+      // Контроль: той самий контекст зі своєю міткою пускає перехід
+      await setLocalSetting(
+        tx,
+        COMMAND_SETTING,
+        JSON.stringify({ action: "post", object: "task", root: draft.id })
+      )
+      expect(await owner(flip, [draft.id])).toEqual({ rowCount: 1 })
+    })
+  })
+
   it("updated_by_id of a posted header changes only under a command context", async () => {
     await scenario(async () => {
       const draft = await draftTask()
