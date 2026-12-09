@@ -114,9 +114,12 @@ describe("document entry of the runtime catalog", () => {
     const entry = buildRuntimeCatalog(model).objects.find(
       (o) => o.name === "Task"
     )!
+    // `post` і `unpost` — операції проведення документа з рухами (К3).
     expect(Object.keys(entry.operations ?? {}).sort()).toEqual([
       "create",
       "markDeletion",
+      "post",
+      "unpost",
       "update",
     ])
     expect(entry.operations?.update?.function).toEqual({
