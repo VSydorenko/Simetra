@@ -299,3 +299,30 @@ ORDER BY 1
     },
   }
 }
+
+/**
+ * Запит рухів `TaskHours` блоком SQL, що повертає вимір з іншого тенанта
+ * (К3-2): скоуп руху бере шапка, а не запит, тож ключ чужого тенанта тримає
+ * складений FK виміру. Рядки ТЧ у запиті не беруть участі; без чужого
+ * довідника вимір порожній. Шар лишає `TaskTurnover` і `ReportNote`
+ * конструктором: файл блоків документа — той самий, що в `reportNoteBlock`,
+ * тож цей шар йде після нього.
+ */
+export function foreignRegionBlock(): HandlerFixture {
+  return {
+    layer: {
+      [TASK_REPORT_FILE]: {
+        posting: { movements: [TURNOVER_MOVEMENT, NOTE_MOVEMENT] },
+      },
+    },
+    sql: {
+      "documents/TaskReport/TaskReport.sql": `-- @movements TaskHours
+SELECT d.date, 'Receipt', (SELECT r.id FROM public.region r WHERE r.org_id <> d.org_id ORDER BY r.id LIMIT 1), 1::numeric
+FROM public.task_report d
+WHERE d.id = p_document_id
+ORDER BY 1
+-- @end
+`,
+    },
+  }
+}

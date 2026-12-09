@@ -8,6 +8,7 @@ import {
   type CommandContext,
 } from "simetra/model"
 import {
+  foreignRegionBlock,
   NOTE_TABLE,
   REPORT_LINES_TABLE,
   TURNOVER_TABLE,
@@ -250,6 +251,55 @@ describe("the document boundary of the movement functions (К3-1, К3-2)", () =>
       expect(
         [...moved.hours, ...moved.turnover, ...moved.note].map((r) => r.org_id)
       ).toEqual([key("A"), key("A"), key("A")])
+    })
+  })
+})
+
+describe("a query that returns a dimension of another tenant (К3-2)", () => {
+  // Запит рухів — фікстура: він бере довідник чужого тенанта. Скоуп руху бере
+  // шапка, тож складений FK виміру на `task_hours` не пускає чужий ключ;
+  // окрема база, бо запит `TaskHours` тут блок, а не конструктор
+  const scope = postingSession("kernels_scope", [foreignRegionBlock()])
+  let scopeTx: pg.Client
+
+  beforeAll(async () => {
+    ;({ tx: scopeTx } = await scope.setup())
+  }, 120_000)
+
+  afterAll(() => scope.teardown(), 60_000)
+
+  const post = (id: string) =>
+    commandSteps(scopeTx, claimsFor("user", scope.key("w")), [postStep(id)], {
+      immediate: true,
+    })
+
+  it("the composite FK refuses the foreign key; without a foreign dimension the document posts", async () => {
+    await scope.scenario(async () => {
+      const draft = await scope.draftReport(1, scope.key("A"), {})
+      await scopeTx.query(
+        "UPDATE public.task_report_lines SET spent = 1 WHERE parent_id = $1",
+        [draft.id]
+      )
+      // Контроль: чужого довідника немає — вимір порожній, документ проводиться
+      expect((await post(draft.id)).refusal).toBeUndefined()
+      await scope.insertRow("region", {
+        id: randomUUID(),
+        org_id: scope.key("A2"),
+      })
+      const { refusal } = await post(draft.id)
+      // Першим відмовляє слот: складений FK виміру є й на оборотах місяця
+      expect(refusal).toEqual({
+        code: "23503",
+        message:
+          'insert or update on table "task_hours_turnovers_month" violates foreign key constraint "task_hours_turnovers_month_org_id_region_id_fkey"',
+        detail: expect.stringMatching(
+          /^Key \(org_id, region_id\)=\(.*\) is not present in table "region"\.$/
+        ),
+      })
+      // Рухів немає ні в тенанті документа, ні в чужому
+      expect(
+        await scope.count("task_hours", "recorder_id = $1", [draft.id])
+      ).toBe(0)
     })
   })
 })

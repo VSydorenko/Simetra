@@ -99,9 +99,13 @@ export type Seeder = (
  * без `unpost`), `w2` (без ролі), `c` (роль `ReportController` з `unpost`) і
  * `r` (проводить звіти, задач не читає; лише в `A`). Усе закомічено; далі
  * відкриває `tx` (транзакція власника для сценаріїв) та `other`. `seed` додає
- * закомічені рядки набору.
+ * закомічені рядки набору; `extra` — шари й SQL-файли поверх фікстури (запити
+ * рухів, що потрібні лише одному кейсу).
  */
-export function postingSession(label: string) {
+export function postingSession(
+  label: string,
+  extra: readonly HandlerFixture[] = []
+) {
   const db = taggedModelDatabase(label)
   const ids: Seed = {}
   let tx!: pg.Client
@@ -126,10 +130,12 @@ export function postingSession(label: string) {
           postingK3Layer(),
           handler.layer,
           block.layer,
+          ...extra.map((e) => e.layer),
           profileLayer()
         ),
         handler,
-        block
+        block,
+        ...extra
       )
     )
     // Вид `crew` — корінь-документ без ролі, що читає його рядки
