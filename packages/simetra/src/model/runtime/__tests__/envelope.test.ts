@@ -585,10 +585,10 @@ describe("wire schemas", () => {
     it.each<[string, object]>([
       ["id", { id: ID }],
       ["include", { include: ["org_id"] }],
-    ])("refuses %s in a register form", (_, extra) => {
-      expect(
-        wireReadQuerySchema.safeParse(page("movements", extra)).success
-      ).toBe(false)
+    ])("refuses %s in a register form", (name, extra) => {
+      const issue = failure(page("movements", extra))
+      expect(issue?.path).toEqual([])
+      expect(issue?.message).toContain(`"${name}"`)
     })
 
     it.each<[string, Record<string, unknown>]>([
@@ -607,7 +607,8 @@ describe("wire schemas", () => {
       expectTypeOf<
         WireReadQuery | WireRegisterReadQuery
       >().toEqualTypeOf<WireServerReadQuery>()
-      expectTypeOf<WireReadQuery>().not.toHaveProperty("register")
+      expectTypeOf<Extract<WireReadQuery, { register: unknown }>>().toBeNever()
+      expectTypeOf<WireRegisterReadQuery>().not.toBeNever()
     })
   })
 

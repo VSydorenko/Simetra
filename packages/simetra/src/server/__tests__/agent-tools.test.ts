@@ -40,8 +40,8 @@ const claims = session as SessionClaims
 // бюджет 26 699 (25427 × 1,05). Операції `post` і `unpost` (К3: два варіанти
 // схеми пакета в `write` і `remove`): до — 25679, після — 29291 символ →
 // бюджет 30 756 (29291 × 1,05). Форми регістра К5b (Р-К5b-2): до 29291,
-// після 35106 символів → бюджет 36 862 (35106 × 1,05).
-const AGENT_TOOLS_BUDGET = 36_862
+// після 34182 → бюджет 35 892 (34182 × 1,05).
+const AGENT_TOOLS_BUDGET = 35_892
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({

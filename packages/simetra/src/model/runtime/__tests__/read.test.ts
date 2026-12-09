@@ -310,10 +310,11 @@ describe("register read forms", () => {
     ["tabularSection", { tabularSection: "lines" }],
     ["tabularSections", { tabularSections: true }],
     ["object", { object: register }],
-  ])("refuses %s in a register form", (_, extra) => {
-    expect(readQuerySchema.safeParse(page("movements", extra)).success).toBe(
-      false
-    )
+  ])("refuses %s in a register form", (name, extra) => {
+    // Зайвий ключ строгої форми — відмова на корені запиту, що називає ключ.
+    const issue = failure(page("movements", extra))
+    expect(issue?.path).toEqual([])
+    expect(issue?.message).toContain(`"${name}"`)
   })
 
   it("keeps the path of a register form refusal", () => {
@@ -334,6 +335,9 @@ describe("register read forms", () => {
     expectTypeOf<
       ReadQuery | RegisterReadQuery
     >().toEqualTypeOf<ServerReadQuery>()
-    expectTypeOf<ReadQuery>().not.toHaveProperty("register")
+    // `not.toHaveProperty` на об'єднанні проходить завжди; порожнє
+    // перетинання з формами регістра — справжня перевірка вузького типу.
+    expectTypeOf<Extract<ReadQuery, { register: unknown }>>().toBeNever()
+    expectTypeOf<RegisterReadQuery>().not.toBeNever()
   })
 })

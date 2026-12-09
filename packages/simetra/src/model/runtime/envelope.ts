@@ -323,10 +323,9 @@ export function wireRunResultFor(operations: readonly { action: string }[]) {
 export const versionValueSchema = z.strictObject({
   snapshotHash: z.string(),
   objects: z.record(wireObjectSchema, kernelHashSchema),
-  /**
-   * Хеші форм читання регістрів за UUID (Р-К5b-7). Необов'язкове: значення
-   * без регістрів (фейк T4, проєкт без регістрів) його не несе.
-   */
+  // Необов'язкове: значення без регістрів (фейк T4, проєкт без регістрів) його
+  // не несе.
+  /** Read-form hashes of the catalog's registers, by register UUID. */
   registers: z.record(wireObjectSchema, z.string()).optional(),
 })
 

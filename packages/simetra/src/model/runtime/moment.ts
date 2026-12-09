@@ -22,13 +22,15 @@ const isCalendarDay = (year: number, month: number, day: number): boolean => {
 }
 
 /**
- * `at: { date }` дроту → `p_at` функції контролю: лише момент ISO з явним
- * поясом (`YYYY-MM-DDTHH:MM[:SS[.f]]` і `Z` чи `±HH:MM`) і справжнім днем
- * календаря. Дата без часу відмовляє: день у платформі визначає часовий пояс
- * проєкту, якого T3 не бачить, а пояс сесії бази дав би довільну межу. Усе
- * інше (`"1"`, `"March 7"`, `2024-02-31`, `2024-02-29`) — `undefined`, тобто
- * `command.invalid`, а не `22008` з бази.
+ * Parses a moment of a request: an ISO date-time with an explicit zone
+ * (`YYYY-MM-DDTHH:MM[:SS[.f]]` and `Z` or `±HH:MM`) and a real calendar day.
+ * Returns the text itself, or `undefined` for anything else (a date without
+ * time, `"March 7"`, `2024-02-31`). Used for `ctx.balances` `{ date }` and for
+ * the `at`, `from`, `to` parameters of a register read.
  */
+// Дата без часу відмовляє: день у платформі визначає часовий пояс проєкту,
+// якого T3 не бачить, а пояс сесії бази дав би довільну межу. Хибний момент —
+// це `command.invalid`, а не `22008` з бази.
 export function strictMoment(text: string): string | undefined {
   const time = ISO_DATE_TIME.exec(text)
   if (time === null) return undefined

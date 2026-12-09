@@ -39,7 +39,9 @@ import { expectClean } from "../../../simetra/test/support"
 const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // Гейт розміру описів `tools/list` (спека designer §3.2). Правило бюджету:
 // колишній бюджет + приріст × 1,05; резерв — дубль мапінгу без `$defs`.
-// Останній замір: операції `post` і `unpost` (вхід `data-command`) у схемі
+// Останній замір: форми регістра К5b (Р-К5b-2; вхід `read`): до 42031,
+// після 46922 символи: 42217 + ceil((46922 − 42031) × 1,05) = 47353.
+// Раніше: операції `post` і `unpost` (вхід `data-command`) у схемі
 // операції: 42031 символ; до цього — 40225 (дерево без зміни):
 // 40320 + ceil((42031 − 40225) × 1,05) = 42217.
 // Раніше: вид `Numerator` у переліках `kind` і поля `numerator` та
@@ -65,7 +67,7 @@ const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // Раніше: гілка функції входу `explain` — 37145 символів; до неї —
 // 36817 (бюджет 36955): 36955 + ceil((37145 − 36817) × 1,05) = 37300.
 // Раніше: інструмент `declare-function` — 36817 символів; до нього — 34226.
-// Як заміряти: тимчасово поставити `TOOLS_LIST_BUDGET = 0` і запустити
+// Як заміряти: тимчасово поставити `TOOLS_LIST_BUDGET = 47353` і запустити
 // `pnpm --filter @simetrajs/designer test mcp -t "within the size budget"` —
 // падіння друкує розмір («expected N to be less than or equal to 0»). Обидва
 // заміри — свіжі: «до» — на дереві без зміни (база гілки чи коміт перед
@@ -73,9 +75,7 @@ const CURRENCY = "catalogs/Currency/Currency.meta.json"
 // брати: між замірами каталог міг вирости іншими змінами.
 // Вхід `promote` — 4728 символів із 15120: його визначає
 // структура мапінгу (колонки розгортаються в корені й у кожній ТЧ), а не описи
-// Форми регістра К5b (Р-К5b-2): до 42031, після 47846 символів → бюджет
-// 50239 (47846 × 1,05).
-const TOOLS_LIST_BUDGET = 50239
+const TOOLS_LIST_BUDGET = 47353
 const clients: Client[] = []
 
 useTmpProjects()

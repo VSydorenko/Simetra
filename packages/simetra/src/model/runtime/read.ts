@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { VirtualTableKind } from "../kinds/standard"
 import { metadataRefSchema } from "../schemas/metadata-ref"
 import { strictMoment } from "./moment"
 import type { rightsValueSchema } from "./rights-snapshot"
@@ -270,7 +271,7 @@ export const VIRTUAL_TABLE_KINDS = [
   "balance",
   "balanceAndTurnovers",
   "turnovers",
-] as const
+] as const satisfies readonly VirtualTableKind[]
 
 const VIRTUAL_TABLE_KEY = "virtualTable"
 
@@ -283,17 +284,15 @@ const VIRTUAL_TABLE_KEY = "virtualTable"
 // ключ `virtualTable` до розбору, як `queryFormSchema` обирає форму.
 export function registerSourceSchema<const O extends z.ZodType>(object: O) {
   const balance = z.strictObject({
-    virtualTable: z.literal("balance").describe("Virtual table to read."),
-    at: momentSchema
-      .describe("Moment of the balance; omitted: current totals.")
-      .optional(),
+    virtualTable: z.literal("balance"),
+    at: momentSchema.optional(),
     recorder: z
       .strictObject({ object, id: z.guid() })
-      .describe("Document whose movements bound the moment.")
+
       .optional(),
     inclusive: z
       .boolean()
-      .describe("Include the recorder's own movements.")
+
       .optional(),
   })
   // `from` і `to` обов'язкові: `null` — відкрита межа, відсутній ключ — помилка.
@@ -301,9 +300,9 @@ export function registerSourceSchema<const O extends z.ZodType>(object: O) {
     kind: K
   ) =>
     z.strictObject({
-      virtualTable: z.literal(kind).describe("Virtual table to read."),
-      from: momentSchema.nullable().describe("Range start; null is open."),
-      to: momentSchema.nullable().describe("Range end; null is open."),
+      virtualTable: z.literal(kind),
+      from: momentSchema.nullable(),
+      to: momentSchema.nullable(),
     })
   const branches = {
     balance,
