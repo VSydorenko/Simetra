@@ -5081,8 +5081,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Перевидання функції ${p.function} її ж текстом після кроків плану завершилося помилкою SQLSTATE ${p.sqlstate}: ${p.error}. Транзакцію відкочено`,
     hint: {
-      en: "Nothing was written. Apply re-issues every function of the plan's schemas so that pooled sessions recompile them; the apply role must be able to replace each one, usually as its owner. Fix what the database reports and apply again.",
-      uk: "Нічого не записано. Застосування перевидає кожну функцію схем плану, щоб сесії пулу перекомпілювали їх; роль застосування мусить мати змогу замінити кожну, зазвичай як її власник. Виправте те, про що повідомляє база, і застосуйте знову.",
+      en: "Nothing was written. Apply re-issues every plpgsql and sql function of the plan's schemas that the apply role can replace, so that pooled sessions recompile them; the others only get a warning. A failure here comes from the function itself, for example an attribute only a superuser may set. Fix what the database reports and apply again.",
+      uk: "Нічого не записано. Застосування перевидає кожну функцію plpgsql і sql схем плану, яку роль застосування може замінити, щоб сесії пулу перекомпілювали їх; решта отримує лише попередження. Збій тут іде від самої функції, наприклад від атрибута, який вправі задати лише суперкористувач. Виправте те, про що повідомляє база, і застосуйте знову.",
     },
   },
   "apply.function-reissue-skipped": {
