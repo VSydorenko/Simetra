@@ -43,7 +43,7 @@ Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) («Суб'єкт роботи�
 | значення `userKind` `machine`, `system` | стандартний реквізит (T0, CHECK) | ПМ1 | ПМ2, #458, #459 | §5.1 |
 | налаштування проєкту `principals` | схема T0 | ПМ1 | ПМ2 | §5.2 |
 | платформна дія й контекст `provisionPrincipal` | T0 `STANDARD_ACTIONS`/`PLATFORM_ACTIONS` / контекст команди | ПМ1 | — | §5.2 |
-| операція `provisionPrincipal` і `operations.provisionPrincipal` | тип T0 / поле каталогу | ПМ1 | застосунок, ПМ2, ПМ4 | §5.2 |
+| операція `provisionPrincipal` і `operations.provisionPrincipal` | тип T0 / поле каталогу | ПМ1 | застосунок, ПМ2, ПМ4, каталог агента F3 (не показує) | §5.2 |
 | `simetra.principal_provision` | функція бази | ПМ1 | — | §5.2 |
 | `simetra.service_users` (рівень службового користувача) | таблиця | ПМ1 | ПМ2 | §5.2 |
 | ключ черги перевірок ⊆ `principal-provision` | вид ключа перевірки прав на `COMMIT` | ПМ1 | — | §5.2 |
@@ -51,7 +51,7 @@ Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) («Суб'єкт роботи�
 | код `principal.not-pending` | код помилки T0 | ПМ1 | застосунок | §5.2 |
 | коди `principal.not-machine`, `principal.key-limit`, `principal.own-session-key`, `principal.invalid-key` | коди помилок T0 | ПМ2 | застосунок | §5.3, §5.4 |
 | `simetra.principal_keys` | таблиця | ПМ2 | — | §5.3 |
-| операції `issuePrincipalKey`, `revokePrincipalKey` і рядок результату `{ keyId, key, kind, expiresAt }` | тип T0 / форма передачі | ПМ2 | застосунок, ПМ4 | §5.3 |
+| операції `issuePrincipalKey`, `revokePrincipalKey` і рядок результату `{ keyId, key, kind, expiresAt }` | тип T0 / форма передачі | ПМ2 | застосунок, ПМ4, каталог агента F3 (не показує) | §5.3 |
 | `operations.issuePrincipalKey`, `operations.revokePrincipalKey` «Користувачів» | поле каталогу рантайму | ПМ2 | T3 | §5.3 |
 | `CommandRuntime.principalEnroll(entryKey)` над `simetra.principal_enroll` | API T3 / функція бази | ПМ2 | окремий процес застосунку, ПМ3, ПМ4 | §5.3 |
 | `CommandRuntime.principalKeys(session, userId)` над `simetra.principal_keys_of` | API T3 / функція бази | ПМ2 | застосунок | §5.3 |
@@ -92,7 +92,7 @@ Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) («Суб'єкт роботи�
   kind: "machine" | "system", description: string }
 ```
 
-T3 приймає її лише на об'єкті з `operations.provisionPrincipal` каталогу рантайму. Каталог дає її довіднику членства виду скоупу з системними «Призначеннями ролей» свого рівня без прийнятих джерел членства й призначень (та сама множина, що `invitationCapableKinds`, `compiler/rights/invitations.ts`, без вимоги оголосити запрошення) і «Користувачам», коли проєкт має глобальний рівень призначень. Вона йде в `run`, тож буває в одному пакеті зі створенням учасника й призначень; id нового рядка дає викликач, тож пакет повторюваний з детермінованими id.
+T3 приймає її лише на об'єкті з `operations.provisionPrincipal` каталогу рантайму. Каталог агента (П4-F F3, `server/agent/verbs.ts`) її не показує; `OPERATION_VERBS` — вичерпний запис за `OBJECT_OPERATIONS`, тож ПМ1 додає їй рядок у тій самій задачі, а запобіжник запису агента (`server/agent/write-refusal.ts`) судить її як запис прав — захист у глибину. Каталог дає її довіднику членства виду скоупу з системними «Призначеннями ролей» свого рівня без прийнятих джерел членства й призначень (та сама множина, що `invitationCapableKinds`, `compiler/rights/invitations.ts`, без вимоги оголосити запрошення) і «Користувачам», коли проєкт має глобальний рівень призначень. Вона йде в `run`, тож буває в одному пакеті зі створенням учасника й призначень; id нового рядка дає викликач, тож пакет повторюваний з детермінованими id.
 
 **Платформна дія** `provisionPrincipal` — нове слово в `STANDARD_ACTIONS` і два `KindAction` у `PLATFORM_ACTIONS` (`packages/simetra/src/model/kinds/actions.ts`, як `acceptInvitation`): на довіднику членства — `dml: ["update"]`, заголовок — колонка користувача; на «Користувачах» — `dml: ["insert"]`, заголовок — ключ, найменування й `userKind`. Будівник контрактів прав (`compiler/rights/contracts.ts`, `platformHeader`) нині бере заголовок платформної дії лише з колонки користувача членства; ПМ1 дає йому заголовок дії на об'єкті без членства. Грант дію не називає (`rights.platform-action`); компілятор додає її довідникам членства й «Користувачам» лише з `principals`. Ядра працюють під контекстом із цією дією, тож тригери відрізняють провізію від звичайного `update`.
 
