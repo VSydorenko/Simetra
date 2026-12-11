@@ -68,7 +68,7 @@
 - Б2 дає: правило компілятора «таблиця `objtype`» і `detail` відмови — Б3
   (документ) посилається на нього.
 - Б3 дає: діагностику `plan.role-missing` (оператор, документ шаблону,
-  інструменти `apply`/звірки designer) і новий документ «external-writer» (англійською, `.md`) у теці `packages/create-simetra-app/template/docs/`
+  інструменти `apply`/звірки designer) і новий документ «external-writer» (англійською, Markdown) у теці `packages/create-simetra-app/template/docs/`
   (споживач; посилання зі скіла `simetra-adoption`).
 - Б3 бере від Б2: відмову гранту рівня бази в боргу SQL (документ пише «`CONNECT`
   — не в борг»).
@@ -152,7 +152,7 @@
 
 ### Задача 4. Документ «зовнішній письменник» і DB-тест порядку
 
-- Файли: новий документ «external-writer» (англійською, `.md`) у теці `packages/create-simetra-app/template/docs/`
+- Файли: новий документ «external-writer» (англійською, Markdown) у теці `packages/create-simetra-app/template/docs/`
   (англійською): хто створює логін і `CONNECT` (суперкористувач; `simetra_owner`
   — `NOCREATEROLE`), один скрипт оператора `CREATE ROLE app_writer LOGIN` +
   `GRANT CONNECT ON DATABASE app_db` після `roles`; табличні гранти — у боргу
