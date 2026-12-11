@@ -1,6 +1,6 @@
 # ADR-0042: Гейт шляху запису — об'єкт, у який застосунок пише напряму, не промотується
 
-Status: accepted 2026-10-07
+Status: accepted 2026-10-07; умову гейта (гранти запису лише ролям API) і відмову «доки не вирішено етап шляху запису» замінює [ADR-0160](0160-external-writer-outside-project.md)
 Decided by: owner
 Spec: [промоція](../superpowers/specs/2026-10-06-promotion-design.md) §3 (Пр21), §8, §16
 
