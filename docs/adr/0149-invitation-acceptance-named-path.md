@@ -1,6 +1,6 @@
 # ADR-0149: Вступ до тенанта — запрошення з секретом; прийняття — названий виняток із ⊆
 
-Status: accepted 2026-11-30
+Status: accepted 2026-11-30; пункт «Ключа черги `COMMIT` для цього немає» — superseded by ADR-0163
 Decided by: owner (запрошення з секретом), architect (форма механізму)
 Spec: [спека запрошень](../superpowers/specs/2026-11-30-invitations-design.md); [спека прав](../superpowers/specs/2026-10-17-rights-design.md) §7; [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §6.16
 
