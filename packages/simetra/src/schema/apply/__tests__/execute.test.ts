@@ -17,6 +17,7 @@ import {
   type EngineCatalog,
   type ExecutablePlan,
   type ExecuteOptions,
+  type ExecuteOutcome,
   type Extracted,
   type FingerprintSection,
   type GlobalDefaultPrivilege,
@@ -300,23 +301,32 @@ interface Script {
   /** `count(*)` кожного заміру збереження; типово `1`. */
   measured?: string
   /** Набір перевидання функцій (фаза 12a); типово `REISSUED`. */
-  reissue?: { name: string; definition: string }[]
+  reissue?: ReissueRow[]
+}
+
+/** Рядок набору перевидання: `skip` — чому роль не може замінити функцію. */
+type ReissueRow = {
+  name: string
+  definition: string
+  skip: "owner" | "schema-create" | null
 }
 
 /**
  * Набір перевидання фейкової цілі: дві функції, тож відмова однієї видно
  * серед інших. Тексти без слів, за якими `labelOf` ховає оператор.
  */
-const REISSUED = [
+const REISSUED: ReissueRow[] = [
   {
     name: "app.f()",
     definition:
       "CREATE OR REPLACE FUNCTION app.f()\n RETURNS integer\n LANGUAGE sql\nAS $function$select 1$function$\n",
+    skip: null,
   },
   {
     name: "simetra.g(integer)",
     definition:
       "CREATE OR REPLACE FUNCTION simetra.g(x integer)\n RETURNS integer\n LANGUAGE plpgsql\nAS $function$begin return x; end$function$\n",
+    skip: null,
   },
 ]
 
@@ -2194,6 +2204,78 @@ describe("executePlan", () => {
       })
       expect(log).not.toContain("marker")
       expect(log.at(-1)).toBe("ROLLBACK")
+    })
+
+    // Функції, яких роль не може замінити: Postgres відповів би на їхній
+    // текст 42501, тож фейк так і відповідає
+    const SKIPPED: ReissueRow[] = [
+      {
+        name: "app.h()",
+        definition:
+          "CREATE OR REPLACE FUNCTION app.h()\n RETURNS integer\n LANGUAGE sql\nAS $function$select 2$function$\n",
+        skip: "owner",
+      },
+      {
+        name: "simetra.k()",
+        definition:
+          "CREATE OR REPLACE FUNCTION simetra.k()\n RETURNS integer\n LANGUAGE sql\nAS $function$select 3$function$\n",
+        skip: "schema-create",
+      },
+    ]
+    const withSkipped = () =>
+      fakeDb({
+        reissue: [REISSUED[0]!, SKIPPED[0]!, REISSUED[1]!, SKIPPED[1]!],
+        fail: (label) =>
+          SKIPPED.some((f) => f.definition === label)
+            ? new ApplyDbError("must be owner of function", "42501")
+            : undefined,
+      })
+    const skippedWarnings = (outcome: ExecuteOutcome) =>
+      outcome.diagnostics.filter(
+        (d) => d.code === "apply.function-reissue-skipped"
+      )
+
+    it.each([
+      ["apply", "committed"],
+      ["rehearse", "rolledBack"],
+    ] as const)(
+      "re-issues the rest and warns with the name and reason of each function the role cannot re-issue (%s)",
+      async (mode, status) => {
+        const { db, log } = withSkipped()
+        const outcome = await executePlan(
+          db,
+          target,
+          onPostgres,
+          withMode(mode)
+        )
+        expect(outcome).toMatchObject({ status })
+        expect(skippedWarnings(outcome)).toEqual([
+          expect.objectContaining({
+            code: "apply.function-reissue-skipped",
+            severity: "warning",
+            params: {
+              count: 2,
+              functions: "app.h() (owner), simetra.k() (schema-create)",
+            },
+          }),
+        ])
+        for (const d of definitions) expect(log).toContain(d)
+        for (const f of SKIPPED) expect(log).not.toContain(f.definition)
+      }
+    )
+
+    it("does not warn about skipped functions in a proof run", async () => {
+      const { db, log } = withSkipped()
+      const outcome = await executePlan(
+        db,
+        target,
+        onPostgres,
+        withMode("proof")
+      )
+      expect(outcome).toMatchObject({ status: "committed" })
+      expect(skippedWarnings(outcome)).toEqual([])
+      for (const d of definitions) expect(log).toContain(d)
+      for (const f of SKIPPED) expect(log).not.toContain(f.definition)
     })
 
     it("re-issues in a proof run as well", async () => {

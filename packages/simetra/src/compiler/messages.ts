@@ -5085,6 +5085,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Нічого не записано. Застосування перевидає кожну функцію схем плану, щоб сесії пулу перекомпілювали їх; роль застосування мусить мати змогу замінити кожну, зазвичай як її власник. Виправте те, про що повідомляє база, і застосуйте знову.",
     },
   },
+  "apply.function-reissue-skipped": {
+    en: (p) =>
+      `${p.count} function(s) of the plan's schemas were not re-issued after the steps, because the applying role cannot replace them (owner: it lacks the privileges of the function's owner; schema-create: it has no CREATE on the schema): ${p.functions}`,
+    uk: (p) =>
+      `${p.count} функцій схем плану не перевидано після кроків, бо роль застосування не може їх замінити (owner: немає привілеїв власника функції; schema-create: немає CREATE на схему): ${p.functions}`,
+    hint: {
+      en: "Pooled sessions may keep plans of these functions compiled before the steps until they reconnect: their owner re-issues them or restarts the sessions. In a normal deployment the applying role owns the schemas and this does not happen.",
+      uk: "Сесії пулу можуть тримати плани цих функцій, скомпільовані до кроків, доки не перепідключаться: їхній власник перевидає їх або перезапускає сесії. У звичайному розгортанні роль застосування володіє схемами, і такого не буває.",
+    },
+  },
   "apply.not-null-violation": {
     en: (p) =>
       p.detail === "rows"
