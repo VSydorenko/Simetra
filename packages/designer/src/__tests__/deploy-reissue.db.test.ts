@@ -50,14 +50,27 @@ import {
 } from "../../../simetra/test/support"
 import {
   applyOn,
+  asSuperuser,
   heldResource,
   ownerLoginOf,
   planOn,
+  query,
   seedRuntimeActor,
   withIdentityTarget,
   withModelTarget,
   type RuntimeActor,
 } from "./support/db"
+import {
+  apply,
+  inTarget,
+  NEUTRAL,
+  options,
+  OWNER,
+  planFor,
+  STRANGER,
+  TABLE_T,
+  useFunctionChecks,
+} from "../schema-engine/__tests__/function-checks.support"
 
 /**
  * Перевидання функцій раннером деплою (#679, спека промоції §7.2): після
@@ -330,7 +343,14 @@ describe("І1, І3, І4: the apply runner reissues every model function", () => 
         expect(planned.artifact.scope.schemas).toEqual(SCHEMAS)
         expect(planned.artifact.steps.length).toBeGreaterThan(0)
 
-        expect((await applyOn(url, v2)).status).toBe("committed")
+        // Усі функції фікстури роль застосування може перевидати
+        const applied = await applyOn(url, v2)
+        expect(applied).toMatchObject({ status: "committed" })
+        expect(
+          applied.diagnostics.filter(
+            (d) => d.code === "apply.function-reissue-skipped"
+          )
+        ).toEqual([])
 
         const attributeAfter = await attributeRow(client, attnum)
         // Крок справді змінив колонку в цій транзакції
@@ -1065,4 +1085,70 @@ describe("Р-679-7: an application view with SELECT * follows the table after a 
       expect((await planOn(url, v2)).status).toBe("unchanged")
     })
   }, 240_000)
+})
+
+/**
+ * Межа набору перевидання (спека промоції §7.2, «Перевидання функцій»):
+ * функцію, яку роль застосування не може замінити, раннер не перевидає, а
+ * називає попередженням із причиною, і застосування комітить. DB, бо
+ * членство й `CREATE` на схему судить лише каталог справжнього Postgres.
+ * План — без планувальника (його гейт власника відмовив би чужому власнику
+ * ще під час плану), як у `function-checks.db.test.ts`.
+ */
+useFunctionChecks()
+
+describe("reissue set: functions the apply role cannot re-issue", () => {
+  it("skips a function of a foreign owner and one in a schema without CREATE, warns with names and reasons, and commits", async () => {
+    const setup = `${TABLE_T};
+      create function app.reissue_mine() returns int language sql as $$ select 1 $$;
+      create function app.reissue_foreign() returns int language sql as $$ select 2 $$`
+    // Суперкористувач: чужий власник і відкликаний `CREATE` ролі
+    // застосування на власну схему — роль сама собі цього не зробить
+    const superuser = `alter function app.reissue_foreign() owner to ${STRANGER};
+      revoke create on schema simetra from ${OWNER}`
+    const MINE = "app.reissue_mine()"
+    const FOREIGN = "app.reissue_foreign()"
+    const NO_CREATE = "simetra.applied_snapshot_hash()"
+    await inTarget(
+      setup,
+      async (url) => {
+        const xmins = async () =>
+          new Map(
+            (
+              await query<{ name: string; xmin: string }>(
+                asSuperuser(url),
+                `select p.oid::regprocedure::text as name, p.xmin::text as xmin
+                   from pg_proc p where p.oid = any(array[
+                     '${MINE}'::regprocedure, '${FOREIGN}'::regprocedure,
+                     '${NO_CREATE}'::regprocedure])`
+              )
+            ).map((r) => [r.name, r.xmin])
+          )
+        const before = await xmins()
+        const outcome = await executePlan(
+          apply,
+          { url },
+          await planFor(url, [NEUTRAL]),
+          options
+        )
+        expect(outcome).toMatchObject({ status: "committed" })
+        const warnings = outcome.diagnostics.filter(
+          (d) => d.code === "apply.function-reissue-skipped"
+        )
+        expect(warnings).toHaveLength(1)
+        expect(warnings[0]!.severity).toBe("warning")
+        const functions = String(warnings[0]!.params.functions)
+        expect(functions).toContain(`${FOREIGN} (owner)`)
+        expect(functions).toContain(`${NO_CREATE} (schema-create)`)
+        expect(functions).not.toContain(MINE)
+
+        // Своя функція перевидана, пропущені — ні
+        const after = await xmins()
+        expect(after.get(MINE)).not.toBe(before.get(MINE))
+        expect(after.get(FOREIGN)).toBe(before.get(FOREIGN))
+        expect(after.get(NO_CREATE)).toBe(before.get(NO_CREATE))
+      },
+      superuser
+    )
+  }, 120_000)
 })
