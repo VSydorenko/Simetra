@@ -143,6 +143,40 @@ describe("wire schemas", () => {
       { action: "issueInvitation", object: REF, id: ID },
     ],
     [
+      "a provisionPrincipal",
+      true,
+      {
+        action: "provisionPrincipal",
+        object: OBJECT_ID,
+        id: ID,
+        user: ID,
+        kind: "machine",
+        description: "crm",
+      },
+    ],
+    [
+      "a provisionPrincipal of a human kind",
+      false,
+      {
+        action: "provisionPrincipal",
+        object: OBJECT_ID,
+        id: ID,
+        kind: "human",
+        description: "crm",
+      },
+    ],
+    [
+      "a provisionPrincipal by object reference",
+      false,
+      {
+        action: "provisionPrincipal",
+        object: REF,
+        id: ID,
+        kind: "machine",
+        description: "crm",
+      },
+    ],
+    [
       "a publish without a version",
       false,
       { action: "publish", object: OBJECT_ID, id: ID },

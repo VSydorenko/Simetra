@@ -18,7 +18,7 @@ const OBJECT = { kind: "Catalog", name: "Organization" }
  */
 describe("operationSchema", () => {
   // `envelope.ts` розбирає варіанти за позицією: нові — лише в кінці.
-  it("appends publish, unpublish, issueInvitation, post and unpost: earlier variants keep their positions", () => {
+  it("appends publish, unpublish, issueInvitation, post, unpost and provisionPrincipal: earlier variants keep their positions", () => {
     expect(OBJECT_OPERATIONS).toEqual([
       "create",
       "update",
@@ -29,6 +29,7 @@ describe("operationSchema", () => {
       "issueInvitation",
       "post",
       "unpost",
+      "provisionPrincipal",
     ])
     expect(operationSchema.options.map((o) => o.shape.action.value)).toEqual([
       "create",
@@ -40,6 +41,7 @@ describe("operationSchema", () => {
       "issueInvitation",
       "post",
       "unpost",
+      "provisionPrincipal",
     ])
     expect(OPERATION_EVENTS.publish).toBe("write")
     expect(OPERATION_EVENTS.unpublish).toBe("write")
@@ -47,6 +49,99 @@ describe("operationSchema", () => {
     expect(OPERATION_EVENTS.issueInvitation).toBeUndefined()
     expect(OPERATION_EVENTS.post).toBe("posting")
     expect(OPERATION_EVENTS.unpost).toBe("undoPosting")
+    // Провізія значень клієнта не пише: хуків об'єкта не піднімає.
+    expect(OPERATION_EVENTS.provisionPrincipal).toBeUndefined()
+  })
+
+  // `user` необов'язковий: чи він потрібен, залежить від об'єкта (довідник
+  // членства чи «Користувачі»), якого T0 не знає — це перевіряє T3.
+  it.each<[string, unknown, boolean]>([
+    [
+      "a machine on a member",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        user: ID,
+        kind: "machine",
+        description: "crm",
+      },
+      true,
+    ],
+    [
+      "a system without a user",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        kind: "system",
+        description: "",
+      },
+      true,
+    ],
+    [
+      "a human kind",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        kind: "human",
+        description: "x",
+      },
+      false,
+    ],
+    [
+      "an agent kind",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        kind: "agent",
+        description: "x",
+      },
+      false,
+    ],
+    [
+      "no kind",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        description: "x",
+      },
+      false,
+    ],
+    [
+      "no description",
+      { action: "provisionPrincipal", object: OBJECT, id: ID, kind: "machine" },
+      false,
+    ],
+    [
+      "a user that is not a UUID",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        user: "x",
+        kind: "machine",
+        description: "x",
+      },
+      false,
+    ],
+    [
+      "a version",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        kind: "machine",
+        description: "x",
+        expectedVersion: 1,
+      },
+      false,
+    ],
+  ])("provisionPrincipal with %s", (_, op, ok) => {
+    expect(operationSchema.safeParse(op).success).toBe(ok)
   })
 
   it.each(["post", "unpost"])(

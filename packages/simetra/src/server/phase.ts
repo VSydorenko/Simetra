@@ -525,6 +525,9 @@ function callOf(
     case "post":
     case "unpost":
       throw new Error("internal: posting phases run in runPostingPhase")
+    // Фазу провізії дає задача 5 блоку ПМ1 (спека принципалів §5.2).
+    case "provisionPrincipal":
+      throw new Error("internal: provisionPrincipal has no phase yet")
   }
 }
 

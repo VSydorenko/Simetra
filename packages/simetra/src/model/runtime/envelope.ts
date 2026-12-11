@@ -58,6 +58,7 @@ const [
   issueInvitationSchema,
   postSchema,
   unpostSchema,
+  provisionPrincipalSchema,
 ] = operationSchema.options
 
 /** One operation of a command in wire form: object by UUID, physical columns. */
@@ -77,6 +78,7 @@ export const wireOperationSchema = z.discriminatedUnion("action", [
   issueInvitationSchema.extend({ object: wireObjectSchema }),
   postSchema.extend({ object: wireObjectSchema }),
   unpostSchema.extend({ object: wireObjectSchema }),
+  provisionPrincipalSchema.extend({ object: wireObjectSchema }),
 ])
 
 export type WireOperation = z.infer<typeof wireOperationSchema>

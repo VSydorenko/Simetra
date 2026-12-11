@@ -19,6 +19,9 @@ export const OPERATION_VERBS: Readonly<Record<ObjectOperation, AgentVerb>> = {
   issueInvitation: "write",
   post: "write",
   unpost: "write",
+  // Запобіжник запису агента судить провізію явною гілкою (Р-ПМ1-10);
+  // `describe` її не показує.
+  provisionPrincipal: "write",
 }
 
 /** Операції рантайму, які об'єкт каталогу має, у порядку `OBJECT_OPERATIONS`. */

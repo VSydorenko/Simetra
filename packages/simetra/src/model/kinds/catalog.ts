@@ -214,6 +214,19 @@ export function predefinedNameColumn(): StandardColumnDef {
 }
 
 /**
+ * Значення `userKind` (спека принципалів §5.1): одне джерело для CHECK і для
+ * схем, що називають вид. `machine` і `system` — службові користувачі.
+ */
+export const USER_KINDS = ["human", "agent", "machine", "system"] as const
+
+export type UserKind = (typeof USER_KINDS)[number]
+
+/** Службові види: рядок «Користувачів» без облікового запису провайдера. */
+export const SERVICE_USER_KINDS = ["machine", "system"] as const
+
+export type ServiceUserKind = (typeof SERVICE_USER_KINDS)[number]
+
+/**
  * Платформні реквізити «Користувачів» (спека користувачів §4): провізія
  * вставляє рядок лише з ключем і найменуванням, тож обидва мають DEFAULT.
  * Недійсність не видаляє рядок — на нього можуть посилатися дані застосунку.
@@ -226,7 +239,7 @@ export function userPlatformColumns(): StandardColumnDef[] {
       type: { type: "Text" },
       notNull: true,
       default: "'human'",
-      check: "user_kind IN ('human', 'agent')",
+      check: `user_kind IN (${USER_KINDS.map((kind) => `'${kind}'`).join(", ")})`,
       title: { uk: "Вид користувача", en: "User kind" },
     },
     {

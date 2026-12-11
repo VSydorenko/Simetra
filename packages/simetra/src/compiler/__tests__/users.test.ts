@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
-import type { PhysicalTable } from "simetra/model"
+import { USER_KINDS, type PhysicalTable } from "simetra/model"
 import {
   expectClean,
   attribute,
@@ -58,9 +58,30 @@ describe("users catalog role", () => {
     )
     expect(users.checks).toContainEqual(
       expect.objectContaining({
-        expression: "user_kind IN ('human', 'agent')",
+        expression: "user_kind IN ('human', 'agent', 'machine', 'system')",
       })
     )
+  })
+
+  // Зміну виразу CHECK двигун схеми веде як DROP + ADD CONSTRAINT; тут — що
+  // проєкт, зібраний до й після, відрізняється саме виразом CHECK `user_kind`,
+  // а літерал будується зі сталої видів, а не лежить окремо.
+  it("the user_kind CHECK is built from the kind values and replaces the two-value one", async () => {
+    const { physical } = await compileOk({ [USERS_FILE]: usersCatalog() })
+    const check = tableOf(physical, "users").checks.find((c) =>
+      c.expression.startsWith("user_kind IN")
+    )
+    expect(check).toBeDefined()
+    const before = {
+      ...check!,
+      expression: "user_kind IN ('human', 'agent')",
+    }
+    expect(check!.name).toBe(before.name)
+    expect(check!.expression).not.toBe(before.expression)
+    expect(check!.expression).toBe(
+      `user_kind IN (${USER_KINDS.map((kind) => `'${kind}'`).join(", ")})`
+    )
+    expect(USER_KINDS).toEqual(["human", "agent", "machine", "system"])
   })
 
   it("a plain catalog has no platform user columns", async () => {
