@@ -168,7 +168,8 @@ MCP Nx (дослідження, розділи 2–3).
   відсутні кластерні ролі платформи (`PLATFORM_ROLES`) як `NOLOGIN NOINHERIT` на
   цілі й на сервері тіні, наявні лише звіряє; без `CREATEROLE` — відмова. `plan`
   ролей не створює. До тіні він перевіряє на цілі й на сервері тіні кожну
-  роль, яку бажаний SQL називає іменем (`PUBLIC`, `CURRENT_USER` і
+  роль, яку бажаний SQL називає іменем (лише `RoleSpec` з
+  `ROLESPEC_CSTRING`; `PUBLIC`, `CURRENT_ROLE`, `CURRENT_USER` і
   `SESSION_USER` — не імена): без ролі платформи — відмова
   `plan.platform-role-missing` з порадою запустити `roles`; без іншої ролі
   (логін зовнішнього письменника, [спека М2p](2026-12-11-m2p-host-compatibility-design.md)
