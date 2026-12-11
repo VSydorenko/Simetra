@@ -2,7 +2,7 @@
 
 Status: proposed
 Decided by: architect (головна архітекторка, Р-13, Р-16, Р-17; зона прав — m4-sk-architect)
-Spec: [спека принципалів](../superpowers/specs/2026-12-11-m9-principals-design.md) §5.3, §5.4, §5.6; [ревізія](../research/reviews/principal-rights-paths-review-2026-12.md) §4.1, §4.2
+Spec: [частина ключів спеки принципалів](../superpowers/specs/2026-12-11-m9-principal-keys-design.md) §5.3, §5.4, §5.6; [ревізія](../research/reviews/principal-rights-paths-review-2026-12.md) §4.1, §4.2
 
 ## Context
 
