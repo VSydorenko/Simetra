@@ -73,6 +73,7 @@ INVOKER`), `simetra.principal_provision` (`SECURITY DEFINER`) і ключ чер
 | Р-ПМ1-8 | Нові перевірки тригера ефектів (правило членства, правило рівня) стоять перед виходом за відсутнім контекстом (`contextLines`); виняток — лише режим обслуговування виразом `maintenanceSql(provider)`. | none (§5.2 це вимагає) |
 | Р-ПМ1-9 | **На затвердження.** Рядок результату `run`: рівень скоупу — рядок учасника після заповнення і `Change` `update` довідника членства (клієнт бачить нового користувача); глобальний — рядок `{ id }` без `Change` (рядок «Користувачів» адміністратору не видно, спека §6 «Відомі обмеження»). Задача 0 звіряє з `wireRunResultFor`; розбіжність — розвилка. | §5.2 «Операція»: рядок про результат |
 | Р-ПМ1-10 | Агент: `OPERATION_VERBS` — `write`; `agentWriteRefusal` має явну гілку `provisionPrincipal` (контекст не `administerRights`, тож загальна гілка її не ловить); `server/agent/describe.ts` не показує операцію в `operations`/`verbs`. `designer` `data-command` відмовляє їй, як `issueInvitation`. | none |
+| Р-ПМ1-12 | За принципом §5.1 «режим обслуговування службам недоступний» і Р-ПМ1-1 (fail-closed): дії обслуговування відмовляють службовому `p.user` (І15); `simetra.provision_user` не прив'язує identity до службового рядка (І14). | спека прав §7 / спека обслуговування: рядок `maintenance.service-user`; системна схема §7: рядок про `provision_user` |
 | Р-ПМ1-11 | Помилки компілятора — нова родина `principals.*` (`users-required`, `rights-required`, `profile`) з текстом en/uk і підказкою. | none |
 
 ## Інтерфейси
@@ -94,19 +95,20 @@ INVOKER`), `simetra.principal_provision` (`SECURITY DEFINER`) і ключ чер
 
 | # | Інваріант | Мутація, що робить тест червоним |
 | --- | --- | --- |
-| І1 | Звичайне `update` рядка учасника службовим користувачем — `effect` | прибрати умову «є рядок `simetra.service_users` з цим учасником» з винятку |
-| І2 | Сирий SQL під `simetra_command` з підробленим контекстом `provisionPrincipal`, без рядка `simetra.service_users` — `effect` | те саме; або видати `simetra_command` `INSERT` на `simetra.service_users` |
+| І1 | Звичайне `update` рядка учасника службовим користувачем — `effect` | прибрати з винятку умову дії й кореня контексту (лишити лише перевірку `simetra.service_users`) |
+| І2 | Сирий SQL під `simetra_command` з підробленим контекстом `provisionPrincipal`, без рядка `simetra.service_users` — `effect` | прибрати з винятку умову «є рядок `simetra.service_users` з цим учасником»; або видати `simetra_command` `INSERT` на `simetra.service_users` |
 | І3 | Пряма вставка чи заповнення членства службовим користувачем без контексту команди — `effect` | перенести перевірку після виходу `contextLines` |
 | І4 | Самовставка службового актора, прийняття запрошення, творець кореня зі службовим актором — `effect` | звузити правило до `UPDATE` |
 | І5 | Глобальне призначення службовому користувачу рівня скоупу — `effect` на вставці й зміні; з контейнером нескоупленого виду й без; після деактивації, позначки видалення й зняття позначки його учасника; прямим SQL без контексту | обмежити правило рядками без контейнера; брати рівень зі стану членства, а не з `simetra.service_users` |
 | І6 | Службовий користувач без рядка `simetra.service_users` — `effect` на глобальному призначенні | замінити fail-closed на «немає рядка — пропустити» |
-| І7 | Службовий користувач не має прав `everyUser` — окремо через кожне місце виклику `everyUserRows()` (`mineBody`, `whoBody`) | прибрати умову виду з одного з двох місць |
+| І7 | Службовий користувач не має прав `everyUser`: `rights_mine` (живий і знімок початку) і `rights_detail_of` — усі йдуть через хвіст `everyUser` у `mineBody`. Рядок `everyUser` у `whoBody` (без суб'єкта, «будь-який користувач») не змінюється | прибрати умову виду з `mineBody` |
 | І8 | Службовий носій `fullAccess` не рятує від `last-full-access` і не блокує `holder-exists` в обох діях обслуговування, але лишається носієм у ⊆ (призначення ширше за його права — `escalation`); носій-агент рахується | зняти фільтр зі спільного предиката — червоніють `last-full-access` і обидві `holder-exists`; перенести фільтр у `fullAccessHolderRows` — червоніє ⊆ |
 | І9 | Провізія без `administerRights`, з `act`, на заповненому чи позначеному учаснику, повтор — відмови §5.2 | прибрати відповідну перевірку в ядрі **і** в `simetra.principal_provision` окремо (дві мутації) |
-| І10 | Вузький адміністратор провізує учасника з ширшими призначеннями — `escalation` | не ставити ключ `principal-provision` у чергу; прибрати його з переліку кешу прав початку в `checkBody` (тест показує, що без кешу суд не пропускає) |
+| І10 | Вузький адміністратор провізує учасника з ширшими призначеннями — `escalation` | не ставити ключ `principal-provision` у чергу; не генерувати гілку судді для ключа (`checkBody` видаляє рядок невідомого виду мовчки — тест мусить почервоніти); прибрати ключ з переліку кешу прав початку |
 | І11 | Прямий виклик `simetra.principal_provision` під контекстом без права `update` на рядку учасника — `rights-context` | прибрати повторну перевірку права `update` у функції |
 | І12 | Без `principals` каталог рантайму операції не має; T3 відмовляє до бази; правила І1–І8 діють | умовити таблицю чи правила налаштуванням `principals` |
-| І14 | Провізія не пише рядка `simetra.identities` (ні рівень скоупу, ні глобальний) | вставити рядок `identities` у `simetra.principal_provision` |
+| І14 | Службовий користувач не отримує рядка `simetra.identities`: провізія його не пише, а `simetra.provision_user` (`compiler/platform/units.ts`) не прив'язує identity до наявного рядка «Користувачів» службового виду (нині `ON CONFLICT (key) DO NOTHING` прив'язав би) — відмова | вставити рядок `identities` у `simetra.principal_provision`; прибрати перевірку виду з `simetra.provision_user` |
+| І15 | Дії обслуговування прав відмовляють `p.user` службового виду до запису (новий код `maintenance.service-user`); пост-перевірка дієвості `restoreGlobalFullAccess`/`tenantFullAccess` — спільним предикатом Р-ПМ1-3 | прибрати передперевірку виду — `tenantFullAccess`/`member` зі службовим S пишуть членство й `fullAccess` |
 | І13 | Агент: `act` — `command.forbidden` до бази; `agentWriteRefusal` відмовляє без `rightsWrite`; `describe` операції не показує | прибрати явну гілку з `agentWriteRefusal` |
 
 ## Задачі
@@ -122,7 +124,7 @@ INVOKER`), `simetra.principal_provision` (`SECURITY DEFINER`) і ключ чер
   читання `simetra.service_users` тригером ефектів, або що для цього
   потрібно; (в) форма рядка результату Р-ПМ1-9 проти `wireRunResultFor`
   (`model/runtime/envelope.ts`).
-- Поправки спеки за Р-ПМ1-1…4, Р-ПМ1-6, Р-ПМ1-9 (Р-ПМ1-9 — після
+- Поправки спеки за Р-ПМ1-1…4, Р-ПМ1-6, Р-ПМ1-9, Р-ПМ1-12 (Р-ПМ1-9 — після
   затвердження); `doc anchors`.
 - Готово, коли: `orient --plan` без розбіжностей; поправки в тому самому PR.
 - Перевірка: `doc anchors && doc lint`.
@@ -136,9 +138,10 @@ INVOKER`), `simetra.principal_provision` (`SECURITY DEFINER`) і ключ чер
   (позиційний розбір `operationSchema.options`, `wireOperationSchema`),
   `model/runtime/catalog.ts` (`operations.provisionPrincipal` і перевірка
   «потрібен довідник членства чи «Користувачі»»), код `principal.not-pending`,
-  `server/agent/verbs.ts`.
-- Готово, коли: схема операції приймає форму §5.2 і відмовляє `user` на
-  «Користувачах»; `principals` поза межами — помилка схеми; кожен вичерпний
+  `model/physical/snapshot.ts` (новий літерал `part` для
+  `simetra.service_users`), `server/agent/verbs.ts`.
+- Готово, коли: схема операції приймає форму §5.2 (`user` необов'язковий:
+  T0 не знає об'єкта); `principals` поза межами — помилка схеми; кожен вичерпний
   перелік за `OBJECT_OPERATIONS` компілюється; `typecheck` зелений.
 - Перевірка: `run-tests unit --changed`.
 
@@ -163,11 +166,12 @@ INVOKER`), `simetra.principal_provision` (`SECURITY DEFINER`) і ключ чер
 
 - Після 2. Файли: `compiler/rights/admin-tables.ts` (`simetra.service_users`
   — для проєкту з «Користувачами» й призначеннями, незалежно від
-  `principals`; новий вхід сигнатури), `compiler/rights/effects-units.ts`
+  `principals`; новий вхід сигнатури; викликач — `compiler/stages/model.ts`), `compiler/rights/effects-units.ts`
   (правило членства, правило рівня глобальних «Призначень ролей» — за
   `rightsCatalogs` з `level.level === "global"`, порядок перед
-  `contextLines`, Р-ПМ1-8), `compiler/rights/functions.ts` (умова виду в
-  обох місцях `everyUserRows()`), `compiler/rights/guard-units.ts` (спільний предикат Р-ПМ1-3; гілка
+  `contextLines`, Р-ПМ1-8), `compiler/rights/functions.ts` (умова виду лише в хвості `everyUser`
+  `mineBody`; `whoBody` без змін), `compiler/platform/units.ts`
+  (`simetra.provision_user`, І14 — текстовий конфлікт з F1 #675 можливий), `compiler/rights/guard-units.ts` (спільний предикат Р-ПМ1-3; гілка
   `holders` у `catalogCheck` кличе його), CHECK `user_kind`.
 - Тестовий службовий актор — Р-ПМ1-1. Проєкт тестів І1–І8 і І12 — і з
   `principals`, і без нього.
@@ -201,17 +205,20 @@ INVOKER`), `simetra.principal_provision` (`SECURITY DEFINER`) і ключ чер
   `server/batch-version.ts`, `server/response-budget.ts`,
   `server/data-handler.ts`, `server/agent/write-refusal.ts`,
   `server/agent/describe.ts`, `packages/designer/src/tools/data-tools.ts`.
-- Готово, коли: пакет «учасник + провізія + призначення» в одному `run`
-  проходить і повторюваний з тими самими id (повтор — `command.conflict`);
+- Готово, коли: T3 за фактом каталогу (довідник членства чи «Користувачі»)
+  вимагає `user` на довіднику членства й відмовляє йому на «Користувачах»
+  `command.invalid` до бази; пакет «учасник + провізія + призначення» в
+  одному `run` проходить і повторюваний з тими самими id (повтор — `command.conflict`);
   рядок результату за Р-ПМ1-9; І13; без `principals` T3 відмовляє до бази.
 - Перевірка: `run-tests unit --changed`; `run-tests db --filter <файл
   рантайму провізії>`.
 
 ### Задача 6. Обслуговування й замикання
 
-- Після 5. Р-ПМ1-3: дві перевірки `holder-exists` у
-  `schema/apply/rights-maintenance.ts` кличуть спільний предикат задачі 3;
-  частина І8 про обслуговування.
+- Після 5. Р-ПМ1-3: дві перевірки `holder-exists` і пост-перевірка
+  дієвості в `schema/apply/rights-maintenance.ts` кличуть спільний предикат
+  задачі 3; передперевірка виду `p.user` (Р-ПМ1-12); частина І8 про
+  обслуговування й І15.
 - Звірити перелік тестів із «готово, коли» рядка ПМ1 (з поправками Р-ПМ1-1,
   Р-ПМ1-2) — пункт за пунктом у тілі PR.
 - Готово, коли: кожен пункт «готово, коли» має тест; `pr-gate` зелений;
