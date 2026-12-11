@@ -32,6 +32,7 @@ import {
   unquoteIdent,
   type TypeScope,
 } from "./identity"
+import { objtypeVerdict } from "./objtype"
 import type { ParsedStatement, SqlParser } from "./parse"
 
 /**
@@ -813,6 +814,8 @@ function classify(stmt: Node, scope: TypeScope): Classified {
     if (node.targtype === "ACL_TARGET_ALL_IN_SCHEMA") {
       return { notAllowed: statement, detail: "allInSchema" }
     }
+    const gate = objtypeVerdict(node.objtype, "grant")
+    if (gate !== "allowed") return { notAllowed: statement, detail: GATE[gate] }
     const objects = sorted(
       (node.objects ?? []).map((o) => targetName(o, node.objtype, scope))
     ).join(",")
@@ -855,6 +858,8 @@ function classify(stmt: Node, scope: TypeScope): Classified {
   }
   if ("CommentStmt" in stmt) {
     const node = stmt.CommentStmt
+    const gate = objtypeVerdict(node.objtype, "comment")
+    if (gate !== "allowed") return { notAllowed: statement, detail: GATE[gate] }
     const name =
       node.object === undefined
         ? ""
@@ -1134,6 +1139,12 @@ function targetName(
       : parts)
   )
 }
+
+/** `detail` відмови воріт `objtype` (`messages.ts`). */
+const GATE = {
+  denied: "clusterObject",
+  unknown: "unknownObjectType",
+} as const
 
 function objectType(objtype: string | undefined): string {
   return (objtype ?? "").replace(/^OBJECT_/, "").toLowerCase()
