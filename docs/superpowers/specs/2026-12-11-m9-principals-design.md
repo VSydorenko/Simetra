@@ -44,6 +44,7 @@ Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) («Суб'єкт роботи�
 | платформна дія й контекст `provisionPrincipal` | T0 `PLATFORM_ACTIONS` / контекст команди | ПМ1 | ПМ2 (суд актора) | §5.2 |
 | операція `provisionPrincipal` і `operations.provisionPrincipal` | тип T0 / поле каталогу | ПМ1 | застосунок, ПМ4 | §5.2 |
 | `simetra.principal_provision` | функція бази | ПМ1 | — | §5.2 |
+| ключі черги перевірок ⊆ `principal-provision`, `principal-key` | вид ключа перевірки прав на `COMMIT` | ПМ1 (`principal-provision`), ПМ2 (`principal-key`) | — | §5.2, §5.3 |
 | коди `principal.not-pending`, `principal.not-machine`, `principal.key-limit`, `principal.own-session-key`, `principal.invalid-key` | коди помилок T0 | ПМ1 (`not-pending`), ПМ2 (решта) | застосунок | §5.2, §5.3, §5.4 |
 | `simetra.principal_keys` | таблиця | ПМ2 | ПМ3 | §5.3 |
 | операції `issuePrincipalKey`, `revokePrincipalKey` і рядок результату `{ keyId, key, expiresAt }` | тип T0 / форма передачі | ПМ2 | застосунок, ПМ4 | §5.3 |
