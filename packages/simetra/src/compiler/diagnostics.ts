@@ -355,6 +355,8 @@ export const COMPILER_RULES = [
   "apply.function-check-failed",
   "apply.function-check-blind",
   "apply.deferred-constraint-failed",
+  "apply.function-reissue-failed",
+  "apply.function-reissue-skipped",
   "apply.constraint-invalid",
   "apply.rehearsal-proof-failed",
   "apply.rehearsal-required",

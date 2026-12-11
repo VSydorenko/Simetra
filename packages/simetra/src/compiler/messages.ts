@@ -5075,6 +5075,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : "Нічого не записано. Крок лишає рядки, що порушують обмеження DEFERRABLE, або їх відхиляє відкладений тригер: виправте крок або дані, з якими він працює.",
     },
   },
+  "apply.function-reissue-failed": {
+    en: (p) =>
+      `Re-issuing function ${p.function} with its own text after the plan's steps failed with SQLSTATE ${p.sqlstate}: ${p.error}. The transaction was rolled back`,
+    uk: (p) =>
+      `Перевидання функції ${p.function} її ж текстом після кроків плану завершилося помилкою SQLSTATE ${p.sqlstate}: ${p.error}. Транзакцію відкочено`,
+    hint: {
+      en: "Nothing was written. Apply re-issues every plpgsql and sql function of the plan's schemas that the apply role can replace, so that pooled sessions recompile them; the others only get a warning. A failure here comes from the function itself, for example an attribute only a superuser may set. Fix what the database reports and apply again.",
+      uk: "Нічого не записано. Застосування перевидає кожну функцію plpgsql і sql схем плану, яку роль застосування може замінити, щоб сесії пулу перекомпілювали їх; решта отримує лише попередження. Збій тут іде від самої функції, наприклад від атрибута, який вправі задати лише суперкористувач. Виправте те, про що повідомляє база, і застосуйте знову.",
+    },
+  },
+  "apply.function-reissue-skipped": {
+    en: (p) =>
+      `${p.count} function(s) of the plan's schemas were not re-issued after the steps, because the applying role cannot replace them (owner: it lacks the privileges of the function's owner; schema-create: it has no CREATE on the schema): ${p.functions}`,
+    uk: (p) =>
+      `${p.count} функцій схем плану не перевидано після кроків, бо роль застосування не може їх замінити (owner: немає привілеїв власника функції; schema-create: немає CREATE на схему): ${p.functions}`,
+    hint: {
+      en: "Pooled sessions may keep plans of these functions compiled before the steps until they reconnect: their owner re-issues them or restarts the sessions. In a normal deployment the applying role owns the schemas and this does not happen.",
+      uk: "Сесії пулу можуть тримати плани цих функцій, скомпільовані до кроків, доки не перепідключаться: їхній власник перевидає їх або перезапускає сесії. У звичайному розгортанні роль застосування володіє схемами, і такого не буває.",
+    },
+  },
   "apply.not-null-violation": {
     en: (p) =>
       p.detail === "rows"
