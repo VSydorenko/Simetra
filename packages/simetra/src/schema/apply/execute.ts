@@ -10,6 +10,7 @@ import {
   quoteIdent,
 } from "simetra/model"
 import {
+  ENGINE_PREAMBLE_ALLOWED,
   PROVIDER_EXPECTED_BLIND_FUNCTIONS,
   PROVIDER_LOCKS,
   type DbConnection,
@@ -34,6 +35,7 @@ import {
   CheckNameTaken,
   FUNCTION_ERROR_LIMIT,
   FUNCTION_LIMIT,
+  FUNCTION_SCOPE_SQL,
   newFunctionErrors,
   PLPGSQL_CHECK,
   PlpgsqlCheckUnavailable,
@@ -48,6 +50,7 @@ import {
   compareFingerprints,
   FINGERPRINT_VERSION,
   readFingerprint,
+  sessionHasOwnerPrivilegesSql,
   type CatalogFingerprint,
   type FingerprintSection,
 } from "./fingerprint"
@@ -1085,6 +1088,19 @@ async function runAttempt(
     phase("environment", id)
   )
 
+  // 12a. Перевидання функцій (спека промоції §7.2, «Перевидання функцій»):
+  // тепла сесія пулу інакше лишається з планом plpgsql, скомпільованим до
+  // кроків. Після середовища — щоб кожна перевірка після кроків бачила вже
+  // перевидане; на верхньому рівні, без SAVEPOINT — у тій самій транзакції,
+  // що й зміна. Фаза — лише коли вона йде: план без кроків журнал не змінює
+  if (plan.steps.length > 0 && plan.scope.provider === "postgres") {
+    phase("reissue")
+    const skipped = await reissueFunctions(tx, plan.scope.schemas)
+    // Копія доказу попередження не дає: набір судиться на цілі при
+    // застосуванні, власники копії можуть бути іншими
+    if (o.mode !== "proof") warnings.push(...reissueSkippedWarning(skipped))
+  }
+
   // 13. Відкладені обмеження спрацьовують тут, а не при `COMMIT`: `ROLLBACK`
   // репетиції їх не запускає, і порушення лишилося б непоміченим. Стоїть до
   // замірів «після», бо відкладений тригер користувача може змінити рядки
@@ -1250,6 +1266,107 @@ async function runAttempt(
           },
         }),
   }
+}
+
+/**
+ * Налаштування фази 12a — допустимі пари преамбули двигуна, а не
+ * `plan.preamble`: двигун прибирає з преамбули `check_function_bodies`, коли
+ * план не чіпає функцій, а саме такий план — випадок перевидання; з увімкненою
+ * перевіркою валідатор мови впав би на тілі з некваліфікованими іменами під
+ * `search_path = pg_catalog`. Той самий шлях — і для друку тексту, і для
+ * його розбору: текст розбирається так, як надрукований.
+ */
+const REISSUE_SETTINGS: readonly EngineSetting[] = Object.entries(
+  ENGINE_PREAMBLE_ALLOWED
+).map(([name, value]) => ({ name, value }))
+
+/**
+ * Набір перевидання: функції `sql` і `plpgsql` схем межі плану без агрегатів
+ * (`pg_get_functiondef` їх не друкує) і без членів розширень — обсяг той
+ * самий, що в перевірки тіл (`FUNCTION_SCOPE_SQL`), звужений до межі. Інших
+ * мов не беремо: кеш планів сесії мають лише ці дві. `skip` — чому функцію
+ * не перевидати: `owner` — роль застосування без привілеїв власника (той
+ * самий предикат, що в гейта власника плану), `schema-create` — без `CREATE`
+ * на схему; обидві умови Postgres ставить `CREATE OR REPLACE`. Порядок
+ * детермінований — репетиція й робота йдуть однаково.
+ */
+const REISSUE_SET_SQL = `SELECT p.oid::pg_catalog.regprocedure::text AS name,
+       pg_catalog.pg_get_functiondef(p.oid) AS definition,
+       CASE
+         WHEN NOT ${sessionHasOwnerPrivilegesSql("p.proowner")} THEN 'owner'
+         WHEN NOT pg_catalog.has_schema_privilege(n.oid, 'CREATE')
+           THEN 'schema-create'
+       END AS skip
+  FROM pg_catalog.pg_proc p
+  JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+  JOIN pg_catalog.pg_language l ON l.oid = p.prolang
+ WHERE ${FUNCTION_SCOPE_SQL}
+   AND n.nspname = ANY($1::text[])
+   AND p.prokind <> 'a'
+   AND l.lanname IN ('sql', 'plpgsql')
+ ORDER BY n.nspname, p.oid::pg_catalog.regprocedure::text`
+
+/** Функція набору, яку роль застосування не може перевидати, і чому. */
+interface SkippedFunction {
+  name: string
+  skip: "owner" | "schema-create"
+}
+
+/**
+ * Фаза 12a: кожна функція набору, яку роль може замінити, — `CREATE OR
+ * REPLACE` її ж текстом окремим оператором. Збій, що не повторюється, —
+ * відмова з іменем функції, а не пропуск: інакше тепла сесія мовчки
+ * лишилася б зі старим планом. Решту набору повертає для попередження.
+ */
+async function reissueFunctions(
+  tx: ApplyTransaction,
+  schemas: readonly string[]
+): Promise<SkippedFunction[]> {
+  return withLocalSettings(tx, REISSUE_SETTINGS, async () => {
+    const functions = await tx.query<{
+      name: string
+      definition: string
+      skip: SkippedFunction["skip"] | null
+    }>(REISSUE_SET_SQL, [schemas])
+    const skipped: SkippedFunction[] = []
+    for (const f of functions) {
+      if (f.skip !== null) {
+        skipped.push({ name: f.name, skip: f.skip })
+        continue
+      }
+      try {
+        await tx.query(f.definition)
+      } catch (error) {
+        if (!(error instanceof ApplyDbError) || retryable(error)) throw error
+        throw stop("failed", "apply.function-reissue-failed", {
+          function: f.name,
+          sqlstate: error.sqlstate ?? "unknown",
+          error: error.message,
+        })
+      }
+    }
+    return skipped
+  })
+}
+
+/**
+ * Попередження про функції, яких фаза 12a не перевидала: їхні плани в теплих
+ * сесіях — відповідальність власника (спека промоції §7.2).
+ */
+function reissueSkippedWarning(
+  skipped: readonly SkippedFunction[]
+): EngineDiagnostic[] {
+  return skipped.length === 0
+    ? []
+    : [
+        applyDiagnostic("apply.function-reissue-skipped", "warning", {
+          count: skipped.length,
+          functions: skipped
+            .slice(0, FUNCTION_LIMIT)
+            .map((f) => `${f.name} (${f.skip})`)
+            .join(", "),
+        }),
+      ]
 }
 
 /**

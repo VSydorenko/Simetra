@@ -225,9 +225,15 @@ describe("function body revalidation", () => {
           await planFor(url, steps),
           options
         )
+        // Чужу функцію роль і перевидати не може: попередження фази 12a
         expect(outcome).toMatchObject({
           status: "committed",
           diagnostics: [
+            {
+              code: "apply.function-reissue-skipped",
+              severity: "warning",
+              params: { count: 1, functions: "app.fh() (owner)" },
+            },
             {
               code: "apply.function-check-blind",
               severity: "warning",
@@ -259,9 +265,17 @@ describe("function body revalidation", () => {
           await planFor(url, [NEUTRAL]),
           options
         )
+        // Перевидання пропускає обидві чужі функції — і платформи теж
         expect(outcome).toMatchObject({
           status: "committed",
           diagnostics: [
+            {
+              code: "apply.function-reissue-skipped",
+              params: {
+                count: 2,
+                functions: "app.fh() (owner), simetra.touch() (owner)",
+              },
+            },
             {
               code: "apply.function-check-blind",
               params: { count: 1, functions: "app.fh()" },
@@ -380,9 +394,24 @@ describe("plpgsql_check", () => {
             `grant usage on schema extensions to ${NOUSAGE};
              grant insert, update, delete on all tables in schema simetra to ${NOUSAGE}`
           )
+          // Функціями `simetra` володіє роль, привілеїв якої NOUSAGE не
+          // має: перевидання їх пропускає з попередженням
           expect(
             await executePlan(apply, { url: as }, await planAs(), options)
-          ).toMatchObject({ status: "committed", diagnostics: [] })
+          ).toMatchObject({
+            status: "committed",
+            diagnostics: [
+              {
+                code: "apply.function-reissue-skipped",
+                severity: "warning",
+                params: {
+                  functions: expect.stringContaining(
+                    "simetra.applied_snapshot_hash() (owner)"
+                  ),
+                },
+              },
+            ],
+          })
         }
       )
     } finally {
@@ -425,7 +454,16 @@ describe("plpgsql_check", () => {
       [NEUTRAL],
       {},
       async (outcome) =>
-        expect(outcome).toMatchObject({ status: "committed", diagnostics: [] }),
+        expect(outcome).toMatchObject({
+          status: "committed",
+          diagnostics: [
+            {
+              code: "apply.function-reissue-skipped",
+              severity: "warning",
+              params: { count: 1, functions: "app.fo() (owner)" },
+            },
+          ],
+        }),
       superuser
     )
     await run(
