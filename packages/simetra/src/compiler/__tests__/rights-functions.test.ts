@@ -997,10 +997,11 @@ describe("rights functions over adopted sources", () => {
     // `NULL` в активності членства не дає, а рядок без скоупу членства не
     // дає теж (fail-closed): інакше жива гілка розійшлася б зі знімком.
     // Живий варіант — тіло «моїх скоупів» з походженням: рядок джерела —
-    // не довідника членства. Публічна функція читає його чи знімок.
+    // не довідника членства. Публічна функція читає його чи знімок. Остання
+    // умова — закріплення скоупу поточного користувача (Р-F1-4).
     const branch = (active: string) =>
       tree(
-        `SELECT '${ORG_KIND_ID}'::uuid AS scope_kind_id, s.org_id AS scope, s.id AS member, false AS catalog FROM public.membership s WHERE s.user_id IS NOT NULL AND s.user_id = ${CURRENT} AND s.org_id IS NOT NULL${active}`
+        `SELECT '${ORG_KIND_ID}'::uuid AS scope_kind_id, s.org_id AS scope, s.id AS member, false AS catalog FROM public.membership s WHERE s.user_id IS NOT NULL AND s.user_id = ${CURRENT} AND s.org_id IS NOT NULL${active} AND ((SELECT simetra.current_pin()) IS NULL OR s.org_id = (SELECT simetra.current_pin()))`
       )
     expect(
       bodyTree(functionUnit(model, RIGHTS_FUNCTIONS.myScopesLive.name))
@@ -1115,7 +1116,8 @@ describe("rights functions over adopted sources", () => {
 
   it("a membership where narrows my scopes and visible users", async () => {
     // спека прав §4.7: умова рядків членства — та сама в «моїх скоупах» і в межі
-    // «Користувачів».
+    // «Користувачів». Закріплення (Р-F1-4) — лише в «моїх скоупах»: межа
+    // «Користувачів» читає їх.
     const narrowed = await compiled(
       adoptedSourcesDomain({
         [PROJECT_FILE]: {
@@ -1134,7 +1136,7 @@ describe("rights functions over adopted sources", () => {
       bodyTree(functionUnit(narrowed, RIGHTS_FUNCTIONS.myScopesLive.name))
     ).toEqual(
       tree(
-        `SELECT '${ORG_KIND_ID}'::uuid AS scope_kind_id, s.org_id AS scope, s.id AS member, false AS catalog FROM public.membership s WHERE s.user_id IS NOT NULL AND s.user_id = ${CURRENT} AND s.org_id IS NOT NULL AND s.is_active IS TRUE AND s.user_id IS NOT NULL AND s.is_active = TRUE`
+        `SELECT '${ORG_KIND_ID}'::uuid AS scope_kind_id, s.org_id AS scope, s.id AS member, false AS catalog FROM public.membership s WHERE s.user_id IS NOT NULL AND s.user_id = ${CURRENT} AND s.org_id IS NOT NULL AND s.is_active IS TRUE AND s.user_id IS NOT NULL AND s.is_active = TRUE AND ((SELECT simetra.current_pin()) IS NULL OR s.org_id = (SELECT simetra.current_pin()))`
       )
     )
     expect(
@@ -1683,13 +1685,31 @@ describe("rights analysis templates", () => {
           toVariant(model, fn, from)
         )
       // Публічні функції фактів зі знімком — гілки; шаблон несе живий
-      // варіант (той самий генератор з живим користувачем).
-      expect(bodyTree(functionUnit(model, F.scopesOf.name))).toEqual(
-        rewrite(
-          withoutCatalog(bodyTree(functionUnit(model, F.myScopesLive.name))),
-          toVariant(model, F.scopesOf)
-        )
+      // варіант (той самий генератор з живим користувачем). Гілка поточного
+      // користувача — те саме тіло плюс закріплення скоупу останньою умовою
+      // (Р-F1-4); варіант `_of` його не бере (Р-F1-5). Без членства тіло —
+      // порожня множина без гілок.
+      const scopesLive = rewrite(
+        withoutCatalog(bodyTree(functionUnit(model, F.myScopesLive.name))),
+        toVariant(model, F.scopesOf)
       )
+      const scopesOf = bodyTree(functionUnit(model, F.scopesOf.name))
+      const scopes = [
+        ...model.contracts.membership.map((m) => `m.${m.scopeColumn}`),
+        ...model.contracts.membershipSources.map((m) => `s.${m.scope}`),
+      ]
+      if (scopes.length === 0) expect(scopesOf).toEqual(scopesLive)
+      else {
+        const arms = unionArms(scopesLive).map(splitLastConjunct)
+        expect(unionArms(scopesOf)).toEqual(arms.map(([arm]) => arm))
+        expect(arms.map(([, pin]) => pin)).toEqual(
+          scopes.map((scope) =>
+            exprTree(
+              `(SELECT simetra.current_pin()) IS NULL OR ${scope} = (SELECT simetra.current_pin())`
+            )
+          )
+        )
+      }
       const pairs: [{ name: string }, { name: string }][] = [
         [F.membersOf, F.myMembers],
         ...(model.contracts.users !== undefined &&

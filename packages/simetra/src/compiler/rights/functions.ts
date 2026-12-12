@@ -37,6 +37,7 @@ import {
   closedFunction,
   memberScopesBody,
   verbatimScopeSetBody,
+  withinPin,
   type ClosedFunctionShape,
 } from "../membership-functions"
 import { sha256HexSync } from "../sha256"
@@ -1222,7 +1223,10 @@ function emptySet(columns: readonly Column[]): string {
  * Мої скоупи (спека прав §5.1): єдине місце, що читає таблиці членства й
  * прийняті джерела членства, — учасник поточного користувача за
  * видом скоупу, за тією самою умовою, що функція множини членства. Без
- * членства — порожня множина.
+ * членства — порожня множина. Множину поточного користувача звужує
+ * закріплення (Р-F1-4): з цього тіла виводяться всі його факти й знімок, тож
+ * інша умова не потрібна. Варіант `_of` рахує чужі права й закріплення не
+ * бере (Р-F1-5): звуження цілі запобіжника робило б його fail-open.
  */
 function myScopesBody(
   contracts: RightsFunctionContracts,
@@ -1231,6 +1235,8 @@ function myScopesBody(
 ): string {
   const origin = (catalog: boolean) =>
     withOrigin ? `, ${catalog ? "true" : "false"} AS catalog` : ""
+  const pinned = (scope: string) =>
+    whose.current ? [`  AND ${withinPin(scope)}`] : []
   const catalogs = contracts.membership.map((m) => {
     const user = `m.${quoteIdent(m.userColumn)}`
     return [
@@ -1238,6 +1244,7 @@ function myScopesBody(
       `FROM ${qualified(m.table)} m`,
       `WHERE ${user} IS NOT NULL`,
       `  AND ${user} = ${whose.user}`,
+      ...pinned(`m.${quoteIdent(m.scopeColumn)}`),
     ].join("\n")
   })
   const sources = contracts.membershipSources.map((source) => {
@@ -1253,6 +1260,7 @@ function myScopesBody(
       `  AND s.${quoteIdent(source.scope)} IS NOT NULL`,
       ...activeCondition("s", source.active).map((c) => `  AND ${c}`),
       ...sourceConditions("s", source.where).map((c) => `  AND ${c}`),
+      ...pinned(`s.${quoteIdent(source.scope)}`),
     ].join("\n")
   })
   const branches = [...catalogs, ...sources]
