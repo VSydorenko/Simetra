@@ -60,8 +60,7 @@ import {
 import { generatedTableFunctionName } from "./generated-names"
 import { PRINCIPAL_PENDING_KIND } from "./principal-names"
 import { rightsGuardNames } from "./guard-names"
-import { effectiveHolderRows } from "./holders"
-import { isServiceUserSql } from "./service-users"
+import { effectiveHolderRows, nonServiceHolderRows } from "./holders"
 import { triggeredRelationTable } from "./relation-table"
 import type { SnapshotSources } from "./snapshot-sources"
 import { rightsLevelOf } from "./system-catalogs"
@@ -1003,6 +1002,14 @@ export function assignmentGrantSet(
 }
 
 /**
+ * Holder candidates `rows` (`SELECT scope, actor, archetype`) whose archetype
+ * is a `fullAccess` role of the level, as `SELECT scope, actor`.
+ */
+function fullAccessOf(catalog: RightsCatalogContract, rows: string): string {
+  return `SELECT h.scope, h.actor FROM (${rows}) h JOIN ${ref(RIGHTS_FUNCTIONS.fullAccessRoles)}() f ON f.role_id = h.archetype AND f.storage_id IS NOT DISTINCT FROM ${catalog.level.level === "scope" ? `${sqlLiteral(catalog.level.scopeKindId)}::uuid` : "NULL::uuid"}`
+}
+
+/**
  * Effective `fullAccess` holders of a rights level as `SELECT scope, actor`:
  * the one source of this SQL for the guards and the maintenance tool.
  */
@@ -1012,13 +1019,17 @@ export function fullAccessHolderRows(
   physical: PhysicalSnapshot,
   style: AttributeCase
 ): string {
-  return `SELECT h.scope, h.actor FROM (${effectiveHolderRows(catalog, contracts, physical, style)}) h JOIN ${ref(RIGHTS_FUNCTIONS.fullAccessRoles)}() f ON f.role_id = h.archetype AND f.storage_id IS NOT DISTINCT FROM ${catalog.level.level === "scope" ? `${sqlLiteral(catalog.level.scopeKindId)}::uuid` : "NULL::uuid"}`
+  return fullAccessOf(
+    catalog,
+    effectiveHolderRows(catalog, contracts, physical, style)
+  )
 }
 
 /**
  * Effective non-service `fullAccess` holders of a rights level as
- * `SELECT scope, actor` (spec M9 §5.2): `fullAccessHolderRows` without holders
- * of a service user kind; an agent counts. The one source of this SQL for
+ * `SELECT scope, actor` (spec M9 §5.2): the `fullAccess` roles over
+ * `nonServiceHolderRows`, the one kind filter that the deploy plan check
+ * (rights spec Рх20) shares. The one source of this SQL for
  * `last-full-access` and the maintenance `holder-exists` checks;
  * `fullAccessHolderRows` itself stays a fact without exceptions.
  */
@@ -1028,17 +1039,10 @@ export function nonServiceFullAccessHolderRows(
   physical: PhysicalSnapshot,
   style: AttributeCase
 ): string {
-  const rows = fullAccessHolderRows(catalog, contracts, physical, style)
-  const { users } = contracts
-  if (users === undefined) return rows
-  // Колонка виду — зі знімка, як у `effectiveHolderRows`: T2 кличе предикат і
-  // над моделлю, контракт якої колонки виду не несе.
-  const kindColumn = column(
-    tableOf(physical, users.table),
-    USER_PLATFORM_COLUMNS.userKind,
-    style
+  return fullAccessOf(
+    catalog,
+    nonServiceHolderRows(catalog, contracts, physical, style)
   )
-  return `SELECT h.scope, h.actor FROM (${rows}) h WHERE NOT ${isServiceUserSql({ table: users.table, keyColumn: users.keyColumn, kindColumn }, "h.actor")}`
 }
 
 /**

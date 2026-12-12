@@ -1500,10 +1500,13 @@ const holderCount = (
   storage: string,
   service = true
 ) => {
-  const holders = `SELECT h.scope, h.actor FROM (SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL) h JOIN simetra.rights_full_access_roles() f ON f.role_id = h.archetype AND f.storage_id IS NOT DISTINCT FROM ${storage}`
-  const counted = service
-    ? `SELECT h.scope, h.actor FROM (${holders}) h WHERE NOT EXISTS (SELECT 1 FROM public.users su WHERE su.id = h.actor AND su.user_kind IN ('machine', 'system'))`
-    : holders
+  const candidates = `SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL`
+  // Фільтр виду — над кандидатами з архетипом (`nonServiceHolderRows`), той
+  // самий фрагмент, що лічба плану розгортання (Рх20); роль — після нього.
+  const rows = service
+    ? `SELECT h.scope, h.actor, h.archetype FROM (${candidates}) h WHERE NOT EXISTS (SELECT 1 FROM public.users su WHERE su.id = h.actor AND su.user_kind IN ('machine', 'system'))`
+    : candidates
+  const counted = `SELECT h.scope, h.actor FROM (${rows}) h JOIN simetra.rights_full_access_roles() f ON f.role_id = h.archetype AND f.storage_id IS NOT DISTINCT FROM ${storage}`
   return tree(
     `SELECT NOT EXISTS (SELECT 1 FROM (${counted}) h WHERE h.scope = v_pending.scope)`
   )

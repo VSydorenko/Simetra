@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import type { CompiledModel } from "simetra/compiler"
+import { canonicalSnapshot, type CompiledModel } from "simetra/compiler"
 import {
   COMMAND_SETTING,
   channelTopic,
@@ -20,6 +20,7 @@ import {
   SUPPORT_ID,
   TASK_ID,
   TEAM_KIND_ID,
+  TENANT_OWNER_ID,
   adoptedSourcesDomain,
   catalog,
   compileRights,
@@ -33,6 +34,12 @@ import {
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { uuid } from "../../src/compiler/__tests__/helpers"
 import { fullAccessHolderRows } from "../../src/compiler/rights/guard-units"
+import {
+  objectRefs,
+  readRightsSourceFacts,
+  rightsSourceDiagnostics,
+  rightsSourceInput,
+} from "../../src/schema/apply/rights-sources"
 import { signUp } from "./auth"
 import { invitationSecret } from "./invitation-secret"
 import { testProvider } from "./profile"
@@ -40,6 +47,7 @@ import {
   claimsFor,
   commandSteps,
   queryAs,
+  rollbackDatabase,
   setLocalSetting,
   type CommandStep,
   type Refusal,
@@ -1022,5 +1030,92 @@ describe("service users in adopted sources", () => {
     expect(rows.map((r) => r.actor).sort()).toEqual(
       [key("human"), key("O")].sort()
     )
+  })
+})
+
+// Рх20 (Р-ПМ1-3): план розгортання рахує носіїв `fullAccess` тим самим
+// предикатом не службових носіїв, що `last-full-access` і `holder-exists`.
+// Людина H і машина M — носії різних архетипів одного скоупу C: зміна коду,
+// що знімає `fullAccess` з архетипу H, лишає скоуп без носія, хоч архетип M
+// його зберігає. Факти плану читає справжня база — текст запиту носіїв
+// виконує лише Postgres.
+describe("deploy plan full-access holders (Рх20)", () => {
+  const tx = describeTransaction()
+  const ids: Seed = {}
+  let model: CompiledModel | undefined
+  const key = (name: string) => {
+    const id = ids[name]
+    if (id === undefined) throw new Error(`unknown seed key ${name}`)
+    return id
+  }
+  const domain = (fullAccess: boolean) =>
+    policyDomain(tenantSelfService({ fullAccess }), project(true))
+
+  beforeAll(async () => {
+    const result = await compileRights(domain(true))
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    model = result.model!
+    const client = await tx.open()
+    await deploy(client, model)
+    ids.C = randomUUID()
+    await insert(client, "organization", { id: ids.C })
+    // H — людина з `TenantOwner` (A1); M — машина рівня C з `OrgAdmin` (A2).
+    ids.H = await signUp(client)
+    ids.mH = randomUUID()
+    ids.mM = randomUUID()
+    ids.M = await serviceUser(client, "machine", {
+      kind: ORG_KIND_ID,
+      scope: key("C"),
+      member: key("mM"),
+    })
+    for (const [member, user, archetype] of [
+      ["mH", "H", TENANT_OWNER_ID],
+      ["mM", "M", ORG_ADMIN_ID],
+    ] as const) {
+      await inMaintenance(client, () =>
+        client.query(
+          `INSERT INTO public.${MEMBER} (id, org_id, user_id) VALUES ($1, $2, $3)`,
+          [key(member), key("C"), key(user)]
+        )
+      )
+      await insert(client, ASSIGNMENTS, {
+        org_id: key("C"),
+        ...assignmentRow(key(member), { archetype }),
+      })
+    }
+    await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+    await client.query("SET CONSTRAINTS ALL DEFERRED")
+  }, 120_000)
+  afterAll(() => tx.close())
+
+  it("refuses a code change that leaves the scope only a service holder", async () => {
+    const desired = (await compileRights(domain(false))).model!
+    const input = rightsSourceInput(
+      desired.contracts,
+      desired.physical,
+      desired.project.naming.attributeCase,
+      objectRefs(desired.objects),
+      canonicalSnapshot(model!)
+    )
+    const client = tx.client()
+    await client.query("SAVEPOINT plan_facts")
+    try {
+      const facts = await rollbackDatabase(client).transaction(
+        { url: "" },
+        "rollback",
+        (t) => readRightsSourceFacts(t, input)
+      )
+      // Машина M не рахується ні до, ні після: носій до — лише H
+      expect(facts.fullAccess).toContainEqual({
+        scope: `scope:${ORG_KIND_ID}:${key("C")}`,
+        before: 1,
+        after: 0,
+      })
+      expect(rightsSourceDiagnostics(facts).refusal?.code).toBe(
+        "plan.rights-full-access-lost"
+      )
+    } finally {
+      await client.query("ROLLBACK TO SAVEPOINT plan_facts")
+    }
   })
 })
