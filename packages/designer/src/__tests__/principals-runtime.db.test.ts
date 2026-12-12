@@ -211,14 +211,15 @@ describe("principal provision through the runtime", () => {
 
               // Глобальний рівень: позиція `null`, без зміни.
               const executor = randomUUID()
+              const provisionExecutor: Operation = {
+                action: "provisionPrincipal",
+                object: USERS,
+                id: executor,
+                kind: "system",
+                description: "Executor",
+              }
               const global = await run(sessionOf(globalAdmin), [
-                {
-                  action: "provisionPrincipal",
-                  object: USERS,
-                  id: executor,
-                  kind: "system",
-                  description: "Executor",
-                },
+                provisionExecutor,
               ])
               expect(global).toEqual({
                 ok: true,
@@ -233,6 +234,15 @@ describe("principal provision through the runtime", () => {
                   member: null,
                 },
               ])
+              // Повтор провізії з тим самим id — конфлікт самої провізії
+              // (`exists` функції провізії), не попередньої операції пакета.
+              expect(
+                await run(sessionOf(globalAdmin), [provisionExecutor])
+              ).toEqual({
+                ok: false,
+                error: { code: "command.conflict", reason: "exists" },
+                serverHash: catalog.snapshotHash,
+              })
 
               // І13: агентська сесія — `command.forbidden` до бази.
               const agent = randomUUID()
