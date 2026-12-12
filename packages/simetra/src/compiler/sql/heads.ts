@@ -1,5 +1,6 @@
 import type { Node } from "libpg-query"
 import {
+  CASCADING_FK_ACTIONS,
   KIND_REGISTRY,
   PLATFORM_SCHEMA,
   PROVIDER_FUNCTIONS,
@@ -15,6 +16,7 @@ import { diagnostic, type Diagnostic } from "../diagnostics"
 import { movementWrapperName } from "../movement-functions"
 import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import type { ParsedObject } from "../stages/files"
+import { isDeclaredTable } from "../stages/model"
 import type { ResolvedReference } from "../stages/identity"
 import type { PolicyFunctions } from "./policy-functions"
 import { HEAD_BUILTINS } from "./head-builtins"
@@ -686,6 +688,17 @@ const ROUTINES: ReadonlySet<string> = new Set([
 ])
 const VIEWS: ReadonlySet<string> = new Set(["view", "materializedView"])
 
+/** Записи з ціллю `table`; некваліфікована ціль — будь-де. */
+function on<T extends { schema: string; table: string }>(
+  entries: readonly T[],
+  table: PhysicalTable
+): T[] {
+  return entries.filter(
+    (e) =>
+      e.table === table.name && (e.schema === "" || e.schema === table.schema)
+  )
+}
+
 /**
  * Одиниці області за іменами й розбір кожної раз: спільну функцію досягають
  * кілька голів, а тіла розбираються недешево.
@@ -697,8 +710,15 @@ class Index {
     unit: VerbatimUnit
     schema: string
     table: string
+    reading: boolean
+  }[] = []
+  private readonly triggers: {
+    unit: VerbatimUnit
+    schema: string
+    table: string
   }[] = []
   private readonly analyses = new Map<VerbatimUnit, Analysis>()
+  private readonly reaches = new Map<VerbatimUnit, Reference[]>()
   /** Судження функції-запиту за `identity` і ланцюжком: голову судять двічі. */
   readonly judgements = new Map<string, HeadJudgement>()
 
@@ -712,13 +732,19 @@ class Index {
       if (into !== undefined) {
         into.set(unit.name, [...(into.get(unit.name) ?? []), unit])
       }
-      if (unit.class === "policy" && readingPolicy(unit) !== undefined) {
+      if (unit.class === "policy" || unit.class === "trigger") {
         for (const target of statementTargets(unit.tree as Node, "")) {
-          this.policies.push({
+          const on = {
             unit,
             schema: target.schema,
             table: target.object ?? "",
-          })
+          }
+          if (unit.class === "trigger") this.triggers.push(on)
+          else
+            this.policies.push({
+              ...on,
+              reading: readingPolicy(unit) !== undefined,
+            })
         }
       }
     }
@@ -734,15 +760,64 @@ class Index {
     return (this.views.get(name) ?? []).filter((u) => u.schema === schema)
   }
 
-  /** Дослівні політики читання таблиці; некваліфікована ціль — будь-де. */
-  policiesOn(table: PhysicalTable): VerbatimUnit[] {
-    return this.policies
-      .filter(
-        (p) =>
-          p.table === table.name &&
-          (p.schema === "" || p.schema === table.schema)
-      )
+  /**
+   * Дослівні політики таблиці: лише читання (`reading`) чи всі; некваліфікована
+   * ціль — будь-де.
+   */
+  policiesOn(table: PhysicalTable, reading: boolean): VerbatimUnit[] {
+    return on(this.policies, table)
+      .filter((p) => !reading || p.reading)
       .map((p) => p.unit)
+  }
+
+  /** Дослівні тригери таблиці; некваліфікована ціль — будь-де. */
+  triggersOn(table: PhysicalTable): VerbatimUnit[] {
+    return on(this.triggers, table).map((t) => t.unit)
+  }
+
+  /**
+   * Усе, що одиниця виконує, без судження форми (#725, крок досяжності
+   * `Walk`): тіло функції чи процедури будь-якою мовою, яку читає порт,
+   * обидва вирази політики, подання, тригер з його функцією.
+   */
+  reach(unit: VerbatimUnit): Reference[] {
+    let found = this.reaches.get(unit)
+    if (found === undefined) {
+      found = this.reachOf(unit)
+      this.reaches.set(unit, found)
+    }
+    return found
+  }
+
+  private reachOf(unit: VerbatimUnit): Reference[] {
+    const { parse, plpgsql } = this.scope
+    if (unit.class === "policy") {
+      const policy = (
+        unit.tree as {
+          CreatePolicyStmt?: { qual?: unknown; with_check?: unknown }
+        }
+      ).CreatePolicyStmt
+      return [policy?.qual, policy?.with_check].flatMap((e) =>
+        e === undefined ? [] : treeReferences(e, parse, true)
+      )
+    }
+    if (unit.class !== "function" && unit.class !== "procedure")
+      return treeReferences(unit.tree, parse, true)
+    const body = routineBody(unit.tree as Node, unit.sql, parse, plpgsql)
+    return [
+      ...body.statements.flatMap(({ stmt }) =>
+        treeReferences(stmt, parse, false)
+      ),
+      ...body.values.flatMap(({ text }) => {
+        const parsed = parse(text)
+        return parsed.ok
+          ? parsed.statements.flatMap((s) =>
+              treeReferences(s.stmt, parse, false)
+            )
+          : []
+      }),
+      ...treeReferences(creationTree(unit), parse, true),
+    ]
   }
 
   analysis(unit: VerbatimUnit): Analysis {
@@ -800,11 +875,17 @@ class Index {
   }
 }
 
-/** Крок обходу: ланцюжок і контекст налаштувань (`Walk.visited`). */
+/**
+ * Крок обходу: ланцюжок і контекст налаштувань (`Walk.visited`). `reach` —
+ * крок досяжності (#725): одиниця виконується в транзакції агента, але не
+ * як ланка голови, тож судиться лише прямий виклик дослівної функції
+ * множини, без форми голови й без винятку боргу.
+ */
 interface Step {
   chain: readonly string[]
   session: boolean
   quiet: boolean
+  reach: boolean
 }
 
 const indexes = new WeakMap<HeadScope, Index>()
@@ -819,13 +900,22 @@ function indexOf(scope: HeadScope): Index {
 }
 
 function labelOf(unit: VerbatimUnit): string {
-  return unit.class === "policy" ? unit.identity : `${unit.schema}.${unit.name}`
+  // Ім'я політики чи тригера — у просторі таблиці: ідентичність називає її.
+  return unit.class === "policy" || unit.class === "trigger"
+    ? unit.identity
+    : `${unit.schema}.${unit.name}`
 }
 
 /**
  * Обхід у ширину від голови з множиною відвіданих (`identity` одиниці,
  * `table:<схема.ім'я>` таблиці): спільна ланка й цикл судяться раз, а
  * ланцюжок знахідки — найкоротший шлях від голови.
+ *
+ * Замикання обходу — досяжне агентом (#725, клас «досяжне агентом» таблиці
+ * ключів закріплення): від голів і від таблиць, які пише чи читає ядро
+ * команди (`checkAgentReach`), до політик, тригерів і таблиць, яких досягає
+ * каскад FK. Усе в замиканні судить правило прямого виклику дослівної
+ * функції множини без винятку боргу; поза ним борг лишається попередженням.
  */
 class Walk {
   private readonly found = new Map<string, HeadFinding>()
@@ -838,11 +928,16 @@ class Walk {
    * одиниця, вже суджена `pinned`, у контексті `session` проходить ще раз лише
    * заради часової зони (`quiet`).
    */
-  private readonly visited = new Map<string, "pinned" | "session">()
+  private readonly visited = new Map<string, "reach" | "pinned" | "session">()
   private readonly queue: (Step & { unit: VerbatimUnit })[] = []
   private readonly index: Index
   /** Контекст кроку, який обхід зараз судить. */
-  private step: Step = { chain: [], session: false, quiet: false }
+  private step: Step = {
+    chain: [],
+    session: false,
+    quiet: false,
+    reach: false,
+  }
   /** Корінь, у якого зафіксовані налаштування судить `sql.head-settings`. */
   private pinnedRoot: VerbatimUnit | undefined
 
@@ -851,6 +946,7 @@ class Walk {
   }
 
   report(chain: readonly string[], construct: HeadConstruct, detail?: string) {
+    if (this.step.reach) return
     if (this.step.quiet && !(construct === "setting" && detail === TIME_ZONE))
       return
     const key = `${chain.join(ARROW)}\0${construct}\0${detail ?? ""}`
@@ -874,15 +970,47 @@ class Walk {
    */
   start(unit: VerbatimUnit, chain: readonly string[], pinned: boolean) {
     this.visited.set(unit.identity, "pinned")
-    this.queue.push({ unit, chain, session: false, quiet: false })
+    this.queue.push({ unit, chain, session: false, quiet: false, reach: false })
     if (pinned) this.pinnedRoot = unit
+  }
+
+  /**
+   * Корені досяжності (#725): таблиці, які ядро команди пише чи читає в
+   * перевірці посилання, кожна з ланцюжком із самої себе.
+   */
+  tables(tables: readonly PhysicalTable[]) {
+    this.step = { chain: [], session: false, quiet: false, reach: true }
+    for (const table of tables)
+      this.relation(
+        { space: "rel", schema: table.schema, name: table.name, bound: false },
+        [`${table.schema}.${table.name}`]
+      )
   }
 
   /**
    * Ланка в контексті поточного кроку. Політика обчислюється в налаштуваннях
    * клієнта завжди; функція, що сама фіксує налаштування голови, — у своїх.
+   * Крок досяжності (`reach`) веде одиницю, ще не відвідану, лише до
+   * судження прямого виклику множини; одиницю, досягнуту так, ланка голови
+   * потім судить повністю.
    */
-  private enqueue(unit: VerbatimUnit, chain: readonly string[]) {
+  private enqueue(
+    unit: VerbatimUnit,
+    chain: readonly string[],
+    reach = this.step.reach
+  ) {
+    if (reach) {
+      if (this.visited.has(unit.identity)) return
+      this.visited.set(unit.identity, "reach")
+      this.queue.push({
+        unit,
+        chain: [...chain, labelOf(unit)],
+        session: false,
+        quiet: false,
+        reach: true,
+      })
+      return
+    }
     const session =
       unit.class === "policy" ||
       (this.step.session &&
@@ -898,12 +1026,13 @@ class Walk {
       chain: [...chain, labelOf(unit)],
       session,
       quiet: seen === "pinned",
+      reach: false,
     })
   }
 
   /** Розібрані оператори чи вирази в контексті одиниці ланцюжка `chain`. */
   trees(trees: readonly unknown[], chain: readonly string[], bound: boolean) {
-    this.step = { chain, session: false, quiet: false }
+    this.step = { chain, session: false, quiet: false, reach: false }
     for (const tree of trees) {
       if (sideEffectOf(tree) !== undefined) this.report(chain, "query")
       this.references(treeReferences(tree, this.scope.parse, bound), chain)
@@ -917,6 +1046,10 @@ class Walk {
       step = this.queue.shift()
     ) {
       this.step = step
+      if (step.reach) {
+        this.references(this.index.reach(step.unit), step.chain)
+        continue
+      }
       const analysis = this.index.analysis(step.unit)
       for (const p of analysis.problems) {
         if (step.unit === this.pinnedRoot && pinnedSettingFinding(p)) continue
@@ -956,7 +1089,10 @@ class Walk {
   private call(ref: Reference, chain: readonly string[]) {
     const { schema, name } = ref
     if (schema === undefined) {
-      if (ref.bound) this.report(chain, "unqualified", name)
+      // Некваліфіковану функцію тригера чи тіла боргу Postgres розв'язує за
+      // шляхом, якого обхід не знає: досяжність веде кожну одноіменну.
+      if (this.step.reach) this.routines(this.index.routinesNamed(name), chain)
+      else if (ref.bound) this.report(chain, "unqualified", name)
       else if (!this.scope.builtins.has(name)) this.report(chain, "call", name)
       return
     }
@@ -975,6 +1111,10 @@ class Walk {
       return
     }
     const routines = this.index.routinesNamed(name, schema)
+    if (this.step.reach) {
+      this.routines(routines, chain)
+      return
+    }
     if (routines.length > 0) {
       if (routines.some((u) => u.class !== "function")) {
         this.report(chain, "call", qualified)
@@ -985,6 +1125,13 @@ class Walk {
     }
     if (!this.scope.trusted.has(qualified))
       this.report(chain, "call", qualified)
+  }
+
+  /** Функції й процедури, які веде крок досяжності (агрегат тіла не має). */
+  private routines(units: readonly VerbatimUnit[], chain: readonly string[]) {
+    for (const unit of units)
+      if (unit.class === "function" || unit.class === "procedure")
+        this.enqueue(unit, chain)
   }
 
   /** Запис `x.f` — виклик кожної функції моделі `f` з одним аргументом. */
@@ -1004,7 +1151,10 @@ class Walk {
    * схемою платформи або подання моделі під тим самим правилом. Таблиця з
    * RLS обчислює посеред команди дослівні політики читання (спека прав §5.3), тож
    * вони судяться як вирази з політикою в ланцюжку; з RLS `off` політик
-   * Postgres не обчислює.
+   * Postgres не обчислює. Крім того, кожна досягнута таблиця веде кроком
+   * досяжності (#725) до своїх тригерів і до таблиць, FK яких з каскадною дією
+   * (`CASCADING_FK_ACTIONS`) посилається на неї, — до нерухомої точки; крок
+   * досяжності — ще й до всіх її політик, бо пише й той, хто читає.
    */
   private relation(ref: Reference, chain: readonly string[]) {
     const { schema, name } = ref
@@ -1020,15 +1170,53 @@ class Walk {
       if (views.length === 0) this.report(chain, "relation", qualified)
       return
     }
-    if (!this.step.quiet) this.relations.push({ chain, relation: qualified })
+    const { reach } = this.step
+    if (!this.step.quiet && !reach)
+      this.relations.push({ chain, relation: qualified })
     // Ключ обходу ділить множину з ідентичностями одиниць, тож складається
-    // тим самим правилом `identity.ts`. Політики таблиці судяться завжди в
-    // контексті `session`, тож таблиця — раз.
+    // тим самим правилом `identity.ts`. Політики читання судяться завжди в
+    // контексті `session`, тож таблиця — раз; крок досяжності — теж раз,
+    // під своїм ключем: прочитана головою таблиця досяжна так само.
     const key = unitIdentity("table", schema, name)
-    if (table.rowLevelSecurity === "off" || this.visited.has(key)) return
-    this.visited.set(key, "session")
-    for (const policy of this.index.policiesOn(table))
-      this.enqueue(policy, chain)
+    const rls = table.rowLevelSecurity !== "off"
+    if (!reach && !this.visited.has(key)) {
+      this.visited.set(key, "session")
+      if (rls)
+        for (const policy of this.index.policiesOn(table, true))
+          this.enqueue(policy, chain)
+    }
+    const reachKey = `reach:${key}`
+    if (this.visited.has(reachKey)) return
+    this.visited.set(reachKey, "reach")
+    if (rls)
+      for (const policy of this.index.policiesOn(table, false))
+        this.enqueue(policy, chain, true)
+    for (const trigger of this.index.triggersOn(table))
+      this.enqueue(trigger, chain, true)
+    for (const child of this.scope.readable.values()) {
+      if (
+        child.foreignKeys.some(
+          (fk) =>
+            fk.references.schema === schema &&
+            fk.references.table === name &&
+            (CASCADING_FK_ACTIONS.has(fk.onDelete) ||
+              CASCADING_FK_ACTIONS.has(fk.onUpdate))
+        )
+      )
+        this.cascade(child, chain)
+    }
+  }
+
+  /** Таблиця, яку змінює каскад FK: крок досяжності з нею в ланцюжку. */
+  private cascade(table: PhysicalTable, chain: readonly string[]) {
+    const step = this.step
+    this.step = { ...step, reach: true }
+    const label = `${table.schema}.${table.name}`
+    this.relation(
+      { space: "rel", schema: table.schema, name: table.name, bound: false },
+      [...chain, label]
+    )
+    this.step = step
   }
 }
 
@@ -1070,6 +1258,68 @@ export function scopeSetDiagnostics(
       call: s.call,
       kind: s.kind,
       line,
+    })
+  )
+}
+
+/** Ролі посилань реквізитів і констант: ціль читає перевірка посилання ядра. */
+const COMMAND_REFERENCE_ROLES: ReadonlySet<ResolvedReference["role"]> = new Set(
+  [
+    "attribute.ref",
+    "attribute.allowedType",
+    "catalog.owner",
+    "constant.ref",
+    "constant.allowedType",
+  ]
+)
+
+/**
+ * `sql.scope-set-direct-call` на прямому виклику дослівної функції множини в
+ * замиканні обходу від ядер команд (#725, клас «досяжне агентом»): ядро —
+ * `SECURITY INVOKER` під роллю команд, пише таблиці виду (каскад FK з них
+ * досягає прийнятих таблиць і їхніх тригерів) і читає цілі `Ref` у перевірці
+ * посилання (`EXISTS` під RLS цілі обчислює її дослівні політики). Тож
+ * функцію проєкту там прочитав би агент без закріплення — помилка без
+ * винятку боргу. Голови досягає власний суддя тим самим обходом. Діагностика
+ * — у файлі об'єкта кореневої таблиці.
+ */
+export function checkAgentReach(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  physical: PhysicalSnapshot,
+  scope: HeadScope
+): Diagnostic[] {
+  if (scope.scopeSets.size === 0) return []
+  const kindObjects = new Set(
+    objects.filter((o) => !isDeclaredTable(o)).map((o) => o.id ?? "")
+  )
+  const targets = new Set(
+    references
+      .filter(
+        (r) =>
+          COMMAND_REFERENCE_ROLES.has(r.role) &&
+          kindObjects.has(r.from.objectId)
+      )
+      .map((r) => r.to.id)
+  )
+  const files = new Map(objects.map((o) => [o.id ?? "", o.file]))
+  const fileOf = new Map<string, string>()
+  const roots = physical.tables.filter((t) => {
+    if (!isObjectOrigin(t.origin)) return false
+    const id = t.origin.objectId
+    const file = files.get(id)
+    if (file === undefined || !(kindObjects.has(id) || targets.has(id)))
+      return false
+    fileOf.set(`${t.schema}.${t.name}`, file)
+    return true
+  })
+  const walk = new Walk(scope)
+  walk.tables(roots)
+  return walk.run().scopeSets.map((s) =>
+    scopeSetCallDiagnostic(fileOf.get(s.chain[0] ?? "") ?? "", "", {
+      unit: s.chain.join(ARROW),
+      call: s.call,
+      kind: s.kind,
     })
   )
 }
