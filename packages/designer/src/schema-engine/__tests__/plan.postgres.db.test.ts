@@ -199,7 +199,7 @@ describe("plan and apply on the postgres profile", () => {
 })
 
 describe("pre-shadow role check on the postgres profile", () => {
-  it("refuses a debt grant to a role that does not exist, by its name, before any shadow", async () => {
+  it("refuses a declared grant to a role that does not exist, by its name, before any shadow", async () => {
     // Роль із тегом прогону, якої ніхто не створює
     const ghost = testRoleName("planpg_ghost")
     const files = readReferenceDomain()
@@ -210,13 +210,10 @@ describe("pre-shadow role check on the postgres profile", () => {
     files.set("project.meta.json", JSON.stringify(project))
     files.set(
       "sql/public/ghost.sql",
-      `GRANT USAGE ON SCHEMA public TO ${quoteIdent(ghost)};\n`
+      `GRANT SELECT ON TABLE app.user_settings TO ${quoteIdent(ghost)};\n`
     )
-    // Дослівний SQL — борг: його перелічує `sql-debt.json`
-    files.set(
-      "sql-debt.json",
-      JSON.stringify({ units: [`grant:grant:schema:public:${ghost}:usage`] })
-    )
+    // Грант зовнішній ролі на `CustomTable` — оголошення, не борг (Р-20):
+    // `sql-debt.json` не потрібен
     const compiled = await compile(files)
     expect(compiled.diagnostics.filter((d) => d.severity === "error")).toEqual(
       []

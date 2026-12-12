@@ -18,7 +18,6 @@ import {
 import { createCommandRuntime, fromPgPool, readRoleOf } from "simetra/server"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
-  acceptDebt,
   dropTaggedCluster,
   loginUrl,
   migrateBetterAuth,
@@ -100,14 +99,18 @@ const feedLayer = (): Layer => ({
   },
 })
 
-/** Борг SQL: табличний грант логіну. `CONNECT` у борг не йде — його відмовляє компілятор. */
+/**
+ * Оголошення в `sql/`: табличний грант логіну на `CustomTable` — не борг
+ * (Р-20), тож `sql-debt.json` тесту не потрібен. `CONNECT` сюди не йде — його
+ * відмовляє компілятор, це операція оператора.
+ */
 async function modelOf(): Promise<CompiledModel> {
   const files = policyDomain(runtimeValuesLayer(), profileLayer(), feedLayer())
   files.set(
     "sql/public/external-writer.sql",
     `GRANT SELECT, INSERT ON TABLE ${TABLE} TO ${quoteIdent(WRITER)};\n`
   )
-  const result = await compile(await acceptDebt(files))
+  const result = await compile(files)
   expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   expect(result.model!.objects.some((o) => o.kind === "CustomTable")).toBe(true)
   return result.model!
@@ -186,13 +189,35 @@ async function connectFailure(url: string): Promise<string | undefined> {
   }
 }
 
+let model: CompiledModel
+let firstPlanSql = ""
+
 beforeAll(async () => {
   await roles()
   await setTestPasswords(set)
   // Передумова цілі, не предмет тесту: таблиця ідентичності для тригера провізії
   await migrateBetterAuth(roleUrl(set, set.auth))
   await roles()
-})
+
+  // Скрипт оператора з документа: два оператори від суперкористувача після
+  // `roles`. Пароль — лише для `pg_hba` стека
+  await admin(withDatabaseName(superuserUrl, "postgres"), async (c) => {
+    await c.query(
+      `CREATE ROLE ${quoteIdent(WRITER)} LOGIN PASSWORD '${WRITER_PASSWORD}'`
+    )
+    await c.query(
+      `CREATE ROLE ${quoteIdent(STRANGER)} LOGIN PASSWORD '${STRANGER_PASSWORD}'`
+    )
+    await c.query(
+      `GRANT CONNECT ON DATABASE ${quoteIdent(set.database)} TO ${quoteIdent(WRITER)}`
+    )
+  })
+
+  model = await modelOf()
+  const artifact = await plannedArtifact(model)
+  firstPlanSql = artifact.steps.map((s) => s.sql).join("\n")
+  await applied(model, artifact)
+}, 120_000)
 
 afterAll(async () => {
   try {
@@ -204,28 +229,9 @@ afterAll(async () => {
 
 describe("external writer: the build order of the template document", () => {
   it("builds roles, operator script, plan and apply; the host starts; the next plan is empty", async () => {
-    const model = await modelOf()
+    expect(firstPlanSql).toContain(`GRANT`)
 
-    // Скрипт оператора з документа: два оператори від суперкористувача
-    // після `roles`. Пароль — лише для `pg_hba` стека
-    await admin(withDatabaseName(superuserUrl, "postgres"), async (c) => {
-      await c.query(
-        `CREATE ROLE ${quoteIdent(WRITER)} LOGIN PASSWORD '${WRITER_PASSWORD}'`
-      )
-      await c.query(
-        `CREATE ROLE ${quoteIdent(STRANGER)} LOGIN PASSWORD '${STRANGER_PASSWORD}'`
-      )
-      await c.query(
-        `GRANT CONNECT ON DATABASE ${quoteIdent(set.database)} TO ${quoteIdent(WRITER)}`
-      )
-    })
-
-    const artifact = await plannedArtifact(model)
-    const text = artifact.steps.map((s) => s.sql).join("\n")
-    expect(text).toContain(`GRANT`)
-    await applied(model, artifact)
-
-    // Грант борґу діє: письменник пише в таблицю, але не видаляє з неї
+    // Грант оголошення діє: письменник пише в таблицю, але не видаляє з неї
     await admin(loginTo(WRITER, WRITER_PASSWORD), async (c) => {
       await c.query(
         `INSERT INTO ${TABLE} (id, payload) VALUES (gen_random_uuid(), 'one')`
@@ -260,13 +266,12 @@ describe("external writer: the build order of the template document", () => {
       }
     )
 
-    // Другий план порожній: борг і гранти збігаються
+    // Другий план порожній: оголошення і гранти збігаються
     const next = await planOf(model)
     expect(next.status).toBe("unchanged")
   })
 
-  it("a manual grant outside the project is revoked by the next plan, the debt grant stays", async () => {
-    const model = await modelOf()
+  it("a manual grant outside the project is revoked by the next plan, the declared grant stays", async () => {
     await admin(targetDb(), (c) =>
       c.query(`GRANT DELETE ON TABLE ${TABLE} TO ${quoteIdent(WRITER)}`)
     )
@@ -274,7 +279,7 @@ describe("external writer: the build order of the template document", () => {
     const revoke = artifact.steps
       .map((s) => s.sql)
       .filter((sql) => /REVOKE/i.test(sql))
-    // Двигун відкликає все, що логін має на таблиці, і повертає грант борґу
+    // Двигун відкликає все, що логін має на таблиці, і повертає грант оголошення
     expect(revoke.join("\n")).toContain(quoteIdent(WRITER))
     expect(revoke.join("\n")).toContain('"public"."external_feed"')
     await applied(model, artifact)
@@ -283,9 +288,15 @@ describe("external writer: the build order of the template document", () => {
       await expect(c.query(`DELETE FROM ${TABLE}`)).rejects.toMatchObject({
         code: "42501",
       })
-      // Позитивний контроль: грант борґу не відкликано
-      const rows = await c.query(`SELECT payload FROM ${TABLE}`)
-      expect(rows.rows).toEqual([{ payload: "one" }])
+      // Позитивний контроль: грант оголошення не відкликано. Рядок свій —
+      // тест не залежить від рядків сусіднього
+      await c.query(
+        `INSERT INTO ${TABLE} (id, payload) VALUES (gen_random_uuid(), 'after-revoke')`
+      )
+      const rows = await c.query(
+        `SELECT payload FROM ${TABLE} WHERE payload = 'after-revoke'`
+      )
+      expect(rows.rows).toEqual([{ payload: "after-revoke" }])
     })
   })
 
