@@ -29,6 +29,7 @@ import {
   policyDomain,
   role,
   secondScopeKind,
+  signalTopicDomain,
   tenantSelfService,
   type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
@@ -1117,5 +1118,82 @@ describe("deploy plan full-access holders (Рх20)", () => {
     } finally {
       await client.query("ROLLBACK TO SAVEPOINT plan_facts")
     }
+  })
+})
+
+// Межа видимості викликача `rights_explain` — та сама, що межа RLS
+// (`scopeSetSelect`): службовому актору дослівної функції виду — лише скоупи
+// його факту. Риштування ПМ1: S — машина без факту, чий рядок членства A з
+// `OrgAdmin` засіяно в режимі обслуговування; дослівна функція `org_ids`
+// дає йому A, права в A він має, а RLS рядок A від нього ховає.
+describe("rights_explain caller visibility of a service actor (verbatim set function)", () => {
+  const tx = describeTransaction()
+  const ids: Seed = {}
+  const key = (name: string) => {
+    const id = ids[name]
+    if (id === undefined) throw new Error(`unknown seed key ${name}`)
+    return id
+  }
+  const as = async (user: string, sql: string) => {
+    const result = await queryAs<{ v: unknown }>(
+      tx.client(),
+      "user",
+      claimsFor("user", key(user)),
+      sql
+    )
+    if (!("rows" in result)) throw new Error(`query refused: ${result.code}`)
+    return result.rows[0]!.v
+  }
+
+  beforeAll(async () => {
+    const result = await compileRights(signalTopicDomain(profileLayer()))
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const client = await tx.open()
+    await deploy(client, result.model!)
+    ids.A = randomUUID()
+    await insert(client, "organization", { id: ids.A })
+    ids.root = await signUp(client)
+    ids.S = await serviceUser(client, "machine", undefined)
+    for (const user of ["root", "S"]) {
+      const member = randomUUID()
+      await inMaintenance(client, () =>
+        client.query(
+          `INSERT INTO public.${MEMBER} (id, org_id, user_id) VALUES ($1, $2, $3)`,
+          [member, key("A"), key(user)]
+        )
+      )
+      await insert(client, ASSIGNMENTS, {
+        org_id: key("A"),
+        ...assignmentRow(member, { archetype: ORG_ADMIN_ID }),
+      })
+    }
+    await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+    await client.query("SET CONSTRAINTS ALL DEFERRED")
+  }, 120_000)
+  afterAll(() => tx.close())
+
+  it("gives a service caller no explanation of a row RLS hides from it", async () => {
+    const A = key("A")
+    const explained = `SELECT count(*)::int AS v FROM simetra.rights_explain('organization', '${A}', '${key("root")}')`
+    // Передумови: дослівна функція дає S скоуп A, гейт аналізу S проходить
+    // (`administerRights` довідника призначень в A), а RLS рядок A ховає.
+    expect(
+      await as("S", `SELECT '${A}'::uuid IN (SELECT public.org_ids()) AS v`)
+    ).toBe(true)
+    expect(
+      await as(
+        "S",
+        `SELECT EXISTS (SELECT 1 FROM simetra.rights_mine() m WHERE m.action = 'administerRights' AND m.object = '${ASSIGNMENTS}' AND m.scope = '${A}') AS v`
+      )
+    ).toBe(true)
+    expect(
+      await as(
+        "S",
+        `SELECT count(*)::int AS v FROM public.organization WHERE id = '${A}'`
+      )
+    ).toBe(0)
+    // Контроль — людина з тим самим рядком: пояснення є.
+    expect(await as("root", explained)).toBeGreaterThan(0)
+    expect(await as("S", explained)).toBe(0)
   })
 })
