@@ -251,6 +251,7 @@ export function prepareServiceLevel(
       transitions: transitions.get(`${unit.schema}.${unit.name}`) ?? new Map(),
       plumbing: BOUNDARY_PLUMBING.has(reader),
       names: reads.names(unit),
+      reader,
     }
     const relations: ObservedRelation[] = []
     for (const statement of parsed.statements)
@@ -315,6 +316,8 @@ interface Scope extends Env {
   plumbing: boolean
   /** Зовнішні імена тіла: параметри, змінні, ім'я функції. */
   names: ReadonlySet<string>
+  /** Ключ читача одиниці — для іменованих форм. */
+  reader: string
 }
 
 /** Колонки, що називають рядок таблиці, за формою ролі. */
@@ -394,8 +397,13 @@ function writeRuleTables(
 function judgeStatement(statement: unknown, scope: Scope): ObservedRelation[] {
   const ctes = new Map<string, Node>()
   walk(statement, (node, key) => {
-    if (key === "CommonTableExpr")
-      ctes.set(node.ctename as string, node.ctequery as Node)
+    if (key !== "CommonTableExpr") return
+    // Перелік колонок CTE перейменовує вихід: така CTE не множина
+    // учасників, тож її тіло для суду (iii) порожнє.
+    ctes.set(
+      node.ctename as string,
+      node.aliascolnames === undefined ? (node.ctequery as Node) : {}
+    )
   })
   const resolve = (range: Node): string | undefined =>
     range.schemaname === undefined
@@ -428,7 +436,7 @@ function judgeStatement(statement: unknown, scope: Scope): ObservedRelation[] {
         name: table,
         ...(judgedBy !== undefined
           ? { judgedBy }
-          : rowRole(item, block, scope.rowColumns.get(table), scope.names)),
+          : rowRole(item, block, scope.rowColumns.get(table), scope)),
       })
     }
   }
@@ -488,18 +496,19 @@ function resolved(table: string, env: Env): string {
 }
 
 /**
- * Роль рядка під перевіркою: перехідна таблиця тригера (записані рядки) чи
- * кон'юнкт, що судить відношення, — `<псевдонім>.<колонка рядка> =
- * <зовнішнє>` або `= ANY (<зовнішнє>)`. Колонка рядка — ключ таблиці
- * (`key`), суб'єкт (`member`) чи кастомна роль (`pending`) каталогу
- * призначень рівня скоупу; зовнішнє — параметр, змінна, ім'я функції чи
- * стала (`externalValue`). Ширший фільтр (скоуп, вид) роль не дає.
+ * Роль рядка під перевіркою — закрита граматика, решта відкидається:
+ * перехідна таблиця тригера (записані рядки) чи кон'юнкт, що судить
+ * відношення, рівно `<псевдонім>.<колонка рядка> = <зовнішнє>`,
+ * `… = ANY (<зовнішнє>)` чи `… IN (<зовнішнє>, …)`. Колонка рядка — ключ
+ * таблиці (`key`), суб'єкт (`member`) чи кастомна роль (`pending`) каталогу
+ * призначень рівня скоупу; зовнішнє — `externalValue`. Іменовані форми
+ * (`NAMED_FORMS`) — поза граматикою, лише у своєму читачі й відношенні.
  */
 function rowRole(
   item: Item,
   block: Block,
   columns: RowColumns | undefined,
-  names: ReadonlySet<string>
+  scope: Scope
 ): { role?: RowShape } {
   if (item.transition === true) return { role: "transition" }
   if (columns === undefined) return {}
@@ -511,85 +520,254 @@ function rowRole(
         : column === columns.pending
           ? "pending"
           : undefined
+  const shadow = new Set(
+    [block, ...block.outer].flatMap((b) => b.items.map((i) => i.alias))
+  )
+  const external = (node: unknown) => externalValue(node, scope.names, shadow)
   for (const c of conjunctsFor(block, item)) {
     const expr = (c as Node).A_Expr as Node | undefined
-    if (expr === undefined) continue
-    const op = ((expr.name ?? []) as { String?: { sval?: string } }[])
-      .map((n) => n.String?.sval)
-      .join(".")
-    if (
-      op !== "=" ||
-      (expr.kind !== "AEXPR_OP" && expr.kind !== "AEXPR_OP_ANY")
-    )
-      continue
-    const sides: [unknown, unknown][] =
-      expr.kind === "AEXPR_OP_ANY"
-        ? [[expr.lexpr, expr.rexpr]]
-        : [
-            [expr.lexpr, expr.rexpr],
-            [expr.rexpr, expr.lexpr],
-          ]
-    for (const [mine, other] of sides) {
-      const ref = columnRef(mine)
-      if (ref?.length !== 2 || ref[0] !== item.alias) continue
-      const shape = shapeOf(ref[1]!)
-      if (shape !== undefined && externalValue(other, names))
-        return { role: shape }
-    }
+    if (expr === undefined || operator(expr) !== "=") continue
+    const ref = columnRef(expr.lexpr)
+    if (ref?.length !== 2 || ref[0] !== item.alias) continue
+    const shape = shapeOf(ref[1]!)
+    if (shape === undefined) continue
+    const accepted =
+      expr.kind === "AEXPR_OP" || expr.kind === "AEXPR_OP_ANY"
+        ? external(expr.rexpr)
+        : expr.kind === "AEXPR_IN"
+          ? listItems(expr.rexpr).length > 0 &&
+            listItems(expr.rexpr).every(external)
+          : false
+    if (accepted) return { role: shape }
   }
+  const named = NAMED_FORMS.filter(
+    (f) => f.reader === scope.reader && f.alias === item.alias
+  )
+  if (
+    named.some((f) =>
+      namedForm(f.form, item, block, columns, scope.names, shadow)
+    )
+  )
+    return { role: "key" }
   return {}
 }
 
+/** Ім'я оператора `A_Expr`. */
+function operator(expr: Node): string {
+  return ((expr.name ?? []) as { String?: { sval?: string } }[])
+    .map((n) => n.String?.sval)
+    .join(".")
+}
+
+function listItems(node: unknown): unknown[] {
+  if (Array.isArray(node)) return node
+  return ((node as { List?: { items?: unknown[] } } | undefined)?.List?.items ??
+    []) as unknown[]
+}
+
 /**
- * Значення ззовні запиту: стала, параметр (`$1`), ім'я тіла (параметр,
- * змінна, `запис.поле`, `функція.параметр`). Некваліфіковане ім'я поза
- * іменами тіла — колонка, а не змінна (fail-closed). Підзапит — лише коли
- * кожне його відношення-таблиця відфільтроване рівністю такому самому
- * зовнішньому значенню (набір видачі запрошення учасника, призначення
- * учасника перевірки), а колонки — лише його власних відношень чи імена
- * тіла; підзапит без такого фільтра називає довільні рядки й ролі не дає.
+ * Зовнішнє значення — закрита граматика: стала, параметр (`$1`), приведення
+ * такого значення, ім'я тіла (параметр, змінна, `запис.поле`,
+ * `функція.параметр`), яке не затіняє псевдонім відношення запиту. Виклик
+ * функції, підзапит, вираз і будь-який інший вузол — відмова.
  */
-function externalValue(node: unknown, names: ReadonlySet<string>): boolean {
-  const local = new Set<string>()
-  let filtered = true
-  walk({ node }, (child, key) => {
-    if (key === "RangeFunction") {
-      const alias = (child.alias as Node | undefined)?.aliasname
-      if (typeof alias === "string") local.add(alias)
+function externalValue(
+  node: unknown,
+  names: ReadonlySet<string>,
+  shadow: ReadonlySet<string>
+): boolean {
+  const n = node as Node | undefined
+  if (n === undefined || n === null) return false
+  const kinds = Object.keys(n)
+  if (kinds.length !== 1) return false
+  switch (kinds[0]) {
+    case "A_Const":
+    case "ParamRef":
+      return true
+    case "TypeCast":
+      return externalValue((n.TypeCast as Node).arg, names, shadow)
+    case "ColumnRef": {
+      const ref = columnRef(n)
+      if (ref === undefined || ref.length > 2) return false
+      const head = ref[0]!
+      return names.has(head) && !shadow.has(head) && !ref.includes("*")
     }
-    if (key !== "SelectStmt" && key !== "larg" && key !== "rarg") return
-    const where = conjunctsOf(child.whereClause)
-    walk({ from: child.fromClause }, (range, k) => {
-      if (k !== "RangeVar") return
-      const alias =
-        ((range.alias as Node | undefined)?.aliasname as string | undefined) ??
-        (range.relname as string)
-      local.add(alias)
-      const keyed = where.some((w) => {
-        const expr = (w as Node).A_Expr as Node | undefined
-        if (expr?.kind !== "AEXPR_OP") return false
-        return [
-          [expr.lexpr, expr.rexpr],
-          [expr.rexpr, expr.lexpr],
-        ].some(([mine, other]) => {
-          const ref = columnRef(mine)
-          return (
-            ref?.length === 2 && ref[0] === alias && externalValue(other, names)
-          )
-        })
+    default:
+      return false
+  }
+}
+
+/**
+ * Іменовані форми рядка під перевіркою — закритий перелік за ключем читача
+ * й псевдонімом відношення (спека прав §7): набір id, який граматика
+ * зовнішнього значення не приймає, бо його дає підзапит. Кожна форма
+ * перевіряє своє дерево дослівно; будь-яке відхилення — відмова.
+ */
+const NAMED_FORMS: readonly {
+  reader: string
+  alias: string
+  form: NamedForm
+}[] = [
+  // Набір видачі запрошення учасника на COMMIT (спека запрошень §4–§5).
+  {
+    reader: "rightsGuards:function:rights_tx_check()",
+    alias: "l",
+    form: "invitationIssueSet",
+  },
+  // Призначення учасника провізії на COMMIT (спека М9 §5.2, крок 3).
+  {
+    reader: "rightsGuards:function:rights_tx_check()",
+    alias: "l",
+    form: "memberAssignments",
+  },
+  // Набір видачі зі змінної запису запрошення при прийнятті (спека
+  // запрошень §5): id — елементи масиву змінної тіла.
+  {
+    reader: "catalogCommand:function:invitation_accept(bytea)",
+    alias: "l",
+    form: "variableIssueSet",
+  },
+  // Те саме — входи набору видачі (`issueInputs`) у носіях `fullAccess`.
+  {
+    reader: "catalogCommand:function:invitation_accept(bytea)",
+    alias: "a",
+    form: "variableIssueSet",
+  },
+]
+
+type NamedForm = "invitationIssueSet" | "memberAssignments" | "variableIssueSet"
+
+/**
+ * `<псевдонім>.<ключ> = ANY (ARRAY(<підзапит форми>))`:
+ * - `invitationIssueSet` — `SELECT (e.value ->> 'id')::uuid FROM
+ *   simetra.invitations i CROSS JOIN LATERAL jsonb_array_elements(
+ *   i.assignments) e WHERE i.member = <зовнішнє> …`;
+ * - `memberAssignments` — `SELECT a.<ключ> FROM <та сама таблиця> a WHERE
+ *   a.<суб'єкт> = <зовнішнє> …`;
+ * - `variableIssueSet` — `SELECT (e.value ->> 'id')::uuid FROM
+ *   jsonb_array_elements(<зовнішнє>) e`.
+ */
+function namedForm(
+  form: NamedForm,
+  item: Item,
+  block: Block,
+  columns: RowColumns,
+  names: ReadonlySet<string>,
+  shadow: ReadonlySet<string>
+): boolean {
+  const key = columns.key.length === 1 ? columns.key[0]! : undefined
+  if (key === undefined || columns.member === undefined) return false
+  const subject = columns.member
+  return conjunctsFor(block, item).some((c) => {
+    const expr = (c as Node).A_Expr as Node | undefined
+    if (expr?.kind !== "AEXPR_OP_ANY" || operator(expr) !== "=") return false
+    if (!sameRef(columnRef(expr.lexpr), [item.alias, key])) return false
+    const link = (expr.rexpr as Node).SubLink as Node | undefined
+    if (link?.subLinkType !== "ARRAY_SUBLINK") return false
+    const select = (link.subselect as Node).SelectStmt as Node | undefined
+    if (select === undefined || select.op !== "SETOP_NONE") return false
+    const from = (select.fromClause ?? []) as Node[]
+    const where = conjunctsOf(select.whereClause)
+    const targets = (select.targetList ?? []) as Node[]
+    if (from.length !== 1 || targets.length !== 1) return false
+    const filtered = (alias: string, column: string) =>
+      where.some((w) => {
+        const e = (w as Node).A_Expr as Node | undefined
+        return (
+          e?.kind === "AEXPR_OP" &&
+          operator(e) === "=" &&
+          sameRef(columnRef(e.lexpr), [alias, column]) &&
+          externalValue(e.rexpr, names, shadow)
+        )
       })
-      if (!keyed) filtered = false
-    })
+    const target = (targets[0]!.ResTarget as Node).val
+    if (form === "memberAssignments") {
+      const range = from[0]!.RangeVar as Node | undefined
+      const alias = (range?.alias as Node | undefined)?.aliasname
+      return (
+        range !== undefined &&
+        `${range.schemaname}.${range.relname}` === item.table &&
+        typeof alias === "string" &&
+        (range.alias as Node).colnames === undefined &&
+        sameRef(columnRef(target), [alias, key]) &&
+        filtered(alias, subject)
+      )
+    }
+    if (form === "variableIssueSet") {
+      const lateral = from[0]!.RangeFunction as Node | undefined
+      const e = (lateral?.alias as Node | undefined)?.aliasname
+      const fn = (
+        (lateral?.functions as { List?: { items?: Node[] } }[] | undefined)?.[0]
+          ?.List?.items?.[0] as Node | undefined
+      )?.FuncCall as Node | undefined
+      return (
+        typeof e === "string" &&
+        (lateral!.alias as Node).colnames === undefined &&
+        (lateral!.functions as unknown[]).length === 1 &&
+        fn !== undefined &&
+        qualifiedName(fn.funcname) === "?.jsonb_array_elements" &&
+        ((fn.args ?? []) as unknown[]).length === 1 &&
+        externalValue((fn.args as unknown[])[0], names, shadow) &&
+        where.length === 0 &&
+        issueSetTarget(target, e)
+      )
+    }
+    const join = from[0]!.JoinExpr as Node | undefined
+    const invitations = (join?.larg as Node | undefined)?.RangeVar as
+      Node | undefined
+    const lateral = (join?.rarg as Node | undefined)?.RangeFunction as
+      Node | undefined
+    if (
+      join?.jointype !== "JOIN_INNER" ||
+      join.quals !== undefined ||
+      invitations === undefined ||
+      lateral === undefined ||
+      `${invitations.schemaname}.${invitations.relname}` !==
+        `${PLATFORM_SCHEMA}.invitations` ||
+      lateral.lateral !== true
+    )
+      return false
+    const i = (invitations.alias as Node | undefined)?.aliasname as
+      string | undefined
+    const e = (lateral.alias as Node | undefined)?.aliasname as
+      string | undefined
+    const fn = (
+      (lateral.functions as { List?: { items?: Node[] } }[] | undefined)?.[0]
+        ?.List?.items?.[0] as Node | undefined
+    )?.FuncCall as Node | undefined
+    if (
+      i === undefined ||
+      e === undefined ||
+      (lateral.functions as unknown[]).length !== 1 ||
+      fn === undefined ||
+      qualifiedName(fn.funcname) !== "?.jsonb_array_elements" ||
+      ((fn.args ?? []) as unknown[]).length !== 1 ||
+      !sameRef(columnRef((fn.args as unknown[])[0]), [i, "assignments"])
+    )
+      return false
+    return issueSetTarget(target, e) && filtered(i, "member")
   })
-  if (!filtered) return false
-  let known = true
-  walk({ node }, (child, key) => {
-    if (key !== "ColumnRef") return
-    const ref = columnRef({ ColumnRef: child })!
-    const head = ref[0]!
-    if (!(names.has(head) || (ref.length > 1 && local.has(head)))) known = false
-  })
-  return known
+}
+
+/** Вихід підзапиту набору видачі — рівно `(<e>.value ->> 'id')::uuid`. */
+function issueSetTarget(target: unknown, e: string): boolean {
+  const cast = (target as Node | undefined)?.TypeCast as Node | undefined
+  const expr = (cast?.arg as Node | undefined)?.A_Expr as Node | undefined
+  const name = (
+    (cast?.typeName as Node | undefined)?.names as
+      { String?: { sval?: string } }[] | undefined
+  )
+    ?.map((n) => n.String?.sval)
+    .join(".")
+  const value = (expr?.rexpr as Node | undefined)?.A_Const as
+    { sval?: { sval?: string } } | undefined
+  return (
+    name === "uuid" &&
+    expr?.kind === "AEXPR_OP" &&
+    operator(expr) === "->>" &&
+    sameRef(columnRef(expr.lexpr), [e, "value"]) &&
+    value?.sval?.sval === "id"
+  )
 }
 
 /**
@@ -638,7 +816,7 @@ function memberKey(member: Item, block: Block, env: Env): string | undefined {
       ? member.columns === undefined
         ? member.fn
         : undefined
-      : member.cte === undefined
+      : member.cte === undefined || member.columns !== undefined
         ? undefined
         : cteSet(member.cte)
   if (
@@ -736,7 +914,11 @@ function isServiceUserExists(
 /** `<колонка виду> IN (<рівно службові види T0>)`. */
 function isServiceKinds(node: unknown, column: readonly string[]): boolean {
   const expr = (node as Node).A_Expr as Node | undefined
-  if (expr?.kind !== "AEXPR_IN" || !sameRef(columnRef(expr.lexpr), column))
+  if (
+    expr?.kind !== "AEXPR_IN" ||
+    operator(expr) !== "=" ||
+    !sameRef(columnRef(expr.lexpr), column)
+  )
     return false
   const rexpr = expr.rexpr as { List?: { items?: unknown[] } } | unknown[]
   const items = Array.isArray(rexpr) ? rexpr : (rexpr?.List?.items ?? [])

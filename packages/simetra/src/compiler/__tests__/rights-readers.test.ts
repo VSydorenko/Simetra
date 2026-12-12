@@ -11,7 +11,7 @@ import type {
 import { classificationProblems, observeReaders } from "../rights/readers"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
-import { generatedUnit } from "../sql/units"
+import { generatedUnit, type SqlUnit } from "../sql/units"
 import {
   DIMENSION_SQL,
   INVITATIONS,
@@ -249,16 +249,32 @@ describe("rights readers", () => {
 
 /** Пробна функція прав над моделлю `model`: суд її відношень. */
 function probe(model: string, body: string, args = ""): string[] {
-  const m = models.get(model)!
-  const unit = generatedUnit(
+  return observeProbe(
+    model,
     `CREATE FUNCTION simetra.rights_probe(${args}) RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ ${body} $$`,
-    "simetra",
-    parse
+    "rights"
   )
+}
+
+/**
+ * Пробна одиниця `sql` генератора `generator` над моделлю: одиниця моделі з
+ * тією самою ідентичністю замінюється (іменовані форми прив'язані до ключа
+ * читача).
+ */
+function observeProbe(
+  model: string,
+  sql: string,
+  generator: SqlUnit["generator"]
+): string[] {
+  const m = models.get(model)!
+  const unit = generatedUnit(sql, "simetra", parse)
   const seen = observeReaders(
     {
       ...m,
-      sqlUnits: [...m.sqlUnits, { ...unit, module: "", generator: "rights" }],
+      sqlUnits: [
+        ...m.sqlUnits.filter((u) => u.identity !== unit.identity),
+        { ...unit, module: "", generator },
+      ],
     },
     parse,
     plpgsql
@@ -271,6 +287,10 @@ function probe(model: string, body: string, args = ""): string[] {
       )
     )
 }
+
+/** Тіло `rights_tx_check` з одним оператором — для іменованих форм. */
+const txCheck = (statement: string) =>
+  `CREATE FUNCTION simetra.rights_tx_check() RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$ DECLARE v_pending record; BEGIN ${statement}; END $$`
 
 /** Предикат рівня факту глобального рівня над `user` — форма моделі з таблицею факту. */
 const fact = (user: string, kinds = "'machine', 'system'") =>
@@ -305,6 +325,24 @@ describe("rights readers: false-green forms", () => {
       `SELECT src.id FROM public.global_grant src WHERE ${fact("src.member_id", "'human'")}`,
       `SELECT src.id FROM public.global_grant src WHERE ${fact("src.member_id")}`,
       ["public.global_grant=fact"],
+    ],
+    [
+      "a fact predicate with NOT IN service kinds",
+      `SELECT src.id FROM public.global_grant src WHERE ${fact("src.member_id").replace(" IN (", " NOT IN (")}`,
+      `SELECT src.id FROM public.global_grant src WHERE ${fact("src.member_id")}`,
+      ["public.global_grant=fact"],
+    ],
+    [
+      "a CTE with a column list at definition",
+      "WITH my(member, x) AS (SELECT s.member, s.scope FROM simetra.rights_my_scopes_live() s) SELECT a.id FROM public.org_role_assignments a JOIN my m ON m.member = a.subject",
+      "WITH my AS (SELECT s.member FROM simetra.rights_my_scopes_live() s) SELECT a.id FROM public.org_role_assignments a JOIN my m ON m.member = a.subject",
+      ["public.org_role_assignments=memberJoin"],
+    ],
+    [
+      "a CTE with a column list at use",
+      "WITH my AS (SELECT s.member, s.scope FROM simetra.rights_my_scopes_live() s) SELECT a.id FROM public.org_role_assignments a JOIN my AS m(scope, member) ON m.member = a.subject",
+      "WITH my AS (SELECT s.member FROM simetra.rights_my_scopes_live() s) SELECT a.id FROM public.org_role_assignments a JOIN my m ON m.member = a.subject",
+      ["public.org_role_assignments=memberJoin"],
     ],
     [
       "a CTE that renames another column to member",
@@ -361,6 +399,160 @@ describe("rights readers: false-green forms", () => {
         "p_id uuid"
       )
     ).toEqual(["public.org_role_assignments=key"])
+  })
+})
+
+const ROW = "public.org_role_assignments"
+
+// Закрита граматика ролі рядка: кожна прийнята форма й її збурення в одній
+// точці — оператор, колонка, вид правого боку, полярність. Збурена форма
+// ролі не має.
+describe("rights readers: row role grammar", () => {
+  const BASES: [string, string, string, string][] = [
+    ["key = parameter", "r.id = p_id", "p_id uuid", "key"],
+    [
+      "key = ANY (array parameter)",
+      "r.id = ANY (p_ids)",
+      "p_ids uuid[]",
+      "key",
+    ],
+    ["subject IN (parameter)", "r.subject IN (p_id)", "p_id uuid", "member"],
+    [
+      "custom_role = constant",
+      "r.custom_role = '00000000-0000-0000-0000-000000000001'::uuid",
+      "",
+      "pending",
+    ],
+  ]
+  const query = (where: string) =>
+    `SELECT r.id FROM public.org_role_assignments r WHERE ${where}`
+
+  it.each(BASES)("accepts %s", (_, where, args, role) => {
+    expect(probe("adopted", query(where), args)).toEqual([`${ROW}=${role}`])
+  })
+
+  const perturbations: [string, (where: string) => string][] = [
+    [
+      "<>",
+      (w) => w.replace(/ = | IN /, (m) => (m === " IN " ? " NOT IN " : " <> ")),
+    ],
+    ["another column", (w) => w.replace(/^r\.\w+/, "r.org_id")],
+    [
+      "a function call",
+      (w) => w.replace(/(p_ids?|'[^']+'::uuid)/, "public.all_ids()"),
+    ],
+    [
+      "a subquery",
+      (w) =>
+        w.replace(
+          /(p_ids?|'[^']+'::uuid)/,
+          "(SELECT x.id FROM public.task x LIMIT 1)"
+        ),
+    ],
+    ["an unknown name", (w) => w.replace(/(p_ids?|'[^']+'::uuid)/, "subject")],
+    ["NOT (…)", (w) => `NOT (${w})`],
+    ["… OR true", (w) => `(${w} OR true)`],
+    ["(…) IS NOT TRUE", (w) => `(${w}) IS NOT TRUE`],
+  ]
+  it.each(
+    BASES.flatMap(([base, where, args]) =>
+      perturbations.map(
+        ([name, perturb]) => [base, name, perturb(where), args] as const
+      )
+    )
+  )("rejects %s perturbed by %s", (_, __, where, args) => {
+    expect(
+      probe(
+        "adopted",
+        query(where),
+        `${args}, p_id uuid`.replace(/^, /, "")
+      ).filter((r) => !r.endsWith("=unjudged"))
+    ).toEqual([])
+  })
+
+  it("rejects a relation alias that shadows a parameter", () => {
+    expect(
+      probe(
+        "adopted",
+        "SELECT p_id.id FROM public.org_role_assignments p_id WHERE p_id.id = p_id.id",
+        "p_id uuid"
+      )
+    ).toEqual([`${ROW}=unjudged`])
+  })
+})
+
+// Іменовані форми `rights_tx_check` (спека прав §7): лише у своєму читачі
+// й відношенні `l`, лише дослівним деревом.
+describe("rights readers: named forms of rights_tx_check", () => {
+  const MEMBER =
+    "PERFORM 1 FROM public.org_role_assignments l WHERE l.id = ANY (ARRAY(SELECT a.id FROM public.org_role_assignments a WHERE a.subject = v_pending.key))"
+  const ISSUE =
+    "PERFORM 1 FROM public.org_role_assignments l WHERE l.id = ANY (ARRAY(SELECT (e.value ->> 'id')::uuid FROM simetra.invitations i CROSS JOIN LATERAL jsonb_array_elements(i.assignments) e WHERE i.member = v_pending.key))"
+
+  it("accepts the provision member's assignments", () => {
+    expect(observeProbe("adopted", txCheck(MEMBER), "rightsGuards")).toEqual([
+      `${ROW}=key`,
+      `${ROW}=member`,
+    ])
+  })
+
+  it("accepts the invitation issue set", () => {
+    expect(observeProbe("adopted", txCheck(ISSUE), "rightsGuards")).toEqual([
+      `${ROW}=key`,
+    ])
+  })
+
+  it.each([
+    [
+      "<> in the member filter",
+      MEMBER.replace("a.subject = ", "a.subject <> "),
+    ],
+    [
+      "a function in the subquery FROM",
+      MEMBER.replace(
+        "FROM public.org_role_assignments a",
+        "FROM public.org_role_ids() a"
+      ),
+    ],
+    [
+      "another relation alias",
+      MEMBER.replaceAll("l.id", "m.id").replace(" l ", " m "),
+    ],
+    [
+      "<> in the invitation filter",
+      ISSUE.replace("i.member = ", "i.member <> "),
+    ],
+    [
+      "a filter by status",
+      ISSUE.replace("i.member = v_pending.key", "i.status = 'pending'"),
+    ],
+    [
+      "= ANY (function)",
+      "PERFORM 1 FROM public.org_role_assignments l WHERE l.id = ANY (public.all_ids())",
+    ],
+    [
+      "an unrelated LATERAL",
+      ISSUE.replace(
+        "jsonb_array_elements(i.assignments)",
+        "jsonb_array_elements(i.other)"
+      ),
+    ],
+  ])("rejects %s", (_, statement) => {
+    expect(
+      observeProbe("adopted", txCheck(statement), "rightsGuards").filter((r) =>
+        r.endsWith("=key")
+      )
+    ).toEqual([])
+  })
+
+  it("is bound to its reader", () => {
+    expect(
+      probe(
+        "adopted",
+        "SELECT l.id FROM public.org_role_assignments l WHERE l.id = ANY (ARRAY(SELECT a.id FROM public.org_role_assignments a WHERE a.subject = p_id))",
+        "p_id uuid"
+      )
+    ).toEqual([`${ROW}=unjudged`, `${ROW}=member`])
   })
 })
 

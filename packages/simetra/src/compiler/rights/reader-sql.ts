@@ -177,7 +177,11 @@ export function fromItem(
       ((range.alias as Node | undefined)?.aliasname as string | undefined) ??
       relname
     const cte = schema === undefined ? ctes.get(relname) : undefined
-    if (cte !== undefined) return { alias, cte }
+    const colnames = (range.alias as Node | undefined)?.colnames
+    if (cte !== undefined)
+      return colnames === undefined
+        ? { alias, cte }
+        : { alias, cte, columns: (colnames as unknown[]).map(String) }
     const transition = resolve(range)
     return transition === undefined
       ? { alias, table: `${schema ?? "?"}.${relname}` }
