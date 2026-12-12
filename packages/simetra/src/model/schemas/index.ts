@@ -149,7 +149,6 @@ export {
   type SetGrantEntry,
 } from "./rights"
 export {
-  CASCADING_FK_ACTIONS,
   customTableSchema,
   customTableColumnSchema,
   type CustomTable,

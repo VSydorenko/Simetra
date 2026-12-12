@@ -1,6 +1,5 @@
 import type { Node } from "libpg-query"
 import {
-  CASCADING_FK_ACTIONS,
   KIND_REGISTRY,
   PLATFORM_SCHEMA,
   PROVIDER_FUNCTIONS,
@@ -18,6 +17,7 @@ import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import type { ParsedObject } from "../stages/files"
 import { isDeclaredTable } from "../stages/model"
 import type { ResolvedReference } from "../stages/identity"
+import { CASCADING_FK_ACTIONS } from "./custom-table-sql"
 import type { PolicyFunctions } from "./policy-functions"
 import { HEAD_BUILTINS } from "./head-builtins"
 import {

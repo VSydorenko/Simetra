@@ -1,5 +1,4 @@
 import {
-  CASCADING_FK_ACTIONS,
   DELETE_EVENTS,
   KIND_REGISTRY,
   PROVIDER_EVENT_SOURCES,
@@ -74,6 +73,7 @@ import {
   modelSequenceDefault,
   type ExpressionScope,
 } from "../sql/expression-calls"
+import { CASCADING_FK_ACTIONS } from "../sql/custom-table-sql"
 import { textCalls } from "../sql/dependencies"
 import { qualifiedName } from "../sql/identity"
 import type { SqlParser } from "../sql/parse"
