@@ -126,7 +126,7 @@ import {
   type TableLock,
 } from "./locks"
 import { checkOwnerAttributes } from "./owner-gate"
-import { checkPlatformRoles } from "./platform-roles"
+import { checkRoles } from "./platform-roles"
 import {
   ApplyConnectionLost,
   ApplyDbError,
@@ -993,11 +993,11 @@ export async function buildPlan(
     state.status === "applied" ? state.marker.scope : undefined
   const scope = planScope(desired.scope, markerScope)
 
-  // 1а. Платформні ролі, яким бажаний SQL дає гранти, — на цілі й на
-  // сервері тіні до будь-якої тіні й до гілки промоції (спека designer §3.2): тінь без
-  // ролі впала б сирою помилкою гранту, а план промоції будує свої тіні
+  // 1а. Ролі, яким бажаний SQL дає гранти (платформні й зовнішні), — на цілі й
+  // на сервері тіні до будь-якої тіні й до гілки промоції (спека designer
+  // §3.2): тінь без ролі впала б сирою помилкою гранту, а план промоції будує свої тіні
   const parse = await loadSqlParser()
-  const roles = await checkPlatformRoles(
+  const roles = await checkRoles(
     dbs.reader,
     o.target,
     o.shadowBase,

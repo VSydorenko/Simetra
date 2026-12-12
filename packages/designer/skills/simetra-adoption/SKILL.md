@@ -127,6 +127,10 @@ not express through metadata (CustomTable and PgEnum modules, shared
   `simetra-metadata`), then run `fix`: it removes the entry that became stale.
 - A project that already has a `sql/` folder but no list is seeded by running
   `introspect` again on the same directory.
+- A table grant on a `CustomTable` to a login that exists outside the project
+  (an external writer) is a declaration in `sql/`, not debt; the login and
+  `CONNECT` are an operator step: see the external-writer document in the
+  `docs` folder of the app.
 - Debt is not a free pass. A function with DDL, a non-literal `EXECUTE`
   (partition maintenance, statistics through `EXECUTE format(…)`), a call of
   a function that executes SQL text, or a body in another language fails
