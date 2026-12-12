@@ -3,6 +3,7 @@ import type pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   COMMAND_CORE_ERRORS,
+  PLATFORM_ROLES,
   RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME,
   ZERO_UUID,
   type CommandContext,
@@ -36,12 +37,14 @@ import {
   commandAs,
   commandSteps,
   queryAs,
+  testRoleFor,
+  testRoleName,
   withRollback,
   type CommandStep,
   type Refusal,
 } from "./connection"
 import { invitationSecret } from "./invitation-secret"
-import { postingSession } from "./posting.support"
+import { NOW, postingSession } from "./posting.support"
 import {
   type Seed,
   assignmentRow,
@@ -647,6 +650,66 @@ describe("the scope pin and the posting of a document", () => {
     detail: E.forbidden.noRight,
   }
 
+  // Ядро команд бере ті самі закріплені функції, тож запис поза
+  // закріпленням відмовляє тією самою кодованою помилкою, що й без права
+  // (П4-F §5.1); `w2` — учасник A без ролі.
+  it("the save kernel pinned on A refuses a document of A2 as it refuses an actor without the right (И-F1-6)", async () => {
+    await scenario(async () => {
+      const save = (
+        user: string,
+        pin: string | undefined,
+        id: string,
+        org: string,
+        version: string | null
+      ) =>
+        run(user, pin, {
+          context: {
+            ...doc(id),
+            action: version === null ? "create" : "update",
+          },
+          sql: "SELECT public.task_report_save($1::jsonb, $2, NULL)",
+          params: [
+            JSON.stringify(
+              version === null
+                ? { id, org_id: key(org), date: NOW, text: "t" }
+                : { id, text: "u" }
+            ),
+            version,
+          ],
+        })
+      const versionOf = async (id: string) =>
+        (
+          await tx.query<{ version: string }>(
+            "SELECT version::text FROM public.task_report WHERE id = $1",
+            [id]
+          )
+        ).rows[0]!.version
+      const inA = await report("A")
+      const inA2 = await report("A2")
+      expect({
+        createA2: await save("w", "A", randomUUID(), "A2", null),
+        createNoRight: await save("w2", undefined, randomUUID(), "A", null),
+        updateA2: await save("w", "A", inA2, "A2", await versionOf(inA2)),
+        updateNoRight: await save(
+          "w2",
+          undefined,
+          inA,
+          "A",
+          await versionOf(inA)
+        ),
+        createA: await save("w", "A", randomUUID(), "A", null),
+        updateA: await save("w", "A", inA, "A", await versionOf(inA)),
+      }).toEqual({
+        createA2: NO_RIGHT,
+        createNoRight: NO_RIGHT,
+        updateA2: NO_RIGHT,
+        updateNoRight: NO_RIGHT,
+        createA: "ok",
+        updateA: "ok",
+      })
+    })
+  })
+
   it("a poster pinned on A posts and unposts a document of A, never of A2 (addendum: M6 posting)", async () => {
     await scenario(async () => {
       const inA = await report("A")
@@ -774,6 +837,57 @@ describe("the scope pin on the pin-domain fixtures", () => {
       expect([await read(undefined), await read(seed.a)]).toEqual([
         taken([seed.a, seed.b], seed.memberB),
         taken([seed.a], null),
+      ])
+    })
+  })
+
+  // Метадані не відкривають рядків виду з дослівною функцією множини через
+  // RLS: роль рівня скоупу дає права лише через «мої скоупи» (членство), а
+  // глобальна й «кожного користувача» на скоуплені об'єкти не грантують.
+  // Тож тестова PERMISSIVE-політика лишає межу (обгортку
+  // `rights_scope_set`) єдиною умовою RLS на рядках `team`.
+  it("the verbatim-kind boundary alone narrows team rows to the pin (И-F1-2, И-F1-3, И-F1-4 rows)", async () => {
+    await withRollback(async (client) => {
+      const seed = await deployPinDomain(client, "none")
+      const role = testRoleFor("user")!
+      const policy = testRoleName("pin_team_read")
+      await client.query(
+        `CREATE POLICY ${policy} ON public.team AS PERMISSIVE FOR SELECT TO ${role}, ${PLATFORM_ROLES.command} USING (true)`
+      )
+      for (const grantee of [role, PLATFORM_ROLES.command]) {
+        const { rows } = await client.query<{ granted: boolean }>(
+          "SELECT has_table_privilege($1, 'public.team', 'SELECT') AS granted",
+          [grantee]
+        )
+        if (!rows[0]!.granted)
+          await client.query(`GRANT SELECT ON public.team TO ${grantee}`)
+      }
+      const TEAMS = `SELECT ${setOf("SELECT t.id FROM public.team t")} AS teams`
+      const actual: unknown[] = []
+      for (const pin of [undefined, seed.teamA, seed.a, randomUUID()]) {
+        const user = await queryAs<{ teams: string[] }>(
+          client,
+          "user",
+          withPin(claimsFor("user", seed.user), pin),
+          TEAMS
+        )
+        const command = await commandAs<{ teams: string[] }>(
+          client,
+          withPin({ sub: seed.user }, pin),
+          undefined,
+          TEAMS
+        )
+        actual.push([
+          "rows" in user ? user.rows[0]!.teams : user,
+          "rows" in command ? command.rows[0]!.teams : command,
+        ])
+      }
+      const both = (teams: string[]) => [sorted(teams), sorted(teams)]
+      expect(actual).toEqual([
+        both([seed.teamA, seed.teamB]),
+        both([seed.teamA]),
+        both([]),
+        both([]),
       ])
     })
   })
