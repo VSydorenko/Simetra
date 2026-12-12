@@ -67,6 +67,11 @@ describe("principal provision", () => {
     expect(sqlOf(model, MEMBER_CORE)).toContain(
       "PERFORM simetra.principal_provision(p_member, p_user, p_kind, p_description);"
     )
+    // Рядок змінює функція провізії, тож сигнал зміни дає ядро — як `update`
+    // довідника членства.
+    expect(sqlOf(model, MEMBER_CORE)).toMatch(
+      /PERFORM simetra\.signal\(.*, v_row\.version, 'update'\);/
+    )
     expect(sqlOf(model, USERS_CORE)).toContain(
       "PERFORM simetra.principal_provision(NULL, p_user, p_kind, p_description);"
     )

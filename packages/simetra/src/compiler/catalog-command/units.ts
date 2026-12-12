@@ -2591,6 +2591,13 @@ function principalProvisionMemberFunction(
     ),
     `PERFORM ${relation(PRINCIPAL_PROVISION_FUNCTION)}(${root}, p_user, p_kind, p_description);`,
     `SELECT * INTO v_row FROM ${relation(table)} r WHERE r.${q(key)} = ${root};`,
+    // Рядок змінила функція провізії, тож сигнал зміни (спека П4-B §8.2)
+    // дає ядро — з версією «після», як `update` довідника.
+    ...parts.signal(
+      "v_row",
+      signalOp("update"),
+      `v_row.${q(contract.versionColumn)}`
+    ),
     ...resultLines(contract, root, false),
   ]
   return coreFunction(
