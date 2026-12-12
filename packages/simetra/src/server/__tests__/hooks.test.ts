@@ -186,7 +186,7 @@ describe("hook order", () => {
       [TICKET, OTHER],
       [CLIENT, ID],
     ])
-    expect(result.rows.map((r) => r.ref)).toEqual([ID])
+    expect(result.rows.map((r) => r!.ref)).toEqual([ID])
   })
 
   it("passes the draft returned by beforeWrite to the core", async () => {
@@ -1961,7 +1961,7 @@ describe("tabular section arrays", () => {
       fresh(text, params) ?? core(text, params)
     const direct = await withOrder(both)
     expect((await direct.runtime.run(session, update())).rows).toEqual([row])
-    let nested: Record<string, unknown> | undefined
+    let nested: Record<string, unknown> | null | undefined
     const { runtime } = await withOrder(both, {
       "Catalog.Client": {
         async beforeWrite({ ctx, draft }) {

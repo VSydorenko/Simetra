@@ -32,7 +32,8 @@ export interface HookContext {
   readonly additionalProperties: Map<string, unknown>
   readonly user: string
   readonly act?: { sub: string }
-  run(operation: Operation): Promise<Record<string, unknown>>
+  /** The row of the phase; `null` for a rowless operation (`isRowlessOperation`). */
+  run(operation: Operation): Promise<Record<string, unknown> | null>
   read<Q extends ReadQuery>(query: Q): Promise<ReadResultOf<Q>>
   /**
    * Refuses the command with `command.rejected`, `reason` = `code`. `shortage`

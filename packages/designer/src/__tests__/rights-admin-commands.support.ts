@@ -479,11 +479,11 @@ export function commandsCases(
     await rt.run(
       admin().session,
       assigned.rows.map((row) =>
-        unassign(row.ref as string, row.version as number)
+        unassign(row!.ref as string, row!.version as number)
       )
     )
     for (const row of assigned.rows)
-      expect(await rowOf("org_role_assignments", row.ref as string)).toBe(
+      expect(await rowOf("org_role_assignments", row!.ref as string)).toBe(
         undefined
       )
     const marked = await rt.run(admin().session, {

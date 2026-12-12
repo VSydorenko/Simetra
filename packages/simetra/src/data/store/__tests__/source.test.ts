@@ -1218,6 +1218,30 @@ describe("CoreSource: run and version", () => {
     ])
   })
 
+  // Р-ПМ1-9: провізія глобального рівня не має рядка, видимого клієнту, —
+  // `null` осідає без рядка: його не декодують і не пишуть у сховище.
+  it("settles the null row of a global provision as no row, without decoding it", async () => {
+    const p = port(() =>
+      Promise.resolve({ rows: [null], changes: [], epoch: E })
+    )
+    const provision = {
+      action: "provisionPrincipal" as const,
+      object: TASK,
+      id: K,
+      kind: "system" as const,
+      description: "Robot",
+    }
+    expect(await over(p.server).run(provision)).toStrictEqual({
+      ok: true,
+      rows: [undefined],
+      changes: [],
+      epoch: E,
+    })
+    expect(p.runs.map((r) => r.operation?.action)).toEqual([
+      "provisionPrincipal",
+    ])
+  })
+
   it("gives no row for an answer without rows: the key is reread", async () => {
     const p = port(() => Promise.resolve({ changes: [wireChange], epoch: E }))
     expect(await over(p.server).run(update)).toStrictEqual({
@@ -1283,6 +1307,8 @@ describe("CoreSource: run and version", () => {
       "a change of an object outside the catalog",
       { changes: [{ ...wireChange, object: key(9) }], epoch: E },
     ],
+    // `null` — лише позиція операції без рядка (Р-ПМ1-9), не порожній рядок.
+    ["a null row of an update", { rows: [null], changes: [], epoch: E }],
   ])("answers command.internal for %s", async (_, value) => {
     const p = port(() => Promise.resolve(value))
     expect(await over(p.server).run(update)).toStrictEqual({

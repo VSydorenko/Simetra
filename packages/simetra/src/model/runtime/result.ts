@@ -37,11 +37,12 @@ export const isInvitationIssue = (row: unknown): row is InvitationIssue =>
 /** The outcome of a command. */
 export interface CommandResult {
   /**
-   * One row per input operation, in input order: a catalog row, or the
+   * One row per input operation, in input order: a catalog row, the
    * `InvitationIssue` of an `issueInvitation` (told apart by
-   * `isInvitationIssue` for the operation's position).
+   * `isInvitationIssue` for the operation's position), or `null` for an
+   * operation without a row visible to its actor (`isRowlessOperation`).
    */
-  rows: Record<string, unknown>[]
+  rows: (Record<string, unknown> | null)[]
   /** Every phase, `ctx.run` included, in the order the core was called. */
   changes: Change[]
   /**

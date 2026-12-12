@@ -396,7 +396,8 @@ export function fitParts(
 
 /** The value of a `run` response in wire form. */
 export interface WireRunResult {
-  rows?: WireRow[]
+  /** `null` — the position of an operation without a visible row. */
+  rows?: (WireRow | null)[]
   changes: WireChange[]
   /** The row version epoch of the command transaction (`CommandResult.epoch`). */
   epoch: string | null
@@ -411,7 +412,9 @@ const SECTIONS = "tabularSections"
  * `DataResponse` still exceeds the budget, the result goes without `rows`
  * and the client rereads by key. A batch with `issueInvitation` keeps its
  * rows instead: the issue row whole (its secret cannot be read again), every
- * catalog row cut to its key and version (invitations spec §4). `changes` and `epoch` always go. Row `i` belongs to `operations[i]`
+ * catalog row cut to its key and version (invitations spec §4). A `null`
+ * row — an operation without a visible row (principals spec §5.2) — is never
+ * cut or re-encoded. `changes` and `epoch` always go. Row `i` belongs to `operations[i]`
  * (`CommandResult.rows` — one row per input operation, in input order).
  *
  * `changes` never exceed the budget: there are at most `BATCH_MAX` batch
@@ -425,7 +428,11 @@ const SECTIONS = "tabularSections"
 export function fitRunResult(
   index: CatalogIndex,
   operations: readonly WireOperation[],
-  result: { rows: WireRow[]; changes: WireChange[]; epoch: string | null },
+  result: {
+    rows: (WireRow | null)[]
+    changes: WireChange[]
+    epoch: string | null
+  },
   serverHash: string
 ): WireRunResult {
   if (result.rows.length !== operations.length) {
@@ -446,8 +453,9 @@ export function fitRunResult(
   // Рядок видачі запрошення — не рядок каталогу (спека запрошень §4): його
   // колонки не фільтруються, і бюджет його не урізає.
   const issues = operations.map((op) => op.action === "issueInvitation")
+  // Позиція без рядка (`null`) іде як є: ні колонок, ні урізання в неї немає.
   const rows = result.rows.map((row, i) => {
-    if (issues[i]) return row
+    if (issues[i] || row === null) return row
     const skip = lazyOf(operations[i]!.object)
     return Object.fromEntries(
       Object.entries(row).filter(([key]) => key !== SECTIONS && !skip.has(key))
@@ -465,7 +473,7 @@ export function fitRunResult(
   // рядків.
   return {
     rows: rows.map((row, i) => {
-      if (issues[i]) return row
+      if (issues[i] || row === null) return row
       const entry = index.byId.get(operations[i]!.object)!
       return Object.fromEntries(
         Object.entries(row).filter(
