@@ -114,12 +114,11 @@ export function principalProvisionFunction(
   const u = (column: string) => `u.${q(column)}`
   const exists = `PERFORM 1 FROM ${qualified(users.table)} u WHERE ${u(users.keyColumn)} = p_user;`
   const conflict = `RAISE EXCEPTION USING ERRCODE = '${E.conflict.errcode}', MESSAGE = '${E.conflict.message}', DETAIL = '${E.conflict.exists}';`
-  // Наявний `id` — `exists`, як у гілці створення ядра; паралельна вставка
-  // того самого `id` дає `23505`, і новий оператор у `READ COMMITTED` бачить
-  // її коміт.
+  // Наявний `id` — `exists`, як у гілці створення ядра. Окремої перевірки до
+  // вставки немає: `23505` ловить і наявний рядок, і паралельну вставку того
+  // самого `id` (новий оператор у `READ COMMITTED` бачить її коміт), а
+  // порушення іншого ключа виходить далі.
   const insertUser = [
-    exists,
-    ...ifRefuse("FOUND", conflict),
     "BEGIN",
     `  INSERT INTO ${qualified(users.table)} (${[users.keyColumn, users.descriptionColumn, users.kindColumn].map(q).join(", ")}) VALUES (p_user, p_description, p_kind);`,
     "EXCEPTION WHEN unique_violation THEN",
