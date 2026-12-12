@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
 import {
   COMMAND_SETTING,
+  PROVIDER_IDENTITY_SOURCES,
   SESSION_CLAIMS_SETTING,
   type CommandContext,
 } from "simetra/model"
@@ -32,6 +33,7 @@ import { uuid } from "../../src/compiler/__tests__/helpers"
 import { fullAccessHolderRows } from "../../src/compiler/rights/guard-units"
 import { signUp } from "./auth"
 import { invitationSecret } from "./invitation-secret"
+import { testProvider } from "./profile"
 import {
   claimsFor,
   commandSteps,
@@ -281,6 +283,41 @@ describe.each([
     } finally {
       await client.query("ROLLBACK TO SAVEPOINT bare")
     }
+  })
+
+  // І14: провізія облікового запису не прив'язує ідентичність до службового
+  // рядка «Користувачів» без ідентичності — а саме такий рядок дає провізія
+  // принципала; людська гілка його так і не розв'яже.
+  it("provision_user refuses an identity for a service row and provisions a fresh user", async () => {
+    const provider = PROVIDER_IDENTITY_SOURCES[testProvider()].providerKey
+    const provision = (user: string): CommandStep => ({
+      sql: "SELECT simetra.provision_user($1, $2, $3, 'principal') AS r",
+      params: [provider, randomUUID(), user],
+      asOwner: true,
+    })
+    const bare = randomUUID()
+    const refused = await steps(
+      "root",
+      [
+        maintained(
+          "INSERT INTO public.users (id, description, user_kind) VALUES ($1, 'principal', 'machine')",
+          [bare]
+        ),
+        provision(bare),
+      ],
+      false
+    )
+    expect(refused.refusal).toEqual({
+      code: "42501",
+      message: "command.forbidden",
+      detail: "effect",
+    })
+    const fresh = randomUUID()
+    const passed = await steps("root", [provision(fresh)], false)
+    expect(passed.refusal).toBeUndefined()
+    expect((passed.completed[0] as { rows: { r: string }[] }).rows[0]!.r).toBe(
+      fresh
+    )
   })
 
   describe("membership rule", () => {
