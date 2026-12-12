@@ -382,6 +382,7 @@ export const COMPILER_RULES = [
   "plan.owner-mismatch",
   "plan.platform-role-missing",
   "plan.platform-role-shape",
+  "plan.role-missing",
   "plan.owner-not-bypassrls",
   "plan.owner-provider-login",
   "plan.shadow-base-unsupported",

@@ -158,21 +158,27 @@ function collectRoles(node: unknown, into: Set<string>): void {
 }
 
 /**
- * Платформні ролі, які згадує бажаний SQL (спека designer §3.2). Дерева всього тексту —
- * рендер моделі й стан застосування, — а не перелік генераторів: стан без
- * «Користувачів» сам вставляє гранти схеми `simetra`, і друге джерело правди
- * розійшлося б із ним мовчки.
+ * Ролі з іменем, які згадує бажаний SQL (спека designer §3.2): `platform` —
+ * ролі платформи, їх судить гейт форми, `other` — решта, для них досить
+ * наявності. Дерева всього тексту — рендер моделі й стан застосування, — а не
+ * перелік генераторів: стан без «Користувачів» сам вставляє гранти схеми
+ * `simetra`, і друге джерело правди розійшлося б із ним мовчки. `PUBLIC` і
+ * `CURRENT_*` імені не мають, тож у перелік не потрапляють.
  */
-export function requiredPlatformRoles(
+export function requiredRoles(
   desiredSql: string,
   parse: SqlParser
-): string[] {
+): { platform: string[]; other: string[] } {
   const parsed = parse(desiredSql)
   if (!parsed.ok)
     throw new Error(`the desired SQL does not parse: ${parsed.message}`)
   const roles = new Set<string>()
   for (const { stmt } of parsed.statements) collectRoles(stmt, roles)
-  return sortedNames([...roles].filter((name) => PLATFORM_ROLE_NAMES.has(name)))
+  const names = sortedNames(roles)
+  return {
+    platform: names.filter((name) => PLATFORM_ROLE_NAMES.has(name)),
+    other: names.filter((name) => !PLATFORM_ROLE_NAMES.has(name)),
+  }
 }
 
 /**
@@ -426,13 +432,48 @@ export async function platformRoleGate(
   )
 }
 
+/** Ролі `names`, яких немає в `pg_roles` сервера. */
+async function absentRoles(
+  tx: ApplyTransaction,
+  names: readonly string[]
+): Promise<string[]> {
+  const found = await tx.query<{ name: string }>(
+    "SELECT rolname AS name FROM pg_catalog.pg_roles WHERE rolname = ANY($1::text[])",
+    [[...names]]
+  )
+  return names.filter((name) => !found.some((r) => r.name === name))
+}
+
 /**
- * Спільна передперевірка плану, звірки й репетиції (спека designer §3.2): потрібні ролі
- * мають бути на цілі й на `shadowBase` — до будь-якої тіні, бо тінь
- * завантажує бажаний SQL з грантами цим ролям і впала б сирою помилкою. Без
+ * Відмова `plan.role-missing` одного сервера. Походження ролі — з даних T0:
+ * роль запиту API провайдера проєкту створює `roles`, решту — оператор.
+ */
+function roleMissing(
+  missing: readonly string[],
+  server: RoleServer,
+  provider: DatabaseProvider
+): EngineDiagnostic {
+  const apiRoles = new Set<string>(
+    Object.values(PROVIDER_API_ROLES[provider]).filter(
+      (role): role is string => role !== null
+    )
+  )
+  return applyDiagnostic("plan.role-missing", "error", {
+    roles: missing.join(", "),
+    server,
+    providerRoles: missing.filter((r) => apiRoles.has(r)).join(", "),
+    operatorRoles: missing.filter((r) => !apiRoles.has(r)).join(", "),
+  })
+}
+
+/**
+ * Спільна передперевірка плану, звірки й репетиції (спека designer §3.2): усі
+ * ролі, названі бажаним SQL, мають бути на цілі й на `shadowBase` — до будь-якої
+ * тіні, бо тінь завантажує бажаний SQL з грантами цим ролям і впала б сирою
+ * помилкою. Ролі платформи судить гейт форми, решту — наявність. Без
  * `shadowBase` тінь — у кластері цілі, і перевірки цілі досить.
  */
-export async function checkPlatformRoles(
+export async function checkRoles(
   dbs: ApplyDatabase,
   target: DbConnection,
   shadowBase: DbConnection | undefined,
@@ -440,8 +481,8 @@ export async function checkPlatformRoles(
   parse: SqlParser,
   provider: DatabaseProvider
 ): Promise<{ refusal?: EngineDiagnostic[] }> {
-  const required = requiredPlatformRoles(desiredSql, parse)
-  if (required.length === 0) return {}
+  const { platform, other } = requiredRoles(desiredSql, parse)
+  if (platform.length === 0 && other.length === 0) return {}
   const { login } = platformRoleSet(provider)
   const servers: { server: RoleServer; db: DbConnection }[] = [
     { server: "target", db: target },
@@ -452,9 +493,16 @@ export async function checkPlatformRoles(
   const refusal: EngineDiagnostic[] = []
   for (const { server, db } of servers) {
     refusal.push(
-      ...(await dbs.transaction(db, "rollback", (tx) =>
-        platformRoleGate(tx, required, login, server)
-      ))
+      ...(await dbs.transaction(db, "rollback", async (tx) => {
+        const shape =
+          platform.length === 0
+            ? []
+            : await platformRoleGate(tx, platform, login, server)
+        const missing = other.length === 0 ? [] : await absentRoles(tx, other)
+        return missing.length === 0
+          ? shape
+          : [...shape, roleMissing(missing, server, provider)]
+      }))
     )
   }
   return refusal.length > 0 ? { refusal } : {}
