@@ -196,7 +196,7 @@ describe("command transaction", () => {
       COMMIT,
       { release: false },
     ])
-    expect(result.rows.map((r) => [r.ref, r.version])).toEqual([
+    expect(result.rows.map((r) => [r!.ref, r!.version])).toEqual([
       [ID, 3],
       [OTHER, 4],
     ])
@@ -780,7 +780,7 @@ describe("command transaction", () => {
       create,
       { ...create, id: OTHER },
     ])
-    expect(result.rows.map((r) => [r.ref, r.version])).toEqual([
+    expect(result.rows.map((r) => [r!.ref, r!.version])).toEqual([
       [ID, 2],
       [OTHER, 3],
     ])
@@ -1162,7 +1162,7 @@ describe("rights self-assignment", () => {
       // `subject` — учасник самого користувача сесії.
       values: { subject: MEMBER, role: ROLE_ID },
     })
-    expect(result.rows.map((r) => r.ref)).toEqual([ID])
+    expect(result.rows.map((r) => r!.ref)).toEqual([ID])
     expect(db.calls).toEqual([
       ...OPEN,
       context("administerRights", "rights_assignment", ID),

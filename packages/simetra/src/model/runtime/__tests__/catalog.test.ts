@@ -334,6 +334,41 @@ describe("runtimeCatalogSchema: issueInvitation", () => {
   })
 })
 
+// Каталог не позначає «Користувачів», тож T0 відсікає лише скоупований об'єкт
+// без членства; решту факту дає компілятор.
+describe("operations.provisionPrincipal", () => {
+  const provision = runtimeObject().operations!.create!
+  const withProvision = (extra: Partial<RuntimeObject>): RuntimeObject => ({
+    ...runtimeObject(),
+    ...extra,
+    operations: {
+      ...runtimeObject().operations,
+      provisionPrincipal: provision,
+    },
+  })
+  const catalogOf = (objects: RuntimeObject[]) => ({
+    format: 1,
+    platformVersion: "0.0.0-test",
+    snapshotHash: "hash-1",
+    provider: "postgres",
+    objects,
+  })
+
+  it.each<[string, Partial<RuntimeObject>, boolean]>([
+    [
+      "a membership catalog",
+      { membership: { userColumn: "user" }, scopeColumn: "org" },
+      true,
+    ],
+    ["an unscoped object (Users)", { scopeColumn: undefined }, true],
+    ["a scoped object without membership", { scopeColumn: "org" }, false],
+  ])("%s", (_, extra, ok) => {
+    expect(
+      runtimeCatalogSchema.safeParse(catalogOf([withProvision(extra)])).success
+    ).toBe(ok)
+  })
+})
+
 describe("runtimeSectionSchema", () => {
   const section = runtimeObject().tabularSections[0]!
   const parentKey = section.constraints[0]!

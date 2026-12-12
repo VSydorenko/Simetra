@@ -1,5 +1,7 @@
 import {
+  RIGHTS_COLUMNS,
   authorColumns,
+  provisionPrincipalMemberAction,
   quoteIdent,
   standardLogicalName,
   userPlatformColumns,
@@ -17,6 +19,7 @@ import {
   type MembershipContract,
   type RightsAction,
   type RightsContract,
+  type UsersContract,
 } from "../contracts"
 import { CURRENT_USER } from "../membership-functions"
 import { CURRENT_USER_FUNCTION } from "../platform/names"
@@ -38,6 +41,15 @@ import { COMMAND_FUNCTIONS } from "./command-units"
 import { effectsFunctionName, effectsTriggerNames } from "./effects-names"
 import { definerTrigger } from "./definer"
 import { hasRightsFunctions } from "./functions"
+import { maintenanceSql } from "./guard-units"
+import {
+  GLOBAL_SERVICE_LEVEL,
+  SERVICE_USERS_TABLE,
+  hasServiceUsersTable,
+  isServiceUserSql,
+  serviceLevelFilter,
+} from "./service-users"
+import { standardColumn } from "../standard-column"
 
 const q = quoteIdent
 const relation = (t: { schema: string; name: string }) =>
@@ -69,7 +81,12 @@ const ops = (dmls: readonly Dml[]) =>
 export function buildEffectsUnits(
   contracts: Pick<
     Contracts,
-    "rights" | "roles" | "users" | "membershipSources" | "membership"
+    | "rights"
+    | "roles"
+    | "users"
+    | "membershipSources"
+    | "membership"
+    | "rightsCatalogs"
   >,
   scopeKinds: readonly Pick<
     CompiledScopeKind,
@@ -99,6 +116,21 @@ export function buildEffectsUnits(
       []
     ),
   }
+  // Правила службових користувачів (спека М9 §5.2) — для кожного проєкту з
+  // «Користувачами», незалежно від `principals`.
+  const service: ServiceRules | undefined =
+    contracts.users === undefined
+      ? undefined
+      : {
+          users: contracts.users,
+          factTable: hasServiceUsersTable(physical),
+          maintenance: maintenanceSql(provider),
+        }
+  const globalAssignments = new Set(
+    contracts.rightsCatalogs
+      .filter((catalog) => catalog.level.level === "global")
+      .map((catalog) => catalog.assignments.objectId)
+  )
   const units: SqlUnit[] = []
   for (const { table, main, key } of effectsTables(physical)) {
     const rights = rightsById.get(table.origin.objectId)
@@ -137,6 +169,20 @@ export function buildEffectsUnits(
             kind.root.objectId === table.origin.objectId &&
             kind.rootCreator !== undefined
         )?.id
+    // Правило рівня — на кожному рядку глобальних «Призначень ролей»: з
+    // контейнером і без (спека М9 §5.2).
+    const levelRule =
+      !section &&
+      service !== undefined &&
+      globalAssignments.has(table.origin.objectId)
+    const rules =
+      service === undefined || section
+        ? undefined
+        : membership !== undefined
+          ? serviceMembershipRule(service, membership, rights.kindLabel)
+          : levelRule
+            ? serviceLevelRule(service, table, attributeCase)
+            : undefined
     const body = section
       ? sectionBody(rights, table, main, key, attributeCase)
       : mainBody(
@@ -147,7 +193,8 @@ export function buildEffectsUnits(
           membership,
           invitations,
           users,
-          markerKind
+          markerKind,
+          rules
         )
     const requires: CreationNode[] = section
       ? [{ type: "table", schema: main.schema, name: main.name }, current]
@@ -161,6 +208,13 @@ export function buildEffectsUnits(
     if (markerKind !== undefined) {
       requires.push({ type: "table", ...ROOT_MARKER_TABLE })
       if (membership === undefined) requires.push(currentUser)
+    }
+    // Тіла plpgsql граф не читає: таблиці правил службових користувачів —
+    // явні ребра.
+    if (rules !== undefined && service !== undefined) {
+      requires.push({ type: "table", ...service.users.table })
+      if (service.factTable)
+        requires.push({ type: "table", ...SERVICE_USERS_TABLE })
     }
     const execute = `FOR EACH ROW EXECUTE FUNCTION ${relation(fn)}();`
     // Зміна автора — зміна рядка (спека П4 §6.8): без `watched` зміна лише
@@ -201,8 +255,12 @@ export function buildEffectsUnits(
 
 /** Відмова тригера (спека прав §6.2): без даних рядка. */
 function refuse(table: PhysicalTable, column?: string): string {
+  return refuseColumn(table.name, column)
+}
+
+function refuseColumn(table: string, column?: string): string {
   return (
-    `RAISE EXCEPTION USING ERRCODE = '${COMMAND_CORE_ERRORS.forbidden.errcode}', MESSAGE = '${COMMAND_CORE_ERRORS.forbidden.message}', DETAIL = '${COMMAND_CORE_ERRORS.forbidden.effect}', TABLE = ${sqlLiteral(table.name)}` +
+    `RAISE EXCEPTION USING ERRCODE = '${COMMAND_CORE_ERRORS.forbidden.errcode}', MESSAGE = '${COMMAND_CORE_ERRORS.forbidden.message}', DETAIL = '${COMMAND_CORE_ERRORS.forbidden.effect}', TABLE = ${sqlLiteral(table)}` +
     (column === undefined ? "" : `, COLUMN = ${sqlLiteral(column)}`) +
     ";"
   )
@@ -213,15 +271,136 @@ const indent = (lines: readonly string[], depth = 1) =>
 
 /** Початок тіла: контекст і ранній вихід без нього. */
 function contextLines(): string[] {
+  return [...contextRead(), ...contextExit()]
+}
+
+function contextRead(): string[] {
   return [
     `SELECT c.action, c.object, c.root INTO v_action, v_object, v_root FROM ${relation(COMMAND_FUNCTIONS.current)}() AS c;`,
+  ]
+}
+
+function contextExit(): string[] {
+  return [
     // Без контексту пише не команда: запис ролі команд без нього вже
     // відхилив запобіжник контексту (спека прав §5.3), а ролі поза RLS
-    // (міграції, механіка) ефекти не стосуються.
+    // (міграції, механіка) ефекти не стосуються. Правила службових
+    // користувачів стоять до цього виходу (`ServiceRule`).
     "IF v_action IS NULL THEN",
     "  RETURN NULL;",
     "END IF;",
   ]
+}
+
+/** Що правилам службових користувачів дає проєкт. */
+interface ServiceRules {
+  users: UsersContract
+  /** Чи є таблиця факту рівня (`hasServiceUsersTable`). */
+  factTable: boolean
+  /** Вираз режиму обслуговування — єдиний виняток правил. */
+  maintenance: string
+}
+
+/**
+ * Правило службових користувачів тригера ефектів: рядки до виходу без
+ * контексту (діють і поза командою, крім режиму обслуговування), змінні й
+ * умова, яку `membershipChecks` знімає зі своєї відмови (провізія).
+ */
+interface ServiceRule {
+  lines: string[]
+  declarations: string[]
+  /** Умова винятку провізії для `membershipChecks`. */
+  provision?: string
+  /**
+   * Незмінні колонки судяться до правила (під командою): перенесення рядка в
+   * інший скоуп відмовляє кодом незмінності, а поза командою — правилом.
+   */
+  immutableFirst?: boolean
+}
+
+/**
+ * Правило членства (спека М9 §5.2, спека прав §7) — єдиний власник
+ * інваріанта «службовий користувач стоїть лише в рядку своєї провізії».
+ * Кожна вставка й зміна рядка зі службовим користувачем — хоч би що
+ * змінилося й хоч би який контекст — мусить мати рядок факту з цим видом
+ * скоупу, скоупом і рядком (`serviceLevelFilter`, той самий предикат, що в
+ * правилі рівня й фільтрі джерел): так і перенесення рядка в інший скоуп, і
+ * заповнення чужого рядка — `effect`. Вхід службового користувача в колонку
+ * (вставка чи зміна користувача) — лише провізією: контекст
+ * `provisionPrincipal` цього довідника з коренем — цим рядком, заповнення
+ * порожнього рядка. Факт пише лише `simetra.principal_provision`, тож
+ * підроблений контекст під роллю команд нічого не відкриває. Перевірка за
+ * `current_user` не годиться: тригер — `SECURITY DEFINER`. Виняток —
+ * лише режим обслуговування.
+ */
+function serviceMembershipRule(
+  service: ServiceRules,
+  membership: MembershipContract,
+  label: string
+): ServiceRule {
+  const user = q(membership.userColumn)
+  const key = q(membership.keyColumn)
+  const isService = isServiceUserSql(service.users, `NEW.${user}`)
+  const atFact = serviceLevelFilter(
+    service.users,
+    service.factTable,
+    `NEW.${user}`,
+    {
+      scopeKindId: `${sqlLiteral(membership.scopeKindId)}::uuid`,
+      scope: `NEW.${q(membership.scopeColumn)}`,
+      member: `NEW.${key}`,
+    }
+  )!
+  const refusal = `  ${refuseColumn(membership.table.name, membership.userColumn)}`
+  return {
+    declarations: ["  v_provision boolean;"],
+    lines: [
+      // `coalesce`: без контексту умова — `NULL`, і `NOT v_provision` не
+      // відмовив би. Провізія лише заповнює порожній рядок службовим
+      // користувачем: непорожній користувач незмінний і під нею, а людину
+      // провізія не заповнює.
+      `v_provision := coalesce(TG_OP = 'UPDATE' AND OLD.${user} IS NULL AND v_action = ${sqlLiteral(provisionPrincipalMemberAction.name)} AND v_object = ${sqlLiteral(label)} AND v_root = NEW.${key} AND ${isService}, false);`,
+      `IF TG_OP <> 'DELETE' AND NOT (${service.maintenance}) AND NOT ${atFact} THEN`,
+      refusal,
+      "END IF;",
+      `IF TG_OP <> 'DELETE' AND NEW.${user} IS NOT NULL AND OLD.${user} IS DISTINCT FROM NEW.${user} AND NOT v_provision AND NOT (${service.maintenance}) AND ${isService} THEN`,
+      refusal,
+      "END IF;",
+    ],
+    provision: "v_provision",
+    immutableFirst: true,
+  }
+}
+
+/**
+ * Правило рівня (спека М9 §5.2): суб'єкт рядка глобальних «Призначень ролей» —
+ * службовий користувач лише глобального рівня провізії; рівень скоупу чи
+ * відсутній факт (fail-closed) — `effect` на вставці й зміні.
+ */
+function serviceLevelRule(
+  service: ServiceRules,
+  table: PhysicalTable,
+  attributeCase: AttributeCase
+): ServiceRule {
+  const subject = standardColumn(
+    table,
+    RIGHTS_COLUMNS.subject,
+    attributeCase
+  ).name
+  const allowed = serviceLevelFilter(
+    service.users,
+    service.factTable,
+    `NEW.${q(subject)}`,
+    GLOBAL_SERVICE_LEVEL
+  )!
+  return {
+    declarations: [],
+    lines: [
+      `IF TG_OP <> 'DELETE' AND NOT (${service.maintenance}) AND NOT ${allowed} THEN`,
+      `  ${refuseColumn(table.name, subject)}`,
+      "END IF;",
+    ],
+  }
 }
 
 /**
@@ -376,7 +555,8 @@ function mainBody(
   membership: MembershipContract | undefined,
   invitations: boolean,
   users: boolean,
-  markerKind: string | undefined
+  markerKind: string | undefined,
+  service: ServiceRule | undefined
 ): string {
   const immutable = immutableColumns(table, undefined, attributeCase, users)
   // Ключ поза порівнянням: його зміну відхиляє тригер ключа раніше.
@@ -388,9 +568,20 @@ function mainBody(
   const naturalUpdate = natural("update")
   const missing = DMLS.filter((dml) => natural(dml) === undefined)
   const lines = [
-    ...contextLines(),
-    ...immutableChecks(table, immutable),
-    ...membershipChecks(table, membership, invitations),
+    ...contextRead(),
+    ...(service?.immutableFirst === true
+      ? [
+          "IF v_action IS NOT NULL THEN",
+          ...indent(immutableChecks(table, immutable)),
+          "END IF;",
+        ]
+      : []),
+    ...(service?.lines ?? []),
+    ...contextExit(),
+    ...(service?.immutableFirst === true
+      ? []
+      : immutableChecks(table, immutable)),
+    ...membershipChecks(table, membership, invitations, service?.provision),
     ...rights.transitions.flatMap(({ column, default: value }) => [
       `IF TG_OP = 'INSERT' AND NEW.${q(column)} IS DISTINCT FROM ${value} THEN`,
       `  ${refuse(table, column)}`,
@@ -437,9 +628,14 @@ function mainBody(
     ]),
     "RETURN NULL;",
   ]
-  return ["DECLARE", ...declarations(), "BEGIN", ...indent(lines), "END"].join(
-    "\n"
-  )
+  return [
+    "DECLARE",
+    ...declarations(),
+    ...(service?.declarations ?? []),
+    "BEGIN",
+    ...indent(lines),
+    "END",
+  ].join("\n")
 }
 
 /**
@@ -456,7 +652,8 @@ function mainBody(
 function membershipChecks(
   table: PhysicalTable,
   membership: MembershipContract | undefined,
-  invitations: boolean
+  invitations: boolean,
+  provision: string | undefined
 ): string[] {
   if (membership === undefined) return []
   const user = q(membership.userColumn)
@@ -466,7 +663,7 @@ function membershipChecks(
     `IF TG_OP = 'INSERT' AND NEW.${user} IS DISTINCT FROM ${CURRENT_USER} AND NEW.${user} IS NOT NULL THEN`,
     `  ${refuse(table, membership.userColumn)}`,
     "END IF;",
-    `IF TG_OP = 'UPDATE' AND OLD.${user} IS DISTINCT FROM NEW.${user} AND (OLD.${user} IS NOT NULL OR NEW.${user} IS DISTINCT FROM ${CURRENT_USER} OR EXISTS (SELECT 1 FROM ${relation(table)} AS member WHERE member.${scope} = NEW.${scope} AND member.${user} = NEW.${user} AND member.${key} <> NEW.${key})) THEN`,
+    `IF TG_OP = 'UPDATE' AND OLD.${user} IS DISTINCT FROM NEW.${user}${provision === undefined ? "" : ` AND NOT ${provision}`} AND (OLD.${user} IS NOT NULL OR NEW.${user} IS DISTINCT FROM ${CURRENT_USER} OR EXISTS (SELECT 1 FROM ${relation(table)} AS member WHERE member.${scope} = NEW.${scope} AND member.${user} = NEW.${user} AND member.${key} <> NEW.${key})) THEN`,
     `  ${refuse(table, membership.userColumn)}`,
     "END IF;",
     ...(invitations

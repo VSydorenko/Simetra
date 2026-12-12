@@ -121,7 +121,7 @@ export function describeBetterAuthClaims() {
       })
       const { rows } = await runtime.read(claims, { object: GAUGE, limit: 10 })
       expect({
-        created: created.rows.map((r) => [r.ref, r.createdBy]),
+        created: created.rows.map((r) => [r!.ref, r!.createdBy]),
         read: rows.map((r) => [r.ref, r.createdBy]),
       }).toEqual({
         created: [[id, env.user]],

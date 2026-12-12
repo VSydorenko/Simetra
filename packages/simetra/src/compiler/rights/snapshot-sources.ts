@@ -35,6 +35,7 @@ export type SnapshotExemptReason =
   | "sourceRoleTable"
   | "declared"
   | "identities"
+  | "serviceUsers"
   | "materializedView"
   | "snapshot"
 
@@ -114,9 +115,9 @@ type Classified =
  * класифікується: таблиця виду — джерело; подання моделі прозоре;
  * матеріалізоване подання — виняток, лише коли всі його базові відношення —
  * винятки; виняток — прийняті джерела й їхні таблиці ролей, `CustomTable`,
- * `simetra.identities`, таблиці знімка. Решта — невідоме (fail-closed): тригер
- * знімка на ньому не стоїть, і зміна такого відношення змінила б факт повз
- * знімок.
+ * `simetra.identities`, незмінний факт `simetra.service_users`, таблиці
+ * знімка. Решта — невідоме (fail-closed): тригер знімка на ньому не стоїть,
+ * і зміна такого відношення змінила б факт повз знімок.
  */
 export function snapshotSources(input: SnapshotSourcesInput): SnapshotSources {
   const { contracts, physical, parse, plpgsql } = input
@@ -143,6 +144,11 @@ export function snapshotSources(input: SnapshotSourcesInput): SnapshotSources {
     if (table.schema === PLATFORM_SCHEMA) {
       if (table.origin.part === "identities")
         return { kind: "exempt", table: name, reason: "identities" }
+      // Факт рівня службового користувача незмінний: його пише раз
+      // `simetra.principal_provision`, тож рядок, прочитаний фактом, не
+      // змінюється повз знімок (спека М9 §5.2).
+      if (table.origin.part === "serviceUsers")
+        return { kind: "exempt", table: name, reason: "serviceUsers" }
       if (snapshotTables.has(key(name)))
         return { kind: "exempt", table: name, reason: "snapshot" }
       return { kind: "unknown" }

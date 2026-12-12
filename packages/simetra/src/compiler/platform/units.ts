@@ -1,4 +1,5 @@
 import {
+  COMMAND_CORE_ERRORS,
   PLATFORM_SCHEMA,
   quoteIdent,
   RICH_TEXT_PROFILE,
@@ -21,6 +22,7 @@ import {
 import { compareStrings } from "../diagnostics"
 import { dollarTag } from "../movement-functions"
 import { hasSessionUser } from "../rights/functions"
+import { isServiceUserSql } from "../rights/service-users"
 import type { CreationNode } from "../sql/dependencies"
 import type { SqlParser } from "../sql/parse"
 import { executeGrants, grantRole } from "../sql/execute-grants"
@@ -355,7 +357,10 @@ const UUID_PATTERN =
  * відкладений), наявна ідентичність повертає наявного користувача, а друга
  * паралельна вставка чекає першу й отримує `DO NOTHING`. Найменування
  * обрізається до довжини колонки — довге ім'я не валить реєстрацію. Логіки
- * застосунку функція не кличе.
+ * застосунку функція не кличе. Наявний рядок службового виду ідентичності не
+ * отримує (спека М9 §5.2, І14): службовий користувач входить лише гілками
+ * принципалів. Перевірка — після вставки «Користувачів», тож паралельну
+ * вставку вона бачить, а відмова відкочує й вставку ідентичності.
  */
 function provisionFunction(users: UsersContract): string {
   const key = quoteIdent(users.keyColumn)
@@ -380,6 +385,9 @@ function provisionFunction(users: UsersContract): string {
       `  INSERT INTO ${qualified(users.table)} (${key}, ${quoteIdent(users.descriptionColumn)})`,
       `  VALUES (p_user_id, left(p_display_name, ${users.descriptionLength}))`,
       `  ON CONFLICT (${key}) DO NOTHING;`,
+      `  IF ${isServiceUserSql(users, "p_user_id")} THEN`,
+      `    RAISE EXCEPTION USING ERRCODE = '${COMMAND_CORE_ERRORS.forbidden.errcode}', MESSAGE = '${COMMAND_CORE_ERRORS.forbidden.message}', DETAIL = '${COMMAND_CORE_ERRORS.forbidden.effect}', TABLE = ${sqlLiteral(users.table.name)};`,
+      "  END IF;",
       "  RETURN p_user_id;",
       "END",
     ]

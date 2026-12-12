@@ -14,6 +14,8 @@ import {
   ZERO_UUID,
   isTextEncodedType,
   jsonbBuildObject,
+  provisionPrincipalMemberAction,
+  provisionPrincipalUsersAction,
   rowWithoutSearch,
   type ChangeSignal,
 } from "simetra/model"
@@ -37,6 +39,7 @@ import {
 } from "../rights/carrier-units"
 import { COMMAND_FUNCTIONS } from "../rights/command-units"
 import {
+  globalAdministerRights,
   hasRightsFunctions,
   scopeAdministerRights,
   uuidLiteral,
@@ -47,6 +50,15 @@ import {
   type InvitationPutKind,
 } from "../rights/invitation-put-units"
 import { invitationIssueFunctionName } from "../rights/invitation-names"
+import {
+  PRINCIPAL_PROVISION_FUNCTION,
+  principalProvisionFunctionName,
+} from "../rights/principal-names"
+import {
+  principalProvisionFunction,
+  type PrincipalProvisionGlobal,
+  type PrincipalProvisionKind,
+} from "../rights/principal-provision-units"
 import {
   INVITATION_ACCEPT_FUNCTION,
   invitationAcceptFunction,
@@ -149,11 +161,16 @@ export interface CatalogCommandInput {
   >
   /**
    * Види скоупу: корінь і функція гранту творцю (спека П4 §6.13), запрошення
-   * (спека запрошень §4).
+   * (спека запрошень §4), провізія службових користувачів (спека М9 §5.2).
    */
   scopeKinds: readonly Pick<
     CompiledScopeKind,
-    "id" | "physicalName" | "root" | "rootCreator" | "invitations"
+    | "id"
+    | "physicalName"
+    | "root"
+    | "rootCreator"
+    | "invitations"
+    | "principals"
   >[]
   physical: PhysicalSnapshot
   attributeCase: AttributeCase
@@ -302,6 +319,38 @@ export function buildCatalogCommandUnits(
       ).map((grant) => put(grant))
     )
   }
+  // Провізія службового користувача (спека М9 §5.2): одна функція запису на
+  // проєкт; її кличуть ядра рівня скоупу на довідниках членства й ядро
+  // глобального рівня на «Користувачах».
+  const principals = principalKinds(input, byObject, rightsById)
+  const principalGlobal = principalGlobalOf(contracts, rightsById)
+  if (
+    contracts.users !== undefined &&
+    (principals.length > 0 || principalGlobal !== undefined)
+  ) {
+    const put = (sql: string, requires?: readonly CreationNode[]): SqlUnit => ({
+      ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
+      module: input.module,
+      generator: "catalogCommand" as const,
+      ...(requires === undefined ? {} : { requires }),
+    })
+    const sql = principalProvisionFunction(
+      principals.map((p) => p.facts),
+      principalGlobal,
+      contracts.users,
+      contracts,
+      input.physical,
+      input.attributeCase
+    )
+    units.push(
+      put(sql, bodyRequires(sql, { ...input, units: input.units })),
+      ...executeGrants(
+        `${relation(PRINCIPAL_PROVISION_FUNCTION)}(uuid, uuid, text, text)`,
+        ["command"],
+        provider
+      ).map((grant) => put(grant))
+    )
+  }
   // Ядро кореня кличе перевірку членства й функцію гранту цього генератора.
   const known = [...input.units, ...units]
   // Ознаку `signal` каталогу рантайму й виклик сигналу вирішує одне
@@ -431,6 +480,26 @@ export function buildCatalogCommandUnits(
         fn: invitationIssueFunctionName(contract.table),
         args: "uuid, bytea",
         sql: invitationIssueFunction(contract, invitation, parts),
+      })
+    }
+    const principal = principals.find(
+      (p) => p.member.objectId === contract.objectId
+    )
+    if (principal !== undefined) {
+      functions.push({
+        fn: principalProvisionFunctionName(contract.table),
+        args: "uuid, uuid, text, text",
+        sql: principalProvisionMemberFunction(contract, principal.facts, parts),
+      })
+    }
+    if (
+      principalGlobal !== undefined &&
+      contract.objectId === contracts.users?.objectId
+    ) {
+      functions.push({
+        fn: principalProvisionFunctionName(contract.table),
+        args: "uuid, text, text",
+        sql: principalProvisionUsersFunction(contract, principalGlobal, parts),
       })
     }
     for (const { fn, args, sql } of functions) {
@@ -597,6 +666,99 @@ function invitationKinds(
       },
     ]
   })
+}
+
+/**
+ * Факти провізії рівня скоупу на кожен вид з `principals`
+ * (`CompiledScopeKind.principals`, спека М9 §5.2): довідник членства з
+ * командою й правами, «Призначення ролей» рівня. Без них ядра провізії немає,
+ * а дія є — тож відсутність тут — дефект компілятора, як у запрошень.
+ */
+function principalKinds(
+  input: Pick<
+    CatalogCommandInput,
+    "contracts" | "scopeKinds" | "attributeCase"
+  >,
+  byObject: ReadonlyMap<string, CatalogCommandContract>,
+  rightsById: ReadonlyMap<string, RightsContract>
+): { member: CatalogCommandContract; facts: PrincipalProvisionKind }[] {
+  const { contracts } = input
+  return input.scopeKinds.flatMap((kind) => {
+    if (kind.principals === undefined) return []
+    const { membership: memberId, assignments } = kind.principals
+    const member = byObject.get(memberId)
+    const membership = contracts.membership.find((m) => m.objectId === memberId)
+    const rights = rightsById.get(memberId)
+    const assignmentsLabel = rightsById.get(assignments)?.kindLabel
+    if (
+      member === undefined ||
+      membership === undefined ||
+      rights === undefined ||
+      assignmentsLabel === undefined
+    ) {
+      throw new Error(
+        `internal: scope kind ${kind.id} has principals without membership command or role assignments`
+      )
+    }
+    const deletion = findStandardColumn(
+      member.table,
+      deletionMarkColumn(),
+      input.attributeCase
+    )?.name
+    return [
+      {
+        member,
+        facts: {
+          kindId: kind.id,
+          kindLabel: member.kindLabel,
+          assignmentsLabel,
+          membership: {
+            table: member.table,
+            key: membership.keyColumn,
+            scope: membership.scopeColumn,
+            user: membership.userColumn,
+            ...(deletion === undefined ? {} : { deletion }),
+          },
+          member: {
+            rights,
+            main: member.table,
+            updateAction: member.actions.update,
+          },
+        },
+      },
+    ]
+  })
+}
+
+/**
+ * Провізія глобального рівня (спека М9 §5.2): «Користувачі» мають дію
+ * `provisionPrincipal` — те саме рішення (`principalTargets`), що дало її
+ * контракту прав, — і глобальні «Призначення ролей», чий `administerRights`
+ * судить ядро.
+ */
+function principalGlobalOf(
+  contracts: CatalogCommandInput["contracts"],
+  rightsById: ReadonlyMap<string, RightsContract>
+): PrincipalProvisionGlobal | undefined {
+  const users =
+    contracts.users === undefined
+      ? undefined
+      : rightsById.get(contracts.users.objectId)
+  if (
+    users === undefined ||
+    !users.actions.some((a) => a.action === provisionPrincipalUsersAction.name)
+  )
+    return undefined
+  const global = contracts.rightsCatalogs.find(
+    (c) => c.level.level === "global"
+  )
+  const assignmentsLabel =
+    global === undefined
+      ? undefined
+      : rightsById.get(global.assignments.objectId)?.kindLabel
+  if (assignmentsLabel === undefined)
+    throw new Error("internal: Users provision without global role assignments")
+  return { usersLabel: users.kindLabel, assignmentsLabel }
 }
 
 /**
@@ -2376,6 +2538,102 @@ function invitationIssueFunction(
     invitationIssueFunctionName(table),
     "p_member uuid, p_hash bytea",
     ["v_old record;"],
+    statements
+  )
+}
+
+const principalNotPending = `RAISE EXCEPTION USING ERRCODE = '${E.principalNotPending.errcode}', MESSAGE = '${E.principalNotPending.message}';`
+
+/**
+ * `<членство>_principal_provision(p_member, p_user, p_kind, p_description)`
+ * (спека М9 §5.2, ядро рівня скоупу) під контекстом `provisionPrincipal`
+ * довідника членства з коренем — учасником: сесію з `act` відмовляє T3 до
+ * бази (а функція провізії — ще раз). Рядок учасника під RLS читання:
+ * відсутній, чужий чи без права `update` (`rightsCheck`) — `no-right`; користувач заповнений чи рядок позначено
+ * — `principal.not-pending`; без `administerRights` на «Призначеннях ролей»
+ * рівня в скоупі учасника (функції фактів, права початку транзакції) —
+ * `no-right`. Запис — функція провізії; ядро повертає рядок учасника після
+ * заповнення, як `update` довідника членства (Р-ПМ1-9).
+ */
+function principalProvisionMemberFunction(
+  contract: CatalogCommandContract,
+  kind: PrincipalProvisionKind,
+  parts: CoreParts
+): string {
+  const { table, key } = contract
+  const root = "p_member"
+  const m = kind.membership
+  const statements = [
+    ...parts.context(provisionPrincipalMemberAction.name, root),
+    // Без замка: під контекстом провізії політика `UPDATE` кореня судить дію
+    // контексту, якої не дає жоден грант, тож `FOR NO KEY UPDATE` під RLS не
+    // бачив би рядка ніколи. Рядок читається політикою читання (відсутній чи
+    // чужий — `no-right`), право `update` судить `rightsCheck` над ним, а
+    // замок бере функція провізії, яка й заповнює рядок.
+    `SELECT * INTO v_old FROM ${relation(table)} r WHERE r.${q(key)} = ${root};`,
+    ...ifThen("NOT FOUND", [noRight]),
+    ...parts.rightsIf(
+      contract.actions.update,
+      "update",
+      "v_old",
+      E.forbidden.noRight
+    ),
+    ...ifThen(
+      [
+        `v_old.${q(m.user)} IS NOT NULL`,
+        ...(m.deletion === undefined ? [] : [`v_old.${q(m.deletion)}`]),
+      ].join(" OR "),
+      [principalNotPending]
+    ),
+    ...ifThen(
+      `NOT ${scopeAdministerRights(kind.assignmentsLabel, kind.kindId, `v_old.${q(m.scope)}`)}`,
+      [noRight]
+    ),
+    `PERFORM ${relation(PRINCIPAL_PROVISION_FUNCTION)}(${root}, p_user, p_kind, p_description);`,
+    `SELECT * INTO v_row FROM ${relation(table)} r WHERE r.${q(key)} = ${root};`,
+    // Рядок змінила функція провізії, тож сигнал зміни (спека П4-B §8.2)
+    // дає ядро — з версією «після», як `update` довідника.
+    ...parts.signal(
+      "v_row",
+      signalOp("update"),
+      `v_row.${q(contract.versionColumn)}`
+    ),
+    ...resultLines(contract, root, false),
+  ]
+  return coreFunction(
+    principalProvisionFunctionName(table),
+    "p_member uuid, p_user uuid, p_kind text, p_description text",
+    ["v_old record;", "v_row record;", "v_result jsonb;"],
+    statements
+  )
+}
+
+/**
+ * `<«Користувачі»>_principal_provision(p_user, p_kind, p_description)` (спека
+ * М9 §5.2, ядро глобального рівня) під контекстом `provisionPrincipal`
+ * «Користувачів» з коренем — новим рядком: без `administerRights` на
+ * глобальних «Призначеннях ролей» — `no-right`. Рядка ядро не повертає: актор
+ * не має права читати вставлений рядок «Користувачів», тож позиція порожня
+ * (Р-ПМ1-9).
+ */
+function principalProvisionUsersFunction(
+  contract: CatalogCommandContract,
+  global: PrincipalProvisionGlobal,
+  parts: CoreParts
+): string {
+  const root = "p_user"
+  const statements = [
+    ...parts.context(provisionPrincipalUsersAction.name, root),
+    ...ifThen(`NOT ${globalAdministerRights(global.assignmentsLabel)}`, [
+      noRight,
+    ]),
+    `PERFORM ${relation(PRINCIPAL_PROVISION_FUNCTION)}(NULL, ${root}, p_kind, p_description);`,
+    "RETURN NULL;",
+  ]
+  return coreFunction(
+    principalProvisionFunctionName(contract.table),
+    "p_user uuid, p_kind text, p_description text",
+    [],
     statements
   )
 }

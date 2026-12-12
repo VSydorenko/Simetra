@@ -30,6 +30,9 @@ export const COMMAND_ERROR_CODES = [
   "invitation.already-member",
   "invitation.rate-limited",
   "invitation.not-pending",
+  // Провізія службового користувача (спека принципалів §5.2): рядок учасника
+  // вже не очікує — користувач заповнений чи рядок позначено.
+  "principal.not-pending",
 ] as const
 
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number]

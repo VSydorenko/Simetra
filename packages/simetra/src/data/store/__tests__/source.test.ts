@@ -1139,16 +1139,19 @@ describe("CoreSource: run and version", () => {
     server: ServerPort
     runs: Parameters<ServerPort["run"]>[0][]
     versions: number
+    reads: number
   } {
     const out = {
       runs: [] as Parameters<ServerPort["run"]>[0][],
       versions: 0,
+      reads: 0,
       server: {
         run: (request) => {
           out.runs.push(request)
           return reply()
         },
         read: (items) => {
+          out.reads++
           out.versions += items.filter((item) => item.type === "version").length
           return reply() as Promise<WireReadParts>
         },
@@ -1218,6 +1221,32 @@ describe("CoreSource: run and version", () => {
     ])
   })
 
+  // Р-ПМ1-9: провізія глобального рівня не має рядка, видимого клієнту, —
+  // `null` доходить до викликача як `null`, а не `undefined` («понад
+  // бюджет», той перечитується): не декодується й не читається.
+  it("passes the null row of a global provision to the caller as null, without a read", async () => {
+    const p = port(() =>
+      Promise.resolve({ rows: [null], changes: [], epoch: E })
+    )
+    const provision = {
+      action: "provisionPrincipal" as const,
+      object: TASK,
+      id: K,
+      kind: "system" as const,
+      description: "Robot",
+    }
+    expect(await over(p.server).run(provision)).toStrictEqual({
+      ok: true,
+      rows: [null],
+      changes: [],
+      epoch: E,
+    })
+    expect(p.runs.map((r) => r.operation?.action)).toEqual([
+      "provisionPrincipal",
+    ])
+    expect(p.reads).toBe(0)
+  })
+
   it("gives no row for an answer without rows: the key is reread", async () => {
     const p = port(() => Promise.resolve({ changes: [wireChange], epoch: E }))
     expect(await over(p.server).run(update)).toStrictEqual({
@@ -1283,6 +1312,8 @@ describe("CoreSource: run and version", () => {
       "a change of an object outside the catalog",
       { changes: [{ ...wireChange, object: key(9) }], epoch: E },
     ],
+    // `null` — лише позиція операції без рядка (Р-ПМ1-9), не порожній рядок.
+    ["a null row of an update", { rows: [null], changes: [], epoch: E }],
   ])("answers command.internal for %s", async (_, value) => {
     const p = port(() => Promise.resolve(value))
     expect(await over(p.server).run(update)).toStrictEqual({

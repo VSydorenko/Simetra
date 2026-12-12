@@ -366,7 +366,7 @@ describe("command runtime over the engine target", () => {
       createGauge(a),
       createGauge(b),
     ])
-    expect(result.rows.map((r) => r.ref)).toEqual([a, b])
+    expect(result.rows.map((r) => r!.ref)).toEqual([a, b])
     expect(await exists(GAUGE_TABLE, a)).toBe(true)
     expect(await exists(GAUGE_TABLE, b)).toBe(true)
   })

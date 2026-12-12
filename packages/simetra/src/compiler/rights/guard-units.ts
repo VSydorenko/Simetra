@@ -58,8 +58,9 @@ import {
   type ScopeSetFunction,
 } from "./functions"
 import { generatedTableFunctionName } from "./generated-names"
+import { PRINCIPAL_PENDING_KIND } from "./principal-names"
 import { rightsGuardNames } from "./guard-names"
-import { effectiveHolderRows } from "./holders"
+import { effectiveHolderRows, nonServiceHolderRows } from "./holders"
 import { triggeredRelationTable } from "./relation-table"
 import type { SnapshotSources } from "./snapshot-sources"
 import { rightsLevelOf } from "./system-catalogs"
@@ -209,6 +210,24 @@ function column(
 function scopeColumn(table: PhysicalTable): string | undefined {
   return table.columns.find((entry) => entry.origin.scopeKindId !== undefined)
     ?.name
+}
+
+/**
+ * Живі призначення учасника `member` у скоупі `scope` (псевдонім `a`): одна
+ * умова для набору видачі й замків кроку 5 прийняття запрошення (замок мусить
+ * тримати рівно ті рядки, які читає звірка) і для судді провізії (спека М9
+ * §5.2, крок 3).
+ */
+export function liveAssignments(
+  assignments: PhysicalTable,
+  style: AttributeCase,
+  member: string,
+  scope: string
+): string {
+  const own = scopeColumn(assignments)
+  if (own === undefined)
+    throw new Error(`internal: ${assignments.name} has no scope column`)
+  return `a.${q(column(assignments, R.subject, style))} = ${member} AND a.${q(own)} = ${scope} AND NOT a.${q(column(assignments, DELETION, style))}`
 }
 
 // Таблиці прав і їхніх джерел — таблиці об'єктів.
@@ -517,11 +536,12 @@ export function userCoverageRows(
  * знімка, повний; користувач — актор заголовка факту `rights`, тож рядки
  * «кожного користувача» — його, хоч би хто виконував перевірку.
  */
-export function startRights(xid: string): string {
+export function startRights(xid: string, users: Contracts["users"]): string {
   return mineBody(
     {
       user: `(SELECT h.actor FROM ${HEADER} h WHERE h.xid = ${xid} AND h.fact = 'rights')`,
     },
+    users,
     false,
     snapshotInputs(xid)
   )
@@ -534,12 +554,12 @@ export function startRights(xid: string): string {
  * завжди, щоб порожні права теж були «закешовані». Кеш — рядки транзакції,
  * тож відкат точки збереження, що його заповнила, прибирає і його.
  */
-function startCache(xid: string): string[] {
+function startCache(xid: string, users: Contracts["users"]): string[] {
   const start = ref(SNAPSHOT_TABLES.start)
   return [
     `IF NOT EXISTS (SELECT 1 FROM ${start} WHERE xid = ${xid}) THEN`,
     `  INSERT INTO ${start} (xid, level, level_id, scope, container, object, action, extent, dimension_id, full_access)`,
-    `  SELECT ${xid}, r.level, r.level_id, r.scope, r.container, r.object, r.action, r.extent, r.dimension_id, false FROM (${startRights(xid)}) r;`,
+    `  SELECT ${xid}, r.level, r.level_id, r.scope, r.container, r.object, r.action, r.extent, r.dimension_id, false FROM (${startRights(xid, users)}) r;`,
     `  INSERT INTO ${start} (xid, level, level_id, scope, full_access)`,
     `  SELECT ${xid}, h.level, h.level_id, h.scope, true FROM ${ref(SNAPSHOT_TABLES.holders)} h WHERE h.xid = ${xid};`,
     `  INSERT INTO ${start} (xid, full_access) VALUES (${xid}, false);`,
@@ -982,6 +1002,14 @@ export function assignmentGrantSet(
 }
 
 /**
+ * Holder candidates `rows` (`SELECT scope, actor, archetype`) whose archetype
+ * is a `fullAccess` role of the level, as `SELECT scope, actor`.
+ */
+function fullAccessOf(catalog: RightsCatalogContract, rows: string): string {
+  return `SELECT h.scope, h.actor FROM (${rows}) h JOIN ${ref(RIGHTS_FUNCTIONS.fullAccessRoles)}() f ON f.role_id = h.archetype AND f.storage_id IS NOT DISTINCT FROM ${catalog.level.level === "scope" ? `${sqlLiteral(catalog.level.scopeKindId)}::uuid` : "NULL::uuid"}`
+}
+
+/**
  * Effective `fullAccess` holders of a rights level as `SELECT scope, actor`:
  * the one source of this SQL for the guards and the maintenance tool.
  */
@@ -991,7 +1019,30 @@ export function fullAccessHolderRows(
   physical: PhysicalSnapshot,
   style: AttributeCase
 ): string {
-  return `SELECT h.scope, h.actor FROM (${effectiveHolderRows(catalog, contracts, physical, style)}) h JOIN ${ref(RIGHTS_FUNCTIONS.fullAccessRoles)}() f ON f.role_id = h.archetype AND f.storage_id IS NOT DISTINCT FROM ${catalog.level.level === "scope" ? `${sqlLiteral(catalog.level.scopeKindId)}::uuid` : "NULL::uuid"}`
+  return fullAccessOf(
+    catalog,
+    effectiveHolderRows(catalog, contracts, physical, style)
+  )
+}
+
+/**
+ * Effective non-service `fullAccess` holders of a rights level as
+ * `SELECT scope, actor` (spec M9 §5.2): the `fullAccess` roles over
+ * `nonServiceHolderRows`, the one kind filter that the deploy plan check
+ * (rights spec Рх20) shares. The one source of this SQL for
+ * `last-full-access` and the maintenance `holder-exists` checks;
+ * `fullAccessHolderRows` itself stays a fact without exceptions.
+ */
+export function nonServiceFullAccessHolderRows(
+  catalog: RightsCatalogContract,
+  contracts: Pick<Contracts, "membership" | "membershipSources" | "users">,
+  physical: PhysicalSnapshot,
+  style: AttributeCase
+): string {
+  return fullAccessOf(
+    catalog,
+    nonServiceHolderRows(catalog, contracts, physical, style)
+  )
 }
 
 /**
@@ -1195,7 +1246,7 @@ function catalogCheck(
     `    ${escalationSql(assignmentGrantSet(catalog, physical, "after", style), assignmentBeforeSet(catalog, physical, style), catalogStorageKind(catalog))}`,
     "  ELSIF v_pending.kind = 'holders' THEN",
     ...(root === undefined ? [] : [`    IF ${root} THEN`]),
-    `    IF NOT EXISTS (SELECT 1 FROM (${fullAccessHolderRows(catalog, contracts, physical, style)}) h WHERE h.scope = v_pending.scope) THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.lastFullAccess)} END IF;`,
+    `    IF NOT EXISTS (SELECT 1 FROM (${nonServiceFullAccessHolderRows(catalog, contracts, physical, style)}) h WHERE h.scope = v_pending.scope) THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.lastFullAccess)} END IF;`,
     ...(root === undefined ? [] : ["    END IF;"]),
     ...(capped.length === 0
       ? []
@@ -1321,6 +1372,31 @@ function invitationCheck(
 }
 
 /**
+ * Ключ `principal-provision` (спека М9 §5.2, крок 3): провізія вмикає права
+ * живих призначень учасника, тож той, хто провізує, поручається за них —
+ * права цих призначень мусять бути ⊆ прав актора на початок транзакції. Суд
+ * — той самий, що ключа `assignment` (`assignmentGrantSet`); набір — живі
+ * призначення учасника в скоупі рядка черги на `COMMIT` (`liveAssignments`,
+ * та сама умова, що набір видачі запрошення). Стан «до» — порожній, як у
+ * видачі запрошення: провізія рядків призначень не змінює, тож «до = після»
+ * пропустило б будь-яку роль.
+ */
+function principalProvisionCheck(
+  catalog: RightsCatalogContract,
+  physical: PhysicalSnapshot,
+  style: AttributeCase
+): string {
+  const assignments = tableOf(physical, catalog.assignments.table)
+  const ids = `ARRAY(SELECT a.${q(column(assignments, KEY, style))} FROM ${ref(catalog.assignments.table)} a WHERE ${liveAssignments(assignments, style, "v_pending.key", PENDING_SCOPE)})`
+  const after = assignmentGrantSet(catalog, physical, "after", style, { ids })
+  return [
+    `IF v_pending.kind = ${sqlLiteral(PRINCIPAL_PENDING_KIND)} AND v_pending.scope_kind_id = ${catalogStorageKind(catalog)} THEN`,
+    `  ${escalationSql(after, NO_GRANTS, catalogStorageKind(catalog))}`,
+    "END IF;",
+  ].join("\n")
+}
+
+/**
  * Перевірка на COMMIT судить результат транзакції, а не оператор: команда
  * створює роль і її `deny`-рядки окремими операторами, і проміжний стан дав
  * би хибну ескалацію. `SET CONSTRAINTS … IMMEDIATE` лише переносить перевірку
@@ -1332,8 +1408,16 @@ function checkBody(
   contracts: GuardContracts,
   physical: PhysicalSnapshot,
   style: AttributeCase,
-  invitations: readonly RightsCatalogContract[]
+  invitations: readonly RightsCatalogContract[],
+  principals: readonly RightsCatalogContract[]
 ): string {
+  const cached = [
+    "actor",
+    "role",
+    "assignment",
+    ...(invitations.length === 0 ? [] : ["invitation"]),
+    ...(principals.length === 0 ? [] : [PRINCIPAL_PENDING_KIND]),
+  ]
   return [
     "DECLARE",
     `  v_pending ${ref(platform("rights_tx_pending"))}%ROWTYPE;`,
@@ -1343,14 +1427,19 @@ function checkBody(
     "  IF NOT FOUND THEN RETURN NULL; END IF;",
     // Кеш — до гілок, що читають права початку; режим обслуговування ⊆ не
     // судить, тож кешу не потребує.
-    `  IF v_pending.kind IN (${["actor", "role", "assignment", ...(invitations.length === 0 ? [] : ["invitation"])].map(sqlLiteral).join(", ")}) AND NOT v_pending.maintenance THEN`,
-    ...startCache("v_pending.xid").map((line) => `    ${line}`),
+    `  IF v_pending.kind IN (${cached.map(sqlLiteral).join(", ")}) AND NOT v_pending.maintenance THEN`,
+    ...startCache("v_pending.xid", contracts.users).map(
+      (line) => `    ${line}`
+    ),
     "  END IF;",
     ...contracts.rightsCatalogs.map((catalog) =>
       catalogCheck(catalog, contracts, physical, style)
     ),
     actorCheck(contracts),
     ...invitations.map((catalog) => invitationCheck(catalog, physical, style)),
+    ...principals.map((catalog) =>
+      principalProvisionCheck(catalog, physical, style)
+    ),
     `  DELETE FROM ${ref(platform("rights_tx_pending"))} p WHERE p.xid = v_pending.xid AND p.kind = v_pending.kind AND p.scope_kind_id = v_pending.scope_kind_id AND p.key = v_pending.key;`,
     // Знімок не прибирається: пройдена `SET CONSTRAINTS ALL
     // IMMEDIATE` інакше відкрила б зміни, яких ⊆ не судить (виміри,
@@ -1584,7 +1673,7 @@ export function buildRightsGuardUnits(
   module: string,
   parse: SqlParser,
   sources: SnapshotSources,
-  scopeKinds: readonly Pick<CompiledScopeKind, "invitations">[]
+  scopeKinds: readonly Pick<CompiledScopeKind, "invitations" | "principals">[]
 ): SqlUnit[] {
   if (!hasActorSnapshot(contracts, provider)) return []
   // «Призначення ролей» кожного виду з запрошеннями: ключ `invitation`
@@ -1598,6 +1687,21 @@ export function buildRightsGuardUnits(
     if (catalog === undefined)
       throw new Error(
         `internal: invitation assignments ${assignments} have no rights catalog`
+      )
+    return [catalog]
+  })
+  // «Призначення ролей» кожного виду з провізією рівня скоупу: ключ
+  // `principal-provision` судиться живими призначеннями учасника (спека М9
+  // §5.2). Глобальний рівень ключа не ставить (Р-ПМ1-5).
+  const principals = scopeKinds.flatMap((kind) => {
+    if (kind.principals === undefined) return []
+    const { assignments } = kind.principals
+    const catalog = contracts.rightsCatalogs.find(
+      (c) => c.assignments.objectId === assignments
+    )
+    if (catalog === undefined)
+      throw new Error(
+        `internal: principal assignments ${assignments} have no rights catalog`
       )
     return [catalog]
   })
@@ -1805,7 +1909,7 @@ export function buildRightsGuardUnits(
   const check = platform("rights_tx_check")
   addFunction(
     check,
-    checkBody(contracts, physical, attributeCase, invitations),
+    checkBody(contracts, physical, attributeCase, invitations, principals),
     undefined,
     [
       unitNode(RIGHTS_FUNCTIONS.mineLive),

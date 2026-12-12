@@ -53,6 +53,7 @@ import {
 } from "./entity-fields"
 import type { PresentationBlock } from "./presentation"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
+import { principalProvisionFunctionName } from "./rights/principal-names"
 import { hasRightsFunctions, hasVisibleUsers } from "./rights/functions"
 import { carrierColumn } from "./rights/predicates"
 import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
@@ -744,6 +745,20 @@ function operationsOf(
           issueInvitation: target(
             invitationIssueFunctionName(contract.table),
             actions.update
+          ),
+        }
+      : {}),
+    // Ядро провізії — на об'єкті з платформною дією `provisionPrincipal`
+    // (довідник членства чи «Користувачі», спека М9 §5.2): та сама множина,
+    // що в діях моделі, а контекст — сама дія, бо тригери відрізняють
+    // провізію від звичайного `update`.
+    ...(model.actions
+      .find((a) => a.objectId === objectId)
+      ?.actions.includes("provisionPrincipal") === true
+      ? {
+          provisionPrincipal: target(
+            principalProvisionFunctionName(contract.table),
+            "provisionPrincipal"
           ),
         }
       : {}),

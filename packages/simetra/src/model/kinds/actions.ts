@@ -12,6 +12,7 @@ export const STANDARD_ACTIONS = [
   "publish",
   "unpublish",
   "acceptInvitation",
+  "provisionPrincipal",
 ] as const
 
 /** A word of the platform's standard action vocabulary. */
@@ -197,9 +198,40 @@ export const acceptInvitationAction: KindAction = {
   platform: true,
 }
 
+// Одне слово, дві дії з різними ефектами (Р-ПМ1-4): на довіднику членства
+// провізія заповнює колонку користувача рядка, що очікує, на «Користувачах» —
+// вставляє рядок службового користувача. Грант не називає жодної з них.
+/**
+ * Provisioning a service user (principals spec §5.2) on a membership catalog:
+ * the user column of a pending member row becomes the service user. The
+ * compiler adds it to a membership catalog only with the `principals` setting.
+ */
+export const provisionPrincipalMemberAction: KindAction = {
+  name: "provisionPrincipal",
+  requires: [],
+  effects: { dml: ["update"], header: [], tabularSections: false },
+  platform: true,
+}
+
+/**
+ * Provisioning a service user on the Users catalog (global level): inserts
+ * the service user's row — key, name and `userKind`. Its header is resolved
+ * by the rights contract, `effects.header` stays empty.
+ */
+export const provisionPrincipalUsersAction: KindAction = {
+  name: "provisionPrincipal",
+  requires: [],
+  effects: { dml: ["insert"], header: [], tabularSections: false },
+  platform: true,
+}
+
 /** Words of the platform actions: no grant may name them. */
 export const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<string>(
-  [acceptInvitationAction].map((action) => action.name)
+  [
+    acceptInvitationAction,
+    provisionPrincipalMemberAction,
+    provisionPrincipalUsersAction,
+  ].map((action) => action.name)
 )
 
 export function createAction(tabularSections: boolean): KindAction {

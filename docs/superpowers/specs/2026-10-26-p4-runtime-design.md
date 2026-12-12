@@ -1332,9 +1332,11 @@ deltas }` (`RightsOrphans`, `packages/simetra/src/schema/apply/rights-sources.ts
 - `restoreGlobalFullAccess { user, role? }` — відновлення глобального
   `fullAccess`, коли дієвого носія немає (спека прав §7); роль `global` з
   `fullAccess`, без `role` — єдина така (кілька — `role-ambiguous`); дієвий
-  носій є — `holder-exists`;
+  дієвий не службовий носій є — `holder-exists` (той самий предикат, що в
+  `last-full-access`, спека прав §7: скоуп, де лишився лише службовий носій,
+  відновлюють);
 - `tenantFullAccess { scopeKind, scope, user, role, member? }` — власник
-  тенанта, у якому немає дієвого носія `fullAccess` (інакше `holder-exists`):
+  тенанта, у якому немає дієвого не службового носія `fullAccess` (інакше `holder-exists`):
   перший власник застосунку без ролі `rootCreator` (§6.13) і відновлення
   тенанта, чий єдиний носій став недійсним поза командою. Роль — рівно цього
   виду скоупу з `fullAccess`; кореня немає — `scope-missing`. Користувач уже
@@ -1370,7 +1372,8 @@ deltas }` (`RightsOrphans`, `packages/simetra/src/schema/apply/rights-sources.ts
 `unknown-user`, недійсний — `not-effective`) і стан рівня; режим; записи;
 перевірка дієвості `SELECT` до `COMMIT` — користувач не став дієвим носієм —
 відкат і `not-effective`. Кожен запис — окремий оператор з одним цільовим
-відношенням, значення — лише параметрами. Режим знімає лише те, що для нього знімає спека прав §7; `last-full-access`,
+відношенням, значення — лише параметрами. Режим службам недоступний: дія, чий користувач службовий (`user_kind`
+`machine`, `system`), відмовляє `maintenance.service-user` до запису. Режим знімає лише те, що для нього знімає спека прав §7; `last-full-access`,
 `role-in-use`, `delta-domain` і незмінність ключа діють, а `SET CONSTRAINTS` інструмент не ставить — відкладена
 відмова приходить на `COMMIT`. Відмова бази `42501` —
 `maintenance.refused { reason }`: `reason` — `DETAIL`, лише коли пара

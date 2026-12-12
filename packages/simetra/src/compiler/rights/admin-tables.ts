@@ -11,6 +11,7 @@ import { compareStrings } from "../diagnostics"
 import type { QualifiedName } from "../contracts"
 import type { ParsedObject } from "../stages/files"
 import type { MineInputs } from "./functions"
+import { SERVICE_USERS_TABLE, serviceKindsSql } from "./service-users"
 
 /**
  * Колонки входів `rights_mine` — виходи вхідних CTE `mineBody`: одне
@@ -73,11 +74,15 @@ export const ROOT_CREATOR_REASON = "root-creator"
  * без FK журнал переживає видалення скоупу, без грантів API його не читає.
  * Походження детерміноване за файлом, як у решти похідних таблиць.
  * Таблиці запрошень — лише коли є вид із запрошеннями (`invitations`): сам
- * ключ без такого виду знімка не змінює.
+ * ключ без такого виду знімка не змінює. Факт рівня службових користувачів —
+ * для кожного проєкту з «Користувачами» (`users`), незалежно від
+ * `principals`: службові користувачі й їхні призначення переживають зняття
+ * налаштування, тож правила, що читають факт, діють далі (спека М9 §5.2).
  */
 export function rightsAdminTables(
   objects: readonly ParsedObject[],
-  invitations: boolean
+  invitations: boolean,
+  users: boolean
 ): PhysicalTable[] {
   if (!objects.some((o) => KIND_REGISTRY[o.kind].rightsDeclaration === "role"))
     return []
@@ -349,7 +354,42 @@ export function rightsAdminTables(
       ["xid", "scope_kind_id", "root"]
     ),
     ...(invitations ? invitationTables() : []),
+    ...(users ? [serviceUsersTable()] : []),
   ]
+
+  // Рівень провізії службового користувача (спека М9 §5.2): незмінний рядок
+  // без FK — на рядок «Користувачів» посилаються журнали, і він не
+  // видаляється. Рівень скоупу — три колонки разом, глобальний — жодної.
+  function serviceUsersTable(): PhysicalTable {
+    const name = SERVICE_USERS_TABLE.name
+    return table(
+      name,
+      "serviceUsers",
+      [
+        column("user_id", "uuid"),
+        column("kind", "text"),
+        column("scope_kind_id", "uuid", false),
+        column("scope", "uuid", false),
+        column("member", "uuid", false),
+      ],
+      ["user_id"],
+      [],
+      {
+        uniques: [],
+        checks: [
+          {
+            name: makeObjectName(name, "kind", "check"),
+            expression: `kind IN (${serviceKindsSql()})`,
+          },
+          {
+            name: makeObjectName(name, "level", "check"),
+            expression:
+              "(scope_kind_id IS NULL AND scope IS NULL AND member IS NULL) OR (scope_kind_id IS NOT NULL AND scope IS NOT NULL AND member IS NOT NULL)",
+          },
+        ],
+      }
+    )
+  }
 
   // Стан запрошень (спека запрошень §2): без FK на дані застосунку — запис
   // прибирають тригери існування довідника членства, а журнал переживає і

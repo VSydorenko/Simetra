@@ -327,7 +327,8 @@ describe("CustomTable physics round-trip", () => {
     // `simetra.identities`; без неї хеш той самий, що до шару.
     // Далі носії прав отримали денормалізовані копії — нові колонки
     // з `origin.copyOf` та їхні індекси в `item`, `sale` і їхніх ТЧ; без них
-    // хеш той самий, що до копій.
+    // хеш той самий, що до копій. CHECK `user_kind` «Користувачів» розширено
+    // службовими видами (ПМ1) — теж зсуває знімок.
     // Далі кожен проєкт отримав таблицю платформи `simetra.signal_outbox`;
     // без неї хеш той самий.
     // Далі стандартне найменування довідника стало `indexed` — пошуковий
@@ -393,7 +394,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "8c23765f97581d414de89996da4afc3788754a522efd4b7a4c8c4ef7f79ac735"
+      "3d17a69b277d41765e586ab6e0e76e8a1678eb7d81f88531ca001ab927b1044b"
     )
   })
 })

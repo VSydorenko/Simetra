@@ -99,6 +99,8 @@ describe("actor snapshot sources", () => {
       "public.source_roles": "sourceRoleTable",
       [`public.${SNAPSHOT_USER_BADGE_TABLE}`]: "declared",
       "simetra.identities": "identities",
+      // Фільтр рівня службових користувачів читачів прийнятих джерел.
+      "simetra.service_users": "serviceUsers",
       // Дослівна функція виміру кличе публічну функцію членства, а та зі
       // знімком читає мої скоупи транзакції (таблиці знімка — виняток).
       "simetra.rights_tx_header": "snapshot",
@@ -420,6 +422,38 @@ describe("actor snapshot sources", () => {
         fact: "values",
         via: "function:public.zone_ids()",
       },
+    ])
+  })
+
+  // Факт рівня службових користувачів незмінний (спека М9 §5.2): його читання
+  // виняток за походженням `serviceUsers`, а не за схемою — інша таблиця
+  // схеми платформи лишається невідомою.
+  it("exempts the service users fact by its origin and nothing else", () => {
+    const input = inputOf(model)
+    const shell = "LANGUAGE sql STABLE SET search_path = ''"
+    const found = snapshotSources({
+      ...input,
+      generated: [
+        ...input.generated.filter(
+          (u) => u.name !== RIGHTS_FUNCTIONS.myScopesLive.name
+        ),
+        {
+          ...generatedUnit(
+            `CREATE FUNCTION simetra.rights_my_scopes_live() RETURNS SETOF uuid ${shell} AS $$ SELECT f.user_id FROM simetra.service_users f UNION ALL SELECT j.row_id FROM simetra.rights_journal j $$`,
+            PLATFORM_SCHEMA,
+            parse
+          ),
+          module: "fake",
+          generator: "rights",
+        },
+      ],
+    })
+    expect(
+      found.exempt.find((e) => named(e) === "simetra.service_users")?.reason
+    ).toBe("serviceUsers")
+    expect(found.unknown.map((u) => u.relation)).toEqual([
+      "simetra.rights_journal",
+      "simetra.rights_journal",
     ])
   })
 
