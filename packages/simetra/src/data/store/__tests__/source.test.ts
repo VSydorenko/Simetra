@@ -1139,16 +1139,19 @@ describe("CoreSource: run and version", () => {
     server: ServerPort
     runs: Parameters<ServerPort["run"]>[0][]
     versions: number
+    reads: number
   } {
     const out = {
       runs: [] as Parameters<ServerPort["run"]>[0][],
       versions: 0,
+      reads: 0,
       server: {
         run: (request) => {
           out.runs.push(request)
           return reply()
         },
         read: (items) => {
+          out.reads++
           out.versions += items.filter((item) => item.type === "version").length
           return reply() as Promise<WireReadParts>
         },
@@ -1219,8 +1222,9 @@ describe("CoreSource: run and version", () => {
   })
 
   // Р-ПМ1-9: провізія глобального рівня не має рядка, видимого клієнту, —
-  // `null` осідає без рядка: його не декодують і не пишуть у сховище.
-  it("settles the null row of a global provision as no row, without decoding it", async () => {
+  // `null` доходить до викликача як `null`, а не `undefined` («понад
+  // бюджет», той перечитується): не декодується й не читається.
+  it("passes the null row of a global provision to the caller as null, without a read", async () => {
     const p = port(() =>
       Promise.resolve({ rows: [null], changes: [], epoch: E })
     )
@@ -1233,13 +1237,14 @@ describe("CoreSource: run and version", () => {
     }
     expect(await over(p.server).run(provision)).toStrictEqual({
       ok: true,
-      rows: [undefined],
+      rows: [null],
       changes: [],
       epoch: E,
     })
     expect(p.runs.map((r) => r.operation?.action)).toEqual([
       "provisionPrincipal",
     ])
+    expect(p.reads).toBe(0)
   })
 
   it("gives no row for an answer without rows: the key is reread", async () => {

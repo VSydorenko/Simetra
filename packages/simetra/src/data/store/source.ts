@@ -185,14 +185,17 @@ export interface ServerPort {
 }
 
 /**
- * The outcome of {@link CoreSource.run}: per operation its confirmed row, or
- * `undefined` when the answer carries none (over the response budget), the
- * change set and the row version epoch of the command transaction.
+ * The outcome of {@link CoreSource.run}: per operation its confirmed row,
+ * `undefined` when the answer carries none (over the response budget — the
+ * key is reread), or `null` when the operation has no row visible to the
+ * client (`isRowlessOperation`, principals spec §5.2 — nothing to write back
+ * or reread); the change set and the row version epoch of the command
+ * transaction.
  */
 export type CoreRunResult =
   | {
       ok: true
-      rows: (ServerRow | undefined)[]
+      rows: (ServerRow | undefined | null)[]
       changes: Change[]
       epoch: string
     }
@@ -696,7 +699,7 @@ export function createCoreSource(
     // Операція без рядка, видимого клієнту (спека принципалів §5.2): ні
     // write-back, ні перечитування — читати нема чого.
     if (rows[0] === null) {
-      return { ok: true, rows: [undefined], changes: mapped.value, epoch }
+      return { ok: true, rows: [null], changes: mapped.value, epoch }
     }
     const id = "id" in operation ? operation.id : undefined
     try {
