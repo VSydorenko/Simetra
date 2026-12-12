@@ -586,6 +586,26 @@ const REACH: ReachCase[] = [
     chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_domain → public.mirror_domain → public.team_ref → public.team_pick`,
     debt: { file: SHARED, unit: "function:public.team_pick()" },
   },
+  // Некваліфікований базовий тип збігається з доменом будь-якої схеми — і з
+  // самим собою: обхід не зациклюється й доходить до однойменного домену.
+  {
+    name: "a DEFAULT of an unqualified base domain named like the column domain",
+    sql: (set) => ({
+      [SHARED]:
+        pick(set) +
+        `CREATE DOMAIN extensions.team_ref AS uuid DEFAULT public.team_pick();\n` +
+        `CREATE DOMAIN public.team_ref AS team_ref;\n` +
+        triggerDoing(
+          "checklist_mirror",
+          "mirror_domain",
+          "INSERT INTO public.domain_log (id) VALUES (OLD.id)"
+        ),
+    }),
+    layers: [mirror(), domainLog()],
+    file: TASK_FILE,
+    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_domain → public.mirror_domain → public.team_ref → public.team_pick`,
+    debt: { file: SHARED, unit: "function:public.team_pick()" },
+  },
   {
     name: "a trigger at the far end of an adopted-to-adopted cascade chain",
     sql: (set) => ({ [SHARED]: trigger("mirror_tail", "tail_gone", set) }),
