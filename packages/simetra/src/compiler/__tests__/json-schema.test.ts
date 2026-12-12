@@ -52,7 +52,7 @@ describe("buildJsonSchemas", () => {
   })
 
   it("the functions file schema lists the four caller purposes", () => {
-    // Редактор підказує ті самі викликачі, що приймає стадія 1 (Р4).
+    // Редактор підказує ті самі викликачі, що приймає стадія 1 (§5.1 `callers`).
     const schema = buildJsonSchemas()["functions.schema.json"] as JsonObject
     const functions = (schema.properties as Record<string, JsonObject>)
       .functions!

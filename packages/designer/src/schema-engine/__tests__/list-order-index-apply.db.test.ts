@@ -122,7 +122,7 @@ describe.concurrent("list-order index on an existing database", () => {
 
       await applyArtifact(url, artifact, model)
 
-      // Поруч лишається індекс типового поля пошуку довідника (Р3)
+      // Поруч лишається індекс типового поля пошуку довідника (ADR-0097)
       expect(
         (await indexDefs(url)).map((d) => d.replace(/^.* USING /, ""))
       ).toEqual([

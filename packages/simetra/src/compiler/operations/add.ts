@@ -50,7 +50,7 @@ export async function addElement(
   if (!container.ok) return refused(files, [container.diagnostic])
 
   // `scopes` пишуть межу тенанта чужих файлів, тож лише для виду скоупу
-  // проєкту (Р2) і лише для таблиць без оголошеного скоупу (Р3): зміна
+  // проєкту і лише для таблиць без оголошеного скоупу: зміна
   // наявного скоупу — інша операція, а мовчки переписати межу мутація не може.
   const scopes = Object.entries(input.scopes ?? {})
   // Імена об'єктів унікальні лише в межах виду, тож шукаємо за видом і ім'ям.
@@ -164,7 +164,7 @@ export async function addElement(
   }
   // Новий елемент може зробити задекларовану функцію формою платформи
   // (вид скоупу з `setFunction`, вимір з функцією значень): декларація
-  // зникає в тій самій зміні (Р12).
+  // зникає в тій самій зміні.
   const after = await toPlatformFormsAfter(files, changed)
   return completeAndCompile(
     files,

@@ -373,7 +373,7 @@ export function settleTarget(
     readonly unconfirmedSince?: number
     /** Цілі, чию вимогу шапки це читання може зняти як чужий політ (рядок 20). */
     readonly covered?: readonly CoveredTarget[]
-    /** Мить осідання: строк повтору вимоги запису цілі (Р-338-15). */
+    /** Мить осідання: строк повтору вимоги запису цілі (спека ядра §5.2). */
     readonly settledAt?: number
   }
 ): boolean {

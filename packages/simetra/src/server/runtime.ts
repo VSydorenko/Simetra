@@ -410,7 +410,7 @@ export interface Workspace {
   root: Record<string, unknown> | null
 }
 
-// Межа каналів одного виклику `authorizeChannels` (Р5 плану B2).
+// Межа каналів одного виклику `authorizeChannels`.
 const AUTHORIZE_CHANNELS_MAX = 256
 
 /**
@@ -1542,7 +1542,7 @@ async function inShortTransaction<T>(
 }
 
 /**
- * Дозвіл каналів сигналів (спека П4-B §8.3; Р5, Р12 плану B2): єдиний
+ * Дозвіл каналів сигналів (спека П4-B §8.3): єдиний
  * виробник `ChannelGrant`. Користувача дає `current_user_id()` під claims
  * сесії, а не сирий `sub`; канал — лише той, який оракул пропустив у режимі
  * підписки під роллю запиту, як для PostgREST з тими самими claims.
@@ -1557,7 +1557,7 @@ async function authorizeChannels(
   rejectNested()
   const kind = checkedKind(state.catalog.provider, session)
   const requested = requestedChannels(channels)
-  // Гість не має ні з'єднання, ні каналів (інваріант 9): до бази не йде.
+  // Гість не має ні з'єднання, ні каналів (П4-B §8.3): до бази не йде.
   if (kind === "anonymous") return createChannelGrant(null, [])
   const claims = claimsOf(session)
   const role = readRoleFor(state, session)

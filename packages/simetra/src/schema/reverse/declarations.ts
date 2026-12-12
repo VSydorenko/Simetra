@@ -352,7 +352,7 @@ function parseFile(text: string) {
   }
 }
 
-/** `id` наявних згенерованих записів: повторний прийом його не міняє (Р7). */
+/** `id` наявних згенерованих записів: повторний прийом його не міняє. */
 function existingIds(
   existing: ReadonlyMap<string, string>,
   defaultSchema: string
@@ -530,7 +530,7 @@ export async function declareFunctions(
 
     if (input.described.has(unit.identity)) {
       // Збережений файл не переписується: його декларація не має повернути
-      // право, яке з бази відкликано (Р13)
+      // право, яке з бази відкликано
       const declaration = kept.get(tupleKey(schema, name))
       if (declaration !== undefined && count === 1) {
         const declared = [...declaration.callers].sort()
@@ -561,7 +561,7 @@ export async function declareFunctions(
       plpgsql
     )
     // Перевантаження, процедура, sidecar таблиці, оболонка поза закритою
-    // формою: декларації немає (Р5, Р9), гранти лишаються дослівними, а
+    // формою: декларації немає, гранти лишаються дослівними, а
     // запобіжник у тілі компіляція відмовить — причину називаємо тут
     const blocker =
       count !== 1

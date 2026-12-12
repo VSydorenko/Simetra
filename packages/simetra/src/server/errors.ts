@@ -351,7 +351,7 @@ export function mapDatabaseError(
           object: refOf(recorder),
         }
       }
-      // Видалення рядка, на який посилаються (Р10): `TABLE` і обмеження
+      // Видалення рядка, на який посилаються (спека П4 §6.10): `TABLE` і обмеження
       // Postgres дає за таблицею, що посилається (`ri_ReportViolation`), —
       // чужий об'єкт і його реквізит назовні не йдуть, навіть коли це FK тієї
       // самої таблиці (батько ієрархії з дітьми).
@@ -507,7 +507,7 @@ function requiredOnPostOf(
 
 const REFERENCED = "referenced"
 
-/** Видалення рядка, на який посилаються (Р10): об'єкт фази, без `path`. */
+/** Видалення рядка, на який посилаються (спека П4 §6.10): об'єкт фази, без `path`. */
 const referenced = (object: RuntimeObject): CommandError => ({
   code: "command.invalid",
   reason: REFERENCED,

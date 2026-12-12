@@ -456,7 +456,7 @@ describe("the service parts of endHydration", () => {
   })
 })
 
-describe("the rights requirement after a root create settles (§9.3, Р-338-11, Р-338-15, І10)", () => {
+describe("the rights requirement after a root create settles (§9.3)", () => {
   const orgRoot: CatalogEntry = {
     ...org,
     rootCreate: true,

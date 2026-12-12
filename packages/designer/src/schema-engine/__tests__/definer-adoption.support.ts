@@ -61,7 +61,7 @@ import {
 
 /**
  * Прийом definer-функцій наскрізь на живому каталозі (спека декларацій функцій
- * §3 рядок Д3, §5.5; план Д3, інваріанти Б1, Б2, Б7): ціль — бажаний стан теки
+ * §3 рядок Д3, §5.5): ціль — бажаний стан теки
  * прав плюс функція, створена окремим SQL; факти `EXECUTE` і extract — одним
  * знімком, як в `introspect`; далі зворотна генерація над наявною текою,
  * компіляція, звірка з тінню й застосування. Спільне для файлів обох профілів:
@@ -483,7 +483,7 @@ export function describeDefinerAdoption(): void {
     })
   })
 
-  describe("EXECUTE of the default privileges and USAGE of the schema (Б1)", () => {
+  describe("EXECUTE of the default privileges and USAGE of the schema", () => {
     // Типові привілеї провайдера на `public`, як на справжньому Supabase: тестова
     // база їх не має, тож задаються тут, до створення функції
     const ADP = `ALTER DEFAULT PRIVILEGES FOR ROLE "${PROVIDER_OWNER_ROLES[testProvider()]}" IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO ${[API.anonymous, API.user, API.service].map((r) => `"${r}"`).join(", ")};`
@@ -656,7 +656,7 @@ export function describeDefinerAdoption(): void {
       }
     )
 
-    // Р1: грант функції політики — генерована одиниця, тож зникле
+    // Функція політики (§5.8): грант функції політики — генерована одиниця, тож зникле
     // призначення (видалено останню політику-викликача з роллю) прибирає з
     // живої бази ACL-різниця двигуна, а не дослівний `REVOKE` теки
     it.skipIf(testProvider() !== "supabase")(
@@ -727,9 +727,9 @@ export function describeDefinerAdoption(): void {
     )
   })
 
-  // Б2: грант, якого декларація не відтворює, не зникає мовчки — нічого не
+  // Грант, якого декларація не відтворює, не зникає мовчки — нічого не
   // записано, помилка називає роль і причину
-  describe("a grant the declaration cannot carry is refused (Б2)", () => {
+  describe("a grant the declaration cannot carry is refused", () => {
     useDatabaseToolsCleanup()
     const own = testRoleName("own")
     const FN = `
@@ -837,8 +837,8 @@ export function describeDefinerAdoption(): void {
     })
   })
 
-  // Б7: повторний прийом не повертає право, відкликане в базі
-  describe("repeated adoption over a kept declaration (Б7)", () => {
+  // Повторний прийом не повертає право, відкликане в базі
+  describe("repeated adoption over a kept declaration", () => {
     // Збережений файл (не згенерований шлях): функція об'єктного `.sql` —
     // `LANGUAGE sql`, тож запобіжника в ній нема, і декларація з викликачем
     // `user` лишається в класі ремонту (`sql.declaration-check-missing`), а

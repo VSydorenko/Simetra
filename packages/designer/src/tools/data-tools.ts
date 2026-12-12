@@ -362,7 +362,7 @@ export const dataCommandTool = defineTool({
   destructive: false,
   async run(ctx, input): Promise<RunOutcome<DataCommandData, "read">> {
     // Секрет запрошення ліг би в результат, який читає модель (спека
-    // запрошень §4, Р-З1-7): видачі тут немає за жодних прапорців, і відмова —
+    // запрошень §4, крок 2): видачі тут немає за жодних прапорців, і відмова —
     // до компіляції й з'єднання.
     if (input.operations.some((op) => op.action === "issueInvitation"))
       return {

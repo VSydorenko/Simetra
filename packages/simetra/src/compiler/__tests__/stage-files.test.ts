@@ -862,7 +862,7 @@ describe("stage 1: function declarations", () => {
   ])(
     "declarations without their .sql in %s are an orphan",
     async (base, extra) => {
-      // Р8: сирота — сам файл, а не `target-missing` на кожен запис.
+      // Сирота — сам файл, а не `target-missing` на кожен запис.
       const result = await compile(
         metaFiles({
           "project.meta.json": project(),

@@ -503,7 +503,7 @@ export function membershipTable(overrides: Record<string, unknown> = {}) {
     primaryKey: { columns: ["id"] },
     uniques: [{ columns: ["orgId", "id"] }],
     scopeColumn: "orgId",
-    // Носій скоупу — FK на ключ кореня виду (Р8).
+    // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
     foreignKeys: [
       {
         name: "membership_org_fk",
@@ -653,7 +653,7 @@ export function adoptedRegionRelation(): Layer {
         column(6032, "region", "region_id"),
       ],
       foreignKeys: [
-        // Носій скоупу — FK на ключ кореня виду (Р8).
+        // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
         fk("member_region_org_fk", "orgId", "Organization"),
         fk("member_region_member_fk", "member", "OrgMember"),
         fk("member_region_region_fk", "region", "Region"),
@@ -2485,7 +2485,7 @@ export function promotableTaskNote(): Layer {
         column(6599, "orgId", "org_id", "UUID"),
       ],
       primaryKey: { name: "task_notes_pkey", columns: ["id"] },
-      // Носій скоупу — FK на ключ кореня виду (Р8).
+      // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
       foreignKeys: [
         {
           name: "task_notes_org_fk",
@@ -3114,7 +3114,7 @@ export function snapshotSourcesDomain(): Map<string, string> {
         column(6888, "badge", "badge_id", "UUID"),
       ],
       foreignKeys: [
-        // Носій скоупу — FK на ключ кореня виду (Р8).
+        // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
         {
           name: "user_badge_org_fk",
           columns: ["orgId"],

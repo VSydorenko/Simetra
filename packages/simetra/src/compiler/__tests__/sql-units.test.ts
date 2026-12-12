@@ -440,7 +440,7 @@ describe("sql units", () => {
     ).toEqual(["function:public.f(t.c%type)"])
   })
 
-  // Інваріант І4 (#297): кожна частина імені в ідентичності — за
+  // Кожна частина імені в ідентичності — за
   // `quoteIdent`, тож пара, що відрізняється лише межею лапок, — дві одиниці
   // без `sql.unit-duplicate` і без `sql.namespace-conflict`.
   const FN = "RETURNS int LANGUAGE sql AS $$ select 1 $$;"
@@ -560,7 +560,7 @@ describe("sql units", () => {
 
   // Ключ функції — валідний підпис SQL: Postgres розбирає його назад як
   // `ObjectWithArgs` з тими самими частинами імені й типів, тож грант за
-  // ключем цілить рівно в цю функцію (Р2).
+  // ключем цілить рівно в цю функцію.
   it("a function key parses back to the same name and type parts", async () => {
     const parse = await loadSqlParser()
     const part = fc.oneof(

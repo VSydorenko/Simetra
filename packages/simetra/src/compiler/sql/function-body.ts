@@ -788,7 +788,7 @@ const isGuardCall = (call: ReferencedName) =>
 
 /**
  * Виклики одиниці без одного виклику запобіжника, який робить перший оператор
- * блоку автора, коли це `PERFORM` у доведеній формі (Р9), хоч би які були
+ * блоку автора, коли це `PERFORM` у доведеній формі (виняток `sql.platform-function-call`), хоч би які були
  * викликачі. Виняток лишається на формі `firstStatementOk`, а не на вердикті
  * `guardOf`: інакше кожна `check-not-applied (arguments)` давала б ще й
  * `platform-function-call` поза класом ремонту, і `declare-function` не міг

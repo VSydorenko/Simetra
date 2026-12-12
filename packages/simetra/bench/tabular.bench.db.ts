@@ -377,7 +377,7 @@ describe("tabular section limit", () => {
 /** Розгалуження нащадків: коментарів на задачу, відповідей на коментар. */
 const FAN_OUT = [10, 100, 1_000]
 const REPLIES_PER_COMMENT = 5
-/** Копії ланцюжка рівнів 2 і 3 (Р-К1-3): колонка реквізиту й кінцева колонка. */
+/** Копії ланцюжка рівнів 2 і 3 (спека прав контейнера §2): колонка реквізиту й кінцева колонка. */
 const COMMENT_COPY = "task_id_project_id"
 const REPLY_COPY = "comment_id_project_id"
 

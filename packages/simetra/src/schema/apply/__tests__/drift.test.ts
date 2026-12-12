@@ -338,7 +338,7 @@ describe("driftGate", () => {
   })
 })
 
-describe("driftGate over the applied catalog (decision R10)", () => {
+describe("driftGate over the applied catalog (platform spec §6.2)", () => {
   // Ідентичності marker — похідні: рядок, записаний за старим правилом
   // (`(numeric)`, таблиця у верхньому регістрі без лапок), на незмінній цілі
   // не дає дрейфу, бо гейт читає ідентичності, перевиведені з `sql`
@@ -353,7 +353,7 @@ describe("driftGate over the applied catalog (decision R10)", () => {
     name: string,
     sql: string
   ): CatalogUnit => ({ class: cls, identity, schema, name, sql })
-  /** Рядок marker до правила ідентичності #297. */
+  /** Рядок marker до правила `quoteIdent` ідентичності. */
   const STORED = [
     unit("function", "function:public.f(numeric)", "public", "f", FN_SQL),
     unit("trigger", "trigger:app.Items.tr", "app", "tr", TRIGGER_SQL),

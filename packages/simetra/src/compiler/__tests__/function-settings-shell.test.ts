@@ -255,7 +255,7 @@ describe("sql.function-settings-shell on a declared function", () => {
   })
 })
 
-describe("sql.function-settings-shell on a function the application did not create (Р10)", () => {
+describe("sql.function-settings-shell on a function the application did not create", () => {
   // Форму згенерованої функції, функції платформи й функції провайдера тримає
   // платформа чи провайдер: `ALTER FUNCTION` на таку ціль — помилка в будь-якому
   // файлі, борг включно (спека прав §6.1).
@@ -328,7 +328,7 @@ describe("sql.function-settings-shell on a function the application did not crea
   })
 })
 
-describe("sql.function-settings-shell: the target is judged by schema and signature (fix round 1 of #275)", () => {
+describe("sql.function-settings-shell: the target is judged by schema and signature", () => {
   const notModel = (function_: string, setting: string) => ({
     code: "sql.function-settings-shell",
     file: SHARED,

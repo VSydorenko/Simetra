@@ -2048,7 +2048,7 @@ describe("a change of the user", () => {
   })
 })
 
-describe("the root create exception (§6.2 rule 4, І9)", () => {
+describe("the root create exception (§6.2 rule 4)", () => {
   // Корінь виду скоупу: його скоуп — власний id, тож R — id з відповіді.
   const orgRoot: CatalogEntry = {
     ...org,
@@ -2118,7 +2118,7 @@ describe("the root create exception (§6.2 rule 4, І9)", () => {
     await firstSnapshot(h.core)
     h.fake.insert(ORG, { ref: T })
     h.fake.insert(TASK, taskValues(2, { org: T }))
-    // Власний рядок кореня тримає склад вигляду `full` коренів (Р-338-10).
+    // Власний рядок кореня тримає склад вигляду `full` коренів (§7.1 «`create`», інв. 19).
     watch(h.core.view({ kind: "full", object: ORG }))
     watch(h.core.view(card(2)))
     await settle()

@@ -735,7 +735,7 @@ describe("runRightsMaintenance: refusals inside the transaction", () => {
   })
 })
 
-// Дія `member` — лише для тестового входу designer (Р-Т1-3): ознака бази
+// Дія `member` — лише для тестового входу designer (спека П4 §6.12): ознака бази
 // першим оператором, без умови «нема носія», кожна названа роль рівня виду.
 describe("runRightsMaintenance: the member action", () => {
   const member = (

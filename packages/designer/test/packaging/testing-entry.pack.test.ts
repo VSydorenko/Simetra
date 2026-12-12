@@ -26,7 +26,7 @@ import {
 
 // Сценарій пакування входу `@simetrajs/designer/testing` (спека тестового
 // входу §5): стороння тека з tarball-ів проходить сценарій і негативні тести.
-// Потребує свіжого `pnpm build:packages` і стека `postgres` (Р-Т1-11).
+// Потребує свіжого `pnpm build:packages` і стека `postgres`.
 
 const TEMPLATE = join(REPO, "packages/create-simetra-app/template")
 const FIXTURES = join(import.meta.dirname, "testing-consumer")
@@ -110,7 +110,7 @@ const importEntry = (nodeEnv: string) =>
   )
 
 describe("the testing entry under NODE_ENV=production", () => {
-  // І6: відмова — під час імпорту, ще до першого виклику
+  // Спека тестового входу §4, п. 3: відмова — під час імпорту, ще до першого виклику
   it("refuses to load with testing.production", async () => {
     await expect(importEntry("production")).rejects.toMatchObject({
       code: 1,
@@ -177,7 +177,7 @@ describe("the template lint in the consumer", () => {
       await mkdir(join(consumer, dir), { recursive: true })
   })
 
-  // І7: звичайний файл `src/`, не-TS розширення (`allowJs`) і файл із грантом
+  // Спека тестового входу §4, п. 2: звичайний файл `src/`, не-TS розширення (`allowJs`) і файл із грантом
   it.each(["src/routes/entry.tsx", "src/entry.jsx", "src/server/runtime.ts"])(
     "%s may import the entry neither statically nor dynamically",
     async (file) => {

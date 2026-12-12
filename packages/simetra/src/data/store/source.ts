@@ -331,7 +331,7 @@ export interface CoreSource {
    * every part of a request the adapter rejected with `CommandFailure`. A
    * `version` part goes in the request of the Server Function, first; an
    * answer of the wrong form is `command.internal`. The pause between the
-   * re-sends sleeps through `options.sleep` — the session's (B5c, Р13): the
+   * re-sends sleeps through `options.sleep` — the session's (P4-B spec §6.3): the
    * source has no timer of its own, so a closed session leaves none.
    */
   read(
@@ -475,7 +475,7 @@ export function createCoreSource(
         }
         // Маркер несе кожну колонку `copy` і кожну колонку посилання `include`
         // частини: без них клієнт лишив би в тримуваному рядку стару копію чи
-        // не знайшов би цілей (Рд40, І6).
+        // не знайшов би цілей (Рд40).
         const carried = carriedNames(entry, query)
         if (markers.some((row) => !carries(row, carried))) return internal()
       }
@@ -743,7 +743,7 @@ export function createCoreSource(
     },
     async read(requested, options) {
       // Адаптер без `capabilities.include` не віддає `included`: частина йде
-      // без `include`, а цілі ядро дочитує само (Р8).
+      // без `include`, а цілі ядро дочитує само (§6.7).
       const parts = requested.map((part): CorePart => {
         if (part.type !== "query" || !("include" in part.query)) return part
         if (sourceFor(part.query.object).capabilities.include) return part

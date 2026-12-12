@@ -66,7 +66,7 @@
 | `simetra_anon` | `NOLOGIN NOINHERIT` | — | `roles` |
 | `simetra_signal_consumer` | `NOLOGIN NOINHERIT` | — | `roles` |
 | `simetra_files` | `NOLOGIN NOINHERIT` | — | `roles`; блок ПГ-5 |
-| `simetra_signals` | `LOGIN NOINHERIT`; `ALTER ROLE simetra_signals SET role = 'simetra_signal_consumer'` | `simetra_signal_consumer` `WITH INHERIT FALSE, SET TRUE` | `roles`, в обох профілях; роль і `simetra_signal_consumer` приносить блок ПГ-4 (до нього `roles` їх не створює) |
+| `simetra_signals` | `LOGIN NOINHERIT`; `ALTER ROLE simetra_signals SET role = 'simetra_signal_consumer'` | `simetra_signal_consumer` `WITH INHERIT FALSE, SET TRUE` | `roles`, в обох профілях |
 | `simetra_auth` | `LOGIN NOINHERIT` | — | `roles`; власник схем `better_auth` і `agent_oauth` (сервер авторизації агентів, П4-F §5.4) |
 
 Правила:
@@ -74,8 +74,7 @@
 - Імена — дані T0 (`packages/simetra/src/model/schemas/project.ts`):
   - `PROVIDER_API_ROLES.postgres = { user: "simetra_user", anonymous: "simetra_anon", service: null }`;
   - `LOGIN_ROLE_REQUEST_PURPOSES.postgres = ["user", "anonymous"]`;
-  - `PLATFORM_ROLES` дістає `signalConsumer: "simetra_signal_consumer"`
-    (блок ПГ-4);
+  - `PLATFORM_ROLES` дістає `signalConsumer: "simetra_signal_consumer"`;
   - `PLATFORM_ROLES` дістає `files: "simetra_files"` (блок ПГ-5). На
     відміну від `signalConsumer`, це **не** призначення гранту: генератор
     сховища сам пише їй `USAGE ON SCHEMA simetra` і `EXECUTE` явним
@@ -88,12 +87,11 @@
     як для `simetra_command`, тож рантайм без цього членства не
     стартує;
   - `PLATFORM_LOGIN_ROLES` дістає `signals: "simetra_signals"` (в обох
-    профілях, блок ПГ-4);
+    профілях);
   - нова мапа T0 `LOGIN_ROLE_PARENTS` — дозволені батьки кожної ролі входу
     платформи: `runtime` — `simetra_command` і ролі запиту за
     `LOGIN_ROLE_REQUEST_PURPOSES`; рядок `signals` — лише
-    `simetra_signal_consumer` — додає блок ПГ-4, до нього мапа має лише
-    `runtime`. Гейт ролей (`platformRoleRefusals`,
+    `simetra_signal_consumer`. Гейт ролей (`platformRoleRefusals`,
     `checkRoles`) звіряє кожну роль входу за її рядком, а не за
     спільною множиною; `PlatformRoleSet.login` стає переліком. Без цього
     `simetra_signals` з членством у `simetra_command` пройшов би гейт, і
@@ -704,11 +702,11 @@ Centrifugo з рушієм у пам'яті, обрив сокета без reco
 
 **Вплив на код:** таблиця outbox і одиниці її тригерів, грантів, політик
 споживача й функції `prune` — `packages/simetra/src/compiler/platform/outbox.ts`
-(одиниці підключає шар платформи, таблицю — знімок кожного проєкту); тіла `signal`, `signal_rights`,
-`signal_user_rights` для outbox — за цією формою: `signal` і `signal_invalidate` —
-блок B2 П4-B, `signal_rights` і `signal_user_rights` — B6. У B2 канали
-`simetra-rights:` і `simetra-user:` у `signal_topic_allowed` — `false` в
-обох режимах; права в підписці дає B6.
+(одиниці підключає шар платформи, таблицю — знімок кожного проєкту); тіла
+`signal`, `signal_invalidate`, `signal_rights` і `signal_user_rights` для
+outbox — за цією формою (П4-B §8.2). Канали `simetra-rights:` і
+`simetra-user:` у `signal_topic_allowed` у режимі відправки — завжди
+`false`; у режимі підписки їх судить П4-B §8.3.
 
 **Тести:**
 
@@ -791,10 +789,9 @@ Centrifugo з рушієм у пам'яті, обрив сокета без reco
 - **Розмір історії.** `history_size` 100 на канал змін покриває типовий
   сплеск команди в межах `history_ttl`; пропуск понад
   `recovery_max_publication_limit` чи понад історію дає `recovered: false`
-  і перечитування — це коректно (звіт спайку realtime, вимога 4). Числа
-  уточнює бенчмарк блоку B2 П4-B. Поріг злиття обмежено зверху
-  історією: типовий поріг + 1 (`invalidate`) ≤ `history_size` простору
-  `simetra` (П4-B §8.2); числа — задача 9 плану B2.
+  і перечитування — це коректно (звіт спайку realtime, вимога 4). Поріг
+  злиття обмежено зверху історією: типовий поріг + 1 (`invalidate`) ≤
+  `history_size` простору `simetra`; числа й бенчмарк — П4-B §8.2 «Сплеск».
 - Рушій — пам'ять (один інстанс). Рестарт — нова епоха, клієнти
   перечитують. Redis-рушій для кількох інстансів — поза першим випуском.
 
@@ -813,8 +810,8 @@ Centrifugo з рушієм у пам'яті, обрив сокета без reco
   `client.expired_close_delay` (25 с; ключ пишеться явно, §6.1).
 - Клієнт оновлює обидва токени колбеком `getToken` SDK до `exp`; відмова
   авторизації каналу — `auth` порту каналу без автоповтору (П4-B).
-- Відкликане право перестає тримати підписку щонайпізніше через TTL токена
-  каналу: на оновленні `signal_topic_allowed` поверне `false`. Сигнал прав
+- Відкликане право перестає тримати підписку щонайпізніше через межу
+  відкликання (5 хв 30 с): на оновленні `signal_topic_allowed` поверне `false`. Сигнал прав
   (П4-B) змушує чесного клієнта перепідписатись раніше. Через короткий TTL
   обмеження Supabase «кеш авторизації на час з'єднання» тут не діє.
 - Анонім сигналів не отримує (як §8.6 П4-B).
@@ -824,8 +821,8 @@ Centrifugo з рушієм у пам'яті, обрив сокета без reco
 **Серверного примусового відписування немає.** Рішення: на відкликання
 права сервер не кличе `unsubscribe` чи `disconnect` Centrifugo. Причини:
 
-1. Клієнт, що не реагує на сигнал прав, тримає підписку щонайдовше TTL
-   токена каналу (5 хв). За цей час він бачить лише id і версії рядків, без
+1. Клієнт, що не реагує на сигнал прав, тримає підписку щонайдовше до межі
+   відкликання (5 хв 30 с). За цей час він бачить лише id і версії рядків, без
    даних; перечитування під RLS їх відсіює.
 2. Той самий клас залишку П4-B уже приймає назавжди для обсягів `own` і
    вимірних прав (Р-4, §8.6 П4-B). Страховка закривала б 5 хвилин залишку,
@@ -1239,10 +1236,8 @@ FileStore = {
 - Стек `supabase` Centrifugo теж не має: DB-тести його не вживають (стенд
   сигналів — власний на прогін, §10.4), а зайве завантаження образу в кожному
   рядку CI — нова причина збою старту.
-- Сервіс `realtime` у `supabase/config.toml` вимикається в блоці ПГ-4,
-  разом із переходом сигналів на outbox у П4-B (редакція 3), а не раніше:
-  до того чинні плани П4-B ще стоять на `realtime.send`. Набір базового
-  стану `supabase` перестає вимагати схему `realtime` у тому самому блоці.
+- Сервіс `realtime` у `supabase/config.toml` вимкнено; базовий стан
+  `supabase` схеми `realtime` не вимагає.
 
 ### 10.2 Команди
 
@@ -1464,8 +1459,7 @@ pnpm db:stop
 
 - Метрики транспорту без приватних даних: вік найстаршого рядка outbox,
   число рядків, помилки споживача за кодом, `recovered: false` на клієнті
-  (рішення T4 §4, зобов'язання 12). Відкладено в #268: приймача метрик
-  ще немає; `recovered: false` — B5b.
+  (рішення T4 §4, зобов'язання 12). Їх ще немає — #268.
 - Журнал Centrifugo не пише `data` публікацій (рівень `info`, без debug у
   проді).
 - Резервна копія бази не мусить містити outbox: після відновлення клієнти
@@ -1536,5 +1530,5 @@ pnpm db:stop
 | Керовані Postgres (RDS, Neon, Azure) не завжди дають створити роль з `BYPASSRLS` | перша ціль `postgres` — власний сервер; для керованого провайдера — окремий пресет після перевірки його атрибутів ролей |
 | Кілька інстансів Centrifugo з рушієм Redis | після першого випуску, коли знадобиться доступність; токени не змінюються, а споживач outbox працює на одному інстансі під advisory lock, публікуючи в спільний рушій |
 | Примусове від'єднання при недійсності користувача | TTL токенів (§6.2) вважаємо достатнім; HTTP API `disconnect` — з першою вимогою |
-| Числа історії (`history_size`, `history_ttl`) | уточнює бенчмарк B2 П4-B |
+| Числа історії (`history_size`, `history_ttl`) | **Закрито:** `history_size` 100; поріг злиття 90 (П4-B §8.2) |
 | Двері PostgREST у `supabase` ставлять анонімній сесії роль `authenticated` за claim `role` провайдера, а Server Function — роль гостя (§4.4) | **Закрито** (рішення архітекторки 2026-11-08): анонімна сесія — гість в обох дверях. У `supabase` функції прав трактують claim `is_anonymous` як гостя й тоді, коли роль запиту — `authenticated`. Реалізація — блок B4 П4-B (адаптер PostgREST); до B4 дверей PostgREST для аноніма немає |

@@ -31,7 +31,7 @@ async function identityErrors(code: string, file: string): Promise<string[]> {
 
 const TEMPLATE = "export const id = (t: string) => `trigger:${t}`\n"
 
-describe("unit identity assembled only in simetra/compiler (#297, R4)", () => {
+describe("unit identity assembled only in simetra/compiler", () => {
   it("rejects a template identity in production src", async () => {
     expect(
       await identityErrors(TEMPLATE, "src/tools/__fixture.ts")

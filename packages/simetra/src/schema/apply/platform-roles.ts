@@ -657,7 +657,7 @@ export async function ensurePlatformRoles(
   const gateLogins = gated.map(allowingLack)
   const refusal: EngineDiagnostic[] = []
   const adminRefusal: EngineDiagnostic[] = []
-  // Р21: роль входу без ADMIN на своєму батьку зупиняється сама, решта ні
+  // Роль входу без ADMIN на своєму батьку зупиняється сама, решта ні
   const blocked = new Set<string>()
   for (const { server, db } of servers) {
     const read = await dbs.transaction(db, "rollback", async (tx) => {

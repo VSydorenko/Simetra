@@ -666,7 +666,7 @@ describe("sql.function-body-statement: a call that executes SQL text (спека
   )
 
   // Кваліфікований виклик, що не є вбудованою, функцією моделі, згенерованою
-  // функцією чи функцією платформи, може бути функцією розширення (Р7, І10):
+  // функцією чи функцією платформи, може бути функцією розширення (І10):
   // боргове `CREATE EXTENSION` без `SCHEMA` ставить її в схему застосунку.
   it.each(
     PLACES.flatMap((file) =>
@@ -680,7 +680,7 @@ describe("sql.function-body-statement: a call that executes SQL text (спека
           sql: plpgsql("PERFORM pg_catalog.dblink_exec('c', 'SELECT 1')"),
         },
         {
-          // Функція моделі в схемі провайдера виклику не рятує (Р7б, І21):
+          // Функція моделі в схемі провайдера виклику не рятує (І21):
           // Postgres обирає перевантаження за аргументами.
           name: "a model function of a provider schema with the same name",
           sql: `${plpgsql("PERFORM extensions.dblink_exec('c', 'SELECT 1')")};\nCREATE FUNCTION extensions.dblink_exec(n int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT n $$;`,
@@ -1050,7 +1050,7 @@ describe("sql.function-body-statement: forms the target denylist judged before (
   })
 })
 
-describe("fix round 1 of #275: function-call judges", () => {
+describe("function-call judges", () => {
   const dynamic = (file: string) => [bodyStatement(file, "dynamicText")]
   const MY_FN =
     'CREATE FUNCTION public."MyFn"() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;'
@@ -1120,7 +1120,7 @@ describe("fix round 1 of #275: function-call judges", () => {
   )
 })
 
-// Р9 (спека декларацій функцій §5.2): виклик функції запобіжника дозволено
+// Спека декларацій функцій §5.2: виклик функції запобіжника дозволено
 // лише першому оператору задекларованої функції з `check`; усе інше — помилка.
 describe("sql.platform-function-call: guard functions", () => {
   const SQL = "sql/public/fns.sql"
@@ -1249,7 +1249,7 @@ describe("sql.platform-function-call: guard functions", () => {
     expect(found[0]!.params).toMatchObject({ unit: "view:public.v" })
   })
 
-  // Мутація: `some(isGuardCall)` замість доведеної форми — виняток Р9 діє для
+  // Мутація: `some(isGuardCall)` замість доведеної форми — виняток `sql.platform-function-call` діє для
   // будь-якого першого `PERFORM` із викликом запобіжника, хоч `guardOf` судить
   // лише декларації з викликачами user/command.
   it.each([

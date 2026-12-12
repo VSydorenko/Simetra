@@ -23,7 +23,7 @@ import {
 import { catalog, metaFiles, project } from "./helpers"
 
 /**
- * Помічник «платформне — за вмістом» (`platformRecogniser`, план #286 Р1):
+ * Помічник «платформне — за вмістом» (`platformRecogniser`, спека П2 §9):
  * одиниця чи таблиця платформна лише тоді, коли її вміст збігається з
  * еталоном; невідоме — не платформне.
  */
@@ -73,7 +73,7 @@ const outbox = (install: PlatformInstall) =>
     (t) => t.schema === SIGNAL_OUTBOX.schema && t.name === SIGNAL_OUTBOX.name
   )!
 
-describe("platformRecogniser: catalog forms of the platform (Р5)", () => {
+describe("platformRecogniser: catalog forms of the platform", () => {
   // Кожна пара — текст каталогу ↔ текст генератора тієї самої ідентичності:
   // тексти різні, вміст той самий
   it.each(DATABASE_PROVIDERS)(
@@ -120,7 +120,7 @@ describe("platformRecogniser: catalog forms of the platform (Р5)", () => {
   )
 })
 
-describe("platformRecogniser: a grant is the platform's only atom by atom (И1)", () => {
+describe("platformRecogniser: a grant is the platform's only atom by atom", () => {
   it.each(DATABASE_PROVIDERS)(
     "%s: install grants are the platform's in their own and in the catalog form",
     async (provider) => {
@@ -229,7 +229,7 @@ describe("platformRecogniser: a grant is the platform's only atom by atom (И1)"
   )
 })
 
-describe("platformRecogniser: other units by their normalised tree (И4)", () => {
+describe("platformRecogniser: other units by their normalised tree", () => {
   it.each(DATABASE_PROVIDERS)(
     "%s: a policy, function or trigger under an install name with other content is not the platform's",
     async (provider) => {
@@ -333,7 +333,7 @@ describe("platformRecogniser: other units by their normalised tree (И4)", () =>
   )
 })
 
-describe("platformRecogniser: tables by catalog comparison (И5)", () => {
+describe("platformRecogniser: tables by catalog comparison", () => {
   it.each(DATABASE_PROVIDERS)(
     "%s: the outbox with an extra column or without RLS is not the platform's",
     async (provider) => {
@@ -369,7 +369,7 @@ describe("platformRecogniser: tables by catalog comparison (И5)", () => {
   )
 })
 
-describe("platformRecogniser: a sequence with another parameter is not the platform's (Р5)", () => {
+describe("platformRecogniser: a sequence with another parameter is not the platform's", () => {
   // Нормалізація доповнює лише типові параметри: зміна будь-якого одного
   // з них у записаній формі каталогу — інший вміст
   it.each(DATABASE_PROVIDERS)(
@@ -427,7 +427,7 @@ describe("platformRecogniser: a sequence with another parameter is not the platf
   )
 })
 
-describe("platformRecogniser: the unknown is not the platform's (И6)", () => {
+describe("platformRecogniser: the unknown is not the platform's", () => {
   it.each(DATABASE_PROVIDERS)(
     "%s: SQL that does not parse and a unit without a reference identity",
     async (provider) => {

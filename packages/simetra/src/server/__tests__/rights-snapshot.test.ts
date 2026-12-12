@@ -141,7 +141,7 @@ describe("rightsVersionOf", () => {
     )
   })
 
-  // Р-К1-9: порядок рядків бази відбитка не змінює, а зміна контейнера — так.
+  // Спека прав контейнера §1, «Клієнт»: порядок рядків бази відбитка не змінює, а зміна контейнера — так.
   it("is stable over the order of held containers and changes with a held container", async () => {
     const held = (...containers: number[]): RightsSnapshot => ({
       ...EMPTY,

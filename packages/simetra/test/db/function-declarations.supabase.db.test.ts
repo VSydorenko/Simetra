@@ -19,8 +19,7 @@ import {
 import { claimsFor, queryAs, withRollback } from "./connection"
 
 /**
- * `EXECUTE` на стеку Supabase (спека декларацій функцій §5.1, інваріанти 1–3
- * плану Д1): типові привілеї схеми `public` дають `EXECUTE` кожній новій
+ * `EXECUTE` на стеку Supabase (спека декларацій функцій §5.1): типові привілеї схеми `public` дають `EXECUTE` кожній новій
  * функції `anon`, `authenticated` і `service_role`, тож без похідного
  * `REVOKE` функція, якої ролі API не задекларовано, була б RPC для кожного.
  * Тут же — кейси сервісної ролі, яка є лише на цьому стеку; решта —

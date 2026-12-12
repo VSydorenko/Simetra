@@ -623,7 +623,7 @@ export function isSignalObject(
   },
   objectId: string
 ): boolean {
-  // Той самий вхід пише виклик сигналу в ядрі (B2), тож рішення одне (§8.3).
+  // Той самий вхід пише виклик сигналу в ядрі, тож рішення одне (§8.3).
   const main = mainTableOf(model.physical, objectId)
   if (main === undefined) return false
   // Без контракту доступу (RLS вимкнено) політик немає, і межу читання не

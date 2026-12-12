@@ -295,7 +295,7 @@ describe("resume()", () => {
     // Відкинута відповідь відмітки не дала.
     expect(marked).toBeDefined()
     expect(subset.targetState.refreshedAt).toBe(marked)
-    // Повтор у польоті: `resume()` вигляд у польоті не бере (§6.3, Р7), тож
+    // Повтор у польоті: `resume()` вигляд у польоті не бере (§6.3), тож
     // дубля читання немає.
     t.calls.length = 0
     vi.advanceTimersByTime(RESUME_AFTER_COALESCE)

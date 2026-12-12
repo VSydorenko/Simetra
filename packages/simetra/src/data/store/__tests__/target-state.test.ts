@@ -1053,7 +1053,7 @@ describe("TargetState: дрібні гарантії переходів", () => 
   })
 })
 
-describe("TargetState: ТЧ підтверджено перед записом (§5.2, Р1 06.12)", () => {
+describe("TargetState: ТЧ підтверджено перед записом (§5.2)", () => {
   const confirm = (
     since: number,
     due: number | undefined = 100,

@@ -49,7 +49,7 @@ describe("renderModelIndependentLayer", () => {
       const byIdentity = new Map(model.sqlUnits.map((u) => [u.identity, u]))
       let compared = 0
       for (const table of model.physical.tables.filter(isObjectTable)) {
-        // Таблиця з копіями носіїв має тригер оновлення з `WHEN` (Р3)
+        // Таблиця з копіями носіїв має тригер оновлення з `WHEN`
         if (
           byIdentity.has(
             `trigger:${table.schema}.${table.name}.${mechanicsUpdateTriggerName(table.name)}`

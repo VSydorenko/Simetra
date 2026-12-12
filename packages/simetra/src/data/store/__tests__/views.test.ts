@@ -767,7 +767,7 @@ describe("include", () => {
     }
   }
 
-  // Адаптер без `capabilities.include`: цілі дочитує ядро за ключами (Р8).
+  // Адаптер без `capabilities.include`: цілі дочитує ядро за ключами (§6.7).
   it("reads 450 targets in three requests through the limiter", async () => {
     const { core, fake } = setup({
       adapter: (fake) => ({

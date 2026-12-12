@@ -93,7 +93,7 @@ export interface Session {
   onSwitch(listener: (previous: string) => void): void
   token(): GenerationToken
   /**
-   * The session's sleep (B5c, Р13): resolves after `ms`, and at once when the
+   * The session's sleep (P4-B spec §6.3): resolves after `ms`, and at once when the
    * session closes or `signal` aborts — the timer is cleared then, so a closed
    * session leaves none. The code after it checks its token (or the closed
    * read limiter refuses to send); a sleep never rejects. The session keeps

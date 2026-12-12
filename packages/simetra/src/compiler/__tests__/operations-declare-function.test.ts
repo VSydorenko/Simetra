@@ -321,7 +321,7 @@ describe("declareFunction: the repair class", () => {
     expect(errorsOf(result).map((d) => d.params?.reason)).toContain("arguments")
   })
 
-  // Тіла, які `fix` не чіпає (Р3): виняток цілі їх не пропускає.
+  // Тіла, які `fix` не чіпає (§5.6 (в)): виняток цілі їх не пропускає.
   it.each([
     ["DECLARE", "DECLARE v int; BEGIN PERFORM 1; END"],
     [

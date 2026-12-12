@@ -84,7 +84,7 @@ const TAG = /^[a-z0-9]{1,16}$/
 const FLAG_SQL = (name: string) =>
   `ALTER DATABASE ${quoteIdent(name)} SET simetra.environment = 'development'`
 
-/** Паролі з `logins` або зі змінних, які пише `db-dev` шаблону (Р-Т1-1). */
+/** Паролі з `logins` або зі змінних, які пише `db-dev` шаблону (спека тестового входу §2). */
 function resolveLogins(logins: TestingLogins | undefined): TestingLogins {
   const out = {} as TestingLogins
   for (const key of Object.keys(LOGIN_ENV) as (keyof TestingLogins)[]) {
@@ -265,7 +265,7 @@ export async function compileProject(project: string): Promise<CompiledModel> {
 
 /**
  * План і застосування від входу власника. Пише лише `writer` — він під
- * обгорткою перевірки бази (Р-Т1-2); `reader` лише читає ціль, а `scratch` пише
+ * обгорткою перевірки бази (спека тестового входу §3); `reader` лише читає ціль, а `scratch` пише
  * в жертовну тінь без ознаки, тож обгортка їм не потрібна.
  */
 async function applyModel(

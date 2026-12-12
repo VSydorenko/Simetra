@@ -19,7 +19,7 @@ import { deploy, insert } from "./rights-seed"
 
 /**
  * Прямий виклик функції політики роллю запиту (спека декларацій функцій
- * §5.8, інваріант І1 плану Д5) — спільне тіло файлів профілів
+ * §5.8) — спільне тіло файлів профілів
  * (`policy-functions.db.test.ts`, `policy-functions.supabase.db.test.ts`): функція — `SECURITY DEFINER`, тож RLS T її не
  * обмежує, і RPC віддав би все, що вона вибирає. Тому вона мусить віддавати
  * лише ключі T, які актору дають політика-викликач і межі `RESTRICTIVE` T.
@@ -32,7 +32,7 @@ import { deploy, insert } from "./rights-seed"
 const provider = testProvider()
 const USER_ROLE = PROVIDER_API_ROLES[provider].user
 
-/** Явна функція ідентичності провайдера чи платформи (Р6). */
+/** Явна функція ідентичності провайдера чи платформи. */
 const ACTOR =
   provider === "supabase"
     ? "(SELECT auth.uid())"
@@ -146,9 +146,9 @@ export async function seed(client: pg.Client) {
   return ids
 }
 
-/** Тіло І1 на профілі прогону: реєструє файл профілю. */
+/** Спільне тіло на профілі прогону: реєструє файл профілю. */
 export function describePolicyFunctionCalls(): void {
-  describe("a direct call of a policy function in Postgres (І1)", () => {
+  describe("a direct call of a policy function in Postgres", () => {
     // Варіант без межі в `WHERE` компілятор відмовляє (`restrictiveBound`).
     // Мутація: прибрати перевірку `restrictiveBound` — варіант компілюється,
     // розгортається, і прямий виклик віддає архівний документ, якого актор у T

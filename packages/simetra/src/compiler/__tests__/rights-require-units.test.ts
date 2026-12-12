@@ -45,7 +45,7 @@ interface Spec {
 
 /**
  * Definer-функція. Запобіжник виклику судить кожну декларацію з `check`
- * (спека §5.2, Р4), зокрема лише з викликачем `service`, тож тіло завжди з
+ * (спека §5.2), зокрема лише з викликачем `service`, тож тіло завжди з
  * доказовим запобіжником першим оператором.
  */
 function definer({ check }: Spec, index: number, withCheck: boolean): string {
@@ -201,7 +201,7 @@ const BAN: Layer = {
 }
 
 describe("rights_require / rights_require_scope generator", () => {
-  // І9: без `check` у жодній декларації функцій запобіжника немає.
+  // Без `check` у жодній декларації функцій запобіжника немає.
   it("generates nothing when no declaration has a check", async () => {
     const result = await compile(declare(withRoles(), [task("read")], false))
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
@@ -237,7 +237,7 @@ describe("rights_require / rights_require_scope generator", () => {
     ]).toEqual(["task/create"])
   })
 
-  // І4 (бік SQL): лише `REVOKE`, жодного `GRANT`.
+  // Бік SQL: лише `REVOKE`, жодного `GRANT`.
   it("revokes EXECUTE from PUBLIC and every API role and grants nothing", async () => {
     const all = await units([task("read"), task("create", "scope")])
     const grants = all.filter((u) => u.class === "grant").map((u) => u.sql)

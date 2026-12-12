@@ -220,7 +220,7 @@ describe("consumer lint", () => {
   })
 
   it("keeps the designer testing entry out of src, every extension and grant included", async () => {
-    // І7 спеки тестового входу: тести споживача імпортують вхід, production-код
+    // Спека тестового входу §4, п. 2: тести споживача імпортують вхід, production-код
     // — ніколи; `allowJs` пускає в `src/` і не-TS файли
     const entry = "@simetrajs/designer/testing"
     const dynamic = `export const m = () => import("${entry}")`

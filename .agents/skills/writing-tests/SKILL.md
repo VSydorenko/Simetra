@@ -39,6 +39,14 @@ touch it (§ 6).
 - The oracle is a literal, not the constant the mutation changes. A mutation
   that stays green may be equivalent: first check whether the form can tell
   the behaviours apart.
+- Model tests (property-based, e.g. the T4 core model): each self-check
+  mutation runs on a pinned seed (`SELF_CHECK_SEEDS`, `SELF_CHECK_EXAMPLES`)
+  found once by a search, not on random runs; its `CAUGHT_BY` names only the
+  failure of its own oracle, never a broader message another check also
+  produces.
+- A code defect the model finds is never answered by weakening the oracle.
+  Keep a minimal explicit replay of the failing steps (`it.fails` or a skipped
+  seed that links the issue) and report the fork to the architect.
 - A test of a lint rule on a virtual fixture outside `allowDefaultProject`
   gets a `Parsing error` with `ruleId: null`, so both the "refused" and the
   "allowed" (`toEqual([])`) cases pass falsely. The helper fails on `fatal`

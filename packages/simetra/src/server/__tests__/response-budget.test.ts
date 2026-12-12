@@ -601,7 +601,7 @@ describe("fitRunResult", () => {
     ).toStrictEqual({ rows, changes: [], epoch: null })
   })
 
-  // Рядок видачі запрошення (спека запрошень §4, І15): секрет не повторити,
+  // Рядок видачі запрошення (спека запрошень §4, крок 5): секрет не повторити,
   // тож бюджет його не урізає, а рядки каталогу лишаються на позиціях.
   describe("with an issueInvitation", () => {
     const issue: WireOperation = {

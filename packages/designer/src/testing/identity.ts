@@ -1,4 +1,4 @@
-// Ідентичність прогону (спека тестового входу §2, Р-Т1-6…8): користувач і
+// Ідентичність прогону (спека тестового входу §2): користувач і
 // сесія інстансом фабрики застосунку на пулі ідентичності перевіреної бази,
 // без відкритих шляхів `/sign-up` і `/sign-in/*`.
 import { randomBytes } from "node:crypto"
@@ -64,7 +64,7 @@ export function createTestUser(
   return withAuthContext(db.urls.auth, o.auth, async (ctx) => {
     const now = new Date()
     // `internalAdapter.createUser` за `validateUserInfo` вимагає контексту
-    // endpoint-а, якого вхід без імпорту Better Auth не відкриє (Р-Т1-7);
+    // endpoint-а, якого вхід без імпорту Better Auth не відкриє;
     // email — нижнім регістром, як його зберігає `createUser`
     const user = await ctx.adapter.create({
       model: "user",
@@ -153,7 +153,7 @@ function sameSite(value: string | undefined): TestSessionCookie["sameSite"] {
 /**
  * Підпис значення cookie у форматі `better-call` 1.4.4 `signCookieValue`:
  * `encodeURIComponent(value + "." + base64(HMAC-SHA256(value, secret)))`;
- * Web Crypto, бо `better-call` — не залежність входу (Р-Т1-6).
+ * Web Crypto, бо `better-call` — не залежність входу.
  */
 async function signCookieValue(value: string, secret: string): Promise<string> {
   const encoder = new TextEncoder()

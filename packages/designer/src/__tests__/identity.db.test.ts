@@ -189,7 +189,7 @@ describe("test identity", () => {
     })
   })
 
-  // І1: база `db` перевіряється на пулі ідентичності до інстансу фабрики
+  // Спека тестового входу §3: база `db` перевіряється на пулі ідентичності до інстансу фабрики
   it("checks the run database on the identity pool before the factory instance", async () => {
     const run = await runDatabase()
     try {
@@ -214,7 +214,7 @@ describe("test identity", () => {
     }
   })
 
-  // І1: ознака зникла між інстансом і записом — запису немає
+  // Спека тестового входу §3: ознака зникла між інстансом і записом — запису немає
   it("checks the run database again before the first write", async () => {
     const run = await runDatabase()
     try {
@@ -242,7 +242,7 @@ describe("test identity", () => {
     }
   })
 
-  // І5: фабрика, що пише в інший пул, — відмова; користувача немає ніде
+  // Спека тестового входу §1: фабрика, що пише в інший пул, — відмова; користувача немає ніде
   it("refuses a factory on a foreign pool; no user or session in either database", async () => {
     const other = await runDatabase()
     const foreign = identityPool(other.urls.auth)
@@ -269,7 +269,7 @@ describe("test identity", () => {
     }
   })
 
-  // І5: `createSession` дзеркалить сесію в `secondaryStorage` і за
+  // Спека тестового входу §1: `createSession` дзеркалить сесію в `secondaryStorage` і за
   // `storeSessionInDatabase: true` — відмова, і сховище запису не отримало
   it("refuses a factory with secondaryStorage even with storeSessionInDatabase", async () => {
     const user = await createTestUser(db, {
