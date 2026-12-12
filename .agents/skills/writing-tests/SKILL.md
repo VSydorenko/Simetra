@@ -73,7 +73,10 @@ touch it (§ 6).
 name or a one-line comment. A full DB run is a shared, serialized
 resource (one run at a time per stack); every DB case is paid by every
 later run of every session. Prefer one DB case that walks a scenario over
-several that each rebuild the same database. Name stack objects only through
+several that each rebuild the same database. A lock-order claim (sorted
+keys, a fixed order of tables) gets one DB case where two connections take
+the same keys in swapped order and no `40P01` follows; the mutation unsorts
+the order. Name stack objects only through
 the run-tag helpers (`AGENTS.md` § "Commands and gates"; stacks, the guard
 and CI — [references/stacks-and-ci.md](references/stacks-and-ci.md)).
 Provider split (spec `docs/superpowers/specs/2026-11-08-postgres-profile-design.md`
@@ -134,6 +137,9 @@ passes an isolation audit; then it opts into `describe.concurrent`, capped by
   in the fixtures module instead of copying it.
 - Shared fixtures keep stable defaults; a later task never changes what an
   earlier assertion relies on — it adds an override in its own test.
+- A DB fixture object whose numbering is not under test declares
+  `numbering: { autonumber: false }`: an autonumbered object queues parallel
+  runs on its counter row.
 - A catalog of cases (diagnostics of one rule, accepted forms of one schema,
   kinds × facts) is one `it.each` / `describe.each` table, not N hand-written
   `it` blocks.
