@@ -27,7 +27,7 @@ import {
   rightsAdminReadingMembers,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { LIVE, liveInputs } from "../../src/compiler/rights/functions"
-import { fullAccessHolderRows } from "../../src/compiler/rights/guard-units"
+import { holderRows } from "../../src/compiler/rights/holders"
 import { signUp } from "./auth"
 import {
   invitationSecret,
@@ -322,7 +322,9 @@ describe("invitations: acceptance", () => {
           (c) =>
             c.level.level === "scope" && c.level.scopeKindId === ORG_KIND_ID
         )!
-        const holders = fullAccessHolderRows(
+        const holders = holderRows(
+          "all",
+          { fullAccess: true },
           catalog,
           m.contracts,
           m.physical,
@@ -367,11 +369,18 @@ describe("invitations: acceptance", () => {
           journalOf(key("invitee")),
         ])
         expect(result.refusal).toBeUndefined()
-        const [answer, typed, containers, deltas, holderRows, scopes, ...rest] =
-          result.completed as [
-            { rows: { r: unknown }[] },
-            ...{ appended: unknown[]; live: unknown[] }[][],
-          ]
+        const [
+          answer,
+          typed,
+          containers,
+          deltas,
+          holderPairs,
+          scopes,
+          ...rest
+        ] = result.completed as [
+          { rows: { r: unknown }[] },
+          ...{ appended: unknown[]; live: unknown[] }[][],
+        ]
         expect(answer.rows[0]!.r).toEqual({
           outcome: "accepted",
           scopeKind: key("org"),
@@ -382,7 +391,7 @@ describe("invitations: acceptance", () => {
           [typed, sizes.typed],
           [containers, sizes.containers],
           [deltas, sizes.deltas],
-          [holderRows, sizes.holders],
+          [holderPairs, sizes.holders],
           [scopes, 1],
         ] as const) {
           expect(pairRows![0]!.appended).toHaveLength(length)

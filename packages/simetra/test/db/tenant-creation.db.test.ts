@@ -26,7 +26,7 @@ import {
   tenantOperator,
   tenantSelfService,
 } from "../../src/compiler/__tests__/fixtures/rights"
-import { fullAccessHolderRows } from "../../src/compiler/rights/guard-units"
+import { holderRows } from "../../src/compiler/rights/holders"
 import { LIVE, liveInputs } from "../../src/compiler/rights/functions"
 import { signUp } from "./auth"
 import {
@@ -333,7 +333,9 @@ describe("tenant creation: self-service with a required member attribute and the
     const orgCatalog = model.contracts.rightsCatalogs.find(
       (c) => c.level.level === "scope" && c.level.scopeKindId === ORG_KIND_ID
     )!
-    const holders = fullAccessHolderRows(
+    const holders = holderRows(
+      "all",
+      { fullAccess: true },
       orgCatalog,
       model.contracts,
       model.physical,
@@ -367,13 +369,13 @@ describe("tenant creation: self-service with a required member attribute and the
         ),
       ])
     )
-    const [, typedRows, holderRows, scopeRows, assignment] = completed as [
+    const [, typedRows, holderPairs, scopeRows, assignment] = completed as [
       unknown,
       ...{ appended: unknown[]; live: unknown[] }[][],
     ]
     for (const [rows, length] of [
       [typedRows, 1],
-      [holderRows, 1],
+      [holderPairs, 1],
       [scopeRows, 1],
     ] as const) {
       expect(rows![0]!.appended).toHaveLength(length)

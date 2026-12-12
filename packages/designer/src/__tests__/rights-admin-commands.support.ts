@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import {
   buildRuntimeCatalog,
   compile,
-  fullAccessHolderRows,
+  holderRows,
   type CompiledModel,
 } from "simetra/compiler"
 import {
@@ -343,7 +343,9 @@ export function commandsCases(
     const catalog = env.model.contracts.rightsCatalogs.find(
       (c) => c.level.level === "scope"
     )!
-    const sql = fullAccessHolderRows(
+    const sql = holderRows(
+      "all",
+      { fullAccess: true },
       catalog,
       env.model.contracts,
       env.model.physical,

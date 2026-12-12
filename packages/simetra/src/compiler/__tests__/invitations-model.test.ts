@@ -505,7 +505,7 @@ describe("rights.invitation-issuer-dimension", () => {
 // Правила службових користувачів (ПМ1, задача 3): таблиця факту рівня, правила
 // тригера ефектів, фільтри джерел, умова `everyUser`, форма множин скоупів
 // знімка прав клієнта — теж лише хеш моделі. Фільтр виду носіїв `fullAccess`
-// над кандидатами з архетипом (`nonServiceHolderRows`, Рх20) і межа видимості
+// над кандидатами з архетипом (`holderRows` з політикою `nonService`, Рх20) і межа видимості
 // викликача `rights_explain` запитом межі RLS (`scopeSetSelect`) — теж.
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
