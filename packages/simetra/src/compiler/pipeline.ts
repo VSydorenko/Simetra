@@ -657,9 +657,7 @@ export async function runStages(
     rights,
     users?.objectId,
     stage1.project.naming.attributeCase,
-    new Set(
-      actorSnapshot ? scopeSetFunctions.map((set) => set.scopeKindId) : []
-    )
+    new Set(scopeSetFunctions.map((set) => set.scopeKindId))
   )
 
   const projectModule = stage1.project.name
@@ -807,7 +805,8 @@ export async function runStages(
       physical,
       stage1.project,
       parse,
-      actorSnapshot
+      actorSnapshot,
+      scopeSetFunctions
     ),
     ...buildPlatformUnits(
       {

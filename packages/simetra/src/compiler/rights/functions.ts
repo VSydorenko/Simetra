@@ -36,6 +36,7 @@ import {
   CURRENT_USER,
   closedFunction,
   memberScopesBody,
+  verbatimScopeSetBody,
   type ClosedFunctionShape,
 } from "../membership-functions"
 import { sha256HexSync } from "../sha256"
@@ -63,6 +64,7 @@ import { rightsLevelOf } from "./system-catalogs"
 import { INVITATION_JOURNAL_TABLE } from "./admin-tables"
 import { sqlLiteral } from "../stages/model"
 import { standardColumn } from "../standard-column"
+import { VERBATIM_SCOPE_SET_FUNCTION } from "../platform/names"
 
 const platform = (name: string): QualifiedName => ({
   schema: PLATFORM_SCHEMA,
@@ -101,7 +103,7 @@ export const RIGHTS_FUNCTIONS = {
   myMembersLive: platform("rights_my_members_live"),
   dimensionValues: platform("rights_dimension_values"),
   dimensionValuesLive: platform("rights_dimension_values_live"),
-  scopeSet: platform("rights_scope_set"),
+  scopeSet: VERBATIM_SCOPE_SET_FUNCTION,
   scopeSetLive: platform("rights_scope_set_live"),
   visibleUsers: platform("rights_visible_users"),
   scopesOf: platform("rights_scopes_of"),
@@ -428,7 +430,8 @@ export function buildRightsUnits(
   // Решта публічних функцій фактів — той самий диспетчер, що й
   // `rights_mine`: SQL-функцію з двома гілками Postgres планував на кожен
   // виклик цілою разом з охоронами. Без знімка — одне тіло `current`;
-  // функція без нього (`rights_scope_set`) існує лише під знімком.
+  // функцію без тіла `current` (`rights_scope_set`) без знімка дає генератор
+  // членства (закрита обгортка, Р-F1-3).
   const fact = (
     fn: QualifiedName,
     args: Declaration["args"],
@@ -2255,21 +2258,12 @@ function scopeSetOfBody(
 
 /**
  * Живий факт `scopeSets` (спека прав §5.2): вихід дослівної функції множини
- * виду під умовою виду. Дослівна функція знає лише поточного користувача,
- * тож варіанта `_of` у неї немає.
+ * виду під умовою виду й закріпленням — те саме тіло, що в закритої обгортки
+ * без знімка (Р-F1-3); знімок пишеться з нього й успадковує закріплення
+ * (Р-F1-4).
  */
 function scopeSetLiveBody(functions: readonly ScopeSetFunction[]): string {
-  const fn = RIGHTS_FUNCTIONS.scopeSetLive
-  if (functions.length === 0) return "SELECT NULL::uuid WHERE false"
-  return functions
-    .map((set) =>
-      [
-        `SELECT f.value`,
-        `FROM ${call(set.fn)} AS f(value)`,
-        `WHERE ${param(fn, "p_scope_kind")} = ${uuidLiteral(set.scopeKindId)}`,
-      ].join("\n")
-    )
-    .join("\nUNION ALL\n")
+  return verbatimScopeSetBody(RIGHTS_FUNCTIONS.scopeSetLive, functions)
 }
 
 // --- Функції аналізу ------------------------------------------------------

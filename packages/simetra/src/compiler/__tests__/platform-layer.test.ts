@@ -898,7 +898,10 @@ describe("platform layer: current_pin", () => {
     ])
     for (const model of models) {
       expect(model.project.scopeKinds.length).toBeGreaterThan(0)
-      const units = mentionsPin(model)
+      // Одиниці самого читача; тіла множин і членства його кличуть (Р-F1-4).
+      const units = model.sqlUnits.filter((u) =>
+        u.identity.includes("simetra.current_pin()")
+      )
       expect(identities(units)).toEqual(PIN_UNITS)
       expect(unit(model, CURRENT_PIN).schema).toBe(PLATFORM_SCHEMA)
       for (const u of units) {

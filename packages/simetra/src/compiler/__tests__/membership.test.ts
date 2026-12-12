@@ -8,7 +8,12 @@ import {
 } from "../rights/actor-snapshot"
 import { hasEmptySearchPath, routineLanguage } from "../sql/closed-forms"
 import { bodyShape, loadShapeParsers } from "./fixtures/sql-shape"
-import { ORG_KIND_ID, compiledPolicyDomain } from "./fixtures/rights"
+import {
+  ORG_KIND_ID,
+  compileRights,
+  compiledPolicyDomain,
+  snapshotSourcesDomain,
+} from "./fixtures/rights"
 import { attribute, catalog, metaFiles, project, uuid } from "./helpers"
 
 const MEMBER_FILE = "catalogs/OrgMember/OrgMember.meta.json"
@@ -78,6 +83,11 @@ function tableOf(physical: { tables: PhysicalTable[] }, name: string) {
 }
 
 const MY_MEMBER = "function:app.org_member_my_member(uuid)"
+/**
+ * Некорельований виклик читача закріплення (Р-F1-4): літерал, а не стала
+ * компілятора, — мутація сталої не має пройти тест.
+ */
+const PIN = "(SELECT simetra.current_pin())"
 const MEMBER_SCOPES = "function:app.org_member_member_scopes()"
 
 describe("membership", () => {
@@ -123,6 +133,7 @@ describe("membership", () => {
         "WHERE m.org_id = org_member_my_member.p_scope",
         "  AND m.user_id IS NOT NULL",
         "  AND m.user_id = (SELECT simetra.current_user_id())",
+        `  AND (${PIN} IS NULL OR m.org_id = ${PIN})`,
         "$simetra$;",
       ].join("\n")
     )
@@ -137,6 +148,7 @@ describe("membership", () => {
         "FROM app.org_member m",
         "WHERE m.user_id IS NOT NULL",
         "  AND m.user_id = (SELECT simetra.current_user_id())",
+        `  AND (${PIN} IS NULL OR m.org_id = ${PIN})`,
         "$simetra$;",
       ].join("\n")
     )
@@ -477,7 +489,7 @@ describe("membership functions with an actor snapshot", () => {
         owned,
         `RETURN QUERY SELECT s.scope ${mine};`,
         live,
-        `RETURN QUERY SELECT m.org_id FROM public.org_member m WHERE m.user_id IS NOT NULL AND m.user_id = ${current};`,
+        `RETURN QUERY SELECT m.org_id FROM public.org_member m WHERE m.user_id IS NOT NULL AND m.user_id = ${current} AND (${PIN} IS NULL OR m.org_id = ${PIN});`,
         "END IF;",
       ])
     )
@@ -487,10 +499,134 @@ describe("membership functions with an actor snapshot", () => {
         owned,
         `RETURN (SELECT s.member ${mine} AND s.scope = org_member_my_member.p_scope);`,
         live,
-        `RETURN (SELECT m.id FROM public.org_member m WHERE m.org_id = org_member_my_member.p_scope AND m.user_id IS NOT NULL AND m.user_id = ${current});`,
+        `RETURN (SELECT m.id FROM public.org_member m WHERE m.org_id = org_member_my_member.p_scope AND m.user_id IS NOT NULL AND m.user_id = ${current} AND (${PIN} IS NULL OR m.org_id = ${PIN}));`,
         "END IF;",
         "RETURN NULL;",
       ])
     )
+  })
+})
+
+describe("scope pin in the tenant boundary (Р-F1-3, Р-F1-4)", () => {
+  const VERBATIM_SET = "function:simetra.rights_scope_set(uuid)"
+  const verbatimFiles = () =>
+    files({ "project.meta.json": membershipProject({ name: "org_ids" }) })
+
+  // Без знімка актора й без жодної `Role` функцій прав немає, тож закриту
+  // обгортку дослівного виду дає генератор членства: межа тенанта кличе її,
+  // а не функцію проєкту, і закріплення доходить до межі.
+  it("wraps a verbatim set function in a closed pinned function without an actor snapshot", async () => {
+    const model = await compileOk(verbatimFiles())
+    expect(model.contracts.roles).toEqual([])
+    const wrapper = model.sqlUnits.filter((u) =>
+      u.sql.includes("FUNCTION simetra.rights_scope_set(")
+    )
+    expect(
+      wrapper.map((u) => [u.identity, u.generator, u.ownerObjectId])
+    ).toEqual(
+      [
+        [VERBATIM_SET, "membership", undefined],
+        ...[
+          "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO authenticated;",
+          "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO service_role;",
+          `GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO ${PLATFORM_ROLES.command};`,
+          "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM PUBLIC;",
+          "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM anon;",
+        ].map((sql) => [
+          model.sqlUnits.find((u) => u.sql === sql)?.identity,
+          "membership",
+          undefined,
+        ]),
+      ].sort()
+    )
+    expect(wrapper.find((u) => u.identity === VERBATIM_SET)!.sql).toBe(
+      [
+        "CREATE OR REPLACE FUNCTION simetra.rights_scope_set(p_scope_kind uuid)",
+        "RETURNS SETOF uuid",
+        "LANGUAGE sql STABLE SECURITY DEFINER",
+        "SET search_path = ''",
+        "AS $simetra$",
+        "SELECT f.value",
+        "FROM app.org_ids() AS f(value)",
+        `WHERE rights_scope_set.p_scope_kind = '${uuid(80)}'::uuid`,
+        `  AND (${PIN} IS NULL OR f.value = ${PIN})`,
+        "$simetra$;",
+      ].join("\n")
+    )
+    const set = `simetra.rights_scope_set('${uuid(80)}'::uuid)`
+    const organization = model.contracts.access.find(
+      (a) => a.table.name === "organization"
+    )!
+    expect(organization.scope).toMatchObject({
+      scopeKindId: uuid(80),
+      verbatim: true,
+    })
+    expect(
+      model.sqlUnits.find((u) => u.identity.includes("organization_scope_read"))
+        ?.sql
+    ).toBe(
+      `CREATE POLICY organization_scope_read ON app.organization AS RESTRICTIVE FOR SELECT TO authenticated, ${PLATFORM_ROLES.command} USING (id = ANY (ARRAY(SELECT ${set})));`
+    )
+    // Функцію проєкту кличе лише обгортка: інакше закріплення обійшли б.
+    expect(
+      model.sqlUnits
+        .filter(
+          (u) =>
+            u.file === undefined &&
+            u.class !== "grant" &&
+            u.sql.includes("app.org_ids()")
+        )
+        .map((u) => u.identity)
+    ).toEqual([VERBATIM_SET])
+    const order = model.creationOrder.map((n) =>
+      n.type === "unit" ? n.identity : ""
+    )
+    const at = (identity: string) => order.indexOf(identity)
+    expect(at("function:app.org_ids()")).toBeGreaterThan(-1)
+    expect(at("function:app.org_ids()")).toBeLessThan(at(VERBATIM_SET))
+    expect(at("function:simetra.current_pin()")).toBeLessThan(at(VERBATIM_SET))
+  })
+
+  it("has no verbatim wrapper when every scope kind takes its set from membership", async () => {
+    const model = await compileOk(files())
+    expect(
+      model.sqlUnits.filter((u) => u.sql.includes("simetra.rights_scope_set"))
+    ).toEqual([])
+  })
+
+  // Зі знімком актора обгортку дає генератор прав (диспетчер): одне ім'я —
+  // один генератор. Закріплення — у живому тілі, з якого знімок і пишеться.
+  it("leaves the wrapper to the rights generator under an actor snapshot and pins its live body", async () => {
+    const result = await compileRights(snapshotSourcesDomain())
+    expect(
+      result.diagnostics.filter(
+        (d) =>
+          d.severity === "error" && d.code !== "rights.adopted-source-writes"
+      )
+    ).toEqual([])
+    const model = result.model!
+    expect(model.contracts.rightsCatalogs).not.toEqual([])
+    const functions = model.sqlUnits.filter((u) => u.identity === VERBATIM_SET)
+    expect(functions.map((u) => u.generator)).toEqual(["rights"])
+    const live = model.sqlUnits.find(
+      (u) => u.identity === "function:simetra.rights_scope_set_live(uuid)"
+    )!
+    expect(live.sql).toBe(
+      [
+        "CREATE OR REPLACE FUNCTION simetra.rights_scope_set_live(p_scope_kind uuid) RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = '' AS $simetra$",
+        "SELECT f.value",
+        "FROM public.org_ids() AS f(value)",
+        `WHERE rights_scope_set_live.p_scope_kind = '${ORG_KIND_ID}'::uuid`,
+        `  AND (${PIN} IS NULL OR f.value = ${PIN})`,
+        "$simetra$;",
+      ].join("\n")
+    )
+    // Функції аналізу іншого суб'єкта закріплення не беруть (Р-F1-5).
+    expect(
+      model.sqlUnits
+        .filter((u) => /^function:simetra\.rights_\w+_of\(/.test(u.identity))
+        .filter((u) => u.sql.includes("current_pin"))
+        .map((u) => u.identity)
+    ).toEqual([])
   })
 })

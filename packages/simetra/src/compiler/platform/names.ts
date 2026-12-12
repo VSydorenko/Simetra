@@ -33,6 +33,17 @@ export const CURRENT_PIN_FUNCTION: QualifiedName = {
 export const CURRENT_PIN = `(SELECT ${quoteIdent(CURRENT_PIN_FUNCTION.schema)}.${quoteIdent(CURRENT_PIN_FUNCTION.name)}())`
 
 /**
+ * Обгортка дослівної функції множини виду (спека прав §5.2, Р-F1-3): межа
+ * тенанта читає множину дослівного виду лише через неї. Зі знімком актора її
+ * дає генератор прав (диспетчер), без знімка — генератор членства (закрита
+ * функція): одне ім'я, один генератор за умовою знімка.
+ */
+export const VERBATIM_SCOPE_SET_FUNCTION: QualifiedName = {
+  schema: PLATFORM_SCHEMA,
+  name: "rights_scope_set",
+}
+
+/**
  * Відмова читача на хибному значенні `pin` (Р-F1-2): `NULL` означав би «без
  * закріплення» (fail-open). Свій `MESSAGE` під `22023`: T3 мапить `22023` лише
  * з `command.invalid`, тож ця відмова — `command.internal`, як і належить

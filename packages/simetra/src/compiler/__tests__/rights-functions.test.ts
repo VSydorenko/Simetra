@@ -1726,13 +1726,23 @@ describe("rights analysis templates", () => {
         return
       }
       const arms = unionArms(scopeSet).map(splitLastConjunct)
-      expect(arms.map(([arm]) => arm)).toEqual(
-        sets.map((m) =>
+      // Жива гілка поточного користувача — те саме тіло плюс закріплення
+      // скоупу останньою умовою; варіант `_of` його не бере (Р-F1-5).
+      const live = sets.map((m) =>
+        splitLastConjunct(
           selectOf(
             rewrite(
               liveArm(membershipUnit(model, m.setFunction!.name)),
               toVariant(model, F.scopeSetOf)
             )
+          )
+        )
+      )
+      expect(arms.map(([arm]) => arm)).toEqual(live.map(([arm]) => arm))
+      expect(live.map(([, pin]) => pin)).toEqual(
+        sets.map((m) =>
+          exprTree(
+            `(SELECT simetra.current_pin()) IS NULL OR m.${m.scopeColumn} = (SELECT simetra.current_pin())`
           )
         )
       )
@@ -2398,7 +2408,13 @@ describe("rights functions with an actor snapshot", () => {
   it("renders no snapshot branch without rights catalogs", () => {
     const ids = functionIdentities(plain)
     expect(ids).toContain(MINE_PAIR)
-    expect(ids).not.toContain("function:simetra.rights_scope_set(uuid)")
+    // Обгортку дослівного виду без знімка дає генератор членства — закрита
+    // SQL-функція, не диспетчер (Р-F1-3).
+    const scopeSet = plain.sqlUnits.filter(
+      (u) => u.identity === "function:simetra.rights_scope_set(uuid)"
+    )
+    expect(scopeSet.map((u) => u.generator)).toEqual(["membership"])
+    expect(routineLanguage(scopeSet[0]!.tree as never)).toBe("sql")
     for (const identity of [MINE, MINE_PAIR])
       expect(
         routineLanguage(signatureUnit(plain, identity).tree as never)
@@ -2407,8 +2423,17 @@ describe("rights functions with an actor snapshot", () => {
       /rights_tx_/.test(u.sql)
     )
     expect(snapshotReaders.map((u) => u.identity)).toEqual([])
-    for (const access of plain.contracts.access)
-      if (access.scope !== undefined) expect(access.scope.verbatim).toBe(false)
+    const kinds = plain.contracts.access.flatMap((access) =>
+      access.scope === undefined
+        ? []
+        : [[access.scope.scopeKindId, access.scope.verbatim] as const]
+    )
+    for (const [kind, verbatim] of kinds)
+      expect(verbatim, kind).toBe(
+        !plain.contracts.membership.some(
+          (m) => m.scopeKindId === kind && m.setFunction !== undefined
+        )
+      )
   })
 
   // Без довідників прав знімка немає: одне живе тіло для поточного
