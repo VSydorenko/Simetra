@@ -14,18 +14,21 @@ import {
   SECTION_COMPATIBILITY_RULES,
   judgeCatalogCompatibility,
   type CatalogCompatibility,
+  type NestedFieldRule,
 } from "../catalog-compatibility"
 import {
   OBJECT_ID,
   REGISTER_ID,
   RIGHTS_SET_ID,
   ROLE_ID,
+  catalogRights,
   runtimeCatalog,
   runtimeObject,
 } from "./entries"
 
 const OTHER_ID = "00000000-0000-4000-8000-000000000201"
 const OTHER_SECTION_ID = "00000000-0000-4000-8000-000000000202"
+const MEMBER_ID = "00000000-0000-4000-8000-000000000203"
 
 const withObject = (change: (o: RuntimeObject) => RuntimeObject) =>
   runtimeCatalog({ objects: [change(runtimeObject())] })
@@ -581,5 +584,241 @@ describe("nested rules cover every schema key", () => {
     const keys = Object.keys(shape)
     expect(keys).toContain("name")
     expect(Object.keys(rules).sort()).toEqual(keys.sort())
+  })
+})
+
+type EqualKeys<R> = {
+  [K in keyof R]: R[K] extends "equal" ? K : never
+}[keyof R]
+
+// Ключі з правилом «рівність» беруться з самих таблиць правил: новий такий
+// ключ без зміни нижче — помилка typecheck, а не непокрите правило. Випадки
+// перебирають ключі змін, не правил: правило, замінене на «не судиться», не
+// мусить вибути з перебору разом зі своїм випадком.
+const equalKeys = <R extends Record<string, NestedFieldRule>>(rules: R) =>
+  Object.keys(rules).filter((key) => rules[key] === "equal") as EqualKeys<R>[]
+
+const keysOf = <T extends object>(changes: T) =>
+  Object.keys(changes) as (keyof T)[]
+
+const headers = runtimeObject().attributes
+const lines = runtimeObject().tabularSections[0]!.attributes
+
+// Друге значення кожного поля, яке схема приймає: зміна лише цього поля
+// застосованого боку мусить дати несумісність.
+const OBJECT_CHANGES: {
+  [K in EqualKeys<typeof OBJECT_COMPATIBILITY_RULES>]: Partial<RuntimeObject>
+} = {
+  id: { id: OTHER_ID },
+  name: { name: "Job" },
+  kind: { kind: "Document" },
+  kindLabel: { kindLabel: "job" },
+  table: { table: { schema: "public", name: "job" } },
+  // Колонку ключа чи версії судять і переліки читання контракту: старе ім'я
+  // лишається колонкою нового необов'язкового реквізиту, тож переліки
+  // хоста покриті й зміну ловить лише рівність поля.
+  key: { key: "uid", attributes: [...headers, extra({ column: "id" })] },
+  keyName: { keyName: "id" },
+  versionColumn: {
+    versionColumn: "row_version",
+    attributes: [...headers, extra({ column: "version" })],
+  },
+  versionName: { versionName: "rowVersion" },
+  scopeKindId: { scopeKindId: OTHER_ID },
+  scopeColumn: { scopeColumn: "tenant_id" },
+  // `creatorMembership` і `rootCreate` схема зв'язує з
+  // `operations.create.root`, тож їхня зміна завжди змінює й `operations`.
+  creatorMembership: {
+    creatorMembership: MEMBER_ID,
+    rootCreate: true,
+    operations: {
+      create: {
+        function: { schema: "public", name: "task_save" },
+        context: "write",
+        root: { membership: MEMBER_ID },
+      },
+    },
+  },
+  rootCreate: {
+    rootCreate: true,
+    operations: {
+      create: {
+        function: { schema: "public", name: "task_save" },
+        context: "write",
+        root: {},
+      },
+    },
+  },
+  signal: { signal: false },
+  publicRead: { publicRead: "anon" },
+  publicReadPublished: { publicReadPublished: "anon" },
+  storage: { storage: { maxBytes: 1024, mediaTypes: ["image/png"] } },
+  rights: { rights: catalogRights() },
+  membership: { membership: { userColumn: "user_id" } },
+  numbering: { numbering: { attribute: "title" } },
+  operations: { operations: {} },
+}
+
+const SECTION_CHANGES: {
+  [K in EqualKeys<typeof SECTION_COMPATIBILITY_RULES>]: Partial<RuntimeSection>
+} = {
+  id: { id: OTHER_SECTION_ID },
+  name: { name: "notes" },
+  table: { table: { schema: "public", name: "task_notes" } },
+  // Як у колонок об'єкта: стара колонка лишається в новому реквізиті ТЧ.
+  key: { key: "uid", attributes: [...lines, extra({ column: "id" })] },
+  keyName: { keyName: "line" },
+  parent: {
+    parent: "owner_id",
+    attributes: [...lines, extra({ column: "parent_id" })],
+  },
+  parentName: { parentName: "owner" },
+  lineNumber: {
+    lineNumber: "line_no",
+    attributes: [...lines, extra({ column: "line_number" })],
+  },
+  lineNumberName: { lineNumberName: "lineNo" },
+  // Схема вимагає, щоб `parentConstraint` називав FK розділу: новий FK у
+  // застосованому — розширення, яке суддя сам по собі пропускає.
+  parentConstraint: {
+    parentConstraint: "task_lines_owner_fkey",
+    constraints: [
+      ...runtimeObject().tabularSections[0]!.constraints,
+      {
+        name: "task_lines_owner_fkey",
+        kind: "foreignKey",
+        columns: ["parent_id"],
+        references: ["id"],
+      },
+    ],
+  },
+}
+
+// Реквізит, що лишається необов'язковим, тож зміна `required` — це
+// «наявний необов'язковий став обов'язковим».
+const ATTRIBUTE_CHANGES: {
+  [
+    K in EqualKeys<typeof ATTRIBUTE_COMPATIBILITY_RULES>
+  ]: Partial<RuntimeAttribute>
+} = {
+  name: { name: "renamed" },
+  column: { column: "renamed" },
+  type: { type: "Text" },
+  array: { array: true },
+  required: { required: true },
+  notNull: { notNull: true },
+  maxLength: { maxLength: 50 },
+  precision: { precision: 10 },
+  scale: { scale: 2 },
+  generated: { generated: true },
+  copy: { copy: true },
+  enumValues: { enumValues: [{ name: "Held", label: "held" }] },
+  pair: {
+    pair: {
+      typeColumn: "renamed_type",
+      targets: [
+        { object: { kind: "Catalog", name: "Project" }, label: "project" },
+      ],
+    },
+  },
+  ref: { ref: { object: OTHER_ID, constraint: "task_other_fkey" } },
+  maxBytes: { maxBytes: 1024 },
+  defaultValue: { defaultValue: "draft" },
+  requiredOnPost: { requiredOnPost: true },
+  pgType: { pgType: "character varying(20)" },
+  castType: { castType: "character varying" },
+  search: { search: "renamed_search" },
+}
+
+// Кожне правило «рівність» закріплене випадком: правило «не судиться» на будь-
+// якому ключі робить його випадок зеленим, тобто тест червоним.
+describe("every equal rule judges its field", () => {
+  const optional = (name: string) => {
+    const header = runtimeObject().attributes.find((a) => a.name === name)
+    const line = runtimeObject().tabularSections[0]!.attributes.find(
+      (a) => a.name === name
+    )
+    return header ?? line
+  }
+
+  it.each<[string, Record<string, NestedFieldRule>, object]>([
+    ["object", OBJECT_COMPATIBILITY_RULES, OBJECT_CHANGES],
+    ["section", SECTION_COMPATIBILITY_RULES, SECTION_CHANGES],
+    ["attribute", ATTRIBUTE_COMPATIBILITY_RULES, ATTRIBUTE_CHANGES],
+  ])("every equal %s key has a change", (_, rules, changes) => {
+    expect(Object.keys(changes)).toEqual(
+      expect.arrayContaining(equalKeys(rules))
+    )
+  })
+
+  it("another attribute column, the old one kept by a new attribute", () => {
+    expect(
+      judgeCatalogCompatibility(
+        base,
+        withObject((o) => ({
+          ...o,
+          attributes: [
+            ...mapAttribute(o.attributes, "status", (a) => ({
+              ...a,
+              column: "status2",
+            })),
+            extra({ column: "status" }),
+          ],
+        }))
+      )
+    ).toEqual(incompatible("objects", OBJECT_ID))
+  })
+
+  it("the fixtures change optional attributes", () => {
+    expect(optional("status")?.required).toBe(false)
+    expect(optional("comment")?.required).toBe(false)
+  })
+
+  // Довідник членства в обох боках: на нього вказує `creatorMembership`.
+  const member = runtimeObject({
+    id: MEMBER_ID,
+    name: "Member",
+    membership: { userColumn: "user_id" },
+  })
+
+  it.each(keysOf(OBJECT_CHANGES))("object %s", (key) => {
+    expect(
+      judgeCatalogCompatibility(
+        runtimeCatalog({ objects: [runtimeObject(), member] }),
+        runtimeCatalog({
+          objects: [runtimeObject(OBJECT_CHANGES[key]), member],
+        })
+      )
+    ).toEqual(incompatible("objects", OBJECT_ID))
+  })
+
+  it.each(keysOf(SECTION_CHANGES))("section %s", (key) => {
+    expect(
+      judgeCatalogCompatibility(
+        base,
+        withSection((s) => ({ ...s, ...SECTION_CHANGES[key] }))
+      )
+    ).toEqual(incompatible("objects", OBJECT_ID))
+  })
+
+  it.each(keysOf(ATTRIBUTE_CHANGES))("header attribute %s", (key) => {
+    expect(
+      judgeCatalogCompatibility(
+        base,
+        withHeader("status", (a) => ({ ...a, ...ATTRIBUTE_CHANGES[key] }))
+      )
+    ).toEqual(incompatible("objects", OBJECT_ID))
+  })
+
+  it.each(keysOf(ATTRIBUTE_CHANGES))("section attribute %s", (key) => {
+    expect(
+      judgeCatalogCompatibility(
+        base,
+        withSectionAttribute("comment", (a) => ({
+          ...a,
+          ...ATTRIBUTE_CHANGES[key],
+        }))
+      )
+    ).toEqual(incompatible("objects", OBJECT_ID))
   })
 })
