@@ -10,7 +10,7 @@ import {
   type DatabaseProvider,
   type PhysicalSnapshot,
 } from "simetra/model"
-import { isSignalObject, scopeKindSets, scopeSetCall } from "../access-units"
+import { isSignalObject, scopeKindSets, scopeSetSelect } from "../access-units"
 import { bodyRequires } from "../catalog-command/units"
 import { mainTableOf, qualified, type Contracts } from "../contracts"
 import { compareStrings } from "../diagnostics"
@@ -64,7 +64,7 @@ interface SignalFacts {
   objectId: string
   /** Вид скоупу; нескоуплений — `ZERO_UUID`, як у каналі. */
   kindId: string
-  /** Множина скоупів межі тенанта; нескоуплений — немає. */
+  /** Запит множини скоупів межі тенанта; нескоуплений — немає. */
   scopeSet?: string
   /**
    * `publicRead` відкриває всі рядки (`opensEveryRow`): умовний сигнал не
@@ -183,7 +183,7 @@ function signalFacts(input: SignalInput): SignalFacts[] {
           kindId: access.scope?.scopeKindId ?? ZERO_UUID,
           ...(access.scope === undefined
             ? {}
-            : { scopeSet: scopeSetCall(access.scope) }),
+            : { scopeSet: scopeSetSelect(access.scope) }),
           publicRead: opensEveryRow(access),
           readGrants:
             rights !== undefined && readable
@@ -204,11 +204,11 @@ function renderGrant(condition: RightsCondition): string {
     : renderCondition(condition)
 }
 
-/** Скоуп каналу в межі тенанта писаря чи читача (`scopeSetCall`). */
+/** Скоуп каналу в межі тенанта писаря чи читача (`scopeSetSelect`). */
 function inScope(fact: SignalFacts): string {
   return fact.scopeSet === undefined
     ? `v_scope = ${uuidLiteral(ZERO_UUID)}`
-    : `v_scope = ANY (ARRAY(SELECT ${fact.scopeSet}))`
+    : `v_scope = ANY (ARRAY(${fact.scopeSet}))`
 }
 
 /**
@@ -237,7 +237,7 @@ function subscribeCondition(fact: SignalFacts): string {
 /**
  * Підписка на канал прав скоупу (P4-B spec §8.3): глобальний — обидва нулі,
  * будь-який дійсний користувач; скоуп — лише вид скоупу моделі й скоуп у
- * межі тенанта виду (`scopeSetCall`). Змішані нулі й чужий вид — `false`:
+ * межі тенанта виду (`scopeSetSelect`). Змішані нулі й чужий вид — `false`:
  * нульовий вид має лише гілку обох нулів, а нульового скоупу множина не
  * містить. Гілки — з відступом 6, щоб не змішатися з гілками об'єктів.
  */
@@ -250,7 +250,7 @@ function rightsDecision(
     `      WHEN ${zero} THEN v_scope = ${zero}`,
     ...kinds.map(
       ([kindId, set]) =>
-        `      WHEN ${uuidLiteral(kindId)} THEN v_scope = ANY (ARRAY(SELECT ${set}))`
+        `      WHEN ${uuidLiteral(kindId)} THEN v_scope = ANY (ARRAY(${set}))`
     ),
     "      ELSE false",
     "    END, false);",

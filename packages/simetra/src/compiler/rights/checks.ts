@@ -24,7 +24,12 @@ import {
   transitionWrittenColumns,
 } from "simetra/model"
 import { mainTableOf } from "../contracts"
-import { diagnostic, type Diagnostic } from "../diagnostics"
+import {
+  diagnostic,
+  type Diagnostic,
+  type DiagnosticParams,
+  type RuleCode,
+} from "../diagnostics"
 import { PROJECT_FILE, objectKey, type ParsedObject } from "../stages/files"
 import { type ResolvedReference } from "../stages/identity"
 import {
@@ -122,8 +127,9 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
     actions.forEach((action, index) => {
       const at = `/customActions/${index}`
       // Платформне слово зарезервоване на кожному об'єкті: дія з'являється
-      // на довіднику членства лише з `invitations` проєкту, і кастомна з тим
-      // самим іменем розійшлася б із нею тоді (спека запрошень §8).
+      // на довіднику членства лише з `invitations` чи `principals` проєкту, і
+      // кастомна з тим самим іменем розійшлася б із нею тоді (спека
+      // запрошень §8, спека М9 §5.2).
       if (standard.has(action.name) || PLATFORM_ACTIONS.has(action.name)) {
         diagnostics.push(
           diagnostic(
@@ -208,7 +214,37 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
   diagnostics.push(...checkUsers(ctx))
   diagnostics.push(...checkPublicRead(ctx))
   diagnostics.push(...checkPublishedPublicRead(ctx))
+  diagnostics.push(...checkPrincipals(ctx))
   return diagnostics
+}
+
+/**
+ * Налаштування `principals` (спека М9 §5.2): службовий користувач — рядок
+ * «Користувачів» із правами лише з призначень ролей, а провізію й ключі
+ * платформа будує лише на профілі `postgres` (`supabase` заморожено,
+ * ADR-0117). Без будь-якої з трьох умов налаштування нічого б не дало.
+ */
+function checkPrincipals(ctx: RightsCheckContext): Diagnostic[] {
+  if (ctx.project.principals === undefined) return []
+  const { provider } = ctx.project.database
+  const at = (code: RuleCode, params?: DiagnosticParams) =>
+    diagnostic(code, PROJECT_FILE, "/principals", params)
+  return [
+    ...(ctx.objects.some(isUsers) ? [] : [at("principals.users-required")]),
+    // Та сама умова, що в таблиць прав (`rightsAdminTables`): роль і
+    // системні «Призначення ролей».
+    ...(ctx.objects.some(
+      (o) => KIND_REGISTRY[o.kind].rightsDeclaration === "role"
+    ) &&
+    ctx.objects.some(
+      (o) => KIND_REGISTRY[o.kind].rightsSystem?.(o.data) === "roleAssignments"
+    )
+      ? []
+      : [at("principals.rights-required")]),
+    ...(provider === "postgres"
+      ? []
+      : [at("principals.profile", { provider })]),
+  ]
 }
 
 /**

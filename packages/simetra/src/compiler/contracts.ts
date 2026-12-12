@@ -50,8 +50,9 @@ import {
 import { languageStateNames, languageStateTables } from "./language-state-units"
 import { carrierFunctions } from "./rights/carrier-units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
+import { principalProvisionFunctionName } from "./rights/principal-names"
 import { effectsFunctionName } from "./rights/effects-names"
-import { writesByCommand } from "./rights/facts"
+import { isUsers, writesByCommand } from "./rights/facts"
 import {
   mainTableIn,
   RECORDER_POSTED,
@@ -356,6 +357,8 @@ export interface UsersContract {
   descriptionColumn: string
   descriptionLength: number
   invalidColumn: string
+  /** Вид користувача (`userKind`): службові види судять правила прав. */
+  kindColumn: string
 }
 
 /**
@@ -394,6 +397,15 @@ export interface AccessContract {
     carrier: string
     setFunction: QualifiedName
     verbatim: boolean
+    /**
+     * Дослівна функція множини виду в проєкті з «Користувачами» й функціями
+     * прав (спека М9 §5.2): службовому актору межа бере з множини лише скоупи
+     * його факту рівня (`simetra.rights_service_scope` — той самий предикат,
+     * що правило членства й фільтр джерел). Функція членства читає лише
+     * довідник членства, куди службовий користувач потрапляє лише рядком
+     * факту, тож їй умова не потрібна.
+     */
+    service?: true
   }
   /** Ролі запиту, яким відкрито всі рядки: `anon` → обидві, `authenticated` → `user`. */
   publicRead: RequestRolePurpose[]
@@ -1258,6 +1270,14 @@ export function derivedFunctions(
           `invitation issue of ${object.name}`,
           "/membership"
         )
+        // Ядро провізії рівня скоупу (спека М9 §5.2) — з тим самим надлишком:
+        // чи є `principals` і чи придатний вид, тут ще невідомо.
+        add(
+          object,
+          principalProvisionFunctionName(table),
+          `principal provision of ${object.name}`,
+          "/membership"
+        )
       }
       const kind = scopeKinds.find((k) => k.name === scope)
       if (kind !== undefined && choosesMembership(kind)) {
@@ -1269,6 +1289,15 @@ export function derivedFunctions(
           { membership: true }
         )
       }
+    }
+    // Ядро провізії глобального рівня на «Користувачах» (спека М9 §5.2) — з
+    // надлишком, як ядро рівня скоупу.
+    if (isUsers(object) && KIND_REGISTRY[object.kind].commandWrites === true) {
+      add(
+        object,
+        principalProvisionFunctionName(table),
+        `principal provision of ${object.name}`
+      )
     }
   }
 
@@ -1468,6 +1497,7 @@ export function usersContractOf(
     descriptionColumn: columnOf((c) => c.logicalName === "description"),
     descriptionLength: (users.data as Catalog).descriptionLength,
     invalidColumn: columnOf((c) => c.logicalName === "invalid"),
+    kindColumn: columnOf((c) => c.logicalName === "userKind"),
   }
 }
 

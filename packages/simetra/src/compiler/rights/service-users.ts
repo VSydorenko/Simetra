@@ -1,0 +1,91 @@
+import {
+  PLATFORM_SCHEMA,
+  SERVICE_USER_KINDS,
+  quoteIdent,
+  type PhysicalSnapshot,
+} from "simetra/model"
+import { qualified, type QualifiedName, type UsersContract } from "../contracts"
+import { sqlLiteral } from "../stages/model"
+
+// Листовий модуль правил службових користувачів (спека М9 §5.2, спека прав
+// §7): один предикат на кожне правило, щоб читачі джерел, тригери ефектів і
+// функції прав не мали другої форми «службовий» чи «рівень провізії».
+
+/**
+ * Незмінний факт рівня провізії службового користувача (спека М9 §5.2): рядок
+ * пише лише `simetra.principal_provision`, грантів ролям немає.
+ */
+export const SERVICE_USERS_TABLE = {
+  schema: PLATFORM_SCHEMA,
+  name: "service_users",
+} as const satisfies QualifiedName
+
+/** Перелік службових видів для `IN (…)` — зі сталої T0, а не літералами. */
+export function serviceKindsSql(): string {
+  return SERVICE_USER_KINDS.map(sqlLiteral).join(", ")
+}
+
+/**
+ * Рівень, на якому рядок дає членство чи призначення: скоуп виду (вид і
+ * скоуп — SQL-вирази; `member` — ще й сам рядок, коли судить правило
+ * членства) чи глобальний. Джерело нескоупленого контейнера — глобальний
+ * рівень (спека прав §4.6).
+ */
+export type ServiceLevel =
+  { scopeKindId: string; scope: string; member?: string } | { global: true }
+
+export const GLOBAL_SERVICE_LEVEL: ServiceLevel = { global: true }
+
+/**
+ * Whether `user` (an SQL expression) is a service user of the Users catalog.
+ * `kinds` — an SQL `text[]` expression of the service kinds (a statement
+ * parameter of `SERVICE_USER_KINDS`, for T2); by default the kinds are
+ * literals of the same T0 constant.
+ */
+export function isServiceUserSql(
+  users: Pick<UsersContract, "table" | "keyColumn" | "kindColumn">,
+  user: string,
+  kinds?: string
+): string {
+  const key = `su.${quoteIdent(users.keyColumn)}`
+  const kind = `su.${quoteIdent(users.kindColumn)}`
+  const match =
+    kinds === undefined
+      ? `${kind} IN (${serviceKindsSql()})`
+      : `${kind} = ANY (${kinds})`
+  return `EXISTS (SELECT 1 FROM ${qualified(users.table)} su WHERE ${key} = ${user} AND ${match})`
+}
+
+/**
+ * Предикат рівня факту — один для правила членства, правила рівня глобальних
+ * «Призначень ролей» і фільтра рядків прийнятих джерел (Р-ПМ1-13): не
+ * службовий користувач `user` проходить завжди; службовий — лише з рядком
+ * факту рівня `level`. Без рядка факту (fail-closed) чи без самої таблиці
+ * факту (`factTable: false`) службовий користувач не проходить. Без
+ * «Користувачів» службових користувачів немає — предиката теж.
+ */
+export function serviceLevelFilter(
+  users: Pick<UsersContract, "table" | "keyColumn" | "kindColumn"> | undefined,
+  factTable: boolean,
+  user: string,
+  level: ServiceLevel
+): string | undefined {
+  if (users === undefined) return undefined
+  if (!factTable) return `NOT ${isServiceUserSql(users, user)}`
+  const at =
+    "global" in level
+      ? "f.scope_kind_id IS NULL"
+      : `f.scope_kind_id = ${level.scopeKindId} AND f.scope = ${level.scope}${level.member === undefined ? "" : ` AND f.member = ${level.member}`}`
+  return `NOT (${isServiceUserSql(users, user)} AND NOT EXISTS (SELECT 1 FROM ${qualified(SERVICE_USERS_TABLE)} f WHERE f.user_id = ${user} AND ${at}))`
+}
+
+/**
+ * Чи є таблиця факту в знімку — одне джерело для генераторів T1 і для T2, що
+ * судить і застосовану модель, де таблиці ще могло не бути. Таблицю дає
+ * `rightsAdminTables` з походженням `serviceUsers`.
+ */
+export function hasServiceUsersTable(
+  physical: Pick<PhysicalSnapshot, "tables">
+): boolean {
+  return physical.tables.some((table) => table.origin.part === "serviceUsers")
+}

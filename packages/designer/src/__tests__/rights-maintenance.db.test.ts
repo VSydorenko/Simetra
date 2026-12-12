@@ -431,6 +431,175 @@ describe("rights-maintenance tool over a real database", () => {
   })
 
   /**
+   * Вид користувача під режимом обслуговування, як у риштуванні ПМ1
+   * (`service-users.db.test.ts`): рядок «Користувачів» дає `signUps`, вид
+   * ставить власник, факт рівня (`fact`) пише власник так, як його пише
+   * `simetra.principal_provision`.
+   */
+  const asKind = (
+    url: string,
+    user: string,
+    kind: "machine" | "system" | "agent",
+    fact?: { org: string; member: string } | "global"
+  ) =>
+    asOwner(url, (owner) =>
+      seedUnderMaintenance(owner, async () => {
+        await owner.query(
+          "UPDATE public.users SET user_kind = $2 WHERE id = $1",
+          [user, kind]
+        )
+        if (fact === "global")
+          await owner.query(
+            "INSERT INTO simetra.service_users (user_id, kind) VALUES ($1, $2)",
+            [user, kind]
+          )
+        else if (fact !== undefined)
+          await owner.query(
+            "INSERT INTO simetra.service_users (user_id, kind, scope_kind_id, scope, member) VALUES ($1, $2, $3, $4, $5)",
+            [user, kind, orgKindId(), fact.org, fact.member]
+          )
+      })
+    )
+  const orgKindId = () => env.model.scopeKinds.find((k) => k.name === ORG)!.id
+  const SERVICE_USER = (user: string) => ({
+    code: "maintenance.service-user",
+    params: { user },
+  })
+
+  // І15: службовий S рівня скоупу — кожна дія відмовляє саме
+  // `maintenance.service-user` до запису. Режим обслуговування знімає
+  // правила членства й рівня, тож без передперевірки `tenantFullAccess`
+  // записав би S `fullAccess` у його скоупі.
+  it("tenant: a service user of the scope is service-user, nothing written", async () => {
+    const [service] = await users(1)
+    const {
+      org,
+      members: [member],
+    } = await seedOrg([{ user: service! }])
+    await asKind(env.url, service!, "machine", { org, member: member! })
+    expect(
+      refusalOf(await maintain(env.dir, env.migrator, tenant(org, service!)))
+    ).toEqual(SERVICE_USER(service!))
+    expect(await orgRows(org)).toEqual({ members: 1, assignments: 0 })
+  })
+
+  // І15 на глобальних діях: S рівня скоупу. Без передперевірки
+  // `firstGlobalAssignment` записав би службовому S глобальний `fullAccess`
+  // (правило рівня режим знімає), а відновлення — так само.
+  it("global: a service user of a scope is service-user for the first assignment and the restore", async () => {
+    await inCopy(async (url, migrator) => {
+      const [service] = await signUps(url, 1)
+      const org = randomUUID()
+      const member = randomUUID()
+      await asOwner(url, (owner) =>
+        seedUnderMaintenance(owner, async () => {
+          await owner.query(
+            "INSERT INTO public.organization (id) VALUES ($1)",
+            [org]
+          )
+          await owner.query(
+            `INSERT INTO public.org_member (id, org_id, user_id, ${MEMBER_TITLE}) VALUES ($1, $2, $3, 'seeded')`,
+            [member, org, service]
+          )
+        })
+      )
+      await asKind(url, service!, "machine", { org, member })
+      for (const request of [
+        {
+          action: "firstGlobalAssignment",
+          user: service!,
+          role: "GlobalAdmin",
+        },
+        { action: "restoreGlobalFullAccess", user: service! },
+      ] satisfies RightsMaintenanceRequest[])
+        expect(refusalOf(await maintain(env.dir, migrator, request))).toEqual(
+          SERVICE_USER(service!)
+        )
+      expect(await globalAssignments(url)).toBe(0)
+    })
+  })
+
+  // І8, Р-ПМ1-3: службовий носій `fullAccess` рівня не блокує відновлення —
+  // `holder-exists` судить не службових носіїв; він лишається носієм.
+  it("restore: a service fullAccess holder does not block, the user becomes the holder next to it", async () => {
+    await inCopy(async (url, migrator) => {
+      const [holder, service, user] = (await signUps(url, 3)) as [
+        string,
+        string,
+        string,
+      ]
+      await asOwner(url, (owner) =>
+        seedUnderMaintenance(owner, async () => {
+          for (const subject of [holder, service])
+            await owner.query(
+              "INSERT INTO public.global_role_assignments (id, subject, archetype) VALUES ($1, $2, $3)",
+              [randomUUID(), subject, GLOBAL_ADMIN_ID]
+            )
+        })
+      )
+      await asKind(url, service, "system", "global")
+      await query(url, "UPDATE public.users SET invalid = true WHERE id = $1", [
+        holder,
+      ])
+      expect(await holders(url, "global")).toEqual([service])
+      doneOf(
+        await maintain(env.dir, migrator, {
+          action: "restoreGlobalFullAccess",
+          user,
+        })
+      )
+      expect(await holders(url, "global")).toEqual([service, user].sort())
+    })
+  })
+
+  it("tenant restore: a service fullAccess holder does not block, an agent holder does", async () => {
+    const [holder, service, agent, user] = await users(4)
+    const {
+      org,
+      members: [, serviceMember],
+    } = await seedOrg([
+      { user: holder!, holder: true },
+      { user: service!, holder: true },
+    ])
+    await asKind(env.url, service!, "machine", {
+      org,
+      member: serviceMember!,
+    })
+    await query(
+      env.url,
+      "UPDATE public.users SET invalid = true WHERE id = $1",
+      [holder]
+    )
+    expect(await holders(env.url, "scope", org)).toEqual([service])
+    doneOf(
+      await maintain(
+        env.dir,
+        env.migrator,
+        tenant(org, user!, { [MEMBER_TITLE]: "Owner" })
+      )
+    )
+    expect(await holders(env.url, "scope", org)).toEqual(
+      [service!, user!].sort()
+    )
+
+    // Агент — не службовий вид: його носійство рахується
+    const { org: agentOrg } = await seedOrg([{ user: agent!, holder: true }])
+    await asKind(env.url, agent!, "agent")
+    expect(
+      refusalOf(
+        await maintain(
+          env.dir,
+          env.migrator,
+          tenant(agentOrg, user!, { [MEMBER_TITLE]: "Owner" })
+        )
+      )
+    ).toEqual({
+      code: "maintenance.holder-exists",
+      params: { level: `scope:${ORG}` },
+    })
+  })
+
+  /**
    * Дія `member` (Р-Т1-3) напряму через `runRightsMaintenance`: інструмент
    * CLI її не відкриває. Ціль позначено базою розробника; копія `inCopy`
    * налаштувань бази не успадковує — це база без ознаки.
@@ -583,6 +752,27 @@ describe("rights-maintenance tool over a real database", () => {
         )
       ).toEqual({ code: "maintenance.member-exists", params: { user } })
       expect(await orgRows(org)).toEqual({ members: 1, assignments: 0 })
+    })
+
+    // І15: без передперевірки дія записала б членство службового S в
+    // чужому скоупі — правило членства режим обслуговування знімає.
+    it("a service user of another scope is service-user, no member", async () => {
+      const [service] = await users(1)
+      const {
+        org: own,
+        members: [ownMember],
+      } = await seedOrg([{ user: service! }])
+      await asKind(env.url, service!, "machine", {
+        org: own,
+        member: ownMember!,
+      })
+      const { org } = await seedOrg()
+      expect(
+        await refused(
+          await runMember(env.migrator, member(org, service!, ["TaskViewer"]))
+        )
+      ).toEqual(SERVICE_USER(service!))
+      expect(await orgRows(org)).toEqual({ members: 0, assignments: 0 })
     })
 
     // І9: обхід запрошення — лише записи режиму від мігратора на базі розробника

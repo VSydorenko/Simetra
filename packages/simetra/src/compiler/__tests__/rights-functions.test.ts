@@ -787,6 +787,7 @@ describe("rights functions", () => {
       const expected = parse(
         mineBody(
           LIVE,
+          compiledModel.contracts.users,
           false,
           liveInputs(
             compiledModel.contracts,
@@ -986,6 +987,17 @@ describe("root create is explicit only", () => {
   })
 })
 
+/**
+ * Фільтр рівня службового користувача рядка прийнятого джерела (Р-ПМ1-13),
+ * літералом: службовий користувач `user` проходить лише з фактом рівня
+ * `level`.
+ */
+const serviceFilter = (user: string, level: string) =>
+  ` AND NOT (EXISTS (SELECT 1 FROM public.users su WHERE su.id = ${user} AND su.user_kind IN ('machine', 'system')) AND NOT EXISTS (SELECT 1 FROM simetra.service_users f WHERE f.user_id = ${user} AND ${level}))`
+const orgLevel = (scope: string) =>
+  `f.scope_kind_id = '${ORG_KIND_ID}'::uuid AND f.scope = ${scope}`
+const GLOBAL_LEVEL = "f.scope_kind_id IS NULL"
+
 describe("rights functions over adopted sources", () => {
   let model: CompiledModel
   beforeAll(async () => {
@@ -1000,7 +1012,7 @@ describe("rights functions over adopted sources", () => {
     // не довідника членства. Публічна функція читає його чи знімок.
     const branch = (active: string) =>
       tree(
-        `SELECT '${ORG_KIND_ID}'::uuid AS scope_kind_id, s.org_id AS scope, s.id AS member, false AS catalog FROM public.membership s WHERE s.user_id IS NOT NULL AND s.user_id = ${CURRENT} AND s.org_id IS NOT NULL${active}`
+        `SELECT '${ORG_KIND_ID}'::uuid AS scope_kind_id, s.org_id AS scope, s.id AS member, false AS catalog FROM public.membership s WHERE s.user_id IS NOT NULL AND s.user_id = ${CURRENT} AND s.org_id IS NOT NULL${active}${serviceFilter("s.user_id", orgLevel("s.org_id"))}`
       )
     expect(
       bodyTree(functionUnit(model, RIGHTS_FUNCTIONS.myScopesLive.name))
@@ -1047,7 +1059,7 @@ describe("rights functions over adopted sources", () => {
     expect(sourceArm(model, GLOBAL_GRANTS_SOURCE_ID)).toEqual(
       selectOf(
         tree(
-          `SELECT 'source'::text AS storage, '${GLOBAL_GRANTS_SOURCE_ID}'::uuid AS storage_id, NULL::uuid AS scope, NULL::uuid AS container, NULL::uuid AS custom_role, k.role_id AS archetype, NULL::uuid AS scope_kind_id, 'global'::text AS source_level, NULL::uuid AS source_level_id FROM public.global_grant src ${keys(GLOBAL_GRANTS_SOURCE_ID)} WHERE src.member_id = ${CURRENT}`
+          `SELECT 'source'::text AS storage, '${GLOBAL_GRANTS_SOURCE_ID}'::uuid AS storage_id, NULL::uuid AS scope, NULL::uuid AS container, NULL::uuid AS custom_role, k.role_id AS archetype, NULL::uuid AS scope_kind_id, 'global'::text AS source_level, NULL::uuid AS source_level_id FROM public.global_grant src ${keys(GLOBAL_GRANTS_SOURCE_ID)} WHERE src.member_id = ${CURRENT}${serviceFilter("src.member_id", GLOBAL_LEVEL)}`
         )
       )
     )
@@ -1066,7 +1078,7 @@ describe("rights functions over adopted sources", () => {
     expect(sourceArm(single, GRANTS_SOURCE_ID)).toEqual(
       selectOf(
         tree(
-          `SELECT 'source'::text AS storage, '${GRANTS_SOURCE_ID}'::uuid AS storage_id, NULL::uuid AS scope, src.project_id AS container, NULL::uuid AS custom_role, k.role_id AS archetype, NULL::uuid AS scope_kind_id, 'container'::text AS source_level, '${PROJECT_ID}'::uuid AS source_level_id FROM public.role_grant src ${keys(GRANTS_SOURCE_ID)} WHERE src.member_id = ${CURRENT}`
+          `SELECT 'source'::text AS storage, '${GRANTS_SOURCE_ID}'::uuid AS storage_id, NULL::uuid AS scope, src.project_id AS container, NULL::uuid AS custom_role, k.role_id AS archetype, NULL::uuid AS scope_kind_id, 'container'::text AS source_level, '${PROJECT_ID}'::uuid AS source_level_id FROM public.role_grant src ${keys(GRANTS_SOURCE_ID)} WHERE src.member_id = ${CURRENT}${serviceFilter("src.member_id", GLOBAL_LEVEL)}`
         )
       )
     )
@@ -1108,7 +1120,7 @@ describe("rights functions over adopted sources", () => {
       bodyTree(functionUnit(model, RIGHTS_FUNCTIONS.visibleUsers.name))
     ).toEqual(
       tree(
-        `SELECT ${CURRENT} WHERE ${CURRENT} IS NOT NULL UNION SELECT m.user_id FROM public.membership m JOIN simetra.rights_my_scopes() s ON s.scope_kind_id = '${ORG_KIND_ID}'::uuid AND s.scope = m.org_id WHERE m.user_id IS NOT NULL AND m.is_active IS TRUE`
+        `SELECT ${CURRENT} WHERE ${CURRENT} IS NOT NULL UNION SELECT m.user_id FROM public.membership m JOIN simetra.rights_my_scopes() s ON s.scope_kind_id = '${ORG_KIND_ID}'::uuid AND s.scope = m.org_id WHERE m.user_id IS NOT NULL AND m.is_active IS TRUE${serviceFilter("m.user_id", orgLevel("m.org_id"))}`
       )
     )
   })
@@ -1134,14 +1146,14 @@ describe("rights functions over adopted sources", () => {
       bodyTree(functionUnit(narrowed, RIGHTS_FUNCTIONS.myScopesLive.name))
     ).toEqual(
       tree(
-        `SELECT '${ORG_KIND_ID}'::uuid AS scope_kind_id, s.org_id AS scope, s.id AS member, false AS catalog FROM public.membership s WHERE s.user_id IS NOT NULL AND s.user_id = ${CURRENT} AND s.org_id IS NOT NULL AND s.is_active IS TRUE AND s.user_id IS NOT NULL AND s.is_active = TRUE`
+        `SELECT '${ORG_KIND_ID}'::uuid AS scope_kind_id, s.org_id AS scope, s.id AS member, false AS catalog FROM public.membership s WHERE s.user_id IS NOT NULL AND s.user_id = ${CURRENT} AND s.org_id IS NOT NULL AND s.is_active IS TRUE AND s.user_id IS NOT NULL AND s.is_active = TRUE${serviceFilter("s.user_id", orgLevel("s.org_id"))}`
       )
     )
     expect(
       bodyTree(functionUnit(narrowed, RIGHTS_FUNCTIONS.visibleUsers.name))
     ).toEqual(
       tree(
-        `SELECT ${CURRENT} WHERE ${CURRENT} IS NOT NULL UNION SELECT m.user_id FROM public.membership m JOIN simetra.rights_my_scopes() s ON s.scope_kind_id = '${ORG_KIND_ID}'::uuid AND s.scope = m.org_id WHERE m.user_id IS NOT NULL AND m.is_active IS TRUE AND m.user_id IS NOT NULL AND m.is_active = TRUE`
+        `SELECT ${CURRENT} WHERE ${CURRENT} IS NOT NULL UNION SELECT m.user_id FROM public.membership m JOIN simetra.rights_my_scopes() s ON s.scope_kind_id = '${ORG_KIND_ID}'::uuid AND s.scope = m.org_id WHERE m.user_id IS NOT NULL AND m.is_active IS TRUE AND m.user_id IS NOT NULL AND m.is_active = TRUE${serviceFilter("m.user_id", orgLevel("m.org_id"))}`
       )
     )
   })
@@ -1895,8 +1907,8 @@ describe("rights analysis functions", () => {
     )
     expect(candidates).toEqual(
       [
-        `SELECT s.id AS member, s.user_id AS user_id FROM public.membership s WHERE ${fn}.p_scope_kind = '${ORG_KIND_ID}'::uuid AND s.org_id = ${fn}.p_scope AND s.user_id IS NOT NULL AND s.is_active IS TRUE`,
-        `SELECT NULL::uuid AS member, src.member_id AS user_id FROM public.global_grant src WHERE ${globalRequest(fn)} AND src.member_id IS NOT NULL`,
+        `SELECT s.id AS member, s.user_id AS user_id FROM public.membership s WHERE ${fn}.p_scope_kind = '${ORG_KIND_ID}'::uuid AND s.org_id = ${fn}.p_scope AND s.user_id IS NOT NULL AND s.is_active IS TRUE${serviceFilter("s.user_id", orgLevel("s.org_id"))}`,
+        `SELECT NULL::uuid AS member, src.member_id AS user_id FROM public.global_grant src WHERE ${globalRequest(fn)} AND src.member_id IS NOT NULL${serviceFilter("src.member_id", GLOBAL_LEVEL)}`,
       ].map((sql) => selectOf(tree(sql)))
     )
   })
@@ -1927,7 +1939,7 @@ describe("rights analysis functions", () => {
     const arm = (fn: string, member: string) =>
       selectOf(
         tree(
-          `SELECT s.id AS member, s.user_id AS user_id FROM public.membership s WHERE ${fn}.p_scope_kind = '${ORG_KIND_ID}'::uuid AND s.org_id = ${fn}.p_scope${member} AND s.user_id IS NOT NULL AND s.is_active IS TRUE AND s.user_id IS NOT NULL AND s.is_active = TRUE`
+          `SELECT s.id AS member, s.user_id AS user_id FROM public.membership s WHERE ${fn}.p_scope_kind = '${ORG_KIND_ID}'::uuid AND s.org_id = ${fn}.p_scope${member} AND s.user_id IS NOT NULL AND s.is_active IS TRUE AND s.user_id IS NOT NULL AND s.is_active = TRUE${serviceFilter("s.user_id", orgLevel("s.org_id"))}`
         )
       )
     const member = F.member.name
@@ -2118,8 +2130,14 @@ describe("rights functions with an actor snapshot", () => {
           signatureUnit(compiledModel, identity),
           "rights",
           "TABLE (level text, level_id uuid, scope uuid, container uuid, object text, action text, extent text, dimension_id uuid)",
-          mineBody({ user: CURRENT_ACTOR }, false, snapshotInputs(XID), filter),
-          mineBody(LIVE, false, inputs, filter)
+          mineBody(
+            { user: CURRENT_ACTOR },
+            compiledModel.contracts.users,
+            false,
+            snapshotInputs(XID),
+            filter
+          ),
+          mineBody(LIVE, compiledModel.contracts.users, false, inputs, filter)
         )
       }
       const { granted } = executeGrantees(compiledModel)
@@ -2227,8 +2245,10 @@ describe("rights functions with an actor snapshot", () => {
       exprTree(
         `${alias}.action = ANY (ARRAY[x.a] || ARRAY(SELECT q.required FROM simetra.rights_requires() q WHERE q.object = x.o AND q.action = x.a))`
       )
-    const full = tree(mineBody(LIVE, false, inputs))
-    const paired = tree(mineBody(LIVE, false, inputs, pair))
+    const full = tree(mineBody(LIVE, model.contracts.users, false, inputs))
+    const paired = tree(
+      mineBody(LIVE, model.contracts.users, false, inputs, pair)
+    )
     // Архетип і «кожен користувач» — колонки проєкції `p`; `deny` і
     // `allow` — дельти `d`.
     for (const alias of ["p", "d"]) {
@@ -2332,12 +2352,14 @@ describe("rights functions with an actor snapshot", () => {
     expect(
       bodyText(functionUnit(model, RIGHTS_FUNCTIONS.detailOf.name))
     ).not.toMatch(filter)
-    expect(startRights("v_pending.xid")).not.toMatch(filter)
-    expect(startRights("v_pending.xid")).toBe(
+    const users = model.contracts.users
+    expect(startRights("v_pending.xid", users)).not.toMatch(filter)
+    expect(startRights("v_pending.xid", users)).toBe(
       mineBody(
         {
           user: "(SELECT h.actor FROM simetra.rights_tx_header h WHERE h.xid = v_pending.xid AND h.fact = 'rights')",
         },
+        users,
         false,
         snapshotInputs("v_pending.xid")
       )
