@@ -551,6 +551,77 @@ describe("command runtime over the engine target", () => {
         })
       })
     })
+
+    // Відповіді функції каталогу (`NULL` без рядка, `{"catalog": null}`,
+    // каталог, якого схема не розбирає) дає лише справжня база: жодна не
+    // стартує рантайм без суду (І-3).
+    it("refuses a marker without a catalog, an unparsable catalog and no marker row", async () => {
+      const mismatch = (reason: string, extra: object = {}) => ({
+        code: "command.model-mismatch",
+        reason,
+        ...extra,
+        hashes: { catalog: env.model.hash, applied: null },
+      })
+      const start = () => refusal(runtime(fromPgPool(env.direct)))
+      try {
+        await env.owner.query(
+          "UPDATE simetra.marker SET runtime_catalog = NULL"
+        )
+        expect(await start()).toEqual(mismatch("catalog-not-recorded"))
+        await env.owner.query(
+          `UPDATE simetra.marker SET runtime_catalog = '{"snapshotHash": 7}'`
+        )
+        expect(await start()).toEqual(
+          mismatch("incompatible", { section: "format" })
+        )
+        await env.owner.query("DELETE FROM simetra.marker")
+        expect(await start()).toEqual(mismatch("not-applied"))
+      } finally {
+        await seedMarker(env.owner, env.catalog)
+      }
+    })
+
+    // Без схеми платформи (`3F000`) і без функції каталогу (`42883`) — база
+    // до платформи й база до правила: окрема копія, бо схему платформи
+    // середовища файлу прибрати не можна.
+    it("refuses a database without the platform schema and without the catalog function", async () => {
+      await withCopy("", (copy, database) =>
+        withRuntimeLogin(
+          copy,
+          [PLATFORM_ROLES.command, REQUEST_ROLE],
+          async (login) => {
+            const pool = new pg.Pool({ connectionString: login })
+            const su = await superuserClient(database)
+            const start = () => refusal(runtime(fromPgPool(pool)))
+            const mismatch = (reason: string) => ({
+              code: "command.model-mismatch",
+              reason,
+              hashes: { catalog: env.model.hash, applied: null },
+            })
+            try {
+              expect(await start()).toEqual(mismatch("not-applied"))
+              const schema = quoteIdent(PLATFORM_SCHEMA)
+              await su.query(
+                `create schema ${schema} authorization ${quoteIdent(PROVIDER_OWNER_ROLES[testProvider()])}`
+              )
+              try {
+                // Без `USAGE` виклик упав би `42501`, а не на відсутній функції.
+                await su.query(
+                  `grant usage on schema ${schema} to ${quoteIdent(PLATFORM_ROLES.command)}`
+                )
+                expect(await start()).toEqual(mismatch("catalog-not-recorded"))
+              } finally {
+                await su.query(`drop schema ${schema} cascade`)
+              }
+            } finally {
+              await su.end()
+              await pool.end()
+            }
+          },
+          "cat_absent"
+        )
+      )
+    })
   })
 
   it("createCommandRuntime: a login role outside the request role is command.read-role-missing", async () => {
