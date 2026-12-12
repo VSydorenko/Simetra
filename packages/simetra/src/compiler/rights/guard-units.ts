@@ -484,7 +484,7 @@ function rightsFactRows(
 
 /**
  * Носії `fullAccess` користувача `user` (SQL-вираз) на рівні довідника:
- * сталі рівня рядка й `FROM … h WHERE` над `fullAccessHolderRows`. Одне
+ * сталі рівня рядка й `FROM … h WHERE` над `holderRows` з політикою `all`. Одне
  * джерело для факту `rights` знімка (носії актора) і для прав видавця
  * запрошення (`userCoverageRows`), тож носії обох рахує та сама форма.
  */
@@ -510,7 +510,7 @@ function userHolders(
  * саме, що кеш прав початку бере для актора, лише живе: права — тіло
  * `rights_detail_of` (живі входи `rights_mine` від цього користувача), носії
  * `fullAccess` — `userHolders`. Недійсний користувач дає нуль рядків в обох
- * частинах (дійсність судять `userOf` і `fullAccessHolderRows`), тож суд
+ * частинах (дійсність судять `userOf` і `holderRows`), тож суд
  * відмовляє.
  */
 export function userCoverageRows(
@@ -999,50 +999,6 @@ export function assignmentGrantSet(
     `  AND NOT (a.doc ->> ${sqlLiteral(column(table, DELETION, style))})::boolean`,
     `  AND (${custom} IS NULL OR (r.doc IS NOT NULL AND NOT (r.doc ->> ${sqlLiteral(column(roles, DELETION, style))})::boolean))`,
   ].join("\n")
-}
-
-/**
- * Effective `fullAccess` holders of a rights level as `SELECT scope, actor`:
- * the one source of this SQL for the guards and the maintenance tool.
- */
-export function fullAccessHolderRows(
-  catalog: RightsCatalogContract,
-  contracts: Pick<Contracts, "membership" | "membershipSources" | "users">,
-  physical: PhysicalSnapshot,
-  style: AttributeCase
-): string {
-  return holderRows(
-    "all",
-    { fullAccess: true },
-    catalog,
-    contracts,
-    physical,
-    style
-  )
-}
-
-/**
- * Effective non-service `fullAccess` holders of a rights level as
- * `SELECT scope, actor` (spec M9 §5.2): the `fullAccess` roles over
- * `nonServiceHolderRows`, the one kind filter that the deploy plan check
- * (rights spec Рх20) shares. The one source of this SQL for
- * `last-full-access` and the maintenance `holder-exists` checks;
- * `fullAccessHolderRows` itself stays a fact without exceptions.
- */
-export function nonServiceFullAccessHolderRows(
-  catalog: RightsCatalogContract,
-  contracts: Pick<Contracts, "membership" | "membershipSources" | "users">,
-  physical: PhysicalSnapshot,
-  style: AttributeCase
-): string {
-  return holderRows(
-    "nonService",
-    { fullAccess: true },
-    catalog,
-    contracts,
-    physical,
-    style
-  )
 }
 
 /**
