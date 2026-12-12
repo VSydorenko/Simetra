@@ -18,7 +18,8 @@ import {
   testRoleName,
   withRollback,
 } from "./connection"
-import { deployMembership } from "./membership.support"
+import { signUp } from "./auth"
+import { deployMembership, member, organization } from "./membership.support"
 import {
   ORG_KIND,
   TEAM_KIND,
@@ -376,6 +377,42 @@ describe("the scope pin in the tenant boundary", () => {
         both([seed.a]),
         both([]),
         both([]),
+      ])
+    })
+  })
+})
+
+describe("the closed wrapper in a project without a verbatim kind", () => {
+  // Обгортка — поіменна функція платформи для SQL застосунку (Р-F1-10), тож у
+  // проєкті з видами скоупу вона є й тоді, коли кожен вид бере множину з
+  // членства (спека прав §5.2): вид членства й невідомий id дають порожню
+  // множину, а не помилку відсутньої функції. DB-рівень — бо падіння
+  // проявилося б лише на застосуванні.
+  it("without any Role and only membership kinds: the wrapper exists and gives an empty set for the membership kind and an unknown id", async () => {
+    await withRollback(async (client) => {
+      await deployMembership(client)
+      const user = await signUp(client)
+      const org = await organization(client)
+      await member(client, org, user)
+      const sql = `SELECT ${setOf("SELECT public.org_member_member_scopes()")} AS member_scopes, ${FOREIGN_KINDS.join(", ")}`
+      const asUser = await queryAs<BoundaryOutcome>(
+        client,
+        "user",
+        claimsFor("user", user),
+        sql
+      )
+      const asCommand = await commandAs<BoundaryOutcome>(
+        client,
+        { sub: user },
+        undefined,
+        sql
+      )
+      // Множина членства не порожня: порожня обгортка — не наслідок
+      // користувача без скоупів.
+      const expected = { member_scopes: [org], org_set: [], unknown_set: [] }
+      expect([asUser, asCommand]).toEqual([
+        { rows: [expected] },
+        { rows: [expected] },
       ])
     })
   })

@@ -163,6 +163,8 @@ describe("membership", () => {
     // `PUBLIC` — дефолт Postgres, `anon` — типові привілеї схеми
     // провайдера: `REVOKE … FROM PUBLIC` їх не знімає. Сервісна роль виконує
     // функції й отримує порожній результат замість помилки доступу.
+    // Обгортка `rights_scope_set` — теж цього генератора в кожному проєкті з
+    // видами скоупу (спека прав §5.2), тож її гранти тут же.
     expect(grants.sort()).toEqual([
       "GRANT EXECUTE ON FUNCTION app.org_member_member_scopes() TO authenticated;",
       "GRANT EXECUTE ON FUNCTION app.org_member_member_scopes() TO service_role;",
@@ -170,10 +172,15 @@ describe("membership", () => {
       "GRANT EXECUTE ON FUNCTION app.org_member_my_member(uuid) TO authenticated;",
       "GRANT EXECUTE ON FUNCTION app.org_member_my_member(uuid) TO service_role;",
       `GRANT EXECUTE ON FUNCTION app.org_member_my_member(uuid) TO ${PLATFORM_ROLES.command};`,
+      "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO authenticated;",
+      "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO service_role;",
+      `GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO ${PLATFORM_ROLES.command};`,
       "REVOKE EXECUTE ON FUNCTION app.org_member_member_scopes() FROM PUBLIC;",
       "REVOKE EXECUTE ON FUNCTION app.org_member_member_scopes() FROM anon;",
       "REVOKE EXECUTE ON FUNCTION app.org_member_my_member(uuid) FROM PUBLIC;",
       "REVOKE EXECUTE ON FUNCTION app.org_member_my_member(uuid) FROM anon;",
+      "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM PUBLIC;",
+      "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM anon;",
     ])
     // REVOKE раніше за GRANT, функція — раніше за обидва, таблиця — раніше за функцію.
     const order = model.creationOrder.map((n) =>
@@ -587,8 +594,57 @@ describe("scope pin in the tenant boundary (Р-F1-3, Р-F1-4)", () => {
     expect(at("function:simetra.current_pin()")).toBeLessThan(at(VERBATIM_SET))
   })
 
-  it("has no verbatim wrapper when every scope kind takes its set from membership", async () => {
+  // SQL застосунку кличе обгортку з будь-яким id виду (Р-F1-10), тож у
+  // проєкті з видами скоупу вона є завжди: без дослівного виду — порожня
+  // множина (спека прав §5.2), а не помилка застосування.
+  it("has a closed wrapper with an empty set when every scope kind takes its set from membership", async () => {
     const model = await compileOk(files())
+    expect(model.contracts.roles).toEqual([])
+    const wrapper = model.sqlUnits.filter((u) =>
+      u.sql.includes("simetra.rights_scope_set")
+    )
+    const bySql = (a: unknown[], b: unknown[]) =>
+      String(a[0]) < String(b[0]) ? -1 : 1
+    expect(
+      wrapper.map((u) => [u.sql, u.generator, u.ownerObjectId]).sort(bySql)
+    ).toEqual(
+      [
+        [
+          [
+            "CREATE OR REPLACE FUNCTION simetra.rights_scope_set(p_scope_kind uuid)",
+            "RETURNS SETOF uuid",
+            "LANGUAGE sql STABLE SECURITY DEFINER",
+            "SET search_path = ''",
+            "AS $simetra$",
+            "SELECT NULL::uuid WHERE false",
+            "$simetra$;",
+          ].join("\n"),
+          "membership",
+          undefined,
+        ],
+        ...[
+          "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO authenticated;",
+          "GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO service_role;",
+          `GRANT EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) TO ${PLATFORM_ROLES.command};`,
+          "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM PUBLIC;",
+          "REVOKE EXECUTE ON FUNCTION simetra.rights_scope_set(uuid) FROM anon;",
+        ].map((sql) => [sql, "membership", undefined]),
+      ].sort(bySql)
+    )
+    expect(wrapper.map((u) => u.identity)).toContain(VERBATIM_SET)
+  })
+
+  // Без видів скоупу id виду немає, тож і обгортки немає: виклик у такому
+  // проєкті падає на застосуванні.
+  it("has no wrapper in a project without scope kinds", async () => {
+    const model = await compileOk({
+      "project.meta.json": project({ defaultSchema: "app" }),
+      [USERS_FILE]: catalog("Users", {
+        id: uuid(70),
+        role: "users",
+        scope: "none",
+      }),
+    })
     expect(
       model.sqlUnits.filter((u) => u.sql.includes("simetra.rights_scope_set"))
     ).toEqual([])
