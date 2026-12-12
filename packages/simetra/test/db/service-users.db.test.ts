@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
 import {
   COMMAND_SETTING,
+  channelTopic,
   PROVIDER_IDENTITY_SOURCES,
   SESSION_CLAIMS_SETTING,
   type CommandContext,
@@ -17,6 +18,7 @@ import {
   PROJECT_FILE,
   ROLE_FILE,
   SUPPORT_ID,
+  TASK_ID,
   TEAM_KIND_ID,
   adoptedSourcesDomain,
   catalog,
@@ -387,6 +389,27 @@ describe.each([
       expect(outcome.refusal).toEqual(
         principals
           ? undefined
+          : {
+              code: "42501",
+              message: "command.context",
+              detail: "unknown-action",
+            }
+      )
+    })
+
+    // Факт прив'язує рядок, а не лише вид і скоуп: S1 (факт — P1) не
+    // заповнює іншого рядка того самого тенанта й під провізією.
+    it("refuses the provision context filling a row other than the fact names", async () => {
+      const outcome = await steps("root", [
+        {
+          context: context("provisionPrincipal", MEMBER, key("X")),
+          sql: fill("S1", "X"),
+          asOwner: true,
+        },
+      ])
+      expect(outcome.refusal).toEqual(
+        principals
+          ? effect("user_id")
           : {
               code: "42501",
               message: "command.context",
@@ -950,6 +973,38 @@ describe("service users in adopted sources", () => {
       expect(await read("N", GLOBAL_ROWS, snapshot)).toBe(0)
     }
   )
+
+  // Межа тенанта дослівної функції множини (спека М9 §5.2): функція
+  // застосунку бачить рядок Membership службового S і дає йому org A, але
+  // межа бере службовому актору лише скоупи його факту. Межу без прав
+  // спостерігають оракул відправки сигналу (лише межа, без прав) і множини
+  // скоупів знімка прав клієнта; людина з тим самим рядком — контроль.
+  it("takes a service actor's tenant boundary only from its fact", async () => {
+    const send = channelTopic({
+      kind: "changes",
+      scopeKindId: ORG_KIND_ID,
+      scope: key("A"),
+      object: TASK_ID,
+    })
+    const allowed = (user: string) =>
+      read(
+        user,
+        `SELECT simetra.signal_topic_allowed('${send}', true) AS v`,
+        false
+      )
+    expect(await allowed("human")).toBe(true)
+    expect(await allowed("S")).toBe(false)
+    expect(await allowed("O")).toBe(true)
+    const orgSets = (user: string) =>
+      read(
+        user,
+        `SELECT coalesce(jsonb_agg(e -> 'scope' ORDER BY e ->> 'scope') FILTER (WHERE e ->> 'scopeKind' = '${ORG_KIND_ID}'), '[]'::jsonb) AS v FROM jsonb_array_elements(simetra.rights_client_snapshot() -> 'scopeSets') e`,
+        false
+      )
+    expect(await orgSets("human")).toEqual([key("A")])
+    expect(await orgSets("S")).toEqual([])
+    expect(await orgSets("O")).toEqual([key("A")])
+  })
 
   it("source rows filtered out give no full-access holder", async () => {
     const catalog = model!.contracts.rightsCatalogs.find(

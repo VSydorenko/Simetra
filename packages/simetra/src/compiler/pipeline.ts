@@ -678,10 +678,18 @@ export async function runStages(
     scopeKinds,
     scopeKindIdByFile,
     rights,
-    users?.objectId,
+    users,
     stage1.project.naming.attributeCase,
     new Set(
       actorSnapshot ? scopeSetFunctions.map((set) => set.scopeKindId) : []
+    ),
+    new Set(
+      hasRightsFunctions(
+        { roles, users, membershipSources: sources.membershipSources },
+        stage1.project.database.provider
+      )
+        ? scopeSetFunctions.map((set) => set.scopeKindId)
+        : []
     )
   )
 

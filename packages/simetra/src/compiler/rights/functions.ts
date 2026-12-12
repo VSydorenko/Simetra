@@ -114,6 +114,7 @@ export const RIGHTS_FUNCTIONS = {
   visibleUsers: platform("rights_visible_users"),
   scopesOf: platform("rights_scopes_of"),
   detailOf: platform("rights_detail_of"),
+  serviceScope: platform("rights_service_scope"),
   containerHeldOf: platform("rights_container_held_of"),
   membersOf: platform("rights_members_of"),
   dimensionValuesOf: platform("rights_dimension_values_of"),
@@ -535,6 +536,28 @@ export function buildRightsUnits(
         liveInputs(contracts, physical, attributeCase, of(F.detailOf))
       )
     ),
+    // Межа тенанта службового актора дослівної функції множини (спека М9
+    // §5.2, `scopeSetSelect`): той самий предикат рівня факту, що правило
+    // членства й фільтр джерел. `definer`: межу судять політики від ролі
+    // запиту, а факт рівня ролям не відкритий.
+    ...(contracts.users !== undefined && contracts.scopeSetFunctions.length > 0
+      ? [
+          definer(
+            F.serviceScope,
+            [uuid("p_scope_kind"), uuid("p_scope")],
+            "boolean",
+            `SELECT ${serviceLevelFilter(
+              contracts.users,
+              hasServiceUsersTable(physical),
+              CURRENT_USER,
+              {
+                scopeKindId: param(F.serviceScope, "p_scope_kind"),
+                scope: param(F.serviceScope, "p_scope"),
+              }
+            )!}`
+          ),
+        ]
+      : []),
     definer(
       F.any,
       [text("p_action"), text("p_object")],

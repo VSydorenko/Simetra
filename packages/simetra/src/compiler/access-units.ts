@@ -33,6 +33,7 @@ import {
   type Contracts,
   type QualifiedName,
   type RightsContract,
+  type UsersContract,
 } from "./contracts"
 import { compareStrings } from "./diagnostics"
 import {
@@ -87,13 +88,18 @@ export function accessContracts(
   scopeKinds: readonly CompiledScopeKind[],
   scopeKindIdByFile: ReadonlyMap<string, string>,
   rights: readonly RightsContract[],
-  usersObjectId: string | undefined,
+  users: Pick<UsersContract, "objectId"> | undefined,
   attributeCase: AttributeCase,
   /**
    * Види, чию дослівну функцію множини межа читає через знімок актора
    * (спека прав §7); без знімка — порожньо.
    */
-  snapshotSets: ReadonlySet<string>
+  snapshotSets: ReadonlySet<string>,
+  /**
+   * Види з дослівною функцією множини (оголошеною об'єктом) — лише коли є
+   * функції прав: умову межі службового актора дає функція прав.
+   */
+  verbatimKinds: ReadonlySet<string> = new Set()
 ): AccessContract[] {
   const byId = new Map(objects.map((o) => [o.id ?? "", o]))
   const roots = new Set(
@@ -126,12 +132,15 @@ export function accessContracts(
               setFunction: must(scopeKinds.find((k) => k.id === kindId))
                 .setFunction,
               verbatim: snapshotSets.has(kindId),
+              ...(users !== undefined && verbatimKinds.has(kindId)
+                ? { service: true as const }
+                : {}),
             }
       const { objectId } = table.origin
       const main =
         table.origin.tabularSectionId === undefined &&
         table.origin.part === undefined
-      const users = objectId === usersObjectId
+      const isUsersTable = objectId === users?.objectId
       const kind = KIND_REGISTRY[object.kind]
       const published =
         parsePublicRead((object.data as { publicRead?: PublicRead }).publicRead)
@@ -143,7 +152,7 @@ export function accessContracts(
         ? commandColumns(table, {
             attributeCase,
             main,
-            users,
+            users: isUsersTable,
             fixed: roleFixedColumns(object),
             transitions: main
               ? transitionWrittenOf(object, table, attributeCase).map(
@@ -172,7 +181,7 @@ export function accessContracts(
           root: main && roots.has(objectId),
           // Похідних таблиць «Користувачі» з RLS не мають: `identities` —
           // службова таблиця без RLS (спека системної схеми).
-          users,
+          users: isUsersTable,
           ...(withRights.has(objectId) ? { rights: { objectId } } : {}),
           ...(command === undefined ? {} : { command }),
           ...(publishedRead === undefined
@@ -406,7 +415,25 @@ export function tenantBoundary(
     row === undefined
       ? quoteIdent(scope.carrier)
       : `${row}.${quoteIdent(scope.carrier)}`
-  return `${carrier} = ANY (ARRAY(SELECT ${scopeSetCall(scope)}))`
+  return `${carrier} = ANY (ARRAY(${scopeSetSelect(scope)}))`
+}
+
+/**
+ * Запит множини скоупів межі (спека прав §5.2): функція множини виду, а
+ * службовому актору дослівної функції — лише скоупи його факту рівня
+ * (спека М9 §5.2, `simetra.rights_service_scope` над тим самим предикатом,
+ * що правило членства й фільтр джерел): дослівна функція застосунку може
+ * читати рядок прийнятої таблиці зі службовим користувачем чужого рівня.
+ * Без умови — рівно `SELECT <функція>`, тож межа інших видів не змінюється.
+ * Одне місце для політик, ядра, сховища, оракула каналу й знімка прав
+ * клієнта.
+ */
+export function scopeSetSelect(
+  scope: NonNullable<AccessContract["scope"]>
+): string {
+  return scope.service === true
+    ? `SELECT s.scope FROM ${scopeSetCall(scope)} AS s(scope) WHERE ${call(RIGHTS_FUNCTIONS.serviceScope, [uuidLiteral(scope.scopeKindId), "s.scope"])}`
+    : `SELECT ${scopeSetCall(scope)}`
 }
 
 /**
@@ -425,7 +452,7 @@ export function scopeSetCall(
 }
 
 /**
- * Множина скоупів кожного виду скоупу моделі — `scopeSetCall` його таблиць,
+ * Множина скоупів кожного виду скоупу моделі — `scopeSetSelect` його таблиць,
  * упорядковано за видом. Одне джерело для `scopeSets` знімка прав клієнта й
  * оракула каналів прав підписки: клієнт підписується на канали саме тих
  * скоупів, які бачить у знімку.
@@ -436,7 +463,7 @@ export function scopeKindSets(
   const byKind = new Map<string, string>()
   for (const contract of access) {
     if (contract.scope === undefined) continue
-    byKind.set(contract.scope.scopeKindId, scopeSetCall(contract.scope))
+    byKind.set(contract.scope.scopeKindId, scopeSetSelect(contract.scope))
   }
   return [...byKind].sort(([a], [b]) => compareStrings(a, b))
 }

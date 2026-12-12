@@ -503,11 +503,12 @@ describe("rights.invitation-issuer-dimension", () => {
 // Функції рухів `post_movements`, `unpost_movements` документа (К3, задача 2.4) — теж.
 // CHECK `user_kind` «Користувачів» зі службовими видами (ПМ1) — лише хеш моделі.
 // Правила службових користувачів (ПМ1, задача 3): таблиця факту рівня, правила
-// тригера ефектів, фільтри джерел, умова `everyUser` — теж лише хеш моделі.
+// тригера ефектів, фільтри джерел, умова `everyUser`, форма множин скоупів
+// знімка прав клієнта — теж лише хеш моделі.
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "e9cf32fa7cd0667f892e94d92cb7a3638c28610e8d1e20593ee0c3f5b8bfb547"
+    "0bbebbf16eb6d8449c9dd655efaec862e4d6757ba1582abf9a6c4827dccae4f2"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"
