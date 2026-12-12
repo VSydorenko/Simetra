@@ -10,6 +10,7 @@ import {
   HEAD_READABLE_SETTINGS,
   PINNED_SESSION_SETTINGS,
   type Project,
+  type SqlUnitClass,
 } from "simetra/model"
 import { derivedFunctions } from "../contracts"
 import { diagnostic, type Diagnostic } from "../diagnostics"
@@ -711,6 +712,42 @@ const ROUTINES: ReadonlySet<string> = new Set([
 ])
 const VIEWS: ReadonlySet<string> = new Set(["view", "materializedView"])
 
+/**
+ * Як одиниця кожного класу прикріплюється до таблиці (#725, `Index.attached`
+ * — єдиний, хто зводить одиниці SQL з таблицею): `policy` і `trigger` —
+ * оператор називає таблицю ціллю (`ON <таблиця>`; політика — лише з RLS),
+ * `columnType` — тип колонки таблиці називає одиницю; інакше — чому не
+ * прикріплюється. Повний `Record`:
+ * новий клас одиниці без рішення тут не проходить перевірки типів.
+ */
+const ATTACHMENT: Record<
+  SqlUnitClass,
+  "policy" | "trigger" | "columnType" | { none: string }
+> = {
+  policy: "policy",
+  trigger: "trigger",
+  domain: "columnType",
+  function: { none: "виконується лише викликом — ребро `Walk.call`" },
+  procedure: { none: "виконується лише `CALL` — ребро `Walk.call`" },
+  aggregate: { none: "виконується лише викликом — ребро `Walk.call`" },
+  view: { none: "читається за іменем — ребро подань `Walk.relation`" },
+  materializedView: {
+    none: "читається за іменем; запис у таблицю його не перераховує",
+  },
+  grant: { none: "привілей, а не SQL, що виконується" },
+  defaultPrivileges: { none: "привілей, а не SQL, що виконується" },
+  comment: { none: "текст опису, не виконується" },
+  extension: {
+    none: "створюється під час застосування; його функції — ребро виклику",
+  },
+  sequence: { none: "`nextval` — виклик із виразу, ребро виразів" },
+  sequenceOwnedBy: { none: "зв'язок власності, SQL не виконує" },
+  publication: { none: "логічна реплікація поза транзакцією агента" },
+  replicaIdentity: { none: "властивість реплікації, SQL не виконує" },
+  functionSettings: { none: "опції функції — частина її оболонки" },
+  movementQuery: { none: "блок запиту рухів — голова, судить суддя голів" },
+}
+
 /** Записи з ціллю `table`; некваліфікована ціль — будь-де. */
 function on<T extends { schema: string; table: string }>(
   entries: readonly T[],
@@ -763,15 +800,16 @@ class Index {
       if (into !== undefined) {
         into.set(unit.name, [...(into.get(unit.name) ?? []), unit])
       }
-      if (unit.class === "domain") this.domains.push(unit)
-      if (unit.class === "policy" || unit.class === "trigger") {
+      const attachment = ATTACHMENT[unit.class]
+      if (attachment === "columnType") this.domains.push(unit)
+      if (attachment === "policy" || attachment === "trigger") {
         for (const target of statementTargets(unit.tree as Node, "")) {
           const on = {
             unit,
             schema: target.schema,
             table: target.object ?? "",
           }
-          if (unit.class === "trigger") this.triggers.push(on)
+          if (attachment === "trigger") this.triggers.push(on)
           else
             this.policies.push({
               ...on,
