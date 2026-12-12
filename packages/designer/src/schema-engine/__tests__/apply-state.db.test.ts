@@ -614,7 +614,62 @@ const READ_CATALOG = "SELECT simetra.applied_runtime_catalog() AS applied"
 /** Каталог рантайму, як його повертає `jsonb`: без властивостей `undefined`. */
 const asJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value))
 
+/**
+ * `xmin` рядків `pg_proc` функцій межі: перевидання (`CREATE OR REPLACE`)
+ * пише новий рядок, тож змінений `xmin` — слід фази `reissue`.
+ */
+const functionVersions = (url: string): Promise<Record<string, unknown>[]> =>
+  createApplyDatabase({ readOnly: true }).transaction(
+    { url },
+    "rollback",
+    (tx) =>
+      tx.query(
+        `SELECT p.oid::regprocedure::text AS name, p.xmin::text AS version
+           FROM pg_catalog.pg_proc p
+          WHERE p.pronamespace::regnamespace::text = ANY ($1)
+          ORDER BY 1`,
+        [["app", "simetra"]]
+      )
+  )
+
 describe("the applied runtime catalog", () => {
+  // Р-Б1-4: оновлення платформи без зміни SQL і моделі (той самий хеш, нуль
+  // дій) інакше лишило б у marker каталог старої версії, і нові хости не
+  // стартували б ніколи. План без кроків переписує лише стан: перевидання
+  // функцій (фаза 12a) — лише за кроків
+  it("rewrites a catalog of another platform version with a plan without steps and without re-issue", async () => {
+    const model = await partyModel()
+    const outcome = await inAppliedTarget(async (url) => {
+      await applyModel(url, model)
+      await write(
+        url,
+        `UPDATE simetra.marker SET runtime_catalog = jsonb_set(runtime_catalog, '{platformVersion}', '"0.0.0-older"')`
+      )
+      const before = await functionVersions(url)
+      const { artifact, run } = await applyModel(url, model)
+      return {
+        artifact,
+        run,
+        before,
+        after: await functionVersions(url),
+        state: await read(url),
+        again: await planOn(url, model),
+      }
+    })
+    expect(outcome.artifact.steps).toEqual([])
+    expect(outcome.run).toMatchObject({ status: "committed" })
+    expect(outcome.run.diagnostics.map((d) => d.code)).not.toContain(
+      "apply.function-reissue-skipped"
+    )
+    expect(outcome.before.length).toBeGreaterThan(0)
+    expect(outcome.after).toEqual(outcome.before)
+    expect(outcome.state).toMatchObject({
+      status: "applied",
+      marker: { runtimeCatalog: asJson(buildRuntimeCatalog(model)) },
+    })
+    expect(outcome.again).toMatchObject({ status: "unchanged" })
+  })
+
   // База, застосована рендером до каталогу рантайму: marker без колонки, без
   // функції каталогу, хеш знімка виконує роль команд. Повторний `apply`
   // дописує колонку до функції, що її читає (Р-Б1-9: інакше `CREATE

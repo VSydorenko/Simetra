@@ -1,5 +1,6 @@
 import {
   buildRuntimeCatalog,
+  canonicalize,
   canonicalSnapshot,
   IDENTITY_TRIGGERS,
   identityParts,
@@ -1213,13 +1214,18 @@ export async function buildPlan(
   // 6. Нічого застосовувати лише тоді, коли немає ні кроків, ні нового
   // знімка, ні дрейфу. Дрейф без кроків (зміна версій) — план із нулем кроків:
   // інакше дрейф не було б як прийняти, і кожен наступний план бачив би його
-  // Без рядка епохи план не порожній: його пише крок `versions`
+  // Без рядка епохи план не порожній: його пише крок `versions`. Інший
+  // застосований каталог рантайму (оновлення платформи без зміни SQL і
+  // моделі, marker без каталогу) — теж план без кроків, що переписує стан:
+  // інакше нові хости не стартували б ніколи (спека П4 §6.3)
   if (
     actions.length === 0 &&
     fromHash === model.hash &&
     drift === null &&
     state.status === "applied" &&
-    state.rowVersionEpoch
+    state.rowVersionEpoch &&
+    canonicalize(state.marker.runtimeCatalog) ===
+      canonicalize(buildRuntimeCatalog(model))
   )
     return { status: "unchanged", diagnostics, rightsOrphans }
 
