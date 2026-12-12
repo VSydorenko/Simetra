@@ -707,7 +707,7 @@ describe("principal provision: the window between the core and the lock", () => 
       ids.B = randomUUID()
       for (const org of [ids.A, ids.B])
         await insert(client, "organization", { id: org })
-      for (const user of ["root", "narrow", "serial", "late"])
+      for (const user of ["root", "narrow", "serial", "late", "lapsed"])
         ids[user] = await signUp(client)
       for (const [member, user, archetype, org = "A"] of [
         ["root@A", "root", ORG_ADMIN_ID],
@@ -720,6 +720,9 @@ describe("principal provision: the window between the core and the lock", () => 
         ["late@B", "late", PROVISION_ADMIN_ID, "B"],
         ["pending@B", null, VIEWER_ID, "B"],
         ["at-start", null, VIEWER_ID],
+        ["lapsed@A", "lapsed", PROVISION_ADMIN_ID],
+        ["lapsed-first", null, VIEWER_ID],
+        ["lapsed-next", null, VIEWER_ID],
       ] as const) {
         ids[member] = randomUUID()
         await insert(client, MEMBER, {
@@ -883,6 +886,15 @@ describe("principal provision: the window between the core and the lock", () => 
     let outcome: unknown
     try {
       await waitForLock(observer, firstPid)
+      // Чекає саме на пакет, а не на будь-який замок
+      expect(
+        (
+          await observer.query<{ blockers: number[] }>(
+            "SELECT pg_blocking_pids($1) AS blockers",
+            [firstPid]
+          )
+        ).rows
+      ).toEqual([{ blockers: [pid] }])
       // Пониження чекає: ні призначення, ні рядка ще не змінено
       expect(await archetypeOf("serial@A")).toEqual([
         { archetype: PROVISION_ADMIN_ID },
@@ -898,6 +910,44 @@ describe("principal provision: the window between the core and the lock", () => 
     expect(outcome).toBe("revoked")
     expect(await archetypeOf("serial@A")).toEqual([{ archetype: VIEWER_ID }])
     expect(await userOf("serialised")).not.toEqual([{ user_id: null }])
+  }, 30_000)
+
+  // (д) Відоме обмеження §5.2, частина «недійсність судиться живо»: знімок
+  // прав пакета взято першим записом, але `current_user_id()` читає
+  // «Користувачів» живо й недійсному актору дає `NULL`. Тож наступна
+  // провізія пакета відмовляє вже в ядрі — `no-right` (рядок учасника під RLS
+  // читання не видно без актора), до функції провізії (`rights-context`)
+  // справа не доходить.
+  it("refuses the next provision of the batch once the actor became invalid", async () => {
+    let outcome: unknown
+    try {
+      await begin(
+        second,
+        "lapsed",
+        context("provisionPrincipal", MEMBER, ids["lapsed-first"]!)
+      )
+      await provision(second, "lapsed-first")
+      // Власник поза командою — дозволений шлях недійсності; не чекає на пакет
+      await observer.query(
+        "UPDATE public.users SET invalid = true WHERE id = $1",
+        [ids.lapsed]
+      )
+      await setLocalSetting(
+        second,
+        COMMAND_SETTING,
+        JSON.stringify(
+          context("provisionPrincipal", MEMBER, ids["lapsed-next"]!)
+        )
+      )
+      outcome = await provision(second, "lapsed-next").then(
+        () => "provisioned",
+        (error: unknown) => refusalOf(error)
+      )
+    } finally {
+      await second.query("ROLLBACK").catch(() => undefined)
+    }
+    expect(outcome).toEqual(forbidden("no-right"))
+    expect(await userOf("lapsed-next")).toEqual([{ user_id: null }])
   }, 30_000)
 
   // (г) Відоме обмеження §5.2, вікно, що лишається: пакет, чий перший запис —
