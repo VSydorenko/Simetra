@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
-import { relationReads, unitReads } from "../sql/reads"
+import { unitReads } from "../sql/reads"
 import { generatedUnit, type VerbatimUnit } from "../sql/units"
 
 let parse: SqlParser
@@ -28,13 +28,12 @@ const readsOf = (sql: string) => {
 }
 
 describe("unitReads", () => {
-  it("returns the relations of relationReads and the proc calls of the same parse", () => {
+  it("returns the relations and the proc calls of one parse", () => {
     const sql = plpgsqlFn(
       "SELECT m.id INTO v FROM public.member m WHERE public.allowed(m.id); EXECUTE 'SELECT 1 FROM public.grants'; IF public.flag() THEN RETURN; END IF;"
     )
     const unit = unitOf(sql)
     const reads = unitReads(unit, [unit], parse, plpgsql)
-    expect(reads.relations).toEqual(relationReads(unit, [unit], parse, plpgsql))
     expect(reads.relations).toEqual([
       { schema: "public", name: "member" },
       { schema: "public", name: "grants" },
