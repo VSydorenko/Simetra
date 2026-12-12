@@ -1,26 +1,8 @@
 import { randomUUID } from "node:crypto"
 import pg from "pg"
-import { compile } from "simetra/compiler"
 import { SESSION_CLAIMS_SETTING, type ApiRolePurpose } from "simetra/model"
 import { describe, expect, it } from "vitest"
-import {
-  grant,
-  objects,
-  role,
-  systemCatalog,
-} from "../../src/compiler/__tests__/fixtures/rights"
-import {
-  SCOPE_FUNCTIONS_FILE,
-  attribute,
-  catalog,
-  expectClean,
-  metaFiles,
-  project,
-  uuid,
-} from "../../src/compiler/__tests__/helpers"
-import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { CURRENT_PIN } from "../../src/compiler/platform/names"
-import { signUp } from "./auth"
 import {
   asRole,
   claimsFor,
@@ -30,9 +12,14 @@ import {
   setLocalSetting,
   withRollback,
 } from "./connection"
-import { deployMembership, member, organization } from "./membership.support"
-import { testProvider } from "./profile"
-import { assignmentRow, deploy, insert } from "./rights-seed"
+import { deployMembership } from "./membership.support"
+import {
+  TEAM_KIND,
+  deployPinDomain,
+  setOf,
+  withPin,
+  type PinSeed,
+} from "./scope-pin.support"
 
 /**
  * Закріплення скоупу (Р-F1-2, П4-F §5.1): читач `simetra.current_pin()` на
@@ -92,9 +79,6 @@ async function readAs(
   }
 }
 
-const withPin = (claims: Record<string, unknown>, value: unknown) =>
-  value === undefined ? claims : { ...claims, pin: value }
-
 describe("the scope pin reader", () => {
   it("reads the pin of the claims under every session role, fail-closed on a bad value, NULL without claims", async () => {
     await withRollback(async (client) => {
@@ -153,188 +137,6 @@ describe("the scope pin reader", () => {
 })
 
 // --- Межа тенанта: членство й дослівний вид (Р-F1-3, Р-F1-4) -----------------
-
-const ORG_KIND = uuid(80)
-const TEAM_KIND = uuid(90)
-const READER_ID = uuid(94)
-
-/**
- * Рівень прав фікстури межі: `none` — без жодної `Role` (функцій прав немає,
- * обгортку дослівного виду дає генератор членства); `role` — роль кожного
- * користувача без довідників прав (функції прав є, знімка немає);
- * `snapshot` — глобальні довідники прав і глобальна роль читання коренів, тож
- * є знімок актора, обгортка — диспетчер, а рядки читаються.
- */
-type PinRights = "none" | "role" | "snapshot"
-
-/**
- * Вид `org` з функцією членства й вид `team` з дослівною функцією над
- * `TeamSeat`. Роль читання коренів — глобальна: глобальний рівень поза
- * закріпленням (Р-F1-7), тож рядки скоуплених довідників обмежує лише межа
- * тенанта, і право її не маскує.
- */
-function pinDomain(rights: PinRights): Map<string, string> {
-  const users = { kind: "Catalog", name: "Users" }
-  const files = metaFiles({
-    "project.meta.json": project({
-      database: { provider: testProvider() },
-      scopeKinds: [
-        {
-          id: ORG_KIND,
-          name: "org",
-          physicalName: "org_id",
-          root: { object: { kind: "Catalog", name: "Organization" } },
-          setFunction: "membership",
-        },
-        {
-          id: TEAM_KIND,
-          name: "team",
-          physicalName: "team_id",
-          root: { object: { kind: "Catalog", name: "Team" } },
-          setFunction: { schema: "public", name: "team_ids" },
-        },
-      ],
-    }),
-    "catalogs/Organization/Organization.meta.json": catalog("Organization", {
-      scope: "org",
-    }),
-    "catalogs/Team/Team.meta.json": catalog("Team", { scope: "team" }),
-    "catalogs/Users/Users.meta.json": catalog("Users", {
-      role: "users",
-      scope: "none",
-    }),
-    "catalogs/OrgMember/OrgMember.meta.json": catalog("OrgMember", {
-      scope: "org",
-      membership: { user: "user" },
-      attributes: [
-        attribute("user", { physicalName: "user_id", type: "Ref", ref: users }),
-      ],
-    }),
-    "catalogs/TeamSeat/TeamSeat.meta.json": catalog("TeamSeat", {
-      scope: "none",
-      ownership: ["user"],
-      attributes: [
-        attribute("user", { physicalName: "user_id", type: "Ref", ref: users }),
-        attribute("team", { physicalName: "team", type: "UUID" }),
-      ],
-    }),
-    ...(rights === "role"
-      ? {
-          "roles/SeatReader/SeatReader.meta.json": role(
-            uuid(91),
-            "SeatReader",
-            "everyUser",
-            {
-              grants: [
-                grant(objects(["Catalog", "TeamSeat"]), ["read"], "own"),
-              ],
-            }
-          ),
-        }
-      : {}),
-    ...(rights === "snapshot"
-      ? {
-          "catalogs/OrgRoles/OrgRoles.meta.json": systemCatalog(
-            uuid(92),
-            "OrgRoles",
-            "org_roles",
-            "rightsRoles",
-            "org"
-          ),
-          "catalogs/OrgRoleAssignments/OrgRoleAssignments.meta.json":
-            systemCatalog(
-              uuid(93),
-              "OrgRoleAssignments",
-              "org_role_assignments",
-              "roleAssignments",
-              "org"
-            ),
-          "roles/OrgReader/OrgReader.meta.json": role(
-            READER_ID,
-            "OrgReader",
-            { scopeKind: "org" },
-            {
-              grants: [
-                grant(objects(["Catalog", "Organization"]), ["read"], "any"),
-              ],
-            }
-          ),
-        }
-      : {}),
-  })
-  files.set(
-    SCOPE_FUNCTIONS_FILE,
-    `CREATE FUNCTION public.team_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT s.team FROM public.team_seat s WHERE s.user_id = (SELECT simetra.current_user_id()) $$;`
-  )
-  return files
-}
-
-/** Ключі засіву фікстури межі. */
-interface PinSeed {
-  user: string
-  a: string
-  b: string
-  memberA: string
-  memberB: string
-  teamA: string
-  teamB: string
-}
-
-/**
- * Користувач — учасник `org` A і B та місця в командах TA і TB; скоупу C
- * (закріплення без членства) у базі немає.
- */
-async function deployPinDomain(
-  client: pg.Client,
-  rights: PinRights
-): Promise<PinSeed> {
-  const result = await compile(pinDomain(rights))
-  expectClean(result, { allow: ["rights.scope-kind-unread"] })
-  const model = result.model!
-  expect(model.contracts.roles.length > 0).toBe(rights !== "none")
-  expect(model.contracts.rightsCatalogs.length > 0).toBe(rights === "snapshot")
-  await deploy(client, model)
-  const user = await signUp(client)
-  const a = await organization(client)
-  const b = await organization(client)
-  const team = async () => {
-    const id = randomUUID()
-    await client.query(
-      "INSERT INTO public.team (id, description) VALUES ($1, 'Team')",
-      [id]
-    )
-    await client.query(
-      "INSERT INTO public.team_seat (id, description, user_id, team) VALUES (gen_random_uuid(), 'Seat', $1, $2)",
-      [user, id]
-    )
-    return id
-  }
-  const seed = {
-    user,
-    a,
-    b,
-    memberA: await member(client, a, user),
-    memberB: await member(client, b, user),
-    teamA: await team(),
-    teamB: await team(),
-  }
-  // Роль читання коренів `org` в A і B: права рівня скоупу ще не закріплені
-  // (задача 3), тож рядки коренів звужує лише межа тенанта.
-  if (rights === "snapshot")
-    for (const [org, holder] of [
-      [a, seed.memberA],
-      [b, seed.memberB],
-    ] as const)
-      await insert(client, "org_role_assignments", {
-        org_id: org,
-        ...assignmentRow(holder, { archetype: READER_ID }),
-      })
-  return seed
-}
-
-/** Множина — текстом у порядку байтів, як `sort()` JS. */
-const setOf = (query: string) =>
-  `ARRAY(SELECT x::text FROM (${query}) AS q(x) ORDER BY x::text COLLATE "C")`
 
 /**
  * Власні виходи джерел межі (И-F1-2) і межа як єдина умова RLS: рядки
