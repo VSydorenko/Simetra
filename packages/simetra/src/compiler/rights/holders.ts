@@ -17,7 +17,7 @@ import {
 } from "../contracts"
 import { sqlLiteral } from "../stages/model"
 import { standardColumn } from "../standard-column"
-import { sourceConditions } from "./functions"
+import { RIGHTS_FUNCTIONS, sourceConditions } from "./functions"
 import {
   hasServiceUsersTable,
   isServiceUserSql,
@@ -73,16 +73,95 @@ function sourceFilter(
 }
 
 /**
- * Return direct, active holder candidates so callers can apply their own role
- * set; `container` adds the assignment's container column for a per-container
- * count.
+ * Holder kind policies (rights spec §7): which user kinds a count of holders
+ * leaves out, as a predicate on the holder's actor. A closed table — every
+ * caller of `holderRows` names its policy, there is no default.
  */
-export function effectiveHolderRows(
-  catalog: { level: RightsLevelKey; assignments: { table: QualifiedName } },
+const HOLDER_POLICIES = {
+  all: undefined,
+  nonService: isServiceUserSql,
+} as const satisfies Record<
+  string,
+  | ((users: Parameters<typeof isServiceUserSql>[0], actor: string) => string)
+  | undefined
+>
+
+export type HolderPolicy = keyof typeof HOLDER_POLICIES
+
+/**
+ * The slice of `holderRows`: `fullAccess` keeps holders of a `fullAccess`
+ * role of the level as `SELECT scope, actor`; `container` adds the
+ * assignment's container column for a per-container count. Without either —
+ * `SELECT scope, actor, archetype`, so that the caller applies its own role
+ * set.
+ */
+export type HolderSlice =
+  | { fullAccess: true; container?: never }
+  | { fullAccess?: never; container?: boolean }
+
+type HolderCatalog = {
+  level: RightsLevelKey
+  assignments: { table: QualifiedName }
+}
+
+/**
+ * Direct, active holders of a rights level (rights spec §7) under the kind
+ * policy `policy` — the one builder of holder rows for the guards, the
+ * snapshot, the deploy plan and the maintenance tool.
+ */
+export function holderRows(
+  policy: HolderPolicy,
+  slice: HolderSlice,
+  catalog: HolderCatalog,
+  contracts: HolderContracts,
+  physical: Pick<PhysicalSnapshot, "tables">,
+  attributeCase: AttributeCase
+): string {
+  const container = slice.container === true
+  const base = directHolderRows(
+    catalog,
+    contracts,
+    physical,
+    attributeCase,
+    container
+  )
+  const excluded = HOLDER_POLICIES[policy]
+  const { users } = contracts
+  // Колонка виду — зі знімка, а не з контракту: T2 судить і застосовану
+  // модель, контракт якої колонки виду не несе.
+  const rows =
+    excluded === undefined || users === undefined
+      ? base
+      : `SELECT h.scope, h.actor, h.archetype${container ? ", h.container" : ""} FROM (${base}) h WHERE NOT ${excluded(
+          {
+            table: users.table,
+            keyColumn: users.keyColumn,
+            kindColumn: standardColumn(
+              tableOf(physical, users.table),
+              USER_PLATFORM_COLUMNS.userKind,
+              attributeCase
+            ).name,
+          },
+          "h.actor"
+        )}`
+  return slice.fullAccess === true ? fullAccessOf(catalog, rows) : rows
+}
+
+/**
+ * Holder candidates `rows` (`SELECT scope, actor, archetype`) whose archetype
+ * is a `fullAccess` role of the level, as `SELECT scope, actor`.
+ */
+function fullAccessOf(catalog: HolderCatalog, rows: string): string {
+  return `SELECT h.scope, h.actor FROM (${rows}) h JOIN ${qualified(RIGHTS_FUNCTIONS.fullAccessRoles)}() f ON f.role_id = h.archetype AND f.storage_id IS NOT DISTINCT FROM ${catalog.level.level === "scope" ? `${sqlLiteral(catalog.level.scopeKindId)}::uuid` : "NULL::uuid"}`
+}
+
+/** Прямі активні кандидати в носії всіх видів — основа кожної політики. */
+function directHolderRows(
+  catalog: HolderCatalog,
   contracts: HolderContracts,
   physical: Pick<PhysicalSnapshot, "tables">,
   attributeCase: AttributeCase,
-  options: { container?: boolean } = {}
+  container: boolean
 ): string {
   const table = tableOf(physical, catalog.assignments.table)
   const q = quoteIdent
@@ -108,7 +187,7 @@ export function effectiveHolderRows(
     member === undefined &&
     source === undefined
   ) {
-    return `SELECT NULL::uuid AS scope, NULL::uuid AS actor, NULL::uuid AS archetype${options.container === true ? ", NULL::uuid AS container" : ""} WHERE false`
+    return `SELECT NULL::uuid AS scope, NULL::uuid AS actor, NULL::uuid AS archetype${container ? ", NULL::uuid AS container" : ""} WHERE false`
   }
   const actor =
     member !== undefined
@@ -132,39 +211,11 @@ export function effectiveHolderRows(
       ? ""
       : `JOIN ${qualified(contracts.users.table)} u ON u.${q(contracts.users.keyColumn)} = ${actor} AND NOT u.${q(contracts.users.invalidColumn)}`
   return [
-    `SELECT ${scope === undefined ? `${sqlLiteral(ZERO_UUID)}::uuid` : `a.${q(scope)}`} AS scope, ${actor} AS actor, ${a(R.archetype)} AS archetype${options.container === true ? `, ${a(R.container)} AS container` : ""} FROM ${qualified(catalog.assignments.table)} a`,
+    `SELECT ${scope === undefined ? `${sqlLiteral(ZERO_UUID)}::uuid` : `a.${q(scope)}`} AS scope, ${actor} AS actor, ${a(R.archetype)} AS archetype${container ? `, ${a(R.container)} AS container` : ""} FROM ${qualified(catalog.assignments.table)} a`,
     join,
     valid,
     `WHERE ${a(R.customRole)} IS NULL AND NOT ${a(deletionMarkColumn())} AND ${actor} IS NOT NULL`,
   ]
     .filter(Boolean)
     .join("\n")
-}
-
-/**
- * Effective non-service holder candidates of a rights level as
- * `SELECT scope, actor, archetype` (spec M9 §5.2, Р-ПМ1-3):
- * `effectiveHolderRows` without holders of a service user kind; an agent
- * counts. The one kind filter for every count of `fullAccess` holders —
- * `last-full-access`, both maintenance `holder-exists` checks and the deploy
- * plan check (rights spec Рх20); the archetype stays so that each caller
- * applies its own role set.
- */
-export function nonServiceHolderRows(
-  catalog: { level: RightsLevelKey; assignments: { table: QualifiedName } },
-  contracts: HolderContracts,
-  physical: Pick<PhysicalSnapshot, "tables">,
-  attributeCase: AttributeCase
-): string {
-  const rows = effectiveHolderRows(catalog, contracts, physical, attributeCase)
-  const { users } = contracts
-  if (users === undefined) return rows
-  // Колонка виду — зі знімка, а не з контракту: T2 судить і застосовану
-  // модель, контракт якої колонки виду не несе.
-  const kindColumn = standardColumn(
-    tableOf(physical, users.table),
-    USER_PLATFORM_COLUMNS.userKind,
-    attributeCase
-  ).name
-  return `SELECT h.scope, h.actor, h.archetype FROM (${rows}) h WHERE NOT ${isServiceUserSql({ table: users.table, keyColumn: users.keyColumn, kindColumn }, "h.actor")}`
 }

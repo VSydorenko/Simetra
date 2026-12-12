@@ -171,7 +171,11 @@ export { kindKeyColumns, type KindKey } from "./stages/model"
 export { roleTableJoin, sourceConditions } from "./rights/functions"
 export { rightsDomainRows } from "./rights/functions"
 export { rightsGuardNames } from "./rights/guard-names"
-export { effectiveHolderRows, nonServiceHolderRows } from "./rights/holders"
+export {
+  holderRows,
+  type HolderPolicy,
+  type HolderSlice,
+} from "./rights/holders"
 export {
   fullAccessHolderRows,
   nonServiceFullAccessHolderRows,

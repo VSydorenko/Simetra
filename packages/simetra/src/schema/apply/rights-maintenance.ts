@@ -14,11 +14,10 @@ import {
 } from "simetra/model"
 import {
   buildRuntimeCatalog,
-  effectiveHolderRows,
+  holderRows,
   isServiceUserSql,
   mainTableOf,
   memberCheckFunctionName,
-  nonServiceFullAccessHolderRows,
   qualified,
   sourceConditions,
   standardColumn,
@@ -436,7 +435,9 @@ async function maintain(
   const level = levelName(model, p.catalog)
   // Не службові носії (Р-ПМ1-3): службовий носій рівня не рятує, тож і
   // відновлення не блокує; той самий предикат судить і дієвість записаного
-  const holders = nonServiceFullAccessHolderRows(
+  const holders = holderRows(
+    "nonService",
+    { fullAccess: true },
     p.catalog,
     contracts,
     model.physical,
@@ -566,7 +567,7 @@ async function maintain(
     request.action === "firstGlobalAssignment"
       ? await found(
           tx,
-          `SELECT 1 AS effective FROM (${effectiveHolderRows(p.catalog, contracts, model.physical, style)}) h WHERE h.actor = $1 AND h.archetype = $2 LIMIT 1`,
+          `SELECT 1 AS effective FROM (${holderRows("all", {}, p.catalog, contracts, model.physical, style)}) h WHERE h.actor = $1 AND h.archetype = $2 LIMIT 1`,
           [p.user, p.roles[0]!.roleId]
         )
       : p.scope === undefined
