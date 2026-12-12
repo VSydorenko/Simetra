@@ -93,7 +93,6 @@ export function walk(
  */
 export function blocks(
   statement: unknown,
-  ctes: ReadonlyMap<string, Node>,
   resolve: (range: Node) => string | undefined,
   columnsOf: ColumnsOf
 ): Block[] {
@@ -102,15 +101,17 @@ export function blocks(
     value: unknown,
     key: string,
     outer: Block[],
-    renamed: boolean
+    renamed: boolean,
+    visible: ReadonlyMap<string, Node>
   ): void => {
     if (Array.isArray(value)) {
-      for (const v of value) visit(v, key, outer, renamed)
+      for (const v of value) visit(v, key, outer, renamed, visible)
       return
     }
     if (typeof value !== "object" || value === null) return
     const node = value as Node
     let next = outer
+    const ctes = withScope(node, visible)
     // Перелік колонок CTE при визначенні перейменовує вихід її блоків.
     const inner =
       renamed || (key === "CommonTableExpr" && node.aliascolnames !== undefined)
@@ -137,10 +138,36 @@ export function blocks(
       add(node.fromClause, node.whereClause, undefined)
     else if (key === "DeleteStmt")
       add(node.usingClause, node.whereClause, undefined)
-    for (const [k, child] of Object.entries(node)) visit(child, k, next, inner)
+    for (const [k, child] of Object.entries(node))
+      visit(child, k, next, inner, ctes)
   }
-  visit(statement, "", [], false)
+  visit(statement, "", [], false, new Map())
   return out
+}
+
+/**
+ * CTE, видимі під вузлом: його `WITH` поверх охопних — найближче
+ * визначення затіняє дальнє, як у Postgres. Перелік колонок CTE
+ * перейменовує вихід: така CTE не множина учасників (порожнє тіло).
+ */
+function withScope(
+  node: Node,
+  visible: ReadonlyMap<string, Node>
+): ReadonlyMap<string, Node> {
+  const clause = node.withClause as Node | undefined
+  const list = (clause?.ctes ??
+    (clause?.WithClause as Node | undefined)?.ctes) as Node[] | undefined
+  if (list === undefined) return visible
+  const scope = new Map(visible)
+  for (const entry of list) {
+    const cte = entry.CommonTableExpr as Node | undefined
+    if (cte === undefined) continue
+    scope.set(
+      cte.ctename as string,
+      cte.aliascolnames === undefined ? (cte.ctequery as Node) : {}
+    )
+  }
+  return scope
 }
 
 export function block(

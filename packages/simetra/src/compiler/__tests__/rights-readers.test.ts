@@ -643,19 +643,37 @@ describe("rights readers: general refusals", () => {
     ).toEqual([`${ROW}=unjudged`])
   })
 
-  it.each<[string, string, string]>([
+  it.each<[string, string, string, number]>([
     [
       "a column alias list on a table",
       "SELECT a.id FROM public.org_role_assignments AS a(x, subject) JOIN simetra.rights_my_scopes_live() s ON s.member = a.subject",
       "SELECT a.id FROM public.org_role_assignments a JOIN simetra.rights_my_scopes_live() s ON s.member = a.subject",
+      1,
     ],
     [
       "a column alias list on a join",
       "SELECT j.id FROM (public.org_role_assignments a JOIN simetra.rights_my_scopes_live() s ON s.member = a.subject) AS j(x, id)",
       "SELECT a.id FROM (public.org_role_assignments a JOIN simetra.rights_my_scopes_live() s ON s.member = a.subject)",
+      1,
     ],
-  ])("judges nothing under %s", (_, red, green) => {
-    expect(probe("adopted", red)).toEqual([`${ROW}=unjudged`])
+    [
+      "a subselect with swapped column aliases",
+      "SELECT r.id FROM (SELECT a.subject, a.id FROM public.org_role_assignments a) AS r(id, subject) JOIN simetra.rights_my_scopes_live() s ON s.member = r.subject",
+      "SELECT a.id FROM public.org_role_assignments a JOIN simetra.rights_my_scopes_live() s ON s.member = a.subject",
+      1,
+    ],
+    [
+      // Найближчий `WITH` затіняє дальній: внутрішня CTE з тим самим ім'ям —
+      // не множина учасників, хоч зовнішня нею є.
+      "an inner CTE shadowing an outer member set",
+      "WITH my AS (SELECT s.member FROM simetra.rights_my_scopes_live() s) SELECT x.id FROM (WITH my AS (SELECT a.id AS member FROM public.org_role_assignments a) SELECT b.id FROM public.org_role_assignments b JOIN my m ON m.member = b.subject) x",
+      "WITH my AS (SELECT s.member FROM simetra.rights_my_scopes_live() s) SELECT x.id FROM (SELECT b.id FROM public.org_role_assignments b JOIN my m ON m.member = b.subject) x",
+      2,
+    ],
+  ])("judges nothing under %s", (_, red, green, reads) => {
+    expect(probe("adopted", red)).toEqual(
+      Array<string>(reads).fill(`${ROW}=unjudged`)
+    )
     expect(probe("adopted", green)).toEqual([`${ROW}=memberJoin`])
   })
 })

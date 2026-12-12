@@ -21,7 +21,6 @@ import {
   conjunctsFor,
   notArg,
   qualifiedName,
-  walk,
   type Block,
   type ColumnsOf,
   type Item,
@@ -432,22 +431,12 @@ function writeRuleTables(
 
 /** Відношення домену в кожному блоці оператора з їхнім судом. */
 function judgeStatement(statement: unknown, scope: Scope): ObservedRelation[] {
-  const ctes = new Map<string, Node>()
-  walk(statement, (node, key) => {
-    if (key !== "CommonTableExpr") return
-    // Перелік колонок CTE перейменовує вихід: така CTE не множина
-    // учасників, тож її тіло для суду (iii) порожнє.
-    ctes.set(
-      node.ctename as string,
-      node.aliascolnames === undefined ? (node.ctequery as Node) : {}
-    )
-  })
   const resolve = (range: Node): string | undefined =>
     range.schemaname === undefined
       ? scope.transitions.get(range.relname as string)
       : undefined
   const out: ObservedRelation[] = []
-  for (const block of blocks(statement, ctes, resolve, scope.columnsOf)) {
+  for (const block of blocks(statement, resolve, scope.columnsOf)) {
     for (const call of block.targetCalls)
       if (scope.boundary.has(call)) out.push({ name: call })
     const refused = block.renamed
