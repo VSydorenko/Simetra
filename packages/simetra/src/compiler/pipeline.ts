@@ -120,7 +120,7 @@ import {
   subscriptionTriggerConflicts,
 } from "./subscription-units"
 import { buildMembershipFunctions, membershipsOf } from "./membership-functions"
-import { buildPlatformUnits } from "./platform/units"
+import { buildPlatformUnits, hasPinReader } from "./platform/units"
 import {
   checkSqlModules,
   closedModuleOwners,
@@ -772,6 +772,7 @@ export async function runStages(
     assignmentSources: sources.assignmentSources,
     users,
     scopeSetFunctions,
+    pinReader: hasPinReader(stage1.project),
   }
   const kindLabels = new Map(
     stage1.objects.flatMap((object) => {

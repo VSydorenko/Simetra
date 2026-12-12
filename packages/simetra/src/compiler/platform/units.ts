@@ -129,10 +129,9 @@ export function buildPlatformUnits(
   // Читач закріплення — лише з видами скоупу (Р-F1-2), але незалежно від
   // «Користувачів» і функції сесії: обгортка дослівного виду кличе його й у
   // проєкті без них.
-  const pin =
-    input.project.scopeKinds.length > 0
-      ? currentPinUnits(input.project.name, provider, parse)
-      : []
+  const pin = hasPinReader(input.project)
+    ? currentPinUnits(input.project.name, provider, parse)
+    : []
   if (users === undefined) {
     const subject = hasSessionUser(input.contracts, provider)
       ? subjectUserUnits(input.project.name, provider, parse, source)
@@ -219,6 +218,14 @@ function subjectUserUnits(
       provider
     ).map(unit),
   ].sort((a, b) => compareStrings(a.identity, b.identity))
+}
+
+/**
+ * Чи генерується читач закріплення (Р-F1-2): лише в проєкті з видами скоупу.
+ * Одна умова для читача й для тих, хто його кличе поза тілами членства.
+ */
+export function hasPinReader(project: Pick<Project, "scopeKinds">): boolean {
+  return project.scopeKinds.length > 0
 }
 
 /**

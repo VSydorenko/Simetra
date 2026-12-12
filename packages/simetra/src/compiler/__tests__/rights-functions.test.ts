@@ -1799,7 +1799,8 @@ const globalRequest = (fn: string) =>
 
 /**
  * Гейт аналізу (спека прав §5.1) фікстури прав: `administerRights` на довіднику призначень
- * рівня запиту — глобальному чи `org`.
+ * рівня запиту — глобальному чи `org`. Глобальна рука — лише без закріплення
+ * (Р-F1-7): фікстура має вид `org`, тож читач закріплення є.
  */
 function gate(fn: string, levels: ("global" | "org")[]): string {
   const arms = levels.map((level) => {
@@ -1807,7 +1808,7 @@ function gate(fn: string, levels: ("global" | "org")[]): string {
       level === "global" ? "global_role_assignments" : "org_role_assignments"
     const where =
       level === "global"
-        ? `${globalRequest(fn)} AND g.level = 'global'`
+        ? `${globalRequest(fn)} AND (SELECT simetra.current_pin()) IS NULL AND g.level = 'global'`
         : `${fn}.p_scope_kind = '${ORG_KIND_ID}'::uuid AND g.level = 'scope' AND g.level_id = '${ORG_KIND_ID}'::uuid AND g.scope = ${fn}.p_scope`
     return `EXISTS (SELECT 1 FROM simetra.rights_mine('administerRights', '${label}') g WHERE g.action = 'administerRights' AND g.object = '${label}' AND ${where})`
   })
@@ -1906,6 +1907,26 @@ describe("rights analysis functions", () => {
     expect(tableColumns(functionUnit(model, fn)).map(([c]) => c)).toEqual(
       columns.split(", ")
     )
+  })
+
+  it("the analysis gate calls the pin reader only in a project with scope kinds (Р-F1-7)", async () => {
+    // Без видів скоупу читача закріплення немає (Р-F1-2): гейт з посиланням
+    // на нього не створився б, а SQL такого проєкту — той самий, що на `main`.
+    const single = await compiled(singleTenantRights())
+    expect(single.sqlUnits.some((u) => u.sql.includes("current_pin"))).toBe(
+      false
+    )
+    const fn = F.member.name
+    expect(
+      functionUnit(single, fn).sql.includes(
+        `${fn}.p_scope = '${ZERO}'::uuid AND g.level = 'global'`
+      )
+    ).toBe(true)
+    expect(
+      functionUnit(model, fn).sql.includes(
+        "(SELECT simetra.current_pin()) IS NULL AND g.level = 'global'"
+      )
+    ).toBe(true)
   })
 
   it("a level covered only by an adopted source has no analysis gate", async () => {

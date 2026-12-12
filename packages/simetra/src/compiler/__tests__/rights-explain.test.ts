@@ -230,6 +230,8 @@ function withPublishedTask(domain: CompiledModel): CompiledModel {
     {
       ...domain.contracts,
       scopeSetFunctions: [],
+      // policyDomain має вид `org`, тож читач закріплення є, як у компіляції.
+      pinReader: true,
       access: domain.contracts.access.map((a) =>
         a.table.name === "task"
           ? { ...a, published: { column: "published", mark: "deletion_mark" } }
@@ -353,9 +355,10 @@ const member = (set: string, column: string) =>
  * Гейт аналізу запиту (вид, скоуп): пара `administerRights` на кожному
  * довіднику призначень домену — глобальному й `org`.
  */
+// Глобальна рука — лише без закріплення (Р-F1-7): фікстура має вид `org`.
 const gate = (kind: string, scope: string) =>
   [
-    `(EXISTS (SELECT 1 FROM simetra.rights_mine('administerRights', 'global_role_assignments') g WHERE g.action = 'administerRights' AND g.object = 'global_role_assignments' AND ${kind} = '${ZERO}'::uuid AND ${scope} = '${ZERO}'::uuid AND g.level = 'global')`,
+    `(EXISTS (SELECT 1 FROM simetra.rights_mine('administerRights', 'global_role_assignments') g WHERE g.action = 'administerRights' AND g.object = 'global_role_assignments' AND ${kind} = '${ZERO}'::uuid AND ${scope} = '${ZERO}'::uuid AND (SELECT simetra.current_pin()) IS NULL AND g.level = 'global')`,
     `EXISTS (SELECT 1 FROM simetra.rights_mine('administerRights', 'org_role_assignments') g WHERE g.action = 'administerRights' AND g.object = 'org_role_assignments' AND ${kind} = '${ORG_KIND_ID}'::uuid AND g.level = 'scope' AND g.level_id = '${ORG_KIND_ID}'::uuid AND g.scope = ${scope}))`,
   ].join(" OR ")
 
@@ -429,6 +432,7 @@ describe("rights_explain", () => {
       {
         ...domain.contracts,
         scopeSetFunctions: [],
+        pinReader: true,
         rights: domain.contracts.rights.filter((c) => c !== bulletin),
         access: domain.contracts.access.map((a) =>
           a.objectId === bulletin.objectId ? { ...a, rights: undefined } : a
@@ -691,15 +695,17 @@ describe("rights_explain", () => {
   })
 
   it("a verbatim scope set function is known only for the current user", async () => {
+    // Р-F1-3: для себе — закрита обгортка межі RLS, а не функція проєкту
+    // напряму: та несе закріплення, функція проєкту — ні.
     const adopted = compiled(await compile(adoptedSourcesDomain()))
-    const set = adopted.contracts.access.find((a) => a.table.name === "task")!
-      .scope!.setFunction
+    const kind = adopted.contracts.access.find((a) => a.table.name === "task")!
+      .scope!.scopeKindId
     expect(
       rowNamed(rowsOf(branchOf(adopted, "task")!), "task_scope_read")
         .carrierMatch
     ).toEqual(
       exprTree(
-        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${member(`${set.schema}.${set.name}()`, "org_id")} ELSE NULL END`
+        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${member(`simetra.rights_scope_set('${kind}'::uuid)`, "org_id")} ELSE NULL END`
       )
     )
   })
@@ -824,6 +830,7 @@ describe("rights_explain", () => {
       {
         ...languages.contracts,
         scopeSetFunctions: [],
+        pinReader: true,
         rights: languages.contracts.rights.filter((c) => c !== own),
         access: languages.contracts.access.map((a) =>
           a.objectId === own.objectId ? { ...a, rights: undefined } : a
@@ -884,8 +891,8 @@ describe("rights_explain with an actor snapshot", () => {
       )
     )
     // Межа тенанта викликача — множина межі RLS (`rights_scope_set` для
-    // дослівної функції виду); для `p_user` дослівна функція відома лише
-    // поточному користувачу, як і була.
+    // дослівної функції виду); для `p_user` дослівна множина відома лише
+    // поточному користувачу — та сама обгортка межі RLS (Р-F1-3).
     const branch = branchOf(model, "task")!
     const boundary = conjuncts(branch.whereClause)[4]
     expect(boundary).toEqual(
@@ -895,7 +902,7 @@ describe("rights_explain with an actor snapshot", () => {
     )
     expect(rowNamed(rowsOf(branch), "task_scope_read").carrierMatch).toEqual(
       exprTree(
-        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${member("public.org_ids()", "org_id")} ELSE NULL END`
+        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${member(`simetra.rights_scope_set('${ORG_KIND_ID}'::uuid)`, "org_id")} ELSE NULL END`
       )
     )
     // Жодного варіанта `_of` у перевірці викликача.

@@ -504,10 +504,11 @@ describe("rights.invitation-issuer-dimension", () => {
 // Читач закріплення скоупу (Р-F1-2) — нові одиниці шару платформи, лише хеш моделі.
 // Закріплення в живих тілах функцій членства й обгортка дослівного виду (Р-F1-3, Р-F1-4) — теж.
 // Закріплення в «моїх скоупах», носіях актора, творці кореня й прийнятті запрошення (Р-F1-4, Р-F1-6) — теж.
+// Гейт аналізу без глобального запиту під закріпленням (Р-F1-7) — теж.
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "3a0efda7210817001364d8b45a4768c7e47ee21a4c3fff32565a8489639cac91"
+    "d17bebcee7701ea884573f418cfa723947e0dcc698f1c6f52461896b5345181c"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"

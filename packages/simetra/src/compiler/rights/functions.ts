@@ -65,7 +65,7 @@ import { rightsLevelOf } from "./system-catalogs"
 import { INVITATION_JOURNAL_TABLE } from "./admin-tables"
 import { sqlLiteral } from "../stages/model"
 import { standardColumn } from "../standard-column"
-import { VERBATIM_SCOPE_SET_FUNCTION } from "../platform/names"
+import { CURRENT_PIN, VERBATIM_SCOPE_SET_FUNCTION } from "../platform/names"
 
 const platform = (name: string): QualifiedName => ({
   schema: PLATFORM_SCHEMA,
@@ -236,7 +236,14 @@ export type RightsFunctionContracts = Pick<
   | "membershipSources"
   | "assignmentSources"
   | "users"
-> & { scopeSetFunctions: readonly ScopeSetFunction[] }
+> & {
+  scopeSetFunctions: readonly ScopeSetFunction[]
+  /**
+   * Чи є в проєкті читач закріплення `simetra.current_pin()` (Р-F1-2): гейт
+   * аналізу кличе його лише тоді, інакше посилався б на відсутню функцію.
+   */
+  pinReader: boolean
+}
 
 interface Declaration {
   fn: QualifiedName
@@ -2307,12 +2314,18 @@ export function analysisGate(
   const labels = new Map(contracts.rights.map((c) => [c.objectId, c.kindLabel]))
   // Кожен довідник призначень — своя пара (спека прав §5.4): права лише
   // `administerRights` на його мітці, а не всі права викликача.
+  // Глобальний запит під закріпленням — відмова (Р-F1-7): глобальних
+  // призначень закріплення не звужує, тож глобальний адміністратор,
+  // закріплений за A, інакше побачив би права й ролі користувачів у B. Рука
+  // скоупу умови не має: її рядки `rights_mine` — із закріплених «моїх
+  // скоупів» (Р-F1-4), тож скоуп поза закріпленням гейта не проходить.
+  const unpinned = contracts.pinReader ? ` AND ${CURRENT_PIN} IS NULL` : ""
   const arms = contracts.rightsCatalogs.map((catalog) => {
     const label = must(labels.get(catalog.assignments.objectId))
     return catalog.level.level === "global"
       ? administerRightsArm(
           label,
-          `${globalScope(request)} AND g.level = 'global'`
+          `${globalScope(request)}${unpinned} AND g.level = 'global'`
         )
       : scopeAdministerRights(label, catalog.level.scopeKindId, request.scope, {
           guard: `${request.kind} = ${uuidLiteral(catalog.level.scopeKindId)}`,
