@@ -23,12 +23,39 @@ export type ReaderKey = "serviceLevel"
 export const EXEMPT_REASONS = {
   serviceLevel: {
     // Вимір лише звужує всередині гранту й межі.
-    dimensionNarrows: { level: "reader", spec: "rights §4.4, §5.4" },
-    // Сигнал не несе даних: клієнт перечитує під RLS.
-    signalFanOut: { level: "reader", spec: "p4-b §8.2, Рд8" },
+    dimensionNarrows: {
+      level: "reader",
+      spec: "rights §4.4, §5.4",
+      kinds: ["dimensionFunction"],
+    },
+    // Сигнал не несе даних: клієнт перечитує під RLS. Адресатів сигнал
+    // бере з членства й призначень рівня; прийнятих джерел призначень
+    // сигнали не читають.
+    signalFanOut: {
+      level: "reader",
+      spec: "p4-b §8.2, Рд8",
+      kinds: [
+        "membershipCatalog",
+        "membershipSource",
+        "scopeAssignments",
+        "globalAssignments",
+      ],
+    },
     // Межу тенанта визначає застосунок своєю функцією множини; службовому
-    // актору її звужує обгортка `rights_service_scope` у викликача.
-    appBoundary: { level: "reader", spec: "rights §5.2; m9 §5.2" },
+    // актору її звужує обгортка `rights_service_scope` у викликача. Сама
+    // функція читає таблиці застосунку, але не кличе межу чи вимір.
+    appBoundary: {
+      level: "reader",
+      spec: "rights §5.2; m9 §5.2",
+      kinds: [
+        "membershipCatalog",
+        "membershipSource",
+        "scopeAssignments",
+        "globalAssignments",
+        "globalSource",
+        "scopedSource",
+      ],
+    },
     // Перевірка цілі посилання: ціль існує й видима під командою.
     referenceUnderRls: {
       level: "relation",
@@ -49,7 +76,7 @@ export const EXEMPT_REASONS = {
   ReaderKey,
   Record<
     string,
-    | { level: "reader"; spec: string }
+    | { level: "reader"; spec: string; kinds: readonly RelationKind[] }
     | { level: "relation"; spec: string; shapes: readonly RowShape[] }
   >
 >
@@ -105,7 +132,26 @@ export interface ObservedRelation {
    * ключем чи ключем перевірки (`row`) — підстава винятку відношення.
    */
   role?: RowShape
+  /** Вид відношення в домені ключа — для форми винятку читача. */
+  kind?: RelationKind
 }
+
+/**
+ * Вид відношення домену: таблиця за роллю в правах, функція межі чи
+ * виміру, виклик поза `FROM`.
+ */
+export type RelationKind =
+  | "membershipCatalog"
+  | "globalAssignments"
+  | "scopeAssignments"
+  | "membershipSource"
+  | "globalSource"
+  | "scopedSource"
+  | "boundarySnapshot"
+  | "setFunction"
+  | "platformBoundary"
+  | "dimensionFunction"
+  | "callOutsideFrom"
 
 /** Що перевірка ключа побачила в одиниці з його домену. */
 export interface KeyObservation {

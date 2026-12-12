@@ -27,6 +27,7 @@ import {
   type Node,
 } from "./reader-sql"
 import type {
+  RelationKind,
   BodyNames,
   Judgement,
   RowShape,
@@ -87,7 +88,13 @@ type TableKind =
   | { kind: "membershipCatalog"; key: string }
   | { kind: "globalAssignments" }
   | { kind: "scopeAssignments"; member: string }
-  | { kind: "membershipSource"; user: string; scope: string; key: string }
+  | {
+      kind: "membershipSource"
+      user: string
+      scope: string
+      key: string
+      scopeKindId: string
+    }
   | { kind: "globalSource"; user: string }
   | { kind: "scopedSource"; member: string }
   | { kind: "boundarySnapshot" }
@@ -133,6 +140,7 @@ export function prepareServiceLevel(
       user: s.user,
       scope: s.scope,
       key: s.member,
+      scopeKindId: s.scopeKindId,
     })
   for (const s of c.assignmentSources) {
     // Рядок, що зберігається глобально (глобальне джерело й нескоуплений
@@ -256,6 +264,15 @@ export function prepareServiceLevel(
     return [...functionColumns].flatMap(([n, c]) => (n.endsWith(bare) ? c : []))
   }
   const env: Env = {
+    setKinds: new Map(
+      model.scopeKinds
+        .filter((k) =>
+          model.project.scopeKinds.some(
+            (d) => d.id === k.id && typeof d.setFunction !== "string"
+          )
+        )
+        .map((k) => [name(k.setFunction), k.id])
+    ),
     columnsOf,
     rowColumns,
     setBoundary: new Set([
@@ -297,7 +314,7 @@ export function prepareServiceLevel(
       boundary.has(`${r.schema ?? "?"}.${r.name}`)
     ).length
     for (let i = judgedCalls; i < allCalls; i++)
-      relations.push({ name: "call outside FROM" })
+      relations.push({ name: "call outside FROM", kind: "callOutsideFrom" })
     // Нерозібране тіло з домену не видно: неповний розбір — сам читач
     // (fail-closed), поки не має рядка `exempt`.
     if (relations.length === 0 && parsed.complete) return undefined
@@ -365,6 +382,8 @@ interface Env {
   tables: ReadonlyMap<string, TableKind>
   /** Колонки таблиць моделі й виходу функцій моделі. */
   columnsOf: ColumnsOf
+  /** Вид скоупу дослівної функції множини за її ім'ям. */
+  setKinds: ReadonlyMap<string, string>
   /** Колонки, що називають рядок таблиці. */
   rowColumns: ReadonlyMap<string, RowColumns>
   /** Функції множини межі (без функцій виміру): їх переносить ланцюг межі. */
@@ -429,6 +448,15 @@ function writeRuleTables(
   )
 }
 
+/** Вид функції домену: дослівна множина, функція виміру чи межа платформи. */
+function functionKind(fn: string, env: Env): RelationKind {
+  return env.setKinds.has(fn)
+    ? "setFunction"
+    : env.setBoundary.has(fn)
+      ? "platformBoundary"
+      : "dimensionFunction"
+}
+
 /** Відношення домену в кожному блоці оператора з їхнім судом. */
 function judgeStatement(statement: unknown, scope: Scope): ObservedRelation[] {
   const resolve = (range: Node): string | undefined =>
@@ -438,20 +466,22 @@ function judgeStatement(statement: unknown, scope: Scope): ObservedRelation[] {
   const out: ObservedRelation[] = []
   for (const block of blocks(statement, resolve, scope.columnsOf)) {
     for (const call of block.targetCalls)
-      if (scope.boundary.has(call)) out.push({ name: call })
+      if (scope.boundary.has(call))
+        out.push({ name: call, kind: functionKind(call, scope) })
     const refused = block.renamed
     for (const item of block.items) {
       if (item.fn !== undefined) {
         if (!scope.boundary.has(item.fn)) continue
         const judgedBy: Judgement | undefined = refused
           ? undefined
-          : wrapped(item, block)
+          : wrapped(item, block, scope)
             ? "serviceScope"
             : scope.plumbing && scope.setBoundary.has(item.fn)
               ? "boundaryPlumbing"
               : undefined
         out.push({
           name: item.fn,
+          kind: functionKind(item.fn, scope),
           ...(judgedBy === undefined ? {} : { judgedBy }),
         })
         continue
@@ -461,12 +491,13 @@ function judgeStatement(statement: unknown, scope: Scope): ObservedRelation[] {
       if (kind === undefined) continue
       const table = resolved(item.table, scope)
       if (refused) {
-        out.push({ name: table })
+        out.push({ name: table, kind: kind.kind })
         continue
       }
       const judgedBy = judgeTable(item, kind, block, scope)
       out.push({
         name: table,
+        kind: kind.kind,
         ...(judgedBy !== undefined
           ? { judgedBy }
           : rowRole(item, block, scope.rowColumns.get(table), scope)),
@@ -499,6 +530,7 @@ function judgeTable(
     case "membershipSource":
       return hasFactPredicate(block, item, kind.user, env, {
         scope: kind.scope,
+        scopeKindId: kind.scopeKindId,
       })
         ? "fact"
         : undefined
@@ -509,7 +541,7 @@ function judgeTable(
         ? "fact"
         : undefined
     case "boundarySnapshot":
-      return wrapped(item, block)
+      return wrapped(item, block, env)
         ? "serviceScope"
         : env.plumbing
           ? "boundaryPlumbing"
@@ -854,6 +886,7 @@ function memberKey(member: Item, block: Block, env: Env): string | undefined {
     if (kind?.kind === "membershipSource")
       return hasFactPredicate(block, member, kind.user, env, {
         scope: kind.scope,
+        scopeKindId: kind.scopeKindId,
       })
         ? kind.key
         : undefined
@@ -908,7 +941,7 @@ function hasFactPredicate(
   item: Item,
   user: string,
   env: Env,
-  level: { scope: string } | { global: true }
+  level: { scope: string; scopeKindId: string } | { global: true }
 ): boolean {
   const alias = item.alias
   const userRef = [alias, user]
@@ -934,7 +967,18 @@ function hasFactPredicate(
     if (!at([fact.alias, "user_id"], userRef)) return false
     return "global" in level
       ? where.some((w) => isNullTest(w, [fact.alias, "scope_kind_id"]))
-      : at([fact.alias, "scope"], [alias, level.scope])
+      : at([fact.alias, "scope"], [alias, level.scope]) &&
+          where.some((w) => {
+            // Вид скоупу поряд зі скоупом: однаковий uuid скоупу різних видів
+            // інакше дав би чужий рівень.
+            const e = (w as Node).A_Expr as Node | undefined
+            return (
+              e?.kind === "AEXPR_OP" &&
+              operator(e) === "=" &&
+              sameRef(columnRef(e.lexpr), [fact.alias, "scope_kind_id"]) &&
+              uuidLiteral(e.rexpr) === level.scopeKindId
+            )
+          })
   })
 }
 
@@ -984,14 +1028,65 @@ function isServiceKinds(node: unknown, column: readonly string[]): boolean {
 }
 
 /** (iv): кон'юнкт `simetra.rights_service_scope(<вид>, <alias>.<колонка>)`. */
-function wrapped(item: Item, block: Block): boolean {
+function wrapped(item: Item, block: Block, env: Env): boolean {
+  const kind = boundaryKind(item, block, env)
+  if (kind === undefined) return false
+  // Колонка скоупу множини: перший псевдонім колонки функції чи `scope`
+  // таблиці знімка.
+  const column = item.fn !== undefined ? item.columns?.[0] : "scope"
   return conjunctsFor(block, item).some((c) => {
     const call = (c as Node).FuncCall as Node | undefined
     if (call === undefined) return false
     if (qualifiedName(call.funcname) !== `${PLATFORM_SCHEMA}.${SERVICE_SCOPE}`)
       return false
     const args = (call.args ?? []) as unknown[]
-    const ref = columnRef(args[1])
-    return ref !== undefined && ref.length === 2 && ref[0] === item.alias
+    return (
+      args.length === 2 &&
+      uuidLiteral(args[0]) === kind &&
+      column !== undefined &&
+      sameRef(columnRef(args[1]), [item.alias, column])
+    )
   })
+}
+
+/**
+ * Вид скоупу множини межі: дослівна функція — вид з контракту; функції
+ * межі платформи — літерал їхнього аргументу виду; таблиця знімка — літерал
+ * умови `scope_kind_id` блоку.
+ */
+function boundaryKind(item: Item, block: Block, env: Env): string | undefined {
+  if (item.fn !== undefined) {
+    const own = env.setKinds.get(item.fn)
+    if (own !== undefined) return own
+    if (!BOUNDARY_FUNCTIONS.some((f) => item.fn === `${PLATFORM_SCHEMA}.${f}`))
+      return undefined
+    const args = (item.call?.args ?? []) as unknown[]
+    return args.length === 1 ? uuidLiteral(args[0]) : undefined
+  }
+  for (const c of conjunctsFor(block, item)) {
+    const e = (c as Node).A_Expr as Node | undefined
+    if (
+      e?.kind === "AEXPR_OP" &&
+      operator(e) === "=" &&
+      sameRef(columnRef(e.lexpr), [item.alias, "scope_kind_id"])
+    )
+      return uuidLiteral(e.rexpr)
+  }
+  return undefined
+}
+
+/** Літерал `'…'::uuid` (чи рядок без приведення); інакше `undefined`. */
+function uuidLiteral(node: unknown): string | undefined {
+  const n = node as Node | undefined
+  const cast = n?.TypeCast as Node | undefined
+  if (cast !== undefined) {
+    const type = (
+      (cast.typeName as Node | undefined)?.names as
+        { String?: { sval?: string } }[] | undefined
+    )
+      ?.map((p) => p.String?.sval)
+      .at(-1)
+    return type === "uuid" ? uuidLiteral(cast.arg) : undefined
+  }
+  return (n?.A_Const as { sval?: { sval?: string } } | undefined)?.sval?.sval
 }

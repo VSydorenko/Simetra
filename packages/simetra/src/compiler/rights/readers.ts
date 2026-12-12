@@ -13,6 +13,7 @@ import {
   type ReaderKey,
   type ReaderObservation,
   type ReaderRow,
+  type RelationKind,
   type RowShape,
   type UnitParse,
   type Verdict,
@@ -146,12 +147,28 @@ function judgeVerdict(
 ): string[] {
   const reasons: Record<
     string,
-    { level: string; shapes?: readonly RowShape[] }
+    {
+      level: string
+      shapes?: readonly RowShape[]
+      kinds?: readonly RelationKind[]
+    }
   > = EXEMPT_REASONS[key]
   if (verdict.class === "exempt") {
-    return reasons[verdict.reason]?.level === "reader"
-      ? []
-      : [`${reader}: ${String(verdict.reason)} is not a reader-level reason`]
+    const reason = reasons[verdict.reason]
+    if (reason?.level !== "reader")
+      return [
+        `${reader}: ${String(verdict.reason)} is not a reader-level reason`,
+      ]
+    // Виняток читача — лише для повного розбору й відношень форми причини.
+    return seen.flatMap((o) => [
+      ...(o.complete ? [] : [`${reader} (${o.identity}): incomplete parse`]),
+      ...o.keys[key]!.relations.filter(
+        (r) => r.kind === undefined || !reason.kinds!.includes(r.kind)
+      ).map(
+        (r) =>
+          `${reader} (${o.identity}): ${r.name} is outside the shape of ${String(verdict.reason)}`
+      ),
+    ])
   }
   const problems: string[] = []
   const declared = verdict.relations ?? []

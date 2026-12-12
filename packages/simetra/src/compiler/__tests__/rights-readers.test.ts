@@ -744,6 +744,83 @@ describe("rights readers: named form of invitation_accept", () => {
   })
 })
 
+/** Предикат рівня факту джерела членства `org` над `s` — з рівнем `level`. */
+const sourceFact = (level: string) =>
+  `NOT (EXISTS (SELECT 1 FROM public.users su WHERE su.id = s.user_id AND su.user_kind IN ('machine', 'system')) AND NOT EXISTS (SELECT 1 FROM simetra.service_users f WHERE f.user_id = s.user_id AND ${level}))`
+
+const OTHER_KIND = "'00000000-0000-4000-8000-000000006008'::uuid"
+
+// Знахідки Codex групи (А): вид межі, вид рівня факту, форма винятку читача.
+describe("rights readers: kinds and reader-level shapes", () => {
+  it.each<[string, string, string]>([
+    [
+      "a service-scope wrap of another scope kind",
+      `SELECT s.v FROM public.org_ids() AS s(v) WHERE simetra.rights_service_scope(${OTHER_KIND}, s.v)`,
+      "public.org_ids=unjudged",
+    ],
+    [
+      "a source fact predicate without the scope kind",
+      `SELECT s.id FROM public.membership s WHERE ${sourceFact("f.scope = s.org_id")}`,
+      "public.membership=unjudged",
+    ],
+    [
+      "a source fact predicate of another scope kind",
+      `SELECT s.id FROM public.membership s WHERE ${sourceFact(`f.scope_kind_id = ${OTHER_KIND} AND f.scope = s.org_id`)}`,
+      "public.membership=unjudged",
+    ],
+  ])("judges nothing for %s", (_, body, expected) => {
+    expect(probe("adopted", body)).toEqual([expected])
+  })
+
+  it("judges a source fact predicate of its own scope kind", () => {
+    expect(
+      probe(
+        "adopted",
+        `SELECT s.id FROM public.membership s WHERE ${sourceFact(`f.scope_kind_id = ${ORG} AND f.scope = s.org_id`)}`
+      )
+    ).toEqual(["public.membership=fact"])
+  })
+
+  // Виняток читача — лише повний розбір і відношення форми причини: сигнал
+  // не читає прийнятих джерел призначень.
+  const signal = (statement: string) => {
+    const m = models.get("adopted")!
+    const unit = generatedUnit(
+      `CREATE FUNCTION public.org_role_assignments_simetra_rights_signal() RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$ DECLARE q text; BEGIN ${statement}; RETURN NULL; END $$`,
+      "public",
+      parse
+    )
+    const seen = observeReaders(
+      {
+        ...m,
+        sqlUnits: [
+          ...m.sqlUnits.filter((u) => u.identity !== unit.identity),
+          { ...unit, module: "", generator: "rightsSignal" },
+        ],
+      },
+      parse,
+      plpgsql
+    )
+    return classificationProblems(seen, RIGHTS_READERS).filter((p) =>
+      p.includes("org_role_assignments_simetra_rights_signal")
+    )
+  }
+
+  it.each<[string, string, string]>([
+    [
+      "an assignment source read",
+      "PERFORM 1 FROM public.global_grant g",
+      "public.global_grant is outside the shape of signalFanOut",
+    ],
+    ["a non-literal EXECUTE", "EXECUTE q", "incomplete parse"],
+  ])("refuses signalFanOut over %s", (_, statement, problem) => {
+    expect(signal(`PERFORM 1 FROM public.membership m; ${statement}`)).toEqual([
+      expect.stringContaining(problem),
+    ])
+    expect(signal("PERFORM 1 FROM public.membership m")).toEqual([])
+  })
+})
+
 describe("classificationProblems", () => {
   const R = "rights:function:rights_x()"
   it.each<[string, ReaderObservation[], ReaderRow[], string[]]>([

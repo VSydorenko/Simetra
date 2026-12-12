@@ -27,6 +27,8 @@ export interface Item {
   transition?: true
   /** Перелік псевдонімів колонок функції (`AS s(a, b)`). */
   columns?: string[]
+  /** Виклик функції елемента (аргументи — для виду межі). */
+  call?: Node
 }
 
 /**
@@ -341,6 +343,7 @@ export function fromItem(
   return {
     alias: (alias?.aliasname as string | undefined) ?? name.split(".").at(-1)!,
     fn: name,
+    call: first,
     ...(alias?.colnames === undefined
       ? {}
       : {
