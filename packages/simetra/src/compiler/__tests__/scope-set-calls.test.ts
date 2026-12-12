@@ -581,6 +581,46 @@ describe("sql.scope-set-direct-call: debt reachable by an agent is no exception 
     ).toEqual([])
   })
 
+  // Один виклик двома ланцюжками — дві помилки: ланцюжок голови у файлі
+  // голови й ланцюжок ядра команди у файлі кореневої таблиці. Кожен — окрема
+  // інформація про шлях, тож дублі лишаються; кількість закріплена тут.
+  it("one call reached by a head and by a command core yields one error per chain", async () => {
+    expect(
+      await findings(
+        {
+          [PROJECT_MODULE]: `CREATE FUNCTION public.project_notes() RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT n.id FROM public.task_notes n $$;\n`,
+          [SHARED]: `CREATE POLICY team_notes ON public.task_notes FOR SELECT USING (org_id IN (SELECT t.v FROM ${DIRECT} AS t(v)));\n`,
+        },
+        [RLS_ON, noteLink()]
+      )
+    ).toEqual([
+      {
+        code: "sql.scope-set-direct-call",
+        severity: "error",
+        file: PROJECT_MODULE,
+        unit: "public.project_notes → policy:public.task_notes.team_notes",
+        call: "public.team_ids",
+        kind: TEAM_KIND_ID,
+      },
+      {
+        code: "sql.scope-set-direct-call",
+        severity: "error",
+        file: TASK_NOTE_FILE,
+        unit: "public.task_notes → policy:public.task_notes.team_notes",
+        call: "public.team_ids",
+        kind: TEAM_KIND_ID,
+      },
+      {
+        code: "sql.debt-scope-set-call",
+        severity: "warning",
+        file: SHARED,
+        unit: "policy:public.task_notes.team_notes",
+        call: "public.team_ids",
+        kind: TEAM_KIND_ID,
+      },
+    ])
+  })
+
   it.each(REACH)(
     "$name: the same SQL through the wrapper compiles",
     async (form) => {
