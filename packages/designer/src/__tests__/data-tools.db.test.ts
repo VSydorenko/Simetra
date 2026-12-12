@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { withDatabaseName } from "@supabase/pg-delta"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { compile } from "simetra/compiler"
+import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import {
   PLATFORM_ROLES,
   type CommandError,
@@ -467,12 +467,17 @@ describe("data tools over a real database", () => {
       }
       rowsOf(await readGauges())
 
-      // (б) Змінився застосований хеш: рантайм на виклик звіряє його знову
-      await seedMarker(env.owner, "0".repeat(64))
+      // (б) Застосований каталог став несумісним (без жодного об'єкта моделі):
+      // рантайм на виклик судить його знову
+      await seedMarker(env.owner, {
+        ...buildRuntimeCatalog(env.model),
+        snapshotHash: "0".repeat(64),
+        objects: [],
+      })
       try {
         expect(errorOf(await readGauges()).code).toBe("command.model-mismatch")
       } finally {
-        await seedMarker(env.owner, env.model.hash)
+        await seedMarker(env.owner, buildRuntimeCatalog(env.model))
       }
       rowsOf(await readGauges())
     })

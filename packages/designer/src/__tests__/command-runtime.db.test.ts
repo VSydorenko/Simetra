@@ -13,6 +13,7 @@ import {
   type ObjectModule,
   type Operation,
   type OrderBy,
+  type RuntimeCatalog,
   CommandFailure,
 } from "simetra/model"
 import {
@@ -507,18 +508,49 @@ describe("command runtime over the engine target", () => {
     }
   })
 
-  // Хеш застосованого знімка й членство ролі входу знає лише база.
-  it("createCommandRuntime: another applied hash is command.model-mismatch", async () => {
+  // Застосований каталог рантайму й членство ролі входу знає лише база.
+  describe("createCommandRuntime judges the applied runtime catalog", () => {
     const other = "0".repeat(64)
-    await seedMarker(env.owner, other)
-    try {
-      expect(await refusal(runtime(fromPgPool(env.direct)))).toEqual({
-        code: "command.model-mismatch",
-        hashes: { catalog: env.model.hash, applied: other },
-      })
-    } finally {
-      await seedMarker(env.owner, env.model.hash)
+    // Кожен кейс повертає marker середовища: наступні кейси файлу стартують
+    // рантайм на ньому.
+    const withApplied = async (
+      applied: RuntimeCatalog,
+      fn: () => Promise<void>
+    ) => {
+      await seedMarker(env.owner, applied)
+      try {
+        await fn()
+      } finally {
+        await seedMarker(env.owner, env.catalog)
+      }
     }
+
+    it("starts against another snapshot hash with a compatible catalog", async () => {
+      await withApplied({ ...env.catalog, snapshotHash: other }, async () => {
+        const rt = await runtime(fromPgPool(env.direct))
+        expect(
+          await rt.read(env.me.session, { object: GAUGE, limit: 1 })
+        ).toMatchObject({ rows: expect.any(Array) })
+      })
+    })
+
+    it("refuses an incompatible catalog with its section and id", async () => {
+      const gauge = env.catalog.objects.find((o) => o.name === GAUGE.name)!
+      const applied = {
+        ...env.catalog,
+        snapshotHash: other,
+        objects: env.catalog.objects.filter((o) => o.id !== gauge.id),
+      }
+      await withApplied(applied, async () => {
+        expect(await refusal(runtime(fromPgPool(env.direct)))).toEqual({
+          code: "command.model-mismatch",
+          reason: "incompatible",
+          section: "objects",
+          id: gauge.id,
+          hashes: { catalog: env.model.hash, applied: other },
+        })
+      })
+    })
   })
 
   it("createCommandRuntime: a login role outside the request role is command.read-role-missing", async () => {
