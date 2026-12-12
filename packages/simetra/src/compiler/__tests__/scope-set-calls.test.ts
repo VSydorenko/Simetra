@@ -369,6 +369,11 @@ const mirrorLog = (): Layer => ({
 const pick = (set: string) =>
   `CREATE FUNCTION public.team_pick() RETURNS uuid LANGUAGE sql AS $$ SELECT t.v FROM ${set} AS t(v) LIMIT 1 $$;\n`
 
+/** Агрегат `team_agg`, складова якого — боргова функція, що читає `set`. */
+const aggregate = (set: string) =>
+  `CREATE FUNCTION public.team_step(acc uuid, v uuid) RETURNS uuid LANGUAGE sql AS $$ SELECT coalesce(acc, v, (SELECT t.v FROM ${set} AS t(v) LIMIT 1)) $$;\n` +
+  `CREATE AGGREGATE public.team_agg(uuid) (SFUNC = public.team_step, STYPE = uuid);\n`
+
 /** Тригер `name` на `table`, функція якого виконує `body`. */
 const triggerDoing = (table: string, name: string, body: string) =>
   `CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ${body}; RETURN OLD; END $$;\n` +
@@ -418,6 +423,35 @@ const REACH: ReachCase[] = [
     file: TASK_FILE,
     chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_gone → public.mirror_gone`,
     debt: { file: SHARED, unit: "function:public.mirror_gone()" },
+  },
+  {
+    name: "an aggregate whose SFUNC reads the set, called by a reached policy",
+    sql: (set) => ({
+      [SHARED]:
+        aggregate(set) +
+        `CREATE POLICY team_notes ON public.task_notes FOR SELECT USING ((SELECT public.team_agg(v.x) FROM (VALUES (org_id)) AS v(x)) IS NOT NULL);\n`,
+    }),
+    layers: [RLS_ON, noteLink()],
+    file: TASK_NOTE_FILE,
+    chain:
+      "public.task_notes → policy:public.task_notes.team_notes → public.team_agg → public.team_step",
+    debt: { file: SHARED, unit: "function:public.team_step(uuid,uuid)" },
+  },
+  {
+    name: "an aggregate whose SFUNC reads the set, called by a trigger of a cascaded table",
+    sql: (set) => ({
+      [SHARED]:
+        aggregate(set) +
+        triggerDoing(
+          "checklist_mirror",
+          "mirror_agg",
+          "PERFORM public.team_agg(OLD.id)"
+        ),
+    }),
+    layers: [mirror()],
+    file: TASK_FILE,
+    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_agg → public.mirror_agg → public.team_agg → public.team_step`,
+    debt: { file: SHARED, unit: "function:public.team_step(uuid,uuid)" },
   },
   {
     name: "a DEFAULT of a table with an external-FK SET DEFAULT onto a tabular section table",

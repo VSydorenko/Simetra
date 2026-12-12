@@ -838,7 +838,8 @@ class Index {
   /**
    * Усе, що одиниця виконує, без судження форми (#725, крок досяжності
    * `Walk`): тіло функції чи процедури будь-якою мовою, яку читає порт,
-   * обидва вирази політики, подання, тригер з його функцією.
+   * обидва вирази політики, подання, тригер з його функцією, агрегат — його
+   * складові.
    */
   reach(unit: VerbatimUnit): Reference[] {
     let found = this.reaches.get(unit)
@@ -1186,11 +1187,13 @@ class Walk {
       this.report(chain, "call", qualified)
   }
 
-  /** Функції й процедури, які веде крок досяжності (агрегат тіла не має). */
+  /**
+   * Кожна підпрограма моделі, яку веде крок досяжності: функція, процедура й
+   * агрегат — його складові (`SFUNC`, `FINALFUNC`…) виконуються в транзакції
+   * агента, тож крок іде до них (`Index.reach` агрегату).
+   */
   private routines(units: readonly VerbatimUnit[], chain: readonly string[]) {
-    for (const unit of units)
-      if (unit.class === "function" || unit.class === "procedure")
-        this.enqueue(unit, chain)
+    for (const unit of units) this.enqueue(unit, chain)
   }
 
   /** Запис `x.f` — виклик кожної функції моделі `f` з одним аргументом. */
@@ -1198,6 +1201,10 @@ class Walk {
     const routines = this.index
       .routinesNamed(name)
       .filter((u) => u.class !== "function" || singleArgument(u))
+    if (this.step.reach) {
+      this.routines(routines, chain)
+      return
+    }
     if (routines.some((u) => u.class !== "function")) {
       this.report(chain, "call", name)
       return
