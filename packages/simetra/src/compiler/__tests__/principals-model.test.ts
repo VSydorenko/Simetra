@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import {
   buildRuntimeCatalog,
   compile,
+  rightsDomainRows,
   type CompileResult,
   type CompiledModel,
 } from "simetra/compiler"
@@ -14,7 +15,9 @@ import {
   GLOBAL_ROLES_FILE,
   GRANT_FILE,
   INVITATIONS,
+  ORG_ADMIN_ID,
   ORG_ASSIGNMENTS_ID,
+  ORG_MEMBER_ROLE_ID,
   ORG_KIND_ID,
   PROJECT_FILE,
   ROLE_FILE,
@@ -24,6 +27,7 @@ import {
   globalGrantTable,
   globalGrantsSource,
   grant,
+  grantAll,
   grantTable,
   grantsSource,
   objects,
@@ -35,6 +39,7 @@ import {
   type Layer,
 } from "./fixtures/rights"
 import { metaFiles, uuid } from "./helpers"
+import { expandedProjection } from "../rights/functions"
 
 // Провізія службових користувачів у T1 (спека М9 §5.2): помилки налаштування
 // `principals`, платформна дія `provisionPrincipal` і операція каталогу
@@ -294,6 +299,50 @@ describe("platform action provisionPrincipal", () => {
 
   it("changes the model hash", () => {
     expect(on.hash).not.toBe(off.hash)
+  })
+
+  // Платформну дію грант не називає й розгортання не дає (спека М9 §5.2):
+  // ні `grantAll`, ні `fullAccess` рівня скоупу чи глобального, ні домен дельт.
+  it("is given by neither grantAll, fullAccess nor the delta domain", async () => {
+    const model = await compiled(ON, {
+      [ROLE_FILE("OrgMember")]: { grants: [grantAll("any")] },
+      [ROLE_FILE("Support")]: { fullAccess: true },
+    })
+    const member = contractOf(model, "OrgMember")
+    const users = contractOf(model, "Users")
+    // Оракул живий: дія в контрактах обох об'єктів є.
+    expect(member.actions.map((a) => a.action)).toContain(PROVISION)
+    expect(users.actions.map((a) => a.action)).toContain(PROVISION)
+    const actionsOn = (
+      rows: readonly { objectId: string; action: string }[],
+      contract: { objectId: string }
+    ) =>
+      rows
+        .filter((row) => row.objectId === contract.objectId)
+        .map((row) => row.action)
+    const granted = model.contracts.rightsProjection.filter(
+      (row) => row.roleId === ORG_MEMBER_ROLE_ID
+    )
+    // Оракул живий: розгортання дає інші дії довідника членства.
+    expect(actionsOn(granted, member)).toContain("update")
+    expect(actionsOn(granted, member)).not.toContain(PROVISION)
+    const expanded = expandedProjection(model.contracts)
+    const full = (roleId: string, contract: { objectId: string }) =>
+      actionsOn(
+        expanded.filter((row) => row.roleId === roleId),
+        contract
+      )
+    expect(full(ORG_ADMIN_ID, member)).toContain("delete")
+    expect(full(ORG_ADMIN_ID, member)).not.toContain(PROVISION)
+    expect(full(SUPPORT_ID, users)).toContain("update")
+    expect(full(SUPPORT_ID, users)).not.toContain(PROVISION)
+    for (const contract of [member, users]) {
+      const delta = rightsDomainRows(model.contracts)
+        .filter((row) => row.object === contract.kindLabel)
+        .map((row) => row.action)
+      expect(delta).toContain("update")
+      expect(delta).not.toContain(PROVISION)
+    }
   })
 })
 

@@ -5,11 +5,13 @@ import {
   authorColumns,
   closeRequires,
   keyColumn,
+  provisionPrincipalUsersAction,
   singleUuidKeyColumn,
   standardElementId,
   type ActionEffects,
   type CustomTable,
   type Dml,
+  type KindAction,
   type PhysicalSnapshot,
   type Project,
   type Role,
@@ -299,10 +301,11 @@ function rightsContract(
 
   // Шапка платформної дії — колонка користувача довідника членства: це
   // реквізит застосунку, а не стандартний, тож реєстр його не називає (Р-З1-2).
-  // На «Користувачах» — провізія глобального рівня (спека М9 §5.2): вставка
-  // пише ключ, найменування й вид користувача, а членства там немає.
-  const platformHeader = () =>
-    isUsers(object)
+  // Провізія глобального рівня на «Користувачах» (спека М9 §5.2) — за самою
+  // дією, а не за об'єктом: вставка пише ключ, найменування й вид
+  // користувача, а членства там немає.
+  const platformHeader = (action: KindAction) =>
+    action === provisionPrincipalUsersAction
       ? [
           keyColumn(false).logicalName,
           "description",
@@ -317,7 +320,7 @@ function rightsContract(
       effects: {
         dml: [...a.effects.dml],
         header: a.platform
-          ? platformHeader()
+          ? platformHeader(a)
           : canonicalHeader(a.effects.header),
         tabularSections: a.effects.tabularSections,
       },
