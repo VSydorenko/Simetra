@@ -160,12 +160,27 @@ describe("judgeCatalogCompatibility", () => {
       runtimeCatalog({ roles: [] }),
       incompatible("roles", ROLE_ID),
     ],
-    [
-      "a host role with another record",
-      base,
-      runtimeCatalog({ roles: roles.map((r) => ({ ...r, fullAccess: true })) }),
-      incompatible("roles", ROLE_ID),
-    ],
+    ...(
+      [
+        ["fullAccess", { fullAccess: true }],
+        ["assignable", { assignable: false }],
+        ["level", { level: "everyUser" }],
+        ["name", { name: "Director" }],
+        ["order", { order: 1 }],
+      ] as const
+    ).map(
+      ([field, change]): [
+        string,
+        RuntimeCatalog,
+        RuntimeCatalog,
+        CatalogCompatibility,
+      ] => [
+        `a host role with another ${field}`,
+        base,
+        runtimeCatalog({ roles: roles.map((r) => ({ ...r, ...change })) }),
+        incompatible("roles", ROLE_ID),
+      ]
+    ),
     [
       "a host rights set missing in the applied catalog",
       base,
@@ -226,7 +241,9 @@ describe("judgeCatalogCompatibility", () => {
       incompatible("objects", OBJECT_ID),
     ],
     [
-      "a narrower header read list (scope column dropped)",
+      // Переліки читання окремо не перевірити: кожну їхню колонку вже судить
+      // рівність поля (тут — `scopeColumn`), тож випадок ловить і її.
+      "a removed scope column",
       base,
       withObject((o) => {
         const copy = { ...o }
@@ -409,6 +426,14 @@ describe("judgeCatalogCompatibility", () => {
   // Розширення, яке старий хост переживає, і мітки, яких T3 не кладе в SQL.
   it.each<[string, RuntimeCatalog, RuntimeCatalog]>([
     ["another snapshotHash", base, runtimeCatalog({ snapshotHash: "hash-2" })],
+    [
+      "another title of a role and of a rights set",
+      base,
+      runtimeCatalog({
+        roles: roles.map((r) => ({ ...r, title: { en: "Manager" } })),
+        rightsSets: rightsSets.map((r) => ({ ...r, title: { en: "Sales" } })),
+      }),
+    ],
     ["a new optional header attribute", base, addHeader(extra())],
     [
       "a new optional attribute of a known section",

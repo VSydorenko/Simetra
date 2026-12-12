@@ -69,6 +69,23 @@ const sameById = <E extends { id: string }>(
   return undefined
 }
 
+// Мітка ролі й набору прав у SQL не йде: старий хост лише покаже стару мітку,
+// тож її, як мітки об'єкта, суд не бере.
+const withoutTitle = <E extends { id: string; title?: unknown }>(
+  entries: readonly E[] | undefined
+) =>
+  entries?.map((entry) => {
+    const copy = { ...entry }
+    delete copy.title
+    return copy
+  })
+
+/** `sameById` без мітки `title` запису. */
+const sameByIdWithoutTitle = <E extends { id: string; title?: unknown }>(
+  host: readonly E[] | undefined,
+  applied: readonly E[] | undefined
+): Mismatch | undefined => sameById(withoutTitle(host), withoutTitle(applied))
+
 const objects = (
   host: readonly RuntimeObject[],
   applied: readonly RuntimeObject[]
@@ -106,8 +123,8 @@ export const CATALOG_COMPATIBILITY_RULES = {
   selfSignUp: equal,
   invitations: equal,
   adoptedFacts: equal,
-  roles: sameById,
-  rightsSets: sameById,
+  roles: sameByIdWithoutTitle,
+  rightsSets: sameByIdWithoutTitle,
   registers: sameById,
   objects,
 } satisfies CatalogRules
