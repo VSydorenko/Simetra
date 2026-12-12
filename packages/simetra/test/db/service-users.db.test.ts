@@ -660,8 +660,21 @@ describe.each([
           params: [row.id, key("A"), row.subject, row.archetype],
           asOwner: true,
         },
+        // Покриття ⊆ — носії знімка актора: службовий носій там лишається
+        // (`fullAccessHolderRows` — факт без винятків).
+        {
+          check: (c) =>
+            c
+              .query(
+                "SELECT level, level_id, scope FROM simetra.rights_tx_holders WHERE xid = txid_current()"
+              )
+              .then((r) => r.rows),
+        },
       ])
       expect(outcome.refusal).toBeUndefined()
+      expect(outcome.completed[1]).toEqual([
+        { level: "scope", level_id: ORG_KIND_ID, scope: key("A") },
+      ])
     })
   })
 })
