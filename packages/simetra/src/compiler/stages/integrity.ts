@@ -1,4 +1,5 @@
 import {
+  CASCADING_FK_ACTIONS,
   DELETE_EVENTS,
   KIND_REGISTRY,
   PROVIDER_EVENT_SOURCES,
@@ -1456,7 +1457,7 @@ function checkDeclaredTable(
       if (target !== undefined && !isDeclaredTable(target)) {
         for (const field of ["onDelete", "onUpdate"] as const) {
           const action = foreignKey[field]
-          if (!CASCADING_ACTIONS.has(action)) continue
+          if (!CASCADING_FK_ACTIONS.has(action)) continue
           found.push(
             diagnostic(
               "customTable.fk-action-on-kind-table",
@@ -1563,13 +1564,6 @@ function foreignKeyTargetProblem(
     ? undefined
     : { reason: "arity", pointer: "/columns" }
 }
-
-/** Дії FK, що змінюють дочірні рядки разом з батьківським. */
-const CASCADING_ACTIONS: ReadonlySet<string> = new Set([
-  "cascade",
-  "setNull",
-  "setDefault",
-])
 
 /**
  * Вирази метаданих прийнятих таблиць (спека прав §5.3): значення за

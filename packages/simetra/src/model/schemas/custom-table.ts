@@ -225,6 +225,13 @@ export const fkActionSchema = z
 
 export type FkAction = z.infer<typeof fkActionSchema>
 
+/** Дії FK, що змінюють дочірні рядки разом з батьківським. */
+export const CASCADING_FK_ACTIONS: ReadonlySet<FkAction> = new Set([
+  "cascade",
+  "setNull",
+  "setDefault",
+])
+
 /** `forced` — RLS діє і для власника таблиці (`FORCE ROW LEVEL SECURITY`). */
 export const rowLevelSecuritySchema = z
   .enum(["off", "enabled", "forced"])
