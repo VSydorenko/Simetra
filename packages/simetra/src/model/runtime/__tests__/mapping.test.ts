@@ -601,7 +601,7 @@ describe("errorToWire / errorFromWire", () => {
     expect(wire).not.toHaveProperty("shortage")
   })
 
-  // Відмова старту не має рантайму й дротом не йде (Р-Б1-5): місце
+  // Відмова старту не має рантайму й дротом не йде: місце
   // несумісності лишається в процесі, схема передачі не росте.
   it("drops the in-process section and id of a model mismatch from the wire form", () => {
     const wire = errorToWire(index, {

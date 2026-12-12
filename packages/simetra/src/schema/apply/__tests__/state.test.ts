@@ -670,7 +670,7 @@ describe("readApplyState", () => {
     plan_hash: "p",
   }
 
-  // Р-Б1-7: база, застосована до каталогу рантайму, — не пошкоджений стан;
+  // База, застосована до каталогу рантайму, — не пошкоджений стан;
   // наступний план допише колонку й каталог
   it("reads a marker without the runtime catalog column as no catalog", async () => {
     expect(await readApplyState(withMarker(ROW))).toMatchObject({

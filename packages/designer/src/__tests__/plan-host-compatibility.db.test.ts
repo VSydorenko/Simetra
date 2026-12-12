@@ -169,7 +169,7 @@ describe("host compatibility report of plan", () => {
       })
 
       // І-4: marker бази до правила — без каталогу; та сама модель дає план
-      // без кроків, що допише каталог (Р-Б1-4)
+      // без кроків, що допише каталог (спека П4 §6.3)
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {

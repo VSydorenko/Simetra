@@ -633,8 +633,8 @@ const functionVersions = (url: string): Promise<Record<string, unknown>[]> =>
   )
 
 describe("the applied runtime catalog", () => {
-  // Р-Б1-4: оновлення платформи без зміни SQL і моделі (той самий хеш, нуль
-  // дій) інакше лишило б у marker каталог старої версії, і нові хости не
+  // Спека П4 §6.3: оновлення платформи без зміни SQL і моделі (той самий хеш,
+  // нуль дій) інакше лишило б у marker каталог старої версії, і нові хости не
   // стартували б ніколи. План без кроків переписує лише стан: перевидання
   // функцій (фаза 12a) — лише за кроків
   it("rewrites a catalog of another platform version with a plan without steps and without re-issue", async () => {
@@ -672,8 +672,8 @@ describe("the applied runtime catalog", () => {
 
   // База, застосована рендером до каталогу рантайму: marker без колонки, без
   // функції каталогу, хеш знімка виконує роль команд. Повторний `apply`
-  // дописує колонку до функції, що її читає (Р-Б1-9: інакше `CREATE
-  // FUNCTION` упав би на перевірці тіла), пише каталог і відкликає хеш
+  // дописує колонку до функції, що її читає (інакше `CREATE FUNCTION` упав
+  // би на перевірці тіла), пише каталог і відкликає хеш
   // (І-2) — лише планом, без ручного кроку
   it("records the catalog and revokes the snapshot hash when re-applied over the older render", async () => {
     const model = await partyModel()
@@ -702,7 +702,7 @@ describe("the applied runtime catalog", () => {
         again: await planOn(url, model),
       }
     })
-    // Р-Б1-7: marker без колонки — застосований стан без каталогу
+    // Marker без колонки — застосований стан без каталогу, не пошкоджений
     expect(outcome.older.state).toMatchObject({
       status: "applied",
       marker: { runtimeCatalog: null },
