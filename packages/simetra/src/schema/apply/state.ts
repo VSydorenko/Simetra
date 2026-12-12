@@ -22,6 +22,7 @@ import {
   type CatalogModel,
   type CatalogUnit,
   type DatabaseProvider,
+  PLATFORM_VERSION,
 } from "simetra/model"
 import type {
   EngineDiagnostic,
@@ -40,7 +41,6 @@ import {
   SEQUENCE_ID,
 } from "./row-version"
 import { RAISE_SYNCHRONOUS_COMMIT_PLPGSQL } from "./settings"
-import { PLATFORM_VERSION } from "./version"
 
 /**
  * Форма стану застосування (платформна спека §6.1). Читач приймає лише її:

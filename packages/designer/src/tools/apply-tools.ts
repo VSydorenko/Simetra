@@ -12,6 +12,7 @@ import {
   type Diagnostic,
   type PromotionRecord,
 } from "simetra/compiler"
+import { PLATFORM_VERSION } from "simetra/model"
 import {
   buildPlan,
   checkPermissions,
@@ -24,7 +25,6 @@ import {
   parsePlan,
   parseRehearsal,
   planFileName,
-  PLATFORM_VERSION,
   rehearsalFileName,
   rehearsalReport,
   serializePlan,

@@ -6,6 +6,7 @@ import {
   type CompiledModel,
   type PromotionRecord,
 } from "simetra/compiler"
+import { PLATFORM_VERSION } from "simetra/model"
 import {
   APPLY_STATE_FORMAT,
   buildPlan,
@@ -14,7 +15,6 @@ import {
   executePlan,
   FINGERPRINT_SECTIONS,
   FINGERPRINT_VERSION,
-  PLATFORM_VERSION,
   readApplyState,
   readAppliedPromotions,
   readLedgerHead,

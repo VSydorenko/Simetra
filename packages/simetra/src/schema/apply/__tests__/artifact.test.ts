@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
 import type { PromotionRecord } from "simetra/compiler"
+import { PLATFORM_VERSION } from "simetra/model"
 import {
   FINGERPRINT_SECTIONS,
   FINGERPRINT_VERSION,
   PLAN_FORMAT,
-  PLATFORM_VERSION,
   parsePlan,
   planArtifactSchema,
   planFileName,

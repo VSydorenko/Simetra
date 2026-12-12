@@ -22,6 +22,7 @@ import {
   type CatalogModel,
   type DatabaseProvider,
   type PhysicalTable,
+  PLATFORM_VERSION,
 } from "simetra/model"
 import {
   copiesShadowFromTemplate,
@@ -213,7 +214,6 @@ import { planRowVersionSteps, rowVersionFirstTables } from "./row-version"
 import { appliedStorageSource, storageTables } from "./storage-facts"
 import { tableKey } from "./table-key"
 import { typeChangeRefusals, typeGuards, type TypeChange } from "./type-guard"
-import { PLATFORM_VERSION } from "./version"
 
 export interface PlanDatabases {
   /** Ціль і тіні — лише читання. */

@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest"
 import { loadSqlParser } from "simetra/compiler"
-import type { CatalogModel, CatalogTable, CatalogUnit } from "simetra/model"
+import {
+  PLATFORM_VERSION,
+  type CatalogModel,
+  type CatalogTable,
+  type CatalogUnit,
+} from "simetra/model"
 import {
   appliedCatalog,
   driftGate,
   FINGERPRINT_SECTIONS,
   FINGERPRINT_VERSION,
-  PLATFORM_VERSION,
   type ApplyState,
   type CatalogFingerprint,
   type EngineDiagnostic,

@@ -1,11 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { compile } from "simetra/compiler"
+import { PLATFORM_VERSION } from "simetra/model"
 import {
   FINGERPRINT_SECTIONS,
   FINGERPRINT_VERSION,
   PLAN_FORMAT,
-  PLATFORM_VERSION,
   planFileName,
   serializePlan,
   stampPlan,
