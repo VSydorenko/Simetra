@@ -66,6 +66,8 @@ const READING_ADMIN_ID = uuid(9972)
 const MEMBER_EDITOR_ID = uuid(9973)
 const VIEWER_ID = uuid(9974)
 const GLOBAL_PROVISIONER_ID = uuid(9975)
+const PROJECT_WRITER_ID = uuid(9976)
+const PROJECT_READER_ID = uuid(9977)
 
 /**
  * Актори провізії рівня `org`: `ProvisionAdmin` — адміністратор прав без
@@ -137,6 +139,20 @@ const ACTORS: Layer = {
     { scopeKind: "org" },
     { grants: [grant(objects(["Document", "Task"]), ["read"], "any")] }
   ),
+  [ROLE_FILE("ProjectWriter")]: role(
+    PROJECT_WRITER_ID,
+    "ProjectWriter",
+    { container: { kind: "Catalog", name: "Project" } },
+    {
+      grants: [grant(objects(["Document", "Task"]), ["read", "update"], "any")],
+    }
+  ),
+  [ROLE_FILE("ProjectReader")]: role(
+    PROJECT_READER_ID,
+    "ProjectReader",
+    { container: { kind: "Catalog", name: "Project" } },
+    { grants: [grant(objects(["Document", "Task"]), ["read"], "any")] }
+  ),
 }
 
 const PROJECT: Layer = {
@@ -192,10 +208,13 @@ describe("principal provision", () => {
       .client()
       .query(sql, params)
       .then((r) => r.rows)
-  /** Учасник тенанта A, що очікує; `archetype` — його живе призначення. */
+  /**
+   * Учасник тенанта A, що очікує; `assignment` — його живе призначення:
+   * архетип рівня чи призначення з контейнером (ключ засіву).
+   */
   const pending = async (
     name: string,
-    archetype?: string,
+    assignment?: string | { archetype: string; container: string },
     deletionMark = false
   ) => {
     const client = tx.client()
@@ -206,10 +225,15 @@ describe("principal provision", () => {
       user_id: null,
       deletion_mark: deletionMark,
     })
-    if (archetype !== undefined)
+    if (assignment !== undefined)
       await insert(client, ASSIGNMENTS, {
         org_id: key("A"),
-        ...assignmentRow(key(name), { archetype }),
+        ...assignmentRow(
+          key(name),
+          typeof assignment === "string"
+            ? { archetype: assignment }
+            : { ...assignment, container: key(assignment.container) }
+        ),
       })
   }
   /** Учасник A з користувачем `user` і призначенням `archetype`. */
@@ -309,6 +333,16 @@ describe("principal provision", () => {
     await pending("owner-pending", ORG_ADMIN_ID)
     await pending("bare")
     await pending("marked", undefined, true)
+    ids.P1 = randomUUID()
+    await insert(client, "project", { id: ids.P1, org_id: key("A") })
+    await pending("container-wider", {
+      archetype: PROJECT_WRITER_ID,
+      container: "P1",
+    })
+    await pending("container-covered", {
+      archetype: PROJECT_READER_ID,
+      container: "P1",
+    })
     // Id учасника, якого немає.
     ids.ghost = randomUUID()
     // Учасник, що очікує, у тенанті B, де жоден актор прав не має.
@@ -488,6 +522,21 @@ describe("principal provision", () => {
     expect(wider.refusal).toEqual(forbidden("escalation"))
     expect(wider.completed).toHaveLength(1)
     const covered = await steps("narrow", [provision("P", randomUUID())])
+    expect(covered.refusal).toBeUndefined()
+  })
+
+  // І10 через контейнер скоупу: призначення учасника з контейнером проєкту
+  // судиться так само — `update` задач у контейнері вузький адміністратор
+  // не покриває, а читання покриває його читанням рівня скоупу.
+  it("judges the member's container assignments against the provisioner", async () => {
+    const wider = await steps("narrow", [
+      provision("container-wider", randomUUID()),
+    ])
+    expect(wider.refusal).toEqual(forbidden("escalation"))
+    expect(wider.completed).toHaveLength(1)
+    const covered = await steps("narrow", [
+      provision("container-covered", randomUUID()),
+    ])
     expect(covered.refusal).toBeUndefined()
   })
 
