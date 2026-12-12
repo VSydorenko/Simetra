@@ -30,7 +30,11 @@ export const EXEMPT_REASONS = {
     // актору її звужує обгортка `rights_service_scope` у викликача.
     appBoundary: { level: "reader", spec: "rights §5.2; m9 §5.2" },
     // Перевірка цілі посилання: ціль існує й видима під командою.
-    referenceUnderRls: { level: "relation", spec: "p4 §6.6" },
+    referenceUnderRls: {
+      level: "relation",
+      spec: "p4 §6.6",
+      shapes: ["key"],
+    },
     // Рядок, який читач перевіряє, журналює чи пояснює (записаний рядок
     // тригера, ключ перевірки на COMMIT, набір видачі учасника без
     // користувача, рядок пояснення, рядок ядра команди): прав користувачу з
@@ -38,12 +42,26 @@ export const EXEMPT_REASONS = {
     rowUnderCheck: {
       level: "relation",
       spec: "rights §7 (⊆ на COMMIT), §5.1 «Аналіз»; invitations §4–§5; p4 §6.6",
+      shapes: ["key", "member", "pending", "transition"],
     },
   },
 } as const satisfies Record<
   ReaderKey,
-  Record<string, { level: "reader" | "relation"; spec: string }>
+  Record<
+    string,
+    | { level: "reader"; spec: string }
+    | { level: "relation"; spec: string; shapes: readonly RowShape[] }
+  >
 >
+
+/**
+ * Форма ролі рядка під перевіркою в запиті: фільтр за ключем таблиці
+ * (`key`), за суб'єктом призначення (`member`) чи кастомною роллю
+ * (`pending`) — рівністю зовнішньому значенню (параметр, змінна, стала) —
+ * або перехідна таблиця тригера (`transition`). Причина відношення
+ * звільняє лише відношення своїх форм.
+ */
+export type RowShape = "key" | "member" | "pending" | "transition"
 
 type Reasons<K extends ReaderKey> = (typeof EXEMPT_REASONS)[K]
 
@@ -86,7 +104,7 @@ export interface ObservedRelation {
    * Роль відношення в запиті, коли воно не судиться: рядок за власним
    * ключем чи ключем перевірки (`row`) — підстава винятку відношення.
    */
-  role?: "row"
+  role?: RowShape
 }
 
 /** Що перевірка ключа побачила в одиниці з його домену. */
@@ -129,4 +147,9 @@ export interface UnitParse {
 export interface ModelReads {
   units: readonly SqlUnit[]
   read(unit: SqlUnit): UnitParse
+  /**
+   * Імена, що в тілі одиниці означають зовнішнє значення: параметри,
+   * змінні plpgsql і ім'я самої функції (`f.p_row`).
+   */
+  names(unit: SqlUnit): ReadonlySet<string>
 }

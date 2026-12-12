@@ -6,6 +6,7 @@ import type {
   ObservedRelation,
   ReaderObservation,
   ReaderRow,
+  RowShape,
 } from "../rights/reader-types"
 import { classificationProblems, observeReaders } from "../rights/readers"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
@@ -120,7 +121,7 @@ function judged(model: string, reader: string): string[] {
 const relation = (
   name: string,
   judgedBy?: Judgement,
-  role?: "row"
+  role?: RowShape
 ): ObservedRelation => ({
   name,
   ...(judgedBy === undefined ? {} : { judgedBy }),
@@ -211,8 +212,8 @@ describe("rights readers", () => {
         "catalogCommand:function:public.<scopeAssignments>_delete(uuid,int8)"
       )
     ).toEqual([
-      "public.org_role_assignments=row",
-      "public.team_role_assignments=row",
+      "public.org_role_assignments=key",
+      "public.team_role_assignments=key",
     ])
   })
 
@@ -243,6 +244,123 @@ describe("rights readers", () => {
     ).toEqual([
       "unclassified reader rights:function:rights_dynamic() (serviceLevel): function:simetra.rights_dynamic() []",
     ])
+  })
+})
+
+/** Пробна функція прав над моделлю `model`: суд її відношень. */
+function probe(model: string, body: string, args = ""): string[] {
+  const m = models.get(model)!
+  const unit = generatedUnit(
+    `CREATE FUNCTION simetra.rights_probe(${args}) RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ ${body} $$`,
+    "simetra",
+    parse
+  )
+  const seen = observeReaders(
+    {
+      ...m,
+      sqlUnits: [...m.sqlUnits, { ...unit, module: "", generator: "rights" }],
+    },
+    parse,
+    plpgsql
+  )
+  return seen
+    .filter((o) => o.identity === unit.identity)
+    .flatMap((o) =>
+      o.keys.serviceLevel!.relations.map(
+        (r) => `${r.name}=${r.judgedBy ?? r.role ?? "unjudged"}`
+      )
+    )
+}
+
+/** Предикат рівня факту глобального рівня над `user` — форма моделі з таблицею факту. */
+const fact = (user: string, kinds = "'machine', 'system'") =>
+  `NOT (EXISTS (SELECT 1 FROM public.users su WHERE su.id = ${user} AND su.user_kind IN (${kinds})) AND NOT EXISTS (SELECT 1 FROM simetra.service_users f WHERE f.user_id = ${user} AND f.scope_kind_id IS NULL))`
+
+const ORG = "'00000000-0000-4000-8000-000000006001'::uuid"
+
+// Діри стража, знайдені рев'ю: кожна форма червона, контроль поруч — зелений
+// тією самою перевіркою, тож червоне не з іншої причини.
+describe("rights readers: false-green forms", () => {
+  it.each<[string, string, string, string[]]>([
+    [
+      "a member join in the ON of a LEFT JOIN",
+      "SELECT a.id FROM public.org_role_assignments a LEFT JOIN simetra.rights_my_scopes_live() s ON s.member = a.subject",
+      "SELECT a.id FROM public.org_role_assignments a JOIN simetra.rights_my_scopes_live() s ON s.member = a.subject",
+      ["public.org_role_assignments=memberJoin"],
+    ],
+    [
+      "a fact predicate in the ON of a LEFT JOIN",
+      `SELECT src.id FROM public.global_grant src LEFT JOIN public.users u ON u.id = src.member_id AND ${fact("src.member_id")}`,
+      `SELECT src.id FROM public.global_grant src WHERE ${fact("src.member_id")}`,
+      ["public.global_grant=fact"],
+    ],
+    [
+      "a service-scope wrap in the ON of a LEFT JOIN",
+      `SELECT s.v FROM public.org_ids() AS s(v) LEFT JOIN public.task t ON simetra.rights_service_scope(${ORG}, s.v)`,
+      `SELECT s.v FROM public.org_ids() AS s(v) WHERE simetra.rights_service_scope(${ORG}, s.v)`,
+      ["public.org_ids=serviceScope"],
+    ],
+    [
+      "a fact predicate of a non-service kind set",
+      `SELECT src.id FROM public.global_grant src WHERE ${fact("src.member_id", "'human'")}`,
+      `SELECT src.id FROM public.global_grant src WHERE ${fact("src.member_id")}`,
+      ["public.global_grant=fact"],
+    ],
+    [
+      "a CTE that renames another column to member",
+      "WITH my_scopes AS (SELECT s.scope AS member FROM simetra.rights_my_scopes_live() s) SELECT a.id FROM public.org_role_assignments a JOIN my_scopes m ON m.member = a.subject",
+      "WITH my_scopes AS (SELECT s.member FROM simetra.rights_my_scopes_live() s) SELECT a.id FROM public.org_role_assignments a JOIN my_scopes m ON m.member = a.subject",
+      ["public.org_role_assignments=memberJoin"],
+    ],
+    [
+      "a member set renamed by a column-alias list",
+      "SELECT a.id FROM public.org_role_assignments a JOIN simetra.rights_my_scopes_live() AS s(member, scope, x) ON s.member = a.subject",
+      "SELECT a.id FROM public.org_role_assignments a JOIN simetra.rights_my_scopes_live() s ON s.member = a.subject",
+      ["public.org_role_assignments=memberJoin"],
+    ],
+  ])("judges nothing for %s", (_, red, green, judged) => {
+    expect(probe("adopted", red)).not.toEqual(expect.arrayContaining(judged))
+    expect(probe("adopted", green)).toEqual(judged)
+  })
+
+  // Роль рядка — лише фільтр ключем, суб'єктом чи кастомною роллю, рівний
+  // параметру, змінній чи сталій; і лише на ключі таблиці, а суб'єкт і
+  // кастомна роль — лише на каталозі призначень рівня скоупу.
+  it.each<[string, string, string]>([
+    [
+      "an unfiltered subquery",
+      "SELECT r.id FROM public.org_role_assignments r WHERE r.id = ANY (ARRAY(SELECT x.id FROM public.org_role_assignments x))",
+      "p_id uuid",
+    ],
+    [
+      "a scalar subquery",
+      "SELECT r.id FROM public.org_role_assignments r WHERE r.id = (SELECT x.id FROM public.org_role_assignments x LIMIT 1)",
+      "p_id uuid",
+    ],
+    [
+      "an unqualified tautology",
+      "SELECT r.id FROM public.org_role_assignments r WHERE r.subject = subject",
+      "p_id uuid",
+    ],
+    [
+      "a global source read by a user parameter",
+      "SELECT g.id FROM public.global_grant g WHERE g.member_id = p_id",
+      "p_id uuid",
+    ],
+  ])("gives no row role to %s", (_, body, args) => {
+    expect(
+      probe("adopted", body, args).filter((r) => !r.endsWith("=unjudged"))
+    ).toEqual([])
+  })
+
+  it("gives the key role to a filter by a parameter", () => {
+    expect(
+      probe(
+        "adopted",
+        "SELECT r.id FROM public.org_role_assignments r WHERE r.id = p_id",
+        "p_id uuid"
+      )
+    ).toEqual(["public.org_role_assignments=key"])
   })
 })
 
@@ -303,7 +421,26 @@ describe("classificationProblems", () => {
       ],
       [
         `${R} (function:${R}): public.a is not judged (readJudged)`,
-        `${R}: relation exemption matches no relation`,
+        `${R}: relation exemption rowUnderCheck matches no relation`,
+      ],
+    ],
+    [
+      "a reference reason over an assignment row filtered by subject",
+      [reader(R, [relation("public.a", undefined, "member")])],
+      [
+        {
+          reader: R,
+          verdicts: {
+            serviceLevel: {
+              class: "writeJudged",
+              relations: ["referenceUnderRls"],
+            },
+          },
+        },
+      ],
+      [
+        `${R} (function:${R}): public.a is not judged (writeJudged)`,
+        `${R}: relation exemption referenceUnderRls matches no relation`,
       ],
     ],
     [

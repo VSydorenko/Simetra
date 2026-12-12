@@ -25,11 +25,24 @@ export interface Item {
   home?: Block
   /** Перехідна таблиця тригера: записані рядки. */
   transition?: true
+  /** Перелік псевдонімів колонок функції (`AS s(a, b)`). */
+  columns?: string[]
+}
+
+/**
+ * Кон'юнкт блоку й відношення, які він судить: `WHERE` і `ON` внутрішнього
+ * з'єднання — усі відношення свого піддерева (`judges` немає — увесь
+ * блок); `ON` зовнішнього з'єднання — лише сторону, що доповнюється `NULL`
+ * (рядок збереженої сторони проходить і без умови).
+ */
+export interface Conjunct {
+  node: unknown
+  judges?: ReadonlySet<Item>
 }
 
 export interface Block {
   items: Item[]
-  conjuncts: unknown[]
+  conjuncts: Conjunct[]
   /** Виклики функцій у списку виводу (без псевдоніма — не судяться). */
   targetCalls: string[]
   /** Охопні блоки: корельований підзапит бачить їхні відношення. */
@@ -102,17 +115,28 @@ export function block(
   resolve: (range: Node) => string | undefined
 ): Block {
   const items: Item[] = []
-  const quals: unknown[] = []
-  const collect = (node: unknown) => {
+  const quals: Conjunct[] = []
+  const collect = (node: unknown): Item[] => {
     const join = (node as Node).JoinExpr as Node | undefined
     if (join !== undefined) {
-      collect(join.larg)
-      collect(join.rarg)
-      if (join.quals !== undefined) quals.push(join.quals)
-      return
+      const left = collect(join.larg)
+      const right = collect(join.rarg)
+      const judged =
+        join.jointype === "JOIN_LEFT"
+          ? right
+          : join.jointype === "JOIN_RIGHT"
+            ? left
+            : join.jointype === "JOIN_FULL"
+              ? []
+              : [...left, ...right]
+      const judges = new Set(judged)
+      for (const c of conjunctsOf(join.quals)) quals.push({ node: c, judges })
+      return [...left, ...right]
     }
     const item = fromItem(node, ctes, resolve)
-    if (item !== undefined) items.push(item)
+    if (item === undefined) return []
+    items.push(item)
+    return [item]
   }
   for (const node of (from ?? []) as unknown[]) collect(node)
   const targetCalls: string[] = []
@@ -125,12 +149,19 @@ export function block(
   }
   const result: Block = {
     items,
-    conjuncts: [where, ...quals].flatMap(conjunctsOf),
+    conjuncts: [...conjunctsOf(where).map((node) => ({ node })), ...quals],
     targetCalls,
     outer,
   }
   for (const item of items) item.home = result
   return result
+}
+
+/** Кон'юнкти блоку, що судять відношення `item`. */
+export function conjunctsFor(block: Block, item: Item): unknown[] {
+  return block.conjuncts
+    .filter((c) => c.judges === undefined || c.judges.has(item))
+    .map((c) => c.node)
 }
 
 export function fromItem(
@@ -164,6 +195,13 @@ export function fromItem(
   return {
     alias: (alias?.aliasname as string | undefined) ?? name.split(".").at(-1)!,
     fn: name,
+    ...(alias?.colnames === undefined
+      ? {}
+      : {
+          columns: (alias.colnames as { String?: { sval?: string } }[]).map(
+            (c) => c.String?.sval ?? ""
+          ),
+        }),
   }
 }
 

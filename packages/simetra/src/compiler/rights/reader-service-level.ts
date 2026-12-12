@@ -1,4 +1,8 @@
-import { PLATFORM_SCHEMA, RIGHTS_COLUMNS } from "simetra/model"
+import {
+  PLATFORM_SCHEMA,
+  RIGHTS_COLUMNS,
+  SERVICE_USER_KINDS,
+} from "simetra/model"
 import type { CompiledModel } from "../compile"
 import type { SqlUnit } from "../sql/units"
 import { standardColumn } from "../standard-column"
@@ -12,7 +16,8 @@ import {
   existsQuery,
   fromItem,
   isNullTest,
-  mentionsColumn,
+  sameRef,
+  conjunctsFor,
   notArg,
   qualifiedName,
   walk,
@@ -22,6 +27,7 @@ import {
 } from "./reader-sql"
 import type {
   Judgement,
+  RowShape,
   KeyContext,
   KeyObservation,
   ModelReads,
@@ -190,25 +196,31 @@ export function prepareServiceLevel(
     memberSets.set(fn, judged)
     return judged
   }
-  const rowColumns = new Map<string, string[]>()
+  // Колонки, що називають рядок: ключ таблиці; на каталозі призначень рівня
+  // скоупу — ще суб'єкт і кастомна роль (учасник набору видачі, ключ
+  // перевірки ролі).
+  const rowColumns = new Map<string, RowColumns>()
   for (const [table, kind] of tables) {
     const physicalTable = model.physical.tables.find(
       (t) => `${t.schema}.${t.name}` === table
     )
-    const own = physicalTable?.primaryKey?.columns ?? []
-    const extra =
-      kind.kind === "scopeAssignments" || kind.kind === "globalAssignments"
-        ? [RIGHTS_COLUMNS.subject, RIGHTS_COLUMNS.customRole].map(
-            (def) => standardColumn(physicalTable!, def, style).name
-          )
-        : kind.kind === "scopedSource"
-          ? [kind.member]
-          : kind.kind === "globalSource"
-            ? [kind.user]
-            : kind.kind === "membershipSource"
-              ? [kind.key]
-              : []
-    rowColumns.set(table, [...own, ...extra])
+    rowColumns.set(table, {
+      key: physicalTable?.primaryKey?.columns ?? [],
+      ...(kind.kind === "scopeAssignments"
+        ? {
+            member: standardColumn(
+              physicalTable!,
+              RIGHTS_COLUMNS.subject,
+              style
+            ).name,
+            pending: standardColumn(
+              physicalTable!,
+              RIGHTS_COLUMNS.customRole,
+              style
+            ).name,
+          }
+        : {}),
+    })
   }
   const env: Env = {
     rowColumns,
@@ -238,6 +250,7 @@ export function prepareServiceLevel(
       ...env,
       transitions: transitions.get(`${unit.schema}.${unit.name}`) ?? new Map(),
       plumbing: BOUNDARY_PLUMBING.has(reader),
+      names: reads.names(unit),
     }
     const relations: ObservedRelation[] = []
     for (const statement of parsed.statements)
@@ -300,12 +313,21 @@ interface Scope extends Env {
   transitions: ReadonlyMap<string, string>
   /** Одиниця — ланка ланцюга межі (`BOUNDARY_PLUMBING`). */
   plumbing: boolean
+  /** Зовнішні імена тіла: параметри, змінні, ім'я функції. */
+  names: ReadonlySet<string>
+}
+
+/** Колонки, що називають рядок таблиці, за формою ролі. */
+interface RowColumns {
+  key: readonly string[]
+  member?: string
+  pending?: string
 }
 
 interface Env {
   tables: ReadonlyMap<string, TableKind>
-  /** Колонки, що називають рядок таблиці: ключ, суб'єкт, кастомна роль, учасник. */
-  rowColumns: ReadonlyMap<string, readonly string[]>
+  /** Колонки, що називають рядок таблиці. */
+  rowColumns: ReadonlyMap<string, RowColumns>
   /** Функції множини межі (без функцій виміру): їх переносить ланцюг межі. */
   setBoundary: ReadonlySet<string>
   boundary: ReadonlySet<string>
@@ -406,9 +428,7 @@ function judgeStatement(statement: unknown, scope: Scope): ObservedRelation[] {
         name: table,
         ...(judgedBy !== undefined
           ? { judgedBy }
-          : identifiedRow(item, block, scope.rowColumns.get(table) ?? [])
-            ? { role: "row" as const }
-            : {}),
+          : rowRole(item, block, scope.rowColumns.get(table), scope.names)),
       })
     }
   }
@@ -436,13 +456,13 @@ function judgeTable(
     case "globalAssignments":
       return env.writeRules.has(name) ? "writeRule" : undefined
     case "membershipSource":
-      return hasFactPredicate(block, item.alias, kind.user, env, {
+      return hasFactPredicate(block, item, kind.user, env, {
         scope: kind.scope,
       })
         ? "fact"
         : undefined
     case "globalSource":
-      return hasFactPredicate(block, item.alias, kind.user, env, {
+      return hasFactPredicate(block, item, kind.user, env, {
         global: true,
       })
         ? "fact"
@@ -469,32 +489,31 @@ function resolved(table: string, env: Env): string {
 
 /**
  * Роль рядка під перевіркою: перехідна таблиця тригера (записані рядки) чи
- * кон'юнкт блоку `<псевдонім>.<колонка рядка> = <зовнішнє>` або `= ANY
- * (<зовнішнє>)`, де колонка називає рядок (ключ, суб'єкт, кастомна роль,
- * учасник), а зовнішнє не посилається на відношення запиту — параметр,
- * змінна, аргумент функції. Ширший фільтр (скоуп, вид) роль не дає.
+ * кон'юнкт, що судить відношення, — `<псевдонім>.<колонка рядка> =
+ * <зовнішнє>` або `= ANY (<зовнішнє>)`. Колонка рядка — ключ таблиці
+ * (`key`), суб'єкт (`member`) чи кастомна роль (`pending`) каталогу
+ * призначень рівня скоупу; зовнішнє — параметр, змінна, ім'я функції чи
+ * стала (`externalValue`). Ширший фільтр (скоуп, вид) роль не дає.
  */
-function identifiedRow(
+function rowRole(
   item: Item,
   block: Block,
-  columns: readonly string[]
-): boolean {
-  if (item.transition === true) return true
-  const aliases = new Set(
-    [block, ...block.outer].flatMap((b) => b.items.map((i) => i.alias))
-  )
-  const external = (node: unknown) => {
-    let inner = true
-    walk({ node }, (child, key) => {
-      if (key !== "ColumnRef") return
-      const ref = columnRef({ ColumnRef: child })!
-      if (ref.length > 1 && aliases.has(ref[0]!)) inner = false
-    })
-    return inner
-  }
-  return block.conjuncts.some((c) => {
+  columns: RowColumns | undefined,
+  names: ReadonlySet<string>
+): { role?: RowShape } {
+  if (item.transition === true) return { role: "transition" }
+  if (columns === undefined) return {}
+  const shapeOf = (column: string): RowShape | undefined =>
+    columns.key.includes(column)
+      ? "key"
+      : column === columns.member
+        ? "member"
+        : column === columns.pending
+          ? "pending"
+          : undefined
+  for (const c of conjunctsFor(block, item)) {
     const expr = (c as Node).A_Expr as Node | undefined
-    if (expr === undefined) return false
+    if (expr === undefined) continue
     const op = ((expr.name ?? []) as { String?: { sval?: string } }[])
       .map((n) => n.String?.sval)
       .join(".")
@@ -502,7 +521,7 @@ function identifiedRow(
       op !== "=" ||
       (expr.kind !== "AEXPR_OP" && expr.kind !== "AEXPR_OP_ANY")
     )
-      return false
+      continue
     const sides: [unknown, unknown][] =
       expr.kind === "AEXPR_OP_ANY"
         ? [[expr.lexpr, expr.rexpr]]
@@ -510,17 +529,67 @@ function identifiedRow(
             [expr.lexpr, expr.rexpr],
             [expr.rexpr, expr.lexpr],
           ]
-    return sides.some(([mine, other]) => {
+    for (const [mine, other] of sides) {
       const ref = columnRef(mine)
-      return (
-        ref !== undefined &&
-        ref.length === 2 &&
-        ref[0] === item.alias &&
-        columns.includes(ref[1]!) &&
-        external(other)
-      )
+      if (ref?.length !== 2 || ref[0] !== item.alias) continue
+      const shape = shapeOf(ref[1]!)
+      if (shape !== undefined && externalValue(other, names))
+        return { role: shape }
+    }
+  }
+  return {}
+}
+
+/**
+ * Значення ззовні запиту: стала, параметр (`$1`), ім'я тіла (параметр,
+ * змінна, `запис.поле`, `функція.параметр`). Некваліфіковане ім'я поза
+ * іменами тіла — колонка, а не змінна (fail-closed). Підзапит — лише коли
+ * кожне його відношення-таблиця відфільтроване рівністю такому самому
+ * зовнішньому значенню (набір видачі запрошення учасника, призначення
+ * учасника перевірки), а колонки — лише його власних відношень чи імена
+ * тіла; підзапит без такого фільтра називає довільні рядки й ролі не дає.
+ */
+function externalValue(node: unknown, names: ReadonlySet<string>): boolean {
+  const local = new Set<string>()
+  let filtered = true
+  walk({ node }, (child, key) => {
+    if (key === "RangeFunction") {
+      const alias = (child.alias as Node | undefined)?.aliasname
+      if (typeof alias === "string") local.add(alias)
+    }
+    if (key !== "SelectStmt" && key !== "larg" && key !== "rarg") return
+    const where = conjunctsOf(child.whereClause)
+    walk({ from: child.fromClause }, (range, k) => {
+      if (k !== "RangeVar") return
+      const alias =
+        ((range.alias as Node | undefined)?.aliasname as string | undefined) ??
+        (range.relname as string)
+      local.add(alias)
+      const keyed = where.some((w) => {
+        const expr = (w as Node).A_Expr as Node | undefined
+        if (expr?.kind !== "AEXPR_OP") return false
+        return [
+          [expr.lexpr, expr.rexpr],
+          [expr.rexpr, expr.lexpr],
+        ].some(([mine, other]) => {
+          const ref = columnRef(mine)
+          return (
+            ref?.length === 2 && ref[0] === alias && externalValue(other, names)
+          )
+        })
+      })
+      if (!keyed) filtered = false
     })
   })
+  if (!filtered) return false
+  let known = true
+  walk({ node }, (child, key) => {
+    if (key !== "ColumnRef") return
+    const ref = columnRef({ ColumnRef: child })!
+    const head = ref[0]!
+    if (!(names.has(head) || (ref.length > 1 && local.has(head)))) known = false
+  })
+  return known
 }
 
 /**
@@ -540,7 +609,7 @@ function memberJoined(
       if (member === item) return false
       const key = memberKey(member, home, env)
       if (key === undefined) return false
-      return block.conjuncts.some((c) =>
+      return conjunctsFor(block, item).some((c) =>
         equalsColumns(c, [member.alias, key], [item.alias, column])
       )
     })
@@ -556,14 +625,22 @@ function memberKey(member: Item, block: Block, env: Env): string | undefined {
         ? kind.key
         : undefined
     if (kind?.kind === "membershipSource")
-      return hasFactPredicate(block, member.alias, kind.user, env, {
+      return hasFactPredicate(block, member, kind.user, env, {
         scope: kind.scope,
       })
         ? kind.key
         : undefined
   }
+  // Перелік псевдонімів колонок функції перейменовує її вихід: `member`
+  // псевдоніма — вже не обов'язково учасник (fail-closed).
   const fn =
-    member.fn ?? (member.cte === undefined ? undefined : cteSet(member.cte))
+    member.fn !== undefined
+      ? member.columns === undefined
+        ? member.fn
+        : undefined
+      : member.cte === undefined
+        ? undefined
+        : cteSet(member.cte)
   if (
     fn !== undefined &&
     MEMBER_SETS.some((m) => fn === `${PLATFORM_SCHEMA}.${m}`) &&
@@ -579,7 +656,17 @@ function cteSet(query: Node): string | undefined {
   const from = select?.fromClause as unknown[] | undefined
   if (from?.length !== 1) return undefined
   const item = fromItem(from[0], new Map(), () => undefined)
-  return item?.fn
+  if (item?.fn === undefined || item.columns !== undefined) return undefined
+  // Колонка `member` CTE — рівно `member` множини, а не перейменована інша.
+  const member = ((select!.targetList ?? []) as Node[]).some((t) => {
+    const target = t.ResTarget as Node | undefined
+    const ref = columnRef(target?.val)
+    return (
+      (target?.name ?? ref?.[1]) === "member" &&
+      sameRef(ref, [item.alias, "member"])
+    )
+  })
+  return member ? item.fn : undefined
 }
 
 /**
@@ -591,13 +678,14 @@ function cteSet(query: Node): string | undefined {
  */
 function hasFactPredicate(
   block: Block,
-  alias: string,
+  item: Item,
   user: string,
   env: Env,
   level: { scope: string } | { global: true }
 ): boolean {
+  const alias = item.alias
   const userRef = [alias, user]
-  return block.conjuncts.some((c) => {
+  return conjunctsFor(block, item).some((c) => {
     const not = notArg(c)
     if (not === undefined) return false
     if (!env.factTable) return isServiceUserExists(not, userRef, env)
@@ -641,13 +729,32 @@ function isServiceUserExists(
   return (
     where.some((w) =>
       equalsColumns(w, [users.alias, env.users.key], userRef)
-    ) && where.some((w) => mentionsColumn(w, [users.alias, env.users.kind]))
+    ) && where.some((w) => isServiceKinds(w, [users.alias, env.users.kind]))
+  )
+}
+
+/** `<колонка виду> IN (<рівно службові види T0>)`. */
+function isServiceKinds(node: unknown, column: readonly string[]): boolean {
+  const expr = (node as Node).A_Expr as Node | undefined
+  if (expr?.kind !== "AEXPR_IN" || !sameRef(columnRef(expr.lexpr), column))
+    return false
+  const rexpr = expr.rexpr as { List?: { items?: unknown[] } } | unknown[]
+  const items = Array.isArray(rexpr) ? rexpr : (rexpr?.List?.items ?? [])
+  const values = items.map(
+    (v) =>
+      ((v as Node).A_Const as { sval?: { sval?: string } } | undefined)?.sval
+        ?.sval
+  )
+  const kinds = [...SERVICE_USER_KINDS].sort()
+  return (
+    values.length === kinds.length &&
+    [...values].sort().every((v, i) => v === kinds[i])
   )
 }
 
 /** (iv): кон'юнкт `simetra.rights_service_scope(<вид>, <alias>.<колонка>)`. */
 function wrapped(item: Item, block: Block): boolean {
-  return block.conjuncts.some((c) => {
+  return conjunctsFor(block, item).some((c) => {
     const call = (c as Node).FuncCall as Node | undefined
     if (call === undefined) return false
     if (qualifiedName(call.funcname) !== `${PLATFORM_SCHEMA}.${SERVICE_SCOPE}`)

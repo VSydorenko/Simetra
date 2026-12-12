@@ -2,7 +2,7 @@ import type { CompiledModel } from "../compile"
 import type { SqlParser } from "../sql/parse"
 import type { PlpgsqlParser } from "../sql/plpgsql"
 import { unitReads } from "../sql/reads"
-import type { VerbatimUnit } from "../sql/units"
+import type { SqlUnit, VerbatimUnit } from "../sql/units"
 import { readerKey } from "./reader-key"
 import { prepareServiceLevel } from "./reader-service-level"
 import {
@@ -12,6 +12,7 @@ import {
   type ReaderKey,
   type ReaderObservation,
   type ReaderRow,
+  type RowShape,
   type UnitParse,
   type Verdict,
 } from "./reader-types"
@@ -36,6 +37,7 @@ export function observeReaders(
   }))
   const byIdentity = new Map(verbatim.map((u) => [u.identity, u]))
   const cache = new Map<string, UnitParse>()
+  const names = new Map<string, ReadonlySet<string>>()
   const reads: ModelReads = {
     units: model.sqlUnits,
     read: (unit) => {
@@ -48,6 +50,14 @@ export function observeReaders(
           plpgsql
         )
         cache.set(unit.identity, found)
+      }
+      return found
+    },
+    names: (unit) => {
+      let found = names.get(unit.identity)
+      if (found === undefined) {
+        found = unitNames(unit, plpgsql)
+        names.set(unit.identity, found)
       }
       return found
     },
@@ -133,7 +143,10 @@ function judgeVerdict(
   verdict: Verdict<ReaderKey>,
   seen: readonly ReaderObservation[]
 ): string[] {
-  const reasons: Record<string, { level: string }> = EXEMPT_REASONS[key]
+  const reasons: Record<
+    string,
+    { level: string; shapes?: readonly RowShape[] }
+  > = EXEMPT_REASONS[key]
   if (verdict.class === "exempt") {
     return reasons[verdict.reason]?.level === "reader"
       ? []
@@ -146,15 +159,21 @@ function judgeVerdict(
       problems.push(
         `${reader}: ${String(reason)} is not a relation-level reason`
       )
-  let usedRow = false
+  const used = new Set<string>()
   let readTime = false
   for (const o of seen) {
     if (!o.complete)
       problems.push(`${reader} (${o.identity}): incomplete parse`)
     for (const r of o.keys[key]!.relations) {
       if (r.judgedBy === undefined) {
-        if (r.role === "row" && declared.length > 0) {
-          usedRow = true
+        // Причина відношення звільняє лише відношення своєї форми.
+        const covering = declared.filter(
+          (reason) =>
+            r.role !== undefined &&
+            reasons[reason]?.shapes?.includes(r.role) === true
+        )
+        if (covering.length > 0) {
+          for (const reason of covering) used.add(reason)
           continue
         }
         problems.push(
@@ -169,8 +188,11 @@ function judgeVerdict(
       }
     }
   }
-  if (declared.length > 0 && !usedRow)
-    problems.push(`${reader}: relation exemption matches no relation`)
+  for (const reason of declared)
+    if (!used.has(reason))
+      problems.push(
+        `${reader}: relation exemption ${String(reason)} matches no relation`
+      )
   // `readJudged` — рядки судяться при читанні хоч в одній моделі; інакше
   // вердикт — `writeJudged`.
   if (verdict.class === "readJudged" && !readTime)
@@ -185,4 +207,23 @@ function describe(seen: readonly ReaderObservation[]): string {
       for (const r of k.relations)
         parts.add(`${r.name}=${r.judgedBy ?? "unjudged"}`)
   return `${seen[0]!.identity} [${[...parts].sort().join(", ")}]`
+}
+
+/** Параметри, змінні plpgsql і ім'я функції одиниці. */
+function unitNames(unit: SqlUnit, plpgsql: PlpgsqlParser): Set<string> {
+  const out = new Set<string>()
+  const fn = (unit.tree as { CreateFunctionStmt?: Record<string, unknown> })
+    .CreateFunctionStmt
+  if (fn === undefined) return out
+  out.add(unit.name)
+  for (const p of (fn.parameters ?? []) as {
+    FunctionParameter?: { name?: string }
+  }[]) {
+    const name = p.FunctionParameter?.name
+    if (name !== undefined) out.add(name)
+  }
+  const body = plpgsql(unit.sql)
+  if (body.ok && body.fn !== undefined)
+    for (const v of body.fn.variables) out.add(v.name)
+  return out
 }
