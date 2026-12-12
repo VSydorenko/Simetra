@@ -6495,6 +6495,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Нічого не записано. Ролі наявному учаснику призначають команди адміністрування прав.",
     },
   },
+  "maintenance.service-user": {
+    en: (p) =>
+      `The user ${p.user} is a service user: rights maintenance is not available to services`,
+    uk: (p) =>
+      `Користувач ${p.user} службовий: обслуговування прав службам недоступне`,
+    hint: {
+      en: "Nothing was written. A service user gets its level by provisioning and its roles through the rights administration commands.",
+      uk: "Нічого не записано. Службовий користувач отримує рівень провізією, а ролі — командами адміністрування прав.",
+    },
+  },
   "introspect.unrepresentable": {
     en: (p) =>
       `${p.object}: ${p.property} cannot be represented in metadata files: ${p.detail}`,

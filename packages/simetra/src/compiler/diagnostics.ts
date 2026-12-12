@@ -469,6 +469,7 @@ export const COMPILER_RULES = [
   "maintenance.outcome-unknown",
   "maintenance.not-development",
   "maintenance.member-exists",
+  "maintenance.service-user",
   "introspect.unrepresentable",
   "introspect.identity-conflict",
   "introspect.project-mismatch",

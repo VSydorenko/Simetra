@@ -3,11 +3,12 @@ import {
   buildRuntimeCatalog,
   compile,
   loadSqlParser,
+  nonServiceFullAccessHolderRows,
   withoutLocations,
   type CompiledModel,
   type SqlParser,
 } from "simetra/compiler"
-import { RIGHTS_MAINTENANCE_SETTING } from "simetra/model"
+import { RIGHTS_MAINTENANCE_SETTING, SERVICE_USER_KINDS } from "simetra/model"
 import {
   ApplyConnectionLost,
   ApplyDbError,
@@ -99,7 +100,7 @@ const ACTIONS: [string, RightsMaintenanceRequest, string][] = [
 interface State {
   locked?: boolean
   hash?: string | null | ApplyDbError
-  user?: { invalid: boolean } | null
+  user?: { invalid: boolean; service?: boolean } | null
   assigned?: boolean
   holder?: boolean
   root?: boolean
@@ -887,6 +888,89 @@ describe("runRightsMaintenance: the member action", () => {
     })
     expect(fake.transactions()).toBe(0)
   })
+})
+
+// І15: режим обслуговування службам недоступний (спека П4 §6.12) — кожна дія,
+// зокрема глобальні й `member`, відмовляє службовому `p.user` до режиму й
+// запису. Код — саме `maintenance.service-user`: без передперевірки інші
+// відмови (`not-effective`, `member-exists`) сховали б її відсутність.
+describe("runRightsMaintenance: a service user (І15)", () => {
+  const SERVICE = { invalid: false, service: true }
+  const isUserRead = (s: Sent) => aliasOf(s.sql) === "invalid"
+
+  it.each<[string, RightsMaintenanceRequest]>([
+    ["firstGlobalAssignment", first],
+    ["restoreGlobalFullAccess", restore],
+    ["tenantFullAccess", tenant()],
+    [
+      "member",
+      {
+        action: "member",
+        scopeKind: "org",
+        scope: SCOPE,
+        user: USER,
+        roles: ["TaskViewer"],
+      },
+    ],
+  ])("%s: service-user before the mode and any write", async (_, request) => {
+    const { fake, result } = run(request, { user: SERVICE })
+    expect(await result).toEqual({
+      ok: false,
+      diagnostic: expect.objectContaining({
+        code: "maintenance.service-user",
+        params: { user: USER },
+      }),
+    })
+    const sent = fake.statements()
+    // Службові види — параметром зі сталої T0, а не літералами в SQL
+    expect(sent.find(isUserRead)?.params).toEqual([
+      USER,
+      [...SERVICE_USER_KINDS],
+    ])
+    expect(sent.some(isMode)).toBe(false)
+    expect(sent.some((s) => isWrite(s.sql))).toBe(false)
+    expect(sent.map((s) => aliasOf(s.sql))).not.toContain("holder")
+    expect(fake.log.at(-1)).toBe("ROLLBACK")
+  })
+
+  // Недійсному службовому підказка «виправте рядок» `not-effective` хибна
+  it("an invalid service user is service-user, not not-effective", async () => {
+    const { result } = run(first, { user: { invalid: true, service: true } })
+    expect(await result).toMatchObject({
+      ok: false,
+      diagnostic: { code: "maintenance.service-user" },
+    })
+  })
+
+  // Р-ПМ1-3: умова `holder-exists` і пост-перевірка дієвості обох дій
+  // відновлення — спільний предикат не службових носіїв. Службовий `p.user`
+  // до пост-перевірки не доходить (передперевірка), тож заміну предиката в
+  // ній видно лише в тексті оператора.
+  it.each<[string, RightsMaintenanceRequest, "global" | "scope"]>([
+    ["restoreGlobalFullAccess", restore, "global"],
+    ["tenantFullAccess", tenant(), "scope"],
+  ])(
+    "%s: holder-exists and effectiveness read non-service holders",
+    async (_, request, level) => {
+      const { fake, result } = run(request, { member: MEMBER })
+      expect((await result).ok).toBe(true)
+      const catalog = model.contracts.rightsCatalogs.find(
+        (c) => c.level.level === level
+      )!
+      const holders = nonServiceFullAccessHolderRows(
+        catalog,
+        model.contracts,
+        model.physical,
+        model.project.naming.attributeCase
+      )
+      const sent = fake.statements()
+      for (const alias of ["holder", "effective"]) {
+        const read = sent.filter((s) => aliasOf(s.sql) === alias)
+        expect(read, alias).toHaveLength(1)
+        expect(read[0]!.sql, alias).toContain(`FROM (${holders}) h`)
+      }
+    }
+  )
 })
 
 describe("runRightsMaintenance: database errors", () => {
