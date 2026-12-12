@@ -704,23 +704,32 @@ describe("principal provision: the window between the core and the lock", () => 
       await client.query("BEGIN")
       await deploy(client, result.model!)
       ids.A = randomUUID()
-      await insert(client, "organization", { id: ids.A })
-      for (const user of ["root", "narrow"]) ids[user] = await signUp(client)
-      for (const [member, user, archetype] of [
+      ids.B = randomUUID()
+      for (const org of [ids.A, ids.B])
+        await insert(client, "organization", { id: org })
+      for (const user of ["root", "narrow", "serial", "late"])
+        ids[user] = await signUp(client)
+      for (const [member, user, archetype, org = "A"] of [
         ["root@A", "root", ORG_ADMIN_ID],
         ["narrow@A", "narrow", PROVISION_ADMIN_ID],
         ["race", null, VIEWER_ID],
         ["revoked", null, VIEWER_ID],
+        ["serial@A", "serial", PROVISION_ADMIN_ID],
+        ["serialised", null, VIEWER_ID],
+        ["late@A", "late", PROVISION_ADMIN_ID],
+        ["late@B", "late", PROVISION_ADMIN_ID, "B"],
+        ["pending@B", null, VIEWER_ID, "B"],
+        ["at-start", null, VIEWER_ID],
       ] as const) {
         ids[member] = randomUUID()
         await insert(client, MEMBER, {
           id: ids[member],
-          org_id: ids.A,
+          org_id: ids[org],
           user_id: user === null ? null : ids[user],
         })
         const row = assignmentRow(ids[member]!, { archetype })
         ids[`assignment:${member}`] = row.id
-        await insert(client, ASSIGNMENTS, { org_id: ids.A, ...row })
+        await insert(client, ASSIGNMENTS, { org_id: ids[org], ...row })
       }
       await client.query("COMMIT")
     } finally {
@@ -822,5 +831,116 @@ describe("principal provision: the window between the core and the lock", () => 
         )
       ).rows
     ).toEqual([{ user_id: null }])
+  }, 30_000)
+
+  /** Пониження призначення `member` до `Viewer` від `root` у сесії `first`. */
+  const downgrade = async (member: string) => {
+    const assignment = ids[`assignment:${member}`]!
+    await begin(
+      first,
+      "root",
+      context("administerRights", ASSIGNMENTS, assignment)
+    )
+    return first.query(
+      `UPDATE public.${ASSIGNMENTS} SET archetype = $2 WHERE id = $1`,
+      [assignment, VIEWER_ID]
+    )
+  }
+  const userOf = async (member: string) =>
+    (
+      await observer.query(
+        `SELECT user_id FROM public.${MEMBER} WHERE id = $1`,
+        [ids[member]]
+      )
+    ).rows
+  const archetypeOf = async (member: string) =>
+    (
+      await observer.query(
+        `SELECT archetype FROM public.${ASSIGNMENTS} WHERE id = $1`,
+        [ids[`assignment:${member}`]]
+      )
+    ).rows
+
+  // (в) Відоме обмеження §5.2 (крок 2 функції провізії), частина «той самий
+  // скоуп»: провізія тримає рядок `simetra.rights_versions` свого скоупу,
+  // тож пониження призначення актора в цьому скоупі чекає кінця пакета й
+  // між першим записом пакета й наступною провізією не комітиться.
+  it("serialises a revocation in the provision's scope behind the batch", async () => {
+    await begin(
+      second,
+      "serial",
+      context("provisionPrincipal", MEMBER, ids.serialised!)
+    )
+    await provision(second, "serialised")
+    const firstPid = (
+      await first.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")
+    ).rows[0]!.pid
+    // Обробник — одразу: пониження завершується, поки тест чекає на сесії.
+    const revoked = downgrade("serial@A").then(
+      () => "revoked",
+      (error: unknown) => refusalOf(error)
+    )
+    let outcome: unknown
+    try {
+      await waitForLock(observer, firstPid)
+      // Пониження чекає: ні призначення, ні рядка ще не змінено
+      expect(await archetypeOf("serial@A")).toEqual([
+        { archetype: PROVISION_ADMIN_ID },
+      ])
+      await second.query("COMMIT")
+      outcome = await revoked
+      await first.query("COMMIT")
+    } finally {
+      await second.query("ROLLBACK").catch(() => undefined)
+      await revoked.catch(() => undefined)
+      await first.query("ROLLBACK").catch(() => undefined)
+    }
+    expect(outcome).toBe("revoked")
+    expect(await archetypeOf("serial@A")).toEqual([{ archetype: VIEWER_ID }])
+    expect(await userOf("serialised")).not.toEqual([{ user_id: null }])
+  }, 30_000)
+
+  // (г) Відоме обмеження §5.2, вікно, що лишається: пакет, чий перший запис —
+  // в іншому скоупі (B), бере знімок прав початку, не тримаючи рядка версії
+  // скоупу A. Пониження в A комітиться, а провізія в A того самого пакета
+  // судить права початку транзакції — як кожна команда пакета.
+  it("judges a provision by start-of-transaction rights after a first write in another scope", async () => {
+    let outcome: unknown
+    try {
+      await begin(
+        second,
+        "late",
+        context("provisionPrincipal", MEMBER, ids["pending@B"]!)
+      )
+      await provision(second, "pending@B")
+      // Пониження не чекає на пакет: рядок версії A пакет не тримає
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
+        downgrade("late@A"),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("the revocation waited")),
+            10_000
+          )
+        }),
+      ]).finally(() => clearTimeout(timer))
+      await first.query("COMMIT")
+      await setLocalSetting(
+        second,
+        COMMAND_SETTING,
+        JSON.stringify(context("provisionPrincipal", MEMBER, ids["at-start"]!))
+      )
+      outcome = await provision(second, "at-start").then(
+        () => "provisioned",
+        (error: unknown) => refusalOf(error)
+      )
+      await second.query("COMMIT")
+    } finally {
+      await second.query("ROLLBACK").catch(() => undefined)
+      await first.query("ROLLBACK").catch(() => undefined)
+    }
+    expect(outcome).toBe("provisioned")
+    expect(await archetypeOf("late@A")).toEqual([{ archetype: VIEWER_ID }])
+    expect(await userOf("at-start")).not.toEqual([{ user_id: null }])
   }, 30_000)
 })
