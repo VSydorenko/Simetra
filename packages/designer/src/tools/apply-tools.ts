@@ -123,6 +123,11 @@ export interface PlanData {
   expectedBlindFunctions: number
   /** Повний перелік сиріт прав цілі: з нього складають пакет очистки (П4 §6.12). */
   rightsOrphans: RightsOrphans
+  /**
+   * Чи стартують після застосування хости з каталогом попереднього
+   * застосування (спека П4 §6.3): оператор бачить це до `apply`.
+   */
+  hostCompatibility: PlanArtifact["hostCompatibility"]
 }
 
 /**
@@ -159,6 +164,8 @@ export interface ApplyData {
    * заповнення немає або після обриву з'єднання лічильники невідомі.
    */
   backfills: BackfillResult[]
+  /** Звіт сумісності хостів застосованого плану — той, що показав `plan`. */
+  hostCompatibility: PlanArtifact["hostCompatibility"]
 }
 
 /**
@@ -243,6 +250,7 @@ function planData(
     plpgsqlCheck: artifact.plpgsqlCheck,
     expectedBlindFunctions,
     rightsOrphans,
+    hostCompatibility: artifact.hostCompatibility,
   }
 }
 
@@ -693,6 +701,7 @@ export const applyTool = defineTool({
             attempts: outcome.attempts,
             report: null,
             backfills: outcome.backfills ?? [],
+            hostCompatibility: artifact.hostCompatibility,
           },
         }
       // Звіт успішної репетиції — поруч із файлом плану (спека промоції
@@ -721,6 +730,7 @@ export const applyTool = defineTool({
                 )
               return { ...b, rowsAtPlan: facts.rowsAtPlan }
             }),
+            hostCompatibility: artifact.hostCompatibility,
           },
           artifacts: ok
             ? [
