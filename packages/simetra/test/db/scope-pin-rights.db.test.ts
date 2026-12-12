@@ -17,6 +17,7 @@ import {
   PROJECT_WRITER_ID,
   ROLE_FILE,
   TASK_VIEWER_ID,
+  TENANT_OPERATOR_ID,
   TASK_WRITER_ID,
   adminRoles,
   cappedRoles,
@@ -25,6 +26,7 @@ import {
   objects,
   policyDomain,
   role,
+  tenantOperator,
   tenantSelfService,
   writeRoles,
   type Layer,
@@ -514,7 +516,8 @@ describe("the scope pin in the facts of the actor", () => {
 
 // Творець кореня вставляє новий корінь у знімок напряму (`rights_tx_scopes`),
 // повз закріплені тіла множин; новий корінь ніколи не дорівнює закріпленню,
-// тож закріплений актор кореня не створює (Р-F1-6).
+// тож закріплений актор кореня не створює (Р-F1-6) — ні з творцем, ні на виді
+// без творця (`Branch`, глобальний `create` оператора).
 describe("the scope pin and the root creator", () => {
   const tx = describeTransaction()
   const ids: Seed = {}
@@ -526,12 +529,18 @@ describe("the scope pin and the root creator", () => {
 
   beforeAll(async () => {
     const result = await compileRights(
-      policyDomain(tenantSelfService(), profileLayer())
+      policyDomain(tenantSelfService(), tenantOperator(), profileLayer())
     )
     expect(result.diagnostics).toEqual([])
     const client = await tx.open()
     await deploy(client, result.model!)
     ids.creator = await signUp(client)
+    ids.operator = await signUp(client)
+    await insert(
+      client,
+      "global_role_assignments",
+      assignmentRow(key("operator"), { archetype: TENANT_OPERATOR_ID })
+    )
     ids.A = randomUUID()
     await insert(client, "organization", { id: key("A") })
     await insert(client, "org_member", {
@@ -566,13 +575,20 @@ describe("the scope pin and the root creator", () => {
       params: [root, member],
     },
   ]
+  /** Ядро кореня виду без творця: `p_member` і `p_member_id` — `NULL`. */
+  const branch = (root: string): CommandStep => ({
+    context: context("create", "branch", root),
+    sql: "SELECT public.branch_create_root($1::jsonb, NULL, NULL) AS r",
+    params: [JSON.stringify({ id: root })],
+  })
   const run = (
     pin: string | undefined,
-    steps: (r: string, m: string) => CommandStep | CommandStep[]
+    steps: (r: string, m: string) => CommandStep | CommandStep[],
+    user = "creator"
   ) =>
     commandSteps(
       tx.client(),
-      withPin(claimsFor("user", key("creator")), pin),
+      withPin(claimsFor("user", key(user)), pin),
       [steps(randomUUID(), randomUUID())].flat(),
       { immediate: true }
     ).then((r) => r.refusal ?? "ok")
@@ -589,6 +605,23 @@ describe("the scope pin and the root creator", () => {
       await run(key("A"), core),
       await run(key("A"), direct),
     ]).toEqual(["ok", "ok", RIGHTS_CONTEXT, RIGHTS_CONTEXT])
+  })
+
+  // Гілка ядра без творця функції гранту не кличе: відмова закріпленню —
+  // у самому ядрі, інакше глобальний `create` дав би закріпленому агентові
+  // новий корінь поза закріпленням.
+  it("refuses a pinned actor on a kind without a root creator; without a pin the kernel creates (И-F1-7)", async () => {
+    expect([
+      await run(undefined, branch, "operator"),
+      await run(key("A"), branch, "operator"),
+    ]).toEqual([
+      "ok",
+      {
+        code: E.forbidden.errcode,
+        message: E.forbidden.message,
+        detail: E.forbidden.rightsContext,
+      },
+    ])
   })
 })
 

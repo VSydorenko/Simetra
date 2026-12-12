@@ -15,6 +15,7 @@ import {
 } from "../catalog-command/units"
 import { HIERARCHY_LOCK_SPACE } from "../hierarchy-units"
 import { executeGrants } from "../sql/execute-grants"
+import { hasPinReader } from "../platform/units"
 import { hasEmptySearchPath, pinnedSettingProblem } from "../sql/closed-forms"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
@@ -487,6 +488,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
       physical: domain.physical,
       attributeCase: domain.project.naming.attributeCase,
       provider: domain.project.database.provider,
+      pinReader: hasPinReader(domain.project),
       module: "test",
       units: domain.sqlUnits.filter((u) => u.generator !== "catalogCommand"),
       parse,
