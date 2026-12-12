@@ -845,6 +845,7 @@ describe("checkPolicyFunctionHeads", () => {
     const scope = {
       units: base.units,
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
+      expressions: new Map(),
       trusted: new Set(["auth.uid"]),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
@@ -873,6 +874,7 @@ describe("checkPolicyFunctionHeads", () => {
     const scope = {
       units: base.units,
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
+      expressions: new Map(),
       trusted: new Set(["auth.uid"]),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
@@ -906,6 +908,7 @@ describe("checkPolicyFunctionHeads", () => {
     const scope = {
       units: base.units,
       readable: new Map(TABLES.map((t) => [`${t.schema}.${t.name}`, t])),
+      expressions: new Map(),
       trusted: new Set(["auth.uid"]),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),

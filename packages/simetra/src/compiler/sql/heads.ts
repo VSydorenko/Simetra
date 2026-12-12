@@ -4,6 +4,7 @@ import {
   PLATFORM_SCHEMA,
   PROVIDER_FUNCTIONS,
   isObjectOrigin,
+  type CustomTable,
   type PhysicalSnapshot,
   type PhysicalTable,
   HEAD_READABLE_SETTINGS,
@@ -17,7 +18,11 @@ import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import type { ParsedObject } from "../stages/files"
 import { isDeclaredTable } from "../stages/model"
 import type { ResolvedReference } from "../stages/identity"
-import { CASCADING_FK_ACTIONS } from "./custom-table-sql"
+import {
+  CASCADING_FK_ACTIONS,
+  declaredExpressions,
+  type DeclaredExpression,
+} from "./custom-table-sql"
 import type { PolicyFunctions } from "./policy-functions"
 import { HEAD_BUILTINS } from "./head-builtins"
 import {
@@ -93,11 +98,14 @@ export interface HeadJudgement {
  * пошуку предвизначеного й віртуальних таблиць і поіменні функції провайдера
  * (спека прав §5.3); `builtins` — дозвільний перелік вбудованих;
  * `wrappers` — `схема.ім'я` обгортки блоку рухів за `blockHeadKey`;
- * `scopeSets` — дослівні функції множини видів, яких голова напряму не кличе.
+ * `scopeSets` — дослівні функції множини видів, яких голова напряму не кличе;
+ * `expressions` — вирази метаданих прийнятої таблиці (`declaredExpressions`)
+ * за `схема.ім'я`.
  */
 export interface HeadScope {
   units: readonly VerbatimUnit[]
   readable: ReadonlyMap<string, PhysicalTable>
+  expressions: ReadonlyMap<string, readonly DeclaredExpression[]>
   trusted: ReadonlySet<string>
   scopeSets: ScopeSetFunctions
   builtins: ReadonlySet<string>
@@ -150,12 +158,27 @@ export function headScope(
       `${document.schema}.${movementWrapperName(document, register)}`
     )
   }
+  const declared = new Map(
+    objects
+      .filter((o) => isDeclaredTable(o))
+      .map((o) => [o.id ?? "", o.data as CustomTable])
+  )
   return {
     units,
     readable: new Map(
       physical.tables
         .filter((t) => t.schema !== PLATFORM_SCHEMA)
         .map((t) => [`${t.schema}.${t.name}`, t])
+    ),
+    expressions: new Map(
+      physical.tables.flatMap((t) => {
+        const table = isObjectOrigin(t.origin)
+          ? declared.get(t.origin.objectId)
+          : undefined
+        return table === undefined
+          ? []
+          : [[`${t.schema}.${t.name}`, declaredExpressions(table)] as const]
+      })
     ),
     trusted: new Set([
       ...PLATFORM_READ_FUNCTIONS.map((f) => `${f.schema}.${f.name}`),
@@ -719,6 +742,10 @@ class Index {
   }[] = []
   private readonly analyses = new Map<VerbatimUnit, Analysis>()
   private readonly reaches = new Map<VerbatimUnit, Reference[]>()
+  private readonly expressionRefs = new Map<
+    string,
+    { label: string; refs: Reference[] }[]
+  >()
   /** Судження функції-запиту за `identity` і ланцюжком: голову судять двічі. */
   readonly judgements = new Map<string, HeadJudgement>()
 
@@ -770,9 +797,42 @@ class Index {
       .map((p) => p.unit)
   }
 
-  /** Дослівні тригери таблиці; некваліфікована ціль — будь-де. */
-  triggersOn(table: PhysicalTable): VerbatimUnit[] {
-    return on(this.triggers, table).map((t) => t.unit)
+  /**
+   * Увесь SQL, прикріплений до таблиці (#725, ребро `Walk.relation` кроку
+   * досяжності): дослівні політики (з RLS), тригери й вирази метаданих
+   * (`declaredExpressions` — той самий перелік, що судить
+   * `checkDeclaredExpressions`) з посиланнями кожного. Вираз, що не
+   * розбирається, пропускається, як і там: його судить Postgres.
+   */
+  attached(table: PhysicalTable): {
+    units: VerbatimUnit[]
+    expressions: { label: string; refs: Reference[] }[]
+  } {
+    const key = `${table.schema}.${table.name}`
+    let expressions = this.expressionRefs.get(key)
+    if (expressions === undefined) {
+      expressions = (this.scope.expressions.get(key) ?? []).map((e) => {
+        const parsed = this.scope.parse(`SELECT (${e.text})`)
+        return {
+          label: `${key}${e.pointer}`,
+          refs: parsed.ok
+            ? parsed.statements.flatMap((s) =>
+                treeReferences(s.stmt, this.scope.parse, true)
+              )
+            : [],
+        }
+      })
+      this.expressionRefs.set(key, expressions)
+    }
+    return {
+      units: [
+        ...(table.rowLevelSecurity === "off"
+          ? []
+          : this.policiesOn(table, false)),
+        ...on(this.triggers, table).map((t) => t.unit),
+      ],
+      expressions,
+    }
   }
 
   /**
@@ -1187,11 +1247,10 @@ class Walk {
     const reachKey = `reach:${key}`
     if (this.visited.has(reachKey)) return
     this.visited.set(reachKey, "reach")
-    if (rls)
-      for (const policy of this.index.policiesOn(table, false))
-        this.enqueue(policy, chain, true)
-    for (const trigger of this.index.triggersOn(table))
-      this.enqueue(trigger, chain, true)
+    const attached = this.index.attached(table)
+    for (const unit of attached.units) this.enqueue(unit, chain, true)
+    for (const { label, refs } of attached.expressions)
+      this.reached(refs, [...chain, label])
     for (const child of this.scope.readable.values()) {
       if (
         child.foreignKeys.some(
@@ -1208,13 +1267,18 @@ class Walk {
 
   /** Таблиця, яку змінює каскад FK: крок досяжності з нею в ланцюжку. */
   private cascade(table: PhysicalTable, chain: readonly string[]) {
-    const step = this.step
-    this.step = { ...step, reach: true }
     const label = `${table.schema}.${table.name}`
-    this.relation(
-      { space: "rel", schema: table.schema, name: table.name, bound: false },
+    this.reached(
+      [{ space: "rel", schema: table.schema, name: table.name, bound: false }],
       [...chain, label]
     )
+  }
+
+  /** Посилання кроком досяжності з ланцюжком `chain`. */
+  private reached(refs: readonly Reference[], chain: readonly string[]) {
+    const step = this.step
+    this.step = { ...step, chain, reach: true }
+    this.references(refs, chain)
     this.step = step
   }
 }

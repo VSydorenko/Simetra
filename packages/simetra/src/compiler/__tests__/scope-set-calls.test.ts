@@ -271,49 +271,65 @@ const NOTE_LINK_FILE = "catalogs/NoteLink/NoteLink.meta.json"
 const MIRROR_FILE = "custom-tables/ChecklistMirror/ChecklistMirror.meta.json"
 const TAIL_FILE = "custom-tables/MirrorTail/MirrorTail.meta.json"
 
+const TASK_NOTE_REF = { kind: "CustomTable", name: "TaskNote" }
+
 /** Довідник з `Ref` на прийняту `TaskNote`: ціль перевірки посилання ядра. */
 const noteLink = (): Layer => ({
   [NOTE_LINK_FILE]: catalog(uuid(9701), "NoteLink", "note_link", {
-    attributes: [
-      refAttribute(9702, "note", "note_id", {
-        kind: "CustomTable",
-        name: "TaskNote",
-      }),
-    ],
+    attributes: [refAttribute(9702, "note", "note_id", TASK_NOTE_REF)],
   }),
 })
 
-const uuidColumn = (id: number, physicalName: string) => ({
+const uuidColumn = (
+  id: number,
+  physicalName: string,
+  rest: Record<string, unknown> = { notNull: true }
+) => ({
   id: uuid(id),
   name: physicalName,
   physicalName,
   type: "UUID",
-  notNull: true,
+  ...rest,
 })
 
+/** Дії FK і `DEFAULT` колонки `parent` таблиці з каскадом. */
+interface Cascade {
+  action?: { onDelete?: string; onUpdate?: string }
+  parentDefault?: string
+}
+
 /**
- * Прийнята таблиця з FK `references` і `ON DELETE CASCADE`: видалення рядка
- * цілі видаляє її рядки посеред транзакції, що видаляє.
+ * Прийнята таблиця з FK `references` і каскадною дією (`ON DELETE CASCADE`
+ * за замовчуванням): зміна рядка цілі змінює її рядки посеред транзакції, що
+ * змінює. `parent` без `NOT NULL`, щоб `SET NULL` був можливий.
  */
 const cascading = (
   file: string,
   id: number,
   name: string,
   physicalName: string,
-  references: Record<string, unknown>
+  references: Record<string, unknown>,
+  { action = { onDelete: "cascade" }, parentDefault }: Cascade = {}
 ): Layer => ({
   [file]: customTable(name, {
     id: uuid(id),
     physicalName,
     scope: "none",
-    columns: [uuidColumn(id + 1, "id"), uuidColumn(id + 2, "parent")],
+    columns: [
+      uuidColumn(id + 1, "id"),
+      uuidColumn(
+        id + 2,
+        "parent",
+        parentDefault === undefined ? {} : { default: parentDefault }
+      ),
+    ],
     primaryKey: { name: `${physicalName}_pkey`, columns: ["id"] },
     foreignKeys: [
       {
         name: `${physicalName}_parent_fk`,
         columns: ["parent"],
         references,
-        onDelete: "cascade",
+        ...action,
       },
     ],
   }),
@@ -323,10 +339,40 @@ const cascading = (
  * `checklist_mirror` — каскад з таблиці ТЧ `Task` формою `external`. Рядки ТЧ
  * і самі видаляються каскадом з `public.task`, тож ланцюжок починає вона.
  */
-const mirror = (): Layer =>
-  cascading(MIRROR_FILE, 9710, "ChecklistMirror", "checklist_mirror", {
-    external: { schema: "public", table: CHECKLIST_TABLE, columns: ["id"] },
-  })
+const mirror = (cascade: Cascade = {}): Layer =>
+  cascading(
+    MIRROR_FILE,
+    9710,
+    "ChecklistMirror",
+    "checklist_mirror",
+    { external: { schema: "public", table: CHECKLIST_TABLE, columns: ["id"] } },
+    cascade
+  )
+
+const LOG_FILE = "custom-tables/MirrorLog/MirrorLog.meta.json"
+
+/** `mirror_log`: `DEFAULT` колонки `team` — боргова функція `team_pick`. */
+const mirrorLog = (): Layer => ({
+  [LOG_FILE]: customTable("MirrorLog", {
+    id: uuid(9730),
+    physicalName: "mirror_log",
+    scope: "none",
+    columns: [
+      uuidColumn(9731, "id"),
+      uuidColumn(9732, "team", { default: "public.team_pick()" }),
+    ],
+    primaryKey: { name: "mirror_log_pkey", columns: ["id"] },
+  }),
+})
+
+/** Боргова функція одного значення множини `set` (тіло без волатильності). */
+const pick = (set: string) =>
+  `CREATE FUNCTION public.team_pick() RETURNS uuid LANGUAGE sql AS $$ SELECT t.v FROM ${set} AS t(v) LIMIT 1 $$;\n`
+
+/** Тригер `name` на `table`, функція якого виконує `body`. */
+const triggerDoing = (table: string, name: string, body: string) =>
+  `CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ${body}; RETURN OLD; END $$;\n` +
+  `CREATE TRIGGER ${name} AFTER DELETE ON public.${table} FOR EACH ROW EXECUTE FUNCTION public.${name}();\n`
 
 /** `mirror_tail` — каскад з `checklist_mirror` формою `object`. */
 const tail = (): Layer =>
@@ -337,8 +383,9 @@ const tail = (): Layer =>
 
 /** Боргова тригерна функція `name` на `table`, що читає множину `set`. */
 const trigger = (table: string, name: string, set: string) =>
-  `CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM ${set}; RETURN OLD; END $$;\n` +
-  `CREATE TRIGGER ${name} AFTER DELETE ON public.${table} FOR EACH ROW EXECUTE FUNCTION public.${name}();\n`
+  triggerDoing(table, name, `PERFORM ${set}`)
+
+const MIRROR_CHAIN = `public.task → public.${CHECKLIST_TABLE} → public.checklist_mirror`
 
 interface ReachCase {
   name: string
@@ -369,15 +416,44 @@ const REACH: ReachCase[] = [
     }),
     layers: [mirror()],
     file: TASK_FILE,
-    chain: `public.task → public.${CHECKLIST_TABLE} → public.checklist_mirror → trigger:public.checklist_mirror.mirror_gone → public.mirror_gone`,
+    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_gone → public.mirror_gone`,
     debt: { file: SHARED, unit: "function:public.mirror_gone()" },
+  },
+  {
+    name: "a DEFAULT of a table with an external-FK SET DEFAULT onto a tabular section table",
+    sql: (set) => ({ [SHARED]: pick(set) }),
+    layers: [
+      mirror({
+        action: { onDelete: "setDefault" },
+        parentDefault: "public.team_pick()",
+      }),
+    ],
+    file: TASK_FILE,
+    chain: `${MIRROR_CHAIN} → public.checklist_mirror/columns/1/default → public.team_pick`,
+    debt: { file: SHARED, unit: "function:public.team_pick()" },
+  },
+  {
+    name: "a DEFAULT of a table a reached trigger inserts into",
+    sql: (set) => ({
+      [SHARED]:
+        pick(set) +
+        triggerDoing(
+          "checklist_mirror",
+          "mirror_logged",
+          "INSERT INTO public.mirror_log (id) VALUES (OLD.id)"
+        ),
+    }),
+    layers: [mirror(), mirrorLog()],
+    file: TASK_FILE,
+    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_logged → public.mirror_logged → public.mirror_log/columns/1/default → public.team_pick`,
+    debt: { file: SHARED, unit: "function:public.team_pick()" },
   },
   {
     name: "a trigger at the far end of an adopted-to-adopted cascade chain",
     sql: (set) => ({ [SHARED]: trigger("mirror_tail", "tail_gone", set) }),
     layers: [mirror(), tail()],
     file: TASK_FILE,
-    chain: `public.task → public.${CHECKLIST_TABLE} → public.checklist_mirror → public.mirror_tail → trigger:public.mirror_tail.tail_gone → public.tail_gone`,
+    chain: `${MIRROR_CHAIN} → public.mirror_tail → trigger:public.mirror_tail.tail_gone → public.tail_gone`,
     debt: { file: SHARED, unit: "function:public.tail_gone()" },
   },
 ]

@@ -73,7 +73,10 @@ import {
   modelSequenceDefault,
   type ExpressionScope,
 } from "../sql/expression-calls"
-import { CASCADING_FK_ACTIONS } from "../sql/custom-table-sql"
+import {
+  CASCADING_FK_ACTIONS,
+  declaredExpressions,
+} from "../sql/custom-table-sql"
 import { textCalls } from "../sql/dependencies"
 import { qualifiedName } from "../sql/identity"
 import type { SqlParser } from "../sql/parse"
@@ -1590,42 +1593,7 @@ export function checkDeclaredExpressions(
     if (!isDeclaredTable(object)) continue
     const table = object.data as CustomTable
     const name = `${table.schema ?? project.defaultSchema}.${table.physicalName}`
-    const expressions: { pointer: string; text: string; column?: true }[] = []
-    table.columns.forEach((column, i) => {
-      if (column.default !== undefined) {
-        expressions.push({
-          pointer: `/columns/${i}/default`,
-          text: column.default,
-          column: true,
-        })
-      }
-      if (column.generated !== undefined) {
-        expressions.push({
-          pointer: `/columns/${i}/generated/expression`,
-          text: column.generated.expression,
-        })
-      }
-    })
-    table.checks.forEach((check, i) =>
-      expressions.push({
-        pointer: `/checks/${i}/expression`,
-        text: check.expression,
-      })
-    )
-    table.indexes.forEach((index, i) => {
-      index.keys.forEach((key, k) => {
-        if ("expression" in key) {
-          expressions.push({
-            pointer: `/indexes/${i}/keys/${k}/expression`,
-            text: key.expression,
-          })
-        }
-      })
-      if (index.where !== undefined) {
-        expressions.push({ pointer: `/indexes/${i}/where`, text: index.where })
-      }
-    })
-    for (const { pointer, text, column } of expressions) {
+    for (const { pointer, text, column } of declaredExpressions(table)) {
       const sql = `SELECT (${text})`
       const parsed = parse(sql)
       if (!parsed.ok) continue
