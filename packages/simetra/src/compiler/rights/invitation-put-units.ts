@@ -3,7 +3,6 @@ import {
   PLATFORM_SCHEMA,
   RIGHTS_COLUMNS,
   SESSION_CLAIMS_SETTING,
-  deletionMarkColumn,
   keyColumn,
   quoteIdent,
   tabularParentColumn,
@@ -27,6 +26,7 @@ import { INVITATION_JOURNAL_TABLE, INVITATIONS_TABLE } from "./admin-tables"
 import { COMMAND_FUNCTIONS } from "./command-units"
 import { scopeAdministerRights, uuidLiteral } from "./functions"
 import {
+  liveAssignments,
   refusal,
   rightsSnapshotLines,
   type RightsFactContracts,
@@ -90,22 +90,6 @@ function scopeOf(table: PhysicalTable): string {
   if (found === undefined)
     throw new Error(`internal: ${table.name} has no scope column`)
   return found.name
-}
-
-/**
- * Живі призначення учасника `member` у скоупі `scope` (псевдонім `a`): одна
- * умова для набору видачі й замків кроку 5 прийняття — замок мусить тримати
- * рівно ті рядки, які читає звірка.
- */
-function liveAssignments(
-  assignments: PhysicalTable,
-  style: AttributeCase,
-  member: string,
-  scope: string
-): string {
-  const a = (def: StandardColumnDef) =>
-    `a.${q(standardColumn(assignments, def, style).name)}`
-  return `${a(RIGHTS_COLUMNS.subject)} = ${member} AND a.${q(scopeOf(assignments))} = ${scope} AND NOT ${a(deletionMarkColumn())}`
 }
 
 /**

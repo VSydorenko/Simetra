@@ -50,8 +50,9 @@ import {
 import { languageStateNames, languageStateTables } from "./language-state-units"
 import { carrierFunctions } from "./rights/carrier-units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
+import { principalProvisionFunctionName } from "./rights/principal-names"
 import { effectsFunctionName } from "./rights/effects-names"
-import { writesByCommand } from "./rights/facts"
+import { isUsers, writesByCommand } from "./rights/facts"
 import {
   mainTableIn,
   RECORDER_POSTED,
@@ -1269,6 +1270,14 @@ export function derivedFunctions(
           `invitation issue of ${object.name}`,
           "/membership"
         )
+        // Ядро провізії рівня скоупу (спека М9 §5.2) — з тим самим надлишком:
+        // чи є `principals` і чи придатний вид, тут ще невідомо.
+        add(
+          object,
+          principalProvisionFunctionName(table),
+          `principal provision of ${object.name}`,
+          "/membership"
+        )
       }
       const kind = scopeKinds.find((k) => k.name === scope)
       if (kind !== undefined && choosesMembership(kind)) {
@@ -1280,6 +1289,15 @@ export function derivedFunctions(
           { membership: true }
         )
       }
+    }
+    // Ядро провізії глобального рівня на «Користувачах» (спека М9 §5.2) — з
+    // надлишком, як ядро рівня скоупу.
+    if (isUsers(object) && KIND_REGISTRY[object.kind].commandWrites === true) {
+      add(
+        object,
+        principalProvisionFunctionName(table),
+        `principal provision of ${object.name}`
+      )
     }
   }
 
