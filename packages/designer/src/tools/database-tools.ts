@@ -610,8 +610,8 @@ export const diffTool = defineTool({
         )
         if (membership.refusal !== undefined)
           return { refusal: [membership.refusal] }
-        // Платформні ролі — до тіні, як у плані: тінь без ролі впала б
-        // сирою помилкою гранту (спека designer §3.2)
+        // Усі ролі гранту бажаного SQL — до тіні, як у плані: тінь без ролі
+        // впала б сирою помилкою гранту (спека designer §3.2)
         const roles = await checkRoles(
           reader,
           db.target,

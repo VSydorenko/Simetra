@@ -380,7 +380,7 @@ describe("platformRoleRefusals", () => {
     )
   })
 
-  // Роль команд з членом-роллю входу (без `login`, як кличе `checkPlatformRoles`)
+  // Роль команд з членом-роллю входу (без `login`, як кличе `checkRoles`)
   it.each([
     {
       case: "accepts the pair of a safe login role",

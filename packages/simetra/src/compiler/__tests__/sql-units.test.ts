@@ -1187,7 +1187,6 @@ describe("objtype gate", () => {
           line: 1,
           detail: "clusterObject",
         }),
-        hint: expect.stringContaining("docs/external-writer.md"),
       }),
     ])
   })
@@ -1216,6 +1215,26 @@ describe("objtype gate", () => {
           }),
         }),
       ])
+    }
+  )
+
+  // Порада про `CONNECT` і логіни — лише для бази; решта об'єктів кластера
+  // просто поза бажаним станом бази застосунку.
+  it.each([
+    ["GRANT CONNECT ON DATABASE app_db TO app_writer;", true],
+    ["COMMENT ON DATABASE app_db IS 'x';", true],
+    ["GRANT CREATE ON TABLESPACE ts TO app_writer;", false],
+    ["GRANT SET ON PARAMETER work_mem TO app_writer;", false],
+    ["GRANT SELECT ON LARGE OBJECT 1234 TO app_writer;", false],
+    ["COMMENT ON ROLE app_writer IS 'x';", false],
+    ["COMMENT ON SUBSCRIPTION sub IS 'x';", false],
+  ])(
+    "cluster-object hint for %s names the operator document: %s",
+    async (sql, database) => {
+      const { diagnostics } = await read(sql)
+      const hint = String(diagnostics[0]?.hint)
+      expect(hint.includes("docs/external-writer.md")).toBe(database)
+      expect(hint.includes("outside the desired state")).toBe(!database)
     }
   )
 

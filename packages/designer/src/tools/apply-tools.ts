@@ -626,7 +626,7 @@ export const applyTool = defineTool({
           checkOwnerAttributes(tx, artifact.scope.provider)
         )
         if (ownerGate !== undefined) return { rolesRefused: [ownerGate] }
-        // Платформні ролі — до тіні, як у плані (спека designer §3.2)
+        // Усі ролі гранту бажаного SQL — до тіні, як у плані (спека designer §3.2)
         const roles = await checkRoles(
           await applyDatabase({ readOnly: true }),
           db.target,

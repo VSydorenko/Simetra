@@ -717,7 +717,7 @@ type Classified =
   | {
       notAllowed: string
       detail?: string
-      feature?: "rowLevelSecurity" | "publication"
+      feature?: "rowLevelSecurity" | "publication" | "database"
     }
 
 const ROW_SECURITY: ReadonlySet<string> = new Set([
@@ -815,7 +815,7 @@ function classify(stmt: Node, scope: TypeScope): Classified {
       return { notAllowed: statement, detail: "allInSchema" }
     }
     const gate = objtypeVerdict(node.objtype, "grant")
-    if (gate !== "allowed") return { notAllowed: statement, detail: GATE[gate] }
+    if (gate !== "allowed") return gateRefusal(statement, gate, node.objtype)
     const objects = sorted(
       (node.objects ?? []).map((o) => targetName(o, node.objtype, scope))
     ).join(",")
@@ -859,7 +859,7 @@ function classify(stmt: Node, scope: TypeScope): Classified {
   if ("CommentStmt" in stmt) {
     const node = stmt.CommentStmt
     const gate = objtypeVerdict(node.objtype, "comment")
-    if (gate !== "allowed") return { notAllowed: statement, detail: GATE[gate] }
+    if (gate !== "allowed") return gateRefusal(statement, gate, node.objtype)
     const name =
       node.object === undefined
         ? ""
@@ -1145,6 +1145,25 @@ const GATE = {
   denied: "clusterObject",
   unknown: "unknownObjectType",
 } as const
+
+/**
+ * Відмова воріт `objtype`. Підказку про `CONNECT` і логіни дає лише база:
+ * решта об'єктів кластера (табличний простір, параметр, підписка, великий
+ * об'єкт) — просто поза бажаним станом бази застосунку.
+ */
+function gateRefusal(
+  statement: string,
+  gate: keyof typeof GATE,
+  objtype: string | undefined
+): { notAllowed: string; detail: string; feature?: "database" } {
+  return {
+    notAllowed: statement,
+    detail: GATE[gate],
+    ...(gate === "denied" && objtype === "OBJECT_DATABASE"
+      ? { feature: "database" as const }
+      : {}),
+  }
+}
 
 function objectType(objtype: string | undefined): string {
   return (objtype ?? "").replace(/^OBJECT_/, "").toLowerCase()
