@@ -66,6 +66,7 @@ import {
   activeGrants,
   adoptedSourcesDomain,
   snapshotSourcesDomain,
+  signalTopicDomain,
   compileRights,
   compiledPolicyDomain,
   grant,
@@ -1787,6 +1788,42 @@ describe("rights analysis templates", () => {
           toCurrent(model, F.detailOf)
         )
       ).toEqual(bodyTree(functionUnit(model, F.mineLive.name)))
+    }
+  )
+
+  // Р-F1-3: дослівну функцію множини виду кличе лише обгортка (та її живий
+  // варіант під знімком) — закріплення додає саме вона. Генератор, що кличе
+  // функцію проєкту напряму (межа, ядро, оракул каналу), обійшов би закріплення;
+  // перелік — з моделі, по всіх фікстурах прав і домену сигналів.
+  it.each([
+    ...VARIANT_FIXTURES,
+    ["signal-topic", () => compileRights(signalTopicDomain())],
+  ] satisfies [string, () => Promise<CompileResult>][])(
+    "only the closed wrapper calls a verbatim set function: %s",
+    async (name, build) => {
+      const model = await modelOf(name, build)
+      const verbatim = [
+        ...new Set(
+          model.contracts.access.flatMap((a) =>
+            a.scope?.verbatim === true
+              ? [qualifiedName(a.scope.setFunction)]
+              : []
+          )
+        ),
+      ]
+      const wrappers = [F.scopeSet, F.scopeSetLive].map(
+        (fn) => `function:${qualifiedName(fn)}(uuid)`
+      )
+      const callers = model.sqlUnits
+        .filter((u) => u.file === undefined && u.class !== "grant")
+        .filter((u) => verbatim.some((fn) => u.sql.includes(`${fn}(`)))
+        .map((u) => u.identity)
+      expect(
+        callers.filter((identity) => !wrappers.includes(identity))
+      ).toEqual([])
+      // Не порожня перевірка: у фікстурі з дослівним видом функцію проєкту
+      // кличе обгортка (без знімка) чи її живий варіант (зі знімком)
+      expect(callers.length > 0, name).toBe(verbatim.length > 0)
     }
   )
 })
