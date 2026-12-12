@@ -410,6 +410,9 @@ describe("a table grant to an external role is a declaration, not debt (Р-20)",
     ["a provider API role (supabase)", grant("public.t", "authenticated")],
     ["a provider API role (postgres)", grant("public.t", "simetra_user")],
     ["a provider login role", grant("public.t", "authenticator")],
+    ["a provider owner role (supabase)", grant("public.t", "postgres")],
+    ["a provider owner role (postgres)", grant("public.t", "simetra_owner")],
+    ["a predefined pg_ role", grant("public.t", "pg_read_all_data")],
     ["a kind table", grant("public.sale", "app_writer")],
     [
       "WITH GRANT OPTION",
@@ -440,5 +443,16 @@ describe("a table grant to an external role is a declaration, not debt (Р-20)",
     expect(
       await codes("REVOKE SELECT ON TABLE public.t FROM app_writer;")
     ).toContain("sql.debt-grows")
+  })
+})
+
+describe("sql.debt-grows hint for an external table grant", () => {
+  it("tells that the declaration needs a schema-qualified CustomTable", async () => {
+    const found = await diagnostics({
+      [SHARED_SQL]: "GRANT SELECT ON TABLE t TO app_writer;",
+      [DEBT]: debt([]),
+    })
+    const grows = found.find((d) => d.code === "sql.debt-grows")
+    expect(String(grows?.hint)).toContain("ON TABLE schema.table")
   })
 })

@@ -5,6 +5,7 @@ import {
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
   PROVIDER_LOGIN_ROLES,
+  PROVIDER_OWNER_ROLES,
   SQL_DEBT_FILE,
   type Project,
 } from "simetra/model"
@@ -134,6 +135,7 @@ const NON_EXTERNAL_ROLES: ReadonlySet<string> = new Set([
     Object.values(roles).filter((name) => name !== null)
   ),
   ...Object.values(PROVIDER_LOGIN_ROLES).flat(),
+  ...Object.values(PROVIDER_OWNER_ROLES),
 ])
 
 /**
@@ -180,7 +182,10 @@ function declaredGrant(unit: VerbatimUnit, tables: KindTables): boolean {
       return (
         spec?.roletype === "ROLESPEC_CSTRING" &&
         spec.rolename !== undefined &&
-        !NON_EXTERNAL_ROLES.has(spec.rolename)
+        !NON_EXTERNAL_ROLES.has(spec.rolename) &&
+        // Передвизначені ролі Postgres (`pg_*`) — не зовнішні: імена з цим
+        // префіксом сервер резервує
+        !spec.rolename.startsWith("pg_")
       )
     })
   )
