@@ -142,6 +142,7 @@ export const customTableKind: KindDefinition = {
   // Чи має ціль придатний ключ, перевіряє стадія 4, а не реєстр.
   referenceable: true,
   writePattern: "optimistic",
+  conditionalPublicRead: false,
   actions: () => [
     readAction,
     createAction(false),

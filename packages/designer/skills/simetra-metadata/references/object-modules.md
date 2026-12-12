@@ -5,6 +5,8 @@ commands of an object; the router is `SKILL.md`. The full contract is §6.9 of
 the P4 runtime spec in the Simetra repository
 (`docs/superpowers/specs/2026-10-26-p4-runtime-design.md`).
 
+Contents: shape; the context; posting documents; no external I/O in a hook.
+
 ## Shape
 
 An object module is a plain object typed by the generated entity type
@@ -59,7 +61,33 @@ export const client = defineObjectModule<Catalogs.Client>({
 - Hook time counts toward the command's time budget: a command past it
   fails with `command.timeout`, and a lock wait past the lock timeout with
   `command.busy`. Keep hooks short.
-- `ctx.reject(code, path?)` fails the command with `command.rejected`.
+- `ctx.reject(code, { path?, shortage? })` fails the command with `command.rejected`.
+
+## Posting documents
+
+A document that posts movements adds two events to `beforeWrite` and
+`onWrite`: `posting` runs after the core `post` wrote the movements, and
+`undoPosting` after the core `unpost` deleted them. Both run in the same
+transaction, and a failure rolls back everything, movements included.
+
+- `ctx.action` is `post` or `unpost` in them; the other operations of the
+  document keep `create`, `update` and `markDeletion`.
+- `ctx.balances(register, { at? })` is available only in `posting` and
+  `undoPosting`. `register` is a balance register from the document's
+  `registerMovements` (its logical name or a `MetadataRef`), otherwise the
+  command fails with `command.invalid`. `at` is `"document"` (default: the
+  document's moment, its own movements included), `"current"` or
+  `{ date }` (movements up to the moment inclusive; an ISO datetime with `Z` or an
+  offset, a date without a time is `command.invalid`). The result holds the rows of the keys this
+  document touched, with dimensions and resources by logical names; sums of
+  `Integer` resources are `bigint`, `Numeric` ones strings.
+- `ctx.reject(code, { path?, shortage? })` with `shortage: { register,
+  resource, key }` reports a negative balance in a structured way (`register`
+  is a `MetadataRef`, `resource` a logical name, `key` the key columns by
+  logical names); the platform puts no balance values into the error.
+- `ctx.run` in `posting` or `undoPosting` must not change the document being
+  posted: reopening it without `post` is refused early with `command.invalid`
+  `reason: "reopen-without-post"`.
 - A `ctx` method works only while its hook runs. Never keep `ctx` for later:
   a late call fails the command (`command.internal`).
 - A failure the hook catches still fails the command; await every `ctx.run`.

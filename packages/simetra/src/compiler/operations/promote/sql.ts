@@ -871,7 +871,7 @@ export function labelConsumers(
         )
         continue
       }
-      for (const column of def.standardColumns(object.data)) {
+      for (const column of def.standardColumns(object.data, undefined)) {
         const targets = standardPairTargets(column, object.data)
         if (!targets.some((t) => t.kind === ref.kind && t.name === ref.name)) {
           continue

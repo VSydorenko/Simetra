@@ -131,7 +131,7 @@ describe("promoteInput", () => {
     expect(
       data({ attributes: [{ name: "extra", type: "Text", physicalName: "x" }] })
     ).toEqual(["into", "data", "attributes", 0, "physicalName"])
-    expect(data({ codeLength: 0, descriptionLength: 150 })).toBeUndefined()
+    expect(data({ numbering: false, descriptionLength: 150 })).toBeUndefined()
   })
 
   it("refuses a physical name in tabular section data", () => {

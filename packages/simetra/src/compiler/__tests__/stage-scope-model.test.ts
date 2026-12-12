@@ -4,17 +4,23 @@ import type { PhysicalSnapshot, PhysicalTable, Project } from "simetra/model"
 import { readFiles } from "../stages/files"
 import { checkIdentity } from "../stages/identity"
 import { buildModel } from "../stages/model"
+import { effectiveNumberings } from "../numerators"
 import {
   attribute,
   catalog,
   customTable,
   document,
-  metaFiles,
+  metaFiles as plainMetaFiles,
+  withMovements,
   organization,
   project,
   scopedProject,
   uuid,
 } from "./helpers"
+
+/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+const metaFiles = (entries: Record<string, unknown>) =>
+  plainMetaFiles(withMovements(entries))
 
 const PROJECT = "project.meta.json"
 const ORG = "catalogs/Organization/Organization.meta.json"
@@ -73,7 +79,8 @@ function buildScoped(entries: Record<string, unknown>): PhysicalSnapshot {
   return buildModel(
     stage1.objects,
     stage1.project as Project,
-    stage2.references
+    stage2.references,
+    effectiveNumberings(stage1.objects, stage2.references)
   ).physical
 }
 
@@ -112,7 +119,7 @@ describe("stage 3: scope", () => {
       name: "id",
       origin: { standard: "ref", scopeKindId: ORG_KIND_ID },
     })
-    expect(root.uniques.map((u) => u.columns)).toEqual([["code"]])
+    expect(root.uniques).toEqual([])
     expect(root.foreignKeys).toEqual([])
   })
 
@@ -144,12 +151,8 @@ describe("stage 3: scope", () => {
         deferrable: "no",
       },
     ])
+    // Унікальність коду — у реєстрі номерів, а не в таблиці
     expect(cp.uniques).toEqual([
-      {
-        name: "counterparty_org_id_code_key",
-        columns: ["org_id", "code"],
-        nullsNotDistinct: false,
-      },
       {
         name: "counterparty_org_id_id_key",
         columns: ["org_id", "id"],
@@ -364,7 +367,7 @@ describe("stage 3: scope", () => {
     })
     const currency = tableOf(physical, "currency")
     expect(currency.columns.map((c) => c.name)).not.toContain("org_id")
-    expect(currency.uniques.map((u) => u.columns)).toEqual([["code"]])
+    expect(currency.uniques).toEqual([])
     expect(fkOn(tableOf(physical, "counterparty"), "currency_id")).toEqual([
       expect.objectContaining({
         columns: ["currency_id"],
@@ -425,7 +428,7 @@ describe("stage 3: scope", () => {
     const log = tableOf(physical, "log")
     expect(log.columns.map((c) => c.name)).toEqual(["id", "org_id"])
     expect(log.uniques).toEqual([])
-    // Єдиний FK — носій скоупу на корінь (Р8); складеного ключа до Log нема.
+    // Єдиний FK — носій скоупу на корінь (спека П2 §6); складеного ключа до Log нема.
     expect(log.foreignKeys).toEqual([
       expect.objectContaining({ columns: ["org_id"] }),
     ])
@@ -557,7 +560,8 @@ describe("stage 3: scope", () => {
       origin: { scopeKindId: ORG_KIND_ID },
     })
     expect(stock.uniques).toEqual([])
-    // Реєстратор — пара без FK, тож на документ посилання немає.
+    // Пара реєстратора FK не має; FK на шапку документа ставить лише
+    // `rec_<мітка>` (К3, Р-К3-12).
     expect(stock.foreignKeys).toEqual([
       expect.objectContaining({
         name: "stock_org_id_counterparty_id_fkey",
@@ -575,6 +579,15 @@ describe("stage 3: scope", () => {
           schema: "public",
           table: "organization",
           columns: ["id"],
+        },
+      }),
+      expect.objectContaining({
+        name: "stock_rec_sale_recorder_posted_fkey",
+        columns: ["rec_sale", "recorder_posted"],
+        references: {
+          schema: "public",
+          table: "sale",
+          columns: ["id", "posted"],
         },
       }),
     ])
@@ -762,7 +775,9 @@ function indexesOf(table: PhysicalTable) {
     .filter((index) => index.where === undefined)
     .map((index) => ({
       name: index.name,
-      keys: index.keys.map((key) => ("column" in key ? key.column : "")),
+      keys: index.keys.map((key) =>
+        "column" in key ? key.column : key.expression
+      ),
     }))
 }
 
@@ -774,37 +789,50 @@ const uniqueText = (name: string, physicalName: string) =>
   attribute(name, { physicalName, type: "String", length: 20, unique: true })
 
 describe("stage 3: numbering uniqueness in scope", () => {
-  it("scoped document number is unique within scope and period", async () => {
-    const physical = await compileScoped({
-      "documents/Invoice/Invoice.meta.json": document("Invoice", {
-        scope: "org",
-      }),
-    })
-    expect(uniquesOf(tableOf(physical, "invoice"))).toContainEqual([
-      "org_id",
-      "number_period",
-      "number",
-    ])
-  })
-
-  it("scoped catalog code uniqueness unchanged", async () => {
-    const physical = await compileScoped({ [CP]: counterparty() })
-    expect(uniquesOf(tableOf(physical, "counterparty"))).toContainEqual([
-      "org_id",
-      "code",
-    ])
-  })
+  // #144: унікальність номера й коду тримає реєстр номерів, на таблиці
+  // шапки в скоупі лишається лише `UNIQUE (org_id, id)` складених FK (і
+  // `UNIQUE (id, posted)` документа — ціль FK рухів)
+  it.each([
+    [
+      "document",
+      "invoice",
+      {
+        "documents/Invoice/Invoice.meta.json": document("Invoice", {
+          scope: "org",
+        }),
+      },
+    ],
+    ["catalog", "counterparty", { [CP]: counterparty() }],
+  ])(
+    "scoped %s has no unique over its number or code",
+    async (_, table, entries) => {
+      const physical = await compileScoped(entries)
+      expect(uniquesOf(tableOf(physical, table))).toEqual(
+        table === "invoice"
+          ? // Документ ще й `UNIQUE (id, posted)` — ціль FK рухів (К3, Р-К3-12).
+            [
+              ["id", "posted"],
+              ["org_id", "id"],
+            ]
+          : [["org_id", "id"]]
+      )
+    }
+  )
 })
 
 describe("stage 3: scope indexes", () => {
-  it("scoped catalog with codeUnique has no separate code or scope index", async () => {
+  it("scoped catalog indexes its code within the scope, whatever the unique flag of the numerator", async () => {
     const physical = await compileScoped({ [CP]: counterparty() })
-    // `org_id` покриває UNIQUE (org_id, id), `(org_id, code)` — UNIQUE (org_id, code);
-    // найменування лишається єдиним пошуковим індексом.
+    // `org_id` покриває UNIQUE (org_id, id); код унікальний у реєстрі номерів,
+    // а на таблиці має пошуковий індекс у межах скоупу, як і найменування.
     expect(indexesOf(tableOf(physical, "counterparty"))).toEqual([
       {
         name: "counterparty_description_search_idx",
         keys: ["description_search"],
+      },
+      {
+        name: "counterparty_org_id_code_id_idx",
+        keys: ["org_id", "code", "id"],
       },
       {
         name: "counterparty_org_id_description_id_idx",
@@ -813,9 +841,9 @@ describe("stage 3: scope indexes", () => {
     ])
   })
 
-  it("scoped catalog without codeUnique indexes code within the scope", async () => {
+  it("scoped catalog with a non-unique code indexes code within the scope", async () => {
     const physical = await compileScoped({
-      [CP]: counterparty({ codeUnique: false }),
+      [CP]: counterparty({ numbering: { unique: false } }),
     })
     expect(indexesOf(tableOf(physical, "counterparty"))).toEqual([
       {
@@ -833,7 +861,7 @@ describe("stage 3: scope indexes", () => {
     ])
   })
 
-  it("scoped document indexes date within the scope; number is covered by UNIQUE", async () => {
+  it("scoped document indexes date within the scope; number has no index of its own", async () => {
     const physical = await compileScoped({
       "documents/Invoice/Invoice.meta.json": document("Invoice", {
         scope: "org",
@@ -863,6 +891,10 @@ describe("stage 3: scope indexes", () => {
         keys: ["description_search"],
       },
       {
+        name: "counterparty_org_id_code_id_idx",
+        keys: ["org_id", "code", "id"],
+      },
+      {
         name: "counterparty_org_id_description_id_idx",
         keys: ["org_id", "description", "id"],
       },
@@ -872,6 +904,7 @@ describe("stage 3: scope indexes", () => {
       },
     ])
     expect(indexesOf(tableOf(physical, "currency"))).toEqual([
+      { name: "currency_code_id_idx", keys: ["code", "id"] },
       { name: "currency_description_id_idx", keys: ["description", "id"] },
       { name: "currency_description_search_idx", keys: ["description_search"] },
       { name: "currency_rank_id_idx", keys: ["rank", "id"] },
@@ -894,6 +927,10 @@ describe("stage 3: scope indexes", () => {
     })
     expect(indexesOf(tableOf(physical, "contract"))).toEqual([
       { name: "contract_description_search_idx", keys: ["description_search"] },
+      {
+        name: "contract_org_id_code_id_idx",
+        keys: ["org_id", "code", "id"],
+      },
       {
         name: "contract_org_id_counterparty_id_id_idx",
         keys: ["org_id", "counterparty_id", "id"],
@@ -931,6 +968,10 @@ describe("stage 3: scope indexes", () => {
         keys: ["description_search"],
       },
       {
+        name: "counterparty_org_id_code_id_idx",
+        keys: ["org_id", "code", "id"],
+      },
+      {
         name: "counterparty_org_id_description_id_idx",
         keys: ["org_id", "description", "id"],
       },
@@ -955,6 +996,10 @@ describe("stage 3: scope indexes", () => {
         keys: ["description_search"],
       },
       { name: "counterparty_draft_id_idx", keys: ["draft_id"] },
+      {
+        name: "counterparty_org_id_code_id_idx",
+        keys: ["org_id", "code", "id"],
+      },
       {
         name: "counterparty_org_id_description_id_idx",
         keys: ["org_id", "description", "id"],
@@ -993,6 +1038,10 @@ describe("stage 3: scope indexes", () => {
       {
         name: "counterparty_description_search_idx",
         keys: ["description_search"],
+      },
+      {
+        name: "counterparty_org_id_code_id_idx",
+        keys: ["org_id", "code", "id"],
       },
       {
         name: "counterparty_org_id_description_id_idx",
@@ -1039,13 +1088,23 @@ describe("stage 3: scope indexes", () => {
         ],
       },
       { name: "stock_org_id_period_idx", keys: ["org_id", "period"] },
+      // Код ключа (спека «Регістри» §5.1) — носій скоупу першим аргументом.
+      {
+        name: "stock_stock_simetra_key_code_period_recorder_type_recorder__idx",
+        keys: [
+          "public.stock_simetra_key_code(org_id, counterparty_id)",
+          "period",
+          "recorder_type",
+          "recorder_id",
+        ],
+      },
     ])
   })
 
   it("root and its tabular section rows lead with their own columns", async () => {
     const physical = await compileScoped({
       [ORG]: organization({
-        codeUnique: false,
+        numbering: { unique: false },
         tabularSections: [
           {
             id: uuid(915),
@@ -1085,8 +1144,9 @@ describe("stage 3: scope indexes", () => {
         ],
       }),
     })
-    // Глобальний код покриває його власний UNIQUE (code).
+    // Код має пошуковий індекс: унікальність тримає реєстр номерів.
     expect(indexesOf(tableOf(physical, "rate"))).toEqual([
+      { name: "rate_code_id_idx", keys: ["code", "id"] },
       { name: "rate_currency_id_idx", keys: ["currency_id"] },
       { name: "rate_description_id_idx", keys: ["description", "id"] },
       { name: "rate_description_search_idx", keys: ["description_search"] },
@@ -1144,10 +1204,7 @@ describe("stage 3: uniqueness within scope", () => {
       ["parent_id", "iban"],
     ])
     // Рядки кореня самі є значеннями скоупу — унікальність глобальна.
-    expect(uniquesOf(tableOf(physical, "organization"))).toEqual([
-      ["code"],
-      ["tax_id"],
-    ])
+    expect(uniquesOf(tableOf(physical, "organization"))).toEqual([["tax_id"]])
   })
 
   it("register attribute is unique within the scope", async () => {
@@ -1177,10 +1234,7 @@ describe("stage 3: uniqueness within scope", () => {
         attributes: [uniqueText("isoCode", "iso_code")],
       }),
     })
-    expect(uniquesOf(tableOf(physical, "currency"))).toEqual([
-      ["code"],
-      ["iso_code"],
-    ])
+    expect(uniquesOf(tableOf(physical, "currency"))).toEqual([["iso_code"]])
   })
 })
 
@@ -1208,6 +1262,10 @@ describe("stage 3: scoped owner", () => {
     ])
     expect(indexesOf(table)).toEqual([
       { name: "contract_description_search_idx", keys: ["description_search"] },
+      {
+        name: "contract_org_id_code_id_idx",
+        keys: ["org_id", "code", "id"],
+      },
       {
         name: "contract_org_id_description_id_idx",
         keys: ["org_id", "description", "id"],

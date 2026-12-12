@@ -16,11 +16,6 @@
       "name": "ServiceAccrual"
     }
   ],
-  "balanceControl": {
-    "resources": [
-      "amount"
-    ]
-  },
   "dimensions": [
     {
       "id": "59a808b1-879d-47b0-9460-1150c7ea2257",

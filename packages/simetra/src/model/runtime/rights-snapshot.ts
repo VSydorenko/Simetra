@@ -57,6 +57,19 @@ export const rightsDimensionValuesSchema = z
 export type RightsDimensionValues = z.infer<typeof rightsDimensionValuesSchema>
 
 /**
+ * Рядок `rights_container_held(<мітка>)` з міткою контейнерного об'єкта
+ * (спека прав контейнера §1): контейнер, де актор має дієве контейнерне
+ * призначення, і скоуп контейнера — `null` у нескоупленого.
+ */
+export const rightsHeldContainerSchema = z.strictObject({
+  object: z.string(),
+  container: z.guid(),
+  scope: z.guid().nullable(),
+})
+
+export type RightsHeldContainer = z.infer<typeof rightsHeldContainerSchema>
+
+/**
  * Знімок прав поточного користувача (P4-B spec §9.1): лише його факти.
  * Анонім і недійсний користувач — усі масиви порожні, `userId: null`.
  */
@@ -67,6 +80,7 @@ export const rightsSnapshotSchema = z.strictObject({
   ),
   rights: z.array(rightsRowSchema),
   members: z.array(rightsMemberSchema),
+  heldContainers: z.array(rightsHeldContainerSchema),
   dimensionValues: z.array(rightsDimensionValuesSchema),
 })
 
@@ -88,3 +102,9 @@ export type RightsValue = z.infer<typeof rightsValueSchema>
  * кличе, а імпортує лише `simetra/model`.
  */
 export const RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME = "rights_client_snapshot"
+
+/**
+ * The function of my scopes in the `simetra` schema (rights spec §5.1): kind,
+ * scope and my member. T1 generates it, T3 reads it for `workspaces`.
+ */
+export const RIGHTS_MY_SCOPES_FUNCTION_NAME = "rights_my_scopes"

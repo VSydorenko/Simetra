@@ -297,7 +297,7 @@ describe("application SQL leaves the storage alone (invariant 7)", () => {
     expect(codes(result.diagnostics)).toEqual(["sql.command-context-write"])
   })
 
-  // Нелокальний `SET` — ще й зміна сесії пулу: правило локальності (T3 CAS)
+  // Нелокальний `SET` — ще й зміна сесії пулу: правило локальності (спека прав §6.1)
   // судить його незалежно від захищеного налаштування.
   it("SET ROLE simetra_files is also a pool-session setting", async () => {
     const result = await compiledWith(

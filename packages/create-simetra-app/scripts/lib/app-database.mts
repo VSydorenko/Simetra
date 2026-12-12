@@ -3,7 +3,7 @@
 // коду тут немає — демо його не імпортує; адреси й паролі дає той, хто кличе.
 import { spawn, execFile, type ChildProcess } from "node:child_process"
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
-import { readFileSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
@@ -13,7 +13,6 @@ import {
   PROVIDER_IDENTITY_SOURCES,
   PROVIDER_LOGIN_ROLES,
   PROVIDER_OWNER_ROLES,
-  RIGHTS_MAINTENANCE_SETTING,
 } from "simetra/model"
 import { PROVIDER_SHADOW_TEMPLATES } from "simetra/schema"
 // Той самий SQL грантів, що робить `simetra roles`: друга копія розійшлася б
@@ -190,46 +189,6 @@ export async function prepareDatabase(o: {
   )
 }
 
-/**
- * Роль `ClientOwner` шаблону кожному з `subjects`: носій `owner` звужує
- * читання `Client` до власних рядків (`own`). Пише власник у режимі
- * обслуговування прав.
- */
-export async function assignClientOwner(
-  ownerUrl: string,
-  subjects: readonly string[]
-): Promise<void> {
-  const roleId = (
-    JSON.parse(
-      readFileSync(
-        join(TEMPLATE, "metadata/roles/ClientOwner/ClientOwner.meta.json"),
-        "utf8"
-      )
-    ) as { id: string }
-  ).id
-  await withClient(ownerUrl, async (client) => {
-    await client.query("BEGIN")
-    try {
-      await client.query(
-        `SELECT set_config('${RIGHTS_MAINTENANCE_SETTING}', 'on', true)`
-      )
-      for (const subject of subjects)
-        await client.query(
-          "INSERT INTO app.global_role_assignments (id, subject, archetype) VALUES ($1, $2, $3)",
-          [randomUUID(), subject, roleId]
-        )
-      await client.query("SET CONSTRAINTS ALL IMMEDIATE")
-      await client.query(
-        `SELECT set_config('${RIGHTS_MAINTENANCE_SETTING}', 'off', true)`
-      )
-      await client.query("COMMIT")
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined)
-      throw error
-    }
-  })
-}
-
 /** Власні рядки `Client` користувача `owner`: коди `<prefix>00000000`… */
 export async function insertOwnClients(
   ownerUrl: string,
@@ -249,8 +208,13 @@ export async function insertOwnClients(
   })
 }
 
-/** Production-збірка шаблону (`vite build`). */
-export async function buildTemplate(): Promise<void> {
+/**
+ * Production-збірка шаблону: `vite build`, а з `mode: "e2e"` — той самий режим,
+ * що скрипт `build:e2e` шаблону (файловий транспорт пошти за `#mail`).
+ */
+export async function buildTemplate(
+  mode: "production" | "e2e" = "production"
+): Promise<void> {
   const vite = join(
     dirname(
       createRequire(join(TEMPLATE, "package.json")).resolve("vite/package.json")
@@ -258,7 +222,8 @@ export async function buildTemplate(): Promise<void> {
     "bin/vite.js"
   )
   try {
-    await exec(process.execPath, [vite, "build"], {
+    const args = mode === "e2e" ? ["build", "--mode", "e2e"] : ["build"]
+    await exec(process.execPath, [vite, ...args], {
       cwd: TEMPLATE,
       env: { ...process.env, NODE_ENV: "production" },
       maxBuffer: 16 * 1024 * 1024,

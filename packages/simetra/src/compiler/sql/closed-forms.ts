@@ -95,6 +95,23 @@ export function routineLanguage(tree: Node): string | undefined {
   return fn === undefined ? undefined : functionLanguage(fn)
 }
 
+/**
+ * Чи `CREATE FUNCTION` — `LANGUAGE sql STABLE`, не `SECURITY DEFINER` і без
+ * жодної опції `SET`: форма функції віртуальної таблиці (спека «Регістри»
+ * §5.2), яку Postgres інлайнить у запит, а тіло розбирає зі шляхом того,
+ * хто кличе, і з його правами.
+ */
+export function isInvokerSqlWithoutSettings(tree: unknown): boolean {
+  const fn = createFunction(tree as Node)
+  if (fn === undefined || functionLanguage(fn) !== "sql") return false
+  const { options, option } = functionOptions(fn)
+  return (
+    option("volatility")?.String?.sval === "stable" &&
+    option("security")?.Boolean?.boolval !== true &&
+    options.every((o) => o.defname !== "set")
+  )
+}
+
 type SetOption = NonNullable<NonNullable<DefElem["arg"]>["VariableSetStmt"]>
 
 /** Опція `SET … = ''` — порожній список схем. */

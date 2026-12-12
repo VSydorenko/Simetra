@@ -728,7 +728,6 @@ export function missingFills(
       column.notNull &&
       column.default === undefined &&
       column.defaultValue === undefined &&
-      column.generated === undefined &&
       !mapped.has(column.logicalName) &&
       !filled.has(`standard ${column.logicalName}`)
     ) {

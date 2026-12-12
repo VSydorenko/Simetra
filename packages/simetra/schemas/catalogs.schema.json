@@ -71,28 +71,96 @@
       "minLength": 1
     },
     "role": {
-      "description": "System role of the catalog: users marks the users catalog that the platform layer provisions and references (at most one per project, unscoped); rightsRoles and roleAssignments mark the custom roles and role assignments catalogs of a rights level, the level being the catalog's own scope (at most one per role and level).",
+      "description": "System role of the catalog: users marks the users catalog that the platform layer provisions and references (at most one per project, unscoped); rightsRoles and roleAssignments mark the custom roles and role assignments catalogs of a rights level, the level being the catalog's own scope (at most one per role and level); languages marks the catalog of data languages (unscoped, at most one per project, a code of the form language[-Script][-REGION]).",
       "type": "string",
       "enum": [
         "users",
         "rightsRoles",
-        "roleAssignments"
+        "roleAssignments",
+        "languages"
       ]
     },
-    "codeLength": {
-      "default": 9,
-      "description": "Length of the code attribute; 0 means the catalog has no code.",
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 9007199254740991
+    "numerator": {
+      "description": "Shared numerator of the code; excludes numbering.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "Catalog",
+            "Document",
+            "Enumeration",
+            "InformationRegister",
+            "AccumulationRegister",
+            "Constant",
+            "CustomTable",
+            "PgEnum",
+            "EventSubscription",
+            "RightsSet",
+            "Role",
+            "Numerator"
+          ],
+          "description": "Kind of the referenced metadata object."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z0-9]*$",
+          "description": "Logical name of the referenced object."
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "additionalProperties": false
     },
-    "codeType": {
-      "default": "String",
-      "description": "Value type of the code attribute.",
-      "type": "string",
-      "enum": [
-        "String",
-        "Number"
+    "numbering": {
+      "description": "Own numerator settings of the code; false means no code.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "numberType": {
+              "type": "string",
+              "enum": [
+                "String",
+                "Number"
+              ],
+              "description": "Value type of the number."
+            },
+            "numberLength": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Length of the string or digits; at most 18 for Number."
+            },
+            "numberPeriodicity": {
+              "type": "string",
+              "enum": [
+                "None",
+                "Year",
+                "Quarter",
+                "Month",
+                "Day"
+              ],
+              "description": "Period after which numbering restarts."
+            },
+            "unique": {
+              "type": "boolean",
+              "description": "Whether the number is unique in the numerator."
+            },
+            "autonumber": {
+              "type": "boolean",
+              "description": "Whether an empty number is assigned automatically."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Own numerator settings; absent values take the kind defaults."
+        },
+        {
+          "type": "boolean",
+          "const": false
+        }
       ]
     },
     "descriptionLength": {
@@ -132,7 +200,8 @@
               "PgEnum",
               "EventSubscription",
               "RightsSet",
-              "Role"
+              "Role",
+              "Numerator"
             ],
             "description": "Kind of the referenced metadata object."
           },
@@ -149,16 +218,6 @@
         "additionalProperties": false,
         "description": "Reference to a metadata object by kind and logical name; the compiler resolves it to an id."
       }
-    },
-    "autonumber": {
-      "default": true,
-      "description": "Whether the code is generated automatically.",
-      "type": "boolean"
-    },
-    "codeUnique": {
-      "default": true,
-      "description": "Whether the code must be unique.",
-      "type": "boolean"
     },
     "mainPresentation": {
       "default": "Description",
@@ -235,11 +294,36 @@
       "additionalProperties": false
     },
     "publicRead": {
-      "description": "API role that may read every row of the object: authenticated users or anonymous visitors. Absent means no public read.",
-      "type": "string",
-      "enum": [
-        "authenticated",
-        "anon"
+      "description": "API role that may read the object: authenticated users or anonymous visitors. A string opens every row; an object { role, published: true } opens only rows marked published. Absent means no public read.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "authenticated",
+            "anon"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "enum": [
+                "authenticated",
+                "anon"
+              ]
+            },
+            "published": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "role",
+            "published"
+          ],
+          "additionalProperties": false
+        }
       ]
     },
     "customActions": {
@@ -403,32 +487,9 @@
       }
     },
     "containerBinding": {
-      "description": "Attribute (or a two-step path of attributes) that binds a row to its rights container: the catalog flagged rightsContainer.",
-      "anyOf": [
-        {
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-          "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
-        },
-        {
-          "type": "array",
-          "prefixItems": [
-            {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
-            },
-            {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
-            }
-          ],
-          "items": false,
-          "minItems": 2,
-          "maxItems": 2
-        }
-      ]
+      "description": "Attribute that binds a row to its rights container (the catalog flagged rightsContainer) or to an object that is itself bound: a chain of bindings.",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
     },
     "rightsContainer": {
       "description": "Marks the catalog as a rights container: objects bind to its rows with containerBinding, and a grant on the container covers them.",
@@ -570,6 +631,7 @@
               "DateTime",
               "Bytes",
               "Json",
+              "RichText",
               "Ref"
             ],
             "description": "Logical value type."
@@ -609,7 +671,8 @@
                   "PgEnum",
                   "EventSubscription",
                   "RightsSet",
-                  "Role"
+                  "Role",
+                  "Numerator"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -645,7 +708,8 @@
                     "PgEnum",
                     "EventSubscription",
                     "RightsSet",
-                    "Role"
+                    "Role",
+                    "Numerator"
                   ],
                   "description": "Kind of the referenced metadata object."
                 },
@@ -793,7 +857,7 @@
             "const": true
           },
           "load": {
-            "description": "Whether list reads omit the attribute (\"lazy\"; a card read returns it); default lazy for Bytes of the header, eager otherwise. Not allowed on a polymorphic Ref, a tabular section attribute, a register attribute or a rights carrier.",
+            "description": "Whether list reads omit the attribute (\"lazy\"; a card read returns it); default lazy for Bytes and RichText of the header, eager otherwise. Not allowed on a polymorphic Ref, a tabular section attribute, a register attribute or a rights carrier.",
             "type": "string",
             "enum": [
               "eager",
@@ -801,7 +865,7 @@
             ]
           },
           "maxBytes": {
-            "description": "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, Bytes or an array only (the whole array counts). Default 1 MiB for Json and Bytes, 64 KiB for Text and arrays. Not allowed on a register attribute.",
+            "description": "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, RichText, Bytes or an array only (the whole array counts). Default 1 MiB for Json, RichText and Bytes, 64 KiB for Text and arrays. Not allowed on a register attribute.",
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
@@ -972,6 +1036,7 @@
                     "DateTime",
                     "Bytes",
                     "Json",
+                    "RichText",
                     "Ref"
                   ],
                   "description": "Logical value type."
@@ -1011,7 +1076,8 @@
                         "PgEnum",
                         "EventSubscription",
                         "RightsSet",
-                        "Role"
+                        "Role",
+                        "Numerator"
                       ],
                       "description": "Kind of the referenced metadata object."
                     },
@@ -1047,7 +1113,8 @@
                           "PgEnum",
                           "EventSubscription",
                           "RightsSet",
-                          "Role"
+                          "Role",
+                          "Numerator"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -1195,7 +1262,7 @@
                   "const": true
                 },
                 "load": {
-                  "description": "Whether list reads omit the attribute (\"lazy\"; a card read returns it); default lazy for Bytes of the header, eager otherwise. Not allowed on a polymorphic Ref, a tabular section attribute, a register attribute or a rights carrier.",
+                  "description": "Whether list reads omit the attribute (\"lazy\"; a card read returns it); default lazy for Bytes and RichText of the header, eager otherwise. Not allowed on a polymorphic Ref, a tabular section attribute, a register attribute or a rights carrier.",
                   "type": "string",
                   "enum": [
                     "eager",
@@ -1203,7 +1270,7 @@
                   ]
                 },
                 "maxBytes": {
-                  "description": "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, Bytes or an array only (the whole array counts). Default 1 MiB for Json and Bytes, 64 KiB for Text and arrays. Not allowed on a register attribute.",
+                  "description": "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, RichText, Bytes or an array only (the whole array counts). Default 1 MiB for Json, RichText and Bytes, 64 KiB for Text and arrays. Not allowed on a register attribute.",
                   "type": "integer",
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991

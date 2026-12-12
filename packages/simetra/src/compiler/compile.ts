@@ -1,5 +1,6 @@
 import {
   SQL_DEBT_FILE,
+  type EffectiveNumbering,
   type MetadataKind,
   type PhysicalSnapshot,
   type Project,
@@ -52,6 +53,28 @@ export interface CompiledScopeKind {
    * хеш моделі не входить.
    */
   rootCreator?: { role: string; membership: string; assignments: string }
+  /**
+   * Вид із запрошеннями (спека запрошень §1): проєкт оголошує `invitations`,
+   * а вид має довідник членства й системні «Призначення ролей» без прийнятих
+   * джерел. Id обох довідників і строк, який генератор видачі кладе
+   * літералом. Похідний від проєкту й метаданих, тож у хеш моделі не входить.
+   */
+  invitations?: {
+    membership: string
+    assignments: string
+    expiresInHours: number
+  }
+  /**
+   * Вид із провізією службових користувачів на рівні скоупу (спека М9 §5.2):
+   * проєкт оголошує `principals`, а вид придатний для запрошень — довідник
+   * членства й системні «Призначення ролей» без прийнятих джерел; самих
+   * запрошень не треба. Похідний від проєкту й метаданих, тож у хеш моделі не
+   * входить.
+   */
+  principals?: {
+    membership: string
+    assignments: string
+  }
 }
 
 export interface CompiledModel {
@@ -76,6 +99,13 @@ export interface CompiledModel {
    * його не читає і хеш від нього не залежить.
    */
   catalogCommands: CatalogCommandContract[]
+  /**
+   * Ефективний нумератор кожного об'єкта з нумерацією за id (нумерація §5.1):
+   * тип колонки номера й кожен читач стандартних колонок беруть його звідси.
+   * Похідне від посилань, тож канонічний знімок його не читає і хеш від нього
+   * не залежить.
+   */
+  numberings: ReadonlyMap<string, EffectiveNumbering>
   /**
    * Колонки CHECK за призначеним іменем — колонка CHECK реквізиту чи
    * колонки, які читає правило рядка, — для мапінгу `23514` каталогом рантайму. Похідне від знімка, тож

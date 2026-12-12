@@ -98,11 +98,15 @@ export function prepareAttach(
 ): { operation: Operation; attach: AttachStep } {
   const object = storageObjectOf(catalog, input?.object)
   if (object === undefined) {
-    throw new CommandFailure({ code: "command.invalid", path: "object" })
+    throw new CommandFailure({
+      code: "command.invalid",
+      path: "object",
+      pathKind: "structural",
+    })
   }
   const refuse = (path: string): never => {
     const error: CommandError = withObject(
-      { code: "command.invalid", path },
+      { code: "command.invalid", path, pathKind: "structural" },
       object
     )
     throw new CommandFailure(error)

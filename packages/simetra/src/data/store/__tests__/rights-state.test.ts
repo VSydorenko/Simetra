@@ -4,7 +4,7 @@ import type { RightsState, ViewSpec } from "../types"
 import { TASK, key, seed, settle, setup, watch } from "./core-support"
 
 /*
- * Знімок прав як стан сесії ядра (спека П4-B §9.1, §9.3; план B5b-2, задача 1):
+ * Знімок прав як стан сесії ядра (спека П4-B §9.1, §9.3):
  * частина `rights` у пакеті, `requestRights` single-flight, `rights-failed`.
  */
 
@@ -16,6 +16,7 @@ const SNAPSHOT: RightsSnapshot = {
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 }
 const list: ViewSpec = { kind: "keys", object: TASK, keys: [key(1)] }
@@ -114,6 +115,7 @@ describe("rights part of the core", () => {
       scopeSets: [{ scopeKind: "Organization", scope: key(9) }],
       rights: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     }
     fake.rightsSnapshot = changed

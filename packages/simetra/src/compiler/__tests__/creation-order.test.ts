@@ -20,6 +20,7 @@ import {
   acceptDebt,
   catalog,
   customTable,
+  isRichTextEmptinessUnit,
   metaFiles,
   organization,
   project,
@@ -77,13 +78,18 @@ async function compileWith(
 async function order(entries: Record<string, unknown>): Promise<string[]> {
   const result = await compileWith(entries)
   expectClean(result, { allow: ["rights.scope-kind-unread"] })
-  // Outbox сигналів є в кожному проєкті; його порядок звіряє
-  // signal-outbox.test.ts.
+  // Outbox сигналів, таблиці нумерації й функція порожності `RichText` є в
+  // кожному проєкті; їх звіряють signal-outbox.test.ts і platform-layer.test.ts.
   const outbox = new Set([
     `table:${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`,
+    "table:simetra.number_counters",
+    "table:simetra.numbers",
     ...result
       .model!.sqlUnits.filter(
-        (u) => u.generator === "signalOutbox" || u.generator === "storage"
+        (u) =>
+          u.generator === "signalOutbox" ||
+          u.generator === "storage" ||
+          isRichTextEmptinessUnit(u)
       )
       .map((u) => u.identity),
   ])
@@ -463,7 +469,7 @@ describe("creation order", () => {
     expect(cycles[0]!.params!.cycle).toContain("table:public.codes")
   })
 
-  // Ключі імен графа — за правилом ідентичності (#297): `"a.b".c` і
+  // Ключі імен графа — за правилом ідентичності (спека П2 §3): `"a.b".c` і
   // `a."b.c"` — дві таблиці, і посилання на одну не дає ребра до другої;
   // сирий ключ `a.b.c` дав би хибний цикл.
   it("tables across a quoted dot are two nodes without a false edge", async () => {
@@ -735,21 +741,21 @@ describe("creation order", () => {
   })
 
   it("function in a generated column expression goes before the table", async () => {
-    // Період номера — `date_trunc(...)` без схеми; одноіменна функція моделі
-    // (некваліфіковане ім'я збігається в будь-якій схемі) мусить бути раніше.
+    // Вираз генерованої колонки — `date_trunc(...)` без схеми; одноіменна
+    // функція моделі (некваліфіковане ім'я збігається в будь-якій схемі)
+    // мусить бути раніше.
     const list = await order({
-      "documents/Invoice/Invoice.meta.json": {
-        id: uuid(9700),
-        kind: "Document",
-        name: "Invoice",
-        physicalName: "invoice",
-        kindLabel: "invoice",
-        numberPeriodicity: "Year",
-      },
+      [CODES]: codes([
+        column("created", { type: "DateTime" }),
+        column("day", {
+          type: "Date",
+          generated: { expression: "date_trunc('day', created)::date" },
+        }),
+      ]),
       [MISC]: `CREATE FUNCTION z.date_trunc(text, timestamp) RETURNS timestamp ${PLPGSQL};`,
     })
     expectBefore(list, [
-      ['function:z.date_trunc(text,"timestamp")', "table:public.invoice"],
+      ['function:z.date_trunc(text,"timestamp")', "table:public.codes"],
     ])
   })
 
@@ -1031,8 +1037,11 @@ describe("creation order", () => {
       stock: "enabled",
       stock_totals: "enabled",
       stock_turnovers_month: "enabled",
-      // Outbox сигналів платформи — у кожному проєкті (спека профілю
-      // `postgres` §5.1).
+      // Таблиці платформи — у кожному проєкті: outbox сигналів (спека профілю
+      // `postgres` §5.1) і нумерація (нумерація §5.2: реєстр з RLS без
+      // політик, лічильник без RLS).
+      number_counters: "off",
+      numbers: "enabled",
       signal_outbox: "enabled",
     })
   })

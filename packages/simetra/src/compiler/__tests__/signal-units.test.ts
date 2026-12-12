@@ -8,10 +8,13 @@ import {
 } from "simetra/model"
 import { isSignalObject } from "../access-units"
 import { SIGNAL_FUNCTIONS } from "../signal/names"
-import { SIGNAL_INSERT_POLICY } from "../signal/units"
+import { loadSqlParser } from "../sql/parse"
+import { loadPlpgsqlParser } from "../sql/plpgsql"
+import { SIGNAL_INSERT_POLICY, buildSignalUnits } from "../signal/units"
 import {
   ANNOUNCEMENT_ID,
   ORG_KIND_ID,
+  TASK_FILE,
   TASK_ID,
   compileRights,
   policyDomain,
@@ -41,12 +44,12 @@ const functionSql = (name: string) =>
   )!.sql
 /** Гілки оракула: UUID об'єкта → умова гілки. */
 const branches = () =>
+  branchesIn(functionSql(SIGNAL_FUNCTIONS.topicAllowed.name))
+const branchesIn = (sql: string) =>
   new Map(
-    [
-      ...functionSql(SIGNAL_FUNCTIONS.topicAllowed.name).matchAll(
-        /^ {4}WHEN '([0-9a-f-]+)'::uuid THEN (.*)$/gm
-      ),
-    ].map(([, id, condition]) => [id!, condition!])
+    [...sql.matchAll(/^ {4}WHEN '([0-9a-f-]+)'::uuid THEN (.*)$/gm)].map(
+      ([, id, condition]) => [id!, condition!]
+    )
   )
 
 beforeAll(async () => {
@@ -57,7 +60,7 @@ beforeAll(async () => {
 })
 
 describe("signal authorization units", () => {
-  it("grants EXECUTE on the topic oracle only to the command and user roles, the shape rule and the senders only to the command role (Р10, Р15, invariant 6)", () => {
+  it("grants EXECUTE on the topic oracle only to the command and user roles, the shape rule and the senders only to the command role (П4-B §8.2, §8.3)", () => {
     const roles = PROVIDER_API_ROLES.supabase
     const topic = "simetra.signal_topic_allowed(text, boolean)"
     const payload = "simetra.signal_payload_allowed(jsonb)"
@@ -68,7 +71,7 @@ describe("signal authorization units", () => {
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${roles.service};`,
       `GRANT EXECUTE ON FUNCTION ${fn} TO ${COMMAND};`,
     ]
-    // Сигнали прав (Р8): `EXECUTE` нікому, зокрема ролі команд.
+    // Сигнали прав (П4-B §8.2): `EXECUTE` нікому, зокрема ролі команд.
     const nobody = (fn: string) => [
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM PUBLIC;`,
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${roles.anonymous};`,
@@ -132,7 +135,7 @@ describe("signal authorization units", () => {
     )
   })
 
-  it("subscribes to a rights channel by the scope set of a scope kind of the model, the global one by both zeros, a user channel by the current user; send refuses both (Р10)", () => {
+  it("subscribes to a rights channel by the scope set of a scope kind of the model, the global one by both zeros, a user channel by the current user; send refuses both", () => {
     const sql = functionSql(SIGNAL_FUNCTIONS.topicAllowed.name)
     const zero = "'00000000-0000-0000-0000-000000000000'::uuid"
     expect(sql).toContain(
@@ -161,6 +164,53 @@ describe("signal authorization units", () => {
     expect(branches().get(ANNOUNCEMENT_ID)).toBe(
       `v_kind = ${zero} AND CASE WHEN p_send THEN v_scope = ${zero} ELSE v_scope = ${zero} AND ((SELECT simetra.has_right('read', 'announcement', 'any', NULL))) END`
     )
+  })
+
+  // Р-D1-2: факт `publicRead` — `opensEveryRow`. Умовний `publicRead` канал
+  // не відкриває: id і версії чернеток бачив би кожен — підписку судить право
+  // `read`, як без `publicRead` (інваріант 11).
+  it("a conditional publicRead object subscribes by the read right, as without publicRead", async () => {
+    const open = (
+      await compileRights(
+        policyDomain(writeRoles(), {
+          [TASK_FILE]: { publicRead: "authenticated" },
+        })
+      )
+    ).model!
+    const topicOf = (
+      units: readonly { class: string; identity: string; sql: string }[]
+    ) =>
+      branchesIn(
+        units.find(
+          (u) =>
+            u.class === "function" &&
+            u.identity.startsWith(
+              `function:simetra.${SIGNAL_FUNCTIONS.topicAllowed.name}(`
+            )
+        )!.sql
+      ).get(TASK_ID)
+    // Рядкова форма відкриває канал без права — свідок, що факт щось змінює.
+    expect(topicOf(open.sqlUnits)).not.toBe(branches().get(TASK_ID))
+    const rebuilt = buildSignalUnits({
+      contracts: {
+        ...open.contracts,
+        access: open.contracts.access.map((a) =>
+          a.table.name === "task"
+            ? {
+                ...a,
+                published: { column: "published", mark: "deletion_mark" },
+              }
+            : a
+        ),
+      },
+      physical: open.physical,
+      provider: open.project.database.provider,
+      module: open.project.name,
+      units: open.sqlUnits.filter((u) => u.generator !== "signal"),
+      parse: await loadSqlParser(),
+      plpgsql: await loadPlpgsqlParser(),
+    })
+    expect(topicOf(rebuilt)).toBe(branches().get(TASK_ID))
   })
 
   it("the senders are VOLATILE SECURITY INVOKER with an empty search_path and return nothing", () => {
@@ -206,7 +256,7 @@ describe("signal authorization units", () => {
     )
   })
 
-  it("the rights senders are VOLATILE SECURITY INVOKER with an empty search_path and return nothing (Р8)", () => {
+  it("the rights senders are VOLATILE SECURITY INVOKER with an empty search_path and return nothing", () => {
     const head = (sql: string) => sql.split("\nAS ")[0]
     expect(head(functionSql(SIGNAL_FUNCTIONS.rights.name))).toBe(
       "CREATE OR REPLACE FUNCTION simetra.signal_rights(p_scope_kind uuid, p_scope uuid)\nRETURNS void\nLANGUAGE plpgsql VOLATILE SECURITY INVOKER\nSET search_path = ''"
@@ -216,10 +266,10 @@ describe("signal authorization units", () => {
     )
   })
 
-  // Форму рядка outbox сигналу прав судить сама функція (Р8): її пише власник
+  // Форму рядка outbox сигналу прав судить сама функція (П4-B §8.2): її пише власник
   // повз політику; кожне правило — окрема відмова `22023` до вставки, без
   // перевірки режиму злиття.
-  it("signal_rights refuses a null kind, a null scope and mixed zeros before one outbox row (Р8)", () => {
+  it("signal_rights refuses a null kind, a null scope and mixed zeros before one outbox row", () => {
     const zero = "'00000000-0000-0000-0000-000000000000'::uuid"
     const shape = bodyShape(functionSql(SIGNAL_FUNCTIONS.rights.name))
     expect(shape.map((s) => s.type)).toEqual([
@@ -252,7 +302,7 @@ describe("signal authorization units", () => {
     )
   })
 
-  it("signal_user_rights refuses a null and the zero user before one outbox row (Р8)", () => {
+  it("signal_user_rights refuses a null and the zero user before one outbox row", () => {
     const zero = "'00000000-0000-0000-0000-000000000000'::uuid"
     const shape = bodyShape(functionSql(SIGNAL_FUNCTIONS.userRights.name))
     expect(shape.map((s) => s.type)).toEqual([
@@ -297,7 +347,7 @@ describe("signal authorization units", () => {
     }
   })
 
-  it("lets the command role insert into the outbox only through the shape rule (Р15)", () => {
+  it("lets the command role insert into the outbox only through the shape rule", () => {
     expect(
       signalUnits()
         .filter((u) => u.class === "policy")
@@ -321,7 +371,7 @@ describe("signal authorization units", () => {
   })
 })
 
-describe("application SQL writes no signal (invariant 7)", () => {
+describe("application SQL writes no signal", () => {
   const EXTRA = "sql/public/extra.sql"
   const plpgsql = (body: string) =>
     `CREATE FUNCTION public.f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN ${body}; END $$`

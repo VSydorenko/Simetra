@@ -12,11 +12,13 @@ import {
   COMPANY,
   ID,
   LINK,
+  PAGE,
   OTHER,
   TASK,
   catalog,
   commandObject,
   linkCatalog,
+  pageCatalog,
   rootCatalog,
   sample,
   taskCatalog,
@@ -184,7 +186,7 @@ describe("hook order", () => {
       [TICKET, OTHER],
       [CLIENT, ID],
     ])
-    expect(result.rows.map((r) => r.ref)).toEqual([ID])
+    expect(result.rows.map((r) => r!.ref)).toEqual([ID])
   })
 
   it("passes the draft returned by beforeWrite to the core", async () => {
@@ -206,7 +208,7 @@ describe("hook order", () => {
   })
 
   /**
-   * Р7 плану T3: `beforeWrite` виконується до замка рядка, тож для об'єкта з
+   * Спека П4 §6.9: `beforeWrite` виконується до замка рядка, тож для об'єкта з
    * ним ядро перевіряє версію (`p_expected_values` — `NULL`); `onWrite` —
    * під замком, CAS за полями лишається.
    */
@@ -410,7 +412,7 @@ describe("tenant creation hooks", () => {
     expect(result.changes.map((c) => c.object)).toEqual([ORGANIZATION])
   })
 
-  it.each<[string, Modules, string]>([
+  it.each<[string, Modules, string, string]>([
     [
       "root beforeWrite returns tabularSections",
       {
@@ -419,6 +421,7 @@ describe("tenant creation hooks", () => {
         },
       },
       "tabularSections",
+      "structural",
     ],
     [
       "membership beforeWrite returns tabularSections",
@@ -428,6 +431,7 @@ describe("tenant creation hooks", () => {
         },
       },
       "creatorMember",
+      "structural",
     ],
     [
       "membership beforeWrite returns a key outside the draft",
@@ -437,6 +441,7 @@ describe("tenant creation hooks", () => {
         },
       },
       "creatorMember",
+      "structural",
     ],
     [
       "membership beforeWrite writes the forced user",
@@ -446,18 +451,25 @@ describe("tenant creation hooks", () => {
         },
       },
       "creatorMember.user",
+      "creatorMember",
     ],
-  ])("%s: command.invalid before the core", async (_, objectModules, path) => {
-    const { db, runtime } = await setupRoots(undefined, { objectModules })
-    // Відмова чернетки членства — шлях `creatorMember` операції кореня.
-    expect(await failureOf(runtime.run(session, createOrganization))).toEqual({
-      code: "command.invalid",
-      path,
-      object: ORGANIZATION,
-    })
-    expect(db.calls.some((c) => "text" in c && isCore(c.text))).toBe(false)
-    expect(db.calls).toEqual(CLOSED)
-  })
+  ])(
+    "%s: command.invalid before the core",
+    async (_, objectModules, path, pathKind) => {
+      const { db, runtime } = await setupRoots(undefined, { objectModules })
+      // Відмова чернетки членства — шлях `creatorMember` операції кореня.
+      expect(await failureOf(runtime.run(session, createOrganization))).toEqual(
+        {
+          code: "command.invalid",
+          path,
+          pathKind,
+          object: ORGANIZATION,
+        }
+      )
+      expect(db.calls.some((c) => "text" in c && isCore(c.text))).toBe(false)
+      expect(db.calls).toEqual(CLOSED)
+    }
+  )
 })
 
 describe("rights phases in a batch", () => {
@@ -500,21 +512,33 @@ describe("draft of beforeWrite", () => {
     tabularSections: sample.tabularSections,
   })
 
-  it.each<[string, object, string]>([
-    ["a key outside the grant", { values: { company: COMPANY } }, "company"],
-    ["the table key", { values: { ref: OTHER } }, "ref"],
-    ["an unknown section", { tabularSections: { nope: [] } }, "nope"],
+  it.each<[string, object, string, string]>([
+    [
+      "a key outside the grant",
+      { values: { company: COMPANY } },
+      "company",
+      "attribute",
+    ],
+    ["the table key", { values: { ref: OTHER } }, "ref", "attribute"],
+    [
+      "an unknown section",
+      { tabularSections: { nope: [] } },
+      "nope",
+      "attribute",
+    ],
     [
       "a section row without id",
       { tabularSections: { lines: [{}] } },
       "lines.0.ref",
+      "attribute",
     ],
-    // `id` чернетки — ключ запису: у шляху `keyName` (спека П4-B §4.0).
-    ["an id", { id: OTHER }, "ref"],
-    ["an undefined key", { values: undefined }, "values"],
+    // `id` чернетки — ключ запису: у шляху `keyName` (спека П4-B §4.0); це
+    // голова чернетки, а не реквізит, тож шлях структурний.
+    ["an id", { id: OTHER }, "ref", "structural"],
+    ["an undefined key", { values: undefined }, "values", "structural"],
   ])(
     "revalidates the draft returned by beforeWrite: %s",
-    async (_, draft, path) => {
+    async (_, draft, path, pathKind) => {
       const { db, runtime } = await setup(rightsCore, {
         catalog: { ...catalog, objects: [...catalog.objects, lines] },
         objectModules: {
@@ -528,6 +552,7 @@ describe("draft of beforeWrite", () => {
       expect(await failureOf(runtime.run(session, target))).toEqual({
         code: "command.invalid",
         path,
+        pathKind,
         object: target.object,
       })
       expect(db.calls).toEqual(CLOSED)
@@ -558,9 +583,41 @@ describe("draft of beforeWrite", () => {
       expect(error).toEqual({
         code: "command.invalid",
         path: key,
+        pathKind: "structural",
         object: CLIENT,
       })
       expect(seen).toEqual([{}])
+      expect(db.calls).toEqual(CLOSED)
+    }
+  )
+
+  // Чернетка переходу публікації порожня, як у позначки (Р-D1-11).
+  it.each(["publish", "unpublish"] as const)(
+    "rejects a %s draft with values",
+    async (action) => {
+      const { db, runtime } = await setup(() => undefined, {
+        catalog: pageCatalog,
+        objectModules: {
+          "Catalog.Page": {
+            beforeWrite: () => ({ values: {} }),
+          },
+        },
+      })
+      expect(
+        await failureOf(
+          runtime.run(session, {
+            action,
+            object: PAGE,
+            id: ID,
+            expectedVersion: 1,
+          })
+        )
+      ).toEqual({
+        code: "command.invalid",
+        path: "values",
+        pathKind: "structural",
+        object: PAGE,
+      })
       expect(db.calls).toEqual(CLOSED)
     }
   )
@@ -859,7 +916,7 @@ describe("hook failures", () => {
           },
         },
         "Catalog.RightsRole": {
-          onWrite: ({ ctx }) => ctx.reject("nope", "code"),
+          onWrite: ({ ctx }) => ctx.reject("nope", { path: "code" }),
         },
       })
       // `ctx.reject` — об'єкт фази хука, а не операції команди.
@@ -867,6 +924,7 @@ describe("hook failures", () => {
         code: "command.rejected",
         reason: "nope",
         path: "code",
+        pathKind: "attribute",
         object: RIGHTS,
       })
       expect(db.calls).toEqual([
@@ -1297,6 +1355,7 @@ describe("a ctx call rejected without a failure", () => {
     expect(await failureOf(runtime.run(session, create))).toEqual({
       code: "command.invalid",
       path: "where.value",
+      pathKind: "structural",
       object: TASK,
     })
     expect(db.calls).toEqual(CLOSED)
@@ -1387,7 +1446,11 @@ describe("hook context", () => {
         const expected = Object.keys(KEYS).filter(
           (k) => k !== "mark" || mark !== undefined
         )
-        expect(Reflect.ownKeys(ctx).sort()).toEqual(expected.sort())
+        // `balances` є в кожному `ctx` часу виконання (поза проведенням —
+        // зловживання), а типом дається лише проведенню (спека документа §5.5).
+        expect(Reflect.ownKeys(ctx).sort()).toEqual(
+          [...expected, "balances"].sort()
+        )
       }
       expect(seen).toHaveLength(2)
     }
@@ -1898,7 +1961,7 @@ describe("tabular section arrays", () => {
       fresh(text, params) ?? core(text, params)
     const direct = await withOrder(both)
     expect((await direct.runtime.run(session, update())).rows).toEqual([row])
-    let nested: Record<string, unknown> | undefined
+    let nested: Record<string, unknown> | null | undefined
     const { runtime } = await withOrder(both, {
       "Catalog.Client": {
         async beforeWrite({ ctx, draft }) {
@@ -1925,6 +1988,7 @@ describe("tabular section arrays", () => {
       code: "command.invalid",
       reason: "tabular-rows-missing",
       path: "lines",
+      pathKind: "attribute",
       object: ORDER,
     })
     expect(hook).not.toHaveBeenCalled()
@@ -1946,6 +2010,7 @@ describe("tabular section arrays", () => {
     ).toEqual({
       code: "command.invalid",
       path: "deleteIds.lines.1",
+      pathKind: "structural",
       object: ORDER,
     })
     expect(db.calls).toEqual([])
@@ -1985,7 +2050,12 @@ describe("tabular section arrays", () => {
           fullTabularArrays: true,
         })
       )
-    ).toEqual({ code: "command.invalid", path: "deleteIds", object: ORDER })
+    ).toEqual({
+      code: "command.invalid",
+      path: "deleteIds",
+      pathKind: "structural",
+      object: ORDER,
+    })
     expect(db.calls).toEqual([])
   })
 
@@ -2045,6 +2115,7 @@ describe("tabular section arrays", () => {
       code: "command.invalid",
       reason: "tabular-too-large",
       path: "lines",
+      pathKind: "attribute",
       object: ORDER,
     }
     const twoLines = update({

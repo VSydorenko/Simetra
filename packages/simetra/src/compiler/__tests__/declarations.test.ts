@@ -493,7 +493,7 @@ describe("callers of a declared SECURITY DEFINER function", () => {
   })
 })
 
-// Р7: кожна помилка класу ремонту ототожнюється кортежем `code`, `schema`,
+// §5.1: кожна помилка класу ремонту ототожнюється кортежем `code`, `schema`,
 // `name`, тож кожен код класу несе обидва параметри.
 describe("repair-class codes carry params.schema and params.name", () => {
   // Дослівний ADP — борг: його приймає ратчет, предмет тесту — інше правило.
@@ -564,7 +564,7 @@ describe("repair-class codes carry params.schema and params.name", () => {
   })
 })
 
-// Р15, інваріант 9: типові привілеї не віддають `EXECUTE` майбутнім функціям
+// §5.1: типові привілеї не віддають `EXECUTE` майбутнім функціям
 // повз виведені гранти.
 describe("sql.default-privileges-execute", () => {
   const ADP_FILE = "sql/app/adp.sql"
@@ -655,7 +655,7 @@ describe("sql.default-privileges-execute", () => {
   })
 })
 
-describe("a policy function and its declaration (І4)", () => {
+describe("a policy function and its declaration", () => {
   const POLICY_FUNCTIONS = POLICY_SQL.replace(/\.sql$/, ".functions.json")
 
   it("a declaration of a policy function is sql.declaration-platform-form", async () => {

@@ -20,6 +20,10 @@ let pool: Pool | undefined
 
 /** Пул ролі `simetra_auth` на рівні модуля: один на процес. */
 export function getAuthPool(): Pool {
-  pool ??= new Pool(authPoolConfig())
+  if (pool === undefined) {
+    pool = new Pool(authPoolConfig())
+    // Обрив вільного з'єднання без слухача валить процес (див. `runtime.ts`)
+    pool.on("error", (error) => console.error("[simetra] auth pool", error))
+  }
   return pool
 }

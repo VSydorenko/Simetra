@@ -1,15 +1,14 @@
 // Фікстура e2e: тегована база прогону з ознакою `simetra.environment =
-// 'development'` рівня бази, `db-setup`, `seed`, двоє користувачів Better Auth
-// з різними власними рядками `Client`, production-збірка шаблону й сервер
-// `node-server` на 127.0.0.1. Усе піднімає один воркерний `app`; збірку він бере
+// 'development'` рівня бази, `db-setup`, засів (`seedStand`: користувачі
+// Better Auth, права командами, рядки `Client`; той самий, що в `pnpm demo`),
+// production-збірка шаблону в режимі Vite `e2e` (відмінний лише `#mail`, умова
+// `simetra-e2e`) і сервер `node-server` на 127.0.0.1. Усе піднімає один воркерний `app`; збірку він бере
 // з метаданих проєкту Playwright (шов #210: нові ноги — рядки матриці).
 import { test as base } from "@playwright/test"
-import { execFile, type ExecFileException } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import net from "node:net"
 import { dirname, join } from "node:path"
-import { promisify } from "node:util"
 import pg from "pg"
 import { betterAuth } from "better-auth"
 import type { SessionClaims } from "simetra/model"
@@ -19,14 +18,13 @@ import {
   type CommandRuntime,
 } from "simetra/server"
 import { authOptions } from "../template/src/server/auth"
+import type { AuthSettings } from "../template/src/server/config"
 import runtimeCatalog from "../template/generated/runtime-catalog.json" with { type: "json" }
 import {
   TEMPLATE,
   appDsns,
   appServerEnv,
-  assignClientOwner,
   buildTemplate,
-  insertOwnClients,
   prepareDatabase,
   startServer,
   stopServer,
@@ -35,6 +33,11 @@ import {
   withDatabase,
   type ServerRun,
 } from "../scripts/lib/app-database.mts"
+import {
+  databasePorts,
+  seedStand,
+  type SeedSpec,
+} from "../scripts/lib/seed.mts"
 import {
   generateSigningKeys,
   signalsDsn,
@@ -54,14 +57,14 @@ import {
 } from "../../simetra/test/db/profile"
 import { cookieHeader, send } from "./http"
 
-const exec = promisify(execFile)
-
 export { TEMPLATE }
 
 /** Кількість `Client` засіву: дві повні сторінки по 100 і неповна. */
 export const SEED_COUNT = 250
 /** Власні рядки користувача B: їх бачить лише B. */
 export const B_ROWS = 3
+/** Власні рядки користувача R (`ClientReader`): ціль відкликання права. */
+export const R_ROWS = 3
 
 export interface TestUser {
   id: string
@@ -93,9 +96,11 @@ export interface App {
   signals?: { url: string; kid: string }
   /** Оточення основного сервера: запуск ще одного з однією зміненою змінною. */
   serverEnv: Record<string, string>
-  users: { a: TestUser; b: TestUser }
+  users: { a: TestUser; b: TestUser; r: TestUser }
   /** `CommandRuntime` користувача B з його claims: зовнішні зміни даних. */
   runtimeB: { runtime: CommandRuntime; claims: SessionClaims }
+  /** Той самий рантайм з claims адміністратора (`Administrator`): команди прав. */
+  runtimeAdmin: { runtime: CommandRuntime; claims: SessionClaims }
   /** Адреса тегованої бази від суперкористувача (звірка стану у тестах). */
   adminUrl: string
   /** Запит від суперкористувача до тегованої бази. */
@@ -131,33 +136,19 @@ function freePort(): Promise<number> {
   })
 }
 
-async function run(
-  script: string,
-  args: string[],
-  env: Record<string, string>,
-  label: string
-): Promise<string> {
-  try {
-    const { stdout } = await exec(process.execPath, [script, ...args], {
-      cwd: TEMPLATE,
-      env: { ...process.env, ...env },
-      maxBuffer: 16 * 1024 * 1024,
-    })
-    return stdout
-  } catch (error) {
-    const e = error as ExecFileException & { stdout?: string; stderr?: string }
-    throw new Error(`${label} failed:\n${e.stdout ?? ""}${e.stderr ?? ""}`)
-  }
-}
-
-/** Збірка шаблону: цільова ноги `build` матриці; поки є лише production. */
+/**
+ * Збірка шаблону: цільова ноги `build` матриці; поки є лише production. Режим
+ * Vite — `e2e` (`build:e2e`): production-збірка, від якої відмінний лише
+ * `#mail` (умова `simetra-e2e`): він веде на файловий транспорт, тож лист коду
+ * входу читає скринька тесту.
+ */
 async function build(kind: string): Promise<void> {
   if (kind !== "production")
     throw new Error(`the e2e build "${kind}" is not supported yet (#210)`)
-  await buildTemplate()
+  await buildTemplate("e2e")
 }
 
-/** Id Server Function з маніфесту production-збірки: `<sha256>` за іменем експорту. */
+/** Id Server Function з маніфесту збірки `e2e`: `<sha256>` за іменем експорту. */
 function functionIds(): Record<string, string> {
   const ids: Record<string, string> = {}
   const walk = (dir: string): void => {
@@ -203,12 +194,6 @@ async function bringUp(
   const origin = `http://127.0.0.1:${port}`
   // Випадковий на прогін, без секретів репозиторію
   const secret = randomBytes(32).toString("base64url")
-  const scriptEnv = {
-    ...dsns,
-    SIMETRA_APP_ORIGIN: origin,
-    BETTER_AUTH_SECRET: secret,
-  }
-
   await prepareDatabase({
     database,
     maintenanceUrl: withDatabase(testSuperuserUrl(), "postgres"),
@@ -225,42 +210,12 @@ async function bringUp(
       async (client) => (await client.query<T>(sql, params)).rows
     )
 
-  const users: Record<"a" | "b", TestUser> = {} as never
-  const passwords: Record<string, string> = {}
-  for (const [key, address] of [
-    ["a", "127.0.0.2"],
-    ["b", "127.0.0.3"],
-  ] as const) {
-    const email = `${key}-${runTag()}@e2e.test`
-    const out = await run(
-      "scripts/dev-user.mjs",
-      [email, `User ${key.toUpperCase()}`],
-      scriptEnv,
-      `dev-user ${key}`
-    )
-    passwords[key] = /password: (\S+)/.exec(out)![1]!
-    const [row] = await query<{ id: string }>(
-      'SELECT id FROM better_auth."user" WHERE email = $1',
-      [email]
-    )
-    users[key] = {
-      id: row!.id.toLowerCase(),
-      email,
-      password: passwords[key]!,
-      cookie: "",
-      address,
-    }
-  }
-
-  // Права: роль `ClientOwner` обох (носій `owner` звужує читання до власних рядків)
-  await assignClientOwner(dsns.SIMETRA_OWNER_DATABASE_URL, [
-    users.a.id,
-    users.b.id,
-  ])
-  // `CommandRuntime` второго користувача: ті самі пул ролі рантайму, каталог і
-  // шлях, що в сервері, з справжніми claims B. Через нього B пише власні
-  // рядки й міняє дані «ззовні» (D3); прямий SQL власника лишається лише там,
-  // де потрібен режим обслуговування прав
+  // Права: `ClientOwner` рівня `everyUser` діє на всіх без призначень; R
+  // отримує `ClientReader`, адміністратор — `Administrator` (засів, команди).
+  // `CommandRuntime` — той самий пул ролі рантайму, каталог і шлях, що в
+  // сервері: через нього засів призначає ролі від адміністратора, B пише
+  // власні рядки й міняє дані «ззовні» (D3), а відкликання (`acceptance.spec.ts`) іде
+  // командою адміністратора
   const runtimePool = new pg.Pool({
     connectionString: dsns.SIMETRA_RUNTIME_DATABASE_URL,
   })
@@ -269,17 +224,77 @@ async function bringUp(
     database: fromPgPool(runtimePool),
     catalog: runtimeCatalog,
   })
+  const emailOf = (key: string) => `${key}-${runTag()}@e2e.test`
+  const spec: SeedSpec = {
+    admin: {
+      email: emailOf("admin"),
+      name: "User Admin",
+      role: "Administrator",
+    },
+    users: [
+      {
+        email: emailOf("a"),
+        name: "User A",
+        roles: [],
+        rows: { kind: "shared", count: SEED_COUNT },
+      },
+      {
+        email: emailOf("b"),
+        name: "User B",
+        roles: [],
+        rows: {
+          kind: "own",
+          count: B_ROWS,
+          prefix: "B",
+          description: "placeholder",
+        },
+      },
+      {
+        email: emailOf("r"),
+        name: "User R",
+        roles: ["ClientReader"],
+        rows: {
+          kind: "own",
+          count: R_ROWS,
+          prefix: "R",
+          // Цифра — перед `B-only` і `Client N` у порядку списку за описом:
+          // рядки R видно в першому екрані списку, і відкликання (acceptance,
+          // сценарій в) перевіряє, що вони там лишаються
+          description: "0 R-only",
+        },
+      },
+    ],
+  }
+  const seeded = await seedStand(
+    databasePorts({ dsns, origin, secret, runtime }),
+    spec
+  )
+  const users = {} as App["users"]
+  const passwords: Record<string, string> = {}
+  for (const [key, address] of [
+    ["a", "127.0.0.2"],
+    ["b", "127.0.0.3"],
+    ["r", "127.0.0.4"],
+  ] as const) {
+    const user = seeded.users.get(emailOf(key))!
+    passwords[key] = user.password
+    users[key] = {
+      id: user.id,
+      email: user.email,
+      password: user.password,
+      cookie: "",
+      address,
+    }
+  }
   const claimsB: SessionClaims = { sub: users.b.id, is_anonymous: false }
   const runtimeB = { runtime, claims: claimsB }
-  // Початкові рядки B вставляє прямий SQL власника, значення міняє вже рантайм
-  // B своїми claims: це і є «зовнішня зміна» його рядків. Новий рядок під час
-  // тесту (сценарій 9) створюється вже через `create` рантайму B
-  await insertOwnClients(dsns.SIMETRA_OWNER_DATABASE_URL, {
-    owner: users.b.id,
-    count: B_ROWS,
-    prefix: "B",
-    description: "placeholder",
-  })
+  const runtimeAdmin = {
+    runtime,
+    claims: { sub: seeded.admin.id, is_anonymous: false } as SessionClaims,
+  }
+  // Початкові рядки B вставив засів, значення міняє вже рантайм B своїми
+  // claims: це і є «зовнішня зміна» його рядків. Новий рядок під час тесту
+  // (сценарій 9) створюється вже через `create` рантайму B
   const client = { kind: "Catalog", name: "Client" } as const
   const own = await runtime.read(claimsB, { object: client, limit: 50 })
   if (own.rows.length !== B_ROWS)
@@ -292,14 +307,8 @@ async function bringUp(
       expectedVersion: Number(row.version),
       values: { description: `B-only ${i}` },
     })
-  await run(
-    "scripts/seed.mjs",
-    [String(SEED_COUNT), users.a.id],
-    scriptEnv,
-    "seed"
-  )
 
-  // Власний Centrifugo прогону (Р1) — лише для воркера з сигналами: мітки
+  // Власний Centrifugo прогону (спека профілю `postgres` §10.1) — лише для воркера з сигналами: мітки
   // прогону дають сторожу стека лише ЗВІТУВАТИ про контейнер, що пережив
   // SIGKILL (чужого він не видаляє); на збої й у teardown контейнер знімає
   // сама фікстура
@@ -318,7 +327,7 @@ async function bringUp(
       }),
     })
     cleanups.push(() => stand.down())
-    // Новий ключ і `kid` на прогін (Р3): жодного ключа в git
+    // Новий ключ і `kid` на прогін (спека профілю `postgres` §6.3): жодного ключа в git
     const keys = await generateSigningKeys()
     signals = { wsUrl: stand.wsUrl, kid: keys.kid, keysJson: keys.json }
   }
@@ -339,7 +348,7 @@ async function bringUp(
   cleanups.push(() => stopServer(server))
   await waitReady(`${origin}/`, server)
 
-  for (const key of ["a", "b"] as const) {
+  for (const key of ["a", "b", "r"] as const) {
     const user = users[key]
     const reply = await send(
       { port },
@@ -373,14 +382,23 @@ async function bringUp(
       ? {}
       : { signals: { url: signals.wsUrl, kid: signals.kid } }),
     serverEnv,
-    users: users as App["users"],
+    users,
     runtimeB,
+    runtimeAdmin,
     adminUrl: dsns.SIMETRA_SUPERUSER_DATABASE_URL!,
     query,
     serverOutput: server.output,
     start: startServer,
     freePort,
   }
+}
+
+/** Налаштування входу фікстури: лише пароль, як типове `authSettings()`. */
+const PASSWORD_ONLY: AuthSettings = {
+  signUp: "closed",
+  password: true,
+  emailCode: false,
+  providers: [],
 }
 
 /**
@@ -395,7 +413,13 @@ export async function anonymousSession(
     options: "-c search_path=better_auth",
   })
   try {
-    const auth = betterAuth(authOptions(pool, app.origin, app.secret))
+    // Гейт `validateUserInfo` застосунку відмовляє анонімному запису
+    // (`emailVerified: false`); тут він — лише тестова сесія, а HTTP-шлях
+    // анонімного входу закрито `disabledPaths`
+    const auth = betterAuth({
+      ...authOptions(pool, app.origin, app.secret, PASSWORD_ONLY, undefined),
+      user: undefined,
+    })
     const result = await auth.api.signInAnonymous({ returnHeaders: true })
     return {
       cookie: result.headers

@@ -44,7 +44,7 @@ export async function createObject(
   const changed = new Map(files)
   changed.set(path, JSON.stringify(raw))
   // Новий об'єкт може зробити задекларовану функцію формою платформи
-  // (обробник підписки): декларація зникає в тій самій зміні (Р12).
+  // (обробник підписки): декларація зникає в тій самій зміні.
   const after = await toPlatformFormsAfter(files, changed)
   return completeAndCompile(
     files,

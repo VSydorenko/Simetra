@@ -32,8 +32,17 @@ const claims = session as SessionClaims
 // дереві зі зміною; число з цього коментаря не брати. Замір 19731 символ →
 // бюджет 20 718 (19731 × 1,05). Додано `offset` у вхід `describe` (сторінки
 // переліку, Р-F3-11): до — 19731, після — 19906 (+175), бюджет 20 718 +
-// ceil(175 × 1,05) = 20 902.
-const AGENT_TOOLS_BUDGET = 20_902
+// ceil(175 × 1,05) = 20 902. Операції `publish` і `unpublish` (Р-D1-11) —
+// два варіанти схеми пакета в `write` і `remove`: замір 23741 символ → бюджет
+// 24 929 (23741 × 1,05). Операція `issueInvitation` і чотири коди
+// `invitation.*` (спека запрошень §4, крок 2: схема пакета в `write` і `remove` їх приймає, а
+// відмовляє запобіжник запису агента): до — 23741, після — 25427 символів →
+// бюджет 26 699 (25427 × 1,05). Операції `post` і `unpost` (К3: два варіанти
+// схеми пакета в `write` і `remove`): до — 25679, після — 29291 символ →
+// бюджет 30 756 (29291 × 1,05). Операція `provisionPrincipal` (ПМ1: схема
+// пакета в `write` і `remove` її приймає, а відмовляє запобіжник запису
+// агента): до — 29291, після — 31485 символів → бюджет 33 060 (31485 × 1,05).
+const AGENT_TOOLS_BUDGET = 33_060
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -188,6 +197,13 @@ describe("input narrowing (І-F3-5)", () => {
       "operations.1.object",
     ],
     ["remove", "write-дія", [mark(CLIENT), createOp], "operations.1.action"],
+    // Публікація нічого не видаляє: вона — дієслово запису (Р-D1-11).
+    [
+      "remove",
+      "publish",
+      [mark(CLIENT), { ...del(CLIENT), action: "publish" }],
+      "operations.1.action",
+    ],
     [
       "remove",
       "два об'єкти",
@@ -206,6 +222,18 @@ describe("input narrowing (І-F3-5)", () => {
       expect(f.runs).toEqual([])
     }
   )
+
+  it("write пропускає publish і unpublish", async () => {
+    const f = fake()
+    ok(
+      await f.tools.call(claims, "write", {
+        operations: [
+          { ...del(CLIENT), action: "publish" },
+          { ...del(CLIENT), action: "unpublish" },
+        ],
+      })
+    )
+  })
 
   it("пропускає свої дієслова над одним об'єктом", async () => {
     const f = fake()
@@ -507,6 +535,7 @@ describe("errors (Р-F3-9)", () => {
       object: CLIENT,
       currentVersion: 5,
       path: "ref",
+      pathKind: "attribute" as const,
     }
     const f = fake({ run: () => new CommandFailure(error) })
     const r = failed(

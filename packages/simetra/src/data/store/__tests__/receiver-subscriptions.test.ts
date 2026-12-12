@@ -34,7 +34,7 @@ import {
 } from "./core-support"
 
 /*
- * Підписки приймача (план B5b-3, задача 2; спека П4-B §8.4): які канали
+ * Підписки приймача (спека П4-B §8.4): які канали
  * змін тримає ядро за знімком прав і активними виглядами.
  */
 
@@ -80,12 +80,23 @@ const snapshotOf = (
   scopeSets: scopes.map((scope) => ({ scopeKind: SCOPE_KIND_ID, scope })),
   rights,
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 })
 
 const changes = (object: string, scope: string, kind = SCOPE_KIND_ID) =>
   channelTopic({ kind: "changes", scopeKindId: kind, scope, object })
 const taskChannel = (scope: string) => changes(task.id, scope)
+// Канали прав (П4-B §8.4): скоуп кожного `scopeSets`, глобальний і користувача.
+const rightsChannel = (scope: string, kind = SCOPE_KIND_ID) =>
+  channelTopic({ kind: "rights", scopeKindId: kind, scope })
+const GLOBAL_RIGHTS = rightsChannel(ZERO_UUID, ZERO_UUID)
+const USER_CHANNEL = channelTopic({ kind: "user", userId: USER })
+const rightsOf = (...scopes: string[]) => [
+  ...scopes.map((scope) => rightsChannel(scope)),
+  GLOBAL_RIGHTS,
+  USER_CHANNEL,
+]
 
 const list = (...keys: string[]): ViewSpec => ({
   kind: "keys",
@@ -111,6 +122,10 @@ function harness(
 
 const channelsOf = (t: ReturnType<typeof createFakeSignalTransport>) =>
   [...t.subscribed().keys()].sort()
+// Канали кожного виклику `subscribe` у порядку викликів.
+const calls = (h: { subscribe: { mock: { calls: unknown[][] } } }) =>
+  h.subscribe.mock.calls.map((call) => call[0])
+const sorted = (channels: string[]) => [...channels].sort()
 
 const replaceSnapshot = async (
   h: ReturnType<typeof harness>,
@@ -132,17 +147,19 @@ describe("receiver subscriptions", () => {
     seed(h.fake, 1, 1)
     h.core.view(list(key(1))).subscribe(() => {})
     await settle()
-    expect(channelsOf(h.transport)).toEqual([taskChannel(S)])
+    expect(channelsOf(h.transport)).toEqual(
+      sorted([taskChannel(S), ...rightsOf(S, S2)])
+    )
   })
 
-  it("opens no channel for a container-only right", async () => {
+  it("opens no change channel for a container-only right", async () => {
     const h = harness(
       snapshotOf([S], [read(S, { level: "container", container: S2 })])
     )
     seed(h.fake, 1, 1)
     h.core.view(list(key(1))).subscribe(() => {})
     await settle()
-    expect(h.subscribe).not.toHaveBeenCalled()
+    expect(channelsOf(h.transport)).toEqual(sorted(rightsOf(S)))
   })
 
   it("takes the channel of an unscoped object from ZERO_UUID, and none for an object without a view or a signal", async () => {
@@ -158,18 +175,18 @@ describe("receiver subscriptions", () => {
       .view({ kind: "keys", object: PLAIN, keys: [key(1)] })
       .subscribe(() => {})
     await settle()
-    expect(channelsOf(h.transport)).toEqual([
-      changes(PLAIN_ID, ZERO_UUID, ZERO_UUID),
-    ])
+    expect(channelsOf(h.transport)).toEqual(
+      sorted([changes(PLAIN_ID, ZERO_UUID, ZERO_UUID), ...rightsOf(S)])
+    )
   })
 
-  it("subscribes nothing for an object that takes no change signal", async () => {
+  it("subscribes no change channel for an object that takes no change signal", async () => {
     const quiet = { ...task, signal: false }
     const h = harness(snapshotOf([S]), { objects: [quiet, org, plain] })
     seed(h.fake, 1, 1)
     h.core.view(list(key(1))).subscribe(() => {})
     await settle()
-    expect(h.subscribe).not.toHaveBeenCalled()
+    expect(channelsOf(h.transport)).toEqual(sorted(rightsOf(S)))
   })
 
   it("subscribes nothing before the first snapshot and nothing for a guest", async () => {
@@ -181,6 +198,57 @@ describe("receiver subscriptions", () => {
     expect(h.subscribe).not.toHaveBeenCalled()
   })
 
+  it("holds the rights channels of the snapshot without any view: each scope of scopeSets, the global one and the user's", async () => {
+    // S3 — лише в рядку прав, поза scopeSets: каналу прав він не дає (П4-B §8.4 «Канали прав»).
+    const h = harness(snapshotOf([S, S2], [read(S), read(S3)]))
+    h.core.requestRights()
+    await settle()
+    expect(channelsOf(h.transport)).toEqual(sorted(rightsOf(S, S2)))
+  })
+
+  it("takes the rights channel of a scope from its own scope kind", async () => {
+    const OTHER_KIND = "00000000-0000-4000-8000-0000000000c1"
+    const h = harness({
+      ...snapshotOf([S]),
+      scopeSets: [
+        { scopeKind: SCOPE_KIND_ID, scope: S },
+        { scopeKind: OTHER_KIND, scope: S2 },
+      ],
+    })
+    h.core.requestRights()
+    await settle()
+    expect(channelsOf(h.transport)).toEqual(
+      sorted([
+        rightsChannel(S),
+        rightsChannel(S2, OTHER_KIND),
+        GLOBAL_RIGHTS,
+        USER_CHANNEL,
+      ])
+    )
+  })
+
+  it("hundreds of scopes: one rights channel per scope plus the global and the user's", async () => {
+    const scopes = Array.from(
+      { length: 300 },
+      (_, i) => `00000000-0000-4000-8000-${i.toString(16).padStart(12, "0")}`
+    )
+    const h = harness(snapshotOf(scopes))
+    h.core.requestRights()
+    await settle()
+    expect(channelsOf(h.transport)).toEqual(sorted(rightsOf(...scopes)))
+    expect(h.transport.subscribed().size).toBe(302)
+  })
+
+  it("releases exactly the rights channel of a scope a replacing snapshot drops", async () => {
+    const h = harness(snapshotOf([S, S2]))
+    h.core.requestRights()
+    await settle()
+    const subscribed = h.subscribe.mock.calls.length
+    await replaceSnapshot(h, snapshotOf([S]), V2)
+    expect(channelsOf(h.transport)).toEqual(sorted(rightsOf(S)))
+    expect(h.subscribe).toHaveBeenCalledTimes(subscribed)
+  })
+
   it("adds the scopes of the rows of active views for a scoped publicRead object", async () => {
     const open = { ...task, publicRead: "anon" as const }
     const h = harness(snapshotOf([S], []), { objects: [open, org, plain] })
@@ -190,7 +258,7 @@ describe("receiver subscriptions", () => {
     await settle()
     // Скоуп S3 — не в scopeSets, лише у рядку вигляду.
     expect(channelsOf(h.transport)).toEqual(
-      [taskChannel(S), taskChannel(S3)].sort()
+      sorted([taskChannel(S), taskChannel(S3), ...rightsOf(S)])
     )
   })
 
@@ -199,12 +267,13 @@ describe("receiver subscriptions", () => {
     seed(h.fake, 1, 1)
     h.core.view(list(key(1))).subscribe(() => {})
     await settle()
-    expect(h.subscribe).toHaveBeenCalledTimes(1)
+    expect(calls(h)).toEqual(
+      [...rightsOf(S), taskChannel(S)].map((channel) => [channel])
+    )
     await replaceSnapshot(h, snapshotOf([S, S2]), V2)
-    expect(h.subscribe).toHaveBeenCalledTimes(2)
-    expect(h.subscribe.mock.calls[1]![0]).toEqual([taskChannel(S2)])
+    expect(calls(h).slice(4)).toEqual([[rightsChannel(S2)], [taskChannel(S2)]])
     expect(channelsOf(h.transport)).toEqual(
-      [taskChannel(S), taskChannel(S2)].sort()
+      sorted([taskChannel(S), taskChannel(S2), ...rightsOf(S, S2)])
     )
     // Знімок без змін у каналах — жодної нової підписки.
     await replaceSnapshot(
@@ -212,7 +281,7 @@ describe("receiver subscriptions", () => {
       snapshotOf([S, S2], [read(S), read(S2, { extent: "own" })]),
       V3
     )
-    expect(h.subscribe).toHaveBeenCalledTimes(2)
+    expect(h.subscribe).toHaveBeenCalledTimes(6)
   })
 
   it("unsubscribes exactly the channel a replacing snapshot no longer allows", async () => {
@@ -220,9 +289,13 @@ describe("receiver subscriptions", () => {
     seed(h.fake, 1, 1)
     h.core.view(list(key(1))).subscribe(() => {})
     await settle()
-    expect(channelsOf(h.transport)).toHaveLength(2)
+    expect(channelsOf(h.transport)).toEqual(
+      sorted([taskChannel(S), taskChannel(S2), ...rightsOf(S, S2)])
+    )
     await replaceSnapshot(h, snapshotOf([S]), V2)
-    expect(channelsOf(h.transport)).toEqual([taskChannel(S)])
+    expect(channelsOf(h.transport)).toEqual(
+      sorted([taskChannel(S), ...rightsOf(S)])
+    )
   })
 
   it("adds the channel of an object whose first view appears later, without resubscribing the first", async () => {
@@ -237,14 +310,13 @@ describe("receiver subscriptions", () => {
     h.fake.insert(PLAIN, { ref: key(1) })
     h.core.view(list(key(1))).subscribe(() => {})
     await settle()
-    expect(h.subscribe).toHaveBeenCalledTimes(1)
+    expect(h.subscribe).toHaveBeenCalledTimes(4)
     h.core
       .view({ kind: "keys", object: PLAIN, keys: [key(1)] })
       .subscribe(() => {})
     await settle()
-    expect(h.subscribe).toHaveBeenCalledTimes(2)
-    expect(h.subscribe.mock.calls[1]![0]).toEqual([
-      changes(PLAIN_ID, ZERO_UUID, ZERO_UUID),
+    expect(calls(h).slice(4)).toEqual([
+      [changes(PLAIN_ID, ZERO_UUID, ZERO_UUID)],
     ])
   })
 
@@ -254,18 +326,20 @@ describe("receiver subscriptions", () => {
     seed(h.fake, 1, 2)
     h.core.view(list(key(1))).subscribe(() => {})
     await settle()
-    expect(channelsOf(h.transport)).toEqual([taskChannel(S)])
-    expect(h.subscribe).toHaveBeenCalledTimes(2)
+    expect(channelsOf(h.transport)).toEqual(
+      sorted([taskChannel(S), ...rightsOf(S, S2)])
+    )
+    expect(h.subscribe).toHaveBeenCalledTimes(6)
     // Новий вигляд пересчитує канали, але відхилений канал не повторюється.
     h.core.view(list(key(2))).subscribe(() => {})
     await settle()
-    expect(h.subscribe).toHaveBeenCalledTimes(2)
+    expect(h.subscribe).toHaveBeenCalledTimes(6)
     // Заміна знімка дозволяє повтор; тепер сервер приймає.
     h.transport.refused.clear()
     await replaceSnapshot(h, snapshotOf([S, S2]), V2)
-    expect(h.subscribe).toHaveBeenCalledTimes(3)
+    expect(calls(h).slice(6)).toEqual([[taskChannel(S2)]])
     expect(channelsOf(h.transport)).toEqual(
-      [taskChannel(S), taskChannel(S2)].sort()
+      sorted([taskChannel(S), taskChannel(S2), ...rightsOf(S, S2)])
     )
   })
 
@@ -285,7 +359,7 @@ describe("receiver subscriptions", () => {
     expect(off).toHaveBeenCalledWith([taskChannel(S)])
     h.core.view(list(key(1), key(1))).subscribe(() => {})
     await settle()
-    expect(h.subscribe).toHaveBeenCalledTimes(1)
+    expect(h.subscribe).toHaveBeenCalledTimes(4)
   })
 
   it("has no receiver without the catalog flag: no subscriptions", async () => {
@@ -302,16 +376,16 @@ describe("receiver subscriptions", () => {
     seed(h.fake, 1, 1)
     h.core.view(list(key(1))).subscribe(() => {})
     await settle()
-    expect(h.transport.subscribed().size).toBe(2)
+    expect(h.transport.subscribed().size).toBe(6)
     h.core.close("disposed")
     expect(h.transport.subscribed().size).toBe(0)
     await settle()
-    expect(h.subscribe).toHaveBeenCalledTimes(2)
+    expect(h.subscribe).toHaveBeenCalledTimes(6)
   })
 })
 
 // Відписка — порт транспорту: її виняток іде в журнал і не обриває кроку
-// приймача — `purge` пари (Р12), відпускання каналів і закриття (Codex P1).
+// приймача — `purge` пари (П4-B §8.4 «Відмова авторизації»), відпускання каналів і закриття (Codex P1).
 describe("an Unsubscribe that throws", () => {
   const throwingOff = (h: ReturnType<typeof harness>, bad: string) => {
     h.subscribe.mockRestore()
@@ -349,9 +423,18 @@ describe("an Unsubscribe that throws", () => {
     seed(h.fake, 1, 1)
     h.core.view(list(key(1))).subscribe(() => {})
     await settle()
-    expect(channelsOf(h.transport)).toHaveLength(3)
+    expect(channelsOf(h.transport)).toEqual(
+      sorted([
+        taskChannel(S),
+        taskChannel(S2),
+        taskChannel(S3),
+        ...rightsOf(S, S2, S3),
+      ])
+    )
     await replaceSnapshot(h, snapshotOf([S]), V2)
-    expect(channelsOf(h.transport)).toEqual([taskChannel(S)])
+    expect(channelsOf(h.transport)).toEqual(
+      sorted([taskChannel(S), ...rightsOf(S)])
+    )
     expect(failed(h)).toHaveLength(1)
   })
 
@@ -361,7 +444,7 @@ describe("an Unsubscribe that throws", () => {
     seed(h.fake, 1, 1)
     h.core.view(list(key(1))).subscribe(() => {})
     await settle()
-    expect(h.transport.subscribed().size).toBe(2)
+    expect(h.transport.subscribed().size).toBe(6)
     h.core.close("disposed")
     expect(h.transport.subscribed().size).toBe(0)
     expect(failed(h)).toHaveLength(1)
@@ -493,7 +576,7 @@ describe("the runtime with a rights snapshot over a fake server", () => {
     const { core } = runtimeHandleOf(runtime)
     core.view(list(key(1))).subscribe(() => {})
     await settle()
-    expect(transport.subscribed().size).toBe(1)
+    expect(transport.subscribed().size).toBe(4)
     // Новий вигляд ставить перерахунок підписок; `dispose()` усередині
     // `commit` — того ж ходу, до мікрозадачі перерахунку.
     core.view(plainView).subscribe(() => {})
@@ -503,8 +586,8 @@ describe("the runtime with a rights snapshot over a fake server", () => {
     expect(transport.subscribesAfterClose()).toBe(0)
   })
 
-  it("subscribes the channel of a hydrated view once the reconciliation brings the snapshot", async () => {
-    const { make } = world()
+  it("subscribes the channels of a hydrated view from the rights snapshot of the render (§6.6)", async () => {
+    const { fake, make } = world()
     const server = make()
     runtimeHandleOf(server.runtime)
       .core.view(list(key(1)))
@@ -518,11 +601,20 @@ describe("the runtime with a rights snapshot over a fake server", () => {
       .core.view(list(key(1)))
       .subscribe(() => {})
     await settle()
-    // Знімка прав ще немає: гідрація його не несе, каналів теж.
-    expect(client.transport.subscribed().size).toBe(0)
+    // Знімок рендера приходить із гідратацією: канали — одразу, без читання.
+    expect([...client.transport.subscribed().keys()]).toEqual([
+      ...rightsOf(S),
+      taskChannel(S),
+    ])
+    expect(fake.rightsReads).toEqual([undefined])
     client.runtime.endHydration()
     await settle()
-    expect([...client.transport.subscribed().keys()]).toEqual([taskChannel(S)])
+    // Звірка підтверджує той самий знімок `known`; канали не змінюються.
+    expect(fake.rightsReads).toEqual([undefined, V1])
+    expect([...client.transport.subscribed().keys()]).toEqual([
+      ...rightsOf(S),
+      taskChannel(S),
+    ])
   })
 
   it("closes the transport when building the runtime fails after the factory", () => {
@@ -597,7 +689,7 @@ describe("the runtime with a rights snapshot over a fake server", () => {
     const handle = core.view(list(key(1)))
     handle.subscribe(() => {})
     await settle()
-    expect(transport.subscribed().size).toBe(1)
+    expect(transport.subscribed().size).toBe(4)
     runtime.dispose()
     expect(transport.closed()).toBe(true)
     await settle()

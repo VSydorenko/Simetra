@@ -327,7 +327,8 @@ describe("CustomTable physics round-trip", () => {
     // `simetra.identities`; без неї хеш той самий, що до шару.
     // Далі носії прав отримали денормалізовані копії — нові колонки
     // з `origin.copyOf` та їхні індекси в `item`, `sale` і їхніх ТЧ; без них
-    // хеш той самий, що до копій.
+    // хеш той самий, що до копій. CHECK `user_kind` «Користувачів» розширено
+    // службовими видами (ПМ1) — теж зсуває знімок.
     // Далі кожен проєкт отримав таблицю платформи `simetra.signal_outbox`;
     // без неї хеш той самий.
     // Далі стандартне найменування довідника стало `indexed` — пошуковий
@@ -339,6 +340,33 @@ describe("CustomTable physics round-trip", () => {
     // рядковому полю пошуку довідника й документа (типово — найменуванню).
     // Далі нормалізована колонка стала обмеженим префіксом
     // `left(lower(…), N)`: повне значення не влазило в рядок btree.
+    // Далі довідник `Partner` дістав умовний `publicRead` (kitchen-sink) — і
+    // колонку `published boolean NOT NULL DEFAULT false`, тож хеш змінився.
+    // Далі умовний `publicRead` дістав і `Item` з ТЧ: шапка — колонку
+    // `published`, рядки `item_barcodes` — копії `published` і `deletion_mark`
+    // шапки з індексами копій (Р-D1-9).
+    // Далі додано нумератор `Orders` фікстури (спільний числовий, 12 цифр) і
+    // його споживачів — довідник `Label`, документ `Receipt`: нові таблиці
+    // `label` і `receipt`; числовий код `Item` у 12 цифр став `bigint`
+    // (Р-К1-3), решта знімка та сама.
+    // Далі регістр залишків дістав індекси коду ключа на рухах і обох
+    // похідних таблицях, а виміри-масиви — `CHECK` форми (спека «Регістри»
+    // §5.1); вимір `Json` регістра накопичення став помилкою, тож kitchen-sink
+    // його більше не має.
+    // Далі з таблиць шапки зняли колонку `number_period` і `UNIQUE` номера й
+    // коду (#144: унікальність тримає реєстр номерів) — довідник отримав
+    // пошуковий індекс коду `(…, code, id)`, решта знімка та сама.
+    // Далі документ і ключ ТЧ втратили `DEFAULT gen_random_uuid()`: документ
+    // пише ядро команд з клієнтським id (К2), решта знімка та сама.
+    // Далі `turnovers_month` дістав покривний індекс `(носій, month) INCLUDE
+    // (виміри, ресурси)` (Р-К5a-9).
+    // Далі колонки ключа з typmod у виразах індексів коду приведено до
+    // базового типу (`label::character varying`).
+    // Далі вираз коду ключа — у канонічному (не pretty) друці
+    // `pg_get_indexdef`, як його читає designer: `(label)::character varying`.
+    // Далі шапка документа дістала `UNIQUE (id, posted)`, а рухи реєстратора —
+    // `recorder_posted`, `rec_<мітка>`, відкладений FK і частковий індекс
+    // (К3, Р-К3-12).
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -350,10 +378,14 @@ describe("CustomTable physics round-trip", () => {
             "role_grant",
             "source_role",
             "signal_outbox",
+            "number_counters",
+            "numbers",
             "storage_usage",
             "storage_quota",
             "storage_pending",
             "attachment",
+            // Довідник ролі «мови» фікстури: поза предметом цього дайджесту.
+            "languages",
           ].includes(t.name)
       ),
       enumTypes: physical.enumTypes,
@@ -362,7 +394,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "9fb976a648f58c4f88a1bbac8fa07cd0e422477b259c94459e6ae97b22de3999"
+      "3d17a69b277d41765e586ab6e0e76e8a1678eb7d81f88531ca001ab927b1044b"
     )
   })
 })

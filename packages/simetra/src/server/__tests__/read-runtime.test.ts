@@ -357,6 +357,7 @@ describe("CommandRuntime.read", () => {
       expect(await failureOf(runtime.read(session, query as never))).toEqual({
         code: "command.invalid",
         ...extra,
+        pathKind: "structural",
         ...(extra.path === "object" ? {} : { object }),
       })
       expect(db.calls).toEqual([])
@@ -384,7 +385,12 @@ describe("CommandRuntime.read", () => {
       const object = name === "code" ? RIGHTS : TASK
       expect(
         await failureOf(runtime.read(session, { object, where, limit: 1 }))
-      ).toEqual({ code: "command.invalid", path: "where.value", object })
+      ).toEqual({
+        code: "command.invalid",
+        path: "where.value",
+        pathKind: "structural",
+        object,
+      })
       expect(db.calls).toEqual([])
     }
   )
@@ -497,7 +503,7 @@ describe("CommandRuntime.read", () => {
     expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
   })
 
-  // Р11: без SQLSTATE і без утрати з'єднання — вада, не недоступність.
+  // Спека П4 §6.10: без SQLSTATE і без утрати з'єднання — вада, не недоступність.
   it("destroys the connection on a read error without SQLSTATE, maps it to command.internal and logs it", async () => {
     const raw = new TypeError("driver bug")
     const { db, runtime, log } = await setup((text) =>
@@ -575,6 +581,7 @@ describe("CommandRuntime.read", () => {
       code: "command.invalid",
       reason: "tabular-too-large",
       path: "lines",
+      pathKind: "attribute",
       object: ORGANIZATION,
     })
     expect(db.calls).toEqual([
@@ -775,7 +782,7 @@ describe("CommandRuntime.readParts", () => {
       [...text.matchAll(/set_config\('([^']+)'/g)].map((m) => m[1])
     ).toEqual([
       "request.jwt.claims",
-      // Закріплені налаштування — перелік T0 у його порядку (Р17).
+      // Закріплені налаштування — перелік T0 у його порядку (спека П4 §6.5 крок 2).
       ...PINNED_SESSION_SETTINGS.map((s) => s.name),
       "statement_timeout",
       "transaction_timeout",
@@ -991,7 +998,12 @@ describe("CommandRuntime.readParts", () => {
       epoch: HARNESS_EPOCH,
       items: [
         ok(valueOf(OTHER)),
-        fail({ code: "command.invalid", path: "limit", object: RIGHTS }),
+        fail({
+          code: "command.invalid",
+          path: "limit",
+          pathKind: "structural",
+          object: RIGHTS,
+        }),
         ok(valueOf(R2)),
       ],
     })
@@ -1015,7 +1027,12 @@ describe("CommandRuntime.readParts", () => {
       epoch: HARNESS_EPOCH,
       items: [
         fail(TIMEOUT),
-        fail({ code: "command.invalid", path: "limit", object: RIGHTS }),
+        fail({
+          code: "command.invalid",
+          path: "limit",
+          pathKind: "structural",
+          object: RIGHTS,
+        }),
         fail(ABORTED),
       ],
     })
@@ -1397,6 +1414,7 @@ describe("CommandRuntime: частина rights", () => {
     scopeSets: [{ scopeKind: "org", scope: SCOPE }],
     rights: [rightsRow("a", "read"), rightsRow("b", "read")],
     members: [{ scopeKind: "org", scope: SCOPE, member: U }],
+    heldContainers: [],
     dimensionValues: [{ dimension: SCOPE, values: [U] }],
   }
   const reordered = {
@@ -1404,6 +1422,7 @@ describe("CommandRuntime: частина rights", () => {
     scopeSets: [{ scopeKind: "org", scope: SCOPE }],
     rights: [rightsRow("b", "read"), rightsRow("a", "read")],
     members: [{ scopeKind: "org", scope: SCOPE, member: U }],
+    heldContainers: [],
     dimensionValues: [{ dimension: SCOPE, values: [U] }],
   }
   // Свій відбиток тесту: канонічний JSON збирається вручну, не кодом сервера.
@@ -1424,6 +1443,7 @@ describe("CommandRuntime: частина rights", () => {
             dimensionId: r.dimensionId,
           })),
           members: value.members,
+          heldContainers: value.heldContainers,
           dimensionValues: value.dimensionValues,
         })
       )
@@ -1526,6 +1546,7 @@ describe("CommandRuntime: частина rights", () => {
       scopeSets: [],
       rights: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     }
     const anonymous = { ...session, is_anonymous: true }
@@ -1560,6 +1581,7 @@ describe("CommandRuntime: частина rights", () => {
           scopeSets: [],
           rights: [],
           members: [],
+          heldContainers: [],
           dimensionValues: [],
         },
       },

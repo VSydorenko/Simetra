@@ -182,6 +182,7 @@
               "DateTime",
               "Bytes",
               "Json",
+              "RichText",
               "Ref",
               "PgEnum",
               "Raw"
@@ -223,7 +224,8 @@
                   "PgEnum",
                   "EventSubscription",
                   "RightsSet",
-                  "Role"
+                  "Role",
+                  "Numerator"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -259,7 +261,8 @@
                     "PgEnum",
                     "EventSubscription",
                     "RightsSet",
-                    "Role"
+                    "Role",
+                    "Numerator"
                   ],
                   "description": "Kind of the referenced metadata object."
                 },
@@ -464,7 +467,8 @@
                           "PgEnum",
                           "EventSubscription",
                           "RightsSet",
-                          "Role"
+                          "Role",
+                          "Numerator"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -517,7 +521,8 @@
                           "PgEnum",
                           "EventSubscription",
                           "RightsSet",
-                          "Role"
+                          "Role",
+                          "Numerator"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },

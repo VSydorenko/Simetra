@@ -28,6 +28,14 @@ const SENTINELS = {
   SIMETRA_AGENT_OAUTH_SIGNING_KEY: `sentinel-agent-signing-key-${tag}`,
 }
 
+/**
+ * Ім'я змінної файлового транспорту пошти e2e (`src/server/mail-file.ts`,
+ * спека тестового входу §2, «Скринька пошти»): літерал переживає мініфікацію, тож за ним видно, що транспорт
+ * потрапив у збірку. Літерал, а не імпорт зі шаблону: мутація імені не має
+ * зробити перевірку сліпою.
+ */
+const MAIL_FILE_VARIABLE = "SIMETRA_TEST_MAIL_FILE"
+
 /** Маркери, яких у production-збірці бути не може. */
 const MARKERS = [
   // рядкова стала `dev-user.mjs`: за нею видно, що скрипт потрапив у збірку
@@ -36,6 +44,7 @@ const MARKERS = [
   "simetra/data/testing",
   "countingTransport",
   "__oracle",
+  MAIL_FILE_VARIABLE,
 ]
 
 /**
@@ -81,7 +90,12 @@ async function leaks(dir: string) {
 describe("production build content", () => {
   it("has no sentinel in the client assets and no marker anywhere", async () => {
     const dir = await copyTemplate("clean")
-    await viteBuild(dir, SENTINELS)
+    // Змінна пошти в оточенні збірки: умова `#mail` за змінною, а не за
+    // режимом Vite, протягла б файловий транспорт і сюди
+    await viteBuild(dir, {
+      ...SENTINELS,
+      [MAIL_FILE_VARIABLE]: join(dir, "mail.jsonl"),
+    })
     expect(await leaks(dir)).toEqual({
       publicSentinels: {},
       markers: {},
@@ -172,5 +186,13 @@ console.log(DEV_USER_MARKER)
     expect(Object.values(found.markers).flat()).toContain(
       "simetra-dev-user-script"
     )
+  })
+
+  it("the e2e build carries the mail file transport (positive control)", async () => {
+    // Режим `e2e` без змінної пошти в оточенні: умову вмикає саме режим
+    const dir = await copyTemplate("e2e-mail")
+    await viteBuild(dir, SENTINELS, "e2e")
+    const found = await leaks(dir)
+    expect(Object.values(found.markers).flat()).toContain(MAIL_FILE_VARIABLE)
   })
 })

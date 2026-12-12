@@ -10,6 +10,7 @@
     "test": "vitest run",
     "demo": "node scripts/demo.mts",
     "demo:drop": "node scripts/demo.mts drop",
+    "demo:rights": "node scripts/demo.mts rights",
     "test:build": "vitest run --config vitest.build.config.ts",
     "e2e": "playwright test --config e2e/playwright.config.ts",
     "e2e:gate": "node e2e/playwright-gate.mjs",
@@ -18,6 +19,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "1.65.0",
+    "@simetrajs/designer": "workspace:*",
     "@types/node": "^24.19.2",
     "@types/pg": "^8.23.1",
     "@typescript/native": "npm:typescript@^7.0.2",

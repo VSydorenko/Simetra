@@ -13,6 +13,7 @@ import { FieldView, headerColumns, type FieldColumn } from "../fields"
 import { useMessage } from "../messages"
 import { useNavigation } from "../navigation"
 import { LIST_HEIGHT, ROW_HEIGHT, STATE_CELL_WIDTH } from "./geometry"
+import { viewMarkers } from "../view-markers"
 import { SelectionPanel } from "./selection-panel"
 import { StateCell, displayState } from "./state-cell"
 import { VirtualList } from "./virtual-list"
@@ -220,7 +221,12 @@ export function ListHost(props: ListHostProps): ReactElement {
         })
   return createElement(
     "div",
-    { "data-region": "list", "data-object": object, role: "grid" },
+    {
+      "data-region": "list",
+      "data-object": object,
+      role: "grid",
+      ...viewMarkers(view.status, rows),
+    },
     createElement(SelectionPanel, { view }),
     createElement(
       "div",

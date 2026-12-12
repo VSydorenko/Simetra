@@ -25,7 +25,7 @@ const API = PROVIDER_API_ROLES.supabase
 /** Отримувачі, що мають привілей без жодного явного гранту чи відкликання. */
 const EVERYONE = `PUBLIC, ${API.user}, ${API.anonymous}`
 const COMMAND = PLATFORM_ROLES.command
-/** Те саме для `EXECUTE`: роль команд має його через `PUBLIC` (Р14). */
+/** Те саме для `EXECUTE`: роль команд має його через `PUBLIC` (§5.1). */
 const EVERY_CALLER = `${EVERYONE}, ${COMMAND}`
 /** Типова RPC «читання повз RLS» — у закритій оболонці, тож не борг. */
 const CLOSED = "SECURITY DEFINER SET search_path = ''"
@@ -271,7 +271,7 @@ describe("checkDefinerReads: SECURITY DEFINER functions", () => {
     },
     {
       // Модуль виду не приймає дослівних грантів, а `EXECUTE` недекларованої
-      // функції модуля платформа виводить з порожніми призначеннями (Р11):
+      // функції модуля платформа виводить з порожніми призначеннями (§5.1):
       // ролі API її не виконують, тож перевірки викликача вона не потребує.
       name: "an undeclared function of a closed module",
       sql: { [PROJECT_MODULE]: countTask() },
@@ -282,7 +282,7 @@ describe("checkDefinerReads: SECURITY DEFINER functions", () => {
     expect(brief(result.diagnostics, CODES)).toEqual(expected)
   })
 
-  // Роль команд діє від імені користувача (Р14), але типових привілеїв не
+  // Роль команд діє від імені користувача (§5.1), але типових привілеїв не
   // має: `EXECUTE` вона дістає лише через `PUBLIC` чи явний грант.
   it("refuses an undeclared function granted to the command role", async () => {
     const result = await compiled({
@@ -385,7 +385,7 @@ describe("checkDefinerReads: SECURITY DEFINER functions", () => {
   })
 })
 
-// Ціль гранту — ключ за правилом ідентичності (`quoteIdent`, #297): грант на
+// Ціль гранту — ключ за правилом ідентичності (`quoteIdent`, спека П2 §3): грант на
 // об'єкт з ім'ям у верхньому регістрі має збігтися з одиницею, інакше
 // відкликання й повторний грант лишились би непоміченими.
 describe("checkDefinerReads: quoted names", () => {
@@ -568,7 +568,7 @@ describe("checkDefinerReads: declared functions", () => {
   })
 
   // Складову агрегату Postgres виконує від власника агрегату, тож декларація
-  // складової його `EXECUTE` не обмежує (#275).
+  // складової його `EXECUTE` не обмежує (спека прав §5.3, одиниці-вирази).
   it("refuses an aggregate over a declared definer state function", async () => {
     const result = await compiled({
       [RPC_FILE]:

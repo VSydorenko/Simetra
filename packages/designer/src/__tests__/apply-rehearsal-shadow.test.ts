@@ -46,7 +46,7 @@ vi.mock("simetra/schema", async (importOriginal) => {
   }
   return {
     ...actual,
-    checkPlatformRoles: () => Promise.resolve({}),
+    checkRoles: () => Promise.resolve({}),
     checkOwnerAttributes: () => Promise.resolve(undefined),
     readShadowEnvironment: () => Promise.resolve({ ok: true, statements: [] }),
     executePlan: () => Promise.resolve(committed),

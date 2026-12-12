@@ -28,14 +28,13 @@ pnpm build:packages && pnpm test:packaging
 `compile`, `fix` (шлях `$schema` у `node_modules/simetra/schemas/`), MCP,
 `simetra init` (лінки скілів, `init --check`, повторний запуск без змін,
 вміст скіла крізь лінк після оновлення пакета, запуск MCP-сервера з
-згенерованого конфігу, споживач на pnpm), publint і arethetypeswrong. Той самий гейт іде job `packaging` у CI і кроком
-перед публікацією.
+згенерованого конфігу, споживач на pnpm), publint і arethetypeswrong. Той самий гейт іде job `packaging` у CI і в job `package` воркфлоу публікації.
 
 ## Як випустити версію
 
 1. Підняти версію **в усіх** не-`private` маніфестах `packages/*` до одного
    числа (`X.Y.Z` або пререліз `X.Y.Z-rc.N`) і `PLATFORM_VERSION` у
-   `packages/simetra/src/schema/apply/version.ts` (рівність тримає тест)
+   `packages/simetra/src/model/runtime/platform-version.ts` (рівність тримає тест)
    окремим комітом `chore(release): vX.Y.Z`. Версія платформи входить у стан
    застосування й артефакт плану: `apply` відмовляє файлу плану, зробленому
    іншою версією, тож незастосовані плани після релізу будуються заново.
@@ -45,6 +44,14 @@ pnpm build:packages && pnpm test:packaging
    пакети, проганяє гейт пакування, публікує версії, яких ще немає в реєстрі
    (`scripts/release/publish.mts`), і ставить тег `vX.Y.Z`.
 
+Воркфлоу складається з двох job-ів, бо код залежностей, збірки й тестів не має
+виконуватись у процесі, що може отримати OIDC-токен публікації. Job `package`
+(без `id-token`) збирає, пакує tarball-и один раз (`publish.mts --pack`), ганяє
+на них гейт пакування (`SIMETRA_PACKED_DIR`) і віддає артефакт та sha256 виходом
+job-а. Job `publish` (з `id-token`) не ставить залежностей: завантажує
+артефакт, звіряє набір файлів і хеші (`verify-packed.mts`) і публікує ті самі
+байти (`publish.mts --from`, `npm publish --ignore-scripts`).
+
 Воркфлоу публікує лише з `main`: ручний запуск з іншої гілки пропускає job,
 бо trusted publisher прив'язаний до файлу воркфлоу, а не до гілки. Пререліз
 іде під dist-tag `next`, решта — `latest`. Merge без підняття версії
@@ -52,6 +59,49 @@ pnpm build:packages && pnpm test:packaging
 опубліковане пропускається, наявний тег лишається.
 
 `node scripts/release/publish.mts --dry-run` показує, що поїде, без публікації.
+
+## Пререліз з `main` під `next`
+
+Споживач, якому потрібна зміна до релізу, ставить `simetra@next` і
+`@simetrajs/designer@next`: обидва пакети однієї версії `<база>-next.<N>`,
+а `@simetrajs/designer` залежить від `simetra` рівно цієї версії.
+
+Пререліз іде сам: після успішного CI на push у `main` воркфлоу
+`publish-packages.yml` запускається тригером `workflow_run` і публікує
+`<база>-next.<N>`, коли від коміту останнього пререлізу змінились файли пакетів
+`simetra` чи `@simetrajs/designer`, що йдуть у tarball (без тестів і документів;
+правило — `changesPackage` у `scripts/release/prerelease.mts`). Зміна лише
+документації чи інших пакетів нової версії не дає: у журналі запуску рядок
+`prerelease: skip — …`. Коміт останнього пререлізу воркфлоу бере з поля
+`gitHead` версії під `next`; якщо поля немає чи коміту нема в історії,
+публікує. Якщо `main` пішов далі, поки йшов CI (його коміт уже не HEAD), прогін
+пропускається: job `gate` порівнює перевірений коміт із HEAD `main` до будь-якого
+checkout і пише `prerelease: skip — main moved`; пререліз опублікує прогін, який
+запустить CI новішого коміту. Інакше визначення воркфлоу з HEAD `main` йшло б над
+деревом старого коміту без своїх скриптів. Коли в `main` стабільна версія, якої ще немає в реєстрі, пререліз
+пропускається: її публікує стабільний шлях.
+
+Ручний запуск того самого воркфлоу (Actions → «Publish packages» → Run
+workflow на `main`, `prerelease` увімкнено) лишається для повтору після
+падіння; його не стримує перевірка змін. Власник вручну публікує лише
+стабільні версії. Поле `base` (`X.Y.Z`) за замовчуванням — наступна мінорна
+після версії маніфестів. Воркфлоу:
+
+1. `scripts/release/prepare-prerelease.mts` бере найбільший `<база>-next.<N>`
+   серед опублікованих версій обох пакетів, ставить `N+1` у маніфести,
+   `PLATFORM_VERSION` і `gitHead` (коміт збірки) лише в робочому дереві раннера
+   (коміту немає);
+2. збирає пакети, проганяє гейт пакування, публікує з dist-tag `next`;
+3. тег `vX.Y.Z` не ставить: тег означає стабільний реліз.
+
+Публікація йде тим самим файлом воркфлоу, бо trusted publisher прив'язаний до
+нього. Повтор після падіння бере новий номер `N`, бо рахує його заново над
+реєстром; наполовину опублікований номер лишається в реєстрі сиротою, а
+обидва пакети нового запуску мають одну версію.
+
+Перевірка: `npm view simetra dist-tags` показує `next`; у чистому проєкті
+`npm i simetra@next @simetrajs/designer@next` ставить пару однієї версії без
+`overrides`.
 
 ## Авторизація: Trusted Publishing
 
@@ -70,7 +120,8 @@ Provenance звіряє `repository.url` маніфесту з репо ворк
 1. `npm login` (з 2FA), `npm whoami`; акаунт — член організації `simetrajs` з
    правом публікації.
 2. На релізному коміті: `pnpm install --frozen-lockfile && pnpm build:packages
-   && pnpm test:packaging && node scripts/release/publish.mts`. npm просить
+   && pnpm test:packaging && node scripts/release/publish.mts`. Гейт пакування
+   потребує запущеного стека postgres (`pnpm db:pg:start`). npm просить
    2FA для кожного пакета; опубліковане раніше пропускається.
 3. npmjs.com → пакет → Settings → Trusted Publisher → GitHub Actions:
    власник і репо з `repository.url`, workflow `publish-packages.yml`,

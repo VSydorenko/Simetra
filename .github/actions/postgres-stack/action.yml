@@ -1,0 +1,54 @@
+name: Postgres stack
+description: >-
+  Builds the image of the postgres stack with the GitHub Actions layer cache and
+  starts the stack (`pnpm db:pg:start --no-build`) with retries. Needs the
+  checkout and `pnpm install` before it.
+
+inputs:
+  cache-to:
+    description: >-
+      `cache-to` of the image build; empty reads the cache without writing it
+    required: false
+    default: type=gha,mode=max
+
+runs:
+  using: composite
+  steps:
+    # Тег образу береться з compose-файла, а не дублюється тут; хеш файлів
+    # стека стає міткою образу: без неї мітка `simetra.stack-files-hash`
+    # порожня, і другий `db:pg:start` відмовить
+    - name: Stack image inputs
+      id: image
+      shell: bash
+      run: |
+        echo "tag=$(grep -oE 'simetra-pg/postgres:[^ ]+' docker/postgres-stack/compose.yaml | head -1)" >> "$GITHUB_OUTPUT"
+        echo "files-hash=$(node scripts/db-stack.mjs files-hash postgres)" >> "$GITHUB_OUTPUT"
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    # Образ збирається тут, з кешем шарів: `compose up --build` має власний
+    # builder і кешу GitHub Actions не бачить. Старт нижче йде з `--no-build`
+    - name: Build postgres image
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: docker/postgres-stack
+        load: true
+        push: false
+        tags: ${{ steps.image.outputs.tag }}
+        cache-from: type=gha
+        cache-to: ${{ inputs.cache-to }}
+        build-args: |
+          SIMETRA_STACK_FILES_HASH=${{ steps.image.outputs.files-hash }}
+    # Повтор старту: невдалий старт лишає контейнери й том напівствореного
+    # стека; `--volumes` прибирає їх між спробами. Свіжий раннер даних не
+    # має, тож нічого не губимо. Не більше двох повторів, щоб справжня
+    # поломка падала швидко
+    - name: Start postgres stack
+      shell: bash
+      run: |
+        for attempt in 1 2 3; do
+          if pnpm db:pg:start --no-build; then exit 0; fi
+          if [ "$attempt" -eq 3 ]; then break; fi
+          echo "::warning::postgres stack start failed (attempt $attempt), cleaning up and retrying"
+          node scripts/db-stack.mjs stop postgres --volumes || true
+          sleep $((attempt * 30))
+        done
+        exit 1

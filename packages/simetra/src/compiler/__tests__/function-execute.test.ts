@@ -25,6 +25,7 @@ import {
   acceptDebt,
   attribute,
   catalog,
+  isRichTextEmptinessUnit,
   metaFiles,
   project,
   uuid,
@@ -673,7 +674,7 @@ describe("sql.generated-grant on declared, dimension and module functions", () =
 
 describe("EXECUTE of functions with quoted identifier parts", () => {
   // Підпис гранту — ключ ідентичності, де кожна частина імені за `quoteIdent`
-  // (#297): межа лапкованого ідентифікатора, регістр і `.`, `,`, `"` у ньому
+  // (спека П2 §3): межа лапкованого ідентифікатора, регістр і `.`, `,`, `"` у ньому
   // доходять до `REVOKE`/`GRANT` як є, тож грант влучає рівно в цю функцію.
   /** Гранти задекларованої `fn` з файлу `file` на профілі `postgres`. */
   const declaredGrants = (
@@ -830,7 +831,7 @@ describe("EXECUTE of functions with quoted identifier parts", () => {
 describe("sql.generated-grant and a foreign function with the same unquoted text", () => {
   // Дослівний грант на чужу функцію, текст якої без лапок збігається з
   // підписом задекларованої, — не грант платформи: його не названо
-  // `sql.generated-grant`, і `fix` його не вирізає (#297).
+  // `sql.generated-grant`, і `fix` його не вирізає (спека П2 §3).
   it.each([
     {
       part: "the case of the name",
@@ -971,7 +972,7 @@ describe("sql.function-argument-type-reference", () => {
   })
 })
 
-describe("EXECUTE of a policy function (І3)", () => {
+describe("EXECUTE of a policy function", () => {
   // Призначення — ролі `TO` політик-викликачів `SELECT`/`ALL` з викликом у
   // `USING`, що мають `SELECT` на T; решта ролей API відкликається.
   const policyGrants = async (sql: string, debt: readonly string[]) => {
@@ -1041,9 +1042,13 @@ describe("EXECUTE of a policy function (І3)", () => {
         d.params?.reason,
       ])
     ).toEqual([["sql.policy-helper-correlated", "public", "f", "policyRoles"]])
+    // Гранти функції порожності `RichText` є в кожному проєкті
+    // (platform-layer.test.ts) — не предмет тесту.
     expect(
       result
-        .model!.sqlUnits.filter((u) => /^GRANT EXECUTE\b/.test(u.sql))
+        .model!.sqlUnits.filter(
+          (u) => /^GRANT EXECUTE\b/.test(u.sql) && !isRichTextEmptinessUnit(u)
+        )
         .map((u) => u.sql)
     ).toEqual([])
   })

@@ -37,6 +37,19 @@ const TARGET_ID = "44444444-4444-4444-8444-444444444444"
 const UNKNOWN_ID = "00000000-0000-4000-8000-000000000999"
 const TASK = { kind: "Catalog", name: "Task" } as const
 
+// Вид шляху відмови мапінгу: контейнери — структурні, `expectedValues.<ім'я>`
+// й `creatorMember.<ім'я>` — свої, решта — реквізити й ТЧ об'єкта.
+const kindOf = (path: string) =>
+  ["values", "expectedValues", "creatorMember", "tabularSections"].includes(
+    path
+  )
+    ? "structural"
+    : path.startsWith("expectedValues.")
+      ? "expectedValues"
+      : path.startsWith("creatorMember.")
+        ? "creatorMember"
+        : "attribute"
+
 const base = catalogEntry()
 // Колонки відмінні від імен (`title_col`, `qty_col`), `BigInt` — для значень,
 // які мапінг передає як є: тест бачить і переклад імені, і переклад значення.
@@ -190,6 +203,11 @@ describe("operationToWire / operationFromWire", () => {
       { action: "delete", object: TASK, id: ID, expectedVersion: 2 },
       { action: "delete", object: OBJECT_ID, id: ID, expectedVersion: 2 },
     ],
+    [
+      "issueInvitation",
+      { action: "issueInvitation", object: TASK, id: ID },
+      { action: "issueInvitation", object: OBJECT_ID, id: ID },
+    ],
   ])("maps %s both ways", (_, logical, wire) => {
     expect(operationToWire(index, logical)).toEqual({ ok: true, value: wire })
     expect(operationFromWire(index, wire)).toEqual({ ok: true, value: logical })
@@ -304,7 +322,7 @@ describe("operationToWire / operationFromWire", () => {
     (_, wire, path) => {
       expect(operationFromWire(index, wire)).toEqual({
         ok: false,
-        invalid: { code: "command.invalid", path },
+        invalid: { code: "command.invalid", path, pathKind: kindOf(path) },
       })
     }
   )
@@ -327,7 +345,7 @@ describe("operationToWire / operationFromWire", () => {
   ])("operationToWire: %s is invalid at the logical path", (_, op, path) => {
     expect(operationToWire(index, op)).toEqual({
       ok: false,
-      invalid: { code: "command.invalid", path },
+      invalid: { code: "command.invalid", path, pathKind: kindOf(path) },
     })
   })
 
@@ -495,7 +513,10 @@ describe("expectedValues refusals", () => {
           values,
           expectedValues,
         })
-      ).toEqual({ ok: false, invalid: { code: "command.invalid", path } })
+      ).toEqual({
+        ok: false,
+        invalid: { code: "command.invalid", path, pathKind: kindOf(path) },
+      })
     }
   )
 
@@ -528,7 +549,10 @@ describe("expectedValues refusals", () => {
           values,
           expectedValues,
         })
-      ).toEqual({ ok: false, invalid: { code: "command.invalid", path } })
+      ).toEqual({
+        ok: false,
+        invalid: { code: "command.invalid", path, pathKind: kindOf(path) },
+      })
     }
   )
 })
@@ -541,6 +565,7 @@ describe("errorToWire / errorFromWire", () => {
       object: TASK,
       operation: "update",
       path: "lines.qty",
+      pathKind: "attribute",
       attributes: ["title", "subject", "lines.qty"],
     }
     const wire = errorToWire(index, logical)
@@ -550,19 +575,113 @@ describe("errorToWire / errorFromWire", () => {
       object: OBJECT_ID,
       operation: "update",
       path: `${SECTION_ID}.qty_col`,
+      pathKind: "attribute",
       attributes: ["title_col", "subject_id", `${SECTION_ID}.qty_col`],
     })
     expect(errorFromWire(index, wire)).toEqual(logical)
+  })
+
+  it("drops the in-process shortage of a rejection from the wire form", () => {
+    const logical: CommandError = {
+      code: "command.rejected",
+      reason: "not-enough-stock",
+      object: TASK,
+      shortage: {
+        register: { kind: "AccumulationRegister", name: "Stock" },
+        resource: "quantity",
+        key: { item: "ABCDEF00-0000-4000-8000-00000000A1B2" },
+      },
+    }
+    const wire = errorToWire(index, logical)
+    expect(wire).toEqual({
+      code: "command.rejected",
+      reason: "not-enough-stock",
+      object: OBJECT_ID,
+    })
+    expect(wire).not.toHaveProperty("shortage")
+  })
+
+  // Відмова старту не має рантайму й дротом не йде: місце
+  // несумісності лишається в процесі, схема передачі не росте.
+  it("drops the in-process section and id of a model mismatch from the wire form", () => {
+    const wire = errorToWire(index, {
+      code: "command.model-mismatch",
+      reason: "incompatible",
+      section: "objects",
+      id: OBJECT_ID,
+      hashes: { catalog: "a", applied: "b" },
+    })
+    expect(wire).toEqual({
+      code: "command.model-mismatch",
+      reason: "incompatible",
+      hashes: { catalog: "a", applied: "b" },
+    })
   })
 
   it("keeps the path and the attributes of an error without an object", () => {
     const bare = {
       code: "command.invalid" as const,
       path: "lines.qty",
+      pathKind: "attribute" as const,
       attributes: ["title"],
     }
     expect(errorToWire(index, bare)).toEqual(bare)
     expect(errorFromWire(index, bare)).toEqual(bare)
+  })
+})
+
+// Реквізит названий як голова конверта: структурний шлях тієї самої назви не
+// мапиться, а шлях реквізиту мапиться (#349).
+describe("errorFromWire: a path of the same name as a column", () => {
+  const ODD_ID = "00000000-0000-4000-8000-000000000301"
+  const odd = catalogEntry({
+    id: ODD_ID,
+    name: "Odd",
+    attributes: [catalogEntryAttribute({ name: "action", column: "act_col" })],
+    tabularSections: [],
+  })
+  const own = catalogIndex([odd])
+  const ODD = { kind: "Catalog", name: "Odd" } as const
+
+  it("keeps a structural path unchanged both ways", () => {
+    const logical: CommandError = {
+      code: "command.invalid",
+      object: ODD,
+      path: "action",
+      pathKind: "structural",
+    }
+    const wire = errorToWire(own, logical)
+    expect(wire).toEqual({ ...logical, object: ODD_ID })
+    expect(errorFromWire(own, wire)).toEqual(logical)
+  })
+
+  it("maps an attribute path of the same name", () => {
+    const logical: CommandError = {
+      code: "command.invalid",
+      object: ODD,
+      path: "action",
+      pathKind: "attribute",
+    }
+    const wire = errorToWire(own, logical)
+    expect(wire).toEqual({
+      code: "command.invalid",
+      object: ODD_ID,
+      path: "act_col",
+      pathKind: "attribute",
+    })
+    expect(errorFromWire(own, wire)).toEqual(logical)
+  })
+
+  it("maps attributes as attribute paths whatever the path kind", () => {
+    const wire = errorToWire(own, {
+      code: "command.constraint",
+      kind: "unique",
+      object: ODD,
+      path: "action",
+      pathKind: "structural",
+      attributes: ["action"],
+    })
+    expect(wire).toMatchObject({ path: "action", attributes: ["act_col"] })
   })
 })
 
@@ -972,7 +1091,7 @@ describe("readQueryToWire / readQueryFromWire", () => {
     (_, wire, path) => {
       expect(readQueryFromWire(readIndex, wire)).toEqual({
         ok: false,
-        invalid: { code: "command.invalid", path },
+        invalid: { code: "command.invalid", path, pathKind: "structural" },
       })
     }
   )
@@ -1016,7 +1135,10 @@ describe("readQueryToWire / readQueryFromWire", () => {
   ])("readQueryToWire: %s is invalid at the logical path", (_, where, path) => {
     expect(
       readQueryToWire(readIndex, { object: TASK, where, limit: 1 } as ReadQuery)
-    ).toEqual({ ok: false, invalid: { code: "command.invalid", path } })
+    ).toEqual({
+      ok: false,
+      invalid: { code: "command.invalid", path, pathKind: "structural" },
+    })
   })
 })
 

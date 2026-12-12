@@ -126,7 +126,7 @@ describe("fromPgPool error listener", () => {
   )
 })
 
-// Р11: без SQLSTATE обрив знає лише порт — за подією клієнта до відмови
+// Спека П4 §6.5 «Утрата з'єднання»: без SQLSTATE обрив знає лише порт — за подією клієнта до відмови
 // запиту чи за відмовою `pool.connect()`; інакше це вада драйвера чи T3.
 describe("fromPgPool connection loss without SQLSTATE", () => {
   const terminated = () => new Error("Connection terminated unexpectedly")

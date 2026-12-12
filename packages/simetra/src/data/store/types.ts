@@ -95,8 +95,8 @@ export type MutationResult =
     }
   /**
    * A refusal: of the server or the transport (`CommandError`), or of the
-   * write state before the transport — `DataError` `data.mutation-pending`,
-   * `data.journal-full` (P4-B spec §7.1).
+   * write state before the transport — `DataError` `data.journal-full`
+   * (P4-B spec §7.1).
    */
   | { readonly ok: false; readonly error: CommandError | DataError }
 
@@ -132,6 +132,37 @@ export interface RowMutation {
   /** Drops the mutation: the row shows the confirmed values again. */
   readonly cancel?: () => void
   /** Drops an `unknown` mutation from the row. */
+  readonly dismiss?: () => void
+}
+
+/**
+ * The state of one mutation for a host (P4-B spec §6.5 «Стан мутації для
+ * хоста»), read only from the journal of its core:
+ *
+ * - `queued` — waits for the key queue; `pending` — its attempt is under
+ *   way, or it waits for the results of the queued mutations it repeats;
+ * - `failed`, `conflict`, `unknown` — a refusal held in the journal, with the
+ *   actions of its state (as {@link RowMutation}), whether or not the row
+ *   shows it;
+ * - `failed` with `dismiss` only — a refusal outside the journal: refused
+ *   before it (a closed runtime, `data.journal-full`), or erased before its
+ *   start or its `run` (`data.mutation-erased`);
+ * - `settled` with `result` — terminal: a success, or a refusal the user
+ *   acted on (`cancel`, `dismiss`, `retry`, «Перезаписати»).
+ */
+export interface MutationStatus {
+  /** The {@link Mutation.id} the status is of. */
+  readonly id: string
+  readonly state: MutationState | "queued" | "settled"
+  /** The refusal of `failed`, `conflict` and `unknown`. */
+  readonly error?: CommandError | DataError
+  /** What the mutation settled with; only in `settled`. */
+  readonly result?: MutationResult
+  /** A new attempt with the same fields and base (a new mutation). */
+  readonly retry?: () => Mutation | undefined
+  /** Drops the mutation from the journal: the row shows the confirmed values. */
+  readonly cancel?: () => void
+  /** Drops the shown refusal: `unknown` in the journal, any refusal outside it. */
   readonly dismiss?: () => void
 }
 
@@ -368,6 +399,15 @@ export interface CoreSnapshot {
   readonly objects: Readonly<Record<ObjectName, ObjectSnapshot>>
   readonly sections: Readonly<Record<ObjectName, readonly SectionSnapshot[]>>
   readonly subsets: readonly SubsetSnapshot[]
+  /**
+   * The rights snapshot the server rendered with (P4-B spec §6.6, §9.2), so
+   * `useCan` answers the same in the HTML and the first client frame. Only
+   * the user's own facts; absent when the server held none.
+   */
+  readonly rights?: {
+    readonly rightsVersion: string
+    readonly snapshot: RightsSnapshot
+  }
 }
 
 /** A generation token: async branches write only while it is valid. */
@@ -379,6 +419,13 @@ export interface GenerationToken {
 export interface CoreLimits {
   readonly seenMax: number
   readonly tombstonesMax: number
+  /**
+   * The journal limit (P4-B spec §6.2): it counts mutations, a key queue
+   * included; a new mutation over it is `data.journal-full`. A knob of the
+   * core for the model test, which needs a small journal; hosts keep the
+   * default.
+   */
+  readonly journalMax: number
   readonly horizonBuckets: number
   readonly viewsMax: number
   readonly readParallel: number
@@ -408,9 +455,14 @@ export interface CoreLimits {
   readonly resumeMinIntervalMs: number
 }
 
-export const DEFAULT_CORE_LIMITS: CoreLimits = {
+/** The default journal limit (P4-B spec §6.2). */
+export const JOURNAL_MAX = 500
+
+/** Default limits of the core; frozen, override per store through options. */
+export const DEFAULT_CORE_LIMITS: CoreLimits = Object.freeze({
   seenMax: 10_000,
   tombstonesMax: 10_000,
+  journalMax: JOURNAL_MAX,
   horizonBuckets: 65_536,
   viewsMax: 200,
   readParallel: 4,
@@ -422,7 +474,7 @@ export const DEFAULT_CORE_LIMITS: CoreLimits = {
   preloadTtlMs: 5_000,
   revalidateIntervalMs: 60_000,
   resumeMinIntervalMs: 15_000,
-}
+})
 
 /** Diagnostic events of the core. */
 export type CoreLogEntry =
@@ -509,13 +561,42 @@ export interface Writer {
    * owner is not returned unless its `epoch` differs from the session's
    * (nothing to write — the answer row stands), nor is a row older than the
    * stored one (the store holds a newer confirmed version).
+   *
+   * `created` — the rows of an own `create` (P4-B spec §7.1): a key without
+   * an entry is inserted by the same judgement with `readEpoch` the start of
+   * the attempt, so a pair purged or denied by the rights after the start —
+   * also a tombstone evicted since (the horizon) or a `hide` of the key —
+   * keeps the row out of the store and every view, and so does another
+   * epoch; such a key is returned and nothing re-reads it. An inserted row
+   * becomes, once and first, part of every live `full` and `window` view of
+   * the object whose local filter accepts it, and those views own it (§6.5
+   * stability rule, invariant 19); with no accepting view it is not kept.
    */
   writeBack(
     object: ObjectName,
     rows: readonly ServerRow[],
     epoch: string,
-    readEpoch: number
+    readEpoch: number,
+    options?: { readonly created?: boolean }
   ): readonly Key[]
+  /**
+   * Judges the row the last own settle of the key confirmed (`values`; not
+   * whatever the store holds by then) by the filter of every live
+   * `full`/`window` view that holds the key (§6.5), once, when the key
+   * queue of the journal empties and no refusal is left unresolved, in the
+   * `commit` where that happens: a view
+   * whose filter refuses the row drops it without a re-read; one that still
+   * accepts it but whose sort field differs from `before` (the values before
+   * the first own write of the queue run) keeps it in place and gets
+   * `needsRefresh`. Foreign and system changes never come here — they go
+   * through `apply`.
+   */
+  judgeOwn(
+    object: ObjectName,
+    key: Key,
+    values: Values,
+    before: Values | undefined
+  ): void
   /**
    * Hides the values of the keys (rights, the eviction horizon): the only
    * entry point of rights narrowing. The values return only
@@ -566,3 +647,16 @@ export interface Writer {
     spec?: ViewSpec
   ): void
 }
+
+/** Why a row may not be edited now; the closed list of P4-B spec §6.4. */
+export type WritableReason =
+  | "removed"
+  | "hidden"
+  | "stale-row"
+  | "stale-field"
+  | "needs-refresh"
+  | "stale-client"
+  | "section-incomplete"
+
+/** The answer of `CoreSession.writable`: `"ok"` or the first reason. */
+export type WritableAnswer = "ok" | WritableReason

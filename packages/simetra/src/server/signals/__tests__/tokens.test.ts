@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { createChannelGrant, type ChannelGrant } from "../grant"
 import {
+  SIGNAL_TOKEN_TTLS,
   createCentrifugoTokens,
   signingKeyProblem,
   type PrivateJwk,
@@ -76,6 +77,7 @@ describe("createCentrifugoTokens", () => {
   it("the public entry exposes no grant constructor", async () => {
     expect(Object.keys(await import("simetra/server/signals")).sort()).toEqual([
       "SIGNALS_JWKS_PATH",
+      "SIGNAL_TOKEN_TTLS",
       "SignalTokenError",
       "createCentrifugoTokens",
       "signingKeyProblem",
@@ -355,5 +357,11 @@ describe("signingKeyProblem", () => {
     expect(signingKeyProblem([keyOf(ago(500), ago(10))], NOW)).toBe(
       "signals.no-signing-key"
     )
+  })
+})
+
+describe("SIGNAL_TOKEN_TTLS", () => {
+  it("is frozen: the public bounds cannot be rewritten", () => {
+    expect(Object.isFrozen(SIGNAL_TOKEN_TTLS)).toBe(true)
   })
 })

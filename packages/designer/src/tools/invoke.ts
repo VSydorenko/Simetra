@@ -193,6 +193,9 @@ export async function invoke<D>(
           dir: o.dir,
           root,
           ...(tool.database === "none" ? {} : { database: o.database }),
+          ...(tool.database === "none" || o.env === undefined
+            ? {}
+            : { env: o.env }),
           ...(tool.data === "none" ? {} : { data: o.data }),
           ...(tool.data === "write"
             ? { allowRightsWrite: o.allowRightsWrite === true }

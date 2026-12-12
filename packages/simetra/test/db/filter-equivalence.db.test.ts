@@ -42,6 +42,7 @@ import { testProvider } from "./profile"
 
 const catalog = runtimeCatalogSchema.parse({
   format: 1,
+  platformVersion: "0.0.0-test",
   snapshotHash: "filter-equivalence",
   provider: testProvider(),
   objects: [filterObject],
@@ -52,9 +53,9 @@ const collator = filterCollator()
 
 type Outcome = { keys: string[] } | { error: object }
 
-const errorOf = ({ code, path, reason }: CommandError) => ({
+const errorOf = ({ code, path, pathKind, reason }: CommandError) => ({
   code,
-  ...(path === undefined ? {} : { path }),
+  ...(path === undefined ? {} : { path, pathKind }),
   ...(reason === undefined ? {} : { reason }),
 })
 

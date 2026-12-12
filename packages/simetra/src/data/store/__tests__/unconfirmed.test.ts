@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { coreInternals } from "../core"
+import { derivedInputChanged } from "../sync/target-state"
 import { DEFAULT_CORE_LIMITS, type Key, type ViewSpec } from "../types"
 import {
   TASK,
@@ -145,7 +146,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     expect(h.fake.log.filter(isPage)).toHaveLength(2)
   })
 
-  // Прихована вкладка — гілка невидимого вигляду (§8.4, п. 7; §12, Р8):
+  // Прихована вкладка — гілка невидимого вигляду (П4-B §8.4, п. 7; §12):
   // повтору П15 на ній немає, вигляд показує `needsRefresh`, а `resume()`
   // читає його рівно раз.
   it("window, visible on a hidden tab: no repeat while hidden, one read on resume()", async () => {
@@ -242,7 +243,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
   })
 
   // Сторінка, відхилена на прихованій вкладці, — та сама гілка невидимого
-  // (§8.4, п. 7; §12, Р8): повтору на ній немає, `resume()` читає раз.
+  // (П4-B §8.4, п. 7; §12): повтору на ній немає, `resume()` читає раз.
   it("window page of loadAfter rejected on a hidden tab: no repeat while hidden, one read on resume()", async () => {
     const h = setup({ limits: { windowPage: 2 } })
     seed(h.fake, 1, 5)
@@ -270,6 +271,39 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
     expect(handle.getSnapshot().needsRefresh).toBe(false)
   })
 
+  // Позначку сторінки на прихованій вкладці знято в тому самому `commit`, що
+  // пише відповідь, — до сповіщення: підписник, що в ньому просить наступну
+  // сторінку, її дістає. Перевірку вкладки в точці осідання береже саме ця
+  // мить, а не читання (повтор P3 відкладає шлюз; рішення архітекторки 25.11).
+  it("window page rejected on a hidden tab: its mark is released before the notification, a next page asked there goes out", async () => {
+    const h = setup({ limits: { windowPage: 2 } })
+    seed(h.fake, 1, 7)
+    const spec: ViewSpec = { kind: "window", object: TASK }
+    const handle = h.core.view(spec)
+    watch(handle)
+    await settle()
+    const bury = await divergence(h, key(3))
+    h.fake.hold = isPage
+    handle.loadAfter()
+    await settle()
+    const page = h.fake.take(isPage)
+    await bury()
+    h.core.suspend()
+    let asked = false
+    const stop = handle.subscribe(() => {
+      if (asked) return
+      asked = true
+      handle.loadAfter()
+    })
+    const sent = h.fake.requests.length
+    page.answer()
+    await drain(h)
+    stop()
+    expect(asked).toBe(true)
+    // Наступна сторінка з підписника пішла (P1 на прихованій вкладці допущено).
+    expect(h.fake.requests.length).toBe(sent + 1)
+  })
+
   // Дві сторінки в польоті, відхилені без руху епохи між відповідями,
   // дають ту саму вимогу: повтор іде за фактом відхилення кожної відповіді,
   // а не за зміною значення вимоги.
@@ -291,7 +325,7 @@ describe("a view answer rejected by a newer key tombstone (П15)", () => {
       (sub) => sub.form.spec.kind === "window"
     )!
     s.window = { ...s.window!, atStart: false }
-    s.dirty = true
+    s.targetState = derivedInputChanged(s.targetState, "affected")
     expect(keysIn(handle.getSnapshot())).toEqual([key(3), key(4)])
     const bury = [await divergence(h, key(2)), await divergence(h, key(5))]
     h.fake.hold = isPage

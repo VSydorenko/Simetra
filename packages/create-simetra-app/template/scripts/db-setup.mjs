@@ -2,8 +2,8 @@
 // `simetra roles` від суперкористувача → міграція Better Auth від
 // `simetra_auth` → повторний `simetra roles` (адресні гранти на
 // `better_auth."user"`) → `simetra plan` і `simetra apply` від `simetra_owner`.
-// DSN беруться лише зі змінних оточення: argv видно в `ps`.
-import { assertLoopback, DevGuardRefusal } from "./dev-guard.mjs"
+// DSN беруться лише зі змінних оточення: argv видно в `ps`. Пункти плану, які
+// `apply` дозволяє лише явно, — у `SIMETRA_DB_SETUP_ALLOW` (значення `--allow`).
 import { runDbSetup, runSimetra } from "./db-setup-steps.mjs"
 import config from "../simetra.config.ts"
 
@@ -20,27 +20,45 @@ const superuserUrl = requiredEnv("SIMETRA_SUPERUSER_DATABASE_URL")
 const authUrl = requiredEnv("SIMETRA_AUTH_DATABASE_URL")
 const ownerUrl = requiredEnv("SIMETRA_OWNER_DATABASE_URL")
 
-// Ознаки рівня бази ще немає (її ставить оператор після `roles`), тож до
-// першого запису перевіряється лише хост: суперкористувач не має бити по
-// чужому серверу
+// База застосунку ще не існує, тож до першого запису перевіряється лише хост
+// (`simetra dev-check --host-only`): суперкористувач не має бити по чужому
+// серверу
 try {
-  for (const url of [superuserUrl, authUrl, ownerUrl]) assertLoopback(url)
+  for (const url of [superuserUrl, authUrl, ownerUrl])
+    runSimetra(["dev-check", "--host-only"], url)
 } catch (error) {
-  if (!(error instanceof DevGuardRefusal)) throw error
-  console.error(`db-setup ${error.message}`)
+  console.error(`db-setup: ${error instanceof Error ? error.message : error}`)
   process.exit(1)
 }
 
 // Крок 1 створює ролі й схему `better_auth`; без нього міграції немає де йти.
 // Після міграції таблиця ідентичності з'явилась: повторний запуск дає
 // власнику гранти на неї
-const roles = () => runSimetra(["roles", config.metadataDir], superuserUrl)
+// Пароли ролей входу бази розробника (`pnpm db:dev up` пише їх у `.env.dev`):
+// `roles --dev-passwords` ставить їх лише ролям, яких сам щойно створив; коли
+// задано хоч одну змінну, прапорець іде, і відсутні названо відмовою `roles`
+const withDevPasswords = [
+  "SIMETRA_OWNER_DEV_PASSWORD",
+  "SIMETRA_AUTH_DEV_PASSWORD",
+  "SIMETRA_RUNTIME_DEV_PASSWORD",
+  "SIMETRA_SIGNALS_DEV_PASSWORD",
+].some((name) => (process.env[name] ?? "") !== "")
+const roles = () =>
+  runSimetra(
+    [
+      "roles",
+      config.metadataDir,
+      ...(withDevPasswords ? ["--dev-passwords"] : []),
+    ],
+    superuserUrl
+  )
 try {
   const applied = await runDbSetup({
     authUrl,
     ownerUrl,
     beforeMigration: roles,
     afterMigration: roles,
+    allow: process.env.SIMETRA_DB_SETUP_ALLOW,
   })
   console.log(
     applied === undefined

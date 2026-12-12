@@ -50,6 +50,7 @@ export const constantKind: KindDefinition = {
   keyOrder: keyOrderOf(constantSchema),
   referenceable: false,
   writePattern: "server",
+  conditionalPublicRead: false,
   // Константа — єдиний рядок: перший запис вставляє його, дальші оновлюють.
   actions: () => [readAction, updateAction(false, ["insert", "update"])],
   rightsExtents: ["any"],

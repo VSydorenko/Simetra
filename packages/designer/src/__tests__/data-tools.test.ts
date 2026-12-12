@@ -4,8 +4,16 @@ import { dirname, join } from "node:path"
 import { Client } from "@modelcontextprotocol/client"
 import { InMemoryTransport } from "@modelcontextprotocol/server"
 import pg from "pg"
-import { compile } from "simetra/compiler"
-import { ROW_VERSION_EPOCH_FUNCTION_NAME } from "simetra/model"
+import {
+  buildRuntimeCatalog,
+  compile,
+  type CompiledModel,
+} from "simetra/compiler"
+import {
+  RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME,
+  ROW_VERSION_EPOCH_FUNCTION_NAME,
+  type RuntimeCatalog,
+} from "simetra/model"
 import type { CommandDatabase } from "simetra/server"
 import {
   afterAll,
@@ -34,6 +42,8 @@ import {
   logRuntimeEntry,
   summarizeData,
   warningsFor,
+  withCreateIds,
+  withCreateScopes,
 } from "../tools/data-tools"
 import { invoke } from "../tools/invoke"
 import type { DataResource, InvokeOptions } from "../tools/types"
@@ -54,7 +64,7 @@ const MARKER = "login_marker_7f3e"
 
 let root: string
 let dir: string
-let hash: string
+let model: CompiledModel
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "simetra-data-tools-"))
@@ -69,7 +79,7 @@ beforeAll(async () => {
   }
   const compiled = await compile(files)
   expect(compiled.diagnostics).toEqual([])
-  hash = compiled.model!.hash
+  model = compiled.model!
 }, 60_000)
 
 afterAll(async () => {
@@ -81,9 +91,12 @@ afterEach(() => {
 })
 
 /** Відповіді бази рантайму: звірка проходить, ядро віддає рядок `Gauge`. */
-function answer(text: string, appliedHash = hash): Answer {
-  if (text.includes("applied_snapshot_hash"))
-    return { rows: [{ hash: appliedHash }] }
+function answer(
+  text: string,
+  applied: RuntimeCatalog = buildRuntimeCatalog(model)
+): Answer {
+  if (text.includes("applied_runtime_catalog"))
+    return { rows: [{ applied: JSON.stringify({ catalog: applied }) }] }
   // Факти ролі входу рантайму — раніше за членство: той самий `pg_has_role`
   // у тексті; роль входу без жодного привілею.
   if (text.includes("AS provider_login"))
@@ -108,6 +121,22 @@ function answer(text: string, appliedHash = hash): Answer {
   // відкочується (П4-B §7.4).
   if (text.includes(ROW_VERSION_EPOCH_FUNCTION_NAME))
     return { rows: [{ epoch: "e".repeat(64) }] }
+  // Знімок прав користувача без членства: скоупу, який можна взяти, немає.
+  if (text.includes(RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME))
+    return {
+      rows: [
+        {
+          snapshot: JSON.stringify({
+            userId: AS,
+            scopeSets: [],
+            rights: [],
+            members: [],
+            heldContainers: [],
+            dimensionValues: [],
+          }),
+        },
+      ],
+    }
   if (text.includes("current_user_id")) return { rows: [{ user_id: AS }] }
   const row = JSON.stringify({ id: ID, version: 2, counter: BIG, org_id: ORG })
   if (text.includes(" AS row FROM ")) return { rows: [{ row }] }
@@ -204,7 +233,10 @@ async function callMcp(
  * словом у фізичному імені: компіляція успішна, а попередження — по одному
  * на кожен файл (`physical.reserved-word`).
  */
-async function warningDir(): Promise<{ dir: string; hash: string }> {
+async function warningDir(): Promise<{
+  dir: string
+  catalog: RuntimeCatalog
+}> {
   const files = new Map(
     await acceptDebt(
       withObjectModule(policyDomain(runtimeValuesLayer()), GAUGE_LOG_FILE)
@@ -233,7 +265,7 @@ async function warningDir(): Promise<{ dir: string; hash: string }> {
   }
   const compiled = await compile(files)
   expect(compiled.ok).toBe(true)
-  return { dir: warned, hash: compiled.model!.hash }
+  return { dir: warned, catalog: buildRuntimeCatalog(compiled.model!) }
 }
 
 describe("warningsFor", () => {
@@ -273,7 +305,7 @@ describe("warnings of a successful data call", TOOL_PIPELINE, () => {
   it("names the object of the read and no other object", async () => {
     const warned = await warningDir()
     const { resource } = stubData({
-      script: (text) => answer(text, warned.hash),
+      script: (text) => answer(text, warned.catalog),
     })
     const r = await invoke(dataReadTool, readGauge, {
       ...options(resource),
@@ -289,7 +321,7 @@ describe("warnings of a successful data call", TOOL_PIPELINE, () => {
     // Зведення без звіту ховало б попередження від того, хто читає лише текст
     const warned = await warningDir()
     const { resource } = stubData({
-      script: (text) => answer(text, warned.hash),
+      script: (text) => answer(text, warned.catalog),
     })
     const r = await invoke(dataReadTool, readGauge, {
       ...options(resource),
@@ -309,7 +341,7 @@ describe("warnings of a successful data call", TOOL_PIPELINE, () => {
   it("names the objects of the batch and no other object", async () => {
     const warned = await warningDir()
     const { resource } = stubData({
-      script: (text) => answer(text, warned.hash),
+      script: (text) => answer(text, warned.catalog),
     })
     const r = await invoke(
       dataCommandTool,
@@ -320,6 +352,103 @@ describe("warnings of a successful data call", TOOL_PIPELINE, () => {
     expect([...new Set(r.diagnostics.map((d) => d.file))]).toEqual([
       "catalogs/Gauge/Gauge.meta.json",
     ])
+  })
+})
+
+// `id` і скоуп нового рядка `data-command` підставляє сам (спека designer §3.2): людина
+// з одним скоупом не шукає ні UUID, ні значення скоупу.
+describe("create defaults", () => {
+  const ROOT = { kind: "Catalog", name: "Organization" } as const
+  const UUID =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+  const orgKind = () => model.scopeKinds.find((k) => k.name === "org")!.id
+
+  it("gives a create without id a fresh id, except a scope root", () => {
+    const catalog = buildRuntimeCatalog(model)
+    const [plain, given, rootCreate, update] = withCreateIds(catalog, [
+      { action: "create", object: GAUGE, values: { org: ORG } },
+      { action: "create", object: GAUGE, id: ID, values: { org: ORG } },
+      { action: "create", object: ROOT },
+      updateGauge as never,
+    ])
+    expect(plain).toMatchObject({ id: expect.stringMatching(UUID) })
+    expect(given).toMatchObject({ id: ID })
+    // Id кореня генерує T3 і відмовляє на переданий
+    expect(rootCreate).not.toHaveProperty("id")
+    expect(update).toEqual(updateGauge)
+  })
+
+  it("takes the only scope of the user for a create without it", async () => {
+    const catalog = buildRuntimeCatalog(model)
+    const other = "00000000-0000-4000-8000-00000000d0b0"
+    const result = await withCreateScopes(
+      model,
+      catalog,
+      [{ action: "create", object: GAUGE, id: ID }],
+      async () => [
+        { scopeKind: orgKind(), scope: ORG },
+        // Членство іншого виду до цього скоупу не стосується
+        { scopeKind: "00000000-0000-4000-8000-0000000000ff", scope: other },
+      ]
+    )
+    expect(result).toEqual({
+      operations: [
+        { action: "create", object: GAUGE, id: ID, values: { org: ORG } },
+      ],
+    })
+  })
+
+  it.each([
+    ["no scope", 0],
+    ["two scopes", 2],
+  ])(
+    "refuses a create without scope when the user has %s",
+    async (_, count) => {
+      const catalog = buildRuntimeCatalog(model)
+      const scopes = [ORG, "00000000-0000-4000-8000-00000000d0b0"].slice(
+        0,
+        count
+      )
+      const result = await withCreateScopes(
+        model,
+        catalog,
+        [
+          { action: "create", object: GAUGE, id: ID, values: { org: ORG } },
+          { action: "create", object: GAUGE, id: ID },
+        ],
+        async () => scopes.map((scope) => ({ scopeKind: orgKind(), scope }))
+      )
+      expect(result).toEqual({
+        diagnostic: expect.objectContaining({
+          code: "data.scope-unspecified",
+          severity: "error",
+          pointer: "/operations/1/values",
+          params: {
+            object: "Catalog Gauge",
+            scopeKind: "org",
+            attribute: "org",
+            scopes: count,
+          },
+        }),
+      })
+    }
+  )
+
+  it("does not ask for the scopes when every create names its scope", async () => {
+    const catalog = buildRuntimeCatalog(model)
+    const operations = [
+      {
+        action: "create" as const,
+        object: GAUGE,
+        id: ID,
+        values: { org: ORG },
+      },
+      { action: "create" as const, object: ROOT },
+    ]
+    const result = await withCreateScopes(model, catalog, operations, () => {
+      throw new Error("scopes read without need")
+    })
+    expect(result).toEqual({ operations })
   })
 })
 
@@ -338,6 +467,23 @@ describe("summarizeData", () => {
     ],
   ])("summarizes %j", (data, text) => {
     expect(summarizeData("data-read", data)).toBe(text)
+  })
+
+  // Id нового рядка — і переданий, і згенерований designer-ом чи T3 — людина
+  // бачить у тексті, а не лише в JSON
+  it("names the id of every created row", () => {
+    expect(
+      summarizeData("data-command", {
+        result: {
+          rows: [{}],
+          epoch: null,
+          changes: [
+            { object: GAUGE, id: ID, version: 1, operation: "create" },
+            { object: LOG, id: ORG, version: 3, operation: "update" },
+          ],
+        },
+      })
+    ).toBe(`data-command: 2 changes\ncreated Catalog Gauge ${ID}`)
   })
 })
 
@@ -366,6 +512,64 @@ describe("data tools", TOOL_PIPELINE, () => {
     expect(r.refusal?.reason).toBe("rights-write-disabled")
     expect(r.refusal?.message).toContain("--allow-rights-write")
     expect(stub.counts.open).toBe(0)
+  })
+
+  // Р-ПМ1-10: провізія вмикає права службового користувача — лише в
+  // застосунку, за жодних прапорців.
+  it.each([{ allowRightsWrite: false }, { allowRightsWrite: true }])(
+    "refuses provisionPrincipal before compiling and opening the data: %j",
+    async (flags) => {
+      const stub = stubData()
+      const r = await invoke(
+        dataCommandTool,
+        {
+          operations: [
+            {
+              action: "provisionPrincipal",
+              object: { kind: "Catalog", name: "Users" },
+              id: ID,
+              kind: "system",
+              description: "Robot",
+            },
+          ],
+        },
+        { ...options(stub.resource), ...flags }
+      )
+      expect(r).toMatchObject({ ok: false, refusal: { reason: "refused" } })
+      expect(r.refusal!.message).toContain("provisionPrincipal")
+      expect(r).not.toHaveProperty("data")
+      expect(stub.counts.open).toBe(0)
+    }
+  )
+
+  // Скоуп не вибрано: діагностика замість даних, і жоден оператор команди
+  // до бази не доходить — пакет не виконано.
+  it("refuses a create without scope when the user has none, before the command", async () => {
+    const stub = stubData()
+    const r = await invoke(
+      dataCommandTool,
+      { operations: [{ action: "create", object: GAUGE }] },
+      options(stub.resource)
+    )
+    expect(r.ok).toBe(false)
+    expect(r.data).toBeUndefined()
+    expect(r.diagnostics.map((d) => [d.code, d.params])).toEqual([
+      [
+        "data.scope-unspecified",
+        {
+          object: "Catalog Gauge",
+          scopeKind: "org",
+          attribute: "org",
+          scopes: 0,
+        },
+      ],
+    ])
+    const texts = stub.calls.flatMap((c) => ("text" in c ? [c.text] : []))
+    expect(
+      texts.some((t) => t.includes(RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME))
+    ).toBe(true)
+    expect(texts.some((t) => t.endsWith("AS r"))).toBe(false)
+    expect(stub.counts).toEqual({ open: 1, close: 1 })
   })
 
   it("MCP data-command checks tabular arrays strictly", async () => {
@@ -416,8 +620,9 @@ describe("data tools", TOOL_PIPELINE, () => {
 
     const stale = stubData({
       script: (text) =>
-        text.includes("applied_snapshot_hash")
-          ? { rows: [{ hash: "0".repeat(64) }] }
+        text.includes("applied_runtime_catalog")
+          ? // База без жодного об'єкта моделі: каталог хоста несумісний.
+            answer(text, { ...buildRuntimeCatalog(model), objects: [] })
           : answer(text),
     })
     const failed = await invoke(
@@ -627,17 +832,26 @@ const SAFE_FACTS = {
 
 /**
  * `pg.Pool` справжнього `dataResource` — фейк: запит фактів відповідає
- * `facts` (чи кидає), а журнал подій фіксує порядок `release` і `end`.
+ * `facts` (чи кидає), запит ознаки бази — полем `development` того самого
+ * рядка, а журнал подій фіксує порядок `release` і `end`.
  */
 function fakePool(facts: () => { rows: unknown[] }): string[] {
   const events: string[] = []
+  let last: { development?: boolean } | undefined
   const client = {
+    host: "127.0.0.1",
     on() {},
     query(text: string) {
       if (text === "BEGIN READ ONLY" || text === "COMMIT")
         return Promise.resolve({ rows: [] })
+      if (text.includes("pg_db_role_setting"))
+        return Promise.resolve({
+          rows: [{ development: last?.development }],
+        })
       try {
-        return Promise.resolve(facts())
+        const answer = facts()
+        last = answer.rows[0] as typeof last
+        return Promise.resolve(answer)
       } catch (error) {
         return Promise.reject(error as Error)
       }

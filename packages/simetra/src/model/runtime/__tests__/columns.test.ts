@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { objectColumns } from "../columns"
+import { headerWriteFields, objectColumns } from "../columns"
 import {
   catalogEntry,
   catalogEntryAttribute,
@@ -145,4 +145,41 @@ describe("objectColumns", () => {
       expect(new Set(list).size).toBe(list.length)
     }
   })
+})
+
+describe("headerWriteFields", () => {
+  // Одне правило для клієнта й сервера: поля, які операція пише, — без
+  // ключа й версії, за грантом вставки чи зміни, пара — двома колонками.
+  it("lists the attributes of the grant with their columns, never the key or the version", () => {
+    const entry = catalogEntry()
+    expect(headerWriteFields(entry, "create")).toEqual([
+      { name: "org", columns: ["org_id"] },
+      { name: "title", columns: ["title"] },
+      { name: "status", columns: ["status"] },
+      { name: "subject", columns: ["subject_id", "subject_type"] },
+      { name: "notes", columns: ["notes"] },
+    ])
+    expect(headerWriteFields(entry, "update").map((f) => f.name)).toEqual([
+      "title",
+      "status",
+      "subject",
+      "notes",
+    ])
+    const names = headerWriteFields(entry, "create").map((f) => f.name)
+    expect(names).not.toContain(entry.keyName)
+    expect(names).not.toContain(entry.versionName)
+  })
+
+  // Сервер судить колонки запиту переліками `objectColumns`: вони — ті самі
+  // поля, тож поле, яке пропускає клієнт, пропускає й сервер.
+  it.each(["create", "update"] as const)(
+    "the %s columns of objectColumns are the columns of these fields",
+    (action) => {
+      const entry = catalogEntry()
+      const columns = objectColumns(entry)
+      expect(action === "create" ? columns.insert : columns.update).toEqual([
+        ...new Set(headerWriteFields(entry, action).flatMap((f) => f.columns)),
+      ])
+    }
+  )
 })

@@ -6,6 +6,7 @@ import {
   kindByDir,
   postsMovements,
   standardLogicalName,
+  type EffectiveNumbering,
   type KindDefinition,
   type StandardColumnDef,
 } from "../kinds/registry"
@@ -19,6 +20,8 @@ import {
   informationRegisterSchema,
   rightsSetSchema,
   roleSchema,
+  type NumberType,
+  type ValueType,
 } from "../schemas"
 
 function column(
@@ -30,7 +33,7 @@ function column(
 
 function catalogColumns(input: Record<string, unknown> = {}) {
   const obj = catalogSchema.parse({ kind: "Catalog", name: "Item", ...input })
-  return KIND_REGISTRY.Catalog.standardColumns(obj)
+  return KIND_REGISTRY.Catalog.standardColumns(obj, undefined)
 }
 
 describe("KIND_REGISTRY", () => {
@@ -110,7 +113,12 @@ describe("KIND_REGISTRY", () => {
     }
     const doc = (trackAuthor: boolean) =>
       KIND_REGISTRY.Document.standardColumns(
-        documentSchema.parse({ kind: "Document", name: "Invoice", trackAuthor })
+        documentSchema.parse({
+          kind: "Document",
+          name: "Invoice",
+          trackAuthor,
+        }),
+        undefined
       )
     expect(column(doc(true), "createdBy")).toMatchObject({
       physicalName: "created_by_id",
@@ -124,6 +132,16 @@ describe("KIND_REGISTRY", () => {
     expect(
       column(catalogColumns({ trackAuthor: true }), "updatedBy")
     ).toBeDefined()
+  })
+
+  it("conditionalPublicRead is true only for Catalog (Документ §5.1)", () => {
+    expect(
+      Object.fromEntries(
+        METADATA_KINDS.map((k) => [k, KIND_REGISTRY[k].conditionalPublicRead])
+      )
+    ).toEqual(
+      Object.fromEntries(METADATA_KINDS.map((k) => [k, k === "Catalog"]))
+    )
   })
 
   it("materialization and write pattern follow the kind", () => {
@@ -161,7 +179,10 @@ describe("posting kinds", () => {
       const def = KIND_REGISTRY[kind]
       expect(def.requiredOnPost, kind).toBe(true)
       const obj = def.schema.parse({ kind, name: "Sample" })
-      expect(column(def.standardColumns(obj), "posted"), kind).toBeDefined()
+      expect(
+        column(def.standardColumns(obj, undefined), "posted"),
+        kind
+      ).toBeDefined()
     }
   })
 
@@ -170,7 +191,10 @@ describe("posting kinds", () => {
       const def = KIND_REGISTRY[kind]
       if (def.requiredOnPost !== true) continue
       const obj = def.schema.parse({ kind, name: "Sample" })
-      expect(column(def.standardColumns(obj), "posted"), kind).toBeDefined()
+      expect(
+        column(def.standardColumns(obj, undefined), "posted"),
+        kind
+      ).toBeDefined()
     }
   })
 })
@@ -216,7 +240,10 @@ describe("physical form and child elements", () => {
 
 describe("standard columns", () => {
   it("catalog code and description follow settings", () => {
-    const full = catalogColumns({ codeLength: 5, descriptionLength: 40 })
+    const full = catalogColumns({
+      numbering: { numberLength: 5 },
+      descriptionLength: 40,
+    })
     expect(column(full, "code")).toMatchObject({
       physicalName: "code",
       type: { type: "String", length: 5 },
@@ -228,11 +255,13 @@ describe("standard columns", () => {
       length: 40,
     })
 
-    const bare = catalogColumns({ codeLength: 0, descriptionLength: 0 })
+    const bare = catalogColumns({ numbering: false, descriptionLength: 0 })
     expect(column(bare, "code")).toBeUndefined()
     expect(column(bare, "description")).toBeUndefined()
 
-    const numeric = catalogColumns({ codeType: "Number", codeUnique: false })
+    const numeric = catalogColumns({
+      numbering: { numberType: "Number", unique: false },
+    })
     expect(column(numeric, "code")?.type).toEqual({ type: "Integer" })
     expect(column(numeric, "code")?.unique).toBeUndefined()
   })
@@ -262,7 +291,7 @@ describe("standard columns", () => {
     }
   })
 
-  it("catalog key has no default, document key has gen_random_uuid()", () => {
+  it("catalog and document keys have no default", () => {
     const catalogKey = column(catalogColumns(), "ref")
     expect(catalogKey).toMatchObject({
       physicalName: "id",
@@ -273,8 +302,8 @@ describe("standard columns", () => {
     expect(catalogKey?.default).toBeUndefined()
 
     const doc = documentSchema.parse({ kind: "Document", name: "Invoice" })
-    const docColumns = KIND_REGISTRY.Document.standardColumns(doc)
-    expect(column(docColumns, "ref")?.default).toBe("gen_random_uuid()")
+    const docColumns = KIND_REGISTRY.Document.standardColumns(doc, undefined)
+    expect(column(docColumns, "ref")?.default).toBeUndefined()
     expect(column(docColumns, "date")).toMatchObject({
       physicalName: "date",
       type: { type: "DateTime" },
@@ -308,7 +337,8 @@ describe("standard columns", () => {
 
   it("catalog and document carry version", () => {
     const doc = KIND_REGISTRY.Document.standardColumns(
-      documentSchema.parse({ kind: "Document", name: "Invoice" })
+      documentSchema.parse({ kind: "Document", name: "Invoice" }),
+      undefined
     )
     for (const columns of [catalogColumns(), doc]) {
       expect(column(columns, "version")).toMatchObject({
@@ -331,15 +361,17 @@ describe("standard columns", () => {
         accumulationRegisterSchema.parse({
           kind: "AccumulationRegister",
           name: "Stock",
-        })
+        }),
+        undefined
       ),
       KIND_REGISTRY.InformationRegister.standardColumns(
         informationRegisterSchema.parse({
           kind: "InformationRegister",
           name: "Prices",
-        })
+        }),
+        undefined
       ),
-      KIND_REGISTRY.Constant.standardColumns(constant),
+      KIND_REGISTRY.Constant.standardColumns(constant, undefined),
       KIND_REGISTRY.Catalog.tabularSectionColumns!(undefined),
     ]
     for (const columns of registers) {
@@ -352,7 +384,8 @@ describe("standard columns", () => {
       "predefined_name IS NOT NULL"
     )
     const doc = KIND_REGISTRY.Document.standardColumns(
-      documentSchema.parse({ kind: "Document", name: "Invoice" })
+      documentSchema.parse({ kind: "Document", name: "Invoice" }),
+      undefined
     )
     expect(column(doc, "predefinedName")).toBeUndefined()
     expect(KIND_REGISTRY.Catalog.namedElementFields).toEqual([
@@ -415,7 +448,10 @@ describe("standard columns", () => {
       name: "Stock",
       registerType: "Balance",
     })
-    const columns = KIND_REGISTRY.AccumulationRegister.standardColumns(balance)
+    const columns = KIND_REGISTRY.AccumulationRegister.standardColumns(
+      balance,
+      undefined
+    )
     expect(column(columns, "movementType")).toMatchObject({
       physicalName: "movement_type",
       type: { type: "Text" },
@@ -440,7 +476,7 @@ describe("standard columns", () => {
     })
     expect(
       column(
-        KIND_REGISTRY.AccumulationRegister.standardColumns(turnover),
+        KIND_REGISTRY.AccumulationRegister.standardColumns(turnover, undefined),
         "movementType"
       )
     ).toBeUndefined()
@@ -505,7 +541,7 @@ describe("standard columns", () => {
       periodicity: "Day",
     })
     const independentColumns =
-      KIND_REGISTRY.InformationRegister.standardColumns(independent)
+      KIND_REGISTRY.InformationRegister.standardColumns(independent, undefined)
     expect(independentColumns.map((c) => c.logicalName)).toEqual(["period"])
 
     const subordinate = informationRegisterSchema.parse({
@@ -514,16 +550,17 @@ describe("standard columns", () => {
       writeMode: "RecorderSubordinate",
     })
     expect(
-      KIND_REGISTRY.InformationRegister.standardColumns(subordinate).map(
-        (c) => c.logicalName
-      )
+      KIND_REGISTRY.InformationRegister.standardColumns(
+        subordinate,
+        undefined
+      ).map((c) => c.logicalName)
     ).toEqual(["recorder", "lineNumber", "active"])
   })
 
   it("tabular section row has parent_id cascade and line_number", () => {
     const doc = documentSchema.parse({ kind: "Document", name: "Invoice" })
     const docRow = KIND_REGISTRY.Document.tabularSectionColumns?.(doc) ?? []
-    expect(column(docRow, "ref")?.default).toBe("gen_random_uuid()")
+    expect(column(docRow, "ref")?.default).toBeUndefined()
     expect(column(docRow, "parent")).toMatchObject({
       physicalName: "parent_id",
       ref: "owningObject",
@@ -554,7 +591,7 @@ describe("standard columns", () => {
       type: "Ref",
       ref: { kind: "Catalog", name: "Currency" },
     })
-    const columns = KIND_REGISTRY.Constant.standardColumns(constant)
+    const columns = KIND_REGISTRY.Constant.standardColumns(constant, undefined)
     expect(column(columns, "singleton")).toMatchObject({
       physicalName: "singleton",
       type: { type: "Boolean" },
@@ -574,13 +611,18 @@ describe("standard columns", () => {
       name: "Log",
       columns: [{ name: "id", type: "UUID" }],
     })
-    expect(KIND_REGISTRY.CustomTable.standardColumns(table)).toEqual([])
+    expect(KIND_REGISTRY.CustomTable.standardColumns(table, undefined)).toEqual(
+      []
+    )
     expect(
-      KIND_REGISTRY.Enumeration.standardColumns({
-        kind: "Enumeration",
-        name: "Status",
-        values: [],
-      })
+      KIND_REGISTRY.Enumeration.standardColumns(
+        {
+          kind: "Enumeration",
+          name: "Status",
+          values: [],
+        },
+        undefined
+      )
     ).toEqual([])
   })
 
@@ -880,75 +922,127 @@ describe("references()", () => {
   })
 })
 
-describe("numbering spec", () => {
-  it("numbering spec of document and catalog", () => {
-    const doc = documentSchema.parse({
-      kind: "Document",
-      name: "Invoice",
-      numberPeriodicity: "Quarter",
-      numberLength: 8,
-    })
-    expect(KIND_REGISTRY.Document.numbering?.(doc)).toEqual({
-      column: "number",
-      periodColumn: "numberPeriod",
-      type: "String",
-      length: 8,
-      autonumber: true,
-      periodicity: "Quarter",
-      unique: true,
-    })
-    const columns = KIND_REGISTRY.Document.standardColumns(doc)
-    const index = columns.findIndex((c) => c.logicalName === "date")
-    expect(columns[index + 1]).toEqual({
-      logicalName: "numberPeriod",
-      physicalName: "number_period",
-      type: { type: "Date" },
-      notNull: true,
-      generated: { truncate: { column: "date", unit: "quarter" } },
-      title: { uk: "Період номера", en: "Number period" },
-    })
-    expect(column(columns, "number")?.indexed).toBeUndefined()
+describe("numbering assignment and standard columns", () => {
+  const doc = (more: Record<string, unknown> = {}) =>
+    documentSchema.parse({ kind: "Document", name: "Invoice", ...more })
+  const effective = (more: Partial<EffectiveNumbering> = {}) => ({
+    numeratorId: "00000000-0000-4000-8000-0000000000aa",
+    type: "String" as const,
+    length: 11,
+    periodicity: "Year" as const,
+    unique: true,
+    autonumber: true,
+    ...more,
+  })
 
-    const none = documentSchema.parse({
-      kind: "Document",
-      name: "Invoice",
-      numberPeriodicity: "None",
-    })
-    expect(KIND_REGISTRY.Document.numbering?.(none)).toMatchObject({
-      periodicity: "None",
-      unique: true,
-    })
+  it("the assignment of a document: own settings over the defaults, or a shared numerator", () => {
     expect(
-      column(KIND_REGISTRY.Document.standardColumns(none), "numberPeriod")
-    ).toBeUndefined()
-
-    const cat = catalogSchema.parse({
-      kind: "Catalog",
-      name: "Item",
-      codeUnique: false,
-      codeType: "Number",
+      KIND_REGISTRY.Document.numbering?.(
+        doc({ numbering: { numberPeriodicity: "Quarter", numberLength: 8 } })
+      )
+    ).toEqual({
+      form: "own",
+      settings: {
+        type: "String",
+        length: 8,
+        periodicity: "Quarter",
+        unique: true,
+        autonumber: true,
+      },
     })
-    expect(KIND_REGISTRY.Catalog.numbering?.(cat)).toEqual({
-      column: "code",
-      type: "Number",
-      length: 9,
-      autonumber: true,
-      periodicity: "None",
-      unique: false,
+    expect(KIND_REGISTRY.Document.numbering?.(doc())).toEqual({
+      form: "own",
+      settings: {
+        type: "String",
+        length: 11,
+        periodicity: "Year",
+        unique: true,
+        autonumber: true,
+      },
     })
-    expect(column(catalogColumns({ codeUnique: true }), "code")?.unique).toBe(
-      undefined
+    const ref = { kind: "Numerator", name: "Orders" }
+    expect(KIND_REGISTRY.Document.numbering?.(doc({ numerator: ref }))).toEqual(
+      { form: "shared", ref }
     )
   })
 
-  it("catalog without code has no numbering", () => {
-    const cat = catalogSchema.parse({
-      kind: "Catalog",
-      name: "Item",
-      codeLength: 0,
+  it("the assignment of a catalog: kind defaults, a shared numerator, none", () => {
+    const cat = (more: Record<string, unknown> = {}) =>
+      catalogSchema.parse({ kind: "Catalog", name: "Item", ...more })
+    expect(KIND_REGISTRY.Catalog.numbering?.(cat())).toEqual({
+      form: "own",
+      settings: {
+        type: "String",
+        length: 9,
+        periodicity: "None",
+        unique: true,
+        autonumber: true,
+      },
     })
-    expect(KIND_REGISTRY.Catalog.numbering?.(cat)).toBeUndefined()
+    expect(
+      KIND_REGISTRY.Catalog.numbering?.(
+        cat({ numbering: { unique: false, numberType: "Number" } })
+      )
+    ).toMatchObject({
+      form: "own",
+      settings: { type: "Number", unique: false },
+    })
+    expect(
+      KIND_REGISTRY.Catalog.numbering?.(cat({ numbering: false }))
+    ).toEqual({ form: "none" })
+    const ref = { kind: "Numerator", name: "Orders" }
+    expect(KIND_REGISTRY.Catalog.numbering?.(cat({ numerator: ref }))).toEqual({
+      form: "shared",
+      ref,
+    })
   })
+
+  // #144: ні колонки періоду, ні індексу за номером у стандартних колонках
+  // документа: період рахує реєстр номерів
+  it("the effective numerator sets the type; the standard columns carry no period column", () => {
+    const own = KIND_REGISTRY.Document.standardColumns(doc(), undefined)
+    expect(column(own, "number")?.type).toEqual({ type: "String", length: 11 })
+    expect(column(own, "numberPeriod")).toBeUndefined()
+
+    for (const periodicity of ["Quarter", "None"] as const) {
+      const columns = KIND_REGISTRY.Document.standardColumns(
+        doc(),
+        effective({ periodicity, length: 8 })
+      )
+      expect(column(columns, "number")).toMatchObject({
+        type: { type: "String", length: 8 },
+      })
+      expect(column(columns, "number")?.indexed).toBeUndefined()
+      expect(column(columns, "numberPeriod")).toBeUndefined()
+    }
+  })
+
+  it.each<[NumberType, number, ValueType]>([
+    ["String", 40, { type: "String", length: 40 }],
+    ["Number", 1, { type: "Integer" }],
+    ["Number", 9, { type: "Integer" }],
+    ["Number", 10, { type: "BigInt" }],
+    ["Number", 18, { type: "BigInt" }],
+  ])(
+    "a %s numerator of %i is the %o column (Р-К1-3)",
+    (type, length, expected) => {
+      const columns = KIND_REGISTRY.Catalog.standardColumns(
+        catalogSchema.parse({
+          kind: "Catalog",
+          name: "Item",
+          numbering: false,
+        }),
+        effective({ type, length, periodicity: "None" })
+      )
+      // Довідник без коду колонки не має, хоч би що передав виклик.
+      expect(column(columns, "code")).toBeUndefined()
+      const coded = KIND_REGISTRY.Catalog.standardColumns(
+        catalogSchema.parse({ kind: "Catalog", name: "Item" }),
+        effective({ type, length, periodicity: "None" })
+      )
+      expect(column(coded, "code")?.type).toEqual(expected)
+    }
+  )
 })
 
 describe("expectsKindLabel", () => {
@@ -1098,5 +1192,129 @@ describe("rights declarations", () => {
         ["/grants/1/grantAll/extent/dimension", "accessDimensions"],
       ])
     }
+  })
+})
+
+describe("catalog role languages", () => {
+  const languages = catalogSchema.parse({
+    kind: "Catalog",
+    name: "Languages",
+    role: "languages",
+    numbering: { numberLength: 12, autonumber: false },
+  })
+  const columns = KIND_REGISTRY.Catalog.standardColumns(languages, undefined)
+  const plain = catalogSchema.parse({ kind: "Catalog", name: "Plain" })
+  const codeRe = () => {
+    const check = column(columns, "code")!.check!
+    return new RegExp(/'(.+)'$/.exec(check)![1]!)
+  }
+
+  it("places state and isPrimary right after the deletion mark with CHECKs and the partial unique", () => {
+    const names = columns.map((c) => c.logicalName)
+    const mark = names.indexOf("deletionMark")
+    expect(names.slice(mark + 1, mark + 3)).toEqual(["state", "isPrimary"])
+    expect(column(columns, "state")).toMatchObject({
+      physicalName: "state",
+      type: { type: "Text" },
+      notNull: true,
+      default: "'draft'",
+      check: "state IN ('draft', 'published', 'disabled')",
+    })
+    expect(column(columns, "isPrimary")).toMatchObject({
+      physicalName: "is_primary",
+      type: { type: "Boolean" },
+      notNull: true,
+      default: "false",
+      check: "NOT is_primary OR state = 'published'",
+      partialUnique: "is_primary",
+    })
+    expect(column(columns, "deletionMark")!.check).toBe("NOT deletion_mark")
+  })
+
+  it("puts the NOT NULL and BCP 47 subset CHECK on the code column", () => {
+    expect(column(columns, "code")!.check).toBe(
+      "code IS NOT NULL AND code ~ '^[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|[0-9]{3}))?$'"
+    )
+    const re = codeRe()
+    for (const ok of [
+      "uk",
+      "en",
+      "fil",
+      "zh-Hant",
+      "es-419",
+      "pt-BR",
+      "sr-Latn-RS",
+    ]) {
+      expect(re.test(ok), ok).toBe(true)
+    }
+    for (const bad of [
+      "u",
+      "UK",
+      "uk_UA",
+      "uk-ua",
+      "en-",
+      "toolong",
+      "en-US-x",
+    ]) {
+      expect(re.test(bad), bad).toBe(false)
+    }
+  })
+
+  it("gives the role facts through registry fields and a plain catalog none", () => {
+    const def = KIND_REGISTRY.Catalog
+    expect(def.languagesCatalog!(languages)).toBe(true)
+    expect(def.requiredScope!(languages)).toBe("none")
+    expect(def.codeForm!(languages)).toMatchObject({
+      numberType: "String",
+      numberLength: 12,
+      autonumber: false,
+      unique: true,
+    })
+    expect(def.fixedColumns!(languages)).toEqual({
+      insert: ["isPrimary", "state", "deletionMark"],
+      update: ["isPrimary", "code", "deletionMark"],
+    })
+    expect(def.publishedRead!(languages)).toEqual({
+      stateColumn: "state",
+      publishedState: "published",
+      guestColumns: ["ref", "state", "code", "description"],
+    })
+    expect(def.predefinedSeed!(languages)).toEqual({
+      predefinedName: "primary_language",
+      projectField: "primaryDataLanguage",
+    })
+    expect(def.languageState!(languages)!.transitions).toEqual([
+      { from: "draft", to: "published" },
+      { from: "draft", to: "disabled" },
+      { from: "published", to: "disabled" },
+      { from: "disabled", to: "draft" },
+      { from: "disabled", to: "published" },
+    ])
+    expect(def.languageState!(languages)!.insertState).toBe("draft")
+    expect(def.languageState!(languages)!.publishedState).toBe("published")
+    for (const fact of [
+      def.languagesCatalog,
+      def.requiredScope,
+      def.codeForm,
+      def.fixedColumns,
+      def.publishedRead,
+      def.predefinedSeed,
+      def.languageState,
+    ]) {
+      expect(fact!(plain) || undefined).toBeUndefined()
+    }
+  })
+
+  it("gives read, create and update without markDeletion and delete", () => {
+    expect(KIND_REGISTRY.Catalog.actions(languages).map((a) => a.name)).toEqual(
+      ["read", "create", "update"]
+    )
+  })
+
+  it("leaves a catalog without the role with the same columns and no role checks", () => {
+    const cols = KIND_REGISTRY.Catalog.standardColumns(plain, undefined)
+    expect(cols.map((c) => c.logicalName)).not.toContain("state")
+    expect(column(cols, "deletionMark")!.check).toBeUndefined()
+    expect(column(cols, "code")!.check).toBeUndefined()
   })
 })

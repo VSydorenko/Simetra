@@ -46,7 +46,7 @@ import { DEFAULT_CORE_LIMITS } from "../types"
 import {
   createFakeSource,
   withSleep,
-  TEST_ORIGIN,
+  TEST_FLIGHT,
   type FakeReadLog,
   type FakeSource,
 } from "../testing/fake-source"
@@ -85,7 +85,7 @@ const key = (n: number) =>
 
 /** Джерело, як його бачать модулі сховища: `read` з типовим сном-таймером. */
 const boundSource = (...args: Parameters<typeof createCoreSource>) =>
-  bound(withSleep(createCoreSource(...args)), TEST_ORIGIN)
+  bound(withSleep(createCoreSource(...args)), TEST_FLIGHT)
 
 /** Ядро над фейковим сервером: одне джерело на всі об'єкти. */
 function setup(options: { parallel?: number; fake?: FakeSource } = {}): {
@@ -100,7 +100,7 @@ function setup(options: { parallel?: number; fake?: FakeSource } = {}): {
     createReadLimiter(options.parallel ?? 4),
     fake.server
   )
-  return { fake, source: bound(withSleep(source), TEST_ORIGIN), raw: source }
+  return { fake, source: bound(withSleep(source), TEST_FLIGHT), raw: source }
 }
 
 const seedTasks = (fake: FakeSource, count: number) => {
@@ -304,6 +304,7 @@ describe("createCoreSource", () => {
     expect((failure as CommandFailure).error).toEqual({
       code: "command.invalid",
       path: "where.value",
+      pathKind: "structural",
     })
     expect(fake.log).toHaveLength(0)
   })
@@ -311,7 +312,7 @@ describe("createCoreSource", () => {
   it("reads each object through its own adapter", async () => {
     const a = createFakeSource({ objects: OBJECTS })
     const b = createFakeSource({ objects: OBJECTS })
-    a.insert(TASK, { ref: key(1), org: S, title: "task" })
+    a.insert(TASK, { ref: key(1), org: S, title: "task", notes: null })
     b.insert(ORG, { ref: S })
     const source = boundSource(
       (object) => (object.name === "Task" ? a.adapter : b.adapter),
@@ -420,7 +421,7 @@ describe("createFakeSource", () => {
   it("answers a read from the server state at the chosen moment", async () => {
     const fake = createFakeSource({ objects: OBJECTS, mode: "manual" })
     const { source } = setup({ fake })
-    fake.insert(TASK, { ref: key(1), org: S, title: "old" })
+    fake.insert(TASK, { ref: key(1), org: S, title: "old", notes: null })
     const before = readOne(source, { object: TASK, id: key(1) })
     const now = readOne(source, { object: TASK, id: key(1) })
     await settle()
@@ -497,7 +498,7 @@ describe("createFakeSource", () => {
     ).toBe(true)
     fake.oversize(TASK, key(1), false)
     fake.remove(TASK, key(1))
-    fake.insert(TASK, { ref: key(1), org: S, title: "again" })
+    fake.insert(TASK, { ref: key(1), org: S, title: "again", notes: null })
     expect((await readOne(source, lines)).rows).toEqual([])
     expect(fake.row(TASK, key(1), before)?.values.title).toBe("t1")
   })
@@ -569,7 +570,7 @@ function countingLimiter(parallel = 4): ReadLimiter & { runs: number } {
 }
 
 const rowFor = (n: number) => ({
-  rows: [{ id: key(n), version: "1", title: `t${n}` }],
+  rows: [{ id: key(n), version: "1", title: `t${n}`, notes: null }],
 })
 const okPart = (n: number) => ({ ok: true as const, value: rowFor(n) })
 const refusal = (code: CommandErrorCode, reason?: string) => ({
@@ -643,7 +644,7 @@ describe("CoreSource on read parts", () => {
   it("groups parts by adapter: one request each, order and epoch per part kept", async () => {
     const a = createFakeSource({ objects: OBJECTS, epoch: EPOCH_A })
     const b = createFakeSource({ objects: OBJECTS, epoch: null })
-    a.insert(TASK, { ref: key(1), org: S, title: "task" })
+    a.insert(TASK, { ref: key(1), org: S, title: "task", notes: null })
     b.insert(ORG, { ref: S })
     const source = boundSource(
       (object) => (object.name === "Task" ? a.adapter : b.adapter),
@@ -683,6 +684,7 @@ describe("CoreSource on read parts", () => {
               code: "command.forbidden",
               object: OBJECT_ID,
               path: "org_id",
+              pathKind: "attribute",
             },
           },
         ],
@@ -702,6 +704,7 @@ describe("CoreSource on read parts", () => {
         code: "command.forbidden",
         object: TASK,
         path: "org",
+        pathKind: "attribute",
       },
     })
   })
@@ -1032,7 +1035,13 @@ describe("createFakeSource: known markers", () => {
     options: { epoch: string | null; known: string; version?: number }
   ) => {
     const fake = createFakeSource({ objects, epoch: options.epoch })
-    fake.insert(TASK, { ref: key(1), org: S, title: "t", ownerOrg: S })
+    fake.insert(TASK, {
+      ref: key(1),
+      org: S,
+      title: "t",
+      ownerOrg: S,
+      notes: null,
+    })
     const version = options.version ?? fake.row(TASK, key(1))!.version
     const part = readPartToWire(catalogIndex(objects), {
       type: "query",
@@ -1130,16 +1139,19 @@ describe("CoreSource: run and version", () => {
     server: ServerPort
     runs: Parameters<ServerPort["run"]>[0][]
     versions: number
+    reads: number
   } {
     const out = {
       runs: [] as Parameters<ServerPort["run"]>[0][],
       versions: 0,
+      reads: 0,
       server: {
         run: (request) => {
           out.runs.push(request)
           return reply()
         },
         read: (items) => {
+          out.reads++
           out.versions += items.filter((item) => item.type === "version").length
           return reply() as Promise<WireReadParts>
         },
@@ -1209,6 +1221,32 @@ describe("CoreSource: run and version", () => {
     ])
   })
 
+  // Р-ПМ1-9: провізія глобального рівня не має рядка, видимого клієнту, —
+  // `null` доходить до викликача як `null`, а не `undefined` («понад
+  // бюджет», той перечитується): не декодується й не читається.
+  it("passes the null row of a global provision to the caller as null, without a read", async () => {
+    const p = port(() =>
+      Promise.resolve({ rows: [null], changes: [], epoch: E })
+    )
+    const provision = {
+      action: "provisionPrincipal" as const,
+      object: TASK,
+      id: K,
+      kind: "system" as const,
+      description: "Robot",
+    }
+    expect(await over(p.server).run(provision)).toStrictEqual({
+      ok: true,
+      rows: [null],
+      changes: [],
+      epoch: E,
+    })
+    expect(p.runs.map((r) => r.operation?.action)).toEqual([
+      "provisionPrincipal",
+    ])
+    expect(p.reads).toBe(0)
+  })
+
   it("gives no row for an answer without rows: the key is reread", async () => {
     const p = port(() => Promise.resolve({ changes: [wireChange], epoch: E }))
     expect(await over(p.server).run(update)).toStrictEqual({
@@ -1228,7 +1266,7 @@ describe("CoreSource: run and version", () => {
     // Шлях — логічне ім'я реквізиту, як його дає мапінг T0.
     expect(result).toStrictEqual({
       ok: false,
-      error: { code: "command.invalid", path: "status" },
+      error: { code: "command.invalid", path: "status", pathKind: "attribute" },
     })
     expect(p.runs).toEqual([])
   })
@@ -1274,6 +1312,8 @@ describe("CoreSource: run and version", () => {
       "a change of an object outside the catalog",
       { changes: [{ ...wireChange, object: key(9) }], epoch: E },
     ],
+    // `null` — лише позиція операції без рядка (Р-ПМ1-9), не порожній рядок.
+    ["a null row of an update", { rows: [null], changes: [], epoch: E }],
   ])("answers command.internal for %s", async (_, value) => {
     const p = port(() => Promise.resolve(value))
     expect(await over(p.server).run(update)).toStrictEqual({
@@ -1568,7 +1608,7 @@ describe("CoreSource: the version part in the Server Function request", () => {
 })
 
 // Маркер несе кожну колонку `copy` об'єкта й кожну колонку посилання `include`
-// частини (Рд40, І6): без них клієнт лишив би в тримуваному рядку стару копію
+// частини (Рд40): без них клієнт лишив би в тримуваному рядку стару копію
 // чи не знайшов би цілей.
 describe("a marker that carries what the part needs", () => {
   const carrier: CatalogEntry = {

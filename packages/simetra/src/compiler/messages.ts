@@ -312,23 +312,26 @@ const REHEARSAL_STALE: Readonly<Record<string, { en: string; uk: string }>> = {
   },
 }
 
-/** Причини `users.provision-unsafe`: що саме порушила б вставка провізії. */
+/**
+ * Причини `users.provision-unsafe` і `languages.seed-unsafe`: що саме порушила
+ * б платформна вставка рядка.
+ */
 const PROVISION_HAZARD: Readonly<Record<string, { en: string; uk: string }>> = {
   requiredWithoutDefault: {
     en: "it is required and has no defaultValue",
     uk: "він обов'язковий і не має defaultValue",
   },
   uniqueWithDefault: {
-    en: "it is unique and its defaultValue can be the same for different rows, so the second sign-up would duplicate it",
-    uk: "він унікальний, а його defaultValue може бути однаковим для різних рядків, тож друга реєстрація дала б дубль",
+    en: "it is unique and its defaultValue can be the same for different rows, so the second row would duplicate it",
+    uk: "він унікальний, а його defaultValue може бути однаковим для різних рядків, тож другий рядок дав би дубль",
   },
   defaultViolatesCheck: {
     en: "its defaultValue fails the attribute's own check",
     uk: "його defaultValue не проходить власну перевірку реквізиту",
   },
   rowRule: {
-    en: "a row rule cannot be proven statically to accept the provisioned row",
-    uk: "правило рядка статично не доводить, що прийме рядок провізії",
+    en: "a row rule cannot be proven statically to accept the row the platform inserts",
+    uk: "правило рядка статично не доводить, що прийме рядок, який вставляє платформа",
   },
 }
 
@@ -439,8 +442,8 @@ const KIND_MODULE_REPLACEMENT: Readonly<
     uk: "Службову дату й версію рядка тримає механіка платформи; для решти реакцій оголосіть EventSubscription на подію таблиці, а обробник залиште функцією в закритій оболонці.",
   },
   policy: {
-    en: "Row access is declared, not written: a scoped table gets the tenant boundary policies <table>_scope_read, <table>_scope_insert, <table>_scope_update and <table>_scope_delete derived from the kind, roles give the read policies <table>_read_*, and publicRead on the object opens every row for reading.",
-    uk: "Доступ до рядків оголошується, а не пишеться: скоуплена таблиця отримує політики межі тенанта <table>_scope_read, <table>_scope_insert, <table>_scope_update і <table>_scope_delete, виведені з виду, ролі дають політики читання <table>_read_*, а publicRead об'єкта відкриває на читання всі рядки.",
+    en: "Row access is declared, not written: a scoped table gets the tenant boundary policies <table>_scope_read, <table>_scope_insert, <table>_scope_update and <table>_scope_delete derived from the kind, roles give the read policies <table>_read_*, and publicRead on the object opens every row for reading, or with published only the rows marked published.",
+    uk: "Доступ до рядків оголошується, а не пишеться: скоуплена таблиця отримує політики межі тенанта <table>_scope_read, <table>_scope_insert, <table>_scope_update і <table>_scope_delete, виведені з виду, ролі дають політики читання <table>_read_*, а publicRead об'єкта відкриває на читання всі рядки або, з published, лише опубліковані.",
   },
   grant: {
     en: "Privileges are derived, not written: on a kind's tables they come from the kind, EXECUTE on a scope set function and a subscription handler comes from the metadata, and EXECUTE on any other function comes from its TypeScript declaration (P4).",
@@ -1059,6 +1062,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Пишіть кожен тип як "image/png": малі літери, один слеш, без параметрів ";charset=…", без повторів.',
     },
   },
+  "numbering.exclusive": {
+    en: () => "An object sets either numerator or numbering, not both",
+    uk: () => "Об'єкт задає або numerator, або numbering, не обидва",
+    hint: {
+      en: "Keep numerator to share a numerator, or numbering for the settings of the own one.",
+      uk: "Залиште numerator для спільного нумератора або numbering для налаштувань власного.",
+    },
+  },
+  "numbering.number-length": {
+    en: () =>
+      "A Number numberLength is at most 18: the counter is a bigint and the number must fit it",
+    uk: () =>
+      "numberLength числового номера — не більше 18: лічильник — bigint, номер мусить у нього вміщатися",
+    hint: {
+      en: "Use at most 18 digits, or the String number type.",
+      uk: "Задайте не більше 18 цифр або тип номера String.",
+    },
+  },
   "attribute.lazy-not-allowed": {
     en: () => "A polymorphic Ref or a tabular section attribute cannot be lazy",
     uk: () => "Поліморфний Ref чи реквізит ТЧ не може бути лінивим",
@@ -1067,9 +1088,60 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: 'Приберіть load: "lazy": поліморфна пара читається цілком, а масив ТЧ без лінивого поля стер би його значення.',
     },
   },
+  "type.rich-text-array": {
+    en: () => "A RichText value cannot be an array",
+    uk: () => "Значення RichText не може бути масивом",
+    hint: {
+      en: "Remove array: a RichText attribute holds one document.",
+      uk: "Приберіть array: реквізит RichText містить один документ.",
+    },
+  },
+  "type.rich-text-unique": {
+    en: () => "A RichText value cannot be unique",
+    uk: () => "Значення RichText не може бути унікальним",
+    hint: {
+      en: "Remove unique and uniqueWithin: a document has no equality an index could use.",
+      uk: "Приберіть unique і uniqueWithin: документ не має рівності, яку міг би використати індекс.",
+    },
+  },
+  "type.rich-text-indexed": {
+    en: () => "A RichText value cannot be indexed",
+    uk: () => "Значення RichText не може бути індексованим",
+    hint: {
+      en: "Remove indexed: a document has no order an index could use.",
+      uk: "Приберіть indexed: документ не має порядку, який міг би використати індекс.",
+    },
+  },
+  "type.rich-text-place": {
+    en: () =>
+      "RichText is allowed only for an attribute of a header or a tabular section",
+    uk: () => "RichText дозволено лише реквізиту шапки чи табличної частини",
+    hint: {
+      en: "A register field, a constant and a custom table column have no command core that checks the RichText profile; use Json or move the value to an attribute.",
+      uk: "Поле регістра, константа й колонка CustomTable не мають ядра команди, що перевіряє профіль RichText; використайте Json або перенесіть значення в реквізит.",
+    },
+  },
+  "index.attribute-rich-text": {
+    en: (p) => `Attribute "${p.name}" is RichText and cannot be in an index`,
+    uk: (p) => `Реквізит "${p.name}" має тип RichText і не може бути в індексі`,
+    hint: {
+      en: "A document has no order or equality an index could use; remove the attribute from the index.",
+      uk: "Документ не має порядку чи рівності, які міг би використати індекс; приберіть реквізит з індексу.",
+    },
+  },
+  "search.field-rich-text": {
+    en: (p) => `Search field "${p.name}" is RichText`,
+    uk: (p) => `Поле пошуку "${p.name}" має тип RichText`,
+    hint: {
+      en: "Only String and Text attributes can be searched.",
+      uk: "Шукати можна лише за реквізитами String і Text.",
+    },
+  },
   "type.max-bytes-type": {
-    en: () => "maxBytes applies only to Text, Json, Bytes or an array",
-    uk: () => "maxBytes застосовується лише до Text, Json, Bytes чи масиву",
+    en: () =>
+      "maxBytes applies only to Text, Json, RichText, Bytes or an array",
+    uk: () =>
+      "maxBytes застосовується лише до Text, Json, RichText, Bytes чи масиву",
     hint: {
       en: "Remove maxBytes: a String is limited by length, other types have a fixed size.",
       uk: "Приберіть maxBytes: String обмежує length, решта типів має сталий розмір.",
@@ -1122,14 +1194,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: 'It must compile with new RegExp(pattern, "u") and avoid named groups, \\p{...}, \\k<...>, \\b and \\B, which Postgres reads differently or not at all.',
       uk: 'Вираз мусить компілюватися через new RegExp(pattern, "u") і не містити іменованих груп, \\p{...}, \\k<...>, \\b та \\B: Postgres читає їх інакше або не знає.',
-    },
-  },
-  "register.balance-control-type": {
-    en: () => "balanceControl is allowed only on a Balance register",
-    uk: () => "balanceControl дозволений лише для регістра залишків (Balance)",
-    hint: {
-      en: "A Turnover register keeps no balances to control.",
-      uk: "Регістр типу Turnover не веде залишків, тож контролювати нічого.",
     },
   },
   "customTable.column-type": {
@@ -1202,9 +1266,9 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "type.default-not-allowed": {
     en: () =>
-      "defaultValue is not allowed for an array, allowedTypes, Bytes or Json value",
+      "defaultValue is not allowed for an array, allowedTypes, Bytes, Json or RichText value",
     uk: () =>
-      "defaultValue не допускається для масиву, allowedTypes, Bytes чи Json",
+      "defaultValue не допускається для масиву, allowedTypes, Bytes, Json чи RichText",
     hint: {
       en: "Such a value has no scalar literal that would make a valid column DEFAULT.",
       uk: "Таке значення не має скалярного літерала, з якого вийшов би коректний DEFAULT колонки.",
@@ -1316,42 +1380,62 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         ? `${p.statement} (${p.class}) at line ${p.line} is not allowed in the .sql module of a kind object`
         : p.detail === "rowRuleName"
           ? `CHECK at line ${p.line} has no constraint name`
-          : p.detail === undefined || p.detail === "allInSchema"
-            ? `${p.statement} at line ${p.line} is not allowed in a .sql file`
-            : `${p.statement} at line ${p.line} is not allowed in a .sql file: ${p.detail}`,
+          : p.detail === "clusterObject"
+            ? `${p.statement} at line ${p.line} targets a cluster-level object, which the application database does not own`
+            : p.detail === "unknownObjectType"
+              ? `${p.statement} at line ${p.line} targets an object type the compiler does not know`
+              : p.detail === undefined || p.detail === "allInSchema"
+                ? `${p.statement} at line ${p.line} is not allowed in a .sql file`
+                : `${p.statement} at line ${p.line} is not allowed in a .sql file: ${p.detail}`,
     uk: (p) =>
       p.detail === "kindModule"
         ? `${p.statement} (${p.class}) у рядку ${p.line} не дозволений у модулі .sql об'єкта виду`
         : p.detail === "rowRuleName"
           ? `CHECK у рядку ${p.line} не має імені обмеження`
-          : p.detail === undefined || p.detail === "allInSchema"
-            ? `${p.statement} у рядку ${p.line} не дозволений у файлі .sql`
-            : `${p.statement} у рядку ${p.line} не дозволений у файлі .sql: ${p.detail}`,
+          : p.detail === "clusterObject"
+            ? `${p.statement} у рядку ${p.line} стосується об'єкта кластера, яким база застосунку не володіє`
+            : p.detail === "unknownObjectType"
+              ? `${p.statement} у рядку ${p.line} стосується типу об'єкта, якого компілятор не знає`
+              : p.detail === undefined || p.detail === "allInSchema"
+                ? `${p.statement} у рядку ${p.line} не дозволений у файлі .sql`
+                : `${p.statement} у рядку ${p.line} не дозволений у файлі .sql: ${p.detail}`,
     hint: {
       en: (p) =>
         p.detail === "kindModule"
           ? (KIND_MODULE_REPLACEMENT[String(p.class)] ?? KIND_MODULE_GENERAL).en
           : p.detail === "rowRuleName"
             ? "Name the row rule: ALTER TABLE <table> ADD CONSTRAINT <name> CHECK (…). The name identifies the constraint in the database and in explain."
-            : p.detail === "allInSchema"
-              ? "Grant on each object: ON ALL … IN SCHEMA is a one-off action, not a catalog state."
-              : p.feature === "rowLevelSecurity"
-                ? "Row-level security is a property of the table: set rowLevelSecurity on the table in metadata instead of ALTER TABLE."
-                : p.feature === "publication"
-                  ? "The provider creates publications; a .sql file manages only their membership: use ALTER PUBLICATION … ADD/DROP/SET TABLE."
-                  : ".sql files hold objects the model does not own: functions, procedures, aggregates, triggers, views, materialized views, policies, grants, default privileges, comments, extensions, sequences, domains, publication membership (ALTER PUBLICATION), REPLICA IDENTITY and function settings. Tables, indexes and enum types are metadata objects; DROP and data changes are not desired state.",
+            : p.detail === "clusterObject"
+              ? p.feature === "database"
+                ? "CONNECT and logins are an operator operation, not desired state; see docs/external-writer.md of the application."
+                : "A cluster-level object is outside the desired state of the application database."
+              : p.detail === "unknownObjectType"
+                ? "Use a GRANT/REVOKE or COMMENT form on an object of the application database."
+                : p.detail === "allInSchema"
+                  ? "Grant on each object: ON ALL … IN SCHEMA is a one-off action, not a catalog state."
+                  : p.feature === "rowLevelSecurity"
+                    ? "Row-level security is a property of the table: set rowLevelSecurity on the table in metadata instead of ALTER TABLE."
+                    : p.feature === "publication"
+                      ? "The provider creates publications; a .sql file manages only their membership: use ALTER PUBLICATION … ADD/DROP/SET TABLE."
+                      : ".sql files hold objects the model does not own: functions, procedures, aggregates, triggers, views, materialized views, policies, grants, default privileges, comments, extensions, sequences, domains, publication membership (ALTER PUBLICATION), REPLICA IDENTITY and function settings. Tables, indexes and enum types are metadata objects; DROP and data changes are not desired state.",
       uk: (p) =>
         p.detail === "kindModule"
           ? (KIND_MODULE_REPLACEMENT[String(p.class)] ?? KIND_MODULE_GENERAL).uk
           : p.detail === "rowRuleName"
             ? "Дайте правилу рядка ім'я: ALTER TABLE <таблиця> ADD CONSTRAINT <ім'я> CHECK (…). Ім'я ідентифікує обмеження в базі й у explain."
-            : p.detail === "allInSchema"
-              ? "Надавайте гранти на кожен об'єкт: ON ALL … IN SCHEMA — разова дія, а не стан каталогу."
-              : p.feature === "rowLevelSecurity"
-                ? "Row-level security — властивість таблиці: задайте rowLevelSecurity на таблиці в метаданих замість ALTER TABLE."
-                : p.feature === "publication"
-                  ? "Публікації створює провайдер; файл .sql керує лише членством у них: використайте ALTER PUBLICATION … ADD/DROP/SET TABLE."
-                  : "Файли .sql містять об'єкти, якими модель не володіє: функції, процедури, агрегати, тригери, представлення, матеріалізовані представлення, політики, гранти, привілеї за замовчуванням, коментарі, розширення, послідовності, домени, членство в публікаціях (ALTER PUBLICATION), REPLICA IDENTITY і налаштування функцій. Таблиці, індекси й енам-типи — об'єкти метаданих; DROP і зміни даних не є бажаним станом.",
+            : p.detail === "clusterObject"
+              ? p.feature === "database"
+                ? "CONNECT і логіни — операція оператора, а не бажаний стан; див. docs/external-writer.md застосунку."
+                : "Об'єкт кластера поза бажаним станом бази застосунку."
+              : p.detail === "unknownObjectType"
+                ? "Використайте GRANT/REVOKE або COMMENT на об'єкті бази застосунку."
+                : p.detail === "allInSchema"
+                  ? "Надавайте гранти на кожен об'єкт: ON ALL … IN SCHEMA — разова дія, а не стан каталогу."
+                  : p.feature === "rowLevelSecurity"
+                    ? "Row-level security — властивість таблиці: задайте rowLevelSecurity на таблиці в метаданих замість ALTER TABLE."
+                    : p.feature === "publication"
+                      ? "Публікації створює провайдер; файл .sql керує лише членством у них: використайте ALTER PUBLICATION … ADD/DROP/SET TABLE."
+                      : "Файли .sql містять об'єкти, якими модель не володіє: функції, процедури, агрегати, тригери, представлення, матеріалізовані представлення, політики, гранти, привілеї за замовчуванням, коментарі, розширення, послідовності, домени, членство в публікаціях (ALTER PUBLICATION), REPLICA IDENTITY і налаштування функцій. Таблиці, індекси й енам-типи — об'єкти метаданих; DROP і зміни даних не є бажаним станом.",
     },
   },
   "sql.unit-duplicate": {
@@ -1480,6 +1564,30 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Postgres evaluates a view, a policy expression and the default, generated, CHECK and index expressions of an adopted table on every read or write, also by the API role, so they call only allowlisted builtins (unqualified or pg_catalog.<name>), functions of the model by schema and name, and listed provider functions such as auth.uid(). A column default may also call nextval('<schema>.<sequence>') of a sequence of the model. set_config, functions that execute SQL text and other functions are refused in every file, debt included. Move the logic into a function of the model and call it by its qualified name, or into a command of the object.",
       uk: "Postgres обчислює подання, вираз політики й вирази за замовчуванням, генеровані, CHECK та індексів прийнятої таблиці на кожному читанні чи записі, зокрема ролі API, тож вони кличуть лише вбудовані з переліку (некваліфіковані чи pg_catalog.<ім'я>), функції моделі за схемою й іменем і поіменні функції провайдера, як-от auth.uid(). Значення колонки за замовчуванням може ще кликати nextval('<схема>.<послідовність>') послідовності моделі. set_config, функції, що виконують текст SQL, та інші функції відмовляються в будь-якому файлі, борг включно. Перенесіть логіку у функцію моделі й кличте її кваліфікованим іменем або в команду об'єкта.",
+    },
+  },
+  "sql.scope-set-direct-call": {
+    en: (p) =>
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of scope kind ${p.kind}`,
+    uk: (p) =>
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind}`,
+    hint: {
+      en: (p) =>
+        `Call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call.`,
+      uk: (p) =>
+        `Кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик.`,
+    },
+  },
+  "sql.debt-scope-set-call": {
+    en: (p) =>
+      `Debt SQL unit ${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of scope kind ${p.kind}`,
+    uk: (p) =>
+      `Одиниця боргового SQL ${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind}`,
+    hint: {
+      en: (p) =>
+        `Debt SQL (listed in sql-debt.json) may keep this call while it stays debt: code that runs inside a command or a head never reaches it, and a head that does reach it is refused (sql.scope-set-direct-call). When you convert the unit, call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call.`,
+      uk: (p) =>
+        `Борговий SQL (перелічений у sql-debt.json) може лишати цей виклик, поки він — борг: код посеред команди й голова його не досягають, а голову, що досягає, відмовлено (sql.scope-set-direct-call). Під час конверсії одиниці кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик.`,
     },
   },
   "sql.namespace-conflict": {
@@ -1661,8 +1769,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.identity} у рядку ${p.line} — борг дослівного SQL, якого немає в sql-debt.json`,
     hint: {
-      en: "Debt only shrinks: introspect alone writes sql-debt.json, fix only removes entries. Express the statement through metadata (a kind property, an EventSubscription) or as a function in the closed shell (LANGUAGE sql or plpgsql, explicit volatility, SECURITY DEFINER only with SET search_path = ''); moving it from a kind module to sql/ does not make it acceptable.",
-      uk: "Борг лише зменшується: sql-debt.json пише тільки introspect, fix лише прибирає записи. Виразіть оператор метаданими (властивість виду, EventSubscription) або функцією в закритій оболонці (LANGUAGE sql чи plpgsql, явна волатильність, SECURITY DEFINER лише з SET search_path = ''); перенесення з модуля виду в sql/ не робить його прийнятним.",
+      en: "Debt only shrinks: introspect alone writes sql-debt.json, fix only removes entries. Express the statement through metadata (a kind property, an EventSubscription) or as a function in the closed shell (LANGUAGE sql or plpgsql, explicit volatility, SECURITY DEFINER only with SET search_path = ''); moving it from a kind module to sql/ does not make it acceptable. A table grant to an external role is a declaration, not debt, only on a schema-qualified CustomTable (ON TABLE schema.table).",
+      uk: "Борг лише зменшується: sql-debt.json пише тільки introspect, fix лише прибирає записи. Виразіть оператор метаданими (властивість виду, EventSubscription) або функцією в закритій оболонці (LANGUAGE sql чи plpgsql, явна волатильність, SECURITY DEFINER лише з SET search_path = ''); перенесення з модуля виду в sql/ не робить його прийнятним. Табличний грант зовнішній ролі — оголошення, а не борг, лише на CustomTable із кваліфікованою схемою (ON TABLE схема.таблиця).",
     },
   },
   "sql.debt-session-write": {
@@ -2076,12 +2184,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       `Name "${p.name}" is taken by a standard element of the kind ${p.kind}`,
     uk: (p) => `Ім'я "${p.name}" зайняте стандартним елементом виду ${p.kind}`,
   },
-  "identity.name-structural": {
-    en: (p) =>
-      `Name "${p.name}" is a structural word of operation error paths; give the element another name`,
-    uk: (p) =>
-      `Ім'я "${p.name}" — структурне слово шляхів помилок операції; дайте елементу інше ім'я`,
-  },
   "reference.unresolved": {
     en: (p) => `${p.kind} "${p.name}" does not exist`,
     uk: (p) => `${p.kind} "${p.name}" не існує`,
@@ -2094,22 +2196,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         `Qualify the marker as <Kind>.<Name>, for example ${String(p.candidates).split(", ")[0]}.`,
       uk: (p) =>
         `Кваліфікуйте маркер як <Kind>.<Name>, наприклад ${String(p.candidates).split(", ")[0]}.`,
-    },
-  },
-  "register.balance-control-resource": {
-    en: (p) => `Register has no resource "${p.name}"`,
-    uk: (p) => `У регістрі немає ресурсу "${p.name}"`,
-    hint: {
-      en: "balanceControl lists logical names of the register's resources.",
-      uk: "balanceControl перелічує логічні імена ресурсів регістра.",
-    },
-  },
-  "register.balance-control-duplicate": {
-    en: (p) => `Resource "${p.name}" is already listed in balanceControl`,
-    uk: (p) => `Ресурс "${p.name}" уже є в balanceControl`,
-    hint: {
-      en: "List each resource once.",
-      uk: "Перелічіть кожен ресурс один раз.",
     },
   },
   "posting.field-unknown": {
@@ -2540,6 +2626,130 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     },
   },
 
+  "languages.catalog-duplicate": {
+    en: (p) =>
+      `Catalog "${p.name}" is a second languages catalog: "${p.firstFile}" already has role languages`,
+    uk: (p) =>
+      `Довідник "${p.name}" — другий довідник мов: "${p.firstFile}" уже має роль languages`,
+    hint: {
+      en: "A project has one languages catalog: remove role from the other one.",
+      uk: "У проєкті один довідник мов: приберіть role з іншого.",
+    },
+  },
+  "languages.scope-not-none": {
+    en: (p) => `Languages catalog "${p.name}" must have scope "none"`,
+    uk: (p) => `Довідник мов "${p.name}" мусить мати scope "none"`,
+    hint: {
+      en: "Data languages are a property of the project, not of a tenant.",
+      uk: "Мови даних — властивість проєкту, а не тенанта.",
+    },
+  },
+  "languages.code-form": {
+    en: (p) =>
+      `Languages catalog "${p.name}" must have ${p.field} ${p.expected}`,
+    uk: (p) => `Довідник мов "${p.name}" мусить мати ${p.field} ${p.expected}`,
+    hint: {
+      en: "The role fixes the form of the code (a BCP 47 language tag): the platform does not override it silently.",
+      uk: "Роль задає форму коду (мовний тег BCP 47): платформа не перевизначає її мовчки.",
+    },
+  },
+  "languages.description-required": {
+    en: (p) => `Languages catalog "${p.name}" must have a description`,
+    uk: (p) => `Довідник мов "${p.name}" мусить мати найменування`,
+    hint: {
+      en: "The description is part of the guest grant on published languages: set descriptionLength above 0.",
+      uk: "Найменування входить у грант гостя на опубліковані мови: задайте descriptionLength більше 0.",
+    },
+  },
+  "languages.public-read": {
+    en: (p) =>
+      `Languages catalog "${p.name}" must not have publicRead: the role already lets a guest read published rows`,
+    uk: (p) =>
+      `Довідник мов "${p.name}" не може мати publicRead: роль уже дає гостю читання опублікованих рядків`,
+    hint: {
+      en: "publicRead would open rows in the draft state to a guest: remove it.",
+      uk: "publicRead відкрив би гостю рядки в стані draft: приберіть його.",
+    },
+  },
+  "languages.predefined-items": {
+    en: (p) =>
+      `Languages catalog "${p.name}" must not declare predefinedItems: the role derives the primary language row`,
+    uk: (p) =>
+      `Довідник мов "${p.name}" не може оголошувати predefinedItems: рядок основної мови виводить роль`,
+    hint: {
+      en: "Add other languages as data, not as predefined items.",
+      uk: "Додавайте інші мови даними, а не передвизначеними елементами.",
+    },
+  },
+  "languages.seed-unsafe": {
+    en: (p) =>
+      `${p.reason === "rowRule" ? `Row rule "${p.element}"` : `Attribute "${p.element}"`} of languages catalog "${p.name}" would break the seed of the primary language: ${(PROVISION_HAZARD[String(p.reason)] ?? { en: p.reason }).en}`,
+    uk: (p) =>
+      `${p.reason === "rowRule" ? `Правило рядка "${p.element}"` : `Реквізит "${p.element}"`} довідника мов "${p.name}" зірвав би засів основної мови: ${(PROVISION_HAZARD[String(p.reason)] ?? { uk: p.reason }).uk}`,
+    hint: {
+      en: "Apply seeds the primary language row with only the role columns, the code and the description: every other column must accept that row.",
+      uk: "Apply засіває рядок основної мови лише з колонками ролі, кодом і найменуванням: кожна інша колонка мусить прийняти такий рядок.",
+    },
+  },
+  "languages.primary-missing": {
+    en: (p) =>
+      `Languages catalog "${p.name}" has no primary language: the project declares no primaryDataLanguage`,
+    uk: (p) =>
+      `Довідник мов "${p.name}" не має основної мови: у проєкті немає primaryDataLanguage`,
+    hint: {
+      en: "Set primaryDataLanguage in project.meta.json to a language code.",
+      uk: "Задайте primaryDataLanguage у project.meta.json кодом мови.",
+    },
+  },
+  "languages.primary-without-catalog": {
+    en: (p) =>
+      `The project declares primaryDataLanguage "${p.language}", but no catalog has role languages`,
+    uk: (p) =>
+      `Проєкт оголошує primaryDataLanguage "${p.language}", але жоден довідник не має ролі languages`,
+    hint: {
+      en: "Add a catalog with role languages, or remove primaryDataLanguage.",
+      uk: "Додайте довідник із роллю languages або приберіть primaryDataLanguage.",
+    },
+  },
+  "numerator.target-kind": {
+    en: (p) => `numerator names ${p.kind} "${p.name}", not a Numerator`,
+    uk: (p) => `numerator називає ${p.kind} "${p.name}", а не Numerator`,
+    hint: {
+      en: "Name an object of kind Numerator.",
+      uk: "Назвіть об'єкт виду Numerator.",
+    },
+  },
+  "numerator.catalog-periodicity": {
+    en: (p) =>
+      `"${p.name}" has a numerator with periodicity ${p.periodicity}, but a catalog has no date`,
+    uk: (p) =>
+      `"${p.name}" має нумератор з періодичністю ${p.periodicity}, але довідник не має дати`,
+    hint: {
+      en: "Use numberPeriodicity None for a numerator assigned to a catalog.",
+      uk: "Для нумератора довідника задайте numberPeriodicity None.",
+    },
+  },
+  "numerator.scope-kind": {
+    en: (p) =>
+      `"${p.name}" shares a numerator with "${p.first}", but their scope kinds differ`,
+    uk: (p) =>
+      `"${p.name}" ділить нумератор з "${p.first}", але їхні види скоупу різні`,
+    hint: {
+      en: "The counter key holds the value of one scope kind: give the objects of one numerator the same scope kind.",
+      uk: "Ключ лічильника містить значення одного виду скоупу: дайте об'єктам одного нумератора той самий вид скоупу.",
+    },
+  },
+  "numerator.role-shared": {
+    en: (p) =>
+      `Catalog "${p.name}" has a system role and cannot share a numerator`,
+    uk: (p) =>
+      `Довідник "${p.name}" має системну роль і не може ділити нумератор`,
+    hint: {
+      en: "The role fixes the form of the code: use numbering for its own numerator.",
+      uk: "Роль задає форму коду: використайте numbering для власного нумератора.",
+    },
+  },
+
   "membership.not-scoped": {
     en: (p) =>
       `Catalog "${p.name}" has membership but no scope column of its own: it is unscoped or the root of its scope kind`,
@@ -2581,12 +2791,22 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   },
   "rights.custom-action-reserved": {
     en: (p) =>
-      `Custom action "${p.action}" repeats a standard action of ${p.kind}`,
+      p.reason === "platform"
+        ? `Custom action "${p.action}" repeats a reserved platform action`
+        : `Custom action "${p.action}" repeats a standard action of ${p.kind}`,
     uk: (p) =>
-      `Кастомна дія "${p.action}" повторює стандартну дію виду ${p.kind}`,
+      p.reason === "platform"
+        ? `Кастомна дія "${p.action}" повторює зарезервовану дію платформи`
+        : `Кастомна дія "${p.action}" повторює стандартну дію виду ${p.kind}`,
     hint: {
-      en: "Rename the custom action: the standard action already exists.",
-      uk: "Перейменуйте кастомну дію: стандартна дія вже існує.",
+      en: (p) =>
+        p.reason === "platform"
+          ? "Rename the custom action: the platform reserves this name for its own action on every object."
+          : "Rename the custom action: the standard action already exists.",
+      uk: (p) =>
+        p.reason === "platform"
+          ? "Перейменуйте кастомну дію: платформа резервує це ім'я для власної дії на кожному об'єкті."
+          : "Перейменуйте кастомну дію: стандартна дія вже існує.",
     },
   },
   "rights.custom-action-effects": {
@@ -2726,17 +2946,23 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       p.role !== undefined
         ? `Role "${p.role}" is assigned on "${p.name}", which is not a rights container`
         : p.source === undefined
-          ? `Container binding "${p.attribute}" references "${p.name}", which is not a rights container`
+          ? `Container binding "${p.attribute}" references "${p.name}", which is neither a rights container nor bound to one`
           : `Assignment source "${p.source}" is assigned on "${p.name}", which is not a rights container`,
     uk: (p) =>
       p.role !== undefined
         ? `Роль "${p.role}" має рівень "${p.name}", який не є контейнером прав`
         : p.source === undefined
-          ? `Прив'язка до контейнера "${p.attribute}" посилається на "${p.name}", який не є контейнером прав`
+          ? `Прив'язка до контейнера "${p.attribute}" посилається на "${p.name}", який не є контейнером прав і не прив'язаний до нього`
           : `Джерело призначень "${p.source}" має рівень "${p.name}", який не є контейнером прав`,
     hint: {
-      en: "Set rightsContainer: true on the target catalog or name another attribute.",
-      uk: "Задайте rightsContainer: true на довіднику-цілі або назвіть інший реквізит.",
+      en: (p) =>
+        p.attribute !== undefined
+          ? "Set rightsContainer: true on the target catalog, give the target its own containerBinding, or name another attribute."
+          : "Set rightsContainer: true on the target catalog or name another catalog.",
+      uk: (p) =>
+        p.attribute !== undefined
+          ? "Задайте rightsContainer: true на довіднику-цілі, дайте цілі власний containerBinding або назвіть інший реквізит."
+          : "Задайте rightsContainer: true на довіднику-цілі або назвіть інший довідник.",
     },
   },
   "rights.container-self": {
@@ -2747,6 +2973,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "A container is the top of its own level: bind it to nothing, or to another container.",
       uk: "Контейнер — вершина власного рівня: не прив'язуйте його або прив'яжіть до іншого контейнера.",
+    },
+  },
+  "rights.container-binding-cycle": {
+    en: (p) =>
+      `The binding chain of "${p.name}" through container binding "${p.attribute}" returns to "${p.name}" itself`,
+    uk: (p) =>
+      `Ланцюжок прив'язок об'єкта "${p.name}" через прив'язку до контейнера "${p.attribute}" повертається до самого "${p.name}"`,
+    hint: {
+      en: "Break the cycle: remove or redirect one binding of the chain, including a binding of a rights container, so that no object is bound back into it. A hierarchy parent is not a binding.",
+      uk: "Розірвіть цикл: приберіть чи змініть одну прив'язку ланцюжка, зокрема прив'язку контейнера прав, щоб жоден об'єкт не був прив'язаний назад у нього. Батько ієрархії — не прив'язка.",
     },
   },
   "rights.dimension-unknown": {
@@ -3018,6 +3254,46 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Приберіть publicRead: рядки людей і їхніх прав читають через ролі. Для публічних профілів оголосіть окремий довідник з публічними полями й посиланням на «Користувачі».",
     },
   },
+  "rights.public-read-published-kind": {
+    en: (p) =>
+      `publicRead with published on "${p.object}" needs a kind whose rows are written by commands: the publish and unpublish actions are commands`,
+    uk: (p) =>
+      `publicRead з published на "${p.object}" потребує виду, рядки якого пишуть команди: дії publish і unpublish — команди`,
+    hint: {
+      en: "Use the string form of publicRead, or move the published rows to a catalog.",
+      uk: "Використайте рядкову форму publicRead або винесіть опубліковані рядки в довідник.",
+    },
+  },
+  "rights.public-read-published-immutable": {
+    en: (p) =>
+      `publicRead with published on "${p.object}" is not allowed for this kind: the publish and unpublish actions would change the header of an immutable (posted) object`,
+    uk: (p) =>
+      `publicRead з published на "${p.object}" не дозволено для цього виду: дії publish і unpublish змінювали б шапку незмінного (проведеного) об'єкта`,
+    hint: {
+      en: "Use the string form of publicRead, or move the published rows to a catalog.",
+      uk: "Використайте рядкову форму publicRead або винесіть опубліковані рядки в довідник.",
+    },
+  },
+  "rights.public-read-published-rights": {
+    en: (p) =>
+      `publicRead with published on "${p.object}" needs the rights functions of the project: a draft row is shown by the rights, not by the condition`,
+    uk: (p) =>
+      `publicRead з published на "${p.object}" потребує функцій прав проєкту: чернетку показують права, а не умова`,
+    hint: {
+      en: "Declare a role and the users catalog (or a membership source), or use the string form of publicRead.",
+      uk: "Оголосіть роль і довідник «Користувачі» (або джерело членства) або використайте рядкову форму publicRead.",
+    },
+  },
+  "rights.public-read-published-read": {
+    en: (p) =>
+      `publicRead with published on "${p.object}" needs the object to have a rights contract with the read action`,
+    uk: (p) =>
+      `publicRead з published на "${p.object}" потребує, щоб об'єкт мав контракт прав з дією read`,
+    hint: {
+      en: "Use the string form of publicRead.",
+      uk: "Використайте рядкову форму publicRead.",
+    },
+  },
   "rights.include-target": {
     en: (p) =>
       `include names ${p.kind} "${p.name}", but only a rights set can be included`,
@@ -3140,6 +3416,86 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Move the logic into a command hook of the catalog: it sees the creator's member row before the write.",
       uk: "Перенесіть логіку в хук команди довідника: він бачить рядок учасника творця до запису.",
+    },
+  },
+  "rights.platform-action": {
+    en: (p) =>
+      `Action ${p.action} is a platform action: only a platform function performs it, so no grant, deny or selector may name it`,
+    uk: (p) =>
+      `Дія ${p.action} — платформна: її виконує лише функція платформи, тож жоден грант, deny чи селектор не може її називати`,
+    hint: {
+      en: "Remove the action from the entry; a platform action needs no grant.",
+      uk: "Приберіть дію із запису: платформна дія гранту не потребує.",
+    },
+  },
+  "rights.invitations-unused": {
+    en: () =>
+      "Invitations are declared, but no scope kind has a membership catalog and system role assignments of its level without adopted sources: no catalog can issue them",
+    uk: () =>
+      "Запрошення оголошено, але жоден вид скоупу не має довідника членства й системних «Призначень ролей» свого рівня без прийнятих джерел: видавати їх нема на чому",
+    hint: {
+      en: "Remove invitations from the project, or give a scope kind a membership catalog and system role assignments.",
+      uk: "Приберіть invitations із проєкту або дайте виду скоупу довідник членства й системні «Призначення ролей».",
+    },
+  },
+  "rights.invitation-set-function": {
+    en: (p) =>
+      `Scope kind "${p.scopeKind}" carries invitations but has a verbatim set function: acceptance re-judges the issuer, and an application set function computes only the current user's tenants, so it cannot be evaluated for the issuer`,
+    uk: (p) =>
+      `Вид скоупу "${p.scopeKind}" має запрошення, але дослівну функцію множини: прийняття заново судить видавця, а функція множини застосунку обчислює тенанти лише поточного користувача, тож для видавця її не обчислити`,
+    hint: {
+      en: 'Use setFunction "membership" on the scope kind, or remove invitations from the project.',
+      uk: 'Задайте виду скоупу setFunction "membership" або приберіть invitations із проєкту.',
+    },
+  },
+  "rights.invitation-issuer-dimension": {
+    en: (p) =>
+      `Role ${p.role} has update on ${p.catalog} through access dimension "${p.dimension}", whose values come from a function: acceptance re-judges the issuer and cannot evaluate that function for another user, so it refuses an invitation whose issuer has update only through this dimension`,
+    uk: (p) =>
+      `Роль ${p.role} має update на ${p.catalog} через вимір доступу "${p.dimension}", значення якого дає функція: прийняття заново судить видавця й не обчислює цю функцію для іншого користувача, тож відмовляє запрошенню, чий видавець має update лише через цей вимір`,
+    hint: {
+      en: "Issue invitations from a role with update on the any extent, or take the dimension values from a relation catalog.",
+      uk: "Видавайте запрошення роллю з update в обсязі any або беріть значення виміру з довідника зв'язку.",
+    },
+  },
+  "rights.invitation-subscription": {
+    en: (p) =>
+      `A write subscription on ${p.source} of scope kind "${p.scopeKind}" fires on the update that accepts an invitation, which the platform writes as the owner`,
+    uk: (p) =>
+      `Підписка запису на ${p.source} виду скоупу "${p.scopeKind}" спрацьовує на оновленні, що приймає запрошення, яке платформа пише від імені власника`,
+    hint: {
+      en: "Move the logic into a command hook of the catalog.",
+      uk: "Перенесіть логіку в хук команди довідника.",
+    },
+  },
+  "principals.users-required": {
+    en: () =>
+      "Principals are declared, but the project has no Users catalog: a service user is a row of Users",
+    uk: () =>
+      "Принципалів оголошено, але проєкт не має довідника «Користувачі»: службовий користувач — рядок «Користувачів»",
+    hint: {
+      en: 'Add a catalog with role "users", or remove principals from the project.',
+      uk: 'Додайте довідник з роллю "users" або приберіть principals із проєкту.',
+    },
+  },
+  "principals.rights-required": {
+    en: () =>
+      "Principals are declared, but the project has no role assignments: a service user gets its rights only from role assignments",
+    uk: () =>
+      "Принципалів оголошено, але проєкт не має призначень ролей: службовий користувач отримує права лише з призначень ролей",
+    hint: {
+      en: "Declare roles with system role assignments catalogs, or remove principals from the project.",
+      uk: "Оголосіть ролі із системними довідниками «Призначення ролей» або приберіть principals із проєкту.",
+    },
+  },
+  "principals.profile": {
+    en: (p) =>
+      `Principals are declared on the ${p.provider} profile: service users and their keys exist only on the postgres profile`,
+    uk: (p) =>
+      `Принципалів оголошено на профілі ${p.provider}: службові користувачі та їхні ключі є лише на профілі postgres`,
+    hint: {
+      en: 'Set database.provider to "postgres", or remove principals from the project.',
+      uk: 'Задайте database.provider "postgres" або приберіть principals із проєкту.',
     },
   },
   "rights.root-create-author": {
@@ -3359,6 +3715,36 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Надайте ролі читання цих об'єктів або оголосіть роль із fullAccess.",
     },
   },
+  "project.self-sign-up": {
+    en: (p) =>
+      `Open self sign-up lets anyone from the Internet become a signed-in user: objects open to every signed-in user (${p.objects || "none"}) and the grants of everyUser roles (${p.roles || "none"}) are exposed to them`,
+    uk: (p) =>
+      `Відкрита самореєстрація дає змогу будь-кому з Інтернету стати дійсним користувачем: йому відкрито об'єкти для кожного користувача (${p.objects || "немає"}) і гранти ролей everyUser (${p.roles || "немає"})`,
+    hint: {
+      en: "Check that these objects and grants are meant for anyone and list them in selfSignUpAccepted, or set selfSignUp to false.",
+      uk: "Переконайтеся, що ці об'єкти й гранти призначено для будь-кого, і перелічіть їх у selfSignUpAccepted, або вимкніть selfSignUp.",
+    },
+  },
+  "project.self-sign-up-role": {
+    en: (p) =>
+      `selfSignUpAccepted names ${p.kind} "${p.name}" as the role of a grant, but only a role of the everyUser level gives grants to anyone`,
+    uk: (p) =>
+      `selfSignUpAccepted називає ${p.kind} "${p.name}" роллю гранту, але гранти будь-кому дає лише роль рівня everyUser`,
+    hint: {
+      en: "Name a Role with assignedOn everyUser, or remove the entry.",
+      uk: "Назвіть Role з assignedOn everyUser або приберіть запис.",
+    },
+  },
+  "project.self-sign-up-stale": {
+    en: (p) =>
+      `selfSignUpAccepted accepts ${p.entry}, but nothing open to every signed-in user matches it: the entry would silently accept such openness when it appears`,
+    uk: (p) =>
+      `selfSignUpAccepted приймає ${p.entry}, але нічого відкритого кожному користувачу йому не відповідає: запис мовчки прийняв би таку відкритість, коли вона з'явиться`,
+    hint: {
+      en: "Remove the entry (or the actions it no longer matches); accept the openness again when it returns.",
+      uk: "Приберіть запис (чи дії, яким уже нічого не відповідає); прийміть відкритість знову, коли вона повернеться.",
+    },
+  },
   "rights.ownership-target": {
     en: (p) =>
       p.reason === "key"
@@ -3540,6 +3926,23 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Рухи пише проведення, тож реєстратором має бути документ.",
     },
   },
+  "register.dimension-json": {
+    en: (p) =>
+      `Dimension "${p.name}" of an accumulation register cannot be Json`,
+    uk: (p) => `Вимір "${p.name}" регістра накопичення не може мати тип Json`,
+    hint: {
+      en: "A dimension is part of the totals key: jsonb under UNIQUE merges 1.0 and 1.00, while its text keeps them apart, so the key code of the touched keys would split one key. Use a scalar type or a reference.",
+      uk: "Вимір — частина ключа підсумків: jsonb під UNIQUE зливає 1.0 і 1.00, а його текст їх розрізняє, тож код зачепленого ключа розщепив би один ключ. Візьміть скалярний тип чи посилання.",
+    },
+  },
+  "register.no-resources": {
+    en: (p) => `Accumulation register "${p.name}" has no resources`,
+    uk: (p) => `Регістр накопичення "${p.name}" не має ресурсів`,
+    hint: {
+      en: "An accumulation register accumulates its resources: without one it has nothing to sum, and its totals and turnovers have no values. Add a resource of type Integer or Numeric.",
+      uk: "Регістр накопичення накопичує ресурси: без жодного йому нічого підсумовувати, а підсумки й обороти не мають значень. Додайте ресурс типу Integer чи Numeric.",
+    },
+  },
   "posting.register-kind": {
     en: (p) => `${p.kind} "${p.name}" is not a register`,
     uk: (p) => `${p.kind} "${p.name}" не є регістром`,
@@ -3605,6 +4008,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Додайте ORDER BY, щоб рядки рухів видавалися в детермінованому порядку.",
     },
   },
+  "posting.movements-reads-register": {
+    en: (p) =>
+      `The movement query block at line ${p.line} reads accumulation register "${p.register}" (${p.relation}), directly or through a view or SQL function`,
+    uk: (p) =>
+      `Блок запиту рухів у рядку ${p.line} читає регістр накопичення "${p.register}" (${p.relation}) прямо або через подання чи SQL-функцію`,
+    hint: {
+      en: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement.",
+      uk: "Запит рухів виконується один раз до замків ключів, тож його рядки не мають залежати від залишків регістра: читайте лише документи й довідники або використайте рух конструктора.",
+    },
+  },
   "posting.recorder-not-allowed": {
     en: (p) =>
       `Register "${p.name}" does not list document "${p.document}" in its recorderTypes`,
@@ -3613,6 +4026,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Add the document to the register's recorderTypes.",
       uk: "Додайте документ до recorderTypes регістра.",
+    },
+  },
+  "posting.recorder-movements-undeclared": {
+    en: (p) =>
+      `Document "${p.document}" is a recorder of register "${p.name}" but does not list it in registerMovements`,
+    uk: (p) =>
+      `Документ "${p.document}" є реєстратором регістра "${p.name}", але не називає його в registerMovements`,
+    hint: {
+      en: "Add the register to the document's registerMovements, or remove the document from the register's recorderTypes.",
+      uk: "Додайте регістр до registerMovements документа або приберіть документ із recorderTypes регістра.",
+    },
+  },
+  "register.recorder-types-empty": {
+    en: (p) => `${p.kind} "${p.name}" has no recorderTypes`,
+    uk: (p) => `${p.kind} "${p.name}" не має recorderTypes`,
+    hint: {
+      en: "List at least one document in recorderTypes: movements of a recorder-keyed register are bound to their recorder by a CHECK and a foreign key.",
+      uk: "Додайте до recorderTypes хоча б один документ: рухи регістра з реєстратором прив'язані до нього CHECK і зовнішнім ключем.",
     },
   },
   "posting.fields-incomplete": {
@@ -3697,8 +4128,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `Column ${p.name} is already declared in table ${p.table}`,
     uk: (p) => `Колонка ${p.name} уже оголошена в таблиці ${p.table}`,
     hint: {
-      en: "Standard columns of the kind and polymorphic <name>_type/<name>_id pairs take column names too.",
-      uk: "Стандартні колонки виду та поліморфні пари <ім'я>_type/<ім'я>_id теж займають імена колонок.",
+      en: "Standard columns of the kind, polymorphic <name>_type/<name>_id pairs and, in recorder-keyed registers, recorder_posted and rec_<kind label> of each recorder take column names too.",
+      uk: "Стандартні колонки виду, поліморфні пари <ім'я>_type/<ім'я>_id і в регістрах з реєстратором recorder_posted та rec_<мітка> кожного реєстратора теж займають імена колонок.",
     },
   },
   "physical.function-duplicate": {
@@ -3844,42 +4275,50 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
   // (`scopes` — причина, `at` — pointer, `table` — ключ). Усі — «вхід непридатний».
   "operation.input-invalid": {
     en: (p) =>
-      p.scopes !== undefined
-        ? `The scopes input ${
-            p.scopes === "target"
-              ? "is allowed only with the scopeKinds collection of Project"
-              : p.scopes === "table-unknown"
-                ? `names ${p.table}, which is not a CustomTable of the project`
-                : `names ${p.table}, which already declares its scope: changing a scope is another operation`
-          } (at ${p.at}); nothing was changed`
-        : p.at === undefined
-          ? "The operation needs metadata that compiles without errors; nothing was changed"
-          : `The operation input must not carry "id" (at ${p.at}): ids are assigned by the operation; nothing was changed`,
+      p.objects !== undefined
+        ? `The objects input is allowed only with the scopeKinds collection of Project (at ${p.at}); nothing was changed`
+        : p.scopes !== undefined
+          ? `The scopes input ${
+              p.scopes === "target"
+                ? "is allowed only with the scopeKinds collection of Project"
+                : p.scopes === "table-unknown"
+                  ? `names ${p.table}, which is not a CustomTable of the project`
+                  : `names ${p.table}, which already declares its scope: changing a scope is another operation`
+            } (at ${p.at}); nothing was changed`
+          : p.at === undefined
+            ? "The operation needs metadata that compiles without errors; nothing was changed"
+            : `The operation input must not carry "id" (at ${p.at}): ids are assigned by the operation; nothing was changed`,
     uk: (p) =>
-      p.scopes !== undefined
-        ? `Вхід scopes ${
-            p.scopes === "target"
-              ? "дозволено лише з колекцією scopeKinds проєкту"
-              : p.scopes === "table-unknown"
-                ? `називає ${p.table}, якої немає серед CustomTable проєкту`
-                : `називає ${p.table}, що вже оголошує скоуп: зміна скоупу — інша операція`
-          } (у ${p.at}); нічого не змінено`
-        : p.at === undefined
-          ? "Операція потребує метаданих, що компілюються без помилок; нічого не змінено"
-          : `Вхід операції не повинен містити "id" (у ${p.at}): id призначає операція; нічого не змінено`,
+      p.objects !== undefined
+        ? `Вхід objects дозволено лише з колекцією scopeKinds проєкту (у ${p.at}); нічого не змінено`
+        : p.scopes !== undefined
+          ? `Вхід scopes ${
+              p.scopes === "target"
+                ? "дозволено лише з колекцією scopeKinds проєкту"
+                : p.scopes === "table-unknown"
+                  ? `називає ${p.table}, якої немає серед CustomTable проєкту`
+                  : `називає ${p.table}, що вже оголошує скоуп: зміна скоупу — інша операція`
+            } (у ${p.at}); нічого не змінено`
+          : p.at === undefined
+            ? "Операція потребує метаданих, що компілюються без помилок; нічого не змінено"
+            : `Вхід операції не повинен містити "id" (у ${p.at}): id призначає операція; нічого не змінено`,
     hint: {
       en: (p) =>
-        p.scopes !== undefined
-          ? "Use scopes only when adding a scope kind to Project, and name only CustomTables that have no scope yet."
-          : p.at === undefined
-            ? "Fix the errors reported with this diagnostic (simetra fix handles missing ids and physical names), then repeat the operation."
-            : "Remove the id from the input; a new element gets a fresh id that is never reused.",
+        p.objects !== undefined
+          ? "Use objects only when adding a scope kind to Project; create other objects with create."
+          : p.scopes !== undefined
+            ? "Use scopes only when adding a scope kind to Project, and name only CustomTables that have no scope yet."
+            : p.at === undefined
+              ? "Fix the errors reported with this diagnostic (simetra fix handles missing ids and physical names), then repeat the operation."
+              : "Remove the id from the input; a new element gets a fresh id that is never reused.",
       uk: (p) =>
-        p.scopes !== undefined
-          ? "Використовуйте scopes лише при додаванні виду скоупу в проєкт і називайте лише CustomTable без скоупу."
-          : p.at === undefined
-            ? "Виправте помилки, наведені поряд із цією діагностикою (відсутні id і фізичні імена лагодить simetra fix), і повторіть операцію."
-            : "Приберіть id із входу; новий елемент отримує свіжий id, який ніколи не перевикористовується.",
+        p.objects !== undefined
+          ? "Використовуйте objects лише при додаванні виду скоупу в проєкт; інші об'єкти створюйте через create."
+          : p.scopes !== undefined
+            ? "Використовуйте scopes лише при додаванні виду скоупу в проєкт і називайте лише CustomTable без скоупу."
+            : p.at === undefined
+              ? "Виправте помилки, наведені поряд із цією діагностикою (відсутні id і фізичні імена лагодить simetra fix), і повторіть операцію."
+              : "Приберіть id із входу; новий елемент отримує свіжий id, який ніколи не перевикористовується.",
     },
   },
   "operation.target-not-found": {
@@ -4418,6 +4857,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Переконайтеся, що від останнього застосування базу ніхто не змінював повз платформу, перегляньте кроки плану й дозвольте drift, щоб застосувати.",
     },
   },
+  "apply.primary-language-changed": {
+    en: (p) =>
+      `The languages table ${p.table} on the target does not match the primary language "${p.language}" of the configuration: the primary language is assigned once, and the seed would not change it`,
+    uk: (p) =>
+      `Таблиця мов ${p.table} на цілі не відповідає основній мові "${p.language}" конфігурації: основну мову призначають один раз, і засів її не змінить`,
+    hint: {
+      en: "Restore primaryDataLanguage in project.meta.json to the code of the primary language in the database; a row with the primary code or the primary flag must be the seeded primary row.",
+      uk: "Поверніть primaryDataLanguage у project.meta.json до коду основної мови в базі; рядок з кодом основної чи ознакою основної має бути засіяним рядком основної мови.",
+    },
+  },
   "apply.plan-versions": {
     en: (p) =>
       `The plan was built with ${p.field} ${p.plan}, but the current one is ${p.current}`,
@@ -4700,6 +5149,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : "Нічого не записано. Крок лишає рядки, що порушують обмеження DEFERRABLE, або їх відхиляє відкладений тригер: виправте крок або дані, з якими він працює.",
     },
   },
+  "apply.function-reissue-failed": {
+    en: (p) =>
+      `Re-issuing function ${p.function} with its own text after the plan's steps failed with SQLSTATE ${p.sqlstate}: ${p.error}. The transaction was rolled back`,
+    uk: (p) =>
+      `Перевидання функції ${p.function} її ж текстом після кроків плану завершилося помилкою SQLSTATE ${p.sqlstate}: ${p.error}. Транзакцію відкочено`,
+    hint: {
+      en: "Nothing was written. Apply re-issues every plpgsql and sql function of the plan's schemas that the apply role can replace, so that pooled sessions recompile them; the others only get a warning. A failure here comes from the function itself, for example an attribute only a superuser may set. Fix what the database reports and apply again.",
+      uk: "Нічого не записано. Застосування перевидає кожну функцію plpgsql і sql схем плану, яку роль застосування може замінити, щоб сесії пулу перекомпілювали їх; решта отримує лише попередження. Збій тут іде від самої функції, наприклад від атрибута, який вправі задати лише суперкористувач. Виправте те, про що повідомляє база, і застосуйте знову.",
+    },
+  },
+  "apply.function-reissue-skipped": {
+    en: (p) =>
+      `${p.count} function(s) of the plan's schemas were not re-issued after the steps, because the applying role cannot replace them (owner: it lacks the privileges of the function's owner; schema-create: it has no CREATE on the schema): ${p.functions}`,
+    uk: (p) =>
+      `${p.count} функцій схем плану не перевидано після кроків, бо роль застосування не може їх замінити (owner: немає привілеїв власника функції; schema-create: немає CREATE на схему): ${p.functions}`,
+    hint: {
+      en: "Pooled sessions may keep plans of these functions compiled before the steps until they reconnect: their owner re-issues them or restarts the sessions. In a normal deployment the applying role owns the schemas and this does not happen.",
+      uk: "Сесії пулу можуть тримати плани цих функцій, скомпільовані до кроків, доки не перепідключаться: їхній власник перевидає їх або перезапускає сесії. У звичайному розгортанні роль застосування володіє схемами, і такого не буває.",
+    },
+  },
   "apply.not-null-violation": {
     en: (p) =>
       p.detail === "rows"
@@ -4842,6 +5311,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Nothing was written. Give the applying role back what the plan found (the right to install plpgsql_check, or USAGE on the schema of the installed extension), or plan again.",
       uk: "Нічого не записано. Поверніть ролі застосування те, що план застав (право поставити plpgsql_check чи USAGE на схему встановленого розширення), або сплануйте знову.",
+    },
+  },
+  "apply.extension-unavailable": {
+    en: (p) =>
+      `The plan checks function bodies with ${p.extension}, but the server has no such extension: it is neither installed in the database nor listed in pg_available_extensions. Nothing was written`,
+    uk: (p) =>
+      `План перевіряє тіла функцій через ${p.extension}, але на сервері такого розширення немає: його немає ні в базі, ні в pg_available_extensions. Нічого не записано`,
+    hint: {
+      en: (p) =>
+        `Install the package of the extension ${p.extension} on the database server (for a Debian-based Postgres image from the PGDG repository it is postgresql-<major>-${String(p.extension).replaceAll("_", "-")}), then apply again. A rehearsal copy on another server needs the package there too. When the plan found the extension installed, put it back into the database as well (\`simetra roles\` on the postgres profile), or plan again.`,
+      uk: (p) =>
+        `Поставте пакет розширення ${p.extension} на сервер бази (для образу Postgres на Debian з репозиторію PGDG це postgresql-<major>-${String(p.extension).replaceAll("_", "-")}) і застосуйте знову. Копії репетиції на іншому сервері пакет потрібен і там. Коли план застав розширення встановленим, поверніть його й у базу (\`simetra roles\` у профілі postgres) або сплануйте знову.`,
     },
   },
   "apply.replication-role": {
@@ -5055,6 +5536,40 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Nothing was planned or created. Platform roles live in the cluster, not in the database, so plan and apply do not create them: run `simetra roles` once with a role that has CREATEROLE, and run the command again.",
       uk: "Нічого не сплановано й не створено. Платформні ролі живуть у кластері, а не в базі, тож план і застосування їх не створюють: один раз запустіть `simetra roles` від ролі з CREATEROLE і повторіть команду.",
+    },
+  },
+  "plan.role-missing": {
+    en: (p) =>
+      `The role(s) ${p.roles} that the desired SQL names do not exist on the ${p.server} server`,
+    uk: (p) =>
+      `Ролей ${p.roles}, які названо в бажаному SQL, немає на сервері ${p.server === "shadow" ? "тіні" : "цілі"}`,
+    // Походження ролі читається з даних T0 (`providerRoles` — ролі запиту API
+    // провайдера проєкту), а не з імені: їх створює `roles`, решту — оператор
+    hint: {
+      en: (p) =>
+        [
+          "Nothing was planned or created. Roles live in the cluster, not in the database, so plan and apply do not create them.",
+          p.providerRoles === ""
+            ? undefined
+            : `Run \`simetra roles\` once with a role that has CREATEROLE to create ${p.providerRoles}, and run the command again.`,
+          p.operatorRoles === ""
+            ? undefined
+            : `The operator creates the login and CONNECT for ${p.operatorRoles}; see docs/external-writer.md of the app.`,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" "),
+      uk: (p) =>
+        [
+          "Нічого не сплановано й не створено. Ролі живуть у кластері, а не в базі, тож план і застосування їх не створюють.",
+          p.providerRoles === ""
+            ? undefined
+            : `Один раз запустіть \`simetra roles\` від ролі з CREATEROLE, щоб створити ${p.providerRoles}, і повторіть команду.`,
+          p.operatorRoles === ""
+            ? undefined
+            : `Логін і CONNECT для ${p.operatorRoles} створює оператор; див. docs/external-writer.md застосунку.`,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" "),
     },
   },
   "plan.platform-role-shape": {
@@ -5606,6 +6121,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "План не записано. Заповніть значення NULL до застосування.",
     },
   },
+  "plan.numbering-backfill": {
+    en: (p) =>
+      `Step ${p.step} fills the NULL values of column ${p.column} of ${p.table}, but this plan also seeds the number counter of that table's numerator: the platform triggers of the table stay enabled during the fill, so empty numbers would be taken from a counter that is not seeded yet and could repeat the numbers already used`,
+    uk: (p) =>
+      `Крок ${p.step} заповнює NULL колонки ${p.column} таблиці ${p.table}, але цей самий план засіває й лічильник номерів нумератора цієї таблиці: тригери платформи таблиці під час заповнення ввімкнені, тож порожні номери взялися б з ще не засіяного лічильника й могли б повторити вже зайняті`,
+    hint: {
+      en: "No plan was written. Apply the change in two steps: first the numbering change, then the change that makes the column NOT NULL.",
+      uk: "План не записано. Застосуйте зміни окремо: спершу зміну нумерації, потім зміну, що робить колонку NOT NULL.",
+    },
+  },
   "plan.backfill-count-failed": {
     en: (p) =>
       `The plan could not count the NULL values of column ${p.column} of ${p.table} with row security off: ${p.error} (SQLSTATE ${p.sqlstate})`,
@@ -5614,16 +6139,6 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "No plan was written. The count must see every row: plan with a role that bypasses row security on this table (its owner without FORCE ROW LEVEL SECURITY, or a role with BYPASSRLS).",
       uk: "План не записано. Підрахунок мусить бачити всі рядки: плануйте роллю, що обходить безпеку рядків цієї таблиці (власником без FORCE ROW LEVEL SECURITY чи роллю з BYPASSRLS).",
-    },
-  },
-  "plan.numbering-not-generated": {
-    en: (p) =>
-      `${p.object} (${p.table}) numbers rows on first write, but counters are not generated yet: the number stays empty`,
-    uk: (p) =>
-      `${p.object} (${p.table}) нумерує рядки першим записом, але лічильники ще не генеруються: номер лишиться порожнім`,
-    hint: {
-      en: "If the object needs no number, set autonumber: false, or codeLength: 0 for a catalog; otherwise the number stays empty until the platform generates counters.",
-      uk: "Якщо номер об'єкту не потрібен, задайте autonumber: false, а довіднику — codeLength: 0; інакше номер лишатиметься порожнім, доки платформа не генерує лічильників.",
     },
   },
   // Попередження, не відмова: заміна законна (спека промоції §8), але
@@ -5688,6 +6203,18 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "The connection itself worked; the failure happened during the database work. The text of the driver error is withheld because it may carry credentials; look up the SQLSTATE, or rerun after fixing the database.",
       uk: "Саме підключення вдалося; збій стався під час роботи з базою. Текст помилки драйвера приховано, бо він може нести облікові дані; знайдіть SQLSTATE або повторіть після виправлення бази.",
+    },
+  },
+  "data.scope-unspecified": {
+    en: (p) =>
+      `The create of ${p.object} names no ${p.attribute}, and the user is a member of ${p.scopes} scopes of kind "${p.scopeKind}": the scope of the new row is not specified. Nothing was written.`,
+    uk: (p) =>
+      `Створення ${p.object} не називає ${p.attribute}, а користувач — учасник ${p.scopes} скоупів виду "${p.scopeKind}": скоуп нового рядка не вказано. Нічого не записано.`,
+    hint: {
+      en: (p) =>
+        `Pass values.${p.attribute} with the scope of the new row; it is taken by itself only when the user is a member of exactly one scope of the kind.`,
+      uk: (p) =>
+        `Передайте values.${p.attribute} зі скоупом нового рядка; сам він береться лише тоді, коли користувач — учасник рівно одного скоупу виду.`,
     },
   },
   "roles.create-role-denied": {
@@ -5786,6 +6313,52 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Nothing was created. Login roles are cluster-wide with fixed names, so the same login would get its rights in the other application's database. Use a separate cluster for each application, or revoke the explicit CONNECT on those databases if they are not Simetra applications.",
       uk: "Нічого не створено. Ролі входу кластерні з фіксованими іменами, тож той самий логін мав би свої права в базі іншого застосунку. Використайте окремий кластер для кожного застосунку або відкличте явний CONNECT на ці бази, якщо вони не застосунки Simetra.",
+    },
+  },
+  "roles.extension-unavailable": {
+    en: (p) =>
+      `The server has no extension ${p.extension}: it is not listed in pg_available_extensions, so \`simetra roles\` cannot install it into the database or the template`,
+    uk: (p) =>
+      `На сервері немає розширення ${p.extension}: його немає в pg_available_extensions, тож \`simetra roles\` не може поставити його в базу чи шаблон`,
+    hint: {
+      en: (p) =>
+        `Nothing was written. Install the package of the extension on the database server (for a Debian-based Postgres image from the PGDG repository it is postgresql-<major>-${String(p.extension).replaceAll("_", "-")}), then run \`simetra roles\` again.`,
+      uk: (p) =>
+        `Нічого не записано. Поставте пакет розширення на сервер бази (для образу Postgres на Debian з репозиторію PGDG це postgresql-<major>-${String(p.extension).replaceAll("_", "-")}) і запустіть \`simetra roles\` знову.`,
+    },
+  },
+  "roles.dev-passwords-unsupported": {
+    en: (p) =>
+      p.provider === undefined
+        ? "devPasswords needs the provider postgres, and the directory has no project.meta.json"
+        : `devPasswords needs the provider postgres, and the project has ${p.provider}`,
+    uk: (p) =>
+      p.provider === undefined
+        ? "devPasswords потребує провайдера postgres, а в теці немає project.meta.json"
+        : `devPasswords потребує провайдера postgres, а проєкт має ${p.provider}`,
+    hint: {
+      en: "Nothing was written. Only the postgres profile creates its login roles in `simetra roles`; drop devPasswords, or run the command in a metadata directory whose project file selects postgres.",
+      uk: "Нічого не записано. Лише профіль postgres створює свої ролі входу в `simetra roles`; приберіть devPasswords або запустіть команду в теці метаданих, файл проєкту якої обирає postgres.",
+    },
+  },
+  "roles.dev-password-missing": {
+    en: (p) =>
+      `devPasswords reads the password of a login role from the environment variable ${p.variable}, and it is not set or empty`,
+    uk: (p) =>
+      `devPasswords читає пароль ролі входу зі змінної середовища ${p.variable}, а вона не задана чи порожня`,
+    hint: {
+      en: "Nothing was written. Set every SIMETRA_*_DEV_PASSWORD variable the diagnostics name in the environment of the command, then run it again.",
+      uk: "Нічого не записано. Задайте в середовищі команди кожну змінну SIMETRA_*_DEV_PASSWORD, яку називають діагностики, і запустіть її знову.",
+    },
+  },
+  "roles.dev-passwords-remote": {
+    en: (p) =>
+      `devPasswords sets known passwords only on a database of this machine, and the database host is ${p.host}`,
+    uk: (p) =>
+      `devPasswords ставить відомі паролі лише в базі цієї машини, а хост бази — ${p.host}`,
+    hint: {
+      en: "Nothing was written. Use devPasswords only with localhost, a 127.0.0.0/8 or ::1 address, or a unix socket; on any other server set the passwords of the login roles yourself.",
+      uk: "Нічого не записано. Використовуйте devPasswords лише з localhost, адресою 127.0.0.0/8 чи ::1 або unix-сокетом; на іншому сервері паролі ролей входу ставте самі.",
     },
   },
   // Режим обслуговування прав (інструмент `rights-maintenance`): усі відмови
@@ -5928,6 +6501,34 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Запустіть інструмент ще раз: він покаже поточний стан і відмовить у тому, що вже зроблено.",
     },
   },
+  "maintenance.not-development": {
+    en: () =>
+      "The database does not carry the development flag simetra.environment = 'development'",
+    uk: () =>
+      "База не має ознаки бази розробника simetra.environment = 'development'",
+    hint: {
+      en: "Nothing was written. Adding a member past the invitation is allowed only in a development database.",
+      uk: "Нічого не записано. Додати учасника в обхід запрошення можна лише в базі розробника.",
+    },
+  },
+  "maintenance.member-exists": {
+    en: (p) => `The user ${p.user} is already a member of this scope`,
+    uk: (p) => `Користувач ${p.user} уже учасник цього скоупу`,
+    hint: {
+      en: "Nothing was written. Assign roles to an existing member through the rights administration commands.",
+      uk: "Нічого не записано. Ролі наявному учаснику призначають команди адміністрування прав.",
+    },
+  },
+  "maintenance.service-user": {
+    en: (p) =>
+      `The user ${p.user} is a service user: rights maintenance is not available to services`,
+    uk: (p) =>
+      `Користувач ${p.user} службовий: обслуговування прав службам недоступне`,
+    hint: {
+      en: "Nothing was written. A service user gets its level by provisioning and its roles through the rights administration commands.",
+      uk: "Нічого не записано. Службовий користувач отримує рівень провізією, а ролі — командами адміністрування прав.",
+    },
+  },
   "introspect.unrepresentable": {
     en: (p) =>
       `${p.object}: ${p.property} cannot be represented in metadata files: ${p.detail}`,
@@ -6024,6 +6625,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Either the rights fingerprint of the snapshot (functions and schemas in scope, roles of the profile and their membership) differs from a fresh read of the catalog (check: fingerprint), or the EXECUTE facts derived from the snapshot disagree with the database's own privilege check for a role of the profile (check: privilege; params function, role, privilege), or a SECURITY DEFINER function of the folder has no EXECUTE fact in the snapshot (check: fact; param function). Nothing was written.",
       uk: "Відбиток прав знімка (функції й схеми межі, ролі профілю та їхнє членство) відрізняється від свіжого читання каталогу (check: fingerprint), або факти EXECUTE, виведені зі знімка, розходяться з власною перевіркою привілеїв бази для ролі профілю (check: privilege; параметри function, role, privilege), або SECURITY DEFINER функція теки не має факту EXECUTE у знімку (check: fact; параметр function). Нічого не записано.",
+    },
+  },
+  "introspect.simetra-managed": {
+    en: (p) =>
+      `The database is managed by Simetra, and the metadata folder does not describe its kind objects: ${p.objects}; kind tables: ${p.tables}`,
+    uk: (p) =>
+      `База під керуванням Simetra, а тека метаданих не описує її об'єктів видів: ${p.objects}; таблиць видів: ${p.tables}`,
+    hint: {
+      en: "Introspection adopts a Simetra database only over the metadata folder it was applied from. Restore the metadata folder from git and introspect again; recovering the folder from the marker snapshot is tracked in issue #170. Nothing was written.",
+      uk: "Інтроспекція приймає базу Simetra лише над текою метаданих, з якої її застосовано. Відновіть теку метаданих з git і повторіть інтроспекцію; відновлення теки зі знімка marker — задача #170. Нічого не записано.",
     },
   },
 }

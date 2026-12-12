@@ -64,7 +64,7 @@ describe("establishServerSession", () => {
     // Серверний рантайм не клієнтський: ні банера, ні входу
     expect(options[0]?.onStaleClient).toBeUndefined()
     expect(options[0]?.onSessionChanged).toBeUndefined()
-    // І8: сервер сигналів не збирає, навіть коли знає їхню адресу
+    // Сервер сигналів не збирає, навіть коли знає їхню адресу (П4-D §4.6)
     expect(options[0]?.signals).toBeUndefined()
     runtime?.dispose()
   })

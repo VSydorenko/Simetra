@@ -12,12 +12,17 @@ import {
 import {
   ATTACHMENTS_TABLE,
   CHECKLIST_TABLE,
+  COMMENT_FILE,
+  REPLY_FILE,
+  REPLY_NOTE_FILE,
   TASK_NOTE_ADOPTED_TABLE,
   compileRights,
+  containerChain,
   policyDomain,
   promotableTaskNote,
   promotedRights,
   taskNoteMapping,
+  withRoles,
 } from "../../../compiler/__tests__/fixtures/rights"
 
 /**
@@ -285,6 +290,35 @@ describe("carrierBackfillSteps", () => {
     ).toEqual([
       { table: CHECKLIST_TABLE, class: "destructive", dataLoss: true },
       { table: ATTACHMENTS_TABLE, class: "dataStep", dataLoss: false },
+    ])
+  })
+
+  // Спека прав контейнера §2: копія рівня читає копію рівня вище, тож її
+  // крок — після; імена таблиць фікстури йдуть у зворотному порядку.
+  it("a chain added over existing tables is backfilled level by level", async () => {
+    const desired = (await compileRights(withRoles(containerChain()))).model!
+      .physical
+    const unbound = { containerBinding: undefined }
+    const applied = (
+      await compileRights(
+        withRoles(containerChain(), {
+          [COMMENT_FILE]: unbound,
+          [REPLY_FILE]: unbound,
+          [REPLY_NOTE_FILE]: unbound,
+        })
+      )
+    ).model!.physical
+    const pending = pendingCarrierCopies(desired, applied, created())
+    expect(
+      carrierBackfillSteps(desired, pending, 0).map((s) => ({
+        table: s.lockedTables[0]!.name,
+        source: s.lockedTables[1]!.name,
+        class: s.class,
+      }))
+    ).toEqual([
+      { table: "task_comment", source: "task", class: "dataStep" },
+      { table: "reply", source: "task_comment", class: "dataStep" },
+      { table: "note", source: "reply", class: "dataStep" },
     ])
   })
 

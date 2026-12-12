@@ -8,6 +8,8 @@ import {
   toSnakeCase,
   standardElementId,
   isObjectOrigin,
+  PLATFORM_ACTIONS,
+  parsePublicRead,
   type CarrierCopyOf,
   type CustomAction,
   type AssignmentSource,
@@ -15,12 +17,19 @@ import {
   type PhysicalColumn,
   type PhysicalTable,
   type Project,
+  type PublicRead,
   type RightsSystemCatalog,
   type ScopeKind,
   type SourceCondition,
+  transitionWrittenColumns,
 } from "simetra/model"
 import { mainTableOf } from "../contracts"
-import { diagnostic, type Diagnostic } from "../diagnostics"
+import {
+  diagnostic,
+  type Diagnostic,
+  type DiagnosticParams,
+  type RuleCode,
+} from "../diagnostics"
 import { PROJECT_FILE, objectKey, type ParsedObject } from "../stages/files"
 import { type ResolvedReference } from "../stages/identity"
 import {
@@ -30,6 +39,7 @@ import {
 } from "../stages/model"
 import { hasRootForeignKey } from "../stages/scope-root"
 import {
+  bindingContract,
   carrierTarget,
   crossTenant,
   elementField,
@@ -45,6 +55,7 @@ import {
   carrierDeclarations,
   customActionEffects,
   customActionsOf,
+  declarationsOf,
   headerReference,
   isMembershipCatalog,
   isRightsContainer,
@@ -55,7 +66,8 @@ import {
   sourceLiteralFits,
   sourceLiteralType,
 } from "./facts"
-import { commandWriteColumns } from "./command-columns"
+import { commandWriteColumns, roleFixedColumns } from "./command-columns"
+import { hasRightsFunctions } from "./functions"
 import { must, projectTarget } from "./references"
 
 /** Вхід правил прав стадії 4: усе, що вже знає цілісність. */
@@ -88,14 +100,8 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
     const custom = new Set(actions.map((a) => a.name))
     // Колонки переходів — з `transition` стандартних дій виду (спека прав §5.3).
     const transitionIds = new Set(
-      def.actions(object.data).flatMap((a) =>
-        a.transition === undefined
-          ? []
-          : [
-              standardElementId(must(object.id), {
-                logicalName: a.transition.column,
-              }),
-            ]
+      transitionWrittenColumns(def.actions(object.data)).map((logicalName) =>
+        standardElementId(must(object.id), { logicalName })
       )
     )
     // Незмінні для шапки колонки. Вид з `commandWrites` (довідник) — усе поза
@@ -120,7 +126,11 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
       .some((a) => a.effects.dml.length > 0)
     actions.forEach((action, index) => {
       const at = `/customActions/${index}`
-      if (standard.has(action.name)) {
+      // Платформне слово зарезервоване на кожному об'єкті: дія з'являється
+      // на довіднику членства лише з `invitations` чи `principals` проєкту, і
+      // кастомна з тим самим іменем розійшлася б із нею тоді (спека
+      // запрошень §8, спека М9 §5.2).
+      if (standard.has(action.name) || PLATFORM_ACTIONS.has(action.name)) {
         diagnostics.push(
           diagnostic(
             "rights.custom-action-reserved",
@@ -129,6 +139,9 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
             {
               action: action.name,
               kind: object.kind,
+              reason: PLATFORM_ACTIONS.has(action.name)
+                ? "platform"
+                : "standard",
             }
           )
         )
@@ -186,19 +199,52 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
       diagnostics.push(...checkOwnership(object, ctx, carriers))
     }
     if (def.rightsBinding) {
-      diagnostics.push(...checkBinding(object, carriers))
+      diagnostics.push(...checkBinding(object, carriers, ctx.model.bindings))
     }
     if (def.rightsExtents.includes("dimension")) {
       diagnostics.push(...checkAccess(object, ctx, carriers))
     }
-    diagnostics.push(...checkCarrierCopies(object, carriers))
+    diagnostics.push(
+      ...checkCarrierCopies(object, carriers, ctx.model.bindings)
+    )
     diagnostics.push(...checkLazyCarriers(object, ctx.references))
   }
   diagnostics.push(...checkDimensions(ctx, carriers))
   diagnostics.push(...checkSources(ctx))
   diagnostics.push(...checkUsers(ctx))
   diagnostics.push(...checkPublicRead(ctx))
+  diagnostics.push(...checkPublishedPublicRead(ctx))
+  diagnostics.push(...checkPrincipals(ctx))
   return diagnostics
+}
+
+/**
+ * Налаштування `principals` (спека М9 §5.2): службовий користувач — рядок
+ * «Користувачів» із правами лише з призначень ролей, а провізію й ключі
+ * платформа будує лише на профілі `postgres` (`supabase` заморожено,
+ * ADR-0117). Без будь-якої з трьох умов налаштування нічого б не дало.
+ */
+function checkPrincipals(ctx: RightsCheckContext): Diagnostic[] {
+  if (ctx.project.principals === undefined) return []
+  const { provider } = ctx.project.database
+  const at = (code: RuleCode, params?: DiagnosticParams) =>
+    diagnostic(code, PROJECT_FILE, "/principals", params)
+  return [
+    ...(ctx.objects.some(isUsers) ? [] : [at("principals.users-required")]),
+    // Та сама умова, що в таблиць прав (`rightsAdminTables`): роль і
+    // системні «Призначення ролей».
+    ...(ctx.objects.some(
+      (o) => KIND_REGISTRY[o.kind].rightsDeclaration === "role"
+    ) &&
+    ctx.objects.some(
+      (o) => KIND_REGISTRY[o.kind].rightsSystem?.(o.data) === "roleAssignments"
+    )
+      ? []
+      : [at("principals.rights-required")]),
+    ...(provider === "postgres"
+      ? []
+      : [at("principals.profile", { provider })]),
+  ]
 }
 
 /**
@@ -228,6 +274,46 @@ function checkPublicRead(ctx: RightsCheckContext): Diagnostic[] {
             }
           ),
         ]
+  })
+}
+
+/**
+ * Умовний `publicRead` (спека публічної частини §5.1) покладається на колонку
+ * `published` і дії `publish`/`unpublish`, які пише лише ядро команд, і на
+ * права, що показують чернетку своїм: без цього умова чи відкрила б чернетку,
+ * чи не мала б хто її публікує. Кожна відмова судить сама, бо причини різні
+ * й їх виправляють по-різному.
+ */
+export function checkPublishedPublicRead(
+  ctx: RightsCheckContext
+): Diagnostic[] {
+  const rightsFunctions = hasRightsFunctions(
+    {
+      roles: declarationsOf(ctx.objects, "role"),
+      users: ctx.objects.find(isUsers),
+      membershipSources: ctx.project.membershipSources,
+    },
+    ctx.project.database.provider
+  )
+  return ctx.objects.flatMap((object) => {
+    const conditional =
+      parsePublicRead((object.data as { publicRead?: PublicRead }).publicRead)
+        ?.conditional === true
+    if (!conditional) return []
+    const def = KIND_REGISTRY[object.kind]
+    const code = !def.commandWrites
+      ? "rights.public-read-published-kind"
+      : !def.conditionalPublicRead
+        ? "rights.public-read-published-immutable"
+        : !rightsFunctions
+          ? "rights.public-read-published-rights"
+          : def.rightsExtents.length === 0 ||
+              !def.actions(object.data).some((a) => a.name === "read")
+            ? "rights.public-read-published-read"
+            : undefined
+    return code === undefined
+      ? []
+      : [diagnostic(code, object.file, "/publicRead", { object: object.name })]
   })
 }
 
@@ -292,40 +378,46 @@ function checkOwnership(
 }
 
 /**
- * Правило прив'язки до контейнера (спека прав §4.3): кінцева ціль
- * носія — об'єкт із `rightsContainer`, не сам об'єкт, і в межах скоупу
- * (інакше чужий контейнер відкрив би рядок).
+ * Правило прив'язки до контейнера (спека прав §4.3, спека прав контейнера
+ * §2): ціль реквізиту — об'єкт із `rightsContainer` (не сам об'єкт) чи об'єкт
+ * із власною прив'язкою, тоді ланцюжок мусить дійти до контейнера без циклу;
+ * і в межах скоупу (інакше чужий контейнер відкрив би рядок). Кожен об'єкт
+ * звітує лише свій крок: ланцюжок, що впирається в помилку нижче, звітує та
+ * ціль.
  */
 function checkBinding(
   object: ParsedObject,
-  carriers: CarrierContext
+  carriers: CarrierContext,
+  bindings: ModelStageResult["bindings"]
 ): Diagnostic[] {
   const carrier = bindingOf(object)
   if (carrier === undefined) return []
-  const pointer = "/containerBinding"
+  const at = "/containerBinding"
   const resolved = resolveCarrier(
     object,
     carrier,
-    { pointer, field: "containerBinding" },
+    { pointer: at, field: "containerBinding" },
     carriers
   )
   if (!resolved.ok) return [resolved.diagnostic]
-  const at = typeof carrier === "string" ? pointer : `${pointer}/1`
   const { field } = resolved.terminal
   const target = carrierTarget(resolved.terminal)
+  const params = { attribute: field.name, name: target.name }
   // Спершу — чи ціль контейнер: не-контейнер, прив'язаний сам до себе,
-  // помиляється ціллю, а не самоприв'язкою контейнера.
-  if (!isRightsContainer(target)) {
-    return [
-      diagnostic("rights.container-target", object.file, at, {
-        attribute: field.name,
-        name: target.name,
-      }),
-    ]
+  // помиляється циклом, а не самоприв'язкою контейнера.
+  if (isRightsContainer(target)) {
+    if (target === object) {
+      return [diagnostic("rights.container-self", object.file, at, params)]
+    }
+  } else if (bindingOf(target) === undefined) {
+    return [diagnostic("rights.container-target", object.file, at, params)]
   }
-  if (target === object) {
+  // Цикл — і крізь контейнер: два контейнери, прив'язані один до одного.
+  // Ланцюжок уже вивела стадія 3 (спека прав контейнера §2): тут — лише його вирок.
+  const chain = bindings.get(must(object.id))
+  if (chain?.ok === false && chain.cycle) {
     return [
-      diagnostic("rights.container-self", object.file, at, {
+      diagnostic("rights.container-binding-cycle", object.file, at, {
         attribute: field.name,
         name: object.name,
       }),
@@ -534,7 +626,8 @@ function checkAccess(
  */
 function checkCarrierCopies(
   object: ParsedObject,
-  carriers: CarrierContext
+  carriers: CarrierContext,
+  bindings: ModelStageResult["bindings"]
 ): Diagnostic[] {
   if (KIND_REGISTRY[object.kind].registerKeys !== undefined) return []
   const objectId = must(object.id)
@@ -556,7 +649,13 @@ function checkCarrierCopies(
       carriers
     )
     if (!resolved.ok) continue
-    const { contract } = resolved
+    // Носій прив'язки в ланцюжку — копія прив'язки цілі, а не реквізит
+    // (спека прав контейнера §2); ланцюжок без контейнера копій не має, його звітує checkBinding.
+    const contract =
+      field === "containerBinding"
+        ? bindingContract(bindings.get(objectId), carriers.physical)?.carrier
+        : resolved.contract
+    if (contract === undefined) continue
     const expected: [PhysicalTable, Omit<CarrierCopyOf, "through">][] = []
     if (contract.via !== undefined) {
       expected.push([
@@ -1203,7 +1302,7 @@ function memberSubjectCatalogs(
     (o) =>
       KIND_REGISTRY[o.kind].rightsSystem?.(o.data) !== undefined &&
       KIND_REGISTRY[o.kind]
-        .standardColumns(o.data)
+        .standardColumns(o.data, undefined)
         .some((column) => column.ref === "member") &&
       scopeKindOf(o, ctx.references) === scopeKindId
   )
@@ -1319,7 +1418,7 @@ function outsideCommandUpdate(
   // `origin.standard` — ім'я в стилі проєкту, а id елемента — канонічне.
   const standardIds = new Map(
     KIND_REGISTRY[object.kind]
-      .standardColumns(object.data)
+      .standardColumns(object.data, undefined)
       .map((def) => [
         standardLogicalName(def, attributeCase),
         standardElementId(objectId, def),
@@ -1331,6 +1430,7 @@ function outsideCommandUpdate(
     attributeCase,
     main: true,
     users: usersCatalogOf(ctx.objects)?.id === objectId,
+    fixed: roleFixedColumns(object),
   })
   const updatable = new Set(update.map(idOf))
   return new Set(

@@ -109,7 +109,7 @@ describe("search fields: normalized column and prefix index", () => {
       await modelOf({
         [PARTY]: catalog("Party", {
           mainPresentation: "Code",
-          codeType: "String",
+          numbering: { numberType: "String" },
         }),
       }),
       "party"
@@ -122,7 +122,7 @@ describe("search fields: normalized column and prefix index", () => {
       await modelOf({
         [PARTY]: catalog("Party", {
           mainPresentation: "Code",
-          codeType: "Number",
+          numbering: { numberType: "Number" },
         }),
       }),
       "party"
@@ -266,6 +266,17 @@ describe("search fields: diagnostics of declared fields", () => {
       "search.field-tabular /search/fields/3",
       "search.field-ref /search/fields/4",
     ])
+  })
+
+  it("a RichText attribute", async () => {
+    expect(
+      await codesOf({
+        [PARTY]: catalog("Party", {
+          attributes: [attribute("body", { type: "RichText" })],
+          search: { fields: ["body"] },
+        }),
+      })
+    ).toEqual(["search.field-rich-text /search/fields/0"])
   })
 
   it("a standard reference is a ref", async () => {

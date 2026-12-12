@@ -192,7 +192,7 @@ export function checkSystemCatalogs(ctx: RightsCheckContext): Diagnostic[] {
     // Суб'єкт — учасник рівня: ціль його FK — довідник членства чи таблиця
     // прийнятого джерела членства (спека прав §4.7); виду без членства цілі немає.
     const subject = KIND_REGISTRY[object.kind]
-      .standardColumns(object.data)
+      .standardColumns(object.data, undefined)
       .some((column) => column.ref === "member")
     if (
       subject &&

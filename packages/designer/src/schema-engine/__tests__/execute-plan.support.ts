@@ -33,6 +33,7 @@ import {
 import { PROVIDER_OWNER_ROLES } from "simetra/model"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
 import {
+  STUB_RUNTIME_CATALOG,
   catalog,
   fingerprintAfterSteps,
   metaFiles,
@@ -349,6 +350,7 @@ export const options = {
   planHash: PLAN_HASH,
   allow: [],
   snapshot: { tables: [] },
+  runtimeCatalog: STUB_RUNTIME_CATALOG,
   sleep: async () => {},
 } satisfies ExecuteOptions
 

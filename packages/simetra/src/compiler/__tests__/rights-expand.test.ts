@@ -52,7 +52,7 @@ const BASE: Layer = {
     access: [{ attribute: "region", dimension: "region" }],
     containerBinding: "project",
   },
-  [COMMENT_FILE]: { containerBinding: ["task", "project"] },
+  [COMMENT_FILE]: { containerBinding: "task" },
   [USERS_FILE]: { ownership: ["ref"] },
   [SET_FILE("TaskReaders")]: { grants: [grant(TASK, ["read"], "any")] },
   [SET_FILE("TaskEditors")]: { grants: [grant(TASK, ["update"], "own")] },

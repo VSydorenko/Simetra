@@ -5,7 +5,12 @@ export {
   logicalTypeOf,
   type ColumnTypeForm,
 } from "./pg-types"
-export { truncatedPeriodExpression, type PeriodUnit } from "./period"
+export {
+  periodFrom,
+  qualifiedPeriodFrom,
+  truncatedPeriodExpression,
+  type PeriodUnit,
+} from "./period"
 export {
   quoteIdent,
   makeObjectName,

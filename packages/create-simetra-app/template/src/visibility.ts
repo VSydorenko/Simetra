@@ -1,4 +1,5 @@
 import type { RuntimeHolder } from "simetra/data"
+import { markHydrated } from "simetra/shell"
 
 type Target = Pick<EventTarget, "addEventListener" | "removeEventListener">
 
@@ -51,7 +52,7 @@ export function startClient(
     // Без знімка гідратувати нічого: рантайм клієнтської навігації порожній
     if (scope.hydrated) scope.holder.current()?.endHydration()
     scope.markHydrated()
-    doc.documentElement.setAttribute("data-hydrated", "true")
+    markHydrated(doc)
   }
   return watchVisibility(scope.holder, doc, win)
 }

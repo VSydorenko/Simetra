@@ -7,6 +7,11 @@ export {
   REFERENCE_METADATA,
 } from "../src/compiler/__tests__/fixtures/reference-domain"
 export * from "../src/compiler/__tests__/helpers"
+export * from "../src/model/runtime/__tests__/rich-text-cases"
+export {
+  STARTER_KIT_SAMPLE,
+  UNKNOWN_NODE_SAMPLE,
+} from "../src/model/runtime/__tests__/rich-text-sample"
 export * from "../src/compiler/__tests__/fixtures/promotion"
 export {
   ATTACHMENTS_TABLE,
@@ -14,14 +19,18 @@ export {
   COMMENT_FILE,
   COMMENT_TABLE,
   ORG_ADMIN_ID,
+  ORG_CAPPED_ID,
   ORG_SCOPE_KIND,
   PROJECT_FILE,
   ORG_KIND_ID,
   PROJECT_TICKET_WRITER_ID,
   adminRoles,
+  cappedRoles,
   commandCoreLayer,
+  containerChain,
   GAUGE_FILE,
   gaugeCasLayer,
+  gaugeRichTextLayer,
   gaugeLineCheckLayer,
   GAUGE_LOG_FILE,
   GAUGE_LOG_TABLE,
@@ -29,6 +38,10 @@ export {
   GAUGE_WRITER_ID,
   GLOBAL_ADMIN_ID,
   GLOBAL_FOUNDER_ID,
+  INVITATIONS,
+  LANGUAGES_FILE,
+  LANGUAGES_TABLE,
+  languagesLayer,
   MEMBER_CREATOR_ID,
   MEMBER_FILE,
   MEMBER_FOCUS,
@@ -41,6 +54,10 @@ export {
   rightsAdminReadingMembers,
   runtimeValuesLayer,
   readQueryLayer,
+  REPLY_FILE,
+  REPLY_NOTE_FILE,
+  REPLY_NOTE_TABLE,
+  REPLY_TABLE,
   noteCopyLayer,
   policyDomain,
   requiredMemberAttribute,
@@ -54,6 +71,7 @@ export {
   refAttribute,
   TASK_FILE,
   TASK_NOTE_ADOPTED_TABLE,
+  PROJECT_READER_ID,
   TASK_VIEWER_ID,
   taskNoteMapping,
   TICKET_CHECKLIST_TABLE,
@@ -84,6 +102,11 @@ export {
 } from "../src/server/__tests__/fake-database"
 export { planNodes } from "./db/explain-plan"
 export { authLoginRole, signUp } from "./db/auth"
+export {
+  invitationSecret,
+  leaksSecret,
+  type InvitationSecret,
+} from "./db/invitation-secret"
 export { insertOrphan, profileLayer } from "./db/rights-seed"
 export * from "./db/connection"
 export {

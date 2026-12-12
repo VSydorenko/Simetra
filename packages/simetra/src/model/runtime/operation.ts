@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { SERVICE_USER_KINDS } from "../kinds/catalog"
 import { metadataRefSchema } from "../schemas/metadata-ref"
 import { LIMIT_REASONS } from "./errors"
 import { TABULAR_LINES_MAX } from "./read"
@@ -9,6 +10,19 @@ export const OBJECT_OPERATIONS = [
   "update",
   "markDeletion",
   "delete",
+  // Дописано в кінець: `envelope.ts` розбирає варіанти за позицією.
+  "publish",
+  "unpublish",
+  // Видача запрошення (спека запрошень §4): не змінює рядка, тож у набір
+  // змін не входить; лише каталог рантайму каже, на якому об'єкті вона є.
+  "issueInvitation",
+  // Проведення й скасування проведення (спека документа §5.2): лише версія
+  // рядка, без значень; дописано в кінець з тієї ж причини, що й вище.
+  "post",
+  "unpost",
+  // Провізія службового користувача (спека принципалів §5.2): дописано в
+  // кінець з тієї ж причини.
+  "provisionPrincipal",
 ] as const
 
 export type ObjectOperation = (typeof OBJECT_OPERATIONS)[number]
@@ -19,17 +33,28 @@ export type ObjectOperation = (typeof OBJECT_OPERATIONS)[number]
  * `administerRights` і для запису, і для видалення.
  */
 export const OPERATION_EVENTS: Readonly<
-  Record<ObjectOperation, "write" | undefined>
+  Record<ObjectOperation, "write" | "posting" | "undoPosting" | undefined>
 > = {
   create: "write",
   update: "write",
   markDeletion: "write",
   delete: undefined,
+  publish: "write",
+  unpublish: "write",
+  // Хуки довідника членства видача не виконує (спека запрошень §4).
+  issueInvitation: undefined,
+  post: "posting",
+  unpost: "undoPosting",
+  // Хуків об'єкта провізія не виконує: вона не пише значень клієнта.
+  provisionPrincipal: undefined,
 }
 
 // `z.guid()`, а не `z.uuid()`: Postgres приймає UUID без RFC-варіанта.
 const rowIdSchema = z.guid()
 const expectedVersionSchema = z.int().min(1)
+// Версія необов'язкова там, де операція може йти без CAS за версією
+// (спека документа §5.2): `update`, `markDeletion`, `post`, `unpost`.
+const optionalVersionSchema = expectedVersionSchema.optional()
 const valuesSchema = z.record(z.string(), z.unknown())
 /**
  * Довжина масиву — до розбору елементів: Zod 4 не виконує `.max` масиву, коли
@@ -94,13 +119,13 @@ export const updateOperationObjectSchema = z.strictObject({
   action: z.literal("update"),
   object: metadataRefSchema,
   id: rowIdSchema,
-  expectedVersion: expectedVersionSchema,
+  expectedVersion: optionalVersionSchema,
   values: valuesSchema.optional(),
   /**
    * Base values of the fields `values` changes (CAS by fields, spec P4
    * §6.4): the same logical attributes, so the key set equals that of
    * `values`. Given, the kernel checks these fields instead of the version;
-   * `expectedVersion` stays required. Not combined with `tabularSections` or
+   * `expectedVersion` stays optional. Not combined with `tabularSections` or
    * `deleteIds`: a section array replaces the section whole, so a header-only
    * check would silently erase a parallel edit of other rows.
    */
@@ -165,7 +190,7 @@ export const operationSchema = z.discriminatedUnion("action", [
     action: z.literal("markDeletion"),
     object: metadataRefSchema,
     id: rowIdSchema,
-    expectedVersion: expectedVersionSchema,
+    expectedVersion: optionalVersionSchema,
     mark: z.boolean(),
   }),
   z.strictObject({
@@ -173,6 +198,49 @@ export const operationSchema = z.discriminatedUnion("action", [
     object: metadataRefSchema,
     id: rowIdSchema,
     expectedVersion: expectedVersionSchema,
+  }),
+  // Публікація умовного об'єкта (Р-D1-11): лише версія рядка, без значень.
+  z.strictObject({
+    action: z.literal("publish"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+    expectedVersion: expectedVersionSchema,
+  }),
+  z.strictObject({
+    action: z.literal("unpublish"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+    expectedVersion: expectedVersionSchema,
+  }),
+  // Видача запрошення учаснику, що очікує: лише id рядка. Версії немає — рядок
+  // операція не змінює, а відмову дає стан рядка (`invitation.not-pending`).
+  z.strictObject({
+    action: z.literal("issueInvitation"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+  }),
+  z.strictObject({
+    action: z.literal("post"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+    expectedVersion: optionalVersionSchema,
+  }),
+  z.strictObject({
+    action: z.literal("unpost"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+    expectedVersion: optionalVersionSchema,
+  }),
+  // Провізія службового користувача (спека принципалів §5.2): `id` — учасник
+  // чи id нового рядка «Користувачів»; `user` — лише на довіднику членства.
+  // Чи є він, залежить від об'єкта, якого T0 не знає, тож перевіряє T3.
+  z.strictObject({
+    action: z.literal("provisionPrincipal"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+    user: rowIdSchema.optional(),
+    kind: z.enum(SERVICE_USER_KINDS),
+    description: z.string(),
   }),
 ])
 

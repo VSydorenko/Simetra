@@ -147,10 +147,16 @@ export const errors = (r: ToolResult) =>
   r.diagnostics.filter((d) => d.severity === "error").map((d) => d.code)
 
 /** Справжнє розгортання: `plan` пише план, `apply` його застосовує. */
-export async function deploy(dir: string, url: string): Promise<void> {
+export async function deploy(
+  dir: string,
+  url: string,
+  // Перевірка плану до `apply`: застосований план свідчив би вже після факту.
+  checkPlan?: (plan: PlanData) => void
+): Promise<void> {
   const planned = await invoke(toolByName("plan")!, {}, options(dir, url))
   expect(errors(planned), JSON.stringify(planned.diagnostics)).toEqual([])
   const data = planned.data as PlanData
+  checkPlan?.(data)
   const applied = await invoke(
     toolByName("apply")!,
     {
@@ -479,11 +485,11 @@ export function commandsCases(
     await rt.run(
       admin().session,
       assigned.rows.map((row) =>
-        unassign(row.ref as string, row.version as number)
+        unassign(row!.ref as string, row!.version as number)
       )
     )
     for (const row of assigned.rows)
-      expect(await rowOf("org_role_assignments", row.ref as string)).toBe(
+      expect(await rowOf("org_role_assignments", row!.ref as string)).toBe(
         undefined
       )
     const marked = await rt.run(admin().session, {

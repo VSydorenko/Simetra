@@ -11,13 +11,16 @@ import { effectsTables, writesByCommandContract } from "../contracts"
 import { writesByCommand } from "../rights/facts"
 import { hasEmptySearchPath, routineLanguage } from "../sql/closed-forms"
 import { executeGrants } from "../sql/execute-grants"
+import { maintenanceSql } from "../rights/guard-units"
 import type { SqlUnit } from "../sql/units"
 import {
   COMMENT_TABLE,
   CHECKLIST_TABLE,
   HOURS_TABLES,
+  INVITATIONS,
   RATE_TABLE,
   REASSIGN_ACTION_ID,
+  REGION_FILE,
   REGION_NOTES_TABLE,
   TASK_FILE,
   authorCarrier,
@@ -116,6 +119,8 @@ describe("buildEffectsUnits", () => {
       "number",
       "date",
       "posted",
+      "posted_at",
+      "posted_by_id",
       "deletion_mark",
       "created_at",
       "assignee_id",
@@ -126,7 +131,13 @@ describe("buildEffectsUnits", () => {
       content.filter((c) => !columns.includes(c))
     // Шапка `update` — уся шапка без колонок переходів (спека прав §5.3), тож
     // оновлення порівнює саме їх.
-    const updateCompared = ["posted", "deletion_mark"]
+    // posted_at і posted_by_id пише лише ядро post: `update` їх не змінює.
+    const updateCompared = [
+      "posted",
+      "posted_at",
+      "posted_by_id",
+      "deletion_mark",
+    ]
     const direction = (from: boolean, to: boolean) =>
       raiseIf(
         `OLD.posted IS DISTINCT FROM NEW.posted AND (OLD.posted IS DISTINCT FROM ${from} OR NEW.posted IS DISTINCT FROM ${to})`,
@@ -177,13 +188,13 @@ describe("buildEffectsUnits", () => {
       "ELSIF v_action = 'post' THEN",
       ...onlyOp("UPDATE"),
       ...onUpdate([
-        ...unchanged(t, except("posted")),
+        ...unchanged(t, except("posted", "posted_at", "posted_by_id")),
         ...direction(false, true),
       ]),
       "ELSIF v_action = 'unpost' THEN",
       ...onlyOp("UPDATE"),
       ...onUpdate([
-        ...unchanged(t, except("posted")),
+        ...unchanged(t, except("posted", "posted_at", "posted_by_id")),
         ...direction(true, false),
       ]),
       `ELSIF v_action = '${REASSIGN_ACTION_ID}' THEN`,
@@ -284,7 +295,7 @@ describe("buildEffectsUnits", () => {
         .map((expression) => expression.tree)
     expect(conditions("org_member")).toContainEqual(
       tree(
-        "SELECT TG_OP = 'UPDATE' AND OLD.user_id IS DISTINCT FROM NEW.user_id AND (OLD.user_id IS NOT NULL OR NEW.user_id IS DISTINCT FROM (SELECT simetra.current_user_id()) OR EXISTS (SELECT 1 FROM public.org_member AS member WHERE member.org_id = NEW.org_id AND member.user_id = NEW.user_id AND member.id <> NEW.id))"
+        "SELECT TG_OP = 'UPDATE' AND OLD.user_id IS DISTINCT FROM NEW.user_id AND NOT v_provision AND (OLD.user_id IS NOT NULL OR NEW.user_id IS DISTINCT FROM (SELECT simetra.current_user_id()) OR EXISTS (SELECT 1 FROM public.org_member AS member WHERE member.org_id = NEW.org_id AND member.user_id = NEW.user_id AND member.id <> NEW.id))"
       )
     )
     for (const column of ["invalid", "user_kind"]) {
@@ -301,6 +312,31 @@ describe("buildEffectsUnits", () => {
       ])
     )
   })
+
+  // Спека запрошень §3, §4: вставка учасника під командою — лише порожнім чи
+  // актором на будь-якому довіднику членства; видалення лише запрошення — там,
+  // де вид має запрошення й відкрите ядро `delete`.
+  it.each([
+    ["without invitations", [], false],
+    ["with invitations", [INVITATIONS], true],
+  ] as const)(
+    "membership insert and delete rules %s",
+    async (_, layers, deletes) => {
+      const result = await compileRights(policyDomain(writeRoles(), ...layers))
+      expectClean(result)
+      const conditions = bodyShape(fnOf(result.model!, "org_member").sql)
+        .flatMap((statement) => statement.expressions)
+        .filter((expression) => expression.role === "condition")
+        .map((expression) => expression.tree)
+      const insert = tree(
+        "SELECT TG_OP = 'INSERT' AND NEW.user_id IS DISTINCT FROM (SELECT simetra.current_user_id()) AND NEW.user_id IS NOT NULL"
+      )
+      const remove = tree("SELECT TG_OP = 'DELETE' AND OLD.user_id IS NOT NULL")
+      expect(conditions).toContainEqual(insert)
+      if (deletes) expect(conditions).toContainEqual(remove)
+      else expect(conditions).not.toContainEqual(remove)
+    }
+  )
 
   it("the registry and the contract forms of writing by command agree", async () => {
     // Стадія 4 судить за реєстром (`writesByCommand`), генератори — за
@@ -415,8 +451,34 @@ describe("buildEffectsUnits", () => {
                 candidate.origin.tabularSectionId === undefined &&
                 candidate.origin.part === undefined
             )
-      const expected =
+      // Правила службових користувачів (спека М9 §5.2) читають
+      // «Користувачів» і факт рівня: правило членства — вид у винятку
+      // провізії, предикат рівня факту, вид у правилі входу; правило рівня
+      // глобальних призначень — лише предикат рівня факту.
+      const globalAssignments = domain.contracts.rightsCatalogs.some(
+        (c) =>
+          c.level.level === "global" &&
+          c.assignments.objectId === table.origin.objectId
+      )
+      const service =
         parent !== undefined
+          ? []
+          : membership !== undefined
+            ? relationsOf(
+                tree(
+                  "SELECT 1 FROM public.users AS su, public.users AS su, simetra.service_users AS f, public.users AS su"
+                )
+              )
+            : globalAssignments
+              ? relationsOf(
+                  tree(
+                    "SELECT 1 FROM public.users AS su, simetra.service_users AS f"
+                  )
+                )
+              : []
+      const expected = [
+        ...service,
+        ...(parent !== undefined
           ? relationsOf(tree(`SELECT 1 FROM ${parent.schema}.${parent.name}`))
           : membership !== undefined
             ? relationsOf(
@@ -424,7 +486,8 @@ describe("buildEffectsUnits", () => {
                   `SELECT 1 FROM ${membership.table.schema}.${membership.table.name} AS member`
                 )
               )
-            : []
+            : []),
+      ]
       expect(
         relationsOf(
           bodyShape(fn.sql).map((s) => s.expressions.map((e) => e.tree))
@@ -568,9 +631,14 @@ describe("buildEffectsUnits", () => {
     expect(raises).toBeGreaterThan(0)
   })
 
+  // Єдиний виняток — вираз режиму обслуговування правил службових
+  // користувачів (Р-ПМ1-8): поза ним прапорців функція не читає.
   it("reads no flags, depth or current user", () => {
+    const maintenance = maintenanceSql("supabase")
+    const withMaintenance: string[] = []
     for (const fn of effects(domain).filter((u) => u.class === "function")) {
-      const shape = bodyShape(fn.sql)
+      if (fn.sql.includes(maintenance)) withMaintenance.push(fn.name)
+      const shape = bodyShape(fn.sql.split(maintenance).join("false"))
       const calls = funcNames(shape)
       expect(calls, fn.identity).not.toContain("current_setting")
       expect(calls, fn.identity).not.toContain("pg_trigger_depth")
@@ -583,6 +651,10 @@ describe("buildEffectsUnits", () => {
         fn.identity
       ).toEqual([])
     }
+    expect(withMaintenance.sort()).toEqual([
+      "global_role_assignments_simetra_effects",
+      "org_member_simetra_effects",
+    ])
   })
 
   it("no effects triggers on registers, constants or without rights functions", async () => {
@@ -650,5 +722,129 @@ describe("buildEffectsUnits", () => {
       .filter((unit) => unit.class === "function")
       .map((unit) => unit.identity)
     expect(new Set(identities).size).toBe(identities.length)
+  })
+})
+
+describe("conditional publicRead: the mark unpublishes, a marked row is not published (Р-D1-10)", () => {
+  const conditionalRegion = {
+    [REGION_FILE]: { publicRead: { role: "anon", published: true } },
+  }
+  let conditional: CompiledModel
+  beforeAll(async () => {
+    const result = await compileRights(
+      policyDomain(writeRoles(), writableRegister(), conditionalRegion)
+    )
+    expectClean(result)
+    conditional = result.model!
+  })
+
+  it("markDeletion requires published = false both ways, publish refuses a marked row", () => {
+    const t = "region"
+    const content = contentColumns(tableOf(conditional, t), "camelCase")
+      .map((c) => c.name)
+      .filter((c) => c !== "id" && c !== "org_id")
+    expect(content).toEqual([
+      "code",
+      "description",
+      "deletion_mark",
+      "published",
+      "predefined_name",
+      "created_at",
+    ])
+    const except = (...columns: string[]) =>
+      content.filter((c) => !columns.includes(c))
+    // Обидві колонки — переходи: `update` їх лише порівнює.
+    const transitions = ["deletion_mark", "published"]
+    const direction = (from: boolean, to: boolean) =>
+      raiseIf(
+        `OLD.published IS DISTINCT FROM NEW.published AND (OLD.published IS DISTINCT FROM ${from} OR NEW.published IS DISTINCT FROM ${to})`,
+        t,
+        "published"
+      )
+    const onlyOp = (op: string) => raiseIf(`TG_OP NOT IN ('${op}')`, t)
+    const body = [
+      ...PREAMBLE,
+      ...raiseIf(
+        "TG_OP = 'UPDATE' AND OLD.org_id IS DISTINCT FROM NEW.org_id",
+        t,
+        "org_id"
+      ),
+      ...raiseIf(
+        "TG_OP = 'INSERT' AND NEW.deletion_mark IS DISTINCT FROM false",
+        t,
+        "deletion_mark"
+      ),
+      ...raiseIf(
+        "TG_OP = 'INSERT' AND NEW.published IS DISTINCT FROM false",
+        t,
+        "published"
+      ),
+      "IF v_object <> 'region' OR NOT coalesce(OLD.id = v_root OR NEW.id = v_root, false) THEN",
+      ...onUpdate(unchanged(t, transitions)),
+      "RETURN NULL;",
+      "END IF;",
+      "IF v_action = 'create' THEN",
+      ...onlyOp("INSERT"),
+      "ELSIF v_action = 'update' THEN",
+      ...onlyOp("UPDATE"),
+      ...onUpdate(unchanged(t, transitions)),
+      "ELSIF v_action = 'markDeletion' THEN",
+      ...onlyOp("UPDATE"),
+      // Шапка позначки несе й `published`; зняття позначки теж не лишає
+      // публікації — умова без напрямку позначки.
+      ...onUpdate([
+        ...unchanged(t, except(...transitions)),
+        ...raiseIf("NEW.published IS DISTINCT FROM false", t, "published"),
+      ]),
+      "ELSIF v_action = 'delete' THEN",
+      ...onlyOp("DELETE"),
+      "ELSIF v_action = 'publish' THEN",
+      ...onlyOp("UPDATE"),
+      // Позначку `publish` не змінює, тож позначений рядок — відмова.
+      ...onUpdate([
+        ...unchanged(t, except("published")),
+        ...direction(false, true),
+        ...raiseIf(
+          "NEW.deletion_mark IS DISTINCT FROM false",
+          t,
+          "deletion_mark"
+        ),
+      ]),
+      "ELSIF v_action = 'unpublish' THEN",
+      ...onlyOp("UPDATE"),
+      ...onUpdate([
+        ...unchanged(t, except("published")),
+        ...direction(true, false),
+      ]),
+      "ELSE",
+      refuse(t),
+      "END IF;",
+      "RETURN NULL;",
+      "END",
+    ].join("\n")
+    expect(bodyShape(fnOf(conditional, t).sql)).toEqual(
+      bodyShape(expectedFunction("public.region_simetra_effects", body))
+    )
+  })
+
+  it("an object without the condition keeps its body", async () => {
+    // Той самий домен без умови: тіла ефектів інших таблиць не залежать від
+    // умови `Region`, а тіло `region` не має жодної перевірки пов'язаної колонки.
+    const sqlOf = (model: CompiledModel) =>
+      new Map(effects(model).map((u) => [u.identity, u.sql]))
+    const plain = sqlOf(domain)
+    const withCondition = sqlOf(conditional)
+    for (const [identity, sql] of plain) {
+      if (identity.includes("region_simetra_effects")) continue
+      expect(withCondition.get(identity), identity).toBe(sql)
+    }
+    const region = plain.get("function:public.region_simetra_effects()")!
+    expect(region).toBeDefined()
+    // Позитивний контроль: той самий вираз знаходить перевірку в умовного.
+    const coupledCheck = /IF NEW\.\w+ IS DISTINCT FROM/
+    expect(
+      withCondition.get("function:public.region_simetra_effects()")
+    ).toMatch(coupledCheck)
+    expect(region).not.toMatch(coupledCheck)
   })
 })

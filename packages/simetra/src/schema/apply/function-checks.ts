@@ -330,8 +330,11 @@ export const PLPGSQL_CHECK_MODES = [
 
 export type PlpgsqlCheckMode = (typeof PLPGSQL_CHECK_MODES)[number]
 
-/** Розширення, яким перевірка тіл користується, коли воно є. */
-const PLPGSQL_CHECK = "plpgsql_check"
+/**
+ * The extension that checks function bodies when it is there; `roles` of the
+ * postgres profile installs it (spec of the profile §3.5).
+ */
+export const PLPGSQL_CHECK = "plpgsql_check"
 
 /** Схема тимчасового розширення й точка збереження, у якій воно живе. */
 const CHECK_SCHEMA = "simetra_plpgsql_check"
@@ -397,13 +400,24 @@ function modeOf(
 }
 
 /**
- * Розширення є в `pg_extension` цієї бази — незалежно від прав ролі на нього:
- * звірка цілі з планом `installed` питає лише про наявність.
+ * Whether `plpgsql_check` is in `pg_extension` of this database (whatever
+ * rights the role has on it) and whether the server offers it in
+ * `pg_available_extensions`.
  */
-export async function plpgsqlCheckInstalled(
+export interface PlpgsqlCheckPresence {
+  installed: boolean
+  available: boolean
+}
+
+/**
+ * Наявність розширення незалежно від прав ролі на нього: звірка цілі з планом
+ * питає лише, чи воно є в базі й чи сервер його пропонує.
+ */
+export async function readPlpgsqlCheckPresence(
   tx: ApplyTransaction
-): Promise<boolean> {
-  return (await readPlpgsqlCheckFacts(tx)).installed
+): Promise<PlpgsqlCheckPresence> {
+  const { installed, available } = await readPlpgsqlCheckFacts(tx)
+  return { installed, available }
 }
 
 /** Режим `plpgsql_check` цієї бази; `installable` — перелік пресету провайдера. */

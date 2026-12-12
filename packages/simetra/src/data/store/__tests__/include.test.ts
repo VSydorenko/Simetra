@@ -31,7 +31,7 @@ afterEach(() => {
 })
 
 /*
- * `include` тим самим запитом (спека П4-B §6.7, Р8, Р8а, І9): цілі приходять
+ * `include` тим самим запитом (спека П4-B §6.7): цілі приходять
  * рядками `included` частини вигляду; системне перечитування шле цілі, які
  * вигляд тримає, частиною `keys` з `known` у тому самому запиті.
  */
@@ -271,7 +271,7 @@ describe("a full list whose reference changed", () => {
   })
 })
 
-// І9: несумісна ціль `include` живої частини нічого не пише й не стає
+// Несумісна ціль `include` живої частини нічого не пише й не стає
 // `removed`: ні коли була такою до запиту, ні коли стала, поки відповідь
 // летіла.
 describe("an incompatible include target", () => {
@@ -361,8 +361,9 @@ describe("a card with its own include", () => {
     watch(core.view(SECTION))
     await settle()
     expect(fake.requests.length).toBe(requests + 1)
-    expect(fake.requests.at(-1)).toBe(2)
-    expect(fake.log.slice(-2).some((r) => includeOf(r) !== undefined)).toBe(
+    // Рядок 22: той самий один запит, і ТЧ несе ще частину шапки (3 частини).
+    expect(fake.requests.at(-1)).toBe(3)
+    expect(fake.log.slice(-3).some((r) => includeOf(r) !== undefined)).toBe(
       true
     )
     expect(card.getSnapshot().rows[0]).toMatchObject({

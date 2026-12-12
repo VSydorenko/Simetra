@@ -11,6 +11,7 @@ import {
   effectiveEpoch,
   heldEpoch,
   keyId,
+  markedSince,
   pairId,
 } from "./epoch"
 import type { Scope, Session } from "./session"
@@ -45,9 +46,11 @@ export function mergeVersioned(
   }
 }
 
-// Логічне поле скоупу: у кореня виду скоупу — сам ключ, інакше — реквізит,
-// чия колонка є колонкою скоупу (П11).
-function scopeFieldOf(entry: CatalogEntry): string | undefined {
+/**
+ * The logical scope field (P4-B plan П11): the key of a scope kind root, the
+ * attribute on the scope column otherwise; none without a scope column.
+ */
+export function scopeFieldOf(entry: CatalogEntry): string | undefined {
   if (entry.scopeColumn === undefined) return undefined
   if (entry.scopeColumn === entry.key) return entry.keyName
   return entry.attributes.find((a) => a.column === entry.scopeColumn)?.name
@@ -81,7 +84,18 @@ export interface RowEntry {
   /** The version epoch each lazy field was read in; not listed — `null`. */
   lazyEpochs: Map<string, string | null>
   /** `divergent` — the remove came from a read older than the last write (П15). */
-  removed?: { epoch: number; divergent: boolean }
+  removed?: {
+    epoch: number
+    divergent: boolean
+    /**
+     * The identity of the mark, given when it is created (`remove`, `restore`
+     * of the hydration) and kept by a repeated mark, which moves the epoch
+     * only: the requirement «owner header» of a section names it (row 22).
+     */
+    id: number
+    /** The start epoch of the read whose answer "no row" made or renewed the mark. */
+    proof: number
+  }
   /**
    * The epoch of the last `hide` of the key while this entry lives. Unlike `stale.hidden`, no read lifts it, and unlike the
    * `Epochs` mark it is not evicted: the owner's sections read before it
@@ -113,6 +127,44 @@ export interface RowEntry {
      */
     epoch?: true
   }
+}
+
+/**
+ * The epoch condition of a base proof (P4-B spec §7.1): the current version
+ * epoch is known (`current` — `session.versions.current()`, not `null`) and
+ * the row's version belongs to it. The one rule for both sources of a base —
+ * the stored row ({@link rowConfirmed}) and the answer of a re-read by key.
+ */
+export function epochProves(
+  versionEpoch: string | null | undefined,
+  current: string | null
+): boolean {
+  return current !== null && versionEpoch === current
+}
+
+/**
+ * «Рядок підтверджено» (P4-B spec §6.2, §7.1), deny by default: the stored
+ * row is a confirmed base only when it has values (not `removed`), they are
+ * not hidden, it carries neither the epoch mark (`stale.epoch`) nor a known
+ * newer version (`stale.minVersion`), the current version epoch is known
+ * (`current` — `session.versions.current()`, not `null`) and the row's
+ * version belongs to it. A known current epoch is a condition of the proof:
+ * after hydration, until an answer carries an epoch, no row is confirmed.
+ * The one predicate a write base and the write predicate take.
+ */
+export function rowConfirmed(
+  e: RowEntry | undefined,
+  current: string | null
+): e is RowEntry & { row: ServerRow } {
+  return (
+    e !== undefined &&
+    e.row !== undefined &&
+    e.removed === undefined &&
+    e.stale.hidden === undefined &&
+    e.stale.epoch === undefined &&
+    e.stale.minVersion === undefined &&
+    epochProves(e.versionEpoch, current)
+  )
 }
 
 /**
@@ -218,26 +270,45 @@ export interface ObjectStore {
    * Writes a row of an own command result (P4-B spec §7.2 step 3) by the version rule, without the read path's lifting of marks:
    * `hidden`, `removed`, `stale` marks and tombstones stay. `"unowned"` — no
    * entry or no owner: nothing to write, the row of the answer stands
-   * (§7.2 step 5). `"skipped"` — not written, the caller re-reads the key:
+   * (§7.2 step 5), unless a key or pair tombstone (the pair of the answer
+   * row's scope), its horizon or a `hide` of the key is newer than
+   * `readEpoch` — then `"skipped"` (§6.2 rule 4). `"skipped"` — not written, the caller re-reads the key:
    * `removed` or `hidden`, a key or pair tombstone newer than `readEpoch`, a
    * scope move, or a row epoch other than the session's (for an unowned key
    * too, once the session has one) and the stored row's. `"older"` — the
    * store holds a newer version.
+   *
+   * `created` — the row of an own `create` (§7.1): a key without an entry is
+   * inserted (`"inserted"`, no owner yet: the caller owns it or disowns it in
+   * the same `commit`) by the same judgement with `readEpoch` the start of the
+   * attempt — a key or pair tombstone newer than it, an evicted one (the
+   * horizon), a `hide` of the key newer than it, or a row epoch other than
+   * the session's is `"skipped"`; a newer remembered version is `"older"`.
    */
   writeBack(
     scope: Scope,
     row: ServerRow,
-    readEpoch: number
-  ): "written" | "older" | "unowned" | "skipped"
+    readEpoch: number,
+    created?: boolean
+  ): "written" | "inserted" | "older" | "unowned" | "skipped"
   /**
    * Marks the key `stale` after an own write of `version` in `epoch` that the
    * store did not take and no read confirmed (P4-B spec §7.2 step 4): the
    * minimal version mark when `epoch` is the session's and the stored row's
    * (a later read of that version clears it), the epoch mark otherwise —
    * versions of different epochs do not compare, and a read of the current
-   * epoch clears it.
+   * epoch clears it. The mark takes `since` — the start epoch of the
+   * confirming re-read's flight, not `epochs.next()` at the moment of the
+   * mark (kernel spec §5.14, row 12): a late answer of that flight, which
+   * carries `version`, clears it.
    */
-  markUnconfirmed(scope: Scope, key: Key, version: number, epoch: string): void
+  markUnconfirmed(
+    scope: Scope,
+    key: Key,
+    version: number,
+    epoch: string,
+    since: number
+  ): void
   /**
    * Always marks `removed` (П15); a repeated non-divergent remove from a read
    * started after the mark is a new mark and moves its epoch. A no-op only for
@@ -350,6 +421,7 @@ export function createObjectStore(options: {
 
   const rows = new Map<Key, RowEntry>()
   const tail = new Set<Key>()
+  let nextMark = 0
   // Лічильники метрик одного commit: журнал отримує кількість без ключів.
   let restored = 0
   let hidden = 0
@@ -696,6 +768,16 @@ export function createObjectStore(options: {
         incomingScope !== undefined &&
         incomingScope !== e.scope &&
         epochs.evictedSince(pairId(object, incomingScope), readEpoch)
+      // Слот `removed` воскрешає читання, старше за горизонт ключа чи пари:
+      // витіснений надгробок міг належати звуженню прав (§6.2 правило 4), тож
+      // значення ховаємо до перечитування, як при першому записі.
+      const revivedPastHorizon =
+        e.removed !== undefined &&
+        (epochs.evictedSince(keyId(object, row.key), readEpoch) ||
+          epochs.evictedSince(
+            pairId(object, incomingScope ?? e.scope),
+            readEpoch
+          ))
 
       let result: PutResult = "written"
       if (e.removed !== undefined) {
@@ -743,20 +825,69 @@ export function createObjectStore(options: {
       setLazy(e, row, lazyRead)
       clearMarks(e, readEpoch)
       markEpoch(e, row, readEpoch)
-      if (!moved) return result
+      if (!moved && !revivedPastHorizon) return result
       hideByHorizon(e, row.key)
       return "stale-inserted"
     },
 
-    writeBack(scope, row, readEpoch) {
+    writeBack(scope, row, readEpoch, created = false) {
       scope.assert()
       const e = rows.get(row.key)
       const epoch = row.versionEpoch
+      // Витіснений надгробок ключа чи пари, новіший за старт спроби, міг
+      // належати purge чи надгробку знову відкритої пари (§6.2, правило 1 і 4):
+      // горизонт його кошика заступає надгробок, тож рядок результату не
+      // пишеться, а ключ перечитується — як і `marked` журналу.
+      const lost = (scopeId: string | null) =>
+        buried(row.key, scopeId, readEpoch) ||
+        epochs.evictedSince(keyId(object, row.key), readEpoch) ||
+        epochs.evictedSince(pairId(object, scopeId), readEpoch)
+      // Версії порівнянні лише в одній епосі (Рд24): епоха результату мусить
+      // бути поточною епохою сесії.
+      const comparable = epoch != null && epoch === versions.current()
+      if (e === undefined && created) {
+        // Власне створення: суд «поховано з початку» своєї пари з епохою
+        // старту спроби; без колонки скоупу пари не перевірити.
+        const incoming =
+          scopeField === undefined
+            ? null
+            : Object.hasOwn(row.values, scopeField)
+              ? scopeOf(entry, row.values)
+              : undefined
+        // Той самий суд «позначено з початку спроби», що й у журналу
+        // (`overlay.ts::marked`): надгробок і горизонт ключа й пари, `hide`.
+        if (
+          !comparable ||
+          incoming === undefined ||
+          markedSince(epochs, object, row.key, incoming, readEpoch)
+        )
+          return "skipped"
+        const memory = epochs.seen(keyId(object, row.key))
+        if (
+          memory !== undefined &&
+          !differentEpochs(memory.versionEpoch, epoch) &&
+          row.version < memory.version
+        )
+          return "older"
+        insert(row, incoming, readEpoch, false)
+        return "inserted"
+      }
       if (e === undefined || e.owners === 0) {
         // Без власника писати нікуди; відповідь іншої епохи, ніж поточна
         // епоха сесії, перевіряє лише перечитування за ключем.
         const current = versions.current()
-        return epoch == null || (current !== null && epoch !== current)
+        if (epoch == null || (current !== null && epoch !== current))
+          return "skipped"
+        // Рядок результату, почату до звуження чи purge, не віддаємо й без
+        // збереженого рядка (§6.2 правило 4): суд надгробка ключа й пари
+        // скоупу рядка результату, як `marked` журналу.
+        const incoming =
+          scopeField === undefined
+            ? null
+            : Object.hasOwn(row.values, scopeField)
+              ? scopeOf(entry, row.values)
+              : e?.scope
+        return markedSince(epochs, object, row.key, incoming, readEpoch)
           ? "skipped"
           : "unowned"
       }
@@ -768,16 +899,7 @@ export function createObjectStore(options: {
         (e.stale.hidden !== undefined && !liftsHidden)
       )
         return "skipped"
-      if (buried(row.key, e.scope, readEpoch)) return "skipped"
-      // Витіснений надгробок ключа чи пари, новіший за старт спроби, міг
-      // належати purge чи надгробку знову відкритої пари (§6.2, правило 1 і 4):
-      // горизонт його кошика заступає надгробок, тож рядок результату не
-      // пишеться, а ключ перечитується — як і `marked` журналу.
-      if (
-        epochs.evictedSince(keyId(object, row.key), readEpoch) ||
-        epochs.evictedSince(pairId(object, e.scope), readEpoch)
-      )
-        return "skipped"
+      if (lost(e.scope)) return "skipped"
       const incoming =
         scopeField !== undefined && Object.hasOwn(row.values, scopeField)
           ? scopeOf(entry, row.values)
@@ -785,14 +907,8 @@ export function createObjectStore(options: {
       // Переїзд скоупу перевіряє надгробок нової пари й горизонт — це шлях
       // читання, а не запису результату.
       if (incoming !== e.scope) return "skipped"
-      // Версії порівнянні лише в одній епосі (Рд24): епоха результату мусить
-      // бути і поточною епохою сесії, і епохою збереженого рядка.
-      if (
-        epoch == null ||
-        epoch !== versions.current() ||
-        e.versionEpoch !== epoch
-      )
-        return "skipped"
+      // І епоха збереженого рядка мусить бути тією самою.
+      if (!comparable || e.versionEpoch !== epoch) return "skipped"
       const merged = mergeVersioned(e.row, row)
       if (merged === undefined) return "older"
       e.row = merged
@@ -803,7 +919,7 @@ export function createObjectStore(options: {
       return "written"
     },
 
-    markUnconfirmed(scope, key, version, epoch) {
+    markUnconfirmed(scope, key, version, epoch, since) {
       scope.assert()
       const e = rows.get(key)
       if (e === undefined) return
@@ -815,7 +931,7 @@ export function createObjectStore(options: {
             prior !== undefined && prior.versionEpoch === epoch
               ? Math.max(prior.v, version)
               : version,
-          epoch: epochs.next(),
+          epoch: since,
           // Гілка лише за рівності: епоха позначки — власна епоха запису.
           versionEpoch: heldEpoch(e.versionEpoch),
         }
@@ -841,6 +957,7 @@ export function createObjectStore(options: {
         // позначки й уже мають право відновити.
         if (!divergent && readEpoch >= e.removed.epoch) {
           onRemark?.(key)
+          e.removed.proof = readEpoch
           if (!defects.has("repeated-remove-keeps-epoch"))
             e.removed.epoch = epochs.next()
         }
@@ -849,7 +966,12 @@ export function createObjectStore(options: {
       e.row = undefined
       e.lazyVersions.clear()
       e.lazyEpochs.clear()
-      e.removed = { epoch: epochs.next(), divergent }
+      e.removed = {
+        epoch: epochs.next(),
+        divergent,
+        id: nextMark++,
+        proof: readEpoch,
+      }
     },
 
     purgeKeys(scope, keys) {
@@ -1019,7 +1141,8 @@ export function createObjectStore(options: {
       }
       for (const [field, epoch] of init.lazyIn)
         e.lazyEpochs.set(field, effectiveEpoch(epoch, e.versionEpoch))
-      if (init.state === "removed") e.removed = { epoch: at, divergent: false }
+      if (init.state === "removed")
+        e.removed = { epoch: at, divergent: false, id: nextMark++, proof: at }
       if (init.state === "hidden") {
         e.stale.hidden = { epoch: at }
         e.hiddenAt = at

@@ -4,6 +4,7 @@ import {
   buildClientCatalog,
   buildRuntimeCatalog,
   canonicalSnapshot,
+  compile,
   kernelHashOf,
   renameElement,
   type CompileResult,
@@ -46,10 +47,18 @@ import {
   commandCoreLayer,
   compileRights,
   gaugeLoadLayer,
+  gaugeRichTextLayer,
   gaugeMaxBytesLayer,
   gaugeRowRule,
+  EVERYONE_ID,
+  ORG_ADMIN_ID,
+  PROJECT_LEAD_ID,
+  SUPPORT_ID,
+  TASK_READERS_ID,
   policyDomain,
   refAttribute,
+  role,
+  rolesAndSets,
   rootCreationDomain,
   runtimeValuesLayer,
   statusEnumeration,
@@ -58,7 +67,9 @@ import {
   writeRoles,
   type Layer,
 } from "./fixtures/rights"
-import { uuid } from "./helpers"
+import { kitchenSink } from "./fixtures/kitchen-sink"
+import { loadShapeParsers } from "./fixtures/sql-shape"
+import { metaFiles, project, uuid } from "./helpers"
 
 /**
  * Значення, яких немає в довідниках фікстури A2: `Numeric` з точністю й
@@ -107,6 +118,29 @@ const bulletinValues = (): Layer => ({
         kind: "Enumeration",
         name: "Status",
       }),
+      {
+        id: uuid(7305),
+        name: "priority",
+        physicalName: "priority",
+        type: "Integer",
+        defaultValue: 3,
+      },
+      {
+        id: uuid(7306),
+        name: "labels",
+        physicalName: "labels",
+        type: "String",
+        length: 20,
+        array: true,
+        defaultValue: { empty: true },
+      },
+      {
+        id: uuid(7307),
+        name: "postedAt",
+        physicalName: "posted_at",
+        type: "DateTime",
+        defaultValue: { fill: "now" },
+      },
     ],
   },
 })
@@ -174,6 +208,26 @@ describe("CompiledModel.catalogCommands", () => {
 })
 
 describe("buildRuntimeCatalog", () => {
+  // Р-К1-11: поле виводить компілятор з контракту нумерації, руками його не задають
+  it("names the number attribute of every object with numbering, and no other object", () => {
+    const numbered = model.contracts.numbering.map((c) => c.objectId)
+    expect(numbered.length).toBeGreaterThan(0)
+    for (const object of catalog.objects) {
+      const contract = model.contracts.numbering.find(
+        (c) => c.objectId === object.id
+      )
+      if (contract === undefined) {
+        expect(object.numbering, object.name).toBeUndefined()
+        continue
+      }
+      const attribute = object.attributes.find(
+        (a) => a.column === contract.column
+      )
+      expect(attribute, object.name).toBeDefined()
+      expect(object.numbering).toEqual({ attribute: attribute!.name })
+    }
+  })
+
   it("passes the T0 schema and carries the model hash", () => {
     expect(runtimeCatalogSchema.parse(catalog)).toEqual(catalog)
     expect(catalog.snapshotHash).toBe(model.hash)
@@ -377,6 +431,24 @@ describe("buildRuntimeCatalog", () => {
     })
   })
 
+  it("defaultValue: a literal and empty reach both catalogs; fill and no default stay out", () => {
+    const clientOf = buildClientCatalog(catalog)
+    const clientAttribute = (name: string) =>
+      clientOf.objects
+        .find((o) => o.name === "Bulletin")!
+        .attributes.find((a) => a.name === name)!
+    expect(attributeOf("Bulletin", "priority").defaultValue).toBe(3)
+    expect(clientAttribute("priority").defaultValue).toBe(3)
+    expect(attributeOf("Bulletin", "labels").defaultValue).toEqual({
+      empty: true,
+    })
+    expect(clientAttribute("labels").defaultValue).toEqual({ empty: true })
+    for (const name of ["postedAt", "weight"]) {
+      expect(attributeOf("Bulletin", name)).not.toHaveProperty("defaultValue")
+      expect(clientAttribute(name)).not.toHaveProperty("defaultValue")
+    }
+  })
+
   it("constraints: primary key, uniques, unique indexes, checks, foreign keys", () => {
     const table = model.physical.tables.find((t) => t.name === "ticket")!
     const constraints = objectOf("Ticket").constraints
@@ -412,13 +484,188 @@ describe("buildRuntimeCatalog", () => {
         references: fk.references.columns,
       })
     }
+    // Унікальність номера тримає реєстр, а не таблиця: запис синтетичний
+    const numbering = model.contracts.numbering.find(
+      (c) => c.objectId === objectOf("Ticket").id
+    )!
+    expect(constraints).toContainEqual({
+      name: numbering.uniqueName,
+      kind: "unique",
+      columns: [numbering.column],
+    })
     expect(constraints).toHaveLength(
       1 +
+        1 +
         table.uniques.length +
         table.indexes.filter((i) => i.unique).length +
         table.checks.length +
         table.foreignKeys.length
     )
+  })
+})
+
+describe("roles and rights sets of the catalog", () => {
+  const ADMIN_TITLE = { en: "Organization administrator", uk: "Адміністратор" }
+
+  async function catalogOf(layer: Layer) {
+    const result = await compile(policyDomain(layer))
+    expect(result.diagnostics).toEqual([])
+    return {
+      model: result.model!,
+      runtime: buildRuntimeCatalog(result.model!),
+    }
+  }
+
+  it("lists roles by order then name with levels by id, without a title when none is set", async () => {
+    const { model, runtime } = await catalogOf(rolesAndSets())
+    const scopeKind = model.project.scopeKinds?.find((k) => k.name === "org")
+    expect(runtime.roles?.map((r) => r.name)).toEqual([
+      "Everyone",
+      "OrgAdmin",
+      "OrgMember",
+      "ProjectLead",
+      "Support",
+    ])
+    const byName = new Map(runtime.roles!.map((r) => [r.name, r]))
+    expect(byName.get("Support")).toEqual({
+      id: SUPPORT_ID,
+      name: "Support",
+      level: "global",
+      assignable: true,
+      fullAccess: false,
+    })
+    expect(byName.get("Everyone")?.level).toBe("everyUser")
+    expect(byName.get("OrgAdmin")).toMatchObject({
+      id: ORG_ADMIN_ID,
+      level: { scopeKind: scopeKind?.id },
+      fullAccess: true,
+    })
+    expect(byName.get("ProjectLead")?.level).toEqual({
+      container: expect.any(String),
+    })
+    expect(runtime.roles!.some((r) => "title" in r)).toBe(false)
+    expect(runtime.rightsSets).toEqual([
+      { id: expect.any(String), name: "TaskEditors" },
+      { id: TASK_READERS_ID, name: "TaskReaders" },
+    ])
+    expect(EVERYONE_ID).not.toBe(PROJECT_LEAD_ID)
+  })
+
+  it("sorts by order first, roles without order last, then by name", async () => {
+    const files = rolesAndSets()
+    // `order` і ім'я розходяться: Support (0) і Everyone (1) раніше за решту
+    files[ROLE_FILE("Support")] = role(SUPPORT_ID, "Support", "global", {
+      order: 0,
+    })
+    files[ROLE_FILE("Everyone")] = role(EVERYONE_ID, "Everyone", "everyUser", {
+      order: 1,
+    })
+    const { runtime } = await catalogOf(files)
+    expect(runtime.roles?.map((r) => [r.name, r.order])).toEqual([
+      ["Support", 0],
+      ["Everyone", 1],
+      ["OrgAdmin", undefined],
+      ["OrgMember", undefined],
+      ["ProjectLead", undefined],
+    ])
+  })
+
+  it("carries titles; the client catalog has the same sections; kernelHash and the objects do not change", async () => {
+    const plain = await catalogOf(rolesAndSets())
+    const files = rolesAndSets()
+    files[ROLE_FILE("OrgAdmin")] = role(
+      ORG_ADMIN_ID,
+      "OrgAdmin",
+      { scopeKind: "org" },
+      { fullAccess: true, title: ADMIN_TITLE }
+    )
+    const titled = await catalogOf(files)
+    expect(
+      titled.runtime.roles?.find((r) => r.name === "OrgAdmin")?.title
+    ).toEqual(ADMIN_TITLE)
+    // Назва — метадані проєкту: з нею знімок інший, без неї — той самий, що
+    // й до появи поля (`kernelHash` об'єктів і розділи каталогу не залежать)
+    expect(titled.model.hash).not.toBe(plain.model.hash)
+    expect(plain.model.hash).toBe(plain.runtime.snapshotHash)
+    const client = buildClientCatalog(titled.runtime)
+    expect(client.roles).toEqual(titled.runtime.roles)
+    expect(client.rightsSets).toEqual(titled.runtime.rightsSets)
+    expect(runtimeCatalogSchema.parse(titled.runtime)).toBeDefined()
+    expect(titled.runtime.objects.map((o) => o.kernelHash)).toEqual(
+      plain.runtime.objects.map((o) => o.kernelHash)
+    )
+  })
+
+  it("has no sections in a project without roles and sets", async () => {
+    const result = await compile(
+      metaFiles({
+        "project.meta.json": project(),
+        "catalogs/Item/Item.meta.json": {
+          id: uuid(9901),
+          kind: "Catalog",
+          name: "Item",
+          physicalName: "item",
+          kindLabel: "item",
+          publicRead: "authenticated",
+        },
+      })
+    )
+    expect(result.diagnostics).toEqual([])
+    expect(result.model!.contracts.roles).toEqual([])
+    const runtime = buildRuntimeCatalog(result.model!)
+    expect(runtime.roles).toBeUndefined()
+    expect(runtime.rightsSets).toBeUndefined()
+    expect(buildClientCatalog(runtime)).not.toHaveProperty("roles")
+  })
+})
+
+describe("constraints: unique ignoreCase", () => {
+  it("an expression key contributes the column it reads, after the scope carrier", async () => {
+    const values = runtimeValuesLayer()
+    const file = Object.keys(values).find((f) => f.includes("/Gauge/"))!
+    const gauge = values[file] as { attributes: unknown[] }
+    const result = await compile(
+      policyDomain(
+        {
+          ...values,
+          [file]: {
+            ...gauge,
+            attributes: [
+              ...gauge.attributes,
+              // Колонка з ім'ям функції виразу не має чіпляти чужий індекс
+              {
+                id: uuid(7571),
+                name: "lower",
+                physicalName: "lower",
+                type: "String",
+                length: 40,
+              },
+              {
+                id: uuid(7570),
+                name: "tag",
+                physicalName: "tag",
+                type: "String",
+                length: 40,
+                unique: "ignoreCase",
+              },
+            ],
+          },
+        },
+        {}
+      )
+    )
+    expect(result.diagnostics).toEqual([])
+    const object = buildRuntimeCatalog(result.model!).objects.find(
+      (o) => o.name === "Gauge"
+    )!
+    const index = result
+      .model!.physical.tables.find((t) => t.name === GAUGE_TABLE)!
+      .indexes.find((i) => i.keys.some((k) => "expression" in k))!
+    expect(object.constraints).toContainEqual({
+      name: index.name,
+      kind: "unique",
+      columns: ["org_id", "tag"],
+    })
   })
 })
 
@@ -473,12 +720,12 @@ describe("buildRuntimeCatalog: signal", () => {
       (o) => o.name === "Organization"
     )
     expect(organization?.signal).toBe(true)
-    // Пара `invalidate` кореня в T3 (Р9 плану B2) — колонка скоупу каталогу;
+    // Пара `invalidate` кореня в T3 (П4-B §8.2) — колонка скоупу каталогу;
     // носій сигналу ядра — та сама колонка з `origin.scopeKindId`: ключ.
     expect(organization?.scopeColumn).toBe(organization?.key)
   })
 
-  // Ознака не залежить від набору операцій запису: генератор ядра (B2)
+  // Ознака не залежить від набору операцій запису: генератор ядра
   // читає її тим самим входом.
   it("every entry follows isSignalObject", () => {
     for (const object of catalog.objects) {
@@ -738,7 +985,8 @@ describe("buildRuntimeCatalog on runtime values", () => {
 
 /**
  * Лінивий атрибут (Рд25, В3): у каталозі лише ефективно лінивий реквізит
- * шапки — явний `load: "lazy"` чи `Bytes` без `load`; у ТЧ лінивих немає.
+ * шапки — явний `load: "lazy"` чи `Bytes` або `RichText` без `load`
+ * (Р-B7-10); у ТЧ лінивих немає.
  */
 describe("buildRuntimeCatalog: lazy attributes", () => {
   const gaugeOf = async (loads: Record<string, "eager" | "lazy">) => {
@@ -765,6 +1013,28 @@ describe("buildRuntimeCatalog: lazy attributes", () => {
     )
     expect(scan).toMatchObject({ type: "Bytes" })
     expect(scan).not.toHaveProperty("load")
+  })
+
+  it("RichText of the header defaults to lazy, eager overrides it; in a section it is eager", async () => {
+    const richTextGauge = async (loads: Record<string, "eager" | "lazy">) => {
+      const { model: m, diagnostics } = await compileRights(
+        policyDomain(gaugeRichTextLayer(loads))
+      )
+      expect(diagnostics).toEqual([])
+      return buildRuntimeCatalog(m!).objects.find((o) => o.name === "Gauge")!
+    }
+    const defaults = await richTextGauge({})
+    const article = defaults.attributes.find((a) => a.name === "article")
+    expect(article).toMatchObject({ type: "RichText", load: "lazy" })
+    const remark = defaults.tabularSections[0]!.attributes.find(
+      (a) => a.name === "remark"
+    )
+    expect(remark).toMatchObject({ type: "RichText" })
+    expect(remark).not.toHaveProperty("load")
+    const eager = await richTextGauge({ article: "eager" })
+    const explicit = eager.attributes.find((a) => a.name === "article")
+    expect(explicit).toMatchObject({ type: "RichText" })
+    expect(explicit).not.toHaveProperty("load")
   })
 })
 
@@ -839,7 +1109,7 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     }
   }
 
-  // Р12: правило рядка — колонки, які воно читає, у порядку колонок таблиці
+  // Спека П4 §6.10 (`command.constraint`): правило рядка — колонки, які воно читає, у порядку колонок таблиці
   // (`num_nonnulls(amount, reading)`; порядок виразу тут збігається з таблицею,
   // тож порядок таблиці доводить наступний кейс).
   it("bounds, an enumeration label and a pair type name their column; a row rule names the columns it reads", async () => {
@@ -907,14 +1177,14 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
   // (обчислений на коміті до неї). Зміна фікстури чи платформних таблиць
   // знімка (outbox сигналів) чи нові згенеровані одиниці (знімок прав клієнта, оракул сигналу,
   // функції відправки, виклик сигналу в ядрі, тригери сигналу прав, гілки каналів прав
-  // в оракулі, опції оболонки ядра), нормалізовані колонки полів пошуку (і межа їхнього префікса) чи правило ідентичності одиниць (`sql/identity.ts`) змінюють і цей літерал.
+  // в оракулі, опції оболонки ядра, функція порожності `RichText`, факт неявного читання контейнера), нові контракти (передвизначені рядки до засіву), нормалізовані колонки полів пошуку (і межа їхнього префікса), тригер підсумків, код ключа і його індекси, покривний індекс оборотів (Р-К5a-9), функції перерахунку й перевірки (спека «Регістри» §5.1), функції віртуальних таблиць регістрів (§5.2), форма даних об'єктів у знімку (нумерація К1 замінила поля номера й коду полем `numbering`; її таблиці лічильника й реєстру — у знімку кожного проєкту; функція перезасіву нумерації — нова згенерована одиниця), зняття `number_period` і `UNIQUE` номера з шапок (#144), правила тригера ефектів (вставка учасника, спека запрошень §3) чи правило ідентичності одиниць (`sql/identity.ts`) чи контракт проведення без `save` (К2, Р-К2-6), документ і ключ ТЧ без `DEFAULT`, ядро команд документа (К2), відмова `posted` у `mark_deletion` документа (Р-К2-5), рухи реєстратора `TaskReport` у регістр `TaskHours` (К3, зв'язок документ ↔ регістр), інваріант реєстратора (К3, Р-К3-12: `UNIQUE (id, posted)` шапки, `recorder_posted` і `rec_<мітка>` рухів), незмінність проведеного (К3, Р-К3-5: правило стану й запобіжники `TRUNCATE`), контракт проведення К3 (`PostingContract`, задача 2.1), ядра `post`, `unpost`, `lock`, `reopen` документа (К3, задача 2.3), функції рухів `post_movements`, `unpost_movements` (К3, задача 2.4), читання для контролю `<doc>_<reg>_balance_check` (К3, задача 2.5), CHECK `user_kind` «Користувачів» зі службовими видами (ПМ1), правила службових користувачів (ПМ1: таблиця факту рівня, правила тригера ефектів, фільтри джерел, умова `everyUser`, форма множин скоупів знімка прав клієнта), фільтр виду носіїв `fullAccess` над кандидатами з архетипом (Рх20), межа видимості викликача `rights_explain` запитом межі RLS, читач закріплення скоупу (Р-F1-2), закріплення в тілах множин і членства та обгортка дослівного виду (Р-F1-3, Р-F1-4), закріплення «моїх скоупів», носіїв актора й відмови творця кореня та прийняття запрошення (Р-F1-4, Р-F1-6), гейт аналізу без глобального запиту під закріпленням (Р-F1-7), відмова закріпленому акторові в ядрі створення кореня (Р-F1-6) змінюють і цей літерал.
   it("stays outside the canonical snapshot and the hash", async () => {
     const { model: m } = await checksOf(policyDomain(runtimeValuesLayer()))
     expect(m.checkColumns.length).toBeGreaterThan(0)
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "562797eca2a462be51ccfd951b1383a0e19832f050ede6b49b2d877e2de5b885"
+      "9b55abeec857077dd0e00a4d50b16fbe2e769b18055fc2e95b5d5ffe6eead218"
     )
   })
 })
@@ -942,8 +1212,12 @@ describe("buildRuntimeCatalog: copy", () => {
       .map(([name]) => name)
       .sort()
   const expected = [
+    "Task.checklist.assignee_id",
+    "Task.checklist.project_id",
+    "Task.checklist.region_id",
     "TaskComment.attachments.task_id_assignee_id",
     "TaskComment.task_id_assignee_id",
+    "TaskReport.task_id_assignee_id",
     "Ticket.checklist.assignee_id",
     "Ticket.checklist.project_id",
     "Ticket.checklist.region_id",
@@ -1023,6 +1297,15 @@ describe("buildRuntimeCatalog: scope root creation", () => {
     )
     expect(object("Branch")).not.toHaveProperty("creatorMembership")
     expect(object("OrgMember")).not.toHaveProperty("creatorMembership")
+  })
+
+  // Клієнт не має `operations`: ознаку кореня з ядром створення дає
+  // `rootCreate` (П4-B §7.1), той самий факт, що й `operations.create.root`.
+  it("rootCreate: only a root with its own create core", () => {
+    expect(object("Organization").rootCreate).toBe(true)
+    expect(object("Branch").rootCreate).toBe(true)
+    for (const name of ["OrgMember", "OrgRoleAssignments"])
+      expect(object(name)).not.toHaveProperty("rootCreate")
   })
 
   it("a membership catalog names its user column", () => {
@@ -1225,12 +1508,35 @@ describe("kernelHash", () => {
   })
 })
 
-// Поля Р6 плану B5b: публічне читання, контракт прав і прапорець каталогу.
+// Поля прав клієнтського каталогу (П4-B §3): публічне читання, контракт прав і прапорець каталогу.
 describe("buildRuntimeCatalog: rights snapshot fields", () => {
   it("publicRead follows access.publicRead: authenticated for the user role only", () => {
     expect(objectOf("Bulletin").publicRead).toBe("authenticated")
     expect(objectOf("Project").publicRead).toBeUndefined()
     expect(objectOf("Project")).not.toHaveProperty("publicRead")
+  })
+
+  // Р-D1-12: `publicRead` каталогу — лише за `opensEveryRow`; умовний клієнт
+  // вважав би відкритими й чернетки. `published` будівник контрактів ще не
+  // заповнює (Р-D1-2), тож контракт — вручну.
+  it("a conditional publicRead is not the publicRead of the catalog", () => {
+    const bulletin = model.objects.find((o) => o.name === "Bulletin")!
+    const conditional = buildRuntimeCatalog({
+      ...model,
+      contracts: {
+        ...model.contracts,
+        access: model.contracts.access.map((a) =>
+          a.objectId === bulletin.id
+            ? {
+                ...a,
+                published: { column: "published", mark: "deletion_mark" },
+              }
+            : a
+        ),
+      },
+    }).objects.find((o) => o.name === "Bulletin")
+    expect(conditional).toBeDefined()
+    expect(conditional).not.toHaveProperty("publicRead")
   })
 
   it("anon public read, which opens both request roles, is `anon`", async () => {
@@ -1266,6 +1572,16 @@ describe("buildRuntimeCatalog: rights snapshot fields", () => {
     })
     const entry = stripped.objects.find((o) => o.id === first.id)!
     expect(entry).not.toHaveProperty("rights")
+  })
+
+  it("selfSignUp is carried only when the project sets it", () => {
+    const withFlag = (selfSignUp: boolean) =>
+      buildRuntimeCatalog({
+        ...model,
+        project: { ...model.project, selfSignUp },
+      })
+    expect(withFlag(true).selfSignUp).toBe(true)
+    expect(withFlag(false)).not.toHaveProperty("selfSignUp")
   })
 
   it("rightsSnapshot is set when the project has rights functions", () => {
@@ -1312,7 +1628,7 @@ describe("buildRuntimeCatalog: publicRead moves snapshotHash only", () => {
   })
 })
 
-// Контракт прав запису (Р1 плану B6-1, спека П4-B §9.2).
+// Контракт прав запису (спека П4-B §9.2).
 describe("buildRuntimeCatalog: rights contract", () => {
   const dimension = { form: "dimension", dimensionId: REGION_DIMENSION_ID }
   const actions = (names: readonly string[], extents: readonly unknown[]) =>
@@ -1517,5 +1833,114 @@ describe("buildRuntimeCatalog: storage", () => {
     expect(
       new Set([stored, bigger, plain].map((c) => c.snapshotHash)).size
     ).toBe(3)
+  })
+})
+
+// Р-D1-12, інваріант 14: умовний `publicRead` не відкриває об'єкта жодному
+// каталогу; роль умови — лише в `publicReadPublished` каталогу рантайму.
+// `post` і `unpost` — операції проведення документа (К3), не публікації.
+const OLD_OPERATIONS = new Set([
+  "create",
+  "update",
+  "markDeletion",
+  "delete",
+  "post",
+  "unpost",
+])
+describe("buildRuntimeCatalog: conditional publicRead", () => {
+  let sinkModel: CompiledModel
+  let sink: RuntimeCatalog
+  beforeAll(async () => {
+    await loadShapeParsers()
+    const result = await compile(kitchenSink())
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    sinkModel = result.model!
+    sink = buildRuntimeCatalog(sinkModel)
+  })
+
+  const entry = (name: string): RuntimeObject => {
+    const found = sink.objects.find((o) => o.name === name)
+    expect(found, name).toBeDefined()
+    return found!
+  }
+
+  it.each(["Partner", "Item"])(
+    "%s: the role is publicReadPublished, there is no publicRead",
+    (name) => {
+      expect(entry(name).publicReadPublished).toBe("anon")
+      expect(entry(name)).not.toHaveProperty("publicRead")
+    }
+  )
+
+  // Р-D1-11: цілі публікації — лише в умовного об'єкта, з дією-іменем операції.
+  it("publish and unpublish targets exist on conditional objects only", () => {
+    for (const name of ["Partner", "Item"]) {
+      const ops = entry(name).operations
+      expect(ops?.publish?.context, name).toBe("publish")
+      expect(ops?.unpublish?.context, name).toBe("unpublish")
+      expect(ops?.publish?.function.name, name).toMatch(/_publish$/)
+      expect(ops?.unpublish?.function.name, name).toMatch(/_unpublish$/)
+    }
+    for (const o of sink.objects.filter(
+      (o) => o.publicReadPublished === undefined
+    )) {
+      expect(o.operations ?? {}, o.name).not.toHaveProperty("publish")
+      expect(o.operations ?? {}, o.name).not.toHaveProperty("unpublish")
+    }
+  })
+
+  // Інваріант §2 плану: об'єкт без умови не змінює ядра — хеш рахується з тих
+  // самих чотирьох операцій, нових ключів у нього немає.
+  it("keeps the kernel of an unconditional object: no new keys in its hash input", () => {
+    for (const o of sink.objects.filter(
+      (o) => o.publicReadPublished === undefined
+    )) {
+      expect(
+        Object.keys(o.operations ?? {}).filter((k) => !OLD_OPERATIONS.has(k)),
+        o.name
+      ).toEqual([])
+      expect(o.kernelHash, o.name).toBe(kernelHashOf(o.operations))
+    }
+    // Умовний хешує й операції публікації: ядро справді інше.
+    const { publish, unpublish, ...rest } = entry("Item").operations!
+    expect(publish).toBeDefined()
+    expect(unpublish).toBeDefined()
+    expect(entry("Item").kernelHash).not.toBe(kernelHashOf(rest))
+  })
+
+  it("an unconditional publicRead has no publicReadPublished", () => {
+    for (const o of sink.objects.filter((o) => o.publicRead !== undefined))
+      expect(o, o.name).not.toHaveProperty("publicReadPublished")
+    expect(objectOf("Bulletin")).not.toHaveProperty("publicReadPublished")
+  })
+
+  it("the client catalog opens no conditional object", () => {
+    const client = buildClientCatalog(sink)
+    for (const name of ["Partner", "Item"]) {
+      const o = client.objects.find((c) => c.name === name)
+      expect(o, name).toBeDefined()
+      expect(o).not.toHaveProperty("publicRead")
+      expect(o).not.toHaveProperty("publicReadPublished")
+    }
+  })
+
+  it("the condition leaves the kernelHash as it was", () => {
+    for (const name of ["Partner", "Item"]) {
+      const o = entry(name)
+      expect(o.kernelHash).toBe(kernelHashOf(o.operations))
+    }
+    const bare = buildRuntimeCatalog({
+      ...sinkModel,
+      contracts: {
+        ...sinkModel.contracts,
+        access: sinkModel.contracts.access.map((a) => ({
+          ...a,
+          published: undefined,
+        })),
+      },
+    })
+    expect(bare.objects.map((o) => [o.name, o.kernelHash])).toEqual(
+      sink.objects.map((o) => [o.name, o.kernelHash])
+    )
   })
 })

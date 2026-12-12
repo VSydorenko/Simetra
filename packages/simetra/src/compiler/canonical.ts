@@ -188,6 +188,9 @@ export function canonicalSnapshot(model: Omit<CompiledModel, "hash">): unknown {
     "accessDimensions",
     "membershipSources",
     "assignmentSources",
+    // Прийняття самореєстрації — рішення про попередження, а не про модель
+    // бази: його зміна не мусить міняти хеш, за яким `plan` бачить різницю.
+    "selfSignUpAccepted",
   ])
   const project = Object.fromEntries(
     Object.entries(model.project).filter(([key]) => !unresolved.has(key))

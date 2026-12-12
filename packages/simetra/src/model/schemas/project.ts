@@ -1,11 +1,14 @@
 import { z } from "zod"
 import { appSchemaNameSchema } from "./pg-schema"
 import { localizedStringSchema } from "./localized-string"
+import { LANGUAGE_CODE_PATTERN } from "./language-code"
 import type { SchemaRule } from "./rules"
 import { ATTRIBUTE_CASES, elementNameSchema } from "./identity"
+import { metadataRefSchema } from "./metadata-ref"
 import { NO_SCOPE, scopeKindSchema } from "./scope"
 import {
   accessDimensionSchema,
+  extentSchema,
   assignmentSourceSchema,
   membershipSourceSchema,
 } from "./rights"
@@ -334,6 +337,19 @@ export const LOGIN_ROLE_REQUEST_PURPOSES: Readonly<
  */
 export const COMMAND_SETTING = "simetra.command"
 
+/**
+ * The session setting through which T3 passes the number prefix of the root
+ * row of a phase; the numbering trigger reads it.
+ */
+export const NUMBER_PREFIX_SETTING = "simetra.number_prefix"
+
+/**
+ * The transaction setting where the totals trigger records the key codes its
+ * movements touched, per register and recorder: the text of a JSON object
+ * `{"<registerId>:<recorder_type>:<recorder_id>": [<key code>, …]}`.
+ */
+export const TOUCHED_KEYS_SETTING = "simetra.touched_keys"
+
 /** The session setting for platform rights maintenance. */
 export const RIGHTS_MAINTENANCE_SETTING = "simetra.rights_maintenance"
 
@@ -615,6 +631,19 @@ export const projectSchema = z
       .enum(["uk", "en"])
       .default("uk")
       .meta({ description: "Locale used when none is requested." }),
+    /**
+     * Основна мова даних (Р-B2-6): код довідника «Мови» з основним рядком.
+     * Окрема від `defaultLocale` (мова інтерфейсу, ADR-0113); призначається
+     * раз (`ASSIGNED_ONCE`).
+     */
+    primaryDataLanguage: z
+      .string()
+      .regex(new RegExp(LANGUAGE_CODE_PATTERN))
+      .optional()
+      .meta({
+        description:
+          "Primary data language: code of the primary row of the languages catalog. Assigned once.",
+      }),
     defaultSchema: appSchemaNameSchema.default("public").meta({
       description: "PostgreSQL schema for objects that declare none.",
     }),
@@ -645,6 +674,105 @@ export const projectSchema = z
       description:
         "IANA time zone in which the platform determines day, month, quarter and year.",
     }),
+    // Самореєстрація — рішення застосунку (D5, Р-D5-8): host при відкритій
+    // реєстрації перевіряє цей прапорець у каталозі рантайму. Без дефолту:
+    // дефолт потрапив би в канонічний знімок і змінив хеш кожного проєкту;
+    // відсутнє значення означає false.
+    selfSignUp: z.boolean().optional().meta({
+      description:
+        "Whether users may register themselves; enables the self sign-up warning and host start check.",
+    }),
+    // Без дефолту, як `selfSignUp`: дефолт ліг би в канонічний знімок і змінив
+    // хеш кожного проєкту без запрошень (спека запрошень §1). Строк компілятор
+    // кладе літералом у тіло функції видачі.
+    invitations: z
+      .strictObject({
+        expiresInHours: z.number().int().min(1).max(8760).meta({
+          description:
+            "Hours an invitation secret stays valid after it is issued, 1 to 8760.",
+        }),
+      })
+      .optional()
+      .meta({
+        description:
+          "Invitations to scope kinds with a membership catalog and system role assignments; absent — no invitations.",
+      }),
+    // Без дефолту, як `invitations`: дефолт ліг би в канонічний знімок і змінив
+    // хеш кожного проєкту. Налаштування лише валідується тут; строки ключів
+    // використовує ПМ2.
+    principals: z
+      .strictObject({
+        keyExpiresInDays: z.number().int().min(1).max(3650).meta({
+          description:
+            "Days a permanent principal key stays valid after it is issued, 1 to 3650.",
+        }),
+        entryKeyExpiresInHours: z.number().int().min(1).max(168).meta({
+          description:
+            "Hours an entry key stays valid after it is issued, 1 to 168.",
+        }),
+      })
+      .optional()
+      .meta({
+        description:
+          "Service users (machine principals and system executors) with provisioning and keys; absent — none.",
+      }),
+    // Прийняття попередження самореєстрації (спека публічної частини §5.5):
+    // автор перелічує те, що свідомо відкрив будь-кому, і попередження
+    // називає лише решту. Посилання — іменами, як усюди у файлах; компілятор
+    // резолвить їх в id, тож `rename` їх переписує. Без дефолту: поле
+    // необов'язкове, а «не приймали» — інша поведінка попередження, ніж
+    // «порожній перелік». У знімок моделі воно не входить (`canonical.ts`).
+    selfSignUpAccepted: z
+      .strictObject({
+        objects: z
+          .array(
+            z.strictObject({
+              object: metadataRefSchema.meta({
+                description:
+                  "Object with publicRead authenticated accepted as open to anyone.",
+              }),
+              // Форма — частина відкритості: умовна відкриває лише
+              // опубліковані рядки, і зняття умови — нова відкритість.
+              published: z.literal(true).optional().meta({
+                description:
+                  "Accept only the published rows (the conditional publicRead); without it every row is accepted.",
+              }),
+            })
+          )
+          .default([])
+          .meta({
+            description:
+              "Objects accepted as open to every signed-in user (publicRead authenticated).",
+          }),
+        grants: z
+          .array(
+            z.strictObject({
+              role: metadataRefSchema.meta({
+                description: "Role of the everyUser level.",
+              }),
+              object: metadataRefSchema.meta({
+                description: "Object of the grant.",
+              }),
+              actions: z.array(elementNameSchema).min(1).meta({
+                description:
+                  "Accepted actions: standard words or custom action names.",
+              }),
+              // Обсяг — частина відкритості: `own` → `any` відкриває більше,
+              // тож прийняття одного обсягу іншого не покриває.
+              extent: extentSchema,
+            })
+          )
+          .default([])
+          .meta({
+            description:
+              "Grants of everyUser roles accepted as open to anyone.",
+          }),
+      })
+      .optional()
+      .meta({
+        description:
+          "What the self sign-up warning no longer reports: it names only objects and grants open to anyone that are not listed here.",
+      }),
     scopeKinds: z.array(scopeKindSchema).default([]).meta({
       description:
         "Scope kinds of the application; leave empty for a single-tenant application.",

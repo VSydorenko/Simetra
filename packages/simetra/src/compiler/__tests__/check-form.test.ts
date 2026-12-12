@@ -7,6 +7,7 @@ import {
   refAttribute,
   ROLE_FILE,
   USERS_FILE,
+  TASK_FILE,
   STATUS_FILE,
   without,
   withRoles,
@@ -30,7 +31,7 @@ const KIND_LABELS: Record<string, string> = {
 
 /**
  * Definer-функція з доказовим запобіжником першим оператором. Суддя
- * `checkDeclaredGuards` судить кожну декларацію з `check` (спека §5.2, Р4),
+ * `checkDeclaredGuards` судить кожну декларацію з `check` (спека §5.2),
  * зокрема лише з викликачем `service`, тож випадки, що перевіряють саме форму
  * `check`, несуть тіло, яке застосовує її: інакше їх рахувало б не те правило.
  * `action` — рядок дії контракту (UUID для кастомної).
@@ -68,7 +69,7 @@ function files(
           id: uuid(7900),
           function: { name: "f" },
           // Роль без сесії судить `check-missing`, а `user` без доказу — стадія 4:
-          // суддя Р1 стоїть після неї, тож `service` доводить його ізольовано.
+          // суддя `check-form` стоїть після неї, тож `service` доводить його ізольовано.
           callers: ["service"],
           check,
         },
@@ -107,7 +108,7 @@ const ANNOUNCEMENT: Check["object"] = { kind: "Document", name: "Announcement" }
 const USERS: Check["object"] = { kind: "Catalog", name: "Users" }
 const ORGANIZATION: Check["object"] = { kind: "Catalog", name: "Organization" }
 
-// Інваріант І6: кожна причина `check-form` має червоний тест. Мутація — прибрати
+// Кожна причина `check-form` має червоний тест. Мутація — прибрати
 // відповідну гілку `checkFormReason`; тест червоніє, бо діагностики немає.
 describe("sql.declaration-check-form", () => {
   it.each<{ name: string; check: Check; sql: string; reason: string }>([
@@ -290,6 +291,28 @@ describe("sql.declaration-check-form", () => {
   describe("rowKey: a row target on a register", () => {
     const ref = (kind: string, name: string) => ({ kind, name })
     const registers: Layer = {
+      // Реєстратор називає обидва регістри — зв'язок у обидва боки.
+      [TASK_FILE]: {
+        registerMovements: [
+          ref("InformationRegister", "Recorded"),
+          ref("AccumulationRegister", "Hours"),
+        ],
+        posting: {
+          movements: [
+            {
+              register: ref("InformationRegister", "Recorded"),
+              source: "document",
+              fields: {},
+            },
+            {
+              register: ref("AccumulationRegister", "Hours"),
+              source: "document",
+              movementType: "Receipt",
+              fields: { hours: "1" },
+            },
+          ],
+        },
+      },
       "information-registers/Recorded/Recorded.meta.json": {
         id: uuid(7920),
         kind: "InformationRegister",
@@ -311,6 +334,7 @@ describe("sql.declaration-check-form", () => {
         kindLabel: "hours_reg",
         scope: "org",
         registerType: "Balance",
+        recorderTypes: [ref("Document", "Task")],
         dimensions: [
           refAttribute(7931, "region", "region_id", ref("Catalog", "Region")),
         ],
@@ -357,7 +381,7 @@ describe("sql.declaration-check-form", () => {
     })
   })
 
-  // Р2: `check-form` не клас ремонту — режим `repair` модель не повертає.
+  // §5.1: `check-form` не клас ремонту — режим `repair` модель не повертає.
   it("is not in the repair class: repair mode returns no model", async () => {
     const { result, forms } = await judged(
       { action: "nope", object: TASK, row: "p_row" },

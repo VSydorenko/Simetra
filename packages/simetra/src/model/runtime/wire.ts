@@ -91,7 +91,7 @@ function encodeValues(
       out.set(attribute.column, value)
       continue
     }
-    const encoded = encodeItemValue(attribute, value, path)
+    const encoded = encodeItemValue(attribute, value, path, "attribute")
     if ("error" in encoded) throw new WireEncodeError(path)
     if (attribute.type === "DateTime") {
       out.set(attribute.column, encodeDateTime(encoded.value, path))
@@ -238,6 +238,7 @@ function decodeScalar(
       }
       return value
     case "Json":
+    case "RichText":
     case "Raw":
       return value
     default:
@@ -294,15 +295,17 @@ function decodeInto(
 /**
  * Decodes wire values of `attributes` into logical names. Physical keys
  * outside `attributes` are ignored, a missing column yields a missing field,
- * and an unknown enumeration label or pair target yields a missing field too.
- * Throws {@link WireDecodeError} for a value of the wrong form.
+ * and an unknown enumeration label or pair target yields a missing field too
+ * (with `strict` it throws). Throws {@link WireDecodeError} for a value of the
+ * wrong form.
  */
 export function decodeValues(
   attributes: readonly CatalogEntryAttribute[],
-  raw: WireRow
+  raw: WireRow,
+  options: { strict?: boolean } = {}
 ): LogicalRow {
   const out = new Map<string, unknown>()
-  decodeInto(attributes, raw, out, false)
+  decodeInto(attributes, raw, out, options.strict === true)
   return Object.fromEntries(out)
 }
 

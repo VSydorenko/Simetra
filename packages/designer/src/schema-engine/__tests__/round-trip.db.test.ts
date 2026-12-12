@@ -1,10 +1,20 @@
 import { randomUUID } from "node:crypto"
 import { describe, expect, it } from "vitest"
-import { addElement, addElementInput, applyChanges } from "simetra/compiler"
-import { reverseGenerate } from "simetra/schema"
-import { PROVIDER_OWNER_ROLES } from "simetra/model"
 import {
-  movementQuery,
+  addElement,
+  addElementInput,
+  applyChanges,
+  compile,
+} from "simetra/compiler"
+import { reverseGenerate } from "simetra/schema"
+import {
+  PINNED_SESSION_SETTINGS,
+  PLATFORM_ROLES,
+  PROVIDER_API_ROLES,
+  PROVIDER_OWNER_ROLES,
+} from "simetra/model"
+import {
+  claimSubject,
   superuserClient,
   testProvider,
   testRoleFor,
@@ -13,27 +23,28 @@ import {
 import { dropRoles } from "../../__tests__/support/db"
 import type { OracleShape } from "./fixtures/round-trip-classes"
 import {
+  describeAdoptionFate,
   describeAdoptionFromScratch,
   describeModelPathInvariants,
 } from "./platform-content.support"
 import {
-  applicationTableKeys,
-  deployedRoundTrip,
+  applyAndConverge,
+  emptyOfProfile,
   engine,
   errors,
   extractDiagnostics,
   classProperty,
   inTarget,
   parser,
+  planSteps,
   portableClassFixtures,
   refusedAdoption,
   roundTripOf,
   schemaPath,
   scopeOf,
-  kindsOfFiles,
-  tableKeysOfFiles,
   useRoundTrip,
   describeReferenceDomain,
+  describeRecorderInvariant,
 } from "./round-trip.support"
 
 /**
@@ -115,7 +126,7 @@ describe("the builtin PUBLIC privilege beside a schema ADP", () => {
   // `EXECUTE`/`USAGE` для `PUBLIC` не має ставати ні `GRANT`, ні `REVOKE`,
   // ні одиницею ADP
   // `GRANT EXECUTE ON FUNCTIONS` у ADP схеми застосунку прийом відмовляє
-  // (Р15 спеки декларацій функцій): тіні немає, тож витяг і ціль звіряються
+  // (спека декларацій функцій §5.1): тіні немає, тож витяг і ціль звіряються
   // без неї, а відмова — рівно одна, на одиниці ADP
   it("builtin PUBLIC execute beside a schema ADP writes no PUBLIC unit", async () => {
     const scope = scopeOf(["app"])
@@ -170,7 +181,7 @@ describe("the builtin PUBLIC privilege beside a schema ADP", () => {
   })
 
   it("a schema ADP that grants to PUBLIC is read as a unit, and the compiler refuses it", async () => {
-    // Р4 (б) спеки прав §6.1: ADP схеми називає лише ролі API, тож `PUBLIC`
+    // Спека прав §6.1, абзац про ADP: ADP схеми називає лише ролі API, тож `PUBLIC`
     // відмовлено. Одиниця є у витягу й у теці зворотної генерації, а
     // відмова — рівно одна, кодована, на цій одиниці
     const scope = scopeOf(["app"])
@@ -251,106 +262,183 @@ describe("a role of the application's own", () => {
 // Корпус прийому з нуля й інваріанти «платформне — за вмістом» — спільні з
 // файлом профілю Supabase
 describeAdoptionFromScratch()
+// Фікстури бази Simetra (проба #661) — лише профіль `postgres`; повнота
+// рахує й фікстури корпусу вище, тож реєструється після них
+describeAdoptionFate()
 describeModelPathInvariants()
 describeReferenceDomain()
+describeRecorderInvariant()
+
+/**
+ * Чужа база (шлях 1, без marker) з поіменними функціями множини скоупу:
+ * таблиці без межі тенанта й функції `app.org_ids` / `app.user_ids` —
+ * `SECURITY DEFINER` з `EXECUTE` для ролей API, як їх написав би автор бази.
+ * Ні `simetra.current_pin`, ні викликів `rights_scope_set` чужа база не має.
+ */
+const FOREIGN_SCOPE_SETS = (() => {
+  const api = PROVIDER_API_ROLES[testProvider()]
+  const callers = [api.user, ...(api.service === null ? [] : [api.service])]
+  const pinned = PINNED_SESSION_SETTINGS.map(
+    (s) => `SET ${s.name} = '${s.value}'`
+  ).join(" ")
+  return `
+    CREATE SCHEMA app;
+    CREATE TABLE app.organization (id uuid PRIMARY KEY, name text NOT NULL);
+    CREATE TABLE app.item (
+      id uuid PRIMARY KEY,
+      org_id uuid NOT NULL REFERENCES app.organization (id),
+      name text NOT NULL
+    );
+    CREATE TABLE app.sale (
+      id uuid PRIMARY KEY,
+      org_id uuid NOT NULL REFERENCES app.organization (id),
+      item_id uuid NOT NULL REFERENCES app.item (id),
+      qty numeric(15, 3) NOT NULL
+    );
+    CREATE FUNCTION app.org_ids() RETURNS SETOF uuid LANGUAGE sql STABLE
+      SECURITY DEFINER SET search_path = '' ${pinned}
+      AS $$ SELECT id FROM app.organization $$;
+    CREATE FUNCTION app.user_ids() RETURNS SETOF uuid LANGUAGE sql STABLE
+      SECURITY DEFINER SET search_path = '' ${pinned}
+      AS $$ SELECT ${claimSubject(testProvider()).sql} $$;
+    REVOKE EXECUTE ON FUNCTION app.org_ids() FROM PUBLIC;
+    REVOKE EXECUTE ON FUNCTION app.user_ids() FROM PUBLIC;
+    ${callers
+      .map(
+        (r) =>
+          `GRANT USAGE ON SCHEMA app TO "${r}";
+    GRANT EXECUTE ON FUNCTION app.org_ids() TO "${r}";
+    GRANT EXECUTE ON FUNCTION app.user_ids() TO "${r}";`
+      )
+      .join("\n    ")}
+  `
+})()
+
+/** Ключ кроку плану: дія й головний об'єкт, а для гранту без об'єкта — його SQL. */
+const stepKey = (s: { verb: string; produces: string[]; sql: string }) =>
+  s.produces.length > 0 ? `${s.verb} ${s.produces[0]}` : `${s.verb} ${s.sql}`
 
 describe("adoption from scratch with named scope set functions", () => {
-  // Після прийому `app.org_ids` кличуть дослівні політики кількох таблиць,
-  // а її вивід — ключ кореня, не ключ таблиці політики: функцією політики
-  // (§5.8) вона не стає, і прийом дає ще `sql.policy-helper-correlated`
-  // (`outputKey`; відмови — у `deployedRoundTrip`). Теку прийому лагодять
-  // дві мутації `add` (Р8), записані тут буквально, без виведення
-  // `restoreScopeKinds` корпусу: вид скоупу `org` зі `scopes` — `app.org_ids`
-  // стає формою платформи й губить декларацію (`toPlatformForms`), потім вид
-  // `user` (`setFunction: user_ids`, зовнішній корінь фікстури; таблиць не
-  // має, тож `scopes` не потрібні) — так само для `app.user_ids`. Після них
-  // тека компілюється без помилок, а план проти бази порожній (Б5):
-  // `deployedRoundTrip` веде ланцюжок і застосування.
-  it("movement query with named scope set functions: adoption reaches an empty plan through the add of scope kinds org and user", async () => {
-    const { source, result, adopted } = await deployedRoundTrip(
-      movementQuery(testProvider()),
-      new Map(),
-      true,
-      async (kept) => {
-        // Корінь `Organization` — сама таблиця виду без носія; решта — з FK на нього
-        const scopes: Record<string, { scope: string; scopeColumn?: string }> =
-          { Organization: { scope: "org" } }
-        for (const table of [
-          "Item",
-          "Sale",
-          "SaleGoods",
-          "Stock",
-          "StockTotals",
-          "StockTurnoversMonth",
-        ]) {
-          scopes[table] = { scope: "org", scopeColumn: "orgId" }
-        }
-        const org = await addElement(
-          kept,
-          addElementInput.parse({
-            target: { kind: "Project" },
-            collection: "scopeKinds",
-            element: {
-              name: "org",
-              root: { object: { kind: "CustomTable", name: "Organization" } },
-              setFunction: { name: "org_ids" },
+  // Прийом чужої бази дає теку класу ремонту: обидві функції множини —
+  // definer-функції з `EXECUTE` для ролей API без `check`
+  // (`sql.declaration-check-missing`). Політик, що кличуть їх, у базі немає,
+  // тож `sql.policy-helper-correlated` не буває. Теку лагодять дві мутації
+  // `add` (Р8): вид `org` зі `scopes` — `app.org_ids` стає формою платформи й
+  // губить декларацію (`toPlatformForms`), потім вид `user` (зовнішній
+  // корінь, таблиць не має) — так само для `app.user_ids`. План проти бази
+  // після них не порожній, і це правильно: промоція чужої бази у види скоупу
+  // ставить установку платформи (вона — з плану порожнього проєкту профілю на
+  // тій самій базі, не перелік тут), одиниці закріплення (Р-F1-3:
+  // `current_pin()`, закрита обгортка `rights_scope_set(uuid)` з грантами) і
+  // гранти форм платформи ролі команд — рівно це, і жодної політики:
+  // `CustomTable` межі тенанта не має. Після застосування наступний план
+  // порожній (збіжність).
+  it("foreign scope set functions: the add of scope kinds org and user installs the platform, the pin units and the form grants, and the next plan is empty", async () => {
+    const scope = scopeOf(["app"])
+    const project = {
+      defaultSchema: "app",
+      attributeCase: "snake_case" as const,
+      databaseProvider: testProvider(),
+    }
+    await inTarget(FOREIGN_SCOPE_SETS, scope, async (target) => {
+      const { files: kept } = await refusedAdoption(target, scope, project, [
+        {
+          code: "sql.declaration-check-missing",
+          schema: "app",
+          name: "org_ids",
+        },
+        {
+          code: "sql.declaration-check-missing",
+          schema: "app",
+          name: "user_ids",
+        },
+      ])
+      const org = await addElement(
+        kept,
+        addElementInput.parse({
+          target: { kind: "Project" },
+          collection: "scopeKinds",
+          element: {
+            name: "org",
+            root: { object: { kind: "CustomTable", name: "Organization" } },
+            setFunction: { name: "org_ids" },
+          },
+          scopes: {
+            Organization: { scope: "org" },
+            Item: { scope: "org", scopeColumn: "org_id" },
+            Sale: { scope: "org", scopeColumn: "org_id" },
+          },
+        }),
+        { schemaPath, newId: () => randomUUID() }
+      )
+      // `app.org_ids` стала формою платформи й декларації не має; лишається
+      // лише відмова класу ремонту для `app.user_ids` — її знімає наступний `add`
+      expect(
+        errors(org.diagnostics).map((d) => ({
+          code: d.code,
+          function: d.params?.function,
+        }))
+      ).toEqual([
+        { code: "sql.declaration-check-missing", function: "app.user_ids" },
+      ])
+      expect(org.written).toBe(true)
+      const withOrg = applyChanges(kept, org.changes)
+      const user = await addElement(
+        withOrg,
+        addElementInput.parse({
+          target: { kind: "Project" },
+          collection: "scopeKinds",
+          element: {
+            name: "user",
+            root: {
+              external: { schema: "auth", table: "users", column: "id" },
             },
-            scopes,
-          }),
-          { schemaPath, newId: () => randomUUID() }
-        )
-        // `app.org_ids` стала формою платформи й декларації не має; лишається
-        // лише відмова класу ремонту для `app.user_ids` — її знімає наступний `add`
+            setFunction: { name: "user_ids" },
+          },
+        }),
+        { schemaPath, newId: () => randomUUID() }
+      )
+      expect(errors(user.diagnostics)).toEqual([])
+      expect(user.ok).toBe(true)
+      const repaired = applyChanges(withOrg, user.changes)
+      expect(
+        [...repaired.keys()].filter((path) => path.endsWith(".functions.json"))
+      ).toEqual([])
+      const compiled = await compile(repaired)
+      expect(errors(compiled.diagnostics)).toEqual([])
+      const install = (await planSteps(target, await emptyOfProfile())).map(
+        stepKey
+      )
+      const command = PLATFORM_ROLES.command
+      const anon = testRoleFor("anonymous")
+      const userRole = testRoleFor("user")
+      await applyAndConverge(target, compiled.model!, (steps) => {
         expect(
-          errors(org.diagnostics).map((d) => ({
-            code: d.code,
-            function: d.params?.function,
-          }))
-        ).toEqual([
-          { code: "sql.declaration-check-missing", function: "app.user_ids" },
-        ])
-        expect(org.written).toBe(true)
-        const withOrg = applyChanges(kept, org.changes)
-        const user = await addElement(
-          withOrg,
-          addElementInput.parse({
-            target: { kind: "Project" },
-            collection: "scopeKinds",
-            element: {
-              name: "user",
-              root: {
-                external: { schema: "auth", table: "users", column: "id" },
-              },
-              setFunction: { name: "user_ids" },
-            },
-          }),
-          { schemaPath, newId: () => randomUUID() }
+          steps.filter(
+            (s) =>
+              s.produces.some((p) => p.startsWith("policy:")) ||
+              /\bPOLICY\b|ROW LEVEL SECURITY/.test(s.sql)
+          )
+        ).toEqual([])
+        expect(steps.map(stepKey).sort()).toEqual(
+          [
+            ...install,
+            "create function:simetra.current_pin()",
+            "create acl:(function:simetra.current_pin()).PUBLIC",
+            `create GRANT EXECUTE ON FUNCTION "simetra"."current_pin"() TO "${anon}", "${command}", "${userRole}"`,
+            "create function:simetra.rights_scope_set(uuid)",
+            "create acl:(function:simetra.rights_scope_set(uuid)).PUBLIC",
+            `create GRANT EXECUTE ON FUNCTION "simetra"."rights_scope_set"(uuid) TO "${command}", "${userRole}"`,
+            `create acl:(function:app.org_ids()).${command}`,
+            `create GRANT EXECUTE ON FUNCTION "app"."org_ids"() TO "${command}"`,
+            `create acl:(function:app.user_ids()).${command}`,
+            `create GRANT EXECUTE ON FUNCTION "app"."user_ids"() TO "${command}"`,
+            `create acl:(schema:app).${command}`,
+            `create GRANT USAGE ON SCHEMA "app" TO "${command}"`,
+          ].sort()
         )
-        expect(errors(user.diagnostics)).toEqual([])
-        expect(user.ok).toBe(true)
-        return applyChanges(withOrg, user.changes)
-      }
-    )
-    // Таблиці платформної установки тека не описує — їх ставить платформа
-    expect(tableKeysOfFiles(adopted!, source.project.defaultSchema)).toEqual(
-      await applicationTableKeys(source)
-    )
-    expect(
-      kindsOfFiles(adopted!).filter(
-        (kind) => kind !== "CustomTable" && kind !== "PgEnum"
-      )
-    ).toEqual([])
-    // Б5: звірка в `compiledTrip` дає рівно втрачену механіку таблиць виду
-    // (відома втрата прийому з нуля), а функції множини й їхні гранти — форми
-    // платформи, які план не чіпає: ні дослівних грантів, ні декларацій
-    expect(
-      result!.comparison.plan.actions.filter((a) =>
-        /org_ids|user_ids/.test(a.sql)
-      )
-    ).toEqual([])
-    expect(
-      [...adopted!.keys()].filter((path) => path.endsWith(".functions.json"))
-    ).toEqual([])
+      })
+    })
   })
 })
 

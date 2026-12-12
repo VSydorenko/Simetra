@@ -5,6 +5,7 @@ import {
   type RightsRow,
   type RightsSnapshot,
 } from "simetra/model"
+import type { Values } from "./types"
 
 /**
  * Предикати знімка прав (P4-B spec §8.4, §9.1): чисті, без доступу до бази.
@@ -22,6 +23,13 @@ const readRows = (snapshot: RightsSnapshot, entry: CatalogEntry) =>
   snapshot.rights.filter(
     (r: RightsRow) => r.action === "read" && r.object === entry.kindLabel
   )
+
+/**
+ * Контейнери мітки об'єкта з `heldContainers` (спека прав контейнера §1):
+ * неявне читання рядка контейнера — не грант, тож рядків `read` воно не дає.
+ */
+const heldRows = (snapshot: RightsSnapshot, entry: CatalogEntry) =>
+  snapshot.heldContainers.filter((h) => h.object === entry.kindLabel)
 
 /**
  * Рядок діє в скоупі так само, як множини політики (`rights_any/own/dim` і
@@ -52,7 +60,9 @@ const publicReadCovers = (
  * покриває роль знімка, — так.
  * Скоуплений — скоуп у `scopeSets` свого виду й рядок `read`, що діє в
  * скоупі, будь-якого обсягу, зокрема контейнерний. Нескоуплений — будь-який
- * рядок `read` мітки об'єкта.
+ * рядок `read` мітки об'єкта. Пару контейнерного об'єкта відкриває й запис
+ * `heldContainers` цього об'єкта й скоупу (спека прав контейнера §1) — у
+ * межі тенанта, як політику `read_as_container`.
  */
 export function readAllowed(
   snapshot: RightsSnapshot,
@@ -62,14 +72,93 @@ export function readAllowed(
   if (entry.rights === undefined) return true
   if (publicReadCovers(snapshot, entry)) return true
   const rows = readRows(snapshot, entry)
-  if (entry.scopeKindId === undefined) return rows.length > 0
+  const held = heldRows(snapshot, entry)
+  if (entry.scopeKindId === undefined) return rows.length > 0 || held.length > 0
   const scope = pair.scope
   const kind = entry.scopeKindId
   return (
     scope !== null &&
     snapshot.scopeSets.some((s) => s.scopeKind === kind && s.scope === scope) &&
-    rows.some((r) => actsInScope(r, scope))
+    (rows.some((r) => actsInScope(r, scope)) ||
+      held.some((h) => h.scope === scope))
   )
+}
+
+// Рівні, рядок яких не прив'язаний ні до скоупу, ні до контейнера.
+const GLOBAL_LEVELS: ReadonlySet<string> = new Set(["global", "everyUser"])
+
+/** The answer of the coarse rights evaluator: `unknown` — the database decides. */
+export type CanAnswer = boolean | "unknown"
+
+/** What `can` judges an action on: the scope of a scoped object, a row. */
+export interface CanOptions {
+  /** The scope of a scoped object; an unscoped object ignores it. */
+  readonly scope?: string | null
+  /**
+   * A row of the object. The coarse evaluator does not read it (row
+   * conditions answer `unknown`); the row evaluator (#589) will.
+   */
+  readonly row?: Values
+}
+
+/**
+ * Грубий обчислювач прав (P4-B spec §9.2) до рядкового (#589): судить лише
+ * факти рівня скоупу за тими самими правилами, що й `readAllowed`. `true` —
+ * лише рядок дії з обсягом `any` рівня скоупу свого скоупу (нескоуплений —
+ * рядок `any` рівня `global` чи `everyUser`) чи `publicRead` для `read`; умова
+ * рядка (`own`, вимір, контейнер, `heldContainers`) — `unknown`: її судить
+ * лише база, а кнопка з `unknown` лишається доступною. Дія, крім `read`, —
+ * `false` лише без жодного рядка цієї дії в знімку. Межа «Користувачів»
+ * (будь-яка дія) і дослівна множина скоупів виду відкривають не за знімком,
+ * тож `true` там стає `unknown`. Без знімка, без контракту й скоуплений об'єкт
+ * без скоупу — `unknown`: знімок цього не описує. `options.row` не читається.
+ */
+export function can(
+  snapshot: RightsSnapshot | undefined,
+  action: string,
+  entry: CatalogEntry,
+  options: CanOptions = {}
+): CanAnswer {
+  const contract = entry.rights
+  if (snapshot === undefined || contract === undefined) return "unknown"
+  const verbatim = contract.scopeSet === "verbatim"
+  // Стеля: межа, яку знімок не описує, ніколи не дає `true`. Межа
+  // «Користувачів» судить і дію над наявним рядком (`boundaries()`
+  // компілятора), тож — для будь-якої дії.
+  const capped = (answer: CanAnswer): CanAnswer =>
+    answer === true && (verbatim || contract.readBoundary.includes("users"))
+      ? "unknown"
+      : answer
+  if (action === "read" && publicReadCovers(snapshot, entry))
+    return capped(true)
+  const rows = snapshot.rights.filter(
+    (r) => r.action === action && r.object === entry.kindLabel
+  )
+  // Неявне читання контейнера — лише `read` (спека прав контейнера §1).
+  const held = action === "read" ? heldRows(snapshot, entry) : []
+  if (entry.scopeKindId === undefined) {
+    // Перелік дозволених рівнів, а не «не контейнер»: `level` — відкритий
+    // рядок, і новий рівень не мусить дати `true` без суду сервера.
+    if (rows.some((r) => GLOBAL_LEVELS.has(r.level) && r.extent === "any"))
+      return capped(true)
+    return rows.length > 0 || held.length > 0 ? "unknown" : false
+  }
+  const scope = options.scope
+  if (scope === undefined || scope === null) return "unknown"
+  const kind = entry.scopeKindId
+  if (
+    !snapshot.scopeSets.some((s) => s.scopeKind === kind && s.scope === scope)
+  )
+    return verbatim ? "unknown" : false
+  const acting = rows.filter((r) => actsInScope(r, scope))
+  if (acting.some((r) => r.level === "scope" && r.extent === "any"))
+    return capped(true)
+  if (acting.length > 0 || held.some((h) => h.scope === scope)) return "unknown"
+  // Іншу дію, ніж `read`, клієнт не судить за межею рядків: будь-який рядок
+  // дії (контейнерний без скоупу, чужого скоупу, глобальний) — умова, яку
+  // судить сервер; `false` — лише без жодного рядка дії. `read` дзеркалить
+  // `readAllowed`, чию еквівалентність з політикою доводить DB-тест.
+  return action !== "read" && rows.length > 0 ? "unknown" : false
 }
 
 /**
@@ -121,43 +210,60 @@ export function canSubscribe(
   )
 }
 
-// Кортеж обсягу рядка `read`: усе, крім об'єкта й дії, які вже відібрано.
-const tupleOf = (r: RightsRow): string =>
-  JSON.stringify([
-    r.level,
-    r.levelId,
-    r.scope,
-    r.container,
-    r.extent,
-    r.dimensionId,
-  ])
-
 /**
- * Чи звузив новий знімок читання об'єкта до B6 (P4-B spec §6.2 правило 4):
- * зник кортеж рядка `read` мітки об'єкта, а його пара лишилась дозволеною; для нескоупленого об'єкта — ще й
- * змінились `scopeSets` (межа читання «Користувачів» залежить від членства).
- * Об'єкт без контракту `rights` знімок не описує — ні.
+ * Зріз фактів прав об'єкта (P4-B spec §6.2 правило 4): канонічна множина
+ * фактів знімка, від яких залежить читання об'єкта, — відсортовані рядки без
+ * повторів, тож два знімки порівнюються рівністю масивів, а порядок у знімку
+ * не важить. Рядки прав мітки — усіх дій: `own`, вимір і контейнер діють
+ * через рядок `read`, а що з них лишилось видимим, судить лише сервер.
+ * Об'єкт без контракту `rights` знімок не описує — порожній зріз.
  */
-export function readNarrowed(
-  prev: RightsSnapshot,
-  next: RightsSnapshot,
+export function rightsFactsOf(
+  snapshot: RightsSnapshot,
   entry: CatalogEntry
-): boolean {
-  if (entry.rights === undefined) return false
-  const kept = new Set(readRows(next, entry).map(tupleOf))
-  // Кортеж пари, яку новий знімок забороняє, — не звуження, а втрата пари:
-  // її прибирає прохід, а не перечитування.
-  const narrowed = (r: RightsRow) =>
-    !kept.has(tupleOf(r)) &&
-    (entry.scopeKindId === undefined ||
-      readAllowed(next, { scope: r.scope }, entry))
-  if (readRows(prev, entry).some(narrowed)) return true
-  if (entry.scopeKindId !== undefined) return false
-  const scopes = (s: RightsSnapshot) =>
-    new Set(s.scopeSets.map((x) => `${x.scopeKind}\u0000${x.scope}`))
-  const before = scopes(prev)
-  const after = scopes(next)
-  return before.size !== after.size || [...before].some((x) => !after.has(x))
+): readonly string[] {
+  const contract = entry.rights
+  if (contract === undefined) return []
+  // Межа «Користувачів» залежить від членства в скоупах будь-якого виду.
+  const users = contract.readBoundary.includes("users")
+  const ofKind = (scopeKind: string) =>
+    users ||
+    (entry.scopeKindId !== undefined && scopeKind === entry.scopeKindId)
+  const dimensions = new Set<string>([
+    ...contract.access.map((a) => a.dimensionId),
+    ...contract.actions.flatMap((a) =>
+      a.extents.flatMap((e) => (e.form === "dimension" ? [e.dimensionId] : []))
+    ),
+  ])
+  const facts = new Set<string>([JSON.stringify(["user", snapshot.userId])])
+  const add = (fact: unknown[]) => facts.add(JSON.stringify(fact))
+  for (const r of snapshot.rights)
+    if (r.object === entry.kindLabel)
+      add([
+        "right",
+        r.action,
+        r.level,
+        r.levelId,
+        r.scope,
+        r.container,
+        r.extent,
+        r.dimensionId,
+      ])
+  for (const s of snapshot.scopeSets)
+    if (ofKind(s.scopeKind)) add(["scope", s.scopeKind, s.scope])
+  for (const m of snapshot.members)
+    if (ofKind(m.scopeKind)) add(["member", m.scopeKind, m.scope, m.member])
+  for (const d of snapshot.dimensionValues)
+    if (dimensions.has(d.dimension))
+      add([
+        "dimension",
+        d.dimension,
+        [...d.values].sort(),
+        d.truncated ?? false,
+        d.digest ?? null,
+      ])
+  for (const h of heldRows(snapshot, entry)) add(["held", h.container, h.scope])
+  return [...facts].sort()
 }
 
 /**

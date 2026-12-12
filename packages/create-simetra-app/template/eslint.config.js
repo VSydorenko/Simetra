@@ -71,10 +71,26 @@ const ORACLE_IMPORTS = [
   },
 ]
 
-/** Опції `@typescript-eslint/no-restricted-imports` для файлу з наданими правами. */
-function importRestrictions(allowed) {
+// Заборонено лише `src/` (усім файлам, без грантів): тести споживача вхід
+// імпортують, production-код — ніколи (спека тестового входу §4). Окремого
+// блоку конфіга немає: пізніший блок flat config заміняє опції правила, тож
+// перелік іде в кожен `srcBlock`
+const SRC_ONLY_IMPORTS = [
+  {
+    regex: "^@simetrajs/designer/testing(?:/.*)?$",
+    message:
+      "The designer testing entry is imported only by tests, never by src/ (consumer testing spec §4).",
+  },
+]
+
+/**
+ * Опції `@typescript-eslint/no-restricted-imports` для файлу з наданими
+ * правами; `src` — файл `src/`, де діє ще й `SRC_ONLY_IMPORTS`.
+ */
+function importRestrictions(allowed, o = {}) {
   const patterns = [
     ...ORACLE_IMPORTS,
+    ...(o.src ? SRC_ONLY_IMPORTS : []),
     ...GRANTED_IMPORTS.filter((p) => !allowed.has(p.grant)).map(
       ({ grant: _grant, ...pattern }) => pattern
     ),
@@ -82,9 +98,15 @@ function importRestrictions(allowed) {
   return ["error", { patterns }]
 }
 
-/** Той самий перелік для `import("…")`: типових імпортів у виразі немає. */
+/**
+ * Той самий перелік для `import("…")`: типових імпортів у виразі немає.
+ * Кличеться лише з `srcBlock`, тож `SRC_ONLY_IMPORTS` — завжди.
+ */
 function dynamicImportSelectors(allowed) {
-  return GRANTED_IMPORTS.filter((p) => !allowed.has(p.grant)).map((p) => ({
+  return [
+    ...SRC_ONLY_IMPORTS,
+    ...GRANTED_IMPORTS.filter((p) => !allowed.has(p.grant)),
+  ].map((p) => ({
     // `/` у regex селектора esquery мусить бути екранованим
     selector: `ImportExpression[source.value=/${p.regex.replaceAll("/", "\\/")}/]`,
     message: `${p.message} (dynamic import() too)`,
@@ -170,7 +192,8 @@ function srcBlock(files, allowed, o = {}) {
     files,
     rules: {
       "@typescript-eslint/no-restricted-imports": importRestrictions(
-        new Set(allowed)
+        new Set(allowed),
+        { src: true }
       ),
       "no-restricted-syntax": syntaxRestrictions({
         allowed: new Set(allowed),
@@ -194,7 +217,9 @@ export default defineConfig([
     ],
   },
   {
-    files: ["**/*.{ts,tsx,mts,cts,js,mjs}"],
+    // Усі розширення, які пускає `allowJs`: файл, якого жоден блок не
+    // називає, лінт пропускає мовчки
+    files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
     extends: [tseslint.configs.base],
     languageOptions: {
       parserOptions: { tsconfigRootDir: import.meta.dirname },
@@ -207,7 +232,7 @@ export default defineConfig([
       ),
     },
   },
-  srcBlock(["src/**/*.{ts,tsx}"], []),
+  srcBlock(["src/**/*"], []),
   srcBlock(["src/server/**/*.ts", "src/server.ts"], [ALLOW.server]),
   ...Object.entries(GRANTS).map(([file, allowed]) =>
     srcBlock([file], allowed, {

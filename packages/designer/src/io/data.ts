@@ -10,6 +10,11 @@ import {
 import { fromPgPool, readRoleOf } from "simetra/server"
 import { z, ZodError } from "zod"
 import type { DataResource, DataSession } from "../tools/types"
+import { TestingError } from "../testing/errors"
+import {
+  assertDevelopmentDatabase,
+  assertLocalHost,
+} from "../testing/development"
 import { DataGuardRefusal } from "./data-guard-refusal"
 import {
   classifyDatabaseError,
@@ -20,33 +25,7 @@ import {
 import { UsageError } from "./usage-error"
 
 /**
- * Ознака бази розробника — налаштування рівня бази, яке ставить оператор
- * (`ALTER DATABASE … SET` від суперкористувача). Сесійне `options=-c …` чи
- * налаштування ролі її не дають: їх може задати сам рядок підключення.
- */
-export const DEVELOPMENT_ENVIRONMENT = {
-  setting: "simetra.environment",
-  value: "development",
-} as const
-
-const IPV4_LOOPBACK = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
-
-/**
- * Хост, який візьме `pg`, — машина розробника: `localhost`, петля IPv4
- * `127.0.0.0/8`, `::1` чи шлях unix-сокета. DNS не розв'язується: ім'я, що
- * лише вказує на петлю, — уже не «ця машина» за формою рядка.
- */
-export function isLocalHost(host: string | undefined): boolean {
-  if (host === undefined || host === "") return false
-  if (host.startsWith("/")) return true
-  const h = host.toLowerCase()
-  if (h === "localhost" || h === "::1") return true
-  const m = IPV4_LOOPBACK.exec(h)
-  return m !== null && m.slice(1).every((octet) => Number(octet) <= 255)
-}
-
-/**
- * Факти ролі входу й ознаки бази одним оператором. Роль перевіряється
+ * Факти ролі входу одним оператором. Роль перевіряється
  * фактами, не іменем: ім'я `simetra_runtime` не доводить, що роль не
  * суперкористувач і не мігратор. Відсутня в кластері роль команд дає
  * `false`, а не `42704`, — підзапит з `COALESCE`.
@@ -56,13 +35,9 @@ export const DATA_GUARD_FACTS_SQL = `SELECT r.rolsuper, r.rolbypassrls,
             FROM pg_catalog.pg_roles c WHERE c.rolname = $1), false) AS command,
   COALESCE(pg_catalog.pg_has_role(session_user, n.nspowner, 'MEMBER'), false) AS migrator,
   COALESCE((SELECT pg_catalog.pg_has_role(session_user, s.oid, 'MEMBER')
-            FROM pg_catalog.pg_roles s WHERE s.rolname = $2), false) AS service,
-  EXISTS (SELECT FROM pg_catalog.pg_db_role_setting d
-          JOIN pg_catalog.pg_database b ON b.oid = d.setdatabase
-          WHERE b.datname = pg_catalog.current_database() AND d.setrole = 0
-            AND $3 = ANY (d.setconfig)) AS development
+            FROM pg_catalog.pg_roles s WHERE s.rolname = $2), false) AS service
 FROM pg_catalog.pg_roles r
-LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = $4
+LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = $3
 WHERE r.rolname = session_user`
 
 /** Параметри {@link DATA_GUARD_FACTS_SQL} для профілю провайдера. */
@@ -72,7 +47,6 @@ export function dataGuardFactsParams(
   return [
     PLATFORM_ROLES.command,
     PROVIDER_API_ROLES[provider].service,
-    `${DEVELOPMENT_ENVIRONMENT.setting}=${DEVELOPMENT_ENVIRONMENT.value}`,
     PLATFORM_SCHEMA,
   ]
 }
@@ -83,7 +57,6 @@ interface GuardFacts {
   command: boolean
   migrator: boolean
   service: boolean
-  development: boolean
 }
 
 /**
@@ -107,8 +80,9 @@ export function dataSession(
 
 /**
  * Запит фактів сирим клієнтом пулу (булеві — `boolean`, а не текст порту
- * рантайму) у транзакції лише читання. Клієнт звільняється до повернення:
- * за `max: 1` незвільнений клієнт заблокував би рантайм.
+ * рантайму) у транзакції лише читання, потім ознака бази — на тому самому
+ * клієнті, яким далі піде рантайм (`max: 1`). Клієнт звільняється до
+ * повернення: за `max: 1` незвільнений клієнт заблокував би рантайм.
  */
 async function checkGuards(
   pool: pg.Pool,
@@ -118,7 +92,6 @@ async function checkGuards(
   // Обрив backend між запитами не має валити процес: причина й так дійде
   // через запит
   client.on("error", () => {})
-  let facts: GuardFacts | undefined
   let broken = false
   try {
     await client.query("BEGIN READ ONLY")
@@ -127,24 +100,37 @@ async function checkGuards(
       dataGuardFactsParams(provider)
     )
     await client.query("COMMIT")
-    facts = rows[0]
+    const facts = rows[0]
+    // Роль — першою: вхід мігратора відмовляє ще до питання про базу
+    if (
+      facts === undefined ||
+      facts.rolsuper ||
+      facts.rolbypassrls ||
+      facts.migrator ||
+      facts.service ||
+      !facts.command
+    )
+      throw new DataGuardRefusal("login-refused")
+    await assertDevelopmentDatabase(client).catch((error: unknown) => {
+      throw guardRefusal(error)
+    })
   } catch (error) {
-    broken = true
+    // Відмова — не вада з'єднання: клієнт придатний повернутися в пул
+    if (!(error instanceof DataGuardRefusal)) broken = true
     throw error
   } finally {
     client.release(broken)
   }
-  // Роль — першою: вхід мігратора відмовляє ще до питання про базу
-  if (
-    facts === undefined ||
-    facts.rolsuper ||
-    facts.rolbypassrls ||
-    facts.migrator ||
-    facts.service ||
-    !facts.command
-  )
-    throw new DataGuardRefusal("login-refused")
-  if (!facts.development) throw new DataGuardRefusal("not-development")
+}
+
+/** Відмова перевірки бази розробника — у код запобіжника даних. */
+function guardRefusal(error: unknown): unknown {
+  if (!(error instanceof TestingError)) return error
+  if (error.code === "testing.not-local")
+    return new DataGuardRefusal("not-local")
+  if (error.code === "testing.not-development")
+    return new DataGuardRefusal("not-development")
+  return error
 }
 
 /**
@@ -163,18 +149,21 @@ export function dataResource(
     as: o.as,
     ...(o.agent === undefined ? {} : { agent: o.agent }),
     async open(provider): Promise<DataSession> {
-      let host: string | undefined
       try {
-        // Той самий хост, що візьме `pg` (`?host=`, `PGHOST`); з'єднання
-        // конструктор не відкриває
-        host = new pg.Client({ connectionString: url }).host
+        // Розбір — окремо від хоста: нерозбірний рядок має свою відмову з
+        // іменем змінної; з'єднання конструктор не відкриває
+        new pg.Client({ connectionString: url })
       } catch {
         // Без `cause`: помилка розбору несе сам рядок (`input`)
         throw new DatabaseRefusal(
           `The connection string in ${o.urlEnv} is not a valid URL. Nothing changed.`
         )
       }
-      if (!isLocalHost(host)) throw new DataGuardRefusal("not-local")
+      try {
+        assertLocalHost(url)
+      } catch (error) {
+        throw guardRefusal(error)
+      }
       const pool = new pg.Pool({ connectionString: url, max: 1 })
       // Помилка простого клієнта не має валити процес (MCP-сервер)
       pool.on("error", () => {})

@@ -1,0 +1,8 @@
+{
+  "$schema": "../../../../node_modules/simetra/schemas/roles.schema.json",
+  "id": "91ea1aa1-5426-4001-aede-629eafe32797",
+  "kind": "Role",
+  "name": "Administrator",
+  "assignedOn": "global",
+  "fullAccess": true
+}

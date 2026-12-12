@@ -1,4 +1,6 @@
 import type { MetadataRef } from "../schemas/metadata-ref"
+import type { RuntimeCatalog } from "./catalog"
+import type { Shortage } from "./module"
 import type { ObjectOperation } from "./operation"
 
 /** Error codes a command or the runtime factory reports (P4 spec §6.10). */
@@ -21,6 +23,16 @@ export const COMMAND_ERROR_CODES = [
   "command.busy",
   "command.stale-client",
   "command.internal",
+  // Запрошення (спека запрошень §4, §5): видача й прийняття. Прийняття
+  // відмовляє одним кодом `invalid` для сплилого, невідомого й використаного
+  // секрету, тож відповідь не розрізняє їх.
+  "invitation.invalid",
+  "invitation.already-member",
+  "invitation.rate-limited",
+  "invitation.not-pending",
+  // Провізія службового користувача (спека принципалів §5.2): рядок учасника
+  // вже не очікує — користувач заповнений чи рядок позначено.
+  "principal.not-pending",
 ] as const
 
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number]
@@ -50,6 +62,17 @@ export const LIMIT_REASONS = {
   origin: "origin",
   /** A client request after its data runtime was disposed (`command.unavailable`). */
   disposed: "disposed",
+} as const
+
+/**
+ * `reason` values a `command.invalid` carries for a value its attribute's
+ * type refuses beyond the type itself (multilingual data spec §5.7). The place
+ * inside the value stays out of the error: the client gets it from the T0
+ * check itself (`checkRichText`).
+ */
+export const VALUE_REASONS = {
+  /** A `RichText` value outside `RICH_TEXT_PROFILE`, or nested too deep. */
+  richTextProfile: "rich-text-profile",
 } as const
 
 /**
@@ -83,23 +106,81 @@ export const PRIVILEGED_LOGIN_REASONS = {
 } as const
 
 /**
- * An error as the outside sees it: a code and fields, never Postgres text.
+ * `reason` values of `command.model-mismatch`: why the runtime refused to
+ * start against the applied runtime catalog of the database (P4 spec §6.3).
  */
-export interface CommandError {
+export const MODEL_MISMATCH_REASONS = {
+  /** No platform schema or no `simetra.marker` row: the model is not applied. */
+  notApplied: "not-applied",
+  /**
+   * The marker row carries no runtime catalog, or the database has no
+   * `simetra.applied_runtime_catalog()`: applied before the rule; apply again.
+   */
+  catalogNotRecorded: "catalog-not-recorded",
+  /** The applied runtime catalog does not cover the host catalog. */
+  incompatible: "incompatible",
+} as const
+
+/**
+ * The namespace of an error `path`, set by the producer of the error:
+ *
+ * - `structural`: envelope heads of an operation or a read query and the
+ *   containers `values`, `expectedValues`, `creatorMember`; never mapped
+ *   between the logical and the wire form, so it is logical on the wire too;
+ * - `attribute`: `<header attribute | keyName | versionName>[.<i>]` or
+ *   `<section>[.<i>][.<attribute | section keyName>[.<j>]]` of the error's
+ *   `object`;
+ * - `expectedValues`: `expectedValues.<header attribute>[.<i>]` (CAS base);
+ * - `creatorMember`: `creatorMember.<attribute | keyName>` (membership record).
+ */
+export const ERROR_PATH_KINDS = [
+  "structural",
+  "attribute",
+  "expectedValues",
+  "creatorMember",
+] as const
+
+export type ErrorPathKind = (typeof ERROR_PATH_KINDS)[number]
+
+interface CommandErrorFields {
   code: CommandErrorCode
   reason?: string
   object?: MetadataRef
   operation?: ObjectOperation
-  /** Logical path of the offending input. */
-  path?: string
   detail?: string
   currentVersion?: number
   kind?: "notNull" | "unique" | "check"
-  /** Logical attributes of the violated constraint. */
+  /** Logical attributes of the violated constraint (kind `attribute`). */
   attributes?: string[]
   hashes?: { catalog: string; applied: string | null }
+  /**
+   * The rules-table section of the first incompatibility
+   * (`command.model-mismatch`, `incompatible`); in-process only, the wire
+   * form drops it.
+   */
+  section?: keyof RuntimeCatalog
+  /** The id of the incompatible entry, where the section has entries; in-process only. */
+  id?: string
   role?: string
+  /** `ctx.reject` of a posting event; in-process only, the wire form drops it (until К5b). */
+  shortage?: Shortage
 }
+
+/**
+ * An error as the outside sees it: a code and fields, never Postgres text.
+ * `path` always comes with its `pathKind`: the producer says which namespace
+ * the path names, the mapper never guesses it from the string.
+ */
+export type CommandError = CommandErrorFields &
+  (
+    | { path?: never; pathKind?: never }
+    | {
+        /** Logical path of the offending input. */
+        path: string
+        /** The namespace of `path`. */
+        pathKind: ErrorPathKind
+      }
+  )
 
 /**
  * The rejection of `run` and `read`: `message` is the error code, no

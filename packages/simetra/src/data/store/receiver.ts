@@ -15,13 +15,7 @@ import { evaluateFilter, fieldInfoOf } from "./filter"
 import type { ObjectState } from "./forms"
 import { scopeOf, visibleRow, type RowEntry } from "./object-store"
 import { canSubscribe } from "./rights"
-import {
-  ReadLimiterClosed,
-  readKeys,
-  settle,
-  tracked,
-  type WriteLease,
-} from "./source"
+import { ReadLimiterClosed, readKeys, tracked } from "./source"
 import type {
   CoreLogEntry,
   GenerationToken,
@@ -33,12 +27,18 @@ import type {
   ViewSpec,
   Writer,
 } from "./types"
-import type { Subset } from "./subsets"
+import { required, settleTarget, type Subset } from "./subsets"
+import { isPermit, type Flight } from "./sync/flight"
+import { retryLeft, retryPause } from "./sync/retry-budget"
+import { rulesOf, settleAfter, type SettleEntry } from "./sync/settle-pass"
 import {
   activeViews,
+  createWriter,
   revalidate,
   revalidateTargets,
+  admitViews,
   singleFlight,
+  subsetsOf,
   type WriterContext,
 } from "./writer"
 
@@ -52,17 +52,21 @@ import {
 
 /** Тиша, після якої пачка сигналів закривається. */
 export const QUIET_MS = 50
-/** Найдовша пачка: безперервний потік закривається не пізніше. */
+/**
+ * The longest signal batch: a continuous stream is closed no later than this
+ * many milliseconds after its first signal.
+ */
 export const MAX_BATCH_MS = 2000
-/** Скільки разів дочитується ключ з очікуваною мінімальною версією. */
-export const MIN_VERSION_RETRIES = 3
 /** Джитер приєднання: одна хвиля перечитує свої об'єкти за строком у цьому вікні. */
 export const REJOIN_JITTER_MS = 2000
+/**
+ * The jitter window of a rights signal (P4-B spec §9.3): the snapshot read it
+ * requires is due at a uniform moment in `[0, RIGHTS_JITTER_MS)` after the
+ * signal, so one rights change does not make every tab read at once.
+ */
+export const RIGHTS_JITTER_MS = 2000
 /** Вікно дедуплікації: стільки останніх `id` повідомлень. */
 export const SEEN_SIGNALS_MAX = 4096
-
-// Пауза перед n-м дочитуванням — `500 × 2^(n−1)` мс.
-const MIN_VERSION_PAUSE_MS = 500
 
 /** What the receiver needs from the core. */
 export interface ReceiverContext {
@@ -71,14 +75,32 @@ export interface ReceiverContext {
   readonly index: CatalogIndex
   readonly writer: WriterContext
   rights(): RightsState | undefined
-  /** Whether the host shows the application: a hidden tab reads nothing. */
-  visible(): boolean
-  /** The core's `commit`: the only way the receiver writes. */
+  /**
+   * The gate's query of `tab-hidden`: the batch on a hidden tab
+   * sends nothing and leaves its views to `resume()`.
+   */
+  tabHidden(): boolean
+  /**
+   * The core's `commit` for the receiver's own events; the answers of its
+   * reads settle through `settleAfter` with `createWriter` over the session.
+   */
   commit(fn: (writer: Writer) => void, token: GenerationToken): boolean
   /** The collator of the runtime's filter tests (one per runtime). */
   readonly filterCollator: Intl.Collator
-  /** A channel joined (with or without `recovered`): its object joins the rejoin wave. */
-  joinWave(object: ObjectName): void
+  /**
+   * A channel joined (with or without `recovered`): its object joins the
+   * rejoin wave. A rights channel joins it without an object, and only on
+   * its first join; a repeated join without `recovered` requires the rights
+   * snapshot instead, and one with `recovered` does nothing.
+   */
+  joinWave(object?: ObjectName): void
+  /**
+   * The core's requirement «snapshot unconfirmed» (P4-B spec §8.4, «Сигнали прав»): due within the
+   * jitter window for a rights signal or a rejoin without `recovered`, at
+   * once for a refusal;
+   * `refreshTokens` marks a signal of the user channel.
+   */
+  requireRights(placed: { jitter: boolean; refreshTokens: boolean }): void
   /** The core's `requestVersion` (a refusal without a channel, §10). */
   requestVersion(): void
   /** The transport refused the connection for good: the runtime closes. */
@@ -127,6 +149,11 @@ export interface Receiver {
   ): void
   /** A core tick: writes `stale-age` while an own mark exists. */
   tick(): void
+  /**
+   * Renews the tokens of every held channel once: a channel the
+   * server no longer allows is refused with `auth`.
+   */
+  refreshTokens(): void
   /**
    * Test-only (`inspectCore().sync()`): the min-version re-reads waiting for
    * their pause — the row, the wake-up time and the attempt they will make.
@@ -228,15 +255,32 @@ interface Job {
   readonly o: ObjectState
   readonly plan: Plan
   readonly signals: ObjectBatch
-  readonly readEpoch: number
+  /**
+   * The flight of the read: its start epoch, its write lease (released when
+   * its answer settles) and its kind are the read state.
+   */
+  readonly flight: Flight
   readonly epochs: Set<string | null>
-  readonly rows: Promise<ServerRow[] | undefined>
-  /** The write lease of the read; released when its answer settles. */
-  readonly lease: WriteLease
+  /** The answer rows, or the error the read failed with. */
+  readonly answer: Promise<{ rows: ServerRow[] } | { error: unknown }>
+}
+
+// Читання ключів одного об'єкта, що осідає: відповідь чи збій, повтори
+// мінімальної версії, які шлях ставить після області запису (K2), і
+// осідання ТЧ власника, після якого осідає ця відповідь.
+interface LandEntry extends SettleEntry {
+  readonly job: Job
+  readonly rows?: readonly ServerRow[]
+  readonly again: [
+    object: ObjectName,
+    key: Key,
+    version: number,
+    attempt: number,
+  ][]
 }
 
 // Час власних позначок приймача (`minVersion` і «розрив»): рядок моделі часу
-// не має, а метриці (Р13) потрібен вік найстарішої. Лише читає сховище: жива
+// не має, а метриці `stale-age` (П4-B §8.4 «Метрики») потрібен вік найстарішої. Лише читає сховище: жива
 // позначка — та, що є в рядку, який не `removed` (підтверджене видалення не
 // лишає розриву, що його метрика мала б показувати). Нову позначку
 // відрізняє ідентичність, а не пам'ять про попередню: `minVersion` — чи був
@@ -335,7 +379,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   const { transport, writer } = ctx
   // Одна межа для кожного виклику порту транспорту й слухача host-а
   // (`subscribe`, `off`, `onSubscribed`, спостерігач читань): його виняток —
-  // запис у журнал, а не обірваний крок приймача (зокрема `purge` пари, Р12).
+  // запис у журнал, а не обірваний крок приймача (зокрема `purge` пари).
   const guarded = <T>(step: () => T): T | undefined => {
     try {
       return step()
@@ -383,9 +427,11 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // тож читання за сигналом — запит без шансу, як і такт планувальника. Одна
   // перевірка для всіх шляхів читання приймача: сигнали не збираються, а
   // пачка, що чекає (зокрема дочитування мінімальної версії), відкидається.
-  // Самотест (`receiver-reads-unavailable`) вимикає зупинку.
+  // Наслідок осідання за межею, до будь-якого `admit` і без коду
+  // й цілі: питає шлюз. Самотест (`receiver-reads-unavailable`) вимикає
+  // зупинку, а шлюз під ним допускає читання приймача (K1, K2, R8, R9).
   const halted = () =>
-    session.versions.unavailable() &&
+    writer.source.settledPastBound() &&
     !writer.defects.has("receiver-reads-unavailable")
 
   const scopesOfRows = (entry: CatalogEntry): string[] => {
@@ -409,6 +455,28 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const state = ctx.rights()
     if (state === undefined) return channels
     const { snapshot } = state
+    // Канали прав (П4-B §8.4) не залежать від виглядів: зміна прав ховає й
+    // рядки без живого вигляду. Скоуп кожного `scopeSets`, глобальний і
+    // користувача — той самий `canSubscribe`, що й канали змін.
+    const rights = [
+      ...snapshot.scopeSets.map((s) =>
+        channelTopic({
+          kind: "rights",
+          scopeKindId: s.scopeKind,
+          scope: s.scope,
+        })
+      ),
+      channelTopic({
+        kind: "rights",
+        scopeKindId: ZERO_UUID,
+        scope: ZERO_UUID,
+      }),
+      ...(snapshot.userId === null
+        ? []
+        : [channelTopic({ kind: "user", userId: snapshot.userId })]),
+    ]
+    for (const channel of rights)
+      if (canSubscribe(snapshot, channel, catalog)) channels.add(channel)
     const withViews = new Set<CatalogEntry>()
     for (const s of writer.registry.subsets())
       if (s.alive && !s.purged) withViews.add(s.form.object.entry)
@@ -451,6 +519,39 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
 
   const marks = createMarkTimes(writer, pairOf)
 
+  // Канал прав (скоупу чи глобальний) або користувача: його сигнал — вимога
+  // знімка, а не читання рядків (П4-B §8.4 «Сигнали прав»).
+  const rightsTopic = (channel: string) => {
+    const parsed = parseTopic(channel)
+    return parsed?.kind === "rights" || parsed?.kind === "user"
+      ? parsed
+      : undefined
+  }
+
+  // Відмова `auth` каналу прав (§8.4): скоупу — скоуп поза межею тенанта, тож
+  // пари скоупу кожного об'єкта його виду йдуть з пам'яті, а знімок
+  // читається без джитера; глобального чи користувача — як відмова токена
+  // з'єднання: версія й знімок. Відписка — після `purge`, як у каналу змін.
+  const rightsRefused = (
+    channel: string,
+    topic: NonNullable<ReturnType<typeof rightsTopic>>,
+    slot: Held
+  ) => {
+    const scoped =
+      topic.kind === "rights" &&
+      !(topic.scopeKindId === ZERO_UUID && topic.scope === ZERO_UUID)
+    ctx.commit((w) => {
+      if (scoped)
+        for (const entry of ctx.index.byId.values())
+          if (entry.scopeKindId === topic.scopeKindId)
+            w.purge(`${entry.kind}.${entry.name}`, { scope: topic.scope })
+      w.releaseChannel(channel)
+    }, token)
+    if (!scoped) ctx.requestVersion()
+    ctx.requireRights({ jitter: false, refreshTokens: false })
+    guarded(() => slot.off?.())
+  }
+
   const onError = (error: SignalError) => {
     if (stopped) return
     // Розрив: рядки каналу (чи всі) не знають, що пропустили (§8.4).
@@ -471,7 +572,9 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     if (slot === undefined) return
     held.delete(error.channel)
     refused.add(error.channel)
-    // Дані пари, на які права зникли, не лишаються в пам'яті (Р12); `purge`
+    const topic = rightsTopic(error.channel)
+    if (topic !== undefined) return rightsRefused(error.channel, topic, slot)
+    // Дані пари, на які права зникли, не лишаються в пам'яті (П4-B §8.4 «Відмова авторизації»); `purge`
     // скидає й незакриту пачку пари через `purged`. Рядки розриву каналу
     // прибирає той самий `purge`: окремого зняття позначок немає, тож і кадру
     // з ними як свіжими. Відписка — після `purge`: її виняток не лишає рядків.
@@ -489,8 +592,21 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // береться), а його об'єкт іде в хвилю приєднання ядра. Знімає позначки
   // лише читання, що почалось після цієї епохи.
   const offSubscribed = guarded(() =>
-    transport.onSubscribed(({ channel }) => {
+    transport.onSubscribed(({ channel, recovered }) => {
       if (stopped || !held.has(channel)) return
+      if (rightsTopic(channel) !== undefined) {
+        // Перше приєднання каналу прав — хвиля без об'єкта: вікно між знімком
+        // і підпискою читається разом із приєднаннями каналів змін, тож
+        // запиту понад хвилю немає. Повторне без `recovered` — доказ втрати
+        // сигналів (той самий, що в каналу змін): вимога знімка з джитером,
+        // допущена й на прихованій вкладці; з `recovered` пропущене дійшло.
+        const rejoined = session.epochs.joinAt(channel) > 0
+        session.epochs.join(channel)
+        if (!rejoined) return ctx.joinWave()
+        if (!recovered)
+          ctx.requireRights({ jitter: true, refreshTokens: false })
+        return
+      }
       const pair = pairOf(channel)
       if (pair === undefined) return
       session.epochs.join(channel)
@@ -576,11 +692,18 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
   // Повідомлення каналу змін (§8.1): розібране схемою прийнятого повідомлення
   // — схема відправки `id` не несе й не пропустила б жодного.
   const onSignal = (topic: string, payload: unknown) => {
-    if (stopped) return
+    if (stopped || !held.has(topic)) return
+    // Сигнал каналу прав (будь-яке тіло, і нерозібране) — вимога знімка з
+    // джитером; користувача — ще й позначка поновлення токенів (П4-B §8.4 «Сигнали прав»).
+    const rights = rightsTopic(topic)
+    if (rights !== undefined)
+      return ctx.requireRights({
+        jitter: true,
+        refreshTokens: rights.kind === "user",
+      })
     const channel = parseTopic(topic)
-    // Топік поза моїми підписками (знятий канал, чужий формат) і канали прав
-    // (їх бере блок прав) запиту не дають.
-    if (channel?.kind !== "changes" || !held.has(topic)) return
+    // Топік чужого формату запиту не дає.
+    if (channel?.kind !== "changes") return
     const entry = ctx.index.byId.get(channel.object)
     if (entry === undefined) return
     const object: ObjectName = `${entry.kind}.${entry.name}`
@@ -672,8 +795,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     o: ObjectState,
     plan: Plan,
     signals: ObjectBatch
-  ): Job => {
-    const lease = writer.source.lease()
+  ): Job | undefined => {
     // Пачка з самих дочитувань мінімальної версії — K2; щойно в ній є сигнал,
     // це читання сигналу (K1): зливаючись, пачка бере менший `attempt`.
     // Порожнього плану тут не буває (`classify` без ключів дає `whole`, і це
@@ -682,36 +804,45 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const retried =
       planned.length > 0 &&
       planned.every((key) => (signals.keys.get(key)?.attempt ?? 0) > 0)
-    const read = tracked(writer.source, {
-      ...(retried
+    // Рішення читати ключі — шлюзу (§5.3).
+    const admitted = writer.source.admit(
+      retried
         ? { reason: "requirement", requirement: "min-version" }
-        : { reason: "signal" }),
-      target: { kind: "keys", object },
-      site: retried ? "K2" : "K1",
-      lease,
-    })
+        : { reason: "signal" },
+      { kind: "keys", object },
+      retried ? "K2" : "K1"
+    )
+    if (!isPermit(admitted)) return undefined
+    const lease = writer.source.lease()
+    const flight = admitted.flight({ lease, kind: "keys" })
+    const read = tracked(writer.source, flight)
     const owned = new Set(plan.stored)
     return {
       object,
       o,
       plan,
       signals,
-      lease,
-      readEpoch: session.epochs.now(),
+      flight,
       epochs: read.epochs,
-      rows: readKeys(read.source, o.entry, [...plan.stored, ...plan.fresh], {
+      answer: readKeys(read.source, o.entry, [...plan.stored, ...plan.fresh], {
         keysPerRequest: limits.keysPerRequest,
         known: (keys) => o.rows.knownFor(keys, { owned, form: "list" }),
-      }).catch((error: unknown) => {
-        // Збій читання не губить сигнал мовчки: вигляди об'єкта позначено, а
-        // журнал знає (як `reread` ключа після власного запису). Закриття
-        // обмежувача — не збій: так закривається рантайм.
-        if (!(error instanceof ReadLimiterClosed))
-          writer.log({ kind: "listener-failed", error })
-        return undefined
-      }),
+      }).then(
+        (rows) => ({ rows }),
+        (error: unknown) => {
+          // Збій читання не губить сигнал мовчки: вигляди об'єкта позначено, а
+          // журнал знає (як `reread` ключа після власного запису). Закриття
+          // обмежувача — не збій: так закривається рантайм.
+          if (!(error instanceof ReadLimiterClosed))
+            writer.log({ kind: "listener-failed", error })
+          return { error }
+        }
+      ),
     }
   }
+
+  const readEpochOf = (job: Job) =>
+    required(job.flight.epoch, "its start epoch")
 
   // Крок 5: новий рядок у сховище не пишеться; `hasNewRows` лише тим виглядам
   // `full` і вікна, чий фільтр він проходить (§6.4).
@@ -728,7 +859,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         object,
         row.key,
         scopeOf(o.entry, row.values),
-        job.readEpoch
+        readEpochOf(job)
       )
     )
       return
@@ -772,7 +903,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const id = `${object}\u0000${key}`
     const chain = {}
     const scope = writer.objectOf(object).rows.get(key)?.scope ?? null
-    const pause = MIN_VERSION_PAUSE_MS * 2 ** (attempt - 1)
+    const pause = retryPause(attempt)
     retries.set(id, {
       chain,
       object,
@@ -799,11 +930,20 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     })
   }
 
+  // Епохи частин і рядків відповіді читання ключів: одна множина для брами
+  // проходу й для `apply` з єдиною прийнятою епохою.
+  const answerEpochs = (job: Job, rows: readonly ServerRow[]) => {
+    const epochs = new Set(job.epochs)
+    for (const row of rows) epochs.add(row.versionEpoch ?? null)
+    return epochs
+  }
+
   // Відповідь читання ключів одного об'єкта: один шлюз епох на всю відповідь
-  // (епохи частин і рядків), далі один `apply` з єдиною прийнятою епохою. Другий
-  // шлюз усередині `Writer.apply` на вже прийнятих епохах нічого не змінює
-  // (`acceptEpoch` — `apply` без побічних ефектів), тож відповідь без рядків
-  // теж проходить шлюз за епохою частин.
+  // (крок 4 проходу: епохи частин і рядків), далі один `apply` з єдиною
+  // прийнятою епохою. Другий шлюз усередині `Writer.apply` на вже прийнятих
+  // епохах нічого не змінює (`acceptEpoch` — `apply` без побічних ефектів),
+  // тож відповідь без рядків теж проходить шлюз за епохою частин. Кількість
+  // перевірок лишається, як на `main`: єдину форму брами дає SK-5.
   const settleJob = (
     w: Writer,
     job: Job,
@@ -811,9 +951,8 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     retry: (object: ObjectName, key: Key, version: number, at: number) => void
   ) => {
     const { object, o, plan, signals } = job
-    const epochs = new Set(job.epochs)
-    for (const row of rows) epochs.add(row.versionEpoch ?? null)
-    if (session.acceptEpochs(epochs, job.readEpoch) === "discard") return
+    const readEpoch = readEpochOf(job)
+    const epochs = answerEpochs(job, rows)
     const versionEpoch = [...epochs].find((epoch) => epoch !== null) ?? null
     const isHeld = (key: Key) => (o.rows.get(key)?.owners ?? 0) > 0
     const returned = new Map(rows.map((row) => [row.key.toLowerCase(), row]))
@@ -821,8 +960,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       (key) => isHeld(key) && !returned.has(key)
     )
     if (
-      w.apply(object, { rows, absent }, job.readEpoch, versionEpoch) ===
-      "discarded"
+      w.apply(object, { rows, absent }, readEpoch, versionEpoch) === "discarded"
     )
       return
     for (const key of plan.stored) {
@@ -839,12 +977,12 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       // вигляди тримають уже з новішого читання, ні дочитування (як
       // `markNewRow`).
       const scope = o.rows.get(key)?.scope ?? null
-      if (buriedSinceRead(object, key, scope, job.readEpoch)) continue
+      if (buriedSinceRead(object, key, scope, readEpoch)) continue
       // Лише горизонт витіснення: надгробок міг бути purge, а міг — хибним
       // збігом кошика. Реакція та сама, що в сховищах (§6.2, правило 1):
       // сховати значення й перечитати ключ без `minVersion` — позначка, яку
       // purge зробив нездійсненною, лишилась би без строку (#374).
-      if (evictedSinceRead(object, key, scope, job.readEpoch)) {
+      if (evictedSinceRead(object, key, scope, readEpoch)) {
         w.hideByHorizon(object, [key])
         continue
       }
@@ -855,7 +993,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       if (
         mark !== undefined &&
         mark.v >= signal.version &&
-        signal.attempt < MIN_VERSION_RETRIES
+        retryLeft(signal.attempt)
       )
         retry(object, key, signal.version, signal.attempt + 1)
     }
@@ -881,7 +1019,11 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const requested: ObjectName[] = []
     const burstObjects: ObjectName[] = []
     for (const [object, signals] of batch) {
-      if (writer.isStale(object)) continue
+      // Несумісний об'єкт (§10): читання ключів судить шлюз (K1, K2) у
+      // `startJob`; гілки прихованої вкладки й цілого об'єкта стереже
+      // іменована перевірка — вона береже не читання, а позначки виглядів,
+      // строк, сплеск і діагностику (рішення архітекторки 25.11).
+      const stale = writer.isStale(object)
       const o = writer.objectOf(object)
       const views = activeViews(writer, object)
       const plan = classify(o, signals, views.length > 0)
@@ -900,14 +1042,20 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
             views: reread,
           })
         )
-      // Прихована вкладка нічого не шле (Р8): вигляди чекають `resume()`.
-      if (!ctx.visible()) {
+      // Прихована вкладка нічого не шле (П4-B §8.4, п. 7): вигляди чекають `resume()`.
+      // Іменована перевірка (рішення архітекторки 25.11): вона береже не
+      // читання (K1, K2, R8, R9 відкладає шлюз), а не-читальні ефекти пачки
+      // на прихованій вкладці — діагностику, строк на `resume()` і вимогу
+      // складу виглядам.
+      if (ctx.tabHidden()) {
+        if (stale) continue
         note([])
         requested.push(object)
         unconfirmed.push(object)
         continue
       }
       if (plan.whole) {
+        if (stale) continue
         if (watcher !== undefined)
           note(revalidateTargets(writer, object, { visibleOnly: true }))
         burstObjects.push(object)
@@ -923,6 +1071,7 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         continue
       }
       const job = startJob(object, o, plan, signals)
+      if (job === undefined) continue
       jobs.push(job)
       // Нова версія шапки власника з видимою ТЧ веде до перечитування ТЧ
       // (§6.2, правило 2): її читання йде в тому самому пакеті, що й шапка, а
@@ -938,17 +1087,23 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
       })
       note(sections)
       if (sections.length > 0) {
-        const flight = singleFlight(writer, o, sections, {
-          visibleOnly: false,
-          why: { reason: "signal", site: "R9" },
-        }).done.catch((error: unknown) =>
+        const why = { reason: "signal", site: "R9" } as const
+        const flight = singleFlight(
+          writer,
+          o,
+          admitViews(writer, sections, why),
+          {
+            visibleOnly: false,
+            why,
+          }
+        ).done.catch((error: unknown) =>
           writer.log({ kind: "listener-failed", error })
         )
         flights.push(flight)
         sectionsOf.set(job, flight)
       }
     }
-    // Сплеск (Р13): об'єкти, що справді перечитуються, і їхні вигляди.
+    // Сплеск (П4-B §8.4 «Метрики»): об'єкти, що справді перечитуються, і їхні вигляди.
     const reading = new Set([...jobs.map((job) => job.object), ...burstObjects])
     if (reading.size > 0) {
       let views = 0
@@ -961,7 +1116,8 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         for (const object of unconfirmed)
           w.markViews(object, { unconfirmedSince: since })
       }, token)
-    // Строк на `resume()`: планувальник на прихованій вкладці нічого не шле.
+    // Строк на `resume()`: вимогу складу шлюз на прихованій вкладці відкладає,
+    // тож таймера для неї планувальник там не ставить.
     for (const object of requested)
       writer.schedule(object, 0, {
         reason: "requirement",
@@ -972,27 +1128,61 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     // пачки, лягла б пізніше за новіші читання й розійшлася б із ними (П15).
     // Пачка тримає single-flight, доки не осяде все.
     const land = async (job: Job) => {
-      const [rows] = await Promise.all([job.rows, sectionsOf.get(job)])
-      const again: Parameters<typeof scheduleRetry>[] = []
-      settle(job.lease, () => {
-        if (stopped) return
-        if (rows === undefined) {
-          ctx.commit(
-            (w) =>
-              w.markViews(job.object, {
-                needsRefresh: true,
-                unconfirmedSince: since,
-              }),
-            token
+      const answered = await job.answer
+      const entry: LandEntry = {
+        flight: job.flight,
+        job,
+        again: [],
+        ...("rows" in answered
+          ? { rows: answered.rows }
+          : { failure: { error: answered.error } }),
+        // Шапка осідає після ТЧ власника: прохід чекає його.
+        ...(sectionsOf.has(job) ? { after: sectionsOf.get(job)! } : {}),
+      }
+      await settleAfter<LandEntry>(writer.session, [entry], {
+        token,
+        what: "writer",
+        // Приймач зупинено: нічого не пишеться й журналу пізньої відповіді
+        // немає (Власного токена приймач не має, див. `token` вище).
+        quiet: () => stopped,
+        // Збій читання не губить сигнал: вигляди об'єкта чекають перечитування
+        // («склад не підтверджено», `needsRefresh`) — клітинка збою ключів, а
+        // для K2 її перевизначає код рядка. Вимогу ставить шов кроку 7, а не
+        // гачок кроку 3: той самий вхід, що в усіх осідань стану цілі.
+        settleTarget: (flight, outcome, _evidence, failure) => {
+          if (
+            entry.failure === undefined ||
+            failure === undefined ||
+            rulesOf(flight).keysFailure !== "composition-unconfirmed"
           )
-          return
-        }
-        ctx.commit(
-          (w) => settleJob(w, job, rows, (...args) => again.push(args)),
-          token
-        )
+            return
+          for (const s of subsetsOf(writer, entry.job.o))
+            settleTarget(s, flight, outcome, failure, {
+              readFailed: true,
+              unconfirmedSince: since,
+            })
+        },
+        gate: ({ flight, job, rows }) =>
+          session.acceptEpochs(
+            answerEpochs(job, required(rows, "its answer")),
+            required(flight.epoch, "its start epoch")
+          ),
+        apply: ({ job, rows, again }, scope) =>
+          settleJob(
+            createWriter(writer, scope),
+            job,
+            required(rows, "its answer"),
+            (...args) => again.push(args)
+          ),
+        applyFailed: (_entry, error) =>
+          writer.log({ kind: "listener-failed", error }),
+        // Збій застосування лишає рядки без власника так само, як відповідь.
+        sweep: (scope) => writer.ops.sweep(scope),
+        // Дочитування мінімальної версії (K2) — після області запису.
+        settled: ({ again }) => {
+          for (const args of again) scheduleRetry(...args)
+        },
       })
-      for (const args of again) scheduleRetry(...args)
     }
     await Promise.all([...jobs.map(land), ...flights])
   }
@@ -1053,6 +1243,13 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
         at,
         attempt,
       })),
+    refreshTokens() {
+      if (stopped || held.size === 0) return
+      const channels = [...held.keys()]
+      void guarded(() => transport.refreshTokens(channels))?.catch(
+        (error: unknown) => writer.log({ kind: "listener-failed", error })
+      )
+    },
     tick() {
       if (stopped) return
       forgetReleased()

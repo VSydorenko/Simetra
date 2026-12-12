@@ -14,7 +14,14 @@ export {
   type SnapshotMeta,
 } from "./runtime/runtime"
 export { createRuntimeHolder, type RuntimeHolder } from "./runtime/holder"
-export type { UpdateOptions } from "./store/overlay"
+export { MAX_BATCH_MS, RIGHTS_JITTER_MS } from "./store/receiver"
+export { DEFAULT_CORE_LIMITS } from "./store/types"
+export type { CanAnswer, CanOptions } from "./store/rights"
+export type {
+  CreateOptions,
+  UpdateLineOptions,
+  UpdateOptions,
+} from "./store/overlay"
 export type {
   CoreSnapshot,
   Mutation,

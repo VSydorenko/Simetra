@@ -13,7 +13,7 @@ import {
   testSuperuserUrl,
 } from "../../../simetra/test/support"
 import { authSchemaOptions, withAuthOptions } from "../scripts/auth-options.mjs"
-import { DevGuardRefusal, createDevUser } from "../scripts/dev-user.mjs"
+import { createDevUser } from "../scripts/dev-user.mjs"
 
 /**
  * `dev-user` на тегованій базі прогону. DB-рівень, бо запобіжник читає
@@ -65,6 +65,31 @@ const credentialHash = (email: string) =>
           [email]
         )
       ).rows[0]?.password as string | undefined
+  )
+
+const emailVerified = (email: string) =>
+  superuser(
+    async (client) =>
+      (
+        await client.query(
+          'SELECT "emailVerified" AS v FROM better_auth."user" WHERE email = $1',
+          [email]
+        )
+      ).rows[0]?.v as boolean | undefined
+  )
+
+const sessionCount = (email: string) =>
+  superuser(async (client) =>
+    Number(
+      (
+        await client.query(
+          `SELECT count(*) AS n FROM better_auth.session s
+             JOIN better_auth."user" u ON u.id = s."userId"
+            WHERE u.email = $1`,
+          [email]
+        )
+      ).rows[0].n
+    )
   )
 
 const run = (dsn: string, email = "dev@example.test", password?: string) =>
@@ -133,7 +158,7 @@ afterAll(async () => {
 
 describe("dev-user", () => {
   it("refuses a database without the database-level flag and writes nothing", async () => {
-    await expect(run(authUrl)).rejects.toThrow(DevGuardRefusal)
+    await expect(run(authUrl)).rejects.toThrow("testing.not-development")
     await expect(run(authUrl)).rejects.toThrow("database-level flag")
     expect(await userCount()).toBe(0)
   }, 60_000)
@@ -152,7 +177,9 @@ describe("dev-user", () => {
     } finally {
       await client.end()
     }
-    await expect(run(forged.toString())).rejects.toThrow(DevGuardRefusal)
+    await expect(run(forged.toString())).rejects.toThrow(
+      "testing.not-development"
+    )
     expect(await userCount()).toBe(0)
   }, 60_000)
 
@@ -164,7 +191,7 @@ describe("dev-user", () => {
         client.query(`ALTER ROLE ${role} ${scope} SET ${FLAG} = 'development'`)
       )
       try {
-        await expect(run(authUrl)).rejects.toThrow(DevGuardRefusal)
+        await expect(run(authUrl)).rejects.toThrow("testing.not-development")
         expect(await userCount()).toBe(0)
       } finally {
         await superuser((client) =>
@@ -182,11 +209,11 @@ describe("dev-user", () => {
     )
     const remote = new URL(authUrl)
     remote.hostname = "db.example.test"
-    await expect(run(remote.toString())).rejects.toThrow("not loopback")
+    await expect(run(remote.toString())).rejects.toThrow("testing.not-local")
     // `host` у параметрах DSN перекриває хост адреси: loopback у ній не рятує
     const hidden = new URL(authUrl)
     hidden.searchParams.set("host", "db.example.test")
-    await expect(run(hidden.toString())).rejects.toThrow("not loopback")
+    await expect(run(hidden.toString())).rejects.toThrow("testing.not-local")
     // Повторний `host`: `URL` бере перший, `pg` — останній, а ходить пул
     for (const order of [
       ["127.0.0.1", "db.example.test"],
@@ -194,7 +221,7 @@ describe("dev-user", () => {
     ]) {
       const twice = new URL(authUrl)
       for (const host of order) twice.searchParams.append("host", host)
-      await expect(run(twice.toString())).rejects.toThrow("not loopback")
+      await expect(run(twice.toString())).rejects.toThrow("testing.not-local")
     }
     expect(await userCount()).toBe(0)
   }, 60_000)
@@ -205,6 +232,28 @@ describe("dev-user", () => {
     expect(result.password.length).toBeGreaterThanOrEqual(20)
     expect(await userCount()).toBe(1)
     expect(await signsIn("dev@example.test", result.password)).toBe(true)
+    expect(await emailVerified("dev@example.test")).toBe(true)
+  }, 60_000)
+
+  it("marks an existing user verified and revokes their sessions on a password change", async () => {
+    await superuser(async (client) => {
+      await client.query(
+        'UPDATE better_auth."user" SET "emailVerified" = false WHERE email = $1',
+        ["dev@example.test"]
+      )
+      await client.query(
+        `INSERT INTO better_auth.session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+         SELECT gen_random_uuid(), 'devusr-token', id, now() + interval '1 day', now(), now()
+           FROM better_auth."user" WHERE email = $1`,
+        ["dev@example.test"]
+      )
+    })
+    expect(await emailVerified("dev@example.test")).toBe(false)
+    expect(await sessionCount("dev@example.test")).toBeGreaterThan(0)
+    const result = await run(authUrl)
+    expect(result.created).toBe(false)
+    expect(await emailVerified("dev@example.test")).toBe(true)
+    expect(await sessionCount("dev@example.test")).toBe(0)
   }, 60_000)
 
   it("changes the password of an existing user on a repeat run", async () => {

@@ -1,19 +1,22 @@
 import {
+  buildRuntimeCatalog,
+  canonicalize,
   canonicalSnapshot,
   IDENTITY_TRIGGERS,
   identityParts,
   loadSqlParser,
-  mainTableOf,
   modelFunctions,
   withoutLocations,
   type CompiledModel,
   type Node,
+  type PredefinedSeedContract,
   type RuleCode,
   type SqlParser,
   type SqlUnit,
 } from "simetra/compiler"
 import {
   diffCatalogModels,
+  judgeCatalogCompatibility,
   PROVIDER_API_ROLES,
   PROVIDER_IDENTITY_SOURCES,
   PROVIDER_LOGIN_ROLES,
@@ -22,6 +25,8 @@ import {
   type CatalogModel,
   type DatabaseProvider,
   type PhysicalTable,
+  type RuntimeCatalog,
+  PLATFORM_VERSION,
 } from "simetra/model"
 import {
   copiesShadowFromTemplate,
@@ -43,6 +48,7 @@ import { dedupe } from "../engine/desired"
 import {
   PLAN_FORMAT,
   stampPlan,
+  type HostCompatibility,
   type PlanArtifact,
   type PromotionSection,
 } from "./artifact"
@@ -63,11 +69,24 @@ import {
 } from "./backfill"
 import { planDerivedColumns } from "./derived-columns"
 import {
+  appliedNumbering,
+  legacyNumberingDrops,
+  numberingBackfillRefusals,
+  numberingSteps,
+  type AppliedNumbering,
+} from "./numbering-steps"
+import {
   carrierBackfillSteps,
   createdByPlan,
   pendingCarrierCopies,
   type CreatedByPlan,
 } from "./carrier-backfill"
+import {
+  predefinedSeedSteps,
+  readSeedTargetRows,
+  seedVerdict,
+  type SeedVerdict,
+} from "./predefined-seed"
 import { desiredForApply, type ApplyDesired } from "./desired"
 import { applyDiagnostic } from "./diagnostic"
 import { driftGate, type DriftReport } from "./drift"
@@ -113,7 +132,7 @@ import {
   type TableLock,
 } from "./locks"
 import { checkOwnerAttributes } from "./owner-gate"
-import { checkPlatformRoles } from "./platform-roles"
+import { checkRoles } from "./platform-roles"
 import {
   ApplyConnectionLost,
   ApplyDbError,
@@ -176,9 +195,11 @@ import {
   readApplyState,
   readLedgerHead,
   type AppliedCatalog,
+  type ApplyState,
 } from "./state"
 import {
   classifySteps,
+  conditionalToPlain,
   foreignChanges,
   lintSteps,
   redefined,
@@ -199,7 +220,6 @@ import { planRowVersionSteps, rowVersionFirstTables } from "./row-version"
 import { appliedStorageSource, storageTables } from "./storage-facts"
 import { tableKey } from "./table-key"
 import { typeChangeRefusals, typeGuards, type TypeChange } from "./type-guard"
-import { PLATFORM_VERSION } from "./version"
 
 export interface PlanDatabases {
   /** Ціль і тіні — лише читання. */
@@ -413,6 +433,43 @@ async function backfillActions(p: {
     if (checks.length > 0) return { ok: false, diagnostics: checks }
   }
   return { ok: true, actions: planned.actions }
+}
+
+/**
+ * Звірка передвизначених рядків з ціллю (Р-B2-8): рядки цілі — у
+ * rollback-транзакції читача, у вихідних іменах (`names`); вердикт кожного
+ * рядка вирішує, чи план його засіває. Відмова — до будь-якого кроку. Без
+ * рядків засіву ціль не читається.
+ */
+async function seedChecks(p: {
+  reader: ApplyDatabase
+  target: DbConnection
+  model: CompiledModel
+  /** Модель живої цілі: таблиця чи колонка, якої немає, — «ще немає». */
+  live: CatalogModel
+  names: TargetNames
+}): Promise<
+  | {
+      ok: true
+      seeds: { seed: PredefinedSeedContract; verdict: SeedVerdict }[]
+    }
+  | { ok: false; diagnostics: EngineDiagnostic[] }
+> {
+  const contracts = p.model.contracts.predefinedSeeds
+  if (contracts.length === 0) return { ok: true, seeds: [] }
+  const rows = await p.reader.transaction(p.target, "rollback", (tx) =>
+    readSeedTargetRows(tx, contracts, p.live, p.names)
+  )
+  const seeds = contracts.map((seed, i) => ({
+    seed,
+    verdict: seedVerdict(seed, rows[i]!),
+  }))
+  const diagnostics = seeds.flatMap(({ verdict }) =>
+    verdict.status === "refused" ? [verdict.diagnostic] : []
+  )
+  return diagnostics.length > 0
+    ? { ok: false, diagnostics }
+    : { ok: true, seeds }
 }
 
 /**
@@ -847,37 +904,6 @@ async function readIdentityTableFacts(
 }
 
 /**
- * Нумерація першим записом, якої платформа ще не генерує (спека промоції
- * §9.2): лічильників немає, тож номер лишиться порожнім. Попередження —
- * лише там, де таблиця з'являється вперше чи переходить у вид промоцією:
- * на вже наявній таблиці воно повторювалося б кожним планом.
- */
-export function numberingNotGenerated(p: {
-  model: CompiledModel
-  live: CatalogModel
-  promotions: readonly PromotionInput[]
-}): EngineDiagnostic[] {
-  const live = new Set(p.live.tables.map((t) => tableKey(t.schema, t.name)))
-  const promoted = new Set(p.promotions.map((i) => i.record.objectId))
-  return p.model.contracts.numbering.flatMap((contract) => {
-    const table = mainTableOf(p.model.physical, contract.objectId)
-    if (!contract.autonumber || table === undefined) return []
-    if (
-      live.has(tableKey(table.schema, table.name)) &&
-      !promoted.has(contract.objectId)
-    )
-      return []
-    const object = p.model.objects.find((o) => o.id === contract.objectId)
-    return [
-      applyDiagnostic("plan.numbering-not-generated", "warning", {
-        object: object?.name ?? contract.objectId,
-        table: `${table.schema}.${table.name}`,
-      }),
-    ]
-  })
-}
-
-/**
  * Конвеєр плану (платформна спека §6.2 п.2–4, §6.6):
  * стан застосування, гейт дрейфу, план від живої цілі до бажаного стану,
  * класи, лінт і дозволи, доказ на жертовній копії тим самим раннером і
@@ -961,6 +987,10 @@ export async function buildPlan(
   if (!read.ok) return refused([read.unsupported])
   const { state, identity } = read
   if (state.status === "corrupt") return refused([state.diagnostic])
+  // Каталог рантайму, який план запише в marker: бік «після» звіту хостів і
+  // умова «нічого застосовувати»
+  const runtimeCatalog = buildRuntimeCatalog(model)
+  const hosts = hostCompatibility(state, runtimeCatalog)
   // Факт `storage` бажаної моделі й застосованого стану (marker)
   const storage = {
     desired: storageTables(model),
@@ -973,11 +1003,11 @@ export async function buildPlan(
     state.status === "applied" ? state.marker.scope : undefined
   const scope = planScope(desired.scope, markerScope)
 
-  // 1а. Платформні ролі, яким бажаний SQL дає гранти, — на цілі й на
-  // сервері тіні до будь-якої тіні й до гілки промоції (спека designer §3.2): тінь без
-  // ролі впала б сирою помилкою гранту, а план промоції будує свої тіні
+  // 1а. Ролі, яким бажаний SQL дає гранти (платформні й зовнішні), — на цілі й
+  // на сервері тіні до будь-якої тіні й до гілки промоції (спека designer
+  // §3.2): тінь без ролі впала б сирою помилкою гранту, а план промоції будує свої тіні
   const parse = await loadSqlParser()
-  const roles = await checkPlatformRoles(
+  const roles = await checkRoles(
     dbs.reader,
     o.target,
     o.shadowBase,
@@ -1124,7 +1154,12 @@ export async function buildPlan(
       applied,
       appliedTables:
         state.status === "applied" ? markerTables(state.marker) : undefined,
+      appliedNumbering:
+        state.status === "applied"
+          ? appliedNumbering(state.marker.snapshot)
+          : undefined,
       file: input.file,
+      hostCompatibility: hosts,
       diagnostics: dedupe([
         ...verdict.diagnostics,
         ...sources.warnings,
@@ -1188,13 +1223,17 @@ export async function buildPlan(
   // 6. Нічого застосовувати лише тоді, коли немає ні кроків, ні нового
   // знімка, ні дрейфу. Дрейф без кроків (зміна версій) — план із нулем кроків:
   // інакше дрейф не було б як прийняти, і кожен наступний план бачив би його
-  // Без рядка епохи план не порожній: його пише крок `versions`
+  // Без рядка епохи план не порожній: його пише крок `versions`. Інший
+  // застосований каталог рантайму (оновлення платформи без зміни SQL і
+  // моделі, marker без каталогу) — теж план без кроків, що переписує стан:
+  // інакше нові хости не стартували б ніколи (спека П4 §6.3)
   if (
     actions.length === 0 &&
     fromHash === model.hash &&
     drift === null &&
     state.status === "applied" &&
-    state.rowVersionEpoch
+    state.rowVersionEpoch &&
+    canonicalize(state.marker.runtimeCatalog) === canonicalize(runtimeCatalog)
   )
     return { status: "unchanged", diagnostics, rightsOrphans }
 
@@ -1235,7 +1274,10 @@ export async function buildPlan(
     live.extracted.model,
     parse,
     0,
-    { foreign }
+    {
+      foreign,
+      conditionalToPlain: conditionalToPlain(engineActions, applied, 0),
+    }
   )
   const undeclared = undeclaredProviderTriggers(
     engineActions,
@@ -1265,11 +1307,44 @@ export async function buildPlan(
   })
   if (!checked.ok) return refused([...diagnostics, ...checked.diagnostics])
   const planSteps = checked.steps
+  // 7′′. Звірка засіву з ціллю (Р-B2-8) — на плані, до будь-якого кроку
+  const seeded = await seedChecks({
+    reader: dbs.reader,
+    target: o.target,
+    model,
+    live: live.extracted.model,
+    names: SAME_NAMES,
+  })
+  if (!seeded.ok) return refused([...diagnostics, ...seeded.diagnostics])
+  // 7а′. Кроки нумерації (Р-К1-9) — після кроків двигуна й до копій носіїв,
+  // `versions` і засіву: реєстр і лічильник мусять бути готові до кроків, що
+  // оновлюють рядки. Знімок marker читається лише для порівняння контрактів
+  const numbering = numberingSteps({
+    model,
+    applied:
+      state.status === "applied"
+        ? appliedNumbering(state.marker.snapshot)
+        : undefined,
+    promoted: new Set(),
+    legacyDropped: legacyNumberingDrops(
+      model,
+      live.extracted.model,
+      target.extracted.model
+    ),
+    offset: planSteps.length,
+  })
+  const numberingRefusals = numberingBackfillRefusals(
+    planSteps,
+    numbering.seededTables
+  )
+  if (numberingRefusals.length > 0)
+    return refused([...diagnostics, ...numberingRefusals])
+  const withNumbering = [...planSteps, ...numbering.steps]
   // 7а. Кроки даних нових копій носіїв (спека прав §5.2, спека промоції §7.2) — після кроків
   // двигуна, що створюють колонки-копії: копію звіряємо зі знімком marker, а
   // не з живою колонкою
   const withCarriers = [
-    ...planSteps,
+    ...withNumbering,
     ...carrierBackfillSteps(
       model.physical,
       pendingCarrierCopies(
@@ -1279,7 +1354,7 @@ export async function buildPlan(
           : undefined,
         createdByPlan(engineActions)
       ),
-      planSteps.length
+      withNumbering.length
     ),
   ]
   // 7б. Кроки середовища (спека промоції §7.2) — наприкінці плану; клас
@@ -1298,6 +1373,11 @@ export async function buildPlan(
       offset: withCarriers.length,
     }),
   ]
+  // 7б′′. Кроки засіву (Р-B2-7) — після DDL і блоку `versions`
+  const withSeeds = [
+    ...withVersions,
+    ...predefinedSeedSteps(seeded.seeds, withVersions.length),
+  ]
   const collected = await collectEnvironment({
     engine,
     dbs,
@@ -1307,12 +1387,12 @@ export async function buildPlan(
     live,
     desired: target.extracted.catalog,
     role: targetOwners.session,
-    steps: withVersions,
+    steps: withSeeds,
     parse,
   })
   if (!collected.ok) return refused([...diagnostics, ...collected.diagnostics])
   const { environment } = collected
-  const steps = [...withVersions, ...collected.steps]
+  const steps = [...withSeeds, ...collected.steps]
   const permissions = requiredPermissions({ steps, drift, promotion: null })
   // Слід кроків — те саме правило, що й для плану з промоцією (спека промоції §7.2); без
   // промоції імена вихідного стану й кроків збігаються
@@ -1409,6 +1489,7 @@ export async function buildPlan(
     desiredInvalid: target.desiredInvalid,
     promotion: null,
     environment,
+    hostCompatibility: hosts,
     resultCatalog: proof.resultCatalog,
   })
   return {
@@ -1421,11 +1502,6 @@ export async function buildPlan(
       ...collected.diagnostics,
       ...undeclared,
       ...lockWarnings,
-      ...numberingNotGenerated({
-        model,
-        live: live.extracted.model,
-        promotions: [],
-      }),
       ...checkDiagnostics,
       ...blindWarning(blindFunctions.blind),
       ...proof.diagnostics,
@@ -1460,10 +1536,30 @@ interface PromotionContext {
   applied: CatalogModel | undefined
   /** Таблиці знімка marker цілі (старі імена): походження похідних колонок. */
   appliedTables: readonly PhysicalTable[] | undefined
+  /** Нумерація знімка marker цілі: з нею порівнюються бажані контракти. */
+  appliedNumbering: AppliedNumbering | undefined
   /** Файл запису в `plans/`: його називають відмови виявлення. */
   file: string
+  /** Звіт сумісності хостів, порахований до розгалуження промоції. */
+  hostCompatibility: HostCompatibility
   /** Діагностики гейта, переходу й бажаного стану. */
   diagnostics: EngineDiagnostic[]
+}
+
+/**
+ * Звіт сумісності хостів (спека П4 §6.3): хост — каталог marker «до»,
+ * застосований — каталог моделі «після». Порядок гілок важить: суддя назвав
+ * би відсутній каталог несумісним (`format`), а це не доказ, лише його
+ * відсутність. Каталог «до», якого суддя не розбирає, — його відповідь.
+ */
+function hostCompatibility(
+  state: Exclude<ApplyState, { status: "corrupt" }>,
+  applied: RuntimeCatalog
+): HostCompatibility {
+  if (state.status === "fresh") return { status: "not-judged", reason: "fresh" }
+  if (state.marker.runtimeCatalog === null)
+    return { status: "not-judged", reason: "catalog-not-recorded" }
+  return judgeCatalogCompatibility(state.marker.runtimeCatalog, applied)
 }
 
 /** Таблиця, як її бачить ціль чи копія. */
@@ -1724,6 +1820,15 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
   })
   if (!checked.ok) return refused([...withClone, ...checked.diagnostics])
   const planSteps = checked.steps
+  // Звірка засіву з ціллю (Р-B2-8): ціль — у старих іменах
+  const seeded = await seedChecks({
+    reader: dbs.reader,
+    target: o.target,
+    model: c.model,
+    live: live.extracted.model,
+    names,
+  })
+  if (!seeded.ok) return refused([...withClone, ...seeded.diagnostics])
 
   // Типи й функції моделі кроків даних і нові типи замірів, які створює,
   // змінює чи знищує крок плану, — лише за кроками двигуна (спека
@@ -1789,12 +1894,33 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     parse,
   })
 
+  // Кроки нумерації (Р-К1-9) — у нових іменах, після двигуна; промотований
+  // об'єкт перебудовується безумовно: його таблиця вже має рядки
+  const numbering = numberingSteps({
+    model: c.model,
+    applied: c.appliedNumbering,
+    promoted: new Set([record.objectId]),
+    legacyDropped: legacyNumberingDrops(
+      c.model,
+      cloneModel,
+      target.extracted.model
+    ),
+    offset: planSteps.length,
+  })
+  const numberingRefusals = numberingBackfillRefusals(
+    planSteps,
+    numbering.seededTables
+  )
+  if (numberingRefusals.length > 0)
+    return refused([...withClone, ...numberingRefusals])
+  const withNumbering = [...planSteps, ...numbering.steps]
+
   // Кроки даних нових копій носіїв (спека прав §5.2) — після наміру й
   // двигуна, у нових іменах: знімок marker — у старих, тож промотовану
   // таблицю в ньому шукаємо за старим; прийнята колонка з ім'ям копії копією
   // не була
   const withCarriers = [
-    ...planSteps,
+    ...withNumbering,
     ...carrierBackfillSteps(
       c.model.physical,
       pendingCarrierCopies(
@@ -1810,7 +1936,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
           return { schema, name }
         }
       ),
-      planSteps.length
+      withNumbering.length
     ),
   ]
 
@@ -1837,6 +1963,11 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
       },
     }),
   ]
+  // Кроки засіву (Р-B2-7) — після DDL і блоку `versions`, у нових іменах
+  const withSeeds = [
+    ...withVersions,
+    ...predefinedSeedSteps(seeded.seeds, withVersions.length),
+  ]
   const collected = await collectEnvironment({
     engine,
     dbs,
@@ -1846,12 +1977,12 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     live,
     desired: target.extracted.catalog,
     role: c.targetOwners.session,
-    steps: withVersions,
+    steps: withSeeds,
     parse,
   })
   if (!collected.ok) return refused([...withClone, ...collected.diagnostics])
   const { environment } = collected
-  const steps = [...withVersions, ...collected.steps]
+  const steps = [...withSeeds, ...collected.steps]
 
   // Залежні доступу (спека промоції §8) — з живої цілі, у старих іменах, транзакцією
   // READ ONLY
@@ -2015,6 +2146,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     desiredInvalid: target.desiredInvalid,
     promotion: section,
     environment,
+    hostCompatibility: c.hostCompatibility,
     resultCatalog: proof.resultCatalog,
   })
   return {
@@ -2026,11 +2158,6 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
       ...withClone,
       ...collected.diagnostics,
       ...lockWarnings,
-      ...numberingNotGenerated({
-        model: c.model,
-        live: c.live.extracted.model,
-        promotions: [{ record: c.promotion.record, file: c.file }],
-      }),
       ...serviceRoleWarning(serviceAccess),
       ...narrowings,
       ...checkDiagnostics,
@@ -2274,6 +2401,12 @@ async function analyseOnClone(p: {
         actions,
         p.applied,
         extracted.model,
+        offset,
+        (ref) => beforeIntent(p.intent, ref)
+      ),
+      conditionalToPlain: conditionalToPlain(
+        actions,
+        p.applied,
         offset,
         (ref) => beforeIntent(p.intent, ref)
       ),
@@ -2891,6 +3024,7 @@ async function prove(
         planHash: PROOF_PLAN_HASH,
         allow: p.plan.requiredPermissions,
         snapshot: canonicalSnapshot(p.model),
+        runtimeCatalog: buildRuntimeCatalog(p.model),
       })
       if (run.status !== "committed")
         return { ok: false, diagnostics: run.diagnostics.map(asProofRefusal) }

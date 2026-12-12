@@ -22,9 +22,9 @@ import {
   searchPrefixNormalization,
   singletonColumn,
   standardLogicalName,
-  truncatedPeriodExpression,
   standardElementId,
   isObjectOrigin,
+  postsMovements,
   type Attribute,
   type CatalogAttribute,
   type AttributeCase,
@@ -54,17 +54,31 @@ import {
   type PhysicalOrigin,
 } from "simetra/model"
 import { compareStrings, valueAt } from "../diagnostics"
+import { sha256HexSync } from "../sha256"
 import { rightsAdminTables } from "../rights/admin-tables"
+import { invitationKinds } from "../rights/invitations"
 import { identitiesTable } from "../platform/identities"
+import { numberingTables } from "../platform/numbering-tables"
 import { signalOutboxTable } from "../platform/outbox"
 import { storageTables } from "../platform/storage-tables"
-import { carrierDeclarations } from "../rights/facts"
+import {
+  bindingChain,
+  bindingValue,
+  type ObjectBinding,
+} from "../rights/carriers"
+import {
+  carrierDeclarations,
+  isRightsContainer,
+  isUsers,
+} from "../rights/facts"
 import { objectKey, type ParsedObject } from "./files"
+import { baseType, keyCodeFunctionName } from "../totals-names"
 import {
   derivedSearchColumn,
   resolveSearch,
   searchFieldColumn,
 } from "../search-fields"
+import type { EffectiveNumberings } from "../numerators"
 import { COLUMN_NAME_ROLES, type ResolvedReference } from "./identity"
 
 type ForeignKey = PhysicalTable["foreignKeys"][number]
@@ -128,6 +142,13 @@ export interface ModelStageResult {
    * рантайму мапить за нею `23514` на реквізит; у знімок не входить.
    */
   checkColumns: CheckColumn[]
+  /**
+   * Ланцюжок прив'язки кожного об'єкта з `containerBinding` за id (спека прав контейнера §2):
+   * стадія 3 будує його раз, з індексу посилань і FK своїх таблиць, і за ним
+   * кладе копії; стадія 4 судить за ним цикл, а контракт мапить імена. У
+   * знімок не входить.
+   */
+  bindings: ReadonlyMap<string, ObjectBinding>
 }
 
 /**
@@ -301,7 +322,7 @@ export function elementColumns(
   const objectId = object.id ?? ""
   const byStandard = new Map(
     KIND_REGISTRY[object.kind]
-      .standardColumns(object.data)
+      .standardColumns(object.data, undefined)
       .map((c) => [
         standardLogicalName(c, style),
         standardElementId(objectId, c),
@@ -348,8 +369,19 @@ function carrierRefKey(file: string, pointer: string, role: string): string {
  * Ім'я копії носія шляху в основній таблиці: колонка першого кроку
  * й колонка цілі — копії двох шляхів через ту саму колонку не збігаються.
  */
+// Колонка цілі — ціла мітка `makeObjectName`, тож у 63 байти вона не лишає
+// місця навіть під `_`, і ім'я виходило б задовгим. Тоді обидві колонки
+// скорочуються, а мітка — хеш пари (як `generatedTableFunctionName`): дві
+// довгі колонки зі спільним початком не дають одного імені. Імена, що
+// влазять, не змінюються — на них стоять наявні бази.
 export function carrierCopyName(through: string, column: string): string {
-  return makeObjectName(through, undefined, column)
+  const plain = makeObjectName(through, undefined, column)
+  if (new TextEncoder().encode(plain).length <= 63) return plain
+  return makeObjectName(
+    through,
+    column,
+    sha256HexSync(`${through}\0${column}`).slice(0, 8)
+  )
 }
 
 /**
@@ -397,9 +429,10 @@ function ascending(columns: readonly string[]): DerivedIndexKey[] {
 export function buildModel(
   objects: readonly ParsedObject[],
   project: Project,
-  references: readonly ResolvedReference[]
+  references: readonly ResolvedReference[],
+  numberings: EffectiveNumberings
 ): ModelStageResult {
-  const builder = new SnapshotBuilder(objects, project, references)
+  const builder = new SnapshotBuilder(objects, project, references, numberings)
   for (const object of objects) builder.add(object)
   const result = withIdentities(builder.finish(), objects)
   return {
@@ -408,8 +441,13 @@ export function buildModel(
       ...result.physical,
       tables: [
         ...result.physical.tables,
-        ...rightsAdminTables(objects),
+        ...rightsAdminTables(
+          objects,
+          invitationKinds(objects, references, project).length > 0,
+          objects.some(isUsers)
+        ),
         signalOutboxTable(),
+        ...numberingTables(),
         ...storageTables(objects),
       ].sort(bySchemaAndName),
     },
@@ -480,6 +518,17 @@ class SnapshotBuilder {
   private readonly carrierRefs: Map<string, string>
   /** Об'єкти з носіями прав, чиї таблиці отримують копії носіїв у `finish`. */
   private readonly carrierHosts: CarrierHost[] = []
+  private readonly bindings = new Map<string, ObjectBinding>()
+  /**
+   * Таблиці рухів з парою реєстратора: інваріант реєстратора (спека документа
+   * §5.7) добудовується в `finish`, коли основні таблиці документів уже є.
+   */
+  private readonly recorderHosts: {
+    table: PendingTable
+    /** `recorder_type`, `recorder_id`. */
+    recorder: string[]
+    documents: ParsedObject[]
+  }[] = []
   /** Основні таблиці об'єктів, чиї поля пошуку отримують колонки в `finish`. */
   private readonly searchHosts: {
     object: ParsedObject
@@ -500,7 +549,8 @@ class SnapshotBuilder {
   constructor(
     objects: readonly ParsedObject[],
     private readonly project: Project,
-    references: readonly ResolvedReference[]
+    references: readonly ResolvedReference[],
+    private readonly numberings: EffectiveNumberings
   ) {
     this.byKey = new Map(objects.map((o) => [objectKey(o.kind, o.name), o]))
     this.byId = new Map(objects.map((o) => [o.id ?? "", o]))
@@ -588,7 +638,14 @@ class SnapshotBuilder {
               partitioned: true,
             }
     const registerKeys = def.registerKeys?.(data)
-    const standard = def.standardColumns(data)
+    // Колонка «лише коли є ціль» без цілі не створюється (без помилки).
+    const standard = def
+      .standardColumns(data, this.numberings.get(object.id ?? ""))
+      .filter(
+        (column) =>
+          column.onlyWithTarget !== true ||
+          standardTargetRefs(column, data, this.targets).length > 0
+      )
     const dimensions =
       registerKeys === undefined ? [] : (data.dimensions as Attribute[])
     const singleton = registerSingletonOf(object)
@@ -678,14 +735,51 @@ class SnapshotBuilder {
         field === undefined ? [] : (columnsOf.get(field) ?? [])
       const standardOf = (match: (column: StandardColumnDef) => boolean) =>
         columns([...standardFields].find(([column]) => match(column))?.[1])
+      const period = standardOf((column) => column.logicalName === PERIOD)
+      const recorder = standardOf((column) => column.ref === "recorders")
       this.addRegisterKeys(main, registerKeys, degenerate, scope, {
-        period: standardOf((column) => column.logicalName === PERIOD),
+        period,
         dimensions: dimensionFields.flatMap(columns),
-        recorder: standardOf((column) => column.ref === "recorders"),
+        recorder,
         lineNumber: standardOf((column) => column.logicalName === LINE_NUMBER),
       })
+      const recorderColumn = standard.find((c) => c.ref === "recorders")
+      if (recorderColumn !== undefined && recorder.length === 2) {
+        this.recorderHosts.push({
+          table: main,
+          recorder,
+          documents: this.standardTargets(recorderColumn, object),
+        })
+      }
+      // Код ключа (спека «Регістри» §5.1) — лише регістр залишків: читання
+      // для контролю К3 звужує за ним рухи й обидві похідні таблиці.
+      const keyCode = registerKeys.totals
+        ? keyCodeExpression(
+            { schema, name },
+            [
+              ...(scope?.carrier !== undefined ? [scope.carrier] : []),
+              ...dimensionFields.flatMap(columns),
+            ].map((column) => ({
+              name: column,
+              type: main.columns.find((c) => c.name === column)!.type,
+            }))
+          )
+        : undefined
+      if (keyCode !== undefined) {
+        // Межа моменту (`period`, реєстратор) іде за кодом: рухи ключа до
+        // моменту читаються одним діапазоном індексу.
+        main.indexes.push(
+          codeIndex(
+            keyCode,
+            [...period, ...recorder].map((c) => ({ column: c }))
+          )
+        )
+      }
+      if (registerKeys.turnoversMonth !== undefined) {
+        addArrayShapeChecks(main, dimensionFields, columnsOf)
+      }
       if (registerKeys.totals) {
-        this.addTotals(object, schema, name, origin, dimensions, scope)
+        this.addTotals(object, schema, name, origin, dimensions, scope, keyCode)
       }
       if (registerKeys.turnoversMonth !== undefined) {
         this.addTurnoversMonth(
@@ -695,30 +789,10 @@ class SnapshotBuilder {
           origin,
           dimensions,
           scope,
-          registerKeys.turnoversMonth.split
+          registerKeys.turnoversMonth.split,
+          keyCode
         )
       }
-    }
-    const numbering = def.numbering?.(data)
-    if (numbering?.unique === true) {
-      // Номер унікальний у межах носія скоупу й періоду; колонки беремо з
-      // уже побудованих полів, бо їхні фізичні імена — факт реєстру.
-      const named = (logicalName: string | undefined) =>
-        logicalName === undefined
-          ? []
-          : (columnsOf.get(
-              [...standardFields].find(
-                ([column]) => column.logicalName === logicalName
-              )![1]
-            ) ?? [])
-      main.uniques.push({
-        columns: [
-          ...(scope?.own === true ? [scope.carrier!] : []),
-          ...named(numbering.periodColumn),
-          ...named(numbering.column),
-        ],
-        nullsNotDistinct: false,
-      })
     }
     // Ціль складених FK у межах скоупу (спека §6).
     if (scope?.own === true && key !== undefined) {
@@ -728,6 +802,15 @@ class SnapshotBuilder {
       })
     }
     this.addMembershipKey(main, object, scope)
+    // Ціль складеного FK інваріанта реєстратора: рухи посилаються на пару
+    // `(id, posted)` шапки, тож вона мусить бути унікальною (спека §5.7).
+    if (postsMovements(object.kind, data)) {
+      // Те саме джерело, що й ціль FK реєстратора (`addRecorderInvariant`).
+      const posted = postedColumnOf(object)
+      if (key !== undefined && posted !== undefined) {
+        main.uniques.push({ columns: [key, posted], nullsNotDistinct: false })
+      }
+    }
 
     const sections =
       def.tabularSectionColumns === undefined
@@ -899,8 +982,8 @@ class SnapshotBuilder {
    * Ключі й індекси таблиці рухів (спека §7): PK реєстратора (за його
    * наявності), UNIQUE NULLS NOT DISTINCT ключа запису і, де їх вимагає вид,
    * індекси рухів `(носій, виміри…, period, recorder_type, recorder_id)` та
-   * `(носій, period)`. Реєстратор у кінці індексу: вікно «строго до документа»
-   * (`balance` з реєстратором) читає рухи за впорядкованою трійкою
+   * `(носій, period)`. Реєстратор у кінці індексу: межа `balance` з
+   * реєстратором (Р-К5a-2) читає рухи за впорядкованою трійкою
    * `(period, recorder_type, recorder_id)`. Покриті префіксом ключів індекси
    * відкидає materializeIndexes.
    */
@@ -959,7 +1042,8 @@ class SnapshotBuilder {
     register: string,
     origin: ObjectOrigin,
     dimensions: readonly Attribute[],
-    scope: TableScope | undefined
+    scope: TableScope | undefined,
+    keyCode: string | undefined
   ): void {
     const table = this.pendingTable(
       schema,
@@ -983,6 +1067,8 @@ class SnapshotBuilder {
       scope,
       dimensionFields.flatMap((field) => columnsOf.get(field) ?? [])
     )
+    addArrayShapeChecks(table, dimensionFields, columnsOf)
+    if (keyCode !== undefined) table.indexes.push(codeIndex(keyCode, []))
   }
 
   /**
@@ -999,7 +1085,8 @@ class SnapshotBuilder {
     origin: ObjectOrigin,
     dimensions: readonly Attribute[],
     scope: TableScope | undefined,
-    split: boolean
+    split: boolean,
+    keyCode: string | undefined
   ): void {
     const table = this.pendingTable(
       schema,
@@ -1029,6 +1116,31 @@ class SnapshotBuilder {
       ...dimensionFields.flatMap((field) => columnsOf.get(field) ?? []),
       ...(columnsOf.get(month) ?? []),
     ])
+    addArrayShapeChecks(table, dimensionFields, columnsOf)
+    if (keyCode !== undefined) {
+      table.indexes.push(
+        codeIndex(
+          keyCode,
+          (columnsOf.get(month) ?? []).map((column) => ({ column }))
+        )
+      )
+    }
+    // Покривний індекс гілки оборотів (Р-К5a-9): читання по тенанту й місяцю
+    // бере виміри й ресурси з індексу, не звертаючись до таблиці.
+    const monthColumns = columnsOf.get(month) ?? []
+    table.indexes.push({
+      unique: false,
+      method: "btree",
+      keys: [
+        ...(scope?.carrier !== undefined ? [scope.carrier] : []),
+        ...monthColumns,
+      ].map((column) => ({ column })),
+      include: [
+        ...dimensionFields.flatMap((field) => columnsOf.get(field) ?? []),
+        ...resourceFields.flatMap((field) => columnsOf.get(field) ?? []),
+      ],
+      nullsNotDistinct: false,
+    })
   }
 
   /** Виміри похідної таблиці: `NOT NULL` лише `required`, без UNIQUE полів. */
@@ -1084,6 +1196,7 @@ class SnapshotBuilder {
     // могла бути побудована пізніше за об'єкт носія.
     for (const host of this.carrierHosts) this.addCarrierCopies(host)
     for (const host of this.searchHosts) this.addSearchColumns(host)
+    for (const host of this.recorderHosts) this.addRecorderInvariant(host)
     // Імена призначаються в порядку знімка, а явні імена резервуються наперед
     // в усій схемі, тож знімок самоузгоджений: жодне похідне ім'я не збігається
     // з іншим. Postgres за колізій обрав би інакше (він не знає наперед про
@@ -1101,6 +1214,7 @@ class SnapshotBuilder {
       declaredNames: this.declaredNames,
       elementChecks,
       checkColumns,
+      bindings: this.bindings,
     }
   }
 
@@ -1136,7 +1250,14 @@ class SnapshotBuilder {
   private addCarrierCopies(host: CarrierHost): void {
     const { object, main } = host
     const values: { name: string; type: string }[] = []
-    for (const { carrier, pointer, role } of carrierDeclarations(object)) {
+    for (const { carrier, pointer, field, role } of carrierDeclarations(
+      object
+    )) {
+      if (field === "containerBinding") {
+        const value = this.bindingCopy(object, main, host.scope)
+        if (value !== undefined) values.push(value)
+        continue
+      }
       const headPointer = typeof carrier === "string" ? pointer : `${pointer}/0`
       const head = this.carrierColumn(object, main, headPointer, role)
       if (head === undefined) continue
@@ -1147,24 +1268,13 @@ class SnapshotBuilder {
         if (!key) values.push(head)
         continue
       }
-      const fk = fieldForeignKey(main, head.name)
-      const target =
-        fk === undefined
-          ? undefined
-          : this.tables.find(
-              (t) =>
-                t.schema === fk.references.schema &&
-                t.name === fk.references.table &&
-                t.origin.tabularSectionId === undefined &&
-                t.origin.part === undefined
-            )
-      const targetObject =
-        target === undefined ? undefined : this.byId.get(target.origin.objectId)
+      const found = this.refTarget(main, head.name)
       // Тригер поширення лежав би на прийнятій таблиці (спека прав Рх21).
-      if (targetObject === undefined || isDeclaredTable(targetObject)) continue
+      if (found === undefined) continue
+      const { table: target, object: targetObject } = found
       const tail = this.carrierColumn(
         targetObject,
-        target!,
+        target,
         `${pointer}/1`,
         "rights.carrierPath",
         object.file
@@ -1175,7 +1285,7 @@ class SnapshotBuilder {
         type: tail.type,
       }
       this.addCopy(main, host.scope, copy, {
-        table: { schema: target!.schema, name: target!.name },
+        table: { schema: target.schema, name: target.name },
         column: tail.name,
         through: head.name,
       })
@@ -1192,6 +1302,94 @@ class SnapshotBuilder {
         })
       }
     }
+  }
+
+  /**
+   * Носій прив'язки в основній таблиці (спека прав контейнера §2):
+   * пряма прив'язка — сама колонка реквізиту (ключ — без копії), ланцюжок —
+   * копія прив'язки цілі. Граф обходить кроки за індексом посилань стадії 2
+   * й FK вже побудованих таблиць — єдине виведення ланцюжка (`bindings`); на
+   * циклі, нижче за ним чи без контейнера носія немає — це звітує стадія 4.
+   */
+  private bindingCopy(
+    object: ParsedObject,
+    main: PendingTable,
+    scope: TableScope | undefined
+  ): { name: string; type: string } | undefined {
+    const hopOf = (o: ParsedObject) => {
+      const table = o === object ? main : mainTableIn(this.tables, o.id)
+      if (table === undefined) return undefined
+      const column = this.carrierColumn(
+        o,
+        table,
+        "/containerBinding",
+        "rights.carrier"
+      )
+      if (column === undefined) return undefined
+      const key =
+        table.primaryKey?.columns.length === 1 &&
+        table.primaryKey.columns[0] === column.name
+      const target = key ? o : this.refTarget(table, column.name)?.object
+      return target === undefined
+        ? undefined
+        : { object: o, column: column.name, target }
+    }
+    const chain = bindingChain(object, hopOf, isRightsContainer)
+    this.bindings.set(
+      object.id!,
+      chain.ok
+        ? {
+            ok: true,
+            hops: chain.hops.map((h) => ({
+              object: h.object.id!,
+              column: h.column,
+              target: h.target.id!,
+            })),
+            container: chain.container.id!,
+          }
+        : chain
+    )
+    if (!chain.ok) return undefined
+    // Кроки резолвлено за цими таблицями, тож колонки й таблиці в них є.
+    const { hops } = chain
+    const direct = hops[hops.length - 1]!
+    const column = mainTableIn(this.tables, direct.object.id)!.columns.find(
+      (c) => c.name === direct.column
+    )!
+    if (hops.length === 1) return column
+    const target = mainTableIn(this.tables, hops[0]!.target.id)!
+    const copy = { name: bindingValue(hops, 0), type: column.type }
+    this.addCopy(main, scope, copy, {
+      table: { schema: target.schema, name: target.name },
+      column: bindingValue(hops, 1),
+      through: hops[0]!.column,
+    })
+    return copy
+  }
+
+  /**
+   * Ціль FK колонки на основну таблицю об'єкта виду. Прийнята таблиця цілі
+   * не дає: тригер поширення лежав би на ній (спека прав Рх21).
+   */
+  private refTarget(
+    table: PendingTable,
+    column: string
+  ): { table: PendingTable; object: ParsedObject } | undefined {
+    const fk = fieldForeignKey(table, column)
+    const target =
+      fk === undefined
+        ? undefined
+        : this.tables.find(
+            (t) =>
+              t.schema === fk.references.schema &&
+              t.name === fk.references.table &&
+              t.origin.tabularSectionId === undefined &&
+              t.origin.part === undefined
+          )
+    const object =
+      target === undefined ? undefined : this.byId.get(target.origin.objectId)
+    if (object === undefined || isDeclaredTable(object)) return undefined
+    return { table: target!, object }
   }
 
   /**
@@ -1262,7 +1460,11 @@ class SnapshotBuilder {
     object: ParsedObject
     table: PendingTable
   }): void {
-    for (const field of resolveSearch(object, this.style).fields) {
+    for (const field of resolveSearch(
+      object,
+      this.style,
+      this.numberings.get(object.id ?? "")
+    ).fields) {
       if (!field.normalized) continue
       const column = searchFieldColumn(table.columns, field)
       if (column === undefined) continue
@@ -1285,6 +1487,103 @@ class SnapshotBuilder {
         keys: [{ column: name, opclass: { name: "text_pattern_ops" } }],
       })
     }
+  }
+
+  /**
+   * Інваріант реєстратора (спека документа §5.7): `recorder_posted` з
+   * `CHECK`, на кожну мітку документа з `recorderTypes` — збережена
+   * генерована `rec_<мітка>` (її значення — `recorder_id` лише для цієї
+   * мітки), відкладений складений FK `(rec_<мітка>, recorder_posted)` на
+   * `(id, posted)` шапки й частковий індекс FK. Імена — чиста функція мітки
+   * (`ASSIGNED_ONCE`), без лічильника: зайняте ім'я не обходиться, а дає
+   * `physical.column-duplicate`, як і нормалізована колонка пошуку. Колонки
+   * стоять одразу за парою реєстратора. Вирази генерованої колонки й предиката
+   * індексу — у канонічному друці, який віддає витяг designer (pretty-друк
+   * `pg_get_expr`, предикат без зовнішніх дужок): інакше кожен план бачив би
+   * зміну.
+   */
+  private addRecorderInvariant({
+    table,
+    recorder,
+    documents,
+  }: {
+    table: PendingTable
+    recorder: string[]
+    documents: ParsedObject[]
+  }): void {
+    const [typeColumn, idColumn] = recorder as [string, string]
+    const source = this.sources.find(
+      (s) => s.schema === table.schema && s.name === table.name
+    )
+    const taken = new Set(table.columns.map((c) => c.name))
+    const added: PhysicalColumn[] = []
+    const add = (column: PhysicalColumn): boolean => {
+      // Ім'я йде в джерела таблиці й за збігу дає помилку стадії 4.
+      source?.columns.push({ name: column.name })
+      if (taken.has(column.name)) return false
+      taken.add(column.name)
+      added.push(column)
+      return true
+    }
+    add({
+      name: RECORDER_POSTED,
+      type: "boolean",
+      notNull: true,
+      default: "true",
+      origin: { recorderGuard: true },
+    })
+    table.checks.push({
+      column: RECORDER_POSTED,
+      expression: quoteIdent(RECORDER_POSTED),
+    })
+    for (const document of documents) {
+      const label = kindLabelOf(document)
+      const target = mainTableIn(this.tables, document.id)
+      const keyColumn = keyColumnOf(document)
+      const postedColumn = postedColumnOf(document)
+      if (
+        label === undefined ||
+        target === undefined ||
+        keyColumn === undefined ||
+        postedColumn === undefined
+      ) {
+        continue
+      }
+      const name = `${RECORDER_PREFIX}${label}`
+      const generated = add({
+        name,
+        type: "uuid",
+        notNull: false,
+        generated: {
+          // Друк `pg_get_expr` з відступами (його й повертає витяг): початок
+          // з нового рядка — частина тексту каталогу.
+          expression: `\nCASE\n    WHEN (${quoteIdent(typeColumn)} = ${sqlLiteral(label)}::text) THEN ${quoteIdent(idColumn)}\n    ELSE NULL::uuid\nEND`,
+        },
+        origin: { recorderGuard: true },
+      })
+      if (!generated) continue
+      table.foreignKeys.push({
+        columns: [name, RECORDER_POSTED],
+        references: {
+          schema: target.schema,
+          table: target.name,
+          columns: [keyColumn, postedColumn],
+        },
+        onDelete: "noAction",
+        onUpdate: "noAction",
+        deferrable: "initiallyDeferred",
+      })
+      table.indexes.push({
+        unique: false,
+        method: "btree",
+        keys: [{ column: name }],
+        include: [],
+        where: `${quoteIdent(name)} IS NOT NULL`,
+        nullsNotDistinct: false,
+      })
+    }
+    const position = table.columns.findIndex((c) => c.name === idColumn) + 1
+    table.columns.splice(position, 0, ...added)
   }
 
   // --- Таблиці видів ------------------------------------------------------
@@ -1382,15 +1681,6 @@ class SnapshotBuilder {
             this.enumDefaultLabels.get(object.id ?? ""),
             this.project.timezone
           )),
-      ...(column.generated !== undefined
-        ? {
-            generated: truncatedPeriodExpression(
-              column.generated.truncate.column,
-              column.generated.truncate.unit,
-              this.project.timezone
-            ),
-          }
-        : {}),
       ...(column.check !== undefined ? { check: column.check } : {}),
       primaryKey: column.primaryKey === true,
       ...(column.primaryKey === true && column.singleton !== true
@@ -1962,6 +2252,73 @@ const REQUIRED_LABEL = "required"
 /** Мітка CHECK непорожнього рядка (`<таблиця>_<колонка>_nonempty`). */
 const NONEMPTY_LABEL = "nonempty"
 
+/** Мітка CHECK форми виміру-масиву регістра (`<таблиця>_<колонка>_shape`). */
+const ARRAY_SHAPE_LABEL = "shape"
+
+/**
+ * Вимір-масив регістра накопичення одновимірний з нижньою межею 1 (спека
+ * «Регістри» §5.1): код ключа кодує масив поелементно без меж, тож лише так
+ * він ін'єктивний. `NULL` і порожній масив проходять (`array_lower` дає
+ * `NULL`).
+ */
+function addArrayShapeChecks(
+  table: PendingTable,
+  dimensions: readonly Field[],
+  columnsOf: ReadonlyMap<Field, string[]>
+): void {
+  for (const field of dimensions) {
+    if (!field.array) continue
+    for (const column of columnsOf.get(field) ?? []) {
+      const c = quoteIdent(column)
+      table.checks.push({
+        label: ARRAY_SHAPE_LABEL,
+        column,
+        expression: `array_ndims(${c}) <= 1 AND array_lower(${c}, 1) = 1`,
+      })
+    }
+  }
+}
+
+/**
+ * Виклик функції коду ключа над колонками ключа (носій скоупу, виміри) у
+ * канонічному (не pretty) друці `pg_get_indexdef` з порожнім `search_path` —
+ * так ключ індексу читає витяг каталогу designer, тож знімок і каталог не
+ * розходяться. Колонка з typmod (`varchar(n)`, `numeric(p,s)`) приводиться до
+ * базового типу: інлайн функції віртуальної таблиці дає запиту
+ * `col::<тип без typmod>`, і лише такий вираз індекс упізнає; канонічний друк
+ * бере операнд приведення в дужки — `(col)::<тип>`. Колонка без typmod
+ * лишається голою — Postgres друкує її без приведення.
+ */
+function keyCodeExpression(
+  movements: { schema: string; name: string },
+  columns: readonly { name: string; type: string }[]
+): string {
+  const fn = keyCodeFunctionName(movements)
+  const args = columns.map(({ name, type }) => {
+    const base = baseType(type)
+    return base === type ? quoteIdent(name) : `(${quoteIdent(name)})::${base}`
+  })
+  return `${quoteIdent(fn.schema)}.${quoteIdent(fn.name)}(${args.join(", ")})`
+}
+
+/** Індекс коду ключа: вираз коду першим, далі `rest`. */
+function codeIndex(
+  expression: string,
+  rest: { column: string }[]
+): Omit<Index, "name"> {
+  return {
+    unique: false,
+    method: "btree",
+    keys: [{ expression }, ...rest],
+    include: [],
+    nullsNotDistinct: false,
+  }
+}
+
+/** Колонка рухів «шапка реєстратора проведена» і префікс колонок за мітками. */
+export const RECORDER_POSTED = "recorder_posted"
+const RECORDER_PREFIX = "rec_"
+
 /** Мітки CHECK меж числа й формату рядка (`<таблиця>_<колонка>_bounds` / `_format`). */
 const BOUNDS_LABEL = "bounds"
 const FORMAT_LABEL = "format"
@@ -2043,7 +2400,7 @@ export function registerSingletonOf(
   const degenerate =
     (data.dimensions as Attribute[]).length === 0 &&
     !def
-      .standardColumns(object.data)
+      .standardColumns(object.data, undefined)
       .some((column) => column.logicalName === PERIOD)
   if (!degenerate) return undefined
   return singletonColumn(
@@ -2281,7 +2638,7 @@ function physicalColumnsById(object: ParsedObject): [string, string][] {
   if (def.materializes !== "table") return []
   const data = object.data as Element
   const found: [string, string][] = []
-  for (const column of def.standardColumns(data)) {
+  for (const column of def.standardColumns(data, undefined)) {
     if (column.polymorphic === undefined) {
       found.push([
         standardElementId(object.id ?? "", column),
@@ -2358,6 +2715,17 @@ export function kindKeyColumns(
   return scope === undefined ? undefined : [scope.name, ref]
 }
 
+/** Колонка шапки документа, яку змінює перехід `post` (`posted`). */
+export function postedColumnOf(object: ParsedObject): string | undefined {
+  const def = KIND_REGISTRY[object.kind]
+  const transition = def
+    .actions(object.data)
+    .find((action) => action.name === "post")?.transition?.column
+  return def
+    .standardColumns(object.data, undefined)
+    .find((column) => column.logicalName === transition)?.physicalName
+}
+
 /**
  * Колонка, на яку може посилатися FK з `Ref`: одноколонковий uuid-ключ.
  * У видів ключ дає реєстр, у прийнятої таблиці — її опис; без такого ключа
@@ -2371,7 +2739,7 @@ export function keyColumnOf(object: ParsedObject): string | undefined {
     return singleUuidKeyColumn(table)?.physicalName
   }
   const keys = def
-    .standardColumns(data)
+    .standardColumns(data, undefined)
     .filter((column) => column.primaryKey === true)
   const key = keys[0]
   return keys.length === 1 &&
@@ -2985,7 +3353,11 @@ function indexColumnNames(index: Omit<Index, "name">): string[] {
  * які будує сам компілятор (`lower(...)`).
  */
 function expressionColumnName(expression: string): string {
-  return /^([a-z_][a-z0-9_]*)\(/.exec(expression)?.[1] ?? "expr"
+  // Кваліфікований виклик Postgres називає останньою частиною імені.
+  return (
+    /^(?:[a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\(/.exec(expression)?.[1] ??
+    "expr"
+  )
 }
 
 /**

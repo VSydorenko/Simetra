@@ -9,6 +9,10 @@ export const STANDARD_ACTIONS = [
   "post",
   "unpost",
   "write",
+  "publish",
+  "unpublish",
+  "acceptInvitation",
+  "provisionPrincipal",
 ] as const
 
 /** A word of the platform's standard action vocabulary. */
@@ -43,11 +47,51 @@ export interface KindAction {
    */
   natural?: true
   /**
-   * A transition action: the one header column it changes and the direction.
+   * A transition action: the transition column it changes and the direction.
    * Without `from`/`to` there is no direction (`markDeletion` goes both
    * ways). Neither `"all"` nor a custom action touches a transition column.
    */
   transition?: { column: string; from?: boolean; to?: boolean }
+  /**
+   * A coupled column: after the action the row holds `value` in `column`,
+   * whatever it held before. The column is in `effects.header` when the
+   * action writes it, otherwise the action leaves it unchanged.
+   */
+  coupled?: { column: string; value: boolean }
+  // Платформна дія виконується лише функцією платформи (спека запрошень §5):
+  // її не розгортає жоден `grantAll`, `withAction` чи `fullAccess`, і жоден
+  // грант не називає — інакше право прийняти запрошення стало б правом
+  // вписати будь-кого в чужий рядок членства.
+  /**
+   * A platform action: only a platform function performs it. No grant, set,
+   * delta or `fullAccess` gives it. Its header is the user column of the
+   * membership catalog, which the rights contract resolves; `effects.header`
+   * stays empty.
+   */
+  platform?: true
+}
+
+/**
+ * Canonical names of the columns only a transition action writes: the
+ * transition column and the header of every action with a transition
+ * (`posted_at`, `posted_by_id` next to `posted`). The one source for `"all"`
+ * expansion, the save keys, the insert grant and the custom-action check.
+ */
+export function transitionWrittenColumns(
+  actions: readonly KindAction[]
+): string[] {
+  return [
+    ...new Set(
+      actions.flatMap((a) =>
+        a.transition === undefined
+          ? []
+          : [
+              a.transition.column,
+              ...(a.effects.header === "all" ? [] : a.effects.header),
+            ]
+      )
+    ),
+  ]
 }
 
 /** The extent forms a kind can restrict an action to (rights contract). */
@@ -97,6 +141,99 @@ export const markDeletionAction: KindAction = {
   transition: { column: "deletionMark" },
 }
 
+/**
+ * `markDeletion` of an object with a conditional `publicRead`: the mark in
+ * either direction also unpublishes the row.
+ */
+// Позначений рядок не публікується (Р-D1-10): зняття позначки дає чернетку, а
+// не повертає публікацію, тож `published = false` в обидва боки позначки.
+export const unpublishingMarkDeletionAction: KindAction = {
+  ...markDeletionAction,
+  effects: {
+    ...markDeletionAction.effects,
+    header: ["deletionMark", "published"],
+  },
+  coupled: { column: "published", value: false },
+}
+
+// Лише умовний `publicRead` (Р-D1-8): перехід однієї колонки, без `requires`
+// — дія вимагає лише `read` через загальне ребро `actionRequires`. Позначений
+// рядок не публікується (Р-D1-10): позначку дія не змінює, тож вона мусить
+// бути знятою.
+export const publishAction: KindAction = {
+  name: "publish",
+  requires: [],
+  effects: {
+    dml: ["update"],
+    header: ["published"],
+    tabularSections: false,
+  },
+  transition: { column: "published", from: false, to: true },
+  coupled: { column: "deletionMark", value: false },
+}
+
+export const unpublishAction: KindAction = {
+  name: "unpublish",
+  requires: [],
+  effects: {
+    dml: ["update"],
+    header: ["published"],
+    tabularSections: false,
+  },
+  transition: { column: "published", from: true, to: false },
+}
+
+// Не в `actions` виду: дія є лише там, де діють запрошення, а це рішення
+// проєкту, якого реєстр не бачить. Додає її компілятор тим самим рішенням, що
+// відкриває видалення учасника (спека запрошень §1, §4).
+/**
+ * Accepting an invitation (invitations spec §5): the user column of a pending
+ * member row becomes the current user. The compiler adds it to the membership
+ * catalog of a scope kind with invitations.
+ */
+export const acceptInvitationAction: KindAction = {
+  name: "acceptInvitation",
+  requires: [],
+  effects: { dml: ["update"], header: [], tabularSections: false },
+  platform: true,
+}
+
+// Одне слово, дві дії з різними ефектами (Р-ПМ1-4): на довіднику членства
+// провізія заповнює колонку користувача рядка, що очікує, на «Користувачах» —
+// вставляє рядок службового користувача. Грант не називає жодної з них.
+/**
+ * Provisioning a service user (principals spec §5.2) on a membership catalog:
+ * the user column of a pending member row becomes the service user. The
+ * compiler adds it to a membership catalog only with the `principals` setting.
+ */
+export const provisionPrincipalMemberAction: KindAction = {
+  name: "provisionPrincipal",
+  requires: [],
+  effects: { dml: ["update"], header: [], tabularSections: false },
+  platform: true,
+}
+
+/**
+ * Provisioning a service user on the Users catalog (global level): inserts
+ * the service user's row — key, name and `userKind`. Its header is resolved
+ * by the rights contract, `effects.header` stays empty.
+ */
+export const provisionPrincipalUsersAction: KindAction = {
+  name: "provisionPrincipal",
+  requires: [],
+  effects: { dml: ["insert"], header: [], tabularSections: false },
+  platform: true,
+}
+
+/** Words of the platform actions: no grant may name them. */
+export const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<string>(
+  [
+    acceptInvitationAction,
+    provisionPrincipalMemberAction,
+    provisionPrincipalUsersAction,
+  ].map((action) => action.name)
+)
+
 export function createAction(tabularSections: boolean): KindAction {
   return {
     name: "create",
@@ -119,18 +256,29 @@ export function updateAction(
 }
 
 // Рухи пише оболонка проведення привілейованим шляхом, а не дія, тож ефект
-// post/unpost — лише ознака проведення в шапці.
+// post/unpost — ознака проведення в шапці й коли/ким (`postedBy` лише там, де є
+// довідник користувачів: контракт зводить шапку до наявних колонок).
+const POSTING_HEADER = ["posted", "postedAt", "postedBy"] as const
+
 export const postAction: KindAction = {
   name: "post",
   requires: ["update"],
-  effects: { dml: ["update"], header: ["posted"], tabularSections: false },
+  effects: {
+    dml: ["update"],
+    header: POSTING_HEADER,
+    tabularSections: false,
+  },
   transition: { column: "posted", from: false, to: true },
 }
 
 export const unpostAction: KindAction = {
   name: "unpost",
   requires: ["post"],
-  effects: { dml: ["update"], header: ["posted"], tabularSections: false },
+  effects: {
+    dml: ["update"],
+    header: POSTING_HEADER,
+    tabularSections: false,
+  },
   transition: { column: "posted", from: true, to: false },
 }
 
@@ -153,6 +301,20 @@ export function recordActions(tabularSections: boolean): readonly KindAction[] {
     updateAction(tabularSections),
     markDeletionAction,
     deleteAction,
+  ]
+}
+
+/**
+ * The vocabulary of a record kind whose rows are never deleted or marked for
+ * deletion (the languages catalog role): read, create, update.
+ */
+export function noDeleteActions(
+  tabularSections: boolean
+): readonly KindAction[] {
+  return [
+    readAction,
+    createAction(tabularSections),
+    updateAction(tabularSections),
   ]
 }
 

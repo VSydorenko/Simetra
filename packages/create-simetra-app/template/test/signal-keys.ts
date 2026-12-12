@@ -1,5 +1,5 @@
 // Ключі сигналів для тестів генеруються на запуск: приватного ключа в git немає
-// навіть як фікстури (Р3).
+// навіть як фікстури (спека профілю `postgres` §6.3).
 export interface TestKey {
   kid: string
   privateJwk: { kty: string; crv: string; x: string; d: string }

@@ -1,7 +1,10 @@
 import { isDeepStrictEqual } from "node:util"
 import { channelTopic, type RightsRow } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { SCOPE_KIND_ID } from "../../../model/runtime/__tests__/entries"
+import {
+  SCOPE_KIND_ID,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
 import type { SyncState, SyncTarget } from "../core"
 import { failurePause } from "../subsets"
 import { QUIET_MS, REJOIN_JITTER_MS } from "../receiver"
@@ -10,11 +13,11 @@ import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import type { ReadEvent } from "../source"
 import type { CoreLimits, ViewSpec } from "../types"
 import {
-  ORG,
   S,
   TASK,
   key,
   keysOf,
+  org,
   seed,
   settle,
   setup,
@@ -24,7 +27,7 @@ import {
 } from "./core-support"
 
 /*
- * Діагностика `sync()` (план SK-0, задача 3, Р-SK0-5): проєкція стану свіжості
+ * Діагностика `sync()` (спека §5.13): проєкція стану свіжості
  * `main` — ціль, вимоги, польоти, черга, доказ, строк, умова. Кожен вид
  * вимоги §5.2, який `main` має, і кожна умова §5.3 — окремий випадок над
  * справжнім ядром і фейковим сервером.
@@ -139,6 +142,7 @@ async function withSignals(
     scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
     rights: [rightsRow],
     members: [],
+    heldContainers: [],
     dimensionValues: [],
   }
   h.fake.rightsVersion = "1".repeat(64)
@@ -271,27 +275,48 @@ describe("sync(): a requirement of each kind main holds, with its promise or con
     expect(stateOf(h, viewTarget(from.spec))!.requirements).toEqual([])
   })
 
-  it("access-narrowed: a view answered by another request before the first rights snapshot, re-read once it applies", async () => {
-    const h = setup({ rightsSnapshot: true })
+  it("value-hidden: rows of an object read by another request before the first rights snapshot, hidden and re-read once it applies", async () => {
+    const h = setup({
+      rightsSnapshot: true,
+      objects: [{ ...task, rights: catalogRights() }, org],
+    })
+    h.fake.rightsSnapshot = {
+      userId: USER,
+      scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
+      rights: [rightsRow],
+      members: [],
+      heldContainers: [],
+      dimensionValues: [],
+    }
     h.fake.holdRights = true
     seed(h.fake, 1, 2)
-    h.fake.insert(ORG, { ref: S })
     // Перше читання несе частину `rights`, друге — вже без неї.
     watch(h.core.view(keysView(1)))
     await settle()
-    const org: ViewSpec = { kind: "keys", object: ORG, keys: [S] }
-    watch(h.core.view(org))
+    watch(h.core.view(keysView(2)))
     await settle()
-    expect(stateOf(h, viewTarget(org))).toMatchObject({
-      requirements: [{ kind: "access-narrowed" }],
-    })
+    // До першого знімка вимоги немає: порівняти нема з чим (§6.6).
+    expect(stateOf(h, rowTarget(2))).toBeUndefined()
     expect(stateOf(h, RIGHTS)).toMatchObject({
       requirements: [{ kind: "rights-unconfirmed" }],
       flights: [{ kind: "service", epoch: expect.any(Number) }],
     })
+    h.fake.hold = (read) => read.object === TASK
     h.fake.releaseRights()
     await settle()
-    expect(stateOf(h, viewTarget(org))!.requirements).toEqual([])
+    // Перший знімок звужує об'єкт: рядок, що осів до нього, сховано
+    // (П4-B §6.2, правило 4); частину запиту самого знімка відкидає надгробок пари, і її
+    // вигляд перечитується.
+    expect(stateOf(h, rowTarget(2))?.requirements).toContainEqual(
+      expect.objectContaining({ kind: "value-hidden" })
+    )
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    for (const n of [1, 2]) {
+      expect(stateOf(h, rowTarget(n))).toBeUndefined()
+      expect(stateOf(h, viewTarget(keysView(n)))?.requirements).toEqual([])
+    }
   })
 
   it("target-behind-header, value-hidden and row-unfinished: a hide of the owner of a held section", async () => {
@@ -357,7 +382,7 @@ describe("sync(): a requirement of each kind main holds, with its promise or con
     })
   })
 
-  // Власного повтору запис не має (§5.14, рядок 12): рядок читає лише такт
+  // Власного повтору запис не має (§5.14, рядок 4): рядок читає лише такт
   // вигляду-власника.
   it("min-version of an own write without confirmation: due at the interval of its holder view", async () => {
     const h = await loaded()
@@ -559,6 +584,22 @@ describe("sync(): every due it shows is read by then", () => {
     watch(h.core.view(keysView(1, 2)))
     await settle()
     await expectReadByDue(h, RIGHTS)
+  })
+
+  // Строк знімка прав, як і строки решти таймерів, на прихованій вкладці
+  // не показують: планувальник не спрацює, отже строку немає.
+  it("tab-hidden: no due of the rights snapshot on a hidden tab", async () => {
+    const h = setup({
+      now: () => Date.now(),
+      rightsSnapshot: true,
+      limits: { revalidateIntervalMs: INTERVAL },
+    })
+    seed(h.fake, 1, 2)
+    watch(h.core.view(keysView(1, 2)))
+    await settle()
+    expect(stateOf(h, RIGHTS)!.due).toBeDefined()
+    h.core.suspend()
+    expect(stateOf(h, RIGHTS)!.due).toBeUndefined()
   })
 })
 

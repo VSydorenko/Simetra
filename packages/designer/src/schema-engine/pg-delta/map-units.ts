@@ -76,7 +76,7 @@ const qualified = (schema: string, name: string) =>
   `${quoteIdent(schema)}.${quoteIdent(name)}`
 
 /** Адреса об'єкта в `GRANT … ON <адреса>`; `undefined` — граматики немає. */
-function grantTarget(target: StableId): string | undefined {
+export function grantTarget(target: StableId): string | undefined {
   switch (target.kind) {
     case "table":
     case "view":

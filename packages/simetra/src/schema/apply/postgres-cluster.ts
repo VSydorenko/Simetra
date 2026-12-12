@@ -12,6 +12,7 @@ import {
 } from "../engine/provider/presets"
 import { applyDiagnostic } from "./diagnostic"
 import { CLUSTER_ADVISORY_LOCK } from "./execute"
+import { PLPGSQL_CHECK } from "./function-checks"
 import {
   allowingLack,
   lackingParents,
@@ -56,6 +57,17 @@ export interface PostgresClusterSet {
 }
 
 /**
+ * Options of `ensurePostgresCluster`. `passwords` maps a login role of the set
+ * (the owner, `auth` or a login role of `roles`) to the password that the
+ * call sets on it, in the same transaction, only when the call creates that
+ * role: an existing role keeps its password. The values never reach the
+ * outcome or a diagnostic.
+ */
+export interface PostgresClusterOptions {
+  passwords?: ReadonlyMap<string, string>
+}
+
+/**
  * What a call created, what it only found, and what it could not do yet.
  * Roles and databases by name; the identity grants as `<schema>:USAGE` and
  * `<schema>.<table>:TRIGGER` (the latter covers `TRIGGER, REFERENCES`). The
@@ -69,6 +81,8 @@ export interface PostgresClusterOutcome {
   present: string[]
   skipped: string[]
   added?: { role: string; parents: string[] }[]
+  /** Created login roles that got a password from `passwords`; absent when none. */
+  passwords?: string[]
 }
 
 /** Result of `ensurePostgresCluster`: nothing was written when it is a refusal. */
@@ -357,7 +371,7 @@ const AUTH_SCHEMAS = [AUTH_SCHEMA, AGENT_SCHEMA]
  * database without `roles` (the shared-stack stands) creates exactly these.
  */
 export const POSTGRES_AUTH_SCHEMAS: readonly string[] = AUTH_SCHEMAS
-const CHECK_EXTENSION = "plpgsql_check"
+const CHECK_EXTENSION = PLPGSQL_CHECK
 
 /**
  * The session timeouts that every transaction or session of the schema engine
@@ -426,6 +440,37 @@ async function enterSession(
 
 const q = quoteIdent
 const literal = (value: string): string => `'${value.replaceAll("'", "''")}'`
+
+/**
+ * `ALTER ROLE … PASSWORD` з рядком `E'…'`, де кожен зворотний слеш і лапку
+ * подвоєно: текст той самий за будь-якого `standard_conforming_strings`
+ * (прелюдія його не закріплює, а звичайний рядок зі слешем він тлумачив би
+ * по-різному).
+ * Параметр запиту тут неможливий: `ALTER ROLE` — утиліта без параметрів.
+ */
+export function rolePasswordSql(role: string, password: string): string {
+  const escaped = password.replaceAll("\\", "\\\\").replaceAll("'", "''")
+  return `ALTER ROLE ${q(role)} PASSWORD E'${escaped}'`
+}
+
+/**
+ * Whether the server offers the extension `name` in `pg_available_extensions`
+ * (its control file is on the server). The view is the same in every database
+ * of the cluster, so the maintenance session reads it.
+ */
+export async function readExtensionAvailable(
+  tx: ApplyTransaction,
+  name: string
+): Promise<boolean> {
+  const [row] = await tx.query<{ available: boolean }>(
+    [
+      "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_available_extensions a",
+      "  WHERE a.name = $1::text) AS available",
+    ].join("\n"),
+    [name]
+  )
+  return row?.available === true
+}
 
 // Колляцію задають лише від `template0`: інший шаблон несе свою, і Postgres
 // відхилив би несумісну
@@ -930,6 +975,20 @@ async function readPhase(
       }
     }
   }
+  // 8. Розширення, яке фаза запису ставитиме: без пакета на сервері
+  // `CREATE EXTENSION` упав би сирою помилкою посеред запису, коли ролі й база
+  // вже створені. Встановлене буває лише в окремій базі, тож потребу беруть з
+  // фактів цілі й шаблону, а доступність — з представлення кластера
+  const installs =
+    target?.checkInstalled !== true ||
+    (template.state !== "sealed" && templateFacts?.checkInstalled !== true)
+  if (installs && !(await readExtensionAvailable(maintenance, CHECK_EXTENSION)))
+    refusal.push(
+      applyDiagnostic("roles.extension-unavailable", "error", {
+        extension: CHECK_EXTENSION,
+      })
+    )
+
   if (refusal.length > 0) return { ok: false, error: refusal }
   return {
     ok: true,
@@ -1000,12 +1059,14 @@ async function writePhase(
   dbs: ApplyDatabase,
   conns: ClusterConnections,
   set: PostgresClusterSet,
-  snapshot: Snapshot
+  snapshot: Snapshot,
+  passwords: ReadonlyMap<string, string>
 ): Promise<PostgresClusterOutcome> {
   const created: string[] = []
   const present: string[] = []
   const skipped: string[] = []
   const added: { role: string; parents: string[] }[] = []
+  const passworded: string[] = []
   const planned = plannedRoles(set)
 
   // 1. Ролі кластера
@@ -1017,6 +1078,13 @@ async function writePhase(
     await tx.query("SET LOCAL createrole_self_grant = ''")
     for (const r of missing) {
       for (const sql of r.create) await tx.query(sql)
+      // Пароль — у транзакції створення: окремий запис після коміту лишив би
+      // роль без пароля, а повторний виклик наявної ролі вже не торкається
+      const password = passwords.get(r.name)
+      if (password !== undefined) {
+        await tx.query(rolePasswordSql(r.name, password))
+        passworded.push(r.name)
+      }
       created.push(r.name)
     }
     // Наявна роль входу без нового батька профілю: доповнення парою §6.2.
@@ -1149,6 +1217,7 @@ async function writePhase(
     present,
     skipped,
     ...(added.length > 0 ? { added } : {}),
+    ...(passworded.length > 0 ? { passwords: passworded } : {}),
   }
 }
 
@@ -1167,13 +1236,24 @@ export interface ClusterConnections {
  * Фаза читання нічого не пише й збирає всі відмови; фаза запису не відмовляє
  * вибірково (окрім повторної перевірки `extensions` перед
  * `CREATE EXTENSION`) і діє за знімком читання. Повторний виклик нічого не
- * створює.
+ * створює. Розширення, якого сервер не пропонує, — відмова фази читання
+ * `roles.extension-unavailable`, а не сира помилка `CREATE EXTENSION`.
  */
 export async function ensurePostgresCluster(
   dbs: ApplyDatabase,
   conns: ClusterConnections,
-  set: PostgresClusterSet
+  set: PostgresClusterSet,
+  options: PostgresClusterOptions = {}
 ): Promise<PostgresClusterResult> {
+  const passwords = options.passwords ?? new Map<string, string>()
+  // Пароль ролі поза ролями входу набору — помилка виклику, а не відмова:
+  // такої ролі виклик не створює, тож пароль мовчки загубився б
+  const logins = new Set(simetraLogins(set).concat(set.owner))
+  for (const role of passwords.keys())
+    if (!logins.has(role))
+      throw new Error(
+        `a password is given for ${role}, not a login role of the set`
+      )
   try {
     // Зовнішня транзакція лише тримає замок і читає: вона не комітить, а
     // кожен запис фази запису йде власною транзакцією чи оператором
@@ -1195,7 +1275,7 @@ export async function ensurePostgresCluster(
         if (!read.ok) return read
         return {
           ok: true,
-          value: await writePhase(dbs, conns, set, read.snapshot),
+          value: await writePhase(dbs, conns, set, read.snapshot, passwords),
         }
       }
     )

@@ -25,7 +25,11 @@ const WORKSPACE = "${workspaceFolder}"
 // Та сама тека, яку `simetra mcp` бере без позиційного аргументу
 const CURSOR_METADATA_DIR = `${WORKSPACE}/${DEFAULT_DIR.replace(/^\.\//, "")}`
 
-type Launch = { command: string; args: string[] }
+/** `dir` — тека метаданих відносно кореня, коли вона не типова (`init --root`, `init <dir>`). */
+type Launch = { command: string; args: string[]; dir?: string }
+
+const argsOf = (l: Launch): string[] =>
+  l.dir === undefined ? l.args : [...l.args, l.dir]
 type Entry = Record<string, unknown>
 type Verdict = "match" | "own-differs" | "foreign"
 /** Звідки резолвити `args[0]` запису: корінь проєкту і його ОС. */
@@ -44,22 +48,26 @@ const CLIENTS: Record<Agent, Client> = {
     file: ".mcp.json",
     format: "json",
     container: "mcpServers",
-    entry: (l) => ({ command: l.command, args: l.args }),
+    entry: (l) => ({ command: l.command, args: argsOf(l) }),
   },
   codex: {
     file: ".codex/config.toml",
     format: "toml",
     container: "mcp_servers",
-    entry: (l) => ({ command: l.command, args: l.args }),
+    entry: (l) => ({ command: l.command, args: argsOf(l) }),
   },
   cursor: {
     file: ".cursor/mcp.json",
     format: "json",
     container: "mcpServers",
-    entry: ({ command, args: [bin, ...rest] }) => ({
+    entry: ({ command, args: [bin, ...rest], dir }) => ({
       type: "stdio",
       command,
-      args: [`${WORKSPACE}/${bin}`, ...rest, CURSOR_METADATA_DIR],
+      args: [
+        `${WORKSPACE}/${bin}`,
+        ...rest,
+        dir === undefined ? CURSOR_METADATA_DIR : `${WORKSPACE}/${dir}`,
+      ],
     }),
   },
   vscode: {
@@ -69,7 +77,7 @@ const CLIENTS: Record<Agent, Client> = {
     entry: (l) => ({
       type: "stdio",
       command: l.command,
-      args: l.args,
+      args: argsOf(l),
       cwd: WORKSPACE,
     }),
   },

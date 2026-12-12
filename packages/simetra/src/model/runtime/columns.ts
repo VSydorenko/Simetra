@@ -1,4 +1,8 @@
-import type { CatalogEntry, CatalogEntryAttribute } from "./catalog"
+import type {
+  CatalogEntry,
+  CatalogEntryAttribute,
+  CatalogEntrySection,
+} from "./catalog"
 
 /** Column lists of one table of a catalog object. */
 export interface ColumnLists {
@@ -37,6 +41,47 @@ const unique = (columns: readonly string[]): string[] => [...new Set(columns)]
 const flat = (attributes: readonly CatalogEntryAttribute[]): string[] =>
   attributes.flatMap(columnsOf)
 
+/** A field an operation writes: its logical name and its columns. */
+export interface WriteField {
+  readonly name: string
+  readonly columns: readonly string[]
+}
+
+/**
+ * The header fields an operation writes: the attributes with `insert` for
+ * `create` (and for a `creatorMember` record of the membership catalog), with
+ * `update` for `update` and its `expectedValues`. The key and the version are
+ * not among them: the id and `expectedVersion` carry them. The server checks
+ * the columns of a request by these fields (`objectColumns`), and the client
+ * refuses any other name in `values` as a caller error before the transport,
+ * so both judge by one list (P4-B spec §7.1, §10).
+ */
+export function headerWriteFields(
+  entry: CatalogEntry,
+  action: "create" | "update"
+): readonly WriteField[] {
+  return entry.attributes
+    .filter((a) => (action === "create" ? a.insert : a.update))
+    .map((a) => ({ name: a.name, columns: columnsOf(a) }))
+}
+
+/**
+ * The fields a tabular section line carries in an operation: its key and the
+ * attributes with `insert`. The server accepts a line with these fields only
+ * (`objectColumns(...).tabularSections[*].insert`), and the client builds and
+ * checks a line by the same list.
+ */
+export function sectionLineFields(
+  section: CatalogEntrySection
+): readonly WriteField[] {
+  return [
+    { name: section.keyName, columns: [section.key] },
+    ...section.attributes
+      .filter((a) => a.insert)
+      .map((a) => ({ name: a.name, columns: columnsOf(a) })),
+  ]
+}
+
 /**
  * Column lists of a catalog object, derived from the shared part alone, so the
  * server and the client agree on them (P4-B spec §3).
@@ -45,8 +90,12 @@ export function objectColumns(entry: CatalogEntry): ObjectColumns {
   const { attributes } = entry
   const eager = attributes.filter((a) => a.load !== "lazy")
   return {
-    insert: unique(flat(attributes.filter((a) => a.insert))),
-    update: unique(flat(attributes.filter((a) => a.update))),
+    insert: unique(
+      headerWriteFields(entry, "create").flatMap((f) => f.columns)
+    ),
+    update: unique(
+      headerWriteFields(entry, "update").flatMap((f) => f.columns)
+    ),
     read: unique([
       entry.key,
       entry.versionColumn,
@@ -60,11 +109,7 @@ export function objectColumns(entry: CatalogEntry): ObjectColumns {
       entry.tabularSections.map((section) => [
         section.id,
         {
-          // Рядок ТЧ в операції завжди несе ключ.
-          insert: unique([
-            section.key,
-            ...flat(section.attributes.filter((a) => a.insert)),
-          ]),
+          insert: unique(sectionLineFields(section).flatMap((f) => f.columns)),
           read: unique([
             section.key,
             section.parent,

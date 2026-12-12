@@ -127,6 +127,10 @@ not express through metadata (CustomTable and PgEnum modules, shared
   `simetra-metadata`), then run `fix`: it removes the entry that became stale.
 - A project that already has a `sql/` folder but no list is seeded by running
   `introspect` again on the same directory.
+- A table grant on a `CustomTable` to a login that exists outside the project
+  (an external writer) is a declaration in `sql/`, not debt; the login and
+  `CONNECT` are an operator step: see the external-writer document in the
+  `docs` folder of the app.
 - Debt is not a free pass. A function with DDL, a non-literal `EXECUTE`
   (partition maintenance, statistics through `EXECUTE format(…)`), a call of
   a function that executes SQL text, or a body in another language fails
@@ -188,9 +192,12 @@ class `platform` only when the kind replaces it, and `plan` refuses
 - A trigger on `UPDATE` alone has no replacement: a write subscription fires
   on insert too. Give it the class `removed` (the plan then needs the
   `remove:` permission) and let the subscription's handler check `TG_OP`.
-- A numbering trigger or default has no replacement until the platform
-  generates counters: keep the table a `CustomTable`, or remove it with the
-  permission and accept that the number is no longer filled.
+- A foreign hand-written numbering trigger or default still has no
+  trigger-level replacement. The replacement is a `Numerator` / `numbering`
+  on the object after promotion: the plan registers the existing numbers and
+  seeds the counter. The platform's own numbering triggers are recognised by
+  form. Until then keep the table a `CustomTable`, or remove the trigger with
+  the permission and accept that the number is no longer filled.
 - Anything else — another `WHEN`, other events, trigger arguments, another
   function — has no replacement either.
 - A foreign trigger on a provider table (`auth.users`) that holds the name of

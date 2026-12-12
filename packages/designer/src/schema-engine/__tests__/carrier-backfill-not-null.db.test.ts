@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { describe, expect, it } from "vitest"
-import { canonicalSnapshot } from "simetra/compiler"
+import { buildRuntimeCatalog, canonicalSnapshot } from "simetra/compiler"
 import { buildPlan, executePlan } from "simetra/schema"
 import {
   COMMENT_FILE,
@@ -123,6 +123,7 @@ describe.concurrent("carrier copy steps ordering on live rows", () => {
         planHash: artifact.planHash,
         allow: artifact.requiredPermissions,
         snapshot: canonicalSnapshot(after),
+        runtimeCatalog: buildRuntimeCatalog(after),
       })
       expect(outcome.diagnostics).toEqual([])
       expect(outcome).toMatchObject({

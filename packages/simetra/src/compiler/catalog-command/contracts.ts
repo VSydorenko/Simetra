@@ -13,6 +13,7 @@ import {
   type AttributeCase,
   type Catalog,
   type MetadataRef,
+  postsMovements,
   type PhysicalSnapshot,
   type PhysicalTable,
   type StandardColumnDef,
@@ -21,6 +22,8 @@ import {
 import {
   derived,
   mainTableOf,
+  postingFunctions,
+  requiredOnPostSections,
   writesByCommandContract,
   type AccessContract,
   type EventSubscriptionContract,
@@ -40,6 +43,7 @@ import {
   findStyleFreeColumn,
   standardColumn,
   styleFreeColumn,
+  transitionWrittenOf,
 } from "../standard-column"
 import { objectKey, type ParsedObject } from "../stages/files"
 import { handlerAssigns } from "../stages/links"
@@ -51,6 +55,8 @@ export const CATALOG_COMMAND_LABELS = {
   markDeletion: "mark_deletion",
   delete: "delete",
   createRoot: "create_root",
+  publish: "publish",
+  unpublish: "unpublish",
 } as const
 
 /**
@@ -82,6 +88,9 @@ export interface CatalogCommandContract {
     save: QualifiedName
     markDeletion?: QualifiedName
     delete?: QualifiedName
+    /** Ядра публікації — лише умовного об'єкта (Р-D1-11). */
+    publish?: QualifiedName
+    unpublish?: QualifiedName
     /** Ядро `create` кореня виду скоупу (спека П4 §6.13) — лише на корені. */
     createRoot?: QualifiedName
   }
@@ -91,6 +100,8 @@ export interface CatalogCommandContract {
     update: string
     markDeletion?: string
     delete?: string
+    publish?: string
+    unpublish?: string
     createRoot?: string
   }
   /** Ключі `p_item` створення й зміни (спека П4 §6.6) — з гранту ролі команд. */
@@ -103,6 +114,16 @@ export interface CatalogCommandContract {
   carrierLinks: CarrierLink[]
   predefinedColumn?: string
   versionColumn: string
+  /**
+   * Оболонка проведення документа (спека документа §5.4): ядра `post`,
+   * `unpost`, `lock`, `reopen` і функції рухів, які кличуть перші два, та ТЧ
+   * з обов'язковими при проведенні реквізитами. Ті самі факти, що й
+   * `PostingContract`: контракт будується вже після SQL, а ядро — до нього.
+   */
+  posting?: {
+    functions: ReturnType<typeof postingFunctions>
+    requiredSections: ReturnType<typeof requiredOnPostSections>
+  }
   /** `lockAlways` — обробник `beforeWrite` може присвоїти батька (спека П4 §6.6). */
   hierarchy?: { parent: string; lockAlways: boolean }
 }
@@ -207,9 +228,9 @@ export function catalogCommandContracts(input: {
       const found = actionsOf(rights, {
         users: access.objectId === input.usersObjectId,
         root: input.scopeRootIds.has(access.objectId),
-        roleAssignments:
-          KIND_REGISTRY[object.kind].rightsSystem?.(object.data) ===
-          "roleAssignments",
+        // Видалення — там, де роль команд має грант `DELETE` основної таблиці
+        // (`AccessContract.command`): ядро й грант з одного факту.
+        deletable: command.delete,
       })
       if (found === undefined) return []
 
@@ -218,10 +239,13 @@ export function catalogCommandContracts(input: {
       // дія-перехід: обидва вилучаються з ключів однаково, хоч у системних
       // довідниках прав позначка й не перехід.
       const excluded = new Set([
-        ...rights.transitions.map((t) => t.column),
+        ...transitionWrittenOf(object, table, style),
         standardColumn(table, deletionMarkColumn(), style).name,
       ])
-      const standard = KIND_REGISTRY[object.kind].standardColumns(object.data)
+      const standard = KIND_REGISTRY[object.kind].standardColumns(
+        object.data,
+        undefined
+      )
       const parent = selfParentOf(table, standard, style)
       const scopeColumn = table.columns.find(
         (c) => c.origin.scopeKindId !== undefined
@@ -263,6 +287,14 @@ export function catalogCommandContracts(input: {
             ...(actions.delete === undefined
               ? {}
               : { delete: derived(table, CATALOG_COMMAND_LABELS.delete) }),
+            ...(actions.publish === undefined
+              ? {}
+              : { publish: derived(table, CATALOG_COMMAND_LABELS.publish) }),
+            ...(actions.unpublish === undefined
+              ? {}
+              : {
+                  unpublish: derived(table, CATALOG_COMMAND_LABELS.unpublish),
+                }),
             ...(actions.createRoot === undefined
               ? {}
               : {
@@ -312,6 +344,14 @@ export function catalogCommandContracts(input: {
           ),
           ...(predefinedColumn === undefined ? {} : { predefinedColumn }),
           versionColumn: standardColumn(table, versionColumn(), style).name,
+          ...(postsMovements(object.kind, object.data)
+            ? {
+                posting: {
+                  functions: postingFunctions(table),
+                  requiredSections: requiredOnPostSections(object, physical),
+                },
+              }
+            : {}),
           ...(parent === undefined
             ? {}
             : {
@@ -340,7 +380,7 @@ export function catalogCommandContracts(input: {
  */
 function actionsOf(
   rights: RightsContract,
-  facts: { users: boolean; root: boolean; roleAssignments: boolean }
+  facts: { users: boolean; root: boolean; deletable: boolean }
 ): CatalogCommandContract["actions"] | undefined {
   const present = new Set(rights.actions.map((a) => a.action))
   const admin = present.has("administerRights") ? "administerRights" : undefined
@@ -349,7 +389,11 @@ function actionsOf(
   if (update === undefined) return undefined
   const create = facts.users || facts.root ? undefined : pick("create")
   const markDeletion = facts.users ? undefined : pick("markDeletion")
-  const remove = facts.roleAssignments ? pick("delete") : undefined
+  const remove = facts.deletable ? pick("delete") : undefined
+  // Дії публікації є лише в умовного об'єкта (Р-D1-8), без запасної
+  // `administerRights`: системні довідники прав умовними не бувають.
+  const publish = present.has("publish") ? "publish" : undefined
+  const unpublish = present.has("unpublish") ? "unpublish" : undefined
   // «Користувачі» бувають коренем виду скоупу, але рядок створює
   // провізія, а не команда.
   const createRoot = facts.root && !facts.users ? pick("create") : undefined
@@ -358,6 +402,8 @@ function actionsOf(
     update,
     ...(markDeletion === undefined ? {} : { markDeletion }),
     ...(remove === undefined ? {} : { delete: remove }),
+    ...(publish === undefined ? {} : { publish }),
+    ...(unpublish === undefined ? {} : { unpublish }),
     ...(createRoot === undefined ? {} : { createRoot }),
   }
 }
@@ -491,17 +537,23 @@ interface ReferenceResolver {
   ): Extract<CommandReference, { form: "pair" }>["targets"]
   /** Посилання реквізитів `Ref` таблиці; колонку знаходить `origin.elementId`. */
   attributes(
-    attributes: readonly Attribute[],
+    attributes: readonly ReferenceSource[],
     table: PhysicalTable
   ): CommandReference[]
 }
+
+/** Що резолвер читає з реквізиту: елемент реєстру з `id` має те саме. */
+export type ReferenceSource = Pick<
+  Attribute,
+  "id" | "array" | "crossScope" | "ref" | "allowedTypes"
+> & { type: string }
 
 /**
  * Цілі посилань — з метаданих, не з FK: масив `Ref` FK не має, а мітки пари
  * в знімку — лише текст CHECK. Ціль без таблиці (перерахування — мітка, а не
  * рядок) посиланням ядра не є.
  */
-function referenceResolver(
+export function referenceResolver(
   objects: readonly ParsedObject[],
   physical: PhysicalSnapshot
 ): ReferenceResolver {

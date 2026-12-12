@@ -194,11 +194,12 @@ describe("catalogEntrySchema: rights", () => {
   })
 })
 
-describe("runtimeObjectSchema: creatorMembership", () => {
+describe("runtimeObjectSchema: creatorMembership and rootCreate", () => {
   const withRoot = (membership?: string): RuntimeObject => {
     const entry = runtimeObject()
     return {
       ...entry,
+      rootCreate: true,
       operations: {
         ...entry.operations,
         create: {
@@ -235,6 +236,16 @@ describe("runtimeObjectSchema: creatorMembership", () => {
       false,
     ],
     [
+      "rootCreate on a non-root entry",
+      runtimeObject({ rootCreate: true }),
+      false,
+    ],
+    [
+      "a root without rootCreate",
+      { ...withRoot(), rootCreate: undefined },
+      false,
+    ],
+    [
       "different membership catalogs",
       { ...withRoot(MEMBERSHIP_ID), creatorMembership: OTHER_ID },
       false,
@@ -249,6 +260,7 @@ describe("runtimeCatalogSchema", () => {
     // Об'єкт без команд (лише читання) не мусить нести порожній запис.
     const parsed = runtimeCatalogSchema.parse({
       format: 1,
+      platformVersion: "0.0.0-test",
       snapshotHash: "hash-1",
       provider: "supabase",
       objects: [
@@ -271,6 +283,89 @@ describe("runtimeCatalogSchema", () => {
       ],
     })
     expect(parsed.objects[0]!.operations).toBeUndefined()
+  })
+})
+
+describe("runtimeCatalogSchema: issueInvitation", () => {
+  const issue = {
+    function: { schema: "public", name: "org_member_invitation_issue" },
+    context: "write",
+  }
+  const member = (withIssue: boolean): RuntimeObject => {
+    const entry = runtimeObject({ membership: { userColumn: "user_id" } })
+    return withIssue
+      ? {
+          ...entry,
+          operations: { ...entry.operations, issueInvitation: issue },
+        }
+      : entry
+  }
+  const catalog = (objects: RuntimeObject[], invitations?: true) => ({
+    format: 1,
+    platformVersion: "0.0.0-test",
+    snapshotHash: "hash-1",
+    provider: "supabase",
+    ...(invitations === undefined ? {} : { invitations }),
+    objects,
+  })
+
+  // Видачу кличе T3 лише на довіднику членства й лише коли каталог каже, що
+  // запрошення є: інакше секрет видали б туди, де прийняття вимкнено.
+  it.each<[string, RuntimeObject[], true | undefined, boolean]>([
+    ["a membership catalog and the flag", [member(true)], true, true],
+    ["a membership catalog without the flag", [member(true)], undefined, false],
+    [
+      "an object without membership facts",
+      [
+        {
+          ...runtimeObject(),
+          operations: { ...runtimeObject().operations, issueInvitation: issue },
+        },
+      ],
+      true,
+      false,
+    ],
+    ["the flag and no operation", [member(false)], true, true],
+    ["no flag and no operation", [member(false)], undefined, true],
+  ])("%s", (_, objects, invitations, ok) => {
+    expect(
+      runtimeCatalogSchema.safeParse(catalog(objects, invitations)).success
+    ).toBe(ok)
+  })
+})
+
+// Каталог не позначає «Користувачів», тож T0 відсікає лише скоупований об'єкт
+// без членства; решту факту дає компілятор.
+describe("operations.provisionPrincipal", () => {
+  const provision = runtimeObject().operations!.create!
+  const withProvision = (extra: Partial<RuntimeObject>): RuntimeObject => ({
+    ...runtimeObject(),
+    ...extra,
+    operations: {
+      ...runtimeObject().operations,
+      provisionPrincipal: provision,
+    },
+  })
+  const catalogOf = (objects: RuntimeObject[]) => ({
+    format: 1,
+    platformVersion: "0.0.0-test",
+    snapshotHash: "hash-1",
+    provider: "postgres",
+    objects,
+  })
+
+  it.each<[string, Partial<RuntimeObject>, boolean]>([
+    [
+      "a membership catalog",
+      { membership: { userColumn: "user" }, scopeColumn: "org" },
+      true,
+    ],
+    ["an unscoped object (Users)", { scopeColumn: undefined }, true],
+    ["a scoped object without membership", { scopeColumn: "org" }, false],
+  ])("%s", (_, extra, ok) => {
+    expect(
+      runtimeCatalogSchema.safeParse(catalogOf([withProvision(extra)])).success
+    ).toBe(ok)
   })
 })
 

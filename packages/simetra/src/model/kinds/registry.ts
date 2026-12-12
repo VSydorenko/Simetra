@@ -17,6 +17,7 @@ import { documentKind } from "./document"
 import { enumerationKind } from "./enumeration"
 import { eventSubscriptionKind } from "./event-subscription"
 import { informationRegisterKind } from "./information-register"
+import { numeratorKind } from "./numerator"
 import { pgEnumKind } from "./pg-enum"
 import { rightsSetKind } from "./rights-set"
 import { roleKind } from "./role"
@@ -27,15 +28,24 @@ export {
   RIGHTS_COLUMNS,
   RIGHTS_DELTA_SECTION,
   USER_PLATFORM_COLUMNS,
+  USER_KINDS,
+  SERVICE_USER_KINDS,
+  type UserKind,
+  type ServiceUserKind,
   filePlatformColumns,
   predefinedNameColumn,
   userPlatformColumns,
 } from "./catalog"
 
 export {
+  PLATFORM_ACTIONS,
+  acceptInvitationAction,
+  provisionPrincipalMemberAction,
+  provisionPrincipalUsersAction,
   STANDARD_ACTIONS,
   actionRequires,
   closeRequires,
+  transitionWrittenColumns,
   type ActionEffects,
   type Dml,
   type KindAction,
@@ -49,6 +59,12 @@ export {
   keyColumn,
   lineNumberColumn,
   monthColumn,
+  movementTypeColumn,
+  periodColumn,
+  postedColumns,
+  publicationCarriers,
+  recorderColumns,
+  publishedColumn,
   serviceDateColumns,
   singletonColumn,
   standardLogicalName,
@@ -58,10 +74,12 @@ export {
   type FoundProjectReference,
   type FoundReference,
   type KindDefinition,
-  type NumberingSpec,
+  type EffectiveNumbering,
+  type NumberingAssignment,
   type ReferenceRole,
   type RegisterKeySpec,
   type RightsSystemCatalog,
+  type RoleLanguageState,
   type StandardColumnDef,
   type StandardTabularSectionDef,
   type SubscriptionSpec,
@@ -86,6 +104,7 @@ export const KIND_REGISTRY: Readonly<Record<MetadataKind, KindDefinition>> = {
   EventSubscription: eventSubscriptionKind,
   RightsSet: rightsSetKind,
   Role: roleKind,
+  Numerator: numeratorKind,
 }
 
 const KINDS_BY_DIR = new Map(

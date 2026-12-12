@@ -76,7 +76,7 @@ const heldEnv = () =>
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, model.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model))
         const { org, user } = await seedRuntimeActor(owner)
         await withRuntimeLogin(
           url,
@@ -325,6 +325,7 @@ describe("command time limits, codes and tabular arrays over the engine target",
       reason: "tabular-rows-missing",
       object: GAUGE,
       path: "lines",
+      pathKind: "attribute",
     }
     const other = randomUUID()
     expect(

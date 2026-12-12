@@ -1,5 +1,6 @@
 import {
   COMMAND_CORE_ERRORS,
+  NUMBERING_ERRORS,
   STORAGE_ERRORS,
   STORAGE_REASONS,
   type CommandError,
@@ -49,6 +50,12 @@ export function withObject(
   if (error.path === undefined && error.attributes === undefined) return error
   return { ...error, object: refOf(object) }
 }
+
+/**
+ * Причина `23503` відкладеного FK реєстратора й ранньої відмови T3 (спека
+ * документа §5.3, §5.9): одне джерело для мапінгу і фази повторного відкриття.
+ */
+export const REOPEN_WITHOUT_POST = "reopen-without-post"
 
 const E = COMMAND_CORE_ERRORS
 const FORBIDDEN_REASONS = valuesOf(E.forbidden)
@@ -141,21 +148,31 @@ function invalidOf(
       membership === undefined || column === ""
         ? undefined
         : pathOf(memberTable(membership), column)
-    return { code: "command.invalid", path: path ?? MEMBER }
+    // Вид — від таблиці: колонка членства — `creatorMember`, а сам аргумент
+    // (запис не об'єкт) — структурний.
+    return path === undefined
+      ? { code: "command.invalid", path: MEMBER, pathKind: "structural" }
+      : { code: "command.invalid", path, pathKind: "creatorMember" }
   }
   const [main, ...sections] = tablesOf(object)
   const column = pathOf(main, detail)
-  if (column !== undefined) return { code: "command.invalid", path: column }
+  if (column !== undefined) {
+    return { code: "command.invalid", path: column, pathKind: "attribute" }
+  }
   for (const section of sections) {
     const head = `${E.invalid.tabular}.${section.name}`
     if (detail === head) {
-      return { code: "command.invalid", path: section.prefix.slice(0, -1) }
+      return {
+        code: "command.invalid",
+        path: section.prefix.slice(0, -1),
+        pathKind: "attribute",
+      }
     }
     if (detail.startsWith(`${head}.`)) {
       const path = pathOf(section, detail.slice(head.length + 1))
       return path === undefined
         ? { code: "command.invalid", reason: "unknown" }
-        : { code: "command.invalid", path }
+        : { code: "command.invalid", path, pathKind: "attribute" }
     }
   }
   return {
@@ -210,6 +227,65 @@ export function mapDatabaseError(
       ? INTERNAL
       : { code: "command.rejected", reason: `storage.${reason}` }
   }
+  // Відмова видачі (спека запрошень §4): той самий `P0001`, що й конфлікт,
+  // тож лише за парою код + повідомлення, до `switch`.
+  if (
+    code === E.invitationNotPending.errcode &&
+    message === E.invitationNotPending.message
+  ) {
+    return phase?.kind === "write"
+      ? {
+          code: "invitation.not-pending",
+          object: refOf(phase.object),
+          operation: phase.operation,
+        }
+      : { code: "invitation.not-pending" }
+  }
+  // Провізія учасника, що вже не очікує (спека принципалів §5.2): та сама
+  // форма, що й у видачі.
+  if (
+    code === E.principalNotPending.errcode &&
+    message === E.principalNotPending.message
+  ) {
+    return phase?.kind === "write"
+      ? {
+          code: "principal.not-pending",
+          object: refOf(phase.object),
+          operation: phase.operation,
+        }
+      : { code: "principal.not-pending" }
+  }
+  // Відмови нумерації мають той самий `errcode`, що й `command.invalid`, але
+  // власні `MESSAGE`: чужий `MESSAGE` (зокрема `numbering.config` зламаних
+  // аргументів тригера) лишається `command.internal`, а не причиною нумерації.
+  if (code === NUMBERING_ERRORS.errcode) {
+    if (message === NUMBERING_ERRORS.prefix.message) {
+      return { code: "command.invalid", reason: NUMBERING_ERRORS.prefix.reason }
+    }
+    if (message === NUMBERING_ERRORS.overflow.message) {
+      const table = tableOf(catalog, phase, error.table)
+      const path =
+        table === undefined || error.column === undefined
+          ? undefined
+          : pathOf(table, error.column)
+      return path === undefined
+        ? INTERNAL
+        : {
+            code: "command.invalid",
+            reason: NUMBERING_ERRORS.overflow.reason,
+            path,
+            pathKind: "attribute",
+            object: refOf(table!.object),
+          }
+    }
+  }
+  // Відмови проведення: `P0001`, як і конфлікт, тож лише за парою код +
+  // повідомлення, до `switch`; причина — константа T0, а не `DETAIL` (він шляху не несе).
+  for (const refusal of [E.posted, E.notPosted, E.deletionMarked]) {
+    if (code === refusal.errcode && message === refusal.message) {
+      return { code: "command.invalid", reason: refusal.reason }
+    }
+  }
   switch (code) {
     case E.forbidden.errcode:
       if (message === E.forbidden.message) {
@@ -263,7 +339,19 @@ export function mapDatabaseError(
       // пройти, тож окремий код, а не збій.
       return { code: "command.busy" }
     case "23503": {
-      // Видалення рядка, на який посилаються (Р10): `TABLE` і обмеження
+      // Відкладений FK реєстратора (спека документа §5.7): рухи без `post` у
+      // пакеті — і в фазі, і на `COMMIT`. Лише за іменем з каталогу `post`:
+      // чужий FK мапиться як звичайно. Передує гілці `delete`: ім'я
+      // реєстратора однозначне, а `referenced` назвав би не ту причину.
+      const recorder = recorderOwnerOf(catalog, error)
+      if (recorder !== undefined) {
+        return {
+          code: "command.invalid",
+          reason: REOPEN_WITHOUT_POST,
+          object: refOf(recorder),
+        }
+      }
+      // Видалення рядка, на який посилаються (спека П4 §6.10): `TABLE` і обмеження
       // Postgres дає за таблицею, що посилається (`ri_ReportViolation`), —
       // чужий об'єкт і його реквізит назовні не йдуть, навіть коли це FK тієї
       // самої таблиці (батько ієрархії з дітьми).
@@ -294,9 +382,17 @@ export function mapDatabaseError(
       // об'єкта (тригер, відкладене обмеження на `COMMIT`), і шлях — у ньому.
       return path === undefined
         ? INTERNAL
-        : { code: "command.invalid", path, object: refOf(table!.object) }
+        : {
+            code: "command.invalid",
+            path,
+            pathKind: "attribute",
+            object: refOf(table!.object),
+          }
     }
     case "23502": {
+      if (message === E.requiredOnPost.message) {
+        return requiredOnPostOf(catalog, phase, error)
+      }
       // Обов'язковий реквізит рядка членства, який вставляє ядро кореня, —
       // вада `creatorMember`, а не обмеження таблиці (спека П4 §6.13).
       const membership = phase?.kind === "write" ? phase.membership : undefined
@@ -310,7 +406,12 @@ export function mapDatabaseError(
         // `object` — об'єкт операції, а не довідника членства.
         return path === undefined
           ? INTERNAL
-          : { code: "command.invalid", path, object: refOf(phase!.object) }
+          : {
+              code: "command.invalid",
+              path,
+              pathKind: "creatorMember",
+              object: refOf(phase!.object),
+            }
       }
       const table = tableOf(catalog, phase, error.table)
       const path =
@@ -347,14 +448,66 @@ export function mapDatabaseError(
           }
     }
     default:
-      // `0A000` `hierarchy.isolation` і все непередбачене.
+      // `0A000` `hierarchy.isolation` і `balance-check.isolation` — вади
+      // платформи, не відмова користувача, і все непередбачене.
       return INTERNAL
+  }
+}
+
+/** Документ, чий `post` називає цей відкладений FK реєстратора. */
+function recorderOwnerOf(
+  catalog: RuntimeCatalog,
+  error: DatabaseError
+): RuntimeObject | undefined {
+  if (error.constraint === undefined) return undefined
+  return catalog.objects.find((o) =>
+    o.operations?.post?.recorderForeignKeys.some(
+      (fk) =>
+        fk.name === error.constraint &&
+        (error.table === undefined || fk.table.name === error.table)
+    )
+  )
+}
+
+/**
+ * Обов'язковий при проведенні реквізит рядка ТЧ (спека документа §5.4, §5.9):
+ * `TABLE`/`COLUMN` дають реквізит, `DETAIL` — номер рядка 1…N, а шлях на дроті
+ * — індекс масиву від 0. Номер, що не є цілим, шлях не дає: решта відповіді та
+ * сама.
+ */
+function requiredOnPostOf(
+  catalog: RuntimeCatalog,
+  phase: ErrorPhase | undefined,
+  error: DatabaseError
+): CommandError {
+  const table = tableOf(catalog, phase, error.table)
+  const attribute =
+    table === undefined || error.column === undefined
+      ? undefined
+      : pathOf(table, error.column)
+  if (table === undefined || attribute === undefined) return INTERNAL
+  const base = {
+    code: "command.constraint" as const,
+    kind: "notNull" as const,
+    attributes: [attribute],
+    object: refOf(table.object),
+  }
+  const line = error.detail
+  if (table.prefix === "" || line === undefined || !isVersion(line)) {
+    return base
+  }
+  const section = attribute.slice(0, attribute.indexOf("."))
+  const name = attribute.slice(section.length + 1)
+  return {
+    ...base,
+    path: `${section}.${Number(line) - 1}.${name}`,
+    pathKind: "attribute",
   }
 }
 
 const REFERENCED = "referenced"
 
-/** Видалення рядка, на який посилаються (Р10): об'єкт фази, без `path`. */
+/** Видалення рядка, на який посилаються (спека П4 §6.10): об'єкт фази, без `path`. */
 const referenced = (object: RuntimeObject): CommandError => ({
   code: "command.invalid",
   reason: REFERENCED,

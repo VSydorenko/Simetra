@@ -4,7 +4,11 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import pg from "pg"
 import { expect } from "vitest"
-import { compile, type CompiledModel } from "simetra/compiler"
+import {
+  buildRuntimeCatalog,
+  compile,
+  type CompiledModel,
+} from "simetra/compiler"
 import {
   PLATFORM_ROLES,
   type DatabaseProvider,
@@ -119,7 +123,7 @@ export const heldEnv = () =>
         const owner = new pg.Client({ connectionString: url })
         await owner.connect()
         try {
-          await seedMarker(owner, model.hash)
+          await seedMarker(owner, buildRuntimeCatalog(model))
           const me = await seedRuntimeActor(owner)
           const other = await seedRuntimeActor(owner)
           const mine = await seedRow(owner, GAUGE_TABLE, me.org)

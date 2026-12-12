@@ -49,11 +49,13 @@ const attributes: CatalogEntryAttribute[] = [
 const HEADER: EncodeAttributesOptions = {
   allowed: (a) => a.update,
   path: "values",
+  pathKind: "attribute",
   prefix: "",
 }
 const ROW: EncodeAttributesOptions = {
   allowed: (a) => a.insert,
   path: "lines.0",
+  pathKind: "attribute",
   prefix: "lines.0.",
   rowKey: "ref",
 }
@@ -61,8 +63,13 @@ const MEMBER: EncodeAttributesOptions = {
   allowed: (a) => a.insert,
   forced: ["user"],
   path: "creatorMember",
+  pathKind: "creatorMember",
   prefix: "creatorMember.",
 }
+
+// Контейнер без реквізиту — структурний шлях, решта — вид викликача.
+const kindOf = (options: EncodeAttributesOptions, path: string) =>
+  path === options.path ? "structural" : options.pathKind
 
 const revoked = () => {
   const proxy = Proxy.revocable({}, {})
@@ -145,7 +152,11 @@ describe("encodeAttributes", () => {
     ["row: a value getter", ROW, throwing("code"), "lines.0.code"],
   ])("rejects %s", (_, options, values, path) => {
     expect(encodeAttributes(attributes, values, options)).toEqual({
-      error: { code: "command.invalid", path },
+      error: {
+        code: "command.invalid",
+        path,
+        pathKind: kindOf(options, path),
+      },
     })
   })
 
@@ -206,7 +217,12 @@ describe("encodeAttributes: maxBytes", () => {
         "columns.big_col"
       )
       expect(encodeAttributes(at(bytes - 1), { big: value }, INPUT)).toEqual({
-        error: { code: "command.invalid", path: "big", reason: "too-large" },
+        error: {
+          code: "command.invalid",
+          path: "big",
+          pathKind: "attribute",
+          reason: "too-large",
+        },
       })
     }
   )
@@ -261,7 +277,12 @@ describe("encodeAttributes: maxBytes", () => {
       columns: { big_col: value },
     })
     expect(encodeAttributes(at(bytes - 1), { big: value }, INPUT)).toEqual({
-      error: { code: "command.invalid", path: "big", reason: "too-large" },
+      error: {
+        code: "command.invalid",
+        path: "big",
+        pathKind: "attribute",
+        reason: "too-large",
+      },
     })
   })
 
@@ -282,7 +303,12 @@ describe("encodeAttributes: maxBytes", () => {
       columns: { big_col: value },
     })
     expect(encodeAttributes(at(bytes - 1), { big: value }, INPUT)).toEqual({
-      error: { code: "command.invalid", path: "big", reason: "too-large" },
+      error: {
+        code: "command.invalid",
+        path: "big",
+        pathKind: "attribute",
+        reason: "too-large",
+      },
     })
   })
 
@@ -291,7 +317,12 @@ describe("encodeAttributes: maxBytes", () => {
     const big = [attr("big", "Json", { maxBytes: 1000 })]
     expect(jsonBytes(value)).toBeLessThan(1000)
     expect(encodeAttributes(big, { big: value }, INPUT)).toEqual({
-      error: { code: "command.invalid", path: "big", reason: "too-large" },
+      error: {
+        code: "command.invalid",
+        path: "big",
+        pathKind: "attribute",
+        reason: "too-large",
+      },
     })
   })
 
@@ -315,6 +346,7 @@ describe("encodeAttributes: maxBytes", () => {
       error: {
         code: "command.invalid",
         path: "lines.0.memo",
+        pathKind: "attribute",
         reason: "too-large",
       },
     })
@@ -343,7 +375,7 @@ describe("encodeAttributes: DateTime by the wire rule", () => {
     ],
   ])("refuses %s", (_, values, path) => {
     expect(encodeAttributes(at, values, HEADER)).toEqual({
-      error: { code: "command.invalid", path },
+      error: { code: "command.invalid", path, pathKind: "attribute" },
     })
   })
 
@@ -368,7 +400,11 @@ describe("encodeAttributes: NOT NULL column with a default", () => {
   it.each([HEADER, ROW])("refuses an explicit null on $path", (options) => {
     const at = `${options.prefix}title`
     expect(encodeAttributes(named, { title: null }, options)).toEqual({
-      error: { code: "command.invalid", path: at },
+      error: {
+        code: "command.invalid",
+        path: at,
+        pathKind: options.pathKind,
+      },
     })
   })
 

@@ -9,7 +9,9 @@
   "title": {
     "uk": "Валюти"
   },
-  "codeLength": 3,
+  "numbering": {
+    "numberLength": 3
+  },
   "predefinedItems": [
     {
       "id": "4f2b91e6-5858-4fa5-b6f1-82c246035fcf",

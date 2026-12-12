@@ -12,6 +12,7 @@ import {
 } from "./server/config"
 import { withAgentEntry } from "./server/agent-entry"
 import { withAgentOauth } from "./server/agent-oauth/mount"
+import { assertAuthStartable } from "./server/start-checks"
 import { BodyTooLarge, bodyExceeded, limitBody } from "./server/body-limit"
 import { serverHash } from "./server/runtime"
 // Server Function потрапляє в маніфест збірки лише через граф модулів. Явний
@@ -25,6 +26,8 @@ import "./server/data-fn"
 appOrigin()
 authSecret()
 agentOauthKeys()
+// Способи входу (Р-D5-1, Р-D5-2)
+assertAuthStartable()
 // Форма й пара ключів (`x` до `d`) перевіряються синхронно, як решта конфігу
 signalsConfig()
 

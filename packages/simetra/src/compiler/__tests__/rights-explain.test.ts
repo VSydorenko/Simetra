@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { compile, type CompiledModel } from "simetra/compiler"
 import { PLATFORM_ROLES, PROVIDER_API_ROLES } from "simetra/model"
+import { scopeSetSelect } from "../access-units"
 import { compareStrings } from "../diagnostics"
 import { buildExplainUnits } from "../rights/explain-units"
 import { RIGHTS_FUNCTIONS } from "../rights/functions"
@@ -10,6 +11,7 @@ import { withoutLocations, type SqlUnit } from "../sql/units"
 import {
   BULLETIN_TABLE,
   HOURS_TABLES,
+  LANGUAGES_TABLE,
   ORG_KIND_ID,
   PROJECT_FILE,
   REGION_DIMENSION_ID,
@@ -17,6 +19,7 @@ import {
   adoptedSourcesDomain,
   compiledPolicyDomain,
   globalConstant,
+  languagesLayer,
   policyDomain,
   regionDimension,
   snapshotSourcesDomain,
@@ -209,12 +212,46 @@ function constant(node: unknown): string | null {
  * дійсний користувач, як `current_user_id()` у політиці.
  */
 function validUser(model: CompiledModel): unknown {
+  return exprTree(validUserSql(model))
+}
+
+function validUserSql(model: CompiledModel): string {
   const users = model.contracts.users!
   const key = users.keyColumn
-  return exprTree(
-    `(SELECT u.${key} FROM public.${users.table.name} u WHERE u.${key} = ${P("p_user")} AND NOT u.${users.invalidColumn}) IS NOT NULL`
-  )
+  return `(SELECT u.${key} FROM public.${users.table.name} u WHERE u.${key} = ${P("p_user")} AND NOT u.${users.invalidColumn}) IS NOT NULL`
 }
+
+/**
+ * Пояснення над контрактами доступу, де `Task` має умову публікації:
+ * контракт зібрано вручну: `Task` у фікстурі — Document, а Document не може
+ * мати умовну форму (`rights.public-read-published-kind`); генератор той самий.
+ */
+function withPublishedTask(domain: CompiledModel): CompiledModel {
+  const units = buildExplainUnits(
+    {
+      ...domain.contracts,
+      scopeSetFunctions: [],
+      // policyDomain має вид `org`, тож читач закріплення є, як у компіляції.
+      pinReader: true,
+      access: domain.contracts.access.map((a) =>
+        a.table.name === "task"
+          ? { ...a, published: { column: "published", mark: "deletion_mark" } }
+          : a
+      ),
+      kindLabels: new Map(
+        domain.contracts.rights.map((c) => [c.objectId, c.kindLabel])
+      ),
+    },
+    domain.physical,
+    domain.project.database.provider,
+    domain.project.name,
+    parse
+  )
+  return { ...domain, sqlUnits: units }
+}
+
+const PUBLISHED_ROW = "r.published AND NOT r.deletion_mark"
+const TASK_MEMBER = `EXISTS (SELECT 1 FROM simetra.rights_scopes_of(${P("p_user")}) s WHERE s.scope_kind_id = '${ORG_KIND_ID}'::uuid AND s.scope = r.org_id)`
 
 /** Рядки пояснення гілки — гілки підзапиту `CROSS JOIN LATERAL (…) e`. */
 function rowsOf(branch: Select): Row[] {
@@ -319,9 +356,10 @@ const member = (set: string, column: string) =>
  * Гейт аналізу запиту (вид, скоуп): пара `administerRights` на кожному
  * довіднику призначень домену — глобальному й `org`.
  */
+// Глобальна рука — лише без закріплення (Р-F1-7): фікстура має вид `org`.
 const gate = (kind: string, scope: string) =>
   [
-    `(EXISTS (SELECT 1 FROM simetra.rights_mine('administerRights', 'global_role_assignments') g WHERE g.action = 'administerRights' AND g.object = 'global_role_assignments' AND ${kind} = '${ZERO}'::uuid AND ${scope} = '${ZERO}'::uuid AND g.level = 'global')`,
+    `(EXISTS (SELECT 1 FROM simetra.rights_mine('administerRights', 'global_role_assignments') g WHERE g.action = 'administerRights' AND g.object = 'global_role_assignments' AND ${kind} = '${ZERO}'::uuid AND ${scope} = '${ZERO}'::uuid AND (SELECT simetra.current_pin()) IS NULL AND g.level = 'global')`,
     `EXISTS (SELECT 1 FROM simetra.rights_mine('administerRights', 'org_role_assignments') g WHERE g.action = 'administerRights' AND g.object = 'org_role_assignments' AND ${kind} = '${ORG_KIND_ID}'::uuid AND g.level = 'scope' AND g.level_id = '${ORG_KIND_ID}'::uuid AND g.scope = ${scope}))`,
   ].join(" OR ")
 
@@ -395,6 +433,7 @@ describe("rights_explain", () => {
       {
         ...domain.contracts,
         scopeSetFunctions: [],
+        pinReader: true,
         rights: domain.contracts.rights.filter((c) => c !== bulletin),
         access: domain.contracts.access.map((a) =>
           a.objectId === bulletin.objectId ? { ...a, rights: undefined } : a
@@ -442,10 +481,18 @@ describe("rights_explain", () => {
     // спека прав §5.1: та сама побудова рядків, але для `current_user_id()` і його
     // прав (`caller_granted`) — RESTRICTIVE через AND, PERMISSIVE через OR.
     const branch = branchOf(model, "task")!
+    const scope = model.contracts.access.find(
+      (a) => a.table.name === "task"
+    )!.scope!
     const caller = rowsOf(branch).map((r) => ({
       ...r,
       hasRight: asCaller(r.hasRight, model),
-      carrierMatch: asCaller(r.carrierMatch, model),
+      // Межа тенанта викликача — запит межі RLS (`scopeSetSelect`), а не
+      // варіант `_of` з поточним користувачем: пояснення й RLS судять одну межу.
+      carrierMatch:
+        r.policy === "task_scope_read"
+          ? exprTree(member(`(${scopeSetSelect(scope)})`, scope.carrier))
+          : asCaller(r.carrierMatch, model),
     }))
     // `WHERE` складає кон'юнкти через AND, тож межі викликача — окремі
     // кон'юнкти після членства `p_user`, далі OR предикатів.
@@ -624,16 +671,55 @@ describe("rights_explain", () => {
     )
   })
 
+  it("the container row: read_as_container is not a grant, p_user's match is the live _of variant", () => {
+    // Спека прав контейнера §1: ім'я рядка — ім'я політики; збіг `p_user` —
+    // живий варіант `_of`, викликача — функція фактів, як у RLS.
+    const held = `EXISTS (SELECT 1 FROM simetra.rights_container_held('project') h WHERE h.container = r.id)`
+    const heldOf = `EXISTS (SELECT 1 FROM simetra.rights_container_held_of(${P("p_user")}, 'project') h WHERE h.container = r.id)`
+    expect(
+      rowNamed(rowsOf(branchOf(model, "project")!), "project_read_as_container")
+    ).toEqual({
+      policy: "project_read_as_container",
+      kind: "permissive",
+      extent: null,
+      hasRight: TRUE,
+      carrierMatch: exprTree(heldOf),
+      roles: NO_ROLES,
+    })
+    // Видимість викликачу — той самий збіг без `CASE`.
+    expect(conjuncts(branchOf(model, "project")!.whereClause).at(-1)).toEqual(
+      expect.objectContaining({
+        BoolExpr: expect.objectContaining({
+          args: expect.arrayContaining([
+            {
+              BoolExpr: {
+                boolop: "AND_EXPR",
+                args: [TRUE, exprTree(held)],
+              },
+            },
+          ]),
+        }),
+      })
+    )
+  })
+
   it("a verbatim scope set function is known only for the current user", async () => {
+    // Р-F1-3: для себе — закрита обгортка межі RLS, а не функція проєкту
+    // напряму: та несе закріплення, функція проєкту — ні.
     const adopted = compiled(await compile(adoptedSourcesDomain()))
-    const set = adopted.contracts.access.find((a) => a.table.name === "task")!
-      .scope!.setFunction
+    const scope = adopted.contracts.access.find(
+      (a) => a.table.name === "task"
+    )!.scope!
+    // Для себе — межа RLS поточного користувача (`scopeSetSelect`): закрита
+    // обгортка й умова рівня факту службового актора (спека М9 §5.2).
+    expect(scope.scopeKindId).toBe(ORG_KIND_ID)
+    const set = `(SELECT s.scope FROM simetra.rights_scope_set('${ORG_KIND_ID}'::uuid) AS s(scope) WHERE simetra.rights_service_scope('${ORG_KIND_ID}'::uuid, s.scope))`
     expect(
       rowNamed(rowsOf(branchOf(adopted, "task")!), "task_scope_read")
         .carrierMatch
     ).toEqual(
       exprTree(
-        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${member(`${set.schema}.${set.name}()`, "org_id")} ELSE NULL END`
+        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${member(set, "org_id")} ELSE NULL END`
       )
     )
   })
@@ -668,6 +754,113 @@ describe("rights_explain", () => {
     expect(where[4]).toEqual(
       exprTree("(TRUE AND (SELECT simetra.current_user_id()) IS NOT NULL)")
     )
+  })
+
+  // Р-D1-6: рядок `public_read` — будівник для `p_user`, `scope_read` — лівий
+  // диз'юнкт умов рядка OR межа, рядки прав — як без `publicRead`.
+  describe("a conditional public read object", () => {
+    const boundary = member(
+      `simetra.rights_scope_set_of(${P("p_user")}, '${ORG_KIND_ID}'::uuid)`,
+      "org_id"
+    )
+    const readRows = () =>
+      rowsOf(branchOf(model, "task")!).filter((r) =>
+        r.policy.startsWith("task_read_")
+      )
+
+    it("anon: the rows, and outside the row's scope only the public_read row of a published row", async () => {
+      const open = compiled(
+        await compile(policyDomain({ [TASK_FILE]: { publicRead: "anon" } }))
+      )
+      const branch = branchOf(withPublishedTask(open), "task")!
+      expect(readRows().length).toBeGreaterThan(0)
+      expect(rowsOf(branch)).toEqual([
+        {
+          policy: "task_scope_read",
+          kind: "restrictive",
+          extent: null,
+          hasRight: TRUE,
+          carrierMatch: exprTree(`(${PUBLISHED_ROW}) OR ${boundary}`),
+          roles: NO_ROLES,
+        },
+        {
+          policy: "task_public_read",
+          kind: "permissive",
+          extent: null,
+          hasRight: TRUE,
+          carrierMatch: exprTree(PUBLISHED_ROW),
+          roles: NO_ROLES,
+        },
+        ...readRows(),
+      ])
+      expect(conjuncts(branch.whereClause)[3]).toEqual(
+        exprTree(
+          `(${TASK_MEMBER} OR (${PUBLISHED_ROW} AND e.policy = 'task_public_read'))`
+        )
+      )
+    })
+
+    it("authenticated with current_user_id(): validUser of p_user, and p_user always in the row's scope", async () => {
+      const open = compiled(
+        await compile(
+          policyDomain({ [TASK_FILE]: { publicRead: "authenticated" } })
+        )
+      )
+      const branch = branchOf(withPublishedTask(open), "task")!
+      const rows = rowsOf(branch)
+      // Лівий диз'юнкт межі — без `validUser`, як у політиці.
+      expect(rowNamed(rows, "task_scope_read").carrierMatch).toEqual(
+        exprTree(`(${PUBLISHED_ROW}) OR ${boundary}`)
+      )
+      expect(rowNamed(rows, "task_public_read").carrierMatch).toEqual(
+        exprTree(`${PUBLISHED_ROW} AND ${validUserSql(open)}`)
+      )
+      expect(rows.slice(2)).toEqual(readRows())
+      expect(conjuncts(branch.whereClause)[3]).toEqual(exprTree(TASK_MEMBER))
+    })
+  })
+
+  it("a languages catalog explains its published read next to the rights rows (Р-B2-5)", async () => {
+    // Пояснення ≡ RLS викликача (спека прав §5.1): політика
+    // `<t>_published_read` діє на роль запиту користувача, тож і її рядок є.
+    const languages = compiled(await compile(policyDomain(languagesLayer())))
+    const branch = branchOf(languages, LANGUAGES_TABLE)!
+    const rows = rowsOf(branch)
+    expect(rowNamed(rows, `${LANGUAGES_TABLE}_published_read`)).toEqual({
+      policy: `${LANGUAGES_TABLE}_published_read`,
+      kind: "permissive",
+      extent: null,
+      hasRight: TRUE,
+      carrierMatch: exprTree("r.state = 'published'"),
+      roles: NO_ROLES,
+    })
+    expect(explained(rows)).toEqual(selectPolicies(languages, LANGUAGES_TABLE))
+    // Без контракту прав рядки «Мов» відкриває лише ця політика — гілка
+    // лишається з одним її рядком, як у `publicRead`.
+    const own = languages.contracts.rights.find(
+      (c) => c.kindLabel === LANGUAGES_TABLE
+    )!
+    const units = buildExplainUnits(
+      {
+        ...languages.contracts,
+        scopeSetFunctions: [],
+        pinReader: true,
+        rights: languages.contracts.rights.filter((c) => c !== own),
+        access: languages.contracts.access.map((a) =>
+          a.objectId === own.objectId ? { ...a, rights: undefined } : a
+        ),
+        kindLabels: new Map(
+          languages.contracts.rights.map((c) => [c.objectId, c.kindLabel])
+        ),
+      },
+      languages.physical,
+      "supabase",
+      languages.project.name,
+      parse
+    )
+    expect(
+      rowsOf(branchOf({ ...languages, sqlUnits: units }, LANGUAGES_TABLE)!)
+    ).toEqual([rowNamed(rows, `${LANGUAGES_TABLE}_published_read`)])
   })
 
   it("registers and constants have no branch", async () => {
@@ -711,19 +904,17 @@ describe("rights_explain with an actor snapshot", () => {
         "SELECT m.level, m.scope, m.container, m.object, m.action, m.extent, m.dimension_id, NULL::uuid AS role_id, NULL::uuid AS custom_role FROM simetra.rights_mine() m"
       )
     )
-    // Межа тенанта викликача — множина межі RLS (`rights_scope_set` для
-    // дослівної функції виду); для `p_user` дослівна функція відома лише
-    // поточному користувачу, як і була.
+    // Межа тенанта викликача — запит межі RLS: `rights_scope_set` для
+    // дослівної функції виду (Р-F1-3) і службовому актору лише скоупи його
+    // факту (`rights_service_scope`, спека М9 §5.2); для `p_user` дослівна
+    // функція відома лише поточному користувачу — та сама межа.
     const branch = branchOf(model, "task")!
+    const set = `(SELECT s.scope FROM simetra.rights_scope_set('${ORG_KIND_ID}'::uuid) AS s(scope) WHERE simetra.rights_service_scope('${ORG_KIND_ID}'::uuid, s.scope))`
     const boundary = conjuncts(branch.whereClause)[4]
-    expect(boundary).toEqual(
-      exprTree(
-        `EXISTS (SELECT 1 FROM simetra.rights_scope_set('${ORG_KIND_ID}'::uuid) AS v(value) WHERE v.value = r.org_id)`
-      )
-    )
+    expect(boundary).toEqual(exprTree(member(set, "org_id")))
     expect(rowNamed(rowsOf(branch), "task_scope_read").carrierMatch).toEqual(
       exprTree(
-        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${member("public.org_ids()", "org_id")} ELSE NULL END`
+        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${member(set, "org_id")} ELSE NULL END`
       )
     )
     // Жодного варіанта `_of` у перевірці викликача.

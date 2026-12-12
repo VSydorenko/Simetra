@@ -5,7 +5,7 @@ import { metadataKindSchema } from "../schemas/metadata-kind"
 import { metadataRefSchema } from "../schemas/metadata-ref"
 import { storageSchema } from "../schemas/storage"
 import { DATABASE_PROVIDERS } from "../schemas/project"
-import { LOGICAL_TYPES } from "../schemas/value-type"
+import { EMPTY_VALUES, LOGICAL_TYPES } from "../schemas/value-type"
 
 /**
  * Base types a bound parameter is cast to. Без `character`: `$n::character`
@@ -97,6 +97,21 @@ export const catalogEntryAttributeSchema = z.strictObject({
    * UTF-8 bytes of its JSON wire form; Text, Json, Bytes and arrays only.
    */
   maxBytes: z.int().positive().optional(),
+  /**
+   * Початкове значення з метаданих для форми створення: скаляр чи `empty`.
+   * Заповнення `fill` (`now`, `today`, `newUuid`) тут немає: його рахує база
+   * на вставці, клієнт не підміняє її годинник.
+   */
+  defaultValue: z
+    .union([
+      z.string(),
+      z.number(),
+      z.boolean(),
+      z.strictObject({
+        empty: z.literal(EMPTY_VALUES),
+      }),
+    ])
+    .optional(),
 })
 
 /** A runtime attribute: the shared part plus the database types of T3. */
@@ -107,6 +122,11 @@ export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
    */
   title: localizedStringSchema.optional(),
   description: localizedStringSchema.optional(),
+  /**
+   * Реквізит документа, обов'язковий при проведенні (шапка чи рядок ТЧ):
+   * чернетка може його не мати. Лише в рантаймі, як `title`.
+   */
+  requiredOnPost: z.literal(true).optional(),
   /** Лише для `type` і декодування; у SQL не йде. */
   pgType: z.string(),
   castType: castTypeSchema,
@@ -181,6 +201,53 @@ export const runtimeSectionSchema = catalogEntrySectionSchema
 export const runtimeOperationTargetSchema = z.strictObject({
   function: qualifiedNameSchema,
   context: z.string(),
+})
+
+/**
+ * `post` документа (спека документа §5.4, §5.5): імена відкладених FK реєстратора
+ * (T3 мапить `23503` з таким іменем у `reopen-without-post`) і регістри з
+ * читанням для контролю. Обидва переліки йдуть у `kernelHash` разом з рештою
+ * `operations`: перейменування чи нова функція — інший контракт ядра.
+ */
+export const runtimePostTargetSchema = runtimeOperationTargetSchema.extend({
+  recorderForeignKeys: z.array(
+    z.strictObject({
+      registerId: z.guid(),
+      table: qualifiedNameSchema,
+      name: z.string(),
+    })
+  ),
+  /** Регістри рухів документа із записом у `registers`: `<doc>_<reg>_balance_check`. */
+  registers: z.array(
+    z.strictObject({
+      register: z.guid(),
+      balanceCheck: qualifiedNameSchema,
+    })
+  ),
+})
+
+/**
+ * Запис регістра серверного каталогу — частина К3 (спека документа §5.5):
+ * читання залишку для контролю. `virtualTables[]` несе віртуальну таблицю
+ * `balance`: `columns` — колонки результату тими самими описами, що й реквізити
+ * об'єктів каталогу (логічне ім'я, колонка, тип моделі, перерахування, ціль
+ * посилання), тож рядок декодує той самий декодер, що й рядок читання; `key` —
+ * фізичні колонки ключа. Решту полів додає К5b адитивно.
+ */
+export const runtimeRegisterSchema = z.strictObject({
+  id: z.guid(),
+  kind: metadataKindSchema,
+  name: z.string(),
+  // Розкладка спеки «Регістри» §5.3: К5b додає до запису решту полів і інші
+  // віртуальні таблиці, не зсуваючи поля К3.
+  virtualTables: z.array(
+    z.strictObject({
+      kind: z.literal("balance"),
+      function: qualifiedNameSchema,
+      columns: z.array(runtimeAttributeSchema),
+      key: z.array(z.string()),
+    })
+  ),
 })
 
 /**
@@ -290,6 +357,13 @@ export const catalogEntrySchema = z.strictObject({
    */
   creatorMembership: z.guid().optional(),
   /**
+   * The object is a scope kind root created by its own create core (P4 spec
+   * §6.13): its `create` takes no client id — T3 generates it. Equals the
+   * presence of `operations.create.root`; a root the platform provisions
+   * (Users) has none.
+   */
+  rootCreate: z.literal(true).optional(),
+  /**
    * The kernel contract hash (P4-B spec Рд12): SHA-256 of the canonical form
    * of the entry's operations.
    */
@@ -302,9 +376,16 @@ export const catalogEntrySchema = z.strictObject({
   /**
    * Роль, якій відкрито всі рядки на читання (`access.publicRead`, те саме
    * джерело, що й факти сигналу): `anon` — гостю й користувачу,
-   * `authenticated` — лише користувачу (P4-B spec §3, Р6).
+   * `authenticated` — лише користувачу (P4-B spec §3).
    */
   publicRead: z.enum(["anon", "authenticated"]).optional(),
+  /**
+   * Роль умовного `publicRead`: відкрито лише рядки з `published = true`
+   * (Р-D1-12). Поле поруч із `publicRead`, а не замість: клієнт, що читає
+   * `publicRead`, не бачить умовного об'єкта відкритим; поле лише для
+   * сервера, у клієнтський каталог воно не потрапляє.
+   */
+  publicReadPublished: z.enum(["anon", "authenticated"]).optional(),
   /**
    * Сховище файлів довідника (`Catalog.storage`): клієнт і маршрут бачать
    * межу розміру й дозволені типи без звернення до метаданих.
@@ -336,6 +417,12 @@ export const runtimeObjectSchema = catalogEntrySchema
      * скоупом примушує платформа (`creatorMember`, спека П4 §6.13).
      */
     membership: z.strictObject({ userColumn: z.string() }).optional(),
+    /**
+     * Реквізит-номер об'єкта з нумерацією. Лише рантайм-частина (T3 перевіряє
+     * префікс за його типом і довжиною): виводить компілятор з реєстру видів і
+     * ефективного нумератора, а клієнтського каталогу поля не має.
+     */
+    numbering: z.strictObject({ attribute: z.string() }).optional(),
     title: localizedStringSchema.optional(),
     description: localizedStringSchema.optional(),
     attributes: z.array(runtimeAttributeSchema),
@@ -345,17 +432,55 @@ export const runtimeObjectSchema = catalogEntrySchema
         create: runtimeOperationTargetSchema
           .extend({ root: runtimeRootCreateSchema.optional() })
           .optional(),
-        update: runtimeOperationTargetSchema.optional(),
+        // `lock` — ядро фази замка документа (спека документа §5.4).
+        update: runtimeOperationTargetSchema
+          .extend({ lock: runtimeOperationTargetSchema.optional() })
+          .optional(),
+        // Лише в документа з рухами (`post`/`unpost` разом).
+        post: runtimePostTargetSchema.optional(),
+        // `reopen` — ядро повторного відкриття проведеного документа.
+        unpost: runtimeOperationTargetSchema
+          .extend({ reopen: runtimeOperationTargetSchema.optional() })
+          .optional(),
         markDeletion: runtimeOperationTargetSchema.optional(),
         delete: runtimeOperationTargetSchema.optional(),
+        // Лише в об'єкта з умовним `publicRead` (Р-D1-11).
+        publish: runtimeOperationTargetSchema.optional(),
+        unpublish: runtimeOperationTargetSchema.optional(),
+        // Лише на довіднику членства виду із запрошеннями (спека запрошень §8).
+        issueInvitation: runtimeOperationTargetSchema.optional(),
+        // На довіднику членства виду без прийнятих джерел і на «Користувачах»
+        // за глобального рівня призначень, лише з `principals` (спека
+        // принципалів §5.2).
+        provisionPrincipal: runtimeOperationTargetSchema.optional(),
       })
       .optional(),
     constraints: z.array(runtimeConstraintSchema),
   })
   .superRefine((object, ctx) => {
+    if (
+      object.numbering !== undefined &&
+      !object.attributes.some((a) => a.name === object.numbering?.attribute)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["numbering", "attribute"],
+        message: "numbering.attribute is not an attribute of the object",
+      })
+    }
     // Спільна частина несе довідник членства без `operations` (клієнтський
     // каталог), тож обидва факти мусять збігатися, інакше клієнт мапив би
     // `creatorMember` не тим довідником, що його перевіряє ядро.
+    if (
+      (object.rootCreate === true) !==
+      (object.operations?.create?.root !== undefined)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["rootCreate"],
+        message: "rootCreate differs from operations.create.root",
+      })
+    }
     if (
       object.creatorMembership !== object.operations?.create?.root?.membership
     ) {
@@ -381,21 +506,100 @@ export const catalogAdoptedFactsSchema = z.strictObject({
   assignments: z.literal(true).optional(),
 })
 
+/**
+ * Рівень ролі в каталозі: `global`, `everyUser`, вид скоупу чи контейнер
+ * (спека «Споживач поза монорепо» §5.4); вид і контейнер — за id.
+ */
+export const catalogRoleLevelSchema = z.union([
+  z.literal("global"),
+  z.literal("everyUser"),
+  z.strictObject({ scopeKind: z.string() }),
+  z.strictObject({ container: z.string() }),
+])
+
+/** Роль у спільній частині каталогу: клієнт показує `title` чи `name`. */
+export const catalogRoleSchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  title: localizedStringSchema.optional(),
+  level: catalogRoleLevelSchema,
+  order: z.number().int().nonnegative().optional(),
+  assignable: z.boolean(),
+  fullAccess: z.boolean(),
+})
+
+/** Набір прав у спільній частині каталогу. */
+export const catalogRightsSetSchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  title: localizedStringSchema.optional(),
+})
+
 /** The runtime catalog: a projection of the compiled model (P4 spec §6.3). */
 export const runtimeCatalogSchema = z
   .strictObject({
     format: z.literal(1),
+    /** Версія платформи, що зібрала каталог: суддя сумісності бачить нею оновлення. */
+    platformVersion: z.string(),
     snapshotHash: z.string(),
     provider: z.enum(DATABASE_PROVIDERS),
     /** Проєкт має функції прав: клієнт шле `rights` і підписується на сигнали. */
     rightsSnapshot: z.literal(true).optional(),
+    /** Проєкт дозволяє самореєстрацію: host відмовляє старту `open` без нього. */
+    selfSignUp: z.literal(true).optional(),
+    /** Є вид скоупу із запрошеннями: T3 дозволяє `acceptInvitation` і `workspaces`. */
+    invitations: z.literal(true).optional(),
     adoptedFacts: catalogAdoptedFactsSchema.optional(),
+    /** Немає в проєкті без ролей; порядок — за `order`, далі за `name`. */
+    roles: z.array(catalogRoleSchema).optional(),
+    rightsSets: z.array(catalogRightsSetSchema).optional(),
+    /** Серверний розділ: регістри для читання залишку (частина К3). */
+    registers: z.array(runtimeRegisterSchema).optional(),
     objects: z.array(runtimeObjectSchema),
   })
   .superRefine((catalog, ctx) => {
     // Довідник членства кореня — об'єкт цього каталогу з фактами членства:
     // інакше T3 не мав би, за чим перевірити `creatorMember`.
     catalog.objects.forEach((object, index) => {
+      // Посилання документа на регістр — лише на запис розділу `registers`.
+      object.operations?.post?.registers.forEach((r, i) => {
+        if (catalog.registers?.some((x) => x.id === r.register) !== true) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["objects", index, "operations", "post", "registers", i],
+            message: "register is not an entry of the registers section",
+          })
+        }
+      })
+      // Видача — лише на довіднику членства й лише з прапорцем каталогу: без
+      // нього T3 не дозволяв би прийняття, а видані секрети лишалися б
+      // нічийними.
+      if (
+        object.operations?.issueInvitation !== undefined &&
+        (object.membership === undefined || catalog.invitations !== true)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["objects", index, "operations", "issueInvitation"],
+          message:
+            "issueInvitation needs a membership catalog and the invitations flag",
+        })
+      }
+      // Провізія — на довіднику членства чи на «Користувачах». Каталог не
+      // позначає «Користувачів», тож T0 відсікає лише скоупований об'єкт без
+      // членства; решту факту дає компілятор.
+      if (
+        object.operations?.provisionPrincipal !== undefined &&
+        object.membership === undefined &&
+        object.scopeColumn !== undefined
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["objects", index, "operations", "provisionPrincipal"],
+          message:
+            "provisionPrincipal needs a membership catalog or the Users catalog",
+        })
+      }
       const membership = object.operations?.create?.root?.membership
       if (membership === undefined) return
       const target = catalog.objects.find((o) => o.id === membership)
@@ -431,8 +635,11 @@ export type RuntimeSection = z.infer<typeof runtimeSectionSchema>
 export type RuntimeOperationTarget = z.infer<
   typeof runtimeOperationTargetSchema
 >
+export type RuntimeRegister = z.infer<typeof runtimeRegisterSchema>
 export type RuntimeRootCreate = z.infer<typeof runtimeRootCreateSchema>
 export type RuntimeObject = z.infer<typeof runtimeObjectSchema>
+export type CatalogRole = z.infer<typeof catalogRoleSchema>
+export type CatalogRightsSet = z.infer<typeof catalogRightsSetSchema>
 export type RuntimeCatalog = z.infer<typeof runtimeCatalogSchema>
 export type CatalogRightsCarrier = z.infer<typeof catalogRightsCarrierSchema>
 export type CatalogRightsSubject = z.infer<typeof catalogRightsSubjectSchema>

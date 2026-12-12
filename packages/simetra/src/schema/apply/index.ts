@@ -32,7 +32,7 @@ export {
 } from "./state"
 export { readServerFacts, type ServerFacts } from "./server"
 export { checkOwnerAttributes, ownerRefusal } from "./owner-gate"
-export { PLATFORM_VERSION } from "./version"
+export { DEVELOPMENT_DATABASE_SQL } from "./development-database"
 export { tableKey } from "./table-key"
 export {
   coversMode,
@@ -149,11 +149,11 @@ export {
   FUNCTION_SCOPE_SQL,
   newFunctionErrors,
   planFunctionChecks,
-  plpgsqlCheckInstalled,
   PLPGSQL_CHECK_MODES,
   PlpgsqlCheckUnavailable,
   readBlindFunctions,
   readPlpgsqlCheckMode,
+  readPlpgsqlCheckPresence,
   readPlpgsqlErrors,
   readValidatorErrors,
   UNAPPLIED_FUNCTION_SETTINGS,
@@ -161,6 +161,7 @@ export {
   type CheckResult,
   type FunctionError,
   type PlpgsqlCheckMode,
+  type PlpgsqlCheckPresence,
 } from "./function-checks"
 export {
   APPLY_ADVISORY_LOCK,
@@ -177,7 +178,9 @@ export {
 export {
   ENGINE_SESSION_TIMEOUTS,
   ensurePostgresCluster,
+  identityGrantSql,
   postgresClusterSet,
+  type PostgresClusterOptions,
   type PostgresClusterOutcome,
   type PostgresClusterResult,
   type PostgresClusterSet,
@@ -230,6 +233,7 @@ export {
   checkPermissions,
   classifySteps,
   comparePermissionItems,
+  conditionalToPlain,
   DRIFT_PERMISSION,
   foreignChanges,
   intentStep,
@@ -285,6 +289,22 @@ export {
   type CreatedByPlan,
   type PendingCarrierCopies,
 } from "./carrier-backfill"
+export {
+  predefinedSeedSql,
+  predefinedSeedSteps,
+  readSeedTargetRows,
+  seedVerdict,
+  type SeedTargetRows,
+  type SeedVerdict,
+} from "./predefined-seed"
+export {
+  appliedNumbering,
+  legacyNumberingDrops,
+  numberingBackfillRefusals,
+  numberingSteps,
+  type AppliedNumbering,
+  type NumberingPlan,
+} from "./numbering-steps"
 export type { RightsOrphans } from "./rights-sources"
 export {
   PROVIDER_ASSUMED_SCHEMAS,
@@ -300,7 +320,6 @@ export {
   hasIdentityTriggers,
   identityTableRefusal,
   identityTriggerLocks,
-  numberingNotGenerated,
   providerTriggerConflicts,
   providerTriggerKey,
   type IdentityTableFacts,
@@ -309,13 +328,13 @@ export {
   type PlanOutcome,
 } from "./plan"
 export {
-  checkPlatformRoles,
+  checkRoles,
   ensurePlatformRoles,
   platformRoleGate,
   platformRoleSet,
   platformRoleRefusals,
   readPlatformRoles,
-  requiredPlatformRoles,
+  requiredRoles,
   type PlatformLoginRole,
   type PlatformRoleOutcome,
   type PlatformRoleRow,

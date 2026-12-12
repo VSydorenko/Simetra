@@ -5,11 +5,16 @@ import {
   attribute,
   catalog,
   document,
-  metaFiles,
+  metaFiles as plainMetaFiles,
+  withMovements,
   organization,
   scopedProject,
   uuid,
 } from "./helpers"
+
+/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+const metaFiles = (entries: Record<string, unknown>) =>
+  plainMetaFiles(withMovements(entries))
 
 const PROJECT = "project.meta.json"
 const ORG = "catalogs/Organization/Organization.meta.json"
@@ -90,6 +95,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       table: "counterparty",
       expected: [
         "(org_id, a, id)",
+        "(org_id, code, id)",
         "(org_id, description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -105,6 +111,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       table: "currency",
       expected: [
         "(a, id)",
+        "(code, id)",
         "(description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -115,6 +122,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       table: "organization",
       expected: [
         "(a, id)",
+        "(code, id)",
         "(description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -137,6 +145,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       table: "contract",
       expected: [
         "(org_id, r_id, id)",
+        "(org_id, code, id)",
         "(org_id, description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -158,6 +167,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       table: "contract",
       expected: [
         "(org_id, r_id)",
+        "(org_id, code, id)",
         "(org_id, description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -173,6 +183,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       table: "counterparty",
       expected: [
         "(org_id, parent_id)",
+        "(org_id, code, id)",
         "(org_id, description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -200,6 +211,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       },
       table: "counterparty",
       expected: [
+        "(org_id, code, id)",
         "(org_id, description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -223,6 +235,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       expected: [
         "(org_id, a, id)",
         "unique (org_id, lower(a))",
+        "(org_id, code, id)",
         "(org_id, description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -242,6 +255,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       table: "counterparty",
       expected: [
         "(org_id, a, b DESC, id)",
+        "(org_id, code, id)",
         "(org_id, description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -258,6 +272,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       table: "currency",
       expected: [
         "(owner_id)",
+        "(code, id)",
         "(description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -278,6 +293,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       table: "currency",
       expected: [
         "(owner_type, owner_id)",
+        "(code, id)",
         "(description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -295,6 +311,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       expected: [
         "(created_by_id)",
         "(updated_by_id)",
+        "(code, id)",
         "(description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -321,6 +338,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       table: "currency",
       expected: [
         "(subject_type, subject_id, id)",
+        "(code, id)",
         "(description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -343,10 +361,11 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       expected: ["(org_id, parent_id)", "(org_id, qty, line_number DESC, id)"],
     },
     {
-      name: "standard code with the numbering UNIQUE: no search index of its own (only the description index)",
+      name: "standard code of a scoped catalog: search index with the key (its uniqueness is in the number registry)",
       entries: { [CP]: catalog("Counterparty", { scope: "org" }) },
       table: "counterparty",
       expected: [
+        "(org_id, code, id)",
         "(org_id, description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -363,6 +382,7 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       table: "counterparty",
       expected: [
         "(org_id, a, id)",
+        "(org_id, code, id)",
         "(org_id, description, id)",
         "(description_search text_pattern_ops)",
       ],
@@ -374,17 +394,18 @@ describe("stage 3: list-order search indexes end with the row key", () => {
       },
       table: "counterparty",
       expected: [
+        "(org_id, code, id)",
         "(org_id, description, id)",
         "(description_search text_pattern_ops)",
       ],
     },
     {
-      name: "descriptionLength 0: no description column, no index",
+      name: "descriptionLength 0: no description column, no description index",
       entries: {
         [CP]: catalog("Counterparty", { scope: "org", descriptionLength: 0 }),
       },
       table: "counterparty",
-      expected: [],
+      expected: ["(org_id, code, id)"],
     },
   ])("$name", async ({ entries, table, expected }) => {
     const physical = await physicalOf(entries)
@@ -433,12 +454,16 @@ describe("stage 3: list-order search indexes end with the row key", () => {
           "(org_id, item_id)",
           "(org_id, period)",
           "(org_id, warehouse_id, item_id, period, recorder_type, recorder_id)",
+          "(public.stock_simetra_key_code(org_id, warehouse_id, item_id), period, recorder_type, recorder_id)",
         ],
       },
       {
         name: "totals with an indexed dimension",
         table: "stock_totals",
-        expected: ["(org_id, item_id)"],
+        expected: [
+          "(org_id, item_id)",
+          "(public.stock_simetra_key_code(org_id, warehouse_id, item_id))",
+        ],
       },
     ])("$name", async ({ table, expected }) => {
       const physical = await physicalOf(stockEntries())

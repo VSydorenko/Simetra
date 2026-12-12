@@ -1,0 +1,7 @@
+{
+  "$schema": "../../../../../node_modules/simetra/schemas/numerators.schema.json",
+  "id": "473f0744-3690-40ed-b91a-903d9b01d973",
+  "kind": "Numerator",
+  "name": "ServiceNumbers",
+  "numberPeriodicity": "Year"
+}

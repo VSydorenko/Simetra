@@ -8,8 +8,10 @@ import {
   diffCatalogModels,
   PROVIDER_API_ROLES,
   quoteIdent,
+  type RuntimeCatalog,
 } from "simetra/model"
 import {
+  ENGINE_PREAMBLE_ALLOWED,
   PROVIDER_EXPECTED_BLIND_FUNCTIONS,
   PROVIDER_LOCKS,
   type DbConnection,
@@ -34,10 +36,12 @@ import {
   CheckNameTaken,
   FUNCTION_ERROR_LIMIT,
   FUNCTION_LIMIT,
+  FUNCTION_SCOPE_SQL,
   newFunctionErrors,
-  plpgsqlCheckInstalled,
+  PLPGSQL_CHECK,
   PlpgsqlCheckUnavailable,
   readBlindFunctions,
+  readPlpgsqlCheckPresence,
   readPlpgsqlErrors,
   readValidatorErrors,
   type CheckResult,
@@ -47,6 +51,7 @@ import {
   compareFingerprints,
   FINGERPRINT_VERSION,
   readFingerprint,
+  sessionHasOwnerPrivilegesSql,
   type CatalogFingerprint,
   type FingerprintSection,
 } from "./fingerprint"
@@ -187,6 +192,11 @@ interface ExecuteBase {
   allow: readonly string[]
   /** `canonicalSnapshot` моделі `toHash`: іде в marker і ledger. */
   snapshot: unknown
+  /**
+   * `buildRuntimeCatalog` моделі `toHash`: застосований каталог рантайму в
+   * marker (спека П4 §6.3), з яким судять каталоги хостів.
+   */
+  runtimeCatalog: RuntimeCatalog
   timeouts?: Partial<ApplyTimeouts>
   /** Пауза між спробами; тести підставляють свою. */
   sleep?: (ms: number) => Promise<void>
@@ -286,8 +296,10 @@ export const CLUSTER_ADVISORY_LOCK = "1397312837, 2"
 const ORIGIN_ORDER = [
   "intent",
   "engine",
+  "numbering",
   "carriers",
   "versions",
+  "seeds",
   "environment",
 ] as const
 
@@ -852,20 +864,27 @@ async function runAttempt(
       })
   }
 
-  // 4d. Режим `plpgsql_check` (спека промоції §7.2): план, що застав
-  // розширення встановленим, а його в базі вже немає, — ціль уже не та.
-  // Розширення на місці, але без прав ролі, — не звірка, а збій перевірки
+  // 4d. Режим `plpgsql_check` (спека промоції §7.2): план, що чекає
+  // розширення, а його немає ні в базі, ні серед доступних серверу, — відмова,
+  // що називає розширення: інакше сирий `CREATE EXTENSION` у фазі 7 чи звірка
+  // «ціль змінилася» не сказали б, що бракує пакета на сервері (копія
+  // репетиції часто живе на іншому сервері). План, що застав розширення
+  // встановленим, а його в базі вже немає, — ціль уже не та. Розширення на
+  // місці, але без прав ролі, — не звірка, а збій перевірки
   // (`apply.plpgsql-check-unavailable` у фазі 7). Перехід «тимчасове →
   // встановлене» допустимий. Копія доказу розширення цілі може не мати — там
-  // раннер бере його сам
-  if (
-    o.mode !== "proof" &&
-    plan.plpgsqlCheck === "installed" &&
-    !(await plpgsqlCheckInstalled(tx))
-  )
-    throw stop("refused", "apply.target-changed", {
-      sections: "plpgsqlCheck",
-    })
+  // раннер бере його сам або попереджає
+  if (o.mode !== "proof" && plan.plpgsqlCheck !== "unavailable") {
+    const presence = await readPlpgsqlCheckPresence(tx)
+    if (!presence.installed && !presence.available)
+      throw stop("refused", "apply.extension-unavailable", {
+        extension: PLPGSQL_CHECK,
+      })
+    if (plan.plpgsqlCheck === "installed" && !presence.installed)
+      throw stop("refused", "apply.target-changed", {
+        sections: "plpgsqlCheck",
+      })
+  }
 
   // 4e. Доказ, що база — саме та ціль, від якої план (спека
   // промоції §8): факти сервера й голова ledger. Відбиток не бачить ні
@@ -1030,6 +1049,17 @@ async function runAttempt(
     parse,
     (id) => phase("engine", id)
   )
+  // 11а′. Кроки нумерації (Р-К1-9) — після двигуна (таблиці й тригери вже є) і
+  // до копій носіїв, `versions` і засіву: ті оновлюють рядки, а `BEFORE`-тригер
+  // дав би порожньому номеру номер з ще не засіяного лічильника. Раннер
+  // копій: `row_security = off` — під `FORCE ROW LEVEL SECURITY` вибірка
+  // реєстру інакше мовчки пропустила б рядки, яких не пропускають політики,
+  // і реєстр мав би дірки, а унікальність — ні
+  const numbering = block("numbering")
+  if (numbering.length > 0) {
+    phase("numbering")
+    await runCarrierSteps(tx, numbering, parse, (id) => phase("numbering", id))
+  }
   // 11а. Кроки копій носіїв (спека промоції §7.2) — після двигуна: колонку-копію
   // створює він, а кроки даних промоції (фаза 10) йдуть ще до нього. Фаза —
   // лише для непорожнього блоку: план без копій лишає журнал фаз як був.
@@ -1048,12 +1078,34 @@ async function runAttempt(
     await tx.query(RAISE_SYNCHRONOUS_COMMIT_SQL)
     await runVersionSteps(tx, versions, parse, (id) => phase("versions", id))
   }
+  // 11в. Кроки засіву (Р-B2-7) — після DDL і блоку `versions`, тим самим
+  // раннером, що й копії: вставка мусить пройти тригери рядка (`origin`), а
+  // `row_security = off` під `FORCE ROW LEVEL SECURITY` не пропустить рядок
+  // мовчки. Фаза — лише для непорожнього блоку
+  const seeds = block("seeds")
+  if (seeds.length > 0) {
+    phase("seeds")
+    await runCarrierSteps(tx, seeds, parse, (id) => phase("seeds", id))
+  }
   // 12. Кроки середовища (спека промоції §7.2) — під налаштуваннями
   // транзакції
   phase("environment")
   await runSteps(tx, block("environment"), parse, (id) =>
     phase("environment", id)
   )
+
+  // 12a. Перевидання функцій (спека промоції §7.2, «Перевидання функцій»):
+  // тепла сесія пулу інакше лишається з планом plpgsql, скомпільованим до
+  // кроків. Після середовища — щоб кожна перевірка після кроків бачила вже
+  // перевидане; на верхньому рівні, без SAVEPOINT — у тій самій транзакції,
+  // що й зміна. Фаза — лише коли вона йде: план без кроків журнал не змінює
+  if (plan.steps.length > 0 && plan.scope.provider === "postgres") {
+    phase("reissue")
+    const skipped = await reissueFunctions(tx, plan.scope.schemas)
+    // Копія доказу попередження не дає: набір судиться на цілі при
+    // застосуванні, власники копії можуть бути іншими
+    if (o.mode !== "proof") warnings.push(...reissueSkippedWarning(skipped))
+  }
 
   // 13. Відкладені обмеження спрацьовують тут, а не при `COMMIT`: `ROLLBACK`
   // репетиції їх не запускає, і порушення лишилося б непоміченим. Стоїть до
@@ -1143,6 +1195,7 @@ async function runAttempt(
     fromHash: plan.fromHash,
     toHash: plan.toHash,
     snapshot: o.snapshot,
+    runtimeCatalog: o.runtimeCatalog,
     scope: plan.scope,
     catalog: plan.resultCatalog,
     engine: plan.engine,
@@ -1220,6 +1273,107 @@ async function runAttempt(
           },
         }),
   }
+}
+
+/**
+ * Налаштування фази 12a — допустимі пари преамбули двигуна, а не
+ * `plan.preamble`: двигун прибирає з преамбули `check_function_bodies`, коли
+ * план не чіпає функцій, а саме такий план — випадок перевидання; з увімкненою
+ * перевіркою валідатор мови впав би на тілі з некваліфікованими іменами під
+ * `search_path = pg_catalog`. Той самий шлях — і для друку тексту, і для
+ * його розбору: текст розбирається так, як надрукований.
+ */
+const REISSUE_SETTINGS: readonly EngineSetting[] = Object.entries(
+  ENGINE_PREAMBLE_ALLOWED
+).map(([name, value]) => ({ name, value }))
+
+/**
+ * Набір перевидання: функції `sql` і `plpgsql` схем межі плану без агрегатів
+ * (`pg_get_functiondef` їх не друкує) і без членів розширень — обсяг той
+ * самий, що в перевірки тіл (`FUNCTION_SCOPE_SQL`), звужений до межі. Інших
+ * мов не беремо: кеш планів сесії мають лише ці дві. `skip` — чому функцію
+ * не перевидати: `owner` — роль застосування без привілеїв власника (той
+ * самий предикат, що в гейта власника плану), `schema-create` — без `CREATE`
+ * на схему; обидві умови Postgres ставить `CREATE OR REPLACE`. Порядок
+ * детермінований — репетиція й робота йдуть однаково.
+ */
+const REISSUE_SET_SQL = `SELECT p.oid::pg_catalog.regprocedure::text AS name,
+       pg_catalog.pg_get_functiondef(p.oid) AS definition,
+       CASE
+         WHEN NOT ${sessionHasOwnerPrivilegesSql("p.proowner")} THEN 'owner'
+         WHEN NOT pg_catalog.has_schema_privilege(n.oid, 'CREATE')
+           THEN 'schema-create'
+       END AS skip
+  FROM pg_catalog.pg_proc p
+  JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+  JOIN pg_catalog.pg_language l ON l.oid = p.prolang
+ WHERE ${FUNCTION_SCOPE_SQL}
+   AND n.nspname = ANY($1::text[])
+   AND p.prokind <> 'a'
+   AND l.lanname IN ('sql', 'plpgsql')
+ ORDER BY n.nspname, p.oid::pg_catalog.regprocedure::text`
+
+/** Функція набору, яку роль застосування не може перевидати, і чому. */
+interface SkippedFunction {
+  name: string
+  skip: "owner" | "schema-create"
+}
+
+/**
+ * Фаза 12a: кожна функція набору, яку роль може замінити, — `CREATE OR
+ * REPLACE` її ж текстом окремим оператором. Збій, що не повторюється, —
+ * відмова з іменем функції, а не пропуск: інакше тепла сесія мовчки
+ * лишилася б зі старим планом. Решту набору повертає для попередження.
+ */
+async function reissueFunctions(
+  tx: ApplyTransaction,
+  schemas: readonly string[]
+): Promise<SkippedFunction[]> {
+  return withLocalSettings(tx, REISSUE_SETTINGS, async () => {
+    const functions = await tx.query<{
+      name: string
+      definition: string
+      skip: SkippedFunction["skip"] | null
+    }>(REISSUE_SET_SQL, [schemas])
+    const skipped: SkippedFunction[] = []
+    for (const f of functions) {
+      if (f.skip !== null) {
+        skipped.push({ name: f.name, skip: f.skip })
+        continue
+      }
+      try {
+        await tx.query(f.definition)
+      } catch (error) {
+        if (!(error instanceof ApplyDbError) || retryable(error)) throw error
+        throw stop("failed", "apply.function-reissue-failed", {
+          function: f.name,
+          sqlstate: error.sqlstate ?? "unknown",
+          error: error.message,
+        })
+      }
+    }
+    return skipped
+  })
+}
+
+/**
+ * Попередження про функції, яких фаза 12a не перевидала: їхні плани в теплих
+ * сесіях — відповідальність власника (спека промоції §7.2).
+ */
+function reissueSkippedWarning(
+  skipped: readonly SkippedFunction[]
+): EngineDiagnostic[] {
+  return skipped.length === 0
+    ? []
+    : [
+        applyDiagnostic("apply.function-reissue-skipped", "warning", {
+          count: skipped.length,
+          functions: skipped
+            .slice(0, FUNCTION_LIMIT)
+            .map((f) => `${f.name} (${f.skip})`)
+            .join(", "),
+        }),
+      ]
 }
 
 /**

@@ -33,17 +33,32 @@ export const ADMISSION_CONDITIONS = [
 ] as const
 export type AdmissionCondition = (typeof ADMISSION_CONDITIONS)[number]
 
+/**
+ * Умови допуску запису (§5.3 «Допуск запису»), у порядку рядків таблиці
+ * спеки; пріоритет між ними задає `admitWrite`, а не цей порядок.
+ */
+export const WRITE_CONDITIONS = [
+  "closed",
+  "stale-object",
+  "journal-full",
+  "key-busy",
+  "base-diverged",
+  "section-unconfirmed",
+] as const
+export type WriteCondition = (typeof WRITE_CONDITIONS)[number]
+
 /** Види вимог свіжості (§5.2), у порядку таблиці. */
 export const REQUIREMENT_KINDS = [
   "composition-unconfirmed",
   "channel-rejoin",
   "hydration-trust",
-  "access-narrowed",
   "target-behind-header",
+  "owner-header",
   "min-version",
   "value-hidden",
   "row-unfinished",
   "version-epoch-switched",
+  "section-unconfirmed",
   "rights-unconfirmed",
   "version-unconfirmed",
 ] as const
@@ -83,7 +98,6 @@ export const SITE_CODES = [
   "R8",
   "R9",
   "R10",
-  "R11",
   "R12",
   "R13",
   "R14",
@@ -91,6 +105,7 @@ export const SITE_CODES = [
   "R16",
   "R17",
   "R18",
+  "R19",
   "K1",
   "K2",
   "K3",
@@ -153,11 +168,3 @@ export type ReadTarget =
 
 /** Причина й рядок інвентаря: усе походження, крім цілі. */
 export type ReadWhy = ReadCause & { readonly site: SiteCode }
-
-/** Походження читання без запитувача й оренди (їх додає `source.ts`). */
-export type ReadIntent = ReadCause & {
-  readonly target: ReadTarget
-  readonly site: SiteCode | TestSite
-  /** Номер спроби цілі «вигляд», з якої йде читання (подія `watchAttempts`). */
-  readonly attempt?: number
-}

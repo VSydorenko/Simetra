@@ -1,6 +1,7 @@
 import {
   KIND_REGISTRY,
   MEMBERSHIP_SET_FUNCTION,
+  PLATFORM_ACTIONS,
   STANDARD_ACTIONS,
   standardElementId,
   type Catalog,
@@ -385,12 +386,33 @@ function checkGrants(ctx: RightsCheckContext): Diagnostic[] {
       }
       const selector = record.objects
       if (selector === undefined) continue
+      // Платформну дію не називає жоден запис (спека запрошень §8): судиться
+      // раніше за ціль, інакше об'єкт без неї дав би `rights.action-unknown`.
+      // Кастомної дії з цим словом немає: його резервує `checkRights`.
+      const platform = new Set(
+        record.actions.flatMap((action, index) =>
+          PLATFORM_ACTIONS.has(action) ? [index] : []
+        )
+      )
+      for (const index of platform) {
+        report("rights.platform-action", `${at}/actions/${index}`, {
+          action: must(record.actions[index]),
+        })
+      }
+      if (
+        !Array.isArray(selector) &&
+        PLATFORM_ACTIONS.has(selector.withAction)
+      ) {
+        report("rights.platform-action", `${at}/objects/withAction`, {
+          action: selector.withAction,
+        })
+      }
       if (!Array.isArray(selector)) {
         // Селектор за дією бере об'єкти з цим словом словника (його значення
         // обмежує схема); кастомна дія в різних об'єктах — різні UUID, тож без
         // одного об'єкта вона неоднозначна (спека прав §4.1).
         record.actions.forEach((action, index) => {
-          if (STANDARD_WORDS.has(action)) return
+          if (STANDARD_WORDS.has(action) || platform.has(index)) return
           report(
             "rights.custom-action-multi-object",
             `${at}/actions/${index}`,
@@ -427,6 +449,7 @@ function checkGrants(ctx: RightsCheckContext): Diagnostic[] {
       )
       const single = selector.length === 1
       record.actions.forEach((action, index) => {
+        if (platform.has(index)) return
         const actionAt = `${at}/actions/${index}`
         const standard = (target: (typeof targets)[number]) =>
           KIND_REGISTRY[target.kind]

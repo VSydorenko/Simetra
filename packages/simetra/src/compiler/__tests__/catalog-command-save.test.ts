@@ -15,6 +15,7 @@ import {
 } from "../catalog-command/units"
 import { HIERARCHY_LOCK_SPACE } from "../hierarchy-units"
 import { executeGrants } from "../sql/execute-grants"
+import { hasPinReader } from "../platform/units"
 import { hasEmptySearchPath, pinnedSettingProblem } from "../sql/closed-forms"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
@@ -446,7 +447,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     const keys = keyColumns(table)
     const changed = updateKeys.filter((c) => keys.has(c))
     // Без колонки ключа серед updateKeys кейс нічого не доводить.
-    expect(changed).toEqual(["code"])
+    expect(changed).toEqual(["external_key"])
     const update = (columns: string[]) =>
       `UPDATE public.ticket SET ${columns
         .map(
@@ -465,7 +466,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
     // Обидві форми — гілки одного IF за умовою зміни ключа, з ключем — THEN.
     const choice = ifAt(
       shape,
-      "(p_item ? 'code' AND v_in.code IS DISTINCT FROM v_old.code)"
+      "(p_item ? 'external_key' AND v_in.external_key IS DISTINCT FROM v_old.external_key)"
     )
     expect(choice).toBeGreaterThan(0)
     const [withKeys, withoutKeys] = updates.map((s) => shape.indexOf(s))
@@ -487,6 +488,7 @@ describe("buildCatalogCommandUnits — <t>_save", () => {
       physical: domain.physical,
       attributeCase: domain.project.naming.attributeCase,
       provider: domain.project.database.provider,
+      pinReader: hasPinReader(domain.project),
       module: "test",
       units: domain.sqlUnits.filter((u) => u.generator !== "catalogCommand"),
       parse,
@@ -1276,6 +1278,7 @@ describe("обидва стилі: ключі p_item у дереві", () => {
         "subject_type",
         "subject_id",
         "watchers",
+        "external_key",
         "tabular",
       ],
       [
@@ -1290,6 +1293,7 @@ describe("обидва стилі: ключі p_item у дереві", () => {
         "subject_type",
         "subject_id",
         "watchers",
+        "external_key",
         "tabular",
       ],
     ])

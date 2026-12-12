@@ -4,7 +4,7 @@ import ts from "typescript"
 import { describe, expect, it } from "vitest"
 
 /*
- * Тест-страж (план SK-0, Р-SK0-8): у модельних тестах `Subset` і `ReaderTarget`
+ * Тест-страж: у модельних тестах `Subset` і `ReaderTarget`
  * непрозорі. Поля свіжості (вимоги, польоти, строк, видимість) — стан цілі,
  * який спека ядра синхронізації (§5.6) віддає `sync()`; оракул, що читає їх
  * з об'єкта ядра, судить за тим самим станом, який перевіряє, і зеленіє
@@ -28,13 +28,17 @@ const FIELDS = {
       "included",
       "layout",
       "layoutSet",
+      // Ключі, які власне `create` поставило першими (П4-B §6.5): факт складу
+      // вигляду, як `layout`; пише й очищає лише складання, читає `needsRefresh`.
+      "placed",
       "strategy",
       "truncated",
       "atEnd",
       "window",
       "headerState",
     ],
-    forbidden: ["paging", "sectionRead", "unconfirmedSince", "answerRejected"],
+    // Запис цілі: усі поля свіжості — в ньому.
+    forbidden: ["paging", "targetState", "answerRejected"],
   },
   Subset: {
     allowed: [
@@ -55,28 +59,11 @@ const FIELDS = {
     ],
     forbidden: [
       "listeners",
-      "gen",
-      "flight",
-      "flightEpoch",
-      "flightCause",
-      "rereadEpochs",
-      "trailing",
-      "refreshedAt",
-      "okReadEpoch",
       "rereads",
-      "failures",
-      "failedAt",
-      "retryAt",
-      "rereadTail",
-      "rereadWaiters",
       "needsRefresh",
-      "dirty",
-      "readRevision",
-      "readStart",
+      "snapshotRevision",
       "checkQueued",
       "checkHeld",
-      "recheck",
-      "visible",
       "hydrated",
     ],
   },

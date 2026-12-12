@@ -7,7 +7,7 @@ import type { CoreLogEntry, Key, ViewSpec } from "../types"
 import { TASK, key, S, seed, settle, setup, task } from "./core-support"
 
 /*
- * Метрики приймача (план B5b-3, задача 5; спека П4-B §8.4 «Метрики»): записи
+ * Метрики приймача (спека П4-B §8.4 «Метрики»): записи
  * `stale-age` і `revalidate-burst` у журналі ядра — лише вид об'єкта,
  * лічильники й час; без ключів і значень, і без запису, коли значення немає.
  */
@@ -53,6 +53,7 @@ async function open() {
     scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
     rights: [read],
     members: [],
+    heldContainers: [],
     dimensionValues: [],
   }
   h.fake.rightsVersion = "1".repeat(64)

@@ -2,6 +2,7 @@ import { createAttempts, type AttemptEvent } from "./attempts"
 import {
   FILTER_IN_MAX,
   READ_LIMIT_MAX,
+  type CatalogEntry,
   type CatalogIndex,
   type SignalTransport,
 } from "simetra/model"
@@ -11,56 +12,108 @@ import { keyId, pairId, type Epochs, type PairBarrier } from "./epoch"
 import { createObjectStore } from "./object-store"
 import {
   createOverlay,
+  type CreateOptions,
+  type MarkDeletionOptions,
   type JournalInspection,
+  type SectionOutcome,
+  type UpdateLineOptions,
   type UpdateOptions,
 } from "./overlay"
 import { createSectionStore } from "./section-store"
 import { createSession, type Scope } from "./session"
-import { applySnapshot, dehydrate, parseSnapshot, type SsrContext } from "./ssr"
+import {
+  applySnapshot,
+  dehydrate,
+  parseRightsPart,
+  parseSnapshot,
+  type SsrContext,
+} from "./ssr"
 import { createRowViews, purgedSnapshot } from "./snapshot"
 import { createBatcher } from "./batcher"
 import {
+  can as coarseCan,
   deniesSomePair,
   readAllowed,
-  readNarrowed,
+  type CanAnswer,
+  type CanOptions,
   reopenedPairs,
+  rightsFactsOf,
 } from "./rights"
 import {
   ReadLimiterClosed,
   readKeys,
   requestOf,
-  settle,
   tracked,
   type CorePart,
   type CoreReadItem,
   type CoreReadResult,
   type CoreSource,
   type ReadEvent,
-  type ReadOrigin,
   type StoreSource,
 } from "./source"
+import {
+  createGate,
+  forgeFlight,
+  isPermit,
+  issueTestFlight,
+  type Flight,
+  type Permit,
+} from "./sync/flight"
+import {
+  createKeyQueue,
+  flightInvalidated,
+  flightSettled,
+  isKeyQueued,
+  keysQueued,
+  keysTaken,
+  queuedKeyCount,
+} from "./sync/key-queue"
+import { settlePass, type SettleEntry } from "./sync/settle-pass"
+import {
+  addRequirement,
+  createTargetState,
+  derivedInputChanged,
+  inFlight,
+  isVisible,
+  liftWithAttempt,
+  promisedFrom,
+  requirementOf,
+  slotChanged,
+  startFlight,
+  takeRefresh,
+} from "./sync/target-state"
 import type {
   AdmissionCondition,
   DueCause,
   ReadCause,
-  ReadIntent,
+  ReadTarget,
   ReadWhy,
   RequirementKind,
   ServicePart,
+  SettleOutcome,
+  SiteCode,
 } from "./sync/vocabulary"
 import type { ObjectState } from "./forms"
-import type { StoreOps } from "./readers"
+import {
+  requireConfirmation,
+  type ServiceTarget,
+  type StoreOps,
+} from "./readers"
 import {
   REJOIN_JITTER_MS,
+  RIGHTS_JITTER_MS,
   createReceiver,
   type Receiver,
   type SignalRead,
 } from "./receiver"
 import { createScheduler } from "./scheduler"
+import { HIDDEN_TAB } from "./sync/admission"
 import {
   createRegistry,
+  required,
   requirementHold,
   requirementPending,
+  settleTarget,
   type Subset,
   type SubsetRegistry,
 } from "./subsets"
@@ -74,11 +127,12 @@ import {
   revalidateTargets,
   revalidateHolders,
   revalidateHydrated,
-  revalidateNarrowed,
   holdersOf,
   tailCause,
   viewDue,
+  dueFirstLoads,
   invalidateLoads,
+  admitViews,
   singleFlight,
   rereadKey,
   setVisible,
@@ -93,6 +147,7 @@ import {
   type CoreSnapshot,
   type GenerationToken,
   type Key,
+  type ServerRow,
   type Mutation,
   type ObjectName,
   type RightsState,
@@ -100,6 +155,7 @@ import {
   type ViewHandle,
   type ViewSnapshot,
   type ViewSpec,
+  type WritableAnswer,
   type Writer,
 } from "./types"
 
@@ -113,7 +169,7 @@ import {
 export interface CoreSession {
   readonly subject: string
   /**
-   * The seam of the freshness scheduler for the rights block (B5b): reads
+   * The seam of the freshness scheduler for the signal receiver (P4-B spec §8.4): reads
    * and early due times in the one scheduler of the core.
    */
   readonly freshness: {
@@ -159,12 +215,13 @@ export interface CoreSession {
    */
   commit(fn: (writer: Writer) => void, token: GenerationToken): boolean
   /**
-   * Starts an `update` with the `await` policy (P4-B spec §7.1): one mutation per key in the journal, one `run`. Throws
+   * Starts an `update` with the `await` policy (P4-B spec §7.1): mutations
+   * of one key go one `run` at a time through the key queue. Throws
    * synchronously, before the journal and the transport, only for a caller
    * error: `TypeError` for a name outside the catalog, `DataError`
-   * `data.version-required`. `data.mutation-pending` (the key has a
-   * `pending` mutation) and `data.journal-full` settle the mutation failed
-   * with that `DataError`. After `close` it settles with the close reason.
+   * `data.version-required`. `data.journal-full` settles the mutation
+   * failed with that `DataError`. After `close` it settles with the close
+   * reason.
    */
   update(
     object: ObjectName,
@@ -172,6 +229,64 @@ export interface CoreSession {
     values: Values,
     options: UpdateOptions
   ): Mutation
+  /**
+   * Starts a `create` with the `await` policy (P4-B spec §7.1): the client
+   * id, or none for a scope kind root (T3 generates it). Throws
+   * synchronously only for a caller error: `TypeError` for a name outside the
+   * catalog or for `creatorMember` on an entry without `creatorMembership`.
+   * After `close` it settles with the close reason.
+   */
+  create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
+  /**
+   * Starts a `markDeletion` with the `await` policy (P4-B spec §7.1): by id
+   * and version, through the key queue like `update`. Throws synchronously
+   * only for a caller error: `TypeError` for a name outside the catalog,
+   * `DataError` `data.version-required`. After `close` it settles with the
+   * close reason.
+   */
+  markDeletion(
+    object: ObjectName,
+    key: Key,
+    mark: boolean,
+    options: MarkDeletionOptions
+  ): Mutation
+  /**
+   * Starts a line delta of a tabular section (P4-B spec §7.1 «Дельта
+   * рядка»). The contract, the synchronous errors included, is the one of
+   * `DataWriter.addLine` (`data/data-writer.ts`). After `close` it settles
+   * with the close reason.
+   */
+  addLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key,
+    values: Values
+  ): Mutation
+  /** {@link addLine}: the changed fields of one line with their bases. */
+  updateLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key,
+    values: Values,
+    options: UpdateLineOptions
+  ): Mutation
+  /** {@link addLine}: removes one line. */
+  removeLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key
+  ): Mutation
+  /**
+   * The initial values of a new row (P4-B spec §3, §7.1): the
+   * literals and `empty` of the attributes' `defaultValue`, and the
+   * attributes whose owner carrier is the user, filled with the `userId` of
+   * the rights snapshot (not without a snapshot). `fill` stays the
+   * database's. `TypeError` for a name outside the catalog.
+   */
+  defaults(object: ObjectName): Values
   /** Held views of the object, visible first. */
   activeViews(object: ObjectName): readonly ActiveView[]
   /**
@@ -218,6 +333,34 @@ export interface CoreSession {
    * until the first one arrives (or without `rightsSnapshot` in the catalog).
    */
   rights(): RightsState | undefined
+  /**
+   * The coarse rights answer for `action` on `object` (P4-B spec §9.2) from
+   * the held snapshot: `unknown` without one and for a scope whose root
+   * create is still waiting for its snapshot. A closed core is judged by the
+   * runtime, which answers `unknown`. Throws `TypeError` on an object outside
+   * the catalog.
+   */
+  can(action: string, object: ObjectName, options?: CanOptions): CanAnswer
+  /**
+   * Whether the row `key` of `object` may be edited now (P4-B spec §6.4):
+   * `"ok"` or the first reason in this order — `stale-client`
+   * (the object is marked stale-client); `stale-row` (no row in the store);
+   * `removed`; `stale-row` (the row carries the stale mark); `hidden`;
+   * `stale-field` (`field` given: it is in the row's `staleFields`; without
+   * it: any field is stale); `needs-refresh` (a live card view of the key or
+   * section view of the owner has `needsRefresh`); `section-incomplete` (a
+   * section view of the owner shows a version other than the confirmed header
+   * version). The judge reads the live views
+   * of the key only; an own `pending` mutation does not forbid (the next one
+   * queues), and the right of the action is {@link CoreSession.can}.
+   */
+  writable(object: ObjectName, key: Key, field?: string): WritableAnswer
+  /**
+   * Calls `listener`, outside any `commit`, whenever an answer of
+   * {@link CoreSession.can} may have changed: a snapshot replacement, a root
+   * exception set or lifted, the close. Returns the unsubscribe.
+   */
+  onRightsChange(listener: () => void): () => void
   /**
    * Internal, for the runtime: the `serverHash` of a response that passed the
    * closed check. A change against the last seen hash asks for the version —
@@ -285,9 +428,9 @@ export type { DefectFlag } from "./defects"
 
 /*
  * Проєкція стану свіжості `main` для діагностики (спека ядра синхронізації
- * §5.13 «`sync()`», план SK-0 Р-SK0-5). Тимчасова: SK-3 підміняє джерело станом
- * цілі, форму лишає. Поле, якого `main` не має, відсутнє в типі, а не
- * вигадане: зокрема причини польоту в польоті `main` не зберігає.
+ * §5.13 «`sync()`»). Поле, якого `main` не має, відсутнє в типі, а не
+ * вигадане: зокрема причину польоту проєкція показує лише для завантаження
+ * вигляду (`SyncFlight.cause`).
  */
 
 /** A target `main` keeps freshness state for. */
@@ -309,7 +452,11 @@ export interface SyncRequirement {
   readonly epoch?: number
   /** `min-version`: the expected version `v`. */
   readonly version?: number
-  /** `min-version`: the attempt of the re-read waiting for its pause (budget). */
+  /**
+   * `min-version`: the attempt of the re-read waiting for its pause (budget);
+   * `rights-unconfirmed` after a root create and `section-unconfirmed`: the
+   * attempt number of its read (0 — the first, then the retries of the budget).
+   */
   readonly attempt?: number
 }
 
@@ -322,7 +469,7 @@ export interface SyncFlight {
   /** The session epoch of its start, where `main` holds it. */
   readonly epoch?: number
   /**
-   * The cause of the call that started the flight (its origin, plan Р-SK0-1);
+   * The cause of the call that started the flight (its origin);
    * kept for the load of a view. A system re-read does not keep one on `main`.
    */
   readonly cause?: ReadCause
@@ -373,6 +520,13 @@ export type SyncState = {
   | { readonly deferral?: SyncDeferral; readonly refusal?: never }
   | { readonly refusal: SyncRefusal; readonly deferral?: never }
 )
+
+/** An object the narrowing pass hides (P4-B spec §6.2 rule 4): the pair scopes its tombstone takes; `only` — the lifted root scopes alone. */
+interface Narrowed {
+  readonly o: ObjectState
+  readonly only?: ReadonlySet<string>
+  readonly scopes: readonly (string | null)[]
+}
 
 /** Test-only inspection of a core. */
 export interface CoreInspection {
@@ -452,8 +606,10 @@ export interface CoreInspection {
    * targets (the catalog version; the rights snapshot with `rightsSnapshot`).
    */
   sync(): readonly SyncState[]
-  /** The mutations in the journal of own mutations. */
+  /** The mutations in the journal of own mutations, each key queue in order. */
   mutations(): JournalInspection[]
+  /** Whether an attempt holds the key: a new mutation of it waits in its queue. */
+  keyBusy(object: ObjectName, key: Key): boolean
   /** The plans the scheduler made (calls of one turn merge into one). */
   schedulerPlans(): number
   /** The earliest due time the scheduler would plan; `undefined` — no target. */
@@ -480,15 +636,30 @@ const RIGHTS_UNCONFIRMED: ReadCause = {
   reason: "requirement",
   requirement: "rights-unconfirmed",
 }
+const VERSION_UNCONFIRMED: ReadCause = {
+  reason: "requirement",
+  requirement: "version-unconfirmed",
+}
+/**
+ * Причина читання з даних польоту: політ — це причина плюс запис шлюзу, тож
+ * копії причини службова ціль не тримає.
+ */
+function causeOfFlight(flight: Flight): ReadCause {
+  return flight.reason === "requirement"
+    ? { reason: "requirement", requirement: flight.requirement }
+    : { reason: flight.reason }
+}
+// Читання вимоги «ТЧ підтверджено перед записом» (§5.2): системне
+// перечитування ТЧ за її строком (рядок R19).
+const SECTION_UNCONFIRMED: ReadWhy = {
+  reason: "requirement",
+  requirement: "section-unconfirmed",
+  site: "R19",
+}
 const HYDRATION_TRUST: ReadWhy = {
   reason: "requirement",
   requirement: "hydration-trust",
   site: "R5",
-}
-const INJECTED_RIGHTS: ReadIntent = {
-  ...RIGHTS_UNCONFIRMED,
-  target: { kind: "service", service: "rights" },
-  site: "S3",
 }
 
 const KEYS_PER_REQUEST_MAX = Math.min(READ_LIMIT_MAX, FILTER_IN_MAX)
@@ -543,6 +714,8 @@ export function limitsOf(
  * Internals of a core for tests: the stores, the store operations that keep
  * views in step and the registry.
  */
+export type { SectionOutcome }
+
 export interface CoreInternals {
   readonly objects: ReadonlyMap<ObjectName, ObjectState>
   /** The session epochs: the channel registers of the signal receiver (§8.4). */
@@ -551,6 +724,22 @@ export interface CoreInternals {
   readonly registry: SubsetRegistry
   /** Write leases on rows of the object not yet settled (§8.4, rule 2). */
   readonly pendingWrites: (object: ObjectName) => number
+  /** The source of the core with its gate: tests call `read` with a flight of their own. */
+  readonly source: StoreSource
+  /**
+   * Sets «section confirmed before a write» on the held section view `s` (an
+   * attempt of a line delta starts) and reads it at once. `done` hears the
+   * outcome once, in the flush of the `commit` that decided it (or before the
+   * return — possibly inside the caller's `commit` — when the section cannot
+   * be read at all: refused by the gate); the returned function lifts the
+   * requirement together with the attempt (settled, cancelled, erased) and
+   * silences `done`. One requester per section at a time: the key queue of
+   * the owner serialises its deltas.
+   */
+  readonly confirmSection: (
+    s: Subset,
+    done: (outcome: SectionOutcome) => void
+  ) => () => void
 }
 
 export function createCore(options: {
@@ -569,7 +758,7 @@ export function createCore(options: {
   /** Initial `visible` (default `true`). */
   visible?: boolean
   /**
-   * The client catalog has `rightsSnapshot` (1-Р6): only then the core sends
+   * The client catalog has `rightsSnapshot` (P4-B spec §3): only then the core sends
    * the `rights` part; without it nothing about rights is read or applied.
    */
   rightsSnapshot?: boolean
@@ -584,7 +773,7 @@ export function createCore(options: {
   /**
    * Called, outside any `commit` and before any part of the answer is
    * written, when a `rights` answer names another user than the snapshot
-   * held (both not `null`): the session changed (plan B5b-2 Р7). The runtime
+   * held (both not `null`): the session changed (sync kernel spec §6). The runtime
    * closes itself here; a core left open closes with `session-changed`.
    */
   onSessionChanged?: () => void
@@ -642,13 +831,47 @@ export function createCore(options: {
   // пише. Відмова — той самий `stale-client`, що дав би сервер.
   // Збирач (§6.7) стоїть під цим фільтром: через нього йдуть усі читання, а
   // значення `version` відповіді застосовується до видачі її частин даних.
+  // Умову `closed` шлюз судить за токеном сесії: він недійсний уже
+  // з `closing`, а `closedSnapshot` — лише публічний знімок. `stale-object` —
+  // липка позначка `staleObjects`: той самий предикат судить `admit`
+  // і пізню відмову `dispatch`, збирача й джерела. `discard-bound` — межа
+  // відкинутих сесії; позначка вигляду `EPOCH_UNAVAILABLE` — стан
+  // відмови цілі, не умова.
+  const gate = createGate({
+    token: () => session.token(),
+    staleObject: (object) => staleObjects.has(object),
+    discardBound: () => session.versions.unavailable(),
+    // `tab-hidden` — стан `visible` ядра (`suspend` / `resume`), один для ядра,
+    // приймача й вимоги складу.
+    tabHidden: () => !visible,
+    epoch: () => session.epochs.now(),
+    now,
+    defects,
+  })
+  // Службові цілі частин: той самий запис, що й у вигляду, без
+  // видимості. Політ, черга, епоха відправки й строк — у записі; замикань
+  // свіжості служб у ядра немає.
+  const services: Record<ServicePart, ServiceTarget> = {
+    rights: { part: "rights", targetState: createTargetState() },
+    version: { part: "version", targetState: createTargetState() },
+  }
   const batcher = createBatcher(options.source, {
+    ownFlight: gate.issued,
+    staleObject: gate.staleObject,
     // Сон сесії йде в кожне читання джерела: власного таймера джерело не має.
     sleep: session.sleep,
-    // Строк знімка (Р2) — від справжньої відправки частини: пакет може
-    // чекати вільного слота читань довше за I (§8.4).
+    // Строк знімка (П4-B §8.4 «Склад службових частин») — від справжньої відправки частини: пакет може
+    // чекати вільного слота читань довше за I (§8.4). Відправка — спроба
+    // польоту, що вже стоїть: епоха відправки й причина лишаються.
     onRightsSent: () => {
-      rightsSentAt = now()
+      const state = services.rights.targetState
+      services.rights.targetState = startFlight(state, {
+        kind: "service",
+        cause: state.flightCause ?? RIGHTS_UNCONFIRMED,
+        retry: true,
+        epoch: state.flightEpoch,
+        sentAt: now(),
+      })
     },
     // Слухач — діагностика: його виняток не може зірвати читання (задача
     // обмежувача), тож тут ковтається.
@@ -664,16 +887,19 @@ export function createCore(options: {
     onVersion(version) {
       if (session.token().valid) applyVersion(version.objects)
     },
-    onRights: (item) => acceptRights(item),
+    onRights: (item) => {
+      const outcome = acceptRights(item)
+      if (rightsFlight !== undefined)
+        settleService("rights", rightsFlight, outcome)
+    },
   })
   // Оренди запису за об'єктами (§8.4, правило 2): запис відпущеного каналу
   // тримається, поки існує оренда на запис рядків його об'єкта. Видає її
   // читання в мить відправки — за частинами (план читання); знімає лише
-  // `settle` польоту, що записав відповідь одним `commit` чи відкинув її.
+  // прохід осідання польоту, що записав відповідь одним `commit` чи відкинув її.
   const pendingWrites = new Map<ObjectName, number>()
   const source: StoreSource = {
     close: () => batcher.close(),
-    refuse: (object) => batcher.refuse?.(object),
     run: (operation) => batcher.run(operation),
     lease: () => {
       let held: ObjectName[] | undefined = []
@@ -698,17 +924,27 @@ export function createCore(options: {
         },
       }
     },
-    read: (parts, origin) => {
+    admit: gate.admit,
+    settledPastBound: gate.settledPastBound,
+    read: (parts, flight) => {
+      // Політ, якого не видав шлюз цієї сесії, на дріт не йде;
+      // мутація самотесту вимикає перевірку.
+      if (
+        !gate.issued(flight) &&
+        !defects.has("read-bypasses-gate") &&
+        !defects.has("read-bypasses-gate-testing")
+      )
+        return Promise.reject(new Error("a read without a flight of the gate"))
       const plan = writesOf(parts)
       if (plan.size > 0) {
         // Шлях, що пише рядки без оренди, — дефект: запис каналу забувся б.
-        if (origin.lease === undefined)
+        if (flight.lease === undefined)
           return Promise.reject(
             new Error("a read of rows without a write lease")
           )
-        origin.lease.issue(plan)
+        flight.lease.issue(plan)
       }
-      return dispatch(parts, origin)
+      return dispatch(parts, flight)
     },
   }
   // Об'єкти, рядки яких можуть записати частини читання: об'єкт частини й
@@ -734,17 +970,18 @@ export function createCore(options: {
   }
   async function dispatch(
     parts: readonly CorePart[],
-    origin: ReadOrigin
+    flight: Flight
   ): Promise<CoreReadResult> {
-    const { caller } = origin
-    // Старт читання частин виклику: правило першого знімка (Р5а) порівнює
+    // Старт читання частин виклику: правило першого знімка (П4-B §6.2, правило 4) порівнює
     // його з епохою застосування знімка.
     const startEpoch = session.epochs.now()
-    // Частина без об'єкта (`version`) несумісності не має.
+    // Пізня відмова — запит шлюзу, до збирача: частина без запиту
+    // не займає місця в групі. Частина без об'єкта (`version`) несумісності
+    // не має.
     const isLive = (part: (typeof parts)[number]) => {
       if (part.type !== "query") return true
       const { kind, name } = part.query.object
-      return !staleObjects.has(`${kind}.${name}`)
+      return !gate.staleObject(`${kind}.${name}`)
     }
     const refused = (part: (typeof parts)[number]): CoreReadItem => {
       return {
@@ -757,7 +994,7 @@ export function createCore(options: {
       }
     }
     // Несумісна ціль `include` (§10) не просить `include`: ціль — не об'єкт
-    // частини, її мітку звіряємо окремо (Р8, І9); рядки, що вже прийшли,
+    // частини, її мітку звіряємо окремо; рядки, що вже прийшли,
     // відкидає `applyIncluded` на мить застосування.
     const targetOf = (part: (typeof parts)[number], attribute: string) => {
       if (part.type !== "query") return undefined
@@ -773,7 +1010,7 @@ export function createCore(options: {
       const { include, ...rest } = part.query
       const live = (include ?? []).filter((attribute) => {
         const target = targetOf(part, attribute)
-        return target === undefined || !staleObjects.has(target)
+        return target === undefined || !gate.staleObject(target)
       })
       return {
         ...part,
@@ -782,57 +1019,73 @@ export function createCore(options: {
     }
     const sent = parts.map(isLive)
     const forward = parts.filter((_, slot) => sent[slot]).map(withLiveInclude)
-    // Перший пакет рантайму несе `rights` без `known` (Р1); частину
+    // Перший пакет рантайму несе `rights` без `known` (спека ядра, Додаток Б S3); частину
     // додає ядро, тож її результат викликач не бачить.
-    const injected =
+    // Частина ядра — власний рядок інвентаря (S3): її теж допускає шлюз.
+    const rightsFirst =
       rightsEnabled &&
       !rightsFirstSent &&
       !forward.some((part) => part.type === "rights")
+        ? gate.admit(
+            RIGHTS_UNCONFIRMED,
+            { kind: "service", service: "rights" },
+            "S3"
+          )
+        : undefined
+    const injected = rightsFirst !== undefined && isPermit(rightsFirst)
     // Походження йде за слотом: частина, яку додало ядро, має свій рядок
     // інвентаря (S3), решта — походження виклику.
-    const origins: ReadIntent[] = forward.map(() => origin)
+    const origins: Flight[] = forward.map(() => flight)
     if (injected) {
       forward.unshift({ type: "rights" })
-      origins.unshift(INJECTED_RIGHTS)
+      origins.unshift(rightsFirst.flight({ kind: "service" }))
     }
     const rightsAt = forward.findIndex((part) => part.type === "rights")
     let answered: { items: CoreReadItem[] } = { items: [] }
     if (rightsAt < 0) {
       if (forward.length > 0) answered = await batcher.read(forward, origins)
     } else {
-      // Знімок один за раз: відправка бере `rightsEpoch` і `known` (Р4).
+      // Знімок один за раз: відправка бере `rightsEpoch` і `known` (П4-B §6.2, правило 4).
       // `rightsEpoch` лише впорядковує знімки між собою, а частина `rights`
       // летить одна й черга слотів — FIFO, тож епоха постановки дає той
-      // самий порядок, що й епоха відправки. Строк (Р2) — інша річ: його
+      // самий порядок, що й епоха відправки. Строк — інша річ: його
       // рахує `onRightsSent` збирача від справжньої відправки.
-      const sentRights = {
-        token: session.token(),
-        epoch: session.epochs.next(),
-        known: rights?.rightsVersion,
-      }
+      const sentEpoch = session.epochs.next()
+      const flying = origins[rightsAt]!
+      rightsFlight = flying
+      rightsKnown = rights?.rightsVersion
       forward[rightsAt] =
-        sentRights.known === undefined
+        rightsKnown === undefined
           ? { type: "rights" }
-          : { type: "rights", known: sentRights.known }
+          : { type: "rights", known: rightsKnown }
       rightsFirstSent = true
-      rightsFlying = true
-      rightsSent = sentRights
+      services.rights.targetState = startFlight(services.rights.targetState, {
+        kind: "service",
+        epoch: sentEpoch,
+        cause: causeOfFlight(flying),
+      })
       try {
         answered = await batcher.read(forward, origins)
       } catch (error) {
-        if (sentRights.token.valid) log({ kind: "rights-failed" })
+        if (session.token().valid) log({ kind: "rights-failed" })
+        // Запит відмовлено цілком уже після відправки: відповіді частини не
+        // буде, політ осідає збоєм.
+        if (services.rights.targetState.answerPending)
+          settleService("rights", flying, "failed")
         throw error
       } finally {
-        rightsFlying = false
+        rightsFlight = undefined
+        // Хвіст читає з причиною першого виклику, що його поставив; кінець
+        // ланцюга його забирає, тож його беремо до звільнення місця.
+        const tail = services.rights.targetState.trailing
+        services.rights.targetState = slotChanged(services.rights.targetState, {
+          kind: "freed",
+          alive: true,
+        })
         // Відповідь без заміни знімка нічого не комітить: строк, що повернувся
         // після польоту, планувальнику треба показати самому.
         if (!defects.has("scheduler-no-reschedule")) scheduler.request()
-        // Хвіст читає з причиною першого виклику, що його поставив (Р4).
-        const tail = rightsTail
-        if (tail !== undefined) {
-          rightsTail = undefined
-          requestRightsFor(tail)
-        }
+        if (tail !== undefined) requestRightsFor(tail)
       }
       if (injected) answered = { items: answered.items.slice(1) }
     }
@@ -843,34 +1096,57 @@ export function createCore(options: {
       // Об'єкт став несумісним, поки відповідь летіла: вона вже не діє.
       return isLive(part) ? item : refused(part)
     })
-    if (rightsEnabled) noteAnswered(parts, items, startEpoch, caller)
+    if (rightsEnabled) noteAnswered(parts, items, startEpoch)
     return { items }
   }
 
-  // Знімок прав сесії (Р1, Р4, Р8): стан і одноразовий запит у польоті.
+  // Знімок прав сесії (П4-B §6.2 правило 4, §9.3; спека ядра §5.8): правило прав — стан і `known` частини в
+  // польоті; її політ, хвіст, епоха й мить відправки — запис службової цілі.
   const rightsEnabled = options.rightsSnapshot === true
   let rights: RightsState | undefined
   let rightsFirstSent = false
-  let rightsFlying = false
-  let rightsTail: ReadCause | undefined
-  // Мить ВІДПРАВКИ останньої частини `rights` (Р2): від неї рахується строк
-  // знімка; поки частина в польоті, строку немає.
-  let rightsSentAt: number | undefined
-  let rightsSent:
-    | { token: GenerationToken; epoch: number; known: string | undefined }
-    | undefined
-  // Перший знімок сесії (Р5а): епоха застосування й запит, яким він прийшов.
+  // `known` частини `rights` у польоті: його звіряє лише драбина
+  // `acceptRights` (підтвердження без заміни), тож це правило прав, а не
+  // свіжість цілі.
+  let rightsKnown: string | undefined
+  // Політ частини `rights`, що летить: осідання йде проходом над ним. Це
+  // тотожність читання, а не стан свіжості (його несе запис).
+  let rightsFlight: Flight | undefined
+  // Перший знімок сесії: епоха застосування й запит, яким він прийшов.
   let firstRights:
     { appliedEpoch: number; request: number | undefined } | undefined
-  // Вигляди (і об'єкти читань без вигляду), чиї частини осіли до першого
-  // знімка: їх уже не порівняти з ним.
-  const beforeFirst = {
-    views: new Set<Subset>(),
-    objects: new Set<ObjectName>(),
+  // Об'єкти частин `query`, що осіли до першого знімка: їх уже не порівняти
+  // з ним, тож перший знімок їх звужує (П4-B §6.2, правило 4).
+  const beforeFirst = new Set<ObjectName>()
+
+  // Виняток `create` кореня (§6.2 правило 4): скоуп R → епоха реєстрації.
+  // Один реєстр на прохід і бар'єр: `deniedBy` читає його в мить суду, тож
+  // бар'єр, поставлений до реєстрації R, теж його бачить. Новий скоуп
+  // творця з'являється в `scopeSets` лише зі знімка після осідання, тож до
+  // нього пари R не судяться; ключ — лише R, не вид скоупу.
+  const rootExceptions = new Map<string, number>()
+
+  // Слухачі відповіді `can` (§9.2): сповіщення — поза `commit`, бо слухач
+  // host-а може читати й писати ядро. Зміна всередині `commit` (виняток R
+  // при осіданні кореня) лише позначається й сповіщається на flush.
+  const rightsListeners = new Set<() => void>()
+  let rightsChanged = false
+  const notifyRights = () => {
+    rightsChanged = false
+    for (const listener of [...rightsListeners]) {
+      try {
+        listener()
+      } catch (error) {
+        log({ kind: "listener-failed", error })
+      }
+    }
   }
-  // Вигляди звужених об'єктів, перечитування яких ще не почалось: один
-  // прохід на хід, тож вигляд, що тримає два звужені об'єкти, читається раз.
-  const narrowing = new Set<Subset>()
+  session.onFlush(() => {
+    if (rightsChanged) notifyRights()
+  })
+
+  const sameFacts = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((fact, i) => fact === b[i])
 
   // Пара (скоуп, об'єкт), якої знімок не дозволяє читати (§6.2 правило 4).
   const deniedBy =
@@ -878,6 +1154,7 @@ export function createCore(options: {
     (object: ObjectName, scope: string | null): boolean => {
       const entry = objects.get(object)?.entry
       return (
+        !(scope !== null && rootExceptions.has(scope)) &&
         entry !== undefined &&
         entry.rights !== undefined &&
         !readAllowed(snapshot, { scope }, entry)
@@ -887,6 +1164,7 @@ export function createCore(options: {
   const barrierOf = (state: RightsState): PairBarrier => ({
     appliedEpoch: state.appliedEpoch,
     denies: deniedBy(state.snapshot),
+    exempts: (scope) => scope !== null && rootExceptions.has(scope),
     guards: (object) => {
       const entry = objects.get(object)?.entry
       return entry?.rights !== undefined && entry.scopeColumn !== undefined
@@ -894,17 +1172,17 @@ export function createCore(options: {
   })
 
   // Частини `query`, що стартували до першого знімка й пішли іншим запитом,
-  // ніж частина `rights` (Р5а): їхні рядки могли передувати звуженню
+  // ніж частина `rights`: їхні рядки могли передувати звуженню
   // всередині дозволеної пари, а знімка, з яким їх порівняти, клієнт не має.
-  // Перечитується вигляд, що читав; читання без вигляду (хвіст за ключем) —
-  // усі вигляди його об'єкта.
+  // Їхній об'єкт звужує той самий прохід (П4-B §6.2, правило 4): до першого знімка — сам
+  // перший знімок, після нього — одразу, до `commit` відповіді, тож надгробок
+  // пари її відкидає.
   function noteAnswered(
     parts: readonly CorePart[],
     items: readonly CoreReadItem[],
-    startEpoch: number,
-    caller: Subset | undefined
+    startEpoch: number
   ) {
-    const objects = new Set<ObjectName>()
+    const names = new Set<ObjectName>()
     parts.forEach((part, slot) => {
       const item = items[slot]!
       if (part.type !== "query" || !item.ok) return
@@ -914,48 +1192,49 @@ export function createCore(options: {
           requestOf(item) === firstRights.request)
       )
         return
-      objects.add(`${part.query.object.kind}.${part.query.object.name}`)
+      // Об'єкт частини й цілі її `include`: рядки цілей принесла та сама
+      // відповідь.
+      for (const name of writesOf([part])) names.add(name)
     })
-    if (objects.size === 0) return
-    if (firstRights === undefined) {
-      if (caller !== undefined) beforeFirst.views.add(caller)
-      else for (const name of objects) beforeFirst.objects.add(name)
+    if (names.size === 0) return
+    if (firstRights === undefined || rights === undefined) {
+      for (const name of names) beforeFirst.add(name)
       return
     }
-    narrow(
-      caller !== undefined
-        ? [caller]
-        : [...objects].flatMap((name) => holdersOf(writerContext, name)),
-      firstRights.appliedEpoch
+    const at = firstRights.appliedEpoch
+    const snapshot = rights.snapshot
+    const narrowed = [...names].flatMap((name) => {
+      const o = objects.get(name)
+      return o === undefined || o.entry.rights === undefined
+        ? []
+        : [{ o, scopes: kindScopes(o, [snapshot]) }]
+    })
+    if (narrowed.length === 0) return
+    const loads: Subset[] = []
+    // Надгробки — у тій самій області запису: закрита сесія нічого не пише й
+    // не ховає (надгробки чистить закриття). Рядків прохід не пише, тож
+    // `sweep` тут не потрібен.
+    const ran = session.commit(
+      (scope) => {
+        buryNarrowed(narrowed, at)
+        loads.push(
+          ...hideNarrowed(createWriter(writerContext, scope), narrowed, at)
+        )
+      },
+      session.token(),
+      "rights"
     )
+    if (ran && loads.length > 0) invalidateLoads(loads, at)
   }
 
-  // Перечитування виглядів після звуження: перше завантаження, що стартувало
-  // до знімка, скасовується одразу (до `commit` його відповіді), а прохід
-  // виглядів — один на хід.
-  function narrow(views: readonly Subset[], appliedEpoch: number) {
-    if (!session.token().valid || views.length === 0) return
-    invalidateLoads(views, appliedEpoch)
-    if (narrowing.size === 0) {
-      queueMicrotask(() => {
-        const pending = [...narrowing]
-        narrowing.clear()
-        revalidateNarrowed(writerContext, pending, {
-          reason: "requirement",
-          requirement: "access-narrowed",
-          site: "R11",
-        }).catch(catchNarrow)
-      })
-    }
-    for (const s of views) narrowing.add(s)
-  }
-  const catchNarrow = (error: unknown) => {
+  // Перечитування, яке закриття обірвало, помилкою слухача не є.
+  const catchClosed = (error: unknown) => {
     if (!(error instanceof ReadLimiterClosed))
       log({ kind: "listener-failed", error })
   }
 
   // Інший користувач у відповіді `rights` — не заміна знімка, а зміна сесії
-  // (Р7): поза `commit`, до запису будь-якої частини пакета.
+  // (спека ядра §6): поза `commit`, до запису будь-якої частини пакета.
   function rightsSessionChanged() {
     try {
       options.onSessionChanged?.()
@@ -966,14 +1245,18 @@ export function createCore(options: {
   }
 
   // Відповідь частини `rights`; її кличе збирач синхронно, до того як хоч
-  // один виклик пакета отримав відповідь, тож перевірка користувача (Р7,
-  // задача 2) бачить знімок до будь-якого `commit` з частин того ж пакета.
-  function acceptRights(item: CoreReadItem) {
-    const sentRights = rightsSent
-    if (sentRights === undefined || !sentRights.token.valid) return
+  // один виклик пакета отримав відповідь, тож перевірка користувача
+  // бачить знімок до будь-якого `commit` з частин того ж пакета.
+  //
+  // Наслідок кожного щабля — наслідок осідання службового польоту; сама
+  // драбина не змінюється (§5.8). Токен частини — токен сесії: він один на
+  // сесію, а епоха відправки — запису цілі.
+  function acceptRights(item: CoreReadItem): SettleOutcome {
+    const sentEpoch = services.rights.targetState.flightEpoch
+    if (sentEpoch === undefined || !session.token().valid) return "closed"
     if (!item.ok || !("type" in item) || item.type !== "rights") {
       log({ kind: "rights-failed" })
-      return
+      return "failed"
     }
     const { rightsVersion, snapshot } = item.value
     const current = rights
@@ -983,16 +1266,23 @@ export function createCore(options: {
       // версією — дефект сервера.
       if (
         current === undefined ||
-        sentRights.known !== current.rightsVersion ||
+        rightsKnown !== current.rightsVersion ||
         rightsVersion !== current.rightsVersion
       ) {
         log({ kind: "rights-failed" })
-        return
+        return "failed"
       }
       rights = { ...current, rightsVersion }
-      return
+      // Підтвердження без заміни теж знімає виняток R: пари R судить той
+      // самий прохід, звужений до них, проти застосованого знімка.
+      const lifted = liftRoots()
+      if (lifted.size > 0) {
+        replaceRights(rights, rights, item, lifted)
+        notifyRights()
+      }
+      return "applied"
     }
-    // Інший не-`null` користувач — зміна сесії, а не заміна (Р7): що б не
+    // Інший не-`null` користувач — зміна сесії, а не заміна: що б не
     // несла відповідь, з неї нічого не пишеться.
     if (
       current !== undefined &&
@@ -1001,39 +1291,87 @@ export function createCore(options: {
       current.snapshot.userId !== snapshot.userId
     ) {
       rightsSessionChanged()
-      return
+      return "closed"
     }
-    // Знімок замінює поточний лише з більшою `rightsEpoch` (Р4). Сьогодні
-    // перевірка недосяжна: `requestRights` — один запит у польоті з хвостом,
-    // тож старша відповідь не приходить після новішої; вона лишається
-    // запобіжником для шляху, що колись надішле дві частини `rights` разом.
-    if (current !== undefined && sentRights.epoch <= current.rightsEpoch) return
+    // Знімок замінює поточний лише з більшою `rightsEpoch` (П4-B §6.2, правило 4). `requestRights`
+    // — один запит у польоті з хвостом, тож старша відповідь не приходить після
+    // новішої; досяжна перевірка лише після гідратації прав (`hydrateRights`
+    // бере нову епоху), коли читання `rights` летіло до `hydrate`: його
+    // відповідь відкидається, а свіжий знімок приносить звірка (§6.6).
+    if (current !== undefined && sentEpoch <= current.rightsEpoch)
+      return "discarded-by-epoch"
     const next: RightsState = {
       snapshot,
       rightsVersion,
-      rightsEpoch: sentRights.epoch,
+      rightsEpoch: sentEpoch,
       appliedEpoch: session.epochs.next(),
     }
     rights = next
+    // Знятий виняток R судить повний прохід заміни нижче.
+    const lifted = liftRoots()
     if (!defects.has("rights-no-barrier"))
       session.epochs.setBarrier(barrierOf(next))
-    replaceRights(current, next, item)
+    replaceRights(current, next, item, undefined, lifted)
     try {
       options.onRightsReplaced?.(current, next)
     } catch (error) {
       log({ kind: "listener-failed", error })
     }
+    notifyRights()
     receiver?.snapshotReplaced()
+    return "applied"
+  }
+
+  // Знімок прав із SSR-знімка (§6.6): той, з яким сервер прочитав рядки
+  // знімка, тож порівнювати їх нема з чим — як перший знімок без звуження.
+  // Звірка після гідратації шле частину `rights` з його `known`.
+  function hydrateRights(sent: {
+    rightsVersion: string
+    snapshot: RightsState["snapshot"]
+  }) {
+    const next: RightsState = {
+      ...sent,
+      rightsEpoch: session.epochs.next(),
+      appliedEpoch: session.epochs.next(),
+    }
+    rights = next
+    firstRights = { appliedEpoch: next.appliedEpoch, request: undefined }
+    beforeFirst.clear()
+    if (!defects.has("rights-no-barrier"))
+      session.epochs.setBarrier(barrierOf(next))
+    // Сповіщення — на flush `commit` гідратації, поза ним; той самий flush
+    // будує план каналів приймача з цього знімка (`touch`).
+    rightsChanged = true
+  }
+
+  // Зняття винятку R (§6.2 правило 4): застосована відповідь частини
+  // `rights`, допущеної не раніше реєстрації R, — те саме порівняння, що
+  // знімає вимогу знімка (`start >= since`, §5.2). Повертає зняті скоупи.
+  function liftRoots(): ReadonlySet<string> {
+    const lifted = new Set<string>()
+    const start = rightsFlight?.epoch
+    if (start === undefined) return lifted
+    for (const [scope, since] of rootExceptions) {
+      if (start < since) continue
+      rootExceptions.delete(scope)
+      lifted.add(scope)
+    }
+    return lifted
   }
 
   // Правило втрати доступу й звуження на заміні знімка (§6.2 правило 4):
   // прохід пар сховища одним `commit`, потім перечитування звужених об'єктів.
   // Перший знімок порівняти нема з чим: звужені — об'єкти частин інших
-  // запитів, що стартували до нього (Р5а).
+  // запитів, що стартували до нього. `only` — прохід, звужений до пар
+  // знятих винятків R, на підтвердженні `known`: знімок той самий, тож ні
+  // рядків ТЧ без скоупу, ні звуження, ні відкритих пар; бар'єр — надгробок
+  // заборонених пар R з епохою зняття.
   function replaceRights(
     prev: RightsState | undefined,
     next: RightsState,
-    item: CoreReadItem
+    item: CoreReadItem,
+    only?: ReadonlySet<string>,
+    lifted: ReadonlySet<string> = new Set()
   ) {
     rightsPassListener?.()
     const denied = deniedBy(next.snapshot)
@@ -1046,10 +1384,13 @@ export function createCore(options: {
         ? []
         : deniedPairs(
             writerContext,
-            deniedBefore === undefined
-              ? denied
-              : (object, scope) =>
-                  denied(object, scope) && !deniedBefore(object, scope)
+            only !== undefined
+              ? (object, scope) =>
+                  scope !== null && only.has(scope) && denied(object, scope)
+              : deniedBefore === undefined
+                ? denied
+                : (object, scope) =>
+                    denied(object, scope) && !deniedBefore(object, scope)
           )
     // Дефект самотесту: прохід прибирає кожну пару об'єкта, що втратив хоч одну.
     const judged = defects.has("rights-pass-purges-allowed")
@@ -1067,7 +1408,7 @@ export function createCore(options: {
     // втраченої; повертає наступне читання. На причинність сервера (читання
     // після знімка судила RLS) правило не покладається: репліка могла
     // відставати в правах.
-    const headerless = denying.flatMap((o) =>
+    const headerless = (only !== undefined ? [] : denying).flatMap((o) =>
       o.sections
         .owners()
         .filter((owner) =>
@@ -1077,13 +1418,67 @@ export function createCore(options: {
         )
         .map((owner) => ({ o, owner }))
     )
-    if (judged.length > 0 || headerless.length > 0) {
+    // Один прохід звуження для трьох входів (П4-B §6.2, правило 4): заміна — об'єкти, чий
+    // зріз фактів прав змінився (зник, з'явився чи змінився будь-який
+    // елемент; клієнт не судить, які рядки лишились видимими, — це вирішує
+    // перечитування під RLS); перший знімок — об'єкти читань, що пройшли до
+    // нього іншим запитом; зняття винятку R (заміною чи `known`) — пари R
+    // інших об'єктів, бо звуження у вікні їх минало.
+    const liftedR = only ?? lifted
+    // На `known` знімок не змінився: епоха звуження — епоха зняття.
+    const at = only !== undefined ? session.epochs.next() : next.appliedEpoch
+    const whole =
+      only !== undefined
+        ? []
+        : prev === undefined
+          ? [...beforeFirst].flatMap((name) => {
+              const o = objects.get(name)
+              return o === undefined || o.entry.rights === undefined ? [] : [o]
+            })
+          : [...objects.values()].filter(
+              (o) =>
+                o.entry.rights !== undefined &&
+                !sameFacts(
+                  rightsFactsOf(prev.snapshot, o.entry),
+                  rightsFactsOf(next.snapshot, o.entry)
+                )
+            )
+    const snapshots =
+      prev === undefined ? [next.snapshot] : [prev.snapshot, next.snapshot]
+    // Скоупи R, які зняла ця заміна й новий знімок дозволяє: їхні читання
+    // у вікні теж у польоті.
+    const allowedR = (o: ObjectState) =>
+      [...liftedR].filter((r) => !denied(o.name, r))
+    const narrowed: Narrowed[] = whole.map((o) => ({
+      o,
+      scopes:
+        o.entry.scopeKindId === undefined
+          ? [null]
+          : [...new Set([...kindScopes(o, snapshots), ...allowedR(o)])],
+    }))
+    if (liftedR.size > 0)
+      for (const o of objects.values()) {
+        if (o.entry.rights === undefined || o.entry.scopeColumn === undefined)
+          continue
+        if (whole.includes(o)) continue
+        // Без дозволеної пари R звужувати нічого: заборонені пари R прибирає
+        // прохід пар (`judged`), старше читання не пише бар'єр знімка чи
+        // `buryPair`, а прохід звуження лише будив би тримачів зайвим запитом.
+        const scopes = allowedR(o)
+        if (scopes.length > 0) narrowed.push({ o, only: liftedR, scopes })
+      }
+    buryNarrowed(narrowed, at)
+    const loads: Subset[] = []
+    if (judged.length > 0 || headerless.length > 0 || narrowed.length > 0) {
       session.commit(
         (scope) => {
           try {
             const writer = createWriter(writerContext, scope)
             for (const { object, scope: pair } of judged)
               writer.purge(object, { scope: pair }, { rights: true })
+            // Прохід звуження (П4-B §6.2, правило 4) — після purge: рядки заборонених пар
+            // уже прибрано, решту підтверджених рядків об'єкта ховає `hide`.
+            loads.push(...hideNarrowed(writer, narrowed, at))
             for (const { o, owner } of headerless) {
               ops.clearOwner(scope, o, owner)
               // Позначка `hide` власника — той самий шлях, що й `hide` прав:
@@ -1101,40 +1496,134 @@ export function createCore(options: {
         "rights"
       )
     }
+    // Незавантажений тримач: перше завантаження в польоті перезапускається
+    // (П12), бо його відповідь відкине надгробок пари.
+    if (loads.length > 0) invalidateLoads(loads, at)
+    if (only !== undefined) {
+      // Бар'єр зняття на `known`: знімок не змінився, тож `appliedEpoch` стану
+      // прав не рухається, а бар'єр того самого знімка стає з епохою зняття —
+      // читання, що стартувало у вікні винятку, пар R, які знімок забороняє,
+      // не запише, хоч пара й не мала збережених рядків. Бар'єр, а не
+      // надгробок пари: надгробок витісняє LRU (`tombstonesMax`), а гарантія
+      // прав не тримається на витіснюваному. Інших пар він не звужує: знімок
+      // той самий, тож читання у вікні вже судила RLS тих самих прав.
+      if (!defects.has("rights-no-barrier"))
+        session.epochs.setBarrier(barrierOf({ ...next, appliedEpoch: at }))
+      return
+    }
     if (prev === undefined) {
       firstRights = {
         appliedEpoch: next.appliedEpoch,
         request: requestOf(item),
       }
-      narrow(
-        [
-          ...beforeFirst.views,
-          ...[...beforeFirst.objects].flatMap((name) =>
-            holdersOf(writerContext, name)
-          ),
-        ],
-        next.appliedEpoch
-      )
-      beforeFirst.views.clear()
-      beforeFirst.objects.clear()
+      beforeFirst.clear()
       return
     }
     // Пари, які попередній знімок забороняв, а новий дозволяє: читання,
     // старше за попередній знімок, і далі їх не пише (бар'єр замінено).
+    // Поховання об'єкта, а не надгробок пари: надгробок витісняє LRU
+    // (`tombstonesMax`), і горизонт лише сховав би рядок забороненої тоді пари,
+    // а гарантія прав не тримається на витіснюваному. Ширше не стає: знову
+    // відкрита пара змінює факти прав об'єкта, тож прохід звуження вище вже
+    // поховав усі його пари новішою епохою; пар R підлога не судить, як і
+    // `buryNarrowed` (`PairBarrier.exempts`).
     for (const o of objects.values()) {
       const reopened = reopenedPairs(prev.snapshot, next.snapshot, o.entry)
-      if (reopened === "all")
+      if (reopened === "all" || reopened.length > 0)
         session.epochs.buryObject(o.name, prev.appliedEpoch)
-      else
-        for (const scope of reopened)
-          session.epochs.bury(pairId(o.name, scope), prev.appliedEpoch)
     }
-    narrow(
-      [...objects.values()]
-        .filter((o) => readNarrowed(prev.snapshot, next.snapshot, o.entry))
-        .flatMap((o) => holdersOf(writerContext, o.name)),
-      next.appliedEpoch
-    )
+  }
+
+  // Скоупи виду об'єкта з цих знімків.
+  const kindScopes = (
+    o: ObjectState,
+    snapshots: readonly RightsState["snapshot"][]
+  ): (string | null)[] =>
+    o.entry.scopeKindId === undefined
+      ? [null]
+      : [
+          ...new Set(
+            snapshots.flatMap((snapshot) =>
+              snapshot.scopeSets
+                .filter((x) => x.scopeKind === o.entry.scopeKindId)
+                .map((x) => x.scope)
+            )
+          ),
+        ]
+
+  // Надгробок пари звуженого об'єкта (П4-B §6.2, правило 4, «Читання в
+  // польоті»): читання, що стартувало до `at`, рядків пари не пише. Пари R у
+  // вікні винятку не ховаються — той самий реєстр, що й `deniedBy`. Це
+  // надгробок пари, а не поховання об'єкта: звужено лише пари скоупів
+  // `prev ∪ next`, поховання відкинуло б і читання незвужених пар; читання,
+  // старше за знімок, судить ще й бар'єр знімка (`denies`), який не
+  // витісняється.
+  function buryNarrowed(narrowed: readonly Narrowed[], at: number) {
+    for (const { o, scopes } of narrowed)
+      for (const scope of scopes) {
+        if (scope !== null && rootExceptions.has(scope)) continue
+        session.epochs.bury(pairId(o.name, scope), at)
+      }
+  }
+
+  // `hide` ключів звужених об'єктів і вимога складу тримачам з польотом,
+  // старшим за `at`: надгробок пари вимоги вигляду не ставить
+  // (`rejectedSince`). Повертає незавантажених тримачів — їх перезапускає
+  // `invalidateLoads` по виході з `commit`.
+  function hideNarrowed(
+    writer: Writer,
+    narrowed: readonly Narrowed[],
+    at: number
+  ): Subset[] {
+    const loads = new Set<Subset>()
+    for (const { o, only } of narrowed) {
+      const keys = narrowedKeys(o, only)
+      if (keys.length > 0) writer.hide(o.name, keys)
+      for (const s of holdersOf(writerContext, o.name)) {
+        if (!s.loaded) {
+          loads.add(s)
+          continue
+        }
+        const state = s.targetState
+        // Політ сторінки епохи не несе: будь-яка сторінка в польоті —
+        // старша за звуження, коли прохід іде в мить застосування.
+        const older =
+          (state.flight !== undefined && (state.flightEpoch ?? 0) < at) ||
+          state.rereadEpochs.some((e) => e < at) ||
+          s.paging.size > 0
+        if (older) requireConfirmation(s, at)
+      }
+    }
+    return [...loads]
+  }
+
+  // Ключі звуженого об'єкта, які ховає прохід: рядки сховища й
+  // власники рядків ТЧ без шапки в сховищі — `hide` прибирає їхні рядки ТЧ;
+  // `only` — лише пари знятих скоупів R. Пари скоупу R у вікні винятку не
+  // чіпаються: той самий реєстр, що й `deniedBy`.
+  function narrowedKeys(o: ObjectState, only?: ReadonlySet<string>): Key[] {
+    const taken = (scope: string | null | "unknown" | undefined) =>
+      scope === undefined
+        ? true
+        : scope !== null && scope !== "unknown" && rootExceptions.has(scope)
+          ? false
+          : only === undefined ||
+            (scope !== null && scope !== "unknown" && only.has(scope))
+    // Слот `removed` значення не має: ховати нічого.
+    const keys = [...o.rows.keys()].filter((key) => {
+      const e = o.rows.get(key)!
+      return e.removed === undefined && taken(e.scope)
+    })
+    const stored = new Set(keys)
+    for (const owner of o.sections.owners()) {
+      if (stored.has(owner) || o.rows.get(owner) !== undefined) continue
+      const scopes = o.entry.tabularSections.flatMap((t) => {
+        const scope = o.sections.get(owner, t.name)?.scope
+        return scope === undefined ? [] : [scope]
+      })
+      if (scopes.length > 0 && scopes.every(taken)) keys.push(owner)
+    }
+    return keys
   }
 
   let lastHash = options.snapshotHash
@@ -1161,6 +1650,7 @@ export function createCore(options: {
         .map((a) => a.name),
       rows,
       sections: createSectionStore({ object: name, session, rows }),
+      keyQueue: undefined,
     })
   }
   const objectOf = (name: ObjectName): ObjectState => {
@@ -1217,8 +1707,14 @@ export function createCore(options: {
     },
     own: (scope, o, key) => o.rows.own(scope, key),
     disown(scope, o, key) {
+      const before = o.rows.get(key)
       o.rows.disown(scope, key)
-      rowViews.touch(o.name, key)
+      // Ревізія ключа — «шапка змінилась» для вигляду, що її тримає: вона
+      // рухається, лише коли запис справді зник чи змінився. Звільнення одного
+      // з кількох власників значень не міняє, і без цієї умови друге
+      // утримання бачило б хибну зміну шапки (рядок 20).
+      if (before !== undefined && o.rows.get(key) !== before)
+        rowViews.touch(o.name, key)
     },
     putSection(
       scope,
@@ -1243,7 +1739,10 @@ export function createCore(options: {
         ownerScope,
         "owner-section"
       )
-      if (result === "written") touchSection(o, owner)
+      if (result === "written") {
+        touchSection(o, owner)
+        return "written"
+      }
       // ТЧ власника без шапки, відкинута бар'єром знімка: читання могло йти
       // тим самим запитом, що й `rights`, тож вигляд читає її ще раз — уже
       // після знімка, тож бар'єр її не судить.
@@ -1285,7 +1784,8 @@ export function createCore(options: {
   const collator = filterCollator()
   const registry = createRegistry({
     session,
-    tabVisible: () => visible,
+    tabHidden: () => gate.tabHidden(),
+    closed: () => gate.closed(),
     source,
     index,
     limits,
@@ -1334,80 +1834,127 @@ export function createCore(options: {
    * `readKeys`. Результат пишеться лише для ключів, що на мить `commit` мають
    * власника (§8.4): звільнений вигляд рядка не повертає.
    */
-  const tails = new Map<
-    ObjectState,
-    { pending: Set<Key>; flying: readonly Key[] | undefined; gen: number }
-  >()
-
   function runTail(o: ObjectState) {
-    const tail = tails.get(o)
-    if (
-      tail === undefined ||
-      tail.flying !== undefined ||
-      !session.token().valid
-    )
-      return
-    const keys = [...tail.pending]
-    tail.pending.clear()
-    if (keys.length === 0) return
-    tail.flying = keys
-    const gen = tail.gen
-    const token = session.childToken(() => tail.gen === gen)
-    const readEpoch = session.epochs.now()
-    const lease = source.lease()
-    const read = tracked(source, {
+    const queue = o.keyQueue
+    if (queue === undefined || queue.flying !== undefined) return
+    const tailCause = {
       reason: "requirement",
       requirement: "row-unfinished",
-      target: { kind: "keys", object: o.name },
-      site: "K3",
-      lease,
-    })
+    } as const
+    const tailTarget = { kind: "keys", object: o.name } as const
+    // Закриття судить шлюз (§5.3): ключі лишаються в черзі хвоста.
+    const admitted = source.admit(tailCause, tailTarget, "K3")
+    if (!isPermit(admitted)) return
+    o.keyQueue = keysTaken(queue)
+    const keys = o.keyQueue.flying
+    if (keys === undefined) return
+    const gen = o.keyQueue.gen
+    const token = session.childToken(() => o.keyQueue?.gen === gen)
+    const lease = source.lease()
+    // Мутації самотесту: політ підроблено чи взято з тестового входу, шлюз
+    // його не видавав, тож епоху старту йому дає шлях.
+    const extras = { lease, kind: "keys", token } as const
+    const flight = defects.has("read-bypasses-gate")
+      ? forgeFlight(tailCause, tailTarget, "K3", {
+          ...extras,
+          epoch: session.epochs.now(),
+        })
+      : defects.has("read-bypasses-gate-testing")
+        ? issueTestFlight(tailCause, tailTarget, "K3", {
+            ...extras,
+            epoch: session.epochs.now(),
+          })
+        : admitted.flight(extras)
+    const read = tracked(source, flight)
+    // Осідання хвоста: без повтору (§6.3) ключі перечитує вигляд. Відповідь
+    // пишеться лише для ключів, що на мить `commit` мають власника (§8.4);
+    // збій читання області запису не має — прохід лише знімає оренду.
+    const settleTail = (rows: readonly ServerRow[] | undefined) =>
+      settlePass<SettleEntry>(
+        session,
+        [
+          {
+            flight,
+            ...(rows === undefined ? { failure: { error: undefined } } : {}),
+          },
+        ],
+        {
+          token: required(flight.token, "its token"),
+          what: `tail ${o.name}`,
+          refused: () => true,
+          // Відкинута відповідь не пише нічого; без автоповтору (§6.3) ключі
+          // перечитує вигляд.
+          gate: () =>
+            session.acceptEpochs(
+              read.epochs,
+              required(flight.epoch, "its start epoch")
+            ),
+          apply: (_entry, scope) => {
+            const readEpoch = required(flight.epoch, "its start epoch")
+            const got = new Set<Key>()
+            for (const row of required(rows, "its answer")) {
+              got.add(row.key)
+              // Ключ без запису — і перший запис без колонки скоупу (П11),
+              // недосяжний: проєкція завжди несе scopeColumn (§10).
+              if ((o.rows.get(row.key)?.owners ?? 0) > 0)
+                ops.put(scope, o, row, readEpoch, false)
+            }
+            for (const key of keys) {
+              if (!got.has(key) && (o.rows.get(key)?.owners ?? 0) > 0)
+                ops.remove(scope, o, key, readEpoch)
+            }
+          },
+          applyFailed: (_entry, error) =>
+            log({ kind: "listener-failed", error }),
+        }
+      )
+    // Мутація «осідання повз прохід» (самотест): хвіст пише відповідь
+    // власним `commit` без брами епох проходу. Окрема функція, щоб виняток
+    // стража (`settle-guard.test.ts`) стосувався лише цієї гілки.
+    function settleBypassingPass(rows: readonly ServerRow[]) {
+      const readEpoch = required(flight.epoch, "its start epoch")
+      session.commit(
+        (scope) => {
+          for (const row of rows) {
+            if ((o.rows.get(row.key)?.owners ?? 0) > 0)
+              ops.put(scope, o, row, readEpoch, false)
+          }
+        },
+        token,
+        `tail ${o.name}`
+      )
+      flight.lease?.release()
+    }
     readKeys(read.source, o.entry, keys, {
       keysPerRequest: limits.keysPerRequest,
     })
       .then(
         (rows) =>
-          settle(lease, () =>
-            session.commit(
-              (scope) => {
-                // Відкинута відповідь не пише нічого; без автоповтору
-                // (§6.3) ключі перечитує вигляд.
-                if (session.acceptEpochs(read.epochs, readEpoch) === "discard")
-                  return
-                const got = new Set<Key>()
-                for (const row of rows) {
-                  got.add(row.key)
-                  // Ключ без запису — і перший запис без колонки скоупу (П11),
-                  // недосяжний: проєкція завжди несе scopeColumn (§10).
-                  if ((o.rows.get(row.key)?.owners ?? 0) > 0)
-                    ops.put(scope, o, row, readEpoch, false)
-                }
-                for (const key of keys) {
-                  if (!got.has(key) && (o.rows.get(key)?.owners ?? 0) > 0)
-                    ops.remove(scope, o, key, readEpoch)
-                }
-              },
-              token,
-              `tail ${o.name}`
-            )
-          ),
-        // Без автоповтору (§6.3): рядок лишається `stale` до наступного читання.
-        () => settle(lease, () => {})
+          defects.has("settle-bypasses-pass")
+            ? settleBypassingPass(rows)
+            : settleTail(rows),
+        () => settleTail(undefined)
       )
       .finally(() => {
-        tail.flying = undefined
+        if (o.keyQueue !== undefined) o.keyQueue = flightSettled(o.keyQueue)
         runTail(o)
       })
   }
 
+  function headerReadBySections(o: ObjectState, key: Key): boolean {
+    const holders = [...registry.subsets()].filter(
+      (s) => s.form.object === o && s.owned.has(key)
+    )
+    return (
+      holders.length > 0 &&
+      holders.every(
+        (s) => s.form.spec.kind === "section" && registry.readsByCheck(s)
+      )
+    )
+  }
+
   function scheduleTail(o: ObjectState, keys: readonly Key[]) {
-    const tail = tails.get(o) ?? {
-      pending: new Set<Key>(),
-      flying: undefined,
-      gen: 0,
-    }
-    tails.set(o, tail)
-    for (const key of keys) tail.pending.add(key)
+    o.keyQueue = keysQueued(o.keyQueue ?? createKeyQueue(), keys)
     runTail(o)
   }
 
@@ -1416,31 +1963,42 @@ export function createCore(options: {
   session.onFlush(() => {
     written.length = 0
     const closing = closed !== undefined
-    // Хвостове читання не стартує з flush пачки закриття (токен недійсний
-    // із `closing`, а `closed` сесії ще не виставлено).
-    if (!closing && session.token().valid) {
-      for (const o of objects.values()) {
-        const keys = o.rows.drainTail()
-        if (keys.length > 0) scheduleTail(o, keys)
-      }
-      // `hide` (права): види, що тримають сховані ключі, перечитуються після
-      // `commit`, з епохою старту не меншою за позначку.
-      const barredNow = [...barredSections]
-      barredSections.clear()
-      rereadBarred(barredNow)
-      const hiddenNow = [...hiddenKeys]
-      hiddenKeys.clear()
-      for (const [name, keys] of hiddenNow) {
-        // Несумісний об'єкт не перечитується: його значення не повертаються.
-        if (staleObjects.has(name)) continue
-        revalidateHolders(writerContext, name, keys, {
-          reason: "requirement",
-          requirement: "value-hidden",
-          site: "R10",
-        }).catch((error: unknown) => log({ kind: "listener-failed", error }))
-      }
+    // Пачка закриття теж доходить сюди: хвіст, тримачі схованих значень і ТЧ
+    // за бар'єром питають шлюз, і `closed` (токен недійсний із `closing`)
+    // відмовляє їм без запиту; черги, які це лишає, чистить `onClose`.
+    for (const o of objects.values()) {
+      // Ключ, який тримають лише ТЧ, що самі прочитають шапку (завантаження
+      // несе її в пачці, рядок 22), хвостом не читаємо: обмінів стільки ж, як
+      // на `main`.
+      const keys = o.rows
+        .drainTail()
+        .filter((key) => !headerReadBySections(o, key))
+      if (keys.length > 0) scheduleTail(o, keys)
     }
+    // `hide` (права): види, що тримають сховані ключі, перечитуються після
+    // `commit`, з епохою старту не меншою за позначку.
+    const barredNow = [...barredSections]
+    barredSections.clear()
+    rereadBarred(barredNow)
+    // Іменована перевірка «об'єкт не-цілі» (рішення архітекторки 25.11):
+    // несумісний тут — схований об'єкт, а не ціль; тримачі інших об'єктів
+    // шлюз допустив би, а значення несумісного об'єкта не повертаються.
+    // Несумісного тримача відмовляє пізня відмова (R10 × `stale-object`).
+    const hiddenNow = new Map(
+      [...hiddenKeys].filter(([name]) => !staleObjects.has(name))
+    )
+    hiddenKeys.clear()
+    // Один прохід на всі сховані об'єкти: вигляд, що тримає два з них (свій
+    // об'єкт і ціль `include`), читається раз.
+    if (hiddenNow.size > 0)
+      revalidateHolders(writerContext, hiddenNow, {
+        reason: "requirement",
+        requirement: "value-hidden",
+        site: "R10",
+      }).catch((error: unknown) => log({ kind: "listener-failed", error }))
     const notify = registry.afterCommit(closing)
+    // Пачку закриття вимога ТЧ не судить: спробу закриває журнал (`onClose`).
+    if (!closing) settleSectionRequests()
     // Ревізії й кеш `RowView` — лише для рядків, що є в сховищі.
     rowViews.settle(
       (object, key) =>
@@ -1470,9 +2028,12 @@ export function createCore(options: {
     rowViews.clear()
     dirtySections.clear()
     dirtyObjects.clear()
-    tails.clear()
+    for (const o of objects.values()) o.keyQueue = undefined
     purges.clear()
     scheduled.clear()
+    // Спробу закритої сесії закриває журнал мутацій (§6.5): наслідку вимоги ТЧ
+    // запитувач уже не чекає.
+    sectionRequests.clear()
     wave = undefined
     scheduler.stop()
     staleObjects.clear()
@@ -1482,10 +2043,7 @@ export function createCore(options: {
   // Хвіст у польоті під час purge: його відповідь могла нести рядок, якого на
   // мить purge у сховищі не було (П12); ключі перечитуються наново.
   function invalidateTail(o: ObjectState) {
-    const tail = tails.get(o)
-    if (tail === undefined) return
-    tail.gen++
-    for (const key of tail.flying ?? []) tail.pending.add(key)
+    if (o.keyQueue !== undefined) o.keyQueue = flightInvalidated(o.keyQueue)
   }
 
   const purges = new Map<ObjectName, number>()
@@ -1503,19 +2061,20 @@ export function createCore(options: {
       if (!wanted.has(`${s.form.object.name}\u0000${spec.owner}`)) continue
       groups.set(s.form.object, [...(groups.get(s.form.object) ?? []), s])
     }
+    const why = {
+      reason: "requirement",
+      requirement: "target-behind-header",
+      site: "R12",
+    } as const
     for (const [o, views] of groups)
-      singleFlight(writerContext, o, views, {
+      singleFlight(writerContext, o, admitViews(writerContext, views, why), {
         visibleOnly: false,
-        why: {
-          reason: "requirement",
-          requirement: "target-behind-header",
-          site: "R12",
-        },
-      }).done.catch(catchNarrow)
+        why,
+      }).done.catch(catchClosed)
   }
 
-  // Строки об'єктів у планувальнику (§8.4): перемикання епохи (Р5) і повтор
-  // відкинутої відповіді (Р6). Таймера на об'єкт немає: строк виконує такт, а
+  // Строки об'єктів у планувальнику (§8.4): перемикання епохи і повтор
+  // відкинутої відповіді (§6.2). Таймера на об'єкт немає: строк виконує такт, а
   // на прихованій вкладці — `resume()`. Два строки одного об'єкта незалежні:
   // перемикання перечитує всі його видимі вигляди, повтор — лише відкинуті.
   // `cause` строку — причина читання, яке він виконає; два строки, що
@@ -1533,8 +2092,9 @@ export function createCore(options: {
     cause: ReadCause,
     views?: ReadonlySet<Subset>
   ) {
-    // Несумісний об'єкт не читається (§10): строк йому не ставимо.
-    if (staleObjects.has(object)) return
+    // Несумісний об'єкт не читається (§10): строк йому не ставимо — запит
+    // умови шлюзу для таймера.
+    if (gate.staleObject(object)) return
     const at = now() + delayMs
     const held = scheduled.get(object) ?? {}
     scheduled.set(object, held)
@@ -1551,7 +2111,7 @@ export function createCore(options: {
     scheduler.request()
   }
 
-  // Хвиля приєднання (§8.4, Р10): об'єкти каналів, що (пере)підписались,
+  // Хвиля приєднання (П4-B §8.4 «Після приєднання», п. 4): об'єкти каналів, що (пере)підписались,
   // перечитуються разом, з одним строком на хвилю — рестарт Centrifugo не дає
   // шквалу. Хвиля лише планує: свіжість після розриву доводять епохи
   // (`Epochs.channelProven`) у мить застосування відповіді, а не хвиля.
@@ -1559,8 +2119,12 @@ export function createCore(options: {
   // прихованій вкладці хвилю бере `resume()`.
   let wave: { at: number; readonly objects: Set<ObjectName> } | undefined
   let lastWaveAt: number | undefined
-  function joinWave(object: ObjectName) {
-    if (!session.token().valid || staleObjects.has(object)) return
+  // Без об'єкта — приєднання каналу прав: хвиля читає лише службові частини.
+  function joinWave(object?: ObjectName) {
+    // Хвиля — строк планувальника: закрита сесія й несумісний об'єкт у неї не
+    // йдуть (запити умов шлюзу для таймера).
+    if (gate.closed() || (object !== undefined && gate.staleObject(object)))
+      return
     // Мутація самотесту: хвилі немає — ні читання, ні вимоги, ні строку.
     if (defects.has("rejoin-wave-no-read")) return
     if (wave === undefined) {
@@ -1575,7 +2139,7 @@ export function createCore(options: {
         objects: new Set(),
       }
     }
-    wave.objects.add(object)
+    if (object !== undefined) wave.objects.add(object)
     scheduler.request()
   }
 
@@ -1589,6 +2153,9 @@ export function createCore(options: {
   function fireWave() {
     const fired = wave
     wave = undefined
+    // Токен тут стереже не читання (їх судить шлюз), а ефекти хвилі поза ним:
+    // `lastWaveAt`, епоху, журнал сплеску, слухача діагностики й `commit`
+    // позначок — у вікні закриття вони не діють.
     if (fired === undefined || !session.token().valid) return
     const token = session.token()
     lastWaveAt = now()
@@ -1601,6 +2168,11 @@ export function createCore(options: {
     let reads = 0
     let readViews = 0
     for (const object of fired.objects) {
+      // Іменована перевірка (рішення архітекторки 25.11, варіант (в)): вона
+      // береже не читання (його судить шлюз, R4), а ефекти хвилі —
+      // `commit` позначок, слухача діагностики й сплеск. Виймати об'єкт із
+      // хвилі в `markStale` не можна: `sync()` до спрацювання показує вимогу
+      // приєднання, як на `main`.
       if (staleObjects.has(object)) continue
       const views = activeViews(writerContext, object)
       marked.push(object)
@@ -1623,7 +2195,7 @@ export function createCore(options: {
         }).catch((error: unknown) => log({ kind: "listener-failed", error }))
       }
     }
-    // Сплеск (Р13): хвиля, що справді перечитує; без читань запису немає.
+    // Сплеск (П4-B §8.4 «Метрики»): хвиля, що справді перечитує; без читань запису немає.
     if (reads > 0)
       log({
         kind: "revalidate-burst",
@@ -1647,14 +2219,20 @@ export function createCore(options: {
     if (session.token().valid) core.close("connection-refused")
   }
 
-  // Бере строки, що настали, й перечитує їх зараз (тільки на видимій вкладці:
-  // кличуть такт і `resume()`). Істина — чи було читання.
+  // Бере строки, що настали й що шлюз допускає зараз, і перечитує їх (кличуть
+  // такт і `resume()`). Істина — чи було читання.
   function runDue(): boolean {
     let ran = false
     dropDeferredWhenUnavailable()
     const catchLog = (error: unknown) => log({ kind: "listener-failed", error })
     for (const [name, held] of [...scheduled]) {
-      if (held.whole !== undefined && held.whole.at <= now()) {
+      // Строк, якого шлюз зараз не допускає (прихована вкладка), лишається
+      // до `resume()`: такт його не споживає.
+      if (
+        held.whole !== undefined &&
+        held.whole.at <= now() &&
+        timerReads(held.whole.cause, keysOf(name), "R1")
+      ) {
         const { cause } = held.whole
         held.whole = undefined
         // Строк об'єкта без видимих виглядів нічого не читає: такту з читанням
@@ -1666,15 +2244,22 @@ export function createCore(options: {
           why: { ...cause, site: "R1" },
         }).catch(catchLog)
       }
-      if (held.retry !== undefined && held.retry.at <= now()) {
+      if (
+        held.retry !== undefined &&
+        held.retry.at <= now() &&
+        timerReads(held.retry.cause, keysOf(name), "R3")
+      ) {
         const views = [...held.retry.views].filter((s) => s.alive && !s.purged)
         const cause = held.retry.cause
         held.retry = undefined
         // Повтор іде тим самим single-flight шляхом, що й явний `revalidate`.
-        const flight = singleFlight(writerContext, objectOf(name), views, {
-          visibleOnly: false,
-          why: { ...cause, site: "R3" },
-        })
+        const why = { ...cause, site: "R3" } as const
+        const flight = singleFlight(
+          writerContext,
+          objectOf(name),
+          admitViews(writerContext, views, why),
+          { visibleOnly: false, why }
+        )
         if (flight.started > 0) ran = true
         flight.done.catch(catchLog)
       }
@@ -1691,8 +2276,9 @@ export function createCore(options: {
     for (const o of objects.values()) {
       for (const key of o.rows.keys()) rowViews.touch(o.name, key)
       // Несумісний об'єкт не перечитується (§10): його вигляди лишаються в
-      // стані `isStale`, а не переходять в `error`.
-      if (staleObjects.has(o.name)) continue
+      // стані `isStale`, а не переходять в `error`. Строк R1 — запит умови
+      // шлюзу для таймера.
+      if (gate.staleObject(o.name)) continue
       if (scheduled.get(o.name)?.whole !== undefined) continue
       if (!activeViews(writerContext, o.name).some((v) => v.visible)) continue
       schedule(
@@ -1719,7 +2305,10 @@ export function createCore(options: {
 
   function overHydratedRows(s: Subset): boolean {
     if (s.form.spec.kind === "section")
-      return s.sectionRead !== undefined && s.sectionRead < hydrationEpoch
+      return (
+        s.targetState.sectionRead !== undefined &&
+        s.targetState.sectionRead < hydrationEpoch
+      )
     const stale = (o: ObjectState, keys: Iterable<Key>) => {
       for (const key of keys) {
         const e = o.rows.get(key)
@@ -1750,45 +2339,52 @@ export function createCore(options: {
   }
 
   // Знімок виводить `needsRefresh` з вимоги й видимості вкладки (§8.4,
-  // п. 7): перехід вкладки його змінює й без запису.
+  // п. 7): перехід вкладки його змінює й без запису. Ціль без вимоги складу
+  // перехід «вхід похідних змінився» пропускає: її похідні від вкладки не
+  // залежать.
   function touchRequirements() {
     for (const s of registry.subsets())
-      if (s.unconfirmedSince !== undefined) s.dirty = true
+      s.targetState = derivedInputChanged(s.targetState, "tab-hidden")
   }
 
-  const requirementEnv = {
-    versions: session.versions,
-    tabVisible: () => visible,
-  }
-
-  // Одна умова з точками осідання (§8.4, п. 7): вимога стоїть, вигляд видимий
-  // на видимій вкладці, і її ніхто інший не прочитає — ні читання з епохи
-  // вимоги в польоті чи в черзі, ні пауза збоїв, ні межа відкинутих.
+  // Одна умова з точками осідання (§8.4, п. 7): вимога стоїть, вигляд видимий,
+  // і її ніхто інший не прочитає — ні читання з епохи вимоги в польоті чи в
+  // черзі, ні пауза збоїв.
   function readRequirement(s: Subset) {
+    // Вимогу ТЧ читає такт (R19): обіцянка, що знялась поза `commit`, міняє
+    // її строк без flush, тож перепланування — тут.
+    if (sectionRequests.has(s)) scheduler.request()
     if (!s.alive || s.purged || !s.loaded) return
-    if (staleObjects.has(s.form.object.name)) return
-    if (!requirementPending(s, requirementEnv)) return
-    singleFlight(writerContext, s.form.object, [s], {
-      visibleOnly: false,
-      why: {
-        reason: "requirement",
-        requirement: "composition-unconfirmed",
-        site: "R13",
-      },
-    }).done.catch((error: unknown) => log({ kind: "listener-failed", error }))
+    // `stale-object`, межу відкинутих і вкладку судить шлюз (R13) в
+    // `admitViews` нижче.
+    if (!requirementPending(s)) return
+    const why = {
+      reason: "requirement",
+      requirement: "composition-unconfirmed",
+      site: "R13",
+    } as const
+    singleFlight(
+      writerContext,
+      s.form.object,
+      admitViews(writerContext, [s], why),
+      {
+        visibleOnly: false,
+        why,
+      }
+    ).done.catch((error: unknown) => log({ kind: "listener-failed", error }))
   }
 
   function readHydrated(s: Subset) {
     if (hydration !== "ended") return
     if (defects.has("late-hydrated-not-reread")) return
-    if (staleObjects.has(s.form.object.name)) return
-    if (!(s.visible ?? s.listeners.size > 0)) return
+    // `stale-object` судить шлюз (R14) у `revalidateHydrated`.
+    if (!isVisible(s.targetState)) return
     if (defects.has("hydrated-row-not-reread") && !heldBySnapshot.has(s)) return
     if (!overHydratedRows(s)) return
     // Читання, що стартувало після гідратації, уже в польоті (звірка чи `revalidate`):
     // його відповідь зробить рядки довіреними; власне завантаження ловить
     // `revalidateHydrated` (`flight`).
-    if (s.rereadEpochs.some((at) => at >= hydrationEpoch)) return
+    if (s.targetState.rereadEpochs.some((at) => at >= hydrationEpoch)) return
     revalidateHydrated(writerContext, s, {
       reason: "requirement",
       requirement: "hydration-trust",
@@ -1800,91 +2396,275 @@ export function createCore(options: {
   // відкидається, тож відкладені строки (перемикання епохи, повтор відкинутої
   // відповіді) були б читаннями без шансу й без паузи.
   // Запит скидає `scheduled`: після межі відкинутих жодне відкладене читання
-  // не має виконатися (§6.2).
+  // не має виконатися (§6.2). Наслідок осідання за межею, не
+  // допуск: гасить строки R1, R3 і хвилю R4 разом.
   function dropDeferredWhenUnavailable() {
-    if (!session.versions.unavailable()) return
+    if (!gate.settledPastBound()) return
     scheduled.clear()
     wave = undefined
   }
 
+  // Чи читає шлюз строк такту зараз (§5.3): та сама таблиця допуску, що судить
+  // політ, і на прихованій вкладці (колонка «Прихована й невидима» §5.2).
+  // Строк, якого шлюз зараз не допускає, таймера не ставить, а такт його не
+  // бере; гілки за видом вимоги немає. Ціль строку об'єкта — його ключі:
+  // умови шлюзу відповідають для вигляду й ключів однаково, інакше — лише для
+  // служби.
+  const timerReads = (cause: ReadCause, target: ReadTarget, site: SiteCode) =>
+    isPermit(gate.admit(cause, target, site))
+  const keysOf = (object: ObjectName): ReadTarget => ({ kind: "keys", object })
+  const INTERVAL: ReadCause = { reason: "interval" }
+  const RIGHTS_TARGET: ReadTarget = { kind: "service", service: "rights" }
+  // Хвиля читає службові частини завжди, а об'єкти — лише сумісні (`joinWave`):
+  // її допуск судиться за службовою ціллю.
+  const waveReads = () =>
+    timerReads(
+      { reason: "requirement", requirement: "channel-rejoin" },
+      RIGHTS_TARGET,
+      "R4"
+    )
+
   function schedulerDue(): number | undefined {
     let due: number | undefined
-    dropDeferredWhenUnavailable()
-    // Після межі відкинутих планувальник нічого не читає до нової сесії (§6.2).
-    if (
-      session.versions.unavailable() &&
-      !defects.has("scheduler-reads-unavailable")
-    )
-      return undefined
-    for (const held of scheduled.values()) {
-      for (const at of [held.whole?.at, held.retry?.at])
-        if (at !== undefined && (due === undefined || at < due)) due = at
-    }
-    for (const o of objects.values()) {
-      if (staleObjects.has(o.name)) continue
-      const at = nextViewDue(writerContext, o.name)
+    const take = (at: number | undefined) => {
       if (at !== undefined && (due === undefined || at < due)) due = at
     }
-    const rightsAt = rightsDueAt()
-    if (rightsAt !== undefined && (due === undefined || rightsAt < due))
-      due = rightsAt
-    if (wave !== undefined && (due === undefined || wave.at < due))
-      due = wave.at
+    dropDeferredWhenUnavailable()
+    // Після межі відкинутих планувальник нічого не читає до нової сесії (§6.2):
+    // строку таймера немає (запит шлюзу для таймера).
+    if (gate.discardBound() && !defects.has("scheduler-reads-unavailable"))
+      return undefined
+    for (const [name, held] of scheduled) {
+      if (
+        held.whole !== undefined &&
+        timerReads(held.whole.cause, keysOf(name), "R1")
+      )
+        take(held.whole.at)
+      if (
+        held.retry !== undefined &&
+        timerReads(held.retry.cause, keysOf(name), "R3")
+      )
+        take(held.retry.at)
+    }
+    for (const o of objects.values()) {
+      // Строк виглядів несумісного об'єкта — запит шлюзу для таймера.
+      if (gate.staleObject(o.name)) continue
+      if (!timerReads(INTERVAL, keysOf(o.name), "R2")) continue
+      take(nextViewDue(writerContext, o.name))
+    }
+    if (timerReads(RIGHTS_UNCONFIRMED, RIGHTS_TARGET, "S2"))
+      take(rightsRequirementDue())
+    if (timerReads(INTERVAL, RIGHTS_TARGET, "S2")) take(rightsDueAt(true))
+    for (const s of sectionRequests.keys())
+      if (sectionReads(s)) take(sectionDue(s))
+    if (wave !== undefined && waveReads()) take(wave.at)
     return due
   }
 
-  // Строк знімка прав (Р2): `rightsAt + I` лише на видимій вкладці, коли
-  // частина не летить (інакше прострочений строк давав би такти з таймером
-  // 0 мс) і сховище не порожнє.
-  function rightsDueAt(): number | undefined {
-    if (!rightsEnabled || !visible || rightsFlying) return undefined
-    if (rightsSentAt === undefined) return undefined
-    if (![...objects.values()].some((o) => o.rows.size > 0)) return undefined
-    return rightsSentAt + limits.revalidateIntervalMs
+  // Строк знімка прав (§5.7): найраніший зі строку вимоги після `create`
+  // кореня й інтервалу знімка; `interval` — лише інтервал (такт судить строк
+  // вимоги окремо, з її причиною).
+  function rightsDueAt(interval = false): number | undefined {
+    const required = interval ? undefined : rightsRequirementDue()
+    const state = services.rights.targetState
+    // Інтервал (П4-B §8.4 «Склад службових частин»): `rightsAt + I` лише на видимій вкладці, коли частина не
+    // летить (інакше прострочений строк давав би такти з таймером 0 мс) і є
+    // інтерес (спека ядра §5.8): рядки в сховищі або утримувач `can`.
+    // Вкладка — запит шлюзу для таймера.
+    const periodic =
+      !rightsEnabled ||
+      gate.tabHidden() ||
+      inFlight(state) ||
+      // Строк запису службової цілі — мить останньої відправки частини.
+      state.refreshedAt === undefined ||
+      (rightsListeners.size === 0 &&
+        ![...objects.values()].some((o) => o.rows.size > 0))
+        ? undefined
+        : state.refreshedAt + limits.revalidateIntervalMs
+    if (required === undefined) return periodic
+    return periodic === undefined ? required : Math.min(required, periodic)
   }
+
+  // Власний строк вимоги знімка (спека ядра §5.2) не залежить від вкладки, строку
+  // відправки й сховища. Політ, що стоїть, дає свій наслідок осіданням
+  // (зняття чи повтор), тож строк у польоті лише крутив би таймер 0 мс.
+  function rightsRequirementDue(): number | undefined {
+    const state = services.rights.targetState
+    if (!rightsEnabled || inFlight(state)) return undefined
+    return requirementOf(state, "rights-unconfirmed")?.due
+  }
+  // Вимога «ТЧ підтверджено перед записом» (§5.2):
+  // запитувач — спроба дельти рядка ТЧ, по одному на вигляд ТЧ. Строк вимоги
+  // читає планувальник, як строк вимоги знімка; наслідок запитувач чує один
+  // раз, у flush `commit`, що його вирішив.
+  const sectionRequests = new Map<Subset, (outcome: SectionOutcome) => void>()
+
+  // Строк читання вимоги ТЧ. Читання зі стартом не раніше `since`, що летить
+  // чи стоїть у черзі, її вже обіцяє (його осідання — зняття чи повтор), тож
+  // строк тоді лише крутив би таймер 0 мс; без строку — бюджет вичерпано.
+  function sectionDue(s: Subset): number | undefined {
+    const stands = requirementOf(s.targetState, "section-unconfirmed")
+    if (stands === undefined || !s.alive || s.purged) return undefined
+    if (promisedFrom(s.targetState, stands.since)) return undefined
+    return stands.due
+  }
+
+  // Запит шлюзу для таймера: строк, якого шлюз не допускає, таймера
+  // не ставить; таку ТЧ запитувач покидає в `settleSectionRequests` (клітинки
+  // R19 — базові: відмовляють `closed`, `stale-object`, `discard-bound`).
+  const sectionReads = (s: Subset) =>
+    timerReads(
+      SECTION_UNCONFIRMED,
+      { kind: "view", object: s.form.object.name, id: s.targetId },
+      SECTION_UNCONFIRMED.site
+    )
+
+  // Такт: ТЧ, чий строк настав, перечитуються системним перечитуванням (R19);
+  // вигляд у польоті отримує хвіст, тож старт — не раніше `since`.
+  function readSections() {
+    for (const s of [...sectionRequests.keys()]) {
+      const due = sectionDue(s)
+      if (due === undefined || due > now()) continue
+      singleFlight(
+        writerContext,
+        s.form.object,
+        admitViews(writerContext, [s], SECTION_UNCONFIRMED),
+        { visibleOnly: false, why: SECTION_UNCONFIRMED }
+      ).done.catch((error: unknown) => log({ kind: "listener-failed", error }))
+    }
+  }
+
+  // Наслідок вимоги ТЧ запитувачу: доказ її зняв — `confirmed`; бюджет
+  // вичерпано чи ТЧ уже не прочитати (вигляд відпущено чи `purged`, власник
+  // `removed`; шлюз
+  // відмовляє читанню R19: об'єкт несумісний, межа відкинутих) — `gave-up`, і
+  // вимога знімається зі спробою.
+  function settleSectionRequests() {
+    for (const s of [...sectionRequests.keys()]) settleSectionRequest(s)
+  }
+
+  // Власник `removed` рядків ТЧ не має (§6.2, правило 5): читання ТЧ його
+  // не доведе, доки слот не зніме перечитування шапки.
+  const ownerRemoved = (s: Subset) =>
+    s.form.spec.kind === "section" &&
+    s.form.object.rows.get(s.form.spec.owner)?.removed !== undefined
+
+  function settleSectionRequest(s: Subset) {
+    const done = sectionRequests.get(s)
+    if (done === undefined) return
+    const stands = requirementOf(s.targetState, "section-unconfirmed")
+    if (
+      stands !== undefined &&
+      stands.due !== undefined &&
+      s.alive &&
+      !s.purged &&
+      !ownerRemoved(s) &&
+      sectionReads(s)
+    )
+      return
+    sectionRequests.delete(s)
+    if (stands !== undefined) s.targetState = liftWithAttempt(s.targetState)
+    try {
+      done(stands === undefined ? "confirmed" : "gave-up")
+    } catch (error) {
+      log({ kind: "listener-failed", error })
+    }
+  }
+
+  // Утриманий вигляд ТЧ власника: на ньому стоїть вимога дельти рядка.
+  function heldSection(
+    object: ObjectName,
+    owner: Key,
+    section: string
+  ): Subset | undefined {
+    const s = registry.find({ kind: "section", object, owner, section })
+    return s?.alive === true ? s : undefined
+  }
+
+  function confirmSection(
+    s: Subset,
+    done: (outcome: SectionOutcome) => void
+  ): () => void {
+    if (s.form.spec.kind !== "section" || !s.alive)
+      throw new Error("a section is confirmed on its held section view")
+    if (sectionRequests.has(s))
+      throw new Error("a section is confirmed for one write at a time")
+    // Епоха постановки — нова: читання, що стартувало раніше, вимоги не знімає.
+    s.targetState = addRequirement(s.targetState, {
+      kind: "section-unconfirmed",
+      since: session.epochs.next(),
+      due: now(),
+      attempt: 0,
+    })
+    sectionRequests.set(s, done)
+    // Лише ця вимога: виклик може йти всередині `commit` запитувача, а
+    // наслідки інших вимог чують у flush.
+    settleSectionRequest(s)
+    scheduler.request()
+    return () => {
+      if (sectionRequests.get(s) !== done) return
+      sectionRequests.delete(s)
+      s.targetState = liftWithAttempt(s.targetState)
+      scheduler.request()
+    }
+  }
+
   let lastTickAt: number | undefined
   // Один таймер на ядро (§6.7). Такт — звірка з вікном `0,1 × I`, але без
   // частини `version`: версію каталогу звіряють гідратація, `resume()` і
-  // `serverHash` (Р8).
+  // `serverHash` (§8.4).
   const scheduler = createScheduler({
     now,
-    visible: () => visible,
-    closed: () => closed !== undefined || !session.token().valid,
+    // Запит умови шлюзу для таймера: `core.close` ставить знімок
+    // закриття й робить токен недійсним без коду між ними, тож окремої
+    // перевірки знімка не треба.
+    closed: () => gate.closed(),
     dueAt: schedulerDue,
     tick() {
-      if (
-        session.versions.unavailable() &&
-        !defects.has("scheduler-reads-unavailable")
-      ) {
+      // Запит шлюзу для таймера: охороняє не-читальні ефекти такту —
+      // такт приймача, строк знімка прав, `lastTickAt`, `scheduled.clear()`;
+      // читання R2 судить `admit` у `reconcile`.
+      if (gate.discardBound() && !defects.has("scheduler-reads-unavailable")) {
         scheduled.clear()
         return
       }
       const minAgeMs = 0.9 * limits.revalidateIntervalMs
-      // Такт без цілей `lastTickAt` не рухає (шов B5b, Р10).
+      // Такт без цілей `lastTickAt` не рухає (шов приймача, П4-B §8.4).
       let read = false
-      for (const o of objects.values())
-        if (
-          !staleObjects.has(o.name) &&
-          hasDueViews(writerContext, o.name, minAgeMs)
-        )
-          read = true
+      for (const o of objects.values()) {
+        if (gate.staleObject(o.name)) continue
+        // Такт на прихованій вкладці (строк, допущений там) виглядів не бере:
+        // їхній інтервал шлюз відкладає.
+        if (!timerReads(INTERVAL, keysOf(o.name), "R2")) continue
+        if (hasDueViews(writerContext, o.name, minAgeMs)) read = true
+        // Рядок 18: збійне перше завантаження після паузи — те саме
+        // завантаження (M7), без дії користувача.
+        for (const s of dueFirstLoads(writerContext, o.name))
+          registry.load(s, { reason: "retry", site: "M7" })
+      }
       if (runDue()) read = true
-      if (wave !== undefined && wave.at <= now()) fireWave()
+      readSections()
+      if (wave !== undefined && wave.at <= now() && waveReads()) fireWave()
       receiver?.tick()
       if (read) lastTickAt = now()
       // Знімок має власний строк; без видимих виглядів пакет несе лише його.
-      const rightsAt = rightsDueAt()
+      // Строк вимоги читає знімок з причиною вимоги, а не інтервалу.
+      const requiredAt = rightsRequirementDue()
+      const required = requiredAt !== undefined && requiredAt <= now()
+      const rightsAt = rightsDueAt(true)
       reconcile(
         { reason: "interval", site: "R2" },
         { minAgeMs },
         undefined,
         // Строк знімка бере те саме вікно `0,1 × I`, що й вигляди: інакше
-        // `refreshedAt` виду трохи раніший за `rightsSentAt` розколов би такт.
-        rightsAt !== undefined &&
-          rightsAt <= now() + 0.1 * limits.revalidateIntervalMs
+        // `refreshedAt` виду трохи раніший за мить відправки знімка розколов би
+        // такт.
+        required ||
+          (rightsAt !== undefined &&
+            rightsAt <= now() + 0.1 * limits.revalidateIntervalMs)
           ? ["rights"]
           : [],
-        { reason: "interval" }
+        required ? RIGHTS_UNCONFIRMED : { reason: "interval" }
       )
     },
     defects,
@@ -1898,7 +2678,6 @@ export function createCore(options: {
   const writerContext: WriterContext = {
     session,
     readRequirement: (s) => readRequirement(s),
-    tabVisible: () => visible,
     source,
     limits,
     strict: options.strict ?? false,
@@ -1930,10 +2709,15 @@ export function createCore(options: {
       index,
       writer: writerContext,
       rights: () => rights,
-      visible: () => visible,
+      tabHidden: () => gate.tabHidden(),
       commit: (fn, token) => core.commit(fn, token),
       filterCollator: collator,
       joinWave,
+      requireRights: ({ jitter, refreshTokens }) =>
+        requireRights(
+          jitter ? now() + Math.floor(Math.random() * RIGHTS_JITTER_MS) : now(),
+          refreshTokens
+        ),
       requestVersion: () => core.requestVersion(),
       connectionRefused,
       signalReads: () => signalReadListener,
@@ -1966,8 +2750,8 @@ export function createCore(options: {
     // Строк перемикання епохи не перечитає несумісний об'єкт: `revalidate` у
     // ньому перевів би вигляди в `error` замість `isStale`.
     scheduled.delete(o.name)
-    // Частини, що вже стоять у черзі обмежувача, теж не підуть.
-    source.refuse?.(o.name)
+    // Частини, що вже стоять у черзі збирача й обмежувача, не підуть: їх
+    // відмовляє той самий предикат шлюзу на скиданні й на старті задачі.
     // Власник із рядками ТЧ може не мати шапки в сховищі (`disown`).
     createWriter(writerContext, scope).hide(o.name, [
       ...new Set([...o.rows.keys(), ...o.sections.owners()]),
@@ -2004,50 +2788,143 @@ export function createCore(options: {
     for (const object of turned) notifyStaleClient(object)
   }
 
+  // Осідання службового польоту: той самий прохід осідання, що й у
+  // видів, і той самий шов кроку 7 (`settleTarget` за видом цілі) — запис
+  // служби змінює лише перехід «політ осів». Відповідь частин уже застосована
+  // збирачем синхронно (бар'єр відповіді `createBatcher`, драбина `acceptRights`), тож кроки 4–5
+  // лише несуть наслідок, який вона дала.
+  interface ServiceEntry extends SettleEntry {
+    readonly outcome: SettleOutcome
+  }
+  function settleService(
+    part: ServicePart,
+    flight: Flight,
+    outcome: SettleOutcome
+  ) {
+    const target = services[part]
+    settlePass<ServiceEntry>(
+      session,
+      [
+        {
+          flight,
+          outcome,
+          ...(outcome === "failed" ? { failure: { error: undefined } } : {}),
+        },
+      ],
+      {
+        token: session.token(),
+        what: `service ${part}`,
+        // Відповідь уже застосована збирачем і драбиною прав: прохід лише
+        // осаджує запис і порожнього `commit` (зайвого flush) не відкриває.
+        writeless: true,
+        // Закрита сесія нічого не осаджує й пізньої відповіді не журналить.
+        quiet: (entry) => entry.outcome === "closed",
+        gate: (entry) =>
+          entry.outcome === "discarded-by-epoch" ? "discard" : "apply",
+        settleTarget: (settled, result, _evidence, failure) => {
+          settleTarget(target, settled, result, failure, {
+            readFailed: false,
+            settledAt: now(),
+          })
+        },
+      }
+    )
+    // Остання спроба осіла: місце польоту стоїть до кінця ланцюга, але
+    // відповіді вже не несе.
+    target.targetState = slotChanged(target.targetState, { kind: "answered" })
+  }
+
   // Один запит `version` за раз і не більше одного хвоста: частина, що ще
   // стоїть у черзі збирача, зливає виклики (вона вийде з наступним пакетом),
-  // під час польоту — один хвіст.
-  let versionFlying = false
-  let versionTail = false
-  function startVersion() {
-    versionFlying = true
+  // під час польоту — один хвіст (черга запису службової цілі).
+  function startVersion(permit: Permit) {
+    services.version.targetState = startFlight(services.version.targetState, {
+      kind: "service",
+      cause: VERSION_UNCONFIRMED,
+    })
     const token = session.token()
+    const flight = permit.flight({ kind: "service" })
     source
-      .read([{ type: "version" }], {
-        reason: "requirement",
-        requirement: "version-unconfirmed",
-        target: { kind: "service", service: "version" },
-        site: "S1",
-      })
+      .read([{ type: "version" }], flight)
       .then(
-        () => {
-          // Значення застосував збирач синхронно з відповіддю (бар'єр Р3).
+        ({ items }) => {
+          // Значення застосував збирач синхронно з відповіддю (бар'єр відповіді `createBatcher`).
+          settleService(
+            "version",
+            flight,
+            items[0]?.ok === true ? "applied" : "failed"
+          )
         },
         (error: unknown) => {
           if (token.valid) log({ kind: "listener-failed", error })
+          settleService("version", flight, "failed")
         }
       )
       .finally(() => {
-        versionFlying = false
-        if (!versionTail) return
-        versionTail = false
+        const tail = services.version.targetState.trailing
+        services.version.targetState = slotChanged(
+          services.version.targetState,
+          { kind: "freed", alive: true }
+        )
+        if (tail === undefined) return
         core.requestVersion()
       })
   }
 
+  // Вимога «знімок не підтверджено» службовій цілі (§5.2): одне місце
+  // постановки для осідання кореня, сигналу прав і відмови каналу прав.
+  // Епоха постановки — нова: частина `rights`, відправлена до неї, вимоги не
+  // знімає (§5.2 «допущеної не раніше `e`»). Таймера вимога не має: її строк
+  // читає планувальник. Вимога закритої сесії (утримувач `can`
+  // після закриття) нічого не читає: її читання й таймер відмовляє шлюз.
+  // `since` — епоха допуску польоту, що вже летить, коли його успіх має
+  // зняти вимогу, а збій — лишити її з паузою повтору.
+  function requireRights(
+    due: number,
+    refreshTokens = false,
+    since = session.epochs.next()
+  ) {
+    if (!rightsEnabled) return
+    services.rights.targetState = addRequirement(services.rights.targetState, {
+      kind: "rights-unconfirmed",
+      since,
+      due,
+      attempt: 0,
+      ...(refreshTokens ? { refreshTokens: true as const } : {}),
+    })
+    scheduler.request()
+  }
+
   // `cause` — чому знімок потрібен: вимога чи строк такту (рядок S2).
   function requestRightsFor(cause: ReadCause) {
-    if (!rightsEnabled || !session.token().valid) return
-    if (!rightsFlying) {
-      // Збій частини вже в журналі (`rights-failed`) — повтору немає (Р8).
+    if (!rightsEnabled) return
+    // `closed` судить шлюз до `promised` (польоту й хвоста), як на `main`.
+    const admitted = source.admit(
+      cause,
+      { kind: "service", service: "rights" },
+      "S2"
+    )
+    if (!isPermit(admitted)) return
+    if (!inFlight(services.rights.targetState)) {
+      // Старт польоту, що виконує вимогу з позначкою сигналу користувача,
+      // поновлює токени каналів раз (П4-B §9.3): межа частоти — single-flight і
+      // джитер вимоги; політ, що вже летів, позначки не бере.
+      const marked =
+        requirementOf(services.rights.targetState, "rights-unconfirmed")
+          ?.refreshTokens === true
+      services.rights.targetState = takeRefresh(services.rights.targetState)
+      if (marked) receiver?.refreshTokens()
+      // Збій частини вже в журналі (`rights-failed`) — повтору немає (П4-B §9.3),
+      // крім вимоги після `create` кореня: її повтор — строк вимоги (§5.2).
       source
-        .read([{ type: "rights" }], {
-          ...cause,
-          target: { kind: "service", service: "rights" },
-          site: "S2",
-        })
+        .read([{ type: "rights" }], admitted.flight({ kind: "service" }))
         .catch(() => {})
-    } else if (!batcher.hasQueuedRights()) rightsTail ??= cause
+    } else if (!batcher.hasQueuedRights())
+      // Зайняте місце польоту зливає запит у чергу з причиною першого.
+      services.rights.targetState = startFlight(services.rights.targetState, {
+        kind: "service",
+        cause,
+      })
   }
 
   // Звірка (§6.7): версія каталогу й перечитування видимих виглядів живих
@@ -2057,7 +2934,7 @@ export function createCore(options: {
     why: ReadWhy,
     reconcileOptions: { minAgeMs?: number } = {},
     snapshotViews?: ReadonlySet<Subset>,
-    // Склад службових частин (Р2): `endHydration` і `resume()` шлють
+    // Склад службових частин (П4-B §8.4): `endHydration` і `resume()` шлють
     // `version` і `rights`, такт — `rights`, коли настав строк знімка.
     services: readonly ServicePart[] = ["version", "rights"],
     rightsCause: ReadCause = RIGHTS_UNCONFIRMED
@@ -2065,9 +2942,9 @@ export function createCore(options: {
     if (services.includes("version")) core.requestVersion()
     if (services.includes("rights")) requestRightsFor(rightsCause)
     for (const o of objects.values()) {
-      // Несумісний об'єкт не читається (§10): перечитування перевело б його
-      // вигляди в `error` замість показати `isStale`.
-      if (staleObjects.has(o.name)) continue
+      // Несумісний об'єкт не читається (§10): шлюз відмовляє кожному його
+      // вигляду в `revalidate` (R2, R5, R6), тож вигляди лишаються `isStale`,
+      // а не переходять в `error`.
       if (
         !activeViews(writerContext, o.name).some((v) => v.visible) &&
         !(snapshotViews !== undefined && holdsAny(o, snapshotViews))
@@ -2090,7 +2967,8 @@ export function createCore(options: {
     freshness: {
       lastTickAt: () => lastTickAt,
       requestReread(names, { jitterMs }) {
-        if (!session.token().valid) return
+        // Строк R1 — запит умови шлюзу для таймера.
+        if (gate.closed()) return
         for (const name of names)
           schedule(name, Math.floor(Math.random() * jitterMs), {
             reason: "requirement",
@@ -2120,16 +2998,26 @@ export function createCore(options: {
       )
     },
     requestVersion() {
-      if (!session.token().valid) return
-      if (!versionFlying) startVersion()
-      else if (!batcher.hasQueuedVersion()) versionTail = true
+      // `closed` судить шлюз до `promised` (польоту й хвоста), як на `main`.
+      const admitted = source.admit(
+        VERSION_UNCONFIRMED,
+        { kind: "service", service: "version" },
+        "S1"
+      )
+      if (!isPermit(admitted)) return
+      if (!inFlight(services.version.targetState)) startVersion(admitted)
+      else if (!batcher.hasQueuedVersion())
+        services.version.targetState = startFlight(
+          services.version.targetState,
+          { kind: "service", cause: VERSION_UNCONFIRMED }
+        )
     },
     requestRights: () => requestRightsFor(RIGHTS_UNCONFIRMED),
     rights: () => rights,
     serverHash(hash, parts) {
       const changed = lastHash !== undefined && hash !== lastHash
       lastHash = hash
-      // Знімок прав слідує за `version` (Р9): одна мікрозадача — один запит, а
+      // Знімок прав слідує за `version` (П4-B §9.3): одна мікрозадача — один запит, а
       // відповідь з частиною `version` нового запиту не запускає нічого (§10),
       // тож два хеші, що чергуються, не дають пінг-понгу. Знімок відповіді з
       // частиною `rights` уже від нового сервера: другий запит `rights` за
@@ -2141,7 +3029,7 @@ export function createCore(options: {
     },
     staleClient(object) {
       const o = objects.get(object)
-      if (o === undefined || !session.token().valid) return
+      if (o === undefined || gate.closed()) return
       const token = session.token()
       let turned = false
       session.commit(
@@ -2160,20 +3048,49 @@ export function createCore(options: {
       core.requestVersion()
     },
     dehydrate() {
-      if (closed !== undefined || !session.token().valid)
-        throw new TypeError("the core is closed")
+      // Запит умови шлюзу: знімок закриття ставить `core.close`
+      // разом із недійсним токеном.
+      if (gate.closed()) throw new TypeError("the core is closed")
       // SSR-рантайм нічого не пише: знімок після запису — помилка host-а, а
       // журнал мутацій у знімок не переходить.
       if (overlay.size() > 0)
         throw new TypeError("the journal of mutations is not empty")
-      return dehydrate(ssr)
+      // Знімок прав, з яким сервер рендерив (§6.6): `useCan` у HTML і в
+      // першому кадрі клієнта судить той самий.
+      const snapshot = dehydrate(ssr)
+      return rights === undefined
+        ? snapshot
+        : {
+            ...snapshot,
+            rights: {
+              rightsVersion: rights.rightsVersion,
+              snapshot: rights.snapshot,
+            },
+          }
     },
     hydrate(snapshot) {
-      if (closed !== undefined || !session.token().valid) return
+      if (gate.closed()) return
       if (hydration !== "none" || [...registry.subsets()].length > 0)
         throw new TypeError("the core is hydrated or already holds views")
       const parsed = parseSnapshot(ssr, snapshot)
+      // Без `rightsSnapshot` у каталозі ядро прав не читає й не застосовує
+      // (П4-B §3): частину прав знімка воно лише перевіряє на форму.
+      const parsedRights = parseRightsPart(snapshot.rights)
+      const sent = rightsEnabled ? parsedRights : undefined
+      // Знімок прав іншого користувача, ніж той, що ядро вже тримає (П4-B §6.6), —
+      // відмова всього знімка: ні даних, ні прав.
+      if (
+        sent !== undefined &&
+        rights !== undefined &&
+        rights.snapshot.userId !== null &&
+        sent.snapshot.userId !== null &&
+        rights.snapshot.userId !== sent.snapshot.userId
+      )
+        throw new TypeError("the rights snapshot names another user")
       hydration = "hydrated"
+      // Знімок рендера — перший знімок сесії клієнта (П4-B §6.6), якщо свого ще
+      // немає: свій того самого користувача новіший і лишається.
+      if (sent !== undefined && rights === undefined) hydrateRights(sent)
       session.commit(
         (scope) => {
           try {
@@ -2195,7 +3112,8 @@ export function createCore(options: {
     endHydration() {
       if (hydration !== "hydrated") return
       hydration = "ended"
-      if (!session.token().valid) return
+      // `closed` звірки й службових частин судить шлюз; таймери звільнення,
+      // які поставив би реєстр у вікні закриття, знімає його `close()`.
       // Вигляди знімка — те, що показав SSR: звірка читає їх усі, зокрема ті,
       // на які ще ніхто не підписався, одним пакетом з `version`. Вигляд, на
       // який ніхто не підпишеться, звільняється як і раніше: читання
@@ -2214,8 +3132,9 @@ export function createCore(options: {
         reconcile(HYDRATION_TRUST)
       else reconcile(HYDRATION_TRUST, {}, fromSnapshot)
     },
+    // Публічна ознака — запит шлюзу.
     get visible() {
-      return visible
+      return !gate.tabHidden()
     },
     stopSignals: () => receiver?.stop(),
     suspend() {
@@ -2227,7 +3146,7 @@ export function createCore(options: {
       visible = true
       touchRequirements()
       scheduler.request()
-      if (!session.token().valid) return
+      // `closed` строків, хвилі, вимог і звірки судить шлюз (§5.3).
       // Строки, що настали на прихованій вкладці (перемикання епохи, повтор
       // відкинутої відповіді), беруться незалежно від `minAgeMs`: їхні рядки
       // вже `stale`, а свіжість тут не міра.
@@ -2253,6 +3172,18 @@ export function createCore(options: {
     },
     update: (object, key, values, updateOptions) =>
       overlay.update(object, key, values, updateOptions),
+    create: (object, values, createOptions) =>
+      overlay.create(object, values, createOptions),
+    markDeletion: (object, key, mark, markOptions) =>
+      overlay.markDeletion(object, key, mark, markOptions),
+    addLine: (object, owner, section, line, values) =>
+      overlay.addLine(object, owner, section, line, values),
+    updateLine: (object, owner, section, line, values, lineOptions) =>
+      overlay.updateLine(object, owner, section, line, values, lineOptions),
+    removeLine: (object, owner, section, line) =>
+      overlay.removeLine(object, owner, section, line),
+    defaults: (object) =>
+      defaultsOf(objectOf(object).entry, rights?.snapshot.userId ?? null),
     activeViews: (object) => activeViews(writerContext, object),
     setVisible(spec, visible) {
       setVisible(writerContext, spec, visible)
@@ -2279,6 +3210,85 @@ export function createCore(options: {
       // Черга обмежувача: жодного запиту після закриття.
       source.close()
       overlay.close(reason)
+      // Закрите ядро відповідає `unknown`: знімок цього користувача вже не
+      // діє.
+      notifyRights()
+    },
+    writable(object, key, field) {
+      // Ознаку «несумісний клієнт» несе знімок кожного вигляду об'єкта.
+      const held = holdersOf(writerContext, object)
+      if (held.some((s) => registry.snapshotOf(s).isStale === true))
+        return "stale-client"
+      const o = objectOf(object)
+      const row = rowViews.get(object, key, o.rows.get(key), o.lazyFields)
+      if (row === undefined) return "stale-row"
+      if (row.state === "removed") return "removed"
+      if (row.stale === true) return "stale-row"
+      if (row.hidden === true) return "hidden"
+      if (
+        field === undefined
+          ? row.staleFields.length > 0
+          : row.staleFields.includes(field)
+      )
+        return "stale-field"
+      // Вигляди ключа: картки ключа й розділи власника з наявного списку
+      // тримачів; нового індексу чи полів знімка немає (П4-B §6.4).
+      const snapshots = held
+        .filter((s) => {
+          const spec = s.form.spec
+          return spec.kind === "card"
+            ? spec.key === key
+            : spec.kind === "section" && spec.owner === key
+        })
+        .map((s) => registry.snapshotOf(s))
+      if (snapshots.some((s) => s.needsRefresh)) return "needs-refresh"
+      if (
+        snapshots.some(
+          (s) =>
+            s.section !== undefined && s.section.ownerVersion !== row.version
+        )
+      )
+        return "section-incomplete"
+      return "ok"
+    },
+    can(action, object, canOptions = {}) {
+      const { entry } = objectOf(object)
+      // Виняток R (§6.2 правило 4) — той самий реєстр, що й бар'єр; лише
+      // для скоупленого: нескоуплений скоуп не читає (`CanOptions.scope`).
+      const { scope } = canOptions
+      if (
+        entry.scopeKindId !== undefined &&
+        scope !== undefined &&
+        scope !== null &&
+        rootExceptions.has(scope)
+      )
+        return "unknown"
+      return coarseCan(rights?.snapshot, action, entry, canOptions)
+    },
+    onRightsChange(listener) {
+      // Кожна підписка — окремий утримувач, навіть з тим самим слухачем.
+      const held = () => listener()
+      rightsListeners.add(held)
+      // Перший інтерес без знімка — вимога «знімка немає» (спека ядра §5.8).
+      // Вимога, що стоїть, його вже дасть. Читання в польоті — теж, якщо
+      // осяде успіхом: вимога бере епоху його допуску, тож успіх її знімає
+      // без другого читання, а збій лишає з паузою повтору.
+      const state = services.rights.targetState
+      if (
+        rights === undefined &&
+        rightsListeners.size === 1 &&
+        requirementOf(state, "rights-unconfirmed") === undefined
+      )
+        requireRights(
+          now(),
+          false,
+          (inFlight(state) ? rightsFlight?.epoch : undefined) ??
+            session.epochs.next()
+        )
+      scheduler.request()
+      return () => {
+        if (rightsListeners.delete(held)) scheduler.request()
+      }
     },
   }
 
@@ -2291,12 +3301,30 @@ export function createCore(options: {
     commit: core.commit,
     isStale: (object) => staleObjects.has(object),
     staleClient: (object) => core.staleClient(object),
+    // Строк — зараз: осідання кореня читає знімок одразу (`readRights`).
+    requireRights: () => requireRights(now()),
+    readRights: () => requestRightsFor(RIGHTS_UNCONFIRMED),
+    exceptRoot(scope) {
+      if (!rightsEnabled) return
+      rootExceptions.set(scope, session.epochs.next())
+      rightsChanged = true
+    },
+    writerOf: (scope) => createWriter(writerContext, scope),
     reread(object, key, rereadOptions) {
       rereadKey(writerContext, object, key, rereadOptions).catch(
         (error: unknown) => log({ kind: "listener-failed", error })
       )
     },
+    confirmSection(object, owner, section, done) {
+      const s = heldSection(object, owner, section)
+      if (s === undefined) return "unheld"
+      if (s.purged) return "purged"
+      return confirmSection(s, done)
+    },
+    sectionHeld: (object, owner, section) =>
+      heldSection(object, owner, section) !== undefined,
     log,
+    journalMax: limits.journalMax,
     defects,
   })
 
@@ -2308,7 +3336,6 @@ export function createCore(options: {
   // таблиці — лише там, де одного місця в `main` немає: хвиля приєднання
   // (`fireWave`: такт на прихованій вкладці не йде, читає лише видимі
   // вигляди) і довіра після гідратації (`readHydrated` читає лише видимий).
-  const TAB_GATED: ReadonlySet<RequirementKind> = new Set(["channel-rejoin"])
   const VISIBILITY_GATED: ReadonlySet<RequirementKind> = new Set([
     "channel-rejoin",
     "hydration-trust",
@@ -2355,14 +3382,6 @@ export function createCore(options: {
     ...(fields.dueCause === undefined ? {} : { dueCause: fields.dueCause }),
   })
 
-  // Таймери `main` читають об'єкт лише на видимій вкладці, поки він сумісний
-  // і сесія в межі відкинутих — ті самі умови, що в `schedulerDue` і такті.
-  const timersRead = (object: ObjectName) =>
-    visible &&
-    !staleObjects.has(object) &&
-    (!session.versions.unavailable() ||
-      defects.has("scheduler-reads-unavailable"))
-
   // Обіцянку чи умову судить кожна вимога окремо (§5.3, §5.13): політ, що
   // обіцяє одну, нічого не каже про пізнішу. Ціль має умову, лише коли її має
   // кожна вимога; `promised` — лише коли всі обіцяні.
@@ -2378,7 +3397,7 @@ export function createCore(options: {
   // відкинутої відповіді. На прихованій вкладці планувальник не спрацьовує.
   function timerDue(s: Subset): number | undefined {
     const object = s.form.object.name
-    if (!timersRead(object)) return undefined
+    if (!gate.timersRead(object)) return undefined
     const held = scheduled.get(object)
     const byTick = revalidateTargets(writerContext, object, {
       visibleOnly: true,
@@ -2393,15 +3412,6 @@ export function createCore(options: {
 
   function syncState(): SyncState[] {
     const out: SyncState[] = []
-    const shut = closed !== undefined || !session.token().valid
-    const refusalOf = (object?: ObjectName): SyncRefusal | undefined =>
-      shut
-        ? "closed"
-        : object !== undefined && staleObjects.has(object)
-          ? "stale-object"
-          : object !== undefined && session.versions.unavailable()
-            ? "discard-bound"
-            : undefined
     const record = (
       base: Omit<SyncState, "deferral" | "refusal">,
       refusal: SyncRefusal | undefined,
@@ -2412,71 +3422,84 @@ export function createCore(options: {
       out.push(deferred === undefined ? base : { ...base, deferral: deferred })
     }
 
-    // Вигляди, що чекають першого знімка прав (Р5а): кожен з них звузить
-    // його прихід.
-    const beforeFirstViews = new Set<Subset>([
-      ...beforeFirst.views,
-      ...[...beforeFirst.objects].flatMap((name) =>
-        holdersOf(writerContext, name)
-      ),
-    ])
     for (const s of registry.subsets()) {
       if (!s.alive) continue
       const object = s.form.object.name
+      const state = s.targetState
       const requirements: SyncRequirement[] = []
-      if (s.unconfirmedSince !== undefined)
+      const composition = requirementOf(state, "composition-unconfirmed")
+      if (composition !== undefined)
         requirements.push({
           kind: "composition-unconfirmed",
-          epoch: s.unconfirmedSince,
+          epoch: composition.since,
         })
       if (wave?.objects.has(object) === true)
         requirements.push({ kind: "channel-rejoin" })
       if (hydration !== "none" && overHydratedRows(s))
         requirements.push({ kind: "hydration-trust", epoch: hydrationEpoch })
-      if (narrowing.has(s) || beforeFirstViews.has(s))
-        requirements.push({ kind: "access-narrowed" })
-      if (registry.behindHeader(s))
+      // Вимога лишається з ціллю, що її тримає `purge` (рядок 20): читати
+      // `purged` ціль не можна, але вимога йде з нею, коли її відпущено.
+      if (requirementOf(state, "target-behind-header") !== undefined)
         requirements.push({ kind: "target-behind-header" })
+      if (requirementOf(state, "owner-header") !== undefined)
+        requirements.push({ kind: "owner-header" })
+      const confirm = requirementOf(state, "section-unconfirmed")
+      if (confirm !== undefined)
+        requirements.push({
+          kind: "section-unconfirmed",
+          epoch: confirm.since,
+          attempt: confirm.attempt,
+        })
       const flights: SyncFlight[] = []
       // У паузі повтору відкинутого завантаження читання немає: це строк, а не
       // політ.
-      if (s.flight !== undefined && s.retryAt === undefined)
+      if (state.flight !== undefined && state.retryAt === undefined)
         flights.push({
           kind: "load",
-          ...(s.flightEpoch === undefined ? {} : { epoch: s.flightEpoch }),
-          ...(s.flightCause === undefined ? {} : { cause: s.flightCause }),
+          ...(state.flightEpoch === undefined
+            ? {}
+            : { epoch: state.flightEpoch }),
+          ...(state.flightCause === undefined
+            ? {}
+            : { cause: state.flightCause }),
         })
-      for (const epoch of s.rereadEpochs)
+      for (const epoch of state.rereadEpochs)
         flights.push({ kind: "reread", epoch })
       for (let n = 0; n < s.paging.size; n++) flights.push({ kind: "page" })
       const queued: SyncQueued[] = []
-      if (s.trailing !== undefined)
-        queued.push({ kind: "load", cause: s.trailing })
+      if (state.trailing !== undefined)
+        queued.push({ kind: "load", cause: state.trailing })
       const tail = tailCause(s)
-      if (s.rereadTail !== undefined)
+      if (state.rereadTail !== undefined)
         queued.push(
           tail === undefined
             ? { kind: "reread" }
             : { kind: "reread", cause: causeOf(tail) }
         )
-      const isVisible = s.visible ?? s.listeners.size > 0
       // Вигляд ТЧ без підписника не читається за будь-якого `setVisible` (§5.3).
       const readable =
-        isVisible && (s.form.spec.kind !== "section" || s.listeners.size > 0)
+        isVisible(state) &&
+        (s.form.spec.kind !== "section" || state.subscribers > 0)
       const inRetry = scheduled.get(object)?.retry?.views.has(s) === true
-      // Вимогу складу судить те саме місце, що й `main` (`requirementPending`).
-      const composition = requirementHold(s, requirementEnv)
+      // Вимогу складу судить те саме місце, що й `main` (`requirementPending`),
+      // а вкладку — шлюз, у тому самому порядку: спершу «вимоги
+      // немає», тоді вкладка, тоді решта.
+      const hold = requirementHold(s)
       const conditionOf = (r: SyncRequirement): SyncDeferral | undefined => {
-        // Вимогу складу судить те саме місце, що й `main`.
         if (r.kind === "composition-unconfirmed")
-          return composition === "absent" || composition === "discard-bound"
+          return hold === "absent"
             ? undefined
-            : composition
+            : gate.tabHidden()
+              ? "tab-hidden"
+              : hold
         // До `endHydration` довіру після гідратації не читає ніхто: її
         // читання — сам виклик (умова `hydrating`, рішення архітекторки).
         if (r.kind === "hydration-trust" && hydration === "hydrated")
           return "hydrating"
-        if (!visible && (TAB_GATED.has(r.kind) || inRetry)) return "tab-hidden"
+        // Умову вкладки дає колонка «Прихована й невидима» шлюзу, а не окремий
+        // перелік: що шлюз відкладає, те `sync()` і показує.
+        if (gate.tabHidden() && (HIDDEN_TAB[r.kind] === "defer" || inRetry))
+          return "tab-hidden"
         if (!readable && VISIBILITY_GATED.has(r.kind)) return "target-invisible"
         if (promised([r], flights, queued)) return "promised"
         return inRetry ? "paused" : undefined
@@ -2495,17 +3518,22 @@ export function createCore(options: {
             queued,
           },
           {
-            proof: s.okReadEpoch,
+            proof: state.okReadEpoch,
             // У паузі повтору вигляд у польоті: таймери об'єкта читають його лише
             // хвостом після польоту, тож його строк — кінець паузи.
-            due: s.retryAt ?? timerDue(s),
+            due:
+              state.retryAt ??
+              earliest(
+                timerDue(s),
+                sectionReads(s) ? sectionDue(s) : undefined
+              ),
             dueCause:
-              s.retryAt !== undefined && !defects.has("sync-pause-no-cause")
+              state.retryAt !== undefined && !defects.has("sync-pause-no-cause")
                 ? "retry"
                 : undefined,
           }
         ),
-        refusalOf(object),
+        gate.refusal(object),
         () => deferralOf(requirements.map(conditionOf))
       )
     }
@@ -2522,8 +3550,8 @@ export function createCore(options: {
       ])
     )
     for (const o of objects.values()) {
-      const tail = tails.get(o)
-      const flying = new Set(tail?.flying ?? [])
+      const queue = o.keyQueue
+      const flying = new Set(queue?.flying ?? [])
       // Рядок читає таймер вигляду-власника його об'єкта: строк рядка —
       // найраніший строк такого вигляду (той самий вибір цілей, що й у
       // таймерів `main`), а не причина черги.
@@ -2533,7 +3561,7 @@ export function createCore(options: {
       for (const key of o.rows.keys()) {
         const e = o.rows.get(key)!
         const retry = retries.get(`${o.name}\u0000${key.toLowerCase()}`)
-        const inTail = tail?.pending.has(key) === true || flying.has(key)
+        const inTail = isKeyQueued(queue, key)
         const requirements: SyncRequirement[] = []
         const { minVersion, hidden, epoch } = e.stale
         if (minVersion !== undefined)
@@ -2558,7 +3586,7 @@ export function createCore(options: {
         // Одне джерело черги ключа: хвіст writer і партії приймача, що чекають
         // польоту (single-flight), — разом, одним записом.
         const queued: SyncQueued[] =
-          tail?.pending.has(key) === true
+          queue?.pending.includes(key) === true
             ? [
                 {
                   kind: "keys",
@@ -2581,20 +3609,20 @@ export function createCore(options: {
             },
             {
               due: earliest(
-                timersRead(o.name) ? retry?.at : undefined,
+                gate.timersRead(o.name) ? retry?.at : undefined,
                 // Вигляд-тримач у паузі повтору читає кінець паузи, а не таймери
                 // об'єкта (вони читають вигляд у польоті лише хвостом).
                 ...holders
                   .filter((s) => s.owned.has(key))
-                  .map((s) => s.retryAt ?? timerDue(s))
+                  .map((s) => s.targetState.retryAt ?? timerDue(s))
               ),
             }
           ),
-          refusalOf(o.name),
+          gate.refusal(o.name),
           () =>
             deferralOf(
               requirements.map((r) =>
-                !visible && tabGated(r)
+                gate.tabHidden() && tabGated(r)
                   ? "tab-hidden"
                   : promised([r], flights, queued)
                     ? "promised"
@@ -2606,11 +3634,12 @@ export function createCore(options: {
     }
 
     {
-      const requirements: SyncRequirement[] = versionTail
-        ? [{ kind: "version-unconfirmed" }]
-        : []
-      const flights: SyncFlight[] = versionFlying ? [{ kind: "service" }] : []
-      const queued: SyncQueued[] = versionTail ? [{ kind: "service" }] : []
+      const state = services.version.targetState
+      const requirements: SyncRequirement[] =
+        state.trailing === undefined ? [] : [{ kind: "version-unconfirmed" }]
+      const flights: SyncFlight[] = inFlight(state) ? [{ kind: "service" }] : []
+      const queued: SyncQueued[] =
+        state.trailing === undefined ? [] : [{ kind: "service" }]
       record(
         {
           target: { kind: "service", service: "version" },
@@ -2618,23 +3647,35 @@ export function createCore(options: {
           flights,
           queued,
         },
-        refusalOf(),
+        gate.refusal(),
         () => (promised(requirements, flights, queued) ? "promised" : undefined)
       )
     }
     if (rightsEnabled) {
       const requirements: SyncRequirement[] = []
-      if (rights === undefined)
+      const state = services.rights.targetState
+      // Вимога після `create` кореня стоїть у записі цілі; «знімка ще немає»
+      // — похідна від стану прав. Вид один, тож і рядок один.
+      const stored = requirementOf(state, "rights-unconfirmed")
+      if (stored !== undefined)
+        requirements.push({
+          kind: "rights-unconfirmed",
+          epoch: stored.since,
+          attempt: stored.attempt,
+        })
+      else if (rights === undefined)
         requirements.push({ kind: "rights-unconfirmed" })
-      const flights: SyncFlight[] = rightsFlying
+      const flights: SyncFlight[] = inFlight(state)
         ? [
-            rightsSent === undefined
+            state.flightEpoch === undefined
               ? { kind: "service" }
-              : { kind: "service", epoch: rightsSent.epoch },
+              : { kind: "service", epoch: state.flightEpoch },
           ]
         : []
       const queued: SyncQueued[] =
-        rightsTail === undefined ? [] : [{ kind: "service", cause: rightsTail }]
+        state.trailing === undefined
+          ? []
+          : [{ kind: "service", cause: state.trailing }]
       record(
         withOptional(
           {
@@ -2645,7 +3686,7 @@ export function createCore(options: {
           },
           { proof: rights?.rightsEpoch, due: rightsDueAt() }
         ),
-        refusalOf(),
+        gate.refusal(),
         () => (promised(requirements, flights, queued) ? "promised" : undefined)
       )
     }
@@ -2658,6 +3699,8 @@ export function createCore(options: {
     registry,
     epochs: session.epochs,
     pendingWrites: writerContext.pendingWrites,
+    source,
+    confirmSection,
   })
 
   inspections.set(core, {
@@ -2682,6 +3725,7 @@ export function createCore(options: {
     },
     sync: syncState,
     mutations: () => overlay.entries(),
+    keyBusy: (object, key) => overlay.keyBusy(object, key),
     schedulerPlans: () => scheduler.plans(),
     schedulerDueAt: schedulerDue,
     scheduledDue: () =>
@@ -2708,8 +3752,8 @@ export function createCore(options: {
         ...session.epochs.sizes(),
         revisions: views.revisions,
         rowViews: views.views,
-        tails: [...tails.values()].reduce(
-          (n, t) => n + t.pending.size + (t.flying?.length ?? 0),
+        tails: [...objects.values()].reduce(
+          (n, o) => n + queuedKeyCount(o.keyQueue),
           0
         ),
         purges: purges.size,
@@ -2788,4 +3832,25 @@ export function coreInternals(session: CoreSession): CoreInternals {
   const found = internals.get(session)
   if (found === undefined) throw new TypeError("not a core session")
   return found
+}
+
+/**
+ * Початкові значення нового рядка (П4-B §3, §7.1): літерал і `empty` з
+ * `defaultValue`, носій власника «користувач» — `userId` знімка прав. `fill`
+ * у клієнтський каталог не йде: його рахує база на вставці.
+ */
+function defaultsOf(entry: CatalogEntry, userId: string | null): Values {
+  const values: Record<string, unknown> = {}
+  for (const attribute of entry.attributes) {
+    const value = attribute.defaultValue
+    if (value === undefined) continue
+    values[attribute.name] =
+      typeof value !== "object" ? value : value.empty === "object" ? {} : []
+  }
+  for (const { owner, carrier } of entry.rights?.ownership ?? []) {
+    if (userId === null || !("users" in owner) || !("attribute" in carrier))
+      continue
+    values[carrier.attribute] = userId
+  }
+  return values
 }

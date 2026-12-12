@@ -3,20 +3,25 @@ import {
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
   PUBLIC_READ_PURPOSES,
+  deletionMarkColumn,
   isObjectTable,
   makeObjectName,
   objectTable,
+  parsePublicRead,
+  publishedColumn,
   quoteIdent,
   tabularParentColumn,
   toSnakeCase,
-  type ApiRolePurpose,
   type AttributeCase,
   type DatabaseProvider,
   type Dml,
+  type GrantPurpose,
   type ObjectTable,
   type PhysicalSnapshot,
+  type PublicRead,
   type PublicReadRole,
   type RequestRolePurpose,
+  type StandardColumnDef,
 } from "simetra/model"
 import type { CompiledModel, CompiledScopeKind } from "./compile"
 import {
@@ -28,10 +33,14 @@ import {
   type Contracts,
   type QualifiedName,
   type RightsContract,
+  type UsersContract,
 } from "./contracts"
 import { compareStrings } from "./diagnostics"
-import { CURRENT_USER } from "./membership-functions"
-import { commandWriteColumns } from "./rights/command-columns"
+import {
+  commandWriteColumns,
+  roleFixedColumns,
+  type CommandFixedColumns,
+} from "./rights/command-columns"
 import { COMMAND_FUNCTIONS } from "./rights/command-units"
 import {
   RIGHTS_FUNCTIONS,
@@ -47,11 +56,23 @@ import {
   rightsPredicates,
   type RightsPredicate,
 } from "./rights/predicates"
+import {
+  opensEveryRow,
+  opensPublishedRows,
+  publicReadConditions,
+  renderConditions,
+} from "./rights/public-read"
 import { sha256HexSync } from "./sha256"
 import type { SqlParser } from "./sql/parse"
+import { grantRole } from "./sql/execute-grants"
 import { generatedUnit, type SqlUnit } from "./sql/units"
 import { isDeclaredTable, sqlLiteral } from "./stages/model"
-import { styleFreeColumn } from "./standard-column"
+import {
+  findStandardColumn,
+  standardColumn,
+  transitionWrittenOf,
+  styleFreeColumn,
+} from "./standard-column"
 import type { ParsedObject } from "./stages/files"
 
 /**
@@ -67,20 +88,29 @@ export function accessContracts(
   scopeKinds: readonly CompiledScopeKind[],
   scopeKindIdByFile: ReadonlyMap<string, string>,
   rights: readonly RightsContract[],
-  usersObjectId: string | undefined,
+  users: Pick<UsersContract, "objectId"> | undefined,
   attributeCase: AttributeCase,
   /**
-   * Види, чию дослівну функцію множини межа читає через знімок актора
-   * (спека прав §7); без знімка — порожньо.
+   * Види з дослівною функцією множини: межа читає їх лише через
+   * `simetra.rights_scope_set` (спека прав §5.2, Р-F1-3).
    */
-  snapshotSets: ReadonlySet<string>
+  verbatimKinds: ReadonlySet<string>,
+  /**
+   * Види з дослівною функцією множини (оголошеною об'єктом) — лише коли є
+   * функції прав: умову межі службового актора дає функція прав.
+   */
+  serviceBoundaryKinds: ReadonlySet<string> = new Set()
 ): AccessContract[] {
   const byId = new Map(objects.map((o) => [o.id ?? "", o]))
-  const rightsById = new Map(rights.map((r) => [r.objectId, r]))
   const roots = new Set(
     scopeKinds.flatMap((k) => ("objectId" in k.root ? [k.root.objectId] : []))
   )
   const withRights = new Set(rights.map((r) => r.objectId))
+  const invitationMemberships = new Set(
+    scopeKinds.flatMap((k) =>
+      k.invitations === undefined ? [] : [k.invitations.membership]
+    )
+  )
   return physical.tables
     .flatMap((table): AccessContract[] => {
       // Outbox сигналів (походження платформи) має RLS, але не об'єкт: його
@@ -101,24 +131,40 @@ export function accessContracts(
               ).name,
               setFunction: must(scopeKinds.find((k) => k.id === kindId))
                 .setFunction,
-              verbatim: snapshotSets.has(kindId),
+              verbatim: verbatimKinds.has(kindId),
+              ...(users !== undefined && serviceBoundaryKinds.has(kindId)
+                ? { service: true as const }
+                : {}),
             }
       const { objectId } = table.origin
       const main =
         table.origin.tabularSectionId === undefined &&
         table.origin.part === undefined
-      const users = objectId === usersObjectId
-      const command = KIND_REGISTRY[object.kind].commandWrites
+      const isUsersTable = objectId === users?.objectId
+      const kind = KIND_REGISTRY[object.kind]
+      const published =
+        parsePublicRead((object.data as { publicRead?: PublicRead }).publicRead)
+          ?.conditional === true
+          ? publishedColumnsOf(table, physical, attributeCase)
+          : undefined
+      const publishedRead = main ? kind.publishedRead?.(object.data) : undefined
+      const command = kind.commandWrites
         ? commandColumns(table, {
             attributeCase,
             main,
-            users,
+            users: isUsersTable,
+            fixed: roleFixedColumns(object),
             transitions: main
-              ? (rightsById.get(objectId)?.transitions ?? [])
+              ? transitionWrittenOf(object, table, attributeCase).map(
+                  (column) => ({ column })
+                )
               : [],
-            roleAssignments:
-              KIND_REGISTRY[object.kind].rightsSystem?.(object.data) ===
-              "roleAssignments",
+            // Рядок видаляє команда лише з «Призначень ролей» і довідника
+            // членства виду з запрошеннями — скасування запрошення (спека
+            // запрошень §4); інший рядок шапки довідника видалення не має.
+            deletable:
+              kind.rightsSystem?.(object.data) === "roleAssignments" ||
+              invitationMemberships.has(objectId),
           })
         : undefined
       return [
@@ -127,14 +173,33 @@ export function accessContracts(
           table: { schema: table.schema, name: table.name },
           ...(scope === undefined ? {} : { scope }),
           publicRead: publicReadPurposes(
-            (object.data as { publicRead?: PublicReadRole }).publicRead
+            parsePublicRead(
+              (object.data as { publicRead?: PublicRead }).publicRead
+            )?.role
           ),
+          ...(published === undefined ? {} : { published }),
           root: main && roots.has(objectId),
           // Похідних таблиць «Користувачі» з RLS не мають: `identities` —
           // службова таблиця без RLS (спека системної схеми).
-          users,
+          users: isUsersTable,
           ...(withRights.has(objectId) ? { rights: { objectId } } : {}),
           ...(command === undefined ? {} : { command }),
+          ...(publishedRead === undefined
+            ? {}
+            : {
+                publishedRead: {
+                  stateColumn: physicalOf(
+                    table,
+                    object,
+                    publishedRead.stateColumn,
+                    attributeCase
+                  ),
+                  publishedState: publishedRead.publishedState,
+                  guestColumns: publishedRead.guestColumns.map((name) =>
+                    physicalOf(table, object, name, attributeCase)
+                  ),
+                },
+              }),
         },
       ]
     })
@@ -143,6 +208,24 @@ export function accessContracts(
         compareStrings(a.table.schema, b.table.schema) ||
         compareStrings(a.table.name, b.table.name)
     )
+}
+
+/**
+ * Фізичне ім'я стандартної колонки за логічним ім'ям факту ролі: визначення —
+ * з реєстру виду, колонка — з таблиці за походженням, не за назвою.
+ */
+function physicalOf(
+  table: ObjectTable,
+  object: ParsedObject,
+  logicalName: string,
+  attributeCase: AttributeCase
+): string {
+  const def = must(
+    KIND_REGISTRY[object.kind]
+      .standardColumns(object.data, undefined)
+      .find((d) => d.logicalName === logicalName)
+  )
+  return standardColumn(table, def, attributeCase).name
 }
 
 /**
@@ -158,8 +241,9 @@ function commandColumns(
     attributeCase: AttributeCase
     main: boolean
     users: boolean
+    fixed: CommandFixedColumns | undefined
     transitions: readonly { column: string }[]
-    roleAssignments: boolean
+    deletable: boolean
   }
 ): NonNullable<AccessContract["command"]> {
   const { base, update } = commandWriteColumns(table, facts)
@@ -172,41 +256,73 @@ function commandColumns(
         ? []
         : base.filter((c) => !transitions.has(c.name)).map((c) => c.name),
     update: update.map((c) => c.name),
-    delete: section || (facts.main && facts.roleAssignments),
+    delete: section || (facts.main && facts.deletable),
   }
 }
 
 /**
- * Чи відкриває `publicRead` рядки лише дійсному користувачу (спека прав §5.2):
- * `authenticated` — так, бо сесія з недійсним чи не прив'язаним користувачем
- * (`current_user_id()` — NULL) не відрізняється від гостя, а гостю об'єкт
- * закритий; `anon` — ні, гість і так читає. Без функції користувача
- * (`hasSessionUser`) дійсність судити нічим — рядки відкриті ролі запиту, як і
- * досі. Одне місце для політики й функції пояснення прав.
+ * Лівий диз'юнкт межі тенанта умовного `publicRead` (спека прав §5.2) — лише
+ * умови рядка будівника, без `validUser`: опублікований рядок межа пропускає
+ * кожній ролі політики, а дійсність користувача судить `<t>_public_read`.
  */
-export function publicReadNeedsUser(
-  contract: Pick<AccessContract, "publicRead">,
-  sessionUser: boolean
-): boolean {
-  return (
-    sessionUser &&
-    contract.publicRead.length > 0 &&
-    contract.publicRead.every((purpose) => purpose === "user")
+function publishedRow(contract: AccessContract, sessionUser: boolean): string {
+  return renderConditions(
+    publicReadConditions(contract, sessionUser).filter(
+      (c) => c.kind === "rowLiteral"
+    ),
+    contract.published
   )
 }
 
 /**
- * Умова `PERMISSIVE`-політики `publicRead`: функція запобіжника
- * (`simetra.rights_require`) бере її тим самим будівником для читання від
- * імені ролей цієї політики.
+ * Фізичні колонки умови публікації таблиці умовного об'єкта (Р-D1-2): у шапки
+ * — її стандартні колонки, у ТЧ — їхні копії (Р-D1-9). Копію впізнаємо за
+ * походженням (`copyOf` — колонка шапки), а не за іменем: реквізит ТЧ з тим
+ * самим іменем не копія, і політика читала б чуже значення. Таблиця без колонок
+ * — дефект компілятора: політика з умовою без колонки не побудується, а
+ * мовчазне пропускання таблиці відкрило б усі її рядки, тож кидаємо помилку,
+ * а не повертаємо порожнє.
  */
-export function publicReadUsing(
-  contract: Pick<AccessContract, "publicRead">,
-  sessionUser: boolean
+function publishedColumnsOf(
+  table: ObjectTable,
+  physical: PhysicalSnapshot,
+  attributeCase: AttributeCase
+): NonNullable<AccessContract["published"]> {
+  const header = must(mainTableOf(physical, table.origin.objectId))
+  const isHeader =
+    table.origin.tabularSectionId === undefined &&
+    table.origin.part === undefined
+  const columnOf = (def: StandardColumnDef): string | undefined => {
+    const own = findStandardColumn(header, def, attributeCase)?.name
+    if (isHeader || own === undefined) return own
+    // Похідна таблиця (не ТЧ) копій не має — лишається без колонок.
+    if (table.origin.tabularSectionId === undefined) return undefined
+    return table.columns.find(
+      (c) =>
+        c.origin.copyOf?.table.schema === header.schema &&
+        c.origin.copyOf.table.name === header.name &&
+        c.origin.copyOf.column === own
+    )?.name
+  }
+  const column = columnOf(publishedColumn())
+  const mark = columnOf(deletionMarkColumn())
+  if (column === undefined || mark === undefined) {
+    throw new Error(
+      `internal: conditional public read of ${table.name} has no publication columns`
+    )
+  }
+  return { column, mark }
+}
+
+/**
+ * Умова політики `<t>_published_read` (Р-B2-5) над виразом колонки стану:
+ * одне місце для політики й рядка пояснення прав (права §5.1).
+ */
+export function publishedReadUsing(
+  stateColumn: string,
+  publishedState: string
 ): string {
-  return publicReadNeedsUser(contract, sessionUser)
-    ? `${CURRENT_USER} IS NOT NULL`
-    : "true"
+  return `${stateColumn} = ${sqlLiteral(publishedState)}`
 }
 
 /** Гість бачить не більше за користувача: `anon` відкриває обидві ролі запиту. */
@@ -217,6 +333,21 @@ function publicReadPurposes(
   const purposes = new Set<RequestRolePurpose>([PUBLIC_READ_PURPOSES[role]])
   if (role === "anon") purposes.add("user")
   return [...purposes].sort(compareStrings)
+}
+
+/**
+ * Зворотне до `publicReadPurposes`: роль `publicRead` з призначень контракту
+ * доступу. `authenticated` — рівно `["user"]`, а не «містить `user`»: `anon`
+ * теж відкриває `user`. Єдине місце, де роль читається з контракту (каталог
+ * рантайму й попередження самореєстрації).
+ */
+export function publicReadRoleOf(
+  purposes: readonly RequestRolePurpose[]
+): PublicReadRole | undefined {
+  if (purposes.includes("anonymous")) return "anon"
+  return purposes.length === 1 && purposes[0] === "user"
+    ? "authenticated"
+    : undefined
 }
 
 /** Модель без помилок гарантує наявність; відсутність — дефект компілятора. */
@@ -246,6 +377,7 @@ export function accessPolicyNames(table: { name: string }): {
   scopeUpdate: string
   scopeDelete: string
   publicRead: string
+  publishedRead: string
   commandInsert: string
   commandUpdate: string
   commandDelete: string
@@ -259,6 +391,7 @@ export function accessPolicyNames(table: { name: string }): {
     scopeUpdate: name("scope_update"),
     scopeDelete: name("scope_delete"),
     publicRead: name("public_read"),
+    publishedRead: name("published_read"),
     commandInsert: name("command_insert"),
     commandUpdate: name("command_update"),
     commandDelete: name("command_delete"),
@@ -282,14 +415,34 @@ export function tenantBoundary(
     row === undefined
       ? quoteIdent(scope.carrier)
       : `${row}.${quoteIdent(scope.carrier)}`
-  return `${carrier} = ANY (ARRAY(SELECT ${scopeSetCall(scope)}))`
+  return `${carrier} = ANY (ARRAY(${scopeSetSelect(scope)}))`
+}
+
+/**
+ * Запит множини скоупів межі (спека прав §5.2): функція множини виду, а
+ * службовому актору дослівної функції — лише скоупи його факту рівня
+ * (спека М9 §5.2, `simetra.rights_service_scope` над тим самим предикатом,
+ * що правило членства й фільтр джерел): дослівна функція застосунку може
+ * читати рядок прийнятої таблиці зі службовим користувачем чужого рівня.
+ * Без умови — рівно `SELECT <функція>`, тож межа інших видів не змінюється.
+ * Одне місце для політик, ядра, сховища, оракула каналу, знімка прав
+ * клієнта й межі видимості пояснення прав (`explain-units`).
+ */
+export function scopeSetSelect(
+  scope: NonNullable<AccessContract["scope"]>
+): string {
+  return scope.service === true
+    ? `SELECT s.scope FROM ${scopeSetCall(scope)} AS s(scope) WHERE ${call(RIGHTS_FUNCTIONS.serviceScope, [uuidLiteral(scope.scopeKindId), "s.scope"])}`
+    : `SELECT ${scopeSetCall(scope)}`
 }
 
 /**
  * Множина скоупів межі тенанта (спека прав §5.2): функція членства чи —
- * для дослівної функції виду під знімком актора — обгортка
- * `simetra.rights_scope_set`, бо дослівна функція може читати джерела прав,
- * і без знімка межа побачила б зміни власної транзакції. Одне місце для
+ * для дослівної функції виду — завжди обгортка `simetra.rights_scope_set`
+ * (Р-F1-3). Під знімком актора обгортка читає множину на початок транзакції
+ * (дослівна функція може читати джерела прав), а без знімка — закрита
+ * функція, що несе закріплення скоупу: функції проєкту платформа його не
+ * додасть. Кличе її лише запит межі `scopeSetSelect` — одне місце для
  * політик, ядра команди й пояснення видимості.
  */
 export function scopeSetCall(
@@ -301,7 +454,7 @@ export function scopeSetCall(
 }
 
 /**
- * Множина скоупів кожного виду скоупу моделі — `scopeSetCall` його таблиць,
+ * Множина скоупів кожного виду скоупу моделі — `scopeSetSelect` його таблиць,
  * упорядковано за видом. Одне джерело для `scopeSets` знімка прав клієнта й
  * оракула каналів прав підписки: клієнт підписується на канали саме тих
  * скоупів, які бачить у знімку.
@@ -312,7 +465,7 @@ export function scopeKindSets(
   const byKind = new Map<string, string>()
   for (const contract of access) {
     if (contract.scope === undefined) continue
-    byKind.set(contract.scope.scopeKindId, scopeSetCall(contract.scope))
+    byKind.set(contract.scope.scopeKindId, scopeSetSelect(contract.scope))
   }
   return [...byKind].sort(([a], [b]) => compareStrings(a, b))
 }
@@ -341,6 +494,19 @@ function clipUtf8(text: string, limit: number): string {
 }
 
 /**
+ * Ролі, що читають таблицю контракту доступу (`SELECT` у `tableGrants`):
+ * користувач завжди (рядки обмежують політики), ролі `publicRead` — з ним,
+ * роль команд (спека П4 §6.2) — кожну таблицю з RLS. Одне правило й для
+ * `EXECUTE` функцій, які PostgreSQL кличе, коли ці ролі читають чи пишуть
+ * таблицю (функція коду ключа регістра, спека «Регістри» §5.1).
+ */
+export function tableReaders(
+  contract: Pick<AccessContract, "publicRead">
+): GrantPurpose[] {
+  return [...new Set<GrantPurpose>(["user", ...contract.publicRead, "command"])]
+}
+
+/**
  * Гранти таблиці виду (платформна спека §6.7): ACL таблиці належить
  * платформі. `PUBLIC` і кожна роль API спершу втрачають усе — типові привілеї
  * схеми провайдера дають їм і запис, і `TRUNCATE`, а табличний `REVOKE` знімає
@@ -349,16 +515,20 @@ function clipUtf8(text: string, limit: number): string {
  * порядок цього масиву. Кожен оператор — на одного отримувача: так гранти
  * читає extract.
  *
- * Роль команд (спека П4 §6.2) читає кожну таблицю з RLS, а з `command` —
- * ще пише перелічені колонки: окремий оператор на привілей, порожній перелік
- * — без оператора. `REVOKE` їй не потрібен: типових привілеїв провайдера
- * вона не має, а зайве знімає дифф ACL рушія.
+ * Читачі — `tableReaders` контракту; роль команд серед них, а з `command`
+ * вона ще пише перелічені колонки: окремий оператор на привілей, порожній
+ * перелік — без оператора. `REVOKE` їй не потрібен: типових привілеїв
+ * провайдера вона не має, а зайве знімає дифф ACL рушія.
+ *
+ * `guestColumns` — колонковий `SELECT` гостю (читання опублікованих, Р-B2-5):
+ * гість не серед `readers`, тож решта колонок йому закрита.
  */
 export function tableGrants(
   table: QualifiedName,
-  readers: readonly ApiRolePurpose[],
+  readers: readonly GrantPurpose[],
   provider: DatabaseProvider,
-  command?: AccessContract["command"]
+  command?: AccessContract["command"],
+  guestColumns?: readonly string[]
 ): string[] {
   const apiRoles = PROVIDER_API_ROLES[provider]
   const target = `TABLE ${qualified(table)}`
@@ -371,12 +541,16 @@ export function tableGrants(
       .filter((role): role is string => role !== null)
       .map((role) => `REVOKE ALL ON ${target} FROM ${quoteIdent(role)};`),
     ...readers.flatMap((purpose) => {
-      const role = apiRoles[purpose]
+      const role = grantRole(purpose, provider)
       return role === null
         ? []
         : [`GRANT SELECT ON ${target} TO ${quoteIdent(role)};`]
     }),
-    `GRANT SELECT ON ${target} TO ${commandRole};`,
+    ...(guestColumns === undefined
+      ? []
+      : [
+          `GRANT SELECT (${columns(guestColumns)}) ON ${target} TO ${quoteIdent(apiRoles.anonymous)};`,
+        ]),
     ...(command === undefined
       ? []
       : [
@@ -402,8 +576,8 @@ export type ReadBoundary = "tenant" | "users"
 
 /**
  * The `RESTRICTIVE` read boundaries of a table (rights spec §5.2): `tenant`
- * for a scoped table without `publicRead`, `users` for a Users table when
- * users visibility is generated.
+ * for a scoped table whose `publicRead` does not open every row, `users` for
+ * a Users table when users visibility is generated.
  */
 export function readBoundaries(
   contract: AccessContract,
@@ -412,7 +586,9 @@ export function readBoundaries(
   // Одне джерело для політик читання й ознаки сигналу (спека П4-B §8.3):
   // інакше ознака могла б розійтися з тим, що насправді обмежує читання.
   const boundaries: ReadBoundary[] = []
-  if (contract.scope !== undefined && contract.publicRead.length === 0) {
+  // Умовний `publicRead` межу лишає: чернетку бачить лише свій тенант, а
+  // опублікований рядок межа пропускає лівим диз'юнктом (`buildAccessUnits`).
+  if (contract.scope !== undefined && !opensEveryRow(contract)) {
     boundaries.push("tenant")
   }
   if (visibleUsers && contract.users) boundaries.push("users")
@@ -449,7 +625,7 @@ export function isSignalObject(
   },
   objectId: string
 ): boolean {
-  // Той самий вхід пише виклик сигналу в ядрі (B2), тож рішення одне (§8.3).
+  // Той самий вхід пише виклик сигналу в ядрі, тож рішення одне (§8.3).
   const main = mainTableOf(model.physical, objectId)
   if (main === undefined) return false
   // Без контракту доступу (RLS вимкнено) політик немає, і межу читання не
@@ -519,12 +695,11 @@ export function buildAccessUnits(
   return access
     .flatMap((contract) => {
       const { table } = contract
-      const readers = [
-        ...new Set<ApiRolePurpose>(["user", ...contract.publicRead]),
-      ]
+      const readers = tableReaders(contract)
       const names = accessPolicyNames(table)
       const policies: string[] = []
       const publicRead = contract.publicRead.length > 0
+      const everyRow = opensEveryRow(contract)
       const boundaries = readBoundaries(contract, visibleUsers)
       if (contract.scope !== undefined) {
         // Некорельована форма: множину скоупів планувальник обчислює раз на
@@ -535,10 +710,15 @@ export function buildAccessUnits(
           policies.push(
             policy(name, table, "RESTRICTIVE", command, bounded, clauses)
           )
-        // Об'єкт із `publicRead` свідомо відкриває всі рядки на читання
-        // (§6.8, спека прав §5.2), але межа запису від форми прав не залежить.
+        // Об'єкт із `publicRead` без умови свідомо відкриває всі рядки на
+        // читання (§6.8, спека прав §5.2), умовний — лише опубліковані поза
+        // межею; межа запису від форми прав не залежить.
         if (boundaries.includes("tenant")) {
-          restrict(names.scopeRead, "SELECT", { using: boundary })
+          restrict(names.scopeRead, "SELECT", {
+            using: opensPublishedRows(contract)
+              ? `(${publishedRow(contract, sessionUser)}) OR (${boundary})`
+              : boundary,
+          })
         }
         // Скоуп нового кореня — його власний `id`: межу нового тенанта дасть
         // право створення кореня (П4), а не множина моїх скоупів (спека прав §5.2).
@@ -580,20 +760,44 @@ export function buildAccessUnits(
               PLATFORM_ROLES.command,
             ],
             {
-              using: publicReadUsing(contract, sessionUser),
+              using: renderConditions(
+                publicReadConditions(contract, sessionUser),
+                contract.published
+              ),
+            }
+          )
+        )
+      }
+      if (contract.publishedRead !== undefined) {
+        // Опубліковані рядки «Мов» читають гість, користувач і роль команд
+        // від його імені незалежно від функцій прав (Р-B2-5); решту рядків
+        // відкривають лише політики прав читання нижче.
+        policies.push(
+          policy(
+            names.publishedRead,
+            table,
+            "PERMISSIVE",
+            "SELECT",
+            [apiRoles.anonymous, apiRoles.user, PLATFORM_ROLES.command],
+            {
+              using: publishedReadUsing(
+                quoteIdent(contract.publishedRead.stateColumn),
+                contract.publishedRead.publishedState
+              ),
             }
           )
         )
       }
       // Без функцій прав політика, що їх кличе, не застосувалась би;
-      // `publicRead` відкриває всі рядки й без прав (спека прав §5.2).
+      // `publicRead` без умови відкриває всі рядки й без прав (спека прав §5.2),
+      // а чернетки умовного читають лише за правами.
       const rights =
         contract.rights === undefined
           ? undefined
           : rightsById.get(contract.rights.objectId)
       if (
         rightsOn &&
-        !publicRead &&
+        !everyRow &&
         rights?.actions.some((a) => a.action === "read") === true
       ) {
         const physicalTable = tableOf(physical, table)
@@ -638,7 +842,13 @@ export function buildAccessUnits(
         }
       }
       return [
-        ...tableGrants(table, readers, provider, contract.command),
+        ...tableGrants(
+          table,
+          readers,
+          provider,
+          contract.command,
+          contract.publishedRead?.guestColumns
+        ),
         ...policies,
       ].map((sql): SqlUnit => ({
         ...generatedUnit(sql, table.schema, parse),
@@ -792,7 +1002,7 @@ function rightsLabel(
   }
 ): string {
   const inner = (extent: RightsPredicate["extent"]): string => {
-    if (extent === "any") return "any"
+    if (extent === "any" || extent === "as_container") return extent
     if (extent === "own") {
       return contract.ownership.length > 1
         ? `own_${must(predicate.carrier)}`

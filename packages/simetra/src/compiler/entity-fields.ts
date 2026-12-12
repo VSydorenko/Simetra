@@ -3,6 +3,7 @@ import {
   standardLogicalName,
   standardElementId,
   isObjectOrigin,
+  type DefaultValue,
   type LocalizedString,
   type LogicalType,
   type MetadataRef,
@@ -42,6 +43,8 @@ export interface ElementSource extends ValueSource {
   load?: "eager" | "lazy"
   /** Явний `maxBytes` реквізиту (Рд26); типове за типом дає `effectiveMaxBytes`. */
   maxBytes?: number
+  /** `defaultValue` з метаданих; каталог бере літерал і `empty`. */
+  defaultValue?: DefaultValue
 }
 
 /** Стандартні колонки (за логічним ім'ям у стилі проєкту) й елементи таблиці. */
@@ -117,7 +120,7 @@ export function objectEntity(
   const singleton = registerSingletonOf(object)
   const standard = styled([
     ...(singleton === undefined ? [] : [singleton]),
-    ...def.standardColumns(object.data),
+    ...def.standardColumns(object.data, model.numberings.get(object.id ?? "")),
   ])
   const rowColumns = def.tabularSectionColumns?.(object.data) ?? []
 
@@ -162,7 +165,8 @@ export function objectEntity(
  * фізичним іменем. Ключ-одинак пропускається: службовий ключ рядка-одинака
  * (завжди `true`, значення дає DEFAULT) у скоупленій формі не існує, тож і
  * поля сутності не дає. Нормалізована колонка пошуку (`origin.searchOf`) —
- * теж не поле: її значення — функція поля, і клієнт її не бачить.
+ * теж не поле: її значення — функція поля, і клієнт її не бачить. Так само
+ * колонки інваріанта реєстратора (`origin.recorderGuard`): їх дає база.
  */
 export function entityFields(
   model: CompiledModel,
@@ -174,6 +178,7 @@ export function entityFields(
   const fields: EntityField[] = []
   table.columns.forEach((column, index) => {
     if (column.origin.searchOf !== undefined) return
+    if (column.origin.recorderGuard === true) return
     const key = keyOf(index)
     // Поліморфне поле — пара колонок з одним походженням; поле одне.
     if (index > 0 && keyOf(index - 1) === key) return

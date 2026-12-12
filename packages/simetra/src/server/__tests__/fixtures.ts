@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto"
 import {
+  BATCH_MAX,
+  TABULAR_LINES_MAX,
   runtimeCatalogSchema,
   runtimeObjectSchema,
   type RuntimeAttribute,
@@ -6,6 +9,16 @@ import {
   type RuntimeObject,
 } from "simetra/model"
 import { kernelHashOf } from "simetra/compiler"
+
+/**
+ * Стабільний UUID об'єкта за іменем: суддя сумісності каталогу (П4 §6.3)
+ * зіставляє об'єкти за `id`, тож об'єкти одного каталогу фікстури мусять
+ * мати різні id, як у каталозі компілятора.
+ */
+const idOfName = (name: string): string => {
+  const hex = createHash("sha256").update(name).digest("hex")
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
 
 /**
  * Значення всіх логічних типів: у довідниках фікстури A2 немає `Json`,
@@ -150,7 +163,7 @@ export function commandObject(
     delete: target(table, "delete", "delete"),
   }
   return runtimeObjectSchema.parse({
-    id: "00000000-0000-4000-8000-000000000002",
+    id: idOfName(overrides.name),
     kind: "Catalog",
     kindLabel: table,
     key: "id",
@@ -217,9 +230,28 @@ export const roleAssignment = commandObject({
 
 export const catalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   format: 1,
+  platformVersion: "0.0.0-test",
   snapshotHash: "hash-1",
   provider: "supabase",
   objects: [client, rightsRole, ticket, roleAssignment],
+})
+
+/** Об'єкт з умовним `publicRead`: операції публікації (Р-D1-11). */
+export const PAGE = { kind: "Catalog" as const, name: "Page" }
+export const page = commandObject({
+  name: "Page",
+  table: "page",
+  operations: {
+    create: target("page", "save", "create"),
+    update: target("page", "save", "update"),
+    markDeletion: target("page", "mark_deletion", "markDeletion"),
+    publish: target("page", "publish", "publish"),
+    unpublish: target("page", "unpublish", "unpublish"),
+  },
+})
+export const pageCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
+  ...catalog,
+  objects: [...catalog.objects, page],
 })
 
 /** Довідник із поліморфною парою `subject`: читання за парою в `where`. */
@@ -271,6 +303,7 @@ const rootObject = (name: string, table: string, membership?: string) =>
     attributes: [attr("code", "String", { column: "code", maxLength: 10 })],
     tabularSections: sample.tabularSections,
     ...(membership === undefined ? {} : { creatorMembership: membership }),
+    rootCreate: true,
     operations: {
       create: {
         ...target(table, "create_root", "create"),
@@ -288,6 +321,26 @@ export const branch = rootObject("Branch", "branch")
 export const rootCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   ...catalog,
   objects: [...catalog.objects, organization, orgMember, branch],
+})
+
+/**
+ * Запрошення (спека запрошень §4, §8): довідник членства з ядром видачі під
+ * контекстом `update` і прапорець каталогу.
+ */
+export const invitedMember = commandObject({
+  ...orgMember,
+  table: "org_member",
+  operations: {
+    ...orgMember.operations,
+    issueInvitation: target("org_member", "invitation_issue", "update"),
+  },
+})
+export const invitationCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
+  ...rootCatalog,
+  invitations: true,
+  objects: rootCatalog.objects.map((o) =>
+    o.id === invitedMember.id ? invitedMember : o
+  ),
 })
 
 /** Ціль посилань `link`: власний id, бо об'єкти `commandObject` ділять типовий. */
@@ -331,3 +384,10 @@ export const linkCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   ...catalog,
   objects: [...catalog.objects, region, link],
 })
+
+/** Третій аргумент `prepareInput`: межі сталі, модулів об'єктів немає. */
+export const PREPARE = {
+  maxBatch: BATCH_MAX,
+  maxTabularLines: TABULAR_LINES_MAX,
+  objectModules: {},
+}

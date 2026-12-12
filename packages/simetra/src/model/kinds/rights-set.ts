@@ -76,6 +76,7 @@ export function grantProjectReferences(
 export const rightsDeclarationFacts = {
   referenceable: false,
   writePattern: "none",
+  conditionalPublicRead: false,
   actions: () => [],
   rightsExtents: [],
   sqlModule: "closed",

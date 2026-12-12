@@ -156,14 +156,17 @@ describe("simetra", () => {
     )
     // Винятки — чанки зі спільним станом-одинаком, який два входи одного
     // яруса мусять ділити, а не мати кожен свій: `handle` (`simetra/data` і
-    // `simetra/data/react` — `WeakMap` хендлів рантайму й лічильник id
-    // мутацій) і `channel-grant` (`simetra/server` і `simetra/server/signals`
+    // `simetra/data/react` — `WeakMap` хендлів рантайму, лічильник id
+    // мутацій і `WeakMap` джерел стану мутацій у `mutation-status`: його
+    // пише журнал (`overlay`, `simetra/data`), а читає `useMutation`
+    // (`simetra/data/react`), тож копія мусить бути одна) і `channel-grant` (`simetra/server` і `simetra/server/signals`
     // — `WeakSet` клейма гранту каналів). Тому кожен чанк несе рівно свої
     // модулі: журнал (`overlay`) чи інший модуль без спільного стану там —
     // код входу, що втік у спільний чанк.
     const CHUNKS: Record<string, string[]> = {
       handle: [
         "src/data/runtime/handle.ts",
+        "src/data/store/mutation-status.ts",
         "src/data/store/closed-mutation.ts",
       ],
       "channel-grant": ["src/server/signals/grant.ts"],
@@ -266,7 +269,7 @@ describe("simetra", () => {
       { cwd: consumer }
     )
     expect(stdout.trim()).toBe(
-      "SIGNALS_JWKS_PATH,SignalTokenError,createCentrifugoTokens,signingKeyProblem"
+      "SIGNALS_JWKS_PATH,SIGNAL_TOKEN_TTLS,SignalTokenError,createCentrifugoTokens,signingKeyProblem"
     )
   })
 
@@ -294,11 +297,12 @@ const { createCommandRuntime } = await import("simetra/server")
 const { createCentrifugoTokens } = await import("simetra/server/signals")
 const USER = "44444444-4444-4444-8444-444444444444"
 const CHANNEL = "simetra-gate"
+const CATALOG = { format: 1, platformVersion: "0.0.0-test", snapshotHash: "gate", provider: "supabase", objects: [] }
 const FACTS = ["owner", "superuser", "bypassrls", "createrole", "server_files", "read_all_data", "write_all_data", "database_owner", "provider_login", "service"]
 const rowsOf = (text) =>
   text.includes("AS provider_login") ? [Object.fromEntries(FACTS.map((f) => [f, "f"]))]
   : text.includes("pg_has_role") ? [{ member: "t" }]
-  : text.includes("applied_snapshot_hash") ? [{ hash: "gate" }]
+  : text.includes("applied_runtime_catalog") ? [{ applied: JSON.stringify({ catalog: CATALOG }) }]
   : text.includes("current_user_id") ? [{ user_id: USER }]
   : text.includes("signal_topic_allowed") ? [{ channel: CHANNEL }]
   : []
@@ -310,7 +314,7 @@ const database = {
 }
 const runtime = await createCommandRuntime({
   database,
-  catalog: { format: 1, snapshotHash: "gate", provider: "supabase", objects: [] },
+  catalog: CATALOG,
 })
 const grant = await runtime.authorizeChannels({ sub: USER, is_anonymous: false }, [CHANNEL])
 const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])
@@ -433,7 +437,13 @@ import { createDataRuntime } from "simetra/data"
 import { z } from "zod"
 
 const runtime = createDataRuntime({
-  catalog: { format: 1, snapshotHash: "gate", provider: "supabase", objects: [] },
+  catalog: {
+    format: 1,
+    platformVersion: "0.0.0-test",
+    snapshotHash: "gate",
+    provider: "supabase",
+    objects: [],
+  },
   transport: async () => ({ ok: true, value: null }),
   subject: "gate",
 })
@@ -676,11 +686,13 @@ describe("simetra/data in a pnpm host", () => {
       [
         "--input-type=module",
         "-e",
-        'const r = await import("simetra/data/react"); const d = await import("simetra/data"); console.log([typeof r.useRows, typeof r.useRow, typeof r.DataRuntimeProvider, typeof d.createRuntimeHolder].join())',
+        'const r = await import("simetra/data/react"); const d = await import("simetra/data"); console.log([typeof r.useRows, typeof r.useRow, typeof r.useCan, typeof r.DataRuntimeProvider, typeof d.createRuntimeHolder, typeof d.RIGHTS_JITTER_MS, typeof d.MAX_BATCH_MS, typeof d.DEFAULT_CORE_LIMITS].join())',
       ],
       { cwd: consumer }
     )
-    expect(stdout.trim()).toBe("function,function,function,function")
+    expect(stdout.trim()).toBe(
+      "function,function,function,function,function,number,number,object"
+    )
   })
 
   // SDK MCP ставиться тут як peer за dev-версією: запакований вхід
@@ -847,6 +859,32 @@ describe("@simetrajs/designer", () => {
     expect(await publintMessages(tarballs.designer)).toEqual([])
   })
 
+  it("passes arethetypeswrong (esm-only)", async () => {
+    // attw завершується ненульовим кодом на будь-якій проблемі резолву типів
+    await expect(
+      exec(join(import.meta.dirname, "../../node_modules/.bin/attw"), [
+        tarballs.designer,
+        "--profile",
+        "esm-only",
+        "--format",
+        "ascii",
+      ])
+    ).resolves.toBeDefined()
+  })
+
+  it("ships the testing entry and keeps bin unchanged", async () => {
+    const files = await listPackedFiles(tarballs.designer)
+    expect(files).toContain("dist/testing/index.js")
+    expect(files).toContain("dist/testing/index.d.ts")
+    const m = await readPackedManifest(tarballs.designer)
+    expect(Object.keys(m.exports as object)).toEqual([
+      "./testing",
+      // Без явного subpath `exports` закрив би `package.json` для
+      // `require.resolve` скриптів шаблону (`simetraBin`)
+      "./package.json",
+    ])
+  })
+
   // Тести `init` нижче йдуть по черзі над тим самим проєктом споживача
   it("init links the skills and writes MCP configs", async () => {
     await run(["init", "--agents", AGENTS])
@@ -889,9 +927,11 @@ describe("@simetrajs/designer", () => {
           `\n${marker}\n`
         )
     )
-    await exec("npm", ["install", "--no-audit", "--no-fund", updated], {
-      cwd: consumer,
-    })
+    await exec(
+      "npm",
+      ["install", "--ignore-scripts", "--no-audit", "--no-fund", updated],
+      { cwd: consumer }
+    )
     for (const dir of SKILL_DIRS) {
       const link = join(consumer, dir, "simetra-metadata")
       expect(await readlink(link)).toBe(skillTarget("simetra-metadata"))

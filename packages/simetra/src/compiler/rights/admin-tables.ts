@@ -11,6 +11,7 @@ import { compareStrings } from "../diagnostics"
 import type { QualifiedName } from "../contracts"
 import type { ParsedObject } from "../stages/files"
 import type { MineInputs } from "./functions"
+import { SERVICE_USERS_TABLE, serviceKindsSql } from "./service-users"
 
 /**
  * Колонки входів `rights_mine` — виходи вхідних CTE `mineBody`: одне
@@ -53,6 +54,18 @@ export const ROOT_MARKER_TABLE = {
   name: "rights_tx_root_marker",
 } as const satisfies QualifiedName
 
+/** Записи запрошень (спека запрошень §2): учасник, що очікує, і хеш секрету. */
+export const INVITATIONS_TABLE = {
+  schema: PLATFORM_SCHEMA,
+  name: "invitations",
+} as const satisfies QualifiedName
+
+/** Журнал запрошень (спека запрошень §2, §6): без секрету й хешу. */
+export const INVITATION_JOURNAL_TABLE = {
+  schema: PLATFORM_SCHEMA,
+  name: "invitation_journal",
+} as const satisfies QualifiedName
+
 /** Походження рядка входу й причина журналу функції гранту. */
 export const ROOT_CREATOR_REASON = "root-creator"
 
@@ -60,9 +73,16 @@ export const ROOT_CREATOR_REASON = "root-creator"
  * Стан механізму прав належить платформі, а не довіднику застосунку:
  * без FK журнал переживає видалення скоупу, без грантів API його не читає.
  * Походження детерміноване за файлом, як у решти похідних таблиць.
+ * Таблиці запрошень — лише коли є вид із запрошеннями (`invitations`): сам
+ * ключ без такого виду знімка не змінює. Факт рівня службових користувачів —
+ * для кожного проєкту з «Користувачами» (`users`), незалежно від
+ * `principals`: службові користувачі й їхні призначення переживають зняття
+ * налаштування, тож правила, що читають факт, діють далі (спека М9 §5.2).
  */
 export function rightsAdminTables(
-  objects: readonly ParsedObject[]
+  objects: readonly ParsedObject[],
+  invitations: boolean,
+  users: boolean
 ): PhysicalTable[] {
   if (!objects.some((o) => KIND_REGISTRY[o.kind].rightsDeclaration === "role"))
     return []
@@ -85,7 +105,11 @@ export function rightsAdminTables(
     key?: string[],
     indexes: (
       PhysicalIndexKey[] | { keys: PhysicalIndexKey[]; where: string }
-    )[] = []
+    )[] = [],
+    constraints: Pick<PhysicalTable, "uniques" | "checks"> = {
+      uniques: [],
+      checks: [],
+    }
   ): PhysicalTable => ({
     schema: PLATFORM_SCHEMA,
     name,
@@ -100,8 +124,7 @@ export function rightsAdminTables(
             columns: key,
           },
         }),
-    uniques: [],
-    checks: [],
+    ...constraints,
     foreignKeys: [],
     indexes: indexes.map((index) => {
       const { keys, where } = Array.isArray(index)
@@ -196,9 +219,10 @@ export function rightsAdminTables(
     // вихід: вихід множить скоупи на проєкцію ролі, а входи ∝ призначенням і
     // дельтам актора. Індекси — ключі з'єднань `held` і гілки `allow`.
     // `provenance` і `assignment` — лише в DDL, не в `INPUT_COLUMNS`:
-    // їх пише функція гранту творцю кореня, а знімок і читання входів їх не
-    // бачать. Частковий індекс — для `EXISTS` причини журналу призначень: без
-    // нього кожен рядок журналу перебирав би всі рядки `typed` актора.
+    // їх пишуть функція гранту творцю кореня й прийняття запрошення, а знімок
+    // і читання входів їх не бачать. Частковий індекс — для `EXISTS` причини
+    // журналу призначень: без нього кожен рядок журналу перебирав би всі
+    // рядки `typed` актора.
     table(
       "rights_tx_typed",
       "rightsTxTyped",
@@ -329,5 +353,124 @@ export function rightsAdminTables(
       ],
       ["xid", "scope_kind_id", "root"]
     ),
+    ...(invitations ? invitationTables() : []),
+    ...(users ? [serviceUsersTable()] : []),
   ]
+
+  // Рівень провізії службового користувача (спека М9 §5.2): незмінний рядок
+  // без FK — на рядок «Користувачів» посилаються журнали, і він не
+  // видаляється. Рівень скоупу — три колонки разом, глобальний — жодної.
+  function serviceUsersTable(): PhysicalTable {
+    const name = SERVICE_USERS_TABLE.name
+    return table(
+      name,
+      "serviceUsers",
+      [
+        column("user_id", "uuid"),
+        column("kind", "text"),
+        column("scope_kind_id", "uuid", false),
+        column("scope", "uuid", false),
+        column("member", "uuid", false),
+      ],
+      ["user_id"],
+      [],
+      {
+        uniques: [],
+        checks: [
+          {
+            name: makeObjectName(name, "kind", "check"),
+            expression: `kind IN (${serviceKindsSql()})`,
+          },
+          {
+            name: makeObjectName(name, "level", "check"),
+            expression:
+              "(scope_kind_id IS NULL AND scope IS NULL AND member IS NULL) OR (scope_kind_id IS NOT NULL AND scope IS NOT NULL AND member IS NOT NULL)",
+          },
+        ],
+      }
+    )
+  }
+
+  // Стан запрошень (спека запрошень §2): без FK на дані застосунку — запис
+  // прибирають тригери існування довідника членства, а журнал переживає і
+  // учасника, і скоуп. Без грантів ролям застосунку: пишуть лише функції
+  // платформи від власника, читає журнал лише функція з гейтом.
+  function invitationTables(): PhysicalTable[] {
+    const timestamp = "timestamp with time zone"
+    return [
+      table(
+        INVITATIONS_TABLE.name,
+        "invitations",
+        [
+          column("member", "uuid"),
+          column("scope_kind_id", "uuid"),
+          column("scope", "uuid"),
+          column("secret_hash", "bytea"),
+          column("assignments", "jsonb"),
+          column("issued_by", "uuid"),
+          column("issued_at", timestamp, true, { default: "now()" }),
+          column("expires_at", timestamp),
+        ],
+        ["member"],
+        [],
+        {
+          // Унікальний хеш — і пошук секрету при прийнятті, і гарантія, що
+          // один секрет не відкриває двох учасників.
+          uniques: [
+            {
+              name: makeObjectName(
+                INVITATIONS_TABLE.name,
+                "secret_hash",
+                "key"
+              ),
+              columns: ["secret_hash"],
+              nullsNotDistinct: false,
+            },
+          ],
+          // `sha256` — рівно 32 байти: інший рядок не міг прийти від видачі.
+          checks: [
+            {
+              name: makeObjectName(
+                INVITATIONS_TABLE.name,
+                "secret_hash",
+                "check"
+              ),
+              expression: "octet_length(secret_hash) = 32",
+            },
+          ],
+        }
+      ),
+      table(
+        INVITATION_JOURNAL_TABLE.name,
+        "invitationJournal",
+        [
+          column("id", "uuid", true, { default: "gen_random_uuid()" }),
+          column("seq", "bigint", true, {
+            identity: {
+              generation: "always",
+              sequence: "invitation_journal_seq_seq",
+            },
+          }),
+          column("at", timestamp, true, { default: "now()" }),
+          column("event", "text"),
+          // Невдала спроба з невідомим секретом не має ні скоупу, ні
+          // учасника, а режим обслуговування — актора.
+          column("reason", "text", false),
+          column("scope_kind_id", "uuid", false),
+          column("scope", "uuid", false),
+          column("member", "uuid", false),
+          column("actor", "uuid", false),
+        ],
+        ["id"],
+        [
+          // Ліміт спроб (спека запрошень §6): невдалі спроби користувача за
+          // ковзну годину без перебору журналу.
+          { keys: asc("actor", "at"), where: "event = 'failed'" },
+          // Журнал скоупу новіші першими (`invitation_journal_of`), як у
+          // журналу прав.
+          [...asc("scope_kind_id", "scope"), desc("at"), desc("seq")],
+        ]
+      ),
+    ]
+  }
 }

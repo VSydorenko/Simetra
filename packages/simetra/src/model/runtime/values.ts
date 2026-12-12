@@ -6,8 +6,14 @@ import {
   normalDateTime,
 } from "../schemas/value-type"
 import type { CatalogEntryAttribute } from "./catalog"
-import { LIMIT_REASONS, type CommandError } from "./errors"
+import {
+  LIMIT_REASONS,
+  VALUE_REASONS,
+  type CommandError,
+  type ErrorPathKind,
+} from "./errors"
 import { jsonBytes } from "./limits"
+import { checkRichText, richTextDepthOk } from "./rich-text"
 
 /**
  * Кодування значень за спільною частиною запису каталогу:
@@ -19,8 +25,11 @@ import { jsonBytes } from "./limits"
 
 export type Encoded<T> = { value: T } | { error: CommandError }
 
-const invalid = (path: string): { error: CommandError } => ({
-  error: { code: "command.invalid", path },
+const invalid = (
+  path: string,
+  pathKind: ErrorPathKind
+): { error: CommandError } => ({
+  error: { code: "command.invalid", path, pathKind },
 })
 
 // Рядок, який дає `bytea_output = hex`: кодоген теж читає `Bytes` рядком.
@@ -155,7 +164,10 @@ function scalar(attribute: CatalogEntryAttribute, value: unknown): unknown {
       return typeof value === "string" && BYTES_TEXT.test(value)
         ? value
         : undefined
+    // Тип `RichText` — чистий JSON; профіль перевіряє `encodeAttributeValue`,
+    // бо його порядок з `maxBytes` — частина контракту відмови.
     case "Json":
+    case "RichText":
       return pureJson(value, new Set())
     case "Raw":
       // Копія носія прав: її пише платформа, не вхід.
@@ -170,7 +182,8 @@ function scalar(attribute: CatalogEntryAttribute, value: unknown): unknown {
 export function encodePair(
   attribute: CatalogEntryAttribute,
   value: unknown,
-  path: string
+  path: string,
+  pathKind: ErrorPathKind
 ): Encoded<{ label: string | null; id: string | null }> {
   if (value === null) return { value: { label: null, id: null } }
   const targets = attribute.pair?.targets ?? []
@@ -178,19 +191,20 @@ export function encodePair(
   // що кидає, чи відкликаний проксі — помилка входу, а не сирий виняток.
   try {
     if (!isPlainObject(value) || Object.keys(value).length !== 2) {
-      return invalid(path)
+      return invalid(path, pathKind)
     }
     // Кожне поле читається раз: геттер не підмінить перевірене значення.
     const { id, type } = value
-    if (typeof id !== "string" || !UUID_TEXT.test(id)) return invalid(path)
+    if (typeof id !== "string" || !UUID_TEXT.test(id))
+      return invalid(path, pathKind)
     const target = targets.find(
       (t) => `${t.object.kind}.${t.object.name}` === type
     )
     return target === undefined
-      ? invalid(path)
+      ? invalid(path, pathKind)
       : { value: { label: target.label, id } }
   } catch {
-    return invalid(path)
+    return invalid(path, pathKind)
   }
 }
 
@@ -201,12 +215,13 @@ export function encodePair(
 export function encodeItemValue(
   attribute: CatalogEntryAttribute,
   value: unknown,
-  path: string
+  path: string,
+  pathKind: ErrorPathKind
 ): Encoded<unknown> {
   try {
-    if (value === undefined) return invalid(path)
+    if (value === undefined) return invalid(path, pathKind)
     if (attribute.pair !== undefined) {
-      const pair = encodePair(attribute, value, path)
+      const pair = encodePair(attribute, value, path, pathKind)
       if ("error" in pair) return pair
       return {
         value: {
@@ -216,20 +231,20 @@ export function encodeItemValue(
       }
     }
     if (attribute.array === true && value !== null) {
-      if (!Array.isArray(value)) return invalid(path)
+      if (!Array.isArray(value)) return invalid(path, pathKind)
       const items: unknown[] = []
       for (let i = 0; i < value.length; i++) {
         const item = i in value ? scalar(attribute, value[i]) : undefined
-        if (item === undefined) return invalid(`${path}.${i}`)
+        if (item === undefined) return invalid(`${path}.${i}`, pathKind)
         items.push(item)
       }
       return { value: items }
     }
     const item = scalar(attribute, value)
-    return item === undefined ? invalid(path) : { value: item }
+    return item === undefined ? invalid(path, pathKind) : { value: item }
   } catch {
     // Геттер, що кидає, чи відкликаний проксі: значення не прочитати.
-    return invalid(path)
+    return invalid(path, pathKind)
   }
 }
 
@@ -320,7 +335,81 @@ function jsonbNumbersSurplus(value: unknown): number {
  */
 function wireBytes(attribute: CatalogEntryAttribute, value: unknown): number {
   const bytes = jsonBytes(wireMeasure(attribute, value))
-  return attribute.type === "Json" ? bytes + jsonbNumbersSurplus(value) : bytes
+  return attribute.type === "Json" || attribute.type === "RichText"
+    ? bytes + jsonbNumbersSurplus(value)
+    : bytes
+}
+
+/** What {@link encodeAttributeValue} checks beyond the value's type. */
+export interface EncodeValueOptions {
+  /**
+   * Refuse a value over its attribute's `maxBytes` (`reason: "too-large"`).
+   * Only command input sets it: a stored value over the limit still reads.
+   */
+  maxBytes?: boolean
+  /**
+   * `false` — skip the `RichText` profile (on by default). Only a value
+   * compared with the stored one, never written, skips it (`expectedValues`):
+   * a stored document outside the profile would block it otherwise.
+   */
+  profile?: boolean
+}
+
+const refused = (
+  path: string,
+  pathKind: ErrorPathKind,
+  reason: string
+): { error: CommandError } => ({
+  error: { code: "command.invalid", path, pathKind, reason },
+})
+
+/**
+ * The check of one attribute value of command input, the one point every
+ * write path goes through: the type (`encodeItemValue`), an explicit `null`
+ * on a `NOT NULL` column with a default, `maxBytes` and the `RichText`
+ * profile. For `RichText` the order is: the type, the depth bound
+ * (`rich-text-profile`), `maxBytes` (`too-large`), the rest of the profile
+ * (`rich-text-profile`).
+ */
+export function encodeAttributeValue(
+  attribute: CatalogEntryAttribute,
+  value: unknown,
+  path: string,
+  pathKind: ErrorPathKind,
+  options: EncodeValueOptions = {}
+): Encoded<unknown> {
+  const { maxBytes = false, profile = true } = options
+  // Колонка NOT NULL з типовим значенням (`required` хибне): явний `null`
+  // відхиляє команда, а не база — клієнт бачить `command.invalid` зі шляхом.
+  // Пропущене значення лишається за типовим.
+  if (value === null && attribute.notNull === true && !attribute.required) {
+    return invalid(path, pathKind)
+  }
+  const encoded = encodeItemValue(attribute, value, path, pathKind)
+  if ("error" in encoded) return encoded
+  // Перевіряється копія `pureJson`, а не вхід: геттер не підмінить
+  // перевірене значення.
+  const rich = attribute.type === "RichText" && encoded.value !== null
+  // Межа глибини — до міри й незалежно від `profile`: рекурсивні міри
+  // `wireBytes` поза `try` на глибокому документі переповнили б стек, а
+  // `expectedValues` теж міряється.
+  if (rich && !richTextDepthOk(encoded.value)) {
+    return refused(path, pathKind, VALUE_REASONS.richTextProfile)
+  }
+  // Міра — закодоване значення форми передачі, та сама, якою бюджет
+  // відповіді рахує рядок: межа входу й межа читання не розходяться.
+  // Масив міряється цілком.
+  if (
+    maxBytes &&
+    attribute.maxBytes !== undefined &&
+    wireBytes(attribute, encoded.value) > attribute.maxBytes
+  ) {
+    return refused(path, pathKind, LIMIT_REASONS.tooLarge)
+  }
+  if (rich && profile && !checkRichText(encoded.value).ok) {
+    return refused(path, pathKind, VALUE_REASONS.richTextProfile)
+  }
+  return encoded
 }
 
 /**
@@ -335,8 +424,13 @@ export interface EncodeAttributesOptions<
   allowed: (attribute: A) => boolean
   /** Логічні імена, які примушує платформа (ключ, скоуп, користувач учасника). */
   forced?: readonly string[]
-  /** Шлях самого контейнера: відмова, коли він не простий об'єкт. */
+  /**
+   * Шлях самого контейнера: відмова, коли він не простий об'єкт. Контейнер
+   * без реквізиту — завжди `structural`.
+   */
   path: string
+  /** Вид шляху реквізиту й невідомого ключа (контейнер — `structural`). */
+  pathKind: ErrorPathKind
   /** Префікс шляху реквізиту й невідомого ключа. */
   prefix: string
   /** Ключ рядка ТЧ: його пише викликач, а не обхід. */
@@ -346,6 +440,8 @@ export interface EncodeAttributesOptions<
    * Only command input sets it: a stored value over the limit still reads.
    */
   maxBytes?: true
+  /** `false` — skip the `RichText` profile; see {@link EncodeValueOptions}. */
+  profile?: false
 }
 
 /**
@@ -362,14 +458,23 @@ export function encodeAttributes<A extends CatalogEntryAttribute>(
   values: unknown,
   options: EncodeAttributesOptions<A>
 ): { columns: Record<string, unknown> } | { error: CommandError } {
-  const { allowed, forced = [], path, prefix, rowKey, maxBytes } = options
+  const {
+    allowed,
+    forced = [],
+    path,
+    pathKind,
+    prefix,
+    rowKey,
+    maxBytes,
+    profile,
+  } = options
   let keys: Set<string>
   try {
-    if (!isPlainObject(values)) return invalid(path)
+    if (!isPlainObject(values)) return invalid(path, "structural")
     keys = new Set(Object.keys(values))
   } catch {
     // Відкликаний проксі: ключів не прочитати.
-    return invalid(path)
+    return invalid(path, "structural")
   }
   if (rowKey !== undefined) keys.delete(rowKey)
   const source = values as Record<string, unknown>
@@ -378,38 +483,19 @@ export function encodeAttributes<A extends CatalogEntryAttribute>(
     if (!keys.delete(attribute.name)) continue
     const at = `${prefix}${attribute.name}`
     if (!allowed(attribute) || forced.includes(attribute.name)) {
-      return invalid(at)
+      return invalid(at, pathKind)
     }
     let value: unknown
     try {
       value = source[attribute.name]
     } catch {
-      return invalid(at)
+      return invalid(at, pathKind)
     }
-    // Колонка NOT NULL з типовим значенням (`required` хибне): явний `null`
-    // відхиляє команда, а не база — клієнт бачить `command.invalid` зі шляхом.
-    // Пропущене значення лишається за типовим.
-    if (value === null && attribute.notNull === true && !attribute.required) {
-      return invalid(at)
-    }
-    const encoded = encodeItemValue(attribute, value, at)
+    const encoded = encodeAttributeValue(attribute, value, at, pathKind, {
+      maxBytes,
+      profile,
+    })
     if ("error" in encoded) return encoded
-    // Міра — закодоване значення форми передачі, та сама, якою бюджет
-    // відповіді рахує рядок: межа входу й межа читання не розходяться.
-    // Масив міряється цілком.
-    if (
-      maxBytes === true &&
-      attribute.maxBytes !== undefined &&
-      wireBytes(attribute, encoded.value) > attribute.maxBytes
-    ) {
-      return {
-        error: {
-          code: "command.invalid",
-          path: at,
-          reason: LIMIT_REASONS.tooLarge,
-        },
-      }
-    }
     if (attribute.pair !== undefined) {
       Object.assign(columns, encoded.value)
     } else {
@@ -417,5 +503,7 @@ export function encodeAttributes<A extends CatalogEntryAttribute>(
     }
   }
   const [unknown] = keys
-  return unknown === undefined ? { columns } : invalid(`${prefix}${unknown}`)
+  return unknown === undefined
+    ? { columns }
+    : invalid(`${prefix}${unknown}`, pathKind)
 }

@@ -739,7 +739,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
     })
   })
 
-  describe("(в) the call guard (Б1)", () => {
+  describe("(в) the call guard", () => {
     it("inserts rights_require with the declared action, the kind label and the row parameter", async () => {
       const files = folder(create("f"), [declared("f")])
       const result = await fixFiles(files, options())
@@ -855,7 +855,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
     })
   })
 
-  describe("(в) bodies fix does not touch (Б2)", () => {
+  describe("(в) bodies fix does not touch", () => {
     const untouched = async (sql: string, check: unknown = CHECK) => {
       const files = folder(sql, [declared("f", check, uuid(5101))])
       const result = await fixFiles(files, options())
@@ -955,7 +955,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
     })
   })
 
-  describe("repair mode (Б5)", () => {
+  describe("repair mode", () => {
     const g = create("g", "DECLARE v int; BEGIN PERFORM 1; END")
 
     it("writes what it fixed and leaves the other function with its repair-class error", async () => {
@@ -998,7 +998,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
     })
   })
 
-  describe("(г) a declaration that became a platform form (Б5)", () => {
+  describe("(г) a declaration that became a platform form", () => {
     const TEAM_SQL = "sql/public/team.sql"
     const TEAM_FUNCTIONS = "sql/public/team.functions.json"
     const teamFiles = (callers: string[]) => {
@@ -1160,7 +1160,7 @@ describe("fixFiles: function declarations (repair mode)", () => {
     })
   })
 
-  describe("(д) ALTER DEFAULT PRIVILEGES (Б6)", () => {
+  describe("(д) ALTER DEFAULT PRIVILEGES", () => {
     const ADP_FILE = "sql/app/adp.sql"
     const FNS = "sql/public/fns.sql"
     const base = (adp: string) =>

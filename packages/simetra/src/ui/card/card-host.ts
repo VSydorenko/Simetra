@@ -22,6 +22,7 @@ import {
 } from "../fields"
 import { useMessage, type MessageKey } from "../messages"
 import { useNavigation } from "../navigation"
+import { viewMarkers } from "../view-markers"
 import { displayState, stateMessageKey } from "../list/state-cell"
 import { useCardDraft, type CardDraft } from "./use-card-draft"
 
@@ -96,11 +97,7 @@ function Field(props: {
   // Поле редаговане лише за правом атрибута, цілою шапкою й сумісним
   // клієнтом (§5.2); тип, якого зріз не редагує, — показ.
   const editable =
-    showValues &&
-    attribute.update &&
-    card.editable &&
-    !card.isStale &&
-    isEditableType(attribute)
+    showValues && attribute.update && card.editable && isEditableType(attribute)
   const value = draft.values[name]
   const error = draft.fieldErrors[name]
   const staleField = live?.staleFields.includes(name) === true
@@ -159,7 +156,8 @@ function Section(props: {
     error?.code === "command.invalid" &&
     "reason" in error &&
     error.reason === "tabular-too-large" &&
-    (error.path === undefined || error.path === section.name)
+    (error.path === undefined ||
+      (error.pathKind === "attribute" && error.path === section.name))
   ) {
     return createElement(
       "div",
@@ -356,6 +354,7 @@ function CardBody(props: CardHostProps): ReactElement {
       "data-key": id,
       "data-state": row === undefined ? undefined : displayState(row),
       "data-draft": draft.state,
+      ...viewMarkers(card.status, row === undefined ? [] : [row]),
     },
     createElement(
       "div",
@@ -384,6 +383,19 @@ function CardBody(props: CardHostProps): ReactElement {
             )
           : null
       ),
+      // Помилка першого завантаження не має рядка, тож `Actions` порожні:
+      // повтор стоїть у статусі, як у панелі списку.
+      // Несумісний клієнт нічого не читає (stale-object): повтор був би
+      // мертвою кнопкою.
+      card.status === "error" &&
+        card.error !== undefined &&
+        !card.isStale &&
+        !("reason" in card.error && card.error.reason === "tabular-too-large")
+        ? createElement(Button, {
+            messageKey: "action.retry",
+            onClick: card.refresh,
+          })
+        : null,
       createElement(
         "span",
         {

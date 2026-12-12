@@ -10,26 +10,19 @@ import {
   it,
 } from "vitest"
 import {
-  PLATFORM_ROLES,
-  PROVIDER_API_ROLES,
-  PROVIDER_OWNER_ROLES,
   SIGNAL_OUTBOX,
   type CatalogModel,
+  type CatalogTable,
   type PhysicalTable,
 } from "simetra/model"
 import {
+  buildRuntimeCatalog,
   canonicalSnapshot,
-  addElement,
-  addElementInput,
-  applyChanges,
   compile,
-  explainFunction,
   loadSqlParser,
   platformInstall,
   platformTriggers,
   type CompiledModel,
-  type CompiledScopeKind,
-  type PlatformTriggerFamily,
   type SchemaPathResolver,
   type SqlParser,
 } from "simetra/compiler"
@@ -50,6 +43,7 @@ import {
   type EngineScope,
   type ExecuteFacts,
   type Extracted,
+  type PlanStep,
   type SchemaEngine,
 } from "simetra/schema"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
@@ -60,7 +54,12 @@ import {
   testDatabaseUrl,
   testProvider,
 } from "../../../../simetra/test/support"
-import { inTarget as loadTarget, outboxSql } from "../../__tests__/support/db"
+import {
+  inTarget as loadTarget,
+  numberingSql,
+  outboxSql,
+  projectPlatformSql,
+} from "../../__tests__/support/db"
 import {
   leftoverShadows,
   provisionedShadows,
@@ -71,6 +70,7 @@ import {
   type ClassFixture,
   type OracleShape,
 } from "./fixtures/round-trip-classes"
+import { LAYER_FAMILIES } from "./fixtures/adoption-fate-literal"
 
 /**
  * Спільна підготовка тестів повного round-trip (спека П2 §9): ціль — тінь із SQL
@@ -260,27 +260,36 @@ interface Project {
 }
 
 /**
+ * Втрачена функція; без `types` — тригерна, без аргументів. Перезасів
+ * нумерації має типи аргументів і їхні імена в формі, яку друкує каталог.
+ */
+interface LostFunction {
+  schema: string
+  name: string
+  /** Типи аргументів: у `DROP` через кому з пробілом, в ідентичності без нього. */
+  types?: string[]
+  /** Аргументи ідентичності каталогу з іменами. */
+  named?: string
+}
+
+const dropArgs = (f: LostFunction) => (f.types ?? []).join(", ")
+const identityOf = (f: LostFunction) =>
+  `${f.schema}.${f.name}(${(f.types ?? []).join(",")})`
+const catalogSignature = (f: LostFunction) =>
+  `${f.schema}.${f.name}(${f.named ?? ""})`
+
+/**
  * Що round-trip свідомо втрачає: тригери механіки таблиць виду, повернутих
  * як `CustomTable`, і їхні спільні функції в `simetra` з грантами — лише
- * родини, які reverse упізнає за еталоном (`REFERENCED_FAMILIES`). Межа без
+ * родини, які reverse упізнає за еталоном шару (`LAYER_FAMILIES`). Межа без
  * них — межа джерела без цих одиниць. `identities` — втрачені одиниці, які
  * звірка бачить відсутніми.
  */
 interface Loss {
   schemas: string[]
   triggers: { schema: string; table: string; name: string }[]
-  functions: { schema: string; name: string }[]
+  functions: LostFunction[]
   identities: string[]
-  /**
-   * Функції форм платформи (множини скоупу, значень виміру), які прийом з нуля
-   * повертає звичайними `SECURITY DEFINER`-функціями з `EXECUTE` для ролей
-   * API: зв'язку з видом скоупу чи виміром зворотна генерація не знає, тож
-   * з фактами `EXECUTE` отримують декларацію без `check` і відмову
-   * `sql.declaration-check-missing` (Р1), доки мутації `chain` її не
-   * доповнять. Фікстура з ними без `chain` — помилка тесту (Д4, Р8): теку
-   * ведуть мутації до звірки й застосування, іншого шляху немає.
-   */
-  definers: { schema: string; name: string }[]
 }
 
 const NO_LOSS = (scope: EngineScope): Loss => ({
@@ -288,11 +297,7 @@ const NO_LOSS = (scope: EngineScope): Loss => ({
   triggers: [],
   functions: [],
   identities: [],
-  definers: [],
 })
-
-const qualifiedName = (f: { schema: string; name: string }) =>
-  `${f.schema}.${f.name}`
 
 /** Відмова прийому — помилка класу ремонту з її ключем `{ code, schema, name }` (Р7). */
 export interface Refusal {
@@ -303,10 +308,14 @@ export interface Refusal {
   identity?: string
   /** Перша причина відмови (`sql.policy-helper-correlated`). */
   reason?: string
+  /** Неописані таблиці видів, відсортовані (`introspect.simetra-managed`). */
+  tables?: string
+  /** Неописані об'єкти видів, відсортовані (`introspect.simetra-managed`). */
+  objects?: string
 }
 
 /** Помилки прийому — рівно відмови `refusals`, решти немає. */
-function expectRefusals(
+export function expectRefusals(
   diagnostics: readonly {
     severity: string
     code: string
@@ -321,6 +330,8 @@ function expectRefusals(
       name: d.params?.name,
       identity: d.params?.identity,
       reason: d.params?.reason,
+      tables: d.params?.tables,
+      objects: d.params?.objects,
     }))
   ).toEqual(refusals)
 }
@@ -329,7 +340,10 @@ function expectRefusals(
  * Витяг із фактами `EXECUTE` в одному знімку — як `introspect`: без фактів
  * зворотна генерація не пише декларацій definer-функцій.
  */
-async function extractWithFacts(target: DbConnection, scope: EngineScope) {
+export async function extractWithFacts(
+  target: DbConnection,
+  scope: EngineScope
+) {
   const { extracted, facts } = await engine.extractWithExecuteFacts(
     target,
     scope
@@ -341,12 +355,13 @@ async function extractWithFacts(target: DbConnection, scope: EngineScope) {
 }
 
 /**
- * Послідовність версій і outbox сигналів компілятор видає завжди, тож межа з
+ * Послідовність версій, outbox сигналів і платформний шар проєкту (функція
+ * порожності `RichText` з грантами) компілятор видає завжди, тож межа з
  * метаданих завжди містить `simetra`, а застосована база їх має. Фікстури
  * класів — сирий SQL без платформного шару, тому ціль доповнюється так, як її
  * доповнило б перше застосування: інакше звірка бачила б їх як різницю, а не
  * як втрачену чи збережену одиницю. Ціль, розгорнута з бажаного стану, outbox
- * уже має — тоді його не створюємо вдруге.
+ * уже має — тоді його не створюємо вдруге; шар проєкту ідемпотентний.
  */
 const withPlatformSequence = (target: DbConnection) =>
   withClient(target, async (c) => {
@@ -358,11 +373,18 @@ const withPlatformSequence = (target: DbConnection) =>
       "SELECT to_regclass($1) IS NOT NULL AS present",
       [`${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`]
     )
-    if (rows[0]?.present !== true) await c.query(await outboxOfProfile())
+    const empty = await emptyOfProfile()
+    if (rows[0]?.present !== true) await c.query(outboxSql(empty))
+    // Таблиці нумерації — в кожному проєкті: ціль із бажаного стану вже має їх
+    const { rows: numbering } = await c.query<{ present: boolean }>(
+      "SELECT to_regclass('simetra.numbers') IS NOT NULL AS present"
+    )
+    if (numbering[0]?.present !== true) await c.query(numberingSql(empty))
+    await c.query(projectPlatformSql(empty))
   })
 
-/** Outbox сигналів профілю прогону — з бажаного стану порожнього проєкту. */
-async function outboxOfProfile(): Promise<string> {
+/** Бажаний стан порожнього проєкту профілю прогону — джерело доповнення. */
+export async function emptyOfProfile(): Promise<CompiledModel> {
   const compiled = await compile(
     new Map([
       [
@@ -375,14 +397,14 @@ async function outboxOfProfile(): Promise<string> {
     ])
   )
   expect(errors(compiled.diagnostics)).toEqual([])
-  return outboxSql(compiled.model!)
+  return compiled.model!
 }
 
 const dropTrigger = (t: Loss["triggers"][number]) =>
   `DROP TRIGGER "${t.name}" ON "${t.schema}"."${t.table}"`
 
-const dropFunction = (f: Loss["functions"][number]) =>
-  `DROP FUNCTION "${f.schema}"."${f.name}"()`
+const dropFunction = (f: LostFunction) =>
+  `DROP FUNCTION "${f.schema}"."${f.name}"(${dropArgs(f)})`
 
 interface RoundTrip {
   extracted: Extracted
@@ -528,8 +550,6 @@ export async function roundTripOf(
     executeFacts: facts,
     ...(await referenceOf(target, existing)),
   })
-  // Фікстура з функціями форм платформи без `chain` — помилка тесту (Д4, Р8)
-  expect(loss.definers).toEqual([])
   expectRefusals(reversed.diagnostics, [])
   await expectKindLabelsKept(
     target,
@@ -546,7 +566,7 @@ export async function roundTripOf(
 
 /**
  * Друга половина ланцюжка §9: компіляція теки, рендер, звірка з ціллю й
- * оракул. Окремо, бо теку після мутацій (`chain`) веде той самий шлях.
+ * оракул.
  */
 async function compiledTrip(
   target: DbConnection,
@@ -633,38 +653,21 @@ export const scopeOf = (schemas: string[]): EngineScope => ({
 export const tableKeys = (model: CompiledModel) =>
   model.physical.tables.map((t) => `${t.schema}.${t.name}`).sort()
 
-/**
- * Таблиці моделі без платформної установки (`platformInstall`): їх тека
- * застосунку не описує (ADR-0095), тож з ними звіряють теку, а не модель.
- */
-export async function applicationTableKeys(
-  model: CompiledModel
-): Promise<string[]> {
-  const install = await platformInstall(model.project.database.provider)
-  const platform = new Set(install.tables.map((t) => `${t.schema}.${t.name}`))
-  return tableKeys(model).filter((key) => !platform.has(key))
+/** Перезасів нумерації: не тригерна функція, є лише з об'єктами з нумерацією. */
+const RESEED: LostFunction = {
+  schema: "simetra",
+  name: "number_counter_reseed",
+  types: ["uuid", "uuid"],
+  named: "p_numerator uuid, p_scope uuid",
 }
 
 /**
- * Родини тригерів з еталоном без теки (план #286, Р2): шар, що не залежить
- * від моделі, — механіка рядка, авторство й незмінність ключа у формі без
- * `WHEN` змісту. Перелік записано тут явно, а не взято з еталона помічника,
- * інакше оракул збігався б з тим, що перевіряє.
- */
-const REFERENCED_FAMILIES: ReadonlySet<PlatformTriggerFamily> = new Set([
-  "mechanics",
-  "author",
-  "key",
-])
-
-/**
- * Механіка джерела, якої не буде після прийому з нуля: таблиця виду стає
- * `CustomTable`, а тригери родин з еталоном (`REFERENCED_FAMILIES`) і їхні
- * спільні функції в `simetra` reverse упізнає за вмістом як платформні й
- * не пише (спека промоції §9.2). Повертає їх лише промоція у вид. Родини,
- * вміст яких залежить від моделі видів (ієрархія тощо, Р3), еталона не
- * мають: вони йдуть у теку як SQL застосунку й не втрачаються — їх
- * перелічує `R3_UNITS` тесту корпусу.
+ * Механіка джерела, якої не буде після прийому з нуля чужої бази (без marker,
+ * шлях 1): таблиця виду стає `CustomTable`, а тригери родин з еталоном шару
+ * (`LAYER_FAMILIES` — ручний літерал, звірений із записом) і їхні спільні
+ * функції в `simetra` reverse упізнає за вмістом як платформні й не пише
+ * (спека промоції §9.2). Повертає їх лише промоція у вид. Родини без еталона
+ * шару йдуть у теку як SQL застосунку й не втрачаються.
  */
 async function mechanicsLoss(source: CompiledModel): Promise<Loss> {
   const units = new Set(source.sqlUnits.map((u) => u.identity))
@@ -672,7 +675,7 @@ async function mechanicsLoss(source: CompiledModel): Promise<Loss> {
   // тригери, яких таблиця не має, тож лишаються лише фактичні одиниці джерела
   const candidates = source.physical.tables.flatMap((t) =>
     platformTriggers(t)
-      .filter((e) => REFERENCED_FAMILIES.has(e.family) && !e.contentUpdate)
+      .filter((e) => LAYER_FAMILIES.includes(e.family) && !e.contentUpdate)
       .map((e) => ({ table: t, entry: e }))
   )
   const triggers = candidates
@@ -688,17 +691,21 @@ async function mechanicsLoss(source: CompiledModel): Promise<Loss> {
         .map(({ entry }) => entry.function)
         .map((f) => [`${f.schema}.${f.name}`, f])
     ).values(),
-  ].filter((f) => units.has(`function:${f.schema}.${f.name}()`))
+  ]
+    // Перезасів нумерації не тригерна функція: її тримає той самий проєкт, що й
+    // тригери нумерації, а після прийому з нуля (без об'єктів) її немає
+    .concat([RESEED])
+    .filter((f) => units.has(`function:${identityOf(f)}`))
   // З грантів функції каталог несе лише відкликання в PUBLIC: `EXECUTE` для
   // PUBLIC є в `acldefault` будь-якої функції. Відкликання в ролей, яким
   // типові привілеї схеми нічого не дали, — no-op, і introspect його не бачить
   const grants = functions.map(
-    (f) => `grant:revoke:function:${f.schema}.${f.name}():public:execute`
+    (f) => `grant:revoke:function:${identityOf(f)}:public:execute`
   )
   expect(grants.filter((g) => !units.has(g))).toEqual([])
   const identities = [
     ...triggers.map((t) => `trigger:${t.schema}.${t.table}.${t.name}`),
-    ...functions.map((f) => `function:${f.schema}.${f.name}()`),
+    ...functions.map((f) => `function:${identityOf(f)}`),
     ...grants,
   ]
   const lost = new Set(identities)
@@ -711,34 +718,11 @@ async function mechanicsLoss(source: CompiledModel): Promise<Loss> {
   // втрата — така сама, як тригерів таблиць
   const inScope = new Set([...scope.schemas, "simetra"])
   expect(functions.filter((f) => !inScope.has(f.schema))).toEqual([])
-  // Функції форм платформи, названі проєктом: функція множини виду скоупу
-  // (крім згенерованої з членства) і функція значень виміру.
-  const { project } = source
-  const named = [
-    ...project.scopeKinds.flatMap((kind) =>
-      typeof kind.setFunction === "object" ? [kind.setFunction] : []
-    ),
-    ...project.accessDimensions.flatMap((dimension) =>
-      "function" in dimension.values ? [dimension.values.function] : []
-    ),
-  ].map((f) => ({ schema: f.schema ?? project.defaultSchema, name: f.name }))
-  const definers = [
-    ...new Map(
-      named
-        .filter((f) =>
-          source.sqlUnits.some(
-            (u) => u.identity === `function:${qualifiedName(f)}()`
-          )
-        )
-        .map((f) => [qualifiedName(f), f])
-    ).values(),
-  ].sort((a, b) => (qualifiedName(a) < qualifiedName(b) ? -1 : 1))
   return {
     schemas: [...inScope],
     triggers,
     functions,
     identities,
-    definers,
   }
 }
 
@@ -868,9 +852,7 @@ const withoutLost = (shape: OracleShape, loss: Loss): OracleShape => {
   const lost = new Set(
     loss.triggers.map((t) => `${t.schema}.${t.table} ${t.name}`)
   )
-  const lostFunctions = new Set(
-    loss.functions.map((f) => `${f.schema}.${f.name}()`)
-  )
+  const lostFunctions = new Set(loss.functions.map(catalogSignature))
   return {
     ...shape,
     catalog: {
@@ -907,13 +889,7 @@ async function expectPlanAndApply(
   model: CompiledModel,
   loss: Loss
 ): Promise<void> {
-  const outcome = await buildPlan(engine, dbs, model, { target }, [])
-  expect({
-    status: outcome.status,
-    errors: errors(outcome.diagnostics),
-  }).toEqual({ status: "planned", errors: [] })
-  if (outcome.status !== "planned") throw new Error("plan refused")
-  const artifact = outcome.artifact
+  const artifact = await plannedArtifact(target, model)
   const permitted = new Set(artifact.requiredPermissions)
   expect(
     byText(
@@ -933,6 +909,7 @@ async function expectPlanAndApply(
     planHash: artifact.planHash,
     allow: [],
     snapshot: canonicalSnapshot(model),
+    runtimeCatalog: buildRuntimeCatalog(model),
   })
   if (loss.triggers.length === 0 && loss.functions.length === 0) {
     expect({
@@ -951,43 +928,49 @@ async function expectPlanAndApply(
   ])
 }
 
-/**
- * Б5 (план Д3): застосування з дозволом рівно на кроки відомої втрати механіки,
- * після нього наступний план — буквально порожній. Без застосування звірка
- * «рівно втрата» слабша: вона не доводить, що застосований стан збігається з
- * бажаним.
- */
-async function applyLossAndExpectEmptyPlan(
-  target: DbConnection,
-  model: CompiledModel,
-  loss: Loss
-): Promise<void> {
+/** План `model` проти цілі без помилок: артефакт, який далі судить тест. */
+async function plannedArtifact(target: DbConnection, model: CompiledModel) {
   const outcome = await buildPlan(engine, dbs, model, { target }, [])
   expect({
     status: outcome.status,
     errors: errors(outcome.diagnostics),
   }).toEqual({ status: "planned", errors: [] })
   if (outcome.status !== "planned") throw new Error("plan refused")
-  const artifact = outcome.artifact
-  const permitted = new Set(artifact.requiredPermissions)
-  expect(
-    byText(
-      artifact.steps
-        .filter((s) => permitted.has(s.id))
-        .map((s) => ({ sql: s.sql, class: s.class }))
-    )
-  ).toEqual(permittedLossSteps(loss))
+  return outcome.artifact
+}
+
+/** Кроки плану `model` проти цілі без застосування; план мусить бути. */
+export async function planSteps(
+  target: DbConnection,
+  model: CompiledModel
+): Promise<PlanStep[]> {
+  return (await plannedArtifact(target, model)).steps
+}
+
+/**
+ * План теки проти цілі, перевірений `expectSteps` до застосування, далі
+ * застосування з дозволом на всі його пункти й порожній наступний план
+ * (збіжність). Для прийому, після якого план свідомо не порожній: які саме
+ * кроки — судить тест.
+ */
+export async function applyAndConverge(
+  target: DbConnection,
+  model: CompiledModel,
+  expectSteps: (steps: readonly PlanStep[]) => void
+): Promise<void> {
+  const artifact = await plannedArtifact(target, model)
+  expectSteps(artifact.steps)
   const applied = await executePlan(writer, target, artifact, {
     mode: "apply",
     planHash: artifact.planHash,
     allow: artifact.requiredPermissions,
     snapshot: canonicalSnapshot(model),
+    runtimeCatalog: buildRuntimeCatalog(model),
   })
   expect({
     status: applied.status,
     errors: errors(applied.diagnostics),
   }).toEqual({ status: "committed", errors: [] })
-  // Порожній план рушій повертає як `unchanged`: кроків немає зовсім
   const next = await buildPlan(engine, dbs, model, { target }, [])
   expect({
     status: next.status,
@@ -995,33 +978,18 @@ async function applyLossAndExpectEmptyPlan(
   }).toEqual({ status: "unchanged", errors: [] })
 }
 
-/** ACL функцій у знімку оракула: ім'я функції -> елементи ACL. */
-const functionAcls = (shape: OracleShape, names: readonly string[]) =>
-  Object.fromEntries(
-    names.map((name) => [
-      name,
-      shape.acls.find((a) => a.object === `f:${name}()`)?.acl,
-    ])
-  )
-
 /**
  * Розгортає скомпільовану теку в ціль і веде її ланцюжком §9. Без збереженої
  * теки (`existing` порожній) механіка видів — відома втрата, і вона гучна.
  * `endToEnd` веде повернуту модель ще й повним конвеєром плану й застосування.
+ * Ціль — рендер бажаного стану без застосування, тож marker немає: це чужа
+ * база (шлях 1).
  */
 export async function deployedRoundTrip(
   files: Map<string, string>,
   existing: ReadonlyMap<string, string>,
-  endToEnd: boolean,
-  chain?: (
-    adopted: Map<string, string>,
-    source: CompiledModel
-  ) => Promise<Map<string, string>>
-): Promise<{
-  source: CompiledModel
-  result?: RoundTrip
-  adopted?: Map<string, string>
-}> {
+  endToEnd: boolean
+): Promise<{ source: CompiledModel; result: RoundTrip }> {
   const original = await compile(files)
   expect(errors(original.diagnostics)).toEqual([])
   const source = original.model!
@@ -1033,116 +1001,6 @@ export async function deployedRoundTrip(
     defaultSchema: source.project.defaultSchema,
     attributeCase: source.project.naming.attributeCase,
     databaseProvider: source.project.database.provider,
-  }
-  if (loss.definers.length > 0) {
-    // Без ланцюжка мутацій така фікстура — помилка тесту, не очікувана відмова
-    if (chain === undefined)
-      throw new Error(
-        "fixture with Loss.definers needs a chain of repair mutations"
-      )
-    // Теку з відмовами класу ремонту лагодять мутації `chain`; повна звірка
-    // йде вже над теку після них (Д3, Р8), у тій самій цілі
-    const { adopted, result } = await inTarget(
-      renderDesiredState(source).sql,
-      scope,
-      async (target) => {
-        // З фактами `EXECUTE` функція форми платформи отримує декларацію без
-        // `check`: відмова `sql.declaration-check-missing` (Р1), доки `chain`
-        // її не доповнить. Функцію множини виду, що має таблиці, після прийому
-        // кличуть дослівні політики кількох таблиць, а вивід її — ключ кореня,
-        // не ключ таблиці політики: функцією політики (§5.8) вона не буває, і
-        // це ще й `sql.policy-helper-correlated` (`outputKey`), доки `chain`
-        // не поверне вид
-        const called = policyCalledDefiners(source)
-        const refusals: Refusal[] = loss.definers.flatMap((f) => [
-          {
-            code: "sql.declaration-check-missing",
-            schema: f.schema,
-            name: f.name,
-          },
-          ...(called.has(qualifiedName(f))
-            ? [
-                {
-                  code: "sql.policy-helper-correlated",
-                  schema: f.schema,
-                  name: f.name,
-                  reason: "outputKey",
-                },
-              ]
-            : []),
-        ])
-        const {
-          extracted: first,
-          facts,
-          files: kept,
-        } = await refusedAdoption(target, scope, project, refusals)
-        await expectKindLabelsKept(
-          target,
-          first,
-          facts,
-          project,
-          new Map(),
-          kept,
-          refusals
-        )
-        const functions = loss.definers.map(qualifiedName)
-        const schemas = [...scope.schemas]
-        // ACL функцій множини, які розгорнуло саме джерело, — до прийому
-        const deployed = functionAcls(
-          await withClient(target, (c) => readOracle(c, schemas)),
-          functions
-        )
-        const repaired = await chain(kept, source)
-        const { extracted } = await extractWithFacts(target, scope)
-        const result = await compiledTrip(target, extracted, repaired, loss)
-        if (endToEnd) {
-          await expectPlanAndApply(target, result.model, loss)
-          await applyLossAndExpectEmptyPlan(target, result.model, loss)
-          // ACL у цілі після застосування дорівнює виведеному з теки (тінь
-          // бажаного стану) і розгорнутому з джерела: гранти форм платформи
-          // з'явились, дослівних — ні
-          const applied = functionAcls(
-            await withClient(target, (c) => readOracle(c, schemas)),
-            functions
-          )
-          expect(applied).toEqual(functionAcls(result.shadow, functions))
-          expect(applied).toEqual(deployed)
-          // Буквальний перелік, а не виведений генератором: власник, роль
-          // користувача, сервісна (лише supabase) і роль команд; ні `PUBLIC`
-          // (`=X/…`), ні анонімної ролі
-          const provider = testProvider()
-          const owner = PROVIDER_OWNER_ROLES[provider]
-          const api = PROVIDER_API_ROLES[provider]
-          const expected = [
-            owner,
-            api.user,
-            ...(provider === "supabase" ? [api.service] : []),
-            PLATFORM_ROLES.command,
-          ]
-            .map((role) => `${role}=X/${owner}`)
-            .sort()
-          for (const name of functions)
-            expect(applied[name]?.slice().sort(), name).toEqual(expected)
-          // `explain` показує ті самі ролі, що й ACL цілі після застосування
-          // (без власника: його права — не виведені платформою)
-          const explained = await compile(repaired, { repair: true })
-          for (const name of functions) {
-            const [schema, fn] = name.split(".") as [string, string]
-            const roles = explainFunction(explained, { schema, name: fn })
-              ?.roles?.[provider]
-            expect(roles, name).toBeDefined()
-            expect(
-              [owner, ...roles!.map((r) => r.role)]
-                .map((role) => `${role}=X/${owner}`)
-                .sort(),
-              name
-            ).toEqual(applied[name]?.slice().sort())
-          }
-        }
-        return { adopted: repaired, result }
-      }
-    )
-    return { source, adopted, result }
   }
   const result = await inTarget(
     renderDesiredState(source).sql,
@@ -1161,139 +1019,6 @@ export async function deployedRoundTrip(
 export const kindsOf = (model: CompiledModel) =>
   [...new Set(model.objects.map((o) => o.kind))].sort()
 
-/** Функція множини виду, яку джерело має одиницею (§9: definer-функція теки). */
-function namedDefiner(
-  source: CompiledModel,
-  kind: CompiledScopeKind
-): string | undefined {
-  const name = qualifiedName(kind.setFunction)
-  return source.sqlUnits.some((u) => u.identity === `function:${name}()`)
-    ? name
-    : undefined
-}
-
-/** Колонка виду `kind` у таблиці джерела: носій скоупу чи ключ кореня. */
-const scopeColumnOf = (table: PhysicalTable, kind: CompiledScopeKind) =>
-  table.columns.find((c) => c.origin.scopeKindId === kind.id)
-
-/**
- * Функції множини видів, що мають таблиці: прийом з нуля лишає політики
- * таблиць виду дослівними, і кожна кличе функцію множини свого виду.
- */
-function policyCalledDefiners(source: CompiledModel): Set<string> {
-  return new Set(
-    source.scopeKinds.flatMap((kind) => {
-      const name = namedDefiner(source, kind)
-      return name !== undefined &&
-        source.physical.tables.some((t) => scopeColumnOf(t, kind) !== undefined)
-        ? [name]
-        : []
-    })
-  )
-}
-
-/**
- * Ремонтний ланцюжок прийому з нуля фікстури з видами скоупу (Р8): по
- * мутації `add` на кожен вид джерела в порядку проєкту. Корінь-об'єкт виду
- * після прийому — `CustomTable` з фізичним іменем кореня джерела; `scopes` —
- * таблиці, які вид мав у джерелі (корінь — без `scopeColumn`, решта — з
- * колонкою, яку зворотна генерація назвала за фізичним ім'ям носія), а
- * перша мутація ще оголошує `none` таблицям без жодного виду: з першим видом
- * проєкту скоуп оголошує кожна таблиця. Після кожної мутації лишаються рівно
- * відмови класу ремонту функцій ще не повернутих видів.
- */
-export async function restoreScopeKinds(
-  adopted: Map<string, string>,
-  source: CompiledModel
-): Promise<Map<string, string>> {
-  const { project } = source
-  const tables = metaOf(adopted).filter((m) => m.kind === "CustomTable")
-  const adoptedOf = (table: PhysicalTable) => {
-    const meta = tables.find(
-      (m) =>
-        (m.schema ?? project.defaultSchema) === table.schema &&
-        m.physicalName === table.name
-    )
-    expect(meta, `${table.schema}.${table.name}`).toBeDefined()
-    return meta!
-  }
-  const called = policyCalledDefiners(source)
-  // Таблиці платформної установки тека не описує — їх ставить платформа
-  const application = new Set(await applicationTableKeys(source))
-  const applicationTables = source.physical.tables.filter((t) =>
-    application.has(`${t.schema}.${t.name}`)
-  )
-  let files = adopted
-  for (const [index, kind] of source.scopeKinds.entries()) {
-    const declared = project.scopeKinds.find((k) => k.name === kind.name)!
-    const scopes: Record<string, { scope: string; scopeColumn?: string }> = {}
-    let root = declared.root
-    for (const table of applicationTables) {
-      const column = scopeColumnOf(table, kind)
-      if (column === undefined) {
-        if (
-          index === 0 &&
-          source.scopeKinds.every((k) => scopeColumnOf(table, k) === undefined)
-        )
-          scopes[adoptedOf(table).name] = { scope: "none" }
-        continue
-      }
-      const meta = adoptedOf(table)
-      // Основна таблиця об'єкта-кореня: скоуп — її ключ, без `scopeColumn`
-      if (
-        "objectId" in kind.root &&
-        "objectId" in table.origin &&
-        table.origin.objectId === kind.root.objectId &&
-        table.origin.tabularSectionId === undefined &&
-        table.origin.part === undefined
-      ) {
-        scopes[meta.name] = { scope: kind.name }
-        root = { object: { kind: "CustomTable", name: meta.name } }
-        continue
-      }
-      const carrier = meta.columns?.find((c) => c.physicalName === column.name)
-      expect(carrier, `${table.name}.${column.name}`).toBeDefined()
-      scopes[meta.name] = { scope: kind.name, scopeColumn: carrier!.name }
-    }
-    const result = await addElement(
-      files,
-      addElementInput.parse({
-        target: { kind: "Project" },
-        collection: "scopeKinds",
-        element: {
-          name: declared.name,
-          root,
-          setFunction: declared.setFunction,
-        },
-        ...(Object.keys(scopes).length > 0 ? { scopes } : {}),
-      }),
-      { schemaPath, newId: () => randomUUID() }
-    )
-    const pending = source.scopeKinds.slice(index + 1).flatMap((later) => {
-      const name = namedDefiner(source, later)
-      if (name === undefined) return []
-      return [
-        { code: "sql.declaration-check-missing", function: name },
-        ...(called.has(name)
-          ? [{ code: "sql.policy-helper-correlated", function: name }]
-          : []),
-      ]
-    })
-    expect(
-      errors(result.diagnostics).map((d) => ({
-        code: d.code,
-        function: d.params?.function,
-      })),
-      kind.name
-    ).toEqual(pending)
-    // З відмовами класу ремонту зміна записана, без них — чиста
-    if (pending.length > 0) expect(result.written).toBe(true)
-    else expect(result.ok).toBe(true)
-    files = applyChanges(files, result.changes)
-  }
-  return files
-}
-
 /** Метадані об'єктів повернутої теки: вид, схема й фізичне ім'я таблиці. */
 const metaOf = (files: ReadonlyMap<string, string>) =>
   [...files]
@@ -1310,10 +1035,6 @@ const metaOf = (files: ReadonlyMap<string, string>) =>
           columns?: { name: string; physicalName: string }[]
         }
     )
-
-/** Види об'єктів повернутої теки (`*.meta.json`). */
-export const kindsOfFiles = (files: ReadonlyMap<string, string>) =>
-  [...new Set(metaOf(files).map((m) => m.kind))].sort()
 
 /**
  * Таблиці `CustomTable` повернутої теки як `схема.ім'я`: зворотна генерація
@@ -1415,6 +1136,76 @@ export function describeReferenceDomain(): void {
       expect(refusals).toEqual([
         { code: "schema.reserved", file: "sql/simetra/kind_labels.sql" },
       ])
+    })
+  })
+}
+
+/**
+ * Інваріант реєстратора (спека документа §5.7) у знімку компілятора — та сама
+ * форма, яку повертає витяг designer: інакше кожен план бачив би зміну
+ * генерованої колонки, часткового індексу чи `CHECK`. Реєструється з файлу
+ * профілю `postgres`.
+ */
+export function describeRecorderInvariant(): void {
+  describe("the recorder invariant of the snapshot is what the extract returns", () => {
+    it("guard columns, their CHECK, deferred composite FK and partial index, and the header UNIQUE", async () => {
+      const original = await compile(readReferenceDomain(testProvider()))
+      expect(errors(original.diagnostics)).toEqual([])
+      const model = original.model!
+      const { scope } = await engineScope(model)
+      const guarded = model.physical.tables.filter((t) =>
+        t.columns.some((c) => c.origin.recorderGuard === true)
+      )
+      expect(guarded.length).toBeGreaterThan(0)
+      const headers = new Set(
+        guarded.flatMap((t) =>
+          t.foreignKeys
+            .filter((f) => f.columns.includes("recorder_posted"))
+            .map((f) => `${f.references.schema}.${f.references.table}`)
+        )
+      )
+      expect(headers.size).toBeGreaterThan(0)
+      const guardOf = (table: CatalogTable | PhysicalTable) => ({
+        columns: table.columns
+          .filter(
+            (c) => c.name === "recorder_posted" || c.name.startsWith("rec_")
+          )
+          .map(({ name, type, notNull, default: value, generated }) => ({
+            name,
+            type,
+            notNull,
+            default: value,
+            generated,
+          })),
+        order: table.columns.map((c) => c.name),
+        checks: table.checks.filter((c) => c.expression === "recorder_posted"),
+        foreignKeys: table.foreignKeys.filter((f) =>
+          f.columns.includes("recorder_posted")
+        ),
+        indexes: table.indexes.filter((i) => i.where !== undefined),
+      })
+      await inTarget(renderDesiredState(model).sql, scope, async (target) => {
+        const extracted = await engine.extract(target, scope)
+        expect(errors(extracted.diagnostics)).toEqual([])
+        const found = (table: PhysicalTable) =>
+          extracted.model.tables.find(
+            (t) => t.schema === table.schema && t.name === table.name
+          )!
+        for (const table of guarded) {
+          expect(guardOf(found(table))).toEqual(guardOf(table))
+        }
+        for (const name of headers) {
+          const table = model.physical.tables.find(
+            (t) => `${t.schema}.${t.name}` === name
+          )!
+          const uniqueOf = (t: CatalogTable | PhysicalTable) =>
+            t.uniques.filter(
+              (u) => u.columns.length === 2 && u.columns[1] === "posted"
+            )
+          expect(uniqueOf(table)).toHaveLength(1)
+          expect(uniqueOf(found(table))).toEqual(uniqueOf(table))
+        }
+      })
     })
   })
 }

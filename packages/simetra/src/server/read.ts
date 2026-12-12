@@ -16,6 +16,7 @@ import {
   readQuerySchema,
   type BaseCastType,
   type CommandError,
+  type ErrorPathKind,
   type KnownMarker,
   type KnownVersions,
   type OrderBy,
@@ -144,7 +145,15 @@ function attributePairs(
  * Картка віддає й ліниві колонки (Рд25).
  */
 function cardProjection(object: RuntimeObject): string {
-  const text = object.attributes.flatMap((a) => {
+  return rowProjection(object.attributes)
+}
+
+/**
+ * Проєкція рядка за описами реквізитів (рядок картки): її ж використовує
+ * читання для контролю, тож форма рядка й декодер в обох читань одні.
+ */
+export function rowProjection(attributes: readonly RuntimeAttribute[]): string {
+  const text = attributes.flatMap((a) => {
     const cast = textCast(a)
     return cast === undefined ? [] : [pairOf(a.column, cast)]
   })
@@ -152,7 +161,7 @@ function cardProjection(object: RuntimeObject): string {
   // правилом, що й результат ядра.
   const json = rowWithoutSearch(
     "to_jsonb(t)",
-    object.attributes.flatMap((a) =>
+    attributes.flatMap((a) =>
       a.search === undefined ? [] : [{ name: a.search }]
     )
   )
@@ -338,13 +347,19 @@ const sortable = (column: FilterColumn) =>
   column.attribute?.array !== true &&
   column.attribute?.pair === undefined &&
   column.type !== "Json" &&
+  column.type !== "RichText" &&
   column.type !== "Bytes" &&
   column.type !== "Raw"
 
-const invalid = (path: string, reason?: string): { error: CommandError } => ({
+const invalid = (
+  path: string,
+  pathKind: ErrorPathKind,
+  reason?: string
+): { error: CommandError } => ({
   error: {
     code: "command.invalid",
     path,
+    pathKind,
     ...(reason === undefined ? {} : { reason }),
   },
 })
@@ -373,20 +388,20 @@ function orderClause(
   const entries = orderBy ?? []
   const keyAt = entries.findIndex((e) => e.attribute === key.name)
   if (keyAt !== -1 && keyAt !== entries.length - 1) {
-    return invalid(`orderBy.${keyAt}`)
+    return invalid(`orderBy.${keyAt}`, "structural")
   }
   if (entries.length - (keyAt === -1 ? 0 : 1) > ORDER_BY_MAX) {
-    return invalid("orderBy")
+    return invalid("orderBy", "structural")
   }
   const terms: string[] =
     orderBy === undefined ? defaults.map((column) => `t.${ident(column)}`) : []
   for (const [i, entry] of entries.entries()) {
     const column = columns.get(entry.attribute)
     const path = `orderBy.${i}.attribute`
-    if (column === undefined) return invalid(path)
+    if (column === undefined) return invalid(path, "structural")
     // Списочна форма лінивої колонки не має (Рд25).
-    if (column.lazy) return invalid(path, "lazy")
-    if (!sortable(column)) return invalid(path)
+    if (column.lazy) return invalid(path, "structural", "lazy")
+    if (!sortable(column)) return invalid(path, "structural")
     const direction = entry.direction === "desc" ? " DESC" : ""
     const nulls =
       entry.nulls === undefined ? "" : ` NULLS ${entry.nulls.toUpperCase()}`
@@ -412,11 +427,12 @@ function includeSteps(
   for (const [i, name] of names.entries()) {
     const path = `include.${i}`
     const attribute = object.attributes.find((a) => a.name === name)
-    if (attribute?.ref === undefined) return invalid(path)
+    if (attribute?.ref === undefined) return invalid(path, "structural")
     const targetId = attribute.ref.object
     const target = catalog.objects.find((o) => o.id === targetId)
-    if (target === undefined) return invalid(path)
-    if (list && attribute.load === "lazy") return invalid(path, "lazy")
+    if (target === undefined) return invalid(path, "structural")
+    if (list && attribute.load === "lazy")
+      return invalid(path, "structural", "lazy")
     const step = steps.find((s) => s.target === target)
     if (step === undefined) steps.push({ target, attributes: [name] })
     else step.attributes.push(name)
@@ -476,7 +492,8 @@ function cardSections(
   const sections: RuntimeSection[] = []
   for (const [i, name] of selected.entries()) {
     const section = object.tabularSections.find((s) => s.name === name)
-    if (section === undefined) return invalid(`tabularSections.${i}`)
+    if (section === undefined)
+      return invalid(`tabularSections.${i}`, "structural")
     sections.push(section)
   }
   return sections
@@ -647,7 +664,7 @@ function buildSectionPlan(
   const section = object.tabularSections.find(
     (s) => s.name === query.tabularSection
   )
-  if (section === undefined) return invalid("tabularSection")
+  if (section === undefined) return invalid("tabularSection", "structural")
   const { params, bind } = binder()
   const owner = tableOf(object)
   const sections = [section]
@@ -779,7 +796,7 @@ function decodeSections(
     if (lines.length > TABULAR_LINES_MAX) {
       return {
         error: withObject(
-          invalid(section.name, "tabular-too-large").error,
+          invalid(section.name, "attribute", "tabular-too-large").error,
           object
         ),
       }
@@ -1032,7 +1049,13 @@ export function prepareRead(
   const object = objectOf(catalog, parsed.data.object)
   // Невідомий об'єкт — виняток правила `object`: прив'язати шлях нема до чого.
   if (object === undefined) {
-    return { error: { code: "command.invalid", path: "object" } }
+    return {
+      error: {
+        code: "command.invalid",
+        path: "object",
+        pathKind: "structural",
+      },
+    }
   }
   const versions = checkKnown(parsed.data, known)
   if (versions !== undefined && "error" in versions) {
@@ -1055,16 +1078,21 @@ function checkKnown(
   known: unknown
 ): KnownVersions | { error: CommandError } | undefined {
   if (known === undefined) return undefined
-  if (!knownFormAllowed(query)) return invalid("known", "known-form")
+  if (!knownFormAllowed(query))
+    return invalid("known", "structural", "known-form")
   let parsed: ReturnType<typeof knownSchema.safeParse>
   try {
     parsed = knownSchema.safeParse(known)
   } catch {
-    return invalid("known")
+    return invalid("known", "structural")
   }
   if (parsed.success) return parsed.data
   const path = (decidingIssue(parsed.error)?.path ?? []).map(String)
-  return invalid(["known", ...path].join("."), issueReason(parsed.error))
+  return invalid(
+    ["known", ...path].join("."),
+    "structural",
+    issueReason(parsed.error)
+  )
 }
 
 const objectOf = (
@@ -1098,10 +1126,15 @@ function readRefusal(
   if (object !== undefined && segments[0] === "id") {
     segments[0] = object.keyName
   }
-  const refusal: CommandError = {
+  // Шлях Zod-відмови запиту — голови запиту: структурний, навіть коли
+  // реквізит об'єкта називається так само.
+  const base: CommandError = {
     code: "command.invalid",
     ...(reason === undefined ? {} : { reason }),
-    ...(segments.length === 0 ? {} : { path: segments.join(".") }),
   }
+  const refusal: CommandError =
+    segments.length === 0
+      ? base
+      : { ...base, path: segments.join("."), pathKind: "structural" }
   return object === undefined ? refusal : withObject(refusal, object)
 }

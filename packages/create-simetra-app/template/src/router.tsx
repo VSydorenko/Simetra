@@ -33,7 +33,7 @@ const establishSession = createIsomorphicFn()
     return Promise.resolve()
   })
 
-// Сервер сигналів не збирає (І8): клієнтська гілка — єдине місце, що тягне
+// Сервер сигналів не збирає (П4-D §4.6): клієнтська гілка — єдине місце, що тягне
 // `centrifuge`, а компілятор Start прибирає її із серверної збірки
 const signalsFactory = createIsomorphicFn()
   .server(
@@ -47,7 +47,7 @@ const signalsFactory = createIsomorphicFn()
 let signalsUrlCache: string | undefined
 
 /**
- * Адреса Centrifugo лише для SSR (Р10): ключів підпису клієнт не бачить ніколи.
+ * Адреса Centrifugo лише для SSR (П4-D §4.6): ключів підпису клієнт не бачить ніколи.
  * Конфіг перевірено на старті, тож розбір і звірка ключів на кожен `dehydrate`
  * зайві: адреса береться один раз на процес.
  */
@@ -67,7 +67,7 @@ type Json =
 /** `data` — знімок T4: за його контрактом це чистий JSON; `null` — сесії чи рантайму немає. */
 interface Dehydrated {
   data: Json
-  /** Лише адреса: не змінна збірки, а те, що сервер читає з оточення (Р10). */
+  /** Лише адреса: не змінна збірки, а те, що сервер читає з оточення. */
   signalsUrl?: string
 }
 

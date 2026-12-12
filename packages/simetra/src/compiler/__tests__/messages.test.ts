@@ -465,6 +465,26 @@ describe("messages catalog", () => {
     )
   })
 
+  // Платформне слово не є стандартною дією виду (спека запрошень §8): текст
+  // «повторює стандартну дію» вводив би в оману.
+  it("rights.custom-action-reserved tells a platform word from a standard action", () => {
+    for (const locale of ["en", "uk"] as const) {
+      const texts = (["standard", "platform"] as const).map((reason) =>
+        localize(
+          diagnostic("rights.custom-action-reserved", "a.meta.json", "", {
+            action: "acceptInvitation",
+            kind: "Catalog",
+            reason,
+          }),
+          locale
+        )
+      )
+      expect(new Set(texts.map((t) => t.message)).size, locale).toBe(2)
+      expect(new Set(texts.map((t) => t.hint)).size, locale).toBe(2)
+      expect(texts[1]!.message, locale).not.toContain("Catalog")
+    }
+  })
+
   it("rights.custom-action-effects gives every reason its own text and hint", () => {
     const reasons = [
       "noWrite",
@@ -1002,6 +1022,19 @@ describe("messages catalog", () => {
       { source: "OrgMember", scopeKind: "org" },
       "error",
     ],
+    [
+      "rights.invitation-subscription",
+      { source: "OrgMember", scopeKind: "org" },
+      "error",
+    ],
+    ["rights.platform-action", { action: "acceptInvitation" }, "error"],
+    ["rights.invitations-unused", {}, "warning"],
+    ["rights.invitation-set-function", { scopeKind: "org" }, "error"],
+    [
+      "rights.invitation-issuer-dimension",
+      { role: "RegionIssuer", catalog: "OrgMember", dimension: "region" },
+      "warning",
+    ],
     ["rights.root-create-author", { object: "Organization" }, "error"],
     [
       "rights.root-creator-no-admin",
@@ -1069,24 +1102,23 @@ describe("messages catalog", () => {
     )
   })
 
-  it("plan.numbering-not-generated names the object and its table", () => {
-    const d = diagnostic("plan.numbering-not-generated", "", "", {
-      object: "Party",
-      table: "app.party",
+  it("plan.numbering-backfill names the step, the column and the table", () => {
+    const d = diagnostic("plan.numbering-backfill", "", "", {
+      step: "s3",
+      column: "region",
+      table: "public.item",
     })
-    expect(d.message).toBe(
-      "Party (app.party) numbers rows on first write, but counters are not generated yet: the number stays empty"
+    expect(d.message).toContain(
+      "Step s3 fills the NULL values of column region of public.item"
     )
     expect(d.hint).toBe(
-      "If the object needs no number, set autonumber: false, or codeLength: 0 for a catalog; otherwise the number stays empty until the platform generates counters."
+      "No plan was written. Apply the change in two steps: first the numbering change, then the change that makes the column NOT NULL."
     )
     const uk = localize(d, "uk")
-    expect(uk.message).toBe(
-      "Party (app.party) нумерує рядки першим записом, але лічильники ще не генеруються: номер лишиться порожнім"
+    expect(uk.message).toContain(
+      "Крок s3 заповнює NULL колонки region таблиці public.item"
     )
-    expect(uk.hint).toBe(
-      "Якщо номер об'єкту не потрібен, задайте autonumber: false, а довіднику — codeLength: 0; інакше номер лишатиметься порожнім, доки платформа не генерує лічильників."
-    )
+    expect(uk.hint).toContain("План не записано.")
   })
 
   it("plan.update-of-narrowed names the trigger, the table and the columns", () => {
@@ -1150,6 +1182,9 @@ describe("messages catalog", () => {
     ["maintenance.member-required", { attribute: "title" }],
     ["maintenance.refused", { reason: "denied" }],
     ["maintenance.outcome-unknown", {}],
+    ["maintenance.not-development", {}],
+    ["maintenance.member-exists", { user: "u1" }],
+    ["maintenance.service-user", { user: "u1" }],
   ] as const)("%s names its parameters in both locales", (code, params) => {
     const d = diagnostic(code, "", "", params)
     expect(d.severity).toBe("error")

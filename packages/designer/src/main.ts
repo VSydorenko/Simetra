@@ -19,6 +19,7 @@ const main = defineCommand({
     ),
     mcp: () => import("./commands/mcp").then((m) => m.default),
     init: () => import("./commands/init").then((m) => m.default),
+    "dev-check": () => import("./commands/dev-check").then((m) => m.default),
   },
 })
 

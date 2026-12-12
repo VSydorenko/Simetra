@@ -2,24 +2,33 @@ import {
   CAST_TYPES,
   DEFAULT_MAIN_PRESENTATION,
   KIND_REGISTRY,
+  PLATFORM_VERSION,
   effectiveMaxBytes,
   isObjectTable,
+  quoteIdent,
   type LocalizedString,
   type MetadataRef,
   type PhysicalTable,
   type CatalogRightsCarrier,
+  type CatalogRightsSet,
+  type CatalogRole,
   type CatalogRightsSubject,
   type RuntimeAttribute,
   type RuntimeCatalog,
   type Storage,
   type RuntimeConstraint,
   type RuntimeObject,
+  type RuntimeRegister,
   type RuntimeOperationTarget,
   type RuntimeRootCreate,
   type RuntimeSection,
   type ObjectTable,
 } from "simetra/model"
-import { isSignalObject, readBoundaries } from "./access-units"
+import {
+  isSignalObject,
+  publicReadRoleOf,
+  readBoundaries,
+} from "./access-units"
 import { canonicalize } from "./canonical"
 import { compareStrings } from "./diagnostics"
 import type {
@@ -27,7 +36,14 @@ import type {
   CommandReference,
 } from "./catalog-command/contracts"
 import type { CompiledModel, SourceObject } from "./compile"
-import type { CarrierContract, QualifiedName } from "./contracts"
+import { referenceResolver } from "./catalog-command/contracts"
+import { balanceReadOf, type VirtualTableColumn } from "./contracts"
+import type {
+  CarrierContract,
+  CompiledRoleLevel,
+  NumberingContract,
+  QualifiedName,
+} from "./contracts"
 import {
   entityFields,
   objectEntity,
@@ -36,10 +52,78 @@ import {
   type ValueSource,
 } from "./entity-fields"
 import type { PresentationBlock } from "./presentation"
+import { invitationIssueFunctionName } from "./rights/invitation-names"
+import { principalProvisionFunctionName } from "./rights/principal-names"
 import { hasRightsFunctions, hasVisibleUsers } from "./rights/functions"
 import { carrierColumn } from "./rights/predicates"
+import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
 import { triggeredRelationTable } from "./rights/relation-table"
 import { sha256HexSync } from "./sha256"
+
+/** Рівень ролі контракту як його бачить каталог (спека «Споживач поза монорепо» §5.4). */
+function catalogLevel(level: CompiledRoleLevel): CatalogRole["level"] {
+  switch (level.level) {
+    case "global":
+    case "everyUser":
+      return level.level
+    case "scope":
+      return { scopeKind: level.scopeKindId }
+    case "container":
+      return { container: level.containerId }
+  }
+}
+
+/**
+ * Розділи `roles` і `rightsSets` спільної частини каталогу: назви архетипів
+ * для екрана призначення. Порядок — за `order`, далі за `name`; у проєкті без
+ * ролей чи наборів поля немає. `title` береться з метаданих, а не з
+ * контракту: контракт у знімок не змінюється.
+ */
+function rightsDeclarationsOf(
+  model: CompiledModel
+): Pick<RuntimeCatalog, "roles" | "rightsSets"> {
+  const titleOf = (kind: "Role" | "RightsSet") =>
+    new Map(
+      model.objects
+        .filter((o) => o.kind === kind)
+        .map((o) => [o.id, (o.data as { title?: LocalizedString }).title])
+    )
+  const roleTitles = titleOf("Role")
+  const roles: CatalogRole[] = model.contracts.roles
+    .map((r) => {
+      const title = roleTitles.get(r.roleId)
+      return {
+        id: r.roleId,
+        name: r.name,
+        ...(title === undefined ? {} : { title }),
+        level: catalogLevel(r.assignedOn),
+        ...(r.order === undefined ? {} : { order: r.order }),
+        assignable: r.assignable,
+        fullAccess: r.fullAccess,
+      }
+    })
+    .sort(
+      (a, b) =>
+        (a.order ?? Number.MAX_SAFE_INTEGER) -
+          (b.order ?? Number.MAX_SAFE_INTEGER) || compareStrings(a.name, b.name)
+    )
+  const setTitles = titleOf("RightsSet")
+  const rightsSets: CatalogRightsSet[] = model.objects
+    .filter((o) => o.kind === "RightsSet")
+    .map((o) => {
+      const title = setTitles.get(o.id)
+      return {
+        id: o.id,
+        name: o.name,
+        ...(title === undefined ? {} : { title }),
+      }
+    })
+    .sort((a, b) => compareStrings(a.name, b.name))
+  return {
+    ...(roles.length === 0 ? {} : { roles }),
+    ...(rightsSets.length === 0 ? {} : { rightsSets }),
+  }
+}
 
 /**
  * Каталог рантайму (спека П4 §6.3) — проєкція скомпільованої моделі: лише
@@ -91,17 +175,154 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
   }
   return {
     format: 1,
+    platformVersion: PLATFORM_VERSION,
     snapshotHash: model.hash,
     provider: model.project.database.provider,
     ...(hasRightsFunctions(model.contracts, model.project.database.provider)
       ? { rightsSnapshot: true as const, ...adoptedFactsOf(model) }
       : {}),
+    ...(model.project.selfSignUp ? { selfSignUp: true as const } : {}),
+    ...(model.scopeKinds.some((k) => k.invitations !== undefined)
+      ? { invitations: true as const }
+      : {}),
+    ...rightsDeclarationsOf(model),
+    ...registersOf(model, facts),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)
       if (contract === undefined) return []
       return [runtimeObject(object, contract, facts)]
     }),
   }
+}
+
+/**
+ * Розділ `registers` (частина К3, спека документа §5.5): запис є за фактами
+ * контракту регістра — є віртуальна таблиця `balance` і код ключа, — не за
+ * видом. Логічні імена колонок результату — ті самі поля сутності, що й у
+ * кодогені; колонка віртуальної таблиці збігається з колонкою регістра за
+ * фізичним іменем (ресурс `balance` — теж: міра `closing` ім'я не міняє).
+ */
+function registersOf(
+  model: CompiledModel,
+  facts: Facts
+): Pick<RuntimeCatalog, "registers"> {
+  const registers: RuntimeRegister[] = []
+  const resolver = referenceResolver(model.objects, model.physical)
+  for (const contract of model.contracts.registers) {
+    const read = balanceReadOf(contract)
+    if (read === undefined) continue
+    const balance = read.table
+    const object = must(
+      model.objects.find((o) => o.id === contract.registerId),
+      contract.registerId
+    )
+    const table = must(
+      model.physical.tables.find(
+        (t) =>
+          t.schema === contract.movements.schema &&
+          t.name === contract.movements.name
+      ),
+      contract.movements.name
+    )
+    const entity = must(objectEntity(model, object), object.name)
+    const fields = entityFields(model, table, {
+      standard: entity.standard,
+      elements: entity.elements,
+    })
+    registers.push({
+      id: contract.registerId,
+      kind: object.kind,
+      name: object.name,
+      virtualTables: [
+        {
+          kind: "balance",
+          function: {
+            schema: balance.function.schema,
+            name: balance.function.name,
+          },
+          // Колонка результату — поле таблиці рухів з тим самим описом, що й
+          // реквізит каталогу; пара (тип + id) — одне поле.
+          columns: measuresOf(
+            balance.columns,
+            attributes(
+              [
+                ...new Set(
+                  balance.columns.map((c) =>
+                    must(
+                      fields.find((f) => f.columns.includes(c.name)),
+                      `${object.name}.${c.name}`
+                    )
+                  )
+                ),
+              ],
+              table,
+              {
+                insert: new Set(),
+                update: new Set(),
+                // Цілі пар — з метаданих регістра, як у ядра об'єкта.
+                references: resolver.attributes(
+                  [...entity.elements.values()].flatMap((e) =>
+                    e.id === undefined
+                      ? []
+                      : [
+                          // Поля по одному, без spread: ратчет метамоделі
+                          // рахує спред прочитаним усіма полями.
+                          {
+                            id: e.id,
+                            type: e.type,
+                            array: e.array,
+                            ref: e.ref,
+                            allowedTypes: e.allowedTypes,
+                          },
+                        ]
+                  ),
+                  table
+                ),
+                header: false,
+                // Регістр не має обов'язковості при проведенні: вона лише в документа.
+                requiredOnPost: new Set(),
+              },
+              facts
+            )
+          ),
+          key: [...read.key],
+        },
+      ],
+    })
+  }
+  return registers.length === 0
+    ? {}
+    : { registers: registers.sort((a, b) => compareStrings(a.id, b.id)) }
+}
+
+/**
+ * Колонки-міри (ресурс у `balance`) мають тип міри, а не тип поля таблиці
+ * рухів: `balance` віддає суму `integer`-ресурсу як `bigint`, а `numeric(p,s)` —
+ * як `numeric` без обмеження точності. Опис, скопійований з поля рухів
+ * (`integer`, `numeric(p,s)`), віддав би суму числом JSON (округлення понад
+ * 2^53) і чекав би точності, якої сума не обіцяє. Тип міри — з контракту
+ * віртуальної таблиці, тож проєкція читання кладе міру текстом, а суворий
+ * декодер повертає її без втрат.
+ */
+export function measuresOf(
+  columns: readonly VirtualTableColumn[],
+  described: RuntimeAttribute[]
+): RuntimeAttribute[] {
+  return described.map((attribute) => {
+    const measure = columns.find(
+      (c) => c.source !== undefined && c.name === attribute.column
+    )
+    if (measure === undefined) return attribute
+    const copy: RuntimeAttribute = {
+      ...attribute,
+      pgType: measure.type,
+      castType: castTypeOf(measure.type),
+      type: measure.type === "bigint" ? "BigInt" : attribute.type,
+    }
+    delete copy.precision
+    delete copy.scale
+    return copy
+  })
 }
 
 /**
@@ -136,25 +357,28 @@ export function kernelHashOf(operations: RuntimeObject["operations"]): string {
   return sha256HexSync(canonicalize(operations ?? {}))
 }
 
-// Роль — з `access.publicRead` (призначення ролей запиту): `anonymous` є лише
-// в `anon`, який відкриває обидві ролі; решта — `authenticated`.
+// Роль — `publicReadRoleOf` над призначеннями контракту, єдиним місцем
+// розбору ролі. `publicRead` — лише для форми, що відкриває всі рядки: умовний
+// клієнт вважав би відкритими й чернетки; умовна форма йде окремим полем
+// `publicReadPublished`.
 function publicReadOf(
   model: CompiledModel,
   objectId: string,
   table: QualifiedName
-): Pick<RuntimeObject, "publicRead"> {
+): Pick<RuntimeObject, "publicRead" | "publicReadPublished"> {
   // Основна таблиця: ТЧ того ж об'єкта мають власні записи доступу.
-  const purposes =
-    model.contracts.access.find(
-      (a) =>
-        a.objectId === objectId &&
-        a.table.schema === table.schema &&
-        a.table.name === table.name
-    )?.publicRead ?? []
-  if (purposes.length === 0) return {}
-  return {
-    publicRead: purposes.includes("anonymous") ? "anon" : "authenticated",
-  }
+  const access = model.contracts.access.find(
+    (a) =>
+      a.objectId === objectId &&
+      a.table.schema === table.schema &&
+      a.table.name === table.name
+  )
+  if (access === undefined) return {}
+  const role = publicReadRoleOf(access.publicRead)
+  if (role === undefined) return {}
+  if (opensEveryRow(access)) return { publicRead: role }
+  if (opensPublishedRows(access)) return { publicReadPublished: role }
+  return {}
 }
 
 // Межа файлу — з метаданих об'єкта як є: окремого виводу немає.
@@ -214,6 +438,11 @@ function runtimeObject(
     (m) => m.objectId === object.id
   )
   const operations = operationsOf(object.id, contract, facts.model)
+  // Обов'язковість при проведенні — ті самі факти контракту проведення, що
+  // дають CHECK шапки й оболонку ТЧ; другого джерела немає.
+  const onPost = facts.model.contracts.posting.find(
+    (p) => p.documentId === object.id
+  )?.requiredOnPost
   // Ключ — лише з `op.id`, версія — з `expectedVersion`: реквізитами вони не є.
   const block = facts.model.presentation.objects.find(
     (p) => p.objectId === object.id
@@ -228,11 +457,13 @@ function runtimeObject(
       update: new Set(contract.updateKeys),
       references: contract.references,
       header: true,
+      requiredOnPost: new Set(onPost?.header.flatMap((h) => h.columns)),
       // Мітки стандартних реквізитів — з проєкції подання, не з файлу вдруге.
       overrides: block?.standardAttributes,
     },
     facts
   )
+  const numbering = numberingOf(table, facts)
   // Той самий UUID, що в ядра кореня: клієнт мапить `creatorMember`
   // записом довідника членства без `operations` (В8).
   const creatorMembership = operations.create?.root?.membership
@@ -258,6 +489,16 @@ function runtimeObject(
     ...(membership === undefined
       ? {}
       : { membership: { userColumn: membership.userColumn } }),
+    ...(numbering === undefined
+      ? {}
+      : {
+          numbering: {
+            attribute: must(
+              header.find((a) => a.column === numbering.column),
+              numbering.column
+            ).name,
+          },
+        }),
     attributes: header,
     tabularSections: contract.tabularSections.map((section): RuntimeSection => {
       const source = must(
@@ -296,6 +537,11 @@ function runtimeObject(
             update: new Set(section.updateColumns),
             references: section.references,
             header: false,
+            requiredOnPost: new Set(
+              onPost?.sections
+                .filter((r) => r.sectionId === source.id)
+                .flatMap((r) => r.columns.flatMap((c) => c.columns))
+            ),
             overrides: block?.sections?.find((b) => b.sectionId === source.id)
               ?.standardAttributes,
           },
@@ -305,10 +551,24 @@ function runtimeObject(
       }
     }),
     ...(creatorMembership === undefined ? {} : { creatorMembership }),
+    // Корінь з власним ядром створення: клієнт не дає йому id (§6.13 П4).
+    ...(operations.create?.root === undefined
+      ? {}
+      : { rootCreate: true as const }),
     kernelHash: kernelHashOf(operations),
     operations,
-    constraints: constraints(table, facts),
+    constraints: constraints(table, facts, numbering),
   }
+}
+
+/** Контракт нумерації основної таблиці: відмову унікальності номера дає реєстр. */
+function numberingOf(
+  table: PhysicalTable,
+  facts: Facts
+): NumberingContract | undefined {
+  return facts.model.contracts.numbering.find(
+    (c) => isObjectTable(table) && c.objectId === table.origin.objectId
+  )
 }
 
 /**
@@ -456,7 +716,13 @@ function operationsOf(
             root: rootCreate(objectId, model),
           },
         }),
-    update: target(functions.save, actions.update),
+    update: {
+      ...target(functions.save, actions.update),
+      ...(contract.posting === undefined
+        ? {}
+        : { lock: target(contract.posting.functions.lock, actions.update) }),
+    },
+    ...postingOperations(contract, model),
     ...(functions.markDeletion === undefined ||
     actions.markDeletion === undefined
       ? {}
@@ -466,6 +732,85 @@ function operationsOf(
     ...(functions.delete === undefined || actions.delete === undefined
       ? {}
       : { delete: target(functions.delete, actions.delete) }),
+    ...(functions.publish === undefined || actions.publish === undefined
+      ? {}
+      : { publish: target(functions.publish, actions.publish) }),
+    ...(functions.unpublish === undefined || actions.unpublish === undefined
+      ? {}
+      : { unpublish: target(functions.unpublish, actions.unpublish) }),
+    // Ядро видачі є лише на довіднику членства виду із запрошеннями, а його
+    // контекст — `update` того ж довідника (спека запрошень §4, крок 2).
+    ...(model.scopeKinds.some((k) => k.invitations?.membership === objectId)
+      ? {
+          issueInvitation: target(
+            invitationIssueFunctionName(contract.table),
+            actions.update
+          ),
+        }
+      : {}),
+    // Ядро провізії — на об'єкті з платформною дією `provisionPrincipal`
+    // (довідник членства чи «Користувачі», спека М9 §5.2): та сама множина,
+    // що в діях моделі, а контекст — сама дія, бо тригери відрізняють
+    // провізію від звичайного `update`.
+    ...(model.actions
+      .find((a) => a.objectId === objectId)
+      ?.actions.includes("provisionPrincipal") === true
+      ? {
+          provisionPrincipal: target(
+            principalProvisionFunctionName(contract.table),
+            "provisionPrincipal"
+          ),
+        }
+      : {}),
+  }
+}
+
+/**
+ * `post` і `unpost` документа з рухами (спека документа §5.4): контекст — дія
+ * з тим самим іменем, `reopen` працює в контексті `unpost`. Регістри в `post`
+ * — ті, що мають запис у розділі `registers` (за читанням для контролю).
+ */
+function postingOperations(
+  contract: CatalogCommandContract,
+  model: CompiledModel
+): Pick<NonNullable<RuntimeObject["operations"]>, "post" | "unpost"> {
+  const { posting } = contract
+  const document = model.contracts.posting.find(
+    (p) => p.documentId === contract.objectId
+  )
+  if (posting === undefined || document === undefined) return {}
+  const qualified = (fn: QualifiedName) => ({
+    schema: fn.schema,
+    name: fn.name,
+  })
+  return {
+    post: {
+      function: qualified(posting.functions.post),
+      context: "post",
+      recorderForeignKeys: document.recorderForeignKeys.map((fk) => ({
+        registerId: fk.registerId,
+        table: qualified(fk.table),
+        name: fk.name,
+      })),
+      registers: document.movements.flatMap((m) =>
+        m.balanceCheck === undefined
+          ? []
+          : [
+              {
+                register: m.registerId,
+                balanceCheck: qualified(m.balanceCheck),
+              },
+            ]
+      ),
+    },
+    unpost: {
+      function: qualified(posting.functions.unpost),
+      context: "unpost",
+      reopen: {
+        function: qualified(posting.functions.reopen),
+        context: "unpost",
+      },
+    },
   }
 }
 
@@ -506,6 +851,8 @@ function attributes(
     references: readonly CommandReference[]
     /** Шапка, а не ТЧ: лише в шапці реквізит буває лінивим (Рд25). */
     header: boolean
+    /** Колонки реквізитів, обов'язкових при проведенні (контракт проведення). */
+    requiredOnPost: ReadonlySet<string>
     /** Перевизначення міток стандартних реквізитів за канонічним іменем. */
     overrides?: PresentationBlock["standardAttributes"]
   },
@@ -542,13 +889,15 @@ function attributes(
         ? facts.enumValues(value.ref)
         : undefined
     // Ефективна лінивість — лише реквізиту шапки: явний `load` чи типове за
-    // типом (`RichText` додасть блок метаданих разом із тим самим правилом).
-    // Стандартні атрибути (ключ, версія, скоуп) лінивими не бувають.
+    // типом (`Bytes`, `RichText` — великі значення, Р-B7-10). Стандартні
+    // атрибути (ключ, версія, скоуп) лінивими не бувають.
     const load = field.element?.load
     const lazy =
       keys.header &&
       field.element !== undefined &&
-      (load === "lazy" || (load === undefined && value?.type === "Bytes"))
+      (load === "lazy" ||
+        (load === undefined &&
+          (value?.type === "Bytes" || value?.type === "RichText")))
     // Межа входу — і стандартному атрибуту: його `Text` теж пише команда, а
     // явної межі стандартному не задати, тож діє типова за типом (П1).
     const maxBytes =
@@ -559,6 +908,10 @@ function attributes(
             array: value.array,
             maxBytes: field.element?.maxBytes,
           })
+    // `fill` лишається базі: клієнту йде лише літерал чи `empty`.
+    const declared = field.standard?.defaultValue ?? field.element?.defaultValue
+    const defaultValue =
+      typeof declared === "object" && "fill" in declared ? undefined : declared
     const ref =
       value?.type === "Ref" &&
       enumValues === undefined &&
@@ -578,6 +931,9 @@ function attributes(
       required:
         insert && field.notNull && !field.hasDefault && !field.generated,
       ...(field.notNull ? { notNull: true as const } : {}),
+      ...(field.columns.some((c) => keys.requiredOnPost.has(c))
+        ? { requiredOnPost: true as const }
+        : {}),
       ...(value?.type === "String" && value.length !== undefined
         ? { maxLength: value.length }
         : {}),
@@ -600,6 +956,7 @@ function attributes(
       ...(ref === undefined ? {} : { ref }),
       ...(lazy ? { load: "lazy" as const } : {}),
       ...(maxBytes === undefined ? {} : { maxBytes }),
+      ...(defaultValue === undefined ? {} : { defaultValue }),
       ...(search === undefined ? {} : { search }),
       ...labelsOf(
         field.standard === undefined
@@ -670,10 +1027,27 @@ function pairOf(
 }
 
 /**
- * Обмеження таблиці — для мапінгу помилок Postgres на реквізит за іменем
- * обмеження. Ключ-вираз унікального індексу колонки не має й пропускається.
+ * Колонка ключа-виразу `unique: "ignoreCase"`: компілятор будує його рівно як
+ * `lower(<quoteIdent(колонка)>)` (`stages/model.ts`), тож колонку знаходимо
+ * точним збігом з тією самою формою, а не пошуком по тексту — той хибно
+ * чіпляв би ім'я функції чи схожі імена. Без колонки помилка унікальності
+ * не мапилася б на реквізит.
  */
-function constraints(table: PhysicalTable, facts: Facts): RuntimeConstraint[] {
+function expressionColumns(table: PhysicalTable, expression: string): string[] {
+  return table.columns
+    .map((c) => c.name)
+    .filter((name) => expression === `lower(${quoteIdent(name)})`)
+}
+
+/**
+ * Обмеження таблиці — для мапінгу помилок Postgres на реквізит за іменем
+ * обмеження. Ключ-вираз унікального індексу дає колонки, які він читає.
+ */
+function constraints(
+  table: PhysicalTable,
+  facts: Facts,
+  numbering?: NumberingContract
+): RuntimeConstraint[] {
   return [
     ...(table.primaryKey === undefined
       ? []
@@ -694,7 +1068,9 @@ function constraints(table: PhysicalTable, facts: Facts): RuntimeConstraint[] {
       .map((i) => ({
         name: i.name,
         kind: "unique" as const,
-        columns: i.keys.flatMap((k) => ("column" in k ? [k.column] : [])),
+        columns: i.keys.flatMap((k) =>
+          "column" in k ? [k.column] : expressionColumns(table, k.expression)
+        ),
       })),
     // Колонки — з компілятора за призначеним іменем: CHECK реквізиту —
     // його колонка, правило рядка — колонки, які воно читає. CHECK, якого
@@ -704,6 +1080,18 @@ function constraints(table: PhysicalTable, facts: Facts): RuntimeConstraint[] {
       kind: "check" as const,
       columns: [...(facts.checkColumns.get(checkKey(table, c.name)) ?? [])],
     })),
+    // Унікальність номера тримає реєстр, а не таблиця: фізичного обмеження
+    // немає, тож відмову тригера (`CONSTRAINT` з імені контракту) T3 знаходить
+    // за цим записом так само, як за справжнім (Р-К1-13).
+    ...(numbering?.unique === true
+      ? [
+          {
+            name: numbering.uniqueName,
+            kind: "unique" as const,
+            columns: [numbering.column],
+          },
+        ]
+      : []),
     ...table.foreignKeys.map((f) => ({
       name: f.name,
       kind: "foreignKey" as const,

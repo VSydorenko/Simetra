@@ -391,6 +391,12 @@ describe("stage 4: integrity", () => {
       }),
     })
     expect(result.diagnostics.map((d) => [d.code, d.file, d.pointer])).toEqual([
+      // Invoice — документ, але регістра в registerMovements не називає.
+      [
+        "posting.recorder-movements-undeclared",
+        "information-registers/Log/Log.meta.json",
+        "/recorderTypes/0",
+      ],
       [
         "register.recorder-kind",
         "information-registers/Log/Log.meta.json",
@@ -404,7 +410,7 @@ describe("stage 4: integrity", () => {
     ])
   })
 
-  // Ключ — за правилом ідентичності (#297): `"a.b".c` і `a."b.c"` — дві
+  // Ключ — за правилом ідентичності (спека П2 §3): `"a.b".c` і `a."b.c"` — дві
   // таблиці, а не одна.
   it("tables across a quoted dot are not a duplicate", async () => {
     const result = await compileWith({
@@ -425,27 +431,28 @@ describe("stage 4: integrity", () => {
       "catalogs/A/A.meta.json": catalog("A", { physicalName: "shared" }),
       "documents/B/B.meta.json": document("B", { physicalName: "shared" }),
     })
-    // Імена похідних функцій від таблиці теж збігаються: функції ефектів
-    // і `save` — ядра команд довідника й оболонки проведення.
+    // Імена похідних функцій від таблиці теж збігаються: ядро команд і
+    // функція ефектів довідника й документа.
     expect(
       result.diagnostics
         .filter((d) => d.code === "physical.function-duplicate")
         .map((d) => d.params?.name)
         .sort()
-    ).toEqual(["shared_save", "shared_simetra_effects"])
+    ).toEqual([
+      "shared_create_root",
+      "shared_mark_deletion",
+      "shared_save",
+      "shared_simetra_effects",
+    ])
     expect(result.diagnostics).toEqual([
-      expect.objectContaining({
-        code: "physical.function-duplicate",
-        severity: "error",
-        file: "documents/B/B.meta.json",
-        pointer: "/physicalName",
-      }),
-      expect.objectContaining({
-        code: "physical.function-duplicate",
-        severity: "error",
-        file: "documents/B/B.meta.json",
-        pointer: "/physicalName",
-      }),
+      ...Array.from({ length: 4 }, () =>
+        expect.objectContaining({
+          code: "physical.function-duplicate",
+          severity: "error",
+          file: "documents/B/B.meta.json",
+          pointer: "/physicalName",
+        })
+      ),
       expect.objectContaining({
         code: "physical.table-duplicate",
         severity: "error",
@@ -1504,6 +1511,34 @@ describe("stage 4: integrity", () => {
         ["index.attribute-duplicate", "/indexes/2/attributes/1"],
         [
           "index.attribute-unknown",
+          "/tabularSections/0/indexes/0/attributes/0",
+        ],
+      ])
+    })
+
+    it("refuses a RichText attribute in an object and a section index", async () => {
+      const result = await compileWith({
+        "documents/D/D.meta.json": document("D", {
+          attributes: [
+            attribute("qty", { type: "Integer" }),
+            attribute("body", { type: "RichText" }),
+          ],
+          indexes: [{ attributes: ["qty", "body"] }],
+          tabularSections: [
+            {
+              id: uuid(741),
+              name: "lines",
+              physicalName: "d_lines",
+              attributes: [attribute("note", { type: "RichText" })],
+              indexes: [{ attributes: [{ name: "note", order: "desc" }] }],
+            },
+          ],
+        }),
+      })
+      expect(result.diagnostics.map((d) => [d.code, d.pointer])).toEqual([
+        ["index.attribute-rich-text", "/indexes/0/attributes/1"],
+        [
+          "index.attribute-rich-text",
           "/tabularSections/0/indexes/0/attributes/0",
         ],
       ])

@@ -58,11 +58,15 @@ beforeAll(async () => {
 // Ключі, яких клієнт не бачить: їх знає лише ядро T3.
 const SERVER_ONLY = [
   "operations",
+  // Умовне публічне читання клієнту до D2 не передається (Р-D1-12)
+  "publicReadPublished",
   "membership",
   "constraints",
   "pgType",
   "castType",
   "function",
+  // Реквізит-номер для перевірки префікса в T3 (Р-К1-11): клієнт його не бачить
+  "numbering",
   // Нормалізована колонка поля пошуку — лише для читання T3
   "search",
   // Мітки метаданих — для каталогу інструментів агента T3 (П4 §6.3)
@@ -129,6 +133,10 @@ describe("buildClientCatalog", () => {
     const keys = new Set(clients.flatMap(keysOf))
     // Без цього тест мовчки пройшов би на порожньому дереві.
     expect(keys.has("ref")).toBe(true)
+    // Нумерація є в рантайм-каталозі, а клієнтський каталог її не несе
+    expect(
+      runtimes.some((r) => r.objects.some((o) => o.numbering !== undefined))
+    ).toBe(true)
     expect(SERVER_ONLY.filter((key) => keys.has(key))).toEqual([])
   })
 
@@ -145,6 +153,7 @@ describe("buildClientCatalog", () => {
         "maxBytes",
         "parentConstraint",
         "creatorMembership",
+        "rootCreate",
         "scopeKindId",
         "publicRead",
         "rights",
@@ -190,25 +199,25 @@ describe("presentation of a client entry", () => {
     const files = policyDomain({
       // Довідник без стандартних найменування й коду, зі своїм `description`.
       [PROJECT_CATALOG_FILE]: {
-        codeLength: 0,
+        numbering: false,
         descriptionLength: 0,
         attributes: [custom],
       },
-      [REGION_FILE]: { codeLength: 0, descriptionLength: 100 },
+      [REGION_FILE]: { numbering: false, descriptionLength: 100 },
       // Основне представлення — код; найменування немає.
       [ORGANIZATION_FILE]: {
-        codeLength: 5,
+        numbering: { numberLength: 5 },
         descriptionLength: 0,
         mainPresentation: "Code",
       },
       // Є обидва, основне — код.
       [COMMENT_FILE]: {
-        codeLength: 5,
+        numbering: { numberLength: 5 },
         descriptionLength: 100,
         mainPresentation: "Code",
       },
       // Типове основне — найменування, а його немає: представлення немає.
-      [MEMBER_FILE]: { codeLength: 5, descriptionLength: 0 },
+      [MEMBER_FILE]: { numbering: { numberLength: 5 }, descriptionLength: 0 },
     })
     const client = buildClientCatalog(
       buildRuntimeCatalog(await compiled(files))

@@ -176,7 +176,7 @@ describe("signal merge mode", () => {
     expect(invalidates(db.calls)).toEqual([
       invalidate(client.id, client.scopeKindId!, OTHER_COMPANY),
       invalidate(client.id, client.scopeKindId!, COMPANY),
-      // Нескоуплений об'єкт — нульові вид і скоуп (Р9).
+      // Нескоуплений об'єкт — нульові вид і скоуп (П4-B §8.2).
       invalidate(region.id, ZERO_UUID, ZERO_UUID),
     ])
   })
@@ -248,7 +248,7 @@ describe("signal merge mode", () => {
     )
   })
 
-  // Р9: пара кореня — його власний id; ядро шле сигнал кореня в той самий
+  // Пара кореня — його власний id (П4-B §8.2); ядро шле сигнал кореня в той самий
   // канал (носій скоупу кореня — колонка ключа, як і `scopeColumn` каталогу).
   it("a root create after the switch: one invalidate into the root's own pair", async () => {
     generatedIds(ROOT, "88888888-8888-4888-8888-888888888888")
@@ -272,7 +272,7 @@ describe("signal merge mode", () => {
     )
   })
 
-  // Корінь без творця ядро не сигналить (Р8 плану B2): фаза не лічиться й
+  // Корінь без творця ядро не сигналить (П4-B §8.2): фаза не лічиться й
   // `invalidate` не дає — інакше політика outbox відхилила б команду.
   it("does not count a root without a creator and gives it no invalidate", async () => {
     const { db, runtime } = await setup(
@@ -298,7 +298,7 @@ describe("signal merge mode", () => {
   })
 
   // Типовий поріг — з бенчмарку `bench:signals` (спека П4-B §8.2): поріг +
-  // `invalidate` вміщуються в історію каналу (`history_size` 100, Р23).
+  // `invalidate` вміщуються в історію каналу (`history_size` 100).
   it("switches after the 90th signal phase by default", async () => {
     const { db, runtime } = await mergeSetup({
       signalMergeThreshold: undefined,

@@ -50,6 +50,11 @@ export const AGENT_OUTCOMES: Readonly<Record<AgentErrorCode, AgentOutcome>> = {
   "command.busy": "retry",
   "command.stale-client": "retry",
   "command.internal": "ask_user",
+  "invitation.invalid": "ask_user",
+  "invitation.already-member": "ask_user",
+  "invitation.rate-limited": "retry",
+  "invitation.not-pending": "ask_user",
+  "principal.not-pending": "ask_user",
   "catalog.invalid-input": "fix_input",
   "catalog.unknown-tool": "fix_input",
   "catalog.unknown-object": "fix_input",
@@ -79,7 +84,7 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
   "command.retry-exhausted":
     "The change kept conflicting with concurrent work. Retry the call later.",
   "command.model-mismatch":
-    "The database does not match the application model. Ask the user to update the database.",
+    "The database and the application model are not compatible. Ask the user to apply the metadata or to redeploy the application.",
   "command.read-role-missing":
     "The database role for reading is missing. Ask the user to set up the database roles.",
   "command.privileged-login":
@@ -91,6 +96,15 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
     "The catalog is out of date. Call describe again, then retry.",
   "command.internal":
     "An internal error occurred. Ask the user to check the server log.",
+  "invitation.invalid":
+    "The invitation is not valid. Ask the user to request a new one.",
+  "invitation.already-member":
+    "The user is already a member. Ask the user to continue in the application.",
+  "invitation.rate-limited": "Too many failed attempts. Retry later.",
+  "invitation.not-pending":
+    "The member already has a user or is marked for deletion, so no invitation can be issued. Ask the user to choose another member.",
+  "principal.not-pending":
+    "The member already has a user or is marked for deletion, so no service user can be provisioned. Ask the user to choose another member.",
   "catalog.invalid-input":
     "The input does not match the tool schema. Fix the field named in path and resend.",
   "catalog.unknown-tool": "There is no such tool. Use one of the listed tools.",

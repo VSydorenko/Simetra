@@ -106,7 +106,7 @@ describe("createObject", () => {
   it("refuses on a broken input", async () => {
     const files = readReferenceDomain()
     const currency = JSON.parse(files.get(CURRENCY)!) as Json
-    currency.codeLength = "three"
+    currency.numbering = { numberLength: "three" }
     files.set(CURRENCY, JSON.stringify(currency))
 
     const result = await createObject(

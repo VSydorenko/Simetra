@@ -48,7 +48,7 @@ const PARTY_FILE = "catalogs/Party/Party.meta.json"
 const PARTY_READER_ID = uuid(9500)
 const PAGE = 200
 
-/** Скоупи читача: розміри для заміру `contains`; найбільший — таблиця І1. */
+/** Скоупи читача: розміри для заміру `contains`; найбільший — таблиця заміру `startsWith`. */
 const OWN_SIZES = [10_000, 30_000, 100_000]
 const FOREIGN_SIZE = 100_000
 /** Прогони заміру на скоуп після прогрівального; береться медіана. */
@@ -65,7 +65,12 @@ const INFIX = "c0de"
 function partyLayer(): Layer {
   return {
     // Типове поле пошуку довідника — найменування (`mainPresentation`).
-    [PARTY_FILE]: catalogObject(uuid(9400), "Party", TABLE),
+    // Без автонумерації: засів — сотні тисяч рядків, і лічильник з реєстром
+    // номерів на кожен із них виводять `beforeAll` за його ліміт. Тест судить
+    // плани пошуку, а не нумерацію.
+    [PARTY_FILE]: catalogObject(uuid(9400), "Party", TABLE, {
+      numbering: { autonumber: false },
+    }),
     [ROLE_FILE("PartyReader")]: role(
       PARTY_READER_ID,
       "PartyReader",

@@ -4,6 +4,7 @@ import {
   PLATFORM_SCHEMA,
   RIGHTS_COLUMNS,
   RIGHTS_MAINTENANCE_SETTING,
+  SERVICE_USER_KINDS,
   deletionMarkColumn,
   encodeAttributes,
   keyColumn,
@@ -14,9 +15,10 @@ import {
 import {
   buildRuntimeCatalog,
   effectiveHolderRows,
-  fullAccessHolderRows,
+  isServiceUserSql,
   mainTableOf,
   memberCheckFunctionName,
+  nonServiceFullAccessHolderRows,
   qualified,
   sourceConditions,
   standardColumn,
@@ -28,6 +30,7 @@ import {
   type RuleCode,
 } from "simetra/compiler"
 import type { DbConnection, EngineDiagnostic } from "../engine"
+import { DEVELOPMENT_DATABASE_SQL } from "./development-database"
 import { applyDiagnostic } from "./diagnostic"
 import { APPLY_ADVISORY_LOCK } from "./execute"
 import {
@@ -49,13 +52,28 @@ export type RightsMaintenanceRequest =
       role: string
       member?: Record<string, unknown>
     }
+  /**
+   * A new member of one scope with the named roles of that scope kind — only
+   * for the designer `testing` entry, never exposed by the CLI tool; refused
+   * outside a development database (`maintenance.not-development`).
+   */
+  | {
+      action: "member"
+      scopeKind: string
+      scope: string
+      user: string
+      roles: readonly string[]
+      member?: Record<string, unknown>
+    }
 
 /**
  * What the tool wrote: the new assignment and, on the scope level, the member
- * row the assignment addresses (new or existing).
+ * row the assignment addresses (new or existing). The action `member` also
+ * lists every assignment it wrote, in the order of `roles`.
  */
 export interface RightsMaintenanceDone {
   assignment: string
+  assignments?: string[]
   member?: string
 }
 
@@ -76,7 +94,8 @@ interface Membership {
 
 interface Prepared {
   user: string
-  role: RoleContract
+  /** Ролі призначень; одна в кожної дії, крім `member`. */
+  roles: RoleContract[]
   catalog: RightsCatalog
   assignments: PhysicalTable
   scope?: {
@@ -222,9 +241,10 @@ function prepare(
       case "restoreGlobalFullAccess":
         return role.assignedOn.level === "global" && role.fullAccess
       case "tenantFullAccess":
+      case "member":
         return (
           role.assignedOn.level === "scope" &&
-          role.fullAccess &&
+          (request.action === "member" || role.fullAccess) &&
           model.scopeKinds.find((k) => k.name === request.scopeKind)?.id ===
             role.assignedOn.scopeKindId
         )
@@ -235,17 +255,37 @@ function prepare(
       ? "assignable on the global level"
       : request.action === "restoreGlobalFullAccess"
         ? "assignable on the global level with fullAccess"
-        : `assignable on scope:${request.scopeKind} with fullAccess`
-  const kind =
-    request.action === "tenantFullAccess"
-      ? model.scopeKinds.find((k) => k.name === request.scopeKind)
-      : undefined
-  if (request.action === "tenantFullAccess" && kind === undefined)
+        : request.action === "member"
+          ? `assignable on scope:${request.scopeKind}`
+          : `assignable on scope:${request.scopeKind} with fullAccess`
+  const scoped =
+    request.action === "tenantFullAccess" || request.action === "member"
+  const kind = scoped
+    ? model.scopeKinds.find((k) => k.name === request.scopeKind)
+    : undefined
+  if (scoped && kind === undefined)
     return refusal("maintenance.unknown-scope-kind", {
       scopeKind: request.scopeKind,
     })
-  let role: RoleContract
-  if (request.role === undefined) {
+  const named = (name: string): RoleContract | EngineDiagnostic => {
+    const role = roles.find((r) => r.name === name)
+    if (role === undefined)
+      return refusal("maintenance.unknown-role", { role: name })
+    if (!fits(role))
+      return refusal("maintenance.role-level", { role: role.name, expected })
+    return role
+  }
+  const picked: RoleContract[] = []
+  if (request.action === "member") {
+    // Учасник без ролі нічого не отримує: це помилка виклику, а не дія
+    if (request.roles.length === 0)
+      return refusal("maintenance.role-level", { role: "(none)", expected })
+    for (const name of request.roles) {
+      const role = named(name)
+      if (!("roleId" in role)) return role
+      picked.push(role)
+    }
+  } else if (request.role === undefined) {
     // Лише `restoreGlobalFullAccess` дозволяє не називати роль: вибір за
     // людину робиться, лише коли він єдиний
     const candidates = roles.filter(fits)
@@ -258,14 +298,11 @@ function prepare(
       })
     if (candidates.length === 0)
       return refusal("maintenance.role-level", { role: "(none)", expected })
-    role = candidates[0]!
+    picked.push(candidates[0]!)
   } else {
-    const named = roles.find((r) => r.name === request.role)
-    if (named === undefined)
-      return refusal("maintenance.unknown-role", { role: request.role })
-    if (!fits(named))
-      return refusal("maintenance.role-level", { role: named.name, expected })
-    role = named
+    const role = named(request.role)
+    if (!("roleId" in role)) return role
+    picked.push(role)
   }
   const level =
     kind === undefined
@@ -284,12 +321,11 @@ function prepare(
     })
   const prepared: Prepared = {
     user: request.user,
-    role,
+    roles: picked,
     catalog,
     assignments: tableOf(model, catalog.assignments.table),
   }
-  if (request.action !== "tenantFullAccess" || kind === undefined)
-    return prepared
+  if (!scoped || kind === undefined) return prepared
   const membership = membershipOf(model, kind)
   // Без членства виду учасника немає ні наявного, ні нового
   if (membership === undefined)
@@ -309,6 +345,8 @@ function prepare(
       allowed: (a) => a.insert,
       forced,
       path: "member",
+      // Шлях відмови інструмента — без `creatorMember.`: імена членства.
+      pathKind: "attribute",
       prefix: "",
     })
     if ("error" in encoded)
@@ -344,6 +382,17 @@ async function maintain(
 ): Promise<RightsMaintenanceDone> {
   const contracts = model.contracts
   const style = model.project.naming.attributeCase
+  // `runRightsMaintenance` — публічний експорт: обхід запрошення діє лише в
+  // базі розробника, і ознаку судить сама база першим оператором — до замка
+  // й режиму обслуговування (спека П4 §6.12)
+  if (request.action === "member") {
+    const [flag] = await tx.query<{ development: boolean }>(
+      DEVELOPMENT_DATABASE_SQL,
+      [null]
+    )
+    if (flag?.development !== true)
+      throw new Refusal(refusal("maintenance.not-development"))
+  }
   const [lock] = await tx.query<{ locked: boolean }>(LOCK)
   if (lock?.locked !== true) throw new Refusal(refusal("maintenance.busy"))
   let applied: string | null = null
@@ -369,17 +418,25 @@ async function maintain(
   // Без «Користувачів» у проєкті передперевірки немає: лишається пост-перевірка
   if (contracts.users !== undefined) {
     const users = contracts.users
-    const [user] = await tx.query<{ invalid: boolean }>(
-      `SELECT u.${q(users.invalidColumn)} AS invalid FROM ${qualified(users.table)} u WHERE u.${q(users.keyColumn)} = $1`,
-      [p.user]
+    const [user] = await tx.query<{ invalid: boolean; service: boolean }>(
+      `SELECT u.${q(users.invalidColumn)} AS invalid, ${isServiceUserSql(users, "$1", "$2::text[]")} AS service FROM ${qualified(users.table)} u WHERE u.${q(users.keyColumn)} = $1`,
+      [p.user, [...SERVICE_USER_KINDS]]
     )
     if (user === undefined)
       throw new Refusal(refusal("maintenance.unknown-user", { user: p.user }))
+    // Режим обслуговування службам недоступний (спека П4 §6.12): одна
+    // передперевірка перед гілками дій, бо кожна дія пише права `p.user`, а
+    // правила членства й рівня режим обслуговування знімає. Раніше за
+    // `not-effective`: недійсному службовому підказка «виправте рядок» хибна
+    if (user.service)
+      throw new Refusal(refusal("maintenance.service-user", { user: p.user }))
     if (user.invalid)
       throw new Refusal(refusal("maintenance.not-effective", { user: p.user }))
   }
   const level = levelName(model, p.catalog)
-  const holders = fullAccessHolderRows(
+  // Не службові носії (Р-ПМ1-3): службовий носій рівня не рятує, тож і
+  // відновлення не блокує; той самий предикат судить і дієвість записаного
+  const holders = nonServiceFullAccessHolderRows(
     p.catalog,
     contracts,
     model.physical,
@@ -403,7 +460,8 @@ async function maintain(
       if (await found(tx, `SELECT 1 AS holder FROM (${holders}) h LIMIT 1`))
         throw new Refusal(refusal("maintenance.holder-exists", { level }))
       break
-    case "tenantFullAccess": {
+    case "tenantFullAccess":
+    case "member": {
       const scope = p.scope!
       const { root, membership: m } = scope
       if (
@@ -416,12 +474,14 @@ async function maintain(
         throw new Refusal(
           refusal("maintenance.scope-missing", { scope: scope.id })
         )
+      // Дія `member` додає учасника, а не відновлює доступ: носій їй не завада
       if (
-        await found(
+        request.action === "tenantFullAccess" &&
+        (await found(
           tx,
           `SELECT 1 AS holder FROM (${holders}) h WHERE h.scope = $1 LIMIT 1`,
           [scope.id]
-        )
+        ))
       )
         throw new Refusal(refusal("maintenance.holder-exists", { level }))
       const [existing] = await tx.query<{ member: string }>(
@@ -433,6 +493,10 @@ async function maintain(
         ].join(" "),
         [scope.id, p.user]
       )
+      if (existing !== undefined && request.action === "member")
+        throw new Refusal(
+          refusal("maintenance.member-exists", { user: p.user })
+        )
       if (existing !== undefined) {
         // Наявному учаснику нові значення рядка не застосовуються: мовчки
         // відкинутий `member` приховав би помилку виклику
@@ -470,23 +534,32 @@ async function maintain(
     )
   }
   if (member !== undefined) subject = member
-  const [row] = await tx.query<{ id: string }>(NEW_ID)
-  const assignment = row!.id
   const scopeColumn = p.assignments.columns.find(
     (c) => c.origin.scopeKindId !== undefined
   )?.name
-  const insert: [string, unknown][] = [
-    [column(model, p.assignments, keyColumn(false)), assignment],
-    ...(p.scope === undefined || scopeColumn === undefined
-      ? []
-      : [[scopeColumn, p.scope.id] as [string, unknown]]),
-    [column(model, p.assignments, R.subject), subject],
-    [column(model, p.assignments, R.archetype), p.role.roleId],
-  ]
-  await tx.query(
-    `INSERT INTO ${assignments} (${insert.map(([name]) => q(name)).join(", ")}) VALUES (${insert.map((_, i) => `$${i + 1}`).join(", ")})`,
-    insert.map(([, value]) => value)
-  )
+  const written: string[] = []
+  for (const role of p.roles) {
+    const [row] = await tx.query<{ id: string }>(NEW_ID)
+    const id = row!.id
+    written.push(id)
+    const insert: [string, unknown][] = [
+      [column(model, p.assignments, keyColumn(false)), id],
+      ...(p.scope === undefined || scopeColumn === undefined
+        ? []
+        : [[scopeColumn, p.scope.id] as [string, unknown]]),
+      [column(model, p.assignments, R.subject), subject],
+      [column(model, p.assignments, R.archetype), role.roleId],
+    ]
+    await tx.query(
+      `INSERT INTO ${assignments} (${insert.map(([name]) => q(name)).join(", ")}) VALUES (${insert.map((_, i) => `$${i + 1}`).join(", ")})`,
+      insert.map(([, value]) => value)
+    )
+  }
+  const assignment = written[0]!
+  // Дія `member` не відновлює носія: її ролі не мусять мати `fullAccess`, а
+  // дієвість учасника доводить читання від його імені
+  if (request.action === "member")
+    return { assignment, assignments: written, member: member! }
   // Дієвість (`actor` — завжди користувач): інакше записане не відновило б
   // доступу, а відкат лишає базу як була
   const effective =
@@ -494,7 +567,7 @@ async function maintain(
       ? await found(
           tx,
           `SELECT 1 AS effective FROM (${effectiveHolderRows(p.catalog, contracts, model.physical, style)}) h WHERE h.actor = $1 AND h.archetype = $2 LIMIT 1`,
-          [p.user, p.role.roleId]
+          [p.user, p.roles[0]!.roleId]
         )
       : p.scope === undefined
         ? await found(

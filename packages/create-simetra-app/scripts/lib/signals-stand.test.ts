@@ -36,7 +36,7 @@ const container = (database = "app_db") =>
     image: "img",
   })
 
-describe("signalsContainer (І9)", () => {
+describe("signalsContainer", () => {
   it("config accepts the tokens of this host: project name, origin, own JWKS", () => {
     const { config } = container()
     expect(config).toEqual(
@@ -82,7 +82,7 @@ describe("signalsContainer (І9)", () => {
   })
 })
 
-describe("generateSigningKeys (Р3)", () => {
+describe("generateSigningKeys", () => {
   it("gives a fresh Ed25519 pair and a new kid on every call", async () => {
     const a = await generateSigningKeys(new Date("2026-01-01T00:00:00Z"))
     const b = await generateSigningKeys()

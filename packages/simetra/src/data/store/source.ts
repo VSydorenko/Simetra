@@ -13,7 +13,7 @@ import {
   readResultFromWire,
   rightsValueSchema,
   versionValueSchema,
-  wireRunResultSchema,
+  wireRunResultFor,
   type CatalogEntry,
   type CatalogIndex,
   type Change,
@@ -34,8 +34,12 @@ import {
 } from "simetra/model"
 import { DataError } from "../errors"
 import { effectiveEpoch } from "./epoch"
-import type { Subset } from "./subsets"
-import type { ReadIntent } from "./sync/vocabulary"
+import {
+  recordOf,
+  type Flight,
+  type Gate,
+  type ReadRecord,
+} from "./sync/flight"
 import type { Key, KnownSnapshot, ObjectName, ServerRow } from "./types"
 
 // Причини `command.unavailable` частини, яку сервер не виконав (П4-B §4.5).
@@ -137,7 +141,7 @@ export type CoreReadItem =
   | { ok: true; type: "rights"; value: RightsValue }
 
 // Запит до сервера, яким прийшла відповідь частини: правило першого знімка
-// (Р5а) відрізняє частини запиту `rights` від частин інших запитів пакета.
+// (П4-B §6.2, правило 4) відрізняє частини запиту `rights` від частин інших запитів пакета.
 // Окрема мапа, а не поле відповіді: форма відповіді частини не змінюється.
 const requestOfItem = new WeakMap<CoreReadItem, number>()
 
@@ -181,14 +185,17 @@ export interface ServerPort {
 }
 
 /**
- * The outcome of {@link CoreSource.run}: per operation its confirmed row, or
- * `undefined` when the answer carries none (over the response budget), the
- * change set and the row version epoch of the command transaction.
+ * The outcome of {@link CoreSource.run}: per operation its confirmed row,
+ * `undefined` when the answer carries none (over the response budget — the
+ * key is reread), or `null` when the operation has no row visible to the
+ * client (`isRowlessOperation`, principals spec §5.2 — nothing to write back
+ * or reread); the change set and the row version epoch of the command
+ * transaction.
  */
 export type CoreRunResult =
   | {
       ok: true
-      rows: (ServerRow | undefined)[]
+      rows: (ServerRow | undefined | null)[]
       changes: Change[]
       epoch: string
     }
@@ -204,17 +211,30 @@ export interface ReadOptions {
    */
   readonly onRightsSent?: () => void
   /**
-   * The origin of each part by slot (the length of the `parts` of the call);
-   * `undefined` in a slot — a part without an origin, which gives no event.
-   * Origins follow the slot, not the identity of the part: the core copies
+   * The flight of each part by slot (the length of the `parts` of the call);
+   * `undefined` in a slot — a part without a flight, which gives no event.
+   * Flights follow the slot, not the identity of the part: the core copies
    * parts (`include` cut, `known` set) and the copy keeps its slot.
    */
-  readonly origins?: readonly (ReadIntent | undefined)[]
+  readonly origins?: readonly (Flight | undefined)[]
   /**
    * Called when a read request gets its number, once per live part of the
    * request, before the request goes out (the `watchReads` event).
    */
   readonly onRead?: (event: ReadEvent) => void
+  /**
+   * Whether a flight belongs to the gate of the session this source serves; an
+   * event is made only for such a flight. Without it (a source called
+   * directly by a test) every flight with a registry record gives an event.
+   */
+  readonly ownFlight?: (flight: Flight) => boolean
+  /**
+   * The late refusal of the gate (`stale-object`, P4-B spec §10): asked for
+   * each part at the start of its limiter task, after grouping. A part of an
+   * object it names goes out as `command.stale-client` without a request.
+   * Without it (a source called directly by a test) no part is refused.
+   */
+  readonly staleObject?: (object: ObjectName) => boolean
 }
 
 /**
@@ -223,42 +243,29 @@ export interface ReadOptions {
  * the answer of the part. Neither the `caller` nor the `lease` of the flight
  * goes into it: they are the core's, not a diagnostic.
  */
-export type ReadEvent = ReadIntent & { readonly request: number }
+export type ReadEvent = ReadRecord & { readonly request: number }
 
-const readEvent = (origin: ReadIntent, request: number): ReadEvent =>
-  origin.reason === "requirement"
+// Причину, ціль і код беремо із запису шлюзу за тотожністю польоту, а не з
+// його полів: політ, якого шлюз не видавав, події не дає.
+const readEvent = (flight: Flight, request: number): ReadEvent | undefined => {
+  const record = recordOf(flight)
+  if (record === undefined) return undefined
+  return record.reason === "requirement"
     ? {
-        reason: origin.reason,
-        requirement: origin.requirement,
-        target: origin.target,
-        site: origin.site,
-        ...(origin.attempt === undefined ? {} : { attempt: origin.attempt }),
+        reason: record.reason,
+        requirement: record.requirement,
+        target: record.target,
+        site: record.site,
+        ...(record.attempt === undefined ? {} : { attempt: record.attempt }),
         request,
       }
     : {
-        reason: origin.reason,
-        target: origin.target,
-        site: origin.site,
-        ...(origin.attempt === undefined ? {} : { attempt: origin.attempt }),
+        reason: record.reason,
+        target: record.target,
+        site: record.site,
+        ...(record.attempt === undefined ? {} : { attempt: record.attempt }),
         request,
       }
-
-/**
- * Where a read comes from (spec of the sync kernel, §5.4 and Appendix Б):
- * the reason, the target and the code of the inventory row, plus the
- * `caller` and the write `lease` of the flight. `StoreSource.read` takes it
- * as a required argument, so a read of the core without an origin does not
- * compile; SK-1 turns it into a `Flight` without touching the call sites.
- * It never goes to the wire.
- *
- * `caller` — the view whose read this is, when a view reads (the core's
- * first-snapshot rule re-reads exactly that view, plan B5b-2 Р5а).
- * `lease` — the write lease of the flight: the read issues it for every
- * object whose rows its parts may write (§8.4, rule 2).
- */
-export type ReadOrigin = ReadIntent & {
-  readonly caller?: Subset
-  readonly lease?: WriteLease
 }
 
 /**
@@ -267,30 +274,34 @@ export type ReadOrigin = ReadIntent & {
  * them in one place).
  */
 export interface StoreSource extends Omit<CoreSource, "read"> {
-  read(parts: readonly CorePart[], origin: ReadOrigin): Promise<CoreReadResult>
-  /** A new write lease for one flight; only {@link settle} releases it. */
+  read(parts: readonly CorePart[], flight: Flight): Promise<CoreReadResult>
+  /** The admission gate of the session: every flight of a read comes from it. */
+  readonly admit: Gate["admit"]
+  /** The settle consequence past the discard limit, asked of the gate. */
+  readonly settledPastBound: Gate["settledPastBound"]
+  /** A new write lease for one flight; only the settle pass releases it. */
   lease(): WriteLease
 }
 
 /**
- * A {@link StoreSource} with the origin of one flight bound in: the readers
- * read through it (reads inside a flight continue the flight, so they take
- * the origin of the row that started it, Appendix Б «Спільне», п. 3). A
- * source without an origin is not a `BoundSource`, so a reader cannot be
- * handed one.
+ * A {@link StoreSource} with one flight bound in: the readers read through
+ * it (reads inside a flight continue the flight, so they take the flight of
+ * the row that started it, Appendix Б «Спільне», п. 3). A source without a
+ * flight is not a `BoundSource`, so a reader cannot be handed one.
  */
 export interface BoundSource extends Omit<StoreSource, "read"> {
   read(parts: readonly CorePart[]): Promise<CoreReadResult>
 }
 
-/** Binds `origin` into `source`: every read of the result carries it. */
-export function bound(source: StoreSource, origin: ReadOrigin): BoundSource {
+/** Binds `flight` into `source`: every read of the result carries it. */
+export function bound(source: StoreSource, flight: Flight): BoundSource {
   return {
     close: () => source.close(),
-    refuse: source.refuse?.bind(source),
     run: (operation) => source.run(operation),
+    admit: source.admit,
+    settledPastBound: source.settledPastBound,
     lease: () => source.lease(),
-    read: (parts) => source.read(parts, origin),
+    read: (parts) => source.read(parts, flight),
   }
 }
 
@@ -298,24 +309,12 @@ export function bound(source: StoreSource, origin: ReadOrigin): BoundSource {
  * The write lease of one flight (P4-B spec §8.4, rule 2): the source issues
  * it at dispatch, by the parts of each read, for every object whose rows the
  * answer may write; the entry of a released channel of such an object is
- * kept while the lease exists. Released once, by {@link settle}.
+ * kept while the lease exists. Released once, by the settle pass
+ * (`sync/settle-pass.ts`, step 9).
  */
 export interface WriteLease {
   issue(objects: ReadonlySet<ObjectName>): void
   release(): void
-}
-
-/**
- * The one settle point of a flight: `apply` writes its answer by one
- * `commit` (or discards it), then the write lease is released — also when
- * `apply` throws.
- */
-export function settle(lease: WriteLease, apply: () => void): void {
-  try {
-    apply()
-  } finally {
-    lease.release()
-  }
 }
 
 /**
@@ -332,7 +331,7 @@ export interface CoreSource {
    * every part of a request the adapter rejected with `CommandFailure`. A
    * `version` part goes in the request of the Server Function, first; an
    * answer of the wrong form is `command.internal`. The pause between the
-   * re-sends sleeps through `options.sleep` — the session's (B5c, Р13): the
+   * re-sends sleeps through `options.sleep` — the session's (P4-B spec §6.3): the
    * source has no timer of its own, so a closed session leaves none.
    */
   read(
@@ -348,13 +347,6 @@ export interface CoreSource {
    * `command.internal`; a refused request is its error.
    */
   run(operation: Operation): Promise<CoreRunResult>
-  /**
-   * Closes reads of the object (`"<kind>.<name>"`) until the source dies: a
-   * part of it that waits in the limiter goes out as `command.stale-client`
-   * without a request (P4-B spec §10). Optional: a source that never queues
-   * reads has nothing to stop.
-   */
-  refuse?(object: string): void
   /**
    * Closes the read limiter of the source (session close): a read still
    * queued never goes out and rejects with {@link ReadLimiterClosed}.
@@ -483,9 +475,32 @@ export function createCoreSource(
         }
         // Маркер несе кожну колонку `copy` і кожну колонку посилання `include`
         // частини: без них клієнт лишив би в тримуваному рядку стару копію чи
-        // не знайшов би цілей (Рд40, І6).
+        // не знайшов би цілей (Рд40).
         const carried = carriedNames(entry, query)
         if (markers.some((row) => !carries(row, carried))) return internal()
+      }
+      // Форма картки (П4-B §5.1): відповідь несе кожну ліниву колонку, а
+      // відсутнє значення — `null`. Рядок без ключа поля не можна записати:
+      // ядро вважало б картку неповною й читало б її без кінця (#640).
+      if (entry !== undefined && "id" in query) {
+        const lazy = entry.attributes
+          .filter((a) => a.load === "lazy")
+          .map((a) => a.name)
+        const missing = lazy.filter((name) =>
+          value.rows.some(
+            (row) => !isMarker(entry, row) && !Object.hasOwn(row, name)
+          )
+        )
+        if (missing.length > 0) {
+          return {
+            ok: false,
+            error: {
+              code: "command.internal",
+              object: query.object,
+              detail: `card answer of ${query.object.kind}.${query.object.name} lacks lazy field(s): ${missing.join(", ")}`,
+            },
+          }
+        }
       }
       return { ok: true, rows: value as ReadRows, epoch }
     } catch (error) {
@@ -503,12 +518,18 @@ export function createCoreSource(
   const objectOf = (part: CorePart): MetadataRef | undefined =>
     part.type === "query" ? part.query.object : undefined
 
-  // Об'єкти, яким ядро закрило читання (`stale-client`, §10): частина, що
-  // вже стоїть у черзі обмежувача, не йде на сервер, коли дійде черга.
-  const refused = new Set<string>()
-  const isRefused = (part: CorePart): boolean => {
+  // Пізня відмова шлюзу (`stale-client`, §10): частина, що вже
+  // стоїть у черзі обмежувача, не йде на сервер, коли дійде черга. Липкість
+  // дає позначка ядра, власної множини джерело не тримає.
+  const isRefused = (
+    part: CorePart,
+    staleObject: ReadOptions["staleObject"]
+  ): boolean => {
     const object = objectOf(part)
-    return object !== undefined && refused.has(`${object.kind}.${object.name}`)
+    return (
+      object !== undefined &&
+      staleObject?.(`${object.kind}.${object.name}`) === true
+    )
   }
   const refusal = (part: CorePart): CoreReadItem => ({
     ok: false,
@@ -534,8 +555,8 @@ export function createCoreSource(
     adapter: SourceAdapter | null,
     queries: readonly CorePart[],
     wires: readonly WireReadPart[],
-    origins: readonly (ReadIntent | undefined)[],
-    { onRightsSent, onRead }: ReadOptions
+    origins: readonly (Flight | undefined)[],
+    { onRightsSent, onRead, ownFlight, staleObject }: ReadOptions
   ): Promise<CoreReadItem[]> => {
     let answer: WireReadParts | undefined
     // Частини, що справді пішли: добираються на старті задачі, не при постановці.
@@ -543,14 +564,20 @@ export function createCoreSource(
     let request = 0
     try {
       answer = await limiter.run(() => {
-        live = queries.flatMap((part, i) => (isRefused(part) ? [] : [i]))
+        live = queries.flatMap((part, i) =>
+          isRefused(part, staleObject) ? [] : [i]
+        )
         request = ++requests
         // Подія — на кожну живу частину, у мить номера запиту: частину,
         // відмовлену без запиту (`stale-object`, закритий обмежувач), задача
         // сюди не доводить.
         for (const i of live) {
-          const origin = origins[i]
-          if (origin !== undefined) onRead?.(readEvent(origin, request))
+          const flight = origins[i]
+          const event =
+            flight === undefined || ownFlight?.(flight) === false
+              ? undefined
+              : readEvent(flight, request)
+          if (event !== undefined) onRead?.(event)
         }
         // Строк знімка — від справжньої відправки, а не від черги слотів:
         // інакше знімок після довгої черги приходив би вже простроченим.
@@ -651,15 +678,15 @@ export function createCoreSource(
 
   /**
    * Рядки результату `run` за операціями. Значення — від сервера: хибна форма
-   * рядка, зміни поза каталогом чи рядків не стільки, скільки операцій, —
-   * дефект сервера, а не вводу ядра.
+   * рядка, зміни поза каталогом, рядків не стільки, скільки операцій, чи
+   * `null` не на позиції операції без рядка — дефект сервера, а не вводу ядра.
    */
   const decodeRun = (
     entry: CatalogEntry,
-    id: string | undefined,
+    operation: Operation,
     value: unknown
   ): CoreRunResult => {
-    const parsed = wireRunResultSchema.safeParse(value)
+    const parsed = wireRunResultFor([operation]).safeParse(value)
     if (!parsed.success) return internal()
     const { rows, changes, epoch } = parsed.data
     const mapped = changesFromWire(index, changes)
@@ -669,6 +696,12 @@ export function createCoreSource(
       return { ok: true, rows: [undefined], changes: mapped.value, epoch }
     }
     if (rows.length !== 1) return internal()
+    // Операція без рядка, видимого клієнту (спека принципалів §5.2): ні
+    // write-back, ні перечитування — читати нема чого.
+    if (rows[0] === null) {
+      return { ok: true, rows: [null], changes: mapped.value, epoch }
+    }
+    const id = "id" in operation ? operation.id : undefined
     try {
       const row = serverRow(entry, decodeRow(entry, rows[0]!), epoch)
       // Рядок чужого ключа write-back записав би не туди: це дефект сервера.
@@ -686,9 +719,6 @@ export function createCoreSource(
 
   return {
     close: () => limiter.close(),
-    refuse: (object) => {
-      refused.add(object)
-    },
     async run(operation) {
       const entry = index.byRef.get(
         `${operation.object.kind}.${operation.object.name}`
@@ -709,12 +739,11 @@ export function createCoreSource(
           kernels: { [entry.id]: entry.kernelHash },
         })
       )
-      const id = "id" in operation ? operation.id : undefined
-      return answer.ok ? decodeRun(entry, id, answer.value) : answer
+      return answer.ok ? decodeRun(entry, operation, answer.value) : answer
     },
     async read(requested, options) {
       // Адаптер без `capabilities.include` не віддає `included`: частина йде
-      // без `include`, а цілі ядро дочитує само (Р8).
+      // без `include`, а цілі ядро дочитує само (§6.7).
       const parts = requested.map((part): CorePart => {
         if (part.type !== "query" || !("include" in part.query)) return part
         if (sourceFor(part.query.object).capabilities.include) return part
@@ -783,17 +812,17 @@ export function createCoreSource(
  * A view of `source` that records the epoch of every answered part, in the
  * order of arrival: a read applies only after the session accepted every
  * epoch it carries (P4-B spec §6.2) — a key absent from an answer has no
- * row to carry it. Its reads carry `origin`.
+ * row to carry it. Its reads carry `flight`.
  */
 export function tracked(
   source: StoreSource,
-  origin: ReadOrigin
+  flight: Flight
 ): {
   source: BoundSource
   epochs: Set<string | null>
 } {
   const epochs = new Set<string | null>()
-  const inner = bound(source, origin)
+  const inner = bound(source, flight)
   return {
     epochs,
     source: {
@@ -965,6 +994,48 @@ export async function readRows(
     included: item.rows.included,
     more: item.rows.more === true,
     epoch: item.epoch,
+  }
+}
+
+/**
+ * Reads the lines of a tabular section and the header of its owner (card
+ * form) in one call: the batcher sends both parts as one request (row 22,
+ * sync kernel spec §5.14). The first failed part, in the order of the parts,
+ * is the failure of the read.
+ */
+export async function readSectionWithHeader(
+  source: BoundSource,
+  entry: CatalogEntry,
+  query: RowsQuery,
+  header: RowsQuery,
+  snapshot?: KnownSnapshot
+): Promise<{
+  section: ReadRows & { epoch: string | null }
+  header: ServerRow[]
+}> {
+  const { items } = await source.read([
+    { type: "query", query },
+    {
+      type: "query",
+      query: header,
+      ...(snapshot === undefined ? {} : { known: snapshot.known }),
+    },
+  ])
+  const rowsPart = (item: (typeof items)[number] | undefined) => {
+    if (item === undefined || !item.ok || !("rows" in item)) {
+      throw new CommandFailure(
+        item !== undefined && !item.ok
+          ? item.error
+          : { code: "command.internal" }
+      )
+    }
+    return item
+  }
+  const lines = rowsPart(items[0])
+  const head = rowsPart(items[1])
+  return {
+    section: { ...lines.rows, epoch: lines.epoch },
+    header: rowsOf(entry, head.rows.rows, head.epoch, snapshot),
   }
 }
 

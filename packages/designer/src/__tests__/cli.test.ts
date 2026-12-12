@@ -5,7 +5,7 @@ import { runCommand } from "citty"
 import pg from "pg"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { TOOL_PIPELINE } from "./helpers/budget"
-import { commandByName, runTool, toolCommand } from "../cli/command"
+import { commandByName, runTool, toCliArgs, toolCommand } from "../cli/command"
 import { cliInput } from "../cli/input"
 import { renderResult } from "../cli/render"
 import type {
@@ -17,6 +17,7 @@ import { TOOLS, toolByName, type Tool } from "../tools/catalog"
 import { TOOL_NAMES } from "../tools/types"
 import {
   addAdoptedTag,
+  postgresProject,
   project,
   snapshotOf,
   TAG_FILE,
@@ -302,11 +303,53 @@ describe("cli adapter", TOOL_PIPELINE, () => {
     await expect(
       cliInput(tool("diff"), { _: [], tables: "a,,b" }, noStdin)
     ).rejects.toThrow("--tables expects a comma-separated list")
-    // `simetra roles` — без JSON: інструмент нічого не бере на вхід
+    // `simetra roles` — без JSON: єдиний вхід — прапорець паролів розробника
     expect(await cliInput(tool("roles"), { _: [] }, noStdin)).toEqual({
       input: {},
       dirs: ["./metadata"],
     })
+    expect(
+      await cliInput(
+        tool("roles"),
+        { _: ["meta"], "dev-passwords": true },
+        noStdin
+      )
+    ).toEqual({ input: { devPasswords: true }, dirs: ["meta"] })
+  })
+
+  it("declares --dev-passwords on roles only and passes it on", () => {
+    for (const t of TOOLS)
+      expect("dev-passwords" in (toolCommand(t).args ?? {}), t.name).toBe(
+        t.name === "roles"
+      )
+    // Неперенесений прапорець citty мовчки загубив би
+    expect(toCliArgs({ _: [], "dev-passwords": true })["dev-passwords"]).toBe(
+      true
+    )
+  })
+
+  // Середовище запуску доходить до інструмента: без нього `roles` назвав би
+  // всі змінні відсутніми. Ціль віддалена — відмова до будь-якого з'єднання
+  it("passes the launch environment to roles --dev-passwords", async () => {
+    const dir = await postgresProject()
+    const r = await runTool(
+      tool("roles"),
+      { _: [dir], "dev-passwords": true, format: "json" },
+      noStdin,
+      process.cwd(),
+      {
+        SIMETRA_DATABASE_URL: "postgres://su:pw@db.example.com:5432/app",
+        SIMETRA_OWNER_DEV_PASSWORD: "x",
+        SIMETRA_AUTH_DEV_PASSWORD: "x",
+        SIMETRA_RUNTIME_DEV_PASSWORD: "x",
+        SIMETRA_SIGNALS_DEV_PASSWORD: "x",
+      }
+    )
+    expect(r.exitCode).toBe(1)
+    const out = JSON.parse(r.stdout) as { diagnostics: { code: string }[] }
+    expect(out.diagnostics.map((d) => d.code)).toEqual([
+      "roles.dev-passwords-remote",
+    ])
   })
 
   it("database flags exist only on database tools", () => {
@@ -576,6 +619,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         plpgsqlCheck: "transient",
         expectedBlindFunctions: 1,
         rightsOrphans: NO_ORPHANS,
+        hostCompatibility: { status: "compatible" },
       }
       const { stdout } = renderResult(
         tool("plan"),
@@ -709,6 +753,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         plpgsqlCheck: "installed",
         expectedBlindFunctions: 0,
         rightsOrphans: NO_ORPHANS,
+        hostCompatibility: { status: "compatible" },
       }
       const { stdout } = renderResult(
         tool("plan"),
@@ -796,6 +841,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         plpgsqlCheck: "installed",
         expectedBlindFunctions: 0,
         rightsOrphans: NO_ORPHANS,
+        hostCompatibility: { status: "compatible" },
       })
       const render = (data: PlanData) =>
         renderResult(
@@ -891,6 +937,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         plpgsqlCheck: "unavailable",
         expectedBlindFunctions: 0,
         rightsOrphans: NO_ORPHANS,
+        hostCompatibility: { status: "compatible" },
       }
       const { stdout } = renderResult(
         tool("plan"),
@@ -952,6 +999,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         plpgsqlCheck: "installed",
         expectedBlindFunctions: 0,
         rightsOrphans: NO_ORPHANS,
+        hostCompatibility: { status: "compatible" },
       }
       const { stdout } = renderResult(
         tool("plan"),
@@ -993,17 +1041,76 @@ describe("cli adapter", TOOL_PIPELINE, () => {
             rows: 3,
           },
         ],
+        hostCompatibility: {
+          status: "incompatible",
+          section: "objects",
+          id: "00000000-0000-4000-8000-000000000001",
+        },
       }
       const { stdout } = renderResult(
         tool("apply"),
         { ok: true, written: false, changes: [], diagnostics: [], data },
         { dir: "metadata", locale: "en", format: "text" }
       )
-      expect(stdout.split("\n").slice(0, 2)).toEqual([
+      expect(stdout.split("\n").slice(0, 3)).toEqual([
         "apply: committed in 1 attempt(s)",
         "  backfill s2 app.notes.note: 3 row(s) filled with the default; 2 with NULL at plan",
+        "hosts with the catalog of the previous apply: incompatible (section objects, id 00000000-0000-4000-8000-000000000001); they refuse to start after apply until redeployed",
       ])
     })
+
+    it.each([
+      {
+        report: { status: "compatible" },
+        line: "hosts with the catalog of the previous apply: compatible",
+      },
+      {
+        report: { status: "incompatible", section: "platformVersion" },
+        line: "hosts with the catalog of the previous apply: incompatible (section platformVersion); they refuse to start after apply until redeployed",
+      },
+      {
+        report: { status: "not-judged", reason: "fresh" },
+        line: "hosts with the catalog of the previous apply: not judged (first apply)",
+      },
+      {
+        report: { status: "not-judged", reason: "catalog-not-recorded" },
+        line: "hosts with the catalog of the previous apply: not judged (the previous apply recorded no runtime catalog)",
+      },
+    ] satisfies { report: PlanData["hostCompatibility"]; line: string }[])(
+      "the text of a plan shows the host compatibility report ($report.status)",
+      ({ report, line }) => {
+        const data: PlanData = {
+          file: "plans/initial-ba9876543210.plan.json",
+          planHash: hash,
+          fromHash: null,
+          toHash: "ba9876543210".padEnd(64, "0"),
+          drift: null,
+          promotion: null,
+          steps: [],
+          locks: [],
+          implicitLocks: [],
+          requiredPermissions: [],
+          environment: { role: "postgres", defaultPrivileges: [] },
+          plpgsqlCheck: "transient",
+          expectedBlindFunctions: 0,
+          rightsOrphans: NO_ORPHANS,
+          hostCompatibility: report,
+        }
+        const { stdout } = renderResult(
+          tool("plan"),
+          {
+            ok: true,
+            written: true,
+            changes: [],
+            artifacts: [data.file],
+            diagnostics: [],
+            data,
+          },
+          { dir: "metadata", locale: "en", format: "text" }
+        )
+        expect(stdout.split("\n")).toContain(line)
+      }
+    )
 
     it("renders an unchanged plan with orphans", () => {
       // Артефакту немає, але сироти прав клієнт бере саме з незмінного плану
@@ -1061,7 +1168,12 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           changes: [],
           diagnostics: [],
           artifacts: [REPORT],
-          data: { status: "rolledBack", attempts: 1, report: REPORT },
+          data: {
+            status: "rolledBack",
+            attempts: 1,
+            report: REPORT,
+            hostCompatibility: { status: "compatible" },
+          },
         },
         { dir: "metadata", locale: "en", format: "text" }
       )

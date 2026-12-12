@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { PLATFORM_ROLES } from "simetra/model"
 import {
   applyChanges,
+  buildRuntimeCatalog,
   canonicalSnapshot,
   compile,
   fixFiles,
@@ -22,8 +23,7 @@ import {
 import { query } from "./support/db"
 
 /**
- * Крок (д) `fix` над живою базою (спека декларацій функцій §5.6, Р7; план Д4,
- * інваріант Б6): глобальний ADP (без `IN SCHEMA`) після вирізання з теки
+ * Крок (д) `fix` над живою базою (спека декларацій функцій §5.6 (д)): глобальний ADP (без `IN SCHEMA`) після вирізання з теки
  * лишається в базі як середовище, тож вирізання безпечне лише тоді, коли
  * виведений `REVOKE` знімає все, що він дає, — отримувачі `PUBLIC` і ролі API.
  * Роль команд він не знімає: такий ADP `fix` лишає людині, і план без вирізу
@@ -111,6 +111,7 @@ async function applyModel(url: string, model: CompiledModel): Promise<void> {
     planHash: artifact.planHash,
     allow: artifact.requiredPermissions,
     snapshot: canonicalSnapshot(model),
+    runtimeCatalog: buildRuntimeCatalog(model),
   })
   expect({
     status: applied.status,

@@ -800,6 +800,36 @@ describe("ObjectStore stale marks", () => {
     expect(h.store.get(K1)?.stale.minVersion).toBeUndefined()
   })
 
+  // Рядок 12 §5.14: позначка запису без підтвердження бере епоху старту
+  // польоту перечитування, а не `next()` у мить позначки.
+  it("an unconfirmed-write mark takes the flight start epoch: a late answer of that flight with version ≥ v clears it", () => {
+    const h = harness()
+    h.write(() => h.session.acceptEpoch(EA, h.now()))
+    put(h, inEpoch(row(K1, 1), EA))
+    const since = h.now()
+    // Строк перечитування сплив пізніше за його старт: епоха росте.
+    h.write((s) => h.store.markStale(s, [K2], 9))
+    h.write((s) => h.store.markUnconfirmed(s, K1, 2, EA, since))
+    expect(h.store.get(K1)?.stale.minVersion).toMatchObject({
+      v: 2,
+      epoch: since,
+    })
+    put(h, inEpoch(row(K1, 2), EA), since)
+    expect(h.store.get(K1)?.stale.minVersion).toBeUndefined()
+  })
+
+  it("an unconfirmed-write mark is not cleared by an answer of a lower version or of a flight started before it", () => {
+    const h = harness()
+    h.write(() => h.session.acceptEpoch(EA, h.now()))
+    put(h, inEpoch(row(K1, 1), EA))
+    const since = h.now()
+    h.write((s) => h.store.markUnconfirmed(s, K1, 3, EA, since))
+    put(h, inEpoch(row(K1, 2), EA), since)
+    expect(h.store.get(K1)?.stale.minVersion).toBeDefined()
+    put(h, inEpoch(row(K1, 3), EA), since - 1)
+    expect(h.store.get(K1)?.stale.minVersion).toBeDefined()
+  })
+
   it("disconnect is lifted only by a read started at or after the channel's join", () => {
     const h = held()
     put(h, row(K1, 1, { org: S }))

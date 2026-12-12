@@ -8,6 +8,8 @@ import {
   wireChangeSchema,
   wireCommandErrorSchema,
   wireOperationSchema,
+  wireRunResultSchema,
+  wireRunResultFor,
   wireReadPartSchema,
   wireReadPartsResultSchema,
   wireReadQuerySchema,
@@ -36,7 +38,11 @@ describe("wire schemas", () => {
   // Помилка й зміна — інтерфейси, не схеми: поле, додане до логічної форми
   // без форми передачі, має зламати перевірку типів.
   it("carry the same fields as the logical error and change", () => {
-    expectTypeOf<keyof WireCommandError>().toEqualTypeOf<keyof CommandError>()
+    // `shortage` до К5b лише в процесі (спека документа §5.5), місце
+    // несумісності моделі `section` і `id` — теж (П4 §6.3): дріт їх не несе.
+    expectTypeOf<keyof WireCommandError>().toEqualTypeOf<
+      Exclude<keyof CommandError, "shortage" | "section" | "id">
+    >()
     expectTypeOf<keyof WireChange>().toEqualTypeOf<keyof Change>()
   })
 
@@ -76,6 +82,116 @@ describe("wire schemas", () => {
       "a delete",
       true,
       { action: "delete", object: OBJECT_ID, id: ID, expectedVersion: 1 },
+    ],
+    [
+      "a publish",
+      true,
+      { action: "publish", object: OBJECT_ID, id: ID, expectedVersion: 1 },
+    ],
+    [
+      "an unpublish",
+      true,
+      { action: "unpublish", object: OBJECT_ID, id: ID, expectedVersion: 1 },
+    ],
+    [
+      "a post without a version",
+      true,
+      { action: "post", object: OBJECT_ID, id: ID },
+    ],
+    [
+      "an unpost with a version",
+      true,
+      { action: "unpost", object: OBJECT_ID, id: ID, expectedVersion: 1 },
+    ],
+    [
+      "a post by object reference",
+      false,
+      { action: "post", object: REF, id: ID },
+    ],
+    [
+      "a post with values",
+      false,
+      { action: "post", object: OBJECT_ID, id: ID, values: {} },
+    ],
+    [
+      "an update without a version",
+      true,
+      { action: "update", object: OBJECT_ID, id: ID },
+    ],
+    [
+      "a delete without a version",
+      false,
+      { action: "delete", object: OBJECT_ID, id: ID },
+    ],
+    [
+      "an issueInvitation",
+      true,
+      { action: "issueInvitation", object: OBJECT_ID, id: ID },
+    ],
+    [
+      "an issueInvitation with a version",
+      false,
+      {
+        action: "issueInvitation",
+        object: OBJECT_ID,
+        id: ID,
+        expectedVersion: 1,
+      },
+    ],
+    [
+      "an issueInvitation by object reference",
+      false,
+      { action: "issueInvitation", object: REF, id: ID },
+    ],
+    [
+      "a provisionPrincipal",
+      true,
+      {
+        action: "provisionPrincipal",
+        object: OBJECT_ID,
+        id: ID,
+        user: ID,
+        kind: "machine",
+        description: "crm",
+      },
+    ],
+    [
+      "a provisionPrincipal of a human kind",
+      false,
+      {
+        action: "provisionPrincipal",
+        object: OBJECT_ID,
+        id: ID,
+        kind: "human",
+        description: "crm",
+      },
+    ],
+    [
+      "a provisionPrincipal by object reference",
+      false,
+      {
+        action: "provisionPrincipal",
+        object: REF,
+        id: ID,
+        kind: "machine",
+        description: "crm",
+      },
+    ],
+    [
+      "a publish without a version",
+      false,
+      { action: "publish", object: OBJECT_ID, id: ID },
+    ],
+    [
+      "a publish with a mark",
+      false,
+      {
+        action: "publish",
+        object: OBJECT_ID,
+        id: ID,
+        expectedVersion: 1,
+        mark: true,
+      },
     ],
     ["an object that is a reference", false, { action: "create", object: REF }],
     ["an object that is not a UUID", false, { action: "create", object: "x" }],
@@ -130,8 +246,29 @@ describe("wire schemas", () => {
         operation: "update",
         kind: "unique",
         path: `${SECTION_ID}.qty`,
+        pathKind: "attribute",
         attributes: ["title_col", `${SECTION_ID}.qty`],
       },
+    ],
+    [
+      "a path without its kind",
+      false,
+      { code: "command.invalid", path: "title_col" },
+    ],
+    [
+      "a kind without its path",
+      false,
+      { code: "command.invalid", pathKind: "attribute" },
+    ],
+    [
+      "an unknown kind",
+      false,
+      { code: "command.invalid", path: "title_col", pathKind: "section" },
+    ],
+    [
+      "a structural path",
+      true,
+      { code: "command.invalid", path: "action", pathKind: "structural" },
     ],
     [
       "a model mismatch",
@@ -143,6 +280,18 @@ describe("wire schemas", () => {
     ],
     ["an object reference", false, { code: "command.invalid", object: REF }],
     ["an unknown code", false, { code: "command.nope" }],
+    ["invitation.invalid", true, { code: "invitation.invalid" }],
+    ["invitation.already-member", true, { code: "invitation.already-member" }],
+    ["invitation.rate-limited", true, { code: "invitation.rate-limited" }],
+    [
+      "invitation.not-pending on the member object",
+      true,
+      {
+        code: "invitation.not-pending",
+        object: OBJECT_ID,
+        operation: "issueInvitation",
+      },
+    ],
   ])("wireCommandErrorSchema: %s", (_, ok, value) => {
     expect(wireCommandErrorSchema.safeParse(value).success).toBe(ok)
   })
@@ -172,6 +321,112 @@ describe("wire schemas", () => {
     ],
   ])("wireChangeSchema: %s", (_, ok, value) => {
     expect(wireChangeSchema.safeParse(value).success).toBe(ok)
+  })
+
+  describe("wireRunResultFor: the issueInvitation row", () => {
+    const SECRET = "A".repeat(43)
+    const issued = { secret: SECRET, expiresAt: "2026-12-07T10:00:00+00:00" }
+    const catalogRow = { id: ID, version_col: "1" }
+    const result = (rows?: unknown[]) => ({
+      ...(rows === undefined ? {} : { rows }),
+      changes: [],
+      epoch: EPOCH,
+    })
+    const ops = [{ action: "update" }, { action: "issueInvitation" }]
+    const ok = (rows?: unknown[], operations = ops) =>
+      wireRunResultFor(operations).safeParse(result(rows)).success
+
+    it("takes the issue row at the position of its operation", () => {
+      const value = result([catalogRow, issued])
+      expect(wireRunResultFor(ops).parse(value)).toEqual(value)
+    })
+
+    it.each<[string, unknown]>([
+      ["a catalog row", catalogRow],
+      ["a short secret", { ...issued, secret: "abc" }],
+      [
+        "a secret outside base64url",
+        { ...issued, secret: `+${"A".repeat(42)}` },
+      ],
+      ["an extra field", { ...issued, version: "1" }],
+      ["no end", { secret: SECRET }],
+    ])("refuses %s at an issueInvitation position", (_, row) => {
+      expect(ok([catalogRow, row])).toBe(false)
+    })
+
+    it("refuses a result without rows for an issueInvitation", () => {
+      expect(ok(undefined)).toBe(false)
+    })
+
+    it("refuses an issue-shaped row at another operation", () => {
+      expect(ok([issued, issued])).toBe(false)
+    })
+
+    it("does not put the refused secret into an issue", () => {
+      const bad = { ...issued, secret: "SECRET-SHOULD-NOT-LEAK" }
+      const parsed = wireRunResultFor(ops).safeParse(result([catalogRow, bad]))
+      expect(JSON.stringify(parsed.error?.issues)).not.toContain("LEAK")
+    })
+
+    it("leaves a result without an issueInvitation as the plain schema", () => {
+      const plain = result([catalogRow])
+      expect(
+        wireRunResultFor([{ action: "update" }]).safeParse(plain).success
+      ).toBe(true)
+      expect(wireRunResultSchema.safeParse(plain).success).toBe(true)
+    })
+  })
+
+  // Р-ПМ1-9: `null` — «рядка, видимого клієнту, немає», лише на позиції
+  // провізії глобального рівня (без `user`); деінде — дефект сервера.
+  describe("wireRunResultFor: the null position", () => {
+    const catalogRow = { id: ID, version_col: "1" }
+    const global = { action: "provisionPrincipal" }
+    const member = { action: "provisionPrincipal", user: ID }
+    const ok = (
+      operations: { action: string; user?: string }[],
+      rows?: unknown[]
+    ) =>
+      wireRunResultFor(operations).safeParse({
+        ...(rows === undefined ? {} : { rows }),
+        changes: [],
+        epoch: EPOCH,
+      }).success
+
+    it("takes null at the position of a global provision", () => {
+      expect(ok([{ action: "create" }, global], [catalogRow, null])).toBe(true)
+    })
+
+    it.each<[string, { action: string; user?: string }]>([
+      ["create", { action: "create" }],
+      ["update", { action: "update" }],
+      ["issueInvitation", { action: "issueInvitation" }],
+      ["a provision on the membership catalog", member],
+    ])("refuses null at a %s position", (_, op) => {
+      expect(ok([op], [null])).toBe(false)
+    })
+
+    it("refuses a row at the position of a global provision", () => {
+      expect(ok([global], [catalogRow])).toBe(false)
+    })
+
+    it("takes a row at the position of a membership provision", () => {
+      expect(ok([member], [catalogRow])).toBe(true)
+    })
+
+    it("takes a result without rows: over the budget there are no positions", () => {
+      expect(ok([global])).toBe(true)
+    })
+
+    it("the plain schema takes null only as a value, not by position", () => {
+      expect(
+        wireRunResultSchema.safeParse({
+          rows: [null],
+          changes: [],
+          epoch: EPOCH,
+        }).success
+      ).toBe(true)
+    })
   })
 
   const where = { attribute: "title_col", op: "eq", value: "a" }
@@ -424,6 +679,7 @@ describe("wire schemas", () => {
                 scopeSets: [],
                 rights: [],
                 members: [],
+                heldContainers: [],
                 dimensionValues: [],
               },
             },

@@ -19,6 +19,7 @@ import { PUBLIC, grantFacts, type GrantFact } from "./grant-facts"
 import {
   attributeNames,
   judgeQueryFunction,
+  scopeSetDiagnostics,
   sessionReads,
   singleArgument,
   type HeadScope,
@@ -820,7 +821,7 @@ function knownRoles(provider: DatabaseProvider): ReadonlySet<string> {
 }
 
 /**
- * Перевірка межі `RESTRICTIVE` (§5.8, Р4 плану Д5) транзитивно через функції,
+ * Перевірка межі `RESTRICTIVE` (§5.8) транзитивно через функції,
  * які вона кличе: у тілі від імені власника функції ролі сесії, ролей і
  * привілеїв, відношення під RLS і подання означали б інше, ніж у політиці;
  * `current_setting` — лише за правилом голови. Тіло, якого обхід не
@@ -960,7 +961,7 @@ const INPUT_MODES: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Розпізнавач і суддя функцій політик (§5.8, Р2–Р5 плану Д5). Кандидат —
+ * Розпізнавач і суддя функцій політик (§5.8). Кандидат —
  * definer-функція, яку прямо кличе вираз дослівної політики, крім інших форм
  * платформи; функція значень виміру в політиці — завжди `policyShape`: ролі
  * запиту `EXECUTE` на неї не мають. Кандидат без причин — функція політики з
@@ -1285,8 +1286,10 @@ export function checkPolicyFunctionHeads(
     ),
     ...functions.flatMap(({ unit }) => {
       const head = `${unit.schema}.${unit.name}`
-      return judgeQueryFunction(unit, scope, [head], true).findings.map(
-        (finding) =>
+      const judgement = judgeQueryFunction(unit, scope, [head], true)
+      return [
+        ...scopeSetDiagnostics(judgement, unit.file, unit.line),
+        ...judgement.findings.map((finding) =>
           diagnostic("sql.head-not-allowed", unit.file, "", {
             head,
             chain: finding.chain.join(" → "),
@@ -1294,7 +1297,8 @@ export function checkPolicyFunctionHeads(
             ...(finding.detail === undefined ? {} : { detail: finding.detail }),
             line: unit.line,
           })
-      )
+        ),
+      ]
     }),
   ]
 }

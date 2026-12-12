@@ -235,7 +235,7 @@ export function counterpartyMapping(o: PromotionParts = {}): PromoteInput {
     into: {
       kind: "Catalog",
       name: "Counterparty",
-      data: { codeLength: 0, descriptionLength: 150 },
+      data: { numbering: false, descriptionLength: 150 },
     },
     columns: {
       id: { to: "standard", name: "ref" },

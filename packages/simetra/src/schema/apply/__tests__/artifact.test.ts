@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
 import type { PromotionRecord } from "simetra/compiler"
+import { PLATFORM_VERSION } from "simetra/model"
 import {
   FINGERPRINT_SECTIONS,
   FINGERPRINT_VERSION,
   PLAN_FORMAT,
-  PLATFORM_VERSION,
   parsePlan,
   planArtifactSchema,
   planFileName,
@@ -95,6 +95,7 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
   desiredInvalid: [],
   promotion: null,
   environment: { defaultPrivileges: [] },
+  hostCompatibility: { status: "not-judged", reason: "fresh" },
   resultCatalog: { tables: [], enumTypes: [], units: [] },
 })
 
@@ -237,6 +238,49 @@ describe("plan artifact", () => {
       ).toBe(false)
     const missing: Record<string, unknown> = { ...artifact }
     delete missing.drift
+    expect(parsePlan(JSON.stringify(missing)).ok).toBe(false)
+  })
+
+  it("covers the host compatibility report with the hash and parses each form", async () => {
+    const fresh = await stampPlan(draft())
+    const forms: PlanArtifact["hostCompatibility"][] = [
+      { status: "compatible" },
+      { status: "incompatible", section: "objects", id: "o1" },
+      // Розділ без записів — без `id`: файл і хеш не мають ключа взагалі
+      { status: "incompatible", section: "platformVersion" },
+      { status: "not-judged", reason: "catalog-not-recorded" },
+    ]
+    for (const hostCompatibility of forms) {
+      const stamped = await stampPlan({ ...draft(), hostCompatibility })
+      expect(stamped.planHash).not.toBe(fresh.planHash)
+      const parsed = parsePlan(serializePlan(stamped))
+      if (!parsed.ok) throw new Error(parsed.message)
+      expect(parsed.artifact.hostCompatibility).toEqual(hostCompatibility)
+      expect(await verifyPlanHash(parsed.artifact)).toBe(true)
+    }
+    const swapped: PlanArtifact = {
+      ...fresh,
+      hostCompatibility: { status: "compatible" },
+    }
+    expect(await verifyPlanHash(swapped)).toBe(false)
+  })
+
+  it("rejects a host compatibility report of unknown shape", async () => {
+    const artifact = await stampPlan(draft())
+    const variants: unknown[] = [
+      { status: "unknown" },
+      { status: "compatible", section: "objects" },
+      { status: "incompatible" },
+      { status: "incompatible", section: "nowhere" },
+      { status: "not-judged" },
+      { status: "not-judged", reason: "other" },
+    ]
+    for (const hostCompatibility of variants)
+      expect(
+        parsePlan(JSON.stringify({ ...artifact, hostCompatibility })).ok
+      ).toBe(false)
+    const missing: Record<string, unknown> = { ...artifact }
+    delete missing.hostCompatibility
     expect(parsePlan(JSON.stringify(missing)).ok).toBe(false)
   })
 
@@ -400,7 +444,7 @@ describe("plan artifact", () => {
     expect(parsed.diagnostic.message).toMatch(
       /plan format 1 is not supported.*rebuild the plan/i
     )
-    expect(PLAN_FORMAT).toBe(9)
+    expect(PLAN_FORMAT).toBe(11)
   })
 
   it("asks to rebuild a plan of the second format", async () => {
@@ -514,6 +558,36 @@ describe("plan artifact", () => {
     })
   })
 
+  it("asks to rebuild a plan of the tenth format", async () => {
+    // Десятий формат не знав кроків нумерації (`origin: "numbering"`, Р-К1-9):
+    // його раннер не виконав би їхнього блоку
+    const artifact = await stampPlan(draft())
+    const old: Record<string, unknown> = { ...artifact, format: 10 }
+    expect(parsePlan(JSON.stringify(old))).toMatchObject({
+      ok: false,
+      reason: "format",
+      diagnostic: {
+        code: "apply.plan-format",
+        params: { found: 10, supported: PLAN_FORMAT },
+      },
+    })
+  })
+
+  it("asks to rebuild a plan of the ninth format", async () => {
+    // Дев'ятий формат не знав кроків засіву (`origin: "seeds"`, Р-B2-7): його
+    // раннер не виконав би їхнього блоку
+    const artifact = await stampPlan(draft())
+    const old: Record<string, unknown> = { ...artifact, format: 9 }
+    expect(parsePlan(JSON.stringify(old))).toMatchObject({
+      ok: false,
+      reason: "format",
+      diagnostic: {
+        code: "apply.plan-format",
+        params: { found: 9, supported: PLAN_FORMAT },
+      },
+    })
+  })
+
   it("round-trips a backfill step and covers its facts with the hash", async () => {
     const base = draft()
     const setNotNull = {
@@ -597,6 +671,43 @@ describe("plan artifact", () => {
     if (!parsed.ok) throw new Error(parsed.message)
     expect(parsed.artifact).toEqual(artifact)
     expect(parsed.artifact.steps.at(-1)!.origin).toBe("versions")
+  })
+
+  it("round-trips a numbering step and covers its origin with the hash", async () => {
+    const base = draft()
+    const step = {
+      ...base.steps[0]!,
+      id: "s2",
+      origin: "numbering" as const,
+      sql: "DELETE FROM simetra.numbers AS n WHERE n.object = '00000000-0000-4000-8000-000000000001'::uuid",
+      class: "dataStep" as const,
+      lockClass: "shareRowExclusive",
+      lockedTables: [
+        { schema: "simetra", name: "numbers" },
+        { schema: "simetra", name: "number_counters" },
+      ],
+      consumes: [],
+      destroys: [],
+      destroyed: [],
+      consumed: [],
+      dataLoss: false,
+    }
+    const artifact = await stampPlan({
+      ...base,
+      steps: [...base.steps, step],
+    })
+    const parsed = parsePlan(serializePlan(artifact))
+    if (!parsed.ok) throw new Error(parsed.message)
+    expect(parsed.artifact).toEqual(artifact)
+    expect(parsed.artifact.steps.at(-1)!.origin).toBe("numbering")
+    expect(
+      (
+        await stampPlan({
+          ...base,
+          steps: [...base.steps, { ...step, origin: "carriers" as const }],
+        })
+      ).planHash
+    ).not.toBe(artifact.planHash)
   })
 
   it("round-trips a carrier copy data step", async () => {

@@ -5,6 +5,7 @@ import {
   searchColumnName,
   standardLogicalName,
   type AttributeCase,
+  type EffectiveNumbering,
   type PhysicalColumn,
   type Search,
 } from "simetra/model"
@@ -15,7 +16,7 @@ import type { ParsedObject } from "./stages/files"
  * оголошене `fields` може так помилитися — типові поля дає реєстр.
  */
 export type SearchFieldProblem =
-  "unknown" | "duplicate" | "tabularSection" | "ref" | "generated"
+  "unknown" | "duplicate" | "tabularSection" | "ref" | "generated" | "richText"
 
 /** Поле шапки, що знайдене за логічним ім'ям, і чи дає воно нормалізовану колонку. */
 export interface SearchField {
@@ -47,7 +48,8 @@ interface HeaderElement {
  */
 export function resolveSearch(
   object: ParsedObject,
-  style: AttributeCase
+  style: AttributeCase,
+  numbering: EffectiveNumbering | undefined
 ): ResolvedSearch {
   const def = KIND_REGISTRY[object.kind]
   const data = object.data as {
@@ -63,7 +65,7 @@ export function resolveSearch(
     problem?: SearchFieldProblem
   }
   const header = new Map<string, Found>()
-  for (const column of def.standardColumns(object.data)) {
+  for (const column of def.standardColumns(object.data, numbering)) {
     const logical = standardLogicalName(column, style)
     const type = "raw" in column.type ? undefined : column.type
     const found: Found = {
@@ -90,11 +92,13 @@ export function resolveSearch(
           element.array !== true,
         ...(element.type === "Ref"
           ? { problem: "ref" as const }
-          : element.generated !== undefined
-            ? // Вираз генерації не може посилатися на згенеровану колонку
-              // (42P17): нормалізованої колонки над нею не буде.
-              { problem: "generated" as const }
-            : {}),
+          : element.type === "RichText"
+            ? { problem: "richText" as const }
+            : element.generated !== undefined
+              ? // Вираз генерації не може посилатися на згенеровану колонку
+                // (42P17): нормалізованої колонки над нею не буде.
+                { problem: "generated" as const }
+              : {}),
       })
     }
   }
@@ -160,7 +164,7 @@ export function derivedSearchColumn(
     }
   ).columns
   if (columns === undefined) return undefined
-  for (const field of resolveSearch(object, style).fields) {
+  for (const field of resolveSearch(object, style, undefined).fields) {
     if (!field.normalized || !("elementId" in field.origin)) continue
     const { elementId } = field.origin
     const source = columns.find((c) => c.id === elementId)?.physicalName

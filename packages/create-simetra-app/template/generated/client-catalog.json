@@ -1,8 +1,31 @@
 {
   "format": 1,
-  "snapshotHash": "caadd15a5cb6f8b3d85a6f4f862faa352bf0cb7f64b25dcfd3decc9a6fb749cb",
+  "snapshotHash": "355176e89de17ab7aa7eca5a0e7b1c3297757a2d920bdf6cb9184c1e3be05f27",
   "provider": "postgres",
   "rightsSnapshot": true,
+  "roles": [
+    {
+      "id": "91ea1aa1-5426-4001-aede-629eafe32797",
+      "name": "Administrator",
+      "level": "global",
+      "assignable": true,
+      "fullAccess": true
+    },
+    {
+      "id": "5002ab4a-3df5-41a9-a293-f577a29e9843",
+      "name": "ClientOwner",
+      "level": "everyUser",
+      "assignable": true,
+      "fullAccess": false
+    },
+    {
+      "id": "d5854996-3f68-4e32-828d-da650c176f76",
+      "name": "ClientReader",
+      "level": "global",
+      "assignable": true,
+      "fullAccess": false
+    }
+  ],
   "objects": [
     {
       "id": "08f4943e-0296-4fbd-8d89-61b6f11355ee",
@@ -236,6 +259,7 @@
       "versionName": "version",
       "kernelHash": "ebc8521f858b032322f9308d7d4fea6e20bcc5121fd781a33a41992857e79a7a",
       "signal": true,
+      "publicRead": "authenticated",
       "rights": {
         "actions": [
           {

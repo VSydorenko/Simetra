@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { canonicalSnapshot, type CompiledModel } from "simetra/compiler"
+import {
+  buildRuntimeCatalog,
+  canonicalSnapshot,
+  type CompiledModel,
+} from "simetra/compiler"
 import {
   ApplyConnectionLost,
   buildPlan,
@@ -420,7 +424,7 @@ describe.concurrent("buildPlan", () => {
     })
 
     it("refuses a declared BEFORE trigger on the identity source, a built-in function too", async () => {
-      // Р4а: на джерелі ідентичностей дозволено лише `AFTER`. Вбудована
+      // Спека прав §6.1, І17: на джерелі ідентичностей дозволено лише `AFTER`. Вбудована
       // функція в межі двигуна, а компілятор відмовляє саму форму; межу
       // двигуна в цій формі тримає прямий тест `out-of-scope.test.ts`
       expect(
@@ -434,9 +438,9 @@ describe.concurrent("buildPlan", () => {
     describe("a trigger on an extension function", () => {
       // Функція-член розширення: витяг зводить залежність до розширення, тож
       // такий тригер у межі, як і тригер з функцією схеми застосунку.
-      // Розширення лише в схемі провайдера (Р7а).
+      // Розширення лише в схемі провайдера (`sql.debt-extension-schema`).
       const TCN = "CREATE EXTENSION IF NOT EXISTS tcn WITH SCHEMA extensions;\n"
-      // Цілі, яку модель не описує, Р7а не судить: розширення в схемі
+      // Цілі, яку модель не описує, `sql.debt-extension-schema` не судить: розширення в схемі
       // застосунку цілі лишається в копії цілі, а в `extensions` — ні:
       // копія не відтворює розширень цілі в схемах провайдера (#316)
       const TARGET_TCN =
@@ -444,7 +448,7 @@ describe.concurrent("buildPlan", () => {
       const TARGET_TRIGGER = `create trigger user_tcn after insert on better_auth."user" for each row execute function app.triggered_change_notification();`
       const TRIGGER = `CREATE TRIGGER user_tcn AFTER INSERT ON better_auth."user" FOR EACH ROW EXECUTE FUNCTION extensions.triggered_change_notification();\n`
 
-      it("refuses to declare one: tcn notifies outside the row, so it is not an allowed function (Р6)", async () => {
+      it("refuses to declare one: tcn notifies outside the row, so it is not an allowed function", async () => {
         expect(
           await compileErrors({
             [USERS]: users,
@@ -928,6 +932,7 @@ CREATE TRIGGER notes_note BEFORE UPDATE ON app.notes FOR EACH ROW WHEN (NEW.note
             planHash: artifact.planHash,
             allow: artifact.requiredPermissions,
             snapshot: canonicalSnapshot(to),
+            runtimeCatalog: buildRuntimeCatalog(to),
           })
           expect(rehearsal).toMatchObject({
             status: "rolledBack",
@@ -1022,6 +1027,7 @@ CREATE TRIGGER notes_note BEFORE UPDATE ON app.notes FOR EACH ROW WHEN (NEW.note
             planHash: artifact.planHash,
             allow: artifact.requiredPermissions,
             snapshot: canonicalSnapshot(to),
+            runtimeCatalog: buildRuntimeCatalog(to),
           })
           expect(rehearsal).toMatchObject({
             status: "rolledBack",

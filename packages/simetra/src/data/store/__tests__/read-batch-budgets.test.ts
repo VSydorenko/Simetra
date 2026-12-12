@@ -44,7 +44,7 @@ afterEach(() => {
 })
 
 /*
- * Бюджети «1 запит» (спека П4-B §12, Р10): сценарії читання над фейковим
+ * Бюджети «1 запит» (спека П4-B §12): сценарії читання над фейковим
  * транспортом, що рахує запити, частини й байти. Кожен запит перевіряється
  * за обома стовпцями: відповідь (у кожного сценарію своя) і тіло
  * (межа за кодеком §12: стала частини, 39 Б на ключ `where`, 58 Б на ключ
@@ -387,7 +387,7 @@ describe("a flood of views", () => {
 })
 
 /*
- * Такт інтервалу (спека П4-B §6.7, §12, Р8): ядро з годинником `Date.now()`,
+ * Такт інтервалу (спека П4-B §6.7, §8.4, §12): ядро з годинником `Date.now()`,
  * щоб фейкові таймери вели і строки, і таймер планувальника. Такт частини
  * `version` не шле; відповідь — маркери (8 Б на ключ) і 2 КіБ, тіло — за
  * кодеком (`bodyBound`); це дві окремі межі, і кожна перевіряється.
@@ -539,7 +539,7 @@ describe("the rights part of the service points", () => {
     return h
   }
 
-  /** The `rights` parts of the requests from `from` on: Р11, no snapshot back. */
+  /** The `rights` parts of the requests from `from` on: no snapshot back (P4-B spec §12). */
   const expectConfirmed = (fake: FakeSource, from: number) => {
     const parts = fake.rightsLog.filter((r) => r.request >= from)
     expect(parts).toHaveLength(1)

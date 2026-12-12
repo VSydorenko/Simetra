@@ -21,7 +21,7 @@ describe("formatMetaFile", () => {
       attributes: [{ type: "Integer", name: "quantity" }],
       title: { en: "Items", uk: "Номенклатура" },
       physicalName: "item",
-      codeLength: 5,
+      numbering: { numberLength: 5 },
       name: "Item",
       kind: "Catalog",
       id: ID,
@@ -36,7 +36,7 @@ describe("formatMetaFile", () => {
       "name",
       "physicalName",
       "title",
-      "codeLength",
+      "numbering",
       "attributes",
     ])
     // Вкладені об'єкти теж у порядку схеми, а не вхідному.

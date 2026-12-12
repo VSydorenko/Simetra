@@ -263,7 +263,7 @@ describe("the rights part with the rightsSnapshot flag", () => {
       known?: string
     }[]
 
-  it("the first packet of the server runtime carries rights without known; the snapshot has no rights data and names only the subject", async () => {
+  it("the first packet of the server runtime carries rights without known; the snapshot names the subject and carries rights only under core.rights (§6.6)", async () => {
     const fake = serverWorld()
     const server = runtimeOver(fake, { catalog: rightsCatalog() })
     server.core.view(card(1)).subscribe(() => {})
@@ -275,12 +275,17 @@ describe("the rights part with the rightsSnapshot flag", () => {
     const snapshot = server.runtime.dehydrate()
     server.runtime.dispose()
     expect(snapshot.meta).toEqual({ subject: SUBJECT_A })
-    const text = JSON.stringify(snapshot)
+    expect(snapshot.core.rights).toEqual({
+      rightsVersion: fake.rightsVersion,
+      snapshot: fake.rightsSnapshot,
+    })
+    const data = { ...snapshot.core, rights: undefined }
+    const text = JSON.stringify({ meta: snapshot.meta, core: data })
     for (const sentinel of ["scopeSets", "rightsVersion", "rights"])
       expect(text).not.toContain(sentinel)
   })
 
-  it("the reconciliation after hydration is one request: rights without known, version and the re-reads", async () => {
+  it("the reconciliation after hydration is one request: rights with the known of the snapshot, version and the re-reads", async () => {
     const fake = serverWorld()
     const server = runtimeOver(fake, { catalog: rightsCatalog() })
     for (const spec of [card(1), list])
@@ -302,7 +307,7 @@ describe("the rights part with the rightsSnapshot flag", () => {
       "query",
       "query",
     ])
-    expect(parts[0]).toEqual({ type: "rights" })
+    expect(parts[0]).toEqual({ type: "rights", known: fake.rightsVersion })
   })
 
   it("never takes a snapshot of another subject", async () => {

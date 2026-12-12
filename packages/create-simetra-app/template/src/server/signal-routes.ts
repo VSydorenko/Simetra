@@ -1,4 +1,4 @@
-// Обробники маршрутів сигналів (Р5–Р7, Р12 D5), виділені з файлових маршрутів
+// Обробники маршрутів сигналів (П4-D Дх12), виділені з файлових маршрутів
 // для тесту без рантайму Start (як `handleDataRequest`). Файл маршруту лише
 // передає запит: так маршрут не тягне в клієнтський граф `auth`, пул і рантайм.
 import { CommandFailure } from "simetra/model"
@@ -15,13 +15,13 @@ function failure(status: number, reason: string): Response {
   return Response.json({ reason }, { status })
 }
 
-/** Сигнали вимкнені (Р4): маршрути не існують, нічого не читається. */
+/** Сигнали вимкнені (П4-D Дх12): маршрути не існують, нічого не читається. */
 function off(): Response {
   return new Response(null, { status: 404 })
 }
 
 /**
- * Статус відмови порту й рантайму (Р6). Текст винятку клієнту не йде: лише
+ * Статус відмови порту й рантайму. Текст винятку клієнту не йде: лише
  * код причини, а подробиці — у журнал.
  */
 function refusalOf(error: unknown): Response {
@@ -71,8 +71,8 @@ async function parseBody(request: Request): Promise<Parsed> {
 
 /**
  * Спільний хід обох маршрутів токенів: вимкнено → 404, вартовий (походження →
- * сесія), тіло, збіг `subject` із `claims.sub` (Р12) і лише тоді свіжа
- * авторизація каналів (Р7) та підпис над її грантом.
+ * сесія), тіло, збіг `subject` із `claims.sub` (П4-D Дх12) і лише тоді свіжа
+ * авторизація каналів (П4-B §8.3) та підпис над її грантом.
  */
 async function handleTokens(
   request: Request,
@@ -98,7 +98,7 @@ async function handleTokens(
       return failure(400, "invalid")
     }
     const runtime = await getRuntime()
-    // Грант на кожен запит (Р7); `sub` токена бере порт із гранту, не з `claims.sub`
+    // Грант на кожен запит (П4-B §8.3); `sub` токена бере порт із гранту, не з `claims.sub`
     const grant = await runtime.authorizeChannels(
       guard.claims,
       channels as string[]

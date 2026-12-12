@@ -8,9 +8,7 @@ import { fileURLToPath } from "node:url"
 import { betterAuth } from "better-auth"
 import pg from "pg"
 import { authSchemaOptions, withAuthOptions } from "./auth-options.mjs"
-import { assertDevelopmentDatabase, DevGuardRefusal } from "./dev-guard.mjs"
-
-export { DevGuardRefusal }
+import { runSimetra } from "./db-setup-steps.mjs"
 
 /**
  * Маркер для тесту складу: рядкова стала, яку скрипт використовує (типове
@@ -22,10 +20,14 @@ export const DEV_USER_MARKER = "simetra-dev-user-script"
 
 /**
  * Створює користувача або міняє пароль наявному; повертає пароль.
- * `dsn` — роль `simetra_auth`; пул один і для запобіжника, і для Better Auth.
+ * `dsn` — роль `simetra_auth`. Відмова `simetra dev-check` (не база
+ * розробника) — виняток до першого з'єднання пулу.
  */
 export async function createDevUser(o) {
   const connectionString = withAuthOptions(o.dsn)
+  // Та сама перевірка, що в designer, з тим самим рядком, з яким далі
+  // відкривається пул: хост — до з'єднання, ознака — каталогом самої бази
+  runSimetra(["dev-check"], connectionString)
   const pool = new pg.Pool({
     connectionString,
     max: 2,
@@ -33,7 +35,6 @@ export async function createDevUser(o) {
   // Обрив з'єднання між запитами не має валити процес
   pool.on("error", () => {})
   try {
-    await assertDevelopmentDatabase(pool, connectionString)
     const auth = betterAuth(
       authSchemaOptions(pool, {
         origin: o.origin,
@@ -47,6 +48,12 @@ export async function createDevUser(o) {
     if (existing === null) {
       await auth.api.signUpEmail({
         body: { email: o.email, password, name: o.name },
+      })
+      // `signUpEmail` завжди пише `emailVerified: false`, а вхід паролем
+      // вимагає підтвердженої пошти: запис скрипта підтверджує сам розробник
+      const created = await context.internalAdapter.findUserByEmail(o.email)
+      await context.internalAdapter.updateUser(created.user.id, {
+        emailVerified: true,
       })
       return { email: o.email, password, created: true }
     }
@@ -62,6 +69,11 @@ export async function createDevUser(o) {
         accountId: existing.user.id,
         password: hash,
       })
+    await context.internalAdapter.updateUser(existing.user.id, {
+      emailVerified: true,
+    })
+    // Старий пароль міг бути скомпрометованим: його сесії не переживають зміну
+    await context.internalAdapter.deleteUserSessions(existing.user.id)
     return { email: o.email, password, created: false }
   } finally {
     await pool.end()

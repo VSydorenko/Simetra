@@ -69,6 +69,16 @@ export const rightsCarrierSchema = z
 
 export type RightsCarrier = z.infer<typeof rightsCarrierSchema>
 
+/**
+ * Прив'язка до контейнера прав (спека прав контейнера §2): один реквізит-посилання. Ланцюжок
+ * об'єктів будується прив'язкою кожного проміжного об'єкта, а не шляхом у
+ * одному полі: кожен крок — власний об'єкт зі своїми політиками.
+ */
+export const containerBindingSchema = elementNameSchema.meta({
+  description:
+    "Attribute of this object that binds a row to its rights container, or to an object bound to one (a chain of bindings).",
+})
+
 /** Власники рядка (спека прав §4.2): порожній перелік — це відсутність поля. */
 export const ownershipSchema = z.array(rightsCarrierSchema).min(1)
 
@@ -355,14 +365,14 @@ export type RoleAssignedOn = z.infer<typeof roleAssignedOnSchema>
 /**
  * Шапка декларацій прав: без PG-схеми, скоупу й фізичного імені — у базі
  * набір і роль живуть лише в згенерованій проєкції, а в даних їх називає
- * UUID. `title`/`description` відкладено до матриці ролей (П4,
- * спека прав §4.1).
+ * UUID. `title` — необов'язкова назва для екрана призначення (без
+ * значення за замовчуванням: хеш проєкту без неї не змінюється);
+ * `description` відкладено (спека «Споживач поза монорепо» §5.4).
  */
 const rightsDeclarationHeader = z.object(objectHeaderShape).omit({
   schema: true,
   scope: true,
   physicalName: true,
-  title: true,
   description: true,
 }).shape
 
@@ -402,6 +412,8 @@ export const objectSelectorSchema = z
     z.strictObject({
       // Лише слово словника: кастомна дія в різних об'єктах — різні UUID
       // (спека прав §4.1), тож описка тут — помилка схеми, а не тихий порожній вибір.
+      // Платформне слово схема пропускає навмисно: його відмову з власним кодом
+      // `rights.platform-action` дає компілятор (спека запрошень §8), а не загальна помилка схеми.
       withAction: z
         .enum(
           STANDARD_ACTIONS.filter((action) => action !== "administerRights")

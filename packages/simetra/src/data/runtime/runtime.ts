@@ -21,6 +21,7 @@ import {
 import { createWriter } from "../data-writer"
 import { createCore, limitsOf } from "../store/core"
 import { createCoreSource, createReadLimiter } from "../store/source"
+import type { CanAnswer, CanOptions } from "../store/rights"
 import type {
   CloseReason,
   CoreLimits,
@@ -83,6 +84,27 @@ export interface DataRuntime {
    * than `limits.resumeMinIntervalMs` (or never), in one microtask.
    */
   resume(): void
+  /**
+   * The coarse rights answer (P4-B spec §9.2) for `action` (a vocabulary
+   * word or the id of a custom action) on `object` (`"<Kind>.<Name>"`): `true`
+   * — a grant with the extent `any` acts in `options.scope`; `false` — for
+   * `read`, no read grant acts in the scope; for another action, the user
+   * has no grant row of that action at all; or the scope is outside the
+   * user's scope set; `"unknown"` — the answer depends on the row (`own`, a
+   * dimension, a container), on a boundary the snapshot does not describe,
+   * or there is no snapshot yet. A host shows an `"unknown"` action as
+   * available: the database is the barrier. `options.row` is accepted and
+   * not read yet. After `dispose()` every call answers `"unknown"`, for any
+   * `object`; before it, throws `TypeError` on an object outside the catalog.
+   */
+  can(action: string, object: string, options?: CanOptions): CanAnswer
+  /**
+   * Calls `listener` whenever an answer of {@link DataRuntime.can} may have
+   * changed; returns the unsubscribe. While subscribed, the runtime keeps
+   * the rights snapshot fresh by the revalidation interval, and reads it when
+   * there is none yet.
+   */
+  onRightsChange(listener: () => void): () => void
 }
 
 /**
@@ -185,7 +207,7 @@ const DISPOSED: CommandError = {
   reason: LIMIT_REASONS.disposed,
 }
 
-// Зміна сесії, яку побачило ядро у відповіді `rights` (Р7): та сама відмова,
+// Зміна сесії, яку побачило ядро у відповіді `rights` (спека ядра §6, «Зміна суб'єкта»): та сама відмова,
 // що її дає сервер, тож викликачі бачать один код.
 const SESSION_CHANGED: CommandError = {
   code: "command.unauthenticated",
@@ -442,7 +464,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     })
   }
 
-  // Без `rightsSnapshot` приймача немає (1-Р6): транспорт не створюється.
+  // Без `rightsSnapshot` приймача немає (П4-B §3): транспорт не створюється.
   const signalTransport =
     catalog.rightsSnapshot === true ? options.signals?.(subject) : undefined
   const serverFunction = serverFunctionAdapter(send)
@@ -482,7 +504,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
       snapshotHash: catalog.snapshotHash,
       rightsSnapshot: catalog.rightsSnapshot === true,
       ...(signalTransport === undefined ? {} : { signals: signalTransport }),
-      // Інший користувач у відповіді `rights` (Р7) — той самий шлях, що й
+      // Інший користувач у відповіді `rights` (спека ядра §6) — той самий шлях, що й
       // відмова `session-changed` транспорту: ядро кличе це поза `commit`.
       onSessionChanged: () => sessionChanged(SESSION_CHANGED),
       // Друга відмова токена сигнального з'єднання поспіль: рантайм закривається
@@ -542,6 +564,16 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     },
     preload: (spec, preloadOptions) => core.preload(spec, preloadOptions),
     residencyOf: (object) => core.residencyOf(object),
+    can(action, object, canOptions) {
+      // Відкладене закриття ядра (усередині `commit`) не віддає знімка
+      // попереднього користувача: рантайм уже закрито. Перевірка — до ядра,
+      // тож закритий рантайм і об'єкт поза каталогом не кидає.
+      if (closedWith !== undefined) return "unknown"
+      return core.can(action, object, canOptions)
+    },
+    // Підписка закритого рантайму нічого не читає: читання й таймер закритої
+    // сесії відмовляє шлюз.
+    onRightsChange: (listener) => core.onRightsChange(listener),
   }
   bindRuntimeHandle(runtime, { send, core, writer: createWriter(core) })
   return runtime

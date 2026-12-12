@@ -10,7 +10,7 @@ import {
   type DatabaseProvider,
   type PhysicalSnapshot,
 } from "simetra/model"
-import { isSignalObject, scopeKindSets, scopeSetCall } from "../access-units"
+import { isSignalObject, scopeKindSets, scopeSetSelect } from "../access-units"
 import { bodyRequires } from "../catalog-command/units"
 import { mainTableOf, qualified, type Contracts } from "../contracts"
 import { compareStrings } from "../diagnostics"
@@ -22,6 +22,7 @@ import {
   rowFreeGrants,
   type RightsCondition,
 } from "../rights/predicates"
+import { opensEveryRow } from "../rights/public-read"
 import { executeGrants } from "../sql/execute-grants"
 import type { SqlParser } from "../sql/parse"
 import type { PlpgsqlParser } from "../sql/plpgsql"
@@ -63,8 +64,13 @@ interface SignalFacts {
   objectId: string
   /** Вид скоупу; нескоуплений — `ZERO_UUID`, як у каналі. */
   kindId: string
-  /** Множина скоупів межі тенанта; нескоуплений — немає. */
+  /** Запит множини скоупів межі тенанта; нескоуплений — немає. */
   scopeSet?: string
+  /**
+   * `publicRead` відкриває всі рядки (`opensEveryRow`): умовний сигнал не
+   * відкриває — id і версії чернеток бачив би кожен, тож канал судить право
+   * `read`, як без `publicRead`.
+   */
   publicRead: boolean
   /** Безрядкова форма права `read`; без функцій прав чи дії — порожньо. */
   readGrants: RightsCondition[]
@@ -100,7 +106,7 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
   )
   const topicSignature = `${qualified(SIGNAL_FUNCTIONS.topicAllowed)}(text, boolean)`
   const payloadSignature = `${qualified(SIGNAL_FUNCTIONS.payloadAllowed)}(jsonb)`
-  // Відправка: форму не перевіряє (Р15) — її судить політика `INSERT`, тож
+  // Відправка: форму не перевіряє (П4-B §8.3) — її судить політика `INSERT`, тож
   // `EXECUTE` лише ролі команд (П4-B §14.3): інша роль дала б тій самій
   // політиці вставку від себе.
   const senders = [
@@ -118,7 +124,7 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
       unit(grant)
     ),
   ])
-  // Сигнали прав (Р8): `EXECUTE` нікому — їх кличе лише definer-тригер
+  // Сигнали прав (П4-B §8.2): `EXECUTE` нікому — їх кличе лише definer-тригер
   // сигналу прав від власника; грант дав би будь-якій ролі підробити сигнал.
   const rightsSenders = [
     {
@@ -137,13 +143,13 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
     ...senders,
     ...rightsSenders,
     topicUnit,
-    // Р10: `PUBLIC` дав би будь-якій ролі з `USAGE` на `simetra` оракул прав;
+    // П4-B §8.3: `PUBLIC` дав би будь-якій ролі з `USAGE` на `simetra` оракул прав;
     // `EXECUTE` — роль, що вставляє в outbox, і роль, що видає токени.
     ...executeGrants(topicSignature, ["user", "command"], provider).map(
       (grant) => unit(grant)
     ),
     payloadUnit,
-    // Р15: інакше правило форми стало б другим входом в оракул.
+    // П4-B §8.3: інакше правило форми стало б другим входом в оракул.
     ...executeGrants(payloadSignature, ["command"], provider).map((grant) =>
       unit(grant)
     ),
@@ -177,8 +183,8 @@ function signalFacts(input: SignalInput): SignalFacts[] {
           kindId: access.scope?.scopeKindId ?? ZERO_UUID,
           ...(access.scope === undefined
             ? {}
-            : { scopeSet: scopeSetCall(access.scope) }),
-          publicRead: access.publicRead.length > 0,
+            : { scopeSet: scopeSetSelect(access.scope) }),
+          publicRead: opensEveryRow(access),
           readGrants:
             rights !== undefined && readable
               ? rowFreeGrants(rights, "read", main)
@@ -198,11 +204,11 @@ function renderGrant(condition: RightsCondition): string {
     : renderCondition(condition)
 }
 
-/** Скоуп каналу в межі тенанта писаря чи читача (`scopeSetCall`). */
+/** Скоуп каналу в межі тенанта писаря чи читача (`scopeSetSelect`). */
 function inScope(fact: SignalFacts): string {
   return fact.scopeSet === undefined
     ? `v_scope = ${uuidLiteral(ZERO_UUID)}`
-    : `v_scope = ANY (ARRAY(SELECT ${fact.scopeSet}))`
+    : `v_scope = ANY (ARRAY(${fact.scopeSet}))`
 }
 
 /**
@@ -231,7 +237,7 @@ function subscribeCondition(fact: SignalFacts): string {
 /**
  * Підписка на канал прав скоупу (P4-B spec §8.3): глобальний — обидва нулі,
  * будь-який дійсний користувач; скоуп — лише вид скоупу моделі й скоуп у
- * межі тенанта виду (`scopeSetCall`). Змішані нулі й чужий вид — `false`:
+ * межі тенанта виду (`scopeSetSelect`). Змішані нулі й чужий вид — `false`:
  * нульовий вид має лише гілку обох нулів, а нульового скоупу множина не
  * містить. Гілки — з відступом 6, щоб не змішатися з гілками об'єктів.
  */
@@ -244,7 +250,7 @@ function rightsDecision(
     `      WHEN ${zero} THEN v_scope = ${zero}`,
     ...kinds.map(
       ([kindId, set]) =>
-        `      WHEN ${uuidLiteral(kindId)} THEN v_scope = ANY (ARRAY(SELECT ${set}))`
+        `      WHEN ${uuidLiteral(kindId)} THEN v_scope = ANY (ARRAY(${set}))`
     ),
     "      ELSE false",
     "    END, false);",
@@ -450,7 +456,7 @@ function invalidateFunction(): string {
   )
 }
 
-/** Відмова форми сигналу прав (Р8): `22023` — недійсне значення аргументу. */
+/** Відмова форми сигналу прав (П4-B §8.2): `22023` — недійсне значення аргументу. */
 function invalidArgument(message: string): string {
   return `    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = ${sqlLiteral(message)};`
 }
@@ -467,7 +473,7 @@ function rightsOutboxInsert(channel: string): string {
 }
 
 /**
- * `simetra.signal_rights(p_scope_kind, p_scope)` (П4-B §8.2, Р8): сигнал
+ * `simetra.signal_rights(p_scope_kind, p_scope)` (П4-B §8.2): сигнал
  * прав скоупу чи глобальний (обидва нулі). Кличе лише тригер від власника,
  * для якого outbox без `FORCE` політики не судить, тож форму перевіряє сама
  * функція — кожне правило окремо. Режим злиття сигналів прав не гасить.
@@ -500,7 +506,7 @@ function rightsFunction(): string {
 }
 
 /**
- * `simetra.signal_user_rights(p_user)` (П4-B §8.2, Р8): сигнал прав одного
+ * `simetra.signal_user_rights(p_user)` (П4-B §8.2): сигнал прав одного
  * користувача; форма — як у `signal_rights`, у самій функції.
  */
 function userRightsFunction(): string {

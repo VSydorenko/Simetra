@@ -6,11 +6,19 @@ import {
   type CompiledModel,
   type PromotionRecord,
 } from "simetra/compiler"
-import { PLATFORM_ROLES, PROVIDER_API_ROLES, quoteIdent } from "simetra/model"
+import {
+  PLATFORM_ROLES,
+  PLATFORM_VERSION,
+  PROVIDER_API_ROLES,
+  quoteIdent,
+  type RuntimeCatalog,
+} from "simetra/model"
 import {
   FINGERPRINT_SECTIONS,
   applyStateOf,
+  readApplyState,
   renderApplyState,
+  type ApplyTransaction,
   type EnginePlan,
   type Extracted,
   writeApplyStateStatements,
@@ -52,8 +60,15 @@ const usage = Object.values(PROVIDER_API_ROLES.supabase).map(
   (role) => `GRANT USAGE ON SCHEMA simetra TO ${quoteIdent(role)};`
 )
 
+// Хеш знімка читають лише власник і адмін; каталог рантайму — лише роль
+// команд (спека П4 §6.3)
 const snapshotHashGrants = executeGrants(
   "simetra.applied_snapshot_hash()",
+  [],
+  "supabase"
+)
+const runtimeCatalogGrants = executeGrants(
+  "simetra.applied_runtime_catalog()",
   ["command"],
   "supabase"
 )
@@ -70,7 +85,12 @@ const resetGrants = executeGrants(
   [],
   "supabase"
 )
-const stateGrants = [...snapshotHashGrants, ...epochGrants, ...resetGrants]
+const stateGrants = [
+  ...snapshotHashGrants,
+  ...runtimeCatalogGrants,
+  ...epochGrants,
+  ...resetGrants,
+]
 
 describe("renderApplyState", () => {
   it("creates the schema with marker and ledger", async () => {
@@ -146,6 +166,17 @@ describe("renderApplyState", () => {
     expect(ledger).toMatch(/^ {2}promotion jsonb,$/m)
   })
 
+  // Marker бази, застосованої до каталогу рантайму, колонки не має; рядок
+  // без каталогу — відмова старту, а не збій запису
+  it("gives the marker a nullable runtime catalog column", async () => {
+    const sql = renderApplyState(await withoutUsers())
+    const marker = sql.slice(
+      sql.indexOf("CREATE TABLE simetra.marker ("),
+      sql.indexOf("CREATE TABLE simetra.ledger (")
+    )
+    expect(marker).toMatch(/^ {2}runtime_catalog jsonb,$/m)
+  })
+
   it("gives the ledger a nullable rehearsal hash column", async () => {
     const sql = renderApplyState(await withoutUsers())
     const ledger = sql.slice(sql.indexOf("CREATE TABLE simetra.ledger ("))
@@ -183,6 +214,28 @@ describe("renderApplyState", () => {
         sql.indexOf("CREATE TABLE simetra.marker (")
       )
       expect(sql.indexOf(snapshotHashGrants[0]!)).toBeGreaterThan(
+        sql.indexOf(fn)
+      )
+    }
+  })
+
+  // `NULL` без рядка й `{"catalog": null}` без каталогу — різні причини
+  // відмови старту, тож тіло загортає колонку
+  it("reads the applied runtime catalog through a definer function", async () => {
+    for (const m of [await withoutUsers(), await withUsers()]) {
+      const sql = renderApplyState(m)
+      const fn = [
+        "CREATE OR REPLACE FUNCTION simetra.applied_runtime_catalog()",
+        "RETURNS jsonb",
+        "LANGUAGE sql STABLE SECURITY DEFINER",
+        "SET search_path = ''",
+        "AS $$SELECT jsonb_build_object('catalog', runtime_catalog) FROM simetra.marker$$;",
+      ].join("\n")
+      expect(sql).toContain(fn)
+      expect(sql.indexOf(fn)).toBeGreaterThan(
+        sql.indexOf("CREATE TABLE simetra.marker (")
+      )
+      expect(sql.indexOf(runtimeCatalogGrants[0]!)).toBeGreaterThan(
         sql.indexOf(fn)
       )
     }
@@ -353,6 +406,9 @@ describe("applyStateOf", () => {
         `acl:(${FN}).anon`,
         "grant:grant:function:simetra.applied_snapshot_hash():simetra_command:execute",
         "grant:revoke:function:simetra.applied_snapshot_hash():public:execute",
+        "function:simetra.applied_runtime_catalog()",
+        "acl:(function:simetra.applied_runtime_catalog()).simetra_command",
+        "grant:grant:function:simetra.applied_runtime_catalog():simetra_command:execute",
       ])
         expect(state.owns(id), id).toBe(true)
       expect(state.ownsPath(`units.${FN}`)).toBe(true)
@@ -426,6 +482,14 @@ describe("applyStateOf", () => {
   })
 })
 
+const RUNTIME_CATALOG: RuntimeCatalog = {
+  format: 1,
+  platformVersion: PLATFORM_VERSION,
+  snapshotHash: "t",
+  provider: "supabase",
+  objects: [],
+}
+
 describe("writeApplyStateStatements", () => {
   const fingerprint = (version: number): CatalogFingerprint => ({
     version,
@@ -441,6 +505,7 @@ describe("writeApplyStateStatements", () => {
         fromHash: null,
         toHash: "t",
         snapshot: {},
+        runtimeCatalog: RUNTIME_CATALOG,
         scope: { schemas: ["app"], provider: "supabase" },
         catalog: { tables: [], enumTypes: [], units: [] },
         engine: { name: "e", version: "1" },
@@ -467,6 +532,7 @@ describe("writeApplyStateStatements", () => {
       fromHash: null,
       toHash: "t",
       snapshot: {},
+      runtimeCatalog: RUNTIME_CATALOG,
       scope: { schemas: ["app"], provider: "supabase" },
       catalog: { tables: [], enumTypes: [], units: [] },
       engine: { name: "e", version: "1" },
@@ -485,6 +551,39 @@ describe("writeApplyStateStatements", () => {
     expect(columns).toContain(column)
     return ledger!.params[columns.indexOf(column)]
   }
+
+  // Повторне застосування переписує каталог: інакше marker лишив би
+  // каталог старої версії платформи (спека П4 §6.3)
+  it("writes the runtime catalog into the marker and replaces it on conflict", () => {
+    const [marker] = writeApplyStateStatements({
+      planHash: "p",
+      fromHash: null,
+      toHash: "t",
+      snapshot: {},
+      runtimeCatalog: RUNTIME_CATALOG,
+      scope: { schemas: ["app"], provider: "supabase" },
+      catalog: { tables: [], enumTypes: [], units: [] },
+      engine: { name: "e", version: "1" },
+      targetFingerprint: fingerprint(1),
+      resultFingerprint: fingerprint(1),
+      allow: [],
+      drift: null,
+      promotion: null,
+      rehearsalHash: null,
+      applyId: "00000000-0000-4000-8000-000000000000",
+    })
+    const columns = /\(([^)]*)\)/
+      .exec(marker!.sql)![1]!
+      .split(",")
+      .map((c) => c.trim())
+    const at = columns.indexOf("runtime_catalog")
+    expect(at).toBeGreaterThan(-1)
+    expect(marker!.params[at]).toBe(JSON.stringify(RUNTIME_CATALOG))
+    expect(marker!.sql).toContain(`$${at + 1}::jsonb`)
+    expect(marker!.sql).toMatch(
+      /^ {2}runtime_catalog = EXCLUDED\.runtime_catalog,$/m
+    )
+  })
 
   it("records the accepted drift in the ledger", () => {
     const drift: DriftReport = {
@@ -544,5 +643,50 @@ describe("writeApplyStateStatements", () => {
     expect(ledgerValue(null, "rehearsal_hash", promotion, "r".repeat(64))).toBe(
       "r".repeat(64)
     )
+  })
+})
+
+describe("readApplyState", () => {
+  /** Ціль з одним рядком marker; епохи версій немає. */
+  const withMarker = (row: Record<string, unknown>): ApplyTransaction => ({
+    query: async <R extends Record<string, unknown>>(sql: string) =>
+      (sql.includes("to_regclass")
+        ? [{ marker: true, ledger: true, epoch: false }]
+        : [{ row: JSON.stringify(row) }]) as unknown as R[],
+    extract: () => Promise.reject(new Error("not extracted")),
+  })
+
+  const ROW = {
+    format: 1,
+    snapshot_hash: "t",
+    snapshot: {},
+    scope: { schemas: ["app"], provider: "supabase" },
+    catalog: { tables: [], enumTypes: [], units: [] },
+    engine_name: "e",
+    engine_version: "1",
+    fingerprint: {},
+    fingerprint_version: 1,
+    platform_version: PLATFORM_VERSION,
+    plan_hash: "p",
+  }
+
+  // База, застосована до каталогу рантайму, — не пошкоджений стан;
+  // наступний план допише колонку й каталог
+  it("reads a marker without the runtime catalog column as no catalog", async () => {
+    expect(await readApplyState(withMarker(ROW))).toMatchObject({
+      status: "applied",
+      marker: { snapshotHash: "t", runtimeCatalog: null },
+    })
+  })
+
+  it("reads the recorded runtime catalog as it is", async () => {
+    expect(
+      await readApplyState(
+        withMarker({ ...ROW, runtime_catalog: RUNTIME_CATALOG })
+      )
+    ).toMatchObject({
+      status: "applied",
+      marker: { runtimeCatalog: RUNTIME_CATALOG },
+    })
   })
 })

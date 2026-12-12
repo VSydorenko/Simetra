@@ -202,10 +202,37 @@ export function kitchenSink(): Map<string, string> {
     name: "KitchenSink",
     title: text("KitchenSink"),
     defaultLocale: "en",
+    // Основна мова даних (Р-B2-6) — не мова інтерфейсу `defaultLocale`.
+    primaryDataLanguage: "uk",
     defaultSchema: "public",
     database: { provider: "supabase" },
     naming: { attributeCase: "camelCase" },
     timezone: "Europe/Kyiv",
+    selfSignUp: true,
+    invitations: { expiresInHours: 72 },
+    // Обидві форми обсягу прийнятого гранту: слово й вимір (посилання індексу).
+    selfSignUpAccepted: {
+      // Другий запис — умовна форма: у `Sale` вона не відкрита, тож він
+      // застарілий (`project.self-sign-up-stale`), але поле прочитане.
+      objects: [
+        { object: ref("Document", "Sale") },
+        { object: ref("Document", "Sale"), published: true },
+      ],
+      grants: [
+        {
+          role: ref("Role", "Visitor"),
+          object: ref("Catalog", "Users"),
+          actions: ["read"],
+          extent: "own",
+        },
+        {
+          role: ref("Role", "Visitor"),
+          object: ref("Document", "Sale"),
+          actions: ["read"],
+          extent: { dimension: "item" },
+        },
+      ],
+    },
     scopeKinds: [
       {
         id: id(),
@@ -324,19 +351,28 @@ export function kitchenSink(): Map<string, string> {
   const partner = {
     ...header("Catalog", "Partner", "partner"),
     rightsContainer: true,
+    // Умовна форма (спека публічної частини §5.1): поля `role` і `published`
+    // мусить читати компілятор, інакше ратчет полів червоний. Шапка без ТЧ;
+    // копії умови в ТЧ несе `Item`.
+    publicRead: { role: "anon", published: true },
   }
 
   const item = {
     ...header("Catalog", "Item", "item"),
     trackAuthor: true,
-    publicRead: "anon",
-    codeLength: 12,
-    codeType: "Number",
+    // Умовна форма з ТЧ: рядки `barcodes` несуть копії V шапки (Р-D1-9) поруч
+    // із копіями носіїв прав.
+    publicRead: { role: "anon", published: true },
+    numbering: {
+      numberLength: 12,
+      numberType: "Number",
+      autonumber: false,
+      unique: false,
+      numberPeriodicity: "None",
+    },
     descriptionLength: 200,
     hierarchyType: "FoldersAndItems",
     owners: [ref("Catalog", "Partner")],
-    autonumber: false,
-    codeUnique: false,
     mainPresentation: "Code",
     // Код числовий: поле пошуку без нормалізованої колонки; найменування — з нею.
     search: { fields: ["code", "description"], mode: "contains" },
@@ -411,10 +447,13 @@ export function kitchenSink(): Map<string, string> {
     ...header("Document", "Sale", "sale"),
     trackAuthor: true,
     publicRead: "authenticated",
-    numberLength: 9,
-    numberType: "Number",
-    autonumber: false,
-    numberPeriodicity: "Month",
+    numbering: {
+      numberLength: 9,
+      numberType: "Number",
+      autonumber: false,
+      numberPeriodicity: "Month",
+      unique: true,
+    },
     search: { fields: ["number"], mode: "startsWith" },
     customActions: customActions("post", "all", true),
     // Обидві форми носія: рядок і шлях через товар до його автора.
@@ -539,7 +578,6 @@ export function kitchenSink(): Map<string, string> {
     publicRead: "authenticated",
     registerType: "Balance",
     recorderTypes: [ref("Document", "Sale")],
-    balanceControl: { resources: ["qty"] },
     // Регістр накопичення пишуть лише рухи: кастомна дія без ефектів.
     customActions: customActions("read", [], false),
     // Регістр мапить доступ лише на свій вимір (спека прав §5.2): шлях — на об'єктах.
@@ -553,7 +591,9 @@ export function kitchenSink(): Map<string, string> {
         type: "Ref",
         ref: ref("Catalog", "Item"),
       },
-      ...registerFields("place"),
+      // Вимір регістра накопичення не буває `Json` (`register.dimension-json`):
+      // фільтр після побудови, тож лічильник id решти фікстури не зсувається.
+      ...registerFields("place").filter((field) => field.type !== "Json"),
     ],
     resources: [
       {
@@ -905,7 +945,7 @@ export function kitchenSink(): Map<string, string> {
     // скоуп-колонка (спека прав §4.2).
     scope: "user",
     scopeColumn: "userRoot",
-    // Носій скоупу — FK на ключ кореня виду (Р8).
+    // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
     foreignKeys: [
       {
         name: "crew_user_root_fk",
@@ -967,6 +1007,7 @@ export function kitchenSink(): Map<string, string> {
   })
   const viewers = {
     ...declaration(9940, "RightsSet", "Viewers"),
+    title: { en: "Viewers" },
     grants: [
       {
         grant: {
@@ -999,6 +1040,7 @@ export function kitchenSink(): Map<string, string> {
   }
   const admin = {
     ...declaration(9942, "Role", "Admin"),
+    title: { en: "Administrator" },
     assignedOn: "global",
     fullAccess: true,
     order: 0,
@@ -1078,6 +1120,38 @@ export function kitchenSink(): Map<string, string> {
     },
   }
 
+  // Довідник даних-мов (Р-B2-1): форма коду й скоуп задані роллю. Оголошено
+  // останнім, щоб лічильник id не зсунув id решти фікстури.
+  const languages = {
+    ...header("Catalog", "Languages", "languages"),
+    scope: "none",
+    role: "languages",
+    numbering: { numberLength: 12, autonumber: false },
+  }
+
+  // Спільний нумератор з усіма налаштуваннями й довідник, що його використовує:
+  // ратчет бачить споживача кожного поля виду. Оголошено останніми, щоб
+  // лічильник id не зсунув id решти фікстури.
+  const orders = {
+    ...schemaHint("Numerator"),
+    id: id(),
+    kind: "Numerator",
+    name: "Orders",
+    numberType: "Number",
+    numberLength: 12,
+    numberPeriodicity: "None",
+    unique: false,
+    autonumber: true,
+  }
+  const label = {
+    ...header("Catalog", "Label", "label"),
+    numerator: ref("Numerator", "Orders"),
+  }
+  const receipt = {
+    ...header("Document", "Receipt", "receipt"),
+    numerator: ref("Numerator", "Orders"),
+  }
+
   const entries: Record<string, unknown> = {
     "project.meta.json": project,
     "catalogs/Organization/Organization.meta.json": organization,
@@ -1086,6 +1160,10 @@ export function kitchenSink(): Map<string, string> {
     "catalogs/Attachment/Attachment.meta.json": attachment,
     "catalogs/Users/Users.meta.json": users,
     "catalogs/Member/Member.meta.json": member,
+    "catalogs/Languages/Languages.meta.json": languages,
+    "catalogs/Label/Label.meta.json": label,
+    "documents/Receipt/Receipt.meta.json": receipt,
+    "numerators/Orders/Orders.meta.json": orders,
     "documents/Sale/Sale.meta.json": sale,
     "enumerations/Color/Color.meta.json": color,
     "information-registers/Prices/Prices.meta.json": prices,

@@ -89,7 +89,7 @@ const heldEnv = () =>
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, model.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model))
         const me = await seedActor(owner)
         const other = await seedActor(owner)
         await withRuntimeLogin(
@@ -442,6 +442,7 @@ describe("server read of the second form over the engine target", () => {
       reason: "tabular-too-large",
       object: GAUGE,
       path: "lines",
+      pathKind: "attribute",
     }
     expect(
       await commandRefusal(

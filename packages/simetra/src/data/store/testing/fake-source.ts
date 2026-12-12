@@ -5,9 +5,11 @@ import {
   encodeRow,
   errorToWire,
   operationFromWire,
+  operationSchema,
   readPartFromWire,
   readQuerySchema,
   readResultToWire,
+  sectionLineFields,
   type CatalogEntry,
   type CatalogIndex,
   type CommandError,
@@ -15,6 +17,7 @@ import {
   type Filter,
   type KnownVersions,
   type MetadataRef,
+  type Operation,
   type ReadQueryValue,
   type ReadQuery,
   type ReadRows,
@@ -34,11 +37,17 @@ import type { ServerFunctionAdapter } from "../../adapter"
 import type {
   CoreSource,
   ReadOptions,
-  ReadOrigin,
   ServerPort,
   StoreSource,
 } from "../source"
-import { TEST_SITE } from "../sync/vocabulary"
+import { createGate, issueTestFlight, type Flight } from "../sync/flight"
+import {
+  TEST_SITE,
+  type ReadCause,
+  type ReadTarget,
+  type SiteCode,
+  type TestSite,
+} from "../sync/vocabulary"
 import type { Key, ObjectName, ServerRow, Values } from "../types"
 
 /**
@@ -66,6 +75,12 @@ export interface FakeSourceInit {
   readonly epoch?: string | null
   /** The catalog snapshot hash a `version` part answers; default `"fake-snapshot"`. */
   readonly snapshotHash?: string
+  /**
+   * Objects whose module has `beforeWrite` (ADR-0096): the server checks the
+   * version instead of the fields (`p_expected_values` is NULL) and refuses
+   * with `reason: "version"`. Default none.
+   */
+  readonly beforeWrite?: readonly FakeObject[]
 }
 
 /** One read part the fake server received, in the order of arrival. */
@@ -115,8 +130,23 @@ export interface FakeSource {
   /** The adapter the core reads through. */
   readonly adapter: ServerFunctionAdapter
   /**
-   * The server port of the core: `run` serves one `update` (a version other
-   * than `expectedVersion` is `command.conflict`, a kernel hash other than
+   * The server port of the core: `run` serves one `create`, `update` or
+   * `markDeletion` (the version check, then the `deletionMark` of the row
+   * set to the mark, even when it is the same). A
+   * `create` takes the client's id, and a scope kind root with
+   * `rootCreate` none: the server generates it (P4 spec §6.13); `creatorMember` is
+   * accepted, no membership row is modelled. An `update` with
+   * `expectedValues` is CAS by fields (ADR-0096): the version is not
+   * compared, a changed field that differs from the stored one is
+   * `command.conflict` `reason: "fields"`; for an object of
+   * {@link FakeSourceInit.beforeWrite} `expectedValues` is ignored and a
+   * version other than `expectedVersion` is `reason: "version"`. A section
+   * array replaces the section whole (a row outside it is gone; a kept row
+   * keeps a column its element does not carry) and raises
+   * the owner version; a line naming anything but its key and the
+   * section's `insert` attributes is `command.stale-client`, as T3 refuses it.
+   * Without `expectedValues` a version other than
+   * `expectedVersion` is `command.conflict` `version`, a kernel hash other than
    * the catalog's is `command.stale-client`) and answers in a microtask with
    * the row without lazy columns, its change and {@link epoch}; `read` is the
    * {@link adapter}'s own, so the `version` part answers {@link snapshotHash}
@@ -206,6 +236,13 @@ export interface FakeSource {
     section: string,
     lines: readonly Values[]
   ): number
+  /** The lines of a section at moment `at` (default: now); none — `[]`. */
+  linesOf(
+    object: FakeObject,
+    owner: Key,
+    section: string,
+    at?: number
+  ): readonly Values[]
   /** The row at moment `at` (default: now), visibility aside. */
   row(object: FakeObject, key: Key, at?: number): ServerRow | undefined
   /**
@@ -273,6 +310,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
   const collator = filterCollator()
   const tables = new Map<ObjectName, Map<Key, Revision<Values>[]>>()
   const lines = new Map<string, Revision<readonly Values[]>[]>()
+  const beforeWrite = new Set<ObjectName>()
   const oversized = new Set<string>()
   const pending: FakeRead[] = []
   const log: FakeReadLog[] = []
@@ -298,6 +336,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     return entry
   }
   const tableOf = (object: FakeObject) => tables.get(nameOf(entryOf(object)))!
+  for (const object of init.beforeWrite ?? []) {
+    beforeWrite.add(nameOf(entryOf(object)))
+  }
   const linesId = (object: ObjectName, owner: Key, section: string) =>
     `${object}\u0000${owner}\u0000${section}`
   // Межа видимості окремого об'єкта поверх загальної, теж ревізіями.
@@ -408,6 +449,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       throw new CommandFailure({
         code: "command.invalid",
         path: (issue?.path ?? []).map(String).join("."),
+        pathKind: "structural",
       })
     }
     const entry = entryOf(query.object)
@@ -531,34 +573,15 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     }
   }
 
-  /** Запис `update`, як його виконав би сервер: звірка версії, рядок і зміна. */
-  const runUpdate = (request: Parameters<ServerPort["run"]>[0]) => {
-    const decoded = operationFromWire(index, request.operation)
-    if (!decoded.ok) {
-      throw new CommandFailure(
-        "invalid" in decoded
-          ? decoded.invalid
-          : { code: "command.stale-client" }
-      )
-    }
-    const op = decoded.value
-    if (op.action !== "update") throw new Error("fake: only update is served")
-    const entry = entryOf(op.object)
-    if (request.kernels[entry.id] !== entry.kernelHash) {
-      throw new CommandFailure({ code: "command.stale-client" })
-    }
-    const { current } = liveRow(op.object, op.id)
-    const currentVersion = current[entry.versionName] as number
-    if (currentVersion !== op.expectedVersion) {
-      throw new CommandFailure({
-        code: "command.conflict",
-        reason: "version",
-        currentVersion,
-      })
-    }
-    const version = write(op.object, op.id, { ...current, ...op.values })
-    const values = valueAt(tableOf(op.object).get(op.id)!, version)!
-    // Рядок `run` — без лінивих колонок і без ТЧ, як після `fitRunResult`.
+  /** Відповідь запису: рядок без лінивих колонок і без ТЧ, як після `fitRunResult`. */
+  const answerOf = (
+    object: FakeObject,
+    id: Key,
+    version: number,
+    operation: "create" | "update" | "markDeletion"
+  ) => {
+    const entry = entryOf(object)
+    const values = valueAt(tableOf(object).get(id)!, version)!
     const lazy = new Set(
       entry.attributes.filter((a) => a.load === "lazy").map((a) => a.name)
     )
@@ -575,13 +598,134 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
             ? {}
             : { scopeKind: entry.scopeKindId }),
           ...(scope === null ? {} : { scope }),
-          id: op.id,
+          id,
           version,
-          operation: "update" as const,
+          operation,
         },
       ],
       epoch: fake.epoch,
     }
+  }
+
+  /**
+   * Запис `create`: id дає клієнт, а для кореня виду скоупу — сервер (спека
+   * П4 §6.13). `creatorMember` лише приймається (мапінг дроту пускає його
+   * тільки для запису з `creatorMembership`): членства фейк не моделює.
+   */
+  const runCreate = (op: Extract<Operation, { action: "create" }>) => {
+    const entry = entryOf(op.object)
+    const root = entry.rootCreate === true
+    if (root === (op.id !== undefined))
+      throw new CommandFailure({
+        code: "command.invalid",
+        path: "id",
+        pathKind: "attribute",
+      })
+    const id = op.id ?? crypto.randomUUID()
+    const history = tableOf(op.object).get(id)
+    if (history !== undefined && valueAt(history, clock) !== null)
+      throw new Error(`fake: row ${id} exists`)
+    const version = write(op.object, id, { ...op.values })
+    return answerOf(op.object, id, version, "create")
+  }
+
+  /** Запис, як його виконав би сервер: `create` чи `update` зі звіркою версії. */
+  const runWrite = (request: Parameters<ServerPort["run"]>[0]) => {
+    const decoded = operationFromWire(index, request.operation)
+    if (!decoded.ok) {
+      throw new CommandFailure(
+        "invalid" in decoded
+          ? decoded.invalid
+          : { code: "command.stale-client" }
+      )
+    }
+    const op = decoded.value
+    // Правила схеми операції (`expectedValues` рівно за полями `values`, без
+    // ТЧ і `deleteIds`) сервер перевіряє до бази; дріт їх не несе.
+    const schema = operationSchema.safeParse(op)
+    if (!schema.success) {
+      throw new CommandFailure({
+        code: "command.invalid",
+        path: schema.error.issues[0]!.path.join("."),
+        pathKind: "structural",
+      })
+    }
+    if (
+      op.action !== "update" &&
+      op.action !== "create" &&
+      op.action !== "markDeletion"
+    )
+      throw new Error("fake: only create, update and markDeletion are served")
+    const entry = entryOf(op.object)
+    if (request.kernels[entry.id] !== entry.kernelHash) {
+      throw new CommandFailure({ code: "command.stale-client" })
+    }
+    // Рядок ТЧ сервер звіряє з ключами вставки (ключ і реквізити з `insert`,
+    // `server/compatibility.ts`): інша колонка — застарілий клієнт.
+    for (const [name, rows] of Object.entries(
+      "tabularSections" in op ? (op.tabularSections ?? {}) : {}
+    )) {
+      const section = entry.tabularSections.find((t) => t.name === name)!
+      const allowed = new Set(sectionLineFields(section).map((f) => f.name))
+      if (rows.some((line) => Object.keys(line).some((f) => !allowed.has(f))))
+        throw new CommandFailure({ code: "command.stale-client" })
+    }
+    if (op.action === "create") return runCreate(op)
+    const { current } = liveRow(op.object, op.id)
+    const currentVersion = current[entry.versionName] as number
+    // ADR-0096: для `beforeWrite` T3 шле `p_expected_values = NULL` — звірка
+    // версії; інакше поля перевіряються замість версії.
+    const byFields =
+      op.action === "update" &&
+      op.expectedValues !== undefined &&
+      !beforeWrite.has(nameOf(entry))
+    if (!byFields && currentVersion !== op.expectedVersion) {
+      throw new CommandFailure({
+        code: "command.conflict",
+        reason: "version",
+        currentVersion,
+      })
+    }
+    if (byFields) {
+      const differs = Object.entries(op.expectedValues!).some(
+        ([name, base]) =>
+          JSON.stringify(current[name] ?? null) !== JSON.stringify(base ?? null)
+      )
+      if (differs) {
+        throw new CommandFailure({
+          code: "command.conflict",
+          reason: "fields",
+          currentVersion,
+        })
+      }
+    }
+    if (op.action === "markDeletion") {
+      const marked = write(op.object, op.id, {
+        ...current,
+        deletionMark: op.mark,
+      })
+      return answerOf(op.object, op.id, marked, "markDeletion")
+    }
+    const version = write(op.object, op.id, { ...current, ...op.values })
+    // Масив ТЧ — повна заміна: рядок поза масивом зникає (Рд27). Наявний
+    // рядок зберігає колонку, якої елемент не несе, як `UPDATE` ядра бази.
+    for (const [section, rows] of Object.entries(op.tabularSections ?? {})) {
+      const id = linesId(nameOf(entry), op.id, section)
+      const history = lines.get(id) ?? []
+      const keyName = entry.tabularSections.find(
+        (t) => t.name === section
+      )!.keyName
+      const before = (history.length > 0 ? valueAt(history, clock) : null) ?? []
+      history.push({
+        at: version,
+        value: rows.map((line) => ({
+          ...before.find((old) => old[keyName] === line[keyName]),
+          ...(line as Values),
+        })),
+      })
+      lines.set(id, history)
+    }
+    return answerOf(op.object, op.id, version, "update")
   }
 
   const rightsReads: (string | undefined)[] = []
@@ -749,6 +893,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       scopeSets: [],
       rights: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     },
     rightsVersion: "0".repeat(64),
@@ -771,7 +916,7 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     server: {
       // Запис і відповідь — мікрозадачею: викликач, як і з транспортом,
       // не бачить результату синхронно.
-      run: (request) => Promise.resolve().then(() => runUpdate(request)),
+      run: (request) => Promise.resolve().then(() => runWrite(request)),
       read: adapter.read,
     },
     get requests() {
@@ -851,6 +996,12 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       lines.set(id, history)
       return version
     },
+    linesOf(object, owner, section, at = clock) {
+      const history = lines.get(
+        linesId(nameOf(entryOf(object)), owner, section)
+      )
+      return (history === undefined ? null : valueAt(history, at)) ?? []
+    },
     row(object, key, at = clock) {
       const entry = entryOf(object)
       const history = tableOf(object).get(key)
@@ -888,15 +1039,20 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
   return fake
 }
 
+/** Шлюз прямих викликів у тестах: польоти не з ядра сесії, сесія не закривається. */
+const testGate = createGate({ token: () => ({ valid: true }) })
+
 /**
- * Службове походження прямих викликів у тестах: код `TEST_SITE` поза
- * інвентарем Додатка Б, тож збирач О1 не сплутає його з читанням ядра.
+ * Політ прямого виклику джерела в тесті: код `TEST_SITE` поза інвентарем
+ * Додатка Б, тож збирач О1 не сплутає його з читанням ядра.
  */
-export const TEST_ORIGIN: ReadOrigin = {
-  reason: "user",
-  target: { kind: "keys", object: "test" },
-  site: TEST_SITE,
-}
+export const testFlight = (
+  cause: ReadCause = { reason: "user" },
+  target: ReadTarget = { kind: "keys", object: "test" },
+  site: SiteCode | TestSite = TEST_SITE
+): Flight => issueTestFlight(cause, target, site)
+
+export const TEST_FLIGHT: Flight = testFlight()
 
 /**
  * A {@link CoreSource} as the store modules see it: `read` carries the sleep
@@ -910,8 +1066,9 @@ export function withSleep(
 ): StoreSource {
   return {
     close: () => source.close(),
-    refuse: source.refuse?.bind(source),
     run: (operation) => source.run(operation),
+    admit: testGate.admit,
+    settledPastBound: testGate.settledPastBound,
     read: (parts) => source.read(parts, { sleep }),
     // Пряме джерело тесту: оренд запису немає кому обліковувати.
     lease: () => ({ issue() {}, release() {} }),

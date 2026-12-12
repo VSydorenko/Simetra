@@ -14,6 +14,8 @@ import type { Node } from "libpg-query"
 import { derivedFunctions } from "../contracts"
 import { diagnostic, toPointer, type Diagnostic } from "../diagnostics"
 import { movementWrapperName } from "../movement-functions"
+import { invitationKinds } from "../rights/invitations"
+import { subscriptionStatements } from "../subscription-units"
 import { CURRENT_USER_FUNCTION } from "../platform/names"
 import { closedShellProblem } from "../sql/closed-forms"
 import {
@@ -38,6 +40,7 @@ import {
 import {
   blockHeadKey,
   checkDomainChecks,
+  checkAgentReach,
   checkHeads,
   headFunctionIdentities,
   headScope,
@@ -54,6 +57,7 @@ import {
   checkPolicyFunctionHeads,
   type PolicyFunctions,
 } from "../sql/policy-functions"
+import { unitCalls, unitRelations } from "../sql/dependencies"
 import { type VerbatimUnit } from "../sql/units"
 import { objectKey, type ParsedObject } from "./files"
 import { registerTargetError, type ResolvedReference } from "./identity"
@@ -98,7 +102,15 @@ export function checkLinks(
   ])
   const shells = [
     ...checkMovementSources(objects, references),
-    ...checkMovementQueries(objects, parse, skip),
+    ...checkMovementQueries(
+      objects,
+      references,
+      project,
+      physical,
+      units,
+      parse,
+      skip
+    ),
     ...checkSetFunctions(objects, project, units, plpgsql, skip),
     ...checkSubscriptionHandlers(
       objects,
@@ -133,6 +145,9 @@ export function checkLinks(
     ),
     ...checkPolicyCurrentUser(units),
     ...checkHeads(objects, project, units, scope, skip),
+    // Замикання обходу від ядер команд (#725): прямий виклик дослівної
+    // функції множини там — помилка без винятку боргу.
+    ...checkAgentReach(objects, references, physical, scope),
     // Функція політики — корінь голови (спека декларацій функцій §5.8): її
     // оболонку налаштувань і тіло судить той самий суддя голів.
     ...checkPolicyFunctionHeads(policies.functions, scope),
@@ -160,11 +175,9 @@ export function checkLinks(
     ...checkDeclaredCallers(declared, units),
     ...checkDefaultPrivilegesExecute(units, project.database.provider),
     ...checkRootCreatorSubscriptions(objects, references, project),
+    ...checkInvitationSubscriptions(objects, references, project),
   ]
 }
-
-/** Події, тригер яких завжди має `INSERT` (`compiler/subscription-units.ts`). */
-const WRITE_EVENTS: ReadonlySet<string> = new Set(["beforeWrite", "onWrite"])
 
 /**
  * Підписка запису на довідник членства чи «Призначення ролей» виду з творцем
@@ -201,9 +214,69 @@ function checkRootCreatorSubscriptions(
       targets.set(object.id, { name: object.name, scopeKind: kind.name })
     }
   }
+  return subscriptionTargetDiagnostics(
+    objects,
+    references,
+    targets,
+    "INSERT",
+    "rights.root-creator-subscription"
+  )
+}
+
+/**
+ * Підписка запису на довідник членства виду з запрошеннями (спека запрошень
+ * §8): прийняття оновлює рядок учасника від імені власника, тож SQL-обробник
+ * ішов би повз команду. `whenChanged` не звільняє: умова судить рядок після
+ * тригерів `BEFORE`, і правило не вгадує, які колонки зміняться.
+ */
+function checkInvitationSubscriptions(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: Project
+): Diagnostic[] {
+  const kindNames = new Map(project.scopeKinds.map((k) => [k.id, k.name]))
+  const targets = new Map(
+    invitationKinds(objects, references, project).flatMap(
+      ({ scopeKindId, membership }) => {
+        const object = objects.find((o) => o.id === membership)
+        const scopeKind = kindNames.get(scopeKindId)
+        return object === undefined || scopeKind === undefined
+          ? []
+          : [[membership, { name: object.name, scopeKind }] as const]
+      }
+    )
+  )
+  // Прийняття — `UPDATE`, а не вставка, як у творця кореня.
+  return subscriptionTargetDiagnostics(
+    objects,
+    references,
+    targets,
+    "UPDATE",
+    "rights.invitation-subscription"
+  )
+}
+
+/**
+ * Діагностика на кожне джерело підписки, чий тригер спрацьовує на `statement`
+ * на об'єкті з `targets` (id → ім'я джерела й вид скоупу): одне правило для
+ * таблиць, які платформа пише від імені власника.
+ */
+function subscriptionTargetDiagnostics(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  targets: ReadonlyMap<string, { name: string; scopeKind: string }>,
+  statement: "INSERT" | "UPDATE",
+  code: "rights.root-creator-subscription" | "rights.invitation-subscription"
+): Diagnostic[] {
+  if (targets.size === 0) return []
   return objects.flatMap((object) => {
     const spec = KIND_REGISTRY[object.kind].subscription?.(object.data)
-    if (spec === undefined || !WRITE_EVENTS.has(spec.event)) return []
+    if (
+      spec === undefined ||
+      !subscriptionStatements(spec.event).includes(statement)
+    ) {
+      return []
+    }
     return spec.sources.flatMap((source) => {
       const id = references.find(
         (r) =>
@@ -215,12 +288,10 @@ function checkRootCreatorSubscriptions(
       return target === undefined
         ? []
         : [
-            diagnostic(
-              "rights.root-creator-subscription",
-              object.file,
-              source.pointer,
-              { source: target.name, scopeKind: target.scopeKind }
-            ),
+            diagnostic(code, object.file, source.pointer, {
+              source: target.name,
+              scopeKind: target.scopeKind,
+            }),
           ]
     })
   })
@@ -364,10 +435,17 @@ function hasBareCurrentUser(value: unknown, wrapped: Set<unknown>): boolean {
  */
 function checkMovementQueries(
   objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: Project,
+  physical: PhysicalSnapshot,
+  units: readonly VerbatimUnit[],
   parse: SqlParser,
   skip: Set<string>
 ): Diagnostic[] {
   const found: Diagnostic[] = []
+  const registers = lazy(() =>
+    accumulationRegisterNames(objects, references, project, physical)
+  )
   for (const object of objects) {
     for (const block of object.movementBlocks ?? []) {
       const parsed = parse(block.sql)
@@ -398,16 +476,157 @@ function checkMovementQueries(
                 }),
           })
         )
-      } else if ((stmt.sortClause ?? []).length === 0) {
-        found.push(
-          diagnostic("posting.query-order-missing", block.file, "", {
-            line: block.line,
-          })
+      } else {
+        if ((stmt.sortClause ?? []).length === 0) {
+          found.push(
+            diagnostic("posting.query-order-missing", block.file, "", {
+              line: block.line,
+            })
+          )
+        }
+        const read = registerRead(
+          parsed.ok ? parsed.statements[0]!.stmt : undefined,
+          registers(),
+          units,
+          parse
         )
+        if (read !== undefined) {
+          found.push(
+            diagnostic("posting.movements-reads-register", block.file, "", {
+              line: block.line,
+              relation: read.name,
+              register: read.register,
+            })
+          )
+        }
       }
     }
   }
   return found
+}
+
+function lazy<T>(make: () => T): () => T {
+  let value: T | undefined
+  return () => (value ??= make())
+}
+
+/** Згенеровані імена регістрів накопичення: `схема.ім'я` → ім'я регістра. */
+interface RegisterNames {
+  relations: ReadonlyMap<string, string>
+  functions: ReadonlyMap<string, string>
+}
+
+/**
+ * Таблиці (рухів, підсумків, оборотів за місяць) і згенеровані функції
+ * (віртуальні таблиці, перерахунок, код ключа) регістрів накопичення.
+ * Регістр накопичення — за фактом реєстру видів (`additiveResources`), не за
+ * іменем виду; регістр відомостей запит рухів читати може.
+ */
+function accumulationRegisterNames(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: Project,
+  physical: PhysicalSnapshot
+): RegisterNames {
+  const registers = objects.filter(
+    (o) => KIND_REGISTRY[o.kind].registerKeys?.(o.data).additiveResources
+  )
+  const relations = new Map<string, string>()
+  const functions = new Map<string, string>()
+  for (const register of registers) {
+    for (const table of physical.tables) {
+      if (
+        isObjectOrigin(table.origin) &&
+        table.origin.objectId === register.id
+      ) {
+        relations.set(`${table.schema}.${table.name}`, register.name)
+      }
+    }
+  }
+  const byFile = new Map(registers.map((r) => [r.file, r.name]))
+  for (const fn of derivedFunctions(
+    objects,
+    references,
+    physical,
+    movementWrapperName,
+    project.scopeKinds,
+    project.naming.attributeCase
+  )) {
+    const register = byFile.get(fn.file)
+    if (register !== undefined)
+      functions.set(`${fn.schema}.${fn.name}`, register)
+  }
+  return { relations, functions }
+}
+
+/**
+ * Перше читання регістра накопичення запитом рухів: прямо або транзитивно
+ * через подання й SQL-функції моделі. Запит не читає регістрів, бо його
+ * виконують один раз до замків ключів: інакше множина ключів залежала б від
+ * незамкнених залишків (Р-К3-3). Функції поза моделлю й динамічний SQL
+ * не простежуються — відоме обмеження.
+ */
+function registerRead(
+  tree: unknown,
+  names: RegisterNames,
+  units: readonly VerbatimUnit[],
+  parse: SqlParser
+): { name: string; register: string } | undefined {
+  const reachable = units.filter(
+    (u) =>
+      u.class === "view" ||
+      u.class === "materializedView" ||
+      u.class === "function"
+  )
+  const visited = new Set<string>()
+  const find = (
+    set: ReadonlyMap<string, string>,
+    ref: { schema?: string; name: string }
+  ) =>
+    ref.schema !== undefined
+      ? set.has(`${ref.schema}.${ref.name}`)
+        ? {
+            name: `${ref.schema}.${ref.name}`,
+            register: set.get(`${ref.schema}.${ref.name}`)!,
+          }
+        : undefined
+      : // Некваліфіковане ім'я Postgres резолвить за `search_path`, якого
+        // компілятор не знає: fail-closed за голим іменем.
+        [...set].flatMap(([qualified, register]) =>
+          qualified.split(".").at(-1) === ref.name
+            ? [{ name: qualified, register }]
+            : []
+        )[0]
+  const walk = (
+    node: unknown
+  ): { name: string; register: string } | undefined => {
+    for (const ref of unitRelations({ tree: node }, parse)) {
+      const hit = find(names.relations, ref)
+      if (hit !== undefined) return hit
+    }
+    for (const ref of unitCalls({ tree: node }, parse)) {
+      const hit = find(names.functions, ref)
+      if (hit !== undefined) return hit
+    }
+    const next = [
+      ...unitRelations({ tree: node }, parse),
+      ...unitCalls({ tree: node }, parse),
+    ].flatMap((ref) =>
+      reachable.filter(
+        (u) =>
+          u.name === ref.name &&
+          (ref.schema === undefined || u.schema === ref.schema)
+      )
+    )
+    for (const unit of next) {
+      if (visited.has(unit.identity)) continue
+      visited.add(unit.identity)
+      const hit = walk(unit.tree)
+      if (hit !== undefined) return hit
+    }
+    return undefined
+  }
+  return tree === undefined ? undefined : walk(tree)
 }
 
 /** 0-базний рядок усередині тексту за індексом UTF-16. */
@@ -640,8 +859,21 @@ function beforeWriteMechanics(
         objectKey(source.ref.kind, source.ref.name)
     )
     if (target === undefined) continue
-    for (const def of KIND_REGISTRY[target.kind].standardColumns(target.data)) {
-      if (standard.has(standardLogicalName(def, style))) {
+    const kind = KIND_REGISTRY[target.kind]
+    // Колонки факту ролі «мови» (Р-B2-12): BEFORE-тригери йдуть за іменем, тож
+    // обробник після тригера стану обійшов би матрицю переходів.
+    const fixed = kind.languagesCatalog?.(target.data)
+      ? new Set([
+          ...(kind.fixedColumns?.(target.data)?.insert ?? []),
+          ...(kind.fixedColumns?.(target.data)?.update ?? []),
+          kind.languageState?.(target.data)?.stateColumn,
+        ])
+      : undefined
+    for (const def of kind.standardColumns(target.data, undefined)) {
+      if (
+        standard.has(standardLogicalName(def, style)) ||
+        fixed?.has(def.logicalName)
+      ) {
         names.add(def.physicalName.toLowerCase())
       }
     }

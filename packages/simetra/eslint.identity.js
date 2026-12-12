@@ -2,12 +2,15 @@ import { STANDARD_COLUMN_SELECTORS } from "./eslint.standard-columns.js"
 
 /**
  * Ідентичність SQL-одиниці (`<клас>:<ключ>`) складає лише
- * `src/compiler/sql/identity.ts` (#297, Р4): склеєна вручну частина імені без
+ * `src/compiler/sql/identity.ts` (спека П2 §3): склеєна вручну частина імені без
  * `quoteIdent` знову зробила б ідентичність неін'єктивною. Перелік класів —
  * `SQL_UNIT_CLASSES` у T0 плюс `table` і `enumType` (`IdentityClass`); конфіг
  * не імпортує TS, тож тримає його сам, а тест `identity-lint.test.ts` звіряє
  * його з реєстром. Ідентифікатор двигуна (`StableId` pg-delta) — інша мова:
  * там коментар-виняток `eslint-disable-next-line` з причиною.
+ * Селектори бачать лише літеральний префікс класу; префікс зі змінної
+ * (`${cls}:…`) правило не ловить, тож таке складання поза `identity.ts`
+ * тримає рев'ю.
  */
 export const IDENTITY_CLASSES = [
   "function",
@@ -36,7 +39,7 @@ export const IDENTITY_CLASSES = [
 // повідомлення не ключ.
 const PREFIX = `/^(?:${IDENTITY_CLASSES.join("|")}):(?:\\S|$)/`
 const MESSAGE =
-  "Assemble a unit identity only through compiler/sql/identity.ts (unitIdentity, keyIdentity, qualifiedName); an engine StableId needs an eslint-disable comment with the reason (#297, R4)."
+  "Assemble a unit identity only through compiler/sql/identity.ts (unitIdentity, keyIdentity, qualifiedName); an engine StableId needs an eslint-disable comment with the reason (spec P2 §3)."
 
 // Селектори окремо від блоку: опції `no-restricted-syntax` flat config
 // замінює цілком, тож зона T5 (`eslint.tier-zones.js`) бере їх у свої опції.

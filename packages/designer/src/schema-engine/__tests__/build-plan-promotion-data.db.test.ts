@@ -138,7 +138,7 @@ describe.concurrent("buildPlan", () => {
             kind: "Catalog",
             name: "Item",
             data: {
-              codeLength: 0,
+              numbering: false,
               descriptionLength: 0,
               ...(o.attributes === undefined
                 ? {}

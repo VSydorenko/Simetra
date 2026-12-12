@@ -42,7 +42,7 @@ export const BEGIN = {
   text: "BEGIN ISOLATION LEVEL READ COMMITTED",
   params: [],
 }
-/** Вираз оператора claims, що закріплює одне налаштування T0 (Р17). */
+/** Вираз оператора claims, що закріплює одне налаштування T0 (спека П4 §6.5 крок 2). */
 export const pinnedSetting = ({
   name,
   value,
@@ -50,7 +50,7 @@ export const pinnedSetting = ({
   name: string
   value: string
 }) => `pg_catalog.set_config('${name}', '${value.replaceAll("'", "''")}', true)`
-// Закріплені налаштування — з переліку T0 у його порядку (Р17).
+// Закріплені налаштування — з переліку T0 у його порядку (спека П4 §6.5 крок 2).
 export const CLAIMS = {
   text:
     "SELECT pg_catalog.set_config('request.jwt.claims', $1, true), " +
@@ -74,7 +74,7 @@ export const commandClaims = (
 ) => ({
   text:
     CLAIMS.text +
-    // Скидання режиму злиття сигналів (Р14 плану B2): той самий оператор.
+    // Скидання режиму злиття сигналів: той самий оператор.
     ", pg_catalog.set_config('simetra.signal_mode', '', true)" +
     ", pg_catalog.set_config('statement_timeout', $2, true)" +
     ", pg_catalog.set_config('lock_timeout', $3, true)" +
@@ -130,9 +130,16 @@ export const OPEN: Call[] = [
   CURRENT_USER,
 ]
 
-export const context = (action: string, object: string, root: string) => ({
-  text: "SELECT pg_catalog.set_config('simetra.command', $1, true)",
-  params: [JSON.stringify({ action, object, root })],
+export const context = (
+  action: string,
+  object: string,
+  root: string,
+  prefix = ""
+) => ({
+  text:
+    "SELECT pg_catalog.set_config('simetra.command', $1, true), " +
+    "pg_catalog.set_config('simetra.number_prefix', $2, true)",
+  params: [JSON.stringify({ action, object, root }), prefix],
 })
 export const call = (fn: string, args: string, params: (string | null)[]) => ({
   text: `SELECT "public"."${fn}"(${args}) AS r`,
@@ -163,11 +170,22 @@ export const LOGIN_FACTS_NONE = {
   service: "f",
 }
 
-/** Відповіді бази за замовчуванням; `override` — лише те, про що кейс. */
-export function answer(text: string): Answer {
+/**
+ * Відповідь `simetra.applied_runtime_catalog()` бази, застосованої з
+ * `applied`: порт віддає `jsonb` текстом.
+ */
+export const appliedCatalogAnswer = (applied: RuntimeCatalog): Answer => ({
+  rows: [{ applied: JSON.stringify({ catalog: applied }) }],
+})
+
+/**
+ * Відповіді бази за замовчуванням; `override` — лише те, про що кейс.
+ * `applied` — застосований каталог: за замовчуванням каталог фікстури.
+ */
+export function answer(text: string, applied = catalog): Answer {
   if (text.includes("current_user_id")) return { rows: [{ user_id: USER }] }
-  if (text.includes("applied_snapshot_hash"))
-    return { rows: [{ hash: "hash-1" }] }
+  if (text.includes("applied_runtime_catalog"))
+    return appliedCatalogAnswer(applied)
   // Факти ролі входу — раніше за членство: той самий `pg_has_role` у тексті.
   if (text.includes("AS provider_login")) return { rows: [LOGIN_FACTS_NONE] }
   if (text.includes("pg_has_role")) return { rows: [{ member: "t" }] }
@@ -293,6 +311,8 @@ export const checkedRuntime = (
   reconcileFiles: (store, options) => runtime.reconcileFiles(store, options),
   bindFileStore: (store) => runtime.bindFileStore(store),
   rebindFileStore: (store) => runtime.rebindFileStore(store),
+  acceptInvitation: (...args) => runtime.acceptInvitation(...args),
+  workspaces: (...args) => runtime.workspaces(...args),
 })
 
 export async function setup(
@@ -302,7 +322,10 @@ export async function setup(
 ) {
   let connects = 0
   const db = fakeDatabase({
-    query: (text, params) => override(text, params) ?? answer(text),
+    // База застосована з каталогом, з яким кейс створює рантайм.
+    query: (text, params) =>
+      override(text, params) ??
+      answer(text, (options.catalog as RuntimeCatalog | undefined) ?? catalog),
     // Перше з'єднання — створення рантайму.
     connect: () =>
       connectError !== undefined && connects++ > 0

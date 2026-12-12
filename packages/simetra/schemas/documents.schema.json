@@ -70,38 +70,79 @@
       "type": "string",
       "minLength": 1
     },
-    "numberLength": {
-      "default": 11,
-      "description": "Length of the document number.",
-      "type": "integer",
-      "exclusiveMinimum": 0,
-      "maximum": 9007199254740991
+    "numerator": {
+      "description": "Shared numerator of the number; excludes numbering.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "Catalog",
+            "Document",
+            "Enumeration",
+            "InformationRegister",
+            "AccumulationRegister",
+            "Constant",
+            "CustomTable",
+            "PgEnum",
+            "EventSubscription",
+            "RightsSet",
+            "Role",
+            "Numerator"
+          ],
+          "description": "Kind of the referenced metadata object."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z0-9]*$",
+          "description": "Logical name of the referenced object."
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "additionalProperties": false
     },
-    "numberType": {
-      "default": "String",
-      "description": "Value type of the document number.",
-      "type": "string",
-      "enum": [
-        "String",
-        "Number"
-      ]
-    },
-    "autonumber": {
-      "default": true,
-      "description": "Whether the number is generated automatically.",
-      "type": "boolean"
-    },
-    "numberPeriodicity": {
-      "default": "Year",
-      "description": "Period after which automatic numbering restarts.",
-      "type": "string",
-      "enum": [
-        "None",
-        "Year",
-        "Quarter",
-        "Month",
-        "Day"
-      ]
+    "numbering": {
+      "type": "object",
+      "properties": {
+        "numberType": {
+          "type": "string",
+          "enum": [
+            "String",
+            "Number"
+          ],
+          "description": "Value type of the number."
+        },
+        "numberLength": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Length of the string or digits; at most 18 for Number."
+        },
+        "numberPeriodicity": {
+          "type": "string",
+          "enum": [
+            "None",
+            "Year",
+            "Quarter",
+            "Month",
+            "Day"
+          ],
+          "description": "Period after which numbering restarts."
+        },
+        "unique": {
+          "type": "boolean",
+          "description": "Whether the number is unique in the numerator."
+        },
+        "autonumber": {
+          "type": "boolean",
+          "description": "Whether an empty number is assigned automatically."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Own numerator settings; absent values take the kind defaults."
     },
     "posting": {
       "description": "Posting declaration of the document.",
@@ -130,7 +171,8 @@
                       "PgEnum",
                       "EventSubscription",
                       "RightsSet",
-                      "Role"
+                      "Role",
+                      "Numerator"
                     ],
                     "description": "Kind of the referenced metadata object."
                   },
@@ -230,7 +272,8 @@
               "PgEnum",
               "EventSubscription",
               "RightsSet",
-              "Role"
+              "Role",
+              "Numerator"
             ],
             "description": "Kind of the referenced metadata object."
           },
@@ -254,11 +297,36 @@
       "type": "boolean"
     },
     "publicRead": {
-      "description": "API role that may read every row of the object: authenticated users or anonymous visitors. Absent means no public read.",
-      "type": "string",
-      "enum": [
-        "authenticated",
-        "anon"
+      "description": "API role that may read the object: authenticated users or anonymous visitors. A string opens every row; an object { role, published: true } opens only rows marked published. Absent means no public read.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "authenticated",
+            "anon"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "enum": [
+                "authenticated",
+                "anon"
+              ]
+            },
+            "published": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "role",
+            "published"
+          ],
+          "additionalProperties": false
+        }
       ]
     },
     "customActions": {
@@ -422,32 +490,9 @@
       }
     },
     "containerBinding": {
-      "description": "Attribute (or a two-step path of attributes) that binds a row to its rights container: the catalog flagged rightsContainer.",
-      "anyOf": [
-        {
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-          "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
-        },
-        {
-          "type": "array",
-          "prefixItems": [
-            {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
-            },
-            {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
-              "description": "Logical element name (attribute, section, column). The casing style is checked against the project naming setting."
-            }
-          ],
-          "items": false,
-          "minItems": 2,
-          "maxItems": 2
-        }
-      ]
+      "description": "Attribute that binds a row to its rights container (the catalog flagged rightsContainer) or to an object that is itself bound: a chain of bindings.",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
     },
     "standardAttributeOverrides": {
       "default": {},
@@ -561,6 +606,7 @@
               "DateTime",
               "Bytes",
               "Json",
+              "RichText",
               "Ref"
             ],
             "description": "Logical value type."
@@ -600,7 +646,8 @@
                   "PgEnum",
                   "EventSubscription",
                   "RightsSet",
-                  "Role"
+                  "Role",
+                  "Numerator"
                 ],
                 "description": "Kind of the referenced metadata object."
               },
@@ -636,7 +683,8 @@
                     "PgEnum",
                     "EventSubscription",
                     "RightsSet",
-                    "Role"
+                    "Role",
+                    "Numerator"
                   ],
                   "description": "Kind of the referenced metadata object."
                 },
@@ -784,7 +832,7 @@
             "const": true
           },
           "load": {
-            "description": "Whether list reads omit the attribute (\"lazy\"; a card read returns it); default lazy for Bytes of the header, eager otherwise. Not allowed on a polymorphic Ref, a tabular section attribute, a register attribute or a rights carrier.",
+            "description": "Whether list reads omit the attribute (\"lazy\"; a card read returns it); default lazy for Bytes and RichText of the header, eager otherwise. Not allowed on a polymorphic Ref, a tabular section attribute, a register attribute or a rights carrier.",
             "type": "string",
             "enum": [
               "eager",
@@ -792,7 +840,7 @@
             ]
           },
           "maxBytes": {
-            "description": "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, Bytes or an array only (the whole array counts). Default 1 MiB for Json and Bytes, 64 KiB for Text and arrays. Not allowed on a register attribute.",
+            "description": "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, RichText, Bytes or an array only (the whole array counts). Default 1 MiB for Json, RichText and Bytes, 64 KiB for Text and arrays. Not allowed on a register attribute.",
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
@@ -955,6 +1003,7 @@
                     "DateTime",
                     "Bytes",
                     "Json",
+                    "RichText",
                     "Ref"
                   ],
                   "description": "Logical value type."
@@ -994,7 +1043,8 @@
                         "PgEnum",
                         "EventSubscription",
                         "RightsSet",
-                        "Role"
+                        "Role",
+                        "Numerator"
                       ],
                       "description": "Kind of the referenced metadata object."
                     },
@@ -1030,7 +1080,8 @@
                           "PgEnum",
                           "EventSubscription",
                           "RightsSet",
-                          "Role"
+                          "Role",
+                          "Numerator"
                         ],
                         "description": "Kind of the referenced metadata object."
                       },
@@ -1178,7 +1229,7 @@
                   "const": true
                 },
                 "load": {
-                  "description": "Whether list reads omit the attribute (\"lazy\"; a card read returns it); default lazy for Bytes of the header, eager otherwise. Not allowed on a polymorphic Ref, a tabular section attribute, a register attribute or a rights carrier.",
+                  "description": "Whether list reads omit the attribute (\"lazy\"; a card read returns it); default lazy for Bytes and RichText of the header, eager otherwise. Not allowed on a polymorphic Ref, a tabular section attribute, a register attribute or a rights carrier.",
                   "type": "string",
                   "enum": [
                     "eager",
@@ -1186,7 +1237,7 @@
                   ]
                 },
                 "maxBytes": {
-                  "description": "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, Bytes or an array only (the whole array counts). Default 1 MiB for Json and Bytes, 64 KiB for Text and arrays. Not allowed on a register attribute.",
+                  "description": "Most UTF-8 bytes of the JSON wire value a command may write; Text, Json, RichText, Bytes or an array only (the whole array counts). Default 1 MiB for Json, RichText and Bytes, 64 KiB for Text and arrays. Not allowed on a register attribute.",
                   "type": "integer",
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991

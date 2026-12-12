@@ -46,18 +46,22 @@ export interface ObjectOrigin {
     | "rightsTxScopeSets"
     | "rightsTxPending"
     | "rightsTxRootMarker"
+    | "invitations"
+    | "invitationJournal"
+    | "serviceUsers"
 }
 
 /**
  * Таблиця платформи без об'єкта-власника (спека профілю `postgres` §5.1):
- * outbox сигналів (є в кожному проєкті) і таблиці сховища файлів (обліку,
- * межі, запису вкладення — лише коли є об'єкт зі `storage`).
+ * outbox сигналів і таблиці нумерації (лічильник, реєстр номерів) — є в кожному
+ * проєкті — та таблиці сховища файлів (обліку, межі, запису вкладення — лише
+ * коли є об'єкт зі `storage`).
  * `objectId` у неї немає
  * зовсім, а не порожній — читач розрізняє форми явно, і порожній id не
  * збігається мовчки з чужим пошуком.
  */
 export interface PlatformOrigin {
-  part: "signalOutbox" | "storage"
+  part: "signalOutbox" | "storage" | "numbering"
 }
 
 /** Чи походить об'єкт з об'єкта метаданих (а не з самої платформи). */
@@ -208,6 +212,10 @@ export interface PhysicalColumn {
    * таблиці. Вона не поле сутності: її немає ні в
    * команді, ні в рядку результату, ні в каталозі — лише ім'я при полі
    * каталогу рантайму, за яким читання `startsWith` бере індекс.
+   *
+   * `recorderGuard` — колонка інваріанта реєстратора таблиці рухів
+   * (`recorder_posted`, `rec_<мітка>`; спека документа §5.7): її значення
+   * дає DEFAULT чи генерація бази, а рух його не задає й клієнт не бачить.
    */
   origin: {
     elementId?: string
@@ -215,6 +223,7 @@ export interface PhysicalColumn {
     scopeKindId?: string
     copyOf?: CarrierCopyOf
     searchOf?: string
+    recorderGuard?: true
   }
 }
 

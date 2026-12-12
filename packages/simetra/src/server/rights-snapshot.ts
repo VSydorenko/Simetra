@@ -8,7 +8,7 @@ import {
 import { ident } from "./read"
 
 /**
- * Частина `rights` пакета читання (спека П4-B §9.1; Р3–Р5 плану B5b): знімок
+ * Частина `rights` пакета читання (спека П4-B §4.5, §9.1): знімок
  * прав поточного користувача й його відбиток `rightsVersion`.
  */
 
@@ -18,12 +18,13 @@ export const RIGHTS_SNAPSHOT_STATEMENT = {
   params: [] as readonly string[],
 }
 
-/** Знімок аноніма й недійсного користувача: без звернення до бази (Р5). */
+/** Знімок аноніма й недійсного користувача: без звернення до бази (П4-B §9.1). */
 export const ANONYMOUS_SNAPSHOT: RightsSnapshot = Object.freeze({
   userId: null,
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 })
 
@@ -90,6 +91,13 @@ export function canonicalSnapshot(snapshot: RightsSnapshot): RightsSnapshot {
       scope: m.scope,
       member: m.member,
     })),
+    heldContainers: byKey(snapshot.heldContainers, (h) =>
+      tupleKey(h.object, h.container, h.scope)
+    ).map((h) => ({
+      object: h.object,
+      container: h.container,
+      scope: h.scope,
+    })),
     dimensionValues: byKey(snapshot.dimensionValues, (d) =>
       tupleKey(d.dimension)
     ).map(canonicalDimension),
@@ -124,7 +132,7 @@ export function snapshotFromRows(
 
 /**
  * Значення частини: `snapshot` не йде, коли `known` — поточний відбиток
- * (Р4); сам знімок розрахований завжди.
+ * (П4-B §4.5); сам знімок розрахований завжди.
  */
 export async function rightsValueOf(
   snapshot: RightsSnapshot,

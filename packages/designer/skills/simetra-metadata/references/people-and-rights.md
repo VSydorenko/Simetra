@@ -52,6 +52,38 @@ People are platform data, not tables you write yourself:
   its scope set function from that catalog. Use it instead of a hand-written
   member table and set function. One membership catalog per scope kind.
 
+A scope kind needs its root (scoped by the kind itself) and, with
+`"setFunction": "membership"`, a membership catalog; none of the three compiles
+alone, so `add` creates them in one change with `objects`. Every existing
+object that takes a scope must already declare one (`"scope": "none"` or a
+kind), or the first kind fails with `scope.declaration-missing`:
+
+```json simetra:add
+{
+  "target": { "kind": "Project" },
+  "collection": "scopeKinds",
+  "element": {
+    "name": "org",
+    "root": { "object": { "kind": "Catalog", "name": "Organization" } },
+    "setFunction": "membership"
+  },
+  "objects": [
+    { "kind": "Catalog", "name": "Organization", "data": { "scope": "org" } },
+    {
+      "kind": "Catalog",
+      "name": "OrgMember",
+      "data": {
+        "scope": "org",
+        "membership": { "user": "user" },
+        "attributes": [
+          { "name": "user", "type": "Ref", "ref": { "kind": "Catalog", "name": "Users" } }
+        ]
+      }
+    }
+  ]
+}
+```
+
 The platform layer (identities, the current user, provisioning) lives in the
 PG schema `simetra`, generated when a users catalog exists, or when the
 project has a membership source and its provider's user id is the `sub` claim
@@ -97,8 +129,51 @@ with a trigger on the target table, see "Carrier copies").
   reference becomes a composite foreign key within the scope.
 - **`rightsContainer`** — the catalog is a rights container: roles can be
   assigned on its rows. `"rightsContainer": true`
-- **`containerBinding`** — the carrier that binds a row to its container.
-  `"containerBinding": "<attribute>"` or `["<ref attribute>", "<attribute>"]`
+- **`containerBinding`** — the `Ref` attribute that binds a row to its
+  container. `"containerBinding": "<attribute>"`; the path form
+  `["<ref attribute>", "<attribute>"]` is a schema error (it stays valid for
+  `ownership` and `access`). The target is a `rightsContainer` catalog (a
+  direct binding) or an object with its own `containerBinding` (a chain, of
+  any length: comment → task → project, where only the project is a container). The container of a row is the first
+  `rightsContainer` the chain reaches, so a container never continues the
+  chain. A hierarchy (a kind whose rows point at a parent row of the same
+  kind) is not a chain: bind every node directly to its container, never
+  through the parent attribute, because a binding to the kind itself is a
+  cycle. Any cycle in the kind graph, including a
+  reference to itself and two containers bound to each other, is
+  `rights.container-binding-cycle` on every kind of the cycle; a target that
+  is neither a container nor bound is `rights.container-target`.
+
+  A chained row carries a platform-owned copy of its binding, a standard
+  column named from the binding attribute and the end column of the direct
+  binding (`rights.carrier-column-taken` on a clash). The platform writes it;
+  a value in a request is ignored. A read policy compares only that column, so
+  the cost of a read does not grow with the chain. A container role reads the
+  chained row when the grant covers its kind.
+
+  **Rebinding.** Changing the binding attribute of a row whose kind has chained
+  descendants moves all of them to another container. Besides the right to
+  update the row itself, the actor needs `update` at extent `any` on every
+  descendant kind, on every level below, in the container before and in the
+  container after: through a role on that container or a scope-level role.
+  An empty binding on either side needs the scope-level right. Otherwise the
+  command fails with `command.forbidden` / `no-right`, and the database error
+  names the descendant kind; the check runs before any copy is rewritten. A
+  change made by a `beforeWrite` handler is judged the same way. Moving a row
+  between targets of the same container needs no extra right, and neither
+  does the copy update that a rebinding cascades. Outside a command
+  (maintenance, a plan data step) the check does not run.
+
+  **Limits.** Reading costs the same at any depth. Writing pays: a rebind
+  rewrites the copies of all descendants on every level below, in the same
+  transaction, one `UPDATE` per level through the foreign key index. Measured
+  on one developer machine (16 cores, Postgres 17 on the local stack, light
+  load), one task moved between two projects, 5 replies per
+  comment: 10 comments (60 copies) 6.5 ms median, 100 comments (600 copies)
+  47 ms, 1 000 comments (6 000 copies) 489 ms (p90 528 ms), roughly 80 µs per
+  rewritten row. Keep the number of descendants of one row that can be
+  rebound in a single command in the low thousands, and give a deep or wide
+  subtree its own container instead of rebinding it.
 - **`access`** — the project access dimensions that narrow the rows, each with
   its carrier to the dimension's value catalog.
   `"access": [{ "attribute": "<attribute>", "dimension": "<dimension>" }]` or
@@ -177,7 +252,11 @@ the role's key in an adopted assignment table of the same level).
   objects of that scope kind, only `read` on unscoped ones. The scope kind
   needs a membership.
 - `{ "container": <ref> }` — per row of a `rightsContainer` catalog: objects
-  whose `containerBinding` leads to it.
+  whose `containerBinding` chain ends in it. Any such assignment also gives
+  implicit `read` of the container's own row, even for a role with no grants.
+  It covers that row only: not its tabular sections, no write, no
+  change-channel subscription, and a `rights_require` check without a target
+  row does not take it.
 - `"everyUser"` — every valid user without an assignment: unscoped objects,
   `own` or a dimension extent only, no `fullAccess`, no source keys.
 
@@ -577,6 +656,32 @@ return nothing in maintenance mode or without a session user. Build a client
 rights snapshot from these functions and cache it by the rights cache key
 above.
 
+## Rights in the client: `useCan`
+
+A screen asks whether to offer an action with `useCan(action, object,
+{ scope })` from `simetra/data/react` (or `runtime.can` from `simetra/data`
+outside React). `action` is a vocabulary word (`read`, `create`, `update`, …)
+or the id of a custom action; `object` is `"<Kind>.<Name>"`. The answer comes
+from the client rights snapshot: no request per question, and a mounted hook
+keeps that one snapshot fresh.
+
+- `true` — a grant of the action with the extent `any` acts in the scope
+  (for an unscoped object, a global or every-user grant), or `publicRead`
+  covers `read`;
+- `false` — the scope is not one of the user's scopes; for `read`, no read
+  grant acts in the scope; for another action, the user has no grant of that
+  action at all;
+- `"unknown"` — the answer depends on the row (`own`, a dimension, a
+  container), on a boundary the snapshot does not describe (any action on
+  the users catalog, a scope kind whose set function is verbatim), a scoped
+  object is asked without `scope`, or there is no snapshot yet. Show the
+  action as available: the database decides when the command runs.
+
+The answer is a hint for buttons, not protection: row-level security and the
+commands are the barrier. A mounted `useCan` re-renders only when its answer
+changes, and a server render answers from the same snapshot as the first
+client frame. Pass `row` when you have it: the answer does not read it yet.
+
 ## Supported limits
 
 Measured on one developer machine (PostgreSQL 17.6, local Supabase stack;
@@ -608,8 +713,15 @@ whose user id is the `sub` claim):
 - A table of a kind is read only through a role's `read` right on its object,
   at the extent of the grant (`any`, `own`, a dimension, in a container); its
   tabular sections and a register's movements and totals follow the object.
-  `publicRead` opens every row instead and needs no right. It is an error
-  (`rights.public-read-forbidden`) on the users catalog, a membership catalog
+  `publicRead` as a string opens every row instead and needs no right. The
+  conditional form `{ "role": "anon" | "authenticated", "published": true }`
+  opens only rows that are published and not marked for deletion (the header
+  and its tabular sections): it needs a catalog with commands, rights
+  functions and a rights contract with `read`, keeps the read policies and the
+  tenant boundary for everyone else, and adds the actions `publish` and
+  `unpublish`; marking a row for deletion unpublishes it. Example:
+  `"publicRead": { "role": "anon", "published": true }`. Any
+  `publicRead` is an error (`rights.public-read-forbidden`) on the users catalog, a membership catalog
   and the rights system catalogs: for public profiles declare a separate
   catalog with the public fields and a reference to the users catalog.
 - A scoped object is read only inside the reader's scopes, and only through a
@@ -625,6 +737,34 @@ membership source on such a provider) no right opens a row: only
 the scope kind in `project.meta.json`) says that no role reads any object of
 that scope kind, so nobody will see their rows: grant `read` to a role or
 declare one with `fullAccess`.
+
+**Open self sign-up.** `"selfSignUp": true` in `project.meta.json` declares
+that anyone may register, so whatever every signed-in user sees is open to
+anyone. The warning `project.self-sign-up` then lists the objects with
+`publicRead` `authenticated` and the grants of `everyUser` roles. List what you
+open on purpose in `selfSignUpAccepted`, and the warning names only the rest;
+a new object, action or wider form warns again:
+
+```json
+"selfSignUpAccepted": {
+  "objects": [{ "object": { "kind": "Catalog", "name": "Country" } }],
+  "grants": [
+    {
+      "role": { "kind": "Role", "name": "ClientOwner" },
+      "object": { "kind": "Catalog", "name": "Client" },
+      "actions": ["read", "update"],
+      "extent": "own"
+    }
+  ]
+}
+```
+
+`"published": true` on an object entry accepts only the published rows of the
+conditional `publicRead`. The names are references: `rename` rewrites them, and
+`delete` of an accepted object, role, custom action or dimension is refused
+until the entry is removed. An entry that matches nothing open any more warns
+with `project.self-sign-up-stale`: remove it, and accept the openness again
+when it comes back.
 
 ## Who writes what
 
@@ -682,7 +822,8 @@ on the target only (`LOGIN NOINHERIT`, a member of `simetra_command` and, for
 `supabase`, of `authenticated` and `anon`, each `WITH INHERIT FALSE, SET TRUE`). It reads
 `database.provider` from the project file; without a project file it skips the
 login role, and the output says why. The operator sets the login role's
-password; the platform keeps no secrets.
+password; the platform keeps no secrets (the one exception, a database on your
+machine, is `--dev-passwords` below).
 
 The login role needs `ADMIN OPTION` on each of its parent roles in the role
 that runs `roles`. Without it `roles` still creates the grant roles, but
@@ -702,6 +843,19 @@ the profile, the application database owned by `simetra_owner`,
 `plpgsql_check` in that database, and the sealed template database
 `simetra_template` that shadows and proof copies are built from. Running it
 again converges the declared state and creates nothing.
+
+For a database on your machine, `simetra roles --dev-passwords` (MCP input
+`devPasswords: true`) also sets the password of each login role this run
+creates (`simetra_owner`, `simetra_auth`, `simetra_runtime`,
+`simetra_signals`) from `SIMETRA_OWNER_DEV_PASSWORD`,
+`SIMETRA_AUTH_DEV_PASSWORD`, `SIMETRA_RUNTIME_DEV_PASSWORD` and
+`SIMETRA_SIGNALS_DEV_PASSWORD` in the environment. A role that already exists
+keeps its password. It refuses before anything is written when a variable is
+missing or empty (`roles.dev-password-missing`), when the database host is not
+this machine — `localhost`, `127.0.0.0/8`, `::1` or a unix socket
+(`roles.dev-passwords-remote`), or when the provider is not `postgres`
+(`roles.dev-passwords-unsupported`). On any other server set the passwords
+yourself.
 
 The identity provider's own roles get their grants here too: the role of the
 platform owner receives `USAGE` on the `better_auth` schema and `TRIGGER` and
@@ -730,6 +884,12 @@ otherwise:
   restore it by hand around a new `roles` run (the template is only dropped).
 - `roles.shared-cluster` — a Simetra login role has an explicit `CONNECT` on
   other databases; one cluster serves one application.
+- `roles.extension-unavailable` — the server does not offer `plpgsql_check`
+  in `pg_available_extensions`; install the extension's package on the
+  database server (`postgresql-<major>-plpgsql-check` from PGDG) and run
+  `roles` again. `apply` refuses the same way with
+  `apply.extension-unavailable` before it locks any table when its plan checks
+  function bodies with the extension and the server no longer offers it.
 - `plan.owner-not-bypassrls` — the role of `plan`, `apply` or `rehearse` has
   neither `BYPASSRLS` nor superuser; run `ALTER ROLE <role> BYPASSRLS` as a
   superuser.

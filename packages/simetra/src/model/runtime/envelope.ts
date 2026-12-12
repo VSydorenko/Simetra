@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { elementIdSchema } from "../schemas/element-id"
 import { kernelHashSchema } from "./catalog"
-import { COMMAND_ERROR_CODES, LIMIT_REASONS } from "./errors"
+import { COMMAND_ERROR_CODES, ERROR_PATH_KINDS, LIMIT_REASONS } from "./errors"
 import {
   BATCH_MAX,
   lengthLimited,
@@ -18,6 +18,7 @@ import {
   TABULAR_LINES_MAX,
   versionEpochSchema,
 } from "./read"
+import { invitationIssueSchema } from "./result"
 import { rightsValueSchema, rightsVersionSchema } from "./rights-snapshot"
 import { INTEGER_TEXT, isPlainObject } from "./values"
 
@@ -47,8 +48,18 @@ const wireTabularSectionsSchema = z.record(
 // змінюються лише `object` і ключі ТЧ. `update` — без уточнення й без
 // `deleteIds`: форма передачі шле повні масиви ТЧ (фасад, `fullTabularArrays`),
 // а схему з уточненням Zod 4 розширити не дає.
-const [createSchema, , markDeletionSchema, deleteSchema] =
-  operationSchema.options
+const [
+  createSchema,
+  ,
+  markDeletionSchema,
+  deleteSchema,
+  publishSchema,
+  unpublishSchema,
+  issueInvitationSchema,
+  postSchema,
+  unpostSchema,
+  provisionPrincipalSchema,
+] = operationSchema.options
 
 /** One operation of a command in wire form: object by UUID, physical columns. */
 export const wireOperationSchema = z.discriminatedUnion("action", [
@@ -62,30 +73,43 @@ export const wireOperationSchema = z.discriminatedUnion("action", [
   }),
   markDeletionSchema.extend({ object: wireObjectSchema }),
   deleteSchema.extend({ object: wireObjectSchema }),
+  publishSchema.extend({ object: wireObjectSchema }),
+  unpublishSchema.extend({ object: wireObjectSchema }),
+  issueInvitationSchema.extend({ object: wireObjectSchema }),
+  postSchema.extend({ object: wireObjectSchema }),
+  unpostSchema.extend({ object: wireObjectSchema }),
+  provisionPrincipalSchema.extend({ object: wireObjectSchema }),
 ])
 
 export type WireOperation = z.infer<typeof wireOperationSchema>
 
 /**
- * A command error in wire form: `object` by UUID; `path` and `attributes`
- * physical (`<column>` of the header, `<section id>.<column>` of a section,
+ * A command error in wire form: `object` by UUID; `path` (of `pathKind`) and
+ * `attributes` physical (`<column>` of the header, `<section id>.<column>` of a section,
  * a pair by its id column).
  */
-export const wireCommandErrorSchema = z.strictObject({
-  code: z.enum(COMMAND_ERROR_CODES),
-  reason: z.string().optional(),
-  object: wireObjectSchema.optional(),
-  operation: z.enum(OBJECT_OPERATIONS).optional(),
-  path: z.string().optional(),
-  detail: z.string().optional(),
-  currentVersion: z.int().optional(),
-  kind: z.enum(["notNull", "unique", "check"]).optional(),
-  attributes: z.array(z.string()).optional(),
-  hashes: z
-    .strictObject({ catalog: z.string(), applied: z.string().nullable() })
-    .optional(),
-  role: z.string().optional(),
-})
+export const wireCommandErrorSchema = z
+  .strictObject({
+    code: z.enum(COMMAND_ERROR_CODES),
+    reason: z.string().optional(),
+    object: wireObjectSchema.optional(),
+    operation: z.enum(OBJECT_OPERATIONS).optional(),
+    path: z.string().optional(),
+    pathKind: z.enum(ERROR_PATH_KINDS).optional(),
+    detail: z.string().optional(),
+    currentVersion: z.int().optional(),
+    kind: z.enum(["notNull", "unique", "check"]).optional(),
+    attributes: z.array(z.string()).optional(),
+    hashes: z
+      .strictObject({ catalog: z.string(), applied: z.string().nullable() })
+      .optional(),
+    role: z.string().optional(),
+  })
+  // Шлях без виду мапер вгадував би за рядком — саме це вид і забороняє.
+  .refine((e) => (e.path === undefined) === (e.pathKind === undefined), {
+    message: "path and pathKind come together",
+    path: ["pathKind"],
+  })
 
 export type WireCommandError = z.infer<typeof wireCommandErrorSchema>
 
@@ -230,10 +254,82 @@ const runRequestSchema = z.union([
 // сховища лише в одній епосі, а шляху write-back без епохи немає (§7.2 п. 3).
 // `null` від сервера — база без епохи, дефект для клієнта.
 export const wireRunResultSchema = z.strictObject({
-  rows: z.array(wireRowSchema).optional(),
+  // Рядок `issueInvitation` форма сама не відрізняє: record приймає будь-який
+  // об'єкт. Його перевіряє `wireRunResultFor` за позицією операції. `null` —
+  // «рядка, видимого клієнту, ця операція не має», а не «понад бюджет» (тоді
+  // `rows` немає зовсім); допустимий він лише на позиції операції без рядка.
+  rows: z.array(z.union([wireRowSchema, z.null()])).optional(),
   changes: z.array(wireChangeSchema),
   epoch: versionEpochSchema,
 })
+
+/**
+ * Actions whose result row may be `null` — the operation has no row visible
+ * to the client (principals spec §5.2): `provisionPrincipal` on the global
+ * level inserts a Users row its actor may not read.
+ */
+export const ROWLESS_ACTIONS: ReadonlySet<string> = new Set([
+  "provisionPrincipal",
+])
+
+/**
+ * Whether the result row of an operation is `null` by its position: an action
+ * of {@link ROWLESS_ACTIONS} on the global level (no `user`, so its object is
+ * the Users catalog, not a membership catalog).
+ */
+// Рівень провізії T3 бере з факту каталогу й вимагає `user` рівно на довіднику
+// членства, тож без `user` операція — глобальна і в запиті, і на дроті.
+export const isRowlessOperation = (op: {
+  action: string
+  user?: unknown
+}): boolean => ROWLESS_ACTIONS.has(op.action) && op.user === undefined
+
+/**
+ * The run result checked against the operations of its request (invitations
+ * spec §4, principals spec §5.2): the row of an `issueInvitation` must be an
+ * `InvitationIssue` and must be present (the response budget never cuts it);
+ * a row of any other operation must not be shaped like one. The row of a
+ * rowless operation ({@link isRowlessOperation}) is `null`, and `null` at
+ * any other position is a server defect. Messages carry no value, so a
+ * refused secret does not reach an error text.
+ */
+// Позиція рядка — позиція операції (`rows` — по рядку на операцію у вхідному
+// порядку), тож варіант розрізняє запит, а не вміст рядка.
+export function wireRunResultFor(
+  operations: readonly { action: string; user?: unknown }[]
+) {
+  return wireRunResultSchema.superRefine((result, ctx) => {
+    operations.forEach((op, i) => {
+      const row = result.rows?.[i]
+      const rowless = isRowlessOperation(op)
+      // Без `rows` (понад бюджет) позицій немає; рядок видачі тоді — відмова нижче.
+      if (result.rows !== undefined && rowless !== (row === null)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["rows", i],
+          message: rowless
+            ? `the row of ${op.action} on the global level must be null`
+            : "only a rowless operation returns a null row",
+        })
+        return
+      }
+      const issue = op.action === "issueInvitation"
+      if (issue && !invitationIssueSchema.safeParse(row).success) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["rows", i],
+          message: "the row of issueInvitation must be { secret, expiresAt }",
+        })
+      } else if (!issue && invitationIssueSchema.safeParse(row).success) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["rows", i],
+          message: "only issueInvitation returns an invitation row",
+        })
+      }
+    })
+  })
+}
 
 /** The catalog version a `version` part returns. */
 export const versionValueSchema = z.strictObject({

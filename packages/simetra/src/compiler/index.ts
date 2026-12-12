@@ -29,6 +29,7 @@ export {
   type CompiledScopeKind,
   type SourceObject,
 } from "./compile"
+export { accessPolicyNames } from "./access-units"
 export { readProjectFile } from "./stages/files"
 export { metadataRights } from "./pipeline"
 export type { ResolvedReference } from "./stages/identity"
@@ -77,6 +78,24 @@ export {
   authorUpdateTriggerName,
 } from "./author-units"
 export { hierarchyNames } from "./hierarchy-units"
+export { languageStateNames } from "./language-state-units"
+export {
+  numberingArgsFit,
+  numberingKindOf,
+  numberedTables,
+  registrySourceOf,
+  renderNumberingTrigger,
+  triggerArgs,
+} from "./numbering-units"
+export {
+  NUMBERS_TABLE,
+  REGISTRY_LIST,
+  numeratorSeed,
+  registryDelete,
+  registryInsert,
+  registrySelect,
+} from "./numbering-sql"
+export { NUMBERS, NUMBER_COUNTERS } from "./platform/numbering-tables"
 export {
   SHARED_TRIGGER_FUNCTIONS,
   platformTriggers,
@@ -85,6 +104,13 @@ export {
   type PlatformTrigger,
   type PlatformTriggerFamily,
 } from "./platform-triggers"
+export {
+  GENERATOR_FATE,
+  PLATFORM_FAMILY_FATE,
+  type AdoptionFate,
+  type AdoptionLayer,
+  type FamilyFate,
+} from "./adoption-fate"
 export { KEY_FUNCTION, keyTriggerNames } from "./key-units"
 export {
   MECHANICS_FUNCTION,
@@ -145,8 +171,12 @@ export { kindKeyColumns, type KindKey } from "./stages/model"
 export { roleTableJoin, sourceConditions } from "./rights/functions"
 export { rightsDomainRows } from "./rights/functions"
 export { rightsGuardNames } from "./rights/guard-names"
-export { effectiveHolderRows } from "./rights/holders"
-export { fullAccessHolderRows } from "./rights/guard-units"
+export { effectiveHolderRows, nonServiceHolderRows } from "./rights/holders"
+export {
+  fullAccessHolderRows,
+  nonServiceFullAccessHolderRows,
+} from "./rights/guard-units"
+export { isServiceUserSql } from "./rights/service-users"
 export {
   findStandardColumn,
   findStyleFreeColumn,
@@ -160,6 +190,7 @@ export type {
   Contracts,
   MembershipSourceContract,
   PostingContract,
+  PredefinedSeedContract,
   QualifiedName,
   RightsLevelKey,
   RegisterContract,

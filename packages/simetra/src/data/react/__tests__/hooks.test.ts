@@ -2,11 +2,22 @@
 import { act, cleanup, render } from "@testing-library/react"
 import { Component, StrictMode, createElement, type ReactNode } from "react"
 import { renderToString } from "react-dom/server"
-import type { DataTransport } from "simetra/model"
-import { afterEach, describe, expect, it } from "vitest"
-import { SUBJECT, clientCatalog } from "../../__tests__/support"
+import { hydrateRoot } from "react-dom/client"
+import type {
+  DataTransport,
+  RightsRow,
+  RightsSnapshot,
+  SourceAdapter,
+} from "simetra/model"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  SCOPE_KIND_ID,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
+import { SUBJECT, clientCatalog, ok } from "../../__tests__/support"
 import { writerOf } from "../../data-writer"
 import { runtimeHandleOf } from "../../runtime/handle"
+import { coreInternals } from "../../store/core"
 import { createRuntimeHolder, type RuntimeHolder } from "../../runtime/holder"
 import { createDataRuntime, type DataRuntime } from "../../runtime/runtime"
 import {
@@ -25,9 +36,12 @@ import { createFakeSource } from "../../store/testing/fake-source"
 import type { RowView } from "../../store/types"
 import {
   DataRuntimeProvider,
+  useCan,
   useRow,
+  useMutation,
   useRows,
   useWriter,
+  type Mutation,
   type UseRowResult,
   type UseRowsResult,
 } from "../index"
@@ -43,12 +57,22 @@ function makeRuntime(
     limits?: { revalidateIntervalMs: number }
     objects?: typeof OBJECTS
     transport?: DataTransport
+    rightsSnapshot?: boolean
   } = {}
 ) {
-  const { objects = OBJECTS, transport, ...runtimeOptions } = options
+  const {
+    objects = OBJECTS,
+    transport,
+    rightsSnapshot = false,
+    ...runtimeOptions
+  } = options
   const fake = createFakeSource({ objects })
   const runtime = createDataRuntime({
-    catalog: { ...clientCatalog(), objects },
+    catalog: {
+      ...clientCatalog(),
+      objects,
+      ...(rightsSnapshot ? { rightsSnapshot: true } : {}),
+    },
     transport: transport ?? (() => Promise.reject(new Error("unused"))),
     subject: SUBJECT,
     log: () => {},
@@ -91,6 +115,7 @@ function mount<T>(
     frames,
     last: () => frames[frames.length - 1]!,
     rerender: () => view.rerender(tree()),
+    unmount: () => view.unmount(),
   }
 }
 
@@ -167,6 +192,74 @@ describe("useWriter", () => {
       ok: false,
       error: { code: "command.unavailable", reason: "disposed" },
     })
+    expect(await view.last().create(TASK, { title: "x" }).settled).toEqual({
+      ok: false,
+      error: { code: "command.unavailable", reason: "disposed" },
+    })
+    expect(
+      await view.last().markDeletion(TASK, key(1), true, { expectedVersion: 1 })
+        .settled
+    ).toEqual({
+      ok: false,
+      error: { code: "command.unavailable", reason: "disposed" },
+    })
+    // Каталогу без рантайму немає: початкових значень теж.
+    expect(view.last().defaults(TASK)).toEqual({})
+  })
+})
+
+describe("useMutation", () => {
+  it("reads the status from the journal frame by frame, actions included", async () => {
+    const { runtime } = makeRuntime()
+    const holder = createRuntimeHolder(runtime)
+    const mutation = writerOf(runtime).update(
+      TASK,
+      key(1),
+      { title: "x" },
+      { expectedVersion: 1 }
+    )
+    const view = mount(holder, () => useMutation(mutation))
+    expect(view.last()).toEqual({ id: mutation.id, state: "pending" })
+    await flush()
+    expect(view.last()).toMatchObject({
+      id: mutation.id,
+      state: "unknown",
+      error: { code: "command.unavailable" },
+    })
+    act(() => view.last()!.dismiss!())
+    expect(view.last()).toMatchObject({
+      state: "settled",
+      result: { ok: false, error: { code: "command.unavailable" } },
+    })
+  })
+
+  it("a mutation of a holder without a runtime: failed with dismiss only, no state of the host", () => {
+    const holder = createRuntimeHolder(undefined)
+    const writer = mount(holder, () => useWriter()).last()
+    const mutation = writer.update(TASK, key(1), {}, { expectedVersion: 1 })
+    const view = mount(holder, () => useMutation(mutation))
+    expect(view.last()).toMatchObject({
+      state: "failed",
+      error: { code: "command.unavailable", reason: "disposed" },
+    })
+    act(() => view.last()!.dismiss!())
+    expect(view.last()).toMatchObject({ state: "settled" })
+  })
+
+  it("no mutation — undefined; an object no data writer made — TypeError", () => {
+    const holder = createRuntimeHolder(undefined)
+    expect(mount(holder, () => useMutation(undefined)).last()).toBeUndefined()
+    const foreign: Mutation = {
+      id: "m0",
+      settled: Promise.resolve({ ok: true, rows: [] }),
+    }
+    const quiet = console.error
+    console.error = () => {}
+    try {
+      expect(() => mount(holder, () => useMutation(foreign))).toThrow(TypeError)
+    } finally {
+      console.error = quiet
+    }
   })
 })
 
@@ -587,6 +680,7 @@ describe("useRow", () => {
     expect(card.last().needsRefresh).toBe(false)
     expect(card.last().version).toBe(row.version)
     expect(card.last().editable).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("section-incomplete")
   })
 
   it("is not editable while the values are hidden", async () => {
@@ -603,6 +697,7 @@ describe("useRow", () => {
       core.commit((w) => w.hide(TASK, [key(1)]), core.token())
     })
     expect(card.last().editable).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("hidden")
   })
 
   /** A mounted card of task 1, editable before the case changes one fact. */
@@ -622,6 +717,7 @@ describe("useRow", () => {
     )
     await flush()
     expect(card.last().editable).toBe(true)
+    expect(made.core.writable(TASK, key(1))).toBe("ok")
     // Перечитування, яке позначка запускає, тримає сервер: перевіряється
     // стан саме з позначкою.
     made.fake.mode = "manual"
@@ -643,6 +739,7 @@ describe("useRow", () => {
     expect(shown.needsRefresh).toBe(false)
     expect(shown.isStale).toBe(false)
     expect(shown.editable).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("stale-row")
   })
 
   it("is not editable while the object is marked stale-client, and nothing else", async () => {
@@ -661,6 +758,7 @@ describe("useRow", () => {
     expect(shown.row).toMatchObject({ hidden: true })
     expect(shown.needsRefresh).toBe(false)
     expect(shown.editable).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("stale-client")
   })
 
   it("is not editable while a field is stale, and nothing else", async () => {
@@ -688,6 +786,10 @@ describe("useRow", () => {
     expect(shown.needsRefresh).toBe(false)
     expect(shown.isStale).toBe(false)
     expect(shown.editable).toBe(false)
+    // Із назвою поля відмовляє лише воно; без назви — будь-яке застаріле.
+    expect(core.writable(TASK, key(1), "title")).toBe("ok")
+    expect(core.writable(TASK, key(1), "notes")).toBe("stale-field")
+    expect(core.writable(TASK, key(1))).toBe("stale-field")
   })
 
   it("is not editable while a view needsRefresh, and nothing else", async () => {
@@ -704,6 +806,24 @@ describe("useRow", () => {
     expect(shown.row).not.toHaveProperty("stale")
     expect(shown.isStale).toBe(false)
     expect(shown.editable).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("needs-refresh")
+  })
+
+  it("is not editable once the row is removed, and writable has the answer", async () => {
+    const { fake, core, card } = await editableCard()
+    expect(core.writable(TASK, key(9))).toBe("stale-row")
+    fake.remove(TASK, key(1))
+    await act(async () => {
+      core.commit(
+        (w) =>
+          w.apply(TASK, { rows: [], absent: [key(1)] }, core.readEpoch(), null),
+        core.token()
+      )
+      await settle()
+    })
+    expect(card.last().row).toMatchObject({ state: "removed" })
+    expect(card.last().editable).toBe(false)
+    expect(core.writable(TASK, key(1))).toBe("removed")
   })
 
   it("refresh re-reads the header and the sections, needsRefresh clears after the answer", async () => {
@@ -722,7 +842,8 @@ describe("useRow", () => {
     await act(async () => {
       await settle()
     })
-    expect(readsOf(fake, TASK).filter(isCard).length).toBe(cards + 1)
+    // Рядок 22: частина шапки в запиті ТЧ — теж читання формою картки.
+    expect(readsOf(fake, TASK).filter(isCard).length).toBe(cards + 2)
     expect(readsOf(fake, TASK).filter(isSection).length).toBe(sections + 1)
     expect(card.last().needsRefresh).toBe(true)
     await act(async () => {
@@ -744,5 +865,258 @@ describe("useRow", () => {
     expect(card.last().status).toBe("purged")
     expect(card.last().reason).toBe("disposed")
     expect(card.last().editable).toBe(false)
+  })
+})
+
+// П4-B §9.2: `useCan` — `useSyncExternalStore` над `DataRuntime.can` і
+// `onRightsChange`; знімок — лише ядра.
+describe("useCan", () => {
+  const USER = "00000000-0000-4000-8000-0000000000a1"
+  const right = (over: Partial<RightsRow> = {}): RightsRow => ({
+    level: "scope",
+    levelId: null,
+    scope: S,
+    container: null,
+    object: "task",
+    action: "read",
+    extent: "any",
+    dimensionId: null,
+    ...over,
+  })
+  const snapshotOf = (rights: RightsRow[]): RightsSnapshot => ({
+    userId: USER,
+    scopeSets: [{ scopeKind: SCOPE_KIND_ID, scope: S }],
+    rights,
+    members: [],
+    heldContainers: [],
+    dimensionValues: [],
+  })
+  let versions = 0
+  const grant = (
+    fake: { rightsSnapshot?: RightsSnapshot; rightsVersion?: string },
+    snapshot: RightsSnapshot
+  ) => {
+    fake.rightsSnapshot = snapshot
+    fake.rightsVersion = (++versions).toString(16).padStart(64, "0")
+  }
+
+  /** A runtime whose transport answers the rights part from the fake. */
+  function rightsRuntime(limits?: { revalidateIntervalMs: number }) {
+    const objects = [
+      { ...OBJECTS[0]!, rights: catalogRights() },
+      ...OBJECTS.slice(1),
+    ]
+    const box: { read?: SourceAdapter["read"] } = {}
+    const transport: DataTransport = async (body) =>
+      ok(
+        await box.read!(
+          (body.request as { items: unknown }).items as Parameters<
+            SourceAdapter["read"]
+          >[0]
+        )
+      )
+    const made = makeRuntime({
+      objects,
+      transport,
+      rightsSnapshot: true,
+      ...(limits === undefined ? {} : { limits }),
+    })
+    box.read = (items) => made.fake.adapter.read(items)
+    grant(made.fake, snapshotOf([right()]))
+    return made
+  }
+
+  const reread = (core: { requestRights(): void }) =>
+    act(async () => {
+      core.requestRights()
+      await settle()
+    })
+
+  it("renders again only on a replacement that changed the answer", async () => {
+    const { fake, runtime, core } = rightsRuntime()
+    const probe = mount(createRuntimeHolder(runtime), () =>
+      useCan("read", TASK, { scope: S })
+    )
+    expect(probe.frames).toEqual(["unknown"])
+    // Перший утримувач без знімка читає його сам.
+    await flush()
+    expect(probe.frames).toEqual(["unknown", true])
+    grant(fake, snapshotOf([right(), right({ action: "update" })]))
+    await reread(core)
+    expect(core.rights()?.rightsVersion).toBe(fake.rightsVersion)
+    // Заміна знімка без зміни відповіді — 0 рендерів.
+    expect(probe.frames).toEqual(["unknown", true])
+    grant(fake, snapshotOf([right({ extent: "own" })]))
+    await reread(core)
+    expect(probe.frames).toEqual(["unknown", true, "unknown"])
+    expect(runtime.can("read", TASK, { scope: S })).toBe("unknown")
+    expect(fake.rightsReads).toHaveLength(3)
+  })
+
+  it("StrictMode: one rights read for the first interest", async () => {
+    const { fake, runtime } = rightsRuntime()
+    const probe = mount(
+      createRuntimeHolder(runtime),
+      () => useCan("read", TASK, { scope: S }),
+      { strict: true }
+    )
+    await flush()
+    expect(probe.last()).toBe(true)
+    expect(fake.rightsReads).toEqual([undefined])
+    expect(fake.requests).toEqual([1])
+  })
+
+  it("a re-render with new options keeps the one subscription", async () => {
+    const { runtime, core } = rightsRuntime()
+    core.requestRights()
+    await settle()
+    const subscribe = vi.spyOn(runtime, "onRightsChange")
+    const probe = mount(createRuntimeHolder(runtime), () =>
+      useCan("read", TASK, { scope: S })
+    )
+    probe.rerender()
+    probe.rerender()
+    expect(probe.frames).toEqual([true, true, true])
+    expect(subscribe).toHaveBeenCalledTimes(1)
+  })
+
+  it("useRows and useCan mounted together: one rights read", async () => {
+    const { fake, runtime } = rightsRuntime()
+    seed(fake, 1, 2)
+    const holder = createRuntimeHolder(runtime)
+    const can = mount(holder, () => useCan("read", TASK, { scope: S }))
+    const list = mount(holder, () => useRows({ object: TASK }))
+    await flush()
+    expect(list.last().rows).toHaveLength(2)
+    expect(can.last()).toBe(true)
+    expect(fake.rightsReads).toEqual([undefined])
+  })
+
+  it("the server render answers from the same snapshot as the client", async () => {
+    const { runtime, core } = rightsRuntime()
+    core.requestRights()
+    await settle()
+    const Answer = () => String(useCan("read", TASK, { scope: S }))
+    const html = renderToString(
+      createElement(DataRuntimeProvider, {
+        holder: createRuntimeHolder(runtime),
+        children: createElement(Answer),
+      })
+    )
+    expect(html).toBe("true")
+  })
+
+  it("dehydrate → hydrate: the client answers as the HTML, with no commit after the hydration (§6.6)", async () => {
+    const server = rightsRuntime()
+    server.core.requestRights()
+    await settle()
+    const Answer = () => String(useCan("read", TASK, { scope: S }))
+    const html = renderToString(
+      createElement(DataRuntimeProvider, {
+        holder: createRuntimeHolder(server.runtime),
+        children: createElement(Answer),
+      })
+    )
+    expect(html).toBe("true")
+    const snapshot = JSON.parse(JSON.stringify(server.runtime.dehydrate()))
+
+    const client = rightsRuntime()
+    client.fake.rightsSnapshot = server.fake.rightsSnapshot!
+    client.fake.rightsVersion = server.fake.rightsVersion!
+    client.runtime.hydrate(snapshot)
+    const frames: string[] = []
+    const Probe = () => {
+      const answer = String(useCan("read", TASK, { scope: S }))
+      frames.push(answer)
+      return answer
+    }
+    const container = document.createElement("div")
+    container.innerHTML = html
+    const errors: unknown[] = []
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    await act(async () => {
+      root = hydrateRoot(
+        container,
+        createElement(DataRuntimeProvider, {
+          holder: createRuntimeHolder(client.runtime),
+          children: createElement(Probe),
+        }),
+        { onRecoverableError: (error) => errors.push(error) }
+      )
+      await settle()
+    })
+    await act(async () => {
+      client.runtime.endHydration()
+      await settle()
+    })
+    expect(errors).toEqual([])
+    expect(frames).toEqual(["true"])
+    expect(container.textContent).toBe("true")
+    // Звірка підтвердила той самий знімок `known`, без заміни.
+    expect(client.fake.rightsReads).toEqual([server.fake.rightsVersion])
+    act(() => root!.unmount())
+  })
+
+  it("a snapshot of another subject brings no rights into the runtime", async () => {
+    const server = rightsRuntime()
+    server.core.requestRights()
+    await settle()
+    const snapshot = JSON.parse(JSON.stringify(server.runtime.dehydrate()))
+    const client = rightsRuntime()
+    expect(() =>
+      client.runtime.hydrate({
+        ...snapshot,
+        meta: { subject: "another-user" },
+      })
+    ).toThrow(TypeError)
+    expect(client.runtime.can("read", TASK, { scope: S })).toBe("unknown")
+    expect(client.core.rights()).toBeUndefined()
+  })
+
+  it("unknown once the runtime is disposed, and without a runtime in the holder", async () => {
+    const { runtime, core } = rightsRuntime()
+    core.requestRights()
+    await settle()
+    const holder = createRuntimeHolder(runtime)
+    const probe = mount(holder, () => useCan("read", TASK, { scope: S }))
+    expect(probe.last()).toBe(true)
+    // Тримач ще тримає рантайм: відповідь міняє сповіщення закриття.
+    act(() => runtime.dispose())
+    expect(probe.last()).toBe("unknown")
+    act(() => holder.replace(undefined))
+    expect(probe.last()).toBe("unknown")
+  })
+
+  describe("with fake timers", () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("holds the snapshot interval with no rows in the store; unmount drops it", async () => {
+      vi.useFakeTimers()
+      const I = 60_000
+      const { fake, runtime, core } = rightsRuntime({ revalidateIntervalMs: I })
+      const probe = mount(createRuntimeHolder(runtime), () =>
+        useCan("read", TASK, { scope: S })
+      )
+      await flush()
+      expect(fake.rightsReads).toEqual([undefined])
+      expect(
+        [...coreInternals(core).objects.values()].every(
+          (o) => o.rows.size === 0
+        )
+      ).toBe(true)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(I)
+        await settle()
+      })
+      expect(fake.rightsReads).toHaveLength(2)
+      probe.unmount()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * I)
+        await settle()
+      })
+      expect(fake.rightsReads).toHaveLength(2)
+    })
   })
 })

@@ -24,11 +24,12 @@ import {
 import {
   applyStateOf,
   checkOwnerMembership,
-  checkPlatformRoles,
+  checkRoles,
   compareWithDesired,
   desiredForApply,
   engineScope,
   folderReference,
+  readApplyState,
   readShadowEnvironment,
   reverseGenerate,
   type EngineAction,
@@ -205,29 +206,49 @@ export const introspectTool = defineTool({
 
     const engine = await loadEngine()
     const { createApplyDatabase } = await import("../schema-engine")
+    const reader = createApplyDatabase({ readOnly: true })
     const read = await withDatabase(
       required(database),
       "introspect",
-      async (db) => ({
-        // Факти `EXECUTE` — з тим самим знімком, що й extract (Р11)
-        ...(await engine.extractWithExecuteFacts(db.target, scope)),
-        // Еталон наявної теки — форма каталогу її тіні (одна тінь на
-        // виклик): згенеровані одиниці теки каталог пише інакше, ніж
-        // генератор
-        reference: await folderReference(
-          engine,
-          createApplyDatabase({ readOnly: true }),
-          {
-            target: db.target,
-            ...(db.shadowBase ? { shadowBase: db.shadowBase } : {}),
-          },
-          existing
-        ),
-      })
+      async (db) => {
+        // Стан застосування — ознака бази Simetra (спека П2 §9): її об'єкти
+        // виду без теки не стають SQL застосунку. Схема `simetra` поза
+        // межею прийому, тож стан читається окремо, до витягу й тіні:
+        // пошкоджений стан — відмова без жодної з них
+        const state = await reader.transaction(
+          db.target,
+          "rollback",
+          readApplyState
+        )
+        if (state.status === "corrupt") return { state }
+        return {
+          state,
+          // Факти `EXECUTE` — з тим самим знімком, що й extract (спека декларацій функцій §5.5)
+          ...(await engine.extractWithExecuteFacts(db.target, scope)),
+          // Еталон наявної теки — форма каталогу її тіні (одна тінь на
+          // виклик): згенеровані одиниці теки каталог пише інакше, ніж
+          // генератор
+          reference: await folderReference(
+            engine,
+            reader,
+            {
+              target: db.target,
+              ...(db.shadowBase ? { shadowBase: db.shadowBase } : {}),
+            },
+            existing
+          ),
+        }
+      }
     )
     if (!read.ok)
       return { ok: false, changes: [], diagnostics: failureDiagnostics(read) }
-    const { extracted, facts, reference } = read.value
+    if (!("extracted" in read.value))
+      return {
+        ok: false,
+        changes: [],
+        diagnostics: [fromEngine(read.value.state.diagnostic)],
+      }
+    const { state, extracted, facts, reference } = read.value
     const extractDiagnostics = [
       ...extracted.diagnostics,
       ...reference.diagnostics,
@@ -244,6 +265,11 @@ export const introspectTool = defineTool({
       ...(reference.catalog === undefined
         ? {}
         : { reference: reference.catalog }),
+      // Лише знімок: вузький читач reverse сам перевіряє його форму, і
+      // знімок іншої форми — гучна відмова до запису
+      ...(state.status === "applied"
+        ? { marker: { snapshot: state.marker.snapshot } }
+        : {}),
     })
     // Знімок розійшовся зі свіжим каталогом за відбитком прав або виведене
     // зі знімка — з перевіркою привілеїв бази. Це помилка поза класом
@@ -337,13 +363,13 @@ function touchesTables(
   related: ReadonlySet<string>,
   language: "engine" | "unit"
 ): (id: string) => boolean {
-  // `StableId` двигуна й ідентичність одиниці — різні мови (Р9): двигун
+  // `StableId` двигуна й ідентичність одиниці — різні мови: двигун
   // лишає великі літери без лапок, одиниця їх ставить. Рядки не змішуємо.
   const own = new Set(
     tables.map((t) =>
       language === "unit"
         ? unitIdentity("table", t.schema, t.name)
-        : // eslint-disable-next-line no-restricted-syntax -- StableId двигуна, не ідентичність одиниці (#297, Р9)
+        : // eslint-disable-next-line no-restricted-syntax -- StableId двигуна, не ідентичність одиниці
           `table:${t.schema}.${t.name}`
     )
   )
@@ -406,7 +432,7 @@ function dependentIds(
   const enums = new Set(
     models.flatMap((m) => m.enumTypes.map((e) => `${e.schema}.${e.name}`))
   )
-  // Те саме в двох мовах (Р9): `StableId` двигуна для плану й діагностики,
+  // Те саме в двох мовах: `StableId` двигуна для плану й діагностики,
   // ідентичність одиниці — для шляхів `units.…`
   const ids = new Set<string>()
   const unitIds = new Set<string>()
@@ -414,7 +440,7 @@ function dependentIds(
     if (parts === undefined || parts.length > 2) return
     const qualified = parts.length === 2 ? parts : [schema, parts[0]!]
     const key = qualified.join(".")
-    // eslint-disable-next-line no-restricted-syntax -- StableId двигуна, не ідентичність одиниці (#297, Р9)
+    // eslint-disable-next-line no-restricted-syntax -- StableId двигуна, не ідентичність одиниці
     ids.add(`sequence:${key}`).add(`sequenceOwnedBy:${key}`)
     unitIds
       .add(unitIdentity("sequence", ...qualified))
@@ -584,9 +610,9 @@ export const diffTool = defineTool({
         )
         if (membership.refusal !== undefined)
           return { refusal: [membership.refusal] }
-        // Платформні ролі — до тіні, як у плані: тінь без ролі впала б
-        // сирою помилкою гранту (спека designer §3.2)
-        const roles = await checkPlatformRoles(
+        // Усі ролі гранту бажаного SQL — до тіні, як у плані: тінь без ролі
+        // впала б сирою помилкою гранту (спека designer §3.2)
+        const roles = await checkRoles(
           reader,
           db.target,
           db.shadowBase,

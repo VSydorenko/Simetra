@@ -167,21 +167,23 @@ describe("reference domain in Postgres", () => {
       const accrual = await insert(
         client,
         `INSERT INTO app.service_accrual
-           (org_id, date, counterparty_id, contract_id, accrual_kind)
-         VALUES ($1, '2026-03-10 12:00:00+00', $2, $3, 'bonus')`,
+           (id, org_id, date, counterparty_id, contract_id, accrual_kind)
+         VALUES (gen_random_uuid(), $1, '2026-03-10 12:00:00+00', $2, $3, 'bonus')`,
         [org, customer, contract]
       )
       // Рядки вставлено не в порядку номерів: обгортки впорядковують самі.
       await client.query(
         `INSERT INTO app.service_accrual_services
-           (org_id, parent_id, line_number, service_name, amount)
-         VALUES ($1, $2, 2, 'Support', 300), ($1, $2, 1, 'Audit', 1000)`,
+           (id, org_id, parent_id, line_number, service_name, amount)
+         VALUES (gen_random_uuid(), $1, $2, 2, 'Support', 300),
+                (gen_random_uuid(), $1, $2, 1, 'Audit', 1000)`,
         [org, accrual]
       )
       await client.query(
         `INSERT INTO app.service_accrual_performers
-           (org_id, parent_id, line_number, performer_id, amount)
-         VALUES ($1, $2, 2, $4, 250.5), ($1, $2, 1, $3, 400)`,
+           (id, org_id, parent_id, line_number, performer_id, amount)
+         VALUES (gen_random_uuid(), $1, $2, 2, $4, 250.5),
+                (gen_random_uuid(), $1, $2, 1, $3, 400)`,
         [org, accrual, first, second]
       )
 

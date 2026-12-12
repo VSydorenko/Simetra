@@ -188,6 +188,31 @@ describe("<root>_create_root", () => {
     expect(at(shape, "assign", "SELECT NULL")).toBeGreaterThan(0)
   })
 
+  // Р-F1-6: одна відмова закріпленому акторові першим кроком ядра — і з
+  // творцем, і без (гілка без творця функції гранту не кличе).
+  it.each(["organization", "branch"])(
+    "%s: refuses a pinned actor first, with rights-context, and requires the pin reader",
+    (table) => {
+      const unit = unitOf(table)
+      const shape = bodyShape(unit.sql)
+      const pinned = ifAt(shape, "(SELECT simetra.current_pin()) IS NOT NULL")
+      // Перед відмовою — лише сам блок тіла.
+      expect(shape.slice(0, pinned).map((s) => s.type)).toEqual(["block"])
+      expect(raised(shape, pinned)).toEqual([
+        "42501",
+        "command.forbidden",
+        "rights-context",
+      ])
+      expect(
+        shape.filter((s) => JSON.stringify(s).includes("current_pin"))
+      ).toHaveLength(1)
+      expect(unit.requires).toContainEqual({
+        type: "unit",
+        identity: "function:simetra.current_pin()",
+      })
+    }
+  )
+
   it("INSERT has no RETURNING and is alone in the unique_violation block", () => {
     const sql = unitOf("organization").sql
     const shape = bodyShape(sql)

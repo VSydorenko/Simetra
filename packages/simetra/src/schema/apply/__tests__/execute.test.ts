@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { STUB_RUNTIME_CATALOG } from "../../../compiler/__tests__/helpers"
 import {
   ApplyConnectionLost,
   ApplyDbError,
@@ -10,12 +11,14 @@ import {
   FINGERPRINT_VERSION,
   rehearsalHash,
   rehearsalReport,
+  rehearsalReportSchema,
   type ApplyDatabase,
   type CatalogFingerprint,
   type DataTable,
   type EngineCatalog,
   type ExecutablePlan,
   type ExecuteOptions,
+  type ExecuteOutcome,
   type Extracted,
   type FingerprintSection,
   type GlobalDefaultPrivilege,
@@ -212,6 +215,7 @@ const options: ExecuteOptions = {
   planHash: "p".repeat(64),
   allow: [],
   snapshot: { tables: [] },
+  runtimeCatalog: STUB_RUNTIME_CATALOG,
   sleep: async () => {},
 }
 
@@ -298,7 +302,35 @@ interface Script {
   written?: number
   /** `count(*)` кожного заміру збереження; типово `1`. */
   measured?: string
+  /** Набір перевидання функцій (фаза 12a); типово `REISSUED`. */
+  reissue?: ReissueRow[]
 }
+
+/** Рядок набору перевидання: `skip` — чому роль не може замінити функцію. */
+type ReissueRow = {
+  name: string
+  definition: string
+  skip: "owner" | "schema-create" | null
+}
+
+/**
+ * Набір перевидання фейкової цілі: дві функції, тож відмова однієї видно
+ * серед інших. Тексти без слів, за якими `labelOf` ховає оператор.
+ */
+const REISSUED: ReissueRow[] = [
+  {
+    name: "app.f()",
+    definition:
+      "CREATE OR REPLACE FUNCTION app.f()\n RETURNS integer\n LANGUAGE sql\nAS $function$select 1$function$\n",
+    skip: null,
+  },
+  {
+    name: "simetra.g(integer)",
+    definition:
+      "CREATE OR REPLACE FUNCTION simetra.g(x integer)\n RETURNS integer\n LANGUAGE plpgsql\nAS $function$begin return x; end$function$\n",
+    skip: null,
+  },
+]
 
 /** Факти бази: розширення немає, роль може його поставити. */
 const PLPGSQL_FACTS = {
@@ -329,6 +361,10 @@ const SESSION = { search_path: '"$user", public', check_function_bodies: "on" }
 
 /** Мітка оператора для журналу: що саме виконав раннер. */
 function labelOf(sql: string): string | undefined {
+  // Набір перевидання (фаза 12a) — до сліпих функцій: обидва запити
+  // друкують `regprocedure`
+  if (sql.includes("pg_get_functiondef(p.oid) AS definition"))
+    return "reissue-set"
   // Оператори кроків даних (фази 8 і 10)
   if (sql.includes("current_setting('session_replication_role')"))
     return "replication-role"
@@ -412,6 +448,7 @@ function dataRows(
   script: Script
 ): Record<string, unknown>[] | undefined {
   const computed = script.computed ?? 3
+  if (label === "reissue-set") return script.reissue ?? REISSUED
   if (label === "replication-role")
     return [{ role: script.replicationRole ?? "origin" }]
   if (label === "temp-name") return [{ taken: script.tempTaken ?? false }]
@@ -1955,6 +1992,350 @@ describe("executePlan", () => {
     })
   })
 
+  describe("numbering steps", () => {
+    const engineSteps = plan.steps
+    const n = engineSteps.length + 1
+    const registry = step(
+      `s${n}`,
+      "INSERT INTO simetra.numbers (object) SELECT t.id FROM app.d AS t",
+      { origin: "numbering", class: "dataStep", lockClass: "shareRowExclusive" }
+    )
+    const carriers = step(`s${n + 1}`, "UPDATE app.c AS d SET x = NULL", {
+      origin: "carriers",
+    })
+    const withNumbering: ExecutablePlan = {
+      ...plan,
+      steps: [...engineSteps, registry, carriers],
+    }
+
+    // Реєстр наповнюється після DDL і до копій: вибірка під `FORCE ROW LEVEL
+    // SECURITY` без `row_security = off` мовчки пропустила б рядки, яких не
+    // пропускають політики, — той самий раннер, що й у кроків копій і засіву
+    it("runs numbering steps with row security off after the engine and before the carriers, in their own phase", async () => {
+      const fake = clocked()
+      const outcome = await executePlan(fake.db, target, withNumbering, {
+        ...withMode("rehearse"),
+        clock: fake.clock,
+      })
+      if (outcome.status !== "rolledBack")
+        throw new Error(`not rolled back: ${outcome.status}`)
+      const order = [...engineSteps, registry, carriers].map((s) =>
+        fake.log.indexOf(s.sql)
+      )
+      expect(order.every((i) => i >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((a, b) => a - b))
+      expect(fake.seen[registry.sql]).toEqual([
+        { ...SESSION, row_security: "off" },
+      ])
+      expect(
+        outcome.evidence.durations.steps
+          .filter((s) => s.phase === "numbering")
+          .map((s) => s.id)
+      ).toContain(registry.id)
+    })
+
+    it("refuses numbering steps in replica mode", async () => {
+      const { db, log } = fakeDb({ replicationRole: "replica" })
+      const outcome = await executePlan(db, target, withNumbering, options)
+      expect(outcome).toMatchObject({
+        status: "refused",
+        diagnostics: [
+          { code: "apply.replication-role", params: { value: "replica" } },
+        ],
+      })
+      expect(log).not.toContain(registry.sql)
+    })
+  })
+
+  describe("seed steps", () => {
+    const engineSteps = plan.steps
+    const n = engineSteps.length + 1
+    const seed = step(
+      `s${n}`,
+      "INSERT INTO app.languages (id) VALUES (pg_catalog.gen_random_uuid()) ON CONFLICT (predefined_name) WHERE predefined_name IS NOT NULL DO NOTHING",
+      { origin: "seeds", class: "dataStep", lockClass: "shareRowExclusive" }
+    )
+    const environment = step(`s${n + 1}`, "GRANT SELECT ON app.n TO anon", {
+      origin: "environment",
+    })
+    const withSeeds: ExecutablePlan = {
+      ...plan,
+      steps: [...engineSteps, seed, environment],
+    }
+
+    // Засів (Р-B2-7) — після DDL, з тригерами рядка й без мовчазного
+    // пропуску рядка політиками: той самий раннер, що й у кроків копій
+    it("runs seed steps with row security off after the engine, in their own phase", async () => {
+      const fake = clocked()
+      const outcome = await executePlan(fake.db, target, withSeeds, {
+        ...withMode("rehearse"),
+        clock: fake.clock,
+      })
+      if (outcome.status !== "rolledBack")
+        throw new Error(`not rolled back: ${outcome.status}`)
+      const order = [...engineSteps, seed, environment].map((s) =>
+        fake.log.indexOf(s.sql)
+      )
+      expect(order.every((i) => i >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((a, b) => a - b))
+      expect(fake.seen[seed.sql]).toEqual([{ ...SESSION, row_security: "off" }])
+      expect(fake.seen[environment.sql]).toEqual([SESSION])
+      expect(
+        outcome.evidence.durations.steps
+          .filter((s) => s.phase === "seeds")
+          .map((s) => s.id)
+      ).toContain(seed.id)
+    })
+
+    it("refuses seed steps in replica mode", async () => {
+      const { db, log } = fakeDb({ replicationRole: "replica" })
+      const outcome = await executePlan(db, target, withSeeds, options)
+      expect(outcome).toMatchObject({
+        status: "refused",
+        diagnostics: [
+          { code: "apply.replication-role", params: { value: "replica" } },
+        ],
+      })
+      expect(log).not.toContain(seed.sql)
+    })
+  })
+
+  // Фаза 12a (спека промоції §7.2, «Перевидання функцій»): І5 — умова
+  // кроків і профілю, І3 (unit) — та сама транзакція після кроків і до стану,
+  // І6 — відмова з іменем функції
+  describe("function re-issue (phase 12a)", () => {
+    const environment = step("s4", "GRANT SELECT ON app.n TO simetra_user", {
+      origin: "environment",
+    })
+    const onPostgres: ExecutablePlan = {
+      ...plan,
+      scope: { schemas: ["app", "simetra"], provider: "postgres" },
+      providerLocks: PROVIDER_LOCKS.postgres.sources.map((source) => ({
+        setting: source.setting,
+        statements: [...source.statements],
+        tables: [],
+      })),
+      steps: [...plan.steps, environment],
+    }
+    const definitions = REISSUED.map((f) => f.definition)
+
+    it("re-issues every function of the set after the steps, in the same transaction, before the state", async () => {
+      const { db, log, params } = fakeDb()
+      expect(await executePlan(db, target, onPostgres, options)).toMatchObject({
+        status: "committed",
+      })
+      const set = log.indexOf("reissue-set")
+      expect(set).toBeGreaterThan(-1)
+      // Під власними налаштуваннями фази, одразу після кроку середовища
+      expect(log.slice(set - 3, set + 5)).toEqual([
+        environment.sql,
+        "get-settings",
+        "set-settings",
+        "reissue-set",
+        ...definitions,
+        "set-settings",
+        "set-constraints",
+      ])
+      expect(params["reissue-set"]).toEqual([onPostgres.scope.schemas])
+      for (const s of onPostgres.steps)
+        expect(log.indexOf(s.sql)).toBeLessThan(set)
+      expect(log.indexOf("marker")).toBeGreaterThan(set + 3)
+      expect(log.filter((l) => l === "BEGIN")).toHaveLength(1)
+      expect(log.at(-1)).toBe("COMMIT")
+    })
+
+    it("reads and re-issues under the allowed preamble pairs, not the plan's preamble", async () => {
+      const { db, seen } = fakeDb()
+      expect(await executePlan(db, target, onPostgres, options)).toMatchObject({
+        status: "committed",
+      })
+      // Преамбула плану — лише `search_path`: без власних пар фази валідатор
+      // мови перевірив би тіла
+      expect(onPostgres.preamble).toEqual([
+        { name: "search_path", value: "pg_catalog" },
+      ])
+      const pinned = {
+        search_path: "pg_catalog",
+        check_function_bodies: "off",
+      }
+      for (const label of ["reissue-set", ...definitions])
+        expect(seen[label], label).toEqual([pinned])
+    })
+
+    it.each([
+      ["a plan without steps on postgres", { ...onPostgres, steps: [] }],
+      [
+        "a plan with steps on supabase",
+        { ...onPostgres, scope: plan.scope, providerLocks: NO_PROVIDER_TABLES },
+      ],
+    ])("re-issues nothing for %s", async (_, subject) => {
+      const { db, log } = fakeDb()
+      // План без кроків відбитка не змінює: результат — той самий стан
+      const outcome = await executePlan(
+        db,
+        target,
+        subject.steps.length === 0
+          ? { ...subject, desiredFingerprint: TARGET }
+          : subject,
+        options
+      )
+      expect(outcome).toMatchObject({ status: "committed" })
+      expect(log).not.toContain("reissue-set")
+      for (const d of definitions) expect(log).not.toContain(d)
+    })
+
+    it("stops with the function's name when it cannot be re-issued", async () => {
+      const { db, log } = fakeDb({
+        fail: (label) =>
+          label === REISSUED[1]!.definition
+            ? new ApplyDbError("must be owner of function g", "42501")
+            : undefined,
+      })
+      expect(await executePlan(db, target, onPostgres, options)).toMatchObject({
+        status: "failed",
+        diagnostics: [
+          {
+            code: "apply.function-reissue-failed",
+            params: {
+              function: "simetra.g(integer)",
+              sqlstate: "42501",
+              error: "must be owner of function g",
+            },
+          },
+        ],
+      })
+      expect(log).not.toContain("marker")
+      expect(log.at(-1)).toBe("ROLLBACK")
+    })
+
+    // Функції, яких роль не може замінити: Postgres відповів би на їхній
+    // текст 42501, тож фейк так і відповідає
+    const SKIPPED: ReissueRow[] = [
+      {
+        name: "app.h()",
+        definition:
+          "CREATE OR REPLACE FUNCTION app.h()\n RETURNS integer\n LANGUAGE sql\nAS $function$select 2$function$\n",
+        skip: "owner",
+      },
+      {
+        name: "simetra.k()",
+        definition:
+          "CREATE OR REPLACE FUNCTION simetra.k()\n RETURNS integer\n LANGUAGE sql\nAS $function$select 3$function$\n",
+        skip: "schema-create",
+      },
+    ]
+    const withSkipped = () =>
+      fakeDb({
+        reissue: [REISSUED[0]!, SKIPPED[0]!, REISSUED[1]!, SKIPPED[1]!],
+        fail: (label) =>
+          SKIPPED.some((f) => f.definition === label)
+            ? new ApplyDbError("must be owner of function", "42501")
+            : undefined,
+      })
+    const skippedWarnings = (outcome: ExecuteOutcome) =>
+      outcome.diagnostics.filter(
+        (d) => d.code === "apply.function-reissue-skipped"
+      )
+
+    it.each([
+      ["apply", "committed"],
+      ["rehearse", "rolledBack"],
+    ] as const)(
+      "re-issues the rest and warns with the name and reason of each function the role cannot re-issue (%s)",
+      async (mode, status) => {
+        const { db, log } = withSkipped()
+        const outcome = await executePlan(
+          db,
+          target,
+          onPostgres,
+          withMode(mode)
+        )
+        expect(outcome).toMatchObject({ status })
+        expect(skippedWarnings(outcome)).toEqual([
+          expect.objectContaining({
+            code: "apply.function-reissue-skipped",
+            severity: "warning",
+            params: {
+              count: 2,
+              functions: "app.h() (owner), simetra.k() (schema-create)",
+            },
+          }),
+        ])
+        for (const d of definitions) expect(log).toContain(d)
+        for (const f of SKIPPED) expect(log).not.toContain(f.definition)
+      }
+    )
+
+    it("does not warn about skipped functions in a proof run", async () => {
+      const { db, log } = withSkipped()
+      const outcome = await executePlan(
+        db,
+        target,
+        onPostgres,
+        withMode("proof")
+      )
+      expect(outcome).toMatchObject({ status: "committed" })
+      expect(skippedWarnings(outcome)).toEqual([])
+      for (const d of definitions) expect(log).toContain(d)
+      for (const f of SKIPPED) expect(log).not.toContain(f.definition)
+    })
+
+    it("re-issues in a proof run as well", async () => {
+      const { db, log } = fakeDb()
+      await executePlan(db, target, onPostgres, withMode("proof"))
+      expect(log).toContain("reissue-set")
+      for (const d of definitions) expect(log).toContain(d)
+    })
+
+    it("retries the whole attempt on a lock conflict while re-issuing and commits", async () => {
+      const { db, log } = fakeDb({
+        fail: (label, attempt) =>
+          label === definitions[0] && attempt === 1
+            ? new ApplyDbError(
+                "canceling statement due to lock timeout",
+                "55P03"
+              )
+            : undefined,
+      })
+      expect(await executePlan(db, target, onPostgres, options)).toMatchObject({
+        status: "committed",
+      })
+      expect(log.filter((l) => l === "BEGIN")).toHaveLength(2)
+      expect(log.at(-1)).toBe("COMMIT")
+    })
+
+    it("records the phase in the rehearsal evidence and the report", async () => {
+      const fake = clocked()
+      const outcome = await executePlan(fake.db, target, onPostgres, {
+        ...withMode("rehearse"),
+        clock: fake.clock,
+      })
+      if (outcome.status !== "rolledBack")
+        throw new Error(`not rolled back: ${outcome.status}`)
+      const report = rehearsalReport(PLAN_HASH, outcome.evidence)
+      const phases = report.durations.phases.map((p) => p.phase)
+      expect(
+        phases.slice(
+          phases.indexOf("environment"),
+          phases.indexOf("environment") + 3
+        )
+      ).toEqual(["environment", "reissue", "deferred"])
+      expect(
+        outcome.evidence.durations.steps
+          .filter((s) => s.phase === "reissue")
+          .map((s) => s.id)
+      ).toEqual([
+        "reissue-1",
+        "reissue-2",
+        "reissue-3",
+        "reissue-4",
+        "reissue-5",
+        "reissue-6",
+      ])
+      expect(rehearsalReportSchema.safeParse(report).success).toBe(true)
+    })
+  })
+
   it("runs a preamble of the search path alone as it is", async () => {
     const { db, seen } = fakeDb()
     const outcome = await executePlan(db, target, plan, options)
@@ -2104,8 +2485,78 @@ describe("executePlan", () => {
       check_function_bodies: "on",
     }
     expect(seen["plpgsql-check"]).toEqual([revalidation, revalidation])
-    // Режим звіряється лише для встановленого розширення
-    expect(log.indexOf("plpgsql-facts")).toBeGreaterThan(at)
+    // Наявність розширення звіряється й для тимчасового — у фазі 4, до
+    // блокувань і відбитка
+    expect(log.indexOf("plpgsql-facts")).toBeLessThan(at)
+  })
+
+  // Пакета розширення на сервері немає: відмова до блокувань, що називає
+  // розширення, а не сирий `CREATE EXTENSION` чи «ціль змінилася»
+  it.each(["transient", "installed"] as const)(
+    "refuses the plan mode %s when the server does not offer the extension, before the locks",
+    async (mode) => {
+      const { db, log } = fakeDb({
+        plpgsql: { installed: false, available: false },
+      })
+      expect(
+        await executePlan(db, target, { ...plan, plpgsqlCheck: mode }, options)
+      ).toMatchObject({
+        status: "refused",
+        diagnostics: [
+          {
+            code: "apply.extension-unavailable",
+            params: { extension: "plpgsql_check" },
+          },
+        ],
+      })
+      expect(log.some((l) => l.startsWith("LOCK TABLE"))).toBe(false)
+      expect(log.some((l) => l.startsWith("CREATE EXTENSION"))).toBe(false)
+    }
+  )
+
+  it("does not refuse when the extension is installed, though the server no longer offers it", async () => {
+    const { db } = fakeDb({
+      plpgsql: {
+        installed: true,
+        available: false,
+        schema: "ext",
+        schemaUsage: true,
+        functionExecute: true,
+      },
+    })
+    expect(
+      await executePlan(
+        db,
+        target,
+        { ...plan, plpgsqlCheck: "installed" },
+        options
+      )
+    ).toMatchObject({ status: "committed" })
+  })
+
+  // Копія доказу без пакета — не відмова фази 4: план без промоції
+  // попереджає й пропускає перевірку
+  it("leaves a proof copy without the extension to the warning path", async () => {
+    const copy = fakeDb({
+      plpgsql: { installed: false, available: false },
+      fail: (label) =>
+        label.startsWith("CREATE EXTENSION")
+          ? new ApplyDbError("could not open extension control file", "58P01")
+          : undefined,
+    })
+    expect(
+      await executePlan(
+        copy.db,
+        target,
+        { ...plan, plpgsqlCheck: "transient" },
+        { ...options, mode: "proof" }
+      )
+    ).toMatchObject({
+      status: "committed",
+      diagnostics: [
+        { code: "plan.plpgsql-check-unavailable", severity: "warning" },
+      ],
+    })
   })
 
   it("refuses a plpgsql error the steps brought in, with the trigger table", async () => {
@@ -2819,6 +3270,23 @@ describe("executePlan", () => {
       "whose environment step precedes a versions step",
       ["environment", "versions"] as const,
     ],
+    [
+      "whose numbering step precedes an engine step",
+      ["numbering", "engine"] as const,
+    ],
+    [
+      "whose carrier copy step precedes a numbering step",
+      ["carriers", "numbering"] as const,
+    ],
+    ["whose seed step precedes an engine step", ["seeds", "engine"] as const],
+    [
+      "whose seed step precedes a versions step",
+      ["seeds", "versions"] as const,
+    ],
+    [
+      "whose environment step precedes a seed step",
+      ["environment", "seeds"] as const,
+    ],
   ])("refuses a plan %s before BEGIN", async (_, origins) => {
     const { db, log } = fakeDb()
     const run = executePlan(
@@ -2833,7 +3301,7 @@ describe("executePlan", () => {
       options
     )
     await expect(run).rejects.toThrow(
-      "plan steps are out of origin order: intent, engine, carriers, versions, environment"
+      "plan steps are out of origin order: intent, engine, numbering, carriers, versions, seeds, environment"
     )
     expect(log).toEqual([])
   })

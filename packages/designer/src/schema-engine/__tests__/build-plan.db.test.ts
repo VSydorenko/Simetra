@@ -764,24 +764,6 @@ describe.concurrent("buildPlan", () => {
     )
   })
 
-  it("warns that the numbering of a new catalog is not generated", async () => {
-    const model = await compiled({ [PARTY]: party() })
-    await inTarget(EMPTY, async (url) => {
-      const outcome = await plan(url, model)
-      planned(outcome)
-      expect(
-        outcome.diagnostics.filter(
-          (d) => d.code === "plan.numbering-not-generated"
-        )
-      ).toEqual([
-        expect.objectContaining({
-          severity: "warning",
-          params: { object: "Party", table: "app.party" },
-        }),
-      ])
-    })
-  })
-
   it("requires permissions for destructive steps", async () => {
     const withNote = await compiled({
       [PARTY]: party([attribute("note", { id: uuid(9040) })]),

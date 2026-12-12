@@ -562,7 +562,7 @@ describe("apply lifecycle", () => {
     })
   })
 
-  // Перше застосування ставить згенеровану `number_period` в кінець, а
+  // Перше застосування ставить згенеровану `number_search` в кінець, а
   // наступний реквізит лягає вже після неї: копія доказу мусить відтворити
   // саме такий порядок, інакше кожен наступний план — `plan.clone-mismatch`
   it("plans again after an attribute is added to a document", async () => {
@@ -594,8 +594,8 @@ describe("apply lifecycle", () => {
       const names = (await columnOrder(url, "app.orders")).map(
         (c) => c.split(":")[1]!
       )
-      expect(names.indexOf("number_period")).toBeGreaterThanOrEqual(0)
-      expect(names.indexOf("number_period")).toBeLessThan(names.indexOf("note"))
+      expect(names.indexOf("number_search")).toBeGreaterThanOrEqual(0)
+      expect(names.indexOf("number_search")).toBeLessThan(names.indexOf("note"))
       expect(names.at(-1)).toBe("note")
 
       await writeMetadata(dir, party("Party", null), {

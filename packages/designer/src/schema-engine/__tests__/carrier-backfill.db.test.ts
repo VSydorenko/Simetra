@@ -1,17 +1,22 @@
 import { randomUUID } from "node:crypto"
 import pg from "pg"
 import { describe, expect, it, vi } from "vitest"
-import { canonicalSnapshot } from "simetra/compiler"
+import { buildRuntimeCatalog, canonicalSnapshot } from "simetra/compiler"
 import { buildPlan, executePlan, rehearsalReport } from "simetra/schema"
 import {
   ATTACHMENTS_TABLE,
   CHECKLIST_TABLE,
   COMMENT_FILE,
   COMMENT_TABLE,
+  containerChain,
   policyDomain,
   profileLayer,
   promotableTaskNote,
   refAttribute,
+  REPLY_FILE,
+  REPLY_NOTE_FILE,
+  REPLY_NOTE_TABLE,
+  REPLY_TABLE,
   TASK_FILE,
   TASK_NOTE_ADOPTED_TABLE,
   taskNoteMapping,
@@ -281,6 +286,7 @@ describe.concurrent("carrier copy steps on live rows", () => {
           planHash: artifact.planHash,
           allow,
           snapshot: canonicalSnapshot(after),
+          runtimeCatalog: buildRuntimeCatalog(after),
         })
       // Без дозволу на перезапис — відмова до будь-якого запису
       const refused = await apply(
@@ -363,6 +369,85 @@ describe.concurrent("carrier copy steps on live rows", () => {
     })
   })
 
+  // Спека прав контейнера §2: ланцюжок, доданий над наповненими таблицями,
+  // заповнюється рівень за рівнем — копія рівня читає вже заповнену копію
+  // рівня вище, тож неправильний порядок лишив би її порожньою.
+  it("a chain added over filled tables backfills every level", async () => {
+    const unbound = { containerBinding: undefined }
+    const before = await compiled(
+      policyDomain(
+        containerChain(),
+        {
+          [COMMENT_FILE]: unbound,
+          [REPLY_FILE]: unbound,
+          [REPLY_NOTE_FILE]: unbound,
+        },
+        profileLayer()
+      )
+    )
+    const after = await compiled(policyDomain(containerChain(), profileLayer()))
+    const id = {
+      org: randomUUID(),
+      project: randomUUID(),
+      task: randomUUID(),
+      comment: randomUUID(),
+      attachment: randomUUID(),
+      reply: randomUUID(),
+      note: randomUUID(),
+    }
+    await inModelTarget(after, async (url) => {
+      await establish(url, before)
+      await query(
+        url,
+        `insert into public.organization (id) values ('${id.org}');
+         insert into public.project (id, org_id) values ('${id.project}', '${id.org}');
+         insert into public.task (id, org_id, date, project_id)
+           values ('${id.task}', '${id.org}', now(), '${id.project}');
+         insert into public.${COMMENT_TABLE} (id, org_id, task_id)
+           values ('${id.comment}', '${id.org}', '${id.task}');
+         insert into public.${ATTACHMENTS_TABLE} (id, org_id, parent_id, line_number, label)
+           values ('${id.attachment}', '${id.org}', '${id.comment}', 1, 'a');
+         insert into public.${REPLY_TABLE} (id, org_id, comment_id)
+           values ('${id.reply}', '${id.org}', '${id.comment}');
+         insert into public.${REPLY_NOTE_TABLE} (id, org_id, reply_id)
+           values ('${id.note}', '${id.org}', '${id.reply}');`
+      )
+      const artifact = planned(
+        await buildPlan(engine, dbs, after, { target: { url } }, [])
+      )
+      expect(carrierTables(artifact)).toEqual([
+        COMMENT_TABLE,
+        REPLY_TABLE,
+        REPLY_NOTE_TABLE,
+        ATTACHMENTS_TABLE,
+      ])
+      const outcome = await executePlan(writer, { url }, artifact, {
+        mode: "apply",
+        planHash: artifact.planHash,
+        allow: artifact.requiredPermissions,
+        snapshot: canonicalSnapshot(after),
+        runtimeCatalog: buildRuntimeCatalog(after),
+      })
+      expect(outcome.diagnostics).toEqual([])
+      expect(outcome.status).toBe("committed")
+      expect(
+        await query(
+          url,
+          `select 'comment' as level, task_id_project_id as copy from public.${COMMENT_TABLE} where id = $1
+           union all select 'attachment', task_id_project_id from public.${ATTACHMENTS_TABLE} where id = $2
+           union all select 'reply', comment_id_project_id from public.${REPLY_TABLE} where id = $3
+           union all select 'note', reply_id_project_id from public.${REPLY_NOTE_TABLE} where id = $4`,
+          [id.comment, id.attachment, id.reply, id.note]
+        )
+      ).toEqual(
+        ["comment", "attachment", "reply", "note"].map((level) => ({
+          level,
+          copy: id.project,
+        }))
+      )
+    })
+  })
+
   it("a promotion backfills the copy of the renamed table", async () => {
     const p = await promoted(
       policyDomain(promotableTaskNote(), profileLayer()),
@@ -393,6 +478,7 @@ describe.concurrent("carrier copy steps on live rows", () => {
         planHash: artifact.planHash,
         allow: artifact.requiredPermissions,
         snapshot: canonicalSnapshot(p.after),
+        runtimeCatalog: buildRuntimeCatalog(p.after),
       }
       const rehearsed = await executePlan(writer, { url }, artifact, {
         ...base,

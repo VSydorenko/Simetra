@@ -35,6 +35,7 @@ import {
   link,
   region,
   sample,
+  PREPARE,
 } from "./fixtures"
 import { HARNESS_EPOCH, session, setup, type Override } from "./harness"
 
@@ -52,6 +53,7 @@ vi.mock("../compatibility", async (importOriginal) => {
 
 const handlerCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   format: 1,
+  platformVersion: "0.0.0-test",
   snapshotHash: "hash-1",
   provider: "supabase",
   rightsSnapshot: true,
@@ -115,6 +117,7 @@ const SNAPSHOT = {
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 }
 /** Відповідь функції знімка прав — для кейсів частини `rights`. */
@@ -147,6 +150,8 @@ function counted(runtime: CommandRuntime) {
     reconcileFiles: (store, options) => runtime.reconcileFiles(store, options),
     bindFileStore: (store) => runtime.bindFileStore(store),
     rebindFileStore: (store) => runtime.rebindFileStore(store),
+    acceptInvitation: (...args) => runtime.acceptInvitation(...args),
+    workspaces: (...args) => runtime.workspaces(...args),
   }
   return { runtime: wrapped, calls }
 }
@@ -248,13 +253,13 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       "невалідний конверт — invalid",
       { subject: SUBJECT },
       HTTP,
-      { code: "command.invalid", path: "request" },
+      { code: "command.invalid", path: "request", pathKind: "structural" },
     ],
     [
       "без subject",
       { request: { type: "read", items: [VERSION_PART] } },
       HTTP,
-      { code: "command.invalid", path: "subject" },
+      { code: "command.invalid", path: "subject", pathKind: "structural" },
     ],
     [
       "вхід, що кидає при читанні — invalid без path",
@@ -276,6 +281,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
         code: "command.invalid",
         reason: LIMIT_REASONS.tabularTooLarge,
         path: SECTION,
+        pathKind: "attribute",
         object: sample.id,
       },
     ],
@@ -287,20 +293,31 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
         code: "command.invalid",
         reason: LIMIT_REASONS.tabularTooLarge,
         path: SECTION,
+        pathKind: "attribute",
         object: sample.id,
       },
     ],
     [
-      "update без expectedVersion — шлях від операції, з object",
-      runOf({ action: "update", object: link.id, id: ID }),
+      "delete без expectedVersion — шлях від операції, з object",
+      runOf({ action: "delete", object: link.id, id: ID }),
       HTTP,
-      { code: "command.invalid", path: "expectedVersion", object: link.id },
+      {
+        code: "command.invalid",
+        path: "expectedVersion",
+        pathKind: "structural",
+        object: link.id,
+      },
     ],
     [
       "пакет: шлях без batch.<i>, object операції за індексом",
-      batchOf([deleteLink, { action: "update", object: client.id, id: ID }]),
+      batchOf([deleteLink, { action: "delete", object: client.id, id: ID }]),
       HTTP,
-      { code: "command.invalid", path: "expectedVersion", object: client.id },
+      {
+        code: "command.invalid",
+        path: "expectedVersion",
+        pathKind: "structural",
+        object: client.id,
+      },
     ],
     [
       "object не UUID — без object",
@@ -311,7 +328,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
         expectedVersion: 1,
       }),
       HTTP,
-      { code: "command.invalid", path: "object" },
+      { code: "command.invalid", path: "object", pathKind: "structural" },
     ],
     // Старий запит — нове розгортання: вкладка перезавантажується (без шимів).
     [
@@ -342,7 +359,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       "read без частин — invalid",
       readItems([]),
       HTTP,
-      { code: "command.invalid", path: "items" },
+      { code: "command.invalid", path: "items", pathKind: "structural" },
     ],
     // Крок 2: сесія.
     [
@@ -403,7 +420,12 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
     [
       "читання: шлях від запиту, з object",
       queryPart({ limit: 0 }),
-      { code: "command.invalid", path: "limit", object: region.id },
+      {
+        code: "command.invalid",
+        path: "limit",
+        pathKind: "structural",
+        object: region.id,
+      },
     ],
     [
       "known у формі, що його не бере — known-form",
@@ -419,13 +441,14 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
         code: "command.invalid",
         reason: "known-form",
         path: "known",
+        pathKind: "structural",
         object: region.id,
       },
     ],
     [
       "частина без query",
       { type: "query" },
-      { code: "command.invalid", path: "query" },
+      { code: "command.invalid", path: "query", pathKind: "structural" },
     ],
     ["частина не об'єкт", "version", { code: "command.invalid" }],
     ["частина, що кидає при читанні", revoked(), { code: "command.invalid" }],
@@ -621,7 +644,12 @@ describe("createDataHandler: steps 4–6", () => {
     )
     expect(items[0]).toStrictEqual({
       ok: false,
-      error: { code: "command.invalid", path: "limit", object: region.id },
+      error: {
+        code: "command.invalid",
+        path: "limit",
+        pathKind: "structural",
+        object: region.id,
+      },
     })
     expect(items[1]).toMatchObject({ ok: true, value: { snapshotHash: HASH } })
     expect(items[2]).toMatchObject({
@@ -1007,6 +1035,7 @@ describe("createDataHandler: steps 4–6", () => {
     expect(error).toStrictEqual({
       code: "command.invalid",
       path: "status_col",
+      pathKind: "attribute",
       object: sample.id,
     })
     expect(calls).toStrictEqual({ run: 0, read: 0, readParts: 0 })
@@ -1029,6 +1058,7 @@ describe("createDataHandler: steps 4–6", () => {
     expect(error).toMatchObject({
       code: "command.invalid",
       path: "region_id",
+      pathKind: "attribute",
       object: link.id,
     })
   })
@@ -1229,6 +1259,10 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
     id: ID,
     tabularSections: { [SECTION]: lines },
   })
+  // Версія в `update` необов'язкова, тож відмову за відсутнім полем шапки дає
+  // `delete`, де вона обов'язкова.
+  const logicalNoVersion = { ...logicalUpdate, action: "delete" }
+  const wireNoVersion = { ...wireUpdate, action: "delete" }
   const logicalDelete = {
     ...logicalUpdate,
     action: "delete",
@@ -1238,7 +1272,7 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
 
   const logicalRefusal = (input: unknown): CommandError | undefined => {
     try {
-      prepareInput(handlerCatalog, input)
+      prepareInput(handlerCatalog, input, PREPARE)
     } catch (e) {
       if (e instanceof CommandFailure) return e.error
       throw e
@@ -1247,7 +1281,12 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
   }
 
   it.each<[string, unknown, object, string]>([
-    ["a header field", logicalUpdate, runOf(wireUpdate), "expectedVersion"],
+    [
+      "a header field",
+      logicalNoVersion,
+      runOf(wireNoVersion),
+      "expectedVersion",
+    ],
     [
       "a tabular line",
       logicalCreate([{}, 1]),
@@ -1256,8 +1295,8 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
     ],
     [
       "a header field of the second batch operation",
-      [logicalDelete, logicalUpdate],
-      batchOf([wireDelete, wireUpdate]),
+      [logicalDelete, logicalNoVersion],
+      batchOf([wireDelete, wireNoVersion]),
       "expectedVersion",
     ],
     [
@@ -1270,16 +1309,21 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
     expect(logicalRefusal(logical)).toMatchObject({
       code: "command.invalid",
       path,
+      pathKind: "structural",
     })
     const { handle } = await harness()
     const refusal = errorOf(await handle(session, wire, HTTP))
+    // Структурний шлях на дроті — той самий, що й логічний: мапер його не
+    // змінює в жоден бік.
     expect(refusal).toMatchObject({
       code: "command.invalid",
       object: sample.id,
+      path,
+      pathKind: "structural",
     })
     const index = catalogIndex(handlerCatalog.objects)
-    expect(pathFromWire(index, sample.id, refusal.path ?? "")).toBe(path)
-    expect(pathToWire(index, sample.id, path)).toBe(refusal.path)
+    expect(pathFromWire(index, sample.id, "structural", path)).toBe(path)
+    expect(pathToWire(index, sample.id, "structural", path)).toBe(path)
   })
 
   // Хибний ключ запису `tabularSections` (не UUID ТЧ) зберігає сегмент:
@@ -1294,7 +1338,7 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
     const { handle } = await harness()
     expect(
       errorOf(await handle(session, runOf(operation), HTTP))
-    ).toMatchObject({ code: "command.invalid", path })
+    ).toMatchObject({ code: "command.invalid", path, pathKind: "structural" })
   })
 
   // Без `object` операцію пакета називає лише індекс: шлях його зберігає.
@@ -1302,7 +1346,7 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
   it.each<[string, unknown, string]>([
     [
       "an unknown object and a bad field",
-      [logicalDelete, { ...logicalUpdate, object: NOPE }],
+      [logicalDelete, { ...logicalNoVersion, object: NOPE }],
       "1.expectedVersion",
     ],
     [
@@ -1323,6 +1367,7 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
     expect(logicalRefusal(input)).toStrictEqual({
       code: "command.invalid",
       path,
+      pathKind: "structural",
     })
   })
 
@@ -1342,6 +1387,7 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
     expect(errorOf(await handle(session, wire, HTTP))).toStrictEqual({
       code: "command.invalid",
       path,
+      pathKind: "structural",
     })
   })
 })
@@ -1368,9 +1414,9 @@ describe("CommandRuntime.catalog", () => {
 })
 
 /**
- * База CAS за полями у формі передачі (Р1, Р7 плану T3): після мапінгу вона
+ * База CAS за полями у формі передачі (спека П4 §6.4, §6.9): після мапінгу вона
  * проходить ту саму перевірку, що й логічна, і доходить до ядра третім
- * аргументом фізичними колонками; вада форми (І6) — `command.invalid` без
+ * аргументом фізичними колонками; вада форми — `command.invalid` без
  * жодного оператора бази.
  */
 describe("expectedValues in wire form", () => {
@@ -1431,6 +1477,7 @@ describe("expectedValues in wire form", () => {
     ).toMatchObject({
       code: "command.invalid",
       path: "expectedValues",
+      pathKind: "structural",
       object: link.id,
     })
     expect(db.calls).toStrictEqual([])
@@ -1454,6 +1501,7 @@ describe("expectedValues in wire form", () => {
     ).toStrictEqual({
       code: "command.invalid",
       path: "expectedValues.region_id",
+      pathKind: "expectedValues",
       object: link.id,
     })
     expect(db.calls).toStrictEqual([])

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
+import type { RowEntry } from "../object-store"
 import type { SectionLine } from "../types"
-import { sectionLinesStale } from "../section-store"
+import {
+  sectionConfirmed,
+  sectionLinesStale,
+  type SectionEntry,
+} from "../section-store"
 import { harness, K1, K2, K3, row, S, T, type Harness } from "./store-support"
 
 const U = "00000000-0000-4000-8000-0000000000b3"
@@ -65,6 +70,91 @@ describe("sectionLinesStale", () => {
     expect(
       sectionLinesStale(h.sections.get(K1, "lines")!, h.store.get(K1)!)
     ).toBe(true)
+  })
+})
+
+describe("sectionConfirmed", () => {
+  // Підтверджена шапка версії 5 епохи A і повна підмножина під нею; кожен
+  // рядок таблиці ламає рівно одну умову.
+  const header: RowEntry = {
+    row: row(K1, 5),
+    scope: S,
+    version: 5,
+    versionEpoch: EA,
+    writtenEpoch: 1,
+    owners: 1,
+    lazyVersions: new Map(),
+    lazyEpochs: new Map(),
+    stale: {},
+  }
+  const lines: SectionEntry = {
+    lines: LINES,
+    ownerVersion: 5,
+    versionEpoch: EA,
+    complete: true,
+    scope: S,
+  }
+
+  it("a full subset at the version and epoch of a confirmed header is confirmed", () => {
+    expect(sectionConfirmed(header, lines, EA)).toBe(true)
+  })
+
+  it.each<
+    [string, RowEntry | undefined, SectionEntry | undefined, string | null]
+  >([
+    ["no header", undefined, lines, EA],
+    ["no lines", header, undefined, EA],
+    [
+      "header removed",
+      { ...header, removed: { epoch: 2, divergent: false, id: 1, proof: 2 } },
+      lines,
+      EA,
+    ],
+    [
+      "header hidden",
+      { ...header, stale: { hidden: { epoch: 2 } } },
+      lines,
+      EA,
+    ],
+    ["header epoch mark", { ...header, stale: { epoch: true } }, lines, EA],
+    [
+      "header known as older",
+      {
+        ...header,
+        stale: { minVersion: { v: 6, epoch: 2, versionEpoch: EA } },
+      },
+      lines,
+      EA,
+    ],
+    ["current version epoch unknown", header, lines, null],
+    ["header of another epoch than the current", header, lines, EB],
+    ["an incomplete subset", header, { ...lines, complete: false }, EA],
+    [
+      "lines marked by an epoch switch",
+      header,
+      { ...lines, staleEpoch: true },
+      EA,
+    ],
+    [
+      "lines below the header version",
+      header,
+      { ...lines, ownerVersion: 4 },
+      EA,
+    ],
+    [
+      "lines above the header version",
+      header,
+      { ...lines, ownerVersion: 6 },
+      EA,
+    ],
+    [
+      "lines of another version epoch",
+      header,
+      { ...lines, versionEpoch: EB },
+      EA,
+    ],
+  ])("%s: not confirmed", (_, h, l, current) => {
+    expect(sectionConfirmed(h, l, current)).toBe(false)
   })
 })
 

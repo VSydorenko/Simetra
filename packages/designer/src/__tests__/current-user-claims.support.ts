@@ -58,7 +58,7 @@ const heldEnv = () =>
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, model.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model))
         const { org, user } = await seedRuntimeActor(owner)
         const other = await seedRuntimeActor(owner)
         const foreign = randomUUID()
@@ -121,7 +121,7 @@ export function describeBetterAuthClaims() {
       })
       const { rows } = await runtime.read(claims, { object: GAUGE, limit: 10 })
       expect({
-        created: created.rows.map((r) => [r.ref, r.createdBy]),
+        created: created.rows.map((r) => [r!.ref, r!.createdBy]),
         read: rows.map((r) => [r.ref, r.createdBy]),
       }).toEqual({
         created: [[id, env.user]],

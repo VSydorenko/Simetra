@@ -1,13 +1,17 @@
 import { runtimeHandleOf } from "./runtime/handle"
 import type { DataRuntime } from "./runtime/runtime"
 import type { CoreSession } from "./store/core"
-import type { UpdateOptions } from "./store/overlay"
+import type {
+  CreateOptions,
+  MarkDeletionOptions,
+  UpdateLineOptions,
+  UpdateOptions,
+} from "./store/overlay"
 import type { Key, Mutation, ObjectName, Values } from "./store/types"
 
 /**
  * The write API of the data runtime (P4-B spec §7.1). Each call is one
- * mutation in the journal and one `run`; the thin M3 slice has `update`
- * with the `await` policy only.
+ * mutation in the journal and one `run`, with the `await` policy.
  */
 export interface DataWriter {
   /**
@@ -16,11 +20,43 @@ export interface DataWriter {
    * until the answer and has the state `pending`; `settled` resolves when
    * the attempt settles and never rejects. Throws synchronously, before the
    * transport, only for a caller error: `TypeError` for a name outside the
-   * catalog, `DataError` `data.version-required`. A refusal by the write
+   * catalog, for the key or the version of the row in `values`, for an
+   * attribute the catalog does not let `update` write, or for `baseValues`
+   * that do not cover every field of `values`, `DataError`
+   * `data.version-required`. A refusal by the write
    * state settles failed with its `DataError`, without the transport and
-   * with the journal unchanged: `data.mutation-pending` (the key has a
-   * `pending` mutation), `data.journal-full`. An update of a key with a
-   * `failed`, `conflict` or `unknown` mutation replaces it.
+   * with the journal unchanged: `data.journal-full`. An update of a key
+   * whose attempt is in flight waits in the key queue and starts once that
+   * attempt settles; an update of a key with a `failed`, `conflict` or
+   * `unknown` mutation replaces the ones whose fields it covers.
+   *
+   * With `baseValues` — the value of each field of `values` when the edit
+   * began — their bases go as `expectedValues` (a concurrent change of
+   * another field is kept). Every given field is sent, even one equal to
+   * its base, and the update settles `{ ok: true }` only from the server's
+   * answer to its own `run`; an earlier queued update of the key gives the
+   * base of the fields it carries. The bases are checked before the attempt against
+   * the confirmed row; when the stored row is not confirmed — missing,
+   * removed, hidden, marked stale by a version epoch switch or a newer known
+   * version, of another epoch, or no current epoch is known yet (after
+   * hydration) — or a lazy field is not loaded, the key is first re-read by
+   * key and the bases are checked against that answer. A base that does not
+   * match settles `conflict` without the transport; a re-read that gives no
+   * row settles `failed` (`command.unavailable`) without the transport,
+   * with `retry` unless the row is hidden or removed. A version refusal gets one retry over a re-read row whose
+   * bases still match. Without `baseValues` every given field is sent too;
+   * the row version goes only when every sent field has a base inherited
+   * from an earlier queued update of the key and checked against the row,
+   * otherwise `expectedVersion`.
+   *
+   * The confirmed row of the own write (its `run` answer or the
+   * confirmation re-read) is judged by the filter of every live `full` and
+   * `window` view of the object that holds the key, once the key queue
+   * empties with no refusal left unresolved (while a successor waits or a
+   * refusal awaits `cancel`, `dismiss` or `retry`, the row stays): a view whose filter
+   * refuses it drops the row without a re-read, one that still accepts it
+   * but whose sort field changed keeps it in place and gets `needsRefresh`;
+   * a refusal alone changes no composition.
    */
   update(
     object: ObjectName,
@@ -28,6 +64,122 @@ export interface DataWriter {
     values: Values,
     options: UpdateOptions
   ): Mutation
+  /**
+   * Creates one row. The writer generates its id (`crypto.randomUUID`);
+   * `values` never carry the key. A scope kind root takes no id — the
+   * server generates it. The host learns the id from the row `settled`
+   * resolves with. The values go as given: `create`
+   * fills none (a missing field gets the column default; `defaults` gives
+   * the initial values of a form). The row shows nowhere until the answer;
+   * `settled` resolves `{ ok: true }` only from the server's answer to its own
+   * `run`, and the confirmed row then appears once, first, in every live
+   * `full` and `window` view of the object whose filter accepts it — unless
+   * its scope was purged or lost to the rights since the call; then it shows
+   * nowhere and `settled` carries `rows: [undefined]`; so does an answer of
+   * another row version epoch than the session's (also while no read has
+   * given one yet) — the row appears with the next load or `refresh()`. A
+   * view with `include` shows the row's references as `null` until its next
+   * re-read. A refusal
+   * leaves the mutation in the journal with its state and actions. Throws
+   * synchronously only for a caller error: `TypeError` for a name outside the
+   * catalog, for the key or the version of the row in `values` or in
+   * `creatorMember`, for an attribute the catalog does not let `create`
+   * write in either, or for `creatorMember` on an object that is not a
+   * scope root with a creator;
+   * `data.journal-full` settles failed without the transport.
+   */
+  create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
+  /**
+   * Sets or clears the deletion mark of one row by id and the confirmed
+   * version (`expectedVersion`, the version path only: no `baseValues`).
+   * It always sends a `run`, even when the mark equals the current value,
+   * and `settled` resolves `{ ok: true }` only from the server's answer to
+   * it; the shown row keeps its values until then and has the state
+   * `pending`. The key queue, the write admission and the table of codes
+   * and states are those of `update`: a refusal leaves the mutation in the
+   * journal with its state and actions, and a failed `markDeletion` is
+   * replaced only by another one. Throws synchronously, before the
+   * transport, only for a caller error: `TypeError` for a name outside the
+   * catalog, `DataError` `data.version-required`; `data.journal-full`
+   * settles failed without the transport.
+   * The confirmed row of the own write is judged once the key queue empties and no
+   * refusal is left unresolved, as for `update`: a view whose filter refuses it drops the row without a
+   * re-read.
+   */
+  markDeletion(
+    object: ObjectName,
+    id: Key,
+    mark: boolean,
+    options: MarkDeletionOptions
+  ): Mutation
+  /**
+   * Adds one line to a tabular section of the owner row: `line` is the new
+   * line's id (the client gives it, `crypto.randomUUID`), `values` its
+   * attributes. A line delta is a mutation of the owner key: it waits in the
+   * owner's key queue like `update`, with the same write admission, states
+   * and actions. At its start the core reads the section and applies the
+   * delta to the full set of its lines whose version equals the confirmed
+   * version of the owner; the whole array goes with that version, so a
+   * concurrent change of other lines or fields is kept. `settled` resolves
+   * `{ ok: true }` (with the owner row) only from the server's answer to its
+   * own `run`, after the section is re-read. It settles `conflict` without
+   * the transport when the section is not confirmed in time (reason
+   * `section-unconfirmed`), the owner is removed or purged
+   * (`owner-removed`), or the line already exists (`line-present`); a
+   * version refusal is a `conflict` without a retry. Throws synchronously,
+   * before the transport, only for a caller error: `TypeError` for a name
+   * outside the catalog, for `values` that name the line id, owner or
+   * number, or for a field the line does not take (an attribute without
+   * `insert`: on the wire a line is its key and its insert attributes);
+   * `DataError` `data.tabular-incomplete` for an owner with neither the full
+   * lines of the section in the store nor a held `section` view. An owner
+   * that is `removed` settles `conflict` (`owner-removed`) instead.
+   */
+  addLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key,
+    values: Values
+  ): Mutation
+  /**
+   * Changes the given fields of one line, as {@link addLine}. `baseValues`
+   * gives the value of each field of `values` when the edit began; an
+   * earlier queued delta of the same line gives the base of the fields it
+   * carries. The bases are checked against the line in the confirmed
+   * section: a difference settles `conflict` (reason `fields`), a line that
+   * is gone `conflict` (`line-missing`), both without the transport.
+   * `TypeError` also for `baseValues` that do not cover every field, and
+   * for a field without `update`: stricter than the server on purpose, which
+   * checks a line against the insert attributes only.
+   */
+  updateLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key,
+    values: Values,
+    options: UpdateLineOptions
+  ): Mutation
+  /**
+   * Removes one line, as {@link addLine}; a line that is already gone
+   * settles `conflict` (`line-missing`) without the transport.
+   */
+  removeLine(
+    object: ObjectName,
+    owner: Key,
+    section: string,
+    line: Key
+  ): Mutation
+  /**
+   * The initial values of a new row of the object: the literals and `empty`
+   * of its attributes' `defaultValue`, and the attributes that carry the
+   * owning user, filled with the current user's id (none before the rights
+   * snapshot arrives). Values the database computes (`now`, `today`,
+   * `newUuid`) stay out. A fresh object every call; `TypeError` for a name
+   * outside the catalog.
+   */
+  defaults(object: ObjectName): Values
 }
 
 /**
@@ -38,6 +190,16 @@ export function createWriter(core: CoreSession): DataWriter {
   return Object.freeze({
     update: (object, id, values, options) =>
       core.update(object, id, values, options),
+    create: (object, values, options) => core.create(object, values, options),
+    markDeletion: (object, id, mark, options) =>
+      core.markDeletion(object, id, mark, options),
+    addLine: (object, owner, section, line, values) =>
+      core.addLine(object, owner, section, line, values),
+    updateLine: (object, owner, section, line, values, options) =>
+      core.updateLine(object, owner, section, line, values, options),
+    removeLine: (object, owner, section, line) =>
+      core.removeLine(object, owner, section, line),
+    defaults: (object) => core.defaults(object),
   } satisfies DataWriter)
 }
 

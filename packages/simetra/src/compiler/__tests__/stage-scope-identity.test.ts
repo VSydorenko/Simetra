@@ -234,7 +234,12 @@ describe("stage 2: scope identity", () => {
       scopeKinds: [base.scopeKinds[0], { ...base.scopeKinds[1], name: "code" }],
     }
     const result = await compileScoped(
-      { [CP]: catalog("Counterparty", { scope: "code", codeLength: 9 }) },
+      {
+        [CP]: catalog("Counterparty", {
+          scope: "code",
+          numbering: { numberLength: 9 },
+        }),
+      },
       renamed
     )
     expect(codes(result)).toEqual([
@@ -242,7 +247,7 @@ describe("stage 2: scope identity", () => {
     ])
     // Без коду в довідника імені `code` ніщо не займає.
     const noCode = await compileScoped(
-      { [CP]: catalog("Counterparty", { scope: "code", codeLength: 0 }) },
+      { [CP]: catalog("Counterparty", { scope: "code", numbering: false }) },
       renamed
     )
     expectClean(noCode, { allow: ["rights.scope-kind-unread"] })

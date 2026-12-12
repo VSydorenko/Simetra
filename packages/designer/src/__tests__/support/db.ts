@@ -1,7 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import { withDatabaseName } from "@supabase/pg-delta"
 import pg from "pg"
-import { canonicalSnapshot, type CompiledModel } from "simetra/compiler"
+import {
+  buildRuntimeCatalog,
+  canonicalSnapshot,
+  type CompiledModel,
+} from "simetra/compiler"
 import {
   CommandFailure,
   LOGIN_ROLE_REQUEST_PURPOSES,
@@ -13,6 +17,7 @@ import {
   RIGHTS_MAINTENANCE_SETTING,
   SIGNAL_OUTBOX,
   type CommandError,
+  type RuntimeCatalog,
   type SessionClaims,
 } from "simetra/model"
 import {
@@ -75,6 +80,46 @@ export function outboxSql(model: CompiledModel): string {
     .statements.filter((s) =>
       s.kind === "unit" ? units.has(s.object) : s.object === table
     )
+    .map((s) => s.sql)
+    .join("\n")
+}
+
+/**
+ * Statements of the desired state of `model` that create the numbering tables
+ * of the platform (the counter and the registry with its unique index; the
+ * numbering spec §5.2), in creation order. They are in every project, so a
+ * target built from raw SQL as an applied database adds them with these.
+ */
+export function numberingSql(model: CompiledModel): string {
+  const objects = new Set([
+    "simetra.number_counters",
+    "simetra.numbers",
+    "simetra.numbers_unique",
+  ])
+  return renderDesiredState(model)
+    .statements.filter((s) => objects.has(s.object))
+    .map((s) => s.sql)
+    .join("\n")
+}
+
+/**
+ * SQL of the project-level platform layer of `model`: the `platformLayer`
+ * units without an owner object, which the compiler puts into every project.
+ * The filter is structural on purpose: it takes every such unit the project
+ * has (the emptiness function `simetra.rich_text_is_empty(jsonb)` and, when
+ * the project has them, the subject functions), not one named function. Every
+ * statement is idempotent (`CREATE OR REPLACE`, `GRANT`, `REVOKE`).
+ */
+export function projectPlatformSql(model: CompiledModel): string {
+  const units = new Set(
+    model.sqlUnits
+      .filter(
+        (u) => u.generator === "platformLayer" && u.ownerObjectId === undefined
+      )
+      .map((u) => u.identity)
+  )
+  return renderDesiredState(model)
+    .statements.filter((s) => s.kind === "unit" && units.has(s.object))
     .map((s) => s.sql)
     .join("\n")
 }
@@ -231,6 +276,7 @@ export async function applyOn(url: string, model: CompiledModel) {
       planHash: artifact.planHash,
       allow: artifact.requiredPermissions,
       snapshot: canonicalSnapshot(model),
+      runtimeCatalog: buildRuntimeCatalog(model),
     }
   )
 }
@@ -471,19 +517,21 @@ export function pooledOf(pool: pg.Pool | null): pg.Pool {
 }
 
 /**
- * Records `hash` as the applied snapshot in `simetra.marker` (every `NOT NULL`
- * column of `renderApplyState`, placeholders elsewhere): the runtime compares
- * only the hash. Replaces the row, so a test can switch the hash.
+ * Records `catalog` as the applied runtime catalog in `simetra.marker`, and its
+ * `snapshotHash` as the applied snapshot hash (every `NOT NULL` column of
+ * `renderApplyState`, placeholders elsewhere): the runtime judges the catalog,
+ * rights maintenance compares the hash. Replaces both on conflict, so a test
+ * can switch the applied model.
  */
 export async function seedMarker(
   client: pg.Client,
-  hash: string
+  catalog: RuntimeCatalog
 ): Promise<void> {
   await client.query(
-    `INSERT INTO simetra.marker (format, snapshot_hash, snapshot, scope, catalog, engine_name, engine_version, fingerprint, fingerprint_version, platform_version, plan_hash)
-     VALUES (1, $1, '{}', '{}', '{}', 'engine', '1', '{}', 1, '0', 'plan')
-     ON CONFLICT (singleton) DO UPDATE SET snapshot_hash = EXCLUDED.snapshot_hash`,
-    [hash]
+    `INSERT INTO simetra.marker (format, snapshot_hash, snapshot, scope, catalog, engine_name, engine_version, fingerprint, fingerprint_version, platform_version, plan_hash, runtime_catalog)
+     VALUES (1, $1, '{}', '{}', '{}', 'engine', '1', '{}', 1, '0', 'plan', $2::jsonb)
+     ON CONFLICT (singleton) DO UPDATE SET snapshot_hash = EXCLUDED.snapshot_hash, runtime_catalog = EXCLUDED.runtime_catalog`,
+    [catalog.snapshotHash, JSON.stringify(catalog)]
   )
 }
 

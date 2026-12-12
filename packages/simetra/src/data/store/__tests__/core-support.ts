@@ -5,14 +5,17 @@ import type {
   SourceAdapter,
 } from "simetra/model"
 import {
+  MEMBERSHIP_ID,
   ORGANIZATION_ID,
   catalogEntry,
+  catalogEntryAttribute,
 } from "../../../model/runtime/__tests__/entries"
 import { createCore, inspectCore, type CoreSession } from "../core"
 import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { collectReads, type ReadCollector } from "./oracles"
 import {
   createFakeSource,
+  type FakeObject,
   type FakeRead,
   type FakeSource,
 } from "../testing/fake-source"
@@ -47,6 +50,26 @@ export const org: CatalogEntry = catalogEntry({
   tabularSections: [],
 })
 export const OBJECTS = [task, org]
+
+export const MEMBER = "Catalog.OrgMember"
+/** The membership catalog of the organization root with a creator. */
+export const orgMember: CatalogEntry = catalogEntry({
+  id: MEMBERSHIP_ID,
+  name: "OrgMember",
+  kindLabel: "org-member",
+  table: { schema: "public", name: "org_member" },
+  attributes: [
+    task.attributes[0]!,
+    catalogEntryAttribute({ name: "user", column: "user_id" }),
+  ],
+  tabularSections: [],
+})
+/** The catalog with a root that has a creator (`creatorMember`, P4 §6.13). */
+export const ROOT_OBJECTS = [
+  task,
+  { ...org, rootCreate: true as const, creatorMembership: MEMBERSHIP_ID },
+  orgMember,
+]
 
 export const key = (n: number): Key =>
   `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
@@ -83,11 +106,19 @@ export function setup(
     onSessionChanged?: () => void
     /** The signal transport of the core; needs `rightsSnapshot` to be used. */
     signals?: SignalTransport
+    /** The version epoch of the fake server; own writes answer only with one. */
+    epoch?: string
+    /** Objects whose module has `beforeWrite`: the fake judges the version (ADR-0096). */
+    beforeWrite?: readonly FakeObject[]
   } = {}
 ): CoreHarness {
   const fake = createFakeSource({
     objects: options.objects ?? OBJECTS,
     mode: options.mode,
+    ...(options.epoch === undefined ? {} : { epoch: options.epoch }),
+    ...(options.beforeWrite === undefined
+      ? {}
+      : { beforeWrite: options.beforeWrite }),
   })
   const limits = { ...DEFAULT_CORE_LIMITS, ...options.limits }
   const adapter: SourceAdapter =
@@ -240,3 +271,28 @@ export const keysIn = (snapshot: ViewSnapshot) =>
   snapshot.rows.map((r) => r.key)
 
 export type { FakeRead }
+
+/**
+ * Рядок 22: запит ТЧ — дві частини (рядки й шапка). Бере обидві частини
+ * одного запиту; `headerAt` — мить, на яку відповідає шапка (старша за мить
+ * рядків дає ТЧ над власником, чию шапку в сховищі не підтверджено версією).
+ */
+export function takeSection(
+  fake: FakeSource,
+  which: (read: FakeRead) => boolean
+) {
+  const section = fake.take(which)
+  const header = fake.take((r) => r.log.request === section.log.request)
+  return {
+    section,
+    header,
+    answer(headerAt?: number) {
+      section.answer()
+      header.answer(headerAt)
+    },
+    fail(error: Parameters<FakeRead["fail"]>[0]) {
+      section.fail(error)
+      header.answer()
+    },
+  }
+}

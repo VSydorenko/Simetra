@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { compile } from "simetra/compiler"
-import type { PhysicalTable } from "simetra/model"
+import { USER_KINDS, type PhysicalTable } from "simetra/model"
 import {
   expectClean,
   attribute,
@@ -58,9 +58,30 @@ describe("users catalog role", () => {
     )
     expect(users.checks).toContainEqual(
       expect.objectContaining({
-        expression: "user_kind IN ('human', 'agent')",
+        expression: "user_kind IN ('human', 'agent', 'machine', 'system')",
       })
     )
+  })
+
+  // Зміну виразу CHECK двигун схеми веде як DROP + ADD CONSTRAINT; тут — що
+  // проєкт, зібраний до й після, відрізняється саме виразом CHECK `user_kind`,
+  // а літерал будується зі сталої видів, а не лежить окремо.
+  it("the user_kind CHECK is built from the kind values and replaces the two-value one", async () => {
+    const { physical } = await compileOk({ [USERS_FILE]: usersCatalog() })
+    const check = tableOf(physical, "users").checks.find((c) =>
+      c.expression.startsWith("user_kind IN")
+    )
+    expect(check).toBeDefined()
+    const before = {
+      ...check!,
+      expression: "user_kind IN ('human', 'agent')",
+    }
+    expect(check!.name).toBe(before.name)
+    expect(check!.expression).not.toBe(before.expression)
+    expect(check!.expression).toBe(
+      `user_kind IN (${USER_KINDS.map((kind) => `'${kind}'`).join(", ")})`
+    )
+    expect(USER_KINDS).toEqual(["human", "agent", "machine", "system"])
   })
 
   it("a plain catalog has no platform user columns", async () => {
@@ -331,6 +352,7 @@ describe("users catalog role", () => {
       descriptionColumn: "description",
       descriptionLength: 80,
       invalidColumn: "invalid",
+      kindColumn: "user_kind",
     })
   })
 
@@ -353,7 +375,7 @@ describe("trackAuthor", () => {
     const sale = tableOf(physical, "sale")
     expect(
       sale.columns
-        .filter((c) => c.name.endsWith("_by_id"))
+        .filter((c) => c.name.endsWith("_by_id") && c.name !== "posted_by_id")
         .map((c) => [c.name, c.type, c.notNull])
     ).toEqual([
       ["created_by_id", "uuid", false],
@@ -370,6 +392,41 @@ describe("trackAuthor", () => {
       expect(sale.indexes).toContainEqual(
         expect.objectContaining({ keys: [{ column }] })
       )
+    }
+  })
+
+  it("a document has posted_at and posted_by_id without trackAuthor", async () => {
+    const { physical } = await compileOk({
+      [USERS_FILE]: usersCatalog(),
+      [SALE]: document("Sale"),
+    })
+    const sale = tableOf(physical, "sale")
+    expect(
+      sale.columns
+        .filter((c) => c.name.startsWith("posted_"))
+        .map((c) => [c.name, c.type, c.notNull])
+    ).toEqual([
+      ["posted_at", "timestamp with time zone", false],
+      ["posted_by_id", "uuid", false],
+    ])
+    expect(sale.foreignKeys).toContainEqual(
+      expect.objectContaining({
+        columns: ["posted_by_id"],
+        references: { schema: "public", table: "users", columns: ["id"] },
+      })
+    )
+  })
+
+  it("without a users catalog posted_by_id is absent, nothing is raised, and the effects of post and unpost keep posted_at", async () => {
+    const model = await compileOk({ [SALE]: document("Sale") })
+    const names = tableOf(model.physical, "sale").columns.map((c) => c.name)
+    expect(names).toContain("posted_at")
+    expect(names).not.toContain("posted_by_id")
+    const sale = model.contracts.rights.find((c) => c.table.name === "sale")!
+    for (const name of ["post", "unpost"]) {
+      expect(
+        sale.actions.find((a) => a.action === name)!.effects.header
+      ).toEqual(["posted", "posted_at"])
     }
   })
 

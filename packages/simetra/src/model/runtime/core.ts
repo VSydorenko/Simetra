@@ -18,9 +18,13 @@ export const COMMAND_CORE_ERRORS = {
     expectedValues: "p_expected_values",
     mark: "p_mark",
     predefined: "predefined",
+    // `publish` позначеного рядка (Р-D1-10): позначений не публікується.
+    marked: "marked",
     // Рядок членства творця кореня (спека П4 §6.13): сам аргумент і префікс
     // протоколу `creatorMember.<колонка>`.
     creatorMember: "creatorMember",
+    // Тригер стану мови (Р-B2-4): незмінні колонки, переходи стану, видалення.
+    languageState: "language-state",
   },
   context: {
     errcode: "42501",
@@ -42,6 +46,49 @@ export const COMMAND_CORE_ERRORS = {
     deltaDomain: "delta-domain",
     roleInUse: "role-in-use",
     lastFullAccess: "last-full-access",
+    maxHolders: "max-holders",
+  },
+  // Видача запрошення (спека запрошень §4): рядок учасника вже не очікує —
+  // користувач заповнений чи рядок позначено. Свій `MESSAGE` під `P0001`:
+  // T3 мапить його окремою гілкою, а доти він — `command.internal`.
+  invitationNotPending: {
+    errcode: "P0001",
+    message: "invitation.not-pending",
+  },
+  // Провізія службового користувача (спека М9 §5.2, крок 2 ядра): та сама
+  // форма, що в запрошення, — свій `MESSAGE` під `P0001`.
+  principalNotPending: {
+    errcode: "P0001",
+    message: "principal.not-pending",
+  },
+  // Відмова проведеного документа (спека «Документ» §5.7, §5.1): `mark_deletion` на
+  // рядку зі станом «проведено»; К3 ділить пару з `post` і тригером
+  // незмінності. `P0001` — той самий `errcode`, що й `command.conflict`, тож T3
+  // мапить пару окремою гілкою до `switch` за кодом і повідомленням разом.
+  posted: {
+    errcode: "P0001",
+    message: "document.posted",
+    reason: "posted",
+  },
+  // Відмови станів ядер `post` і `unpost` (спека «Документ» §5.4, §5.9): та
+  // сама форма й `errcode`, що в `posted`; T3 мапить їх у `command.invalid`
+  // з `reason`.
+  notPosted: {
+    errcode: "P0001",
+    message: "document.not-posted",
+    reason: "not-posted",
+  },
+  deletionMarked: {
+    errcode: "P0001",
+    message: "document.deletion-marked",
+    reason: "deletion-marked",
+  },
+  // Обов'язковий при проведенні реквізит рядка ТЧ (§5.4, крок 4): справжній
+  // `23502` з `TABLE` і `COLUMN`, як у відмови сховища, тож наявна гілка
+  // мапінгу `23502` бачить таблицю й колонку; `DETAIL` — номер рядка ТЧ.
+  requiredOnPost: {
+    errcode: "23502",
+    message: "document.required-on-post",
   },
   conflict: {
     errcode: "P0001",
@@ -55,6 +102,17 @@ export const COMMAND_CORE_ERRORS = {
 } as const
 
 /**
+ * Відмови нумерації (нумерація §5.3): тригер призначення номера кидає
+ * `errcode` з `MESSAGE`, а T3 мапить його в `command.invalid` з `reason`.
+ * Одна константа для генератора тригера (T1) і мапінгу (T3).
+ */
+export const NUMBERING_ERRORS = {
+  errcode: "22023",
+  overflow: { message: "numbering.overflow", reason: "number-overflow" },
+  prefix: { message: "numbering.prefix", reason: "number-prefix" },
+} as const
+
+/**
  * Відмова функцій запобіжника `simetra.rights_require` і
  * `simetra.rights_require_scope` (спека декларацій функцій §5.2): одна для
  * невідомої пари, відсутнього права, відсутнього рядка і `NULL`.
@@ -65,10 +123,25 @@ export const RIGHTS_REQUIRE_ERROR = {
   noRight: "no-right",
 } as const
 
+/**
+ * The invitation acceptance function in the `simetra` schema (invitations
+ * spec §5): T1 generates it, T3 calls it from `acceptInvitation`.
+ */
+export const INVITATION_ACCEPT_FUNCTION_NAME = "invitation_accept"
+
 /** Тригер ієрархії відмовляє поза `READ COMMITTED` (спека П4 §6.6). */
 export const HIERARCHY_ISOLATION_ERROR = {
   errcode: "0A000",
   message: "hierarchy.isolation",
+} as const
+
+/**
+ * Читання для контролю залишку відмовляє поза `READ COMMITTED` (спека
+ * «Документ» §5.5): знімок транзакції не бачив би закоміченого до замка.
+ */
+export const BALANCE_CHECK_ISOLATION_ERROR = {
+  errcode: "0A000",
+  message: "balance-check.isolation",
 } as const
 
 /**
@@ -86,6 +159,12 @@ export const CURRENT_USER_FUNCTION_NAME = "current_user_id"
 
 /** Функція хеша застосованого знімка (схема — `PLATFORM_SCHEMA`). */
 export const APPLIED_SNAPSHOT_HASH_FUNCTION_NAME = "applied_snapshot_hash"
+
+/**
+ * Функція застосованого каталогу рантайму (схема — `PLATFORM_SCHEMA`): `jsonb`
+ * `{"catalog": …}` з рядка marker, `NULL` без рядка.
+ */
+export const APPLIED_RUNTIME_CATALOG_FUNCTION_NAME = "applied_runtime_catalog"
 
 /** Функція епохи версій рядків бази (схема — `PLATFORM_SCHEMA`). */
 export const ROW_VERSION_EPOCH_FUNCTION_NAME = "row_version_epoch"

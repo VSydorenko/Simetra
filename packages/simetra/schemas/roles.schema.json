@@ -17,6 +17,21 @@
       "pattern": "^[A-Z][A-Za-z0-9]*$",
       "description": "Logical object name in PascalCase."
     },
+    "title": {
+      "description": "Human-readable title of the object.",
+      "type": "object",
+      "properties": {
+        "uk": {
+          "description": "Ukrainian text.",
+          "type": "string"
+        },
+        "en": {
+          "description": "English text.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "kind": {
       "type": "string",
       "const": "Role",
@@ -63,7 +78,8 @@
                         "PgEnum",
                         "EventSubscription",
                         "RightsSet",
-                        "Role"
+                        "Role",
+                        "Numerator"
                       ],
                       "description": "Kind of the referenced metadata object."
                     },
@@ -169,7 +185,8 @@
               "PgEnum",
               "EventSubscription",
               "RightsSet",
-              "Role"
+              "Role",
+              "Numerator"
             ],
             "description": "Kind of the referenced metadata object."
           },
@@ -266,7 +283,8 @@
                                 "PgEnum",
                                 "EventSubscription",
                                 "RightsSet",
-                                "Role"
+                                "Role",
+                                "Numerator"
                               ],
                               "description": "Kind of the referenced metadata object."
                             },
@@ -297,7 +315,11 @@
                               "delete",
                               "post",
                               "unpost",
-                              "write"
+                              "write",
+                              "publish",
+                              "unpublish",
+                              "acceptInvitation",
+                              "provisionPrincipal"
                             ],
                             "description": "Standard action word; selects every object of the role level that has it."
                           }
@@ -389,7 +411,8 @@
                                 "PgEnum",
                                 "EventSubscription",
                                 "RightsSet",
-                                "Role"
+                                "Role",
+                                "Numerator"
                               ],
                               "description": "Kind of the referenced metadata object."
                             },
@@ -420,7 +443,11 @@
                               "delete",
                               "post",
                               "unpost",
-                              "write"
+                              "write",
+                              "publish",
+                              "unpublish",
+                              "acceptInvitation",
+                              "provisionPrincipal"
                             ],
                             "description": "Standard action word; selects every object of the role level that has it."
                           }

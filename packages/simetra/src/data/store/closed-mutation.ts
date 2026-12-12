@@ -1,5 +1,6 @@
 import { LIMIT_REASONS, type CommandError } from "simetra/model"
-import type { CloseReason, Mutation, MutationResult } from "./types"
+import { settledMutation } from "./mutation-status"
+import type { CloseReason, Mutation } from "./types"
 
 // Окремий модуль, а не `overlay.ts`: закриту мутацію будує й React-міст
 // (`useWriter` без рантайму), і лічильник id мусить бути один на обидва входи
@@ -27,11 +28,8 @@ export function closedError(reason: CloseReason): CommandError {
 
 /** A mutation of a closed runtime: settled with the close, never sent. */
 export function closedMutation(reason: CloseReason): Mutation {
-  return Object.freeze({
-    id: nextMutationId(),
-    settled: Promise.resolve<MutationResult>({
-      ok: false,
-      error: closedError(reason),
-    }),
+  return settledMutation(nextMutationId(), {
+    ok: false,
+    error: closedError(reason),
   })
 }

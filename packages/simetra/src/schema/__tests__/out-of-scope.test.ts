@@ -263,7 +263,7 @@ const EXT_MODDATETIME =
   "CREATE EXTENSION IF NOT EXISTS moddatetime WITH SCHEMA extensions;\n"
 
 describe("the engine boundary judges a trigger on the identity source on its own", () => {
-  // Компілятор ці форми відмовляє (Р4а, Р6), тож одиниці подаються межі двигуна
+  // Компілятор ці форми відмовляє (спека прав §6.1 І17, §5.3), тож одиниці подаються межі двигуна
   // без нього: `engine.out-of-scope` — власна межа, а не наслідок відмови.
   async function triggerOutOfScope(trigger: string): Promise<string[]> {
     const files = (sql: string) =>

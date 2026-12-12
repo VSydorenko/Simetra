@@ -1,14 +1,19 @@
 import type { KindAction, RightsExtentForm } from "./actions"
 import type { z } from "zod"
-import type { PeriodUnit } from "../physical/period"
 import type { Attribute } from "../schemas/attribute"
 import type { FkAction } from "../schemas/custom-table"
-import type { Document } from "../schemas/document"
+import {
+  NUMBER_INTEGER_LENGTH,
+  type NumberType,
+  type NumberingSettings,
+  type NumberingSettingsInput,
+} from "../schemas/numerator"
 import type { SubscriptionEvent } from "../schemas/event-subscription"
 import { toSnakeCase, type AttributeCase } from "../schemas/identity"
 import type { LocalizedString } from "../schemas/localized-string"
 import type { MetadataKind } from "../schemas/metadata-kind"
 import type { MetadataRef } from "../schemas/metadata-ref"
+import { parsePublicRead, type PublicRead } from "../schemas/public-read"
 import type {
   AccessMapping,
   CustomAction,
@@ -46,14 +51,6 @@ export interface StandardColumnDef {
    * не дублюється в реєстрі. Взаємовиключне з `default`.
    */
   defaultValue?: DefaultValue
-  /**
-   * Колонка, що її значення — усічення іншої колонки до дати. Структурно,
-   * бо пояс проєкту реєстр не знає: вираз будує стадія 3 через
-   * `truncatedPeriodExpression`. Завжди `STORED`; з `default` несумісна.
-   */
-  generated?: {
-    truncate: { column: string; unit: PeriodUnit }
-  }
   /** Вираз CHECK колонки (без обгортки `CHECK (...)`). */
   check?: string
   primaryKey?: true
@@ -100,6 +97,12 @@ export interface StandardColumnDef {
    * пара за будь-якої кількості цілей (реєстратор).
    */
   polymorphic?: "whenMany" | "always"
+  /**
+   * Колонка є лише там, де є ціль її `ref` (напр. «Користувачі»): без цілі
+   * стадія 3 її не створює, і помилки немає — на відміну від авторства, що
+   * вмикає сам застосунок (`trackAuthor`).
+   */
+  onlyWithTarget?: true
   title: LocalizedString
 }
 
@@ -116,10 +119,11 @@ export type ReferenceRole =
   | "constant.allowedType"
   | "constant.enumDefault"
   | "catalog.owner"
+  /** Спільний нумератор документа чи довідника (`numerator`). */
+  | "object.numerator"
   /** Реквізит довідника в `membership.user`. */
   | "catalog.membershipUser"
   | "register.recorder"
-  | "register.balanceControl"
   | "document.registerMovement"
   | "posting.register"
   | "posting.registerField"
@@ -140,6 +144,8 @@ export type ReferenceRole =
   | "scopeKind.root"
   /** Вид скоупу в `project.storageBuckets[].scopeKind`. */
   | "storage.scopeKind"
+  /** Об'єкт чи роль у `project.selfSignUpAccepted` (прийняття самореєстрації). */
+  | "selfSignUp.accepted"
   /** Об'єкт-джерело підписки на подію. */
   | "eventSubscription.source"
   /** Реквізит джерела в `whenChanged` підписки. */
@@ -270,8 +276,8 @@ export interface RegisterKeySpec {
    * Індекси рухів `(носій, виміри…, period, recorder_type, recorder_id)` і
    * `(носій, period)` — для залишків за ключем і оборотів за період; регістру
    * відомостей їх дає ключ запису, а оборотів у нього немає. Індекс за
-   * вимірами закінчується реєстратором, бо вікно «строго до документа» в
-   * `balance` читає за впорядкованою трійкою (period, тип, id).
+   * вимірами закінчується реєстратором, бо межа `balance` з реєстратором
+   * читає за впорядкованою трійкою (period, тип, id).
    */
   movementIndexes: boolean
   /** Таблиця поточних підсумків `<регістр>_totals`. */
@@ -293,19 +299,22 @@ export interface RegisterKeySpec {
 }
 
 /**
- * Нумерація першим записом (спека П2, М21): факт виду про номер документа чи
- * код довідника. Лічильники генерує П3, тут — лише фізика й контракт.
+ * Призначення нумератора об'єкту без розв'язання (нумерація §5.1): власний —
+ * налаштування з типовими значеннями виду, спільний — посилання на об'єкт
+ * `Numerator`, яке розв'язує стадія посилань, чи немає. Ефективний нумератор
+ * (`EffectiveNumbering`) будує компілятор один раз і подає тим, хто читає тип.
  */
-export interface NumberingSpec {
-  /** Канонічні логічні імена стандартних колонок. */
-  column: "number" | "code"
-  periodColumn?: "numberPeriod"
-  type: Document["numberType"]
-  length: number
-  autonumber: boolean
-  periodicity: Document["numberPeriodicity"]
-  /** UNIQUE (носій, період?, колонка) у фізичному знімку. */
-  unique: boolean
+export type NumberingAssignment =
+  | { form: "own"; settings: NumberingSettings }
+  | { form: "shared"; ref: MetadataRef }
+  | { form: "none" }
+
+/**
+ * Розв'язаний нумератор об'єкта: налаштування та id — ключ лічильника й
+ * реєстру (id об'єкта для неявного нумератора, id `Numerator` для спільного).
+ */
+export interface EffectiveNumbering extends NumberingSettings {
+  numeratorId: string
 }
 
 /**
@@ -325,6 +334,65 @@ export interface SubscriptionSpec {
 
 /** Роль системного довідника прав (спека прав §4.6). */
 export type RightsSystemCatalog = "rightsRoles" | "roleAssignments"
+
+/**
+ * Форма коду, яку вимагає роль довідника (Р-B2-1): поля налаштувань довідника,
+ * яким роль не дозволяє бути іншими, і CHECK стандартної колонки `code`.
+ */
+export interface RoleCodeForm {
+  numberType: NumberType
+  numberLength: number
+  autonumber: boolean
+  unique: boolean
+  /** Вираз CHECK колонки `code` (без обгортки `CHECK (...)`). */
+  check: string
+}
+
+/**
+ * Колонки, яких грант ролі команд не дає (Р-B2-3): логічні канонічні імена
+ * стандартних колонок, окремо для INSERT і UPDATE.
+ */
+export interface RoleFixedColumns {
+  insert: readonly string[]
+  update: readonly string[]
+}
+
+/**
+ * Читання опублікованих рядків (Р-B2-5): колонка стану й логічні імена колонок,
+ * які бачить гість; решта колонок гостю закрита.
+ */
+export interface RolePublishedRead {
+  stateColumn: string
+  /** Значення стану, яке читають (одне джерело з `RoleLanguageState`). */
+  publishedState: string
+  guestColumns: readonly string[]
+}
+
+/**
+ * Передвизначений рядок, який платформа засіває з поля проєкту (Р-B2-7):
+ * `predefinedName` — стала мітка ролі, `projectField` — поле `project.meta.json`
+ * з кодом рядка.
+ */
+export interface RolePredefinedSeed {
+  predefinedName: string
+  projectField: "primaryDataLanguage"
+}
+
+/**
+ * Стан мови (Р-B2-4): колонки стану й основної мови, значення стану й дозволені
+ * переходи (`from` → `to`); решта пар відмовляє тригер.
+ */
+export interface RoleLanguageState {
+  stateColumn: string
+  primaryColumn: string
+  codeColumn: string
+  states: readonly string[]
+  /** Стан, у якому вставляють не основну мову. */
+  insertState: string
+  /** Опублікований стан: лише в ньому основна мова й читання гостем. */
+  publishedState: string
+  transitions: readonly { from: string; to: string }[]
+}
 
 /**
  * Стандартна таблична частина, яку дає вид (дельта «Ролей»): її колонки йдуть
@@ -347,6 +415,13 @@ export interface KindDefinition {
   keyOrder: readonly string[]
   referenceable: boolean
   writePattern: WritePattern
+  /**
+   * Вид може мати умовний `publicRead` (колонка `published`, спека публічної
+   * частини §5.1): лише той, чию шапку не тримає незмінність проведення
+   * (спека «Документ» §5.1). Обов'язковий, без значення за замовчуванням, щоб
+   * новий вид вирішив це свідомо.
+   */
+  conditionalPublicRead: boolean
   /**
    * Standard actions of the object, a function of its settings (rights
    * contract): the vocabulary, requirements and effects are kind facts.
@@ -474,7 +549,10 @@ export interface KindDefinition {
    */
   rowLevelSecurity: "enabled" | "declared" | "none"
   /** Стандартні колонки основної таблиці для розібраного файлу виду. */
-  standardColumns(obj: unknown): StandardColumnDef[]
+  standardColumns(
+    obj: unknown,
+    numbering: EffectiveNumbering | undefined
+  ): StandardColumnDef[]
   /**
    * Стандартні колонки рядка табличної частини. Є лише у видів, яким
    * дозволені ТЧ, тож його наявність і є цим дозволом.
@@ -512,8 +590,44 @@ export interface KindDefinition {
    * немає.
    */
   globalRoot?(obj: unknown): boolean
-  /** Нумерація; `undefined` — об'єкт номера чи коду не має. */
-  numbering?(obj: unknown): NumberingSpec | undefined
+  /**
+   * Об'єкт — довідник ролі `languages` (Р-B2-1): за цим фактом, а не за іменем
+   * ролі, правила Р-B2-2, засів, B3 і B4 знаходять «Мови».
+   */
+  languagesCatalog?(obj: unknown): boolean
+  /** Скоуп, який вимагає роль довідника; `undefined` — роль не вимагає. */
+  requiredScope?(obj: unknown): "none" | undefined
+  /** Форма коду, яку вимагає роль; `undefined` — роль її не вимагає. */
+  codeForm?(obj: unknown): RoleCodeForm | undefined
+  /** Колонки поза грантами ролі команд (Р-B2-3). */
+  fixedColumns?(obj: unknown): RoleFixedColumns | undefined
+  /** Читання опублікованих рядків гостем, користувачем і ролью команд (Р-B2-5). */
+  publishedRead?(obj: unknown): RolePublishedRead | undefined
+  /** Передвизначений рядок, який засіває apply (Р-B2-7). */
+  predefinedSeed?(obj: unknown): RolePredefinedSeed | undefined
+  /** Стан і переходи мови для тригера (Р-B2-4). */
+  languageState?(obj: unknown): RoleLanguageState | undefined
+  /**
+   * Призначення нумератора без розв'язання (нумерація §5.1); немає факту —
+   * вид номера чи коду не має.
+   */
+  numbering?(obj: unknown): NumberingAssignment
+  /**
+   * Об'єкт — нумератор: його налаштування розв'язані. Є лише у виду
+   * `Numerator`; за цим фактом, а не за іменем виду, ціль `numerator` визнають
+   * нумератором.
+   */
+  numeratorSettings?(obj: unknown): NumberingSettings
+  /** Об'єкт має системну роль: спільного нумератора йому не призначають. */
+  systemRole?(obj: unknown): boolean
+  /** Канонічне логічне ім'я стандартної колонки номера; є разом з `numbering`. */
+  numberingColumn?: "number" | "code"
+  /**
+   * Стандартна колонка дати, за якою рахується період номера; є у виду, що має
+   * дату (документ). Довідник дати не має, тож періодичність йому не
+   * призначають.
+   */
+  numberingDateColumn?: "date"
   /** Підписка на подію; є лише у виду підписок. */
   subscription?(obj: unknown): SubscriptionSpec
 }
@@ -585,6 +699,22 @@ export function deletionMarkColumn(): StandardColumnDef {
 }
 
 /**
+ * Ознака публікації умовного `publicRead` (спека публічної частини §5.1):
+ * стандартна колонка лише об'єкта з умовною формою. Значення за замовчуванням
+ * `false` — новий рядок закритий, доки його не опублікує дія `publish`.
+ */
+export function publishedColumn(): StandardColumnDef {
+  return {
+    logicalName: "published",
+    physicalName: "published",
+    type: { type: "Boolean" },
+    notNull: true,
+    default: "false",
+    title: { uk: "Опубліковано", en: "Published" },
+  }
+}
+
+/**
  * Версія рядка для оптимістичної конкурентності. Збільшує її разом зі
  * службовою датою оновлення тригер механіки (`compiler/mechanics-units.ts`).
  * Іде одразу перед службовими датами.
@@ -651,15 +781,58 @@ export function authorColumns(): StandardColumnDef[] {
 }
 
 /**
- * Номер чи код: рядок заданої довжини або ціле число. Тип виду береться зі
- * схеми документа (у довідника `codeType` той самий), щоб значення не
- * дублювалися літералом.
+ * Ознака проведення: коли й ким. Колонки не залежать від `trackAuthor` — їх
+ * пише ядро `post`; `postedBy` без довідника користувачів не існує.
  */
-export function numberingType(
-  kind: Document["numberType"],
-  length: number
-): ValueType {
-  return kind === "String" ? { type: "String", length } : { type: "Integer" }
+export function postedColumns(): StandardColumnDef[] {
+  return [
+    {
+      logicalName: "postedAt",
+      physicalName: "posted_at",
+      type: { type: "DateTime" },
+      notNull: false,
+      title: { uk: "Проведено", en: "Posted at" },
+    },
+    {
+      logicalName: "postedBy",
+      physicalName: "posted_by_id",
+      type: { type: "UUID" },
+      notNull: false,
+      ref: "users",
+      onlyWithTarget: true,
+      indexed: true,
+      title: { uk: "Провів", en: "Posted by" },
+    },
+  ]
+}
+
+/**
+ * Налаштування неявного власного нумератора: поля `numbering` об'єкта поверх
+ * типових значень його виду.
+ */
+export function ownNumbering(
+  input: NumberingSettingsInput | undefined,
+  defaults: NumberingSettings
+): NumberingSettings {
+  return {
+    type: input?.numberType ?? defaults.type,
+    length: input?.numberLength ?? defaults.length,
+    periodicity: input?.numberPeriodicity ?? defaults.periodicity,
+    unique: input?.unique ?? defaults.unique,
+    autonumber: input?.autonumber ?? defaults.autonumber,
+  }
+}
+
+/**
+ * Номер чи код: рядок заданої довжини або ціле число. Число до 9 цифр —
+ * `integer`, 10–18 — `bigint`: `integer` переповнився б раніше за перевірку
+ * довжини, а лічильник — `bigint` (нумерація §5.1).
+ */
+export function numberingType(kind: NumberType, length: number): ValueType {
+  if (kind === "String") return { type: "String", length }
+  return length <= NUMBER_INTEGER_LENGTH
+    ? { type: "Integer" }
+    : { type: "BigInt" }
 }
 
 /**
@@ -673,6 +846,21 @@ export function periodColumn(): StandardColumnDef {
     type: { type: "DateTime" },
     notNull: true,
     title: { uk: "Період", en: "Period" },
+  }
+}
+
+/**
+ * Вид руху регістра залишків: прихід додає ресурс до залишку, витрата —
+ * віднімає; тригер підсумків (T1) бере його з реєстру, а не літералом.
+ */
+export function movementTypeColumn(): StandardColumnDef {
+  return {
+    logicalName: "movementType",
+    physicalName: "movement_type",
+    type: { type: "Text" },
+    notNull: true,
+    check: "movement_type IN ('Receipt', 'Expense')",
+    title: { uk: "Вид руху", en: "Movement type" },
   }
 }
 
@@ -865,9 +1053,43 @@ export function ownershipReferences(
   )
 }
 
+/**
+ * Носії умови публікації (Р-D1-9): колонки V шапки, яких рядок ТЧ умовного
+ * об'єкта несе копії, бо політика ТЧ читає лише власний рядок. Вказівник —
+ * місце носія під `publicRead`: файл називає умову, а не колонки, тож стадії
+ * беруть пару «вказівник — колонка» звідси, а не вигадують її кожна.
+ */
+export function publicationCarriers(): readonly {
+  pointer: string
+  column: StandardColumnDef
+}[] {
+  return [
+    { pointer: "/publicRead/published", column: publishedColumn() },
+    { pointer: "/publicRead/deletionMark", column: deletionMarkColumn() },
+  ]
+}
+
+/**
+ * Посилання носіїв умови публікації умовного об'єкта. Ім'я пише платформа, а
+ * стиль імен проєкту T0 не знає, тож посилання йде в обох стилях на тому
+ * самому вказівнику: стадія 2 резолвить лише ім'я стилю проєкту, а реквізит з
+ * іменем іншого стилю неможливий (`identity.name-case`), тож друге лишається
+ * нерезолвленим без діагностики.
+ */
+export function publicationReferences(obj: {
+  publicRead?: PublicRead
+}): FoundElementReference[] {
+  if (parsePublicRead(obj.publicRead)?.conditional !== true) return []
+  return publicationCarriers().flatMap(({ pointer, column }) =>
+    [...new Set([column.logicalName, toSnakeCase(column.logicalName)])].map(
+      (name) => ({ pointer, name, role: "rights.carrier" as const })
+    )
+  )
+}
+
 /** Носій `containerBinding` об'єкта (прив'язка до контейнера прав). */
 export function bindingReferences(
-  obj: CarrierHost & { containerBinding?: RightsCarrier },
+  obj: CarrierHost & { containerBinding?: string },
   standard: readonly StandardColumnDef[]
 ): FoundElementReference[] {
   return obj.containerBinding === undefined
@@ -991,6 +1213,23 @@ export function fieldListReferences(
   return fields.flatMap((field, index) =>
     valueTypeReferences(field, `${pointer}/${index}`, ATTRIBUTE_ROLES, true)
   )
+}
+
+/** Посилання `numerator` документа чи довідника на спільний нумератор. */
+export function numeratorReferences(obj: {
+  numerator?: MetadataRef | undefined
+}): FoundReference[] {
+  return obj.numerator === undefined
+    ? []
+    : [
+        {
+          pointer: "/numerator",
+          ref: obj.numerator,
+          role: "object.numerator",
+          pair: false,
+          polymorphic: false,
+        },
+      ]
 }
 
 /**

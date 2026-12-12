@@ -60,6 +60,8 @@ const refuse = (path: string, reason?: string): never => {
   throw new Refusal({
     code: "command.invalid",
     path,
+    // Шляхи умови читання — голови запиту (`where`, `orderBy`, …).
+    pathKind: "structural",
     ...(reason === undefined ? {} : { reason }),
   })
 }
@@ -78,8 +80,14 @@ function allows(column: FilterColumn, op: FilterOperator): boolean {
     case "eq":
     case "ne":
     case "in":
-      // Json і масив рівністю не порівнюються; `Raw` пише лише платформа.
-      return !array && column.type !== "Json" && column.type !== "Raw"
+      // Json, RichText і масив рівністю не порівнюються; `Raw` пише лише
+      // платформа.
+      return (
+        !array &&
+        column.type !== "Json" &&
+        column.type !== "RichText" &&
+        column.type !== "Raw"
+      )
     case "lt":
     case "lte":
     case "gt":
@@ -88,6 +96,7 @@ function allows(column: FilterColumn, op: FilterOperator): boolean {
         !array &&
         !pair &&
         column.type !== "Json" &&
+        column.type !== "RichText" &&
         column.type !== "Bytes" &&
         column.type !== "Raw"
       )
@@ -113,7 +122,7 @@ function scalar(column: FilterColumn, value: unknown, path: string): string {
         ? String(value)
         : refuse(path)
     default: {
-      const encoded = encodeParam(column.attribute!, value, path)
+      const encoded = encodeParam(column.attribute!, value, path, "structural")
       return "error" in encoded ? refuse(path) : (encoded.value ?? refuse(path))
     }
   }
@@ -126,7 +135,7 @@ function pairEquals(
   path: string
 ): Part[] {
   const attribute = column.attribute!
-  const pair = encodePair(attribute, value, path)
+  const pair = encodePair(attribute, value, path, "structural")
   if ("error" in pair) return refuse(path)
   return [
     `(${qualified(attribute.pair!.typeColumn)} = `,

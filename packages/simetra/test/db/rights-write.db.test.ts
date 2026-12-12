@@ -208,13 +208,13 @@ const CASES: [name: string, steps: Step[]][] = [
       step(
         "w2",
         ["markDeletion", "task", "T1"],
-        `INSERT INTO public.${CHECKLIST_TABLE} (org_id, parent_id, line_number) VALUES ({A}, {T1}, 1)`,
+        `INSERT INTO public.${CHECKLIST_TABLE} (id, org_id, parent_id, line_number) VALUES (gen_random_uuid(), {A}, {T1}, 1)`,
         effect()
       ),
       step(
         "w1",
         ["update", "task", "T1"],
-        `INSERT INTO public.${CHECKLIST_TABLE} (org_id, parent_id, line_number) VALUES ({A}, {T1}, 1) RETURNING parent_id`,
+        `INSERT INTO public.${CHECKLIST_TABLE} (id, org_id, parent_id, line_number) VALUES (gen_random_uuid(), {A}, {T1}, 1) RETURNING parent_id`,
         ok(["T1"])
       ),
     ],

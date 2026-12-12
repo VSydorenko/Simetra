@@ -203,6 +203,7 @@ export async function runTool(
           channel: "cli",
           database,
           databaseEnv,
+          env,
           ...(baseline === undefined ? {} : { baseline }),
         })
         if (result.refusal !== undefined) return fail(result.refusal.message)
@@ -372,6 +373,14 @@ function argsFor(tool: Tool): ArgsDef {
       description: `statement_timeout of the apply transaction (default ${DEFAULT_APPLY_TIMEOUTS.statementTimeoutMs})`,
     }
   }
+  if (tool.name === "roles") {
+    args["dev-passwords"] = {
+      type: "boolean",
+      default: false,
+      description:
+        "Postgres provider, a database on this machine only: set the passwords of the login roles this run creates from SIMETRA_OWNER_DEV_PASSWORD, SIMETRA_AUTH_DEV_PASSWORD, SIMETRA_RUNTIME_DEV_PASSWORD and SIMETRA_SIGNALS_DEV_PASSWORD",
+    }
+  }
   if (tool.database !== "none") {
     args["database-url-env"] = {
       type: "string",
@@ -441,7 +450,9 @@ const str = (v: unknown): string | undefined =>
   typeof v === "string" ? v : undefined
 
 /** Типізований перелік полів: citty для динамічних `args` типів не дає. */
-function toCliArgs(args: { _: string[] } & Record<string, unknown>): CliArgs {
+export function toCliArgs(
+  args: { _: string[] } & Record<string, unknown>
+): CliArgs {
   return {
     _: args._,
     input: str(args.input),
@@ -462,6 +473,7 @@ function toCliArgs(args: { _: string[] } & Record<string, unknown>): CliArgs {
     "plan-hash": str(args["plan-hash"]),
     allow: str(args.allow),
     rehearse: args.rehearse === true,
+    "dev-passwords": args["dev-passwords"] === true,
     "lock-timeout-ms": str(args["lock-timeout-ms"]),
     "statement-timeout-ms": str(args["statement-timeout-ms"]),
     "data-url-env": str(args["data-url-env"]),

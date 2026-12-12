@@ -1,6 +1,7 @@
 import pg from "pg"
 import {
   COMMAND_SETTING,
+  NUMBER_PREFIX_SETTING,
   PLATFORM_ROLES,
   PROVIDER_API_ROLES,
   PROVIDER_OWNER_ROLES,
@@ -20,6 +21,27 @@ import {
   testProvider,
   testStack,
 } from "./profile"
+
+/** Змінні, якими адресу стека задає людина, а не індекс (Р-POOL-7). */
+const URL_OVERRIDES = [
+  "SIMETRA_TEST_DATABASE_URL",
+  "SIMETRA_TEST_POOLER_URL",
+  "SIMETRA_TEST_SUPERUSER_URL",
+] as const
+
+/**
+ * Чи задано будь-яку адресу `SIMETRA_TEST_*_URL`. Така адреса вимикає пул
+ * стеків: індекс тоді — `SIMETRA_STACK` або 1, бо вибрати стек за адресою,
+ * яку задано вручну, сторож не може.
+ */
+export function testUrlOverrideSet(
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  return URL_OVERRIDES.some((name) => {
+    const value = env[name]
+    return value !== undefined && value !== ""
+  })
+}
 
 /** Адреса бази стеку для тестів, яким потрібне власне з'єднання (порт `SchemaEngine`). */
 export function testDatabaseUrl(): string {
@@ -349,6 +371,7 @@ export type SimetraSetting =
   | typeof COMMAND_SETTING
   | typeof RIGHTS_MAINTENANCE_SETTING
   | typeof SIGNAL_MODE_SETTING
+  | typeof NUMBER_PREFIX_SETTING
 
 /**
  * `set_config(name, value, true)`: перший аргумент — лише названа стала

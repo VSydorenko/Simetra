@@ -15,17 +15,27 @@ import {
 } from "./include"
 import { differentEpochs, keyId } from "./epoch"
 import { visibleRow, type PutResult, type RestoredRow } from "./object-store"
-import type { OwnerScope, SectionEntry } from "./section-store"
+import {
+  sectionConfirmed,
+  type OwnerScope,
+  type SectionEntry,
+} from "./section-store"
 import type { Scope, Session } from "./session"
+import type { Flight } from "./sync/flight"
 import type { Subset } from "./subsets"
+import type { ServicePart } from "./sync/vocabulary"
+import {
+  addRequirement,
+  requirementOf,
+  type TargetState,
+} from "./sync/target-state"
 import {
   readKeys,
-  readOne,
   readRows,
+  readSectionWithHeader,
   rowsOf,
   tracked,
   type BoundSource,
-  type ReadOrigin,
   type StoreSource,
 } from "./source"
 import {
@@ -82,7 +92,7 @@ export interface StoreOps {
     versionEpoch: string | null,
     readEpoch: number,
     ownerScope: OwnerScope
-  ): "barred" | undefined
+  ): "written" | "barred" | undefined
   clearOwner(scope: Scope, o: ObjectState, owner: Key): void
   /** Puts a row of a core snapshot (the hydration); see `ObjectStore.restore`. */
   restore(scope: Scope, o: ObjectState, row: RestoredRow, at: number): void
@@ -104,7 +114,10 @@ export interface StoreOps {
 
 /** What the readers need from the core, but the source. */
 export interface ReaderContextBase {
-  readonly session: Pick<Session, "acceptEpoch" | "acceptEpochs" | "epochs">
+  readonly session: Pick<
+    Session,
+    "acceptEpoch" | "acceptEpochs" | "epochs" | "versions"
+  >
   readonly limits: CoreLimits
   readonly strict: boolean
   readonly log: (entry: CoreLogEntry) => void
@@ -115,23 +128,41 @@ export interface ReaderContextBase {
 }
 
 /**
- * What the readers of one flight see: the source already carries the origin
- * of the flight (`gated`), so a reader cannot read without one.
+ * What the readers of one flight see: the source already carries the flight (`readGated`), so a reader cannot read without one.
  */
 export interface ReaderContext extends ReaderContextBase {
   readonly source: BoundSource
 }
 
-/** What the core holds: the source still wants an origin per read. */
+/** What the core holds: the source still wants a flight per read. */
 export interface ReaderHost extends ReaderContextBase {
   readonly source: StoreSource
 }
 
-/** `C` over another source: the context a flight's readers get from {@link gated}. */
+/** `C` over another source: the context a flight's readers get from {@link readGated}. */
 export type WithSource<C, S> = Omit<C, "source"> & { readonly source: S }
 
+/**
+ * The owner of a freshness record (sync kernel spec §5.6): a view, or a
+ * service part of the core. The static settle guard anchors the record field
+ * here, so every owner of a record is held by the same rules.
+ */
+export interface TargetOwner {
+  /**
+   * The freshness record of the target (sync kernel spec §5.6): requirements,
+   * proof, flights, deadline and visibility. Only a transition of
+   * `sync/target-state.ts` produces a new value; the owner stores it.
+   */
+  targetState: TargetState
+}
+
+/** The target of a service part (`version`, `rights`): the same record, no view. */
+export interface ServiceTarget extends TargetOwner {
+  readonly part: ServicePart
+}
+
 /** The part of a subset a reader's `apply` writes. */
-export interface ReaderTarget {
+export interface ReaderTarget extends TargetOwner {
   readonly form: Form
   owned: Set<Key>
   included: Map<ObjectName, Set<Key>>
@@ -152,29 +183,19 @@ export interface ReaderTarget {
    */
   readonly paging: Map<"after" | "before", number>
   /**
-   * The start epoch of the last section read the session accepted (section
-   * form only): a `hide` of the owner after it makes the subset stale.
+   * Keys an own `create` put first (§6.5): a system re-read takes them as in
+   * place — no `needsRefresh` for their position — until a load composes the
+   * list again by the server order (a `full` load, a new window chain).
    */
-  sectionRead: number | undefined
+  placed: ReadonlySet<Key>
   /**
    * Section form only: the owner state a snapshot brought for a header the
    * store does not hold; any accepted read of the section drops it.
    */
   headerState: RowState | undefined
   /**
-   * The composition is not confirmed by a read that started before this
-   * epoch (P4-B spec §8.4, item 7): a create or a delete the server has may
-   * be missing. A freshness mechanism raises it — the rejoin wave and the
-   * signal receiver for every view of the object, П15 (§6.2) for a view
-   * whose answer the store cut (a row rejected for a key tombstone or a
-   * `removed` mark newer than the read). Only a successful load or system
-   * re-read of the view that started at this epoch or later lifts it; a
-   * page read does not (it confirms only its page). Visibility decides only
-   * when that read happens.
-   */
-  unconfirmedSince: number | undefined
-  /**
-   * The answer being applied rejected a row and raised `unconfirmedSince`
+   * The answer being applied rejected a row and raised the requirement
+   * «composition not confirmed»
    * (П15). Its reader sets it, a page flight resets it before the write and
    * repeats on it: a page confirms only itself, so only its own rejection
    * repeats it; two pages rejected at the same epoch both see the fact, not a
@@ -183,33 +204,45 @@ export interface ReaderTarget {
   answerRejected: boolean
 }
 
-/** Writes a read result inside one `commit`. */
-export type Write = (scope: Scope) => void
+/**
+ * What a write tells its settle point (step 7): the epoch of the section read
+ * the store took — a `hide` of the owner after it makes the subset stale. A
+ * section rejected by the rights snapshot barrier reports none.
+ */
+export interface WriteReport {
+  sectionRead?: number
+  /** The write of a section read carried the header of its owner (row 22). */
+  carriedHeader?: true
+  /**
+   * What the section read itself wrote is a confirmed section (`sectionConfirmed`):
+   * the proof of «section confirmed before a write».
+   */
+  sectionConfirmed?: boolean
+}
+
+/** Writes a read result inside one `commit`; `report` collects what step 7 records. */
+export type Write = (scope: Scope, report?: WriteReport) => void
 
 /**
- * Applies a read result inside one `commit`; `false` — the session discarded
- * an epoch of the answer (P4-B spec §6.2) and nothing was written.
+ * The answer of one flight before the session judged it: the epochs of its
+ * parts and the write it prepared. The settle pass judges the epochs (step 4)
+ * and runs the write (step 5), so a point that settles through the pass
+ * reads through {@link readGated}.
  */
-export type Apply = (scope: Scope) => boolean
+export interface GatedRead {
+  readonly epochs: ReadonlySet<string | null>
+  readonly write: Write
+}
 
-/**
- * Runs `read` over a source that records the epoch of every answer; the
- * returned `Apply` writes only after the session accepted each of them and
- * none is abandoned (`acceptEpochs` — the single check before a write).
- */
-export async function gated<C extends ReaderHost>(
+/** Runs `read` over a source that records the epoch of every answer. */
+export async function readGated<C extends ReaderHost>(
   ctx: C,
-  readEpoch: number,
   read: (ctx: WithSource<C, BoundSource>) => Promise<Write>,
-  origin: ReadOrigin
-): Promise<Apply> {
-  const { source, epochs } = tracked(ctx.source, origin)
+  flight: Flight
+): Promise<GatedRead> {
+  const { source, epochs } = tracked(ctx.source, flight)
   const write = await read({ ...ctx, source })
-  return (scope) => {
-    if (ctx.session.acceptEpochs(epochs, readEpoch) === "discard") return false
-    write(scope)
-    return true
-  }
+  return { epochs, write }
 }
 
 function lineOf(
@@ -238,6 +271,25 @@ export function diffOwn(
   }
   for (const key of prev) if (!next.has(key)) ops.disown(scope, o, key)
   return next
+}
+
+/**
+ * Правило складу картки: вона бере ключ у власність, коли відповідь
+ * (завантаження чи системне перечитування) несе рядок оголошеного ключа — одне
+ * правило для обох шляхів (рядок 20). `keys` має інше правило стабільності
+ * складу (§6.5): нові ключі лише ставлять `hasNewRows`.
+ */
+export function ownsDeclaredKeys(s: ReaderTarget): boolean {
+  return s.form.spec.kind === "card"
+}
+
+export function ownDeclaredKeys(
+  ops: StoreOps,
+  scope: Scope,
+  s: ReaderTarget,
+  keys: Iterable<Key> = s.form.keys
+): void {
+  s.owned = diffOwn(ops, scope, s.form.object, s.owned, keys)
 }
 
 function setLayout(s: ReaderTarget, layout: readonly Key[]) {
@@ -584,7 +636,11 @@ function rejectedSince(
  * (§8.4, item 7): never lowers a newer one.
  */
 export function requireConfirmation(s: ReaderTarget, since: number) {
-  s.unconfirmedSince = Math.max(s.unconfirmedSince ?? 0, since)
+  const stands = requirementOf(s.targetState, "composition-unconfirmed")
+  s.targetState = addRequirement(s.targetState, {
+    kind: "composition-unconfirmed",
+    since: Math.max(stands?.since ?? 0, since),
+  })
 }
 
 /** П15: the answer being applied cut the composition. */
@@ -692,6 +748,7 @@ async function readFull(
     s.truncated = false
     s.atEnd = true
     s.window = undefined
+    s.placed = new Set()
     setLayout(s, fullLayout(s, values))
   }
 }
@@ -806,8 +863,12 @@ function writePage(
     generation: keys.length === 0 ? prev.generation : generation,
   }
   // Читання сторінок старого ланцюжка вже нічого не напишуть: їхні позначки
-  // не мають блокувати читання нового.
-  if (replace) s.paging.clear()
+  // не мають блокувати читання нового. Новий ланцюжок — серверний порядок:
+  // власні створення вже на своїх місцях.
+  if (replace) {
+    s.paging.clear()
+    s.placed = new Set()
+  }
   if (page.position !== "prepend") s.atEnd = page.end
   s.strategy = "window"
   s.truncated = false
@@ -960,7 +1021,7 @@ async function readKeysForm(
     for (const key of form.keys) {
       if (!got.has(key)) missed(ops, scope, o, key, readEpoch)
     }
-    s.owned = diffOwn(ops, scope, o, s.owned, form.keys)
+    ownDeclaredKeys(ops, scope, s, form.keys)
     setLayout(
       s,
       form.keys.filter((k) => s.owned.has(k))
@@ -1007,7 +1068,7 @@ async function readCard(
   return (scope) => {
     if (row !== undefined) ops.put(scope, o, row, readEpoch, true)
     else missed(ops, scope, o, key, readEpoch)
-    s.owned = diffOwn(ops, scope, o, s.owned, [key])
+    ownDeclaredKeys(ops, scope, s, [key])
     if (form.include.length === 0) return
     // Рядок, чий `put` відхилено, лишається `removed`: його цілей не беремо.
     const alive = o.rows.get(key)?.removed === undefined && row !== undefined
@@ -1033,19 +1094,35 @@ async function readSection(
   const o = s.form.object
   const spec = s.form.spec as Extract<ViewSpec, { kind: "section" }>
   const section = o.entry.tabularSections.find((t) => t.name === spec.section)!
-  const result = await readOne(ctx.source, {
-    object: o.ref,
-    tabularSection: spec.section,
-    owner: spec.owner,
-  })
+  // ТЧ — тримачка шапки свого власника (рядок 22): кожне читання ТЧ несе шапку
+  // формою картки в тій самій пачці, що й рядки, без додаткового обміну.
+  const answer = await readSectionWithHeader(
+    ctx.source,
+    o.entry,
+    { object: o.ref, tabularSection: spec.section, owner: spec.owner },
+    { object: o.ref, id: spec.owner },
+    o.rows.knownFor([spec.owner], { owned: s.owned, form: "card" })
+  )
+  const result = answer.section
+  const header = answer.header.find((r) => r.key === spec.owner)
   const lines = result.rows.map((values) => lineOf(section, values))
-  return (scope) => {
+  return (scope, report) => {
     // Читання прийнято (шлюз епохи пройдено), навіть коли сховище відкине
     // рядки: свіжість ТЧ-підмножини міряється епохою цього читання. Крім
-    // відмови бар'єра знімка прав: таку ТЧ вигляд ще читатиме (нижче).
-    const before = s.sectionRead
-    s.sectionRead = readEpoch
+    // відмови бар'єра знімка прав: таку ТЧ вигляд ще читатиме (нижче). Епоху
+    // записує осідання (крок 7) зі звіту; звіт стоїть і тоді, коли запис далі
+    // впаде, як на `main`.
+    if (report !== undefined) {
+      report.sectionRead = readEpoch
+      report.carriedHeader = true
+    }
     s.headerState = undefined
+    // Шапка — першою, як у картці: рядки ТЧ судяться за свіжою шапкою й її
+    // скоупом, а позначку відсутності ставить правило сховища рядків
+    // (надгробки, горизонт, `hide`, епоха `removed`).
+    if (header !== undefined) ops.put(scope, o, header, readEpoch, true)
+    else missed(ops, scope, o, spec.owner, readEpoch)
+    s.owned = diffOwn(ops, scope, o, s.owned, [spec.owner])
     // Невидимий власник — рядків ТЧ не показуємо.
     if (result.ownerVersion === undefined) {
       ops.clearOwner(scope, o, spec.owner)
@@ -1058,8 +1135,8 @@ async function readSection(
     // без шапки (§6.2 правило 4). Об'єкт без колонки скоупу має один скоуп, `null`,
     // відомий і без шапки: інакше «невідомий» скоуп обминав би бар'єр
     // знімка й надгробок пари `(об'єкт, null)`, які судять лише скоуплені.
-    const header = o.rows.get(spec.owner)
-    const barred = ops.putSection(
+    const held = o.rows.get(spec.owner)
+    const put = ops.putSection(
       scope,
       o,
       spec.owner,
@@ -1070,35 +1147,43 @@ async function readSection(
       readEpoch,
       o.entry.scopeColumn === undefined
         ? null
-        : header === undefined ||
-            differentEpochs(result.epoch, header.versionEpoch) ||
-            header.version !== result.ownerVersion
+        : held === undefined ||
+            differentEpochs(result.epoch, held.versionEpoch) ||
+            held.version !== result.ownerVersion
           ? "unknown"
-          : header.scope
+          : held.scope
     )
     // ТЧ, відкинута бар'єром знімка, не рухає `sectionRead`: її змонтований
     // вигляд читає її ще раз, уже після знімка (§6.2 правило 4).
-    if (barred === "barred") s.sectionRead = before
+    if (put === "barred" && report !== undefined) report.sectionRead = undefined
+    // Доказ вимоги «ТЧ підтверджено перед записом» (§5.2) — лише з того, що
+    // записало саме це читання, за тим самим предикатом, яким старт дельти
+    // рядка судить сховище (`sectionConfirmed`): доказ, що старт відкинув би,
+    // зняв би вимогу й дав `conflict` без повтору. Розрив каналу
+    // (`disconnect`) шапки не знімає: версію щойно дала відповідь сервера.
+    if (report !== undefined)
+      report.sectionConfirmed =
+        put === "written" &&
+        sectionConfirmed(
+          o.rows.get(spec.owner),
+          o.sections.get(spec.owner, spec.section),
+          ctx.session.versions.current()
+        )
   }
 }
 
 /**
- * Reads the form of `s`; the result is applied by one `commit`, gated by the
- * epochs of its answers. A multi-request read stops once `token` is invalid.
+ * Reads the form of `s`; the answer is written by the settle pass after its
+ * epochs are judged. A multi-request read stops once `token` is invalid.
  */
 export function readForm(
   ctx: ReaderHost,
   s: Subset,
   readEpoch: number,
   token: GenerationToken,
-  origin: ReadOrigin
-): Promise<Apply> {
-  return gated(
-    ctx,
-    readEpoch,
-    (c) => readFormWrite(c, s, readEpoch, token),
-    origin
-  )
+  flight: Flight
+): Promise<GatedRead> {
+  return readGated(ctx, (c) => readFormWrite(c, s, readEpoch, token), flight)
 }
 
 /** {@link readForm} without the epoch gate: the caller gates the whole read. */

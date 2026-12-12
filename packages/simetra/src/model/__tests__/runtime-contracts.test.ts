@@ -3,6 +3,7 @@ import {
   BATCH_MAX,
   batchSchema,
   castTypeSchema,
+  ERROR_PATH_KINDS,
   defineObjectModule,
   OPERATION_EVENTS,
   operationSchema,
@@ -11,6 +12,7 @@ import {
   TABULAR_LINES_MAX,
   runtimeCatalogSchema,
   sessionClaimsSchema,
+  type CommandError,
   type ObjectModule,
 } from "../runtime"
 
@@ -46,11 +48,10 @@ describe("operationSchema", () => {
       "create with expectedVersion",
       { action: "create", object, id, expectedVersion: 1 },
     ],
-    // Сторож умови безпеки `deleteIds` (Ф3): сувора перевірка ТЧ без замка
-    // покладається на обов'язковий `expectedVersion` у `update`. Якщо поле
-    // колись стане необов'язковим, перевірка без нього мусить відмовляти,
-    // а не пропускати (`checkTabularRows`, `server/phase.ts`).
-    ["update without expectedVersion", { action: "update", object, id }],
+    // `expectedVersion` в `update` необов'язковий (К3): умову безпеки
+    // `deleteIds` тепер тримає запобіжник `prepareInput` (тест у
+    // `server/__tests__/phase.test.ts`); у `delete` версія обов'язкова.
+    ["delete without expectedVersion", { action: "delete", object, id }],
     [
       "markDeletion without mark",
       { action: "markDeletion", object, id, expectedVersion: 1 },
@@ -426,6 +427,7 @@ describe("runtimeAttributeSchema", () => {
 describe("runtimeCatalogSchema", () => {
   const catalog = {
     format: 1,
+    platformVersion: "0.0.0-test",
     snapshotHash: "abc",
     provider: "supabase",
     objects: [],
@@ -464,5 +466,33 @@ describe("object module", () => {
     }
     expectTypeOf(typed).toExtend<ObjectModule<object>>()
     expect(modules["Catalog.Client"]).toBe(typed)
+  })
+})
+
+describe("CommandError path kind", () => {
+  it("lists the namespaces of a path", () => {
+    expect(ERROR_PATH_KINDS).toEqual([
+      "structural",
+      "attribute",
+      "expectedValues",
+      "creatorMember",
+    ])
+  })
+
+  it("a path comes with its kind, an error without a path has neither", () => {
+    const withPath: CommandError = {
+      code: "command.invalid",
+      path: "title",
+      pathKind: "attribute",
+    }
+    const withoutPath: CommandError = { code: "command.invalid" }
+    // @ts-expect-error `path` without `pathKind` must not compile (#349)
+    const noKind: CommandError = { code: "command.invalid", path: "title" }
+    // @ts-expect-error `pathKind` without `path` must not compile
+    const noPath: CommandError = {
+      code: "command.invalid",
+      pathKind: "attribute",
+    }
+    expect([withPath, withoutPath, noKind, noPath]).toHaveLength(4)
   })
 })

@@ -90,6 +90,22 @@ export const addElementInput = z.strictObject({
       description:
         'Only for collection scopeKinds of Project: declares the scope of adopted CustomTables in the same change, keyed by table name, e.g. { Orders: { scope: "org", scopeColumn: "org" } }; a table that already has a scope is refused.',
     }),
+  // Корінь виду й довідник членства мусять з'явитися в тій самій зміні, що й
+  // вид: окремо жоден із трьох кроків не компілюється (корінь оголошує скоуп
+  // свого виду, вид з `membership` вимагає довідника членства).
+  objects: z
+    .array(
+      z.strictObject({
+        kind: metadataKindSchema.meta({ description: undefined }),
+        name: objectNameSchema.meta({ description: undefined }),
+        data: z.record(z.string(), z.unknown()).optional(),
+      })
+    )
+    .optional()
+    .meta({
+      description:
+        "Only for collection scopeKinds of Project: new objects created in the same change, as { kind, name, data } of create, e.g. the scope root and the membership catalog with scope set to the new kind.",
+    }),
 })
 export type AddElementInput = z.infer<typeof addElementInput>
 

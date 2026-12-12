@@ -1,8 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { PLATFORM_SCHEMA } from "simetra/model"
-import type { CompiledModel } from "simetra/compiler"
+import { compile, type CompiledModel } from "simetra/compiler"
 import { AUTHOR_FUNCTION, authorUpdateTriggerName } from "../author-units"
 import { KEY_FUNCTION } from "../key-units"
+import {
+  NUMBER_ASSIGN_FUNCTION,
+  NUMBER_REGISTRY_FUNCTION,
+} from "../numbering-units"
 import {
   MECHANICS_FUNCTION,
   mechanicsUpdateTriggerName,
@@ -13,15 +17,21 @@ import {
   type PlatformTriggerFamily,
 } from "../platform-triggers"
 import {
+  INVITATIONS,
   adminRoles,
   authorCarrier,
+  catalog,
   commandCoreLayer,
   compileRights,
+  containerChain,
+  languagesLayer,
   policyDomain,
   singleTenantRights,
+  withRoles,
   writeRoles,
 } from "./fixtures/rights"
-import { expectClean } from "./helpers"
+import { registersK4 } from "./fixtures/registers-k4"
+import { expectClean, uuid } from "./helpers"
 
 const FAMILIES: readonly PlatformTriggerFamily[] = [
   "mechanics",
@@ -29,9 +39,15 @@ const FAMILIES: readonly PlatformTriggerFamily[] = [
   "key",
   "carriers",
   "hierarchy",
+  "languageState",
+  "numbering",
   "effects",
   "rightsGuards",
   "rightsSignals",
+  "invitations",
+  "totals",
+  "storage",
+  "posted",
 ]
 
 // Тригери застосунку (генератор `subscription`) реєстр платформи не описує
@@ -43,15 +59,35 @@ let models: CompiledModel[]
 beforeAll(async () => {
   models = []
   for (const files of [
-    // Носії, ефекти, запобіжники; `Ticket` з авторством та ієрархією
-    policyDomain(writeRoles(), adminRoles(), commandCoreLayer()),
+    // Носії, ефекти, запобіжники; `Ticket` з авторством та ієрархією;
+    // «Мови» зі станом мови; тригери існування запрошень на довіднику членства
+    policyDomain(
+      writeRoles(),
+      adminRoles(),
+      commandCoreLayer(),
+      languagesLayer(),
+      INVITATIONS
+    ),
     // Оновлення механіки й авторства з умовою змісту — таблиця з копіями
     singleTenantRights(authorCarrier()),
+    // Ланцюжок прив'язок: тригери переприв'язування на видах з нащадками
+    withRoles(containerChain()),
+    // Довідник зі сховищем: тригери прикріплення, незмінності й обліку
+    singleTenantRights({
+      "catalogs/Scan/Scan.meta.json": catalog(uuid(7201), "Scan", "scan", {
+        scope: "none",
+        storage: { maxBytes: 2048, mediaTypes: ["image/png"] },
+      }),
+    }),
   ]) {
     const result = await compileRights(files)
     expectClean(result)
     models.push(result.model!)
   }
+  // Тригери підсумків регістрів накопичення (спека «Регістри» §5.1)
+  const registers = await compile(registersK4())
+  expectClean(registers, { allow: ["rights.scope-kind-unread"] })
+  models.push(registers.model!)
 })
 
 /** Функція тригера з дерева `CreateTrigStmt` одиниці. */
@@ -132,6 +168,8 @@ describe("platformTriggers", () => {
       MECHANICS_FUNCTION,
       AUTHOR_FUNCTION,
       KEY_FUNCTION,
+      NUMBER_ASSIGN_FUNCTION,
+      NUMBER_REGISTRY_FUNCTION,
     ])
   })
 })

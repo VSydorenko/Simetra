@@ -57,15 +57,26 @@ import { carrierCopies } from "../rights/carrier-units"
 import { movementWrapperName } from "../movement-functions"
 import { standardOverrideNames, type PresentationFields } from "../presentation"
 import { resolveSearch, type SearchFieldProblem } from "../search-fields"
+import type { EffectiveNumberings } from "../numerators"
+import { scopeKindOf } from "../rights/facts"
 import { checkRights } from "../rights/checks"
+import {
+  invitationSetFunctions,
+  invitationsUnused,
+} from "../rights/invitations"
 import { checkRoles } from "../rights/role-checks"
 import { checkSystemCatalogs } from "../rights/system-catalogs"
 import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import {
+  expressionCallDiagnostic,
   expressionCallProblem,
   modelSequenceDefault,
   type ExpressionScope,
 } from "../sql/expression-calls"
+import {
+  CASCADING_FK_ACTIONS,
+  declaredExpressions,
+} from "../sql/custom-table-sql"
 import { textCalls } from "../sql/dependencies"
 import { qualifiedName } from "../sql/identity"
 import type { SqlParser } from "../sql/parse"
@@ -128,7 +139,8 @@ export function checkIntegrity(
   references: readonly ResolvedReference[],
   model: ModelStageResult,
   project: Project,
-  sqlUnits: readonly VerbatimUnit[]
+  sqlUnits: readonly VerbatimUnit[],
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = []
   const style = project.naming.attributeCase
@@ -231,14 +243,18 @@ export function checkIntegrity(
   }
 
   diagnostics.push(...checkDefaultValues(references, byId))
-  diagnostics.push(...checkStandardOverrides(objects, style))
-  diagnostics.push(...checkUniqueWithinPlace(objects))
-  diagnostics.push(...checkCompositeIndexes(objects, style))
-  diagnostics.push(...checkSearchFields(objects, style))
+  diagnostics.push(...checkStandardOverrides(objects, style, numberings))
+  diagnostics.push(...checkUniqueWithinPlace(objects, numberings))
+  diagnostics.push(...checkCompositeIndexes(objects, style, numberings))
+  diagnostics.push(...checkSearchFields(objects, style, numberings))
   diagnostics.push(...checkScope(objects, references, scopeKinds, byId, byKey))
-  diagnostics.push(...checkPosting(objects, references, byKey))
+  diagnostics.push(...checkPosting(objects, references, byKey, numberings))
   diagnostics.push(...checkSubscriptions(objects, model, provider, style))
   diagnostics.push(...checkUsersCatalogs(objects, model))
+  diagnostics.push(
+    ...checkLanguagesCatalogs(objects, project, model, numberings)
+  )
+  diagnostics.push(...checkNumbering(objects, references, numberings))
   diagnostics.push(...checkAuthorTracking(objects))
   diagnostics.push(...checkMembership(objects, scopeKinds))
   diagnostics.push(...checkStorageRoot(objects, scopeKinds))
@@ -246,6 +262,8 @@ export function checkIntegrity(
   diagnostics.push(...checkRights(rights))
   diagnostics.push(...checkRoles(rights))
   diagnostics.push(...checkSystemCatalogs(rights))
+  diagnostics.push(...invitationsUnused(objects, references, project))
+  diagnostics.push(...invitationSetFunctions(objects, references, project))
 
   for (const { file, pointer, name } of model.declaredNames) {
     if (isSqlReservedWord(name)) {
@@ -299,40 +317,137 @@ function checkUsersCatalogs(
         )
       )
     }
-    for (const field of KIND_REGISTRY[object.kind].columnFields) {
-      const attributes = (object.data as Record<string, unknown>)[field] as
-        CatalogAttribute[] | undefined
-      attributes?.forEach((attribute, index) => {
-        const reason = provisionHazard(attribute)
-        if (reason === undefined) return
-        found.push(
-          diagnostic(
-            "users.provision-unsafe",
-            object.file,
-            `/${field}/${index}`,
-            {
-              name,
-              reason,
-              element: attribute.name,
-            }
-          )
-        )
-      })
+    for (const hazard of rowInsertHazards(object, model)) {
+      found.push(
+        diagnostic("users.provision-unsafe", hazard.file, hazard.pointer, {
+          name,
+          reason: hazard.reason,
+          element: hazard.element,
+        })
+      )
     }
-    for (const table of model.physical.tables) {
-      if (!isObjectOrigin(table.origin) || table.origin.objectId !== object.id)
-        continue
-      for (const check of table.checks) {
-        if (check.origin === undefined) continue
+  }
+  return found
+}
+
+/**
+ * Роль «мови» (Р-B2-2): невідповідність фактам ролі — відмова, а не тихе
+ * перевизначення. Довідник ролі знаходить факт реєстру, не ім'я ролі.
+ */
+function checkLanguagesCatalogs(
+  objects: readonly ParsedObject[],
+  project: Project,
+  model: ModelStageResult,
+  numberings: EffectiveNumberings
+): Diagnostic[] {
+  const found: Diagnostic[] = []
+  const catalogs = objects
+    .filter((o) => KIND_REGISTRY[o.kind].languagesCatalog?.(o.data) === true)
+    .sort((a, b) => compareStrings(a.file, b.file))
+  const first = catalogs[0]
+  const primary = project.primaryDataLanguage
+  for (const object of catalogs) {
+    const { name, file } = object
+    const def = KIND_REGISTRY[object.kind]
+    const data = object.data as Catalog
+    if (object !== first) {
+      found.push(
+        diagnostic("languages.catalog-duplicate", file, "/role", {
+          name,
+          firstFile: first!.file,
+        })
+      )
+    }
+    if (
+      def.requiredScope?.(object.data) === "none" &&
+      data.scope !== undefined &&
+      data.scope !== NO_SCOPE
+    ) {
+      found.push(
+        diagnostic("languages.scope-not-none", file, "/scope", { name })
+      )
+    }
+    const form = def.codeForm?.(object.data)
+    const own = def.numbering?.(object.data)
+    // Спільний нумератор довіднику з роллю — окрема помилка
+    // (`numerator.role-shared`); форму коду звіряють лише з власним.
+    if (form !== undefined && own?.form === "none") {
+      // Без кода тригер стану мови не будується: одна відмова на весь `numbering`.
+      found.push(
+        diagnostic("languages.code-form", file, "/numbering", {
+          name,
+          field: "numbering",
+          expected: "settings, not false",
+        })
+      )
+    } else if (form !== undefined && own?.form !== "shared") {
+      const actual = numberings.get(object.id ?? "")
+      for (const [field, expected, current] of [
+        ["numberType", form.numberType, actual?.type],
+        ["numberLength", form.numberLength, actual?.length],
+        ["autonumber", form.autonumber, actual?.autonumber],
+        ["unique", form.unique, actual?.unique],
+      ] as const) {
+        if (current === expected) continue
         found.push(
-          diagnostic("users.provision-unsafe", check.origin.rowRule.file, "", {
+          diagnostic("languages.code-form", file, `/numbering/${field}`, {
             name,
-            reason: "rowRule",
-            element: check.name,
+            field,
+            expected: String(expected),
           })
         )
       }
     }
+    if (data.descriptionLength === 0) {
+      found.push(
+        diagnostic(
+          "languages.description-required",
+          file,
+          "/descriptionLength",
+          { name }
+        )
+      )
+    }
+    if (def.publishedRead?.(object.data) !== undefined && data.publicRead) {
+      found.push(
+        diagnostic("languages.public-read", file, "/publicRead", { name })
+      )
+    }
+    if (def.predefinedSeed?.(object.data) !== undefined) {
+      for (const hazard of rowInsertHazards(object, model)) {
+        found.push(
+          diagnostic("languages.seed-unsafe", hazard.file, hazard.pointer, {
+            name,
+            reason: hazard.reason,
+            element: hazard.element,
+          })
+        )
+      }
+    }
+    if (data.predefinedItems.length > 0) {
+      found.push(
+        diagnostic("languages.predefined-items", file, "/predefinedItems", {
+          name,
+        })
+      )
+    }
+  }
+  if (first !== undefined && primary === undefined) {
+    found.push(
+      diagnostic("languages.primary-missing", first.file, "/role", {
+        name: first.name,
+      })
+    )
+  }
+  if (first === undefined && primary !== undefined) {
+    found.push(
+      diagnostic(
+        "languages.primary-without-catalog",
+        PROJECT_FILE,
+        "/primaryDataLanguage",
+        { language: primary }
+      )
+    )
   }
   return found
 }
@@ -466,7 +581,56 @@ function checkMembership(
   return found
 }
 
-/** Перша причина, з якої вставка провізії порушила б обмеження реквізиту. */
+/** Небезпека платформної вставки рядка: місце, елемент і причина. */
+interface RowInsertHazard {
+  file: string
+  pointer: string
+  element: string
+  reason: string
+}
+
+/**
+ * Власні реквізити й правила рядка модуля, чиї обмеження порушить платформна
+ * вставка рядка лише з колонками виду й ролі (провізія «Користувачів», засів
+ * «Мов»): одна перевірка для обох правил. Правило рядка статично не
+ * доводиться, тож небезпечне будь-яке.
+ */
+function rowInsertHazards(
+  object: ParsedObject,
+  model: ModelStageResult
+): RowInsertHazard[] {
+  const found: RowInsertHazard[] = []
+  for (const field of KIND_REGISTRY[object.kind].columnFields) {
+    const attributes = (object.data as Record<string, unknown>)[field] as
+      CatalogAttribute[] | undefined
+    attributes?.forEach((attribute, index) => {
+      const reason = provisionHazard(attribute)
+      if (reason === undefined) return
+      found.push({
+        file: object.file,
+        pointer: `/${field}/${index}`,
+        element: attribute.name,
+        reason,
+      })
+    })
+  }
+  for (const table of model.physical.tables) {
+    if (!isObjectOrigin(table.origin) || table.origin.objectId !== object.id)
+      continue
+    for (const check of table.checks) {
+      if (check.origin === undefined) continue
+      found.push({
+        file: check.origin.rowRule.file,
+        pointer: "",
+        element: check.name,
+        reason: "rowRule",
+      })
+    }
+  }
+  return found
+}
+
+/** Перша причина, з якої платформна вставка порушила б обмеження реквізиту. */
 function provisionHazard(attribute: CatalogAttribute): string | undefined {
   const { defaultValue } = attribute
   if (attribute.required && defaultValue === undefined)
@@ -505,6 +669,12 @@ function referenceTargetError(
     return def.materializes === "table"
       ? undefined
       : "subscription.source-not-table"
+  }
+  // Спільним нумератором може бути лише об'єкт виду `Numerator`.
+  if (role === "object.numerator") {
+    return def.numeratorSettings === undefined
+      ? "numerator.target-kind"
+      : undefined
   }
   // Включають лише набір прав: роль — вершина складання, а не група грантів.
   if (role === "rights.include") {
@@ -876,7 +1046,8 @@ function checkDefaultValues(
  */
 function checkStandardOverrides(
   objects: readonly ParsedObject[],
-  style: AttributeCase
+  style: AttributeCase,
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   const found: Diagnostic[] = []
   for (const object of objects) {
@@ -907,7 +1078,7 @@ function checkStandardOverrides(
     }
     report(
       data.standardAttributeOverrides,
-      def.standardColumns(object.data),
+      def.standardColumns(object.data, numberings.get(object.id ?? "")),
       []
     )
     if (def.tabularSectionColumns !== undefined) {
@@ -934,7 +1105,8 @@ function checkStandardOverrides(
  * немає взагалі (ТЧ, документ, регістр), її не приймає схема.
  */
 function checkUniqueWithinPlace(
-  objects: readonly ParsedObject[]
+  objects: readonly ParsedObject[],
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   const found: Diagnostic[] = []
   type WithWithin = { uniqueWithin?: "owner" | "parent" }
@@ -942,7 +1114,9 @@ function checkUniqueWithinPlace(
     const def = KIND_REGISTRY[object.kind]
     const data = object.data as Record<string, unknown>
     const standard = new Set(
-      def.standardColumns(object.data).map((column) => column.logicalName)
+      def
+        .standardColumns(object.data, numberings.get(object.id ?? ""))
+        .map((column) => column.logicalName)
     )
     for (const field of def.columnFields) {
       ;((data[field] ?? []) as WithWithin[]).forEach((attribute, index) => {
@@ -970,7 +1144,8 @@ function checkUniqueWithinPlace(
  */
 function checkCompositeIndexes(
   objects: readonly ParsedObject[],
-  style: AttributeCase
+  style: AttributeCase,
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   const found: Diagnostic[] = []
   type Declared = {
@@ -980,17 +1155,18 @@ function checkCompositeIndexes(
     const def = KIND_REGISTRY[object.kind]
     if (def.compositeIndexes !== true) continue
     const data = object.data as {
-      attributes?: { name: string }[]
+      attributes?: { name: string; type?: string }[]
       indexes?: Declared
       tabularSections?: {
         name: string
-        attributes: { name: string }[]
+        attributes: { name: string; type?: string }[]
         indexes?: Declared
       }[]
     }
     const report = (
       declared: Declared | undefined,
       known: ReadonlyMap<string, string>,
+      richTextNames: ReadonlySet<string>,
       prefix: string,
       section?: string
     ) => {
@@ -1015,6 +1191,15 @@ function checkCompositeIndexes(
                 params
               )
             )
+          } else if (richTextNames.has(name)) {
+            found.push(
+              diagnostic(
+                "index.attribute-rich-text",
+                object.file,
+                pointer,
+                params
+              )
+            )
           } else if (seen.has(canonical)) {
             found.push(
               diagnostic(
@@ -1029,6 +1214,15 @@ function checkCompositeIndexes(
         })
       })
     }
+    // Документ RichText не має порядку, тож у ключ індексу не йде.
+    const richTextOf = (
+      attributes: readonly { name: string; type?: string }[] | undefined
+    ) =>
+      new Set(
+        (attributes ?? [])
+          .filter((attribute) => attribute.type === "RichText")
+          .map((attribute) => attribute.name)
+      )
     // Стандартний реквізит — під канонічним ім'ям (обидва стилі ведуть до
     // однієї колонки), власний — під своїм.
     const known = (
@@ -1043,7 +1237,11 @@ function checkCompositeIndexes(
       ])
     report(
       data.indexes,
-      known(def.standardColumns(object.data), data.attributes),
+      known(
+        def.standardColumns(object.data, numberings.get(object.id ?? "")),
+        data.attributes
+      ),
+      richTextOf(data.attributes),
       ""
     )
     if (def.tabularSectionColumns !== undefined) {
@@ -1054,6 +1252,7 @@ function checkCompositeIndexes(
         report(
           section.indexes,
           known(rowColumns, section.attributes),
+          richTextOf(section.attributes),
           `/tabularSections/${index}`,
           section.name
         )
@@ -1069,7 +1268,71 @@ const SEARCH_FIELD_CODES = {
   tabularSection: "search.field-tabular",
   ref: "search.field-ref",
   generated: "search.field-generated",
+  richText: "search.field-rich-text",
 } as const satisfies Record<SearchFieldProblem, RuleCode>
+
+/**
+ * Правила нумерації між об'єктами (нумерація §5.1). Форму поля, його
+ * взаємовиключність з `numbering` і довжину числа судить схема T0.
+ */
+function checkNumbering(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  numberings: EffectiveNumberings
+): Diagnostic[] {
+  const found: Diagnostic[] = []
+  // Об'єкти спільного нумератора за його id: за першим у порядку файлів
+  // звіряється вид скоупу решти.
+  const members = new Map<string, ParsedObject[]>()
+  for (const object of [...objects].sort((a, b) =>
+    compareStrings(a.file, b.file)
+  )) {
+    const def = KIND_REGISTRY[object.kind]
+    const effective = numberings.get(object.id ?? "")
+    const assignment = def.numbering?.(object.data)
+    if (effective === undefined || assignment === undefined) continue
+    const shared = assignment.form === "shared"
+    const at = shared ? "/numerator" : "/numbering/numberPeriodicity"
+    // Вид без колонки періоду (довідник) дати не має, тож періоду не буде.
+    if (
+      def.numberingDateColumn === undefined &&
+      effective.periodicity !== "None"
+    ) {
+      found.push(
+        diagnostic("numerator.catalog-periodicity", object.file, at, {
+          name: object.name,
+          periodicity: effective.periodicity,
+        })
+      )
+    }
+    if (shared) {
+      if (def.systemRole?.(object.data) === true) {
+        found.push(
+          diagnostic("numerator.role-shared", object.file, "/numerator", {
+            name: object.name,
+          })
+        )
+      }
+      members.set(effective.numeratorId, [
+        ...(members.get(effective.numeratorId) ?? []),
+        object,
+      ])
+    }
+  }
+  for (const group of members.values()) {
+    const first = scopeKindOf(group[0]!, references)
+    for (const object of group.slice(1)) {
+      if (scopeKindOf(object, references) === first) continue
+      found.push(
+        diagnostic("numerator.scope-kind", object.file, "/numerator", {
+          name: object.name,
+          first: group[0]!.name,
+        })
+      )
+    }
+  }
+  return found
+}
 
 /**
  * Оголошені поля пошуку (спека П2 §5, «Поля пошуку»): реквізити шапки, без
@@ -1079,16 +1342,18 @@ const SEARCH_FIELD_CODES = {
  */
 function checkSearchFields(
   objects: readonly ParsedObject[],
-  style: AttributeCase
+  style: AttributeCase,
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   return objects.flatMap((object) =>
-    resolveSearch(object, style).problems.map(({ problem, index, name }) =>
-      diagnostic(
-        SEARCH_FIELD_CODES[problem],
-        object.file,
-        `/search/fields/${index}`,
-        { kind: object.kind, object: object.name, name }
-      )
+    resolveSearch(object, style, numberings.get(object.id ?? "")).problems.map(
+      ({ problem, index, name }) =>
+        diagnostic(
+          SEARCH_FIELD_CODES[problem],
+          object.file,
+          `/search/fields/${index}`,
+          { kind: object.kind, object: object.name, name }
+        )
     )
   )
 }
@@ -1195,7 +1460,7 @@ function checkDeclaredTable(
       if (target !== undefined && !isDeclaredTable(target)) {
         for (const field of ["onDelete", "onUpdate"] as const) {
           const action = foreignKey[field]
-          if (!CASCADING_ACTIONS.has(action)) continue
+          if (!CASCADING_FK_ACTIONS.has(action)) continue
           found.push(
             diagnostic(
               "customTable.fk-action-on-kind-table",
@@ -1303,13 +1568,6 @@ function foreignKeyTargetProblem(
     : { reason: "arity", pointer: "/columns" }
 }
 
-/** Дії FK, що змінюють дочірні рядки разом з батьківським. */
-const CASCADING_ACTIONS: ReadonlySet<string> = new Set([
-  "cascade",
-  "setNull",
-  "setDefault",
-])
-
 /**
  * Вирази метаданих прийнятих таблиць (спека прав §5.3): значення за
  * замовчуванням, генеровані колонки, CHECK, ключі-вирази й предикати
@@ -1335,42 +1593,7 @@ export function checkDeclaredExpressions(
     if (!isDeclaredTable(object)) continue
     const table = object.data as CustomTable
     const name = `${table.schema ?? project.defaultSchema}.${table.physicalName}`
-    const expressions: { pointer: string; text: string; column?: true }[] = []
-    table.columns.forEach((column, i) => {
-      if (column.default !== undefined) {
-        expressions.push({
-          pointer: `/columns/${i}/default`,
-          text: column.default,
-          column: true,
-        })
-      }
-      if (column.generated !== undefined) {
-        expressions.push({
-          pointer: `/columns/${i}/generated/expression`,
-          text: column.generated.expression,
-        })
-      }
-    })
-    table.checks.forEach((check, i) =>
-      expressions.push({
-        pointer: `/checks/${i}/expression`,
-        text: check.expression,
-      })
-    )
-    table.indexes.forEach((index, i) => {
-      index.keys.forEach((key, k) => {
-        if ("expression" in key) {
-          expressions.push({
-            pointer: `/indexes/${i}/keys/${k}/expression`,
-            text: key.expression,
-          })
-        }
-      })
-      if (index.where !== undefined) {
-        expressions.push({ pointer: `/indexes/${i}/where`, text: index.where })
-      }
-    })
-    for (const { pointer, text, column } of expressions) {
+    for (const { pointer, text, column } of declaredExpressions(table)) {
       const sql = `SELECT (${text})`
       const parsed = parse(sql)
       if (!parsed.ok) continue
@@ -1382,7 +1605,7 @@ export function checkDeclaredExpressions(
           scope,
           parse
         )
-      const problems = new Set(
+      const problems = new Map(
         calls.flatMap((call) => {
           const problem = expressionCallProblem(call, scope)
           return problem === undefined ||
@@ -1390,15 +1613,12 @@ export function checkDeclaredExpressions(
               call.name === "nextval" &&
               (call.schema === undefined || call.schema === "pg_catalog"))
             ? []
-            : [problem]
+            : [[problem.call, problem] as const]
         })
       )
-      for (const call of problems) {
+      for (const problem of problems.values()) {
         found.push(
-          diagnostic("sql.expression-call-not-allowed", object.file, pointer, {
-            unit: name,
-            call,
-          })
+          expressionCallDiagnostic(problem, object.file, pointer, name)
         )
       }
       const platform = new Set(
@@ -1765,9 +1985,61 @@ type RegisterFieldRole = "dimensions" | "resources" | "attributes"
 function checkPosting(
   objects: readonly ParsedObject[],
   references: readonly ResolvedReference[],
-  byKey: ReadonlyMap<string, ParsedObject>
+  byKey: ReadonlyMap<string, ParsedObject>,
+  numberings: EffectiveNumberings
 ): Diagnostic[] {
   const found: Diagnostic[] = []
+  // Зв'язок документа й регістра — один факт в обидва боки: регістр, що має
+  // документ у recorderTypes, а документ не називає регістра в
+  // registerMovements, — помилка (зворотний бік posting.recorder-not-allowed).
+  // Регістр без реєстраторів не має ні CHECK, ні FK пари реєстратора.
+  for (const register of objects) {
+    // Факт реєстру: рухи ключує реєстратор (колонки recorder), а не назва виду.
+    if (registerTargetError(register) !== undefined) continue
+    const { recorderTypes } = register.data as { recorderTypes?: MetadataRef[] }
+    if ((recorderTypes ?? []).length === 0) {
+      found.push(
+        diagnostic(
+          "register.recorder-types-empty",
+          register.file,
+          "/recorderTypes",
+          {
+            kind: register.kind,
+            name: register.name,
+          }
+        )
+      )
+      continue
+    }
+    recorderTypes!.forEach((recorder, index) => {
+      const document = byKey.get(objectKey(recorder.kind, recorder.name))
+      // Не документ чи відсутній — уже звітовано за ціллю посилання.
+      if (
+        document === undefined ||
+        !postsMovements(document.kind, document.data)
+      ) {
+        return
+      }
+      const { registerMovements } = document.data as {
+        registerMovements?: MetadataRef[]
+      }
+      const own = objectKey(register.kind, register.name)
+      if (
+        !(registerMovements ?? []).some(
+          (r) => objectKey(r.kind, r.name) === own
+        )
+      ) {
+        found.push(
+          diagnostic(
+            "posting.recorder-movements-undeclared",
+            register.file,
+            `/recorderTypes/${index}`,
+            { name: register.name, document: document.name }
+          )
+        )
+      }
+    })
+  }
   // Резолвлене ім'я виразу — за полем і початком токена імені: так стадія 2
   // уже зв'язала вузол AST з елементом, і повторно резолвити імена не треба.
   const resolved = new Map<string, string>()
@@ -1863,7 +2135,7 @@ function checkPosting(
       if (column.ref !== undefined) return UNKNOWN
       return typeOfLogical(column.type.type)
     }
-    for (const column of def.standardColumns(data)) {
+    for (const column of def.standardColumns(data, numberings.get(ownerId))) {
       elementTypes.set(
         standardElementId(ownerId, column),
         standardType(column, ownerId)
@@ -2008,7 +2280,7 @@ function checkPosting(
       // Період — стандартна колонка регістра: без неї (неперіодичний регістр
       // відомостей) значенню періоду нема куди лягти.
       const hasPeriod = registerDef
-        .standardColumns(register.data)
+        .standardColumns(register.data, undefined)
         .some((column) => column.logicalName === "period")
       if (movement.period !== undefined && !hasPeriod) {
         found.push(
@@ -2023,7 +2295,7 @@ function checkPosting(
       // Вид руху — стандартна колонка регістра, тож її наявність і є фактом
       // реєстру про те, чи потрібен рух виду.
       const hasMovementType = registerDef
-        .standardColumns(register.data)
+        .standardColumns(register.data, undefined)
         .some((column) => column.logicalName === "movementType")
       const { movementType } = movement
       if (movementType === undefined) {

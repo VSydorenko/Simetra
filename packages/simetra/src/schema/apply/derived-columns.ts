@@ -32,7 +32,8 @@ interface LiveDerived {
   schema: string
   table: string
   column: string
-  source: string
+  /** Колонка-джерело; у колонки інваріанта реєстратора її немає. */
+  source: string | undefined
   /** Індекси вихідного стану, ключ яких читає похідну колонку. */
   indexes: string[]
 }
@@ -57,11 +58,20 @@ function liveDerived(
     if (snapshot === undefined) return []
     const oldOf = (column: string) => names.column(at, column)
     return table.columns.flatMap((column): LiveDerived[] => {
-      const origin = snapshot.columns.find((c) => c.name === oldOf(column.name))
-        ?.origin.searchOf
-      if (origin === undefined) return []
-      const source = table.columns.find((c) => oldOf(c.name) === origin)?.name
-      if (source === undefined) return []
+      const marked = snapshot.columns.find(
+        (c) => c.name === oldOf(column.name)
+      )?.origin
+      const origin = marked?.searchOf
+      // Колонка інваріанта реєстратора (`recorder_posted`, `rec_<мітка>`) теж
+      // дана базою, а не клієнтом, але змінювати тип їй нічого: джерела для
+      // перебудови навколо зміни типу в неї немає.
+      const guard = marked?.recorderGuard === true
+      if (origin === undefined && !guard) return []
+      const source =
+        origin === undefined
+          ? undefined
+          : table.columns.find((c) => oldOf(c.name) === origin)?.name
+      if (origin !== undefined && source === undefined) return []
       return [
         {
           schema: table.schema,
@@ -211,6 +221,7 @@ export function planDerivedColumns<A extends EngineAction>(
     )
   }
   for (const d of derived) {
+    if (d.source === undefined) continue
     if (!list.some((a) => changesTypeOf(a, d))) continue
     // Власне зняття двигуна (колонки чи лише індексу на ній) — перед зміною
     // типу, у його порядку

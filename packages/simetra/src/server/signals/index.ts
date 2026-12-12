@@ -3,6 +3,7 @@
 export type { ChannelGrant } from "./grant"
 export {
   SIGNALS_JWKS_PATH,
+  SIGNAL_TOKEN_TTLS,
   SignalTokenError,
   createCentrifugoTokens,
   signingKeyProblem,

@@ -1,42 +1,76 @@
-import { administerRightsAction, readAction, recordActions } from "./actions"
+import {
+  administerRightsAction,
+  markDeletionAction,
+  noDeleteActions,
+  publishAction,
+  readAction,
+  recordActions,
+  unpublishAction,
+  unpublishingMarkDeletionAction,
+} from "./actions"
 import { catalogSchema, type Catalog } from "../schemas/catalog"
+import { LANGUAGE_CODE_PATTERN } from "../schemas/language-code"
+import { NUMBERING_DEFAULTS } from "../schemas/numerator"
+import { parsePublicRead } from "../schemas/public-read"
 import {
   authorColumns,
   deletionMarkColumn,
+  publishedColumn,
   keyColumn,
   keyOrderOf,
   numberingType,
+  ownNumbering,
   objectFieldReferences,
   standardRefReferences,
   serviceDateColumns,
   tabularRowColumns,
   versionColumn,
   type KindDefinition,
-  type NumberingSpec,
+  type EffectiveNumbering,
+  type NumberingAssignment,
   type RightsSystemCatalog,
+  type RoleCodeForm,
+  type RoleFixedColumns,
+  type RoleLanguageState,
+  type RolePredefinedSeed,
+  type RolePublishedRead,
   type StandardColumnDef,
   type StandardTabularSectionDef,
   customActionReferences,
+  numeratorReferences,
   accessDimensionReferences,
   accessReferences,
   bindingReferences,
   ownershipReferences,
+  publicationReferences,
 } from "./standard"
 
-function standardColumns(obj: unknown): StandardColumnDef[] {
+function standardColumns(
+  obj: unknown,
+  effective: EffectiveNumbering | undefined
+): StandardColumnDef[] {
   const catalog = obj as Catalog
   // Склад визначають налаштування виду (спека §5, М3): нульова довжина
   // вимикає код чи найменування, ієрархія й власники додають свої колонки.
   const columns: StandardColumnDef[] = [keyColumn(false)]
 
-  if (catalog.codeLength > 0) {
+  if (catalog.numbering !== false) {
+    // Без ефективного нумератора колонки читають лише імена: тоді — власні
+    // налаштування об'єкта.
+    const settings =
+      effective ?? ownNumbering(catalog.numbering, NUMBERING_DEFAULTS.Catalog)
+    const codeCheck =
+      catalog.role === undefined
+        ? undefined
+        : CATALOG_ROLES[catalog.role].codeForm?.check
     columns.push({
       logicalName: "code",
       physicalName: "code",
-      type: numberingType(catalog.codeType, catalog.codeLength),
+      type: numberingType(settings.type, settings.length),
       notNull: false,
+      ...(codeCheck === undefined ? {} : { check: codeCheck }),
       indexed: true,
-      // Унікальність коду дає NumberingSpec, тож власного `unique` немає.
+      // Унікальність коду дає нумератор, тож власного `unique` немає.
       title: { uk: "Код", en: "Code" },
     })
   }
@@ -57,7 +91,17 @@ function standardColumns(obj: unknown): StandardColumnDef[] {
     })
   }
 
-  columns.push(deletionMarkColumn())
+  const roleFacts =
+    catalog.role === undefined ? {} : CATALOG_ROLES[catalog.role]
+  columns.push(
+    roleFacts.notMarked === true
+      ? { ...deletionMarkColumn(), check: "NOT deletion_mark" }
+      : deletionMarkColumn()
+  )
+  // Умовний `publicRead` додає ознаку публікації (спека публічної частини §5.1).
+  if (parsePublicRead(catalog.publicRead)?.conditional === true) {
+    columns.push(publishedColumn())
+  }
   // Колонки ролі беремо з її опису, а не з перевірки імені ролі: опис ролі —
   // єдине місце фактів ролі (див. CATALOG_ROLES).
   if (catalog.role !== undefined) {
@@ -170,6 +214,19 @@ export function predefinedNameColumn(): StandardColumnDef {
 }
 
 /**
+ * Значення `userKind` (спека принципалів §5.1): одне джерело для CHECK і для
+ * схем, що називають вид. `machine` і `system` — службові користувачі.
+ */
+export const USER_KINDS = ["human", "agent", "machine", "system"] as const
+
+export type UserKind = (typeof USER_KINDS)[number]
+
+/** Службові види: рядок «Користувачів» без облікового запису провайдера. */
+export const SERVICE_USER_KINDS = ["machine", "system"] as const
+
+export type ServiceUserKind = (typeof SERVICE_USER_KINDS)[number]
+
+/**
  * Платформні реквізити «Користувачів» (спека користувачів §4): провізія
  * вставляє рядок лише з ключем і найменуванням, тож обидва мають DEFAULT.
  * Недійсність не видаляє рядок — на нього можуть посилатися дані застосунку.
@@ -182,7 +239,7 @@ export function userPlatformColumns(): StandardColumnDef[] {
       type: { type: "Text" },
       notNull: true,
       default: "'human'",
-      check: "user_kind IN ('human', 'agent')",
+      check: `user_kind IN (${USER_KINDS.map((kind) => `'${kind}'`).join(", ")})`,
       title: { uk: "Вид користувача", en: "User kind" },
     },
     {
@@ -368,6 +425,42 @@ export const RIGHTS_COLUMNS = Object.fromEntries(
   >
 >
 
+const LANGUAGE_STATES = ["draft", "published", "disabled"] as const
+// Одне джерело опублікованого стану для CHECK основної, політики читання,
+// пояснення прав і тригера стану.
+const PUBLISHED_STATE = LANGUAGE_STATES[1]
+// Одне джерело стану вставки для DEFAULT колонки й тригера стану.
+const DRAFT_STATE = LANGUAGE_STATES[0]
+
+/**
+ * Колонки «Мов» (Р-B2-1): стан мови й ознака основної. CHECK-и тримають те, що
+ * видно без тригера: домен стану й «основна лише `published`»; щонайбільше
+ * одну основну дає `partialUnique`.
+ */
+function languageColumns(): StandardColumnDef[] {
+  return [
+    {
+      logicalName: "state",
+      physicalName: "state",
+      type: { type: "Text" },
+      notNull: true,
+      default: `'${DRAFT_STATE}'`,
+      check: `state IN (${LANGUAGE_STATES.map((v) => `'${v}'`).join(", ")})`,
+      title: { uk: "Стан", en: "State" },
+    },
+    {
+      logicalName: "isPrimary",
+      physicalName: "is_primary",
+      type: { type: "Boolean" },
+      notNull: true,
+      default: "false",
+      check: `NOT is_primary OR state = '${PUBLISHED_STATE}'`,
+      partialUnique: "is_primary",
+      title: { uk: "Основна мова", en: "Primary language" },
+    },
+  ]
+}
+
 /** Факти системної ролі довідника: що платформа виводить із ролі. */
 interface CatalogRoleDefinition {
   /**
@@ -388,7 +481,32 @@ interface CatalogRoleDefinition {
    * Системні довідники прав мають лише читання й окрему дію запису
    * (спека прав §4.6): природні дії запису відкрили б родину «решта».
    */
-  actions?: "read" | "rights"
+  actions?: "read" | "rights" | "noDelete"
+  /**
+   * Скоуп, який вимагає роль: інший скоуп довідника — відмова компілятора
+   * (Р-B2-2), а не тихе перевизначення.
+   */
+  requiredScope?: "none"
+  /** Форма коду, яку вимагає роль (Р-B2-1). */
+  codeForm?: RoleCodeForm
+  /**
+   * Колонки поза грантами ролі команд (Р-B2-3): логічні імена, окремо для
+   * INSERT і UPDATE.
+   */
+  fixedColumns?: RoleFixedColumns
+  /** Читання опублікованих рядків гостем, користувачем і ролью команд (Р-B2-5). */
+  publishedRead?: RolePublishedRead
+  /** Передвизначений рядок, який засіває apply з поля проєкту (Р-B2-7). */
+  predefinedSeed?: RolePredefinedSeed
+  /** Стан мови й дозволені переходи для тригера (Р-B2-4). */
+  languageState?: RoleLanguageState
+  /**
+   * Позначки видалення рядки ролі не мають (ADR-0115): CHECK
+   * `NOT deletion_mark` на колонці.
+   */
+  notMarked?: true
+  /** Довідник ролі `languages`: за цим фактом його знаходять споживачі. */
+  languagesCatalog?: true
   /** Роль системного довідника прав. */
   rightsSystem?: RightsSystemCatalog
 }
@@ -410,6 +528,54 @@ const CATALOG_ROLES: Record<
     actions: "rights",
     rightsSystem: "roleAssignments",
   },
+  languages: {
+    languagesCatalog: true,
+    columns: languageColumns,
+    requiredScope: "none",
+    codeForm: {
+      numberType: "String",
+      numberLength: 12,
+      autonumber: false,
+      unique: true,
+      // Підмножина BCP 47 (спека багатомовності §5.2); регекс — спільний з проєктом.
+      // NULL регекс пропустив би, а мові без коду код уже не задати й її не
+      // видалити; NOT NULL — у CHECK ролі, бо колонку `code` ділять усі довідники.
+      check: `code IS NOT NULL AND code ~ '${LANGUAGE_CODE_PATTERN}'`,
+    },
+    actions: "noDelete",
+    notMarked: true,
+    fixedColumns: {
+      // `state` не в INSERT: його дає DEFAULT, а основну мову засіває apply.
+      insert: ["isPrimary", "state", "deletionMark"],
+      // `code` лише в INSERT: код мови незмінний.
+      update: ["isPrimary", "code", "deletionMark"],
+    },
+    publishedRead: {
+      stateColumn: "state",
+      publishedState: PUBLISHED_STATE,
+      guestColumns: ["ref", "state", "code", "description"],
+    },
+    predefinedSeed: {
+      predefinedName: "primary_language",
+      projectField: "primaryDataLanguage",
+    },
+    languageState: {
+      stateColumn: "state",
+      primaryColumn: "isPrimary",
+      codeColumn: "code",
+      states: LANGUAGE_STATES,
+      insertState: DRAFT_STATE,
+      publishedState: PUBLISHED_STATE,
+      // Матриця §5.2: `disabled ↔ draft` в обидва боки, `published → draft` ні.
+      transitions: [
+        { from: "draft", to: "published" },
+        { from: "draft", to: "disabled" },
+        { from: "published", to: "disabled" },
+        { from: "disabled", to: "draft" },
+        { from: "disabled", to: "published" },
+      ],
+    },
+  },
 }
 
 /** Опис ролі довідника; без ролі — порожній. */
@@ -418,17 +584,15 @@ function roleOf(obj: unknown): CatalogRoleDefinition {
   return role === undefined ? {} : CATALOG_ROLES[role]
 }
 
-function numbering(obj: unknown): NumberingSpec | undefined {
+function numbering(obj: unknown): NumberingAssignment {
   const catalog = obj as Catalog
-  if (catalog.codeLength === 0) return undefined
-  return {
-    column: "code",
-    type: catalog.codeType,
-    length: catalog.codeLength,
-    autonumber: catalog.autonumber,
-    periodicity: "None",
-    unique: catalog.codeUnique,
-  }
+  if (catalog.numbering === false) return { form: "none" }
+  return catalog.numerator === undefined
+    ? {
+        form: "own",
+        settings: ownNumbering(catalog.numbering, NUMBERING_DEFAULTS.Catalog),
+      }
+    : { form: "shared", ref: catalog.numerator }
 }
 
 export const catalogKind: KindDefinition = {
@@ -444,17 +608,30 @@ export const catalogKind: KindDefinition = {
       // його вимкнено нульовою довжиною, колонки немає і поле відпадає.
       const name =
         (obj as Catalog).mainPresentation === "Code" ? "code" : "description"
-      return standardColumns(obj).some((c) => c.logicalName === name)
+      return standardColumns(obj, undefined).some((c) => c.logicalName === name)
         ? [name]
         : []
     },
   },
   writePattern: "optimistic",
+  conditionalPublicRead: true,
   actions(obj) {
     const actions = roleOf(obj).actions
     if (actions === "read") return [readAction]
     if (actions === "rights") return [readAction, administerRightsAction]
-    return recordActions(catalogKind.tabularSectionColumns !== undefined)
+    const record =
+      actions === "noDelete"
+        ? noDeleteActions(catalogKind.tabularSectionColumns !== undefined)
+        : recordActions(catalogKind.tabularSectionColumns !== undefined)
+    return parsePublicRead((obj as Catalog).publicRead)?.conditional === true
+      ? [
+          ...record.map((a) =>
+            a === markDeletionAction ? unpublishingMarkDeletionAction : a
+          ),
+          publishAction,
+          unpublishAction,
+        ]
+      : record
   },
   rightsExtents: ["any", "own", "dimension"],
   rightsContainer: true,
@@ -475,26 +652,37 @@ export const catalogKind: KindDefinition = {
   ownerKinds: ["Catalog"],
   standardColumns,
   globalRoot: (obj) => roleOf(obj).globalRoot === true,
+  languagesCatalog: (obj) => roleOf(obj).languagesCatalog === true,
+  requiredScope: (obj) => roleOf(obj).requiredScope,
+  codeForm: (obj) => roleOf(obj).codeForm,
+  fixedColumns: (obj) => roleOf(obj).fixedColumns,
+  publishedRead: (obj) => roleOf(obj).publishedRead,
+  predefinedSeed: (obj) => roleOf(obj).predefinedSeed,
+  languageState: (obj) => roleOf(obj).languageState,
   standardTabularSections(obj) {
     const section = roleOf(obj).tabularSection
     return section === undefined ? [] : [section]
   },
   rightsSystem: (obj) => roleOf(obj).rightsSystem,
   numbering,
+  numberingColumn: "code",
+  systemRole: (obj) => (obj as Catalog).role !== undefined,
   tabularSectionColumns: () => tabularRowColumns(false),
   elementReferences: (obj) => [
     ...customActionReferences(obj as Catalog),
-    ...ownershipReferences(obj as Catalog, standardColumns(obj)),
-    ...bindingReferences(obj as Catalog, standardColumns(obj)),
-    ...accessReferences(obj as Catalog, standardColumns(obj)),
+    ...ownershipReferences(obj as Catalog, standardColumns(obj, undefined)),
+    ...bindingReferences(obj as Catalog, standardColumns(obj, undefined)),
+    ...accessReferences(obj as Catalog, standardColumns(obj, undefined)),
+    ...publicationReferences(obj as Catalog),
   ],
   projectReferences: (obj) => accessDimensionReferences(obj as Catalog),
   references(obj) {
     const catalog = obj as Catalog
     return [
       ...objectFieldReferences(catalog),
+      ...numeratorReferences(catalog),
       ...standardRefReferences(
-        standardColumns(catalog),
+        standardColumns(catalog, undefined),
         "owners",
         catalog.owners,
         "/owners",

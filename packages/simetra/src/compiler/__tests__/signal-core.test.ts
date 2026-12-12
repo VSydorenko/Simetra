@@ -7,12 +7,14 @@ import {
 } from "simetra/compiler"
 import { ZERO_UUID, objectTable } from "simetra/model"
 import { buildCatalogCommandUnits } from "../catalog-command/units"
+import { hasPinReader } from "../platform/units"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
 import { commandContractOf } from "./fixtures/catalog-command"
 import { readReferenceDomain } from "./fixtures/reference-domain"
 import {
   ORG_KIND_ID,
+  TICKET_FILE,
   adminRoles,
   commandCoreLayer,
   compileRights,
@@ -112,6 +114,29 @@ describe("command core: the signal call", () => {
     )
   })
 
+  // Р-D1-11: перехід публікації — `update`, перелік `op` приймача T4 не росте.
+  it.each(["publish", "unpublish"])(
+    "%s signals `update` after the UPDATE and its row count check",
+    async (fn) => {
+      const conditional = await compiled(
+        compileRights(
+          policyDomain(writeRoles(), adminRoles(), commandCoreLayer(), {
+            [TICKET_FILE]: { publicRead: { role: "anon", published: true } },
+          })
+        )
+      )
+      const shape = bodyShape(sqlOf(conditional, `ticket_${fn}(uuid,int8)`))
+      const [at] = signalCalls(shape) as [number]
+      const update = Math.max(...dmlAt(shape))
+      expect(at).toBe(update + 4)
+      expect(shape[at]!.expressions[0]!.tree).toEqual(
+        call(
+          `'${objectIdOf(conditional, "ticket")}'::uuid, '${ORG_KIND_ID}'::uuid, v_row.org_id, jsonb_build_object('id', v_row.id), v_row.version, 'update'`
+        )
+      )
+    }
+  )
+
   it("an unscoped object signals into the zero scope", () => {
     const shape = bodyShape(sqlOf(core, "global_roles_save(jsonb,int8,jsonb)"))
     const [at] = signalCalls(shape) as [number]
@@ -137,6 +162,7 @@ describe("command core: the signal call", () => {
         physical,
         attributeCase: core.project.naming.attributeCase,
         provider: core.project.database.provider,
+        pinReader: hasPinReader(core.project),
         module: "app",
         units: core.sqlUnits,
         parse,
@@ -205,7 +231,7 @@ describe("command core: the signal call", () => {
     )
   })
 
-  // Р8 плану B2: у моделі оператора актор нового скоупу не читає, і режим
+  // П4-B §8.2: у моделі оператора актор нового скоупу не читає, і режим
   // відправки відхилив би сигнал — разом із командою.
   it("create_root of the operator model has no signal call", () => {
     expect(
@@ -249,7 +275,7 @@ describe("the signal flag of the runtime catalog", () => {
         []
       )
       const model = result.model!
-      // Ядро створення кореня без творця сигналу не шле за задумом (Р8). Факт
+      // Ядро створення кореня без творця сигналу не шле за задумом. Факт
       // творця — той, яким T3 вирішує, чи фаза кореня сигнальна
       // (`operations.create.root.membership`): так лік фаз і `invalidate` T3
       // не розходяться з ядром.
@@ -280,7 +306,9 @@ describe("the signal flag of the runtime catalog", () => {
             u.ownerObjectId === object.id &&
             // Перевірка рядка членства й грант творцю кореня — не ядра запису.
             !u.identity.includes("_simetra_member_check(") &&
-            !u.identity.includes("_root_creator(")
+            !u.identity.includes("_root_creator(") &&
+            // `<doc>_lock` лише замикає рядок і нічого не пише — сигналу немає.
+            !u.identity.includes("_lock(")
         )
         if (own.length === 0) return []
         return own.map((u) => ({

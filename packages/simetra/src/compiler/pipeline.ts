@@ -1,5 +1,4 @@
 import {
-  KIND_REGISTRY,
   METADATA_KINDS,
   PROVIDER_IDENTITY_SOURCES,
   type MetadataKind,
@@ -27,9 +26,11 @@ import {
 } from "./access-units"
 import {
   buildContracts,
+  registerContracts,
   derivedFunctions,
   eventSubscriptionContracts,
   membershipContracts,
+  numberingContracts,
   usersContractOf,
   mainTableOf,
   type RightsContract,
@@ -52,6 +53,7 @@ import {
   type ParsedObject,
 } from "./stages/files"
 import { checkIdentity } from "./stages/identity"
+import { effectiveNumberings } from "./numerators"
 import { checkDeclaredExpressions, checkIntegrity } from "./stages/integrity"
 import {
   accessDimensionContracts,
@@ -74,6 +76,13 @@ import { snapshotExemptWriters } from "./rights/snapshot-exempt-writers"
 import { snapshotSources } from "./rights/snapshot-sources"
 import { scopeKindUnreadWarnings } from "./rights/scope-kind-warnings"
 import {
+  invitationIssuerDimensionWarnings,
+  invitationKinds,
+  platformActionTargets,
+  standardActionsOf,
+} from "./rights/invitations"
+import { selfSignUpWarnings } from "./rights/self-sign-up-warning"
+import {
   rootCreatedByCommand,
   rootCreatorAdminWarnings,
   rootCreatorUnreachableWarnings,
@@ -95,17 +104,24 @@ import { buildSignalUnits } from "./signal/units"
 import { buildStorageUnits } from "./platform/storage"
 import { buildRightsSignalUnits } from "./rights/signal-triggers"
 import { buildHierarchyUnits } from "./hierarchy-units"
+import { buildLanguageStateUnits } from "./language-state-units"
+import { buildNumberingUnits } from "./numbering-units"
+import { buildMovementFunctionUnits, buildPostingUnits } from "./posting-units"
+import { buildTotalsUnits } from "./totals-units"
+import { buildVirtualTableUnits } from "./virtual-table-units"
 import { buildMechanicsUnits } from "./mechanics-units"
 import { buildKeyUnits } from "./key-units"
 import { buildCarrierUnits } from "./rights/carrier-units"
+import { buildRebindUnits } from "./rights/rebind-units"
 import { buildCommandUnits } from "./rights/command-units"
 import { buildEffectsUnits } from "./rights/effects-units"
+import { buildInvitationUnits } from "./rights/invitation-units"
 import {
   buildSubscriptionUnits,
   subscriptionTriggerConflicts,
 } from "./subscription-units"
 import { buildMembershipFunctions, membershipsOf } from "./membership-functions"
-import { buildPlatformUnits } from "./platform/units"
+import { buildPlatformUnits, hasPinReader } from "./platform/units"
 import {
   checkSqlModules,
   closedModuleOwners,
@@ -123,8 +139,11 @@ import {
 import {
   checkFunctionBodies,
   checkPlatformCalls,
+  checkScopeSetCalls,
   modelViews,
 } from "./sql/function-body"
+import { headFunctionIdentities } from "./sql/heads"
+import { verbatimScopeSetFunctions } from "./sql/scope-set-calls"
 import { checkFunctionSettingsShell } from "./sql/function-settings-shell"
 import {
   checkExpressionCalls,
@@ -208,8 +227,17 @@ export async function runStages(
     loadSqlParser(),
     loadPlpgsqlParser(),
   ])
-  const { stage2, upstream, stage3, sql, declared, derived, calls, policies } =
-    sqlStage(stage1, parse, plpgsql)
+  const {
+    stage2,
+    numberings,
+    upstream,
+    stage3,
+    sql,
+    declared,
+    derived,
+    calls,
+    policies,
+  } = sqlStage(stage1, parse, plpgsql)
   // id є в кожного об'єкта, лише коли стадія 2 чиста; її помилки закривають
   // шлях до вкладення правил і далі, тож порожнє id сюди не доходить.
   const idByFile = new Map(stage1.objects.map((o) => [o.file, o.id ?? ""]))
@@ -265,7 +293,8 @@ export async function runStages(
                 (f) => !reading || f.reads === true || f.membership === true
               )
               .map((f) => `${f.schema}.${f.name}`)
-          )
+          ),
+          verbatimScopeSetFunctions(stage1.project)
         )
   const unitExpressions = expressions(false)
   // Функції, `EXECUTE` яких виводить платформа: одні джерела для перевірки
@@ -278,6 +307,19 @@ export async function runStages(
   }
   // Модуль виду 1С звужено до закритих форм: вид власника одиниці — з її
   // `ownerFile`, тож перевірка не чекає моделі стадії 3.
+  // Борг — рівно те, що рахує ратчет: одне правило для м'якших суджень боргу.
+  const isDebt = debtPredicate(
+    stage1.objects,
+    stage1.project,
+    kinds,
+    parse,
+    plpgsql,
+    modelViews(sql.units),
+    sql.units,
+    declared,
+    calls,
+    policies
+  )
   const early = [
     ...upstream,
     ...sql.diagnostics,
@@ -285,18 +327,7 @@ export async function runStages(
       stage1.objects,
       sql.units,
       sql.rowRules,
-      debtPredicate(
-        stage1.objects,
-        stage1.project,
-        kinds,
-        parse,
-        plpgsql,
-        modelViews(sql.units),
-        sql.units,
-        declared,
-        calls,
-        policies
-      ),
+      isDebt,
       parse,
       plpgsql,
       stage1.project?.database.provider,
@@ -364,10 +395,32 @@ export async function runStages(
       policies
     ),
     ...checkPlatformCalls(sql.units, parse, plpgsql, declared),
+    // Прямий виклик дослівної функції множини (спека прав §5.3, Р-F1-10) у
+    // тілах поза головами й виразами: голови судить суддя голів стадії 5,
+    // вирази — їхній дозвільний перелік нижче. Борг — попередження: виняток
+    // діє лише поза досяжним агентом (#725), а замикання обходу голів і ядер
+    // команд стадії 5 судить борг у ньому помилкою.
+    ...(stage1.project === undefined
+      ? []
+      : checkScopeSetCalls(
+          sql.units,
+          verbatimScopeSetFunctions(stage1.project),
+          new Set([
+            ...headFunctionIdentities(
+              stage1.objects,
+              stage1.project,
+              sql.units
+            ),
+            ...policies.functions.map((f) => f.unit.identity),
+          ]),
+          isDebt,
+          parse,
+          plpgsql
+        )),
     // Виклики подань і політик — дозвільний перелік виразів (спека прав §5.3).
     ...(unitExpressions === undefined
       ? []
-      : checkExpressionCalls(sql.units, unitExpressions, parse)),
+      : checkExpressionCalls(sql.units, unitExpressions, parse, isDebt)),
     ...(embedded?.diagnostics ?? []),
   ]
   if (
@@ -389,7 +442,8 @@ export async function runStages(
       stage2.references,
       { ...stage3, physical },
       stage1.project,
-      sql.units
+      sql.units,
+      numberings
     ),
     ...checkDeclaredExpressions(
       stage1.objects,
@@ -427,7 +481,8 @@ export async function runStages(
     stage1.objects,
     stage2.references,
     physical,
-    stage1.project
+    stage1.project,
+    stage3.bindings
   )
   const roles = roleContracts(stage1.objects, stage2.references)
   // Рівень ролі й вимоги дій видно лише на контрактах прав, а ті будуються
@@ -446,8 +501,9 @@ export async function runStages(
       diagnostics: sortDiagnostics([...staged, ...projection.diagnostics]),
     }
   }
-  // Вид скоупу, об'єктів якого не читає жодна роль (спека прав §5.2), і творця
-  // кореня без адміністрування прав рівня (спека П4 §6.13) видно лише на
+  // Вид скоупу, об'єктів якого не читає жодна роль (спека прав §5.2), творця
+  // кореня без адміністрування прав рівня (спека П4 §6.13) і видавця запрошень
+  // з `update` лише через вимір-функцію (спека запрошень §8) видно лише на
   // проєкції ролей — тож попередження йдуть після неї й не зупиняють компіляції.
   let diagnostics = sortDiagnostics([
     ...staged,
@@ -465,6 +521,12 @@ export async function runStages(
       stage1.objects,
       stage2.references,
       stage1.project.scopeKinds
+    ),
+    ...invitationIssuerDimensionWarnings(
+      { roles, rightsProjection: projection.rows },
+      stage1.objects,
+      stage2.references,
+      stage1.project
     ),
   ])
   // Довідники прав потрібні і контрактам, і генератору прав серед SQL-одиниць:
@@ -532,6 +594,52 @@ export async function runStages(
       rootCreator: { role: creator.roleId, membership, assignments },
     }
   }
+  // Один факт «вид із запрошеннями» для гранту й ядра видалення, підписок і
+  // генераторів видачі (спека запрошень §1).
+  const expiresInHours = stage1.project.invitations?.expiresInHours
+  const invitationKindsFound = invitationKinds(
+    stage1.objects,
+    stage2.references,
+    stage1.project
+  )
+  // Платформні дії моделі й контрактів прав — одне рішення (запрошення й
+  // провізія службових користувачів, спека М9 §5.2).
+  const platformTargets = platformActionTargets(
+    stage1.objects,
+    stage2.references,
+    stage1.project
+  )
+  const invitationOf = (
+    kindId: string
+  ): Pick<CompiledScopeKind, "invitations"> => {
+    const found = invitationKindsFound.find((k) => k.scopeKindId === kindId)
+    return found === undefined || expiresInHours === undefined
+      ? {}
+      : {
+          invitations: {
+            membership: found.membership,
+            assignments: found.assignments,
+            expiresInHours,
+          },
+        }
+  }
+  // Вид із провізією службових користувачів на рівні скоупу (спека М9 §5.2):
+  // той самий факт, що дає дію довіднику членства.
+  const principalsOf = (
+    kindId: string
+  ): Pick<CompiledScopeKind, "principals"> => {
+    const found = platformTargets.principals.kinds.find(
+      (k) => k.scopeKindId === kindId
+    )
+    return found === undefined
+      ? {}
+      : {
+          principals: {
+            membership: found.membership,
+            assignments: found.assignments,
+          },
+        }
+  }
   const scopeKinds = stage1.project.scopeKinds
     .map((kind, index): CompiledScopeKind => ({
       id: kind.id ?? "",
@@ -562,6 +670,8 @@ export async function runStages(
           ? rootIdByPointer.get(`/scopeKinds/${index}/root/object`)
           : undefined
       ),
+      ...invitationOf(kind.id ?? ""),
+      ...principalsOf(kind.id ?? ""),
     }))
     .sort((a, b) => compareStrings(a.name, b.name))
   // Один контракт «Користувачів» і для шару платформи, і для функцій прав, і
@@ -596,10 +706,16 @@ export async function runStages(
     scopeKinds,
     scopeKindIdByFile,
     rights,
-    users?.objectId,
+    users,
     stage1.project.naming.attributeCase,
+    new Set(scopeSetFunctions.map((set) => set.scopeKindId)),
     new Set(
-      actorSnapshot ? scopeSetFunctions.map((set) => set.scopeKindId) : []
+      hasRightsFunctions(
+        { roles, users, membershipSources: sources.membershipSources },
+        stage1.project.database.provider
+      )
+        ? scopeSetFunctions.map((set) => set.scopeKindId)
+        : []
     )
   )
 
@@ -642,7 +758,7 @@ export async function runStages(
     stage1.project
   )
   // Мітка виду й UUID кастомної дії для `check` декларації є лише на
-  // контрактах прав (Р1), а чи читає дія рядок через межу «Користувачів» — на
+  // контрактах прав, а чи читає дія рядок через межу «Користувачів» — на
   // контрактах доступу й членства, тож суддя стоїть після їх побудови, до
   // одиниць. Хибна `check` — не клас ремонту, тож зупиняє і в режимі `repair`.
   const visibleUsers = hasVisibleUsers(
@@ -715,6 +831,7 @@ export async function runStages(
     assignmentSources: sources.assignmentSources,
     users,
     scopeSetFunctions,
+    pinReader: hasPinReader(stage1.project),
   }
   const kindLabels = new Map(
     stage1.objects.flatMap((object) => {
@@ -724,6 +841,22 @@ export async function runStages(
         : [[object.id, label] as const]
     })
   )
+  // Одні контракти регістрів для підсумків і віртуальних таблиць: обидва
+  // генератори читають ту саму спільну проєкцію рухів.
+  const registerUnitsInput = {
+    registers: registerContracts(
+      stage1.objects,
+      physical,
+      stage1.project.naming.attributeCase,
+      stage1.project.timezone
+    ),
+    access,
+    physical,
+    attributeCase: stage1.project.naming.attributeCase,
+    provider: stage1.project.database.provider,
+    module,
+    parse,
+  }
   const baseUnits = [
     ...sql.units.map((unit) => verbatimUnit(unit, ownerId, module)),
     ...wrappers,
@@ -732,7 +865,8 @@ export async function runStages(
       physical,
       stage1.project,
       parse,
-      actorSnapshot
+      actorSnapshot,
+      scopeSetFunctions
     ),
     ...buildPlatformUnits(
       {
@@ -801,6 +935,19 @@ export async function runStages(
       module,
       parse
     ),
+    ...buildLanguageStateUnits(
+      physical,
+      stage1.objects,
+      stage1.project.naming.attributeCase,
+      stage1.project.database.provider,
+      module,
+      parse
+    ),
+    // Підсумки регістрів накопичення (спека «Регістри» §5.1) — незалежно від
+    // прав: інваріант «підсумки = сума рухів» діє в кожному проєкті.
+    ...buildTotalsUnits(registerUnitsInput),
+    // Віртуальні таблиці регістрів накопичення (спека «Регістри» §5.2).
+    ...buildVirtualTableUnits(registerUnitsInput),
     ...buildSubscriptionUnits(
       eventSubscriptions,
       physical,
@@ -815,6 +962,19 @@ export async function runStages(
       module,
       parse
     ),
+    ...buildRebindUnits({
+      contracts: {
+        rights,
+        roles,
+        users,
+        membershipSources: sources.membershipSources,
+      },
+      bindings: stage3.bindings,
+      physical,
+      provider: stage1.project.database.provider,
+      module,
+      parse,
+    }),
     ...buildRightsUnits(
       rightsInputs,
       physical,
@@ -843,10 +1003,24 @@ export async function runStages(
         users,
         membership,
         membershipSources: sources.membershipSources,
+        rightsCatalogs,
       },
       scopeKinds,
       physical,
       stage1.project.naming.attributeCase,
+      stage1.project.database.provider,
+      module,
+      parse
+    ),
+    ...buildInvitationUnits(
+      {
+        membership,
+        rights,
+        roles,
+        users,
+        membershipSources: sources.membershipSources,
+      },
+      scopeKinds,
       stage1.project.database.provider,
       module,
       parse
@@ -871,6 +1045,41 @@ export async function runStages(
   const rightsFunctions = hasRightsFunctions(
     { roles, users, membershipSources: sources.membershipSources },
     stage1.project.database.provider
+  )
+  // Незмінність проведеного — для кожного проєкту: правило діє для будь-якого
+  // автора запису; `command_current` є лише з функціями прав.
+  baseUnits.push(
+    ...buildPostingUnits(
+      physical,
+      stage1.objects,
+      stage1.project.naming.attributeCase,
+      stage1.project.database.provider,
+      rightsFunctions,
+      module,
+      parse
+    )
+  )
+  // Нумерація — для кожного проєкту (імпорт і мігратор пишуть без команд);
+  // `command_current` для префікса є лише з функціями прав (Р-К1-7).
+  baseUnits.push(
+    ...buildNumberingUnits(
+      {
+        physical,
+        contracts: numberingContracts(
+          stage1.objects,
+          physical,
+          stage1.project.naming.attributeCase,
+          numberings
+        ),
+        objects: stage1.objects,
+        kindLabels: new Map(rights.map((r) => [r.objectId, r.kindLabel])),
+        rightsFunctions,
+        timezone: stage1.project.timezone,
+      },
+      stage1.project.database.provider,
+      module,
+      parse
+    )
   )
   const snapshot = rightsFunctions
     ? snapshotSources({
@@ -921,7 +1130,8 @@ export async function runStages(
       stage1.project.database.provider,
       module,
       parse,
-      snapshot
+      snapshot,
+      scopeKinds
     )
   )
   // Ядро команд довідника — над рештою одиниць: функції, які кличе його
@@ -948,6 +1158,25 @@ export async function runStages(
         plpgsql,
       })
     : []
+  // Функції рухів оболонки проведення — до ядер: ядра `post`/`unpost` кличуть
+  // їх, і ребро `requires` бере їхню одиницю з `baseUnits`. Ті самі контракти
+  // ядер, тож функції є рівно там, де є ядра.
+  baseUnits.push(
+    ...buildMovementFunctionUnits({
+      catalogCommands,
+      rights,
+      registers: registerUnitsInput.registers,
+      objects: stage1.objects,
+      movementQueries: wrappers,
+      physical,
+      attributeCase: stage1.project.naming.attributeCase,
+      provider: stage1.project.database.provider,
+      module,
+      units: baseUnits,
+      parse,
+      plpgsql,
+    })
+  )
   // Оракул каналу, відправка сигналу й політика `INSERT` outbox — за тією
   // самою умовою, що ядро: сигнали шле лише воно (спека П4-B §8.2). Першими:
   // ядро кличе `simetra.signal`, і ребро `requires` бере її одиницю.
@@ -1050,12 +1279,16 @@ export async function runStages(
         users,
         membershipSources: sources.membershipSources,
         membership,
+        rightsCatalogs,
+        assignmentSources: sources.assignmentSources,
+        accessDimensions,
       },
       scopeKinds,
       physical,
       attributeCase: stage1.project.naming.attributeCase,
       provider: stage1.project.database.provider,
       module,
+      pinReader: hasPinReader(stage1.project),
       units: [...baseUnits, ...signalUnits],
       parse,
       plpgsql,
@@ -1130,7 +1363,11 @@ export async function runStages(
     command: (unit) => `the command context function ${unit.name}`,
     effects: (unit) =>
       `the action effects check of ${name(unit.ownerObjectId)}`,
-    catalogCommand: (unit) => `the command core of ${name(unit.ownerObjectId)}`,
+    // Запис і прийняття запрошення — по одній функції на проєкт, без власника.
+    catalogCommand: (unit) =>
+      unit.ownerObjectId === undefined
+        ? `the invitation function ${unit.name}`
+        : `the command core of ${name(unit.ownerObjectId)}`,
     // Грант схеми спільний для всіх її об'єктів — власника немає.
     schemaUsage: (unit) => `the USAGE grant on schema ${unit.name}`,
     // Outbox сигналів — у кожному проєкті, власника немає.
@@ -1146,6 +1383,13 @@ export async function runStages(
       `the rights signal trigger of ${name(unit.ownerObjectId)}`,
     // Знімок прав клієнта спільний — власника немає.
     rightsClientSnapshot: (unit) => `the rights client snapshot ${unit.name}`,
+    invitations: (unit) =>
+      `the invitation existence trigger of ${name(unit.ownerObjectId)}`,
+    numbering: (unit) => `the numbering of ${name(unit.ownerObjectId)}`,
+    totals: (unit) => `the totals of ${name(unit.ownerObjectId)}`,
+    posting: (unit) => `the posted-state guard of ${name(unit.ownerObjectId)}`,
+    virtualTables: (unit) =>
+      `the virtual tables of ${name(unit.ownerObjectId)}`,
   }
   const fileById = new Map(stage1.objects.map((o) => [o.id ?? "", o.file]))
   const triggerConflicts = subscriptionTriggerConflicts(
@@ -1196,7 +1440,7 @@ export async function runStages(
     actions: objects
       .map((o) => ({
         objectId: o.id,
-        actions: KIND_REGISTRY[o.kind].actions(o.data).map((a) => a.name),
+        actions: standardActionsOf(o, platformTargets).map((a) => a.name),
       }))
       .sort((a, b) => compareStrings(a.objectId, b.objectId)),
     scopeKinds,
@@ -1210,6 +1454,7 @@ export async function runStages(
     physical,
     sqlUnits,
     catalogCommands,
+    numberings,
     checkColumns: [...stage3.checkColumns, ...embedded.checkColumns],
     copyColumns: new Map(
       physical.tables.flatMap((table) => {
@@ -1235,7 +1480,8 @@ export async function runStages(
       sources,
       roles,
       projection.rows,
-      rightsCatalogs
+      rightsCatalogs,
+      numberings
     ),
     presentation: buildPresentation(
       stage1.objects,
@@ -1255,7 +1501,19 @@ export async function runStages(
   }
   // `ok` рахується над усіма діагностиками: помилки класу ремонту, що пізніші
   // за гейт стадій (`checkDeclaredGuards`), не закривали його в `repair`.
-  const final = sortDiagnostics([...diagnostics, ...budget])
+  // Самореєстрація відкриває межу «дійсного користувача» Інтернету (Р-D5-9):
+  // потрібен контракт доступу, тож попередження — після його побудови, на шляху
+  // до результату без раннього `return`.
+  const final = sortDiagnostics([
+    ...diagnostics,
+    ...budget,
+    ...selfSignUpWarnings(
+      { access, rights, roles, rightsProjection: projection.rows },
+      stage1.objects,
+      stage1.project,
+      stage2.references
+    ),
+  ])
   return {
     ok: !hasErrors(final),
     diagnostics: final,
@@ -1297,12 +1555,18 @@ export function metadataRights(files: ReadonlyMap<string, string>):
   )
     return undefined
   try {
-    const stage3 = buildModel(stage1.objects, stage1.project, stage2.references)
+    const stage3 = buildModel(
+      stage1.objects,
+      stage1.project,
+      stage2.references,
+      effectiveNumberings(stage1.objects, stage2.references)
+    )
     const rights = rightsContracts(
       stage1.objects,
       stage2.references,
       stage3.physical,
-      stage1.project
+      stage1.project,
+      stage3.bindings
     )
     return {
       objects: stage1.objects.flatMap((o) =>
@@ -1334,6 +1598,9 @@ export function sqlStage(
     stage1.functionsFiles
   )
   const upstream = [...stage1.diagnostics, ...stage2.diagnostics]
+  // Ефективні нумератори розв'язує стадія 2 (посилання за id): тип колонки
+  // номера читають стадія моделі й усі пізніші читачі стандартних колонок.
+  const numberings = effectiveNumberings(stage1.objects, stage2.references)
   // Стадії 3–4 спираються на резолвлені посилання й наявні id та
   // physicalName, тож на зламаній моделі не запускаються. Стадія 3 бігає до
   // розбору `.sql`: типи рядків таблиць потрібні ідентичності аргументів.
@@ -1344,7 +1611,12 @@ export function sqlStage(
     stage1.project === undefined ||
     hasErrors(upstream.filter((d) => !isRepairError(d)))
       ? undefined
-      : buildModel(stage1.objects, stage1.project, stage2.references)
+      : buildModel(
+          stage1.objects,
+          stage1.project,
+          stage2.references,
+          numberings
+        )
   // Некваліфіковані імена `.sql` беруть схему проєкту, тож без валідного
   // проєкту одиниць немає: його помилку вже названо.
   const sql =
@@ -1406,7 +1678,17 @@ export function sqlStage(
           parse,
           plpgsql,
         })
-  return { stage2, upstream, stage3, sql, declared, derived, calls, policies }
+  return {
+    stage2,
+    numberings,
+    upstream,
+    stage3,
+    sql,
+    declared,
+    derived,
+    calls,
+    policies,
+  }
 }
 
 /**

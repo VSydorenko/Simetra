@@ -22,8 +22,7 @@ import {
 } from "./harness"
 
 /**
- * `runtime.authorizeChannels` на порт-фейку (спека П4-B §8.3; Р5, Р12 плану
- * B2): що йде в базу, а що відмовляє до неї, і що несе грант. Чи справді
+ * `runtime.authorizeChannels` на порт-фейку (спека П4-B §8.3): що йде в базу, а що відмовляє до неї, і що несе грант. Чи справді
  * оракул відсіює чужий скоуп, вирішує Postgres — DB-тест designer
  * `authorize-channels`.
  */
@@ -69,7 +68,7 @@ describe("runtime.authorizeChannels", () => {
       COMMIT,
       { release: false },
     ])
-    // `sub` сесії — "user-1": суб'єкт гранту — відповідь бази (Р12).
+    // `sub` сесії — "user-1": суб'єкт гранту — відповідь бази (профіль §6.2).
     expect(plain(grant)).toEqual({ subject: USER, channels: [A, C] })
     expect(isChannelGrant(grant)).toBe(true)
     expect(Object.isFrozen(grant.channels)).toBe(true)
@@ -168,7 +167,12 @@ describe("runtime.authorizeChannels", () => {
     ]) {
       expect(
         await failureOf(runtime.authorizeChannels(session, [A, long]))
-      ).toEqual({ code: "command.invalid", reason: "too-large", path: "1" })
+      ).toEqual({
+        code: "command.invalid",
+        reason: "too-large",
+        path: "1",
+        pathKind: "structural",
+      })
     }
     // Анонім теж: межі — до розгалуження за видом сесії.
     expect(
@@ -177,7 +181,12 @@ describe("runtime.authorizeChannels", () => {
           "x".repeat(CENTRIFUGO_CHANNEL_MAX + 1),
         ])
       )
-    ).toEqual({ code: "command.invalid", reason: "too-large", path: "0" })
+    ).toEqual({
+      code: "command.invalid",
+      reason: "too-large",
+      path: "0",
+      pathKind: "structural",
+    })
     expect(db.calls).toEqual([])
   })
 
@@ -187,7 +196,7 @@ describe("runtime.authorizeChannels", () => {
       await failureOf(
         runtime.authorizeChannels(session, [A, 1 as unknown as string])
       )
-    ).toEqual({ code: "command.invalid", path: "1" })
+    ).toEqual({ code: "command.invalid", path: "1", pathKind: "structural" })
     expect(db.calls).toEqual([])
   })
 

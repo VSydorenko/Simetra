@@ -56,7 +56,7 @@ export function snakeCaseTwin(
     const obj = def.schema.safeParse(data)
     if (!obj.success) continue
     const standard: StandardColumnDef[] = [
-      ...def.standardColumns(obj.data),
+      ...def.standardColumns(obj.data, undefined),
       ...(def.tabularSectionColumns?.(obj.data) ?? []),
       ...(def.standardTabularSections?.(obj.data) ?? []).flatMap((s) =>
         s.columns()

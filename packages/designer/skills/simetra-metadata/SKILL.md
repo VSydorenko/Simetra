@@ -95,7 +95,7 @@ metadata, since `plan` refuses a promotion without it
 ```json simetra:promote
 {
   "target": { "name": "Tag" },
-  "into": { "kind": "Catalog", "name": "Tag", "data": { "codeLength": 0 } },
+  "into": { "kind": "Catalog", "name": "Tag", "data": { "numbering": false } },
   "columns": {
     "id": { "to": "standard", "name": "ref" },
     "name": { "to": "standard", "name": "description" }
@@ -113,7 +113,7 @@ says why a mapping is wrong, so read its diagnostics):
   scope carrier), `{to: "attribute", element: {name, ...}}` (an own attribute;
   `collection` is `dimensions` or `resources` only in registers) or
   `{to: "retire"}`. An element carries no `id` or `physicalName`.
-- `into.data` holds the kind's settings (for example `codeLength`); name, kind,
+- `into.data` holds the kind's settings (for example `numbering`); name, kind,
   schema, scope, ids and physical names come from the table and the operation
   and are refused in the input. `tabularSections` lists further adopted tables
   with their own `columns`.
@@ -255,7 +255,7 @@ Object properties:
 - `indexes` on a Catalog, a Document and their tabular sections: a list of
   composite indexes, each `{ "attributes": [name | { "name": …, "order": "desc" }] }`; like `indexed`, a list-order index: `references/list-order-indexes.md`.
 - `search`: fields and mode of the object's search: `references/search-fields.md`.
-- `publicRead`: `"authenticated"` or `"anon"` on kinds with row-level security.
+- `publicRead`: `"authenticated"` or `"anon"` on kinds with row-level security, or the conditional form `{ "role": …, "published": true }` that opens only published rows: `references/people-and-rights.md` § "Who reads what".
 - Project file: `storageBuckets`, a list of `{ "bucket": …, "scopeKind": … }`.
 
 An attribute with properties, added through the tool:
@@ -315,6 +315,9 @@ forbid a `beforeWrite` handler: `references/people-and-rights.md` (also the
 system rights catalogs and tenant creation: a scope root whose creator gets a
 `rootCreator` role, with `creatorMember`).
 
+Whether a screen offers an action — `useCan` and its `"unknown"` answer:
+`references/people-and-rights.md` § "Rights in the client: `useCan`".
+
 ```json simetra:add
 {
   "target": { "kind": "Catalog", "name": "Currency" },
@@ -322,6 +325,9 @@ system rights catalogs and tenant creation: a scope root whose creator gets a
   "element": { "name": "revalue", "requires": ["update"] }
 }
 ```
+
+A new scope kind comes with its root and membership catalog in one `add`
+(`objects`): `references/people-and-rights.md`.
 
 The PG schema `simetra` (identities, the current user, provisioning) belongs
 to the platform and is reserved (`schema.reserved`); in SQL the current user is

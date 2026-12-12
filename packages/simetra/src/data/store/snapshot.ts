@@ -47,7 +47,7 @@ export const purgedSnapshot = (
 
 // Значення з декодера — дерева простих об'єктів і масивів: структурна
 // рівність дає ту саму посилку після перечитування без змін.
-function equalValue(a: unknown, b: unknown): boolean {
+export function equalValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
   if (
     typeof a !== "object" ||

@@ -1,4 +1,4 @@
-import { namedCollections } from "simetra/model"
+import { KIND_REGISTRY, namedCollections } from "simetra/model"
 import { diagnostic } from "../diagnostics"
 import { completeAndCompile, type CompletionOptions } from "./fix"
 import type { AddElementInput } from "./inputs"
@@ -36,7 +36,9 @@ export async function addElement(
   input: AddElementInput,
   o: CompletionOptions
 ): Promise<OperationResult> {
-  const supplied = refuseSuppliedId(files, input.element, "element")
+  const supplied =
+    refuseSuppliedId(files, input.element, "element") ??
+    refuseSuppliedId(files, input.objects ?? [], "objects")
   if (supplied !== undefined) return supplied
   // Режим `repair` (спека декларацій функцій §5.1): тека після зворотної
   // генерації з помилками лише класу ремонту доходить до 0 помилок саме
@@ -48,7 +50,7 @@ export async function addElement(
   if (!container.ok) return refused(files, [container.diagnostic])
 
   // `scopes` пишуть межу тенанта чужих файлів, тож лише для виду скоупу
-  // проєкту (Р2) і лише для таблиць без оголошеного скоупу (Р3): зміна
+  // проєкту і лише для таблиць без оголошеного скоупу: зміна
   // наявного скоупу — інша операція, а мовчки переписати межу мутація не може.
   const scopes = Object.entries(input.scopes ?? {})
   // Імена об'єктів унікальні лише в межах виду, тож шукаємо за видом і ім'ям.
@@ -75,6 +77,42 @@ export async function addElement(
       tables.set(table, object)
       const raw = JSON.parse(files.get(object.file)!) as Json
       if (raw.scope !== undefined) return scopesRefused("table-scoped", table)
+    }
+  }
+
+  // `objects` — корінь і членство нового виду (спека П2 §8.6): лише для виду скоупу
+  // проєкту, як `scopes`, і лише нові об'єкти — наявний файл мутація не
+  // перезаписує, як і `create`.
+  const created = new Map<string, Json>()
+  if (input.objects !== undefined) {
+    if (input.target.kind !== "Project" || input.collection !== "scopeKinds") {
+      return refused(files, [
+        diagnostic("operation.input-invalid", "", "", {
+          objects: "target",
+          at: "/objects",
+        }),
+      ])
+    }
+    for (const object of input.objects) {
+      const def = KIND_REGISTRY[object.kind]
+      const path = `${def.dir}/${object.name}/${object.name}.meta.json`
+      const existing = clean.model.objects.find(
+        (o) => o.kind === object.kind && o.name === object.name
+      )
+      if (existing !== undefined || files.has(path) || created.has(path)) {
+        return refused(files, [
+          diagnostic("operation.object-exists", existing?.file ?? path, "", {
+            kind: object.kind,
+            name: object.name,
+          }),
+        ])
+      }
+      // `kind` і `name` входу головніші за однойменні поля `data`, як у `create`.
+      created.set(path, {
+        ...object.data,
+        kind: object.kind,
+        name: object.name,
+      })
     }
   }
 
@@ -118,9 +156,15 @@ export async function addElement(
     changed.set(object.file, JSON.stringify(tableRaw))
     only.add(object.file)
   }
+  // Нові файли доповнює той самий хвіст, що й `create`: id, фізичні імена,
+  // `$schema` — лише в них і в контейнері.
+  for (const [path, raw] of created) {
+    changed.set(path, JSON.stringify(raw))
+    only.add(path)
+  }
   // Новий елемент може зробити задекларовану функцію формою платформи
   // (вид скоупу з `setFunction`, вимір з функцією значень): декларація
-  // зникає в тій самій зміні (Р12).
+  // зникає в тій самій зміні.
   const after = await toPlatformFormsAfter(files, changed)
   return completeAndCompile(
     files,

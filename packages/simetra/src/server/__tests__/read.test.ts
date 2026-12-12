@@ -127,6 +127,7 @@ const copiedObject = runtimeObjectSchema.parse({
 
 const catalog = runtimeCatalogSchema.parse({
   format: 1,
+  platformVersion: "0.0.0-test",
   snapshotHash: "hash-1",
   provider: "supabase",
   objects: [
@@ -459,6 +460,7 @@ describe("prepareRead", () => {
         error: {
           code: "command.invalid",
           path,
+          pathKind: "structural",
           ...(reason === undefined ? {} : { reason }),
           ...(path === "object" ? {} : { object }),
         },
@@ -487,7 +489,7 @@ describe("prepareRead", () => {
     ],
   ])("refuses %s by the schema", (_, query, fields) => {
     expect(prepareRead(catalog, query)).toEqual({
-      error: { code: "command.invalid", ...fields },
+      error: { code: "command.invalid", ...fields, pathKind: "structural" },
     })
   })
 })
@@ -802,6 +804,7 @@ describe("tabular sections", () => {
           code: "command.invalid",
           reason: "tabular-too-large",
           path: "lines",
+          pathKind: "attribute",
           object: ref,
         },
       })
@@ -868,6 +871,7 @@ describe("ORDER BY names table columns, not output columns", () => {
   const SHADOW = { kind: "Catalog" as const, name: "Shadow" }
   const shadowCatalog = runtimeCatalogSchema.parse({
     format: 1,
+    platformVersion: "0.0.0-test",
     snapshotHash: "hash-1",
     provider: "supabase",
     objects: [shadowing],
@@ -1022,6 +1026,7 @@ describe("conditional read with known", () => {
     })
     const clashCatalog = runtimeCatalogSchema.parse({
       format: 1,
+      platformVersion: "0.0.0-test",
       snapshotHash: "hash-1",
       provider: "supabase",
       objects: [clash],
@@ -1056,6 +1061,7 @@ describe("conditional read with known", () => {
       error: {
         code: "command.invalid",
         path: "known",
+        pathKind: "structural",
         reason: "known-form",
         object: (query as { object: { kind: string; name: string } }).object,
       },
@@ -1082,7 +1088,12 @@ describe("conditional read with known", () => {
   ])("refuses known with %s", (_, bad, path) => {
     expect(prepareRead(catalog, { object: ref, limit: 10 }, bad)).toMatchObject(
       {
-        error: { code: "command.invalid", path, object: ref },
+        error: {
+          code: "command.invalid",
+          path,
+          pathKind: "structural",
+          object: ref,
+        },
       }
     )
   })
@@ -1158,6 +1169,7 @@ describe("conditional read with known", () => {
       })
       const own = runtimeCatalogSchema.parse({
         format: 1,
+        platformVersion: "0.0.0-test",
         snapshotHash: "hash-1",
         provider: "supabase",
         objects: [withRef, region],
@@ -1277,6 +1289,7 @@ describe("prepareRead: the normalized search column", () => {
   const SEARCHED = { kind: "Catalog" as const, name: "Searched" }
   const searched = runtimeCatalogSchema.parse({
     format: 1,
+    platformVersion: "0.0.0-test",
     snapshotHash: "hash-1",
     provider: "supabase",
     objects: [

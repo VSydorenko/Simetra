@@ -1,0 +1,485 @@
+import {
+  runtimeCatalogSchema,
+  type ObjectModule,
+  type Operation,
+  type RuntimeObject,
+} from "simetra/model"
+import { describe, expect, it } from "vitest"
+import { failureOf, type Answer } from "./fake-database"
+import {
+  COMPANY,
+  ID,
+  OTHER,
+  PREPARE,
+  catalog,
+  commandObject,
+  sample,
+} from "./fixtures"
+import {
+  BEGIN,
+  OPEN,
+  call,
+  context,
+  session,
+  setup,
+  type Override,
+} from "./harness"
+import { CommandFailure } from "simetra/model"
+import {
+  checkTabularRows,
+  prepareInput,
+  type PreparedOperation,
+} from "../phase"
+import type { Transaction } from "../transaction"
+
+/**
+ * Версія в пакеті й фази документа (Р-К3-9, Р-К3-10): замок, повторне
+ * відкриття, `post`/`unpost`, носій версій. Рівень unit: доводиться порядок і
+ * параметри операторів та вердикти T3, а не робота ядер у базі.
+ */
+
+const DOC = { kind: "Document" as const, name: "Doc" }
+const SAVE_SQL = "$1::jsonb, $2::bigint, $3::jsonb"
+const PAIR = "$1::uuid, $2::bigint"
+
+const target = (fn: string, ctx: string) => ({
+  function: { schema: "public", name: `doc_${fn}` },
+  context: ctx,
+})
+const operations: RuntimeObject["operations"] = {
+  create: target("save", "create"),
+  update: { ...target("save", "update"), lock: target("lock", "update") },
+  markDeletion: target("mark_deletion", "markDeletion"),
+  post: { ...target("post", "post"), recorderForeignKeys: [], registers: [] },
+  unpost: { ...target("unpost", "unpost"), reopen: target("reopen", "unpost") },
+}
+const posted = {
+  name: "posted",
+  column: "posted",
+  pgType: "boolean",
+  castType: "boolean",
+  type: "Boolean" as const,
+  required: false,
+  insert: false,
+  update: false,
+}
+const base = commandObject({ name: "Doc", table: "doc", operations })
+const doc = runtimeObjectSchema(base)
+function runtimeObjectSchema(o: RuntimeObject): RuntimeObject {
+  return {
+    ...o,
+    kind: "Document",
+    attributes: [...o.attributes, posted],
+    tabularSections: sample.tabularSections,
+  }
+}
+const docCatalog = runtimeCatalogSchema.parse({
+  ...catalog,
+  objects: [...catalog.objects, doc],
+})
+
+/** Рядок бази як його бачать ядра: версія росте на кожен запис. */
+function world(initial: { version: number; posted: boolean }) {
+  const row = { ...initial }
+  const log: string[] = []
+  const conflict = (): Answer => ({
+    error: {
+      code: "P0001",
+      message: "command.conflict",
+      detail: "version",
+      hint: String(row.version),
+    },
+  })
+  const result = () => ({
+    rows: [
+      {
+        r: JSON.stringify({
+          id: ID,
+          version: row.version,
+          posted: row.posted,
+          code: "A",
+          company_id: COMPANY,
+        }),
+      },
+    ],
+  })
+  const override: Override = (text, params) => {
+    const fn = /"public"\."doc_(\w+)"/.exec(text)?.[1]
+    if (fn === undefined) return undefined
+    log.push(fn)
+    const version = fn === "save" ? params[1] : params[1]
+    // `lock` і `save` за полями версії не звіряють, коли вона `NULL`.
+    const byFields = fn === "save" && params[2] !== null
+    if (!byFields && version !== null && Number(version) !== row.version) {
+      return conflict()
+    }
+    if (fn === "lock") return result()
+    if (fn === "reopen" || fn === "unpost") row.posted = false
+    if (fn === "post") row.posted = true
+    row.version += 1
+    return result()
+  }
+  return { row, log, override }
+}
+
+const upd = (extra: object = {}, version: number | null = 10) =>
+  ({
+    action: "update",
+    object: DOC,
+    id: ID,
+    values: { code: "B" },
+    ...(version === null ? {} : { expectedVersion: version }),
+    ...extra,
+  }) as Operation
+const act = (action: "post" | "unpost" | "markDeletion", version?: number) =>
+  ({
+    action,
+    object: DOC,
+    id: ID,
+    ...(action === "markDeletion" ? { mark: true } : {}),
+    ...(version === undefined ? {} : { expectedVersion: version }),
+  }) as Operation
+
+const run = async (
+  w: ReturnType<typeof world>,
+  input: Operation | Operation[],
+  objectModules: Record<string, ObjectModule<object>> = {}
+) => {
+  const { db, runtime } = await setup(w.override, {
+    catalog: docCatalog,
+    objectModules,
+  })
+  return { db, runtime, result: runtime.run(session, input) }
+}
+const phases = (db: { calls: unknown[] }) =>
+  (db.calls.slice(OPEN.length) as { text?: string; params: string[] }[]).filter(
+    (c): c is { text: string; params: string[] } => c.text !== undefined
+  )
+const kernelParams = (db: { calls: unknown[] }, fn: string) =>
+  phases(db)
+    .filter((c) => c.text?.includes(`"doc_${fn}"`))
+    .map((c) => c.params)
+
+describe("lock and reopen phases of a document update", () => {
+  it("locks an unposted row with the client version, then saves", async () => {
+    const w = world({ version: 10, posted: false })
+    const { db, result } = await run(w, upd())
+    await result
+    expect(db.calls[1]).toEqual(BEGIN)
+    expect(db.calls.slice(OPEN.length, OPEN.length + 4)).toEqual([
+      context("update", "doc", ID),
+      call("doc_lock", PAIR, [ID, "10"]),
+      context("update", "doc", ID),
+      call("doc_save", SAVE_SQL, [
+        JSON.stringify({ id: ID, code: "B" }),
+        "10",
+        null,
+      ]),
+    ])
+  })
+
+  it("reopens a posted row for [update, post]: versions follow the results", async () => {
+    const w = world({ version: 10, posted: true })
+    const { db, result } = await run(w, [upd(), act("post")])
+    await result
+    expect(w.log).toEqual(["lock", "reopen", "save", "post"])
+    // lock 10 → (10), reopen на версії замка → 11, save на версії reopen → 12, post → 13.
+    expect(kernelParams(db, "lock")).toEqual([[ID, "10"]])
+    expect(kernelParams(db, "reopen")).toEqual([[ID, "10"]])
+    expect(kernelParams(db, "save").map((p) => p[1])).toEqual(["11"])
+    expect(kernelParams(db, "post")).toEqual([[ID, "12"]])
+    const contexts = phases(db)
+      .filter((c) => c.text.includes("simetra.command"))
+      .map((c) => JSON.parse(c.params[0]!).action)
+    expect(contexts).toEqual(["update", "unpost", "update", "post"])
+  })
+
+  it("refuses a posted row without a later post before reopening", async () => {
+    const w = world({ version: 10, posted: true })
+    const { db, result } = await run(w, upd())
+    expect(await failureOf(result)).toEqual({
+      code: "command.invalid",
+      reason: "reopen-without-post",
+      object: DOC,
+    })
+    expect(w.log).toEqual(["lock"])
+    expect(kernelParams(db, "reopen")).toEqual([])
+  })
+
+  it("does not reopen a post of another key as the later post", async () => {
+    const w = world({ version: 10, posted: true })
+    const other = { ...act("post", 3), id: OTHER }
+    const { result } = await run(w, [upd(), other])
+    expect(await failureOf(result)).toMatchObject({
+      reason: "reopen-without-post",
+    })
+  })
+
+  it("skips the version check in the lock only for a by-fields update", async () => {
+    const w = world({ version: 10, posted: false })
+    const { db, result } = await run(
+      w,
+      upd({ expectedValues: { code: "A" } }, 3)
+    )
+    await result
+    expect(kernelParams(db, "lock")).toEqual([[ID, null]])
+  })
+
+  it("checks the version in the lock for an object with beforeWrite and expectedValues", async () => {
+    const w = world({ version: 10, posted: false })
+    const { result } = await run(w, upd({ expectedValues: { code: "A" } }, 3), {
+      "Document.Doc": { beforeWrite: ({ draft }) => draft },
+    })
+    expect(await failureOf(result)).toMatchObject({
+      code: "command.conflict",
+    })
+  })
+})
+
+describe("the version carrier", () => {
+  it("[update v, post] sends the update result to post", async () => {
+    const w = world({ version: 10, posted: false })
+    const { db, result } = await run(w, [upd(), act("post")])
+    await result
+    expect(kernelParams(db, "post")).toEqual([[ID, "11"]])
+  })
+
+  it("[update v, post v] conflicts: the own version takes precedence", async () => {
+    const w = world({ version: 10, posted: false })
+    const { db, result } = await run(w, [upd(), act("post", 10)])
+    expect(await failureOf(result)).toMatchObject({ code: "command.conflict" })
+    expect(kernelParams(db, "post")).toEqual([[ID, "10"]])
+  })
+
+  it("[create, post] addresses the created id", async () => {
+    const w = world({ version: 1, posted: false })
+    const create = {
+      action: "create",
+      object: DOC,
+      id: ID,
+      values: { code: "A" },
+    } as Operation
+    const { db, result } = await run(w, [create, act("post")])
+    await result
+    expect(kernelParams(db, "post")).toEqual([[ID, "2"]])
+  })
+
+  // Id з літерами a–f: без них верхній регістр збігається з нижнім і тест
+  // нічого б не доводив.
+  const LETTERED = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+  it("a lower-case key matches an upper-case id", async () => {
+    const w = world({ version: 10, posted: false })
+    const { db, result } = await run(w, [
+      upd({ id: LETTERED.toUpperCase() }),
+      { ...act("post"), id: LETTERED },
+    ])
+    await result
+    expect(kernelParams(db, "post")).toEqual([[LETTERED, "11"]])
+  })
+
+  it("finds the later post of a mixed-case key on a posted row", async () => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(w, [
+      upd({ id: LETTERED.toUpperCase() }),
+      { ...act("post"), id: LETTERED },
+    ])
+    await result
+    expect(w.log).toEqual(["lock", "reopen", "save", "post"])
+  })
+
+  it("the tabular check of a posted row gets the version of reopen", async () => {
+    const w = world({ version: 10, posted: true })
+    const { result } = await run(
+      {
+        ...w,
+        override: (text, params) =>
+          text.includes(" AS missing ")
+            ? // Версія власника — після reopen (11); рядок «пропущено».
+              {
+                rows: [
+                  {
+                    version: String(w.row.version),
+                    missing: "44444444-4444-4444-8444-444444444441",
+                  },
+                ],
+              }
+            : w.override(text, params),
+      },
+      [
+        upd({ tabularSections: { lines: [{ ref: OTHER, qty: 1 }] } }),
+        act("post"),
+      ]
+    )
+    expect(await failureOf(result)).toMatchObject({
+      reason: "tabular-rows-missing",
+    })
+    expect(w.log).toEqual(["lock", "reopen"])
+  })
+
+  it("the version of an inheriting update reaches the tabular check", async () => {
+    const w = world({ version: 10, posted: false })
+    const row = "44444444-4444-4444-8444-444444444441"
+    const { result } = await run(
+      {
+        ...w,
+        override: (text, params) =>
+          text.includes(" AS missing ")
+            ? // Версія власника збігається з ефективною: рядок «пропущено».
+              { rows: [{ version: String(w.row.version), missing: row }] }
+            : w.override(text, params),
+      },
+      [
+        upd(),
+        {
+          action: "update",
+          object: DOC,
+          id: ID,
+          tabularSections: { lines: [{ ref: OTHER, qty: 1 }] },
+        } as Operation,
+      ]
+    )
+    expect(await failureOf(result)).toMatchObject({
+      reason: "tabular-rows-missing",
+    })
+  })
+
+  it("ctx.run does not feed the outer chain", async () => {
+    const w = world({ version: 10, posted: false })
+    let nested = false
+    const { db, result } = await run(w, [upd(), act("post")], {
+      "Document.Doc": {
+        async onWrite({ ctx }) {
+          // Вкладений запуск піднімає версію рядка ще раз (один раз: його
+          // власна фаза теж піднімає `onWrite`).
+          if (nested) return
+          nested = true
+          await ctx.run(upd({}, 11))
+        },
+      },
+    })
+    expect(await failureOf(result)).toMatchObject({ code: "command.conflict" })
+    // post несе версію зовнішнього update (11), а не вкладеного (12).
+    expect(kernelParams(db, "post")).toEqual([[ID, "11"]])
+  })
+
+  it("a nested update without a version is refused", async () => {
+    const w = world({ version: 10, posted: false })
+    const { result } = await run(w, upd(), {
+      "Document.Doc": {
+        async onWrite({ ctx }) {
+          await ctx.run(upd({}, null))
+        },
+      },
+    })
+    expect(await failureOf(result)).toMatchObject({ code: "command.invalid" })
+  })
+})
+
+describe("static refusals of the batch rule", () => {
+  const refusal = (input: unknown, hooks = {}) => {
+    try {
+      prepareInput(docCatalog, input, { ...PREPARE, objectModules: hooks })
+    } catch (e) {
+      if (e instanceof CommandFailure) return e.error
+      throw e
+    }
+    return undefined
+  }
+  const fields = upd({ expectedValues: { code: "A" } }, 3)
+  it.each<[string, unknown]>([
+    ["an update without a version, no earlier operation", upd({}, null)],
+    ["a post without a version, no earlier operation", act("post")],
+    [
+      "expectedValues without an own version",
+      [upd(), upd({ expectedValues: { code: "A" } }, null)],
+    ],
+    ["[update by fields, markDeletion]", [fields, act("markDeletion")]],
+    ["[update by fields, post]", [fields, act("post")]],
+    ["[update by fields, unpost]", [fields, act("unpost")]],
+    ["[update by fields, update without version]", [fields, upd({}, null)]],
+  ])("refuses %s as command.invalid", (_, input) => {
+    expect(refusal(input)).toMatchObject({ code: "command.invalid" })
+  })
+
+  it.each<[string, unknown]>([
+    ["[update v, post]", [upd(), act("post")]],
+    ["[update by fields, post v]", [fields, act("post", 4)]],
+    ["[update by fields, update by fields]", [fields, fields]],
+    [
+      "[create, post]",
+      [{ action: "create", object: DOC, id: ID }, act("post")],
+    ],
+  ])("accepts %s", (_, input) => {
+    expect(refusal(input)).toBeUndefined()
+  })
+
+  it("treats expectedValues with beforeWrite as the version kind", () => {
+    const hooks = { "Document.Doc": { beforeWrite: () => ({}) } }
+    expect(refusal([fields, act("post")], hooks)).toBeUndefined()
+  })
+
+  it("refuses post and unpost on an object without them before the database", () => {
+    const client = { kind: "Catalog" as const, name: "Client" }
+    expect(
+      refusal({ action: "post", object: client, id: ID, expectedVersion: 1 })
+    ).toMatchObject({ code: "command.invalid", path: "action" })
+  })
+})
+
+describe("the command context of the posting phases", () => {
+  it("resets the number prefix in lock, reopen, post and unpost", async () => {
+    const numbered = runtimeCatalogSchema.parse({
+      ...docCatalog,
+      objects: docCatalog.objects.map((o) =>
+        o.name === "Doc" ? { ...o, numbering: { attribute: "code" } } : o
+      ),
+    })
+    const w = world({ version: 10, posted: true })
+    const { db, runtime } = await setup(w.override, {
+      catalog: numbered,
+      objectModules: {
+        "Document.Doc": {
+          beforeWrite: ({ draft }) => ({ ...draft, numberPrefix: "AB-" }),
+        },
+      },
+    })
+    await runtime.run(session, [upd(), act("post")])
+    await runtime.run(session, act("unpost", 13))
+    const prefixes = phases(db)
+      .filter((c) => c.text.includes("simetra.command"))
+      .map((c) => [JSON.parse(c.params[0]!).action, c.params[1]])
+    expect(prefixes).toEqual([
+      ["update", ""],
+      ["unpost", ""],
+      ["update", "AB-"],
+      ["post", ""],
+      ["unpost", ""],
+    ])
+  })
+})
+
+describe("checkTabularRows without a version", () => {
+  it("refuses instead of returning silently", async () => {
+    const enqueued: unknown[] = []
+    const tx = {
+      enqueue: (unit: unknown) => {
+        enqueued.push(unit)
+        return Promise.resolve({ rows: [] })
+      },
+      abort: (error: unknown) => {
+        throw new CommandFailure(error as never)
+      },
+    } as unknown as Transaction
+    const op = {
+      ...upd({ tabularSections: { lines: [{ ref: OTHER, qty: 1 }] } }, null),
+      reconciliation: "version",
+      postFollows: false,
+    } as PreparedOperation
+    const found = { object: doc, target: operations.update! }
+    await expect(
+      checkTabularRows(tx, found, op, undefined)
+    ).rejects.toMatchObject({ error: { code: "command.invalid" } })
+    expect(enqueued).toEqual([])
+  })
+})

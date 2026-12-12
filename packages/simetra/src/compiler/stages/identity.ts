@@ -9,11 +9,11 @@ import {
   namedCollections,
   projectSchema,
   standardElementId,
-  STRUCTURAL_PATH_WORDS,
   type AccessDimension,
   type AttributeCase,
   type Expr,
   type MetadataKind,
+  type MetadataRef,
   type MovementDecl,
   type Project,
   type ReferenceRole,
@@ -41,6 +41,13 @@ import {
   type ParsedFunctionsFile,
   type ParsedObject,
 } from "./files"
+
+/**
+ * Власник посилання з файлу проєкту, що не має власного id (запис прийняття
+ * самореєстрації): жодного об'єкта, тож `delete` цілі блокується, а промоція
+ * й `explain` не приймають посилання за самопосилання цілі.
+ */
+export const PROJECT_OWNER = ""
 
 export interface ResolvedReference {
   from: { file: string; pointer: string; objectId: string }
@@ -453,19 +460,6 @@ export function checkIdentity(
             })
           )
         }
-        // Шлях відмови операції починається структурним словом
-        // (`expectedValues.<реквізит>`): елемент з таким ім'ям дав би шлях,
-        // якого не відрізнити від структурного. Дії в шляхи не потрапляють, а
-        // імена предвизначених елементів і значень — PascalCase.
-        if (
-          namespace.styled &&
-          !named.unlabelled &&
-          STRUCTURAL_PATH_WORDS.includes(name)
-        ) {
-          diagnostics.push(
-            diagnostic("identity.name-structural", object.file, at, { name })
-          )
-        }
         if ((column && reserved.has(name)) || reservedSections.has(name)) {
           diagnostics.push(
             diagnostic("identity.name-reserved", object.file, at, {
@@ -551,6 +545,99 @@ export function checkIdentity(
       role: "storage.scopeKind",
     })
   })
+  // Записи прийняття самореєстрації id не мають, а файл проєкту — не об'єкт:
+  // власника-об'єкта в посилання немає (`PROJECT_OWNER`), тож `rename` і
+  // промоція його переписують, `delete` цілі блокує, а `explain` показує.
+  // Кастомна дія й вимір обсягу — теж посилання, як у гранті ролі
+  // (`grant.customAction`, `grant.dimension`): слово словника — ні.
+  const accepted = project?.selfSignUpAccepted
+  const acceptedTo = (pointer: string, to: ResolvedReference["to"]): void => {
+    references.push({
+      from: { file: PROJECT_FILE, pointer, objectId: PROJECT_OWNER },
+      to,
+      role: "selfSignUp.accepted",
+    })
+  }
+  const resolveAccepted = (pointer: string, ref: MetadataRef) => {
+    const key = objectKey(ref.kind, ref.name)
+    const target = objectsByName.get(key)
+    if (target === undefined) {
+      if (!brokenNames.has(key)) {
+        diagnostics.push(
+          diagnostic("reference.unresolved", PROJECT_FILE, pointer, {
+            kind: ref.kind,
+            name: ref.name,
+          })
+        )
+      }
+      return undefined
+    }
+    if (target.id !== undefined)
+      acceptedTo(pointer, { kind: target.kind, id: target.id })
+    return target
+  }
+  accepted?.objects.forEach((entry, index) => {
+    resolveAccepted(`/selfSignUpAccepted/objects/${index}/object`, entry.object)
+  })
+  accepted?.grants.forEach((grant, index) => {
+    const at = `/selfSignUpAccepted/grants/${index}`
+    const role = resolveAccepted(`${at}/role`, grant.role)
+    // Попередження бачить лише ролі рівня «кожен користувач»: прийняття
+    // гранту іншої ролі нічого б не приймало, тож це помилка, а не тиша.
+    if (
+      role !== undefined &&
+      (role.kind !== "Role" ||
+        (role.data as { assignedOn?: unknown }).assignedOn !== "everyUser")
+    ) {
+      diagnostics.push(
+        diagnostic("project.self-sign-up-role", PROJECT_FILE, `${at}/role`, {
+          kind: role.kind,
+          name: role.name,
+        })
+      )
+    }
+    const object = resolveAccepted(`${at}/object`, grant.object)
+    if (object !== undefined) {
+      const standard = KIND_REGISTRY[object.kind].actions(object.data)
+      const custom = customActionsOf(object)
+      grant.actions.forEach((name, i) => {
+        if (standard.some((a) => a.name === name)) return
+        const id = custom.find((a) => a.name === name)?.id
+        if (id !== undefined) {
+          acceptedTo(`${at}/actions/${i}`, { kind: "Element", id })
+          return
+        }
+        diagnostics.push(
+          diagnostic(
+            "rights.action-unknown",
+            PROJECT_FILE,
+            `${at}/actions/${i}`,
+            {
+              action: name,
+              object: object.name,
+            }
+          )
+        )
+      })
+    }
+    if (typeof grant.extent === "object") {
+      const id = projectElements
+        .get("accessDimensions")
+        ?.get(grant.extent.dimension)?.id
+      if (id !== undefined) {
+        acceptedTo(`${at}/extent/dimension`, { kind: "Element", id })
+      } else {
+        diagnostics.push(
+          diagnostic(
+            "rights.dimension-unknown",
+            PROJECT_FILE,
+            `${at}/extent/dimension`,
+            { dimension: grant.extent.dimension }
+          )
+        )
+      }
+    }
+  })
   dimensions.forEach((dimension, index) => {
     resolveDimension(
       dimension,
@@ -615,7 +702,8 @@ export function checkIdentity(
       references,
       diagnostics
     )
-    checkBalanceControl(object, references, diagnostics)
+    checkDimensionTypes(object, diagnostics)
+    checkResources(object, diagnostics)
     resolveMembershipUser(object, references)
     resolveCustomActionRequires(object, references)
     resolveCustomActionReferences(object, objectsByName, references)
@@ -894,7 +982,7 @@ function namespacesOf(
   namespaces.push({
     scope: `${object.kind} ${object.name}`,
     styled: true,
-    reserved: style === undefined ? [] : def.standardColumns(data),
+    reserved: style === undefined ? [] : def.standardColumns(data, undefined),
     reservedSections: def.standardTabularSections?.(data) ?? [],
     elements: [...columns, ...sections, ...actions],
   })
@@ -1080,7 +1168,7 @@ function columnTable(
   const def = KIND_REGISTRY[object.kind]
   const data = object.data as Element
   const standard = def
-    .standardColumns(data)
+    .standardColumns(data, undefined)
     .filter((column) => column.polymorphic === undefined)
   if (style === undefined && standard.length > 0) return undefined
   const table = new Map<string, string | undefined>(
@@ -1098,50 +1186,46 @@ function columnTable(
 }
 
 /**
- * `balanceControl` регістра називає його ресурси за логічним іменем; як і
- * `scopeColumn`, ім'я резолвиться тут і потрапляє в індекс посилань, щоб
- * перейменування ресурсу не зламало налаштування мовчки.
+ * Вимір регістра з похідними таблицями не має типу `Json` (і масиву `Json`,
+ * спека «Регістри» §5.1): `jsonb` під `UNIQUE` зливає `1.0` і `1.00`, а
+ * нормалізації `jsonb` для коду ключа немає. Регістр — за реєстром видів.
  */
-function checkBalanceControl(
-  object: ParsedObject,
-  references: ResolvedReference[],
-  diagnostics: Diagnostic[]
-) {
-  const { balanceControl, resources } = object.data as {
-    balanceControl?: { resources: string[] }
-    resources?: Element[]
+function checkDimensionTypes(object: ParsedObject, diagnostics: Diagnostic[]) {
+  const keys = KIND_REGISTRY[object.kind].registerKeys?.(object.data)
+  if (keys === undefined || keys.turnoversMonth === undefined) return
+  const { dimensions } = object.data as {
+    dimensions?: { name: string; type: string }[]
   }
-  if (balanceControl === undefined) return
-  const seen = new Set<string>()
-  balanceControl.resources.forEach((name, index) => {
-    const pointer = `/balanceControl/resources/${index}`
-    // Повтор не пише друге посилання: індекс має одну дугу на ресурс, а
-    // скаржимося на повтор, не на першу появу.
-    if (seen.has(name)) {
-      diagnostics.push(
-        diagnostic("register.balance-control-duplicate", object.file, pointer, {
-          name,
-        })
+  ;(dimensions ?? []).forEach((dimension, index) => {
+    if (dimension.type !== "Json") return
+    diagnostics.push(
+      diagnostic(
+        "register.dimension-json",
+        object.file,
+        `/dimensions/${index}/type`,
+        { name: dimension.name }
       )
-      return
-    }
-    seen.add(name)
-    const resource = (resources ?? []).find((r) => r.name === name)
-    if (resource === undefined) {
-      diagnostics.push(
-        diagnostic("register.balance-control-resource", object.file, pointer, {
-          name,
-        })
-      )
-      return
-    }
-    if (typeof resource.id !== "string" || object.id === undefined) return
-    references.push({
-      from: { file: object.file, pointer, objectId: object.id },
-      to: { kind: "Element", id: resource.id },
-      role: "register.balanceControl",
-    })
+    )
   })
+}
+
+/**
+ * Регістр накопичення без ресурсу не має сенсу (спека «Регістри» §5.1, як у
+ * 1С): підсумовувати нічого, а генератор підсумків дав би порожні `SET`,
+ * `HAVING` і `CASE`. Регістр накопичення — за реєстром видів (ресурси
+ * додаються), не за ім'ям виду.
+ */
+function checkResources(object: ParsedObject, diagnostics: Diagnostic[]) {
+  const keys = KIND_REGISTRY[object.kind].registerKeys?.(object.data)
+  if (keys?.additiveResources !== true) return
+  const { name, resources } = object.data as {
+    name: string
+    resources?: unknown[]
+  }
+  if ((resources ?? []).length > 0) return
+  diagnostics.push(
+    diagnostic("register.no-resources", object.file, "/resources", { name })
+  )
 }
 
 /** Елемент усередині об'єкта, на який можна послатися у виразі за іменем. */
@@ -1310,7 +1394,7 @@ function resolveIndexAttributes(
     nameTable(
       ownerId,
       def.columnFields.flatMap((field) => (data[field] as Element[]) ?? []),
-      def.standardColumns(data),
+      def.standardColumns(data, undefined),
       style
     ),
     ""
@@ -1349,7 +1433,7 @@ function resolveSearchFields(
   const table = nameTable(
     object.id,
     def.columnFields.flatMap((field) => (data[field] as Element[]) ?? []),
-    def.standardColumns(data),
+    def.standardColumns(data, undefined),
     style
   )
   const ownerId = object.id
@@ -1501,7 +1585,7 @@ function resolveWhenChanged(
     const table = nameTable(
       target.id,
       def.columnFields.flatMap((field) => (data[field] as Element[]) ?? []),
-      def.standardColumns(data),
+      def.standardColumns(data, undefined),
       style
     )
     spec.whenChanged.forEach((name, index) => {
@@ -1549,7 +1633,7 @@ function resolveMovements(
     def.columnFields.flatMap(
       (field) => (data as Record<string, Element[]>)[field] ?? []
     ),
-    def.standardColumns(data),
+    def.standardColumns(data, undefined),
     style
   )
   const rowTables = new Map<string, NameTable>()

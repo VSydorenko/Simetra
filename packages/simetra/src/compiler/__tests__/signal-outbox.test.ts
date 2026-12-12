@@ -93,7 +93,7 @@ describe("signal outbox", () => {
     expect(exprTree(checkOf(model, "size"))).toEqual(
       exprTree(`octet_length(payload::text) <= ${SIGNAL_PAYLOAD_MAX_BYTES}`)
     )
-    // Прив'язка до `id` (Р13) — обидва ключі, кожен рядком; під `IS TRUE`:
+    // Прив'язка до `id` (профіль §5.1) — обидва ключі, кожен рядком; під `IS TRUE`:
     // `NULL` відсутнього ключа не пропускає рядок
     expect(exprTree(checkOf(model, "id"))).toEqual(
       exprTree(

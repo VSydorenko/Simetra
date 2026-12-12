@@ -20,6 +20,7 @@ import {
   regionDimension,
   secondScopeKind,
   withRoles,
+  type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { signUp } from "./auth"
 import {
@@ -42,8 +43,13 @@ import {
 
 export const TASK = objects(["Document", "Task"])
 
-/** Проєкт з видами скоупу `org` і `team`, виміром `region` і контейнером. */
-export async function scopeKindModel(): Promise<CompiledModel> {
+/**
+ * Проєкт з видами скоупу `org` і `team`, виміром `region` і контейнером;
+ * `extra` — шари поверх нього (наприклад, ще одна роль).
+ */
+export async function scopeKindModel(
+  ...extra: Layer[]
+): Promise<CompiledModel> {
   const team = secondScopeKind()
   const result = await compileRights(
     withRoles(
@@ -71,7 +77,8 @@ export async function scopeKindModel(): Promise<CompiledModel> {
           grants: [grant(objects(["Catalog", "Users"]), ["read"], "own")],
         },
       },
-      profileLayer()
+      profileLayer(),
+      ...extra
     )
   )
   expect(result.diagnostics).toEqual([])

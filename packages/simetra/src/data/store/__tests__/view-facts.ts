@@ -47,14 +47,12 @@ export interface ViewTracker {
 }
 
 /**
- * Веде факти за подіями спроб. `loaded` каже, чи вигляд уже був завантажений
- * на мить збою: збій першого завантаження паузи не веде (§5.5, таблиця видів
- * польоту).
+ * Веде факти за подіями спроб. Збій читання веде паузу й для першого
+ * завантаження (§5.5, таблиця видів польоту; рядок 18 §5.14).
  */
 export function trackViews(
   source: AttemptSource,
-  now: () => number,
-  loaded: (id: number) => boolean
+  now: () => number
 ): ViewTracker {
   const views = new Map<number, Facts>()
   const startedAt = new Map<number, number>()
@@ -100,7 +98,7 @@ export function trackViews(
       facts.refreshedAt = at
       facts.failures = 0
       facts.failedAt = undefined
-    } else if (event.outcome === "failed" && loaded(event.target.id)) {
+    } else if (event.outcome === "failed") {
       facts.failures++
       facts.failedAt = at
     }

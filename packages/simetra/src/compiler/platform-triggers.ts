@@ -8,6 +8,13 @@ import {
 } from "./author-units"
 import type { QualifiedName } from "./contracts"
 import { hierarchyNames } from "./hierarchy-units"
+import { languageStateNames } from "./language-state-units"
+import {
+  NUMBER_ASSIGN_FUNCTION,
+  NUMBER_REGISTRY_FUNCTION,
+  numberingNames,
+  renderNumberingFunctions,
+} from "./numbering-units"
 import {
   KEY_COLUMN,
   KEY_FUNCTION,
@@ -38,9 +45,15 @@ import {
 } from "./rights/effects-names"
 import { rightsGuardNames } from "./rights/guard-names"
 import {
+  invitationFunctionName,
+  invitationTriggerNames,
+} from "./rights/invitation-names"
+import {
   rightsSignalFunctionName,
   rightsSignalTriggerNames,
 } from "./rights/signal-names"
+import { postingNames } from "./posting-names"
+import { totalsFunctionName, totalsTriggerNames } from "./totals-names"
 
 export type PlatformTriggerFamily =
   | "mechanics"
@@ -48,10 +61,15 @@ export type PlatformTriggerFamily =
   | "key"
   | "carriers"
   | "hierarchy"
+  | "languageState"
   | "effects"
   | "rightsGuards"
   | "rightsSignals"
   | "storage"
+  | "invitations"
+  | "numbering"
+  | "totals"
+  | "posted"
 
 export interface PlatformTrigger {
   family: PlatformTriggerFamily
@@ -66,6 +84,10 @@ export interface PlatformTrigger {
     | "rightsGuards"
     | "rightsSignal"
     | "storage"
+    | "invitations"
+    | "numbering"
+    | "totals"
+    | "posting"
   /** Тригер оновлення, платформний лише з умовою змісту таблиці. */
   contentUpdate: boolean
 }
@@ -75,6 +97,8 @@ export const SHARED_TRIGGER_FUNCTIONS: readonly QualifiedName[] = [
   MECHANICS_FUNCTION,
   AUTHOR_FUNCTION,
   KEY_FUNCTION,
+  NUMBER_ASSIGN_FUNCTION,
+  NUMBER_REGISTRY_FUNCTION,
 ]
 
 /**
@@ -89,10 +113,15 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
   const carriers = carrierTriggerNames(table)
   const carrierFns = carrierFunctionNames(table)
   const hierarchy = hierarchyNames(table)
+  const language = languageStateNames(table)
+  const numbering = numberingNames(table)
   const effects = effectsTriggerNames(table)
   const effectsFn = effectsFunctionName(table)
   const storage = storageTriggerNames(table)
   const storageFns = storageTriggerFunctions(table)
+  const invitation = invitationTriggerNames(table)
+  const invitationFn = invitationFunctionName(table)
+  const posting = postingNames(table)
   const entry = (
     family: PlatformTriggerFamily,
     generator: PlatformTrigger["generator"],
@@ -149,9 +178,36 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
       carrierFns.propagate,
       carriers.propagateInsert
     ),
+    // Переприв'язування (спека прав контейнера §2): своя функція таблиці-джерела ланцюжка
+    entry("carriers", "carriers", carrierFns.rebind, carriers.rebind),
     // Ієрархія (спека П4 §6.6): обидва тригери кличуть одну функцію таблиці
     entry("hierarchy", "mechanics", hierarchy.fn, hierarchy.insert),
     entry("hierarchy", "mechanics", hierarchy.fn, hierarchy.update),
+    // Стан мови (Р-B2-4): рядковий тригер і запобіжник `TRUNCATE` кличуть одну
+    // функцію таблиці
+    entry("languageState", "mechanics", language.fn, language.row),
+    entry("languageState", "mechanics", language.fn, language.truncate),
+    // Нумерація (нумерація §5.3): спільні функції, факти контракту — в
+    // аргументах тригера
+    entry("numbering", "numbering", NUMBER_ASSIGN_FUNCTION, numbering.assign),
+    entry(
+      "numbering",
+      "numbering",
+      NUMBER_REGISTRY_FUNCTION,
+      numbering.registry
+    ),
+    entry(
+      "numbering",
+      "numbering",
+      NUMBER_REGISTRY_FUNCTION,
+      numbering.registryUpdate
+    ),
+    entry(
+      "numbering",
+      "numbering",
+      NUMBER_REGISTRY_FUNCTION,
+      numbering.registryTruncate
+    ),
     // Ефекти дії (спека прав §5.3): одна функція таблиці на обидва тригери
     entry("effects", "effects", effectsFn, effects.all),
     entry("effects", "effects", effectsFn, effects.update),
@@ -172,6 +228,18 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     entry("storage", "storage", storageFns.attach, storage.attach),
     entry("storage", "storage", storageFns.immutable, storage.immutable),
     entry("storage", "storage", storageFns.usage, storage.usage),
+    // Існування запрошення (спека запрошень §2): одна функція таблиці членства
+    entry("invitations", "invitations", invitationFn, invitation.delete),
+    entry("invitations", "invitations", invitationFn, invitation.fill),
+    // Підсумки регістра накопичення (спека «Регістри» §5.1): одна функція
+    // таблиці рухів на три операторні тригери
+    ...totalsTriggerNames(table).map(({ trigger }) =>
+      entry("totals", "totals", totalsFunctionName(table), trigger)
+    ),
+    // Незмінність проведеного (спека документа §5.7): правило стану шапки й ТЧ
+    // і запобіжник `TRUNCATE` (ще й таблиць рухів) кличуть одну функцію таблиці
+    entry("posted", "posting", posting.fn, posting.row),
+    entry("posted", "posting", posting.fn, posting.truncate),
   ]
 }
 
@@ -221,5 +289,6 @@ export function renderSharedTriggerFunctions(
     ...renderMechanicsFunction(provider, parse),
     ...renderAuthorFunction(provider, parse),
     ...renderKeyFunction(provider, parse),
+    ...renderNumberingFunctions(provider, parse),
   ]
 }

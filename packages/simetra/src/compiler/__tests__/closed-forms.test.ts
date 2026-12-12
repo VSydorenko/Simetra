@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { compile, type Diagnostic } from "simetra/compiler"
 import {
   COMMAND_SETTING,
+  TOUCHED_KEYS_SETTING,
   PLATFORM_SETTING_PREFIX,
   SESSION_CLAIMS_SETTING,
 } from "simetra/model"
@@ -17,6 +18,7 @@ import {
   uuid,
   withoutAccess,
   withoutMechanics,
+  withoutTotals,
 } from "./helpers"
 import { pinnedSettingsClause } from "../sql/head-settings"
 
@@ -257,6 +259,14 @@ describe("kind module: closed forms only", () => {
       ],
       ["nonLiteral", plpgsqlBody(`PERFORM set_config(v_name, '{}', true);`)],
       ["setStatement", plpgsqlBody(`SET LOCAL ${C} = '{}';`)],
+      // Множина зачеплених ключів К4 — під тим самим префіксом платформи:
+      // підроблена множина звузила б контроль залишку К3.
+      [
+        "setConfig",
+        plpgsqlBody(
+          `PERFORM set_config('${TOUCHED_KEYS_SETTING}', '{}', true);`
+        ),
+      ],
       ["setStatement", plpgsqlBody(`RESET ${C};`)],
       ["setStatement", plpgsqlBody("RESET ALL;")],
       [
@@ -917,11 +927,12 @@ describe("kind module: closed forms only", () => {
       })
     )
     expect(result.diagnostics).toEqual([])
-    // Гранти таблиць виду (генератор `access`) звіряє access-units.test.ts.
+    // Гранти таблиць виду (генератор `access`) звіряє access-units.test.ts,
+    // підсумки регістра (генератор `totals`) — totals-units.test.ts.
     expect(
-      withoutMechanics(withoutAccess(result.model!.sqlUnits)).map(
-        (u) => u.class
-      )
+      withoutTotals(
+        withoutMechanics(withoutAccess(result.model!.sqlUnits))
+      ).map((u) => u.class)
     ).toEqual([
       "movementQuery",
       "function",

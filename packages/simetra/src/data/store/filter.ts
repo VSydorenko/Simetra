@@ -121,6 +121,7 @@ function kindOf(field: FieldDescriptor): Kind {
     case "Boolean":
       return "boolean"
     case "Json":
+    case "RichText":
     case "Raw":
       return "none"
     default:
@@ -254,6 +255,8 @@ const refuse = (path: string, reason?: string): never => {
   const error: CommandError = {
     code: "command.invalid",
     path,
+    // Шляхи фільтра й порядку — голови запиту читання.
+    pathKind: "structural",
     ...(reason === undefined ? {} : { reason }),
   }
   throw new CommandFailure(error)
@@ -318,12 +321,18 @@ function allows(field: FieldDescriptor, op: FilterOperator): boolean {
     case "eq":
     case "ne":
     case "in":
-      return !array && field.type !== "Json" && field.type !== "Raw"
+      return (
+        !array &&
+        field.type !== "Json" &&
+        field.type !== "RichText" &&
+        field.type !== "Raw"
+      )
     default:
       return (
         !array &&
         !pair &&
         field.type !== "Json" &&
+        field.type !== "RichText" &&
         field.type !== "Bytes" &&
         field.type !== "Raw"
       )
@@ -351,11 +360,11 @@ function operand(
   }
   const attribute = field.attribute!
   if (kind === "pair") {
-    const pair = encodePair(attribute, value, path)
+    const pair = encodePair(attribute, value, path, "structural")
     if ("error" in pair) return refuse(path)
     return { label: pair.value.label!, id: pair.value.id!.toLowerCase() }
   }
-  const encoded = encodeItemValue(attribute, value, path)
+  const encoded = encodeItemValue(attribute, value, path, "structural")
   if ("error" in encoded || encoded.value === null) return refuse(path)
   // Перерахування кодується міткою — саме її порівнює база.
   if (kind === "label") return encoded.value
@@ -399,8 +408,9 @@ function condition(
     }
   }
   if (op === "contains" || op === "startsWith") {
-    // Буквальний підрядок: будівник для тієї самої множини екранує `%`, `_`
-    // і `\` у шаблоні `ILIKE`.
+    // Буквальний підрядок: для `contains` будівник екранує `%`, `_` і `\` у
+    // шаблоні `ILIKE`; `startsWith` іде як `starts_with` без шаблону (спека
+    // П4-B §4.1).
     const text = (
       operand(field, kind, notNull(value, valuePath), valuePath) as string
     ).toLowerCase()
@@ -534,6 +544,7 @@ const sortable = (field: FieldDescriptor) =>
   field.attribute?.array !== true &&
   field.targets === undefined &&
   field.type !== "Json" &&
+  field.type !== "RichText" &&
   field.type !== "Bytes" &&
   field.type !== "Raw"
 

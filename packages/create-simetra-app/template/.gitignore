@@ -3,3 +3,5 @@ plans/
 .nitro/
 .tanstack/
 dist/
+.env.dev
+docker/centrifugo/

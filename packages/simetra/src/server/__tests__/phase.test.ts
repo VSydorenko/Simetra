@@ -30,7 +30,7 @@ import {
   issueReason,
   prepareRead,
 } from "../read"
-import { ID, catalog, commandObject, rootCatalog } from "./fixtures"
+import { PREPARE, ID, catalog, commandObject, rootCatalog } from "./fixtures"
 import { CLIENT, ORGANIZATION } from "./harness"
 
 const refusalOf = (
@@ -38,7 +38,7 @@ const refusalOf = (
   on: RuntimeCatalog = rootCatalog
 ): CommandError | undefined => {
   try {
-    prepareInput(on, input)
+    prepareInput(on, input, PREPARE)
   } catch (e) {
     if (e instanceof CommandFailure) return e.error
     throw e
@@ -68,6 +68,7 @@ const tooLarge = (object?: CommandError["object"]): CommandError => ({
   code: "command.invalid",
   reason: "tabular-too-large",
   path: "lines",
+  pathKind: "attribute",
   ...(object === undefined ? {} : { object }),
 })
 
@@ -182,7 +183,7 @@ describe("issueReason over the data envelope", () => {
       // Гілка `operation` забороняє наявний `batch` (`never`): її відсутня
       // `operation` не ховає відмови самої операції пакета.
       "a batch with a bad operation",
-      run({ batch: [{ action: "update", object: OBJECT, id: OBJECT }] }),
+      run({ batch: [{ action: "delete", object: OBJECT, id: ID }] }),
       undefined,
       ["request", "batch", 0, "expectedVersion"],
     ],
@@ -363,7 +364,12 @@ describe("prepareRead reasons", () => {
       ]) as z.ZodError<ReadQuery>,
     })
     expect(prepareRead(catalog, {})).toEqual({
-      error: { code: "command.invalid", reason: "too-large", path: "keys" },
+      error: {
+        code: "command.invalid",
+        reason: "too-large",
+        path: "keys",
+        pathKind: "structural",
+      },
     })
   })
 })
@@ -415,13 +421,14 @@ describe("creatorMember maxBytes", () => {
       code: "command.invalid",
       reason: "too-large",
       path: "creatorMember.note",
+      pathKind: "creatorMember",
       object: ORGANIZATION,
     })
   })
 })
 
 /**
- * База CAS за полями (Р1, Р5 плану T3): та сама перевірка значень за
+ * База CAS за полями (спека П4 §6.4, §6.6 «Вхід»): та сама перевірка значень за
  * каталогом, що й `values`, з шляхом під `expectedValues`, і форма T0 — набір
  * ключів дорівнює набору `values`, без ТЧ — до бази.
  */
@@ -430,6 +437,7 @@ describe("expectedValues of an update", () => {
   const MAX = 8
   const noteCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
     format: 1,
+    platformVersion: "0.0.0-test",
     snapshotHash: "hash-1",
     provider: "supabase",
     objects: [
@@ -492,6 +500,7 @@ describe("expectedValues of an update", () => {
     expect(refusalOf(update(extra), catalog)).toMatchObject({
       code: "command.invalid",
       path: "expectedValues",
+      pathKind: "structural",
     })
   })
 
@@ -504,6 +513,7 @@ describe("expectedValues of an update", () => {
     ).toEqual({
       code: "command.invalid",
       path: "expectedValues.code",
+      pathKind: "expectedValues",
       object: CLIENT,
     })
   })
@@ -521,6 +531,7 @@ describe("expectedValues of an update", () => {
       code: "command.invalid",
       reason: "too-large",
       path: "expectedValues.text",
+      pathKind: "expectedValues",
       object: NOTE,
     })
   })

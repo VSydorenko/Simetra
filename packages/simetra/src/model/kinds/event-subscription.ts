@@ -48,6 +48,7 @@ export const eventSubscriptionKind: KindDefinition = {
   keyOrder: keyOrderOf(eventSubscriptionSchema),
   referenceable: false,
   writePattern: "none",
+  conditionalPublicRead: false,
   actions: () => [],
   rightsExtents: [],
   sqlModule: "closed",

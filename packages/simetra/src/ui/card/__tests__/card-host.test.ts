@@ -10,15 +10,12 @@ import {
 } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ClientCatalog, SourceAdapter } from "simetra/model"
+import { writerOf } from "simetra/data"
 import { DataRuntimeProvider, useRow } from "simetra/data/react"
-import { SUBJECT, clientCatalog, failed } from "../../../data/__tests__/support"
-import { runtimeHandleOf } from "../../../data/runtime/handle"
+import { failed } from "../../../data/__tests__/support"
 import { createRuntimeHolder } from "../../../data/runtime/holder"
-import {
-  createDataRuntime,
-  type DataRuntime,
-} from "../../../data/runtime/runtime"
-import { JOURNAL_MAX } from "../../../data/store/overlay"
+import type { DataRuntime } from "../../../data/runtime/runtime"
+import { JOURNAL_MAX } from "../../../data/store/types"
 import {
   OBJECTS,
   TASK,
@@ -28,12 +25,19 @@ import {
   task,
   taskValues,
 } from "../../../data/store/__tests__/core-support"
-import { catalogEntry } from "../../../model/runtime/__tests__/entries"
+import {
+  catalogEntry,
+  catalogRights,
+} from "../../../model/runtime/__tests__/entries"
 import {
   createFakeSource,
   type FakeSource,
 } from "../../../data/store/testing/fake-source"
-import { serverTransport, staleKernel } from "../../__tests__/server-transport"
+import { serverEvents } from "../../../data/store/testing/server-events"
+import {
+  createTestRuntime,
+  testCatalog,
+} from "../../../data/store/testing/test-runtime"
 import { CatalogProvider } from "../../catalog"
 import { MESSAGES, type MessageKey } from "../../messages"
 import { NavigationProvider, type NavigationAdapter } from "../../navigation"
@@ -60,24 +64,20 @@ const flush = () => act(async () => void (await settle()))
 
 function makeRuntime(
   fake: FakeSource,
-  wire: ReturnType<typeof serverTransport>,
-  adapter: (fake: FakeSource) => SourceAdapter = (f) => f.adapter,
+  adapter?: (fake: FakeSource) => SourceAdapter,
   objects: ClientCatalog["objects"] = OBJECTS
 ) {
-  const catalog: ClientCatalog = { ...clientCatalog(), objects: [...objects] }
-  const runtime = createDataRuntime({
-    catalog,
-    transport: wire.transport,
-    subject: SUBJECT,
-    log: () => {},
-    sources: {
-      override: Object.fromEntries(
-        objects.map((o) => [`${o.kind}.${o.name}`, () => adapter(fake)])
-      ),
-    },
+  const made = createTestRuntime({
+    fake,
+    catalog: testCatalog(objects),
+    ...(adapter === undefined ? {} : { adapter }),
   })
-  runtimes.push(runtime)
-  return { runtime, catalog, core: runtimeHandleOf(runtime).core }
+  runtimes.push(made.runtime)
+  return {
+    runtime: made.runtime,
+    catalog: made.catalog,
+    wire: made.wire,
+  }
 }
 
 async function opened(
@@ -91,18 +91,14 @@ async function opened(
     suspendOn?: string
   } = {}
 ) {
-  const objects = options.objects ?? OBJECTS
+  // `rights` на записі — умова, за якої звуження прав ховає рядки.
+  const objects =
+    options.objects ?? OBJECTS.map((o) => ({ ...o, rights: catalogRights() }))
   const fake = createFakeSource({ objects, epoch: EPOCH })
   seed(fake, 1, 1)
   if (options.lines !== undefined)
     fake.setLines(TASK, K, "lines", options.lines)
-  const wire = serverTransport(fake)
-  const { runtime, catalog, core } = makeRuntime(
-    fake,
-    wire,
-    options.adapter,
-    objects
-  )
+  const { runtime, catalog, wire } = makeRuntime(fake, options.adapter, objects)
   const holder = createRuntimeHolder(runtime)
   // Кожен виклик `useBlockWhile` — кадр хоста: останній каже, чи блокує він.
   const blocks: boolean[] = []
@@ -180,7 +176,7 @@ async function opened(
     fake,
     wire,
     runtime,
-    core,
+    events: serverEvents(runtime),
     holder,
     blocks,
     committedBlocks,
@@ -232,8 +228,7 @@ const runs = (o: Opened) =>
 
 /** A foreign change on the server and the re-read that brings it into the store. */
 async function foreignChange(o: Opened, values: Record<string, unknown>) {
-  o.fake.edit(TASK, K, values)
-  void o.core.revalidate(TASK, { visibleOnly: false })
+  await act(() => o.events.foreignChange(TASK, K, values))
   await flush()
 }
 
@@ -291,46 +286,23 @@ const BLOCKERS: [string, (o: Opened) => Promise<void>][] = [
   [
     "isStale (несумісний клієнт)",
     async (o) => {
-      staleKernel(o.fake, task.id)
-      act(() => o.core.requestVersion())
+      await act(() => o.events.kernelChanged(TASK))
       await flush()
     },
   ],
   [
     "editable = false (поле шапки застаріле)",
     async (o) => {
-      o.fake.edit(TASK, K, { title: "newer" })
-      const full = o.fake.row(TASK, K)!
-      const row = {
-        ...full,
-        values: Object.fromEntries(
-          Object.entries(full.values).filter(([name]) => name !== "notes")
-        ),
-      }
-      // Картка сама дочитує застаріле поле: сервер тримає читання, тож
-      // стан не минає, а дочитування стартує всередині `act`.
-      o.fake.mode = "manual"
-      await act(async () => {
-        o.core.commit(
-          (w) =>
-            w.apply(
-              TASK,
-              { rows: [row], absent: [] },
-              o.core.readEpoch(),
-              null
-            ),
-          o.core.token()
-        )
-        await settle()
-      })
+      // Картка сама дочитує застаріле поле: сервер тримає читання картки,
+      // тож стан не минає. Чужа зміна приходить сигналом, а читання ключів
+      // віддає шапку без лінивого `notes`.
+      await act(() => o.events.fieldStale(TASK, K, { title: "newer" }))
     },
   ],
   [
     "row.stale (застарілий рядок)",
     async (o) => {
-      act(() => {
-        o.core.commit((w) => w.markStale(TASK, [K], 99), o.core.token())
-      })
+      await act(() => o.events.rowStale(TASK, K))
       await flush()
     },
   ],
@@ -341,6 +313,31 @@ const enabledWrites = (c: HTMLElement) =>
   WRITES.filter((k) => button(c, k)?.disabled === false)
 
 describe("CardHost — показ", () => {
+  // Маркери стану подання (спека «Споживач поза монорепо» §5.5)
+  it("data-view-state і data-writes на області картки: ready й idle для прочитаного рядка", async () => {
+    const o = await opened()
+    expect(card(o.c).getAttribute("data-view-state")).toBe("ready")
+    expect(card(o.c).getAttribute("data-writes")).toBe("idle")
+    // Внутрішні області картки маркерів не мають
+    expect(
+      o.c.querySelector('[data-region="card-actions"][data-view-state]')
+    ).toBeNull()
+  })
+
+  it("data-writes стає pending, поки запис у дорозі, і знову idle після відповіді", async () => {
+    const o = await opened()
+    type(o.c, "title", "mine")
+    o.wire.hold = true
+    click(o.c, "action.save")
+    await flush()
+    expect(draftState(o.c)).toBe("saving")
+    expect(card(o.c).getAttribute("data-writes")).toBe("pending")
+    act(() => o.wire.release())
+    await flush()
+    expect(card(o.c).getAttribute("data-writes")).toBe("idle")
+    expect(card(o.c).getAttribute("data-view-state")).toBe("ready")
+  })
+
   it("шапка в порядку каталогу; редаговане лише з update: true; ТЧ лише для читання в порядку номера рядка", async () => {
     // `status` без права зміни: той самий перерахування, але показ.
     const locked = {
@@ -384,25 +381,9 @@ describe("CardHost — показ", () => {
   it("editable = false (поле шапки застаріле) — поля лише для показу", async () => {
     const o = await opened()
     expect(input(o.c, "title")).not.toBeNull()
-    // Новіша шапка без лінивого `notes`: поле `notes` стає застарілим.
-    o.fake.edit(TASK, K, { title: "newer" })
-    const full = o.fake.row(TASK, K)!
-    const row = {
-      ...full,
-      values: Object.fromEntries(
-        Object.entries(full.values).filter(([name]) => name !== "notes")
-      ),
-    }
-    // Дочитування поля сервер тримає: так воно стартує всередині `act`.
-    o.fake.mode = "manual"
-    await act(async () => {
-      o.core.commit(
-        (w) =>
-          w.apply(TASK, { rows: [row], absent: [] }, o.core.readEpoch(), null),
-        o.core.token()
-      )
-      await settle()
-    })
+    // Новіша шапка без лінивого `notes` приходить чужою зміною: поле `notes`
+    // стає застарілим, а дочитування картки сервер тримає.
+    await act(() => o.events.fieldStale(TASK, K, { title: "newer" }))
     expect(input(o.c, "title")).toBeNull()
     expect(slot(o.c, "title").textContent).toContain("newer")
     expect(
@@ -410,8 +391,46 @@ describe("CardHost — показ", () => {
     ).not.toBeNull()
   })
 
-  it("tabular-too-large — причина замість рядків", async () => {
+  // Рядок 18 §5.14 ядра синхронізації: збій першого завантаження не лишає
+  // картку без виходу — є дія повтору, як у списку.
+  it("збій першого завантаження — дія повтору, натиснута читає ще раз", async () => {
+    let broken = true
+    let reads = 0
     const o = await opened({
+      adapter: (fake) => ({
+        capabilities: fake.adapter.capabilities,
+        async read(items) {
+          reads++
+          const answer = await fake.adapter.read(items)
+          return broken
+            ? {
+                ...answer,
+                items: answer.items.map(() => ({
+                  ok: false as const,
+                  error: { code: "command.unavailable" as const },
+                })),
+              }
+            : answer
+        },
+      }),
+    })
+    expect(o.c.querySelector("[data-error]")?.getAttribute("data-error")).toBe(
+      "command.unavailable"
+    )
+    expect(button(o.c, "action.retry")).toBeDefined()
+    const before = reads
+    broken = false
+    click(o.c, "action.retry")
+    await flush()
+    expect(reads).toBeGreaterThan(before)
+    expect(o.c.querySelector("[data-error]")).toBeNull()
+    expect(button(o.c, "action.retry")).toBeUndefined()
+  })
+
+  // Вид шляху задає продюсер: ТЧ називає лише шлях `attribute`;
+  // однойменний структурний шлях і чужа ТЧ таблицю не замінюють.
+  const tooLarge = (path: string, pathKind: "attribute" | "structural") =>
+    opened({
       adapter: (fake) => ({
         capabilities: fake.adapter.capabilities,
         async read(items) {
@@ -425,7 +444,8 @@ describe("CardHost — показ", () => {
                     error: {
                       code: "command.invalid" as const,
                       reason: "tabular-too-large",
-                      path: "lines",
+                      path,
+                      pathKind,
                     },
                   }
                 : item
@@ -434,11 +454,28 @@ describe("CardHost — показ", () => {
         },
       }),
     })
+
+  it("tabular-too-large — причина замість рядків", async () => {
+    const o = await tooLarge("lines", "attribute")
     const section = o.c.querySelector('[data-section="lines"]')!
     expect(section.getAttribute("data-section-state")).toBe("tabular-too-large")
     expect(section.textContent).toBe("tabular-too-large")
     expect(section.querySelector("tr")).toBeNull()
   })
+
+  it.each([
+    ["структурний шлях з ім'ям ТЧ", "lines", "structural"],
+    ["шлях іншої ТЧ", "other", "attribute"],
+  ] as const)(
+    "tabular-too-large — %s таблицю не замінює",
+    async (_, path, pathKind) => {
+      const o = await tooLarge(path, pathKind)
+      const section = o.c.querySelector('[data-section="lines"]')
+      expect(section?.getAttribute("data-section-state")).not.toBe(
+        "tabular-too-large"
+      )
+    }
+  )
 })
 
 describe("useCardDraft — запис", () => {
@@ -536,6 +573,8 @@ describe("useCardDraft — запис", () => {
     expect(o.frames.length).toBe(before + 1)
     expect(input(o.c, "title")?.value).toBe("theirs")
     expect(draftState(o.c)).toBe("idle")
+    // Знято саму мутацію в журналі, а не лише чернетку.
+    expect(card(o.c).getAttribute("data-state")).toBe("synced")
     expect(o.blocks.at(-1)).toBe(false)
   })
 
@@ -543,7 +582,9 @@ describe("useCardDraft — запис", () => {
     const o = await opened()
     type(o.c, "title", "bad")
     type(o.c, "notes", "kept")
-    o.wire.replies.push(failed({ code: "command.invalid", path: "title" }))
+    o.wire.replies.push(
+      failed({ code: "command.invalid", path: "title", pathKind: "attribute" })
+    )
     click(o.c, "action.save")
     await flush()
     expect(draftState(o.c)).toBe("failed")
@@ -564,8 +605,23 @@ describe("useCardDraft — запис", () => {
     expect(input(o.c, "title")?.value).toBe("t1")
     expect(input(o.c, "notes")?.value).toBe("body 1")
     expect(draftState(o.c)).toBe("idle")
+    expect(card(o.c).getAttribute("data-state")).toBe("synced")
     expect(o.c.querySelector("[data-field-error]")).toBeNull()
     expect(o.blocks.at(-1)).toBe(false)
+  })
+
+  // Структурний шлях може збігатися з іменем поля (`action`, `values`, …):
+  // біля поля його показувати не можна (#349).
+  it("failed зі структурним path не підсвічує однойменне поле", async () => {
+    const o = await opened()
+    type(o.c, "title", "bad")
+    o.wire.replies.push(
+      failed({ code: "command.invalid", path: "title", pathKind: "structural" })
+    )
+    click(o.c, "action.save")
+    await flush()
+    expect(draftState(o.c)).toBe("failed")
+    expect(o.c.querySelector("[data-field-error]")).toBeNull()
   })
 
   it("відмова кодека T0 — біля поля, «Зберегти» вимкнено до виправлення", async () => {
@@ -723,12 +779,7 @@ describe("useCardDraft — перечитування і відмова стан
     const o = await opened()
     type(o.c, "title", "mine")
     expect(button(o.c, "action.refreshCard")).toBeUndefined()
-    act(() => {
-      o.core.commit(
-        (w) => w.markViews(TASK, { needsRefresh: true }),
-        o.core.token()
-      )
-    })
+    await act(() => o.events.refreshNeeded(TASK, K))
     expect(button(o.c, "action.save")?.disabled).toBe(true)
     click(o.c, "action.refreshCard")
     await flush()
@@ -744,7 +795,7 @@ describe("useCardDraft — перечитування і відмова стан
     // Журнал заповнюють записи інших ключів, що чекають на відповідь.
     o.wire.hold = true
     for (let n = 2; n <= JOURNAL_MAX + 1; n++)
-      o.core.update(
+      writerOf(o.runtime).update(
         TASK,
         key(n),
         { title: "x" },
@@ -791,7 +842,7 @@ describe("useCardDraft — закриття, сховування, несумі�
     expect(security.getAttribute("data-reason")).toBe("signed-out")
     expect(button(o.c, "action.reloadPage")).toBeDefined()
     // Новий рантайм з тим самим рядком: чернетки вже немає.
-    const next = makeRuntime(o.fake, serverTransport(o.fake))
+    const next = makeRuntime(o.fake)
     act(() => o.holder.replace(next.runtime))
     await flush()
     expect(input(o.c, "title")?.value).toBe("t1")
@@ -803,14 +854,7 @@ describe("useCardDraft — закриття, сховування, несумі�
     type(o.c, "title", "mine")
     const before = o.frames.length
     const blocked = o.blocks.length
-    o.fake.remove(TASK, K)
-    act(() => {
-      o.core.commit(
-        (w) =>
-          w.apply(TASK, { rows: [], absent: [K] }, o.core.readEpoch(), null),
-        o.core.token()
-      )
-    })
+    await act(() => o.events.rowRemoved(TASK, K))
     await flush()
     expect(o.frames.slice(before).every((f) => !f.includes("mine"))).toBe(true)
     expect(o.blocks[blocked]).toBe(false)
@@ -822,9 +866,7 @@ describe("useCardDraft — закриття, сховування, несумі�
   it("hidden — ні значень рядка, ні чернетки в DOM; «Зберегти» вимкнено; чернетку збережено", async () => {
     const o = await opened()
     type(o.c, "title", "secret-draft")
-    act(() => {
-      o.core.commit((w) => w.hide(TASK, [K]), o.core.token())
-    })
+    await act(() => o.events.rightsNarrowed({ hold: true }))
     const html = card(o.c).outerHTML
     for (const secret of ["secret-draft", "t1", "body 1"])
       expect(html).not.toContain(secret)
@@ -835,7 +877,7 @@ describe("useCardDraft — закриття, сховування, несумі�
     // Чернетка жива: навігація блокується, а після перечитування поле знову
     // показує правку.
     expect(o.blocks.at(-1)).toBe(true)
-    void o.core.revalidate(TASK, { visibleOnly: false })
+    await act(() => o.events.release())
     await flush()
     expect(draftState(o.c)).toBe("idle")
     expect(input(o.c, "title")?.value).toBe("secret-draft")
@@ -844,8 +886,7 @@ describe("useCardDraft — закриття, сховування, несумі�
   it("isStale (несумісний клієнт) — «Потрібне оновлення застосунку» замість «Зберегти», ні значень рядка, ні чернетки в DOM", async () => {
     const o = await opened()
     type(o.c, "title", "mine-draft")
-    staleKernel(o.fake, task.id)
-    act(() => o.core.requestVersion())
+    await act(() => o.events.kernelChanged(TASK))
     await flush()
     expect(button(o.c, "action.save")).toBeUndefined()
     expect(o.c.querySelector('[data-app="update-required"]')?.textContent).toBe(
@@ -862,9 +903,7 @@ describe("useCardDraft — закриття, сховування, несумі�
   it("застарілий рядок — підказка й «Зберегти» вимкнено, без банера несумісного клієнта", async () => {
     const o = await opened()
     type(o.c, "title", "mine")
-    act(() => {
-      o.core.commit((w) => w.markStale(TASK, [K], 99), o.core.token())
-    })
+    await act(() => o.events.rowStale(TASK, K))
     expect(status(o.c)).toContain(text("state.stale"))
     expect(button(o.c, "action.save")?.disabled).toBe(true)
     expect(o.c.querySelector('[data-app="update-required"]')).toBeNull()
@@ -888,8 +927,7 @@ function otherRuntime() {
   // Дві правки: версія B вища за версію A навіть після власного запису A.
   fake.edit(TASK, K, { title: "b-0" })
   fake.edit(TASK, K, { title: "b-title" })
-  const wire = serverTransport(fake)
-  return { fake, wire, ...makeRuntime(fake, wire) }
+  return { fake, ...makeRuntime(fake) }
 }
 
 // Чернетка належить парі (рантайм, рядок): пряма заміна рантайму (інший
@@ -905,9 +943,7 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
       const o = await opened()
       type(o.c, "title", "mine")
       if (hide) {
-        act(() => {
-          o.core.commit((w) => w.hide(TASK, [K]), o.core.token())
-        })
+        await act(() => o.events.rightsNarrowed({ hold: true }))
       }
       const b = otherRuntime()
       const before = o.frames.length
@@ -971,6 +1007,50 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
     expect(input(o.c, "title")?.value).toBe("t2")
     expect(o.blocks.at(-1)).toBe(false)
     expect(button(o.c, "action.save")?.disabled).toBe(true)
+  })
+
+  it("перемонтована картка показує відмову з журналу з «Повторити» й «Скасувати»; «Скасувати» знімає її", async () => {
+    const o = await opened()
+    seed(o.fake, 2, 2)
+    await reach(o, "failed", "host")
+    o.reopen(key(2))
+    await flush()
+    o.reopen(K)
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("failed")
+    expect(draftState(o.c)).toBe("failed")
+    expect(button(o.c, "action.retry")?.disabled).toBe(false)
+    expect(button(o.c, "action.cancel")).toBeDefined()
+    click(o.c, "action.cancel")
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("synced")
+    expect(draftState(o.c)).toBe("idle")
+    expect(input(o.c, "title")?.value).toBe("t1")
+  })
+
+  it("перемонтована картка над conflict з журналу — «Взяти серверне» знімає його; «Перезаписати» без правок вимкнено", async () => {
+    const o = await opened()
+    seed(o.fake, 2, 2)
+    await reach(o, "conflict", "host")
+    o.reopen(key(2))
+    await flush()
+    o.reopen(K)
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("conflict")
+    expect(draftState(o.c)).toBe("conflict")
+    expect(button(o.c, "action.overwrite")?.disabled).toBe(true)
+    expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
+    // Правка після перемонтування дає чернетці базу, але дій відмови не
+    // забирає: «Перезаписати» тепер шле її.
+    type(o.c, "notes", "later")
+    expect(draftState(o.c)).toBe("conflict")
+    expect(button(o.c, "action.overwrite")?.disabled).toBe(false)
+    expect(button(o.c, "action.takeServer")?.disabled).toBe(false)
+    click(o.c, "action.takeServer")
+    await flush()
+    expect(card(o.c).getAttribute("data-state")).toBe("synced")
+    expect(draftState(o.c)).toBe("idle")
+    expect(input(o.c, "title")?.value).toBe("theirs")
   })
 
   it("CardHost з іншим object і тим самим id — чернетку скинуто, запису немає", async () => {
@@ -1042,9 +1122,7 @@ describe("useCardDraft — заміна рантайму чи рядка ски�
   it("values хука порожні під hidden і після purged", async () => {
     const o = await opened({ probe: true })
     act(() => o.draft.current.setValue("title", "mine"))
-    act(() => {
-      o.core.commit((w) => w.hide(TASK, [K]), o.core.token())
-    })
+    await act(() => o.events.rightsNarrowed({ hold: true }))
     expect(o.draft.current.state).toBe("hidden")
     expect(o.draft.current.values).toEqual({})
     act(() => o.holder.replace(undefined, "signed-out"))

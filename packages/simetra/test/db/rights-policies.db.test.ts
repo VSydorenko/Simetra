@@ -394,7 +394,7 @@ describe("policies", () => {
   it("forged-copy: an inserted tabular row takes the copy from its owner", () =>
     rolledBack(async (client) => {
       const { rows } = await client.query<{ copy: string }>(
-        `INSERT INTO public.${CHECKLIST_TABLE} (org_id, parent_id, line_number, assignee_id) VALUES ($1, $2, 2, $3) RETURNING assignee_id AS copy`,
+        `INSERT INTO public.${CHECKLIST_TABLE} (id, org_id, parent_id, line_number, assignee_id) VALUES (gen_random_uuid(), $1, $2, 2, $3) RETURNING assignee_id AS copy`,
         [key("A"), key("t2"), key("m5@B")]
       )
       expect(rows).toEqual([{ copy: key("m2@A") }])
@@ -409,7 +409,7 @@ describe("policies", () => {
     rolledBack(async (client) => {
       const task = randomUUID()
       await client.query(
-        `WITH a AS (INSERT INTO public.${CHECKLIST_TABLE} (org_id, parent_id, line_number) VALUES ($1::uuid, $2::uuid, 1) RETURNING parent_id)
+        `WITH a AS (INSERT INTO public.${CHECKLIST_TABLE} (id, org_id, parent_id, line_number) VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 1) RETURNING parent_id)
          INSERT INTO public.task (id, org_id, date, assignee_id) SELECT parent_id, $1::uuid, now(), $3::uuid FROM a`,
         [key("A"), task, key("m2@A")]
       )
@@ -483,7 +483,7 @@ describe("policies", () => {
     rolledBack(async (client) => {
       const error = await client
         .query(
-          `INSERT INTO public.${CHECKLIST_TABLE} (org_id, parent_id, line_number) VALUES ($1, $2, 2)`,
+          `INSERT INTO public.${CHECKLIST_TABLE} (id, org_id, parent_id, line_number) VALUES (gen_random_uuid(), $1, $2, 2)`,
           [key("B"), key("t1")]
         )
         .then(

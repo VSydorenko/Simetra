@@ -21,6 +21,18 @@ export async function project(): Promise<string> {
   return p.dir
 }
 
+/** Тимчасовий проєкт з провайдером `postgres` у файлі проєкту. */
+export async function postgresProject(): Promise<string> {
+  const dir = await project()
+  const file = join(dir, "project.meta.json")
+  const meta = JSON.parse(await readFile(file, "utf8")) as {
+    database: { provider: string }
+  }
+  meta.database.provider = "postgres"
+  await writeFile(file, `${JSON.stringify(meta, null, 2)}\n`)
+  return dir
+}
+
 export const opts = (dir: string): InvokeOptions => ({
   dir,
   readOnly: false,
@@ -79,7 +91,7 @@ export async function addAdoptedTag(dir: string): Promise<void> {
 /** Повний мапінг `Tag` у довідник `Tag`: кожна колонка названа. */
 export const tagMapping = {
   target: { name: "Tag" },
-  into: { kind: "Catalog", name: "Tag", data: { codeLength: 0 } },
+  into: { kind: "Catalog", name: "Tag", data: { numbering: false } },
   columns: {
     id: { to: "standard", name: "ref" },
     name: { to: "standard", name: "description" },

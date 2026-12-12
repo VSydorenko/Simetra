@@ -6,6 +6,8 @@ import {
   dataRequestSchema,
   encodeRow,
   errorToWire,
+  isInvitationIssue,
+  isRowlessOperation,
   LIMIT_REASONS,
   operationFromWire,
   readPartFromWire,
@@ -13,6 +15,7 @@ import {
   sessionClaimsSchema,
   wireCommandErrorSchema,
   wireReadPartSchema,
+  wireRunResultFor,
   type CatalogEntry,
   type CatalogIndex,
   type CommandError,
@@ -29,7 +32,7 @@ import {
 } from "simetra/model"
 import { z } from "zod"
 import { checkCompatibility } from "./compatibility"
-import { checkRequestOrigin, type RequestOrigin } from "./origin"
+import { originRefused, type RequestOrigin } from "./origin"
 import { decidingIssue, issueReason, operationRefusalPath } from "./read"
 import {
   fitParts,
@@ -69,16 +72,6 @@ const guid = z.guid()
 
 // Ключ ТЧ логічного рядка (`encodeRow`).
 const SECTIONS = "tabularSections"
-
-// Будь-який виняток правила походження — відмова: `origin` без аргументу
-// (нетипізований виклик) чи ворожий об'єкт не мають пропустити запит.
-function originRefused(origin: RequestOrigin, request: unknown): boolean {
-  try {
-    return checkRequestOrigin(origin, request) !== undefined
-  } catch {
-    return true
-  }
-}
 
 /**
  * Запит старого розгортання: тип, якого сервер не знає (окремий `version`,
@@ -210,13 +203,24 @@ function envelopeRefusal(
       code: "command.invalid",
       reason,
       path: segments.at(-1) ?? "",
+      pathKind: "attribute",
       ...(object === undefined ? {} : { object }),
     }
   }
-  // Сегмент `id` операції чи картки — ключ запису: на дроті це колонка
-  // ключа відомого об'єкта (спека П4-B §4.0).
+  // Сегмент `id` операції чи картки — ключ запису: шлях відмови називає
+  // `keyName` відомого об'єкта (спека П4-B §4.0). Шлях структурний, тож
+  // мапер його не змінить — логічне ім'я стає на дріт одразу.
   const entry = object === undefined ? undefined : index.byId.get(object)
-  if (entry !== undefined && segments[0] === "id") segments[0] = entry.key
+  if (entry !== undefined && segments[0] === "id") {
+    segments[0] = entry.keyName
+  }
+  // Шлях структурний, мапер його не торкнеться: ТЧ на дроті — вже логічне
+  // ім'я, як і в логічному шарі (спека П4-B §4.0: шлях однаковий в обох).
+  const section =
+    entry !== undefined && operation
+      ? entry.tabularSections.find((s) => s.id === segments[0])
+      : undefined
+  if (section !== undefined) segments[0] = section.name
   // Без `object` операцію пакета називає лише її індекс.
   if (opIndex !== undefined && object === undefined) {
     segments.unshift(String(opIndex))
@@ -224,7 +228,9 @@ function envelopeRefusal(
   return {
     code: "command.invalid",
     ...(reason === undefined ? {} : { reason }),
-    ...(segments.length === 0 ? {} : { path: segments.join(".") }),
+    ...(segments.length === 0
+      ? {}
+      : { path: segments.join("."), pathKind: "structural" as const }),
     ...(object === undefined ? {} : { object }),
   }
 }
@@ -450,21 +456,45 @@ export function createDataHandler(
       { fullTabularArrays: true }
     )
     const rows = result.rows.map((row, i) => {
+      // Позиція без рядка (спека принципалів §5.2) — лише в операції без
+      // рядка; деінде `null` — дефект сервера, а не порожній рядок клієнту.
+      const op = operations[i]
+      if (op !== undefined && isRowlessOperation(op)) {
+        if (row !== null) throw new Defect(`${op.action} returned a row`)
+        return null
+      }
+      if (row === null)
+        throw new Defect("a null row of an operation with a row")
+      // Рядок видачі — не рядок каталогу (спека запрошень §4): секрет іде як
+      // є, без кодека. У дефект — лише опис: рядок несе секрет.
+      if (operations[i]?.action === "issueInvitation") {
+        if (!isInvitationIssue(row)) {
+          throw new Defect("issueInvitation row of a wrong shape")
+        }
+        return row
+      }
       const entry = entryOf(index, operations[i]?.object)
       return encodeRow(entry, runHeader(entry, row))
     })
     const changes = mappedOrRefused(changesToWire(index, result.changes))
     if ("refused" in changes) throw new Defect(changes.refused)
-    return {
-      ok: true,
-      value: fitRunResult(
-        index,
-        operations,
-        { rows, changes: changes.value, epoch: result.epoch },
-        serverHash
-      ),
-      serverHash,
+    const value = fitRunResult(
+      index,
+      operations,
+      { rows, changes: changes.value, epoch: result.epoch },
+      serverHash
+    )
+    // Рядок видачі й позиція без рядка — на позиціях своїх операцій: клієнт
+    // розбирає результат тією самою схемою.
+    if (
+      operations.some(
+        (op) => op.action === "issueInvitation" || isRowlessOperation(op)
+      ) &&
+      !wireRunResultFor(operations).safeParse(value).success
+    ) {
+      throw new Defect("run result does not match its operations")
     }
+    return { ok: true, value, serverHash }
   }
 
   async function handle(

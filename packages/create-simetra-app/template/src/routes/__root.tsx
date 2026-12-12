@@ -30,7 +30,7 @@ function Layout() {
 }
 
 // Маршрути без даних: решта потребує сесії
-const PUBLIC_PATHS = new Set(["/", "/login"])
+const PUBLIC_PATHS = new Set(["/", "/login", "/accept-invitation"])
 
 // Сесію й рантайм кореня встановлює `host.establish`; значення `beforeLoad`
 // дегідрується, тому він нічого не повертає (текст його помилок і тримач у

@@ -98,7 +98,7 @@ const heldEnv = () =>
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, model.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model))
         const actor = async (archetypes?: string[]): Promise<Actor> => {
           const { org, user } = await seedRuntimeActor(owner, archetypes)
           return { org, session: sessionOf(user) }
@@ -514,7 +514,7 @@ describe("read batch with known over the engine target", () => {
     expect(value.rows).toEqual(
       rows.map((row, i) => ({ known: i, copies: { site: row.site } }))
     )
-    // І1: невидима ціль відсутня, хоча рядок прийшов маркером; рядок лишається.
+    // Рд40: невидима ціль відсутня, хоча рядок прийшов маркером; рядок лишається.
     expect(value.included).toEqual({
       "Catalog.Region": [expect.objectContaining({ ref: own })],
     })
@@ -715,6 +715,7 @@ describe("read batch with known over the engine target", () => {
       scopeSets: [],
       rights: [],
       members: [],
+      heldContainers: [],
       dimensionValues: [],
     })
   })

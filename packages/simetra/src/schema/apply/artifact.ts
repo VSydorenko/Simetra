@@ -9,7 +9,12 @@ import {
   type ConversionClass,
   type PromotionRecord,
 } from "simetra/compiler"
-import { DATABASE_PROVIDERS, type CatalogModel } from "simetra/model"
+import {
+  DATABASE_PROVIDERS,
+  runtimeCatalogSchema,
+  type CatalogCompatibility,
+  type CatalogModel,
+} from "simetra/model"
 import {
   ENGINE_ACTION_VERBS,
   ENGINE_PREAMBLE_ALLOWED,
@@ -48,13 +53,15 @@ import { STEP_CLASSES, type PermissionItem, type PlanStep } from "./steps"
  * факти сервера й голову ledger цілі (спека промоції §8), сигнатури функцій
  * платформи (`platformFunctions`) — раннер виключає їх з `plpgsql_check` і
  * переліку сліпих — кроки копій носіїв (`origin: "carriers"`) та блок `versions`
- * (засів послідовності версій і епоха), кроки заповнення перед `NOT NULL`
+ * (засів послідовності версій і епоха), кроки засіву передвизначених рядків
+ * (`origin: "seeds"`), кроки нумерації (`origin: "numbering"`: реєстр номерів і
+ * лічильник), кроки заповнення перед `NOT NULL`
  * (`origin: "backfill"`) з кількістю `NULL` на плані й показаними тригерами
  * та колонки `notNull` кроків, що роблять колонку `NOT NULL` без заповнення,
  * з тим, що рахує сторож (`count`): раннер старішого формату не знав би
  * їхніх блоків.
  */
-export const PLAN_FORMAT = 9
+export const PLAN_FORMAT = 11
 
 /**
  * Таблиця одиниці, чиї дані план зберігає (спека промоції §7.2): імена до й
@@ -125,6 +132,25 @@ export interface PromotionSection {
    */
   data: DataTable[]
 }
+
+/** Чому план не судить хости: каталогу «до» немає. */
+export const HOST_NOT_JUDGED_REASONS = [
+  "fresh",
+  "catalog-not-recorded",
+] as const
+
+/**
+ * Звіт сумісності хостів (спека П4 §6.3): чи стартують після застосування
+ * хости з каталогом рантайму попереднього застосування. Суддя бере каталог
+ * marker «до» як хост і каталог моделі «після» як застосований. Без каталогу
+ * «до» план не судить: `compatible` без доказу ввело б оператора в оману.
+ */
+export type HostCompatibility =
+  | CatalogCompatibility
+  | {
+      status: "not-judged"
+      reason: (typeof HOST_NOT_JUDGED_REASONS)[number]
+    }
 
 /**
  * Незмінний артефакт плану (платформна спека §6.10):
@@ -243,6 +269,12 @@ export interface PlanArtifact {
    * `apply.target-changed`. Поле є завжди; порожній перелік — їх немає.
    */
   environment: { defaultPrivileges: GlobalDefaultPrivilege[] }
+  /**
+   * Сумісність хостів попереднього застосування з цим планом. Під хешем:
+   * оператор погоджує план, бачачи саме цей звіт. Лише показ — план за ним
+   * нічого не відмовляє.
+   */
+  hostCompatibility: HostCompatibility
   resultCatalog: CatalogModel
   planHash: string
 }
@@ -358,8 +390,10 @@ const stepSchema = z.strictObject({
     "intent",
     "engine",
     "backfill",
+    "numbering",
     "carriers",
     "versions",
+    "seeds",
     "environment",
   ]),
   sql: z.string(),
@@ -504,6 +538,18 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
       })
     ),
   }),
+  hostCompatibility: z.discriminatedUnion("status", [
+    z.strictObject({ status: z.literal("compatible") }),
+    z.strictObject({
+      status: z.literal("incompatible"),
+      section: runtimeCatalogSchema.keyof(),
+      id: z.string().optional(),
+    }),
+    z.strictObject({
+      status: z.literal("not-judged"),
+      reason: z.enum(HOST_NOT_JUDGED_REASONS),
+    }),
+  ]),
   resultCatalog: z
     .record(z.string(), z.unknown())
     .transform((catalog) => catalog as unknown as CatalogModel),

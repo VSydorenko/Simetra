@@ -344,6 +344,45 @@ describe("scheduler: the pause after a failure", () => {
     expect(moments.map((m) => (m.at - t0) / 1000)).toEqual([57, 63])
   })
 
+  // Рядок 18 §5.14 ядра синхронізації: збій першого завантаження повторює
+  // пауза збоїв без дії користувача.
+  it("the first load fails: it is read again after the pause, 6 s then 12 s, and a success makes the view ready", async () => {
+    const h = build()
+    const t0 = Date.now()
+    let down = true
+    const moments = breakServer(h, () => down)
+    const view = h.core.view(taskKeys(1, 2))
+    watch(view)
+    await settle()
+    expect(view.getSnapshot().status).toBe("error")
+    await advance(5_999)
+    expect(moments).toHaveLength(1)
+    await advance(1)
+    expect(moments.map((m) => (m.at - t0) / 1000)).toEqual([0, 6])
+    await advance(11_999)
+    expect(moments).toHaveLength(2)
+    down = false
+    await advance(1)
+    expect(view.getSnapshot().status).toBe("ready")
+    expect(moments).toHaveLength(2)
+  })
+
+  it("the first load fails on a hidden tab: 0 reads until resume(), and the view is read again after it", async () => {
+    const h = build()
+    const moments = breakServer(h, () => true)
+    const view = h.core.view(taskKeys(1, 2))
+    watch(view)
+    await settle()
+    h.core.suspend()
+    await advance(10 * I)
+    expect(moments).toHaveLength(1)
+    expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
+    h.fake.hold = undefined
+    h.core.resume()
+    await advance(I)
+    expect(view.getSnapshot().status).toBe("ready")
+  })
+
   it("refresh() fails at 30 s: 0 reads before 36 s, exactly 1 at 36 s", async () => {
     const h = build()
     const { view } = await loadedTask(h)
@@ -518,7 +557,7 @@ describe("scheduler: close", () => {
 const requestsSince = (h: CoreHarness, base: number) =>
   new Set(h.fake.log.slice(base).map((l) => l.request)).size
 
-describe("scheduler: the seam of the rights block (B5b)", () => {
+describe("scheduler: the seam of the signal receiver", () => {
   /** Три об'єкти з видимими виглядами, прочитаними в момент 0. */
   async function threeObjects(visible = true) {
     const h = build({ objects: THREE, visible })
@@ -551,6 +590,16 @@ describe("scheduler: the seam of the rights block (B5b)", () => {
     expect(readsAt(h) - base).toBeGreaterThanOrEqual(2)
   })
 
+  it("a hidden tab sets no timer for a due the admission table defers there: requestReread (a requirement) and the interval", async () => {
+    const h = await threeObjects()
+    h.core.suspend()
+    await settle()
+    expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
+    h.core.freshness.requestReread([TASK, ORG], { jitterMs: 1_000 })
+    await settle()
+    expect(h.inspect.serviceSizes().schedulerTimers).toBe(0)
+  })
+
   it("requestReread spreads the due time over [0, jitterMs): nothing before it, 1 read at it", async () => {
     const h = await threeObjects()
     vi.spyOn(Math, "random").mockReturnValue(0.5)
@@ -571,6 +620,16 @@ describe("scheduler: the seam of the rights block (B5b)", () => {
     await settle()
     expect(h.inspect.serviceSizes().scheduledObjects).toBe(0)
     expect(readsAt(h)).toBe(base)
+  })
+
+  // Строк — таймер: несумісному об'єкту його не ставить запит умови шлюзу,
+  // а не відмова читання, коли строк настане.
+  it("requestReread of a stale-client object keeps no due time while the jitter runs", async () => {
+    const h = await threeObjects()
+    h.core.staleClient(TASK)
+    await settle()
+    h.core.freshness.requestReread([TASK, ORG], { jitterMs: 60_000 })
+    expect(h.inspect.serviceSizes().scheduledObjects).toBe(1)
   })
 
   it("lastTickAt: the start of the last tick that read; a tick without targets leaves it", async () => {
@@ -615,7 +674,6 @@ describe("scheduler: a synchronous failure of the tick", () => {
     let ticks = 0
     const scheduler = createScheduler({
       now: () => Date.now(),
-      visible: () => true,
       closed: () => false,
       dueAt: () => (ticks < 2 ? Date.now() + 10 : undefined),
       tick() {
@@ -635,6 +693,37 @@ describe("scheduler: a synchronous failure of the tick", () => {
 })
 
 describe("scheduler: the tail of an explicit revalidate", () => {
+  // Хвіст R15 бере причину виклику, що його поставив, і вкладки не
+  // перевіряє: хвіст звірки гідратації (R5, вимога, яку ціль відкладає) на
+  // прихованій вкладці читає, як на `main` (рядок 1 §5.14; рішення
+  // архітекторки 25.11). Оцінка хвоста шлюзом за власною умовою — SK-4.
+  it("the tail of the hydration check over a view in flight reads on a hidden tab (R15)", async () => {
+    const source = build()
+    await loadedTask(source)
+    const snapshot = JSON.parse(JSON.stringify(source.core.dehydrate()))
+    const h = build()
+    h.core.hydrate(snapshot)
+    const view = h.core.view(taskKeys(1, 2))
+    watch(view)
+    await settle()
+    h.fake.hold = () => true
+    view.refresh()
+    await settle()
+    const flying = h.fake.take()
+    h.core.suspend()
+    const reads: string[] = []
+    const stop = h.inspect.watchReads((e) =>
+      reads.push(`${e.site} ${e.reason}`)
+    )
+    h.core.endHydration()
+    await settle()
+    h.fake.hold = undefined
+    flying.answer()
+    await settle()
+    stop()
+    expect(reads).toContain("R15 requirement")
+  })
+
   it("a later call with visibleOnly: false joins the pending tail and is not lost", async () => {
     const h = build({ mode: "manual" })
     const spec = taskKeys(1, 2)

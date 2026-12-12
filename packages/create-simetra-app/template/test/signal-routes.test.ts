@@ -158,7 +158,7 @@ describe.each(ROUTES)("%s route", (_name, handle, make) => {
     expect(await response.text()).not.toContain("hunter2")
   })
 
-  it("asks the runtime afresh on every request (І6)", async () => {
+  it("asks the runtime afresh on every request", async () => {
     await handle(make())
     await handle(make())
     expect(authorizeChannels).toHaveBeenCalledTimes(2)
@@ -170,7 +170,7 @@ describe.each(ROUTES)("%s route", (_name, handle, make) => {
 })
 
 describe("connection token route", () => {
-  it("signs the grant of an empty channel list, not the raw sub (І4)", async () => {
+  it("signs the grant of an empty channel list, not the raw sub", async () => {
     const response = await handleConnection()
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({

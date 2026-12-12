@@ -1,6 +1,6 @@
 # ADR-0101: ядро синхронізації будується раніше за решту блоків даних клієнта
 
-Status: accepted 2026-11-23
+Status: accepted 2026-11-23; порядок після SK-3 замінено [ADR-0153](0153-sync-kernel-stops-after-sk-3.md)
 Decided by: owner
 Spec: [спека ядра синхронізації](../superpowers/specs/2026-11-23-t4-sync-kernel-design.md) §3
 

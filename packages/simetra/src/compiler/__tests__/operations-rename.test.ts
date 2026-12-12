@@ -89,25 +89,6 @@ describe("renameElement", () => {
     expect(resource.physicalName).toBe("income")
   })
 
-  it("renames a resource in balanceControl", async () => {
-    const files = readReferenceDomain()
-    const { after } = await renamed(
-      files,
-      {
-        kind: "AccumulationRegister",
-        name: "PerformerSettlements",
-        element: ["amount"],
-      },
-      "balance"
-    )
-    const register = json(after, SETTLEMENTS)
-    expect(register.balanceControl).toEqual({ resources: ["balance"] })
-    expect((register.resources as Json[])[0]).toMatchObject({
-      name: "balance",
-      physicalName: "amount",
-    })
-  })
-
   it("renames a tabular section attribute inside expressions", async () => {
     const files = readReferenceDomain()
     const { result, after } = await renamed(

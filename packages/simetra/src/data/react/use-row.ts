@@ -35,11 +35,9 @@ export interface UseRowResult {
   /** The confirmed version of the header. */
   readonly version: number | undefined
   /**
-   * The only editability fact for T5 (P4-B spec §6.1): `false` while the
-   * header is not whole — its version differs from the one of a section,
-   * the row carries a stale mark (`row.stale`) or any field is `stale`, a
-   * view `needsRefresh`, the values are `hidden` — or while the object is
-   * marked stale-client (`isStale`).
+   * The only editability fact for T5 (P4-B spec §6.4): the projection
+   * `core.writable(object, id) === "ok"` — the reasons and their order are
+   * documented there. `false` without a live core.
    */
   readonly editable: boolean
   readonly status: ViewSnapshot["status"]
@@ -51,6 +49,11 @@ export interface UseRowResult {
    * staleness of the header is `row.state` and `row.staleFields`.
    */
   readonly isStale: boolean
+  /**
+   * The composition of a view of the card (the header or a requested
+   * section) is not confirmed (see `UseRowsResult.staleComposition`).
+   */
+  readonly staleComposition: boolean
   /** Re-reads the views of the card, as `UseRowsResult.refresh` does. */
   refresh(): void
 }
@@ -105,30 +108,23 @@ export function useRow(input: UseRowInput): UseRowResult {
     const live = row !== undefined && row.state !== "removed" ? row : undefined
     const needsRefresh = snapshots.some((s) => s.needsRefresh)
     const isStale = snapshots.some((s) => s.isStale === true)
+    const staleComposition = snapshots.some((s) => s.staleComposition === true)
     const failed = snapshots.find((s) => s.error !== undefined)
     const closed = snapshots.find((s) => s.reason !== undefined)
     return {
       row,
       tabularSections,
       version: live?.version,
-      editable:
-        live !== undefined &&
-        live.hidden === undefined &&
-        live.stale === undefined &&
-        live.staleFields.length === 0 &&
-        !needsRefresh &&
-        !isStale &&
-        sections.every(
-          (_, i) => snapshots[i + 1]?.section?.ownerVersion === live.version
-        ),
+      editable: source.core?.writable(object, id) === "ok",
       status: combineStatus(snapshots, row !== undefined),
       ...(failed?.error === undefined ? {} : { error: failed.error }),
       ...(closed?.reason === undefined ? {} : { reason: closed.reason }),
       needsRefresh,
       isStale,
+      staleComposition,
       refresh: () => {
         for (const handle of handles) handle.refresh()
       },
     }
-  }, [snapshots, handles])
+  }, [snapshots, handles, source.core])
 }

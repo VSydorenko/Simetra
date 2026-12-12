@@ -37,9 +37,14 @@ export async function copyTemplate(label: string): Promise<string> {
   return dir
 }
 
+/**
+ * Збірка копії. `mode` — режим Vite: `e2e` — той самий режим, що скрипт
+ * `build:e2e` шаблону (умова `simetra-e2e` підшляху `#mail`).
+ */
 export async function viteBuild(
   dir: string,
-  env: Record<string, string> = {}
+  env: Record<string, string> = {},
+  mode: "production" | "e2e" = "production"
 ): Promise<void> {
   const vite = join(
     dirname(
@@ -48,7 +53,8 @@ export async function viteBuild(
     "bin/vite.js"
   )
   try {
-    await exec(process.execPath, [vite, "build"], {
+    const args = mode === "e2e" ? ["build", "--mode", "e2e"] : ["build"]
+    await exec(process.execPath, [vite, ...args], {
       cwd: dir,
       env: { ...process.env, NODE_ENV: "production", ...env },
       maxBuffer: 64 * 1024 * 1024,

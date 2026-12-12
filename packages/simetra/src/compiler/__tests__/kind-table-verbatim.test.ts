@@ -761,7 +761,7 @@ describe("sql.kind-table-verbatim: a view writes a kind table (І2–І5)", () =
       expected: [viewPath("view:public.v", COMMAND)],
     },
     {
-      // Ключ цілі гранту — за правилом ідентичності (#297): відкликання й
+      // Ключ цілі гранту — за правилом ідентичності (спека П2 §3): відкликання й
       // грант на подання `"V"` мають влучити в нього.
       name: "a view named in quotes with the write revoked from PUBLIC and the API roles but granted to the command role",
       sql: `CREATE VIEW public."V" ${OVER};\nREVOKE ALL ON public."V" FROM PUBLIC, ${FROM_API};\nGRANT UPDATE ON public."V" TO ${COMMAND};`,
@@ -975,7 +975,7 @@ describe("sql.kind-table-verbatim: a grant of the write (І6, І19)", () => {
   })
 
   // Пропуск гранту генератора звіряє ключ цілі за правилом ідентичності
-  // (#297): таблиця виду з ім'ям у лапках не дістає другої діагностики.
+  // Спека П2 §3: таблиця виду з ім'ям у лапках не дістає другої діагностики.
   it("a grant on a kind table named in quotes stays sql.generated-grant alone", async () => {
     const domain = policyDomain(promotableTaskNote(), {
       [TASK_FILE]: { physicalName: "Task" },
@@ -1263,7 +1263,7 @@ describe("sql.kind-table-verbatim: a sequence of the platform changes (І20)", (
     expect(await found(sql)).toEqual([])
   })
 
-  // Раунд 3: ім'я послідовності без схеми — помилка за структурою, не за
+  // Ім'я послідовності без схеми — помилка за структурою, не за
   // переліком платформи. Шлях пошуку сесії може вести в `simetra`, а перелік
   // пропускав кожну нову послідовність (identity таблиці стану поза знімком).
   const unqualified = (table: string, statement: string) => ({
@@ -1353,7 +1353,11 @@ describe("the derived ACL leaves an API role only what the generator lists (І22
     )
 
   it.each(providers)("table of a kind, %s", (provider) => {
-    const sql = tableGrants({ schema: "public", name: "t" }, ["user"], provider)
+    const sql = tableGrants(
+      { schema: "public", name: "t" },
+      ["user", "command"],
+      provider
+    )
     const roles = apiOf(provider).map((r) => quoteIdent(r))
     expect(
       revokes(sql, "TABLE public.t", roles).every((s) => s !== undefined)
@@ -1395,7 +1399,7 @@ describe("the derived ACL leaves an API role only what the generator lists (І22
   })
 })
 
-// Раунд виправлення 1: обхідні шляхи судяться fail-closed (спека прав §6.1) —
+// Обхідні шляхи судяться fail-closed (спека прав §6.1) —
 // некваліфікована чи невідома ціль, динамічний отримувач і форма, яку тіло
 // функції не вичерпує.
 describe("sql.kind-table-verbatim: fail-closed routes of the enumerator", () => {
@@ -1538,7 +1542,7 @@ describe("sql.kind-table-verbatim: fail-closed routes of the enumerator", () => 
     }
   )
 
-  // Раунд 2, G1: послідовності платформи — з identity-колонок знімка таблиць
+  // Послідовності платформи — з identity-колонок знімка таблиць
   // `simetra`, а не з другого ручного переліку.
   it("nextval of the rights journal sequence by its unqualified name is judged", async () => {
     expect(
@@ -1591,7 +1595,7 @@ describe("sql.kind-table-verbatim: fail-closed routes of the enumerator", () => 
   })
 
   // Некваліфікована власна послідовність: ім'я без схеми в DDL судиться
-  // fail-closed, хоч би яке воно було (Р8).
+  // fail-closed, хоч би яке воно було (спека прав §5.3).
   it("USAGE on an unqualified sequence of the application → error", async () => {
     expect(
       await rule1(`GRANT USAGE ON SEQUENCE my_seq TO ${API.anonymous};`)
@@ -1611,8 +1615,8 @@ describe("sql.kind-table-verbatim: fail-closed routes of the enumerator", () => 
     ).toEqual([])
   })
 
-  // Раунд 3: грант запису послідовності на ім'я без схеми — помилка обома
-  // синтаксисами, будь-якій ролі, хоч яке це ім'я (Р8: ім'я без схеми в DDL —
+  // Грант запису послідовності на ім'я без схеми — помилка обома
+  // синтаксисами, будь-якій ролі, хоч яке це ім'я (спека прав §5.3: ім'я без схеми в DDL —
   // fail-closed); `SELECT` — не запис.
   it.each(
     ["signal_outbox_id_seq", "rights_journal_seq_seq", "ledger_id_seq"].flatMap(

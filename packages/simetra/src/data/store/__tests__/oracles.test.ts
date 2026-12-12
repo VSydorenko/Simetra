@@ -24,7 +24,7 @@ import {
 } from "./core-support"
 
 /*
- * Самотести оракулів О1 і О4 (план SK-0, §6, рядок 5): оракул, що мовчить на
+ * Самотести оракулів О1 і О4: оракул, що мовчить на
  * порожньому, не оракул. Кожен випадок ламає одне — загублена подія,
  * переставлене походження, порожній журнал подій, запит у спокої — і чекає
  * червоного; зелений контроль стоїть поруч.
@@ -296,11 +296,11 @@ describe("O4: the idle window of a hidden tab", () => {
         request: 1,
       } as ReadEvent)
     ).toMatch(/a read in the idle window: R2/)
-    // M6 з причиною `requirement` (черга R11) — читання вкладки у спокої.
+    // M6 з причиною `requirement` — читання вкладки у спокої.
     expect(
       await window({
         reason: "requirement",
-        requirement: "access-narrowed",
+        requirement: "composition-unconfirmed",
         target,
         site: "M6",
         request: 1,

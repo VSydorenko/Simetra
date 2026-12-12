@@ -41,7 +41,7 @@ export const RIGHTS_KNOWN_PART_BYTES = jsonBytes({
   type: "rights",
   known: "0".repeat(64),
 })
-/** Р11: the reply of a `rights` part confirmed by `known` carries no snapshot. */
+/** P4-B spec §12: the reply of a `rights` part confirmed by `known` carries no snapshot. */
 export const RIGHTS_CONFIRMED_BYTES = 128
 const SLACK = 2048
 /** §12: the `version` part of a reply, 2 KiB + 128 B per catalog object. */

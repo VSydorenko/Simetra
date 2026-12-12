@@ -33,12 +33,12 @@ async function privileges(client: pg.Client) {
 
 /**
  * `EXECUTE` функції політики на профілі Supabase (спека декларацій функцій
- * §5.8, інваріант І3 плану Д5): пресет дає функціям `public` `EXECUTE`
+ * §5.8): пресет дає функціям `public` `EXECUTE`
  * анонімній і сервісній ролям типовими привілеями, тож відкликання —
  * обов'язок платформи. `service_role` обходить RLS, тож без `SELECT` на T
  * прямий виклик віддав би їй ключі таблиці, якої вона не читає.
  */
-describe("EXECUTE of a policy function on Supabase (І3)", () => {
+describe("EXECUTE of a policy function on Supabase", () => {
   const callers = `CREATE POLICY docs_read ON public.docs FOR SELECT TO ${user}, ${service} USING (id IN (SELECT public.f()));\n`
 
   // Без цього рядка відмова нижче могла б бути відмовою будь-якої фікстури:

@@ -5,6 +5,10 @@ name: Publish packages
 # Тригер — push у `main`: публікуються лише версії, яких ще немає в реєстрі,
 # тож merge без підняття версії нічого не публікує. `workflow_dispatch` —
 # ручний повтор після падіння на середині: опубліковане вдруге не публікується.
+# Із `prerelease` ручний запуск публікує `<база>-next.<N>` під dist-tag `next`:
+# trusted publisher прив'язаний до цього файлу, тож окремого воркфлоу немає.
+# Після зеленого CI на `main` пререліз іде сам (`workflow_run`), коли від коміту
+# останнього пререлізу змінились файли пакетів; інакше — пропуск із рядком у лозі.
 #
 # Авторизація — npm Trusted Publishing (OIDC): секрету-токена немає, npm CLI
 # обмінює OIDC-токен GitHub на право публікації і додає provenance. Trusted
@@ -15,7 +19,22 @@ name: Publish packages
 on:
   push:
     branches: [main]
+  # Пререліз `next` після зеленого CI на `main`: пакети змінились — нова
+  # версія, інакше пропуск (`scripts/release/should-prerelease.mts`)
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      prerelease:
+        description: "Пререліз з main: <база>-next.<N> під dist-tag next, без тега й без коміту версії"
+        type: boolean
+        default: false
+      base:
+        description: "База пререлізу X.Y.Z (порожньо — наступна мінорна після версії маніфеста)"
+        type: string
+        default: ""
 
 # Дві публікації одночасно змагалися б за ту саму версію й тег
 concurrency:
@@ -23,56 +42,210 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # `workflow_run` бере ВИЗНАЧЕННЯ воркфлоу з HEAD `main`, а коміт — той, CI
+  # якого щойно завершився. Якщо `main` пішов далі, цей коміт старіший за
+  # визначення (його дерево може не мати скриптів) і за код, який варто
+  # публікувати: пропускаємо, а CI новішого коміту запустить свій прогін.
+  # Перевірка — окремим job до будь-якого checkout, бо рішення не може
+  # залежати від скриптів у дереві старого коміту.
+  gate:
+    name: Check that main did not move
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      current: ${{ steps.fresh.outputs.current }}
+    steps:
+      - name: Compare the checked commit with HEAD of main
+        id: fresh
+        env:
+          EVENT: ${{ github.event_name }}
+          CHECKED: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "workflow_run" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          MAIN="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [ "$MAIN" = "$CHECKED" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease: skip — main moved ($CHECKED is not $MAIN)"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Пакування запускає код залежностей, збірки й тестів, тож живе в job-і без
+  # `id-token` і без реєстрових секретів: компрометація будь-якої залежності тут
+  # не дає OIDC-токена публікації. Пакує один раз, гейт ганяється на цих самих
+  # tarball-ах, а хеші йдуть виходом job-а — артефакт не може поручитися за себе
+  package:
+    name: Pack and test
+    needs: gate
+    # Ті самі умови, що в `publish`: поза `main` і без свіжого CI не пакуємо
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      needs.gate.outputs.current == 'true' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    # Як job `Packaging` у CI: збірка образу стека, старт і гейт пакування
+    timeout-minutes: 30
+    env:
+      # Пререліз: автоматичний (після CI) чи ручний із входом `prerelease`
+      PRERELEASE: ${{ github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.prerelease) }}
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.pack.outputs.publish || 'false' }}
+      version: ${{ steps.pack.outputs.version }}
+      hashes: ${{ steps.pack.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Коміт, який перевірив CI; повна історія — `should-prerelease` рахує
+          # зміни від коміту останнього пререлізу
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          # Токен checkout не лишається в .git/config для коду збірки
+          persist-credentials: false
+      # Версію pnpm бере з поля packageManager у package.json
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+      # Без параметра реєстру setup-node не пише .npmrc із заглушкою токена
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      # Версія пререлізу живе лише в робочому дереві раннера: не комітиться,
+      # і крок «Tag release» job-а `publish` для неї пропускається
+      - name: Decide on the automatic prerelease
+        id: decide
+        if: github.event_name == 'workflow_run'
+        run: node scripts/release/should-prerelease.mts
+      - name: Set prerelease version
+        if: env.PRERELEASE == 'true' && steps.decide.outputs.publish != 'false'
+        env:
+          # Через env, не інтерполяцією в команду: вхід воркфлоу — недовірений рядок
+          BASE: ${{ inputs.base }}
+        run: node scripts/release/prepare-prerelease.mts ${BASE:+--base "$BASE"}
+      - name: Build packages
+        if: steps.decide.outputs.publish != 'false'
+        run: pnpm build:packages
+      # Пакує обидва пакети в PACKED_DIR і пише хеші у вихід; якщо всі версії
+      # вже в реєстрі, `publish=false` і далі нічого не йде
+      - name: Pack
+        id: pack
+        if: steps.decide.outputs.publish != 'false'
+        env:
+          PACKED_DIR: ${{ runner.temp }}/packed
+        run: node scripts/release/publish.mts --pack "$PACKED_DIR"
+      # Сценарій тестового входу в гейті пакування пише в базу: стек postgres
+      # тією самою дією, що в CI. Кеш шарів лише читаємо — його пише CI, а
+      # публікація не має витрачати час на експорт
+      - uses: ./.github/actions/postgres-stack
+        if: steps.pack.outputs.publish == 'true'
+        with:
+          cache-to: ""
+      # Той самий гейт, що в CI, але на tarball-ах, які поїдуть в реєстр
+      - name: Packaging tests
+        if: steps.pack.outputs.publish == 'true'
+        env:
+          SIMETRA_PACKED_DIR: ${{ runner.temp }}/packed
+        run: pnpm test:packaging
+      - name: Upload packed tarballs
+        if: steps.pack.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packed
+          path: ${{ runner.temp }}/packed/*.tgz
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     name: Publish to npmjs
+    needs: [gate, package]
     # Trusted publisher прив'язаний до файлу воркфлоу, а не до гілки: ручний
     # запуск (`workflow_dispatch`) з іншої гілки опублікував би неперевірений код
-    if: github.ref == 'refs/heads/main'
+    # `workflow_run` стартує з гілки за замовчуванням, тож `github.ref` — `main`
+    # і для нього; публікуємо лише після успішного CI на push у `main`
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      needs.gate.outputs.current == 'true' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    env:
+      # Той самий вираз, що в job `package`, а не його вихід: порожній вихід
+      # поставив би тег стабільної версії на пререліз
+      PRERELEASE: ${{ github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.prerelease) }}
+      PUBLISH: ${{ needs.package.outputs.publish }}
     permissions:
       # Push тега після публікації
       contents: write
       # OIDC-токен для Trusted Publishing
       id-token: write
+    # Тут немає pnpm, install, збірки й тестів: єдиний код, що виконується з
+    # правом отримати OIDC-токен, — скрипти репо, npm CLI і tarball-и, хеші
+    # яких звірено з виходом job-а `package`. Кроки без `publish=true` не
+    # виконуються: пререліз без змін пакетів нічого не публікує
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Версію pnpm бере з поля packageManager у package.json
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        if: env.PUBLISH == 'true'
+        with:
+          # Той самий коміт, що пакувався: скрипти й тег беруться з нього
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: env.PUBLISH == 'true'
         with:
           node-version-file: .node-version
-          cache: pnpm
           # Без registry-url setup-node не створює .npmrc і npm не знає реєстру публікації
           registry-url: https://registry.npmjs.org
 
       # Trusted Publishing вимагає npm CLI ≥ 11.5.1; старіший npm падає на
-      # публікації невиразним 404 на PUT, тож перевіряємо до збірки
+      # публікації невиразним 404 на PUT, тож перевіряємо до завантаження
       - name: Check npm version
+        if: env.PUBLISH == 'true'
         run: |
           node -e '
             const [a, b, c] = process.argv[1].split(".").map(Number)
             const ok = a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1)))
             if (!ok) { console.error("::error::npm " + process.argv[1] + " < 11.5.1: Trusted Publishing не працює"); process.exit(1) }
           ' "$(npm --version)"
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Build packages
-        run: pnpm build:packages
-      # Той самий гейт, що в CI: перевіряє рівно те, що поїде в реєстр
-      - name: Packaging tests
-        run: pnpm test:packaging
+      - name: Download packed tarballs
+        if: env.PUBLISH == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packed
+          path: ${{ runner.temp }}/packed
+      # Набір файлів і їхні sha256 мають дорівнювати тим, що порахував `package`
+      - name: Verify tarballs
+        if: env.PUBLISH == 'true'
+        env:
+          PACKED_HASHES: ${{ needs.package.outputs.hashes }}
+          PACKED_DIR: ${{ runner.temp }}/packed
+        run: node scripts/release/verify-packed.mts "$PACKED_DIR"
       - name: Publish
-        run: node scripts/release/publish.mts
+        if: env.PUBLISH == 'true'
+        env:
+          PACKED_DIR: ${{ runner.temp }}/packed
+        run: node scripts/release/publish.mts --from "$PACKED_DIR"
 
       # Тег означає «опубліковано»: крок не запускається, якщо публікація впала.
       # Ідемпотентний — повтор на вже опубліковану версію лише логує наявний тег.
       # Перевіряється remote, бо в щойно зачекаутченому раннері локальних тегів немає.
       - name: Tag release
+        if: env.PUBLISH == 'true' && env.PRERELEASE != 'true'
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
         run: |
           set -euo pipefail
-          VERSION="$(node -p "require('./packages/simetra/package.json').version")"
           TAG="v${VERSION}"
           if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null; then
             echo "Тег ${TAG} уже є в remote — пропускаю."

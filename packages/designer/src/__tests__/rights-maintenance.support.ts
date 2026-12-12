@@ -3,7 +3,11 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import pg from "pg"
 import { expect } from "vitest"
-import { compile, type CompiledModel } from "simetra/compiler"
+import {
+  buildRuntimeCatalog,
+  compile,
+  type CompiledModel,
+} from "simetra/compiler"
 import type { RightsMaintenanceRequest } from "simetra/schema"
 import { databaseResource } from "../io/database"
 import { readMetadataDir } from "../io/metadata-dir"
@@ -16,6 +20,7 @@ import type { ToolResult } from "../tools/types"
 import {
   acceptDebt,
   adminRoles,
+  cappedRoles,
   memberScopedReferences,
   policyDomain,
   profileLayer,
@@ -60,7 +65,12 @@ export async function writeProject(): Promise<string> {
   await symlink(SIMETRA, join(root, "node_modules", "simetra"), "dir")
   const dir = join(root, "metadata")
   const files = await acceptDebt(
-    policyDomain(adminRoles(), memberScopedReferences(), profileLayer())
+    policyDomain(
+      adminRoles(),
+      cappedRoles(),
+      memberScopedReferences(),
+      profileLayer()
+    )
   )
   for (const [path, content] of files) {
     await mkdir(dirname(join(dir, path)), { recursive: true })
@@ -83,7 +93,9 @@ export const heldEnv = () =>
       expect(compiled.diagnostics).toEqual([])
       const model = compiled.model!
       await withModelTarget(model, async (url) => {
-        await asOwner(url, (owner) => seedMarker(owner, model.hash))
+        await asOwner(url, (owner) =>
+          seedMarker(owner, buildRuntimeCatalog(model))
+        )
         await use({ dir, url, migrator: ownerLoginOf(url), model })
       })
     } finally {

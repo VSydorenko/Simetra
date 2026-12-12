@@ -1,3 +1,4 @@
+import { rightsValueSchema, type RightsSnapshot } from "simetra/model"
 import type { Defects } from "./defects"
 import { heldEpoch } from "./epoch"
 import type { Form, ObjectState } from "./forms"
@@ -334,6 +335,23 @@ function parseLower(raw: unknown): WindowLower {
   return bad("a page lower bound")
 }
 
+/**
+ * Частина прав знімка (§6.6): та сама сувора схема, що й відповідь частини
+ * `rights`, і обов'язковий `snapshot` — без нього знімка прав немає.
+ */
+export function parseRightsPart(
+  raw: unknown
+): { rightsVersion: string; snapshot: RightsSnapshot } | undefined {
+  if (raw === undefined) return undefined
+  const parsed = rightsValueSchema.safeParse(raw)
+  if (!parsed.success || parsed.data.snapshot === undefined)
+    return bad("rights")
+  return {
+    rightsVersion: parsed.data.rightsVersion,
+    snapshot: parsed.data.snapshot,
+  }
+}
+
 /** A snapshot checked and resolved; nothing of the core is touched until it exists. */
 export interface ParsedSnapshot {
   readonly rows: readonly (readonly [object: ObjectState, row: RestoredRow])[]
@@ -648,7 +666,7 @@ export function applySnapshot(
   for (const [object, row] of parsed.rows)
     ctx.ops.restore(scope, object, row, at)
   // Сесія бере епоху версій знімка: без неї перечитування після гідратації
-  // не має `known` (правило Р5 — рядок прочитано за поточної епохи) і
+  // не має `known` (умова §6.7 — рядок прочитано за поточної епохи) і
   // повертає повні рядки. Лише коли епоха одна: знімок з рядками різних
   // епох (SSR зробив кілька читань, епоха змінилась між ними) не вгадує, яка
   // поточна, — тоді `known` не буде, а перша відповідь сервера скаже.

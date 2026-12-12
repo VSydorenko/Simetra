@@ -12,6 +12,7 @@ export const pgEnumKind: KindDefinition = {
   keyOrder: keyOrderOf(pgEnumSchema),
   referenceable: false,
   writePattern: "none",
+  conditionalPublicRead: false,
   actions: () => [],
   rightsExtents: [],
   sqlModule: "debt",

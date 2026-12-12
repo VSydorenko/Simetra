@@ -1,6 +1,8 @@
-import { resolve } from "node:path"
+import { stat } from "node:fs/promises"
+import { isAbsolute, relative, resolve } from "node:path"
 import { defineCommand, type ArgsDef } from "citty"
 import type { RunResult } from "../cli/command"
+import { DEFAULT_DIR } from "../io/default-dir"
 import { posixRelative } from "../io/package-path"
 import { UsageError } from "../io/usage-error"
 import { AGENTS, type Agent, DEFAULT_AGENTS } from "../init/mcp-config"
@@ -8,6 +10,16 @@ import { applyInit, InitApplyError, planInit } from "../init/plan"
 import type { InitAction, InitNote, InitPlan } from "../init/types"
 
 export const initArgs = {
+  dir: {
+    type: "positional",
+    description: `Metadata directory (default: ${DEFAULT_DIR}); the package is looked up from it`,
+    required: false,
+  },
+  root: {
+    type: "string",
+    description:
+      "Directory the agent starts in, where the skill links and MCP configs are written (default: the current directory)",
+  },
   agents: {
     type: "string",
     description: `Comma-separated agents to write MCP configs for: ${AGENTS.join(", ")} (default: ${DEFAULT_AGENTS.join(",")})`,
@@ -26,7 +38,15 @@ export const initArgs = {
 // citty додає camelCase-аліас кожному прапорцю з дефісом, а неоголошені
 // прапорці пропускає мовчки — `--agent codex` дав би `{ agent: true }`, і
 // `--check` у CI був би зеленим без перевірки Codex
-const KNOWN_KEYS = new Set(["_", "agents", "dry-run", "dryRun", "check"])
+const KNOWN_KEYS = new Set([
+  "_",
+  "dir",
+  "root",
+  "agents",
+  "dry-run",
+  "dryRun",
+  "check",
+])
 
 // Рядки, яких вимагає спека після `init` (спека designer §4.2, §4.4); у
 // виводі `--check` вони — шум для CI
@@ -62,11 +82,26 @@ export async function runInit(
   cwd: string,
   platform: NodeJS.Platform = process.platform
 ): Promise<RunResult> {
-  const root = resolve(cwd)
-  const rel = (path: string) => posixRelative(root, path)
+  // Шляхи у виводі — від теки запуску: з `--root` корінь агента інший, а
+  // людина читає шляхи відносно того місця, де набрала команду.
+  const rel = (path: string) => posixRelative(resolve(cwd), path)
   try {
-    const { agents, mode } = parseInitArgs(args)
-    const plan = await planInit(root, agents, platform)
+    const { agents, mode, dir, root: rootArg } = parseInitArgs(args)
+    const root = resolve(cwd, rootArg)
+    if (!(await isDirectory(root)))
+      throw new UsageError(`--root ${rootArg} is not a directory`)
+    // Названа тека — перевіряється: описка дала б конфіг на неіснуючу теку.
+    // Типова може ще не існувати: `init` іде й до перших метаданих.
+    if (dir !== undefined && !(await isDirectory(resolve(cwd, dir))))
+      throw new UsageError(`metadata directory ${dir} is not a directory`)
+    const metadataDir = resolve(cwd, dir ?? DEFAULT_DIR)
+    // На Windows теки на різних дисках не мають відносного шляху: тека в
+    // `args` була б абсолютною, а Cursor склеїв би її з `${workspaceFolder}`.
+    if (isAbsolute(relative(root, metadataDir)))
+      throw new UsageError(
+        `metadata directory ${dir ?? DEFAULT_DIR} is on another drive than the root ${rootArg}; keep them on one drive`
+      )
+    const plan = await planInit(root, metadataDir, agents, platform)
     if (plan.refusals.length > 0) return refused(plan, rel)
     const lines = plan.actions.map(renderAction(rel))
     const notes = plan.notes.map(renderNote(rel))
@@ -87,18 +122,30 @@ export async function runInit(
   }
 }
 
+const isDirectory = (path: string): Promise<boolean> =>
+  stat(path).then(
+    (s) => s.isDirectory(),
+    () => false
+  )
+
 function parseInitArgs(args: Record<string, unknown>): {
   agents: readonly Agent[]
   mode: Mode
+  /** `undefined` — теку не названо, береться типова. */
+  dir: string | undefined
+  root: string
 } {
   for (const key of Object.keys(args)) {
     if (!KNOWN_KEYS.has(key)) throw new UsageError(`unknown option --${key}`)
   }
   const positional = Array.isArray(args._) ? args._ : []
-  if (positional.length > 0) {
+  if (positional.length > 1) {
     throw new UsageError(
-      `unexpected argument "${String(positional[0])}": init takes no positional arguments`
+      `unexpected argument "${String(positional[1])}": init takes one metadata directory`
     )
+  }
+  if (args.root !== undefined && typeof args.root !== "string") {
+    throw new UsageError("--root needs a directory")
   }
   const check = args.check === true
   const dryRun = args["dry-run"] === true
@@ -108,6 +155,8 @@ function parseInitArgs(args: Record<string, unknown>): {
   return {
     agents: args.agents === undefined ? DEFAULT_AGENTS : agentList(args.agents),
     mode: check ? "check" : dryRun ? "dry-run" : "init",
+    dir: positional.length === 0 ? undefined : String(positional[0]),
+    root: (args.root as string | undefined) ?? ".",
   }
 }
 

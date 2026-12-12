@@ -36,8 +36,16 @@ const holey = (): unknown[] => {
   return array
 }
 
-const invalid = (path: string) => ({
-  error: { code: "command.invalid", path },
+// Контейнери чернетки — структурні шляхи, решта — реквізити й ТЧ об'єкта.
+const invalid = (
+  path: string,
+  pathKind: "structural" | "attribute" = ["values", "tabularSections"].includes(
+    path
+  )
+    ? "structural"
+    : "attribute"
+) => ({
+  error: { code: "command.invalid", path, pathKind },
 })
 
 describe("encodeItemValue / decodeCoreRow round trip", () => {
@@ -104,7 +112,9 @@ describe("encodeItemValue / decodeCoreRow round trip", () => {
     ["note", null, null, null, null],
   ])("%s: %s", (name, input, item, stored, decoded) => {
     const attribute = attributeOf(name)
-    expect(encodeItemValue(attribute, input, name)).toEqual({ value: item })
+    expect(encodeItemValue(attribute, input, name, "attribute")).toEqual({
+      value: item,
+    })
     expect(decodeCoreRow(sample, { [attribute.column]: stored })).toEqual({
       [name]: decoded,
     })
@@ -112,9 +122,14 @@ describe("encodeItemValue / decodeCoreRow round trip", () => {
 
   it("a polymorphic pair: two columns in, { type, id } out", () => {
     expect(
-      encodeItemValue(SUBJECT, { type: "Catalog.Region", id: OTHER }, "subject")
+      encodeItemValue(
+        SUBJECT,
+        { type: "Catalog.Region", id: OTHER },
+        "subject",
+        "attribute"
+      )
     ).toEqual({ value: { subject_type: "region", subject_col: OTHER } })
-    expect(encodeItemValue(SUBJECT, null, "subject")).toEqual({
+    expect(encodeItemValue(SUBJECT, null, "subject", "attribute")).toEqual({
       value: { subject_type: null, subject_col: null },
     })
     expect(
@@ -124,7 +139,12 @@ describe("encodeItemValue / decodeCoreRow round trip", () => {
       decodeCoreRow(sample, { subject_type: null, subject_col: null })
     ).toEqual({ subject: null })
     expect(
-      encodePair(SUBJECT, { type: "Catalog.Project", id: OTHER }, "subject")
+      encodePair(
+        SUBJECT,
+        { type: "Catalog.Project", id: OTHER },
+        "subject",
+        "attribute"
+      )
     ).toEqual({ value: { label: "project", id: OTHER } })
   })
 
@@ -147,28 +167,30 @@ describe("encodeParam", () => {
     ["blob", "\\xff", "\\xff"],
     ["note", null, null],
   ])("%s: %s", (name, input, text) => {
-    expect(encodeParam(attributeOf(name), input, name)).toEqual({ value: text })
+    expect(encodeParam(attributeOf(name), input, name, "structural")).toEqual({
+      value: text,
+    })
   })
 
   it("rejects Json and arrays in where", () => {
-    expect(encodeParam(attributeOf("payload"), { a: 1 }, "payload")).toEqual(
-      invalid("payload")
-    )
-    expect(encodeParam(attributeOf("tags"), [1], "tags")).toEqual(
-      invalid("tags")
+    expect(
+      encodeParam(attributeOf("payload"), { a: 1 }, "payload", "structural")
+    ).toEqual(invalid("payload", "structural"))
+    expect(encodeParam(attributeOf("tags"), [1], "tags", "structural")).toEqual(
+      invalid("tags", "structural")
     )
   })
 
   it("applies the same value rules", () => {
-    expect(encodeParam(attributeOf("code"), "abcd", "code")).toEqual(
-      invalid("code")
-    )
-    expect(encodeParam(attributeOf("amount"), 1.5, "amount")).toEqual(
-      invalid("amount")
-    )
-    expect(encodeParam(attributeOf("note"), "a\u0000b", "note")).toEqual(
-      invalid("note")
-    )
+    expect(
+      encodeParam(attributeOf("code"), "abcd", "code", "structural")
+    ).toEqual(invalid("code", "structural"))
+    expect(
+      encodeParam(attributeOf("amount"), 1.5, "amount", "structural")
+    ).toEqual(invalid("amount", "structural"))
+    expect(
+      encodeParam(attributeOf("note"), "a\u0000b", "note", "structural")
+    ).toEqual(invalid("note", "structural"))
   })
 })
 
@@ -233,29 +255,39 @@ describe("rejects lossy and invalid values", () => {
     ["code", undefined],
     ["copy_id", OTHER],
   ])("%s: %s", (name, input) => {
-    expect(encodeItemValue(attributeOf(name), input, name)).toEqual(
-      invalid(name)
-    )
+    expect(
+      encodeItemValue(attributeOf(name), input, name, "attribute")
+    ).toEqual(invalid(name))
   })
 
   it("rejects a value that cannot be read", () => {
     const revoked = Proxy.revocable({}, {})
     revoked.revoke()
     expect(
-      encodeItemValue(attributeOf("payload"), revoked.proxy, "payload")
+      encodeItemValue(
+        attributeOf("payload"),
+        revoked.proxy,
+        "payload",
+        "attribute"
+      )
     ).toEqual(invalid("payload"))
   })
 
   it("points into an array element", () => {
-    expect(encodeItemValue(attributeOf("tags"), [1, 2.5], "tags")).toEqual(
-      invalid("tags.1")
-    )
-    // Дірка масиву — `undefined` елемента.
-    expect(encodeItemValue(attributeOf("tags"), holey(), "tags")).toEqual(
-      invalid("tags.1")
-    )
     expect(
-      encodeItemValue(attributeOf("statuses"), ["Open", "Nope"], "statuses")
+      encodeItemValue(attributeOf("tags"), [1, 2.5], "tags", "attribute")
+    ).toEqual(invalid("tags.1"))
+    // Дірка масиву — `undefined` елемента.
+    expect(
+      encodeItemValue(attributeOf("tags"), holey(), "tags", "attribute")
+    ).toEqual(invalid("tags.1"))
+    expect(
+      encodeItemValue(
+        attributeOf("statuses"),
+        ["Open", "Nope"],
+        "statuses",
+        "attribute"
+      )
     ).toEqual(invalid("statuses.1"))
   })
 
@@ -267,7 +299,7 @@ describe("rejects lossy and invalid values", () => {
     [{ type: "Catalog.Project" }],
     [OTHER],
   ])("a pair %j", (input) => {
-    expect(encodeItemValue(SUBJECT, input, "subject")).toEqual(
+    expect(encodeItemValue(SUBJECT, input, "subject", "attribute")).toEqual(
       invalid("subject")
     )
   })
@@ -340,7 +372,12 @@ describe("encodeItem", () => {
       })),
     }
     expect(encodeItem(object, create(), draft)).toEqual({
-      error: { code: "command.invalid", path, reason: "too-large" },
+      error: {
+        code: "command.invalid",
+        path,
+        pathKind: "attribute",
+        reason: "too-large",
+      },
     })
   })
 

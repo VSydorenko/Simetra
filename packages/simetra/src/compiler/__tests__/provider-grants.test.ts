@@ -12,9 +12,11 @@ import {
   sequenceRevokes,
 } from "../sql/execute-grants"
 import { tableGrants } from "../access-units"
+import { CURRENT_PIN_FUNCTION } from "../platform/names"
 import { platformSchemaGrants } from "../platform/units"
 import { readReferenceDomain } from "./fixtures/reference-domain"
 import supabaseGrants from "./fixtures/reference-supabase-grants.json"
+import { isRichTextEmptinessUnit } from "./helpers"
 
 /** Референсний домен, перекомпільований під профіль `provider`. */
 async function compileReference(provider: DatabaseProvider) {
@@ -47,7 +49,7 @@ describe("grant generators on a profile without the service role", () => {
       () =>
         tableGrants(
           { schema: "app", name: "t" },
-          ["user", "anonymous", "service"],
+          ["user", "anonymous", "service", "command"],
           "postgres",
           { insert: ["a"], update: ["b"], delete: true }
         ),
@@ -137,10 +139,13 @@ describe("supabase grants are unchanged", () => {
   // лише оператори GRANT/REVOKE, не весь SQL.
   // Гранти outbox сигналів і оракула сигналу з'явилися пізніше за базу; їх
   // точний перелік звіряють signal-outbox.test.ts і signal-units.test.ts;
-  // гранти знімка прав — rights-client-snapshot.test.ts; тригерів сигналу
-  // прав — rights-signal-triggers.test.ts.
+  // гранти знімка прав — rights-client-snapshot.test.ts; функцій незмінності проведеного — posting-units.test.ts; тригерів сигналу
+  // прав — rights-signal-triggers.test.ts; функції порожності `RichText` —
+  // platform-layer.test.ts; функцій нумерації — numbering-units.test.ts;
+  // читача закріплення скоупу (Р-F1-2) — platform-layer.test.ts.
   it("reference domain: the GRANT/REVOKE statements equal the baseline", async () => {
     const { units } = await compileReference("supabase")
+    const pin = `:${CURRENT_PIN_FUNCTION.schema}.${CURRENT_PIN_FUNCTION.name}(`
     const grants = units
       .filter(
         (u) =>
@@ -148,7 +153,11 @@ describe("supabase grants are unchanged", () => {
           u.generator !== "storage" &&
           u.generator !== "signal" &&
           u.generator !== "rightsClientSnapshot" &&
-          u.generator !== "rightsSignal"
+          u.generator !== "rightsSignal" &&
+          u.generator !== "numbering" &&
+          u.generator !== "posting" &&
+          !isRichTextEmptinessUnit(u) &&
+          !u.identity.includes(pin)
       )
       .map((u) => u.sql.trim())
       .filter(isGrant)

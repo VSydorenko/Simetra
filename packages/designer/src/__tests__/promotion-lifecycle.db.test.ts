@@ -183,7 +183,7 @@ function beforeEntries(
     [GROUP_FILE]: catalog("Group", {
       id: GROUP_ID,
       physicalName: "groups",
-      codeLength: 0,
+      numbering: false,
     }),
     [ITEM_FILE]: item(o.onDelete),
     ...(o.read === true ? { [ITEM_SQL]: READ_MODULE } : {}),
@@ -206,7 +206,7 @@ interface MappingOptions {
 function mapping(o: MappingOptions = {}): PromoteInput {
   return promoteInput.parse({
     target: { name: "Item" },
-    into: { kind: "Catalog", name: "Item", data: { codeLength: 0 } },
+    into: { kind: "Catalog", name: "Item", data: { numbering: false } },
     columns: {
       id: { to: "standard", name: "ref" },
       title: { to: "standard", name: "description" },

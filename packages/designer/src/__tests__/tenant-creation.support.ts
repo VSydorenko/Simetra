@@ -39,6 +39,7 @@ import {
   tenantOperator,
   tenantSelfService,
   testProvider,
+  type Layer,
 } from "../../../simetra/test/support"
 import {
   commandRefusal as refusal,
@@ -53,6 +54,8 @@ import {
   withRuntimeLogin,
   sessionOf,
 } from "./support/db"
+import { expectClean } from "../../../simetra/src/compiler/__tests__/helpers"
+import type { RuleCode } from "../../../simetra/src/compiler/diagnostics"
 
 /**
  * Спільна підготовка тестів створення тенанта через `runtime.run`: моделі,
@@ -71,6 +74,17 @@ export const ASSIGNMENTS: MetadataRef = {
 }
 export const ORGANIZATION_KEY = "Catalog.Organization"
 export const MEMBER_KEY = "Catalog.OrgMember"
+/**
+ * Корінь без автонумерації: ці моделі судять права й замки, а не нумерацію.
+ * Автонумерований корінь тримає рядок лічильника до `COMMIT`, тож паралельні
+ * створення стають у чергу (Нумерація §5.6).
+ */
+const plainRoot: Layer = {
+  "catalogs/Organization/Organization.meta.json": {
+    numbering: { autonumber: false },
+  },
+}
+
 export const REQUEST_ROLE = readRoleOf(testProvider())!
 
 export interface Env {
@@ -101,14 +115,17 @@ type Login = Pick<Env, "login" | "direct" | "pooled">
  * рантайму: план наступної цілі відмовляє `plan.platform-role-shape`, доки
  * роль команд має чужого члена, тож роль входу — окремий ресурс (`heldLogin`).
  */
-const heldTarget = (
-  files: () => Map<string, string>,
-  seed: (owner: pg.Client) => Promise<Record<string, string>>
+export const heldTarget = (
+  files: () => Map<string, string> | Promise<Map<string, string>>,
+  seed: (owner: pg.Client) => Promise<Record<string, string>>,
+  // Діагностики, які модель фікстури лишає свідомо (напр. вид скоупу без
+  // читача): решта діагностик, як і раніше, — помилка тесту
+  allow: readonly RuleCode[] = []
 ) =>
   heldResource<Target>(async (use) => {
-    const metadata = files()
+    const metadata = await files()
     const result = await compile(metadata)
-    expect(result.diagnostics).toEqual([])
+    expectClean(result, { allow })
     const model = result.model!
     const dir = join(await mkdtemp(join(tmpdir(), "simetra-tenant-")), "md")
     for (const [path, content] of metadata) {
@@ -120,7 +137,7 @@ const heldTarget = (
         const owner = new pg.Client({ connectionString: url })
         await owner.connect()
         try {
-          await seedMarker(owner, model.hash)
+          await seedMarker(owner, buildRuntimeCatalog(model))
           const users = await seed(owner)
           await use({
             dir,
@@ -143,7 +160,11 @@ const heldTarget = (
  * Роль входу форми `simetra_runtime` на ціль `url` — напряму, а з
  * `viaPooler` і через пулер: стек без пулера його не має.
  */
-const heldLogin = (url: () => string, label: string, viaPooler: boolean) =>
+export const heldLogin = (
+  url: () => string,
+  label: string,
+  viaPooler: boolean
+) =>
   heldResource<Login>((use) =>
     withRuntimeLogin(
       url(),
@@ -298,13 +319,18 @@ export interface Targets {
   a: () => Env
   b: () => Env
   c: () => Env
+  /** Модель з автонумерованим коренем; є лише за `withNumberedRoot`. */
+  d?: () => Env
 }
 
 /**
  * Цілі моделей А, Б і В на час блоку, що кличе це: хуки відкривають їх до
  * кейсів і закривають після. З `viaPooler` кожна ціль має й пул через пулер.
  */
-export function heldTargets(viaPooler: boolean): Targets {
+export function heldTargets(
+  viaPooler: boolean,
+  withNumberedRoot = false
+): Targets {
   // Модель А: «кожен користувач» створює `Organization` з `creatorMember`
   // (обов'язковий `title`), `TenantOwner` з `fullAccess` — творець;
   // `TenantOperator` створює `Branch` без творця.
@@ -312,6 +338,7 @@ export function heldTargets(viaPooler: boolean): Targets {
     () =>
       policyDomain(
         tenantSelfService({ requiredMember: true }),
+        plainRoot,
         tenantOperator(),
         profileLayer()
       ),
@@ -323,6 +350,7 @@ export function heldTargets(viaPooler: boolean): Targets {
     () =>
       policyDomain(
         tenantSelfService({ fullAccess: false, founder: false }),
+        plainRoot,
         tenantOperator(),
         profileLayer()
       ),
@@ -334,28 +362,42 @@ export function heldTargets(viaPooler: boolean): Targets {
     () =>
       policyDomain(
         tenantSelfService({ fullAccess: false, memberRead: false }),
+        plainRoot,
         profileLayer()
       ),
     async () => ({})
   )
+  // Модель Г: корінь зі стандартною автонумерацією; лише для кейсу черги на
+  // лічильнику
+  const targetD = withNumberedRoot
+    ? heldTarget(
+        () => policyDomain(tenantSelfService(), profileLayer()),
+        async () => ({})
+      )
+    : undefined
   let ta: Target
   let tb: Target
   let tc: Target
   const loginA = heldLogin(() => ta.url, "tenant_a", viaPooler)
   const loginB = heldLogin(() => tb.url, "tenant_b", viaPooler)
   const loginC = heldLogin(() => tc.url, "tenant_c", viaPooler)
+  let td: Target | undefined
+  const loginD = heldLogin(() => td!.url, "tenant_d", viaPooler)
   let a: Env
   let b: Env
   let c: Env
+  let d: Env | undefined
 
   // Спершу всі цілі (план кожної — без ролей входу), потім ролі входу
   beforeAll(async () => {
     ta = await targetA.open()
     tb = await targetB.open()
     tc = await targetC.open()
+    td = await targetD?.open()
     a = { ...ta, ...(await loginA.open()) }
     b = { ...tb, ...(await loginB.open()) }
     c = { ...tc, ...(await loginC.open()) }
+    if (td !== undefined) d = { ...td, ...(await loginD.open()) }
   }, 360_000)
   // Кожен ресурс закривається, навіть коли інший впав: послідовне закриття
   // лишило б решту відкритими до сторожа стека. Ролі входу — раніше за цілі:
@@ -365,11 +407,13 @@ export function heldTargets(viaPooler: boolean): Targets {
       loginA.close(),
       loginB.close(),
       loginC.close(),
+      ...(td === undefined ? [] : [loginD.close()]),
     ])
     const targets = await Promise.allSettled([
       targetA.close(),
       targetB.close(),
       targetC.close(),
+      ...(targetD === undefined ? [] : [targetD.close()]),
     ])
     const failed = [...logins, ...targets].flatMap((r) =>
       r.status === "rejected" ? [r.reason as unknown] : []
@@ -378,7 +422,7 @@ export function heldTargets(viaPooler: boolean): Targets {
       throw new AggregateError(failed, "a tenant target did not close")
   }, 60_000)
 
-  return { a: () => a, b: () => b, c: () => c }
+  return { a: () => a, b: () => b, c: () => c, d: () => d! }
 }
 
 /**
@@ -476,7 +520,7 @@ export function throughCases(target: Targets, port: Port): void {
       "an id in the input",
       { ...createOrganization({ title: "x" }), id: randomUUID() },
       // Ключ запису в шляху — `keyName` об'єкта, не структурне `id` (П4).
-      { path: "ref" },
+      { path: "ref", pathKind: "attribute" },
     ],
     [
       "tabularSections",
@@ -484,13 +528,13 @@ export function throughCases(target: Targets, port: Port): void {
         ...createOrganization({ title: "x" }),
         tabularSections: { lines: [] },
       },
-      { path: "tabularSections" },
+      { path: "tabularSections", pathKind: "structural" },
     ],
     [
       // `23502` таблиці членства в фазі кореня — реквізит `creatorMember`
       "creatorMember without the required attribute",
       createOrganization({}),
-      { path: "creatorMember.title" },
+      { path: "creatorMember.title", pathKind: "creatorMember" },
     ],
   ])("%s is command.invalid and writes nothing", async (_, op, error) => {
     const creator = await user(a)
@@ -517,7 +561,7 @@ export function throughCases(target: Targets, port: Port): void {
       createOrganization({ title: "x" }),
       createOrganization({ title: "y" }),
     ])
-    const ids = created.rows.map((r) => r[key] as string)
+    const ids = created.rows.map((r) => r![key] as string)
     expect(new Set(ids).size).toBe(2)
     expect(await fullAccessScopes(a, creator)).toEqual([...ids].sort())
   })
@@ -740,5 +784,52 @@ export function parallelCases(target: Targets, port: Port): void {
     }
     const x = (await firstRun).rows[0]![key] as string
     expect(await fullAccessScopes(a, first)).toEqual([x])
+  })
+}
+
+/**
+ * Автонумерований корінь: другий творець чекає на рядок лічильника першого,
+ * поки той не закомітиться, і бере наступний номер. Це не `command.busy` — він
+ * лише коли транзакція довша за `lock_timeout` (Нумерація §5.6). Окрема ціль:
+ * інші моделі файлу знімають автонумерацію кореня.
+ */
+export function numberedRootCases(target: Targets, port: Port): void {
+  let env: Env
+  beforeAll(() => {
+    env = target.d!()
+  })
+
+  it("two parallel creations of an autonumbered root queue on the counter and get different numbers", async () => {
+    const [first, second] = [await user(env), await user(env)]
+    let entered!: () => void
+    const inHook = new Promise<void>((resolve) => (entered = resolve))
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const holding = defineObjectModule({
+      onWrite: async () => {
+        entered()
+        await gate
+      },
+    })
+    const blocked = await runtime(env, fromPgPool(port(env)), {
+      objectModules: { [ORGANIZATION_KEY]: holding as ObjectModule<object> },
+    })
+    const free = await runtime(env, fromPgPool(port(env)))
+    const key = objectOf(env, ORGANIZATION).keyName
+    const firstRun = blocked.run(sessionOf(first), createOrganization())
+    await inHook
+    const secondRun = free.run(sessionOf(second), createOrganization())
+    // Коротка транзакція першого: друга чекає значно менше за `lock_timeout`
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    release()
+    const ids = [
+      (await firstRun).rows[0]![key] as string,
+      (await secondRun).rows[0]![key] as string,
+    ]
+    const { rows } = await env.owner.query<{ code: string }>(
+      "SELECT code FROM public.organization WHERE id = ANY($1::uuid[]) ORDER BY code",
+      [ids]
+    )
+    expect(rows.map((r) => r.code)).toEqual(["000000001", "000000002"])
   })
 }

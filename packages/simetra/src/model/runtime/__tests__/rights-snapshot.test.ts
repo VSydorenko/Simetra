@@ -11,6 +11,7 @@ const EMPTY = {
   scopeSets: [],
   rights: [],
   members: [],
+  heldContainers: [],
   dimensionValues: [],
 }
 const values = (n: number) =>
@@ -79,6 +80,47 @@ describe("rightsSnapshotSchema", () => {
       {
         ...EMPTY,
         members: [{ scopeKind: ID, scope: ID, member: ID, role: "x" }],
+      },
+    ],
+    [
+      "a held container, scoped and unscoped",
+      true,
+      {
+        ...EMPTY,
+        userId: ID,
+        heldContainers: [
+          { object: "project", container: ID, scope: ID },
+          { object: "project", container: ID, scope: null },
+        ],
+      },
+    ],
+    [
+      "a held container that is not a UUID",
+      false,
+      {
+        ...EMPTY,
+        heldContainers: [{ object: "project", container: "x", scope: null }],
+      },
+    ],
+    [
+      "a held container with an extra field",
+      false,
+      {
+        ...EMPTY,
+        heldContainers: [
+          { object: "project", container: ID, scope: ID, level: ID },
+        ],
+      },
+    ],
+    [
+      "a snapshot without heldContainers",
+      false,
+      {
+        userId: null,
+        scopeSets: [],
+        rights: [],
+        members: [],
+        dimensionValues: [],
       },
     ],
     ["dimension values", true, withDimension({ values: values(2) })],

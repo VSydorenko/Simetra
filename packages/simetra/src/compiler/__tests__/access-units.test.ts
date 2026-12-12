@@ -27,8 +27,14 @@ import {
   COMMAND_ACTION,
   renderCondition,
   rightsPredicates,
+  type RightsCondition,
   type RightsPredicate,
 } from "../rights/predicates"
+import {
+  opensEveryRow,
+  publicReadConditions,
+  renderConditions,
+} from "../rights/public-read"
 import { sha256HexSync } from "../sha256"
 import { loadSqlParser } from "../sql/parse"
 import type { SqlUnit } from "../sql/units"
@@ -45,7 +51,9 @@ import {
   GLOBAL_ROLES_FILE,
   GRANT_FILE,
   HOURS_TABLES,
+  LANGUAGES_TABLE,
   ORG_KIND_ID,
+  PROJECT_CATALOG_FILE,
   PROJECT_FILE,
   RATE_TABLE,
   REGION_DIMENSION_ID,
@@ -60,6 +68,7 @@ import {
   grant,
   grantTable,
   grantsSource,
+  languagesLayer,
   membersSource,
   objects,
   policyDomain,
@@ -82,11 +91,13 @@ import {
   catalog,
   customTable,
   document,
+  languagesCatalog,
   metaFiles,
   organization,
   project,
   salesDocument,
   scopedProject,
+  uuid,
 } from "./helpers"
 
 async function compiled(entries: Record<string, unknown>) {
@@ -140,7 +151,9 @@ describe("accessContracts", () => {
         scopeKindId: org.id,
         carrier: "org_id",
         setFunction: model.scopeKinds[0]!.setFunction,
-        verbatim: false,
+        // Дослівна функція множини виду — межа завжди через обгортку
+        // `simetra.rights_scope_set` (Р-F1-3), і без знімка актора.
+        verbatim: true,
       })
       expect(record.publicRead).toEqual([])
     }
@@ -336,6 +349,93 @@ function policiesOf(model: CompiledModel, table: string): Map<string, string> {
 const ORG_BOUNDARY = "org_id = ANY (ARRAY(SELECT public.org_member_scopes()))"
 const BOUNDED = "TO authenticated, simetra_command"
 
+/** Колонки умови публікації шапки (`AccessContract.published`, Р-D1-2). */
+const PUBLISHED = { column: "published", mark: "deletion_mark" }
+/**
+ * Колонки ТЧ — свідомо інші імена, ніж у шапки: рендер, що взяв би колонку
+ * шапки замість своєї таблиці, тут червоний.
+ */
+const SECTION_PUBLISHED = {
+  column: "head_published",
+  mark: "head_deletion_mark",
+}
+const PUBLISHED_ROW = "published AND NOT deletion_mark"
+const VALID_USER = "(SELECT simetra.current_user_id()) IS NOT NULL"
+const ROW_LITERALS: RightsCondition[] = [
+  { kind: "rowLiteral", field: "published", value: true },
+  { kind: "rowLiteral", field: "deletionMark", value: false },
+]
+
+describe("publicReadConditions (Р-D1-3)", () => {
+  it("gives the same logical row literals for a header and its section; only the render differs", () => {
+    const header = contract({
+      publicRead: ["anonymous", "user"],
+      published: PUBLISHED,
+    })
+    const section = contract({
+      table: { schema: "public", name: "item_lines" },
+      publicRead: ["anonymous", "user"],
+      published: SECTION_PUBLISHED,
+    })
+    expect(publicReadConditions(header, true)).toEqual(ROW_LITERALS)
+    expect(publicReadConditions(section, true)).toEqual(
+      publicReadConditions(header, true)
+    )
+    expect(
+      renderConditions(publicReadConditions(header, true), header.published)
+    ).toBe(PUBLISHED_ROW)
+    expect(
+      renderConditions(
+        publicReadConditions(section, true),
+        section.published,
+        "r"
+      )
+    ).toBe("r.head_published AND NOT r.head_deletion_mark")
+  })
+
+  it("authenticated with a session user adds validUser; the string form keeps its condition", () => {
+    const user = (published?: typeof PUBLISHED) =>
+      contract({ publicRead: ["user"], ...(published ? { published } : {}) })
+    expect(publicReadConditions(user(PUBLISHED), true)).toEqual([
+      ...ROW_LITERALS,
+      { kind: "validUser" },
+    ])
+    // Без функції користувача дійсність судити нічим, як і в рядковій формі.
+    expect(publicReadConditions(user(PUBLISHED), false)).toEqual(ROW_LITERALS)
+    expect(publicReadConditions(user(), true)).toEqual([{ kind: "validUser" }])
+    expect(
+      publicReadConditions(
+        contract({ publicRead: ["anonymous", "user"] }),
+        true
+      )
+    ).toEqual([])
+    expect(renderConditions([], undefined)).toBe("true")
+    expect(renderConditions([{ kind: "validUser" }], undefined)).toBe(
+      VALID_USER
+    )
+  })
+
+  it("never opens a closed table and never renders a row literal without columns", () => {
+    // Порожній масив — `true`: таблиця без `publicRead` відкрилась би кожному.
+    expect(() =>
+      publicReadConditions(contract({ published: PUBLISHED }), true)
+    ).toThrow(/internal/)
+    expect(() => renderConditions(ROW_LITERALS, undefined)).toThrow(/internal/)
+  })
+
+  it.each<[string, AccessContract, boolean]>([
+    ["the string form", contract({ publicRead: ["user"] }), true],
+    [
+      "the conditional form",
+      contract({ publicRead: ["user"], published: PUBLISHED }),
+      false,
+    ],
+    ["no publicRead", contract(), false],
+  ])("opensEveryRow: %s", (_, access, expected) => {
+    expect(opensEveryRow(access)).toBe(expected)
+  })
+})
+
 describe("readBoundaries", () => {
   it.each<[string, AccessContract, boolean, string[]]>([
     [
@@ -350,6 +450,16 @@ describe("readBoundaries", () => {
       true,
       [],
     ],
+    [
+      "a scoped table with conditional publicRead",
+      contract({
+        scope: ORG_SCOPE,
+        publicRead: ["user"],
+        published: PUBLISHED,
+      }),
+      true,
+      ["tenant"],
+    ],
     ["an unscoped table", contract(), true, []],
     ["Users with visible users", contract({ users: true }), true, ["users"]],
     ["Users without visible users", contract({ users: true }), false, []],
@@ -360,7 +470,7 @@ describe("readBoundaries", () => {
 
 describe("buildAccessUnits", () => {
   it("user readers: revoke from PUBLIC and every API role, select to authenticated and the command role", () => {
-    expect(tableGrants(ITEM, ["user"], "supabase").sort()).toEqual(
+    expect(tableGrants(ITEM, ["user", "command"], "supabase").sort()).toEqual(
       [
         "REVOKE ALL ON TABLE public.item FROM PUBLIC;",
         "REVOKE ALL ON TABLE public.item FROM anon;",
@@ -375,7 +485,11 @@ describe("buildAccessUnits", () => {
   it("anonymous readers keep the revoke from anon before the grant", () => {
     // ADP схеми `public` дають `anon` усе, зокрема TRUNCATE: грант SELECT
     // сам по собі решти не відкликав би.
-    const grants = tableGrants(ITEM, ["user", "anonymous"], "supabase")
+    const grants = tableGrants(
+      ITEM,
+      ["user", "anonymous", "command"],
+      "supabase"
+    )
     expect(grants).toContain("REVOKE ALL ON TABLE public.item FROM anon;")
     expect(grants).toContain("GRANT SELECT ON TABLE public.item TO anon;")
     expect(grants).toContain(
@@ -461,7 +575,7 @@ describe("buildAccessUnits", () => {
     expect(result.filter((u) => u.class === "policy")).toEqual([])
     expect(result.every((u) => u.class === "grant")).toBe(true)
     expect(result.map((u) => u.sql).sort()).toEqual(
-      tableGrants(ITEM, ["user"], "supabase").sort()
+      tableGrants(ITEM, ["user", "command"], "supabase").sort()
     )
   })
 
@@ -589,6 +703,130 @@ describe("buildAccessUnits", () => {
       "read_in_контейнер_own",
     ]) {
       expect(sha256HexSync(text)).toBe(await sha256Hex(text))
+    }
+  })
+})
+
+describe("conditional publicRead policies (Р-D1-4)", () => {
+  it("public_read takes the builder, scope_read lets a published row past the tenant boundary, the write boundaries stay", async () => {
+    expect(
+      policySql(
+        await units([
+          contract({
+            scope: ORG_SCOPE,
+            publicRead: ["anonymous", "user"],
+            published: PUBLISHED,
+          }),
+        ])
+      )
+    ).toEqual([
+      `CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO anon, authenticated, simetra_command USING (${PUBLISHED_ROW});`,
+      `CREATE POLICY item_scope_delete ON public.item AS RESTRICTIVE FOR DELETE ${BOUNDED} USING (${ORG_BOUNDARY});`,
+      `CREATE POLICY item_scope_insert ON public.item AS RESTRICTIVE FOR INSERT ${BOUNDED} WITH CHECK (${ORG_BOUNDARY});`,
+      `CREATE POLICY item_scope_read ON public.item AS RESTRICTIVE FOR SELECT ${BOUNDED} USING ((${PUBLISHED_ROW}) OR (${ORG_BOUNDARY}));`,
+      `CREATE POLICY item_scope_update ON public.item AS RESTRICTIVE FOR UPDATE ${BOUNDED} USING (${ORG_BOUNDARY}) WITH CHECK (${ORG_BOUNDARY});`,
+    ])
+  })
+
+  it("the left disjunct of scope_read is the render of the builder's row literals, nothing narrower (Р-D1-16)", async () => {
+    // Для користувача, чий `<t>_read_*` істинний на чужому тенанті, лівий
+    // диз'юнкт — єдине, що відрізняє опублікований рядок від чернетки; DB-
+    // свідка немає (складений зовнішній ключ тримає контейнер у тенанті
+    // рядка), тож межу тримає цей тест.
+    const published = contract({
+      scope: ORG_SCOPE,
+      publicRead: ["user"],
+      published: PUBLISHED,
+    })
+    const left = renderConditions(
+      publicReadConditions(published, true).filter(
+        (c) => c.kind === "rowLiteral"
+      ),
+      published.published
+    )
+    expect(left).toContain("deletion_mark")
+    expect(policySql(await units([published]))).toContain(
+      `CREATE POLICY item_scope_read ON public.item AS RESTRICTIVE FOR SELECT ${BOUNDED} USING ((${left}) OR (${ORG_BOUNDARY}));`
+    )
+  })
+
+  it("authenticated: the session user condition is in public_read only, the left disjunct is the row literals", async () => {
+    const source = (await compile(adoptedSourcesDomain())).model!.contracts
+      .membershipSources[0]!
+    const sql = policySql(
+      await units(
+        [
+          contract({
+            scope: ORG_SCOPE,
+            publicRead: ["user"],
+            published: PUBLISHED,
+          }),
+        ],
+        { ...NO_RIGHTS, membershipSources: [source] }
+      )
+    )
+    expect(sql).toContain(
+      `CREATE POLICY item_public_read ON public.item AS PERMISSIVE FOR SELECT TO authenticated, simetra_command USING (${PUBLISHED_ROW} AND ${VALID_USER});`
+    )
+    expect(sql).toContain(
+      `CREATE POLICY item_scope_read ON public.item AS RESTRICTIVE FOR SELECT ${BOUNDED} USING ((${PUBLISHED_ROW}) OR (${ORG_BOUNDARY}));`
+    )
+  })
+
+  it("the rights read policies come back, and a section renders its own columns", async () => {
+    // Р-D1-4: `<t>_read_*` повертаються незмінними — чернетку читають за
+    // правами; ТЧ — той самий будівник над своїми колонками-копіями.
+    const domain = (await compile(policyDomain())).model!
+    const conditional = domain.contracts.access.map((a) =>
+      a.table.name === "task"
+        ? { ...a, publicRead: ["user" as const], published: PUBLISHED }
+        : a.table.name === CHECKLIST_TABLE
+          ? {
+              ...a,
+              publicRead: ["user" as const],
+              published: SECTION_PUBLISHED,
+            }
+          : a
+    )
+    const rebuilt = buildAccessUnits(
+      conditional,
+      domain.contracts,
+      domain.physical,
+      domain.project.database.provider,
+      domain.project.name,
+      await loadSqlParser()
+    )
+    const policiesIn = (units: readonly SqlUnit[], table: string) =>
+      policiesOf({ ...domain, sqlUnits: [...units] }, table)
+    for (const [table, published] of [
+      ["task", PUBLISHED_ROW],
+      [CHECKLIST_TABLE, "head_published AND NOT head_deletion_mark"],
+    ] as const) {
+      const before = policiesOf(domain, table)
+      const after = policiesIn(rebuilt, table)
+      const reads = (policies: Map<string, string>) =>
+        [...policies].filter(([name]) => name.startsWith(`${table}_read_`))
+      expect(reads(before).length).toBeGreaterThan(0)
+      expect(reads(after)).toEqual(reads(before))
+      const access = conditional.find((a) => a.table.name === table)!
+      const boundary = tenantBoundary(access.scope!)
+      expect(after.get(`${table}_scope_read`)).toBe(
+        before
+          .get(`${table}_scope_read`)!
+          .replace(
+            `USING (${boundary})`,
+            `USING ((${published}) OR (${boundary}))`
+          )
+      )
+      expect(after.get(`${table}_public_read`)).toContain(
+        `USING (${published} AND ${VALID_USER});`
+      )
+      // Межі запису й політики запису — ті самі.
+      for (const [name, sql] of before) {
+        if (name.startsWith(`${table}_read_`) || name === `${table}_scope_read`)
+          continue
+        expect(after.get(name), name).toBe(sql)
+      }
     }
   })
 })
@@ -792,6 +1030,54 @@ describe("rights read and users visibility policies", () => {
     )
   })
 
+  // Спека прав контейнера §1: неявне читання — лише основна таблиця
+  // контейнера, скоупленого чи ні; ТЧ контейнера й не-контейнери його не мають.
+  it("only the main table of a rights container reads as container", async () => {
+    const held = (label: string) =>
+      `id = ANY (ARRAY(SELECT (simetra.rights_container_held('${label}')).container))`
+    const result = await compile(
+      policyDomain({
+        [PROJECT_CATALOG_FILE]: {
+          tabularSections: [
+            {
+              id: uuid(6981),
+              name: "milestones",
+              physicalName: "project_milestones",
+              attributes: [
+                {
+                  id: uuid(6982),
+                  name: "title",
+                  physicalName: "title",
+                  type: "String",
+                  length: 200,
+                },
+              ],
+            },
+          ],
+        },
+      })
+    )
+    expectClean(result)
+    const asContainer = (model: CompiledModel) =>
+      model.sqlUnits
+        .filter((u) => u.class === "policy" && u.name.endsWith("as_container"))
+        .map((u) => u.sql)
+    expect(asContainer(result.model!)).toEqual([
+      `CREATE POLICY project_read_as_container ON public.project AS PERMISSIVE FOR SELECT ${BOUNDED} USING (${held("project")});`,
+    ])
+    // Контроль: ТЧ контейнера є й має політики читання прав.
+    expect(
+      [...policiesOf(result.model!, "project_milestones").keys()].some((n) =>
+        n.includes("_read_")
+      )
+    ).toBe(true)
+    const single = await compile(singleTenantRights())
+    expectClean(single, { allow: ["rights.scope-kind-unread"] })
+    expect(asContainer(single.model!)).toEqual([
+      `CREATE POLICY project_read_as_container ON public.project AS PERMISSIVE FOR SELECT ${BOUNDED} USING (${held("project")});`,
+    ])
+  })
+
   it("a register has neither own nor container read policies", () => {
     for (const table of Object.values(HOURS_TABLES)) {
       expect(
@@ -912,7 +1198,8 @@ describe("rights write policies", () => {
       if (extent === "own" && contract.ownership.length > 1) {
         return `own_${predicate.carrier!}`
       }
-      if (extent === "any" || extent === "own") return extent
+      if (extent === "any" || extent === "own" || extent === "as_container")
+        return extent
       if ("dimensionId" in extent) return "region"
       return `in_project_${inner(extent.inner)}`
     }
@@ -1317,7 +1604,7 @@ describe("simetra_command table grants", () => {
    * Домен політик з ієрархією й авторством на `TaskComment`: довідник зі
    * скоупом, переходом `deletion_mark`, `predefined_name`, копією носія,
    * ієрархічним `parent_id` і ТЧ; «Користувачі» з ТЧ; системні довідники
-   * прав; документ `Task` (вид без запису командою).
+   * прав; документ `Task`.
    */
   let camel: CompiledModel
   /**
@@ -1419,12 +1706,37 @@ describe("simetra_command table grants", () => {
         del("users_devices"),
       ],
     ],
-    ["document main table: select only", () => camel, "task", [select("task")]],
     [
-      "document tabular section: select only",
+      // `posted_at`, `posted_by_id` — як `posted`: у гранті `UPDATE` (їх пише
+      // ядро `post`), але не у вставці.
+      // Колонка переходу `posted` лишається в гранті `UPDATE`: ядро `<doc>_post`
+      // (К3) — INVOKER під цією роллю; сторож переходів — тригер ефектів, а
+      // ядро `save` ключ `posted` відхиляє само.
+      "document main table",
+      () => camel,
+      "task",
+      [
+        select("task"),
+        insert(
+          "task",
+          "id, org_id, number, date, assignee_id, project_id, region_id"
+        ),
+        update(
+          "task",
+          "number, date, posted, posted_at, posted_by_id, deletion_mark, assignee_id, project_id, region_id"
+        ),
+      ],
+    ],
+    [
+      "document tabular section",
       () => camel,
       CHECKLIST_TABLE,
-      [select(CHECKLIST_TABLE)],
+      [
+        select(CHECKLIST_TABLE),
+        insert(CHECKLIST_TABLE, "id, org_id, parent_id, line_number, note"),
+        update(CHECKLIST_TABLE, "line_number, note"),
+        del(CHECKLIST_TABLE),
+      ],
     ],
     [
       "snake_case users main table",
@@ -1473,6 +1785,7 @@ describe("simetra_command table grants", () => {
       attributeCase: "snake_case",
       main: true,
       users: false,
+      fixed: undefined,
     })
     expect(base.map((c) => c.name)).toEqual([
       "id",
@@ -1524,13 +1837,16 @@ describe("tenant boundary with an actor snapshot", () => {
     ).toEqual([])
     const model = result.model!
     const set = `simetra.rights_scope_set('${ORG_KIND_ID}'::uuid)`
+    // Службовому актору межа бере зі множини лише скоупи його факту рівня
+    // (спека М9 §5.2).
+    const select = `SELECT s.scope FROM ${set} AS s(scope) WHERE simetra.rights_service_scope('${ORG_KIND_ID}'::uuid, s.scope)`
     const task = model.contracts.access.find((a) => a.table.name === "task")!
     expect(task.scope).toMatchObject({
       scopeKindId: ORG_KIND_ID,
       verbatim: true,
     })
     expect(policiesOf(model, "task").get("task_scope_read")).toBe(
-      `CREATE POLICY task_scope_read ON public.task AS RESTRICTIVE FOR SELECT ${BOUNDED} USING (org_id = ANY (ARRAY(SELECT ${set})));`
+      `CREATE POLICY task_scope_read ON public.task AS RESTRICTIVE FOR SELECT ${BOUNDED} USING (org_id = ANY (ARRAY(${select})));`
     )
     // Вид з функцією членства — як був.
     const team = model.contracts.access.filter(
@@ -1543,17 +1859,139 @@ describe("tenant boundary with an actor snapshot", () => {
       (u) => u.generator === "catalogCommand" && u.class === "function"
     )
     const boundaries = cores.filter((u) =>
-      u.sql.includes(`= ANY (ARRAY(SELECT ${set}))`)
+      u.sql.includes(`= ANY (ARRAY(${select}))`)
     )
     expect(boundaries.length).toBeGreaterThan(0)
     for (const unit of cores)
       expect(unit.sql, unit.identity).not.toContain("public.org_ids()")
-    // Без знімка (`verbatim: false`) — дослівна функція напряму.
-    expect(tenantBoundary({ ...task.scope!, verbatim: false }, "v_new")).toBe(
-      "v_new.org_id = ANY (ARRAY(SELECT public.org_ids()))"
-    )
+    // `verbatim: false` і без умови службового актора — функція виду напряму.
+    expect(
+      tenantBoundary(
+        { ...task.scope!, verbatim: false, service: undefined },
+        "v_new"
+      )
+    ).toBe("v_new.org_id = ANY (ARRAY(SELECT public.org_ids()))")
     expect(tenantBoundary(task.scope!, "v_new")).toBe(
-      `v_new.org_id = ANY (ARRAY(SELECT ${set}))`
+      `v_new.org_id = ANY (ARRAY(${select}))`
+    )
+  })
+})
+
+describe("languages role: command grants and published read (Р-B2-3, Р-B2-5)", () => {
+  const COMMAND = PLATFORM_ROLES.command
+  const T = `public.${LANGUAGES_TABLE}`
+  /** Домен політик (supabase, camelCase) з функціями прав. */
+  let camel: CompiledModel
+  /** Профіль `postgres`, `snake_case`, без ролей — отже без функцій прав. */
+  let snake: CompiledModel
+  beforeAll(async () => {
+    const domain = await compile(policyDomain(languagesLayer()))
+    expectClean(domain)
+    camel = domain.model!
+    snake = await compiled({
+      "project.meta.json": project({
+        database: { provider: "postgres" },
+        naming: { attributeCase: "snake_case" },
+        primaryDataLanguage: "uk",
+      }),
+      "catalogs/Languages/Languages.meta.json": languagesCatalog({
+        scope: "none",
+      }),
+    })
+  })
+
+  const grantsOf = (model: CompiledModel) =>
+    model.sqlUnits
+      .filter(
+        (u) => u.generator === "access" && u.class === "grant" && u.name === T
+      )
+      .map((u) => u.sql)
+      .sort()
+
+  it.each<[string, () => CompiledModel, string, string, string]>([
+    ["supabase", () => camel, "anon", "authenticated", "service_role"],
+    ["postgres snake_case", () => snake, "simetra_anon", "simetra_user", ""],
+  ])(
+    "%s: command role writes only outside the role's fixed columns, the guest reads four columns",
+    (_, model, guest, user, service) => {
+      const on = `ON TABLE ${T}`
+      expect(grantsOf(model())).toEqual(
+        [
+          `REVOKE ALL ${on} FROM PUBLIC;`,
+          `REVOKE ALL ${on} FROM ${guest};`,
+          `REVOKE ALL ${on} FROM ${user};`,
+          ...(service === "" ? [] : [`REVOKE ALL ${on} FROM ${service};`]),
+          `GRANT SELECT ${on} TO ${user};`,
+          `GRANT SELECT (id, state, code, description) ${on} TO ${guest};`,
+          `GRANT SELECT ${on} TO ${COMMAND};`,
+          // INSERT без `is_primary`, `state`, `deletion_mark`; UPDATE без
+          // `is_primary`, `code`, `deletion_mark`; DELETE немає.
+          `GRANT INSERT (id, code, description) ${on} TO ${COMMAND};`,
+          `GRANT UPDATE (description, state) ${on} TO ${COMMAND};`,
+        ].sort()
+      )
+    }
+  )
+
+  it("the access contract carries the physical published read facts of the main table", () => {
+    for (const model of [camel, snake]) {
+      expect(accessOf(model, LANGUAGES_TABLE)).toMatchObject([
+        {
+          publicRead: [],
+          publishedRead: {
+            stateColumn: "state",
+            publishedState: "published",
+            guestColumns: ["id", "state", "code", "description"],
+          },
+        },
+      ])
+      // Довідник без ролі факту не має: його вивід не змінюється.
+      expect(
+        model.contracts.access
+          .filter((a) => a.publishedRead !== undefined)
+          .map((a) => a.table.name)
+      ).toEqual([LANGUAGES_TABLE])
+    }
+  })
+
+  it("published rows are open to the guest, the user and the command role, with or without rights functions", () => {
+    const published = (guest: string, user: string) =>
+      `CREATE POLICY ${LANGUAGES_TABLE}_published_read ON ${T} AS PERMISSIVE FOR SELECT TO ${[guest, user, COMMAND].sort().join(", ")} USING (state = 'published');`
+    expect(
+      policiesOf(camel, LANGUAGES_TABLE).get(
+        `${LANGUAGES_TABLE}_published_read`
+      )
+    ).toBe(published("anon", "authenticated"))
+    // Без функцій прав — лише читання опублікованих: решту рядків не відкриває ніщо.
+    expect([...policiesOf(snake, LANGUAGES_TABLE)]).toEqual([
+      [
+        `${LANGUAGES_TABLE}_published_read`,
+        published("simetra_anon", "simetra_user"),
+      ],
+    ])
+  })
+
+  it("rights read policies stay, there is no public read and no delete of the rest rows", () => {
+    const policies = policiesOf(camel, LANGUAGES_TABLE)
+    expect(policies.get(`${LANGUAGES_TABLE}_read_any`)).toBe(
+      `CREATE POLICY ${LANGUAGES_TABLE}_read_any ON ${T} AS PERMISSIVE FOR SELECT ${BOUNDED} USING ((SELECT simetra.has_right('read', '${LANGUAGES_TABLE}', 'any', NULL)));`
+    )
+    // Повний перелік: ні `public_read`, ні «решти рядків» на DELETE — природних
+    // дій `delete`/`markDeletion` роль не має. Коренева родина DELETE — за дією
+    // контексту, як у кожного довідника; гранту DELETE немає (тест вище).
+    expect([...policies.keys()].sort()).toEqual(
+      [
+        "command_delete",
+        "command_insert",
+        "command_update",
+        "delete_root_any",
+        "insert_rest_any",
+        "insert_root_any",
+        "published_read",
+        "read_any",
+        "update_rest_any",
+        "update_root_any",
+      ].map((label) => `${LANGUAGES_TABLE}_${label}`)
     )
   })
 })

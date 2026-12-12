@@ -7,6 +7,7 @@ import {
   type BrowserContext,
   type Page,
 } from "@playwright/test"
+import { VIEW_SELECTORS } from "@simetrajs/designer/testing"
 import { catalogIndex, clientCatalogSchema, type OrderBy } from "simetra/model"
 import { listQuery } from "simetra/ui"
 import clientCatalogJson from "../template/generated/client-catalog.json" with { type: "json" }
@@ -132,10 +133,14 @@ export async function settle(
   log: ReturnType<typeof watchDataFn>,
   expected: number
 ): Promise<void> {
+  // Маркери подання (спека «Споживач поза монорепо» §5.5) замість здогадки за
+  // таймером: гідратація скінчилась, вибірка готова, записів у дорозі немає
+  await page.locator(VIEW_SELECTORS.listReady).waitFor()
   await expect
     .poll(async () => (await log.flush(), log.calls.length))
     .toBe(expected)
-  // Тиша: жодного запиту понад очікуване й після паузи
+  // Пауза лишається лише для негативної перевірки: жодного запиту понад
+  // очікуване (маркер не бачить запиту, якого не було)
   await page.waitForTimeout(1_500)
   await log.flush()
   expect(log.calls).toHaveLength(expected)
@@ -143,7 +148,7 @@ export async function settle(
 
 /**
  * Скільки запитів `dataFn` іде після гідратації списку: один, хоч скільки
- * виглядів і `include` у знімку (§6.7, Р10) — збирач віддає частину
+ * виглядів і `include` у знімку (§6.7) — збирач віддає частину
  * `version` і перечитування всіх видимих виглядів одним пакетом.
  */
 export function expectedHydrationRequests(): number {

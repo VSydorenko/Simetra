@@ -337,6 +337,14 @@ export function systemCatalog(
 /** Шар перевизначень: `null` прибирає файл з проєкту. */
 export type Layer = Record<string, Record<string, unknown> | null>
 
+/**
+ * Проєкт оголошує запрошення (спека запрошень §1): вид `org` має довідник
+ * членства й системні «Призначення ролей», тож стає видом із запрошеннями.
+ */
+export const INVITATIONS: Layer = {
+  [PROJECT_FILE]: { invitations: { expiresInHours: 72 } },
+}
+
 /** Шар, що прибирає файли за шляхами. */
 export const without = (...paths: string[]): Layer =>
   Object.fromEntries(paths.map((path) => [path, null]))
@@ -495,7 +503,7 @@ export function membershipTable(overrides: Record<string, unknown> = {}) {
     primaryKey: { columns: ["id"] },
     uniques: [{ columns: ["orgId", "id"] }],
     scopeColumn: "orgId",
-    // Носій скоупу — FK на ключ кореня виду (Р8).
+    // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
     foreignKeys: [
       {
         name: "membership_org_fk",
@@ -645,7 +653,7 @@ export function adoptedRegionRelation(): Layer {
         column(6032, "region", "region_id"),
       ],
       foreignKeys: [
-        // Носій скоупу — FK на ключ кореня виду (Р8).
+        // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
         fk("member_region_org_fk", "orgId", "Organization"),
         fk("member_region_member_fk", "member", "OrgMember"),
         fk("member_region_region_fk", "region", "Region"),
@@ -815,6 +823,44 @@ export async function compiledPolicyDomain(
   return compile(await acceptDebt(result))
 }
 
+export const REPLY_FILE = "catalogs/TaskReply/TaskReply.meta.json"
+export const REPLY_NOTE_FILE = "catalogs/ReplyNote/ReplyNote.meta.json"
+/** Таблиці рівнів 3 і 4 ланцюжка `containerChain`. */
+export const REPLY_TABLE = "reply"
+export const REPLY_NOTE_TABLE = "note"
+
+/**
+ * Ланцюжок прив'язок до контейнера (спека прав контейнера §2): `Project`
+ * (контейнер) ← `Task` ← `TaskComment` ← `TaskReply` ← `ReplyNote`; рівні
+ * 2–4 несуть копії прив'язки. Таблиця глибшого рівня менша за абеткою
+ * (`task_comment` > `reply` > `note`), тож порядок за іменем зворотний до
+ * порядку рівнів: те, що йде за іменем замість залежності, це видає.
+ */
+export function containerChain(): Layer {
+  return {
+    [PROJECT_CATALOG_FILE]: { rightsContainer: true },
+    [TASK_FILE]: { containerBinding: "project" },
+    [COMMENT_FILE]: { containerBinding: "task" },
+    [REPLY_FILE]: catalog(uuid(7620), "TaskReply", REPLY_TABLE, {
+      containerBinding: "comment",
+      attributes: [
+        refAttribute(
+          7621,
+          "comment",
+          "comment_id",
+          ref("Catalog", "TaskComment")
+        ),
+      ],
+    }),
+    [REPLY_NOTE_FILE]: catalog(uuid(7622), "ReplyNote", REPLY_NOTE_TABLE, {
+      containerBinding: "reply",
+      attributes: [
+        refAttribute(7623, "reply", "reply_id", ref("Catalog", "TaskReply")),
+      ],
+    }),
+  }
+}
+
 function policyLayer(): Layer {
   const readAny = objects(
     ["Document", "Task"],
@@ -848,6 +894,7 @@ function policyLayer(): Layer {
       kindLabel: HOURS_TABLES.movements,
       scope: "org",
       registerType: "Balance",
+      recorderTypes: [ref("Document", "TaskReport")],
       access: [{ attribute: "region", dimension: "region" }],
       dimensions: [
         refAttribute(6531, "region", "region_id", ref("Catalog", "Region")),
@@ -871,6 +918,18 @@ function policyLayer(): Layer {
       kindLabel: "task_report",
       scope: "org",
       ownership: [["task", "assignee"]],
+      // Регістр і реєстратор згодні в обидва боки; рух постійний.
+      registerMovements: [ref("AccumulationRegister", "TaskHours")],
+      posting: {
+        movements: [
+          {
+            register: ref("AccumulationRegister", "TaskHours"),
+            source: "document",
+            movementType: "Receipt",
+            fields: { hours: "1" },
+          },
+        ],
+      },
       attributes: [
         refAttribute(6541, "task", "task_id", ref("Document", "Task")),
       ],
@@ -1148,6 +1207,32 @@ export function rightsAdminReadingMembers(): Layer {
   }
 }
 
+export const MEMBER_OWN_EDITOR_ID = uuid(9770)
+
+/**
+ * Суд видавця запрошення (спека запрошень §5): власність `OrgMember` за
+ * користувачем рядка й `MemberOwnEditor` — `read` усіх рядків членства, а
+ * `update` лише власного. Окремий шар: власність `OrgMember` інші тести не
+ * бачать.
+ */
+export function memberOwnEditor(): Layer {
+  const member = objects(["Catalog", "OrgMember"])
+  return {
+    [MEMBER_FILE]: { ownership: ["user"] },
+    [ROLE_FILE("MemberOwnEditor")]: role(
+      MEMBER_OWN_EDITOR_ID,
+      "MemberOwnEditor",
+      { scopeKind: "org" },
+      {
+        grants: [
+          grant(member, ["read"], "any"),
+          grant(member, ["update"], "own"),
+        ],
+      }
+    ),
+  }
+}
+
 export const MEMBER_CREATOR_ID = uuid(6747)
 
 /**
@@ -1170,6 +1255,51 @@ export function memberCreator(): Layer {
             "any"
           ),
         ],
+      }
+    ),
+  }
+}
+
+export const ORG_CAPPED_ID = uuid(9760)
+export const ORG_CAPPED_PAIR_ID = uuid(9761)
+export const PROJECT_CAPPED_ID = uuid(9762)
+export const GLOBAL_CAPPED_ID = uuid(9763)
+
+/**
+ * Ролі з `maxHolders` кожного рівня (спека прав §7, межа `maxHolders`):
+ * `OrgCapped` — одна на скоуп, `OrgCappedPair` — дві (межа читається за
+ * роллю, а не одна на рівень), контейнерна `ProjectCapped` — одна на
+ * контейнер, `GlobalCapped` — одна на глобальному рівні. Окремий шар: інші
+ * тести цих ролей не призначають, тож межа їх не зачіпає.
+ */
+export function cappedRoles(): Layer {
+  const task = objects(["Document", "Task"])
+  return {
+    [ROLE_FILE("OrgCapped")]: role(
+      ORG_CAPPED_ID,
+      "OrgCapped",
+      { scopeKind: "org" },
+      { maxHolders: 1, grants: [grant(task, ["read"], "any")] }
+    ),
+    [ROLE_FILE("OrgCappedPair")]: role(
+      ORG_CAPPED_PAIR_ID,
+      "OrgCappedPair",
+      { scopeKind: "org" },
+      { maxHolders: 2, grants: [grant(task, ["read"], "any")] }
+    ),
+    [ROLE_FILE("ProjectCapped")]: role(
+      PROJECT_CAPPED_ID,
+      "ProjectCapped",
+      { container: ref("Catalog", "Project") },
+      { maxHolders: 1, grants: [grant(task, ["read"], "any")] }
+    ),
+    [ROLE_FILE("GlobalCapped")]: role(
+      GLOBAL_CAPPED_ID,
+      "GlobalCapped",
+      "global",
+      {
+        maxHolders: 1,
+        grants: [grant(objects(["Catalog", "Users"]), ["read"], "any")],
       }
     ),
   }
@@ -1284,6 +1414,36 @@ export function memberScopedReferences(): Layer {
   }
 }
 
+/**
+ * ТЧ `checklist` документа `Task` з `Ref` на `Region`: у типовому домені ТЧ
+ * документа посилань не має, а перевірку видимості `Ref` рядка ТЧ доводить
+ * лише вона. Не `region_id`: це ім'я займає копія носія `region` шапки.
+ */
+export const taskChecklistWithRef = () => ({
+  [TASK_FILE]: {
+    tabularSections: [
+      {
+        id: uuid(6511),
+        name: "checklist",
+        physicalName: CHECKLIST_TABLE,
+        attributes: [
+          {
+            id: uuid(6512),
+            name: "note",
+            physicalName: "note",
+            type: "Text",
+            maxBytes: 300,
+          },
+          refAttribute(6513, "line", "line_region_id", {
+            kind: "Catalog",
+            name: "Region",
+          }),
+        ],
+      },
+    ],
+  },
+})
+
 export const TICKET_FILE = "catalogs/Ticket/Ticket.meta.json"
 export const TICKET_ID = uuid(6901)
 export const TICKET_TABLE = "ticket"
@@ -1321,12 +1481,22 @@ function ticketAttributes(): Record<string, unknown>[] {
       ),
       array: true,
     },
+    // Унікальний реквізит: колонка ключа, яку змінює команда збереження, —
+    // сам код унікальності на таблиці не має (його тримає реєстр номерів)
+    {
+      id: uuid(6911),
+      name: "externalKey",
+      physicalName: "external_key",
+      type: "String",
+      length: 40,
+      unique: true,
+    },
   ]
 }
 
 /**
  * Довідник ядра команд (спека П4 §6.6) поверх `policyDomain()`: `Task` домену —
- * документ, а ядро генерується лише для довідника. `Ticket` — ієрархічний,
+ * документ, і його ядро команд теж генерується (К2). `Ticket` — ієрархічний,
  * з автором, з носієм власності `assignee`, виміром `region`, прив'язкою до
  * контейнера `project`, поліморфним `subject` і масивом `watchers`; ТЧ
  * `checklist` посилається на `Region`, на сам `Ticket` (невидима ціль рядка
@@ -1693,6 +1863,49 @@ export function gaugeLoadLayer(loads: Record<string, "eager" | "lazy">): Layer {
         attributes: [
           ...section.attributes,
           { id: uuid(7560), name: "scan", physicalName: "scan", type: "Bytes" },
+        ],
+      })),
+    },
+  }
+}
+
+/**
+ * {@link gaugeLoadLayer} з `RichText` у шапці `Gauge` (`article`) і в ТЧ
+ * (`remark`): типова лінивість `RichText` (Р-B7-10). Окремий шар, щоб знімки
+ * на `gaugeLoadLayer` не змінювались.
+ */
+export function gaugeRichTextLayer(
+  loads: Record<string, "eager" | "lazy">
+): Layer {
+  const layer = gaugeLoadLayer(loads)
+  const gauge = layer[GAUGE_FILE] as {
+    attributes: unknown[]
+    tabularSections: { attributes: unknown[] }[]
+  }
+  const article = {
+    id: uuid(7595),
+    name: "article",
+    physicalName: "article",
+    type: "RichText",
+  }
+  return {
+    ...layer,
+    [GAUGE_FILE]: {
+      ...gauge,
+      attributes: [
+        ...gauge.attributes,
+        "article" in loads ? { ...article, load: loads.article } : article,
+      ],
+      tabularSections: gauge.tabularSections.map((section) => ({
+        ...section,
+        attributes: [
+          ...section.attributes,
+          {
+            id: uuid(7596),
+            name: "remark",
+            physicalName: "remark",
+            type: "RichText",
+          },
         ],
       })),
     },
@@ -2101,6 +2314,25 @@ export function globalConstant(): Layer {
   }
 }
 
+export const LANGUAGES_FILE = "catalogs/Languages/Languages.meta.json"
+export const LANGUAGES_TABLE = "languages"
+
+/**
+ * Довідник ролі `languages` (Р-B2-1) з основною мовою проєкту: нескоуплений,
+ * форма коду — роллю. Над доменом політик таблиця отримує і політики прав
+ * читання, і читання опублікованих (Р-B2-5).
+ */
+export function languagesLayer(): Layer {
+  return {
+    [PROJECT_FILE]: { primaryDataLanguage: "uk" },
+    [LANGUAGES_FILE]: catalog(uuid(7950), "Languages", LANGUAGES_TABLE, {
+      scope: "none",
+      role: "languages",
+      numbering: { numberLength: 12, autonumber: false },
+    }),
+  }
+}
+
 /** Перерахування — вид без контракту прав. */
 export function statusEnumeration() {
   return {
@@ -2214,7 +2446,7 @@ export function tagMapping(): PromoteInput {
     into: {
       kind: "Catalog",
       name: "Tag",
-      data: { codeLength: 0, descriptionLength: 150 },
+      data: { numbering: false, descriptionLength: 150 },
     },
     columns: {
       id: { to: "standard", name: "ref" },
@@ -2253,7 +2485,7 @@ export function promotableTaskNote(): Layer {
         column(6599, "orgId", "org_id", "UUID"),
       ],
       primaryKey: { name: "task_notes_pkey", columns: ["id"] },
-      // Носій скоупу — FK на ключ кореня виду (Р8).
+      // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
       foreignKeys: [
         {
           name: "task_notes_org_fk",
@@ -2272,7 +2504,7 @@ export function taskNoteMapping(): PromoteInput {
       kind: "Catalog",
       name: "TaskNote",
       data: {
-        codeLength: 0,
+        numbering: false,
         descriptionLength: 150,
         ownership: [["task", "assignee"]],
       },
@@ -2882,7 +3114,7 @@ export function snapshotSourcesDomain(): Map<string, string> {
         column(6888, "badge", "badge_id", "UUID"),
       ],
       foreignKeys: [
-        // Носій скоупу — FK на ключ кореня виду (Р8).
+        // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
         {
           name: "user_badge_org_fk",
           columns: ["orgId"],

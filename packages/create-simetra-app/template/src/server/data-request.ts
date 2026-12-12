@@ -16,7 +16,7 @@ async function respond(
   envelope: unknown
 ): Promise<DataResponse> {
   try {
-    // Походження й сесія — спільний вартовий (Р2 D5)
+    // Походження й сесія — спільний вартовий (П4-D Дх12)
     const guard = await guardRequest(request, envelope)
     if (!guard.ok) {
       return refusal(

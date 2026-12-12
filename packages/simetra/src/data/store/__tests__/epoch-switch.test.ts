@@ -9,6 +9,7 @@ import {
   type CoreSource,
 } from "../source"
 import { DISCARD_PAUSE_MS, DISCARDS_MAX } from "../session"
+import { invalidateLoads } from "../writer"
 import { computeRowView } from "../snapshot"
 import type { ServerRow, ViewSpec } from "../types"
 import {
@@ -24,7 +25,7 @@ import {
   type CoreHarness,
 } from "./core-support"
 import { collectCore } from "./oracles"
-import { TEST_ORIGIN, withSleep } from "../testing/fake-source"
+import { TEST_FLIGHT, withSleep } from "../testing/fake-source"
 import { harness, K1, row, S, type Harness } from "./store-support"
 
 /*
@@ -193,7 +194,7 @@ describe("acceptEpochs: one answer of several epochs", () => {
     const h = harness()
     accept(h, EA)
     const start = h.now()
-    const read = tracked(withSleep(answering([EA, EB, EA])), TEST_ORIGIN)
+    const read = tracked(withSleep(answering([EA, EB, EA])), TEST_FLIGHT)
     for (let i = 0; i < 3; i++)
       await read.source.read([
         {
@@ -973,6 +974,80 @@ describe("core: the epoch switch", () => {
     expect(states()[0]!.dueCause).toBeUndefined()
   })
 
+  // Пауза повтору — ще той самий політ (#465): `purge` у ній перезапускає
+  // завантаження як `mount`, а не дає повтору M8 принести прибраний рядок.
+  it("a purge in the pause of a discarded load re-runs it as mount, not as the retry", async () => {
+    const h = await proven()
+    h.fake.epoch = EA
+    seed(h.fake, 3, 3)
+    watch(h.core.view(keysView(3)))
+    await drain(h)
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    const started: unknown[] = []
+    h.inspect.watchAttempts((event) => {
+      if (event.phase === "started") started.push(event)
+    })
+    h.core.commit((w) => w.purge(TASK, { keys: [key(3)] }), h.core.token())
+    vi.advanceTimersByTime(DISCARD_PAUSE_MS)
+    await settle()
+    expect(started).toMatchObject([
+      { kind: "load", reason: "mount", site: "M6" },
+    ])
+  })
+
+  // Самотест мутації #496 на рівні шляху: прапорець `pause-drops-trailing`
+  // губить у кінці паузи наступника, якого поставив `purge` у ній, — тоді
+  // `mount` (M6) не стартує (без прапорця стартує, тест вище).
+  it("the defect pause-drops-trailing loses the mount the purge queued in the pause", async () => {
+    const h = await proven()
+    h.inspect.defects.add("pause-drops-trailing")
+    h.fake.epoch = EA
+    seed(h.fake, 3, 3)
+    watch(h.core.view(keysView(3)))
+    await drain(h)
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    const started: unknown[] = []
+    h.inspect.watchAttempts((event) => {
+      if (event.phase === "started") started.push(event)
+    })
+    h.core.commit((w) => w.purge(TASK, { keys: [key(3)] }), h.core.token())
+    vi.advanceTimersByTime(DISCARD_PAUSE_MS)
+    await settle()
+    expect(started).toEqual([])
+  })
+
+  // Половина `retryAt` предиката `invalidateLoads` (#465, доправлення): перше
+  // завантаження, відкинуте за епохою, у паузі повтору — ще той самий політ,
+  // тож прохід звуження прав перезапускає його як `mount` (M6, як purge), а не дає
+  // повтору M8 принести відповідь, старшу за звуження.
+  it("a narrowing in the pause of a discarded first load re-runs it as a mount, not as the retry", async () => {
+    const h = await proven()
+    h.fake.epoch = EA
+    seed(h.fake, 3, 3)
+    const spec = keysView(3)
+    watch(h.core.view(spec))
+    await drain(h)
+    expect(h.inspect.versionEpochs().discards).toBe(1)
+    const s = coreInternals(h.core).registry.find(spec)!
+    expect(s.loaded).toBe(false)
+    expect(s.targetState.retryAt).toBeDefined()
+    expect(s.targetState.answerPending).toBe(false)
+    const started: unknown[] = []
+    h.inspect.watchAttempts((event) => {
+      if (event.phase === "started") started.push(event)
+    })
+    invalidateLoads([s], h.core.readEpoch() + 1_000)
+    vi.advanceTimersByTime(DISCARD_PAUSE_MS)
+    await settle()
+    expect(started).toMatchObject([
+      {
+        kind: "load",
+        reason: "mount",
+        site: "M6",
+      },
+    ])
+  })
+
   it("a core close in the pause of a discarded load leaves no timer and sends nothing", async () => {
     const h = await proven()
     h.fake.epoch = EA
@@ -1044,6 +1119,50 @@ describe("core: the epoch switch", () => {
     })
   })
 
+  // Межу відкинутих хвіст R15 судить за позначкою вигляду `EPOCH_UNAVAILABLE`,
+  // а не за межею сесії (рішення архітекторки 25.11, рядок 16 §5.14): вигляд,
+  // чий політ упав збоєм, позначки не має, і хвіст читає його й за межею — як
+  // на `main`. Відповідь цього читання відкидається, і вигляд дістає позначку.
+  it.each(["fail", "answer"] as const)(
+    "the tail of revalidate after the discard limit, the flight ends by %s: the view mark, not the limit, decides",
+    async (how) => {
+      const h = setup({ limits: { revalidateIntervalMs: 10_000_000 } })
+      const pass = (e: string) =>
+        h.core.commit(
+          (w) =>
+            void w.apply(TASK, { rows: [], absent: [] }, h.core.readEpoch(), e),
+          h.core.token()
+        )
+      // Покинута епоха EA: далі кожна її відповідь — відкинута.
+      pass(EA)
+      pass(EB)
+      seed(h.fake, 1, 3)
+      const v = h.core.view({ kind: "full", object: TASK })
+      watch(v)
+      await settle()
+      h.fake.hold = () => true
+      v.refresh()
+      await settle()
+      const flying = h.fake.take()
+      void h.core.revalidate(TASK, { visibleOnly: false })
+      await settle()
+      for (let i = 0; i < DISCARDS_MAX; i++) pass(EA)
+      expect(h.inspect.versionEpochs().unavailable).toBe(true)
+      const sites: string[] = []
+      const stop = inspectCore(h.core).watchReads((e) => sites.push(e.site))
+      h.fake.hold = undefined
+      if (how === "fail") flying.fail("command.internal")
+      else flying.answer()
+      await settle()
+      stop()
+      expect(sites).toEqual(how === "fail" ? ["R15"] : [])
+      expect(v.getSnapshot()).toMatchObject({
+        status: "error",
+        error: { code: "command.unavailable" },
+      })
+    }
+  )
+
   it("a null section answer after a switch marks the lines stale and re-reads them once", async () => {
     const h = await proven()
     h.fake.setLines(TASK, key(1), "lines", [
@@ -1067,11 +1186,14 @@ describe("core: the epoch switch", () => {
     lines.refresh()
     await settle()
     h.fake.take(isSection).answer()
+    // Рядок 22: решта пачки — частина шапки.
+    h.fake.deliverAll()
     await settle()
     expect(sections()).toMatchObject({ staleEpoch: true })
     // Одне перечитування; його `null`-відповідь нового не ставить.
     expect(h.fake.pending.filter(isSection)).toHaveLength(1)
     h.fake.take(isSection).answer()
+    h.fake.deliverAll()
     await settle()
     expect(h.fake.pending.filter(isSection)).toHaveLength(0)
     // Відповідь поточної епохи знімає позначку.
