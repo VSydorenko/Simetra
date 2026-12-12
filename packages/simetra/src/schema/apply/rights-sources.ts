@@ -1,9 +1,9 @@
 import {
+  holderRows,
   qualified,
   roleTableJoin,
   rightsDomainRows,
   rightsLevelOf,
-  nonServiceHolderRows,
   sourceConditions,
   standardColumn,
   type AssignmentSourceContract,
@@ -362,7 +362,9 @@ export function rightsSourceInput(
       },
       // Ті самі не службові носії, що `last-full-access` і `holder-exists`
       // (Р-ПМ1-3): службовий носій рівня не рятує ні на COMMIT, ні в плані
-      holdersSql: nonServiceHolderRows(
+      holdersSql: holderRows(
+        "nonService",
+        {},
         catalog,
         holders,
         source as Pick<PhysicalSnapshot, "tables">,
@@ -383,8 +385,8 @@ export function rightsSourceInput(
           : []),
         ...(holders.users === undefined ? [] : [holders.users.table]),
         // Носії прийнятого джерела членства читають і факт рівня службових
-        // користувачів (`nonServiceHolderRows`): ціль без нього (перше
-        // застосування) носіїв не читає, як і без решти таблиць.
+        // користувачів (`holderRows`): ціль без нього (перше застосування)
+        // носіїв не читає, як і без решти таблиць.
         ...(holders.users !== undefined &&
         scopeKindId !== undefined &&
         !holders.membership.some(

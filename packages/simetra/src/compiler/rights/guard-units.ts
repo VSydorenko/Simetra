@@ -60,7 +60,7 @@ import {
 import { generatedTableFunctionName } from "./generated-names"
 import { PRINCIPAL_PENDING_KIND } from "./principal-names"
 import { rightsGuardNames } from "./guard-names"
-import { effectiveHolderRows, nonServiceHolderRows } from "./holders"
+import { holderRows } from "./holders"
 import { triggeredRelationTable } from "./relation-table"
 import type { SnapshotSources } from "./snapshot-sources"
 import { rightsLevelOf } from "./system-catalogs"
@@ -484,7 +484,7 @@ function rightsFactRows(
 
 /**
  * Носії `fullAccess` користувача `user` (SQL-вираз) на рівні довідника:
- * сталі рівня рядка й `FROM … h WHERE` над `fullAccessHolderRows`. Одне
+ * сталі рівня рядка й `FROM … h WHERE` над `holderRows` з політикою `all`. Одне
  * джерело для факту `rights` знімка (носії актора) і для прав видавця
  * запрошення (`userCoverageRows`), тож носії обох рахує та сама форма.
  */
@@ -498,7 +498,7 @@ function userHolders(
   return {
     level: sqlLiteral(catalog.level.level),
     levelId: catalogStorageKind(catalog),
-    rows: `FROM (${fullAccessHolderRows(catalog, contracts, physical, style)}) h WHERE h.actor = ${user}`,
+    rows: `FROM (${holderRows("all", { fullAccess: true }, catalog, contracts, physical, style)}) h WHERE h.actor = ${user}`,
   }
 }
 
@@ -510,7 +510,7 @@ function userHolders(
  * саме, що кеш прав початку бере для актора, лише живе: права — тіло
  * `rights_detail_of` (живі входи `rights_mine` від цього користувача), носії
  * `fullAccess` — `userHolders`. Недійсний користувач дає нуль рядків в обох
- * частинах (дійсність судять `userOf` і `fullAccessHolderRows`), тож суд
+ * частинах (дійсність судять `userOf` і `holderRows`), тож суд
  * відмовляє.
  */
 export function userCoverageRows(
@@ -1002,50 +1002,6 @@ export function assignmentGrantSet(
 }
 
 /**
- * Holder candidates `rows` (`SELECT scope, actor, archetype`) whose archetype
- * is a `fullAccess` role of the level, as `SELECT scope, actor`.
- */
-function fullAccessOf(catalog: RightsCatalogContract, rows: string): string {
-  return `SELECT h.scope, h.actor FROM (${rows}) h JOIN ${ref(RIGHTS_FUNCTIONS.fullAccessRoles)}() f ON f.role_id = h.archetype AND f.storage_id IS NOT DISTINCT FROM ${catalog.level.level === "scope" ? `${sqlLiteral(catalog.level.scopeKindId)}::uuid` : "NULL::uuid"}`
-}
-
-/**
- * Effective `fullAccess` holders of a rights level as `SELECT scope, actor`:
- * the one source of this SQL for the guards and the maintenance tool.
- */
-export function fullAccessHolderRows(
-  catalog: RightsCatalogContract,
-  contracts: Pick<Contracts, "membership" | "membershipSources" | "users">,
-  physical: PhysicalSnapshot,
-  style: AttributeCase
-): string {
-  return fullAccessOf(
-    catalog,
-    effectiveHolderRows(catalog, contracts, physical, style)
-  )
-}
-
-/**
- * Effective non-service `fullAccess` holders of a rights level as
- * `SELECT scope, actor` (spec M9 §5.2): the `fullAccess` roles over
- * `nonServiceHolderRows`, the one kind filter that the deploy plan check
- * (rights spec Рх20) shares. The one source of this SQL for
- * `last-full-access` and the maintenance `holder-exists` checks;
- * `fullAccessHolderRows` itself stays a fact without exceptions.
- */
-export function nonServiceFullAccessHolderRows(
-  catalog: RightsCatalogContract,
-  contracts: Pick<Contracts, "membership" | "membershipSources" | "users">,
-  physical: PhysicalSnapshot,
-  style: AttributeCase
-): string {
-  return fullAccessOf(
-    catalog,
-    nonServiceHolderRows(catalog, contracts, physical, style)
-  )
-}
-
-/**
  * Існування кореня скоупу для ключа `holders`. Перевірка на COMMIT, а не на
  * операторі: скоуп, видалений цією ж транзакцією (призначення знято раніше
  * за корінь, `onRootDelete: "restrict"`), носія вже не потребує. Замок —
@@ -1246,7 +1202,7 @@ function catalogCheck(
     `    ${escalationSql(assignmentGrantSet(catalog, physical, "after", style), assignmentBeforeSet(catalog, physical, style), catalogStorageKind(catalog))}`,
     "  ELSIF v_pending.kind = 'holders' THEN",
     ...(root === undefined ? [] : [`    IF ${root} THEN`]),
-    `    IF NOT EXISTS (SELECT 1 FROM (${nonServiceFullAccessHolderRows(catalog, contracts, physical, style)}) h WHERE h.scope = v_pending.scope) THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.lastFullAccess)} END IF;`,
+    `    IF NOT EXISTS (SELECT 1 FROM (${holderRows("nonService", { fullAccess: true }, catalog, contracts, physical, style)}) h WHERE h.scope = v_pending.scope) THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.lastFullAccess)} END IF;`,
     ...(root === undefined ? [] : ["    END IF;"]),
     ...(capped.length === 0
       ? []
@@ -1284,7 +1240,7 @@ function maxHoldersSql(
     )
     .join(", ")
   return [
-    `IF EXISTS (SELECT 1 FROM (${effectiveHolderRows(catalog, contracts, physical, style, { container: true })}) h`,
+    `IF EXISTS (SELECT 1 FROM (${holderRows("all", { container: true }, catalog, contracts, physical, style)}) h`,
     `  JOIN (VALUES ${limits}) l(role_id, max_holders, by_container) ON l.role_id = h.archetype`,
     `  WHERE h.scope = v_pending.scope AND ${maxHoldersKey("l.role_id", "v_pending.scope", capped.some((role) => role.byContainer) ? "CASE WHEN l.by_container THEN coalesce(h.container::text, '') ELSE '' END" : undefined)} = v_pending.key`,
     "  GROUP BY l.max_holders",

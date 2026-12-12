@@ -34,7 +34,7 @@ import {
   type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { uuid } from "../../src/compiler/__tests__/helpers"
-import { fullAccessHolderRows } from "../../src/compiler/rights/guard-units"
+import { holderRows } from "../../src/compiler/rights/holders"
 import {
   objectRefs,
   readRightsSourceFacts,
@@ -776,7 +776,7 @@ describe.each([
           asOwner: true,
         },
         // Покриття ⊆ — носії знімка актора: службовий носій там лишається
-        // (`fullAccessHolderRows` — факт без винятків).
+        // (`holderRows` з політикою `all` — факт без винятків).
         {
           check: (c) =>
             c
@@ -1019,7 +1019,9 @@ describe("service users in adopted sources", () => {
     const catalog = model!.contracts.rightsCatalogs.find(
       (c) => c.level.level === "scope" && c.level.scopeKindId === ORG_KIND_ID
     )!
-    const sql = fullAccessHolderRows(
+    const sql = holderRows(
+      "all",
+      { fullAccess: true },
       catalog,
       model!.contracts,
       model!.physical,

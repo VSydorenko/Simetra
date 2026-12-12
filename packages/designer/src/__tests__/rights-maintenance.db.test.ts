@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { fullAccessHolderRows } from "simetra/compiler"
+import { holderRows } from "simetra/compiler"
 import { PLATFORM_ROLES } from "simetra/model"
 import {
   APPLY_ADVISORY_LOCK,
@@ -81,7 +81,9 @@ describe("rights-maintenance tool over a real database", () => {
     const catalog = env.model.contracts.rightsCatalogs.find(
       (c) => c.level.level === level
     )!
-    const sql = fullAccessHolderRows(
+    const sql = holderRows(
+      "all",
+      { fullAccess: true },
       catalog,
       env.model.contracts,
       env.model.physical,

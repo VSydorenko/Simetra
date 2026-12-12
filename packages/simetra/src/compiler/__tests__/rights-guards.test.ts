@@ -9,11 +9,11 @@ import {
 } from "simetra/model"
 import {
   buildRightsGuardUnits,
-  fullAccessHolderRows,
   maintenanceSql,
   startRights,
 } from "../rights/guard-units"
 import { LIVE, liveInputs } from "../rights/functions"
+import { holderRows } from "../rights/holders"
 import { hasEmptySearchPath, routineLanguage } from "../sql/closed-forms"
 import { loadSqlParser } from "../sql/parse"
 import type { SqlUnit } from "../sql/units"
@@ -1190,7 +1190,7 @@ describe("rights guard transaction check", () => {
       "t.storage, t.storage_id, t.scope_kind_id, t.scope, t.container, t.custom_role, t.archetype, t.level, t.level_id"
     const holders = domain.contracts.rightsCatalogs.map((catalog) =>
       tree(
-        `INSERT INTO simetra.rights_tx_holders (xid, level, level_id, scope) SELECT txid_current(), '${catalog.level.level}', ${catalog.level.level === "scope" ? `'${catalog.level.scopeKindId}'::uuid` : "NULL::uuid"}, h.scope FROM (${fullAccessHolderRows(catalog, domain.contracts, domain.physical, style)}) h WHERE h.actor = v_actor`
+        `INSERT INTO simetra.rights_tx_holders (xid, level, level_id, scope) SELECT txid_current(), '${catalog.level.level}', ${catalog.level.level === "scope" ? `'${catalog.level.scopeKindId}'::uuid` : "NULL::uuid"}, h.scope FROM (${holderRows("all", { fullAccess: true }, catalog, domain.contracts, domain.physical, style)}) h WHERE h.actor = v_actor`
       )
     )
     expect(holders).toHaveLength(2)
@@ -1490,7 +1490,7 @@ function holderChecks(sql: string) {
 /**
  * Підрахунок дієвих носіїв рівня: `join` — шлях від призначення до
  * користувача. З «Користувачами» (`service`) службовий носій не рахується
- * (спека М9 §5.2): носії `fullAccessHolderRows` без службових видів.
+ * (спека М9 §5.2): носії `holderRows` з політикою `nonService`.
  */
 const holderCount = (
   assignments: string,
@@ -1501,7 +1501,7 @@ const holderCount = (
   service = true
 ) => {
   const candidates = `SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL`
-  // Фільтр виду — над кандидатами з архетипом (`nonServiceHolderRows`), той
+  // Фільтр виду — над кандидатами з архетипом (політика `nonService`), той
   // самий фрагмент, що лічба плану розгортання (Рх20); роль — після нього.
   const rows = service
     ? `SELECT h.scope, h.actor, h.archetype FROM (${candidates}) h WHERE NOT EXISTS (SELECT 1 FROM public.users su WHERE su.id = h.actor AND su.user_kind IN ('machine', 'system'))`
