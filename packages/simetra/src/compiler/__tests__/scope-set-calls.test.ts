@@ -414,7 +414,12 @@ describe("sql.scope-set-direct-call: debt reachable by an agent is no exception 
       await findings(
         {
           [PROJECT_MODULE]: `CREATE FUNCTION public.project_notes() RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT n.id FROM public.task_notes n $$;\n`,
-          [SHARED]: trigger("task_notes", "notes_gone", WRAPPER),
+          // Читання налаштування голова не робить (`setting`), борг — може.
+          [SHARED]: trigger(
+            "task_notes",
+            "notes_gone",
+            "current_setting('application_name')"
+          ),
         },
         []
       )
