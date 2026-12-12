@@ -6,6 +6,7 @@ import {
   type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeObject,
+  type RuntimeRegister,
   type RuntimeSection,
 } from "../catalog"
 import {
@@ -88,6 +89,24 @@ const without = <K extends keyof RuntimeCatalog>(key: K): RuntimeCatalog => {
   delete copy[key]
   return copy
 }
+
+// Хеш форми читання тут лишається рівним: правка колонок віртуальної таблиці
+// судиться окремою умовою ⊆, а не лише тим, що хеш зазвичай рухається з нею.
+const withRegister = (change: (r: RuntimeRegister) => RuntimeRegister) =>
+  runtimeCatalog({ registers: registers.map(change) })
+
+const withVirtualTable = (
+  kind: RuntimeRegister["virtualTables"][number]["kind"],
+  change: (
+    t: RuntimeRegister["virtualTables"][number]
+  ) => RuntimeRegister["virtualTables"][number]
+) =>
+  withRegister((r) => ({
+    ...r,
+    virtualTables: r.virtualTables.map((t) =>
+      t.kind === kind ? change(t) : t
+    ),
+  }))
 
 const incompatible = (
   section: keyof RuntimeCatalog,
@@ -205,11 +224,27 @@ describe("judgeCatalogCompatibility", () => {
       incompatible("registers", REGISTER_ID),
     ],
     [
-      "a host register with another record",
+      "a host register with another readHash",
       base,
-      runtimeCatalog({
-        registers: registers.map((r) => ({ ...r, name: "Balance" })),
-      }),
+      withRegister((r) => ({ ...r, readHash: "1".repeat(64) })),
+      incompatible("registers", REGISTER_ID),
+    ],
+    [
+      "a host virtual table column missing in the applied catalog",
+      base,
+      withVirtualTable("balance", (t) => ({
+        ...t,
+        columns: t.columns.filter((c) => c.column !== "hours"),
+      })),
+      incompatible("registers", REGISTER_ID),
+    ],
+    [
+      "a host virtual table kind missing in the applied catalog",
+      base,
+      withRegister((r) => ({
+        ...r,
+        virtualTables: r.virtualTables.filter((t) => t.kind !== "turnovers"),
+      })),
       incompatible("registers", REGISTER_ID),
     ],
     [
@@ -484,6 +519,21 @@ describe("judgeCatalogCompatibility", () => {
       runtimeCatalog({
         registers: [...registers, { ...registers[0]!, id: OTHER_ID }],
       }),
+    ],
+    [
+      "an applied virtual table with an extra column",
+      base,
+      withVirtualTable("balance", (t) => ({
+        ...t,
+        columns: [...t.columns, { ...t.columns[1]!, column: "extra" }],
+      })),
+    ],
+    // Контракт регістра — хеш форми читання й колонки (спека П4 §6.3): ім'я
+    // регістра в нього не входить, як і перейменування у `readHash`.
+    [
+      "a renamed register",
+      base,
+      withRegister((r) => ({ ...r, name: "Balance" })),
     ],
     [
       "a new object constraint",

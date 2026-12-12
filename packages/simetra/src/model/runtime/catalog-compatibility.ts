@@ -4,6 +4,7 @@ import {
   type RuntimeCatalog,
   type RuntimeConstraint,
   type RuntimeObject,
+  type RuntimeRegister,
   type RuntimeSection,
 } from "./catalog"
 import { objectColumns } from "./columns"
@@ -99,6 +100,38 @@ const objects = (
   return undefined
 }
 
+/**
+ * Контракт регістра (спека П4 §6.3, П4-B §10): запис хоста відомий, хеш форми
+ * читання рівний, а колонки кожної віртуальної таблиці хоста — підмножина
+ * колонок тієї самої таблиці застосованого; нові регістри допустимі.
+ */
+const registers = (
+  host: readonly RuntimeRegister[] | undefined,
+  applied: readonly RuntimeRegister[] | undefined
+): Mismatch | undefined => {
+  for (const register of host ?? []) {
+    const match = applied?.find((a) => a.id === register.id)
+    if (match === undefined || !registerFits(register, match)) {
+      return { id: register.id }
+    }
+  }
+  return undefined
+}
+
+function registerFits(host: RuntimeRegister, applied: RuntimeRegister) {
+  if (host.readHash !== applied.readHash) return false
+  return host.virtualTables.every((table) => {
+    const match = applied.virtualTables.find((a) => a.kind === table.kind)
+    return (
+      match !== undefined &&
+      within(
+        table.columns.map((c) => c.column),
+        match.columns.map((c) => c.column)
+      )
+    )
+  })
+}
+
 /** A rule for every top-level catalog field, typed by that field. */
 // `Required` дає обов'язковий рядок і опційному полю, а тип правила бере поле
 // з `undefined`: відсутність прапорця — теж значення, яке правило судить.
@@ -125,7 +158,7 @@ export const CATALOG_COMPATIBILITY_RULES = {
   adoptedFacts: equal,
   roles: sameByIdWithoutTitle,
   rightsSets: sameByIdWithoutTitle,
-  registers: sameById,
+  registers,
   objects,
 } satisfies CatalogRules
 
