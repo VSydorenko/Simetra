@@ -380,6 +380,28 @@ const mirrorLog = (): Layer => ({
   }),
 })
 
+const DOMAIN_LOG_FILE = "custom-tables/DomainLog/DomainLog.meta.json"
+
+/** `domain_log`: колонка `team` типу Raw — домен `team_ref` з `DEFAULT`. */
+const domainLog = (): Layer => ({
+  [DOMAIN_LOG_FILE]: customTable("DomainLog", {
+    id: uuid(9740),
+    physicalName: "domain_log",
+    scope: "none",
+    columns: [
+      uuidColumn(9741, "id"),
+      {
+        id: uuid(9742),
+        name: "team",
+        physicalName: "team",
+        type: "Raw",
+        pgType: "public.team_ref",
+      },
+    ],
+    primaryKey: { name: "domain_log_pkey", columns: ["id"] },
+  }),
+})
+
 /** Боргова функція одного значення множини `set` (тіло без волатильності). */
 const pick = (set: string) =>
   `CREATE FUNCTION public.team_pick() RETURNS uuid LANGUAGE sql AS $$ SELECT t.v FROM ${set} AS t(v) LIMIT 1 $$;\n`
@@ -525,6 +547,23 @@ const REACH: ReachCase[] = [
     layers: [mirror(), mirrorLog()],
     file: TASK_FILE,
     chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_logged → public.mirror_logged → public.mirror_log/columns/1/default → public.team_pick`,
+    debt: { file: SHARED, unit: "function:public.team_pick()" },
+  },
+  {
+    name: "a domain DEFAULT of a column type of a table a reached trigger inserts into",
+    sql: (set) => ({
+      [SHARED]:
+        pick(set) +
+        `CREATE DOMAIN public.team_ref AS uuid DEFAULT public.team_pick();\n` +
+        triggerDoing(
+          "checklist_mirror",
+          "mirror_domain",
+          "INSERT INTO public.domain_log (id) VALUES (OLD.id)"
+        ),
+    }),
+    layers: [mirror(), domainLog()],
+    file: TASK_FILE,
+    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_domain → public.mirror_domain → public.team_ref → public.team_pick`,
     debt: { file: SHARED, unit: "function:public.team_pick()" },
   },
   {

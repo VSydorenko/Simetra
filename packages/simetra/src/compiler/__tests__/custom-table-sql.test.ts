@@ -37,8 +37,6 @@ const NOT_SQL = new Set([
   "/columns/*/ref/name",
   "/columns/*/allowedTypes/*/name",
   "/columns/*/enum/name",
-  // Ім'я типу, не вираз: виклику функції воно не несе.
-  "/columns/*/pgType",
   "/primaryKey/name",
   "/primaryKey/columns/*",
   "/uniques/*/name",
@@ -62,6 +60,13 @@ const NOT_SQL = new Set([
   "/scopeColumn",
   "/search/fields/*",
 ])
+
+/**
+ * Рядкові поля з ребром замикання поза збирачем виразів: тип Raw-колонки
+ * може назвати домен моделі, чий `DEFAULT` обчислюється на вставці, — ребро
+ * до домену дає `Index.attached` за типами колонок фізичної таблиці.
+ */
+const EDGE_ELSEWHERE = new Set(["/columns/*/pgType"])
 
 /** Шляхи (масив — `*`) усіх рядкових полів схеми. */
 function stringPaths(schema: z.core.$ZodType, path: string[]): string[] {
@@ -133,12 +138,13 @@ const table = customTableSchema.parse(
 describe("declaredExpressions: every SQL field of CustomTable (#725)", () => {
   it("returns every string field not classified as plain text", () => {
     const paths = [...new Set(stringPaths(customTableSchema, []))]
-    for (const path of NOT_SQL) expect(paths).toContain(path)
+    for (const path of [...NOT_SQL, ...EDGE_ELSEWHERE])
+      expect(paths).toContain(path)
     const collected = declaredExpressions(table).map((e) =>
       e.pointer.replace(/\/\d+(?=\/|$)/g, "/*")
     )
     expect(collected.sort()).toEqual(
-      paths.filter((p) => !NOT_SQL.has(p)).sort()
+      paths.filter((p) => !NOT_SQL.has(p) && !EDGE_ELSEWHERE.has(p)).sort()
     )
   })
 })

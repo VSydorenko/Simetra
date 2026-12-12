@@ -31,7 +31,7 @@ import {
   pinnedSettingProblem,
   routineLanguage,
 } from "./closed-forms"
-import { unitCalls, unitRelations } from "./dependencies"
+import { unitCalls, unitRelations, unitTypes } from "./dependencies"
 import { routineBody } from "./function-body"
 import { relationNameText, type SqlParser } from "./parse"
 import {
@@ -742,9 +742,13 @@ class Index {
   }[] = []
   private readonly analyses = new Map<VerbatimUnit, Analysis>()
   private readonly reaches = new Map<VerbatimUnit, Reference[]>()
-  private readonly expressionRefs = new Map<
+  private readonly domains: VerbatimUnit[] = []
+  private readonly attachments = new Map<
     string,
-    { label: string; refs: Reference[] }[]
+    {
+      domains: VerbatimUnit[]
+      expressions: { label: string; refs: Reference[] }[]
+    }
   >()
   /** Судження функції-запиту за `identity` і ланцюжком: голову судять двічі. */
   readonly judgements = new Map<string, HeadJudgement>()
@@ -759,6 +763,7 @@ class Index {
       if (into !== undefined) {
         into.set(unit.name, [...(into.get(unit.name) ?? []), unit])
       }
+      if (unit.class === "domain") this.domains.push(unit)
       if (unit.class === "policy" || unit.class === "trigger") {
         for (const target of statementTargets(unit.tree as Node, "")) {
           const on = {
@@ -799,30 +804,47 @@ class Index {
 
   /**
    * Увесь SQL, прикріплений до таблиці (#725, ребро `Walk.relation` кроку
-   * досяжності): дослівні політики (з RLS), тригери й вирази метаданих
+   * досяжності): дослівні політики (з RLS), тригери, домени моделі, які
+   * називають типи її колонок (`DEFAULT` домену обчислюється на вставці без
+   * колонки й на `SET DEFAULT` без `DEFAULT` колонки), і вирази метаданих
    * (`declaredExpressions` — той самий перелік, що судить
-   * `checkDeclaredExpressions`) з посиланнями кожного. Вираз, що не
+   * `checkDeclaredExpressions`) з посиланнями кожного. Вираз чи тип, що не
    * розбирається, пропускається, як і там: його судить Postgres.
+   * Некваліфікований тип — домен цього імені будь-якої схеми (fail-closed).
    */
   attached(table: PhysicalTable): {
     units: VerbatimUnit[]
     expressions: { label: string; refs: Reference[] }[]
   } {
     const key = `${table.schema}.${table.name}`
-    let expressions = this.expressionRefs.get(key)
-    if (expressions === undefined) {
-      expressions = (this.scope.expressions.get(key) ?? []).map((e) => {
-        const parsed = this.scope.parse(`SELECT (${e.text})`)
-        return {
+    let found = this.attachments.get(key)
+    if (found === undefined) {
+      const { parse } = this.scope
+      const statements = (text: string) => {
+        const parsed = parse(text)
+        return parsed.ok ? parsed.statements.map((s) => s.stmt) : []
+      }
+      const types = table.columns.flatMap((c) =>
+        statements(`SELECT NULL::${c.type}`).flatMap((tree) =>
+          unitTypes({ tree }, parse)
+        )
+      )
+      found = {
+        domains: this.domains.filter((d) =>
+          types.some(
+            (t) =>
+              t.name === d.name &&
+              (t.schema === undefined || t.schema === d.schema)
+          )
+        ),
+        expressions: (this.scope.expressions.get(key) ?? []).map((e) => ({
           label: `${key}${e.pointer}`,
-          refs: parsed.ok
-            ? parsed.statements.flatMap((s) =>
-                treeReferences(s.stmt, this.scope.parse, true)
-              )
-            : [],
-        }
-      })
-      this.expressionRefs.set(key, expressions)
+          refs: statements(`SELECT (${e.text})`).flatMap((tree) =>
+            treeReferences(tree, parse, true)
+          ),
+        })),
+      }
+      this.attachments.set(key, found)
     }
     return {
       units: [
@@ -830,8 +852,9 @@ class Index {
           ? []
           : this.policiesOn(table, false)),
         ...on(this.triggers, table).map((t) => t.unit),
+        ...found.domains,
       ],
-      expressions,
+      expressions: found.expressions,
     }
   }
 
@@ -839,7 +862,8 @@ class Index {
    * Усе, що одиниця виконує, без судження форми (#725, крок досяжності
    * `Walk`): тіло функції чи процедури будь-якою мовою, яку читає порт,
    * обидва вирази політики, подання, тригер з його функцією, агрегат — його
-   * складові.
+   * складові, домен — його `DEFAULT` (CHECK домену судить правило голів
+   * `checkDomainChecks`).
    */
   reach(unit: VerbatimUnit): Reference[] {
     let found = this.reaches.get(unit)
@@ -852,6 +876,16 @@ class Index {
 
   private reachOf(unit: VerbatimUnit): Reference[] {
     const { parse, plpgsql } = this.scope
+    if (unit.class === "domain") {
+      const domain = (unit.tree as { CreateDomainStmt?: DomainTree })
+        .CreateDomainStmt
+      return (domain?.constraints ?? []).flatMap((c) =>
+        c.Constraint?.contype === "CONSTR_DEFAULT" &&
+        c.Constraint.raw_expr !== undefined
+          ? treeReferences(c.Constraint.raw_expr, parse, true)
+          : []
+      )
+    }
     if (unit.class === "policy") {
       const policy = (
         unit.tree as {
