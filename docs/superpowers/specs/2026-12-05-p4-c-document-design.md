@@ -3,7 +3,7 @@
 Issue: #143, #181, #485 — статус лише в GitHub
 Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) · ADR: [ADR-0155](../../adr/0155-privileged-posting-bounded-by-document.md), [ADR-0157](../../adr/0157-document-composite-operations.md), [ADR-0154](../../adr/0154-balance-control-is-application-policy.md), [ADR-0017](../../adr/0017-posting-shell-numbering-first-save-and-post.md), [ADR-0026](../../adr/0026-invariants-in-db-behavior-in-ts.md), [ADR-0067](../../adr/0067-command-kernel-sql-function.md), [ADR-0071](../../adr/0071-hooks-as-write-events.md) · Parent: [спека П4-C](2026-12-05-p4-c-posting-design.md)
 
-Блоки К2, К3, К7 (§3 і §4 батьківської спеки). Спирається на П4-A
+Блоки К2, К3, К7 (§3 і §4 батьківської спеки; К7 — Беклог). Спирається на П4-A
 ([спека П4](2026-10-26-p4-runtime-design.md) §6.4–§6.10): `runCommand`, фази,
 форма ядра, хуки, помилки. Тут — лише те, що документ додає. Приклади
 синтетичні: документ `Invoice`, регістр залишків `Stock`, вид скоупу `org`.
@@ -622,6 +622,9 @@ DEFINER` з `search_path = ''`. `AFTER`, бо судить фінальний р
 
 ### 5.10 К7. Власні дії на дроті (#485)
 
+К7 не входить у віху М6: проведенню власні дії не потрібні, блок — у Беклозі
+(#582), умова повернення — там. Розділ — проєкт механізму на час повернення.
+
 Вимога Е7 [моделі інтерфейсу](2026-11-26-ui-model-design.md) (Додаток Б):
 дія `customActions` (спека прав §3) виконується командою тим самим шляхом,
 що й `post`.
@@ -649,7 +652,8 @@ p_action text, p_item jsonb)` на основну таблицю довідни�
   `expectedVersion`. Згортка §5.3 лише отримує опис `customAction`.
 - **Документ:** дія з ефектами над проведеним документом — `command.invalid`
   `reason: "posted"` (незмінність); дія без ефектів дозволена.
-- Виклик із записувача T4 — К6.
+- Виклик із записувача T4 у К6 не входить: він з'являється разом із поверненням
+  блока (#582).
 
 ### 5.11 Тести
 

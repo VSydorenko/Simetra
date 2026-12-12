@@ -3,7 +3,7 @@
 Issue: #143, #181, #486 — статус лише в GitHub
 Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) · ADR: [ADR-0154](../../adr/0154-balance-control-is-application-policy.md), [ADR-0023](../../adr/0023-register-reads-view-contract-monthly-turnovers.md) · Parent: [спека П4-C](2026-12-05-p4-c-posting-design.md)
 
-Блоки К4, К5a, К5b, К6 (§3 і §4 батьківської спеки). Регістр накопичення — фізика
+Блоки К4, К5a, К5b, К6 (§3 і §4 батьківської спеки; К6 — віха М5). Регістр накопичення — фізика
 спеки П2 §7 і [«Платформи в Postgres»](2026-10-01-platform-in-postgres-design.md)
 §6 (рухи, `<reg>_turnovers_month`, `<reg>_totals`). Приклади синтетичні:
 регістр залишків `Stock` з вимірами `warehouse`, `item` і ресурсом
