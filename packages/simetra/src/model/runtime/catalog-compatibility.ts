@@ -25,8 +25,8 @@ interface Mismatch {
 /** A rule of one top-level field: host value against applied value. */
 export type CatalogFieldRule<T> = (host: T, applied: T) => Mismatch | undefined
 
-// Обидва боки — JSON (застосований пройшов через jsonb, що переставляє ключі):
-// порядок ключів не важить, порядок масивів важить, відсутній ключ дорівнює
+// Обидва боки — розібраний JSON: порядок ключів не важить (застосований
+// приходить із jsonb), порядок масивів важить, відсутній ключ дорівнює
 // `undefined`.
 function sameValue(left: unknown, right: unknown): boolean {
   if (left === right) return true

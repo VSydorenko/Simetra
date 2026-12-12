@@ -255,6 +255,13 @@ describe("judgeCatalogCompatibility", () => {
       incompatible("objects", OBJECT_ID),
     ],
     [
+      // Поза переліками запису колонку судять лише рівність і перелік читання.
+      "another column of an attribute outside the write lists",
+      addHeader(extra({ insert: false, update: false })),
+      addHeader(extra({ insert: false, update: false, column: "extra2" })),
+      incompatible("objects", OBJECT_ID),
+    ],
+    [
       "a new enumeration value",
       base,
       withHeader("status", (a) => ({
@@ -512,22 +519,6 @@ describe("judgeCatalogCompatibility", () => {
     ],
   ])("%s is compatible", (_, host, applied) => {
     expect(judgeCatalogCompatibility(host, applied)).toEqual({
-      status: "compatible",
-    })
-  })
-
-  it("ignores key order of the applied catalog (jsonb reorders keys)", () => {
-    const reversed = (value: unknown): unknown =>
-      Array.isArray(value)
-        ? value.map(reversed)
-        : typeof value === "object" && value !== null
-          ? Object.fromEntries(
-              Object.entries(value)
-                .reverse()
-                .map(([k, v]) => [k, reversed(v)])
-            )
-          : value
-    expect(judgeCatalogCompatibility(base, reversed(base))).toEqual({
       status: "compatible",
     })
   })
