@@ -235,7 +235,9 @@ false)`:
 - з реєстратором — рухи, чий `(period, recorder_type, recorder_id)` `<` (за
   `p_inclusive` — `<=`) `(p_at, p_recorder_type COLLATE pg_catalog."C",
   p_recorder_id)`;
-- формула: **залишок читається назад від `totals`** — `totals` ключа мінус
+- формула ([дослідження
+  регістрів](../../research/runtime/accumulation-registers-research-2026-12.md)
+  §5): **залишок читається назад від `totals`** — `totals` ключа мінус
   `turnovers_month` місяців після місяця моменту в поясі проєкту мінус активні
   рухи місяця моменту, що лежать на межі чи після неї. Межа хвоста — строге
   доповнення межі залишку: без реєстратора `period > p_at`; з реєстратором
