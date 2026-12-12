@@ -8,7 +8,7 @@ import {
 import { describe, expect, it } from "vitest"
 import { prepareInput } from "../phase"
 import { prepareRead } from "../read"
-import { commandObject, ID, rootCatalog } from "./fixtures"
+import { PREPARE, commandObject, ID, rootCatalog } from "./fixtures"
 import { ORGANIZATION } from "./harness"
 
 /**
@@ -58,7 +58,7 @@ const refusalOf = (
   on: RuntimeCatalog = oddCatalog
 ): CommandError | undefined => {
   try {
-    prepareInput(on, input)
+    prepareInput(on, input, PREPARE)
   } catch (e) {
     if (e instanceof CommandFailure) return e.error
     throw e

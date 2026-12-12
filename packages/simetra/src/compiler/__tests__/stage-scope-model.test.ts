@@ -10,12 +10,17 @@ import {
   catalog,
   customTable,
   document,
-  metaFiles,
+  metaFiles as plainMetaFiles,
+  withMovements,
   organization,
   project,
   scopedProject,
   uuid,
 } from "./helpers"
+
+/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+const metaFiles = (entries: Record<string, unknown>) =>
+  plainMetaFiles(withMovements(entries))
 
 const PROJECT = "project.meta.json"
 const ORG = "catalogs/Organization/Organization.meta.json"
@@ -555,7 +560,8 @@ describe("stage 3: scope", () => {
       origin: { scopeKindId: ORG_KIND_ID },
     })
     expect(stock.uniques).toEqual([])
-    // Реєстратор — пара без FK, тож на документ посилання немає.
+    // Пара реєстратора FK не має; FK на шапку документа ставить лише
+    // `rec_<мітка>` (К3, Р-К3-12).
     expect(stock.foreignKeys).toEqual([
       expect.objectContaining({
         name: "stock_org_id_counterparty_id_fkey",
@@ -573,6 +579,15 @@ describe("stage 3: scope", () => {
           schema: "public",
           table: "organization",
           columns: ["id"],
+        },
+      }),
+      expect.objectContaining({
+        name: "stock_rec_sale_recorder_posted_fkey",
+        columns: ["rec_sale", "recorder_posted"],
+        references: {
+          schema: "public",
+          table: "sale",
+          columns: ["id", "posted"],
         },
       }),
     ])
@@ -775,7 +790,8 @@ const uniqueText = (name: string, physicalName: string) =>
 
 describe("stage 3: numbering uniqueness in scope", () => {
   // #144: унікальність номера й коду тримає реєстр номерів, на таблиці
-  // шапки в скоупі лишається лише `UNIQUE (org_id, id)` складених FK
+  // шапки в скоупі лишається лише `UNIQUE (org_id, id)` складених FK (і
+  // `UNIQUE (id, posted)` документа — ціль FK рухів)
   it.each([
     [
       "document",
@@ -791,7 +807,15 @@ describe("stage 3: numbering uniqueness in scope", () => {
     "scoped %s has no unique over its number or code",
     async (_, table, entries) => {
       const physical = await compileScoped(entries)
-      expect(uniquesOf(tableOf(physical, table))).toEqual([["org_id", "id"]])
+      expect(uniquesOf(tableOf(physical, table))).toEqual(
+        table === "invoice"
+          ? // Документ ще й `UNIQUE (id, posted)` — ціль FK рухів (К3, Р-К3-12).
+            [
+              ["id", "posted"],
+              ["org_id", "id"],
+            ]
+          : [["org_id", "id"]]
+      )
     }
   )
 })

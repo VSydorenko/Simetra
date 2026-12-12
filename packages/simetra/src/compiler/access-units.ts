@@ -69,6 +69,7 @@ import { isDeclaredTable, sqlLiteral } from "./stages/model"
 import {
   findStandardColumn,
   standardColumn,
+  transitionWrittenOf,
   styleFreeColumn,
 } from "./standard-column"
 import type { ParsedObject } from "./stages/files"
@@ -95,7 +96,6 @@ export function accessContracts(
   snapshotSets: ReadonlySet<string>
 ): AccessContract[] {
   const byId = new Map(objects.map((o) => [o.id ?? "", o]))
-  const rightsById = new Map(rights.map((r) => [r.objectId, r]))
   const roots = new Set(
     scopeKinds.flatMap((k) => ("objectId" in k.root ? [k.root.objectId] : []))
   )
@@ -146,7 +146,9 @@ export function accessContracts(
             users,
             fixed: roleFixedColumns(object),
             transitions: main
-              ? (rightsById.get(objectId)?.transitions ?? [])
+              ? transitionWrittenOf(object, table, attributeCase).map(
+                  (column) => ({ column })
+                )
               : [],
             // Рядок видаляє команда лише з «Призначень ролей» і довідника
             // членства виду з запрошеннями — скасування запрошення (спека

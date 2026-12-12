@@ -55,12 +55,15 @@ describe("actions(obj)", () => {
       actions.map((a) => ({ name: a.name, requires: actionRequires(a) }))
     )
     expect(close.get("unpost")).toEqual(["post", "read", "update"])
-    // Вимога не переносить ефектів: post пише лише свою ознаку, не шапку й ТЧ.
-    expect(actions.find((a) => a.name === "post")!.effects).toEqual({
-      dml: ["update"],
-      header: ["posted"],
-      tabularSections: false,
-    })
+    // Вимога не переносить ефектів: post пише лише ознаку проведення (коли й
+    // ким), не шапку й ТЧ.
+    for (const name of ["post", "unpost"]) {
+      expect(actions.find((a) => a.name === name)!.effects).toEqual({
+        dml: ["update"],
+        header: ["posted", "postedAt", "postedBy"],
+        tabularSections: false,
+      })
+    }
   })
 
   it("marks tabular sections only for kinds that have them", () => {

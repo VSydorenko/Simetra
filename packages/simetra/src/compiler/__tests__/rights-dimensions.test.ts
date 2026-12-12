@@ -189,6 +189,19 @@ describe("access dimensions", () => {
   it("maps a register dimension", async () => {
     const contracts = await compiled(
       withDimension({
+        // Реєстратор називає регістр, як регістр — реєстратора.
+        [TASK_FILE]: {
+          registerMovements: [ref("AccumulationRegister", "RegionStock")],
+          posting: {
+            movements: [
+              {
+                register: ref("AccumulationRegister", "RegionStock"),
+                source: "document",
+                fields: { qty: "1" },
+              },
+            ],
+          },
+        },
         [STOCK_FILE]: {
           id: STOCK_ID,
           kind: "AccumulationRegister",
@@ -197,6 +210,7 @@ describe("access dimensions", () => {
           kindLabel: "region_stock",
           scope: "org",
           registerType: "Turnover",
+          recorderTypes: [ref("Document", "Task")],
           dimensions: [
             {
               id: uuid(6071),

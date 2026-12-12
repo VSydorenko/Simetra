@@ -105,6 +105,7 @@ import { buildRightsSignalUnits } from "./rights/signal-triggers"
 import { buildHierarchyUnits } from "./hierarchy-units"
 import { buildLanguageStateUnits } from "./language-state-units"
 import { buildNumberingUnits } from "./numbering-units"
+import { buildMovementFunctionUnits, buildPostingUnits } from "./posting-units"
 import { buildTotalsUnits } from "./totals-units"
 import { buildVirtualTableUnits } from "./virtual-table-units"
 import { buildMechanicsUnits } from "./mechanics-units"
@@ -985,6 +986,19 @@ export async function runStages(
     { roles, users, membershipSources: sources.membershipSources },
     stage1.project.database.provider
   )
+  // Незмінність проведеного — для кожного проєкту: правило діє для будь-якого
+  // автора запису; `command_current` є лише з функціями прав.
+  baseUnits.push(
+    ...buildPostingUnits(
+      physical,
+      stage1.objects,
+      stage1.project.naming.attributeCase,
+      stage1.project.database.provider,
+      rightsFunctions,
+      module,
+      parse
+    )
+  )
   // Нумерація — для кожного проєкту (імпорт і мігратор пишуть без команд);
   // `command_current` для префікса є лише з функціями прав (Р-К1-7).
   baseUnits.push(
@@ -1084,6 +1098,25 @@ export async function runStages(
         plpgsql,
       })
     : []
+  // Функції рухів оболонки проведення — до ядер: ядра `post`/`unpost` кличуть
+  // їх, і ребро `requires` бере їхню одиницю з `baseUnits`. Ті самі контракти
+  // ядер, тож функції є рівно там, де є ядра.
+  baseUnits.push(
+    ...buildMovementFunctionUnits({
+      catalogCommands,
+      rights,
+      registers: registerUnitsInput.registers,
+      objects: stage1.objects,
+      movementQueries: wrappers,
+      physical,
+      attributeCase: stage1.project.naming.attributeCase,
+      provider: stage1.project.database.provider,
+      module,
+      units: baseUnits,
+      parse,
+      plpgsql,
+    })
+  )
   // Оракул каналу, відправка сигналу й політика `INSERT` outbox — за тією
   // самою умовою, що ядро: сигнали шле лише воно (спека П4-B §8.2). Першими:
   // ядро кличе `simetra.signal`, і ребро `requires` бере її одиницю.
@@ -1293,6 +1326,7 @@ export async function runStages(
       `the invitation existence trigger of ${name(unit.ownerObjectId)}`,
     numbering: (unit) => `the numbering of ${name(unit.ownerObjectId)}`,
     totals: (unit) => `the totals of ${name(unit.ownerObjectId)}`,
+    posting: (unit) => `the posted-state guard of ${name(unit.ownerObjectId)}`,
     virtualTables: (unit) =>
       `the virtual tables of ${name(unit.ownerObjectId)}`,
   }

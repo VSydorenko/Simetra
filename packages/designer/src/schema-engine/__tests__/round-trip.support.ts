@@ -15,6 +15,7 @@ import {
   PROVIDER_OWNER_ROLES,
   SIGNAL_OUTBOX,
   type CatalogModel,
+  type CatalogTable,
   type PhysicalTable,
 } from "simetra/model"
 import {
@@ -1350,6 +1351,76 @@ export function describeReferenceDomain(): void {
       expect(refusals).toEqual([
         { code: "schema.reserved", file: "sql/simetra/kind_labels.sql" },
       ])
+    })
+  })
+}
+
+/**
+ * Інваріант реєстратора (спека документа §5.7) у знімку компілятора — та сама
+ * форма, яку повертає витяг designer: інакше кожен план бачив би зміну
+ * генерованої колонки, часткового індексу чи `CHECK`. Реєструється з файлу
+ * профілю `postgres`.
+ */
+export function describeRecorderInvariant(): void {
+  describe("the recorder invariant of the snapshot is what the extract returns", () => {
+    it("guard columns, their CHECK, deferred composite FK and partial index, and the header UNIQUE", async () => {
+      const original = await compile(readReferenceDomain(testProvider()))
+      expect(errors(original.diagnostics)).toEqual([])
+      const model = original.model!
+      const { scope } = await engineScope(model)
+      const guarded = model.physical.tables.filter((t) =>
+        t.columns.some((c) => c.origin.recorderGuard === true)
+      )
+      expect(guarded.length).toBeGreaterThan(0)
+      const headers = new Set(
+        guarded.flatMap((t) =>
+          t.foreignKeys
+            .filter((f) => f.columns.includes("recorder_posted"))
+            .map((f) => `${f.references.schema}.${f.references.table}`)
+        )
+      )
+      expect(headers.size).toBeGreaterThan(0)
+      const guardOf = (table: CatalogTable | PhysicalTable) => ({
+        columns: table.columns
+          .filter(
+            (c) => c.name === "recorder_posted" || c.name.startsWith("rec_")
+          )
+          .map(({ name, type, notNull, default: value, generated }) => ({
+            name,
+            type,
+            notNull,
+            default: value,
+            generated,
+          })),
+        order: table.columns.map((c) => c.name),
+        checks: table.checks.filter((c) => c.expression === "recorder_posted"),
+        foreignKeys: table.foreignKeys.filter((f) =>
+          f.columns.includes("recorder_posted")
+        ),
+        indexes: table.indexes.filter((i) => i.where !== undefined),
+      })
+      await inTarget(renderDesiredState(model).sql, scope, async (target) => {
+        const extracted = await engine.extract(target, scope)
+        expect(errors(extracted.diagnostics)).toEqual([])
+        const found = (table: PhysicalTable) =>
+          extracted.model.tables.find(
+            (t) => t.schema === table.schema && t.name === table.name
+          )!
+        for (const table of guarded) {
+          expect(guardOf(found(table))).toEqual(guardOf(table))
+        }
+        for (const name of headers) {
+          const table = model.physical.tables.find(
+            (t) => `${t.schema}.${t.name}` === name
+          )!
+          const uniqueOf = (t: CatalogTable | PhysicalTable) =>
+            t.uniques.filter(
+              (u) => u.columns.length === 2 && u.columns[1] === "posted"
+            )
+          expect(uniqueOf(table)).toHaveLength(1)
+          expect(uniqueOf(found(table))).toEqual(uniqueOf(table))
+        }
+      })
     })
   })
 }

@@ -47,6 +47,7 @@ const FAMILIES: readonly PlatformTriggerFamily[] = [
   "invitations",
   "totals",
   "storage",
+  "posted",
 ]
 
 // Тригери застосунку (генератор `subscription`) реєстр платформи не описує

@@ -517,6 +517,8 @@ export function errorToWire(
   error: CommandError
 ): WireCommandError {
   const { object, path, pathKind, attributes, ...rest } = error
+  // `shortage` до К5b лише в процесі: у формі передачі його немає.
+  delete rest.shortage
   const entry =
     object === undefined ? undefined : index.byRef.get(refKey(object))
   const map = (kind: ErrorPathKind, p: string) =>

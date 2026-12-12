@@ -181,6 +181,28 @@ describe("derived columns: classification", () => {
     expect(planned([dropSearch]).map((s) => s.class)).toEqual(["catalogOnly"])
   })
 
+  it("dropping a recorder guard column is not destructive, unmarked it is", () => {
+    // `recorder_posted` / `rec_<мітка>` дає база, а не клієнт: зняття не втрата
+    const marked = snapshot(false)
+    marked.columns = marked.columns.map((c) =>
+      c.name === "c_search" ? { ...c, origin: { recorderGuard: true } } : c
+    )
+    const run = (applied: PhysicalTable) =>
+      classifySteps(
+        planDerivedColumns([dropSearch], {
+          live: live(true),
+          applied: [applied],
+          desired: [],
+          names: SAME,
+          parse,
+        }),
+        live(true),
+        parse
+      ).map((s) => s.class)
+    expect(run(marked)).toEqual(["catalogOnly"])
+    expect(run(snapshot(false))).toEqual(["destructive"])
+  })
+
   it("the same column without the snapshot fact is an ordinary column", () => {
     expect(
       planned([dropSearch], { derived: false }).map((s) => s.class)

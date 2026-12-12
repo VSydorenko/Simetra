@@ -60,10 +60,37 @@ export function registersK5a(): Map<string, string> {
   )
   stock.recorderTypes.push({ kind: "Document", name: "Act" })
   files.set(path, JSON.stringify(stock))
+  // Зв'язок документ ↔ регістр — в обидва боки: обидва реєстратори пишуть і
+  // новий ресурс `cost` (рухи постійні, таблиць регістрів не читають).
+  const salePath = "documents/Sale/Sale.meta.json"
+  const sale = JSON.parse(files.get(salePath)!) as {
+    posting: { movements: { register: { name: string }; fields: object }[] }
+  }
+  for (const movement of sale.posting.movements) {
+    if (movement.register.name === "Stock") {
+      movement.fields = { ...movement.fields, cost: "1" }
+    }
+  }
+  files.set(salePath, JSON.stringify(sale))
+  const stockRef = { kind: "AccumulationRegister", name: "Stock" }
   files.set(
     "documents/Act/Act.meta.json",
     JSON.stringify(
-      document("Act", { scope: "org", numbering: { autonumber: false } })
+      document("Act", {
+        scope: "org",
+        numbering: { autonumber: false },
+        registerMovements: [stockRef],
+        posting: {
+          movements: [
+            {
+              register: stockRef,
+              source: "document",
+              movementType: "Receipt",
+              fields: { qty: "1", cost: "1" },
+            },
+          ],
+        },
+      })
     )
   )
   return files

@@ -118,6 +118,8 @@ describe("buildEffectsUnits", () => {
       "number",
       "date",
       "posted",
+      "posted_at",
+      "posted_by_id",
       "deletion_mark",
       "created_at",
       "assignee_id",
@@ -128,7 +130,13 @@ describe("buildEffectsUnits", () => {
       content.filter((c) => !columns.includes(c))
     // Шапка `update` — уся шапка без колонок переходів (спека прав §5.3), тож
     // оновлення порівнює саме їх.
-    const updateCompared = ["posted", "deletion_mark"]
+    // posted_at і posted_by_id пише лише ядро post: `update` їх не змінює.
+    const updateCompared = [
+      "posted",
+      "posted_at",
+      "posted_by_id",
+      "deletion_mark",
+    ]
     const direction = (from: boolean, to: boolean) =>
       raiseIf(
         `OLD.posted IS DISTINCT FROM NEW.posted AND (OLD.posted IS DISTINCT FROM ${from} OR NEW.posted IS DISTINCT FROM ${to})`,
@@ -179,13 +187,13 @@ describe("buildEffectsUnits", () => {
       "ELSIF v_action = 'post' THEN",
       ...onlyOp("UPDATE"),
       ...onUpdate([
-        ...unchanged(t, except("posted")),
+        ...unchanged(t, except("posted", "posted_at", "posted_by_id")),
         ...direction(false, true),
       ]),
       "ELSIF v_action = 'unpost' THEN",
       ...onlyOp("UPDATE"),
       ...onUpdate([
-        ...unchanged(t, except("posted")),
+        ...unchanged(t, except("posted", "posted_at", "posted_by_id")),
         ...direction(true, false),
       ]),
       `ELSIF v_action = '${REASSIGN_ACTION_ID}' THEN`,

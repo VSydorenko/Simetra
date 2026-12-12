@@ -330,9 +330,16 @@ describe("command transaction", () => {
       undefined,
     ],
     [
+      "delete without expectedVersion",
+      { action: "delete", object: CLIENT, id: ID },
+      "expectedVersion",
+    ],
+    [
+      // Правило версії в пакеті (Р-К3-9): операція без версії й без попередньої
+      // операції над ключем — `command.invalid` без шляху.
       "update without expectedVersion",
       { ...create, action: "update" },
-      "expectedVersion",
+      undefined,
     ],
     [
       "markDeletion without mark",

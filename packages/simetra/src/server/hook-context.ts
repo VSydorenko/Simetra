@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { BATCH_MAX, CommandFailure } from "simetra/model"
 import type {
   CommandError,
-  HookContext,
+  BalanceRow,
+  PostingContext,
   ReadQuery,
   ReadResultOf,
   RuntimeObject,
@@ -26,6 +27,11 @@ export interface HookPhase {
   op: PreparedOperation
   /** Новий на кожну фазу: дані хуків не переходять у фазу `ctx.run` і в повтор. */
   additionalProperties: Map<string, unknown>
+  /**
+   * `ctx.balances` фази проведення (одиниця «контекст + виклик», спека
+   * документа §5.5); немає в інших фаз. Аргументи — як їх передав хук.
+   */
+  balances?(register: unknown, options: unknown): Promise<BalanceRow[]>
   /** Validates and runs a phase started by `ctx.run`. */
   runNested(operation: unknown): Promise<Record<string, unknown>>
 }
@@ -75,7 +81,7 @@ interface Scope {
 export async function callHook<T>(
   tx: Transaction,
   phase: HookPhase,
-  hook: (ctx: HookContext) => T | Promise<T>
+  hook: (ctx: PostingContext) => T | Promise<T>
 ): Promise<T> {
   const scope: Scope = { live: true, pending: new Set() }
   let outcome: { value: T } | undefined
@@ -107,11 +113,8 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
   // контексті своєї спроби: збережений `ctx` інакше виконав би
   // запит у чужій транзакції з чужими claims.
   const valid = () => scope.live && frames.getStore()?.tx === tx
-  const misuse = () => {
-    tx.state.log({
-      kind: "hook",
-      error: new Error("hook context used outside its hook"),
-    })
+  const misuse = (what = "hook context used outside its hook") => {
+    tx.state.log({ kind: "hook", error: new Error(what) })
     const failure = new CommandFailure(INTERNAL)
     // Відмова закриває чергу команди, у чиєму контексті стався виклик,
     // перехопивши її, хук не закомітить команду без цієї дії.
@@ -151,7 +154,7 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
     promise.catch(() => undefined)
     return promise
   }
-  const ctx: HookContext = {
+  const ctx: PostingContext = {
     object: { kind: object.kind, name: object.name },
     id: op.id,
     action: op.action,
@@ -199,20 +202,29 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
           tx.anomaly(error)
         }
       }),
-    reject(code, path) {
+    // Властивість є в кожному `ctx`, а тип її дає лише проведенню: хук, що
+    // перехопив би `TypeError` поза проведенням, інакше закомітив би команду
+    // з пропущеним читанням для контролю. Зловживання закриває чергу.
+    balances: (register: unknown, options: unknown) =>
+      track(async () => {
+        if (phase.balances === undefined) {
+          throw misuse("ctx.balances outside posting and undoPosting")
+        }
+        return phase.balances(register, options)
+      }),
+    reject(code, options) {
       if (!valid()) throw misuse()
+      const { path, shortage } = options ?? {}
       // Шлях застосунку — відносно об'єкта фази хука, тож його простір імен —
       // реквізити й ТЧ цього об'єкта.
+      const base: CommandError = {
+        code: "command.rejected",
+        reason: code,
+        ...(shortage === undefined ? {} : { shortage }),
+      }
       tx.abort(
         withObject(
-          path === undefined
-            ? { code: "command.rejected", reason: code }
-            : {
-                code: "command.rejected",
-                reason: code,
-                path,
-                pathKind: "attribute",
-              },
+          path === undefined ? base : { ...base, path, pathKind: "attribute" },
           object
         )
       )
@@ -222,5 +234,6 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
       tx.afterCommit.push(fn)
     },
   }
+  // Типи розділяють контекст запису й проведення; рантайм — одна форма.
   return Object.freeze(ctx)
 }

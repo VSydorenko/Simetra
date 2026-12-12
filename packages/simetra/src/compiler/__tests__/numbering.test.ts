@@ -301,7 +301,10 @@ describe("effective numerator", () => {
       })
       const { tables } = result.model!.physical
       for (const name of ["invoice", "receipt"]) {
-        expect(tableOf(tables, name).uniques).toEqual([])
+        // Єдиний UNIQUE шапки — ціль FK рухів реєстратора (К3, Р-К3-12).
+        expect(tableOf(tables, name).uniques.map((u) => u.columns)).toEqual([
+          ["id", "posted"],
+        ])
         expect(tableOf(tables, name).columns.map((c) => c.name)).not.toContain(
           "number_period"
         )

@@ -6,12 +6,17 @@ import {
   catalog,
   customTable,
   document,
-  metaFiles,
+  metaFiles as plainMetaFiles,
+  withMovements,
   organization,
   project,
   scopedProject,
   uuid,
 } from "./helpers"
+
+/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+const metaFiles = (entries: Record<string, unknown>) =>
+  plainMetaFiles(withMovements(entries))
 
 const PROJECT = "project.meta.json"
 const ORG = "catalogs/Organization/Organization.meta.json"
@@ -458,7 +463,8 @@ describe("стадія 4: скоуп", () => {
             ...rest,
           ],
         },
-        [STOCK]: register("org", []),
+        [SALE]: document("Sale", { scope: "org" }),
+        [STOCK]: register("org", [{ kind: "Document", name: "Sale" }]),
       })
     )
     expect(result.ok).toBe(false)

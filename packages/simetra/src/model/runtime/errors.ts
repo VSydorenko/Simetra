@@ -1,4 +1,5 @@
 import type { MetadataRef } from "../schemas/metadata-ref"
+import type { Shortage } from "./module"
 import type { ObjectOperation } from "./operation"
 
 /** Error codes a command or the runtime factory reports (P4 spec §6.10). */
@@ -133,6 +134,8 @@ interface CommandErrorFields {
   attributes?: string[]
   hashes?: { catalog: string; applied: string | null }
   role?: string
+  /** `ctx.reject` of a posting event; in-process only, the wire form drops it (until К5b). */
+  shortage?: Shortage
 }
 
 /**

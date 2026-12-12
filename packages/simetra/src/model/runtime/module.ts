@@ -34,8 +34,46 @@ export interface HookContext {
   readonly act?: { sub: string }
   run(operation: Operation): Promise<Record<string, unknown>>
   read<Q extends ReadQuery>(query: Q): Promise<ReadResultOf<Q>>
-  reject(code: string, path?: string): never
+  /**
+   * Refuses the command with `command.rejected`, `reason` = `code`. `shortage`
+   * names the register key and resource that fell short (document spec §5.5);
+   * it stays in-process until К5b and never reaches the wire.
+   */
+  reject(code: string, options?: RejectOptions): never
   afterCommit(fn: () => unknown): void
+}
+
+/** What a rejection of the application points at (document spec §5.5). */
+export interface Shortage {
+  register: MetadataRef
+  /** Logical name of the resource of the register. */
+  resource: string
+  /** `{ <logical key column of the balance virtual table>: value }`. */
+  key: Record<string, unknown>
+}
+
+export interface RejectOptions {
+  /** Path of an attribute or section of the object of the phase. */
+  path?: string
+  shortage?: Shortage
+}
+
+/** Where `ctx.balances` reads the balance (document spec §5.5). */
+export type BalanceMoment = "document" | "current" | { date: string }
+
+/** A balance row: logical names of the virtual table, values by catalog type. */
+export type BalanceRow = Record<string, unknown>
+
+/** The context of `posting` and `undoPosting`: `HookContext` plus the balance check. */
+export interface PostingContext extends HookContext {
+  /**
+   * Balances of a register of the document's `registerMovements`, narrowed to
+   * the keys the document touched. Exists only in `posting` and `undoPosting`.
+   */
+  balances(
+    register: string | MetadataRef,
+    options?: { at?: BalanceMoment }
+  ): Promise<BalanceRow[]>
 }
 
 /**
@@ -49,10 +87,19 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
     draft: Draft<E>
   }): Draft<E> | Promise<Draft<E>>
   onWrite?(args: { ctx: HookContext; row: E }): void | Promise<void>
+  /** Проведення документа (спека документа §5.5). */
+  posting?(args: { ctx: PostingContext; row: E }): void | Promise<void>
+  /** Скасування проведення (спека документа §5.5). */
+  undoPosting?(args: { ctx: PostingContext; row: E }): void | Promise<void>
 }
 
 /** Keys an object module may define. */
-export const OBJECT_MODULE_KEYS = ["beforeWrite", "onWrite"] as const
+export const OBJECT_MODULE_KEYS = [
+  "beforeWrite",
+  "onWrite",
+  "posting",
+  "undoPosting",
+] as const
 
 /** Types an object module by its generated entity type; returns it as is. */
 export function defineObjectModule<E extends object>(

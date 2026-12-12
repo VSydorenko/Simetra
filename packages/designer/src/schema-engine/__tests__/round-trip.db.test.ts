@@ -35,6 +35,7 @@ import {
   tableKeysOfFiles,
   useRoundTrip,
   describeReferenceDomain,
+  describeRecorderInvariant,
 } from "./round-trip.support"
 
 /**
@@ -257,6 +258,7 @@ describeAdoptionFromScratch()
 describeAdoptionFate()
 describeModelPathInvariants()
 describeReferenceDomain()
+describeRecorderInvariant()
 
 /**
  * `movementQuery` з підлеглим регістром відомостей `Stock` замість регістра

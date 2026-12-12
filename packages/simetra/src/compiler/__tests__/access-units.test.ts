@@ -1705,6 +1705,8 @@ describe("simetra_command table grants", () => {
       ],
     ],
     [
+      // `posted_at`, `posted_by_id` — як `posted`: у гранті `UPDATE` (їх пише
+      // ядро `post`), але не у вставці.
       // Колонка переходу `posted` лишається в гранті `UPDATE`: ядро `<doc>_post`
       // (К3) — INVOKER під цією роллю; сторож переходів — тригер ефектів, а
       // ядро `save` ключ `posted` відхиляє само.
@@ -1719,7 +1721,7 @@ describe("simetra_command table grants", () => {
         ),
         update(
           "task",
-          "number, date, posted, deletion_mark, assignee_id, project_id, region_id"
+          "number, date, posted, posted_at, posted_by_id, deletion_mark, assignee_id, project_id, region_id"
         ),
       ],
     ],

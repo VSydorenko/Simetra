@@ -17,6 +17,8 @@ export const OPERATION_VERBS: Readonly<Record<ObjectOperation, AgentVerb>> = {
   // Запобіжник запису агента судить видачу як запис прав (Р-З1-7): окреме
   // дієслово їй не потрібне.
   issueInvitation: "write",
+  post: "write",
+  unpost: "write",
 }
 
 /** Операції рантайму, які об'єкт каталогу має, у порядку `OBJECT_OPERATIONS`. */

@@ -916,7 +916,7 @@ describe("hook failures", () => {
           },
         },
         "Catalog.RightsRole": {
-          onWrite: ({ ctx }) => ctx.reject("nope", "code"),
+          onWrite: ({ ctx }) => ctx.reject("nope", { path: "code" }),
         },
       })
       // `ctx.reject` — об'єкт фази хука, а не операції команди.
@@ -1446,7 +1446,11 @@ describe("hook context", () => {
         const expected = Object.keys(KEYS).filter(
           (k) => k !== "mark" || mark !== undefined
         )
-        expect(Reflect.ownKeys(ctx).sort()).toEqual(expected.sort())
+        // `balances` є в кожному `ctx` часу виконання (поза проведенням —
+        // зловживання), а типом дається лише проведенню (спека документа §5.5).
+        expect(Reflect.ownKeys(ctx).sort()).toEqual(
+          [...expected, "balances"].sort()
+        )
       }
       expect(seen).toHaveLength(2)
     }

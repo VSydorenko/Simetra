@@ -30,7 +30,7 @@ import {
   issueReason,
   prepareRead,
 } from "../read"
-import { ID, catalog, commandObject, rootCatalog } from "./fixtures"
+import { PREPARE, ID, catalog, commandObject, rootCatalog } from "./fixtures"
 import { CLIENT, ORGANIZATION } from "./harness"
 
 const refusalOf = (
@@ -38,7 +38,7 @@ const refusalOf = (
   on: RuntimeCatalog = rootCatalog
 ): CommandError | undefined => {
   try {
-    prepareInput(on, input)
+    prepareInput(on, input, PREPARE)
   } catch (e) {
     if (e instanceof CommandFailure) return e.error
     throw e
@@ -183,7 +183,7 @@ describe("issueReason over the data envelope", () => {
       // Гілка `operation` забороняє наявний `batch` (`never`): її відсутня
       // `operation` не ховає відмови самої операції пакета.
       "a batch with a bad operation",
-      run({ batch: [{ action: "update", object: OBJECT, id: OBJECT }] }),
+      run({ batch: [{ action: "delete", object: OBJECT, id: ID }] }),
       undefined,
       ["request", "batch", 0, "expectedVersion"],
     ],

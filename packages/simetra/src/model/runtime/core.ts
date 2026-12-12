@@ -64,6 +64,26 @@ export const COMMAND_CORE_ERRORS = {
     message: "document.posted",
     reason: "posted",
   },
+  // Відмови станів ядер `post` і `unpost` (спека «Документ» §5.4, §5.9): та
+  // сама форма й `errcode`, що в `posted`; T3 мапить їх у `command.invalid`
+  // з `reason`.
+  notPosted: {
+    errcode: "P0001",
+    message: "document.not-posted",
+    reason: "not-posted",
+  },
+  deletionMarked: {
+    errcode: "P0001",
+    message: "document.deletion-marked",
+    reason: "deletion-marked",
+  },
+  // Обов'язковий при проведенні реквізит рядка ТЧ (§5.4, крок 4): справжній
+  // `23502` з `TABLE` і `COLUMN`, як у відмови сховища, тож наявна гілка
+  // мапінгу `23502` бачить таблицю й колонку; `DETAIL` — номер рядка ТЧ.
+  requiredOnPost: {
+    errcode: "23502",
+    message: "document.required-on-post",
+  },
   conflict: {
     errcode: "P0001",
     message: "command.conflict",
@@ -107,6 +127,15 @@ export const INVITATION_ACCEPT_FUNCTION_NAME = "invitation_accept"
 export const HIERARCHY_ISOLATION_ERROR = {
   errcode: "0A000",
   message: "hierarchy.isolation",
+} as const
+
+/**
+ * Читання для контролю залишку відмовляє поза `READ COMMITTED` (спека
+ * «Документ» §5.5): знімок транзакції не бачив би закоміченого до замка.
+ */
+export const BALANCE_CHECK_ISOLATION_ERROR = {
+  errcode: "0A000",
+  message: "balance-check.isolation",
 } as const
 
 /**

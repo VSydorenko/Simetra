@@ -2029,6 +2029,57 @@ function checkPosting(
   numberings: EffectiveNumberings
 ): Diagnostic[] {
   const found: Diagnostic[] = []
+  // Зв'язок документа й регістра — один факт в обидва боки: регістр, що має
+  // документ у recorderTypes, а документ не називає регістра в
+  // registerMovements, — помилка (зворотний бік posting.recorder-not-allowed).
+  // Регістр без реєстраторів не має ні CHECK, ні FK пари реєстратора.
+  for (const register of objects) {
+    // Факт реєстру: рухи ключує реєстратор (колонки recorder), а не назва виду.
+    if (registerTargetError(register) !== undefined) continue
+    const { recorderTypes } = register.data as { recorderTypes?: MetadataRef[] }
+    if ((recorderTypes ?? []).length === 0) {
+      found.push(
+        diagnostic(
+          "register.recorder-types-empty",
+          register.file,
+          "/recorderTypes",
+          {
+            kind: register.kind,
+            name: register.name,
+          }
+        )
+      )
+      continue
+    }
+    recorderTypes!.forEach((recorder, index) => {
+      const document = byKey.get(objectKey(recorder.kind, recorder.name))
+      // Не документ чи відсутній — уже звітовано за ціллю посилання.
+      if (
+        document === undefined ||
+        !postsMovements(document.kind, document.data)
+      ) {
+        return
+      }
+      const { registerMovements } = document.data as {
+        registerMovements?: MetadataRef[]
+      }
+      const own = objectKey(register.kind, register.name)
+      if (
+        !(registerMovements ?? []).some(
+          (r) => objectKey(r.kind, r.name) === own
+        )
+      ) {
+        found.push(
+          diagnostic(
+            "posting.recorder-movements-undeclared",
+            register.file,
+            `/recorderTypes/${index}`,
+            { name: register.name, document: document.name }
+          )
+        )
+      }
+    })
+  }
   // Резолвлене ім'я виразу — за полем і початком токена імені: так стадія 2
   // уже зв'язала вузол AST з елементом, і повторно резолвити імена не треба.
   const resolved = new Map<string, string>()

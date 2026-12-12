@@ -35,6 +35,7 @@ import {
   link,
   region,
   sample,
+  PREPARE,
 } from "./fixtures"
 import { HARNESS_EPOCH, session, setup, type Override } from "./harness"
 
@@ -296,8 +297,8 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
       },
     ],
     [
-      "update без expectedVersion — шлях від операції, з object",
-      runOf({ action: "update", object: link.id, id: ID }),
+      "delete без expectedVersion — шлях від операції, з object",
+      runOf({ action: "delete", object: link.id, id: ID }),
       HTTP,
       {
         code: "command.invalid",
@@ -308,7 +309,7 @@ describe("createDataHandler: steps 0–3 never reach the runtime or the port", (
     ],
     [
       "пакет: шлях без batch.<i>, object операції за індексом",
-      batchOf([deleteLink, { action: "update", object: client.id, id: ID }]),
+      batchOf([deleteLink, { action: "delete", object: client.id, id: ID }]),
       HTTP,
       {
         code: "command.invalid",
@@ -1257,6 +1258,10 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
     id: ID,
     tabularSections: { [SECTION]: lines },
   })
+  // Версія в `update` необов'язкова, тож відмову за відсутнім полем шапки дає
+  // `delete`, де вона обов'язкова.
+  const logicalNoVersion = { ...logicalUpdate, action: "delete" }
+  const wireNoVersion = { ...wireUpdate, action: "delete" }
   const logicalDelete = {
     ...logicalUpdate,
     action: "delete",
@@ -1266,7 +1271,7 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
 
   const logicalRefusal = (input: unknown): CommandError | undefined => {
     try {
-      prepareInput(handlerCatalog, input)
+      prepareInput(handlerCatalog, input, PREPARE)
     } catch (e) {
       if (e instanceof CommandFailure) return e.error
       throw e
@@ -1275,7 +1280,12 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
   }
 
   it.each<[string, unknown, object, string]>([
-    ["a header field", logicalUpdate, runOf(wireUpdate), "expectedVersion"],
+    [
+      "a header field",
+      logicalNoVersion,
+      runOf(wireNoVersion),
+      "expectedVersion",
+    ],
     [
       "a tabular line",
       logicalCreate([{}, 1]),
@@ -1284,8 +1294,8 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
     ],
     [
       "a header field of the second batch operation",
-      [logicalDelete, logicalUpdate],
-      batchOf([wireDelete, wireUpdate]),
+      [logicalDelete, logicalNoVersion],
+      batchOf([wireDelete, wireNoVersion]),
       "expectedVersion",
     ],
     [
@@ -1335,7 +1345,7 @@ describe("schema refusal paths: the logical layer and the envelope agree", () =>
   it.each<[string, unknown, string]>([
     [
       "an unknown object and a bad field",
-      [logicalDelete, { ...logicalUpdate, object: NOPE }],
+      [logicalDelete, { ...logicalNoVersion, object: NOPE }],
       "1.expectedVersion",
     ],
     [

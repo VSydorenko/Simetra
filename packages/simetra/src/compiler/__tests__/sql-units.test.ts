@@ -1,5 +1,8 @@
 import fc from "fast-check"
 import type { Node } from "libpg-query"
+import { createRequire } from "node:module"
+import { readFileSync } from "node:fs"
+import { dirname } from "node:path"
 import { describe, expect, it } from "vitest"
 import { quoteIdent } from "simetra/model"
 import {
@@ -21,8 +24,9 @@ import {
   withoutTotals,
 } from "./helpers"
 import { identityKey } from "../sql/identity"
-import { loadSqlParser } from "../sql/parse"
-import { functionSignatureSql, generatedUnit } from "../sql/units"
+import { OBJTYPE_RULES } from "../sql/objtype"
+import { loadSqlParser, type SqlParser } from "../sql/parse"
+import { functionSignatureSql, generatedUnit, readSqlUnits } from "../sql/units"
 
 const MISC = "sql/public/misc.sql"
 
@@ -1145,5 +1149,191 @@ describe("sql units", () => {
     )
     expect(pending).toBeInstanceOf(Promise)
     return pending
+  })
+})
+
+// Ворота `objtype` (спека П2 §8.3): грант і коментар на об'єкт кластера —
+// відмова, а не одиниця. Предмет — таблиця `objtype`, тому читаємо одиниці
+// напряму (без решти стадій компілятора).
+describe("objtype gate", () => {
+  async function read(sql: string) {
+    return readSqlUnits(
+      [{ file: MISC, text: sql, schema: "public" }],
+      await loadSqlParser(),
+      []
+    )
+  }
+
+  const CLUSTER_GRANTS = [
+    "GRANT CONNECT ON DATABASE app_db TO app_writer;",
+    "REVOKE CONNECT ON DATABASE app_db FROM app_writer;",
+    "GRANT CREATE ON TABLESPACE ts TO app_writer;",
+    "REVOKE CREATE ON TABLESPACE ts FROM app_writer;",
+    "GRANT SET ON PARAMETER work_mem TO app_writer;",
+    "REVOKE SET ON PARAMETER work_mem FROM app_writer;",
+    "GRANT SELECT ON LARGE OBJECT 1234 TO app_writer;",
+    "REVOKE SELECT ON LARGE OBJECT 1234 FROM app_writer;",
+  ]
+
+  // І-1
+  it.each(CLUSTER_GRANTS)("cluster-level grant is refused: %s", async (sql) => {
+    const { units, diagnostics } = await read(sql)
+    expect(units).toEqual([])
+    expect(diagnostics).toEqual([
+      expect.objectContaining({
+        code: "sql.statement-not-allowed",
+        params: expect.objectContaining({
+          statement: "GrantStmt",
+          line: 1,
+          detail: "clusterObject",
+        }),
+      }),
+    ])
+  })
+
+  const CLUSTER_COMMENTS = [
+    "COMMENT ON ROLE app_writer IS 'x';",
+    "COMMENT ON DATABASE app_db IS 'x';",
+    "COMMENT ON TABLESPACE ts IS 'x';",
+    "COMMENT ON SUBSCRIPTION sub IS 'x';",
+    "COMMENT ON LARGE OBJECT 1234 IS 'x';",
+  ]
+
+  // І-2
+  it.each(CLUSTER_COMMENTS)(
+    "cluster-level comment is refused: %s",
+    async (sql) => {
+      const { units, diagnostics } = await read(sql)
+      expect(units).toEqual([])
+      expect(diagnostics).toEqual([
+        expect.objectContaining({
+          code: "sql.statement-not-allowed",
+          params: expect.objectContaining({
+            statement: "CommentStmt",
+            line: 1,
+            detail: "clusterObject",
+          }),
+        }),
+      ])
+    }
+  )
+
+  // Порада про `CONNECT` і логіни — лише для бази; решта об'єктів кластера
+  // просто поза бажаним станом бази застосунку.
+  it.each([
+    ["GRANT CONNECT ON DATABASE app_db TO app_writer;", true],
+    ["COMMENT ON DATABASE app_db IS 'x';", true],
+    ["GRANT CREATE ON TABLESPACE ts TO app_writer;", false],
+    ["GRANT SET ON PARAMETER work_mem TO app_writer;", false],
+    ["GRANT SELECT ON LARGE OBJECT 1234 TO app_writer;", false],
+    ["COMMENT ON ROLE app_writer IS 'x';", false],
+    ["COMMENT ON SUBSCRIPTION sub IS 'x';", false],
+  ])(
+    "cluster-object hint for %s names the operator document: %s",
+    async (sql, database) => {
+      const { diagnostics } = await read(sql)
+      const hint = String(diagnostics[0]?.hint)
+      expect(hint.includes("docs/external-writer.md")).toBe(database)
+      expect(hint.includes("outside the desired state")).toBe(!database)
+    }
+  )
+
+  const DATABASE_GRANTS = [
+    "GRANT SELECT ON TABLE public.t TO app_writer;",
+    "GRANT SELECT ON public.v TO app_writer;",
+    "GRANT USAGE ON SEQUENCE public.s TO app_writer;",
+    "GRANT EXECUTE ON FUNCTION public.f() TO app_writer;",
+    "GRANT EXECUTE ON PROCEDURE public.p() TO app_writer;",
+    "GRANT EXECUTE ON ROUTINE public.f() TO app_writer;",
+    "GRANT USAGE ON SCHEMA public TO app_writer;",
+    "GRANT USAGE ON TYPE public.ty TO app_writer;",
+    "GRANT USAGE ON DOMAIN public.d TO app_writer;",
+    "GRANT USAGE ON LANGUAGE plpgsql TO app_writer;",
+    "GRANT USAGE ON FOREIGN DATA WRAPPER w TO app_writer;",
+    "GRANT USAGE ON FOREIGN SERVER srv TO app_writer;",
+  ]
+
+  it.each(DATABASE_GRANTS)(
+    "database-level grant stays a unit: %s",
+    async (sql) => {
+      const { units, diagnostics } = await read(sql)
+      expect(diagnostics).toEqual([])
+      expect(units.map((u) => u.class)).toEqual(["grant"])
+    }
+  )
+
+  it("database-level comments stay units; the identity is unchanged", async () => {
+    const { units, diagnostics } = await read(
+      "COMMENT ON TABLE public.t IS 'x';\n" +
+        "COMMENT ON COLUMN public.t.c IS 'x';\n" +
+        "COMMENT ON SCHEMA public IS 'x';\n" +
+        "COMMENT ON EXTENSION e IS 'x';\n" +
+        "COMMENT ON SERVER srv IS 'x';"
+    )
+    expect(diagnostics).toEqual([])
+    expect(units.map((u) => u.identity)).toEqual([
+      "comment:table:public.t",
+      "comment:column:public.t.c",
+      "comment:schema:public",
+      "comment:extension:e",
+      "comment:foreign_server:srv",
+    ])
+  })
+
+  // І-3. Справжній розбирач завжди заповнює `objtype`, тож fail-closed
+  // перевіряємо підставним розбирачем.
+  function stub(stmt: unknown, text: string): SqlParser {
+    return () => ({
+      ok: true,
+      statements: [{ stmt: stmt as never, start: 0, end: text.length }],
+    })
+  }
+
+  it.each([
+    [
+      "GrantStmt",
+      { GrantStmt: { is_grant: true, objtype: "OBJECT_FUTURE_KIND" } },
+    ],
+    ["GrantStmt", { GrantStmt: { is_grant: true } }],
+    [
+      "CommentStmt",
+      { CommentStmt: { objtype: "OBJECT_FUTURE_KIND", comment: "x" } },
+    ],
+    ["CommentStmt", { CommentStmt: { comment: "x" } }],
+  ])("%s with an unknown or missing objtype is refused", (name, stmt) => {
+    const text = "GRANT x;"
+    const { units, diagnostics } = readSqlUnits(
+      [{ file: MISC, text, schema: "public" }],
+      stub(stmt, text),
+      []
+    )
+    expect(units).toEqual([])
+    expect(diagnostics).toEqual([
+      expect.objectContaining({
+        code: "sql.statement-not-allowed",
+        params: expect.objectContaining({
+          statement: name,
+          detail: "unknownObjectType",
+        }),
+      }),
+    ])
+  })
+
+  // І-4. Перелік читаємо з опублікованих оголошень розбирача: `@pgsql/types`
+  // не пряма залежність, тож шукаємо його від каталогу `libpg-query`.
+  it("the table covers exactly the parser's ObjectType values", () => {
+    const parserRequire = createRequire(import.meta.url)
+    const libpgDir = dirname(parserRequire.resolve("libpg-query/package.json"))
+    const enums = createRequire(`${libpgDir}/package.json`).resolve(
+      "@pgsql/types/enums.d.ts"
+    )
+    const source = readFileSync(enums, "utf8")
+    const declaration = /export type ObjectType =([^;]*);/.exec(source)
+    expect(declaration).not.toBeNull()
+    const published = [...declaration![1]!.matchAll(/"(OBJECT_\w+)"/g)].map(
+      (m) => m[1]!
+    )
+    expect(published.length).toBeGreaterThan(40)
+    expect(Object.keys(OBJTYPE_RULES).sort()).toEqual([...published].sort())
   })
 })

@@ -15,6 +15,10 @@ export const OBJECT_OPERATIONS = [
   // Видача запрошення (спека запрошень §4): не змінює рядка, тож у набір
   // змін не входить; лише каталог рантайму каже, на якому об'єкті вона є.
   "issueInvitation",
+  // Проведення й скасування проведення (спека документа §5.2): лише версія
+  // рядка, без значень; дописано в кінець з тієї ж причини, що й вище.
+  "post",
+  "unpost",
 ] as const
 
 export type ObjectOperation = (typeof OBJECT_OPERATIONS)[number]
@@ -25,7 +29,7 @@ export type ObjectOperation = (typeof OBJECT_OPERATIONS)[number]
  * `administerRights` і для запису, і для видалення.
  */
 export const OPERATION_EVENTS: Readonly<
-  Record<ObjectOperation, "write" | undefined>
+  Record<ObjectOperation, "write" | "posting" | "undoPosting" | undefined>
 > = {
   create: "write",
   update: "write",
@@ -35,11 +39,16 @@ export const OPERATION_EVENTS: Readonly<
   unpublish: "write",
   // Хуки довідника членства видача не виконує (спека запрошень §4).
   issueInvitation: undefined,
+  post: "posting",
+  unpost: "undoPosting",
 }
 
 // `z.guid()`, а не `z.uuid()`: Postgres приймає UUID без RFC-варіанта.
 const rowIdSchema = z.guid()
 const expectedVersionSchema = z.int().min(1)
+// Версія необов'язкова там, де операція може йти без CAS за версією
+// (спека документа §5.2): `update`, `markDeletion`, `post`, `unpost`.
+const optionalVersionSchema = expectedVersionSchema.optional()
 const valuesSchema = z.record(z.string(), z.unknown())
 /**
  * Довжина масиву — до розбору елементів: Zod 4 не виконує `.max` масиву, коли
@@ -104,13 +113,13 @@ export const updateOperationObjectSchema = z.strictObject({
   action: z.literal("update"),
   object: metadataRefSchema,
   id: rowIdSchema,
-  expectedVersion: expectedVersionSchema,
+  expectedVersion: optionalVersionSchema,
   values: valuesSchema.optional(),
   /**
    * Base values of the fields `values` changes (CAS by fields, spec P4
    * §6.4): the same logical attributes, so the key set equals that of
    * `values`. Given, the kernel checks these fields instead of the version;
-   * `expectedVersion` stays required. Not combined with `tabularSections` or
+   * `expectedVersion` stays optional. Not combined with `tabularSections` or
    * `deleteIds`: a section array replaces the section whole, so a header-only
    * check would silently erase a parallel edit of other rows.
    */
@@ -175,7 +184,7 @@ export const operationSchema = z.discriminatedUnion("action", [
     action: z.literal("markDeletion"),
     object: metadataRefSchema,
     id: rowIdSchema,
-    expectedVersion: expectedVersionSchema,
+    expectedVersion: optionalVersionSchema,
     mark: z.boolean(),
   }),
   z.strictObject({
@@ -203,6 +212,18 @@ export const operationSchema = z.discriminatedUnion("action", [
     action: z.literal("issueInvitation"),
     object: metadataRefSchema,
     id: rowIdSchema,
+  }),
+  z.strictObject({
+    action: z.literal("post"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+    expectedVersion: optionalVersionSchema,
+  }),
+  z.strictObject({
+    action: z.literal("unpost"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+    expectedVersion: optionalVersionSchema,
   }),
 ])
 

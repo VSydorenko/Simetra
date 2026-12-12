@@ -85,6 +85,35 @@ export function movementWrapperName(
   return makeObjectName(document.name, register.name, "movements")
 }
 
+/**
+ * Колонки `RETURNS TABLE` обгортки: колонки рухів у порядку таблиці мінус ті,
+ * що заповнює оболонка (реєстратор, номер рядка, активність, носій скоупу), і
+ * ключ-одинак, значення якого дає DEFAULT (спека §7), і колонки інваріанта
+ * реєстратора (`recorderGuard`). Одне джерело з функцією рухів оболонки
+ * проведення, яка читає саме ці колонки.
+ */
+export function movementResultColumns(
+  register: Pick<ParsedObject, "kind" | "data">,
+  table: PhysicalTable,
+  style: AttributeCase
+): PhysicalColumn[] {
+  const singleton = registerSingletonOf(register)
+  const shell = new Set(
+    [
+      ...(singleton === undefined ? [] : [singleton]),
+      ...KIND_REGISTRY[register.kind].standardColumns(register.data, undefined),
+    ]
+      .filter((c) => c.filledByShell === true || c.singleton === true)
+      .map((c) => standardLogicalName(c, style))
+  )
+  return table.columns.filter(
+    (c) =>
+      c.origin.scopeKindId === undefined &&
+      c.origin.recorderGuard !== true &&
+      (c.origin.standard === undefined || !shell.has(c.origin.standard))
+  )
+}
+
 class Context {
   private readonly byId: Map<string, ParsedObject>
   private readonly byKey: Map<string, ParsedObject>
@@ -134,7 +163,7 @@ class Context {
     const documentTable = this.table(document.id ?? "")
     const register = must(this.byId.get(registerId), `register ${registerId}`)
     const registerTable = this.table(registerId)
-    const columns = this.resultColumns(register, registerTable)
+    const columns = movementResultColumns(register, registerTable, this.style)
     const name = movementWrapperName(documentTable, registerTable)
     const signature = columns
       .map((c) => `${quoteIdent(c.name)} ${c.type}`)
@@ -179,34 +208,6 @@ class Context {
       registerId,
       source,
     }
-  }
-
-  /**
-   * Колонки `RETURNS TABLE`: колонки рухів у порядку таблиці мінус ті, що
-   * заповнює оболонка (реєстратор, номер рядка, активність, носій скоупу), і
-   * ключ-одинак, значення якого дає DEFAULT (спека §7).
-   */
-  private resultColumns(
-    register: ParsedObject,
-    table: PhysicalTable
-  ): PhysicalColumn[] {
-    const singleton = registerSingletonOf(register)
-    const shell = new Set(
-      [
-        ...(singleton === undefined ? [] : [singleton]),
-        ...KIND_REGISTRY[register.kind].standardColumns(
-          register.data,
-          undefined
-        ),
-      ]
-        .filter((c) => c.filledByShell === true || c.singleton === true)
-        .map((c) => standardLogicalName(c, this.style))
-    )
-    return table.columns.filter(
-      (c) =>
-        c.origin.scopeKindId === undefined &&
-        (c.origin.standard === undefined || !shell.has(c.origin.standard))
-    )
   }
 
   /** Основна таблиця об'єкта або таблиця його ТЧ. */

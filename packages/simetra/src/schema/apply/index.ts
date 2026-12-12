@@ -329,13 +329,13 @@ export {
   type PlanOutcome,
 } from "./plan"
 export {
-  checkPlatformRoles,
+  checkRoles,
   ensurePlatformRoles,
   platformRoleGate,
   platformRoleSet,
   platformRoleRefusals,
   readPlatformRoles,
-  requiredPlatformRoles,
+  requiredRoles,
   type PlatformLoginRole,
   type PlatformRoleOutcome,
   type PlatformRoleRow,

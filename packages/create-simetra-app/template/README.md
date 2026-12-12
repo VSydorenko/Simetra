@@ -71,14 +71,14 @@ SIMETRA_DB_SETUP_ALLOW=drift pnpm db:setup
 
 ## Refuse a write from a `beforeWrite` hook
 
-A hook refuses a write with `ctx.reject(code, path?)`. The client gets
+A hook refuses a write with `ctx.reject(code, { path? })`. The client gets
 `command.rejected` with your `code` as `reason`, the optional logical `path`
 of the attribute (`<section>.<attribute>` for a row of a tabular section) and
 the `object` of the phase:
 
 ```ts
 beforeWrite({ ctx, draft }) {
-  if (draft.amount < 0) ctx.reject("amount-negative", "amount")
+  if (draft.amount < 0) ctx.reject("amount-negative", { path: "amount" })
   return draft
 }
 ```

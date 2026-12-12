@@ -55,6 +55,7 @@ export const GENERATOR_FATE: Readonly<
   invitations: "kindBound",
   numbering: "kindBound",
   totals: "kindBound",
+  posting: "kindBound",
   virtualTables: "kindBound",
 }
 
@@ -113,4 +114,5 @@ export const PLATFORM_FAMILY_FATE: Readonly<
   invitations: { fate: "kindBound" },
   numbering: { fate: "kindBound", layer: { form: "triggerArguments" } },
   totals: { fate: "kindBound" },
+  posted: { fate: "kindBound" },
 }

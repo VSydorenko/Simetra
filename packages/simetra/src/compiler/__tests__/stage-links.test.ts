@@ -3,6 +3,7 @@ import { compile, type CompileResult } from "simetra/compiler"
 import {
   expectClean,
   SALE_FILE,
+  STOCK_FILE,
   SCOPE_FUNCTIONS_FILE,
   acceptDebt,
   attribute,
@@ -75,10 +76,12 @@ describe("stage 5: movement sources", () => {
       sql: BLOCK,
       sale: { registerMovements: [] },
     })
+    // Регістр досі називає документ у recorderTypes — зв'язок розірвано з обох боків.
     expect(codes(result)).toEqual([
+      ["posting.recorder-movements-undeclared", STOCK_FILE, "/recorderTypes/0"],
       ["posting.register-undeclared", SALE_SQL, ""],
     ])
-    expect(result.diagnostics[0]!.params).toEqual(
+    expect(result.diagnostics[1]!.params).toEqual(
       expect.objectContaining({ name: "Stock", line: 1 })
     )
   })
@@ -336,6 +339,123 @@ describe("stage 5: movement query blocks", () => {
     ).toEqual([["posting.query-order-missing", "warning", SALE_SQL, ""]])
     expect(result.diagnostics[0]!.params).toEqual({ line: 1 })
     expect(result.ok).toBe(true)
+  })
+})
+
+describe("stage 5: movement query reads no accumulation register", () => {
+  const RULE = "posting.movements-reads-register"
+  const SHARED = "sql/public/shared.sql"
+  const block = (query: string) => `-- @movements Stock\n${query}\n-- @end\n`
+  // Подання й функції застосунку — борг ратчета, не предмет цих тестів.
+  const reads = async (query: string, shared?: string, extra = {}) => {
+    const result = await compile(
+      await acceptDebt(
+        metaFiles({
+          "project.meta.json": project(),
+          ...salesDocument({}, { posting: undefined }),
+          [SALE_SQL]: block(query),
+          ...(shared === undefined ? {} : { [SHARED]: shared }),
+          ...extra,
+        })
+      )
+    )
+    return result.diagnostics.filter((d) => d.code === RULE)
+  }
+
+  it.each([
+    ["movements table", "SELECT qty FROM public.stock ORDER BY 1"],
+    ["totals", "SELECT qty FROM public.stock_totals ORDER BY 1"],
+    [
+      "turnovers by month",
+      "SELECT qty FROM public.stock_turnovers_month ORDER BY 1",
+    ],
+    ["unqualified table", "SELECT qty FROM stock ORDER BY 1"],
+    [
+      "inside a CTE and a union",
+      "WITH a AS (SELECT 1 AS x) SELECT x FROM a UNION ALL SELECT 1 FROM stock_totals ORDER BY 1",
+    ],
+    [
+      "virtual table function",
+      "SELECT 1 FROM public.stock_balance(now(), NULL, NULL, false) ORDER BY 1",
+    ],
+    [
+      "another generated register function",
+      "SELECT public.stock_totals_recalculate() ORDER BY 1",
+    ],
+  ])("direct read: %s", async (_name, query) => {
+    const found = await reads(query)
+    expect(found.map((d) => [d.file, d.pointer, d.params?.line])).toEqual([
+      [SALE_SQL, "", 1],
+    ])
+    expect(found[0]!.severity).toBe("error")
+    expect(found[0]!.params?.register).toBe("Stock")
+  })
+
+  it("read through an application view", async () => {
+    const found = await reads(
+      "SELECT qty FROM public.v_stock ORDER BY 1",
+      "CREATE VIEW public.v_stock AS SELECT * FROM public.stock_balance(now(), NULL, NULL, false);"
+    )
+    expect(found).toHaveLength(1)
+  })
+
+  it("read through two levels of SQL functions", async () => {
+    const found = await reads(
+      "SELECT public.outer_fn() ORDER BY 1",
+      `CREATE FUNCTION public.inner_fn() RETURNS numeric LANGUAGE sql STABLE SET search_path = '' AS 'SELECT sum(qty) FROM public.stock_turnovers_month';
+CREATE FUNCTION public.outer_fn() RETURNS numeric LANGUAGE sql STABLE SET search_path = '' AS 'SELECT public.inner_fn()';`
+    )
+    expect(found).toHaveLength(1)
+  })
+
+  it("read through a view over a function (mixed levels)", async () => {
+    const found = await reads(
+      "SELECT * FROM public.v_top ORDER BY 1",
+      `CREATE VIEW public.v_top AS SELECT public.leaf_fn() AS x;
+CREATE FUNCTION public.leaf_fn() RETURNS int LANGUAGE sql STABLE SET search_path = '' AS 'SELECT count(*)::int FROM public.stock';`
+    )
+    expect(found).toHaveLength(1)
+  })
+
+  it("a query without register reads is clean", async () => {
+    expect(
+      await reads(
+        "SELECT i.id FROM public.v_items i ORDER BY 1",
+        "CREATE VIEW public.v_items AS SELECT id FROM public.item;"
+      )
+    ).toEqual([])
+    expect(await reads("SELECT 1 ORDER BY 1")).toEqual([])
+  })
+
+  it("a self-referencing helper does not loop", async () => {
+    expect(
+      await reads(
+        "SELECT public.rec_fn(1) ORDER BY 1",
+        "CREATE FUNCTION public.rec_fn(n int) RETURNS int LANGUAGE sql STABLE SET search_path = '' AS 'SELECT public.rec_fn(n)';"
+      )
+    ).toEqual([])
+  })
+
+  it("an information register is not an accumulation register", async () => {
+    const found = await reads(
+      "SELECT rate FROM public.rates ORDER BY 1",
+      undefined,
+      {
+        "information-registers/Rates/Rates.meta.json": {
+          id: "00000000-0000-4000-8000-000000000983",
+          kind: "InformationRegister",
+          name: "Rates",
+          physicalName: "rates",
+          kindLabel: "rates",
+          periodicity: "NonPeriodic",
+          writeMode: "Independent",
+          resources: [
+            attribute("rate", { type: "Numeric", precision: 15, scale: 4 }),
+          ],
+        },
+      }
+    )
+    expect(found).toEqual([])
   })
 })
 

@@ -398,15 +398,27 @@ function shapeOf(
   }
 }
 
-/** Рядки переходу події під псевдонімами: знак, ключ, момент, місяць, ресурси. */
-function transitionRows(
+/**
+ * Джерело рядків переходу: вираз у `FROM`, псевдонім, знак внеску й умова.
+ * Подія тригера бере таблиці переходу (`new_rows`, `old_rows`), слот К3 —
+ * масив рухів і наявні рухи реєстратора; у кожного одна таблиця в `FROM`,
+ * бо вираз місяця читає `period` без кваліфікатора.
+ */
+export interface TransitionSource {
+  from: string
+  alias: string
+  sign: string
+  where?: string
+}
+
+/** Рядки переходу під псевдонімами: знак, ключ, момент, місяць, ресурси. */
+function rowsOf(
   shape: RegisterShape,
-  operation: TotalsOperation
+  sources: readonly TransitionSource[]
 ): string {
   const { columns, key, resources } = shape
-  return SOURCES[operation]
-    .map((alias) => {
-      const { table, sign } = SOURCE[alias]
+  return sources
+    .map(({ from, alias, sign, where }) => {
       const col = (name: string) => `${alias}.${q(name)}`
       const list = [
         `${sign} AS ${SIGN}`,
@@ -422,9 +434,24 @@ function transitionRows(
         `${col(columns.recorderId)} AS ${RECORDER_ID}`,
         ...resources.map((r, i) => `${col(r.movement)} AS ${resourceAlias(i)}`),
       ]
-      return `SELECT ${list.join(", ")} FROM ${table} ${alias}`
+      return `SELECT ${list.join(", ")} FROM ${from} ${alias}${where === undefined ? "" : ` WHERE ${where}`}`
     })
     .join(" UNION ALL ")
+}
+
+/** Рядки переходу події тригера: таблиці переходу, знак «+» нових і «−» старих. */
+function transitionRows(
+  shape: RegisterShape,
+  operation: TotalsOperation
+): string {
+  return rowsOf(
+    shape,
+    SOURCES[operation].map((alias) => ({
+      from: SOURCE[alias].table,
+      alias,
+      sign: SOURCE[alias].sign,
+    }))
+  )
 }
 
 /** Сума ресурсу активних рядків з умовою `filter`; порожня — нуль. */
@@ -471,13 +498,17 @@ function upsert(options: {
   )
 }
 
-/** Оператори однієї події: кроки 1–5 спеки «Регістри» §5.1. */
-function operationBody(
+/**
+ * Кроки 2–3: upsert обертів, а для регістра залишків — і підсумків, по рядках
+ * переходу `rows`. Єдиний рендер для тригера й слота попередніх замків К3
+ * (спека документа §5.4): слот не має другого автора підсумків, лише інші
+ * джерела рядків. `where` — умова кроку 0 (корінь скоупу, якого вже немає).
+ */
+function aggregateUpserts(
   shape: RegisterShape,
-  operation: TotalsOperation,
-  keyCode: QualifiedName | undefined
-): string[] {
-  const rows = transitionRows(shape, operation)
+  rows: string,
+  targets: { turnovers: string; totals: string }
+): { statements: string[]; where: string | undefined } {
   const key = shape.key.map((_, i) => `t.${keyAlias(i)}`)
   const carrier = shape.key.length > 0 ? key[0]! : ""
   // Крок 0: ключі кореня, якого вже немає (каскад від його видалення),
@@ -508,7 +539,7 @@ function operationBody(
               },
             ]
       ),
-      target: "v_turnovers",
+      target: targets.turnovers,
     }),
   ]
   if (shape.totals !== undefined) {
@@ -525,10 +556,24 @@ function operationBody(
           column: r.total!,
           value: `${delta(i, `t.${MOVEMENT_TYPE} = ${RECEIPT}`)} - ${delta(i, `t.${MOVEMENT_TYPE} = ${EXPENSE}`)}`,
         })),
-        target: "v_totals",
+        target: targets.totals,
       })
     )
   }
+  return { statements, where }
+}
+
+/** Оператори однієї події: кроки 1–5 спеки «Регістри» §5.1. */
+function operationBody(
+  shape: RegisterShape,
+  operation: TotalsOperation,
+  keyCode: QualifiedName | undefined
+): string[] {
+  const rows = transitionRows(shape, operation)
+  const { statements, where } = aggregateUpserts(shape, rows, {
+    turnovers: "v_turnovers",
+    totals: "v_totals",
+  })
   // Крок 4: нульові рядки зачеплених ключів — за `ctid` з upsert: рядки
   // замкнені цією транзакцією, тож ніхто їх між операторами не змінив, а
   // пошук за ключем через `=` пропустив би ключ з `NULL`.
@@ -543,6 +588,40 @@ function operationBody(
   if (keyCode !== undefined)
     statements.push(...touchedKeys(shape, rows, where, keyCode))
   return statements
+}
+
+/** Змінна plpgsql слота: `ctid` нульових рядків лишає тригер, не слот. */
+export const SLOT_TARGET = "v_slot"
+
+/**
+ * Слот попередніх замків `post` (спека документа §5.4, крок 4): ті самі
+ * upsert-и обертів і підсумків, що в тригера, з нульовою дельтою по множині
+ * «ключі наявних рухів реєстратора» ∪ «ключі нових рядків» (`rows` — вираз
+ * масиву рухів). Нульові рядки прибирає крок 4 тригера, не слот. Регістр без
+ * обертів (підпорядкований регістр відомостей) слота не має — `undefined`.
+ */
+export function registerSlot(
+  register: RegisterContract,
+  physical: PhysicalSnapshot,
+  attributeCase: AttributeCase,
+  input: { array: string; recorderType: string; recorderId: string }
+): string[] | undefined {
+  const shape = shapeOf(register, physical, attributeCase)
+  if (shape === undefined) return undefined
+  const { columns } = shape
+  const rows = rowsOf(shape, [
+    {
+      from: qualified(shape.register.movements),
+      alias: "o",
+      sign: "0",
+      where: `o.${q(columns.recorderType)} = ${input.recorderType} AND o.${q(columns.recorderId)} = ${input.recorderId}`,
+    },
+    { from: `unnest(${input.array})`, alias: "n", sign: "0" },
+  ])
+  return aggregateUpserts(shape, rows, {
+    turnovers: SLOT_TARGET,
+    totals: SLOT_TARGET,
+  }).statements
 }
 
 /**
