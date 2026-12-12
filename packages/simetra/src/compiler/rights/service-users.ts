@@ -36,13 +36,24 @@ export type ServiceLevel =
 
 export const GLOBAL_SERVICE_LEVEL: ServiceLevel = { global: true }
 
-/** Чи `user` (SQL-вираз) — службовий користувач «Користувачів». */
+/**
+ * Whether `user` (an SQL expression) is a service user of the Users catalog.
+ * `kinds` — an SQL `text[]` expression of the service kinds (a statement
+ * parameter of `SERVICE_USER_KINDS`, for T2); by default the kinds are
+ * literals of the same T0 constant.
+ */
 export function isServiceUserSql(
   users: Pick<UsersContract, "table" | "keyColumn" | "kindColumn">,
-  user: string
+  user: string,
+  kinds?: string
 ): string {
   const key = `su.${quoteIdent(users.keyColumn)}`
-  return `EXISTS (SELECT 1 FROM ${qualified(users.table)} su WHERE ${key} = ${user} AND su.${quoteIdent(users.kindColumn)} IN (${serviceKindsSql()}))`
+  const kind = `su.${quoteIdent(users.kindColumn)}`
+  const match =
+    kinds === undefined
+      ? `${kind} IN (${serviceKindsSql()})`
+      : `${kind} = ANY (${kinds})`
+  return `EXISTS (SELECT 1 FROM ${qualified(users.table)} su WHERE ${key} = ${user} AND ${match})`
 }
 
 /**

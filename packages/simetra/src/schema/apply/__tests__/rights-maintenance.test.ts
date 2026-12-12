@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import {
   buildRuntimeCatalog,
   compile,
+  isServiceUserSql,
   loadSqlParser,
   nonServiceFullAccessHolderRows,
   withoutLocations,
@@ -927,6 +928,10 @@ describe("runRightsMaintenance: a service user (І15)", () => {
       USER,
       [...SERVICE_USER_KINDS],
     ])
+    // Та сама форма «службовий», що в правилах T1, — параметризована
+    expect(sent.find(isUserRead)?.sql).toContain(
+      `${isServiceUserSql(model.contracts.users!, "$1", "$2::text[]")} AS service`
+    )
     expect(sent.some(isMode)).toBe(false)
     expect(sent.some((s) => isWrite(s.sql))).toBe(false)
     expect(sent.map((s) => aliasOf(s.sql))).not.toContain("holder")

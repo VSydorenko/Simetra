@@ -15,6 +15,7 @@ import {
 import {
   buildRuntimeCatalog,
   effectiveHolderRows,
+  isServiceUserSql,
   mainTableOf,
   memberCheckFunctionName,
   nonServiceFullAccessHolderRows,
@@ -418,7 +419,7 @@ async function maintain(
   if (contracts.users !== undefined) {
     const users = contracts.users
     const [user] = await tx.query<{ invalid: boolean; service: boolean }>(
-      `SELECT u.${q(users.invalidColumn)} AS invalid, u.${q(users.kindColumn)} = ANY ($2::text[]) AS service FROM ${qualified(users.table)} u WHERE u.${q(users.keyColumn)} = $1`,
+      `SELECT u.${q(users.invalidColumn)} AS invalid, ${isServiceUserSql(users, "$1", "$2::text[]")} AS service FROM ${qualified(users.table)} u WHERE u.${q(users.keyColumn)} = $1`,
       [p.user, [...SERVICE_USER_KINDS]]
     )
     if (user === undefined)

@@ -176,6 +176,7 @@ export {
   fullAccessHolderRows,
   nonServiceFullAccessHolderRows,
 } from "./rights/guard-units"
+export { isServiceUserSql } from "./rights/service-users"
 export {
   findStandardColumn,
   findStyleFreeColumn,
