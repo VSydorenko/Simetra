@@ -619,6 +619,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         plpgsqlCheck: "transient",
         expectedBlindFunctions: 1,
         rightsOrphans: NO_ORPHANS,
+        hostCompatibility: { status: "compatible" },
       }
       const { stdout } = renderResult(
         tool("plan"),
@@ -752,6 +753,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         plpgsqlCheck: "installed",
         expectedBlindFunctions: 0,
         rightsOrphans: NO_ORPHANS,
+        hostCompatibility: { status: "compatible" },
       }
       const { stdout } = renderResult(
         tool("plan"),
@@ -839,6 +841,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         plpgsqlCheck: "installed",
         expectedBlindFunctions: 0,
         rightsOrphans: NO_ORPHANS,
+        hostCompatibility: { status: "compatible" },
       })
       const render = (data: PlanData) =>
         renderResult(
@@ -934,6 +937,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         plpgsqlCheck: "unavailable",
         expectedBlindFunctions: 0,
         rightsOrphans: NO_ORPHANS,
+        hostCompatibility: { status: "compatible" },
       }
       const { stdout } = renderResult(
         tool("plan"),
@@ -995,6 +999,7 @@ describe("cli adapter", TOOL_PIPELINE, () => {
         plpgsqlCheck: "installed",
         expectedBlindFunctions: 0,
         rightsOrphans: NO_ORPHANS,
+        hostCompatibility: { status: "compatible" },
       }
       const { stdout } = renderResult(
         tool("plan"),
@@ -1036,17 +1041,76 @@ describe("cli adapter", TOOL_PIPELINE, () => {
             rows: 3,
           },
         ],
+        hostCompatibility: {
+          status: "incompatible",
+          section: "objects",
+          id: "00000000-0000-4000-8000-000000000001",
+        },
       }
       const { stdout } = renderResult(
         tool("apply"),
         { ok: true, written: false, changes: [], diagnostics: [], data },
         { dir: "metadata", locale: "en", format: "text" }
       )
-      expect(stdout.split("\n").slice(0, 2)).toEqual([
+      expect(stdout.split("\n").slice(0, 3)).toEqual([
         "apply: committed in 1 attempt(s)",
         "  backfill s2 app.notes.note: 3 row(s) filled with the default; 2 with NULL at plan",
+        "hosts with the catalog of the previous apply: incompatible (section objects, id 00000000-0000-4000-8000-000000000001); they refuse to start after apply until redeployed",
       ])
     })
+
+    it.each([
+      {
+        report: { status: "compatible" },
+        line: "hosts with the catalog of the previous apply: compatible",
+      },
+      {
+        report: { status: "incompatible", section: "platformVersion" },
+        line: "hosts with the catalog of the previous apply: incompatible (section platformVersion); they refuse to start after apply until redeployed",
+      },
+      {
+        report: { status: "not-judged", reason: "fresh" },
+        line: "hosts with the catalog of the previous apply: not judged (first apply)",
+      },
+      {
+        report: { status: "not-judged", reason: "catalog-not-recorded" },
+        line: "hosts with the catalog of the previous apply: not judged (the previous apply recorded no runtime catalog)",
+      },
+    ] satisfies { report: PlanData["hostCompatibility"]; line: string }[])(
+      "the text of a plan shows the host compatibility report ($report.status)",
+      ({ report, line }) => {
+        const data: PlanData = {
+          file: "plans/initial-ba9876543210.plan.json",
+          planHash: hash,
+          fromHash: null,
+          toHash: "ba9876543210".padEnd(64, "0"),
+          drift: null,
+          promotion: null,
+          steps: [],
+          locks: [],
+          implicitLocks: [],
+          requiredPermissions: [],
+          environment: { role: "postgres", defaultPrivileges: [] },
+          plpgsqlCheck: "transient",
+          expectedBlindFunctions: 0,
+          rightsOrphans: NO_ORPHANS,
+          hostCompatibility: report,
+        }
+        const { stdout } = renderResult(
+          tool("plan"),
+          {
+            ok: true,
+            written: true,
+            changes: [],
+            artifacts: [data.file],
+            diagnostics: [],
+            data,
+          },
+          { dir: "metadata", locale: "en", format: "text" }
+        )
+        expect(stdout.split("\n")).toContain(line)
+      }
+    )
 
     it("renders an unchanged plan with orphans", () => {
       // Артефакту немає, але сироти прав клієнт бере саме з незмінного плану
@@ -1104,7 +1168,12 @@ describe("cli adapter", TOOL_PIPELINE, () => {
           changes: [],
           diagnostics: [],
           artifacts: [REPORT],
-          data: { status: "rolledBack", attempts: 1, report: REPORT },
+          data: {
+            status: "rolledBack",
+            attempts: 1,
+            report: REPORT,
+            hostCompatibility: { status: "compatible" },
+          },
         },
         { dir: "metadata", locale: "en", format: "text" }
       )

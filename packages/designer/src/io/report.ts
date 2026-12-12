@@ -242,6 +242,7 @@ export function renderPlan(
       `implicit lock: ${qualified(l.schema, l.name)} ${LOCK_MODE_SQL[l.mode]} taken by step ${l.step}, not up front: the apply role may not lock it explicitly`
     )
   lines.push(`plpgsql_check: ${PLPGSQL_CHECK_LABEL[d.plpgsqlCheck]}`)
+  lines.push(hostsLine(d.hostCompatibility))
   // Очікувані сліпі функції провайдера — рядок, а не попередження: інакше
   // попередження звучало б на кожній цілі провайдера (спека промоції §7.2)
   if (d.expectedBlindFunctions > 0)
@@ -280,7 +281,29 @@ export function renderApply(
     (b) =>
       `  backfill ${b.step} ${qualified(b.schema, b.table)}.${quoteIdent(b.column)}: ${b.rows} row(s) filled with the default; ${b.rowsAtPlan} with NULL at plan`
   )
-  return [head, ...backfills, report].join("\n")
+  return [
+    head,
+    ...backfills,
+    ...(d === undefined ? [] : [hostsLine(d.hostCompatibility)]),
+    report,
+  ].join("\n")
+}
+
+/**
+ * Рядок звіту сумісності хостів (спека П4 §6.3) у виводі `plan` і `apply`:
+ * несумісний каталог — хости попереднього застосування не стартують, доки їх
+ * не розгорнуть заново; без каталогу «до» план не судить.
+ */
+function hostsLine(h: PlanData["hostCompatibility"]): string {
+  const head = "hosts with the catalog of the previous apply:"
+  switch (h.status) {
+    case "compatible":
+      return `${head} compatible`
+    case "incompatible":
+      return `${head} incompatible (section ${h.section}${h.id === undefined ? "" : `, id ${h.id}`}); they refuse to start after apply until redeployed`
+    case "not-judged":
+      return `${head} not judged (${h.reason === "fresh" ? "first apply" : "the previous apply recorded no runtime catalog"})`
+  }
 }
 
 /** Текст пояснення функції для терміналу. */

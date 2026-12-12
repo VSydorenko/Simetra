@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { canonicalSnapshot, type CompiledModel } from "simetra/compiler"
+import {
+  buildRuntimeCatalog,
+  canonicalSnapshot,
+  type CompiledModel,
+} from "simetra/compiler"
 import {
   ApplyConnectionLost,
   buildPlan,
@@ -928,6 +932,7 @@ CREATE TRIGGER notes_note BEFORE UPDATE ON app.notes FOR EACH ROW WHEN (NEW.note
             planHash: artifact.planHash,
             allow: artifact.requiredPermissions,
             snapshot: canonicalSnapshot(to),
+            runtimeCatalog: buildRuntimeCatalog(to),
           })
           expect(rehearsal).toMatchObject({
             status: "rolledBack",
@@ -1022,6 +1027,7 @@ CREATE TRIGGER notes_note BEFORE UPDATE ON app.notes FOR EACH ROW WHEN (NEW.note
             planHash: artifact.planHash,
             allow: artifact.requiredPermissions,
             snapshot: canonicalSnapshot(to),
+            runtimeCatalog: buildRuntimeCatalog(to),
           })
           expect(rehearsal).toMatchObject({
             status: "rolledBack",

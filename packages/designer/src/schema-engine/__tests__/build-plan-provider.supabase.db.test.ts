@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  buildRuntimeCatalog,
   canonicalSnapshot,
   IDENTITY_TRIGGERS,
   type CompiledModel,
@@ -360,6 +361,7 @@ CREATE TRIGGER notes_touch BEFORE UPDATE ON app.notes FOR EACH ROW EXECUTE FUNCT
         planHash: artifact.planHash,
         allow: artifact.requiredPermissions,
         snapshot: canonicalSnapshot(model),
+        runtimeCatalog: buildRuntimeCatalog(model),
       })
     }
 

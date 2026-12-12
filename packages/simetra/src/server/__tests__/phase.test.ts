@@ -437,6 +437,7 @@ describe("expectedValues of an update", () => {
   const MAX = 8
   const noteCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
     format: 1,
+    platformVersion: "0.0.0-test",
     snapshotHash: "hash-1",
     provider: "supabase",
     objects: [

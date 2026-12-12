@@ -1,11 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { compile } from "simetra/compiler"
+import { PLATFORM_VERSION } from "simetra/model"
 import {
   FINGERPRINT_SECTIONS,
   FINGERPRINT_VERSION,
   PLAN_FORMAT,
-  PLATFORM_VERSION,
   planFileName,
   serializePlan,
   stampPlan,
@@ -69,6 +69,7 @@ export async function writePlan(
     desiredInvalid: [],
     promotion,
     environment: { defaultPrivileges: [] },
+    hostCompatibility: { status: "not-judged", reason: "fresh" },
     resultCatalog: { tables: [], enumTypes: [], units: [] },
   })
   const file = `plans/${planFileName(null, model.hash)}`

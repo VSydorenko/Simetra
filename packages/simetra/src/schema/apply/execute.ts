@@ -8,6 +8,7 @@ import {
   diffCatalogModels,
   PROVIDER_API_ROLES,
   quoteIdent,
+  type RuntimeCatalog,
 } from "simetra/model"
 import {
   ENGINE_PREAMBLE_ALLOWED,
@@ -191,6 +192,11 @@ interface ExecuteBase {
   allow: readonly string[]
   /** `canonicalSnapshot` моделі `toHash`: іде в marker і ledger. */
   snapshot: unknown
+  /**
+   * `buildRuntimeCatalog` моделі `toHash`: застосований каталог рантайму в
+   * marker (спека П4 §6.3), з яким судять каталоги хостів.
+   */
+  runtimeCatalog: RuntimeCatalog
   timeouts?: Partial<ApplyTimeouts>
   /** Пауза між спробами; тести підставляють свою. */
   sleep?: (ms: number) => Promise<void>
@@ -1189,6 +1195,7 @@ async function runAttempt(
     fromHash: plan.fromHash,
     toHash: plan.toHash,
     snapshot: o.snapshot,
+    runtimeCatalog: o.runtimeCatalog,
     scope: plan.scope,
     catalog: plan.resultCatalog,
     engine: plan.engine,

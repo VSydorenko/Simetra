@@ -89,8 +89,6 @@ const ticketRow = {
 
 /** Відповіді бази: читання шапки, ТЧ і цілі `include`, ядро запису. */
 const database: Override = (text) => {
-  if (text.includes("applied_snapshot_hash"))
-    return { rows: [{ hash: aPrime.snapshotHash }] }
   if (text.includes('"public"."ticket" t')) {
     return {
       rows: [

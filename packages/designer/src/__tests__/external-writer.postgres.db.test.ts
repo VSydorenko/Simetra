@@ -171,6 +171,7 @@ async function applied(model: CompiledModel, artifact: PlanArtifact) {
     planHash: artifact.planHash,
     allow: artifact.requiredPermissions,
     snapshot: canonicalSnapshot(model),
+    runtimeCatalog: buildRuntimeCatalog(model),
   })
   expect(result.status).toBe("committed")
 }
@@ -245,7 +246,7 @@ describe("external writer: the build order of the template document", () => {
     const owner = new pg.Client({ connectionString: roleUrl(set, set.owner) })
     await owner.connect()
     try {
-      await seedMarker(owner, model.hash)
+      await seedMarker(owner, buildRuntimeCatalog(model))
     } finally {
       await owner.end()
     }

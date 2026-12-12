@@ -1,4 +1,6 @@
 import {
+  buildRuntimeCatalog,
+  canonicalize,
   canonicalSnapshot,
   IDENTITY_TRIGGERS,
   identityParts,
@@ -14,6 +16,7 @@ import {
 } from "simetra/compiler"
 import {
   diffCatalogModels,
+  judgeCatalogCompatibility,
   PROVIDER_API_ROLES,
   PROVIDER_IDENTITY_SOURCES,
   PROVIDER_LOGIN_ROLES,
@@ -22,6 +25,8 @@ import {
   type CatalogModel,
   type DatabaseProvider,
   type PhysicalTable,
+  type RuntimeCatalog,
+  PLATFORM_VERSION,
 } from "simetra/model"
 import {
   copiesShadowFromTemplate,
@@ -43,6 +48,7 @@ import { dedupe } from "../engine/desired"
 import {
   PLAN_FORMAT,
   stampPlan,
+  type HostCompatibility,
   type PlanArtifact,
   type PromotionSection,
 } from "./artifact"
@@ -189,6 +195,7 @@ import {
   readApplyState,
   readLedgerHead,
   type AppliedCatalog,
+  type ApplyState,
 } from "./state"
 import {
   classifySteps,
@@ -213,7 +220,6 @@ import { planRowVersionSteps, rowVersionFirstTables } from "./row-version"
 import { appliedStorageSource, storageTables } from "./storage-facts"
 import { tableKey } from "./table-key"
 import { typeChangeRefusals, typeGuards, type TypeChange } from "./type-guard"
-import { PLATFORM_VERSION } from "./version"
 
 export interface PlanDatabases {
   /** Ціль і тіні — лише читання. */
@@ -981,6 +987,10 @@ export async function buildPlan(
   if (!read.ok) return refused([read.unsupported])
   const { state, identity } = read
   if (state.status === "corrupt") return refused([state.diagnostic])
+  // Каталог рантайму, який план запише в marker: бік «після» звіту хостів і
+  // умова «нічого застосовувати»
+  const runtimeCatalog = buildRuntimeCatalog(model)
+  const hosts = hostCompatibility(state, runtimeCatalog)
   // Факт `storage` бажаної моделі й застосованого стану (marker)
   const storage = {
     desired: storageTables(model),
@@ -1149,6 +1159,7 @@ export async function buildPlan(
           ? appliedNumbering(state.marker.snapshot)
           : undefined,
       file: input.file,
+      hostCompatibility: hosts,
       diagnostics: dedupe([
         ...verdict.diagnostics,
         ...sources.warnings,
@@ -1212,13 +1223,17 @@ export async function buildPlan(
   // 6. Нічого застосовувати лише тоді, коли немає ні кроків, ні нового
   // знімка, ні дрейфу. Дрейф без кроків (зміна версій) — план із нулем кроків:
   // інакше дрейф не було б як прийняти, і кожен наступний план бачив би його
-  // Без рядка епохи план не порожній: його пише крок `versions`
+  // Без рядка епохи план не порожній: його пише крок `versions`. Інший
+  // застосований каталог рантайму (оновлення платформи без зміни SQL і
+  // моделі, marker без каталогу) — теж план без кроків, що переписує стан:
+  // інакше нові хости не стартували б ніколи (спека П4 §6.3)
   if (
     actions.length === 0 &&
     fromHash === model.hash &&
     drift === null &&
     state.status === "applied" &&
-    state.rowVersionEpoch
+    state.rowVersionEpoch &&
+    canonicalize(state.marker.runtimeCatalog) === canonicalize(runtimeCatalog)
   )
     return { status: "unchanged", diagnostics, rightsOrphans }
 
@@ -1474,6 +1489,7 @@ export async function buildPlan(
     desiredInvalid: target.desiredInvalid,
     promotion: null,
     environment,
+    hostCompatibility: hosts,
     resultCatalog: proof.resultCatalog,
   })
   return {
@@ -1524,8 +1540,26 @@ interface PromotionContext {
   appliedNumbering: AppliedNumbering | undefined
   /** Файл запису в `plans/`: його називають відмови виявлення. */
   file: string
+  /** Звіт сумісності хостів, порахований до розгалуження промоції. */
+  hostCompatibility: HostCompatibility
   /** Діагностики гейта, переходу й бажаного стану. */
   diagnostics: EngineDiagnostic[]
+}
+
+/**
+ * Звіт сумісності хостів (спека П4 §6.3): хост — каталог marker «до»,
+ * застосований — каталог моделі «після». Порядок гілок важить: суддя назвав
+ * би відсутній каталог несумісним (`format`), а це не доказ, лише його
+ * відсутність. Каталог «до», якого суддя не розбирає, — його відповідь.
+ */
+function hostCompatibility(
+  state: Exclude<ApplyState, { status: "corrupt" }>,
+  applied: RuntimeCatalog
+): HostCompatibility {
+  if (state.status === "fresh") return { status: "not-judged", reason: "fresh" }
+  if (state.marker.runtimeCatalog === null)
+    return { status: "not-judged", reason: "catalog-not-recorded" }
+  return judgeCatalogCompatibility(state.marker.runtimeCatalog, applied)
 }
 
 /** Таблиця, як її бачить ціль чи копія. */
@@ -2112,6 +2146,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     desiredInvalid: target.desiredInvalid,
     promotion: section,
     environment,
+    hostCompatibility: c.hostCompatibility,
     resultCatalog: proof.resultCatalog,
   })
   return {
@@ -2989,6 +3024,7 @@ async function prove(
         planHash: PROOF_PLAN_HASH,
         allow: p.plan.requiredPermissions,
         snapshot: canonicalSnapshot(p.model),
+        runtimeCatalog: buildRuntimeCatalog(p.model),
       })
       if (run.status !== "committed")
         return { ok: false, diagnostics: run.diagnostics.map(asProofRefusal) }

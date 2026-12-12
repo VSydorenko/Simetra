@@ -137,7 +137,7 @@ export const heldTarget = (
         const owner = new pg.Client({ connectionString: url })
         await owner.connect()
         try {
-          await seedMarker(owner, model.hash)
+          await seedMarker(owner, buildRuntimeCatalog(model))
           const users = await seed(owner)
           await use({
             dir,

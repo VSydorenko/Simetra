@@ -10,7 +10,7 @@ import { nextPrerelease, prereleaseBase } from "./prerelease.mts"
 
 const REPO = resolve(import.meta.dirname, "../..")
 const PACKAGES = ["packages/simetra", "packages/designer"]
-const VERSION_FILE = "packages/simetra/src/schema/apply/version.ts"
+const VERSION_FILE = "packages/simetra/src/model/runtime/platform-version.ts"
 
 function publishedVersions(name: string): string[] {
   const r = spawnSync("npm", ["view", name, "versions", "--json"], {

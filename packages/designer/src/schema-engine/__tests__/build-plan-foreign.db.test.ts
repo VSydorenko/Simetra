@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { canonicalSnapshot } from "simetra/compiler"
+import {
+  buildRuntimeCatalog,
+  canonicalSnapshot,
+  type CompiledModel,
+} from "simetra/compiler"
 import { executePlan, type PlanArtifact } from "simetra/schema"
 import {
   ANON,
@@ -44,7 +48,7 @@ const withSql = (sql: string) => ({
 const apply = (
   url: string,
   artifact: PlanArtifact,
-  model: Parameters<typeof canonicalSnapshot>[0],
+  model: CompiledModel,
   allow: readonly string[]
 ) =>
   executePlan(writer, { url }, artifact, {
@@ -52,6 +56,7 @@ const apply = (
     planHash: artifact.planHash,
     allow,
     snapshot: canonicalSnapshot(model),
+    runtimeCatalog: buildRuntimeCatalog(model),
   })
 
 /**

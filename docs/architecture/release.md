@@ -34,7 +34,7 @@ pnpm build:packages && pnpm test:packaging
 
 1. Підняти версію **в усіх** не-`private` маніфестах `packages/*` до одного
    числа (`X.Y.Z` або пререліз `X.Y.Z-rc.N`) і `PLATFORM_VERSION` у
-   `packages/simetra/src/schema/apply/version.ts` (рівність тримає тест)
+   `packages/simetra/src/model/runtime/platform-version.ts` (рівність тримає тест)
    окремим комітом `chore(release): vX.Y.Z`. Версія платформи входить у стан
    застосування й артефакт плану: `apply` відмовляє файлу плану, зробленому
    іншою версією, тож незастосовані плани після релізу будуються заново.

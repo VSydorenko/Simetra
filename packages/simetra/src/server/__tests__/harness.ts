@@ -170,11 +170,22 @@ export const LOGIN_FACTS_NONE = {
   service: "f",
 }
 
-/** Відповіді бази за замовчуванням; `override` — лише те, про що кейс. */
-export function answer(text: string): Answer {
+/**
+ * Відповідь `simetra.applied_runtime_catalog()` бази, застосованої з
+ * `applied`: порт віддає `jsonb` текстом.
+ */
+export const appliedCatalogAnswer = (applied: RuntimeCatalog): Answer => ({
+  rows: [{ applied: JSON.stringify({ catalog: applied }) }],
+})
+
+/**
+ * Відповіді бази за замовчуванням; `override` — лише те, про що кейс.
+ * `applied` — застосований каталог: за замовчуванням каталог фікстури.
+ */
+export function answer(text: string, applied = catalog): Answer {
   if (text.includes("current_user_id")) return { rows: [{ user_id: USER }] }
-  if (text.includes("applied_snapshot_hash"))
-    return { rows: [{ hash: "hash-1" }] }
+  if (text.includes("applied_runtime_catalog"))
+    return appliedCatalogAnswer(applied)
   // Факти ролі входу — раніше за членство: той самий `pg_has_role` у тексті.
   if (text.includes("AS provider_login")) return { rows: [LOGIN_FACTS_NONE] }
   if (text.includes("pg_has_role")) return { rows: [{ member: "t" }] }
@@ -311,7 +322,10 @@ export async function setup(
 ) {
   let connects = 0
   const db = fakeDatabase({
-    query: (text, params) => override(text, params) ?? answer(text),
+    // База застосована з каталогом, з яким кейс створює рантайм.
+    query: (text, params) =>
+      override(text, params) ??
+      answer(text, (options.catalog as RuntimeCatalog | undefined) ?? catalog),
     // Перше з'єднання — створення рантайму.
     connect: () =>
       connectError !== undefined && connects++ > 0

@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest"
 import { loadSqlParser } from "simetra/compiler"
-import type { CatalogModel, CatalogTable, CatalogUnit } from "simetra/model"
+import {
+  PLATFORM_VERSION,
+  type CatalogModel,
+  type CatalogTable,
+  type CatalogUnit,
+} from "simetra/model"
 import {
   appliedCatalog,
   driftGate,
   FINGERPRINT_SECTIONS,
   FINGERPRINT_VERSION,
-  PLATFORM_VERSION,
   type ApplyState,
   type CatalogFingerprint,
   type EngineDiagnostic,
@@ -66,6 +70,7 @@ function applied(over: Partial<MarkerRecord> = {}): ApplyState {
       fingerprint: fingerprint(),
       platformVersion: PLATFORM_VERSION,
       planHash: "9".repeat(64),
+      runtimeCatalog: null,
       ...over,
     },
   }

@@ -152,6 +152,7 @@ function applied(model: CompiledModel): ApplyState {
       },
       platformVersion: "test",
       planHash: "p".repeat(64),
+      runtimeCatalog: null,
     },
   }
 }
