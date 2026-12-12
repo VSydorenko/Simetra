@@ -33,7 +33,7 @@ export interface HookPhase {
    */
   balances?(register: unknown, options: unknown): Promise<BalanceRow[]>
   /** Validates and runs a phase started by `ctx.run`. */
-  runNested(operation: unknown): Promise<Record<string, unknown>>
+  runNested(operation: unknown): Promise<Record<string, unknown> | null>
 }
 
 // Одне сховище на модуль для всіх екземплярів рантайму (спека П4 §6.5): хук, що

@@ -43,12 +43,16 @@ export function chainStep(
   return { verified: prev }
 }
 
-/** Операція в обсязі згортки: `delete`, `publish`, `unpublish` поза нею. */
+/**
+ * Операція в обсязі згортки: `delete`, `publish`, `unpublish` поза нею, а
+ * видача й провізія версії не мають — їх судить стан рядка (`*.not-pending`).
+ */
 export const inChain = (action: ObjectOperation): boolean =>
   action !== "delete" &&
   action !== "publish" &&
   action !== "unpublish" &&
-  action !== "issueInvitation"
+  action !== "issueInvitation" &&
+  action !== "provisionPrincipal"
 
 interface VersionedOp {
   action: ObjectOperation
