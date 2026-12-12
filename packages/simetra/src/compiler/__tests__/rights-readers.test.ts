@@ -395,7 +395,7 @@ describe("rights readers: false-green forms", () => {
     expect(
       probe(
         "adopted",
-        "SELECT r.id FROM public.org_role_assignments r WHERE r.id = p_id",
+        "SELECT r.id FROM public.org_role_assignments r WHERE r.id = rights_probe.p_id",
         "p_id uuid"
       )
     ).toEqual(["public.org_role_assignments=key"])
@@ -403,20 +403,26 @@ describe("rights readers: false-green forms", () => {
 })
 
 const ROW = "public.org_role_assignments"
+const KEY_ROW = `${ROW}=key`
 
 // Закрита граматика ролі рядка: кожна прийнята форма й її збурення в одній
 // точці — оператор, колонка, вид правого боку, полярність. Збурена форма
 // ролі не має.
 describe("rights readers: row role grammar", () => {
   const BASES: [string, string, string, string][] = [
-    ["key = parameter", "r.id = p_id", "p_id uuid", "key"],
+    ["key = parameter", "r.id = rights_probe.p_id", "p_id uuid", "key"],
     [
       "key = ANY (array parameter)",
-      "r.id = ANY (p_ids)",
+      "r.id = ANY (rights_probe.p_ids)",
       "p_ids uuid[]",
       "key",
     ],
-    ["subject IN (parameter)", "r.subject IN (p_id)", "p_id uuid", "member"],
+    [
+      "subject IN (parameter)",
+      "r.subject IN (rights_probe.p_id)",
+      "p_id uuid",
+      "member",
+    ],
     [
       "custom_role = constant",
       "r.custom_role = '00000000-0000-0000-0000-000000000001'::uuid",
@@ -439,17 +445,21 @@ describe("rights readers: row role grammar", () => {
     ["another column", (w) => w.replace(/^r\.\w+/, "r.org_id")],
     [
       "a function call",
-      (w) => w.replace(/(p_ids?|'[^']+'::uuid)/, "public.all_ids()"),
+      (w) =>
+        w.replace(/(rights_probe\.p_ids?|'[^']+'::uuid)/, "public.all_ids()"),
     ],
     [
       "a subquery",
       (w) =>
         w.replace(
-          /(p_ids?|'[^']+'::uuid)/,
+          /(rights_probe\.p_ids?|'[^']+'::uuid)/,
           "(SELECT x.id FROM public.task x LIMIT 1)"
         ),
     ],
-    ["an unknown name", (w) => w.replace(/(p_ids?|'[^']+'::uuid)/, "subject")],
+    [
+      "an unknown name",
+      (w) => w.replace(/(rights_probe\.p_ids?|'[^']+'::uuid)/, "subject"),
+    ],
     ["NOT (…)", (w) => `NOT (${w})`],
     ["… OR true", (w) => `(${w} OR true)`],
     ["(…) IS NOT TRUE", (w) => `(${w}) IS NOT TRUE`],
@@ -549,10 +559,170 @@ describe("rights readers: named forms of rights_tx_check", () => {
     expect(
       probe(
         "adopted",
-        "SELECT l.id FROM public.org_role_assignments l WHERE l.id = ANY (ARRAY(SELECT a.id FROM public.org_role_assignments a WHERE a.subject = p_id))",
+        "SELECT l.id FROM public.org_role_assignments l WHERE l.id = ANY (ARRAY(SELECT a.id FROM public.org_role_assignments a WHERE a.subject = rights_probe.p_id))",
         "p_id uuid"
       )
     ).toEqual([`${ROW}=unjudged`, `${ROW}=member`])
+  })
+})
+
+/** Пробна plpgsql-функція `name` генератора `generator` з оголошеннями й оператором. */
+const plpgsqlProbe = (
+  statement: string,
+  declare = "v_id uuid;",
+  name = "rights_probe()",
+  head = ""
+) =>
+  `CREATE FUNCTION simetra.${name} RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$ ${head}DECLARE ${declare} BEGIN ${statement}; END $$`
+
+// Загальні відмови моделі загроз (спека прав §7): зовнішнє ім'я, яке
+// зв'язує запит, параметр sql без кваліфікації, `use_column`, перелік
+// колонок таблиці, з'єднання чи CTE. Контроль — та сама форма без відмови.
+describe("rights readers: general refusals", () => {
+  const BASE = "PERFORM 1 FROM public.org_role_assignments r"
+  const KEY = `${ROW}=key`
+  it("accepts a key filter by a plpgsql variable", () => {
+    expect(
+      observeProbe(
+        "adopted",
+        plpgsqlProbe(`${BASE} WHERE r.id = v_id`),
+        "rights"
+      )
+    ).toEqual([KEY])
+  })
+
+  it.each<[string, string, string?, string?]>([
+    [
+      "a variable named like a column",
+      `${BASE} WHERE r.id = archetype`,
+      "archetype uuid;",
+    ],
+    [
+      "a variable named like a subselect alias",
+      `${BASE} CROSS JOIN (SELECT 1) v_id WHERE r.id = v_id`,
+    ],
+    [
+      "a variable named like a VALUES alias",
+      `${BASE} CROSS JOIN (VALUES (1)) v_id WHERE r.id = v_id`,
+    ],
+    [
+      "a variable named like a join alias",
+      `${BASE} CROSS JOIN (public.task t CROSS JOIN public.project p) AS v_id WHERE r.id = v_id`,
+    ],
+    [
+      "a variable named like a function alias",
+      `${BASE} CROSS JOIN generate_series(1, 1) AS v_id WHERE r.id = v_id`,
+    ],
+    [
+      "a variable named like a function column",
+      `${BASE} CROSS JOIN generate_series(1, 1) AS g(v_id) WHERE r.id = v_id`,
+    ],
+    [
+      "#variable_conflict use_column",
+      `${BASE} WHERE r.id = v_id`,
+      "v_id uuid;",
+      "#variable_conflict use_column\n",
+    ],
+  ])("refuses %s", (_, statement, declare = "v_id uuid;", head = "") => {
+    expect(
+      observeProbe(
+        "adopted",
+        plpgsqlProbe(statement, declare, "rights_probe()", head),
+        "rights"
+      )
+    ).not.toContain(KEY)
+  })
+
+  it("refuses an unqualified parameter in LANGUAGE sql", () => {
+    expect(
+      probe(
+        "adopted",
+        "SELECT r.id FROM public.org_role_assignments r WHERE r.id = p_id",
+        "p_id uuid"
+      )
+    ).toEqual([`${ROW}=unjudged`])
+  })
+
+  it.each<[string, string, string]>([
+    [
+      "a column alias list on a table",
+      "SELECT a.id FROM public.org_role_assignments AS a(x, subject) JOIN simetra.rights_my_scopes_live() s ON s.member = a.subject",
+      "SELECT a.id FROM public.org_role_assignments a JOIN simetra.rights_my_scopes_live() s ON s.member = a.subject",
+    ],
+    [
+      "a column alias list on a join",
+      "SELECT j.id FROM (public.org_role_assignments a JOIN simetra.rights_my_scopes_live() s ON s.member = a.subject) AS j(x, id)",
+      "SELECT a.id FROM (public.org_role_assignments a JOIN simetra.rights_my_scopes_live() s ON s.member = a.subject)",
+    ],
+  ])("judges nothing under %s", (_, red, green) => {
+    expect(probe("adopted", red)).toEqual([`${ROW}=unjudged`])
+    expect(probe("adopted", green)).toEqual([`${ROW}=memberJoin`])
+  })
+})
+
+// Іменована форма `invitation_accept`: набір видачі зі змінної
+// `v_assignments` — для відношень `l` і `a`, лише дослівним деревом.
+describe("rights readers: named form of invitation_accept", () => {
+  const accept = (alias: string, statement?: string) =>
+    plpgsqlProbe(
+      statement ??
+        `PERFORM 1 FROM public.org_role_assignments ${alias} WHERE ${alias}.id = ANY (ARRAY(SELECT (e.value ->> 'id')::uuid FROM jsonb_array_elements(v_assignments) e))`,
+      "v_assignments jsonb; v_other jsonb;",
+      "invitation_accept(p_hash bytea)"
+    )
+  const seen = (sql: string) => observeProbe("adopted", sql, "catalogCommand")
+
+  it.each(["l", "a"])("accepts the issue set for %s", (alias) => {
+    expect(seen(accept(alias))).toEqual([KEY_ROW])
+  })
+
+  const base = (alias: string) =>
+    `PERFORM 1 FROM public.org_role_assignments ${alias} WHERE ${alias}.id = ANY (ARRAY(SELECT (e.value ->> 'id')::uuid FROM jsonb_array_elements(v_assignments) e))`
+  it.each(
+    ["l", "a"].flatMap((alias) =>
+      (
+        [
+          [
+            "another variable",
+            (s: string) => s.replace("(v_assignments)", "(v_other)"),
+          ],
+          ["<>", (s: string) => s.replace(".id = ANY", ".id <> ANY")],
+          [
+            "a filter in the subquery",
+            (s: string) => s.replace(" e))", " e WHERE true))"),
+          ],
+          ["another field", (s: string) => s.replace("'id'", "'key'")],
+          [
+            "another function",
+            (s: string) => s.replace("jsonb_array_elements", "jsonb_each"),
+          ],
+          [
+            "a column alias list",
+            (s: string) => s.replace(" e))", " e(value)))"),
+          ],
+          [
+            "a relation alias that shadows the variable",
+            (s: string) =>
+              s.replace(
+                " WHERE ",
+                " CROSS JOIN public.task v_assignments WHERE "
+              ),
+          ],
+        ] as const
+      ).map(([name, perturb]) => [alias, name, perturb(base(alias))] as const)
+    )
+  )("rejects %s perturbed by %s", (alias, _, statement) => {
+    expect(seen(accept(alias, statement))).not.toContain(KEY_ROW)
+  })
+
+  it("is bound to its reader", () => {
+    expect(
+      observeProbe(
+        "adopted",
+        plpgsqlProbe(base("l"), "v_assignments jsonb;"),
+        "rights"
+      )
+    ).not.toContain(KEY_ROW)
   })
 })
 

@@ -8,6 +8,7 @@ import type { SqlUnit } from "../sql/units"
 import { standardColumn } from "../standard-column"
 import { readerKey, verbatimSetFunctions } from "./reader-key"
 import {
+  block as block_,
   andArgs,
   blocks,
   columnRef,
@@ -22,10 +23,12 @@ import {
   qualifiedName,
   walk,
   type Block,
+  type ColumnsOf,
   type Item,
   type Node,
 } from "./reader-sql"
 import type {
+  BodyNames,
   Judgement,
   RowShape,
   KeyContext,
@@ -222,7 +225,39 @@ export function prepareServiceLevel(
         : {}),
     })
   }
+  const tableColumns = new Map(
+    model.physical.tables.map((t) => [
+      `${t.schema}.${t.name}`,
+      t.columns.map((c) => c.name),
+    ])
+  )
+  const functionColumns = new Map<string, string[]>()
+  for (const u of reads.units) {
+    if (u.class !== "function") continue
+    const fn = (u.tree as { CreateFunctionStmt?: Node }).CreateFunctionStmt
+    const out = ((fn?.parameters ?? []) as Node[]).flatMap((p) => {
+      const param = p.FunctionParameter as Node | undefined
+      return param?.mode === "FUNC_PARAM_TABLE" ||
+        param?.mode === "FUNC_PARAM_OUT"
+        ? [String(param.name)]
+        : []
+    })
+    const key = `${u.schema}.${u.name}`
+    functionColumns.set(key, [...(functionColumns.get(key) ?? []), ...out])
+  }
+  const columnsOf: ColumnsOf = (ref) => {
+    if (ref.table !== undefined) {
+      if (!ref.table.startsWith("?.")) return tableColumns.get(ref.table) ?? []
+      const bare = `.${ref.table.slice(2)}`
+      return [...tableColumns].flatMap(([n, c]) => (n.endsWith(bare) ? c : []))
+    }
+    if (ref.fn === undefined) return []
+    if (!ref.fn.startsWith("?.")) return functionColumns.get(ref.fn) ?? []
+    const bare = `.${ref.fn.slice(2)}`
+    return [...functionColumns].flatMap(([n, c]) => (n.endsWith(bare) ? c : []))
+  }
   const env: Env = {
+    columnsOf,
     rowColumns,
     setBoundary: new Set([
       ...verbatimSetFunctions(model).map(name),
@@ -315,7 +350,7 @@ interface Scope extends Env {
   /** Одиниця — ланка ланцюга межі (`BOUNDARY_PLUMBING`). */
   plumbing: boolean
   /** Зовнішні імена тіла: параметри, змінні, ім'я функції. */
-  names: ReadonlySet<string>
+  names: BodyNames
   /** Ключ читача одиниці — для іменованих форм. */
   reader: string
 }
@@ -329,6 +364,8 @@ interface RowColumns {
 
 interface Env {
   tables: ReadonlyMap<string, TableKind>
+  /** Колонки таблиць моделі й виходу функцій моделі. */
+  columnsOf: ColumnsOf
   /** Колонки, що називають рядок таблиці. */
   rowColumns: ReadonlyMap<string, RowColumns>
   /** Функції множини межі (без функцій виміру): їх переносить ланцюг межі. */
@@ -410,17 +447,20 @@ function judgeStatement(statement: unknown, scope: Scope): ObservedRelation[] {
       ? scope.transitions.get(range.relname as string)
       : undefined
   const out: ObservedRelation[] = []
-  for (const block of blocks(statement, ctes, resolve)) {
+  for (const block of blocks(statement, ctes, resolve, scope.columnsOf)) {
     for (const call of block.targetCalls)
       if (scope.boundary.has(call)) out.push({ name: call })
+    const refused = block.renamed
     for (const item of block.items) {
       if (item.fn !== undefined) {
         if (!scope.boundary.has(item.fn)) continue
-        const judgedBy: Judgement | undefined = wrapped(item, block)
-          ? "serviceScope"
-          : scope.plumbing && scope.setBoundary.has(item.fn)
-            ? "boundaryPlumbing"
-            : undefined
+        const judgedBy: Judgement | undefined = refused
+          ? undefined
+          : wrapped(item, block)
+            ? "serviceScope"
+            : scope.plumbing && scope.setBoundary.has(item.fn)
+              ? "boundaryPlumbing"
+              : undefined
         out.push({
           name: item.fn,
           ...(judgedBy === undefined ? {} : { judgedBy }),
@@ -431,6 +471,10 @@ function judgeStatement(statement: unknown, scope: Scope): ObservedRelation[] {
       const kind = tableKind(item.table, scope)
       if (kind === undefined) continue
       const table = resolved(item.table, scope)
+      if (refused) {
+        out.push({ name: table })
+        continue
+      }
       const judgedBy = judgeTable(item, kind, block, scope)
       out.push({
         name: table,
@@ -520,10 +564,8 @@ function rowRole(
         : column === columns.pending
           ? "pending"
           : undefined
-  const shadow = new Set(
-    [block, ...block.outer].flatMap((b) => b.items.map((i) => i.alias))
-  )
-  const external = (node: unknown) => externalValue(node, scope.names, shadow)
+  const external = (node: unknown) =>
+    externalValue(node, scope.names, block.bound)
   for (const c of conjunctsFor(block, item)) {
     const expr = (c as Node).A_Expr as Node | undefined
     if (expr === undefined || operator(expr) !== "=") continue
@@ -543,11 +585,7 @@ function rowRole(
   const named = NAMED_FORMS.filter(
     (f) => f.reader === scope.reader && f.alias === item.alias
   )
-  if (
-    named.some((f) =>
-      namedForm(f.form, item, block, columns, scope.names, shadow)
-    )
-  )
+  if (named.some((f) => namedForm(f.form, item, block, columns, scope)))
     return { role: "key" }
   return {}
 }
@@ -573,8 +611,8 @@ function listItems(node: unknown): unknown[] {
  */
 function externalValue(
   node: unknown,
-  names: ReadonlySet<string>,
-  shadow: ReadonlySet<string>
+  names: BodyNames,
+  bound: ReadonlySet<string>
 ): boolean {
   const n = node as Node | undefined
   if (n === undefined || n === null) return false
@@ -585,12 +623,19 @@ function externalValue(
     case "ParamRef":
       return true
     case "TypeCast":
-      return externalValue((n.TypeCast as Node).arg, names, shadow)
+      return externalValue((n.TypeCast as Node).arg, names, bound)
     case "ColumnRef": {
       const ref = columnRef(n)
-      if (ref === undefined || ref.length > 2) return false
+      if (ref === undefined || ref.includes("*")) return false
       const head = ref[0]!
-      return names.has(head) && !shadow.has(head) && !ref.includes("*")
+      // Ім'я, яке зв'язує запит (псевдонім чи колонка), — не змінна.
+      if (bound.has(head)) return false
+      if (ref.length === 1) return names.variables.has(head)
+      if (ref.length !== 2) return false
+      return (
+        names.variables.has(head) ||
+        (head === names.functionName && names.params.has(ref[1]!))
+      )
     }
     default:
       return false
@@ -635,6 +680,9 @@ const NAMED_FORMS: readonly {
   },
 ]
 
+/** Змінна запису запрошення з набором видачі (`invitation_accept`). */
+const ISSUE_SET_VARIABLE = "v_assignments"
+
 type NamedForm = "invitationIssueSet" | "memberAssignments" | "variableIssueSet"
 
 /**
@@ -652,9 +700,9 @@ function namedForm(
   item: Item,
   block: Block,
   columns: RowColumns,
-  names: ReadonlySet<string>,
-  shadow: ReadonlySet<string>
+  scope: Scope
 ): boolean {
+  const names = scope.names
   const key = columns.key.length === 1 ? columns.key[0]! : undefined
   if (key === undefined || columns.member === undefined) return false
   const subject = columns.member
@@ -670,6 +718,17 @@ function namedForm(
     const where = conjunctsOf(select.whereClause)
     const targets = (select.targetList ?? []) as Node[]
     if (from.length !== 1 || targets.length !== 1) return false
+    // Імена, які зв'язує підзапит разом з охопними блоками.
+    const bound = block_(
+      select.fromClause,
+      undefined,
+      undefined,
+      [block],
+      new Map(),
+      () => undefined,
+      scope.columnsOf,
+      false
+    ).bound
     const filtered = (alias: string, column: string) =>
       where.some((w) => {
         const e = (w as Node).A_Expr as Node | undefined
@@ -677,7 +736,7 @@ function namedForm(
           e?.kind === "AEXPR_OP" &&
           operator(e) === "=" &&
           sameRef(columnRef(e.lexpr), [alias, column]) &&
-          externalValue(e.rexpr, names, shadow)
+          externalValue(e.rexpr, names, bound)
         )
       })
     const target = (targets[0]!.ResTarget as Node).val
@@ -707,7 +766,8 @@ function namedForm(
         fn !== undefined &&
         qualifiedName(fn.funcname) === "?.jsonb_array_elements" &&
         ((fn.args ?? []) as unknown[]).length === 1 &&
-        externalValue((fn.args as unknown[])[0], names, shadow) &&
+        sameRef(columnRef((fn.args as unknown[])[0]), [ISSUE_SET_VARIABLE]) &&
+        externalValue((fn.args as unknown[])[0], names, bound) &&
         where.length === 0 &&
         issueSetTarget(target, e)
       )

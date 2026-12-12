@@ -47,7 +47,26 @@ export interface Block {
   targetCalls: string[]
   /** Охопні блоки: корельований підзапит бачить їхні відношення. */
   outer: Block[]
+  /**
+   * Імена, які блок зв'язує: псевдоніми кожного елемента `FROM` (таблиця,
+   * функція, підзапит, `VALUES`, з'єднання, табличні функції) і колонки
+   * відношень у видимості. Зовнішнє ім'я, що з ними збігається, — колонка
+   * чи відношення, а не змінна.
+   */
+  bound: ReadonlySet<string>
+  /**
+   * Блок під переліком псевдонімів колонок таблиці, з'єднання чи CTE (при
+   * визначенні чи вжитку): імена колонок уже не ті, що в таблиці, тож
+   * відношення блоку не судяться.
+   */
+  renamed: boolean
 }
+
+/** Колонки відношення за ім'ям таблиці чи функції (`схема.ім'я`). */
+export type ColumnsOf = (ref: {
+  table?: string
+  fn?: string
+}) => readonly string[]
 
 // --- Обхід дерева -------------------------------------------------------
 
@@ -75,19 +94,37 @@ export function walk(
 export function blocks(
   statement: unknown,
   ctes: ReadonlyMap<string, Node>,
-  resolve: (range: Node) => string | undefined
+  resolve: (range: Node) => string | undefined,
+  columnsOf: ColumnsOf
 ): Block[] {
   const out: Block[] = []
-  const visit = (value: unknown, key: string, outer: Block[]): void => {
+  const visit = (
+    value: unknown,
+    key: string,
+    outer: Block[],
+    renamed: boolean
+  ): void => {
     if (Array.isArray(value)) {
-      for (const v of value) visit(v, key, outer)
+      for (const v of value) visit(v, key, outer, renamed)
       return
     }
     if (typeof value !== "object" || value === null) return
     const node = value as Node
     let next = outer
+    // Перелік колонок CTE при визначенні перейменовує вихід її блоків.
+    const inner =
+      renamed || (key === "CommonTableExpr" && node.aliascolnames !== undefined)
     const add = (from: unknown, where: unknown, targets: unknown) => {
-      const b = block(from, where, targets, outer, ctes, resolve)
+      const b = block(
+        from,
+        where,
+        targets,
+        outer,
+        ctes,
+        resolve,
+        columnsOf,
+        inner
+      )
       out.push(b)
       next = [...outer, b]
     }
@@ -100,9 +137,9 @@ export function blocks(
       add(node.fromClause, node.whereClause, undefined)
     else if (key === "DeleteStmt")
       add(node.usingClause, node.whereClause, undefined)
-    for (const [k, child] of Object.entries(node)) visit(child, k, next)
+    for (const [k, child] of Object.entries(node)) visit(child, k, next, inner)
   }
-  visit(statement, "", [])
+  visit(statement, "", [], false)
   return out
 }
 
@@ -112,7 +149,9 @@ export function block(
   targets: unknown,
   outer: Block[],
   ctes: ReadonlyMap<string, Node>,
-  resolve: (range: Node) => string | undefined
+  resolve: (range: Node) => string | undefined,
+  columnsOf: ColumnsOf,
+  inherited: boolean
 ): Block {
   const items: Item[] = []
   const quals: Conjunct[] = []
@@ -147,11 +186,71 @@ export function block(
     const name = call === undefined ? undefined : qualifiedName(call.funcname)
     if (name !== undefined) targetCalls.push(name)
   }
+  const bound = new Set<string>(outer.flatMap((b) => [...b.bound]))
+  let renamed = inherited
+  const bind = (node: unknown): void => {
+    const n = node as Node
+    const aliasOf = (holder: Node) => {
+      const alias = holder.alias as Node | undefined
+      if (typeof alias?.aliasname === "string") bound.add(alias.aliasname)
+      for (const c of (alias?.colnames ?? []) as Node[])
+        bound.add(String((c.String as Node | undefined)?.sval))
+      return alias
+    }
+    if (n.JoinExpr !== undefined) {
+      const join = n.JoinExpr as Node
+      if (aliasOf(join)?.colnames !== undefined) renamed = true
+      bind(join.larg)
+      bind(join.rarg)
+    } else if (n.RangeVar !== undefined) {
+      const range = n.RangeVar as Node
+      const alias = aliasOf(range)
+      if (alias?.colnames !== undefined) renamed = true
+      bound.add(range.relname as string)
+      const cte =
+        range.schemaname === undefined
+          ? ctes.get(range.relname as string)
+          : undefined
+      const names =
+        cte !== undefined
+          ? targetNames(cte)
+          : columnsOf({
+              table:
+                resolve(range) ?? `${range.schemaname ?? "?"}.${range.relname}`,
+            })
+      for (const c of names) bound.add(c)
+    } else if (n.RangeFunction !== undefined) {
+      const fn = n.RangeFunction as Node
+      aliasOf(fn)
+      walk(fn.functions, (call, k) => {
+        if (k !== "FuncCall") return
+        const name = qualifiedName(call.funcname)
+        if (name !== undefined)
+          for (const c of columnsOf({ fn: name })) bound.add(c)
+      })
+    } else if (n.RangeSubselect !== undefined) {
+      const sub = n.RangeSubselect as Node
+      aliasOf(sub)
+      for (const c of targetNames(sub.subquery as Node)) bound.add(c)
+    } else if (n.RangeTableFunc !== undefined) {
+      const fn = n.RangeTableFunc as Node
+      aliasOf(fn)
+      for (const c of (fn.columns ?? []) as Node[]) {
+        const name = (c.RangeTableFuncCol as Node | undefined)?.colname
+        if (typeof name === "string") bound.add(name)
+      }
+    } else if (n.RangeTableSample !== undefined) {
+      bind((n.RangeTableSample as Node).relation)
+    }
+  }
+  for (const node of (from ?? []) as unknown[]) bind(node)
   const result: Block = {
     items,
     conjuncts: [...conjunctsOf(where).map((node) => ({ node })), ...quals],
     targetCalls,
     outer,
+    bound,
+    renamed,
   }
   for (const item of items) item.home = result
   return result
@@ -162,6 +261,22 @@ export function conjunctsFor(block: Block, item: Item): unknown[] {
   return block.conjuncts
     .filter((c) => c.judges === undefined || c.judges.has(item))
     .map((c) => c.node)
+}
+
+/** Імена колонок виводу запиту: `AS name` чи останнє поле посилання. */
+export function targetNames(query: Node): string[] {
+  const select = query.SelectStmt as Node | undefined
+  if (select === undefined) return []
+  if (select.op !== undefined && select.op !== "SETOP_NONE")
+    return targetNames({ SelectStmt: select.larg } as Node)
+  return ((select.targetList ?? []) as Node[]).flatMap((t) => {
+    const target = t.ResTarget as Node | undefined
+    if (typeof target?.name === "string") return [target.name]
+    const ref = (target?.val as Node | undefined)?.ColumnRef as Node | undefined
+    const last = ((ref?.fields ?? []) as Node[]).at(-1)
+    const sval = (last?.String as Node | undefined)?.sval
+    return typeof sval === "string" ? [sval] : []
+  })
 }
 
 export function fromItem(

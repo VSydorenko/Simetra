@@ -1,12 +1,13 @@
 import type { CompiledModel } from "../compile"
 import type { SqlParser } from "../sql/parse"
-import type { PlpgsqlParser } from "../sql/plpgsql"
+import { functionBodyText, type PlpgsqlParser } from "../sql/plpgsql"
 import { unitReads } from "../sql/reads"
 import type { SqlUnit, VerbatimUnit } from "../sql/units"
 import { readerKey } from "./reader-key"
 import { prepareServiceLevel } from "./reader-service-level"
 import {
   EXEMPT_REASONS,
+  type BodyNames,
   type KeyCheck,
   type ModelReads,
   type ReaderKey,
@@ -37,7 +38,7 @@ export function observeReaders(
   }))
   const byIdentity = new Map(verbatim.map((u) => [u.identity, u]))
   const cache = new Map<string, UnitParse>()
-  const names = new Map<string, ReadonlySet<string>>()
+  const names = new Map<string, BodyNames>()
   const reads: ModelReads = {
     units: model.sqlUnits,
     read: (unit) => {
@@ -209,21 +210,34 @@ function describe(seen: readonly ReaderObservation[]): string {
   return `${seen[0]!.identity} [${[...parts].sort().join(", ")}]`
 }
 
-/** Параметри, змінні plpgsql і ім'я функції одиниці. */
-function unitNames(unit: SqlUnit, plpgsql: PlpgsqlParser): Set<string> {
-  const out = new Set<string>()
+/**
+ * Зовнішні імена тіла (`BodyNames`). Директива `#variable_conflict
+ * use_column` віддає перевагу колонці, тож жодне ім'я тіла не зовнішнє.
+ */
+function unitNames(unit: SqlUnit, plpgsql: PlpgsqlParser): BodyNames {
+  const none: BodyNames = { variables: new Set(), params: new Set() }
   const fn = (unit.tree as { CreateFunctionStmt?: Record<string, unknown> })
     .CreateFunctionStmt
-  if (fn === undefined) return out
-  out.add(unit.name)
+  if (fn === undefined) return none
+  const params = new Set<string>()
   for (const p of (fn.parameters ?? []) as {
     FunctionParameter?: { name?: string }
   }[]) {
     const name = p.FunctionParameter?.name
-    if (name !== undefined) out.add(name)
+    if (name !== undefined) params.add(name)
   }
   const body = plpgsql(unit.sql)
-  if (body.ok && body.fn !== undefined)
-    for (const v of body.fn.variables) out.add(v.name)
-  return out
+  if (!body.ok || body.fn === undefined)
+    return { variables: new Set(), functionName: unit.name, params }
+  if (
+    /^\s*#variable_conflict\s+use_column\b/i.test(
+      functionBodyText(unit.sql) ?? ""
+    )
+  )
+    return none
+  return {
+    variables: new Set(body.fn.variables.map((v) => v.name)),
+    functionName: unit.name,
+    params,
+  }
 }

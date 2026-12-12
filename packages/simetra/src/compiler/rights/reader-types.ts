@@ -147,9 +147,19 @@ export interface UnitParse {
 export interface ModelReads {
   units: readonly SqlUnit[]
   read(unit: SqlUnit): UnitParse
-  /**
-   * Імена, що в тілі одиниці означають зовнішнє значення: параметри,
-   * змінні plpgsql і ім'я самої функції (`f.p_row`).
-   */
-  names(unit: SqlUnit): ReadonlySet<string>
+  /** Імена, що в тілі одиниці означають зовнішнє значення. */
+  names(unit: SqlUnit): BodyNames
+}
+
+/**
+ * Зовнішні імена тіла функції. `variables` — некваліфіковані імена, що
+ * означають змінну: параметри й змінні plpgsql (у `LANGUAGE sql` колонка
+ * затіняє параметр, тож там їх немає — лише `$n` чи `функція.параметр`; у
+ * plpgsql з `#variable_conflict use_column` — теж немає). `params` —
+ * параметри для форми `functionName.param`.
+ */
+export interface BodyNames {
+  variables: ReadonlySet<string>
+  functionName?: string
+  params: ReadonlySet<string>
 }
