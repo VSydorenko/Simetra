@@ -372,6 +372,16 @@ export const dataCommandTool = defineTool({
         refusal:
           "data-command never runs issueInvitation: the secret would reach the model. Issue invitations in the application.",
       }
+    // Провізія службового користувача — запис прав, який вмикає права
+    // принципала (спека принципалів §5.2, Р-ПМ1-10): лише застосунок, не модель.
+    if (input.operations.some((op) => op.action === "provisionPrincipal"))
+      return {
+        ok: false,
+        changes: [],
+        diagnostics: [],
+        refusal:
+          "data-command never runs provisionPrincipal: a service user enables rights. Provision service users in the application.",
+      }
     const compiled = await compileDir(ctx.dir)
     if ("failed" in compiled) return compiled.failed
     const { model } = compiled

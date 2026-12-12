@@ -7,6 +7,7 @@ import {
   encodeRow,
   errorToWire,
   isInvitationIssue,
+  isRowlessOperation,
   LIMIT_REASONS,
   operationFromWire,
   readPartFromWire,
@@ -455,6 +456,15 @@ export function createDataHandler(
       { fullTabularArrays: true }
     )
     const rows = result.rows.map((row, i) => {
+      // Позиція без рядка (спека принципалів §5.2) — лише в операції без
+      // рядка; деінде `null` — дефект сервера, а не порожній рядок клієнту.
+      const op = operations[i]
+      if (op !== undefined && isRowlessOperation(op)) {
+        if (row !== null) throw new Defect(`${op.action} returned a row`)
+        return null
+      }
+      if (row === null)
+        throw new Defect("a null row of an operation with a row")
       // Рядок видачі — не рядок каталогу (спека запрошень §4): секрет іде як
       // є, без кодека. У дефект — лише опис: рядок несе секрет.
       if (operations[i]?.action === "issueInvitation") {
@@ -474,13 +484,15 @@ export function createDataHandler(
       { rows, changes: changes.value, epoch: result.epoch },
       serverHash
     )
-    // Рядок видачі — на позиції своєї операції й цілий: клієнт розбирає
-    // результат тією самою схемою.
+    // Рядок видачі й позиція без рядка — на позиціях своїх операцій: клієнт
+    // розбирає результат тією самою схемою.
     if (
-      operations.some((op) => op.action === "issueInvitation") &&
+      operations.some(
+        (op) => op.action === "issueInvitation" || isRowlessOperation(op)
+      ) &&
       !wireRunResultFor(operations).safeParse(value).success
     ) {
-      throw new Defect("run result does not match its issueInvitation rows")
+      throw new Defect("run result does not match its operations")
     }
     return { ok: true, value, serverHash }
   }

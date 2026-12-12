@@ -444,6 +444,10 @@ export const runtimeObjectSchema = catalogEntrySchema
         unpublish: runtimeOperationTargetSchema.optional(),
         // Лише на довіднику членства виду із запрошеннями (спека запрошень §8).
         issueInvitation: runtimeOperationTargetSchema.optional(),
+        // На довіднику членства виду без прийнятих джерел і на «Користувачах»
+        // за глобального рівня призначень, лише з `principals` (спека
+        // принципалів §5.2).
+        provisionPrincipal: runtimeOperationTargetSchema.optional(),
       })
       .optional(),
     constraints: z.array(runtimeConstraintSchema),
@@ -572,6 +576,21 @@ export const runtimeCatalogSchema = z
           path: ["objects", index, "operations", "issueInvitation"],
           message:
             "issueInvitation needs a membership catalog and the invitations flag",
+        })
+      }
+      // Провізія — на довіднику членства чи на «Користувачах». Каталог не
+      // позначає «Користувачів», тож T0 відсікає лише скоупований об'єкт без
+      // членства; решту факту дає компілятор.
+      if (
+        object.operations?.provisionPrincipal !== undefined &&
+        object.membership === undefined &&
+        object.scopeColumn !== undefined
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["objects", index, "operations", "provisionPrincipal"],
+          message:
+            "provisionPrincipal needs a membership catalog or the Users catalog",
         })
       }
       const membership = object.operations?.create?.root?.membership

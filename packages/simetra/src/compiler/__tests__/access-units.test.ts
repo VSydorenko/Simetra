@@ -1837,13 +1837,16 @@ describe("tenant boundary with an actor snapshot", () => {
     ).toEqual([])
     const model = result.model!
     const set = `simetra.rights_scope_set('${ORG_KIND_ID}'::uuid)`
+    // Службовому актору межа бере зі множини лише скоупи його факту рівня
+    // (спека М9 §5.2).
+    const select = `SELECT s.scope FROM ${set} AS s(scope) WHERE simetra.rights_service_scope('${ORG_KIND_ID}'::uuid, s.scope)`
     const task = model.contracts.access.find((a) => a.table.name === "task")!
     expect(task.scope).toMatchObject({
       scopeKindId: ORG_KIND_ID,
       verbatim: true,
     })
     expect(policiesOf(model, "task").get("task_scope_read")).toBe(
-      `CREATE POLICY task_scope_read ON public.task AS RESTRICTIVE FOR SELECT ${BOUNDED} USING (org_id = ANY (ARRAY(SELECT ${set})));`
+      `CREATE POLICY task_scope_read ON public.task AS RESTRICTIVE FOR SELECT ${BOUNDED} USING (org_id = ANY (ARRAY(${select})));`
     )
     // Вид з функцією членства — як був.
     const team = model.contracts.access.filter(
@@ -1856,17 +1859,20 @@ describe("tenant boundary with an actor snapshot", () => {
       (u) => u.generator === "catalogCommand" && u.class === "function"
     )
     const boundaries = cores.filter((u) =>
-      u.sql.includes(`= ANY (ARRAY(SELECT ${set}))`)
+      u.sql.includes(`= ANY (ARRAY(${select}))`)
     )
     expect(boundaries.length).toBeGreaterThan(0)
     for (const unit of cores)
       expect(unit.sql, unit.identity).not.toContain("public.org_ids()")
-    // `verbatim: false` — функція членства виду, напряму.
-    expect(tenantBoundary({ ...task.scope!, verbatim: false }, "v_new")).toBe(
-      "v_new.org_id = ANY (ARRAY(SELECT public.org_ids()))"
-    )
+    // `verbatim: false` і без умови службового актора — функція виду напряму.
+    expect(
+      tenantBoundary(
+        { ...task.scope!, verbatim: false, service: undefined },
+        "v_new"
+      )
+    ).toBe("v_new.org_id = ANY (ARRAY(SELECT public.org_ids()))")
     expect(tenantBoundary(task.scope!, "v_new")).toBe(
-      `v_new.org_id = ANY (ARRAY(SELECT ${set}))`
+      `v_new.org_id = ANY (ARRAY(${select}))`
     )
   })
 })

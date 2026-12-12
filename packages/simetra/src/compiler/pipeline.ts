@@ -78,6 +78,7 @@ import { scopeKindUnreadWarnings } from "./rights/scope-kind-warnings"
 import {
   invitationIssuerDimensionWarnings,
   invitationKinds,
+  platformActionTargets,
   standardActionsOf,
 } from "./rights/invitations"
 import { selfSignUpWarnings } from "./rights/self-sign-up-warning"
@@ -600,8 +601,12 @@ export async function runStages(
     stage2.references,
     stage1.project
   )
-  const invitationMembershipIds = new Set(
-    invitationKindsFound.map((k) => k.membership)
+  // Платформні дії моделі й контрактів прав — одне рішення (запрошення й
+  // провізія службових користувачів, спека М9 §5.2).
+  const platformTargets = platformActionTargets(
+    stage1.objects,
+    stage2.references,
+    stage1.project
   )
   const invitationOf = (
     kindId: string
@@ -614,6 +619,23 @@ export async function runStages(
             membership: found.membership,
             assignments: found.assignments,
             expiresInHours,
+          },
+        }
+  }
+  // Вид із провізією службових користувачів на рівні скоупу (спека М9 §5.2):
+  // той самий факт, що дає дію довіднику членства.
+  const principalsOf = (
+    kindId: string
+  ): Pick<CompiledScopeKind, "principals"> => {
+    const found = platformTargets.principals.kinds.find(
+      (k) => k.scopeKindId === kindId
+    )
+    return found === undefined
+      ? {}
+      : {
+          principals: {
+            membership: found.membership,
+            assignments: found.assignments,
           },
         }
   }
@@ -648,6 +670,7 @@ export async function runStages(
           : undefined
       ),
       ...invitationOf(kind.id ?? ""),
+      ...principalsOf(kind.id ?? ""),
     }))
     .sort((a, b) => compareStrings(a.name, b.name))
   // Один контракт «Користувачів» і для шару платформи, і для функцій прав, і
@@ -682,9 +705,17 @@ export async function runStages(
     scopeKinds,
     scopeKindIdByFile,
     rights,
-    users?.objectId,
+    users,
     stage1.project.naming.attributeCase,
-    new Set(scopeSetFunctions.map((set) => set.scopeKindId))
+    new Set(scopeSetFunctions.map((set) => set.scopeKindId)),
+    new Set(
+      hasRightsFunctions(
+        { roles, users, membershipSources: sources.membershipSources },
+        stage1.project.database.provider
+      )
+        ? scopeSetFunctions.map((set) => set.scopeKindId)
+        : []
+    )
   )
 
   const projectModule = stage1.project.name
@@ -971,6 +1002,7 @@ export async function runStages(
         users,
         membership,
         membershipSources: sources.membershipSources,
+        rightsCatalogs,
       },
       scopeKinds,
       physical,
@@ -1406,9 +1438,7 @@ export async function runStages(
     actions: objects
       .map((o) => ({
         objectId: o.id,
-        actions: standardActionsOf(o, invitationMembershipIds).map(
-          (a) => a.name
-        ),
+        actions: standardActionsOf(o, platformTargets).map((a) => a.name),
       }))
       .sort((a, b) => compareStrings(a.objectId, b.objectId)),
     scopeKinds,

@@ -450,7 +450,7 @@ export function describeRootMerge(): void {
         [before]
       )
       return {
-        keys: created.rows.map((row) => row[key] as string),
+        keys: created.rows.map((row) => row![key] as string),
         signals: rows.map(({ payload }) => ({
           channel: payload.channel,
           op: payload.data.op,

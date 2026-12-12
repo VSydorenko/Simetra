@@ -241,6 +241,20 @@ export function mapDatabaseError(
         }
       : { code: "invitation.not-pending" }
   }
+  // Провізія учасника, що вже не очікує (спека принципалів §5.2): та сама
+  // форма, що й у видачі.
+  if (
+    code === E.principalNotPending.errcode &&
+    message === E.principalNotPending.message
+  ) {
+    return phase?.kind === "write"
+      ? {
+          code: "principal.not-pending",
+          object: refOf(phase.object),
+          operation: phase.operation,
+        }
+      : { code: "principal.not-pending" }
+  }
   // Відмови нумерації мають той самий `errcode`, що й `command.invalid`, але
   // власні `MESSAGE`: чужий `MESSAGE` (зокрема `numbering.config` зламаних
   // аргументів тригера) лишається `command.internal`, а не причиною нумерації.

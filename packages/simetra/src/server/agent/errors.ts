@@ -54,6 +54,7 @@ export const AGENT_OUTCOMES: Readonly<Record<AgentErrorCode, AgentOutcome>> = {
   "invitation.already-member": "ask_user",
   "invitation.rate-limited": "retry",
   "invitation.not-pending": "ask_user",
+  "principal.not-pending": "ask_user",
   "catalog.invalid-input": "fix_input",
   "catalog.unknown-tool": "fix_input",
   "catalog.unknown-object": "fix_input",
@@ -102,6 +103,8 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
   "invitation.rate-limited": "Too many failed attempts. Retry later.",
   "invitation.not-pending":
     "The member already has a user or is marked for deletion, so no invitation can be issued. Ask the user to choose another member.",
+  "principal.not-pending":
+    "The member already has a user or is marked for deletion, so no service user can be provisioned. Ask the user to choose another member.",
   "catalog.invalid-input":
     "The input does not match the tool schema. Fix the field named in path and resend.",
   "catalog.unknown-tool": "There is no such tool. Use one of the listed tools.",

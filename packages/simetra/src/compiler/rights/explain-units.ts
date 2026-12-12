@@ -10,7 +10,7 @@ import {
   accessPolicyNames,
   publishedReadUsing,
   rightsPolicyLabel,
-  scopeSetCall,
+  scopeSetSelect,
 } from "../access-units"
 import {
   mainTableOf,
@@ -681,9 +681,10 @@ function carrierMatch(
 /**
  * Межа тенанта: скоуп рядка ∈ множини скоупів `p_user`. Функцію множини
  * членства має варіант `rights_scope_set_of`; дослівна функція множини знає
- * лише поточного користувача — для себе це та сама закрита обгортка, що в
- * межі RLS (`scopeSetCall`, Р-F1-3), тож пояснення себе під закріпленням
- * збігається з тим, що пропускає RLS. Викликач — та сама множина, що в межі RLS.
+ * лише поточного користувача. Поточний користувач — запит межі RLS
+ * (`scopeSetSelect`): та сама закрита обгортка з закріпленням скоупу
+ * (Р-F1-3) і умова рівня факту службового актора дослівної функції (спека
+ * М9 §5.2) — пояснення й RLS судять одну межу.
  */
 function scopeSetMatch(
   contracts: Pick<ExplainContracts, "membership">,
@@ -691,7 +692,8 @@ function scopeSetMatch(
   column: string,
   subject: Subject
 ): string {
-  if (subject.sets === "current") return inSet(scopeSetCall(scope), column)
+  const own = inSet(`(${scopeSetSelect(scope)})`, column)
+  if (subject.sets === "current") return own
   const membership = contracts.membership.some(
     (m) =>
       m.scopeKindId === scope.scopeKindId &&
@@ -703,7 +705,7 @@ function scopeSetMatch(
         call(F.scopeSetOf, [subject.user, uuidLiteral(scope.scopeKindId)]),
         column
       )
-    : currentOnly(inSet(scopeSetCall(scope), column), subject)
+    : currentOnly(own, subject)
 }
 
 /** Для іншого користувача множина невідома — `NULL`, а не FALSE. */

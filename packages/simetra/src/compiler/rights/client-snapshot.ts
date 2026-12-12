@@ -84,11 +84,11 @@ const SNAPSHOT_FUNCTION = {
   name: RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME,
 } as const
 
-/** Множини скоупів: `scopeSetCall` кожного виду з хоч одним скоупленим об'єктом. */
+/** Множини скоупів: `scopeSetSelect` кожного виду з хоч одним скоупленим об'єктом. */
 function scopeSetQueries(access: ClientSnapshotInput["contracts"]["access"]) {
   return scopeKindSets(access).map(
     ([kindId, set]) =>
-      `SELECT ${sqlLiteral(kindId)}::text AS scope_kind, ${set} AS scope`
+      `SELECT ${sqlLiteral(kindId)}::text AS scope_kind, x.scope FROM (${set}) AS x(scope)`
   )
 }
 

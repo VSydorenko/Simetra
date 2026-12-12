@@ -55,6 +55,12 @@ export const COMMAND_CORE_ERRORS = {
     errcode: "P0001",
     message: "invitation.not-pending",
   },
+  // Провізія службового користувача (спека М9 §5.2, крок 2 ядра): та сама
+  // форма, що в запрошення, — свій `MESSAGE` під `P0001`.
+  principalNotPending: {
+    errcode: "P0001",
+    message: "principal.not-pending",
+  },
   // Відмова проведеного документа (спека «Документ» §5.7, §5.1): `mark_deletion` на
   // рядку зі станом «проведено»; К3 ділить пару з `post` і тригером
   // незмінності. `P0001` — той самий `errcode`, що й `command.conflict`, тож T3

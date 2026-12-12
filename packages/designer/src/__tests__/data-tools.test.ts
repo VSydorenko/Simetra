@@ -509,6 +509,34 @@ describe("data tools", TOOL_PIPELINE, () => {
     expect(stub.counts.open).toBe(0)
   })
 
+  // Р-ПМ1-10: провізія вмикає права службового користувача — лише в
+  // застосунку, за жодних прапорців.
+  it.each([{ allowRightsWrite: false }, { allowRightsWrite: true }])(
+    "refuses provisionPrincipal before compiling and opening the data: %j",
+    async (flags) => {
+      const stub = stubData()
+      const r = await invoke(
+        dataCommandTool,
+        {
+          operations: [
+            {
+              action: "provisionPrincipal",
+              object: { kind: "Catalog", name: "Users" },
+              id: ID,
+              kind: "system",
+              description: "Robot",
+            },
+          ],
+        },
+        { ...options(stub.resource), ...flags }
+      )
+      expect(r).toMatchObject({ ok: false, refusal: { reason: "refused" } })
+      expect(r.refusal!.message).toContain("provisionPrincipal")
+      expect(r).not.toHaveProperty("data")
+      expect(stub.counts.open).toBe(0)
+    }
+  )
+
   // Скоуп не вибрано: діагностика замість даних, і жоден оператор команди
   // до бази не доходить — пакет не виконано.
   it("refuses a create without scope when the user has none, before the command", async () => {

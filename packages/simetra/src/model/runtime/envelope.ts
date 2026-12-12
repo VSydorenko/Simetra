@@ -58,6 +58,7 @@ const [
   issueInvitationSchema,
   postSchema,
   unpostSchema,
+  provisionPrincipalSchema,
 ] = operationSchema.options
 
 /** One operation of a command in wire form: object by UUID, physical columns. */
@@ -77,6 +78,7 @@ export const wireOperationSchema = z.discriminatedUnion("action", [
   issueInvitationSchema.extend({ object: wireObjectSchema }),
   postSchema.extend({ object: wireObjectSchema }),
   unpostSchema.extend({ object: wireObjectSchema }),
+  provisionPrincipalSchema.extend({ object: wireObjectSchema }),
 ])
 
 export type WireOperation = z.infer<typeof wireOperationSchema>
@@ -253,25 +255,64 @@ const runRequestSchema = z.union([
 // `null` від сервера — база без епохи, дефект для клієнта.
 export const wireRunResultSchema = z.strictObject({
   // Рядок `issueInvitation` форма сама не відрізняє: record приймає будь-який
-  // об'єкт. Його перевіряє `wireRunResultFor` за позицією операції.
-  rows: z.array(wireRowSchema).optional(),
+  // об'єкт. Його перевіряє `wireRunResultFor` за позицією операції. `null` —
+  // «рядка, видимого клієнту, ця операція не має», а не «понад бюджет» (тоді
+  // `rows` немає зовсім); допустимий він лише на позиції операції без рядка.
+  rows: z.array(z.union([wireRowSchema, z.null()])).optional(),
   changes: z.array(wireChangeSchema),
   epoch: versionEpochSchema,
 })
 
 /**
+ * Actions whose result row may be `null` — the operation has no row visible
+ * to the client (principals spec §5.2): `provisionPrincipal` on the global
+ * level inserts a Users row its actor may not read.
+ */
+export const ROWLESS_ACTIONS: ReadonlySet<string> = new Set([
+  "provisionPrincipal",
+])
+
+/**
+ * Whether the result row of an operation is `null` by its position: an action
+ * of {@link ROWLESS_ACTIONS} on the global level (no `user`, so its object is
+ * the Users catalog, not a membership catalog).
+ */
+// Рівень провізії T3 бере з факту каталогу й вимагає `user` рівно на довіднику
+// членства, тож без `user` операція — глобальна і в запиті, і на дроті.
+export const isRowlessOperation = (op: {
+  action: string
+  user?: unknown
+}): boolean => ROWLESS_ACTIONS.has(op.action) && op.user === undefined
+
+/**
  * The run result checked against the operations of its request (invitations
- * spec §4): the row of an `issueInvitation` must be an `InvitationIssue` and
- * must be present (the response budget never cuts it); a row of any other
- * operation must not be shaped like one. Messages carry no value, so a
+ * spec §4, principals spec §5.2): the row of an `issueInvitation` must be an
+ * `InvitationIssue` and must be present (the response budget never cuts it);
+ * a row of any other operation must not be shaped like one. The row of a
+ * rowless operation ({@link isRowlessOperation}) is `null`, and `null` at
+ * any other position is a server defect. Messages carry no value, so a
  * refused secret does not reach an error text.
  */
 // Позиція рядка — позиція операції (`rows` — по рядку на операцію у вхідному
 // порядку), тож варіант розрізняє запит, а не вміст рядка.
-export function wireRunResultFor(operations: readonly { action: string }[]) {
+export function wireRunResultFor(
+  operations: readonly { action: string; user?: unknown }[]
+) {
   return wireRunResultSchema.superRefine((result, ctx) => {
     operations.forEach((op, i) => {
       const row = result.rows?.[i]
+      const rowless = isRowlessOperation(op)
+      // Без `rows` (понад бюджет) позицій немає; рядок видачі тоді — відмова нижче.
+      if (result.rows !== undefined && rowless !== (row === null)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["rows", i],
+          message: rowless
+            ? `the row of ${op.action} on the global level must be null`
+            : "only a rowless operation returns a null row",
+        })
+        return
+      }
       const issue = op.action === "issueInvitation"
       if (issue && !invitationIssueSchema.safeParse(row).success) {
         ctx.addIssue({

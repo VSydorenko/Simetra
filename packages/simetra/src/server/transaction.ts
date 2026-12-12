@@ -27,7 +27,7 @@ import { logsDatabaseError, mapDatabaseError, type ErrorPhase } from "./errors"
 import { inCommand, outsideCommand, rejectNested } from "./hook-context"
 import type { Chain } from "./batch-version"
 import {
-  issueForbidden,
+  actForbidden,
   prepareInput,
   runPhase,
   type PreparedOperation,
@@ -682,7 +682,7 @@ async function attempt(
   const tx: Transaction = new Transaction(client, state, deadline)
   tx.act = act
   tx.actClaim = hasActClaim(claims)
-  const rows: Record<string, unknown>[] = []
+  const rows: (Record<string, unknown> | null)[] = []
   let epoch = ""
   let tag: string
   try {
@@ -949,11 +949,15 @@ export async function runCommand(
   } catch {
     throw new CommandFailure(INTERNAL)
   }
-  // Видача в сесії з `act` — відмова до бази (спека запрошень §4, крок 2):
-  // секрет ліг би в контекст агента. Фаза перевіряє те саме для `ctx.run`.
-  const issue = ops.find((op) => op.action === "issueInvitation")
-  if (issue !== undefined && hasActClaim(claims)) {
-    throw new CommandFailure(issueForbidden(issue.object))
+  // Видача й провізія в сесії з `act` — відмова до бази (спека запрошень §4,
+  // крок 2; спека принципалів §5.2, крок 1): секрет чи службовий користувач
+  // лягли б у контекст агента. Фаза перевіряє те саме для `ctx.run`.
+  const refused = ops.find(
+    (op) =>
+      op.action === "issueInvitation" || op.action === "provisionPrincipal"
+  )
+  if (refused !== undefined && hasActClaim(claims)) {
+    throw new CommandFailure(actForbidden(refused.object, refused.action))
   }
   // Знімок входу одразу й копія на кожну спробу: ні викликач після виклику,
   // ні невдала спроба не змінюють того, що виконує наступна. Id, які

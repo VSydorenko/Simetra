@@ -48,6 +48,7 @@ export interface ObjectOrigin {
     | "rightsTxRootMarker"
     | "invitations"
     | "invitationJournal"
+    | "serviceUsers"
 }
 
 /**

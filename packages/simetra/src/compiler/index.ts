@@ -171,8 +171,12 @@ export { kindKeyColumns, type KindKey } from "./stages/model"
 export { roleTableJoin, sourceConditions } from "./rights/functions"
 export { rightsDomainRows } from "./rights/functions"
 export { rightsGuardNames } from "./rights/guard-names"
-export { effectiveHolderRows } from "./rights/holders"
-export { fullAccessHolderRows } from "./rights/guard-units"
+export { effectiveHolderRows, nonServiceHolderRows } from "./rights/holders"
+export {
+  fullAccessHolderRows,
+  nonServiceFullAccessHolderRows,
+} from "./rights/guard-units"
+export { isServiceUserSql } from "./rights/service-users"
 export {
   findStandardColumn,
   findStyleFreeColumn,
