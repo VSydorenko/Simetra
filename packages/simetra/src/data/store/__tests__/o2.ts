@@ -453,7 +453,7 @@ export const PROOFS: Readonly<
   "rights-unconfirmed": (w, t) => serviceAnswered(w, t),
   "version-unconfirmed": (w, t) => serviceAnswered(w, t),
   // ТЧ перед записом: застосоване читання ТЧ, що стартувало у вікні. Зняття
-  // разом зі спробою модельний тест не водить (Р-338-12).
+  // разом зі спробою цей доказ не бере: чергу ключа веде профіль запису моделі.
   "section-unconfirmed": (w, t) => startedInWindow(w, t),
 }
 

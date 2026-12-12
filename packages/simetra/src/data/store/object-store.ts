@@ -847,7 +847,7 @@ export function createObjectStore(options: {
       const comparable = epoch != null && epoch === versions.current()
       if (e === undefined && created) {
         // Власне створення: суд «поховано з початку» своєї пари з епохою
-        // старту спроби (І12); без колонки скоупу пари не перевірити.
+        // старту спроби; без колонки скоупу пари не перевірити.
         const incoming =
           scopeField === undefined
             ? null

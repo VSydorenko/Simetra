@@ -162,12 +162,12 @@ const accepted = (purposes: string[] = ["user"]) => ({
   ],
 })
 
-describe("policyFunctions: the form (І2)", () => {
+describe("policyFunctions: the form", () => {
   it("accepts the key of T bound to the actor through a join chain", () => {
     expect(judged(fn() + POLICY + GRANT)).toEqual(accepted())
   })
 
-  // І2: кожна причина Р5 — свій рядок; мутація перевірки причини лишає
+  // Кожна причина §5.8 — свій рядок; мутація перевірки причини лишає
   // функцію формою, і рядок червоніє.
   it.each<{ name: string; sql: string; reason: string; detail?: string }>([
     // parameters, language, volatility, returns
@@ -264,7 +264,7 @@ describe("policyFunctions: the form (І2)", () => {
       reason: "restrictiveBound",
     },
     {
-      name: "a missing bound of an unknown role (Р3)",
+      name: "a missing bound of an unknown role",
       sql: fn() + POLICY + GRANT + restrictive("status = 'open'", "app_admin"),
       reason: "restrictiveBound",
     },
@@ -728,7 +728,7 @@ describe("policyFunctions: the form (І2)", () => {
   })
 })
 
-describe("policyFunctions: recognition (Р2)", () => {
+describe("policyFunctions: recognition", () => {
   it("skips an invoker function and another platform form", () => {
     const forms: PlatformFormSource[] = [
       { function: { schema: "public", name: "f" }, form: "setFunction" },

@@ -720,12 +720,12 @@ describe("buildRuntimeCatalog: signal", () => {
       (o) => o.name === "Organization"
     )
     expect(organization?.signal).toBe(true)
-    // Пара `invalidate` кореня в T3 (Р9 плану B2) — колонка скоупу каталогу;
+    // Пара `invalidate` кореня в T3 (П4-B §8.2) — колонка скоупу каталогу;
     // носій сигналу ядра — та сама колонка з `origin.scopeKindId`: ключ.
     expect(organization?.scopeColumn).toBe(organization?.key)
   })
 
-  // Ознака не залежить від набору операцій запису: генератор ядра (B2)
+  // Ознака не залежить від набору операцій запису: генератор ядра
   // читає її тим самим входом.
   it("every entry follows isSignalObject", () => {
     for (const object of catalog.objects) {
@@ -1109,7 +1109,7 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
     }
   }
 
-  // Р12: правило рядка — колонки, які воно читає, у порядку колонок таблиці
+  // Спека П4 §6.10 (`command.constraint`): правило рядка — колонки, які воно читає, у порядку колонок таблиці
   // (`num_nonnulls(amount, reading)`; порядок виразу тут збігається з таблицею,
   // тож порядок таблиці доводить наступний кейс).
   it("bounds, an enumeration label and a pair type name their column; a row rule names the columns it reads", async () => {

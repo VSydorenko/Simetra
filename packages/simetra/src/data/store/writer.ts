@@ -792,7 +792,7 @@ const listKnown = (s: Subset) => (keys: readonly Key[]) =>
   s.form.object.rows.knownFor(keys, { owned: s.owned, form: "list" })
 
 /**
- * The system re-read of the `include` targets of a view (Р8а): a `keys` part
+ * The system re-read of the `include` targets of a view (P4-B spec §6.7): a `keys` part
  * per target, started in the same tick as the parts of the view, so both go in
  * one request. The keys are the ones the view holds plus the ones its
  * composition rows refer to now: a target the view never held a row for (the

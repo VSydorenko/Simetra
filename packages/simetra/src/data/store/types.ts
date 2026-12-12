@@ -648,7 +648,7 @@ export interface Writer {
   ): void
 }
 
-/** Why a row may not be edited now; the closed list of P4-B spec §6.4 (Р-338-17). */
+/** Why a row may not be edited now; the closed list of P4-B spec §6.4. */
 export type WritableReason =
   | "removed"
   | "hidden"

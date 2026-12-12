@@ -397,7 +397,7 @@ export function customTables(
         ],
         primaryKey: { name: "partner_note_pk", columns: ["id"] },
         foreignKeys: [
-          // Носій скоупу — FK на ключ кореня виду (Р8).
+          // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
           {
             name: "partner_note_org_fk",
             columns: ["org"],

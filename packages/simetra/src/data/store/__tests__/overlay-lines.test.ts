@@ -36,7 +36,7 @@ import {
 } from "./core-support"
 
 /*
- * Дельти рядка ТЧ (спека П4-B §7.1 «Дельта рядка», §7.2 п. 7–8; Р-338-14):
+ * Дельти рядка ТЧ (спека П4-B §7.1 «Дельта рядка», §7.2 п. 7–8):
  * справжнє ядро над фейковим сервером, чий масив ТЧ — повна заміна (рядок
  * поза масивом видаляється), тож неповний масив чи чужа версія губили б
  * дані. Вимогу «ТЧ підтверджено перед записом» читає планувальник ядра, тож
@@ -181,7 +181,7 @@ const headerFromServer = (h: Owner) =>
     h.core.token()
   )
 
-describe("a line delta goes as the full array with the confirmed ownerVersion (І7)", () => {
+describe("a line delta goes as the full array with the confirmed ownerVersion", () => {
   it("updateLine: the whole array with expectedVersion = ownerVersion; the section is re-read before it settles", async () => {
     const h = await owner()
     const v = version(h)
@@ -247,7 +247,7 @@ describe("a line delta goes as the full array with the confirmed ownerVersion (�
     ])
   })
 
-  it("an incomplete subset at the start is no base: conflict without a run (І7 а)", async () => {
+  it("an incomplete subset at the start is no base: conflict without a run", async () => {
     const h = await owner()
     const o = coreInternals(h.core).objects.get(TASK)!
     h.fake.setLines(TASK, K, "lines", [
@@ -286,7 +286,7 @@ describe("a line delta goes as the full array with the confirmed ownerVersion (�
     expect(linesOf(h).map((l) => l.ref)).toEqual([L1, L2, C])
   })
 
-  it("a header that moved after the proof is judged at the start: conflict without a run, the foreign line kept (І7 б with the start equality ownerVersion = header version)", async () => {
+  it("a header that moved after the proof is judged at the start: conflict without a run, the foreign line kept (the start equality ownerVersion = header version)", async () => {
     const h = await owner({ card: true })
     h.fake.setLines(TASK, K, "lines", [
       line(L1, 1, "a"),
@@ -326,7 +326,7 @@ describe("a line delta goes as the full array with the confirmed ownerVersion (�
   })
 })
 
-describe("the start pre-check of the line (І8)", () => {
+describe("the start pre-check of the line", () => {
   it("a diverged cell of the line: conflict without a run; the foreign value stays", async () => {
     const h = await owner()
     h.fake.setLines(TASK, K, "lines", [line(L1, 9, "theirs"), line(L2, 2, "b")])
@@ -375,7 +375,7 @@ describe("the start pre-check of the line (І8)", () => {
     expect(linesOf(h)).toEqual([line(L2, 2, "b")])
   })
 
-  it("two quick edits of one field of a line: the successor's cell is the predecessor's value — no conflict (Р2)", async () => {
+  it("two quick edits of one field of a line: the successor's cell is the predecessor's value — no conflict", async () => {
     const h = await owner()
     const first = h.core.updateLine(
       TASK,
@@ -870,7 +870,7 @@ describe("the header of a delta's run lands in the commit that settles it (§7.2
   })
 })
 
-describe("the queue actions act on a delta like on any entry (Р-338-7)", () => {
+describe("the queue actions act on a delta like on any entry", () => {
   /**
    * Власник стає `removed`, поки дельта чекає вимоги ТЧ; хост у сповіщенні
    * того самого `commit` бачить «Скасувати» і тисне її. Повертає зайнятість

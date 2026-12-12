@@ -60,7 +60,7 @@ beforeAll(async () => {
 })
 
 describe("signal authorization units", () => {
-  it("grants EXECUTE on the topic oracle only to the command and user roles, the shape rule and the senders only to the command role (Р10, Р15, invariant 6)", () => {
+  it("grants EXECUTE on the topic oracle only to the command and user roles, the shape rule and the senders only to the command role (П4-B §8.2, §8.3)", () => {
     const roles = PROVIDER_API_ROLES.supabase
     const topic = "simetra.signal_topic_allowed(text, boolean)"
     const payload = "simetra.signal_payload_allowed(jsonb)"
@@ -347,7 +347,7 @@ describe("signal authorization units", () => {
     }
   })
 
-  it("lets the command role insert into the outbox only through the shape rule (Р15)", () => {
+  it("lets the command role insert into the outbox only through the shape rule", () => {
     expect(
       signalUnits()
         .filter((u) => u.class === "policy")
@@ -371,7 +371,7 @@ describe("signal authorization units", () => {
   })
 })
 
-describe("application SQL writes no signal (invariant 7)", () => {
+describe("application SQL writes no signal", () => {
   const EXTRA = "sql/public/extra.sql"
   const plpgsql = (body: string) =>
     `CREATE FUNCTION public.f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN ${body}; END $$`

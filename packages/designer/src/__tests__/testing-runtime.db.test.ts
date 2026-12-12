@@ -218,7 +218,7 @@ describe("createTestRuntime and addMember", () => {
     })
   })
 
-  // І1: перевірка — до створення рантайму й на транзакції запису обслуговування
+  // Спека тестового входу §3: перевірка — до створення рантайму й на транзакції запису обслуговування
   describe("on a run database without the development flag", () => {
     it("createTestRuntime refuses with testing.not-development", async () => {
       await withRunDatabase(async (db) => {

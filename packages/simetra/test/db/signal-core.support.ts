@@ -44,8 +44,7 @@ import {
 } from "./rights-seed"
 
 /**
- * Сигнал ядра команд на справжньому Postgres (спека П4-B §8.2; інваріанти
- * 5 і 6 плану B2): чи пропускає політика outbox рядок, який пише
+ * Сигнал ядра команд на справжньому Postgres (спека П4-B §8.2): чи пропускає політика outbox рядок, який пише
  * `simetra.signal` під роллю команд, що бачить RLS після DML і чи відкат
  * забирає рядок, — вирішує Postgres, компілятор бачить лише текст.
  */
@@ -116,7 +115,7 @@ const userRightsRow = (userId: string) => ({
   },
 })
 
-/** `id`, `data.id` і ключ ідемпотентності — той самий id рядка (Р4, Р13). */
+/** `id`, `data.id` і ключ ідемпотентності — той самий id рядка (П4-B §8.1, §8.2). */
 const sameIds = (rows: OutboxRow[]) =>
   rows.every(
     (r) => r.payload.data.id === r.id && r.payload.idempotency_key === r.id
@@ -140,8 +139,8 @@ const BY_POLICY = {
 
 /**
  * `platformRoles` — чи може з'єднання тестів стати роллю команд: на
- * Supabase вхід тестів (`postgres`) цього не може (рішення архітекторки до
- * задачі 7), тож там лишаються гранти функцій і тіло `signal` від власника.
+ * Supabase вхід тестів (`postgres`) цього не може (вхід тестів Supabase не
+ * стає роллю команд), тож там лишаються гранти функцій і тіло `signal` від власника.
  */
 export function defineSignalCoreCases(options: {
   platformRoles: boolean
@@ -161,7 +160,7 @@ export function defineSignalCoreCases(options: {
     }, 120_000)
     afterAll(() => tx.close())
 
-    // Інваріант 6: `EXECUTE` на відправці — лише роль команд; ні `PUBLIC`,
+    // П4-B §8.2: `EXECUTE` на відправці — лише роль команд; ні `PUBLIC`,
     // ні ролі запиту провайдера, ні споживач. Живу відмову ролей запиту
     // показує `signal-topic-allowed`.
     it("grants EXECUTE on signal and signal_invalidate only to the command role", async () => {

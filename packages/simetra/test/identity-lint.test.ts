@@ -39,7 +39,7 @@ const TEMPLATE = "export const id = (t: string) => `trigger:${t}`\n"
 const CONCAT = `export const id = (t: string) => "view:" + t\n`
 const STANDARD = `export const r = (o: { standard: string }) => o.standard === "x"\n`
 
-describe("unit identity assembled only in compiler/sql/identity.ts (#297, R4)", () => {
+describe("unit identity assembled only in compiler/sql/identity.ts", () => {
   it("covers every SQL unit class the model declares", () => {
     for (const cls of SQL_UNIT_CLASSES) expect(IDENTITY_CLASSES).toContain(cls)
   })

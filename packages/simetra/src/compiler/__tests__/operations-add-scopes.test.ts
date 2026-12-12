@@ -133,7 +133,7 @@ describe("addElement: scopes", () => {
     ).toMatchObject({ name: "org", physicalName: "org_id" })
   })
 
-  // Б3: мутація не торкається SQL і боргу; політика й рядок боргу — байт-у-байт.
+  // Мутація не торкається SQL і боргу; політика й рядок боргу — байт-у-байт.
   it("leaves verbatim table policies and the debt file untouched", async () => {
     const files = await adoptedFolder()
     expect(JSON.parse(files.get(SQL_DEBT_FILE)!).units).toContain(
@@ -150,7 +150,7 @@ describe("addElement: scopes", () => {
     expect(after.get(SCOPE_FUNCTIONS)).toBe(files.get(SCOPE_FUNCTIONS))
   })
 
-  // Б1: жодна таблиця не отримує скоуп мовчки, «none» мутація не підставляє.
+  // Жодна таблиця не отримує скоуп мовчки, «none» мутація не підставляє.
   it("refuses the first kind when a table is left undeclared", async () => {
     const files = await adoptedFolder()
     const result = await addElement(
@@ -172,7 +172,6 @@ describe("addElement: scopes", () => {
     ])
   })
 
-  // Р2
   it("refuses scopes for any other collection or target", async () => {
     const files = await adoptedFolder()
     for (const input of [
@@ -200,7 +199,6 @@ describe("addElement: scopes", () => {
     }
   })
 
-  // Р3
   it("refuses a table that does not exist or is not a CustomTable", async () => {
     const files = await adoptedFolder()
     files.set(
@@ -229,7 +227,7 @@ describe("addElement: scopes", () => {
     }
   })
 
-  // Б2: наявну межу тенанта через `add` не переписують.
+  // Наявну межу тенанта через `add` не переписують.
   it("refuses a table that already declares its scope", async () => {
     const files = await adoptedFolder()
     const orders = JSON.parse(files.get(ORDERS)!) as Json
@@ -245,7 +243,7 @@ describe("addElement: scopes", () => {
     })
   })
 
-  // Р8 діє і тут: хибний носій не обходить правило через мутацію.
+  // Правило носія діє і тут: хибний носій не обходить правило через мутацію.
   it("refuses a scope column without a foreign key to the root", async () => {
     const files = await adoptedFolder()
     const orders = JSON.parse(files.get(ORDERS)!) as Json

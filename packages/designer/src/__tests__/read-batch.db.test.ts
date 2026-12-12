@@ -514,7 +514,7 @@ describe("read batch with known over the engine target", () => {
     expect(value.rows).toEqual(
       rows.map((row, i) => ({ known: i, copies: { site: row.site } }))
     )
-    // І1: невидима ціль відсутня, хоча рядок прийшов маркером; рядок лишається.
+    // Рд40: невидима ціль відсутня, хоча рядок прийшов маркером; рядок лишається.
     expect(value.included).toEqual({
       "Catalog.Region": [expect.objectContaining({ ref: own })],
     })

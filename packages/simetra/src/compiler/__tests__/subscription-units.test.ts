@@ -263,7 +263,7 @@ describe("subscription triggers in the compiled model", () => {
     ])
   })
 
-  // Ім'я в лапках (#297): таблицю діагностики дає розбір ідентичності, а не
+  // Ім'я в лапках (спека П2 §3): таблицю діагностики дає розбір ідентичності, а не
   // зріз за довжиною `unit.name`.
   it("a taken name in quotes names the table", async () => {
     const other = "event-subscriptions/AuditInsert/AuditInsert.meta.json"

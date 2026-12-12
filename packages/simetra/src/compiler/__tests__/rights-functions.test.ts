@@ -1219,7 +1219,7 @@ describe("rights functions over a polymorphic adopted source", () => {
           [POLY_GRANT_FILE]: polyGrantTable({
             scope: "org",
             scopeColumn: "scopeId",
-            // Носій скоупу — FK на ключ кореня виду (Р8).
+            // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
             foreignKeys: [
               {
                 name: "poly_grants_scope_fk",

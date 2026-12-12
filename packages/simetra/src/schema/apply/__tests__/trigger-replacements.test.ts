@@ -140,7 +140,7 @@ describe("triggerReplacements", () => {
   it("merges the pair on a table whose name needs quotes", () => {
     // Ідентичність живого тригера — у мові одиниць (`trigger:app."user".t`),
     // а посилання двигуна — сирі імена каталогу: сирий ключ не знайшов би
-    // живого тригера, і пара лишилася б `DROP` на чужій таблиці (#297)
+    // живого тригера, і пара лишилася б `DROP` на чужій таблиці (спека П2 §3)
     const table = "user"
     const create = action(
       `CREATE TRIGGER t AFTER INSERT OR UPDATE ON app."user" FOR EACH ROW EXECUTE FUNCTION app.f()`,

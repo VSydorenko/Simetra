@@ -409,7 +409,7 @@ function statementEffects(stmt: Node, facts: Facts): Effect[] {
       [...facts.createdTables].some((id) =>
         schemaname === undefined
           ? id.endsWith(`.${relname}`)
-          : // eslint-disable-next-line no-restricted-syntax -- StableId двигуна з `plan.actions[].produces`, не ідентичність одиниці (#297, Р9)
+          : // eslint-disable-next-line no-restricted-syntax -- StableId двигуна з `plan.actions[].produces`, не ідентичність одиниці
             id === `table:${schemaname}.${relname}`
       )
     return createdHere ? [] : ["validationScan"]

@@ -268,7 +268,7 @@ export interface JournalInspection {
 
 /**
  * One attempt of a mutation: one `run` (§7.1), plus at most one more after
- * a version refusal (the retry of the version path, Р-338-6) under the same
+ * a version refusal (the retry of the version path) under the same
  * id and `settled`.
  */
 interface Attempt {
@@ -972,8 +972,7 @@ export function createOverlay(deps: {
     // сховища: після відмови перечитування могло принести чужий (§6.5).
     // База — лише значення перед першим записом черги: невідома база не
     // підміняється значеннями перед наступником, які вже могло принести
-    // чуже читання за ключем (задача 19 плану М5a Б, рішення архітекторки
-    // 09.12) — без бази поле сортування не судиться.
+    // чуже читання за ключем — без бази поле сортування не судиться.
     if (queue !== undefined)
       queue.judge = {
         before: queue.judge === undefined ? prior : queue.judge.before,
@@ -1026,7 +1025,7 @@ export function createOverlay(deps: {
     const cells = new Map<string, unknown>()
     for (const field of Object.keys(values)) {
       // Клітинка — (поле) шапки чи (ТЧ, рядок, поле) дельти: поле рядка не
-      // дає клітинки шапці, і навпаки (Р2 архітекторки 06.12).
+      // дає клітинки шапці, і навпаки (П4-B §7.1 «Черга ключа»).
       const carrier = before.find(
         (p) =>
           !p.cancelled &&
@@ -1064,7 +1063,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * Inside a `commit`: erases the fields of every mutation of the queue (І6).
+   * Inside a `commit`: erases the fields of every mutation of the queue (§6.5).
    * A started line delta whose section requirement stands before its `run`
    * leaves it and settles erased at once, as on a cancel (sync kernel spec
    * §5.2: the requirement lifts with an erased attempt). After its `run` it
@@ -1545,8 +1544,8 @@ export function createOverlay(deps: {
               created: true,
             }
           )
-    // Після write-back, за будь-якого результату — вимога знімка прав (§9.3,
-    // Р-338-11): права на новий корінь чи їхня відсутність приходять лише
+    // Після write-back, за будь-якого результату — вимога знімка прав (§9.3, §6.2
+    // правило 4): права на новий корінь чи їхня відсутність приходять лише
     // знімком. Читання — по виході з `commit`: область запису транспорту не
     // кличе; на прихованій вкладці таймер не спрацював би, а вимогу шлюз
     // допускає (§5.2).
@@ -1572,7 +1571,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The one retry of the version path (§7.1 «Конфлікт», Р-338-6): the key is
+   * The one retry of the version path (§7.1 «Конфлікт»): the key is
    * re-read by key — the card form for a lazy field — and in the `commit`
    * that settles the re-read the cells are checked against the row the
    * re-read answered (not the store, so a key without an owner too). Every
@@ -1648,7 +1647,7 @@ export function createOverlay(deps: {
     // Значень з відповіді немає, тож ключ перечитується; ключ без
     // власника перечитувати нема для кого.
     const owned = (objectOf(entry.object).rows.get(entry.key)?.owners ?? 0) > 0
-    // Р-338-6: сервер з `beforeWrite` полів не звіряє, а клієнт про нього не
+    // П4-B §7.1 «Конфлікт»: сервер з `beforeWrite` полів не звіряє, а клієнт про нього не
     // знає — тож за відповіддю `version` спроба з базою має один повтор.
     if (
       !local &&
@@ -1720,7 +1719,7 @@ export function createOverlay(deps: {
     // Старт звіряє клітинки: перерахунку бази від попередників (скасування)
     // вони вже не потребують, а запис не тримає попередників у пам'яті.
     entry.before = []
-    // Стертий запис не стартує (І6): значень для `run` немає.
+    // Стертий запис не стартує (§6.5): значень для `run` немає.
     if (entry.values === undefined) {
       erased(entry)
       return
@@ -2417,7 +2416,7 @@ export function createOverlay(deps: {
       baseValues:
         baseValues === undefined ? undefined : Object.freeze({ ...baseValues }),
       // Дріт дельти — масив з версією власника, без `expectedValues`, і без
-      // повтору версійного шляху (Р-338-6).
+      // повтору версійного шляху (П4-B §7.1 «Конфлікт»).
       based: false,
       before: liveBefore(object, owner),
       delta,

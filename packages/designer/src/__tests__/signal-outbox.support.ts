@@ -19,8 +19,7 @@ import {
 import { asSuperuser, query, withModelTarget } from "./support/db"
 
 /**
- * Outbox сигналів (спека профілю `postgres` §5.1–§5.2, інваріанти 1–2 плану
- * ПГ-4/B2): форму `payload`, штамп `id`, `NOTIFY` і гранти вирішує Postgres,
+ * Outbox сигналів (спека профілю `postgres` §5.1–§5.2): форму `payload`, штамп `id`, `NOTIFY` і гранти вирішує Postgres,
  * тож DB-рівень. Вставка — від власника таблиці: політики `INSERT` для ролі
  * команд ще немає (її дає генератор сигналу), і від ролі команд перевіряється
  * лише відмова. Спільне тіло для профілів `postgres` і `supabase`.
@@ -172,7 +171,7 @@ export function describeSignalOutbox(): void {
               )
             ).rows[0]!.id
           // Кожна підробка вгадує наступний `id` для другого ключа, тож
-          // відмова — саме від прив'язки підробленого ключа до `id` (Р13)
+          // відмова — саме від прив'язки підробленого ключа до `id` (профіль §5.1)
           let id = await next()
           expect(
             await insert(client, signal({ id: "1" }, { idempotency_key: id })),

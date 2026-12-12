@@ -22,8 +22,7 @@ import {
 } from "./harness"
 
 /**
- * `runtime.authorizeChannels` на порт-фейку (спека П4-B §8.3; Р5, Р12 плану
- * B2): що йде в базу, а що відмовляє до неї, і що несе грант. Чи справді
+ * `runtime.authorizeChannels` на порт-фейку (спека П4-B §8.3): що йде в базу, а що відмовляє до неї, і що несе грант. Чи справді
  * оракул відсіює чужий скоуп, вирішує Postgres — DB-тест designer
  * `authorize-channels`.
  */
@@ -69,7 +68,7 @@ describe("runtime.authorizeChannels", () => {
       COMMIT,
       { release: false },
     ])
-    // `sub` сесії — "user-1": суб'єкт гранту — відповідь бази (Р12).
+    // `sub` сесії — "user-1": суб'єкт гранту — відповідь бази (профіль §6.2).
     expect(plain(grant)).toEqual({ subject: USER, channels: [A, C] })
     expect(isChannelGrant(grant)).toBe(true)
     expect(Object.isFrozen(grant.channels)).toBe(true)

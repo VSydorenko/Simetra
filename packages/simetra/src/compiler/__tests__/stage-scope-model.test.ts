@@ -428,7 +428,7 @@ describe("stage 3: scope", () => {
     const log = tableOf(physical, "log")
     expect(log.columns.map((c) => c.name)).toEqual(["id", "org_id"])
     expect(log.uniques).toEqual([])
-    // Єдиний FK — носій скоупу на корінь (Р8); складеного ключа до Log нема.
+    // Єдиний FK — носій скоупу на корінь (спека П2 §6); складеного ключа до Log нема.
     expect(log.foreignKeys).toEqual([
       expect.objectContaining({ columns: ["org_id"] }),
     ])

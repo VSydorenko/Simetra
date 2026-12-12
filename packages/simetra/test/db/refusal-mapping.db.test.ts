@@ -128,7 +128,7 @@ describe("23503 of a delete on Postgres", () => {
     expect(mapDatabaseError(error, catalog, deleting)).toEqual(REFERENCED)
   })
 
-  // Без Р10 мапінг назвав би реквізит `link` об'єкта `RefusalChild`.
+  // Без правила `referenced` (спека П4 §6.10) мапінг назвав би реквізит `link` об'єкта `RefusalChild`.
   it("a row of another object names the referencing table and maps to referenced", async () => {
     const error = normalizeError(await refusalOf(childOf(false), DELETE))
     expect(error).toMatchObject({

@@ -117,7 +117,7 @@ describe("the builtin PUBLIC privilege beside a schema ADP", () => {
   // `EXECUTE`/`USAGE` для `PUBLIC` не має ставати ні `GRANT`, ні `REVOKE`,
   // ні одиницею ADP
   // `GRANT EXECUTE ON FUNCTIONS` у ADP схеми застосунку прийом відмовляє
-  // (Р15 спеки декларацій функцій): тіні немає, тож витяг і ціль звіряються
+  // (спека декларацій функцій §5.1): тіні немає, тож витяг і ціль звіряються
   // без неї, а відмова — рівно одна, на одиниці ADP
   it("builtin PUBLIC execute beside a schema ADP writes no PUBLIC unit", async () => {
     const scope = scopeOf(["app"])
@@ -172,7 +172,7 @@ describe("the builtin PUBLIC privilege beside a schema ADP", () => {
   })
 
   it("a schema ADP that grants to PUBLIC is read as a unit, and the compiler refuses it", async () => {
-    // Р4 (б) спеки прав §6.1: ADP схеми називає лише ролі API, тож `PUBLIC`
+    // Спека прав §6.1, абзац про ADP: ADP схеми називає лише ролі API, тож `PUBLIC`
     // відмовлено. Одиниця є у витягу й у теці зворотної генерації, а
     // відмова — рівно одна, кодована, на цій одиниці
     const scope = scopeOf(["app"])

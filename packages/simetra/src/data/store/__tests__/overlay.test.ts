@@ -491,7 +491,7 @@ describe("DataWriter.update — a refusal by the write state settles failed (§7
     expect(row).not.toHaveProperty("mutation")
     expect(seen.seen.length).toBe(notified)
   })
-  it(`the limit counts mutations, not keys: a key queue fills the ${JOURNAL_MAX} (Р-338-7)`, async () => {
+  it(`the limit counts mutations, not keys: a key queue fills the ${JOURNAL_MAX}`, async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -554,7 +554,7 @@ describe("the key queue (§7.1)", () => {
     expect(result.ok === false && result.error).toBeInstanceOf(DataError)
   }
 
-  it("a second update of a busy key waits queued and starts in the commit that settles the first (І2)", async () => {
+  it("a second update of a busy key waits queued and starts in the commit that settles the first", async () => {
     const h = harness()
     const { card, seen, version } = await mounted(h)
     h.port.hold = true
@@ -612,7 +612,7 @@ describe("the key queue (§7.1)", () => {
     expect(h.inspect.serviceSizes().journal).toBe(0)
   })
 
-  it("after a refusal that re-reads the key the successor starts only in the commit that settles the re-read (І2)", async () => {
+  it("after a refusal that re-reads the key the successor starts only in the commit that settles the re-read", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
@@ -650,7 +650,7 @@ describe("the key queue (§7.1)", () => {
     expect(await second.settled).toMatchObject({ ok: true })
   })
 
-  it("a retry while the confirmation re-read of the refusal is open waits queued (І2)", async () => {
+  it("a retry while the confirmation re-read of the refusal is open waits queued", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.refuse = { code: "command.internal" }
@@ -686,7 +686,7 @@ describe("the key queue (§7.1)", () => {
     })
   })
 
-  it("an answer without rows: the successor waits for the confirmation re-read (І2)", async () => {
+  it("an answer without rows: the successor waits for the confirmation re-read", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.transform = withoutRows
@@ -721,7 +721,7 @@ describe("the key queue (§7.1)", () => {
     })
   })
 
-  it("a confirmation re-read without an answer: the successor starts at its 5 s limit (І2)", async () => {
+  it("a confirmation re-read without an answer: the successor starts at its 5 s limit", async () => {
     vi.useFakeTimers()
     const h = harness()
     const { version } = await mounted(h)
@@ -753,7 +753,7 @@ describe("the key queue (§7.1)", () => {
     expect(await second.settled).toMatchObject({ ok: true })
   })
 
-  it("an attempt cancelled in flight holds the key until its answer (І2)", async () => {
+  it("an attempt cancelled in flight holds the key until its answer", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
@@ -785,7 +785,7 @@ describe("the key queue (§7.1)", () => {
     expect(h.port.runs).toBe(2)
   })
 
-  it("two quick edits of one field pass without conflict: the successor's base is the predecessor's value (І3)", async () => {
+  it("two quick edits of one field pass without conflict: the successor's base is the predecessor's value", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
@@ -821,7 +821,7 @@ describe("the key queue (§7.1)", () => {
     })
   })
 
-  it("a refused predecessor: the successor carrying its field settles conflict without a run (І3)", async () => {
+  it("a refused predecessor: the successor carrying its field settles conflict without a run", async () => {
     const h = harness()
     const { card, seen, version } = await mounted(h)
     h.port.hold = true
@@ -945,7 +945,7 @@ describe("the key queue (§7.1)", () => {
     await settle()
   })
 
-  it("a stale lazy cell is not checked: the caller's version (Р-338-3)", async () => {
+  it("a stale lazy cell is not checked: the caller's version", async () => {
     const h = harness()
     seed(h.fake, 1, 1)
     const list = h.core.view({ kind: "keys", object: TASK, keys: [K] })
@@ -983,7 +983,7 @@ describe("the key queue (§7.1)", () => {
     await settle()
   })
 
-  it("a hidden row is no confirmed base: its cells are not checked (Р-338-3)", async () => {
+  it("a hidden row is no confirmed base: its cells are not checked", async () => {
     const h = harness()
     const { version } = await mounted(h)
     holdReads(h.fake)
@@ -1068,7 +1068,7 @@ describe("the key queue (§7.1)", () => {
     expect(await over.settled).toMatchObject({ ok: true })
   })
 
-  it("values erased between the start and the send: the attempt settles erased without a run (І6)", async () => {
+  it("values erased between the start and the send: the attempt settles erased without a run", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
@@ -1217,7 +1217,7 @@ describe("the key queue (§7.1)", () => {
     await settle()
   })
 
-  it("removed erases every mutation of the queue; the erased one never starts (І6)", async () => {
+  it("removed erases every mutation of the queue; the erased one never starts", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
@@ -1250,7 +1250,7 @@ describe("the key queue (§7.1)", () => {
     expect(h.port.runs).toBe(1)
   })
 
-  it("the purge of a pair erases every mutation of the queue (І6)", async () => {
+  it("the purge of a pair erases every mutation of the queue", async () => {
     const h = harness()
     await mounted(h)
     h.port.hold = true
@@ -1279,7 +1279,7 @@ describe("the key queue (§7.1)", () => {
     expect(h.port.runs).toBe(1)
   })
 
-  it("close settles every mutation of the queue; none is sent after it (І6)", async () => {
+  it("close settles every mutation of the queue; none is sent after it", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -1310,7 +1310,7 @@ describe("the key queue (§7.1)", () => {
 })
 
 /*
- * База — клітинки й версія (§7.1, Р-338-3, Р-338-5): `baseValues` дає
+ * База — клітинки й версія (§7.1): `baseValues` дає
  * клітинки змінених полів; поле, рівне клітинці, не йде на сервер; клітинка,
  * що розійшлась із підтвердженим рядком, — `conflict` без `run`; на дроті —
  * `expectedValues` (ADR-0096). Об'єкт з `beforeWrite` сервер звіряє лише за
@@ -1350,7 +1350,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     })
   })
 
-  it("a cell that diverged from the confirmed row settles conflict without a run (І1)", async () => {
+  it("a cell that diverged from the confirmed row settles conflict without a run", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.fake.edit(TASK, K, { title: "theirs" })
@@ -1372,7 +1372,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     })
   })
 
-  it("beforeWrite: a diverged cell under the current version is never sent — the server would not check fields (І1)", async () => {
+  it("beforeWrite: a diverged cell under the current version is never sent — the server would not check fields", async () => {
     const h = beforeWrite()
     const { card } = await mounted(h)
     h.fake.edit(TASK, K, { title: "theirs" })
@@ -1416,7 +1416,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     return { h, list, version, current: stored.version }
   }
 
-  it("beforeWrite: a stale lazy cell is re-read in card form before the attempt — a foreign change under the current version is a conflict without a run (І1)", async () => {
+  it("beforeWrite: a stale lazy cell is re-read in card form before the attempt — a foreign change under the current version is a conflict without a run", async () => {
     const { h, list, current } = await staleLazy({ notes: "theirs" })
     const cards = readsOf(h.fake, TASK).filter(isCard).length
     // Хост бере версію з поточного рядка, а базу — з початку редагування.
@@ -1503,7 +1503,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     expect(view.mutation).toHaveProperty("retry")
   }
 
-  it("beforeWrite: the start re-read failed — failed with retry and no run, never the caller's current version (І1, S2)", async () => {
+  it("beforeWrite: the start re-read failed — failed with retry and no run, never the caller's current version", async () => {
     const { h, list, current } = await staleLazy({ notes: "theirs" })
     h.fake.hold = (read) => isCard(read)
     const m = h.core.update(
@@ -1561,7 +1561,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     await unreadWith(h, m, list)
   })
 
-  it("an update equal to its base still runs: ok only from the server's answer to its own run (І5)", async () => {
+  it("an update equal to its base still runs: ok only from the server's answer to its own run", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     const m = h.core.update(
@@ -1588,7 +1588,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     expect(rowOf(card)).not.toHaveProperty("mutation")
   })
 
-  it("beforeWrite: a revert to the base runs with the checked row's version; over a foreign change — honest conflict (І5)", async () => {
+  it("beforeWrite: a revert to the base runs with the checked row's version; over a foreign change — honest conflict", async () => {
     for (const foreign of [false, true]) {
       const h = beforeWrite()
       const { version } = await mounted(h)
@@ -1624,7 +1624,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     }
   })
 
-  it("two quick edits of one field: the successor's cell is the predecessor's value, not the caller's base (І3)", async () => {
+  it("two quick edits of one field: the successor's cell is the predecessor's value, not the caller's base", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
@@ -1656,7 +1656,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     expect(shown(rowOf(card)).values.title).toBe("b")
   })
 
-  it("a refused predecessor: the successor with its field settles conflict without a run, though the caller's base matches (І3)", async () => {
+  it("a refused predecessor: the successor with its field settles conflict without a run, though the caller's base matches", async () => {
     const h = harness()
     const { version } = await mounted(h)
     h.port.hold = true
@@ -1678,7 +1678,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     expect(h.port.runs).toBe(1)
   })
 
-  it("a successor repeating a refused predecessor's value still sends it: the start pre-check gives conflict without a run (Р-338-5, R1)", async () => {
+  it("a successor repeating a refused predecessor's value still sends it: the start pre-check gives conflict without a run (R1)", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
@@ -1904,7 +1904,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
 })
 
 /*
- * Одна повторна спроба версійного шляху (§7.1 «Конфлікт», Р-338-6): сервер
+ * Одна повторна спроба версійного шляху (§7.1 «Конфлікт»): сервер
  * з `beforeWrite` звіряє лише версію, тож на відмову `version` ядро
  * перечитує ключ і, якщо кожна клітинка звірена й дорівнює новішому рядку,
  * повторює спробу рівно раз — лише зі зміненими полями.
@@ -2582,7 +2582,7 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
   const beforeWrite = () => harness(undefined, { beforeWrite: [TASK] })
   const versionRefusal = { code: "command.conflict", reason: "version" }
 
-  it("a foreign change of another field survives the retry; the retry carries the given fields (І4)", async () => {
+  it("a foreign change of another field survives the retry; the retry carries the given fields", async () => {
     const h = beforeWrite()
     const { card, version } = await mounted(h)
     const theirs = h.fake.edit(TASK, K, { notes: "theirs" })
@@ -2648,7 +2648,7 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
       )
   })
 
-  it("a changed base cell: conflict after the re-read, no second run (І4)", async () => {
+  it("a changed base cell: conflict after the re-read, no second run", async () => {
     const h = beforeWrite()
     const { card, version } = await mounted(h)
     h.fake.edit(TASK, K, { title: "theirs" })
@@ -2672,7 +2672,7 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
     })
   })
 
-  it("exactly one retry: a second version refusal settles conflict (І4)", async () => {
+  it("exactly one retry: a second version refusal settles conflict", async () => {
     const h = beforeWrite()
     const { version } = await mounted(h)
     // Чужа зміна іншого поля перед кожним із трьох перших `run`.
@@ -2695,7 +2695,7 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
     expect(h.fake.row(TASK, K)!.values.title).toBe("t1")
   })
 
-  it("a lazy cell the re-read could not confirm is not checked: conflict, no retry (І4)", async () => {
+  it("a lazy cell the re-read could not confirm is not checked: conflict, no retry", async () => {
     const h = beforeWrite()
     seed(h.fake, 1, 1)
     const list = h.core.view({ kind: "keys", object: TASK, keys: [K] })
@@ -2731,7 +2731,7 @@ describe("the one retry of the version path (§7.1 «Конфлікт»)", () =>
     expect(h.fake.row(TASK, K)!.values.notes).toBe("theirs")
   })
 
-  it("a retry re-read with no proving row checks nothing: no retry with the caller's older version (І4)", async () => {
+  it("a retry re-read with no proving row checks nothing: no retry with the caller's older version", async () => {
     const h = beforeWrite()
     const { card, version } = await mounted(h)
     // Сховище підтверджує новішу версію за чужою зміною іншого поля: спроба
@@ -4714,7 +4714,7 @@ describe("DataWriter.markDeletion — the version path through the key queue (§
     expect(keyReads(h.fake).length).toBe(reads + 1)
   })
 
-  it("the purge of a pair erases a queued markDeletion (І6)", async () => {
+  it("the purge of a pair erases a queued markDeletion", async () => {
     const h = harness()
     await mounted(h)
     h.port.hold = true

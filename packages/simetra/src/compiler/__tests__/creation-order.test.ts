@@ -469,7 +469,7 @@ describe("creation order", () => {
     expect(cycles[0]!.params!.cycle).toContain("table:public.codes")
   })
 
-  // Ключі імен графа — за правилом ідентичності (#297): `"a.b".c` і
+  // Ключі імен графа — за правилом ідентичності (спека П2 §3): `"a.b".c` і
   // `a."b.c"` — дві таблиці, і посилання на одну не дає ребра до другої;
   // сирий ключ `a.b.c` дав би хибний цикл.
   it("tables across a quoted dot are two nodes without a false edge", async () => {

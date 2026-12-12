@@ -121,7 +121,7 @@ describe("sqlFunctionsFileSchema", () => {
       [["unrecognized_keys", "functions/0/check"]],
     ],
     [
-      // Роль споживача сигналів платформна (Р4): функції застосунку її немає.
+      // Роль споживача сигналів платформна (§5.1 `callers`): функції застосунку її немає.
       "the signal consumer purpose",
       { functions: [entry({ callers: ["signalConsumer"] })] },
       [["invalid_value", "functions/0/callers/0"]],

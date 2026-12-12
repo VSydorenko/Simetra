@@ -42,7 +42,7 @@ export const BEGIN = {
   text: "BEGIN ISOLATION LEVEL READ COMMITTED",
   params: [],
 }
-/** Вираз оператора claims, що закріплює одне налаштування T0 (Р17). */
+/** Вираз оператора claims, що закріплює одне налаштування T0 (спека П4 §6.5 крок 2). */
 export const pinnedSetting = ({
   name,
   value,
@@ -50,7 +50,7 @@ export const pinnedSetting = ({
   name: string
   value: string
 }) => `pg_catalog.set_config('${name}', '${value.replaceAll("'", "''")}', true)`
-// Закріплені налаштування — з переліку T0 у його порядку (Р17).
+// Закріплені налаштування — з переліку T0 у його порядку (спека П4 §6.5 крок 2).
 export const CLAIMS = {
   text:
     "SELECT pg_catalog.set_config('request.jwt.claims', $1, true), " +
@@ -74,7 +74,7 @@ export const commandClaims = (
 ) => ({
   text:
     CLAIMS.text +
-    // Скидання режиму злиття сигналів (Р14 плану B2): той самий оператор.
+    // Скидання режиму злиття сигналів: той самий оператор.
     ", pg_catalog.set_config('simetra.signal_mode', '', true)" +
     ", pg_catalog.set_config('statement_timeout', $2, true)" +
     ", pg_catalog.set_config('lock_timeout', $3, true)" +

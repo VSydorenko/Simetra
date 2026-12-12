@@ -468,7 +468,7 @@ describe("createCommandRuntime", () => {
     expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
   })
 
-  // Р11: без SQLSTATE і без утрати з'єднання — вада драйвера чи T3, не
+  // Спека П4 §6.10: без SQLSTATE і без утрати з'єднання — вада драйвера чи T3, не
   // недоступність; з'єднанню однаково не довіряють.
   it("destroys the connection on an error without SQLSTATE, maps it to command.internal and logs it", async () => {
     const raw = new TypeError("driver bug")

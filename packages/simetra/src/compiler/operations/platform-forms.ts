@@ -18,7 +18,7 @@ export interface PlatformFormTransition {
 
 /**
  * Перехід задекларованої функції у форму платформи (спека декларацій функцій
- * §5.1, Р12) — спільний для хвостів мутацій (`create`, `add`, далі
+ * §5.1) — спільний для хвостів мутацій (`create`, `add`, далі
  * `declare-function`). Після зміни функція, яку метадані зробили формою
  * (`setFunction` виду скоупу, функція значень виміру), отримує `EXECUTE` від
  * генератора, тож її декларація в тій самій зміні зникає: інакше результат
@@ -58,7 +58,7 @@ export function toPlatformForms(
       const schema = declaration.function.schema ?? project.defaultSchema
       const { name } = declaration.function
       // Ключ за правилом ідентичності, а не сирий рядок: інакше декларація
-      // `a."b.c"` зникла б через форму `"a.b".c` (Р7), як і в `checkDeclarations`.
+      // `a."b.c"` зникла б через форму `"a.b".c`, як і в `checkDeclarations`.
       const form = forms.get(qualifiedName(schema, name))
       if (form === undefined) {
         kept.push(declaration)

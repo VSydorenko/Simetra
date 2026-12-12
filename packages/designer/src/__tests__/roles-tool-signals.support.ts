@@ -22,8 +22,7 @@ import { createApplyDatabase } from "../schema-engine"
 import { asSuperuser, dropRoles } from "./support/db"
 
 /**
- * `roles` для ролей сигналів (спека профілю postgres §3.1, інваріант 2 плану
- * ПГ-4/B2): група споживача й роль входу з парою та налаштуванням `role`.
+ * `roles` для ролей сигналів (спека профілю postgres §3.1, §5.2): група споживача й роль входу з парою та налаштуванням `role`.
  * DB-рівень, бо рядки `pg_auth_members`, `pg_db_role_setting` і роль, яку
  * Postgres ставить новій сесії, вирішує Postgres. Імена — теговані: справжні
  * ролі кластерні. Спільне тіло для профілів `postgres` і `supabase`; файл

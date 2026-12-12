@@ -223,7 +223,7 @@ export const introspectTool = defineTool({
         if (state.status === "corrupt") return { state }
         return {
           state,
-          // Факти `EXECUTE` — з тим самим знімком, що й extract (Р11)
+          // Факти `EXECUTE` — з тим самим знімком, що й extract (спека декларацій функцій §5.5)
           ...(await engine.extractWithExecuteFacts(db.target, scope)),
           // Еталон наявної теки — форма каталогу її тіні (одна тінь на
           // виклик): згенеровані одиниці теки каталог пише інакше, ніж
@@ -363,13 +363,13 @@ function touchesTables(
   related: ReadonlySet<string>,
   language: "engine" | "unit"
 ): (id: string) => boolean {
-  // `StableId` двигуна й ідентичність одиниці — різні мови (Р9): двигун
+  // `StableId` двигуна й ідентичність одиниці — різні мови: двигун
   // лишає великі літери без лапок, одиниця їх ставить. Рядки не змішуємо.
   const own = new Set(
     tables.map((t) =>
       language === "unit"
         ? unitIdentity("table", t.schema, t.name)
-        : // eslint-disable-next-line no-restricted-syntax -- StableId двигуна, не ідентичність одиниці (#297, Р9)
+        : // eslint-disable-next-line no-restricted-syntax -- StableId двигуна, не ідентичність одиниці
           `table:${t.schema}.${t.name}`
     )
   )
@@ -432,7 +432,7 @@ function dependentIds(
   const enums = new Set(
     models.flatMap((m) => m.enumTypes.map((e) => `${e.schema}.${e.name}`))
   )
-  // Те саме в двох мовах (Р9): `StableId` двигуна для плану й діагностики,
+  // Те саме в двох мовах: `StableId` двигуна для плану й діагностики,
   // ідентичність одиниці — для шляхів `units.…`
   const ids = new Set<string>()
   const unitIds = new Set<string>()
@@ -440,7 +440,7 @@ function dependentIds(
     if (parts === undefined || parts.length > 2) return
     const qualified = parts.length === 2 ? parts : [schema, parts[0]!]
     const key = qualified.join(".")
-    // eslint-disable-next-line no-restricted-syntax -- StableId двигуна, не ідентичність одиниці (#297, Р9)
+    // eslint-disable-next-line no-restricted-syntax -- StableId двигуна, не ідентичність одиниці
     ids.add(`sequence:${key}`).add(`sequenceOwnedBy:${key}`)
     unitIds
       .add(unitIdentity("sequence", ...qualified))

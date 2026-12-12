@@ -87,7 +87,7 @@ function mapping(edit: (input: PromoteInput) => void = () => {}): PromoteInput {
 }
 
 /**
- * FK носія скоупу `orgId` на корінь виду `org` (Р8: без нього `scopeColumn` —
+ * FK носія скоупу `orgId` на корінь виду `org` (спека П2 §6: без нього `scopeColumn` —
  * помилка). Корінь за замовчуванням — прийнята таблиця, як у `scoped()`.
  */
 function withOrgCarrierForeignKey(
@@ -1961,7 +1961,7 @@ describe("promoteObject: cascade through subscriptions and scope kinds", () => {
                 columns: target,
               },
             },
-            // Носій скоупу — FK на корінь виду (Р8).
+            // Носій скоупу — FK на корінь виду (спека П2 §6).
             {
               name: "payments_org_fkey",
               columns: ["orgId"],
@@ -2003,7 +2003,7 @@ describe("promoteObject: cascade through subscriptions and scope kinds", () => {
               key: "scopedRef",
             },
           }),
-          // Носій скоупу (Р8) промоція не чіпає.
+          // Носій скоупу (спека П2 §6) промоція не чіпає.
           expect.objectContaining({ name: "payments_org_fkey" }),
         ])
       }
@@ -3222,7 +3222,7 @@ describe("promoteObject: tabular sections, documents, registers, data steps", ()
       })
     )
     expect(errors(same.result)).toEqual([])
-    // Два носії скоупу (Р8) — FK на корінь, `noAction` → `restrict` — і FK ТЧ.
+    // Два носії скоупу (спека П2 §6) — FK на корінь, `noAction` → `restrict` — і FK ТЧ.
     expect(same.result.record?.deleteSemantics).toEqual([
       expect.objectContaining({
         table: "counterparty",

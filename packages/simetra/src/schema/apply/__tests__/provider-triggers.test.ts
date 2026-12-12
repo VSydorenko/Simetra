@@ -301,7 +301,7 @@ describe("providerTriggerConflicts", () => {
     })
   })
 
-  describe("the applied catalog of a marker (decision R10)", () => {
+  describe("the applied catalog of a marker (platform spec §6.2)", () => {
     // Таблиця провайдера `better_auth."user"`: ключове слово — у лапках за
     // правилом ідентичності, а marker, записаний до нього, тримає
     // `trigger:better_auth.user.on_user`

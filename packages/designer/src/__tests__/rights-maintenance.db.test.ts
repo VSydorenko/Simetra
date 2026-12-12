@@ -600,7 +600,7 @@ describe("rights-maintenance tool over a real database", () => {
   })
 
   /**
-   * Дія `member` (Р-Т1-3) напряму через `runRightsMaintenance`: інструмент
+   * Дія `member` (спека П4 §6.12) напряму через `runRightsMaintenance`: інструмент
    * CLI її не відкриває. Ціль позначено базою розробника; копія `inCopy`
    * налаштувань бази не успадковує — це база без ознаки.
    */
@@ -775,7 +775,7 @@ describe("rights-maintenance tool over a real database", () => {
       expect(await orgRows(org)).toEqual({ members: 0, assignments: 0 })
     })
 
-    // І9: обхід запрошення — лише записи режиму від мігратора на базі розробника
+    // Спека тестового входу §4, п. 4: обхід запрошення — лише записи режиму від мігратора на базі розробника
     it("from the runtime role the database refuses, no member", async () => {
       const [user] = await users(1)
       const { org } = await seedOrg()

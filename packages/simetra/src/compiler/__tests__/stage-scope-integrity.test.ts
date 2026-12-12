@@ -615,7 +615,7 @@ describe("стадія 4: скоуп", () => {
     expect(result.ok).toBe(true)
   })
 
-  describe("scope carrier of a custom table (Р8)", () => {
+  describe("scope carrier of a custom table", () => {
     const col = (n: number, name: string, physicalName: string) => ({
       id: uuid(n),
       name,

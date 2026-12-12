@@ -372,7 +372,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(keysIn(all!.handle.getSnapshot().rows)[0]).toBe(row!.key)
   })
 
-  // І12: власне створення в парі, забороненій знімком прав після старту
+  // Власне створення в парі, забороненій знімком прав після старту
   // спроби, не потрапляє ні в сховище, ні у вигляд.
   it("a pair the rights denied after the start keeps the row out of the store and every view", async () => {
     const h = harness()
@@ -394,7 +394,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     expect(snapshot.hasNewRows).toBe(false)
   })
 
-  // І12 за горизонтом: надгробок пари, витіснений після старту, міг бути
+  // За горизонтом: надгробок пари, витіснений після старту, міг бути
   // забороною — рядок не показується, доки його не підтвердить читання.
   it("a pair tombstone evicted after the start (only the horizon is left) keeps the row out too", async () => {
     const h = harness({ limits: { tombstonesMax: 1 } })
@@ -668,7 +668,7 @@ describe("create of a scope kind root (§7.1, ruling 05.12)", () => {
   })
 })
 
-describe("defaults (§7.1, Р-338-18)", () => {
+describe("defaults (§7.1)", () => {
   const titled = catalogEntryAttribute({
     name: "title",
     defaultValue: "untitled",

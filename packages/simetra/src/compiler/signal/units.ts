@@ -106,7 +106,7 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
   )
   const topicSignature = `${qualified(SIGNAL_FUNCTIONS.topicAllowed)}(text, boolean)`
   const payloadSignature = `${qualified(SIGNAL_FUNCTIONS.payloadAllowed)}(jsonb)`
-  // Відправка: форму не перевіряє (Р15) — її судить політика `INSERT`, тож
+  // Відправка: форму не перевіряє (П4-B §8.3) — її судить політика `INSERT`, тож
   // `EXECUTE` лише ролі команд (П4-B §14.3): інша роль дала б тій самій
   // політиці вставку від себе.
   const senders = [
@@ -143,13 +143,13 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
     ...senders,
     ...rightsSenders,
     topicUnit,
-    // Р10: `PUBLIC` дав би будь-якій ролі з `USAGE` на `simetra` оракул прав;
+    // П4-B §8.3: `PUBLIC` дав би будь-якій ролі з `USAGE` на `simetra` оракул прав;
     // `EXECUTE` — роль, що вставляє в outbox, і роль, що видає токени.
     ...executeGrants(topicSignature, ["user", "command"], provider).map(
       (grant) => unit(grant)
     ),
     payloadUnit,
-    // Р15: інакше правило форми стало б другим входом в оракул.
+    // П4-B §8.3: інакше правило форми стало б другим входом в оракул.
     ...executeGrants(payloadSignature, ["command"], provider).map((grant) =>
       unit(grant)
     ),

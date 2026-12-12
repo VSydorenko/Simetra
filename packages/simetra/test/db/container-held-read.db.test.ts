@@ -211,7 +211,7 @@ describe("implicit read of a container row (read_as_container)", () => {
         .toEqual(keys("P1"))
   })
 
-  // І1: критерій — призначення, а не рядки прав.
+  // Спека прав контейнера §1: критерій — призначення, а не рядки прав.
   it("a role without grants and a role with a deny read delta still read the row", async () => {
     const rights =
       "SELECT count(*)::int AS v FROM simetra.rights_mine() WHERE level = 'container'"
@@ -227,12 +227,11 @@ describe("implicit read of a container row (read_as_container)", () => {
     expect.soft(await reads("bare", "project", ["P1", "P4"])).toEqual([])
   })
 
-  // І2
   it("a deletion-marked assignment gives no read", async () => {
     expect.soft(await reads("marked", "project", ["P1"])).toEqual([])
   })
 
-  // І3: ні інший рядок того самого виду й тенанта, ні рядок іншого виду-
+  // Спека прав контейнера §1: ні інший рядок того самого виду й тенанта, ні рядок іншого виду-
   // контейнера з тим самим id.
   it("a role in one container does not read another container's row", async () => {
     expect.soft(await reads("watcher", "project", ["P4"])).toEqual([])
@@ -248,7 +247,7 @@ describe("implicit read of a container row (read_as_container)", () => {
     expect.soft(await reads("boardWatcher", "project", ["P4"])).toEqual([])
   })
 
-  // І4: межа тенанта діє і на неявне читання.
+  // Спека прав контейнера §1: межа тенанта діє і на неявне читання.
   it("the tenant boundary holds the implicit read", async () => {
     // Призначення в A на проєкт B функція не дає (той самий тенант), а
     // учасник B читає свій контейнер — контроль рядка P2.
@@ -298,7 +297,7 @@ describe("implicit read of a container row (read_as_container)", () => {
     }
   })
 
-  // І5: ТЧ контейнера неявного читання не мають, запису воно не дає.
+  // Спека прав контейнера §1: ТЧ контейнера неявного читання не мають, запису воно не дає.
   it("gives neither the tabular section rows nor a write", async () => {
     expect.soft(await reads("watcher", MILESTONES, ["P1.m"])).toEqual([])
     const update = (user: string) =>

@@ -356,7 +356,7 @@ export function customTable(
       },
     ],
     // Скоуплена таблиця з `scopeColumn` без власних FK отримує FK носія: це
-    // типова фікстура, а тест правила носія (Р8) передає `foreignKeys` явно.
+    // типова фікстура, а тест правила носія (спека П2 §6) передає `foreignKeys` явно.
     ...(typeof overrides.scope === "string" &&
     overrides.scope !== "none" &&
     typeof overrides.scopeColumn === "string" &&
@@ -371,7 +371,7 @@ export function customTable(
   })
 }
 
-/** FK носія скоупу на корінь виду `scopedProject()` (Р8: без нього `scopeColumn` — помилка). */
+/** FK носія скоупу на корінь виду `scopedProject()` (спека П2 §6: без нього `scopeColumn` — помилка). */
 function scopeCarrierForeignKey(scope: string, column: string) {
   return {
     name: `${column}_scope_fk`,

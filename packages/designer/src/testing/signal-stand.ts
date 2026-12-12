@@ -196,7 +196,7 @@ export async function startSignalStand(o: {
   labels?: Readonly<Record<string, string>>
 }): Promise<SignalStand> {
   const dsn = o.db.urls.signals
-  // І1 — першим кроком: хост до з'єднання, далі ознака на з'єднанні; DSN
+  // Першим кроком (спека тестового входу §3): хост до з'єднання, далі ознака на з'єднанні; DSN
   // споживача будується з полів саме цього з'єднання (`containerDsn`)
   assertLocalHost(dsn)
   const client = new pg.Client({ connectionString: dsn })

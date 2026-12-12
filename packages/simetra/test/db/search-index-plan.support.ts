@@ -48,7 +48,7 @@ const PARTY_FILE = "catalogs/Party/Party.meta.json"
 const PARTY_READER_ID = uuid(9500)
 const PAGE = 200
 
-/** Скоупи читача: розміри для заміру `contains`; найбільший — таблиця І1. */
+/** Скоупи читача: розміри для заміру `contains`; найбільший — таблиця заміру `startsWith`. */
 const OWN_SIZES = [10_000, 30_000, 100_000]
 const FOREIGN_SIZE = 100_000
 /** Прогони заміру на скоуп після прогрівального; береться медіана. */

@@ -20,17 +20,28 @@ import type {
 import { REREAD_TIMEOUT_MS } from "../writer"
 
 /*
- * Модель запису ядра (план М5a Б, Р-ЖМ-1…Р-ЖМ-4): власний журнал викликів
- * моделі й спроб, які вони дали. `model.test.ts` лише генерує кроки, викликає
- * API ядра й передає сюди факти (виклик, `run`, відповідь сервера, `settled`,
- * дію користувача); очікуване модуль бере зі своїх записів і тексту спеки, а
- * діагностику ядра лише судить.
+ * Модель запису ядра: власний журнал викликів моделі й спроб, які вони дали.
+ * `model.test.ts` лише генерує кроки, викликає API ядра й передає сюди факти
+ * (виклик, `run`, відповідь сервера, `settled`, дію користувача); очікуване
+ * модуль бере зі своїх записів і тексту спеки, а діагностику ядра лише судить.
+ * Чергу ключа веде лише профіль запису (`WRITE_ENTRIES` у `model.test.ts`).
+ * `run` прив'язується до виклику за дією, об'єктом і ключем, доки `mutationId`
+ * не йде на дроті (#111).
+ *
+ * Оракули:
+ * - Ж1: `ok` лише від сервера;
+ * - Ж2: `run` несе кожне дане поле (клітинки й версія спроби з `baseValues`
+ *   звіряються з рядком фейка на цій версії);
+ * - Ж3: жодної загубленої правки (кожен виклик — рівно в одному стані, який
+ *   бачить хост);
+ * - Ж4: межа журналу, порядок і поступ черги ключа;
+ * - Ж5: О1–О4 й права судять закріплений сид профілю запису.
  */
 
 /** One attempt of a mutation as the model tracks it. */
 export interface ModelAttempt {
   id: string
-  /** The key; an own `create` learns it from its first `run` (Р-ЖМ-5). */
+  /** The key; an own `create` learns it from its first `run`. */
   key: Key
   /**
    * The stored scope of the key at the start; `undefined` — no row. In the
@@ -106,14 +117,14 @@ export interface ModelEntry {
 }
 
 /**
- * One call of the write API in the write profile (Р-ЖМ-1): what the caller
+ * One call of the write API in the write profile: what the caller
  * gave, and the predecessors of its key queue at the moment of the call
- * (Р-ЖМ-4).
+ * (§7.1 «успадкування»).
  */
 export interface WriteCall {
   readonly seq: number
   /**
-   * The key. An own `create` (Р-ЖМ-5) starts with a placeholder key (`NEW_KEY`
+   * The key. An own `create` (§7.1) starts with a placeholder key (`NEW_KEY`
    * and its number): the core generates the id, and the model takes it from
    * the first `run` of the call.
    */
@@ -126,7 +137,7 @@ export interface WriteCall {
   readonly baseValues: Values | undefined
   readonly expectedVersion: number
   /**
-   * The predecessors (§7.1 «успадкування», Р-ЖМ-4): earlier calls of the key
+   * The predecessors (§7.1 «успадкування»): earlier calls of the key
    * live at the call — unsettled, not cancelled, fields not erased. A refusal
    * settled before the call or an erased call gives no cell: the server does
    * not have its value.
@@ -196,7 +207,7 @@ export interface ArrivedRun {
   bound?: BoundRun
 }
 
-/** A `run` bound to the attempt of a call (Р-ЖМ-3). */
+/** A `run` bound to the attempt of a call (by action and key, until `mutationId` is on the wire, #111). */
 export interface BoundRun {
   readonly call: WriteCall
   readonly attempt: ModelAttempt
@@ -234,7 +245,7 @@ export const writeCounters = {
   journalFull: 0,
   localJudged: 0,
   localUnjudged: 0,
-  /** Calls on a key the model could not tell free or busy (Р-ЖМ «вільний ключ»). */
+  /** Calls on a key the model could not tell free or busy (free or busy key). */
   unsureFree: 0,
   /** Calls that replaced a covered refusal on a key the model knows free. */
   freeReplace: 0,
@@ -296,7 +307,7 @@ export interface WriteModelDeps {
   readonly serverRow: (key: Key, at: number) => ServerRow | undefined
   /** A violation seen outside a step: the step check fails with it. */
   readonly violation: (message: string) => void
-  /** The write profile (Р-ЖМ-1): calls, the key queue and Ж1–Ж4. */
+  /** The write profile: calls, the key queue and Ж1–Ж4. */
   readonly write: boolean
   readonly index: CatalogIndex
   /** The model clock (ms). */
@@ -344,7 +355,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       purged: false,
       runs: [],
     }
-    // Профіль запису прив'язує `run` до виклику розбором запиту (Р-ЖМ-3).
+    // Профіль запису прив'язує `run` до виклику розбором запиту (за дією й ключем, до `mutationId`, #111).
     if (!deps.write) sending = attempt
     return attempt
   }
@@ -568,9 +579,9 @@ export function createWriteModel(deps: WriteModelDeps) {
     JSON.parse(JSON.stringify(deps.rowsOf(key))) as RowView[]
 
   /**
-   * A call of the write API (Р-ЖМ-4, рішення архітекторки 06.12 — прочитання
-   * коду): її попередники фіксуються зараз — ранші виклики ключа, живі в
-   * черзі (неосілі, не скасовані, поля не стерто). Відмова, що осіла до
+   * A call of the write API (§7.1 «успадкування»): її попередники
+   * фіксуються зараз — ранші виклики ключа, живі в черзі (неосілі, не
+   * скасовані, поля не стерто). Відмова, що осіла до
    * виклику, і стертий виклик клітинки не дають: сервер їхнього значення не
    * має. Модель фіксує й те, що судить після виклику (`started`): межу
    * журналу й заміну відмов (Ж4, §6.5 «Перезаписати»).
@@ -588,7 +599,7 @@ export function createWriteModel(deps: WriteModelDeps) {
   ): WriteCall => {
     syncErasable()
     if (given.action === "create") {
-      // Власний `create` (Р-ЖМ-5): ключа ще немає — id дає ядро, модель
+      // Власний `create`: ключа ще немає — id дає ядро, модель
       // бере його з `run`. Скоуп старту — поле скоупу значень (рядка у
       // сховищі нема), як `startScope` ядра.
       given = { ...given, key: `${NEW_KEY}${calls.length}` }
@@ -609,7 +620,7 @@ export function createWriteModel(deps: WriteModelDeps) {
             Object.keys(c.values).every((f) => Object.hasOwn(given.values, f))))
     )
     const key = keyState(given.key)
-    // Межа журналу (§6.2, Р-ЖМ-6): рахує мутації журналу; новий запис росте
+    // Межа журналу (§6.2, `CoreLimits.journalMax`): рахує мутації журналу; новий запис росте
     // журнал, коли стає в чергу чи не замінює жодної відмови.
     const count = calls.filter(inJournal).length
     const grows =
@@ -798,9 +809,9 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * Нове правило (додаток архітекторки до задачі 2, §7.1 «передперевірка на
+   * Правило (§7.1 «передперевірка на
    * старті спроби»): локальна відмова `conflict` без `run` виправдана, лише
-   * коли хоч одна клітинка спроби (модельна, Р-ЖМ-4) не дорівнює значенню
+   * коли хоч одна клітинка спроби (модельна) не дорівнює значенню
    * підтвердженого рядка ключа в публічному знімку в мить старту. Рядок не
    * підтверджено (`removed`, `hidden`, `stale`, поле відсутнє чи застаріле) —
    * старт не судиться.
@@ -917,7 +928,7 @@ export function createWriteModel(deps: WriteModelDeps) {
   }
 
   /**
-   * Binds each `run` not yet bound, in the order of arrival (Р-ЖМ-3), to the
+   * Binds each `run` not yet bound, in the order of arrival, to the
    * head of the model key queue: the attempt of the key awaiting the retry
    * of its version path, else the first call whose current attempt is
    * unsettled and sent nothing. It runs after the microtasks of a step, so
@@ -934,7 +945,7 @@ export function createWriteModel(deps: WriteModelDeps) {
       }
       const key = op.id
       // Перший `run` власного `create` дає ключ найранішому виклику `create`
-      // без `run` (Р-ЖМ-5): `create` не чекає черги, тож `run` іде в порядку
+      // без `run`: `create` не чекає черги, тож `run` іде в порядку
       // викликів.
       if (op.action === "create" && !calls.some((c) => c.key === key)) {
         // Виклик, відмовлений до журналу (`journal-full`), `run` не шле.
@@ -1681,7 +1692,7 @@ export function createWriteModel(deps: WriteModelDeps) {
     callsOf: (key: Key) => calls.filter((c) => c.key === key),
     /** The number of calls the model recorded. */
     callCount: () => calls.length,
-    /** The keys of own `create` calls the core already gave (Р-ЖМ-5). */
+    /** The keys of own `create` calls the core already gave. */
     ownKeys: () =>
       calls
         .filter((c) => c.action === "create" && !c.key.startsWith(NEW_KEY))

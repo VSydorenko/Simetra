@@ -103,7 +103,7 @@ async function withRuntime<T>(
 }
 
 /**
- * Порт, що одразу за оператором claims команди (він скидає режим, Р14)
+ * Порт, що одразу за оператором claims команди (він скидає режим)
  * ставить режиму `value`: так у транзакції команди стоїть значення, яке не
  * є точним значенням злиття.
  */
@@ -303,7 +303,7 @@ export function describeSignalMerge(): void {
       expect(signals).toEqual([change(), change()])
     })
 
-    // Р14: режим скидає оператор claims команди, тож значення з
+    // Режим скидає оператор claims команди, тож значення з
     // `ALTER ROLE … SET` ролі входу сигналу на фазу не гасить.
     it("ALTER ROLE … SET of the merge mode on the login role mutes no signal", async () => {
       let seen: string | undefined
@@ -347,7 +347,7 @@ export function describeSignalMerge(): void {
 }
 
 /**
- * Створення кореня виду скоупу в режимі злиття (Р9: пара кореня — його
+ * Створення кореня виду скоупу в режимі злиття (П4-B §8.2: пара кореня — його
  * власний id): ядро сигналу кореня не шле, T3 дає один `invalidate` у канал
  * нового кореня, і політика outbox його пропускає — творець бачить новий
  * скоуп у тій самій транзакції (модель з `rootCreator`).
@@ -490,7 +490,7 @@ export function describeRootMerge(): void {
       ])
     })
 
-    // Корінь без творця (модель оператора) ядро не сигналить (Р8): актор
+    // Корінь без творця (модель оператора) ядро не сигналить (П4-B §8.2): актор
     // нового скоупу не бачить. Така фаза не лічиться й `invalidate` не
     // дає — інакше політика outbox відхилила б його й з ним усю команду.
     it("operator roots after the switch: the command succeeds and no root signals", async () => {

@@ -1608,7 +1608,7 @@ describe("CoreSource: the version part in the Server Function request", () => {
 })
 
 // Маркер несе кожну колонку `copy` об'єкта й кожну колонку посилання `include`
-// частини (Рд40, І6): без них клієнт лишив би в тримуваному рядку стару копію
+// частини (Рд40): без них клієнт лишив би в тримуваному рядку стару копію
 // чи не знайшов би цілей.
 describe("a marker that carries what the part needs", () => {
   const carrier: CatalogEntry = {
