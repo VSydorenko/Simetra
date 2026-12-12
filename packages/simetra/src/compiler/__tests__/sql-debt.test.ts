@@ -322,7 +322,7 @@ describe("declared functions are never debt", () => {
   })
 })
 
-describe("debt ratchet: policy functions (І7)", () => {
+describe("debt ratchet: policy functions", () => {
   // Функція політики — форма платформи (`ruledFunctions`): боргом не буває
   // навіть поза закритою оболонкою (її помилку дає `sql.closed-shell`), а
   // політики-викликачі й гранти прийнятої таблиці лишаються боргом.

@@ -122,7 +122,7 @@ function levelActions(
   if (contract.system !== undefined && !ownRightsLevel(level, contract)) {
     return undefined
   }
-  // Платформну дію не дозволяє жоден рівень (Р-З1-2): одне місце, тож її не
+  // Платформну дію не дозволяє жоден рівень (спека запрошень §5, крок 7): одне місце, тож її не
   // дають ні `grantAll`, ні `withAction`, ні `fullAccess`, ні домен дельт.
   const all = new Set(
     contract.actions.filter((a) => a.platform !== true).map((a) => a.action)

@@ -415,7 +415,7 @@ describe("fk target key of a kind (спека прав §4.7)", () => {
         })
       )
       const [camel, snake] = tables.map((all) => ({
-        // Без FK носія скоупу (Р8): тест про ціль `log_fk`.
+        // Без FK носія скоупу (спека П2 §6): тест про ціль `log_fk`.
         fk: all
           .find((t) => t.name === "log")!
           .foreignKeys.filter((f) => f.name === "log_fk"),

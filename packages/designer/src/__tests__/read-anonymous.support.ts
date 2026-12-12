@@ -98,7 +98,7 @@ const heldEnv = () =>
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, model.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model))
         const { user } = await seedRuntimeActor(owner)
         // Рядки пише власник таблиць: RLS його не обмежує.
         const open = randomUUID()

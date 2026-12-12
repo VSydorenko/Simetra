@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { executePlan, readFingerprint, type EngineScope } from "simetra/schema"
-import { canonicalSnapshot } from "simetra/compiler"
+import { buildRuntimeCatalog, canonicalSnapshot } from "simetra/compiler"
 import { createApplyDatabase } from ".."
 import { asSuperuser, query } from "../../__tests__/support/db"
 import { testProvider } from "../../../../simetra/test/support"
@@ -122,7 +122,7 @@ describe.concurrent("list-order index on an existing database", () => {
 
       await applyArtifact(url, artifact, model)
 
-      // Поруч лишається індекс типового поля пошуку довідника (Р3)
+      // Поруч лишається індекс типового поля пошуку довідника (ADR-0097)
       expect(
         (await indexDefs(url)).map((d) => d.replace(/^.* USING /, ""))
       ).toEqual([
@@ -212,6 +212,7 @@ describe.concurrent("description NOT NULL on an existing database", () => {
         planHash: artifact.planHash,
         allow: artifact.requiredPermissions,
         snapshot: canonicalSnapshot(model),
+        runtimeCatalog: buildRuntimeCatalog(model),
       })
 
       expect(outcome.diagnostics).toEqual([])

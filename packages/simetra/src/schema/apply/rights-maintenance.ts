@@ -383,7 +383,7 @@ async function maintain(
   const style = model.project.naming.attributeCase
   // `runRightsMaintenance` — публічний експорт: обхід запрошення діє лише в
   // базі розробника, і ознаку судить сама база першим оператором — до замка
-  // й режиму обслуговування (Р-Т1-3)
+  // й режиму обслуговування (спека П4 §6.12)
   if (request.action === "member") {
     const [flag] = await tx.query<{ development: boolean }>(
       DEVELOPMENT_DATABASE_SQL,

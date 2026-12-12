@@ -109,7 +109,7 @@ describe("rights_client_snapshot", () => {
     expect(sql).toContain("string_agg(x.value::text, ',' ORDER BY x.value)")
   })
 
-  // Р-К1-9: той самий факт, що бере предикат неявного читання, — по виклику
+  // Спека прав контейнера §1, «Клієнт»: той самий факт, що бере предикат неявного читання, — по виклику
   // на мітку контейнерного об'єкта контракту.
   it("lists held containers by rights_container_held of every container object label", () => {
     expect(fn(model).sql).toContain(

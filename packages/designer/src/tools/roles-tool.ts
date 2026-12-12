@@ -299,7 +299,7 @@ export async function runRoles(
   )
   // Відмова ролі входу (`roles.admin-option-missing`,
   // `roles.membership-grant-denied`) приходить разом зі створеними ролями
-  // грантів та іншими ролями входу (Р21): показуються обидва
+  // грантів та іншими ролями входу: показуються обидва
   return {
     roles: ran.created,
     skipped: [],

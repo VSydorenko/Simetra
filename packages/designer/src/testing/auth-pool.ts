@@ -1,4 +1,4 @@
-// Пул ідентичності й інстанс Better Auth застосунку (Р-Т1-8). Better Auth не
+// Пул ідентичності й інстанс Better Auth застосунку (спека тестового входу §1). Better Auth не
 // залежність входу: тип фабрики структурний, лише те, що вхід читає.
 import pg from "pg"
 import { parseIntoClientConfig } from "pg-connection-string"

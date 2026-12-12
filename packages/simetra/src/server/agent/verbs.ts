@@ -14,7 +14,7 @@ export const OPERATION_VERBS: Readonly<Record<ObjectOperation, AgentVerb>> = {
   // Перехід публікації не видаляє нічого й зворотний: дієслово запису.
   publish: "write",
   unpublish: "write",
-  // Запобіжник запису агента судить видачу як запис прав (Р-З1-7): окреме
+  // Запобіжник запису агента судить видачу як запис прав (спека запрошень §4, крок 2): окреме
   // дієслово їй не потрібне.
   issueInvitation: "write",
   post: "write",

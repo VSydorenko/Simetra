@@ -95,7 +95,7 @@ describe("principal provision through the runtime", () => {
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, model!.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model!))
         const admin = await seedRuntimeActor(owner, [ORG_ADMIN_ID])
         let globalAdmin = ""
         await seedUnderMaintenance(owner, async () => {

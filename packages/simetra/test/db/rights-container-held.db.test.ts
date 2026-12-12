@@ -119,7 +119,7 @@ describe("rights_container_held", () => {
 
   afterAll(() => tx.close())
 
-  // І1: критерій — призначення, а не рядки прав. Контроль — `rights_mine()`
+  // Спека прав контейнера §1: критерій — призначення, а не рядки прав. Контроль — `rights_mine()`
   // справді не дає цим ролям жодного рядка контейнерного рівня.
   it("returns the container of a role without grants and of a deny read delta", async () => {
     for (const user of ["watcher", "denied"]) {
@@ -130,7 +130,7 @@ describe("rights_container_held", () => {
     expect.soft(await as("u1", held())).toEqual([pair("P1", "A")])
   })
 
-  // І2: позначка видалення призначення знімає неявне читання; призначення,
+  // Спека прав контейнера §1: позначка видалення призначення знімає неявне читання; призначення,
   // чий архетип не належить рівню довідника (типізація `typed`), не діє.
   it("does not return the container of a marked or mistyped assignment", async () => {
     expect.soft(await as("marked", held())).toEqual([])

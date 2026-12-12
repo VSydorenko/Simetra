@@ -83,7 +83,7 @@ const heldEnv = (renameQty = false) =>
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, served.hash)
+        await seedMarker(owner, buildRuntimeCatalog(served))
         const actor = await seedRuntimeActor(owner)
         await withRuntimeLogin(
           url,

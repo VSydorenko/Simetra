@@ -428,7 +428,7 @@ describe("creatorMember maxBytes", () => {
 })
 
 /**
- * База CAS за полями (Р1, Р5 плану T3): та сама перевірка значень за
+ * База CAS за полями (спека П4 §6.4, §6.6 «Вхід»): та сама перевірка значень за
  * каталогом, що й `values`, з шляхом під `expectedValues`, і форма T0 — набір
  * ключів дорівнює набору `values`, без ТЧ — до бази.
  */
@@ -437,6 +437,7 @@ describe("expectedValues of an update", () => {
   const MAX = 8
   const noteCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
     format: 1,
+    platformVersion: "0.0.0-test",
     snapshotHash: "hash-1",
     provider: "supabase",
     objects: [

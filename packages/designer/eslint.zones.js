@@ -58,7 +58,7 @@ export const designerZoneConfigs = [
     },
   },
   {
-    // Ідентичність одиниці складає лише `simetra/compiler` (#297, Р4); перелік
+    // Ідентичність одиниці складає лише `simetra/compiler` (спека П2 §3); перелік
     // класів і селектори — один на обидва пакети, у `simetra/eslint.identity.js`.
     files: ["src/**/*.{ts,tsx,mts,cts}"],
     ignores: ["**/__tests__/**", "**/*.support.ts"],

@@ -413,7 +413,7 @@ function checkBinding(
     return [diagnostic("rights.container-target", object.file, at, params)]
   }
   // Цикл — і крізь контейнер: два контейнери, прив'язані один до одного.
-  // Ланцюжок уже вивела стадія 3 (Р-К1-7): тут — лише його вирок.
+  // Ланцюжок уже вивела стадія 3 (спека прав контейнера §2): тут — лише його вирок.
   const chain = bindings.get(must(object.id))
   if (chain?.ok === false && chain.cycle) {
     return [
@@ -650,7 +650,7 @@ function checkCarrierCopies(
     )
     if (!resolved.ok) continue
     // Носій прив'язки в ланцюжку — копія прив'язки цілі, а не реквізит
-    // (Р-К1-7); ланцюжок без контейнера копій не має, його звітує checkBinding.
+    // (спека прав контейнера §2); ланцюжок без контейнера копій не має, його звітує checkBinding.
     const contract =
       field === "containerBinding"
         ? bindingContract(bindings.get(objectId), carriers.physical)?.carrier

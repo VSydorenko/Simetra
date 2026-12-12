@@ -42,6 +42,7 @@ import { testProvider } from "./profile"
 
 const catalog = runtimeCatalogSchema.parse({
   format: 1,
+  platformVersion: "0.0.0-test",
   snapshotHash: "filter-equivalence",
   provider: testProvider(),
   objects: [filterObject],

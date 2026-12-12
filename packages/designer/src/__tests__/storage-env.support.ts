@@ -105,7 +105,7 @@ export const heldStorageEnv = (...layers: Layer[]) =>
         const owner = new pg.Client({ connectionString: url })
         await owner.connect()
         try {
-          await seedMarker(owner, model.hash)
+          await seedMarker(owner, buildRuntimeCatalog(model))
           const writer = await seedRuntimeActor(owner, [ATTACHMENT_WRITER_ID])
           const reader = await seedRuntimeActor(owner, [ATTACHMENT_READER_ID])
           await withRuntimeLogin(

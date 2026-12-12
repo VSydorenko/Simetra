@@ -46,7 +46,7 @@ import {
  * пакетом обробника конверта, прийняття власною транзакцією й наступна
  * команда прийнятого за роллю набору — права, RLS і запобіжники вирішує
  * Postgres, порт-фейк unit-тестів цього не доводить. Секрет шукається в
- * журналі рантайму, журналі обробника й кожній відмові (І9).
+ * журналі рантайму, журналі обробника й кожній відмові (спека запрошень §10, «Секрет»).
  */
 
 const MEMBER: MetadataRef = { kind: "Catalog", name: "OrgMember" }
@@ -98,7 +98,7 @@ describe("invitations through the runtime", () => {
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, model!.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model!))
         const admin = await seedRuntimeActor(owner, [ORG_ADMIN_ID])
         let invitee = ""
         let viewer = ""
@@ -113,7 +113,7 @@ describe("invitations through the runtime", () => {
           [PLATFORM_ROLES.command, REQUEST_ROLE],
           async (login) => {
             const pool = new pg.Pool({ connectionString: login })
-            // Усе, що бачить журнал і викликач, — для пошуку секрету (І9).
+            // Усе, що бачить журнал і викликач, — для пошуку секрету.
             const exposed: unknown[] = []
             const secrets: InvitationSecret[] = []
             try {
@@ -274,7 +274,7 @@ describe("invitations through the runtime", () => {
                 },
               ])
 
-              // І9: секрету й хешу немає ні в журналах, ні у відмовах.
+              // Секрету й хешу немає ні в журналах, ні у відмовах.
               expect(
                 leaksSecret(inspect(exposed, { depth: 10 }), secrets)
               ).toBe(false)

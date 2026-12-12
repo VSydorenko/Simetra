@@ -329,7 +329,7 @@ function levels(direct: string, own: (level: number) => string): Layer {
   return layer
 }
 
-// Спека прав контейнера §2 (Р-К1-3): ім'я копії — колонка реквізиту й кінцева
+// Спека прав контейнера §2: ім'я копії — колонка реквізиту й кінцева
 // колонка прямої прив'язки, тож довжина стала на будь-якій глибині.
 describe("chain copy names", () => {
   const long = (c: string, n: number) => c.repeat(n)

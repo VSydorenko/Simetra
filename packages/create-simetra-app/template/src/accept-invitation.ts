@@ -3,7 +3,7 @@ export type AcceptResult = { ok: true } | { ok: false; code: string }
 
 /**
  * Секрет запрошення з фрагмента адреси (`#<секрет>`). Фрагмент не йде на
- * сервер у запиті й не потрапляє в журнали проксі та `Referer` (Р-З1-5).
+ * сервер у запиті й не потрапляє в журнали проксі та `Referer` (спека запрошень §5).
  */
 export function secretFromFragment(hash: string): string | undefined {
   const secret = hash.startsWith("#") ? hash.slice(1) : hash

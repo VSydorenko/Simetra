@@ -503,7 +503,7 @@ describe("CommandRuntime.read", () => {
     expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
   })
 
-  // Р11: без SQLSTATE і без утрати з'єднання — вада, не недоступність.
+  // Спека П4 §6.10: без SQLSTATE і без утрати з'єднання — вада, не недоступність.
   it("destroys the connection on a read error without SQLSTATE, maps it to command.internal and logs it", async () => {
     const raw = new TypeError("driver bug")
     const { db, runtime, log } = await setup((text) =>
@@ -782,7 +782,7 @@ describe("CommandRuntime.readParts", () => {
       [...text.matchAll(/set_config\('([^']+)'/g)].map((m) => m[1])
     ).toEqual([
       "request.jwt.claims",
-      // Закріплені налаштування — перелік T0 у його порядку (Р17).
+      // Закріплені налаштування — перелік T0 у його порядку (спека П4 §6.5 крок 2).
       ...PINNED_SESSION_SETTINGS.map((s) => s.name),
       "statement_timeout",
       "transaction_timeout",

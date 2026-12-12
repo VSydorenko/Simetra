@@ -3,7 +3,11 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import pg from "pg"
 import { expect } from "vitest"
-import { compile, type CompiledModel } from "simetra/compiler"
+import {
+  buildRuntimeCatalog,
+  compile,
+  type CompiledModel,
+} from "simetra/compiler"
 import type { RightsMaintenanceRequest } from "simetra/schema"
 import { databaseResource } from "../io/database"
 import { readMetadataDir } from "../io/metadata-dir"
@@ -89,7 +93,9 @@ export const heldEnv = () =>
       expect(compiled.diagnostics).toEqual([])
       const model = compiled.model!
       await withModelTarget(model, async (url) => {
-        await asOwner(url, (owner) => seedMarker(owner, model.hash))
+        await asOwner(url, (owner) =>
+          seedMarker(owner, buildRuntimeCatalog(model))
+        )
         await use({ dir, url, migrator: ownerLoginOf(url), model })
       })
     } finally {

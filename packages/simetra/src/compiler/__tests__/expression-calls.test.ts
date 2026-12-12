@@ -168,7 +168,7 @@ describe("expression units call only allowlisted functions (спека прав 
       sql: "CREATE DOMAIN public.d AS text DEFAULT extensions.whatever()::text;\n",
       expected: ["extensions.whatever"],
     },
-    // Збіг з функцією моделі рятує лише в схемі застосунку (І21, Р7б).
+    // Збіг з функцією моделі рятує лише в схемі застосунку (І21).
     {
       name: "view calling a provider function that shares its name with a model function",
       sql:
@@ -253,7 +253,7 @@ describe("a call of a platform sequence is judged once", () => {
       sql: view("nextval('public.s')"),
       expected: [["sql.expression-call-not-allowed", "nextval"]],
     },
-    // Раунд 3: ім'я без схеми судить форма `sequence` (одна діагностика).
+    // Ім'я без схеми судить форма `sequence` (одна діагностика).
     {
       name: "a view advancing an unqualified sequence",
       sql: view("nextval('ledger_id_seq')"),

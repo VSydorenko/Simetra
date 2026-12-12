@@ -11,8 +11,8 @@ import { claimsFor, queryAs, testRoleFor, withRollback } from "./connection"
 import { testProvider } from "./profile"
 
 /**
- * Спільний випадок інваріанта І14 (спека прав §6.1, шлях «запис крізь
- * подання») для обох стеків: `view-write-path.db.test.ts` і
+ * Спільний випадок «запис крізь подання» (спека прав §6.1) для обох
+ * стеків: `view-write-path.db.test.ts` і
  * `view-write-path.supabase.db.test.ts`. Розгортання й подання живуть у
  * транзакції `withRollback`, тож ні бази, ні ролей тест не створює й не
  * лишає: роль запиту — роль API профілю прогону.
@@ -62,7 +62,7 @@ async function deployView(client: pg.Client, options: string, role: string) {
  * компілятор не вирішує — він судить лише текст подання.
  */
 export function describeViewWritePath(): void {
-  describe("write through a view of a kind table (І14)", () => {
+  describe("write through a view of a kind table", () => {
     const role = testRoleFor("user")!
 
     it.each(CASES)("$name", async ({ options, expected }) => {

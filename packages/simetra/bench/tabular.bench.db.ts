@@ -249,10 +249,10 @@ describe("tabular section limit", () => {
     await setLocalSetting(owner, RIGHTS_MAINTENANCE_SETTING, "off")
     await owner.query("COMMIT")
     await owner.query(
-      `INSERT INTO simetra.marker (format, snapshot_hash, snapshot, scope, catalog, engine_name, engine_version, fingerprint, fingerprint_version, platform_version, plan_hash)
-         VALUES (1, $1, '{}', '{}', '{}', 'engine', '1', '{}', 1, '0', 'plan')
-         ON CONFLICT (singleton) DO UPDATE SET snapshot_hash = EXCLUDED.snapshot_hash`,
-      [model.hash]
+      `INSERT INTO simetra.marker (format, snapshot_hash, snapshot, scope, catalog, engine_name, engine_version, fingerprint, fingerprint_version, platform_version, plan_hash, runtime_catalog)
+         VALUES (1, $1, '{}', '{}', '{}', 'engine', '1', '{}', 1, '0', 'plan', $2::jsonb)
+         ON CONFLICT (singleton) DO UPDATE SET snapshot_hash = EXCLUDED.snapshot_hash, runtime_catalog = EXCLUDED.runtime_catalog`,
+      [model.hash, JSON.stringify(catalog)]
     )
 
     // Роль входу рантайму: лише членства, як `simetra_runtime`
@@ -377,7 +377,7 @@ describe("tabular section limit", () => {
 /** Розгалуження нащадків: коментарів на задачу, відповідей на коментар. */
 const FAN_OUT = [10, 100, 1_000]
 const REPLIES_PER_COMMENT = 5
-/** Копії ланцюжка рівнів 2 і 3 (Р-К1-3): колонка реквізиту й кінцева колонка. */
+/** Копії ланцюжка рівнів 2 і 3 (спека прав контейнера §2): колонка реквізиту й кінцева колонка. */
 const COMMENT_COPY = "task_id_project_id"
 const REPLY_COPY = "comment_id_project_id"
 

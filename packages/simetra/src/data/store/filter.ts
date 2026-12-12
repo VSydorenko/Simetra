@@ -408,8 +408,9 @@ function condition(
     }
   }
   if (op === "contains" || op === "startsWith") {
-    // Буквальний підрядок: будівник для тієї самої множини екранує `%`, `_`
-    // і `\` у шаблоні `ILIKE`.
+    // Буквальний підрядок: для `contains` будівник екранує `%`, `_` і `\` у
+    // шаблоні `ILIKE`; `startsWith` іде як `starts_with` без шаблону (спека
+    // П4-B §4.1).
     const text = (
       operand(field, kind, notNull(value, valuePath), valuePath) as string
     ).toLowerCase()

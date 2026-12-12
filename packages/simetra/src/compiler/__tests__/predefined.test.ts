@@ -226,7 +226,7 @@ describe("predefined catalog items", () => {
     )
   })
 
-  // Ключ колізії — ім'я за правилом ідентичності (#297): `"public.x".y_predefined`
+  // Ключ колізії — ім'я за правилом ідентичності (спека П2 §3): `"public.x".y_predefined`
   // і `public."x.y_predefined"` — різні функції, хоч сире склеювання дало б
   // той самий рядок `public.x.y_predefined`.
   it("a lookup function does not collide across a quoted dot", async () => {

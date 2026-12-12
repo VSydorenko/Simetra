@@ -601,6 +601,23 @@ describe("errorToWire / errorFromWire", () => {
     expect(wire).not.toHaveProperty("shortage")
   })
 
+  // Відмова старту не має рантайму й дротом не йде: місце
+  // несумісності лишається в процесі, схема передачі не росте.
+  it("drops the in-process section and id of a model mismatch from the wire form", () => {
+    const wire = errorToWire(index, {
+      code: "command.model-mismatch",
+      reason: "incompatible",
+      section: "objects",
+      id: OBJECT_ID,
+      hashes: { catalog: "a", applied: "b" },
+    })
+    expect(wire).toEqual({
+      code: "command.model-mismatch",
+      reason: "incompatible",
+      hashes: { catalog: "a", applied: "b" },
+    })
+  })
+
   it("keeps the path and the attributes of an error without an object", () => {
     const bare = {
       code: "command.invalid" as const,

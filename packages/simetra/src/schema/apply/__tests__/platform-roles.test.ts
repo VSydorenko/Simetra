@@ -618,8 +618,7 @@ describe("platformRoleRefusals of a check-only login role", () => {
 })
 
 /**
- * Роль входу споживача сигналів (інваріант 2 плану ПГ-4/B2, спека профілю
- * postgres §3.1): лише пара з групою споживача, налаштування `role` на неї і
+ * Роль входу споживача сигналів (профіль postgres §3.1): лише пара з групою споживача, налаштування `role` на неї і
  * жодного члена. Кожна форма порушення — власна відмова.
  */
 describe("platformRoleRefusals of the signals login role", () => {
@@ -1312,7 +1311,7 @@ describe("ensurePlatformRoles", () => {
       ])
     })
 
-    // Р21: брак ADMIN на батьку однієї ролі входу зупиняє лише її
+    // Брак ADMIN на батьку однієї ролі входу зупиняє лише її
     it("creates the runtime login role when the session lacks ADMIN on the consumer role only", async () => {
       const { dbs, writes } = fakeCluster({
         canCreate: { [TARGET.url]: true },
