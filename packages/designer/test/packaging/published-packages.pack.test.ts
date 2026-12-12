@@ -308,7 +308,13 @@ const database = {
 }
 const runtime = await createCommandRuntime({
   database,
-  catalog: { format: 1, snapshotHash: "gate", provider: "supabase", objects: [] },
+  catalog: {
+    format: 1,
+    platformVersion: "0.0.0-test",
+    snapshotHash: "gate",
+    provider: "supabase",
+    objects: [],
+  },
 })
 const grant = await runtime.authorizeChannels({ sub: USER, is_anonymous: false }, [CHANNEL])
 const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])
@@ -431,7 +437,13 @@ import { createDataRuntime } from "simetra/data"
 import { z } from "zod"
 
 const runtime = createDataRuntime({
-  catalog: { format: 1, snapshotHash: "gate", provider: "supabase", objects: [] },
+  catalog: {
+    format: 1,
+    platformVersion: "0.0.0-test",
+    snapshotHash: "gate",
+    provider: "supabase",
+    objects: [],
+  },
   transport: async () => ({ ok: true, value: null }),
   subject: "gate",
 })
