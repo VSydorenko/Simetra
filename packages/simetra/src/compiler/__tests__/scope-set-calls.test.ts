@@ -407,6 +407,20 @@ describe("sql.scope-set-direct-call: debt reachable by an agent is no exception 
     }
   )
 
+  // Крок досяжності судить лише прямий виклик множини: тригер таблиці, яку
+  // читає голова, форму голови (`plpgsql`, запис) не проходить і не мусить.
+  it("a trigger of a table a head reads is not judged by the head form", async () => {
+    expect(
+      await findings(
+        {
+          [PROJECT_MODULE]: `CREATE FUNCTION public.project_notes() RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = '' AS $$ SELECT n.id FROM public.task_notes n $$;\n`,
+          [SHARED]: trigger("task_notes", "notes_gone", WRAPPER),
+        },
+        []
+      )
+    ).toEqual([])
+  })
+
   it.each(REACH)(
     "$name: the same SQL through the wrapper compiles",
     async (form) => {
