@@ -50,10 +50,17 @@ import {
   assignmentRow,
   deploy,
   describeTransaction,
+  inMaintenance,
   insert,
   profileLayer,
 } from "./rights-seed"
-import { ORG_KIND, deployPinDomain, setOf, withPin } from "./scope-pin.support"
+import {
+  ORG_KIND,
+  TEAM_KIND,
+  deployPinDomain,
+  setOf,
+  withPin,
+} from "./scope-pin.support"
 
 /**
  * Закріплення скоупу у фактах актора й знімку (Р-F1-4, Р-F1-6, Р-F1-8):
@@ -886,6 +893,94 @@ describe("the scope pin on the pin-domain fixtures", () => {
       expect(actual).toEqual([
         both([seed.teamA, seed.teamB]),
         both([seed.teamA]),
+        both([]),
+        both([]),
+      ])
+    })
+  })
+})
+
+// Службовий актор (спека М9 §5.2, П4-F §5.1): claims службового користувача
+// `pin` не несуть, а якщо й несуть — закріплення лише звужує межу дослівного
+// виду, ніколи не розширює; відмову на рівні схеми дає ПМ2 (#708). Межа тут —
+// закрита обгортка під умовою рівня факту (`scopeSetSelect`): функція виду
+// дає службовому TA і TB, факт — лише TA. Людина з тими самими місцями —
+// контроль, що закріплення справді діє.
+describe("the scope pin and a service actor", () => {
+  it("a stray pin only narrows a service actor's verbatim-kind boundary, never extends it, under the request role and the command role", async () => {
+    await withRollback(async (client) => {
+      const seed = await deployPinDomain(client, "snapshot")
+      const service = await signUp(client)
+      await inMaintenance(client, () =>
+        client.query(
+          "UPDATE public.users SET user_kind = 'machine' WHERE id = $1",
+          [service]
+        )
+      )
+      await client.query(
+        "INSERT INTO simetra.service_users (user_id, kind, scope_kind_id, scope, member) VALUES ($1, 'machine', $2, $3, $4)",
+        [service, TEAM_KIND, seed.teamA, randomUUID()]
+      )
+      for (const team of [seed.teamA, seed.teamB])
+        await client.query(
+          "INSERT INTO public.team_seat (id, description, user_id, team) VALUES (gen_random_uuid(), 'Seat', $1, $2)",
+          [service, team]
+        )
+      // Тестова PERMISSIVE-політика лишає межу єдиною умовою RLS на `team`,
+      // як у випадку межі дослівного виду вище.
+      const role = testRoleFor("user")!
+      const policy = testRoleName("pin_service_team_read")
+      await client.query(
+        `CREATE POLICY ${policy} ON public.team AS PERMISSIVE FOR SELECT TO ${role}, ${PLATFORM_ROLES.command} USING (true)`
+      )
+      for (const grantee of [role, PLATFORM_ROLES.command]) {
+        const { rows } = await client.query<{ granted: boolean }>(
+          "SELECT has_table_privilege($1, 'public.team', 'SELECT') AS granted",
+          [grantee]
+        )
+        if (!rows[0]!.granted)
+          await client.query(`GRANT SELECT ON public.team TO ${grantee}`)
+      }
+      const TEAMS = `SELECT ${setOf("SELECT t.id FROM public.team t")} AS teams`
+      const teamsOf = async (user: string, pin: string | undefined) => {
+        const asUser = await queryAs<{ teams: string[] }>(
+          client,
+          "user",
+          withPin(claimsFor("user", user), pin),
+          TEAMS
+        )
+        const asCommand = await commandAs<{ teams: string[] }>(
+          client,
+          withPin({ sub: user }, pin),
+          undefined,
+          TEAMS
+        )
+        return [
+          "rows" in asUser ? asUser.rows[0]!.teams : asUser,
+          "rows" in asCommand ? asCommand.rows[0]!.teams : asCommand,
+        ]
+      }
+      const pins = [undefined, seed.teamA, seed.teamB, seed.a, randomUUID()]
+      const serviceActual: unknown[] = []
+      const humanActual: unknown[] = []
+      for (const pin of pins) {
+        serviceActual.push(await teamsOf(service, pin))
+        humanActual.push(await teamsOf(seed.user, pin))
+      }
+      const both = (teams: string[]) => [sorted(teams), sorted(teams)]
+      // Без закріплення — лише скоуп факту; із закріпленням — підмножина
+      // його, а закріплення на TB (місце без факту) не відкриває TB.
+      expect(serviceActual).toEqual([
+        both([seed.teamA]),
+        both([seed.teamA]),
+        both([]),
+        both([]),
+        both([]),
+      ])
+      expect(humanActual).toEqual([
+        both([seed.teamA, seed.teamB]),
+        both([seed.teamA]),
+        both([seed.teamB]),
         both([]),
         both([]),
       ])
