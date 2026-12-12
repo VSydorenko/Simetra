@@ -47,6 +47,7 @@ import {
   type EngineScope,
   type ExecuteFacts,
   type Extracted,
+  type PlanStep,
   type SchemaEngine,
 } from "simetra/schema"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
@@ -401,7 +402,7 @@ const withPlatformSequence = (target: DbConnection) =>
   })
 
 /** Бажаний стан порожнього проєкту профілю прогону — джерело доповнення. */
-async function emptyOfProfile(): Promise<CompiledModel> {
+export async function emptyOfProfile(): Promise<CompiledModel> {
   const compiled = await compile(
     new Map([
       [
@@ -1024,6 +1025,56 @@ async function applyLossAndExpectEmptyPlan(
     errors: errors(applied.diagnostics),
   }).toEqual({ status: "committed", errors: [] })
   // Порожній план рушій повертає як `unchanged`: кроків немає зовсім
+  const next = await buildPlan(engine, dbs, model, { target }, [])
+  expect({
+    status: next.status,
+    errors: errors(next.diagnostics),
+  }).toEqual({ status: "unchanged", errors: [] })
+}
+
+/** Кроки плану `model` проти цілі без застосування; план мусить бути. */
+export async function planSteps(
+  target: DbConnection,
+  model: CompiledModel
+): Promise<PlanStep[]> {
+  const outcome = await buildPlan(engine, dbs, model, { target }, [])
+  expect({
+    status: outcome.status,
+    errors: errors(outcome.diagnostics),
+  }).toEqual({ status: "planned", errors: [] })
+  if (outcome.status !== "planned") throw new Error("plan refused")
+  return outcome.artifact.steps
+}
+
+/**
+ * План теки проти цілі, перевірений `expectSteps` до застосування, далі
+ * застосування з дозволом на всі його пункти й порожній наступний план
+ * (збіжність). Для прийому, після якого план свідомо не порожній: які саме
+ * кроки — судить тест.
+ */
+export async function applyAndConverge(
+  target: DbConnection,
+  model: CompiledModel,
+  expectSteps: (steps: readonly PlanStep[]) => void
+): Promise<void> {
+  const outcome = await buildPlan(engine, dbs, model, { target }, [])
+  expect({
+    status: outcome.status,
+    errors: errors(outcome.diagnostics),
+  }).toEqual({ status: "planned", errors: [] })
+  if (outcome.status !== "planned") throw new Error("plan refused")
+  const artifact = outcome.artifact
+  expectSteps(artifact.steps)
+  const applied = await executePlan(writer, target, artifact, {
+    mode: "apply",
+    planHash: artifact.planHash,
+    allow: artifact.requiredPermissions,
+    snapshot: canonicalSnapshot(model),
+  })
+  expect({
+    status: applied.status,
+    errors: errors(applied.diagnostics),
+  }).toEqual({ status: "committed", errors: [] })
   const next = await buildPlan(engine, dbs, model, { target }, [])
   expect({
     status: next.status,
