@@ -16,17 +16,21 @@ import {
   SUPPORT_ID,
   TASK_ID,
   compileRights,
+  dimensionFunction,
   globalGrantsSource,
   grant,
   grantTable,
   role,
+  signalTopicDomain,
   singleTenantRights,
 } from "../../src/compiler/__tests__/fixtures/rights"
+import { uuid } from "../../src/compiler/__tests__/helpers"
 import { mainTableOf } from "../../src/compiler/contracts"
 import {
   renderCondition,
   rightsPredicates,
 } from "../../src/compiler/rights/predicates"
+import { pinnedSettingsClause } from "../../src/compiler/sql/head-settings"
 import { signUp } from "./auth"
 import {
   expectEquivalent,
@@ -42,9 +46,12 @@ import {
   type Seed,
   assignmentRow,
   describeTransaction,
+  inMaintenance,
   insert,
   orgDeltaRow,
   outcome,
+  profileLayer,
+  serviceUser,
   set,
   deploy,
 } from "./rights-seed"
@@ -451,6 +458,128 @@ describe("rights functions with a scope kind", () => {
         "SELECT simetra.rights_any('read','task')"
       )
     ).toEqual({ code: "42501" })
+  })
+})
+
+/**
+ * І8 (Р-ПМ1b-5), поряд із кейсом `dimension-values`: дослівна функція значень
+ * виміру — читач без суду рівня (`dimensionNarrows`), бо вимір лише звужує
+ * всередині гранту й межі (спека прав §4.4, §5.4). Доказ: `region_ids`
+ * віддає регіони всіх організацій, вид `org` має дослівну функцію множини
+ * (`org_ids`), а службовий `S` з фактом рівня A має рядок учасника й
+ * `RegionReader` і в B (засів режиму обслуговування). Грант і вимір рядок
+ * B пропускають — ховає його лише межа тенанта; людина `h` з тими самими
+ * рядками — контроль. Межу політики виконує лише Postgres.
+ */
+describe("dimension value function of a service user", () => {
+  const tx = describeTransaction()
+  const ids: Seed = {}
+  const key = (name: string) => {
+    const id = ids[name]
+    if (id === undefined) throw new Error(`unknown seed key ${name}`)
+    return id
+  }
+  const REGION_READER_ID = uuid(9981)
+  const as = async (user: string, sql: string) =>
+    outcome(
+      await queryAs<{ v: unknown }>(
+        tx.client(),
+        "user",
+        claimsFor("user", key(user)),
+        sql
+      )
+    )
+
+  beforeAll(async () => {
+    const files = signalTopicDomain(dimensionFunction(), profileLayer(), {
+      [ROLE_FILE("RegionReader")]: role(
+        REGION_READER_ID,
+        "RegionReader",
+        { scopeKind: "org" },
+        { grants: [grant(TASK, ["read"], { dimension: "region" })] }
+      ),
+    })
+    files.set(
+      "sql/public/region.sql",
+      `CREATE FUNCTION public.region_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT r.id FROM public.region r $$;`
+    )
+    const result = await compileRights(files)
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const client = await tx.open()
+    await deploy(client, result.model!)
+    for (const org of ["A", "B"]) {
+      ids[org] = randomUUID()
+      await insert(client, "organization", { id: ids[org] })
+      ids[`r${org}`] = randomUUID()
+      await insert(client, "region", { id: ids[`r${org}`], org_id: ids[org] })
+    }
+    ids["S@A"] = randomUUID()
+    ids.h = await signUp(client)
+    ids.S = await serviceUser(client, "machine", {
+      kind: ORG_KIND_ID,
+      scope: key("A"),
+      member: key("S@A"),
+    })
+    for (const user of ["h", "S"])
+      for (const org of ["A", "B"]) {
+        const member = `${user}@${org}`
+        ids[member] ??= randomUUID()
+        await inMaintenance(client, () =>
+          insert(client, "org_member", {
+            id: key(member),
+            org_id: key(org),
+            user_id: key(user),
+          })
+        )
+        await insert(client, "org_role_assignments", {
+          org_id: key(org),
+          ...assignmentRow(key(member), { archetype: REGION_READER_ID }),
+        })
+      }
+    for (const org of ["A", "B"]) {
+      ids[`t${org}`] = randomUUID()
+      await insert(client, "task", {
+        id: key(`t${org}`),
+        org_id: key(org),
+        date: new Date(),
+        assignee_id: key(`h@${org}`),
+        region_id: key(`r${org}`),
+      })
+    }
+    await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+    await client.query("SET CONSTRAINTS ALL DEFERRED")
+  }, 120_000)
+
+  afterAll(() => tx.close())
+
+  it("dimension-values-service: rows outside the service user's boundary stay hidden", async () => {
+    const keys = (names: string[]) => names.map(key).sort()
+    const tasks = `SELECT coalesce(array_agg(t.id::text), '{}') AS v FROM public.task t WHERE t.id IN ('${key("tA")}', '${key("tB")}')`
+    // Передумови: функція значень дає S регіон B, грант виміру і функція
+    // множини — скоуп B; без межі рядок B пройшов би.
+    expect
+      .soft(
+        await as(
+          "S",
+          set(`simetra.rights_dimension_values('${REGION_DIMENSION_ID}'::uuid)`)
+        )
+      )
+      .toEqual(keys(["rA", "rB"]))
+    expect
+      .soft(
+        await as(
+          "S",
+          set(
+            `simetra.rights_dim('read','task','${REGION_DIMENSION_ID}'::uuid)`
+          )
+        )
+      )
+      .toEqual(keys(["A", "B"]))
+    expect
+      .soft(await as("S", set("public.org_ids()")))
+      .toEqual(keys(["A", "B"]))
+    expect.soft(await as("h", tasks)).toEqual(keys(["tA", "tB"]))
+    expect.soft(await as("S", tasks)).toEqual(keys(["tA"]))
   })
 })
 
