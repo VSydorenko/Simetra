@@ -153,7 +153,7 @@ async function signingKey(
 }
 
 /**
- * Підробки інваріанта 10: заголовок `alg: none` без підпису і HS256, ключ
+ * Підробки токена (спека профілю `postgres` §6.3): заголовок `alg: none` без підпису і HS256, ключ
  * HMAC якого — байти публічного ключа Ed25519 з JWKS.
  */
 function forged(token: string, alg: "none" | "HS256", publicX: string) {

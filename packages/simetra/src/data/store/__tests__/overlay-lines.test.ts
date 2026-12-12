@@ -625,7 +625,7 @@ describe("refusals of a line delta", () => {
     expect(h.port.runs).toHaveLength(0)
   })
 
-  it("the re-read after the run past its budget: ok from the server's answer, and the section stays behind its header until read (Р5)", async () => {
+  it("the re-read after the run past its budget: ok from the server's answer, and the section stays behind its header until read", async () => {
     const h = await owner()
     const isLines = (read: { query: unknown }) =>
       typeof read.query === "object" &&
@@ -752,7 +752,7 @@ describe("the header of a delta's run lands in the commit that settles it (§7.2
     await pump()
   })
 
-  it("stale-client while the section is re-read: no frame shows the run's header with values — the settle writes it into the slot the mark hid, ok without a row (task 13)", async () => {
+  it("stale-client while the section is re-read: no frame shows the run's header with values — the settle writes it into the slot the mark hid, ok without a row", async () => {
     const h = await owner()
     const card = watch(h.core.view(CARD))
     await pump()

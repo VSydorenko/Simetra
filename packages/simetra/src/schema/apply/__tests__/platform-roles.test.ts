@@ -1311,7 +1311,7 @@ describe("ensurePlatformRoles", () => {
       ])
     })
 
-    // Р21: брак ADMIN на батьку однієї ролі входу зупиняє лише її
+    // Брак ADMIN на батьку однієї ролі входу зупиняє лише її
     it("creates the runtime login role when the session lacks ADMIN on the consumer role only", async () => {
       const { dbs, writes } = fakeCluster({
         canCreate: { [TARGET.url]: true },

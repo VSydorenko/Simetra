@@ -1678,7 +1678,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     expect(h.port.runs).toBe(1)
   })
 
-  it("a successor repeating a refused predecessor's value still sends it: the start pre-check gives conflict without a run (R1)", async () => {
+  it("a successor repeating a refused predecessor's value still sends it: the start pre-check gives conflict without a run", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
     h.port.hold = true
@@ -1809,7 +1809,7 @@ describe("update with baseValues (§7.1 «База — клітинки й ве�
     }
   })
 
-  it("a value equal to a live predecessor's cell is no noop: it waits and the start pre-check judges it (D1, R1)", async () => {
+  it("a value equal to a live predecessor's cell is no noop: it waits and the start pre-check judges it", async () => {
     for (const refused of [true, false]) {
       const h = harness()
       const { version } = await mounted(h)

@@ -674,7 +674,7 @@ describe("sql.generated-grant on declared, dimension and module functions", () =
 
 describe("EXECUTE of functions with quoted identifier parts", () => {
   // Підпис гранту — ключ ідентичності, де кожна частина імені за `quoteIdent`
-  // Спека П2 §3: межа лапкованого ідентифікатора, регістр і `.`, `,`, `"` у ньому
+  // (спека П2 §3): межа лапкованого ідентифікатора, регістр і `.`, `,`, `"` у ньому
   // доходять до `REVOKE`/`GRANT` як є, тож грант влучає рівно в цю функцію.
   /** Гранти задекларованої `fn` з файлу `file` на профілі `postgres`. */
   const declaredGrants = (

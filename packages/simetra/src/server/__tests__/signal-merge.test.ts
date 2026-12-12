@@ -298,7 +298,7 @@ describe("signal merge mode", () => {
   })
 
   // Типовий поріг — з бенчмарку `bench:signals` (спека П4-B §8.2): поріг +
-  // `invalidate` вміщуються в історію каналу (`history_size` 100, Р23).
+  // `invalidate` вміщуються в історію каналу (`history_size` 100).
   it("switches after the 90th signal phase by default", async () => {
     const { db, runtime } = await mergeSetup({
       signalMergeThreshold: undefined,
