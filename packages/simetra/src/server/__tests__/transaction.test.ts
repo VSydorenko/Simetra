@@ -713,6 +713,7 @@ describe("command transaction", () => {
       table: "company",
       scopeColumn: "id",
     })
+    const rootCatalog = { ...catalog, objects: [root] }
     const runtime = await createCommandRuntime({
       database: fakeDatabase({
         query: (text) =>
@@ -722,9 +723,9 @@ describe("command transaction", () => {
                   { r: JSON.stringify({ id: ID, version: 1, code: "A" }) },
                 ],
               }
-            : answer(text),
+            : answer(text, rootCatalog),
       }).database,
-      catalog: { ...catalog, objects: [root] },
+      catalog: rootCatalog,
     })
     const result = await runtime.run(session, {
       action: "update",

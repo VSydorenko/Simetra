@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import pg from "pg"
 import { describe, expect, it } from "vitest"
-import { compile } from "simetra/compiler"
+import { buildRuntimeCatalog, compile } from "simetra/compiler"
 import { PLATFORM_ROLES } from "simetra/model"
 import {
   INVITATIONS,
@@ -55,7 +55,7 @@ describe("data-command and issueInvitation", () => {
         const owner = new pg.Client({ connectionString: url })
         await owner.connect()
         try {
-          await seedMarker(owner, model!.hash)
+          await seedMarker(owner, buildRuntimeCatalog(model!))
           await markDevelopmentDatabase(url)
           const admin = await seedRuntimeActor(owner, [ORG_ADMIN_ID])
           const pending = randomUUID()

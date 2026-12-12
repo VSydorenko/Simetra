@@ -64,8 +64,9 @@ pnpm exec simetra data-read '{"query":{"object":{"kind":"Catalog","name":"Curren
   `--allow-data-write` and `--allow-rights-write`, and it is refused the same
   way when the membership catalog of that scope kind has a module.
 - Every call compiles the directory and checks it against the applied model.
-  After a metadata change the call gets `command.model-mismatch` until you
-  `plan` and `apply` it.
+  When the directory needs something the applied model lacks (a new object,
+  attribute or section, a changed column), the call gets
+  `command.model-mismatch` until you `plan` and `apply` it.
 - A runtime refusal comes back as `error` with a `code` (and a `reason`);
   `BigInt` values come as decimal strings and may be passed back as strings.
   `DateTime` values come in UTC as `YYYY-MM-DDTHH:MM:SS.ffffffZ`.

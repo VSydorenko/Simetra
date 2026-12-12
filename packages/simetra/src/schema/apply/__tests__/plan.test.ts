@@ -108,6 +108,7 @@ describe("planPlatformFunctions", () => {
       [
         ...layer,
         "simetra.applied_snapshot_hash()",
+        "simetra.applied_runtime_catalog()",
         "simetra.row_version_epoch()",
         "simetra.reset_row_version_epoch()",
       ].sort()

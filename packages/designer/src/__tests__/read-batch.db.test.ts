@@ -98,7 +98,7 @@ const heldEnv = () =>
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, model.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model))
         const actor = async (archetypes?: string[]): Promise<Actor> => {
           const { org, user } = await seedRuntimeActor(owner, archetypes)
           return { org, session: sessionOf(user) }

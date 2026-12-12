@@ -249,10 +249,10 @@ describe("tabular section limit", () => {
     await setLocalSetting(owner, RIGHTS_MAINTENANCE_SETTING, "off")
     await owner.query("COMMIT")
     await owner.query(
-      `INSERT INTO simetra.marker (format, snapshot_hash, snapshot, scope, catalog, engine_name, engine_version, fingerprint, fingerprint_version, platform_version, plan_hash)
-         VALUES (1, $1, '{}', '{}', '{}', 'engine', '1', '{}', 1, '0', 'plan')
-         ON CONFLICT (singleton) DO UPDATE SET snapshot_hash = EXCLUDED.snapshot_hash`,
-      [model.hash]
+      `INSERT INTO simetra.marker (format, snapshot_hash, snapshot, scope, catalog, engine_name, engine_version, fingerprint, fingerprint_version, platform_version, plan_hash, runtime_catalog)
+         VALUES (1, $1, '{}', '{}', '{}', 'engine', '1', '{}', 1, '0', 'plan', $2::jsonb)
+         ON CONFLICT (singleton) DO UPDATE SET snapshot_hash = EXCLUDED.snapshot_hash, runtime_catalog = EXCLUDED.runtime_catalog`,
+      [model.hash, JSON.stringify(catalog)]
     )
 
     // Роль входу рантайму: лише членства, як `simetra_runtime`

@@ -13,8 +13,16 @@ import { coreInternals } from "../core"
 import { DISCARDS_MAX } from "../session"
 import type { ServerPort } from "../source"
 import { statusSourceOf } from "../mutation-status"
-import type { Mutation, Values, ViewHandle, ViewSpec } from "../types"
+import type {
+  Mutation,
+  MutationResult,
+  RowView,
+  Values,
+  ViewHandle,
+  ViewSpec,
+} from "../types"
 import {
+  S,
   TASK,
   key,
   org,
@@ -414,6 +422,25 @@ describe("the start pre-check of the line (І8)", () => {
     expect(h.fake.row(TASK, K)!.values.title).toBe("new")
     expect(linesOf(h)[0]).toEqual(line(L1, 1, "x"))
   })
+
+  it("a mark behind a delta of the owner sends the header version the delta wrote (§7.1 «Черга ключа»)", async () => {
+    const h = await owner()
+    const seen = version(h)
+    const delta = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { comment: "x" },
+      { baseValues: { comment: "a" } }
+    )
+    // Дельта йде шляхом версії від версії шапки, яку бачив викликач.
+    const mark = h.core.markDeletion(TASK, K, true, { expectedVersion: seen })
+    await pump(12)
+    expect(await delta.settled).toMatchObject({ ok: true })
+    expect(await mark.settled).toMatchObject({ ok: true })
+    expect(h.fake.row(TASK, K)!.values.deletionMark).toBe(true)
+  })
 })
 
 describe("refusals of a line delta", () => {
@@ -635,6 +662,214 @@ describe("refusals of a line delta", () => {
   })
 })
 
+describe("the header of a delta's run lands in the commit that settles it (§7.2 п. 3, 4, 7)", () => {
+  const isLines = (read: { query: unknown }) =>
+    typeof read.query === "object" &&
+    read.query !== null &&
+    "tabularSection" in read.query
+  const CARD: ViewSpec = { kind: "card", object: TASK, key: K }
+  /** Frames of the card that show the run's version with the mutation pending. */
+  const runFramesPending = (
+    frames: readonly { rows: readonly RowView[] }[],
+    runVersion: number
+  ) =>
+    frames.filter((f) =>
+      f.rows.some(
+        (r) =>
+          r.state !== "removed" &&
+          r.version === runVersion &&
+          r.mutation?.state === "pending"
+      )
+    )
+
+  it("while the section is re-read the card shows the old header with pending, not the row of the run", async () => {
+    const h = await owner()
+    const card = watch(h.core.view(CARD))
+    await pump()
+    const before = version(h)
+    // Перечитування ТЧ після `run` висить — і рядки, і шапка пачки: кадр між
+    // `run` і осіданням бачить версію `run` лише з її відповіді.
+    h.port.before = () => {
+      h.port.before = undefined
+      h.fake.hold = () => true
+    }
+    const m = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { qty: 5 },
+      { baseValues: { qty: 1 } }
+    )
+    await pump()
+    expect(h.port.runs).toHaveLength(1)
+    const after = version(h)
+    expect(after).toBeGreaterThan(before)
+    const waiting = card.seen.at(-1)!.rows[0]
+    expect(waiting).toMatchObject({
+      version: before,
+      mutation: { state: "pending" },
+    })
+    // Версію `run` до осідання приносить лише її відповідь: жодного кадру з
+    // нею й мутацією `pending` (перечитування з шапкою нової версії потім —
+    // доставлене читання, свій шлях).
+    expect(runFramesPending(card.seen, after)).toEqual([])
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await pump()
+    expect(await m.settled).toMatchObject({
+      ok: true,
+      rows: [{ version: after }],
+    })
+    const shown = card.seen.at(-1)!.rows[0]
+    expect(shown).toMatchObject({ version: after })
+    expect(shown?.mutation).toBeUndefined()
+  })
+
+  it("the re-read past its budget: the confirmed header is written with the settle, not lost", async () => {
+    const h = await owner()
+    const card = watch(h.core.view(CARD))
+    await pump()
+    h.port.before = () => {
+      h.fake.hold = isLines
+    }
+    const m = h.core.removeLine(TASK, K, "lines", L1)
+    let result: MutationResult | undefined
+    void m.settled.then((r) => (result = r))
+    for (let i = 0; i < 8 && result === undefined; i++) {
+      await pump()
+      while (h.fake.pending.length > 0)
+        h.fake.take().fail("command.unavailable")
+      await vi.advanceTimersByTimeAsync(2_000)
+    }
+    const after = version(h)
+    expect(result).toMatchObject({ ok: true, rows: [{ version: after }] })
+    expect(runFramesPending(card.seen, after)).toEqual([])
+    expect(card.seen.at(-1)!.rows[0]).toMatchObject({ version: after })
+    expect(card.seen.at(-1)!.rows[0]?.mutation).toBeUndefined()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await pump()
+  })
+
+  it("stale-client while the section is re-read: no frame shows the run's header with values — the settle writes it into the slot the mark hid, ok without a row (task 13)", async () => {
+    const h = await owner()
+    const card = watch(h.core.view(CARD))
+    await pump()
+    h.port.before = () => {
+      h.port.before = undefined
+      h.fake.hold = isLines
+    }
+    const m = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { qty: 5 },
+      { baseValues: { qty: 1 } }
+    )
+    await pump()
+    expect(h.port.runs).toHaveLength(1)
+    const after = version(h)
+    h.core.staleClient(TASK)
+    await pump()
+    expect(await m.settled).toMatchObject({ ok: true, rows: [undefined] })
+    // Значень об'єкта після позначки не показано: рядок шапки `run` ліг у
+    // схований слот тим самим правилом `hide`.
+    for (const frame of card.seen)
+      for (const r of frame.rows)
+        if (r.state !== "removed" && r.version === after)
+          expect(r.hidden).toBe(true)
+    const last = card.seen.at(-1)!.rows[0]
+    expect(last?.state === "removed" || last?.hidden === true).toBe(true)
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await pump()
+  })
+
+  it("the own-write judge of a lone delta judges its run's header in the settle commit: a title changed on the server leaves the filtered view (#626)", async () => {
+    const h = await owner()
+    const filtered = h.core.view({
+      kind: "full",
+      object: TASK,
+      where: { attribute: "title", op: "eq", value: "t1" },
+    })
+    watch(filtered)
+    await pump()
+    expect(filtered.getSnapshot().rows.map((r) => r.key)).toEqual([K])
+    // Чужа зміна заголовка до старту дельти: читання старту приносить її, і
+    // склад вигляду чужа зміна не міняє; судить лише власний запис — шапка
+    // відповіді `run` дельти з тим самим заголовком.
+    h.fake.edit(TASK, K, { title: "zz" })
+    const delta = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { comment: "x" },
+      { baseValues: { comment: "a" } }
+    )
+    let atSettle: readonly string[] | undefined
+    const source = statusSourceOf(delta)!
+    source.subscribe(() => {
+      if (source.status().state === "settled" && atSettle === undefined)
+        atSettle = filtered.getSnapshot().rows.map((r) => r.key)
+    })
+    await pump(12)
+    expect(await delta.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toHaveLength(1)
+    expect(atSettle).toEqual([])
+    expect(filtered.getSnapshot().rows.map((r) => r.key)).toEqual([])
+  })
+
+  it("the own-write judge runs in the delta's settle commit: a header update queued before it leaves the filtered view only when the queue empties (#626)", async () => {
+    const h = await owner()
+    const filtered = h.core.view({
+      kind: "full",
+      object: TASK,
+      where: { attribute: "title", op: "eq", value: "t1" },
+    })
+    watch(filtered)
+    await pump()
+    expect(filtered.getSnapshot().rows.map((r) => r.key)).toEqual([K])
+    // Перечитування ТЧ після `run` дельти (другий `run`) висить.
+    h.port.before = () => {
+      if (h.port.runs.length === 2) h.fake.hold = isLines
+    }
+    const header = h.core.update(
+      TASK,
+      K,
+      { title: "zz" },
+      { expectedVersion: version(h), baseValues: { title: "t1" } }
+    )
+    const delta = h.core.updateLine(
+      TASK,
+      K,
+      "lines",
+      L1,
+      { comment: "x" },
+      { baseValues: { comment: "a" } }
+    )
+    let atSettle: readonly string[] | undefined
+    const source = statusSourceOf(delta)!
+    source.subscribe(() => {
+      if (source.status().state === "settled" && atSettle === undefined)
+        atSettle = filtered.getSnapshot().rows.map((r) => r.key)
+    })
+    await pump(12)
+    expect(await header.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toHaveLength(2)
+    // Черга ключа не спорожніла: суд чекає дельти, рядок лишається.
+    expect(filtered.getSnapshot().rows.map((r) => r.key)).toEqual([K])
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await pump()
+    expect(await delta.settled).toMatchObject({ ok: true })
+    expect(atSettle).toEqual([])
+    expect(filtered.getSnapshot().rows.map((r) => r.key)).toEqual([])
+  })
+})
+
 describe("the queue actions act on a delta like on any entry (Р-338-7)", () => {
   /**
    * Власник стає `removed`, поки дельта чекає вимоги ТЧ; хост у сповіщенні
@@ -664,13 +899,30 @@ describe("the queue actions act on a delta like on any entry (Р-338-7)", () => 
     return busyAfterCancel
   }
 
-  it("cancel of a delta waiting for its section before the run: erased, the key free in the same commit", async () => {
+  it("the owner removed while a delta waits for its section before the run: erased in the removal commit — «Скасувати» is never offered, the key free at once", async () => {
+    // Стирання до відправлення `run` осідає спробу одразу (§6.5; ядро §5.2 —
+    // вимога знімається зі стертою спробою): чекати «Скасувати» нема чого.
     const h = await owner({ card: true })
     h.fake.hold = () => true
     const m = h.core.removeLine(TASK, K, "lines", L1)
     await pump()
     expect(h.inspect.keyBusy(TASK, K)).toBe(true)
-    expect(await cancelWhileWaiting(h, m)).toBe(false)
+    const source = statusSourceOf(m)!
+    const offered: boolean[] = []
+    source.subscribe(() => offered.push(source.status().cancel !== undefined))
+    h.core.commit(
+      (w) =>
+        w.apply(
+          TASK,
+          { rows: [], absent: [K] },
+          coreInternals(h.core).epochs.next(),
+          EPOCH
+        ),
+      h.core.token()
+    )
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    await pump()
+    expect(offered).not.toContain(true)
     expect(await m.settled).toMatchObject({
       ok: false,
       error: { code: "data.mutation-erased" },
@@ -719,6 +971,65 @@ describe("the queue actions act on a delta like on any entry (Р-338-7)", () => 
     expect(h.inspect.keyBusy(TASK, K)).toBe(false)
     h.fake.deliverAll()
     await pump()
+  })
+
+  it("a purge that erases a delta waiting for its section before the run: erased at once, the requirement lifted, the queued header update erased too, nothing sent", async () => {
+    // Шапки в сховищі немає (скоуп спроби невідомий, її стирає будь-який
+    // `purge` скоупу), а ТЧ ще не прочитано: `purge` не робить ТЧ
+    // непрочитною, тож наслідку вимоги немає — її знімає лише стирання.
+    const h = await owner({ view: false })
+    h.fake.hold = () => true
+    const seen = watch(h.core.view(SECTION))
+    await pump()
+    const first = h.core.addLine(TASK, K, "lines", C, { qty: 3 })
+    // Наступник — запис шапки: стирання осідає й його, і жодного `run` немає.
+    const second = h.core.update(
+      TASK,
+      K,
+      { title: "new" },
+      { expectedVersion: version(h) }
+    )
+    await pump()
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    h.core.commit((w) => w.purge(TASK, { scope: S }), h.core.token())
+    const outcomes: MutationResult[] = []
+    for (const m of [first, second])
+      void m.settled.then((r) => outcomes.push(r))
+    await pump()
+    expect(outcomes).toHaveLength(2)
+    for (const result of outcomes)
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: "data.mutation-erased" },
+      })
+    expect(h.inspect.keyBusy(TASK, K)).toBe(false)
+    const requirements = h.inspect
+      .sync()
+      .find((t) => t.target.kind === "view" && t.target.spec.kind === "section")
+      ?.requirements.filter((r) => r.kind === "section-unconfirmed")
+    expect(requirements).toEqual([])
+    // Вимога ТЧ не перечитує ТЧ (R19) ні одразу, ні після пауз збоїв, аж до
+    // бюджету: її знято зі спробою. Хвіст R15, обіцяний вимозі, поки летіло
+    // перше завантаження, іде ще раз — стирання його не відкликає.
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await vi.advanceTimersByTimeAsync(60_000)
+    await pump()
+    expect(h.reads.events.filter((e) => e.site === "R19")).toEqual([])
+    expect(h.port.runs).toHaveLength(0)
+    // Ключ вільний: наступний виклик стартує одразу, а не стає в чергу.
+    const next = h.core.update(
+      TASK,
+      K,
+      { title: "next" },
+      { expectedVersion: version(h) }
+    )
+    expect(statusSourceOf(next)!.status().state).toBe("pending")
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    await pump()
+    expect(await next.settled).toMatchObject({ ok: true })
+    expect(h.port.runs).toHaveLength(1)
+    seen.unsubscribe()
   })
 
   it("the section view released while deltas wait: the started one gives up, the queued one starts without a view — both conflict without a run", async () => {

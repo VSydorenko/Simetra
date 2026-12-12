@@ -488,6 +488,48 @@ describe("one judgement point: the key queue empties (§6.5)", () => {
     expect(view!.handle.getSnapshot().needsRefresh).toBe(true)
   })
 
+  // Задача 19 плану М5a Б (рішення архітекторки 09.12): перший
+  // підтверджений запис черги отримав відповідь `run` над схованими
+  // значеннями — бази суду поля сортування немає, і значення перед
+  // наступником її не підміняють: власна зміна поля сортування B без бази
+  // не судиться (невідома база не судиться, §6.5).
+  it("a queue run whose first own write settled over hidden values has no sort baseline: a later write's sort change sets no needsRefresh", async () => {
+    const { h, views, port } = await opened([byTitle("full")])
+    const [view] = views
+    const version = versionOf(rowsOf(view!), key(1))
+    // Значення рядка сховано до запису (його перечитування чекає), тож
+    // відповідь `run` A доходить без бази: значень сховища перед нею немає.
+    h.fake.hold = () => true
+    h.core.commit((w) => w.hide(TASK, [key(1)]), h.core.token())
+    await settle()
+    port.hold = true
+    const a = h.core.markDeletion(TASK, key(1), false, {
+      expectedVersion: version,
+    })
+    await settle()
+    const b = h.core.update(
+      TASK,
+      key(1),
+      { title: "zzz" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    await settle()
+    port.release()
+    await settle()
+    h.fake.hold = undefined
+    h.fake.deliverAll()
+    await settle()
+    expect((await a.settled).ok).toBe(true)
+    port.hold = false
+    port.release()
+    await settle()
+    expect((await b.settled).ok).toBe(true)
+    await settle()
+    expect(keysIn(rowsOf(view!))).toContain(key(1))
+    expect(view!.handle.getSnapshot().needsRefresh).toBe(false)
+    expect(h.inspect.violations()).toEqual([])
+  })
+
   it("a lazy-field update confirmed by the re-read leaves the view", async () => {
     const { h, views } = await opened([filtered])
     const [view] = views

@@ -135,7 +135,7 @@ describe("the marker row is created by the runtime at start", () => {
     await withModelTarget(model, async (url) => {
       const owner = await superuserClient(database(url))
       try {
-        await seedMarker(owner, model.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model))
         const writer = await seedRuntimeActor(owner, [ATTACHMENT_WRITER_ID])
         expect(
           (await owner.query("SELECT 1 FROM simetra.storage_instance")).rows
@@ -186,7 +186,7 @@ describe("І20: the runtime starts only with the membership of simetra_files", (
     await withModelTarget(model, async (url) => {
       const owner = await superuserClient(database(url))
       try {
-        await seedMarker(owner, model.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model))
       } finally {
         await owner.end()
       }

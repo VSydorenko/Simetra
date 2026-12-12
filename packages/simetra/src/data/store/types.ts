@@ -419,6 +419,13 @@ export interface GenerationToken {
 export interface CoreLimits {
   readonly seenMax: number
   readonly tombstonesMax: number
+  /**
+   * The journal limit (P4-B spec §6.2): it counts mutations, a key queue
+   * included; a new mutation over it is `data.journal-full`. A knob of the
+   * core for the model test, which needs a small journal; hosts keep the
+   * default.
+   */
+  readonly journalMax: number
   readonly horizonBuckets: number
   readonly viewsMax: number
   readonly readParallel: number
@@ -448,10 +455,14 @@ export interface CoreLimits {
   readonly resumeMinIntervalMs: number
 }
 
+/** The default journal limit (P4-B spec §6.2). */
+export const JOURNAL_MAX = 500
+
 /** Default limits of the core; frozen, override per store through options. */
 export const DEFAULT_CORE_LIMITS: CoreLimits = Object.freeze({
   seenMax: 10_000,
   tombstonesMax: 10_000,
+  journalMax: JOURNAL_MAX,
   horizonBuckets: 65_536,
   viewsMax: 200,
   readParallel: 4,

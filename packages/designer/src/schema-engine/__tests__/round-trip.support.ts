@@ -16,6 +16,7 @@ import {
   type PhysicalTable,
 } from "simetra/model"
 import {
+  buildRuntimeCatalog,
   canonicalSnapshot,
   compile,
   loadSqlParser,
@@ -908,6 +909,7 @@ async function expectPlanAndApply(
     planHash: artifact.planHash,
     allow: [],
     snapshot: canonicalSnapshot(model),
+    runtimeCatalog: buildRuntimeCatalog(model),
   })
   if (loss.triggers.length === 0 && loss.functions.length === 0) {
     expect({
@@ -963,6 +965,7 @@ export async function applyAndConverge(
     planHash: artifact.planHash,
     allow: artifact.requiredPermissions,
     snapshot: canonicalSnapshot(model),
+    runtimeCatalog: buildRuntimeCatalog(model),
   })
   expect({
     status: applied.status,

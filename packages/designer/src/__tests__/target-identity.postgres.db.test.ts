@@ -9,6 +9,7 @@
 import { withDatabaseName } from "@supabase/pg-delta"
 import pg from "pg"
 import {
+  buildRuntimeCatalog,
   canonicalSnapshot,
   compile,
   type CompiledModel,
@@ -120,6 +121,7 @@ async function planAndApply(
     planHash: artifact.planHash,
     allow: artifact.requiredPermissions,
     snapshot: canonicalSnapshot(m),
+    runtimeCatalog: buildRuntimeCatalog(m),
   })
   expect(applied.status).toBe("committed")
 }

@@ -1,5 +1,6 @@
 {
   "format": 1,
+  "platformVersion": "0.2.0",
   "snapshotHash": "355176e89de17ab7aa7eca5a0e7b1c3297757a2d920bdf6cb9184c1e3be05f27",
   "provider": "postgres",
   "rightsSnapshot": true,

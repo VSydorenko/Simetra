@@ -82,10 +82,14 @@ const MEMBER = member("authenticated")
 const MEMBER_ANON = member("anon")
 const ROLE = { text: 'SET LOCAL ROLE "simetra_command"', params: [] }
 const FILES_ROLE = { text: 'SET LOCAL ROLE "simetra_files"', params: [] }
-const HASH = {
-  text: 'SELECT "simetra"."applied_snapshot_hash"() AS hash',
+const APPLIED = {
+  text: 'SELECT "simetra"."applied_runtime_catalog"() AS applied',
   params: [],
 }
+/** Відповідь функції каталогу: порт віддає `jsonb` текстом. */
+const applied = (value: unknown): Answer => ({
+  rows: [{ applied: JSON.stringify({ catalog: value }) }],
+})
 const COMMIT = { text: "COMMIT", params: [] }
 const ROLLBACK = { text: "ROLLBACK", params: [] }
 
@@ -102,8 +106,8 @@ function create(
       override(text, params) ??
       (text === FACTS.text
         ? facts()
-        : text === HASH.text
-          ? { rows: [{ hash: "hash-1" }] }
+        : text === APPLIED.text
+          ? applied(catalog)
           : text === MEMBER.text
             ? { rows: [{ member: "t" }] }
             : {}),
@@ -119,7 +123,7 @@ function create(
 }
 
 describe("createCommandRuntime", () => {
-  it("checks login facts, membership, role and hash in one read-only transaction", async () => {
+  it("checks login facts, membership, role and the applied catalog in one read-only transaction", async () => {
     const { db, runtime } = create()
     await runtime
     expect(db.calls).toEqual([
@@ -130,7 +134,7 @@ describe("createCommandRuntime", () => {
       MEMBER_ANON,
       FILES_ROLE,
       ROLE,
-      HASH,
+      APPLIED,
       COMMIT,
       { release: false },
     ])
@@ -192,12 +196,12 @@ describe("createCommandRuntime", () => {
     }
   )
 
-  it("refuses a privileged login before comparing the applied hash", async () => {
+  it("refuses a privileged login before judging the applied catalog", async () => {
     const { runtime } = create((text) =>
       text === FACTS.text
         ? facts("owner")
-        : text === HASH.text
-          ? { rows: [{ hash: "hash-0" }] }
+        : text === APPLIED.text
+          ? applied(null)
           : undefined
     )
     expect(await failureOf(runtime)).toEqual({
@@ -258,26 +262,65 @@ describe("createCommandRuntime", () => {
     }
   )
 
-  it("rejects another applied hash with both hashes", async () => {
+  // Старт судить каталог, а не хеш знімка: зміна, якої каталог хоста не
+  // бачить, хоста не зупиняє (П4 §6.3).
+  it("starts against another snapshot hash with a compatible applied catalog", async () => {
     const { runtime } = create((text) =>
-      text === HASH.text ? { rows: [{ hash: "hash-0" }] } : undefined
+      text === APPLIED.text
+        ? applied({ ...catalog, snapshotHash: "hash-0" })
+        : undefined
+    )
+    await expect(runtime).resolves.toBeDefined()
+  })
+
+  it("rejects an applied catalog without a host object as incompatible with its section and id", async () => {
+    const [first, ...rest] = catalog.objects
+    const { runtime } = create((text) =>
+      text === APPLIED.text
+        ? applied({ ...catalog, snapshotHash: "hash-0", objects: rest })
+        : undefined
     )
     expect(await failureOf(runtime)).toEqual({
       code: "command.model-mismatch",
+      reason: "incompatible",
+      section: "objects",
+      id: first!.id,
       hashes: { catalog: "hash-1", applied: "hash-0" },
     })
   })
 
-  it.each([
-    ["no marker", { rows: [{ hash: null }] }],
-    ["no hash function (42883)", { error: { code: "42883", message: "x" } }],
-    ["no platform schema (3F000)", { error: { code: "3F000", message: "x" } }],
-  ])("rejects %s as a mismatch with applied null", async (_, answer) => {
-    const { db, runtime } = create((text) =>
-      text === HASH.text ? (answer as Answer) : undefined
+  it("rejects an applied catalog the schema does not parse as incompatible format", async () => {
+    const { runtime } = create((text) =>
+      text === APPLIED.text ? applied({ snapshotHash: 7 }) : undefined
     )
     expect(await failureOf(runtime)).toEqual({
       code: "command.model-mismatch",
+      reason: "incompatible",
+      section: "format",
+      hashes: { catalog: "hash-1", applied: null },
+    })
+  })
+
+  it.each([
+    ["no marker row", "not-applied", { rows: [{ applied: null }] }],
+    [
+      "no platform schema (3F000)",
+      "not-applied",
+      { error: { code: "3F000", message: "x" } },
+    ],
+    ["a marker without a catalog", "catalog-not-recorded", applied(null)],
+    [
+      "no catalog function (42883)",
+      "catalog-not-recorded",
+      { error: { code: "42883", message: "x" } },
+    ],
+  ])("rejects %s as %s with applied null", async (_, reason, answer) => {
+    const { db, runtime } = create((text) =>
+      text === APPLIED.text ? (answer as Answer) : undefined
+    )
+    expect(await failureOf(runtime)).toEqual({
+      code: "command.model-mismatch",
+      reason,
       hashes: { catalog: "hash-1", applied: null },
     })
     expect(db.calls).toEqual([
@@ -288,11 +331,30 @@ describe("createCommandRuntime", () => {
       MEMBER_ANON,
       FILES_ROLE,
       ROLE,
-      HASH,
+      APPLIED,
       "error" in answer ? ROLLBACK : COMMIT,
       { release: false },
     ])
   })
+
+  // Функція каталогу завжди повертає рядок обгортки: інша відповідь — вада
+  // бази, і рантайм не стартує, а не вважає базу «не застосованою».
+  it.each<[string, Answer]>([
+    ["no row", { rows: [] }],
+    ["a value that is not text", { rows: [{ applied: 1 }] }],
+    ["a JSON array", { rows: [{ applied: "[]" }] }],
+    ["text that is not JSON", { rows: [{ applied: "x" }] }],
+    ["an object without the catalog key", { rows: [{ applied: "{}" }] }],
+  ])(
+    "refuses an applied catalog answer with %s as command.internal and logs it",
+    async (_, answer) => {
+      const { runtime, log } = create((text) =>
+        text === APPLIED.text ? answer : undefined
+      )
+      expect(await failureOf(runtime)).toEqual({ code: "command.internal" })
+      expect(log).toHaveBeenCalledTimes(1)
+    }
+  )
 
   // Відповідь бази на перевірку членства лише ролі `role`.
   const onMember =
@@ -335,7 +397,7 @@ describe("createCommandRuntime", () => {
       MEMBER_ANON,
       FILES_ROLE,
       ROLE,
-      HASH,
+      APPLIED,
       COMMIT,
       { release: false },
     ])
@@ -366,7 +428,7 @@ describe("createCommandRuntime", () => {
       MEMBER,
       FILES_ROLE,
       ROLE,
-      HASH,
+      APPLIED,
       COMMIT,
       { release: false },
     ])
@@ -411,7 +473,7 @@ describe("createCommandRuntime", () => {
   it("destroys the connection on an error without SQLSTATE, maps it to command.internal and logs it", async () => {
     const raw = new TypeError("driver bug")
     const { db, runtime, log } = create((text) =>
-      text === HASH.text ? { error: raw } : undefined
+      text === APPLIED.text ? { error: raw } : undefined
     )
     expect(await failureOf(runtime)).toEqual({ code: "command.internal" })
     expect(db.calls).toEqual([
@@ -422,7 +484,7 @@ describe("createCommandRuntime", () => {
       MEMBER_ANON,
       FILES_ROLE,
       ROLE,
-      HASH,
+      APPLIED,
       { release: true },
     ])
     expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
@@ -528,22 +590,23 @@ describe("an object without operations", () => {
       ...commandObject({ name: "Report", table: "report" }),
       operations: undefined,
     }
+    const readOnlyCatalog = runtimeCatalogSchema.parse({
+      ...catalog,
+      objects: [readOnly],
+    })
     const db = fakeDatabase({
       query: (text) =>
         text === FACTS.text
           ? facts()
-          : text === HASH.text
-            ? { rows: [{ hash: "hash-1" }] }
+          : text === APPLIED.text
+            ? applied(readOnlyCatalog)
             : text === MEMBER.text
               ? { rows: [{ member: "t" }] }
               : {},
     })
     const runtime = await createCommandRuntime({
       database: db.database,
-      catalog: runtimeCatalogSchema.parse({
-        ...catalog,
-        objects: [readOnly],
-      }),
+      catalog: readOnlyCatalog,
     })
     const created = db.calls.length
     const error = await failureOf(

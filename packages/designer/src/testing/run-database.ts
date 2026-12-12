@@ -7,6 +7,7 @@ import { resolve } from "node:path"
 import pg from "pg"
 import { parse } from "pg-connection-string"
 import {
+  buildRuntimeCatalog,
   canonicalSnapshot,
   compile,
   type CompiledModel,
@@ -296,6 +297,7 @@ async function applyModel(
       planHash: artifact.planHash,
       allow: artifact.requiredPermissions,
       snapshot: canonicalSnapshot(model),
+      runtimeCatalog: buildRuntimeCatalog(model),
     }
   )
   if (outcome.status !== "committed")

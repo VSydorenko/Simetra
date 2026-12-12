@@ -160,6 +160,12 @@ export const CURRENT_USER_FUNCTION_NAME = "current_user_id"
 /** Функція хеша застосованого знімка (схема — `PLATFORM_SCHEMA`). */
 export const APPLIED_SNAPSHOT_HASH_FUNCTION_NAME = "applied_snapshot_hash"
 
+/**
+ * Функція застосованого каталогу рантайму (схема — `PLATFORM_SCHEMA`): `jsonb`
+ * `{"catalog": …}` з рядка marker, `NULL` без рядка.
+ */
+export const APPLIED_RUNTIME_CATALOG_FUNCTION_NAME = "applied_runtime_catalog"
+
 /** Функція епохи версій рядків бази (схема — `PLATFORM_SCHEMA`). */
 export const ROW_VERSION_EPOCH_FUNCTION_NAME = "row_version_epoch"
 

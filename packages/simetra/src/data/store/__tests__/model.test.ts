@@ -42,15 +42,18 @@ import type { FakeRead, FakeReadLog, FakeSource } from "../testing/fake-source"
 import { createFakeSignalTransport } from "../testing/fake-signal-transport"
 import { REJOIN_JITTER_MS } from "../receiver"
 import { MIN_VERSION_RETRIES } from "../sync/retry-budget"
+import { REREAD_TIMEOUT_MS } from "../writer"
 import {
   DEFAULT_CORE_LIMITS,
   type CloseReason,
   type CoreSnapshot,
   type Key,
-  type MutationResult,
+  type Mutation,
   type MutationState,
   type ObjectName,
   type RowView,
+  type ServerRow,
+  type Values,
   type ViewHandle,
   type ViewSnapshot,
   type ViewSpec,
@@ -85,6 +88,17 @@ import {
   type O3View,
 } from "./o3"
 import { trackViews } from "./view-facts"
+import { statusSourceOf } from "../mutation-status"
+import {
+  createWriteModel,
+  resetWriteCounters,
+  unseenJournalStates,
+  writeCounters,
+  type ArrivedRun,
+  type ModelAttempt,
+  type ModelEntry,
+  type WriteCall,
+} from "./journal-model"
 
 /*
  * Модельний тест ядра — гейт блоку (спека П4-B §11,
@@ -114,7 +128,7 @@ const TITLES = ["a", "m", "t", "z"]
 const REVALIDATE_MS = 2_000
 // Інтервал перевірки свіжості поточного прогону: за замовчуванням `REVALIDATE_MS`;
 // прогін самотесту «хвиля приєднання не читає» бере інтервал, набагато більший за
-// джитер приєднання, щоб такт не підміняв хвилю (план SK-0, Р-SK0-9).
+// джитер приєднання, щоб такт не підміняв хвилю (спека §5.13, О3).
 let runInterval = REVALIDATE_MS
 // Межа свіжості `resume()` — менша за кроки `time`: частина виглядів старша
 // за неї, частина молодша.
@@ -138,6 +152,9 @@ const LIMITS = {
   resumeMinIntervalMs: RESUME_MIN_MS,
 }
 const RELEASE_MS = 1_000
+// Межа журналу профілю запису (Р-ЖМ-6): мала, щоб `data.journal-full`
+// траплявся в прогонах, а не раз на тисячу; старі профілі тримають типову.
+const WRITE_JOURNAL_MAX = 6
 
 // Епохи версій бази: `null` — репліка чи база без епохи.
 const EA = "a".repeat(64)
@@ -180,6 +197,17 @@ const SCROLL = SPECS.flatMap((spec, v) => (spec.kind === "full" ? [] : [v]))
 const WINDOWS = SPECS.flatMap((spec, v) => (spec.kind === "window" ? [v] : []))
 const isList = (spec: ViewSpec) =>
   spec.kind === "keys" || spec.kind === "full" || spec.kind === "window"
+/**
+ * The local filter of a `full` or `window` view: `title >=` its value (the
+ * only filter `SPECS` uses); a view without one accepts every row.
+ */
+const acceptsTitle = (spec: ViewSpec, values: Values) => {
+  const where =
+    spec.kind === "full" || spec.kind === "window"
+      ? (spec.where as { value: unknown } | undefined)
+      : undefined
+  return where === undefined || String(values.title) >= String(where.value)
+}
 
 const channel = (object: ObjectName, scope: string) =>
   channelTopic({
@@ -272,7 +300,7 @@ const withOne = (list: readonly string[], x: string) =>
   list.includes(x) ? list : [...list, x]
 
 /**
- * Еталон звуження (Р-B62-1), незалежний від `rightsFactsOf`: факти об'єкта
+ * Еталон звуження (П4-B §6.2, правило 4, «Зріз»), незалежний від `rightsFactsOf`: факти об'єкта
  * моделі — його рядки `read` (`any` і `own`), множина скоупів (вид один на
  * обидва об'єкти) і користувач. Звужено, коли вони різні.
  */
@@ -334,6 +362,45 @@ type Step =
   | { t: "epoch"; which: number }
   | { t: "close"; reason: CloseReason }
   | { t: "update"; k: number; lazy: boolean; base: number }
+  // Профіль запису (Р-ЖМ-1): `update` з `baseValues` і без; `same` — значення,
+  // рівне базі.
+  | {
+      t: "write"
+      k: number
+      lazy: boolean
+      base: number
+      based: boolean
+      same: boolean
+    }
+  // Сервер змінює поле ключа `run` у польоті. Інше поле (`own: false`) —
+  // відмова версії, клітинка та сама на новішій версії: шлях повтору (§7.1).
+  // Записуване поле (`own: true`) — сервер судить сам: CAS фейка дає
+  // `conflict` `fields`, з `beforeWrite` — відмову версії без повтору.
+  | { t: "ahead"; pick: number; own: boolean }
+  // Запис того самого поля ключа, чий виклик у черзі чи в польоті: клітинка
+  // наступника — значення попередника, а не `baseValues` (§7.1
+  // «успадкування»).
+  | { t: "follow"; pick: number }
+  // «Перезаписати» (§6.5): нове `update` тих самих полів ключа над відмовою
+  // в журналі, база — підтверджений рядок.
+  | { t: "overwrite"; pick: number }
+  // «Скасувати» відмови, за якою в черзі ключа чекає наступник: клітинки
+  // наступника, що не стартував, перераховуються без неї (§7.1).
+  | { t: "cancelAhead"; pick: number }
+  // `markDeletion` ключа (§7.1): за id і версією (база — як у `write`),
+  // через чергу ключа, обидві позначки.
+  | { t: "mark"; k: number; mark: boolean; base: number }
+  // Власний `create` (Р-ЖМ-5; `create` — чужа вставка на сервері): скоуп і
+  // заголовок по обидва боки фільтра вигляду `title >= "m"`.
+  | { t: "own"; scope: number; high: boolean }
+  // Спрямований крок (Р-ЖМ-5): непорожній завантажений `full` 5 (у
+  // худорлявих профілях — вікно 11), власний `create`, який його фільтр
+  // приймає, і відповідь `ok` на його `run` тим самим кроком: «першим»
+  // судиться серед інших рядків.
+  | { t: "ownFirst"; scope: number }
+  // Помилка викликача (§7.1): синхронний `TypeError`, журнал і транспорт
+  // без змін.
+  | { t: "typeError"; which: number }
   | { t: "run"; pick: number; how: RunHow; at: number }
   | { t: "act"; k: number; act: "retry" | "cancel" | "dismiss" }
   | {
@@ -355,7 +422,7 @@ type Step =
   // `object`: 0 — рядок `read` задач, 1 — організацій, 2 — членство в скоупі.
   | { t: "rights"; what: RightsHow; object: number; scope: number }
   | { t: "race"; group: number; settle: "now" | "later" }
-  // Кроки сигналів (B5b-3, задача 6). `ch`: 0 — канал скоупу рядка на
+  // Кроки сигналів приймача (П4-B §8.4). `ch`: 0 — канал скоупу рядка на
   // сервері, 1 — канал іншого скоупу; `ver`: 0 — версія сервера, 1 — старша
   // на одиницю (відлуння, переставлений сигнал), 2 — новіша (репліка
   // відстає); `change` — сервер спершу робить саму зміну.
@@ -663,7 +730,7 @@ const RACE_GROUPS: readonly (readonly number[])[] = [
 ]
 
 /**
- * Кроки знімка прав (бриф задачі 6 B5b-2) поверх звичайних: сума 52 проти 250,
+ * Кроки знімка прав поверх звичайних: сума 52 проти 250,
  * тож заміна знімка йде в кожному прогоні кілька разів. `race` — обов'язковий
  * крок архітекторки: читання пари стартує до відправки знімка, пари в
  * сховищі немає, знімок її забороняє, відповідь осідає після заміни — одразу
@@ -702,12 +769,12 @@ const RIGHTS_ENTRIES: fc.WeightedArbitrary<Step>[] = [
 const RIGHTS_STEP: fc.Arbitrary<Step> = fc.oneof(...RIGHTS_ENTRIES)
 
 /**
- * Кроки сигналів (B5b-3, задача 6) поверх кроків знімка прав: сума 60 проти
+ * Кроки сигналів поверх кроків знімка прав: сума 60 проти
  * 302, тож сигнали йдуть у кожному прогоні кілька разів, а приєднання,
  * розриви й відмови каналів — у більшості. Кроки прав і решта лишаються:
  * приймач судять ті самі інваріанти й бар'єри.
  */
-const SIGNAL_STEP: fc.Arbitrary<Step> = fc.oneof(
+const SIGNAL_ENTRIES: fc.WeightedArbitrary<Step>[] = [
   ...RIGHTS_ENTRIES,
   {
     weight: 32,
@@ -758,8 +825,144 @@ const SIGNAL_STEP: fc.Arbitrary<Step> = fc.oneof(
       final: fc.constantFrom(false, false, false, true),
     }),
   },
-  { weight: 2, arbitrary: fc.record({ t: one("refreshTokens") }) }
-)
+  { weight: 2, arbitrary: fc.record({ t: one("refreshTokens") }) },
+]
+const SIGNAL_STEP: fc.Arbitrary<Step> = fc.oneof(...SIGNAL_ENTRIES)
+
+/**
+ * Профіль запису (Р-ЖМ-1): кроки сигналів, прав і решта плюс запис — сума
+ * 270 проти 362, тож запис іде в кожному прогоні багато разів. `update` з
+ * `baseValues` (база — підтверджений рядок, сервер чи застаріла клітинка) і
+ * без, значення, рівне базі; запис поверх живого виклику того самого поля
+ * (`follow`); відповіді `run` у будь-якому порядку (`conflict` `fields` дає
+ * CAS фейка на `ok`), відмова версії поверх чужої правки (`ahead`); дії
+ * мутації над ключем з чергою, «Перезаписати» над відмовою (`overwrite`) і
+ * «Скасувати» відмови з наступником у черзі (`cancelAhead`); `markDeletion`
+ * (`mark`), власний `create` (`own`, спрямований `ownFirst`) і помилки
+ * викликача (`typeError`).
+ */
+const WRITE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
+  ...SIGNAL_ENTRIES,
+  {
+    weight: 50,
+    arbitrary: fc.record({
+      t: one("write"),
+      k,
+      lazy: fc.boolean(),
+      base: fc.nat(2),
+      based: fc.constantFrom(true, true, true, false),
+      same: fc.constantFrom(false, false, true),
+    }),
+  },
+  {
+    weight: 40,
+    arbitrary: fc.record({
+      t: one("ahead"),
+      pick: fc.nat(3),
+      own: fc.constantFrom(false, false, true),
+    }),
+  },
+  {
+    weight: 20,
+    arbitrary: fc.record({ t: one("follow"), pick: fc.nat(3) }),
+  },
+  {
+    weight: 10,
+    arbitrary: fc.record({ t: one("overwrite"), pick: fc.nat(3) }),
+  },
+  {
+    weight: 10,
+    arbitrary: fc.record({ t: one("cancelAhead"), pick: fc.nat(3) }),
+  },
+  {
+    weight: 12,
+    arbitrary: fc.record({
+      t: one("mark"),
+      k,
+      mark: fc.boolean(),
+      base: fc.nat(2),
+    }),
+  },
+  {
+    weight: 10,
+    arbitrary: fc.record({
+      t: one("own"),
+      scope: fc.nat(1),
+      high: fc.boolean(),
+    }),
+  },
+  {
+    weight: 4,
+    arbitrary: fc.record({ t: one("typeError"), which: fc.nat(6) }),
+  },
+  {
+    weight: 6,
+    arbitrary: fc.record({ t: one("ownFirst"), scope: fc.nat(1) }),
+  },
+  // Вкладка ховається й іде час: вікно спокою О4 бачить і профіль запису,
+  // де `run` у польоті майже завжди.
+  { weight: 6, arbitrary: fc.record({ t: one("suspend") }) },
+  {
+    weight: 6,
+    arbitrary: fc.record({
+      t: one("time"),
+      ms: fc.constantFrom(500, RELEASE_MS, 5_000),
+    }),
+  },
+  // Перечитування бази й повтору версії доходять відповіддю з рядком: без неї
+  // запис з `baseValues` осідає без `run`, і Ж2 нічого не судить.
+  {
+    weight: 30,
+    arbitrary: fc.record({
+      t: one("answer"),
+      pick: fc.nat(7),
+      how: fc.constant<How>("ok"),
+      at: fc.nat(6),
+    }),
+  },
+  ...(
+    [
+      ["ok", 24],
+      ["conflict", 8],
+      ["forbidden", 4],
+      ["unavailable", 8],
+    ] as const
+  ).map(([how, weight]) => ({
+    weight,
+    arbitrary: fc.record({
+      t: one("run"),
+      pick: fc.nat(3),
+      how: fc.constant<RunHow>(how),
+      at: fc.nat(1),
+    }),
+  })),
+  {
+    weight: 12,
+    arbitrary: fc.record({
+      t: one("act"),
+      k,
+      act: fc.constantFrom<"retry" | "cancel" | "dismiss">(
+        "retry",
+        "cancel",
+        "dismiss"
+      ),
+    }),
+  },
+  {
+    weight: 10,
+    arbitrary: fc.record({
+      t: one("onMutation"),
+      pick: fc.nat(3),
+      what: fc.constantFrom<"edit" | "purge" | "hide" | "remove">(
+        "edit",
+        "purge",
+        "hide",
+        "remove"
+      ),
+    }),
+  },
+]
+const WRITE_STEP: fc.Arbitrary<Step> = fc.oneof(...WRITE_ENTRIES)
 
 /** One read the model delivered: what it carried, by its arrival index. */
 interface Delivery {
@@ -786,47 +989,14 @@ const QUIET_STEPS: ReadonlySet<Step["t"]> = new Set([
   "resume",
 ])
 
-/** One attempt of a mutation as the model tracks it. */
-interface ModelAttempt {
-  id: string
-  readonly key: Key
-  /** The stored scope of the key at the start; `undefined` — no row. */
-  readonly scope: string | null | undefined
-  /** The length of the read log when the attempt started. */
-  readonly startedAt: number
-  /** The core sent its `run` (a closed runtime sends nothing). */
-  sent: boolean
-  /** Cancelled or dismissed by the model while unsettled. */
-  cancelled: boolean
-  /** Unsettled at `close` or started after it: never `ok: true`. */
-  mustFail: boolean
-  /** The key (or its pair) was purged after the start: no row in `settled`. */
-  purged: boolean
-  /** What the model's server answered: `ok` or the refusal code. */
-  answer?: "ok" | CommandError["code"]
-  /** The version the server wrote for an `ok` answer of a live attempt. */
-  runVersion?: number
-  result?: MutationResult
-}
-
-/** A mutation in the journal as the model tracks it. */
-interface ModelEntry {
-  readonly key: Key
-  /** The one field the mutation writes (`title` or `notes`). */
-  readonly field: string
-  attempt: ModelAttempt
-  /** A purge or `removed` erased its fields: no `retry`. */
-  erased: boolean
-  /** The number of checks before the entry was created. */
-  readonly created: number
-}
-
 /** A `run` the model's server holds. */
 interface HeldRun {
   readonly request: Parameters<ServerPort["run"]>[0]
   readonly resolve: (value: unknown) => void
   readonly reject: (error: unknown) => void
-  readonly attempt: ModelAttempt | undefined
+  /** Old profiles: the attempt that sent it; the write profile binds it later. */
+  attempt: ModelAttempt | undefined
+  readonly arrived?: ArrivedRun
 }
 
 /** The state of a mutation the refusal leaves (§7.3). */
@@ -929,7 +1099,7 @@ let o3Checks = 0
 /** Скільки разів О3 пропустив вигляд названим станом за прогони: реплей стану його вимагає. */
 const o3Skipped = new Map<O3State, number>()
 /**
- * Стани, які О3 тепер судить без винятків (рядки 20 і 22 закрито, Р-SK3-13):
+ * Стани, які О3 тепер судить без винятків (рядки 20 і 22 §5.14):
  * регресія доводить, що її прогін справді дійшов до свого стану й оцінив вигляд
  * у ньому, а не пропустив названим станом.
  */
@@ -974,6 +1144,12 @@ const seededRandom = () => {
   }
 }
 
+/** A run of the write profile: half of them over a fake with `beforeWrite`. */
+interface WriteRun {
+  /** The fake judges the version of tasks, not their fields (ADR-0096). */
+  readonly beforeWrite: boolean
+}
+
 async function runModel(
   steps: readonly Step[],
   preloaded: boolean,
@@ -984,7 +1160,9 @@ async function runModel(
   signals = false,
   intervalMs = REVALIDATE_MS,
   // О1–О4 судять; без них прогін перевіряє лише інваріанти ядра.
-  judge = true
+  judge = true,
+  // Профіль запису (Р-ЖМ-1); без нього прогін той самий, що й до нього.
+  write?: WriteRun
 ) {
   const held: { core?: CoreSession; reads?: ReadCollector } = {}
   runInterval = intervalMs
@@ -1000,6 +1178,7 @@ async function runModel(
       rights || signals,
       signals,
       judge,
+      write,
       (c, reads) => {
         held.core = c
         held.reads = reads
@@ -1031,14 +1210,14 @@ async function runModelOn(
   rights: boolean,
   signals: boolean,
   judge: boolean,
+  write: WriteRun | undefined,
   opened: (core: CoreSession, reads: ReadCollector) => void
 ) {
-  // Канал сигналів (B5b-3): приймач ядра тримає його лише зі знімком прав.
+  // Канал сигналів: приймач ядра тримає його лише зі знімком прав.
   const transport = createFakeSignalTransport()
   // Порт запису моделі: кожен `run` тримається, доки крок `run` не відповість
   // на нього (будь-який у будь-якому порядку); сервер пише лише тоді.
   const runs: HeldRun[] = []
-  let sending: ModelAttempt | undefined
   // Порушення, які модель бачить поза кроком: у слухачі чи в `settled`.
   const asyncViolations: string[] = []
   // Годинник ядра — свій: фальшиві таймери vitest його не рухають, тож крок
@@ -1072,7 +1251,7 @@ async function runModelOn(
   }
   // Пара → довжина журналу запитів на мить останнього застосування знімка,
   // що її забороняє: показаний рядок пари — лише з читання, що надійшло на
-  // сервер не раніше (Р4: бар'єр і надгробки знову відкритих пар).
+  // сервер не раніше (П4-B §6.2, правило 4: бар'єр і надгробки знову відкритих пар).
   const rightsBarrier = new Map<string, number>()
   const pairKey = (object: ObjectName, scope: string) =>
     `${object}\u0000${scope}`
@@ -1109,8 +1288,17 @@ async function runModelOn(
     })
   const { fake, core, log, inspect, reads } = setup({
     now: () => clock,
-    limits: LIMITS,
+    limits:
+      write === undefined
+        ? LIMITS
+        : { ...LIMITS, journalMax: WRITE_JOURNAL_MAX },
     mode: "manual",
+    // Сервер судить версію задач: хибна версія спроби мала б наслідок.
+    ...(write?.beforeWrite === true ? { beforeWrite: [TASK] } : {}),
+    // База з епохою з першої відповіді: без поточної епохи запис з
+    // `baseValues` осідає без `run` (§7.1, `epochProves`), і Ж2 нічого б не
+    // судив. Крок `epoch` і далі перемикає епохи, зокрема на `null`.
+    ...(write !== undefined ? { epoch: EA } : {}),
     ...(signals ? { signals: transport } : {}),
     ...(rights
       ? {
@@ -1140,8 +1328,30 @@ async function runModelOn(
       : {}),
     server: (f) => ({
       run(request) {
-        const attempt = sending
-        sending = undefined
+        // Профіль запису прив'язує `run` до виклику пізніше (Р-ЖМ-3): черга
+        // ключа, перечитування бази й повтор версійного шляху шлють його не
+        // під час виклику.
+        if (write !== undefined) {
+          runsArrived++
+          const arrived = writes.arrive(request)
+          // Відповідь чує ядро: лише тоді ключ може слати наступний `run` (Ж4).
+          return new Promise((resolve, reject) =>
+            runs.push({
+              request,
+              resolve: (value) => {
+                arrived.answered = true
+                resolve(value)
+              },
+              reject: (error) => {
+                arrived.answered = true
+                reject(error)
+              },
+              attempt: undefined,
+              arrived,
+            })
+          )
+        }
+        const attempt = writes.takeSending()
         // Кожен `run` — від `update` чи `retry` моделі: автоповтору немає.
         if (attempt === undefined)
           asyncViolations.push("a run nobody asked for")
@@ -1246,7 +1456,7 @@ async function runModelOn(
       .get(sub.targetId)
       ?.flights.filter((f) => f.kind === "page").length ?? 0
 
-  // ── Сигнали очима моделі (B5b-3) ──
+  // ── Сигнали очима моделі ──
   // Сигнали, що дійшли до приймача й ще не дали читання: ключ → пари
   // (скоупи каналів), об'єкт → пари з `invalidate` чи нерозібраним тілом.
   // Читання пачки — лише за таким сигналом або як дочитування мінімальної
@@ -1276,7 +1486,7 @@ async function runModelOn(
   // його один хвіст). Перечитування понад названі — не від сигналу: їх судять
   // перевірки планувальника.
   // Хвиля — окремо: межу відкинутих і приховану вкладку вона тримає, як
-  // планувальник, а паузу після збою й межу свіжості — ні (Р10).
+  // планувальник, а паузу після збою й межу свіжості — ні (П4-B §8.4 «Після приєднання», п. 4).
   const owedRereads = new Map<Subset, { batch: number; wave: number }>()
   // Перечитування на старті кроку й скільки з них уже зараховано сигналу.
   let rereadsAtStep = new Map<Subset, number>()
@@ -1519,6 +1729,10 @@ async function runModelOn(
   // `slot` — запис сховища: слот, що зник і з'явився знову між двома
   // перевірками, — вже інший слот, і його не порівнюємо з тим, що був.
   const wasRemoved = new Map<string, { divergent: boolean; slot: object }>()
+  // Ключі задач у сховищі на попередній перевірці: слот, що зник між
+  // перевірками, міг стати `removed` і піти (витіснення, звільнення) за один
+  // крок — перехід, що стирає чергу ключа, модель тоді не бачить.
+  let storedTasks = new Set<Key>()
   const maxVersion = new Map<string, number>()
   const storeVersion = new Map<string, number>()
   // Версії порівнюються в межах однієї епохи: до першого перемикання
@@ -1539,6 +1753,9 @@ async function runModelOn(
   const record = (read: FakeRead) => {
     const response = read.log.response
     if (response === undefined || read.query === undefined) return
+    // Відповідь частини об'єкта з позначкою stale-client ядро відмовляє
+    // (`isLive`), тож це не доставка, яку оракул вправі судити.
+    if (read.object !== undefined && staled.has(read.object)) return
     const index = fake.log.indexOf(read.log)
     const result = readResultFromWire(
       fake.index,
@@ -1674,8 +1891,24 @@ async function runModelOn(
       if (subs[v] === undefined || !isList(spec) || closed !== undefined)
         return undefined
       const s = internals.registry.find(spec)
+      const snapshot = handles[v]!.getSnapshot()
       return {
-        keys: handles[v]!.getSnapshot().rows.map((r) => r.key),
+        keys: snapshot.rows.map((r) => r.key),
+        needsRefresh: snapshot.needsRefresh,
+        // Профіль запису: показане поле сортування — база суду власного
+        // запису (§6.5); рядок без значень (`removed`, `hidden`) її не дає.
+        titles:
+          write === undefined
+            ? undefined
+            : new Map(
+                snapshot.rows.flatMap((r) =>
+                  r.state === "removed" ||
+                  r.hidden === true ||
+                  !Object.hasOwn(r.values, "title")
+                    ? []
+                    : [[r.key, r.values.title] as const]
+                )
+              ),
         // Номер завантаження в польоті й номер останнього, що почалось.
         flight:
           s !== undefined && loadFlying(s)
@@ -1800,8 +2033,24 @@ async function runModelOn(
       for (const scope of SCOPES)
         if (grantDenies(g, object, scope))
           rightsBarrier.set(pairKey(object, scope), at)
+    // Прохід заміни прибирає заборонені пари збережених рядків і ТЧ, як
+    // `purge` скоупу (`deniedPairs`): стирає черги ключів зі спробою цього
+    // скоупу чи невідомого і ключі, чиї рядки прибрано.
+    const taskScopes = [...capturedScopes]
+      .filter(([at]) => at.startsWith(`${TASK}\u0000`))
+      .map(([at, scope]) => [at.split("\u0000")[1] as Key, scope] as const)
+    const pairs = new Set<string | null>(taskScopes.map(([, scope]) => scope))
+    if (capturedLines !== undefined && capturedLines !== "unknown")
+      pairs.add(capturedLines)
+    for (const scope of pairs)
+      if (scope !== null && grantDenies(g, TASK, scope)) {
+        writes.eraseScope(scope)
+        writes.eraseKeys(
+          taskScopes.filter(([, at]) => at === scope).map(([k]) => k)
+        )
+      }
     // Звужений об'єкт: значення — лише з читання, що надійшло на сервер після
-    // заміни (Р-B62-2, Р-B62-3).
+    // заміни (П4-B §6.2, правило 4: прохід звуження й надгробок пари).
     // Бар'єр — мить початку проходу: перечитування, яке прохід сам запустив,
     // уже після звуження.
     if (!first && appliedGrant !== undefined)
@@ -1809,7 +2058,7 @@ async function runModelOn(
         if (narrowedBy(appliedGrant, g, object))
           narrowBarrier.set(object, passStart)
     // Перший знімок порівняти нема з чим: він звужує об'єкти читань, що
-    // осіли до нього іншим запитом, ніж частина `rights` (Р-B62-4).
+    // осіли до нього іншим запитом, ніж частина `rights` (П4-B §6.2, правило 4, «Один прохід для трьох входів»).
     if (first) {
       const rightsRequest = fake.rightsLog.at(-1)?.request
       for (const list of deliveries.values())
@@ -1936,7 +2185,7 @@ async function runModelOn(
     )
       fail(label, `${at}: version ${row.version} never delivered`)
     // Пара, яку забороняє застосований знімок: рядок — лише з дозволу після
-    // нього (Р4).
+    // нього (П4-B §6.2, правило 4).
     if (deniedRow(object, row.key, row.version))
       fail(label, `${at}: shown, ${deniedHow(object, row.key, row.version)}`)
     const server = fake.row(object, row.key, row.version)
@@ -2064,11 +2313,14 @@ async function runModelOn(
   }
 
   const check = (label: string, stepStart: number) => {
+    // Мікрозадачі кроку дійшли: модель чула кожне осідання, тож `run` кроку
+    // прив'язується до голови черги ключа (Р-ЖМ-3).
+    bindRuns()
     grantRetries()
     if (errors.length > 0)
       fail(label, `unexpected rejection ${String(errors[0])}`)
     if (rights && closed === undefined) {
-      // Знімок іншого користувача закриває ядро `session-changed` (Р7) — і
+      // Знімок іншого користувача закриває ядро `session-changed` (спека ядра §6) — і
       // лише він.
       if (sessionChanged !== expectSessionChange)
         fail(
@@ -2146,6 +2398,9 @@ async function runModelOn(
     if (sizes.pairBurials > 2)
       fail(label, `pair burials ${sizes.pairBurials} > 2 objects`)
 
+    const tasksNow = new Set(objectOf(TASK).rows.keys())
+    for (const k of storedTasks) if (!tasksNow.has(k)) writes.mayErase(k)
+    storedTasks = tasksNow
     for (const name of [TASK, ORG]) {
       const o = objectOf(name)
       for (const k of o.rows.keys()) {
@@ -2187,6 +2442,11 @@ async function runModelOn(
             const entry = name === TASK ? journal.get(k) : undefined
             if (entry !== undefined && entry.created < checks)
               entry.erased = true
+            if (name === TASK) writes.eraseKeys([k])
+          }
+          if (name === TASK) {
+            writes.mayErase(k)
+            writes.removedSlot(k)
           }
           wasRemoved.set(id(name, k), {
             divergent: e.removed.divergent,
@@ -2220,7 +2480,7 @@ async function runModelOn(
         }
         wasRemoved.delete(id(name, k))
         const values = visibleRow(e)
-        // Рядок забороненої пари прибирає прохід (`purge`), а не ховає (І6):
+        // Рядок забороненої пари прибирає прохід (`purge`), а не ховає (П4-B §6.2, правило 4):
         // схований рядок такої пари в сховищі — теж пропущений purge.
         if (
           values === undefined &&
@@ -2274,7 +2534,7 @@ async function runModelOn(
   }
 
   /**
-   * `hasNewRows` (Р4): відповідь читань, що стартували до знімка, ставить
+   * `hasNewRows` (П4-B §6.2, правило 4): відповідь читань, що стартували до знімка, ставить
    * ознаку лише рядком поза складом вигляду, якого знімок не забороняє, —
    * інакше ознака виказала б, що заборонений рядок існує. `reads` — читання,
    * на які модель щойно відповіла.
@@ -2432,10 +2692,65 @@ async function runModelOn(
   const restoredInStep = new Map<ObjectName, number>()
 
   // ── Запис ──
-  // Журнал моделі: мутація ключа, доки її не прибрав успіх, дія чи `close`.
-  const journal = new Map<Key, ModelEntry>()
-  const attempts: ModelAttempt[] = []
-  const attemptById = new Map<string, ModelAttempt>()
+  const writes = createWriteModel({
+    storedScope: (key) => objectOf(TASK).rows.get(key)?.scope,
+    logLength: () => fake.log.length,
+    closed: () => closed !== undefined,
+    serverRow: (key, at) => fake.row(TASK, key, at),
+    violation: (message) => asyncViolations.push(message),
+    write: write !== undefined,
+    index: fake.index,
+    now: () => clock,
+    journalMax: WRITE_JOURNAL_MAX,
+    rowsOf: (key) => rowsOf(key),
+    mutations: () => inspect.mutations(),
+    journalSize: () => inspect.serviceSizes().journal,
+    keyReads: (key, from) => {
+      const ref = objectOf(TASK).ref
+      return fake.log.slice(from).flatMap((entry) => {
+        const q = entry.query as
+          | {
+              object?: { kind: string; name: string }
+              id?: unknown
+              where?: { op?: unknown; value?: unknown }
+            }
+          | undefined
+        if (
+          q?.object?.kind !== ref.kind ||
+          q.object.name !== ref.name ||
+          "tabularSection" in q
+        )
+          return []
+        const value = q.where?.value
+        const byKey =
+          q.id === key ||
+          (q.where?.op === "in" &&
+            Array.isArray(value) &&
+            value.length === 1 &&
+            value[0] === key)
+        return byKey
+          ? [entry.response !== undefined || entry.error !== undefined]
+          : []
+      })
+    },
+    limiterFree: () => fake.inFlight < DEFAULT_CORE_LIMITS.readParallel,
+    removed: (key) => objectOf(TASK).rows.get(key)?.removed !== undefined,
+    staleClient: () => staled.has(TASK),
+  })
+  /** Binds the `run`s that arrived to the calls of the write profile. */
+  const bindRuns = () => {
+    if (write === undefined) return
+    writes.bind()
+    for (const held of runs)
+      if (held.attempt === undefined)
+        held.attempt = held.arrived?.bound?.attempt
+  }
+  const { journal, attempts, attemptById, begin, track } = writes
+  // Власні `create`, що осіли `ok` за крок (Р-ЖМ-5): склад їх судить
+  // перевірка стабільності цього кроку. `row` — рядок `settled`, якщо є.
+  const ownPlaced: { key: Key; row: ServerRow | undefined }[] = []
+  // `run`, що дійшли до порту запису: помилка викликача їх не шле.
+  let runsArrived = 0
   // Версії, які принесла відповідь `run` живої спроби: джерело показаного
   // рядка поряд із читаннями, але не зняття бар'єрів.
   const runDelivered = new Set<string>()
@@ -2445,75 +2760,6 @@ async function runModelOn(
   let checks = 0
   // Епоха primary, на який іде `run`.
   let primaryEpoch = EA
-
-  /** Starts tracking an attempt; `sending` links it to the `run` it sends. */
-  const begin = (key: Key) => {
-    const attempt: ModelAttempt = {
-      id: "",
-      key,
-      scope: objectOf(TASK).rows.get(key)?.scope,
-      startedAt: fake.log.length,
-      sent: false,
-      cancelled: false,
-      mustFail: closed !== undefined,
-      purged: false,
-    }
-    sending = attempt
-    return attempt
-  }
-
-  /** Records the mutation a call returned and watches its `settled`. */
-  const track = (
-    attempt: ModelAttempt,
-    mutation: { id: string; settled: Promise<MutationResult> }
-  ) => {
-    sending = undefined
-    attempt.id = mutation.id
-    attempts.push(attempt)
-    attemptById.set(mutation.id, attempt)
-    if (closed !== undefined && attempt.sent)
-      asyncViolations.push(`${mutation.id}: sent after close`)
-    void mutation.settled.then((result) => settled(attempt, result))
-  }
-
-  const settled = (attempt: ModelAttempt, result: MutationResult) => {
-    attempt.result = result
-    const at = `${attempt.key} ${attempt.id}`
-    if (result.ok && attempt.mustFail)
-      asyncViolations.push(`${at}: settled ok after close`)
-    // Скасована спроба нічого не пише й рядків не віддає.
-    if (
-      result.ok &&
-      attempt.cancelled &&
-      result.rows.some((r) => r !== undefined)
-    )
-      asyncViolations.push(`${at}: a cancelled attempt settled with a row`)
-    if (result.ok && attempt.purged && result.rows[0] !== undefined)
-      asyncViolations.push(
-        `${at}: settled with a row of a key purged in flight`
-      )
-    if (!attempt.mustFail && !attempt.cancelled) {
-      // Результат — той, що дав сервер моделі, без автоповтору й підміни.
-      const answer = result.ok ? "ok" : result.error.code
-      if (attempt.answer !== answer)
-        asyncViolations.push(
-          `${at}: settled ${answer}, the server answered ${String(attempt.answer)}`
-        )
-    }
-    if (result.ok && result.rows[0] !== undefined) {
-      const row = result.rows[0]
-      const server = fake.row(TASK, attempt.key, row.version)
-      for (const [field, value] of Object.entries(row.values)) {
-        if (!Object.is(server?.values[field], value))
-          asyncViolations.push(
-            `${at}: settled ${field} ≠ server at ${row.version}`
-          )
-      }
-    }
-    // Успіх прибирає мутацію з журналу; відмова лишає її (§6.5).
-    const entry = journal.get(attempt.key)
-    if (result.ok && entry?.attempt === attempt) journal.delete(attempt.key)
-  }
 
   /** The row views of a task key in the subscribed views. */
   const rowsOf = (k: Key) =>
@@ -2556,6 +2802,14 @@ async function runModelOn(
       for (const a of attempts)
         if (a.result === undefined && a.sent && !inspect.keyBusy(TASK, a.key))
           fail(label, `${a.key} ${a.id}: an attempt in flight, the key free`)
+    // Профіль запису тримає кілька мутацій ключа: розмір журналу, стани й дії
+    // судять Ж3–Ж4 модуля моделі запису, а не ця звірка однієї мутації на
+    // ключ.
+    if (write !== undefined) {
+      writes.judgeJournal((message) => fail(label, message))
+      checks++
+      return
+    }
     const unsettled = attempts.filter((a) => a.result === undefined).length
     const size = inspect.serviceSizes().journal
     if (size !== journal.size + unsettled)
@@ -2626,19 +2880,49 @@ async function runModelOn(
   const answerRun = (held: HeldRun, how: RunHow, at: number) => {
     const { attempt } = held
     const k = attempt?.key
+    // Відповідь сервера моделі на саме цей `run` (Ж1, другий `run`).
+    const heard = (answer: "ok" | CommandError["code"], reason?: string) => {
+      const bound = held.arrived?.bound
+      if (bound === undefined) return
+      bound.answer = answer
+      bound.reason = reason
+      // CAS фейка за полями відмовив: Ж2 судив стан, де база розійшлась.
+      if (answer === "command.conflict" && reason === "fields")
+        writeCounters.fieldsRefusals++
+    }
     const refuse = (error: CommandError) => {
       if (attempt !== undefined) attempt.answer = error.code
+      heard(error.code, error.reason)
       held.reject(new CommandFailure(error))
     }
-    if (k === undefined || !live(TASK, k)) {
+    // Власний `create` (Р-ЖМ-5) пише рядок, якого ще немає; скоуп — з його
+    // значень.
+    const made = held.arrived?.bound?.call
+    // База суду власного запису (задача 19): показане поле сортування в
+    // мить відповіді `run` виклику, до того, як вона ляже, — там ядро бере
+    // значення сховища перед записом (`prior`). Остання відповідь виклику
+    // належить спробі, що його підтверджує (повтор, другий `run` версії).
+    if (made !== undefined && made.action !== "create" && k !== undefined)
+      runTitles.set(made, titleBefore(lists(), k))
+    const creating = made?.action === "create"
+    if (k === undefined || (!creating && !live(TASK, k))) {
       refuse({ code: "command.forbidden" })
       return
     }
     // Сервер не пише рядка пари, якої права не дозволяють.
     if (
       rights &&
-      grantDenies(serverGrant, TASK, fake.row(TASK, k)!.values.org as string)
+      grantDenies(
+        serverGrant,
+        TASK,
+        (creating ? made.values.org : fake.row(TASK, k)!.values.org) as string
+      )
     ) {
+      refuse({ code: "command.forbidden" })
+      return
+    }
+    // Версії в нового рядка немає: відмову `create` дає сервер правами.
+    if (how === "conflict" && creating) {
       refuse({ code: "command.forbidden" })
       return
     }
@@ -2666,6 +2950,7 @@ async function runModelOn(
           return
         }
         attempt!.answer = "ok"
+        heard("ok")
         // `run` іде на primary, і його епоха не `null` (§7.2 п. 3): `null`
         // моделі — репліка читання чи база до першого перемикання.
         const raw = value as Record<string, unknown>
@@ -2683,10 +2968,132 @@ async function runModelOn(
       },
       (error: unknown) => {
         // Звірка версії сервера: `conflict` з поточною версією.
-        if (error instanceof CommandFailure) attempt!.answer = error.error.code
+        if (error instanceof CommandFailure) {
+          attempt!.answer = error.error.code
+          heard(error.error.code, error.error.reason)
+        }
         held.reject(error)
       }
     )
+  }
+
+  /**
+   * A call of the write profile (Р-ЖМ-1, Р-ЖМ-2): it is never skipped for a
+   * busy key — the mutation joins the key queue, and its `run` is bound to
+   * it later (Р-ЖМ-3).
+   */
+  const writeCall = (
+    k: Key,
+    values: Values,
+    baseValues: Values | undefined,
+    expectedVersion: number
+  ) =>
+    invoke(
+      { key: k, action: "update", values, baseValues, expectedVersion },
+      () =>
+        core.update(TASK, k, values, {
+          expectedVersion,
+          ...(baseValues === undefined ? {} : { baseValues }),
+        })
+    )
+
+  /** A call of the write API in the write profile: the model sees it before the core. */
+  const invoke = (
+    given: Parameters<typeof writes.call>[1],
+    run: () => Mutation
+  ) => {
+    const attempt = begin(given.key)
+    const made = writes.call(attempt, given)
+    const mutation = run()
+    track(attempt, mutation)
+    writes.started(made)
+    if (made.action === "create") watchCreate(made, mutation)
+    return made
+  }
+
+  /**
+   * Власний `create` (Р-ЖМ-5): осілий `ok` з рядком судить склад виглядів
+   * на перевірці стабільності того самого кроку — рядок один раз, першим,
+   * у кожному живому `full` і `window` задач, чий фільтр його приймає.
+   */
+  const watchCreate = (made: WriteCall, mutation: Mutation) => {
+    // Склад виглядів у мить осідання: слухач статусу чує кінець `commit`
+    // осідання, до будь-якої наступної події, тож «першим» судиться саме
+    // там, а не на перевірці кроку.
+    let atSettle: Map<number, readonly Key[]> | undefined
+    const source = statusSourceOf(mutation)
+    const stop = source?.subscribe(() => {
+      if (source!.status().state !== "settled" || atSettle !== undefined) return
+      stop?.()
+      atSettle = new Map(
+        SPECS.flatMap((spec, v) =>
+          subs[v] !== undefined && closed === undefined && isList(spec)
+            ? [[v, handles[v]!.getSnapshot().rows.map((r) => r.key)] as const]
+            : []
+        )
+      )
+    })
+    void mutation.settled.then((result) => {
+      stop?.()
+      if (!result.ok) return
+      const row = result.rows[0]
+      ownPlaced.push({ key: made.key, row })
+      if (atSettle === undefined)
+        asyncViolations.push(
+          `${made.key}: own create settled ok with no settle notification`
+        )
+      else placedFirst(made.key, row, atSettle)
+    })
+  }
+
+  /**
+   * A mutation action of the write profile (§6.5 «Стан мутації для хоста»)
+   * on the earliest call of the key whose status offers it — the head of the
+   * queue or a refusal behind it: a `retry` is a new attempt of its call and
+   * keeps its place in the key queue (§7.1).
+   */
+  const writeAct = (
+    k: Key,
+    act: "retry" | "cancel" | "dismiss",
+    label: string
+  ) => {
+    const made = writes
+      .callsOf(k)
+      .find(
+        (c) =>
+          writes.statusOf(c.attempts[c.attempts.length - 1]!)?.[act] !==
+          undefined
+      )
+    if (made !== undefined) actOn(made, act, label)
+    return made !== undefined
+  }
+
+  const actOn = (
+    made: WriteCall,
+    act: "retry" | "cancel" | "dismiss",
+    label: string
+  ) => {
+    const k = made.key
+    const status = writes.statusOf(made.attempts[made.attempts.length - 1]!)
+    const action = status?.[act]
+    if (action === undefined) return
+    if (act === "retry") {
+      if (staled.has(TASK)) return
+      const next = begin(k)
+      writes.retrying(made)
+      const mutation = status!.retry!()
+      if (mutation === undefined) fail(label, `${k}: retry offered, no attempt`)
+      writes.retried(made, next)
+      track(next, mutation!)
+      writes.started(made)
+      if (made.action === "create") watchCreate(made, mutation!)
+      return
+    }
+    // Модель фіксує перерахунок клітинок наступників до дії: її `commit`
+    // міг би стартувати їх.
+    if (act === "cancel") writes.cancel(made)
+    else writes.dismiss(made)
+    ;(action as () => void)()
   }
 
   /** Drops the model entry by a user action; an unsettled attempt is cancelled. */
@@ -2707,7 +3114,11 @@ async function runModelOn(
           // вичерпана, планувальник не читає): ваги генератора не зсуваються.
           { t: "exhaust" }
     if (step.t !== "onMutation") return step
-    const keys = [...journal.keys()]
+    // Ключі власних `create` — поза `KEYS`: кроки над ключем їх не беруть.
+    const keys =
+      write !== undefined
+        ? writes.liveKeys().filter((x) => KEYS.includes(x))
+        : [...journal.keys()]
     const at =
       keys.length === 0
         ? step.pick % KEYS.length
@@ -2776,7 +3187,7 @@ async function runModelOn(
           : undefined
       const mineSet = userLoads.get(id) ?? new Set<number>()
       // Заміна знімка прав посеред кроку відповіді перезапускає завантаження
-      // користувача в польоті (Р5а — перше завантаження, прохід — `purge`
+      // користувача в польоті (перший знімок — перше завантаження, прохід — `purge`
       // пари): його спроба осіла «після purge» (покоління підняли), і новий
       // політ почався за той самий крок — це те саме завантаження
       // користувача. Два завантаження за крок після польоту користувача — теж
@@ -2810,9 +3221,212 @@ async function runModelOn(
   if (preloaded) noteGens(true)
 
   /**
+   * Власний `create` (§7.1, інваріант 19; Р-ЖМ-5): підтверджений рядок
+   * `settled` у `commit` осідання стає один раз першим у складі кожного
+   * живого `full` чи `window` задач, чий фільтр його приймає, і в жоден
+   * інший; `settled` без рядка (епоха чи пара, поховані від старту) — ні в
+   * який. Судить склад у мить осідання; лічильник — лише вигляди, де поряд є
+   * інші рядки (лише там «першим» щось розрізняє).
+   */
+  const placedFirst = (
+    key: Key,
+    row: ServerRow | undefined,
+    atSettle: ReadonlyMap<number, readonly Key[]>
+  ) => {
+    for (const [v, keys] of atSettle) {
+      const spec = SPECS[v]!
+      const accepts =
+        (spec.kind === "full" || spec.kind === "window") &&
+        spec.object === TASK &&
+        row !== undefined &&
+        acceptsTitle(spec, row.values)
+      const count = keys.filter((k) => k === key).length
+      if (!accepts) {
+        if (count > 0)
+          asyncViolations.push(
+            `view ${v}: own create ${key} entered, not accepted`
+          )
+        continue
+      }
+      if (count !== 1 || keys[0] !== key)
+        asyncViolations.push(
+          `view ${v}: own create ${key} not once first in ${keys.join()}`
+        )
+      else if (keys.length > 1) writeCounters.placed++
+    }
+  }
+
+  /**
+   * Перевірка кроку: власне створення — дія користувача (§6.5), тож його
+   * рядок спереду складу виправданий; ключ двічі в складі — червоний.
+   * Повертає склад без таких рядків.
+   */
+  const placedExcused = (
+    label: string,
+    v: number,
+    was: readonly Key[],
+    now: readonly Key[],
+    placed: readonly { key: Key }[]
+  ) => {
+    if (new Set(now).size !== now.length)
+      fail(label, `view ${v}: a key twice in ${now.join()}`)
+    let rest = now
+    while (
+      rest.length > 0 &&
+      !was.includes(rest[0]!) &&
+      placed.some((p) => p.key === rest[0])
+    )
+      rest = rest.slice(1)
+    return rest
+  }
+
+  /**
+   * Суд власного запису (§6.5 «Суд власного запису», інваріант 19): ключ із
+   * підтвердженим рядком власного `update` чи `markDeletion` чекає мить, коли
+   * черга ключа спорожніла й на ньому немає нерозв'язаної відмови. `values` —
+   * останній підтверджений рядок (`undefined` — модель його не бачить);
+   * `title` — поле сортування в знімку перед першим підтвердженням черги
+   * (`undefined` — невідоме); `sure` — жодне стирання ключа (`purge`,
+   * `removed`) не могло скасувати суд після останнього підтвердження.
+   */
+  interface OwnJudge {
+    values: Values | undefined
+    title?: { readonly value: unknown }
+    sure: boolean
+  }
+  const ownJudges = new Map<Key, OwnJudge>()
+
+  /** The shown sort field of the key in the snapshot before the step. */
+  const titleBefore = (before: ReturnType<typeof lists>, key: Key) => {
+    for (const b of before) {
+      if (b?.titles?.has(key) === true) return { value: b.titles.get(key) }
+    }
+    return undefined
+  }
+
+  /**
+   * Показане поле сортування ключа в мить останньої відповіді `run` виклику
+   * (`undefined` — рядок не показано): база суду, якщо його підтвердження
+   * перше в прогоні черги (§6.5, `confirmed()` ядра).
+   */
+  const runTitles = new Map<
+    WriteCall,
+    { readonly value: unknown } | undefined
+  >()
+
+  /**
+   * Перевірка кроку: факти моделі запису за крок — підтвердження, стирання й
+   * стан черги ключа. Повертає ключі, чий суд настав (`due`) чи міг настати
+   * (`unsure` — модель не відрізняє перечитування підтвердження від іншого
+   * читання ключа); `due` знімає суд.
+   */
+  const ownJudged = () => {
+    const judged = new Map<Key, OwnJudge & { due: boolean }>()
+    if (write === undefined) return judged
+    const erased = writes.takeOwnErased()
+    for (const { key, values, call } of writes.takeOwnConfirms()) {
+      // Стирання того самого кроку могло лягти й до підтвердження, й після.
+      const sure = !erased.has(key)
+      const judge = ownJudges.get(key)
+      if (judge === undefined) {
+        // Перше підтвердження прогону черги фіксує базу, як `confirmed()`
+        // ядра (рішення архітекторки 09.12, задача 19): поле, показане в мить
+        // відповіді `run` саме цього виклику. Рядок, схований тоді, бази не
+        // дає — ядро поле сортування не судить (§6.5); підтвердження, рядка
+        // якого модель не бачить, — теж. До #691: між відповіддю `run` і
+        // підтвердженням читання за ключем може принести чужу зміну поля
+        // сортування без `needsRefresh` (позначка — лише з перечитуванням
+        // вигляду, відхилення від §6.5); модель цей шлях не судить.
+        const title =
+          sure && values !== undefined && call !== undefined
+            ? runTitles.get(call)
+            : undefined
+        ownJudges.set(key, { values, sure, ...(title && { title }) })
+        continue
+      }
+      judge.values = values
+      if (sure) judge.sure = true
+    }
+    for (const key of erased) {
+      const judge = ownJudges.get(key)
+      if (judge === undefined) continue
+      judge.sure = false
+      delete judge.title
+    }
+    for (const [key, judge] of ownJudges) {
+      const state = writes.ownJudgeState(key)
+      if (state === "held") continue
+      if (state === "due") ownJudges.delete(key)
+      judged.set(key, { ...judge, due: state === "due" })
+    }
+    return judged
+  }
+
+  /**
+   * Підтверджений рядок власного запису, якого фільтр живого `full` чи
+   * `window` задач не приймає, виходить зі складу в мить суду — дія
+   * користувача (§6.5); поки черга ключа не спорожніла чи відмова чекає
+   * користувача, він лишається. Прийнятий рядок зі зміненим полем
+   * сортування стоїть на місці, а вигляд отримує `needsRefresh`. Вимагає
+   * лише суд, певний за записами моделі; невідомий рядок нічого не виправдовує.
+   * Повертає склад до кроку без рядків, що вийшли виправдано.
+   */
+  const ownLeft = (
+    label: string,
+    v: number,
+    b: NonNullable<ReturnType<typeof lists>[number]>,
+    seen: NonNullable<ReturnType<typeof lists>[number]>,
+    judged: ReadonlyMap<Key, OwnJudge & { due: boolean }>
+  ) => {
+    const spec = SPECS[v]!
+    if (spec.kind !== "full" && spec.kind !== "window") return b
+    if (judged.size === 0 || spec.object !== TASK) return b
+    const gone = new Set<Key>()
+    for (const [key, judge] of judged) {
+      const values = judge.values
+      if (!b.keys.includes(key) || values === undefined) continue
+      if (!Object.hasOwn(values, "title")) continue
+      const strict = judge.due && judge.sure
+      const stays = seen.keys.includes(key)
+      const title = String(values.title)
+      if (!acceptsTitle(spec, values)) {
+        if (stays) {
+          if (strict)
+            fail(
+              label,
+              `view ${v}: the own write of ${key} confirmed «${title}» outside the filter, the row stayed`
+            )
+          continue
+        }
+        gone.add(key)
+        ownJudges.delete(key)
+        if (strict) writeCounters.ownLeft++
+        continue
+      }
+      const sorted = spec.orderBy?.some((o) => o.attribute === "title")
+      if (
+        strict &&
+        stays &&
+        sorted === true &&
+        judge.title !== undefined &&
+        !Object.is(judge.title.value, values.title) &&
+        !seen.needsRefresh
+      )
+        fail(
+          label,
+          `view ${v}: the own write of ${key} moved the sort field «${String(judge.title.value)}» → «${title}», no needsRefresh`
+        )
+    }
+    return gone.size === 0
+      ? b
+      : { ...b, keys: b.keys.filter((x) => !gone.has(x)) }
+  }
+
+  /**
    * Правило стабільності: жодна системна подія, крім `purge`, не змінює
    * складу й порядку видимого списку; завантаження користувача — дія
-   * користувача, його завершення й початок виправдані.
+   * користувача, його завершення й початок виправдані. Суд власного запису
+   * (`ownLeft`) — дія користувача.
    */
   const stability = (
     label: string,
@@ -2822,10 +3436,22 @@ async function runModelOn(
     rightsGone: ReadonlySet<string> = new Set()
   ) => {
     const after = lists()
-    before.forEach((b, v) => {
-      const a = after[v]
-      if (b === undefined || a === undefined) return
-      if (b.subset !== a.subset) return
+    const placed = ownPlaced.splice(0)
+    const judged = ownJudged()
+    before.forEach((was, v) => {
+      const seen = after[v]
+      if (was === undefined || seen === undefined) return
+      if (was.subset !== seen.subset) return
+      const b = ownLeft(label, v, was, seen, judged)
+      // Власне створення — дія користувача (§6.5): його рядок спереду
+      // виправданий, решту складу судить правило як завжди.
+      const a =
+        placed.length === 0
+          ? seen
+          : {
+              ...seen,
+              keys: placedExcused(label, v, b.keys, seen.keys, placed),
+            }
       if (b.firstLoadFailed) return
       const same =
         a.keys.length === b.keys.length &&
@@ -3390,6 +4016,12 @@ async function runModelOn(
         const at = entry.attempt.scope
         if (at === undefined || at === scope) entry.erased = true
       }
+      // Ядро стирає черги ключів зі спробою цього скоупу чи невідомого й
+      // ключі, чиї рядки прибрано з пари (`eraseScope`, `erase`).
+      writes.eraseScope(scope)
+      writes.eraseKeys(
+        [...stored].filter(([, at]) => at === scope).map(([k]) => k)
+      )
     }
     for (const k of purgedKeys.keys) markPurged(id(object, k))
     // Власник без шапки в сховищі, чиї рядки ТЧ прибрано, — прибраний;
@@ -3402,7 +4034,11 @@ async function runModelOn(
       markPurged(id(TASK, K1))
     // П12: ключ, якого після purge у сховищі немає, повертає лише
     // читання, що почалось після нього.
-    for (const k of object === TASK ? KEYS : ORG_KEYS) {
+    // Рядки власних `create` (поза `KEYS`) — ті, що були в сховищі до
+    // purge: їх прибирає прохід прав. `create` у польоті рядка ще не має —
+    // його відповідь судить «поховано з початку» ядра, не цей бар'єр.
+    const own = writes.ownKeys().filter((k) => held.includes(k))
+    for (const k of object === TASK ? [...KEYS, ...own] : ORG_KEYS) {
       if (objectOf(object).rows.get(k) === undefined)
         purgeBarrier.set(id(object, k), stepStart)
     }
@@ -3744,6 +4380,7 @@ async function runModelOn(
             if (a.result === undefined && a.key === target) a.purged = true
           const entry = journal.get(target)
           if (entry !== undefined) entry.erased = true
+          writes.eraseKeys([target])
         }
         purgedKeys = { object, keys: [target] }
         dropOwedKey(object, target)
@@ -3909,9 +4546,15 @@ async function runModelOn(
               ? (server?.version ?? 1)
               : Math.max(1, (stored?.version ?? 1) - 1)
         const values = s.lazy ? { notes: `w${n}` } : { title: `u${n}` }
+        if (write !== undefined) {
+          // Профіль запису: мутація стає в модельну чергу ключа (Р-ЖМ-2).
+          writeCall(k, values, undefined, base)
+          break
+        }
         // Ключ, який тримає спроба (у польоті чи з неосілим перечитуванням
         // підтвердження), бере нову мутацію в чергу ключа (§7.1): модель
-        // черги не веде — її тримають unit-тести журналу (Р-338-12).
+        // черги не веде — її тримають unit-тести журналу (Р-338-12). Старі
+        // профілі зберігають цей пропуск: без нього зсунулись би їхні сиди.
         if (closed === undefined && inspect.keyBusy(TASK, k)) break
         // «Перезаписати» замінює лише відмову тих самих полів (§6.5): відмова
         // іншого поля лишалась би поряд, а модель тримає одну мутацію на ключ.
@@ -3939,7 +4582,317 @@ async function runModelOn(
           })
         break
       }
+      case "write": {
+        if (write === undefined || staled.has(TASK)) break
+        const k = KEYS[s.k]!
+        const field = s.lazy ? "notes" : "title"
+        const stored = objectOf(TASK).rows.get(k)
+        const server = fake.row(TASK, k)
+        // База: підтверджений рядок сховища, сервер чи застаріла клітинка
+        // (давня версія сервера).
+        const version =
+          s.base === 0
+            ? (stored?.version ?? server?.version ?? 1)
+            : s.base === 1
+              ? (server?.version ?? 1)
+              : Math.max(1, (stored?.version ?? server?.version ?? 1) - 1)
+        const storedCell =
+          stored?.row !== undefined && Object.hasOwn(stored.row.values, field)
+            ? stored.row.values[field]
+            : server?.values[field]
+        const cell =
+          s.base === 0
+            ? storedCell
+            : s.base === 1
+              ? server?.values[field]
+              : (fake.row(TASK, k, version)?.values[field] ?? "stale")
+        const values = { [field]: s.same ? (cell ?? null) : `x${n}` }
+        writeCall(
+          k,
+          values,
+          s.based ? { [field]: cell ?? null } : undefined,
+          version
+        )
+        break
+      }
+      case "mark": {
+        if (write === undefined || staled.has(TASK)) break
+        const k = KEYS[s.k]!
+        const stored = objectOf(TASK).rows.get(k)
+        const server = fake.row(TASK, k)
+        // Версія: сховища, сервера чи застаріла (як у `write`).
+        const version =
+          s.base === 0
+            ? (stored?.version ?? server?.version ?? 1)
+            : s.base === 1
+              ? (server?.version ?? 1)
+              : Math.max(1, (stored?.version ?? server?.version ?? 1) - 1)
+        invoke(
+          {
+            key: k,
+            action: "markDeletion",
+            mark: s.mark,
+            values: {},
+            baseValues: undefined,
+            expectedVersion: version,
+          },
+          () => core.markDeletion(TASK, k, s.mark, { expectedVersion: version })
+        )
+        break
+      }
+      case "own": {
+        if (write === undefined || staled.has(TASK)) break
+        // Ліниве поле — завжди: фейк пише рядок `create` лише з даних
+        // значень, а сервер заповнив би відсутнє `DEFAULT` колонки (§7.1);
+        // відсутнє ліниве поле у відповіді картки ядро перечитувало б без
+        // кінця.
+        const values = {
+          org: SCOPES[s.scope]!,
+          title: `${s.high ? "p" : "c"}${n}`,
+          notes: `o${n}`,
+        }
+        invoke(
+          {
+            key: "",
+            action: "create",
+            values,
+            baseValues: undefined,
+            expectedVersion: 0,
+          },
+          () => core.create(TASK, values)
+        )
+        break
+      }
+      case "ownFirst": {
+        if (write === undefined || staled.has(TASK) || closed !== undefined)
+          break
+        const v = lean ? 11 : 5
+        if (subs[v] === undefined) {
+          subscribe(v, label)
+          userViews = new Set([v])
+        }
+        // Відповіді лише на читання цього кроку: завантаження вигляду.
+        for (let round = 0; round < 20; round++) {
+          await flush()
+          const own = fake.pending.filter(
+            (r) => fake.log.indexOf(r.log) >= stepStart
+          )
+          if (own.length === 0) break
+          for (const read of own) {
+            fake.take((r) => r === read).answer()
+            record(read)
+          }
+        }
+        if (handles[v]!.getSnapshot().rows.length === 0) break
+        // Заголовок `p…` приймає й фільтр `title >= "m"`.
+        const values = { org: SCOPES[s.scope]!, title: `p${n}`, notes: `o${n}` }
+        const made = invoke(
+          {
+            key: "",
+            action: "create",
+            values,
+            baseValues: undefined,
+            expectedVersion: 0,
+          },
+          () => core.create(TASK, values)
+        )
+        await flush()
+        bindRuns()
+        const at = runs.findIndex((h) => h.arrived?.bound?.call === made)
+        if (at < 0) break
+        const [held] = runs.splice(at, 1)
+        answerRun(held!, "ok", 1)
+        break
+      }
+      case "typeError": {
+        if (write === undefined) break
+        // Ключ і версія рядка в `values` `create` і `update`, реквізит поза
+        // грантом зміни (`org` — лише вставка), `creatorMember` не кореня й
+        // `baseValues`, що не покривають поля (§7.1): синхронний `TypeError`
+        // до журналу й транспорту.
+        const v = { expectedVersion: 1 }
+        // Метод, що кидає, — у тексті відмови: `TypeError` з іншого місця
+        // (не перевірка викликача) кроку не зараховується.
+        const method = s.which < 3 ? /^create: / : /^update: /
+        const calls: readonly (() => unknown)[] = [
+          () => core.create(TASK, { ref: key(90), org: S, title: "e" }),
+          () => core.create(TASK, { version: 1, org: S, title: "e" }),
+          () =>
+            core.create(TASK, { org: S, title: "e" }, { creatorMember: {} }),
+          () => core.update(TASK, K1, { ref: K1 }, v),
+          () => core.update(TASK, K1, { version: 2 }, v),
+          () => core.update(TASK, K1, { org: T }, v),
+          () => core.update(TASK, K1, { title: "e" }, { ...v, baseValues: {} }),
+        ]
+        const journalBefore = inspect.mutations().map((m) => m.id)
+        const sizeBefore = inspect.serviceSizes().journal
+        const runsBefore = runsArrived
+        const readsBefore = fake.log.length
+        const callsBefore = writes.callCount()
+        let thrown: unknown
+        try {
+          calls[s.which]!()
+        } catch (error) {
+          thrown = error
+        }
+        if (!(thrown instanceof TypeError) || !method.test(thrown.message))
+          fail(
+            label,
+            `caller error ${s.which}: ${String(thrown)}, no TypeError of the call`
+          )
+        await flush()
+        // Журнал моделі: виклику не записано, `run` і читання не пішли.
+        if (writes.callCount() !== callsBefore)
+          fail(label, `caller error ${s.which}: the model recorded a call`)
+        if (fake.log.length !== readsBefore)
+          fail(label, `caller error ${s.which}: a read went to the source`)
+        if (
+          JSON.stringify(inspect.mutations().map((m) => m.id)) !==
+            JSON.stringify(journalBefore) ||
+          inspect.serviceSizes().journal !== sizeBefore
+        )
+          fail(label, `caller error ${s.which}: the journal changed`)
+        if (runsArrived !== runsBefore)
+          fail(label, `caller error ${s.which}: a run went to the transport`)
+        writeCounters.typeErrors++
+        break
+      }
+      case "follow": {
+        if (write === undefined || staled.has(TASK)) break
+        const live = writes.liveCalls().filter((c) => c.action === "update")
+        if (live.length === 0) break
+        const prior = live[live.length - 1 - (s.pick % live.length)]!
+        const k = prior.key
+        const field = Object.keys(prior.values)[0]!
+        const stored = objectOf(TASK).rows.get(k)
+        const server = fake.row(TASK, k)
+        // База — підтверджене значення поля, а не значення попередника.
+        const cell =
+          stored?.row !== undefined && Object.hasOwn(stored.row.values, field)
+            ? stored.row.values[field]
+            : server?.values[field]
+        writeCall(
+          k,
+          { [field]: `f${n}` },
+          { [field]: cell ?? null },
+          stored?.version ?? server?.version ?? 1
+        )
+        break
+      }
+      case "overwrite": {
+        if (write === undefined || staled.has(TASK)) break
+        const refused = writes
+          .refusedCalls()
+          .filter((c) => c.action === "update")
+        if (refused.length === 0) break
+        const prior = refused[s.pick % refused.length]!
+        const k = prior.key
+        const field = Object.keys(prior.values)[0]!
+        // Нова база — підтверджений рядок знімка, без нього — сервер.
+        const shown = rowsOf(k).find(
+          (r) =>
+            r.state !== "removed" &&
+            r.hidden !== true &&
+            r.stale !== true &&
+            Object.hasOwn(r.values, field)
+        )
+        const server = fake.row(TASK, k)
+        const row =
+          shown !== undefined && shown.state !== "removed"
+            ? { values: shown.values, version: shown.version }
+            : server
+        writeCall(
+          k,
+          { [field]: `o${n}` },
+          { [field]: row?.values[field] ?? null },
+          row?.version ?? 1
+        )
+        break
+      }
+      case "cancelAhead": {
+        if (write === undefined) break
+        // Відмова з «Скасувати», за якою виклик того самого ключа чекає черги.
+        const heads = KEYS.flatMap((k) => {
+          const of = writes.callsOf(k)
+          const queued = of.some(
+            (c) =>
+              writes.statusOf(c.attempts[c.attempts.length - 1]!)?.state ===
+              "queued"
+          )
+          return queued
+            ? of.filter(
+                (c) =>
+                  writes.statusOf(c.attempts[c.attempts.length - 1]!)
+                    ?.cancel !== undefined
+              )
+            : []
+        })
+        if (heads.length > 0) {
+          actOn(heads[s.pick % heads.length]!, "cancel", label)
+          break
+        }
+        // Інакше крок сам ставить стан: виклик без `baseValues` з `run` у
+        // польоті, наступник того самого поля з базою — підтвердженим
+        // значенням; сервер відмовляє попереднику (`conflict` без повтору
+        // версійного шляху), і поки ключ тримає його перечитування
+        // підтвердження, користувач скасовує відмову.
+        bindRuns()
+        const plain = runs.filter(
+          (h) =>
+            h.arrived?.bound !== undefined &&
+            h.arrived.bound.call.action === "update" &&
+            h.arrived.bound.call.baseValues === undefined &&
+            h.arrived.bound.index === 1
+        )
+        if (plain.length === 0) break
+        const held = plain[s.pick % plain.length]!
+        const prior = held.arrived!.bound!.call
+        const k = prior.key
+        const field = Object.keys(prior.values)[0]!
+        const stored = objectOf(TASK).rows.get(k)
+        const server = fake.row(TASK, k)
+        const cell =
+          stored?.row !== undefined && Object.hasOwn(stored.row.values, field)
+            ? stored.row.values[field]
+            : server?.values[field]
+        writeCall(
+          k,
+          { [field]: `c${n}` },
+          { [field]: cell ?? null },
+          stored?.version ?? server?.version ?? 1
+        )
+        runs.splice(runs.indexOf(held), 1)
+        answerRun(held, "conflict", 1)
+        await flush()
+        actOn(prior, "cancel", label)
+        break
+      }
+      case "ahead": {
+        if (write === undefined) break
+        bindRuns()
+        // `run` виклику з `baseValues`: лише він має шлях повтору версії.
+        const based = runs.filter(
+          (h) => h.arrived?.bound?.call.baseValues !== undefined
+        )
+        if (based.length === 0) break
+        const at = runs.indexOf(based[s.pick % based.length]!)
+        const made = runs[at]!.arrived!.bound!.call
+        if (!live(TASK, made.key)) break
+        const title = Object.hasOwn(made.values, "title")
+        fake.edit(
+          TASK,
+          made.key,
+          title !== s.own ? { notes: `a${n}` } : { title: `a${n}` }
+        )
+        // Сервер з `beforeWrite` сам відмовляє за версією; без нього ту саму
+        // відмову дає модель, як крок `run` з `conflict`. Записуване поле
+        // судить сам сервер.
+        const [held] = runs.splice(at, 1)
+        answerRun(held!, write.beforeWrite || s.own ? "ok" : "conflict", 1)
+        break
+      }
       case "run": {
+        bindRuns()
         if (runs.length === 0) break
         // Як і з читаннями: з кінця черги, тож давні `run` доходять пізно.
         const [held] = runs.splice(runs.length - 1 - (s.pick % runs.length), 1)
@@ -3972,6 +4925,11 @@ async function runModelOn(
           }
         }
         fake.setVisibleScopes(visibility)
+        if (write !== undefined) {
+          if (s.cancel && rowsOf(k)[0]?.state === "removed")
+            writeAct(k, "cancel", label)
+          break
+        }
         const entry = journal.get(k)
         const shown = rowsOf(k)[0]
         if (
@@ -3988,6 +4946,13 @@ async function runModelOn(
       }
       case "act": {
         const k = KEYS[s.k]!
+        if (write !== undefined) {
+          // Без дії на ключі з `KEYS` — дія над відмовою власного `create`
+          // (його ключ поза `KEYS`).
+          if (!writeAct(k, s.act, label))
+            writes.ownKeys().some((x) => writeAct(x, s.act, label))
+          break
+        }
         const entry = journal.get(k)
         const shown = rowsOf(k)[0]?.mutation
         if (entry === undefined || shown?.id !== entry.attempt.id) break
@@ -4003,7 +4968,7 @@ async function runModelOn(
           const attempt = begin(k)
           const next = shown.retry()
           if (next === undefined) {
-            sending = undefined
+            writes.unsend()
             fail(label, `${k}: retry offered, no attempt`)
           }
           if (!attempt.sent) fail(label, `${k}: retry sent no run`)
@@ -4676,14 +5641,14 @@ async function runModelOn(
           was.failedAt !== undefined &&
           clock < was.failedAt + pauseAfter(was.failures) &&
           !readsObject(sub, dueNow) &&
-          // Хвиля приєднання перечитує вигляд явно (Р10), як `revalidate`.
+          // Хвиля приєднання перечитує вигляд явно (П4-B §8.4 «Після приєднання», п. 4), як `revalidate`.
           !bySignal(sub, true)
         )
           fail(label, "a view was read inside its failure pause")
       }
     }
     // Хвиля приєднання й пачка сигналів перечитують за подією каналу, а не
-    // за межею свіжості: `resume()` бере хвилю разом зі звіркою (Р10).
+    // за межею свіжості: `resume()` бере хвилю разом зі звіркою (П4-B §8.4, п. 4).
     for (const [sub, rereads] of youngViews) {
       if (bySignal(sub, true)) continue
       if (tracker.rereads(sub.targetId) !== rereads)
@@ -4742,48 +5707,79 @@ async function runModelOn(
     stability("release rights", before, false, rightsPurgeable)
   }
 
-  // Відповіді на `run`, що лишились у польоті: сервер приймає кожен.
-  for (let i = 0; runs.length > 0; i++) {
-    if (i > 100) fail("drain runs", "runs never end")
-    const stepStart = fake.log.length
-    logAt = log.length
-    restoredInStep.clear()
-    rightsPurgeable = new Set()
-    rightsPassInStep = false
-    const before = lists()
-    answerRun(runs.shift()!, "ok", 1)
-    await flush()
-    check(`drain run ${i}`, stepStart)
-    noteGens(false)
-    stability(`drain run ${i}`, before, false, rightsPurgeable)
-  }
+  // Профіль запису: перечитування, яке дочекалось відповіді, стартує
+  // наступника черги ключа — його `run` знову чекає відповіді. Старі профілі
+  // проходять один раунд.
+  let waits = 0
+  for (let round = 0; ; round++) {
+    // Відповіді на `run`, що лишились у польоті: сервер приймає кожен.
+    for (let i = 0; runs.length > 0; i++) {
+      if (i > 100) fail("drain runs", "runs never end")
+      const stepStart = fake.log.length
+      logAt = log.length
+      restoredInStep.clear()
+      rightsPurgeable = new Set()
+      rightsPassInStep = false
+      const before = lists()
+      bindRuns()
+      answerRun(runs.shift()!, "ok", 1)
+      await flush()
+      check(`drain run ${i}`, stepStart)
+      noteGens(false)
+      stability(`drain run ${i}`, before, false, rightsPurgeable)
+    }
 
-  // Пізні відповіді на все, що лишилось у польоті: повільні читання й
-  // кожне друге з решти — застарілою реплікою (стан на мить запиту) після
-  // всіх звільнень і витіснень прогону, інші — станом зараз.
-  preloadedSection = false
-  for (let i = 0; late.length > 0 || fake.pending.length > 0; i++) {
-    if (i > 500) fail("drain", "reads never end")
-    const stepStart = fake.log.length
-    logAt = log.length
-    restoredInStep.clear()
-    rightsPurgeable = new Set()
-    rightsPassInStep = false
-    const before = lists()
-    const slow = late.shift()
-    const read = slow ?? fake.take()
-    noteFault(read.object)
-    read.answer(slow !== undefined || i % 2 === 0 ? read.issuedAt : fake.clock)
-    record(read)
-    await flush()
-    check(`drain ${i}`, stepStart)
-    noteGens(false)
-    stability(`drain ${i}`, before, false, rightsPurgeable)
+    // Пізні відповіді на все, що лишилось у польоті: повільні читання й
+    // кожне друге з решти — застарілою реплікою (стан на мить запиту) після
+    // всіх звільнень і витіснень прогону, інші — станом зараз.
+    preloadedSection = false
+    for (let i = 0; late.length > 0 || fake.pending.length > 0; i++) {
+      if (i > 500) fail("drain", "reads never end")
+      const stepStart = fake.log.length
+      logAt = log.length
+      restoredInStep.clear()
+      rightsPurgeable = new Set()
+      rightsPassInStep = false
+      const before = lists()
+      const slow = late.shift()
+      const read = slow ?? fake.take()
+      noteFault(read.object)
+      read.answer(
+        slow !== undefined || i % 2 === 0 ? read.issuedAt : fake.clock
+      )
+      record(read)
+      await flush()
+      check(`drain ${i}`, stepStart)
+      noteGens(false)
+      stability(`drain ${i}`, before, false, rightsPurgeable)
+    }
+    if (write === undefined) break
+    if (runs.length === 0) {
+      // Ж4 «поступ»: мутація, що ще чекає черги ключа, стартує не пізніше
+      // межі перечитування підтвердження попередника — модель дає їй цей час
+      // (Ж4 судить його на перевірці).
+      if (closed !== undefined || !writes.queuedLeft() || waits >= 3) break
+      waits++
+      const stepStart = fake.log.length
+      logAt = log.length
+      restoredInStep.clear()
+      rightsPurgeable = new Set()
+      rightsPassInStep = false
+      const before = lists()
+      advance(REREAD_TIMEOUT_MS)
+      await flush()
+      check(`drain wait ${waits}`, stepStart)
+      noteGens(false)
+      stability(`drain wait ${waits}`, before, false, rightsPurgeable)
+    }
+    if (round > 50) fail("drain", "the key queues never end")
   }
+  // Ж3: після зливу жоден виклик не лишився в черзі чи в польоті.
+  if (write !== undefined) writes.judgeEnd((message) => fail("drain", message))
 
   // Спокій: усе осіло, тож жоден ключ не тримає спроба чи її перечитування.
   if (closed === undefined)
-    for (const k of KEYS)
+    for (const k of [...KEYS, ...writes.ownKeys()])
       if (inspect.keyBusy(TASK, k))
         fail("drain", `${k}: the key is busy with nothing in flight`)
 
@@ -4791,7 +5787,7 @@ async function runModelOn(
   if (closed === undefined) await converge()
 
   /**
-   * О3 (спека §5.13, план SK-0 Р-SK0-9): вкладка видима, без `refresh()` і
+   * О3 (спека §5.13): вкладка видима, без `refresh()` і
    * `revalidate`, іде час моделі; кожен видимий вигляд, чия межа минула, мусить
    * показувати правду сервера. Межу кожної зміни рахує оракул за причиною.
    */
@@ -5120,10 +6116,12 @@ async function runModelOn(
           entry.keyName,
           filterCollator()
         )
-        const expected = KEYS.flatMap((k) => {
-          const row = fake.row(TASK, k)
-          return row === undefined ? [] : [row.values]
-        })
+        // Рядки власних `create` (поза `KEYS`) сервер теж має.
+        const expected = [...KEYS, ...writes.ownKeys()]
+          .flatMap((k) => {
+            const row = fake.row(TASK, k)
+            return row === undefined ? [] : [row.values]
+          })
           .sort(compare)
           .slice(0, LIMITS.windowPage)
           .map((values) => values.ref as Key)
@@ -5144,14 +6142,9 @@ async function runModelOn(
         // Склад `full` — рядки сервера, що проходять фільтр (рядок, що
         // зник із сервера, склад уже прибрав перезавантаження).
         const shown = snap.rows.map((r) => r.key)
-        const expected = KEYS.filter((k) => {
+        const expected = [...KEYS, ...writes.ownKeys()].filter((k) => {
           const row = fake.row(TASK, k)
-          return (
-            row !== undefined &&
-            (spec.where === undefined ||
-              String(row.values.title) >=
-                String((spec.where as { value: unknown }).value))
-          )
+          return row !== undefined && acceptsTitle(spec, row.values)
         })
         if ([...shown].sort().join() !== [...expected].sort().join())
           fail(where, `composition ${shown.join()} ≠ server ${expected.join()}`)
@@ -5237,6 +6230,14 @@ function runsFromEnv(
   return n
 }
 const RUNS = runsFromEnv("CORE_MODEL_RUNS", process.env.CORE_MODEL_RUNS, 150)
+// Профіль запису — менше прогонів за замовчуванням (умова архітекторки
+// 06.12: нові властивості не подовжують файлу); `CORE_MODEL_RUNS` задає
+// повний прогін і для нього.
+const WRITE_RUNS = runsFromEnv(
+  "CORE_MODEL_RUNS",
+  process.env.CORE_MODEL_RUNS,
+  60
+)
 // Самотест зупиняється на першому червоному прогоні, тож число — лише стеля:
 // найдальший контрприклад закріплених сидів — прогін 1573 (дефект
 // `rights-pass-by-diff`), стеля — з удвічі запасом. Не вистачить прогонів —
@@ -5279,6 +6280,33 @@ const property = (
       )
   )
 
+/**
+ * Профіль запису (Р-ЖМ-1): кроки сигналів, прав і запису разом, з правами й
+ * приймачем; половина прогонів — над фейком з `beforeWrite` задач.
+ */
+const writeProperty = (judge: boolean) =>
+  fc.asyncProperty(
+    fc.array(WRITE_STEP, { minLength: 10, maxLength: 80, size: "max" }),
+    fc.boolean(),
+    fc.constantFrom<Profile>("full", "scroll", "burial"),
+    fc.boolean(),
+    (steps, preloaded, profile, beforeWrite) =>
+      modelRun(
+        runModel(
+          steps,
+          preloaded,
+          profile,
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          judge,
+          { beforeWrite }
+        )
+      )
+  )
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
 })
@@ -5297,17 +6325,17 @@ const BUDGET_MS = 300_000
 const RIGHTS_BUDGET_MS = 600_000
 
 /*
- * Режими властивостей (рішення архітекторки 25.11). Лише інваріанти ядра, що були
- * на `main` до SK-0, шукають контрприклади на НОВИХ сидах у кожному прогоні.
+ * Режими властивостей (рішення архітекторки 25.11). Лише інваріанти ядра, крім
+ * О1–О4, шукають контрприклади на НОВИХ сидах у кожному прогоні.
  * О1, О2, О3 і О4 у шлюзі судять ЗАКРІПЛЕНІ сиди з тим самим числом прогонів і
- * детермінованим джитером ядра: вони з'явилися в SK-0, тож на новому сиді
+ * детермінованим джитером ядра: на новому сиді вони
  * знаходять прогалини `main`, а не регресії; новий сид пошуку — не виняток, а
- * рядок списку для планів SK-3 і SK-4. Пошук О1–О4 на нових сидах — окрема
+ * рядок списку відкладених блоків SK-4 і SK-5. Пошук О1–О4 на нових сидах — окрема
  * команда (не в CI): `CORE_MODEL_SEED=random`; тоді й випадкові властивості
  * судять О1–О4. `CORE_MODEL_RUNS` діє в обох режимах.
  */
 // Закріплено рішенням архітекторки 25.11: зелені на повному числі прогонів.
-const PINNED_SEEDS = { plain: 1, rights: 1, signals: 1 } as const
+const PINNED_SEEDS = { plain: 1, rights: 1, signals: 1, write: 1 } as const
 const searchOracles = process.env.CORE_MODEL_SEED === "random"
 const judgedRun = (profile: keyof typeof PINNED_SEEDS) =>
   searchOracles ? {} : { seed: PINNED_SEEDS[profile] }
@@ -5357,7 +6385,7 @@ describe("core model", () => {
     BUDGET_MS
   )
 
-  // Каталог зі знімком прав (B5b-2): ті самі кроки й кроки знімка — втрата
+  // Каталог зі знімком прав: ті самі кроки й кроки знімка — втрата
   // пари, звуження, без змін, збій, утримана відповідь, читання до знімка,
   // інший користувач. Без прав прогін вище лишається тим самим (насіння
   // самотесту й регресій не зсуваються).
@@ -5402,7 +6430,7 @@ describe("core model", () => {
     RIGHTS_BUDGET_MS
   )
 
-  // Приймач сигналів (B5b-3): ті самі кроки й кроки знімка прав плюс сигнали
+  // Приймач сигналів: ті самі кроки й кроки знімка прав плюс сигнали
   // каналу змін у будь-якому порядку з дублями, приєднання з `recovered` і
   // без, розриви, відмови каналу й з'єднання. Прогони без сигналів не
   // змінюються (їхні насіння самотесту й регресій не зсуваються).
@@ -5443,6 +6471,102 @@ describe("core model", () => {
       expect(idleChecks, "no step in an idle window (signals)").toBeGreaterThan(
         0
       )
+    },
+    RIGHTS_BUDGET_MS
+  )
+
+  // Профіль запису (план М5a Б, Р-ЖМ-1): запис із чергою ключа поверх
+  // кроків сигналів і прав; Ж1–Ж2 судить модуль моделі запису. Старі
+  // прогони не змінюються (їхні сиди не зсуваються).
+  it(
+    "holds the write invariants over random interleavings",
+    async () => {
+      tickReads = 0
+      resetWriteCounters()
+      await fc.assert(writeProperty(searchOracles), {
+        numRuns: WRITE_RUNS,
+        ...interruptWithin(RIGHTS_BUDGET_MS),
+      })
+      expect(tickReads, "no tick with a read").toBeGreaterThan(0)
+      // Повтор версійного шляху рідкий (запис з базою, відмова версії й
+      // перечитування з рядком): його лічильник судить закріплений сид, тут
+      // він на новому сиді міг би бути нулем без дефекту.
+      expect(
+        writeCounters.equalToBase,
+        "no field equal to its base sent (random)"
+      ).toBeGreaterThan(0)
+    },
+    RIGHTS_BUDGET_MS
+  )
+
+  it(
+    "judges O1–O4 and the write oracles over the pinned seed (write)",
+    async () => {
+      o2Checks = 0
+      o3Checks = 0
+      idleChecks = 0
+      resetWriteCounters()
+      pinnedRandom = !searchOracles
+      try {
+        await fc.assert(writeProperty(true), {
+          numRuns: WRITE_RUNS,
+          ...judgedRun("write"),
+          ...interruptWithin(RIGHTS_BUDGET_MS),
+        })
+      } finally {
+        pinnedRandom = false
+      }
+      assertEvaluated(o2Checks, "the write property")
+      assertO3Evaluated(o3Checks, "the write property")
+      expect(idleChecks, "no step in an idle window (write)").toBeGreaterThan(0)
+      // Ж1–Ж2 судили свої стани: поле, рівне базі, і повтор версійного шляху.
+      expect(
+        writeCounters.equalToBase,
+        "no field equal to its base sent (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.secondRuns,
+        "no second run of the version path (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.inherited,
+        "no cell inherited from a predecessor judged (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.fieldsRefusals,
+        "no conflict fields from the fake's CAS (pinned)"
+      ).toBeGreaterThan(0)
+      // Ж3 бачив кожен стан виклику, Ж4 — межу журналу, а нове правило
+      // судило локальну відмову над підтвердженим рядком.
+      expect(unseenJournalStates(), "Ж3 states never seen (pinned)").toEqual([])
+      expect(
+        writeCounters.journalFull,
+        "no data.journal-full (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.localJudged,
+        "no local refusal judged against a confirmed row (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.freeReplace,
+        "no refusal replaced on a key the model knows free (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.removedErasures,
+        "no queue erased by a repeated «no row» judged (pinned)"
+      ).toBeGreaterThan(0)
+      // Кожна дія запису осіла `ok`; рядок власного `create` судився в
+      // складі вигляду; помилка викликача кинула синхронно (Р-ЖМ-5, §7.1).
+      for (const [action, count] of Object.entries(writeCounters.settledOk))
+        expect(count, `${action} never settled ok (pinned)`).toBeGreaterThan(0)
+      expect(
+        writeCounters.placed,
+        "no own create judged first among other rows (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.typeErrors,
+        "no caller error thrown (pinned)"
+      ).toBeGreaterThan(0)
     },
     RIGHTS_BUDGET_MS
   )
@@ -5499,6 +6623,339 @@ describe("the time budget of a property", () => {
 // Фіксовані прогони знайдених контрприкладів: насіння й шлях fast-check
 // відтворюють той самий прогін на будь-якій машині.
 describe("core model regressions", () => {
+  // Ж4, знайдено пошуком задачі 15 (сид 1, прогін 617): позначка
+  // stale-client лягла, поки перечитування підтвердження відмови чекало
+  // обмежувача читань. Ядро більше не шле читань застарілого об'єкта (§10):
+  // перечитування осідає локальною відмовою без запиту, і наступник черги
+  // стартує. Модель вважала перечитування певним (`pending`), бо фейк
+  // жодного читання ключа не бачив.
+  it("a confirming re-read of a stale-client object does not hold the key queue by the model", async () => {
+    const steps: Step[] = [
+      { t: "rights", what: "lose", object: 0, scope: 0 },
+      { t: "update", k: 0, lazy: false, base: 0 },
+      { t: "cancelAhead", pick: 0 },
+      { t: "write", k: 2, lazy: false, base: 0, based: false, same: false },
+      { t: "sub", v: 6 },
+      { t: "onMutation", pick: 0, what: "purge" },
+      { t: "answer", pick: 2, how: "missing", at: 1 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "cancelAhead", pick: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "stale", org: false },
+    ]
+    await modelRun(
+      runModel(steps, true, "full", [], true, true, true, REVALIDATE_MS, true, {
+        beforeWrite: false,
+      })
+    )
+  })
+
+  // Задача 15 плану, спрямований прогін (§6.5 «Суд власного запису»):
+  // відмова `unknown` ключа чекає користувача, поки наступники черги
+  // осідають `ok` із заголовком, якого фільтр вигляду 6 не приймає. Рядок
+  // лишається у вигляді, доки відмову не розв'язано (`dismiss`), і виходить
+  // у мить розв'язання; у вигляді 5 він стоїть на місці з `needsRefresh`
+  // (поле сортування змінилось відносно значення до першого запису черги).
+  it("the own write rejected by the filter stays while a refusal of its key awaits the user, leaves on dismiss", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 6 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "update", k: 0, lazy: true, base: 0 },
+      { t: "run", pick: 0, how: "unavailable", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "write", k: 0, lazy: false, base: 0, based: false, same: false },
+      { t: "follow", pick: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "act", k: 0, act: "dismiss" },
+    ]
+    resetWriteCounters()
+    await modelRun(
+      runModel(
+        steps,
+        true,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        { beforeWrite: false }
+      )
+    )
+    expect(writeCounters.ownLeft, "no own row left by the filter").toBe(1)
+  })
+
+  // Задача 15 плану (§6.5 «Суд власного запису», інваріант 19): сиди
+  // 607855367 і 1865787599 випадкової властивості запису. Наступник черги
+  // ключа (`follow`, `cancelAhead` над відмовою, яку скасовано) пише
+  // заголовок, якого фільтр вигляду 6 не приймає; по спорожнінні черги
+  // рядок виходить зі складу — дія користувача, а не порушення стабільності.
+  it.each([
+    {
+      seed: 607855367,
+      steps: [
+        { t: "slow", v: 6 },
+        {
+          t: "signal",
+          org: false,
+          k: 0,
+          op: "update",
+          ch: 0,
+          ver: 0,
+          change: false,
+        },
+        { t: "unsub", v: 0, release: false },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "run", pick: 0, how: "unavailable", at: 0 },
+        { t: "churn", v: 0, scroll: false },
+        { t: "markStale", k: 0, plus: 0 },
+        { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+        { t: "follow", pick: 0 },
+        { t: "own", scope: 0, high: false },
+        { t: "access", which: 0 },
+      ],
+      preloaded: false,
+    },
+    {
+      seed: 1865787599,
+      steps: [
+        { t: "join", ch: 0, recovered: false },
+        { t: "page", w: 0, dir: "after" },
+        { t: "sub", v: 6 },
+        { t: "run", pick: 0, how: "ok", at: 0 },
+        { t: "act", k: 0, act: "retry" },
+        { t: "update", k: 3, lazy: false, base: 0 },
+        { t: "answer", pick: 0, how: "missing", at: 0 },
+        { t: "cancelAhead", pick: 0 },
+        { t: "purgeKey", org: false, k: 0 },
+        { t: "update", k: 0, lazy: false, base: 0 },
+      ],
+      preloaded: true,
+    },
+  ] satisfies { seed: number; steps: Step[]; preloaded: boolean }[])(
+    "the own write rejected by the filter leaves view 6 once its key queue is empty (seed $seed)",
+    async ({ steps, preloaded }) => {
+      resetWriteCounters()
+      await modelRun(
+        runModel(
+          steps,
+          preloaded,
+          "full",
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          false,
+          { beforeWrite: false }
+        )
+      )
+      expect(writeCounters.ownLeft, "no own row left by the filter").toBe(1)
+    }
+  )
+  // Задача 14, раунд 2: перша правка ліниве поле підтверджує
+  // перечитуванням, перед яким прийшов чужий запис; друга, з клітинкою від
+  // першої, звіряє її з рядком перечитування й шле його версію, а не
+  // успадковану. Її `ok` не доводить проміжку від версії викликача, тож
+  // позначка позаду шле версію викликача, і модель не чекає успадкованої.
+  it("a predecessor that sent the version of its checked row, not the inherited one, gives no chain base", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 2 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "update", k: 0, lazy: true, base: 0 },
+      { t: "update", k: 0, lazy: true, base: 0 },
+      { t: "mark", k: 0, mark: true, base: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "edit", k: 0, title: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+    ]
+    await modelRun(
+      runModel(
+        steps,
+        false,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        { beforeWrite: false }
+      )
+    )
+  })
+  // Задача 14 плану: позаду власного `update`, що осів `ok` на ключі, який
+  // права звузили (рядок відповіді не записано), наступник шляху версії
+  // слав версію викликача й діставав `conflict` між своїми правками (§7.1
+  // «Черга ключа»).
+  it("a version-path successor sends the version the server answered for its own predecessor", async () => {
+    const steps: Step[] = [
+      { t: "update", k: 3, lazy: false, base: 0 },
+      { t: "update", k: 3, lazy: false, base: 0 },
+      { t: "rights", what: "narrow", object: 0, scope: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "missing", at: 0 },
+      { t: "ahead", pick: 0, own: false },
+      { t: "write", k: 0, lazy: false, base: 0, based: true, same: false },
+      { t: "slow", v: 0 },
+      { t: "access", which: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "ahead", pick: 0, own: false },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "onMutation", pick: 0, what: "remove" },
+    ]
+    await modelRun(
+      runModel(
+        steps,
+        true,
+        "burial",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        { beforeWrite: false }
+      )
+    )
+  })
+  // Задача 19 плану (сид 1387297005 випадкової властивості запису),
+  // мінімізовано: перший власний запис черги (`markDeletion`) отримав
+  // відповідь `run` над рядком без видимих значень (крок 3 сховав його), тож бази суду
+  // поля сортування немає ні в ядра, ні в моделі (рішення архітекторки
+  // 09.12). Заголовок `a7` — чужа правка, яку принесло читання за ключем
+  // (до #691).
+  it("does not judge the sort field of a queue whose first own write found the row hidden (seed 1387297005)", async () => {
+    const steps: Step[] = [
+      { t: "rights", what: "lose", object: 1, scope: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 1, how: "stale", at: 0 },
+      { t: "answer", pick: 7, how: "missing", at: 4 },
+      { t: "mark", k: 0, mark: false, base: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 1, how: "stale", at: 0 },
+      { t: "onMutation", pick: 0, what: "edit" },
+      { t: "write", k: 0, lazy: true, base: 0, based: true, same: false },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+    ]
+    await modelRun(
+      runModel(
+        steps,
+        true,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        { beforeWrite: false }
+      )
+    )
+  })
+  // Задача 19, рев'ю 1: база — лише з відповіді `run`, не з виклику.
+  // `markDeletion` викликано над показаним рядком, але до відповіді його
+  // `run` читання сховало рядок (`missing`): ядро бази не має, модель теж.
+  it("does not judge the sort field when the row was shown at the call but hidden at the run answer", async () => {
+    const steps: Step[] = [
+      { t: "rights", what: "lose", object: 1, scope: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 1, how: "stale", at: 0 },
+      { t: "mark", k: 0, mark: false, base: 0 },
+      { t: "answer", pick: 7, how: "missing", at: 4 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 1, how: "stale", at: 0 },
+      { t: "onMutation", pick: 0, what: "edit" },
+      { t: "write", k: 0, lazy: true, base: 0, based: true, same: false },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+    ]
+    await modelRun(
+      runModel(
+        steps,
+        true,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        { beforeWrite: false }
+      )
+    )
+  })
+  // Задача 19, рев'ю 1: база — від виклику, чиє підтвердження перше в
+  // прогоні черги, а не від першого викликаного. A (`markDeletion` над
+  // показаним рядком) відмовлено `unavailable`; рядок сховано (`hide`), B у
+  // черзі позаду A змінює поле сортування й отримує відповідь `run` над
+  // схованим рядком, а підтверджується після його повернення: ядро бази не
+  // має (`prior` B невідомий), модель теж — суд настає з `dismiss` відмови A.
+  // K4 — останній у порядку вигляду 5 і лишається останнім, а перечитування
+  // відповідають станом на мить запиту: `needsRefresh` не ставить системне
+  // перечитування, тож база від A (перший викликаний) дала б червоний.
+  it("takes the sort baseline from the call whose confirmation opens the queue run, not the first call", async () => {
+    const steps: Step[] = [
+      { t: "mark", k: 3, mark: false, base: 0 },
+      { t: "write", k: 3, lazy: false, base: 0, based: false, same: false },
+      { t: "run", pick: 0, how: "unavailable", at: 0 },
+      { t: "hide", org: false, k: 3 },
+      { t: "answer", pick: 3, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "act", k: 3, act: "dismiss" },
+    ]
+    await modelRun(
+      runModel(
+        steps,
+        true,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        { beforeWrite: false }
+      )
+    )
+  })
+  // Р-ЖМ-8, знайдено в задачі 3, виправлено в задачі 13 плану: `run`
+  // власного `create` летить, об'єкт стає `stale-client`, відповідь `ok` кладе
+  // новий рядок першим у живе вікно. Позначка ховає значення всіх рядків
+  // об'єкта (§10), тож і цей рядок — схований слот без значень.
+  it("hides the values of a row an own create placed after stale-client", async () => {
+    const steps: Step[] = [
+      { t: "sub", v: 11 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "own", scope: 0, high: false },
+      { t: "stale", org: false },
+    ]
+    await modelRun(
+      runModel(
+        steps,
+        false,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        {
+          beforeWrite: false,
+        }
+      )
+    )
+  })
   // Явні кроки: усічені шляхи реплеїв нижче не доводять, що без виправлення
   // прогін червоний. Завантаження вигляду відкинуто за епохою, далі його
   // перечитує `return` — модель не мусить вважати вигляд «у польоті».
@@ -5574,7 +7031,7 @@ describe("core model regressions", () => {
 
   // Без хвоста `{ time 5000 }, answer`: після нескінченного штучного циклу
   // відкидань вимога рядка `version-epoch-switched` переживає обмежений виняток
-  // (родина рядка 19 §5.14, SK-4) — див. #360. Це випадок списку, не виняток.
+  // (родина рядка 19 §5.14, SK-4) — див. #361. Це випадок списку, не виняток.
   it("agrees with the core on a view in the M8 retry pause", async () => {
     const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
     const refresh: Step = { t: "refresh", v: 0, showNew: false }
@@ -5906,6 +7363,13 @@ describe("core model regressions", () => {
       seed: 1619492535,
       path: "12:5:4:12:13:13:14:14:19:23:23:28:30:29:29:29:36:49:51:51:26:26:27:26:26:27:26:26:26:26:26:26:26:26:26:26:26:26:26:26:26:26:26:26",
     },
+    // #646: відповідь частини stale-client об'єкта не є доставкою для оракула.
+    {
+      issue: 646,
+      rights: true,
+      seed: 1425462532,
+      path: "115:4:3:10:13:14:13:13:13:13:13:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11",
+    },
   ])(
     "replays the counterexample of #$issue (seed $seed)",
     async ({
@@ -5929,7 +7393,7 @@ describe("core model regressions", () => {
       // Прогін із вимогами: без оціненого стану спокою О2 порожній.
       if (o2) assertEvaluated(o2Checks, `replay of seed ${seed}`)
       // Реплей О3: фаза судила вигляди й справді дійшла до свого стану: вигляд
-      // у ньому оцінено без винятку (Р-SK3-13), а не пропущено.
+      // у ньому оцінено без винятку (рядки 20 і 22 §5.14), а не пропущено.
       if (reach !== undefined) {
         assertO3Evaluated(o3Checks, `replay of seed ${seed}`)
         expect(
@@ -6266,7 +7730,7 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   // Межу О2 (читання не пізніше кінця паузи повтору) доводить її самотест: у
   // прогоні модель читає вигляд іншим шляхом (такт), і борг О2 закривається ним.
   "discard-no-retry": /^o3: view \d+ past its bound/,
-  // Читання повз шлюз (SK-1, Р-SK1-11): політ шляху K3 підроблено, події в
+  // Читання повз шлюз (мутація «читання повз шлюз», §5.13): політ шляху K3 підроблено, події в
   // нього немає, тож частин запиту журналу більше за події (запит без жодної
   // події, чи пакет з іншими частинами) — лише О1.
   "read-bypasses-gate": /^end: O1: request \d+: \d+ parts, (no|\d+) events/,
@@ -6274,7 +7738,7 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   // немає — події немає, лише О1.
   "read-bypasses-gate-testing":
     /^end: O1: request \d+: \d+ parts, (no|\d+) events/,
-  // Знімок прав (B5b-2): кожен дефект — своїм шляхом. Без бар'єра читання
+  // Знімок прав: кожен дефект — своїм шляхом. Без бар'єра читання
   // пари, що стартувало до знімка, пише її рядок уже після нього (`race`).
   "rights-no-barrier": /written past the rights barrier/,
   // Рядки пари, збережені до першого знімка, прохід лишає.
@@ -6335,11 +7799,10 @@ const SIGNAL_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {
 
 // Насіння прогонів зі знімком прав, коли насіння 1 не знаходить дефекту.
 // Порожня: оракул судить і схований збережений рядок забороненої пари, тож
-// дефект проходу пар видно з насінням 1, хоч прохід звуження (Р-B62-2,
-// Р-B62-4) і ховає рядки, яких прохід пар не прибрав.
+// дефект проходу пар видно з насінням 1, хоч прохід звуження і ховає рядки, яких прохід пар не прибрав.
 const RIGHTS_SELF_CHECK_SEEDS: Partial<Record<DefectFlag, number>> = {}
 
-// Дефекти правила втрати доступу (B5b-2): їх ловлять прогони зі знімком прав.
+// Дефекти правила втрати доступу (П4-B §6.2, правило 4): їх ловлять прогони зі знімком прав.
 const RIGHTS_DEFECTS: readonly DefectFlag[] = [
   "rights-no-barrier",
   "rights-first-no-pass",
@@ -6347,7 +7810,7 @@ const RIGHTS_DEFECTS: readonly DefectFlag[] = [
   "rights-pass-purges-allowed",
 ]
 
-// Дефекти приймача сигналів (B5b-3): їх ловлять прогони з сигналами.
+// Дефекти приймача сигналів: їх ловлять прогони з сигналами.
 const SIGNAL_DEFECTS: readonly DefectFlag[] = [
   "receiver-purge-keeps-batch",
   "receiver-reads-unavailable",
@@ -6527,7 +7990,7 @@ describe("core model self-check", () => {
     await modelRun(runModel(steps, false, "full", [], true, true, true))
   })
 
-  // О3 (Р-SK0-9): хвиля приєднання не читає. Профіль з інтервалом набагато
+  // О3 (§5.13): хвиля приєднання не читає. Профіль з інтервалом набагато
   // більшим за джитер: такт не підміняє хвилю, тож лише хвиля виправляє рядок,
   // який сервер змінив до приєднання.
   it(

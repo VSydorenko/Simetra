@@ -2351,6 +2351,9 @@ export function createCore(options: {
   // і її ніхто інший не прочитає — ні читання з епохи вимоги в польоті чи в
   // черзі, ні пауза збоїв.
   function readRequirement(s: Subset) {
+    // Вимогу ТЧ читає такт (R19): обіцянка, що знялась поза `commit`, міняє
+    // її строк без flush, тож перепланування — тут.
+    if (sectionRequests.has(s)) scheduler.request()
     if (!s.alive || s.purged || !s.loaded) return
     // `stale-object`, межу відкинутих і вкладку судить шлюз (R13) в
     // `admitViews` нижче.
@@ -3321,6 +3324,7 @@ export function createCore(options: {
     sectionHeld: (object, owner, section) =>
       heldSection(object, owner, section) !== undefined,
     log,
+    journalMax: limits.journalMax,
     defects,
   })
 

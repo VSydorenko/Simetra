@@ -1,4 +1,5 @@
 import type { MetadataRef } from "../schemas/metadata-ref"
+import type { RuntimeCatalog } from "./catalog"
 import type { Shortage } from "./module"
 import type { ObjectOperation } from "./operation"
 
@@ -105,6 +106,22 @@ export const PRIVILEGED_LOGIN_REASONS = {
 } as const
 
 /**
+ * `reason` values of `command.model-mismatch`: why the runtime refused to
+ * start against the applied runtime catalog of the database (P4 spec §6.3).
+ */
+export const MODEL_MISMATCH_REASONS = {
+  /** No platform schema or no `simetra.marker` row: the model is not applied. */
+  notApplied: "not-applied",
+  /**
+   * The marker row carries no runtime catalog, or the database has no
+   * `simetra.applied_runtime_catalog()`: applied before the rule; apply again.
+   */
+  catalogNotRecorded: "catalog-not-recorded",
+  /** The applied runtime catalog does not cover the host catalog. */
+  incompatible: "incompatible",
+} as const
+
+/**
  * The namespace of an error `path`, set by the producer of the error:
  *
  * - `structural`: envelope heads of an operation or a read query and the
@@ -136,6 +153,14 @@ interface CommandErrorFields {
   /** Logical attributes of the violated constraint (kind `attribute`). */
   attributes?: string[]
   hashes?: { catalog: string; applied: string | null }
+  /**
+   * The rules-table section of the first incompatibility
+   * (`command.model-mismatch`, `incompatible`); in-process only, the wire
+   * form drops it.
+   */
+  section?: keyof RuntimeCatalog
+  /** The id of the incompatible entry, where the section has entries; in-process only. */
+  id?: string
   role?: string
   /** `ctx.reject` of a posting event; in-process only, the wire form drops it (until К5b). */
   shortage?: Shortage

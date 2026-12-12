@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect } from "vitest"
 import {
   applyChanges,
+  buildRuntimeCatalog,
   canonicalSnapshot,
   compile,
   promoteObject,
@@ -240,6 +241,7 @@ export async function applyArtifact(
     planHash: artifact.planHash,
     allow: artifact.requiredPermissions,
     snapshot: canonicalSnapshot(model),
+    runtimeCatalog: buildRuntimeCatalog(model),
   })
   expect(outcome.diagnostics).toEqual(blindDiagnostics(blind))
   expect(outcome.status).toBe("committed")

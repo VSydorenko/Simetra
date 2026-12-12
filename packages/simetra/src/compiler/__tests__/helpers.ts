@@ -1,8 +1,10 @@
 import {
+  PLATFORM_VERSION,
   SQL_DEBT_FILE,
   expectsKindLabel,
   toSnakeCase,
   type MetadataKind,
+  type RuntimeCatalog,
 } from "simetra/model"
 import { expect } from "vitest"
 import type { Diagnostic, RuleCode } from "../diagnostics"
@@ -121,6 +123,18 @@ export function project(overrides: Record<string, unknown> = {}) {
     database: { provider: "supabase" },
     ...overrides,
   }
+}
+
+/**
+ * Каталог рантайму без об'єктів — опція `runtimeCatalog` прогонів раннера,
+ * що не судять каталогу (поруч із заглушкою `snapshot`).
+ */
+export const STUB_RUNTIME_CATALOG: RuntimeCatalog = {
+  format: 1,
+  platformVersion: PLATFORM_VERSION,
+  snapshotHash: "stub",
+  provider: "supabase",
+  objects: [],
 }
 
 /** Спільний `.sql` з функціями множини скоупів проєкту фікстури. */

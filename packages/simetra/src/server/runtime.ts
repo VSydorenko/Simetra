@@ -1,9 +1,10 @@
 import {
-  APPLIED_SNAPSHOT_HASH_FUNCTION_NAME,
+  APPLIED_RUNTIME_CATALOG_FUNCTION_NAME,
   BATCH_MAX,
   CENTRIFUGO_CHANNEL_MAX,
   LIMIT_REASONS,
   LOGIN_ROLE_REQUEST_PURPOSES,
+  MODEL_MISMATCH_REASONS,
   OBJECT_MODULE_KEYS,
   PLATFORM_ROLES,
   PLATFORM_SCHEMA,
@@ -20,6 +21,7 @@ import {
   SIGNAL_TOPIC_ALLOWED_FUNCTION_NAME,
   TABULAR_LINES_MAX,
   invitationIssueSchema,
+  judgeCatalogCompatibility,
   runtimeCatalogSchema,
   sessionClaimsSchema,
   type CommandError,
@@ -577,10 +579,12 @@ function privilegedReason(
 
 const MEMBER =
   "SELECT pg_catalog.pg_has_role(session_user, $1, 'SET') AS member"
-const APPLIED_HASH = `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(APPLIED_SNAPSHOT_HASH_FUNCTION_NAME)}() AS hash`
-// База до функції хеша (`42883`) чи без схеми платформи (`3F000`) — модель
-// не застосована, а не збій.
-const NO_APPLIED_STATE = new Set(["42883", "3F000"])
+const APPLIED_CATALOG = `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(APPLIED_RUNTIME_CATALOG_FUNCTION_NAME)}() AS applied`
+// Без схеми платформи (`3F000`) модель не застосована; база без функції
+// каталогу (`42883`) застосована до правила суду — обидва випадки відмова
+// старту з причиною, а не збій.
+const NO_PLATFORM_SCHEMA = "3F000"
+const UNDEFINED_FUNCTION = "42883"
 // `pg_has_role` на ролі, якої немає в базі.
 const UNDEFINED_OBJECT = "42704"
 const INSUFFICIENT_PRIVILEGE = "42501"
@@ -596,8 +600,9 @@ const budgetSchema = z.int().min(1000).optional()
 
 /**
  * Створення рантайму — одна транзакція `READ ONLY`: факти ролі входу,
- * членство в кожній ролі запиту профілю, роль команд, хеш застосованого
- * знімка.
+ * членство в кожній ролі запиту профілю, роль команд, застосований каталог
+ * рантайму. `applied` — відповідь функції каталогу як є (`jsonb` текстом);
+ * `null` — рядка marker немає, `undefined` — функції немає (`42883`).
  */
 async function inspect(
   database: CommandDatabase,
@@ -606,7 +611,7 @@ async function inspect(
   log: (entry: LogEntry) => void
 ): Promise<{
   members: Record<RequestRolePurpose, boolean>
-  applied: string | null
+  applied: string | null | undefined
 }> {
   const fail = (raw: unknown, error = normalizeError(raw)): CommandFailure => {
     const mapped: CommandError = {
@@ -660,30 +665,38 @@ async function inspect(
     }
     // Роль сховища: без членства рантайм не стартує, а не падає на першому
     // завантаженні (І20). Першою, бо `SET LOCAL ROLE` замінює поточну роль, а
-    // хеш далі читає роль команд.
+    // каталог далі читає роль команд.
     step = FILES_ROLE.text
     await client.query(FILES_ROLE.text, FILES_ROLE.params)
     step = COMMAND_ROLE.text
     await client.query(COMMAND_ROLE.text, COMMAND_ROLE.params)
-    step = APPLIED_HASH
-    const hash = (await client.query(APPLIED_HASH, [])).rows[0]?.hash
+    step = APPLIED_CATALOG
+    const applied = (await client.query(APPLIED_CATALOG, [])).rows[0]?.applied
     step = COMMIT.text
     const { command } = await client.query(COMMIT.text, COMMIT.params)
     releaseCommitted(client, log)
-    if (command !== "COMMIT" || (typeof hash !== "string" && hash !== null)) {
+    // Функція повертає рядок завжди (`NULL` без marker): відповідь без рядка
+    // чи не текстом — аномалія, а не «не застосовано».
+    if (
+      command !== "COMMIT" ||
+      (typeof applied !== "string" && applied !== null)
+    ) {
       log({
         kind: "database",
         error: new Error(`runtime check answered ${command}`),
       })
       throw new CommandFailure({ code: "command.internal" })
     }
-    return { members, applied: hash }
+    return { members, applied }
   } catch (raw) {
     if (raw instanceof CommandFailure) throw raw
     const error = normalizeError(raw)
     await endFailed(client, destroysConnection(error))
-    if (step === APPLIED_HASH && NO_APPLIED_STATE.has(error.code ?? "")) {
-      return mismatch(catalog, null)
+    if (step === APPLIED_CATALOG && error.code === NO_PLATFORM_SCHEMA) {
+      return { members, applied: null }
+    }
+    if (step === APPLIED_CATALOG && error.code === UNDEFINED_FUNCTION) {
+      return { members, applied: undefined }
     }
     // Брак членства `simetra_files`: названа відмова з роллю, а не `internal`
     if (step === FILES_ROLE.text && error.code === INSUFFICIENT_PRIVILEGE) {
@@ -694,7 +707,7 @@ async function inspect(
     }
     if (step === MEMBER && error.code === UNDEFINED_OBJECT) {
       // Ролі запиту в базі немає — членства в ній теж; транзакція перервана,
-      // тож решту ролей і хеш звіряє друга, уже без цієї ролі.
+      // тож решту ролей і каталог читає друга, уже без цієї ролі.
       const rest = { ...roles }
       delete rest[checking!]
       const second = await inspect(database, catalog, rest, log)
@@ -707,9 +720,69 @@ async function inspect(
   }
 }
 
-function mismatch(catalog: RuntimeCatalog, applied: string | null): never {
+/**
+ * Суд застосованого каталогу (П4 §6.3) — після `COMMIT`: транзакція перевірки
+ * не тримає з'єднання, поки суддя розбирає каталог. Шляху старту без суду
+ * немає: кожна відповідь, крім сумісного каталогу, — відмова.
+ */
+function judgeApplied(
+  catalog: RuntimeCatalog,
+  answer: string | null | undefined,
+  log: (entry: LogEntry) => void
+): void {
+  if (answer === null) mismatch(catalog, MODEL_MISMATCH_REASONS.notApplied)
+  if (answer === undefined) {
+    mismatch(catalog, MODEL_MISMATCH_REASONS.catalogNotRecorded)
+  }
+  // Порт віддає `jsonb` текстом; обгортка `{"catalog": …}` — форма функції,
+  // інша — аномалія бази, а не «не записано». Текст, що не є JSON, — та сама
+  // аномалія: сирий `SyntaxError` обійшов би журнал і `command.internal`.
+  let wrapper: unknown
+  try {
+    wrapper = JSON.parse(answer)
+  } catch {
+    wrapper = undefined
+  }
+  if (
+    typeof wrapper !== "object" ||
+    wrapper === null ||
+    Array.isArray(wrapper) ||
+    !("catalog" in wrapper)
+  ) {
+    log({
+      kind: "database",
+      error: new Error("runtime check answered no catalog wrapper"),
+    })
+    throw new CommandFailure({ code: "command.internal" })
+  }
+  const applied = wrapper.catalog
+  if (applied === null) {
+    mismatch(catalog, MODEL_MISMATCH_REASONS.catalogNotRecorded)
+  }
+  const verdict = judgeCatalogCompatibility(catalog, applied)
+  if (verdict.status === "incompatible") {
+    // Каталог може не розбиратися схемою (`format`): хеш — лише рядком.
+    const hash = (applied as { snapshotHash?: unknown } | null)?.snapshotHash
+    mismatch(
+      catalog,
+      MODEL_MISMATCH_REASONS.incompatible,
+      typeof hash === "string" ? hash : null,
+      verdict
+    )
+  }
+}
+
+function mismatch(
+  catalog: RuntimeCatalog,
+  reason: string,
+  applied: string | null = null,
+  place: { section?: keyof RuntimeCatalog; id?: string } = {}
+): never {
   const error: CommandError = {
     code: "command.model-mismatch",
+    reason,
+    ...(place.section === undefined ? {} : { section: place.section }),
+    ...(place.id === undefined ? {} : { id: place.id }),
     hashes: { catalog: catalog.snapshotHash, applied },
   }
   throw new CommandFailure(error)
@@ -718,7 +791,8 @@ function mismatch(catalog: RuntimeCatalog, applied: string | null): never {
 /**
  * Creates the command runtime (P4 spec §6.5): validates the catalog and the
  * object modules, checks the facts of the login role, the request-role
- * membership and the applied snapshot hash in one read-only transaction.
+ * membership and reads the applied runtime catalog in one read-only
+ * transaction, then judges the catalog compatible with the applied one.
  * Rejects with `CommandFailure` (`command.privileged-login`,
  * `command.model-mismatch`, `command.read-role-missing`, …); an invalid
  * catalog or module map throws before any database call.
@@ -766,7 +840,7 @@ export async function createCommandRuntime(
     roles,
     log
   )
-  if (applied !== catalog.snapshotHash) mismatch(catalog, applied)
+  judgeApplied(catalog, applied, log)
   if (
     roles.user !== undefined &&
     !members.user &&

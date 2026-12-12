@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
+  buildRuntimeCatalog,
   canonicalSnapshot,
   compile,
   type CompiledModel,
@@ -407,6 +408,7 @@ it("applying the model drops the old two-argument save overload", async () => {
           planHash: outcome.artifact.planHash,
           allow: outcome.artifact.requiredPermissions,
           snapshot: canonicalSnapshot(model),
+          runtimeCatalog: buildRuntimeCatalog(model),
         }
       )
       expect(applied.status).toBe("committed")

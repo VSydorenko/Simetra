@@ -13,6 +13,7 @@ import {
   type SqlParser,
 } from "simetra/compiler"
 import {
+  APPLIED_RUNTIME_CATALOG_FUNCTION_NAME,
   APPLIED_SNAPSHOT_HASH_FUNCTION_NAME,
   ROW_VERSION_EPOCH_FUNCTION_NAME,
   PLATFORM_SCHEMA,
@@ -22,6 +23,8 @@ import {
   type CatalogModel,
   type CatalogUnit,
   type DatabaseProvider,
+  PLATFORM_VERSION,
+  type RuntimeCatalog,
 } from "simetra/model"
 import type {
   EngineDiagnostic,
@@ -40,7 +43,6 @@ import {
   SEQUENCE_ID,
 } from "./row-version"
 import { RAISE_SYNCHRONOUS_COMMIT_PLPGSQL } from "./settings"
-import { PLATFORM_VERSION } from "./version"
 
 /**
  * Форма стану застосування (платформна спека §6.1). Читач приймає лише її:
@@ -52,6 +54,7 @@ const SCHEMA = quoteIdent(PLATFORM_SCHEMA)
 const MARKER = `${SCHEMA}.${quoteIdent("marker")}`
 const LEDGER = `${SCHEMA}.${quoteIdent("ledger")}`
 const SNAPSHOT_HASH_SIGNATURE = `${SCHEMA}.${quoteIdent(APPLIED_SNAPSHOT_HASH_FUNCTION_NAME)}()`
+const RUNTIME_CATALOG_SIGNATURE = `${SCHEMA}.${quoteIdent(APPLIED_RUNTIME_CATALOG_FUNCTION_NAME)}()`
 const VERSION_EPOCH = `${SCHEMA}.${quoteIdent("version_epoch")}`
 const STORAGE_INSTANCE = `${SCHEMA}.${quoteIdent(STORAGE_TABLES.instance.name)}`
 const EPOCH_SIGNATURE = `${SCHEMA}.${ROW_VERSION_EPOCH_FUNCTION_NAME}()`
@@ -60,13 +63,14 @@ const SEQUENCE_NAME = `${PLATFORM_SCHEMA}.${ROW_VERSION_SEQUENCE.name}`
 /** Ключі функцій стану: ціль їхніх одиниць і грантів. */
 const STATE_FUNCTION_KEYS = [
   APPLIED_SNAPSHOT_HASH_FUNCTION_NAME,
+  APPLIED_RUNTIME_CATALOG_FUNCTION_NAME,
   ROW_VERSION_EPOCH_FUNCTION_NAME,
   "reset_row_version_epoch",
 ].map((name) => functionKey(PLATFORM_SCHEMA, name, []))
 
 /**
  * Функції платформи плану (`platformFunctions` артефакту): функції шару з
- * фіксованим тілом і три функції стану застосування. Їхні тіла теж
+ * фіксованим тілом і функції стану застосування. Їхні тіла теж
  * фіксовані, а `EXECUTE` мають не всі ролі, тож роль застосування, що не
  * власник стану, інакше отримувала б `apply.function-check-blind` на кожному
  * плані.
@@ -86,10 +90,13 @@ export function planPlatformFunctions(
  * метаданих від них не залежить. Безпеку схеми дає та сама функція, що й
  * платформному шару, і лише коли шару в моделі немає — інакше одиниці
  * задублювалися б. Таблицям стану грантів немає: їх читає й пише лише роль,
- * що застосовує. Винятки — функції стану: `applied_snapshot_hash()` для ролі команд:
- * рантайм звіряє хеш знімка з базою, не отримуючи права
- * читати marker, тож функція — `SECURITY DEFINER`, а її `EXECUTE` — лише
- * ролі команд і в обох випадках, бо функцію платформний шар не дає.
+ * що застосовує. Винятки — функції стану: `applied_runtime_catalog()` для ролі
+ * команд: рантайм судить свій каталог проти застосованого (спека П4 §6.3), не
+ * отримуючи права читати marker, тож функція — `SECURITY DEFINER`, а її
+ * `EXECUTE` — лише ролі команд і в обох випадках, бо функцію платформний шар
+ * не дає. `applied_snapshot_hash()` — теж `SECURITY DEFINER`, але без грантів:
+ * хеш знімка читають лише власник і адмін (обслуговування прав — з'єднанням
+ * мігратора, `createRunDatabase` — адміном), роль команд його не читає.
  * Читач епохи `row_version_epoch()` має `EXECUTE` ще й ролей користувача й
  * анонімної; `reset_row_version_epoch()` — без грантів.
  *
@@ -121,6 +128,10 @@ export function renderApplyState(
       "  fingerprint_version integer NOT NULL,",
       "  platform_version text NOT NULL,",
       "  plan_hash text NOT NULL,",
+      // Каталог рантайму застосованої моделі (спека П4 §6.3). Без `NOT NULL`:
+      // рядок бази, застосованої до цього правила, його не має; старт
+      // рантайму тоді відмовляє з підказкою «застосуйте ще раз», шиму немає
+      "  runtime_catalog jsonb,",
       "  applied_at timestamptz NOT NULL DEFAULT now()",
       ");",
     ].join("\n"),
@@ -162,6 +173,20 @@ export function renderApplyState(
       `AS $$SELECT snapshot_hash FROM ${MARKER}$$;`,
       ...executeGrants(
         SNAPSHOT_HASH_SIGNATURE,
+        [],
+        model.project.database.provider
+      ),
+    ].join("\n"),
+    // `NULL` без рядка marker, `{"catalog": null}` — рядок без каталогу: дві
+    // різні відмови старту, тож обгортка, а не голий `runtime_catalog`
+    [
+      `CREATE OR REPLACE FUNCTION ${RUNTIME_CATALOG_SIGNATURE}`,
+      "RETURNS jsonb",
+      "LANGUAGE sql STABLE SECURITY DEFINER",
+      "SET search_path = ''",
+      `AS $$SELECT jsonb_build_object('catalog', runtime_catalog) FROM ${MARKER}$$;`,
+      ...executeGrants(
+        RUNTIME_CATALOG_SIGNATURE,
         ["command"],
         model.project.database.provider
       ),
@@ -281,6 +306,12 @@ export interface MarkerRecord {
   fingerprint: CatalogFingerprint
   platformVersion: string
   planHash: string
+  /**
+   * Застосований каталог рантайму (спека П4 §6.3); `null` — рядок бази,
+   * застосованої до цього правила. Форму не перевіряє: розбирає лише суддя
+   * сумісності, і каталог невідомої форми — його відповідь, а не збій читання.
+   */
+  runtimeCatalog: unknown
 }
 
 export type ApplyState =
@@ -306,6 +337,8 @@ interface MarkerRow {
   fingerprint_version: number
   platform_version: string
   plan_hash: string
+  /** Колонки немає в marker бази, застосованої до каталогу рантайму. */
+  runtime_catalog?: unknown
 }
 
 function corrupt(
@@ -383,6 +416,9 @@ export async function readApplyState(
       },
       platformVersion: row.platform_version,
       planHash: row.plan_hash,
+      // Без колонки — те саме, що без каталогу: базу застосовано до правила,
+      // і наступний план допише колонку й каталог (не `corrupt`)
+      runtimeCatalog: row.runtime_catalog ?? null,
     },
   }
 }
@@ -458,6 +494,8 @@ export interface ApplyRecord {
   fromHash: string | null
   toHash: string
   snapshot: unknown
+  /** `buildRuntimeCatalog` моделі `toHash`: іде в marker. */
+  runtimeCatalog: RuntimeCatalog
   scope: EngineScope
   catalog: CatalogModel
   engine: EngineIdentity
@@ -511,13 +549,14 @@ export function writeApplyStateStatements(
     "fingerprint_version",
     "platform_version",
     "plan_hash",
+    "runtime_catalog",
   ]
   const marker = {
     // `applied_at` бере типове значення й при заміні: час — останнього
     // застосування, а не першого
     sql: [
       `INSERT INTO ${MARKER} (${markerColumns.join(", ")})`,
-      "VALUES ($1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6, $7, $8::jsonb, $9, $10, $11)",
+      "VALUES ($1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6, $7, $8::jsonb, $9, $10, $11, $12::jsonb)",
       "ON CONFLICT (singleton) DO UPDATE SET",
       [...markerColumns, "applied_at"]
         .map((c) => `  ${c} = EXCLUDED.${c}`)
@@ -535,6 +574,7 @@ export function writeApplyStateStatements(
       result.version,
       PLATFORM_VERSION,
       record.planHash,
+      json(record.runtimeCatalog),
     ],
   }
   const ledger = {
@@ -638,10 +678,10 @@ const STATE_TABLES = PLATFORM_STATE_TABLES
 /** Стан застосування цілі для звірки та розпізнавач його об'єктів. */
 export interface ApplyStateObjects {
   /**
-   * `absent` — немає жодного об'єкта стану: таблиць, функцій хешу знімка й
-   * епохи версій, послідовності версій, а без платформного шару й схеми
-   * `simetra` (разом з її грантами). Будь-що часткове —
-   * `present` (спека П2 §8.6).
+   * `absent` — немає жодного об'єкта стану: таблиць, функцій стану (хешу
+   * знімка, каталогу рантайму, епохи версій), послідовності версій, а без
+   * платформного шару й схеми `simetra` (разом з її грантами). Будь-що
+   * часткове — `present` (спека П2 §8.6).
    */
   state: "absent" | "present"
   /** Ідентичність двигуна чи одиниці, що належить лише стану застосування. */

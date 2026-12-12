@@ -374,7 +374,7 @@ export function describeRootMerge(): void {
         const owner = new pg.Client({ connectionString: url })
         await owner.connect()
         try {
-          await seedMarker(owner, model.hash)
+          await seedMarker(owner, buildRuntimeCatalog(model))
           const { operator } = await seedGlobal(owner, {
             operator: TENANT_OPERATOR_ID,
           })

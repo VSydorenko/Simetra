@@ -87,12 +87,6 @@ interface Base {
  * сповіщення.
  */
 
-/**
- * The journal limit (P4-B spec §6.2): it counts mutations, a key queue
- * included; a mutation over it is `data.journal-full`.
- */
-export const JOURNAL_MAX = 500
-
 /** The options of `update` (P4-B spec §7.1 «База — клітинки й версія»). */
 export interface UpdateOptions {
   /** The confirmed version of the key the edit is based on. */
@@ -110,14 +104,22 @@ export interface UpdateOptions {
    * Without it — the explicit draft mode — every given field is sent too;
    * the cells are only those inherited from earlier queued mutations of the
    * key, and the attempt sends the row version only when every sent field
-   * has such a cell checked against the row, otherwise `expectedVersion`.
+   * has such a cell checked against the row, otherwise the version the
+   * server answered for the write of the nearest live predecessor that
+   * settled `ok` with a proved base (§7.1 «Черга ключа»), and without one
+   * `expectedVersion`.
    */
   readonly baseValues?: Values
 }
 
 /** The options of `markDeletion` (P4-B spec §7.1): the version path only. */
 export interface MarkDeletionOptions {
-  /** The confirmed version of the key the mark is based on. */
+  /**
+   * The confirmed version of the key the mark is based on. Behind a live
+   * predecessor in the key queue the mark sends the version the server
+   * answered for the write of the nearest one that settled `ok`, when its
+   * chain proves no foreign write since this version (§7.1 «Черга ключа»).
+   */
   readonly expectedVersion: number
 }
 
@@ -183,7 +185,9 @@ export interface Overlay {
   create(object: ObjectName, values: Values, options?: CreateOptions): Mutation
   /**
    * Starts a `markDeletion` with the `await` policy (P4-B spec §7.1): by id
-   * and version, no cells (the version path only). It always sends a `run`,
+   * and version, no cells (the version path only); behind a live
+   * predecessor in the key queue with a proved base the version comes from
+   * its answer. It always sends a `run`,
    * even when the mark equals the current value, and settles `ok` only from
    * the server's answer to it; it goes through the key queue and the write
    * admission like `update`, and a failed one is replaced only by another
@@ -299,11 +303,18 @@ interface Attempt {
   /** The full array of lines the delta sends, built at its start. */
   lines: readonly Values[] | undefined
   /**
-   * The delta's `run` committed; `written` — `writeBack` wrote the row of its
-   * answer. The attempt waits for the re-read of the section before it
-   * settles (§7.2 step 7).
+   * The delta's `run` committed: the header row of its answer (`undefined` —
+   * none), the epoch of the answer and the stored values before it. The
+   * attempt waits for the re-read of the section before it settles (§7.2
+   * step 7); the row is written in the `commit` of that settle.
    */
-  ran: { readonly written: boolean } | undefined
+  ran:
+    | {
+        readonly row: ServerRow | undefined
+        readonly epoch: Extract<CoreRunResult, { ok: true }>["epoch"]
+        readonly prior: Values | undefined
+      }
+    | undefined
   /** The status of the mutation once it is outside the journal. */
   readonly outside: Outside
   resolve(result: MutationResult): void
@@ -358,8 +369,13 @@ interface JournalEntry {
   values: Values | undefined
   /** The caller's `baseValues`. */
   readonly baseValues: Values | undefined
-  /** The version the caller based the edit on. */
-  readonly expectedVersion: number
+  /**
+   * The version the attempt sends without a checked cell: the caller's, or —
+   * fixed at the first start, only with a proved base — the version the
+   * server answered for the write of the nearest live predecessor in the
+   * key queue (§7.1 «Черга ключа»).
+   */
+  expectedVersion: number
   /**
    * The base cells of the sent fields (§7.1 «База — клітинки й версія»):
    * the value of the nearest live predecessor in the key queue that carries
@@ -371,6 +387,18 @@ interface JournalEntry {
    * nearest first: its cells come from them until it starts.
    */
   before: readonly JournalEntry[]
+  /**
+   * The version the server answered for its committed write — the row of the
+   * `run` answer, else its change (§7.1 «Черга ключа»): a successor of the
+   * version path sends it.
+   */
+  writtenVersion: number | undefined
+  /**
+   * The proved base of its version path (§7.1 «Черга ключа»): the version
+   * its chain of own version-path writes starts from, set when it inherited
+   * a version; `undefined` — the version it sent itself.
+   */
+  provedBase: number | undefined
   /** Cancelled by the user: a successor's cell no longer comes from it (K1). */
   cancelled: boolean
   /** The caller gave `baseValues`: `expectedValues` on the wire, one retry. */
@@ -548,6 +576,8 @@ export function createOverlay(deps: {
   /** A `section` view of the owner's section is held. */
   sectionHeld(object: ObjectName, owner: Key, section: string): boolean
   log(entry: CoreLogEntry): void
+  /** `CoreLimits.journalMax`: the journal limit, a key queue included (§6.2). */
+  journalMax: number
   /** Deliberate defects of the model test's self-check. */
   defects?: Defects
 }): Overlay {
@@ -871,16 +901,30 @@ export function createOverlay(deps: {
   }
 
   /**
+   * Inside a `commit`: the attempt no longer holds its key — its lease is
+   * released and the key is free; nothing starts here. Returns the queue it
+   * freed, `undefined` — the attempt did not hold the key.
+   */
+  function free(entry: JournalEntry, attempt: Attempt): WriteQueue | undefined {
+    unlease(attempt)
+    const queue = queueOf(entry.object, entry.key)
+    if (queue === undefined || queue.busy !== attempt) return undefined
+    queue.busy = undefined
+    tidy(entry.object, entry.key)
+    return queue
+  }
+
+  /**
    * Inside a `commit`: the attempt no longer holds its key — it settled, and
    * so did its confirmation re-read, if it set one. The next mutation of the
    * key queue starts in this very `commit` (§7.1 «Черга ключа»).
    */
   function release(entry: JournalEntry, attempt: Attempt) {
-    unlease(attempt)
-    const queue = queueOf(entry.object, entry.key)
-    if (queue === undefined || queue.busy !== attempt) return
-    queue.busy = undefined
+    const queue = free(entry, attempt)
+    if (queue === undefined) return
     advance(entry.object, entry.key)
+    // Суд власного запису — після старту наступника: `judgeIfDone` бачить
+    // зайнятий ключ і чекає кінця черги.
     judgeIfDone(entry.object, entry.key, queue)
   }
 
@@ -914,7 +958,9 @@ export function createOverlay(deps: {
   /**
    * Inside the settle `commit`: the own write of the key confirmed its row
    * (the `run` answer or the confirmation re-read); `prior` — the stored
-   * values before it. The first one of the queue run fixes `before`.
+   * values before it. The first one of the queue run fixes `before`, also
+   * when it is `undefined` (the values were not visible): the judge then
+   * has no baseline for the sort field.
    */
   function confirmed(
     entry: JournalEntry,
@@ -924,8 +970,15 @@ export function createOverlay(deps: {
     const queue = queueOf(entry.object, entry.key)
     // Судиться саме останній підтверджений рядок власного запису, а не рядок
     // сховища: після відмови перечитування могло принести чужий (§6.5).
+    // База — лише значення перед першим записом черги: невідома база не
+    // підміняється значеннями перед наступником, які вже могло принести
+    // чуже читання за ключем (задача 19 плану М5a Б, рішення архітекторки
+    // 09.12) — без бази поле сортування не судиться.
     if (queue !== undefined)
-      queue.judge = { before: queue.judge?.before ?? prior, values }
+      queue.judge = {
+        before: queue.judge === undefined ? prior : queue.judge.before,
+        values,
+      }
   }
 
   /** The stored visible values of the key: the base of the own write's judge. */
@@ -1012,20 +1065,30 @@ export function createOverlay(deps: {
 
   /**
    * Inside a `commit`: erases the fields of every mutation of the queue (І6).
-   * A started line delta waiting for its section requirement settles with
-   * its outcome: the owner `removed` or its pair purged gives it at once
-   * (the section can no longer be read) — erased before its `run`, `ok`
-   * after it.
+   * A started line delta whose section requirement stands before its `run`
+   * leaves it and settles erased at once, as on a cancel (sync kernel spec
+   * §5.2: the requirement lifts with an erased attempt). After its `run` it
+   * settles `ok` with the outcome of the re-read.
    */
   function eraseQueue(queue: WriteQueue) {
+    let waiting: JournalEntry | undefined
     for (const entry of [...queue.entries]) {
       // Ключ стерто (права, `removed`): суд відкладеного запису втрачає сенс.
       queue.judge = undefined
       if (entry.values === undefined) continue
       entry.values = undefined
       if (entry.state === "queued") erased(entry)
-      else changed(entry)
+      else if (entry.attempt.ran === undefined && unwait(entry.attempt)) {
+        // Без полів `run` уже не піде: вимога ТЧ лише перечитувала б ТЧ до
+        // бюджету (§5.2, «стерта» поряд зі «скасована»).
+        drop(entry)
+        waiting = entry
+      } else changed(entry)
     }
+    // Лише звільнення, без `advance`: стерто всю чергу, тож стартувати нікому,
+    // а стирання йде й у `commit` осідання читання, де старту запису не місце.
+    // Суд власного запису цикл уже зняв.
+    if (waiting !== undefined) free(waiting, waiting.attempt)
   }
 
   /**
@@ -1166,7 +1229,7 @@ export function createOverlay(deps: {
       ...NO_WRITE_FACTS,
       closed: !session.token().valid,
       "stale-object": deps.isStale(object),
-      "journal-full": grows && count >= JOURNAL_MAX,
+      "journal-full": grows && count >= deps.journalMax,
       "key-busy": busy,
       "base-diverged": attempt.diverged ?? false,
       "section-unconfirmed": attempt.unconfirmed ?? false,
@@ -1324,6 +1387,16 @@ export function createOverlay(deps: {
     // unreachable: positional schema of decodeRun — `null` осів вище.
     if (row === null)
       throw new Error("unreachable: positional schema of decodeRun")
+    const change = result.changes.find(
+      (c) =>
+        c.object.kind === o.ref.kind &&
+        c.object.name === o.ref.name &&
+        sameKey(c.id, entry.key)
+    )
+    // Версія власного запису — з відповіді сервера, а не з рядка сховища:
+    // ключ без власника рядка не пише, а перечитування могло принести чужий
+    // новіший рядок, який наступник шляху версії перекрив би (§7.1).
+    entry.writtenVersion = row?.version ?? change?.version
     const prior = storedValues(entry)
     // Рядок `run` — без лінивих колонок (§4.5): змінене ліниве поле він не
     // підтверджує, тож власник отримує його з форми картки до осідання.
@@ -1397,12 +1470,6 @@ export function createOverlay(deps: {
       }
       if (form === undefined) return
     }
-    const change = result.changes.find(
-      (c) =>
-        c.object.kind === o.ref.kind &&
-        c.object.name === o.ref.name &&
-        sameKey(c.id, entry.key)
-    )
     const version = row?.version ?? change?.version ?? attempt.version + 1
     reread(entry, attempt, form, { version, epoch: result.epoch }, prior)
   }
@@ -1649,6 +1716,7 @@ export function createOverlay(deps: {
     entry.attempt = attempt
     entry.statuses.clear()
     entry.error = undefined
+    inherit(entry)
     // Старт звіряє клітинки: перерахунку бази від попередників (скасування)
     // вони вже не потребують, а запис не тримає попередників у пам'яті.
     entry.before = []
@@ -1679,6 +1747,49 @@ export function createOverlay(deps: {
       return
     }
     proceed(entry, attempt, base, admitted)
+  }
+
+  /**
+   * The version of the version path (§7.1 «Черга ключа»): a mutation
+   * without `baseValues` that had a live predecessor at the call takes the
+   * version the server answered for the write of the nearest one not
+   * cancelled — only with a proved base: that one went the version path (no
+   * `expectedValues`) from the version this caller saw, itself or through a
+   * chain it proved the same way. Otherwise — a predecessor refused, without
+   * an answer, with `baseValues` or from another version — the caller's
+   * version, which the server judges.
+   */
+  function inherit(entry: JournalEntry) {
+    // З `baseValues` версію дає звірка клітинок, у дельти — `ownerVersion`.
+    if (entry.based || entry.delta !== undefined) return
+    const nearest = entry.before.find(
+      (p) => !p.cancelled && p.values !== undefined
+    )
+    // Попередник з `expectedValues` (CAS за полями) версії не доводить:
+    // сервер без `beforeWrite` пропускає його й поверх чужої зміни інших
+    // полів, тож версія його відповіді мовчки перекрила б її.
+    if (
+      nearest === undefined ||
+      nearest.based ||
+      nearest.writtenVersion === undefined
+    )
+      return
+    // Доказ ланцюга: попередник ішов шляхом версії від тієї самої версії,
+    // яку бачив викликач (сам чи через доведений ланцюг), тож чужого запису
+    // між нею й відповіддю не було. Інакше — версія викликача, і `conflict`
+    // сервера чесний. Повтор (`retry`) бере ту саму версію, як і клітинки.
+    // Доведена база попередника рахується, лише коли його `run` слав саме
+    // успадковану версію: з клітинками, звіреними з рядком перечитування, він
+    // шле версію того рядка, і його `ok` нічого не доводить про проміжок до
+    // неї.
+    const base =
+      nearest.provedBase !== undefined &&
+      nearest.attempt.version === nearest.expectedVersion
+        ? nearest.provedBase
+        : nearest.attempt.version
+    if (base !== entry.expectedVersion) return
+    entry.provedBase = base
+    entry.expectedVersion = nearest.writtenVersion
   }
 
   /**
@@ -1940,12 +2051,13 @@ export function createOverlay(deps: {
   }
 
   /**
-   * A delta's `run` committed (§7.2 steps 3, 7, 8): the header row of its
-   * answer goes through `writeBack`, and the attempt settles only after the
-   * section is re-read — the same requirement «section confirmed», the one
-   * path of a section proof. It settles `ok` with whichever outcome (the
-   * write is committed); a section not re-read stays stale, its lines older
-   * than the header, and is no base of the next delta.
+   * A delta's `run` committed (§7.2 steps 3, 4, 7, 8): the attempt settles
+   * only after the section is re-read — the same requirement «section
+   * confirmed», the one path of a section proof — and the header row of its
+   * answer goes through `writeBack` in that settle `commit` (`finishDelta`).
+   * It settles `ok` with whichever outcome (the write is committed); a
+   * section not re-read stays stale, its lines older than the header, and is
+   * no base of the next delta.
    */
   function ranDelta(
     entry: JournalEntry,
@@ -1956,20 +2068,14 @@ export function createOverlay(deps: {
     // unreachable: positional schema of decodeRun — `null` осів у `onResult`.
     if (row === null)
       throw new Error("unreachable: positional schema of decodeRun")
-    const prior = storedValues(entry)
-    const ran = commit((writer) => {
-      const skipped =
-        row === undefined
-          ? [entry.key]
-          : writer.writeBack(
-              entry.object,
-              [row],
-              result.epoch,
-              attempt.readEpoch
-            )
-      attempt.ran = { written: skipped.length === 0 }
-      if (row !== undefined && attempt.ran.written)
-        confirmed(entry, prior, row.values)
+    // Версія шапки, яку записала дельта (§7.1 «Черга ключа»).
+    entry.writtenVersion = row?.version
+    // Рядок шапки чекає осідання: запис підтвердженого рядка й зняття
+    // мутації — одне сповіщення (§7.2 п. 3), тож до нього кадр показує
+    // старий рядок з `pending`, а не рядок `run` з мутацією в журналі.
+    const answer = { row, epoch: result.epoch, prior: storedValues(entry) }
+    const ran = commit(() => {
+      attempt.ran = answer
       waitSection(entry, attempt)
     }, tokenOf(attempt))
     if (!ran) {
@@ -1979,17 +2085,29 @@ export function createOverlay(deps: {
   }
 
   /**
-   * Inside a `commit`: the delta settles `ok` with the confirmed owner row of
-   * the store — the row of its `run` or the newer one the re-read brought;
-   * none when `writeBack` skipped the answer or a mark came since the start.
+   * Inside a `commit`: the delta settles `ok`. The header row of its `run`
+   * goes through `writeBack` in this very `commit`, whatever the outcome of
+   * the section re-read (confirmed, budget spent, unreadable): the confirmed
+   * row and the removal of the mutation are one notification (§7.2 steps
+   * 3–4). `settled` carries the confirmed owner row of the store — the row of
+   * its `run` or the newer one the re-read brought; none when `writeBack`
+   * skipped the answer or a mark came since the start.
    */
   function finishDelta(entry: JournalEntry, attempt: Attempt) {
     attempt.lift?.()
     attempt.lift = undefined
+    const ran = attempt.ran!
+    if (current === undefined)
+      throw new Error("a delta settles outside the settle commit")
+    const written =
+      ran.row !== undefined &&
+      current.writeBack(entry.object, [ran.row], ran.epoch, attempt.readEpoch)
+        .length === 0
+    if (written) confirmed(entry, ran.prior, ran.row!.values)
     drop(entry)
     const e = objectOf(entry.object).rows.get(entry.key)
     const shown =
-      attempt.ran?.written === true &&
+      written &&
       !marked(entry, attempt) &&
       rowConfirmed(e, session.versions.current())
     attempt.resolve({ ok: true, rows: [shown ? e.row : undefined] })
@@ -2318,6 +2436,8 @@ export function createOverlay(deps: {
         // Версію дельти дає `ownerVersion` підтвердженої ТЧ на старті.
         expectedVersion: 0,
         cells,
+        writtenVersion: undefined,
+        provedBase: undefined,
         cancelled: false,
         state,
         error: undefined,
@@ -2397,6 +2517,8 @@ export function createOverlay(deps: {
           ...base,
           expectedVersion,
           cells,
+          writtenVersion: undefined,
+          provedBase: undefined,
           cancelled: false,
           state,
           error: undefined,
@@ -2468,6 +2590,8 @@ export function createOverlay(deps: {
         // Версії в рядка ще немає: `create` її не шле.
         expectedVersion: 0,
         cells: new Map(),
+        writtenVersion: undefined,
+        provedBase: undefined,
         cancelled: false,
         state: "pending",
         error: undefined,
@@ -2523,9 +2647,12 @@ export function createOverlay(deps: {
           delta: undefined,
           baseValues: undefined,
           based: false,
-          before: [],
+          // Позначка клітинок не дає, але версію успадковує (§7.1).
+          before: liveBefore(object, key),
           expectedVersion,
           cells: new Map(),
+          writtenVersion: undefined,
+          provedBase: undefined,
           cancelled: false,
           state,
           error: undefined,

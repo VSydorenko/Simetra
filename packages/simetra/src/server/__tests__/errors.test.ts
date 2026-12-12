@@ -81,6 +81,7 @@ const mirror: RuntimeObject = runtimeObjectSchema.parse({
 
 const catalog: RuntimeCatalog = {
   format: 1,
+  platformVersion: "0.0.0-test",
   snapshotHash: "hash",
   provider: "supabase",
   objects: [object, mirror],
