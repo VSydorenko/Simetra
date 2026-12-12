@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto"
 import pg from "pg"
-import { SESSION_CLAIMS_SETTING, type ApiRolePurpose } from "simetra/model"
+import {
+  PLATFORM_ROLES,
+  SESSION_CLAIMS_SETTING,
+  type ApiRolePurpose,
+} from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { CURRENT_PIN } from "../../src/compiler/platform/names"
 import {
@@ -10,6 +14,8 @@ import {
   commandSteps,
   queryAs,
   setLocalSetting,
+  testRoleFor,
+  testRoleName,
   withRollback,
 } from "./connection"
 import { deployMembership } from "./membership.support"
@@ -139,20 +145,16 @@ describe("the scope pin reader", () => {
 // --- Межа тенанта: членство й дослівний вид (Р-F1-3, Р-F1-4) -----------------
 
 /**
- * Власні виходи джерел межі (И-F1-2) і межа як єдина умова RLS: рядки
- * коренів (лише з роллю). `project_set` — сама функція проєкту, з якою межу
- * без claim звіряє И-F1-10.
+ * Власні виходи джерел межі (И-F1-2). `project_set` — сама функція проєкту,
+ * з якою межу без claim звіряє И-F1-10.
  */
-function boundaryRead(rows: boolean): string {
+function boundaryRead(): string {
   return [
     `SELECT ${setOf("SELECT public.org_member_member_scopes()")} AS member_scopes,`,
     `  public.org_member_my_member($1)::text AS my_member_a,`,
     `  public.org_member_my_member($2)::text AS my_member_b,`,
     `  ${setOf(`SELECT simetra.rights_scope_set('${TEAM_KIND}'::uuid)`)} AS team_set,`,
     `  ${setOf("SELECT public.team_ids()")} AS project_set`,
-    ...(rows
-      ? [`, ${setOf("SELECT id FROM public.organization")} AS org_rows`]
-      : []),
   ].join("\n")
 }
 
@@ -161,8 +163,7 @@ type BoundaryOutcome = Record<string, string[] | string | null>
 /** Очікуваний вихід за закріпленням: перетин з {pin}, інші види порожні. */
 function expectedBoundary(
   seed: PinSeed,
-  pin: string | undefined,
-  rows: boolean
+  pin: string | undefined
 ): BoundaryOutcome {
   const within = (values: string[]) =>
     values.filter((v) => pin === undefined || v === pin).sort()
@@ -174,7 +175,6 @@ function expectedBoundary(
     team_set: within(teams),
     // Функцію проєкту закріплення не змінює: межа звужує лише обгорткою.
     project_set: teams,
-    ...(rows ? { org_rows: within([seed.a, seed.b]) } : {}),
   }
 }
 
@@ -189,10 +189,9 @@ const pinsOf = (seed: PinSeed): [string, string | undefined][] => [
 /** Вихід межі під роллю запиту й під `simetra_command` на кожне закріплення. */
 async function boundaryOutcomes(
   client: pg.Client,
-  seed: PinSeed,
-  rows: boolean
+  seed: PinSeed
 ): Promise<[string, string, unknown][]> {
-  const sql = boundaryRead(rows)
+  const sql = boundaryRead()
   const params = [seed.a, seed.b]
   const actual: [string, string, unknown][] = []
   for (const [label, pin] of pinsOf(seed)) {
@@ -221,15 +220,12 @@ async function boundaryOutcomes(
   return actual
 }
 
-function expectedOutcomes(
-  seed: PinSeed,
-  rows: boolean
-): [string, string, unknown][] {
+function expectedOutcomes(seed: PinSeed): [string, string, unknown][] {
   return pinsOf(seed).flatMap(([label, pin]) =>
     ["user", "command"].map((role): [string, string, unknown] => [
       label,
       role,
-      expectedBoundary(seed, pin, rows),
+      expectedBoundary(seed, pin),
     ])
   )
 }
@@ -240,8 +236,8 @@ describe("the scope pin in the tenant boundary", () => {
   it("without any Role: the membership functions and the closed verbatim wrapper intersect with the pin", async () => {
     await withRollback(async (client) => {
       const seed = await deployPinDomain(client, "none")
-      expect(await boundaryOutcomes(client, seed, false)).toEqual(
-        expectedOutcomes(seed, false)
+      expect(await boundaryOutcomes(client, seed)).toEqual(
+        expectedOutcomes(seed)
       )
     })
   })
@@ -249,17 +245,17 @@ describe("the scope pin in the tenant boundary", () => {
   it("with a Role and no rights catalogs: the membership functions and the closed verbatim wrapper intersect with the pin", async () => {
     await withRollback(async (client) => {
       const seed = await deployPinDomain(client, "role")
-      expect(await boundaryOutcomes(client, seed, false)).toEqual(
-        expectedOutcomes(seed, false)
+      expect(await boundaryOutcomes(client, seed)).toEqual(
+        expectedOutcomes(seed)
       )
     })
   })
 
-  it("with an actor snapshot: the boundary alone narrows the rows, the live branch and the snapshot taken under the pin are pinned", async () => {
+  it("with an actor snapshot: the membership functions and the verbatim wrapper intersect with the pin, the live branch and the snapshot taken under the pin are pinned", async () => {
     await withRollback(async (client) => {
       const seed = await deployPinDomain(client, "snapshot")
-      expect(await boundaryOutcomes(client, seed, true)).toEqual(
-        expectedOutcomes(seed, true)
+      expect(await boundaryOutcomes(client, seed)).toEqual(
+        expectedOutcomes(seed)
       )
       // Гілка знімка: запис у джерело факту `scopeSets` знімає його з живого
       // тіла під тими самими claims; читання після — з таблиці знімка.
@@ -299,6 +295,58 @@ describe("the scope pin in the tenant boundary", () => {
         await snapshotOf(seed.teamA),
         await snapshotOf(seed.a),
       ]).toEqual([taken(teams), taken([seed.teamA]), taken([])])
+    })
+  })
+
+  // Рядки `organization` під знімком звужують і права (джерела прав теж
+  // закріплені), тож без окремої умови межа не доведена. Тестова
+  // PERMISSIVE-політика лишає межу виду членства (`member_scopes()`, жива
+  // гілка) єдиною умовою RLS — як випадок `team` у `scope-pin-rights`.
+  it("with an actor snapshot: the membership-kind boundary alone narrows organization rows to the pin", async () => {
+    await withRollback(async (client) => {
+      const seed = await deployPinDomain(client, "snapshot")
+      const role = testRoleFor("user")!
+      const policy = testRoleName("pin_org_read")
+      await client.query(
+        `CREATE POLICY ${policy} ON public.organization AS PERMISSIVE FOR SELECT TO ${role}, ${PLATFORM_ROLES.command} USING (true)`
+      )
+      for (const grantee of [role, PLATFORM_ROLES.command]) {
+        const { rows } = await client.query<{ granted: boolean }>(
+          "SELECT has_table_privilege($1, 'public.organization', 'SELECT') AS granted",
+          [grantee]
+        )
+        if (!rows[0]!.granted)
+          await client.query(
+            `GRANT SELECT ON public.organization TO ${grantee}`
+          )
+      }
+      const ORGS = `SELECT ${setOf("SELECT o.id FROM public.organization o")} AS orgs`
+      const actual: unknown[] = []
+      for (const [, pin] of pinsOf(seed)) {
+        const user = await queryAs<{ orgs: string[] }>(
+          client,
+          "user",
+          withPin(claimsFor("user", seed.user), pin),
+          ORGS
+        )
+        const command = await commandAs<{ orgs: string[] }>(
+          client,
+          withPin({ sub: seed.user }, pin),
+          undefined,
+          ORGS
+        )
+        actual.push([
+          "rows" in user ? user.rows[0]!.orgs : user,
+          "rows" in command ? command.rows[0]!.orgs : command,
+        ])
+      }
+      const both = (orgs: string[]) => [[...orgs].sort(), [...orgs].sort()]
+      expect(actual).toEqual([
+        both([seed.a, seed.b]),
+        both([seed.a]),
+        both([]),
+        both([]),
+      ])
     })
   })
 })
