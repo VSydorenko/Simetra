@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import {
   BATCH_MAX,
   TABULAR_LINES_MAX,
@@ -8,6 +9,16 @@ import {
   type RuntimeObject,
 } from "simetra/model"
 import { kernelHashOf } from "simetra/compiler"
+
+/**
+ * Стабільний UUID об'єкта за іменем: суддя сумісності каталогу (П4 §6.3)
+ * зіставляє об'єкти за `id`, тож об'єкти одного каталогу фікстури мусять
+ * мати різні id, як у каталозі компілятора.
+ */
+const idOfName = (name: string): string => {
+  const hex = createHash("sha256").update(name).digest("hex")
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
 
 /**
  * Значення всіх логічних типів: у довідниках фікстури A2 немає `Json`,
@@ -152,7 +163,7 @@ export function commandObject(
     delete: target(table, "delete", "delete"),
   }
   return runtimeObjectSchema.parse({
-    id: "00000000-0000-4000-8000-000000000002",
+    id: idOfName(overrides.name),
     kind: "Catalog",
     kindLabel: table,
     key: "id",

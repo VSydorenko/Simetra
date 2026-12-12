@@ -292,11 +292,12 @@ const { createCommandRuntime } = await import("simetra/server")
 const { createCentrifugoTokens } = await import("simetra/server/signals")
 const USER = "44444444-4444-4444-8444-444444444444"
 const CHANNEL = "simetra-gate"
+const CATALOG = { format: 1, platformVersion: "0.0.0-test", snapshotHash: "gate", provider: "supabase", objects: [] }
 const FACTS = ["owner", "superuser", "bypassrls", "createrole", "server_files", "read_all_data", "write_all_data", "database_owner", "provider_login", "service"]
 const rowsOf = (text) =>
   text.includes("AS provider_login") ? [Object.fromEntries(FACTS.map((f) => [f, "f"]))]
   : text.includes("pg_has_role") ? [{ member: "t" }]
-  : text.includes("applied_snapshot_hash") ? [{ hash: "gate" }]
+  : text.includes("applied_runtime_catalog") ? [{ applied: JSON.stringify({ catalog: CATALOG }) }]
   : text.includes("current_user_id") ? [{ user_id: USER }]
   : text.includes("signal_topic_allowed") ? [{ channel: CHANNEL }]
   : []
@@ -308,13 +309,7 @@ const database = {
 }
 const runtime = await createCommandRuntime({
   database,
-  catalog: {
-    format: 1,
-    platformVersion: "0.0.0-test",
-    snapshotHash: "gate",
-    provider: "supabase",
-    objects: [],
-  },
+  catalog: CATALOG,
 })
 const grant = await runtime.authorizeChannels({ sub: USER, is_anonymous: false }, [CHANNEL])
 const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])

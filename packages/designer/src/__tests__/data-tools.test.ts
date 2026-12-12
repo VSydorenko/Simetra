@@ -12,6 +12,7 @@ import {
 import {
   RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME,
   ROW_VERSION_EPOCH_FUNCTION_NAME,
+  type RuntimeCatalog,
 } from "simetra/model"
 import type { CommandDatabase } from "simetra/server"
 import {
@@ -63,7 +64,6 @@ const MARKER = "login_marker_7f3e"
 
 let root: string
 let dir: string
-let hash: string
 let model: CompiledModel
 
 beforeAll(async () => {
@@ -79,7 +79,6 @@ beforeAll(async () => {
   }
   const compiled = await compile(files)
   expect(compiled.diagnostics).toEqual([])
-  hash = compiled.model!.hash
   model = compiled.model!
 }, 60_000)
 
@@ -92,9 +91,12 @@ afterEach(() => {
 })
 
 /** Відповіді бази рантайму: звірка проходить, ядро віддає рядок `Gauge`. */
-function answer(text: string, appliedHash = hash): Answer {
-  if (text.includes("applied_snapshot_hash"))
-    return { rows: [{ hash: appliedHash }] }
+function answer(
+  text: string,
+  applied: RuntimeCatalog = buildRuntimeCatalog(model)
+): Answer {
+  if (text.includes("applied_runtime_catalog"))
+    return { rows: [{ applied: JSON.stringify({ catalog: applied }) }] }
   // Факти ролі входу рантайму — раніше за членство: той самий `pg_has_role`
   // у тексті; роль входу без жодного привілею.
   if (text.includes("AS provider_login"))
@@ -231,7 +233,10 @@ async function callMcp(
  * словом у фізичному імені: компіляція успішна, а попередження — по одному
  * на кожен файл (`physical.reserved-word`).
  */
-async function warningDir(): Promise<{ dir: string; hash: string }> {
+async function warningDir(): Promise<{
+  dir: string
+  catalog: RuntimeCatalog
+}> {
   const files = new Map(
     await acceptDebt(
       withObjectModule(policyDomain(runtimeValuesLayer()), GAUGE_LOG_FILE)
@@ -260,7 +265,7 @@ async function warningDir(): Promise<{ dir: string; hash: string }> {
   }
   const compiled = await compile(files)
   expect(compiled.ok).toBe(true)
-  return { dir: warned, hash: compiled.model!.hash }
+  return { dir: warned, catalog: buildRuntimeCatalog(compiled.model!) }
 }
 
 describe("warningsFor", () => {
@@ -300,7 +305,7 @@ describe("warnings of a successful data call", TOOL_PIPELINE, () => {
   it("names the object of the read and no other object", async () => {
     const warned = await warningDir()
     const { resource } = stubData({
-      script: (text) => answer(text, warned.hash),
+      script: (text) => answer(text, warned.catalog),
     })
     const r = await invoke(dataReadTool, readGauge, {
       ...options(resource),
@@ -316,7 +321,7 @@ describe("warnings of a successful data call", TOOL_PIPELINE, () => {
     // Зведення без звіту ховало б попередження від того, хто читає лише текст
     const warned = await warningDir()
     const { resource } = stubData({
-      script: (text) => answer(text, warned.hash),
+      script: (text) => answer(text, warned.catalog),
     })
     const r = await invoke(dataReadTool, readGauge, {
       ...options(resource),
@@ -336,7 +341,7 @@ describe("warnings of a successful data call", TOOL_PIPELINE, () => {
   it("names the objects of the batch and no other object", async () => {
     const warned = await warningDir()
     const { resource } = stubData({
-      script: (text) => answer(text, warned.hash),
+      script: (text) => answer(text, warned.catalog),
     })
     const r = await invoke(
       dataCommandTool,
@@ -587,8 +592,9 @@ describe("data tools", TOOL_PIPELINE, () => {
 
     const stale = stubData({
       script: (text) =>
-        text.includes("applied_snapshot_hash")
-          ? { rows: [{ hash: "0".repeat(64) }] }
+        text.includes("applied_runtime_catalog")
+          ? // База без жодного об'єкта моделі: каталог хоста несумісний.
+            answer(text, { ...buildRuntimeCatalog(model), objects: [] })
           : answer(text),
     })
     const failed = await invoke(
