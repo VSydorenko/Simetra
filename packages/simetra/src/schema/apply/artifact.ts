@@ -9,7 +9,12 @@ import {
   type ConversionClass,
   type PromotionRecord,
 } from "simetra/compiler"
-import { DATABASE_PROVIDERS, type CatalogModel } from "simetra/model"
+import {
+  DATABASE_PROVIDERS,
+  runtimeCatalogSchema,
+  type CatalogCompatibility,
+  type CatalogModel,
+} from "simetra/model"
 import {
   ENGINE_ACTION_VERBS,
   ENGINE_PREAMBLE_ALLOWED,
@@ -128,6 +133,25 @@ export interface PromotionSection {
   data: DataTable[]
 }
 
+/** Чому план не судить хости: каталогу «до» немає. */
+export const HOST_NOT_JUDGED_REASONS = [
+  "fresh",
+  "catalog-not-recorded",
+] as const
+
+/**
+ * Звіт сумісності хостів (спека П4 §6.3): чи стартують після застосування
+ * хости з каталогом рантайму попереднього застосування. Суддя бере каталог
+ * marker «до» як хост і каталог моделі «після» як застосований. Без каталогу
+ * «до» план не судить: `compatible` без доказу ввело б оператора в оману.
+ */
+export type HostCompatibility =
+  | CatalogCompatibility
+  | {
+      status: "not-judged"
+      reason: (typeof HOST_NOT_JUDGED_REASONS)[number]
+    }
+
 /**
  * Незмінний артефакт плану (платформна спека §6.10):
  * детермінований, без часу й інших мінливих даних. `planHash` покриває все
@@ -245,6 +269,12 @@ export interface PlanArtifact {
    * `apply.target-changed`. Поле є завжди; порожній перелік — їх немає.
    */
   environment: { defaultPrivileges: GlobalDefaultPrivilege[] }
+  /**
+   * Сумісність хостів попереднього застосування з цим планом. Під хешем:
+   * оператор погоджує план, бачачи саме цей звіт. Лише показ — план за ним
+   * нічого не відмовляє.
+   */
+  hostCompatibility: HostCompatibility
   resultCatalog: CatalogModel
   planHash: string
 }
@@ -508,6 +538,18 @@ export const planArtifactSchema: z.ZodType<PlanArtifact> = z.strictObject({
       })
     ),
   }),
+  hostCompatibility: z.discriminatedUnion("status", [
+    z.strictObject({ status: z.literal("compatible") }),
+    z.strictObject({
+      status: z.literal("incompatible"),
+      section: runtimeCatalogSchema.keyof(),
+      id: z.string().optional(),
+    }),
+    z.strictObject({
+      status: z.literal("not-judged"),
+      reason: z.enum(HOST_NOT_JUDGED_REASONS),
+    }),
+  ]),
   resultCatalog: z
     .record(z.string(), z.unknown())
     .transform((catalog) => catalog as unknown as CatalogModel),

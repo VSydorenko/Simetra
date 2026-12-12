@@ -69,6 +69,7 @@ export async function writePlan(
     desiredInvalid: [],
     promotion,
     environment: { defaultPrivileges: [] },
+    hostCompatibility: { status: "not-judged", reason: "fresh" },
     resultCatalog: { tables: [], enumTypes: [], units: [] },
   })
   const file = `plans/${planFileName(null, model.hash)}`

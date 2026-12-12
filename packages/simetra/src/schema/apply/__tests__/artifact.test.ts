@@ -95,6 +95,7 @@ const draft = (): Omit<PlanArtifact, "planHash"> => ({
   desiredInvalid: [],
   promotion: null,
   environment: { defaultPrivileges: [] },
+  hostCompatibility: { status: "not-judged", reason: "fresh" },
   resultCatalog: { tables: [], enumTypes: [], units: [] },
 })
 
@@ -237,6 +238,49 @@ describe("plan artifact", () => {
       ).toBe(false)
     const missing: Record<string, unknown> = { ...artifact }
     delete missing.drift
+    expect(parsePlan(JSON.stringify(missing)).ok).toBe(false)
+  })
+
+  it("covers the host compatibility report with the hash and parses each form", async () => {
+    const fresh = await stampPlan(draft())
+    const forms: PlanArtifact["hostCompatibility"][] = [
+      { status: "compatible" },
+      { status: "incompatible", section: "objects", id: "o1" },
+      // Розділ без записів — без `id`: файл і хеш не мають ключа взагалі
+      { status: "incompatible", section: "platformVersion" },
+      { status: "not-judged", reason: "catalog-not-recorded" },
+    ]
+    for (const hostCompatibility of forms) {
+      const stamped = await stampPlan({ ...draft(), hostCompatibility })
+      expect(stamped.planHash).not.toBe(fresh.planHash)
+      const parsed = parsePlan(serializePlan(stamped))
+      if (!parsed.ok) throw new Error(parsed.message)
+      expect(parsed.artifact.hostCompatibility).toEqual(hostCompatibility)
+      expect(await verifyPlanHash(parsed.artifact)).toBe(true)
+    }
+    const swapped: PlanArtifact = {
+      ...fresh,
+      hostCompatibility: { status: "compatible" },
+    }
+    expect(await verifyPlanHash(swapped)).toBe(false)
+  })
+
+  it("rejects a host compatibility report of unknown shape", async () => {
+    const artifact = await stampPlan(draft())
+    const variants: unknown[] = [
+      { status: "unknown" },
+      { status: "compatible", section: "objects" },
+      { status: "incompatible" },
+      { status: "incompatible", section: "nowhere" },
+      { status: "not-judged" },
+      { status: "not-judged", reason: "other" },
+    ]
+    for (const hostCompatibility of variants)
+      expect(
+        parsePlan(JSON.stringify({ ...artifact, hostCompatibility })).ok
+      ).toBe(false)
+    const missing: Record<string, unknown> = { ...artifact }
+    delete missing.hostCompatibility
     expect(parsePlan(JSON.stringify(missing)).ok).toBe(false)
   })
 
