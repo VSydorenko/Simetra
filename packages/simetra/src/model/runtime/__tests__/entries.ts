@@ -6,6 +6,7 @@ import {
   type CatalogEntryAttribute,
   type CatalogEntrySection,
   type RuntimeAttribute,
+  type RuntimeCatalog,
   type RuntimeObject,
   type RuntimeSection,
 } from "../catalog"
@@ -230,5 +231,44 @@ export const runtimeObject = (
     },
   },
   constraints: [{ name: "task_pkey", kind: "primaryKey", columns: ["id"] }],
+  ...overrides,
+})
+
+export const ROLE_ID = "00000000-0000-4000-8000-000000000106"
+export const RIGHTS_SET_ID = "00000000-0000-4000-8000-000000000107"
+export const REGISTER_ID = "00000000-0000-4000-8000-000000000108"
+
+/**
+ * A runtime catalog around `runtimeObject()`: every optional top-level section
+ * present, so a test can drop or change any of them.
+ */
+export const runtimeCatalog = (
+  overrides: Partial<RuntimeCatalog> = {}
+): RuntimeCatalog => ({
+  format: 1,
+  platformVersion: "0.0.0-test",
+  snapshotHash: "hash-1",
+  provider: "postgres",
+  rightsSnapshot: true,
+  adoptedFacts: { membershipKinds: [] },
+  roles: [
+    {
+      id: ROLE_ID,
+      name: "Manager",
+      level: "global",
+      assignable: true,
+      fullAccess: false,
+    },
+  ],
+  rightsSets: [{ id: RIGHTS_SET_ID, name: "Sales" }],
+  registers: [
+    {
+      id: REGISTER_ID,
+      kind: "AccumulationRegister",
+      name: "Stock",
+      virtualTables: [],
+    },
+  ],
+  objects: [runtimeObject()],
   ...overrides,
 })

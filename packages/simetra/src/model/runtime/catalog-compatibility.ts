@@ -1,0 +1,378 @@
+import {
+  runtimeCatalogSchema,
+  type RuntimeAttribute,
+  type RuntimeCatalog,
+  type RuntimeConstraint,
+  type RuntimeObject,
+  type RuntimeSection,
+} from "./catalog"
+import { objectColumns } from "./columns"
+
+/**
+ * The verdict of the catalog compatibility judgement (P4 spec §6.3): the first
+ * incompatibility in the order of the rules table, with the id of the entry
+ * where the section has entries.
+ */
+export type CatalogCompatibility =
+  | { status: "compatible" }
+  | { status: "incompatible"; section: keyof RuntimeCatalog; id?: string }
+
+/** Where a rule found the host catalog not covered by the applied one. */
+interface Mismatch {
+  id?: string
+}
+
+/** A rule of one top-level field: host value against applied value. */
+export type CatalogFieldRule<T> = (host: T, applied: T) => Mismatch | undefined
+
+// Обидва боки — JSON (застосований пройшов через jsonb, що переставляє ключі):
+// порядок ключів не важить, порядок масивів важить, відсутній ключ дорівнює
+// `undefined`.
+function sameValue(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((item, i) => sameValue(item, right[i]))
+    )
+  }
+  if (
+    typeof left !== "object" ||
+    typeof right !== "object" ||
+    left === null ||
+    right === null
+  ) {
+    return false
+  }
+  const l = left as Record<string, unknown>
+  const r = right as Record<string, unknown>
+  const keys = new Set([...Object.keys(l), ...Object.keys(r)])
+  return [...keys].every((key) => sameValue(l[key], r[key]))
+}
+
+const equal = <T>(host: T, applied: T): Mismatch | undefined =>
+  sameValue(host, applied) ? undefined : {}
+
+const notJudged = (): undefined => undefined
+
+/** Кожен запис хоста є в застосованому з рівним записом; нові записи допустимі. */
+const sameById = <E extends { id: string }>(
+  host: readonly E[] | undefined,
+  applied: readonly E[] | undefined
+): Mismatch | undefined => {
+  for (const entry of host ?? []) {
+    const match = applied?.find((a) => a.id === entry.id)
+    if (match === undefined || !sameValue(entry, match)) return { id: entry.id }
+  }
+  return undefined
+}
+
+const objects = (
+  host: readonly RuntimeObject[],
+  applied: readonly RuntimeObject[]
+): Mismatch | undefined => {
+  for (const object of host) {
+    const match = applied.find((a) => a.id === object.id)
+    if (match === undefined || !objectFits(object, match)) {
+      return { id: object.id }
+    }
+  }
+  return undefined
+}
+
+/** A rule for every top-level catalog field, typed by that field. */
+// `Required` дає обов'язковий рядок і опційному полю, а тип правила бере поле
+// з `undefined`: відсутність прапорця — теж значення, яке правило судить.
+type CatalogRules = {
+  [K in keyof Required<RuntimeCatalog>]: CatalogFieldRule<RuntimeCatalog[K]>
+}
+
+/**
+ * The rules of the top-level catalog fields (P4 spec §6.3), in the order of
+ * the spec table: the judge reports the first incompatible row. The direction
+ * is one: what the host knows must be in the applied catalog.
+ */
+// Таблиця — Record за ключами каталогу: нове поле каталогу без правила —
+// помилка typecheck, а не мовчазна «рівність» чи пропуск.
+export const CATALOG_COMPATIBILITY_RULES = {
+  format: equal,
+  // Хеш знімка рухає будь-яка зміна моделі, зокрема поза каталогом рантайму.
+  snapshotHash: notJudged,
+  platformVersion: equal,
+  provider: equal,
+  rightsSnapshot: equal,
+  selfSignUp: equal,
+  invitations: equal,
+  adoptedFacts: equal,
+  roles: sameById,
+  rightsSets: sameById,
+  registers: sameById,
+  objects,
+} satisfies CatalogRules
+
+function judgeField<K extends keyof RuntimeCatalog>(
+  key: K,
+  host: RuntimeCatalog,
+  applied: RuntimeCatalog
+): Mismatch | undefined {
+  const rules: CatalogRules = CATALOG_COMPATIBILITY_RULES
+  const rule: CatalogFieldRule<RuntimeCatalog[K]> = rules[key]
+  return rule(host[key], applied[key])
+}
+
+/**
+ * The rule of a nested field of an object, section or attribute record:
+ * `equal` is the default; `notJudged` — labels T3 never puts into SQL;
+ * `contract` — the object contract (`kernelHash` and the `objectColumns`
+ * lists); `columnLists` — judged only through those lists; `attributes`,
+ * `tabularSections`, `constraints` — matched by identity.
+ */
+export type NestedFieldRule =
+  | "equal"
+  | "notJudged"
+  | "contract"
+  | "columnLists"
+  | "attributes"
+  | "tabularSections"
+  | "constraints"
+
+/** The rules of the fields of a runtime catalog object. */
+export const OBJECT_COMPATIBILITY_RULES = {
+  id: "equal",
+  name: "equal",
+  kind: "equal",
+  kindLabel: "equal",
+  table: "equal",
+  key: "equal",
+  keyName: "equal",
+  versionColumn: "equal",
+  versionName: "equal",
+  scopeKindId: "equal",
+  scopeColumn: "equal",
+  creatorMembership: "equal",
+  rootCreate: "equal",
+  kernelHash: "contract",
+  signal: "equal",
+  publicRead: "equal",
+  publicReadPublished: "equal",
+  storage: "equal",
+  rights: "equal",
+  presentation: "notJudged",
+  membership: "equal",
+  numbering: "equal",
+  title: "notJudged",
+  description: "notJudged",
+  operations: "equal",
+  attributes: "attributes",
+  tabularSections: "tabularSections",
+  constraints: "constraints",
+} as const satisfies Record<keyof RuntimeObject, NestedFieldRule>
+
+/** The rules of the fields of a runtime tabular section. */
+export const SECTION_COMPATIBILITY_RULES = {
+  id: "equal",
+  name: "equal",
+  table: "equal",
+  key: "equal",
+  keyName: "equal",
+  parent: "equal",
+  parentName: "equal",
+  lineNumber: "equal",
+  lineNumberName: "equal",
+  parentConstraint: "equal",
+  title: "notJudged",
+  attributes: "attributes",
+  constraints: "constraints",
+} as const satisfies Record<keyof RuntimeSection, NestedFieldRule>
+
+/** The rules of the fields of a runtime attribute (header and section line). */
+export const ATTRIBUTE_COMPATIBILITY_RULES = {
+  name: "equal",
+  column: "equal",
+  type: "equal",
+  array: "equal",
+  required: "equal",
+  notNull: "equal",
+  maxLength: "equal",
+  precision: "equal",
+  scale: "equal",
+  insert: "columnLists",
+  update: "columnLists",
+  generated: "equal",
+  copy: "equal",
+  enumValues: "equal",
+  pair: "equal",
+  ref: "equal",
+  load: "columnLists",
+  maxBytes: "equal",
+  defaultValue: "equal",
+  title: "notJudged",
+  description: "notJudged",
+  requiredOnPost: "equal",
+  pgType: "equal",
+  castType: "equal",
+  search: "equal",
+} as const satisfies Record<keyof RuntimeAttribute, NestedFieldRule>
+
+// Перелік хоста — підмножина переліку застосованого.
+const within = (host: readonly string[], applied: readonly string[]) =>
+  host.every((column) => applied.includes(column))
+
+/**
+ * Контракт об'єкта (Рд12, те саме правило, що `checkCompatibility`):
+ * `kernelHash` рівний, і переліки `objectColumns` хоста — підмножини переліків
+ * застосованого; читання — об'єднання звичайного й лінивого, бо зміна `load`
+ * — подання, не контракт.
+ */
+function contractFits(host: RuntimeObject, applied: RuntimeObject): boolean {
+  if (host.kernelHash !== applied.kernelHash) return false
+  const h = objectColumns(host)
+  const a = objectColumns(applied)
+  if (!within(h.insert, a.insert) || !within(h.update, a.update)) return false
+  if (!within([...h.read, ...h.lazy], [...a.read, ...a.lazy])) return false
+  for (const [id, section] of h.tabularSections) {
+    const match = a.tabularSections.get(id)
+    if (match === undefined) return false
+    if (!within(section.insert, match.insert)) return false
+    if (!within(section.read, match.read)) return false
+  }
+  return true
+}
+
+// Новий реквізит застосованого без значення в старому хості: `required` —
+// `create` старого хоста впав би `23502`, `requiredOnPost` — `post`.
+const optionalForOldHost = (attribute: RuntimeAttribute): boolean =>
+  !attribute.required && attribute.requiredOnPost !== true
+
+function attributesFit(
+  host: readonly RuntimeAttribute[],
+  applied: readonly RuntimeAttribute[]
+): boolean {
+  for (const attribute of host) {
+    const match = applied.find((a) => a.name === attribute.name)
+    if (
+      match === undefined ||
+      !recordFits(attribute, match, ATTRIBUTE_COMPATIBILITY_RULES)
+    ) {
+      return false
+    }
+  }
+  return applied.every(
+    (attribute) =>
+      host.some((h) => h.name === attribute.name) ||
+      optionalForOldHost(attribute)
+  )
+}
+
+function sectionsFit(
+  host: readonly RuntimeSection[],
+  applied: readonly RuntimeSection[]
+): boolean {
+  return host.every((section) => {
+    const match = applied.find((a) => a.id === section.id)
+    return (
+      match !== undefined &&
+      recordFits(section, match, SECTION_COMPATIBILITY_RULES)
+    )
+  })
+}
+
+function constraintsFit(
+  host: readonly RuntimeConstraint[],
+  applied: readonly RuntimeConstraint[]
+): boolean {
+  return host.every((constraint) => {
+    const match = applied.find((a) => a.name === constraint.name)
+    return match !== undefined && sameValue(constraint, match)
+  })
+}
+
+// Запис судиться за ключами обох боків: поле, яке має лише один бік, теж
+// підпадає під своє правило (типове — рівність).
+function recordFits<T extends object>(
+  host: T,
+  applied: T,
+  rules: Readonly<Record<string, NestedFieldRule>>
+): boolean {
+  const h = host as Record<string, unknown>
+  const a = applied as Record<string, unknown>
+  const keys = new Set([...Object.keys(h), ...Object.keys(a)])
+  for (const key of keys) {
+    const rule = rules[key] ?? "equal"
+    switch (rule) {
+      case "notJudged":
+      case "columnLists":
+        break
+      case "equal":
+        if (!sameValue(h[key], a[key])) return false
+        break
+      case "contract":
+        if (!contractFits(host as RuntimeObject, applied as RuntimeObject)) {
+          return false
+        }
+        break
+      case "attributes":
+        if (
+          !attributesFit(
+            h[key] as RuntimeAttribute[],
+            a[key] as RuntimeAttribute[]
+          )
+        ) {
+          return false
+        }
+        break
+      case "tabularSections":
+        if (
+          !sectionsFit(h[key] as RuntimeSection[], a[key] as RuntimeSection[])
+        ) {
+          return false
+        }
+        break
+      case "constraints":
+        if (
+          !constraintsFit(
+            h[key] as RuntimeConstraint[],
+            a[key] as RuntimeConstraint[]
+          )
+        ) {
+          return false
+        }
+        break
+    }
+  }
+  return true
+}
+
+const objectFits = (host: RuntimeObject, applied: RuntimeObject): boolean =>
+  recordFits(host, applied, OBJECT_COMPATIBILITY_RULES)
+
+/**
+ * Judges whether a host built with the `host` runtime catalog may run against
+ * a database whose applied runtime catalog is `applied` (P4 spec §6.3): every
+ * fact the host relies on must hold in the applied catalog; the applied one
+ * may have more. Both sides are parsed with `runtimeCatalogSchema`: a side it
+ * does not parse is incompatible in the `format` section.
+ */
+export function judgeCatalogCompatibility(
+  host: unknown,
+  applied: unknown
+): CatalogCompatibility {
+  const h = runtimeCatalogSchema.safeParse(host)
+  const a = runtimeCatalogSchema.safeParse(applied)
+  if (!h.success || !a.success) {
+    return { status: "incompatible", section: "format" }
+  }
+  for (const key of Object.keys(
+    CATALOG_COMPATIBILITY_RULES
+  ) as (keyof CatalogRules)[]) {
+    const mismatch = judgeField(key, h.data, a.data)
+    if (mismatch !== undefined) {
+      return mismatch.id === undefined
+        ? { status: "incompatible", section: key }
+        : { status: "incompatible", section: key, id: mismatch.id }
+    }
+  }
+  return { status: "compatible" }
+}
