@@ -183,6 +183,7 @@ describe("RichText in reads", () => {
     const NOTE = { kind: "Catalog" as const, name: "Note" }
     const on = runtimeCatalogSchema.parse({
       format: 1,
+      platformVersion: "0.0.0-test",
       snapshotHash: "hash-1",
       provider: "supabase",
       objects: [

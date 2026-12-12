@@ -264,7 +264,7 @@ describe("applyMarker", () => {
     expect(h.store.get(K1)?.stale.minVersion).toBeUndefined()
   })
 
-  // І2: маркер не підтверджує рядок, що не тримає версії `v`.
+  // Маркер не підтверджує рядок, що не тримає версії `v`.
   describe("writes nothing and queues the key for a re-read when the store does not hold version v", () => {
     it("a newer version came meanwhile (an own write-back)", () => {
       const h = inEpoch()
@@ -356,7 +356,7 @@ describe("applyMarker", () => {
     })
   })
 
-  // І3: маркер не повертає значень, схованих новішою за старт позначкою.
+  // Маркер не повертає значень, схованих новішою за старт позначкою.
   describe("returns no values that are hidden or gone", () => {
     it("a hide newer than the start of the read stays", () => {
       const h = inEpoch()
@@ -513,7 +513,7 @@ describe("a marker on a row that changed between the start and the answer", () =
     // відповідає знімком сервера на мить свого старту — маркером v1.
     fake.hold = undefined
     fake.edit(TASK, key(2), { title: "newer" })
-    // Р7: два системні перечитування одного вигляду не йдуть разом, тож v2 у
+    // П4-B §6.3: два системні перечитування одного вигляду не йдуть разом, тож v2 у
     // сховище приносить завантаження другого вигляду (картки), що стартує після
     // перечитування вікна; явний `revalidate` вікна — його хвіст після осідання.
     const card = core.view({ kind: "card", object: TASK, key: key(2) })

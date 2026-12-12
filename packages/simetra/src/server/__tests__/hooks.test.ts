@@ -186,7 +186,7 @@ describe("hook order", () => {
       [TICKET, OTHER],
       [CLIENT, ID],
     ])
-    expect(result.rows.map((r) => r.ref)).toEqual([ID])
+    expect(result.rows.map((r) => r!.ref)).toEqual([ID])
   })
 
   it("passes the draft returned by beforeWrite to the core", async () => {
@@ -208,7 +208,7 @@ describe("hook order", () => {
   })
 
   /**
-   * Р7 плану T3: `beforeWrite` виконується до замка рядка, тож для об'єкта з
+   * Спека П4 §6.9: `beforeWrite` виконується до замка рядка, тож для об'єкта з
    * ним ядро перевіряє версію (`p_expected_values` — `NULL`); `onWrite` —
    * під замком, CAS за полями лишається.
    */
@@ -1961,7 +1961,7 @@ describe("tabular section arrays", () => {
       fresh(text, params) ?? core(text, params)
     const direct = await withOrder(both)
     expect((await direct.runtime.run(session, update())).rows).toEqual([row])
-    let nested: Record<string, unknown> | undefined
+    let nested: Record<string, unknown> | null | undefined
     const { runtime } = await withOrder(both, {
       "Catalog.Client": {
         async beforeWrite({ ctx, draft }) {

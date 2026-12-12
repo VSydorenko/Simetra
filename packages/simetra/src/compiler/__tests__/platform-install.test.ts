@@ -145,7 +145,7 @@ describe("platformInstall", () => {
     ])
   })
 
-  // Колонка — частина імені за `quoteIdent` (#297): кома в імені колонки в
+  // Колонка — частина імені за `quoteIdent` (спека П2 §3): кома в імені колонки в
   // лапках не ділить атом колонкового привілею
   it("splits column privilege atoms by quoted column names", () => {
     const unit = unitOf('GRANT INSERT ("a,b", c) ON public.t TO anon;')

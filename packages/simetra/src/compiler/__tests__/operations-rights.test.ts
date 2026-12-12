@@ -171,7 +171,7 @@ function adoptedMembership(): Map<string, string> {
       primaryKey: { columns: ["id"] },
       uniques: [{ columns: ["orgId", "id"] }],
       scopeColumn: "orgId",
-      // Носій скоупу — FK на ключ кореня виду (Р8).
+      // Носій скоупу — FK на ключ кореня виду (спека П2 §6).
       foreignKeys: [
         {
           name: "membership_org_fk",
@@ -396,7 +396,7 @@ describe("designer operations over rights fields", () => {
   })
 })
 
-// Перехід у форму платформи (спека декларацій функцій §5.1, Р12): мутація,
+// Перехід у форму платформи (спека декларацій функцій §5.1): мутація,
 // після якої задекларована функція стає формою платформи, у тій самій зміні
 // видаляє її декларацію, а ширші призначення форми називає попередженням.
 describe("a declared function becomes a platform form", () => {
@@ -594,7 +594,7 @@ describe("a declared function becomes a platform form", () => {
     expect(widens(result)).toEqual([])
   })
 
-  // Р7: `"a.b".c` і `a."b.c"` — різні функції, хоча зклеєний рядок у них
+  // §5.1: `"a.b".c` і `a."b.c"` — різні функції, хоча зклеєний рядок у них
   // один (`a.b.c`).
   it("matches a declaration to a form by the (schema, name) pair, not a joined string", async () => {
     const files = rightsFiles({

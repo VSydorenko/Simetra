@@ -213,7 +213,7 @@ describe("mutations on a folder with repair-class errors only", () => {
 
   it("a declared function that becomes a set function loses its declaration in the same change", async () => {
     // Функція, задекларована сервісною, стає функцією множини нового виду
-    // скоупу: без переходу (Р12) декларація на форму платформи була б новою
+    // скоупу: без переходу (§5.1) декларація на форму платформи була б новою
     // помилкою класу, а з ним зникає в тій самій зміні, тож результат
     // пишеться з помилкою класу входу.
     const files = repairOnly({
@@ -329,7 +329,7 @@ describe("mutations on a folder with repair-class errors only", () => {
 
 /**
  * Правило «до/після» хвоста мутації над теками, які мутація ще не вміє
- * породити сама (SQL правлять `declare-function` Д4 і людина): хвіст судить
+ * породити сама (SQL правлять `declare-function` і людина): хвіст судить
  * лише різницю діагностик входу й результату.
  */
 async function tail(before: Map<string, string>, after: Map<string, string>) {
@@ -384,7 +384,7 @@ describe("the before/after rule", () => {
   })
 })
 
-// Р7: ключ — кортеж; ідентифікатори в лапках з крапкою не зливаються.
+// §5.1: ключ — кортеж; ідентифікатори в лапках з крапкою не зливаються.
 describe("newRepairErrors compares keys as tuples", () => {
   const at = (schema: string, name: string) =>
     diagnostic("sql.definer-caller-unchecked", FNS, "", {

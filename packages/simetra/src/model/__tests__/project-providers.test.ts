@@ -203,6 +203,64 @@ describe("projectSchema invitations", () => {
   })
 })
 
+describe("projectSchema principals", () => {
+  it.each([
+    ["absent", undefined, true],
+    [
+      "the lower bounds",
+      { keyExpiresInDays: 1, entryKeyExpiresInHours: 1 },
+      true,
+    ],
+    [
+      "the upper bounds",
+      { keyExpiresInDays: 3650, entryKeyExpiresInHours: 168 },
+      true,
+    ],
+    ["zero days", { keyExpiresInDays: 0, entryKeyExpiresInHours: 24 }, false],
+    [
+      "over ten years",
+      { keyExpiresInDays: 3651, entryKeyExpiresInHours: 24 },
+      false,
+    ],
+    ["zero hours", { keyExpiresInDays: 30, entryKeyExpiresInHours: 0 }, false],
+    [
+      "over a week of hours",
+      { keyExpiresInDays: 30, entryKeyExpiresInHours: 169 },
+      false,
+    ],
+    [
+      "a fraction",
+      { keyExpiresInDays: 1.5, entryKeyExpiresInHours: 24 },
+      false,
+    ],
+    ["no entry term", { keyExpiresInDays: 30 }, false],
+    ["no key term", { entryKeyExpiresInHours: 24 }, false],
+    [
+      "an unknown key",
+      { keyExpiresInDays: 30, entryKeyExpiresInHours: 24, maxKeys: 2 },
+      false,
+    ],
+  ])("%s", (_name, value, ok) => {
+    const result = projectSchema.safeParse({
+      name: "App",
+      database: { provider: "postgres" },
+      ...(value === undefined ? {} : { principals: value }),
+    })
+    expect(result.success).toBe(ok)
+    if (result.success) expect(result.data.principals).toEqual(value)
+  })
+
+  // Значення за замовчуванням лягло б у канонічний знімок і змінило б хеш
+  // кожного проєкту без ключа.
+  it("adds no key to a project without principals", () => {
+    const parsed = projectSchema.parse({
+      name: "App",
+      database: { provider: "postgres" },
+    })
+    expect(Object.keys(parsed)).not.toContain("principals")
+  })
+})
+
 describe("projectSchema selfSignUp", () => {
   it.each([
     ["absent", undefined, true, undefined],

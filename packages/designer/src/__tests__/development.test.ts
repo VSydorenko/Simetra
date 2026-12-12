@@ -11,7 +11,7 @@ import {
   type DevelopmentClient,
 } from "../testing/development"
 
-// І3 (спека тестового входу §3): хост перевіряють усі три точки, і кожна —
+// Спека тестового входу §3: хост перевіряють усі три точки, і кожна —
 // до запиту. Фейк завжди відповідає «ознака є», тож відмову дає лише хост
 const REMOTE = "postgresql://u:secret@db.example.test:5432/app"
 const LOCAL = "postgresql://u:secret@127.0.0.1:5432/app"

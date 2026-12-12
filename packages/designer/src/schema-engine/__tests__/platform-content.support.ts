@@ -82,7 +82,7 @@ import {
 } from "./round-trip.support"
 
 /**
- * Живі інваріанти «платформне — лише за вмістом» (план #286) на шляху
+ * Живі інваріанти «платформне — лише за вмістом» (спека П2 §9) на шляху
  * моделі: ціль — бажаний стан скомпільованої теки (установка й шар
  * платформи в `simetra`), за потреби змінений одним SQL, → `engine.extract`
  * з межею моделі (має `simetra`) → `reverseGenerate` з нуля. Тести
@@ -171,7 +171,7 @@ async function withTaggedRole<T>(fn: (role: string) => Promise<T>): Promise<T> {
 
 const OUTBOX = `${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`
 
-/** И1–И4: чужий вміст під платформною ціллю чи ім'ям — гучна помилка теки. */
+/** Чужий вміст під платформною ціллю чи ім'ям — гучна помилка теки. */
 export function describeModelPathInvariants(): void {
   describe("from scratch over the model scope only the platform's content is the platform's", () => {
     // Контроль: та сама ціль без зміни приймається чисто, тож помилки нижче
@@ -183,9 +183,9 @@ export function describeModelPathInvariants(): void {
       expect(await adoptedFromScratch(files(), "")).toEqual([])
     })
 
-    // Пари нормалізації (Р5) записано з живого extract; тут вони лишаються
+    // Пари нормалізації записано з живого extract; тут вони лишаються
     // формами живого каталогу на профілі прогону, інакше правило помічника
-    // звіряло б не те, що дає база (И8)
+    // звіряло б не те, що дає база
     it("the recorded catalog forms are the live catalog's", async () => {
       const files = projectWithKind()
       const compiled = await compile(files)
@@ -210,7 +210,7 @@ export function describeModelPathInvariants(): void {
       ).toEqual(CATALOG_OUTBOX_TABLE)
     })
 
-    it("a grant with the grant option under an install grant is refused (И1)", async () => {
+    it("a grant with the grant option under an install grant is refused", async () => {
       expect(
         await adoptedFromScratch(
           emptyProject(),
@@ -224,7 +224,7 @@ export function describeModelPathInvariants(): void {
       ])
     })
 
-    it("a grant on the outbox prune function to another role is refused (И2)", async () => {
+    it("a grant on the outbox prune function to another role is refused", async () => {
       await withTaggedRole(async (role) => {
         expect(
           await adoptedFromScratch(
@@ -240,7 +240,7 @@ export function describeModelPathInvariants(): void {
       })
     })
 
-    it("a grant on a shared mechanics function to another role is refused (И3)", async () => {
+    it("a grant on a shared mechanics function to another role is refused", async () => {
       await withTaggedRole(async (role) => {
         expect(
           await adoptedFromScratch(
@@ -256,7 +256,7 @@ export function describeModelPathInvariants(): void {
       })
     })
 
-    it("an outbox policy given to another role is refused (И4)", async () => {
+    it("an outbox policy given to another role is refused", async () => {
       await withTaggedRole(async (role) => {
         expect(
           await adoptedFromScratch(

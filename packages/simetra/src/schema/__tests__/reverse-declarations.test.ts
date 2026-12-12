@@ -591,7 +591,7 @@ describe("the check of a declaration", () => {
       callers: [],
       check: { action: "read", row: ROW },
     })
-    // Компіляція дає рівно стан бази: жодного гранту, виняток Д2 діє
+    // Компіляція дає рівно стан бази: жодного гранту, виняток `sql.platform-function-call` діє
     expect(errorsOf(result)).toEqual([])
     expect(
       [...result.files.keys()].filter((p) => p.includes("grant__"))
@@ -717,7 +717,7 @@ describe("the ACL of a definer function", () => {
     async (c) => {
       for (const sql of [
         guarded("rpc"),
-        // Поза закритою оболонкою декларації немає, але грант не мовчить (Р9)
+        // Поза закритою оболонкою декларації немає, але грант не мовчить
         rpc("rpc", "NULL;").replace(" SET search_path = ''", ""),
       ]) {
         const result = await reverseGenerate(
@@ -1139,7 +1139,7 @@ describe("repeated adoption", () => {
   })
 })
 
-describe("policy functions of debt (Р9, І6)", () => {
+describe("policy functions of debt", () => {
   // Таблиці фікстури функції політики — з фізичного знімка її теки; тека
   // зворотної генерації — прийом з нуля: лише проєкт
   const FOLDER_OF_POLICY = () =>

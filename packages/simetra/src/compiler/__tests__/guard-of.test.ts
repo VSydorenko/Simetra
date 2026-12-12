@@ -67,7 +67,7 @@ const guard = (args: string, fnName = "rights_require") =>
 const GOOD = guard("'read', 'task', p_row")
 const perform = (call: string) => body(`BEGIN PERFORM ${call}; END`)
 
-// Інваріант І5: кожна причина `check-not-applied` має червоний тест. Мутація —
+// Кожна причина `check-not-applied` має червоний тест. Мутація —
 // прибрати відповідну перевірку `guardOf`: рядок тоді дає `{ ok: true }`.
 describe("guardOf", () => {
   it.each<{ name: string; sql: string; reason: string }>([
@@ -417,7 +417,7 @@ describe("sql.declaration-check-not-applied in the pipeline", () => {
     )
     expect(ok).toBe(false)
     expect(found).toHaveLength(1)
-    // Р5: діагностика вказує на `.sql` функції й рядок першого оператора
+    // §5.6: діагностика вказує на `.sql` функції й рядок першого оператора
     // тіла (рядок 1 — `CREATE FUNCTION`, тіло `$$BEGIN` — на ньому ж, а
     // `BEGIN` перший оператор блоку, тож рядок 1), а не на запис декларації.
     expect(found[0]).toMatchObject({
@@ -435,7 +435,7 @@ describe("sql.declaration-check-not-applied in the pipeline", () => {
   })
 
   // Мутація: повернути пропуск без `user`/`command` у `checkDeclaredGuards`
-  // (спека §5.2, Р4: судить кожну декларацію з `check`, зокрема `[]` і service).
+  // (спека §5.2: судить кожну декларацію з `check`, зокрема `[]` і service).
   it.each<{ callers: SqlFunctionDeclaration["callers"] }>([
     { callers: [] },
     { callers: ["service"] },

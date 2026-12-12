@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { SERVICE_USER_KINDS } from "../kinds/catalog"
 import { metadataRefSchema } from "../schemas/metadata-ref"
 import { LIMIT_REASONS } from "./errors"
 import { TABULAR_LINES_MAX } from "./read"
@@ -19,6 +20,9 @@ export const OBJECT_OPERATIONS = [
   // рядка, без значень; дописано в кінець з тієї ж причини, що й вище.
   "post",
   "unpost",
+  // Провізія службового користувача (спека принципалів §5.2): дописано в
+  // кінець з тієї ж причини.
+  "provisionPrincipal",
 ] as const
 
 export type ObjectOperation = (typeof OBJECT_OPERATIONS)[number]
@@ -41,6 +45,8 @@ export const OPERATION_EVENTS: Readonly<
   issueInvitation: undefined,
   post: "posting",
   unpost: "undoPosting",
+  // Хуків об'єкта провізія не виконує: вона не пише значень клієнта.
+  provisionPrincipal: undefined,
 }
 
 // `z.guid()`, а не `z.uuid()`: Postgres приймає UUID без RFC-варіанта.
@@ -224,6 +230,17 @@ export const operationSchema = z.discriminatedUnion("action", [
     object: metadataRefSchema,
     id: rowIdSchema,
     expectedVersion: optionalVersionSchema,
+  }),
+  // Провізія службового користувача (спека принципалів §5.2): `id` — учасник
+  // чи id нового рядка «Користувачів»; `user` — лише на довіднику членства.
+  // Чи є він, залежить від об'єкта, якого T0 не знає, тож перевіряє T3.
+  z.strictObject({
+    action: z.literal("provisionPrincipal"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+    user: rowIdSchema.optional(),
+    kind: z.enum(SERVICE_USER_KINDS),
+    description: z.string(),
   }),
 ])
 

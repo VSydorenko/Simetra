@@ -402,7 +402,7 @@ describe("reverseGenerate", () => {
   it.each(["supabase", "postgres"] as const)(
     "%s: a grant on the outbox prune function to another role goes to the folder and is refused",
     async (provider) => {
-      // Ціль гранту — функція установки, але роль і привілей не її (И2):
+      // Ціль гранту — функція установки, але роль і привілей не її:
       // за вмістом це не платформне, тож тека отримує грант, а компіляція
       // відмовляє за ціллю в `simetra`
       const install = await compile(
@@ -1871,7 +1871,7 @@ describe("reverseGenerate", () => {
   )
 
   it("a trigger under a mechanics name with another event goes to the folder", async () => {
-    // Вміст, а не ім'я (И4): тригер з ім'ям механіки на таблиці з її
+    // Вміст, а не ім'я: тригер з ім'ям механіки на таблиці з її
     // колонками, але `AFTER` замість `BEFORE`, — дослівний SQL таблиці.
     const trigger = noteLayer().find((u) => u.name === "note_simetra_touch")!
     const changed = trigger.sql.replace(" BEFORE ", " AFTER ")
@@ -2378,7 +2378,7 @@ describe("reverseGenerate", () => {
   })
 
   it("over a kept folder a foreign grant on what the platform grants is refused, not dropped", async () => {
-    // Перший introspect бази, вже керованої Simetra (И7): гранти, які
+    // Перший introspect бази, вже керованої Simetra: гранти, які
     // рендерить тека, — платформні за вмістом і не пишуться. Чужий грант на
     // функцію множини чи таблицю виду з контрактом доступу (ADP схеми,
     // ручний GRANT) з еталоном не збігається: він іде в теку, і компілятор
@@ -2459,7 +2459,7 @@ describe("reverseGenerate", () => {
   })
 
   it("over a kept folder the movement query wrapper is described by the document, not written", async () => {
-    // Обгортку запиту рухів описує блок документа, а не генератор (Р4): її
+    // Обгортку запиту рухів описує блок документа, а не генератор: її
     // ідентичність — серед описаних файлом користувача, тож прийом поверх
     // теки її не пише; розбіжність тіла показує `diff`, а не introspect
     const block =
@@ -2511,7 +2511,7 @@ describe("reverseGenerate", () => {
   })
 
   it("over a kept folder a generated unit with another body goes to the folder and is refused", async () => {
-    // Згенеровану одиницю теки описує не файл користувача, а генератор (Р4):
+    // Згенеровану одиницю теки описує не файл користувача, а генератор:
     // вона платформна лише за вмістом. Функція механіки з іншим тілом під
     // тим самим ім'ям — чужий SQL, і компіляція відмовляє за схемою `simetra`
     const kept = keptCatalog()

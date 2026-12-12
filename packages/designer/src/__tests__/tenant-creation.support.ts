@@ -137,7 +137,7 @@ export const heldTarget = (
         const owner = new pg.Client({ connectionString: url })
         await owner.connect()
         try {
-          await seedMarker(owner, model.hash)
+          await seedMarker(owner, buildRuntimeCatalog(model))
           const users = await seed(owner)
           await use({
             dir,
@@ -561,7 +561,7 @@ export function throughCases(target: Targets, port: Port): void {
       createOrganization({ title: "x" }),
       createOrganization({ title: "y" }),
     ])
-    const ids = created.rows.map((r) => r[key] as string)
+    const ids = created.rows.map((r) => r![key] as string)
     expect(new Set(ids).size).toBe(2)
     expect(await fullAccessScopes(a, creator)).toEqual([...ids].sort())
   })

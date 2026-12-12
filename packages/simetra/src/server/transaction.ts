@@ -27,7 +27,7 @@ import { logsDatabaseError, mapDatabaseError, type ErrorPhase } from "./errors"
 import { inCommand, outsideCommand, rejectNested } from "./hook-context"
 import type { Chain } from "./batch-version"
 import {
-  issueForbidden,
+  actForbidden,
   prepareInput,
   runPhase,
   type PreparedOperation,
@@ -179,7 +179,7 @@ export const COMMAND_ROLE = statement(
 export const FILES_ROLE = statement(
   `SET LOCAL ROLE ${ident(PLATFORM_ROLES.files)}`
 )
-// Claims і кожне закріплене налаштування T0 — одним оператором (Р17): текст
+// Claims і кожне закріплене налаштування T0 — одним оператором (спека П4 §6.5 крок 2): текст
 // значень у рядку ядра (момент, `bytea`, `real`/`double precision`, дати)
 // і рівність CAS за полями не залежать від налаштувань ролі входу чи бази
 // (`extra_float_digits` < 1 округлював би число). Перелік — лише з T0:
@@ -198,7 +198,7 @@ const transactionTimeout = (param: string) =>
 // Межі часу команди — у тому самому операторі claims, без кругового запиту
 // (Ф4, Ф6). Запобіжники простою й транзакції — бюджет + 1 с: бюджет
 // спрацьовує раніше, вони ловлять завислий хук чи обірваного клієнта.
-// Режим злиття сигналів скидається тут же (Р14): значення з
+// Режим злиття сигналів скидається тут же: значення з
 // `ALTER ROLE … SET` ролі входу інакше гасило б сигнал на фазу з першої фази.
 // Порожній рядок — не режим злиття: `simetra.signal` гасить лише точне значення.
 const COMMAND_CLAIMS_TEXT =
@@ -241,7 +241,7 @@ export const CURRENT_USER = statement(
  * Помилка порту як відмова спроби. Кожен `command.internal` мапінгу йде в
  * журнал з повною помилкою: назовні — лише код. `commitSent` — помилка
  * прийшла на `COMMIT`, уже надісланий базі; `deletes` — об'єкти фаз
- * `delete` спроби, для відкладеного `23503` на `COMMIT` (Р10).
+ * `delete` спроби, для відкладеного `23503` на `COMMIT` (спека П4 §6.10).
  */
 export function terminalOf(
   raw: unknown,
@@ -410,7 +410,7 @@ export class Transaction {
   private commitSent = false
   /**
    * Об'єкти фаз `delete` спроби: відкладений `23503` приходить на `COMMIT`
-   * без фази, а Р10 мусить діяти й там (спека П4 §6.10).
+   * без фази, а відмова `referenced` мусить діяти й там (спека П4 §6.10).
    */
   private readonly deletes = new Set<RuntimeObject>()
 
@@ -542,7 +542,7 @@ export class Transaction {
    * `invalidate` пари (скоуп, об'єкт) у режимі злиття — один на пару, на
    * фазі, а не перед `COMMIT`: пізніша фаза могла б вивести писаря зі
    * скоупу, і режим відправки відхилив би сигнал. Пара — з каталогу й рядка
-   * ядра (Р9): нескоуплений об'єкт — `ZERO_UUID`.
+   * ядра (П4-B §8.2): нескоуплений об'єкт — `ZERO_UUID`.
    */
   async invalidate(
     object: RuntimeObject,
@@ -682,7 +682,7 @@ async function attempt(
   const tx: Transaction = new Transaction(client, state, deadline)
   tx.act = act
   tx.actClaim = hasActClaim(claims)
-  const rows: Record<string, unknown>[] = []
+  const rows: (Record<string, unknown> | null)[] = []
   let epoch = ""
   let tag: string
   try {
@@ -949,11 +949,15 @@ export async function runCommand(
   } catch {
     throw new CommandFailure(INTERNAL)
   }
-  // Видача в сесії з `act` — відмова до бази (спека запрошень §4, крок 2):
-  // секрет ліг би в контекст агента. Фаза перевіряє те саме для `ctx.run`.
-  const issue = ops.find((op) => op.action === "issueInvitation")
-  if (issue !== undefined && hasActClaim(claims)) {
-    throw new CommandFailure(issueForbidden(issue.object))
+  // Видача й провізія в сесії з `act` — відмова до бази (спека запрошень §4,
+  // крок 2; спека принципалів §5.2, крок 1): секрет чи службовий користувач
+  // лягли б у контекст агента. Фаза перевіряє те саме для `ctx.run`.
+  const refused = ops.find(
+    (op) =>
+      op.action === "issueInvitation" || op.action === "provisionPrincipal"
+  )
+  if (refused !== undefined && hasActClaim(claims)) {
+    throw new CommandFailure(actForbidden(refused.object, refused.action))
   }
   // Знімок входу одразу й копія на кожну спробу: ні викликач після виклику,
   // ні невдала спроба не змінюють того, що виконує наступна. Id, які

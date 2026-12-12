@@ -59,7 +59,7 @@ const inTeam = (kind: "Document" | "CustomTable") => ({
             uuidColumn(6703, "teamId", "team_id"),
           ],
           primaryKey: { columns: ["id"] },
-          // Носій скоупу — FK на ключ зовнішнього кореня виду (Р8).
+          // Носій скоупу — FK на ключ зовнішнього кореня виду (спека П2 §6).
           foreignKeys: [
             {
               name: "team_table_team_fk",

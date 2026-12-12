@@ -2,6 +2,8 @@ import {
   KIND_REGISTRY,
   MEMBERSHIP_SET_FUNCTION,
   acceptInvitationAction,
+  provisionPrincipalMemberAction,
+  provisionPrincipalUsersAction,
   type KindAction,
   type Project,
 } from "simetra/model"
@@ -9,7 +11,7 @@ import type { Contracts } from "../contracts"
 import { diagnostic, type Diagnostic } from "../diagnostics"
 import { PROJECT_FILE, type ParsedObject } from "../stages/files"
 import type { ResolvedReference } from "../stages/identity"
-import { isMembershipCatalog, scopeKindOf, sourceLevel } from "./facts"
+import { isMembershipCatalog, isUsers, scopeKindOf, sourceLevel } from "./facts"
 import { must, projectTarget } from "./references"
 
 /** Вид скоупу, на якому діють запрошення: його довідник членства й призначень. */
@@ -26,6 +28,37 @@ type InvitationProject = Pick<
   "scopeKinds" | "membershipSources" | "assignmentSources"
 >
 
+/** Рівень зберігання глобальних «Призначень ролей» у множині прийнятих рівнів. */
+const GLOBAL_LEVEL = Symbol("global")
+
+/**
+ * Рівні зберігання призначень, покриті прийнятими джерелами: id виду скоупу
+ * чи глобальний. Контейнерні призначення лежать у довідниках виду контейнера,
+ * а нескоупленого контейнера — у глобальних (спека прав §4.6), тож прийняте
+ * джерело контейнерного рівня належить тому ж рівню.
+ */
+function adoptedAssignmentLevels(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: InvitationProject
+): ReadonlySet<string | typeof GLOBAL_LEVEL> {
+  const byId = new Map(objects.map((o) => [o.id, o]))
+  return new Set(
+    project.assignmentSources.flatMap(
+      (_, index): (string | typeof GLOBAL_LEVEL)[] => {
+        const level = sourceLevel(project, index, references)
+        if (level === undefined) return []
+        if (level.level === "global") return [GLOBAL_LEVEL]
+        if (level.level === "scope") return [level.scopeKindId]
+        if (level.level !== "container") return []
+        const container = byId.get(level.containerId)
+        if (container === undefined) return []
+        return [scopeKindOf(container, references) ?? GLOBAL_LEVEL]
+      }
+    )
+  )
+}
+
 /**
  * Види скоупу, придатні для запрошень (спека запрошень §1), без огляду на
  * ключ `invitations`: довідник членства й системні «Призначення ролей» свого
@@ -38,22 +71,12 @@ export function invitationCapableKinds(
   references: readonly ResolvedReference[],
   project: InvitationProject
 ): InvitationKind[] {
-  const byId = new Map(objects.map((o) => [o.id, o]))
   const ofKind = (match: (object: ParsedObject) => boolean, kindId: string) =>
     objects.filter((o) => match(o) && scopeKindOf(o, references) === kindId)
-  // Контейнерні призначення лежать у довідниках виду контейнера (спека прав
-  // §4.6), тож прийняте джерело контейнерного рівня теж належить виду.
-  const adoptedAssignments = new Set(
-    project.assignmentSources.flatMap((_, index) => {
-      const level = sourceLevel(project, index, references)
-      if (level === undefined) return []
-      if (level.level === "scope") return [level.scopeKindId]
-      if (level.level !== "container") return []
-      const container = byId.get(level.containerId)
-      const kindId =
-        container === undefined ? undefined : scopeKindOf(container, references)
-      return kindId === undefined ? [] : [kindId]
-    })
+  const adoptedAssignments = adoptedAssignmentLevels(
+    objects,
+    references,
+    project
   )
   const adoptedMembership = new Set(
     project.membershipSources.flatMap((_, index) => {
@@ -121,23 +144,92 @@ export function invitationMemberships(
 }
 
 /**
- * Стандартні дії об'єкта: реєстр виду плюс платформна `acceptInvitation` на
- * довіднику членства виду з запрошеннями. Те саме рішення відкриває ядро й
+ * Цілі провізії службового користувача (спека М9 §5.2), лише з `principals`:
+ * довідники членства видів, придатних для запрошень, — без вимоги оголосити
+ * запрошення, бо ядро провізії судить ті самі довідник членства й системні
+ * «Призначення ролей» рівня, — і «Користувачі», коли є глобальний рівень
+ * призначень: системні глобальні «Призначення ролей» без прийнятого джерела
+ * глобального рівня (те саме правило, що для виду скоупу). Одне рішення для
+ * дії, контракту, факту виду й каталогу рантайму.
+ */
+export interface PrincipalTargets {
+  /** Види скоупу з провізією на рівні скоупу. */
+  kinds: InvitationKind[]
+  /** Id «Користувачів», коли є провізія глобального рівня. */
+  users?: string
+}
+
+export function principalTargets(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: InvitationProject & Pick<Project, "principals">
+): PrincipalTargets {
+  if (project.principals === undefined) return { kinds: [] }
+  const kinds = invitationCapableKinds(objects, references, project)
+  const users = objects.filter(isUsers)
+  const globalAssignments = objects.filter(
+    (o) =>
+      KIND_REGISTRY[o.kind].rightsSystem?.(o.data) === "roleAssignments" &&
+      scopeKindOf(o, references) === undefined
+  )
+  const [user, ...moreUsers] = users
+  // Як у виду скоупу: двох довідників без помилки стадії 4 не буває, тож не
+  // вгадувати, котрий із них.
+  const global =
+    user?.id !== undefined &&
+    moreUsers.length === 0 &&
+    globalAssignments.length === 1 &&
+    !adoptedAssignmentLevels(objects, references, project).has(GLOBAL_LEVEL)
+  return global ? { kinds, users: user.id } : { kinds }
+}
+
+/**
+ * Об'єкти з платформними діями: довідники членства видів із запрошеннями й
+ * цілі провізії. Одне значення для дій моделі й контрактів прав.
+ */
+export interface PlatformActionTargets {
+  invitations: ReadonlySet<string>
+  principals: PrincipalTargets
+}
+
+export function platformActionTargets(
+  objects: readonly ParsedObject[],
+  references: readonly ResolvedReference[],
+  project: InvitationProject & Pick<Project, "invitations" | "principals">
+): PlatformActionTargets {
+  return {
+    invitations: invitationMemberships(objects, references, project),
+    principals: principalTargets(objects, references, project),
+  }
+}
+
+/**
+ * Стандартні дії об'єкта: реєстр виду плюс платформні — `acceptInvitation` на
+ * довіднику членства виду з запрошеннями й `provisionPrincipal` на цілях
+ * провізії. Те саме рішення відкриває ядро й
  * грант видалення учасника (`CompiledScopeKind.invitations`), тож сам ключ
  * нічого не змінює: без нього немає ні `acceptInvitation`, ні `delete`
  * довідника членства. Правило вставки учасника (спека запрошень §3) — на
  * весь проєкт, поза цим рішенням.
- * Останньою й не природною: природна чи перехідна зняла б колонку
+ * Останніми й не природними: природна чи перехідна зняла б колонку
  * користувача з `update` і зі вставки учасника.
  */
 export function standardActionsOf(
   object: { kind: ParsedObject["kind"]; data: unknown; id?: string },
-  memberships: ReadonlySet<string>
+  targets: PlatformActionTargets
 ): readonly KindAction[] {
   const standard = KIND_REGISTRY[object.kind].actions(object.data)
-  return object.id !== undefined && memberships.has(object.id)
-    ? [...standard, acceptInvitationAction]
-    : standard
+  const id = object.id
+  if (id === undefined) return standard
+  const { invitations, principals } = targets
+  return [
+    ...standard,
+    ...(invitations.has(id) ? [acceptInvitationAction] : []),
+    ...(principals.kinds.some((k) => k.membership === id)
+      ? [provisionPrincipalMemberAction]
+      : []),
+    ...(principals.users === id ? [provisionPrincipalUsersAction] : []),
+  ]
 }
 
 /**

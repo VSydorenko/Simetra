@@ -108,6 +108,7 @@ describe("planPlatformFunctions", () => {
       [
         ...layer,
         "simetra.applied_snapshot_hash()",
+        "simetra.applied_runtime_catalog()",
         "simetra.row_version_epoch()",
         "simetra.reset_row_version_epoch()",
       ].sort()
@@ -492,7 +493,10 @@ describe("buildPlan", () => {
         statement: () => Promise.reject(new Error("no statement expected")),
         transaction: (db, _end, fn) =>
           fn({
-            query: async <R extends Record<string, unknown>>(sql: string) =>
+            query: async <R extends Record<string, unknown>>(
+              sql: string,
+              params?: unknown[]
+            ) =>
               (sql.includes("server_version_num")
                 ? [{ num: 170004, version: "17.4", major: 17 }]
                 : sql.includes("AS bypassrls")
@@ -504,7 +508,11 @@ describe("buildPlan", () => {
                           : []),
                         role(PLATFORM_ROLES.signalConsumer),
                       ]
-                    : []) as unknown as R[],
+                    : sql.includes("rolname AS name")
+                      ? ((params?.[0] ?? []) as string[]).map((name) => ({
+                          name,
+                        }))
+                      : []) as unknown as R[],
             extract: () => Promise.reject(new Error("no extract expected")),
           }),
       }
@@ -1189,6 +1197,9 @@ async function fakeTarget(
         members: [],
         requestPath: [],
       }))
+    // Ролі, яких бажаний SQL не відносить до платформних, у цій цілі є
+    if (sql.includes("rolname AS name"))
+      return (params[0] as string[]).map((name) => ({ name }))
     if (sql.includes("AS session")) return [{ session: "app" }]
     if (sql.includes("surface_rel")) return [fingerprint]
     if (sql.includes("current_setting(s.name)"))

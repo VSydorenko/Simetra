@@ -55,6 +55,12 @@ export const COMMAND_CORE_ERRORS = {
     errcode: "P0001",
     message: "invitation.not-pending",
   },
+  // Провізія службового користувача (спека М9 §5.2, крок 2 ядра): та сама
+  // форма, що в запрошення, — свій `MESSAGE` під `P0001`.
+  principalNotPending: {
+    errcode: "P0001",
+    message: "principal.not-pending",
+  },
   // Відмова проведеного документа (спека «Документ» §5.7, §5.1): `mark_deletion` на
   // рядку зі станом «проведено»; К3 ділить пару з `post` і тригером
   // незмінності. `P0001` — той самий `errcode`, що й `command.conflict`, тож T3
@@ -153,6 +159,12 @@ export const CURRENT_USER_FUNCTION_NAME = "current_user_id"
 
 /** Функція хеша застосованого знімка (схема — `PLATFORM_SCHEMA`). */
 export const APPLIED_SNAPSHOT_HASH_FUNCTION_NAME = "applied_snapshot_hash"
+
+/**
+ * Функція застосованого каталогу рантайму (схема — `PLATFORM_SCHEMA`): `jsonb`
+ * `{"catalog": …}` з рядка marker, `NULL` без рядка.
+ */
+export const APPLIED_RUNTIME_CATALOG_FUNCTION_NAME = "applied_runtime_catalog"
 
 /** Функція епохи версій рядків бази (схема — `PLATFORM_SCHEMA`). */
 export const ROW_VERSION_EPOCH_FUNCTION_NAME = "row_version_epoch"

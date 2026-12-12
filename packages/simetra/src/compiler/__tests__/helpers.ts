@@ -1,8 +1,10 @@
 import {
+  PLATFORM_VERSION,
   SQL_DEBT_FILE,
   expectsKindLabel,
   toSnakeCase,
   type MetadataKind,
+  type RuntimeCatalog,
 } from "simetra/model"
 import { expect } from "vitest"
 import type { Diagnostic, RuleCode } from "../diagnostics"
@@ -121,6 +123,18 @@ export function project(overrides: Record<string, unknown> = {}) {
     database: { provider: "supabase" },
     ...overrides,
   }
+}
+
+/**
+ * Каталог рантайму без об'єктів — опція `runtimeCatalog` прогонів раннера,
+ * що не судять каталогу (поруч із заглушкою `snapshot`).
+ */
+export const STUB_RUNTIME_CATALOG: RuntimeCatalog = {
+  format: 1,
+  platformVersion: PLATFORM_VERSION,
+  snapshotHash: "stub",
+  provider: "supabase",
+  objects: [],
 }
 
 /** Спільний `.sql` з функціями множини скоупів проєкту фікстури. */
@@ -342,7 +356,7 @@ export function customTable(
       },
     ],
     // Скоуплена таблиця з `scopeColumn` без власних FK отримує FK носія: це
-    // типова фікстура, а тест правила носія (Р8) передає `foreignKeys` явно.
+    // типова фікстура, а тест правила носія (спека П2 §6) передає `foreignKeys` явно.
     ...(typeof overrides.scope === "string" &&
     overrides.scope !== "none" &&
     typeof overrides.scopeColumn === "string" &&
@@ -357,7 +371,7 @@ export function customTable(
   })
 }
 
-/** FK носія скоупу на корінь виду `scopedProject()` (Р8: без нього `scopeColumn` — помилка). */
+/** FK носія скоупу на корінь виду `scopedProject()` (спека П2 §6: без нього `scopeColumn` — помилка). */
 function scopeCarrierForeignKey(scope: string, column: string) {
   return {
     name: `${column}_scope_fk`,

@@ -248,7 +248,7 @@ const namespaces: Rule = (value, path) => {
       ? []
       : [`${path}: must be exactly the namespaces ${expected.join(", ")}`]
   // Поріг злиття + 1 (`invalidate`) мусить уміститися в історію: інакше
-  // короткий розрив на великій команді не відновлюється (Р23)
+  // короткий розрив на великій команді не відновлюється (П4-B §8.2)
   const simetra = value.find((n) => isRecord(n) && n.name === "simetra")
   const history =
     isRecord(simetra) &&
@@ -316,7 +316,7 @@ const config = object({
 })
 
 /**
- * Refusals of a Centrifugo config (P4-B block B2, invariant 11): every level
+ * Refusals of a Centrifugo config (postgres profile spec §6.1): every level
  * is a whitelist of keys, so a client permission (`allow_*_for_*`,
  * anonymous connect, presence), an insecure or admin mode, a secret
  * (`hmac_secret_key`, a DSN), another listener (`http_server`, `grpc_api`)

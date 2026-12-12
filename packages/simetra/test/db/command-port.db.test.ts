@@ -150,7 +150,7 @@ describe("CommandDatabase over pg.Pool", () => {
   )
 
   it("pins every setting of PINNED_SESSION_SETTINGS over the login role's values", async () => {
-    // І11: сусідні `double precision`, які `extra_float_digits = -3` зливає
+    // Закріплені налаштування: сусідні `double precision`, які `extra_float_digits = -3` зливає
     // в один текст, — хибний збіг CAS за полями (рівність закодованих
     // `to_jsonb`, як у `rowJson` ядра) і втрата точності в результаті.
     const exact = "0.30000000000000004"

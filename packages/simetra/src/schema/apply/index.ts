@@ -32,7 +32,6 @@ export {
 } from "./state"
 export { readServerFacts, type ServerFacts } from "./server"
 export { checkOwnerAttributes, ownerRefusal } from "./owner-gate"
-export { PLATFORM_VERSION } from "./version"
 export { DEVELOPMENT_DATABASE_SQL } from "./development-database"
 export { tableKey } from "./table-key"
 export {
@@ -329,13 +328,13 @@ export {
   type PlanOutcome,
 } from "./plan"
 export {
-  checkPlatformRoles,
+  checkRoles,
   ensurePlatformRoles,
   platformRoleGate,
   platformRoleSet,
   platformRoleRefusals,
   readPlatformRoles,
-  requiredPlatformRoles,
+  requiredRoles,
   type PlatformLoginRole,
   type PlatformRoleOutcome,
   type PlatformRoleRow,

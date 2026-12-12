@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { PLATFORM_SCHEMA, objectTable } from "simetra/model"
-import { INPUT_COLUMNS } from "../rights/admin-tables"
+import { INPUT_COLUMNS, rightsAdminTables } from "../rights/admin-tables"
 import { snapshotInputs } from "../rights/actor-snapshot"
 import { LIVE, liveInputs } from "../rights/functions"
 import {
@@ -437,6 +437,49 @@ describe("rights administration storage", () => {
         )
         .filter((u) => u.class === "grant" || u.class === "policy")
     ).toEqual([])
+  })
+
+  // Факт рівня службових користувачів (спека М9 §5.2): є з «Користувачами»
+  // незалежно від `principals`, закритий, як решта таблиць платформи.
+  it("adds the service users fact table with the Users catalog", async () => {
+    const result = await compileRights(withRoles())
+    const table = result.model!.physical.tables.find(
+      (t) => t.schema === PLATFORM_SCHEMA && t.name === "service_users"
+    )!
+    expect(table.origin.part).toBe("serviceUsers")
+    expect(table.columns.map((c) => [c.name, c.type, c.notNull])).toEqual([
+      ["user_id", "uuid", true],
+      ["kind", "text", true],
+      ["scope_kind_id", "uuid", false],
+      ["scope", "uuid", false],
+      ["member", "uuid", false],
+    ])
+    expect(table.primaryKey?.columns).toEqual(["user_id"])
+    expect(table.checks).toEqual([
+      {
+        name: "service_users_kind_check",
+        expression: "kind IN ('machine', 'system')",
+      },
+      {
+        name: "service_users_level_check",
+        expression:
+          "(scope_kind_id IS NULL AND scope IS NULL AND member IS NULL) OR (scope_kind_id IS NOT NULL AND scope IS NOT NULL AND member IS NOT NULL)",
+      },
+    ])
+    expect(table.foreignKeys).toEqual([])
+    expect(
+      result
+        .model!.sqlUnits.filter((u) => /service_users/.test(u.sql))
+        .filter((u) => u.class === "grant" || u.class === "policy")
+    ).toEqual([])
+    // Вхід `users` — єдине, що вмикає таблицю: та сама модель без нього
+    // факту не має.
+    const names = (users: boolean) =>
+      rightsAdminTables(result.model!.objects, false, users).map((t) => t.name)
+    expect(names(true)).toContain("service_users")
+    expect(names(false)).toEqual(
+      names(true).filter((name) => name !== "service_users")
+    )
   })
 
   it("does not add rights storage without roles and system catalogs", async () => {

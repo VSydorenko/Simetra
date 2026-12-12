@@ -40,9 +40,10 @@ describe("wire schemas", () => {
   // Помилка й зміна — інтерфейси, не схеми: поле, додане до логічної форми
   // без форми передачі, має зламати перевірку типів.
   it("carry the same fields as the logical error and change", () => {
-    // `shortage` до К5b лише в процесі (спека документа §5.5): дріт його не несе.
+    // `shortage` до К5b лише в процесі (спека документа §5.5), місце
+    // несумісності моделі `section` і `id` — теж (П4 §6.3): дріт їх не несе.
     expectTypeOf<keyof WireCommandError>().toEqualTypeOf<
-      Exclude<keyof CommandError, "shortage">
+      Exclude<keyof CommandError, "shortage" | "section" | "id">
     >()
     expectTypeOf<keyof WireChange>().toEqualTypeOf<keyof Change>()
   })
@@ -143,6 +144,40 @@ describe("wire schemas", () => {
       "an issueInvitation by object reference",
       false,
       { action: "issueInvitation", object: REF, id: ID },
+    ],
+    [
+      "a provisionPrincipal",
+      true,
+      {
+        action: "provisionPrincipal",
+        object: OBJECT_ID,
+        id: ID,
+        user: ID,
+        kind: "machine",
+        description: "crm",
+      },
+    ],
+    [
+      "a provisionPrincipal of a human kind",
+      false,
+      {
+        action: "provisionPrincipal",
+        object: OBJECT_ID,
+        id: ID,
+        kind: "human",
+        description: "crm",
+      },
+    ],
+    [
+      "a provisionPrincipal by object reference",
+      false,
+      {
+        action: "provisionPrincipal",
+        object: REF,
+        id: ID,
+        kind: "machine",
+        description: "crm",
+      },
     ],
     [
       "a publish without a version",
@@ -341,6 +376,58 @@ describe("wire schemas", () => {
         wireRunResultFor([{ action: "update" }]).safeParse(plain).success
       ).toBe(true)
       expect(wireRunResultSchema.safeParse(plain).success).toBe(true)
+    })
+  })
+
+  // Р-ПМ1-9: `null` — «рядка, видимого клієнту, немає», лише на позиції
+  // провізії глобального рівня (без `user`); деінде — дефект сервера.
+  describe("wireRunResultFor: the null position", () => {
+    const catalogRow = { id: ID, version_col: "1" }
+    const global = { action: "provisionPrincipal" }
+    const member = { action: "provisionPrincipal", user: ID }
+    const ok = (
+      operations: { action: string; user?: string }[],
+      rows?: unknown[]
+    ) =>
+      wireRunResultFor(operations).safeParse({
+        ...(rows === undefined ? {} : { rows }),
+        changes: [],
+        epoch: EPOCH,
+      }).success
+
+    it("takes null at the position of a global provision", () => {
+      expect(ok([{ action: "create" }, global], [catalogRow, null])).toBe(true)
+    })
+
+    it.each<[string, { action: string; user?: string }]>([
+      ["create", { action: "create" }],
+      ["update", { action: "update" }],
+      ["issueInvitation", { action: "issueInvitation" }],
+      ["a provision on the membership catalog", member],
+    ])("refuses null at a %s position", (_, op) => {
+      expect(ok([op], [null])).toBe(false)
+    })
+
+    it("refuses a row at the position of a global provision", () => {
+      expect(ok([global], [catalogRow])).toBe(false)
+    })
+
+    it("takes a row at the position of a membership provision", () => {
+      expect(ok([member], [catalogRow])).toBe(true)
+    })
+
+    it("takes a result without rows: over the budget there are no positions", () => {
+      expect(ok([global])).toBe(true)
+    })
+
+    it("the plain schema takes null only as a value, not by position", () => {
+      expect(
+        wireRunResultSchema.safeParse({
+          rows: [null],
+          changes: [],
+          epoch: EPOCH,
+        }).success
+      ).toBe(true)
     })
   })
 

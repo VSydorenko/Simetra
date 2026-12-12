@@ -315,7 +315,7 @@ export function defineRightsClientSnapshotCases(options: {
       }
     })
 
-    // Р-К1-9: той самий факт, що бере предикат неявного читання; роль без
+    // Спека прав контейнера §1, «Клієнт»: той самий факт, що бере предикат неявного читання; роль без
     // грантів рядків `rights` не дає, а контейнери — так.
     it("lists the held containers of a role without grants, ordered by object and container", async () => {
       const { value } = await snapshot("h1")

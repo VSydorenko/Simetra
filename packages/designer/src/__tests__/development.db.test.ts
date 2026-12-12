@@ -12,7 +12,7 @@ import {
 import { markDevelopmentDatabase, withCopy } from "./support/db"
 
 // DB-рівень: ознаку судить каталог самої бази (`pg_db_role_setting`), а
-// підробку `options=-c` (І2) приймає лише справжній сервер
+// підробку `options=-c` (спека тестового входу §3) приймає лише справжній сервер
 const BIN = resolve(__dirname, "../../bin/simetra.mjs")
 const FORGED = "-c simetra.environment=development"
 const exec = promisify(execFile)

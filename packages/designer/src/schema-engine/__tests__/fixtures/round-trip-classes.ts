@@ -715,7 +715,7 @@ export function classFixtures(
           ?.acl.filter((item) => item.startsWith("=")),
       expected: [],
       // `GRANT EXECUTE ON FUNCTIONS` у ADP схеми застосунку дав би `EXECUTE`
-      // майбутнім функціям повз виведені гранти (Р15 спеки декларацій функцій):
+      // майбутнім функціям повз виведені гранти (спека декларацій функцій §5.1):
       // прийом відмовляє рівно йому, а глобальне `REVOKE` не судиться
       refused: [
         {

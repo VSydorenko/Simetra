@@ -367,7 +367,7 @@ export const dataCommandTool = defineTool({
   destructive: false,
   async run(ctx, input): Promise<RunOutcome<DataCommandData, "read">> {
     // Секрет запрошення ліг би в результат, який читає модель (спека
-    // запрошень §4, Р-З1-7): видачі тут немає за жодних прапорців, і відмова —
+    // запрошень §4, крок 2): видачі тут немає за жодних прапорців, і відмова —
     // до компіляції й з'єднання.
     if (input.operations.some((op) => op.action === "issueInvitation"))
       return {
@@ -376,6 +376,16 @@ export const dataCommandTool = defineTool({
         diagnostics: [],
         refusal:
           "data-command never runs issueInvitation: the secret would reach the model. Issue invitations in the application.",
+      }
+    // Провізія службового користувача — запис прав, який вмикає права
+    // принципала (спека принципалів §5.2, Р-ПМ1-10): лише застосунок, не модель.
+    if (input.operations.some((op) => op.action === "provisionPrincipal"))
+      return {
+        ok: false,
+        changes: [],
+        diagnostics: [],
+        refusal:
+          "data-command never runs provisionPrincipal: a service user enables rights. Provision service users in the application.",
       }
     const compiled = await compileDir(ctx.dir)
     if ("failed" in compiled) return compiled.failed

@@ -54,7 +54,7 @@ describe("RichText on a live database", () => {
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, model.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model))
         const actor = await seedRuntimeActor(owner)
         const session = sessionOf(actor.user)
         await withRuntimeLogin(
@@ -216,7 +216,7 @@ describe("RichText on a live database", () => {
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, model.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model))
         const actor = await seedRuntimeActor(owner)
         const session = sessionOf(actor.user)
         await withRuntimeLogin(

@@ -66,7 +66,11 @@ import {
   bindingValue,
   type ObjectBinding,
 } from "../rights/carriers"
-import { carrierDeclarations, isRightsContainer } from "../rights/facts"
+import {
+  carrierDeclarations,
+  isRightsContainer,
+  isUsers,
+} from "../rights/facts"
 import { objectKey, type ParsedObject } from "./files"
 import { baseType, keyCodeFunctionName } from "../totals-names"
 import {
@@ -139,7 +143,7 @@ export interface ModelStageResult {
    */
   checkColumns: CheckColumn[]
   /**
-   * Ланцюжок прив'язки кожного об'єкта з `containerBinding` за id (Р-К1-7):
+   * Ланцюжок прив'язки кожного об'єкта з `containerBinding` за id (спека прав контейнера §2):
    * стадія 3 будує його раз, з індексу посилань і FK своїх таблиць, і за ним
    * кладе копії; стадія 4 судить за ним цикл, а контракт мапить імена. У
    * знімок не входить.
@@ -439,7 +443,8 @@ export function buildModel(
         ...result.physical.tables,
         ...rightsAdminTables(
           objects,
-          invitationKinds(objects, references, project).length > 0
+          invitationKinds(objects, references, project).length > 0,
+          objects.some(isUsers)
         ),
         signalOutboxTable(),
         ...numberingTables(),
@@ -1300,7 +1305,7 @@ class SnapshotBuilder {
   }
 
   /**
-   * Носій прив'язки в основній таблиці (спека прав контейнера §2, Р-К1-7):
+   * Носій прив'язки в основній таблиці (спека прав контейнера §2):
    * пряма прив'язка — сама колонка реквізиту (ключ — без копії), ланцюжок —
    * копія прив'язки цілі. Граф обходить кроки за індексом посилань стадії 2
    * й FK вже побудованих таблиць — єдине виведення ланцюжка (`bindings`); на

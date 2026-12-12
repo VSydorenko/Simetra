@@ -1,6 +1,10 @@
 import { withDatabaseName } from "@supabase/pg-delta"
 import pg from "pg"
-import { canonicalSnapshot, compile } from "simetra/compiler"
+import {
+  buildRuntimeCatalog,
+  canonicalSnapshot,
+  compile,
+} from "simetra/compiler"
 import { PROVIDER_LOGIN_ROLES } from "simetra/model"
 import {
   buildPlan,
@@ -125,6 +129,7 @@ describe("owner gate on the postgres profile", () => {
       planHash: planned.artifact.planHash,
       allow: planned.artifact.requiredPermissions,
       snapshot: canonicalSnapshot(model),
+      runtimeCatalog: buildRuntimeCatalog(model),
     })
     expect(outcome).toMatchObject({
       status: "refused",
@@ -170,6 +175,7 @@ describe("owner gate on the postgres profile", () => {
         planHash: artifact.planHash,
         allow: artifact.requiredPermissions,
         snapshot: canonicalSnapshot(model),
+        runtimeCatalog: buildRuntimeCatalog(model),
       }
     )
     expect(outcome).toMatchObject({

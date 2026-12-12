@@ -123,6 +123,11 @@ export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
    */
   title: localizedStringSchema.optional(),
   description: localizedStringSchema.optional(),
+  /**
+   * Реквізит документа, обов'язковий при проведенні (шапка чи рядок ТЧ):
+   * чернетка може його не мати. Лише в рантаймі, як `title`.
+   */
+  requiredOnPost: z.literal(true).optional(),
   /** Лише для `type` і декодування; у SQL не йде. */
   pgType: z.string(),
   castType: castTypeSchema,
@@ -558,6 +563,10 @@ export const runtimeObjectSchema = catalogEntrySchema
         unpublish: runtimeOperationTargetSchema.optional(),
         // Лише на довіднику членства виду із запрошеннями (спека запрошень §8).
         issueInvitation: runtimeOperationTargetSchema.optional(),
+        // На довіднику членства виду без прийнятих джерел і на «Користувачах»
+        // за глобального рівня призначень, лише з `principals` (спека
+        // принципалів §5.2).
+        provisionPrincipal: runtimeOperationTargetSchema.optional(),
       })
       .optional(),
     constraints: z.array(runtimeConstraintSchema),
@@ -644,6 +653,8 @@ export const catalogRightsSetSchema = z.strictObject({
 export const runtimeCatalogSchema = z
   .strictObject({
     format: z.literal(1),
+    /** Версія платформи, що зібрала каталог: суддя сумісності бачить нею оновлення. */
+    platformVersion: z.string(),
     snapshotHash: z.string(),
     provider: z.enum(DATABASE_PROVIDERS),
     /** Проєкт має функції прав: клієнт шле `rights` і підписується на сигнали. */
@@ -687,6 +698,21 @@ export const runtimeCatalogSchema = z
           path: ["objects", index, "operations", "issueInvitation"],
           message:
             "issueInvitation needs a membership catalog and the invitations flag",
+        })
+      }
+      // Провізія — на довіднику членства чи на «Користувачах». Каталог не
+      // позначає «Користувачів», тож T0 відсікає лише скоупований об'єкт без
+      // членства; решту факту дає компілятор.
+      if (
+        object.operations?.provisionPrincipal !== undefined &&
+        object.membership === undefined &&
+        object.scopeColumn !== undefined
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["objects", index, "operations", "provisionPrincipal"],
+          message:
+            "provisionPrincipal needs a membership catalog or the Users catalog",
         })
       }
       const membership = object.operations?.create?.root?.membership

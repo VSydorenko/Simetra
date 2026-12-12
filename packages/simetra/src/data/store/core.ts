@@ -280,7 +280,7 @@ export interface CoreSession {
     line: Key
   ): Mutation
   /**
-   * The initial values of a new row (P4-B spec §7.1, Р-338-18): the
+   * The initial values of a new row (P4-B spec §3, §7.1): the
    * literals and `empty` of the attributes' `defaultValue`, and the
    * attributes whose owner carrier is the user, filled with the `userId` of
    * the rights snapshot (not without a snapshot). `fill` stays the
@@ -342,8 +342,8 @@ export interface CoreSession {
    */
   can(action: string, object: ObjectName, options?: CanOptions): CanAnswer
   /**
-   * Whether the row `key` of `object` may be edited now (P4-B spec §6.4,
-   * Р-338-17): `"ok"` or the first reason in this order — `stale-client`
+   * Whether the row `key` of `object` may be edited now (P4-B spec §6.4):
+   * `"ok"` or the first reason in this order — `stale-client`
    * (the object is marked stale-client); `stale-row` (no row in the store);
    * `removed`; `stale-row` (the row carries the stale mark); `hidden`;
    * `stale-field` (`field` given: it is in the row's `staleFields`; without
@@ -994,7 +994,7 @@ export function createCore(options: {
       }
     }
     // Несумісна ціль `include` (§10) не просить `include`: ціль — не об'єкт
-    // частини, її мітку звіряємо окремо (Р8, І9); рядки, що вже прийшли,
+    // частини, її мітку звіряємо окремо; рядки, що вже прийшли,
     // відкидає `applyIncluded` на мить застосування.
     const targetOf = (part: (typeof parts)[number], attribute: string) => {
       if (part.type !== "query") return undefined
@@ -2073,8 +2073,8 @@ export function createCore(options: {
       }).done.catch(catchClosed)
   }
 
-  // Строки об'єктів у планувальнику (§8.4): перемикання епохи (Р5) і повтор
-  // відкинутої відповіді (Р6). Таймера на об'єкт немає: строк виконує такт, а
+  // Строки об'єктів у планувальнику (§8.4): перемикання епохи і повтор
+  // відкинутої відповіді (§6.2). Таймера на об'єкт немає: строк виконує такт, а
   // на прихованій вкладці — `resume()`. Два строки одного об'єкта незалежні:
   // перемикання перечитує всі його видимі вигляди, повтор — лише відкинуті.
   // `cause` строку — причина читання, яке він виконає; два строки, що
@@ -2351,6 +2351,9 @@ export function createCore(options: {
   // і її ніхто інший не прочитає — ні читання з епохи вимоги в польоті чи в
   // черзі, ні пауза збоїв.
   function readRequirement(s: Subset) {
+    // Вимогу ТЧ читає такт (R19): обіцянка, що знялась поза `commit`, міняє
+    // її строк без flush, тож перепланування — тут.
+    if (sectionRequests.has(s)) scheduler.request()
     if (!s.alive || s.purged || !s.loaded) return
     // `stale-object`, межу відкинутих і вкладку судить шлюз (R13) в
     // `admitViews` нижче.
@@ -2482,7 +2485,7 @@ export function createCore(options: {
     return periodic === undefined ? required : Math.min(required, periodic)
   }
 
-  // Власний строк вимоги знімка (Р-338-15) не залежить від вкладки, строку
+  // Власний строк вимоги знімка (спека ядра §5.2) не залежить від вкладки, строку
   // відправки й сховища. Політ, що стоїть, дає свій наслідок осіданням
   // (зняття чи повтор), тож строк у польоті лише крутив би таймер 0 мс.
   function rightsRequirementDue(): number | undefined {
@@ -2490,7 +2493,7 @@ export function createCore(options: {
     if (!rightsEnabled || inFlight(state)) return undefined
     return requirementOf(state, "rights-unconfirmed")?.due
   }
-  // Вимога «ТЧ підтверджено перед записом» (§5.2, Р1 архітекторки 06.12):
+  // Вимога «ТЧ підтверджено перед записом» (§5.2):
   // запитувач — спроба дельти рядка ТЧ, по одному на вигляд ТЧ. Строк вимоги
   // читає планувальник, як строк вимоги знімка; наслідок запитувач чує один
   // раз, у flush `commit`, що його вирішив.
@@ -2609,7 +2612,7 @@ export function createCore(options: {
   let lastTickAt: number | undefined
   // Один таймер на ядро (§6.7). Такт — звірка з вікном `0,1 × I`, але без
   // частини `version`: версію каталогу звіряють гідратація, `resume()` і
-  // `serverHash` (Р8).
+  // `serverHash` (§8.4).
   const scheduler = createScheduler({
     now,
     // Запит умови шлюзу для таймера: `core.close` ставить знімок
@@ -2788,7 +2791,7 @@ export function createCore(options: {
   // Осідання службового польоту: той самий прохід осідання, що й у
   // видів, і той самий шов кроку 7 (`settleTarget` за видом цілі) — запис
   // служби змінює лише перехід «політ осів». Відповідь частин уже застосована
-  // збирачем синхронно (бар'єр Р3, драбина `acceptRights`), тож кроки 4–5
+  // збирачем синхронно (бар'єр відповіді `createBatcher`, драбина `acceptRights`), тож кроки 4–5
   // лише несуть наслідок, який вона дала.
   interface ServiceEntry extends SettleEntry {
     readonly outcome: SettleOutcome
@@ -2845,7 +2848,7 @@ export function createCore(options: {
       .read([{ type: "version" }], flight)
       .then(
         ({ items }) => {
-          // Значення застосував збирач синхронно з відповіддю (бар'єр Р3).
+          // Значення застосував збирач синхронно з відповіддю (бар'єр відповіді `createBatcher`).
           settleService(
             "version",
             flight,
@@ -3229,7 +3232,7 @@ export function createCore(options: {
       )
         return "stale-field"
       // Вигляди ключа: картки ключа й розділи власника з наявного списку
-      // тримачів; нового індексу чи полів знімка немає (Р4, 06.12).
+      // тримачів; нового індексу чи полів знімка немає (П4-B §6.4).
       const snapshots = held
         .filter((s) => {
           const spec = s.form.spec
@@ -3321,6 +3324,7 @@ export function createCore(options: {
     sectionHeld: (object, owner, section) =>
       heldSection(object, owner, section) !== undefined,
     log,
+    journalMax: limits.journalMax,
     defects,
   })
 
@@ -3831,7 +3835,7 @@ export function coreInternals(session: CoreSession): CoreInternals {
 }
 
 /**
- * Початкові значення нового рядка (Р-338-18): літерал і `empty` з
+ * Початкові значення нового рядка (П4-B §3, §7.1): літерал і `empty` з
  * `defaultValue`, носій власника «користувач» — `userId` знімка прав. `fill`
  * у клієнтський каталог не йде: його рахує база на вставці.
  */

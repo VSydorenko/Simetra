@@ -144,7 +144,7 @@ describe("run database", () => {
     })
   })
 
-  // І1: перевірка бази обслуговування до `CREATE DATABASE`
+  // Спека тестового входу §3: перевірка бази обслуговування до `CREATE DATABASE`
   it("refuses a maintenance database without the flag before creating anything", async () => {
     await withCopy("", async (_url, name) => {
       const adminUrl = withDatabaseName(testSuperuserUrl(), name)
@@ -181,7 +181,7 @@ describe("run database", () => {
     })
   })
 
-  // І4: шаблон перевіряється окремо від бази обслуговування
+  // Спека тестового входу §3: шаблон перевіряється окремо від бази обслуговування
   it("refuses a template without the flag even on a flagged maintenance database", async () => {
     await withCopy("", async (_url, template) => {
       await nothingCreated(
@@ -197,7 +197,7 @@ describe("run database", () => {
     })
   })
 
-  // І1, пул ідентичності: ознака зникла до міграції — міграції немає
+  // Спека тестового входу §3, пул ідентичності: ознака зникла до міграції — міграції немає
   it("checks the new database on the identity pool before the migration", async () => {
     const migrate = vi.fn()
     await nothingCreated(
@@ -229,7 +229,7 @@ describe("run database", () => {
     expect(migrate).not.toHaveBeenCalled()
   })
 
-  // І1, рушій apply: ознака зникла після міграції — писач застосування
+  // Спека тестового входу §3, рушій apply: ознака зникла після міграції — писач застосування
   // відмовляє на своїй транзакції
   it("checks the new database on the apply writer's own transaction", async () => {
     await nothingCreated(

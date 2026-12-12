@@ -6,6 +6,7 @@ import {
   batchSchema,
   encodeAttributes,
   isPlainObject,
+  isWithinType,
   metadataRefSchema,
   operationSchema,
   type CommandContext,
@@ -14,6 +15,7 @@ import {
   type Draft,
   type MetadataRef,
   type ObjectModule,
+  type ObjectOperation,
   type Operation,
   type RuntimeCatalog,
   type RuntimeObject,
@@ -403,6 +405,10 @@ export function prepareInput(
     if (over !== undefined) fail(over)
     const ids = rootInput(catalog, found.object, op)
     if ("error" in ids) fail(ids.error)
+    if (op.action === "provisionPrincipal") {
+      const refused = provisionRefusal(catalog, found.object, op)
+      if (refused !== undefined) fail(refused)
+    }
     const prepared: PreparedOperation = {
       ...op,
       ...ids,
@@ -439,6 +445,43 @@ export function prepareInput(
   return prepared
 }
 
+/**
+ * Вхід провізії за фактом каталогу (спека принципалів §5.2): довідник членства
+ * (є `membership`) — рівень скоупу, де `user` — id нового рядка «Користувачів»;
+ * інакше «Користувачі» — глобальний рівень, де новий рядок — сам `id`, тож
+ * `user` там зайвий. Найменування понад довжину найменування «Користувачів»
+ * — відмова до бази, як значення реквізиту понад `maxLength`.
+ */
+function provisionRefusal(
+  catalog: RuntimeCatalog,
+  object: RuntimeObject,
+  op: Extract<Operation, { action: "provisionPrincipal" }>
+): CommandError | undefined {
+  const member = object.membership
+  if ((member !== undefined) !== (op.user !== undefined)) {
+    return invalid("user", "structural")
+  }
+  // «Користувачів» каталог не позначає: на довіднику членства їх дає ціль
+  // колонки користувача, на глобальному рівні — сам об'єкт операції.
+  const usersId =
+    member === undefined
+      ? object.id
+      : object.attributes.find((a) => a.column === member.userColumn)?.ref
+          ?.object
+  const users = catalog.objects.find((o) => o.id === usersId)
+  const description = users?.attributes.find((a) => a.name === "description")
+  if (
+    description === undefined ||
+    !isWithinType(
+      { type: "String", length: description.maxLength },
+      op.description
+    )
+  ) {
+    return invalid("description", "structural")
+  }
+  return undefined
+}
+
 /** Ключ рядка ТЧ для порівняння: Postgres рівняє UUID без огляду на регістр. */
 const rowIdOf = (section: RuntimeSection, row: Record<string, unknown>) =>
   String(row[section.keyName]).toLowerCase()
@@ -469,7 +512,7 @@ const fn = (target: RuntimeOperationTarget) =>
 
 /**
  * Виклик функції ядра фази зі зв'язаними параметрами. CAS за полями — лише
- * для `reconciliation: "fields"` (Р7 плану T3, Р-К3-9): хук `beforeWrite`
+ * для `reconciliation: "fields"` (спека П4 §6.9 «Хуки й CAS за полями», Р-К3-9): хук `beforeWrite`
  * виконується до замка рядка й може читати застарілий стан чи дописати в
  * чернетку поле без бази, тож для такого об'єкта ядру йде `NULL` і
  * перевіряється версія — суворіше, без тихого перезапису. `version` — з
@@ -517,7 +560,7 @@ function callOf(
         text: `SELECT ${fn(target)}($1::uuid, $2::bigint) AS r`,
         params: [op.id, String(version)],
       }
-    // Видачу виконує окрема фаза (`runIssuePhase`, Р-З1-10): сюди вона не
+    // Видачу виконує окрема фаза (`runIssuePhase`): сюди вона не
     // доходить.
     case "issueInvitation":
       throw new Error("internal: issueInvitation outside its phase")
@@ -525,6 +568,9 @@ function callOf(
     case "post":
     case "unpost":
       throw new Error("internal: posting phases run in runPostingPhase")
+    // Провізію виконує окрема фаза (`runProvisionPhase`): сюди вона не доходить.
+    case "provisionPrincipal":
+      throw new Error("internal: provisionPrincipal outside its phase")
   }
 }
 
@@ -704,7 +750,7 @@ function checkDraft(
 async function runNested(
   tx: Transaction,
   operation: unknown
-): Promise<Record<string, unknown>> {
+): Promise<Record<string, unknown> | null> {
   let op: PreparedOperation
   try {
     // Пакет — не операція; копія — щоб хук не змінив входу після перевірки.
@@ -796,10 +842,13 @@ export async function runPhase(
   // Носій версій запуску (Р-К3-9): `attempt` дає свій на спробу, `ctx.run` —
   // свій на вкладений запуск.
   chain: Chain = new Map()
-): Promise<Record<string, unknown>> {
+): Promise<Record<string, unknown> | null> {
   const found = targetOf(tx.state.catalog, op)
   if ("error" in found) tx.abort(found.error)
   if (op.action === "issueInvitation") return runIssuePhase(tx, found, op)
+  if (op.action === "provisionPrincipal") {
+    return runProvisionPhase(tx, found, op, chain)
+  }
   const { object } = found
   // `delete`, `publish`, `unpublish` поза згорткою: версія — власна з дроту.
   const ov = inChain(op.action) ? OpVersion.begin(chain, op) : undefined
@@ -1115,7 +1164,7 @@ async function runRootPhase(
 const issueCoreSchema = z.strictObject({ expiresAt: z.string().min(1) })
 
 /**
- * Фаза видачі запрошення (спека запрошень §4, Р-З1-10): без хуків довідника
+ * Фаза видачі запрошення (спека запрошень §4): без хуків довідника
  * членства, без декодування рядка каталогу, без запису в набір змін і без
  * сигналу — рядка вона не змінює. Секрет T3 генерує сам; база отримує лише
  * його хеш, а секрет іде тільки в рядок результату `{ secret, expiresAt }`.
@@ -1128,7 +1177,7 @@ async function runIssuePhase(
   op: PreparedOperation
 ): Promise<Record<string, unknown>> {
   const { object, target } = found
-  if (tx.actClaim) tx.abort(issueForbidden(op.object))
+  if (tx.actClaim) tx.abort(actForbidden(op.object, "issueInvitation"))
   const secret = newInvitationSecret()
   const call: Statement = {
     text: `SELECT ${fn(target)}($1::uuid, pg_catalog.decode($2, 'hex')) AS r`,
@@ -1154,11 +1203,69 @@ async function runIssuePhase(
   return { secret, expiresAt: parsed.data.expiresAt }
 }
 
-/** Відмова видачі в сесії з claim `act` (спека запрошень §4, крок 2). */
-export const issueForbidden = (object: MetadataRef): CommandError => ({
+/**
+ * Фаза провізії службового користувача (спека принципалів §5.2): без хуків,
+ * як видача, — платформна дія, а не запис застосунку. Сесія з `act` — відмова
+ * до ядра; функція провізії перевіряє те саме ще раз. Рівень скоупу — рядок
+ * учасника після заповнення й зміна `update` довідника членства (рядок
+ * існував до команди, Р-ПМ1-9); ядро шле сигнал зміни, тож фаза лічиться
+ * сигнальною, як `update`. Глобальний рівень — `null` без зміни й без
+ * сигналу: вставлений рядок «Користувачів» актор читати не має права.
+ */
+async function runProvisionPhase(
+  tx: Transaction,
+  found: Target,
+  op: PreparedOperation & { action: "provisionPrincipal" },
+  chain: Chain
+): Promise<Record<string, unknown> | null> {
+  const { object, target } = found
+  if (tx.actClaim) tx.abort(actForbidden(op.object, op.action))
+  if (object.membership !== undefined) {
+    const call: Statement = {
+      text: `SELECT ${fn(target)}($1::uuid, $2::uuid, $3::text, $4::text) AS r`,
+      params: [op.id, op.user!, op.kind, op.description],
+    }
+    const { text, merged } = await callCore(tx, found, op, call, object.signal)
+    const row = decodeCoreRow(tx, object, () => JSON.parse(text) as unknown)
+    if (merged) await tx.invalidate(object, row.scope, writePhase(object, op))
+    // Провізія рядка учасника версії не звіряє, але рухає її: учасника, уже
+    // в носії пакета (створеного раніше в ньому), наступна операція бере з
+    // версією після провізії, а не застарілою. Ознака `verified` — та сама.
+    const held = chain.get(keyOf(op))
+    if (held !== undefined) {
+      chain.set(keyOf(op), {
+        ...held,
+        version: row.row[object.versionName] as number,
+      })
+    }
+    recordChange(tx, object, op, row, "update")
+    return row.row
+  }
+  const call: Statement = {
+    text: `SELECT ${fn(target)}($1::uuid, $2::text, $3::text) AS r`,
+    params: [op.id, op.kind, op.description],
+  }
+  const { rows } = await tx.enqueue(
+    [contextOf(found, op), call],
+    writePhase(object, op)
+  )
+  // Ядро глобального рівня рядка не повертає: будь-що, крім `NULL`, — аномалія.
+  if (rows.length !== 1 || rows[0]!.r !== null) coreAnomaly(tx, object)
+  return null
+}
+
+/**
+ * Відмова платформної дії в сесії з claim `act` (спека запрошень §4, крок 2;
+ * спека принципалів §5.2, крок 1): секрет чи службовий користувач лягли б у
+ * контекст агента.
+ */
+export const actForbidden = (
+  object: MetadataRef,
+  operation: "issueInvitation" | "provisionPrincipal"
+): CommandError => ({
   code: "command.forbidden",
   object: { kind: object.kind, name: object.name },
-  operation: "issueInvitation",
+  operation,
 })
 
 /** Фаза відмови запису: оператори сигналу фази мапляться як її запис. */
@@ -1170,7 +1277,7 @@ const writePhase = (object: RuntimeObject, op: Operation): ErrorPhase => ({
 
 /**
  * Чи шле ядро фази створення кореня сигнал — одне правило з генератором
- * ядра (Р8 плану B2): лише сигнальний об'єкт і лише з творцем. Творця дає
+ * ядра (П4-B §8.2): лише сигнальний об'єкт і лише з творцем. Творця дає
  * той самий факт виду (`rootCreator`), що й функцію гранту в ядрі:
  * `operations.create.root.membership` каталогу рантайму. Без творця актор
  * нового скоупу не бачить, і `invalidate` такого кореня відхилила б
@@ -1265,7 +1372,9 @@ function recordChange(
   tx: Transaction,
   object: RuntimeObject,
   op: Operation,
-  { row, scope }: { row: Record<string, unknown>; scope: unknown }
+  { row, scope }: { row: Record<string, unknown>; scope: unknown },
+  // Операція зміни, коли вона не дія фази: провізія змінює рядок як `update`.
+  operation: ObjectOperation = op.action
 ): void {
   tx.changes.push({
     object: { kind: object.kind, name: object.name },
@@ -1275,6 +1384,6 @@ function recordChange(
     ...(typeof scope === "string" ? { scope } : {}),
     id: row[object.keyName] as string,
     version: row[object.versionName] as number,
-    operation: op.action,
+    operation,
   })
 }

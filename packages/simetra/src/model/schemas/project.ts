@@ -697,6 +697,25 @@ export const projectSchema = z
         description:
           "Invitations to scope kinds with a membership catalog and system role assignments; absent — no invitations.",
       }),
+    // Без дефолту, як `invitations`: дефолт ліг би в канонічний знімок і змінив
+    // хеш кожного проєкту. Налаштування лише валідується тут; строки ключів
+    // використовує ПМ2.
+    principals: z
+      .strictObject({
+        keyExpiresInDays: z.number().int().min(1).max(3650).meta({
+          description:
+            "Days a permanent principal key stays valid after it is issued, 1 to 3650.",
+        }),
+        entryKeyExpiresInHours: z.number().int().min(1).max(168).meta({
+          description:
+            "Hours an entry key stays valid after it is issued, 1 to 168.",
+        }),
+      })
+      .optional()
+      .meta({
+        description:
+          "Service users (machine principals and system executors) with provisioning and keys; absent — none.",
+      }),
     // Прийняття попередження самореєстрації (спека публічної частини §5.5):
     // автор перелічує те, що свідомо відкрив будь-кому, і попередження
     // називає лише решту. Посилання — іменами, як усюди у файлах; компілятор

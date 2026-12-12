@@ -4,6 +4,7 @@ import {
   PLATFORM_SCHEMA,
   RIGHTS_COLUMNS,
   RIGHTS_MAINTENANCE_SETTING,
+  SERVICE_USER_KINDS,
   deletionMarkColumn,
   encodeAttributes,
   keyColumn,
@@ -14,9 +15,10 @@ import {
 import {
   buildRuntimeCatalog,
   effectiveHolderRows,
-  fullAccessHolderRows,
+  isServiceUserSql,
   mainTableOf,
   memberCheckFunctionName,
+  nonServiceFullAccessHolderRows,
   qualified,
   sourceConditions,
   standardColumn,
@@ -382,7 +384,7 @@ async function maintain(
   const style = model.project.naming.attributeCase
   // `runRightsMaintenance` — публічний експорт: обхід запрошення діє лише в
   // базі розробника, і ознаку судить сама база першим оператором — до замка
-  // й режиму обслуговування (Р-Т1-3)
+  // й режиму обслуговування (спека П4 §6.12)
   if (request.action === "member") {
     const [flag] = await tx.query<{ development: boolean }>(
       DEVELOPMENT_DATABASE_SQL,
@@ -416,17 +418,25 @@ async function maintain(
   // Без «Користувачів» у проєкті передперевірки немає: лишається пост-перевірка
   if (contracts.users !== undefined) {
     const users = contracts.users
-    const [user] = await tx.query<{ invalid: boolean }>(
-      `SELECT u.${q(users.invalidColumn)} AS invalid FROM ${qualified(users.table)} u WHERE u.${q(users.keyColumn)} = $1`,
-      [p.user]
+    const [user] = await tx.query<{ invalid: boolean; service: boolean }>(
+      `SELECT u.${q(users.invalidColumn)} AS invalid, ${isServiceUserSql(users, "$1", "$2::text[]")} AS service FROM ${qualified(users.table)} u WHERE u.${q(users.keyColumn)} = $1`,
+      [p.user, [...SERVICE_USER_KINDS]]
     )
     if (user === undefined)
       throw new Refusal(refusal("maintenance.unknown-user", { user: p.user }))
+    // Режим обслуговування службам недоступний (спека П4 §6.12): одна
+    // передперевірка перед гілками дій, бо кожна дія пише права `p.user`, а
+    // правила членства й рівня режим обслуговування знімає. Раніше за
+    // `not-effective`: недійсному службовому підказка «виправте рядок» хибна
+    if (user.service)
+      throw new Refusal(refusal("maintenance.service-user", { user: p.user }))
     if (user.invalid)
       throw new Refusal(refusal("maintenance.not-effective", { user: p.user }))
   }
   const level = levelName(model, p.catalog)
-  const holders = fullAccessHolderRows(
+  // Не службові носії (Р-ПМ1-3): службовий носій рівня не рятує, тож і
+  // відновлення не блокує; той самий предикат судить і дієвість записаного
+  const holders = nonServiceFullAccessHolderRows(
     p.catalog,
     contracts,
     model.physical,

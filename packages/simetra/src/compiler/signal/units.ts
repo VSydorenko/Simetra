@@ -14,7 +14,7 @@ import {
   isSignalObject,
   registerChannelAccess,
   scopeKindSets,
-  scopeSetCall,
+  scopeSetSelect,
 } from "../access-units"
 import { bodyRequires } from "../catalog-command/units"
 import {
@@ -80,7 +80,7 @@ interface SignalFacts {
   objectId: string
   /** Вид скоупу; нескоуплений — `ZERO_UUID`, як у каналі. */
   kindId: string
-  /** Множина скоупів межі тенанта; нескоуплений — немає. */
+  /** Запит множини скоупів межі тенанта; нескоуплений — немає. */
   scopeSet?: string
   /**
    * `publicRead` відкриває всі рядки (`opensEveryRow`): умовний сигнал не
@@ -126,7 +126,7 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
   )
   const topicSignature = `${qualified(SIGNAL_FUNCTIONS.topicAllowed)}(text, boolean)`
   const payloadSignature = `${qualified(SIGNAL_FUNCTIONS.payloadAllowed)}(jsonb)`
-  // Відправка: форму не перевіряє (Р15) — її судить політика `INSERT`, тож
+  // Відправка: форму не перевіряє (П4-B §8.3) — її судить політика `INSERT`, тож
   // `EXECUTE` лише ролі команд (П4-B §14.3): інша роль дала б тій самій
   // політиці вставку від себе.
   const senders = [
@@ -163,13 +163,13 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
     ...senders,
     ...rightsSenders,
     topicUnit,
-    // Р10: `PUBLIC` дав би будь-якій ролі з `USAGE` на `simetra` оракул прав;
+    // П4-B §8.3: `PUBLIC` дав би будь-якій ролі з `USAGE` на `simetra` оракул прав;
     // `EXECUTE` — роль, що вставляє в outbox, і роль, що видає токени.
     ...executeGrants(topicSignature, ["user", "command"], provider).map(
       (grant) => unit(grant)
     ),
     payloadUnit,
-    // Р15: інакше правило форми стало б другим входом в оракул.
+    // П4-B §8.3: інакше правило форми стало б другим входом в оракул.
     ...executeGrants(payloadSignature, ["command"], provider).map((grant) =>
       unit(grant)
     ),
@@ -198,7 +198,7 @@ function signalFacts(input: SignalInput): SignalFacts[] {
       kindId: access.scope?.scopeKindId ?? ZERO_UUID,
       ...(access.scope === undefined
         ? {}
-        : { scopeSet: scopeSetCall(access.scope) }),
+        : { scopeSet: scopeSetSelect(access.scope) }),
       publicRead: opensEveryRow(access),
       readGrants:
         rights !== undefined && readable
@@ -241,11 +241,11 @@ function renderGrant(condition: RightsCondition): string {
     : renderCondition(condition)
 }
 
-/** Скоуп каналу в межі тенанта писаря чи читача (`scopeSetCall`). */
+/** Скоуп каналу в межі тенанта писаря чи читача (`scopeSetSelect`). */
 function inScope(fact: SignalFacts): string {
   return fact.scopeSet === undefined
     ? `v_scope = ${uuidLiteral(ZERO_UUID)}`
-    : `v_scope = ANY (ARRAY(SELECT ${fact.scopeSet}))`
+    : `v_scope = ANY (ARRAY(${fact.scopeSet}))`
 }
 
 /**
@@ -274,7 +274,7 @@ function subscribeCondition(fact: SignalFacts): string {
 /**
  * Підписка на канал прав скоупу (P4-B spec §8.3): глобальний — обидва нулі,
  * будь-який дійсний користувач; скоуп — лише вид скоупу моделі й скоуп у
- * межі тенанта виду (`scopeSetCall`). Змішані нулі й чужий вид — `false`:
+ * межі тенанта виду (`scopeSetSelect`). Змішані нулі й чужий вид — `false`:
  * нульовий вид має лише гілку обох нулів, а нульового скоупу множина не
  * містить. Гілки — з відступом 6, щоб не змішатися з гілками об'єктів.
  */
@@ -287,7 +287,7 @@ function rightsDecision(
     `      WHEN ${zero} THEN v_scope = ${zero}`,
     ...kinds.map(
       ([kindId, set]) =>
-        `      WHEN ${uuidLiteral(kindId)} THEN v_scope = ANY (ARRAY(SELECT ${set}))`
+        `      WHEN ${uuidLiteral(kindId)} THEN v_scope = ANY (ARRAY(${set}))`
     ),
     "      ELSE false",
     "    END, false);",

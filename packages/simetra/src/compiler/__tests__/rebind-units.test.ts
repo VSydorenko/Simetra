@@ -39,7 +39,7 @@ const NAMES = [
 ]
 
 describe("carrierTriggerNames: the rebind trigger", () => {
-  // І14: тригери одного моменту Postgres запускає за іменем — відмова
+  // Спека прав контейнера §2, «Переприв'язування»: тригери одного моменту Postgres запускає за іменем — відмова
   // переприв'язування мусить іти раніше за каскад копій.
   it.each(NAMES)("%s: sorts before the propagation trigger", (table) => {
     const names = carrierTriggerNames({ schema: "public", name: table })
@@ -71,7 +71,7 @@ describe("buildRebindUnits", () => {
     return found!
   }
 
-  // Р-К1-8: тригер — на кожному виді з ланцюжковими нащадками; контейнер
+  // Спека прав контейнера §2, «Переприв'язування»: тригер — на кожному виді з ланцюжковими нащадками; контейнер
   // (`project`) і лист (`note`) його не мають.
   it("puts the trigger on every kind with chained descendants", () => {
     expect(
@@ -85,7 +85,7 @@ describe("buildRebindUnits", () => {
     ])
   })
 
-  // І10: умова — кон'юнкція реквізиту й носія; у прямої прив'язки це одна
+  // Спека прав контейнера §2, «Переприв'язування»: умова — кон'юнкція реквізиту й носія; у прямої прив'язки це одна
   // колонка.
   it.each([
     [
@@ -106,7 +106,7 @@ describe("buildRebindUnits", () => {
     }
   )
 
-  // І8, І11: поза контекстом команди тіло виходить до функцій прав; кожен
+  // Спека прав контейнера §2, «Переприв'язування»: поза контекстом команди тіло виходить до функцій прав; кожен
   // нащадок — `update@any` у контейнері чи на рівні скоупу, в обох станах.
   it("leaves outside a command and demands update@any on every descendant before and after", () => {
     const side = (row: string, label: string) =>

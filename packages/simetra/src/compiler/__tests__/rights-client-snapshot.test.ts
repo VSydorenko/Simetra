@@ -109,7 +109,7 @@ describe("rights_client_snapshot", () => {
     expect(sql).toContain("string_agg(x.value::text, ',' ORDER BY x.value)")
   })
 
-  // Р-К1-9: той самий факт, що бере предикат неявного читання, — по виклику
+  // Спека прав контейнера §1, «Клієнт»: той самий факт, що бере предикат неявного читання, — по виклику
   // на мітку контейнерного об'єкта контракту.
   it("lists held containers by rights_container_held of every container object label", () => {
     expect(fn(model).sql).toContain(
@@ -147,7 +147,7 @@ describe("rights_client_snapshot", () => {
     expect(policies[0]!.sql).toContain(`ARRAY(SELECT ${set})`)
     const { sql } = fn(model)
     expect(sql).toContain(
-      `'${ORG_KIND_ID}'::text AS scope_kind, ${set} AS scope`
+      `'${ORG_KIND_ID}'::text AS scope_kind, x.scope FROM (SELECT ${set}) AS x(scope)`
     )
     expect(sql.split(set)).toHaveLength(2)
   })
@@ -157,8 +157,11 @@ describe("rights_client_snapshot", () => {
     const policy = verbatim.sqlUnits.find(
       (u) => u.class === "policy" && u.sql.includes("task_scope_read")
     )!
-    expect(policy.sql).toContain(`ARRAY(SELECT ${call})`)
-    expect(fn(verbatim).sql).toContain(`${call} AS scope`)
+    // Службовому актору — лише скоупи його факту рівня (спека М9 §5.2): та
+    // сама умова в межі й у множинах знімка.
+    const select = `SELECT s.scope FROM ${call} AS s(scope) WHERE simetra.rights_service_scope('${ORG_KIND_ID}'::uuid, s.scope)`
+    expect(policy.sql).toContain(`ARRAY(${select})`)
+    expect(fn(verbatim).sql).toContain(`x.scope FROM (${select}) AS x(scope)`)
   })
 
   it("requires every function its body calls", () => {

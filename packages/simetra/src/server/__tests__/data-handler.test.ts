@@ -53,6 +53,7 @@ vi.mock("../compatibility", async (importOriginal) => {
 
 const handlerCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   format: 1,
+  platformVersion: "0.0.0-test",
   snapshotHash: "hash-1",
   provider: "supabase",
   rightsSnapshot: true,
@@ -1413,9 +1414,9 @@ describe("CommandRuntime.catalog", () => {
 })
 
 /**
- * База CAS за полями у формі передачі (Р1, Р7 плану T3): після мапінгу вона
+ * База CAS за полями у формі передачі (спека П4 §6.4, §6.9): після мапінгу вона
  * проходить ту саму перевірку, що й логічна, і доходить до ядра третім
- * аргументом фізичними колонками; вада форми (І6) — `command.invalid` без
+ * аргументом фізичними колонками; вада форми — `command.invalid` без
  * жодного оператора бази.
  */
 describe("expectedValues in wire form", () => {

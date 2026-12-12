@@ -31,7 +31,7 @@ const DERIVE_LABEL = "simetra_carriers"
 const PROPAGATE_LABEL = "simetra_carriers_out"
 const PROPAGATE_INSERT_LABEL = "simetra_carriers_out_insert"
 /**
- * Мітка тригера переприв'язування (Р-К1-8): тієї самої довжини, що
+ * Мітка тригера переприв'язування (спека прав контейнера §2): тієї самої довжини, що
  * `PROPAGATE_LABEL`, тож алгоритм імен обрізає таблицю до того самого
  * префікса на будь-якій довжині, а `bnd` < `out` — і тригер одного моменту
  * спрацьовує раніше за поширення (Postgres запускає їх за іменем).

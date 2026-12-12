@@ -13,8 +13,8 @@ Parent: [спека споживача поза монорепо](2026-11-30-con
 `pg`, конфіг сигналів і робота з тінями. Таблиця ярусів `simetra` не
 змінюється. Публічне API — англійські імена, JSDoc і типи.
 
-- **Пакування.** Блок додає designer першу мапу `exports` (`"./testing"`;
-  CLI лишається в `bin`), другий вхід збірки з декларацій типів і перевірку
+- **Пакування.** Designer має мапу `exports` (`"./testing"`; CLI
+  лишається в `bin`), другий вхід збірки з декларацій типів і перевірку
   пакета (`publint`, `attw`) у `pnpm test:packaging`.
 - **Better Auth — не залежність входу.** Функції, яким потрібна
   ідентичність, беруть **фабрику** `auth: (pool: pg.Pool) => <інстанс Better
@@ -25,8 +25,8 @@ Parent: [спека споживача поза монорепо](2026-11-30-con
   `secondaryStorage` і в цьому режимі, тож запис пішов би в неперевірене
   сховище), — відмова `testing.auth-pool`. Пул ідентичності — з DSN ролі
   `simetra_auth` бази прогону з `options: "-c search_path=better_auth"`. Поверхня — `auth.$context`
-  (`runMigrations`, `internalAdapter`, `password.hash`, `secret`); точні
-  методи план звіряє з піном шаблону.
+  (`runMigrations`, `internalAdapter`, `password.hash`, `secret`); методи
+  звірено з піном `better-auth` шаблону.
 - **Операції від імені користувача** — рантайм `simetra/server`
   (`createCommandRuntime`), якому вхід передає пул входу рантайму.
 
@@ -53,13 +53,12 @@ Auth раз на `prepareRunTemplate` пише в лог розбіжність 
 
 **Скринька пошти.** Формат — рядки JSON `{ to, subject, text, at }` у файлі,
 шлях якого несе змінна `SIMETRA_TEST_MAIL_FILE`. Пише їх файловий транспорт
-пошти шаблону `src/server/mail-file.ts`. Блок Т1 додає шаблону підшлях імпорту
+пошти шаблону `src/server/mail-file.ts`. Шаблон має підшлях імпорту
 `#mail` в `imports` `package.json`: умова `simetra-e2e` веде на файловий
 транспорт, `default` — на `src/server/mail.ts` застосунку; збірку з умовою
 `simetra-e2e` (лише в режимі Vite `e2e`: плагін `configEnvironment` з `enforce: "post"` дописує умову до чинних умов **кожного** середовища Vite — клієнта, `ssr` і `nitro`, де збирається плагін старту, — тож збірка e2e = production + рівно `simetra-e2e`) запускає лише e2e застосунку, тож
 production-збірка файлового транспорту не містить (негативний тест — пошук
-його коду в production-бандлі). Цей механізм заміняє копію шаблону з
-підмінним `mail.ts` у e2e монорепо. Процес сервера вхід
+його коду в production-бандлі). E2e монорепо бере той самий механізм. Процес сервера вхід
 `@simetrajs/designer/testing` не імпортує; читає скриньку лише процес тесту.
 
 ## 3. База розробника
@@ -91,7 +90,7 @@ loopback і той самий DSN.
 
 | Функція | База перевірки |
 | --- | --- |
-| `prepareRunTemplate`, `createRunDatabase` | база обслуговування за `adminUrl` (на стеку розробника — `postgres`, ознаку ставить `pnpm db:pg:start` з `docker/postgres-stack/dev-environment.sql`; на стеку споживача ознаку ставить `db-dev.mjs up` шаблону — блок Т1) до `CREATE DATABASE`; після нього — нова база на кожному пулі, яким функція пише; `createRunDatabase` — ще й шаблон, з бази обслуговування за спільним каталогом (`pg_db_role_setting` з `pg_database` за іменем шаблону): до шаблону з `ALLOW_CONNECTIONS false` не під'єднатися |
+| `prepareRunTemplate`, `createRunDatabase` | база обслуговування за `adminUrl` (на стеку розробника — `postgres`, ознаку ставить `pnpm db:pg:start` з `docker/postgres-stack/dev-environment.sql`; на стеку споживача ознаку ставить `db-dev.mjs up` шаблону) до `CREATE DATABASE`; після нього — нова база на кожному пулі, яким функція пише; `createRunDatabase` — ще й шаблон, з бази обслуговування за спільним каталогом (`pg_db_role_setting` з `pg_database` за іменем шаблону): до шаблону з `ALLOW_CONNECTIONS false` не під'єднатися |
 | `createTestUser`, `createTestSession` | база `db` на з'єднанні пулу входу ідентичності, на якому функція будує інстанс фабрики |
 | `createTestRuntime`, `startSignalStand` | база `db` до створення рантайму чи запуску споживача outbox (споживач видаляє доставлені рядки outbox — у чужій базі він крав би сигнали) |
 | `addMember` | база `db` на з'єднанні мігратора |

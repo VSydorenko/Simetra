@@ -72,7 +72,8 @@ describe("centrifugoConfig", () => {
     expect(config).toMatchObject({ log: { level: "info" } })
   })
 
-  // Р23: поріг злиття + 1 (`invalidate`) вміщується в історію простору `simetra`
+  // Поріг злиття + 1 (`invalidate`) вміщується в історію простору `simetra`
+  // (П4-B §8.2 «Сплеск»)
   it("the default merge threshold + 1 fits the history of namespace simetra", () => {
     const size = ns(centrifugoConfig(INPUT), "simetra").history_size
     expect(size).toBe(SIGNAL_HISTORY_SIZE)
@@ -80,7 +81,7 @@ describe("centrifugoConfig", () => {
   })
 })
 
-describe("centrifugoConfigRefusals: every mutation of invariant 11 is refused", () => {
+describe("centrifugoConfigRefusals: every whitelist mutation is refused", () => {
   it.each<[string, (c: Config) => void]>([
     [
       "a top-level option outside the whitelist",

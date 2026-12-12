@@ -281,7 +281,7 @@ const STACK_PROJECT_NAME = (
 ).name
 
 // Конфіг Centrifugo стендів (demo, e2e) — вихід генератора з адресами host-а
-// (Р17): host `pnpm demo` на 127.0.0.1:3000 дає і JWKS, і origin; ім'я проєкту
+// (профіль §6.1, §10.1): host `pnpm demo` на 127.0.0.1:3000 дає і JWKS, і origin; ім'я проєкту
 // (аудиторія токена) — файл проєкту стека. Файла конфігу в стеку немає
 describe("the Centrifugo config of the stands", () => {
   const config: unknown = centrifugoConfig({
@@ -566,8 +566,7 @@ const ROLE_SETTING_PAIRS: readonly (readonly [string, string])[] = (
   .map(([purpose, { role }]) => [PLATFORM_LOGIN_ROLES[purpose], role] as const)
 
 /**
- * `ALTER|DROP ROLE|USER|OWNED` roles.sql, що стоять не під доведеною формою
- * (архітектурне рішення К1). Єдина дозволена: `ALTER ROLE r SET role = 'g'` у
+ * `ALTER|DROP ROLE|USER|OWNED` roles.sql, що стоять не під доведеною формою. Єдина дозволена: `ALTER ROLE r SET role = 'g'` у
  * блоці створення тієї самої ролі (`IF NOT EXISTS (… pg_roles … 'r') THEN`
  * рівно один `CREATE ROLE r`, без ELSE/ELSIF/вкладених IF) і з парою (r, g) з
  * `pairs`. Наявну роль файл так не змінить: блок виконується лише при

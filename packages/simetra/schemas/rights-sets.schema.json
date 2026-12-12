@@ -190,7 +190,8 @@
                               "write",
                               "publish",
                               "unpublish",
-                              "acceptInvitation"
+                              "acceptInvitation",
+                              "provisionPrincipal"
                             ],
                             "description": "Standard action word; selects every object of the role level that has it."
                           }

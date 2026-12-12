@@ -64,6 +64,17 @@ export interface CompiledScopeKind {
     assignments: string
     expiresInHours: number
   }
+  /**
+   * Вид із провізією службових користувачів на рівні скоупу (спека М9 §5.2):
+   * проєкт оголошує `principals`, а вид придатний для запрошень — довідник
+   * членства й системні «Призначення ролей» без прийнятих джерел; самих
+   * запрошень не треба. Похідний від проєкту й метаданих, тож у хеш моделі не
+   * входить.
+   */
+  principals?: {
+    membership: string
+    assignments: string
+  }
 }
 
 export interface CompiledModel {

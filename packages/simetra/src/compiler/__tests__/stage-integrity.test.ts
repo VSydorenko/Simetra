@@ -410,7 +410,7 @@ describe("stage 4: integrity", () => {
     ])
   })
 
-  // Ключ — за правилом ідентичності (#297): `"a.b".c` і `a."b.c"` — дві
+  // Ключ — за правилом ідентичності (спека П2 §3): `"a.b".c` і `a."b.c"` — дві
   // таблиці, а не одна.
   it("tables across a quoted dot are not a duplicate", async () => {
     const result = await compileWith({

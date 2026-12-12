@@ -107,6 +107,29 @@
       ],
       "additionalProperties": false
     },
+    "principals": {
+      "description": "Service users (machine principals and system executors) with provisioning and keys; absent — none.",
+      "type": "object",
+      "properties": {
+        "keyExpiresInDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650,
+          "description": "Days a permanent principal key stays valid after it is issued, 1 to 3650."
+        },
+        "entryKeyExpiresInHours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 168,
+          "description": "Hours an entry key stays valid after it is issued, 1 to 168."
+        }
+      },
+      "required": [
+        "keyExpiresInDays",
+        "entryKeyExpiresInHours"
+      ],
+      "additionalProperties": false
+    },
     "selfSignUpAccepted": {
       "description": "What the self sign-up warning no longer reports: it names only objects and grants open to anyone that are not listed here.",
       "type": "object",

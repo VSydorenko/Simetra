@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { compile, type CompiledModel } from "simetra/compiler"
 import { PLATFORM_ROLES, PROVIDER_API_ROLES } from "simetra/model"
+import { scopeSetSelect } from "../access-units"
 import { compareStrings } from "../diagnostics"
 import { buildExplainUnits } from "../rights/explain-units"
 import { RIGHTS_FUNCTIONS } from "../rights/functions"
@@ -476,10 +477,18 @@ describe("rights_explain", () => {
     // спека прав §5.1: та сама побудова рядків, але для `current_user_id()` і його
     // прав (`caller_granted`) — RESTRICTIVE через AND, PERMISSIVE через OR.
     const branch = branchOf(model, "task")!
+    const scope = model.contracts.access.find(
+      (a) => a.table.name === "task"
+    )!.scope!
     const caller = rowsOf(branch).map((r) => ({
       ...r,
       hasRight: asCaller(r.hasRight, model),
-      carrierMatch: asCaller(r.carrierMatch, model),
+      // Межа тенанта викликача — запит межі RLS (`scopeSetSelect`), а не
+      // варіант `_of` з поточним користувачем: пояснення й RLS судять одну межу.
+      carrierMatch:
+        r.policy === "task_scope_read"
+          ? exprTree(member(`(${scopeSetSelect(scope)})`, scope.carrier))
+          : asCaller(r.carrierMatch, model),
     }))
     // `WHERE` складає кон'юнкти через AND, тож межі викликача — окремі
     // кон'юнкти після членства `p_user`, далі OR предикатів.
@@ -692,14 +701,16 @@ describe("rights_explain", () => {
 
   it("a verbatim scope set function is known only for the current user", async () => {
     const adopted = compiled(await compile(adoptedSourcesDomain()))
-    const set = adopted.contracts.access.find((a) => a.table.name === "task")!
-      .scope!.setFunction
+    const scope = adopted.contracts.access.find(
+      (a) => a.table.name === "task"
+    )!.scope!
+    // Для себе — межа RLS поточного користувача (`scopeSetSelect`).
     expect(
       rowNamed(rowsOf(branchOf(adopted, "task")!), "task_scope_read")
         .carrierMatch
     ).toEqual(
       exprTree(
-        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${member(`${set.schema}.${set.name}()`, "org_id")} ELSE NULL END`
+        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${member(`(${scopeSetSelect(scope)})`, "org_id")} ELSE NULL END`
       )
     )
   })
@@ -883,19 +894,17 @@ describe("rights_explain with an actor snapshot", () => {
         "SELECT m.level, m.scope, m.container, m.object, m.action, m.extent, m.dimension_id, NULL::uuid AS role_id, NULL::uuid AS custom_role FROM simetra.rights_mine() m"
       )
     )
-    // Межа тенанта викликача — множина межі RLS (`rights_scope_set` для
-    // дослівної функції виду); для `p_user` дослівна функція відома лише
-    // поточному користувачу, як і була.
+    // Межа тенанта викликача — запит межі RLS: `rights_scope_set` для
+    // дослівної функції виду і службовому актору лише скоупи його факту
+    // (`rights_service_scope`, спека М9 §5.2); для `p_user` дослівна функція
+    // відома лише поточному користувачу — та сама межа.
     const branch = branchOf(model, "task")!
+    const set = `(SELECT s.scope FROM simetra.rights_scope_set('${ORG_KIND_ID}'::uuid) AS s(scope) WHERE simetra.rights_service_scope('${ORG_KIND_ID}'::uuid, s.scope))`
     const boundary = conjuncts(branch.whereClause)[4]
-    expect(boundary).toEqual(
-      exprTree(
-        `EXISTS (SELECT 1 FROM simetra.rights_scope_set('${ORG_KIND_ID}'::uuid) AS v(value) WHERE v.value = r.org_id)`
-      )
-    )
+    expect(boundary).toEqual(exprTree(member(set, "org_id")))
     expect(rowNamed(rowsOf(branch), "task_scope_read").carrierMatch).toEqual(
       exprTree(
-        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${member("public.org_ids()", "org_id")} ELSE NULL END`
+        `CASE WHEN ${P("p_user")} = ${CURRENT} THEN ${member(set, "org_id")} ELSE NULL END`
       )
     )
     // Жодного варіанта `_of` у перевірці викликача.

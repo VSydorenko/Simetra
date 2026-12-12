@@ -24,6 +24,7 @@ import {
 } from "simetra/schema"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
 import {
+  STUB_RUNTIME_CATALOG,
   catalog,
   fingerprintAfterSteps,
   metaFiles,
@@ -73,6 +74,7 @@ export const options: ExecuteOptions = {
   planHash: "c".repeat(64),
   allow: [],
   snapshot: { tables: [] },
+  runtimeCatalog: STUB_RUNTIME_CATALOG,
   sleep: async () => {},
 }
 

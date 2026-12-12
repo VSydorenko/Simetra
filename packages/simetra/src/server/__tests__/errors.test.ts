@@ -81,6 +81,7 @@ const mirror: RuntimeObject = runtimeObjectSchema.parse({
 
 const catalog: RuntimeCatalog = {
   format: 1,
+  platformVersion: "0.0.0-test",
   snapshotHash: "hash",
   provider: "supabase",
   objects: [object, mirror],
@@ -356,7 +357,7 @@ describe("mapDatabaseError", () => {
     }
   )
 
-  // Р10: `TABLE` і обмеження Postgres дає за таблицею, що посилається, — у
+  // Спека П4 §6.10: `TABLE` і обмеження Postgres дає за таблицею, що посилається, — у
   // видаленні це чужий об'єкт чи FK тієї самої таблиці (батько ієрархії).
   const deleting = (target: RuntimeObject): ErrorPhase => ({
     kind: "write",
@@ -384,7 +385,7 @@ describe("mapDatabaseError", () => {
     }
   )
 
-  // Відкладений FK — на `COMMIT`, без фази: Р10 за видаленнями транзакції.
+  // Відкладений FK — на `COMMIT`, без фази: спека П4 §6.10 за видаленнями транзакції.
   it.each([
     ["one deleted object", [mirror], { object: refOf(mirror) }],
     [
@@ -795,7 +796,7 @@ describe("mapDatabaseError on a compiled CHECK", () => {
     })
   })
 
-  // Р12: правило рядка називає реквізити, які читає, у порядку колонок
+  // Спека П4 §6.10 (`command.constraint`): правило рядка називає реквізити, які читає, у порядку колонок
   // таблиці (`num_nonnulls(amount, reading)` — `amount` раніше в таблиці).
   it("23514 by a row rule names the attributes it reads in table order", () => {
     expect(onGauge({ code: "23514", constraint: "gauge_span" })).toEqual({

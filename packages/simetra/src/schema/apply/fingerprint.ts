@@ -591,6 +591,15 @@ export interface ObjectOwner {
 }
 
 /**
+ * Роль сесії має привілеї ролі-власника `owner` (вираз з oid ролі): умова,
+ * за якою Postgres дозволяє `ALTER`, `DROP` і `CREATE OR REPLACE` об'єкта.
+ * Один фрагмент на гейт власника плану й набір перевидання раннера: інакше
+ * план пропустив би власника, якого раннер вважає чужим, чи навпаки.
+ */
+export const sessionHasOwnerPrivilegesSql = (owner: string): string =>
+  `pg_catalog.pg_has_role(current_user, ${owner}, 'USAGE')`
+
+/**
  * Власники об'єктів межі й роль сесії, що їх читає (`current_user`). Роль
  * сесії потрібна порівнянню: двигун вважає власника, рівного ролі сесії,
  * типовим, тож «власник = своя роль сесії» порівнюється між базами з різними
@@ -612,7 +621,7 @@ export async function readOwners(
     `with${SCOPE_CTES}
     select format('%s %s', o.kind, o.ident) as object,
       pg_get_userbyid(o.owner) as owner,
-      pg_has_role(current_user, o.owner, 'USAGE') as member
+      ${sessionHasOwnerPrivilegesSql("o.owner")} as member
     from (${OWNED_OBJECTS}) o
     where not o.dependent and o.kind <> 'extension'
       and not exists (

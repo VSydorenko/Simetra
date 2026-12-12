@@ -196,7 +196,7 @@ describe("command transaction", () => {
       COMMIT,
       { release: false },
     ])
-    expect(result.rows.map((r) => [r.ref, r.version])).toEqual([
+    expect(result.rows.map((r) => [r!.ref, r!.version])).toEqual([
       [ID, 3],
       [OTHER, 4],
     ])
@@ -206,7 +206,7 @@ describe("command transaction", () => {
     ])
   })
 
-  // Р7 плану T3: база змінених полів — третім аргументом ядра, фізичними
+  // ADR-0096: база змінених полів — третім аргументом ядра, фізичними
   // колонками й тим самим кодуванням, що й `p_item`, без ключа таблиці.
   it("passes expectedValues of an update as p_expected_values", async () => {
     const { db, runtime } = await setup((text) =>
@@ -519,7 +519,7 @@ describe("command transaction", () => {
     expect(db.calls.filter((c) => "release" in c)).toHaveLength(1)
   })
 
-  // Відмова `connect()` — з'єднання немає (Р11): `command.unavailable`, а
+  // Відмова `connect()` — з'єднання немає (спека П4 §6.10): `command.unavailable`, а
   // оригінал іде в журнал, інакше вада під нею зникла б.
   it("maps connect failure and logs the original error", async () => {
     const raw = new Error("ECONNREFUSED")
@@ -531,7 +531,7 @@ describe("command transaction", () => {
     expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
   })
 
-  // Р11: до `COMMIT` помилка без SQLSTATE, яку порт не назвав утратою
+  // Спека П4 §6.10: до `COMMIT` помилка без SQLSTATE, яку порт не назвав утратою
   // з'єднання, — вада драйвера чи T3: `command.internal` з журналом; з'єднання
   // однаково знищується — довіри до нього немає.
   it("maps a statement error without SQLSTATE to command.internal, destroys the connection and logs it", async () => {
@@ -590,7 +590,7 @@ describe("command transaction", () => {
     expect(log.mock.calls).toEqual([[{ kind: "database", error: thrown }]])
   })
 
-  // Р10 на `COMMIT`: відкладений FK після видалення не називає чужого
+  // `referenced` на `COMMIT` (спека П4 §6.10): відкладений FK після видалення не називає чужого
   // об'єкта й реквізиту.
   it("maps a deferred 23503 on COMMIT after a delete to command.invalid referenced", async () => {
     let commits = 0
@@ -713,6 +713,7 @@ describe("command transaction", () => {
       table: "company",
       scopeColumn: "id",
     })
+    const rootCatalog = { ...catalog, objects: [root] }
     const runtime = await createCommandRuntime({
       database: fakeDatabase({
         query: (text) =>
@@ -722,9 +723,9 @@ describe("command transaction", () => {
                   { r: JSON.stringify({ id: ID, version: 1, code: "A" }) },
                 ],
               }
-            : answer(text),
+            : answer(text, rootCatalog),
       }).database,
-      catalog: { ...catalog, objects: [root] },
+      catalog: rootCatalog,
     })
     const result = await runtime.run(session, {
       action: "update",
@@ -779,7 +780,7 @@ describe("command transaction", () => {
       create,
       { ...create, id: OTHER },
     ])
-    expect(result.rows.map((r) => [r.ref, r.version])).toEqual([
+    expect(result.rows.map((r) => [r!.ref, r!.version])).toEqual([
       [ID, 2],
       [OTHER, 3],
     ])
@@ -1161,7 +1162,7 @@ describe("rights self-assignment", () => {
       // `subject` — учасник самого користувача сесії.
       values: { subject: MEMBER, role: ROLE_ID },
     })
-    expect(result.rows.map((r) => r.ref)).toEqual([ID])
+    expect(result.rows.map((r) => r!.ref)).toEqual([ID])
     expect(db.calls).toEqual([
       ...OPEN,
       context("administerRights", "rights_assignment", ID),
@@ -1179,7 +1180,7 @@ describe("rights self-assignment", () => {
 
 describe("pinned session settings", () => {
   // Перелік — з T0, не копія: новий елемент `PINNED_SESSION_SETTINGS` без
-  // оператора claims тут червоніє (Р17, І11).
+  // оператора claims тут червоніє (спека П4 §6.5 крок 2).
   const pinned = PINNED_SESSION_SETTINGS.map(pinnedSetting)
 
   it("the command claims statement sets every pinned setting locally", async () => {
@@ -1367,7 +1368,7 @@ describe("COMMIT boundary", () => {
     ["25P03", { code: "25P03", message: "x" }],
     ["25P04", { code: "25P04", message: "x" }],
     ["an error without SQLSTATE", new Error("ECONNRESET")],
-    // Р11: на `COMMIT` вид помилки без SQLSTATE не важить — результат невідомий.
+    // Спека П4 §6.10: на `COMMIT` вид помилки без SQLSTATE не важить — результат невідомий.
     ["a driver TypeError", new TypeError("driver bug")],
   ])("maps %s answered at COMMIT to command.unavailable", async (_, error) => {
     const { db, runtime } = await setup(atCommit(error))

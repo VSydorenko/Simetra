@@ -233,7 +233,7 @@ const noteInput = {
 }
 
 /**
- * И4 на шляху інструмента (план #286): тригер механіки на таблиці
+ * Тригер механіки на таблиці
  * застосунку платформний лише за вмістом. Схему `simetra` `introspect` не
  * читає, тож тут — лише тригер у схемі застосунку. Реєструється з файлу
  * кожного профілю (`database-tools.db.test.ts`,
@@ -261,7 +261,7 @@ export function describeToolPathInvariants(): void {
       })
     })
 
-    it("the same name with another event goes to the folder and is refused (И4)", async () => {
+    it("the same name with another event goes to the folder and is refused", async () => {
       const target = await layerTarget((sql) => {
         expect(sql).toContain(" BEFORE ")
         return sql.replace(" BEFORE ", " AFTER ")
@@ -419,7 +419,7 @@ export function describeToolPathInvariants(): void {
     /**
      * Файл SQL об'єкта (довідника), а не розкладка прийому
      * (`sql/<схема>/<файл>.sql` — розкладка самого `introspect`, її одиниці
-     * судить еталон): його одиниці описує тека (Р4).
+     * судить еталон): його одиниці описує тека.
      */
     const OWN_FILE = "catalogs/Item/Item.sql"
     const FILE_FUNCTION = "function:app.item_count()"
@@ -439,9 +439,9 @@ export function describeToolPathInvariants(): void {
       )
     }
 
-    it("a folder file function and the movement query wrapper with another body in the database are each a diff row (Р4)", async () => {
+    it("a folder file function and the movement query wrapper with another body in the database are each a diff row", async () => {
       // Одиниці файлу теки й обгортку запиту рухів прийом поверх теки не
-      // судить за вмістом (їх описує тека, Р4): розбіжність тіла мусить
+      // судить за вмістом (їх описує тека): розбіжність тіла мусить
       // показати `diff`, рядок на кожну, а не тиша
       const files = await acceptDebt(
         new Map([...movementQuery(testProvider()), [OWN_FILE, OWN_SQL]])
@@ -532,7 +532,7 @@ export function describeToolPathInvariants(): void {
       })
     })
 
-    it("a foreign grant on a kind table is refused over the folder, not dropped (И7)", async () => {
+    it("a foreign grant on a kind table is refused over the folder, not dropped", async () => {
       // Таблицю виду тека грантує сама (контракт доступу): грант іншій ролі
       // з еталоном не збігається, тож іде в теку, і компілятор його називає
       const role = testRoleName("db_tools_grantee")

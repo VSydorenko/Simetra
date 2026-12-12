@@ -169,7 +169,7 @@ describe("the issue phase", () => {
     expect(a.rows[0]!.secret).not.toBe(b.rows[0]!.secret)
   })
 
-  // І12 (T3): секрет ліг би в контекст агента.
+  // Спека запрошень §4, крок 2 (T3): секрет ліг би в контекст агента.
   it.each([
     ["an act with a user", agentSession],
     // Правило SQL — ключ `act`, а не його форма.
@@ -254,7 +254,7 @@ describe("the issue phase", () => {
     })
   })
 
-  // І9: відповідь ядра не тієї форми — аномалія; ні текст помилки, ні
+  // Спека запрошень §10, «Секрет»: відповідь ядра не тієї форми — аномалія; ні текст помилки, ні
   // журнал не несуть секрету чи його хешу.
   it("a core answer of the wrong shape is command.internal without the secret", async () => {
     fixedSecret()
@@ -288,11 +288,12 @@ describe("the issue phase", () => {
   })
 })
 
-// І15: рядок видачі доходить через обробник конверта цілим і на своїй
+// Спека запрошень §4, крок 5: рядок видачі доходить через обробник конверта цілим і на своїй
 // позиції, навіть коли рядок каталогу того самого пакета не вміщається.
 describe("the issue row through the data handler", () => {
   const catalog = runtimeCatalogSchema.parse({
     format: 1,
+    platformVersion: "0.0.0-test",
     snapshotHash: "hash-1",
     provider: "supabase",
     invitations: true,
@@ -379,7 +380,7 @@ describe("hasActClaim", () => {
   })
 })
 
-// Р-З1-7, І12: запобіжник запису агента судить видачу як запис прав, хоча
+// Спека запрошень §4, крок 2: запобіжник запису агента судить видачу як запис прав, хоча
 // контекст її ядра — `update`, а не `administerRights`.
 describe("agentWriteRefusal and issueInvitation", () => {
   it("the member catalog carries no administerRights context", () => {
@@ -517,7 +518,7 @@ describe("acceptInvitation", () => {
     expect(leaksSecret(inspect(log.mock.calls), [SECRET])).toBe(false)
   })
 
-  // І13, Р-З1-8: походження — першим, до бази, навіть за дійсних сесії й
+  // Спека запрошень §5: походження — першим, до бази, навіть за дійсних сесії й
   // секрету; `inProcess` прийняттю відмовлено.
   it.each<[string, RequestOrigin]>([
     ["a foreign origin", { ...SAME_ORIGIN, origin: "https://evil.example" }],
@@ -582,7 +583,7 @@ describe("acceptInvitation", () => {
     expect(db.calls).toEqual([])
   })
 
-  // І13: походження — першим. Кожна інша відмова до бази (каталог без
+  // Спека запрошень §5: походження — першим. Кожна інша відмова до бази (каталог без
   // запрошень, анонім, коротка форма секрету) спрацювала б і без нього, тож
   // лише порядок дає `origin`.
   it.each<[string, RequestOrigin]>([

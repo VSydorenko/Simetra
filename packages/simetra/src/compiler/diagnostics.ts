@@ -202,6 +202,9 @@ export const COMPILER_RULES = [
   "rights.invitation-set-function",
   "rights.invitation-issuer-dimension",
   "rights.invitation-subscription",
+  "principals.users-required",
+  "principals.rights-required",
+  "principals.profile",
   "rights.root-create-author",
   "rights.root-creator-no-admin",
   "rights.root-creator-unreachable",
@@ -356,6 +359,8 @@ export const COMPILER_RULES = [
   "apply.function-check-failed",
   "apply.function-check-blind",
   "apply.deferred-constraint-failed",
+  "apply.function-reissue-failed",
+  "apply.function-reissue-skipped",
   "apply.constraint-invalid",
   "apply.rehearsal-proof-failed",
   "apply.rehearsal-required",
@@ -381,6 +386,7 @@ export const COMPILER_RULES = [
   "plan.owner-mismatch",
   "plan.platform-role-missing",
   "plan.platform-role-shape",
+  "plan.role-missing",
   "plan.owner-not-bypassrls",
   "plan.owner-provider-login",
   "plan.shadow-base-unsupported",
@@ -464,6 +470,7 @@ export const COMPILER_RULES = [
   "maintenance.outcome-unknown",
   "maintenance.not-development",
   "maintenance.member-exists",
+  "maintenance.service-user",
   "introspect.unrepresentable",
   "introspect.identity-conflict",
   "introspect.project-mismatch",
@@ -622,7 +629,7 @@ export const REPAIR_CLASS: ReadonlySet<RuleCode> = new Set<RuleCode>([
 ])
 
 /**
- * Ключ помилки класу ремонту (Р7): кортеж, а не зклеєний `код|схема.ім'я` —
+ * Ключ помилки класу ремонту (спека декларацій §5.1): кортеж, а не зклеєний `код|схема.ім'я` —
  * ідентифікатори в лапках можуть містити крапку, і `"a.b".c` та `a."b.c"` —
  * різні функції. JSON-pointer у ключ не входить: мутація зсуває записи.
  */
