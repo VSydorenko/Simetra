@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type pg from "pg"
-import { compile } from "simetra/compiler"
+import { compile, type CompiledModel } from "simetra/compiler"
 import { expect } from "vitest"
 import {
   grant,
@@ -10,8 +10,10 @@ import {
 } from "../../src/compiler/__tests__/fixtures/rights"
 import {
   SCOPE_FUNCTIONS_FILE,
+  acceptDebt,
   attribute,
   catalog,
+  customTable,
   expectClean,
   metaFiles,
   project,
@@ -161,16 +163,21 @@ export interface PinSeed {
 }
 
 /**
+ * `compiled` — модель домену, що розширює `pinDomain(rights)` (`reachDomain`).
  * Користувач — учасник `org` A і B та місця в командах TA і TB; скоупу C
  * (закріплення без членства) у базі немає.
  */
 export async function deployPinDomain(
   client: pg.Client,
-  rights: PinRights
+  rights: PinRights,
+  compiled?: CompiledModel
 ): Promise<PinSeed> {
-  const result = await compile(pinDomain(rights))
-  expectClean(result, { allow: ["rights.scope-kind-unread"] })
-  const model = result.model!
+  let model = compiled
+  if (model === undefined) {
+    const result = await compile(pinDomain(rights))
+    expectClean(result, { allow: ["rights.scope-kind-unread"] })
+    model = result.model!
+  }
   expect(model.contracts.roles.length > 0).toBe(rights !== "none")
   expect(model.contracts.rightsCatalogs.length > 0).toBe(rights === "snapshot")
   await deploy(client, model)
@@ -214,3 +221,74 @@ export async function deployPinDomain(
 /** Множина — текстом у порядку байтів, як `sort()` JS. */
 export const setOf = (query: string) =>
   `ARRAY(SELECT x::text FROM (${query}) AS q(x) ORDER BY x::text COLLATE "C")`
+
+export const FOLDER_WRITER_ID = uuid(95)
+
+/**
+ * Довідник `Folder` з `Ref` на прийняту `TeamDoc` під RLS (#725, клас
+ * «досяжне агентом»): перевірка посилання ядра команди читає `team_doc` під
+ * роллю команд, тож дослівна політика `team_doc` виконується в транзакції
+ * агента. `set` — вираз множини команд у політиці: прямий виклик дослівної
+ * функції чи обгортка. Грант `SELECT` ролі команд — той, що застосунку
+ * потрібен, аби посилатися на прийняту таблицю.
+ */
+export function reachDomain(set: string): Promise<Map<string, string>> {
+  const files = pinDomain("role")
+  for (const [file, data] of Object.entries({
+    "catalogs/Folder/Folder.meta.json": catalog("Folder", {
+      scope: "none",
+      ownership: ["owner"],
+      attributes: [
+        attribute("owner", {
+          physicalName: "owner_id",
+          type: "Ref",
+          ref: { kind: "Catalog", name: "Users" },
+        }),
+        attribute("doc", {
+          physicalName: "doc",
+          type: "Ref",
+          ref: { kind: "CustomTable", name: "TeamDoc" },
+        }),
+      ],
+    }),
+    "custom-tables/TeamDoc/TeamDoc.meta.json": customTable("TeamDoc", {
+      physicalName: "team_doc",
+      scope: "none",
+      rowLevelSecurity: "enabled",
+      columns: [
+        {
+          id: uuid(96),
+          name: "id",
+          physicalName: "id",
+          type: "UUID",
+          notNull: true,
+        },
+        {
+          id: uuid(97),
+          name: "team",
+          physicalName: "team",
+          type: "UUID",
+          notNull: true,
+        },
+      ],
+      primaryKey: { name: "team_doc_pkey", columns: ["id"] },
+    }),
+    "roles/FolderWriter/FolderWriter.meta.json": role(
+      FOLDER_WRITER_ID,
+      "FolderWriter",
+      "everyUser",
+      {
+        grants: [
+          grant(objects(["Catalog", "Folder"]), ["read", "create"], "own"),
+        ],
+      }
+    ),
+  }))
+    files.set(file, JSON.stringify(data))
+  files.set(
+    "sql/public/team-doc.sql",
+    `CREATE POLICY team_doc_read ON public.team_doc FOR SELECT USING (team IN (SELECT t.v FROM ${set} AS t(v)));\n` +
+      "GRANT SELECT ON TABLE public.team_doc TO simetra_command;\n"
+  )
+  return acceptDebt(files)
+}
