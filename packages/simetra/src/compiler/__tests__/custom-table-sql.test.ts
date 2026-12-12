@@ -68,7 +68,23 @@ const NOT_SQL = new Set([
  */
 const EDGE_ELSEWHERE = new Set(["/columns/*/pgType"])
 
-/** Шляхи (масив — `*`) усіх рядкових полів схеми. */
+/** Листки без рядка всередині: обхід їх пропускає. */
+const NON_STRING_LEAVES = new Set([
+  "boolean",
+  "number",
+  "bigint",
+  "enum",
+  "literal",
+  "null",
+  "undefined",
+  "date",
+])
+
+/**
+ * Шляхи (масив — `*`) усіх рядкових полів схеми. Невідомий контейнер
+ * (`record`, `lazy`, `tuple`…) — помилка обходу, а не порожньо: інакше SQL-поле
+ * в ньому тест повноти не побачив би.
+ */
 function stringPaths(schema: z.core.$ZodType, path: string[]): string[] {
   const def = schema._zod.def as unknown as {
     type: string
@@ -98,7 +114,10 @@ function stringPaths(schema: z.core.$ZodType, path: string[]): string[] {
     case "pipe":
       return stringPaths(def.in!, path)
     default:
-      return []
+      if (NON_STRING_LEAVES.has(def.type)) return []
+      throw new Error(
+        `stringPaths: unknown schema type ${def.type} at /${path.join("/")}`
+      )
   }
 }
 
