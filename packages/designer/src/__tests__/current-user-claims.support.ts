@@ -58,7 +58,7 @@ const heldEnv = () =>
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, model.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model))
         const { org, user } = await seedRuntimeActor(owner)
         const other = await seedRuntimeActor(owner)
         const foreign = randomUUID()

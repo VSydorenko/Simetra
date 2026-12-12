@@ -46,7 +46,7 @@ describe("command core with more than 50 text columns", () => {
       const owner = new pg.Client({ connectionString: url })
       await owner.connect()
       try {
-        await seedMarker(owner, model.hash)
+        await seedMarker(owner, buildRuntimeCatalog(model))
         const actor = await seedRuntimeActor(owner)
         const session = sessionOf(actor.user)
         await withRuntimeLogin(
