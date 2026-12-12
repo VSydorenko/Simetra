@@ -3380,8 +3380,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Дія ${p.action} — платформна: її виконує лише функція платформи, тож жоден грант, deny чи селектор не може її називати`,
     hint: {
-      en: "Remove the action from the entry; accepting an invitation needs no grant.",
-      uk: "Приберіть дію із запису: прийняття запрошення гранту не потребує.",
+      en: "Remove the action from the entry; a platform action needs no grant.",
+      uk: "Приберіть дію із запису: платформна дія гранту не потребує.",
     },
   },
   "rights.invitations-unused": {
@@ -3422,6 +3422,36 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Move the logic into a command hook of the catalog.",
       uk: "Перенесіть логіку в хук команди довідника.",
+    },
+  },
+  "principals.users-required": {
+    en: () =>
+      "Principals are declared, but the project has no Users catalog: a service user is a row of Users",
+    uk: () =>
+      "Принципалів оголошено, але проєкт не має довідника «Користувачі»: службовий користувач — рядок «Користувачів»",
+    hint: {
+      en: 'Add a catalog with role "users", or remove principals from the project.',
+      uk: 'Додайте довідник з роллю "users" або приберіть principals із проєкту.',
+    },
+  },
+  "principals.rights-required": {
+    en: () =>
+      "Principals are declared, but the project has no role assignments: a service user gets its rights only from role assignments",
+    uk: () =>
+      "Принципалів оголошено, але проєкт не має призначень ролей: службовий користувач отримує права лише з призначень ролей",
+    hint: {
+      en: "Declare roles with system role assignments catalogs, or remove principals from the project.",
+      uk: "Оголосіть ролі із системними довідниками «Призначення ролей» або приберіть principals із проєкту.",
+    },
+  },
+  "principals.profile": {
+    en: (p) =>
+      `Principals are declared on the ${p.provider} profile: service users and their keys exist only on the postgres profile`,
+    uk: (p) =>
+      `Принципалів оголошено на профілі ${p.provider}: службові користувачі та їхні ключі є лише на профілі postgres`,
+    hint: {
+      en: 'Set database.provider to "postgres", or remove principals from the project.',
+      uk: 'Задайте database.provider "postgres" або приберіть principals із проєкту.',
     },
   },
   "rights.root-create-author": {

@@ -1,8 +1,10 @@
 import {
   KIND_REGISTRY,
+  USER_PLATFORM_COLUMNS,
   actionRequires,
   authorColumns,
   closeRequires,
+  keyColumn,
   singleUuidKeyColumn,
   standardElementId,
   type ActionEffects,
@@ -73,7 +75,11 @@ import {
   type DeclarationInput,
   type ResolvedGrant,
 } from "./expand"
-import { invitationMemberships, standardActionsOf } from "./invitations"
+import {
+  platformActionTargets,
+  standardActionsOf,
+  type PlatformActionTargets,
+} from "./invitations"
 import { must, objectTarget, projectTarget } from "./references"
 import { findStandardColumn } from "../standard-column"
 
@@ -107,10 +113,10 @@ export function rightsContracts(
   bindings: ModelStageResult["bindings"]
 ): RightsContract[] {
   const ctx = carrierContext({ objects, references, physical, project })
-  const memberships = invitationMemberships(objects, references, project)
+  const targets = platformActionTargets(objects, references, project)
   return objects
     .filter((object) => KIND_REGISTRY[object.kind].rightsExtents.length > 0)
-    .map((object) => rightsContract(object, ctx, bindings, memberships))
+    .map((object) => rightsContract(object, ctx, bindings, targets))
     .sort((a, b) => compareStrings(a.objectId, b.objectId))
 }
 
@@ -118,7 +124,7 @@ function rightsContract(
   object: ParsedObject,
   ctx: CarrierContext,
   bindings: ModelStageResult["bindings"],
-  memberships: ReadonlySet<string>
+  targets: PlatformActionTargets
 ): RightsContract {
   const { references, physical } = ctx
   const def = KIND_REGISTRY[object.kind]
@@ -129,7 +135,7 @@ function rightsContract(
     table,
     ctx.project.naming.attributeCase
   )
-  const standard = standardActionsOf(object, memberships)
+  const standard = standardActionsOf(object, targets)
   const custom = customActionsOf(object)
     .map((action, index) => ({ action, index }))
     .sort((a, b) => compareStrings(must(a.action.id), must(b.action.id)))
@@ -293,8 +299,16 @@ function rightsContract(
 
   // Шапка платформної дії — колонка користувача довідника членства: це
   // реквізит застосунку, а не стандартний, тож реєстр його не називає (Р-З1-2).
+  // На «Користувачах» — провізія глобального рівня (спека М9 §5.2): вставка
+  // пише ключ, найменування й вид користувача, а членства там немає.
   const platformHeader = () =>
-    must(columnsOf.get(must(must(membershipUserOf(object)).id)))
+    isUsers(object)
+      ? [
+          keyColumn(false).logicalName,
+          "description",
+          USER_PLATFORM_COLUMNS.userKind.logicalName,
+        ].flatMap(physicalOf)
+      : must(columnsOf.get(must(must(membershipUserOf(object)).id)))
   const actions: RightsAction[] = [
     ...standard.map((a) => ({
       action: a.name,
