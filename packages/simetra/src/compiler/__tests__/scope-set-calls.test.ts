@@ -280,6 +280,21 @@ const noteLink = (): Layer => ({
   }),
 })
 
+/** Те саме поліморфним `Ref` (`allowedTypes`). */
+const noteLinkPolymorphic = (): Layer => ({
+  [NOTE_LINK_FILE]: catalog(uuid(9701), "NoteLink", "note_link", {
+    attributes: [
+      {
+        id: uuid(9702),
+        name: "note",
+        physicalName: "note_id",
+        type: "Ref",
+        allowedTypes: [TASK_NOTE_REF, { kind: "Document", name: "Task" }],
+      },
+    ],
+  }),
+})
+
 const uuidColumn = (
   id: number,
   physicalName: string,
@@ -423,6 +438,36 @@ const REACH: ReachCase[] = [
     file: TASK_FILE,
     chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_gone → public.mirror_gone`,
     debt: { file: SHARED, unit: "function:public.mirror_gone()" },
+  },
+  {
+    name: "a trigger of a table with an external-FK SET NULL onto a tabular section table",
+    sql: (set) => ({
+      [SHARED]: trigger("checklist_mirror", "mirror_gone", set),
+    }),
+    layers: [mirror({ action: { onDelete: "setNull" } })],
+    file: TASK_FILE,
+    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_gone → public.mirror_gone`,
+    debt: { file: SHARED, unit: "function:public.mirror_gone()" },
+  },
+  {
+    name: "a trigger of a table with an external-FK ON UPDATE CASCADE onto a tabular section table",
+    sql: (set) => ({
+      [SHARED]: trigger("checklist_mirror", "mirror_gone", set),
+    }),
+    layers: [mirror({ action: { onUpdate: "cascade" } })],
+    file: TASK_FILE,
+    chain: `${MIRROR_CHAIN} → trigger:public.checklist_mirror.mirror_gone → public.mirror_gone`,
+    debt: { file: SHARED, unit: "function:public.mirror_gone()" },
+  },
+  {
+    name: "a policy of an adopted table that a kind's polymorphic Ref targets",
+    sql: (set) => ({
+      [SHARED]: `CREATE POLICY team_notes ON public.task_notes FOR SELECT USING (org_id IN (SELECT t.v FROM ${set} AS t(v)));\n`,
+    }),
+    layers: [RLS_ON, noteLinkPolymorphic()],
+    file: TASK_NOTE_FILE,
+    chain: "public.task_notes → policy:public.task_notes.team_notes",
+    debt: { file: SHARED, unit: "policy:public.task_notes.team_notes" },
   },
   {
     name: "an aggregate whose SFUNC reads the set, called by a reached policy",
