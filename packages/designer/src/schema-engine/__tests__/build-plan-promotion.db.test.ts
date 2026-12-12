@@ -107,6 +107,11 @@ describe.concurrent("buildPlan", () => {
         'COMMENT ON TABLE "app"."counterparty" IS NULL',
       ])
 
+      // Прийнята таблиця не має команд, тож хост «до» її не знає: об'єкт
+      // промоції для нього — розширення, і звіт хостів судить marker, а не
+      // каже «не судилося» (спека П4 §6.3)
+      expect(artifact.hostCompatibility).toEqual({ status: "compatible" })
+
       const section = artifact.promotion!
       expect(section.conversions).toEqual(
         expect.arrayContaining(
