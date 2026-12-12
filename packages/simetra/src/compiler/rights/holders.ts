@@ -18,7 +18,7 @@ import {
 import { sqlLiteral } from "../stages/model"
 import { standardColumn } from "../standard-column"
 import { sourceConditions } from "./functions"
-import { serviceLevelFilter } from "./service-users"
+import { hasServiceUsersTable, serviceLevelFilter } from "./service-users"
 
 type HolderContracts = Pick<
   Contracts,
@@ -58,7 +58,7 @@ function sourceFilter(
   ).name
   const filter = serviceLevelFilter(
     { table: users.table, keyColumn: users.keyColumn, kindColumn: kind },
-    physical.tables.some((table) => table.origin.part === "serviceUsers"),
+    hasServiceUsersTable(physical),
     `m.${quoteIdent(source.user)}`,
     {
       scopeKindId: `${sqlLiteral(source.scopeKindId)}::uuid`,

@@ -123,7 +123,7 @@ export function buildEffectsUnits(
       ? undefined
       : {
           users: contracts.users,
-          factTable: hasServiceUsersTable(contracts),
+          factTable: hasServiceUsersTable(physical),
           maintenance: maintenanceSql(provider),
         }
   const globalAssignments = new Set(
@@ -311,18 +311,27 @@ interface ServiceRule {
   declarations: string[]
   /** Умова винятку провізії для `membershipChecks`. */
   provision?: string
+  /**
+   * Незмінні колонки судяться до правила (під командою): перенесення рядка в
+   * інший скоуп відмовляє кодом незмінності, а поза командою — правилом.
+   */
+  immutableFirst?: boolean
 }
 
 /**
- * Правило членства (спека М9 §5.2, спека прав §7): службовий користувач
- * потрапляє в рядок членства лише заповненням під контекстом
- * `provisionPrincipal` цього довідника з коренем — цим рядком, і лише коли
- * факт рівня вже називає цього користувача, вид скоупу довідника й цей рядок.
- * Факт пише лише `simetra.principal_provision`, тож підроблений контекст під
- * роллю команд виняток не відкриває. Будь-яка інша вставка чи заповнення
- * службовим користувачем — `effect`. Перевірка за `current_user` не годиться:
- * тригер — `SECURITY DEFINER`. Лише коли користувач рядка змінюється:
- * деактивація чи позначка вже провізованого учасника правило не зачіпає.
+ * Правило членства (спека М9 §5.2, спека прав §7) — єдиний власник
+ * інваріанта «службовий користувач стоїть лише в рядку своєї провізії».
+ * Кожна вставка й зміна рядка зі службовим користувачем — хоч би що
+ * змінилося й хоч би який контекст — мусить мати рядок факту з цим видом
+ * скоупу, скоупом і рядком (`serviceLevelFilter`, той самий предикат, що в
+ * правилі рівня й фільтрі джерел): так і перенесення рядка в інший скоуп, і
+ * заповнення чужого рядка — `effect`. Вхід службового користувача в колонку
+ * (вставка чи зміна користувача) — лише провізією: контекст
+ * `provisionPrincipal` цього довідника з коренем — цим рядком, заповнення
+ * порожнього рядка. Факт пише лише `simetra.principal_provision`, тож
+ * підроблений контекст під роллю команд нічого не відкриває. Перевірка за
+ * `current_user` не годиться: тригер — `SECURITY DEFINER`. Виняток —
+ * лише режим обслуговування.
  */
 function serviceMembershipRule(
   service: ServiceRules,
@@ -331,20 +340,35 @@ function serviceMembershipRule(
 ): ServiceRule {
   const user = q(membership.userColumn)
   const key = q(membership.keyColumn)
-  const fact = service.factTable
-    ? `EXISTS (SELECT 1 FROM ${relation(SERVICE_USERS_TABLE)} f WHERE f.user_id = NEW.${user} AND f.scope_kind_id = ${sqlLiteral(membership.scopeKindId)}::uuid AND f.member = NEW.${key})`
-    : "false"
+  const isService = isServiceUserSql(service.users, `NEW.${user}`)
+  const atFact = serviceLevelFilter(
+    service.users,
+    service.factTable,
+    `NEW.${user}`,
+    {
+      scopeKindId: `${sqlLiteral(membership.scopeKindId)}::uuid`,
+      scope: `NEW.${q(membership.scopeColumn)}`,
+      member: `NEW.${key}`,
+    }
+  )!
+  const refusal = `  ${refuseColumn(membership.table.name, membership.userColumn)}`
   return {
     declarations: ["  v_provision boolean;"],
     lines: [
       // `coalesce`: без контексту умова — `NULL`, і `NOT v_provision` не
-      // відмовив би.
-      `v_provision := coalesce(TG_OP = 'UPDATE' AND v_action = ${sqlLiteral(provisionPrincipalMemberAction.name)} AND v_object = ${sqlLiteral(label)} AND v_root = NEW.${key} AND ${fact}, false);`,
-      `IF TG_OP <> 'DELETE' AND NEW.${user} IS NOT NULL AND OLD.${user} IS DISTINCT FROM NEW.${user} AND NOT v_provision AND NOT (${service.maintenance}) AND ${isServiceUserSql(service.users, `NEW.${user}`)} THEN`,
-      `  ${refuseColumn(membership.table.name, membership.userColumn)}`,
+      // відмовив би. Провізія лише заповнює порожній рядок службовим
+      // користувачем: непорожній користувач незмінний і під нею, а людину
+      // провізія не заповнює.
+      `v_provision := coalesce(TG_OP = 'UPDATE' AND OLD.${user} IS NULL AND v_action = ${sqlLiteral(provisionPrincipalMemberAction.name)} AND v_object = ${sqlLiteral(label)} AND v_root = NEW.${key} AND ${isService}, false);`,
+      `IF TG_OP <> 'DELETE' AND NOT (${service.maintenance}) AND NOT ${atFact} THEN`,
+      refusal,
+      "END IF;",
+      `IF TG_OP <> 'DELETE' AND NEW.${user} IS NOT NULL AND OLD.${user} IS DISTINCT FROM NEW.${user} AND NOT v_provision AND NOT (${service.maintenance}) AND ${isService} THEN`,
+      refusal,
       "END IF;",
     ],
     provision: "v_provision",
+    immutableFirst: true,
   }
 }
 
@@ -545,9 +569,18 @@ function mainBody(
   const missing = DMLS.filter((dml) => natural(dml) === undefined)
   const lines = [
     ...contextRead(),
+    ...(service?.immutableFirst === true
+      ? [
+          "IF v_action IS NOT NULL THEN",
+          ...indent(immutableChecks(table, immutable)),
+          "END IF;",
+        ]
+      : []),
     ...(service?.lines ?? []),
     ...contextExit(),
-    ...immutableChecks(table, immutable),
+    ...(service?.immutableFirst === true
+      ? []
+      : immutableChecks(table, immutable)),
     ...membershipChecks(table, membership, invitations, service?.provision),
     ...rights.transitions.flatMap(({ column, default: value }) => [
       `IF TG_OP = 'INSERT' AND NEW.${q(column)} IS DISTINCT FROM ${value} THEN`,

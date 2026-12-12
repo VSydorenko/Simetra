@@ -1,4 +1,9 @@
-import { PLATFORM_SCHEMA, SERVICE_USER_KINDS, quoteIdent } from "simetra/model"
+import {
+  PLATFORM_SCHEMA,
+  SERVICE_USER_KINDS,
+  quoteIdent,
+  type PhysicalSnapshot,
+} from "simetra/model"
 import { qualified, type QualifiedName, type UsersContract } from "../contracts"
 import { sqlLiteral } from "../stages/model"
 
@@ -22,11 +27,12 @@ export function serviceKindsSql(): string {
 
 /**
  * Рівень, на якому рядок дає членство чи призначення: скоуп виду (вид і
- * скоуп — SQL-вирази) чи глобальний. Джерело нескоупленого контейнера —
- * глобальний рівень (спека прав §4.6).
+ * скоуп — SQL-вирази; `member` — ще й сам рядок, коли судить правило
+ * членства) чи глобальний. Джерело нескоупленого контейнера — глобальний
+ * рівень (спека прав §4.6).
  */
 export type ServiceLevel =
-  { scopeKindId: string; scope: string } | { global: true }
+  { scopeKindId: string; scope: string; member?: string } | { global: true }
 
 export const GLOBAL_SERVICE_LEVEL: ServiceLevel = { global: true }
 
@@ -40,12 +46,12 @@ export function isServiceUserSql(
 }
 
 /**
- * Фільтр рядка прийнятого джерела за користувачем `user` (Р-ПМ1-13): не
- * службовий користувач проходить завжди; службовий — лише з рядком факту
- * рівня `level`. Без рядка факту (fail-closed) чи без самої таблиці факту
- * (`factTable: false` — у проєкті немає системних «Призначень ролей») рядок
- * службового користувача не дає нічого. Без «Користувачів» службових
- * користувачів немає — фільтра теж.
+ * Предикат рівня факту — один для правила членства, правила рівня глобальних
+ * «Призначень ролей» і фільтра рядків прийнятих джерел (Р-ПМ1-13): не
+ * службовий користувач `user` проходить завжди; службовий — лише з рядком
+ * факту рівня `level`. Без рядка факту (fail-closed) чи без самої таблиці
+ * факту (`factTable: false`) службовий користувач не проходить. Без
+ * «Користувачів» службових користувачів немає — предиката теж.
  */
 export function serviceLevelFilter(
   users: Pick<UsersContract, "table" | "keyColumn" | "kindColumn"> | undefined,
@@ -58,17 +64,17 @@ export function serviceLevelFilter(
   const at =
     "global" in level
       ? "f.scope_kind_id IS NULL"
-      : `f.scope_kind_id = ${level.scopeKindId} AND f.scope = ${level.scope}`
+      : `f.scope_kind_id = ${level.scopeKindId} AND f.scope = ${level.scope}${level.member === undefined ? "" : ` AND f.member = ${level.member}`}`
   return `NOT (${isServiceUserSql(users, user)} AND NOT EXISTS (SELECT 1 FROM ${qualified(SERVICE_USERS_TABLE)} f WHERE f.user_id = ${user} AND ${at}))`
 }
 
 /**
- * Чи є в проєкті таблиця факту: її дає `rightsAdminTables` для проєкту з
- * «Користувачами» й системними «Призначеннями ролей».
+ * Чи є таблиця факту в знімку — одне джерело для генераторів T1 і для T2, що
+ * судить і застосовану модель, де таблиці ще могло не бути. Таблицю дає
+ * `rightsAdminTables` з походженням `serviceUsers`.
  */
-export function hasServiceUsersTable(contracts: {
-  users?: unknown
-  rightsCatalogs: readonly unknown[]
-}): boolean {
-  return contracts.users !== undefined && contracts.rightsCatalogs.length > 0
+export function hasServiceUsersTable(
+  physical: Pick<PhysicalSnapshot, "tables">
+): boolean {
+  return physical.tables.some((table) => table.origin.part === "serviceUsers")
 }

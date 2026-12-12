@@ -452,8 +452,9 @@ describe("buildEffectsUnits", () => {
                 candidate.origin.part === undefined
             )
       // Правила службових користувачів (спека М9 §5.2) читають
-      // «Користувачів» і факт рівня: правило членства — факт до виду,
-      // правило рівня глобальних призначень — вид до факту.
+      // «Користувачів» і факт рівня: правило членства — вид у винятку
+      // провізії, предикат рівня факту, вид у правилі входу; правило рівня
+      // глобальних призначень — лише предикат рівня факту.
       const globalAssignments = domain.contracts.rightsCatalogs.some(
         (c) =>
           c.level.level === "global" &&
@@ -465,7 +466,7 @@ describe("buildEffectsUnits", () => {
           : membership !== undefined
             ? relationsOf(
                 tree(
-                  "SELECT 1 FROM simetra.service_users AS f, public.users AS su"
+                  "SELECT 1 FROM public.users AS su, public.users AS su, simetra.service_users AS f, public.users AS su"
                 )
               )
             : globalAssignments

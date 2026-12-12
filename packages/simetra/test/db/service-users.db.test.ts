@@ -246,6 +246,44 @@ describe.each([
       scope: key("A"),
       member: key("P1"),
     })
+    // Факт S3 називає вже заповнений рядок root@A: провізія його не
+    // перезаписує.
+    ids.S3 = await serviceUser(client, "machine", {
+      kind: ORG_KIND_ID,
+      scope: key("A"),
+      member: key("root@A"),
+    })
+    // S4 — провізований учасник A без призначень: його рядок переносять у B.
+    ids.B = randomUUID()
+    await insert(client, "organization", { id: ids.B })
+    ids.M4 = randomUUID()
+    ids.S4 = await serviceUser(client, "machine", {
+      kind: ORG_KIND_ID,
+      scope: key("A"),
+      member: key("M4"),
+    })
+    await inMaintenance(client, () =>
+      client.query(
+        `INSERT INTO public.${MEMBER} (id, org_id, user_id) VALUES ($1, $2, $3)`,
+        [key("M4"), key("A"), key("S4")]
+      )
+    )
+    // Факти S5 і S6 називають рядки, яких ще немає: правило рівня їх
+    // пропускає, тож вставку судить лише правило входу (провізія — лише
+    // заповнення).
+    ids.X5 = randomUUID()
+    ids.S5 = await serviceUser(client, "machine", {
+      kind: ORG_KIND_ID,
+      scope: key("A"),
+      member: key("X5"),
+    })
+    ids.R6 = randomUUID()
+    ids.X6 = randomUUID()
+    ids.S6 = await serviceUser(client, "machine", {
+      kind: ORG_KIND_ID,
+      scope: key("R6"),
+      member: key("X6"),
+    })
     ids.G = await serviceUser(client, "system", "global")
     ids.N = await serviceUser(client, "machine", undefined)
     ids.agent = await serviceUser(client, "agent", undefined)
@@ -357,6 +395,51 @@ describe.each([
       )
     })
 
+    // Непорожній користувач незмінний і під провізією.
+    it("refuses the provision context over a filled row", async () => {
+      const outcome = await steps("root", [
+        {
+          context: context("provisionPrincipal", MEMBER, key("root@A")),
+          sql: fill("S3", "root@A"),
+          asOwner: true,
+        },
+      ])
+      expect(outcome.refusal).toEqual(
+        principals
+          ? effect("user_id")
+          : {
+              code: "42501",
+              message: "command.context",
+              detail: "unknown-action",
+            }
+      )
+    })
+
+    // Рівень — факт, а не колонка рядка: перенесення рядка службового
+    // учасника в інший скоуп поза командою відмовляє правилом членства, а під
+    // командою — раніше, незмінністю колонки скоупу.
+    it("refuses moving a service member row to another scope", async () => {
+      const move = `UPDATE public.${MEMBER} SET org_id = '${key("B")}' WHERE id = '${key("M4")}'`
+      expect(
+        (await steps("root", [{ sql: move, asOwner: true }])).refusal
+      ).toEqual(effect("user_id"))
+      expect(
+        (
+          await steps("root", [
+            {
+              context: context("update", MEMBER, key("M4")),
+              sql: move,
+              asOwner: true,
+            },
+          ])
+        ).refusal
+      ).toEqual(effect("org_id"))
+      // Режим обслуговування — єдиний виняток.
+      expect(await steps("root", [maintained(move, [])], false)).toEqual({
+        completed: [1],
+      })
+    })
+
     // І3: перевірка стоїть до виходу без контексту.
     it("refuses a fill or an insert with a service user without a command context, except in maintenance", async () => {
       expect(
@@ -384,11 +467,11 @@ describe.each([
     // І4: самовставка, прийняття запрошення й творець кореня — усе це
     // вставка чи заповнення не під провізією.
     it("refuses a service actor inserting itself", async () => {
-      const id = randomUUID()
-      const outcome = await steps("S1", [
+      const id = key("X5")
+      const outcome = await steps("S5", [
         {
           context: context("create", MEMBER, id),
-          sql: `INSERT INTO public.${MEMBER} (id, org_id, user_id) VALUES ('${id}', '${key("A")}', '${key("S1")}')`,
+          sql: `INSERT INTO public.${MEMBER} (id, org_id, user_id) VALUES ('${id}', '${key("A")}', '${key("S5")}')`,
           asOwner: true,
         },
       ])
@@ -437,8 +520,8 @@ describe.each([
     })
 
     it("refuses a service actor as the creator of a root", async () => {
-      const root = randomUUID()
-      const outcome = await steps("S", [
+      const root = key("R6")
+      const outcome = await steps("S6", [
         {
           context: context("create", "organization", root),
           sql: "INSERT INTO public.organization (id) VALUES ($1)",
@@ -447,7 +530,7 @@ describe.each([
         },
         {
           sql: "SELECT simetra.org_id_root_creator($1::uuid, $2::uuid, $3::jsonb)",
-          params: [root, randomUUID(), JSON.stringify({})],
+          params: [root, key("X6"), JSON.stringify({})],
           asOwner: true,
         },
       ])
@@ -713,6 +796,11 @@ describe("service users in adopted sources", () => {
         await client.query(
           "UPDATE public.users SET version = version WHERE false"
         )
+        // Знімок справді взято: інакше «зі знімка» було б другим живим читанням.
+        const { rows } = await client.query<{ fact: string }>(
+          "SELECT fact FROM simetra.rights_tx_header WHERE xid = txid_current() AND fact IN ('rights', 'scopes') ORDER BY fact"
+        )
+        expect(rows).toEqual([{ fact: "rights" }, { fact: "scopes" }])
       }
       const result = await queryAs<{ v: unknown }>(
         client,

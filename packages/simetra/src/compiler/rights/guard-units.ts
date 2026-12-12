@@ -1012,7 +1012,14 @@ export function nonServiceFullAccessHolderRows(
   const rows = fullAccessHolderRows(catalog, contracts, physical, style)
   const { users } = contracts
   if (users === undefined) return rows
-  return `SELECT h.scope, h.actor FROM (${rows}) h WHERE NOT ${isServiceUserSql(users, "h.actor")}`
+  // Колонка виду — зі знімка, як у `effectiveHolderRows`: T2 кличе предикат і
+  // над моделлю, контракт якої колонки виду не несе.
+  const kindColumn = column(
+    tableOf(physical, users.table),
+    USER_PLATFORM_COLUMNS.userKind,
+    style
+  )
+  return `SELECT h.scope, h.actor FROM (${rows}) h WHERE NOT ${isServiceUserSql({ table: users.table, keyColumn: users.keyColumn, kindColumn }, "h.actor")}`
 }
 
 /**

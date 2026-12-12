@@ -339,6 +339,7 @@ export function rightsSourceInput(
       tables: {
         schema: string
         name: string
+        origin: { part?: string }
         columns: {
           name: string
           origin: { standard?: string; scopeKindId?: string }
@@ -379,6 +380,21 @@ export function rightsSourceInput(
               .slice(0, 1)
           : []),
         ...(holders.users === undefined ? [] : [holders.users.table]),
+        // Носії прийнятого джерела членства читають і факт рівня службових
+        // користувачів (`effectiveHolderRows`): ціль без нього (перше
+        // застосування) носіїв не читає, як і без решти таблиць.
+        ...(holders.users !== undefined &&
+        scopeKindId !== undefined &&
+        !holders.membership.some(
+          (entry) => entry.scopeKindId === scopeKindId
+        ) &&
+        holders.membershipSources.some(
+          (entry) => entry.scopeKindId === scopeKindId
+        )
+          ? source.tables
+              .filter((table) => table.origin.part === "serviceUsers")
+              .map(({ schema, name }) => ({ schema, name }))
+          : []),
       ],
       columns: {
         roles: columns(

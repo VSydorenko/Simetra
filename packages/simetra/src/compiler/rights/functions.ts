@@ -497,19 +497,19 @@ export function buildRightsUnits(
       "scopes",
       `SELECT s.scope_kind_id, s.scope, s.member\nFROM ${qualified(SNAPSHOT_TABLES.scopes)} s\nWHERE s.xid = ${SNAPSHOT_XID}`,
       `SELECT l.scope_kind_id, l.scope, l.member\nFROM ${call(F.myScopesLive)} l`,
-      myScopesBody(contracts, CURRENT)
+      myScopesBody(contracts, physical, CURRENT)
     ),
     live(
       F.myScopesLive,
       [],
       table(MY_SCOPES_ORIGIN_COLUMNS),
-      myScopesBody(contracts, LIVE, true)
+      myScopesBody(contracts, physical, LIVE, true)
     ),
     variant(
       F.scopesOf,
       [],
       table(MY_SCOPES_COLUMNS),
-      myScopesBody(contracts, of(F.scopesOf))
+      myScopesBody(contracts, physical, of(F.scopesOf))
     ),
     mine(F.mine, []),
     mine(F.minePair, [text("p_action"), text("p_object")], pair),
@@ -698,13 +698,13 @@ export function buildRightsUnits(
             F.visibleUsers,
             [],
             "SETOF uuid",
-            visibleUsersBody(contracts, CURRENT)
+            visibleUsersBody(contracts, physical, CURRENT)
           ),
           variant(
             F.visibleUsersOf,
             [],
             "SETOF uuid",
-            visibleUsersBody(contracts, of(F.visibleUsersOf))
+            visibleUsersBody(contracts, physical, of(F.visibleUsersOf))
           ),
         ]
       : []),
@@ -712,7 +712,7 @@ export function buildRightsUnits(
       F.member,
       [uuid("p_scope_kind"), uuid("p_scope"), uuid("p_member")],
       table(MEMBER_COLUMNS),
-      memberBody(contracts)
+      memberBody(contracts, physical)
     ),
     analysis(
       F.who,
@@ -1241,6 +1241,7 @@ function emptySet(columns: readonly Column[]): string {
  */
 function myScopesBody(
   contracts: RightsFunctionContracts,
+  physical: Pick<PhysicalSnapshot, "tables">,
   whose: RightsUser,
   withOrigin = false
 ): string {
@@ -1268,7 +1269,9 @@ function myScopesBody(
       `  AND s.${quoteIdent(source.scope)} IS NOT NULL`,
       ...activeCondition("s", source.active).map((c) => `  AND ${c}`),
       ...sourceConditions("s", source.where).map((c) => `  AND ${c}`),
-      ...memberSourceFilter(contracts, source, "s").map((c) => `  AND ${c}`),
+      ...memberSourceFilter(contracts, physical, source, "s").map(
+        (c) => `  AND ${c}`
+      ),
     ].join("\n")
   })
   const branches = [...catalogs, ...sources]
@@ -1283,13 +1286,14 @@ function myScopesBody(
  * читача рядків джерела членства за користувачем.
  */
 export function memberSourceFilter(
-  contracts: Pick<Contracts, "users" | "rightsCatalogs">,
+  contracts: Pick<Contracts, "users">,
+  physical: Pick<PhysicalSnapshot, "tables">,
   source: Pick<MembershipSourceContract, "scopeKindId" | "scope" | "user">,
   alias: string
 ): string[] {
   const filter = serviceLevelFilter(
     contracts.users,
-    hasServiceUsersTable(contracts),
+    hasServiceUsersTable(physical),
     `${alias}.${quoteIdent(source.user)}`,
     {
       scopeKindId: uuidLiteral(source.scopeKindId),
@@ -1305,12 +1309,13 @@ export function memberSourceFilter(
  * контейнера): учасник там і є користувач, рівень — глобальний (Р-ПМ1-13).
  */
 function globalSourceFilter(
-  contracts: Pick<Contracts, "users" | "rightsCatalogs">,
+  contracts: Pick<Contracts, "users">,
+  physical: Pick<PhysicalSnapshot, "tables">,
   user: string
 ): string[] {
   const filter = serviceLevelFilter(
     contracts.users,
-    hasServiceUsersTable(contracts),
+    hasServiceUsersTable(physical),
     user,
     GLOBAL_SERVICE_LEVEL
   )
@@ -1379,6 +1384,7 @@ export function roleTableJoin(source: AssignmentSourceContract): string[] {
  */
 function visibleUsersBody(
   contracts: RightsFunctionContracts,
+  physical: Pick<PhysicalSnapshot, "tables">,
   whose: RightsUser
 ): string {
   return [
@@ -1410,7 +1416,9 @@ function visibleUsersBody(
         `WHERE ${user} IS NOT NULL`,
         ...activeCondition("m", source.active).map((c) => `  AND ${c}`),
         ...sourceConditions("m", source.where).map((c) => `  AND ${c}`),
-        ...memberSourceFilter(contracts, source, "m").map((c) => `  AND ${c}`),
+        ...memberSourceFilter(contracts, physical, source, "m").map(
+          (c) => `  AND ${c}`
+        ),
       ]
     }),
   ].join("\n")
@@ -1893,7 +1901,7 @@ function assignmentsCte(
       catalogAssignments(catalog, physical, style, { user })
     ),
     ...contracts.assignmentSources.map((source) =>
-      sourceAssignments(source, contracts, user)
+      sourceAssignments(source, contracts, physical, user)
     ),
   ]
   if (branches.length === 0) return emptySet(ASSIGNMENT_COLUMNS)
@@ -1983,6 +1991,7 @@ function catalogAssignments(
 function sourceAssignments(
   source: AssignmentSourceContract,
   contracts: MineInputContracts,
+  physical: Pick<PhysicalSnapshot, "tables">,
   user: RightsUser
 ): string {
   const src = (column: string) => `src.${quoteIdent(column)}`
@@ -2002,7 +2011,7 @@ function sourceAssignments(
       ? []
       : [
           `${src(source.member)} = ${user.user}`,
-          ...globalSourceFilter(contracts, src(source.member)),
+          ...globalSourceFilter(contracts, physical, src(source.member)),
         ]),
     ...activeCondition("src", source.active),
     // Умова рядків: рядок іншого рівня поліморфної таблиці інакше
@@ -2455,6 +2464,7 @@ export function scopeAdministerRights(
  */
 function scopeMembers(
   contracts: RightsFunctionContracts,
+  physical: Pick<PhysicalSnapshot, "tables">,
   request: AnalysisScope,
   member: string | undefined
 ): string[] {
@@ -2484,7 +2494,9 @@ function scopeMembers(
       `  AND ${column(source.user)} IS NOT NULL`,
       ...activeCondition("s", source.active).map((c) => `  AND ${c}`),
       ...sourceConditions("s", source.where).map((c) => `  AND ${c}`),
-      ...memberSourceFilter(contracts, source, "s").map((c) => `  AND ${c}`),
+      ...memberSourceFilter(contracts, physical, source, "s").map(
+        (c) => `  AND ${c}`
+      ),
     ].join("\n")
   })
   return [...catalogs, ...sources]
@@ -2535,7 +2547,10 @@ function requestRows(
  * інакше — порожньо, як і без користувача: адміністратор A не дізнається, чи
  * учасник B — користувач в A. Глобальний запит — `p_member` і є користувач.
  */
-function memberBody(contracts: RightsFunctionContracts): string {
+function memberBody(
+  contracts: RightsFunctionContracts,
+  physical: Pick<PhysicalSnapshot, "tables">
+): string {
   const fn = RIGHTS_FUNCTIONS.member
   const request = analysisScope(fn)
   const member = param(fn, "p_member")
@@ -2544,7 +2559,7 @@ function memberBody(contracts: RightsFunctionContracts): string {
     `FROM (`,
     indent(
       [
-        ...scopeMembers(contracts, request, member),
+        ...scopeMembers(contracts, physical, request, member),
         `SELECT ${member} AS member, ${member} AS user_id\nWHERE ${globalScope(request)}`,
       ].join("\nUNION ALL\n")
     ),
@@ -2591,7 +2606,9 @@ function whoBody(
           `FROM ${qualified(source.table)} src`,
           `WHERE ${global}`,
           `  AND ${member} IS NOT NULL`,
-          ...globalSourceFilter(contracts, member).map((c) => `  AND ${c}`),
+          ...globalSourceFilter(contracts, physical, member).map(
+            (c) => `  AND ${c}`
+          ),
         ].join("\n")
       }),
   ]
@@ -2602,9 +2619,11 @@ function whoBody(
     `SELECT u.user_id, u.member, d.role_id, d.custom_role, d.extent, d.dimension_id, d.container`,
     `FROM (`,
     indent(
-      [...scopeMembers(contracts, request, undefined), ...owners].join(
-        "\nUNION\n"
-      ) || `SELECT NULL::uuid AS member, NULL::uuid AS user_id WHERE false`
+      [
+        ...scopeMembers(contracts, physical, request, undefined),
+        ...owners,
+      ].join("\nUNION\n") ||
+        `SELECT NULL::uuid AS member, NULL::uuid AS user_id WHERE false`
     ),
     `) u`,
     `CROSS JOIN LATERAL ${call(RIGHTS_FUNCTIONS.detailOf, ["u.user_id"])} d`,
