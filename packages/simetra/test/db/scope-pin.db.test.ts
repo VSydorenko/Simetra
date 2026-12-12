@@ -145,16 +145,20 @@ describe("the scope pin reader", () => {
 // --- Межа тенанта: членство й дослівний вид (Р-F1-3, Р-F1-4) -----------------
 
 /**
- * Власні виходи джерел межі (И-F1-2). `project_set` — сама функція проєкту,
- * з якою межу без claim звіряє И-F1-10.
+ * Власні виходи джерел межі (И-F1-2) і межа як єдина умова RLS: рядки
+ * коренів (лише з роллю). `project_set` — сама функція проєкту, з якою межу
+ * без claim звіряє И-F1-10.
  */
-function boundaryRead(): string {
+function boundaryRead(rows: boolean): string {
   return [
     `SELECT ${setOf("SELECT public.org_member_member_scopes()")} AS member_scopes,`,
     `  public.org_member_my_member($1)::text AS my_member_a,`,
     `  public.org_member_my_member($2)::text AS my_member_b,`,
     `  ${setOf(`SELECT simetra.rights_scope_set('${TEAM_KIND}'::uuid)`)} AS team_set,`,
     `  ${setOf("SELECT public.team_ids()")} AS project_set`,
+    ...(rows
+      ? [`, ${setOf("SELECT id FROM public.organization")} AS org_rows`]
+      : []),
   ].join("\n")
 }
 
@@ -163,7 +167,8 @@ type BoundaryOutcome = Record<string, string[] | string | null>
 /** Очікуваний вихід за закріпленням: перетин з {pin}, інші види порожні. */
 function expectedBoundary(
   seed: PinSeed,
-  pin: string | undefined
+  pin: string | undefined,
+  rows: boolean
 ): BoundaryOutcome {
   const within = (values: string[]) =>
     values.filter((v) => pin === undefined || v === pin).sort()
@@ -175,6 +180,7 @@ function expectedBoundary(
     team_set: within(teams),
     // Функцію проєкту закріплення не змінює: межа звужує лише обгорткою.
     project_set: teams,
+    ...(rows ? { org_rows: within([seed.a, seed.b]) } : {}),
   }
 }
 
@@ -189,9 +195,10 @@ const pinsOf = (seed: PinSeed): [string, string | undefined][] => [
 /** Вихід межі під роллю запиту й під `simetra_command` на кожне закріплення. */
 async function boundaryOutcomes(
   client: pg.Client,
-  seed: PinSeed
+  seed: PinSeed,
+  rows: boolean
 ): Promise<[string, string, unknown][]> {
-  const sql = boundaryRead()
+  const sql = boundaryRead(rows)
   const params = [seed.a, seed.b]
   const actual: [string, string, unknown][] = []
   for (const [label, pin] of pinsOf(seed)) {
@@ -220,12 +227,15 @@ async function boundaryOutcomes(
   return actual
 }
 
-function expectedOutcomes(seed: PinSeed): [string, string, unknown][] {
+function expectedOutcomes(
+  seed: PinSeed,
+  rows: boolean
+): [string, string, unknown][] {
   return pinsOf(seed).flatMap(([label, pin]) =>
     ["user", "command"].map((role): [string, string, unknown] => [
       label,
       role,
-      expectedBoundary(seed, pin),
+      expectedBoundary(seed, pin, rows),
     ])
   )
 }
@@ -236,8 +246,8 @@ describe("the scope pin in the tenant boundary", () => {
   it("without any Role: the membership functions and the closed verbatim wrapper intersect with the pin", async () => {
     await withRollback(async (client) => {
       const seed = await deployPinDomain(client, "none")
-      expect(await boundaryOutcomes(client, seed)).toEqual(
-        expectedOutcomes(seed)
+      expect(await boundaryOutcomes(client, seed, false)).toEqual(
+        expectedOutcomes(seed, false)
       )
     })
   })
@@ -245,17 +255,17 @@ describe("the scope pin in the tenant boundary", () => {
   it("with a Role and no rights catalogs: the membership functions and the closed verbatim wrapper intersect with the pin", async () => {
     await withRollback(async (client) => {
       const seed = await deployPinDomain(client, "role")
-      expect(await boundaryOutcomes(client, seed)).toEqual(
-        expectedOutcomes(seed)
+      expect(await boundaryOutcomes(client, seed, false)).toEqual(
+        expectedOutcomes(seed, false)
       )
     })
   })
 
-  it("with an actor snapshot: the membership functions and the verbatim wrapper intersect with the pin, the live branch and the snapshot taken under the pin are pinned", async () => {
+  it("with an actor snapshot: the membership functions and the verbatim wrapper intersect with the pin, organization rows narrow to it under the boundary and the pinned rights together, the live branch and the snapshot taken under the pin are pinned", async () => {
     await withRollback(async (client) => {
       const seed = await deployPinDomain(client, "snapshot")
-      expect(await boundaryOutcomes(client, seed)).toEqual(
-        expectedOutcomes(seed)
+      expect(await boundaryOutcomes(client, seed, true)).toEqual(
+        expectedOutcomes(seed, true)
       )
       // Гілка знімка: запис у джерело факту `scopeSets` знімає його з живого
       // тіла під тими самими claims; читання після — з таблиці знімка.
