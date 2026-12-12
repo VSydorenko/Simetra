@@ -197,7 +197,10 @@ describe("model extension under a running host", () => {
 
         // 2. Б — справжні `plan` + `apply` над тією самою базою
         const catalogB = await writeModel(dir, MODEL_B)
-        await deploy(dir, url)
+        // Б — розширення: план не просить жодного дозволу.
+        await deploy(dir, url, (plan) => {
+          expect(plan.requiredPermissions).toEqual([])
+        })
 
         const third = randomUUID()
         const thirdLine = randomUUID()
