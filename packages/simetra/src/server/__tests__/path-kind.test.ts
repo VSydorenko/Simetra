@@ -42,6 +42,7 @@ const ODD = { kind: "Catalog" as const, name: "Odd" }
 // Реквізити названі як голови конверта: вид шляху — єдине, що їх розрізняє.
 const oddCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   format: 1,
+  platformVersion: "0.0.0-test",
   snapshotHash: "hash-1",
   provider: "supabase",
   objects: [

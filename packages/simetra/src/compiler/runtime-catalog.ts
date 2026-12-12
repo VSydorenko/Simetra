@@ -2,6 +2,7 @@ import {
   CAST_TYPES,
   DEFAULT_MAIN_PRESENTATION,
   KIND_REGISTRY,
+  PLATFORM_VERSION,
   effectiveMaxBytes,
   isObjectTable,
   quoteIdent,
@@ -173,6 +174,7 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
   }
   return {
     format: 1,
+    platformVersion: PLATFORM_VERSION,
     snapshotHash: model.hash,
     provider: model.project.database.provider,
     ...(hasRightsFunctions(model.contracts, model.project.database.provider)
@@ -276,6 +278,8 @@ function registersOf(
                   table
                 ),
                 header: false,
+                // Регістр не має обов'язковості при проведенні: вона лише в документа.
+                requiredOnPost: new Set(),
               },
               facts
             )
@@ -433,6 +437,11 @@ function runtimeObject(
     (m) => m.objectId === object.id
   )
   const operations = operationsOf(object.id, contract, facts.model)
+  // Обов'язковість при проведенні — ті самі факти контракту проведення, що
+  // дають CHECK шапки й оболонку ТЧ; другого джерела немає.
+  const onPost = facts.model.contracts.posting.find(
+    (p) => p.documentId === object.id
+  )?.requiredOnPost
   // Ключ — лише з `op.id`, версія — з `expectedVersion`: реквізитами вони не є.
   const block = facts.model.presentation.objects.find(
     (p) => p.objectId === object.id
@@ -447,6 +456,7 @@ function runtimeObject(
       update: new Set(contract.updateKeys),
       references: contract.references,
       header: true,
+      requiredOnPost: new Set(onPost?.header.flatMap((h) => h.columns)),
       // Мітки стандартних реквізитів — з проєкції подання, не з файлу вдруге.
       overrides: block?.standardAttributes,
     },
@@ -526,6 +536,11 @@ function runtimeObject(
             update: new Set(section.updateColumns),
             references: section.references,
             header: false,
+            requiredOnPost: new Set(
+              onPost?.sections
+                .filter((r) => r.sectionId === source.id)
+                .flatMap((r) => r.columns.flatMap((c) => c.columns))
+            ),
             overrides: block?.sections?.find((b) => b.sectionId === source.id)
               ?.standardAttributes,
           },
@@ -821,6 +836,8 @@ function attributes(
     references: readonly CommandReference[]
     /** Шапка, а не ТЧ: лише в шапці реквізит буває лінивим (Рд25). */
     header: boolean
+    /** Колонки реквізитів, обов'язкових при проведенні (контракт проведення). */
+    requiredOnPost: ReadonlySet<string>
     /** Перевизначення міток стандартних реквізитів за канонічним іменем. */
     overrides?: PresentationBlock["standardAttributes"]
   },
@@ -899,6 +916,9 @@ function attributes(
       required:
         insert && field.notNull && !field.hasDefault && !field.generated,
       ...(field.notNull ? { notNull: true as const } : {}),
+      ...(field.columns.some((c) => keys.requiredOnPost.has(c))
+        ? { requiredOnPost: true as const }
+        : {}),
       ...(value?.type === "String" && value.length !== undefined
         ? { maxLength: value.length }
         : {}),

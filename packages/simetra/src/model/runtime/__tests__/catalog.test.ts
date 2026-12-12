@@ -260,6 +260,7 @@ describe("runtimeCatalogSchema", () => {
     // Об'єкт без команд (лише читання) не мусить нести порожній запис.
     const parsed = runtimeCatalogSchema.parse({
       format: 1,
+      platformVersion: "0.0.0-test",
       snapshotHash: "hash-1",
       provider: "supabase",
       objects: [
@@ -301,6 +302,7 @@ describe("runtimeCatalogSchema: issueInvitation", () => {
   }
   const catalog = (objects: RuntimeObject[], invitations?: true) => ({
     format: 1,
+    platformVersion: "0.0.0-test",
     snapshotHash: "hash-1",
     provider: "supabase",
     ...(invitations === undefined ? {} : { invitations }),

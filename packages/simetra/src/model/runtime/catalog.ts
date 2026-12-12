@@ -122,6 +122,11 @@ export const runtimeAttributeSchema = catalogEntryAttributeSchema.extend({
    */
   title: localizedStringSchema.optional(),
   description: localizedStringSchema.optional(),
+  /**
+   * Реквізит документа, обов'язковий при проведенні (шапка чи рядок ТЧ):
+   * чернетка може його не мати. Лише в рантаймі, як `title`.
+   */
+  requiredOnPost: z.literal(true).optional(),
   /** Лише для `type` і декодування; у SQL не йде. */
   pgType: z.string(),
   castType: castTypeSchema,
@@ -530,6 +535,8 @@ export const catalogRightsSetSchema = z.strictObject({
 export const runtimeCatalogSchema = z
   .strictObject({
     format: z.literal(1),
+    /** Версія платформи, що зібрала каталог: суддя сумісності бачить нею оновлення. */
+    platformVersion: z.string(),
     snapshotHash: z.string(),
     provider: z.enum(DATABASE_PROVIDERS),
     /** Проєкт має функції прав: клієнт шле `rights` і підписується на сигнали. */

@@ -53,6 +53,7 @@ vi.mock("../compatibility", async (importOriginal) => {
 
 const handlerCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   format: 1,
+  platformVersion: "0.0.0-test",
   snapshotHash: "hash-1",
   provider: "supabase",
   rightsSnapshot: true,
