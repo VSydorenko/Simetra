@@ -32,7 +32,12 @@ import {
   pinnedSettingProblem,
   routineLanguage,
 } from "./closed-forms"
-import { unitCalls, unitRelations, unitTypes } from "./dependencies"
+import {
+  unitCalls,
+  unitRelations,
+  unitTypes,
+  type ReferencedName,
+} from "./dependencies"
 import { routineBody } from "./function-body"
 import { relationNameText, type SqlParser } from "./parse"
 import {
@@ -868,13 +873,7 @@ class Index {
         )
       )
       found = {
-        domains: this.domains.filter((d) =>
-          types.some(
-            (t) =>
-              t.name === d.name &&
-              (t.schema === undefined || t.schema === d.schema)
-          )
-        ),
+        domains: this.domainsNamed(types),
         expressions: (this.scope.expressions.get(key) ?? []).map((e) => ({
           label: `${key}${e.pointer}`,
           refs: statements(`SELECT (${e.text})`).flatMap((tree) =>
@@ -896,16 +895,30 @@ class Index {
     }
   }
 
+  /** Домени моделі за іменами типів; некваліфікований тип — будь-якої схеми. */
+  private domainsNamed(types: readonly ReferencedName[]): VerbatimUnit[] {
+    return this.domains.filter((d) =>
+      types.some(
+        (t) =>
+          t.name === d.name && (t.schema === undefined || t.schema === d.schema)
+      )
+    )
+  }
+
   /**
    * Усе, що одиниця виконує, без судження форми (#725, крок досяжності
    * `Walk`): тіло функції чи процедури будь-якою мовою, яку читає порт,
    * обидва вирази політики, подання, тригер з його функцією, агрегат — його
-   * складові, домен — його `DEFAULT` (CHECK домену судить правило голів
-   * `checkDomainChecks`).
+   * складові, домен — його `DEFAULT` і `DEFAULT` доменів його базового типу
+   * транзитивно (колонка похідного домену без власного `DEFAULT` бере
+   * базовий; CHECK домену судить правило голів `checkDomainChecks`).
    */
   reach(unit: VerbatimUnit): Reference[] {
     let found = this.reaches.get(unit)
     if (found === undefined) {
+      // Заглушка до обчислення: некваліфікований базовий тип збігається й
+      // з самим доменом, тож рекурсія по базових доменах інакше не скінчилась би.
+      this.reaches.set(unit, [])
       found = this.reachOf(unit)
       this.reaches.set(unit, found)
     }
@@ -917,12 +930,24 @@ class Index {
     if (unit.class === "domain") {
       const domain = (unit.tree as { CreateDomainStmt?: DomainTree })
         .CreateDomainStmt
-      return (domain?.constraints ?? []).flatMap((c) =>
-        c.Constraint?.contype === "CONSTR_DEFAULT" &&
-        c.Constraint.raw_expr !== undefined
-          ? treeReferences(c.Constraint.raw_expr, parse, true)
-          : []
+      const base = (domain?.typeName?.names ?? []).map(
+        (n) => n.String?.sval ?? ""
       )
+      const name = base.at(-1)
+      const schema = base.at(-2)
+      return [
+        ...(domain?.constraints ?? []).flatMap((c) =>
+          c.Constraint?.contype === "CONSTR_DEFAULT" &&
+          c.Constraint.raw_expr !== undefined
+            ? treeReferences(c.Constraint.raw_expr, parse, true)
+            : []
+        ),
+        ...(name === undefined
+          ? []
+          : this.domainsNamed([
+              schema === undefined ? { name } : { schema, name },
+            ]).flatMap((d) => this.reach(d))),
+      ]
     }
     if (unit.class === "policy") {
       const policy = (
@@ -1292,7 +1317,7 @@ class Walk {
    * Postgres не обчислює. Крім того, кожна досягнута таблиця веде кроком
    * досяжності (#725) до всього прикріпленого до неї SQL (`Index.attached`):
    * усіх її політик (пише й той, хто читає), тригерів, доменів типів її
-   * колонок (їхній `DEFAULT`) і виразів метаданих (`declaredExpressions`:
+   * колонок (їхній `DEFAULT` і базових доменів) і виразів метаданих (`declaredExpressions`:
    * `DEFAULT`, генеровані колонки, CHECK, вирази й предикати індексів), — і
    * до таблиць, FK яких з каскадною дією (`CASCADING_FK_ACTIONS`) посилається
    * на неї, — до нерухомої точки.
@@ -1487,6 +1512,7 @@ export function judgeQuery(
 }
 
 interface DomainTree {
+  typeName?: { names?: { String?: { sval?: string } }[] }
   constraints?: {
     Constraint?: { contype?: string; raw_expr?: Node }
   }[]
