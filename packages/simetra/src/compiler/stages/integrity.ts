@@ -68,6 +68,7 @@ import { checkRoles } from "../rights/role-checks"
 import { checkSystemCatalogs } from "../rights/system-catalogs"
 import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import {
+  expressionCallDiagnostic,
   expressionCallProblem,
   modelSequenceDefault,
   type ExpressionScope,
@@ -1642,7 +1643,7 @@ export function checkDeclaredExpressions(
           scope,
           parse
         )
-      const problems = new Set(
+      const problems = new Map(
         calls.flatMap((call) => {
           const problem = expressionCallProblem(call, scope)
           return problem === undefined ||
@@ -1650,15 +1651,12 @@ export function checkDeclaredExpressions(
               call.name === "nextval" &&
               (call.schema === undefined || call.schema === "pg_catalog"))
             ? []
-            : [problem]
+            : [[problem.call, problem] as const]
         })
       )
-      for (const call of problems) {
+      for (const problem of problems.values()) {
         found.push(
-          diagnostic("sql.expression-call-not-allowed", object.file, pointer, {
-            unit: name,
-            call,
-          })
+          expressionCallDiagnostic(problem, object.file, pointer, name)
         )
       }
       const platform = new Set(

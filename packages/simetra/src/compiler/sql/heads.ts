@@ -27,6 +27,12 @@ import {
 import { unitCalls, unitRelations } from "./dependencies"
 import { routineBody } from "./function-body"
 import { relationNameText, type SqlParser } from "./parse"
+import {
+  directScopeSetCall,
+  scopeSetCallDiagnostic,
+  verbatimScopeSetFunctions,
+  type ScopeSetFunctions,
+} from "./scope-set-calls"
 import type {
   PlpgsqlExpression,
   PlpgsqlParser,
@@ -60,12 +66,21 @@ export interface HeadFinding {
   detail?: string
 }
 
+/** Прямий виклик дослівної функції множини виду (`sql.scope-set-direct-call`). */
+export interface HeadScopeSetCall {
+  chain: readonly string[]
+  call: string
+  kind: string
+}
+
 /**
- * Судження голови: знахідки й кожне кваліфіковане відношення, яке прочитали
- * голова й її ланки (`rights.dimension-function-reads-rights`).
+ * Судження голови: знахідки, прямі виклики дослівних функцій множини й кожне
+ * кваліфіковане відношення, яке прочитали голова й її ланки
+ * (`rights.dimension-function-reads-rights`).
  */
 export interface HeadJudgement {
   findings: HeadFinding[]
+  scopeSets: HeadScopeSetCall[]
   relations: { chain: readonly string[]; relation: string }[]
 }
 
@@ -75,12 +90,14 @@ export interface HeadJudgement {
  * читають: поточний користувач платформи, згенеровані функції членства,
  * пошуку предвизначеного й віртуальних таблиць і поіменні функції провайдера
  * (спека прав §5.3); `builtins` — дозвільний перелік вбудованих;
- * `wrappers` — `схема.ім'я` обгортки блоку рухів за `blockHeadKey`.
+ * `wrappers` — `схема.ім'я` обгортки блоку рухів за `blockHeadKey`;
+ * `scopeSets` — дослівні функції множини видів, яких голова напряму не кличе.
  */
 export interface HeadScope {
   units: readonly VerbatimUnit[]
   readable: ReadonlyMap<string, PhysicalTable>
   trusted: ReadonlySet<string>
+  scopeSets: ScopeSetFunctions
   builtins: ReadonlySet<string>
   wrappers: ReadonlyMap<string, string>
   parse: SqlParser
@@ -146,6 +163,7 @@ export function headScope(
         .map((f) => `${f.schema}.${f.name}`),
       ...PROVIDER_FUNCTIONS[project.database.provider],
     ]),
+    scopeSets: verbatimScopeSetFunctions(project),
     // Позитивний перелік, а не «загальний мінус виключення»: нова
     // вбудована загального переліку не стає дозволеною в голові сама.
     builtins: new Set(HEAD_BUILTINS),
@@ -811,6 +829,7 @@ function labelOf(unit: VerbatimUnit): string {
  */
 class Walk {
   private readonly found = new Map<string, HeadFinding>()
+  private readonly scopeSets = new Map<string, HeadScopeSetCall>()
   private readonly relations: HeadJudgement["relations"] = []
   /**
    * Відвідані одиниці й контекст, у якому їх уже судили: `pinned` — у
@@ -906,7 +925,11 @@ class Walk {
       this.references(analysis.refs, step.chain)
       if (step.session) this.references(analysis.zoneRefs, step.chain)
     }
-    return { findings: [...this.found.values()], relations: this.relations }
+    return {
+      findings: [...this.found.values()],
+      scopeSets: [...this.scopeSets.values()],
+      relations: this.relations,
+    }
   }
 
   private references(refs: readonly Reference[], chain: readonly string[]) {
@@ -940,6 +963,15 @@ class Walk {
     const qualified = `${schema}.${name}`
     if (schema === "pg_catalog") {
       if (!this.scope.builtins.has(name)) this.report(chain, "call", qualified)
+      return
+    }
+    // Дослівна функція множини — не ціль виклику голови (Р-F1-10): її тіло
+    // судиться як корінь виду, а виклик іде лише через обгортку.
+    const kind = directScopeSetCall(ref, this.scope.scopeSets)
+    if (kind !== undefined) {
+      const key = `${chain.join(ARROW)}\0${qualified}`
+      if (!this.step.quiet && !this.scopeSets.has(key))
+        this.scopeSets.set(key, { chain, call: qualified, kind })
       return
     }
     const routines = this.index.routinesNamed(name, schema)
@@ -1023,6 +1055,26 @@ export function judgeQueryFunction(
 }
 
 /**
+ * `sql.scope-set-direct-call` на кожен прямий виклик дослівної функції
+ * множини, який знайшов суддя голів: один для кожного місця, що звітує
+ * судження (голови, CHECK доменів, функції політик).
+ */
+export function scopeSetDiagnostics(
+  judgement: HeadJudgement,
+  file: string,
+  line: number
+): Diagnostic[] {
+  return judgement.scopeSets.map((s) =>
+    scopeSetCallDiagnostic(file, "", {
+      unit: s.chain.join(ARROW),
+      call: s.call,
+      kind: s.kind,
+      line,
+    })
+  )
+}
+
+/**
  * Розібрані оператори чи вирази за правилами відношень і викликів
  * Правила 3. `bound` — імена зв'язано під час створення (подання, вираз
  * політики, CHECK домену): тоді й виклик вбудованої мусить бути
@@ -1068,7 +1120,9 @@ export function checkDomainChecks(
     )
     if (checks.length === 0) continue
     const label = `${unit.schema}.${unit.name}`
-    for (const finding of judgeQuery(checks, scope, [label], true).findings) {
+    const judgement = judgeQuery(checks, scope, [label], true)
+    found.push(...scopeSetDiagnostics(judgement, unit.file, unit.line))
+    for (const finding of judgement.findings) {
       found.push(
         diagnostic("sql.domain-check-not-allowed", unit.file, "", {
           domain: label,
@@ -1219,7 +1273,11 @@ function handlersOf(
   return handlers
 }
 
-/** Функції множини й функції значень виміру — функції-запити. */
+/**
+ * Функції множини й функції значень виміру — функції-запити: корені голів.
+ * Ціллю виклику голови дослівна функція множини не буває (`Walk.call`,
+ * Р-F1-10) — її тіло судиться лише як корінь свого виду.
+ */
 export function queryHeads(project: Project): Set<string> {
   return new Set([
     ...project.scopeKinds.flatMap((kind) =>
@@ -1313,6 +1371,7 @@ export function checkHeads(
     line: number,
     judgement: HeadJudgement
   ) => {
+    found.push(...scopeSetDiagnostics(judgement, file, line))
     for (const finding of judgement.findings) {
       found.push(
         diagnostic("sql.head-not-allowed", file, "", {

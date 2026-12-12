@@ -61,6 +61,9 @@ export const SCOPE_PIN_ERROR = {
  */
 export const PLATFORM_READ_FUNCTIONS: readonly QualifiedName[] = [
   CURRENT_USER_FUNCTION,
+  // Обгортка дослівного виду — єдиний дозволений шлях до його множини
+  // (Р-F1-10): невідомий чи не дослівний вид у ній дає порожню множину.
+  VERBATIM_SCOPE_SET_FUNCTION,
 ]
 
 /**

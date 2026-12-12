@@ -138,8 +138,11 @@ import {
 import {
   checkFunctionBodies,
   checkPlatformCalls,
+  checkScopeSetCalls,
   modelViews,
 } from "./sql/function-body"
+import { headFunctionIdentities } from "./sql/heads"
+import { verbatimScopeSetFunctions } from "./sql/scope-set-calls"
 import { checkFunctionSettingsShell } from "./sql/function-settings-shell"
 import {
   checkExpressionCalls,
@@ -289,7 +292,8 @@ export async function runStages(
                 (f) => !reading || f.reads === true || f.membership === true
               )
               .map((f) => `${f.schema}.${f.name}`)
-          )
+          ),
+          verbatimScopeSetFunctions(stage1.project)
         )
   const unitExpressions = expressions(false)
   // Функції, `EXECUTE` яких виводить платформа: одні джерела для перевірки
@@ -302,6 +306,19 @@ export async function runStages(
   }
   // Модуль виду 1С звужено до закритих форм: вид власника одиниці — з її
   // `ownerFile`, тож перевірка не чекає моделі стадії 3.
+  // Борг — рівно те, що рахує ратчет: одне правило для м'якших суджень боргу.
+  const isDebt = debtPredicate(
+    stage1.objects,
+    stage1.project,
+    kinds,
+    parse,
+    plpgsql,
+    modelViews(sql.units),
+    sql.units,
+    declared,
+    calls,
+    policies
+  )
   const early = [
     ...upstream,
     ...sql.diagnostics,
@@ -309,18 +326,7 @@ export async function runStages(
       stage1.objects,
       sql.units,
       sql.rowRules,
-      debtPredicate(
-        stage1.objects,
-        stage1.project,
-        kinds,
-        parse,
-        plpgsql,
-        modelViews(sql.units),
-        sql.units,
-        declared,
-        calls,
-        policies
-      ),
+      isDebt,
       parse,
       plpgsql,
       stage1.project?.database.provider,
@@ -388,10 +394,31 @@ export async function runStages(
       policies
     ),
     ...checkPlatformCalls(sql.units, parse, plpgsql, declared),
+    // Прямий виклик дослівної функції множини (спека прав §5.3, Р-F1-10) у
+    // тілах поза головами й виразами: голови судить суддя голів стадії 5,
+    // вирази — їхній дозвільний перелік нижче. Борг — попередження: агент
+    // його не досягає, а голову, що досягає, суддя голів відмовляє.
+    ...(stage1.project === undefined
+      ? []
+      : checkScopeSetCalls(
+          sql.units,
+          verbatimScopeSetFunctions(stage1.project),
+          new Set([
+            ...headFunctionIdentities(
+              stage1.objects,
+              stage1.project,
+              sql.units
+            ),
+            ...policies.functions.map((f) => f.unit.identity),
+          ]),
+          isDebt,
+          parse,
+          plpgsql
+        )),
     // Виклики подань і політик — дозвільний перелік виразів (спека прав §5.3).
     ...(unitExpressions === undefined
       ? []
-      : checkExpressionCalls(sql.units, unitExpressions, parse)),
+      : checkExpressionCalls(sql.units, unitExpressions, parse, isDebt)),
     ...(embedded?.diagnostics ?? []),
   ]
   if (

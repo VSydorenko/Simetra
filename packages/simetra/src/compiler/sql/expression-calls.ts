@@ -5,6 +5,11 @@ import { BUILTIN_FUNCTIONS } from "./builtin-functions"
 import { literalText, providerCalls } from "./command-context"
 import { unitCalls, type ReferencedName } from "./dependencies"
 import type { SqlParser } from "./parse"
+import {
+  directScopeSetCall,
+  scopeSetCallDiagnostic,
+  type ScopeSetFunctions,
+} from "./scope-set-calls"
 import type { VerbatimUnit } from "./units"
 import { sequenceCallTarget } from "./write-paths"
 
@@ -36,12 +41,15 @@ export interface ExpressionScope {
    * шумом.
    */
   generated: ReadonlySet<string>
+  /** Дослівні функції множини видів: вираз кличе лише їхню обгортку (Р-F1-10). */
+  scopeSets: ScopeSetFunctions
 }
 
 export function expressionScope(
   units: readonly VerbatimUnit[],
   provider: DatabaseProvider,
-  generated: ReadonlySet<string>
+  generated: ReadonlySet<string>,
+  scopeSets: ScopeSetFunctions
 ): ExpressionScope {
   const calls = providerCalls(provider, units, generated)
   return {
@@ -55,31 +63,74 @@ export function expressionScope(
     providerSchemas: calls.schemas,
     providerFunctions: calls.allowed,
     generated,
+    scopeSets,
   }
 }
 
 /**
- * Ім'я виклику поза переліком або `undefined`: вбудована з переліку
- * (некваліфікована чи `pg_catalog.`), функція моделі за `схема.ім'я`,
- * поіменна функція провайдера. Схему платформи й згенеровані функції судить
+ * Виклик виразу поза переліком: ім'я й — для прямого виклику дослівної
+ * функції множини — id її виду (`sql.scope-set-direct-call`).
+ */
+export interface ExpressionCallProblem {
+  call: string
+  kind?: string
+}
+
+/**
+ * Виклик поза переліком або `undefined`: вбудована з переліку
+ * (некваліфікована чи `pg_catalog.`), функція моделі за `схема.ім'я`, крім
+ * дослівної функції множини виду, поіменна функція провайдера. Схему платформи й згенеровані функції судить
  * `sql.platform-function-call` (спека прав §5.3). Некваліфікований виклик не вбудованої — fail-closed: шлях
  * пошуку, за яким Postgres його зв'язав, статично не відомий.
  */
 export function expressionCallProblem(
   call: ReferencedName,
   scope: ExpressionScope
-): string | undefined {
+): ExpressionCallProblem | undefined {
   const { schema, name } = call
-  if (schema === undefined) return scope.builtins.has(name) ? undefined : name
+  if (schema === undefined)
+    return scope.builtins.has(name) ? undefined : { call: name }
   const qualified = `${schema}.${name}`
   if (schema === "pg_catalog")
-    return scope.builtins.has(name) ? undefined : qualified
+    return scope.builtins.has(name) ? undefined : { call: qualified }
   if (schema === PLATFORM_SCHEMA || scope.generated.has(qualified))
     return undefined
+  const kind = directScopeSetCall(call, scope.scopeSets)
+  if (kind !== undefined) return { call: qualified, kind }
   if (scope.models.has(qualified)) return undefined
   if (scope.providerSchemas.has(schema))
-    return scope.providerFunctions.has(qualified) ? undefined : qualified
-  return qualified
+    return scope.providerFunctions.has(qualified)
+      ? undefined
+      : { call: qualified }
+  return { call: qualified }
+}
+
+/**
+ * Діагностика виклику виразу поза переліком: прямий виклик дослівної функції
+ * множини має свій код і підказку обгортки (в одиниці боргу `debt` —
+ * попередження боргу), решта — дозвільний перелік.
+ */
+export function expressionCallDiagnostic(
+  problem: ExpressionCallProblem,
+  file: string,
+  pointer: string,
+  unit: string,
+  line?: number,
+  debt = false
+): Diagnostic {
+  const at: { line?: number } = line === undefined ? {} : { line }
+  return problem.kind === undefined
+    ? diagnostic("sql.expression-call-not-allowed", file, pointer, {
+        unit,
+        call: problem.call,
+        ...at,
+      })
+    : scopeSetCallDiagnostic(
+        file,
+        pointer,
+        { unit, call: problem.call, kind: problem.kind, ...at },
+        debt
+      )
 }
 
 /**
@@ -185,7 +236,8 @@ function tally(calls: readonly ReferencedName[]): Map<string, number> {
 export function checkExpressionCalls(
   units: readonly VerbatimUnit[],
   scope: ExpressionScope,
-  parse: SqlParser
+  parse: SqlParser,
+  isDebt: (unit: VerbatimUnit) => boolean
 ): Diagnostic[] {
   return units.flatMap((unit) => {
     if (!isExpressionUnit(unit)) return []
@@ -193,21 +245,24 @@ export function checkExpressionCalls(
     const all = unitCalls({ tree }, parse)
     const total = tally(all)
     const judged = tally(sequenceFormCalls(tree))
-    const calls = new Set(
+    const problems = new Map(
       all.flatMap((call) => {
         const problem = expressionCallProblem(call, scope)
         return problem === undefined ||
           (judged.get(callKey(call)) ?? 0) >= (total.get(callKey(call)) ?? 0)
           ? []
-          : [problem]
+          : [[problem.call, problem] as const]
       })
     )
-    return [...calls].map((call) =>
-      diagnostic("sql.expression-call-not-allowed", unit.file, "", {
-        unit: unit.identity,
-        call,
-        line: unit.line,
-      })
+    return [...problems.values()].map((problem) =>
+      expressionCallDiagnostic(
+        problem,
+        unit.file,
+        "",
+        unit.identity,
+        unit.line,
+        isDebt(unit)
+      )
     )
   })
 }
