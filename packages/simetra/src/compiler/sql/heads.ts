@@ -1089,10 +1089,9 @@ class Walk {
   private call(ref: Reference, chain: readonly string[]) {
     const { schema, name } = ref
     if (schema === undefined) {
-      // Некваліфіковану функцію тригера чи тіла боргу Postgres розв'язує за
-      // шляхом, якого обхід не знає: досяжність веде кожну одноіменну.
-      if (this.step.reach) this.routines(this.index.routinesNamed(name), chain)
-      else if (ref.bound) this.report(chain, "unqualified", name)
+      // Некваліфікований виклик моделі в тілі й у DDL уже відмовлено
+      // (`dynamicText`, fail-closed DDL), тож досяжності тут нікуди вести.
+      if (ref.bound) this.report(chain, "unqualified", name)
       else if (!this.scope.builtins.has(name)) this.report(chain, "call", name)
       return
     }
