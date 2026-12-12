@@ -735,8 +735,14 @@ function judgeApplied(
     mismatch(catalog, MODEL_MISMATCH_REASONS.catalogNotRecorded)
   }
   // Порт віддає `jsonb` текстом; обгортка `{"catalog": …}` — форма функції,
-  // інша — аномалія бази, а не «не записано».
-  const wrapper: unknown = JSON.parse(answer)
+  // інша — аномалія бази, а не «не записано». Текст, що не є JSON, — та сама
+  // аномалія: сирий `SyntaxError` обійшов би журнал і `command.internal`.
+  let wrapper: unknown
+  try {
+    wrapper = JSON.parse(answer)
+  } catch {
+    wrapper = undefined
+  }
   if (
     typeof wrapper !== "object" ||
     wrapper === null ||

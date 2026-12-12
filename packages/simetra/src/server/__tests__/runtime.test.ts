@@ -343,6 +343,7 @@ describe("createCommandRuntime", () => {
     ["no row", { rows: [] }],
     ["a value that is not text", { rows: [{ applied: 1 }] }],
     ["a JSON array", { rows: [{ applied: "[]" }] }],
+    ["text that is not JSON", { rows: [{ applied: "x" }] }],
     ["an object without the catalog key", { rows: [{ applied: "{}" }] }],
   ])(
     "refuses an applied catalog answer with %s as command.internal and logs it",
