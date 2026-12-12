@@ -40,6 +40,7 @@ import {
 import {
   blockHeadKey,
   checkDomainChecks,
+  checkAgentReach,
   checkHeads,
   headFunctionIdentities,
   headScope,
@@ -144,6 +145,9 @@ export function checkLinks(
     ),
     ...checkPolicyCurrentUser(units),
     ...checkHeads(objects, project, units, scope, skip),
+    // Замикання обходу від ядер команд (#725): прямий виклик дослівної
+    // функції множини там — помилка без винятку боргу.
+    ...checkAgentReach(objects, references, physical, scope),
     // Функція політики — корінь голови (спека декларацій функцій §5.8): її
     // оболонку налаштувань і тіло судить той самий суддя голів.
     ...checkPolicyFunctionHeads(policies.functions, scope),

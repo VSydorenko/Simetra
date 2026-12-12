@@ -1188,11 +1188,16 @@ describe("rights guard transaction check", () => {
     const inputs = liveInputs(domain.contracts, domain.physical, style, LIVE)
     const typed =
       "t.storage, t.storage_id, t.scope_kind_id, t.scope, t.container, t.custom_role, t.archetype, t.level, t.level_id"
+    // Носії актора рівня скоупу — у межах закріплення (Р-F1-4); глобальний
+    // рівень поза ним (Р-F1-7).
     const holders = domain.contracts.rightsCatalogs.map((catalog) =>
       tree(
-        `INSERT INTO simetra.rights_tx_holders (xid, level, level_id, scope) SELECT txid_current(), '${catalog.level.level}', ${catalog.level.level === "scope" ? `'${catalog.level.scopeKindId}'::uuid` : "NULL::uuid"}, h.scope FROM (${fullAccessHolderRows(catalog, domain.contracts, domain.physical, style)}) h WHERE h.actor = v_actor`
+        `INSERT INTO simetra.rights_tx_holders (xid, level, level_id, scope) SELECT txid_current(), '${catalog.level.level}', ${catalog.level.level === "scope" ? `'${catalog.level.scopeKindId}'::uuid` : "NULL::uuid"}, h.scope FROM (${fullAccessHolderRows(catalog, domain.contracts, domain.physical, style)}) h WHERE h.actor = v_actor${catalog.level.level === "scope" ? " AND ((SELECT simetra.current_pin()) IS NULL OR h.scope = (SELECT simetra.current_pin()))" : ""}`
       )
     )
+    expect(
+      domain.contracts.rightsCatalogs.map((c) => c.level.level).sort()
+    ).toEqual(["global", "scope"])
     expect(holders).toHaveLength(2)
     for (const table of ["org_roles", "users", "org_member"]) {
       const [rights, ...others] = factBlocks(

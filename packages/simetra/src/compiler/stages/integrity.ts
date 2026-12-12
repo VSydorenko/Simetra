@@ -68,10 +68,15 @@ import { checkRoles } from "../rights/role-checks"
 import { checkSystemCatalogs } from "../rights/system-catalogs"
 import { PLATFORM_READ_FUNCTIONS } from "../platform/names"
 import {
+  expressionCallDiagnostic,
   expressionCallProblem,
   modelSequenceDefault,
   type ExpressionScope,
 } from "../sql/expression-calls"
+import {
+  CASCADING_FK_ACTIONS,
+  declaredExpressions,
+} from "../sql/custom-table-sql"
 import { textCalls } from "../sql/dependencies"
 import { qualifiedName } from "../sql/identity"
 import type { SqlParser } from "../sql/parse"
@@ -1455,7 +1460,7 @@ function checkDeclaredTable(
       if (target !== undefined && !isDeclaredTable(target)) {
         for (const field of ["onDelete", "onUpdate"] as const) {
           const action = foreignKey[field]
-          if (!CASCADING_ACTIONS.has(action)) continue
+          if (!CASCADING_FK_ACTIONS.has(action)) continue
           found.push(
             diagnostic(
               "customTable.fk-action-on-kind-table",
@@ -1563,13 +1568,6 @@ function foreignKeyTargetProblem(
     : { reason: "arity", pointer: "/columns" }
 }
 
-/** Дії FK, що змінюють дочірні рядки разом з батьківським. */
-const CASCADING_ACTIONS: ReadonlySet<string> = new Set([
-  "cascade",
-  "setNull",
-  "setDefault",
-])
-
 /**
  * Вирази метаданих прийнятих таблиць (спека прав §5.3): значення за
  * замовчуванням, генеровані колонки, CHECK, ключі-вирази й предикати
@@ -1595,42 +1593,7 @@ export function checkDeclaredExpressions(
     if (!isDeclaredTable(object)) continue
     const table = object.data as CustomTable
     const name = `${table.schema ?? project.defaultSchema}.${table.physicalName}`
-    const expressions: { pointer: string; text: string; column?: true }[] = []
-    table.columns.forEach((column, i) => {
-      if (column.default !== undefined) {
-        expressions.push({
-          pointer: `/columns/${i}/default`,
-          text: column.default,
-          column: true,
-        })
-      }
-      if (column.generated !== undefined) {
-        expressions.push({
-          pointer: `/columns/${i}/generated/expression`,
-          text: column.generated.expression,
-        })
-      }
-    })
-    table.checks.forEach((check, i) =>
-      expressions.push({
-        pointer: `/checks/${i}/expression`,
-        text: check.expression,
-      })
-    )
-    table.indexes.forEach((index, i) => {
-      index.keys.forEach((key, k) => {
-        if ("expression" in key) {
-          expressions.push({
-            pointer: `/indexes/${i}/keys/${k}/expression`,
-            text: key.expression,
-          })
-        }
-      })
-      if (index.where !== undefined) {
-        expressions.push({ pointer: `/indexes/${i}/where`, text: index.where })
-      }
-    })
-    for (const { pointer, text, column } of expressions) {
+    for (const { pointer, text, column } of declaredExpressions(table)) {
       const sql = `SELECT (${text})`
       const parsed = parse(sql)
       if (!parsed.ok) continue
@@ -1642,7 +1605,7 @@ export function checkDeclaredExpressions(
           scope,
           parse
         )
-      const problems = new Set(
+      const problems = new Map(
         calls.flatMap((call) => {
           const problem = expressionCallProblem(call, scope)
           return problem === undefined ||
@@ -1650,15 +1613,12 @@ export function checkDeclaredExpressions(
               call.name === "nextval" &&
               (call.schema === undefined || call.schema === "pg_catalog"))
             ? []
-            : [problem]
+            : [[problem.call, problem] as const]
         })
       )
-      for (const call of problems) {
+      for (const problem of problems.values()) {
         found.push(
-          diagnostic("sql.expression-call-not-allowed", object.file, pointer, {
-            unit: name,
-            call,
-          })
+          expressionCallDiagnostic(problem, object.file, pointer, name)
         )
       }
       const platform = new Set(

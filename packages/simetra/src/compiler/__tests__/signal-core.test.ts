@@ -7,6 +7,7 @@ import {
 } from "simetra/compiler"
 import { ZERO_UUID, objectTable } from "simetra/model"
 import { buildCatalogCommandUnits } from "../catalog-command/units"
+import { hasPinReader } from "../platform/units"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
 import { commandContractOf } from "./fixtures/catalog-command"
@@ -161,6 +162,7 @@ describe("command core: the signal call", () => {
         physical,
         attributeCase: core.project.naming.attributeCase,
         provider: core.project.database.provider,
+        pinReader: hasPinReader(core.project),
         module: "app",
         units: core.sqlUnits,
         parse,
