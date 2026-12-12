@@ -29,6 +29,8 @@ import {
   type RightsLevelKey,
   type RightsProjectionRow,
   type SourceConditionContract,
+  type MembershipSourceContract,
+  type UsersContract,
   qualified,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
@@ -59,6 +61,12 @@ import {
   snapshotInputs,
   type SnapshotFact,
 } from "./actor-snapshot"
+import {
+  GLOBAL_SERVICE_LEVEL,
+  hasServiceUsersTable,
+  isServiceUserSql,
+  serviceLevelFilter,
+} from "./service-users"
 import { rightsLevelOf } from "./system-catalogs"
 import { INVITATION_JOURNAL_TABLE } from "./admin-tables"
 import { sqlLiteral } from "../stages/model"
@@ -405,9 +413,16 @@ export function buildRightsUnits(
           shape: "dispatcher",
           body: snapshotDispatcher(
             "rights",
-            mineBody(CURRENT, false, snapshotInputs(SNAPSHOT_XID), filter),
+            mineBody(
+              CURRENT,
+              contracts.users,
+              false,
+              snapshotInputs(SNAPSHOT_XID),
+              filter
+            ),
             mineBody(
               LIVE,
+              contracts.users,
               false,
               liveInputs(contracts, physical, attributeCase, LIVE),
               filter
@@ -420,6 +435,7 @@ export function buildRightsUnits(
           table(MINE_COLUMNS),
           mineBody(
             CURRENT,
+            contracts.users,
             false,
             liveInputs(contracts, physical, attributeCase, CURRENT),
             filter
@@ -503,6 +519,7 @@ export function buildRightsUnits(
       table(MINE_COLUMNS),
       mineBody(
         LIVE,
+        contracts.users,
         false,
         liveInputs(contracts, physical, attributeCase, LIVE)
       )
@@ -513,6 +530,7 @@ export function buildRightsUnits(
       table(DETAIL_COLUMNS),
       mineBody(
         of(F.detailOf),
+        contracts.users,
         true,
         liveInputs(contracts, physical, attributeCase, of(F.detailOf))
       )
@@ -1250,12 +1268,53 @@ function myScopesBody(
       `  AND s.${quoteIdent(source.scope)} IS NOT NULL`,
       ...activeCondition("s", source.active).map((c) => `  AND ${c}`),
       ...sourceConditions("s", source.where).map((c) => `  AND ${c}`),
+      ...memberSourceFilter(contracts, source, "s").map((c) => `  AND ${c}`),
     ].join("\n")
   })
   const branches = [...catalogs, ...sources]
   if (branches.length === 0)
     return emptySet(withOrigin ? MY_SCOPES_ORIGIN_COLUMNS : MY_SCOPES_COLUMNS)
   return branches.join("\nUNION ALL\n")
+}
+
+/**
+ * Фільтр рівня службового користувача рядка прийнятого джерела членства
+ * (Р-ПМ1-13): рівень рядка — вид джерела й скоуп рядка. Один для кожного
+ * читача рядків джерела членства за користувачем.
+ */
+export function memberSourceFilter(
+  contracts: Pick<Contracts, "users" | "rightsCatalogs">,
+  source: Pick<MembershipSourceContract, "scopeKindId" | "scope" | "user">,
+  alias: string
+): string[] {
+  const filter = serviceLevelFilter(
+    contracts.users,
+    hasServiceUsersTable(contracts),
+    `${alias}.${quoteIdent(source.user)}`,
+    {
+      scopeKindId: uuidLiteral(source.scopeKindId),
+      scope: `${alias}.${quoteIdent(source.scope)}`,
+    }
+  )
+  return filter === undefined ? [] : [filter]
+}
+
+/**
+ * Фільтр рівня службового користувача рядка прийнятого джерела призначень, що
+ * зберігається глобально (глобальне джерело й джерело нескоупленого
+ * контейнера): учасник там і є користувач, рівень — глобальний (Р-ПМ1-13).
+ */
+function globalSourceFilter(
+  contracts: Pick<Contracts, "users" | "rightsCatalogs">,
+  user: string
+): string[] {
+  const filter = serviceLevelFilter(
+    contracts.users,
+    hasServiceUsersTable(contracts),
+    user,
+    GLOBAL_SERVICE_LEVEL
+  )
+  return filter === undefined ? [] : [filter]
 }
 
 /**
@@ -1351,6 +1410,7 @@ function visibleUsersBody(
         `WHERE ${user} IS NOT NULL`,
         ...activeCondition("m", source.active).map((c) => `  AND ${c}`),
         ...sourceConditions("m", source.where).map((c) => `  AND ${c}`),
+        ...memberSourceFilter(contracts, source, "m").map((c) => `  AND ${c}`),
       ]
     }),
   ].join("\n")
@@ -1371,7 +1431,7 @@ export interface MineInputs {
 /** Контракти, з яких генератори рахують входи `rights_mine`. */
 export type MineInputContracts = Pick<
   RightsFunctionContracts,
-  "rights" | "rightsCatalogs" | "assignmentSources"
+  "rights" | "rightsCatalogs" | "assignmentSources" | "users"
 >
 
 /**
@@ -1482,10 +1542,13 @@ function pairFilter(alias: string, pair: MinePair): string {
  * запобіжник — окрема умова, яку мутаційний DB-сценарій прибирає поодинці.
  * `detail` додає походження рядка (спека прав §5.1) — лише вихідними колонками: тіло
  * без них — рівно тіло `rights_mine`. Входи — живі (`liveInputs`) чи зі
- * знімка транзакції; `user` тіла — лише для рядків «кожного користувача».
+ * знімка транзакції; `user` тіла — лише для рядків «кожного користувача»,
+ * яких службовий користувач не має (спека М9 §5.1): умова виду — за
+ * `users`, без «Користувачів» службових користувачів немає.
  */
 export function mineBody(
   user: Pick<RightsUser, "user">,
+  users: Pick<UsersContract, "table" | "keyColumn" | "kindColumn"> | undefined,
   detail: boolean,
   inputs: MineInputs,
   pair?: MinePair
@@ -1580,6 +1643,9 @@ export function mineBody(
       `SELECT r.level, r.level_id, NULL::uuid, NULL::uuid, p.object, p.action, p.extent, p.dimension_id${detail ? `, r.role_id AS role_id, NULL::uuid AS custom_role${via("archetype")}` : ""}`,
       ...everyUserRows(),
       `  AND ${user.user} IS NOT NULL${also("p")}`,
+      ...(users === undefined
+        ? []
+        : [`  AND NOT ${isServiceUserSql(users, user.user)}`]),
     ].join("\n")
   )
 }
@@ -1827,7 +1893,7 @@ function assignmentsCte(
       catalogAssignments(catalog, physical, style, { user })
     ),
     ...contracts.assignmentSources.map((source) =>
-      sourceAssignments(source, contracts.rights, user)
+      sourceAssignments(source, contracts, user)
     ),
   ]
   if (branches.length === 0) return emptySet(ASSIGNMENT_COLUMNS)
@@ -1916,19 +1982,28 @@ function catalogAssignments(
  */
 function sourceAssignments(
   source: AssignmentSourceContract,
-  rights: readonly RightsContract[],
+  contracts: MineInputContracts,
   user: RightsUser
 ): string {
   const src = (column: string) => `src.${quoteIdent(column)}`
-  const scopeKindId = sourceScopeKind(source.assignedOn, rights)
+  const scopeKindId = sourceScopeKind(source.assignedOn, contracts.rights)
   const [level, levelId] = levelValues(source.assignedOn)
   const scoped = scopeKindId !== undefined
   const container =
     source.assignedOn.level === "container" && source.container !== undefined
       ? src(source.container)
       : "NULL::uuid"
+  // Рядок скоупленого рівня бере користувача з моїх скоупів — їх уже
+  // відфільтровано за рівнем провізії (`memberSourceFilter`, членство
+  // службового користувача — лише рядок його провізії); глобальний рядок
+  // називає користувача сам, тож фільтр рівня стоїть тут (Р-ПМ1-13).
   const conditions = [
-    ...(scoped ? [] : [`${src(source.member)} = ${user.user}`]),
+    ...(scoped
+      ? []
+      : [
+          `${src(source.member)} = ${user.user}`,
+          ...globalSourceFilter(contracts, src(source.member)),
+        ]),
     ...activeCondition("src", source.active),
     // Умова рядків: рядок іншого рівня поліморфної таблиці інакше
     // читався б як призначення цього джерела.
@@ -2409,6 +2484,7 @@ function scopeMembers(
       `  AND ${column(source.user)} IS NOT NULL`,
       ...activeCondition("s", source.active).map((c) => `  AND ${c}`),
       ...sourceConditions("s", source.where).map((c) => `  AND ${c}`),
+      ...memberSourceFilter(contracts, source, "s").map((c) => `  AND ${c}`),
     ].join("\n")
   })
   return [...catalogs, ...sources]
@@ -2510,7 +2586,13 @@ function whoBody(
       )
       .map((source) => {
         const member = `src.${quoteIdent(source.member)}`
-        return `SELECT NULL::uuid AS member, ${member} AS user_id\nFROM ${qualified(source.table)} src\nWHERE ${global}\n  AND ${member} IS NOT NULL`
+        return [
+          `SELECT NULL::uuid AS member, ${member} AS user_id`,
+          `FROM ${qualified(source.table)} src`,
+          `WHERE ${global}`,
+          `  AND ${member} IS NOT NULL`,
+          ...globalSourceFilter(contracts, member).map((c) => `  AND ${c}`),
+        ].join("\n")
       }),
   ]
   const object = param(fn, "p_object")

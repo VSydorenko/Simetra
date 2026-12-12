@@ -60,6 +60,7 @@ import {
 import { generatedTableFunctionName } from "./generated-names"
 import { rightsGuardNames } from "./guard-names"
 import { effectiveHolderRows } from "./holders"
+import { isServiceUserSql } from "./service-users"
 import { triggeredRelationTable } from "./relation-table"
 import type { SnapshotSources } from "./snapshot-sources"
 import { rightsLevelOf } from "./system-catalogs"
@@ -517,11 +518,12 @@ export function userCoverageRows(
  * знімка, повний; користувач — актор заголовка факту `rights`, тож рядки
  * «кожного користувача» — його, хоч би хто виконував перевірку.
  */
-export function startRights(xid: string): string {
+export function startRights(xid: string, users: Contracts["users"]): string {
   return mineBody(
     {
       user: `(SELECT h.actor FROM ${HEADER} h WHERE h.xid = ${xid} AND h.fact = 'rights')`,
     },
+    users,
     false,
     snapshotInputs(xid)
   )
@@ -534,12 +536,12 @@ export function startRights(xid: string): string {
  * завжди, щоб порожні права теж були «закешовані». Кеш — рядки транзакції,
  * тож відкат точки збереження, що його заповнила, прибирає і його.
  */
-function startCache(xid: string): string[] {
+function startCache(xid: string, users: Contracts["users"]): string[] {
   const start = ref(SNAPSHOT_TABLES.start)
   return [
     `IF NOT EXISTS (SELECT 1 FROM ${start} WHERE xid = ${xid}) THEN`,
     `  INSERT INTO ${start} (xid, level, level_id, scope, container, object, action, extent, dimension_id, full_access)`,
-    `  SELECT ${xid}, r.level, r.level_id, r.scope, r.container, r.object, r.action, r.extent, r.dimension_id, false FROM (${startRights(xid)}) r;`,
+    `  SELECT ${xid}, r.level, r.level_id, r.scope, r.container, r.object, r.action, r.extent, r.dimension_id, false FROM (${startRights(xid, users)}) r;`,
     `  INSERT INTO ${start} (xid, level, level_id, scope, full_access)`,
     `  SELECT ${xid}, h.level, h.level_id, h.scope, true FROM ${ref(SNAPSHOT_TABLES.holders)} h WHERE h.xid = ${xid};`,
     `  INSERT INTO ${start} (xid, full_access) VALUES (${xid}, false);`,
@@ -995,6 +997,25 @@ export function fullAccessHolderRows(
 }
 
 /**
+ * Effective non-service `fullAccess` holders of a rights level as
+ * `SELECT scope, actor` (spec M9 §5.2): `fullAccessHolderRows` without holders
+ * of a service user kind; an agent counts. The one source of this SQL for
+ * `last-full-access` and the maintenance `holder-exists` checks;
+ * `fullAccessHolderRows` itself stays a fact without exceptions.
+ */
+export function nonServiceFullAccessHolderRows(
+  catalog: RightsCatalogContract,
+  contracts: Pick<Contracts, "membership" | "membershipSources" | "users">,
+  physical: PhysicalSnapshot,
+  style: AttributeCase
+): string {
+  const rows = fullAccessHolderRows(catalog, contracts, physical, style)
+  const { users } = contracts
+  if (users === undefined) return rows
+  return `SELECT h.scope, h.actor FROM (${rows}) h WHERE NOT ${isServiceUserSql(users, "h.actor")}`
+}
+
+/**
  * Існування кореня скоупу для ключа `holders`. Перевірка на COMMIT, а не на
  * операторі: скоуп, видалений цією ж транзакцією (призначення знято раніше
  * за корінь, `onRootDelete: "restrict"`), носія вже не потребує. Замок —
@@ -1195,7 +1216,7 @@ function catalogCheck(
     `    ${escalationSql(assignmentGrantSet(catalog, physical, "after", style), assignmentBeforeSet(catalog, physical, style), catalogStorageKind(catalog))}`,
     "  ELSIF v_pending.kind = 'holders' THEN",
     ...(root === undefined ? [] : [`    IF ${root} THEN`]),
-    `    IF NOT EXISTS (SELECT 1 FROM (${fullAccessHolderRows(catalog, contracts, physical, style)}) h WHERE h.scope = v_pending.scope) THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.lastFullAccess)} END IF;`,
+    `    IF NOT EXISTS (SELECT 1 FROM (${nonServiceFullAccessHolderRows(catalog, contracts, physical, style)}) h WHERE h.scope = v_pending.scope) THEN ${refusal(COMMAND_CORE_ERRORS.forbidden.lastFullAccess)} END IF;`,
     ...(root === undefined ? [] : ["    END IF;"]),
     ...(capped.length === 0
       ? []
@@ -1344,7 +1365,9 @@ function checkBody(
     // Кеш — до гілок, що читають права початку; режим обслуговування ⊆ не
     // судить, тож кешу не потребує.
     `  IF v_pending.kind IN (${["actor", "role", "assignment", ...(invitations.length === 0 ? [] : ["invitation"])].map(sqlLiteral).join(", ")}) AND NOT v_pending.maintenance THEN`,
-    ...startCache("v_pending.xid").map((line) => `    ${line}`),
+    ...startCache("v_pending.xid", contracts.users).map(
+      (line) => `    ${line}`
+    ),
     "  END IF;",
     ...contracts.rightsCatalogs.map((catalog) =>
       catalogCheck(catalog, contracts, physical, style)

@@ -1,5 +1,6 @@
 import {
   RIGHTS_COLUMNS,
+  USER_PLATFORM_COLUMNS,
   ZERO_UUID,
   deletionMarkColumn,
   quoteIdent,
@@ -17,6 +18,7 @@ import {
 import { sqlLiteral } from "../stages/model"
 import { standardColumn } from "../standard-column"
 import { sourceConditions } from "./functions"
+import { serviceLevelFilter } from "./service-users"
 
 type HolderContracts = Pick<
   Contracts,
@@ -33,6 +35,37 @@ function tableOf(
   if (found === undefined)
     throw new Error(`internal: missing rights table ${qualified(name)}`)
   return found
+}
+
+/**
+ * Фільтр рівня службового користувача рядка джерела членства (Р-ПМ1-13):
+ * рядок, відкинутий фільтром, не дає й носія. Колонку виду й таблицю факту
+ * дає знімок, а не контракт: T2 рахує носіїв і над застосованою моделлю, де
+ * таблиці факту ще могло не бути — тоді службовий рядок не дає нічого.
+ */
+function sourceFilter(
+  contracts: HolderContracts,
+  source: HolderContracts["membershipSources"][number],
+  physical: Pick<PhysicalSnapshot, "tables">,
+  attributeCase: AttributeCase
+): string[] {
+  const { users } = contracts
+  if (users === undefined) return []
+  const kind = standardColumn(
+    tableOf(physical, users.table),
+    USER_PLATFORM_COLUMNS.userKind,
+    attributeCase
+  ).name
+  const filter = serviceLevelFilter(
+    { table: users.table, keyColumn: users.keyColumn, kindColumn: kind },
+    physical.tables.some((table) => table.origin.part === "serviceUsers"),
+    `m.${quoteIdent(source.user)}`,
+    {
+      scopeKindId: `${sqlLiteral(source.scopeKindId)}::uuid`,
+      scope: `m.${quoteIdent(source.scope)}`,
+    }
+  )
+  return filter === undefined ? [] : [filter]
 }
 
 /**
@@ -83,10 +116,10 @@ export function effectiveHolderRows(
     member !== undefined
       ? `JOIN ${qualified(member.table)} m ON m.${q(member.keyColumn)} = ${a(R.subject)} AND m.${q(member.scopeColumn)} = a.${q(scope!)}`
       : source !== undefined
-        ? `JOIN ${qualified(source.table)} m ON m.${q(source.member)} = ${a(R.subject)} AND m.${q(source.scope)} = a.${q(scope!)}${source.active === undefined ? "" : ` AND m.${q(source.active)} IS TRUE`}${sourceConditions(
-            "m",
-            source.where
-          )
+        ? `JOIN ${qualified(source.table)} m ON m.${q(source.member)} = ${a(R.subject)} AND m.${q(source.scope)} = a.${q(scope!)}${source.active === undefined ? "" : ` AND m.${q(source.active)} IS TRUE`}${[
+            ...sourceConditions("m", source.where),
+            ...sourceFilter(contracts, source, physical, attributeCase),
+          ]
             .map((condition) => ` AND ${condition}`)
             .join("")}`
         : ""

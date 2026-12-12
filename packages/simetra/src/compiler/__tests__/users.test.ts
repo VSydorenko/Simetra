@@ -352,6 +352,7 @@ describe("users catalog role", () => {
       descriptionColumn: "description",
       descriptionLength: 80,
       invalidColumn: "invalid",
+      kindColumn: "user_kind",
     })
   })
 

@@ -1248,7 +1248,7 @@ describe("rights guard transaction check", () => {
     const end = after.findIndex((s) => s.depth <= body[at]!.depth)
     expect(after.slice(0, end).map((s) => s.expressions[0]!.tree)).toEqual([
       tree(
-        `INSERT INTO simetra.rights_tx_start (xid, level, level_id, scope, container, object, action, extent, dimension_id, full_access) SELECT v_pending.xid, r.level, r.level_id, r.scope, r.container, r.object, r.action, r.extent, r.dimension_id, false FROM (${startRights("v_pending.xid")}) r`
+        `INSERT INTO simetra.rights_tx_start (xid, level, level_id, scope, container, object, action, extent, dimension_id, full_access) SELECT v_pending.xid, r.level, r.level_id, r.scope, r.container, r.object, r.action, r.extent, r.dimension_id, false FROM (${startRights("v_pending.xid", domain.contracts.users)}) r`
       ),
       tree(
         "INSERT INTO simetra.rights_tx_start (xid, level, level_id, scope, full_access) SELECT v_pending.xid, h.level, h.level_id, h.scope, true FROM simetra.rights_tx_holders h WHERE h.xid = v_pending.xid"
@@ -1258,7 +1258,7 @@ describe("rights guard transaction check", () => {
       ),
     ])
     // Права початку — входи знімка цієї транзакції й актор заголовка.
-    const startTree = tree(startRights("v_pending.xid"))
+    const startTree = tree(startRights("v_pending.xid", domain.contracts.users))
     const ctes = new Set(cteNames(startTree))
     const start = relationsOf(startTree)
       .map((r) => r.relname)
@@ -1269,6 +1269,8 @@ describe("rights guard transaction check", () => {
         "rights_tx_containers",
         "rights_tx_deltas",
         "rights_tx_header",
+        // Рядки «кожного користувача» — лише не службовому (спека М9 §5.1).
+        "users",
       ])
     )
     // Кеш — до кожної перевірки, що його читає; самі перевірки входів і
@@ -1485,17 +1487,30 @@ function holderChecks(sql: string) {
   })
 }
 
-/** Підрахунок дієвих носіїв рівня: `join` — шлях від призначення до користувача. */
+/**
+ * Підрахунок дієвих носіїв рівня: `join` — шлях від призначення до
+ * користувача. З «Користувачами» (`service`) службовий носій не рахується
+ * (спека М9 §5.2): носії `fullAccessHolderRows` без службових видів.
+ */
 const holderCount = (
   assignments: string,
   scope: string,
   actor: string,
   join: string,
-  storage: string
-) =>
-  tree(
-    `SELECT NOT EXISTS (SELECT 1 FROM (SELECT h.scope, h.actor FROM (SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL) h JOIN simetra.rights_full_access_roles() f ON f.role_id = h.archetype AND f.storage_id IS NOT DISTINCT FROM ${storage}) h WHERE h.scope = v_pending.scope)`
+  storage: string,
+  service = true
+) => {
+  const holders = `SELECT h.scope, h.actor FROM (SELECT ${scope} AS scope, ${actor} AS actor, a.archetype AS archetype FROM public.${assignments} a ${join} WHERE a.custom_role IS NULL AND NOT a.deletion_mark AND ${actor} IS NOT NULL) h JOIN simetra.rights_full_access_roles() f ON f.role_id = h.archetype AND f.storage_id IS NOT DISTINCT FROM ${storage}`
+  const counted = service
+    ? `SELECT h.scope, h.actor FROM (${holders}) h WHERE NOT EXISTS (SELECT 1 FROM public.users su WHERE su.id = h.actor AND su.user_kind IN ('machine', 'system'))`
+    : holders
+  return tree(
+    `SELECT NOT EXISTS (SELECT 1 FROM (${counted}) h WHERE h.scope = v_pending.scope)`
   )
+}
+
+/** Фільтр рівня службового користувача рядка джерела членства (Р-ПМ1-13). */
+const SOURCE_SERVICE_FILTER = `AND NOT (EXISTS (SELECT 1 FROM public.users su WHERE su.id = m.user_id AND su.user_kind IN ('machine', 'system')) AND NOT EXISTS (SELECT 1 FROM simetra.service_users f WHERE f.user_id = m.user_id AND f.scope_kind_id = ${ORG} AND f.scope = m.org_id))`
 
 const VALID_USER = "JOIN public.users u ON u.id = m.user_id AND NOT u.invalid"
 const GLOBAL_COUNT = () =>
@@ -1619,7 +1634,7 @@ describe("rights guard last full-access holder", () => {
         "org_role_assignments",
         "a.org_id",
         "m.user_id",
-        `JOIN public.membership m ON m.id = a.subject AND m.org_id = a.org_id AND m.is_active IS TRUE ${VALID_USER}`,
+        `JOIN public.membership m ON m.id = a.subject AND m.org_id = a.org_id AND m.is_active IS TRUE ${SOURCE_SERVICE_FILTER} ${VALID_USER}`,
         ORG
       )
     )
@@ -1633,7 +1648,8 @@ describe("rights guard last full-access holder", () => {
         ZERO,
         "a.subject",
         "",
-        "NULL::uuid"
+        "NULL::uuid",
+        false
       )
     )
     expect(orgWithoutUsers!.count).toEqual(
@@ -1642,7 +1658,8 @@ describe("rights guard last full-access holder", () => {
         "a.org_id",
         "m.user_id",
         "JOIN public.membership m ON m.id = a.subject AND m.org_id = a.org_id AND m.is_active IS TRUE",
-        ORG
+        ORG,
+        false
       )
     )
   })

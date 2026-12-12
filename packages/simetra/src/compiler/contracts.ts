@@ -356,6 +356,8 @@ export interface UsersContract {
   descriptionColumn: string
   descriptionLength: number
   invalidColumn: string
+  /** Вид користувача (`userKind`): службові види судять правила прав. */
+  kindColumn: string
 }
 
 /**
@@ -1468,6 +1470,7 @@ export function usersContractOf(
     descriptionColumn: columnOf((c) => c.logicalName === "description"),
     descriptionLength: (users.data as Catalog).descriptionLength,
     invalidColumn: columnOf((c) => c.logicalName === "invalid"),
+    kindColumn: columnOf((c) => c.logicalName === "userKind"),
   }
 }
 

@@ -967,6 +967,7 @@ export async function runStages(
         users,
         membership,
         membershipSources: sources.membershipSources,
+        rightsCatalogs,
       },
       scopeKinds,
       physical,

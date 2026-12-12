@@ -66,7 +66,11 @@ import {
   bindingValue,
   type ObjectBinding,
 } from "../rights/carriers"
-import { carrierDeclarations, isRightsContainer } from "../rights/facts"
+import {
+  carrierDeclarations,
+  isRightsContainer,
+  isUsers,
+} from "../rights/facts"
 import { objectKey, type ParsedObject } from "./files"
 import { baseType, keyCodeFunctionName } from "../totals-names"
 import {
@@ -439,7 +443,8 @@ export function buildModel(
         ...result.physical.tables,
         ...rightsAdminTables(
           objects,
-          invitationKinds(objects, references, project).length > 0
+          invitationKinds(objects, references, project).length > 0,
+          objects.some(isUsers)
         ),
         signalOutboxTable(),
         ...numberingTables(),

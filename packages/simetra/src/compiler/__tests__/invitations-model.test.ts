@@ -502,10 +502,12 @@ describe("rights.invitation-issuer-dimension", () => {
 // Ядра `post`, `unpost`, `lock`, `reopen` документа (К3, задача 2.3) — нові згенеровані одиниці.
 // Функції рухів `post_movements`, `unpost_movements` документа (К3, задача 2.4) — теж.
 // CHECK `user_kind` «Користувачів» зі службовими видами (ПМ1) — лише хеш моделі.
+// Правила службових користувачів (ПМ1, задача 3): таблиця факту рівня, правила
+// тригера ефектів, фільтри джерел, умова `everyUser` — теж лише хеш моделі.
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "76590d9e086cc47634fc3ff72d47a216870a71ff9345367dce3225828ec0f7f4"
+    "e45bf80abc9d8f5ca278ad46a2b7d7771d08d5839fe4f3e97e58c5bc5fb9181f"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"
