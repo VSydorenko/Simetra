@@ -1,7 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
+import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
+  COMMAND_SETTING,
   PLATFORM_ROLES,
+  SESSION_CLAIMS_SETTING,
   PROVIDER_API_ROLES,
   type CommandContext,
 } from "simetra/model"
@@ -24,10 +27,14 @@ import { signUp } from "./auth"
 import {
   claimsFor,
   commandSteps,
+  setLocalSetting,
+  superuserClient,
+  waitForLock,
   type CommandStep,
   type Refusal,
 } from "./connection"
 import { testProvider } from "./profile"
+import { taggedModelDatabase } from "./tagged-model-database"
 import {
   assignmentRow,
   deploy,
@@ -246,11 +253,12 @@ describe("principal provision", () => {
     user: string,
     at: CommandContext = member === null
       ? context("provisionPrincipal", usersLabel, user)
-      : context("provisionPrincipal", MEMBER, key(member))
+      : context("provisionPrincipal", MEMBER, key(member)),
+    kind = "machine"
   ): CommandStep => ({
     context: at,
-    sql: "SELECT simetra.principal_provision($1, $2, 'machine', 'robot') AS r",
-    params: [member === null ? null : key(member), user],
+    sql: "SELECT simetra.principal_provision($1, $2, $3, 'robot') AS r",
+    params: [member === null ? null : key(member), user, kind],
   })
   const state = (user: string, member?: string): CommandStep => ({
     check: async () => ({
@@ -301,6 +309,17 @@ describe("principal provision", () => {
     await pending("owner-pending", ORG_ADMIN_ID)
     await pending("bare")
     await pending("marked", undefined, true)
+    // Id учасника, якого немає.
+    ids.ghost = randomUUID()
+    // Учасник, що очікує, у тенанті B, де жоден актор прав не має.
+    ids.B = randomUUID()
+    await insert(client, "organization", { id: ids.B })
+    ids.foreign = randomUUID()
+    await insert(client, MEMBER, {
+      id: key("foreign"),
+      org_id: key("B"),
+      user_id: null,
+    })
     // Відкладені перевірки засіву — зараз: кейси починають з порожньої черги.
     await client.query("SET CONSTRAINTS ALL IMMEDIATE")
     await client.query("SET CONSTRAINTS ALL DEFERRED")
@@ -404,6 +423,8 @@ describe("principal provision", () => {
     ["an actor without administerRights", "editor", "P", noRight],
     ["a filled member", "root", "narrow@A", notPending],
     ["a member marked for deletion", "root", "marked", notPending],
+    // Рядок іншого тенанта ховає політика читання: той самий `no-right`.
+    ["a member of another tenant", "root", "foreign", noRight],
   ] as const)("refuses %s", async (_, actor, member, refusal) => {
     expect(await steps(actor, [provision(member, randomUUID())])).toEqual({
       completed: [],
@@ -483,16 +504,24 @@ describe("principal provision", () => {
       ).toBeUndefined()
     })
 
-    // І11 і І9 функції: кожна перевірка ядра повторена у функції.
+    // І11 і І9 функції: кожна перевірка ядра повторена у функції після
+    // замка; стан рядка — тим самим кодом, що в ядра.
     it.each([
-      ["without the update right on the member", "reader", "bare"],
-      ["without administerRights", "editor", "bare"],
-      ["over a filled member", "root", "narrow@A"],
-      ["over a marked member", "root", "marked"],
-    ] as const)("refuses a call %s", async (_, actor, member) => {
+      [
+        "without the update right on the member",
+        "reader",
+        "bare",
+        rightsContext,
+      ],
+      ["without administerRights", "editor", "bare", rightsContext],
+      ["over a filled member", "root", "narrow@A", notPending],
+      ["over a marked member", "root", "marked", notPending],
+      ["over a member of another tenant", "root", "foreign", rightsContext],
+      ["over a member that does not exist", "root", "ghost", rightsContext],
+    ] as const)("refuses a call %s", async (_, actor, member, refusal) => {
       expect(await steps(actor, [direct(member, randomUUID())])).toEqual({
         completed: [],
-        refusal: rightsContext,
+        refusal,
       })
     })
 
@@ -511,24 +540,65 @@ describe("principal provision", () => {
       })
     })
 
+    // Кожна відмова — від актора, що проходить усе інше: `root` на рівні
+    // скоупу, `global` на глобальному.
     it.each([
-      ["another action", () => context("update", MEMBER, key("bare"))],
-      ["another root", () => context("provisionPrincipal", MEMBER, key("P"))],
+      [
+        "another action",
+        "root",
+        "bare",
+        () => context("update", MEMBER, key("bare")),
+      ],
+      [
+        "another root",
+        "root",
+        "bare",
+        () => context("provisionPrincipal", MEMBER, key("P")),
+      ],
       [
         "the global level under a member context",
-        () => context("provisionPrincipal", MEMBER, key("bare")),
+        "global",
         null,
+        () => context("provisionPrincipal", MEMBER, key("bare")),
       ],
-    ] as const)(
-      "refuses a call under %s",
-      async (_, at, member: string | null = "bare") => {
-        const user = randomUUID()
-        expect(await steps("root", [direct(member, user, at())])).toEqual({
-          completed: [],
-          refusal: rightsContext,
-        })
-      }
-    )
+      [
+        "the Users context of another root",
+        "global",
+        null,
+        () => context("provisionPrincipal", usersLabel, randomUUID()),
+      ],
+    ] as const)("refuses a call under %s", async (_, actor, member, at) => {
+      expect(await steps(actor, [direct(member, randomUUID(), at())])).toEqual({
+        completed: [],
+        refusal: rightsContext,
+      })
+    })
+
+    // Вид поза службовими: рядок людини без ідентичності провізія не дає.
+    it("refuses a kind other than machine or system", async () => {
+      const user = randomUUID()
+      expect(
+        await steps("root", [
+          direct(
+            "bare",
+            user,
+            context("provisionPrincipal", MEMBER, key("bare")),
+            "human"
+          ),
+        ])
+      ).toEqual({ completed: [], refusal: rightsContext })
+      const global = randomUUID()
+      expect(
+        await steps("global", [
+          direct(
+            null,
+            global,
+            context("provisionPrincipal", usersLabel, global),
+            "agent"
+          ),
+        ])
+      ).toEqual({ completed: [], refusal: rightsContext })
+    })
   })
 
   // І2: факт рівня пише лише функція провізії — ні ролі застосунку, ні роль
@@ -576,4 +646,181 @@ describe("principal provision", () => {
       )
     ).toEqual(roles.map((role) => ({ role, any: false })))
   })
+})
+
+/**
+ * Вікно між ядром і замком (відхилення §5.2, крок 2 ядра рівня скоупу): ядро
+ * читає рядок учасника без замка, а замок і вирішальний суд — у функції
+ * провізії. Зміна, закомічена іншою транзакцією в цьому вікні, мусить дійти
+ * до суду після замка. Дві сесії бачать лише закомічену модель — окрема
+ * база з міткою прогону.
+ */
+describe("principal provision: the window between the core and the lock", () => {
+  const db = taggedModelDatabase("principal_provision")
+  const ids: Seed = {}
+  let first: pg.Client
+  let second: pg.Client
+  let locker: pg.Client
+  let observer: pg.Client
+
+  const begin = async (
+    client: pg.Client,
+    user: string,
+    command: CommandContext
+  ) => {
+    await client.query("BEGIN")
+    await setLocalSetting(
+      client,
+      SESSION_CLAIMS_SETTING,
+      JSON.stringify(claimsFor("user", ids[user]!))
+    )
+    await setLocalSetting(client, COMMAND_SETTING, JSON.stringify(command))
+    await client.query(`SET LOCAL ROLE ${PLATFORM_ROLES.command}`)
+  }
+  const provision = (client: pg.Client, member: string) =>
+    client.query(
+      `SELECT public.${MEMBER}_principal_provision($1, $2, 'machine', 'robot') AS r`,
+      [ids[member], randomUUID()]
+    )
+  const refusalOf = (error: unknown): Refusal => {
+    if (!(error instanceof pg.DatabaseError)) throw error
+    return {
+      code: error.code!,
+      message: error.message,
+      ...(error.detail === undefined ? {} : { detail: error.detail }),
+    }
+  }
+  /** `pid` другої сесії — до її виклику: клієнт виконує запити по черзі. */
+  let pid = 0
+
+  beforeAll(async () => {
+    const result = await compileRights(
+      policyDomain(tenantSelfService(), ACTORS, PROJECT)
+    )
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    await db.create()
+    const client = await db.connect()
+    try {
+      await client.query("BEGIN")
+      await deploy(client, result.model!)
+      ids.A = randomUUID()
+      await insert(client, "organization", { id: ids.A })
+      for (const user of ["root", "narrow"]) ids[user] = await signUp(client)
+      for (const [member, user, archetype] of [
+        ["root@A", "root", ORG_ADMIN_ID],
+        ["narrow@A", "narrow", PROVISION_ADMIN_ID],
+        ["race", null, VIEWER_ID],
+        ["revoked", null, VIEWER_ID],
+      ] as const) {
+        ids[member] = randomUUID()
+        await insert(client, MEMBER, {
+          id: ids[member],
+          org_id: ids.A,
+          user_id: user === null ? null : ids[user],
+        })
+        const row = assignmentRow(ids[member]!, { archetype })
+        ids[`assignment:${member}`] = row.id
+        await insert(client, ASSIGNMENTS, { org_id: ids.A, ...row })
+      }
+      await client.query("COMMIT")
+    } finally {
+      await client.end()
+    }
+    first = await db.connect()
+    second = await db.connect()
+    locker = await db.connect()
+    observer = await superuserClient(db.database)
+    pid = (
+      await second.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")
+    ).rows[0]!.pid
+  }, 120_000)
+
+  afterAll(async () => {
+    for (const c of [first, second, locker]) {
+      await c?.query("ROLLBACK").catch(() => undefined)
+      await c?.end()
+    }
+    await observer?.end()
+    await db.drop()
+  }, 60_000)
+
+  // (а) Дві провізії одного рядка: друга пройшла ядро на рядку, що ще
+  // очікував, і чекає на замок першої; після її COMMIT бачить заповнений
+  // рядок — `principal.not-pending`, як ядро.
+  it("refuses the second of two concurrent provisions with principal.not-pending", async () => {
+    const at = context("provisionPrincipal", MEMBER, ids.race!)
+    await begin(first, "root", at)
+    await provision(first, "race")
+    await begin(second, "root", at)
+    const pending = provision(second, "race")
+    // Обробник — одразу: відмова приходить, поки тест чекає на інші сесії.
+    const settled = pending.then(
+      () => "provisioned",
+      (error: unknown) => refusalOf(error)
+    )
+    let outcome: unknown
+    try {
+      await waitForLock(observer, pid)
+      await first.query("COMMIT")
+      outcome = await settled
+    } finally {
+      await first.query("ROLLBACK").catch(() => undefined)
+      await settled.catch(() => undefined)
+      await second.query("ROLLBACK").catch(() => undefined)
+    }
+    expect(outcome).toEqual({ code: "P0001", message: "principal.not-pending" })
+  }, 30_000)
+
+  // (б) Актор втрачає право між ядром і замком: власник знижує його
+  // призначення й комітить, поки рядок учасника замкнено. Суд після замка
+  // бачить пониження — `rights-context`, рядок лишається тим, що очікує.
+  it("refuses a provisioner who lost the right between the core and the lock", async () => {
+    await locker.query("BEGIN")
+    await locker.query(
+      `SELECT 1 FROM public.${MEMBER} WHERE id = $1 FOR UPDATE`,
+      [ids.revoked]
+    )
+    await begin(
+      second,
+      "narrow",
+      context("provisionPrincipal", MEMBER, ids.revoked!)
+    )
+    const pending = provision(second, "revoked")
+    // Обробник — одразу: відмова приходить, поки тест чекає на інші сесії.
+    const settled = pending.then(
+      () => "provisioned",
+      (error: unknown) => refusalOf(error)
+    )
+    let outcome: unknown
+    try {
+      await waitForLock(observer, pid)
+      const assignment = ids["assignment:narrow@A"]!
+      await begin(
+        first,
+        "root",
+        context("administerRights", ASSIGNMENTS, assignment)
+      )
+      await first.query(
+        `UPDATE public.${ASSIGNMENTS} SET archetype = $2 WHERE id = $1`,
+        [assignment, VIEWER_ID]
+      )
+      await first.query("COMMIT")
+      await locker.query("COMMIT")
+      outcome = await settled
+    } finally {
+      await first.query("ROLLBACK").catch(() => undefined)
+      await locker.query("ROLLBACK").catch(() => undefined)
+      await settled.catch(() => undefined)
+      await second.query("ROLLBACK").catch(() => undefined)
+    }
+    expect(outcome).toEqual(forbidden("rights-context"))
+    expect(
+      (
+        await observer.query(
+          `SELECT user_id FROM public.${MEMBER} WHERE id = $1`,
+          [ids.revoked]
+        )
+      ).rows
+    ).toEqual([{ user_id: null }])
+  }, 30_000)
 })

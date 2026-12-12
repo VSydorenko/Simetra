@@ -82,13 +82,14 @@ export interface PrincipalProvisionGlobal {
  * команд (правило членства пропускає заповнення лише з ним), а вставку в
  * «Користувачі» робить актор, що не має права її читати. Суд INVOKER-ядра
  * функція повторює сама — захист у глибину від сирого SQL під
- * `simetra_command`: claim `act`, дія й корінь контексту, учасник існує, очікує
- * й не позначений, право `update` актора на рядку (`rightsCheck` — та сама
- * форма предиката, що в ядра) і `administerRights` рівня функціями фактів;
- * будь-яка розбіжність — `rights-context`. Замок рядка учасника `FOR NO KEY
- * UPDATE` бере сама функція: під контекстом провізії політика `UPDATE`
- * кореня судить дію контексту, якої не дає жоден грант, тож ядро рядка під
- * RLS не замкне. Скоуп — з рядка учасника, не з аргументу. Порядок — спеки:
+ * `simetra_command`: claim `act`, дія й корінь контексту, учасник існує, право
+ * `update` актора на рядку (`rightsCheck` — та сама форма предиката, що в
+ * ядра) і `administerRights` рівня функціями фактів — розбіжність
+ * `rights-context`; учасник заповнений чи позначений — `principal.not-pending`,
+ * як у ядра. Замок рядка учасника `FOR NO KEY UPDATE` і вирішальний суд після
+ * нього — у функції (відхилення від спеки, §5.2 ядро рівня скоупу, крок 2):
+ * під контекстом провізії політика `UPDATE` кореня судить дію контексту, якої
+ * не дає жоден грант, тож ядро рядка під RLS не замкне. Скоуп — з рядка учасника, не з аргументу. Порядок — спеки:
  * знімок прав початку (тим самим тілом, що тригер знімка), ключ черги
  * `principal-provision` (лише рівень скоупу, Р-ПМ1-5), рядок «Користувачів»,
  * факт рівня, і лише тоді заповнення учасника — правило членства вимагає
@@ -104,6 +105,7 @@ export function principalProvisionFunction(
 ): string {
   const E = COMMAND_CORE_ERRORS
   const context = refusal(E.forbidden.rightsContext)
+  const notPending = `RAISE EXCEPTION USING ERRCODE = '${E.principalNotPending.errcode}', MESSAGE = '${E.principalNotPending.message}';`
   const ifRefuse = (condition: string, then = context) => [
     `IF ${condition} THEN`,
     `  ${then}`,
@@ -132,22 +134,29 @@ export function principalProvisionFunction(
   const branches = kinds.flatMap((kind) => {
     const m = kind.membership
     const id = uuidLiteral(kind.kindId)
-    const pending = [
-      "NOT FOUND",
+    const filled = [
       `v_old.${q(m.user)} IS NOT NULL`,
       ...(m.deletion === undefined ? [] : [`v_old.${q(m.deletion)}`]),
     ].join(" OR ")
     return [
       `IF v_object = ${sqlLiteral(kind.kindLabel)} THEN`,
       ...indent([
+        // Вирішальний суд — після замка (як прийняття запрошення, ADR-0149):
+        // ядро лише відсіює, а зміна, закомічена між ядром і замком, видна
+        // кожному наступному оператору (`READ COMMITTED`). Функції фактів до
+        // знімка транзакції читають живий стан; знімок пишеться нижче.
         `SELECT * INTO v_old FROM ${qualified(m.table)} m WHERE m.${q(m.key)} = p_member FOR NO KEY UPDATE;`,
-        ...ifRefuse(pending),
+        ...ifRefuse("NOT FOUND"),
         ...ifRefuse(
           `(${rightsCheck(kind.member.rights, kind.member.updateAction, kind.member.main, "v_old", "update")}) IS NOT TRUE`
         ),
         ...ifRefuse(
           `NOT ${scopeAdministerRights(kind.assignmentsLabel, kind.kindId, `v_old.${q(m.scope)}`)}`
         ),
+        // Після прав: стан рядка відкривається лише тому, хто має на ньому
+        // право. Паралельне заповнення між ядром і замком — той самий код,
+        // що дало б ядро.
+        ...ifRefuse(filled, notPending),
         ...snapshot,
         // Режиму обслуговування для провізії немає: ⊆ судиться завжди.
         `INSERT INTO ${qualified(PENDING_TABLE)} (xid, kind, key, scope_kind_id, scope, maintenance)`,
