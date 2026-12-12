@@ -53,11 +53,14 @@ describe("a command of an agent pinned to A cannot reference a B row through an 
         const docs = { A: randomUUID(), B: randomUUID() }
         await insert(client, "team_doc", { id: docs.A, team: seed.teamA })
         await insert(client, "team_doc", { id: docs.B, team: seed.teamB })
-        const create = async (doc: string): Promise<Outcome> => {
+        const create = async (doc: string, pinned = true): Promise<Outcome> => {
           const id = randomUUID()
           const outcome = await commandAs<{ r: string }>(
             client,
-            withPin(claimsFor("user", seed.user), seed.teamA),
+            withPin(
+              claimsFor("user", seed.user),
+              pinned ? seed.teamA : undefined
+            ),
             { action: "create", object: "folder", root: id },
             "SELECT public.folder_save($1::jsonb, NULL::bigint, NULL::jsonb) AS r",
             {
@@ -68,9 +71,16 @@ describe("a command of an agent pinned to A cannot reference a B row through an 
             ? "accepted"
             : { code: outcome.code, detail: outcome.detail }
         }
-        expect({ A: await create(docs.A), B: await create(docs.B) }).toEqual({
+        // Без закріплення B видно: відмова під A — саме закріплення, а не
+        // засів чи політика, що ховає B завжди.
+        expect({
+          A: await create(docs.A),
+          B: await create(docs.B),
+          unpinnedB: await create(docs.B, false),
+        }).toEqual({
           A: "accepted",
           B: { code: "22023", detail: "doc" },
+          unpinnedB: "accepted",
         })
       })
     }
