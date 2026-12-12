@@ -2898,11 +2898,12 @@ async function runModelOn(
     // Власний `create` (Р-ЖМ-5) пише рядок, якого ще немає; скоуп — з його
     // значень.
     const made = held.arrived?.bound?.call
-    // База суду власного запису (А, задача 19): показаний рядок у мить
-    // відповіді `run` першого запису черги — до того, як відповідь ляже.
-    const first = k === undefined ? undefined : ownFirst.get(k)
-    if (first !== undefined && first.call === made && shownTitle(k!))
-      first.shown = true
+    // База суду власного запису (задача 19): показане поле сортування в
+    // мить відповіді `run` виклику, до того, як вона ляже, — там ядро бере
+    // значення сховища перед записом (`prior`). Остання відповідь виклику
+    // належить спробі, що його підтверджує (повтор, другий `run` версії).
+    if (made !== undefined && made.action !== "create" && k !== undefined)
+      runTitles.set(made, titleBefore(lists(), k))
     const creating = made?.action === "create"
     if (k === undefined || (!creating && !live(TASK, k))) {
       refuse({ code: "command.forbidden" })
@@ -3003,7 +3004,6 @@ async function runModelOn(
   ) => {
     const attempt = begin(given.key)
     const made = writes.call(attempt, given)
-    noteOwnFirst(made)
     const mutation = run()
     track(attempt, mutation)
     writes.started(made)
@@ -3305,19 +3305,14 @@ async function runModelOn(
   }
 
   /**
-   * Перший власний запис (`update`, `markDeletion`) поточного прогону черги
-   * ключа: `shown` — рядок був показаний у мить його виклику чи відповіді
-   * `run`. Без цього база суду поля сортування невідома (§6.5).
+   * Показане поле сортування ключа в мить останньої відповіді `run` виклику
+   * (`undefined` — рядок не показано): база суду, якщо його підтвердження
+   * перше в прогоні черги (§6.5, `confirmed()` ядра).
    */
-  const ownFirst = new Map<Key, { call: WriteCall; shown: boolean }>()
-  const shownTitle = (key: Key) => titleBefore(lists(), key) !== undefined
-  /** A call of the write profile: the first one of an empty key queue. */
-  const noteOwnFirst = (made: WriteCall) => {
-    if (made.action !== "update" && made.action !== "markDeletion") return
-    if (ownJudges.has(made.key)) return
-    if (writes.liveCalls().some((c) => c.key === made.key && c !== made)) return
-    ownFirst.set(made.key, { call: made, shown: shownTitle(made.key) })
-  }
+  const runTitles = new Map<
+    WriteCall,
+    { readonly value: unknown } | undefined
+  >()
 
   /**
    * Перевірка кроку: факти моделі запису за крок — підтвердження, стирання й
@@ -3325,26 +3320,27 @@ async function runModelOn(
    * (`unsure` — модель не відрізняє перечитування підтвердження від іншого
    * читання ключа); `due` знімає суд.
    */
-  const ownJudged = (before: ReturnType<typeof lists>) => {
+  const ownJudged = () => {
     const judged = new Map<Key, OwnJudge & { due: boolean }>()
     if (write === undefined) return judged
     const erased = writes.takeOwnErased()
-    for (const { key, values } of writes.takeOwnConfirms()) {
+    for (const { key, values, call } of writes.takeOwnConfirms()) {
       // Стирання того самого кроку могло лягти й до підтвердження, й після.
       const sure = !erased.has(key)
       const judge = ownJudges.get(key)
       if (judge === undefined) {
-        // База поля сортування — лише коли рядок був показаний у мить виклику
-        // чи відповіді `run` першого запису черги (рішення архітекторки
-        // 09.12, задача 19): над схованим рядком база невідома, і ядро не
-        // судить (§6.5). До #691: знімок перед підтвердженням може вже
-        // показувати чужу зміну поля сортування, яку принесло читання за
-        // ключем без `needsRefresh` (позначка — лише з перечитуванням
+        // Перше підтвердження прогону черги фіксує базу, як `confirmed()`
+        // ядра (рішення архітекторки 09.12, задача 19): поле, показане в мить
+        // відповіді `run` саме цього виклику. Рядок, схований тоді, бази не
+        // дає — ядро поле сортування не судить (§6.5); підтвердження, рядка
+        // якого модель не бачить, — теж. До #691: між відповіддю `run` і
+        // підтвердженням читання за ключем може принести чужу зміну поля
+        // сортування без `needsRefresh` (позначка — лише з перечитуванням
         // вигляду, відхилення від §6.5); модель цей шлях не судить.
-        const first = ownFirst.get(key)
-        ownFirst.delete(key)
         const title =
-          sure && first?.shown === true ? titleBefore(before, key) : undefined
+          sure && values !== undefined && call !== undefined
+            ? runTitles.get(call)
+            : undefined
         ownJudges.set(key, { values, sure, ...(title && { title }) })
         continue
       }
@@ -3441,7 +3437,7 @@ async function runModelOn(
   ) => {
     const after = lists()
     const placed = ownPlaced.splice(0)
-    const judged = ownJudged(before)
+    const judged = ownJudged()
     before.forEach((was, v) => {
       const seen = after[v]
       if (was === undefined || seen === undefined) return
@@ -6831,8 +6827,8 @@ describe("core model regressions", () => {
     )
   })
   // Задача 19 плану (сид 1387297005 випадкової властивості запису),
-  // мінімізовано: перший власний запис черги (`markDeletion`) викликано й
-  // осів над рядком без видимих значень (крок 3 сховав його), тож бази суду
+  // мінімізовано: перший власний запис черги (`markDeletion`) отримав
+  // відповідь `run` над рядком без видимих значень (крок 3 сховав його), тож бази суду
   // поля сортування немає ні в ядра, ні в моделі (рішення архітекторки
   // 09.12). Заголовок `a7` — чужа правка, яку принесло читання за ключем
   // (до #691).
@@ -6848,6 +6844,71 @@ describe("core model regressions", () => {
       { t: "onMutation", pick: 0, what: "edit" },
       { t: "write", k: 0, lazy: true, base: 0, based: true, same: false },
       { t: "answer", pick: 0, how: "stale", at: 0 },
+    ]
+    await modelRun(
+      runModel(
+        steps,
+        true,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        { beforeWrite: false }
+      )
+    )
+  })
+  // Задача 19, рев'ю 1: база — лише з відповіді `run`, не з виклику.
+  // `markDeletion` викликано над показаним рядком, але до відповіді його
+  // `run` читання сховало рядок (`missing`): ядро бази не має, модель теж.
+  it("does not judge the sort field when the row was shown at the call but hidden at the run answer", async () => {
+    const steps: Step[] = [
+      { t: "rights", what: "lose", object: 1, scope: 0 },
+      { t: "revalidate", org: false, visibleOnly: false },
+      { t: "answer", pick: 1, how: "stale", at: 0 },
+      { t: "mark", k: 0, mark: false, base: 0 },
+      { t: "answer", pick: 7, how: "missing", at: 4 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 1, how: "stale", at: 0 },
+      { t: "onMutation", pick: 0, what: "edit" },
+      { t: "write", k: 0, lazy: true, base: 0, based: true, same: false },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+    ]
+    await modelRun(
+      runModel(
+        steps,
+        true,
+        "full",
+        [],
+        true,
+        true,
+        true,
+        REVALIDATE_MS,
+        false,
+        { beforeWrite: false }
+      )
+    )
+  })
+  // Задача 19, рев'ю 1: база — від виклику, чиє підтвердження перше в
+  // прогоні черги, а не від першого викликаного. A (`markDeletion` над
+  // показаним рядком) відмовлено `unavailable`; рядок сховано (`hide`), B у
+  // черзі позаду A змінює поле сортування й отримує відповідь `run` над
+  // схованим рядком, а підтверджується після його повернення: ядро бази не
+  // має (`prior` B невідомий), модель теж — суд настає з `dismiss` відмови A.
+  it("takes the sort baseline from the call whose confirmation opens the queue run, not the first call", async () => {
+    const steps: Step[] = [
+      { t: "mark", k: 0, mark: false, base: 0 },
+      { t: "write", k: 0, lazy: false, base: 0, based: false, same: false },
+      { t: "run", pick: 0, how: "unavailable", at: 0 },
+      { t: "hide", org: false, k: 0 },
+      { t: "answer", pick: 4, how: "ok", at: 0 },
+      { t: "run", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "answer", pick: 0, how: "ok", at: 0 },
+      { t: "act", k: 0, act: "dismiss" },
     ]
     await modelRun(
       runModel(

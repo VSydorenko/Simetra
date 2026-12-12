@@ -488,9 +488,11 @@ describe("one judgement point: the key queue empties (§6.5)", () => {
     expect(view!.handle.getSnapshot().needsRefresh).toBe(true)
   })
 
-  // Задача 19 плану М5a Б (рішення архітекторки 09.12): перший запис черги
-  // осів над схованими значеннями — бази суду немає, і значення перед
-  // наступником її не підміняють (їх могло принести чуже читання за ключем).
+  // Задача 19 плану М5a Б (рішення архітекторки 09.12): перший
+  // підтверджений запис черги отримав відповідь `run` над схованими
+  // значеннями — бази суду поля сортування немає, і значення перед
+  // наступником її не підміняють: власна зміна поля сортування B без бази
+  // не судиться (невідома база не судиться, §6.5).
   it("a queue run whose first own write settled over hidden values has no sort baseline: a later write's sort change sets no needsRefresh", async () => {
     const { h, views, port } = await opened([byTitle("full")])
     const [view] = views

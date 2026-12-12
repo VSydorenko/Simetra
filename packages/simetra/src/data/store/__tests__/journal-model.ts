@@ -1577,24 +1577,33 @@ export function createWriteModel(deps: WriteModelDeps) {
   // Факти для перевірки складу виглядів: підтвердження власного запису,
   // стирання, що могли скасувати суд, і стан черги ключа. Сам склад судить
   // перевірка стабільності `model.test.ts`.
-  let ownConfirms: { key: Key; values: Values | undefined }[] = []
+  let ownConfirms: {
+    key: Key
+    values: Values | undefined
+    /** The call whose attempt confirmed: its `run` answer gives the base. */
+    call: WriteCall
+  }[] = []
   let ownErased = new Set<Key>()
 
   /**
    * An own `update` or `markDeletion` settled `ok`: its row is the last
    * confirmed row of the key (the `run` answer or the confirmation re-read).
    * `undefined` — the model does not see it: a cancelled attempt, a row the
-   * mark of the key hid, a re-read without a row.
+   * mark of the key hid, a re-read without a row. Line deltas (§7.1, the
+   * header of their answer) are not modelled here: the write profile makes no
+   * line call yet; the step that adds one records its confirmation too, or
+   * the base of the queue run diverges from the core's `confirmed()`.
    */
   const noteOwnConfirm = (
     attempt: ModelAttempt,
     row: ServerRow | undefined
   ) => {
-    const action = attempt.call?.action
-    if (action !== "update" && action !== "markDeletion") return
+    const call = attempt.call
+    if (call?.action !== "update" && call?.action !== "markDeletion") return
     ownConfirms.push({
       key: attempt.key,
       values: attempt.cancelled ? undefined : row?.values,
+      call,
     })
   }
 
