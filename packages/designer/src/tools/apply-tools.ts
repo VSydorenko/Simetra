@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
 import {
+  buildRuntimeCatalog,
   canonicalSnapshot,
   compile,
   diagnostic,
@@ -592,6 +593,7 @@ export const applyTool = defineTool({
       planHash: artifact.planHash,
       allow,
       snapshot: canonicalSnapshot(model),
+      runtimeCatalog: buildRuntimeCatalog(model),
       timeouts,
     }
     const executed = await withDatabase(

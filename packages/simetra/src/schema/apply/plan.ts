@@ -1,4 +1,5 @@
 import {
+  buildRuntimeCatalog,
   canonicalSnapshot,
   IDENTITY_TRIGGERS,
   identityParts,
@@ -2989,6 +2990,7 @@ async function prove(
         planHash: PROOF_PLAN_HASH,
         allow: p.plan.requiredPermissions,
         snapshot: canonicalSnapshot(p.model),
+        runtimeCatalog: buildRuntimeCatalog(p.model),
       })
       if (run.status !== "committed")
         return { ok: false, diagnostics: run.diagnostics.map(asProofRefusal) }
