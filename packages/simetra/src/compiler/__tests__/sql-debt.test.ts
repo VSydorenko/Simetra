@@ -373,3 +373,72 @@ describe("debt ratchet: policy functions (І7)", () => {
     ])
   })
 })
+
+describe("a table grant to an external role is a declaration, not debt (Р-20)", () => {
+  // `T` — прийнята таблиця `public.t`; `sale` — таблиця виду документа.
+  const grant = (target: string, role: string, tail = "") =>
+    `GRANT SELECT, INSERT ON TABLE ${target} TO ${role}${tail};`
+  const codes = async (sql: string, listed: string[] = []) =>
+    (await diagnostics({ [SHARED_SQL]: sql, [DEBT]: debt(listed) })).map(
+      (d) => d.code
+    )
+
+  it("a grant to an external role on a CustomTable is no debt: not listed compiles", async () => {
+    expect(await codes(grant("public.t", "app_writer"))).toEqual([])
+    expect(
+      await codes(
+        "GRANT SELECT (id), UPDATE (id) ON TABLE public.t TO app_writer, app_reader;"
+      )
+    ).toEqual([])
+  })
+
+  it("a listed entry of such a grant is stale", async () => {
+    const found = await diagnostics({
+      [SHARED_SQL]: grant("public.t", "app_writer"),
+      [DEBT]: debt(["grant:grant:table:public.t:app_writer:insert,select"]),
+    })
+    expect(found.map((d) => [d.code, d.file])).toEqual([
+      ["sql.debt-stale", DEBT],
+    ])
+  })
+
+  // Кожен рядок — поза закритою формою: лишається боргом (грант не в переліку
+  // — `sql.debt-grows`).
+  it.each([
+    ["a platform role", grant("public.t", "simetra_command")],
+    ["a platform login role", grant("public.t", "simetra_runtime")],
+    ["a provider API role (supabase)", grant("public.t", "authenticated")],
+    ["a provider API role (postgres)", grant("public.t", "simetra_user")],
+    ["a provider login role", grant("public.t", "authenticator")],
+    ["a kind table", grant("public.sale", "app_writer")],
+    [
+      "WITH GRANT OPTION",
+      grant("public.t", "app_writer", " WITH GRANT OPTION"),
+    ],
+    ["PUBLIC", grant("public.t", "PUBLIC")],
+    ["an unqualified table", grant("t", "app_writer")],
+    ["an unknown table", grant("public.nope", "app_writer")],
+    [
+      "a mixed target list",
+      "GRANT SELECT ON TABLE public.t, public.sale TO app_writer;",
+    ],
+    [
+      "a mixed grantee list",
+      "GRANT SELECT ON TABLE public.t TO app_writer, simetra_command;",
+    ],
+    ["a sequence", "GRANT USAGE ON SEQUENCE public.t_seq TO app_writer;"],
+    ["a schema", "GRANT USAGE ON SCHEMA public TO app_writer;"],
+    [
+      "GRANTED BY",
+      "GRANT SELECT ON TABLE public.t TO app_writer GRANTED BY app_owner;",
+    ],
+  ])("%s stays debt", async (_case, sql) => {
+    expect(await codes(sql)).toContain("sql.debt-grows")
+  })
+
+  it("a REVOKE on a CustomTable stays debt", async () => {
+    expect(
+      await codes("REVOKE SELECT ON TABLE public.t FROM app_writer;")
+    ).toContain("sql.debt-grows")
+  })
+})

@@ -40,6 +40,11 @@ export interface KindTables {
    * Правила 1, щоб некваліфіковане ім'я судилося так само, як кваліфіковане.
    */
   platformTables?: readonly string[]
+  /**
+   * Таблиці прийнятих об'єктів (`CustomTable`, факт реєстру): кваліфіковані
+   * `схема.ім'я`. Грант їм зовнішній ролі — оголошення (`declaredGrant`).
+   */
+  declaredTables?: ReadonlySet<string>
 }
 
 export function kindTables(
@@ -56,8 +61,17 @@ export function kindTables(
   const bySchema = new Map<string, string[]>()
   const generatedGrants = new Set<string>()
   const platformTables = new Set<string>()
+  const declaredObjects = new Set(
+    objects.filter(isDeclaredTable).map((o) => o.id ?? "")
+  )
+  const declaredTables = new Set<string>()
   for (const table of tables) {
     if (table.schema === PLATFORM_SCHEMA) platformTables.add(table.name)
+    if (
+      isObjectOrigin(table.origin) &&
+      declaredObjects.has(table.origin.objectId)
+    )
+      declaredTables.add(`${table.schema}.${table.name}`)
     if (
       !isObjectOrigin(table.origin) ||
       !kindObjects.has(table.origin.objectId)
@@ -75,6 +89,7 @@ export function kindTables(
     bySchema,
     generatedGrants,
     platformTables: [...platformTables],
+    declaredTables,
   }
 }
 

@@ -1,5 +1,13 @@
 import type { Node } from "libpg-query"
-import { KIND_REGISTRY, SQL_DEBT_FILE, type Project } from "simetra/model"
+import {
+  KIND_REGISTRY,
+  PLATFORM_LOGIN_ROLES,
+  PLATFORM_ROLES,
+  PROVIDER_API_ROLES,
+  PROVIDER_LOGIN_ROLES,
+  SQL_DEBT_FILE,
+  type Project,
+} from "simetra/model"
 import { compareStrings, diagnostic, type Diagnostic } from "../diagnostics"
 import type { ParsedObject } from "../stages/files"
 import { closedShellProblem, ruledFunctions } from "./closed-forms"
@@ -37,6 +45,8 @@ import { writePaths } from "./write-paths"
  * переліком (`sql.function-body-statement`, спека прав §6.1). Задекларована
  * функція (`declared`) боргом не буває теж (спека декларацій функцій §5.3):
  * поза закритою оболонкою вона — `sql.closed-shell`, а не запис ратчета.
+ * Грант таблиці `CustomTable` зовнішній ролі (`declaredGrant`, рішення Р-20)
+ * — оголошення, не борг.
  */
 export function debtUnits(
   units: readonly VerbatimUnit[],
@@ -104,6 +114,7 @@ export function debtPredicate(
     (unit.ownerFile === undefined || debtOwners.has(unit.ownerFile)) &&
     !(unit.class === "function" && ruled.has(unit.identity)) &&
     !declaredUnits.has(unit) &&
+    !declaredGrant(unit, kindTables) &&
     !writing.has(unit) &&
     bodyStatementProblem(unit, parse, plpgsql, views, calls) === undefined &&
     !(
@@ -113,6 +124,66 @@ export function debtPredicate(
         plpgsql
       ) === undefined
     )
+}
+
+/** Ролі платформи й провайдера: їх грант на таблицю — не оголошення. */
+const NON_EXTERNAL_ROLES: ReadonlySet<string> = new Set([
+  ...Object.values(PLATFORM_ROLES),
+  ...Object.values(PLATFORM_LOGIN_ROLES),
+  ...Object.values(PROVIDER_API_ROLES).flatMap((roles) =>
+    Object.values(roles).filter((name) => name !== null)
+  ),
+  ...Object.values(PROVIDER_LOGIN_ROLES).flat(),
+])
+
+/**
+ * Грант зовнішній ролі на таблицю `CustomTable` — оголошення, а не борг (Р-20;
+ * прецедент — оголошені функції): таблицю описано файлом, її читач поза
+ * платформою — факт застосунку, який у борг не годиться, бо той лише
+ * зменшується. Закрита форма: `GRANT <привілеї>[ (колонки)] ON TABLE
+ * <схема.таблиця> TO <роль>[, …]`, кожна ціль — таблиця прийнятого об'єкта,
+ * кожен отримувач — іменована роль поза платформою й API провайдера. Поза
+ * формою: `REVOKE`, `WITH GRANT OPTION`, `GRANTED BY`, `ALL … IN SCHEMA`,
+ * інший об'єкт, таблиця виду (Правило 1), `PUBLIC` і `CURRENT_USER`,
+ * некваліфіковане ім'я (рендер `search_path` не задає, тож ціль неоднозначна).
+ * Усе це лишається боргом чи відмовою, як і було.
+ */
+function declaredGrant(unit: VerbatimUnit, tables: KindTables): boolean {
+  if (unit.class !== "grant" || tables.declaredTables === undefined)
+    return false
+  const stmt = unit.tree as Node
+  if (!("GrantStmt" in stmt)) return false
+  const grant = stmt.GrantStmt
+  if (
+    grant.is_grant !== true ||
+    grant.objtype !== "OBJECT_TABLE" ||
+    grant.targtype !== "ACL_TARGET_OBJECT" ||
+    grant.grant_option === true ||
+    grant.grantor !== undefined
+  )
+    return false
+  const objects = grant.objects ?? []
+  const grantees = grant.grantees ?? []
+  return (
+    objects.length > 0 &&
+    grantees.length > 0 &&
+    objects.every((o) => {
+      const rv = "RangeVar" in o ? o.RangeVar : undefined
+      return (
+        rv?.schemaname !== undefined &&
+        rv.catalogname === undefined &&
+        tables.declaredTables!.has(`${rv.schemaname}.${rv.relname}`)
+      )
+    }) &&
+    grantees.every((g) => {
+      const spec = "RoleSpec" in g ? g.RoleSpec : undefined
+      return (
+        spec?.roletype === "ROLESPEC_CSTRING" &&
+        spec.rolename !== undefined &&
+        !NON_EXTERNAL_ROLES.has(spec.rolename)
+      )
+    })
+  )
 }
 
 /**
