@@ -32,7 +32,14 @@ export interface HookContext {
   readonly additionalProperties: Map<string, unknown>
   readonly user: string
   readonly act?: { sub: string }
-  /** The row of the phase; `null` for a rowless operation (`isRowlessOperation`). */
+  /** The row of the phase. */
+  run(
+    operation: Exclude<Operation, { action: "provisionPrincipal" }>
+  ): Promise<Record<string, unknown>>
+  /**
+   * The row of the phase; `null` for a rowless operation
+   * (`isRowlessOperation`): `provisionPrincipal` on the global level.
+   */
   run(operation: Operation): Promise<Record<string, unknown> | null>
   read<Q extends ReadQuery>(query: Q): Promise<ReadResultOf<Q>>
   /**

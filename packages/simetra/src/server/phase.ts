@@ -847,7 +847,7 @@ export async function runPhase(
   if ("error" in found) tx.abort(found.error)
   if (op.action === "issueInvitation") return runIssuePhase(tx, found, op)
   if (op.action === "provisionPrincipal") {
-    return runProvisionPhase(tx, found, op)
+    return runProvisionPhase(tx, found, op, chain)
   }
   const { object } = found
   // `delete`, `publish`, `unpublish` поза згорткою: версія — власна з дроту.
@@ -1215,7 +1215,8 @@ async function runIssuePhase(
 async function runProvisionPhase(
   tx: Transaction,
   found: Target,
-  op: PreparedOperation & { action: "provisionPrincipal" }
+  op: PreparedOperation & { action: "provisionPrincipal" },
+  chain: Chain
 ): Promise<Record<string, unknown> | null> {
   const { object, target } = found
   if (tx.actClaim) tx.abort(actForbidden(op.object, op.action))
@@ -1227,6 +1228,16 @@ async function runProvisionPhase(
     const { text, merged } = await callCore(tx, found, op, call, object.signal)
     const row = decodeCoreRow(tx, object, () => JSON.parse(text) as unknown)
     if (merged) await tx.invalidate(object, row.scope, writePhase(object, op))
+    // Провізія рядка учасника версії не звіряє, але рухає її: учасника, уже
+    // в носії пакета (створеного раніше в ньому), наступна операція бере з
+    // версією після провізії, а не застарілою. Ознака `verified` — та сама.
+    const held = chain.get(keyOf(op))
+    if (held !== undefined) {
+      chain.set(keyOf(op), {
+        ...held,
+        version: row.row[object.versionName] as number,
+      })
+    }
     recordChange(tx, object, op, row, "update")
     return row.row
   }

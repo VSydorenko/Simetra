@@ -1,10 +1,11 @@
 import {
   runtimeCatalogSchema,
+  type HookContext,
   type Operation,
   type RuntimeAttribute,
   type RuntimeCatalog,
 } from "simetra/model"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import { describeObject, summarizeObject } from "../agent/describe"
 import { agentWriteRefusal } from "../agent/write-refusal"
 import { createDataHandler } from "../data-handler"
@@ -141,6 +142,60 @@ const setupProvision = (
   })
 
 describe("the provision phase", () => {
+  // Провізія рухає версію рядка учасника: наступна операція пакета над тим
+  // самим учасником бере версію після провізії, а не версію створення.
+  it("a later update of the same member in the batch takes the version after the provision", async () => {
+    const saved = (id: string, version: number) => ({
+      rows: [
+        {
+          r: JSON.stringify({ ...memberRow, id, version, user_id: null }),
+        },
+      ],
+    })
+    const { db, runtime } = await setupProvision((text, params) =>
+      text.includes("org_member_save")
+        ? saved(MEMBER, params[1] === null ? 1 : Number(params[1]) + 1)
+        : undefined
+    )
+    const result = await runtime.run(session, [
+      {
+        action: "create",
+        object: ORG_MEMBER,
+        id: MEMBER,
+        values: { org: COMPANY, title: "Robot" },
+      },
+      onMember,
+      {
+        action: "update",
+        object: ORG_MEMBER,
+        id: MEMBER,
+        values: { title: "Robot 2" },
+      },
+    ])
+    const versions = db.calls.flatMap((c) =>
+      "text" in c && c.text.includes("org_member_save") ? [c.params[1]] : []
+    )
+    expect(versions).toEqual([null, "2"])
+    expect(result.changes.map((c) => [c.operation, c.version])).toEqual([
+      ["create", 1],
+      ["update", 2],
+      ["update", 3],
+    ])
+  })
+
+  it("ctx.run keeps a row type for every operation but provisionPrincipal", () => {
+    const typed = (ctx: HookContext) => {
+      expectTypeOf(ctx.run(create)).resolves.toEqualTypeOf<
+        Record<string, unknown>
+      >()
+      expectTypeOf(ctx.run(onUsers)).resolves.toEqualTypeOf<Record<
+        string,
+        unknown
+      > | null>()
+    }
+    expect(typed).toBeTypeOf("function")
+  })
+
   it("on the membership catalog: the member row after filling and an update change, without hooks", async () => {
     const beforeWrite = vi.fn(({ draft }) => draft)
     const onWrite = vi.fn()

@@ -44,8 +44,10 @@ export function chainStep(
 }
 
 /**
- * Операція в обсязі згортки: `delete`, `publish`, `unpublish` поза нею, а
- * видача й провізія версії не мають — їх судить стан рядка (`*.not-pending`).
+ * Операція в обсязі згортки: `delete`, `publish`, `unpublish` поза нею.
+ * Видача й провізія версії не звіряють — їх судить стан рядка
+ * (`*.not-pending`); провізія рівня скоупу рядок учасника змінює, тож нову
+ * версію ключа, уже наявного в носії, записує сама фаза.
  */
 export const inChain = (action: ObjectOperation): boolean =>
   action !== "delete" &&

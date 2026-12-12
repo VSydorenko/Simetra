@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { BATCH_MAX, CommandFailure } from "simetra/model"
 import type {
   CommandError,
+  HookContext,
+  Operation,
   BalanceRow,
   PostingContext,
   ReadQuery,
@@ -163,7 +165,9 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
     additionalProperties: phase.additionalProperties,
     user: tx.user,
     ...(tx.act === undefined ? {} : { act: { sub: tx.act.sub } }),
-    run: (operation) =>
+    // Одна реалізація під обома перевантаженнями `HookContext.run`: `null`
+    // дає лише операція без рядка (`isRowlessOperation`), і це тримає фаза.
+    run: ((operation: Operation) =>
       track(async () => {
         const frame = frames.getStore()!
         // Глибина — з поточної фази в ALS, а не з `ctx`: захоплений
@@ -177,7 +181,7 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
           tx.abort({ code: "command.depth", reason: "phases" })
         }
         return frames.run({ ...frame, depth }, () => phase.runNested(operation))
-      }),
+      })) as HookContext["run"],
     // Форму результату задає форма запиту; `executeRead` будує її з плану.
     read: <Q extends ReadQuery>(query: Q) =>
       track(async () => {
