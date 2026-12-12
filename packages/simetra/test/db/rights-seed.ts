@@ -136,6 +136,45 @@ export async function inMaintenance<T>(
 }
 
 /**
+ * Рівень факту службового користувача: скоуп учасника `member` у тенанті
+ * `scope` виду `kind` чи глобальний; `undefined` — без факту.
+ */
+export type ServiceLevel =
+  { kind: string; scope: string; member: string } | "global" | undefined
+
+/**
+ * Службовий користувач за риштуванням ПМ1 (Р-ПМ1-1, замінює ПМ2): `signUp`
+ * дає рядок «Користувачів» і `simetra.identities`, режим обслуговування ставить
+ * службовий вид, а факт рівня пише власник — так, як його писатиме
+ * `simetra.principal_provision`. Той самий засів, що локальний помічник
+ * `service-users.db.test.ts`.
+ */
+export async function serviceUser(
+  client: pg.Client,
+  kind: "machine" | "system",
+  level: ServiceLevel
+): Promise<string> {
+  const id = await signUp(client)
+  await inMaintenance(client, () =>
+    client.query("UPDATE public.users SET user_kind = $2 WHERE id = $1", [
+      id,
+      kind,
+    ])
+  )
+  if (level === "global")
+    await client.query(
+      "INSERT INTO simetra.service_users (user_id, kind) VALUES ($1, $2)",
+      [id, kind]
+    )
+  else if (level !== undefined)
+    await client.query(
+      "INSERT INTO simetra.service_users (user_id, kind, scope_kind_id, scope, member) VALUES ($1, $2, $3, $4, $5)",
+      [id, kind, level.kind, level.scope, level.member]
+    )
+  return id
+}
+
+/**
  * Крок власника сценарію `commandSteps` від входу власника, а не лише його
  * ролі: режим обслуговування, який сценарій вмикає своїм кроком, гард прав
  * бачить лише при `session_user = current_user`, а на адресі тестів профілю

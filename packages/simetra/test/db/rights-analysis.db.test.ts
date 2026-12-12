@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type pg from "pg"
+import type { CompiledModel } from "simetra/compiler"
 import {
   COMMAND_SETTING,
   PLATFORM_ROLES,
@@ -11,6 +12,7 @@ import {
   BULLETIN_TABLE,
   EVERYONE_ID,
   GLOBAL_ADMIN_ID,
+  ORG_ADMIN_ID,
   ORG_KIND_ID,
   ORG_MEMBER_ROLE_ID,
   PROJECT_LEAD_ID,
@@ -27,6 +29,7 @@ import {
   policyDomain,
   role,
   secondScopeKind,
+  signalTopicDomain,
   singleTenantRights,
   writeRoles,
 } from "../../src/compiler/__tests__/fixtures/rights"
@@ -46,9 +49,11 @@ import {
   assignmentRow,
   deploy,
   describeTransaction,
+  inMaintenance,
   insert,
   orgDeltaRow,
   profileLayer,
+  serviceUser,
 } from "./rights-seed"
 import { testProvider } from "./profile"
 
@@ -96,6 +101,14 @@ const visible = (rows: readonly Explained[]) =>
       r.carrier_match === true
   )
 
+/**
+ * Службові користувачі (спека М9 §5.2): факт рівня A (`sOn`), факт рівня B з
+ * рядком учасника й в A (`sOff`), глобальний факт з рядком учасника в A
+ * (`sG`). Рядки учасників поза рівнем факту — риштування режиму
+ * обслуговування: правило членства інакше їх не пропустило б.
+ */
+const SERVICE = ["sOn", "sOff", "sG"] as const
+
 /** Ключі засіву: користувачі (без `@`), учасники `користувач@скоуп`, рядки. */
 const USERS = [
   "admin",
@@ -111,6 +124,7 @@ const USERS = [
   "g",
   "tAdmin",
   "u9",
+  ...SERVICE,
 ] as const
 
 /** Задачі засіву: ключ, організація, виконавець, проєкт, регіон. */
@@ -165,9 +179,45 @@ async function seed(client: pg.Client): Promise<Seed> {
       )
   }
 
-  for (const user of [...USERS, "ab"]) ids[user] = await signUp(client)
+  const humans = USERS.filter(
+    (user) => !(SERVICE as readonly string[]).includes(user)
+  )
+  for (const user of [...humans, "ab"]) ids[user] = await signUp(client)
   await create("A", "organization")
   await create("B", "organization")
+  /** Учасник `user@org` службового — у режимі обслуговування. */
+  const serviceMember = async (user: string, org: string) => {
+    ids[`${user}@${org}`] ??= randomUUID()
+    await inMaintenance(client, () =>
+      insert(client, "org_member", {
+        id: ids[`${user}@${org}`],
+        org_id: ids[org],
+        user_id: ids[user],
+      })
+    )
+  }
+  for (const [user, kind, org] of [
+    ["sOn", "machine", "A"],
+    ["sOff", "machine", "B"],
+    ["sG", "system", undefined],
+  ] as const) {
+    if (org !== undefined) ids[`${user}@${org}`] = randomUUID()
+    ids[user] = await serviceUser(
+      client,
+      kind,
+      org === undefined
+        ? "global"
+        : {
+            kind: ORG_KIND_ID,
+            scope: ids[org]!,
+            member: ids[`${user}@${org}`]!,
+          }
+    )
+  }
+  await serviceMember("sOn", "A")
+  await serviceMember("sOff", "B")
+  await serviceMember("sOff", "A")
+  await serviceMember("sG", "A")
   await create("P1", "project", { org_id: ids.A })
   await create("P2", "project", { org_id: ids.A })
   await create("r1", "region", { org_id: ids.A })
@@ -249,6 +299,98 @@ async function seed(client: pg.Client): Promise<Seed> {
   return ids
 }
 
+/**
+ * Запити аналізу від імені користувача засіву й звірка пояснення з RLS —
+ * спільні для описів файлу; `key` — id ключа засіву опису.
+ */
+function analysisQueries(
+  tx: ReturnType<typeof describeTransaction>,
+  key: (name: string) => string
+) {
+  /** Рядки запиту під роллю запиту користувача від імені `user`. */
+  const as = async <T extends pg.QueryResultRow>(
+    user: string,
+    sql: string,
+    params: unknown[] = []
+  ): Promise<T[]> => {
+    const result = await queryAs<T>(
+      tx.client(),
+      "user",
+      claimsFor("user", key(user)),
+      sql,
+      params
+    )
+    if (!("rows" in result)) throw new Error(`${user}: ${result.code}`)
+    return result.rows
+  }
+
+  /** Пояснення рядків `rows` об'єкта `object` для `subject` від імені `caller`. */
+  const explain = (
+    caller: string,
+    object: string,
+    rows: readonly string[],
+    subject: string
+  ) =>
+    as<Explained>(
+      caller,
+      "SELECT r.id::text AS row, e.* FROM unnest($1::uuid[]) AS r(id) CROSS JOIN LATERAL simetra.rights_explain($2, r.id, $3) e",
+      [rows, object, subject]
+    )
+
+  /** Які з рядків `rows` таблиці `table` бачить `user` під роллю запиту. */
+  const seenBy = async (user: string, table: string, rows: readonly string[]) =>
+    new Set(
+      (
+        await as<{ id: string }>(
+          user,
+          `SELECT id::text AS id FROM public.${table} WHERE id = ANY ($1::uuid[])`,
+          [rows]
+        )
+      ).map((r) => r.id)
+    )
+
+  /**
+   * Еквівалентність пояснення й RLS: для кожного `u` з `users` і рядка
+   * `rows`, який бачить `caller`, правило видимості над
+   * `rights_explain(…, u)` ⇔ рядок видно `u` під роллю запиту; рядок, якого
+   * `caller` не бачить, пояснення не має (спека прав §5.1). Повертає кількість
+   * непорожніх пояснень. Межу дослівної функції множини пояснення знає лише
+   * для самого викликача (для іншого — `NULL`, спека прав §5.1), тож на
+   * дослівному виді `users` — лише `[caller]`.
+   */
+  const equivalence = async (
+    caller: string,
+    object: string,
+    table: string,
+    rows: readonly string[],
+    users: readonly string[] = USERS
+  ) => {
+    const callerSees = await seenBy(caller, table, rows)
+    let explained = 0
+    for (const user of users) {
+      const all = await explain(caller, object, rows, key(user))
+      // Невідомого збігу тут бути не може: `NULL` правило видимості мовчки
+      // рахувало б «не видно».
+      expect
+        .soft(
+          all.filter((r) => r.carrier_match === null || r.has_right === null)
+        )
+        .toEqual([])
+      const seen = await seenBy(user, table, rows)
+      for (const row of rows) {
+        const rowsOf = all.filter((r) => r.row === row)
+        if (rowsOf.length > 0) explained++
+        if (callerSees.has(row))
+          expect.soft(visible(rowsOf), `${user} → ${row}`).toBe(seen.has(row))
+        else expect.soft(rowsOf, `${user} → ${row} (hidden)`).toEqual([])
+      }
+    }
+    return explained
+  }
+
+  return { as, explain, seenBy, equivalence }
+}
+
 describe("rights analysis", () => {
   const tx = describeTransaction()
   let ids: Seed = {}
@@ -285,23 +427,7 @@ describe("rights analysis", () => {
     return id
   }
   const claims = (user: string) => claimsFor("user", key(user))
-
-  /** Рядки запиту під роллю запиту користувача від імені `user`. */
-  const as = async <T extends pg.QueryResultRow>(
-    user: string,
-    sql: string,
-    params: unknown[] = []
-  ): Promise<T[]> => {
-    const result = await queryAs<T>(
-      tx.client(),
-      "user",
-      claims(user),
-      sql,
-      params
-    )
-    if (!("rows" in result)) throw new Error(`${user}: ${result.code}`)
-    return result.rows
-  }
+  const { as, explain, seenBy, equivalence } = analysisQueries(tx, key)
 
   const member = (user: string, kind: string, scope: string, m: string) =>
     as(user, "SELECT * FROM simetra.rights_member($1, $2, $3)", [
@@ -332,18 +458,6 @@ describe("rights analysis", () => {
       user,
       "SELECT * FROM simetra.rights_journal_of($1, $2, 100)",
       [kind, scope]
-    )
-  /** Пояснення рядків `rows` об'єкта `object` для `subject` від імені `caller`. */
-  const explain = (
-    caller: string,
-    object: string,
-    rows: readonly string[],
-    subject: string
-  ) =>
-    as<Explained>(
-      caller,
-      "SELECT r.id::text AS row, e.* FROM unnest($1::uuid[]) AS r(id) CROSS JOIN LATERAL simetra.rights_explain($2, r.id, $3) e",
-      [rows, object, subject]
     )
   const usersOf = (rows: readonly { user_id: string | null }[]) =>
     [...new Set(rows.map((r) => r.user_id))].sort()
@@ -391,54 +505,6 @@ describe("rights analysis", () => {
       `INSERT INTO public.org_role_assignments (id, org_id, subject, archetype) VALUES ('${id}', '${key("A")}', '${key("m6@A")}', '${TASK_VIEWER_ID}')`,
       () => then(id)
     )
-  }
-
-  /** Які з рядків `rows` таблиці `table` бачить `user` під роллю запиту. */
-  const seenBy = async (user: string, table: string, rows: readonly string[]) =>
-    new Set(
-      (
-        await as<{ id: string }>(
-          user,
-          `SELECT id::text AS id FROM public.${table} WHERE id = ANY ($1::uuid[])`,
-          [rows]
-        )
-      ).map((r) => r.id)
-    )
-
-  /**
-   * Еквівалентність пояснення й RLS: для кожного `u` і рядка
-   * `rows`, який бачить `caller`, правило видимості над
-   * `rights_explain(…, u)` ⇔ рядок видно `u` під роллю запиту; рядок, якого
-   * `caller` не бачить, пояснення не має (спека прав §5.1). Повертає кількість
-   * непорожніх пояснень.
-   */
-  const equivalence = async (
-    caller: string,
-    object: string,
-    table: string,
-    rows: readonly string[]
-  ) => {
-    const callerSees = await seenBy(caller, table, rows)
-    let explained = 0
-    for (const user of USERS) {
-      const all = await explain(caller, object, rows, key(user))
-      // Дослівних функцій множини засів не має: невідомого збігу бути не може,
-      // а `NULL` правило видимості мовчки рахувало б «не видно».
-      expect
-        .soft(
-          all.filter((r) => r.carrier_match === null || r.has_right === null)
-        )
-        .toEqual([])
-      const seen = await seenBy(user, table, rows)
-      for (const row of rows) {
-        const rowsOf = all.filter((r) => r.row === row)
-        if (rowsOf.length > 0) explained++
-        if (callerSees.has(row))
-          expect.soft(visible(rowsOf), `${user} → ${row}`).toBe(seen.has(row))
-        else expect.soft(rowsOf, `${user} → ${row} (hidden)`).toEqual([])
-      }
-    }
-    return explained
   }
 
   it("analysis-gate: no administerRights in the request scope — empty", async () => {
@@ -794,6 +860,138 @@ describe("rights analysis", () => {
       expect(
         (await explain("admin", "task", [key("t1")], key("m1"))).length
       ).toBeGreaterThan(0)
+    },
+    EQUIVALENCE_TIMEOUT
+  )
+})
+
+/**
+ * І6: пояснення ≡ RLS і для службового викликача, коли вид скоупу має
+ * дослівну функцію множини (`org_ids` над `org_member`). Лише тоді межа
+ * судить службового актора фактом рівня (`scope.service`,
+ * `rights_service_scope`), а пояснення — тією самою межею у гілці
+ * перевірки видимості викликача (`explain-units`). Функція застосунку дає
+ * `sOff` (факт рівня B) і `sG` (глобальний факт) скоуп A за рядком учасника,
+ * засіяним у режимі обслуговування, і з `OrgAdmin` вони проходять гейт
+ * аналізу в A; RLS рядок A від них ховає. `sOn` (факт рівня A) і людина
+ * `root` — плече, де рядок видно. Межу відповіді дає лише Postgres.
+ */
+describe("rights analysis of service callers on a verbatim set function", () => {
+  const tx = describeTransaction()
+  const ids: Seed = {}
+  let model: CompiledModel | undefined
+  const key = (name: string) => {
+    const id = ids[name]
+    if (id === undefined) throw new Error(`unknown seed key ${name}`)
+    return id
+  }
+  const { as, seenBy, equivalence } = analysisQueries(tx, key)
+
+  beforeAll(async () => {
+    const result = await compileRights(signalTopicDomain(profileLayer()))
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    model = result.model!
+    const client = await tx.open()
+    await deploy(client, model)
+    for (const org of ["A", "B"]) {
+      ids[org] = randomUUID()
+      await insert(client, "organization", { id: ids[org] })
+    }
+    for (const user of ["sOn@A", "sOff@B"]) ids[user] = randomUUID()
+    ids.root = await signUp(client)
+    ids.sOn = await serviceUser(client, "machine", {
+      kind: ORG_KIND_ID,
+      scope: key("A"),
+      member: key("sOn@A"),
+    })
+    ids.sOff = await serviceUser(client, "machine", {
+      kind: ORG_KIND_ID,
+      scope: key("B"),
+      member: key("sOff@B"),
+    })
+    ids.sG = await serviceUser(client, "system", "global")
+    for (const [user, org] of [
+      ["root", "A"],
+      ["sOn", "A"],
+      ["sOff", "B"],
+      ["sOff", "A"],
+      ["sG", "A"],
+    ] as const) {
+      const member = `${user}@${org}`
+      ids[member] ??= randomUUID()
+      await inMaintenance(client, () =>
+        insert(client, "org_member", {
+          id: key(member),
+          org_id: key(org),
+          user_id: key(user),
+        })
+      )
+      if (org === "A")
+        await insert(client, "org_role_assignments", {
+          org_id: key("A"),
+          ...assignmentRow(key(member), { archetype: ORG_ADMIN_ID }),
+        })
+    }
+    await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+    await client.query("SET CONSTRAINTS ALL DEFERRED")
+  }, 120_000)
+
+  afterAll(() => tx.close())
+
+  it(
+    "explain-equivalence: a service caller sees and explains only its fact level",
+    async () => {
+      // Без `scope.service` межа службового — рівно функція застосунку, і
+      // гілка викликача не відрізнялася б від межі без умови рівня.
+      const access = model!.contracts.access.find(
+        (a) => a.table.name === "organization"
+      )
+      expect(access?.scope?.service).toBe(true)
+      const A = key("A")
+      for (const [user, sees] of [
+        ["root", true],
+        ["sOn", true],
+        ["sOff", false],
+        ["sG", false],
+      ] as const) {
+        // Передумови: функція застосунку дає скоуп A, гейт аналізу пройдено
+        // — порожнеча нижче лише від межі рівня факту.
+        expect
+          .soft(
+            await as(
+              user,
+              "SELECT $1::uuid IN (SELECT public.org_ids()) AS v",
+              [A]
+            ),
+            `${user}: org_ids`
+          )
+          .toEqual([{ v: true }])
+        expect
+          .soft(
+            await as(
+              user,
+              "SELECT EXISTS (SELECT 1 FROM simetra.rights_mine() m WHERE m.action = 'administerRights' AND m.object = 'org_role_assignments' AND m.scope = $1) AS v",
+              [A]
+            ),
+            `${user}: administerRights`
+          )
+          .toEqual([{ v: true }])
+        expect
+          .soft((await seenBy(user, "organization", [A])).has(A), user)
+          .toBe(sees)
+        expect
+          .soft(
+            (await equivalence(
+              user,
+              "organization",
+              "organization",
+              [A],
+              [user]
+            )) > 0,
+            `${user}: explained`
+          )
+          .toBe(sees)
+      }
     },
     EQUIVALENCE_TIMEOUT
   )
