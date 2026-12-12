@@ -83,7 +83,7 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
   "command.retry-exhausted":
     "The change kept conflicting with concurrent work. Retry the call later.",
   "command.model-mismatch":
-    "The database does not match the application model. Ask the user to update the database.",
+    "The database and the application model are not compatible. Ask the user to apply the metadata or to redeploy the application.",
   "command.read-role-missing":
     "The database role for reading is missing. Ask the user to set up the database roles.",
   "command.privileged-login":
