@@ -7,9 +7,10 @@ import {
   type CompiledModel,
   type PromotionRecord,
 } from "simetra/compiler"
-import { PLATFORM_VERSION } from "simetra/model"
+import { PLATFORM_ROLES, PLATFORM_VERSION } from "simetra/model"
 import {
   APPLY_STATE_FORMAT,
+  ApplyDbError,
   buildPlan,
   compareWithDesired,
   desiredForApply,
@@ -25,6 +26,7 @@ import {
   type CatalogFingerprint,
   type DriftReport,
   type FingerprintSection,
+  type PlanOutcome,
 } from "simetra/schema"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
 import {
@@ -545,6 +547,139 @@ describe("readAppliedPromotions", () => {
     )
     expect(outcome.run).toMatchObject({ status: "committed" })
     expect(outcome.rows).toEqual([{ hash: null }])
+    expect(outcome.again).toMatchObject({ status: "unchanged" })
+  })
+})
+
+/** План моделі на цілі тими самими портами, що й `apply`. */
+const planOn = (url: string, model: CompiledModel): Promise<PlanOutcome> =>
+  buildPlan(
+    engine,
+    {
+      reader: createApplyDatabase({ readOnly: true }),
+      scratch: createApplyDatabase({ readOnly: false }),
+    },
+    model,
+    { target: { url } },
+    []
+  )
+
+/** `plan` і `apply` моделі; відмова плану — помилка тесту з діагностиками. */
+async function applyModel(url: string, model: CompiledModel) {
+  const plan = await planOn(url, model)
+  if (plan.status !== "planned")
+    throw new Error(
+      `expected planned, got ${plan.status}: ${plan.diagnostics.map((d) => d.message).join("; ")}`
+    )
+  const { artifact } = plan
+  const run = await executePlan(
+    createApplyDatabase({ readOnly: false }),
+    { url },
+    artifact,
+    {
+      mode: "apply",
+      planHash: artifact.planHash,
+      allow: artifact.requiredPermissions,
+      snapshot: canonicalSnapshot(model),
+      runtimeCatalog: buildRuntimeCatalog(model),
+    }
+  )
+  return { artifact, run }
+}
+
+/** Запит під роллю команд: рядки чи SQLSTATE відмови. */
+const asCommand = (
+  url: string,
+  sql: string
+): Promise<
+  { rows: Record<string, unknown>[] } | { code: string | undefined }
+> =>
+  createApplyDatabase({ readOnly: true }).transaction(
+    { url },
+    "rollback",
+    async (tx) => {
+      await tx.query(`SET LOCAL ROLE ${PLATFORM_ROLES.command}`)
+      try {
+        return { rows: await tx.query(sql) }
+      } catch (error) {
+        if (!(error instanceof ApplyDbError)) throw error
+        return { code: error.sqlstate }
+      }
+    }
+  )
+
+const READ_HASH = "SELECT simetra.applied_snapshot_hash() AS hash"
+const READ_CATALOG = "SELECT simetra.applied_runtime_catalog() AS applied"
+
+/** Каталог рантайму, як його повертає `jsonb`: без властивостей `undefined`. */
+const asJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value))
+
+describe("the applied runtime catalog", () => {
+  // База, застосована рендером до каталогу рантайму: marker без колонки, без
+  // функції каталогу, хеш знімка виконує роль команд. Повторний `apply`
+  // дописує колонку до функції, що її читає (Р-Б1-9: інакше `CREATE
+  // FUNCTION` упав би на перевірці тіла), пише каталог і відкликає хеш
+  // (І-2) — лише планом, без ручного кроку
+  it("records the catalog and revokes the snapshot hash when re-applied over the older render", async () => {
+    const model = await partyModel()
+    const outcome = await inAppliedTarget(async (url) => {
+      await applyModel(url, model)
+      await write(
+        url,
+        [
+          "DROP FUNCTION simetra.applied_runtime_catalog()",
+          "ALTER TABLE simetra.marker DROP COLUMN runtime_catalog",
+          `GRANT EXECUTE ON FUNCTION simetra.applied_snapshot_hash() TO ${PLATFORM_ROLES.command}`,
+        ].join(";\n")
+      )
+      const older = {
+        state: await read(url),
+        hash: await asCommand(url, READ_HASH),
+      }
+      const { artifact, run } = await applyModel(url, model)
+      return {
+        older,
+        artifact,
+        run,
+        state: await read(url),
+        hash: await asCommand(url, READ_HASH),
+        catalog: await asCommand(url, READ_CATALOG),
+        again: await planOn(url, model),
+      }
+    })
+    // Р-Б1-7: marker без колонки — застосований стан без каталогу
+    expect(outcome.older.state).toMatchObject({
+      status: "applied",
+      marker: { runtimeCatalog: null },
+    })
+    expect(outcome.older.hash).toMatchObject({
+      rows: [{ hash: expect.any(String) }],
+    })
+
+    const sql = outcome.artifact.steps.map((s) => s.sql)
+    const column = sql.findIndex((s) =>
+      /^ALTER TABLE "?simetra"?\."?marker"? ADD COLUMN "?runtime_catalog"? jsonb$/.test(
+        s
+      )
+    )
+    const fn = sql.findIndex((s) =>
+      /CREATE (OR REPLACE )?FUNCTION "?simetra"?\."?applied_runtime_catalog"?\(\)/.test(
+        s
+      )
+    )
+    expect(column).toBeGreaterThan(-1)
+    expect(fn).toBeGreaterThan(column)
+    expect(outcome.run).toMatchObject({ status: "committed" })
+
+    const expected = asJson(buildRuntimeCatalog(model))
+    expect(outcome.state).toMatchObject({
+      status: "applied",
+      marker: { runtimeCatalog: expected },
+    })
+    expect(outcome.hash).toEqual({ code: "42501" })
+    expect(outcome.catalog).toEqual({
+      rows: [{ applied: { catalog: expected } }],
+    })
     expect(outcome.again).toMatchObject({ status: "unchanged" })
   })
 })
