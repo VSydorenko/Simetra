@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { ZERO_UUID, type CommandContext } from "simetra/model"
+import { PLATFORM_ROLES, ZERO_UUID, type CommandContext } from "simetra/model"
 import {
+  BULLETIN_TABLE,
   GLOBAL_ADMIN_ID,
   INVITATIONS,
   ORG_KIND_ID,
@@ -23,6 +24,7 @@ import {
   claimsFor,
   commandSteps,
   queryAs,
+  testRoleFor,
   type CommandStep,
 } from "./connection"
 import {
@@ -147,6 +149,14 @@ describe("the scope pin in the analysis of rights", () => {
         id: key(`t${org}`),
         org_id: key(org),
         date: new Date(),
+      })
+      // `Bulletin` відкритий кожному автентифікованому: видимість викликача
+      // його рядок не відсіює, тож B стереже лише гейт.
+      ids[`b${org}`] = randomUUID()
+      await insert(client, BULLETIN_TABLE, {
+        id: key(`b${org}`),
+        org_id: key(org),
+        text: "note",
       })
       // Рядки журналів скоупу: власник засіву пише їх прямо, як подію
       // скасування запрошення й зміну призначення.
@@ -290,6 +300,22 @@ describe("the scope pin in the analysis of rights", () => {
       pinned: false,
     },
     {
+      name: "rights_explain: public bulletin of B for other",
+      caller: "u",
+      sql: `SELECT * FROM simetra.rights_explain('${BULLETIN_TABLE}', $1, $2)`,
+      params: () => [key("bB"), key("other")],
+      withoutPin: true,
+      pinned: false,
+    },
+    {
+      name: "rights_explain: public bulletin of B for self",
+      caller: "u",
+      sql: `SELECT * FROM simetra.rights_explain('${BULLETIN_TABLE}', $1, $2)`,
+      params: () => [key("bB"), key("u")],
+      withoutPin: true,
+      pinned: false,
+    },
+    {
       name: "rights_explain: task of A for other",
       caller: "u",
       sql: "SELECT * FROM simetra.rights_explain('task', $1, $2)",
@@ -357,23 +383,34 @@ describe("the scope pin in the analysis of rights", () => {
     await run(globalRows())
   })
 
-  it("the _of variants stay without EXECUTE for the session roles under a pin", async () => {
-    // Будівельні блоки аналізу кличуть лише функції від власника: прямий
-    // виклик відмовляє з тим самим кодом з claim і без нього.
-    const sql = "SELECT * FROM simetra.rights_detail_of($1)"
-    const actual: [Branch, string, number | string][] = []
-    for (const branch of ["user", "command"] as const)
-      for (const pin of [undefined, "A"] as const)
-        actual.push([
-          branch,
-          pin ?? "none",
-          await count(branch, "u", pin, sql, [key("other")]),
-        ])
-    expect(actual).toEqual([
-      ["user", "none", "42501"],
-      ["user", "A", "42501"],
-      ["command", "none", "42501"],
-      ["command", "A", "42501"],
-    ])
+  it("the _of variants stay without EXECUTE for the session roles", async () => {
+    // Останній рядок таблиці «Виклики `_of`»: варіанти — будівельні блоки
+    // функцій аналізу від власника, тож закріпленого викликача вони не
+    // минають. Право від claims не залежить — перевірка каталогу.
+    const variants = [
+      "rights_detail_of",
+      "rights_scopes_of",
+      "rights_members_of",
+      "rights_dimension_values_of",
+      "rights_scope_set_of",
+      "rights_visible_users_of",
+      "rights_container_held_of",
+    ]
+    const roles = [testRoleFor("user")!, PLATFORM_ROLES.command]
+    const { rows } = await tx.client().query<{
+      name: string
+      executable: boolean
+    }>(
+      `SELECT p.proname AS name, bool_or(has_function_privilege(r.role, p.oid, 'EXECUTE')) AS executable
+         FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+        CROSS JOIN unnest($2::text[]) AS r(role)
+        WHERE n.nspname = 'simetra' AND p.proname = ANY ($1::text[])
+        GROUP BY p.proname ORDER BY 1`,
+      [variants, roles]
+    )
+    expect(rows).toEqual(
+      [...variants].sort().map((name) => ({ name, executable: false }))
+    )
   })
 })
