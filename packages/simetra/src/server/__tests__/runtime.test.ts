@@ -342,7 +342,8 @@ describe("createCommandRuntime", () => {
   it.each<[string, Answer]>([
     ["no row", { rows: [] }],
     ["a value that is not text", { rows: [{ applied: 1 }] }],
-    ["JSON without the catalog wrapper", { rows: [{ applied: "[]" }] }],
+    ["a JSON array", { rows: [{ applied: "[]" }] }],
+    ["an object without the catalog key", { rows: [{ applied: "{}" }] }],
   ])(
     "refuses an applied catalog answer with %s as command.internal and logs it",
     async (_, answer) => {
