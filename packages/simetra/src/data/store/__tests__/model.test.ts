@@ -6897,18 +6897,21 @@ describe("core model regressions", () => {
   // черзі позаду A змінює поле сортування й отримує відповідь `run` над
   // схованим рядком, а підтверджується після його повернення: ядро бази не
   // має (`prior` B невідомий), модель теж — суд настає з `dismiss` відмови A.
+  // K4 — останній у порядку вигляду 5 і лишається останнім, а перечитування
+  // відповідають станом на мить запиту: `needsRefresh` не ставить системне
+  // перечитування, тож база від A (перший викликаний) дала б червоний.
   it("takes the sort baseline from the call whose confirmation opens the queue run, not the first call", async () => {
     const steps: Step[] = [
-      { t: "mark", k: 0, mark: false, base: 0 },
-      { t: "write", k: 0, lazy: false, base: 0, based: false, same: false },
+      { t: "mark", k: 3, mark: false, base: 0 },
+      { t: "write", k: 3, lazy: false, base: 0, based: false, same: false },
       { t: "run", pick: 0, how: "unavailable", at: 0 },
-      { t: "hide", org: false, k: 0 },
-      { t: "answer", pick: 4, how: "ok", at: 0 },
+      { t: "hide", org: false, k: 3 },
+      { t: "answer", pick: 3, how: "ok", at: 0 },
       { t: "run", pick: 0, how: "ok", at: 0 },
-      { t: "answer", pick: 0, how: "ok", at: 0 },
-      { t: "answer", pick: 0, how: "ok", at: 0 },
-      { t: "answer", pick: 0, how: "ok", at: 0 },
-      { t: "act", k: 0, act: "dismiss" },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "answer", pick: 0, how: "stale", at: 0 },
+      { t: "act", k: 3, act: "dismiss" },
     ]
     await modelRun(
       runModel(
