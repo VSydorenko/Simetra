@@ -1,14 +1,13 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
-import {
-  RIGHTS_READERS,
-  classificationProblems,
-  type Judgement,
-  type ObservedRelation,
-  type ReaderRow,
-  observeReaders,
-  type ReaderObservation,
-} from "../rights/readers"
+import { RIGHTS_READERS } from "../rights/reader-table"
+import type {
+  Judgement,
+  ObservedRelation,
+  ReaderObservation,
+  ReaderRow,
+} from "../rights/reader-types"
+import { classificationProblems, observeReaders } from "../rights/readers"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
 import { generatedUnit } from "../sql/units"
