@@ -24,7 +24,7 @@ import {
 import {
   applyStateOf,
   checkOwnerMembership,
-  checkPlatformRoles,
+  checkRoles,
   compareWithDesired,
   desiredForApply,
   engineScope,
@@ -612,7 +612,7 @@ export const diffTool = defineTool({
           return { refusal: [membership.refusal] }
         // Платформні ролі — до тіні, як у плані: тінь без ролі впала б
         // сирою помилкою гранту (спека designer §3.2)
-        const roles = await checkPlatformRoles(
+        const roles = await checkRoles(
           reader,
           db.target,
           db.shadowBase,

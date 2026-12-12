@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compile, loadSqlParser } from "simetra/compiler"
+import { compile, loadSqlParser, localize } from "simetra/compiler"
 import { PLATFORM_LOGIN_ROLES, PLATFORM_ROLES } from "simetra/model"
 import {
   desiredForApply,
@@ -7,7 +7,8 @@ import {
   ensurePlatformRoles,
   platformRoleRefusals,
   platformRoleSet,
-  requiredPlatformRoles,
+  checkRoles,
+  requiredRoles,
   type ApplyDatabase,
   type PlatformRoleRow,
 } from "simetra/schema"
@@ -791,7 +792,7 @@ describe("platformRoleSet", () => {
   })
 })
 
-describe("requiredPlatformRoles", () => {
+describe("requiredRoles", () => {
   it("finds the command role in the apply state of a project without users", async () => {
     const parse = await loadSqlParser()
     // Без «Користувачів» гранти схеми `simetra` вставляє стан застосування
@@ -804,18 +805,177 @@ describe("requiredPlatformRoles", () => {
     expect(plain.diagnostics).toEqual([])
     const withoutUsers = await desiredForApply(plain.model!)
     // Група споживача сигналів — з грантів outbox, що є в кожному проєкті
-    expect(requiredPlatformRoles(withoutUsers.sql, parse)).toEqual([
-      PLATFORM_ROLES.command,
-      PLATFORM_ROLES.signalConsumer,
-    ])
+    expect(requiredRoles(withoutUsers.sql, parse)).toEqual({
+      platform: [PLATFORM_ROLES.command, PLATFORM_ROLES.signalConsumer],
+      // Ролі запиту API провайдера за замовчуванням (supabase)
+      other: ["anon", "authenticated", "service_role"],
+    })
     // З «Користувачами» ті самі гранти дає платформний шар
     const users = await compileRights(rightsFiles())
     expect(users.diagnostics.filter((d) => d.severity === "error")).toEqual([])
     const withUsers = await desiredForApply(users.model!)
-    expect(requiredPlatformRoles(withUsers.sql, parse)).toEqual([
-      PLATFORM_ROLES.command,
-      PLATFORM_ROLES.signalConsumer,
-    ])
+    expect(requiredRoles(withUsers.sql, parse)).toEqual({
+      platform: [PLATFORM_ROLES.command, PLATFORM_ROLES.signalConsumer],
+      // Ролі запиту API провайдера за замовчуванням (supabase)
+      other: ["anon", "authenticated", "service_role"],
+    })
+  })
+
+  it("lists every named role and none of the nameless ones", async () => {
+    const parse = await loadSqlParser()
+    const sql = [
+      "GRANT SELECT ON TABLE public.t TO app_writer, PUBLIC, CURRENT_USER, CURRENT_ROLE, SESSION_USER;",
+      `GRANT USAGE ON SCHEMA public TO ${PLATFORM_ROLES.command}, "Zeta Writer";`,
+      "REVOKE ALL ON TABLE public.t FROM app_writer;",
+    ].join("\n")
+    expect(requiredRoles(sql, parse)).toEqual({
+      platform: [PLATFORM_ROLES.command],
+      other: ["Zeta Writer", "app_writer"],
+    })
+  })
+})
+
+describe("checkRoles", () => {
+  const SQL = [
+    "GRANT SELECT ON TABLE public.t TO app_writer, simetra_user, zeta_writer;",
+    `GRANT USAGE ON SCHEMA public TO ${PLATFORM_ROLES.command};`,
+  ].join("\n")
+
+  /** Фейк сервера: роль є в `pg_roles`, якщо її ім'я в `present` цього URL. */
+  const cluster = (present: Record<string, string[]>) => {
+    const seen: string[] = []
+    const dbs: ApplyDatabase = {
+      statement: () => Promise.reject(new Error("no statement expected")),
+      transaction: (db, _end, fn) =>
+        fn({
+          query: async <R extends Record<string, unknown>>(
+            sql: string,
+            params?: unknown[]
+          ) => {
+            seen.push(db.url)
+            const names = (params?.[0] ?? []) as string[]
+            const has = present[db.url] ?? []
+            if (sql.includes("pg_auth_members"))
+              return names
+                .filter((n) => has.includes(n))
+                .map((name) => ({
+                  name,
+                  attributes: {},
+                  memberOf: [],
+                  members: [],
+                  requestPath: [],
+                })) as unknown as R[]
+            return names
+              .filter((n) => has.includes(n))
+              .map((name) => ({ name })) as unknown as R[]
+          },
+          extract: () => Promise.reject(new Error("no extract expected")),
+        }),
+    }
+    return { dbs, seen }
+  }
+
+  const check = async (present: Record<string, string[]>, shadow: boolean) => {
+    const parse = await loadSqlParser()
+    const { dbs } = cluster(present)
+    return checkRoles(
+      dbs,
+      { url: "postgres://target" },
+      shadow ? { url: "postgres://shadow" } : undefined,
+      SQL,
+      parse,
+      "postgres"
+    )
+  }
+
+  const OK = [PLATFORM_ROLES.command]
+
+  it("passes when every named role exists on the target and on shadowBase", async () => {
+    const all = [...OK, "app_writer", "simetra_user", "zeta_writer"]
+    expect(
+      await check({ "postgres://target": all, "postgres://shadow": all }, true)
+    ).toEqual({})
+  })
+
+  it("refuses per server with one sorted list; the hint follows the origin of each role", async () => {
+    const outcome = await check(
+      {
+        "postgres://target": [...OK, "app_writer"],
+        "postgres://shadow": [
+          ...OK,
+          "app_writer",
+          "simetra_user",
+          "zeta_writer",
+        ],
+      },
+      true
+    )
+    expect(outcome.refusal).toHaveLength(1)
+    const [d] = outcome.refusal!
+    expect(d).toMatchObject({
+      code: "plan.role-missing",
+      severity: "error",
+      params: {
+        roles: "simetra_user, zeta_writer",
+        server: "target",
+        providerRoles: "simetra_user",
+        operatorRoles: "zeta_writer",
+      },
+    })
+    expect(d?.message).toContain("simetra_user, zeta_writer")
+    const hint = localize({ code: d!.code, params: d!.params }, "en").hint
+    // Роль запиту API провайдера — `roles`, інша — оператор
+    expect(hint).toContain("`simetra roles`")
+    expect(hint).toContain("create simetra_user,")
+    expect(hint).toContain("for zeta_writer; see docs/external-writer.md")
+  })
+
+  it("hint, operator branch alone: no `roles` advice", async () => {
+    // Лише роль оператора: поради про `roles` немає
+    const outcome = await check(
+      {
+        "postgres://target": [...OK, "simetra_user", "zeta_writer"],
+      },
+      false
+    )
+    const [d] = outcome.refusal!
+    const hint = localize({ code: d!.code, params: d!.params }, "en").hint
+    expect(d?.params).toMatchObject({
+      roles: "app_writer",
+      providerRoles: "",
+      operatorRoles: "app_writer",
+    })
+    expect(hint).toContain("The operator creates the login and CONNECT")
+    expect(hint).not.toContain("simetra roles")
+  })
+
+  it("hint, provider branch alone: no operator advice", async () => {
+    const outcome = await check(
+      { "postgres://target": [...OK, "app_writer", "zeta_writer"] },
+      false
+    )
+    const [d] = outcome.refusal!
+    const hint = localize({ code: d!.code, params: d!.params }, "en").hint
+    expect(hint).toContain("`simetra roles`")
+    expect(hint).not.toContain("external-writer")
+  })
+
+  it("refuses a role missing only on shadowBase, naming the shadow server", async () => {
+    const all = [...OK, "app_writer", "simetra_user", "zeta_writer"]
+    const outcome = await check(
+      { "postgres://target": all, "postgres://shadow": [...OK, "app_writer"] },
+      true
+    )
+    expect(outcome.refusal).toHaveLength(1)
+    expect(outcome.refusal?.[0]?.params).toMatchObject({
+      roles: "simetra_user, zeta_writer",
+      server: "shadow",
+    })
+  })
+
+  it("checks only the target without shadowBase", async () => {
+    const outcome = await check({ "postgres://target": OK }, false)
+    expect(outcome.refusal?.map((d) => d.params.server)).toEqual(["target"])
   })
 })
 

@@ -94,7 +94,7 @@
     `LOGIN_ROLE_REQUEST_PURPOSES`; рядок `signals` — лише
     `simetra_signal_consumer` — додає блок ПГ-4, до нього мапа має лише
     `runtime`. Гейт ролей (`platformRoleRefusals`,
-    `checkPlatformRoles`) звіряє кожну роль входу за її рядком, а не за
+    `checkRoles`) звіряє кожну роль входу за її рядком, а не за
     спільною множиною; `PlatformRoleSet.login` стає переліком. Без цього
     `simetra_signals` з членством у `simetra_command` пройшов би гейт, і
     витік DSN споживача дав би роль команд;

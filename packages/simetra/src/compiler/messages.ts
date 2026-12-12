@@ -5480,6 +5480,40 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Нічого не сплановано й не створено. Платформні ролі живуть у кластері, а не в базі, тож план і застосування їх не створюють: один раз запустіть `simetra roles` від ролі з CREATEROLE і повторіть команду.",
     },
   },
+  "plan.role-missing": {
+    en: (p) =>
+      `The role(s) ${p.roles} that the desired SQL names do not exist on the ${p.server} server`,
+    uk: (p) =>
+      `Ролей ${p.roles}, які названо в бажаному SQL, немає на сервері ${p.server === "shadow" ? "тіні" : "цілі"}`,
+    // Походження ролі читається з даних T0 (`providerRoles` — ролі запиту API
+    // провайдера проєкту), а не з імені: їх створює `roles`, решту — оператор
+    hint: {
+      en: (p) =>
+        [
+          "Nothing was planned or created. Roles live in the cluster, not in the database, so plan and apply do not create them.",
+          p.providerRoles === ""
+            ? undefined
+            : `Run \`simetra roles\` once with a role that has CREATEROLE to create ${p.providerRoles}, and run the command again.`,
+          p.operatorRoles === ""
+            ? undefined
+            : `The operator creates the login and CONNECT for ${p.operatorRoles}; see docs/external-writer.md of the app.`,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" "),
+      uk: (p) =>
+        [
+          "Нічого не сплановано й не створено. Ролі живуть у кластері, а не в базі, тож план і застосування їх не створюють.",
+          p.providerRoles === ""
+            ? undefined
+            : `Один раз запустіть \`simetra roles\` від ролі з CREATEROLE, щоб створити ${p.providerRoles}, і повторіть команду.`,
+          p.operatorRoles === ""
+            ? undefined
+            : `Логін і CONNECT для ${p.operatorRoles} створює оператор; див. docs/external-writer.md застосунку.`,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" "),
+    },
+  },
   "plan.platform-role-shape": {
     en: (p) =>
       `The platform role ${p.role} on the ${p.server} server has an unsafe shape (${p.violation}): a grant role must be NOLOGIN NOINHERIT with no other attribute and belong to no role; a login role must have LOGIN and no other attribute and belong only to its parents, each with INHERIT FALSE, SET TRUE and no ADMIN; members of either may only administer it, and no API request role may be a member of either`,
