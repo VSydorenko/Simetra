@@ -1,7 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import { withDatabaseName } from "@supabase/pg-delta"
 import pg from "pg"
-import { canonicalSnapshot, type CompiledModel } from "simetra/compiler"
+import {
+  buildRuntimeCatalog,
+  canonicalSnapshot,
+  type CompiledModel,
+} from "simetra/compiler"
 import {
   CommandFailure,
   LOGIN_ROLE_REQUEST_PURPOSES,
@@ -271,6 +275,7 @@ export async function applyOn(url: string, model: CompiledModel) {
       planHash: artifact.planHash,
       allow: artifact.requiredPermissions,
       snapshot: canonicalSnapshot(model),
+      runtimeCatalog: buildRuntimeCatalog(model),
     }
   )
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { PLATFORM_ROLES } from "simetra/model"
 import {
   applyChanges,
+  buildRuntimeCatalog,
   canonicalSnapshot,
   compile,
   fixFiles,
@@ -111,6 +112,7 @@ async function applyModel(url: string, model: CompiledModel): Promise<void> {
     planHash: artifact.planHash,
     allow: artifact.requiredPermissions,
     snapshot: canonicalSnapshot(model),
+    runtimeCatalog: buildRuntimeCatalog(model),
   })
   expect({
     status: applied.status,

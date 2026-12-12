@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
+  buildRuntimeCatalog,
   canonicalSnapshot,
   compile,
   FUNCTION_CLASSES,
@@ -620,6 +621,7 @@ function applyPlanned(
       planHash: artifact.planHash,
       allow: artifact.requiredPermissions,
       snapshot: canonicalSnapshot(model),
+      runtimeCatalog: buildRuntimeCatalog(model),
     }
   )
 }

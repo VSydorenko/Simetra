@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { STUB_RUNTIME_CATALOG } from "../../../compiler/__tests__/helpers"
 import {
   ApplyConnectionLost,
   ApplyDbError,
@@ -214,6 +215,7 @@ const options: ExecuteOptions = {
   planHash: "p".repeat(64),
   allow: [],
   snapshot: { tables: [] },
+  runtimeCatalog: STUB_RUNTIME_CATALOG,
   sleep: async () => {},
 }
 

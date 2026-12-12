@@ -13,7 +13,10 @@ import {
 import { describe, expect, it } from "vitest"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
 import { readOnlyTransactionPool } from "../read-only"
-import { testPoolerUrl } from "../../../../simetra/test/support"
+import {
+  STUB_RUNTIME_CATALOG,
+  testPoolerUrl,
+} from "../../../../simetra/test/support"
 import { query } from "../../__tests__/support/db"
 import {
   desired,
@@ -124,6 +127,7 @@ describe("transaction-mode pooler", () => {
           planHash: "c".repeat(64),
           allow: [],
           snapshot: { tables: [] },
+          runtimeCatalog: STUB_RUNTIME_CATALOG,
           sleep: async () => {},
         }
       )

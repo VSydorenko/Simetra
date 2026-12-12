@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { canonicalSnapshot, platformTriggers } from "simetra/compiler"
+import {
+  buildRuntimeCatalog,
+  canonicalSnapshot,
+  platformTriggers,
+  type CompiledModel,
+} from "simetra/compiler"
 import { executePlan, type PlanArtifact } from "simetra/schema"
 import { attribute, catalog, uuid } from "../../../../simetra/test/support"
 import { asSuperuser, query } from "../../__tests__/support/db"
@@ -102,7 +107,7 @@ const backfillOf = (artifact: PlanArtifact) => {
 const apply = (
   url: string,
   artifact: PlanArtifact,
-  model: Parameters<typeof canonicalSnapshot>[0],
+  model: CompiledModel,
   allow: readonly string[] = artifact.requiredPermissions
 ) =>
   executePlan(writer, { url }, artifact, {
@@ -110,6 +115,7 @@ const apply = (
     planHash: artifact.planHash,
     allow,
     snapshot: canonicalSnapshot(model),
+    runtimeCatalog: buildRuntimeCatalog(model),
   })
 
 const ledgerRows = async (url: string) =>

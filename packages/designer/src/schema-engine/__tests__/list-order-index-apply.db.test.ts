@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { executePlan, readFingerprint, type EngineScope } from "simetra/schema"
-import { canonicalSnapshot } from "simetra/compiler"
+import { buildRuntimeCatalog, canonicalSnapshot } from "simetra/compiler"
 import { createApplyDatabase } from ".."
 import { asSuperuser, query } from "../../__tests__/support/db"
 import { testProvider } from "../../../../simetra/test/support"
@@ -212,6 +212,7 @@ describe.concurrent("description NOT NULL on an existing database", () => {
         planHash: artifact.planHash,
         allow: artifact.requiredPermissions,
         snapshot: canonicalSnapshot(model),
+        runtimeCatalog: buildRuntimeCatalog(model),
       })
 
       expect(outcome.diagnostics).toEqual([])

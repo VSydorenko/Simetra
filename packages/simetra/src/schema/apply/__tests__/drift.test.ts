@@ -70,6 +70,7 @@ function applied(over: Partial<MarkerRecord> = {}): ApplyState {
       fingerprint: fingerprint(),
       platformVersion: PLATFORM_VERSION,
       planHash: "9".repeat(64),
+      runtimeCatalog: null,
       ...over,
     },
   }

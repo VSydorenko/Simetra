@@ -1,6 +1,7 @@
 import { withDatabaseName } from "@supabase/pg-delta"
 import pg from "pg"
 import {
+  buildRuntimeCatalog,
   canonicalSnapshot,
   compile,
   IDENTITY_TRIGGERS,
@@ -139,6 +140,7 @@ describe("plan and apply on the postgres profile", () => {
       planHash: artifact.planHash,
       allow: artifact.requiredPermissions,
       snapshot: canonicalSnapshot(model),
+      runtimeCatalog: buildRuntimeCatalog(model),
     })
     expect(applied.status).toBe("committed")
 
@@ -412,6 +414,7 @@ describe("identity trigger lock on the postgres profile", () => {
       planHash: artifact.planHash,
       allow: artifact.requiredPermissions,
       snapshot: canonicalSnapshot(model),
+      runtimeCatalog: buildRuntimeCatalog(model),
     })
     expect(outcome.status).toBe("committed")
   }

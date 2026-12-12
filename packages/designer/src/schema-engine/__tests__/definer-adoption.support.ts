@@ -8,6 +8,7 @@ import {
   type DatabaseProvider,
 } from "simetra/model"
 import {
+  buildRuntimeCatalog,
   canonicalSnapshot,
   compile,
   type CompiledModel,
@@ -272,6 +273,7 @@ async function apply(
     planHash: artifact.planHash,
     allow: artifact.requiredPermissions,
     snapshot: canonicalSnapshot(model),
+    runtimeCatalog: buildRuntimeCatalog(model),
   })
   expect({
     status: applied.status,

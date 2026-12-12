@@ -171,6 +171,7 @@ async function applied(model: CompiledModel, artifact: PlanArtifact) {
     planHash: artifact.planHash,
     allow: artifact.requiredPermissions,
     snapshot: canonicalSnapshot(model),
+    runtimeCatalog: buildRuntimeCatalog(model),
   })
   expect(result.status).toBe("committed")
 }

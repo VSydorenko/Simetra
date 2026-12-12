@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  buildRuntimeCatalog,
   canonicalSnapshot,
   compile,
   promotionRecordHash,
@@ -27,6 +28,7 @@ import {
 } from "simetra/schema"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
 import {
+  STUB_RUNTIME_CATALOG,
   catalog,
   metaFiles,
   project,
@@ -101,6 +103,7 @@ const record: ApplyRecord = {
   fromHash: null,
   toHash: "t".repeat(64),
   snapshot: { tables: [{ schema: "app", name: "party" }] },
+  runtimeCatalog: STUB_RUNTIME_CATALOG,
   scope: { schemas: ["app", "simetra"], provider: testProvider() },
   catalog: {
     tables: [],
@@ -221,6 +224,7 @@ describe("readApplyState", () => {
         fingerprint: record.resultFingerprint,
         platformVersion: PLATFORM_VERSION,
         planHash: record.planHash,
+        runtimeCatalog: record.runtimeCatalog,
       },
       // Запис стану не створює епохи версій: її сіє блок `versions` плану
       rowVersionEpoch: false,
@@ -464,6 +468,7 @@ describe("readAppliedPromotions", () => {
           planHash: artifact.planHash,
           allow: artifact.requiredPermissions,
           snapshot: canonicalSnapshot(model),
+          runtimeCatalog: buildRuntimeCatalog(model),
         }
       )
       return { artifact, run, hashes: await promotions(url) }
@@ -508,6 +513,7 @@ describe("readAppliedPromotions", () => {
           planHash: artifact.planHash,
           allow: artifact.requiredPermissions,
           snapshot: canonicalSnapshot(model),
+          runtimeCatalog: buildRuntimeCatalog(model),
         }
       )
       const rows = await createApplyDatabase({ readOnly: true }).transaction(

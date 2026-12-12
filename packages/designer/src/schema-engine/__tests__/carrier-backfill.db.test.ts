@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import pg from "pg"
 import { describe, expect, it, vi } from "vitest"
-import { canonicalSnapshot } from "simetra/compiler"
+import { buildRuntimeCatalog, canonicalSnapshot } from "simetra/compiler"
 import { buildPlan, executePlan, rehearsalReport } from "simetra/schema"
 import {
   ATTACHMENTS_TABLE,
@@ -286,6 +286,7 @@ describe.concurrent("carrier copy steps on live rows", () => {
           planHash: artifact.planHash,
           allow,
           snapshot: canonicalSnapshot(after),
+          runtimeCatalog: buildRuntimeCatalog(after),
         })
       // Без дозволу на перезапис — відмова до будь-якого запису
       const refused = await apply(
@@ -425,6 +426,7 @@ describe.concurrent("carrier copy steps on live rows", () => {
         planHash: artifact.planHash,
         allow: artifact.requiredPermissions,
         snapshot: canonicalSnapshot(after),
+        runtimeCatalog: buildRuntimeCatalog(after),
       })
       expect(outcome.diagnostics).toEqual([])
       expect(outcome.status).toBe("committed")
@@ -476,6 +478,7 @@ describe.concurrent("carrier copy steps on live rows", () => {
         planHash: artifact.planHash,
         allow: artifact.requiredPermissions,
         snapshot: canonicalSnapshot(p.after),
+        runtimeCatalog: buildRuntimeCatalog(p.after),
       }
       const rehearsed = await executePlan(writer, { url }, artifact, {
         ...base,
