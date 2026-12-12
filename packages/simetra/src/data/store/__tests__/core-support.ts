@@ -15,6 +15,7 @@ import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
 import { collectReads, type ReadCollector } from "./oracles"
 import {
   createFakeSource,
+  type FakeObject,
   type FakeRead,
   type FakeSource,
 } from "../testing/fake-source"
@@ -107,12 +108,17 @@ export function setup(
     signals?: SignalTransport
     /** The version epoch of the fake server; own writes answer only with one. */
     epoch?: string
+    /** Objects whose module has `beforeWrite`: the fake judges the version (ADR-0096). */
+    beforeWrite?: readonly FakeObject[]
   } = {}
 ): CoreHarness {
   const fake = createFakeSource({
     objects: options.objects ?? OBJECTS,
     mode: options.mode,
     ...(options.epoch === undefined ? {} : { epoch: options.epoch }),
+    ...(options.beforeWrite === undefined
+      ? {}
+      : { beforeWrite: options.beforeWrite }),
   })
   const limits = { ...DEFAULT_CORE_LIMITS, ...options.limits }
   const adapter: SourceAdapter =
