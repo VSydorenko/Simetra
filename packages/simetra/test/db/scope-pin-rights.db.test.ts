@@ -368,7 +368,7 @@ describe("the scope pin in the facts of the actor", () => {
   // (Р-F1-8): межа `maxHolders` і останній глобальний `fullAccess` судять
   // так само, як без claim. Кейс — глобальний рівень: запис у B відкидає ще
   // межа тенанта.
-  it("the fullAccess holders of the actor narrow to the pin, the guards count other holders unpinned (И-F1-11)", async () => {
+  it("the fullAccess holders of the actor narrow to the pin, the global row stays (И-F1-11)", async () => {
     const holders = async (pin?: string) =>
       commandSteps(tx.client(), claims("g", pin), [
         takeSnapshot,
@@ -388,6 +388,9 @@ describe("the scope pin in the facts of the actor", () => {
       [global, ...scoped(["A", "B"])],
       [global, ...scoped(["A"])],
     ])
+  })
+
+  it("the maxHolders and last fullAccess guards judge under a pin as without it (И-F1-11)", async () => {
     const admin = (id: string) =>
       context("administerRights", "global_role_assignments", id)
     const capped = (pin: string | undefined, subjects: string[]) =>
