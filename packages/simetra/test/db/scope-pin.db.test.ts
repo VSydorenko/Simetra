@@ -20,6 +20,7 @@ import {
 } from "./connection"
 import { deployMembership } from "./membership.support"
 import {
+  ORG_KIND,
   TEAM_KIND,
   deployPinDomain,
   setOf,
@@ -144,6 +145,19 @@ describe("the scope pin reader", () => {
 
 // --- Межа тенанта: членство й дослівний вид (Р-F1-3, Р-F1-4) -----------------
 
+/** Id виду, якого проєкт не має: обгортка дає за ним порожню множину. */
+const UNKNOWN_KIND = "7c3e1d2a-4b5f-4e6d-8a7b-9c0d1e2f3a4b"
+
+/**
+ * Обгортка — поіменна функція платформи для SQL застосунку (Р-F1-10), а id
+ * виду — її аргумент: вид членства й невідомий id дають порожню множину
+ * (fail-closed) в кожній формі обгортки.
+ */
+const FOREIGN_KINDS = [
+  `${setOf(`SELECT simetra.rights_scope_set('${ORG_KIND}'::uuid)`)} AS org_set`,
+  `${setOf(`SELECT simetra.rights_scope_set('${UNKNOWN_KIND}'::uuid)`)} AS unknown_set`,
+]
+
 /**
  * Власні виходи джерел межі (И-F1-2) і межа як єдина умова RLS: рядки
  * коренів (лише з роллю). `project_set` — сама функція проєкту, з якою межу
@@ -155,7 +169,8 @@ function boundaryRead(rows: boolean): string {
     `  public.org_member_my_member($1)::text AS my_member_a,`,
     `  public.org_member_my_member($2)::text AS my_member_b,`,
     `  ${setOf(`SELECT simetra.rights_scope_set('${TEAM_KIND}'::uuid)`)} AS team_set,`,
-    `  ${setOf("SELECT public.team_ids()")} AS project_set`,
+    `  ${setOf("SELECT public.team_ids()")} AS project_set,`,
+    `  ${FOREIGN_KINDS.join(", ")}`,
     ...(rows
       ? [`, ${setOf("SELECT id FROM public.organization")} AS org_rows`]
       : []),
@@ -180,6 +195,8 @@ function expectedBoundary(
     team_set: within(teams),
     // Функцію проєкту закріплення не змінює: межа звужує лише обгорткою.
     project_set: teams,
+    org_set: [],
+    unknown_set: [],
     ...(rows ? { org_rows: within([seed.a, seed.b]) } : {}),
   }
 }
@@ -281,7 +298,7 @@ describe("the scope pin in the tenant boundary", () => {
             asOwner: true,
           },
           {
-            sql: `SELECT ${setOf(`SELECT simetra.rights_scope_set('${TEAM_KIND}'::uuid)`)} AS team_set, txid_current_if_assigned() IS NOT NULL AS xid`,
+            sql: `SELECT ${setOf(`SELECT simetra.rights_scope_set('${TEAM_KIND}'::uuid)`)} AS team_set, ${FOREIGN_KINDS.join(", ")}, txid_current_if_assigned() IS NOT NULL AS xid`,
           },
           {
             check: async (owner) =>
@@ -296,7 +313,10 @@ describe("the scope pin in the tenant boundary", () => {
       const taken = (set: string[]) => ({
         completed: [
           { rows: [], rowCount: 0 },
-          { rows: [{ team_set: set, xid: true }], rowCount: 1 },
+          {
+            rows: [{ team_set: set, org_set: [], unknown_set: [], xid: true }],
+            rowCount: 1,
+          },
           { taken: set },
         ],
       })
