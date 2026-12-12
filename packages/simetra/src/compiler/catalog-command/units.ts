@@ -3,6 +3,7 @@ import {
   RIGHTS_COLUMNS,
   authorColumns,
   deletionMarkColumn,
+  postedColumns,
   quoteIdent,
   type AttributeCase,
   type DatabaseProvider,
@@ -13,6 +14,8 @@ import {
   ZERO_UUID,
   isTextEncodedType,
   jsonbBuildObject,
+  provisionPrincipalMemberAction,
+  provisionPrincipalUsersAction,
   rowWithoutSearch,
   type ChangeSignal,
 } from "simetra/model"
@@ -36,6 +39,7 @@ import {
 } from "../rights/carrier-units"
 import { COMMAND_FUNCTIONS } from "../rights/command-units"
 import {
+  globalAdministerRights,
   hasRightsFunctions,
   scopeAdministerRights,
   uuidLiteral,
@@ -46,6 +50,15 @@ import {
   type InvitationPutKind,
 } from "../rights/invitation-put-units"
 import { invitationIssueFunctionName } from "../rights/invitation-names"
+import {
+  PRINCIPAL_PROVISION_FUNCTION,
+  principalProvisionFunctionName,
+} from "../rights/principal-names"
+import {
+  principalProvisionFunction,
+  type PrincipalProvisionGlobal,
+  type PrincipalProvisionKind,
+} from "../rights/principal-provision-units"
 import {
   INVITATION_ACCEPT_FUNCTION,
   invitationAcceptFunction,
@@ -85,17 +98,20 @@ const invalid = (detail: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.invalid.errcode}', MESSAGE = '${E.invalid.message}', DETAIL = ${detail};`
 const forbidden = (reason: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.forbidden.errcode}', MESSAGE = '${E.forbidden.message}', DETAIL = '${reason}';`
-const noRight = forbidden(E.forbidden.noRight)
-const contextRefused = `RAISE EXCEPTION USING ERRCODE = '${E.context.errcode}', MESSAGE = '${E.context.message}', DETAIL = '${E.context.detail}';`
+export const posted = `RAISE EXCEPTION USING ERRCODE = '${E.posted.errcode}', MESSAGE = '${E.posted.message}';`
+export const notPosted = `RAISE EXCEPTION USING ERRCODE = '${E.notPosted.errcode}', MESSAGE = '${E.notPosted.message}';`
+const deletionMarked = `RAISE EXCEPTION USING ERRCODE = '${E.deletionMarked.errcode}', MESSAGE = '${E.deletionMarked.message}';`
+export const noRight = forbidden(E.forbidden.noRight)
+export const contextRefused = `RAISE EXCEPTION USING ERRCODE = '${E.context.errcode}', MESSAGE = '${E.context.message}', DETAIL = '${E.context.detail}';`
 const conflict = (detail: string, hint?: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.conflict.errcode}', MESSAGE = '${E.conflict.message}', DETAIL = '${detail}'` +
   (hint === undefined ? "" : `, HINT = ${hint}`) +
   ";"
 
-const indent = (lines: readonly string[], depth = 1) =>
+export const indent = (lines: readonly string[], depth = 1) =>
   lines.map((line) => `${"  ".repeat(depth)}${line}`)
 
-const ifThen = (condition: string, then: readonly string[]) => [
+export const ifThen = (condition: string, then: readonly string[]) => [
   `IF ${condition} THEN`,
   ...indent(then),
   "END IF;",
@@ -103,6 +119,30 @@ const ifThen = (condition: string, then: readonly string[]) => [
 
 const textArray = (values: readonly string[]) =>
   `ARRAY[${values.map(sqlLiteral).join(", ")}]::text[]`
+
+/**
+ * Перевірка контексту фази (спека П4 §6.6): дія й корінь команди — ті, що
+ * чекає функція. Одне джерело для ядер і привілейованих функцій рухів
+ * (`label` — SQL-літерал мітки виду). Дій може бути кілька (читання для
+ * контролю йде в `post` і в `unpost`); без контексту дія — `NULL`, тож
+ * відмова.
+ */
+export const contextGuard = (
+  label: string,
+  actions: string | readonly string[],
+  root: string
+) => {
+  const current = `(SELECT ${relation(COMMAND_FUNCTIONS.action)}())`
+  const list = typeof actions === "string" ? [actions] : actions
+  const action =
+    list.length === 1
+      ? `${current} IS DISTINCT FROM ${sqlLiteral(list[0]!)}`
+      : `${current} IS NULL OR ${current} NOT IN (${list.map(sqlLiteral).join(", ")})`
+  return ifThen(
+    `${action} OR (SELECT ${relation(COMMAND_FUNCTIONS.root)}(${label})) IS DISTINCT FROM ${root}`,
+    [contextRefused]
+  )
+}
 
 /** Вхід генератора ядра довідника. */
 export interface CatalogCommandInput {
@@ -121,11 +161,16 @@ export interface CatalogCommandInput {
   >
   /**
    * Види скоупу: корінь і функція гранту творцю (спека П4 §6.13), запрошення
-   * (спека запрошень §4).
+   * (спека запрошень §4), провізія службових користувачів (спека М9 §5.2).
    */
   scopeKinds: readonly Pick<
     CompiledScopeKind,
-    "id" | "physicalName" | "root" | "rootCreator" | "invitations"
+    | "id"
+    | "physicalName"
+    | "root"
+    | "rootCreator"
+    | "invitations"
+    | "principals"
   >[]
   physical: PhysicalSnapshot
   attributeCase: AttributeCase
@@ -274,6 +319,38 @@ export function buildCatalogCommandUnits(
       ).map((grant) => put(grant))
     )
   }
+  // Провізія службового користувача (спека М9 §5.2): одна функція запису на
+  // проєкт; її кличуть ядра рівня скоупу на довідниках членства й ядро
+  // глобального рівня на «Користувачах».
+  const principals = principalKinds(input, byObject, rightsById)
+  const principalGlobal = principalGlobalOf(contracts, rightsById)
+  if (
+    contracts.users !== undefined &&
+    (principals.length > 0 || principalGlobal !== undefined)
+  ) {
+    const put = (sql: string, requires?: readonly CreationNode[]): SqlUnit => ({
+      ...generatedUnit(sql, PLATFORM_SCHEMA, parse),
+      module: input.module,
+      generator: "catalogCommand" as const,
+      ...(requires === undefined ? {} : { requires }),
+    })
+    const sql = principalProvisionFunction(
+      principals.map((p) => p.facts),
+      principalGlobal,
+      contracts.users,
+      contracts,
+      input.physical,
+      input.attributeCase
+    )
+    units.push(
+      put(sql, bodyRequires(sql, { ...input, units: input.units })),
+      ...executeGrants(
+        `${relation(PRINCIPAL_PROVISION_FUNCTION)}(uuid, uuid, text, text)`,
+        ["command"],
+        provider
+      ).map((grant) => put(grant))
+    )
+  }
   // Ядро кореня кличе перевірку членства й функцію гранту цього генератора.
   const known = [...input.units, ...units]
   // Ознаку `signal` каталогу рантайму й виклик сигналу вирішує одне
@@ -378,6 +455,7 @@ export function buildCatalogCommandUnits(
               ),
             },
           ]),
+      ...postingKernels(contract, parts),
       ...(createRoot === undefined || contract.actions.createRoot === undefined
         ? []
         : [
@@ -402,6 +480,26 @@ export function buildCatalogCommandUnits(
         fn: invitationIssueFunctionName(contract.table),
         args: "uuid, bytea",
         sql: invitationIssueFunction(contract, invitation, parts),
+      })
+    }
+    const principal = principals.find(
+      (p) => p.member.objectId === contract.objectId
+    )
+    if (principal !== undefined) {
+      functions.push({
+        fn: principalProvisionFunctionName(contract.table),
+        args: "uuid, uuid, text, text",
+        sql: principalProvisionMemberFunction(contract, principal.facts, parts),
+      })
+    }
+    if (
+      principalGlobal !== undefined &&
+      contract.objectId === contracts.users?.objectId
+    ) {
+      functions.push({
+        fn: principalProvisionFunctionName(contract.table),
+        args: "uuid, text, text",
+        sql: principalProvisionUsersFunction(contract, principalGlobal, parts),
       })
     }
     for (const { fn, args, sql } of functions) {
@@ -568,6 +666,99 @@ function invitationKinds(
       },
     ]
   })
+}
+
+/**
+ * Факти провізії рівня скоупу на кожен вид з `principals`
+ * (`CompiledScopeKind.principals`, спека М9 §5.2): довідник членства з
+ * командою й правами, «Призначення ролей» рівня. Без них ядра провізії немає,
+ * а дія є — тож відсутність тут — дефект компілятора, як у запрошень.
+ */
+function principalKinds(
+  input: Pick<
+    CatalogCommandInput,
+    "contracts" | "scopeKinds" | "attributeCase"
+  >,
+  byObject: ReadonlyMap<string, CatalogCommandContract>,
+  rightsById: ReadonlyMap<string, RightsContract>
+): { member: CatalogCommandContract; facts: PrincipalProvisionKind }[] {
+  const { contracts } = input
+  return input.scopeKinds.flatMap((kind) => {
+    if (kind.principals === undefined) return []
+    const { membership: memberId, assignments } = kind.principals
+    const member = byObject.get(memberId)
+    const membership = contracts.membership.find((m) => m.objectId === memberId)
+    const rights = rightsById.get(memberId)
+    const assignmentsLabel = rightsById.get(assignments)?.kindLabel
+    if (
+      member === undefined ||
+      membership === undefined ||
+      rights === undefined ||
+      assignmentsLabel === undefined
+    ) {
+      throw new Error(
+        `internal: scope kind ${kind.id} has principals without membership command or role assignments`
+      )
+    }
+    const deletion = findStandardColumn(
+      member.table,
+      deletionMarkColumn(),
+      input.attributeCase
+    )?.name
+    return [
+      {
+        member,
+        facts: {
+          kindId: kind.id,
+          kindLabel: member.kindLabel,
+          assignmentsLabel,
+          membership: {
+            table: member.table,
+            key: membership.keyColumn,
+            scope: membership.scopeColumn,
+            user: membership.userColumn,
+            ...(deletion === undefined ? {} : { deletion }),
+          },
+          member: {
+            rights,
+            main: member.table,
+            updateAction: member.actions.update,
+          },
+        },
+      },
+    ]
+  })
+}
+
+/**
+ * Провізія глобального рівня (спека М9 §5.2): «Користувачі» мають дію
+ * `provisionPrincipal` — те саме рішення (`principalTargets`), що дало її
+ * контракту прав, — і глобальні «Призначення ролей», чий `administerRights`
+ * судить ядро.
+ */
+function principalGlobalOf(
+  contracts: CatalogCommandInput["contracts"],
+  rightsById: ReadonlyMap<string, RightsContract>
+): PrincipalProvisionGlobal | undefined {
+  const users =
+    contracts.users === undefined
+      ? undefined
+      : rightsById.get(contracts.users.objectId)
+  if (
+    users === undefined ||
+    !users.actions.some((a) => a.action === provisionPrincipalUsersAction.name)
+  )
+    return undefined
+  const global = contracts.rightsCatalogs.find(
+    (c) => c.level.level === "global"
+  )
+  const assignmentsLabel =
+    global === undefined
+      ? undefined
+      : rightsById.get(global.assignments.objectId)?.kindLabel
+  if (assignmentsLabel === undefined)
+    throw new Error("internal: Users provision without global role assignments")
+  return { usersLabel: users.kindLabel, assignmentsLabel }
 }
 
 /**
@@ -906,12 +1097,14 @@ interface CoreParts {
    * Рядок «до» під замком (спека П4 §6.6: після контексту) і версія. Сила замка —
    * за дією функції (спека П4 §6.6): зміна — `NO KEY UPDATE`, видалення — `UPDATE`.
    * `byFields` — `save`: заданий `p_expected_values` заміняє перевірку версії
-   * перевіркою полів.
+   * перевіркою полів. `versionOptional` — `lock`: без `p_expected_version`
+   * версію не звіряють (спека документа §5.3, операція виду `fields`).
    */
   lockedOld: (
     root: string,
     strength: RowLockStrength,
-    byFields?: boolean
+    byFields?: boolean,
+    versionOptional?: boolean
   ) => string[]
 }
 
@@ -953,11 +1146,7 @@ function coreParts(
     ownScopeKind,
     authors: authors.map((a) => a.column),
     updatedBy: authors.find((a) => a.def.logicalName === "updatedBy")?.column,
-    context: (action, root) =>
-      ifThen(
-        `(SELECT ${relation(COMMAND_FUNCTIONS.action)}()) IS DISTINCT FROM ${sqlLiteral(action)} OR (SELECT ${relation(COMMAND_FUNCTIONS.root)}(${label})) IS DISTINCT FROM ${root}`,
-        [contextRefused]
-      ),
+    context: (action, root) => contextGuard(label, action, root),
     lock: `PERFORM ${hierarchyLockSql(table)};`,
     copyRead,
     relink: (links) =>
@@ -987,13 +1176,13 @@ function coreParts(
         `(${rightsCheck(facts.rights, action, table, row, dml)}) IS NOT TRUE`,
         [forbidden(reason)]
       ),
-    lockedOld: (root, strength, byFields = false) => [
+    lockedOld: (root, strength, byFields = false, versionOptional = false) => [
       `SELECT * INTO v_old FROM ${relation(table)} r WHERE r.${q(key)} = ${root} FOR ${strength};`,
       // Замок застосовує `UPDATE USING` (право дії над станом «до») за будь-
       // якої сили, тож відсутній і чужий рядок — та сама відмова (Рт4).
       ...ifThen("NOT FOUND", [noRight]),
       ...ifThen(
-        `${byFields ? "p_expected_values IS NULL AND " : ""}v_old.${q(contract.versionColumn)} IS DISTINCT FROM p_expected_version`,
+        `${byFields ? "p_expected_values IS NULL AND " : ""}${versionOptional ? "p_expected_version IS NOT NULL AND " : ""}v_old.${q(contract.versionColumn)} IS DISTINCT FROM p_expected_version`,
         [
           conflict(
             E.conflict.version,
@@ -1852,6 +2041,16 @@ function markDeletionFunction(
     coupled === undefined
       ? undefined
       : { column: q(coupled.column), value: sqlLiteral(coupled.value) }
+  const postTransition = parts.facts.rights.actions.find(
+    (a) => a.action === "post"
+  )?.transition
+  const postedGuard =
+    postTransition?.to === undefined
+      ? undefined
+      : {
+          column: q(postTransition.column),
+          value: sqlLiteral(postTransition.to),
+        }
   // Позначка змінює лише себе, пов'язану колонку й автора зміни:
   // перевиводяться лише зв'язки через ці колонки (зв'язок через автора — з
   // функції джерел, спека П4 §6.7).
@@ -1871,6 +2070,15 @@ function markDeletionFunction(
     ...(contract.hierarchy?.lockAlways === true ? [parts.lock] : []),
     ...parts.lockedOld(root, "NO KEY UPDATE"),
     ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
+    // Колонка й значення — з переходу дії `post` (факт реєстру), не з виду:
+    // проведений документ не позначається. Після права, щоб без права стан
+    // проведення не розкривався (Рт4); до будь-якого DML.
+    ...(postedGuard === undefined
+      ? []
+      : ifThen(
+          `v_old.${postedGuard.column} IS NOT DISTINCT FROM ${postedGuard.value}`,
+          [posted]
+        )),
     "v_new := v_old;",
     `v_new.${mark} := p_mark;`,
     ...(couple === undefined
@@ -2000,6 +2208,237 @@ function publicationFunction(
 }
 
 /**
+ * Ядра оболонки проведення документа (спека документа §5.4): `post`,
+ * `unpost`, `lock` і `reopen` на тих самих частинах, що й решта ядер. Є лише
+ * в документа, який проводить рухи (`contract.posting`).
+ */
+function postingKernels(
+  contract: CatalogCommandContract,
+  parts: CoreParts
+): { fn: QualifiedName; args: string; sql: string }[] {
+  const { posting } = contract
+  if (posting === undefined) return []
+  const { functions } = posting
+  const args = "uuid, bigint"
+  return [
+    {
+      fn: functions.post,
+      args,
+      sql: postingStateFunction(contract, functions.post, "post", parts),
+    },
+    {
+      fn: functions.unpost,
+      args,
+      sql: postingStateFunction(contract, functions.unpost, "unpost", parts),
+    },
+    {
+      fn: functions.lock,
+      args,
+      sql: lockFunction(contract, functions.lock, parts),
+    },
+    {
+      fn: functions.reopen,
+      args,
+      sql: postingStateFunction(contract, functions.reopen, "reopen", parts),
+    },
+  ]
+}
+
+/** Колонки стану проведення шапки: `posted`, коли й ким (спека §5.8). */
+function postingColumns(contract: CatalogCommandContract, parts: CoreParts) {
+  const { table } = contract
+  const posted = q(
+    must(
+      must(parts.facts.rights.actions.find((a) => a.action === "post"))
+        .transition
+    ).column
+  )
+  const standard = (logicalName: string) => {
+    const found = findStandardColumn(
+      table,
+      must(postedColumns().find((d) => d.logicalName === logicalName)),
+      parts.facts.attributeCase
+    )
+    return found === undefined ? undefined : q(found.name)
+  }
+  return {
+    posted,
+    // Без довідника користувачів `posted_by_id` немає (спека §5.8).
+    at: standard("postedAt"),
+    by: standard("postedBy"),
+    mark: q(
+      standardColumn(table, deletionMarkColumn(), parts.facts.attributeCase)
+        .name
+    ),
+  }
+}
+
+/**
+ * Умова порожнього значення реквізиту рядка ТЧ — та сама, що в CHECK шапки
+ * (`requiredOnPostExpression`): будь-яка колонка `NULL`, а скалярний рядок
+ * ще й з самих пробільних символів.
+ */
+function emptyCondition(
+  section: CatalogCommandSection,
+  columns: readonly string[]
+): string {
+  const parts = columns.map((c) => `r.${q(c)} IS NULL`)
+  const type = section.table.columns.find((c) => c.name === columns[0])?.type
+  const text =
+    columns.length === 1 &&
+    type !== undefined &&
+    !type.endsWith("[]") &&
+    (type === "text" || type.startsWith("character varying"))
+  if (text) parts.push(`r.${q(columns[0]!)} ~ '^\\s*$'`)
+  return parts.join(" OR ")
+}
+
+/**
+ * Обов'язкові при проведенні реквізити рядків ТЧ (спека §5.4, крок 4): CHECK
+ * рядка не знає, чи проведена шапка, тож ядро перевіряє само. Відмова — `23502`
+ * з `TABLE` і `COLUMN` реквізиту та `DETAIL` — номером першого порожнього
+ * рядка (`mapDatabaseError` береться за таблицю й колонку; номер рядка
+ * мапінгу додає В4).
+ */
+function requiredOnPostLines(contract: CatalogCommandContract): string[] {
+  return (contract.posting?.requiredSections ?? []).flatMap((required) => {
+    const section = must(
+      contract.tabularSections.find(
+        (s) =>
+          s.table.schema === required.table.schema &&
+          s.table.name === required.table.name
+      )
+    )
+    return required.columns.flatMap(({ columns }) => [
+      `SELECT r.${q(section.lineNumber)} INTO v_line FROM ${relation(section.table)} r WHERE r.${q(section.parent)} = p_id AND (${emptyCondition(section, columns)}) ORDER BY r.${q(section.lineNumber)} LIMIT 1;`,
+      ...ifThen("FOUND", [
+        `RAISE EXCEPTION USING ERRCODE = '${E.requiredOnPost.errcode}', MESSAGE = '${E.requiredOnPost.message}', TABLE = ${sqlLiteral(section.table.name)}, COLUMN = ${sqlLiteral(must(columns[0]))}, DETAIL = v_line::text;`,
+      ]),
+    ])
+  })
+}
+
+/**
+ * `<t>_post`, `<t>_unpost` і `<t>_reopen` (спека §5.4, §5.3): перехід
+ * `posted` на скелеті `publish`. Замок `FOR UPDATE` (§5.6): `post` бере його
+ * ще до привілейованої функції рухів. Стан — до права, як у спеці (причину
+ * `posted` бачить лише той, хто пройшов замок під RLS). `reopen` — той самий
+ * перехід `unpost` без рухів: їх тримає відкладений FK реєстратора (§5.7).
+ */
+function postingStateFunction(
+  contract: CatalogCommandContract,
+  fn: QualifiedName,
+  kind: "post" | "unpost" | "reopen",
+  parts: CoreParts
+): string {
+  const { table, key, posting } = contract
+  const root = "p_id"
+  const post = kind === "post"
+  // Контекст і право `reopen` — дії `unpost` (спека §5.3).
+  const action = post ? "post" : "unpost"
+  const columns = postingColumns(contract, parts)
+  const movements = post
+    ? posting?.functions.postMovements
+    : kind === "unpost"
+      ? posting?.functions.unpostMovements
+      : undefined
+  const value = sqlLiteral(post)
+  const sets = [
+    [columns.posted, value],
+    ...(columns.at === undefined
+      ? []
+      : [[columns.at, post ? "now()" : "NULL"]]),
+    ...(columns.by === undefined
+      ? []
+      : [[columns.by, post ? CURRENT_USER : "NULL"]]),
+  ] as const
+  const changed = new Set([
+    ...sets.map(([column]) => column),
+    ...(parts.updatedBy === undefined ? [] : [q(parts.updatedBy)]),
+  ])
+  const statements = [
+    ...ifThen("p_expected_version IS NULL", [
+      invalid(sqlLiteral(E.invalid.expectedVersion)),
+    ]),
+    ...parts.context(action, root),
+    ...parts.lockedOld(root, "UPDATE"),
+    ...(post
+      ? [
+          ...ifThen(`v_old.${columns.posted} IS TRUE`, [posted]),
+          ...ifThen(`v_old.${columns.mark} IS TRUE`, [deletionMarked]),
+        ]
+      : ifThen(`v_old.${columns.posted} IS NOT TRUE`, [notPosted])),
+    ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
+    ...(post ? requiredOnPostLines(contract) : []),
+    "v_new := v_old;",
+    ...sets.map(([column, to]) => `v_new.${column} := ${to};`),
+    ...(parts.updatedBy === undefined
+      ? []
+      : [`v_new.${q(parts.updatedBy)} := ${CURRENT_USER};`]),
+    ...parts.relink(
+      contract.carrierLinks.filter((link) =>
+        link.pairs.some((p) => changed.has(q(p.local)))
+      )
+    ),
+    ...parts.rightsIf(action, "update", "v_new", E.forbidden.newCarrier),
+    ...(movements === undefined
+      ? []
+      : [`PERFORM ${relation(movements)}(${root});`]),
+    `UPDATE ${relation(table)} SET ${sets.map(([column, to]) => `${column} = ${to}`).join(", ")} WHERE ${q(key)} = ${root} RETURNING * INTO v_row;`,
+    // Відкликання права між замком і `UPDATE` — нуль рядків, відмова.
+    "GET DIAGNOSTICS v_count = ROW_COUNT;",
+    ...ifThen("v_count = 0", [noRight]),
+    ...parts.signal(
+      "v_row",
+      signalOp("update"),
+      `v_row.${q(contract.versionColumn)}`
+    ),
+    ...resultLines(contract, root, false),
+  ]
+  return coreFunction(
+    fn,
+    "p_id uuid, p_expected_version bigint",
+    [
+      "v_old record;",
+      "v_new record;",
+      "v_row record;",
+      "v_count bigint;",
+      ...(post ? ["v_line bigint;"] : []),
+      "v_result jsonb;",
+    ],
+    statements
+  )
+}
+
+/**
+ * `<t>_lock` (спека §5.3): ядро фази замка з контекстом `update` — `FOR NO KEY
+ * UPDATE` під RLS, версія (без `p_expected_version` не звіряється: T3 так
+ * викликає лише операцію виду `fields`), право `update`; рядок повертає без
+ * змін.
+ */
+function lockFunction(
+  contract: CatalogCommandContract,
+  fn: QualifiedName,
+  parts: CoreParts
+): string {
+  const root = "p_id"
+  const action = contract.actions.update
+  const statements = [
+    ...parts.context(action, root),
+    ...parts.lockedOld(root, "NO KEY UPDATE", false, true),
+    ...parts.rightsIf(action, "update", "v_old", E.forbidden.noRight),
+    "v_row := v_old;",
+    ...resultLines(contract, root, false),
+  ]
+  return coreFunction(
+    fn,
+    "p_id uuid, p_expected_version bigint",
+    ["v_old record;", "v_row record;", "v_result jsonb;"],
+    statements
+  )
+}
+
+/**
  * `<t>_delete` — «Призначення» і довідник членства виду з запрошеннями
  * (спека П4 §6.6): призначення не має посилань на себе, а учасник, що очікує,
  * — лише призначення, які пакет видаляє раніше, тож обидва видаляються
@@ -2099,6 +2538,102 @@ function invitationIssueFunction(
     invitationIssueFunctionName(table),
     "p_member uuid, p_hash bytea",
     ["v_old record;"],
+    statements
+  )
+}
+
+const principalNotPending = `RAISE EXCEPTION USING ERRCODE = '${E.principalNotPending.errcode}', MESSAGE = '${E.principalNotPending.message}';`
+
+/**
+ * `<членство>_principal_provision(p_member, p_user, p_kind, p_description)`
+ * (спека М9 §5.2, ядро рівня скоупу) під контекстом `provisionPrincipal`
+ * довідника членства з коренем — учасником: сесію з `act` відмовляє T3 до
+ * бази (а функція провізії — ще раз). Рядок учасника під RLS читання:
+ * відсутній, чужий чи без права `update` (`rightsCheck`) — `no-right`; користувач заповнений чи рядок позначено
+ * — `principal.not-pending`; без `administerRights` на «Призначеннях ролей»
+ * рівня в скоупі учасника (функції фактів, права початку транзакції) —
+ * `no-right`. Запис — функція провізії; ядро повертає рядок учасника після
+ * заповнення, як `update` довідника членства (Р-ПМ1-9).
+ */
+function principalProvisionMemberFunction(
+  contract: CatalogCommandContract,
+  kind: PrincipalProvisionKind,
+  parts: CoreParts
+): string {
+  const { table, key } = contract
+  const root = "p_member"
+  const m = kind.membership
+  const statements = [
+    ...parts.context(provisionPrincipalMemberAction.name, root),
+    // Без замка: під контекстом провізії політика `UPDATE` кореня судить дію
+    // контексту, якої не дає жоден грант, тож `FOR NO KEY UPDATE` під RLS не
+    // бачив би рядка ніколи. Рядок читається політикою читання (відсутній чи
+    // чужий — `no-right`), право `update` судить `rightsCheck` над ним, а
+    // замок бере функція провізії, яка й заповнює рядок.
+    `SELECT * INTO v_old FROM ${relation(table)} r WHERE r.${q(key)} = ${root};`,
+    ...ifThen("NOT FOUND", [noRight]),
+    ...parts.rightsIf(
+      contract.actions.update,
+      "update",
+      "v_old",
+      E.forbidden.noRight
+    ),
+    ...ifThen(
+      [
+        `v_old.${q(m.user)} IS NOT NULL`,
+        ...(m.deletion === undefined ? [] : [`v_old.${q(m.deletion)}`]),
+      ].join(" OR "),
+      [principalNotPending]
+    ),
+    ...ifThen(
+      `NOT ${scopeAdministerRights(kind.assignmentsLabel, kind.kindId, `v_old.${q(m.scope)}`)}`,
+      [noRight]
+    ),
+    `PERFORM ${relation(PRINCIPAL_PROVISION_FUNCTION)}(${root}, p_user, p_kind, p_description);`,
+    `SELECT * INTO v_row FROM ${relation(table)} r WHERE r.${q(key)} = ${root};`,
+    // Рядок змінила функція провізії, тож сигнал зміни (спека П4-B §8.2)
+    // дає ядро — з версією «після», як `update` довідника.
+    ...parts.signal(
+      "v_row",
+      signalOp("update"),
+      `v_row.${q(contract.versionColumn)}`
+    ),
+    ...resultLines(contract, root, false),
+  ]
+  return coreFunction(
+    principalProvisionFunctionName(table),
+    "p_member uuid, p_user uuid, p_kind text, p_description text",
+    ["v_old record;", "v_row record;", "v_result jsonb;"],
+    statements
+  )
+}
+
+/**
+ * `<«Користувачі»>_principal_provision(p_user, p_kind, p_description)` (спека
+ * М9 §5.2, ядро глобального рівня) під контекстом `provisionPrincipal`
+ * «Користувачів» з коренем — новим рядком: без `administerRights` на
+ * глобальних «Призначеннях ролей» — `no-right`. Рядка ядро не повертає: актор
+ * не має права читати вставлений рядок «Користувачів», тож позиція порожня
+ * (Р-ПМ1-9).
+ */
+function principalProvisionUsersFunction(
+  contract: CatalogCommandContract,
+  global: PrincipalProvisionGlobal,
+  parts: CoreParts
+): string {
+  const root = "p_user"
+  const statements = [
+    ...parts.context(provisionPrincipalUsersAction.name, root),
+    ...ifThen(`NOT ${globalAdministerRights(global.assignmentsLabel)}`, [
+      noRight,
+    ]),
+    `PERFORM ${relation(PRINCIPAL_PROVISION_FUNCTION)}(NULL, ${root}, p_kind, p_description);`,
+    "RETURN NULL;",
+  ]
+  return coreFunction(
+    principalProvisionFunctionName(contract.table),
+    "p_user uuid, p_kind text, p_description text",
+    [],
     statements
   )
 }

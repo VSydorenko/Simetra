@@ -1177,14 +1177,14 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
   // (обчислений на коміті до неї). Зміна фікстури чи платформних таблиць
   // знімка (outbox сигналів) чи нові згенеровані одиниці (знімок прав клієнта, оракул сигналу,
   // функції відправки, виклик сигналу в ядрі, тригери сигналу прав, гілки каналів прав
-  // в оракулі, опції оболонки ядра, функція порожності `RichText`, факт неявного читання контейнера), нові контракти (передвизначені рядки до засіву), нормалізовані колонки полів пошуку (і межа їхнього префікса), тригер підсумків, код ключа і його індекси, функції перерахунку й перевірки (спека «Регістри» §5.1), форма даних об'єктів у знімку (нумерація К1 замінила поля номера й коду полем `numbering`; її таблиці лічильника й реєстру — у знімку кожного проєкту; функція перезасіву нумерації — нова згенерована одиниця), зняття `number_period` і `UNIQUE` номера з шапок (#144), правила тригера ефектів (вставка учасника, спека запрошень §3) чи правило ідентичності одиниць (`sql/identity.ts`) змінюють і цей літерал.
+  // в оракулі, опції оболонки ядра, функція порожності `RichText`, факт неявного читання контейнера), нові контракти (передвизначені рядки до засіву), нормалізовані колонки полів пошуку (і межа їхнього префікса), тригер підсумків, код ключа і його індекси, покривний індекс оборотів (Р-К5a-9), функції перерахунку й перевірки (спека «Регістри» §5.1), функції віртуальних таблиць регістрів (§5.2), форма даних об'єктів у знімку (нумерація К1 замінила поля номера й коду полем `numbering`; її таблиці лічильника й реєстру — у знімку кожного проєкту; функція перезасіву нумерації — нова згенерована одиниця), зняття `number_period` і `UNIQUE` номера з шапок (#144), правила тригера ефектів (вставка учасника, спека запрошень §3) чи правило ідентичності одиниць (`sql/identity.ts`) чи контракт проведення без `save` (К2, Р-К2-6), документ і ключ ТЧ без `DEFAULT`, ядро команд документа (К2), відмова `posted` у `mark_deletion` документа (Р-К2-5), рухи реєстратора `TaskReport` у регістр `TaskHours` (К3, зв'язок документ ↔ регістр), інваріант реєстратора (К3, Р-К3-12: `UNIQUE (id, posted)` шапки, `recorder_posted` і `rec_<мітка>` рухів), незмінність проведеного (К3, Р-К3-5: правило стану й запобіжники `TRUNCATE`), контракт проведення К3 (`PostingContract`, задача 2.1), ядра `post`, `unpost`, `lock`, `reopen` документа (К3, задача 2.3), функції рухів `post_movements`, `unpost_movements` (К3, задача 2.4), читання для контролю `<doc>_<reg>_balance_check` (К3, задача 2.5), CHECK `user_kind` «Користувачів» зі службовими видами (ПМ1), правила службових користувачів (ПМ1: таблиця факту рівня, правила тригера ефектів, фільтри джерел, умова `everyUser`, форма множин скоупів знімка прав клієнта), фільтр виду носіїв `fullAccess` над кандидатами з архетипом (Рх20), межа видимості викликача `rights_explain` запитом межі RLS змінюють і цей літерал.
   it("stays outside the canonical snapshot and the hash", async () => {
     const { model: m } = await checksOf(policyDomain(runtimeValuesLayer()))
     expect(m.checkColumns.length).toBeGreaterThan(0)
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "6d701e2ad7cfa3c4f43fd7df8b1f81b54117b248bb896a044062b06bcb5856df"
+      "2afd36b99871ebf8f9bf649589df357647758d07d9d19fa39b8f8dd8af4e5c48"
     )
   })
 })
@@ -1212,8 +1212,12 @@ describe("buildRuntimeCatalog: copy", () => {
       .map(([name]) => name)
       .sort()
   const expected = [
+    "Task.checklist.assignee_id",
+    "Task.checklist.project_id",
+    "Task.checklist.region_id",
     "TaskComment.attachments.task_id_assignee_id",
     "TaskComment.task_id_assignee_id",
+    "TaskReport.task_id_assignee_id",
     "Ticket.checklist.assignee_id",
     "Ticket.checklist.project_id",
     "Ticket.checklist.region_id",
@@ -1834,7 +1838,15 @@ describe("buildRuntimeCatalog: storage", () => {
 
 // Р-D1-12, інваріант 14: умовний `publicRead` не відкриває об'єкта жодному
 // каталогу; роль умови — лише в `publicReadPublished` каталогу рантайму.
-const OLD_OPERATIONS = new Set(["create", "update", "markDeletion", "delete"])
+// `post` і `unpost` — операції проведення документа (К3), не публікації.
+const OLD_OPERATIONS = new Set([
+  "create",
+  "update",
+  "markDeletion",
+  "delete",
+  "post",
+  "unpost",
+])
 describe("buildRuntimeCatalog: conditional publicRead", () => {
   let sinkModel: CompiledModel
   let sink: RuntimeCatalog

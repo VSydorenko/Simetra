@@ -1,17 +1,22 @@
 import {
   KIND_REGISTRY,
+  USER_PLATFORM_COLUMNS,
   actionRequires,
   authorColumns,
   closeRequires,
+  keyColumn,
+  provisionPrincipalUsersAction,
   singleUuidKeyColumn,
   standardElementId,
   type ActionEffects,
   type CustomTable,
   type Dml,
+  type KindAction,
   type PhysicalSnapshot,
   type Project,
   type Role,
   type SourceCondition,
+  transitionWrittenColumns,
 } from "simetra/model"
 import {
   mainTableOf,
@@ -72,7 +77,11 @@ import {
   type DeclarationInput,
   type ResolvedGrant,
 } from "./expand"
-import { invitationMemberships, standardActionsOf } from "./invitations"
+import {
+  platformActionTargets,
+  standardActionsOf,
+  type PlatformActionTargets,
+} from "./invitations"
 import { must, objectTarget, projectTarget } from "./references"
 import { findStandardColumn } from "../standard-column"
 
@@ -106,10 +115,10 @@ export function rightsContracts(
   bindings: ModelStageResult["bindings"]
 ): RightsContract[] {
   const ctx = carrierContext({ objects, references, physical, project })
-  const memberships = invitationMemberships(objects, references, project)
+  const targets = platformActionTargets(objects, references, project)
   return objects
     .filter((object) => KIND_REGISTRY[object.kind].rightsExtents.length > 0)
-    .map((object) => rightsContract(object, ctx, bindings, memberships))
+    .map((object) => rightsContract(object, ctx, bindings, targets))
     .sort((a, b) => compareStrings(a.objectId, b.objectId))
 }
 
@@ -117,7 +126,7 @@ function rightsContract(
   object: ParsedObject,
   ctx: CarrierContext,
   bindings: ModelStageResult["bindings"],
-  memberships: ReadonlySet<string>
+  targets: PlatformActionTargets
 ): RightsContract {
   const { references, physical } = ctx
   const def = KIND_REGISTRY[object.kind]
@@ -128,7 +137,7 @@ function rightsContract(
     table,
     ctx.project.naming.attributeCase
   )
-  const standard = standardActionsOf(object, memberships)
+  const standard = standardActionsOf(object, targets)
   const custom = customActionsOf(object)
     .map((action, index) => ({ action, index }))
     .sort((a, b) => compareStrings(must(a.action.id), must(b.action.id)))
@@ -228,6 +237,15 @@ function rightsContract(
   const extents = supportedExtents(object, references)
   const physicalOf = (logicalName: string) =>
     must(columnsOf.get(standardElementId(objectId, { logicalName })))
+  // Колонка «лише коли є ціль» може не існувати: ефект дії зводиться до
+  // наявних колонок (без довідника користувачів немає `posted_by_id`). Решта —
+  // дрейф реєстру, якщо колонки немає.
+  const physicalOrAbsent = (logicalName: string) =>
+    def
+      .standardColumns(object.data, undefined)
+      .find((c) => c.logicalName === logicalName)?.onlyWithTarget === true
+      ? (columnsOf.get(standardElementId(objectId, { logicalName })) ?? [])
+      : physicalOf(logicalName)
   // Колонки переходів — з `transition` стандартних дій виду (без гілки за
   // видом), значення за замовчуванням — зі стандартної колонки реєстру.
   const standardColumns = def.standardColumns(object.data, undefined)
@@ -246,10 +264,14 @@ function rightsContract(
       }))
     })
     .sort((a, b) => compareStrings(a.column, b.column))
-  const transitionColumns = new Set(transitions.map((t) => t.column))
-  // Колонки переходів змінює лише дія-перехід, тож `"all"` розгортається в
-  // явний перелік без них (спека прав §5.3): тригер ефектів порівнює їх, як будь-які
-  // колонки поза ефектом дії.
+  // Колонки переходів і колонки, що дія-перехід пише в шапці (`posted_at`,
+  // `posted_by_id` поряд з `posted`), змінює лише дія-перехід, тож `"all"`
+  // розгортається в явний перелік без них (спека прав §5.3): тригер ефектів
+  // порівнює їх, як будь-які колонки поза ефектом дії.
+  const transitionColumns = new Set([
+    ...transitions.map((t) => t.column),
+    ...transitionWrittenColumns(standard).flatMap(physicalOrAbsent),
+  ])
   // Ключ `ref` незмінний за будь-якої дії (спека прав §5.3): змінений ключ — зміна
   // ідентичності кореня, тож у шапку дії він не входить.
   const keyColumns = new Set(
@@ -263,7 +285,7 @@ function rightsContract(
   // Ім'я шапки стандартної дії — факт реєстру; без фізичної колонки це дрейф
   // реєстру, а не порожній ефект.
   const canonicalHeader = (header: ActionEffects["header"]) =>
-    header === "all" ? expandAll : header.flatMap(physicalOf)
+    header === "all" ? expandAll : header.flatMap(physicalOrAbsent)
   // Ім'я шапки кастомної дії резолвила стадія 2 і перевірила стадія 4, тож
   // відсутня колонка — дефект компілятора, а не тихо порожній ефект.
   const customHeader = (index: number, header: ActionEffects["header"]) =>
@@ -279,8 +301,17 @@ function rightsContract(
 
   // Шапка платформної дії — колонка користувача довідника членства: це
   // реквізит застосунку, а не стандартний, тож реєстр його не називає (Р-З1-2).
-  const platformHeader = () =>
-    must(columnsOf.get(must(must(membershipUserOf(object)).id)))
+  // Провізія глобального рівня на «Користувачах» (спека М9 §5.2) — за самою
+  // дією, а не за об'єктом: вставка пише ключ, найменування й вид
+  // користувача, а членства там немає.
+  const platformHeader = (action: KindAction) =>
+    action === provisionPrincipalUsersAction
+      ? [
+          keyColumn(false).logicalName,
+          "description",
+          USER_PLATFORM_COLUMNS.userKind.logicalName,
+        ].flatMap(physicalOf)
+      : must(columnsOf.get(must(must(membershipUserOf(object)).id)))
   const actions: RightsAction[] = [
     ...standard.map((a) => ({
       action: a.name,
@@ -289,7 +320,7 @@ function rightsContract(
       effects: {
         dml: [...a.effects.dml],
         header: a.platform
-          ? platformHeader()
+          ? platformHeader(a)
           : canonicalHeader(a.effects.header),
         tabularSections: a.effects.tabularSections,
       },

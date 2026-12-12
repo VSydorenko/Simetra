@@ -54,6 +54,8 @@ import {
   withRuntimeLogin,
   sessionOf,
 } from "./support/db"
+import { expectClean } from "../../../simetra/src/compiler/__tests__/helpers"
+import type { RuleCode } from "../../../simetra/src/compiler/diagnostics"
 
 /**
  * Спільна підготовка тестів створення тенанта через `runtime.run`: моделі,
@@ -114,13 +116,16 @@ type Login = Pick<Env, "login" | "direct" | "pooled">
  * роль команд має чужого члена, тож роль входу — окремий ресурс (`heldLogin`).
  */
 export const heldTarget = (
-  files: () => Map<string, string>,
-  seed: (owner: pg.Client) => Promise<Record<string, string>>
+  files: () => Map<string, string> | Promise<Map<string, string>>,
+  seed: (owner: pg.Client) => Promise<Record<string, string>>,
+  // Діагностики, які модель фікстури лишає свідомо (напр. вид скоупу без
+  // читача): решта діагностик, як і раніше, — помилка тесту
+  allow: readonly RuleCode[] = []
 ) =>
   heldResource<Target>(async (use) => {
-    const metadata = files()
+    const metadata = await files()
     const result = await compile(metadata)
-    expect(result.diagnostics).toEqual([])
+    expectClean(result, { allow })
     const model = result.model!
     const dir = join(await mkdtemp(join(tmpdir(), "simetra-tenant-")), "md")
     for (const [path, content] of metadata) {
@@ -556,7 +561,7 @@ export function throughCases(target: Targets, port: Port): void {
       createOrganization({ title: "x" }),
       createOrganization({ title: "y" }),
     ])
-    const ids = created.rows.map((r) => r[key] as string)
+    const ids = created.rows.map((r) => r![key] as string)
     expect(new Set(ids).size).toBe(2)
     expect(await fullAccessScopes(a, creator)).toEqual([...ids].sort())
   })

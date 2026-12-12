@@ -37,7 +37,7 @@ type Action = Pick<EngineAction, "sql" | "produces" | "consumes" | "destroys">
  * from any other role, or on another class, removes nothing and is not a
  * difference.
  */
-const PUBLIC_DEFAULT_CLASSES: ReadonlySet<string> = new Set([
+export const PUBLIC_DEFAULT_CLASSES: ReadonlySet<string> = new Set([
   "function",
   "procedure",
   "routine",

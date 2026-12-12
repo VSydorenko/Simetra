@@ -8,7 +8,6 @@ import {
   truncatedPeriodExpression,
   standardLogicalName,
   tabularParentColumn,
-  standardElementId,
   isObjectOrigin,
   isObjectTable,
   type Attribute,
@@ -42,14 +41,21 @@ import {
   membershipsOf,
 } from "./membership-functions"
 import { hierarchyNames, hierarchyTables } from "./hierarchy-units"
-import { keyCodeFunctionName, totalsFunctionName } from "./totals-names"
+import { balanceCheckName, postedTables, postingNames } from "./posting-names"
+import {
+  baseType,
+  keyCodeFunctionName,
+  totalsFunctionName,
+} from "./totals-names"
 import { languageStateNames, languageStateTables } from "./language-state-units"
 import { carrierFunctions } from "./rights/carrier-units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
+import { principalProvisionFunctionName } from "./rights/principal-names"
 import { effectsFunctionName } from "./rights/effects-names"
-import { writesByCommand } from "./rights/facts"
+import { isUsers, writesByCommand } from "./rights/facts"
 import {
   mainTableIn,
+  RECORDER_POSTED,
   usersCatalogOf,
   type ModelStageResult,
 } from "./stages/model"
@@ -73,12 +79,18 @@ export interface PostingContract {
   documentId: string
   /** Мітка виду документа — значення, яке оболонка пише в `recorder_type`. */
   kindLabel: string
-  /** `<doc>_save(p_document jsonb, p_expected_version bigint)`. */
-  save: QualifiedName
-  /** `<doc>_post(p_id uuid)`. */
+  /** Ядра команд оболонки (спека документа §5.4): `<doc>_post(p_id uuid)` тощо. */
   post: QualifiedName
-  /** `<doc>_unpost(p_id uuid)`. */
   unpost: QualifiedName
+  lock: QualifiedName
+  reopen: QualifiedName
+  /**
+   * Привілейовані функції рухів: ядро `post` кличе `postMovements`, яка
+   * бере попередні замки ключів, видаляє старі рухи й пише нові; `unpost` —
+   * `unpostMovements` (Р-К3-2).
+   */
+  postMovements: QualifiedName
+  unpostMovements: QualifiedName
   /**
    * Обов'язкові при проведенні реквізити: шапку стереже CHECK таблиці, рядки
    * ТЧ — лише оболонка (CHECK рядка не знає, чи проведена шапка). Порядок —
@@ -93,34 +105,82 @@ export interface PostingContract {
       columns: { attributeId: string; columns: string[] }[]
     }[]
   }
-  /** Тригер незмінності проведеного: одне ім'я на шапку й кожну ТЧ. */
-  immutability: { trigger: string; tables: QualifiedName[] }
   /** За `registerId`. */
   movements: {
     registerId: string
     source: "query" | "constructor"
     function: QualifiedName
+    /**
+     * `<doc>_<reg>_balance_check` — читання для контролю залишку (Р-К3-7).
+     * Є лише за фактами контракту регістра: віртуальна таблиця `balance` і
+     * код ключа `keyCode`, не за видом регістра.
+     */
+    balanceCheck?: QualifiedName
   }[]
+  /**
+   * Складені FK реєстратора на шапку (`rec_<мітка>, recorder_posted` →
+   * `(ключ, posted)`), за таблицею рухів і регістром: ім'я призначила стадія 3,
+   * його несе відмова `23503` оболонки.
+   */
+  recorderForeignKeys: {
+    registerId: string
+    table: QualifiedName
+    name: string
+  }[]
+}
+
+/**
+ * Читання залишку для контролю (К3): віртуальна таблиця `balance` з ключем і
+ * код ключа регістра — факти контракту, не вид регістра. Одне правило для
+ * `PostingContract.balanceCheck`, функції `balance_check` і запису каталогу.
+ */
+export function balanceReadOf(
+  register: RegisterContract
+):
+  | { table: VirtualTableContract; key: string[]; keyCode: QualifiedName }
+  | undefined {
+  const table = register.virtualTables.find((t) => t.kind === "balance")
+  if (table?.key === undefined || register.keyCode === undefined)
+    return undefined
+  return { table, key: table.key, keyCode: register.keyCode }
 }
 
 export interface VirtualTableContract {
   kind: VirtualTableKind
   function: QualifiedName
   /**
-   * `balance`: без реєстратора — рухи з `period <= p_at` включно; з
-   * реєстратором — `(period, recorder_type, recorder_id) <
-   * (p_at, p_recorder_type, p_recorder_id)`, строго до документа. `p_at` NULL —
-   * поточні `totals`. SQL — П3.
+   * `balance` (формула B, Р-К5a-1): `totals` мінус `turnovers_month` місяців
+   * після місяця моменту мінус активні рухи місяця моменту після межі. Межа
+   * (Р-К5a-2) — строге доповнення: реєстратор заданий, коли не `NULL` обидва
+   * `p_recorder_type` і `p_recorder_id`. Без реєстратора — залишок на `p_at`
+   * включно (хвіст: `period > p_at`); з ним — залишок до кортежу `(period,
+   * recorder_type, recorder_id) < (p_at, p_recorder_type, p_recorder_id)`
+   * (хвіст: `>=`), а з `p_inclusive` — включно з самим кортежем (хвіст: `>`).
+   * Без реєстратора `p_inclusive` не діє. `p_at` NULL — поточні `totals`.
    *
    * Параметр `p_recorder_type` лишається `text`: Postgres не приймає COLLATE
-   * в оголошенні аргумента функції. Колонка `recorder_type` має колляцію "C",
-   * тож порівняння моменту SQL П3 пише `p_recorder_type COLLATE "C"` явно
-   * (`momentCollation`), інакше порядок міток залежав би від колляції бази.
+   * в оголошенні аргумента функції. Колонка `recorder_type` має неявну
+   * колляцію "C", яка перемагає параметр у дефолтній колляції; явний
+   * `p_recorder_type COLLATE "C"` (`momentCollation`) потрібен для аргументу з
+   * недефолтною колляцією: без нього виклик падає з помилкою «could not
+   * determine which collation to use».
    */
   parameters: {
-    name: "p_at" | "p_from" | "p_to" | "p_recorder_type" | "p_recorder_id"
+    name:
+      | "p_at"
+      | "p_from"
+      | "p_to"
+      | "p_recorder_type"
+      | "p_recorder_id"
+      | "p_inclusive"
     type: string
   }[]
+  /**
+   * Колонки ключа результату (носій скоупу, виміри) у порядку аргументів
+   * функції коду ключа (Р-К5a-4); є в кожній віртуальній таблиці регістра
+   * накопичення. Читач пише над результатом `<keyCode>(<key>) = ANY(<коди>)`.
+   */
+  key?: string[]
   /** Є рівно тоді, коли серед параметрів є `p_recorder_type`. */
   momentCollation?: "C"
   columns: VirtualTableColumn[]
@@ -152,10 +212,14 @@ export interface RegisterContract {
    * `origin.elementId` однозначний, тож П3 не шукає тут `resources`.
    */
   totals?: QualifiedName
+  /** Функція коду ключа К4: є рівно тоді, коли регістр має `totals`. */
+  keyCode?: QualifiedName
   turnoversMonth?: {
     table: QualifiedName
     /** `truncatedPeriodExpression("period", "month", <timezone проєкту>)`. */
     monthExpression: string
+    /** Пояс проєкту, з якого побудовано `monthExpression`. */
+    timezone: string
     /** Пара `<r>_receipt`/`<r>_expense` на ресурс замість `<r>`. */
     split: boolean
     /**
@@ -293,6 +357,8 @@ export interface UsersContract {
   descriptionColumn: string
   descriptionLength: number
   invalidColumn: string
+  /** Вид користувача (`userKind`): службові види судять правила прав. */
+  kindColumn: string
 }
 
 /**
@@ -331,6 +397,15 @@ export interface AccessContract {
     carrier: string
     setFunction: QualifiedName
     verbatim: boolean
+    /**
+     * Дослівна функція множини виду в проєкті з «Користувачами» й функціями
+     * прав (спека М9 §5.2): службовому актору межа бере з множини лише скоупи
+     * його факту рівня (`simetra.rights_service_scope` — той самий предикат,
+     * що правило членства й фільтр джерел). Функція членства читає лише
+     * довідник членства, куди службовий користувач потрапляє лише рядком
+     * факту, тож їй умова не потрібна.
+     */
+    service?: true
   }
   /** Ролі запиту, яким відкрито всі рядки: `anon` → обидві, `authenticated` → `user`. */
   publicRead: RequestRolePurpose[]
@@ -729,12 +804,14 @@ const VIRTUAL_TABLES: Record<
 > = {
   balance: {
     label: "balance",
-    // Реєстратор межує вікно «строго до документа»: проведення читає
-    // залишок, не бачачи власних рухів.
+    // Реєстратор межує залишок кортежем `(period, recorder_type,
+    // recorder_id)`: без `p_inclusive` — до документа без його рухів (так
+    // читає проведення), з ним — разом із ними (Р-К5a-2).
     parameters: [
       { name: "p_at", type: TIMESTAMP },
       { name: "p_recorder_type", type: "text" },
       { name: "p_recorder_id", type: "uuid" },
+      { name: "p_inclusive", type: "boolean" },
     ],
   },
   balanceAndTurnovers: {
@@ -761,7 +838,26 @@ const VIRTUAL_TABLES: Record<
   },
 }
 
+const ACCUMULATION_KINDS: ReadonlySet<VirtualTableKind> = new Set([
+  "balance",
+  "balanceAndTurnovers",
+  "turnovers",
+])
+
 const MEASURES = ["opening", "receipt", "expense", "closing"] as const
+
+/**
+ * Тип міри віртуальної таблиці (спека «Регістри» §5.2) — розширений тип
+ * ресурсу, однаковий для всіх мір: сума оборотів за багато місяців, залишок
+ * на минулий момент (його ніколи не було в `totals`) і проміжні суми формули
+ * B виходять за тип ресурсу. Ресурс регістра накопичення — `Integer` чи
+ * `Numeric` (T0).
+ */
+function measureType(resourceType: string): string {
+  if (resourceType === "integer") return "bigint"
+  if (baseType(resourceType) === "numeric") return "numeric"
+  throw new Error(`internal: no measure type for ${resourceType}`)
+}
 
 /** Основна таблиця об'єкта (не ТЧ і не підсумки). */
 export function mainTableOf(
@@ -852,7 +948,14 @@ export function derived(table: PhysicalTable, label: string): QualifiedName {
   }
 }
 
-const POSTING_LABELS = { save: "save", post: "post", unpost: "unpost" } as const
+const POSTING_LABELS = {
+  post: "post",
+  unpost: "unpost",
+  lock: "lock",
+  reopen: "reopen",
+  postMovements: "post_movements",
+  unpostMovements: "unpost_movements",
+} as const
 const TOTALS_LABELS = {
   recalculate: "totals_recalculate",
   verify: "totals_verify",
@@ -863,15 +966,16 @@ const PREDEFINED_LABEL = "predefined"
  * Функції оболонки проведення документа. Одне джерело імен для контракту й
  * перевірки колізій стадії 4: розбіжність пропустила б колізію до `CREATE` П3.
  */
-function postingFunctions(table: PhysicalTable): {
-  save: QualifiedName
-  post: QualifiedName
-  unpost: QualifiedName
+export function postingFunctions(table: PhysicalTable): {
+  [K in keyof typeof POSTING_LABELS]: QualifiedName
 } {
   return {
-    save: derived(table, POSTING_LABELS.save),
     post: derived(table, POSTING_LABELS.post),
     unpost: derived(table, POSTING_LABELS.unpost),
+    lock: derived(table, POSTING_LABELS.lock),
+    reopen: derived(table, POSTING_LABELS.reopen),
+    postMovements: derived(table, POSTING_LABELS.postMovements),
+    unpostMovements: derived(table, POSTING_LABELS.unpostMovements),
   }
 }
 
@@ -943,9 +1047,18 @@ export function derivedFunctionLabels(
   }
   if (postsMovements(object.kind, object.data)) {
     labels.push(
-      { label: POSTING_LABELS.save, description: "save" },
       { label: POSTING_LABELS.post, description: "post" },
-      { label: POSTING_LABELS.unpost, description: "unpost" }
+      { label: POSTING_LABELS.unpost, description: "unpost" },
+      { label: POSTING_LABELS.lock, description: "lock" },
+      { label: POSTING_LABELS.reopen, description: "reopen" },
+      {
+        label: POSTING_LABELS.postMovements,
+        description: "post movements",
+      },
+      {
+        label: POSTING_LABELS.unpostMovements,
+        description: "unpost movements",
+      }
     )
   }
   // Функції ядра команд (спека П4 §6.6) — з надлишком, як функції ефектів:
@@ -1088,6 +1201,17 @@ export function derivedFunctions(
       )
     }
   }
+  // Функція незмінності проведеного (спека документа §5.7): одна на таблицю
+  // шапки, ТЧ чи рухів, ім'я від таблиці.
+  for (const { table } of postedTables(physical, objects)) {
+    const object = byId.get(table.origin.objectId)
+    if (object === undefined) continue
+    add(
+      object,
+      postingNames(table).fn,
+      `posted state guard of ${table.schema}.${table.name}`
+    )
+  }
   // Функції ефектів — з надлишком, на кожну таблицю з кореневою
   // родиною об'єкта, що пише командою, незалежно від функцій прав: ролей
   // стадія 4 не зважує, а зайве резервування лише звужує простір імен. Об'єкт
@@ -1146,6 +1270,14 @@ export function derivedFunctions(
           `invitation issue of ${object.name}`,
           "/membership"
         )
+        // Ядро провізії рівня скоупу (спека М9 §5.2) — з тим самим надлишком:
+        // чи є `principals` і чи придатний вид, тут ще невідомо.
+        add(
+          object,
+          principalProvisionFunctionName(table),
+          `principal provision of ${object.name}`,
+          "/membership"
+        )
       }
       const kind = scopeKinds.find((k) => k.name === scope)
       if (kind !== undefined && choosesMembership(kind)) {
@@ -1157,6 +1289,15 @@ export function derivedFunctions(
           { membership: true }
         )
       }
+    }
+    // Ядро провізії глобального рівня на «Користувачах» (спека М9 §5.2) — з
+    // надлишком, як ядро рівня скоупу.
+    if (isUsers(object) && KIND_REGISTRY[object.kind].commandWrites === true) {
+      add(
+        object,
+        principalProvisionFunctionName(table),
+        `principal provision of ${object.name}`
+      )
     }
   }
 
@@ -1179,6 +1320,16 @@ export function derivedFunctions(
       pointer: reference.from.pointer,
       description: `movement query of ${document.name} into ${register.name}`,
       movementQuery: true,
+    })
+    // Читання для контролю (Р-К3-7) — з надлишком, як обгортка: чи має регістр
+    // `balance` і код ключа, тут ще не зважується, зайве резервування лише
+    // звужує простір імен.
+    result.push({
+      schema: documentTable.schema,
+      name: balanceCheckName(documentTable, registerTable),
+      file: document.file,
+      pointer: reference.from.pointer,
+      description: `balance check of ${document.name} against ${register.name}`,
     })
   }
   return result
@@ -1234,8 +1385,28 @@ export function buildContracts(
         kindLabel: must((document.data as { kindLabel?: string }).kindLabel),
         ...postingFunctions(table),
         requiredOnPost: requiredOnPost(document, physical, elementChecks),
-        immutability: immutability(document, table, physical),
-        movements,
+        movements: movements.map((movement) => {
+          const register = registers.find(
+            (r) => r.registerId === movement.registerId
+          )
+          const registerTable = mainTableOf(physical, movement.registerId)
+          // Факти контракту регістра, не його вид: контроль звужує рухи за
+          // кодом ключа й читає залишок віртуальної таблицею `balance`.
+          const checks =
+            register !== undefined &&
+            balanceReadOf(register) !== undefined &&
+            registerTable !== undefined
+          return checks
+            ? {
+                ...movement,
+                balanceCheck: {
+                  schema: table.schema,
+                  name: balanceCheckName(table, registerTable),
+                },
+              }
+            : movement
+        }),
+        recorderForeignKeys: recorderForeignKeys(document, table, physical),
       }
     })
     .sort((a, b) => compareStrings(a.documentId, b.documentId))
@@ -1326,6 +1497,7 @@ export function usersContractOf(
     descriptionColumn: columnOf((c) => c.logicalName === "description"),
     descriptionLength: (users.data as Catalog).descriptionLength,
     invalidColumn: columnOf((c) => c.logicalName === "invalid"),
+    kindColumn: columnOf((c) => c.logicalName === "userKind"),
   }
 }
 
@@ -1553,10 +1725,7 @@ function requiredOnPost(
   physical: PhysicalSnapshot,
   elementChecks: ModelStageResult["elementChecks"]
 ): PostingContract["requiredOnPost"] {
-  const data = document.data as {
-    attributes: Attribute[]
-    tabularSections: { id?: string; attributes: Attribute[] }[]
-  }
+  const data = document.data as { attributes: Attribute[] }
   const table = must(mainTableOf(physical, document.id ?? ""))
   const header = data.attributes
     .filter((attribute) => attribute.required)
@@ -1574,9 +1743,24 @@ function requiredOnPost(
         )
       ).check,
     }))
-  // Лише ТЧ з файлу: обов'язковість при проведенні — властивість
-  // реквізиту, а стандартна ТЧ реквізитів не має.
-  const sections = data.tabularSections.flatMap((section) => {
+  const sections = requiredOnPostSections(document, physical)
+  return { header, sections }
+}
+
+/**
+ * ТЧ з обов'язковими при проведенні реквізитами. Лише ТЧ з файлу:
+ * обов'язковість при проведенні — властивість реквізиту, а стандартна ТЧ
+ * реквізитів не має. Ядро `post` (генератор `catalogCommand`) бере ті самі
+ * факти до того, як будується контракт проведення, тож функція одна.
+ */
+export function requiredOnPostSections(
+  document: ParsedObject,
+  physical: PhysicalSnapshot
+): PostingContract["requiredOnPost"]["sections"] {
+  const data = document.data as {
+    tabularSections: { id?: string; attributes: Attribute[] }[]
+  }
+  return data.tabularSections.flatMap((section) => {
     const sectionTable = must(
       physical.tables.find(
         (t) =>
@@ -1599,43 +1783,40 @@ function requiredOnPost(
           },
         ]
   })
-  return { header, sections }
 }
 
 /**
- * Один тригер на шапку й усі ТЧ: імена тригерів живуть у просторі своєї
- * таблиці, тож однакове ім'я не колізує, а П3 створює їх одним циклом.
+ * FK реєстратора документа на таблицях рухів: складений FK, що веде на шапку
+ * колонками `(ключ, posted)`; його ім'я призначила стадія 3.
  */
-function immutability(
+function recorderForeignKeys(
   document: ParsedObject,
   table: PhysicalTable,
   physical: PhysicalSnapshot
-): PostingContract["immutability"] {
-  // Проведений документ незмінний у всіх своїх таблицях: стандартна ТЧ —
-  // така сама ТЧ, як із файлу.
-  const ids = [
-    ...(
-      document.data as { tabularSections: { id?: string }[] }
-    ).tabularSections.map((section) => section.id),
-    ...(
-      KIND_REGISTRY[document.kind].standardTabularSections?.(document.data) ??
-      []
-    ).map((section) => standardElementId(document.id ?? "", section)),
-  ]
-  const sections = ids.map((id) =>
-    must(
-      physical.tables.find(
-        (t) => isObjectOrigin(t.origin) && t.origin.tabularSectionId === id
-      )
+): PostingContract["recorderForeignKeys"] {
+  return physical.tables
+    .flatMap((movements) =>
+      !isObjectTable(movements) ||
+      !movements.columns.some((c) => c.origin.recorderGuard === true)
+        ? []
+        : movements.foreignKeys
+            .filter(
+              (fk) =>
+                fk.references.schema === table.schema &&
+                fk.references.table === table.name &&
+                fk.columns.includes(RECORDER_POSTED)
+            )
+            .map((fk) => ({
+              registerId: movements.origin.objectId,
+              table: { schema: movements.schema, name: movements.name },
+              name: fk.name,
+            }))
     )
-  )
-  return {
-    trigger: makeObjectName(table.name, undefined, "immutable"),
-    tables: [table, ...sections].map((t) => ({
-      schema: t.schema,
-      name: t.name,
-    })),
-  }
+    .sort(
+      (a, b) =>
+        compareStrings(a.registerId, b.registerId) ||
+        compareStrings(a.name, b.name)
+    )
 }
 
 export function numberingContracts(
@@ -1872,31 +2053,36 @@ function registerContract(
     ...columnsOf(data.attributes),
   ].map(column)
   // Колонка ресурсу з джерелом: id елемента беремо з origin, а не з імені.
-  const measured = (r: PhysicalColumn, measure: ResourceMeasure) => ({
-    ...column(r),
+  const measured = (
+    r: PhysicalColumn,
+    measure: ResourceMeasure,
+    name = r.name
+  ) => ({
+    name,
+    type: measureType(r.type),
     source: { resourceId: must(r.origin.elementId), measure },
   })
-  const columnsFor: Record<VirtualTableKind, VirtualTableColumn[]> = {
-    balance: [
+  // Колонки будуються лише для видів регістра: міри є лише в регістра
+  // накопичення, а ресурс регістра відомостей — будь-якого типу.
+  const columnsFor: Record<VirtualTableKind, () => VirtualTableColumn[]> = {
+    balance: () => [
       ...[...carrier, ...dimensions].map(column),
       ...resources.map((r) => measured(r, "closing")),
     ],
-    balanceAndTurnovers: [
+    balanceAndTurnovers: () => [
       ...[...carrier, ...dimensions].map(column),
       ...resources.flatMap((r) =>
-        MEASURES.map((measure) => ({
-          name: makeObjectName(r.name, undefined, measure),
-          type: r.type,
-          source: { resourceId: must(r.origin.elementId), measure },
-        }))
+        MEASURES.map((measure) =>
+          measured(r, measure, makeObjectName(r.name, undefined, measure))
+        )
       ),
     ],
-    turnovers: [
+    turnovers: () => [
       ...[...carrier, ...dimensions].map(column),
       ...resources.map((r) => measured(r, "net")),
     ],
-    sliceLast: slice,
-    sliceFirst: slice,
+    sliceLast: () => slice,
+    sliceFirst: () => slice,
   }
 
   const totals = derivedTableOf(physical, id, "totals")
@@ -1909,6 +2095,7 @@ function registerContract(
     ...(!keys.totals
       ? {}
       : { totals: { schema: must(totals).schema, name: must(totals).name } }),
+    ...(!keys.totals ? {} : { keyCode: keyCodeFunctionName(table) }),
     ...(keys.turnoversMonth === undefined
       ? {}
       : {
@@ -1922,6 +2109,7 @@ function registerContract(
               "month",
               timezone
             ),
+            timezone,
             split: keys.turnoversMonth.split,
             resources: data.resources.map((resource) => {
               const resourceId = must(resource.id)
@@ -1945,7 +2133,10 @@ function registerContract(
       )
         ? { momentCollation: "C" as const }
         : {}),
-      columns: columnsFor[kind],
+      ...(ACCUMULATION_KINDS.has(kind)
+        ? { key: [...carrier, ...dimensions].map((c) => c.name) }
+        : {}),
+      columns: columnsFor[kind](),
     })),
     ...(maintainsDerivedTables(keys)
       ? { totalsMaintenance: totalsFunctions(table) }

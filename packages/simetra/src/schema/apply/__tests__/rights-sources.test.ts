@@ -857,6 +857,25 @@ describe("rightsSourceInput", () => {
   })
 })
 
+// Носії прийнятого джерела членства читають факт рівня службових користувачів
+// (спека М9 §5.2): без нього на цілі носіїв не читають, як без решти таблиць.
+describe("rights source input of service users", () => {
+  it("names the service users fact among the holder tables of an adopted membership level", () => {
+    const holderTables = (model: CompiledModel) =>
+      Object.fromEntries(
+        inputOf(model).catalogs.map((c) => [
+          c.level.level === "scope" ? c.level.scopeKindId : "global",
+          c.holderTables.map((t) => `${t.schema}.${t.name}`),
+        ])
+      )
+    expect(holderTables(adopted)[ORG_KIND_ID]).toEqual([
+      "public.membership",
+      "public.users",
+      "simetra.service_users",
+    ])
+  })
+})
+
 describe("rights source input of a snake_case project", () => {
   // Колонки довідників прав несуть `origin.standard` у стилі свого знімка
   // `custom_role` у snake_case. Фізичні імена від стилю не залежать,

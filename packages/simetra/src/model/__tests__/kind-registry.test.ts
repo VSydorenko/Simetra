@@ -134,6 +134,16 @@ describe("KIND_REGISTRY", () => {
     ).toBeDefined()
   })
 
+  it("conditionalPublicRead is true only for Catalog (Документ §5.1)", () => {
+    expect(
+      Object.fromEntries(
+        METADATA_KINDS.map((k) => [k, KIND_REGISTRY[k].conditionalPublicRead])
+      )
+    ).toEqual(
+      Object.fromEntries(METADATA_KINDS.map((k) => [k, k === "Catalog"]))
+    )
+  })
+
   it("materialization and write pattern follow the kind", () => {
     expect(KIND_REGISTRY.Catalog.writePattern).toBe("optimistic")
     expect(KIND_REGISTRY.Document.writePattern).toBe("server")
@@ -281,7 +291,7 @@ describe("standard columns", () => {
     }
   })
 
-  it("catalog key has no default, document key has gen_random_uuid()", () => {
+  it("catalog and document keys have no default", () => {
     const catalogKey = column(catalogColumns(), "ref")
     expect(catalogKey).toMatchObject({
       physicalName: "id",
@@ -293,7 +303,7 @@ describe("standard columns", () => {
 
     const doc = documentSchema.parse({ kind: "Document", name: "Invoice" })
     const docColumns = KIND_REGISTRY.Document.standardColumns(doc, undefined)
-    expect(column(docColumns, "ref")?.default).toBe("gen_random_uuid()")
+    expect(column(docColumns, "ref")?.default).toBeUndefined()
     expect(column(docColumns, "date")).toMatchObject({
       physicalName: "date",
       type: { type: "DateTime" },
@@ -550,7 +560,7 @@ describe("standard columns", () => {
   it("tabular section row has parent_id cascade and line_number", () => {
     const doc = documentSchema.parse({ kind: "Document", name: "Invoice" })
     const docRow = KIND_REGISTRY.Document.tabularSectionColumns?.(doc) ?? []
-    expect(column(docRow, "ref")?.default).toBe("gen_random_uuid()")
+    expect(column(docRow, "ref")?.default).toBeUndefined()
     expect(column(docRow, "parent")).toMatchObject({
       physicalName: "parent_id",
       ref: "owningObject",

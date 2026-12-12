@@ -9,7 +9,12 @@ import {
 } from "../core"
 import { DISCARDS_MAX } from "../session"
 import { statusSourceOf } from "../mutation-status"
-import { createCoreSource, createReadLimiter, type ServerPort } from "../source"
+import {
+  createCoreSource,
+  createReadLimiter,
+  type CoreRunResult,
+  type ServerPort,
+} from "../source"
 import { createFakeSource, type FakeSource } from "../testing/fake-source"
 import {
   DEFAULT_CORE_LIMITS,
@@ -66,7 +71,9 @@ interface Port {
 
 function harness(
   limits?: Partial<CoreLimits>,
-  fakeInit: { readonly beforeWrite?: readonly string[] } = {}
+  fakeInit: { readonly beforeWrite?: readonly string[] } = {},
+  // Відповідь `run` після декодування — лише для гілок, яких сервер не дає.
+  decoded?: (result: CoreRunResult) => CoreRunResult
 ) {
   const fake = createFakeSource({ objects: OBJECTS, epoch: EPOCH, ...fakeInit })
   const queue: (() => void)[] = []
@@ -102,12 +109,20 @@ function harness(
       return fake.server.read(items)
     },
   }
-  const source = createCoreSource(
+  const created = createCoreSource(
     () => fake.adapter,
     fake.index,
     createReadLimiter(DEFAULT_CORE_LIMITS.readParallel),
     server
   )
+  const source =
+    decoded === undefined
+      ? created
+      : {
+          ...created,
+          run: async (operation: Parameters<typeof created.run>[0]) =>
+            decoded(await created.run(operation)),
+        }
   const onStaleClient = vi.fn<(object: string) => void>()
   const core = createCore({
     subject: "u1",
@@ -3490,6 +3505,33 @@ describe("write-back without a full row", () => {
     await settle()
     expect(h.fake.log).toHaveLength(0)
     expect(h.inspect.rowCount()).toBe(0)
+    expect(h.inspect.serviceSizes().journal).toBe(0)
+  })
+
+  // Р-ПМ1-9: `null` — операції без рядка, видимого клієнту; осідає без
+  // write-back і без перечитування навіть на ключі з власником. Журнал таких
+  // операцій не будує, тож `null` підставляє обгортка джерела.
+  it("a null row settles with rows [undefined], no write-back and no read, even on an owned key", async () => {
+    const h = harness(undefined, {}, (result) =>
+      result.ok ? { ...result, rows: [null] } : result
+    )
+    const { card, version } = await mounted(h)
+    const reads = h.fake.log.length
+    const m = h.core.update(
+      TASK,
+      K,
+      { title: "new" },
+      { expectedVersion: version }
+    )
+    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    await settle()
+    expect(h.fake.log.length).toBe(reads)
+    // Без write-back: рядок сховища лишається тим, що було до запису.
+    expect(shown(rowOf(card))).toMatchObject({
+      version,
+      values: { title: "t1" },
+    })
+    expect(shown(rowOf(card)).mutation).toBeUndefined()
     expect(h.inspect.serviceSizes().journal).toBe(0)
   })
 

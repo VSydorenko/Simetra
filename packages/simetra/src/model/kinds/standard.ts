@@ -97,6 +97,12 @@ export interface StandardColumnDef {
    * пара за будь-якої кількості цілей (реєстратор).
    */
   polymorphic?: "whenMany" | "always"
+  /**
+   * Колонка є лише там, де є ціль її `ref` (напр. «Користувачі»): без цілі
+   * стадія 3 її не створює, і помилки немає — на відміну від авторства, що
+   * вмикає сам застосунок (`trackAuthor`).
+   */
+  onlyWithTarget?: true
   title: LocalizedString
 }
 
@@ -270,8 +276,8 @@ export interface RegisterKeySpec {
    * Індекси рухів `(носій, виміри…, period, recorder_type, recorder_id)` і
    * `(носій, period)` — для залишків за ключем і оборотів за період; регістру
    * відомостей їх дає ключ запису, а оборотів у нього немає. Індекс за
-   * вимірами закінчується реєстратором, бо вікно «строго до документа» в
-   * `balance` читає за впорядкованою трійкою (period, тип, id).
+   * вимірами закінчується реєстратором, бо межа `balance` з реєстратором
+   * читає за впорядкованою трійкою (period, тип, id).
    */
   movementIndexes: boolean
   /** Таблиця поточних підсумків `<регістр>_totals`. */
@@ -409,6 +415,13 @@ export interface KindDefinition {
   keyOrder: readonly string[]
   referenceable: boolean
   writePattern: WritePattern
+  /**
+   * Вид може мати умовний `publicRead` (колонка `published`, спека публічної
+   * частини §5.1): лише той, чию шапку не тримає незмінність проведення
+   * (спека «Документ» §5.1). Обов'язковий, без значення за замовчуванням, щоб
+   * новий вид вирішив це свідомо.
+   */
+  conditionalPublicRead: boolean
   /**
    * Standard actions of the object, a function of its settings (rights
    * contract): the vocabulary, requirements and effects are kind facts.
@@ -763,6 +776,32 @@ export function authorColumns(): StandardColumnDef[] {
       ref: "users",
       indexed: true,
       title: { uk: "Автор зміни", en: "Updated by" },
+    },
+  ]
+}
+
+/**
+ * Ознака проведення: коли й ким. Колонки не залежать від `trackAuthor` — їх
+ * пише ядро `post`; `postedBy` без довідника користувачів не існує.
+ */
+export function postedColumns(): StandardColumnDef[] {
+  return [
+    {
+      logicalName: "postedAt",
+      physicalName: "posted_at",
+      type: { type: "DateTime" },
+      notNull: false,
+      title: { uk: "Проведено", en: "Posted at" },
+    },
+    {
+      logicalName: "postedBy",
+      physicalName: "posted_by_id",
+      type: { type: "UUID" },
+      notNull: false,
+      ref: "users",
+      onlyWithTarget: true,
+      indexed: true,
+      title: { uk: "Провів", en: "Posted by" },
     },
   ]
 }

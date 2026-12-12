@@ -156,6 +156,34 @@ describe("root create with creatorMember through the data handler", () => {
     ])
   })
 
+  // Робочі простори — членство, а не запрошення: у проєкті без запрошень
+  // творець кореня бачить свій скоуп, а користувач без членства — нічого.
+  it("without invitations the creator sees the root among its workspaces; a stranger sees none", async () => {
+    const creator = await user(env)
+    const stranger = await user(env)
+    const organization = entryOf(ORGANIZATION)
+    const response = await send(
+      sessionOf(creator),
+      wireOf(createOrganization({ title: "founder" }))
+    )
+    expect(response.ok, JSON.stringify(response)).toBe(true)
+    if (!response.ok) return
+    const { rows } = wireRunResultSchema.parse(response.value)
+    const id = rows![0]![organization.key] as string
+    const rt = await runtime(env, fromPgPool(env.direct))
+    expect(
+      await rt.workspaces(sessionOf(creator), { inProcess: true })
+    ).toEqual([
+      expect.objectContaining({
+        scopeKind: organization.scopeKindId,
+        scope: id,
+      }),
+    ])
+    expect(
+      await rt.workspaces(sessionOf(stranger), { inProcess: true })
+    ).toEqual([])
+  })
+
   const claim = PROVIDER_IDENTITY_SOURCES[testProvider()].anonymousClaim!
   // Без дійсного користувача команди немає (Рт8 спеки П4): гість (claim
   // аноніма) і сесія, `sub` якої не зареєстрований, доходять до бази й там

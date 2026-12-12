@@ -13,7 +13,7 @@ import {
   readResultFromWire,
   rightsValueSchema,
   versionValueSchema,
-  wireRunResultSchema,
+  wireRunResultFor,
   type CatalogEntry,
   type CatalogIndex,
   type Change,
@@ -185,14 +185,17 @@ export interface ServerPort {
 }
 
 /**
- * The outcome of {@link CoreSource.run}: per operation its confirmed row, or
- * `undefined` when the answer carries none (over the response budget), the
- * change set and the row version epoch of the command transaction.
+ * The outcome of {@link CoreSource.run}: per operation its confirmed row,
+ * `undefined` when the answer carries none (over the response budget — the
+ * key is reread), or `null` when the operation has no row visible to the
+ * client (`isRowlessOperation`, principals spec §5.2 — nothing to write back
+ * or reread); the change set and the row version epoch of the command
+ * transaction.
  */
 export type CoreRunResult =
   | {
       ok: true
-      rows: (ServerRow | undefined)[]
+      rows: (ServerRow | undefined | null)[]
       changes: Change[]
       epoch: string
     }
@@ -476,6 +479,29 @@ export function createCoreSource(
         const carried = carriedNames(entry, query)
         if (markers.some((row) => !carries(row, carried))) return internal()
       }
+      // Форма картки (П4-B §5.1): відповідь несе кожну ліниву колонку, а
+      // відсутнє значення — `null`. Рядок без ключа поля не можна записати:
+      // ядро вважало б картку неповною й читало б її без кінця (#640).
+      if (entry !== undefined && "id" in query) {
+        const lazy = entry.attributes
+          .filter((a) => a.load === "lazy")
+          .map((a) => a.name)
+        const missing = lazy.filter((name) =>
+          value.rows.some(
+            (row) => !isMarker(entry, row) && !Object.hasOwn(row, name)
+          )
+        )
+        if (missing.length > 0) {
+          return {
+            ok: false,
+            error: {
+              code: "command.internal",
+              object: query.object,
+              detail: `card answer of ${query.object.kind}.${query.object.name} lacks lazy field(s): ${missing.join(", ")}`,
+            },
+          }
+        }
+      }
       return { ok: true, rows: value as ReadRows, epoch }
     } catch (error) {
       // Сира форма відповіді — дефект джерела, а не вводу ядра: назовні
@@ -652,15 +678,15 @@ export function createCoreSource(
 
   /**
    * Рядки результату `run` за операціями. Значення — від сервера: хибна форма
-   * рядка, зміни поза каталогом чи рядків не стільки, скільки операцій, —
-   * дефект сервера, а не вводу ядра.
+   * рядка, зміни поза каталогом, рядків не стільки, скільки операцій, чи
+   * `null` не на позиції операції без рядка — дефект сервера, а не вводу ядра.
    */
   const decodeRun = (
     entry: CatalogEntry,
-    id: string | undefined,
+    operation: Operation,
     value: unknown
   ): CoreRunResult => {
-    const parsed = wireRunResultSchema.safeParse(value)
+    const parsed = wireRunResultFor([operation]).safeParse(value)
     if (!parsed.success) return internal()
     const { rows, changes, epoch } = parsed.data
     const mapped = changesFromWire(index, changes)
@@ -670,6 +696,12 @@ export function createCoreSource(
       return { ok: true, rows: [undefined], changes: mapped.value, epoch }
     }
     if (rows.length !== 1) return internal()
+    // Операція без рядка, видимого клієнту (спека принципалів §5.2): ні
+    // write-back, ні перечитування — читати нема чого.
+    if (rows[0] === null) {
+      return { ok: true, rows: [null], changes: mapped.value, epoch }
+    }
+    const id = "id" in operation ? operation.id : undefined
     try {
       const row = serverRow(entry, decodeRow(entry, rows[0]!), epoch)
       // Рядок чужого ключа write-back записав би не туди: це дефект сервера.
@@ -707,8 +739,7 @@ export function createCoreSource(
           kernels: { [entry.id]: entry.kernelHash },
         })
       )
-      const id = "id" in operation ? operation.id : undefined
-      return answer.ok ? decodeRun(entry, id, answer.value) : answer
+      return answer.ok ? decodeRun(entry, operation, answer.value) : answer
     },
     async read(requested, options) {
       // Адаптер без `capabilities.include` не віддає `included`: частина йде

@@ -15,13 +15,11 @@ import {
   PROVIDER_OWNER_ROLES,
   SIGNAL_OUTBOX,
   type CatalogModel,
+  type CatalogTable,
   type PhysicalTable,
 } from "simetra/model"
 import {
   canonicalSnapshot,
-  addElement,
-  addElementInput,
-  applyChanges,
   compile,
   explainFunction,
   loadSqlParser,
@@ -29,7 +27,6 @@ import {
   platformTriggers,
   type CompiledModel,
   type CompiledScopeKind,
-  type PlatformTriggerFamily,
   type SchemaPathResolver,
   type SqlParser,
 } from "simetra/compiler"
@@ -76,6 +73,7 @@ import {
   type ClassFixture,
   type OracleShape,
 } from "./fixtures/round-trip-classes"
+import { LAYER_FAMILIES } from "./fixtures/adoption-fate-literal"
 
 /**
  * Спільна підготовка тестів повного round-trip (спека П2 §9): ціль — тінь із SQL
@@ -286,7 +284,7 @@ const catalogSignature = (f: LostFunction) =>
 /**
  * Що round-trip свідомо втрачає: тригери механіки таблиць виду, повернутих
  * як `CustomTable`, і їхні спільні функції в `simetra` з грантами — лише
- * родини, які reverse упізнає за еталоном (`REFERENCED_FAMILIES`). Межа без
+ * родини, які reverse упізнає за еталоном шару (`LAYER_FAMILIES`). Межа без
  * них — межа джерела без цих одиниць. `identities` — втрачені одиниці, які
  * звірка бачить відсутніми.
  */
@@ -327,29 +325,14 @@ export interface Refusal {
   identity?: string
   /** Перша причина відмови (`sql.policy-helper-correlated`). */
   reason?: string
+  /** Неописані таблиці видів, відсортовані (`introspect.simetra-managed`). */
+  tables?: string
+  /** Неописані об'єкти видів, відсортовані (`introspect.simetra-managed`). */
+  objects?: string
 }
 
-/**
- * Відмови прийому з нуля корпусу з регістром залишків `Stock`, доки промоції
- * регістрів немає (#170): функція тригера підсумків пише
- * `simetra.touched_keys`, і компіляція теки зупиняється раніше за стадії
- * декларацій і викликачів definer-функцій (ні `sql.declaration-check-missing`
- * функцій множини, ні `sql.definer-caller-unchecked` перерахунку й перевірки
- * підсумків її не досягають). Решта — функція множини `org` під дослівними
- * політиками кількох таблиць.
- */
-export const STOCK_TOTALS_REFUSALS: readonly Refusal[] = [
-  { code: "sql.command-context-write", name: "app.stock_simetra_totals" },
-  {
-    code: "sql.policy-helper-correlated",
-    schema: "app",
-    name: "org_ids",
-    reason: "outputKey",
-  },
-]
-
 /** Помилки прийому — рівно відмови `refusals`, решти немає. */
-function expectRefusals(
+export function expectRefusals(
   diagnostics: readonly {
     severity: string
     code: string
@@ -364,6 +347,8 @@ function expectRefusals(
       name: d.params?.name,
       identity: d.params?.identity,
       reason: d.params?.reason,
+      tables: d.params?.tables,
+      objects: d.params?.objects,
     }))
   ).toEqual(refusals)
 }
@@ -372,7 +357,10 @@ function expectRefusals(
  * Витяг із фактами `EXECUTE` в одному знімку — як `introspect`: без фактів
  * зворотна генерація не пише декларацій definer-функцій.
  */
-async function extractWithFacts(target: DbConnection, scope: EngineScope) {
+export async function extractWithFacts(
+  target: DbConnection,
+  scope: EngineScope
+) {
   const { extracted, facts } = await engine.extractWithExecuteFacts(
     target,
     scope
@@ -705,28 +693,12 @@ const RESEED: LostFunction = {
 }
 
 /**
- * Родини тригерів з еталоном без теки (план #286, Р2): шар, що не залежить
- * від моделі, — механіка рядка, авторство й незмінність ключа у формі без
- * `WHEN` змісту, а також тригери нумерації (форма за аргументами). Перелік записано тут явно, а не взято з еталона помічника,
- * інакше оракул збігався б з тим, що перевіряє.
- */
-const REFERENCED_FAMILIES: ReadonlySet<PlatformTriggerFamily> = new Set([
-  "mechanics",
-  "author",
-  "key",
-  // Нумерація: тригер несе факти контракту в аргументах, функції спільні, тож
-  // за формою впізнаються й без моделі (нумерація §5.3)
-  "numbering",
-])
-
-/**
- * Механіка джерела, якої не буде після прийому з нуля: таблиця виду стає
- * `CustomTable`, а тригери родин з еталоном (`REFERENCED_FAMILIES`) і їхні
- * спільні функції в `simetra` reverse упізнає за вмістом як платформні й
- * не пише (спека промоції §9.2). Повертає їх лише промоція у вид. Родини,
- * вміст яких залежить від моделі видів (ієрархія тощо, Р3), еталона не
- * мають: вони йдуть у теку як SQL застосунку й не втрачаються — їх
- * перелічує `R3_UNITS` тесту корпусу.
+ * Механіка джерела, якої не буде після прийому з нуля чужої бази (без marker,
+ * шлях 1): таблиця виду стає `CustomTable`, а тригери родин з еталоном шару
+ * (`LAYER_FAMILIES` — ручний літерал, звірений із записом) і їхні спільні
+ * функції в `simetra` reverse упізнає за вмістом як платформні й не пише
+ * (спека промоції §9.2). Повертає їх лише промоція у вид. Родини без еталона
+ * шару йдуть у теку як SQL застосунку й не втрачаються.
  */
 async function mechanicsLoss(source: CompiledModel): Promise<Loss> {
   const units = new Set(source.sqlUnits.map((u) => u.identity))
@@ -734,7 +706,7 @@ async function mechanicsLoss(source: CompiledModel): Promise<Loss> {
   // тригери, яких таблиця не має, тож лишаються лише фактичні одиниці джерела
   const candidates = source.physical.tables.flatMap((t) =>
     platformTriggers(t)
-      .filter((e) => REFERENCED_FAMILIES.has(e.family) && !e.contentUpdate)
+      .filter((e) => LAYER_FAMILIES.includes(e.family) && !e.contentUpdate)
       .map((e) => ({ table: t, entry: e }))
   )
   const triggers = candidates
@@ -1072,11 +1044,8 @@ const functionAcls = (shape: OracleShape, names: readonly string[]) =>
  * Розгортає скомпільовану теку в ціль і веде її ланцюжком §9. Без збереженої
  * теки (`existing` порожній) механіка видів — відома втрата, і вона гучна.
  * `endToEnd` веде повернуту модель ще й повним конвеєром плану й застосування.
- * `untilPromotion` — рівно ті відмови, якими прийом з нуля закінчується, доки
- * промоції регістрів немає (#170): функції підсумків регістра накопичення
- * (тригер регістра залишків пише `simetra.touched_keys`, перерахунок і
- * перевірка — `SECURITY DEFINER`) ремонту не мають, тож ланцюжок тут
- * обривається.
+ * Ціль — рендер бажаного стану без застосування, тож marker немає: це чужа
+ * база (шлях 1).
  */
 export async function deployedRoundTrip(
   files: Map<string, string>,
@@ -1085,8 +1054,7 @@ export async function deployedRoundTrip(
   chain?: (
     adopted: Map<string, string>,
     source: CompiledModel
-  ) => Promise<Map<string, string>>,
-  untilPromotion?: readonly Refusal[]
+  ) => Promise<Map<string, string>>
 ): Promise<{
   source: CompiledModel
   result?: RoundTrip
@@ -1103,13 +1071,6 @@ export async function deployedRoundTrip(
     defaultSchema: source.project.defaultSchema,
     attributeCase: source.project.naming.attributeCase,
     databaseProvider: source.project.database.provider,
-  }
-  if (untilPromotion !== undefined) {
-    // до #170: промоція регістрів повертає вид; тоді — чиста adoption
-    await inTarget(renderDesiredState(source).sql, scope, (target) =>
-      refusedAdoption(target, scope, project, untilPromotion)
-    )
-    return { source }
   }
   if (loss.definers.length > 0) {
     // Без ланцюжка мутацій така фікстура — помилка тесту, не очікувана відмова
@@ -1269,108 +1230,6 @@ function policyCalledDefiners(source: CompiledModel): Set<string> {
   )
 }
 
-/**
- * Ремонтний ланцюжок прийому з нуля фікстури з видами скоупу (Р8): по
- * мутації `add` на кожен вид джерела в порядку проєкту. Корінь-об'єкт виду
- * після прийому — `CustomTable` з фізичним іменем кореня джерела; `scopes` —
- * таблиці, які вид мав у джерелі (корінь — без `scopeColumn`, решта — з
- * колонкою, яку зворотна генерація назвала за фізичним ім'ям носія), а
- * перша мутація ще оголошує `none` таблицям без жодного виду: з першим видом
- * проєкту скоуп оголошує кожна таблиця. Після кожної мутації лишаються рівно
- * відмови класу ремонту функцій ще не повернутих видів.
- */
-export async function restoreScopeKinds(
-  adopted: Map<string, string>,
-  source: CompiledModel
-): Promise<Map<string, string>> {
-  const { project } = source
-  const tables = metaOf(adopted).filter((m) => m.kind === "CustomTable")
-  const adoptedOf = (table: PhysicalTable) => {
-    const meta = tables.find(
-      (m) =>
-        (m.schema ?? project.defaultSchema) === table.schema &&
-        m.physicalName === table.name
-    )
-    expect(meta, `${table.schema}.${table.name}`).toBeDefined()
-    return meta!
-  }
-  const called = policyCalledDefiners(source)
-  // Таблиці платформної установки тека не описує — їх ставить платформа
-  const application = new Set(await applicationTableKeys(source))
-  const applicationTables = source.physical.tables.filter((t) =>
-    application.has(`${t.schema}.${t.name}`)
-  )
-  let files = adopted
-  for (const [index, kind] of source.scopeKinds.entries()) {
-    const declared = project.scopeKinds.find((k) => k.name === kind.name)!
-    const scopes: Record<string, { scope: string; scopeColumn?: string }> = {}
-    let root = declared.root
-    for (const table of applicationTables) {
-      const column = scopeColumnOf(table, kind)
-      if (column === undefined) {
-        if (
-          index === 0 &&
-          source.scopeKinds.every((k) => scopeColumnOf(table, k) === undefined)
-        )
-          scopes[adoptedOf(table).name] = { scope: "none" }
-        continue
-      }
-      const meta = adoptedOf(table)
-      // Основна таблиця об'єкта-кореня: скоуп — її ключ, без `scopeColumn`
-      if (
-        "objectId" in kind.root &&
-        "objectId" in table.origin &&
-        table.origin.objectId === kind.root.objectId &&
-        table.origin.tabularSectionId === undefined &&
-        table.origin.part === undefined
-      ) {
-        scopes[meta.name] = { scope: kind.name }
-        root = { object: { kind: "CustomTable", name: meta.name } }
-        continue
-      }
-      const carrier = meta.columns?.find((c) => c.physicalName === column.name)
-      expect(carrier, `${table.name}.${column.name}`).toBeDefined()
-      scopes[meta.name] = { scope: kind.name, scopeColumn: carrier!.name }
-    }
-    const result = await addElement(
-      files,
-      addElementInput.parse({
-        target: { kind: "Project" },
-        collection: "scopeKinds",
-        element: {
-          name: declared.name,
-          root,
-          setFunction: declared.setFunction,
-        },
-        ...(Object.keys(scopes).length > 0 ? { scopes } : {}),
-      }),
-      { schemaPath, newId: () => randomUUID() }
-    )
-    const pending = source.scopeKinds.slice(index + 1).flatMap((later) => {
-      const name = namedDefiner(source, later)
-      if (name === undefined) return []
-      return [
-        { code: "sql.declaration-check-missing", function: name },
-        ...(called.has(name)
-          ? [{ code: "sql.policy-helper-correlated", function: name }]
-          : []),
-      ]
-    })
-    expect(
-      errors(result.diagnostics).map((d) => ({
-        code: d.code,
-        function: d.params?.function,
-      })),
-      kind.name
-    ).toEqual(pending)
-    // З відмовами класу ремонту зміна записана, без них — чиста
-    if (pending.length > 0) expect(result.written).toBe(true)
-    else expect(result.ok).toBe(true)
-    files = applyChanges(files, result.changes)
-  }
-  return files
-}
-
 /** Метадані об'єктів повернутої теки: вид, схема й фізичне ім'я таблиці. */
 const metaOf = (files: ReadonlyMap<string, string>) =>
   [...files]
@@ -1492,6 +1351,76 @@ export function describeReferenceDomain(): void {
       expect(refusals).toEqual([
         { code: "schema.reserved", file: "sql/simetra/kind_labels.sql" },
       ])
+    })
+  })
+}
+
+/**
+ * Інваріант реєстратора (спека документа §5.7) у знімку компілятора — та сама
+ * форма, яку повертає витяг designer: інакше кожен план бачив би зміну
+ * генерованої колонки, часткового індексу чи `CHECK`. Реєструється з файлу
+ * профілю `postgres`.
+ */
+export function describeRecorderInvariant(): void {
+  describe("the recorder invariant of the snapshot is what the extract returns", () => {
+    it("guard columns, their CHECK, deferred composite FK and partial index, and the header UNIQUE", async () => {
+      const original = await compile(readReferenceDomain(testProvider()))
+      expect(errors(original.diagnostics)).toEqual([])
+      const model = original.model!
+      const { scope } = await engineScope(model)
+      const guarded = model.physical.tables.filter((t) =>
+        t.columns.some((c) => c.origin.recorderGuard === true)
+      )
+      expect(guarded.length).toBeGreaterThan(0)
+      const headers = new Set(
+        guarded.flatMap((t) =>
+          t.foreignKeys
+            .filter((f) => f.columns.includes("recorder_posted"))
+            .map((f) => `${f.references.schema}.${f.references.table}`)
+        )
+      )
+      expect(headers.size).toBeGreaterThan(0)
+      const guardOf = (table: CatalogTable | PhysicalTable) => ({
+        columns: table.columns
+          .filter(
+            (c) => c.name === "recorder_posted" || c.name.startsWith("rec_")
+          )
+          .map(({ name, type, notNull, default: value, generated }) => ({
+            name,
+            type,
+            notNull,
+            default: value,
+            generated,
+          })),
+        order: table.columns.map((c) => c.name),
+        checks: table.checks.filter((c) => c.expression === "recorder_posted"),
+        foreignKeys: table.foreignKeys.filter((f) =>
+          f.columns.includes("recorder_posted")
+        ),
+        indexes: table.indexes.filter((i) => i.where !== undefined),
+      })
+      await inTarget(renderDesiredState(model).sql, scope, async (target) => {
+        const extracted = await engine.extract(target, scope)
+        expect(errors(extracted.diagnostics)).toEqual([])
+        const found = (table: PhysicalTable) =>
+          extracted.model.tables.find(
+            (t) => t.schema === table.schema && t.name === table.name
+          )!
+        for (const table of guarded) {
+          expect(guardOf(found(table))).toEqual(guardOf(table))
+        }
+        for (const name of headers) {
+          const table = model.physical.tables.find(
+            (t) => `${t.schema}.${t.name}` === name
+          )!
+          const uniqueOf = (t: CatalogTable | PhysicalTable) =>
+            t.uniques.filter(
+              (u) => u.columns.length === 2 && u.columns[1] === "posted"
+            )
+          expect(uniqueOf(table)).toHaveLength(1)
+          expect(uniqueOf(found(table))).toEqual(uniqueOf(table))
+        }
+      })
     })
   })
 }

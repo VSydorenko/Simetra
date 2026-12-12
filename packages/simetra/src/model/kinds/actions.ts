@@ -12,6 +12,7 @@ export const STANDARD_ACTIONS = [
   "publish",
   "unpublish",
   "acceptInvitation",
+  "provisionPrincipal",
 ] as const
 
 /** A word of the platform's standard action vocabulary. */
@@ -68,6 +69,29 @@ export interface KindAction {
    * stays empty.
    */
   platform?: true
+}
+
+/**
+ * Canonical names of the columns only a transition action writes: the
+ * transition column and the header of every action with a transition
+ * (`posted_at`, `posted_by_id` next to `posted`). The one source for `"all"`
+ * expansion, the save keys, the insert grant and the custom-action check.
+ */
+export function transitionWrittenColumns(
+  actions: readonly KindAction[]
+): string[] {
+  return [
+    ...new Set(
+      actions.flatMap((a) =>
+        a.transition === undefined
+          ? []
+          : [
+              a.transition.column,
+              ...(a.effects.header === "all" ? [] : a.effects.header),
+            ]
+      )
+    ),
+  ]
 }
 
 /** The extent forms a kind can restrict an action to (rights contract). */
@@ -174,9 +198,40 @@ export const acceptInvitationAction: KindAction = {
   platform: true,
 }
 
+// Одне слово, дві дії з різними ефектами (Р-ПМ1-4): на довіднику членства
+// провізія заповнює колонку користувача рядка, що очікує, на «Користувачах» —
+// вставляє рядок службового користувача. Грант не називає жодної з них.
+/**
+ * Provisioning a service user (principals spec §5.2) on a membership catalog:
+ * the user column of a pending member row becomes the service user. The
+ * compiler adds it to a membership catalog only with the `principals` setting.
+ */
+export const provisionPrincipalMemberAction: KindAction = {
+  name: "provisionPrincipal",
+  requires: [],
+  effects: { dml: ["update"], header: [], tabularSections: false },
+  platform: true,
+}
+
+/**
+ * Provisioning a service user on the Users catalog (global level): inserts
+ * the service user's row — key, name and `userKind`. Its header is resolved
+ * by the rights contract, `effects.header` stays empty.
+ */
+export const provisionPrincipalUsersAction: KindAction = {
+  name: "provisionPrincipal",
+  requires: [],
+  effects: { dml: ["insert"], header: [], tabularSections: false },
+  platform: true,
+}
+
 /** Words of the platform actions: no grant may name them. */
 export const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<string>(
-  [acceptInvitationAction].map((action) => action.name)
+  [
+    acceptInvitationAction,
+    provisionPrincipalMemberAction,
+    provisionPrincipalUsersAction,
+  ].map((action) => action.name)
 )
 
 export function createAction(tabularSections: boolean): KindAction {
@@ -201,18 +256,29 @@ export function updateAction(
 }
 
 // Рухи пише оболонка проведення привілейованим шляхом, а не дія, тож ефект
-// post/unpost — лише ознака проведення в шапці.
+// post/unpost — ознака проведення в шапці й коли/ким (`postedBy` лише там, де є
+// довідник користувачів: контракт зводить шапку до наявних колонок).
+const POSTING_HEADER = ["posted", "postedAt", "postedBy"] as const
+
 export const postAction: KindAction = {
   name: "post",
   requires: ["update"],
-  effects: { dml: ["update"], header: ["posted"], tabularSections: false },
+  effects: {
+    dml: ["update"],
+    header: POSTING_HEADER,
+    tabularSections: false,
+  },
   transition: { column: "posted", from: false, to: true },
 }
 
 export const unpostAction: KindAction = {
   name: "unpost",
   requires: ["post"],
-  effects: { dml: ["update"], header: ["posted"], tabularSections: false },
+  effects: {
+    dml: ["update"],
+    header: POSTING_HEADER,
+    tabularSections: false,
+  },
   transition: { column: "posted", from: true, to: false },
 }
 

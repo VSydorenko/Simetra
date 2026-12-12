@@ -1380,42 +1380,62 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
         ? `${p.statement} (${p.class}) at line ${p.line} is not allowed in the .sql module of a kind object`
         : p.detail === "rowRuleName"
           ? `CHECK at line ${p.line} has no constraint name`
-          : p.detail === undefined || p.detail === "allInSchema"
-            ? `${p.statement} at line ${p.line} is not allowed in a .sql file`
-            : `${p.statement} at line ${p.line} is not allowed in a .sql file: ${p.detail}`,
+          : p.detail === "clusterObject"
+            ? `${p.statement} at line ${p.line} targets a cluster-level object, which the application database does not own`
+            : p.detail === "unknownObjectType"
+              ? `${p.statement} at line ${p.line} targets an object type the compiler does not know`
+              : p.detail === undefined || p.detail === "allInSchema"
+                ? `${p.statement} at line ${p.line} is not allowed in a .sql file`
+                : `${p.statement} at line ${p.line} is not allowed in a .sql file: ${p.detail}`,
     uk: (p) =>
       p.detail === "kindModule"
         ? `${p.statement} (${p.class}) у рядку ${p.line} не дозволений у модулі .sql об'єкта виду`
         : p.detail === "rowRuleName"
           ? `CHECK у рядку ${p.line} не має імені обмеження`
-          : p.detail === undefined || p.detail === "allInSchema"
-            ? `${p.statement} у рядку ${p.line} не дозволений у файлі .sql`
-            : `${p.statement} у рядку ${p.line} не дозволений у файлі .sql: ${p.detail}`,
+          : p.detail === "clusterObject"
+            ? `${p.statement} у рядку ${p.line} стосується об'єкта кластера, яким база застосунку не володіє`
+            : p.detail === "unknownObjectType"
+              ? `${p.statement} у рядку ${p.line} стосується типу об'єкта, якого компілятор не знає`
+              : p.detail === undefined || p.detail === "allInSchema"
+                ? `${p.statement} у рядку ${p.line} не дозволений у файлі .sql`
+                : `${p.statement} у рядку ${p.line} не дозволений у файлі .sql: ${p.detail}`,
     hint: {
       en: (p) =>
         p.detail === "kindModule"
           ? (KIND_MODULE_REPLACEMENT[String(p.class)] ?? KIND_MODULE_GENERAL).en
           : p.detail === "rowRuleName"
             ? "Name the row rule: ALTER TABLE <table> ADD CONSTRAINT <name> CHECK (…). The name identifies the constraint in the database and in explain."
-            : p.detail === "allInSchema"
-              ? "Grant on each object: ON ALL … IN SCHEMA is a one-off action, not a catalog state."
-              : p.feature === "rowLevelSecurity"
-                ? "Row-level security is a property of the table: set rowLevelSecurity on the table in metadata instead of ALTER TABLE."
-                : p.feature === "publication"
-                  ? "The provider creates publications; a .sql file manages only their membership: use ALTER PUBLICATION … ADD/DROP/SET TABLE."
-                  : ".sql files hold objects the model does not own: functions, procedures, aggregates, triggers, views, materialized views, policies, grants, default privileges, comments, extensions, sequences, domains, publication membership (ALTER PUBLICATION), REPLICA IDENTITY and function settings. Tables, indexes and enum types are metadata objects; DROP and data changes are not desired state.",
+            : p.detail === "clusterObject"
+              ? p.feature === "database"
+                ? "CONNECT and logins are an operator operation, not desired state; see docs/external-writer.md of the application."
+                : "A cluster-level object is outside the desired state of the application database."
+              : p.detail === "unknownObjectType"
+                ? "Use a GRANT/REVOKE or COMMENT form on an object of the application database."
+                : p.detail === "allInSchema"
+                  ? "Grant on each object: ON ALL … IN SCHEMA is a one-off action, not a catalog state."
+                  : p.feature === "rowLevelSecurity"
+                    ? "Row-level security is a property of the table: set rowLevelSecurity on the table in metadata instead of ALTER TABLE."
+                    : p.feature === "publication"
+                      ? "The provider creates publications; a .sql file manages only their membership: use ALTER PUBLICATION … ADD/DROP/SET TABLE."
+                      : ".sql files hold objects the model does not own: functions, procedures, aggregates, triggers, views, materialized views, policies, grants, default privileges, comments, extensions, sequences, domains, publication membership (ALTER PUBLICATION), REPLICA IDENTITY and function settings. Tables, indexes and enum types are metadata objects; DROP and data changes are not desired state.",
       uk: (p) =>
         p.detail === "kindModule"
           ? (KIND_MODULE_REPLACEMENT[String(p.class)] ?? KIND_MODULE_GENERAL).uk
           : p.detail === "rowRuleName"
             ? "Дайте правилу рядка ім'я: ALTER TABLE <таблиця> ADD CONSTRAINT <ім'я> CHECK (…). Ім'я ідентифікує обмеження в базі й у explain."
-            : p.detail === "allInSchema"
-              ? "Надавайте гранти на кожен об'єкт: ON ALL … IN SCHEMA — разова дія, а не стан каталогу."
-              : p.feature === "rowLevelSecurity"
-                ? "Row-level security — властивість таблиці: задайте rowLevelSecurity на таблиці в метаданих замість ALTER TABLE."
-                : p.feature === "publication"
-                  ? "Публікації створює провайдер; файл .sql керує лише членством у них: використайте ALTER PUBLICATION … ADD/DROP/SET TABLE."
-                  : "Файли .sql містять об'єкти, якими модель не володіє: функції, процедури, агрегати, тригери, представлення, матеріалізовані представлення, політики, гранти, привілеї за замовчуванням, коментарі, розширення, послідовності, домени, членство в публікаціях (ALTER PUBLICATION), REPLICA IDENTITY і налаштування функцій. Таблиці, індекси й енам-типи — об'єкти метаданих; DROP і зміни даних не є бажаним станом.",
+            : p.detail === "clusterObject"
+              ? p.feature === "database"
+                ? "CONNECT і логіни — операція оператора, а не бажаний стан; див. docs/external-writer.md застосунку."
+                : "Об'єкт кластера поза бажаним станом бази застосунку."
+              : p.detail === "unknownObjectType"
+                ? "Використайте GRANT/REVOKE або COMMENT на об'єкті бази застосунку."
+                : p.detail === "allInSchema"
+                  ? "Надавайте гранти на кожен об'єкт: ON ALL … IN SCHEMA — разова дія, а не стан каталогу."
+                  : p.feature === "rowLevelSecurity"
+                    ? "Row-level security — властивість таблиці: задайте rowLevelSecurity на таблиці в метаданих замість ALTER TABLE."
+                    : p.feature === "publication"
+                      ? "Публікації створює провайдер; файл .sql керує лише членством у них: використайте ALTER PUBLICATION … ADD/DROP/SET TABLE."
+                      : "Файли .sql містять об'єкти, якими модель не володіє: функції, процедури, агрегати, тригери, представлення, матеріалізовані представлення, політики, гранти, привілеї за замовчуванням, коментарі, розширення, послідовності, домени, членство в публікаціях (ALTER PUBLICATION), REPLICA IDENTITY і налаштування функцій. Таблиці, індекси й енам-типи — об'єкти метаданих; DROP і зміни даних не є бажаним станом.",
     },
   },
   "sql.unit-duplicate": {
@@ -1725,8 +1745,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.identity} у рядку ${p.line} — борг дослівного SQL, якого немає в sql-debt.json`,
     hint: {
-      en: "Debt only shrinks: introspect alone writes sql-debt.json, fix only removes entries. Express the statement through metadata (a kind property, an EventSubscription) or as a function in the closed shell (LANGUAGE sql or plpgsql, explicit volatility, SECURITY DEFINER only with SET search_path = ''); moving it from a kind module to sql/ does not make it acceptable.",
-      uk: "Борг лише зменшується: sql-debt.json пише тільки introspect, fix лише прибирає записи. Виразіть оператор метаданими (властивість виду, EventSubscription) або функцією в закритій оболонці (LANGUAGE sql чи plpgsql, явна волатильність, SECURITY DEFINER лише з SET search_path = ''); перенесення з модуля виду в sql/ не робить його прийнятним.",
+      en: "Debt only shrinks: introspect alone writes sql-debt.json, fix only removes entries. Express the statement through metadata (a kind property, an EventSubscription) or as a function in the closed shell (LANGUAGE sql or plpgsql, explicit volatility, SECURITY DEFINER only with SET search_path = ''); moving it from a kind module to sql/ does not make it acceptable. A table grant to an external role is a declaration, not debt, only on a schema-qualified CustomTable (ON TABLE schema.table).",
+      uk: "Борг лише зменшується: sql-debt.json пише тільки introspect, fix лише прибирає записи. Виразіть оператор метаданими (властивість виду, EventSubscription) або функцією в закритій оболонці (LANGUAGE sql чи plpgsql, явна волатильність, SECURITY DEFINER лише з SET search_path = ''); перенесення з модуля виду в sql/ не робить його прийнятним. Табличний грант зовнішній ролі — оголошення, а не борг, лише на CustomTable із кваліфікованою схемою (ON TABLE схема.таблиця).",
     },
   },
   "sql.debt-session-write": {
@@ -3220,6 +3240,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Використайте рядкову форму publicRead або винесіть опубліковані рядки в довідник.",
     },
   },
+  "rights.public-read-published-immutable": {
+    en: (p) =>
+      `publicRead with published on "${p.object}" is not allowed for this kind: the publish and unpublish actions would change the header of an immutable (posted) object`,
+    uk: (p) =>
+      `publicRead з published на "${p.object}" не дозволено для цього виду: дії publish і unpublish змінювали б шапку незмінного (проведеного) об'єкта`,
+    hint: {
+      en: "Use the string form of publicRead, or move the published rows to a catalog.",
+      uk: "Використайте рядкову форму publicRead або винесіть опубліковані рядки в довідник.",
+    },
+  },
   "rights.public-read-published-rights": {
     en: (p) =>
       `publicRead with published on "${p.object}" needs the rights functions of the project: a draft row is shown by the rights, not by the condition`,
@@ -3370,8 +3400,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Дія ${p.action} — платформна: її виконує лише функція платформи, тож жоден грант, deny чи селектор не може її називати`,
     hint: {
-      en: "Remove the action from the entry; accepting an invitation needs no grant.",
-      uk: "Приберіть дію із запису: прийняття запрошення гранту не потребує.",
+      en: "Remove the action from the entry; a platform action needs no grant.",
+      uk: "Приберіть дію із запису: платформна дія гранту не потребує.",
     },
   },
   "rights.invitations-unused": {
@@ -3412,6 +3442,36 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Move the logic into a command hook of the catalog.",
       uk: "Перенесіть логіку в хук команди довідника.",
+    },
+  },
+  "principals.users-required": {
+    en: () =>
+      "Principals are declared, but the project has no Users catalog: a service user is a row of Users",
+    uk: () =>
+      "Принципалів оголошено, але проєкт не має довідника «Користувачі»: службовий користувач — рядок «Користувачів»",
+    hint: {
+      en: 'Add a catalog with role "users", or remove principals from the project.',
+      uk: 'Додайте довідник з роллю "users" або приберіть principals із проєкту.',
+    },
+  },
+  "principals.rights-required": {
+    en: () =>
+      "Principals are declared, but the project has no role assignments: a service user gets its rights only from role assignments",
+    uk: () =>
+      "Принципалів оголошено, але проєкт не має призначень ролей: службовий користувач отримує права лише з призначень ролей",
+    hint: {
+      en: "Declare roles with system role assignments catalogs, or remove principals from the project.",
+      uk: "Оголосіть ролі із системними довідниками «Призначення ролей» або приберіть principals із проєкту.",
+    },
+  },
+  "principals.profile": {
+    en: (p) =>
+      `Principals are declared on the ${p.provider} profile: service users and their keys exist only on the postgres profile`,
+    uk: (p) =>
+      `Принципалів оголошено на профілі ${p.provider}: службові користувачі та їхні ключі є лише на профілі postgres`,
+    hint: {
+      en: 'Set database.provider to "postgres", or remove principals from the project.',
+      uk: 'Задайте database.provider "postgres" або приберіть principals із проєкту.',
     },
   },
   "rights.root-create-author": {
@@ -3924,6 +3984,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Додайте ORDER BY, щоб рядки рухів видавалися в детермінованому порядку.",
     },
   },
+  "posting.movements-reads-register": {
+    en: (p) =>
+      `The movement query block at line ${p.line} reads accumulation register "${p.register}" (${p.relation}), directly or through a view or SQL function`,
+    uk: (p) =>
+      `Блок запиту рухів у рядку ${p.line} читає регістр накопичення "${p.register}" (${p.relation}) прямо або через подання чи SQL-функцію`,
+    hint: {
+      en: "A movement query runs once before the key locks, so its rows must not depend on register balances: read documents and catalogs only, or use a constructor movement.",
+      uk: "Запит рухів виконується один раз до замків ключів, тож його рядки не мають залежати від залишків регістра: читайте лише документи й довідники або використайте рух конструктора.",
+    },
+  },
   "posting.recorder-not-allowed": {
     en: (p) =>
       `Register "${p.name}" does not list document "${p.document}" in its recorderTypes`,
@@ -3932,6 +4002,24 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Add the document to the register's recorderTypes.",
       uk: "Додайте документ до recorderTypes регістра.",
+    },
+  },
+  "posting.recorder-movements-undeclared": {
+    en: (p) =>
+      `Document "${p.document}" is a recorder of register "${p.name}" but does not list it in registerMovements`,
+    uk: (p) =>
+      `Документ "${p.document}" є реєстратором регістра "${p.name}", але не називає його в registerMovements`,
+    hint: {
+      en: "Add the register to the document's registerMovements, or remove the document from the register's recorderTypes.",
+      uk: "Додайте регістр до registerMovements документа або приберіть документ із recorderTypes регістра.",
+    },
+  },
+  "register.recorder-types-empty": {
+    en: (p) => `${p.kind} "${p.name}" has no recorderTypes`,
+    uk: (p) => `${p.kind} "${p.name}" не має recorderTypes`,
+    hint: {
+      en: "List at least one document in recorderTypes: movements of a recorder-keyed register are bound to their recorder by a CHECK and a foreign key.",
+      uk: "Додайте до recorderTypes хоча б один документ: рухи регістра з реєстратором прив'язані до нього CHECK і зовнішнім ключем.",
     },
   },
   "posting.fields-incomplete": {
@@ -4016,8 +4104,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     en: (p) => `Column ${p.name} is already declared in table ${p.table}`,
     uk: (p) => `Колонка ${p.name} уже оголошена в таблиці ${p.table}`,
     hint: {
-      en: "Standard columns of the kind and polymorphic <name>_type/<name>_id pairs take column names too.",
-      uk: "Стандартні колонки виду та поліморфні пари <ім'я>_type/<ім'я>_id теж займають імена колонок.",
+      en: "Standard columns of the kind, polymorphic <name>_type/<name>_id pairs and, in recorder-keyed registers, recorder_posted and rec_<kind label> of each recorder take column names too.",
+      uk: "Стандартні колонки виду, поліморфні пари <ім'я>_type/<ім'я>_id і в регістрах з реєстратором recorder_posted та rec_<мітка> кожного реєстратора теж займають імена колонок.",
     },
   },
   "physical.function-duplicate": {
@@ -5037,6 +5125,26 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
           : "Нічого не записано. Крок лишає рядки, що порушують обмеження DEFERRABLE, або їх відхиляє відкладений тригер: виправте крок або дані, з якими він працює.",
     },
   },
+  "apply.function-reissue-failed": {
+    en: (p) =>
+      `Re-issuing function ${p.function} with its own text after the plan's steps failed with SQLSTATE ${p.sqlstate}: ${p.error}. The transaction was rolled back`,
+    uk: (p) =>
+      `Перевидання функції ${p.function} її ж текстом після кроків плану завершилося помилкою SQLSTATE ${p.sqlstate}: ${p.error}. Транзакцію відкочено`,
+    hint: {
+      en: "Nothing was written. Apply re-issues every plpgsql and sql function of the plan's schemas that the apply role can replace, so that pooled sessions recompile them; the others only get a warning. A failure here comes from the function itself, for example an attribute only a superuser may set. Fix what the database reports and apply again.",
+      uk: "Нічого не записано. Застосування перевидає кожну функцію plpgsql і sql схем плану, яку роль застосування може замінити, щоб сесії пулу перекомпілювали їх; решта отримує лише попередження. Збій тут іде від самої функції, наприклад від атрибута, який вправі задати лише суперкористувач. Виправте те, про що повідомляє база, і застосуйте знову.",
+    },
+  },
+  "apply.function-reissue-skipped": {
+    en: (p) =>
+      `${p.count} function(s) of the plan's schemas were not re-issued after the steps, because the applying role cannot replace them (owner: it lacks the privileges of the function's owner; schema-create: it has no CREATE on the schema): ${p.functions}`,
+    uk: (p) =>
+      `${p.count} функцій схем плану не перевидано після кроків, бо роль застосування не може їх замінити (owner: немає привілеїв власника функції; schema-create: немає CREATE на схему): ${p.functions}`,
+    hint: {
+      en: "Pooled sessions may keep plans of these functions compiled before the steps until they reconnect: their owner re-issues them or restarts the sessions. In a normal deployment the applying role owns the schemas and this does not happen.",
+      uk: "Сесії пулу можуть тримати плани цих функцій, скомпільовані до кроків, доки не перепідключаться: їхній власник перевидає їх або перезапускає сесії. У звичайному розгортанні роль застосування володіє схемами, і такого не буває.",
+    },
+  },
   "apply.not-null-violation": {
     en: (p) =>
       p.detail === "rows"
@@ -5404,6 +5512,40 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Nothing was planned or created. Platform roles live in the cluster, not in the database, so plan and apply do not create them: run `simetra roles` once with a role that has CREATEROLE, and run the command again.",
       uk: "Нічого не сплановано й не створено. Платформні ролі живуть у кластері, а не в базі, тож план і застосування їх не створюють: один раз запустіть `simetra roles` від ролі з CREATEROLE і повторіть команду.",
+    },
+  },
+  "plan.role-missing": {
+    en: (p) =>
+      `The role(s) ${p.roles} that the desired SQL names do not exist on the ${p.server} server`,
+    uk: (p) =>
+      `Ролей ${p.roles}, які названо в бажаному SQL, немає на сервері ${p.server === "shadow" ? "тіні" : "цілі"}`,
+    // Походження ролі читається з даних T0 (`providerRoles` — ролі запиту API
+    // провайдера проєкту), а не з імені: їх створює `roles`, решту — оператор
+    hint: {
+      en: (p) =>
+        [
+          "Nothing was planned or created. Roles live in the cluster, not in the database, so plan and apply do not create them.",
+          p.providerRoles === ""
+            ? undefined
+            : `Run \`simetra roles\` once with a role that has CREATEROLE to create ${p.providerRoles}, and run the command again.`,
+          p.operatorRoles === ""
+            ? undefined
+            : `The operator creates the login and CONNECT for ${p.operatorRoles}; see docs/external-writer.md of the app.`,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" "),
+      uk: (p) =>
+        [
+          "Нічого не сплановано й не створено. Ролі живуть у кластері, а не в базі, тож план і застосування їх не створюють.",
+          p.providerRoles === ""
+            ? undefined
+            : `Один раз запустіть \`simetra roles\` від ролі з CREATEROLE, щоб створити ${p.providerRoles}, і повторіть команду.`,
+          p.operatorRoles === ""
+            ? undefined
+            : `Логін і CONNECT для ${p.operatorRoles} створює оператор; див. docs/external-writer.md застосунку.`,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" "),
     },
   },
   "plan.platform-role-shape": {
@@ -6353,6 +6495,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Нічого не записано. Ролі наявному учаснику призначають команди адміністрування прав.",
     },
   },
+  "maintenance.service-user": {
+    en: (p) =>
+      `The user ${p.user} is a service user: rights maintenance is not available to services`,
+    uk: (p) =>
+      `Користувач ${p.user} службовий: обслуговування прав службам недоступне`,
+    hint: {
+      en: "Nothing was written. A service user gets its level by provisioning and its roles through the rights administration commands.",
+      uk: "Нічого не записано. Службовий користувач отримує рівень провізією, а ролі — командами адміністрування прав.",
+    },
+  },
   "introspect.unrepresentable": {
     en: (p) =>
       `${p.object}: ${p.property} cannot be represented in metadata files: ${p.detail}`,
@@ -6449,6 +6601,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     hint: {
       en: "Either the rights fingerprint of the snapshot (functions and schemas in scope, roles of the profile and their membership) differs from a fresh read of the catalog (check: fingerprint), or the EXECUTE facts derived from the snapshot disagree with the database's own privilege check for a role of the profile (check: privilege; params function, role, privilege), or a SECURITY DEFINER function of the folder has no EXECUTE fact in the snapshot (check: fact; param function). Nothing was written.",
       uk: "Відбиток прав знімка (функції й схеми межі, ролі профілю та їхнє членство) відрізняється від свіжого читання каталогу (check: fingerprint), або факти EXECUTE, виведені зі знімка, розходяться з власною перевіркою привілеїв бази для ролі профілю (check: privilege; параметри function, role, privilege), або SECURITY DEFINER функція теки не має факту EXECUTE у знімку (check: fact; параметр function). Нічого не записано.",
+    },
+  },
+  "introspect.simetra-managed": {
+    en: (p) =>
+      `The database is managed by Simetra, and the metadata folder does not describe its kind objects: ${p.objects}; kind tables: ${p.tables}`,
+    uk: (p) =>
+      `База під керуванням Simetra, а тека метаданих не описує її об'єктів видів: ${p.objects}; таблиць видів: ${p.tables}`,
+    hint: {
+      en: "Introspection adopts a Simetra database only over the metadata folder it was applied from. Restore the metadata folder from git and introspect again; recovering the folder from the marker snapshot is tracked in issue #170. Nothing was written.",
+      uk: "Інтроспекція приймає базу Simetra лише над текою метаданих, з якої її застосовано. Відновіть теку метаданих з git і повторіть інтроспекцію; відновлення теки зі знімка marker — задача #170. Нічого не записано.",
     },
   },
 }

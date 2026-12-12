@@ -48,6 +48,7 @@ export interface ObjectOrigin {
     | "rightsTxRootMarker"
     | "invitations"
     | "invitationJournal"
+    | "serviceUsers"
 }
 
 /**
@@ -211,6 +212,10 @@ export interface PhysicalColumn {
    * таблиці. Вона не поле сутності: її немає ні в
    * команді, ні в рядку результату, ні в каталозі — лише ім'я при полі
    * каталогу рантайму, за яким читання `startsWith` бере індекс.
+   *
+   * `recorderGuard` — колонка інваріанта реєстратора таблиці рухів
+   * (`recorder_posted`, `rec_<мітка>`; спека документа §5.7): її значення
+   * дає DEFAULT чи генерація бази, а рух його не задає й клієнт не бачить.
    */
   origin: {
     elementId?: string
@@ -218,6 +223,7 @@ export interface PhysicalColumn {
     scopeKindId?: string
     copyOf?: CarrierCopyOf
     searchOf?: string
+    recorderGuard?: true
   }
 }
 

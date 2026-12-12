@@ -11,6 +11,7 @@ import { effectsTables, writesByCommandContract } from "../contracts"
 import { writesByCommand } from "../rights/facts"
 import { hasEmptySearchPath, routineLanguage } from "../sql/closed-forms"
 import { executeGrants } from "../sql/execute-grants"
+import { maintenanceSql } from "../rights/guard-units"
 import type { SqlUnit } from "../sql/units"
 import {
   COMMENT_TABLE,
@@ -118,6 +119,8 @@ describe("buildEffectsUnits", () => {
       "number",
       "date",
       "posted",
+      "posted_at",
+      "posted_by_id",
       "deletion_mark",
       "created_at",
       "assignee_id",
@@ -128,7 +131,13 @@ describe("buildEffectsUnits", () => {
       content.filter((c) => !columns.includes(c))
     // Шапка `update` — уся шапка без колонок переходів (спека прав §5.3), тож
     // оновлення порівнює саме їх.
-    const updateCompared = ["posted", "deletion_mark"]
+    // posted_at і posted_by_id пише лише ядро post: `update` їх не змінює.
+    const updateCompared = [
+      "posted",
+      "posted_at",
+      "posted_by_id",
+      "deletion_mark",
+    ]
     const direction = (from: boolean, to: boolean) =>
       raiseIf(
         `OLD.posted IS DISTINCT FROM NEW.posted AND (OLD.posted IS DISTINCT FROM ${from} OR NEW.posted IS DISTINCT FROM ${to})`,
@@ -179,13 +188,13 @@ describe("buildEffectsUnits", () => {
       "ELSIF v_action = 'post' THEN",
       ...onlyOp("UPDATE"),
       ...onUpdate([
-        ...unchanged(t, except("posted")),
+        ...unchanged(t, except("posted", "posted_at", "posted_by_id")),
         ...direction(false, true),
       ]),
       "ELSIF v_action = 'unpost' THEN",
       ...onlyOp("UPDATE"),
       ...onUpdate([
-        ...unchanged(t, except("posted")),
+        ...unchanged(t, except("posted", "posted_at", "posted_by_id")),
         ...direction(true, false),
       ]),
       `ELSIF v_action = '${REASSIGN_ACTION_ID}' THEN`,
@@ -286,7 +295,7 @@ describe("buildEffectsUnits", () => {
         .map((expression) => expression.tree)
     expect(conditions("org_member")).toContainEqual(
       tree(
-        "SELECT TG_OP = 'UPDATE' AND OLD.user_id IS DISTINCT FROM NEW.user_id AND (OLD.user_id IS NOT NULL OR NEW.user_id IS DISTINCT FROM (SELECT simetra.current_user_id()) OR EXISTS (SELECT 1 FROM public.org_member AS member WHERE member.org_id = NEW.org_id AND member.user_id = NEW.user_id AND member.id <> NEW.id))"
+        "SELECT TG_OP = 'UPDATE' AND OLD.user_id IS DISTINCT FROM NEW.user_id AND NOT v_provision AND (OLD.user_id IS NOT NULL OR NEW.user_id IS DISTINCT FROM (SELECT simetra.current_user_id()) OR EXISTS (SELECT 1 FROM public.org_member AS member WHERE member.org_id = NEW.org_id AND member.user_id = NEW.user_id AND member.id <> NEW.id))"
       )
     )
     for (const column of ["invalid", "user_kind"]) {
@@ -442,8 +451,34 @@ describe("buildEffectsUnits", () => {
                 candidate.origin.tabularSectionId === undefined &&
                 candidate.origin.part === undefined
             )
-      const expected =
+      // Правила службових користувачів (спека М9 §5.2) читають
+      // «Користувачів» і факт рівня: правило членства — вид у винятку
+      // провізії, предикат рівня факту, вид у правилі входу; правило рівня
+      // глобальних призначень — лише предикат рівня факту.
+      const globalAssignments = domain.contracts.rightsCatalogs.some(
+        (c) =>
+          c.level.level === "global" &&
+          c.assignments.objectId === table.origin.objectId
+      )
+      const service =
         parent !== undefined
+          ? []
+          : membership !== undefined
+            ? relationsOf(
+                tree(
+                  "SELECT 1 FROM public.users AS su, public.users AS su, simetra.service_users AS f, public.users AS su"
+                )
+              )
+            : globalAssignments
+              ? relationsOf(
+                  tree(
+                    "SELECT 1 FROM public.users AS su, simetra.service_users AS f"
+                  )
+                )
+              : []
+      const expected = [
+        ...service,
+        ...(parent !== undefined
           ? relationsOf(tree(`SELECT 1 FROM ${parent.schema}.${parent.name}`))
           : membership !== undefined
             ? relationsOf(
@@ -451,7 +486,8 @@ describe("buildEffectsUnits", () => {
                   `SELECT 1 FROM ${membership.table.schema}.${membership.table.name} AS member`
                 )
               )
-            : []
+            : []),
+      ]
       expect(
         relationsOf(
           bodyShape(fn.sql).map((s) => s.expressions.map((e) => e.tree))
@@ -595,9 +631,14 @@ describe("buildEffectsUnits", () => {
     expect(raises).toBeGreaterThan(0)
   })
 
+  // Єдиний виняток — вираз режиму обслуговування правил службових
+  // користувачів (Р-ПМ1-8): поза ним прапорців функція не читає.
   it("reads no flags, depth or current user", () => {
+    const maintenance = maintenanceSql("supabase")
+    const withMaintenance: string[] = []
     for (const fn of effects(domain).filter((u) => u.class === "function")) {
-      const shape = bodyShape(fn.sql)
+      if (fn.sql.includes(maintenance)) withMaintenance.push(fn.name)
+      const shape = bodyShape(fn.sql.split(maintenance).join("false"))
       const calls = funcNames(shape)
       expect(calls, fn.identity).not.toContain("current_setting")
       expect(calls, fn.identity).not.toContain("pg_trigger_depth")
@@ -610,6 +651,10 @@ describe("buildEffectsUnits", () => {
         fn.identity
       ).toEqual([])
     }
+    expect(withMaintenance.sort()).toEqual([
+      "global_role_assignments_simetra_effects",
+      "org_member_simetra_effects",
+    ])
   })
 
   it("no effects triggers on registers, constants or without rights functions", async () => {

@@ -78,6 +78,7 @@ import { scopeKindUnreadWarnings } from "./rights/scope-kind-warnings"
 import {
   invitationIssuerDimensionWarnings,
   invitationKinds,
+  platformActionTargets,
   standardActionsOf,
 } from "./rights/invitations"
 import { selfSignUpWarnings } from "./rights/self-sign-up-warning"
@@ -105,7 +106,9 @@ import { buildRightsSignalUnits } from "./rights/signal-triggers"
 import { buildHierarchyUnits } from "./hierarchy-units"
 import { buildLanguageStateUnits } from "./language-state-units"
 import { buildNumberingUnits } from "./numbering-units"
+import { buildMovementFunctionUnits, buildPostingUnits } from "./posting-units"
 import { buildTotalsUnits } from "./totals-units"
+import { buildVirtualTableUnits } from "./virtual-table-units"
 import { buildMechanicsUnits } from "./mechanics-units"
 import { buildKeyUnits } from "./key-units"
 import { buildCarrierUnits } from "./rights/carrier-units"
@@ -571,8 +574,12 @@ export async function runStages(
     stage2.references,
     stage1.project
   )
-  const invitationMembershipIds = new Set(
-    invitationKindsFound.map((k) => k.membership)
+  // Платформні дії моделі й контрактів прав — одне рішення (запрошення й
+  // провізія службових користувачів, спека М9 §5.2).
+  const platformTargets = platformActionTargets(
+    stage1.objects,
+    stage2.references,
+    stage1.project
   )
   const invitationOf = (
     kindId: string
@@ -585,6 +592,23 @@ export async function runStages(
             membership: found.membership,
             assignments: found.assignments,
             expiresInHours,
+          },
+        }
+  }
+  // Вид із провізією службових користувачів на рівні скоупу (спека М9 §5.2):
+  // той самий факт, що дає дію довіднику членства.
+  const principalsOf = (
+    kindId: string
+  ): Pick<CompiledScopeKind, "principals"> => {
+    const found = platformTargets.principals.kinds.find(
+      (k) => k.scopeKindId === kindId
+    )
+    return found === undefined
+      ? {}
+      : {
+          principals: {
+            membership: found.membership,
+            assignments: found.assignments,
           },
         }
   }
@@ -619,6 +643,7 @@ export async function runStages(
           : undefined
       ),
       ...invitationOf(kind.id ?? ""),
+      ...principalsOf(kind.id ?? ""),
     }))
     .sort((a, b) => compareStrings(a.name, b.name))
   // Один контракт «Користувачів» і для шару платформи, і для функцій прав, і
@@ -653,10 +678,18 @@ export async function runStages(
     scopeKinds,
     scopeKindIdByFile,
     rights,
-    users?.objectId,
+    users,
     stage1.project.naming.attributeCase,
     new Set(
       actorSnapshot ? scopeSetFunctions.map((set) => set.scopeKindId) : []
+    ),
+    new Set(
+      hasRightsFunctions(
+        { roles, users, membershipSources: sources.membershipSources },
+        stage1.project.database.provider
+      )
+        ? scopeSetFunctions.map((set) => set.scopeKindId)
+        : []
     )
   )
 
@@ -781,6 +814,22 @@ export async function runStages(
         : [[object.id, label] as const]
     })
   )
+  // Одні контракти регістрів для підсумків і віртуальних таблиць: обидва
+  // генератори читають ту саму спільну проєкцію рухів.
+  const registerUnitsInput = {
+    registers: registerContracts(
+      stage1.objects,
+      physical,
+      stage1.project.naming.attributeCase,
+      stage1.project.timezone
+    ),
+    access,
+    physical,
+    attributeCase: stage1.project.naming.attributeCase,
+    provider: stage1.project.database.provider,
+    module,
+    parse,
+  }
   const baseUnits = [
     ...sql.units.map((unit) => verbatimUnit(unit, ownerId, module)),
     ...wrappers,
@@ -868,20 +917,9 @@ export async function runStages(
     ),
     // Підсумки регістрів накопичення (спека «Регістри» §5.1) — незалежно від
     // прав: інваріант «підсумки = сума рухів» діє в кожному проєкті.
-    ...buildTotalsUnits({
-      registers: registerContracts(
-        stage1.objects,
-        physical,
-        stage1.project.naming.attributeCase,
-        stage1.project.timezone
-      ),
-      access,
-      physical,
-      attributeCase: stage1.project.naming.attributeCase,
-      provider: stage1.project.database.provider,
-      module,
-      parse,
-    }),
+    ...buildTotalsUnits(registerUnitsInput),
+    // Віртуальні таблиці регістрів накопичення (спека «Регістри» §5.2).
+    ...buildVirtualTableUnits(registerUnitsInput),
     ...buildSubscriptionUnits(
       eventSubscriptions,
       physical,
@@ -937,6 +975,7 @@ export async function runStages(
         users,
         membership,
         membershipSources: sources.membershipSources,
+        rightsCatalogs,
       },
       scopeKinds,
       physical,
@@ -978,6 +1017,19 @@ export async function runStages(
   const rightsFunctions = hasRightsFunctions(
     { roles, users, membershipSources: sources.membershipSources },
     stage1.project.database.provider
+  )
+  // Незмінність проведеного — для кожного проєкту: правило діє для будь-якого
+  // автора запису; `command_current` є лише з функціями прав.
+  baseUnits.push(
+    ...buildPostingUnits(
+      physical,
+      stage1.objects,
+      stage1.project.naming.attributeCase,
+      stage1.project.database.provider,
+      rightsFunctions,
+      module,
+      parse
+    )
   )
   // Нумерація — для кожного проєкту (імпорт і мігратор пишуть без команд);
   // `command_current` для префікса є лише з функціями прав (Р-К1-7).
@@ -1078,6 +1130,25 @@ export async function runStages(
         plpgsql,
       })
     : []
+  // Функції рухів оболонки проведення — до ядер: ядра `post`/`unpost` кличуть
+  // їх, і ребро `requires` бере їхню одиницю з `baseUnits`. Ті самі контракти
+  // ядер, тож функції є рівно там, де є ядра.
+  baseUnits.push(
+    ...buildMovementFunctionUnits({
+      catalogCommands,
+      rights,
+      registers: registerUnitsInput.registers,
+      objects: stage1.objects,
+      movementQueries: wrappers,
+      physical,
+      attributeCase: stage1.project.naming.attributeCase,
+      provider: stage1.project.database.provider,
+      module,
+      units: baseUnits,
+      parse,
+      plpgsql,
+    })
+  )
   // Оракул каналу, відправка сигналу й політика `INSERT` outbox — за тією
   // самою умовою, що ядро: сигнали шле лише воно (спека П4-B §8.2). Першими:
   // ядро кличе `simetra.signal`, і ребро `requires` бере її одиницю.
@@ -1287,6 +1358,9 @@ export async function runStages(
       `the invitation existence trigger of ${name(unit.ownerObjectId)}`,
     numbering: (unit) => `the numbering of ${name(unit.ownerObjectId)}`,
     totals: (unit) => `the totals of ${name(unit.ownerObjectId)}`,
+    posting: (unit) => `the posted-state guard of ${name(unit.ownerObjectId)}`,
+    virtualTables: (unit) =>
+      `the virtual tables of ${name(unit.ownerObjectId)}`,
   }
   const fileById = new Map(stage1.objects.map((o) => [o.id ?? "", o.file]))
   const triggerConflicts = subscriptionTriggerConflicts(
@@ -1337,9 +1411,7 @@ export async function runStages(
     actions: objects
       .map((o) => ({
         objectId: o.id,
-        actions: standardActionsOf(o, invitationMembershipIds).map(
-          (a) => a.name
-        ),
+        actions: standardActionsOf(o, platformTargets).map((a) => a.name),
       }))
       .sort((a, b) => compareStrings(a.objectId, b.objectId)),
     scopeKinds,

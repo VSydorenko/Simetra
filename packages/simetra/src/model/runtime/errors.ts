@@ -1,4 +1,5 @@
 import type { MetadataRef } from "../schemas/metadata-ref"
+import type { Shortage } from "./module"
 import type { ObjectOperation } from "./operation"
 
 /** Error codes a command or the runtime factory reports (P4 spec §6.10). */
@@ -28,6 +29,9 @@ export const COMMAND_ERROR_CODES = [
   "invitation.already-member",
   "invitation.rate-limited",
   "invitation.not-pending",
+  // Провізія службового користувача (спека принципалів §5.2): рядок учасника
+  // вже не очікує — користувач заповнений чи рядок позначено.
+  "principal.not-pending",
 ] as const
 
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number]
@@ -133,6 +137,8 @@ interface CommandErrorFields {
   attributes?: string[]
   hashes?: { catalog: string; applied: string | null }
   role?: string
+  /** `ctx.reject` of a posting event; in-process only, the wire form drops it (until К5b). */
+  shortage?: Shortage
 }
 
 /**

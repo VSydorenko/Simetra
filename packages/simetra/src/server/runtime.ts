@@ -378,8 +378,9 @@ export interface CommandRuntime {
    * the user cannot read is `null`. `inProcess` is allowed, as for reads. An
    * anonymous session gets `[]` without a database call. Rejects with
    * `CommandFailure`: `command.forbidden` `reason: "origin"`,
-   * `command.invalid` in a catalog without invitations,
-   * `command.unauthenticated` for an invalid session.
+   * `command.unauthenticated` for an invalid session. It does not depend on
+   * the `invitations` key: a scope membership exists without invitations too
+   * (a root creator).
    */
   workspaces(
     session: SessionClaims,
@@ -1018,7 +1019,9 @@ async function workspaces(
     throw new CommandFailure(ORIGIN_REFUSED)
   }
   rejectNested()
-  requireInvitations(state)
+  // Без `requireInvitations`: робочі простори — членство, а не запрошення
+  // (`rights_my_scopes` — загальна функція прав), тож у проєкті без
+  // запрошень творець кореня теж бачить свій скоуп.
   // Гість не учасник жодного скоупу: до бази не йде.
   if (checkedKind(state.catalog.provider, session) === "anonymous") return []
   const claims = claimsOf(session)

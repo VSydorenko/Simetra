@@ -3,7 +3,7 @@ import {
   roleTableJoin,
   rightsDomainRows,
   rightsLevelOf,
-  effectiveHolderRows,
+  nonServiceHolderRows,
   sourceConditions,
   standardColumn,
   type AssignmentSourceContract,
@@ -339,6 +339,7 @@ export function rightsSourceInput(
       tables: {
         schema: string
         name: string
+        origin: { part?: string }
         columns: {
           name: string
           origin: { standard?: string; scopeKindId?: string }
@@ -359,7 +360,9 @@ export function rightsSourceInput(
         roles: objectRef(catalog.roles.objectId),
         assignments: objectRef(catalog.assignments.objectId),
       },
-      holdersSql: effectiveHolderRows(
+      // Ті самі не службові носії, що `last-full-access` і `holder-exists`
+      // (Р-ПМ1-3): службовий носій рівня не рятує ні на COMMIT, ні в плані
+      holdersSql: nonServiceHolderRows(
         catalog,
         holders,
         source as Pick<PhysicalSnapshot, "tables">,
@@ -379,6 +382,21 @@ export function rightsSourceInput(
               .slice(0, 1)
           : []),
         ...(holders.users === undefined ? [] : [holders.users.table]),
+        // Носії прийнятого джерела членства читають і факт рівня службових
+        // користувачів (`nonServiceHolderRows`): ціль без нього (перше
+        // застосування) носіїв не читає, як і без решти таблиць.
+        ...(holders.users !== undefined &&
+        scopeKindId !== undefined &&
+        !holders.membership.some(
+          (entry) => entry.scopeKindId === scopeKindId
+        ) &&
+        holders.membershipSources.some(
+          (entry) => entry.scopeKindId === scopeKindId
+        )
+          ? source.tables
+              .filter((table) => table.origin.part === "serviceUsers")
+              .map(({ schema, name }) => ({ schema, name }))
+          : []),
       ],
       columns: {
         roles: columns(

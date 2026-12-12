@@ -13,6 +13,7 @@ import {
   type AttributeCase,
   type Catalog,
   type MetadataRef,
+  postsMovements,
   type PhysicalSnapshot,
   type PhysicalTable,
   type StandardColumnDef,
@@ -21,6 +22,8 @@ import {
 import {
   derived,
   mainTableOf,
+  postingFunctions,
+  requiredOnPostSections,
   writesByCommandContract,
   type AccessContract,
   type EventSubscriptionContract,
@@ -40,6 +43,7 @@ import {
   findStyleFreeColumn,
   standardColumn,
   styleFreeColumn,
+  transitionWrittenOf,
 } from "../standard-column"
 import { objectKey, type ParsedObject } from "../stages/files"
 import { handlerAssigns } from "../stages/links"
@@ -110,6 +114,16 @@ export interface CatalogCommandContract {
   carrierLinks: CarrierLink[]
   predefinedColumn?: string
   versionColumn: string
+  /**
+   * Оболонка проведення документа (спека документа §5.4): ядра `post`,
+   * `unpost`, `lock`, `reopen` і функції рухів, які кличуть перші два, та ТЧ
+   * з обов'язковими при проведенні реквізитами. Ті самі факти, що й
+   * `PostingContract`: контракт будується вже після SQL, а ядро — до нього.
+   */
+  posting?: {
+    functions: ReturnType<typeof postingFunctions>
+    requiredSections: ReturnType<typeof requiredOnPostSections>
+  }
   /** `lockAlways` — обробник `beforeWrite` може присвоїти батька (спека П4 §6.6). */
   hierarchy?: { parent: string; lockAlways: boolean }
 }
@@ -225,7 +239,7 @@ export function catalogCommandContracts(input: {
       // дія-перехід: обидва вилучаються з ключів однаково, хоч у системних
       // довідниках прав позначка й не перехід.
       const excluded = new Set([
-        ...rights.transitions.map((t) => t.column),
+        ...transitionWrittenOf(object, table, style),
         standardColumn(table, deletionMarkColumn(), style).name,
       ])
       const standard = KIND_REGISTRY[object.kind].standardColumns(
@@ -330,6 +344,14 @@ export function catalogCommandContracts(input: {
           ),
           ...(predefinedColumn === undefined ? {} : { predefinedColumn }),
           versionColumn: standardColumn(table, versionColumn(), style).name,
+          ...(postsMovements(object.kind, object.data)
+            ? {
+                posting: {
+                  functions: postingFunctions(table),
+                  requiredSections: requiredOnPostSections(object, physical),
+                },
+              }
+            : {}),
           ...(parent === undefined
             ? {}
             : {
@@ -515,17 +537,23 @@ interface ReferenceResolver {
   ): Extract<CommandReference, { form: "pair" }>["targets"]
   /** Посилання реквізитів `Ref` таблиці; колонку знаходить `origin.elementId`. */
   attributes(
-    attributes: readonly Attribute[],
+    attributes: readonly ReferenceSource[],
     table: PhysicalTable
   ): CommandReference[]
 }
+
+/** Що резолвер читає з реквізиту: елемент реєстру з `id` має те саме. */
+export type ReferenceSource = Pick<
+  Attribute,
+  "id" | "array" | "crossScope" | "ref" | "allowedTypes"
+> & { type: string }
 
 /**
  * Цілі посилань — з метаданих, не з FK: масив `Ref` FK не має, а мітки пари
  * в знімку — лише текст CHECK. Ціль без таблиці (перерахування — мітка, а не
  * рядок) посиланням ядра не є.
  */
-function referenceResolver(
+export function referenceResolver(
   objects: readonly ParsedObject[],
   physical: PhysicalSnapshot
 ): ReferenceResolver {

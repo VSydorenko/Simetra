@@ -17,13 +17,28 @@ export const OPERATION_VERBS: Readonly<Record<ObjectOperation, AgentVerb>> = {
   // Запобіжник запису агента судить видачу як запис прав (Р-З1-7): окреме
   // дієслово їй не потрібне.
   issueInvitation: "write",
+  post: "write",
+  unpost: "write",
+  // Запобіжник запису агента судить провізію явною гілкою (Р-ПМ1-10);
+  // `describe` її не показує.
+  provisionPrincipal: "write",
 }
 
-/** Операції рантайму, які об'єкт каталогу має, у порядку `OBJECT_OPERATIONS`. */
+// Провізію агентові не показують (спека принципалів §5.2): агентська сесія
+// її однаково не виконає (`act`), а «Користувачі» без інших операцій
+// показали б дієслово запису.
+const HIDDEN: ReadonlySet<ObjectOperation> = new Set(["provisionPrincipal"])
+
+/**
+ * Операції рантайму, які об'єкт каталогу має й агентові показують, у порядку
+ * `OBJECT_OPERATIONS`.
+ */
 export const operationsOf = (object: {
   operations?: Partial<Record<ObjectOperation, unknown>>
 }): ObjectOperation[] =>
-  OBJECT_OPERATIONS.filter((op) => object.operations?.[op] !== undefined)
+  OBJECT_OPERATIONS.filter(
+    (op) => object.operations?.[op] !== undefined && !HIDDEN.has(op)
+  )
 
 /** Дієслова, доступні об'єкту: ті, чия операція є в його `operations`. */
 export const verbsOf = (object: {

@@ -9,7 +9,8 @@ import {
   catalog,
   customTable,
   document,
-  metaFiles,
+  metaFiles as plainMetaFiles,
+  withMovements,
   numerator,
   organization,
   project,
@@ -17,6 +18,11 @@ import {
   scopedProject,
   uuid,
 } from "./helpers"
+import { WALLET_ID, registersK4 } from "./fixtures/registers-k4"
+
+/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+const metaFiles = (entries: Record<string, unknown>) =>
+  plainMetaFiles(withMovements(entries))
 
 async function contracts(entries: Record<string, unknown>) {
   const result = await compile(metaFiles(entries))
@@ -358,9 +364,9 @@ describe("posting and register contracts", () => {
     expect(posting[0]!.kindLabel).toBe("sale")
   })
 
-  it("posting contract names save", async () => {
+  it("posting contract has no save: the name belongs to the command core", async () => {
     const { posting } = await contracts(withStock({}))
-    expect(posting[0]!.save).toEqual({ schema: "public", name: "sale_save" })
+    expect(posting[0]).not.toHaveProperty("save")
   })
 
   it("required on post lists header and rows", async () => {
@@ -443,20 +449,67 @@ describe("posting and register contracts", () => {
     )
   })
 
-  it("immutability covers header and sections", async () => {
+  it("posting contract has the К3 shape: kernels, privileged functions, no ADR-0017 fields", async () => {
     const { posting } = await contracts(withStock({}))
-    expect(posting[0]!.immutability).toEqual({
-      trigger: "sale_immutable",
-      tables: [
-        { schema: "public", name: "sale" },
-        { schema: "public", name: "goods" },
-      ],
+    expect(posting[0]).toMatchObject({
+      post: { schema: "public", name: "sale_post" },
+      unpost: { schema: "public", name: "sale_unpost" },
+      lock: { schema: "public", name: "sale_lock" },
+      reopen: { schema: "public", name: "sale_reopen" },
+      postMovements: { schema: "public", name: "sale_post_movements" },
+      unpostMovements: { schema: "public", name: "sale_unpost_movements" },
+    })
+    expect(posting[0]).not.toHaveProperty("immutability")
+  })
+
+  it("balanceCheck is gated by the register contract facts: balance and keyCode", async () => {
+    const built = await contracts(withStock({}))
+    const [register] = built.registers
+    expect(register!.keyCode).toBeDefined()
+    expect(register!.virtualTables.map((t) => t.kind)).toContain("balance")
+    expect(built.posting[0]!.movements[0]!.balanceCheck).toEqual({
+      schema: "public",
+      name: "sale_stock_balance_check",
     })
   })
 
-  it("save name collision", async () => {
+  it("turnover register has no balance: no balanceCheck", async () => {
+    const built = await contracts(turnoverStock())
+    expect(built.registers[0]!.virtualTables.map((t) => t.kind)).not.toContain(
+      "balance"
+    )
+    expect(built.posting[0]!.movements[0]).not.toHaveProperty("balanceCheck")
+  })
+
+  it("recorder foreign keys of the movement table carry the stage 3 names", async () => {
+    const result = await compile(metaFiles(withStock({})))
+    expectClean(result, { allow: ["rights.scope-kind-unread"] })
+    const model = result.model!
+    const stock = model.physical.tables.find((t) => t.name === "stock")!
+    const fk = stock.foreignKeys.find((f) =>
+      f.columns.includes("recorder_posted")
+    )!
+    expect(model.contracts.posting[0]!.recorderForeignKeys).toEqual([
+      {
+        registerId: model.contracts.registers[0]!.registerId,
+        table: { schema: "public", name: "stock" },
+        name: fk.name,
+      },
+    ])
+  })
+
+  it("save name collision: the name belongs to the command core", async () => {
     const entries = withStock({})
     entries[CLASH_SQL] = clashFunction("sale_save")
+    const found = (await compile(metaFiles(entries))).diagnostics.filter(
+      (d) => d.code === "physical.function-duplicate"
+    )
+    expect(found).toHaveLength(1)
+  })
+
+  it("post name collision", async () => {
+    const entries = withStock({})
+    entries[CLASH_SQL] = clashFunction("sale_post")
     const found = (await compile(metaFiles(entries))).diagnostics.filter(
       (d) => d.code === "physical.function-duplicate"
     )
@@ -483,13 +536,15 @@ describe("posting and register contracts", () => {
           at,
           { name: "p_recorder_type", type: "text" },
           { name: "p_recorder_id", type: "uuid" },
+          { name: "p_inclusive", type: "boolean" },
         ],
         momentCollation: "C",
+        key: ["item_id"],
         columns: [
           { name: "item_id", type: "uuid" },
           {
             name: "qty",
-            type: "numeric(15,3)",
+            type: "numeric",
             source: { resourceId: expect.any(String), measure: "closing" },
           },
         ],
@@ -498,31 +553,81 @@ describe("posting and register contracts", () => {
         kind: "balanceAndTurnovers",
         function: { schema: "public", name: "stock_balance_and_turnovers" },
         parameters: [from, to],
+        key: ["item_id"],
         columns: [
           { name: "item_id", type: "uuid" },
           {
             name: "qty_opening",
-            type: "numeric(15,3)",
+            type: "numeric",
             source: { resourceId: expect.any(String), measure: "opening" },
           },
           {
             name: "qty_receipt",
-            type: "numeric(15,3)",
+            type: "numeric",
             source: { resourceId: expect.any(String), measure: "receipt" },
           },
           {
             name: "qty_expense",
-            type: "numeric(15,3)",
+            type: "numeric",
             source: { resourceId: expect.any(String), measure: "expense" },
           },
           {
             name: "qty_closing",
-            type: "numeric(15,3)",
+            type: "numeric",
             source: { resourceId: expect.any(String), measure: "closing" },
           },
         ],
       },
     ])
+  })
+
+  it("balance register contract carries key code, project time zone and the key", async () => {
+    const { registers } = await contracts(withStock({}))
+    const [stock] = registers
+    expect(stock!.keyCode).toEqual({
+      schema: "public",
+      name: "stock_simetra_key_code",
+    })
+    expect(stock!.turnoversMonth!.timezone).toBe("UTC")
+    expect(stock!.turnoversMonth!.monthExpression).toContain("UTC")
+    // `p_inclusive` лише в `balance`.
+    for (const t of stock!.virtualTables) {
+      expect(t.parameters.some((p) => p.name === "p_inclusive")).toBe(
+        t.kind === "balance"
+      )
+    }
+  })
+
+  it("turnover register has a key but no key code", async () => {
+    const { registers } = await contracts(turnoverStock())
+    expect(registers[0]).not.toHaveProperty("keyCode")
+    expect(registers[0]!.virtualTables[0]!.key).toEqual(["item_id"])
+  })
+
+  it("scoped balance key lists the result columns in key code argument order", async () => {
+    const result = await compile(registersK4())
+    expectClean(result, { allow: ["rights.scope-kind-unread"] })
+    const model = result.model!
+    const wallet = model.contracts.registers.find(
+      (r) => r.registerId === WALLET_ID
+    )!
+    const movements = model.physical.tables.find(
+      (t) => t.name === wallet.movements.name
+    )!
+    // Аргументи функції коду беремо з виразу індексу знімка, а не з порядку
+    // колонок контракту.
+    const fn = `${wallet.keyCode!.name}(`
+    const expression = movements.indexes
+      .flatMap((i) => i.keys)
+      .map((k) => ("expression" in k ? k.expression : ""))
+      .find((e) => e.includes(fn))!
+    const args = expression
+      .slice(expression.indexOf(fn) + fn.length, expression.lastIndexOf(")"))
+      .split(", ")
+      // Колонка з typmod стоїть у виразі як `(колонка)::базовий тип`.
+      .map((a) => a.replace(/^\((.*)\)::.*$/, "$1").replace(/^"|"$/g, ""))
+    expect(args.length).toBeGreaterThan(1)
+    for (const t of wallet.virtualTables) expect(t.key).toEqual(args)
   })
 
   it("turnover and information registers", async () => {
@@ -539,11 +644,12 @@ describe("posting and register contracts", () => {
         kind: "turnovers",
         function: { schema: "public", name: "stock_turnovers" },
         parameters: [from, to],
+        key: ["item_id"],
         columns: [
           { name: "item_id", type: "uuid" },
           {
             name: "qty",
-            type: "numeric(15,3)",
+            type: "numeric",
             source: { resourceId: expect.any(String), measure: "net" },
           },
         ],
@@ -595,6 +701,7 @@ describe("posting and register contracts", () => {
       at,
       { name: "p_recorder_type", type: "text" },
       { name: "p_recorder_id", type: "uuid" },
+      { name: "p_inclusive", type: "boolean" },
     ])
   })
 
@@ -610,6 +717,7 @@ describe("posting and register contracts", () => {
     expect(balance.turnoversMonth).toEqual({
       table: { schema: "public", name: "stock_turnovers_month" },
       monthExpression: expression,
+      timezone: "Europe/Kyiv",
       split: true,
       resources: [
         {
@@ -628,6 +736,7 @@ describe("posting and register contracts", () => {
     expect(turnover.turnoversMonth).toEqual({
       table: { schema: "public", name: "stock_turnovers_month" },
       monthExpression: expression,
+      timezone: "Europe/Kyiv",
       split: false,
       resources: [{ resourceId: expect.any(String), column: "qty" }],
     })
@@ -660,11 +769,13 @@ describe("posting and register contracts", () => {
         name,
         physicalName: name.toLowerCase(),
         kindLabel: name.toLowerCase(),
+        recorderTypes: [{ kind: "Document", name: "Sale" }],
         ...extra,
       },
     })
     const { registers } = await contracts({
       "project.meta.json": project(),
+      "documents/Sale/Sale.meta.json": document("Sale"),
       ...register(uuid(1), "Stock", {
         resources: resourcesOf(amountId, qtyId),
       }),
@@ -718,12 +829,61 @@ describe("posting and register contracts", () => {
     ])
   })
 
+  // Тип міри — розширений тип ресурсу (спека «Регістри» §5.2): сума за
+  // багато місяців і залишок на минулий момент виходять за тип ресурсу.
+  it.each([
+    [{ type: "Integer" }, "bigint"],
+    [{ type: "Numeric", precision: 15, scale: 3 }, "numeric"],
+  ])(
+    "every measure of a %o resource is the widened type",
+    async (resource, measure) => {
+      const { registers } = await contracts({
+        "project.meta.json": project(),
+        "documents/Sale/Sale.meta.json": document("Sale"),
+        "accumulation-registers/Stock/Stock.meta.json": {
+          id: uuid(905),
+          kind: "AccumulationRegister",
+          name: "Stock",
+          physicalName: "stock",
+          kindLabel: "stock",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
+          resources: [attribute("qty", resource)],
+        },
+        "accumulation-registers/Sales/Sales.meta.json": {
+          id: uuid(906),
+          kind: "AccumulationRegister",
+          name: "Sales",
+          physicalName: "sales",
+          kindLabel: "sales",
+          registerType: "Turnover",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
+          resources: [attribute("qty", resource)],
+        },
+      })
+      expect(
+        registers.flatMap((r) =>
+          r.virtualTables.flatMap((t) =>
+            t.columns.map((c) => [t.kind, c.name, c.type])
+          )
+        )
+      ).toEqual([
+        ["balance", "qty", measure],
+        ["balanceAndTurnovers", "qty_opening", measure],
+        ["balanceAndTurnovers", "qty_receipt", measure],
+        ["balanceAndTurnovers", "qty_expense", measure],
+        ["balanceAndTurnovers", "qty_closing", measure],
+        ["turnovers", "qty", measure],
+      ])
+    }
+  )
+
   it("turnover register maintains derived tables", async () => {
     const register = (await contracts(turnoverStock())).registers[0]!
     expect(register).not.toHaveProperty("totals")
     expect(register.turnoversMonth).toEqual({
       table: { schema: "public", name: "stock_turnovers_month" },
       monthExpression: expect.any(String),
+      timezone: expect.any(String),
       split: false,
       resources: [{ resourceId: expect.any(String), column: "qty" }],
     })
@@ -762,11 +922,17 @@ describe("posting and register contracts", () => {
     const names = [
       posting!.post.name,
       posting!.unpost.name,
+      posting!.lock.name,
+      posting!.reopen.name,
+      posting!.postMovements.name,
+      posting!.unpostMovements.name,
+      posting!.movements[0]!.balanceCheck!.name,
       ...register!.virtualTables.map((t) => t.function.name),
       register!.totalsMaintenance!.recalculate.name,
       register!.totalsMaintenance!.verify.name,
     ]
     expect(names).toContain("sale_unpost")
+    expect(names).toContain("sale_stock_balance_check")
     for (const name of names) {
       const entries = withStock({})
       entries[CLASH_SQL] = clashFunction(name)
@@ -794,6 +960,7 @@ describe("posting and register contracts", () => {
         physicalName: "sales",
         kindLabel: "sales",
         registerType: "Turnover",
+        recorderTypes: [{ kind: "Document", name: "Sale" }],
         resources: [
           attribute("amount", { type: "Numeric", precision: 15, scale: 2 }),
         ],
@@ -807,6 +974,7 @@ describe("posting and register contracts", () => {
         kindLabel: "rates",
         periodicity: "Day",
         writeMode: "RecorderSubordinate",
+        recorderTypes: [{ kind: "Document", name: "Sale" }],
         resources: [
           attribute("rate", { type: "Numeric", precision: 15, scale: 4 }),
         ],

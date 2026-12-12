@@ -486,7 +486,7 @@ describe("create with a client id (§7.1, invariant 19)", () => {
     const m = h.core.create(TASK, { org: S, title: "new" })
     await settle()
     const id = (h.port.requests.at(-1)!.operation as { id: string }).id
-    h.fake.edit(TASK, id, { title: "newer" })
+    h.fake.edit(TASK, id, { title: "newer", notes: null })
     const card = h.core.view({ kind: "card", object: TASK, key: id })
     const { unsubscribe } = watch(card)
     await settle()

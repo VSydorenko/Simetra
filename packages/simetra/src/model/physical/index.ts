@@ -7,6 +7,7 @@ export {
 } from "./pg-types"
 export {
   periodFrom,
+  qualifiedPeriodFrom,
   truncatedPeriodExpression,
   type PeriodUnit,
 } from "./period"

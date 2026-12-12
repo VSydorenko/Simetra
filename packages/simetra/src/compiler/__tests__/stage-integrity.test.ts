@@ -391,6 +391,12 @@ describe("stage 4: integrity", () => {
       }),
     })
     expect(result.diagnostics.map((d) => [d.code, d.file, d.pointer])).toEqual([
+      // Invoice — документ, але регістра в registerMovements не називає.
+      [
+        "posting.recorder-movements-undeclared",
+        "information-registers/Log/Log.meta.json",
+        "/recorderTypes/0",
+      ],
       [
         "register.recorder-kind",
         "information-registers/Log/Log.meta.json",
@@ -425,27 +431,28 @@ describe("stage 4: integrity", () => {
       "catalogs/A/A.meta.json": catalog("A", { physicalName: "shared" }),
       "documents/B/B.meta.json": document("B", { physicalName: "shared" }),
     })
-    // Імена похідних функцій від таблиці теж збігаються: функції ефектів
-    // і `save` — ядра команд довідника й оболонки проведення.
+    // Імена похідних функцій від таблиці теж збігаються: ядро команд і
+    // функція ефектів довідника й документа.
     expect(
       result.diagnostics
         .filter((d) => d.code === "physical.function-duplicate")
         .map((d) => d.params?.name)
         .sort()
-    ).toEqual(["shared_save", "shared_simetra_effects"])
+    ).toEqual([
+      "shared_create_root",
+      "shared_mark_deletion",
+      "shared_save",
+      "shared_simetra_effects",
+    ])
     expect(result.diagnostics).toEqual([
-      expect.objectContaining({
-        code: "physical.function-duplicate",
-        severity: "error",
-        file: "documents/B/B.meta.json",
-        pointer: "/physicalName",
-      }),
-      expect.objectContaining({
-        code: "physical.function-duplicate",
-        severity: "error",
-        file: "documents/B/B.meta.json",
-        pointer: "/physicalName",
-      }),
+      ...Array.from({ length: 4 }, () =>
+        expect.objectContaining({
+          code: "physical.function-duplicate",
+          severity: "error",
+          file: "documents/B/B.meta.json",
+          pointer: "/physicalName",
+        })
+      ),
       expect.objectContaining({
         code: "physical.table-duplicate",
         severity: "error",

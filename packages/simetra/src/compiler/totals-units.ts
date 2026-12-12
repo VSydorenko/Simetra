@@ -1,6 +1,8 @@
 import {
   monthColumn,
   movementTypeColumn,
+  periodColumn,
+  qualifiedPeriodFrom,
   quoteIdent,
   recorderColumns,
   singletonColumn,
@@ -31,6 +33,7 @@ import { generatedUnit, type SqlUnit } from "./sql/units"
 import { sqlLiteral } from "./stages/model"
 import { findStandardColumn, standardColumn } from "./standard-column"
 import {
+  baseType,
   keyCodeFunctionName,
   totalsFunctionName,
   totalsTriggerNames,
@@ -82,11 +85,6 @@ export const KEY_CODE_TEXT_CASTS: readonly string[] = [
   "character varying",
   "numeric",
 ]
-
-/** Тип колонки без typmod — так його друкує підпис функції в каталозі. */
-function baseType(pgType: string): string {
-  return pgType.replace(/\(\d+(?:,\d+)?\)/, "")
-}
 
 /**
  * Код одного значення скалярного типу `type`: текст, однаковий у кожній
@@ -290,6 +288,7 @@ interface RegisterShape {
   monthExpression: string
   /** Ресурси: колонка рухів, підсумків і обороту(ів). */
   resources: {
+    resourceId: string
     movement: string
     total?: string
     turnovers: { receipt: string; expense: string } | { column: string }
@@ -298,6 +297,7 @@ interface RegisterShape {
   totals?: { table: QualifiedName; arbiter: string }
   columns: {
     active: string
+    period: string
     movementType?: string
     recorderType: string
     recorderId: string
@@ -360,6 +360,7 @@ function shapeOf(
         return found.name
       }
       return {
+        resourceId: resource.resourceId,
         movement: column(movements),
         ...(total === undefined ? {} : { total: column(total) }),
         turnovers:
@@ -387,6 +388,7 @@ function shapeOf(
         }),
     columns: {
       active: standardColumn(movements, activeDef!, attributeCase).name,
+      period: standardColumn(movements, periodColumn(), attributeCase).name,
       ...(movementType === undefined
         ? {}
         : { movementType: movementType.name }),
@@ -396,15 +398,27 @@ function shapeOf(
   }
 }
 
-/** Рядки переходу події під псевдонімами: знак, ключ, момент, місяць, ресурси. */
-function transitionRows(
+/**
+ * Джерело рядків переходу: вираз у `FROM`, псевдонім, знак внеску й умова.
+ * Подія тригера бере таблиці переходу (`new_rows`, `old_rows`), слот К3 —
+ * масив рухів і наявні рухи реєстратора; у кожного одна таблиця в `FROM`,
+ * бо вираз місяця читає `period` без кваліфікатора.
+ */
+export interface TransitionSource {
+  from: string
+  alias: string
+  sign: string
+  where?: string
+}
+
+/** Рядки переходу під псевдонімами: знак, ключ, момент, місяць, ресурси. */
+function rowsOf(
   shape: RegisterShape,
-  operation: TotalsOperation
+  sources: readonly TransitionSource[]
 ): string {
   const { columns, key, resources } = shape
-  return SOURCES[operation]
-    .map((alias) => {
-      const { table, sign } = SOURCE[alias]
+  return sources
+    .map(({ from, alias, sign, where }) => {
       const col = (name: string) => `${alias}.${q(name)}`
       const list = [
         `${sign} AS ${SIGN}`,
@@ -420,9 +434,24 @@ function transitionRows(
         `${col(columns.recorderId)} AS ${RECORDER_ID}`,
         ...resources.map((r, i) => `${col(r.movement)} AS ${resourceAlias(i)}`),
       ]
-      return `SELECT ${list.join(", ")} FROM ${table} ${alias}`
+      return `SELECT ${list.join(", ")} FROM ${from} ${alias}${where === undefined ? "" : ` WHERE ${where}`}`
     })
     .join(" UNION ALL ")
+}
+
+/** Рядки переходу події тригера: таблиці переходу, знак «+» нових і «−» старих. */
+function transitionRows(
+  shape: RegisterShape,
+  operation: TotalsOperation
+): string {
+  return rowsOf(
+    shape,
+    SOURCES[operation].map((alias) => ({
+      from: SOURCE[alias].table,
+      alias,
+      sign: SOURCE[alias].sign,
+    }))
+  )
 }
 
 /** Сума ресурсу активних рядків з умовою `filter`; порожня — нуль. */
@@ -469,13 +498,17 @@ function upsert(options: {
   )
 }
 
-/** Оператори однієї події: кроки 1–5 спеки «Регістри» §5.1. */
-function operationBody(
+/**
+ * Кроки 2–3: upsert обертів, а для регістра залишків — і підсумків, по рядках
+ * переходу `rows`. Єдиний рендер для тригера й слота попередніх замків К3
+ * (спека документа §5.4): слот не має другого автора підсумків, лише інші
+ * джерела рядків. `where` — умова кроку 0 (корінь скоупу, якого вже немає).
+ */
+function aggregateUpserts(
   shape: RegisterShape,
-  operation: TotalsOperation,
-  keyCode: QualifiedName | undefined
-): string[] {
-  const rows = transitionRows(shape, operation)
+  rows: string,
+  targets: { turnovers: string; totals: string }
+): { statements: string[]; where: string | undefined } {
   const key = shape.key.map((_, i) => `t.${keyAlias(i)}`)
   const carrier = shape.key.length > 0 ? key[0]! : ""
   // Крок 0: ключі кореня, якого вже немає (каскад від його видалення),
@@ -506,7 +539,7 @@ function operationBody(
               },
             ]
       ),
-      target: "v_turnovers",
+      target: targets.turnovers,
     }),
   ]
   if (shape.totals !== undefined) {
@@ -523,10 +556,24 @@ function operationBody(
           column: r.total!,
           value: `${delta(i, `t.${MOVEMENT_TYPE} = ${RECEIPT}`)} - ${delta(i, `t.${MOVEMENT_TYPE} = ${EXPENSE}`)}`,
         })),
-        target: "v_totals",
+        target: targets.totals,
       })
     )
   }
+  return { statements, where }
+}
+
+/** Оператори однієї події: кроки 1–5 спеки «Регістри» §5.1. */
+function operationBody(
+  shape: RegisterShape,
+  operation: TotalsOperation,
+  keyCode: QualifiedName | undefined
+): string[] {
+  const rows = transitionRows(shape, operation)
+  const { statements, where } = aggregateUpserts(shape, rows, {
+    turnovers: "v_turnovers",
+    totals: "v_totals",
+  })
   // Крок 4: нульові рядки зачеплених ключів — за `ctid` з upsert: рядки
   // замкнені цією транзакцією, тож ніхто їх між операторами не змінив, а
   // пошук за ключем через `=` пропустив би ключ з `NULL`.
@@ -541,6 +588,40 @@ function operationBody(
   if (keyCode !== undefined)
     statements.push(...touchedKeys(shape, rows, where, keyCode))
   return statements
+}
+
+/** Змінна plpgsql слота: `ctid` нульових рядків лишає тригер, не слот. */
+export const SLOT_TARGET = "v_slot"
+
+/**
+ * Слот попередніх замків `post` (спека документа §5.4, крок 4): ті самі
+ * upsert-и обертів і підсумків, що в тригера, з нульовою дельтою по множині
+ * «ключі наявних рухів реєстратора» ∪ «ключі нових рядків» (`rows` — вираз
+ * масиву рухів). Нульові рядки прибирає крок 4 тригера, не слот. Регістр без
+ * обертів (підпорядкований регістр відомостей) слота не має — `undefined`.
+ */
+export function registerSlot(
+  register: RegisterContract,
+  physical: PhysicalSnapshot,
+  attributeCase: AttributeCase,
+  input: { array: string; recorderType: string; recorderId: string }
+): string[] | undefined {
+  const shape = shapeOf(register, physical, attributeCase)
+  if (shape === undefined) return undefined
+  const { columns } = shape
+  const rows = rowsOf(shape, [
+    {
+      from: qualified(shape.register.movements),
+      alias: "o",
+      sign: "0",
+      where: `o.${q(columns.recorderType)} = ${input.recorderType} AND o.${q(columns.recorderId)} = ${input.recorderId}`,
+    },
+    { from: `unnest(${input.array})`, alias: "n", sign: "0" },
+  ])
+  return aggregateUpserts(shape, rows, {
+    turnovers: SLOT_TARGET,
+    totals: SLOT_TARGET,
+  }).statements
 }
 
 /**
@@ -595,10 +676,117 @@ function triggerBody(
   ].join("\n")
 }
 
+/** Псевдонім рядка рухів спільної проєкції. */
+const MOVEMENT = "mv"
+const EQUALS = "OPERATOR(pg_catalog.=)"
+const NEGATE = "OPERATOR(pg_catalog.-)"
+
+/**
+ * Спільна проєкція «рух → (значення ключа, знакові внески)» (спека «Регістри»
+ * §5.2, Р-К5a-6): ключ, знак і фільтр `active` перерахунок, перевірка й
+ * віртуальні таблиці беруть лише звідси, тож вид з проводками додасть другу
+ * ногу в одному місці. Вирази — над псевдонімом `alias` рядка `movements` і
+ * повністю кваліфіковані (Р-К5a-7): тіла віртуальних таблиць не мають
+ * `search_path`. Ключ і колонки умов — голі колонки рухів: умову на код
+ * ключа планувальник переносить у гілку `UNION ALL` лише над колонкою
+ * (Р-К5a-4), а умови моменту й реєстратора йдуть в індекс рухів.
+ */
+export interface MovementProjection {
+  movements: QualifiedName
+  alias: string
+  /** Умова «рух активний»: неактивний не входить ні в що. */
+  active: string
+  /** Ключ регістра (носій, виміри) у порядку аргументів функції коду. */
+  key: { column: string; value: string }[]
+  /** Голі колонки для умов викликача: момент і реєстратор руху. */
+  period: string
+  recorderType: string
+  recorderId: string
+  /** Місяць руху за поясом проєкту — той самий, що ключ `turnovers_month`. */
+  month: string
+  /** Внески одного руху за мірою; ресурси в порядку файлу. */
+  resources: {
+    resourceId: string
+    /** Прихід і витрата (регістр залишків) чи оборот (оборотний регістр). */
+    turnover: { receipt: string; expense: string } | { net: string }
+    /** Внесок у залишок: прихід додає, витрата віднімає; є з `totals`. */
+    balance?: string
+  }[]
+}
+
+function projectionOf(shape: RegisterShape): MovementProjection {
+  const turnovers = shape.register.turnoversMonth
+  if (turnovers === undefined)
+    throw new Error(`internal: no turnovers month for ${shape.movements.name}`)
+  const mv = (name: string) => `${MOVEMENT}.${q(name)}`
+  const { columns } = shape
+  const type =
+    columns.movementType === undefined ? undefined : mv(columns.movementType)
+  // Шукана форма `CASE WHEN … OPERATOR(pg_catalog.=)`: проста `CASE x WHEN`
+  // бере `=` через `search_path`.
+  const is = (kind: string) => {
+    if (type === undefined)
+      throw new Error(`internal: no movement type on ${shape.movements.name}`)
+    return `${type} ${EQUALS} ${kind}`
+  }
+  return {
+    movements: shape.register.movements,
+    alias: MOVEMENT,
+    active: mv(columns.active),
+    key: shape.key.map((k) => ({ column: k.name, value: mv(k.name) })),
+    period: mv(columns.period),
+    recorderType: mv(columns.recorderType),
+    recorderId: mv(columns.recorderId),
+    month: qualifiedPeriodFrom(
+      mv(columns.period),
+      "'month'",
+      sqlLiteral(turnovers.timezone)
+    ),
+    resources: shape.resources.map((r) => {
+      const value = mv(r.movement)
+      // Нуль — типу ресурсу з typmod: міра віртуальної таблиці з самих нулів
+      // тоді має масштаб ресурсу (`0.000`, а не `0`), спека «Регістри» §5.2.
+      const column = shape.movements.columns.find((c) => c.name === r.movement)
+      if (column === undefined)
+        throw new Error(`internal: missing resource ${r.movement}`)
+      const zero = `0::${column.type}`
+      return {
+        resourceId: r.resourceId,
+        turnover:
+          "column" in r.turnovers
+            ? { net: value }
+            : {
+                receipt: `CASE WHEN ${is(RECEIPT)} THEN ${value} ELSE ${zero} END`,
+                expense: `CASE WHEN ${is(EXPENSE)} THEN ${value} ELSE ${zero} END`,
+              },
+        ...(shape.totals === undefined
+          ? {}
+          : {
+              balance: `CASE WHEN ${is(RECEIPT)} THEN ${value} WHEN ${is(EXPENSE)} THEN (${NEGATE} ${value}) ELSE ${zero} END`,
+            }),
+      }
+    }),
+  }
+}
+
+/**
+ * Спільна проєкція (`MovementProjection`) регістра з місячними оборотами;
+ * без них — `undefined` (похідних частин немає). Частини `totals` і
+ * `turnovers_month` для перерахунку й перевірки К4 будує з неї `partsOf`.
+ */
+export function derivedParts(
+  register: RegisterContract,
+  physical: PhysicalSnapshot,
+  attributeCase: AttributeCase
+): MovementProjection | undefined {
+  const shape = shapeOf(register, physical, attributeCase)
+  return shape === undefined ? undefined : projectionOf(shape)
+}
+
 /**
  * Похідна таблиця для перерахунку й перевірки: її ключ і ресурси як вирази
- * над активним рухом `mv`. Внески рахуються тут окремо від дельт тригера:
- * перевірка — незалежний оракул тригера, а не його копія.
+ * спільної проєкції над активним рухом. Внески рахуються тут окремо від
+ * дельт тригера: перевірка — незалежний оракул тригера, а не його копія.
  */
 interface DerivedPart {
   part: "totals" | "turnovers_month"
@@ -611,37 +799,29 @@ interface DerivedPart {
   values: { column: string; value: string }[]
 }
 
-function derivedParts(shape: RegisterShape): DerivedPart[] {
-  const mv = (name: string) => `mv.${q(name)}`
-  const type =
-    shape.columns.movementType === undefined
-      ? undefined
-      : mv(shape.columns.movementType)
-  const only = (kind: string, value: string) =>
-    `CASE WHEN ${type} = ${kind} THEN ${value} ELSE 0 END`
-  const keyColumns = shape.key.map((k) => k.name)
+function partsOf(shape: RegisterShape): DerivedPart[] {
+  const projection = projectionOf(shape)
+  const keyColumns = projection.key.map((k) => k.column)
+  const keyValues = projection.key.map((k) => k.value)
+  // Ресурси проєкції й форми — той самий список у тому самому порядку.
+  const contribution = (i: number) => projection.resources[i]!
   const parts: DerivedPart[] = [
     {
       part: "turnovers_month",
       table: shape.turnovers.table,
       keyColumns: [...keyColumns, shape.turnovers.month],
-      // Вираз місяця контракту читає `period` без кваліфікатора: у FROM
-      // одна таблиця рухів.
-      keyValues: [...keyColumns.map(mv), shape.monthExpression],
-      values: shape.resources.flatMap((r) =>
-        "column" in r.turnovers
-          ? [{ column: r.turnovers.column, value: mv(r.movement) }]
-          : [
-              {
-                column: r.turnovers.receipt,
-                value: only(RECEIPT, mv(r.movement)),
-              },
-              {
-                column: r.turnovers.expense,
-                value: only(EXPENSE, mv(r.movement)),
-              },
-            ]
-      ),
+      keyValues: [...keyValues, projection.month],
+      values: shape.resources.flatMap((r, i) => {
+        const turnover = contribution(i).turnover
+        if ("column" in r.turnovers && "net" in turnover)
+          return [{ column: r.turnovers.column, value: turnover.net }]
+        if ("receipt" in r.turnovers && "receipt" in turnover)
+          return [
+            { column: r.turnovers.receipt, value: turnover.receipt },
+            { column: r.turnovers.expense, value: turnover.expense },
+          ]
+        throw new Error(`internal: turnover measures of ${r.resourceId}`)
+      }),
     },
   ]
   if (shape.totals !== undefined)
@@ -649,14 +829,19 @@ function derivedParts(shape: RegisterShape): DerivedPart[] {
       part: "totals",
       table: shape.totals.table,
       keyColumns,
-      keyValues: keyColumns.map(mv),
-      // Залишок: прихід додає, витрата віднімає.
-      values: shape.resources.map((r) => ({
+      keyValues,
+      values: shape.resources.map((r, i) => ({
         column: r.total!,
-        value: `CASE ${type} WHEN ${RECEIPT} THEN ${mv(r.movement)} WHEN ${EXPENSE} THEN -${mv(r.movement)} ELSE 0 END`,
+        value: contribution(i).balance!,
       })),
     })
   return parts
+}
+
+/** Активні рухи під псевдонімом проєкції. */
+function activeMovements(shape: RegisterShape): string {
+  const projection = projectionOf(shape)
+  return `FROM ${qualified(projection.movements)} ${projection.alias} WHERE ${projection.active}`
 }
 
 /** Активні рухи під псевдонімами частини: ключ `k…`, внески `r…`. */
@@ -665,7 +850,7 @@ function activeContributions(shape: RegisterShape, part: DerivedPart): string {
     ...part.keyValues.map((value, i) => `${value} AS ${keyAlias(i)}`),
     ...part.values.map((v, i) => `${v.value} AS ${resourceAlias(i)}`),
   ]
-  return `SELECT ${list.join(", ")} FROM ${qualified(shape.register.movements)} mv WHERE mv.${q(shape.columns.active)}`
+  return `SELECT ${list.join(", ")} ${activeMovements(shape)}`
 }
 
 const groupByKeys = (part: DerivedPart, alias: string) =>
@@ -697,7 +882,7 @@ function rebuild(shape: RegisterShape, part: DerivedPart): string {
  * таблиці пише лише тригер рухів, а його замок не пускає.
  */
 function recalculateBody(shape: RegisterShape): string {
-  const parts = derivedParts(shape)
+  const parts = partsOf(shape)
   return [
     "BEGIN",
     `  LOCK TABLE ${qualified(shape.register.movements)} IN SHARE ROW EXCLUSIVE MODE;`,
@@ -722,7 +907,7 @@ function verifyPart(shape: RegisterShape, part: DerivedPart): string {
     `jsonb_build_object(${part.values.map((v, i) => `${sqlLiteral(v.column)}, d.${columns[i]}`).join(", ")})`
   const movements =
     `SELECT ${[...part.keyValues.map((v, i) => `${v} AS ${keys[i]}`), ...part.values.map((v, i) => `${v.value} AS ${expected[i]}`), ...actual.map((a) => `NULL AS ${a}`), "NULL AS n"].join(", ")} ` +
-    `FROM ${qualified(shape.register.movements)} mv WHERE mv.${q(shape.columns.active)}`
+    activeMovements(shape)
   const stored = `SELECT ${[...part.keyColumns.map((c) => `x.${q(c)}`), ...expected.map(() => "NULL"), ...part.values.map((v) => `x.${q(v.column)}`), "1"].join(", ")} FROM ${qualified(part.table)} x`
   const grouped =
     `SELECT ${[...keys.map((k) => `u.${k}`), ...[...expected, ...actual].map((c) => `coalesce(sum(u.${c}), 0) AS ${c}`), "count(u.n) AS n"].join(", ")} ` +
@@ -741,7 +926,7 @@ function verifyPart(shape: RegisterShape, part: DerivedPart): string {
  * паралельний запис рухів не дає хибної розбіжності.
  */
 function verifyBody(shape: RegisterShape): string {
-  return `${derivedParts(shape)
+  return `${partsOf(shape)
     .map((p) => verifyPart(shape, p))
     .join(" UNION ALL ")} ORDER BY 1, 2`
 }
@@ -891,7 +1076,7 @@ export function buildTotalsUnits(input: TotalsInput): SqlUnit[] {
       schema,
       [
         { type: "table", ...register.movements },
-        ...derivedParts(shape).map((p) => ({
+        ...partsOf(shape).map((p) => ({
           type: "table" as const,
           ...p.table,
         })),

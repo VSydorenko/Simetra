@@ -47,6 +47,7 @@ export const REHEARSAL_PHASES = [
   "versions",
   "seeds",
   "environment",
+  "reissue",
   "deferred",
   "measureAfter",
   "revalidation",

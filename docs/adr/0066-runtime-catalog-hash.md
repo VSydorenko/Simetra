@@ -1,6 +1,6 @@
 # ADR-0066: Каталог рантайму звіряється хешем при створенні рантайму, не на кожну команду; клієнт — за сумісністю kernelHash
 
-Status: accepted 2026-10-26
+Status: accepted 2026-10-26; частину про звірку хешу знімка з `simetra.marker` при створенні рантайму замінює [ADR-0159](0159-host-catalog-compatibility-judgement.md)
 Decided by: architect
 Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт11); [спека П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §2 (Рд12)
 

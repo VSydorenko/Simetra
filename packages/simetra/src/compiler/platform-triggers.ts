@@ -52,6 +52,7 @@ import {
   rightsSignalFunctionName,
   rightsSignalTriggerNames,
 } from "./rights/signal-names"
+import { postingNames } from "./posting-names"
 import { totalsFunctionName, totalsTriggerNames } from "./totals-names"
 
 export type PlatformTriggerFamily =
@@ -68,6 +69,7 @@ export type PlatformTriggerFamily =
   | "invitations"
   | "numbering"
   | "totals"
+  | "posted"
 
 export interface PlatformTrigger {
   family: PlatformTriggerFamily
@@ -85,6 +87,7 @@ export interface PlatformTrigger {
     | "invitations"
     | "numbering"
     | "totals"
+    | "posting"
   /** Тригер оновлення, платформний лише з умовою змісту таблиці. */
   contentUpdate: boolean
 }
@@ -118,6 +121,7 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
   const storageFns = storageTriggerFunctions(table)
   const invitation = invitationTriggerNames(table)
   const invitationFn = invitationFunctionName(table)
+  const posting = postingNames(table)
   const entry = (
     family: PlatformTriggerFamily,
     generator: PlatformTrigger["generator"],
@@ -232,6 +236,10 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     ...totalsTriggerNames(table).map(({ trigger }) =>
       entry("totals", "totals", totalsFunctionName(table), trigger)
     ),
+    // Незмінність проведеного (спека документа §5.7): правило стану шапки й ТЧ
+    // і запобіжник `TRUNCATE` (ще й таблиць рухів) кличуть одну функцію таблиці
+    entry("posted", "posting", posting.fn, posting.row),
+    entry("posted", "posting", posting.fn, posting.truncate),
   ]
 }
 

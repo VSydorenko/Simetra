@@ -24,11 +24,12 @@ import {
 import {
   applyStateOf,
   checkOwnerMembership,
-  checkPlatformRoles,
+  checkRoles,
   compareWithDesired,
   desiredForApply,
   engineScope,
   folderReference,
+  readApplyState,
   readShadowEnvironment,
   reverseGenerate,
   type EngineAction,
@@ -205,29 +206,49 @@ export const introspectTool = defineTool({
 
     const engine = await loadEngine()
     const { createApplyDatabase } = await import("../schema-engine")
+    const reader = createApplyDatabase({ readOnly: true })
     const read = await withDatabase(
       required(database),
       "introspect",
-      async (db) => ({
-        // Факти `EXECUTE` — з тим самим знімком, що й extract (Р11)
-        ...(await engine.extractWithExecuteFacts(db.target, scope)),
-        // Еталон наявної теки — форма каталогу її тіні (одна тінь на
-        // виклик): згенеровані одиниці теки каталог пише інакше, ніж
-        // генератор
-        reference: await folderReference(
-          engine,
-          createApplyDatabase({ readOnly: true }),
-          {
-            target: db.target,
-            ...(db.shadowBase ? { shadowBase: db.shadowBase } : {}),
-          },
-          existing
-        ),
-      })
+      async (db) => {
+        // Стан застосування — ознака бази Simetra (спека П2 §9): її об'єкти
+        // виду без теки не стають SQL застосунку. Схема `simetra` поза
+        // межею прийому, тож стан читається окремо, до витягу й тіні:
+        // пошкоджений стан — відмова без жодної з них
+        const state = await reader.transaction(
+          db.target,
+          "rollback",
+          readApplyState
+        )
+        if (state.status === "corrupt") return { state }
+        return {
+          state,
+          // Факти `EXECUTE` — з тим самим знімком, що й extract (Р11)
+          ...(await engine.extractWithExecuteFacts(db.target, scope)),
+          // Еталон наявної теки — форма каталогу її тіні (одна тінь на
+          // виклик): згенеровані одиниці теки каталог пише інакше, ніж
+          // генератор
+          reference: await folderReference(
+            engine,
+            reader,
+            {
+              target: db.target,
+              ...(db.shadowBase ? { shadowBase: db.shadowBase } : {}),
+            },
+            existing
+          ),
+        }
+      }
     )
     if (!read.ok)
       return { ok: false, changes: [], diagnostics: failureDiagnostics(read) }
-    const { extracted, facts, reference } = read.value
+    if (!("extracted" in read.value))
+      return {
+        ok: false,
+        changes: [],
+        diagnostics: [fromEngine(read.value.state.diagnostic)],
+      }
+    const { state, extracted, facts, reference } = read.value
     const extractDiagnostics = [
       ...extracted.diagnostics,
       ...reference.diagnostics,
@@ -244,6 +265,11 @@ export const introspectTool = defineTool({
       ...(reference.catalog === undefined
         ? {}
         : { reference: reference.catalog }),
+      // Лише знімок: вузький читач reverse сам перевіряє його форму, і
+      // знімок іншої форми — гучна відмова до запису
+      ...(state.status === "applied"
+        ? { marker: { snapshot: state.marker.snapshot } }
+        : {}),
     })
     // Знімок розійшовся зі свіжим каталогом за відбитком прав або виведене
     // зі знімка — з перевіркою привілеїв бази. Це помилка поза класом
@@ -584,9 +610,9 @@ export const diffTool = defineTool({
         )
         if (membership.refusal !== undefined)
           return { refusal: [membership.refusal] }
-        // Платформні ролі — до тіні, як у плані: тінь без ролі впала б
-        // сирою помилкою гранту (спека designer §3.2)
-        const roles = await checkPlatformRoles(
+        // Усі ролі гранту бажаного SQL — до тіні, як у плані: тінь без ролі
+        // впала б сирою помилкою гранту (спека designer §3.2)
+        const roles = await checkRoles(
           reader,
           db.target,
           db.shadowBase,

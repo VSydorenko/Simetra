@@ -894,6 +894,7 @@ function policyLayer(): Layer {
       kindLabel: HOURS_TABLES.movements,
       scope: "org",
       registerType: "Balance",
+      recorderTypes: [ref("Document", "TaskReport")],
       access: [{ attribute: "region", dimension: "region" }],
       dimensions: [
         refAttribute(6531, "region", "region_id", ref("Catalog", "Region")),
@@ -917,6 +918,18 @@ function policyLayer(): Layer {
       kindLabel: "task_report",
       scope: "org",
       ownership: [["task", "assignee"]],
+      // Регістр і реєстратор згодні в обидва боки; рух постійний.
+      registerMovements: [ref("AccumulationRegister", "TaskHours")],
+      posting: {
+        movements: [
+          {
+            register: ref("AccumulationRegister", "TaskHours"),
+            source: "document",
+            movementType: "Receipt",
+            fields: { hours: "1" },
+          },
+        ],
+      },
       attributes: [
         refAttribute(6541, "task", "task_id", ref("Document", "Task")),
       ],
@@ -1401,6 +1414,36 @@ export function memberScopedReferences(): Layer {
   }
 }
 
+/**
+ * ТЧ `checklist` документа `Task` з `Ref` на `Region`: у типовому домені ТЧ
+ * документа посилань не має, а перевірку видимості `Ref` рядка ТЧ доводить
+ * лише вона. Не `region_id`: це ім'я займає копія носія `region` шапки.
+ */
+export const taskChecklistWithRef = () => ({
+  [TASK_FILE]: {
+    tabularSections: [
+      {
+        id: uuid(6511),
+        name: "checklist",
+        physicalName: CHECKLIST_TABLE,
+        attributes: [
+          {
+            id: uuid(6512),
+            name: "note",
+            physicalName: "note",
+            type: "Text",
+            maxBytes: 300,
+          },
+          refAttribute(6513, "line", "line_region_id", {
+            kind: "Catalog",
+            name: "Region",
+          }),
+        ],
+      },
+    ],
+  },
+})
+
 export const TICKET_FILE = "catalogs/Ticket/Ticket.meta.json"
 export const TICKET_ID = uuid(6901)
 export const TICKET_TABLE = "ticket"
@@ -1453,7 +1496,7 @@ function ticketAttributes(): Record<string, unknown>[] {
 
 /**
  * Довідник ядра команд (спека П4 §6.6) поверх `policyDomain()`: `Task` домену —
- * документ, а ядро генерується лише для довідника. `Ticket` — ієрархічний,
+ * документ, і його ядро команд теж генерується (К2). `Ticket` — ієрархічний,
  * з автором, з носієм власності `assignee`, виміром `region`, прив'язкою до
  * контейнера `project`, поліморфним `subject` і масивом `watchers`; ТЧ
  * `checklist` посилається на `Region`, на сам `Ticket` (невидима ціль рядка

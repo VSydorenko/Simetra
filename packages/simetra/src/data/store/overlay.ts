@@ -1348,6 +1348,22 @@ export function createOverlay(deps: {
       fail(entry, attempt, result.error, local)
       return
     }
+    // `null` — операція без рядка, видимого клієнту (спека принципалів §5.2):
+    // осідає без write-back і без перечитування — читати нема чого. Не
+    // `undefined` («понад бюджет»), той перечитується за ключем. Журнал таких
+    // операцій не будує, тож гілка лише тримає правило, а не шлях.
+    if (result.rows[0] === null) {
+      const ran = commit(() => {
+        drop(entry)
+        attempt.resolve({ ok: true, rows: [undefined] })
+        release(entry, attempt)
+      }, tokenOf(attempt))
+      if (!ran) {
+        attempt.resolve({ ok: true, rows: [undefined] })
+        unlease(attempt)
+      }
+      return
+    }
     if (entry.delta !== undefined) {
       ranDelta(entry, attempt, result)
       return
@@ -1368,6 +1384,9 @@ export function createOverlay(deps: {
     }
     const o = objectOf(entry.object)
     const row = result.rows[0]
+    // unreachable: positional schema of decodeRun — `null` осів вище.
+    if (row === null)
+      throw new Error("unreachable: positional schema of decodeRun")
     const change = result.changes.find(
       (c) =>
         c.object.kind === o.ref.kind &&
@@ -1507,6 +1526,9 @@ export function createOverlay(deps: {
     answer: Extract<CoreRunResult, { ok: true }> | undefined
   ): ServerRow | undefined {
     const row = answer?.rows[0]
+    // unreachable: positional schema of decodeRun — `null` осів у `onResult`.
+    if (row === null)
+      throw new Error("unreachable: positional schema of decodeRun")
     // Корінь з відомим id: виняток бар'єра скоупу R — до write-back, щоб
     // рядок R не судив знімок, у якого R ще немає (§6.2, правило 4). Ключ
     // винятку — id кореня з відповіді, не вид скоупу.
@@ -2043,6 +2065,9 @@ export function createOverlay(deps: {
     result: Extract<CoreRunResult, { ok: true }>
   ) {
     const row = result.rows[0]
+    // unreachable: positional schema of decodeRun — `null` осів у `onResult`.
+    if (row === null)
+      throw new Error("unreachable: positional schema of decodeRun")
     // Версія шапки, яку записала дельта (§7.1 «Черга ключа»).
     entry.writtenVersion = row?.version
     // Рядок шапки чекає осідання: запис підтвердженого рядка й зняття

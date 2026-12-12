@@ -109,9 +109,10 @@ ALTER TABLE accepted.counterparty ADD CONSTRAINT counterparty_org_id_parent_id_f
 -- Документ. Застосунок без платформи не має версії рядка, `UNIQUE (org_id, id)`
 -- і перевірок обов'язковості під час проведення: чернетку можна зберегти
 -- неповною, а посилання — звичайні FK на `id`, бо складеному FK скоупу
--- нема на що спертися.
+-- нема на що спертися. Ключ шапки й рядків ТЧ без `DEFAULT`: id призначає
+-- застосунок (так само пише й ядро команд), тож вставка без id падає.
 CREATE TABLE accepted.service_accrual (
-  id uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  id uuid NOT NULL PRIMARY KEY,
   org_id uuid NOT NULL REFERENCES accepted.organization (id) ON DELETE RESTRICT,
   number varchar(11),
   date timestamptz NOT NULL,
@@ -136,7 +137,7 @@ ALTER TABLE accepted.service_accrual ENABLE ROW LEVEL SECURITY;
 -- Табличні частини: рядок належить документу через `parent_id`, власної
 -- колонки організації в ньому немає — її дає документ.
 CREATE TABLE accepted.service_accrual_services (
-  id uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  id uuid NOT NULL PRIMARY KEY,
   parent_id uuid NOT NULL
     REFERENCES accepted.service_accrual (id) ON DELETE CASCADE,
   line_number integer NOT NULL,
@@ -150,7 +151,7 @@ CREATE INDEX ON accepted.service_accrual_services (parent_id);
 ALTER TABLE accepted.service_accrual_services ENABLE ROW LEVEL SECURITY;
 
 CREATE TABLE accepted.service_accrual_performers (
-  id uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  id uuid NOT NULL PRIMARY KEY,
   parent_id uuid NOT NULL
     REFERENCES accepted.service_accrual (id) ON DELETE CASCADE,
   line_number integer NOT NULL,

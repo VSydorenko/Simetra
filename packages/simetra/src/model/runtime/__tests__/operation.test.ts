@@ -18,7 +18,7 @@ const OBJECT = { kind: "Catalog", name: "Organization" }
  */
 describe("operationSchema", () => {
   // `envelope.ts` розбирає варіанти за позицією: нові — лише в кінці.
-  it("appends publish, unpublish and issueInvitation: earlier variants keep their positions", () => {
+  it("appends publish, unpublish, issueInvitation, post, unpost and provisionPrincipal: earlier variants keep their positions", () => {
     expect(OBJECT_OPERATIONS).toEqual([
       "create",
       "update",
@@ -27,6 +27,9 @@ describe("operationSchema", () => {
       "publish",
       "unpublish",
       "issueInvitation",
+      "post",
+      "unpost",
+      "provisionPrincipal",
     ])
     expect(operationSchema.options.map((o) => o.shape.action.value)).toEqual([
       "create",
@@ -36,11 +39,139 @@ describe("operationSchema", () => {
       "publish",
       "unpublish",
       "issueInvitation",
+      "post",
+      "unpost",
+      "provisionPrincipal",
     ])
     expect(OPERATION_EVENTS.publish).toBe("write")
     expect(OPERATION_EVENTS.unpublish).toBe("write")
     // Видача не змінює рядка: подія запису довідника членства не піднімається.
     expect(OPERATION_EVENTS.issueInvitation).toBeUndefined()
+    expect(OPERATION_EVENTS.post).toBe("posting")
+    expect(OPERATION_EVENTS.unpost).toBe("undoPosting")
+    // Провізія значень клієнта не пише: хуків об'єкта не піднімає.
+    expect(OPERATION_EVENTS.provisionPrincipal).toBeUndefined()
+  })
+
+  // `user` необов'язковий: чи він потрібен, залежить від об'єкта (довідник
+  // членства чи «Користувачі»), якого T0 не знає — це перевіряє T3.
+  it.each<[string, unknown, boolean]>([
+    [
+      "a machine on a member",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        user: ID,
+        kind: "machine",
+        description: "crm",
+      },
+      true,
+    ],
+    [
+      "a system without a user",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        kind: "system",
+        description: "",
+      },
+      true,
+    ],
+    [
+      "a human kind",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        kind: "human",
+        description: "x",
+      },
+      false,
+    ],
+    [
+      "an agent kind",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        kind: "agent",
+        description: "x",
+      },
+      false,
+    ],
+    [
+      "no kind",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        description: "x",
+      },
+      false,
+    ],
+    [
+      "no description",
+      { action: "provisionPrincipal", object: OBJECT, id: ID, kind: "machine" },
+      false,
+    ],
+    [
+      "a user that is not a UUID",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        user: "x",
+        kind: "machine",
+        description: "x",
+      },
+      false,
+    ],
+    [
+      "a version",
+      {
+        action: "provisionPrincipal",
+        object: OBJECT,
+        id: ID,
+        kind: "machine",
+        description: "x",
+        expectedVersion: 1,
+      },
+      false,
+    ],
+  ])("provisionPrincipal with %s", (_, op, ok) => {
+    expect(operationSchema.safeParse(op).success).toBe(ok)
+  })
+
+  it.each(["post", "unpost"])(
+    "%s takes an id and an optional version",
+    (action) => {
+      const op = { action, object: OBJECT, id: ID }
+      expect(operationSchema.safeParse(op).success).toBe(true)
+      expect(
+        operationSchema.safeParse({ ...op, expectedVersion: 3 }).success
+      ).toBe(true)
+      expect(
+        operationSchema.safeParse({ ...op, expectedVersion: 0 }).success
+      ).toBe(false)
+      // Значень немає: проведення читає рядок, а не приймає його зміни.
+      expect(operationSchema.safeParse({ ...op, values: {} }).success).toBe(
+        false
+      )
+      expect(
+        operationSchema.safeParse({ action, object: OBJECT }).success
+      ).toBe(false)
+    }
+  )
+
+  it.each(["update", "markDeletion"])("%s may omit the version", (action) => {
+    const op = { action, object: OBJECT, id: ID, mark: true }
+    expect(
+      operationSchema.safeParse(
+        action === "update" ? { action, object: OBJECT, id: ID } : op
+      ).success
+    ).toBe(true)
   })
 
   it.each<[string, unknown, boolean]>([
@@ -216,6 +347,11 @@ describe("operationSchema", () => {
         expectedVersion: 1,
         mark: true,
       },
+      false,
+    ],
+    [
+      "delete without a version",
+      { action: "delete", object: OBJECT, id: ID },
       false,
     ],
     [

@@ -196,7 +196,7 @@ describe("command transaction", () => {
       COMMIT,
       { release: false },
     ])
-    expect(result.rows.map((r) => [r.ref, r.version])).toEqual([
+    expect(result.rows.map((r) => [r!.ref, r!.version])).toEqual([
       [ID, 3],
       [OTHER, 4],
     ])
@@ -330,9 +330,16 @@ describe("command transaction", () => {
       undefined,
     ],
     [
+      "delete without expectedVersion",
+      { action: "delete", object: CLIENT, id: ID },
+      "expectedVersion",
+    ],
+    [
+      // Правило версії в пакеті (Р-К3-9): операція без версії й без попередньої
+      // операції над ключем — `command.invalid` без шляху.
       "update without expectedVersion",
       { ...create, action: "update" },
-      "expectedVersion",
+      undefined,
     ],
     [
       "markDeletion without mark",
@@ -772,7 +779,7 @@ describe("command transaction", () => {
       create,
       { ...create, id: OTHER },
     ])
-    expect(result.rows.map((r) => [r.ref, r.version])).toEqual([
+    expect(result.rows.map((r) => [r!.ref, r!.version])).toEqual([
       [ID, 2],
       [OTHER, 3],
     ])
@@ -1154,7 +1161,7 @@ describe("rights self-assignment", () => {
       // `subject` — учасник самого користувача сесії.
       values: { subject: MEMBER, role: ROLE_ID },
     })
-    expect(result.rows.map((r) => r.ref)).toEqual([ID])
+    expect(result.rows.map((r) => r!.ref)).toEqual([ID])
     expect(db.calls).toEqual([
       ...OPEN,
       context("administerRights", "rights_assignment", ID),

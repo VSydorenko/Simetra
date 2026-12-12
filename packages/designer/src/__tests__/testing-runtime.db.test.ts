@@ -44,7 +44,7 @@ let template: RunTemplate
 /**
  * Проєкт із видом скоупу `org`: корінь `Organization` створює кожен
  * користувач (`TenantOwner` — `rootCreator`), `TenantReader` читає корінь;
- * запрошення увімкнено — без них `workspaces` відмовляє.
+ * запрошення увімкнено.
  */
 beforeAll(async () => {
   const root = await mkdtemp(join(tmpdir(), "simetra-testing-runtime-"))

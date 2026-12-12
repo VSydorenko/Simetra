@@ -27,6 +27,7 @@ import {
   roleUrl,
   setTestPasswords,
   taggedClusterSet,
+  testRoleName,
   testSuperuserUrl,
 } from "../../../../simetra/test/support"
 import { createApplyDatabase, createPgDeltaEngine } from ".."
@@ -194,6 +195,50 @@ describe("plan and apply on the postgres profile", () => {
       expect(clone.value.mode).toBe("installed")
       expect(clone.value.users).toBe(0)
     }
+  })
+})
+
+describe("pre-shadow role check on the postgres profile", () => {
+  it("refuses a declared grant to a role that does not exist, by its name, before any shadow", async () => {
+    // Роль із тегом прогону, якої ніхто не створює
+    const ghost = testRoleName("planpg_ghost")
+    const files = readReferenceDomain()
+    const project = JSON.parse(files.get("project.meta.json")!) as {
+      database: { provider: string }
+    }
+    project.database.provider = "postgres"
+    files.set("project.meta.json", JSON.stringify(project))
+    files.set(
+      "sql/public/ghost.sql",
+      `GRANT SELECT ON TABLE app.user_settings TO ${quoteIdent(ghost)};\n`
+    )
+    // Грант зовнішній ролі на `CustomTable` — оголошення, не борг (Р-20):
+    // `sql-debt.json` не потрібен
+    const compiled = await compile(files)
+    expect(compiled.diagnostics.filter((d) => d.severity === "error")).toEqual(
+      []
+    )
+    // Двигун не кличеться: будь-яка тінь чи витяг — виклик двигуна
+    const noEngine = new Proxy({} as typeof engine, {
+      get: (_, name) => {
+        throw new Error(`no engine call expected: ${String(name)}`)
+      },
+    })
+    const outcome = await buildPlan(
+      noEngine,
+      dbs,
+      compiled.model!,
+      shadowOptions(),
+      []
+    )
+    expect(outcome.status).toBe("refused")
+    const errors = outcome.diagnostics.filter((d) => d.severity === "error")
+    expect(errors.map((d) => d.code)).toEqual(["plan.role-missing"])
+    expect(errors[0]?.params).toMatchObject({
+      roles: ghost,
+      server: "target",
+      operatorRoles: ghost,
+    })
   })
 })
 

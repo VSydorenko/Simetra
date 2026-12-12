@@ -17,6 +17,7 @@ import {
   type Storage,
   type RuntimeConstraint,
   type RuntimeObject,
+  type RuntimeRegister,
   type RuntimeOperationTarget,
   type RuntimeRootCreate,
   type RuntimeSection,
@@ -34,6 +35,8 @@ import type {
   CommandReference,
 } from "./catalog-command/contracts"
 import type { CompiledModel, SourceObject } from "./compile"
+import { referenceResolver } from "./catalog-command/contracts"
+import { balanceReadOf, type VirtualTableColumn } from "./contracts"
 import type {
   CarrierContract,
   CompiledRoleLevel,
@@ -49,6 +52,7 @@ import {
 } from "./entity-fields"
 import type { PresentationBlock } from "./presentation"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
+import { principalProvisionFunctionName } from "./rights/principal-names"
 import { hasRightsFunctions, hasVisibleUsers } from "./rights/functions"
 import { carrierColumn } from "./rights/predicates"
 import { opensEveryRow, opensPublishedRows } from "./rights/public-read"
@@ -180,12 +184,141 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
       ? { invitations: true as const }
       : {}),
     ...rightsDeclarationsOf(model),
+    ...registersOf(model, facts),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
       const contract = contracts.get(object.id)
       if (contract === undefined) return []
       return [runtimeObject(object, contract, facts)]
     }),
   }
+}
+
+/**
+ * Розділ `registers` (частина К3, спека документа §5.5): запис є за фактами
+ * контракту регістра — є віртуальна таблиця `balance` і код ключа, — не за
+ * видом. Логічні імена колонок результату — ті самі поля сутності, що й у
+ * кодогені; колонка віртуальної таблиці збігається з колонкою регістра за
+ * фізичним іменем (ресурс `balance` — теж: міра `closing` ім'я не міняє).
+ */
+function registersOf(
+  model: CompiledModel,
+  facts: Facts
+): Pick<RuntimeCatalog, "registers"> {
+  const registers: RuntimeRegister[] = []
+  const resolver = referenceResolver(model.objects, model.physical)
+  for (const contract of model.contracts.registers) {
+    const read = balanceReadOf(contract)
+    if (read === undefined) continue
+    const balance = read.table
+    const object = must(
+      model.objects.find((o) => o.id === contract.registerId),
+      contract.registerId
+    )
+    const table = must(
+      model.physical.tables.find(
+        (t) =>
+          t.schema === contract.movements.schema &&
+          t.name === contract.movements.name
+      ),
+      contract.movements.name
+    )
+    const entity = must(objectEntity(model, object), object.name)
+    const fields = entityFields(model, table, {
+      standard: entity.standard,
+      elements: entity.elements,
+    })
+    registers.push({
+      id: contract.registerId,
+      kind: object.kind,
+      name: object.name,
+      virtualTables: [
+        {
+          kind: "balance",
+          function: {
+            schema: balance.function.schema,
+            name: balance.function.name,
+          },
+          // Колонка результату — поле таблиці рухів з тим самим описом, що й
+          // реквізит каталогу; пара (тип + id) — одне поле.
+          columns: measuresOf(
+            balance.columns,
+            attributes(
+              [
+                ...new Set(
+                  balance.columns.map((c) =>
+                    must(
+                      fields.find((f) => f.columns.includes(c.name)),
+                      `${object.name}.${c.name}`
+                    )
+                  )
+                ),
+              ],
+              table,
+              {
+                insert: new Set(),
+                update: new Set(),
+                // Цілі пар — з метаданих регістра, як у ядра об'єкта.
+                references: resolver.attributes(
+                  [...entity.elements.values()].flatMap((e) =>
+                    e.id === undefined
+                      ? []
+                      : [
+                          // Поля по одному, без spread: ратчет метамоделі
+                          // рахує спред прочитаним усіма полями.
+                          {
+                            id: e.id,
+                            type: e.type,
+                            array: e.array,
+                            ref: e.ref,
+                            allowedTypes: e.allowedTypes,
+                          },
+                        ]
+                  ),
+                  table
+                ),
+                header: false,
+              },
+              facts
+            )
+          ),
+          key: [...read.key],
+        },
+      ],
+    })
+  }
+  return registers.length === 0
+    ? {}
+    : { registers: registers.sort((a, b) => compareStrings(a.id, b.id)) }
+}
+
+/**
+ * Колонки-міри (ресурс у `balance`) мають тип міри, а не тип поля таблиці
+ * рухів: `balance` віддає суму `integer`-ресурсу як `bigint`, а `numeric(p,s)` —
+ * як `numeric` без обмеження точності. Опис, скопійований з поля рухів
+ * (`integer`, `numeric(p,s)`), віддав би суму числом JSON (округлення понад
+ * 2^53) і чекав би точності, якої сума не обіцяє. Тип міри — з контракту
+ * віртуальної таблиці, тож проєкція читання кладе міру текстом, а суворий
+ * декодер повертає її без втрат.
+ */
+export function measuresOf(
+  columns: readonly VirtualTableColumn[],
+  described: RuntimeAttribute[]
+): RuntimeAttribute[] {
+  return described.map((attribute) => {
+    const measure = columns.find(
+      (c) => c.source !== undefined && c.name === attribute.column
+    )
+    if (measure === undefined) return attribute
+    const copy: RuntimeAttribute = {
+      ...attribute,
+      pgType: measure.type,
+      castType: castTypeOf(measure.type),
+      type: measure.type === "bigint" ? "BigInt" : attribute.type,
+    }
+    delete copy.precision
+    delete copy.scale
+    return copy
+  })
 }
 
 /**
@@ -568,7 +701,13 @@ function operationsOf(
             root: rootCreate(objectId, model),
           },
         }),
-    update: target(functions.save, actions.update),
+    update: {
+      ...target(functions.save, actions.update),
+      ...(contract.posting === undefined
+        ? {}
+        : { lock: target(contract.posting.functions.lock, actions.update) }),
+    },
+    ...postingOperations(contract, model),
     ...(functions.markDeletion === undefined ||
     actions.markDeletion === undefined
       ? {}
@@ -594,6 +733,69 @@ function operationsOf(
           ),
         }
       : {}),
+    // Ядро провізії — на об'єкті з платформною дією `provisionPrincipal`
+    // (довідник членства чи «Користувачі», спека М9 §5.2): та сама множина,
+    // що в діях моделі, а контекст — сама дія, бо тригери відрізняють
+    // провізію від звичайного `update`.
+    ...(model.actions
+      .find((a) => a.objectId === objectId)
+      ?.actions.includes("provisionPrincipal") === true
+      ? {
+          provisionPrincipal: target(
+            principalProvisionFunctionName(contract.table),
+            "provisionPrincipal"
+          ),
+        }
+      : {}),
+  }
+}
+
+/**
+ * `post` і `unpost` документа з рухами (спека документа §5.4): контекст — дія
+ * з тим самим іменем, `reopen` працює в контексті `unpost`. Регістри в `post`
+ * — ті, що мають запис у розділі `registers` (за читанням для контролю).
+ */
+function postingOperations(
+  contract: CatalogCommandContract,
+  model: CompiledModel
+): Pick<NonNullable<RuntimeObject["operations"]>, "post" | "unpost"> {
+  const { posting } = contract
+  const document = model.contracts.posting.find(
+    (p) => p.documentId === contract.objectId
+  )
+  if (posting === undefined || document === undefined) return {}
+  const qualified = (fn: QualifiedName) => ({
+    schema: fn.schema,
+    name: fn.name,
+  })
+  return {
+    post: {
+      function: qualified(posting.functions.post),
+      context: "post",
+      recorderForeignKeys: document.recorderForeignKeys.map((fk) => ({
+        registerId: fk.registerId,
+        table: qualified(fk.table),
+        name: fk.name,
+      })),
+      registers: document.movements.flatMap((m) =>
+        m.balanceCheck === undefined
+          ? []
+          : [
+              {
+                register: m.registerId,
+                balanceCheck: qualified(m.balanceCheck),
+              },
+            ]
+      ),
+    },
+    unpost: {
+      function: qualified(posting.functions.unpost),
+      context: "unpost",
+      reopen: {
+        function: qualified(posting.functions.reopen),
+        context: "unpost",
+      },
+    },
   }
 }
 

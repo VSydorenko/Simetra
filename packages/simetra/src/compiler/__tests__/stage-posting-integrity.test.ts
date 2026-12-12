@@ -509,9 +509,62 @@ describe("stage 4: movement constructor semantics", () => {
     const result = await build({}, ({ stock }) => {
       stock.recorderTypes = []
     })
+    // Порожній recorderTypes — ще й свій дефект регістра.
     expect(codes(result)).toEqual([
+      ["register.recorder-types-empty", STOCK_FILE, "/recorderTypes"],
       ["posting.recorder-not-allowed", SALE_FILE, "/registerMovements/0"],
     ])
+  })
+
+  it("register lists a document that does not list it back", async () => {
+    const result = await build({}, ({ sale }) => {
+      sale.registerMovements = []
+      sale.posting = undefined
+    })
+    expect(codes(result)).toEqual([
+      ["posting.recorder-movements-undeclared", STOCK_FILE, "/recorderTypes/0"],
+    ])
+    expect(result.diagnostics[0]!.params).toMatchObject({
+      name: "Stock",
+      document: "Sale",
+    })
+    // Зворотний бік: документ і регістр згодні — помилки немає.
+    expect((await build()).diagnostics).toEqual([])
+  })
+
+  it("accumulation register without recorderTypes", async () => {
+    const result = await build({}, ({ sale, stock }) => {
+      stock.recorderTypes = []
+      sale.registerMovements = []
+      sale.posting = undefined
+    })
+    expect(codes(result)).toEqual([
+      ["register.recorder-types-empty", STOCK_FILE, "/recorderTypes"],
+    ])
+  })
+
+  it("recorder-subordinate information register without recorderTypes; independent one is fine", async () => {
+    const info = (writeMode: string, recorderTypes: unknown[]) => ({
+      id: "00000000-0000-4000-8000-000000000905",
+      kind: "InformationRegister",
+      name: "Prices",
+      physicalName: "prices",
+      kindLabel: "prices",
+      writeMode,
+      recorderTypes,
+      dimensions: [attribute("item", ref("Item"))],
+    })
+    const file = "information-registers/Prices/Prices.meta.json"
+    const subordinate = await build({}, ({ files }) => {
+      files[file] = info("RecorderSubordinate", [])
+    })
+    expect(codes(subordinate)).toEqual([
+      ["register.recorder-types-empty", file, "/recorderTypes"],
+    ])
+    const independent = await build({}, ({ files }) => {
+      files[file] = info("Independent", [])
+    })
+    expect(independent.diagnostics).toEqual([])
   })
 
   it("register not declared in registerMovements", async () => {
@@ -519,6 +572,7 @@ describe("stage 4: movement constructor semantics", () => {
       sale.registerMovements = []
     })
     expect(codes(result)).toEqual([
+      ["posting.recorder-movements-undeclared", STOCK_FILE, "/recorderTypes/0"],
       [
         "posting.register-undeclared",
         SALE_FILE,
@@ -565,6 +619,7 @@ describe("stage 4: movement constructor semantics", () => {
     )
     // Рух у не-регістр інших перевірок не дає: вони не мали б сенсу.
     expect(codes(result)).toEqual([
+      ["posting.recorder-movements-undeclared", STOCK_FILE, "/recorderTypes/0"],
       ["posting.register-kind", SALE_FILE, "/posting/movements/0/register"],
       ["posting.register-kind", SALE_FILE, "/registerMovements/0"],
     ])
@@ -587,6 +642,8 @@ describe("stage 4: movement constructor semantics", () => {
     expect(codes(result)).toEqual([
       ["register.recorder-kind", STOCK_FILE, "/recorderTypes/1"],
       ["register.recorder-kind", STOCK_FILE, "/recorderTypes/2"],
+      // Invoice — документ, але регістра в registerMovements не називає.
+      ["posting.recorder-movements-undeclared", STOCK_FILE, "/recorderTypes/3"],
     ])
   })
 })

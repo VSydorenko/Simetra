@@ -11,6 +11,11 @@ import {
   actionRequires,
   closeRequires,
 } from "../kinds/actions"
+import {
+  PLATFORM_ACTIONS,
+  provisionPrincipalMemberAction,
+  provisionPrincipalUsersAction,
+} from "../kinds/actions"
 import { parsePublicRead } from "../schemas/public-read"
 
 const ID = "3f2b8a52-6d1e-4c0a-9b7e-5a1c2d3e4f50"
@@ -55,12 +60,15 @@ describe("actions(obj)", () => {
       actions.map((a) => ({ name: a.name, requires: actionRequires(a) }))
     )
     expect(close.get("unpost")).toEqual(["post", "read", "update"])
-    // Вимога не переносить ефектів: post пише лише свою ознаку, не шапку й ТЧ.
-    expect(actions.find((a) => a.name === "post")!.effects).toEqual({
-      dml: ["update"],
-      header: ["posted"],
-      tabularSections: false,
-    })
+    // Вимога не переносить ефектів: post пише лише ознаку проведення (коли й
+    // ким), не шапку й ТЧ.
+    for (const name of ["post", "unpost"]) {
+      expect(actions.find((a) => a.name === name)!.effects).toEqual({
+        dml: ["update"],
+        header: ["posted", "postedAt", "postedBy"],
+        tabularSections: false,
+      })
+    }
   })
 
   it("marks tabular sections only for kinds that have them", () => {
@@ -204,5 +212,32 @@ describe("conditional publicRead (Р-D1-1, Р-D1-8)", () => {
       role: "anon",
       conditional: true,
     })
+  })
+})
+
+describe("provisionPrincipal", () => {
+  it("is one word of the vocabulary and of the platform actions", () => {
+    expect(STANDARD_ACTIONS).toContain("provisionPrincipal")
+    expect(PLATFORM_ACTIONS.has("provisionPrincipal")).toBe(true)
+    expect(provisionPrincipalMemberAction.name).toBe("provisionPrincipal")
+    expect(provisionPrincipalUsersAction.name).toBe("provisionPrincipal")
+  })
+
+  it("updates the member row on a membership catalog and inserts on Users", () => {
+    expect(provisionPrincipalMemberAction.effects.dml).toEqual(["update"])
+    expect(provisionPrincipalUsersAction.effects.dml).toEqual(["insert"])
+    // Заголовок дає контракт прав, а не дія.
+    for (const action of [
+      provisionPrincipalMemberAction,
+      provisionPrincipalUsersAction,
+    ]) {
+      expect(action.effects.header).toEqual([])
+      expect(action.platform).toBe(true)
+    }
+  })
+
+  it("is in no kind's own vocabulary", () => {
+    const actions = KIND_REGISTRY.Catalog.actions(minimalCatalog)
+    expect(actions.map((a) => a.name)).not.toContain("provisionPrincipal")
   })
 })

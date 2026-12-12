@@ -132,7 +132,7 @@ describe("rights contract", () => {
           {
             id: uuid(7704),
             name: "stamp",
-            effects: { header: ["createdAt"] },
+            effects: { header: ["date"] },
           },
         ],
       },
@@ -156,7 +156,7 @@ describe("rights contract", () => {
     expect(archive!.effects.header).toContain("assignee_id")
     expect(archive!.effects.header).not.toContain("deletion_mark")
     // Стандартні реквізити — за ім'ям у стилі проєкту.
-    expect(stamp!.effects.header).toEqual(["created_at"])
+    expect(stamp!.effects.header).toEqual(["date"])
     expect(stamp!.requires).toEqual(["read"])
   })
 
@@ -221,6 +221,24 @@ describe("rights contract", () => {
     const stock = (effects: Record<string, unknown>) =>
       compileRights(
         rightsFiles({
+          // Реєстратор називає регістр, як регістр — реєстратора.
+          [TASK_FILE]: {
+            registerMovements: [
+              { kind: "AccumulationRegister", name: "RegionStock" },
+            ],
+            posting: {
+              movements: [
+                {
+                  register: {
+                    kind: "AccumulationRegister",
+                    name: "RegionStock",
+                  },
+                  source: "document",
+                  fields: { qty: "1" },
+                },
+              ],
+            },
+          },
           [STOCK_FILE]: {
             id: uuid(7751),
             kind: "AccumulationRegister",
@@ -229,6 +247,7 @@ describe("rights contract", () => {
             kindLabel: "region_stock",
             scope: "org",
             registerType: "Turnover",
+            recorderTypes: [{ kind: "Document", name: "Task" }],
             dimensions: [
               {
                 id: uuid(7752),
@@ -457,6 +476,13 @@ describe("rights contract", () => {
       expect(action("markDeletion").transition).toEqual({
         column: "deletion_mark",
       })
+      for (const name of ["post", "unpost"]) {
+        expect(action(name).effects.header).toEqual([
+          "posted",
+          "posted_at",
+          "posted_by_id",
+        ])
+      }
       expect(task.transitions).toEqual([
         { column: "deletion_mark", default: "false" },
         { column: "posted", default: "false" },
@@ -467,6 +493,9 @@ describe("rights contract", () => {
         expect(header).not.toBe("all")
         expect(header).toContain("assignee_id")
         expect(header).not.toContain("posted")
+        // Колонки, які пише дія-перехід, теж поза «all» (спека К3 §5.7).
+        expect(header).not.toContain("posted_at")
+        expect(header).not.toContain("posted_by_id")
         expect(header).not.toContain("id")
         expect(header).not.toContain("deletion_mark")
       }
@@ -495,6 +524,29 @@ describe("rights contract", () => {
       ])
       expect(localize(errors(result)[0]!, "uk").message).not.toBe(
         localize(errors(result)[0]!, "en").message
+      )
+    })
+
+    it("a custom action may not name the columns a transition action writes", async () => {
+      const result = await compileRights(
+        policyDomain({
+          [TASK_FILE]: {
+            customActions: [
+              {
+                id: uuid(7902),
+                name: "forge",
+                effects: { header: ["postedAt", "postedBy"] },
+              },
+            ],
+          },
+        })
+      )
+      expect(errors(result).map((d) => [d.code, d.pointer, d.params])).toEqual(
+        [0, 1].map((at) => [
+          "rights.custom-action-effects",
+          `/customActions/0/effects/header/${at}`,
+          { action: "forge", reason: "transitionColumn" },
+        ])
       )
     })
 
@@ -631,14 +683,25 @@ describe("rights contract", () => {
       }
     )
 
-    it.each(["createdAt", "predefinedName", "updatedAt", "version"])(
-      "a document custom action naming %s gets no immutable-column refusal",
+    // Документ — вид з `commandWrites`: його шапка теж називає лише колонки
+    // зміни ролі команд (Р-К2-3), тож службові колонки відмовляє те саме
+    // правило, що й для довідника; `number` і `date` — у гранті зміни.
+    it.each(["ref", "createdAt", "updatedAt", "version"])(
+      "a document custom action naming %s outside the command update columns is refused",
       async (name) => {
-        expect(
-          (await headerErrors(TASK_FILE, name)).filter(
-            ([code]) => code === "rights.custom-action-effects"
-          )
-        ).toEqual([])
+        expect(await headerErrors(TASK_FILE, name)).toEqual([
+          [
+            "rights.custom-action-effects",
+            { action: "stamp", reason: "immutableColumn" },
+          ],
+        ])
+      }
+    )
+
+    it.each(["number", "date"])(
+      "a document custom action naming update column %s is not refused as immutable",
+      async (name) => {
+        expect(await headerErrors(TASK_FILE, name)).toEqual([])
       }
     )
 

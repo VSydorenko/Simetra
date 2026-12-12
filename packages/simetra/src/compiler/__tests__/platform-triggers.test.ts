@@ -20,6 +20,7 @@ import {
   INVITATIONS,
   adminRoles,
   authorCarrier,
+  catalog,
   commandCoreLayer,
   compileRights,
   containerChain,
@@ -30,7 +31,7 @@ import {
   writeRoles,
 } from "./fixtures/rights"
 import { registersK4 } from "./fixtures/registers-k4"
-import { expectClean } from "./helpers"
+import { expectClean, uuid } from "./helpers"
 
 const FAMILIES: readonly PlatformTriggerFamily[] = [
   "mechanics",
@@ -45,6 +46,8 @@ const FAMILIES: readonly PlatformTriggerFamily[] = [
   "rightsSignals",
   "invitations",
   "totals",
+  "storage",
+  "posted",
 ]
 
 // Тригери застосунку (генератор `subscription`) реєстр платформи не описує
@@ -69,6 +72,13 @@ beforeAll(async () => {
     singleTenantRights(authorCarrier()),
     // Ланцюжок прив'язок: тригери переприв'язування на видах з нащадками
     withRoles(containerChain()),
+    // Довідник зі сховищем: тригери прикріплення, незмінності й обліку
+    singleTenantRights({
+      "catalogs/Scan/Scan.meta.json": catalog(uuid(7201), "Scan", "scan", {
+        scope: "none",
+        storage: { maxBytes: 2048, mediaTypes: ["image/png"] },
+      }),
+    }),
   ]) {
     const result = await compileRights(files)
     expectClean(result)

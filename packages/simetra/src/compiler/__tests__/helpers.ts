@@ -38,7 +38,7 @@ export function isRichTextEmptinessUnit(
 }
 
 /**
- * Одиниці без механіки рядка, незмінності ключа, нумерації, outbox сигналів і
+ * Одиниці без механіки рядка, незмінності ключа, незмінності проведеного, нумерації, outbox сигналів і
  * функції порожності `RichText`: функції `simetra.touch()` і
  * `simetra.key_immutable()`, їхні гранти й тригери дає кожна таблиця з
  * колонками механіки чи ключем `ref` (Catalog, Document, рядки ТЧ), а
@@ -56,19 +56,23 @@ export function withoutMechanics<
       u.generator !== "numbering" &&
       u.generator !== "signalOutbox" &&
       u.generator !== "storage" &&
+      u.generator !== "posting" &&
       !isRichTextEmptinessUnit(u)
   )
 }
 
 /**
- * Одиниці без підсумків регістрів накопичення (генератор `totals`): їх дає
- * кожен регістр з місячними оборотами, тож тест іншого генератора звіряє свої
- * одиниці без них; їх звіряє totals-units.test.ts.
+ * Одиниці без підсумків і віртуальних таблиць регістрів накопичення
+ * (генератори `totals` і `virtualTables`): їх дає кожен регістр з місячними
+ * оборотами, тож тест іншого генератора звіряє свої одиниці без них; їх
+ * звіряють totals-units.test.ts і virtual-table-units.test.ts.
  */
 export function withoutTotals<T extends Pick<SqlUnit, "generator">>(
   units: readonly T[]
 ): T[] {
-  return units.filter((u) => u.generator !== "totals")
+  return units.filter(
+    (u) => u.generator !== "totals" && u.generator !== "virtualTables"
+  )
 }
 
 /**
@@ -121,6 +125,94 @@ export function project(overrides: Record<string, unknown> = {}) {
 
 /** Спільний `.sql` з функціями множини скоупів проєкту фікстури. */
 export const SCOPE_FUNCTIONS_FILE = "sql/public/scope-functions.sql"
+
+/**
+ * Доповнює документи-реєстратори файлів рухами в регістри, що називають їх у
+ * `recorderTypes`: зв'язок документ ↔ регістр — один факт в обидва боки
+ * (`posting.recorder-movements-undeclared`). Для тестів, чий предмет — не
+ * проведення: рух постійний (`1` у кожен ресурс, без читання таблиць).
+ */
+interface AttributeLike {
+  id: string
+  name: string
+  required?: boolean
+}
+
+interface RecorderLink {
+  kind: string
+  name: string
+  registerType?: string
+  recorderTypes?: { kind: string; name: string }[]
+  resources?: { name: string; type: string }[]
+  dimensions?: AttributeLike[]
+  attributes?: AttributeLike[]
+  registerMovements?: { kind: string; name: string }[]
+  posting?: { movements: unknown[] }
+}
+
+export function withMovements(
+  files: Record<string, unknown>
+): Record<string, unknown> {
+  const objects = Object.values(files).filter(
+    (value): value is RecorderLink =>
+      typeof value === "object" && value !== null
+  )
+  const literal: Record<string, string> = {
+    Numeric: "1",
+    Integer: "1",
+    String: "'x'",
+    Boolean: "true",
+  }
+  for (const register of objects) {
+    for (const recorder of register.recorderTypes ?? []) {
+      const doc = objects.find(
+        (o) => o.kind === recorder.kind && o.name === recorder.name
+      )
+      if (doc === undefined || doc.kind !== "Document") continue
+      const ref = { kind: register.kind, name: register.name }
+      if (
+        doc.registerMovements?.some(
+          (r) => r.kind === ref.kind && r.name === ref.name
+        )
+      ) {
+        continue
+      }
+      doc.registerMovements = [...(doc.registerMovements ?? []), ref]
+      const fields: Record<string, string> = {}
+      for (const resource of register.resources ?? []) {
+        fields[resource.name] = literal[resource.type] ?? "1"
+      }
+      // Обов'язкове поле регістра бере значення з однойменного реквізиту
+      // документа (копія опису поля з новим id).
+      for (const field of [
+        ...(register.dimensions ?? []),
+        ...(register.attributes ?? []),
+      ]) {
+        if (field.required !== true) continue
+        doc.attributes ??= []
+        if (!doc.attributes.some((a) => a.name === field.name)) {
+          doc.attributes.push({ ...field, id: freshId() })
+        }
+        fields[field.name] = `doc.${field.name}`
+      }
+      doc.posting = {
+        movements: [
+          ...(doc.posting?.movements ?? []),
+          {
+            register: ref,
+            source: "document",
+            ...(register.kind === "AccumulationRegister" &&
+            register.registerType !== "Turnover"
+              ? { movementType: "Receipt" }
+              : {}),
+            fields,
+          },
+        ],
+      }
+    }
+  }
+  return files
+}
 
 /**
  * Об'єкт серіалізується в JSON, рядок іде як є (для зламаного JSON). Проєкт зі
@@ -463,4 +555,39 @@ export async function acceptDebt(
       }),
     ],
   ])
+}
+
+/**
+ * Некваліфіковані місця дерева розбору (спека «Регістри» §5.2): функція,
+ * оператор, тип чи колляція не з `pg_catalog`, відношення без схеми й проста
+ * форма `CASE x WHEN`, що бере `=` через `search_path`. Для тіл, що не
+ * спираються на `search_path`: спільної проєкції рухів і віртуальних таблиць.
+ */
+export function unqualified(node: unknown, found: string[] = []): string[] {
+  if (Array.isArray(node)) {
+    for (const item of node) unqualified(item, found)
+    return found
+  }
+  if (node === null || typeof node !== "object") return found
+  const names = (list: unknown) =>
+    (list as { String: { sval: string } }[]).map((n) => n.String.sval)
+  for (const [kind, raw] of Object.entries(node as Record<string, unknown>)) {
+    const value = raw as Record<string, unknown>
+    const check = (what: string, list: unknown) => {
+      const parts = names(list)
+      if (parts.length !== 2 || parts[0] !== "pg_catalog")
+        found.push(`${what} ${parts.join(".")}`)
+    }
+    if (kind === "FuncCall") check("function", value.funcname)
+    if (kind === "A_Expr") check("operator", value.name)
+    if (kind === "TypeCast")
+      check("type", (value.typeName as Record<string, unknown>).names)
+    if (kind === "CollateClause") check("collation", value.collname)
+    if (kind === "CaseExpr" && value.arg !== undefined)
+      found.push("simple CASE")
+    if (kind === "RangeVar" && value.schemaname === undefined)
+      found.push(`relation ${String(value.relname)}`)
+    unqualified(raw, found)
+  }
+  return found
 }

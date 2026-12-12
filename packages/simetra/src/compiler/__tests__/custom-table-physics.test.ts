@@ -327,7 +327,8 @@ describe("CustomTable physics round-trip", () => {
     // `simetra.identities`; без неї хеш той самий, що до шару.
     // Далі носії прав отримали денормалізовані копії — нові колонки
     // з `origin.copyOf` та їхні індекси в `item`, `sale` і їхніх ТЧ; без них
-    // хеш той самий, що до копій.
+    // хеш той самий, що до копій. CHECK `user_kind` «Користувачів» розширено
+    // службовими видами (ПМ1) — теж зсуває знімок.
     // Далі кожен проєкт отримав таблицю платформи `simetra.signal_outbox`;
     // без неї хеш той самий.
     // Далі стандартне найменування довідника стало `indexed` — пошуковий
@@ -355,6 +356,17 @@ describe("CustomTable physics round-trip", () => {
     // Далі з таблиць шапки зняли колонку `number_period` і `UNIQUE` номера й
     // коду (#144: унікальність тримає реєстр номерів) — довідник отримав
     // пошуковий індекс коду `(…, code, id)`, решта знімка та сама.
+    // Далі документ і ключ ТЧ втратили `DEFAULT gen_random_uuid()`: документ
+    // пише ядро команд з клієнтським id (К2), решта знімка та сама.
+    // Далі `turnovers_month` дістав покривний індекс `(носій, month) INCLUDE
+    // (виміри, ресурси)` (Р-К5a-9).
+    // Далі колонки ключа з typmod у виразах індексів коду приведено до
+    // базового типу (`label::character varying`).
+    // Далі вираз коду ключа — у канонічному (не pretty) друці
+    // `pg_get_indexdef`, як його читає designer: `(label)::character varying`.
+    // Далі шапка документа дістала `UNIQUE (id, posted)`, а рухи реєстратора —
+    // `recorder_posted`, `rec_<мітка>`, відкладений FK і частковий індекс
+    // (К3, Р-К3-12).
     const derived = {
       tables: physical.tables.filter(
         (t) =>
@@ -382,7 +394,7 @@ describe("CustomTable physics round-trip", () => {
       .update(JSON.stringify(derived))
       .digest("hex")
     expect(digest).toBe(
-      "9eef19f2d5c066ae5c8ae5a2e02d61ba334b6e2d475159187aaa1cb62af5950e"
+      "3d17a69b277d41765e586ab6e0e76e8a1678eb7d81f88531ca001ab927b1044b"
     )
   })
 })

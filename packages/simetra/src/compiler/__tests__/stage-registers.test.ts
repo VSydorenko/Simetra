@@ -5,12 +5,17 @@ import {
   attribute,
   catalog,
   document,
-  metaFiles,
+  metaFiles as plainMetaFiles,
+  withMovements,
   organization,
   project,
   scopedProject,
   uuid,
 } from "./helpers"
+
+/** Реєстратори, названі в `recorderTypes`, пишуть рухи в свої регістри. */
+const metaFiles = (entries: Record<string, unknown>) =>
+  plainMetaFiles(withMovements(entries))
 
 const PROJECT = "project.meta.json"
 const ORG = "catalogs/Organization/Organization.meta.json"
@@ -52,6 +57,17 @@ function indexesOf(table: PhysicalTable) {
       "column" in key ? key.column : key.expression
     ),
   }))
+}
+
+/** Покривний індекс оборотів: ключі й INCLUDE (без індексу посилання й коду ключа). */
+function coveringOf(table: PhysicalTable) {
+  return table.indexes
+    .filter((index) => index.include.length > 0)
+    .map((index) => ({
+      keys: index.keys.map((key) => ("column" in key ? key.column : "")),
+      include: index.include,
+      name: index.name,
+    }))
 }
 
 function column(table: PhysicalTable, name: string) {
@@ -156,6 +172,8 @@ describe("stage 3: register keys", () => {
           "recorder_id",
         ],
       },
+      // Частковий індекс FK інваріанта реєстратора (спека документа §5.7).
+      { name: "stock_rec_sale_idx", keys: ["rec_sale"] },
       // Код ключа регістра залишків з межею моменту (спека «Регістри» §5.1).
       {
         name: "stock_stock_simetra_key_code_period_recorder_type_recorder__idx",
@@ -233,6 +251,40 @@ describe("stage 3: register keys", () => {
     expect(turnover.tables.map((t) => t.name)).not.toContain("stock_totals")
   })
 
+  it("key code index casts typmod columns to the base type, on all three tables", async () => {
+    // Інлайн віртуальної таблиці дає запиту `col::<тип без typmod>`: без
+    // такого приведення в індексі він не збігається. `uuid` і `text` лишаються
+    // голими — Postgres друкує їх без приведення.
+    const physical = await physicalOf(
+      stockFiles({
+        dimensions: [
+          attribute("warehouse", {
+            physicalName: "warehouse_id",
+            required: true,
+            ...ref("Catalog", "Warehouse"),
+          }),
+          attribute("label", { type: "String", length: 40 }),
+          attribute("grade", { type: "Numeric", precision: 10, scale: 2 }),
+          attribute("note", { type: "Text" }),
+        ],
+      })
+    )
+    const stock = tableOf(physical, "stock")
+    expect(column(stock, "label").type).toBe("character varying(40)")
+    expect(column(stock, "grade").type).toBe("numeric(10,2)")
+    expect(column(stock, "note").type).toBe("text")
+    const expected =
+      "public.stock_simetra_key_code(org_id, warehouse_id, (label)::character varying, (grade)::numeric, note)"
+    for (const name of ["stock", "stock_totals", "stock_turnovers_month"]) {
+      const keys = tableOf(physical, name).indexes.flatMap((index) =>
+        index.keys.flatMap((key) =>
+          "expression" in key ? [key.expression] : []
+        )
+      )
+      expect(keys, name).toEqual([expected])
+    }
+  })
+
   it("accumulation movement resources are NOT NULL without a default", async () => {
     const stock = tableOf(await physicalOf(stockFiles()), "stock")
     expect(column(stock, "qty").notNull).toBe(true)
@@ -248,12 +300,14 @@ describe("stage 3: register keys", () => {
     const physical = await physicalOf(
       metaFiles({
         [PROJECT]: project(),
+        [SALE]: document("Sale"),
         [STOCK]: {
           id: STOCK_ID,
           kind: "AccumulationRegister",
           name: "Stock",
           physicalName: "stock",
           kindLabel: "stock",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", { type: "Integer" })],
         },
       })
@@ -344,7 +398,11 @@ describe("stage 3: register keys", () => {
         nullsNotDistinct: true,
       },
     ])
-    expect(indexesOf(rates)).toEqual([])
+    // Лише частковий індекс FK інваріанта реєстратора: індексів рухів за
+    // ключем регістр відомостей не має.
+    expect(indexesOf(rates)).toEqual([
+      { name: "rates_rec_sale_idx", keys: ["rec_sale"] },
+    ])
   })
 
   it("subordinate register without dimensions, period or scope", async () => {
@@ -384,7 +442,9 @@ describe("stage 3: register keys", () => {
       default: "true",
     })
     expect(settings.checks.map((c) => c.expression)).toContain("singleton")
-    expect(settings.indexes).toEqual([])
+    expect(indexesOf(settings)).toEqual([
+      { name: "settings_rec_sale_idx", keys: ["rec_sale"] },
+    ])
   })
 
   it("independent non-periodic register without dimensions or scope", async () => {
@@ -461,6 +521,20 @@ describe("stage 3: register keys", () => {
     ])
   })
 
+  it("balance register turnovers_month has a covering index", async () => {
+    const month = tableOf(
+      await physicalOf(stockFiles()),
+      "stock_turnovers_month"
+    )
+    expect(coveringOf(month)).toEqual([
+      {
+        keys: ["org_id", "month"],
+        include: ["warehouse_id", "item_id", "qty_receipt", "qty_expense"],
+        name: expect.stringMatching(/^stock_turnovers_month_/),
+      },
+    ])
+  })
+
   it("turnover register monthly turnovers", async () => {
     const physical = await physicalOf(stockFiles({ registerType: "Turnover" }))
     const month = tableOf(physical, "stock_turnovers_month")
@@ -473,6 +547,21 @@ describe("stage 3: register keys", () => {
     ])
     expect(column(month, "qty")).toMatchObject({ notNull: true, default: "0" })
     expect(physical.tables.map((t) => t.name)).not.toContain("stock_totals")
+  })
+
+  it("turnover register turnovers_month has a covering index", async () => {
+    const month = tableOf(
+      await physicalOf(stockFiles({ registerType: "Turnover" })),
+      "stock_turnovers_month"
+    )
+    expect(
+      coveringOf(month).map(({ keys, include }) => ({ keys, include }))
+    ).toEqual([
+      {
+        keys: ["org_id", "month"],
+        include: ["warehouse_id", "item_id", "qty"],
+      },
+    ])
   })
 
   it("information register has no monthly turnovers", async () => {
@@ -494,6 +583,7 @@ describe("stage 3: register keys", () => {
   it("scoped register without dimensions", async () => {
     const physical = await physicalOf(
       scopedFiles({
+        [SALE]: document("Sale", { scope: "org" }),
         [STOCK]: {
           id: STOCK_ID,
           kind: "AccumulationRegister",
@@ -501,6 +591,7 @@ describe("stage 3: register keys", () => {
           physicalName: "stock",
           kindLabel: "stock",
           scope: "org",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", { type: "Integer" })],
         },
       })
@@ -520,12 +611,14 @@ describe("stage 3: register keys", () => {
     const physical = await physicalOf(
       metaFiles({
         [PROJECT]: project(),
+        [SALE]: document("Sale"),
         [STOCK]: {
           id: STOCK_ID,
           kind: "AccumulationRegister",
           name: "Stock",
           physicalName: "stock",
           kindLabel: "stock",
+          recorderTypes: [{ kind: "Document", name: "Sale" }],
           resources: [attribute("qty", { type: "Integer" })],
         },
       })
@@ -537,6 +630,30 @@ describe("stage 3: register keys", () => {
     expect(tableOf(physical, "stock_totals").primaryKey?.columns).toEqual([
       "singleton",
     ])
+  })
+
+  it("unscoped turnovers_month covering index starts at month", async () => {
+    const month = tableOf(
+      await physicalOf(
+        metaFiles({
+          [PROJECT]: project(),
+          [SALE]: document("Sale"),
+          [STOCK]: {
+            id: STOCK_ID,
+            kind: "AccumulationRegister",
+            name: "Stock",
+            physicalName: "stock",
+            kindLabel: "stock",
+            recorderTypes: [{ kind: "Document", name: "Sale" }],
+            resources: [attribute("qty", { type: "Integer" })],
+          },
+        })
+      ),
+      "stock_turnovers_month"
+    )
+    expect(
+      coveringOf(month).map(({ keys, include }) => ({ keys, include }))
+    ).toEqual([{ keys: ["month"], include: ["qty_receipt", "qty_expense"] }])
   })
 
   it("movement indexes end with recorder", async () => {
@@ -608,12 +725,14 @@ describe("derived table column collisions", () => {
   function registerWith(patch: Record<string, unknown>) {
     return metaFiles({
       [PROJECT]: project(),
+      [SALE]: document("Sale"),
       [STOCK]: {
         id: STOCK_ID,
         kind: "AccumulationRegister",
         name: "Stock",
         physicalName: "stock",
         kindLabel: "stock",
+        recorderTypes: [{ kind: "Document", name: "Sale" }],
         resources: [attribute("qty", { type: "Integer" })],
         ...patch,
       },

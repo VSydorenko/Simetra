@@ -21,9 +21,15 @@ import {
   type RightsSystemCatalog,
   type ScopeKind,
   type SourceCondition,
+  transitionWrittenColumns,
 } from "simetra/model"
 import { mainTableOf } from "../contracts"
-import { diagnostic, type Diagnostic } from "../diagnostics"
+import {
+  diagnostic,
+  type Diagnostic,
+  type DiagnosticParams,
+  type RuleCode,
+} from "../diagnostics"
 import { PROJECT_FILE, objectKey, type ParsedObject } from "../stages/files"
 import { type ResolvedReference } from "../stages/identity"
 import {
@@ -94,14 +100,8 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
     const custom = new Set(actions.map((a) => a.name))
     // Колонки переходів — з `transition` стандартних дій виду (спека прав §5.3).
     const transitionIds = new Set(
-      def.actions(object.data).flatMap((a) =>
-        a.transition === undefined
-          ? []
-          : [
-              standardElementId(must(object.id), {
-                logicalName: a.transition.column,
-              }),
-            ]
+      transitionWrittenColumns(def.actions(object.data)).map((logicalName) =>
+        standardElementId(must(object.id), { logicalName })
       )
     )
     // Незмінні для шапки колонки. Вид з `commandWrites` (довідник) — усе поза
@@ -127,8 +127,9 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
     actions.forEach((action, index) => {
       const at = `/customActions/${index}`
       // Платформне слово зарезервоване на кожному об'єкті: дія з'являється
-      // на довіднику членства лише з `invitations` проєкту, і кастомна з тим
-      // самим іменем розійшлася б із нею тоді (спека запрошень §8).
+      // на довіднику членства лише з `invitations` чи `principals` проєкту, і
+      // кастомна з тим самим іменем розійшлася б із нею тоді (спека
+      // запрошень §8, спека М9 §5.2).
       if (standard.has(action.name) || PLATFORM_ACTIONS.has(action.name)) {
         diagnostics.push(
           diagnostic(
@@ -213,7 +214,37 @@ export function checkRights(ctx: RightsCheckContext): Diagnostic[] {
   diagnostics.push(...checkUsers(ctx))
   diagnostics.push(...checkPublicRead(ctx))
   diagnostics.push(...checkPublishedPublicRead(ctx))
+  diagnostics.push(...checkPrincipals(ctx))
   return diagnostics
+}
+
+/**
+ * Налаштування `principals` (спека М9 §5.2): службовий користувач — рядок
+ * «Користувачів» із правами лише з призначень ролей, а провізію й ключі
+ * платформа будує лише на профілі `postgres` (`supabase` заморожено,
+ * ADR-0117). Без будь-якої з трьох умов налаштування нічого б не дало.
+ */
+function checkPrincipals(ctx: RightsCheckContext): Diagnostic[] {
+  if (ctx.project.principals === undefined) return []
+  const { provider } = ctx.project.database
+  const at = (code: RuleCode, params?: DiagnosticParams) =>
+    diagnostic(code, PROJECT_FILE, "/principals", params)
+  return [
+    ...(ctx.objects.some(isUsers) ? [] : [at("principals.users-required")]),
+    // Та сама умова, що в таблиць прав (`rightsAdminTables`): роль і
+    // системні «Призначення ролей».
+    ...(ctx.objects.some(
+      (o) => KIND_REGISTRY[o.kind].rightsDeclaration === "role"
+    ) &&
+    ctx.objects.some(
+      (o) => KIND_REGISTRY[o.kind].rightsSystem?.(o.data) === "roleAssignments"
+    )
+      ? []
+      : [at("principals.rights-required")]),
+    ...(provider === "postgres"
+      ? []
+      : [at("principals.profile", { provider })]),
+  ]
 }
 
 /**
@@ -272,12 +303,14 @@ export function checkPublishedPublicRead(
     const def = KIND_REGISTRY[object.kind]
     const code = !def.commandWrites
       ? "rights.public-read-published-kind"
-      : !rightsFunctions
-        ? "rights.public-read-published-rights"
-        : def.rightsExtents.length === 0 ||
-            !def.actions(object.data).some((a) => a.name === "read")
-          ? "rights.public-read-published-read"
-          : undefined
+      : !def.conditionalPublicRead
+        ? "rights.public-read-published-immutable"
+        : !rightsFunctions
+          ? "rights.public-read-published-rights"
+          : def.rightsExtents.length === 0 ||
+              !def.actions(object.data).some((a) => a.name === "read")
+            ? "rights.public-read-published-read"
+            : undefined
     return code === undefined
       ? []
       : [diagnostic(code, object.file, "/publicRead", { object: object.name })]

@@ -55,6 +55,41 @@ export const COMMAND_CORE_ERRORS = {
     errcode: "P0001",
     message: "invitation.not-pending",
   },
+  // Провізія службового користувача (спека М9 §5.2, крок 2 ядра): та сама
+  // форма, що в запрошення, — свій `MESSAGE` під `P0001`.
+  principalNotPending: {
+    errcode: "P0001",
+    message: "principal.not-pending",
+  },
+  // Відмова проведеного документа (спека «Документ» §5.7, §5.1): `mark_deletion` на
+  // рядку зі станом «проведено»; К3 ділить пару з `post` і тригером
+  // незмінності. `P0001` — той самий `errcode`, що й `command.conflict`, тож T3
+  // мапить пару окремою гілкою до `switch` за кодом і повідомленням разом.
+  posted: {
+    errcode: "P0001",
+    message: "document.posted",
+    reason: "posted",
+  },
+  // Відмови станів ядер `post` і `unpost` (спека «Документ» §5.4, §5.9): та
+  // сама форма й `errcode`, що в `posted`; T3 мапить їх у `command.invalid`
+  // з `reason`.
+  notPosted: {
+    errcode: "P0001",
+    message: "document.not-posted",
+    reason: "not-posted",
+  },
+  deletionMarked: {
+    errcode: "P0001",
+    message: "document.deletion-marked",
+    reason: "deletion-marked",
+  },
+  // Обов'язковий при проведенні реквізит рядка ТЧ (§5.4, крок 4): справжній
+  // `23502` з `TABLE` і `COLUMN`, як у відмови сховища, тож наявна гілка
+  // мапінгу `23502` бачить таблицю й колонку; `DETAIL` — номер рядка ТЧ.
+  requiredOnPost: {
+    errcode: "23502",
+    message: "document.required-on-post",
+  },
   conflict: {
     errcode: "P0001",
     message: "command.conflict",
@@ -98,6 +133,15 @@ export const INVITATION_ACCEPT_FUNCTION_NAME = "invitation_accept"
 export const HIERARCHY_ISOLATION_ERROR = {
   errcode: "0A000",
   message: "hierarchy.isolation",
+} as const
+
+/**
+ * Читання для контролю залишку відмовляє поза `READ COMMITTED` (спека
+ * «Документ» §5.5): знімок транзакції не бачив би закоміченого до замка.
+ */
+export const BALANCE_CHECK_ISOLATION_ERROR = {
+  errcode: "0A000",
+  message: "balance-check.isolation",
 } as const
 
 /**

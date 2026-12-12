@@ -7,7 +7,7 @@ import {
   CommandFailure,
 } from "simetra/model"
 import { beforeAll, describe, expect, it } from "vitest"
-import { buildRuntimeCatalog } from "simetra/compiler"
+import { buildRuntimeCatalog, kernelHashOf } from "simetra/compiler"
 import {
   GAUGE_TABLE,
   compileRights,
@@ -505,6 +505,59 @@ describe("mapDatabaseError", () => {
     expect(map({ code: "22023", message, ...fields })).toEqual(internal)
   })
 
+  it("posted is command.invalid posted without a path", () => {
+    expect(
+      map({
+        code: "P0001",
+        message: "document.posted",
+        detail: "secret-row-value",
+        table: "sample",
+        column: "code_col",
+      })
+    ).toEqual({ code: "command.invalid", reason: "posted" })
+  })
+
+  it.each([
+    ["document.not-posted", "not-posted"],
+    ["document.deletion-marked", "deletion-marked"],
+  ])("%s is command.invalid %s without a path", (message, reason) => {
+    expect(
+      map({
+        code: "P0001",
+        message,
+        detail: "secret-row-value",
+        table: "sample",
+        column: "code_col",
+      })
+    ).toEqual({ code: "command.invalid", reason })
+  })
+
+  it.each([
+    ["document.not-posted", { code: "22023" }],
+    ["document.deletion-marked", { code: "22023" }],
+    ["document.not-posted-x", {}],
+  ])("%s with %o is command.internal", (message, fields) => {
+    expect(map({ code: "P0001", message, ...fields })).toEqual(internal)
+  })
+
+  // Читання для контролю залишку відмовляє поза `READ COMMITTED`: вада
+  // платформи (як `hierarchy.isolation`), а не відмова користувача.
+  it.each(["balance-check.isolation", "hierarchy.isolation"])(
+    "0A000 %s is command.internal",
+    (message) => {
+      expect(map({ code: "0A000", message })).toEqual(internal)
+    }
+  )
+
+  it.each([
+    ["app.posted", {}],
+    ["posted", {}],
+    // повідомлення причини від іншої пари коду
+    ["document.posted", { code: "22023" }],
+  ])("%s with %o is command.internal", (message, fields) => {
+    expect(map({ code: "P0001", message, ...fields })).toEqual(internal)
+  })
+
   it("a numbering message does not carry the DETAIL of a row into the error", () => {
     expect(
       JSON.stringify(
@@ -862,5 +915,160 @@ describe("mapDatabaseError in a scope root phase", () => {
       attributes: ["title"],
       object: { kind: "Catalog", name: "OrgMember" },
     })
+  })
+})
+
+// Документ з `post`: відкладений FK реєстратора й обов'язковий при проведенні
+// реквізит рядка ТЧ (спека документа §5.9). Імена й форми — з генераторів К3.
+describe("mapDatabaseError of posting", () => {
+  const RECORDER_FK = "movements_recorder_fkey"
+  const operations: RuntimeObject["operations"] = {
+    post: {
+      function: { schema: "public", name: "doc_post" },
+      context: "post",
+      recorderForeignKeys: [
+        {
+          registerId: "00000000-0000-4000-8000-0000000000b1",
+          table: { schema: "public", name: "movements" },
+          name: RECORDER_FK,
+        },
+      ],
+      registers: [],
+    },
+  }
+  const doc: RuntimeObject = runtimeObjectSchema.parse({
+    ...sample,
+    id: "00000000-0000-4000-8000-000000000003",
+    name: "Doc",
+    kind: "Document",
+    kindLabel: "doc",
+    table: { schema: "public", name: "doc" },
+    constraints: [],
+    tabularSections: sample.tabularSections.map((s) => ({
+      ...s,
+      id: "00000000-0000-4000-8000-000000000053",
+      table: { schema: "public", name: "doc_lines" },
+    })),
+    operations,
+    kernelHash: kernelHashOf(operations),
+  })
+  const DOC = { kind: "Document" as const, name: "Doc" }
+  const docCatalog: RuntimeCatalog = {
+    ...catalog,
+    objects: [...catalog.objects, doc],
+  }
+  const docPhase: ErrorPhase = {
+    kind: "write",
+    object: doc,
+    operation: "update",
+  }
+  const recorder = {
+    code: "23503",
+    table: "movements",
+    constraint: RECORDER_FK,
+  }
+
+  it.each<[string, ErrorPhase | undefined]>([
+    ["a phase", docPhase],
+    ["another object's phase", phase],
+    ["COMMIT", undefined],
+  ])(
+    "23503 of a recorder FK in %s is command.invalid reopen-without-post of the document",
+    (_, p) => {
+      expect(mapDatabaseError(db(recorder), docCatalog, p)).toEqual({
+        code: "command.invalid",
+        reason: "reopen-without-post",
+        object: DOC,
+      })
+    }
+  )
+
+  it("23503 of a recorder FK wins over the deletes of the transaction", () => {
+    expect(
+      mapDatabaseError(db(recorder), docCatalog, undefined, [object])
+    ).toEqual({
+      code: "command.invalid",
+      reason: "reopen-without-post",
+      object: DOC,
+    })
+  })
+
+  it.each([
+    ["a foreign FK name", { ...recorder, constraint: "other_fkey" }],
+    ["a foreign table", { ...recorder, table: "sample" }],
+    ["no constraint", { code: "23503", table: "movements" }],
+  ])("23503 with %s does not become reopen-without-post", (_, fields) => {
+    expect(
+      mapDatabaseError(db(fields), docCatalog, undefined)
+    ).not.toMatchObject({ reason: "reopen-without-post" })
+  })
+
+  it("23503 of a foreign FK keeps its catalog mapping", () => {
+    expect(
+      mapDatabaseError(
+        db({
+          code: "23503",
+          table: "sample_lines",
+          constraint: "sample_lines_qty_fkey",
+        }),
+        docCatalog,
+        phase
+      )
+    ).toEqual({
+      code: "command.invalid",
+      path: "lines.qty",
+      pathKind: "attribute",
+      object: ref,
+    })
+  })
+
+  const required = {
+    code: "23502",
+    message: "document.required-on-post",
+    table: "doc_lines",
+    column: "qty_col",
+  }
+
+  it.each([
+    ["1", "lines.0.qty"],
+    ["3", "lines.2.qty"],
+  ])(
+    "required-on-post at row %s is command.constraint notNull at %s",
+    (detail, path) => {
+      expect(
+        mapDatabaseError(db({ ...required, detail }), docCatalog, docPhase)
+      ).toEqual({
+        code: "command.constraint",
+        kind: "notNull",
+        attributes: ["lines.qty"],
+        path,
+        pathKind: "attribute",
+        object: DOC,
+      })
+    }
+  )
+
+  it.each(["0", "x", "1; DROP", "-1", "9007199254740993"])(
+    "required-on-post with the row %s keeps the attribute and drops the path",
+    (detail) => {
+      expect(
+        mapDatabaseError(db({ ...required, detail }), docCatalog, docPhase)
+      ).toEqual({
+        code: "command.constraint",
+        kind: "notNull",
+        attributes: ["lines.qty"],
+        object: DOC,
+      })
+    }
+  )
+
+  it("required-on-post on an unknown column is command.internal", () => {
+    expect(
+      mapDatabaseError(
+        db({ ...required, column: "nope", detail: "1" }),
+        docCatalog,
+        docPhase
+      )
+    ).toEqual(internal)
   })
 })
