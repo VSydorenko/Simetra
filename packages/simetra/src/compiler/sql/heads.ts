@@ -916,38 +916,53 @@ class Index {
   reach(unit: VerbatimUnit): Reference[] {
     let found = this.reaches.get(unit)
     if (found === undefined) {
-      // Заглушка до обчислення: некваліфікований базовий тип збігається й
-      // з самим доменом, тож рекурсія по базових доменах інакше не скінчилась би.
-      this.reaches.set(unit, [])
       found = this.reachOf(unit)
       this.reaches.set(unit, found)
     }
     return found
   }
 
+  /**
+   * Домен і домени моделі його базового типу транзитивно. Множина `seen` —
+   * локальна для одного обчислення: некваліфікований базовий тип збігається й
+   * з самим доменом, а кешована часткова відповідь залежала б від порядку
+   * обходу (fail-open).
+   */
+  private baseDomains(
+    unit: VerbatimUnit,
+    seen = new Set<VerbatimUnit>()
+  ): VerbatimUnit[] {
+    if (seen.has(unit)) return []
+    seen.add(unit)
+    const names = (
+      (unit.tree as { CreateDomainStmt?: DomainTree }).CreateDomainStmt
+        ?.typeName?.names ?? []
+    ).map((n) => n.String?.sval ?? "")
+    const name = names.at(-1)
+    const schema = names.at(-2)
+    return [
+      unit,
+      ...(name === undefined
+        ? []
+        : this.domainsNamed([
+            schema === undefined ? { name } : { schema, name },
+          ]).flatMap((d) => this.baseDomains(d, seen))),
+    ]
+  }
+
   private reachOf(unit: VerbatimUnit): Reference[] {
     const { parse, plpgsql } = this.scope
     if (unit.class === "domain") {
-      const domain = (unit.tree as { CreateDomainStmt?: DomainTree })
-        .CreateDomainStmt
-      const base = (domain?.typeName?.names ?? []).map(
-        (n) => n.String?.sval ?? ""
-      )
-      const name = base.at(-1)
-      const schema = base.at(-2)
-      return [
-        ...(domain?.constraints ?? []).flatMap((c) =>
+      return this.baseDomains(unit).flatMap((d) => {
+        const tree = (d.tree as { CreateDomainStmt?: DomainTree })
+          .CreateDomainStmt
+        return (tree?.constraints ?? []).flatMap((c) =>
           c.Constraint?.contype === "CONSTR_DEFAULT" &&
           c.Constraint.raw_expr !== undefined
             ? treeReferences(c.Constraint.raw_expr, parse, true)
             : []
-        ),
-        ...(name === undefined
-          ? []
-          : this.domainsNamed([
-              schema === undefined ? { name } : { schema, name },
-            ]).flatMap((d) => this.reach(d))),
-      ]
+        )
+      })
     }
     if (unit.class === "policy") {
       const policy = (
