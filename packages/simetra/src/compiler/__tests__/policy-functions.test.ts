@@ -848,6 +848,7 @@ describe("checkPolicyFunctionHeads", () => {
       trusted: new Set(["auth.uid"]),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
+      scopeSets: new Map(),
       parse,
       plpgsql,
     }
@@ -875,6 +876,7 @@ describe("checkPolicyFunctionHeads", () => {
       trusted: new Set(["auth.uid"]),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
+      scopeSets: new Map(),
       parse,
       plpgsql,
     }
@@ -907,6 +909,7 @@ describe("checkPolicyFunctionHeads", () => {
       trusted: new Set(["auth.uid"]),
       builtins: new Set(HEAD_BUILTINS),
       wrappers: new Map(),
+      scopeSets: new Map(),
       parse,
       plpgsql,
     }

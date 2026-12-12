@@ -681,7 +681,9 @@ function carrierMatch(
 /**
  * Межа тенанта: скоуп рядка ∈ множини скоупів `p_user`. Функцію множини
  * членства має варіант `rights_scope_set_of`; дослівна функція множини знає
- * лише поточного користувача. Викликач — та сама множина, що в межі RLS.
+ * лише поточного користувача — для себе це та сама закрита обгортка, що в
+ * межі RLS (`scopeSetCall`, Р-F1-3), тож пояснення себе під закріпленням
+ * збігається з тим, що пропускає RLS. Викликач — та сама множина, що в межі RLS.
  */
 function scopeSetMatch(
   contracts: Pick<ExplainContracts, "membership">,
@@ -701,7 +703,7 @@ function scopeSetMatch(
         call(F.scopeSetOf, [subject.user, uuidLiteral(scope.scopeKindId)]),
         column
       )
-    : currentOnly(inSet(call(scope.setFunction), column), subject)
+    : currentOnly(inSet(scopeSetCall(scope), column), subject)
 }
 
 /** Для іншого користувача множина невідома — `NULL`, а не FALSE. */

@@ -66,6 +66,7 @@ import {
   activeGrants,
   adoptedSourcesDomain,
   snapshotSourcesDomain,
+  signalTopicDomain,
   compileRights,
   compiledPolicyDomain,
   grant,
@@ -997,10 +998,11 @@ describe("rights functions over adopted sources", () => {
     // `NULL` в активності членства не дає, а рядок без скоупу членства не
     // дає теж (fail-closed): інакше жива гілка розійшлася б зі знімком.
     // Живий варіант — тіло «моїх скоупів» з походженням: рядок джерела —
-    // не довідника членства. Публічна функція читає його чи знімок.
+    // не довідника членства. Публічна функція читає його чи знімок. Остання
+    // умова — закріплення скоупу поточного користувача (Р-F1-4).
     const branch = (active: string) =>
       tree(
-        `SELECT '${ORG_KIND_ID}'::uuid AS scope_kind_id, s.org_id AS scope, s.id AS member, false AS catalog FROM public.membership s WHERE s.user_id IS NOT NULL AND s.user_id = ${CURRENT} AND s.org_id IS NOT NULL${active}`
+        `SELECT '${ORG_KIND_ID}'::uuid AS scope_kind_id, s.org_id AS scope, s.id AS member, false AS catalog FROM public.membership s WHERE s.user_id IS NOT NULL AND s.user_id = ${CURRENT} AND s.org_id IS NOT NULL${active} AND ((SELECT simetra.current_pin()) IS NULL OR s.org_id = (SELECT simetra.current_pin()))`
       )
     expect(
       bodyTree(functionUnit(model, RIGHTS_FUNCTIONS.myScopesLive.name))
@@ -1115,7 +1117,8 @@ describe("rights functions over adopted sources", () => {
 
   it("a membership where narrows my scopes and visible users", async () => {
     // спека прав §4.7: умова рядків членства — та сама в «моїх скоупах» і в межі
-    // «Користувачів».
+    // «Користувачів». Закріплення (Р-F1-4) — лише в «моїх скоупах»: межа
+    // «Користувачів» читає їх.
     const narrowed = await compiled(
       adoptedSourcesDomain({
         [PROJECT_FILE]: {
@@ -1134,7 +1137,7 @@ describe("rights functions over adopted sources", () => {
       bodyTree(functionUnit(narrowed, RIGHTS_FUNCTIONS.myScopesLive.name))
     ).toEqual(
       tree(
-        `SELECT '${ORG_KIND_ID}'::uuid AS scope_kind_id, s.org_id AS scope, s.id AS member, false AS catalog FROM public.membership s WHERE s.user_id IS NOT NULL AND s.user_id = ${CURRENT} AND s.org_id IS NOT NULL AND s.is_active IS TRUE AND s.user_id IS NOT NULL AND s.is_active = TRUE`
+        `SELECT '${ORG_KIND_ID}'::uuid AS scope_kind_id, s.org_id AS scope, s.id AS member, false AS catalog FROM public.membership s WHERE s.user_id IS NOT NULL AND s.user_id = ${CURRENT} AND s.org_id IS NOT NULL AND s.is_active IS TRUE AND s.user_id IS NOT NULL AND s.is_active = TRUE AND ((SELECT simetra.current_pin()) IS NULL OR s.org_id = (SELECT simetra.current_pin()))`
       )
     )
     expect(
@@ -1683,13 +1686,31 @@ describe("rights analysis templates", () => {
           toVariant(model, fn, from)
         )
       // Публічні функції фактів зі знімком — гілки; шаблон несе живий
-      // варіант (той самий генератор з живим користувачем).
-      expect(bodyTree(functionUnit(model, F.scopesOf.name))).toEqual(
-        rewrite(
-          withoutCatalog(bodyTree(functionUnit(model, F.myScopesLive.name))),
-          toVariant(model, F.scopesOf)
-        )
+      // варіант (той самий генератор з живим користувачем). Гілка поточного
+      // користувача — те саме тіло плюс закріплення скоупу останньою умовою
+      // (Р-F1-4); варіант `_of` його не бере (Р-F1-5). Без членства тіло —
+      // порожня множина без гілок.
+      const scopesLive = rewrite(
+        withoutCatalog(bodyTree(functionUnit(model, F.myScopesLive.name))),
+        toVariant(model, F.scopesOf)
       )
+      const scopesOf = bodyTree(functionUnit(model, F.scopesOf.name))
+      const scopes = [
+        ...model.contracts.membership.map((m) => `m.${m.scopeColumn}`),
+        ...model.contracts.membershipSources.map((m) => `s.${m.scope}`),
+      ]
+      if (scopes.length === 0) expect(scopesOf).toEqual(scopesLive)
+      else {
+        const arms = unionArms(scopesLive).map(splitLastConjunct)
+        expect(unionArms(scopesOf)).toEqual(arms.map(([arm]) => arm))
+        expect(arms.map(([, pin]) => pin)).toEqual(
+          scopes.map((scope) =>
+            exprTree(
+              `(SELECT simetra.current_pin()) IS NULL OR ${scope} = (SELECT simetra.current_pin())`
+            )
+          )
+        )
+      }
       const pairs: [{ name: string }, { name: string }][] = [
         [F.membersOf, F.myMembers],
         ...(model.contracts.users !== undefined &&
@@ -1726,13 +1747,23 @@ describe("rights analysis templates", () => {
         return
       }
       const arms = unionArms(scopeSet).map(splitLastConjunct)
-      expect(arms.map(([arm]) => arm)).toEqual(
-        sets.map((m) =>
+      // Жива гілка поточного користувача — те саме тіло плюс закріплення
+      // скоупу останньою умовою; варіант `_of` його не бере (Р-F1-5).
+      const live = sets.map((m) =>
+        splitLastConjunct(
           selectOf(
             rewrite(
               liveArm(membershipUnit(model, m.setFunction!.name)),
               toVariant(model, F.scopeSetOf)
             )
+          )
+        )
+      )
+      expect(arms.map(([arm]) => arm)).toEqual(live.map(([arm]) => arm))
+      expect(live.map(([, pin]) => pin)).toEqual(
+        sets.map((m) =>
+          exprTree(
+            `(SELECT simetra.current_pin()) IS NULL OR m.${m.scopeColumn} = (SELECT simetra.current_pin())`
           )
         )
       )
@@ -1759,6 +1790,42 @@ describe("rights analysis templates", () => {
       ).toEqual(bodyTree(functionUnit(model, F.mineLive.name)))
     }
   )
+
+  // Р-F1-3: дослівну функцію множини виду кличе лише обгортка (та її живий
+  // варіант під знімком) — закріплення додає саме вона. Генератор, що кличе
+  // функцію проєкту напряму (межа, ядро, оракул каналу), обійшов би закріплення;
+  // перелік — з моделі, по всіх фікстурах прав і домену сигналів.
+  it.each([
+    ...VARIANT_FIXTURES,
+    ["signal-topic", () => compileRights(signalTopicDomain())],
+  ] satisfies [string, () => Promise<CompileResult>][])(
+    "only the closed wrapper calls a verbatim set function: %s",
+    async (name, build) => {
+      const model = await modelOf(name, build)
+      const verbatim = [
+        ...new Set(
+          model.contracts.access.flatMap((a) =>
+            a.scope?.verbatim === true
+              ? [qualifiedName(a.scope.setFunction)]
+              : []
+          )
+        ),
+      ]
+      const wrappers = [F.scopeSet, F.scopeSetLive].map(
+        (fn) => `function:${qualifiedName(fn)}(uuid)`
+      )
+      const callers = model.sqlUnits
+        .filter((u) => u.file === undefined && u.class !== "grant")
+        .filter((u) => verbatim.some((fn) => u.sql.includes(`${fn}(`)))
+        .map((u) => u.identity)
+      expect(
+        callers.filter((identity) => !wrappers.includes(identity))
+      ).toEqual([])
+      // Не порожня перевірка: у фікстурі з дослівним видом функцію проєкту
+      // кличе обгортка (без знімка) чи її живий варіант (зі знімком)
+      expect(callers.length > 0, name).toBe(verbatim.length > 0)
+    }
+  )
 })
 
 const ZERO = "00000000-0000-0000-0000-000000000000"
@@ -1769,7 +1836,8 @@ const globalRequest = (fn: string) =>
 
 /**
  * Гейт аналізу (спека прав §5.1) фікстури прав: `administerRights` на довіднику призначень
- * рівня запиту — глобальному чи `org`.
+ * рівня запиту — глобальному чи `org`. Глобальна рука — лише без закріплення
+ * (Р-F1-7): фікстура має вид `org`, тож читач закріплення є.
  */
 function gate(fn: string, levels: ("global" | "org")[]): string {
   const arms = levels.map((level) => {
@@ -1777,7 +1845,7 @@ function gate(fn: string, levels: ("global" | "org")[]): string {
       level === "global" ? "global_role_assignments" : "org_role_assignments"
     const where =
       level === "global"
-        ? `${globalRequest(fn)} AND g.level = 'global'`
+        ? `${globalRequest(fn)} AND (SELECT simetra.current_pin()) IS NULL AND g.level = 'global'`
         : `${fn}.p_scope_kind = '${ORG_KIND_ID}'::uuid AND g.level = 'scope' AND g.level_id = '${ORG_KIND_ID}'::uuid AND g.scope = ${fn}.p_scope`
     return `EXISTS (SELECT 1 FROM simetra.rights_mine('administerRights', '${label}') g WHERE g.action = 'administerRights' AND g.object = '${label}' AND ${where})`
   })
@@ -1876,6 +1944,26 @@ describe("rights analysis functions", () => {
     expect(tableColumns(functionUnit(model, fn)).map(([c]) => c)).toEqual(
       columns.split(", ")
     )
+  })
+
+  it("the analysis gate calls the pin reader only in a project with scope kinds (Р-F1-7)", async () => {
+    // Без видів скоупу читача закріплення немає (Р-F1-2): гейт з посиланням
+    // на нього не створився б, а SQL такого проєкту — той самий, що на `main`.
+    const single = await compiled(singleTenantRights())
+    expect(single.sqlUnits.some((u) => u.sql.includes("current_pin"))).toBe(
+      false
+    )
+    const fn = F.member.name
+    expect(
+      functionUnit(single, fn).sql.includes(
+        `${fn}.p_scope = '${ZERO}'::uuid AND g.level = 'global'`
+      )
+    ).toBe(true)
+    expect(
+      functionUnit(model, fn).sql.includes(
+        "(SELECT simetra.current_pin()) IS NULL AND g.level = 'global'"
+      )
+    ).toBe(true)
   })
 
   it("a level covered only by an adopted source has no analysis gate", async () => {
@@ -2398,7 +2486,13 @@ describe("rights functions with an actor snapshot", () => {
   it("renders no snapshot branch without rights catalogs", () => {
     const ids = functionIdentities(plain)
     expect(ids).toContain(MINE_PAIR)
-    expect(ids).not.toContain("function:simetra.rights_scope_set(uuid)")
+    // Обгортку дослівного виду без знімка дає генератор членства — закрита
+    // SQL-функція, не диспетчер (Р-F1-3).
+    const scopeSet = plain.sqlUnits.filter(
+      (u) => u.identity === "function:simetra.rights_scope_set(uuid)"
+    )
+    expect(scopeSet.map((u) => u.generator)).toEqual(["membership"])
+    expect(routineLanguage(scopeSet[0]!.tree as never)).toBe("sql")
     for (const identity of [MINE, MINE_PAIR])
       expect(
         routineLanguage(signatureUnit(plain, identity).tree as never)
@@ -2407,8 +2501,17 @@ describe("rights functions with an actor snapshot", () => {
       /rights_tx_/.test(u.sql)
     )
     expect(snapshotReaders.map((u) => u.identity)).toEqual([])
-    for (const access of plain.contracts.access)
-      if (access.scope !== undefined) expect(access.scope.verbatim).toBe(false)
+    const kinds = plain.contracts.access.flatMap((access) =>
+      access.scope === undefined
+        ? []
+        : [[access.scope.scopeKindId, access.scope.verbatim] as const]
+    )
+    for (const [kind, verbatim] of kinds)
+      expect(verbatim, kind).toBe(
+        !plain.contracts.membership.some(
+          (m) => m.scopeKindId === kind && m.setFunction !== undefined
+        )
+      )
   })
 
   // Без довідників прав знімка немає: одне живе тіло для поточного

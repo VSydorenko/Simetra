@@ -26,6 +26,7 @@ import {
   type RightsCatalogContract,
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
+import { withinPin } from "../membership-functions"
 import { dollarTag } from "../movement-functions"
 import type { CreationNode } from "../sql/dependencies"
 import { executeGrants } from "../sql/execute-grants"
@@ -421,11 +422,11 @@ const HEADER = ref(SNAPSHOT_TABLES.header)
  * гілки `scope_key` не читає, а збіг ключа скоупу точний лише за інваріантом
  * тенанта кастомної ролі — знімок на нього не спирається. Колонка `scope_key`
  * лишається: її рівняє гілка `allow` над знімком так само, як над живими.
- * Носії `fullAccess` — лише цього актора; `v_actor` — актор знімка. Актор
- * звужується рівністю, а не `IS NOT DISTINCT FROM`: друга форма не
- * індексується, і план перебирав усі призначення рівня (на актора з одним
- * носієм — тисячі рядків), а рівність іде індексом учасника за
- * користувачем. Множина та сама: носії без актора відсіює сам генератор
+ * Носії `fullAccess` — лише цього актора, у межах закріплення; `v_actor` —
+ * актор знімка. Актор звужується рівністю, а не `IS NOT DISTINCT FROM`:
+ * друга форма не індексується, і план перебирав усі призначення рівня (на
+ * актора з одним носієм — тисячі рядків), а рівність іде індексом учасника
+ * за користувачем. Множина та сама: носії без актора відсіює сам генератор
  * (`actor IS NOT NULL`), тож порожній `v_actor` і там, і тут дає нуль рядків.
  */
 function rightsFactRows(
@@ -454,10 +455,17 @@ function rightsFactRows(
         style,
         "v_actor"
       )
+      // Носії рахуються повз «мої скоупи», тож закріплення (Р-F1-4) — тут, на
+      // виклику для актора, а не в спільних `effectiveHolderRows` /
+      // `fullAccessHolderRows`: ті рахують і чужих носіїв для запобіжників, і
+      // менше носіїв там — fail-open (Р-F1-8). Глобальний рівень поза
+      // закріпленням (Р-F1-7).
+      const pinned =
+        catalog.level.level === "scope" ? ` AND ${withinPin("h.scope")}` : ""
       return [
         `INSERT INTO ${ref(T.holders)} (xid, level, level_id, scope)`,
         `SELECT txid_current(), ${holders.level}, ${holders.levelId}, h.scope`,
-        `${holders.rows};`,
+        `${holders.rows}${pinned};`,
       ]
     }),
   ]

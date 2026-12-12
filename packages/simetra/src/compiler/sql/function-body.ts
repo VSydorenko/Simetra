@@ -40,6 +40,11 @@ import { PG_CATALOG_TYPES } from "./pg-catalog-types"
 import type { PlpgsqlParser } from "./plpgsql"
 import type { PolicyFunctions } from "./policy-functions"
 import { splitAssignment } from "./rewrite/plpgsql-body"
+import {
+  directScopeSetCall,
+  scopeSetCallDiagnostic,
+  type ScopeSetFunctions,
+} from "./scope-set-calls"
 import { isStatementKey } from "./unit-target"
 import type { VerbatimUnit } from "./units"
 
@@ -772,6 +777,51 @@ export function checkPlatformCalls(
         : withoutFirstGuard(calls, unit, check, parse, plpgsql)
     }
   )
+}
+
+/**
+ * Прямий виклик дослівної функції множини виду (Р-F1-10, спека прав §5.3) у
+ * тілі, що його не бачать інші судді: голови (`heads`, їх судить `Walk.call`)
+ * і одиниці-вирази (`expressionCallProblem`) пропущено, тож кожен виклик —
+ * одна діагностика. Решта виконуваних одиниць — функції й процедури в
+ * будь-якому файлі, борг включно: ланка голови, відкрита функція, тригерна
+ * функція. Інші класи функцію лише називають (`ALTER FUNCTION`, грант).
+ * Одиниця боргу (`isDebt`) дістає попередження боргу: агент її не досягає,
+ * а ланку голови, що її досягає, судить `Walk.call` помилкою.
+ */
+export function checkScopeSetCalls(
+  units: readonly VerbatimUnit[],
+  sets: ScopeSetFunctions,
+  heads: ReadonlySet<string>,
+  isDebt: (unit: VerbatimUnit) => boolean,
+  parse: SqlParser,
+  plpgsql: PlpgsqlParser
+): Diagnostic[] {
+  if (sets.size === 0) return []
+  return units.flatMap((unit) => {
+    if (
+      (unit.class !== "function" && unit.class !== "procedure") ||
+      heads.has(unit.identity)
+    )
+      return []
+    const called = new Map(
+      callsOf(unit, parse, plpgsql).flatMap((call) => {
+        const kind = directScopeSetCall(call, sets)
+        return kind === undefined
+          ? []
+          : [[`${call.schema}.${call.name}`, kind] as const]
+      })
+    )
+    const debt = isDebt(unit)
+    return [...called].map(([call, kind]) =>
+      scopeSetCallDiagnostic(
+        unit.file,
+        "",
+        { unit: unit.identity, call, kind, line: unit.line },
+        debt
+      )
+    )
+  })
 }
 
 /** Функції запобіжника виклику: їх платформа дозволяє лише першому оператору; обчислюється під час виклику, бо модуль входить у цикл імпортів. */

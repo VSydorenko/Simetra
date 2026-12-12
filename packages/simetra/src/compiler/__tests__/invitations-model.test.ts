@@ -501,10 +501,14 @@ describe("rights.invitation-issuer-dimension", () => {
 // Контракт проведення К3 (імена й форма `PostingContract`, задача 2.1) зсунув хеш моделі.
 // Ядра `post`, `unpost`, `lock`, `reopen` документа (К3, задача 2.3) — нові згенеровані одиниці.
 // Функції рухів `post_movements`, `unpost_movements` документа (К3, задача 2.4) — теж.
+// Читач закріплення скоупу (Р-F1-2) — нові одиниці шару платформи, лише хеш моделі.
+// Закріплення в живих тілах функцій членства й обгортка дослівного виду (Р-F1-3, Р-F1-4) — теж.
+// Закріплення в «моїх скоупах», носіях актора, творці кореня й прийнятті запрошення (Р-F1-4, Р-F1-6) — теж.
+// Гейт аналізу без глобального запиту під закріпленням (Р-F1-7) — теж.
 it("a membership project without invitations has no invitation actions in its kernel", async () => {
   const model = await compiled()
   expect(model.hash).toBe(
-    "ed5f45688498dae3a5d2b7cfbf7fb175507eb1e527116d58e0f24878112f1442"
+    "d17bebcee7701ea884573f418cfa723947e0dcc698f1c6f52461896b5345181c"
   )
   expect(runtimeEntry(model, "OrgMember").kernelHash).toBe(
     "76318f7d53a0b9c15417e802eb0094b8042f5aeeeaa1d02e008ce3b52e8850b9"

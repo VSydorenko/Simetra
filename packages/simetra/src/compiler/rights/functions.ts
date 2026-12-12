@@ -36,6 +36,8 @@ import {
   CURRENT_USER,
   closedFunction,
   memberScopesBody,
+  verbatimScopeSetBody,
+  withinPin,
   type ClosedFunctionShape,
 } from "../membership-functions"
 import { sha256HexSync } from "../sha256"
@@ -63,6 +65,7 @@ import { rightsLevelOf } from "./system-catalogs"
 import { INVITATION_JOURNAL_TABLE } from "./admin-tables"
 import { sqlLiteral } from "../stages/model"
 import { standardColumn } from "../standard-column"
+import { CURRENT_PIN, VERBATIM_SCOPE_SET_FUNCTION } from "../platform/names"
 
 const platform = (name: string): QualifiedName => ({
   schema: PLATFORM_SCHEMA,
@@ -101,7 +104,7 @@ export const RIGHTS_FUNCTIONS = {
   myMembersLive: platform("rights_my_members_live"),
   dimensionValues: platform("rights_dimension_values"),
   dimensionValuesLive: platform("rights_dimension_values_live"),
-  scopeSet: platform("rights_scope_set"),
+  scopeSet: VERBATIM_SCOPE_SET_FUNCTION,
   scopeSetLive: platform("rights_scope_set_live"),
   visibleUsers: platform("rights_visible_users"),
   scopesOf: platform("rights_scopes_of"),
@@ -233,7 +236,14 @@ export type RightsFunctionContracts = Pick<
   | "membershipSources"
   | "assignmentSources"
   | "users"
-> & { scopeSetFunctions: readonly ScopeSetFunction[] }
+> & {
+  scopeSetFunctions: readonly ScopeSetFunction[]
+  /**
+   * Чи є в проєкті читач закріплення `simetra.current_pin()` (Р-F1-2): гейт
+   * аналізу кличе його лише тоді, інакше посилався б на відсутню функцію.
+   */
+  pinReader: boolean
+}
 
 interface Declaration {
   fn: QualifiedName
@@ -428,7 +438,8 @@ export function buildRightsUnits(
   // Решта публічних функцій фактів — той самий диспетчер, що й
   // `rights_mine`: SQL-функцію з двома гілками Postgres планував на кожен
   // виклик цілою разом з охоронами. Без знімка — одне тіло `current`;
-  // функція без нього (`rights_scope_set`) існує лише під знімком.
+  // функцію без тіла `current` (`rights_scope_set`) без знімка дає генератор
+  // членства (закрита обгортка, Р-F1-3).
   const fact = (
     fn: QualifiedName,
     args: Declaration["args"],
@@ -1219,7 +1230,10 @@ function emptySet(columns: readonly Column[]): string {
  * Мої скоупи (спека прав §5.1): єдине місце, що читає таблиці членства й
  * прийняті джерела членства, — учасник поточного користувача за
  * видом скоупу, за тією самою умовою, що функція множини членства. Без
- * членства — порожня множина.
+ * членства — порожня множина. Множину поточного користувача звужує
+ * закріплення (Р-F1-4): з цього тіла виводяться всі його факти й знімок, тож
+ * інша умова не потрібна. Варіант `_of` рахує чужі права й закріплення не
+ * бере (Р-F1-5): звуження цілі запобіжника робило б його fail-open.
  */
 function myScopesBody(
   contracts: RightsFunctionContracts,
@@ -1228,6 +1242,8 @@ function myScopesBody(
 ): string {
   const origin = (catalog: boolean) =>
     withOrigin ? `, ${catalog ? "true" : "false"} AS catalog` : ""
+  const pinned = (scope: string) =>
+    whose.current ? [`  AND ${withinPin(scope)}`] : []
   const catalogs = contracts.membership.map((m) => {
     const user = `m.${quoteIdent(m.userColumn)}`
     return [
@@ -1235,6 +1251,7 @@ function myScopesBody(
       `FROM ${qualified(m.table)} m`,
       `WHERE ${user} IS NOT NULL`,
       `  AND ${user} = ${whose.user}`,
+      ...pinned(`m.${quoteIdent(m.scopeColumn)}`),
     ].join("\n")
   })
   const sources = contracts.membershipSources.map((source) => {
@@ -1250,6 +1267,7 @@ function myScopesBody(
       `  AND s.${quoteIdent(source.scope)} IS NOT NULL`,
       ...activeCondition("s", source.active).map((c) => `  AND ${c}`),
       ...sourceConditions("s", source.where).map((c) => `  AND ${c}`),
+      ...pinned(`s.${quoteIdent(source.scope)}`),
     ].join("\n")
   })
   const branches = [...catalogs, ...sources]
@@ -2255,21 +2273,12 @@ function scopeSetOfBody(
 
 /**
  * Живий факт `scopeSets` (спека прав §5.2): вихід дослівної функції множини
- * виду під умовою виду. Дослівна функція знає лише поточного користувача,
- * тож варіанта `_of` у неї немає.
+ * виду під умовою виду й закріпленням — те саме тіло, що в закритої обгортки
+ * без знімка (Р-F1-3); знімок пишеться з нього й успадковує закріплення
+ * (Р-F1-4).
  */
 function scopeSetLiveBody(functions: readonly ScopeSetFunction[]): string {
-  const fn = RIGHTS_FUNCTIONS.scopeSetLive
-  if (functions.length === 0) return "SELECT NULL::uuid WHERE false"
-  return functions
-    .map((set) =>
-      [
-        `SELECT f.value`,
-        `FROM ${call(set.fn)} AS f(value)`,
-        `WHERE ${param(fn, "p_scope_kind")} = ${uuidLiteral(set.scopeKindId)}`,
-      ].join("\n")
-    )
-    .join("\nUNION ALL\n")
+  return verbatimScopeSetBody(RIGHTS_FUNCTIONS.scopeSetLive, functions)
 }
 
 // --- Функції аналізу ------------------------------------------------------
@@ -2305,12 +2314,18 @@ export function analysisGate(
   const labels = new Map(contracts.rights.map((c) => [c.objectId, c.kindLabel]))
   // Кожен довідник призначень — своя пара (спека прав §5.4): права лише
   // `administerRights` на його мітці, а не всі права викликача.
+  // Глобальний запит під закріпленням — відмова (Р-F1-7): глобальних
+  // призначень закріплення не звужує, тож глобальний адміністратор,
+  // закріплений за A, інакше побачив би права й ролі користувачів у B. Рука
+  // скоупу умови не має: її рядки `rights_mine` — із закріплених «моїх
+  // скоупів» (Р-F1-4), тож скоуп поза закріпленням гейта не проходить.
+  const unpinned = contracts.pinReader ? ` AND ${CURRENT_PIN} IS NULL` : ""
   const arms = contracts.rightsCatalogs.map((catalog) => {
     const label = must(labels.get(catalog.assignments.objectId))
     return catalog.level.level === "global"
       ? administerRightsArm(
           label,
-          `${globalScope(request)} AND g.level = 'global'`
+          `${globalScope(request)}${unpinned} AND g.level = 'global'`
         )
       : scopeAdministerRights(label, catalog.level.scopeKindId, request.scope, {
           guard: `${request.kind} = ${uuidLiteral(catalog.level.scopeKindId)}`,

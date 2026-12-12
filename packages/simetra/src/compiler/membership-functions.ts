@@ -12,7 +12,11 @@ import {
 import { qualified, type QualifiedName } from "./contracts"
 import { compareStrings } from "./diagnostics"
 import { dollarTag } from "./movement-functions"
-import { CURRENT_USER_FUNCTION } from "./platform/names"
+import {
+  CURRENT_PIN,
+  CURRENT_USER_FUNCTION,
+  VERBATIM_SCOPE_SET_FUNCTION,
+} from "./platform/names"
 import { executeGrants } from "./sql/execute-grants"
 import type { SqlParser } from "./sql/parse"
 import { generatedUnit, type SqlUnit } from "./sql/units"
@@ -21,8 +25,9 @@ import {
   dispatcherFunction,
   snapshotDispatcher,
 } from "./rights/actor-snapshot"
+import type { ScopeSetFunction } from "./rights/functions"
 import type { ParsedObject } from "./stages/files"
-import { keyColumnOf, membershipUserOf } from "./stages/model"
+import { keyColumnOf, membershipUserOf, sqlLiteral } from "./stages/model"
 
 /**
  * Поточний користувач у згенерованому SQL — лише некорельований підзапит
@@ -30,6 +35,16 @@ import { keyColumnOf, membershipUserOf } from "./stages/model"
  * рядок.
  */
 export const CURRENT_USER = `(SELECT ${quoteIdent(CURRENT_USER_FUNCTION.schema)}.${quoteIdent(CURRENT_USER_FUNCTION.name)}())`
+
+/**
+ * Умова закріплення скоупу над значенням скоупу `scope` (Р-F1-1, Р-F1-4):
+ * без claim `pin` — усе, з ним — лише значення закріплення. Перетин, а не
+ * підстановка: закріплення за чужим скоупом нічого не додає. Читач — лише
+ * некорельований підзапит (`CURRENT_PIN`), тож план рахує його раз на запит.
+ */
+export function withinPin(scope: string): string {
+  return `(${CURRENT_PIN} IS NULL OR ${scope} = ${CURRENT_PIN})`
+}
 
 /** Мітки імен функцій членства — алгоритм імен Postgres від таблиці довідника. */
 const MY_MEMBER_LABEL = "my_member"
@@ -147,7 +162,8 @@ export function buildMembershipFunctions(
   physical: PhysicalSnapshot,
   project: Project,
   parse: SqlParser,
-  snapshot: boolean
+  snapshot: boolean,
+  scopeSetFunctions: readonly ScopeSetFunction[]
 ): SqlUnit[] {
   const units: SqlUnit[] = []
   for (const membership of membershipsOf(objects, physical, project)) {
@@ -188,7 +204,55 @@ export function buildMembershipFunctions(
       )
     }
   }
+  // Без знімка функцій прав може не бути зовсім (жодної `Role`), а межа
+  // дослівного виду кличе обгортку завжди: її дає цей генератор. Одиниця без
+  // власника — вона спільна для всіх дослівних видів.
+  if (!snapshot && scopeSetFunctions.length > 0) {
+    const fn = VERBATIM_SCOPE_SET_FUNCTION
+    const ownerless = (sql: string): SqlUnit => ({
+      ...generatedUnit(sql, fn.schema, parse),
+      module: project.name,
+      generator: "membership",
+    })
+    units.push(
+      ownerless(
+        closedFunction(
+          `${qualified(fn)}(p_scope_kind uuid)`,
+          "SETOF uuid",
+          verbatimScopeSetBody(fn, scopeSetFunctions)
+        )
+      ),
+      ...executeGrants(
+        `${qualified(fn)}(uuid)`,
+        MEMBER_ROLES,
+        project.database.provider
+      ).map(ownerless)
+    )
+  }
   return units.sort((a, b) => compareStrings(a.identity, b.identity))
+}
+
+/**
+ * Множина дослівних функцій видів під умовою виду `p_scope_kind` функції `fn`
+ * і закріпленням (Р-F1-3): одне тіло для закритої обгортки й живого факту
+ * `scopeSets` (`rights_scope_set_live`), з якого пишеться знімок. Дослівна
+ * функція знає лише поточного користувача, тож варіанта `_of` немає.
+ */
+export function verbatimScopeSetBody(
+  fn: QualifiedName,
+  functions: readonly ScopeSetFunction[]
+): string {
+  if (functions.length === 0) return "SELECT NULL::uuid WHERE false"
+  return functions
+    .map((set) =>
+      [
+        `SELECT f.value`,
+        `FROM ${qualified(set.fn)}() AS f(value)`,
+        `WHERE ${quoteIdent(fn.name)}.p_scope_kind = ${sqlLiteral(set.scopeKindId)}::uuid`,
+        `  AND ${withinPin("f.value")}`,
+      ].join("\n")
+    )
+    .join("\nUNION ALL\n")
 }
 
 /**
@@ -207,6 +271,7 @@ function myMemberFunction(membership: Membership, snapshot: boolean): string {
     `WHERE m.${quoteIdent(membership.scopeColumn)} = ${scope}`,
     `  AND ${user} IS NOT NULL`,
     `  AND ${user} = ${CURRENT_USER}`,
+    `  AND ${withinPin(`m.${quoteIdent(membership.scopeColumn)}`)}`,
   ].join("\n")
   const signature = `${qualified(myMember)}(p_scope uuid)`
   // Під знімком — диспетчер гілок (спека прав §5.1): SQL-функцію з двома
@@ -246,7 +311,9 @@ function memberScopesFunction(
   fn: QualifiedName,
   snapshot: boolean
 ): string {
-  const live = memberScopesBody(membership, CURRENT_USER)
+  // Закріплення — лише в живій гілці поточного користувача: спільне тіло
+  // бере й `rights_scope_set_of`, а чужі множини не закріплюються (Р-F1-5).
+  const live = `${memberScopesBody(membership, CURRENT_USER)}\n  AND ${withinPin(`m.${quoteIdent(membership.scopeColumn)}`)}`
   const signature = `${qualified(fn)}()`
   return snapshot
     ? dispatcherFunction(
