@@ -2,6 +2,7 @@ import {
   CAST_TYPES,
   DEFAULT_MAIN_PRESENTATION,
   KIND_REGISTRY,
+  VIRTUAL_TABLE_KINDS,
   effectiveMaxBytes,
   isObjectTable,
   quoteIdent,
@@ -27,6 +28,7 @@ import {
   isSignalObject,
   publicReadRoleOf,
   readBoundaries,
+  registerChannelAccess,
 } from "./access-units"
 import { canonicalize } from "./canonical"
 import { compareStrings } from "./diagnostics"
@@ -36,7 +38,8 @@ import type {
 } from "./catalog-command/contracts"
 import type { CompiledModel, SourceObject } from "./compile"
 import { referenceResolver } from "./catalog-command/contracts"
-import { balanceReadOf, type VirtualTableColumn } from "./contracts"
+import type { VirtualTableColumn, VirtualTableContract } from "./contracts"
+import { measureLogicalName } from "./measure-names"
 import type {
   CarrierContract,
   CompiledRoleLevel,
@@ -193,11 +196,36 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
 }
 
 /**
- * Розділ `registers` (частина К3, спека документа §5.5): запис є за фактами
- * контракту регістра — є віртуальна таблиця `balance` і код ключа, — не за
- * видом. Логічні імена колонок результату — ті самі поля сутності, що й у
- * кодогені; колонка віртуальної таблиці збігається з колонкою регістра за
- * фізичним іменем (ресурс `balance` — теж: міра `closing` ім'я не міняє).
+ * Роль поля регістра за полем метаданих, у якому лежить елемент: перелік
+ * полів-колонок бере реєстр видів, не ім'я виду.
+ */
+const REGISTER_FIELD_ROLES: Readonly<
+  Record<string, RuntimeRegister["fields"][number]["role"]>
+> = { dimensions: "dimension", resources: "resource", attributes: "attribute" }
+
+/** Логічні імена параметрів віртуальної таблиці; `p_recorder_id` — частина `recorder`. */
+const REGISTER_PARAMETERS: Readonly<
+  Record<
+    VirtualTableContract["parameters"][number]["name"],
+    RuntimeRegister["virtualTables"][number]["parameters"][number] | undefined
+  >
+> = {
+  p_at: "at",
+  p_recorder_type: "recorder",
+  p_recorder_id: undefined,
+  p_inclusive: "inclusive",
+  p_from: "from",
+  p_to: "to",
+}
+
+/**
+ * Розділ `registers` (К3 і К5b, спека «Регістри» §5.3): запис має регістр, чий
+ * контракт дає таблицю рухів із контрактом доступу й віртуальні таблиці, кожна
+ * з ключем (`registerChannelAccess`) — той самий факт, що й канал регістра;
+ * регістр зі зрізами чи без віртуальних таблиць запису не має. Логічні імена
+ * колонок результату — ті самі поля сутності, що й у кодогені; колонка
+ * віртуальної таблиці збігається з колонкою регістра за фізичним іменем, а
+ * міра `balanceAndTurnovers` має власну колонку й ім'я `<ресурс><Міра>`.
  */
 function registersOf(
   model: CompiledModel,
@@ -205,10 +233,10 @@ function registersOf(
 ): Pick<RuntimeCatalog, "registers"> {
   const registers: RuntimeRegister[] = []
   const resolver = referenceResolver(model.objects, model.physical)
+  const style = model.project.naming.attributeCase
   for (const contract of model.contracts.registers) {
-    const read = balanceReadOf(contract)
-    if (read === undefined) continue
-    const balance = read.table
+    const access = registerChannelAccess(model.contracts.access, contract)
+    if (access === undefined) continue
     const object = must(
       model.objects.find((o) => o.id === contract.registerId),
       contract.registerId
@@ -226,68 +254,191 @@ function registersOf(
       standard: entity.standard,
       elements: entity.elements,
     })
-    registers.push({
+    const data = object.data as Record<string, unknown> & {
+      kindLabel?: string
+      registerType?: RuntimeRegister["registerType"]
+      recorderTypes?: MetadataRef[]
+    }
+    // Ролі — за полем метаданих, у якому лежить елемент.
+    const roles = new Map<string, RuntimeRegister["fields"][number]["role"]>()
+    for (const field of KIND_REGISTRY[object.kind].columnFields) {
+      const role = REGISTER_FIELD_ROLES[field]
+      if (role === undefined) continue
+      for (const element of (data[field] ?? []) as { id?: string }[]) {
+        if (element.id !== undefined) roles.set(element.id, role)
+      }
+    }
+    const described = attributes(
+      fields,
+      table,
+      {
+        insert: new Set(),
+        update: new Set(),
+        references: [
+          // Цілі пар — з метаданих регістра, як у ядра об'єкта.
+          ...resolver.attributes(
+            [...entity.elements.values()].flatMap((e) =>
+              e.id === undefined
+                ? []
+                : [
+                    // Поля по одному, без spread: ратчет метамоделі
+                    // рахує спред прочитаним усіма полями.
+                    {
+                      id: e.id,
+                      type: e.type,
+                      array: e.array,
+                      ref: e.ref,
+                      allowedTypes: e.allowedTypes,
+                    },
+                  ]
+            ),
+            table
+          ),
+          // Реєстратор — стандартна поліморфна пара: цілі — `recorderTypes`,
+          // мітка виду — `p_recorder_type`.
+          ...fields.flatMap((f): CommandReference[] =>
+            f.standard?.ref === "recorders" && f.columns.length === 2
+              ? [
+                  {
+                    form: "pair",
+                    typeColumn: f.columns[0],
+                    idColumn: f.columns[1],
+                    array: false,
+                    targets: resolver.pair(data.recorderTypes ?? []),
+                  },
+                ]
+              : []
+          ),
+        ],
+        header: false,
+      },
+      facts
+    )
+    const fieldOf = (match: (f: EntityField) => boolean) => {
+      const index = fields.findIndex(match)
+      return {
+        field: must(fields[index], `${object.name} field`),
+        attribute: must(described[index], `${object.name} attribute`),
+      }
+    }
+    const virtualTables = contract.virtualTables.map((vt) => {
+      // Одна колонка результату — один опис; міра — з полем ресурсу, але з
+      // власною фізичною колонкою (`<ресурс>_<міра>` у `balanceAndTurnovers`).
+      const columns = vt.columns.map((c): RuntimeAttribute => {
+        if (c.source === undefined) {
+          return fieldOf((f) => f.columns.includes(c.name)).attribute
+        }
+        const { field, attribute } = fieldOf(
+          (f) => f.element?.id === c.source!.resourceId
+        )
+        return {
+          ...attribute,
+          name:
+            vt.kind === "balanceAndTurnovers" && c.source.measure !== "net"
+              ? measureLogicalName(field.name, c.source.measure, style)
+              : attribute.name,
+          column: c.name,
+        }
+      })
+      return {
+        // Зрізи запису не мають (контракт каналу), тож тип звужено фактом.
+        kind: must(
+          VIRTUAL_TABLE_KINDS.find((k) => k === vt.kind),
+          `${object.name}.${vt.kind} kind`
+        ),
+        function: { schema: vt.function.schema, name: vt.function.name },
+        parameters: vt.parameters.flatMap((p) => {
+          const name = REGISTER_PARAMETERS[p.name]
+          return name === undefined ? [] : [name]
+        }),
+        // Колонка результату — поле таблиці рухів з тим самим описом, що й
+        // реквізит каталогу; пара (тип + id) — одне поле.
+        columns: measuresOf(vt.columns, columns),
+        key: [...must(vt.key, `${object.name}.${vt.kind} key`)],
+      }
+    })
+    const entry = {
       id: contract.registerId,
       kind: object.kind,
       name: object.name,
-      virtualTables: [
-        {
-          kind: "balance",
-          function: {
-            schema: balance.function.schema,
-            name: balance.function.name,
-          },
-          // Колонка результату — поле таблиці рухів з тим самим описом, що й
-          // реквізит каталогу; пара (тип + id) — одне поле.
-          columns: measuresOf(
-            balance.columns,
-            attributes(
-              [
-                ...new Set(
-                  balance.columns.map((c) =>
-                    must(
-                      fields.find((f) => f.columns.includes(c.name)),
-                      `${object.name}.${c.name}`
-                    )
-                  )
-                ),
-              ],
-              table,
-              {
-                insert: new Set(),
-                update: new Set(),
-                // Цілі пар — з метаданих регістра, як у ядра об'єкта.
-                references: resolver.attributes(
-                  [...entity.elements.values()].flatMap((e) =>
-                    e.id === undefined
-                      ? []
-                      : [
-                          // Поля по одному, без spread: ратчет метамоделі
-                          // рахує спред прочитаним усіма полями.
-                          {
-                            id: e.id,
-                            type: e.type,
-                            array: e.array,
-                            ref: e.ref,
-                            allowedTypes: e.allowedTypes,
-                          },
-                        ]
-                  ),
-                  table
-                ),
-                header: false,
-              },
-              facts
-            )
-          ),
-          key: [...read.key],
-        },
-      ],
-    })
+      kindLabel: must(data.kindLabel, `${object.name} kindLabel`),
+      ...(data.registerType === undefined
+        ? {}
+        : { registerType: data.registerType }),
+      ...(access.scope === undefined
+        ? {}
+        : { scopeKind: access.scope.scopeKindId }),
+      fields: fields.flatMap((f, i) => {
+        const role =
+          f.element?.id === undefined ? undefined : roles.get(f.element.id)
+        return role === undefined
+          ? []
+          : [{ ...must(described[i], `${object.name} field`), role }]
+      }),
+      movements: {
+        columns: described,
+        key: [...must(table.primaryKey, `${table.name} primary key`).columns],
+      },
+      virtualTables,
+    }
+    registers.push({ ...entry, readHash: registerReadHashOf(entry) })
   }
   return registers.length === 0
     ? {}
     : { registers: registers.sort((a, b) => compareStrings(a.id, b.id)) }
+}
+
+/**
+ * Форма колонки читання для хешу: лише те, що міняє дротову форму значення.
+ * Логічні імена, мітки й імена цілей пар не входять — вони міняються
+ * перейменуванням, а форма передачі називає колонки й мітки бази.
+ */
+function readShapeOf(a: RuntimeAttribute) {
+  return {
+    column: a.column,
+    type: a.type,
+    pgType: a.pgType,
+    ...(a.array === true ? { array: true } : {}),
+    ...(a.precision === undefined ? {} : { precision: a.precision }),
+    ...(a.scale === undefined ? {} : { scale: a.scale }),
+    ...(a.maxLength === undefined ? {} : { maxLength: a.maxLength }),
+    ...(a.enumValues === undefined
+      ? {}
+      : { enumLabels: a.enumValues.map((v) => v.label) }),
+    ...(a.pair === undefined
+      ? {}
+      : {
+          pair: {
+            typeColumn: a.pair.typeColumn,
+            labels: a.pair.targets.map((t) => t.label),
+          },
+        }),
+  }
+}
+
+/**
+ * Хеш форми читання регістра (Р-К5b-7): SHA-256 канонічної форми джерел —
+ * рухів і віртуальних таблиць: фізичні колонки з типами, ключі й параметри.
+ * Клієнт звіряє його з `version.registers`; перейменування регістра чи
+ * ресурсу його не міняє, зміна типу ресурсу — міняє.
+ */
+export function registerReadHashOf(
+  register: Pick<RuntimeRegister, "movements" | "virtualTables">
+): string {
+  return sha256HexSync(
+    canonicalize({
+      movements: {
+        columns: register.movements.columns.map(readShapeOf),
+        key: register.movements.key,
+      },
+      virtualTables: register.virtualTables.map((t) => ({
+        kind: t.kind,
+        parameters: t.parameters,
+        columns: t.columns.map(readShapeOf),
+        key: t.key,
+      })),
+    })
+  )
 }
 
 /**

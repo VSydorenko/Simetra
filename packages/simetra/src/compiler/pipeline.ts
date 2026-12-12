@@ -1098,31 +1098,15 @@ export async function runStages(
         plpgsql,
       })
     : []
-  // Функції рухів оболонки проведення — до ядер: ядра `post`/`unpost` кличуть
-  // їх, і ребро `requires` бере їхню одиницю з `baseUnits`. Ті самі контракти
-  // ядер, тож функції є рівно там, де є ядра.
-  baseUnits.push(
-    ...buildMovementFunctionUnits({
-      catalogCommands,
-      rights,
-      registers: registerUnitsInput.registers,
-      objects: stage1.objects,
-      movementQueries: wrappers,
-      physical,
-      attributeCase: stage1.project.naming.attributeCase,
-      provider: stage1.project.database.provider,
-      module,
-      units: baseUnits,
-      parse,
-      plpgsql,
-    })
-  )
   // Оракул каналу, відправка сигналу й політика `INSERT` outbox — за тією
   // самою умовою, що ядро: сигнали шле лише воно (спека П4-B §8.2). Першими:
-  // ядро кличе `simetra.signal`, і ребро `requires` бере її одиницю.
+  // ядро кличе `simetra.signal`, а функції рухів — `simetra.signal_invalidate`
+  // (Р-К5b-9), і ребро `requires` бере її одиницю: збудовані після них, вони
+  // лишили б функції рухів без ребра.
   const signalUnits = buildSignalUnits({
     contracts: {
       access,
+      registers: registerUnitsInput.registers,
       rights,
       roles,
       users,
@@ -1136,6 +1120,26 @@ export async function runStages(
     parse,
     plpgsql,
   })
+  // Функції рухів оболонки проведення — до ядер: ядра `post`/`unpost` кличуть
+  // їх, і ребро `requires` бере їхню одиницю з `baseUnits`. Ті самі контракти
+  // ядер, тож функції є рівно там, де є ядра.
+  baseUnits.push(
+    ...buildMovementFunctionUnits({
+      catalogCommands,
+      rights,
+      access,
+      registers: registerUnitsInput.registers,
+      objects: stage1.objects,
+      movementQueries: wrappers,
+      physical,
+      attributeCase: stage1.project.naming.attributeCase,
+      provider: stage1.project.database.provider,
+      module,
+      units: [...baseUnits, ...signalUnits],
+      parse,
+      plpgsql,
+    })
+  )
   // Сховище файлів: функції, тригери вкладення, незмінності й обліку на
   // таблицях видів зі `storage` (спека профілю postgres §8). Гілки права —
   // ті самі будівники, що й політики, тож лише коли є функції прав.

@@ -1,3 +1,4 @@
+import { MEASURES } from "./measure-names"
 import {
   KIND_REGISTRY,
   PROVIDER_EVENT_SOURCES,
@@ -831,8 +832,6 @@ const ACCUMULATION_KINDS: ReadonlySet<VirtualTableKind> = new Set([
   "balanceAndTurnovers",
   "turnovers",
 ])
-
-const MEASURES = ["opening", "receipt", "expense", "closing"] as const
 
 /**
  * Тип міри віртуальної таблиці (спека «Регістри» §5.2) — розширений тип

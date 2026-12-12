@@ -2,9 +2,11 @@ import { z } from "zod"
 import { DATABASE_PROVIDERS } from "../schemas/project"
 import {
   catalogAdoptedFactsSchema,
+  catalogEntryRegisterSchema,
   catalogEntrySchema,
   catalogRightsSetSchema,
   catalogRoleSchema,
+  registerIssues,
 } from "./catalog"
 
 /**
@@ -24,11 +26,14 @@ export const clientCatalogSchema = z
     adoptedFacts: catalogAdoptedFactsSchema.optional(),
     roles: z.array(catalogRoleSchema).optional(),
     rightsSets: z.array(catalogRightsSetSchema).optional(),
+    /** Регістри, що читаються з каталогу: спільна частина запису (без імен функцій). */
+    registers: z.array(catalogEntryRegisterSchema).optional(),
     objects: z.array(catalogEntrySchema),
   })
   .superRefine((catalog, ctx) => {
     // Клієнт мапить `creatorMember` записом довідника членства з цього ж
     // каталогу: без нього мапінг не мав би, за чим іти.
+    registerIssues(catalog.registers ?? [], catalog.objects, ctx, ["registers"])
     const ids = new Set(catalog.objects.map((o) => o.id))
     catalog.objects.forEach((object, index) => {
       if (

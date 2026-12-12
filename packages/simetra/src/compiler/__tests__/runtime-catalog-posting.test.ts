@@ -4,22 +4,27 @@ import type { CompiledModel } from "simetra/compiler"
 import {
   decodeValues,
   isTextEncodedType,
+  clientCatalogSchema,
   runtimeCatalogSchema,
   type RuntimeAttribute,
   type RuntimeCatalog,
+  type RuntimeRegister,
 } from "simetra/model"
 import {
   kernelHashOf,
   buildRuntimeCatalog,
   measuresOf,
+  registerReadHashOf,
 } from "../runtime-catalog"
 import {
+  ORG_KIND_ID,
   commandCoreLayer,
   compileRights,
   policyDomain,
   writeRoles,
 } from "./fixtures/rights"
 import { postingK3Layer } from "./fixtures/posting-k3"
+import { uuid } from "./helpers"
 
 // Запис регістра й операції проведення в серверному каталозі рантайму (К3, Р-К3-6,
 // спека «Документ» §5.5): розділ `registers`, `operations.post/unpost`,
@@ -37,12 +42,149 @@ beforeAll(async () => {
 })
 
 const HOURS = "00000000-0000-4000-8000-000000006530"
+const TURNOVER = "00000000-0000-4000-8000-000000009820"
+const NOTE = "00000000-0000-4000-8000-000000009830"
 const entry = (name: string) => catalog.objects.find((o) => o.name === name)!
 const report = () => entry("TaskReport")
 
 describe("розділ registers", () => {
-  it("запис є за фактами контракту (balance і keyCode), не за видом: лише TaskHours", () => {
-    expect(catalog.registers?.map((r) => r.name)).toEqual(["TaskHours"])
+  // Р-К5b-5: запис — за контрактом доступу рухів і віртуальними таблицями з
+  // ключем; регістр відомостей без зрізів (`ReportNote`) віртуальних таблиць не
+  // має, тож запису й каналу не має — той самий предикат, що в оракула каналу.
+  it("запис є за фактами контракту (доступ рухів і віртуальні таблиці), не за видом: TaskHours і TaskTurnover, без ReportNote", () => {
+    expect(catalog.registers?.map((r) => r.name)).toEqual([
+      "TaskHours",
+      "TaskTurnover",
+    ])
+    expect(model.contracts.registers.some((r) => r.registerId === NOTE)).toBe(
+      true
+    )
+  })
+
+  it("регістр відомостей без запису не має й виклику invalidate у функціях рухів", () => {
+    expect(catalog.registers?.some((r) => r.id === NOTE)).toBe(false)
+    const invalidated = (name: string) =>
+      [
+        ...model.sqlUnits
+          .find(
+            (u) => u.identity === `function:public.task_report_${name}(uuid)`
+          )!
+          .sql.matchAll(/signal_invalidate\('([0-9a-f-]+)'/g),
+      ].map(([, id]) => id)
+    expect(invalidated("post_movements")).toEqual([HOURS, TURNOVER])
+    expect(invalidated("unpost_movements")).toEqual([HOURS, TURNOVER])
+  })
+
+  it("залишковий регістр: повна форма запису — ідентичність, ролі полів, рухи, дві віртуальні таблиці", () => {
+    const hours = catalog.registers!.find((r) => r.id === HOURS)!
+    const balance = model.contracts.registers
+      .find((r) => r.registerId === HOURS)!
+      .virtualTables.find((t) => t.kind === "balance")!
+    expect(hours).toMatchObject({
+      kind: "AccumulationRegister",
+      name: "TaskHours",
+      kindLabel: "task_hours",
+      registerType: "Balance",
+      scopeKind: ORG_KIND_ID,
+    })
+    expect(hours.fields.map((f) => [f.name, f.column, f.role])).toEqual([
+      ["region", "region_id", "dimension"],
+      ["grade", "grade", "dimension"],
+      ["hours", "hours", "resource"],
+    ])
+    // Рухи: колонки таблиці (реєстратор — пара з міткою виду документа) і
+    // ключ рядка — реєстратор і номер рядка.
+    expect(hours.movements.key).toEqual([
+      "recorder_type",
+      "recorder_id",
+      "line_number",
+    ])
+    expect(hours.movements.columns.map((c) => c.column)).toEqual([
+      "org_id",
+      "period",
+      "recorder_id",
+      "line_number",
+      "active",
+      "movement_type",
+      "region_id",
+      "grade",
+      "hours",
+    ])
+    expect(
+      hours.movements.columns.find((c) => c.name === "recorder")?.pair
+    ).toMatchObject({
+      typeColumn: "recorder_type",
+      targets: [
+        {
+          object: { kind: "Document", name: "TaskReport" },
+          label: "task_report",
+        },
+      ],
+    })
+    expect(
+      hours.virtualTables.map((t) => [
+        t.kind,
+        t.function.name,
+        t.parameters,
+        t.key,
+      ])
+    ).toEqual([
+      [
+        "balance",
+        balance.function.name,
+        ["at", "recorder", "inclusive"],
+        ["org_id", "region_id", "grade"],
+      ],
+      [
+        "balanceAndTurnovers",
+        "task_hours_balance_and_turnovers",
+        ["from", "to"],
+        ["org_id", "region_id", "grade"],
+      ],
+    ])
+    expect(hours.readHash).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it("оборотний регістр: запис без balance; віртуальна таблиця turnovers лишає ім'я ресурсу", () => {
+    const turnover = catalog.registers!.find((r) => r.id === TURNOVER)!
+    expect(turnover).toMatchObject({ registerType: "Turnover" })
+    expect(
+      turnover.virtualTables.map((t) => [t.kind, t.parameters, t.key])
+    ).toEqual([["turnovers", ["from", "to"], ["org_id"]]])
+    expect(
+      turnover.virtualTables[0]!.columns.map((c) => [c.name, c.column])
+    ).toEqual([
+      ["org", "org_id"],
+      ["hours", "hours"],
+    ])
+  })
+
+  // Р-К5b-6: міра має власну колонку й логічне ім'я у стилі проєкту; `balance`
+  // і `turnovers` лишають ім'я ресурсу.
+  it("balanceAndTurnovers: ім'я міри — <ресурс><Міра>, колонка — фізична <ресурс>_<міра>, тип — суми", () => {
+    const hours = catalog.registers!.find((r) => r.id === HOURS)!
+    const table = hours.virtualTables.find(
+      (t) => t.kind === "balanceAndTurnovers"
+    )!
+    expect(
+      table.columns.slice(3).map((c) => [c.name, c.column, c.pgType])
+    ).toEqual([
+      ["hoursOpening", "hours_opening", "numeric"],
+      ["hoursReceipt", "hours_receipt", "numeric"],
+      ["hoursExpense", "hours_expense", "numeric"],
+      ["hoursClosing", "hours_closing", "numeric"],
+    ])
+    expect(
+      hours.virtualTables
+        .find((t) => t.kind === "balance")!
+        .columns.map((c) => c.name)
+    ).toEqual(["org", "region", "grade", "hours"])
+  })
+
+  it("post.registers — лише регістри з balanceCheck: оборотний має запис, але не читання для контролю", () => {
+    expect(report().operations!.post!.registers.map((r) => r.register)).toEqual(
+      [HOURS]
+    )
   })
 
   it("поля: id, вид, ім'я, функція balance, колонки результату (описи реквізитів), key", () => {
@@ -60,6 +202,7 @@ describe("розділ registers", () => {
           function: balance.function,
           key: balance.key,
         },
+        { kind: "balanceAndTurnovers" },
       ],
     })
     // Колонки — ті самі описи, що й реквізити об'єктів каталогу.
@@ -138,10 +281,17 @@ describe("розділ registers", () => {
     ).toEqual([other])
   })
 
-  it("клієнтський каталог розділу й операцій проведення не несе", () => {
+  it("клієнтський каталог несе спільну частину регістрів без імен функцій і без операцій проведення", () => {
     const client = buildClientCatalog(catalog)
-    expect(client).not.toHaveProperty("registers")
-    expect(JSON.stringify(client)).not.toContain("balance_check")
+    expect(clientCatalogSchema.safeParse(client).success).toBe(true)
+    expect(client.registers?.map((r) => r.id)).toEqual([HOURS, TURNOVER])
+    const json = JSON.stringify(client)
+    expect(json).not.toContain("balance_check")
+    expect(json).not.toContain("task_hours_balance")
+    expect(client.registers![0]!.virtualTables[0]).not.toHaveProperty(
+      "function"
+    )
+    expect(client.registers![0]!.readHash).toBe(catalog.registers![0]!.readHash)
     expect(
       client.objects.find((o) => o.name === "TaskReport")
     ).not.toHaveProperty("operations")
@@ -153,6 +303,60 @@ describe("розділ registers", () => {
       runtimeCatalogSchema.safeParse({ ...catalog, registers: undefined })
         .success
     ).toBe(false)
+  })
+})
+
+// Р-К5b-7: хеш форми читання міняє зміна типу ресурсу й не міняє перейменування
+// (логічні імена в хеш не входять, форма передачі називає фізичні колонки).
+describe("readHash запису регістра", () => {
+  const TURNOVER_FILE =
+    "accumulation-registers/TaskTurnover/TaskTurnover.meta.json"
+  const hashWith = async (resource: Record<string, unknown>) => {
+    const { model: changed, diagnostics } = await compileRights(
+      policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer(), {
+        [TURNOVER_FILE]: {
+          resources: [
+            {
+              id: uuid(9821),
+              name: "hours",
+              physicalName: "hours",
+              ...resource,
+            },
+          ],
+        },
+      })
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    return buildRuntimeCatalog(changed!).registers!.find(
+      (r) => r.id === TURNOVER
+    )!.readHash
+  }
+  it("не змінюється від перейменування: логічні імена регістра, полів, мір і цілей пар", () => {
+    const hours = catalog.registers!.find((r) => r.id === HOURS)!
+    // Усі логічні імена (`name`) замінено; фізичні колонки, типи, ключі й
+    // параметри ті самі.
+    const renamed = JSON.parse(
+      JSON.stringify(hours, (key, value: unknown) =>
+        key === "name" && typeof value === "string" ? `x_${value}` : value
+      )
+    ) as RuntimeRegister
+    expect(renamed.name).toBe("x_TaskHours")
+    expect(registerReadHashOf(renamed)).toBe(hours.readHash)
+    expect(registerReadHashOf(hours)).toBe(hours.readHash)
+  })
+
+  it("змінюється від зміни типу ресурсу: Numeric(10,2) → Numeric(12,3)", async () => {
+    const base = catalog.registers!.find((r) => r.id === TURNOVER)!.readHash
+    const changed = await hashWith({ type: "Numeric", precision: 12, scale: 3 })
+    expect(changed).not.toBe(base)
+    expect(await hashWith({ type: "Numeric", precision: 10, scale: 2 })).toBe(
+      base
+    )
+  })
+
+  it("різні регістри мають різні хеші", () => {
+    const [hours, turnover] = catalog.registers!
+    expect(hours!.readHash).not.toBe(turnover!.readHash)
   })
 })
 

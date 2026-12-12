@@ -250,6 +250,7 @@ export const COMPILER_RULES = [
   "register.recorder-kind",
   "register.dimension-json",
   "register.no-resources",
+  "register.measure-name-clash",
   "posting.register-kind",
   "posting.register-independent",
   "posting.register-undeclared",

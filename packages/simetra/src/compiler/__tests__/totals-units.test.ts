@@ -19,7 +19,13 @@ import {
   registersK4,
   unscopedRegistersK4,
 } from "./fixtures/registers-k4"
-import { attribute, diagnosticBrief, expectClean, unqualified } from "./helpers"
+import {
+  attribute,
+  diagnosticBrief,
+  expectClean,
+  unqualified,
+  uuid,
+} from "./helpers"
 
 let scoped: CompiledModel
 let unscoped: CompiledModel
@@ -788,6 +794,68 @@ describe("stage 2: an accumulation register has resources", () => {
       result.diagnostics.find((d) => d.code === "register.no-resources")
         ?.pointer
     ).toBe("/resources")
+  })
+})
+
+// Р-К5b-6: похідне ім'я міри `balanceAndTurnovers` не затінює інше поле.
+describe("stage 2: a measure name does not clash with another field", () => {
+  const FILE = "accumulation-registers/Stock/Stock.meta.json"
+  const clash = async (change: (stock: Record<string, unknown>) => void) => {
+    const files = registersK4()
+    const stock = JSON.parse(files.get(FILE)!) as Record<string, unknown>
+    change(stock)
+    files.set(FILE, JSON.stringify(stock))
+    return compile(files)
+  }
+  const named = (name: string) => ({
+    id: uuid(7899),
+    name,
+    physicalName: name.toLowerCase(),
+    type: "String",
+    length: 10,
+  })
+
+  it.each([
+    ["a dimension", "dimensions"],
+    ["an attribute", "attributes"],
+  ])(
+    "%s named <resource><Measure> is an error at the resource",
+    async (_, field) => {
+      const result = await clash((stock) => {
+        stock[field] = [
+          ...((stock[field] as unknown[] | undefined) ?? []),
+          named("qtyOpening"),
+        ]
+      })
+      expect(
+        result.diagnostics
+          .filter((d) => d.code === "register.measure-name-clash")
+          .map((d) => [d.file, d.pointer, d.params])
+      ).toEqual([
+        [FILE, "/resources/0/name", { name: "qty", measure: "qtyOpening" }],
+      ])
+    }
+  )
+
+  it("a turnover register has no balanceAndTurnovers: the same name is fine", async () => {
+    const files = registersK4()
+    const file = "accumulation-registers/Sales/Sales.meta.json"
+    const sales = JSON.parse(files.get(file)!) as Record<string, unknown>
+    sales.attributes = [named("qtyOpening")]
+    files.set(file, JSON.stringify(sales))
+    const result = await compile(files)
+    expect(
+      result.diagnostics.filter((d) => d.code === "register.measure-name-clash")
+    ).toEqual([])
+  })
+
+  it("a name that differs in the measure only is fine", async () => {
+    const result = await clash((stock) => {
+      stock.attributes = [named("qtyOpeningBalance")]
+    })
+    expect(
+      result.diagnostics.filter((d) => d.code === "register.measure-name-clash")
+    ).toEqual([])
   })
 })
 

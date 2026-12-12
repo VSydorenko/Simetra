@@ -1,5 +1,7 @@
 import { z } from "zod"
+import type { VirtualTableKind } from "../kinds/standard"
 import { metadataRefSchema } from "../schemas/metadata-ref"
+import { strictMoment } from "./moment"
 import type { rightsValueSchema } from "./rights-snapshot"
 
 /** Operators of a filter condition (P4-B spec §4.1). */
@@ -256,7 +258,111 @@ const sectionCountQuerySchema = z.strictObject({
   count: z.literal(true),
 })
 
-/** The six forms of a read, in the order {@link queryFormSchema} expects. */
+// Момент параметра — той самий строгий розбирач, що й `ctx.balances`
+// `{ date }`: дата без поясу відмовляє, бо день визначає пояс проєкту.
+const momentSchema = z
+  .string()
+  .refine((text) => strictMoment(text) !== undefined, {
+    message: "moment must be an ISO date-time with an explicit zone",
+  })
+
+/** Virtual tables of an accumulation register a read may name. */
+export const VIRTUAL_TABLE_KINDS = [
+  "balance",
+  "balanceAndTurnovers",
+  "turnovers",
+] as const satisfies readonly VirtualTableKind[]
+
+const VIRTUAL_TABLE_KEY = "virtualTable"
+
+/**
+ * The `source` of a register read: the movements table or a virtual table
+ * with its parameters. `recorder.object` is the only part that differs
+ * between the logical and the wire form, so both are built here.
+ */
+// Не суворий union: Zod 4 губить у ньому шлях відмови, тож гілку обирає
+// ключ `virtualTable` до розбору, як `queryFormSchema` обирає форму.
+export function registerSourceSchema<const O extends z.ZodType>(object: O) {
+  const balance = z.strictObject({
+    virtualTable: z.literal("balance"),
+    at: momentSchema.optional(),
+    recorder: z
+      .strictObject({ object, id: z.guid() })
+
+      .optional(),
+    inclusive: z
+      .boolean()
+
+      .optional(),
+  })
+  // `from` і `to` обов'язкові: `null` — відкрита межа, відсутній ключ — помилка.
+  const turnoverRange = <const K extends "balanceAndTurnovers" | "turnovers">(
+    kind: K
+  ) =>
+    z.strictObject({
+      virtualTable: z.literal(kind),
+      from: momentSchema.nullable(),
+      to: momentSchema.nullable(),
+    })
+  const branches = {
+    balance,
+    balanceAndTurnovers: turnoverRange("balanceAndTurnovers"),
+    turnovers: turnoverRange("turnovers"),
+  }
+  return z.preprocess(
+    (value, ctx) => {
+      if (value === "movements") return value
+      const source = objectAt(value)
+      const name = source?.[VIRTUAL_TABLE_KEY]
+      if (source === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: 'source is "movements" or a virtual table object',
+        })
+      } else if (typeof name !== "string" || !Object.hasOwn(branches, name)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [VIRTUAL_TABLE_KEY],
+          message: `unknown virtual table; expected one of ${VIRTUAL_TABLE_KINDS.join(", ")}`,
+        })
+      } else {
+        const parsed = branches[name as keyof typeof branches].safeParse(value)
+        const [issue] = parsed.success ? [] : parsed.error.issues
+        if (issue !== undefined) {
+          ctx.addIssue({
+            code: "custom",
+            path: issue.path,
+            message: issue.message,
+          })
+        }
+      }
+      return value
+    },
+    z.union([
+      z.literal("movements"),
+      balance,
+      branches.balanceAndTurnovers,
+      branches.turnovers,
+    ])
+  )
+}
+
+const registerPageQuerySchema = z.strictObject({
+  register: metadataRefSchema,
+  source: registerSourceSchema(metadataRefSchema),
+  where: filterSchema.optional(),
+  orderBy: orderBySchema.optional(),
+  offset: z.int().min(0).max(READ_OFFSET_MAX).optional(),
+  limit: z.int().min(1).max(READ_LIMIT_MAX),
+})
+const registerCountQuerySchema = z.strictObject({
+  register: metadataRefSchema,
+  source: registerSourceSchema(metadataRefSchema),
+  where: filterSchema.optional(),
+  count: z.literal(true),
+})
+
+/** The eight forms of a read, in the order {@link queryFormSchema} expects. */
 export type QueryForms = readonly [
   card: z.ZodType,
   list: z.ZodType,
@@ -264,15 +370,21 @@ export type QueryForms = readonly [
   ownerLines: z.ZodType,
   sectionList: z.ZodType,
   sectionCount: z.ZodType,
+  registerPage: z.ZodType,
+  registerCount: z.ZodType,
 ]
 
 /**
- * Форму обирає наявний ключ: `tabularSection` — форми ТЧ (`owner` — «ТЧ
+ * Форму обирає наявний ключ: `register` — форми регістра (`count` —
+ * лічильник, інакше сторінка); `tabularSection` — форми ТЧ (`owner` — «ТЧ
  * власника», `count` — лічильник, інакше сторінка); `id` — картка, `count` —
- * лічильник, інакше список. Індекс — у порядку {@link QueryForms}.
+ * лічильник, інакше список. `register` перевіряється першим: `{ register, id }`
+ * не картка, а форма регістра з зайвим ключем. Індекс — у порядку
+ * {@link QueryForms}.
  */
-function formIndex(value: unknown): 0 | 1 | 2 | 3 | 4 | 5 {
+function formIndex(value: unknown): 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 {
   const query = objectAt(value) ?? {}
+  if ("register" in query) return "count" in query ? 7 : 6
   if ("tabularSection" in query) {
     if ("owner" in query) return 3
     return "count" in query ? 5 : 4
@@ -282,7 +394,7 @@ function formIndex(value: unknown): 0 | 1 | 2 | 3 | 4 | 5 {
 }
 
 /**
- * A read query schema over its six forms: the form is picked by its keys
+ * A read query schema over its eight forms: the form is picked by its keys
  * before parsing, so a refusal keeps its path. Shared by the logical and the
  * wire form of a read, so both pick a form by one rule.
  */
@@ -318,9 +430,21 @@ export const readQuerySchema = queryFormSchema([
   ownerLinesQuerySchema,
   sectionListQuerySchema,
   sectionCountQuerySchema,
+  registerPageQuerySchema,
+  registerCountQuerySchema,
 ])
 
-export type ReadQuery = z.infer<typeof readQuerySchema>
+/** Every read form the server accepts: object forms and register forms. */
+export type ServerReadQuery = z.infer<typeof readQuerySchema>
+
+/** Register read forms (told apart by the `register` key). */
+export type RegisterReadQuery = Extract<ServerReadQuery, { register: unknown }>
+
+/**
+ * Object read forms only; register forms are `ServerReadQuery`, T4 reads them
+ * from К6.
+ */
+export type ReadQuery = Exclude<ServerReadQuery, { register: unknown }>
 
 /** Rows of a read in the logical form: decoded, keyed by logical names. */
 export interface ReadRows {
@@ -408,15 +532,15 @@ export type KnownVersions = z.infer<typeof knownSchema>
 
 /**
  * Whether a read query form may carry `known`: a list or a card, without
- * `tabularSections`; `include` is allowed. Any other form is refused with
+ * `tabularSections`; `include` is allowed. A register form never carries it. Any other form is refused with
  * `reason: "known-form"`.
  */
 // Маркер заміняє рядок шапки за ключем; ТЧ і лічильник ключа рядка не мають.
 // З `include` маркер несе колонки посилань, тож id цілей відомі. Форму
 // визначають ключі, як і `formIndex`.
 export function knownFormAllowed(query: object): boolean {
-  return !["tabularSection", "count", "tabularSections"].some((key) =>
-    Object.hasOwn(query, key)
+  return !["tabularSection", "count", "tabularSections", "register"].some(
+    (key) => Object.hasOwn(query, key)
   )
 }
 

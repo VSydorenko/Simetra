@@ -7,15 +7,18 @@ import {
   type CatalogEntry,
   type RuntimeObject,
 } from "../catalog"
+import { clientCatalogSchema } from "../client-catalog"
 import { standardElementId } from "../../schemas/element-id"
 import {
   KERNEL_HASH,
   MEMBERSHIP_ID,
   OBJECT_ID,
   catalogEntry,
+  catalogEntryRegister,
   catalogEntrySection,
   catalogRights,
   runtimeObject,
+  runtimeRegister,
 } from "./entries"
 
 describe("catalog entries", () => {
@@ -382,5 +385,137 @@ describe("runtimeSectionSchema", () => {
     ],
   ])("parses %s as %s", (_, ok, input) => {
     expect(runtimeSectionSchema.safeParse(input).success).toBe(ok)
+  })
+})
+
+// Запис регістра (спека «Регістри» §5.3): обидва каталоги несуть його; схема
+// перевіряє самоузгодженість (ключі, реєстратор), решта — форма.
+describe("register entries of the catalogs", () => {
+  const doc = {
+    ...catalogEntry({ name: "Doc", kind: "Document", kindLabel: "doc" }),
+    id: "00000000-0000-4000-8000-000000000301",
+  }
+  const client = (register: unknown) => ({
+    format: 1,
+    snapshotHash: "hash-1",
+    provider: "postgres",
+    registers: [register],
+    objects: [doc],
+  })
+  const runtime = (register: unknown) => ({
+    format: 1,
+    snapshotHash: "hash-1",
+    provider: "postgres",
+    registers: [register],
+    objects: [
+      { ...runtimeObject({ name: "Doc", kind: "Document" }), id: doc.id },
+    ],
+  })
+  const paths = (result: { error?: { issues: { path: PropertyKey[] }[] } }) =>
+    result.error?.issues.map((i) => i.path) ?? []
+
+  it("accept the §5.3 example in both catalogs", () => {
+    expect(
+      clientCatalogSchema.safeParse(client(catalogEntryRegister())).success
+    ).toBe(true)
+    expect(
+      runtimeCatalogSchema.safeParse(runtime(runtimeRegister())).success
+    ).toBe(true)
+  })
+
+  const base = catalogEntryRegister()
+  const [balance] = base.virtualTables
+  it.each<[string, unknown, (string | number)[]]>([
+    [
+      "a movements key naming no column",
+      { ...base, movements: { ...base.movements, key: ["missing"] } },
+      ["registers", 0, "movements", "key"],
+    ],
+    [
+      "a virtual table key naming no column",
+      { ...base, virtualTables: [{ ...balance!, key: ["missing"] }] },
+      ["registers", 0, "virtualTables", 0, "key"],
+    ],
+    [
+      "a recorder parameter without a recorder field",
+      {
+        ...base,
+        movements: {
+          ...base.movements,
+          columns: base.movements.columns.filter((c) => c.pair === undefined),
+        },
+      },
+      ["registers", 0, "virtualTables", 0, "parameters"],
+    ],
+    [
+      "a recorder target that is not an object of the catalog",
+      {
+        ...base,
+        movements: {
+          ...base.movements,
+          columns: base.movements.columns.map((c) =>
+            c.pair === undefined
+              ? c
+              : {
+                  ...c,
+                  pair: {
+                    ...c.pair,
+                    targets: [
+                      {
+                        object: { kind: "Document", name: "Gone" },
+                        label: "gone",
+                      },
+                    ],
+                  },
+                }
+          ),
+        },
+      },
+      ["registers", 0, "virtualTables", 0, "parameters"],
+    ],
+    [
+      "a slice virtual table",
+      { ...base, virtualTables: [{ ...balance!, kind: "sliceLast" }] },
+      ["registers", 0, "virtualTables", 0, "kind"],
+    ],
+    [
+      "an unknown field role",
+      { ...base, fields: [{ ...base.fields[0]!, role: "key" }] },
+      ["registers", 0, "fields", 0, "role"],
+    ],
+    [
+      "a missing readHash",
+      { ...base, readHash: undefined },
+      ["registers", 0, "readHash"],
+    ],
+  ])("the client catalog refuses %s at its path", (_name, register, path) => {
+    expect(
+      paths(clientCatalogSchema.safeParse(client(register)))
+    ).toContainEqual(path)
+  })
+
+  it("the runtime catalog refuses a virtual table without its function, and a bad key at its path", () => {
+    const entry = runtimeRegister()
+    const [table] = entry.virtualTables
+    expect(
+      paths(
+        runtimeCatalogSchema.safeParse(
+          runtime({
+            ...entry,
+            virtualTables: [{ ...table!, function: undefined }],
+          })
+        )
+      )
+    ).toContainEqual(["registers", 0, "virtualTables", 0, "function"])
+    expect(
+      paths(
+        runtimeCatalogSchema.safeParse(
+          runtime({
+            ...entry,
+            movements: { ...entry.movements, key: ["missing"] },
+          })
+        )
+      )
+    ).toContainEqual(["registers", 0, "movements", "key"])
   })
 })

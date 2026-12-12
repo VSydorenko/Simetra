@@ -6,6 +6,7 @@ import { metadataRefSchema } from "../schemas/metadata-ref"
 import { storageSchema } from "../schemas/storage"
 import { DATABASE_PROVIDERS } from "../schemas/project"
 import { EMPTY_VALUES, LOGICAL_TYPES } from "../schemas/value-type"
+import { VIRTUAL_TABLE_KINDS } from "./read"
 
 /**
  * Base types a bound parameter is cast to. Без `character`: `$n::character`
@@ -221,29 +222,145 @@ export const runtimePostTargetSchema = runtimeOperationTargetSchema.extend({
   ),
 })
 
+/** SHA-256 hex of the canonical form of a canonical form (an entry's operations, a register read form). */
+export const kernelHashSchema = z.string().regex(/^[0-9a-f]{64}$/)
+
+/** Роль поля регістра: вимір, ресурс чи реквізит (спека «Регістри» §5.3). */
+export const registerFieldRoleSchema = z.enum([
+  "dimension",
+  "resource",
+  "attribute",
+])
+
+/** Параметр віртуальної таблиці в логічній формі запиту читання. */
+export const registerParameterSchema = z.enum([
+  "at",
+  "recorder",
+  "inclusive",
+  "from",
+  "to",
+])
+
+const registerVirtualTableKindSchema = z.enum(VIRTUAL_TABLE_KINDS)
+
 /**
- * Запис регістра серверного каталогу — частина К3 (спека документа §5.5):
- * читання залишку для контролю. `virtualTables[]` несе віртуальну таблицю
- * `balance`: `columns` — колонки результату тими самими описами, що й реквізити
- * об'єктів каталогу (логічне ім'я, колонка, тип моделі, перерахування, ціль
- * посилання), тож рядок декодує той самий декодер, що й рядок читання; `key` —
- * фізичні колонки ключа. Решту полів додає К5b адитивно.
+ * Запис регістра спільної частини каталогу (спека «Регістри» §5.3): усе, що
+ * треба мапінгу запиту й рядка, будівнику й декодеру, крім імен функцій SQL.
+ * `fields` — реквізити регістра за роллю; `movements` — колонки таблиці рухів
+ * і ключ рядка (реєстратор, номер рядка); віртуальна таблиця несе власні
+ * колонки результату й ключ групування. `readHash` — хеш форми читання, за
+ * яким клієнт звіряє сумісність (спека П4-B §10).
  */
-export const runtimeRegisterSchema = z.strictObject({
+export const catalogEntryRegisterSchema = z.strictObject({
   id: z.guid(),
   kind: metadataKindSchema,
   name: z.string(),
-  // Розкладка спеки «Регістри» §5.3: К5b додає до запису решту полів і інші
-  // віртуальні таблиці, не зсуваючи поля К3.
+  kindLabel: z.string(),
+  /** Лише в виду, що його має (регістр накопичення: залишки чи оберти). */
+  registerType: z.enum(["Balance", "Turnover"]).optional(),
+  scopeKind: z.guid().optional(),
+  fields: z.array(
+    catalogEntryAttributeSchema.extend({ role: registerFieldRoleSchema })
+  ),
+  movements: z.strictObject({
+    columns: z.array(catalogEntryAttributeSchema),
+    key: z.array(z.string()),
+  }),
   virtualTables: z.array(
     z.strictObject({
-      kind: z.literal("balance"),
+      kind: registerVirtualTableKindSchema,
+      parameters: z.array(registerParameterSchema),
+      columns: z.array(catalogEntryAttributeSchema),
+      key: z.array(z.string()),
+    })
+  ),
+  readHash: kernelHashSchema,
+})
+
+/**
+ * Запис регістра серверного каталогу: спільна частина плюс те, що потрібно
+ * лише T3, — функція віртуальної таблиці й описи колонок з типами бази.
+ * Частина К3 (спека документа §5.5) — читання залишку для контролю: `balance`
+ * з колонками результату тими самими описами, що й реквізити об'єктів
+ * (логічне ім'я, колонка, тип моделі, перерахування, ціль посилання), тож
+ * рядок декодує той самий декодер, що й рядок читання.
+ */
+export const runtimeRegisterSchema = catalogEntryRegisterSchema.extend({
+  fields: z.array(
+    runtimeAttributeSchema.extend({ role: registerFieldRoleSchema })
+  ),
+  movements: z.strictObject({
+    columns: z.array(runtimeAttributeSchema),
+    key: z.array(z.string()),
+  }),
+  virtualTables: z.array(
+    z.strictObject({
+      kind: registerVirtualTableKindSchema,
       function: qualifiedNameSchema,
+      parameters: z.array(registerParameterSchema),
       columns: z.array(runtimeAttributeSchema),
       key: z.array(z.string()),
     })
   ),
 })
+
+/**
+ * Самоузгодженість записів регістрів каталогу: ключі називають колонки своєї
+ * таблиці, а віртуальна таблиця з параметром `recorder` має в рухах поле
+ * реєстратора (пару), чиї цілі — об'єкти цього ж каталогу: інакше клієнт
+ * не мав би, чим мапити `recorder.object` у мітку виду (`p_recorder_type`).
+ */
+export function registerIssues(
+  registers: readonly CatalogEntryRegister[],
+  objects: readonly { kind: string; name: string }[],
+  ctx: z.RefinementCtx,
+  path: readonly (string | number)[]
+): void {
+  const known = new Set(objects.map((o) => `${o.kind}.${o.name}`))
+  registers.forEach((register, index) => {
+    const at = (...rest: (string | number)[]) => [...path, index, ...rest]
+    const keyIssue = (
+      key: readonly string[],
+      columns: readonly { column: string; pair?: { typeColumn: string } }[],
+      where: (string | number)[]
+    ) => {
+      if (
+        key.every((k) =>
+          columns.some((c) => c.column === k || c.pair?.typeColumn === k)
+        )
+      )
+        return
+      ctx.addIssue({
+        code: "custom",
+        path: where,
+        message: "key names a column the table does not have",
+      })
+    }
+    keyIssue(
+      register.movements.key,
+      register.movements.columns,
+      at("movements", "key")
+    )
+    register.virtualTables.forEach((table, t) => {
+      keyIssue(table.key, table.columns, at("virtualTables", t, "key"))
+      if (!table.parameters.includes("recorder")) return
+      const targets = register.movements.columns.flatMap(
+        (c) => c.pair?.targets ?? []
+      )
+      if (
+        targets.length === 0 ||
+        !targets.every((x) => known.has(`${x.object.kind}.${x.object.name}`))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: at("virtualTables", t, "parameters"),
+          message:
+            "recorder parameter needs a recorder field whose targets are objects of the catalog",
+        })
+      }
+    })
+  })
+}
 
 /**
  * `create` кореня виду скоупу (спека П4 §6.13): T3 генерує id і відхиляє `id` і
@@ -329,9 +446,6 @@ export const catalogRightsSchema = z.strictObject({
    */
   scopeSet: z.enum(["membership", "verbatim"]).optional(),
 })
-
-/** SHA-256 hex of the canonical form of an entry's operations. */
-export const kernelHashSchema = z.string().regex(/^[0-9a-f]{64}$/)
 
 /** A catalog object of the shared catalog part. */
 export const catalogEntrySchema = z.strictObject({
@@ -547,6 +661,7 @@ export const runtimeCatalogSchema = z
     objects: z.array(runtimeObjectSchema),
   })
   .superRefine((catalog, ctx) => {
+    registerIssues(catalog.registers ?? [], catalog.objects, ctx, ["registers"])
     // Довідник членства кореня — об'єкт цього каталогу з фактами членства:
     // інакше T3 не мав би, за чим перевірити `creatorMember`.
     catalog.objects.forEach((object, index) => {
@@ -603,6 +718,7 @@ export type QualifiedName = z.infer<typeof qualifiedNameSchema>
 export type CatalogEntryAttribute = z.infer<typeof catalogEntryAttributeSchema>
 export type CatalogEntrySection = z.infer<typeof catalogEntrySectionSchema>
 export type CatalogEntry = z.infer<typeof catalogEntrySchema>
+export type CatalogEntryRegister = z.infer<typeof catalogEntryRegisterSchema>
 export type RuntimeAttribute = z.infer<typeof runtimeAttributeSchema>
 export type RuntimeConstraint = z.infer<typeof runtimeConstraintSchema>
 export type RuntimeSection = z.infer<typeof runtimeSectionSchema>

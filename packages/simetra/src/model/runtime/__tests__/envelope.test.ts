@@ -18,6 +18,8 @@ import {
   type WireReadPart,
   type WireReadParts,
   type WireReadQuery,
+  type WireRegisterReadQuery,
+  type WireServerReadQuery,
   type WireReadResult,
   type WireChange,
   type WireOperation,
@@ -514,10 +516,106 @@ describe("wire schemas", () => {
     })
   })
 
+  describe("register wire forms", () => {
+    const REG = "22222222-2222-4222-8222-222222222222"
+    const page = (source: unknown, extra: object = {}) => ({
+      register: REG,
+      source,
+      limit: 10,
+      ...extra,
+    })
+    const failure = (query: unknown) => {
+      const parsed = wireReadQuerySchema.safeParse(query)
+      expect(parsed.success).toBe(false)
+      return parsed.error?.issues[0]
+    }
+
+    it.each<[string, unknown]>([
+      ["movements page", page("movements")],
+      ["movements count", { register: REG, source: "movements", count: true }],
+      [
+        "balance with a recorder by UUID",
+        page({
+          virtualTable: "balance",
+          at: "2026-03-01T10:00:00Z",
+          recorder: { object: OBJECT_ID, id: ID },
+          inclusive: false,
+        }),
+      ],
+      [
+        "turnovers range",
+        page({
+          virtualTable: "turnovers",
+          from: null,
+          to: "2026-02-01T00:00Z",
+        }),
+      ],
+    ])("accepts %s", (_, query) => {
+      expect(wireReadQuerySchema.safeParse(query).success).toBe(true)
+    })
+
+    it("takes the register and the recorder object by UUID, not by name", () => {
+      expect(
+        wireReadQuerySchema.safeParse(page("movements", { register: REF }))
+          .success
+      ).toBe(false)
+      expect(
+        failure(
+          page({
+            virtualTable: "balance",
+            recorder: { object: REF, id: ID },
+          })
+        )?.path
+      ).toEqual(["source", "recorder", "object"])
+    })
+
+    it("refuses a bad source at its path", () => {
+      expect(failure(page({ virtualTable: "slice" }))?.path).toEqual([
+        "source",
+        "virtualTable",
+      ])
+      expect(
+        failure(page({ virtualTable: "balance", at: "2026-03-01" }))?.path
+      ).toEqual(["source", "at"])
+      expect(
+        failure(page({ virtualTable: "turnovers", to: null }))?.path
+      ).toEqual(["source", "from"])
+    })
+
+    it.each<[string, object]>([
+      ["id", { id: ID }],
+      ["include", { include: ["org_id"] }],
+    ])("refuses %s in a register form", (name, extra) => {
+      const issue = failure(page("movements", extra))
+      expect(issue?.path).toEqual([])
+      expect(issue?.message).toContain(`"${name}"`)
+    })
+
+    it.each<[string, Record<string, unknown>]>([
+      ["a page", page("movements")],
+      ["a count", { register: REG, source: "movements", count: true }],
+    ])("refuses known on %s with known-form", (_, query) => {
+      const parsed = wireReadQuerySchema.safeParse({ ...query, known: KNOWN })
+      const [issue] = parsed.error?.issues ?? []
+      expect(issue?.path).toEqual(["known"])
+      expect((issue as { params?: unknown } | undefined)?.params).toEqual({
+        reason: "known-form",
+      })
+    })
+
+    it("types the wire forms from one schema", () => {
+      expectTypeOf<
+        WireReadQuery | WireRegisterReadQuery
+      >().toEqualTypeOf<WireServerReadQuery>()
+      expectTypeOf<Extract<WireReadQuery, { register: unknown }>>().toBeNever()
+      expectTypeOf<WireRegisterReadQuery>().not.toBeNever()
+    })
+  })
+
   it("types a query part as a wire query with known", () => {
     expectTypeOf<
       Extract<WireReadPart, { type: "query" }>["query"]
-    >().toEqualTypeOf<WireReadQuery>()
+    >().toEqualTypeOf<WireServerReadQuery>()
     expectTypeOf<
       Extract<WireReadQuery, { limit: number; tabularSection?: never }>
     >().toHaveProperty("known")
@@ -879,6 +977,26 @@ describe("data envelope", () => {
       versionValueSchema.safeParse({
         snapshotHash: "h",
         objects: { [OBJECT_ID]: "x" },
+      }).success
+    ).toBe(false)
+  })
+
+  it("version value: registers are optional, keyed by UUID, hash a string", () => {
+    const base = { snapshotHash: "h", objects: { [OBJECT_ID]: HASH } }
+    expect(
+      versionValueSchema.safeParse({
+        ...base,
+        registers: { [OBJECT_ID]: "h1" },
+      }).success
+    ).toBe(true)
+    expect(
+      versionValueSchema.safeParse({ ...base, registers: { Stock: "h1" } })
+        .success
+    ).toBe(false)
+    expect(
+      versionValueSchema.safeParse({
+        ...base,
+        registers: { [OBJECT_ID]: 1 },
       }).success
     ).toBe(false)
   })

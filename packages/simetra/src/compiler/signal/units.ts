@@ -10,9 +10,19 @@ import {
   type DatabaseProvider,
   type PhysicalSnapshot,
 } from "simetra/model"
-import { isSignalObject, scopeKindSets, scopeSetCall } from "../access-units"
+import {
+  isSignalObject,
+  registerChannelAccess,
+  scopeKindSets,
+  scopeSetCall,
+} from "../access-units"
 import { bodyRequires } from "../catalog-command/units"
-import { mainTableOf, qualified, type Contracts } from "../contracts"
+import {
+  mainTableOf,
+  qualified,
+  type AccessContract,
+  type Contracts,
+} from "../contracts"
 import { compareStrings } from "../diagnostics"
 import { CURRENT_USER } from "../membership-functions"
 import { dollarTag } from "../movement-functions"
@@ -48,7 +58,13 @@ const CHANGE_OPS = ["create", "update", "markDeletion", "delete"] as const
 export interface SignalInput {
   contracts: Pick<
     Contracts,
-    "access" | "membership" | "rights" | "roles" | "users" | "membershipSources"
+    | "access"
+    | "membership"
+    | "registers"
+    | "rights"
+    | "roles"
+    | "users"
+    | "membershipSources"
   >
   physical: PhysicalSnapshot
   provider: DatabaseProvider
@@ -59,7 +75,7 @@ export interface SignalInput {
   plpgsql: PlpgsqlParser
 }
 
-/** Факти сигнального об'єкта для гілки авторизації каналу. */
+/** Факти сигнального об'єкта чи регістра для гілки авторизації каналу. */
 interface SignalFacts {
   objectId: string
   /** Вид скоупу; нескоуплений — `ZERO_UUID`, як у каналі. */
@@ -74,8 +90,12 @@ interface SignalFacts {
   publicRead: boolean
   /** Безрядкова форма права `read`; без функцій прав чи дії — порожньо. */
   readGrants: RightsCondition[]
-  /** Колонка єдиного ключа UUID основної таблиці. */
-  keyColumn: string
+  /**
+   * Колонка єдиного ключа UUID основної таблиці. Немає — канал регістра
+   * (Р-К5b-11): ключ рухів не одна колонка `uuid`, рядкових змін канал не
+   * несе, а `invalidate` у нього пише лише привілейований шлях.
+   */
+  keyColumn?: string
 }
 
 /**
@@ -165,36 +185,53 @@ function signalFacts(input: SignalInput): SignalFacts[] {
   const { contracts, physical, provider } = input
   const model = { physical, contracts, project: { database: { provider } } }
   const rightsById = new Map(contracts.rights.map((r) => [r.objectId, r]))
-  return contracts.access
-    .flatMap((access): SignalFacts[] => {
-      const main = mainTableOf(physical, access.objectId)
-      if (
-        main === undefined ||
-        main.schema !== access.table.schema ||
-        main.name !== access.table.name ||
-        !isSignalObject(model, access.objectId)
-      )
-        return []
-      const rights = rightsById.get(access.objectId)
-      const readable = rights?.actions.some((a) => a.action === "read") === true
-      return [
-        {
-          objectId: access.objectId,
-          kindId: access.scope?.scopeKindId ?? ZERO_UUID,
-          ...(access.scope === undefined
-            ? {}
-            : { scopeSet: scopeSetCall(access.scope) }),
-          publicRead: opensEveryRow(access),
-          readGrants:
-            rights !== undefined && readable
-              ? rowFreeGrants(rights, "read", main)
-              : [],
-          // `isSignalObject` уже довів: ключ — одна колонка `uuid`.
-          keyColumn: main.primaryKey!.columns[0]!,
-        },
-      ]
-    })
-    .sort((a, b) => compareStrings(a.objectId, b.objectId))
+  // Вид, межа тенанта й безрядкове право `read` — однаково для об'єкта й
+  // регістра: той самий контракт доступу основної таблиці й контракт прав.
+  const channel = (
+    access: AccessContract,
+    main: NonNullable<ReturnType<typeof mainTableOf>>
+  ): SignalFacts => {
+    const rights = rightsById.get(access.objectId)
+    const readable = rights?.actions.some((a) => a.action === "read") === true
+    return {
+      objectId: access.objectId,
+      kindId: access.scope?.scopeKindId ?? ZERO_UUID,
+      ...(access.scope === undefined
+        ? {}
+        : { scopeSet: scopeSetCall(access.scope) }),
+      publicRead: opensEveryRow(access),
+      readGrants:
+        rights !== undefined && readable
+          ? rowFreeGrants(rights, "read", main)
+          : [],
+    }
+  }
+  const objects = contracts.access.flatMap((access): SignalFacts[] => {
+    const main = mainTableOf(physical, access.objectId)
+    if (
+      main === undefined ||
+      main.schema !== access.table.schema ||
+      main.name !== access.table.name ||
+      !isSignalObject(model, access.objectId)
+    )
+      return []
+    // `isSignalObject` уже довів: ключ — одна колонка `uuid`.
+    return [
+      { ...channel(access, main), keyColumn: main.primaryKey!.columns[0]! },
+    ]
+  })
+  // Регістр — окремою гілкою (Р-К5b-11): `isSignalObject` його не бере, бо
+  // ключ рухів — реєстратор і номер рядка, а канал несе лише `invalidate`.
+  const registers = contracts.registers.flatMap((register): SignalFacts[] => {
+    const access = registerChannelAccess(contracts.access, register)
+    const main = mainTableOf(physical, register.registerId)
+    return access === undefined || main === undefined
+      ? []
+      : [channel(access, main)]
+  })
+  return [...objects, ...registers].sort((a, b) =>
+    compareStrings(a.objectId, b.objectId)
+  )
 }
 
 /** Умова права без рядка: скоуп каналу замість колонки скоупу рядка. */
@@ -261,7 +298,8 @@ function rightsDecision(
  * `simetra.signal_topic_allowed(p_topic, p_send)` — оракул каналу
  * (P4-B spec §8.3). `SECURITY DEFINER`: функції множин і прав кличе від
  * власника, а роль, що питає, обмежує `EXECUTE` (Р10). Гілка — лише для
- * сигнального об'єкта; несигнальний і чужий формат — `false`. Канали прав і
+ * сигнального об'єкта й регістра з каналом (`registerChannelAccess`);
+ * несигнальний і чужий формат — `false`. Канали прав і
  * користувача відкриває лише підписка: сигнали прав шле definer-код
  * власника (§8.2), а роль команд інакше підробляла б їх.
  */
@@ -323,18 +361,25 @@ function topicAllowedFunction(
  * `simetra.signal_payload_allowed(p_payload)` — умова політики `INSERT`
  * outbox (P4-B spec §8.3, Р15): канал за оракулом у режимі відправки, точна
  * форма `data` за `op`, `object` = об'єкт топіка, рівно один ключ з ім'ям
- * колонки ключа об'єкта й UUID. Правило форми — лише тут. `id` у `data`
+ * колонки ключа об'єкта й UUID; канал регістра — відмова (Р-К5b-11).
+ * Правило форми — лише тут. `id` у `data`
  * ставить тригер штампа до перевірки політики, а звіряє з рядком `CHECK`
  * таблиці, тож тут він не судиться. `SECURITY INVOKER`: імена колонок —
  * сталі компіляції, прав власника не треба.
  */
 function payloadAllowedFunction(facts: readonly SignalFacts[]): string {
+  const keyed = facts.flatMap((fact) =>
+    fact.keyColumn === undefined
+      ? []
+      : [{ objectId: fact.objectId, keyColumn: fact.keyColumn }]
+  )
+  const privileged = facts.filter((fact) => fact.keyColumn === undefined)
   const keyColumn =
-    facts.length === 0
+    keyed.length === 0
       ? "NULL"
       : [
           "CASE v_parts[3]::uuid",
-          ...facts.map(
+          ...keyed.map(
             (fact) =>
               `WHEN ${uuidLiteral(fact.objectId)} THEN ${sqlLiteral(fact.keyColumn)}`
           ),
@@ -362,6 +407,16 @@ function payloadAllowedFunction(facts: readonly SignalFacts[]): string {
       "    RETURN false;",
       "  END IF;",
       `  v_parts := regexp_match(p_payload ->> 'channel', ${sqlLiteral(CHANGES_TOPIC)});`,
+      // Канал регістра — до гілки `invalidate`, яка інакше пропустила б
+      // `{ object, op }`: його пише лише функція рухів від власника, а роль
+      // команд не підробляє сигнал регістра (Р-К5b-11).
+      ...(privileged.length === 0
+        ? []
+        : [
+            `  IF v_parts[3]::uuid IN (${privileged.map((fact) => uuidLiteral(fact.objectId)).join(", ")}) THEN`,
+            "    RETURN false;",
+            "  END IF;",
+          ]),
       "  v_data := (p_payload -> 'data') - 'id';",
       "  IF jsonb_typeof(v_data -> 'object') IS DISTINCT FROM 'string'",
       "    OR (v_data ->> 'object') IS DISTINCT FROM v_parts[3]",

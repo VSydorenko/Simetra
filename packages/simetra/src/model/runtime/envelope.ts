@@ -15,6 +15,7 @@ import {
   queryFormSchema,
   READ_BATCH_MAX,
   readQuerySchema,
+  registerSourceSchema,
   TABULAR_LINES_MAX,
   versionEpochSchema,
 } from "./read"
@@ -126,8 +127,16 @@ export type WireChange = z.infer<typeof wireChangeSchema>
 // Форми беруться з логічної схеми, як і варіанти операції: змінюються лише
 // `object` і поля ТЧ, а імена у фільтрі, сортуванні й `include` — ті самі
 // рядки, тепер фізичні колонки.
-const [card, list, count, ownerLines, sectionList, sectionCount] =
-  readQuerySchema.out.options
+const [
+  card,
+  list,
+  count,
+  ownerLines,
+  sectionList,
+  sectionCount,
+  registerPage,
+  registerCount,
+] = readQuerySchema.out.options
 
 // Повтор id тут не перевіряється: після мапінгу його відхиляє логічна схема
 // зі шляхом на дублі.
@@ -182,10 +191,30 @@ export const wireReadQuerySchema = z.preprocess(
       object: wireObjectSchema,
       tabularSection: elementIdSchema,
     }),
+    // Регістр і `recorder.object` — UUID; імена колонок у `where` й
+    // `orderBy` — фізичні, як в об'єкта.
+    registerPage.extend({
+      register: wireObjectSchema,
+      source: registerSourceSchema(wireObjectSchema),
+    }),
+    registerCount.extend({
+      register: wireObjectSchema,
+      source: registerSourceSchema(wireObjectSchema),
+    }),
   ])
 )
 
-export type WireReadQuery = z.infer<typeof wireReadQuerySchema>
+/** Every wire read form: object forms and register forms. */
+export type WireServerReadQuery = z.infer<typeof wireReadQuerySchema>
+
+/** Wire register read forms (told apart by the `register` key). */
+export type WireRegisterReadQuery = Extract<
+  WireServerReadQuery,
+  { register: unknown }
+>
+
+/** Wire object read forms only; register forms are `WireServerReadQuery`. */
+export type WireReadQuery = Exclude<WireServerReadQuery, { register: unknown }>
 
 const wireRowSchema = z.record(z.string(), z.unknown())
 
@@ -294,6 +323,10 @@ export function wireRunResultFor(operations: readonly { action: string }[]) {
 export const versionValueSchema = z.strictObject({
   snapshotHash: z.string(),
   objects: z.record(wireObjectSchema, kernelHashSchema),
+  // Необов'язкове: значення без регістрів (фейк T4, проєкт без регістрів) його
+  // не несе.
+  /** Read-form hashes of the catalog's registers, by register UUID. */
+  registers: z.record(wireObjectSchema, z.string()).optional(),
 })
 
 export type VersionValue = z.infer<typeof versionValueSchema>

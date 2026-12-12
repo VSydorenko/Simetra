@@ -9,7 +9,7 @@ import {
   type WireCommandError,
   type WireOperation,
   type WireReadPart,
-  type WireReadQuery,
+  type WireServerReadQuery,
 } from "simetra/model"
 
 type Request = DataRequest["request"]
@@ -196,8 +196,10 @@ function filterColumns(filter: Filter, out: string[]): string[] {
 
 function checkRead(
   index: CatalogIndex,
-  wire: WireReadQuery
+  wire: WireServerReadQuery
 ): WireCommandError | undefined {
+  // Форми регістра звіряє А4; до нього — відмова, а не мовчазний пропуск.
+  if ("register" in wire) return stale(wire.register)
   const query = wire as QueryShape
   const object = query.object!
   const contract = contractOf(index, object)

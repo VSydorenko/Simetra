@@ -6,10 +6,12 @@ import {
   TASK_FILE,
   TASK_HOURS_FILE,
   TASK_REPORT_FILE,
+  catalog,
   grant,
   objects,
   refAttribute,
   role,
+  systemCatalog,
   type Layer,
 } from "./rights"
 import { uuid } from "../helpers"
@@ -265,6 +267,113 @@ export function postingK3Layer(): Layer {
           grant(
             objects(["Document", "TaskReport"]),
             ["read", "update", "post", "unpost"],
+            "any"
+          ),
+        ],
+      }
+    ),
+  }
+}
+
+export const CREW_STOCK_TABLE = "crew_stock"
+export const CREW_STOCK_ID = uuid(9890)
+export const CREW_KEEPER_ID = uuid(9895)
+
+/**
+ * Документ-корінь `Crew` — реєстратор регістра залишків `CrewStock` свого
+ * виду скоупу (Р-К5b-10, І-6 К5b): носій рухів, звуження `balance_check` і
+ * скоуп `invalidate` — id самого документа. Вид `crew` отримує членство
+ * (`CrewMember`) і системні довідники прав, а роль `CrewKeeper` — проведення
+ * `Crew` і читання `CrewStock`, тож корінь проводить користувач через ядро.
+ */
+export function crewStockLayer(): Layer {
+  const crewStock = ref("AccumulationRegister", "CrewStock")
+  return {
+    [PROJECT_FILE]: {
+      scopeKinds: [
+        { ...ORG_SCOPE_KIND, onRootDelete: "cascade" },
+        {
+          id: CREW_KIND_ID,
+          name: "crew",
+          physicalName: "crew_id",
+          root: { object: ref("Document", "Crew") },
+          setFunction: "membership",
+        },
+      ],
+    },
+    "accumulation-registers/CrewStock/CrewStock.meta.json": {
+      id: CREW_STOCK_ID,
+      kind: "AccumulationRegister",
+      name: "CrewStock",
+      physicalName: CREW_STOCK_TABLE,
+      kindLabel: CREW_STOCK_TABLE,
+      scope: "crew",
+      registerType: "Balance",
+      recorderTypes: [ref("Document", "Crew")],
+      resources: [
+        {
+          id: uuid(9891),
+          name: "qty",
+          physicalName: "qty",
+          type: "Numeric",
+          precision: 10,
+          scale: 2,
+        },
+      ],
+    },
+    [CREW_FILE]: {
+      registerMovements: [crewStock],
+      posting: {
+        movements: [
+          {
+            register: crewStock,
+            source: "document",
+            movementType: "Receipt",
+            fields: { qty: "1" },
+          },
+        ],
+      },
+    },
+    "catalogs/CrewMember/CrewMember.meta.json": catalog(
+      uuid(9892),
+      "CrewMember",
+      "crew_member",
+      {
+        scope: "crew",
+        membership: { user: "user" },
+        attributes: [
+          refAttribute(9896, "user", "user_id", ref("Catalog", "Users")),
+        ],
+      }
+    ),
+    "catalogs/CrewRoles/CrewRoles.meta.json": systemCatalog(
+      uuid(9893),
+      "CrewRoles",
+      "crew_roles",
+      "rightsRoles",
+      "crew"
+    ),
+    "catalogs/CrewRoleAssignments/CrewRoleAssignments.meta.json": systemCatalog(
+      uuid(9894),
+      "CrewRoleAssignments",
+      "crew_role_assignments",
+      "roleAssignments",
+      "crew"
+    ),
+    [ROLE_FILE("CrewKeeper")]: role(
+      CREW_KEEPER_ID,
+      "CrewKeeper",
+      { scopeKind: "crew" },
+      {
+        grants: [
+          grant(
+            objects(["Document", "Crew"]),
+            ["read", "update", "post", "unpost"],
+            "any"
+          ),
+          grant(
+            objects(["AccumulationRegister", "CrewStock"]),
+            ["read"],
             "any"
           ),
         ],

@@ -362,6 +362,13 @@ export function createDataHandler(
     }
     const stale = checkCompatibility(index, wire)
     if (stale !== undefined) return refused(stale)
+    // Сюди форма регістра не доходить (звірка її відмовила); звуження — для типу.
+    if ("register" in wire.query) {
+      return refused({
+        code: "command.stale-client",
+        object: wire.query.register,
+      })
+    }
     const part = mappedOrRefused(readPartFromWire(index, wire))
     if ("refused" in part) {
       const { object } = wire.query as { object: string }

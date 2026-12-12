@@ -13,7 +13,9 @@ import {
   type PhysicalColumn,
   type PhysicalSnapshot,
   TOUCHED_KEYS_SETTING,
+  ZERO_UUID,
 } from "simetra/model"
+import { registerChannelAccess } from "./access-units"
 import type { CatalogCommandContract } from "./catalog-command/contracts"
 import { rightsCheck } from "./catalog-command/rights-check"
 import {
@@ -32,6 +34,7 @@ import {
   mainTableOf,
   qualified,
   rootFamilyKey,
+  type AccessContract,
   type QualifiedName,
   type RegisterContract,
   type RightsContract,
@@ -48,6 +51,8 @@ import {
 import { balanceCheckName } from "./posting-names"
 import { COMMAND_FUNCTIONS } from "./rights/command-units"
 import { definerTrigger } from "./rights/definer"
+import { uuidLiteral } from "./rights/functions"
+import { SIGNAL_FUNCTIONS } from "./signal/names"
 import type { CreationNode } from "./sql/dependencies"
 import { executeGrants } from "./sql/execute-grants"
 import { functionIdentity } from "./sql/identity"
@@ -402,6 +407,8 @@ export interface MovementFunctionsInput {
   /** Контракти ядер: функції рухів є рівно там, де є `posting` (як ядра). */
   catalogCommands: readonly CatalogCommandContract[]
   rights: readonly RightsContract[]
+  /** Контракти доступу: канал регістра — за `registerChannelAccess`. */
+  access: readonly AccessContract[]
   registers: readonly RegisterContract[]
   objects: readonly ParsedObject[]
   /** Обгортки запитів рухів: по одній на регістр документа. */
@@ -410,7 +417,7 @@ export interface MovementFunctionsInput {
   attributeCase: AttributeCase
   provider: DatabaseProvider
   module: string
-  /** Одиниці, на які тіло може спиратися (функції прав, обгортки). */
+  /** Одиниці, на які тіло може спиратися (функції прав, сигналу, обгортки). */
   units: readonly SqlUnit[]
   parse: SqlParser
   plpgsql: PlpgsqlParser
@@ -446,6 +453,20 @@ const QUERY_ROW = "v_q"
 const arrayOf = (r: MovementRegister) => `v_m${r.index + 1}`
 const rowOf = (r: MovementRegister) => `v_r${r.index + 1}`
 const typedOf = (r: MovementRegister) => `v_t${r.index + 1}`
+/** Число рядків, які змінила фаза в регістрі: `DELETE` плюс `INSERT`. */
+const changedOf = (r: MovementRegister) => `v_c${r.index + 1}`
+
+/** Число рядків останнього `INSERT` до додавання в лічильник регістра. */
+const INSERTED = "v_rows"
+
+/**
+ * Носій скоупу документа — один вираз для колонки носія рухів, звуження
+ * `balance_check` і скоупу `invalidate` (Р-К5b-10): колонка скоупу шапки, у
+ * кореня виду — його ключ. Скоуплений регістр під документом без колонки
+ * скоупу — дефект компілятора, тож `must`, а не мовчазний пропуск.
+ */
+const documentCarrier = (contract: CatalogCommandContract) =>
+  `v_old.${q(must(contract.scopeColumn))}`
 
 const tableName = (t: QualifiedName) => ({ schema: t.schema, name: t.name })
 
@@ -462,6 +483,8 @@ function must<T>(value: T | undefined): T {
  * стан і право дії; межа документа — лише в цьому SQL: `DELETE` і `INSERT`
  * мають реєстратором лише `p_id`, скоуп руху — скоуп шапки, прочитаної за
  * `p_id`, а не рядок запиту. Ядра `post`/`unpost` кличуть їх `PERFORM`-ом.
+ * Регістр із каналом, чиї рухи фаза змінила, отримує `invalidate` у тій
+ * самій транзакції (Р-К5b-9).
  */
 export function buildMovementFunctionUnits(
   input: MovementFunctionsInput
@@ -605,7 +628,7 @@ export function movementRegisters(
         assign(column, "true")
       } else if (column.origin.scopeKindId !== undefined) {
         // Носій скоупу — шапка документа, прочитана за `p_id`, не рядок запиту.
-        assign(column, `v_old.${q(must(contract.scopeColumn))}`)
+        assign(column, documentCarrier(contract))
       } else if (column.origin.recorderGuard === true || name === singleton) {
         // без джерела
       } else {
@@ -644,6 +667,14 @@ function movementFunction(
     must(rights.actions.find((a) => a.action === "post")?.transition?.column)
   )
   const label = sqlLiteral(contract.kindLabel)
+  // Регістри з каналом (гілка в оракулі, Р-К5b-11) — той самий факт, що й
+  // оракул: виклик без гілки відмовив би, а гілка без виклику мовчала б.
+  const signalled = new Map(
+    registers.flatMap((r) => {
+      const access = registerChannelAccess(input.access, r.register)
+      return access === undefined ? [] : [[r, access] as const]
+    })
+  )
   const slots = post
     ? registers.map((r) =>
         registerSlot(r.register, input.physical, input.attributeCase, {
@@ -672,21 +703,42 @@ function movementFunction(
     // 5. Слот попередніх замків: до видалення рухів, регістри за порядком.
     ...slots.flatMap((slot) => slot ?? []),
     // 6. Видалення рухів цього реєстратора, регістри за порядком.
-    ...registers.map(
-      (r) =>
-        `DELETE FROM ${qualified(r.table)} WHERE ${q(r.recorderType)} = ${label} AND ${q(r.recorderId)} = p_id;`
-    ),
+    ...registers.flatMap((r) => [
+      `DELETE FROM ${qualified(r.table)} WHERE ${q(r.recorderType)} = ${label} AND ${q(r.recorderId)} = p_id;`,
+      ...(signalled.has(r)
+        ? [`GET DIAGNOSTICS ${changedOf(r)} = ROW_COUNT;`]
+        : []),
+    ]),
     // 7. Вставка з масиву запиту: явний перелік колонок без генерованих.
     ...(post
-      ? registers.map(
-          (r) =>
-            `INSERT INTO ${qualified(r.table)} (${r.insert.map(q).join(", ")}) SELECT ${r.insert.map((c) => `n.${q(c)}`).join(", ")} FROM unnest(${arrayOf(r)}) n;`
-        )
+      ? registers.flatMap((r) => [
+          `INSERT INTO ${qualified(r.table)} (${r.insert.map(q).join(", ")}) SELECT ${r.insert.map((c) => `n.${q(c)}`).join(", ")} FROM unnest(${arrayOf(r)}) n;`,
+          ...(signalled.has(r)
+            ? [
+                `GET DIAGNOSTICS ${INSERTED} = ROW_COUNT;`,
+                `${changedOf(r)} := ${changedOf(r)} + ${INSERTED};`,
+              ]
+            : []),
+        ])
       : []),
-    // К5b: тут стане виклик `invalidate` зачеплених множин ключів.
+    // 8. `invalidate` (скоуп документа, регістр) — лише регістру, чиї рухи
+    // фаза змінила (Р-К5b-9): без значень ключа, які канал без рядка розкрив би.
+    ...registers.flatMap((r) => {
+      const access = signalled.get(r)
+      if (access === undefined) return []
+      const [kind, scope] =
+        access.scope === undefined
+          ? [uuidLiteral(ZERO_UUID), uuidLiteral(ZERO_UUID)]
+          : [uuidLiteral(access.scope.scopeKindId), documentCarrier(contract)]
+      return ifThen(`${changedOf(r)} > 0`, [
+        `PERFORM ${qualified(SIGNAL_FUNCTIONS.invalidate)}(${uuidLiteral(r.register.registerId)}, ${kind}, ${scope});`,
+      ])
+    }),
   ]
   const declarations = [
     "v_old record;",
+    ...[...signalled.keys()].map((r) => `${changedOf(r)} bigint;`),
+    ...(post && signalled.size > 0 ? [`${INSERTED} bigint;`] : []),
     ...(post
       ? [
           ...(registers.length > 0 ? [`${QUERY_ROW} record;`] : []),
@@ -807,7 +859,7 @@ export function balanceCheckFunction(
     // скоупу в скоуплений регістр — дефект компілятора, не мовчазне читання всіх.
     ...(carrier === undefined
       ? []
-      : [`b.${q(carrier.name)} = v_old.${q(must(contract.scopeColumn))}`]),
+      : [`b.${q(carrier.name)} = ${documentCarrier(contract)}`]),
     `${qualified(keyCode)}(${balance.key.map((k) => `b.${q(k)}`).join(", ")}) = ANY(v_codes)`,
   ]
   const read = (at: string, recorder: string) =>
