@@ -354,6 +354,27 @@ describe("executeRead: register rows", () => {
   })
 
   it("a row with a value outside the catalog is an anomaly, not a dropped field", async () => {
+    // Мітка виду реєстратора поза ціллю пари: нестрогий декодер мовчки
+    // відкинув би поле `recorder`.
+    const { result } = run(
+      { register: STOCK, source: "movements", limit: 10 },
+      [
+        {
+          row: JSON.stringify({
+            org_id: OTHER,
+            recorder_type: "unknown",
+            recorder_id: ID,
+            line_number: 1,
+            item_id: ID,
+            qty: "1.0000",
+          }),
+        },
+      ]
+    )
+    await expect(result).rejects.toThrow("recorder_type")
+  })
+
+  it("a value of the wrong form is an anomaly", async () => {
     const { result } = run(
       { register: STOCK, source: { virtualTable: "balance" }, limit: 10 },
       [{ row: JSON.stringify({ org_id: OTHER, item_id: ID, qty: 12.5 }) }]
