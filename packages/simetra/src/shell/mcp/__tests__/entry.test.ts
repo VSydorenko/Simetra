@@ -502,6 +502,81 @@ describe("the call event", () => {
     expect(JSON.stringify(event)).not.toContain(SENTINEL)
   })
 
+  // Виклик, на якому колбек інструмента не спрацював, дає одну подію з кодом
+  // відповіді SDK (§5.4), хоч би на якому кроці SDK його відхилив.
+  for (const era of ERAS) {
+    it(`${era}: a form-refused call to a catalog tool gives one event`, async () => {
+      const h = harness()
+      const response = await h.entry.fetch(call(era, "describe", 5))
+      const code = (await body(response)).error as { code: number }
+      await vi.waitFor(() => expect(h.events).toHaveLength(1))
+      expect(h.events[0]).toMatchObject({
+        tool: "describe",
+        status: "error",
+        errorCode: String(code.code),
+        inputHash: createHmac("sha256", KEY).update("5").digest("hex"),
+      })
+      expect(h.calls).toEqual([])
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(h.events).toHaveLength(1)
+    })
+
+    it.each([
+      ["a non-string name", 42],
+      ["a 200-character name", "a".repeat(200)],
+      ["a name outside the grammar", `x${SENTINEL} y`],
+    ])(`${era}: %s is logged as <invalid>`, async (_, name) => {
+      const h = harness()
+      await h.entry.fetch(
+        rpc(era, "tools/call", { name, arguments: { value: SENTINEL } })
+      )
+      await vi.waitFor(() => expect(h.events).toHaveLength(1))
+      expect(h.events[0]).toMatchObject({ tool: "<invalid>", status: "error" })
+      expect(JSON.stringify(h.events)).not.toContain(SENTINEL)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(h.events).toHaveLength(1)
+    })
+
+    it(`${era}: a batch of a known and an unknown tool gives two events`, async () => {
+      const h = harness()
+      const single = (id: number, name: string) =>
+        rpc(era, "tools/call", { name, arguments: describeInput })
+          .json()
+          .then((m: Record<string, unknown>) => ({ ...m, id }))
+      const messages = [
+        await single(1, "describe"),
+        await single(2, "no-such-tool"),
+      ]
+      const headers = Object.fromEntries(
+        [...rpc(era, "tools/call").headers].filter(
+          ([k]) => k !== "mcp-method" && k !== "mcp-name"
+        )
+      )
+      await h.entry.fetch(
+        new Request(RESOURCE, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(messages),
+        })
+      )
+      await vi.waitFor(() => expect(h.events).toHaveLength(2))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(h.events).toHaveLength(2)
+      const outcome = (tool: string) => {
+        const e = h.events.find((x) => x.tool === tool)
+        return [e?.status, e?.errorCode]
+      }
+      // Легасі-нога виконує пакет по повідомленню; модерна відхиляє його
+      // цілим без відповіді на id, тож код помилки відсутній.
+      expect(outcome("describe")).toEqual(
+        era === "legacy" ? ["ok", undefined] : ["error", undefined]
+      )
+      expect(outcome("no-such-tool")).toEqual(
+        era === "legacy" ? ["error", "-32602"] : ["error", undefined]
+      )
+    })
+  }
+
   // SDK відхиляє ім'я поза каталогом до колбека інструмента; подія — однаково
   // одна (§5.4). `constructor` — ім'я з прототипу реєстру SDK.
   for (const era of ERAS)

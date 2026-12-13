@@ -54,6 +54,15 @@ export interface McpEntry {
 // Ключ `authInfo.extra`: SDK передає `authInfo` фабриці як є, тож claims
 // перевіреного запиту доходять до інструментів лише з цього запиту.
 const IDENTITY = "simetra.agent"
+// Ключ `authInfo.extra`: id повідомлень цього запиту, на яких спрацював колбек
+// інструмента; решта викликів `tools/call` дістає подію від входу.
+const RAN = "simetra.agentCallbacks"
+
+type MessageId = string | number
+
+// Граматика імені інструмента MCP: ім'я поза нею — текст абонента, і в журнал
+// воно не йде (§5.4: без тексту входу).
+const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/
 
 interface AgentIdentity {
   claims: SessionClaims
@@ -93,7 +102,6 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
   // Р-F4-4: прапорець компілятор виводить тією самою умовою, що й читач
   // закріплення; правила над об'єктами каталогу тут немає.
   const requiresPin = options.runtimeCatalog.scopeKinds === true
-  const toolNames = new Set(options.catalog.tools.map((t) => t.name))
   const hashKey = crypto.subtle.importKey(
     "raw",
     options.inputHashKey as Uint8Array<ArrayBuffer>,
@@ -123,11 +131,12 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
     (ctx) => {
       const identity = ctx.authInfo?.extra?.[IDENTITY] as
         AgentIdentity | undefined
+      const ran = ctx.authInfo?.extra?.[RAN] as MessageId[] | undefined
       // Екземпляр без перевіреної особи не створюється: шлях повз ворота
       // токена — дефект, а не анонімний виклик.
-      if (identity === undefined)
+      if (identity === undefined || ran === undefined)
         throw new Error("MCP request without a verified agent identity")
-      return buildServer(options, identity, hashKey)
+      return buildServer(options, identity, ran, hashKey)
     },
     { legacy: "stateless", responseMode: "json" }
   )
@@ -180,29 +189,44 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
         return new Response("Forbidden origin", { status: 403 })
       const identity = await verify(request)
       if (identity === null) return unauthorized()
+      const ran: MessageId[] = []
       const authInfo: AuthInfo = {
         token: "",
         clientId: identity.token.clientId,
         scopes: [],
         resource: resourceUrl,
-        extra: { [IDENTITY]: identity },
+        extra: { [IDENTITY]: identity, [RAN]: ran },
       }
-      const unknown = await unknownToolCall(request, toolNames)
+      const toolCalls = await toolCallsOf(request)
       const started = Date.now()
       const response = await handler.fetch(request, { authInfo })
-      if (unknown !== undefined) {
-        // Відповідь іде клієнтові одразу; код помилки подія бере з копії.
+      if (toolCalls.length > 0) {
+        // Відповідь іде клієнтові одразу; подія чекає кінця копії: тоді всі
+        // колбеки цього запиту вже спрацювали.
         const copy = response.clone()
-        void (async () =>
-          emit(options.onAgentCall, {
-            time: new Date(started).toISOString(),
-            durationMs: Date.now() - started,
-            tool: unknown.name,
-            inputHash: await inputHash(hashKey, unknown.input),
-            status: "error",
-            ...(await errorCodeOf(copy)),
-            ...identityFields(identity),
-          }))().catch(() => {})
+        void (async () => {
+          const codes = await errorCodesOf(copy)
+          const durationMs = Date.now() - started
+          for (const message of toolCalls) {
+            const at = message.id === undefined ? -1 : ran.indexOf(message.id)
+            if (at >= 0) {
+              // Подію цього виклику дав колбек; повтор id у пакеті — по одному
+              ran.splice(at, 1)
+              continue
+            }
+            const code =
+              message.id === undefined ? undefined : codes.get(message.id)
+            await emit(options.onAgentCall, {
+              time: new Date(started).toISOString(),
+              durationMs,
+              tool: message.name,
+              inputHash: await inputHash(hashKey, message.input),
+              status: "error",
+              ...(code === undefined ? {} : { errorCode: code }),
+              ...identityFields(identity),
+            })
+          }
+        })().catch(() => {})
       }
       return response
     },
@@ -212,6 +236,7 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
 function buildServer(
   options: McpEntryOptions,
   identity: AgentIdentity,
+  ran: MessageId[],
   hashKey: Promise<CryptoKey>
 ): McpServer {
   const server = new McpServer({
@@ -227,7 +252,8 @@ function buildServer(
         inputSchema: passThrough(tool),
         annotations: tool.annotations,
       },
-      async (input: unknown) => {
+      async (input: unknown, ctx) => {
+        ran.push(ctx.mcpReq.id)
         const started = Date.now()
         const result = await callCatalog(options.catalog, identity, tool, input)
         void emit(options.onAgentCall, {
@@ -257,56 +283,79 @@ function identityFields(
   }
 }
 
-// Ім'я поза каталогом SDK відхиляє до колбека `registerTool`, тож подію (§5.4)
-// дає вхід. Умова — доповнення до імен, зареєстрованих у `buildServer`, тож
-// подій не дві. Виклик імені з каталогу, який SDK відхилив перевіркою форми
-// запиту до колбека (`arguments` не об'єкт), події поки не дає.
-async function unknownToolCall(
-  request: Request,
-  toolNames: ReadonlySet<string>
-): Promise<{ name: string; input: unknown } | undefined> {
-  if (request.method !== "POST") return undefined
-  let message: unknown
+// Кожне повідомлення `tools/call` запиту — одне чи елемент пакета. Подію
+// входу дістає те, на якому колбек інструмента не спрацював (§5.4: подія на
+// кожен виклик): ім'я поза каталогом, відмова SDK формою запиту, пакет.
+async function toolCallsOf(
+  request: Request
+): Promise<{ id?: MessageId; name: string; input: unknown }[]> {
+  if (request.method !== "POST") return []
+  let body: unknown
   try {
-    message = await request.clone().json()
+    body = await request.clone().json()
   } catch {
-    return undefined
+    return []
   }
-  const { method, params } =
-    (message as { method?: unknown; params?: unknown } | null) ?? {}
-  if (method !== "tools/call" || typeof params !== "object" || params === null)
-    return undefined
-  const { name, arguments: input } = params as {
-    name?: unknown
-    arguments?: unknown
-  }
-  if (typeof name !== "string" || toolNames.has(name)) return undefined
-  // Вхід хешується так само, як у колбеку інструмента: SDK дає `{}` без входу.
-  return { name, input: input ?? {} }
+  return (Array.isArray(body) ? body : [body]).flatMap((message: unknown) => {
+    if (typeof message !== "object" || message === null) return []
+    const { id, method, params } = message as Record<string, unknown>
+    if (method !== "tools/call") return []
+    const { name, arguments: input } =
+      typeof params === "object" && params !== null
+        ? (params as Record<string, unknown>)
+        : {}
+    return [
+      {
+        ...(typeof id === "string" || typeof id === "number" ? { id } : {}),
+        name:
+          typeof name === "string" && TOOL_NAME.test(name) ? name : "<invalid>",
+        // Вхід хешується так само, як у колбеку: SDK дає `{}` без входу.
+        input: input ?? {},
+      },
+    ]
+  })
 }
 
-// Код JSON-RPC помилки з відповіді SDK; легасі-нога відповідає SSE, модерна —
-// JSON.
-async function errorCodeOf(
+// Коди JSON-RPC помилок відповіді SDK за id повідомлення: модерна нога
+// відповідає JSON (об'єкт чи пакет), легасі — SSE з подією на повідомлення.
+async function errorCodesOf(
   response: Response
-): Promise<Pick<AgentCallEvent, "errorCode">> {
+): Promise<Map<MessageId, string>> {
+  const codes = new Map<MessageId, string>()
+  let text: string
   try {
-    const text = await response.text()
-    const json = (response.headers.get("content-type") ?? "").includes(
-      "event-stream"
-    )
-      ? text
-          .split("\n")
-          .filter((l) => l.startsWith("data: "))
-          .map((l) => l.slice(6))
-          .at(-1)
-      : text
-    const code = (JSON.parse(json ?? "null") as { error?: { code?: unknown } })
-      ?.error?.code
-    return typeof code === "number" ? { errorCode: String(code) } : {}
+    text = await response.text()
   } catch {
-    return {}
+    return codes
   }
+  const chunks = (response.headers.get("content-type") ?? "").includes(
+    "event-stream"
+  )
+    ? text
+        .split("\n")
+        .filter((l) => l.startsWith("data: "))
+        .map((l) => l.slice(6))
+    : [text]
+  for (const chunk of chunks) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(chunk)
+    } catch {
+      continue
+    }
+    for (const entry of Array.isArray(parsed) ? parsed : [parsed]) {
+      const { id, error } = (entry ?? {}) as {
+        id?: unknown
+        error?: { code?: unknown }
+      }
+      if (
+        (typeof id === "string" || typeof id === "number") &&
+        typeof error?.code === "number"
+      )
+        codes.set(id, String(error.code))
+    }
+  }
+  return codes
 }
 
 // JSON Schema входу — з zod-схеми каталогу, а перевірку робить сам каталог:
