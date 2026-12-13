@@ -130,8 +130,9 @@ const docCatalog = runtimeCatalogSchema.parse({
   registers: [virtual("Stock"), virtual("Foreign")],
 })
 
-// Рядок так, як його дає проєкція картки: `to_jsonb` із `numeric`/`bigint`
-// текстом (Рт1); `timestamptz` — у форматі `to_jsonb` сесії.
+// Рядок так, як його дає проєкція джерела регістра: `jsonb_build_object`
+// колонок із `numeric`/`bigint` текстом (Рт1); `timestamptz` — у форматі
+// `jsonb` сесії.
 const BALANCE_ROW = JSON.stringify({
   org_id: ORG,
   item_id: ITEM,
@@ -143,9 +144,14 @@ const BALANCE_ROW = JSON.stringify({
   at: "2026-01-05T13:00:00+03:00",
   status: "open",
 })
+// Явний перелік колонок віртуальної таблиці (К5b, той самий будівник, що й
+// серверне читання регістра), а не `to_jsonb(t)`: функція з однією колонкою
+// для `to_jsonb` скалярна.
 const BALANCE_SQL =
-  "SELECT (to_jsonb(t) || jsonb_build_object('qty', t.\"qty\"::text, " +
-  "'orders', t.\"orders\"::text))::text AS row " +
+  "SELECT jsonb_build_object('org_id', t.\"org_id\", 'item_id', t.\"item_id\", " +
+  "'qty', t.\"qty\"::text, 'orders', t.\"orders\"::text, 'lines', t.\"lines\", " +
+  "'active', t.\"active\", 'note', t.\"note\", 'at', t.\"at\", " +
+  "'status', t.\"status\")::text AS row " +
   'FROM "public"."doc_stock_balance_check"($1::uuid, $2::text, $3::timestamptz) t'
 
 function world(balanceRow = BALANCE_ROW) {

@@ -74,9 +74,74 @@ const regionReaderFile = () =>
     )
   )
 
+const TOTAL = { kind: "AccumulationRegister", name: "Total" } as const
+const TALLY = { kind: "Document", name: "Tally" } as const
+const TALLY_USER_ID = uuid(9972)
+
+/**
+ * Регістр залишків без скоупу й вимірів з одним ресурсом: віртуальна таблиця
+ * `balance` з порожнім ключем — функція `RETURNS TABLE` з однією колонкою,
+ * яку Postgres для `to_jsonb` вважає скалярною. Реєстратор — нескоуплений
+ * документ `Tally`; глобальна роль `TallyUser` його пише й читає регістр.
+ */
+const totalFiles = (): Record<string, unknown> => ({
+  "accumulation-registers/Total/Total.meta.json": {
+    id: uuid(9970),
+    kind: "AccumulationRegister",
+    name: "Total",
+    physicalName: "total",
+    kindLabel: "total",
+    scope: "none",
+    registerType: "Balance",
+    recorderTypes: [TALLY],
+    resources: [
+      {
+        id: uuid(9973),
+        name: "qty",
+        physicalName: "qty",
+        type: "Numeric",
+        precision: 15,
+        scale: 3,
+      },
+    ],
+  },
+  "documents/Tally/Tally.meta.json": {
+    id: uuid(9971),
+    kind: "Document",
+    name: "Tally",
+    physicalName: "tally",
+    kindLabel: "tally",
+    scope: "none",
+    numbering: { autonumber: false },
+    registerMovements: [TOTAL],
+    posting: {
+      movements: [
+        {
+          register: TOTAL,
+          source: "document",
+          movementType: "Receipt",
+          fields: { qty: "1.5" },
+        },
+      ],
+    },
+  },
+  [ROLE_FILE("TallyUser")]: role(TALLY_USER_ID, "TallyUser", "global", {
+    grants: [
+      grant(
+        objects(["Document", "Tally"]),
+        ["read", "create", "update", "post"],
+        "any"
+      ),
+      grant(objects(["AccumulationRegister", "Total"]), ["read"], "any"),
+    ],
+  }),
+})
+
 async function files(): Promise<Map<string, string>> {
   const out = await postingRuntimeFiles()
   out.set(ROLE_FILE("HoursRegionReader"), regionReaderFile())
+  for (const [path, content] of Object.entries(totalFiles()))
+    out.set(path, JSON.stringify(content))
   return out
 }
 
@@ -122,7 +187,16 @@ const target = heldTarget(
       REPORT_WRITER_ID,
     ])
     const foreign = await seedRuntimeActor(owner, [ORG_MEMBER_ROLE_ID])
+    let tally = ""
+    await seedUnderMaintenance(owner, async () => {
+      tally = await signUp(owner)
+      await owner.query(
+        "INSERT INTO public.global_role_assignments (id, subject, archetype) VALUES ($1, $2, $3)",
+        [randomUUID(), tally, TALLY_USER_ID]
+      )
+    })
     return {
+      tally,
       w: w.user,
       org: w.org,
       full: full.user,
@@ -152,7 +226,7 @@ afterAll(async () => {
   }
 }, 60_000)
 
-type Actor = "w" | "full" | "narrow" | "foreign"
+type Actor = "w" | "full" | "narrow" | "foreign" | "tally"
 const as = (name: Actor) => sessionOf(env.users[name]!)
 
 // --- дані кейсу ------------------------------------------------------------
@@ -485,5 +559,69 @@ describe("register read: sources", () => {
       await holder.end()
       await pool.end()
     }
+  })
+})
+
+// --- порожній ключ і один ресурс ----------------------------------------------
+
+describe("register read: a virtual table with an empty key and one resource", () => {
+  // Мутація: `to_jsonb(t)` у `sourceRowProjection` — рядок функції з однією
+  // колонкою стає скаляром, і суворий декодер відмовляє (`command.internal`).
+  const balance = { virtualTable: "balance" } as const
+  /** Залишок `Total` за оракулом: пряма сума рухів власником. */
+  const oracle = async () => {
+    const { rows } = await env.owner.query<{ qty: string }>(
+      `SELECT coalesce(sum(CASE WHEN movement_type = 'Receipt' THEN qty ELSE -qty END)
+         FILTER (WHERE active), 0)::text AS qty FROM public.total`
+    )
+    return Number(rows[0]!.qty)
+  }
+  /** Проведений документ `Tally`; `posting` — подія проведення. */
+  async function postTally(modules: Record<string, ObjectModule<object>> = {}) {
+    const run = await runtime(env, fromPgPool(env.direct), {
+      objectModules: modules,
+    })
+    const id = randomUUID()
+    const created = await run.run(as("tally"), {
+      action: "create",
+      object: TALLY,
+      id,
+      values: { date: "2026-07-01T10:00:00+00:00" },
+    } as Operation)
+    await run.run(as("tally"), {
+      action: "post",
+      object: TALLY,
+      id,
+      expectedVersion: created.rows[0]![
+        objectOf(env, TALLY).versionName
+      ] as number,
+    } as Operation)
+  }
+
+  it("the server read of the register: one row with the one column", async () => {
+    await postTally()
+    const read = await rt.read(as("tally"), {
+      register: TOTAL,
+      source: balance,
+      limit: 10,
+    })
+    expect(read.rows).toHaveLength(1)
+    expect(Object.keys(read.rows[0]!)).toEqual(["qty"])
+    expect(Number(read.rows[0]!.qty)).toBe(await oracle())
+  })
+
+  it("ctx.balances in posting (balance_check): the same row, the same decoder", async () => {
+    const seen: Record<string, unknown>[][] = []
+    await postTally({
+      "Document.Tally": {
+        async posting({ ctx }) {
+          seen.push(await ctx.balances("Total", { at: "current" }))
+        },
+      },
+    })
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toHaveLength(1)
+    expect(Object.keys(seen[0]![0]!)).toEqual(["qty"])
+    expect(Number(seen[0]![0]!.qty)).toBe(await oracle())
   })
 })

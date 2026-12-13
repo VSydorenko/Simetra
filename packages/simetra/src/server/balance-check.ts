@@ -8,7 +8,7 @@ import {
   type RuntimeObject,
   type RuntimeRegister,
 } from "simetra/model"
-import { ident, rowProjection } from "./read"
+import { ident, sourceRowProjection } from "./read"
 import type { Statement } from "./transaction"
 
 /*
@@ -77,9 +77,9 @@ export function momentOf(
 }
 
 /**
- * Виклик функції контролю: рядок — проєкція картки читання (`to_jsonb` і
- * `numeric`/`bigint` текстом, Рт1), тож його декодує той самий декодер, що й
- * рядок читання.
+ * Виклик функції контролю: рядок — та сама проєкція джерела регістра, що й у
+ * серверного читання регістра (`sourceRowProjection`), тож його декодує той
+ * самий суворий декодер колонок віртуальної таблиці.
  */
 export function balanceCall(
   { reference, table }: BalanceTarget,
@@ -89,7 +89,7 @@ export function balanceCall(
   const { schema, name } = reference.balanceCheck
   return {
     text:
-      `SELECT ${rowProjection(table.columns)} AS row FROM ${ident(schema)}.${ident(name)}` +
+      `SELECT ${sourceRowProjection(table.columns)} AS row FROM ${ident(schema)}.${ident(name)}` +
       "($1::uuid, $2::text, $3::timestamptz) t",
     params: [id, moment.moment, moment.date],
   }

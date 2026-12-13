@@ -158,10 +158,12 @@ function cardProjection(object: RuntimeObject): string {
 }
 
 /**
- * Проєкція рядка за описами реквізитів (рядок картки): її ж використовує
- * читання для контролю, тож форма рядка й декодер в обох читань одні.
+ * Проєкція рядка картки за описами реквізитів: `to_jsonb(t)` таблиці об'єкта
+ * без нормалізованих колонок пошуку. Джерела регістра — інша проєкція
+ * ({@link sourceRowProjection}): функція з однією колонкою для `to_jsonb`
+ * скалярна.
  */
-export function rowProjection(attributes: readonly RuntimeAttribute[]): string {
+function rowProjection(attributes: readonly RuntimeAttribute[]): string {
   const text = attributes.flatMap((a) => {
     const cast = textCast(a)
     return cast === undefined ? [] : [pairOf(a.column, cast)]
@@ -789,12 +791,18 @@ function buildSectionPlan(
 }
 
 /**
- * Рядок джерела регістра — явний перелік колонок джерела з текстовим
- * приведенням Рт1 (`jsonb_build_object`), а не `to_jsonb(t)`: функція
- * `RETURNS TABLE` з однією колонкою для Postgres скалярна, і `t` був би
- * значенням, а не рядком; колонки поза каталогом у рядок не потрапляють.
+ * The row of a register source — the movements table or a virtual table
+ * function — as text of a `jsonb` object of the source columns, `numeric`
+ * and `bigint` as text (Рт1), for the strict decoder of the source columns.
+ * One builder for the server read of a register and the balance read of
+ * posting.
  */
-function sourceRowProjection(columns: readonly RuntimeAttribute[]): string {
+// Явний перелік колонок, а не `to_jsonb(t)`: функція `RETURNS TABLE` з
+// однією колонкою для Postgres скалярна, і `t` був би значенням, а не рядком;
+// колонки поза каталогом у рядок не потрапляють.
+export function sourceRowProjection(
+  columns: readonly RuntimeAttribute[]
+): string {
   return `${jsonbBuildObject(attributePairs(columns, "t", true))}::text`
 }
 
