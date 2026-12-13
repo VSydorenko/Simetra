@@ -1,5 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { BATCH_MAX, CommandFailure } from "simetra/model"
+import {
+  BATCH_MAX,
+  CommandFailure,
+  WireEncodeError,
+  encodeColumns,
+  isPlainObject,
+  metadataRefSchema,
+  shortageKeyAttributes,
+} from "simetra/model"
 import type {
   CommandError,
   HookContext,
@@ -8,7 +16,9 @@ import type {
   PostingContext,
   ReadQuery,
   ReadResultOf,
+  RuntimeCatalog,
   RuntimeObject,
+  Shortage,
 } from "simetra/model"
 import { withObject } from "./errors"
 import type { PreparedOperation } from "./phase"
@@ -218,7 +228,14 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
       }),
     reject(code, options) {
       if (!valid()) throw misuse()
-      const { path, shortage } = options ?? {}
+      const { path, shortage: raw } = options ?? {}
+      const shortage =
+        raw === undefined
+          ? undefined
+          : shortageOf(tx.state.catalog, object, raw)
+      if (raw !== undefined && shortage === undefined) {
+        throw misuse("ctx.reject with a shortage the catalog does not know")
+      }
       // Шлях застосунку — відносно об'єкта фази хука, тож його простір імен —
       // реквізити й ТЧ цього об'єкта.
       const base: CommandError = {
@@ -240,4 +257,57 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
   }
   // Типи розділяють контекст запису й проведення; рантайм — одна форма.
   return Object.freeze(ctx)
+}
+
+/**
+ * `shortage` of `ctx.reject` checked against the catalog (document spec §5.5):
+ * a register the document moves (`post.recorderForeignKeys`) with a `balance`
+ * virtual table, a resource of that register, exactly the key columns of the
+ * table and values those columns carry. Anything else is `undefined`, a hook
+ * anomaly.
+ */
+// Хук JS може передати що завгодно: тип `Shortage` тут нічого не гарантує, а
+// хибне місце нестачі на дроті назвало б клієнту не той регістр чи ключ.
+function shortageOf(
+  catalog: RuntimeCatalog,
+  object: RuntimeObject,
+  raw: unknown
+): Shortage | undefined {
+  if (!isPlainObject(raw)) return undefined
+  const ref = metadataRefSchema.safeParse(raw.register)
+  const { resource, key } = raw
+  if (!ref.success || typeof resource !== "string" || !isPlainObject(key)) {
+    return undefined
+  }
+  const moved = new Set(
+    object.operations?.post?.recorderForeignKeys.map((fk) => fk.registerId)
+  )
+  const register = catalog.registers?.find(
+    (r) =>
+      moved.has(r.id) && r.kind === ref.data.kind && r.name === ref.data.name
+  )
+  const columns =
+    register === undefined ? undefined : shortageKeyAttributes(register)
+  if (
+    register === undefined ||
+    columns === undefined ||
+    !register.fields.some((f) => f.role === "resource" && f.name === resource)
+  ) {
+    return undefined
+  }
+  if (
+    Object.keys(key).length !== columns.length ||
+    !columns.every((c) => Object.hasOwn(key, c.name))
+  ) {
+    return undefined
+  }
+  try {
+    // Значення, якого колонка не несе, інакше кинуло б аж у `errorToWire`
+    // обробника — без запису про хук у журналі.
+    encodeColumns(columns, key)
+  } catch (error) {
+    if (error instanceof WireEncodeError) return undefined
+    throw error
+  }
+  return { register: ref.data, resource, key: { ...key } }
 }

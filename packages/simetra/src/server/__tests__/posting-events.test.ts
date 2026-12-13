@@ -33,7 +33,15 @@ const operations: RuntimeObject["operations"] = {
   markDeletion: target("mark_deletion", "markDeletion"),
   post: {
     ...target("post", "post"),
-    recorderForeignKeys: [],
+    // Регістр рухів документа — лише `Stock`: `Foreign` у каталозі є, але
+    // документ у нього не пише (місце нестачі `ctx.reject`, Р-К5b-12).
+    recorderForeignKeys: [
+      {
+        registerId: STOCK,
+        table: { schema: "public", name: "stock" },
+        name: "stock_recorder_fkey",
+      },
+    ],
     registers: [
       {
         register: STOCK,
@@ -94,7 +102,12 @@ const virtual = (name: string) => ({
   kind: "AccumulationRegister" as const,
   name,
   kindLabel: name.toLowerCase(),
-  fields: [],
+  fields: [
+    {
+      ...column("quantity", "qty", "Numeric", "numeric(18,4)"),
+      role: "resource" as const,
+    },
+  ],
   movements: { columns: virtualColumns, key: ["org_id"] },
   readHash: "0".repeat(64),
   virtualTables: [
@@ -524,6 +537,44 @@ describe("ctx.reject with shortage", () => {
       shortage,
     })
     expect(sqls(db).at(-1)).toMatchObject({ text: "ROLLBACK" })
+  })
+
+  // Р-К5b-12: місце нестачі звіряється з каталогом у T3; хибне — аномалія
+  // хука, як інше зловживання `ctx`, а не відмова застосунку.
+  it.each<[string, object]>([
+    [
+      "a register of the catalog the document does not move",
+      { register: { kind: "AccumulationRegister", name: "Foreign" } },
+    ],
+    [
+      "a register outside the catalog",
+      { register: { kind: "AccumulationRegister", name: "Missing" } },
+    ],
+    ["a register by name only", { register: "Stock" }],
+    ["a key column as the resource", { resource: "item" }],
+    ["an unknown resource", { resource: "weight" }],
+    ["a key without one of its columns", { key: { org: ORG } }],
+    [
+      "a key with a column beyond the key",
+      { key: { org: ORG, item: ITEM, quantity: "1" } },
+    ],
+    [
+      "a key value its column cannot carry",
+      { key: { org: ORG, item: "not-a-uuid" } },
+    ],
+  ])("refuses %s as a hook anomaly", async (_, change) => {
+    const { log, result } = await run(act("post"), {
+      "Document.Doc": {
+        posting: ({ ctx }) =>
+          ctx.reject("not-enough-stock", {
+            shortage: { ...shortage, ...change } as never,
+          }),
+      },
+    })
+    expect(await failureOf(result)).toEqual({ code: "command.internal" })
+    expect(log.mock.calls).toEqual([
+      [{ kind: "hook", error: expect.any(Error) }],
+    ])
   })
 
   it("keeps the path form of reject", async () => {
