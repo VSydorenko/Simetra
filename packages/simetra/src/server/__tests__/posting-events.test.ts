@@ -34,7 +34,7 @@ const operations: RuntimeObject["operations"] = {
   post: {
     ...target("post", "post"),
     // Регістр рухів документа — лише `Stock`: `Foreign` у каталозі є, але
-    // документ у нього не пише (місце нестачі `ctx.reject`, `docs/architecture/posting.md`).
+    // документ у нього не пише (місце нестачі `ctx.reject`, спека «Документ» §5.5).
     recorderForeignKeys: [
       {
         registerId: STOCK,

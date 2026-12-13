@@ -138,7 +138,7 @@ function spy() {
     const rows = await ctx.balances("TaskHours", { at: "current" })
     seen.push(rows)
     const bad = rows.find((r) => Number(r.hours) < 0)
-    // Ключ нестачі — рівно колонки ключа `balance` (`docs/architecture/posting.md`): скоуп,
+    // Ключ нестачі — рівно колонки ключа `balance` (спека «Документ» §5.5): скоуп,
     // регіон і `grade`.
     if (bad !== undefined)
       ctx.reject("shortage", {

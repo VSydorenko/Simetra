@@ -28,7 +28,8 @@ import { uuid } from "../helpers"
  * рухів ідуть з даних документа, тож кейси керують ключем,
  * місяцем і кількістю рядків. Роль `ReportController` додає `unpost`. Вид `org` каскадує видалення кореня; документ
  * `Crew` — корінь власного виду скоупу `crew`. Роль `ReportWriter` має
- * `update` і `post`, але не `unpost`. Частини Б і В беруть цей самий шар.
+ * `update` і `post`, але не `unpost`. Кейси ядер і рантайму проведення беруть
+ * цей самий шар.
  */
 
 const ref = (kind: string, name: string) => ({ kind, name })

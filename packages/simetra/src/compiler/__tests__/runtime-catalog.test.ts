@@ -1203,8 +1203,9 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
   })
 
   // Мапа — не частина знімка: хеш фікстури той самий, що до появи мапи
-  // (обчислений на коміті до неї). Хеш змінюють згенеровані одиниці
-  // проведення, нумерації й регістрів.
+  // (обчислений на коміті до неї). Літерал хешу змінює будь-яка нова чи
+  // змінена згенерована одиниця, зміна фікстури, платформних таблиць знімка,
+  // контрактів чи правила ідентичності одиниць (`sql/identity.ts`).
   it("stays outside the canonical snapshot and the hash", async () => {
     const { model: m } = await checksOf(policyDomain(runtimeValuesLayer()))
     expect(m.checkColumns.length).toBeGreaterThan(0)
