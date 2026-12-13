@@ -3820,3 +3820,148 @@ export const RIGHTS_READER_FIXTURES: [string, () => Map<string, string>][] = [
     },
   ],
 ]
+
+/**
+ * Дуга зміни режиму (#722): таблиця прийнятого джерела дуги стає каталогом
+ * прав над тими самими рядками. `intermediate` — модель без джерела дуги, що
+ * компілюється чисто (перше з двох застосувань): для членства вид `org`
+ * лишається без членства, тож ролі рівня `org` і власність через учасника
+ * прибрано; для глобальних призначень прибрано роль `Support` джерела, а
+ * «Ролі» глобального рівня оголошено. `mapping(true)` промотує в каталог
+ * прав, `mapping(false)` — у звичайний довідник над тими самими колонками
+ * (контроль); `rightsData` — поля, що роблять файл `file` каталогом прав.
+ */
+export interface RegimeArc {
+  arc: string
+  intermediate: () => Map<string, string>
+  mapping: (rights: boolean) => PromoteInput
+  file: string
+  rightsData: Record<string, unknown>
+  /** Відмова `promote` над моделлю з джерелом (одна зміна моделі). */
+  sourceRefusal: [code: string, pointer: string]
+  /** Таблиця джерела, що стає каталогом. */
+  table: string
+}
+
+export function regimeArcs(): RegimeArc[] {
+  const membershipData = { membership: { user: "user" } }
+  const globalData = { role: "roleAssignments" }
+  return [
+    {
+      arc: "membership",
+      intermediate: () =>
+        adoptedSourcesDomain(
+          {
+            [PROJECT_FILE]: {
+              membershipSources: [],
+              assignmentSources: [
+                globalGrantsSource({
+                  table: ref("CustomTable", "GlobalGrant"),
+                }),
+              ],
+            },
+          },
+          without(
+            ROLE_FILE("OrgAdmin"),
+            ROLE_FILE("OrgMember"),
+            ROLE_FILE("ProjectLead"),
+            ORG_ROLES_FILE,
+            ORG_ASSIGNMENTS_FILE
+          ),
+          {
+            [TASK_FILE]: { ownership: undefined },
+            [COMMENT_FILE]: { ownership: undefined },
+            [TASK_REPORT_FILE]: { ownership: undefined },
+          }
+        ),
+      mapping: (rights) =>
+        promoteInput.parse({
+          target: { name: "Membership" },
+          into: {
+            kind: "Catalog",
+            name: "Membership",
+            data: { numbering: false, ...(rights ? membershipData : {}) },
+          },
+          columns: {
+            id: { to: "standard", name: "ref" },
+            orgId: { to: "scope" },
+            userId: {
+              to: "attribute",
+              element: {
+                name: "user",
+                type: "Ref",
+                ref: ref("Catalog", "Users"),
+              },
+            },
+            isActive: {
+              to: "attribute",
+              element: { name: "isActive", type: "Boolean" },
+            },
+          },
+          conversions: { "Membership#uniques/0": "removed" },
+        }),
+      file: "catalogs/Membership/Membership.meta.json",
+      rightsData: membershipData,
+      sourceRefusal: [
+        "promote.retired-referenced",
+        "/membershipSources/0/columns/scope",
+      ],
+      table: "membership",
+    },
+    {
+      arc: "global assignments",
+      intermediate: () =>
+        adoptedSourcesDomain(
+          { [PROJECT_FILE]: { assignmentSources: [grantsSource()] } },
+          without(ROLE_FILE("Support")),
+          {
+            [GLOBAL_ROLES_FILE]: systemCatalog(
+              GLOBAL_ROLES_ID,
+              "GlobalRoles",
+              "global_roles",
+              "rightsRoles",
+              "none"
+            ),
+          }
+        ),
+      // Ключ ролі джерела — текст, а архетип каталогу — uuid ролі: колонки
+      // джерела лишаються реквізитами, стандартні заповнює `fill`.
+      mapping: (rights) =>
+        promoteInput.parse({
+          target: { name: "GlobalGrant" },
+          into: {
+            kind: "Catalog",
+            name: "GlobalRoleAssignments",
+            data: { numbering: false, ...(rights ? globalData : {}) },
+          },
+          columns: {
+            id: { to: "standard", name: "ref" },
+            memberId: {
+              to: "attribute",
+              element: { name: "memberId", type: "UUID" },
+            },
+            roleKey: {
+              to: "attribute",
+              element: { name: "roleKey", type: "Text" },
+            },
+          },
+          fill: rights
+            ? [
+                {
+                  target: { to: "standard", name: "subject" },
+                  expression: `COALESCE(member_id, '${uuid(6999)}'::uuid)`,
+                },
+                {
+                  target: { to: "standard", name: "archetype" },
+                  expression: `CASE role_key WHEN '${ADOPTED_SUPPORT_KEY}' THEN '${SUPPORT_ID}'::uuid END`,
+                },
+              ]
+            : [],
+        }),
+      file: "catalogs/GlobalRoleAssignments/GlobalRoleAssignments.meta.json",
+      rightsData: globalData,
+      sourceRefusal: ["rights.source-table", "/assignmentSources/1/table"],
+      table: "global_grant",
+    },
+  ]
+}

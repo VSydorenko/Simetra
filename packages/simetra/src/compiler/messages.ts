@@ -5778,27 +5778,29 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             ? `Table ${p.table} of backfill step ${p.step} has an UPDATE rewrite rule, which would run other statements beside or instead of the backfill, so the count of filled rows would prove nothing`
             : `Table ${p.table} of backfill step ${p.step} has inheritance children or is partitioned, so the backfill would run triggers the plan does not show`
           : `Backfill step ${p.step} fills ${p.column} of ${p.table}, which a foreign key references with ON UPDATE CASCADE, SET NULL or SET DEFAULT, so rows of other tables could change outside the plan`
-        : p.reason === "labelTranslation"
-          ? `The promotion record ${p.file} translates kind labels, which plans do not support yet`
-          : p.reason === "sequenceSchema"
-            ? `Column ${p.column} of ${p.table} in the promotion ${p.file} depends on the sequence ${p.sequence} outside the table's schema, so the plan would recreate the sequence and reset its counter`
-            : p.reason === "dataStepTable"
-              ? p.detail === "rule"
-                ? `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has an UPDATE rewrite rule, which would run other statements beside or instead of the update of the data steps, so the write could not prove the rows it wrote`
-                : `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has inheritance children or is partitioned, so one update and its preservation measure would cover different rows`
-              : p.reason === "dataStepType"
-                ? p.detail === "oldType"
-                  ? `Data step ${p.step} in the promotion ${p.file} fills ${p.column} of ${p.table}, whose type also changes, and the old type ${p.type} is not an unbounded string type, so the value written before the change could be rounded silently`
-                  : p.detail === "cast"
-                    ? `The value of data step ${p.step} in the promotion ${p.file} cannot be cast to ${p.type}, the type of ${p.column} of ${p.table} at the write`
-                    : p.detail === "unparsed"
-                      ? `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which the plan cannot name as a schema and a type, so it cannot check that the type exists on the target`
-                      : `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which ${p.detail === "changed" ? `step ${p.by} of the plan creates, changes or drops` : p.detail === "unproven" ? `step ${p.by} of the plan uses in a statement whose object the plan cannot determine, so the plan cannot prove it unchanged` : "does not exist on the target before the plan"}, while the data steps run before the engine steps`
-                : p.reason === "dataStepKey"
-                  ? `Data step ${p.step} in the promotion ${p.file} addresses rows of ${p.table} by ${p.key}, which ${p.detail === "notPrimaryKey" ? "is not the single-column primary key of the table" : p.detail === "retired" ? "is retired" : p.detail === "fillTarget" ? "is itself a fill target" : "changes its type"}`
-                  : p.reason === "dataStepReferenced"
-                    ? `Data step ${p.step} in the promotion ${p.file} changes ${p.column} of ${p.table}, which a foreign key references with ON UPDATE CASCADE, SET NULL or SET DEFAULT, so rows of other tables would change outside the preservation proof`
-                    : `Table ${p.table} of the promotion ${p.file} has no primary key, so the plan cannot prove that rows keep their values`,
+        : p.reason === "rightsCatalog"
+          ? `The promotion ${p.file} makes ${p.objectId} a membership or role-assignments catalog, whose existing rows the service-user write rule never judged`
+          : p.reason === "labelTranslation"
+            ? `The promotion record ${p.file} translates kind labels, which plans do not support yet`
+            : p.reason === "sequenceSchema"
+              ? `Column ${p.column} of ${p.table} in the promotion ${p.file} depends on the sequence ${p.sequence} outside the table's schema, so the plan would recreate the sequence and reset its counter`
+              : p.reason === "dataStepTable"
+                ? p.detail === "rule"
+                  ? `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has an UPDATE rewrite rule, which would run other statements beside or instead of the update of the data steps, so the write could not prove the rows it wrote`
+                  : `Table ${p.table} of data step ${p.step} in the promotion ${p.file} has inheritance children or is partitioned, so one update and its preservation measure would cover different rows`
+                : p.reason === "dataStepType"
+                  ? p.detail === "oldType"
+                    ? `Data step ${p.step} in the promotion ${p.file} fills ${p.column} of ${p.table}, whose type also changes, and the old type ${p.type} is not an unbounded string type, so the value written before the change could be rounded silently`
+                    : p.detail === "cast"
+                      ? `The value of data step ${p.step} in the promotion ${p.file} cannot be cast to ${p.type}, the type of ${p.column} of ${p.table} at the write`
+                      : p.detail === "unparsed"
+                        ? `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which the plan cannot name as a schema and a type, so it cannot check that the type exists on the target`
+                        : `Data step ${p.step} in the promotion ${p.file} writes ${p.column} of ${p.table} in type ${p.type}, which ${p.detail === "changed" ? `step ${p.by} of the plan creates, changes or drops` : p.detail === "unproven" ? `step ${p.by} of the plan uses in a statement whose object the plan cannot determine, so the plan cannot prove it unchanged` : "does not exist on the target before the plan"}, while the data steps run before the engine steps`
+                  : p.reason === "dataStepKey"
+                    ? `Data step ${p.step} in the promotion ${p.file} addresses rows of ${p.table} by ${p.key}, which ${p.detail === "notPrimaryKey" ? "is not the single-column primary key of the table" : p.detail === "retired" ? "is retired" : p.detail === "fillTarget" ? "is itself a fill target" : "changes its type"}`
+                    : p.reason === "dataStepReferenced"
+                      ? `Data step ${p.step} in the promotion ${p.file} changes ${p.column} of ${p.table}, which a foreign key references with ON UPDATE CASCADE, SET NULL or SET DEFAULT, so rows of other tables would change outside the preservation proof`
+                      : `Table ${p.table} of the promotion ${p.file} has no primary key, so the plan cannot prove that rows keep their values`,
     uk: (p) =>
       p.write === "backfill"
         ? p.reason === "dataStepTable"
@@ -5806,27 +5808,29 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
             ? `Таблиця ${p.table} кроку заповнення ${p.step} має правило перезапису UPDATE, яке виконало б інші оператори поряд із заповненням чи замість нього, тож кількість заповнених рядків нічого б не доводила`
             : `Таблиця ${p.table} кроку заповнення ${p.step} має нащадків за успадкуванням чи партиціонована, тож заповнення запустило б тригери, яких план не показує`
           : `Крок заповнення ${p.step} заповнює ${p.column} таблиці ${p.table}, на яку посилається зовнішній ключ з ON UPDATE CASCADE, SET NULL чи SET DEFAULT, тож рядки інших таблиць могли б змінитися поза планом`
-        : p.reason === "labelTranslation"
-          ? `Запис промоції ${p.file} перекладає мітки виду, а план їх ще не підтримує`
-          : p.reason === "sequenceSchema"
-            ? `Колонка ${p.column} таблиці ${p.table} промоції ${p.file} залежить від послідовності ${p.sequence} поза схемою таблиці, тож план перестворив би послідовність і скинув би її лічильник`
-            : p.reason === "dataStepTable"
-              ? p.detail === "rule"
-                ? `Таблиця ${p.table} кроку даних ${p.step} промоції ${p.file} має правило перезапису UPDATE, яке виконало б інші оператори поряд з оновленням кроків даних чи замість нього, тож запис не довів би записані рядки`
-                : `Таблиця ${p.table} кроку даних ${p.step} промоції ${p.file} має нащадків за успадкуванням чи партиціонована, тож один запис і його замір збереження охопили б різні рядки`
-              : p.reason === "dataStepType"
-                ? p.detail === "oldType"
-                  ? `Крок даних ${p.step} промоції ${p.file} заповнює ${p.column} таблиці ${p.table}, тип якої теж змінюється, а старий тип ${p.type} — не рядковий тип без межі, тож значення, записане до зміни, могло б мовчки округлитися`
-                  : p.detail === "cast"
-                    ? `Значення кроку даних ${p.step} промоції ${p.file} не приводиться до ${p.type} — типу ${p.column} таблиці ${p.table} на момент запису`
-                    : p.detail === "unparsed"
-                      ? `Крок даних ${p.step} промоції ${p.file} пише ${p.column} таблиці ${p.table} у типі ${p.type}, якого план не називає схемою й типом, тож не перевірить, що тип є на цілі`
-                      : `Крок даних ${p.step} промоції ${p.file} пише ${p.column} таблиці ${p.table} у типі ${p.type}, який ${p.detail === "changed" ? `крок плану ${p.by} створює, змінює чи знищує` : p.detail === "unproven" ? `крок плану ${p.by} вживає в операторі, предмета якого план не визначає, тож план не доведе, що тип не зміниться` : "відсутній на цілі до плану"}, а кроки даних ідуть до кроків двигуна`
-                : p.reason === "dataStepKey"
-                  ? `Крок даних ${p.step} промоції ${p.file} адресує рядки ${p.table} за ${p.key}, який ${p.detail === "notPrimaryKey" ? "не є одноколонковим первинним ключем таблиці" : p.detail === "retired" ? "виводиться з ужитку" : p.detail === "fillTarget" ? "сам є ціллю fill" : "змінює тип"}`
-                  : p.reason === "dataStepReferenced"
-                    ? `Крок даних ${p.step} промоції ${p.file} змінює ${p.column} таблиці ${p.table}, на яку посилається зовнішній ключ з ON UPDATE CASCADE, SET NULL чи SET DEFAULT, тож рядки інших таблиць змінилися б поза доказом збереження`
-                    : `Таблиця ${p.table} промоції ${p.file} не має первинного ключа, тож план не доведе, що рядки зберегли значення`,
+        : p.reason === "rightsCatalog"
+          ? `Промоція ${p.file} робить ${p.objectId} довідником членства чи призначень ролей, наявних рядків якого правило запису службових користувачів ніколи не судило`
+          : p.reason === "labelTranslation"
+            ? `Запис промоції ${p.file} перекладає мітки виду, а план їх ще не підтримує`
+            : p.reason === "sequenceSchema"
+              ? `Колонка ${p.column} таблиці ${p.table} промоції ${p.file} залежить від послідовності ${p.sequence} поза схемою таблиці, тож план перестворив би послідовність і скинув би її лічильник`
+              : p.reason === "dataStepTable"
+                ? p.detail === "rule"
+                  ? `Таблиця ${p.table} кроку даних ${p.step} промоції ${p.file} має правило перезапису UPDATE, яке виконало б інші оператори поряд з оновленням кроків даних чи замість нього, тож запис не довів би записані рядки`
+                  : `Таблиця ${p.table} кроку даних ${p.step} промоції ${p.file} має нащадків за успадкуванням чи партиціонована, тож один запис і його замір збереження охопили б різні рядки`
+                : p.reason === "dataStepType"
+                  ? p.detail === "oldType"
+                    ? `Крок даних ${p.step} промоції ${p.file} заповнює ${p.column} таблиці ${p.table}, тип якої теж змінюється, а старий тип ${p.type} — не рядковий тип без межі, тож значення, записане до зміни, могло б мовчки округлитися`
+                    : p.detail === "cast"
+                      ? `Значення кроку даних ${p.step} промоції ${p.file} не приводиться до ${p.type} — типу ${p.column} таблиці ${p.table} на момент запису`
+                      : p.detail === "unparsed"
+                        ? `Крок даних ${p.step} промоції ${p.file} пише ${p.column} таблиці ${p.table} у типі ${p.type}, якого план не називає схемою й типом, тож не перевірить, що тип є на цілі`
+                        : `Крок даних ${p.step} промоції ${p.file} пише ${p.column} таблиці ${p.table} у типі ${p.type}, який ${p.detail === "changed" ? `крок плану ${p.by} створює, змінює чи знищує` : p.detail === "unproven" ? `крок плану ${p.by} вживає в операторі, предмета якого план не визначає, тож план не доведе, що тип не зміниться` : "відсутній на цілі до плану"}, а кроки даних ідуть до кроків двигуна`
+                  : p.reason === "dataStepKey"
+                    ? `Крок даних ${p.step} промоції ${p.file} адресує рядки ${p.table} за ${p.key}, який ${p.detail === "notPrimaryKey" ? "не є одноколонковим первинним ключем таблиці" : p.detail === "retired" ? "виводиться з ужитку" : p.detail === "fillTarget" ? "сам є ціллю fill" : "змінює тип"}`
+                    : p.reason === "dataStepReferenced"
+                      ? `Крок даних ${p.step} промоції ${p.file} змінює ${p.column} таблиці ${p.table}, на яку посилається зовнішній ключ з ON UPDATE CASCADE, SET NULL чи SET DEFAULT, тож рядки інших таблиць змінилися б поза доказом збереження`
+                      : `Таблиця ${p.table} промоції ${p.file} не має первинного ключа, тож план не доведе, що рядки зберегли значення`,
     hint: {
       en: (p) =>
         p.write === "backfill"
@@ -5835,23 +5839,25 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
               ? "No plan was written. Drop the UPDATE rule of the table, or fill the NULL values before applying."
               : "No plan was written. Fill the NULL values of the column before applying."
             : "No plan was written. Drop the cascading update of the referencing foreign key, or fill the NULL values before applying."
-          : p.reason === "sequenceSchema"
-            ? "No plan was written. Move the sequence into the schema of the table or remove the dependency before promoting."
-            : p.reason === "dataStepTable"
-              ? p.detail === "rule"
-                ? "No plan was written. Drop the UPDATE rule of the table before promoting, or promote this table without data steps."
-                : "No plan was written. Promote this table without data steps."
-              : p.reason === "dataStepType"
-                ? p.detail === "cast"
-                  ? "No plan was written. Cast the fill expression explicitly to the type of the column."
-                  : p.detail === "unparsed"
-                    ? "No plan was written. Give the column a type the plan can name: a type name, optionally qualified with its schema, with modifiers or array bounds if needed; or promote without a data step on this column."
-                    : "No plan was written. Apply the change of the type first (a plan of its own), then promote."
-                : p.reason === "dataStepKey"
-                  ? "No plan was written. A data step addresses rows by the single-column primary key of the table, which keeps its name meaning and type through the promotion."
-                  : p.reason === "dataStepReferenced"
-                    ? "No plan was written. Drop the cascading update of the referencing foreign key, or promote without a step on this column."
-                    : "No plan was written. Promote without this part, or wait for the platform version that supports it; a table needs a primary key before it is promoted.",
+          : p.reason === "rightsCatalog"
+            ? "No plan was written. Promotion into a membership or role-assignments catalog is not supported yet (#752): promote the table into a catalog without membership or a rights role."
+            : p.reason === "sequenceSchema"
+              ? "No plan was written. Move the sequence into the schema of the table or remove the dependency before promoting."
+              : p.reason === "dataStepTable"
+                ? p.detail === "rule"
+                  ? "No plan was written. Drop the UPDATE rule of the table before promoting, or promote this table without data steps."
+                  : "No plan was written. Promote this table without data steps."
+                : p.reason === "dataStepType"
+                  ? p.detail === "cast"
+                    ? "No plan was written. Cast the fill expression explicitly to the type of the column."
+                    : p.detail === "unparsed"
+                      ? "No plan was written. Give the column a type the plan can name: a type name, optionally qualified with its schema, with modifiers or array bounds if needed; or promote without a data step on this column."
+                      : "No plan was written. Apply the change of the type first (a plan of its own), then promote."
+                  : p.reason === "dataStepKey"
+                    ? "No plan was written. A data step addresses rows by the single-column primary key of the table, which keeps its name meaning and type through the promotion."
+                    : p.reason === "dataStepReferenced"
+                      ? "No plan was written. Drop the cascading update of the referencing foreign key, or promote without a step on this column."
+                      : "No plan was written. Promote without this part, or wait for the platform version that supports it; a table needs a primary key before it is promoted.",
       uk: (p) =>
         p.write === "backfill"
           ? p.reason === "dataStepTable"
@@ -5859,23 +5865,25 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
               ? "План не записано. Зніміть правило UPDATE таблиці або заповніть значення NULL до застосування."
               : "План не записано. Заповніть значення NULL колонки до застосування."
             : "План не записано. Зніміть каскадне оновлення зовнішнього ключа, що посилається, або заповніть значення NULL до застосування."
-          : p.reason === "sequenceSchema"
-            ? "План не записано. Перенесіть послідовність у схему таблиці або зніміть залежність перед промоцією."
-            : p.reason === "dataStepTable"
-              ? p.detail === "rule"
-                ? "План не записано. Зніміть правило UPDATE таблиці перед промоцією або промотуйте цю таблицю без кроків даних."
-                : "План не записано. Промотуйте цю таблицю без кроків даних."
-              : p.reason === "dataStepType"
-                ? p.detail === "cast"
-                  ? "План не записано. Приведіть вираз fill явно до типу колонки."
-                  : p.detail === "unparsed"
-                    ? "План не записано. Дайте колонці тип, який план може назвати: ім'я типу, за потреби кваліфіковане схемою, з модифікаторами чи межами масиву, коли треба; або промотуйте без кроку даних на цю колонку."
-                    : "План не записано. Спершу застосуйте зміну типу окремим планом, потім промотуйте."
-                : p.reason === "dataStepKey"
-                  ? "План не записано. Крок даних адресує рядки одноколонковим первинним ключем таблиці, який зберігає зміст і тип через промоцію."
-                  : p.reason === "dataStepReferenced"
-                    ? "План не записано. Зніміть каскадне оновлення зовнішнього ключа, що посилається, або промотуйте без кроку на цю колонку."
-                    : "План не записано. Промотуйте без цієї частини або дочекайтеся версії платформи, що її підтримує; таблиці потрібен первинний ключ до промоції.",
+          : p.reason === "rightsCatalog"
+            ? "План не записано. Промоція в довідник членства чи призначень ролей ще не підтримується (#752): промотуйте таблицю в довідник без членства й ролі прав."
+            : p.reason === "sequenceSchema"
+              ? "План не записано. Перенесіть послідовність у схему таблиці або зніміть залежність перед промоцією."
+              : p.reason === "dataStepTable"
+                ? p.detail === "rule"
+                  ? "План не записано. Зніміть правило UPDATE таблиці перед промоцією або промотуйте цю таблицю без кроків даних."
+                  : "План не записано. Промотуйте цю таблицю без кроків даних."
+                : p.reason === "dataStepType"
+                  ? p.detail === "cast"
+                    ? "План не записано. Приведіть вираз fill явно до типу колонки."
+                    : p.detail === "unparsed"
+                      ? "План не записано. Дайте колонці тип, який план може назвати: ім'я типу, за потреби кваліфіковане схемою, з модифікаторами чи межами масиву, коли треба; або промотуйте без кроку даних на цю колонку."
+                      : "План не записано. Спершу застосуйте зміну типу окремим планом, потім промотуйте."
+                  : p.reason === "dataStepKey"
+                    ? "План не записано. Крок даних адресує рядки одноколонковим первинним ключем таблиці, який зберігає зміст і тип через промоцію."
+                    : p.reason === "dataStepReferenced"
+                      ? "План не записано. Зніміть каскадне оновлення зовнішнього ключа, що посилається, або промотуйте без кроку на цю колонку."
+                      : "План не записано. Промотуйте без цієї частини або дочекайтеся версії платформи, що її підтримує; таблиці потрібен первинний ключ до промоції.",
     },
   },
   "plan.promotion-applied": {

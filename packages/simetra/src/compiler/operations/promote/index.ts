@@ -141,6 +141,16 @@ function unitGates(
   if (def.registerKeys?.(data).movementsPrimaryKey === "recorder") {
     unsupported("its records are written by a recorder")
   }
+  // Рядки прийнятої таблиці стали б членствами чи призначеннями, яких правило
+  // запису службових користувачів ніколи не судило (спека прав §4.7).
+  if (
+    (data as { membership?: unknown }).membership !== undefined ||
+    def.rightsSystem?.(data) === "roleAssignments"
+  ) {
+    unsupported(
+      "its existing rows would become memberships or role assignments that the service-user write rule never judged; promotion into a membership or role-assignments catalog is not supported yet (#752)"
+    )
+  }
   if (
     input.tabularSections.length > 0 &&
     def.tabularSectionColumns === undefined
