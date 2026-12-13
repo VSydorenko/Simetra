@@ -125,7 +125,7 @@ export interface AgentToolError {
   outcome: AgentOutcome
   /** Logical path of the offending input (`catalog.invalid-input`). */
   path?: string
-  /** The runtime's error, intact (`command.*` codes). */
+  /** The runtime's error in its JSON form (`toJson`: bigint as a decimal string; `command.*` codes). */
   error?: CommandError
 }
 
@@ -144,7 +144,7 @@ export function agentError(
   }
 }
 
-/** The error result of a runtime failure; its `CommandError` is carried intact. */
+/** The error result of a runtime failure; its `CommandError` arrives in its JSON form (`toJson`: bigint as a decimal string). */
 export function failureError(failure: CommandFailure): AgentToolError {
   const e = failure.error
   const where = [
