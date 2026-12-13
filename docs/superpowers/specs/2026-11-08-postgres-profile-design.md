@@ -593,15 +593,15 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
 
 ### 5.1 Таблиця
 
-Стан механізму — [Реалтайм](../../architecture/realtime.md) «Таблиця».
+Стан механізму — [Реалтайм](../../architecture/realtime.md) «Outbox і споживач».
 
 ### 5.2 Гранти, RLS, `NOTIFY`
 
-Стан механізму — [Реалтайм](../../architecture/realtime.md) «Гранти, RLS і сповіщення», «Втрата публікації й ріст таблиці».
+Стан механізму — [Реалтайм](../../architecture/realtime.md) «Outbox і споживач».
 
 ### 5.3 З'єднання споживача
 
-Стан механізму — [Реалтайм](../../architecture/realtime.md) «З'єднання споживача».
+Стан механізму — [Реалтайм](../../architecture/realtime.md) «Outbox і споживач».
 
 ## 6. Centrifugo
 
@@ -615,7 +615,7 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
 
 ### 6.3 Підпис і ротація
 
-Стан механізму — [Реалтайм](../../architecture/realtime.md) «Підпис і ротація».
+Стан механізму — [Реалтайм](../../architecture/realtime.md) «Токени».
 
 ## 7. Порт сервера сигналів
 
