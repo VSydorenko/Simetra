@@ -68,7 +68,9 @@ describe.each(regimeArcs())(
         expect(result.record).toBeUndefined()
         expect(errors(result)).toEqual([["promote.unit-unsupported", ""]])
         expect(result.diagnostics[0]!.params).toMatchObject({
-          detail: expect.stringContaining("#752"),
+          detail: expect.stringContaining(
+            "membership or role-assignments catalog"
+          ),
         })
       },
       TIMEOUT
