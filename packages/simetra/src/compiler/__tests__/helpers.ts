@@ -133,6 +133,7 @@ export const STUB_RUNTIME_CATALOG: RuntimeCatalog = {
   format: 1,
   platformVersion: PLATFORM_VERSION,
   snapshotHash: "stub",
+  scopeKinds: false,
   provider: "supabase",
   objects: [],
 }

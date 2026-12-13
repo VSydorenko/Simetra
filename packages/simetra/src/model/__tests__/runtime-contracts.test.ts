@@ -428,6 +428,7 @@ describe("runtimeCatalogSchema", () => {
   const catalog = {
     format: 1,
     platformVersion: "0.0.0-test",
+    scopeKinds: false,
     snapshotHash: "abc",
     provider: "supabase",
     objects: [],

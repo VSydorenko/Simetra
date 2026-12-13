@@ -549,6 +549,12 @@ export const runtimeCatalogSchema = z
     selfSignUp: z.literal(true).optional(),
     /** Є вид скоупу із запрошеннями: T3 дозволяє `acceptInvitation` і `workspaces`. */
     invitations: z.literal(true).optional(),
+    /**
+     * Проєкт має види скоупу (Р-F4-4): вхід агентів вимагає закріплення. Джерело —
+     * види скоупу проєкту тією самою умовою, що й читач закріплення, а не
+     * об'єкти каталогу: вид без скоупленого об'єкта теж вимагає закріплення.
+     */
+    scopeKinds: z.boolean(),
     adoptedFacts: catalogAdoptedFactsSchema.optional(),
     /** Немає в проєкті без ролей; порядок — за `order`, далі за `name`. */
     roles: z.array(catalogRoleSchema).optional(),

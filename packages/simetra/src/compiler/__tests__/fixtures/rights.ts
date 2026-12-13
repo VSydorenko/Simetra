@@ -621,6 +621,37 @@ export function singleTenantRights(
 }
 
 /**
+ * Проєкт з одним видом скоупу на зовнішньому корені й без жодного
+ * скоупленого об'єкта (Р-F4-4): ознак виду в об'єктах каталогу немає, а
+ * читач закріплення є. Прив'язку до контейнера прав і грант контейнерної
+ * ролі прибрано: з видом скоупу вони вимагали б скоупленого носія.
+ */
+export function externalScopeKindOnly(
+  provider: DatabaseProvider = "postgres"
+): Map<string, string> {
+  return singleTenantRights(
+    {
+      [PROJECT_FILE]: {
+        scopeKinds: [
+          {
+            id: TEAM_KIND_ID,
+            name: "team",
+            physicalName: "team_id",
+            root: {
+              external: { schema: "public", table: "teams", column: "id" },
+            },
+            setFunction: { schema: "public", name: "team_ids" },
+          },
+        ],
+      },
+      [TASK_FILE]: { containerBinding: undefined },
+      [ROLE_FILE("ProjectLead")]: { grants: [] },
+    },
+    provider
+  )
+}
+
+/**
  * Вимір `region` зі зв'язком через прийняту `CustomTable` `MemberRegion` замість
  * регістра: платформа не ставить на неї тригерів, тож значення виміру свіжіють
  * лише за інтервалом.
