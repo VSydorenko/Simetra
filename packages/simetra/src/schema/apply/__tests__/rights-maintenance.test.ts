@@ -4,7 +4,7 @@ import {
   compile,
   isServiceUserSql,
   loadSqlParser,
-  nonServiceFullAccessHolderRows,
+  holderRows,
   withoutLocations,
   type CompiledModel,
   type SqlParser,
@@ -962,7 +962,9 @@ describe("runRightsMaintenance: a service user (І15)", () => {
       const catalog = model.contracts.rightsCatalogs.find(
         (c) => c.level.level === level
       )!
-      const holders = nonServiceFullAccessHolderRows(
+      const holders = holderRows(
+        "nonService",
+        { fullAccess: true },
         catalog,
         model.contracts,
         model.physical,

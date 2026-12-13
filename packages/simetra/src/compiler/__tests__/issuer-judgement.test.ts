@@ -8,9 +8,9 @@ import {
   assignmentGrantSet,
   catalogStorageKind,
   escalationSql,
-  fullAccessHolderRows,
   userCoverageRows,
 } from "../rights/guard-units"
+import { holderRows } from "../rights/holders"
 import {
   INVITATIONS,
   ORG_KIND_ID,
@@ -89,7 +89,7 @@ describe("issuer judgement on invitation acceptance", () => {
         catalog.level.level === "scope"
           ? `'${catalog.level.scopeKindId}'::uuid`
           : "NULL::uuid"
-      return `UNION ALL SELECT '${catalog.level.level}'::text, ${levelId}, h.scope, NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::uuid, true FROM (${fullAccessHolderRows(catalog, domain.contracts, domain.physical, style())}) h WHERE h.actor = v_issuer`
+      return `UNION ALL SELECT '${catalog.level.level}'::text, ${levelId}, h.scope, NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::uuid, true FROM (${holderRows("all", { fullAccess: true }, catalog, domain.contracts, domain.physical, style())}) h WHERE h.actor = v_issuer`
     })
     expect(holders).toHaveLength(2)
     expect(

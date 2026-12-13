@@ -26,7 +26,8 @@ import {
   liveInputs,
   type MineInputs,
 } from "./functions"
-import { fullAccessHolderRows, type GuardContracts } from "./guard-units"
+import type { GuardContracts } from "./guard-units"
+import { holderRows } from "./holders"
 
 /** Чому таблицю, яку читають факти, знімок не стереже тригером. */
 export type SnapshotExemptReason =
@@ -315,7 +316,9 @@ function heads(
         wrap(
           `rights_snapshot_holders_${index}`,
           "TABLE (scope uuid, actor uuid)",
-          fullAccessHolderRows(
+          holderRows(
+            "all",
+            { fullAccess: true },
             catalog,
             input.contracts,
             input.physical,

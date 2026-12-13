@@ -6039,6 +6039,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Перевірте id цих рядків і приберіть або оновіть їх командами адміністрування прав.",
     },
   },
+  "plan.rights-catalog-entry": {
+    en: (p) =>
+      `${p.kind} ${p.name} (${p.objectId}) becomes a membership or role-assignments catalog, but it already exists on the target: its existing rows were never judged by the service-user write rule`,
+    uk: (p) =>
+      `${p.kind} ${p.name} (${p.objectId}) стає довідником членства чи призначень ролей, але вже є на цілі: його наявних рядків правило запису службових користувачів ніколи не судило`,
+    hint: {
+      en: "No plan was written. Turning an existing object into a membership or role-assignments catalog is not supported yet; declare a new catalog instead.",
+      uk: "План не записано. Перетворення наявного об'єкта на довідник членства чи призначень ролей ще не підтримується; оголосіть новий довідник.",
+    },
+  },
   "plan.not-null-violation": {
     en: (p) =>
       p.detail === "promotion"

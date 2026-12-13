@@ -828,7 +828,7 @@ describe("catalog command core on rights system catalogs and Users", () => {
           expect(after.tables.map((t) => t.diff)).toEqual([0, 0, 0, 0])
           for (const n of Object.values(after.inputs))
             expect(n).toBeGreaterThan(0)
-          // Носії `fullAccess` актора — `fullAccessHolderRows`: `OrgAdmin` в A
+          // Носії `fullAccess` актора — `holderRows` з політикою `all`: `OrgAdmin` в A
           expect(after.holders).toEqual([
             { level: "scope", level_id: ORG_KIND_ID, scope: key("A") },
           ])

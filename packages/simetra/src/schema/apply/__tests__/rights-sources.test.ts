@@ -14,6 +14,7 @@ import {
   objectRefs,
   RIGHTS_SOURCE_LIMIT,
   readRightsSourceFacts,
+  rightsCatalogEntries,
   rightsSourceDiagnostics,
   rightsSourceInput,
   unknownKeysQuery,
@@ -27,11 +28,14 @@ import {
   GLOBAL_ADMIN_ID,
   type Layer,
   MEMBER_FILE,
+  catalog,
+  refAttribute,
   ORG_ADMIN_ID,
   ORG_ASSIGNMENTS_FILE,
   ORG_KIND_ID,
   ORGANIZATION_FILE,
   polymorphicGrants,
+  regimeArcs,
   USERS_FILE,
   rightsFiles,
   SUPPORT_ID,
@@ -900,5 +904,53 @@ describe("rights source input of a snake_case project", () => {
     expect(inputOf(snake, snake).catalogs).toEqual(
       inputOf(camel, camel).catalogs
     )
+  })
+})
+
+describe("rightsCatalogEntries: controls of the rule", () => {
+  const model = async (files: ReadonlyMap<string, string>) => {
+    const result = await compile(files)
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    return result.model!
+  }
+  const snapshot = (m: CompiledModel) =>
+    JSON.parse(JSON.stringify(canonicalSnapshot(m))) as unknown
+
+  it("passes a membership catalog that is a new object", async () => {
+    // Вид `org` проміжної моделі дуги членства — без членства; новий
+    // довідник членства з новим id рядків до правила запису не має
+    const files = regimeArcs()[0]!.intermediate()
+    const applied = await model(files)
+    files.set(
+      "catalogs/NewMember/NewMember.meta.json",
+      JSON.stringify(
+        catalog(uuid(6990), "NewMember", "new_member", {
+          membership: { user: "user" },
+          attributes: [
+            refAttribute(6991, "user", "user_id", {
+              kind: "Catalog",
+              name: "Users",
+            }),
+          ],
+        })
+      )
+    )
+    const desired = await model(files)
+    expect(desired.contracts.membership.map((m) => m.objectId)).toEqual([
+      uuid(6990),
+    ])
+    expect(rightsCatalogEntries(desired, snapshot(applied))).toEqual([])
+  })
+
+  it("leaves catalogs that already were membership and role assignments", async () => {
+    const m = await model(withRoles())
+    expect(m.contracts.membership.length).toBeGreaterThan(0)
+    expect(m.contracts.rightsCatalogs.length).toBeGreaterThan(0)
+    expect(rightsCatalogEntries(m, snapshot(m))).toEqual([])
+  })
+
+  it("has nothing to refuse on the first apply", async () => {
+    const m = await model(withRoles())
+    expect(rightsCatalogEntries(m, undefined)).toEqual([])
   })
 })

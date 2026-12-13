@@ -50,6 +50,15 @@ interface Analysis {
    * її тілі некваліфіковане ім'я розв'язується вже не за шляхом `CREATE`.
    */
   pathWrite: boolean
+  /** Дерева прочитаних операторів: тексту тіла чи самої одиниці без тіла. */
+  statements: unknown[]
+  /**
+   * Розбір прочитав усе, що виконується: тіло іншої мови, нерозбірний текст,
+   * нелітеральний `EXECUTE` чи нерозбірна межа присвоєння — `false`. Обхід
+   * таку одиницю пропускає мовчки (недосудність судить ранній блок), а
+   * споживач, якому потрібна повнота, судить її сам (fail-closed).
+   */
+  complete: boolean
 }
 
 interface FunctionTree {
@@ -135,9 +144,39 @@ export function relationReads(
   parse: SqlParser,
   plpgsql: PlpgsqlParser
 ): ReferencedName[] {
+  return unitReads(unit, units, parse, plpgsql).relations
+}
+
+/** Читання одиниці з одного розбору (`unitReads`). */
+export interface UnitReads {
+  /** Відношення — як `relationReads`. */
+  relations: ReferencedName[]
+  /**
+   * Виклики функцій, процедур і агрегатів (простір `proc`; запис `x.f` сюди
+   * не входить). Некваліфіковане ім'я з ефективним порожнім шляхом одиниці — лише
+   * вбудоване, тож його немає, як і в обході `reachableUnits`.
+   */
+  calls: ReferencedName[]
+  /** Дерева прочитаних операторів — для суду форми запиту, а не лише імен. */
+  statements: unknown[]
+  /** Чи розбір прочитав усе, що виконується (`Analysis.complete`). */
+  complete: boolean
+}
+
+/**
+ * Відношення й виклики одиниці з того самого розбору, що обхід, і стан його
+ * повноти: споживач, що класифікує одиниці за їхніми читаннями, не мусить
+ * мати другого прочитання тіла.
+ */
+export function unitReads(
+  unit: VerbatimUnit,
+  units: readonly VerbatimUnit[],
+  parse: SqlParser,
+  plpgsql: PlpgsqlParser
+): UnitReads {
   const analysis = analyze(unit, parse, plpgsql)
   const empty = emptyPathOf(unit, analysis, units)
-  return analysis.refs.flatMap((ref): ReferencedName[] => {
+  const relations = analysis.refs.flatMap((ref): ReferencedName[] => {
     if (ref.space !== "rel") return []
     if (ref.schema === undefined)
       return empty && !ref.bound
@@ -145,6 +184,21 @@ export function relationReads(
         : [{ name: ref.name }]
     return [{ schema: ref.schema, name: ref.name }]
   })
+  const calls = analysis.refs.flatMap((ref): ReferencedName[] => {
+    if (ref.space !== "proc") return []
+    if (ref.schema === undefined && empty && !ref.bound) return []
+    return [
+      ref.schema === undefined
+        ? { name: ref.name }
+        : { schema: ref.schema, name: ref.name },
+    ]
+  })
+  return {
+    relations,
+    calls,
+    statements: analysis.statements,
+    complete: analysis.complete,
+  }
 }
 
 function analyze(
@@ -156,6 +210,8 @@ function analyze(
   return {
     refs: treeReferences(unit.tree, parse, true),
     pathWrite: writesSearchPath(unit.tree),
+    statements: [unit.tree],
+    complete: true,
   }
 }
 
@@ -166,7 +222,8 @@ function analyzeBody(
 ): Analysis {
   const fn = (unit.tree as { CreateFunctionStmt?: FunctionTree })
     .CreateFunctionStmt
-  if (fn === undefined) return { refs: [], pathWrite: false }
+  if (fn === undefined)
+    return { refs: [], pathWrite: false, statements: [], complete: false }
   const options = fn.options ?? []
   // Усе, крім рядкового тіла, зв'язано під час створення: значення
   // аргументів за замовчуванням і тіло `BEGIN ATOMIC` (`sql_body`).
@@ -181,41 +238,57 @@ function analyzeBody(
     true
   )
   let pathWrite = false
+  let complete = true
+  const statements: unknown[] = []
+  const done = () => ({ refs, pathWrite, statements, complete })
   // Текст тіла, що виконується з `search_path` функції; нерозбірний текст
   // уже відмовляє ранній блок (спека прав §6.1).
   const read = (text: string) => {
     const parsed = parse(text)
-    if (!parsed.ok) return
+    if (!parsed.ok) {
+      complete = false
+      return
+    }
     for (const s of parsed.statements) {
       refs.push(...treeReferences(s.stmt, parse, false))
       pathWrite ||= writesSearchPath(s.stmt)
+      statements.push(s.stmt)
     }
   }
   const language = routineLanguage(unit.tree as Node)
   if (language === "sql") {
-    if (fn.sql_body !== undefined) return { refs, pathWrite }
+    if (fn.sql_body !== undefined) {
+      statements.push(fn.sql_body)
+      return done()
+    }
     const body = (
       options.find((o) => o.DefElem?.defname === "as")?.DefElem?.arg as
         { List?: { items?: { String?: { sval?: string } }[] } } | undefined
     )?.List?.items?.[0]?.String?.sval
     if (body !== undefined) read(body)
-    return { refs, pathWrite }
+    else complete = false
+    return done()
   }
-  if (language !== "plpgsql") return { refs, pathWrite }
+  complete = false
+  if (language !== "plpgsql") return done()
   const body = plpgsql(unit.sql)
-  if (!body.ok || body.fn === undefined) return { refs, pathWrite }
+  if (!body.ok || body.fn === undefined) return done()
+  complete = true
   for (const statement of body.fn.statements) {
     for (const e of statement.expressions) {
       if (e.role === "dynamic") {
         // Літеральний текст — звичайний SQL, лише записаний рядком.
         const text = literalDynamicText(e.query, parse)
         if (text !== undefined) read(text)
+        else complete = false
         continue
       }
-      for (const text of expressionTexts(e) ?? []) read(text)
+      const texts = expressionTexts(e)
+      if (texts === undefined) complete = false
+      for (const text of texts ?? []) read(text)
     }
   }
-  return { refs, pathWrite }
+  return done()
 }
 
 /**
