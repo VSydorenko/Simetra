@@ -320,3 +320,11 @@ export const RIGHTS_READERS: readonly ReaderRow[] = [
     verdicts: { serviceLevel: { class: "readJudged" } },
   },
 ]
+
+/**
+ * Рядки ярусу `tier`: страж T1 судить одиниці компілятора, страж T2 —
+ * запити застосування, і кожен бачить застарілим лише рядок свого ярусу.
+ */
+export function readerRows(tier: "T1" | "T2"): readonly ReaderRow[] {
+  return RIGHTS_READERS.filter((row) => (row.tier ?? "T1") === tier)
+}

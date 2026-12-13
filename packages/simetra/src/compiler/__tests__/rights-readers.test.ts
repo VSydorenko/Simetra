@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import type { CompiledModel } from "simetra/compiler"
-import { RIGHTS_READERS } from "../rights/reader-table"
+import { readerRows } from "../rights/reader-table"
 import type {
   Judgement,
   ObservedRelation,
@@ -12,79 +12,7 @@ import { classificationProblems, observeReaders } from "../rights/readers"
 import { loadSqlParser, type SqlParser } from "../sql/parse"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
 import { generatedUnit, type SqlUnit } from "../sql/units"
-import {
-  DIMENSION_SQL,
-  INVITATIONS,
-  ORG_ASSIGNMENTS_FILE,
-  ORG_ROLES_FILE,
-  PROJECT_FILE,
-  ROLE_FILE,
-  actorSnapshotDomain,
-  adminRoles,
-  adoptedSnapshotDomain,
-  adoptedSourcesDomain,
-  cappedRoles,
-  commandCoreLayer,
-  compileRights,
-  dimensionFunction,
-  policyDomain,
-  secondScopeKind,
-  signalTopicDomain,
-  without,
-  writeRoles,
-  type Layer,
-} from "./fixtures/rights"
-
-const PRINCIPALS: Layer = {
-  [PROJECT_FILE]: {
-    database: { provider: "postgres" },
-    principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
-  },
-}
-
-const FIXTURES: [string, () => Map<string, string>][] = [
-  [
-    "policy",
-    () =>
-      policyDomain(
-        adminRoles(),
-        commandCoreLayer(),
-        writeRoles(),
-        cappedRoles(),
-        secondScopeKind(),
-        INVITATIONS,
-        PRINCIPALS
-      ),
-  ],
-  ["adopted", () => adoptedSourcesDomain(PRINCIPALS)],
-  // Функції прав без довідників прав: знімка немає, тож політика кличе
-  // дослівну функцію множини напряму (`scopeSetCall`).
-  [
-    "directBoundary",
-    () =>
-      adoptedSourcesDomain(
-        without(
-          ORG_ROLES_FILE,
-          ORG_ASSIGNMENTS_FILE,
-          ROLE_FILE("OrgAdmin"),
-          ROLE_FILE("OrgMember"),
-          ROLE_FILE("TaskEditors"),
-          ROLE_FILE("TaskReaders")
-        )
-      ),
-  ],
-  ["actorSnapshot", () => actorSnapshotDomain(adminRoles())],
-  ["adoptedSnapshot", () => adoptedSnapshotDomain()],
-  ["signal", () => signalTopicDomain()],
-  [
-    "dimension",
-    () => {
-      const files = policyDomain(dimensionFunction())
-      files.set("sql/public/region.sql", DIMENSION_SQL)
-      return files
-    },
-  ],
-]
+import { RIGHTS_READER_FIXTURES, compileRights } from "./fixtures/rights"
 
 let parse: SqlParser
 let plpgsql: PlpgsqlParser
@@ -93,7 +21,7 @@ const byModel = new Map<string, ReaderObservation[]>()
 const observations: ReaderObservation[] = []
 beforeAll(async () => {
   ;[parse, plpgsql] = await Promise.all([loadSqlParser(), loadPlpgsqlParser()])
-  for (const [name, build] of FIXTURES) {
+  for (const [name, build] of RIGHTS_READER_FIXTURES) {
     const result = await compileRights(build())
     expect(result.model, name).toBeDefined()
     models.set(name, result.model!)
@@ -141,7 +69,7 @@ const reader = (
 
 describe("rights readers", () => {
   it("classifies every reader of the fixture union", () => {
-    expect(classificationProblems(observations, RIGHTS_READERS)).toEqual([])
+    expect(classificationProblems(observations, readerRows("T1"))).toEqual([])
   })
 
   // Об'єднання вмикає кожен умовний генератор, що читає членство,
@@ -238,7 +166,7 @@ describe("rights readers", () => {
       plpgsql
     )
     expect(
-      classificationProblems(seen, RIGHTS_READERS).filter((p) =>
+      classificationProblems(seen, readerRows("T1")).filter((p) =>
         p.includes("rights_dynamic")
       )
     ).toEqual([
@@ -801,7 +729,7 @@ describe("rights readers: kinds and reader-level shapes", () => {
       parse,
       plpgsql
     )
-    return classificationProblems(seen, RIGHTS_READERS).filter((p) =>
+    return classificationProblems(seen, readerRows("T1")).filter((p) =>
       p.includes("org_role_assignments_simetra_rights_signal")
     )
   }
@@ -915,6 +843,19 @@ describe("classificationProblems", () => {
         },
       ],
       [`${R}: rowUnderCheck is not a reader-level reason`],
+    ],
+    [
+      "a reason with a closed reader list on another reader",
+      [reader(R, [relation("public.a")])],
+      [
+        {
+          reader: R,
+          verdicts: {
+            serviceLevel: { class: "exempt", reason: "applyTimeFacts" },
+          },
+        },
+      ],
+      [`${R}: applyTimeFacts is not allowed for this reader`],
     ],
   ])("is red on %s", (_, seen, rows, problems) => {
     expect(classificationProblems(seen, rows)).toEqual(problems)

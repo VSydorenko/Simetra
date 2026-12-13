@@ -3765,3 +3765,58 @@ function signalTopicLayer(): Layer {
     ),
   }
 }
+
+const PRINCIPALS: Layer = {
+  [PROJECT_FILE]: {
+    database: { provider: "postgres" },
+    principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
+  },
+}
+
+/**
+ * Об'єднання фікстур стражів читачів прав (T1 і T2): кожен умовний
+ * генератор, що читає членство, призначення чи межу.
+ */
+export const RIGHTS_READER_FIXTURES: [string, () => Map<string, string>][] = [
+  [
+    "policy",
+    () =>
+      policyDomain(
+        adminRoles(),
+        commandCoreLayer(),
+        writeRoles(),
+        cappedRoles(),
+        secondScopeKind(),
+        INVITATIONS,
+        PRINCIPALS
+      ),
+  ],
+  ["adopted", () => adoptedSourcesDomain(PRINCIPALS)],
+  // Функції прав без довідників прав: знімка немає, тож політика кличе
+  // дослівну функцію множини напряму (`scopeSetCall`).
+  [
+    "directBoundary",
+    () =>
+      adoptedSourcesDomain(
+        without(
+          ORG_ROLES_FILE,
+          ORG_ASSIGNMENTS_FILE,
+          ROLE_FILE("OrgAdmin"),
+          ROLE_FILE("OrgMember"),
+          ROLE_FILE("TaskEditors"),
+          ROLE_FILE("TaskReaders")
+        )
+      ),
+  ],
+  ["actorSnapshot", () => actorSnapshotDomain(adminRoles())],
+  ["adoptedSnapshot", () => adoptedSnapshotDomain()],
+  ["signal", () => signalTopicDomain()],
+  [
+    "dimension",
+    () => {
+      const files = policyDomain(dimensionFunction())
+      files.set("sql/public/region.sql", DIMENSION_SQL)
+      return files
+    },
+  ],
+]

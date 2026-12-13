@@ -14,6 +14,36 @@ import type { SqlUnit } from "../sql/units"
 export type ReaderKey = "serviceLevel"
 
 /**
+ * Запити T2, яким дозволено `applyTimeFacts` (ключ — точка входу + фаза чи
+ * дія + мітка будівника): сироти каталогу призначень рівня скоупу,
+ * невідомі ключі джерела, наявний учасник обслуговування, заміри й дані
+ * промоції над таблицею без суду при записі.
+ */
+/** Будівники промоції, що читають дані таблиці (`schema/apply/promotion`). */
+export const PROMOTION_BUILDERS = [
+  "preservation.before",
+  "preservation.after",
+  "castProbe",
+  "dataGuard",
+  "dataCompute",
+] as const
+
+const APPLY_TIME_FACT_READERS = [
+  "rightsSources:catalog.scope:id",
+  "rightsSources:sources:unknown_key",
+  "maintenance:tenantFullAccess:member",
+  "maintenance:member:member",
+  ...[
+    "membershipSource",
+    "scopeAssignments",
+    "scopedSource",
+    "globalSource",
+  ].flatMap((kind) =>
+    PROMOTION_BUILDERS.map((builder) => `promotion:${builder}:<${kind}>`)
+  ),
+]
+
+/**
  * Причини `exempt` на ключ — закритий перелік, кожна з § спеки, що її
  * обґрунтовує. Причина без § — розвилка, а не рядок переліку. `reader` —
  * виняток усього читача; `relation` — лише відношення, чию роль у запиті
@@ -56,6 +86,22 @@ export const EXEMPT_REASONS = {
         "scopedSource",
       ],
     },
+    // Застосування читає рядки для діагностики плану, заміру збереження
+    // промоції чи перевірки наявності учасника — прав із них не виводить.
+    // Лише закритий перелік запитів T2: читач носіїв чи межі цієї причини
+    // не має ніколи.
+    applyTimeFacts: {
+      level: "reader",
+      spec: "rights §7; p4 §6.12; promotion §7.2",
+      kinds: [
+        "membershipCatalog",
+        "membershipSource",
+        "scopeAssignments",
+        "scopedSource",
+        "globalSource",
+      ],
+      readers: APPLY_TIME_FACT_READERS,
+    },
     // Перевірка цілі посилання: ціль існує й видима під командою.
     referenceUnderRls: {
       level: "relation",
@@ -76,7 +122,13 @@ export const EXEMPT_REASONS = {
   ReaderKey,
   Record<
     string,
-    | { level: "reader"; spec: string; kinds: readonly RelationKind[] }
+    | {
+        level: "reader"
+        spec: string
+        kinds: readonly RelationKind[]
+        /** Закритий перелік читачів причини; немає — будь-який читач. */
+        readers?: readonly string[]
+      }
     | { level: "relation"; spec: string; shapes: readonly RowShape[] }
   >
 >
@@ -107,8 +159,17 @@ export type Verdict<K extends ReaderKey> =
   | { class: "exempt"; reason: ReasonOf<K, "reader"> }
 
 export interface ReaderRow {
-  /** Стабільний ключ читача (`readerKey`), а не фізичне ім'я фікстури. */
+  /**
+   * Стабільний ключ читача: одиниці T1 — `readerKey`, а не фізичне ім'я
+   * фікстури; запиту T2 — точка входу + фаза чи дія + мітка будівника.
+   */
   reader: string
+  /**
+   * Ярус читача: немає — одиниця компілятора (T1); `T2` — запит
+   * застосування. Кожен страж судить рядки свого ярусу: рядок іншого він
+   * назвав би застарілим.
+   */
+  tier?: "T2"
   verdicts: { [K in ReaderKey]?: Verdict<K> }
 }
 

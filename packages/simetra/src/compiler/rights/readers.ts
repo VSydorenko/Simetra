@@ -12,6 +12,7 @@ import {
   type ModelReads,
   type ReaderKey,
   type ReaderObservation,
+  type KeyContext,
   type ReaderRow,
   type RelationKind,
   type RowShape,
@@ -32,6 +33,86 @@ export function observeReaders(
   parse: SqlParser,
   plpgsql: PlpgsqlParser
 ): ReaderObservation[] {
+  const reads = modelReads(model, parse, plpgsql)
+  const contexts = keyContexts(model, reads)
+  return model.sqlUnits.flatMap((unit): ReaderObservation[] => {
+    const observed = observeUnit(
+      unit,
+      reads.read(unit),
+      readerKey(unit, model),
+      contexts
+    )
+    return observed === undefined ? [] : [observed]
+  })
+}
+
+/**
+ * Суд запитів застосування (T2) тим самим розбором і тими самими
+ * перевірками ключів, що й одиниць моделі: кожен виданий оператор
+ * судиться як запит, що виконується як є (тіла й `search_path` функції в
+ * нього немає), під ключем читача `reader`. Нерозбірний текст чи кілька
+ * операторів — неповний розбір у кожному ключі (fail-closed).
+ */
+export function statementObserver(
+  model: CompiledModel,
+  parse: SqlParser,
+  plpgsql: PlpgsqlParser
+): (reader: string, sql: string) => ReaderObservation | undefined {
+  const reads = modelReads(model, parse, plpgsql)
+  const contexts = keyContexts(model, reads)
+  return (reader, sql) => {
+    const identity = `statement:${reader}`
+    const parsed = parse(sql)
+    if (!parsed.ok || parsed.statements.length !== 1) {
+      const keys: ReaderObservation["keys"] = {}
+      for (const [key] of contexts) keys[key] = { relations: [] }
+      return { reader, identity, complete: false, keys }
+    }
+    const unit: VerbatimUnit = {
+      class: "view",
+      identity,
+      schema: "",
+      name: reader,
+      file: "",
+      line: 0,
+      sql,
+      tree: parsed.statements[0]!.stmt,
+    }
+    const read = unitReads(unit, reads.verbatim, parse, plpgsql)
+    return observeUnit({ ...unit, module: "" }, read, reader, contexts)
+  }
+}
+
+type KeyContexts = readonly (readonly [ReaderKey, KeyContext])[]
+
+function keyContexts(model: CompiledModel, reads: ModelReads): KeyContexts {
+  return (Object.keys(KEY_CHECKS) as ReaderKey[]).flatMap((key) => {
+    const ctx = KEY_CHECKS[key].prepare(model, reads)
+    return ctx === undefined ? [] : [[key, ctx] as const]
+  })
+}
+
+function observeUnit(
+  unit: SqlUnit,
+  parsed: UnitParse,
+  reader: string,
+  contexts: KeyContexts
+): ReaderObservation | undefined {
+  const keys: ReaderObservation["keys"] = {}
+  for (const [key, ctx] of contexts) {
+    const observed = ctx.observe(unit, parsed, reader)
+    if (observed !== undefined) keys[key] = observed
+  }
+  if (Object.keys(keys).length === 0) return undefined
+  return { reader, identity: unit.identity, complete: parsed.complete, keys }
+}
+
+/** Розбір одиниць моделі з кешем — спільний для одиниць і запитів T2. */
+function modelReads(
+  model: CompiledModel,
+  parse: SqlParser,
+  plpgsql: PlpgsqlParser
+): ModelReads & { verbatim: readonly VerbatimUnit[] } {
   const verbatim = model.sqlUnits.map((u): VerbatimUnit => ({
     ...u,
     file: u.file ?? "",
@@ -40,7 +121,8 @@ export function observeReaders(
   const byIdentity = new Map(verbatim.map((u) => [u.identity, u]))
   const cache = new Map<string, UnitParse>()
   const names = new Map<string, BodyNames>()
-  const reads: ModelReads = {
+  return {
+    verbatim,
     units: model.sqlUnits,
     read: (unit) => {
       let found = cache.get(unit.identity)
@@ -64,28 +146,6 @@ export function observeReaders(
       return found
     },
   }
-  const contexts = (Object.keys(KEY_CHECKS) as ReaderKey[]).flatMap((key) => {
-    const ctx = KEY_CHECKS[key].prepare(model, reads)
-    return ctx === undefined ? [] : [[key, ctx] as const]
-  })
-  return model.sqlUnits.flatMap((unit): ReaderObservation[] => {
-    const parsed = reads.read(unit)
-    const keys: ReaderObservation["keys"] = {}
-    const reader = readerKey(unit, model)
-    for (const [key, ctx] of contexts) {
-      const observed = ctx.observe(unit, parsed, reader)
-      if (observed !== undefined) keys[key] = observed
-    }
-    if (Object.keys(keys).length === 0) return []
-    return [
-      {
-        reader,
-        identity: unit.identity,
-        complete: parsed.complete,
-        keys,
-      },
-    ]
-  })
 }
 
 /**
@@ -151,6 +211,7 @@ function judgeVerdict(
       level: string
       shapes?: readonly RowShape[]
       kinds?: readonly RelationKind[]
+      readers?: readonly string[]
     }
   > = EXEMPT_REASONS[key]
   if (verdict.class === "exempt") {
@@ -158,6 +219,11 @@ function judgeVerdict(
     if (reason?.level !== "reader")
       return [
         `${reader}: ${String(verdict.reason)} is not a reader-level reason`,
+      ]
+    // Причина з закритим переліком читачів — лише для них.
+    if (reason.readers !== undefined && !reason.readers.includes(reader))
+      return [
+        `${reader}: ${String(verdict.reason)} is not allowed for this reader`,
       ]
     // Виняток читача — лише для повного розбору й відношень форми причини.
     return seen.flatMap((o) => [
