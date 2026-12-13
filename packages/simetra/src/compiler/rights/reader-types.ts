@@ -13,12 +13,6 @@ import type { SqlUnit } from "../sql/units"
 /** Ключ перевірки читачів — закритий союз; новий ключ несе свій домен, перевірку й причини. */
 export type ReaderKey = "serviceLevel"
 
-/**
- * Запити T2, яким дозволено `applyTimeFacts` (ключ — точка входу + фаза чи
- * дія + мітка будівника): сироти каталогу призначень рівня скоупу,
- * невідомі ключі джерела, наявний учасник обслуговування, заміри й дані
- * промоції над таблицею без суду при записі.
- */
 /** Будівники промоції, що читають дані таблиці (`schema/apply/promotion`). */
 export const PROMOTION_BUILDERS = [
   "preservation.before",
@@ -28,9 +22,17 @@ export const PROMOTION_BUILDERS = [
   "dataCompute",
 ] as const
 
+/**
+ * Запити T2, яким дозволено `applyTimeFacts` (ключ — точка входу + фаза чи
+ * дія + мітка будівника, `#n` — n-й оператор з міткою в прогоні): сироти каталогу призначень рівня скоупу,
+ * невідомі ключі джерела, наявний учасник обслуговування, заміри й дані
+ * промоції над таблицею без суду при записі.
+ */
 const APPLY_TIME_FACT_READERS = [
   "rightsSources:catalog.scope:id",
   "rightsSources:sources:unknown_key",
+  // Той самий будівник для другого джерела призначень фікстури.
+  "rightsSources:sources:unknown_key#2",
   "maintenance:tenantFullAccess:member",
   "maintenance:member:member",
   ...[

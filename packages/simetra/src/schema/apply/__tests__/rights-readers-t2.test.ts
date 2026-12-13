@@ -12,7 +12,10 @@ import {
   statementObserver,
 } from "../../../compiler/rights/readers"
 import { loadSqlParser, type SqlParser } from "../../../compiler/sql/parse"
-import { loadPlpgsqlParser } from "../../../compiler/sql/plpgsql"
+import {
+  loadPlpgsqlParser,
+  type PlpgsqlParser,
+} from "../../../compiler/sql/plpgsql"
 import {
   RIGHTS_READER_FIXTURES,
   compileRights,
@@ -43,11 +46,13 @@ import {
  * судиться тим самим розбором і тими самими перевірками ключів, що одиниці
  * T1 (`statementObserver`), — за вмістом виданого SQL, а не за іменами
  * викликів. Ключ читача — точка входу + фаза чи дія + мітка будівника
- * (перший псевдонім виводу); межа: нова гілка, якої жоден сценарій не
+ * (перша колонка виводу), з порядковим номером лише всередині прогону
+ * фази (`observeRun`); межа: нова гілка, якої жоден сценарій не
  * проходить, стражу не видна.
  */
 
 let parse: SqlParser
+let plpgsql: PlpgsqlParser
 const observations: ReaderObservation[] = []
 
 /** Записувальний фейк `tx`: кожен виданий оператор іде в `sent`. */
@@ -150,7 +155,7 @@ async function rightsSourcesScenario(
   for (const [phase, phaseInput] of phases) {
     const { tx, sent } = recordingTx(sourceAnswers)
     await readRightsSourceFacts(tx, phaseInput)
-    for (const sql of sent) observe(`rightsSources:${phase}:${label(sql)}`, sql)
+    observeRun(`rightsSources:${phase}`, sent, observe)
   }
 }
 
@@ -204,8 +209,7 @@ async function maintenanceScenario(
     transaction: async (_db, _end, fn) => fn(tx),
   }
   await runRightsMaintenance(dbs, { url: "postgres://t2/db" }, model, request)
-  for (const sql of sent)
-    observe(`maintenance:${request.action}:${label(sql)}`, sql)
+  observeRun(`maintenance:${request.action}`, sent, observe)
 }
 
 /** Таблиці прав моделі — кожна таблиця контрактів членства, призначень і джерел. */
@@ -269,14 +273,32 @@ function promotionScenario(
   }
 }
 
-type Observe = (reader: string, sql: string) => void
+/** Суд оператора під ключем `reader`; `true` — оператор у домені ключа. */
+type Observe = (reader: string, sql: string) => boolean
+
+/**
+ * Оператори одного прогону фази чи дії: n-й оператор домену з тією самою
+ * міткою (n ≥ 2) отримує суфікс `#n`, тож новий запит з міткою з таблиці
+ * не успадковує вердикту наявного.
+ */
+function observeRun(
+  prefix: string,
+  sent: readonly string[],
+  observe: Observe
+): void {
+  const count = new Map<string, number>()
+  for (const sql of sent) {
+    const base = `${prefix}:${label(sql)}`
+    const n = (count.get(base) ?? 0) + 1
+    if (observe(n === 1 ? base : `${base}#${n}`, sql)) count.set(base, n)
+  }
+}
+
+/** Модель фікстури `policy` — для випадку порядкового номера. */
+let policy: CompiledModel
 
 beforeAll(async () => {
-  const [sql, plpgsql] = await Promise.all([
-    loadSqlParser(),
-    loadPlpgsqlParser(),
-  ])
-  parse = sql
+  ;[parse, plpgsql] = await Promise.all([loadSqlParser(), loadPlpgsqlParser()])
   for (const [name, build] of RIGHTS_READER_FIXTURES) {
     const result = await compileRights(build())
     expect(result.model, name).toBeDefined()
@@ -289,7 +311,9 @@ beforeAll(async () => {
     const observe: Observe = (reader, sql) => {
       const seen = judge(reader, sql)
       if (seen !== undefined) observations.push(seen)
+      return seen !== undefined
     }
+    if (name === "policy") policy = model
     await rightsSourcesScenario(model, observe)
     for (const request of MAINTENANCE)
       for (const member of [null, MEMBER])
@@ -314,5 +338,45 @@ describe("rights readers of the apply tier", () => {
     "promotion:",
   ])("observes readers of %s", (prefix) => {
     expect(observations.some((o) => o.reader.startsWith(prefix))).toBe(true)
+  })
+
+  // Новий запит фази з міткою наявного читача — окремий читач без рядка.
+  it("keys a second query with a listed label by its ordinal in the phase", async () => {
+    const model = policy
+    const input = rightsSourceInput(
+      model.contracts,
+      model.physical,
+      model.project.naming.attributeCase,
+      objectRefs(model.objects),
+      canonicalSnapshot(model)
+    )
+    const catalog = input.catalogs.find((c) => c.level.level === "scope")!
+    const { tx, sent } = recordingTx(sourceAnswers)
+    await readRightsSourceFacts(tx, {
+      ...input,
+      assignments: [],
+      catalogs: [catalog],
+    })
+    const table = `${quoteIdent(catalog.assignments.schema)}.${quoteIdent(catalog.assignments.name)}`
+    const seen: ReaderObservation[] = []
+    const judge = (reader: string, sql: string) => {
+      const found = statementObserver(model, parse, plpgsql)(reader, sql)
+      if (found !== undefined) seen.push(found)
+      return found !== undefined
+    }
+    observeRun(
+      "rightsSources:catalog.scope",
+      [...sent, `SELECT a.id, a.scope FROM ${table} a`],
+      judge
+    )
+    expect(
+      classificationProblems(seen, readerRows("T2")).filter((p) =>
+        p.startsWith("unclassified")
+      )
+    ).toEqual([
+      expect.stringContaining(
+        "unclassified reader rightsSources:catalog.scope:id#2 (serviceLevel)"
+      ),
+    ])
   })
 })

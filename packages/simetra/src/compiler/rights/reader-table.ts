@@ -342,6 +342,7 @@ export const RIGHTS_READERS: readonly ReaderRow[] = [
     "applyTimeFacts",
     "rightsSources:catalog.scope:id",
     "rightsSources:sources:unknown_key",
+    "rightsSources:sources:unknown_key#2",
     "maintenance:tenantFullAccess:member",
     "maintenance:member:member",
     ...promotion(
