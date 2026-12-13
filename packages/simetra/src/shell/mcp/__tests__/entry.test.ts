@@ -476,6 +476,9 @@ describe("the call event", () => {
     }
     await h.entry.fetch(call(era, "read", input))
     await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    // Друга подія входу для імені з каталогу прийшла б уже після першої
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(h.events).toHaveLength(1)
     const [event] = h.events
     expect(Object.keys(event!).sort()).toEqual([
       "actor",
