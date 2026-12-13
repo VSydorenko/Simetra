@@ -56,6 +56,8 @@ const BOUNDARY_SNAPSHOT = "rights_tx_scope_sets"
 export const BOUNDARY_PLUMBING: ReadonlySet<string> = new Set([
   "rights:function:rights_scope_set_live(uuid)",
   "rights:function:rights_scope_set(uuid)",
+  // Та сама обгортка без знімка актора дає генератор членства (Р-F1-3).
+  "membership:function:rights_scope_set(uuid)",
   // Заповнення знімка `scopeSets`: функція знімка кожної таблиці фактів.
   ...[
     "globalAssignments",

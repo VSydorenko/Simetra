@@ -17,6 +17,7 @@ import {
   type RightsContract,
 } from "../contracts"
 import { CURRENT_USER } from "../membership-functions"
+import { CURRENT_PIN } from "../platform/names"
 import { dollarTag } from "../movement-functions"
 import { sqlLiteral } from "../stages/model"
 import { SNAPSHOT_TABLES, inputColumns } from "./actor-snapshot"
@@ -281,9 +282,12 @@ export function invitationAcceptFunction(
     ]
   })
   const lines = [
-    // (1) Актор: користувач без claim `act`.
+    // (1) Актор: користувач без claim `act` і без закріплення (Р-F1-6):
+    // прийняття пише скоуп у знімок напряму, повз закріплені тіла множин, а
+    // скоуп запрошення закріпленням не звужений. Хибне значення claim —
+    // помилка читача.
     `v_actor := ${CURRENT_USER};`,
-    `IF v_actor IS NULL OR ${ACT_CLAIM_SQL} THEN`,
+    `IF v_actor IS NULL OR ${ACT_CLAIM_SQL} OR ${CURRENT_PIN} IS NOT NULL THEN`,
     ...failed("actor", null).map((l) => `  ${l}`),
     "END IF;",
     // Знімок чи кеш прав початку вже є — дописані входи змішалися б із

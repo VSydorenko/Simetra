@@ -7,6 +7,7 @@ import {
 } from "simetra/model"
 import { qualified, type QualifiedName, type RoleContract } from "../contracts"
 import { CURRENT_USER } from "../membership-functions"
+import { CURRENT_PIN } from "../platform/names"
 import { dollarTag } from "../movement-functions"
 import { sqlLiteral } from "../stages/model"
 import { SNAPSHOT_TABLES } from "./actor-snapshot"
@@ -121,6 +122,10 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
   const header = (fact: string) =>
     `NOT EXISTS (SELECT 1 FROM ${qualified(T.header)} h WHERE h.xid = txid_current() AND h.fact = ${sqlLiteral(fact)} AND h.actor = ${CURRENT_USER})`
   const lines = [
+    // Закріплений актор кореня не створює (Р-F1-6): новий корінь ніколи не
+    // дорівнює закріпленню, а вставка нижче пише скоуп у знімок напряму, повз
+    // закріплені тіла множин. Хибне значення claim — помилка читача.
+    ...ifRefuse(`${CURRENT_PIN} IS NOT NULL`),
     // (1) Контекст створення саме цього кореня. Безвиняткове читання: без
     // контексту відмова — та сама `rights-context`, а не `command.context`.
     `SELECT c.action, c.object, c.root INTO v_action, v_object, v_root FROM ${qualified(COMMAND_FUNCTIONS.current)}() c;`,

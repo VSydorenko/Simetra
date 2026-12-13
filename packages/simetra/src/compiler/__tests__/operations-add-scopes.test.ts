@@ -105,6 +105,20 @@ describe("addElement: scopes", () => {
     const result = await addElement(files, addOrg(ALL), options())
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect(result.ok).toBe(true)
+    // Дослівна політика прийнятої таблиці кличе функцію множини напряму: це
+    // борг (Р-F1-10), попередження на самій одиниці, а не відмова мутації.
+    expect(
+      result.diagnostics
+        .filter((d) => d.code === "sql.debt-scope-set-call")
+        .map((d) => [d.severity, d.file, d.params?.unit, d.params?.call])
+    ).toEqual([
+      [
+        "warning",
+        ORDERS_SQL,
+        "policy:public.orders.orders_tenant",
+        "public.org_ids",
+      ],
+    ])
     expect(result.changes.map((c) => c.path).sort()).toEqual(
       [PROJECT_FILE, ORGANIZATION, ORDERS, LOGS].sort()
     )

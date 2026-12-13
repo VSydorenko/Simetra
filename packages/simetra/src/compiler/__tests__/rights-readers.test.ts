@@ -130,7 +130,11 @@ describe("rights readers", () => {
         "directBoundary",
         "access:policy:public.<table>.<table>_scope_read"
       )
-    ).toEqual(["public.org_ids=serviceScope"])
+    ).toEqual(["simetra.rights_scope_set=serviceScope"])
+    // Без знімка обгортку межі дає генератор членства — та сама ланка ланцюга.
+    expect(
+      judged("directBoundary", "membership:function:rights_scope_set(uuid)")
+    ).toEqual(["public.org_ids=boundaryPlumbing"])
     expect(
       judged("signal", "rights:function:rights_scope_set_live(uuid)")
     ).toEqual(["public.org_ids=boundaryPlumbing"])

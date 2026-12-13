@@ -19,6 +19,7 @@ import { PUBLIC, grantFacts, type GrantFact } from "./grant-facts"
 import {
   attributeNames,
   judgeQueryFunction,
+  scopeSetDiagnostics,
   sessionReads,
   singleArgument,
   type HeadScope,
@@ -1285,8 +1286,10 @@ export function checkPolicyFunctionHeads(
     ),
     ...functions.flatMap(({ unit }) => {
       const head = `${unit.schema}.${unit.name}`
-      return judgeQueryFunction(unit, scope, [head], true).findings.map(
-        (finding) =>
+      const judgement = judgeQueryFunction(unit, scope, [head], true)
+      return [
+        ...scopeSetDiagnostics(judgement, unit.file, unit.line),
+        ...judgement.findings.map((finding) =>
           diagnostic("sql.head-not-allowed", unit.file, "", {
             head,
             chain: finding.chain.join(" → "),
@@ -1294,7 +1297,8 @@ export function checkPolicyFunctionHeads(
             ...(finding.detail === undefined ? {} : { detail: finding.detail }),
             line: unit.line,
           })
-      )
+        ),
+      ]
     }),
   ]
 }

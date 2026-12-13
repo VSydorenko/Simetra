@@ -213,6 +213,10 @@ export const RIGHTS_READERS: readonly ReaderRow[] = [
     verdicts: { serviceLevel: { class: "readJudged" } },
   },
   {
+    reader: "membership:function:rights_scope_set(uuid)",
+    verdicts: { serviceLevel: { class: "readJudged" } },
+  },
+  {
     reader: "rights:function:rights_scopes_of(uuid)",
     verdicts: { serviceLevel: { class: "readJudged" } },
   },
