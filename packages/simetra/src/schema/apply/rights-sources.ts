@@ -1005,7 +1005,12 @@ export function rightsCatalogEntries(
   applied: unknown
 ): EngineDiagnostic[] {
   if (applied === undefined) return []
-  const old = entrySnapshot.parse(applied)
+  const parsed = entrySnapshot.safeParse(applied)
+  if (!parsed.success)
+    throw new Error(
+      `marker snapshot does not have the canonical form: ${parsed.error.message}`
+    )
+  const old = parsed.data
   const existed = new Set(old.objects.map((o) => o.id))
   const was = {
     membership: new Set(old.contracts.membership.map((m) => m.objectId)),
