@@ -162,7 +162,10 @@ interface CommandErrorFields {
   /** The id of the incompatible entry, where the section has entries; in-process only. */
   id?: string
   role?: string
-  /** `ctx.reject` of a posting event; in-process only, the wire form drops it (until К5b). */
+  /**
+   * `ctx.reject` of a posting event (document spec §5.5); on the wire the
+   * register is its UUID, the resource and the key are physical columns.
+   */
   shortage?: Shortage
 }
 

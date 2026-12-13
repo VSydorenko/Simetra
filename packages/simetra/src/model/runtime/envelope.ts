@@ -105,6 +105,15 @@ export const wireCommandErrorSchema = z
       .strictObject({ catalog: z.string(), applied: z.string().nullable() })
       .optional(),
     role: z.string().optional(),
+    // Місце нестачі `ctx.reject` (Р-К5b-12): регістр — UUID, ресурс і ключі —
+    // фізичні колонки, значення — у формі передачі.
+    shortage: z
+      .strictObject({
+        register: wireObjectSchema,
+        resource: z.string(),
+        key: z.record(z.string(), z.unknown()),
+      })
+      .optional(),
   })
   // Шлях без виду мапер вгадував би за рядком — саме це вид і забороняє.
   .refine((e) => (e.path === undefined) === (e.pathKind === undefined), {

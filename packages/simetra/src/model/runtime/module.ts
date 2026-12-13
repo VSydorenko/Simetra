@@ -44,8 +44,11 @@ export interface HookContext {
   read<Q extends ReadQuery>(query: Q): Promise<ReadResultOf<Q>>
   /**
    * Refuses the command with `command.rejected`, `reason` = `code`. `shortage`
-   * names the register key and resource that fell short (document spec §5.5);
-   * it stays in-process until К5b and never reaches the wire.
+   * names the register key and resource that fell short (document spec §5.5).
+   * T3 checks it against the catalog: a register the document moves with a
+   * `balance` virtual table, a resource of that register, and exactly the
+   * key columns of the table, with values of their types. Any other
+   * `shortage` is a hook anomaly (`command.internal`).
    */
   reject(code: string, options?: RejectOptions): never
   afterCommit(fn: () => unknown): void

@@ -15,6 +15,7 @@ import type {
   WireServerReadQuery,
 } from "./envelope"
 import type { CommandError, ErrorPathKind } from "./errors"
+import type { Shortage } from "./module"
 import type { Operation } from "./operation"
 import { pathFromWire, pathToWire } from "./path"
 import type {
@@ -535,11 +536,9 @@ export function errorToWire(
   index: CatalogIndex,
   error: CommandError
 ): WireCommandError {
-  const { object, path, pathKind, attributes, ...rest } = error
-  // `shortage` до К5b лише в процесі: у формі передачі його немає. Місце
-  // несумісності моделі (`section`, `id`) — теж: відмова старту не має
-  // рантайму й дротом не йде.
-  delete rest.shortage
+  const { object, path, pathKind, attributes, shortage, ...rest } = error
+  // Місце несумісності моделі (`section`, `id`) лишається в процесі: відмова
+  // старту не має рантайму й дротом не йде.
   delete rest.section
   delete rest.id
   // Регістр — не об'єкт каталогу: його шлях відносно джерела, а імена
@@ -558,6 +557,9 @@ export function errorToWire(
     ...(attributes === undefined
       ? {}
       : { attributes: attributes.map((a) => map("attribute", a)) }),
+    ...(shortage === undefined
+      ? {}
+      : { shortage: shortageToWire(index, shortage) }),
   }
 }
 
@@ -566,15 +568,18 @@ export function errorFromWire(
   index: CatalogIndex,
   error: WireCommandError
 ): CommandError {
-  const { object, path, pathKind, attributes, ...rest } = error
+  const { object, path, pathKind, attributes, shortage, ...rest } = error
   const entry =
     object === undefined
       ? undefined
       : (index.byId.get(object) ?? index.registerById.get(object))
   const map = (kind: ErrorPathKind, p: string) =>
     entry === undefined ? p : pathFromWire(index, entry.id, kind, p)
+  const logical =
+    shortage === undefined ? undefined : shortageFromWire(index, shortage)
   const common = {
     ...rest,
+    ...(logical === undefined ? {} : { shortage: logical }),
     ...(entry === undefined
       ? {}
       : { object: { kind: entry.kind, name: entry.name } }),
@@ -587,6 +592,90 @@ export function errorFromWire(
   return path === undefined || pathKind === undefined
     ? common
     : { ...common, path: map(pathKind, path), pathKind }
+}
+
+/**
+ * The key attributes of a register's `balance` virtual table: the columns a
+ * `shortage` key names (document spec §5.5). A pair counts once, by its
+ * logical name. `undefined` when the register has no `balance` table.
+ */
+export function shortageKeyAttributes<
+  A extends CatalogEntryAttribute,
+>(register: {
+  readonly virtualTables: readonly {
+    readonly kind: string
+    readonly columns: readonly A[]
+    readonly key: readonly string[]
+  }[]
+}): readonly A[] | undefined {
+  const table = register.virtualTables.find((t) => t.kind === "balance")
+  return table?.columns.filter(
+    (c) =>
+      table.key.includes(c.column) ||
+      (c.pair !== undefined && table.key.includes(c.pair.typeColumn))
+  )
+}
+
+type WireShortage = NonNullable<WireCommandError["shortage"]>
+
+// Сервер: `ctx.reject` уже звірив `shortage` з каталогом (Р-К5b-12), тож
+// невідомий регістр чи ресурс тут — дефект; виняток обробник віддає як
+// `command.internal`, а не як відмову без місця нестачі.
+function shortageToWire(index: CatalogIndex, shortage: Shortage): WireShortage {
+  const register = index.registerByRef.get(refKey(shortage.register))
+  const key =
+    register === undefined ? undefined : shortageKeyAttributes(register)
+  const resource = register?.fields.find(
+    (f) => f.role === "resource" && f.name === shortage.resource
+  )
+  if (register === undefined || key === undefined || resource === undefined) {
+    throw new WireEncodeError("shortage")
+  }
+  return {
+    register: register.id,
+    resource: resource.column,
+    key: encodeColumns(key, shortage.key),
+  }
+}
+
+// Клієнт: каталог може бути старшим за сервер. Частина, яку індекс не знає
+// чи не декодує, випадає цілком — «все або нічого», як невідомий `object`:
+// половина місця нестачі (регістр без ключа) нічого б не назвала.
+function shortageFromWire(
+  index: CatalogIndex,
+  wire: WireShortage
+): Shortage | undefined {
+  const register = index.registerById.get(wire.register)
+  const key =
+    register === undefined ? undefined : shortageKeyAttributes(register)
+  const resource = register?.fields.find(
+    (f) => f.role === "resource" && f.column === wire.resource
+  )
+  if (register === undefined || key === undefined || resource === undefined) {
+    return undefined
+  }
+  // Нестрогий декодер мовчки пропустив би зайву, відсутню чи невідому
+  // колонку: набір колонок ключа звіряється тут, значення — суворо.
+  const columns = key.flatMap((a) =>
+    a.pair === undefined ? [a.column] : [a.pair.typeColumn, a.column]
+  )
+  const names = Object.keys(wire.key)
+  if (
+    names.length !== columns.length ||
+    !columns.every((c) => Object.hasOwn(wire.key, c))
+  ) {
+    return undefined
+  }
+  try {
+    return {
+      register: { kind: register.kind, name: register.name },
+      resource: resource.name,
+      key: decodeValues(key, wire.key, { strict: true }),
+    }
+  } catch (error) {
+    if (error instanceof WireDecodeError) return undefined
+    throw error
+  }
 }
 
 /** Maps the object of every change to its UUID; the rest is unchanged. */

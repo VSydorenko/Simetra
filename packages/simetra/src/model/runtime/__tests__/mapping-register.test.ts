@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import type { WireServerReadQuery } from "../envelope"
+import {
+  wireCommandErrorSchema,
+  type WireCommandError,
+  type WireServerReadQuery,
+} from "../envelope"
 import type { CommandError } from "../errors"
 import {
   catalogIndex,
@@ -439,5 +443,159 @@ describe("register error: errorToWire / errorFromWire", () => {
       pathKind: "structural",
     })
     expect(errorFromWire(index, wire)).toEqual(logical)
+  })
+})
+
+describe("register shortage: errorToWire / errorFromWire", () => {
+  // Кожна колонка ключа має форму передачі, відмінну від логічної: пара —
+  // дві колонки з міткою, перерахування — мітка, `BigInt` — текст цілого;
+  // ресурс `count` лежить у колонці `cnt`.
+  const place = catalogEntryAttribute({
+    name: "place",
+    column: "place_id",
+    type: "UUID",
+    pair: {
+      typeColumn: "place_type",
+      targets: [{ object: DOC, label: "doc" }],
+    },
+  })
+  const batch = catalogEntryAttribute({
+    name: "batch",
+    column: "batch_no",
+    type: "BigInt",
+  })
+  const grade = catalogEntryAttribute({
+    name: "grade",
+    column: "grade_label",
+    type: "Ref",
+    enumValues: [{ name: "High", label: "high" }],
+  })
+  const dimension = (a: typeof org) => ({ ...a, role: "dimension" as const })
+  const stock = catalogEntryRegister({
+    fields: [
+      dimension(org),
+      dimension(place),
+      dimension(batch),
+      dimension(grade),
+      { ...count, role: "resource" },
+    ],
+    movements: {
+      columns: [org, recorder, place, batch, grade, count],
+      key: ["recorder_type", "recorder_id"],
+    },
+    virtualTables: [
+      {
+        kind: "balance",
+        parameters: ["at", "recorder", "inclusive"],
+        columns: [org, place, batch, grade, count],
+        key: ["org_id", "place_type", "place_id", "batch_no", "grade_label"],
+      },
+    ],
+  })
+  const shortageIndex = catalogIndex([doc], [stock])
+
+  const logical: CommandError = {
+    code: "command.rejected",
+    reason: "not-enough-stock",
+    object: DOC,
+    shortage: {
+      register: STOCK,
+      resource: "count",
+      key: {
+        org: "org-1",
+        place: { type: "Document.Doc", id: ROW_ID },
+        batch: 9007199254740993n,
+        grade: "High",
+      },
+    },
+  }
+  const wire: WireCommandError = {
+    code: "command.rejected",
+    reason: "not-enough-stock",
+    object: RECORDER_ID,
+    shortage: {
+      register: REGISTER_ID,
+      resource: "cnt",
+      key: {
+        org_id: "org-1",
+        place_type: "doc",
+        place_id: ROW_ID,
+        batch_no: "9007199254740993",
+        grade_label: "high",
+      },
+    },
+  }
+
+  it("maps the register to its UUID, the resource and key to physical columns and wire values, and back", () => {
+    const out = errorToWire(shortageIndex, logical)
+    expect(out).toEqual(wire)
+    // Сувора схема відповіді обробника пропускає `shortage` (Р-К5b-12).
+    expect(wireCommandErrorSchema.parse(out)).toEqual(wire)
+    expect(errorFromWire(shortageIndex, out)).toEqual(logical)
+  })
+
+  it("round-trips a null dimension of the key", () => {
+    const withNull = (error: CommandError | WireCommandError, column: string) =>
+      ({
+        ...error,
+        shortage: {
+          ...error.shortage!,
+          key: { ...error.shortage!.key, [column]: null },
+        },
+      }) as never
+    const out = errorToWire(shortageIndex, withNull(logical, "grade"))
+    expect(out).toEqual(withNull(wire, "grade_label"))
+    expect(errorFromWire(shortageIndex, out)).toEqual(
+      withNull(logical, "grade")
+    )
+  })
+
+  // Каталог клієнта може бути старшим за сервер (умова m4-sk): частина, яку
+  // індекс не знає чи не декодує, випадає цілком, а помилка лишається
+  // `command.rejected` зі своєю причиною — як невідомий об'єкт.
+  const { shortage: wireShortage } = wire as Required<WireCommandError>
+  it.each<[string, object]>([
+    ["an unknown register", { register: UNKNOWN_ID }],
+    ["a column that is no resource", { resource: "batch_no" }],
+    ["an unknown resource column", { resource: "qty" }],
+    [
+      "a key without one of its columns",
+      { key: { ...wireShortage.key, batch_no: undefined } },
+    ],
+    [
+      "a key with a column beyond the key",
+      { key: { ...wireShortage.key, cnt: "1" } },
+    ],
+    [
+      "a key value of the wrong form",
+      { key: { ...wireShortage.key, batch_no: "1.5" } },
+    ],
+    [
+      "an unknown enumeration label",
+      { key: { ...wireShortage.key, grade_label: "low" } },
+    ],
+  ])("leaves out the shortage with %s", (_, change) => {
+    const shortage = JSON.parse(JSON.stringify({ ...wireShortage, ...change }))
+    expect(errorFromWire(shortageIndex, { ...wire, shortage })).toEqual({
+      code: "command.rejected",
+      reason: "not-enough-stock",
+      object: DOC,
+    })
+  })
+
+  it("leaves out the shortage when the index was built without registers", () => {
+    expect(errorFromWire(catalogIndex([doc]), wire)).toEqual({
+      code: "command.rejected",
+      reason: "not-enough-stock",
+      object: DOC,
+    })
+  })
+
+  // Сервер: `ctx.reject` уже звірив `shortage` з каталогом, тож невідомий
+  // регістр тут — дефект, і обробник віддає `command.internal`.
+  it("throws for a shortage of a register the server index does not know", () => {
+    expect(() => errorToWire(catalogIndex([doc]), logical)).toThrow(
+      WireEncodeError
+    )
   })
 })
