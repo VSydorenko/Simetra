@@ -148,7 +148,7 @@ function unitGates(
     def.rightsSystem?.(data) === "roleAssignments"
   ) {
     unsupported(
-      "its existing rows would become memberships or role assignments that the service-user write rule never judged; promotion into a membership or role-assignments catalog is not supported yet (#752)"
+      "its existing rows would become memberships or role assignments that the service-user write rule never judged; promotion into a membership or role-assignments catalog is not supported yet"
     )
   }
   if (

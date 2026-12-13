@@ -6045,8 +6045,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `${p.kind} ${p.name} (${p.objectId}) стає довідником членства чи призначень ролей, але вже є на цілі: його наявних рядків правило запису службових користувачів ніколи не судило`,
     hint: {
-      en: "No plan was written. An existing object cannot become a membership or role-assignments catalog yet (#752): keep the table a CustomTable until #752.",
-      uk: "План не записано. Наявний об'єкт ще не може стати довідником членства чи призначень ролей (#752): лишіть таблицю CustomTable до #752.",
+      en: "No plan was written. Turning an existing object into a membership or role-assignments catalog is not supported yet; declare a new catalog instead.",
+      uk: "План не записано. Перетворення наявного об'єкта на довідник членства чи призначень ролей ще не підтримується; оголосіть новий довідник.",
     },
   },
   "plan.not-null-violation": {
