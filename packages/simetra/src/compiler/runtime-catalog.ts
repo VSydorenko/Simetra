@@ -385,6 +385,7 @@ function registersOf(
           : [{ ...must(described[i], `${object.name} field`), role }]
       }),
       movements: {
+        table: { schema: table.schema, name: table.name },
         columns: described,
         key: [...must(table.primaryKey, `${table.name} primary key`).columns],
       },

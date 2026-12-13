@@ -108,7 +108,11 @@ const virtual = (name: string) => ({
       role: "resource" as const,
     },
   ],
-  movements: { columns: virtualColumns, key: ["org_id"] },
+  movements: {
+    table: { schema: "public", name: name.toLowerCase() },
+    columns: virtualColumns,
+    key: ["org_id"],
+  },
   readHash: "0".repeat(64),
   virtualTables: [
     {

@@ -317,9 +317,13 @@ receipt − expense`. `turnovers` — нетто `[p_from, p_to]` тим сам�
 ```text
 registers: [{ id, kind, name, kindLabel, registerType, scopeKind?,
   fields: [<реквізит каталогу з роллю dimension | resource | attribute>],
-  movements: { columns, key: [recorder_type, recorder_id, line_number] },
+  movements: { table, columns, key: [recorder_type, recorder_id, line_number] },
   virtualTables: [{ kind, function, parameters, columns, key: [<носій>?, <виміри>…] }] }]
 ```
+
+`movements.table` (таблиця рухів, з якої T3 читає джерело `movements`) і
+`virtualTables[].function` — лише в серверному каталозі: клієнтський каталог
+їх не несе, і в `readHash` вони не входять.
 
 Запис ділиться між блоками. **Частина К3** — поля, які споживає читання для
 контролю ([Документ](2026-12-05-p4-c-document-design.md) §5.5): `id`, `kind`,

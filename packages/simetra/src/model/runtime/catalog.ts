@@ -284,7 +284,8 @@ export const catalogEntryRegisterSchema = z.strictObject({
 
 /**
  * Запис регістра серверного каталогу: спільна частина плюс те, що потрібно
- * лише T3, — функція віртуальної таблиці й описи колонок з типами бази.
+ * лише T3, — таблиця рухів, функція віртуальної таблиці й описи колонок з
+ * типами бази.
  * Частина К3 (спека документа §5.5) — читання залишку для контролю: `balance`
  * з колонками результату тими самими описами, що й реквізити об'єктів
  * (логічне ім'я, колонка, тип моделі, перерахування, ціль посилання), тож
@@ -295,6 +296,9 @@ export const runtimeRegisterSchema = catalogEntryRegisterSchema.extend({
     runtimeAttributeSchema.extend({ role: registerFieldRoleSchema })
   ),
   movements: z.strictObject({
+    // Таблиця рухів — лише серверу, як `function` віртуальної таблиці: джерело
+    // `movements` читання T3 будує `FROM` неї; у `readHash` не входить.
+    table: qualifiedNameSchema,
     columns: z.array(runtimeAttributeSchema),
     key: z.array(z.string()),
   }),

@@ -94,6 +94,11 @@ describe("розділ registers", () => {
     ])
     // Рухи: колонки таблиці (реєстратор — пара з міткою виду документа) і
     // ключ рядка — реєстратор і номер рядка.
+    // Таблиця рухів — серверне поле: з неї T3 читає джерело `movements`.
+    expect(hours.movements.table).toEqual({
+      schema: "public",
+      name: "task_hours",
+    })
     expect(hours.movements.key).toEqual([
       "recorder_type",
       "recorder_id",
@@ -291,6 +296,7 @@ describe("розділ registers", () => {
     expect(client.registers![0]!.virtualTables[0]).not.toHaveProperty(
       "function"
     )
+    expect(client.registers![0]!.movements).not.toHaveProperty("table")
     expect(client.registers![0]!.readHash).toBe(catalog.registers![0]!.readHash)
     expect(
       client.objects.find((o) => o.name === "TaskReport")
@@ -343,6 +349,18 @@ describe("readHash запису регістра", () => {
     expect(renamed.name).toBe("x_TaskHours")
     expect(registerReadHashOf(renamed)).toBe(hours.readHash)
     expect(registerReadHashOf(hours)).toBe(hours.readHash)
+  })
+
+  it("не залежить від таблиці рухів: серверне поле поза формою читання", () => {
+    const hours = catalog.registers!.find((r) => r.id === HOURS)!
+    const moved: RuntimeRegister = {
+      ...hours,
+      movements: {
+        ...hours.movements,
+        table: { schema: "other", name: "other_movements" },
+      },
+    }
+    expect(registerReadHashOf(moved)).toBe(hours.readHash)
   })
 
   it("змінюється від зміни типу ресурсу: Numeric(10,2) → Numeric(12,3)", async () => {

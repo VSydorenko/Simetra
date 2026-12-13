@@ -318,6 +318,7 @@ export const runtimeRegister = (
     fields: shared.fields.map((f) => ({ ...runtimeColumn(f), role: f.role })),
     movements: {
       ...shared.movements,
+      table: { schema: "public", name: "stock" },
       columns: shared.movements.columns.map(runtimeColumn),
     },
     virtualTables: shared.virtualTables.map((t) => ({
