@@ -13,7 +13,7 @@ type Handler = (request: Request) => Promise<Response>
 
 async function loadEntry(): Promise<Handler> {
   const [
-    { createMcpEntry, hasScopeKinds },
+    { createMcpEntry },
     { createAgentToolCatalog },
     { getRuntime },
     { getAuthPool },
@@ -48,8 +48,9 @@ async function loadEntry(): Promise<Handler> {
     verifyAgentToken: createVerifyAgentToken({
       provider: agentOauthProvider(),
       pool: getAuthPool(),
-      // Правило Р-F4-4 адаптера: застосунок з видами скоупу вимагає закріплення
-      requiresTenant: hasScopeKinds(runtime.catalog),
+      // Той самий прапорець каталогу, що й в адаптера (Р-F4-4): застосунок з
+      // видами скоупу вимагає закріплення
+      requiresTenant: runtime.catalog.scopeKinds === true,
     }),
     onAgentCall: createAgentCallLog(),
     appOrigin: origin,

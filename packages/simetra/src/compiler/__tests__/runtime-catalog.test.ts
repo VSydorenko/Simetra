@@ -50,6 +50,7 @@ import {
   gaugeRichTextLayer,
   gaugeMaxBytesLayer,
   gaugeRowRule,
+  externalScopeKindOnly,
   EVERYONE_ID,
   ORG_ADMIN_ID,
   PROJECT_LEAD_ID,
@@ -61,6 +62,7 @@ import {
   rolesAndSets,
   rootCreationDomain,
   runtimeValuesLayer,
+  singleTenantRights,
   statusEnumeration,
   ticketNoticeHandler,
   withSql,
@@ -696,6 +698,33 @@ describe("signalObject", () => {
     ["the tenant and the Users boundaries", true, ["tenant", "users"], false],
   ])("%s", (_, keyIsSingleUuid, boundaries, expected) => {
     expect(signalObject(keyIsSingleUuid, boundaries)).toBe(expected)
+  })
+})
+
+// Р-F4-4: прапорець видів скоупу — від видів проєкту тією самою умовою, що й
+// читач закріплення, а не від об'єктів каталогу.
+describe("buildRuntimeCatalog: scopeKinds", () => {
+  const marked = (c: RuntimeCatalog) =>
+    c.objects.some(
+      (o) => o.scopeKindId !== undefined || o.rights?.root !== undefined
+    )
+
+  it("is set in a project with scope kinds and absent without", async () => {
+    expect(catalog.scopeKinds).toBe(true)
+    const single = await compileRights(singleTenantRights())
+    expect(single.diagnostics).toEqual([])
+    expect(buildRuntimeCatalog(single.model!).scopeKinds).toBeUndefined()
+  })
+
+  it("is set for an external-root scope kind with no scoped object", async () => {
+    const { model: kinds, diagnostics } = await compileRights(
+      externalScopeKindOnly()
+    )
+    expect(diagnostics).toEqual([])
+    const built = buildRuntimeCatalog(kinds!)
+    // Передумова: ознак виду в об'єктах немає, тож прапорець — лише з проєкту
+    expect(marked(built)).toBe(false)
+    expect(built.scopeKinds).toBe(true)
   })
 })
 

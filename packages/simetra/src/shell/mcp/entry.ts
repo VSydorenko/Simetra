@@ -90,7 +90,9 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
   // підставлений заголовок вів би клієнта на чужий документ.
   const prmUrl = `${resourceUrl.origin}${prmPath}`
   const appOrigin = new URL(options.appOrigin).origin
-  const requiresPin = hasScopeKinds(options.runtimeCatalog)
+  // Р-F4-4: прапорець компілятор виводить тією самою умовою, що й читач
+  // закріплення; правила над об'єктами каталогу тут немає.
+  const requiresPin = options.runtimeCatalog.scopeKinds === true
   const hashKey = crypto.subtle.importKey(
     "raw",
     options.inputHashKey as Uint8Array<ArrayBuffer>,
@@ -187,21 +189,6 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
       return handler.fetch(request, { authInfo })
     },
   }
-}
-
-// Правило закрите (Р-F4-4): будь-який скоуплений об'єкт або корінь виду
-// скоупу означає, що застосунок має види скоупу й токен без закріплення
-// не проходить. Одне правило для адаптера й порту токена host-а.
-/**
- * Whether the application declares scope kinds: any scoped object or any
- * scope kind root in the compiled catalog. Such an application requires a
- * token pinned to a tenant; the MCP entry applies it, and a host's
- * `VerifyAgentToken` port uses the same rule.
- */
-export function hasScopeKinds(catalog: RuntimeCatalog): boolean {
-  return catalog.objects.some(
-    (o) => o.scopeKindId !== undefined || o.rights?.root !== undefined
-  )
 }
 
 function buildServer(

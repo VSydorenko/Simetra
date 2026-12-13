@@ -18,11 +18,12 @@ import {
   commandCoreLayer,
   compileRights,
   policyDomain,
+  externalScopeKindOnly,
   PROJECT_FILE,
   singleTenantRights,
   writeRoles,
 } from "../../../compiler/__tests__/fixtures/rights"
-import { createMcpEntry, hasScopeKinds, type McpEntryOptions } from ".."
+import { createMcpEntry, type McpEntryOptions } from ".."
 
 const APP = "https://app.example"
 const RESOURCE = `${APP}/mcp`
@@ -37,6 +38,9 @@ const ERAS: Era[] = ["legacy", "modern"]
 
 let unscoped: RuntimeCatalog
 let scoped: RuntimeCatalog
+// Вид скоупу із зовнішнім коренем і жодного скоупленого об'єкта: каталог не
+// має ознаки виду в об'єктах, а читач закріплення в базі є.
+let kindOnly: RuntimeCatalog
 beforeAll(async () => {
   const single = await compileRights(singleTenantRights({}, "postgres"))
   expect(single.diagnostics).toEqual([])
@@ -52,6 +56,9 @@ beforeAll(async () => {
   const multi = await compileRights(files)
   expect(multi.diagnostics).toEqual([])
   scoped = buildRuntimeCatalog(multi.model!)
+  const external = await compileRights(externalScopeKindOnly())
+  expect(external.diagnostics).toEqual([])
+  kindOnly = buildRuntimeCatalog(external.model!)
 }, 60_000)
 
 const good = (over: Partial<AgentTokenInfo> = {}): AgentTokenInfo => ({
@@ -220,6 +227,10 @@ describe("default deny: 401 without a catalog call", () => {
     [
       "no pin while the application has scope kinds",
       () => ({ token: good(), runtimeCatalog: scoped }),
+    ],
+    [
+      "no pin while the application has an external-root scope kind and no scoped object",
+      () => ({ token: good(), runtimeCatalog: kindOnly }),
     ],
   ]
 
@@ -576,30 +587,17 @@ describe("creation", () => {
     ).toThrow(/"supabase" database profile/)
   })
 
-  it("the pin rule reads the compiled catalog's scope kinds", () => {
-    expect(scoped.objects.some((o) => o.scopeKindId !== undefined)).toBe(true)
-    expect(
-      unscoped.objects.some(
+  // Р-F4-4: прапорець — від видів скоупу проєкту, не від об'єктів каталогу.
+  it("the pin rule reads the catalog flag of the project's scope kinds", () => {
+    const marked = (catalog: RuntimeCatalog) =>
+      catalog.objects.some(
         (o) => o.scopeKindId !== undefined || o.rights?.root !== undefined
       )
-    ).toBe(false)
-  })
-
-  it("hasScopeKinds: a scoped object or a scope kind root, nothing else", () => {
-    expect(hasScopeKinds(scoped)).toBe(true)
-    expect(hasScopeKinds(unscoped)).toBe(false)
-    const [first, ...rest] = unscoped.objects
-    const withRoot = (o: typeof first) => ({
-      ...unscoped,
-      objects: [o, ...rest],
-    })
-    expect(
-      hasScopeKinds(
-        withRoot({ ...first!, rights: { ...first!.rights!, root: {} } })
-      )
-    ).toBe(true)
-    expect(hasScopeKinds(withRoot({ ...first!, scopeKindId: "kind-1" }))).toBe(
-      true
-    )
+    expect(scoped.scopeKinds).toBe(true)
+    expect(unscoped.scopeKinds).toBeUndefined()
+    expect(marked(unscoped)).toBe(false)
+    // Передумова відмови в таблиці вище: жоден об'єкт не несе ознаки виду
+    expect(marked(kindOnly)).toBe(false)
+    expect(kindOnly.scopeKinds).toBe(true)
   })
 })

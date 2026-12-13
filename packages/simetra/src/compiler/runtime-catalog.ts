@@ -52,6 +52,7 @@ import {
   type ValueSource,
 } from "./entity-fields"
 import type { PresentationBlock } from "./presentation"
+import { hasPinReader } from "./platform/units"
 import { invitationIssueFunctionName } from "./rights/invitation-names"
 import { principalProvisionFunctionName } from "./rights/principal-names"
 import { hasRightsFunctions, hasVisibleUsers } from "./rights/functions"
@@ -185,6 +186,9 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
     ...(model.scopeKinds.some((k) => k.invitations !== undefined)
       ? { invitations: true as const }
       : {}),
+    // Та сама умова, що генерує читач закріплення (Р-F1-2): вхід агентів
+    // вимагає закріплення рівно там, де база його читає.
+    ...(hasPinReader(model.project) ? { scopeKinds: true as const } : {}),
     ...rightsDeclarationsOf(model),
     ...registersOf(model, facts),
     objects: model.objects.flatMap((object): RuntimeObject[] => {
