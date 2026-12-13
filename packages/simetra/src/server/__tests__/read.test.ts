@@ -128,6 +128,7 @@ const copiedObject = runtimeObjectSchema.parse({
 const catalog = runtimeCatalogSchema.parse({
   format: 1,
   platformVersion: "0.0.0-test",
+  scopeKinds: false,
   snapshotHash: "hash-1",
   provider: "supabase",
   objects: [
@@ -872,6 +873,7 @@ describe("ORDER BY names table columns, not output columns", () => {
   const shadowCatalog = runtimeCatalogSchema.parse({
     format: 1,
     platformVersion: "0.0.0-test",
+    scopeKinds: false,
     snapshotHash: "hash-1",
     provider: "supabase",
     objects: [shadowing],
@@ -1027,6 +1029,7 @@ describe("conditional read with known", () => {
     const clashCatalog = runtimeCatalogSchema.parse({
       format: 1,
       platformVersion: "0.0.0-test",
+      scopeKinds: false,
       snapshotHash: "hash-1",
       provider: "supabase",
       objects: [clash],
@@ -1170,6 +1173,7 @@ describe("conditional read with known", () => {
       const own = runtimeCatalogSchema.parse({
         format: 1,
         platformVersion: "0.0.0-test",
+        scopeKinds: false,
         snapshotHash: "hash-1",
         provider: "supabase",
         objects: [withRef, region],
@@ -1290,6 +1294,7 @@ describe("prepareRead: the normalized search column", () => {
   const searched = runtimeCatalogSchema.parse({
     format: 1,
     platformVersion: "0.0.0-test",
+    scopeKinds: false,
     snapshotHash: "hash-1",
     provider: "supabase",
     objects: [

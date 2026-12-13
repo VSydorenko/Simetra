@@ -108,6 +108,7 @@ describe("simetra", () => {
       "./server",
       "./server/signals",
       "./shell",
+      "./shell/mcp",
       "./ui",
     ])
     expect(manifest.private).toBeUndefined()
@@ -135,6 +136,8 @@ describe("simetra", () => {
       "dist/ui/index.d.ts",
       "dist/shell/index.js",
       "dist/shell/index.d.ts",
+      "dist/shell/mcp/index.js",
+      "dist/shell/mcp/index.d.ts",
       "schemas/catalogs.schema.json",
       "LICENSE",
       "README.md",
@@ -195,9 +198,11 @@ describe("simetra", () => {
     }
   })
 
-  it("declares react, react-dom, react-virtual, react-form, react-router and centrifuge as the only peers, all optional", async () => {
+  it("declares react, react-dom, react-virtual, react-form, react-router, centrifuge and the MCP SDK as the only peers, all optional", async () => {
     const m = await readPackedManifest(tarballs.simetra)
     expect(m.peerDependencies).toEqual({
+      // Точна версія (Р-F4-8): адаптер спирається на опції SDK саме 2.4.0
+      "@modelcontextprotocol/server": "2.4.0",
       centrifuge: "^5.8.0",
       "@tanstack/react-form": "^1.33.5",
       "@tanstack/react-router": "^1.170.46",
@@ -210,7 +215,7 @@ describe("simetra", () => {
       Object.values(
         m.peerDependenciesMeta as Record<string, { optional?: boolean }>
       ).map((v) => v.optional)
-    ).toEqual([true, true, true, true, true, true])
+    ).toEqual([true, true, true, true, true, true, true])
     expect(Object.keys(m.peerDependenciesMeta as object).sort()).toEqual(
       Object.keys(m.peerDependencies as object).sort()
     )
@@ -292,7 +297,7 @@ const { createCommandRuntime } = await import("simetra/server")
 const { createCentrifugoTokens } = await import("simetra/server/signals")
 const USER = "44444444-4444-4444-8444-444444444444"
 const CHANNEL = "simetra-gate"
-const CATALOG = { format: 1, platformVersion: "0.0.0-test", snapshotHash: "gate", provider: "supabase", objects: [] }
+const CATALOG = { format: 1, platformVersion: "0.0.0-test", snapshotHash: "gate", provider: "supabase", scopeKinds: false, objects: [] }
 const FACTS = ["owner", "superuser", "bypassrls", "createrole", "server_files", "read_all_data", "write_all_data", "database_owner", "provider_login", "service"]
 const rowsOf = (text) =>
   text.includes("AS provider_login") ? [Object.fromEntries(FACTS.map((f) => [f, "f"]))]
@@ -435,6 +440,7 @@ const runtime = createDataRuntime({
   catalog: {
     format: 1,
     platformVersion: "0.0.0-test",
+    scopeKinds: false,
     snapshotHash: "gate",
     provider: "supabase",
     objects: [],
@@ -573,10 +579,29 @@ describe("simetra/data", () => {
       "simetra/model",
       "simetra/ui",
     ])
+    // `dist/shell/mcp` — окремий вхід `simetra/shell/mcp` зі своєю перевіркою нижче.
     const specifiers = [
-      ...(await packedSources(tarballs.simetra, "dist/shell/", ".js")).values(),
-    ].flatMap(bareSpecifiers)
+      ...(await packedSources(tarballs.simetra, "dist/shell/", ".js")),
+    ]
+      .filter(([f]) => !f.startsWith("dist/shell/mcp/"))
+      .flatMap(([, source]) => bareSpecifiers(source))
     expect(specifiers).toContain("@tanstack/react-router")
+    expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
+  })
+
+  // SDK MCP — необов'язковий peer лише входу `simetra/shell/mcp` (спека П4-F §5.4).
+  it("the shell/mcp entry imports only the MCP SDK and the lower tiers", async () => {
+    const allowed = new Set([
+      "@modelcontextprotocol/server",
+      "simetra/model",
+      "simetra/server",
+    ])
+    const specifiers = [
+      ...(
+        await packedSources(tarballs.simetra, "dist/shell/mcp/", ".js")
+      ).values(),
+    ].flatMap(bareSpecifiers)
+    expect(specifiers).toContain("@modelcontextprotocol/server")
     expect(specifiers.filter((s) => !allowed.has(s))).toEqual([])
   })
 })
@@ -669,6 +694,21 @@ describe("simetra/data in a pnpm host", () => {
     expect(stdout.trim()).toBe(
       "function,function,function,function,function,number,number,object"
     )
+  })
+
+  // SDK MCP ставиться тут як peer за dev-версією: запакований вхід
+  // `simetra/shell/mcp` мусить імпортуватися в споживачі pnpm.
+  it("imports simetra/shell/mcp in plain Node with the MCP SDK", async () => {
+    const { stdout } = await exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        'const m = await import("simetra/shell/mcp"); console.log(typeof m.createMcpEntry)',
+      ],
+      { cwd: consumer }
+    )
+    expect(stdout.trim()).toBe("function")
   })
 
   it("imports simetra/ui in plain Node with the peers", async () => {

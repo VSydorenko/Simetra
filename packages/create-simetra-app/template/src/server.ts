@@ -4,7 +4,14 @@ import {
   defaultStreamHandler,
 } from "@tanstack/react-start/server"
 import { LIMIT_REASONS, PAYLOAD_MAX_BYTES } from "simetra/model"
-import { appOrigin, authSecret, signalsConfig } from "./server/config"
+import {
+  agentOauthKeys,
+  appOrigin,
+  authSecret,
+  signalsConfig,
+} from "./server/config"
+import { withAgentEntry } from "./server/agent-entry"
+import { withAgentOauth } from "./server/agent-oauth/mount"
 import { assertAuthStartable } from "./server/start-checks"
 import { BodyTooLarge, bodyExceeded, limitBody } from "./server/body-limit"
 import { serverHash } from "./server/runtime"
@@ -18,6 +25,7 @@ import "./server/data-fn"
 // а не першим запитом
 appOrigin()
 authSecret()
+agentOauthKeys()
 // Способи входу (Р-D5-1, Р-D5-2)
 assertAuthStartable()
 // Форма й пара ключів (`x` до `d`) перевіряються синхронно, як решта конфігу
@@ -136,5 +144,7 @@ export function createEntryFetch<Rest extends unknown[]>(inner: Fetch<Rest>) {
 }
 
 export default createServerEntry({
-  fetch: createEntryFetch(createStartHandler(defaultStreamHandler)),
+  fetch: createEntryFetch(
+    withAgentEntry(withAgentOauth(createStartHandler(defaultStreamHandler)))
+  ),
 })
