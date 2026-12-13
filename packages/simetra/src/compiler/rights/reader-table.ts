@@ -1,4 +1,4 @@
-import type { ReaderRow } from "./reader-types"
+import { PROMOTION_BUILDERS, type ReaderRow } from "./reader-types"
 
 // --- Таблиця класів ---------------------------------------------------------
 
@@ -319,6 +319,38 @@ export const RIGHTS_READERS: readonly ReaderRow[] = [
     reader: "signal:function:signal_topic_allowed(text,bool)",
     verdicts: { serviceLevel: { class: "readJudged" } },
   },
+  // --- Запити застосування (T2): точка входу + фаза чи дія + мітка ---
+  ...t2(
+    "writeJudged",
+    "rightsSources:input:holders.global",
+    "rightsSources:catalog.global:id",
+    "rightsSources:catalog.global:scope",
+    "maintenance:firstGlobalAssignment:assigned",
+    "maintenance:firstGlobalAssignment:effective",
+    "maintenance:restoreGlobalFullAccess:holder",
+    "maintenance:restoreGlobalFullAccess:effective",
+    ...promotion("globalAssignments", "membershipCatalog")
+  ),
+  ...t2(
+    "readJudged",
+    "rightsSources:input:holders.scope",
+    "rightsSources:catalog.scope:scope",
+    "maintenance:tenantFullAccess:holder",
+    "maintenance:tenantFullAccess:effective"
+  ),
+  ...t2(
+    "applyTimeFacts",
+    "rightsSources:catalog.scope:id",
+    "rightsSources:sources:unknown_key",
+    "maintenance:tenantFullAccess:member",
+    "maintenance:member:member",
+    ...promotion(
+      "membershipSource",
+      "scopeAssignments",
+      "scopedSource",
+      "globalSource"
+    )
+  ),
 ]
 
 /**
@@ -327,4 +359,28 @@ export const RIGHTS_READERS: readonly ReaderRow[] = [
  */
 export function readerRows(tier: "T1" | "T2"): readonly ReaderRow[] {
   return RIGHTS_READERS.filter((row) => (row.tier ?? "T1") === tier)
+}
+
+/** Рядки запитів T2 одного вердикту. */
+function t2(
+  verdict: "readJudged" | "writeJudged" | "applyTimeFacts",
+  ...readers: string[]
+): ReaderRow[] {
+  return readers.map((reader) => ({
+    reader,
+    tier: "T2",
+    verdicts: {
+      serviceLevel:
+        verdict === "applyTimeFacts"
+          ? { class: "exempt", reason: verdict }
+          : { class: verdict },
+    },
+  }))
+}
+
+/** Будівники даних промоції над таблицею кожного виду `kinds`. */
+function promotion(...kinds: string[]): string[] {
+  return kinds.flatMap((kind) =>
+    PROMOTION_BUILDERS.map((builder) => `promotion:${builder}:<${kind}>`)
+  )
 }
