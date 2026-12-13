@@ -61,6 +61,7 @@ import {
   insert,
   profileLayer,
   type Seed,
+  serviceUser,
 } from "./rights-seed"
 
 /**
@@ -120,41 +121,6 @@ const project = (principals: boolean): Layer => ({
     ...(principals ? { principals: PRINCIPALS } : {}),
   },
 })
-
-/** Рівень факту: скоуп учасника `member` у тенанті `scope` виду `kind` чи глобальний. */
-type Level =
-  { kind: string; scope: string; member: string } | "global" | undefined
-
-/**
- * Риштування ПМ1 (Р-ПМ1-1, замінює ПМ2): `signUp` дає рядок
- * «Користувачів» і `simetra.identities`, режим обслуговування ставить
- * службовий вид, а факт рівня пише власник — так, як його писатиме
- * `simetra.principal_provision`. `level` `undefined` — без факту.
- */
-async function serviceUser(
-  client: pg.Client,
-  kind: "machine" | "system" | "agent",
-  level: Level
-): Promise<string> {
-  const id = await signUp(client)
-  await inMaintenance(client, () =>
-    client.query("UPDATE public.users SET user_kind = $2 WHERE id = $1", [
-      id,
-      kind,
-    ])
-  )
-  if (level === "global")
-    await client.query(
-      "INSERT INTO simetra.service_users (user_id, kind) VALUES ($1, $2)",
-      [id, kind]
-    )
-  else if (level !== undefined)
-    await client.query(
-      "INSERT INTO simetra.service_users (user_id, kind, scope_kind_id, scope, member) VALUES ($1, $2, $3, $4, $5)",
-      [id, kind, level.kind, level.scope, level.member]
-    )
-  return id
-}
 
 /** Крок від власника з режимом обслуговування — засів посеред сценарію. */
 const maintained = (sql: string, params: unknown[]): CommandStep => ({

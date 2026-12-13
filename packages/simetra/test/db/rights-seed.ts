@@ -146,12 +146,11 @@ export type ServiceLevel =
  * Службовий користувач за риштуванням ПМ1 (Р-ПМ1-1, замінює ПМ2): `signUp`
  * дає рядок «Користувачів» і `simetra.identities`, режим обслуговування ставить
  * службовий вид, а факт рівня пише власник — так, як його писатиме
- * `simetra.principal_provision`. Той самий засів, що локальний помічник
- * `service-users.db.test.ts`.
+ * `simetra.principal_provision`.
  */
 export async function serviceUser(
   client: pg.Client,
-  kind: "machine" | "system",
+  kind: "machine" | "system" | "agent",
   level: ServiceLevel
 ): Promise<string> {
   const id = await signUp(client)
