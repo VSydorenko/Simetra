@@ -413,7 +413,7 @@ describe("numbering functions and triggers (нумерація §5.3)", () => {
   })
 })
 
-describe("reseed function (нумерація §5.2, Р-К1-16)", () => {
+describe("reseed function (нумерація §5.2)", () => {
   const reseed = (model: CompiledModel) =>
     model.sqlUnits.find(
       (u) => u.identity === "function:simetra.number_counter_reseed(uuid,uuid)"
@@ -534,7 +534,7 @@ describe("recognition by form (reverse generation without the model)", () => {
   })
 })
 
-describe("the unique refusal of a number in the runtime catalog (Р-К1-13)", () => {
+describe("the unique refusal of a number in the runtime catalog (нумерація §5.3)", () => {
   it("the main table gets a synthetic unique entry named by the contract, on the number column", () => {
     const catalog = buildRuntimeCatalog(rights)
     const withNumbering = catalog.objects.flatMap((o) => {

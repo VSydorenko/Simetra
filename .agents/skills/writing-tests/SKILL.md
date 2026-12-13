@@ -39,6 +39,14 @@ touch it (§ 6).
 - The oracle is a literal, not the constant the mutation changes. A mutation
   that stays green may be equivalent: first check whether the form can tell
   the behaviours apart.
+- The oracle must be able to see the defect and must not share code with the
+  side under test: a verify built on the same SQL as the rebuild is a
+  tautology; a leak check reads the raw Postgres error, because the command
+  mapping drops `DETAIL`; a race guard asserts the outcome (the counter, the
+  rows), not that a call waited; a shadow-path test first proves the shadow
+  answers differently; a row read after `commandAs` sees the state before the
+  call, because the helper rolls back to its savepoint — assert the refusal,
+  or read before the rollback.
 - Model tests (property-based, e.g. the T4 core model): each self-check
   mutation runs on a pinned seed (`SELF_CHECK_SEEDS`, `SELF_CHECK_EXAMPLES`)
   found once by a search, not on random runs; its `CAUGHT_BY` names only the
@@ -74,9 +82,16 @@ name or a one-line comment. A full DB run is a shared, serialized
 resource (one run at a time per stack); every DB case is paid by every
 later run of every session. Prefer one DB case that walks a scenario over
 several that each rebuild the same database. A lock-order claim (sorted
-keys, a fixed order of tables) gets one DB case where two connections take
-the same keys in swapped order and no `40P01` follows; the mutation unsorts
-the order. Name stack objects only through
+keys, a fixed order of tables) gets one DB case where connections take the
+same keys in swapped order and no `40P01` follows. Removing a sort is often
+invisible to it (the planner sorts for grouping anyway, and two sessions with
+the same order never conflict): pin the order with a unit oracle on the
+generator (one order expression at every write site), and make the DB case
+three sessions — C holds one key, A and B take the others in opposite orders
+— waiting through `waitForLock`, not a timer. A lock case never runs in
+`withRollback`: the deploy in the same transaction already holds table locks,
+so commit the model (`taggedModelDatabase`); the waiting session must contend
+on the row the claim is about. Name stack objects only through
 the run-tag helpers (`AGENTS.md` § "Commands and gates"; stacks, the guard
 and CI — [references/stacks-and-ci.md](references/stacks-and-ci.md)).
 Provider split (spec `docs/superpowers/specs/2026-11-08-postgres-profile-design.md`
@@ -107,6 +122,19 @@ that compares the copy with T0.
 Seed users only through provisioning or `signUp` (`packages/simetra/test/db/auth.ts`):
 a bare row in the users catalog has no identity, so `current_user_id()` returns
 `NULL` and every command fails with a misleading `no-right`.
+
+A warm-session case orders the calls inside one session's life: session A
+calls, session B alters and commits, A calls again; an `ALTER` committed
+before the first call proves nothing. A deploy-level case puts the warm call
+between planning and apply: planning itself drops the cached plans.
+
+An `EXPLAIN` of a parametrised function with bound values shows a custom
+plan; a generic-plan claim needs `PREPARE`, `plan_cache_mode =
+force_generic_plan` and `EXPLAIN EXECUTE` (a `$n` in `Index Cond` marks it).
+Assert per node (index name and `Index Cond`), not only the absence of `Seq
+Scan`. Probe an expression index with every typmod form (`varchar(n)`,
+`numeric(p,s)`, arrays): inlining adds a `RelabelType` a uuid or text probe
+never shows.
 
 Designer DB files run one after another (`fileParallelism: false` in
 `packages/designer/vitest.config.ts`: roles are cluster-wide and the catalog
@@ -139,7 +167,13 @@ passes an isolation audit; then it opts into `describe.concurrent`, capped by
   earlier assertion relies on — it adds an override in its own test.
 - A DB fixture object whose numbering is not under test declares
   `numbering: { autonumber: false }`: an autonumbered object queues parallel
-  runs on its counter row.
+  runs on its counter row; so does an object whose rows a test moves between
+  scopes (the number stays and collides) and a seed of many rows (one counter
+  upsert per row).
+- Compile a model once per file: every compile draws fresh ids, so two
+  compiles of the same files differ in every id that generated SQL carries. A
+  variant fixture that a mutation needs (a second resource, a second recorder
+  type) lives in the test's own support file, not in the shared default.
 - A catalog of cases (diagnostics of one rule, accepted forms of one schema,
   kinds × facts) is one `it.each` / `describe.each` table, not N hand-written
   `it` blocks.
@@ -181,3 +215,15 @@ not a side effect of a feature.
   they reuse or add builders instead of spelling metadata inline.
 - The `test-honesty` lens of `code-review` checks both questions: does the
   test prove the behaviour (mutation), and does its form follow § 2–§ 4.
+- A reviewer re-runs every mutation the implementer reports red, at the final
+  HEAD of the task: a claim is not evidence, and a later refactor can make a
+  reported-red test green again. A guard that lives in a trigger condition or
+  a security boundary needs a DB case; a review by reading misses an inverted
+  condition.
+- A red `run-tests unit --changed`: name every failing file and re-run each
+  alone with `--filter` before calling it a load timeout; a hash or snapshot
+  mismatch is a real red. Pinned hashes and budgets (the model hash in
+  `runtime-catalog.test.ts`, the digest in `custom-table-physics.test.ts`, the
+  tool-list budgets) change in the same commit as the generated SQL that moves
+  them; check them at the task base with
+  `run-tests unit --filter <file> --at <base>`.

@@ -997,8 +997,8 @@ describe("numbering assignment and standard columns", () => {
     })
   })
 
-  // #144: ні колонки періоду, ні індексу за номером у стандартних колонках
-  // документа: період рахує реєстр номерів
+  // Ні колонки періоду, ні індексу за номером у стандартних колонках
+  // документа: період рахує реєстр номерів (спека «Нумерація» §5.4)
   it("the effective numerator sets the type; the standard columns carry no period column", () => {
     const own = KIND_REGISTRY.Document.standardColumns(doc(), undefined)
     expect(column(own, "number")?.type).toEqual({ type: "String", length: 11 })
@@ -1024,7 +1024,7 @@ describe("numbering assignment and standard columns", () => {
     ["Number", 10, { type: "BigInt" }],
     ["Number", 18, { type: "BigInt" }],
   ])(
-    "a %s numerator of %i is the %o column (Р-К1-3)",
+    "a %s numerator of %i is the %o column (спека «Нумерація» §5.1)",
     (type, length, expected) => {
       const columns = KIND_REGISTRY.Catalog.standardColumns(
         catalogSchema.parse({

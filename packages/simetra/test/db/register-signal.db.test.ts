@@ -34,8 +34,7 @@ import { NOW, postingSession } from "./posting.support"
 import { assignmentRow, insert } from "./rights-seed"
 
 /**
- * Сигнал регістра К5b (спека «Регістри» §5.3, §5.5; інваріанти І-2…І-6
- * плану К5b): `invalidate` з функцій рухів, канал регістра в оракулі й
+ * Сигнал регістра (спека «Регістри» §5.3, §5.5): `invalidate` з функцій рухів, канал регістра в оракулі й
  * відмова ролі команд у канал регістра. DB, бо вердикт виносить Postgres:
  * що пише привілейована функція в outbox у транзакції ядра, що повертає
  * оракул під claims і що пропускає політика outbox ролі команд. Помічники —
@@ -47,7 +46,7 @@ const TURNOVER_ID = uuid(9820)
 const HOURS_REGION_READER_ID = uuid(9897)
 const OUTBOX = `${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`
 
-/** Читач `TaskHours` лише з обсягом виміру `region` (Р-К5b-16). */
+/** Читач `TaskHours` лише з обсягом виміру `region` (П4-B §8.3). */
 const HOURS_REGION_READER = {
   layer: {
     [ROLE_FILE("HoursRegionReader")]: role(
@@ -171,8 +170,8 @@ const added = (before: unknown, after: unknown) =>
 const registerRows = (rows: OutboxRow[]) =>
   rows.filter((r) => r.data.op === "invalidate")
 
-describe("invalidate of the movement functions (І-2, І-3)", () => {
-  it("after post the register row carries no key values: data is exactly { object, op } on (kind, document scope, register) (І-2)", async () => {
+describe("invalidate of the movement functions", () => {
+  it("after post the register row carries no key values: data is exactly { object, op } on (kind, document scope, register)", async () => {
     await scenario(async () => {
       const id = await report(1)
       const [before, , after] = await run("w", [
@@ -197,7 +196,7 @@ describe("invalidate of the movement functions (І-2, І-3)", () => {
     })
   })
 
-  it("post signals each register whose movements changed and none whose query is empty with no old movements (І-3)", async () => {
+  it("post signals each register whose movements changed and none whose query is empty with no old movements", async () => {
     await scenario(async () => {
       const empty = await report(0)
       const moved = await report(2)
@@ -216,7 +215,7 @@ describe("invalidate of the movement functions (І-2, І-3)", () => {
     })
   })
 
-  it("unpost signals each register whose movements it deleted (І-3)", async () => {
+  it("unpost signals each register whose movements it deleted", async () => {
     await scenario(async () => {
       const id = await report(1)
       // `c` має `unpost`; рядки проведення лишаються до кроку `before`
@@ -233,7 +232,7 @@ describe("invalidate of the movement functions (І-2, І-3)", () => {
     })
   })
 
-  it("a rolled-back post leaves no row: the signal is written in the transaction of the write (І-3)", async () => {
+  it("a rolled-back post leaves no row: the signal is written in the transaction of the write", async () => {
     await scenario(async () => {
       const id = await report(1)
       const start = await outbox(tx)
@@ -248,7 +247,7 @@ describe("invalidate of the movement functions (І-2, І-3)", () => {
   })
 })
 
-describe("the register channel in signal_topic_allowed (І-4)", () => {
+describe("the register channel in signal_topic_allowed", () => {
   const TOPIC_SQL = "SELECT simetra.signal_topic_allowed($1, $2) AS v"
   /** Відповідь оракула: відправка — під роллю команд, підписка — під роллю запиту. */
   async function allowed(
@@ -306,7 +305,7 @@ describe("the register channel in signal_topic_allowed (І-4)", () => {
   })
 })
 
-describe("only the privileged path writes a register channel (І-5)", () => {
+describe("only the privileged path writes a register channel", () => {
   const INSERT_SQL = `INSERT INTO ${OUTBOX} (method, payload) VALUES ('publish', $1::jsonb)`
   const BY_POLICY: Refusal = {
     code: "42501",
@@ -349,7 +348,7 @@ describe("only the privileged path writes a register channel (І-5)", () => {
   })
 })
 
-describe("a document root of its scope kind as the recorder (І-6)", () => {
+describe("a document root of its scope kind as the recorder", () => {
   it("the movement carrier and the invalidate scope are the id of the document", async () => {
     await scenario(async () => {
       const crew = key("K")

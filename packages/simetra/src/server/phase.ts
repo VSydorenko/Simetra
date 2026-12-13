@@ -75,7 +75,7 @@ interface Target {
 export type PreparedOperation = Operation & {
   id: string
   memberId?: string
-  /** Вид звірки (Р-К3-9): факт, який обчислює лише `prepareInput`. */
+  /** Вид звірки (спека «Документ» §5.3): факт, який обчислює лише `prepareInput`. */
   reconciliation: Reconciliation
   /** Чи є далі в пакеті `post` того самого ключа (рання відмова повторного відкриття). */
   postFollows: boolean
@@ -512,7 +512,7 @@ const fn = (target: RuntimeOperationTarget) =>
 
 /**
  * Виклик функції ядра фази зі зв'язаними параметрами. CAS за полями — лише
- * для `reconciliation: "fields"` (спека П4 §6.9 «Хуки й CAS за полями», Р-К3-9): хук `beforeWrite`
+ * для `reconciliation: "fields"` (спека П4 §6.9 «Хуки й CAS за полями»): хук `beforeWrite`
  * виконується до замка рядка й може читати застарілий стан чи дописати в
  * чернетку поле без бази, тож для такого об'єкта ядру йде `NULL` і
  * перевіряється версія — суворіше, без тихого перезапису. `version` — з
@@ -839,7 +839,7 @@ export async function runPhase(
   tx: Transaction,
   op: PreparedOperation,
   fullTabularArrays = false,
-  // Носій версій запуску (Р-К3-9): `attempt` дає свій на спробу, `ctx.run` —
+  // Носій версій запуску (спека «Документ» §5.3): `attempt` дає свій на спробу, `ctx.run` —
   // свій на вкладений запуск.
   chain: Chain = new Map()
 ): Promise<Record<string, unknown> | null> {
@@ -914,7 +914,7 @@ async function kernelPhase(
 }
 
 /**
- * Фаза замка й повторного відкриття `update` документа (Р-К3-10): замок з
+ * Фаза замка й повторного відкриття `update` документа (спека «Документ» §5.3): замок з
  * контекстом `update`; проведений рядок без `post` далі в пакеті — рання
  * відмова до повторного відкриття, інакше контекст `unpost` і `reopen`.
  * Версію кожної фази дає носій: замок — власну чи ефективну (операція виду
@@ -974,7 +974,7 @@ async function runLockPhases(
  * `ctx.balances` фази проведення: регістр з посилань документа, момент і
  * неподільна пара «контекст фази + виклик» (спека документа §5.5): `ctx.run`
  * події міг змінити контекст, тож його ставимо знову, з порожнім префіксом
- * номера (І10) — `contextOf` без префікса.
+ * номера — `contextOf` без префікса.
  */
 function balancesOf(
   tx: Transaction,

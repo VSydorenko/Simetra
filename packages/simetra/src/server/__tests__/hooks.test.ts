@@ -2254,7 +2254,7 @@ describe("tabular section arrays", () => {
   })
 })
 
-describe("ctx.read of a register (Р-К5b-1)", () => {
+describe("ctx.read of a register", () => {
   const MOVEMENTS = '"public"."stock" t'
   const run = (
     read: (ctx: HookContext) => Promise<unknown>,

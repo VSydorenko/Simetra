@@ -921,7 +921,7 @@ describe("mapDatabaseError in a scope root phase", () => {
 })
 
 // Документ з `post`: відкладений FK реєстратора й обов'язковий при проведенні
-// реквізит рядка ТЧ (спека документа §5.9). Імена й форми — з генераторів К3.
+// реквізит рядка ТЧ (спека документа §5.9). Імена й форми — з генераторів проведення.
 describe("mapDatabaseError of posting", () => {
   const RECORDER_FK = "movements_recorder_fkey"
   const operations: RuntimeObject["operations"] = {

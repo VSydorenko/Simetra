@@ -1721,7 +1721,7 @@ describe("CommandRuntime: частина rights", () => {
   })
 })
 
-describe("CommandRuntime: a register read (Р-К5b-1)", () => {
+describe("CommandRuntime: a register read", () => {
   const MOVEMENTS = '"public"."stock" t'
   const movements = {
     register: REGISTER_STOCK,

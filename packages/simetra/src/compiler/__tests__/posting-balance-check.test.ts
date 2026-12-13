@@ -21,7 +21,7 @@ import {
 import { postingK3Layer } from "./fixtures/posting-k3"
 import { bodyShape, loadShapeParsers, nodes, tree } from "./fixtures/sql-shape"
 
-// Читання для контролю залишку `<doc>_<reg>_balance_check` (К3, спека «Документ»
+// Читання для контролю залишку `<doc>_<reg>_balance_check` (спека «Документ»
 // §5.5): форму тіла перевіряє дерево операторів, а не рядок; поведінку на базі
 // доводить DB-набір.
 

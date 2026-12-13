@@ -461,7 +461,7 @@ const INSERTED = "v_rows"
 
 /**
  * Носій скоупу документа — один вираз для колонки носія рухів, звуження
- * `balance_check` і скоупу `invalidate` (Р-К5b-10): колонка скоупу шапки, у
+ * `balance_check` і скоупу `invalidate` (спека «Документ» §5.5): колонка скоупу шапки, у
  * кореня виду — його ключ. Скоуплений регістр під документом без колонки
  * скоупу — дефект компілятора, тож `must`, а не мовчазний пропуск.
  */
@@ -484,7 +484,7 @@ function must<T>(value: T | undefined): T {
  * мають реєстратором лише `p_id`, скоуп руху — скоуп шапки, прочитаної за
  * `p_id`, а не рядок запиту. Ядра `post`/`unpost` кличуть їх `PERFORM`-ом.
  * Регістр із каналом, чиї рухи фаза змінила, отримує `invalidate` у тій
- * самій транзакції (Р-К5b-9).
+ * самій транзакції (спека «Регістри» §5.3).
  */
 export function buildMovementFunctionUnits(
   input: MovementFunctionsInput
@@ -667,7 +667,7 @@ function movementFunction(
     must(rights.actions.find((a) => a.action === "post")?.transition?.column)
   )
   const label = sqlLiteral(contract.kindLabel)
-  // Регістри з каналом (гілка в оракулі, Р-К5b-11) — той самий факт, що й
+  // Регістри з каналом (гілка в оракулі, спека «Регістри» §5.3) — той самий факт, що й
   // оракул: виклик без гілки відмовив би, а гілка без виклику мовчала б.
   const signalled = new Map(
     registers.flatMap((r) => {
@@ -722,7 +722,7 @@ function movementFunction(
         ])
       : []),
     // 8. `invalidate` (скоуп документа, регістр) — лише регістру, чиї рухи
-    // фаза змінила (Р-К5b-9): без значень ключа, які канал без рядка розкрив би.
+    // фаза змінила (спека «Регістри» §5.3): без значень ключа, які канал без рядка розкрив би.
     ...registers.flatMap((r) => {
       const access = signalled.get(r)
       if (access === undefined) return []
@@ -793,7 +793,7 @@ function materialise(registers: readonly MovementRegister[]): string[] {
         // оператора, тож `ALTER`, що змінює набір чи порядок колонок, скидає
         // кешований план; кожне присвоєння поля приводиться до типу й typmod
         // колонки. Зміна типу чи typmod колонки в теплій сесії — контракт
-        // деплою, #679: план присвоєння таблиці не містить. Значення не
+        // деплою (промоція §7.2): план присвоєння таблиці не містить. Значення не
         // проходять через JSON. У масив рядок
         // іде через змінну типу таблиці (`record` не підходить `array_append`):
         // структура `record` — власна структура таблиці, тож перенесення без зсуву.
@@ -811,7 +811,7 @@ function materialise(registers: readonly MovementRegister[]): string[] {
 
 /**
  * Читання для контролю залишку `<doc>_<reg>_balance_check(p_id, p_moment, p_at)`
- * (спека документа §5.5, Р-К3-7): `SECURITY DEFINER` з порожнім `search_path` і
+ * (спека документа §5.5): `SECURITY DEFINER` з порожнім `search_path` і
  * `row_security = off`, `EXECUTE` лише ролі команд. Функція `VOLATILE`: у
  * `READ COMMITTED` кожен оператор бере новий знімок, тож читання бачить
  * закомічене до замка; в іншій ізоляції вона відмовляє (як тіло ієрархії).
@@ -890,7 +890,7 @@ export function balanceCheckFunction(
     "END IF;",
     // 4. Звужені ключами документа: коди — з множини реєстратора цього документа.
     `v_codes := ${codes};`,
-    // 5. Момент (Р-К3-7).
+    // 5. Момент.
     "IF p_moment = 'document' THEN",
     ...indent([read(`v_old.${date}`, `${label}, p_id, true`)]),
     "ELSIF p_moment = 'current' THEN",

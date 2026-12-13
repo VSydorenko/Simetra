@@ -663,7 +663,7 @@ export function registerChannelAccess(
   register: RegisterContract
 ): AccessContract | undefined {
   // Канал регістра — для того самого запису, що читається з каталогу
-  // (Р-К5b-5): лише віртуальні таблиці з ключем, тож зрізи сюди не входять.
+  // (спека «Регістри» §5.3): лише віртуальні таблиці з ключем, тож зрізи сюди не входять.
   const { virtualTables } = register
   if (
     virtualTables.length === 0 ||

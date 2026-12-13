@@ -42,7 +42,7 @@ const ALLOWED_SETTINGS = [
   "jit",
   SESSION_CLAIMS_SETTING,
   COMMAND_SETTING,
-  // Префікс номера ставить T3 разом із контекстом команди (Р-К2-8).
+  // Префікс номера ставить T3 разом із контекстом команди (спека «Нумерація» §5.3).
   NUMBER_PREFIX_SETTING,
   RIGHTS_MAINTENANCE_SETTING,
   // Режим злиття сигналів ставить і скидає T3 (спека П4-B §8.2).
@@ -58,7 +58,7 @@ const SETTING_CONSTANTS = [
   "COMMAND_SETTING",
   "NUMBER_PREFIX_SETTING",
   "RIGHTS_MAINTENANCE_SETTING",
-  // Тригер підсумків пише множину, а DB-тест К4 її скидає (спека «Регістри»
+  // Тригер підсумків пише множину, а DB-тест підсумків її скидає (спека «Регістри»
   // §5.1).
   "TOUCHED_KEYS_SETTING",
 ]

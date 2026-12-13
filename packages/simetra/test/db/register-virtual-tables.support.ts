@@ -6,7 +6,7 @@ import { testProvider } from "./profile"
 import { type Row, insert } from "./register-totals.support"
 
 /**
- * Оракул віртуальних таблиць регістрів накопичення К5a (спека «Регістри»
+ * Оракул віртуальних таблиць регістрів накопичення (спека «Регістри»
  * §5.2): пряма сума рухів, написана тут — без місяців, поясу, `totals` і без
  * нічого з генератора; рядки рухів, виклики функцій і звірка з оракулом.
  * Спільний для DB-тестів коректності й безпеки віртуальних таблиць.
@@ -31,20 +31,20 @@ export interface Shape {
 const STOCK_KEY = ["org_id", "label", "at", "blob", "amount", "tags"]
 const QTY: Resource = { name: "qty", scale: 3 }
 
-/** `Stock` фікстури К4: один ресурс. */
+/** `Stock` фікстури регістрів: один ресурс. */
 export const STOCK: Shape = {
   table: "stock",
   key: STOCK_KEY,
   resources: [QTY],
   balance: true,
 }
-/** `Stock` варіанта К5a: другий ресурс `cost` і другий реєстратор `Act`. */
+/** `Stock` варіанта: другий ресурс `cost` і другий реєстратор `Act`. */
 export const STOCK_K5A: Shape = {
   ...STOCK,
   resources: [QTY, { name: "cost", scale: 2 }],
 }
 /**
- * Варіант фікстури К4: `Stock` з другим ресурсом (рядок зникає, лише коли
+ * Варіант фікстури регістрів: `Stock` з другим ресурсом (рядок зникає, лише коли
  * нульові всі ресурси) і другим реєстратором `Act` (мітка `act` у кортежі
  * межі стоїть перед `sale`).
  */
@@ -97,7 +97,7 @@ export function registersK5a(): Map<string, string> {
 }
 
 /**
- * Фікстура К4 з поясом проєкту `America/Havana`: перехід з літнього часу
+ * Фікстура регістрів з поясом проєкту `America/Havana`: перехід з літнього часу
  * там — о 01:00 1 листопада 2020 (на 00:00), тож північ 1-го неоднозначна і
  * момент 04:30Z — уже листопад за ключем `turnovers_month`, хоч раніший за
  * `'2020-11-01'::timestamp AT TIME ZONE` (05:00Z).
@@ -111,7 +111,7 @@ export function registersHavana(): Map<string, string> {
   return files
 }
 
-/** Фікстура К4, де ресурс `qty` оборотного `Sales` і залишків `Cash` — `Integer`. */
+/** Фікстура регістрів, де ресурс `qty` оборотного `Sales` і залишків `Cash` — `Integer`. */
 export function registersIntegerResources(): Map<string, string> {
   const files = registersK4(testProvider())
   for (const name of ["Sales", "Cash"]) {
@@ -173,7 +173,7 @@ export async function write(
   await insert(client, shape.table, rows)
 }
 
-/** Межа залишку з реєстратором (Р-К5a-2): заданий, коли не `NULL` обидва. */
+/** Межа залишку з реєстратором (спека «Регістри» §5.2): заданий, коли не `NULL` обидва. */
 export interface Recorder {
   type: string | null
   id: string | null

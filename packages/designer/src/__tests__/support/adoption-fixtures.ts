@@ -21,7 +21,7 @@ import {
 } from "../../../../simetra/test/support"
 
 /**
- * Folders of a Simetra database for adoption tests (#661): the probe of
+ * Folders of a Simetra database for adoption tests: the probe of
  * adoption fate and the `introspect` boundary deploy them by apply, so the
  * database has a marker.
  */
@@ -192,7 +192,7 @@ export function simetraManaged(model: CompiledModel): {
 }
 
 /**
- * Folders of a Simetra database with kinds for the adoption corpus (#661):
+ * Folders of a Simetra database with kinds for the adoption corpus:
  * rights, storage and a call guard; a kind with a root creator (#593); the
  * Users catalog only.
  */

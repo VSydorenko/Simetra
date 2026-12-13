@@ -1710,7 +1710,7 @@ describe("simetra_command table grants", () => {
       // `posted_at`, `posted_by_id` — як `posted`: у гранті `UPDATE` (їх пише
       // ядро `post`), але не у вставці.
       // Колонка переходу `posted` лишається в гранті `UPDATE`: ядро `<doc>_post`
-      // (К3) — INVOKER під цією роллю; сторож переходів — тригер ефектів, а
+      // (оболонка проведення) — INVOKER під цією роллю; сторож переходів — тригер ефектів, а
       // ядро `save` ключ `posted` відхиляє само.
       "document main table",
       () => camel,

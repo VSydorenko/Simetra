@@ -1501,7 +1501,7 @@ describe("version check and the stale mark (§10)", () => {
   })
 })
 
-// Р-К5b-12: `shortage` відмови мапиться назад індексом рантайму, тож регістри
+// `shortage` відмови мапиться назад індексом рантайму, тож регістри
 // каталогу мусять дійти до нього (`catalogIndex(…, catalog.registers)`).
 describe("a rejection with a shortage", () => {
   const TENANT = "22222222-2222-4222-8222-222222222222"

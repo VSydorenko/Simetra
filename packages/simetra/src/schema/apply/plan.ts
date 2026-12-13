@@ -1324,7 +1324,7 @@ export async function buildPlan(
     names: SAME_NAMES,
   })
   if (!seeded.ok) return refused([...diagnostics, ...seeded.diagnostics])
-  // 7а′. Кроки нумерації (Р-К1-9) — після кроків двигуна й до копій носіїв,
+  // 7а′. Кроки нумерації (спека «Нумерація» §5.2) — після кроків двигуна й до копій носіїв,
   // `versions` і засіву: реєстр і лічильник мусять бути готові до кроків, що
   // оновлюють рядки. Знімок marker читається лише для порівняння контрактів
   const numbering = numberingSteps({
@@ -1902,7 +1902,7 @@ async function planPromotion(c: PromotionContext): Promise<PlanOutcome> {
     parse,
   })
 
-  // Кроки нумерації (Р-К1-9) — у нових іменах, після двигуна; промотований
+  // Кроки нумерації (спека «Нумерація» §5.2) — у нових іменах, після двигуна; промотований
   // об'єкт перебудовується безумовно: його таблиця вже має рядки
   const numbering = numberingSteps({
     model: c.model,

@@ -26,7 +26,7 @@ export function baseType(pgType: string): string {
 
 /**
  * Функція коду ключа регістра (спека «Регістри» §5.1, крок 5): одне ім'я для
- * тригера, індексів виразу й читання для контролю К3.
+ * тригера, індексів виразу й читання для контролю залишку.
  */
 export function keyCodeFunctionName(movements: QualifiedName): QualifiedName {
   return {

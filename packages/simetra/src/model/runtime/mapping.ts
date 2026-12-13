@@ -620,7 +620,7 @@ export function shortageKeyAttributes<
 
 type WireShortage = NonNullable<WireCommandError["shortage"]>
 
-// Сервер: `ctx.reject` уже звірив `shortage` з каталогом (Р-К5b-12), тож
+// Сервер: `ctx.reject` уже звірив `shortage` з каталогом (спека «Регістри» §5.3), тож
 // невідомий регістр чи ресурс тут — дефект; виняток обробник віддає як
 // `command.internal`, а не як відмову без місця нестачі.
 function shortageToWire(index: CatalogIndex, shortage: Shortage): WireShortage {

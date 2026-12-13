@@ -3,7 +3,7 @@ import { NUMBER_COUNTERS, NUMBERS } from "./platform/numbering-tables"
 import { sqlLiteral } from "./stages/model"
 
 /**
- * Єдине джерело SQL нумерації (Р-К1-8): розбір номера, межа лічильника,
+ * Єдине джерело SQL нумерації (спека «Нумерація» §5.2): розбір номера, межа лічильника,
  * вираз періоду й таблиці служби. Його беруть спільні функції тригерів, кроки плану й функції
  * обслуговування; другої копії розбору чи вибірки немає, бо розбіжність між
  * тригером і планом дала б номер, який реєстр бачить інакше, ніж тригер.
@@ -95,7 +95,7 @@ const ident = (name: string): string => `t.${quoteIdent(name)}`
  * самі рядки, що дав би тригер реєстру (непорожній номер; період із дати за
  * поясом проєкту через `periodFrom`). Її беруть разовий SQL перебудови й
  * перевірки (T2, `schema/numbering-maintenance.ts`) і кроки плану
- * застосування (задача 4). Тригер реєстру вибірки не бере, а ділить із нею
+ * застосування. Тригер реєстру вибірки не бере, а ділить із нею
  * `periodFrom`, `NUMBER_PATTERNS` і `REGISTRY_COLUMNS`.
  */
 export function registrySelect(source: RegistrySource): string {
@@ -121,7 +121,7 @@ export function registrySelect(source: RegistrySource): string {
 
 /**
  * Видалення рядків реєстру об'єкта: перший оператор перебудови. Однаковий у
- * разовому SQL обслуговування й у кроках плану застосування (Р-К1-8).
+ * разовому SQL обслуговування й у кроках плану застосування (спека «Нумерація» §5.2).
  */
 export const registryDelete = (objectId: string): string =>
   `DELETE FROM ${NUMBERS_TABLE} AS n WHERE n.object = ${sqlLiteral(objectId)}::uuid`

@@ -200,7 +200,7 @@ describe("agent core read", () => {
     expect(error).toBeInstanceOf(CommandFailure)
   })
 
-  // Р-К5b-13: форма регістра йде тим самим входом серверного читання, що й
+  // Форма регістра йде тим самим входом серверного читання, що й
   // форма об'єкта, — будівником T3 під правами користувача; bigint — текстом.
   it("a register form reaches the T3 builder and returns its rows in JSON form", async () => {
     const env = await setup(

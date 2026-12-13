@@ -46,7 +46,7 @@ const UPDATE_LABEL = "simetra_number_registry_update"
 const TRUNCATE_LABEL = "simetra_number_registry_truncate"
 
 /**
- * Спільні функції тригерів нумерації (Р-К1-6): тіло фіксоване платформою й не
+ * Спільні функції тригерів нумерації (спека «Нумерація» §5.3): тіло фіксоване платформою й не
  * залежить від моделі, факти контракту йдуть у аргументах тригера
  * (`TG_ARGV`). Тому з'єднання з нуля впізнає тригери за формою, як
  * `simetra.touch()`, а функції в теку не потрапляють.
@@ -219,7 +219,7 @@ function numberColumnType(entry: NumberingTable): string {
 /**
  * Аргументи тригера призначення з контракту: порожній рядок — «немає»
  * (колонки дати й скоупу, мітка кореня префікса). Мітка є лише з функціями
- * прав: без них `command_current` немає (Р-К1-7).
+ * прав: без них `command_current` немає.
  */
 export function assignArgs(
   entry: NumberingTable,

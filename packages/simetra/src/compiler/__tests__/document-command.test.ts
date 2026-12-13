@@ -11,8 +11,8 @@ import {
   writeRoles,
 } from "./fixtures/rights"
 
-// Документ — вид з `commandWrites` (Р-К2-2): ядро команд, гранти й запис
-// каталогу рантайму той самі, що в довідника, але без `<doc>_delete` (Р-К2-4).
+// Документ — вид з `commandWrites` (спека «Документ» §5.1): ядро команд, гранти й запис
+// каталогу рантайму той самі, що в довідника, але без `<doc>_delete` (спека «Документ» §5.1).
 let model: CompiledModel
 let contract: CatalogCommandContract
 beforeAll(async () => {
@@ -114,7 +114,7 @@ describe("document entry of the runtime catalog", () => {
     const entry = buildRuntimeCatalog(model).objects.find(
       (o) => o.name === "Task"
     )!
-    // `post` і `unpost` — операції проведення документа з рухами (К3).
+    // `post` і `unpost` — операції проведення документа з рухами.
     expect(Object.keys(entry.operations ?? {}).sort()).toEqual([
       "create",
       "markDeletion",

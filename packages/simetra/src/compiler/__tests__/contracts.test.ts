@@ -449,7 +449,7 @@ describe("posting and register contracts", () => {
     )
   })
 
-  it("posting contract has the К3 shape: kernels, privileged functions, no ADR-0017 fields", async () => {
+  it("posting contract has the posting shape: kernels, privileged functions, no ADR-0017 fields", async () => {
     const { posting } = await contracts(withStock({}))
     expect(posting[0]).toMatchObject({
       post: { schema: "public", name: "sale_post" },

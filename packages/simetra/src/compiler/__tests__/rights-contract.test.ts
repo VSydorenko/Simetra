@@ -493,7 +493,7 @@ describe("rights contract", () => {
         expect(header).not.toBe("all")
         expect(header).toContain("assignee_id")
         expect(header).not.toContain("posted")
-        // Колонки, які пише дія-перехід, теж поза «all» (спека К3 §5.7).
+        // Колонки, які пише дія-перехід, теж поза «all» (спека «Документ» §5.7).
         expect(header).not.toContain("posted_at")
         expect(header).not.toContain("posted_by_id")
         expect(header).not.toContain("id")
@@ -684,7 +684,7 @@ describe("rights contract", () => {
     )
 
     // Документ — вид з `commandWrites`: його шапка теж називає лише колонки
-    // зміни ролі команд (Р-К2-3), тож службові колонки відмовляє те саме
+    // зміни ролі команд, тож службові колонки відмовляє те саме
     // правило, що й для довідника; `number` і `date` — у гранті зміни.
     it.each(["ref", "createdAt", "updatedAt", "version"])(
       "a document custom action naming %s outside the command update columns is refused",

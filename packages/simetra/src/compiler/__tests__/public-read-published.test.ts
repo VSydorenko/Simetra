@@ -365,7 +365,7 @@ describe("rights.public-read-published-read (Р-D1-13)", () => {
   })
 })
 
-describe("rights.public-read-published-immutable (Р-К2-7)", () => {
+describe("rights.public-read-published-immutable (спека «Документ» §5.1)", () => {
   it("fires for a kind with command writes but without the conditional publicRead fact", () => {
     // Через файли недосяжне до задачі, що вмикає `commandWrites` у документа:
     // факт підміняємо на довіднику, а контекст — мінімальний виклик перевірки.

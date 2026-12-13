@@ -47,8 +47,8 @@ import {
 } from "./rights-seed"
 
 /**
- * Безпека, інлайнинг і інтерфейс К3 віртуальних таблиць регістрів
- * накопичення К5a (спека «Регістри» §5.2, §5.5; інваріанти І1–І4, Ш-1, Ш-2):
+ * Безпека, інлайнинг і інтерфейс віртуальних таблиць регістрів
+ * накопичення (спека «Регістри» §5.2, §5.5):
  * DB, бо доказ — що Postgres сам робить з функцією: чи інлайнить її, під чиїм
  * RLS читає три таблиці, за яким шляхом розв'язує імена тіла й які індекси
  * бере в загальному плані. Оракул — пряма сума рухів
@@ -153,7 +153,7 @@ async function readAs(
   return sorted(result.rows)
 }
 
-describe("register virtual tables: І1 SECURITY INVOKER under the caller's RLS", () => {
+describe("register virtual tables: SECURITY INVOKER under the caller's RLS", () => {
   // Мутації: функція `SECURITY DEFINER`; політика `turnovers_month` без виміру доступу.
   it("a reader of one dimension value sees only its keys in every branch, with the sums of its movements", async () => {
     await withRollback(async (client) => {
@@ -256,7 +256,7 @@ function virtualTableSignatures(model: CompiledModel): string[] {
   )
 }
 
-describe("register virtual tables: І2 EXECUTE", () => {
+describe("register virtual tables: EXECUTE", () => {
   // Мутації: `executeGrants` без відкликання `PUBLIC` — у всіх функціях і
   // лише в одній (`sales_turnovers`).
   it("readers of the register tables execute the functions; PUBLIC and a role without read do not", async () => {
@@ -343,7 +343,7 @@ async function shadow(client: pg.Client, schema: string): Promise<void> {
   )
 }
 
-describe("register virtual tables: І3 the body does not depend on the caller's search_path", () => {
+describe("register virtual tables: the body does not depend on the caller's search_path", () => {
   // Мутації: прибрати кваліфікацію оператора `>=` хвоста, `=` у HAVING,
   // функції `date_trunc` місяця моменту, колляції `"C"` межі реєстратора.
   it("under a shadowing path the functions return the same rows as under an empty path", async () => {
@@ -445,7 +445,7 @@ describe("register virtual tables: І3 the body does not depend on the caller's 
   })
 })
 
-describe("register virtual tables: І4 the functions are inlined", () => {
+describe("register virtual tables: the functions are inlined", () => {
   // Мутація: `STRICT` у функції віртуальної таблиці.
   it("a plan over each virtual table has no Function Scan", async () => {
     await withRollback(async (client) => {
@@ -473,7 +473,7 @@ describe("register virtual tables: І4 the functions are inlined", () => {
 })
 
 /**
- * Варіант фікстури К4 з усіма формами typmod мапи типів у ключі `Stock`:
+ * Варіант фікстури регістрів з усіма формами typmod мапи типів у ключі `Stock`:
  * `varchar(n)` (`label`), `numeric(p,s)` і `varchar(n)[]`. Спільну
  * фікстуру не змінює.
  */
@@ -499,7 +499,7 @@ function registerOf(model: CompiledModel, movements: string): RegisterContract {
 }
 
 /**
- * Загальний план запиту (шлях К3 — функція з параметрами): `PREPARE` +
+ * Загальний план запиту (шлях функції з параметрами): `PREPARE` +
  * `plan_cache_mode = force_generic_plan` + `EXPLAIN EXECUTE` з літералами.
  * `EXPLAIN` зі зв'язаними значеннями дав би custom-план.
  */
@@ -557,7 +557,7 @@ async function asUser<T>(
 const literal = (client: pg.Client, value: string) =>
   client.escapeLiteral(value)
 
-describe("register virtual tables: Ш-1 the K3 path narrows by key code through the code indexes", () => {
+describe("register virtual tables: the function path narrows by key code through the code indexes", () => {
   // Мутації: індекс коду без приведення колонки з typmod (`keyCodeExpression`);
   // гілка проєктує колонку ключа виразом (`COALESCE`); функція `STRICT`.
   it("every branch of balance and balance_and_turnovers reads a key code index in a generic plan; index keys round-trip", async () => {
@@ -584,7 +584,7 @@ describe("register virtual tables: Ш-1 the K3 path narrows by key code through 
       const keyCode = register.keyCode!
       const table = (kind: string) =>
         register.virtualTables.find((t) => t.kind === kind)!
-      // Умова К3 — з контракту: функція коду над колонками ключа результату.
+      // Умова — з контракту: функція коду над колонками ключа результату.
       const code = (alias: string, key: readonly string[]) =>
         `${quoteIdent(keyCode.schema)}.${quoteIdent(keyCode.name)}(${key.map((k) => `${alias}.${quoteIdent(k)}`).join(", ")})`
       const totalsKey = table("balance").key!
@@ -673,7 +673,7 @@ describe("register virtual tables: Ш-1 the K3 path narrows by key code through 
   }, 300_000)
 })
 
-describe("register virtual tables: Ш-2 a reader under RLS narrows by dimensions", () => {
+describe("register virtual tables: a reader under RLS narrows by dimensions", () => {
   // Мутації: умова виміру через функцію, що не leakproof (`::text`); гілка
   // проєктує колонку ключа виразом (`COALESCE`).
   it("totals and turnovers take the dimension into the index condition in a generic plan, the tail in a custom plan; narrowing by key code stays a filter", async () => {
@@ -757,7 +757,7 @@ describe("register virtual tables: Ш-2 a reader under RLS narrows by dimensions
           /'[^']+'::uuid/
         )
 
-      // Р-К5a-5: функція коду не leakproof — під RLS вона лише фільтр.
+      // Спека «Регістри» §5.1: функція коду не leakproof — під RLS вона лише фільтр.
       const keyCode = `public.${HOURS_TABLES.movements}_simetra_key_code`
       const code = (
         await client.query<{ code: string }>(

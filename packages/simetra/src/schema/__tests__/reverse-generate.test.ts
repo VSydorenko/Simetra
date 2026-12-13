@@ -3533,7 +3533,7 @@ describe("reverseGenerate: a database managed by Simetra", () => {
   })
 
   it("an application function writing the command context is refused without a marker, as before", async () => {
-    // Правила SQL застосунку не змінюються (И-ДП-2): чужа база без marker
+    // Правила SQL застосунку не змінюються: чужа база без marker
     const result = await reverseGenerate(
       model({
         units: units(

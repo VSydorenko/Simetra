@@ -28,8 +28,8 @@ import { attempt, refusalOf } from "./numbering.support"
 import { testProvider } from "./profile"
 
 /**
- * Лічильник і реєстр номерів на справжньому Postgres (нумерація §5.2–§5.4,
- * К1 задача 2). Рівень DB, бо порядок тригерів, замок рядка лічильника,
+ * Лічильник і реєстр номерів на справжньому Postgres (нумерація §5.2–§5.4).
+ * Рівень DB, бо порядок тригерів, замок рядка лічильника,
  * `NULLS NOT DISTINCT` індексу й гонка двох транзакцій вирішує Postgres, а не
  * текст SQL. База тегована й закомічена: паралельні транзакції бачать одна
  * одну лише після `COMMIT`. Під власником (тригери нумерації — `SECURITY
@@ -172,7 +172,7 @@ async function model() {
       scope: "none",
       numbering: { unique: false },
     }),
-    // Документи з ТЧ: рядок ТЧ бере `FOR KEY SHARE` на шапці (#144)
+    // Документи з ТЧ: рядок ТЧ бере `FOR KEY SHARE` на шапці (нумерація §5.4)
     "documents/Bundle/Bundle.meta.json": document("Bundle", {
       id: BUNDLE,
       scope: "none",
@@ -500,7 +500,7 @@ describe("numbering counter and registry in Postgres", () => {
     })
   })
 
-  // Кейс 10 (#144): зміна номера шапки не бере `FOR UPDATE`, тож рядок ТЧ,
+  // Кейс 10 (нумерація §5.4): зміна номера шапки не бере `FOR UPDATE`, тож рядок ТЧ,
   // що бере `FOR KEY SHARE` на шапці, не чекає. `lock_timeout` ловить
   // очікування; оператор шапки міняє саме номер — колонку, яку мав би
   // унікальний індекс шапки.
@@ -508,7 +508,7 @@ describe("numbering counter and registry in Postgres", () => {
     ["Year", "bundle", "HDR0000001", "HDR0000002"],
     ["None", "flat", "HDR0000011", "HDR0000012"],
   ])(
-    "case 10 (#144): a header UPDATE of the number does not block a tabular section row insert (%s)",
+    "case 10 (numbering §5.4): a header UPDATE of the number does not block a tabular section row insert (%s)",
     async (_, table, from, to) => {
       const holder = await connect()
       const writer = await connect()
@@ -718,7 +718,7 @@ describe("numbering counter and registry in Postgres", () => {
     })
   })
 
-  // І5: відмова називає реквізит і таблицю, а не значення номера: у
+  // Відмова називає реквізит і таблицю, а не значення номера: у
   // повідомленні, деталі й підказці його немає
   it("the unique refusal of the registry does not carry the number value", async () => {
     await rolledBack(async (client) => {
@@ -1043,7 +1043,7 @@ describe("numbering counter and registry in Postgres", () => {
       })
     })
 
-    // І8: перезасів під паралельним автоматичним записом не відкочує
+    // Перезасів під паралельним автоматичним записом не відкочує
     // лічильник під виданий номер. Транзакція A видала номер 2 і не
     // закомітила; перезасів чекає на замку таблиці лічильника, а після
     // коміту A бачить її номер. Без замка перезасів обчислив би максимум

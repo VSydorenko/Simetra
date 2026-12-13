@@ -561,7 +561,7 @@ describe("stage 3: scope", () => {
     })
     expect(stock.uniques).toEqual([])
     // Пара реєстратора FK не має; FK на шапку документа ставить лише
-    // `rec_<мітка>` (К3, Р-К3-12).
+    // `rec_<мітка>` (спека «Документ» §5.7).
     expect(stock.foreignKeys).toEqual([
       expect.objectContaining({
         name: "stock_org_id_counterparty_id_fkey",
@@ -789,7 +789,7 @@ const uniqueText = (name: string, physicalName: string) =>
   attribute(name, { physicalName, type: "String", length: 20, unique: true })
 
 describe("stage 3: numbering uniqueness in scope", () => {
-  // #144: унікальність номера й коду тримає реєстр номерів, на таблиці
+  // Спека «Нумерація» §5.4: унікальність номера й коду тримає реєстр номерів, на таблиці
   // шапки в скоупі лишається лише `UNIQUE (org_id, id)` складених FK (і
   // `UNIQUE (id, posted)` документа — ціль FK рухів)
   it.each([
@@ -809,7 +809,7 @@ describe("stage 3: numbering uniqueness in scope", () => {
       const physical = await compileScoped(entries)
       expect(uniquesOf(tableOf(physical, table))).toEqual(
         table === "invoice"
-          ? // Документ ще й `UNIQUE (id, posted)` — ціль FK рухів (К3, Р-К3-12).
+          ? // Документ ще й `UNIQUE (id, posted)` — ціль FK рухів (спека «Документ» §5.7).
             [
               ["id", "posted"],
               ["org_id", "id"],

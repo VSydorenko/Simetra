@@ -262,7 +262,7 @@ describe("a role of the application's own", () => {
 // Корпус прийому з нуля й інваріанти «платформне — за вмістом» — спільні з
 // файлом профілю Supabase
 describeAdoptionFromScratch()
-// Фікстури бази Simetra (проба #661) — лише профіль `postgres`; повнота
+// Фікстури бази Simetra (спека П2 §9) — лише профіль `postgres`; повнота
 // рахує й фікстури корпусу вище, тож реєструється після них
 describeAdoptionFate()
 describeModelPathInvariants()

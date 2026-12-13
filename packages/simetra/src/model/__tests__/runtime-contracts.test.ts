@@ -48,7 +48,7 @@ describe("operationSchema", () => {
       "create with expectedVersion",
       { action: "create", object, id, expectedVersion: 1 },
     ],
-    // `expectedVersion` в `update` необов'язковий (К3): умову безпеки
+    // `expectedVersion` в `update` необов'язковий: умову безпеки
     // `deleteIds` тепер тримає запобіжник `prepareInput` (тест у
     // `server/__tests__/phase.test.ts`); у `delete` версія обов'язкова.
     ["delete without expectedVersion", { action: "delete", object, id }],

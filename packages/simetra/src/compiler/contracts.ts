@@ -88,7 +88,7 @@ export interface PostingContract {
   /**
    * Привілейовані функції рухів: ядро `post` кличе `postMovements`, яка
    * бере попередні замки ключів, видаляє старі рухи й пише нові; `unpost` —
-   * `unpostMovements` (Р-К3-2).
+   * `unpostMovements` (спека «Документ» §5.4).
    */
   postMovements: QualifiedName
   unpostMovements: QualifiedName
@@ -112,7 +112,7 @@ export interface PostingContract {
     source: "query" | "constructor"
     function: QualifiedName
     /**
-     * `<doc>_<reg>_balance_check` — читання для контролю залишку (Р-К3-7).
+     * `<doc>_<reg>_balance_check` — читання для контролю залишку (спека «Документ» §5.5).
      * Є лише за фактами контракту регістра: віртуальна таблиця `balance` і
      * код ключа `keyCode`, не за видом регістра.
      */
@@ -131,7 +131,7 @@ export interface PostingContract {
 }
 
 /**
- * Читання залишку для контролю (К3): віртуальна таблиця `balance` з ключем і
+ * Читання залишку для контролю: віртуальна таблиця `balance` з ключем і
  * код ключа регістра — факти контракту, не вид регістра. Одне правило для
  * `PostingContract.balanceCheck`, функції `balance_check` і запису каталогу.
  */
@@ -150,9 +150,9 @@ export interface VirtualTableContract {
   kind: VirtualTableKind
   function: QualifiedName
   /**
-   * `balance` (формула B, Р-К5a-1): `totals` мінус `turnovers_month` місяців
+   * `balance` (формула B, спека «Регістри» §5.2): `totals` мінус `turnovers_month` місяців
    * після місяця моменту мінус активні рухи місяця моменту після межі. Межа
-   * (Р-К5a-2) — строге доповнення: реєстратор заданий, коли не `NULL` обидва
+   * (спека «Регістри» §5.2) — строге доповнення: реєстратор заданий, коли не `NULL` обидва
    * `p_recorder_type` і `p_recorder_id`. Без реєстратора — залишок на `p_at`
    * включно (хвіст: `period > p_at`); з ним — залишок до кортежу `(period,
    * recorder_type, recorder_id) < (p_at, p_recorder_type, p_recorder_id)`
@@ -178,7 +178,7 @@ export interface VirtualTableContract {
   }[]
   /**
    * Колонки ключа результату (носій скоупу, виміри) у порядку аргументів
-   * функції коду ключа (Р-К5a-4); є в кожній віртуальній таблиці регістра
+   * функції коду ключа (спека «Регістри» §5.2); є в кожній віртуальній таблиці регістра
    * накопичення. Читач пише над результатом `<keyCode>(<key>) = ANY(<коди>)`.
    */
   key?: string[]
@@ -213,7 +213,7 @@ export interface RegisterContract {
    * `origin.elementId` однозначний, тож П3 не шукає тут `resources`.
    */
   totals?: QualifiedName
-  /** Функція коду ключа К4: є рівно тоді, коли регістр має `totals`. */
+  /** Функція коду ключа: є рівно тоді, коли регістр має `totals`. */
   keyCode?: QualifiedName
   turnoversMonth?: {
     table: QualifiedName
@@ -807,7 +807,7 @@ const VIRTUAL_TABLES: Record<
     label: "balance",
     // Реєстратор межує залишок кортежем `(period, recorder_type,
     // recorder_id)`: без `p_inclusive` — до документа без його рухів (так
-    // читає проведення), з ним — разом із ними (Р-К5a-2).
+    // читає проведення), з ним — разом із ними (спека «Регістри» §5.2).
     parameters: [
       { name: "p_at", type: TIMESTAMP },
       { name: "p_recorder_type", type: "text" },
@@ -1320,7 +1320,7 @@ export function derivedFunctions(
       description: `movement query of ${document.name} into ${register.name}`,
       movementQuery: true,
     })
-    // Читання для контролю (Р-К3-7) — з надлишком, як обгортка: чи має регістр
+    // Читання для контролю (спека «Документ» §5.5) — з надлишком, як обгортка: чи має регістр
     // `balance` і код ключа, тут ще не зважується, зайве резервування лише
     // звужує простір імен.
     result.push({
