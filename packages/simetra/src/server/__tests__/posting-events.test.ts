@@ -580,6 +580,29 @@ describe("ctx.reject with shortage", () => {
     ])
   })
 
+  // Перевірене й віддане — одна копія: геттер хука, що міняє значення між
+  // читаннями, інакше проніс би на дріт ключ, якого перевірка не бачила.
+  it("checks and keeps one copy of the key", async () => {
+    let reads = 0
+    const key = {
+      org: ORG,
+      get item() {
+        return reads++ === 0 ? ITEM : "not-a-uuid"
+      },
+    }
+    const { result } = await run(act("post"), {
+      "Document.Doc": {
+        posting: ({ ctx }) =>
+          ctx.reject("not-enough-stock", { shortage: { ...shortage, key } }),
+      },
+    })
+    expect(await failureOf(result)).toEqual({
+      code: "command.rejected",
+      reason: "not-enough-stock",
+      shortage,
+    })
+  })
+
   it("keeps the path form of reject", async () => {
     const { result } = await run(act("post"), {
       "Document.Doc": {

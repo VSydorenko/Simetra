@@ -275,10 +275,12 @@ function shortageOf(
 ): Shortage | undefined {
   if (!isPlainObject(raw)) return undefined
   const ref = metadataRefSchema.safeParse(raw.register)
-  const { resource, key } = raw
-  if (!ref.success || typeof resource !== "string" || !isPlainObject(key)) {
+  const { resource, key: own } = raw
+  if (!ref.success || typeof resource !== "string" || !isPlainObject(own)) {
     return undefined
   }
+  // Перевіряється й іде далі одна копія: геттер хука прочитано один раз.
+  const key = { ...own }
   const moved = new Set(
     object.operations?.post?.recorderForeignKeys.map((fk) => fk.registerId)
   )
@@ -309,5 +311,5 @@ function shortageOf(
     if (error instanceof WireEncodeError) return undefined
     throw error
   }
-  return { register: ref.data, resource, key: { ...key } }
+  return { register: ref.data, resource, key }
 }
