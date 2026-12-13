@@ -212,6 +212,7 @@ import {
   noRightsFacts,
   objectRefs,
   readRightsSourceFacts,
+  rightsCatalogEntries,
   rightsSourceDiagnostics,
   rightsSourceInput,
   type RightsOrphans,
@@ -987,6 +988,13 @@ export async function buildPlan(
   if (!read.ok) return refused([read.unsupported])
   const { state, identity } = read
   if (state.status === "corrupt") return refused([state.diagnostic])
+  // Наявний об'єкт, що вперше стає каталогом прав, — відмова на кожному плані,
+  // а не лише в переході промоції (спека прав §4.7)
+  const entries = rightsCatalogEntries(
+    model,
+    state.status === "applied" ? state.marker.snapshot : undefined
+  )
+  if (entries.length > 0) return refused(entries)
   // Каталог рантайму, який план запише в marker: бік «після» звіту хостів і
   // умова «нічого застосовувати»
   const runtimeCatalog = buildRuntimeCatalog(model)

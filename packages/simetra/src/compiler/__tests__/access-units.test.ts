@@ -151,7 +151,9 @@ describe("accessContracts", () => {
         scopeKindId: org.id,
         carrier: "org_id",
         setFunction: model.scopeKinds[0]!.setFunction,
-        verbatim: false,
+        // Дослівна функція множини виду — межа завжди через обгортку
+        // `simetra.rights_scope_set` (Р-F1-3), і без знімка актора.
+        verbatim: true,
       })
       expect(record.publicRead).toEqual([])
     }
@@ -1862,7 +1864,7 @@ describe("tenant boundary with an actor snapshot", () => {
     expect(boundaries.length).toBeGreaterThan(0)
     for (const unit of cores)
       expect(unit.sql, unit.identity).not.toContain("public.org_ids()")
-    // Без знімка (`verbatim: false`) — дослівна функція напряму.
+    // `verbatim: false` і без умови службового актора — функція виду напряму.
     expect(
       tenantBoundary(
         { ...task.scope!, verbatim: false, service: undefined },

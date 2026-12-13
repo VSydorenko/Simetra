@@ -155,6 +155,7 @@ export const CATALOG_COMPATIBILITY_RULES = {
   rightsSnapshot: equal,
   selfSignUp: equal,
   invitations: equal,
+  scopeKinds: equal,
   adoptedFacts: equal,
   roles: sameByIdWithoutTitle,
   rightsSets: sameByIdWithoutTitle,

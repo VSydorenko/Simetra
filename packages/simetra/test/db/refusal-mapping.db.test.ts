@@ -61,6 +61,7 @@ const catalog: RuntimeCatalog = {
   format: 1,
   platformVersion: "0.0.0-test",
   snapshotHash: "hash",
+  scopeKinds: false,
   provider: "postgres",
   objects: [node, child],
 }

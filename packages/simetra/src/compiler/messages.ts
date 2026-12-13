@@ -1566,6 +1566,30 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Postgres обчислює подання, вираз політики й вирази за замовчуванням, генеровані, CHECK та індексів прийнятої таблиці на кожному читанні чи записі, зокрема ролі API, тож вони кличуть лише вбудовані з переліку (некваліфіковані чи pg_catalog.<ім'я>), функції моделі за схемою й іменем і поіменні функції провайдера, як-от auth.uid(). Значення колонки за замовчуванням може ще кликати nextval('<схема>.<послідовність>') послідовності моделі. set_config, функції, що виконують текст SQL, та інші функції відмовляються в будь-якому файлі, борг включно. Перенесіть логіку у функцію моделі й кличте її кваліфікованим іменем або в команду об'єкта.",
     },
   },
+  "sql.scope-set-direct-call": {
+    en: (p) =>
+      `${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of scope kind ${p.kind}`,
+    uk: (p) =>
+      `${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind}`,
+    hint: {
+      en: (p) =>
+        `Call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call.`,
+      uk: (p) =>
+        `Кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик.`,
+    },
+  },
+  "sql.debt-scope-set-call": {
+    en: (p) =>
+      `Debt SQL unit ${p.unit}${p.line === undefined ? "" : ` at line ${p.line}`} calls ${p.call} directly, the set function of scope kind ${p.kind}`,
+    uk: (p) =>
+      `Одиниця боргового SQL ${p.unit}${p.line === undefined ? "" : ` у рядку ${p.line}`} викликає ${p.call} напряму — функцію множини виду скоупу ${p.kind}`,
+    hint: {
+      en: (p) =>
+        `Debt SQL (listed in sql-debt.json) may keep this call while it stays debt: code that runs inside a command or a head never reaches it, and a head that does reach it is refused (sql.scope-set-direct-call). When you convert the unit, call ${p.wrapper} instead: the scope pin and the actor snapshot narrow only that call.`,
+      uk: (p) =>
+        `Борговий SQL (перелічений у sql-debt.json) може лишати цей виклик, поки він — борг: код посеред команди й голова його не досягають, а голову, що досягає, відмовлено (sql.scope-set-direct-call). Під час конверсії одиниці кличте ${p.wrapper}: закріплення скоупу й знімок актора звужують лише цей виклик.`,
+    },
+  },
   "sql.namespace-conflict": {
     en: (p) =>
       `${p.identity} at line ${p.line} takes ${p.key} in ${catalogOf(p.space)}, already taken by ${p.other}`,
@@ -6025,6 +6049,16 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Перевірте id цих рядків і приберіть або оновіть їх командами адміністрування прав.",
     },
   },
+  "plan.rights-catalog-entry": {
+    en: (p) =>
+      `${p.kind} ${p.name} (${p.objectId}) becomes a membership or role-assignments catalog, but it already exists on the target: its existing rows were never judged by the service-user write rule`,
+    uk: (p) =>
+      `${p.kind} ${p.name} (${p.objectId}) стає довідником членства чи призначень ролей, але вже є на цілі: його наявних рядків правило запису службових користувачів ніколи не судило`,
+    hint: {
+      en: "No plan was written. Turning an existing object into a membership or role-assignments catalog is not supported yet; declare a new catalog instead.",
+      uk: "План не записано. Перетворення наявного об'єкта на довідник членства чи призначень ролей ще не підтримується; оголосіть новий довідник.",
+    },
+  },
   "plan.not-null-violation": {
     en: (p) =>
       p.detail === "promotion"
@@ -6251,8 +6285,8 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
     uk: (p) =>
       `Схема ${p.schema} у ${p.database} небезпечна для сесії суперкористувача (${p.reason}): її власник чи вміст можуть виконати код з правами суперкористувача`,
     hint: {
-      en: "This step was refused before it ran; roles or the database created earlier stay. The database owner can create objects there, so `simetra roles` refuses instead of installing an extension or running a grant next to them. Make the schema extensions belong to a superuser with no CREATE for anyone else and no objects of other owners, keep plpgsql_check in the schema extensions, make better_auth belong to the auth login role, take CREATE on the database and on public away from the auth login role, drop its objects outside better_auth, and remove any search_path of that role for this database other than better_auth. Then run the command again.",
-      uk: "Цей крок відхилено до його виконання; створені раніше ролі чи база лишаються. Власник бази може створювати там об'єкти, тож `simetra roles` відмовляє, а не ставить розширення чи видає гранти поруч із ними. Зробіть власником схеми extensions суперкористувача без CREATE для інших і без об'єктів чужих власників, тримайте plpgsql_check у схемі extensions, зробіть власником better_auth роль входу auth, заберіть у неї CREATE на базу й на public, видаліть її об'єкти поза better_auth і приберіть її search_path для цієї бази, окрім better_auth. Потім повторіть команду.",
+      en: "This step was refused before it ran; roles or the database created earlier stay. The database owner can create objects there, so `simetra roles` refuses instead of installing an extension or running a grant next to them. Make the schema extensions belong to a superuser with no CREATE for anyone else and no objects of other owners, keep plpgsql_check in the schema extensions, make better_auth and agent_oauth belong to the auth login role, take CREATE on the database and on public away from the auth login role, drop its objects outside better_auth and agent_oauth, and remove any search_path of that role for this database other than better_auth. Then run the command again.",
+      uk: "Цей крок відхилено до його виконання; створені раніше ролі чи база лишаються. Власник бази може створювати там об'єкти, тож `simetra roles` відмовляє, а не ставить розширення чи видає гранти поруч із ними. Зробіть власником схеми extensions суперкористувача без CREATE для інших і без об'єктів чужих власників, тримайте plpgsql_check у схемі extensions, зробіть власником better_auth і agent_oauth роль входу auth, заберіть у неї CREATE на базу й на public, видаліть її об'єкти поза better_auth і agent_oauth і приберіть її search_path для цієї бази, окрім better_auth. Потім повторіть команду.",
     },
   },
   "roles.unsafe-template": {

@@ -3,7 +3,7 @@
 Issue: #143, #181, #486 — статус лише в GitHub
 Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) · ADR: [ADR-0154](../../adr/0154-balance-control-is-application-policy.md), [ADR-0023](../../adr/0023-register-reads-view-contract-monthly-turnovers.md) · Parent: [спека П4-C](2026-12-05-p4-c-posting-design.md)
 
-Блоки К4, К5a, К5b, К6 (§3 і §4 батьківської спеки). Регістр накопичення — фізика
+Блоки К4, К5a, К5b, К6 (§3 і §4 батьківської спеки; К6 — віха М5). Регістр накопичення — фізика
 спеки П2 §7 і [«Платформи в Postgres»](2026-10-01-platform-in-postgres-design.md)
 §6 (рухи, `<reg>_turnovers_month`, `<reg>_totals`). Приклади синтетичні:
 регістр залишків `Stock` з вимірами `warehouse`, `item` і ресурсом
@@ -235,7 +235,9 @@ false)`:
 - з реєстратором — рухи, чий `(period, recorder_type, recorder_id)` `<` (за
   `p_inclusive` — `<=`) `(p_at, p_recorder_type COLLATE pg_catalog."C",
   p_recorder_id)`;
-- формула: **залишок читається назад від `totals`** — `totals` ключа мінус
+- формула ([дослідження
+  регістрів](../../research/runtime/accumulation-registers-research-2026-12.md)
+  §5): **залишок читається назад від `totals`** — `totals` ключа мінус
   `turnovers_month` місяців після місяця моменту в поясі проєкту мінус активні
   рухи місяця моменту, що лежать на межі чи після неї. Межа хвоста — строге
   доповнення межі залишку: без реєстратора `period > p_at`; з реєстратором

@@ -50,6 +50,7 @@ import {
   gaugeRichTextLayer,
   gaugeMaxBytesLayer,
   gaugeRowRule,
+  externalScopeKindOnly,
   EVERYONE_ID,
   ORG_ADMIN_ID,
   PROJECT_LEAD_ID,
@@ -61,6 +62,7 @@ import {
   rolesAndSets,
   rootCreationDomain,
   runtimeValuesLayer,
+  singleTenantRights,
   statusEnumeration,
   ticketNoticeHandler,
   withSql,
@@ -699,6 +701,33 @@ describe("signalObject", () => {
   })
 })
 
+// Р-F4-4: прапорець видів скоупу — від видів проєкту тією самою умовою, що й
+// читач закріплення, а не від об'єктів каталогу.
+describe("buildRuntimeCatalog: scopeKinds", () => {
+  const marked = (c: RuntimeCatalog) =>
+    c.objects.some(
+      (o) => o.scopeKindId !== undefined || o.rights?.root !== undefined
+    )
+
+  it("is set in a project with scope kinds and absent without", async () => {
+    expect(catalog.scopeKinds).toBe(true)
+    const single = await compileRights(singleTenantRights())
+    expect(single.diagnostics).toEqual([])
+    expect(buildRuntimeCatalog(single.model!).scopeKinds).toBe(false)
+  })
+
+  it("is set for an external-root scope kind with no scoped object", async () => {
+    const { model: kinds, diagnostics } = await compileRights(
+      externalScopeKindOnly()
+    )
+    expect(diagnostics).toEqual([])
+    const built = buildRuntimeCatalog(kinds!)
+    // Передумова: ознак виду в об'єктах немає, тож прапорець — лише з проєкту
+    expect(marked(built)).toBe(false)
+    expect(built.scopeKinds).toBe(true)
+  })
+})
+
 describe("buildRuntimeCatalog: signal", () => {
   it("Users is not a signal object once its boundary is generated", () => {
     // Передумова: без видимих користувачів межі «Користувачів» немає, і кейс
@@ -1177,14 +1206,14 @@ describe("buildRuntimeCatalog: CHECK columns", () => {
   // (обчислений на коміті до неї). Зміна фікстури чи платформних таблиць
   // знімка (outbox сигналів) чи нові згенеровані одиниці (знімок прав клієнта, оракул сигналу,
   // функції відправки, виклик сигналу в ядрі, тригери сигналу прав, гілки каналів прав
-  // в оракулі, опції оболонки ядра, функція порожності `RichText`, факт неявного читання контейнера), нові контракти (передвизначені рядки до засіву), нормалізовані колонки полів пошуку (і межа їхнього префікса), тригер підсумків, код ключа і його індекси, покривний індекс оборотів (Р-К5a-9), функції перерахунку й перевірки (спека «Регістри» §5.1), функції віртуальних таблиць регістрів (§5.2), форма даних об'єктів у знімку (нумерація К1 замінила поля номера й коду полем `numbering`; її таблиці лічильника й реєстру — у знімку кожного проєкту; функція перезасіву нумерації — нова згенерована одиниця), зняття `number_period` і `UNIQUE` номера з шапок (#144), правила тригера ефектів (вставка учасника, спека запрошень §3) чи правило ідентичності одиниць (`sql/identity.ts`) чи контракт проведення без `save` (К2, Р-К2-6), документ і ключ ТЧ без `DEFAULT`, ядро команд документа (К2), відмова `posted` у `mark_deletion` документа (Р-К2-5), рухи реєстратора `TaskReport` у регістр `TaskHours` (К3, зв'язок документ ↔ регістр), інваріант реєстратора (К3, Р-К3-12: `UNIQUE (id, posted)` шапки, `recorder_posted` і `rec_<мітка>` рухів), незмінність проведеного (К3, Р-К3-5: правило стану й запобіжники `TRUNCATE`), контракт проведення К3 (`PostingContract`, задача 2.1), ядра `post`, `unpost`, `lock`, `reopen` документа (К3, задача 2.3), функції рухів `post_movements`, `unpost_movements` (К3, задача 2.4), читання для контролю `<doc>_<reg>_balance_check` (К3, задача 2.5), канал регістра в оракулі й `invalidate` у функціях рухів (К5b, Р-К5b-9, -11), CHECK `user_kind` «Користувачів» зі службовими видами (ПМ1), правила службових користувачів (ПМ1: таблиця факту рівня, правила тригера ефектів, фільтри джерел, умова `everyUser`, форма множин скоупів знімка прав клієнта), фільтр виду носіїв `fullAccess` над кандидатами з архетипом (Рх20), межа видимості викликача `rights_explain` запитом межі RLS змінюють і цей літерал.
+  // в оракулі, опції оболонки ядра, функція порожності `RichText`, факт неявного читання контейнера), нові контракти (передвизначені рядки до засіву), нормалізовані колонки полів пошуку (і межа їхнього префікса), тригер підсумків, код ключа і його індекси, покривний індекс оборотів (Р-К5a-9), функції перерахунку й перевірки (спека «Регістри» §5.1), функції віртуальних таблиць регістрів (§5.2), форма даних об'єктів у знімку (нумерація К1 замінила поля номера й коду полем `numbering`; її таблиці лічильника й реєстру — у знімку кожного проєкту; функція перезасіву нумерації — нова згенерована одиниця), зняття `number_period` і `UNIQUE` номера з шапок (#144), правила тригера ефектів (вставка учасника, спека запрошень §3) чи правило ідентичності одиниць (`sql/identity.ts`) чи контракт проведення без `save` (К2, Р-К2-6), документ і ключ ТЧ без `DEFAULT`, ядро команд документа (К2), відмова `posted` у `mark_deletion` документа (Р-К2-5), рухи реєстратора `TaskReport` у регістр `TaskHours` (К3, зв'язок документ ↔ регістр), інваріант реєстратора (К3, Р-К3-12: `UNIQUE (id, posted)` шапки, `recorder_posted` і `rec_<мітка>` рухів), незмінність проведеного (К3, Р-К3-5: правило стану й запобіжники `TRUNCATE`), контракт проведення К3 (`PostingContract`, задача 2.1), ядра `post`, `unpost`, `lock`, `reopen` документа (К3, задача 2.3), функції рухів `post_movements`, `unpost_movements` (К3, задача 2.4), читання для контролю `<doc>_<reg>_balance_check` (К3, задача 2.5), канал регістра в оракулі й `invalidate` у функціях рухів (К5b, Р-К5b-9, -11), CHECK `user_kind` «Користувачів» зі службовими видами (ПМ1), правила службових користувачів (ПМ1: таблиця факту рівня, правила тригера ефектів, фільтри джерел, умова `everyUser`, форма множин скоупів знімка прав клієнта), фільтр виду носіїв `fullAccess` над кандидатами з архетипом (Рх20), межа видимості викликача `rights_explain` запитом межі RLS, читач закріплення скоупу (Р-F1-2), закріплення в тілах множин і членства та обгортка дослівного виду (Р-F1-3, Р-F1-4), закріплення «моїх скоупів», носіїв актора й відмови творця кореня та прийняття запрошення (Р-F1-4, Р-F1-6), гейт аналізу без глобального запиту під закріпленням (Р-F1-7), відмова закріпленому акторові в ядрі створення кореня (Р-F1-6) змінюють і цей літерал.
   it("stays outside the canonical snapshot and the hash", async () => {
     const { model: m } = await checksOf(policyDomain(runtimeValuesLayer()))
     expect(m.checkColumns.length).toBeGreaterThan(0)
     expect(canonicalSnapshot(m)).not.toHaveProperty("checkColumns")
     expect(await modelHash({ ...m, checkColumns: [] })).toBe(m.hash)
     expect(m.hash).toBe(
-      "48eb89a720881aab4e856122dd2490c791ef3b920ebd8494464c736d13e69b96"
+      "5c6e0adb1d6b59609db67302039152c1c8f8a5e2497ea377b41bacef24880b1c"
     )
   })
 })

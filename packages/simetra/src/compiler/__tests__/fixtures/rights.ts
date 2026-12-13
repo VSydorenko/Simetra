@@ -621,6 +621,37 @@ export function singleTenantRights(
 }
 
 /**
+ * Проєкт з одним видом скоупу на зовнішньому корені й без жодного
+ * скоупленого об'єкта (Р-F4-4): ознак виду в об'єктах каталогу немає, а
+ * читач закріплення є. Прив'язку до контейнера прав і грант контейнерної
+ * ролі прибрано: з видом скоупу вони вимагали б скоупленого носія.
+ */
+export function externalScopeKindOnly(
+  provider: DatabaseProvider = "postgres"
+): Map<string, string> {
+  return singleTenantRights(
+    {
+      [PROJECT_FILE]: {
+        scopeKinds: [
+          {
+            id: TEAM_KIND_ID,
+            name: "team",
+            physicalName: "team_id",
+            root: {
+              external: { schema: "public", table: "teams", column: "id" },
+            },
+            setFunction: { schema: "public", name: "team_ids" },
+          },
+        ],
+      },
+      [TASK_FILE]: { containerBinding: undefined },
+      [ROLE_FILE("ProjectLead")]: { grants: [] },
+    },
+    provider
+  )
+}
+
+/**
  * Вимір `region` зі зв'язком через прийняту `CustomTable` `MemberRegion` замість
  * регістра: платформа не ставить на неї тригерів, тож значення виміру свіжіють
  * лише за інтервалом.
@@ -3763,5 +3794,248 @@ function signalTopicLayer(): Layer {
         grants: [grant(objects(["Document", "Announcement"]), ["read"], "own")],
       }
     ),
+  }
+}
+
+const PRINCIPALS: Layer = {
+  [PROJECT_FILE]: {
+    database: { provider: "postgres" },
+    principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
+  },
+}
+
+/**
+ * Об'єднання фікстур стражів читачів прав (T1 і T2): кожен умовний
+ * генератор, що читає членство, призначення чи межу.
+ */
+export const RIGHTS_READER_FIXTURES: [string, () => Map<string, string>][] = [
+  [
+    "policy",
+    () =>
+      policyDomain(
+        adminRoles(),
+        commandCoreLayer(),
+        writeRoles(),
+        cappedRoles(),
+        secondScopeKind(),
+        INVITATIONS,
+        PRINCIPALS
+      ),
+  ],
+  ["adopted", () => adoptedSourcesDomain(PRINCIPALS)],
+  // Функції прав без довідників прав: знімка немає, тож політика кличе
+  // дослівну функцію множини напряму (`scopeSetCall`).
+  [
+    "directBoundary",
+    () =>
+      adoptedSourcesDomain(
+        without(
+          ORG_ROLES_FILE,
+          ORG_ASSIGNMENTS_FILE,
+          ROLE_FILE("OrgAdmin"),
+          ROLE_FILE("OrgMember"),
+          ROLE_FILE("TaskEditors"),
+          ROLE_FILE("TaskReaders")
+        )
+      ),
+  ],
+  ["actorSnapshot", () => actorSnapshotDomain(adminRoles())],
+  ["adoptedSnapshot", () => adoptedSnapshotDomain()],
+  ["signal", () => signalTopicDomain()],
+  [
+    "dimension",
+    () => {
+      const files = policyDomain(dimensionFunction())
+      files.set("sql/public/region.sql", DIMENSION_SQL)
+      return files
+    },
+  ],
+]
+
+/**
+ * Дуга зміни режиму (#722): таблиця прийнятого джерела дуги стає каталогом
+ * прав над тими самими рядками. `intermediate` — модель без джерела дуги, що
+ * компілюється чисто (перше з двох застосувань): для членства вид `org`
+ * лишається без членства, тож ролі рівня `org` і власність через учасника
+ * прибрано; для глобальних призначень прибрано роль `Support` джерела, а
+ * «Ролі» глобального рівня оголошено. `mapping(true)` промотує в каталог
+ * прав, `mapping(false)` — у звичайний довідник над тими самими колонками
+ * (контроль); `rightsData` — поля, що роблять файл `file` каталогом прав.
+ */
+export interface RegimeArc {
+  arc: string
+  intermediate: () => Map<string, string>
+  mapping: (rights: boolean) => PromoteInput
+  file: string
+  /** Id таблиці джерела — він же id довідника після промоції. */
+  objectId: string
+  /** Ім'я довідника після промоції. */
+  name: string
+  rightsData: Record<string, unknown>
+  /** Відмова `promote` над моделлю з джерелом (одна зміна моделі). */
+  sourceRefusal: [code: string, pointer: string]
+  /** Таблиця джерела, що стає каталогом. */
+  table: string
+}
+
+export function regimeArcs(): RegimeArc[] {
+  const membershipData = { membership: { user: "user" } }
+  const globalData = { role: "roleAssignments" }
+  return [
+    {
+      arc: "membership",
+      intermediate: () =>
+        adoptedSourcesDomain(
+          {
+            [PROJECT_FILE]: {
+              membershipSources: [],
+              assignmentSources: [
+                globalGrantsSource({
+                  table: ref("CustomTable", "GlobalGrant"),
+                }),
+              ],
+            },
+          },
+          without(
+            ROLE_FILE("OrgAdmin"),
+            ROLE_FILE("OrgMember"),
+            ROLE_FILE("ProjectLead"),
+            ORG_ROLES_FILE,
+            ORG_ASSIGNMENTS_FILE
+          ),
+          {
+            [TASK_FILE]: { ownership: undefined },
+            [COMMENT_FILE]: { ownership: undefined },
+            [TASK_REPORT_FILE]: { ownership: undefined },
+          }
+        ),
+      mapping: (rights) =>
+        promoteInput.parse({
+          target: { name: "Membership" },
+          into: {
+            kind: "Catalog",
+            name: "Membership",
+            data: { numbering: false, ...(rights ? membershipData : {}) },
+          },
+          columns: {
+            id: { to: "standard", name: "ref" },
+            orgId: { to: "scope" },
+            userId: {
+              to: "attribute",
+              element: {
+                name: "user",
+                type: "Ref",
+                ref: ref("Catalog", "Users"),
+              },
+            },
+            isActive: {
+              to: "attribute",
+              element: { name: "isActive", type: "Boolean" },
+            },
+          },
+          conversions: { "Membership#uniques/0": "removed" },
+        }),
+      file: "catalogs/Membership/Membership.meta.json",
+      objectId: MEMBERSHIP_ID,
+      name: "Membership",
+      rightsData: membershipData,
+      sourceRefusal: [
+        "promote.retired-referenced",
+        "/membershipSources/0/columns/scope",
+      ],
+      table: "membership",
+    },
+    {
+      arc: "global assignments",
+      intermediate: () =>
+        adoptedSourcesDomain(
+          { [PROJECT_FILE]: { assignmentSources: [grantsSource()] } },
+          without(ROLE_FILE("Support")),
+          {
+            [GLOBAL_ROLES_FILE]: systemCatalog(
+              GLOBAL_ROLES_ID,
+              "GlobalRoles",
+              "global_roles",
+              "rightsRoles",
+              "none"
+            ),
+          }
+        ),
+      // Ключ ролі джерела — текст, а архетип каталогу — uuid ролі: колонки
+      // джерела лишаються реквізитами, стандартні заповнює `fill`.
+      mapping: (rights) =>
+        promoteInput.parse({
+          target: { name: "GlobalGrant" },
+          into: {
+            kind: "Catalog",
+            name: "GlobalRoleAssignments",
+            data: { numbering: false, ...(rights ? globalData : {}) },
+          },
+          columns: {
+            id: { to: "standard", name: "ref" },
+            memberId: {
+              to: "attribute",
+              element: { name: "memberId", type: "UUID" },
+            },
+            roleKey: {
+              to: "attribute",
+              element: { name: "roleKey", type: "Text" },
+            },
+          },
+          fill: rights
+            ? [
+                {
+                  target: { to: "standard", name: "subject" },
+                  expression: `COALESCE(member_id, '${uuid(6999)}'::uuid)`,
+                },
+                {
+                  target: { to: "standard", name: "archetype" },
+                  expression: `CASE role_key WHEN '${ADOPTED_SUPPORT_KEY}' THEN '${SUPPORT_ID}'::uuid END`,
+                },
+              ]
+            : [],
+        }),
+      file: "catalogs/GlobalRoleAssignments/GlobalRoleAssignments.meta.json",
+      objectId: GLOBAL_GRANT_ID,
+      name: "GlobalRoleAssignments",
+      rightsData: globalData,
+      sourceRefusal: ["rights.source-table", "/assignmentSources/1/table"],
+      table: "global_grant",
+    },
+  ]
+}
+
+/** Файли з полями каталогу прав дуги, дописаними у файл `arc.file`. */
+export function withRightsData(
+  files: ReadonlyMap<string, string>,
+  arc: RegimeArc
+): Map<string, string> {
+  const next = new Map(files)
+  const raw = JSON.parse(next.get(arc.file)!) as Record<string, unknown>
+  next.set(arc.file, JSON.stringify({ ...raw, ...arc.rightsData }, null, 2))
+  return next
+}
+
+/**
+ * Друге застосування дуги без каталогу прав: таблицю колишнього джерела
+ * промотовано у звичайний довідник. `intermediate` — модель першого
+ * застосування (без джерела), `promoted` — після промоції, `files` — її файли.
+ */
+export async function regimePromoted(arc: RegimeArc) {
+  const files = arc.intermediate()
+  const intermediate = (await compileRights(files)).model!
+  let n = 950_000
+  const result = await promoteObject(files, arc.mapping(false), {
+    schemaPath: (file, schemaFile) => `schemas-of/${file}/${schemaFile}`,
+    newId: () => uuid(++n),
+  })
+  if (!result.ok)
+    throw new Error(`promotion failed: ${JSON.stringify(result.diagnostics)}`)
+  const promotedFiles = applyChanges(files, result.changes)
+  return {
+    intermediate,
+    promoted: (await compileRights(promotedFiles)).model!,
+    files: promotedFiles,
+    record: result.record!,
   }
 }

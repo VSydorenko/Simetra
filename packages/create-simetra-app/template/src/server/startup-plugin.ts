@@ -1,4 +1,4 @@
-import { appOrigin, authSecret, signalsConfig } from "./config"
+import { agentOauthKeys, appOrigin, authSecret, signalsConfig } from "./config"
 import { assertAuthStartable } from "./start-checks"
 import { signingKeyProblem } from "simetra/server/signals"
 
@@ -12,6 +12,7 @@ import { signingKeyProblem } from "simetra/server/signals"
 export default function startupPlugin(): void {
   appOrigin()
   authSecret()
+  agentOauthKeys()
   assertAuthStartable()
   const signals = signalsConfig()
   if (signals === undefined) return

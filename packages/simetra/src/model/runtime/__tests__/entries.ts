@@ -343,6 +343,7 @@ export const runtimeCatalog = (
   snapshotHash: "hash-1",
   provider: "postgres",
   rightsSnapshot: true,
+  scopeKinds: false,
   adoptedFacts: { membershipKinds: [] },
   roles: [
     {

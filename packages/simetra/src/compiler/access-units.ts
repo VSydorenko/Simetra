@@ -92,15 +92,15 @@ export function accessContracts(
   users: Pick<UsersContract, "objectId"> | undefined,
   attributeCase: AttributeCase,
   /**
-   * Види, чию дослівну функцію множини межа читає через знімок актора
-   * (спека прав §7); без знімка — порожньо.
+   * Види з дослівною функцією множини: межа читає їх лише через
+   * `simetra.rights_scope_set` (спека прав §5.2, Р-F1-3).
    */
-  snapshotSets: ReadonlySet<string>,
+  verbatimKinds: ReadonlySet<string>,
   /**
    * Види з дослівною функцією множини (оголошеною об'єктом) — лише коли є
    * функції прав: умову межі службового актора дає функція прав.
    */
-  verbatimKinds: ReadonlySet<string> = new Set()
+  serviceBoundaryKinds: ReadonlySet<string> = new Set()
 ): AccessContract[] {
   const byId = new Map(objects.map((o) => [o.id ?? "", o]))
   const roots = new Set(
@@ -132,8 +132,8 @@ export function accessContracts(
               ).name,
               setFunction: must(scopeKinds.find((k) => k.id === kindId))
                 .setFunction,
-              verbatim: snapshotSets.has(kindId),
-              ...(users !== undefined && verbatimKinds.has(kindId)
+              verbatim: verbatimKinds.has(kindId),
+              ...(users !== undefined && serviceBoundaryKinds.has(kindId)
                 ? { service: true as const }
                 : {}),
             }
@@ -439,10 +439,12 @@ export function scopeSetSelect(
 
 /**
  * Множина скоупів межі тенанта (спека прав §5.2): функція членства чи —
- * для дослівної функції виду під знімком актора — обгортка
- * `simetra.rights_scope_set`, бо дослівна функція може читати джерела прав,
- * і без знімка межа побачила б зміни власної транзакції. Кличе її лише
- * запит межі `scopeSetSelect`.
+ * для дослівної функції виду — завжди обгортка `simetra.rights_scope_set`
+ * (Р-F1-3). Під знімком актора обгортка читає множину на початок транзакції
+ * (дослівна функція може читати джерела прав), а без знімка — закрита
+ * функція, що несе закріплення скоупу: функції проєкту платформа його не
+ * додасть. Кличе її лише запит межі `scopeSetSelect` — одне місце для
+ * політик, ядра команди й пояснення видимості.
  */
 export function scopeSetCall(
   scope: NonNullable<AccessContract["scope"]>

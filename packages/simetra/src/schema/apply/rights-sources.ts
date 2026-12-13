@@ -1,12 +1,13 @@
 import {
+  holderRows,
   qualified,
   roleTableJoin,
   rightsDomainRows,
   rightsLevelOf,
-  nonServiceHolderRows,
   sourceConditions,
   standardColumn,
   type AssignmentSourceContract,
+  type CompiledModel,
   type Contracts,
   type QualifiedName,
   type RightsLevelKey,
@@ -362,7 +363,9 @@ export function rightsSourceInput(
       },
       // Ті самі не службові носії, що `last-full-access` і `holder-exists`
       // (Р-ПМ1-3): службовий носій рівня не рятує ні на COMMIT, ні в плані
-      holdersSql: nonServiceHolderRows(
+      holdersSql: holderRows(
+        "nonService",
+        {},
         catalog,
         holders,
         source as Pick<PhysicalSnapshot, "tables">,
@@ -383,8 +386,8 @@ export function rightsSourceInput(
           : []),
         ...(holders.users === undefined ? [] : [holders.users.table]),
         // Носії прийнятого джерела членства читають і факт рівня службових
-        // користувачів (`nonServiceHolderRows`): ціль без нього (перше
-        // застосування) носіїв не читає, як і без решти таблиць.
+        // користувачів (`holderRows`): ціль без нього (перше застосування)
+        // носіїв не читає, як і без решти таблиць.
         ...(holders.users !== undefined &&
         scopeKindId !== undefined &&
         !holders.membership.some(
@@ -973,6 +976,66 @@ export async function readRightsSourceFacts(
     }
   )
   return { owners, unknownKeys, ...rights }
+}
+
+// Знімок marker читається вузько: лише id об'єктів і об'єкти каталогів прав.
+const entrySnapshot = z.looseObject({
+  objects: z.array(z.looseObject({ id: z.string() })),
+  contracts: z.looseObject({
+    membership: z.array(z.looseObject({ objectId: z.string() })),
+    rightsCatalogs: z.array(
+      z.looseObject({
+        assignments: z.looseObject({ objectId: z.string() }),
+      })
+    ),
+  }),
+})
+
+/**
+ * Каталоги, що судять правилом запису (спека прав §4.7, §7): об'єкт, який був у
+ * застосованій моделі, а в бажаній уперше стає довідником членства чи
+ * «Призначеннями ролей» (будь-якого рівня), — відмова до #752. Його наявні
+ * рядки правило запису службових користувачів ніколи не судило, хоч би якою
+ * дорогою (промоція, правка після неї, окреме застосування) об'єкт туди
+ * прийшов. Ключ — id об'єкта й контракти, не імена; порожня таблиця — теж
+ * відмова. Перше застосування (`applied` немає) нічого старого не має.
+ */
+export function rightsCatalogEntries(
+  model: Pick<CompiledModel, "objects" | "contracts">,
+  applied: unknown
+): EngineDiagnostic[] {
+  if (applied === undefined) return []
+  const parsed = entrySnapshot.safeParse(applied)
+  if (!parsed.success)
+    throw new Error(
+      `marker snapshot does not have the canonical form: ${parsed.error.message}`
+    )
+  const old = parsed.data
+  const existed = new Set(old.objects.map((o) => o.id))
+  const was = {
+    membership: new Set(old.contracts.membership.map((m) => m.objectId)),
+    assignments: new Set(
+      old.contracts.rightsCatalogs.map((c) => c.assignments.objectId)
+    ),
+  }
+  const entering = new Set([
+    ...model.contracts.membership
+      .map((m) => m.objectId)
+      .filter((id) => !was.membership.has(id)),
+    ...model.contracts.rightsCatalogs
+      .map((c) => c.assignments.objectId)
+      .filter((id) => !was.assignments.has(id)),
+  ])
+  return model.objects
+    .filter((o) => existed.has(o.id) && entering.has(o.id))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((o) =>
+      applyDiagnostic("plan.rights-catalog-entry", "error", {
+        objectId: o.id,
+        kind: o.kind,
+        name: o.name,
+      })
+    )
 }
 
 /**

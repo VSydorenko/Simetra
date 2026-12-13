@@ -342,6 +342,11 @@ key in such a table through `sourceKeys`.
   (`plan.rights-source-access`). Rows with a role key no role declares in
   `sourceKeys` grant nothing; `plan` reports them
   (`plan.rights-source-unknown-keys`).
+- **Promotion into rights catalogs.** Promoting a table into a membership or
+  role-assignments catalog, and turning an existing object into such a
+  catalog, is refused until #752 (`promote.unit-unsupported`,
+  `plan.rights-catalog-entry`). A table that is a rights source stays a
+  CustomTable (`rights.source-table`).
 - **The platform only reads sources.** Whatever writes a source table
   belongs to the application; the rights safeguards (last-holder guards,
   versions, the rights journal) do not apply to those writes, which the

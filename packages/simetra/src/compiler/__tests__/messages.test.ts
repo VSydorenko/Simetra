@@ -1153,6 +1153,10 @@ describe("messages catalog", () => {
     ],
     ["plan.rights-full-access-lost", { scopes: "global, scope:org:A" }],
     [
+      "plan.rights-catalog-entry",
+      { kind: "Catalog", name: "Membership", objectId: "m-1" },
+    ],
+    [
       "plan.rights-orphans",
       { customRoles: "r1, d1", assignments: "a1", more: 3 },
     ],

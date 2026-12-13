@@ -115,6 +115,9 @@ function grantSteps(m: CompiledModel, fullAccess: boolean): Step[] {
   const header = (fact: string) =>
     `NOT EXISTS (SELECT 1 FROM simetra.rights_tx_header h WHERE h.xid = txid_current() AND h.fact = '${fact}' AND h.actor = ${ME})`
   return [
+    // закріплений актор кореня не створює (Р-F1-6)
+    ["if", "(SELECT simetra.current_pin()) IS NOT NULL"],
+    ["refuse"],
     // (1) контекст create саме цього кореня
     [
       "execsql",
@@ -283,6 +286,7 @@ describe("root creator grant function", () => {
         identity: "function:public.org_member_simetra_member_check(jsonb,uuid)",
       },
       { type: "unit", identity: "function:simetra.command_current()" },
+      { type: "unit", identity: "function:simetra.current_pin()" },
       { type: "unit", identity: "function:simetra.current_user_id()" },
       ...[
         ["public", "org_member"],

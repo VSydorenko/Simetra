@@ -5,6 +5,7 @@
 // стека за раз», «прогін бере вільний живий стек пулу» і «стек після прогону
 // такий самий, як до нього» тримає цей механізм, а не дисципліна в промптах.
 import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import {
   closeSync,
   existsSync,
@@ -29,6 +30,7 @@ import {
   PROVIDER_LOGIN_ROLES,
   PROVIDER_OWNER_ROLES,
 } from "simetra/model"
+import { POSTGRES_AUTH_SCHEMAS } from "../../src/schema/apply/postgres-cluster"
 import {
   enterRun,
   GUARD_APPLICATION_NAME,
@@ -105,7 +107,7 @@ export type Snapshot = Record<
 >
 
 /**
- * Стан стека на старті прогону: знімок і відбиток `better_auth` бази тестів
+ * Стан стека на старті прогону: знімок і відбиток `better_auth` і `agent_oauth` бази тестів
  * (`undefined` — профіль без неї).
  */
 export interface RunStart {
@@ -602,7 +604,7 @@ export async function assertTestRole(
 
 /**
  * Звірка кінця прогону: новий знімок проти знімка `before` і відбиток
- * `better_auth` проти стартового; відмінність — збій прогону з командами
+ * `better_auth` і `agent_oauth` проти стартового; відмінність — збій прогону з командами
  * прибирання.
  */
 export async function endChecks(
@@ -615,7 +617,7 @@ export async function endChecks(
   const identity = await identityFingerprint(p, deps)
   if (identity !== before.identity)
     problems.push(
-      `The run changed better_auth of database ${testsDatabase(p)} (fingerprint ${before.identity ?? "none"} → ${identity ?? "none"}): a test granted, altered or created something there outside a rollback. Restore it by hand; the start check of the next run names only owners, grants, default privileges, trigger state and column names that differ from the db:pg:start state, not other changes the fingerprint covers (column types, role settings).`
+      `The run changed better_auth or agent_oauth of database ${testsDatabase(p)} (fingerprint ${before.identity ?? "none"} → ${identity ?? "none"}): a test granted, altered or created something there outside a rollback. Restore it by hand; the start check of the next run names only owners, grants, default privileges, trigger state and column names that differ from the db:pg:start state, not other changes the fingerprint covers (column types, role settings).`
     )
   if (problems.length > 0) throw new Error(problems.join("\n"))
 }
@@ -718,7 +720,7 @@ export async function assertIdentityState(
       throw new Error(
         `better_auth of database ${database} is not in the db:pg:start state (${differences.join("; ")}): restore it by hand or rebuild the stack (stopping the stack is the owner's call)`
       )
-    return await fingerprintIn(client, table, identityRoleOf(p))
+    return await fingerprintIn(client, identityRoleOf(p))
   } finally {
     await client.end()
   }
@@ -802,7 +804,7 @@ export function identityStateDifferences(
 }
 
 /**
- * Відбиток `better_auth` бази тестів для звірки кінця прогону; `undefined` —
+ * Відбиток `better_auth` і `agent_oauth` бази тестів для звірки кінця прогону; `undefined` —
  * профіль без цієї схеми.
  */
 export async function identityFingerprint(
@@ -813,25 +815,31 @@ export async function identityFingerprint(
   if (table === undefined) return undefined
   const client = await openAdmin(testSuperuserUrl(), testsDatabase(p), deps)
   try {
-    return await fingerprintIn(client, table, identityRoleOf(p))
+    return await fingerprintIn(client, identityRoleOf(p))
   } finally {
     await client.end()
   }
 }
 
-async function fingerprintIn(
+// Відбиток — усі схеми ролі auth (`better_auth` і `agent_oauth`): грант чи
+// таблиця, лишені тестом поза відкатом у схемі сервера авторизації агентів,
+// так само не видні знімку стека, як і в `better_auth`
+export async function fingerprintIn(
   client: GuardClient,
-  table: { schema: string },
   identityRole: string
 ): Promise<string> {
-  const row = (
-    await client.query<{ fingerprint: string }>(IDENTITY_SQL.fingerprint, [
-      table.schema,
-      identityRole,
-    ])
-  ).rows[0]
-  if (row === undefined) throw new Error("better_auth fingerprint: no row")
-  return row.fingerprint
+  const parts: string[] = []
+  for (const schema of POSTGRES_AUTH_SCHEMAS) {
+    const row = (
+      await client.query<{ fingerprint: string }>(IDENTITY_SQL.fingerprint, [
+        schema,
+        identityRole,
+      ])
+    ).rows[0]
+    if (row === undefined) throw new Error(`${schema} fingerprint: no row`)
+    parts.push(`${schema} ${row.fingerprint}`)
+  }
+  return createHash("md5").update(parts.join("\n")).digest("hex")
 }
 
 // Перелік контейнерів і бакетів, що впав, валить прогін: порожній замість

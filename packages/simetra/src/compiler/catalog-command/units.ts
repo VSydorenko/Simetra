@@ -29,6 +29,7 @@ import type {
 import { compareStrings } from "../diagnostics"
 import { hierarchyLockSql } from "../hierarchy-units"
 import { CURRENT_USER } from "../membership-functions"
+import { CURRENT_PIN } from "../platform/names"
 import { isSignalObject, tenantBoundary } from "../access-units"
 import { dollarTag } from "../movement-functions"
 import {
@@ -176,6 +177,11 @@ export interface CatalogCommandInput {
   attributeCase: AttributeCase
   provider: DatabaseProvider
   module: string
+  /**
+   * Чи є в проєкті читач закріплення `simetra.current_pin()` (Р-F1-2): ядро
+   * кореня кличе його лише тоді, інакше посилалося б на відсутню функцію.
+   */
+  pinReader: boolean
   /** Одиниці інших генераторів: функції, які кличе тіло, — ребра `requires`. */
   units: readonly Pick<SqlUnit, "class" | "identity">[]
   parse: SqlParser
@@ -467,7 +473,8 @@ export function buildCatalogCommandUnits(
                 createRoot,
                 contract.actions.createRoot,
                 parts,
-                creators.get(contract.objectId)
+                creators.get(contract.objectId),
+                input.pinReader
               ),
             },
           ]),
@@ -1895,8 +1902,8 @@ export function coreFunction(
 
 /**
  * `<корінь>_create_root(p_item jsonb, p_member jsonb, p_member_id uuid)` (спека
- * П4 §6.13): окреме ядро створення кореня виду скоупу. Порядок — перевірка
- * `p_item` (ТЧ на створенні кореня не пишуться) → `p_member` (на виді з
+ * П4 §6.13): окреме ядро створення кореня виду скоупу. Порядок — відмова
+ * закріпленому акторові (Р-F1-6) → перевірка `p_item` (ТЧ на створенні кореня не пишуться) → `p_member` (на виді з
  * `rootCreator` — обов'язковий і перевірений функцією перевірки членства під
  * RLS команди; на виді без — заборонений) → контекст → стан «після» з
  * примушеним автором → перевірка права (булева форма політики `INSERT`
@@ -1910,7 +1917,8 @@ function createRootFunction(
   fn: QualifiedName,
   action: string,
   parts: CoreParts,
-  creator: RootCreator | undefined
+  creator: RootCreator | undefined,
+  pinReader: boolean
 ): string {
   const { table, key } = contract
   const root = `v_in.${q(key)}`
@@ -1934,6 +1942,15 @@ function createRootFunction(
     "END IF;",
   ]
   const statements = [
+    // Закріплений актор кореня не створює (Р-F1-6): новий корінь ніколи не
+    // дорівнює закріпленню. Одна відмова на обидві гілки — і з творцем, і без:
+    // без творця функції гранту, що відмовляє сама, ядро не кличе, а
+    // глобальний `create` дав би закріпленому агентові корінь поза ним.
+    ...(pinReader
+      ? ifThen(`${CURRENT_PIN} IS NOT NULL`, [
+          forbidden(E.forbidden.rightsContext),
+        ])
+      : []),
     ...inputLines({
       table,
       param: "p_item",

@@ -17,6 +17,7 @@ import {
   catalogEntryRegister,
   catalogEntrySection,
   catalogRights,
+  runtimeCatalog,
   runtimeObject,
   runtimeRegister,
 } from "./entries"
@@ -266,6 +267,7 @@ describe("runtimeCatalogSchema", () => {
       platformVersion: "0.0.0-test",
       snapshotHash: "hash-1",
       provider: "supabase",
+      scopeKinds: false,
       objects: [
         {
           id: "00000000-0000-4000-8000-000000000001",
@@ -287,6 +289,14 @@ describe("runtimeCatalogSchema", () => {
     })
     expect(parsed.objects[0]!.operations).toBeUndefined()
   })
+
+  // Fail-closed: каталог без прапорця не читається як «видів скоупу немає».
+  it("rejects a catalog without the scopeKinds flag", () => {
+    const without: Record<string, unknown> = { ...runtimeCatalog() }
+    delete without.scopeKinds
+    expect(runtimeCatalogSchema.safeParse(without).success).toBe(false)
+    expect(runtimeCatalogSchema.safeParse(runtimeCatalog()).success).toBe(true)
+  })
 })
 
 describe("runtimeCatalogSchema: issueInvitation", () => {
@@ -306,6 +316,7 @@ describe("runtimeCatalogSchema: issueInvitation", () => {
   const catalog = (objects: RuntimeObject[], invitations?: true) => ({
     format: 1,
     platformVersion: "0.0.0-test",
+    scopeKinds: false,
     snapshotHash: "hash-1",
     provider: "supabase",
     ...(invitations === undefined ? {} : { invitations }),
@@ -352,6 +363,7 @@ describe("operations.provisionPrincipal", () => {
   const catalogOf = (objects: RuntimeObject[]) => ({
     format: 1,
     platformVersion: "0.0.0-test",
+    scopeKinds: false,
     snapshotHash: "hash-1",
     provider: "postgres",
     objects,
