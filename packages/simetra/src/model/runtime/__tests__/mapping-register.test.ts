@@ -563,6 +563,10 @@ describe("register shortage: errorToWire / errorFromWire", () => {
       { key: { ...wireShortage.key, batch_no: undefined } },
     ],
     [
+      "a key with a column renamed",
+      { key: { ...wireShortage.key, batch_no: undefined, zzz: "1" } },
+    ],
+    [
       "a key with a column beyond the key",
       { key: { ...wireShortage.key, cnt: "1" } },
     ],
