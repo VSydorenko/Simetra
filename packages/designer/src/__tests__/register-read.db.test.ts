@@ -137,9 +137,32 @@ const totalFiles = (): Record<string, unknown> => ({
   }),
 })
 
+const TURNOVER = { kind: "AccumulationRegister", name: "TaskTurnover" } as const
+const TURNOVER_READER_ID = uuid(9974)
+
+/** Читач оборотного `TaskTurnover` тенанта (джерело `turnovers`). */
+const turnoverReaderFile = () =>
+  JSON.stringify(
+    role(
+      TURNOVER_READER_ID,
+      "TurnoverReader",
+      { scopeKind: "org" },
+      {
+        grants: [
+          grant(
+            objects(["AccumulationRegister", "TaskTurnover"]),
+            ["read"],
+            "any"
+          ),
+        ],
+      }
+    )
+  )
+
 async function files(): Promise<Map<string, string>> {
   const out = await postingRuntimeFiles()
   out.set(ROLE_FILE("HoursRegionReader"), regionReaderFile())
+  out.set(ROLE_FILE("TurnoverReader"), turnoverReaderFile())
   for (const [path, content] of Object.entries(totalFiles()))
     out.set(path, JSON.stringify(content))
   return out
@@ -181,12 +204,18 @@ const target = heldTarget(
       TASK_WRITER_ID,
       REGION_READER_ID,
     ])
-    const full = await memberOf(owner, w.org, [ORG_MEMBER_ROLE_ID])
+    const full = await memberOf(owner, w.org, [
+      ORG_MEMBER_ROLE_ID,
+      TURNOVER_READER_ID,
+    ])
     const narrow = await memberOf(owner, w.org, [
       HOURS_REGION_READER_ID,
       REPORT_WRITER_ID,
     ])
-    const foreign = await seedRuntimeActor(owner, [ORG_MEMBER_ROLE_ID])
+    const foreign = await seedRuntimeActor(owner, [
+      ORG_MEMBER_ROLE_ID,
+      TURNOVER_READER_ID,
+    ])
     let tally = ""
     await seedUnderMaintenance(owner, async () => {
       tally = await signUp(owner)
@@ -437,6 +466,30 @@ describe("register read: І-1 under the user's RLS", () => {
     for (const rows of seen) expect(unique(sortedRegions(rows))).toEqual(shown)
   })
 
+  // `turnovers` дає лише оборотний регістр: `TaskTurnover` без виміру
+  // доступу, тож межа тут — тенант; читач чужого тенанта має той самий грант.
+  it("turnovers of TaskTurnover: the reader of the tenant reads its sum, a reader of another tenant reads zero rows", async () => {
+    const source = { virtualTable: "turnovers", from: null, to: null }
+    const read = await rt.read(as("full"), {
+      register: TURNOVER,
+      source,
+      limit: 200,
+    } as Page)
+    const { rows } = await env.owner.query<{ hours: string }>(
+      "SELECT sum(hours)::text AS hours FROM public.task_turnover WHERE org_id = $1 AND active",
+      [env.users.org]
+    )
+    expect(read.rows).toEqual([expect.objectContaining({ org: env.users.org })])
+    expect(Number(read.rows[0]!.hours)).toBe(Number(rows[0]!.hours))
+    expect(
+      await rt.read(as("foreign"), {
+        register: TURNOVER,
+        source,
+        limit: 200,
+      } as Page)
+    ).toEqual({ rows: [] })
+  })
+
   it("the agent read: a register form under the user's rights", async () => {
     const core = createAgentCore({ runtime: rt })
     const result = (await core.read(
@@ -546,9 +599,14 @@ describe("register read: sources", () => {
         "LOCK TABLE public.task_hours IN ACCESS EXCLUSIVE MODE"
       )
       try {
+        const started = performance.now()
         expect(await commandRefusal(timed.read(as("full"), query))).toEqual({
           code: "command.timeout",
         })
+        // Межа оператора (250 мс), а не стеля транзакції читання: без
+        // `statement_timeout` на операторі регістра відмова прийшла б лише
+        // від неї, на порядок пізніше.
+        expect(performance.now() - started).toBeLessThan(5_000)
       } finally {
         await holder.query("ROLLBACK")
       }
