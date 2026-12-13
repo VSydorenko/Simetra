@@ -13,6 +13,7 @@ import {
 import {
   ATTRIBUTE_COMPATIBILITY_RULES,
   OBJECT_COMPATIBILITY_RULES,
+  MOVEMENTS_COMPATIBILITY_RULES,
   REGISTER_COMPATIBILITY_RULES,
   SECTION_COMPATIBILITY_RULES,
   VIRTUAL_TABLE_COMPATIBILITY_RULES,
@@ -93,8 +94,9 @@ const without = <K extends keyof RuntimeCatalog>(key: K): RuntimeCatalog => {
   return copy
 }
 
-// Хеш форми читання тут лишається рівним: правка колонок віртуальної таблиці
-// судиться окремою умовою ⊆, а не лише тим, що хеш зазвичай рухається з нею.
+// Хеш форми читання тут лишається рівним: кожен випадок нижче — або зміна
+// поза формою читання (підпис, функція, таблиця рухів), тобто узгоджений
+// запис, або випадок одного правила поля, що має червоніти й без хешу.
 const withRegister = (change: (r: RuntimeRegister) => RuntimeRegister) =>
   runtimeCatalog({ registers: registers.map(change) })
 
@@ -550,26 +552,36 @@ describe("judgeCatalogCompatibility", () => {
         registers: [...registers, { ...registers[0]!, id: OTHER_ID }],
       }),
     ],
+    // Підписи колонок регістра в SQL не йдуть і в `readHash` не входять:
+    // зміна лише підпису — узгоджений запис, сумісний, як підпис реквізиту.
     [
-      "an applied virtual table with an extra column",
+      "a register field with another label",
       base,
-      withVirtualTable("balance", (t) => ({
-        ...t,
-        columns: [...t.columns, { ...t.columns[1]!, column: "extra" }],
+      withRegister((r) => ({
+        ...r,
+        fields: r.fields.map((f) => ({ ...f, title: { en: "Hours" } })),
       })),
     ],
-    // Колонки джерела регістра — тим самим зіставленням, що й реквізити
-    // об'єкта (за іменем); джерело лише читається, тож нова колонка
-    // застосованого допустима, навіть обов'язкова.
     [
-      "an applied virtual table with a new required column",
+      "a movements column with another label",
+      base,
+      withRegister((r) => ({
+        ...r,
+        movements: {
+          ...r.movements,
+          columns: r.movements.columns.map((c) => ({
+            ...c,
+            description: { en: "Spent hours" },
+          })),
+        },
+      })),
+    ],
+    [
+      "a virtual table column with another label",
       base,
       withVirtualTable("balance", (t) => ({
         ...t,
-        columns: [
-          ...t.columns,
-          { ...t.columns[1]!, name: "cost", column: "cost", required: true },
-        ],
+        columns: t.columns.map((c) => ({ ...c, title: { en: "Balance" } })),
       })),
     ],
     [
@@ -669,6 +681,11 @@ describe("nested rules cover every schema key", () => {
     ["attribute", runtimeAttributeSchema.shape, ATTRIBUTE_COMPATIBILITY_RULES],
     ["register", runtimeRegisterSchema.shape, REGISTER_COMPATIBILITY_RULES],
     [
+      "movements",
+      runtimeRegisterSchema.shape.movements.shape,
+      MOVEMENTS_COMPATIBILITY_RULES,
+    ],
+    [
       "virtual table",
       runtimeRegisterSchema.shape.virtualTables.element.shape,
       VIRTUAL_TABLE_COMPATIBILITY_RULES,
@@ -676,7 +693,11 @@ describe("nested rules cover every schema key", () => {
   ])("%s", (_, shape, rules) => {
     const keys = Object.keys(shape)
     expect(keys).toContain(
-      rules === VIRTUAL_TABLE_COMPATIBILITY_RULES ? "kind" : "name"
+      rules === VIRTUAL_TABLE_COMPATIBILITY_RULES
+        ? "kind"
+        : rules === MOVEMENTS_COMPATIBILITY_RULES
+          ? "table"
+          : "name"
     )
     expect(Object.keys(rules).sort()).toEqual(keys.sort())
   })
@@ -826,7 +847,6 @@ const ATTRIBUTE_CHANGES: {
 }
 
 type VirtualTable = RuntimeRegister["virtualTables"][number]
-const [register] = registers
 
 const REGISTER_CHANGES: {
   [
@@ -839,15 +859,17 @@ const REGISTER_CHANGES: {
   kindLabel: { kindLabel: "balance" },
   registerType: { registerType: "Turnover" },
   scopeKind: { scopeKind: OTHER_ID },
-  fields: { fields: [] },
-  // Серверна таблиця рухів — частина запису: інше джерело `movements`.
-  movements: {
-    movements: {
-      ...register!.movements,
-      table: { schema: "public", name: "stock_v2" },
-    },
-  },
   readHash: { readHash: "1".repeat(64) },
+}
+
+const MOVEMENTS_CHANGES: {
+  [K in EqualKeys<typeof MOVEMENTS_COMPATIBILITY_RULES>]: Partial<
+    RuntimeRegister["movements"]
+  >
+} = {
+  // Серверна таблиця рухів — частина запису: інше джерело `movements`.
+  table: { table: { schema: "public", name: "stock_v2" } },
+  key: { key: ["recorder_type", "recorder_id"] },
 }
 
 // Зміна віртуальної таблиці `balance`; `kind` — інша таблиця, тож `balance`
@@ -879,6 +901,7 @@ describe("every equal rule judges its field", () => {
     ["section", SECTION_COMPATIBILITY_RULES, SECTION_CHANGES],
     ["attribute", ATTRIBUTE_COMPATIBILITY_RULES, ATTRIBUTE_CHANGES],
     ["register", REGISTER_COMPATIBILITY_RULES, REGISTER_CHANGES],
+    ["movements", MOVEMENTS_COMPATIBILITY_RULES, MOVEMENTS_CHANGES],
     ["virtual table", VIRTUAL_TABLE_COMPATIBILITY_RULES, VIRTUAL_TABLE_CHANGES],
   ])("every equal %s key has a change", (_, rules, changes) => {
     expect(Object.keys(changes)).toEqual(
@@ -941,6 +964,57 @@ describe("every equal rule judges its field", () => {
       judgeCatalogCompatibility(
         base,
         withRegister((r) => ({ ...r, ...REGISTER_CHANGES[key] }))
+      )
+    ).toEqual(incompatible("registers", REGISTER_ID))
+  })
+
+  it.each(keysOf(MOVEMENTS_CHANGES))("movements %s", (key) => {
+    expect(
+      judgeCatalogCompatibility(
+        base,
+        withRegister((r) => ({
+          ...r,
+          movements: { ...r.movements, ...MOVEMENTS_CHANGES[key] },
+        }))
+      )
+    ).toEqual(incompatible("registers", REGISTER_ID))
+  })
+
+  // Поля регістра й колонки рухів — тим самим зіставленням, що й колонки
+  // віртуальної таблиці: кожне правило реквізиту судить своє поле.
+  it.each(keysOf(ATTRIBUTE_CHANGES))("register field %s", (key) => {
+    expect(
+      judgeCatalogCompatibility(
+        base,
+        withRegister((r) => ({
+          ...r,
+          fields: r.fields.map((f) =>
+            key === "required"
+              ? { ...f, required: !f.required }
+              : { ...f, ...ATTRIBUTE_CHANGES[key] }
+          ),
+        }))
+      )
+    ).toEqual(incompatible("registers", REGISTER_ID))
+  })
+
+  it.each(keysOf(ATTRIBUTE_CHANGES))("movements column %s", (key) => {
+    expect(
+      judgeCatalogCompatibility(
+        base,
+        withRegister((r) => ({
+          ...r,
+          movements: {
+            ...r.movements,
+            columns: r.movements.columns.map((c) =>
+              c.column !== "hours"
+                ? c
+                : key === "required"
+                  ? { ...c, required: !c.required }
+                  : { ...c, ...ATTRIBUTE_CHANGES[key] }
+            ),
+          },
+        }))
       )
     ).toEqual(incompatible("registers", REGISTER_ID))
   })

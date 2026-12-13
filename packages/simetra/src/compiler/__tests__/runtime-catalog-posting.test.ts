@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { buildClientCatalog } from "../client-catalog"
 import type { CompiledModel } from "simetra/compiler"
 import {
+  judgeCatalogCompatibility,
   decodeValues,
   isTextEncodedType,
   clientCatalogSchema,
@@ -375,6 +376,71 @@ describe("readHash запису регістра", () => {
   it("різні регістри мають різні хеші", () => {
     const [hours, turnover] = catalog.registers!
     expect(hours!.readHash).not.toBe(turnover!.readHash)
+  })
+})
+
+// Суддя сумісності (спека П4 §6.3) над каталогами компілятора: хеш, поля й
+// колонки узгоджені, бо обидва боки — вихід `buildRuntimeCatalog`.
+describe("сумісність регістра над скомпільованими каталогами", () => {
+  const TURNOVER_FILE =
+    "accumulation-registers/TaskTurnover/TaskTurnover.meta.json"
+  const hours = {
+    id: uuid(9821),
+    name: "hours",
+    physicalName: "hours",
+    type: "Numeric",
+    precision: 10,
+    scale: 2,
+  }
+  const compiled = async (turnover: Record<string, unknown>) => {
+    const { model: changed, diagnostics } = await compileRights(
+      policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer(), {
+        [TURNOVER_FILE]: turnover,
+      })
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    return buildRuntimeCatalog(changed!)
+  }
+
+  it("лише підпис ресурсу — сумісно", async () => {
+    const host = await compiled({ resources: [hours] })
+    const applied = await compiled({
+      resources: [{ ...hours, title: { en: "Spent hours" } }],
+    })
+    const register = (c: RuntimeCatalog) =>
+      c.registers!.find((r) => r.id === TURNOVER)!
+    // Підпис дійшов до запису регістра, а хеш форми читання той самий.
+    expect(register(applied).fields[0]!.title).toEqual({ en: "Spent hours" })
+    expect(register(applied).readHash).toBe(register(host).readHash)
+    expect(judgeCatalogCompatibility(host, applied)).toEqual({
+      status: "compatible",
+    })
+  })
+
+  it("нова колонка застосованого (реквізит регістра) — несумісно, розділ registers", async () => {
+    const host = await compiled({ resources: [hours] })
+    const applied = await compiled({
+      resources: [hours],
+      attributes: [
+        {
+          id: uuid(9822),
+          name: "note",
+          physicalName: "note",
+          type: "String",
+          length: 20,
+        },
+      ],
+    })
+    const register = (c: RuntimeCatalog) =>
+      c.registers!.find((r) => r.id === TURNOVER)!
+    expect(register(applied).movements.columns.map((c) => c.column)).toContain(
+      "note"
+    )
+    expect(judgeCatalogCompatibility(host, applied)).toEqual({
+      status: "incompatible",
+      section: "registers",
+      id: TURNOVER,
+    })
   })
 })
 
