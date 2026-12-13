@@ -487,6 +487,36 @@ describe("register entries of the catalogs", () => {
       { ...base, virtualTables: [{ ...balance!, key: ["missing"] }] },
       ["registers", 0, "virtualTables", 0, "key"],
     ],
+    // Фізична колонка — одного реквізиту: двічі названа пара дала б ключ
+    // нестачі з повтором, і `ctx.reject` відмовив би кожній нестачі.
+    [
+      "a virtual table column of two attributes",
+      {
+        ...base,
+        virtualTables: [
+          { ...balance!, columns: [...balance!.columns, balance!.columns[0]!] },
+        ],
+      },
+      ["registers", 0, "virtualTables", 0, "columns"],
+    ],
+    [
+      "a movements column that is also a pair type column",
+      {
+        ...base,
+        movements: {
+          ...base.movements,
+          columns: [
+            ...base.movements.columns,
+            {
+              ...base.movements.columns[0]!,
+              name: "kind",
+              column: "recorder_type",
+            },
+          ],
+        },
+      },
+      ["registers", 0, "movements", "columns"],
+    ],
     [
       "a recorder parameter without a recorder field",
       {
