@@ -1,6 +1,6 @@
 import type { MetadataRef } from "../schemas/metadata-ref"
 import type { ObjectOperation, Operation } from "./operation"
-import type { ReadQuery, ReadResultOf } from "./read"
+import type { ReadResultOf, ServerReadQuery } from "./read"
 
 /**
  * The input of a phase a `beforeWrite` hook may change. Без `id` і `mark`:
@@ -41,11 +41,18 @@ export interface HookContext {
    * (`isRowlessOperation`): `provisionPrincipal` on the global level.
    */
   run(operation: Operation): Promise<Record<string, unknown> | null>
-  read<Q extends ReadQuery>(query: Q): Promise<ReadResultOf<Q>>
+  /**
+   * Reads under the command role with the user's claims, in the command's
+   * transaction: object forms and register forms.
+   */
+  read<Q extends ServerReadQuery>(query: Q): Promise<ReadResultOf<Q>>
   /**
    * Refuses the command with `command.rejected`, `reason` = `code`. `shortage`
-   * names the register key and resource that fell short (document spec §5.5);
-   * it stays in-process until К5b and never reaches the wire.
+   * names the register key and resource that fell short (document spec §5.5).
+   * T3 checks it against the catalog: a register the document moves with a
+   * `balance` virtual table, a resource of that register, and exactly the
+   * key columns of the table, with values of their types. Any other
+   * `shortage` is a hook anomaly (`command.internal`).
    */
   reject(code: string, options?: RejectOptions): never
   afterCommit(fn: () => unknown): void

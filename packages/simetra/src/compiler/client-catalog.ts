@@ -1,11 +1,13 @@
 import type {
   CatalogEntry,
   CatalogEntryAttribute,
+  CatalogEntryRegister,
   CatalogEntrySection,
   ClientCatalog,
   RuntimeAttribute,
   RuntimeCatalog,
   RuntimeObject,
+  RuntimeRegister,
   RuntimeSection,
 } from "simetra/model"
 
@@ -79,6 +81,28 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   tabularSections: o.tabularSections.map(sectionOf),
 })
 
+// Запис регістра: спільна частина без імен функцій SQL — у клієнта їх немає.
+const registerOf = (r: RuntimeRegister): CatalogEntryRegister => ({
+  id: r.id,
+  kind: r.kind,
+  name: r.name,
+  kindLabel: r.kindLabel,
+  ...present("registerType", r.registerType),
+  ...present("scopeKind", r.scopeKind),
+  fields: r.fields.map((f) => ({ ...attributeOf(f), role: f.role })),
+  movements: {
+    columns: r.movements.columns.map(attributeOf),
+    key: r.movements.key,
+  },
+  virtualTables: r.virtualTables.map((t) => ({
+    kind: t.kind,
+    parameters: t.parameters,
+    columns: t.columns.map(attributeOf),
+    key: t.key,
+  })),
+  readHash: r.readHash,
+})
+
 /**
  * The client catalog of a runtime catalog: each entry projected onto the
  * shared part, in the runtime order (P4-B spec §3).
@@ -93,6 +117,9 @@ export function buildClientCatalog(runtime: RuntimeCatalog): ClientCatalog {
     ...present("adoptedFacts", runtime.adoptedFacts),
     ...present("roles", runtime.roles),
     ...present("rightsSets", runtime.rightsSets),
+    ...(runtime.registers === undefined
+      ? {}
+      : { registers: runtime.registers.map(registerOf) }),
     objects: runtime.objects.map(entryOf),
   }
 }

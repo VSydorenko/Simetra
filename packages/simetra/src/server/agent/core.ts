@@ -3,7 +3,7 @@ import type {
   CommandResult,
   RuntimeCatalog,
   MetadataRef,
-  ReadQuery,
+  ServerReadQuery,
   ReadResult,
   SessionClaims,
 } from "simetra/model"
@@ -42,7 +42,7 @@ export interface AgentRuntime {
     session: SessionClaims,
     input: readonly Batch[number][]
   ): Promise<CommandResult>
-  read(session: SessionClaims, query: ReadQuery): Promise<ReadResult>
+  read(session: SessionClaims, query: ServerReadQuery): Promise<ReadResult>
 }
 
 export interface AgentCoreOptions {
@@ -63,7 +63,8 @@ export interface AgentCore {
   describe(
     object?: MetadataRef
   ): { objects: AgentObjectSummary[] } | AgentObjectDescription
-  read(session: SessionClaims, query: ReadQuery): Promise<unknown>
+  /** Reads an object or a register source under the user's rights. */
+  read(session: SessionClaims, query: ServerReadQuery): Promise<unknown>
   /** Runs a batch of one or more objects; every verb goes through this one point. */
   execute(session: SessionClaims, batch: Batch): Promise<unknown>
 }

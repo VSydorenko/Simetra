@@ -52,6 +52,7 @@ import {
   setupRoots,
   type Override,
 } from "./harness"
+import { OTHER_DOC, STOCK, registerCatalog } from "./register-fixtures"
 
 // Справжній `prepareRead`; кейс неочікуваного винятку підміняє один виклик.
 vi.mock("../read", async (importOriginal) => {
@@ -2250,5 +2251,101 @@ describe("tabular section arrays", () => {
         's."parent_id" = o."id" AND s."company_id" = o."company_id"'
       ),
     })
+  })
+})
+
+describe("ctx.read of a register (Р-К5b-1)", () => {
+  const MOVEMENTS = '"public"."stock" t'
+  const run = (
+    read: (ctx: HookContext) => Promise<unknown>,
+    override?: Override
+  ) => {
+    const seen: unknown[] = []
+    return {
+      seen,
+      ready: setup(override, {
+        catalog: registerCatalog,
+        objectModules: {
+          "Catalog.Client": {
+            async beforeWrite({ ctx, draft }) {
+              seen.push(await read(ctx))
+              return draft
+            },
+          },
+        },
+      }),
+    }
+  }
+
+  it("reads the source in the command transaction, before the phase, and decodes it strictly", async () => {
+    const { seen, ready } = run(
+      (ctx) =>
+        ctx.read({
+          register: STOCK,
+          source: "movements",
+          where: { attribute: "item", op: "eq", value: OTHER },
+          limit: 5,
+        }),
+      (text) =>
+        text.includes(MOVEMENTS)
+          ? {
+              rows: [
+                {
+                  row: JSON.stringify({
+                    org_id: COMPANY,
+                    recorder_type: "doc",
+                    recorder_id: ID,
+                    line_number: 1,
+                    item_id: OTHER,
+                    qty: "1.5000",
+                  }),
+                },
+              ],
+            }
+          : undefined
+    )
+    const { db, runtime } = await ready
+    await runtime.run(session, create)
+    const texts = db.calls.flatMap((c) => ("text" in c ? [c.text] : []))
+    const read = texts.findIndex((t) => t.includes(MOVEMENTS))
+    expect(read).toBeGreaterThan(-1)
+    expect(read).toBeLessThan(texts.findIndex((t) => t.includes("client_save")))
+    expect(seen).toEqual([
+      {
+        rows: [
+          {
+            org: COMPANY,
+            recorder: { type: "Document.Doc", id: ID },
+            lineNumber: 1,
+            item: OTHER,
+            quantity: "1.5000",
+          },
+        ],
+      },
+    ])
+  })
+
+  it("a builder refusal of a register form fails the command with the register named", async () => {
+    const { ready } = run((ctx) =>
+      ctx.read({
+        register: STOCK,
+        source: {
+          virtualTable: "balance",
+          recorder: { object: OTHER_DOC, id: ID },
+        },
+        limit: 5,
+      })
+    )
+    const { db, runtime } = await ready
+    await expect(runtime.run(session, create)).rejects.toMatchObject({
+      error: {
+        code: "command.invalid",
+        object: STOCK,
+        path: "source.recorder.object",
+      },
+    })
+    expect(db.calls.some((c) => "text" in c && c.text.includes("stock"))).toBe(
+      false
+    )
   })
 })

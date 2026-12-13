@@ -1,0 +1,392 @@
+import { READ_COUNT_CAP } from "simetra/model"
+import { describe, expect, it } from "vitest"
+import { executeRead, prepareRead } from "../read"
+import { ID, OTHER } from "./fixtures"
+import {
+  DOC,
+  OTHER_DOC,
+  STOCK,
+  registerCatalog,
+  stock,
+} from "./register-fixtures"
+
+/**
+ * План читання регістра (спека «Регістри» §5.3, Р-К5b-1…-4): форма джерела,
+ * зв'язані параметри, порядок із ключем джерела, лічильник і сторінка,
+ * відмови `command.invalid` з `object` регістра. Рівень unit: доводиться
+ * текст оператора й параметри, а не те, що їх виконує база.
+ */
+
+const statementOf = (query: unknown, known?: unknown) => {
+  const prepared = prepareRead(registerCatalog, query, known)
+  if ("error" in prepared) return prepared
+  const { statement, result } = prepared.plan
+  return { ...statement, result }
+}
+
+const ROW =
+  `jsonb_build_object('org_id', t."org_id", 'recorder_type', t."recorder_type", ` +
+  `'recorder_id', t."recorder_id", 'line_number', t."line_number", ` +
+  `'item_id', t."item_id", 'qty', t."qty"::text)::text`
+const BALANCE_ROW =
+  `jsonb_build_object('org_id', t."org_id", 'item_id', t."item_id", ` +
+  `'qty', t."qty"::text)::text`
+const MOVEMENTS = `FROM "public"."stock" t`
+const KEY = `t."recorder_type", t."recorder_id", t."line_number"`
+const AT = "2026-03-01T00:00:00+02:00"
+const invalid = (path: string, reason?: string) => ({
+  error: {
+    code: "command.invalid",
+    path,
+    pathKind: "structural",
+    ...(reason === undefined ? {} : { reason }),
+    object: STOCK,
+  },
+})
+
+describe("prepareRead: register sources", () => {
+  it("a movements page reads the source columns ordered by its key", () => {
+    expect(
+      statementOf({ register: STOCK, source: "movements", limit: 50 })
+    ).toEqual({
+      text: `SELECT ${ROW} AS row ${MOVEMENTS} ORDER BY ${KEY} LIMIT $1`,
+      params: ["50"],
+      result: "rows",
+    })
+  })
+
+  it("the movements of one document: eq on the recorder pair, offset bound", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: "movements",
+        where: {
+          attribute: "recorder",
+          op: "eq",
+          value: { type: "Document.Doc", id: ID },
+        },
+        offset: 10,
+        limit: 5,
+      })
+    ).toEqual({
+      text:
+        `SELECT ${ROW} AS row ${MOVEMENTS} WHERE (t."recorder_type" = $1::text` +
+        ` AND t."recorder_id" = $2::uuid) ORDER BY ${KEY} LIMIT $3 OFFSET $4`,
+      params: ["doc", ID, "5", "10"],
+      result: "rows",
+    })
+  })
+
+  it("orderBy terms first, then every key column not named, ascending", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: "movements",
+        orderBy: [
+          { attribute: "lineNumber", direction: "desc" },
+          { attribute: "quantity", direction: "asc", nulls: "last" },
+        ],
+        limit: 5,
+      })
+    ).toMatchObject({
+      text:
+        `SELECT ${ROW} AS row ${MOVEMENTS} ORDER BY t."line_number" DESC,` +
+        ` t."qty" NULLS LAST, t."recorder_type", t."recorder_id" LIMIT $1`,
+    })
+  })
+
+  it("a key column does not count against ORDER_BY_MAX; five other terms do", () => {
+    const term = (attribute: string) => ({ attribute, direction: "asc" })
+    expect(
+      statementOf({
+        register: STOCK,
+        source: "movements",
+        orderBy: ["org", "item", "quantity", "lineNumber", "org"].map(term),
+        limit: 5,
+      })
+    ).toHaveProperty("text")
+    expect(
+      statementOf({
+        register: STOCK,
+        source: "movements",
+        orderBy: ["org", "item", "quantity", "org", "item"].map(term),
+        limit: 5,
+      })
+    ).toEqual(invalid("orderBy"))
+  })
+
+  it("orderBy of a pair or of a column outside the source is refused", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: "movements",
+        orderBy: [{ attribute: "recorder", direction: "asc" }],
+        limit: 5,
+      })
+    ).toEqual(invalid("orderBy.0.attribute"))
+    expect(
+      statementOf({
+        register: STOCK,
+        source: { virtualTable: "balance" },
+        orderBy: [{ attribute: "lineNumber", direction: "asc" }],
+        limit: 5,
+      })
+    ).toEqual(invalid("orderBy.0.attribute"))
+  })
+
+  it("a count caps at READ_COUNT_CAP + 1 inside", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: "movements",
+        where: { attribute: "item", op: "eq", value: OTHER },
+        count: true,
+      })
+    ).toEqual({
+      text: `SELECT count(*) AS n FROM (SELECT 1 ${MOVEMENTS} WHERE t."item_id" = $1::uuid LIMIT $2) c`,
+      params: [OTHER, String(READ_COUNT_CAP + 1)],
+      result: "count",
+    })
+  })
+
+  it("balance at a moment with a recorder: named arguments, kindLabel of the document, inclusive", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: {
+          virtualTable: "balance",
+          at: AT,
+          recorder: { object: DOC, id: ID },
+          inclusive: true,
+        },
+        limit: 10,
+      })
+    ).toEqual({
+      text:
+        `SELECT ${BALANCE_ROW} AS row FROM "public"."stock_balance"(` +
+        `p_at => $1::timestamptz, p_recorder_type => $2::text,` +
+        ` p_recorder_id => $3::uuid, p_inclusive => $4::boolean) t` +
+        ` ORDER BY t."org_id", t."item_id" LIMIT $5`,
+      params: [AT, "doc", ID, "true", "10"],
+      result: "rows",
+    })
+  })
+
+  it("balance without parameters: every argument is a bound NULL", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: { virtualTable: "balance" },
+        count: true,
+      })
+    ).toEqual({
+      text:
+        `SELECT count(*) AS n FROM (SELECT 1 FROM "public"."stock_balance"(` +
+        `p_at => $1::timestamptz, p_recorder_type => $2::text,` +
+        ` p_recorder_id => $3::uuid, p_inclusive => $4::boolean) t LIMIT $5) c`,
+      params: [null, null, null, null, String(READ_COUNT_CAP + 1)],
+      result: "count",
+    })
+  })
+
+  it("turnovers with an open bound; a filter on the source columns", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: { virtualTable: "turnovers", from: null, to: AT },
+        where: { attribute: "quantity", op: "gt", value: "0" },
+        limit: 10,
+      })
+    ).toEqual({
+      text:
+        `SELECT ${BALANCE_ROW} AS row FROM "public"."stock_turnovers"(` +
+        `p_from => $1::timestamptz, p_to => $2::timestamptz) t` +
+        ` WHERE t."qty" > $3::numeric ORDER BY t."org_id", t."item_id" LIMIT $4`,
+      params: [null, AT, "0", "10"],
+      result: "rows",
+    })
+  })
+
+  it("an empty key: no ORDER BY without orderBy; the one column is projected by name", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: { virtualTable: "balanceAndTurnovers", from: AT, to: null },
+        limit: 10,
+      })
+    ).toEqual({
+      text:
+        `SELECT jsonb_build_object('qty', t."qty"::text)::text AS row` +
+        ` FROM "public"."stock_balance_and_turnovers"(` +
+        `p_from => $1::timestamptz, p_to => $2::timestamptz) t LIMIT $3`,
+      params: [AT, null, "10"],
+      result: "rows",
+    })
+  })
+
+  it("recorder of a document that does not post into the register is command.invalid", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: {
+          virtualTable: "balance",
+          recorder: { object: OTHER_DOC, id: ID },
+        },
+        limit: 10,
+      })
+    ).toEqual(invalid("source.recorder.object"))
+    expect(
+      statementOf({
+        register: STOCK,
+        source: {
+          virtualTable: "balance",
+          recorder: { object: { kind: "Document", name: "Missing" }, id: ID },
+        },
+        limit: 10,
+      })
+    ).toEqual(invalid("source.recorder.object"))
+  })
+
+  it("a virtual table the register does not have is command.invalid", () => {
+    const register = {
+      ...registerCatalog,
+      registers: [
+        {
+          ...stock,
+          virtualTables: stock.virtualTables.filter(
+            (t) => t.kind !== "turnovers"
+          ),
+        },
+      ],
+    }
+    expect(
+      prepareRead(register, {
+        register: STOCK,
+        source: { virtualTable: "turnovers", from: null, to: null },
+        limit: 10,
+      })
+    ).toEqual(invalid("source.virtualTable"))
+  })
+
+  it("an unknown register is command.invalid at register, without object", () => {
+    expect(
+      statementOf({
+        register: { kind: "AccumulationRegister", name: "Missing" },
+        source: "movements",
+        limit: 10,
+      })
+    ).toEqual({
+      error: {
+        code: "command.invalid",
+        path: "register",
+        pathKind: "structural",
+      },
+    })
+  })
+
+  it("a filter on a column outside the source names the register", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: { virtualTable: "balance" },
+        where: { attribute: "lineNumber", op: "eq", value: 1 },
+        limit: 10,
+      })
+    ).toEqual(invalid("where.attribute"))
+  })
+
+  it("known on a register form is refused with known-form", () => {
+    expect(
+      statementOf(
+        { register: STOCK, source: "movements", limit: 10 },
+        { epoch: "a".repeat(64), keys: [], versions: [] }
+      )
+    ).toEqual(invalid("known", "known-form"))
+  })
+
+  it("a schema refusal of a register form names the register", () => {
+    expect(
+      statementOf({
+        register: STOCK,
+        source: { virtualTable: "balance", at: "2026-03-01" },
+        limit: 10,
+      })
+    ).toMatchObject({
+      error: { code: "command.invalid", path: "source.at", object: STOCK },
+    })
+  })
+})
+
+describe("executeRead: register rows", () => {
+  const run = (query: unknown, answer: Record<string, unknown>[]) => {
+    const prepared = prepareRead(registerCatalog, query)
+    if ("error" in prepared) throw new Error(prepared.error.code)
+    const targets: unknown[] = []
+    const result = executeRead(
+      prepared.object,
+      prepared.plan,
+      (_statement, target) => {
+        targets.push(target)
+        return Promise.resolve(answer)
+      },
+      null
+    )
+    return { result, targets }
+  }
+
+  it("decodes the source columns strictly, by logical names; the phase is the register", async () => {
+    const { result, targets } = run(
+      { register: STOCK, source: { virtualTable: "balance" }, limit: 10 },
+      [
+        {
+          row: JSON.stringify({
+            org_id: OTHER,
+            item_id: ID,
+            qty: "9007199254740993.1200",
+          }),
+        },
+      ]
+    )
+    expect(await result).toEqual({
+      rows: [{ org: OTHER, item: ID, quantity: "9007199254740993.1200" }],
+    })
+    expect(targets).toEqual([stock])
+  })
+
+  it("a row with a value outside the catalog is an anomaly, not a dropped field", async () => {
+    // Мітка виду реєстратора поза ціллю пари: нестрогий декодер мовчки
+    // відкинув би поле `recorder`.
+    const { result } = run(
+      { register: STOCK, source: "movements", limit: 10 },
+      [
+        {
+          row: JSON.stringify({
+            org_id: OTHER,
+            recorder_type: "unknown",
+            recorder_id: ID,
+            line_number: 1,
+            item_id: ID,
+            qty: "1.0000",
+          }),
+        },
+      ]
+    )
+    await expect(result).rejects.toThrow("recorder_type")
+  })
+
+  it("a value of the wrong form is an anomaly", async () => {
+    const { result } = run(
+      { register: STOCK, source: { virtualTable: "balance" }, limit: 10 },
+      [{ row: JSON.stringify({ org_id: OTHER, item_id: ID, qty: 12.5 }) }]
+    )
+    await expect(result).rejects.toThrow()
+  })
+
+  it("a count is capped like an object count", async () => {
+    const { result } = run(
+      { register: STOCK, source: "movements", count: true },
+      [{ n: String(READ_COUNT_CAP + 1) }]
+    )
+    expect(await result).toEqual({ count: READ_COUNT_CAP, capped: true })
+  })
+})

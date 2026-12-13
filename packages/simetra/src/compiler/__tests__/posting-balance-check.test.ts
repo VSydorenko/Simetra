@@ -243,6 +243,7 @@ describe("<doc>_<reg>_balance_check: носій не губиться мовчк
   const input = async () => ({
     catalogCommands: model.catalogCommands,
     rights: model.contracts.rights,
+    access: model.contracts.access,
     registers: model.contracts.registers,
     objects: model.objects as never,
     movementQueries: model.sqlUnits.filter(isMovementQuery),

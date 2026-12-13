@@ -138,12 +138,14 @@ function spy() {
     const rows = await ctx.balances("TaskHours", { at: "current" })
     seen.push(rows)
     const bad = rows.find((r) => Number(r.hours) < 0)
+    // Ключ нестачі — рівно колонки ключа `balance` (Р-К5b-12): скоуп,
+    // регіон і `grade`.
     if (bad !== undefined)
       ctx.reject("shortage", {
         shortage: {
           register: HOURS,
           resource: "hours",
-          key: { region: bad.region },
+          key: { org: bad.org, region: bad.region, grade: bad.grade },
         },
       })
   }
@@ -350,10 +352,16 @@ function probingAfterReopen(
 }
 
 describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-23)", () => {
+  // Повна відмова: причина й змаплена нестача з повним ключем `balance`
+  // (рядки звітів кейсів `grade` не задають).
   const shortage = (x: string) => ({
     code: "command.rejected",
     reason: "shortage",
-    shortage: { register: HOURS, resource: "hours", key: { region: x } },
+    shortage: {
+      register: HOURS,
+      resource: "hours",
+      key: { org: env.users.org, region: x, grade: null },
+    },
   })
 
   it("К3-15: a repost that dropped the receipt of a key is refused on that key, the transaction rolled back", async () => {
@@ -370,7 +378,7 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
         op("post", receipt),
       ])
     )
-    expect(refusal).toMatchObject(shortage(x))
+    expect(refusal).toEqual(shortage(x))
     expect(await stateOf(receipt.id)).toMatchObject({
       header: { posted: true },
       movements: [{ region_id: x, hours: "10.00" }],
@@ -387,7 +395,7 @@ describe("the check of balances in posting and undoPosting (К3-15, К3-16, К3-
       await commandRefusal(
         commands.run(as("c"), op("unpost", receipt, receipt.version))
       )
-    ).toMatchObject(shortage(x))
+    ).toEqual(shortage(x))
     expect(calls.undoPosting).toBe(1)
     expect((await stateOf(receipt.id)).header).toMatchObject({ posted: true })
     expect(await sumOf("task_hours", x)).toBe("2.00")

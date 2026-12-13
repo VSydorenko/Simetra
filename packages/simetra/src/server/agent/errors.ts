@@ -3,6 +3,7 @@ import {
   type CommandError,
   type CommandFailure,
 } from "simetra/model"
+import { toJson } from "./json"
 
 /** The catalog's own error codes, next to the `CommandError` codes of T0. */
 export const CATALOG_ERROR_CODES = [
@@ -124,7 +125,7 @@ export interface AgentToolError {
   outcome: AgentOutcome
   /** Logical path of the offending input (`catalog.invalid-input`). */
   path?: string
-  /** The runtime's error, intact (`command.*` codes). */
+  /** The runtime's error in its JSON form (`toJson`: bigint as a decimal string; `command.*` codes). */
   error?: CommandError
 }
 
@@ -144,7 +145,7 @@ export function agentError(
   }
 }
 
-/** The error result of a runtime failure; its `CommandError` is carried intact. */
+/** The error result of a runtime failure; its `CommandError` arrives in its JSON form (`toJson`: bigint as a decimal string). */
 export function failureError(failure: CommandFailure): AgentToolError {
   const e = failure.error
   const where = [
@@ -159,5 +160,7 @@ export function failureError(failure: CommandFailure): AgentToolError {
   ]
     .filter((part) => part !== undefined)
     .join(" ")
-  return agentError(e.code, message, { error: e })
+  // `shortage` несе значення ключа за типом колонки, зокрема `bigint`: та сама
+  // конверсія, що в рядках успіху, інакше `renderResult` кинув би.
+  return agentError(e.code, message, { error: toJson(e) as CommandError })
 }

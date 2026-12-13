@@ -33,7 +33,15 @@ const operations: RuntimeObject["operations"] = {
   markDeletion: target("mark_deletion", "markDeletion"),
   post: {
     ...target("post", "post"),
-    recorderForeignKeys: [],
+    // Регістр рухів документа — лише `Stock`: `Foreign` у каталозі є, але
+    // документ у нього не пише (місце нестачі `ctx.reject`, Р-К5b-12).
+    recorderForeignKeys: [
+      {
+        registerId: STOCK,
+        table: { schema: "public", name: "stock" },
+        name: "stock_recorder_fkey",
+      },
+    ],
     registers: [
       {
         register: STOCK,
@@ -75,28 +83,43 @@ const column = (
   insert: false,
   update: false,
 })
+const virtualColumns = [
+  column("org", "org_id", "UUID", "uuid"),
+  column("item", "item_id", "UUID", "uuid"),
+  column("quantity", "qty", "Numeric", "numeric(18,4)"),
+  column("orders", "orders", "BigInt", "bigint"),
+  column("lines", "lines", "Integer", "integer"),
+  column("active", "active", "Boolean", "boolean"),
+  column("note", "note", "Text", "text"),
+  column("at", "at", "DateTime", "timestamp with time zone"),
+  {
+    ...column("status", "status", "Ref", "text"),
+    enumValues: [{ name: "Open", label: "open" }],
+  },
+]
 const virtual = (name: string) => ({
   id: name === "Stock" ? STOCK : FOREIGN,
   kind: "AccumulationRegister" as const,
   name,
+  kindLabel: name.toLowerCase(),
+  fields: [
+    {
+      ...column("quantity", "qty", "Numeric", "numeric(18,4)"),
+      role: "resource" as const,
+    },
+  ],
+  movements: {
+    table: { schema: "public", name: name.toLowerCase() },
+    columns: virtualColumns,
+    key: ["org_id"],
+  },
+  readHash: "0".repeat(64),
   virtualTables: [
     {
       kind: "balance" as const,
       function: { schema: "public", name: `${name.toLowerCase()}_balance` },
-      columns: [
-        column("org", "org_id", "UUID", "uuid"),
-        column("item", "item_id", "UUID", "uuid"),
-        column("quantity", "qty", "Numeric", "numeric(18,4)"),
-        column("orders", "orders", "BigInt", "bigint"),
-        column("lines", "lines", "Integer", "integer"),
-        column("active", "active", "Boolean", "boolean"),
-        column("note", "note", "Text", "text"),
-        column("at", "at", "DateTime", "timestamp with time zone"),
-        {
-          ...column("status", "status", "Ref", "text"),
-          enumValues: [{ name: "Open", label: "open" }],
-        },
-      ],
+      parameters: ["at" as const],
+      columns: virtualColumns,
       key: ["org_id", "item_id"],
     },
   ],
@@ -107,8 +130,9 @@ const docCatalog = runtimeCatalogSchema.parse({
   registers: [virtual("Stock"), virtual("Foreign")],
 })
 
-// Рядок так, як його дає проєкція картки: `to_jsonb` із `numeric`/`bigint`
-// текстом (Рт1); `timestamptz` — у форматі `to_jsonb` сесії.
+// Рядок так, як його дає проєкція джерела регістра: `jsonb_build_object`
+// колонок із `numeric`/`bigint` текстом (Рт1); `timestamptz` — у форматі
+// `jsonb` сесії.
 const BALANCE_ROW = JSON.stringify({
   org_id: ORG,
   item_id: ITEM,
@@ -120,9 +144,14 @@ const BALANCE_ROW = JSON.stringify({
   at: "2026-01-05T13:00:00+03:00",
   status: "open",
 })
+// Явний перелік колонок віртуальної таблиці (К5b, той самий будівник, що й
+// серверне читання регістра), а не `to_jsonb(t)`: функція з однією колонкою
+// для `to_jsonb` скалярна.
 const BALANCE_SQL =
-  "SELECT (to_jsonb(t) || jsonb_build_object('qty', t.\"qty\"::text, " +
-  "'orders', t.\"orders\"::text))::text AS row " +
+  "SELECT jsonb_build_object('org_id', t.\"org_id\", 'item_id', t.\"item_id\", " +
+  "'qty', t.\"qty\"::text, 'orders', t.\"orders\"::text, 'lines', t.\"lines\", " +
+  "'active', t.\"active\", 'note', t.\"note\", 'at', t.\"at\", " +
+  "'status', t.\"status\")::text AS row " +
   'FROM "public"."doc_stock_balance_check"($1::uuid, $2::text, $3::timestamptz) t'
 
 function world(balanceRow = BALANCE_ROW) {
@@ -518,6 +547,70 @@ describe("ctx.reject with shortage", () => {
       shortage,
     })
     expect(sqls(db).at(-1)).toMatchObject({ text: "ROLLBACK" })
+  })
+
+  // Р-К5b-12: місце нестачі звіряється з каталогом у T3; хибне — аномалія
+  // хука, як інше зловживання `ctx`, а не відмова застосунку.
+  it.each<[string, object]>([
+    [
+      "a register of the catalog the document does not move",
+      { register: { kind: "AccumulationRegister", name: "Foreign" } },
+    ],
+    [
+      "a register outside the catalog",
+      { register: { kind: "AccumulationRegister", name: "Missing" } },
+    ],
+    ["a register by name only", { register: "Stock" }],
+    ["a key column as the resource", { resource: "item" }],
+    ["an unknown resource", { resource: "weight" }],
+    ["a key without one of its columns", { key: { org: ORG } }],
+    // Та сама кількість, але чуже ім'я: `encodeColumns` мовчки відкидає
+    // невідоме ім'я, і на дріт пішов би неповний ключ.
+    ["a key with a wrong column name", { key: { org: ORG, zzz: ITEM } }],
+    [
+      "a key with a column beyond the key",
+      { key: { org: ORG, item: ITEM, quantity: "1" } },
+    ],
+    [
+      "a key value its column cannot carry",
+      { key: { org: ORG, item: "not-a-uuid" } },
+    ],
+  ])("refuses %s as a hook anomaly", async (_, change) => {
+    const { log, result } = await run(act("post"), {
+      "Document.Doc": {
+        posting: ({ ctx }) =>
+          ctx.reject("not-enough-stock", {
+            shortage: { ...shortage, ...change } as never,
+          }),
+      },
+    })
+    expect(await failureOf(result)).toEqual({ code: "command.internal" })
+    expect(log.mock.calls).toEqual([
+      [{ kind: "hook", error: expect.any(Error) }],
+    ])
+  })
+
+  // Перевірене й віддане — одна копія: геттер хука, що міняє значення між
+  // читаннями, інакше проніс би на дріт ключ, якого перевірка не бачила.
+  it("checks and keeps one copy of the key", async () => {
+    let reads = 0
+    const key = {
+      org: ORG,
+      get item() {
+        return reads++ === 0 ? ITEM : "not-a-uuid"
+      },
+    }
+    const { result } = await run(act("post"), {
+      "Document.Doc": {
+        posting: ({ ctx }) =>
+          ctx.reject("not-enough-stock", { shortage: { ...shortage, key } }),
+      },
+    })
+    expect(await failureOf(result)).toEqual({
+      code: "command.rejected",
+      reason: "not-enough-stock",
+      shortage,
+    })
   })
 
   it("keeps the path form of reject", async () => {

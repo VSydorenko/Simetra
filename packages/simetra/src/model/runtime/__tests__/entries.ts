@@ -2,12 +2,14 @@ import { z } from "zod"
 import {
   catalogEntryAttributeSchema,
   type CatalogEntry,
+  type CatalogEntryRegister,
   type CatalogRights,
   type CatalogEntryAttribute,
   type CatalogEntrySection,
   type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeObject,
+  type RuntimeRegister,
   type RuntimeSection,
 } from "../catalog"
 
@@ -234,9 +236,101 @@ export const runtimeObject = (
   ...overrides,
 })
 
+export const REGISTER_ID = "00000000-0000-4000-8000-000000000108"
+export const RECORDER_ID = "00000000-0000-4000-8000-000000000202"
+
+const registerColumn = (
+  name: string,
+  column: string,
+  overrides: Partial<CatalogEntryAttribute> = {}
+): CatalogEntryAttribute =>
+  catalogEntryAttribute({ name, column, type: "UUID", ...overrides })
+
+/**
+ * Записи регістра за прикладом спеки «Регістри» §5.3: залишковий регістр з
+ * рухами, `balance` (з реєстратором) і `turnovers`. Реєстратор — пара, ціль —
+ * документ `Doc`: його запис додає тест у `objects` (`recorderDocument`).
+ */
+const registerParts = () => {
+  const movements = [
+    registerColumn("org", "org_id"),
+    registerColumn("recorder", "recorder_id", {
+      pair: {
+        typeColumn: "recorder_type",
+        targets: [{ object: { kind: "Document", name: "Doc" }, label: "doc" }],
+      },
+    }),
+    registerColumn("lineNumber", "line_number", { type: "Integer" }),
+    registerColumn("hours", "hours", { type: "Numeric" }),
+  ]
+  const result = [movements[0]!, movements[3]!]
+  return { movements, result }
+}
+
+/** A register entry of the shared catalog part. */
+export const catalogEntryRegister = (
+  overrides: Partial<CatalogEntryRegister> = {}
+): CatalogEntryRegister => {
+  const { movements, result } = registerParts()
+  return {
+    id: REGISTER_ID,
+    kind: "AccumulationRegister",
+    name: "Stock",
+    kindLabel: "stock",
+    registerType: "Balance",
+    scopeKind: SCOPE_KIND_ID,
+    fields: [{ ...movements[3]!, role: "resource" }],
+    movements: {
+      columns: movements,
+      key: ["recorder_type", "recorder_id", "line_number"],
+    },
+    virtualTables: [
+      {
+        kind: "balance",
+        parameters: ["at", "recorder", "inclusive"],
+        columns: result,
+        key: ["org_id"],
+      },
+      {
+        kind: "turnovers",
+        parameters: ["from", "to"],
+        columns: result,
+        key: ["org_id"],
+      },
+    ],
+    readHash: KERNEL_HASH,
+    ...overrides,
+  }
+}
+
+/** A register entry of the runtime catalog: the shared part plus functions and database types. */
+export const runtimeRegister = (
+  overrides: Partial<RuntimeRegister> = {}
+): RuntimeRegister => {
+  const runtimeColumn = (a: CatalogEntryAttribute): RuntimeAttribute => ({
+    ...a,
+    pgType: a.type === "Numeric" ? "numeric" : "uuid",
+    castType: a.type === "Numeric" ? "numeric" : "uuid",
+  })
+  const shared = catalogEntryRegister()
+  return {
+    ...shared,
+    fields: shared.fields.map((f) => ({ ...runtimeColumn(f), role: f.role })),
+    movements: {
+      ...shared.movements,
+      table: { schema: "public", name: "stock" },
+      columns: shared.movements.columns.map(runtimeColumn),
+    },
+    virtualTables: shared.virtualTables.map((t) => ({
+      ...t,
+      function: { schema: "public", name: `stock_${t.kind}` },
+      columns: t.columns.map(runtimeColumn),
+    })),
+    ...overrides,
+  }
+}
 export const ROLE_ID = "00000000-0000-4000-8000-000000000106"
 export const RIGHTS_SET_ID = "00000000-0000-4000-8000-000000000107"
-export const REGISTER_ID = "00000000-0000-4000-8000-000000000108"
 
 /**
  * A runtime catalog around `runtimeObject()`: every optional top-level section
@@ -262,13 +356,17 @@ export const runtimeCatalog = (
     },
   ],
   rightsSets: [{ id: RIGHTS_SET_ID, name: "Sales" }],
+  // Документа-реєстратора каталог не має, а параметр `recorder` вимагає цілей
+  // реєстратора серед об'єктів каталогу: `balance` — лише на момент.
   registers: [
-    {
-      id: REGISTER_ID,
-      kind: "AccumulationRegister",
-      name: "Stock",
-      virtualTables: [],
-    },
+    runtimeRegister({
+      virtualTables: runtimeRegister().virtualTables.map((t) => ({
+        ...t,
+        parameters: t.parameters.filter(
+          (p) => p !== "recorder" && p !== "inclusive"
+        ),
+      })),
+    }),
   ],
   objects: [runtimeObject()],
   ...overrides,

@@ -329,7 +329,9 @@ export const dataReadTool = defineTool({
       "data-read",
       ctx,
       compiled.model,
-      warningsFor(compiled.model, compiled.diagnostics, [input.query.object]),
+      warningsFor(compiled.model, compiled.diagnostics, [
+        "register" in input.query ? input.query.register : input.query.object,
+      ]),
       async (rt, session) =>
         (await createAgentCore({ runtime: rt }).read(
           session,

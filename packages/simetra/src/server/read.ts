@@ -14,6 +14,8 @@ import {
   knownSchema,
   metadataRefSchema,
   readQuerySchema,
+  registerSource,
+  decodeValues,
   type BaseCastType,
   type CommandError,
   type ErrorPathKind,
@@ -23,9 +25,12 @@ import {
   type ReadPartValue,
   type ReadQuery,
   type ReadRows,
+  type RegisterReadQuery,
+  type ServerReadQuery,
   type RuntimeAttribute,
   type RuntimeCatalog,
   type RuntimeObject,
+  type RuntimeRegister,
   type RuntimeSection,
 } from "simetra/model"
 import type { z } from "zod"
@@ -36,7 +41,7 @@ import {
   linesWire,
   parse,
 } from "./decode"
-import { withObject } from "./errors"
+import { isRegister, withObject, type ReadTarget } from "./errors"
 import {
   renderFilter,
   topLevelParentEq,
@@ -98,6 +103,11 @@ interface ReadPlanResult {
   uncapped?: true
   /** Targets read after the first statement by the ids its rows reference. */
   include?: IncludeStep[]
+  /**
+   * Columns of a register source: its `rows` decode by `decodeValues`, not
+   * by the decoder of an object row.
+   */
+  columns?: readonly RuntimeAttribute[]
 }
 
 /** One `include` target: the attributes whose ids its statement reads. */
@@ -149,10 +159,12 @@ function cardProjection(object: RuntimeObject): string {
 }
 
 /**
- * Проєкція рядка за описами реквізитів (рядок картки): її ж використовує
- * читання для контролю, тож форма рядка й декодер в обох читань одні.
+ * Проєкція рядка картки за описами реквізитів: `to_jsonb(t)` таблиці об'єкта
+ * без нормалізованих колонок пошуку. Джерела регістра — інша проєкція
+ * ({@link sourceRowProjection}): функція з однією колонкою для `to_jsonb`
+ * скалярна.
  */
-export function rowProjection(attributes: readonly RuntimeAttribute[]): string {
+function rowProjection(attributes: readonly RuntimeAttribute[]): string {
   const text = attributes.flatMap((a) => {
     const cast = textCast(a)
     return cast === undefined ? [] : [pairOf(a.column, cast)]
@@ -396,19 +408,63 @@ function orderClause(
   const terms: string[] =
     orderBy === undefined ? defaults.map((column) => `t.${ident(column)}`) : []
   for (const [i, entry] of entries.entries()) {
-    const column = columns.get(entry.attribute)
-    const path = `orderBy.${i}.attribute`
-    if (column === undefined) return invalid(path, "structural")
-    // Списочна форма лінивої колонки не має (Рд25).
-    if (column.lazy) return invalid(path, "structural", "lazy")
-    if (!sortable(column)) return invalid(path, "structural")
-    const direction = entry.direction === "desc" ? " DESC" : ""
-    const nulls =
-      entry.nulls === undefined ? "" : ` NULLS ${entry.nulls.toUpperCase()}`
-    terms.push(`t.${ident(column.column)}${direction}${nulls}`)
+    const term = orderTerm(columns, entry, i)
+    if ("error" in term) return term
+    terms.push(term.sql)
   }
   if (keyAt === -1) terms.push(`t.${ident(key.column)}`)
   return { sql: terms.join(", ") }
+}
+
+/**
+ * Один член `orderBy`: колонка цілі, що сортується, з напрямом і `NULLS`.
+ * Спільний для порядку об'єкта й джерела регістра — правила колонки одні.
+ */
+function orderTerm(
+  columns: ReadonlyMap<string, FilterColumn>,
+  entry: OrderBy[number],
+  i: number
+): { column: FilterColumn; sql: string } | { error: CommandError } {
+  const column = columns.get(entry.attribute)
+  const path = `orderBy.${i}.attribute`
+  if (column === undefined) return invalid(path, "structural")
+  // Списочна форма лінивої колонки не має (Рд25).
+  if (column.lazy) return invalid(path, "structural", "lazy")
+  if (!sortable(column)) return invalid(path, "structural")
+  const direction = entry.direction === "desc" ? " DESC" : ""
+  const nulls =
+    entry.nulls === undefined ? "" : ` NULLS ${entry.nulls.toUpperCase()}`
+  return { column, sql: `t.${ident(column.column)}${direction}${nulls}` }
+}
+
+/**
+ * `ORDER BY` джерела регістра (Р-К5b-4): члени `orderBy`, потім кожна колонка
+ * ключа джерела, якої запит ще не назвав, за зростанням. Ключ складений, тож
+ * його колонку запит може назвати будь-де; без ключової колонки членів — не
+ * понад `ORDER_BY_MAX`, як реквізитів об'єкта. Ключ — фізичні колонки, тож
+ * збіг — за колонкою члена. Порожній ключ дає щонайбільше один рядок: без
+ * `orderBy` порядку немає.
+ */
+function sourceOrder(
+  key: readonly string[],
+  columns: ReadonlyMap<string, FilterColumn>,
+  orderBy: OrderBy | undefined
+): { sql: string } | { error: CommandError } {
+  const terms: string[] = []
+  const named = new Set<string>()
+  let others = 0
+  for (const [i, entry] of (orderBy ?? []).entries()) {
+    const term = orderTerm(columns, entry, i)
+    if ("error" in term) return term
+    terms.push(term.sql)
+    named.add(term.column.column)
+    if (!key.includes(term.column.column)) others++
+  }
+  if (others > ORDER_BY_MAX) return invalid("orderBy", "structural")
+  for (const column of key) {
+    if (!named.has(column)) terms.push(`t.${ident(column)}`)
+  }
+  return { sql: terms.length === 0 ? "" : ` ORDER BY ${terms.join(", ")}` }
 }
 
 /**
@@ -736,6 +792,155 @@ function buildSectionPlan(
 }
 
 /**
+ * The row of a register source — the movements table or a virtual table
+ * function — as text of a `jsonb` object of the source columns, `numeric`
+ * and `bigint` as text (Рт1), for the strict decoder of the source columns.
+ * One builder for the server read of a register and the balance read of
+ * posting.
+ */
+// Явний перелік колонок, а не `to_jsonb(t)`: функція `RETURNS TABLE` з
+// однією колонкою для Postgres скалярна, і `t` був би значенням, а не рядком;
+// колонки поза каталогом у рядок не потрапляють.
+export function sourceRowProjection(
+  columns: readonly RuntimeAttribute[]
+): string {
+  return `${jsonbBuildObject(attributePairs(columns, "t", true))}::text`
+}
+
+/**
+ * Колонки джерела регістра як цілі фільтра й порядку. `load` регістра не має
+ * змісту (регістр у каталозі лише читається): лінивих колонок джерело не має.
+ */
+function sourceColumns(
+  columns: readonly RuntimeAttribute[]
+): Map<string, FilterColumn> {
+  const out = attributeColumns(columns)
+  for (const column of out.values()) column.lazy = false
+  return out
+}
+
+type RegisterSource = RegisterReadQuery["source"]
+type VirtualTable = RuntimeRegister["virtualTables"][number]
+
+const MOMENT_CAST = "timestamptz"
+
+/**
+ * Аргументи функції віртуальної таблиці в іменованій нотації — за переліком
+ * параметрів запису каталогу (Р-К5b-3), кожен зв'язаним параметром з
+ * приведенням. `recorder` — два параметри функції: мітка виду документа
+ * (`p_recorder_type` = `kindLabel` його запису) і id; документ — лише той, що
+ * пише рухи в цей регістр (`recorderForeignKeys`). Відсутній параметр — `NULL`:
+ * так його розуміє функція (`p_at` — поточні `totals`, `p_inclusive` — `false`).
+ */
+function sourceArguments(
+  catalog: RuntimeCatalog,
+  register: RuntimeRegister,
+  table: VirtualTable,
+  source: Exclude<RegisterSource, "movements">,
+  bind: (value: string | null, cast: string) => string
+): string[] | { error: CommandError } {
+  // Межі моменту — лише в формі своєї віртуальної таблиці; схема їх перевірила.
+  const moments = source as Partial<Record<"at" | "from" | "to", string | null>>
+  const args: string[] = []
+  for (const parameter of table.parameters) {
+    switch (parameter) {
+      case "at":
+      case "from":
+      case "to":
+        args.push(
+          `p_${parameter} => ${bind(moments[parameter] ?? null, MOMENT_CAST)}`
+        )
+        break
+      case "inclusive": {
+        const inclusive = "inclusive" in source ? source.inclusive : undefined
+        args.push(
+          `p_inclusive => ${bind(inclusive === undefined ? null : String(inclusive), "boolean")}`
+        )
+        break
+      }
+      case "recorder": {
+        const recorder = "recorder" in source ? source.recorder : undefined
+        let label: string | null = null
+        if (recorder !== undefined) {
+          const document = catalog.objects.find(
+            (o) =>
+              o.kind === recorder.object.kind &&
+              o.name === recorder.object.name &&
+              o.operations?.post?.recorderForeignKeys.some(
+                (f) => f.registerId === register.id
+              ) === true
+          )
+          if (document === undefined) {
+            return invalid("source.recorder.object", "structural")
+          }
+          label = document.kindLabel
+        }
+        args.push(
+          `p_recorder_type => ${bind(label, "text")}`,
+          `p_recorder_id => ${bind(recorder?.id ?? null, KEY_CAST)}`
+        )
+        break
+      }
+    }
+  }
+  return args
+}
+
+/**
+ * План читання регістра (спека «Регістри» §5.3): `FROM` таблиці рухів чи
+ * функції віртуальної таблиці з аргументами лише зв'язаними параметрами;
+ * фільтр і порядок — над колонками джерела тим самим будівником, що й
+ * у об'єкта; сторінка — з ключем джерела (Р-К5b-4), лічильник — з межею
+ * `READ_COUNT_CAP`. Рядок — `sourceRowProjection`, декодер — `decodeValues`.
+ */
+function buildRegisterPlan(
+  catalog: RuntimeCatalog,
+  register: RuntimeRegister,
+  query: RegisterReadQuery
+): ReadPlan | { error: CommandError } {
+  const { params, bind } = binder()
+  const { source } = query
+  let from: string
+  let columns: readonly RuntimeAttribute[]
+  let key: readonly string[]
+  if (source === "movements") {
+    from = `${tableOf(register.movements)} t`
+    columns = register.movements.columns
+    key = register.movements.key
+  } else {
+    const table = registerSource(register, source)
+    if (table === undefined) {
+      return invalid("source.virtualTable", "structural")
+    }
+    const args = sourceArguments(catalog, register, table, source, bind)
+    if ("error" in args) return args
+    const { schema, name } = table.function
+    from = `${ident(schema)}.${ident(name)}(${args.join(", ")}) t`
+    columns = table.columns
+    key = table.key
+  }
+  const filterColumns = sourceColumns(columns)
+  let where = ""
+  if (query.where !== undefined) {
+    const rendered = renderFilter(query.where, filterColumns, bind, "where")
+    if ("error" in rendered) return rendered
+    where = ` WHERE ${rendered.sql}`
+  }
+  if ("count" in query) {
+    const limit = bind(String(READ_COUNT_CAP + 1))
+    const text = `SELECT count(*) AS n FROM (SELECT 1 FROM ${from}${where} LIMIT ${limit}) c`
+    return { statement: { text, params }, result: "count" }
+  }
+  const order = sourceOrder(key, filterColumns, query.orderBy)
+  if ("error" in order) return order
+  let text = `SELECT ${sourceRowProjection(columns)} AS row FROM ${from}${where}${order.sql} LIMIT ${bind(String(query.limit))}`
+  if (query.offset !== undefined) {
+    text += ` OFFSET ${bind(String(query.offset))}`
+  }
+  return { statement: { text, params }, result: "rows", columns }
+}
+
+/**
  * Оператор цілі `include`: id з декодованих рядків першого оператора,
  * унікальні, без `null`; без id оператора немає. Параметр на id, як `in`
  * фільтра. Рядок цілі — та сама проєкція, що й її власний список.
@@ -809,7 +1014,7 @@ function decodeSections(
 /** Runs one statement of a read in its transaction; `object` — its phase. */
 export type ReadStatementRunner = (
   statement: ReadStatement,
-  object: RuntimeObject
+  object: ReadTarget
 ) => Promise<readonly Record<string, unknown>[]>
 
 /**
@@ -817,17 +1022,21 @@ export type ReadStatementRunner = (
  * transaction's database epoch `dbEpoch` ({@link renderKnown}), then one
  * statement per `include` target, all in the caller's transaction — and
  * builds the result; a tabular section over `TABULAR_LINES_MAX` lines is an
- * `error`. Throws what `run` throws, and on a row of the wrong shape (a
- * marker the statement could not answer among them); the caller maps the
- * latter to `command.internal`.
+ * `error`. A register `target` reads one statement, its rows decoded
+ * strictly by the source columns. Throws what `run` throws, and on a row of
+ * the wrong shape (a marker the statement could not answer among them, a
+ * register value outside the catalog); the caller maps the latter to
+ * `command.internal`.
  */
 export async function executeRead(
-  object: RuntimeObject,
+  target: ReadTarget,
   plan: ReadPlan,
   run: ReadStatementRunner,
   dbEpoch: string | null
 ): Promise<ReadPartValue | { error: CommandError }> {
-  const rows = await run(renderKnown(plan, dbEpoch), object)
+  const rows = await run(renderKnown(plan, dbEpoch), target)
+  if (isRegister(target)) return sourceResult(plan, rows)
+  const object = target
   // Маркер — лише від умовного оператора: інакше позицій нема.
   const known = knownIn(plan, dbEpoch)?.keys.length ?? 0
   const result = readResult(object, plan, rows, known)
@@ -853,27 +1062,55 @@ export async function executeRead(
   return { ...result, included }
 }
 
+function countResult(
+  plan: ReadPlan,
+  rows: readonly Record<string, unknown>[]
+): ReadPartValue {
+  // `count(*)` — `bigint`, драйвер віддає його текстом.
+  const n = rows[0]?.n
+  const count = typeof n === "string" && INTEGER_TEXT.test(n) ? Number(n) : n
+  if (
+    rows.length !== 1 ||
+    typeof count !== "number" ||
+    !Number.isSafeInteger(count)
+  ) {
+    throw new Error("read count is not an integer")
+  }
+  return plan.uncapped !== true && count > READ_COUNT_CAP
+    ? { count: READ_COUNT_CAP, capped: true }
+    : { count }
+}
+
+/**
+ * Результат читання джерела регістра: лічильник — тим самим правилом, що й
+ * об'єкта; рядок — суворим декодером колонок джерела (як рядок читання для
+ * контролю): значення поза каталогом — аномалія, а не мовчазний пропуск.
+ */
+function sourceResult(
+  plan: ReadPlan,
+  rows: readonly Record<string, unknown>[]
+): ReadPartValue {
+  if (plan.result === "count") return countResult(plan, rows)
+  const columns = plan.columns
+  if (plan.result !== "rows" || columns === undefined) {
+    throw new Error("read of a register has no source columns")
+  }
+  return {
+    rows: rows.map((r) => {
+      const raw = parse(textOf(r.row, "row"))
+      if (!isPlainObject(raw)) throw new Error("read row is not an object")
+      return decodeValues(columns, raw, { strict: true })
+    }),
+  }
+}
+
 function readResult(
   object: RuntimeObject,
   plan: ReadPlan,
   rows: readonly Record<string, unknown>[],
   known: number
 ): ReadPartValue | { error: CommandError } {
-  if (plan.result === "count") {
-    // `count(*)` — `bigint`, драйвер віддає його текстом.
-    const n = rows[0]?.n
-    const count = typeof n === "string" && INTEGER_TEXT.test(n) ? Number(n) : n
-    if (
-      rows.length !== 1 ||
-      typeof count !== "number" ||
-      !Number.isSafeInteger(count)
-    ) {
-      throw new Error("read count is not an integer")
-    }
-    return plan.uncapped !== true && count > READ_COUNT_CAP
-      ? { count: READ_COUNT_CAP, capped: true }
-      : { count }
-  }
+  if (plan.result === "count") return countResult(plan, rows)
   const sections = plan.sections ?? []
   if (plan.result === "lines") {
     // Невидимий власник «ТЧ власника» — порожня відповідь без версії.
@@ -1030,13 +1267,14 @@ export function issueReason(error: z.ZodError): string | undefined {
  * Checks a read query, and the rows it knows when it is a part of a `read`
  * request, against the catalog and builds its plan; every failure is
  * `command.invalid` before the database. `known` is allowed only where
- * `knownFormAllowed` allows it, else `reason: "known-form"`.
+ * `knownFormAllowed` allows it, else `reason: "known-form"`. `object` — the
+ * read target: a catalog object or, for a register form, the register.
  */
 export function prepareRead(
   catalog: RuntimeCatalog,
   query: unknown,
   known?: unknown
-): { object: RuntimeObject; plan: ReadPlan } | { error: CommandError } {
+): { object: ReadTarget; plan: ReadPlan } | { error: CommandError } {
   let parsed: ReturnType<typeof readQuerySchema.safeParse>
   try {
     parsed = readQuerySchema.safeParse(query)
@@ -1046,6 +1284,9 @@ export function prepareRead(
   }
   if (!parsed.success)
     return { error: readRefusal(catalog, query, parsed.error) }
+  if ("register" in parsed.data) {
+    return prepareRegisterRead(catalog, parsed.data, known)
+  }
   const object = objectOf(catalog, parsed.data.object)
   // Невідомий об'єкт — виняток правила `object`: прив'язати шлях нема до чого.
   if (object === undefined) {
@@ -1069,12 +1310,43 @@ export function prepareRead(
 }
 
 /**
+ * Читання регістра: регістр — запис розділу `registers` каталогу; невідомий —
+ * `command.invalid` зі шляхом `register`, як невідомий об'єкт. Помилки
+ * будівника несуть `object` — посилання регістра, шлях — відносно джерела.
+ */
+function prepareRegisterRead(
+  catalog: RuntimeCatalog,
+  query: RegisterReadQuery,
+  known: unknown
+): { object: RuntimeRegister; plan: ReadPlan } | { error: CommandError } {
+  const register = registerOf(catalog, query.register)
+  if (register === undefined) {
+    return {
+      error: {
+        code: "command.invalid",
+        path: "register",
+        pathKind: "structural",
+      },
+    }
+  }
+  // Форма регістра `known` не має (`knownFormAllowed`): відмова `known-form`.
+  const versions = checkKnown(query, known)
+  if (versions !== undefined && "error" in versions) {
+    return { error: withObject(versions.error, register) }
+  }
+  const plan = buildRegisterPlan(catalog, register, query)
+  return "error" in plan
+    ? { error: withObject(plan.error, register) }
+    : { object: register, plan }
+}
+
+/**
  * `known` частини: спершу форма запиту (як препроцесор конверта), потім
  * сама схема. Будівник пише ключі й версії в текст масиву, тож без цієї
  * перевірки до бази не йде нічого.
  */
 function checkKnown(
-  query: ReadQuery,
+  query: ServerReadQuery,
   known: unknown
 ): KnownVersions | { error: CommandError } | undefined {
   if (known === undefined) return undefined
@@ -1101,6 +1373,12 @@ const objectOf = (
 ): RuntimeObject | undefined =>
   catalog.objects.find((o) => o.kind === ref.kind && o.name === ref.name)
 
+const registerOf = (
+  catalog: RuntimeCatalog,
+  ref: { kind: string; name: string }
+): RuntimeRegister | undefined =>
+  catalog.registers?.find((r) => r.kind === ref.kind && r.name === ref.name)
+
 /**
  * Відмова схеми запиту: `object` — лише коли сирий `object` відомий каталогу
  * (читання — у `try`: геттер чи `Proxy` може кинути). Ключ картки `{ object,
@@ -1114,16 +1392,22 @@ function readRefusal(
 ): CommandError {
   const reason = issueReason(error)
   const segments = (decidingIssue(error)?.path ?? []).map(String)
-  let object: RuntimeObject | undefined
+  let object: ReadTarget | undefined
   try {
-    const ref = metadataRefSchema.safeParse(
-      (query as { object?: unknown } | null | undefined)?.object
-    )
-    object = ref.success ? objectOf(catalog, ref.data) : undefined
+    const raw = query as { object?: unknown; register?: unknown } | null
+    // Форму регістра обирає ключ `register` (як `formIndex`): її відмова
+    // називає регістр, а не об'єкт.
+    if (raw !== null && typeof raw === "object" && "register" in raw) {
+      const ref = metadataRefSchema.safeParse(raw.register)
+      object = ref.success ? registerOf(catalog, ref.data) : undefined
+    } else {
+      const ref = metadataRefSchema.safeParse(raw?.object)
+      object = ref.success ? objectOf(catalog, ref.data) : undefined
+    }
   } catch {
     object = undefined
   }
-  if (object !== undefined && segments[0] === "id") {
+  if (object !== undefined && !isRegister(object) && segments[0] === "id") {
     segments[0] = object.keyName
   }
   // Шлях Zod-відмови запиту — голови запиту: структурний, навіть коли

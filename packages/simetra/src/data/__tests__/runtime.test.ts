@@ -17,7 +17,11 @@ import {
   type DataRuntimeOptions,
 } from "../index"
 import {
+  RECORDER_ID,
+  REGISTER_ID,
   SCOPE_KIND_ID,
+  catalogEntry,
+  catalogEntryRegister,
   catalogRights,
 } from "../../model/runtime/__tests__/entries"
 import { runtimeHandleOf } from "../runtime/handle"
@@ -1493,6 +1497,47 @@ describe("version check and the stale mark (§10)", () => {
     expect(handle.getSnapshot()).toMatchObject({
       status: "purged",
       reason: "session-changed",
+    })
+  })
+})
+
+// Р-К5b-12: `shortage` відмови мапиться назад індексом рантайму, тож регістри
+// каталогу мусять дійти до нього (`catalogIndex(…, catalog.registers)`).
+describe("a rejection with a shortage", () => {
+  const TENANT = "22222222-2222-4222-8222-222222222222"
+  it("maps the wire shortage back to its logical form through the runtime's index", async () => {
+    const { transport } = answeringTransport(
+      failed({
+        code: "command.rejected",
+        reason: "not-enough-stock",
+        shortage: {
+          register: REGISTER_ID,
+          resource: "hours",
+          key: { org_id: TENANT },
+        },
+      })
+    )
+    const runtime = createDataRuntime({
+      catalog: {
+        ...clientCatalog(),
+        // Параметр `recorder` регістра вимагає документа-реєстратора в каталозі.
+        objects: [
+          ...clientCatalog().objects,
+          catalogEntry({ id: RECORDER_ID, kind: "Document", name: "Doc" }),
+        ],
+        registers: [catalogEntryRegister()],
+      },
+      transport,
+      subject: SUBJECT,
+    })
+    expect(await failureOf(runtimeHandleOf(runtime).send(card()))).toEqual({
+      code: "command.rejected",
+      reason: "not-enough-stock",
+      shortage: {
+        register: { kind: "AccumulationRegister", name: "Stock" },
+        resource: "hours",
+        key: { org: TENANT },
+      },
     })
   })
 })

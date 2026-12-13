@@ -4,7 +4,7 @@ import {
   PINNED_SESSION_SETTINGS,
   type CommandError,
   type Operation,
-  type ReadQuery,
+  type ServerReadQuery,
   type RuntimeCatalog,
   type RuntimeObject,
   type SessionClaims,
@@ -232,7 +232,8 @@ export function expectErrorObject(
 ): void {
   if (error.path === undefined && error.attributes === undefined) return
   if (error.object === undefined) {
-    if (error.path === "object") return
+    // Невідомий об'єкт чи регістр запиту: прив'язати шлях нема до чого.
+    if (error.path === "object" || error.path === "register") return
     const [head = ""] = (error.path ?? "").split(".")
     const raws = !Array.isArray(input)
       ? [input]
@@ -246,6 +247,11 @@ export function expectErrorObject(
     return
   }
   const { kind, name } = error.object
+  // Помилка читання регістра називає регістр (Р-К5b-1): шлях — відносно
+  // джерела, правило ключа об'єкта до нього не застосовне.
+  if (catalog.registers?.some((r) => r.kind === kind && r.name === name)) {
+    return
+  }
   const object = catalog.objects.find((o) => o.kind === kind && o.name === name)
   expect(object, `object outside the catalog: ${kind}.${name}`).toBeDefined()
   // Шлях застосунку з `ctx.reject` — довільний: правило ключа його не чіпає.
@@ -286,7 +292,7 @@ export const checkedRuntime = (
   catalog: runtime.catalog,
   run: (session: SessionClaims, input, options) =>
     checked(catalog, input, runtime.run(session, input, options)),
-  read: <Q extends ReadQuery>(session: SessionClaims, query: Q) =>
+  read: <Q extends ServerReadQuery>(session: SessionClaims, query: Q) =>
     checked(catalog, query, runtime.read(session, query)),
   // Відмова частини — тим самим правилом, що й відмова читання її запиту.
   readParts: async (session, parts, options) => {

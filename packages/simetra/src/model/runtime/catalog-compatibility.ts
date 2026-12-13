@@ -4,6 +4,7 @@ import {
   type RuntimeCatalog,
   type RuntimeConstraint,
   type RuntimeObject,
+  type RuntimeRegister,
   type RuntimeSection,
 } from "./catalog"
 import { objectColumns } from "./columns"
@@ -99,6 +100,28 @@ const objects = (
   return undefined
 }
 
+/**
+ * Контракт регістра (спека П4 §6.3): кожен запис хоста є в застосованому за
+ * `id`, і запис регістра та його віртуальних таблиць рівні за
+ * `REGISTER_COMPATIBILITY_RULES`, крім підписів; нова колонка — несумісно.
+ * Нові регістри допустимі.
+ */
+const registers = (
+  host: readonly RuntimeRegister[] | undefined,
+  applied: readonly RuntimeRegister[] | undefined
+): Mismatch | undefined => {
+  for (const register of host ?? []) {
+    const match = applied?.find((a) => a.id === register.id)
+    if (
+      match === undefined ||
+      !recordFits(register, match, REGISTER_COMPATIBILITY_RULES)
+    ) {
+      return { id: register.id }
+    }
+  }
+  return undefined
+}
+
 /** A rule for every top-level catalog field, typed by that field. */
 // `Required` дає обов'язковий рядок і опційному полю, а тип правила бере поле
 // з `undefined`: відсутність прапорця — теж значення, яке правило судить.
@@ -126,7 +149,7 @@ export const CATALOG_COMPATIBILITY_RULES = {
   adoptedFacts: equal,
   roles: sameByIdWithoutTitle,
   rightsSets: sameByIdWithoutTitle,
-  registers: sameById,
+  registers,
   objects,
 } satisfies CatalogRules
 
@@ -141,11 +164,14 @@ function judgeField<K extends keyof RuntimeCatalog>(
 }
 
 /**
- * The rule of a nested field of an object, section or attribute record:
- * `equal` is the default; `notJudged` — labels T3 never puts into SQL;
- * `contract` — the object contract (`kernelHash` and the `objectColumns`
- * lists); `columnLists` — judged only through those lists; `attributes`,
- * `tabularSections`, `constraints` — matched by identity.
+ * The rule of a nested field of an object, section, attribute, register or
+ * virtual table record: `equal` is the default; `notJudged` — labels T3
+ * never puts into SQL; `contract` — the object contract (`kernelHash` and
+ * the `objectColumns` lists); `columnLists` — judged only through those
+ * lists; `attributes`, `tabularSections`, `constraints`, `virtualTables` —
+ * matched by identity; `movements` — the movements record of a register;
+ * `registerColumns` — register columns matched by identity as `attributes`
+ * (labels not judged), with no new column allowed on either side.
  */
 export type NestedFieldRule =
   | "equal"
@@ -155,6 +181,9 @@ export type NestedFieldRule =
   | "attributes"
   | "tabularSections"
   | "constraints"
+  | "virtualTables"
+  | "movements"
+  | "registerColumns"
 
 /** The rules of the fields of a runtime catalog object. */
 export const OBJECT_COMPATIBILITY_RULES = {
@@ -234,6 +263,44 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   search: "equal",
 } as const satisfies Record<keyof RuntimeAttribute, NestedFieldRule>
 
+type VirtualTable = RuntimeRegister["virtualTables"][number]
+
+type Movements = RuntimeRegister["movements"]
+
+/**
+ * The rules of the fields of a runtime register (P4 spec §6.3): equality of
+ * the record and of each virtual table, except the labels of its columns;
+ * virtual tables matched by kind.
+ */
+export const REGISTER_COMPATIBILITY_RULES = {
+  id: "equal",
+  kind: "equal",
+  name: "equal",
+  kindLabel: "equal",
+  registerType: "equal",
+  scopeKind: "equal",
+  fields: "registerColumns",
+  movements: "movements",
+  virtualTables: "virtualTables",
+  readHash: "equal",
+} as const satisfies Record<keyof RuntimeRegister, NestedFieldRule>
+
+/** The rules of the movements record of a register. */
+export const MOVEMENTS_COMPATIBILITY_RULES = {
+  table: "equal",
+  columns: "registerColumns",
+  key: "equal",
+} as const satisfies Record<keyof Movements, NestedFieldRule>
+
+/** The rules of the fields of a virtual table of a register. */
+export const VIRTUAL_TABLE_COMPATIBILITY_RULES = {
+  kind: "equal",
+  function: "equal",
+  parameters: "equal",
+  columns: "registerColumns",
+  key: "equal",
+} as const satisfies Record<keyof VirtualTable, NestedFieldRule>
+
 // Перелік хоста — підмножина переліку застосованого.
 const within = (host: readonly string[], applied: readonly string[]) =>
   host.every((column) => applied.includes(column))
@@ -264,9 +331,14 @@ function contractFits(host: RuntimeObject, applied: RuntimeObject): boolean {
 const optionalForOldHost = (attribute: RuntimeAttribute): boolean =>
   !attribute.required && attribute.requiredOnPost !== true
 
+/**
+ * Реквізити (чи колонки джерела) хоста — у застосованому за іменем з рівним
+ * записом; новий у застосованому допустимий, коли `newFits`.
+ */
 function attributesFit(
   host: readonly RuntimeAttribute[],
-  applied: readonly RuntimeAttribute[]
+  applied: readonly RuntimeAttribute[],
+  newFits: (attribute: RuntimeAttribute) => boolean = optionalForOldHost
 ): boolean {
   for (const attribute of host) {
     const match = applied.find((a) => a.name === attribute.name)
@@ -279,9 +351,27 @@ function attributesFit(
   }
   return applied.every(
     (attribute) =>
-      host.some((h) => h.name === attribute.name) ||
-      optionalForOldHost(attribute)
+      host.some((h) => h.name === attribute.name) || newFits(attribute)
   )
+}
+
+// Колонки регістра — рівність переліку, крім підписів: нова колонка
+// застосованого несумісна, бо дріт запиту регістра не несе переліків колонок
+// (як `version` об'єкта), і ⊆ тут нічого б не захистило.
+const noNewColumn = (): boolean => false
+
+function virtualTablesFit(
+  host: readonly VirtualTable[],
+  applied: readonly VirtualTable[]
+): boolean {
+  if (host.length !== applied.length) return false
+  return host.every((table) => {
+    const match = applied.find((a) => a.kind === table.kind)
+    return (
+      match !== undefined &&
+      recordFits(table, match, VIRTUAL_TABLE_COMPATIBILITY_RULES)
+    )
+  })
 }
 
 function sectionsFit(
@@ -353,6 +443,35 @@ function recordFits<T extends object>(
           !constraintsFit(
             h[key] as RuntimeConstraint[],
             a[key] as RuntimeConstraint[]
+          )
+        ) {
+          return false
+        }
+        break
+      case "virtualTables":
+        if (
+          !virtualTablesFit(h[key] as VirtualTable[], a[key] as VirtualTable[])
+        ) {
+          return false
+        }
+        break
+      case "movements":
+        if (
+          !recordFits(
+            h[key] as Movements,
+            a[key] as Movements,
+            MOVEMENTS_COMPATIBILITY_RULES
+          )
+        ) {
+          return false
+        }
+        break
+      case "registerColumns":
+        if (
+          !attributesFit(
+            h[key] as RuntimeAttribute[],
+            a[key] as RuntimeAttribute[],
+            noNewColumn
           )
         ) {
           return false

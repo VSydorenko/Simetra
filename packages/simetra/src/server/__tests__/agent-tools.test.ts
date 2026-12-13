@@ -42,7 +42,9 @@ const claims = session as SessionClaims
 // бюджет 30 756 (29291 × 1,05). Операція `provisionPrincipal` (ПМ1: схема
 // пакета в `write` і `remove` її приймає, а відмовляє запобіжник запису
 // агента): до — 29291, після — 31485 символів → бюджет 33 060 (31485 × 1,05).
-const AGENT_TOOLS_BUDGET = 33_060
+// Форми регістра К5b (Р-К5b-2) поверх `provisionPrincipal`: до — 31485,
+// після — 36376 символів → бюджет 38 195 (36376 × 1,05).
+const AGENT_TOOLS_BUDGET = 38_195
 
 const update = (object: typeof CLIENT, id = ID) =>
   ({
@@ -545,6 +547,34 @@ describe("errors (Р-F3-9)", () => {
     expect(r.error).toEqual(error)
     expect(r.hint.length).toBeGreaterThan(0)
     expect(r.outcome).toBe("fix_input")
+  })
+
+  // Р-К5b-13: `shortage` відмови `ctx.reject` іде агенту в логічній формі, а
+  // значення ключа `BigInt` — текстом, як у рядках успіху (`toJson`): інакше
+  // `renderResult` кидав би на `JSON.stringify`.
+  it("shortage з ключем bigint рендериться текстом цілого", async () => {
+    const shortage = {
+      register: { kind: "AccumulationRegister" as const, name: "Stock" },
+      resource: "quantity",
+      key: { batch: 9007199254740993n },
+    }
+    const f = fake({
+      run: () =>
+        new CommandFailure({
+          code: "command.rejected",
+          reason: "not-enough-stock",
+          shortage,
+        }),
+    })
+    const r = failed(
+      await f.tools.call(claims, "write", { operations: [update(CLIENT)] })
+    )
+    const text = agentResultToMcp(r).content[0].text
+    expect(JSON.parse(text).error).toEqual({
+      code: "command.rejected",
+      reason: "not-enough-stock",
+      shortage: { ...shortage, key: { batch: "9007199254740993" } },
+    })
   })
 
   it("помилка читання теж CommandFailure у результаті", async () => {

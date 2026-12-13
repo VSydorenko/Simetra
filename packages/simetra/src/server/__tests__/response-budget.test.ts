@@ -10,12 +10,14 @@ import {
   type WireOperation,
   type WireReadQuery,
   type WireReadResult,
+  type WireServerReadQuery,
   type WireRow,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { fitParts, fitRunResult } from "../response-budget"
 import { canonicalSnapshot, rightsValueOf } from "../rights-snapshot"
 import { ID, link, region, sample } from "./fixtures"
+import { REGISTER_ID, registerCatalog } from "./register-fixtures"
 
 const index = catalogIndex([sample, region, link])
 const HASH = "hash-1"
@@ -796,5 +798,78 @@ describe("fitParts: частина rights", () => {
       ok: false,
       error: TOO_LARGE,
     })
+  })
+})
+
+describe("fitParts: a register source page (Р-К5b-4, Регістри §5.3)", () => {
+  const registers = catalogIndex(
+    registerCatalog.objects,
+    registerCatalog.registers
+  )
+  const fitRegister = (query: WireServerReadQuery, result: WireReadResult) => {
+    const budget = fitParts(registers, [{ query }], HASH)
+    budget.fit(0, result)
+    const out = budget.finish(EPOCH, new Map())
+    if ("code" in out) throw new Error(`whole response refused: ${out.code}`)
+    const item = out.items[0]!
+    return item.ok ? item.value : item.error
+  }
+  const movement = (n: number): WireRow => ({
+    org_id: uuid(1),
+    recorder_type: "doc",
+    recorder_id: uuid(2),
+    line_number: n,
+    item_id: uuid(3),
+    qty: "x".repeat(MIB),
+  })
+  const over: WireReadResult = { rows: [1, 2, 3, 4, 5].map(movement) }
+  const movements = (where?: object) =>
+    ({
+      register: REGISTER_ID,
+      source: "movements",
+      limit: 200,
+      ...(where === undefined ? {} : { where }),
+    }) as WireServerReadQuery
+  const recorder = {
+    attribute: "recorder_id",
+    op: "eq",
+    value: { type: "doc", id: uuid(2) },
+  }
+
+  it.each<[string, WireServerReadQuery]>([
+    ["a page without a filter", movements()],
+    // Рухи одного документа — сторінка: номер рядка ключа фільтр не називає.
+    ["the movements of one document (the recorder pair)", movements(recorder)],
+    [
+      "a virtual table with an empty key",
+      {
+        register: REGISTER_ID,
+        source: { virtualTable: "balanceAndTurnovers", from: null, to: null },
+        limit: 200,
+        where: { attribute: "qty", op: "eq", value: "1" },
+      } as WireServerReadQuery,
+    ],
+  ])("%s is cut to a prefix with more", (_, query) => {
+    const fitted = fitRegister(query, over) as { rows: WireRow[] }
+    expect(fitted.rows.length).toBeGreaterThan(0)
+    expect(fitted).toStrictEqual({
+      rows: over.rows.slice(0, fitted.rows.length),
+      more: true,
+    })
+    expect(responseSize(fitted)).toBeLessThanOrEqual(RESPONSE_BUDGET_BYTES)
+  })
+
+  it("every key column with eq or in is a read by keys: not cut", () => {
+    expect(
+      fitRegister(
+        movements({
+          and: [
+            recorder,
+            { attribute: "line_number", op: "in", value: [1, 2, 3, 4, 5] },
+          ],
+        }),
+        over
+      )
+    ).toStrictEqual(TOO_LARGE)
   })
 })

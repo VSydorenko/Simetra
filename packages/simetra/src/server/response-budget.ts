@@ -1,7 +1,9 @@
 import {
   jsonBytes,
+  keyColumnAttribute,
   LIMIT_REASONS,
   objectColumns,
+  registerSource,
   RESPONSE_BUDGET_BYTES,
   type CatalogIndex,
   type CommandError,
@@ -10,7 +12,7 @@ import {
   type WireCommandError,
   type WireOperation,
   type WireReadParts,
-  type WireReadQuery,
+  type WireServerReadQuery,
   type WireReadResult,
   type WireRow,
   type rightsValueSchema,
@@ -56,6 +58,8 @@ const hasKeyCondition = (filter: Filter, key: string): boolean => {
 
 type QueryShape = Partial<{
   object: string
+  register: string
+  source: "movements" | { virtualTable: string }
   id: string
   owner: string
   limit: number
@@ -74,6 +78,7 @@ function isPage(index: CatalogIndex, query: QueryShape): boolean {
   if (query.limit === undefined || "id" in query || "owner" in query) {
     return false
   }
+  if (query.register !== undefined) return isSourcePage(index, query)
   const entry = index.byId.get(query.object!)
   if (entry === undefined) return false
   const key =
@@ -82,6 +87,28 @@ function isPage(index: CatalogIndex, query: QueryShape): boolean {
       : entry.tabularSections.find((s) => s.id === query.tabularSection)?.key
   if (key === undefined) return false
   return query.where === undefined || !hasKeyCondition(query.where, key)
+}
+
+/**
+ * Сторінка джерела регістра: ключ джерела складений, тож читання за ключами —
+ * лише коли кожна його колонка має `eq` чи `in` у фільтрі. Колонку мітки пари
+ * запит не називає: її покриває умова за колонкою пари (значення пари несе
+ * мітку). Порожній ключ — завжди сторінка: умови за ключем немає. Невідомий
+ * регістр чи джерело — не сторінка (fail-closed).
+ */
+function isSourcePage(index: CatalogIndex, query: QueryShape): boolean {
+  const register = index.registerById.get(query.register!)
+  const source = query.source
+  if (register === undefined || source === undefined) return false
+  const table = registerSource(register, source)
+  if (table === undefined) return false
+  if (table.key.length === 0 || query.where === undefined) return true
+  const where = query.where
+  return !table.key.every((column) => {
+    const addressed =
+      keyColumnAttribute(table.columns, column)?.column ?? column
+    return hasKeyCondition(where, addressed)
+  })
 }
 
 /** Колонка `include` і рядки її цілі за значенням ключа. */
@@ -159,7 +186,7 @@ type RightsValue = z.infer<typeof rightsValueSchema>
  */
 function fitQuery(
   index: CatalogIndex,
-  query: WireReadQuery,
+  query: WireServerReadQuery,
   result: WireReadResult,
   room: number
 ): WireReadResult | undefined {
@@ -240,7 +267,7 @@ export type WireReadItem = WireReadParts["items"][number]
  * runtime reads or the `rights` part (all or nothing: it is never cut).
  */
 export type ReadSlot =
-  { item: WireReadItem } | { query: WireReadQuery } | { rights: true }
+  { item: WireReadItem } | { query: WireServerReadQuery } | { rights: true }
 
 /** The budget of one `read` response, see {@link fitParts}. */
 export interface PartsBudget {
@@ -297,7 +324,7 @@ export function fitParts(
   slots: readonly ReadSlot[],
   serverHash: string
 ): PartsBudget {
-  const queries: (WireReadQuery | "rights")[] = []
+  const queries: (WireServerReadQuery | "rights")[] = []
   const fixedBytes: number[] = []
   for (const slot of slots) {
     if ("query" in slot) queries.push(slot.query)

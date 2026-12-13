@@ -103,16 +103,25 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
     `${kind}.tabularSections.attributes.load`,
     "a tabular section attribute is always eager (Рд25)",
   ]),
-  ...["AccumulationRegister", "InformationRegister"].map((kind) => [
-    `${kind}.attributes.load`,
-    "a register attribute cannot set load: registers are not in the runtime catalog yet (Рд1)",
-  ]),
+  // Регістр накопичення читається серверним читанням (К5b), але лишається
+  // лише читаним: запису й `load`/`maxBytes` атрибута каталог не несе. Регістр
+  // відомостей у каталог не входить (зрізи — поза М6), причина лишається старою.
+  ...[
+    ["AccumulationRegister", "a register in the catalog is read-only"],
+    [
+      "InformationRegister",
+      "a register attribute cannot set load: registers are not in the runtime catalog yet (Рд1)",
+    ],
+  ].map(([kind, reason]) => [`${kind}.attributes.load`, reason]),
   // `maxBytes` (Рд26) — той самий випадок, що `load` регістра: правило
   // `attribute.max-bytes-not-allowed` знімуть разом із цим винятком.
-  ...["AccumulationRegister", "InformationRegister"].map((kind) => [
-    `${kind}.attributes.maxBytes`,
-    "a register attribute cannot set maxBytes: registers are not in the runtime catalog yet (Рд1)",
-  ]),
+  ...[
+    ["AccumulationRegister", "a register in the catalog is read-only"],
+    [
+      "InformationRegister",
+      "a register attribute cannot set maxBytes: registers are not in the runtime catalog yet (Рд1)",
+    ],
+  ].map(([kind, reason]) => [`${kind}.attributes.maxBytes`, reason]),
   // `principals` (спека М9 §5.2) — лише профіль `postgres`, а kitchen sink
   // працює на `supabase`, де ключ — помилка `principals.profile`; другої
   // фікстури ратчет не має. Строки ключів ПМ1 лише валідує схемою.
