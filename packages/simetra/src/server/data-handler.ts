@@ -287,7 +287,7 @@ export function createDataHandler(
   const { catalog } = runtime
   const serverHash = catalog.snapshotHash
   // Один індекс на життя обробника: звірка, мапінг і бюджет бачать той самий.
-  const index = catalogIndex(catalog.objects)
+  const index = catalogIndex(catalog.objects, catalog.registers)
   // Одне значення на всі відповіді `version`, тож заморожене: викликач у
   // процесі, що змінив би його, інакше змінив би й наступні відповіді.
   const version: VersionValue = Object.freeze({
