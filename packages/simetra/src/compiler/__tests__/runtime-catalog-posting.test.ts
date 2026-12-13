@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { buildClientCatalog } from "../client-catalog"
-import type { CompiledModel } from "simetra/compiler"
+import { compile, type CompiledModel } from "simetra/compiler"
 import {
   judgeCatalogCompatibility,
   decodeValues,
@@ -25,6 +25,7 @@ import {
   writeRoles,
 } from "./fixtures/rights"
 import { postingK3Layer } from "./fixtures/posting-k3"
+import { LEDGER_ID, registersK4 } from "./fixtures/registers-k4"
 import { uuid } from "./helpers"
 
 // Запис регістра й операції проведення в серверному каталозі рантайму (К3, Р-К3-6,
@@ -441,6 +442,38 @@ describe("сумісність регістра над скомпільован�
       section: "registers",
       id: TURNOVER,
     })
+  })
+})
+
+// Поліморфний вимір — дві фізичні колонки віртуальної таблиці (`<x>_type`,
+// `<x>_id`) й одне поле: реквізит один, інакше ключ нестачі назвав би пару
+// двічі й `ctx.reject` відмовив би кожній нестачі такого регістра.
+describe("пара серед колонок віртуальної таблиці", () => {
+  it("вимір-пара — один реквізит у порядку колонок; ключ лишає обидві фізичні колонки", async () => {
+    const { model: k4, diagnostics } = await compile(registersK4())
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const ledger = buildRuntimeCatalog(k4!).registers!.find(
+      (r) => r.id === LEDGER_ID
+    )!
+    const balance = ledger.virtualTables.find((t) => t.kind === "balance")!
+    expect(balance.columns.map((c) => c.name)).toEqual([
+      "org",
+      "item",
+      "place",
+      "flag",
+      "token",
+      "count",
+      "colors",
+      "chunks",
+      "qty",
+    ])
+    expect(balance.columns.find((c) => c.name === "place")).toMatchObject({
+      column: "place_id",
+      pair: { typeColumn: "place_type" },
+    })
+    expect(balance.key).toEqual(
+      expect.arrayContaining(["place_type", "place_id"])
+    )
   })
 })
 

@@ -331,23 +331,33 @@ function registersOf(
       }
     }
     const virtualTables = contract.virtualTables.map((vt) => {
-      // Одна колонка результату — один опис; міра — з полем ресурсу, але з
-      // власною фізичною колонкою (`<ресурс>_<міра>` у `balanceAndTurnovers`).
-      const columns = vt.columns.map((c): RuntimeAttribute => {
+      // Поле — один опис: пара (`<x>_type` + `<x>_id`) — дві колонки
+      // результату, але один реквізит, тож друга колонка поля пропускається.
+      // Міра — з полем ресурсу, але з власною фізичною колонкою
+      // (`<ресурс>_<міра>` у `balanceAndTurnovers`), тож міри не зливаються.
+      const seen = new Set<EntityField>()
+      const columns = vt.columns.flatMap((c): RuntimeAttribute[] => {
         if (c.source === undefined) {
-          return fieldOf((f) => f.columns.includes(c.name)).attribute
+          const { field, attribute } = fieldOf((f) =>
+            f.columns.includes(c.name)
+          )
+          if (seen.has(field)) return []
+          seen.add(field)
+          return [attribute]
         }
         const { field, attribute } = fieldOf(
           (f) => f.element?.id === c.source!.resourceId
         )
-        return {
-          ...attribute,
-          name:
-            vt.kind === "balanceAndTurnovers" && c.source.measure !== "net"
-              ? measureLogicalName(field.name, c.source.measure, style)
-              : attribute.name,
-          column: c.name,
-        }
+        return [
+          {
+            ...attribute,
+            name:
+              vt.kind === "balanceAndTurnovers" && c.source.measure !== "net"
+                ? measureLogicalName(field.name, c.source.measure, style)
+                : attribute.name,
+            column: c.name,
+          },
+        ]
       })
       return {
         // Зрізи запису не мають (контракт каналу), тож тип звужено фактом.

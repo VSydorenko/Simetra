@@ -5,15 +5,18 @@ import {
   errorFromWire,
   type DataResponse,
   type RuntimeCatalog,
+  type Shortage,
 } from "simetra/model"
 import {
   TASK_HOURS_FILE,
   commandCoreLayer,
   compileRights,
   policyDomain,
+  refAttribute,
   writeRoles,
 } from "../../compiler/__tests__/fixtures/rights"
 import { postingK3Layer } from "../../compiler/__tests__/fixtures/posting-k3"
+import { uuid } from "../../compiler/__tests__/helpers"
 import { createDataHandler } from "../data-handler"
 import type { RequestOrigin } from "../origin"
 import { session, setup } from "./harness"
@@ -76,7 +79,10 @@ const shortage = {
   key: { org: ORG, region: REGION, grade: "1.5" },
 }
 
-async function post(): Promise<DataResponse> {
+async function post(
+  built: RuntimeCatalog,
+  shortage: Shortage
+): Promise<DataResponse> {
   const { runtime } = await setup(
     // Ядро проведення відповідає рядком документа: ключ, версія, скоуп.
     (text) =>
@@ -84,7 +90,7 @@ async function post(): Promise<DataResponse> {
         ? { rows: [{ r: JSON.stringify({ id: ID, version: 2, org_id: ORG }) }] }
         : undefined,
     {
-      catalog,
+      catalog: built,
       objectModules: {
         "Document.TaskReport": {
           posting: ({ ctx }) => ctx.reject("not-enough-hours", { shortage }),
@@ -92,7 +98,7 @@ async function post(): Promise<DataResponse> {
       },
     }
   )
-  const report = catalog.objects.find((o) => o.id === TASK_REPORT)!
+  const report = built.objects.find((o) => o.id === TASK_REPORT)!
   const handler = createDataHandler(runtime, { log: vi.fn() })
   return handler(
     session,
@@ -115,7 +121,7 @@ async function post(): Promise<DataResponse> {
 
 describe("shortage through the data handler (І-7)", () => {
   it("puts the register UUID and physical columns on the wire; the client index maps them back", async () => {
-    const response = await post()
+    const response = await post(catalog, shortage)
     if (response.ok) throw new Error(JSON.stringify(response.value))
     expect(response.error).toEqual({
       code: "command.rejected",
@@ -136,6 +142,91 @@ describe("shortage through the data handler (І-7)", () => {
       code: "command.rejected",
       reason: "not-enough-hours",
       shortage,
+    })
+  })
+})
+
+// Поліморфний вимір у ключі нестачі: одне логічне значення `{ type, id }`, на
+// дроті — дві фізичні колонки пари. Ключ, що назвав би пару двічі, відмовив
+// би повному логічному ключу ще в `ctx.reject`.
+describe("shortage of a register with a pair dimension (І-7)", () => {
+  const PAIR_DIMENSION = {
+    [TASK_HOURS_FILE]: {
+      ...RESOURCE_COLUMN[TASK_HOURS_FILE],
+      dimensions: [
+        refAttribute(6531, "region", "region_id", {
+          kind: "Catalog",
+          name: "Region",
+        }),
+        {
+          id: uuid(9815),
+          name: "grade",
+          physicalName: "grade",
+          type: "Numeric",
+          precision: 12,
+          scale: 2,
+        },
+        {
+          id: uuid(6533),
+          name: "place",
+          physicalName: "place",
+          type: "Ref",
+          allowedTypes: [
+            { kind: "Catalog", name: "Region" },
+            { kind: "Document", name: "Task" },
+          ],
+        },
+      ],
+    },
+  }
+  const PLACE = "44444444-4444-4444-8444-444444444444"
+  const pairShortage = {
+    ...shortage,
+    key: { ...shortage.key, place: { type: "Document.Task", id: PLACE } },
+  }
+
+  let pairCatalog: RuntimeCatalog
+  beforeAll(async () => {
+    const { model, diagnostics } = await compileRights(
+      policyDomain(
+        writeRoles(),
+        commandCoreLayer(),
+        postingK3Layer(),
+        PAIR_DIMENSION
+      )
+    )
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    pairCatalog = buildRuntimeCatalog(model!)
+  }, COMPILE_TIMEOUT)
+
+  it("accepts the full logical key, puts both pair columns on the wire, and the client index maps them back", async () => {
+    const response = await post(pairCatalog, pairShortage)
+    if (response.ok) throw new Error(JSON.stringify(response.value))
+    expect(response.error).toEqual({
+      code: "command.rejected",
+      reason: "not-enough-hours",
+      shortage: {
+        register: TASK_HOURS,
+        resource: "hours_spent",
+        key: {
+          org_id: ORG,
+          region_id: REGION,
+          grade: "1.5",
+          place_type: "task",
+          place_id: PLACE,
+        },
+      },
+    })
+    const client = buildClientCatalog(pairCatalog)
+    expect(
+      errorFromWire(
+        catalogIndex(client.objects, client.registers),
+        response.error
+      )
+    ).toEqual({
+      code: "command.rejected",
+      reason: "not-enough-hours",
+      shortage: pairShortage,
     })
   })
 })
