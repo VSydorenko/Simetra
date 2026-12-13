@@ -116,7 +116,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     name: "read",
     title: "Read data",
     description:
-      "Read data under the current user's rights. Forms of `query`: a card by `id` (optionally with `tabularSections` and `include` for Ref targets); a page by `where` filter tree, `orderBy`, `offset` and `limit`; a count with `count: true`; the lines of one owner or a page or count of a tabular section with `tabularSection`. A page over the size limit is cut from the end: the result has `truncated: true` and `continuation.offset` to pass as `offset` of the next call. Use describe to learn attribute names first.",
+      "Read data under the current user's rights. Forms of `query`: a card by `id` (optionally with `tabularSections` and `include` for Ref targets); a page by `where` filter tree, `orderBy`, `offset` and `limit`; a count with `count: true`; the lines of one owner or a page or count of a tabular section with `tabularSection`; a page or count of an accumulation register with `register` and `source`: 'movements', { virtualTable: 'balance', at?, recorder?: { object, id }, inclusive? } or { virtualTable: 'balanceAndTurnovers' | 'turnovers', from, to } (moments are ISO with a time zone; null from or to is an open bound). A page over the size limit is cut from the end: the result has `truncated: true` and `continuation.offset` to pass as `offset` of the next call. Use describe to learn attribute names first.",
     input: z.strictObject({ query: readQuerySchema }),
     annotations: READ_ONLY,
   },
