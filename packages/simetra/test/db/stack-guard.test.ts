@@ -226,7 +226,11 @@ describe("manualSweepSql", () => {
  * за `answer`. Порядок записів — порядок операторів у всіх з'єднаннях.
  */
 function fakeConnections(
-  answer: (sql: string, database: string) => Record<string, unknown>[]
+  answer: (
+    sql: string,
+    database: string,
+    values?: readonly unknown[]
+  ) => Record<string, unknown>[]
 ) {
   const log: { database: string; sql: string }[] = []
   const factory: ClientFactory = (config) => {
@@ -236,9 +240,9 @@ function fakeConnections(
       connect: async () => {
         log.push({ database, sql: `connect ${url.username}${url.search}` })
       },
-      query: async <R>(sql: string) => {
+      query: async <R>(sql: string, values?: readonly unknown[]) => {
         log.push({ database, sql })
-        return { rows: answer(sql, database) as R[] }
+        return { rows: answer(sql, database, values) as R[] }
       },
       end: async () => undefined,
       escapeIdentifier: (name: string) => `"${name}"`,
@@ -1417,6 +1421,8 @@ describe("the end of a run on the postgres stack", () => {
     extensions: Record<string, string[]>
     template: { allowconn: boolean; acl: string }
     identity: IdentityState
+    /** Каталог `agent_oauth` — непрозорий: його бачить лише відбиток. */
+    agentOauth: string
   }
 
   const baseState = (): StackState => ({
@@ -1424,15 +1430,18 @@ describe("the end of a run on the postgres stack", () => {
     extensions: { postgres: ["plpgsql"], simetra: ["plpgsql"] },
     template: { allowconn: false, acl: "{simetra_owner=CTc/simetra_owner}" },
     identity: identityState(),
+    agentOauth: "agent_oauth as db:pg:start leaves it",
   })
 
   // Підставний стек: відповіді читають поточний стан, тож зміна стану між
   // знімками — те, що лишив прогін
   const stack = (state: StackState) =>
-    fakeConnections((sql, database) => {
+    fakeConnections((sql, database, values) => {
       if (sql.includes("'supabase_admin'")) return [{ present: false }]
       if (sql.startsWith("select current_user as role"))
         return [{ role: PROVIDER_OWNER_ROLES.postgres, superuser: false }]
+      if (sql === IDENTITY_SQL.fingerprint && values?.[0] === "agent_oauth")
+        return [{ fingerprint: state.agentOauth }]
       const identity = identityAnswer(state.identity, sql)
       if (identity !== undefined) return identity
       if (sql.includes("pg_namespace"))
@@ -1494,7 +1503,19 @@ describe("the end of a run on the postgres stack", () => {
       privilege: "UPDATE",
     })
     await expect(endChecks("postgres", before, deps)).rejects.toThrow(
-      /The run changed better_auth of database simetra/
+      /The run changed better_auth or agent_oauth of database simetra/
+    )
+  })
+
+  // Схема сервера авторизації агентів теж належить ролі auth і поза знімком
+  // стека: зміну в ній ловить той самий відбиток
+  it("a change of agent_oauth left by the run fails it", async () => {
+    const state = baseState()
+    const deps = { client: stack(state), exec: noDocker, fetch: noBuckets }
+    const before = await startChecks("postgres", deps)
+    state.agentOauth = "agent_oauth with a grant left by the run"
+    await expect(endChecks("postgres", before, deps)).rejects.toThrow(
+      /The run changed better_auth or agent_oauth of database simetra/
     )
   })
 

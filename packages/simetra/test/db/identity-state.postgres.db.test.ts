@@ -1,8 +1,9 @@
-import { PROVIDER_OWNER_ROLES } from "simetra/model"
+import { PROVIDER_LOGIN_ROLES, PROVIDER_OWNER_ROLES } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { superuserClient } from "./connection"
 import {
   assertIdentityState,
+  fingerprintIn,
   IDENTITY_SQL,
   identityFingerprint,
 } from "./stack-guard"
@@ -70,6 +71,26 @@ describe("the better_auth check of the stack guard on database simetra", () => {
       ).rows
       expect(triggers.length).toBeGreaterThan(0)
     } finally {
+      await client.end()
+    }
+  })
+
+  // Відбиток кінця прогону покриває й `agent_oauth`: грант, лишений там поза
+  // відкатом, змінює його. Усе — в одній транзакції з відкатом, тож стек не
+  // змінюється; схему створює та сама транзакція, коли стек піднято до F4
+  it("changes when a grant on agent_oauth is left", async () => {
+    const client = await superuserClient()
+    const auth = PROVIDER_LOGIN_ROLES.postgres[0]!
+    try {
+      await client.query("begin")
+      await client.query(
+        `create schema if not exists agent_oauth authorization ${client.escapeIdentifier(auth)}`
+      )
+      const before = await fingerprintIn(client, auth)
+      await client.query("grant usage on schema agent_oauth to public")
+      expect(await fingerprintIn(client, auth)).not.toBe(before)
+    } finally {
+      await client.query("rollback")
       await client.end()
     }
   })
