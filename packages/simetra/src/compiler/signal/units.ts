@@ -40,19 +40,24 @@ import { generatedUnit, type SqlUnit } from "../sql/units"
 import { sqlLiteral } from "../stages/model"
 import { SIGNAL_FUNCTIONS } from "./names"
 
-/** The outbox `INSERT` policy of the command role (P4-B spec §8.2). */
+/**
+ * The outbox `INSERT` policy of the command role
+ * (`docs/architecture/realtime.md` «Outbox і споживач»).
+ */
 export const SIGNAL_INSERT_POLICY = "signal_outbox_command_insert"
 
 /** Канал змін — рівно три сегменти UUID нижнього регістру, як у `parseTopic`. */
 const CHANGES_TOPIC = `^simetra:(${TOPIC_UUID_PATTERN}):(${TOPIC_UUID_PATTERN}):(${TOPIC_UUID_PATTERN})$`
 
-/** Канал прав скоупу (П4-B §8.3): вид і скоуп; глобальний — обидва нулі. */
+/**
+ * Канал прав скоупу (реалтайм «Канали»): вид і скоуп; глобальний — обидва нулі.
+ */
 const RIGHTS_TOPIC = `^simetra-rights:(${TOPIC_UUID_PATTERN}):(${TOPIC_UUID_PATTERN})$`
 
-/** Канал прав користувача (П4-B §8.3): id користувача. */
+/** Канал прав користувача (реалтайм «Канали»): id користувача. */
 const USER_TOPIC = `^simetra-user:(${TOPIC_UUID_PATTERN})$`
 
-/** Операції сигналу зміни рядка (схема відправки П4-B §8.1). */
+/** Операції сигналу зміни рядка (схема відправки реалтайм «Формат сигналу»). */
 const CHANGE_OPS = ["create", "update", "markDeletion", "delete"] as const
 
 export interface SignalInput {
@@ -99,11 +104,11 @@ interface SignalFacts {
 }
 
 /**
- * Генератор `signal` (P4-B spec §8.2, §8.3): відправка `signal` і
- * `signal_invalidate`, оракул каналу `signal_topic_allowed`, правило форми
- * `signal_payload_allowed` і політика `INSERT` outbox для ролі команд. Лише
- * там, де є функції прав, як ядро команд: без ядра сигналів не шле ніхто, а
- * RLS outbox без політики відхиляє будь-яку вставку ролі команд
+ * Генератор `signal` (реалтайм «Ядро команди», «Авторизація каналу»): відправка
+ * `signal` і `signal_invalidate`, оракул каналу `signal_topic_allowed`, правило
+ * форми `signal_payload_allowed` і політика `INSERT` outbox для ролі команд.
+ * Лише там, де є функції прав, як ядро команд: без ядра сигналів не шле ніхто,
+ * а RLS outbox без політики відхиляє будь-яку вставку ролі команд
  * (fail-closed).
  */
 export function buildSignalUnits(input: SignalInput): SqlUnit[] {
@@ -126,9 +131,9 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
   )
   const topicSignature = `${qualified(SIGNAL_FUNCTIONS.topicAllowed)}(text, boolean)`
   const payloadSignature = `${qualified(SIGNAL_FUNCTIONS.payloadAllowed)}(jsonb)`
-  // Відправка: форму не перевіряє (П4-B §8.3) — її судить політика `INSERT`, тож
-  // `EXECUTE` лише ролі команд (П4-B §14.3): інша роль дала б тій самій
-  // політиці вставку від себе.
+  // Відправка: форму не перевіряє (реалтайм «Авторизація каналу») — її судить
+  // політика `INSERT`, тож `EXECUTE` лише ролі команд (П4-B §14.3): інша роль
+  // дала б тій самій політиці вставку від себе.
   const senders = [
     {
       signature: `${qualified(SIGNAL_FUNCTIONS.signal)}(uuid, uuid, uuid, jsonb, bigint, text)`,
@@ -144,8 +149,9 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
       unit(grant)
     ),
   ])
-  // Сигнали прав (П4-B §8.2): `EXECUTE` нікому — їх кличе лише definer-тригер
-  // сигналу прав від власника; грант дав би будь-якій ролі підробити сигнал.
+  // Сигнали прав (реалтайм «Ядро команди»): `EXECUTE` нікому — їх кличе лише
+  // definer-тригер сигналу прав від власника; грант дав би будь-якій ролі
+  // підробити сигнал.
   const rightsSenders = [
     {
       signature: `${qualified(SIGNAL_FUNCTIONS.rights)}(uuid, uuid)`,
@@ -163,13 +169,15 @@ export function buildSignalUnits(input: SignalInput): SqlUnit[] {
     ...senders,
     ...rightsSenders,
     topicUnit,
-    // П4-B §8.3: `PUBLIC` дав би будь-якій ролі з `USAGE` на `simetra` оракул прав;
-    // `EXECUTE` — роль, що вставляє в outbox, і роль, що видає токени.
+    // реалтайм «Авторизація каналу»: `PUBLIC` дав би будь-якій ролі з `USAGE`
+    // на `simetra` оракул прав; `EXECUTE` — роль, що вставляє в outbox, і роль,
+    // що видає токени.
     ...executeGrants(topicSignature, ["user", "command"], provider).map(
       (grant) => unit(grant)
     ),
     payloadUnit,
-    // П4-B §8.3: інакше правило форми стало б другим входом в оракул.
+    // реалтайм «Авторизація каналу»: інакше правило форми стало б другим входом
+    // в оракул.
     ...executeGrants(payloadSignature, ["command"], provider).map((grant) =>
       unit(grant)
     ),
@@ -249,8 +257,8 @@ function inScope(fact: SignalFacts): string {
 }
 
 /**
- * Відправка (P4-B spec §8.3): лише скоуп. Право читання писаря не
- * судиться: писар лише з контейнерною роллю має право запису без права
+ * Відправка (реалтайм «Авторизація каналу»): лише скоуп. Право читання писаря
+ * не судиться: писар лише з контейнерною роллю має право запису без права
  * каналу, і його сигнал мовчки зник би для всіх.
  */
 function sendCondition(fact: SignalFacts): string {
@@ -258,9 +266,9 @@ function sendCondition(fact: SignalFacts): string {
 }
 
 /**
- * Підписка (P4-B spec §8.3): скоуп **і** безрядкове право `read`. Лише
- * контейнерне право канал не відкриває: роль на одному контейнері інакше
- * бачила б id і версії рядків усіх контейнерів скоупу. `publicRead` —
+ * Підписка (реалтайм «Авторизація каналу»): скоуп **і** безрядкове право
+ * `read`. Лише контейнерне право канал не відкриває: роль на одному контейнері
+ * інакше бачила б id і версії рядків усіх контейнерів скоупу. `publicRead` —
  * будь-який дійсний користувач.
  */
 function subscribeCondition(fact: SignalFacts): string {
@@ -272,11 +280,11 @@ function subscribeCondition(fact: SignalFacts): string {
 }
 
 /**
- * Підписка на канал прав скоупу (P4-B spec §8.3): глобальний — обидва нулі,
- * будь-який дійсний користувач; скоуп — лише вид скоупу моделі й скоуп у
- * межі тенанта виду (`scopeSetSelect`). Змішані нулі й чужий вид — `false`:
- * нульовий вид має лише гілку обох нулів, а нульового скоупу множина не
- * містить. Гілки — з відступом 6, щоб не змішатися з гілками об'єктів.
+ * Підписка на канал прав скоупу (реалтайм «Авторизація каналу»): глобальний —
+ * обидва нулі, будь-який дійсний користувач; скоуп — лише вид скоупу моделі й
+ * скоуп у межі тенанта виду (`scopeSetSelect`). Змішані нулі й чужий вид —
+ * `false`: нульовий вид має лише гілку обох нулів, а нульового скоупу множина
+ * не містить. Гілки — з відступом 6, щоб не змішатися з гілками об'єктів.
  */
 function rightsDecision(
   kinds: readonly [kindId: string, set: string][]
@@ -295,13 +303,13 @@ function rightsDecision(
 }
 
 /**
- * `simetra.signal_topic_allowed(p_topic, p_send)` — оракул каналу
- * (P4-B spec §8.3). `SECURITY DEFINER`: функції множин і прав кличе від
+ * `simetra.signal_topic_allowed(p_topic, p_send)` — оракул каналу (реалтайм
+ * «Авторизація каналу»). `SECURITY DEFINER`: функції множин і прав кличе від
  * власника, а роль, що питає, обмежує `EXECUTE` (Р10). Гілка — лише для
  * сигнального об'єкта й регістра з каналом (`registerChannelAccess`);
- * несигнальний і чужий формат — `false`. Канали прав і
- * користувача відкриває лише підписка: сигнали прав шле definer-код
- * власника (§8.2), а роль команд інакше підробляла б їх.
+ * несигнальний і чужий формат — `false`. Канали прав і користувача відкриває
+ * лише підписка: сигнали прав шле definer-код власника (реалтайм
+ * «Сигнали прав»), а роль команд інакше підробляла б їх.
  */
 function topicAllowedFunction(
   facts: readonly SignalFacts[],
@@ -358,14 +366,14 @@ function topicAllowedFunction(
 }
 
 /**
- * `simetra.signal_payload_allowed(p_payload)` — умова політики `INSERT`
- * outbox (P4-B spec §8.3, Р15): канал за оракулом у режимі відправки, точна
- * форма `data` за `op`, `object` = об'єкт топіка, рівно один ключ з ім'ям
- * колонки ключа об'єкта й UUID; канал регістра — відмова (спека «Регістри» §5.3).
- * Правило форми — лише тут. `id` у `data`
- * ставить тригер штампа до перевірки політики, а звіряє з рядком `CHECK`
- * таблиці, тож тут він не судиться. `SECURITY INVOKER`: імена колонок —
- * сталі компіляції, прав власника не треба.
+ * `simetra.signal_payload_allowed(p_payload)` — умова політики `INSERT` outbox
+ * (реалтайм «Авторизація каналу», Р15): канал за оракулом у режимі відправки,
+ * точна форма `data` за `op`, `object` = об'єкт топіка, рівно один ключ з ім'ям
+ * колонки ключа об'єкта й UUID; канал регістра — відмова (спека «Регістри»
+ * §5.3). Правило форми — лише тут. `id` у `data` ставить тригер штампа до
+ * перевірки політики, а звіряє з рядком `CHECK` таблиці, тож тут він не
+ * судиться. `SECURITY INVOKER`: імена колонок — сталі компіляції, прав власника
+ * не треба.
  */
 function payloadAllowedFunction(facts: readonly SignalFacts[]): string {
   const keyed = facts.flatMap((fact) =>
@@ -438,8 +446,9 @@ function payloadAllowedFunction(facts: readonly SignalFacts[]): string {
       "  END IF;",
       "  v_keys := v_data -> 'keys';",
       `  v_key := ${keyColumn};`,
-      // Два окремі правила: рівно один ключ і саме колонка ключа об'єкта з
-      // UUID — інакше сигнал ніс би значення інших полів рядка (§8.1).
+      // Два окремі правила: рівно один ключ і саме колонка ключа об'єкта з UUID
+      // — інакше сигнал ніс би значення інших полів рядка (реалтайм
+      // «Формат сигналу»).
       "  IF jsonb_typeof(v_keys) IS DISTINCT FROM 'object'",
       "    OR (SELECT count(*) FROM jsonb_object_keys(v_keys)) <> 1 THEN",
       "    RETURN false;",
@@ -467,11 +476,12 @@ function outboxInsert(data: string): string {
 }
 
 /**
- * `simetra.signal(…)` (P4-B spec §8.2): рядок outbox зміни рядка в
+ * `simetra.signal(…)` (реалтайм «Ядро команди»): рядок outbox зміни рядка в
  * транзакції команди. Режим злиття гасить сигнал лише точним значенням
- * (§8.2: «режим відкритий за замовчуванням»): будь-яке інше значення, як і
- * відсутнє налаштування, лишає сигнал на фазу. `SECURITY INVOKER`: вставку
- * судить політика outbox ролі команд, а не права власника.
+ * (реалтайм «Злиття»: режим відкритий за замовчуванням): будь-яке інше
+ * значення, як і відсутнє налаштування, лишає сигнал на фазу.
+ * `SECURITY INVOKER`: вставку судить політика outbox ролі команд, а не права
+ * власника.
  */
 function signalFunction(): string {
   return plpgsqlFunction(
@@ -492,7 +502,7 @@ function signalFunction(): string {
 }
 
 /**
- * `simetra.signal_invalidate(…)` (P4-B spec §8.2): `invalidate` пари
+ * `simetra.signal_invalidate(…)` (реалтайм «Ядро команди»): `invalidate` пари
  * (скоуп, об'єкт). Його кличе T3 саме в режимі злиття, тож режиму не
  * перевіряє.
  */
@@ -511,14 +521,17 @@ function invalidateFunction(): string {
   )
 }
 
-/** Відмова форми сигналу прав (П4-B §8.2): `22023` — недійсне значення аргументу. */
+/**
+ * Відмова форми сигналу прав (реалтайм «Сигнали прав»): `22023` — недійсне
+ * значення аргументу.
+ */
 function invalidArgument(message: string): string {
   return `    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = ${sqlLiteral(message)};`
 }
 
 /**
  * Рядок outbox сигналу прав: `data` рівно `{ op: "rights" }`, `id` ставить
- * тригер штампа (П4-B §8.1).
+ * тригер штампа (реалтайм «Формат сигналу»).
  */
 function rightsOutboxInsert(channel: string): string {
   return (
@@ -528,10 +541,11 @@ function rightsOutboxInsert(channel: string): string {
 }
 
 /**
- * `simetra.signal_rights(p_scope_kind, p_scope)` (П4-B §8.2): сигнал
- * прав скоупу чи глобальний (обидва нулі). Кличе лише тригер від власника,
- * для якого outbox без `FORCE` політики не судить, тож форму перевіряє сама
- * функція — кожне правило окремо. Режим злиття сигналів прав не гасить.
+ * `simetra.signal_rights(p_scope_kind, p_scope)` (реалтайм «Сигнали прав»):
+ * сигнал прав скоупу чи глобальний (обидва нулі). Кличе лише тригер від
+ * власника, для якого outbox без `FORCE` політики не судить, тож форму
+ * перевіряє сама функція — кожне правило окремо. Режим злиття сигналів прав не
+ * гасить.
  */
 function rightsFunction(): string {
   const zero = uuidLiteral(ZERO_UUID)
@@ -561,8 +575,8 @@ function rightsFunction(): string {
 }
 
 /**
- * `simetra.signal_user_rights(p_user)` (П4-B §8.2): сигнал прав одного
- * користувача; форма — як у `signal_rights`, у самій функції.
+ * `simetra.signal_user_rights(p_user)` (реалтайм «Сигнали прав»): сигнал прав
+ * одного користувача; форма — як у `signal_rights`, у самій функції.
  */
 function userRightsFunction(): string {
   return plpgsqlFunction(

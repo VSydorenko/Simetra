@@ -179,11 +179,11 @@ export interface DataRuntimeOptions {
   /** Memory and request limits of the core (P4-B spec §6.2); positive integers. */
   limits?: Partial<CoreLimits>
   /**
-   * The signal transport of this runtime's `subject` (P4-B spec §6.1, §8.5):
-   * called once on creation, only when the catalog has `rightsSnapshot`. The
-   * runtime owns the transport: every way of closing it calls `close()`
-   * synchronously, before `onSessionChanged`. A transport of another subject
-   * is never reused.
+   * The signal transport of this runtime's `subject` (P4-B spec §6.1;
+   * `docs/architecture/realtime.md` «Порт каналу (T0)»): called once on
+   * creation, only when the catalog has `rightsSnapshot`. The runtime owns the
+   * transport: every way of closing it calls `close()` synchronously, before
+   * `onSessionChanged`. A transport of another subject is never reused.
    */
   signals?: (subject: string) => SignalTransport
 }

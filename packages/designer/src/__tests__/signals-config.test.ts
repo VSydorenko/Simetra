@@ -73,7 +73,7 @@ describe("centrifugoConfig", () => {
   })
 
   // Поріг злиття + 1 (`invalidate`) вміщується в історію простору `simetra`
-  // (П4-B §8.2 «Сплеск»)
+  // (`docs/architecture/realtime.md` «Злиття»)
   it("the default merge threshold + 1 fits the history of namespace simetra", () => {
     const size = ns(centrifugoConfig(INPUT), "simetra").history_size
     expect(size).toBe(SIGNAL_HISTORY_SIZE)
@@ -186,7 +186,7 @@ describe("centrifugoConfigRefusals: every whitelist mutation is refused", () => 
   })
 })
 
-// Межа відкликання (спека профілю §6.2): TTL токена каналу + 25 с + 5 с
+// Межа відкликання (реалтайм «Токени»): TTL токена каналу + 25 с + 5 с
 describe("centrifugoConfigRefusals: the revocation bound", () => {
   const client = () => centrifugoConfig(INPUT).client
 

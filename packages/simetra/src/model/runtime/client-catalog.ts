@@ -22,7 +22,10 @@ export const clientCatalogSchema = z
     rightsSnapshot: z.literal(true).optional(),
     /** Є вид скоупу із запрошеннями: клієнт показує видачу й прийняття. */
     invitations: z.literal(true).optional(),
-    /** Факти прийнятих джерел свіжіють за інтервалом (П4-B §8.2). */
+    /**
+     * Факти прийнятих джерел свіжіють за інтервалом
+     * (`docs/architecture/realtime.md` «Сигнали прав»).
+     */
     adoptedFacts: catalogAdoptedFactsSchema.optional(),
     roles: z.array(catalogRoleSchema).optional(),
     rightsSets: z.array(catalogRightsSetSchema).optional(),

@@ -46,7 +46,10 @@ const TURNOVER_ID = uuid(9820)
 const HOURS_REGION_READER_ID = uuid(9897)
 const OUTBOX = `${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`
 
-/** Читач `TaskHours` лише з обсягом виміру `region` (П4-B §8.3). */
+/**
+ * Читач `TaskHours` лише з обсягом виміру `region`
+ * (`docs/architecture/realtime.md` «Авторизація каналу»).
+ */
 const HOURS_REGION_READER = {
   layer: {
     [ROLE_FILE("HoursRegionReader")]: role(

@@ -214,7 +214,8 @@ export function platformTriggers(table: QualifiedName): PlatformTrigger[] {
     ...rightsGuardNames(table).map((guard) =>
       entry("rightsGuards", "rightsGuards", guard.function, guard.trigger)
     ),
-    // Сигнали прав таблиці фактів (спека П4-B §8.2): одна функція таблиці
+    // Сигнали прав таблиці фактів (`docs/architecture/realtime.md`
+    // «Сигнали прав»): одна функція таблиці
     ...rightsSignalTriggerNames(table).map(({ trigger }) =>
       entry(
         "rightsSignals",

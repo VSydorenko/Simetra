@@ -1,6 +1,9 @@
 import { isChannelGrant, type ChannelGrant } from "./grant"
 
-/** The host path that serves `SignalTokens.jwks()` (postgres profile spec §6.3). */
+/**
+ * The host path that serves `SignalTokens.jwks()`
+ * (`docs/architecture/realtime.md` «Токени»).
+ */
 export const SIGNALS_JWKS_PATH = "/simetra/signals/jwks"
 
 /** A private Ed25519 key in JWK form (`kty: "OKP"`, `crv: "Ed25519"`, `x`, `d`). */
@@ -47,7 +50,7 @@ export interface SignalChannelToken extends SignalToken {
 }
 
 /**
- * Signs Centrifugo tokens (P4-B spec §8.3). It reads no database: what it
+ * Signs Centrifugo tokens (реалтайм «Токени»). It reads no database: what it
  * signs comes only from a `ChannelGrant` of `runtime.authorizeChannels`.
  */
 export interface SignalTokens {
@@ -95,9 +98,10 @@ export class SignalTokenError extends Error {
 }
 
 const MINUTE = 60_000
-// Centrifugo v6 кешує JWKS 5 хв (профіль §6.3). 65 хв — свідомо консервативний
-// запас над строком кешу, а не величина, виведена з «до години»: ключ, доданий
-// пізніше за останнє читання кешу, підписувати не можна, доки кеш не перечитано.
+// Centrifugo v6 кешує JWKS 5 хв (реалтайм «Токени»). 65 хв — свідомо
+// консервативний запас над строком кешу, а не величина, виведена з «до години»:
+// ключ, доданий пізніше за останнє читання кешу, підписувати не можна, доки кеш
+// не перечитано.
 const MATURE_AFTER = 65 * MINUTE
 // Найдовший TTL токена (15 хв) плюс запас: токен, підписаний перед
 // відставкою ключа, перевіряється до кінця свого строку.

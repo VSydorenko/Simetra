@@ -70,7 +70,8 @@ export function signalsDsn(
  * Ключі підпису на один запуск: нова пара Ed25519 і новий `kid`. Нічого не
  * зберігається: закомічений ключ у публічному репо потрапив би в production, а
  * новий `kid` змушує Centrifugo перечитати JWKS замість кешу минулого запуску.
- * `addedAt` = зараз: ключ підписує одразу (профіль §6.3).
+ * `addedAt` = зараз: ключ підписує одразу (`docs/architecture/realtime.md`
+ * «Токени»).
  */
 export async function generateSigningKeys(
   now: Date = new Date()

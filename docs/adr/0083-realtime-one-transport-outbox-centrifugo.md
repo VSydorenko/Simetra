@@ -4,6 +4,7 @@ Status: accepted 2026-11-08
 Supersedes: ADR-0059
 Decided by: architect (approved by owner)
 Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §8 (Рд10, Рд16, Рд37 у §2); [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р31, Р39); [профіль `postgres`](../superpowers/specs/2026-11-08-postgres-profile-design.md) §5–§6 (ПГ6)
+Doc: [Реалтайм](../architecture/realtime.md)
 
 ## Context
 

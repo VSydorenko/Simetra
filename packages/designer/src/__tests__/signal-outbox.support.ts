@@ -19,10 +19,11 @@ import {
 import { asSuperuser, query, withModelTarget } from "./support/db"
 
 /**
- * Outbox сигналів (спека профілю `postgres` §5.1–§5.2): форму `payload`, штамп `id`, `NOTIFY` і гранти вирішує Postgres,
- * тож DB-рівень. Вставка — від власника таблиці: політики `INSERT` для ролі
- * команд ще немає (її дає генератор сигналу), і від ролі команд перевіряється
- * лише відмова. Спільне тіло для профілів `postgres` і `supabase`.
+ * Outbox сигналів (`docs/architecture/realtime.md` «Outbox і споживач»): форму
+ * `payload`, штамп `id`, `NOTIFY` і гранти вирішує Postgres, тож DB-рівень.
+ * Вставка — від власника таблиці: політики `INSERT` для ролі команд ще немає
+ * (її дає генератор сигналу), і від ролі команд перевіряється лише відмова.
+ * Спільне тіло для профілів `postgres` і `supabase`.
  */
 
 const TABLE = `${quoteIdent(SIGNAL_OUTBOX.schema)}.${quoteIdent(SIGNAL_OUTBOX.name)}`
@@ -170,8 +171,9 @@ export function describeSignalOutbox(): void {
                 `SELECT (last_value + 1)::text AS id FROM ${quoteIdent(SIGNAL_OUTBOX.schema)}.${quoteIdent(`${SIGNAL_OUTBOX.name}_id_seq`)}`
               )
             ).rows[0]!.id
-          // Кожна підробка вгадує наступний `id` для другого ключа, тож
-          // відмова — саме від прив'язки підробленого ключа до `id` (профіль §5.1)
+          // Кожна підробка вгадує наступний `id` для другого ключа, тож відмова
+          // — саме від прив'язки підробленого ключа до `id` (реалтайм
+          // «Outbox і споживач»)
           let id = await next()
           expect(
             await insert(client, signal({ id: "1" }, { idempotency_key: id })),

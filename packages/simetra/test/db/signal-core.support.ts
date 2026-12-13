@@ -44,7 +44,8 @@ import {
 } from "./rights-seed"
 
 /**
- * Сигнал ядра команд на справжньому Postgres (спека П4-B §8.2): чи пропускає політика outbox рядок, який пише
+ * Сигнал ядра команд на справжньому Postgres (`docs/architecture/realtime.md`
+ * «Outbox і споживач»): чи пропускає політика outbox рядок, який пише
  * `simetra.signal` під роллю команд, що бачить RLS після DML і чи відкат
  * забирає рядок, — вирішує Postgres, компілятор бачить лише текст.
  */
@@ -115,7 +116,10 @@ const userRightsRow = (userId: string) => ({
   },
 })
 
-/** `id`, `data.id` і ключ ідемпотентності — той самий id рядка (П4-B §8.1, §8.2). */
+/**
+ * `id`, `data.id` і ключ ідемпотентності — той самий id рядка (реалтайм
+ * «Формат сигналу», реалтайм «Ядро команди»).
+ */
 const sameIds = (rows: OutboxRow[]) =>
   rows.every(
     (r) => r.payload.data.id === r.id && r.payload.idempotency_key === r.id
@@ -160,9 +164,9 @@ export function defineSignalCoreCases(options: {
     }, 120_000)
     afterAll(() => tx.close())
 
-    // П4-B §8.2: `EXECUTE` на відправці — лише роль команд; ні `PUBLIC`,
-    // ні ролі запиту провайдера, ні споживач. Живу відмову ролей запиту
-    // показує `signal-topic-allowed`.
+    // реалтайм «Outbox і споживач»: `EXECUTE` на відправці — лише роль команд;
+    // ні `PUBLIC`, ні ролі запиту провайдера, ні споживач. Живу відмову ролей
+    // запиту показує `signal-topic-allowed`.
     it("grants EXECUTE on signal and signal_invalidate only to the command role", async () => {
       const { rows } = await tx.client().query<{ fn: string; role: string }>(
         `SELECT p.proname AS fn, coalesce(r.rolname, 'PUBLIC') AS role

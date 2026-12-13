@@ -829,8 +829,9 @@ describe("tier zones", () => {
     expect(await purity(importOf("../x"), "src/ui/__fixture.ts")).toEqual([])
   })
 
-  // Спека П4-B §8.5: SDK `centrifuge` — необов'язковий peer, тож його імпортує
-  // лише `src/data/centrifugo`; решта T4 лишається без нього.
+  // `docs/architecture/realtime.md` «Порт каналу (T0)»: SDK `centrifuge` —
+  // необов'язковий peer, тож його імпортує лише `src/data/centrifugo`; решта T4
+  // лишається без нього.
   describe("T4 centrifugo zone", () => {
     const inside = "src/data/centrifugo/__fixture.ts"
     const both = async (spec: string, file: string) => [

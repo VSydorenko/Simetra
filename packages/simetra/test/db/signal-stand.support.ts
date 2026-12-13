@@ -38,10 +38,11 @@ import {
 } from "./signal-stand"
 
 /**
- * Спільне тіло DB-тестів стенду сигналів обох стеків (спека профілю §5.3,
- * §10.4): справжній споживач Centrifugo над теговою базою з outbox, логін
- * `simetra_signals` з грантами лише з outbox. Вставки — від власника таблиці:
- * політики `INSERT` для ролі команд ще немає.
+ * Спільне тіло DB-тестів стенду сигналів обох стеків
+ * (`docs/architecture/realtime.md` «Outbox і споживач», §10.4): справжній
+ * споживач Centrifugo над теговою базою з outbox, логін `simetra_signals` з
+ * грантами лише з outbox. Вставки — від власника таблиці: політики `INSERT` для
+ * ролі команд ще немає.
  */
 
 const OUTBOX = `${quoteIdent(SIGNAL_OUTBOX.schema)}.${quoteIdent(SIGNAL_OUTBOX.name)}`

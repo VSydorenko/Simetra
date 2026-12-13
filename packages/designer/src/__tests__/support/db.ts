@@ -64,10 +64,10 @@ const defaultEngine: SchemaEngine = createPgDeltaEngine()
 
 /**
  * Statements of the desired state of `model` that create the signal outbox
- * (postgres profile spec §5.1), in creation order. The outbox is in every
- * project and the first apply creates it; a test that builds a target from raw
- * SQL as an applied database adds it with these, as it adds the version
- * sequence.
+ * (`docs/architecture/realtime.md` «Outbox і споживач»), in creation order. The
+ * outbox is in every project and the first apply creates it; a test that builds
+ * a target from raw SQL as an applied database adds it with these, as it adds
+ * the version sequence.
  */
 export function outboxSql(model: CompiledModel): string {
   const units = new Set(

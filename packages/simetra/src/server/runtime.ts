@@ -168,12 +168,12 @@ export interface CommandRuntimeOptions {
    */
   lockTimeoutMs?: number
   /**
-   * Signal phases of one command transaction, `ctx.run` phases included,
-   * that each send a row signal (integer ≥ 1); default 90. The phases
-   * after it run in signal merge mode: one `invalidate` per (scope, object)
-   * pair instead of a signal per phase (P4-B spec §8.2). Keep it below the
-   * channel history size, so the signals of one pair fit the history and a
-   * short gap still recovers.
+   * Signal phases of one command transaction, `ctx.run` phases included, that
+   * each send a row signal (integer ≥ 1); default 90. The phases after it run
+   * in signal merge mode: one `invalidate` per (scope, object) pair instead of
+   * a signal per phase (`docs/architecture/realtime.md` «Злиття»). Keep it
+   * below the channel history size, so the signals of one pair fit the history
+   * and a short gap still recovers.
    */
   signalMergeThreshold?: number
   /** Receives errors that never leave the runtime; default `console.error`. */
@@ -274,7 +274,7 @@ export interface CommandRuntime {
    */
   rightsSnapshot(session: SessionClaims): Promise<RightsSnapshotValue>
   /**
-   * The signal channels the session may subscribe to (P4-B spec §8.3), as
+   * The signal channels the session may subscribe to (реалтайм «Токени»), as
    * the `ChannelGrant` the token port of `simetra/server/signals` signs. One
    * `READ ONLY` transaction under the request role asks `current_user_id()`
    * and `signal_topic_allowed(<channel>, false)` for every channel.
@@ -1545,7 +1545,7 @@ async function inShortTransaction<T>(
 }
 
 /**
- * Дозвіл каналів сигналів (спека П4-B §8.3): єдиний
+ * Дозвіл каналів сигналів (реалтайм «Токени»): єдиний
  * виробник `ChannelGrant`. Користувача дає `current_user_id()` під claims
  * сесії, а не сирий `sub`; канал — лише той, який оракул пропустив у режимі
  * підписки під роллю запиту, як для PostgREST з тими самими claims.
@@ -1560,7 +1560,7 @@ async function authorizeChannels(
   rejectNested()
   const kind = checkedKind(state.catalog.provider, session)
   const requested = requestedChannels(channels)
-  // Гість не має ні з'єднання, ні каналів (П4-B §8.3): до бази не йде.
+  // Гість не має ні з'єднання, ні каналів (реалтайм «Токени»): до бази не йде.
   if (kind === "anonymous") return createChannelGrant(null, [])
   const claims = claimsOf(session)
   const role = readRoleFor(state, session)

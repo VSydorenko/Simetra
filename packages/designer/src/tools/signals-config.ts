@@ -12,7 +12,10 @@ import { defineTool, type RunOutcome } from "./types"
 
 const PROJECT_FILE = "project.meta.json"
 
-/** Name of the outbox consumer in the Centrifugo config (postgres profile spec §6.1). */
+/**
+ * Name of the outbox consumer in the Centrifugo config
+ * (`docs/architecture/realtime.md` «Простори Centrifugo»).
+ */
 export const SIGNAL_CONSUMER_NAME = "simetra_outbox"
 
 /**
@@ -28,22 +31,23 @@ export const SIGNAL_CONSUMER_ENV = {
 
 /**
  * `history_size` of the namespace `simetra`: it bounds the signal merge
- * threshold from above (threshold + 1 `invalidate` ≤ history, P4-B spec §8.2).
+ * threshold from above (threshold + 1 `invalidate` ≤ history,
+ * `docs/architecture/realtime.md` «Злиття»).
  */
 export const SIGNAL_HISTORY_SIZE = 100
 
 /** Poll tick of the consumer: the fallback when `LISTEN` is broken. */
 export const SIGNAL_POLL_INTERVAL_MS = 300
 
-// Простори — частина топіка до першої `:` (спека профілю §6.1); історія прав і
-// користувача менша: сигнал там рідкісний і без злиття
+// Простори — частина топіка до першої `:` (реалтайм «Простори Centrifugo»);
+// історія прав і користувача менша: сигнал там рідкісний і без злиття
 const NAMESPACES: readonly { name: string; historySize: number }[] = [
   { name: "simetra", historySize: SIGNAL_HISTORY_SIZE },
   { name: "simetra-rights", historySize: 20 },
   { name: "simetra-user", historySize: 20 },
 ]
 
-// Межа відкликання (спека профілю §6.2): Centrifugo закриває прострочену
+// Межа відкликання (реалтайм «Токени»): Centrifugo закриває прострочену
 // підписку лише на такті присутності клієнта, тож межа — TTL токена каналу +
 // `expired_sub_close_delay` + `presence_update_interval`. Обидва ключі пише
 // генератор явно: межа — властивість безпеки, а не типове значення образу.
@@ -70,10 +74,11 @@ export interface CentrifugoConfigInput {
 }
 
 /**
- * Centrifugo v6 config of one application (postgres profile spec §6.1, §5.3):
- * three namespaces with history and forced recovery, no client permission,
- * the outbox consumer with empty DSNs (they come from `SIGNAL_CONSUMER_ENV`),
- * the HTTP API off. No `http_server`: the address is the deployment's choice.
+ * Centrifugo v6 config of one application (`docs/architecture/realtime.md`
+ * «Простори Centrifugo», `docs/architecture/realtime.md` «Outbox і споживач»):
+ * three namespaces with history and forced recovery, no client permission, the
+ * outbox consumer with empty DSNs (they come from `SIGNAL_CONSUMER_ENV`), the
+ * HTTP API off. No `http_server`: the address is the deployment's choice.
  */
 export function centrifugoConfig(o: CentrifugoConfigInput) {
   return {
@@ -211,7 +216,7 @@ const LOOPBACK_HOST = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/
 const SERVICE_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i
 
 /**
- * JWKS лише через TLS чи внутрішню адресу (спека профілю §6.3): підміна
+ * JWKS лише через TLS чи внутрішню адресу (реалтайм «Токени»): підміна
  * відповіді JWKS дала б токен на будь-який канал.
  */
 const jwksUrl: Rule = (value, path) => {
@@ -248,7 +253,7 @@ const namespaces: Rule = (value, path) => {
       ? []
       : [`${path}: must be exactly the namespaces ${expected.join(", ")}`]
   // Поріг злиття + 1 (`invalidate`) мусить уміститися в історію: інакше
-  // короткий розрив на великій команді не відновлюється (П4-B §8.2)
+  // короткий розрив на великій команді не відновлюється (реалтайм «Злиття»)
   const simetra = value.find((n) => isRecord(n) && n.name === "simetra")
   const history =
     isRecord(simetra) &&
@@ -316,11 +321,12 @@ const config = object({
 })
 
 /**
- * Refusals of a Centrifugo config (postgres profile spec §6.1): every level
- * is a whitelist of keys, so a client permission (`allow_*_for_*`,
- * anonymous connect, presence), an insecure or admin mode, a secret
- * (`hmac_secret_key`, a DSN), another listener (`http_server`, `grpc_api`)
- * or an open origin is refused. Empty for the output of `centrifugoConfig`.
+ * Refusals of a Centrifugo config (`docs/architecture/realtime.md`
+ * «Простори Centrifugo»): every level is a whitelist of keys, so a client
+ * permission (`allow_*_for_*`, anonymous connect, presence), an insecure or
+ * admin mode, a secret (`hmac_secret_key`, a DSN), another listener
+ * (`http_server`, `grpc_api`) or an open origin is refused. Empty for the
+ * output of `centrifugoConfig`.
  */
 export function centrifugoConfigRefusals(value: unknown): string[] {
   return config(value, "config")
