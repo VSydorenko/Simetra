@@ -456,6 +456,7 @@ describe("register entries of the catalogs", () => {
     platformVersion: "0.0.0-test",
     snapshotHash: "hash-1",
     provider: "postgres",
+    scopeKinds: false,
     registers: [register],
     objects: [
       { ...runtimeObject({ name: "Doc", kind: "Document" }), id: doc.id },
