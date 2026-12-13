@@ -491,6 +491,15 @@ describe("checkCompatibility: a register read part (Р-К5b-7)", () => {
       { where: { attribute: "recorder_type", op: "eq", value: "doc" } },
     ],
     [
+      "a recorder document UUID outside the catalog",
+      {
+        source: {
+          virtualTable: "balance",
+          recorder: { object: UNKNOWN, id: ID },
+        },
+      },
+    ],
+    [
       "a virtual table the register does not have",
       {
         source: { virtualTable: "turnovers", from: null, to: null },

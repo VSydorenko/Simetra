@@ -71,8 +71,8 @@ const within = (record: object, allowed: ReadonlySet<string>): boolean =>
  * part of `read` — a filter, sort or `include` column outside the regular
  * and lazy read lists (pair type columns excluded: a read never names them),
  * an unknown section id; for a register read part — an unknown register
- * UUID or virtual table, a filter or sort column outside the columns of its
- * source. Returns `command.stale-client` with the request's object (or
+ * UUID, virtual table or recorder document UUID, a filter or sort column
+ * outside the columns of its source. Returns `command.stale-client` with the request's object (or
  * register) UUID, or `undefined` when compatible; one incompatible operation
  * refuses the whole batch, a read part refuses only itself. Never throws on
  * hostile names.
@@ -253,6 +253,16 @@ function checkRegisterRead(
       : register.virtualTables.find((t) => t.kind === source.virtualTable)
           ?.columns
   if (columns === undefined) return stale(wire.register)
+  // Документ-реєстратор — об'єкт каталогу: невідомий UUID мапінг назвав би
+  // `unknown`, а після звірки це вже дефект сервера.
+  if (
+    source !== "movements" &&
+    "recorder" in source &&
+    source.recorder !== undefined &&
+    !index.byId.has(source.recorder.object)
+  ) {
+    return stale(wire.register)
+  }
   const addressable = new Set(columns.map((c) => c.column))
   const named = [
     ...(wire.where === undefined ? [] : filterColumns(wire.where, [])),

@@ -1614,6 +1614,31 @@ describe("createDataHandler: a register read (Р-К5b-1, -7)", () => {
     )
   })
 
+  // Мапінг назвав би невідомий UUID документа `unknown` — після звірки це
+  // дефект (`command.internal`); звірка ловить його сама, як застарілий клієнт.
+  it("a recorder document UUID outside the catalog is stale-client before the runtime", async () => {
+    const { db, handle } = await registerHarness()
+    const response = await handle(
+      session,
+      readItems([
+        registerPart({
+          source: {
+            virtualTable: "balance",
+            recorder: { object: UNKNOWN, id: ID },
+          },
+        }),
+      ]),
+      IN_PROCESS
+    )
+    expect(itemsOf(response)).toStrictEqual([
+      {
+        ok: false,
+        error: { code: "command.stale-client", object: REGISTER_ID },
+      },
+    ])
+    expect(db.calls).toStrictEqual([])
+  })
+
   it("a register read of an unknown register UUID is stale-client before the runtime", async () => {
     const { db, handle } = await registerHarness()
     const response = await handle(
