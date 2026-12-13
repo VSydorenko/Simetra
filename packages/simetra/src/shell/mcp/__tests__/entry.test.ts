@@ -717,7 +717,7 @@ describe("creation", () => {
         (o) => o.scopeKindId !== undefined || o.rights?.root !== undefined
       )
     expect(scoped.scopeKinds).toBe(true)
-    expect(unscoped.scopeKinds).toBeUndefined()
+    expect(unscoped.scopeKinds).toBe(false)
     expect(marked(unscoped)).toBe(false)
     // Передумова відмови в таблиці вище: жоден об'єкт не несе ознаки виду
     expect(marked(kindOnly)).toBe(false)

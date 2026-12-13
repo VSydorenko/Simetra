@@ -50,7 +50,7 @@ async function loadEntry(): Promise<Handler> {
       pool: getAuthPool(),
       // Той самий прапорець каталогу, що й в адаптера (Р-F4-4): застосунок з
       // видами скоупу вимагає закріплення
-      requiresTenant: runtime.catalog.scopeKinds === true,
+      requiresTenant: runtime.catalog.scopeKinds,
     }),
     onAgentCall: createAgentCallLog(),
     appOrigin: origin,

@@ -264,6 +264,7 @@ describe("startsWith semantics", () => {
     const catalog = runtimeCatalogSchema.parse({
       format: 1,
       platformVersion: "0.0.0-test",
+      scopeKinds: false,
       snapshotHash: "search-starts-with",
       provider: testProvider(),
       objects: [semanticsObject],

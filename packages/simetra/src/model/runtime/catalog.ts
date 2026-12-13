@@ -554,7 +554,7 @@ export const runtimeCatalogSchema = z
      * види скоупу проєкту тією самою умовою, що й читач закріплення, а не
      * об'єкти каталогу: вид без скоупленого об'єкта теж вимагає закріплення.
      */
-    scopeKinds: z.literal(true).optional(),
+    scopeKinds: z.boolean(),
     adoptedFacts: catalogAdoptedFactsSchema.optional(),
     /** Немає в проєкті без ролей; порядок — за `order`, далі за `name`. */
     roles: z.array(catalogRoleSchema).optional(),

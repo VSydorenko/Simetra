@@ -5,6 +5,7 @@
   "provider": "postgres",
   "rightsSnapshot": true,
   "selfSignUp": true,
+  "scopeKinds": false,
   "roles": [
     {
       "id": "91ea1aa1-5426-4001-aede-629eafe32797",

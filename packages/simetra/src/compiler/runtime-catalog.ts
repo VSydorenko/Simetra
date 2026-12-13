@@ -188,7 +188,7 @@ export function buildRuntimeCatalog(model: CompiledModel): RuntimeCatalog {
       : {}),
     // Та сама умова, що генерує читач закріплення (Р-F1-2): вхід агентів
     // вимагає закріплення рівно там, де база його читає.
-    ...(hasPinReader(model.project) ? { scopeKinds: true as const } : {}),
+    scopeKinds: hasPinReader(model.project),
     ...rightsDeclarationsOf(model),
     ...registersOf(model, facts),
     objects: model.objects.flatMap((object): RuntimeObject[] => {

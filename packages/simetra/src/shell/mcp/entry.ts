@@ -101,7 +101,7 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
   const appOrigin = new URL(options.appOrigin).origin
   // Р-F4-4: прапорець компілятор виводить тією самою умовою, що й читач
   // закріплення; правила над об'єктами каталогу тут немає.
-  const requiresPin = options.runtimeCatalog.scopeKinds === true
+  const requiresPin = options.runtimeCatalog.scopeKinds
   const hashKey = crypto.subtle.importKey(
     "raw",
     options.inputHashKey as Uint8Array<ArrayBuffer>,

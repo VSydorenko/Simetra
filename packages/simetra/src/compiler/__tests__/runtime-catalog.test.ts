@@ -713,7 +713,7 @@ describe("buildRuntimeCatalog: scopeKinds", () => {
     expect(catalog.scopeKinds).toBe(true)
     const single = await compileRights(singleTenantRights())
     expect(single.diagnostics).toEqual([])
-    expect(buildRuntimeCatalog(single.model!).scopeKinds).toBeUndefined()
+    expect(buildRuntimeCatalog(single.model!).scopeKinds).toBe(false)
   })
 
   it("is set for an external-root scope kind with no scoped object", async () => {
