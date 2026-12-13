@@ -3836,6 +3836,10 @@ export interface RegimeArc {
   intermediate: () => Map<string, string>
   mapping: (rights: boolean) => PromoteInput
   file: string
+  /** Id таблиці джерела — він же id довідника після промоції. */
+  objectId: string
+  /** Ім'я довідника після промоції. */
+  name: string
   rightsData: Record<string, unknown>
   /** Відмова `promote` над моделлю з джерелом (одна зміна моделі). */
   sourceRefusal: [code: string, pointer: string]
@@ -3901,6 +3905,8 @@ export function regimeArcs(): RegimeArc[] {
           conversions: { "Membership#uniques/0": "removed" },
         }),
       file: "catalogs/Membership/Membership.meta.json",
+      objectId: MEMBERSHIP_ID,
+      name: "Membership",
       rightsData: membershipData,
       sourceRefusal: [
         "promote.retired-referenced",
@@ -3959,9 +3965,46 @@ export function regimeArcs(): RegimeArc[] {
             : [],
         }),
       file: "catalogs/GlobalRoleAssignments/GlobalRoleAssignments.meta.json",
+      objectId: GLOBAL_GRANT_ID,
+      name: "GlobalRoleAssignments",
       rightsData: globalData,
       sourceRefusal: ["rights.source-table", "/assignmentSources/1/table"],
       table: "global_grant",
     },
   ]
+}
+
+/** Файли з полями каталогу прав дуги, дописаними у файл `arc.file`. */
+export function withRightsData(
+  files: ReadonlyMap<string, string>,
+  arc: RegimeArc
+): Map<string, string> {
+  const next = new Map(files)
+  const raw = JSON.parse(next.get(arc.file)!) as Record<string, unknown>
+  next.set(arc.file, JSON.stringify({ ...raw, ...arc.rightsData }, null, 2))
+  return next
+}
+
+/**
+ * Друге застосування дуги без каталогу прав: таблицю колишнього джерела
+ * промотовано у звичайний довідник. `intermediate` — модель першого
+ * застосування (без джерела), `promoted` — після промоції, `files` — її файли.
+ */
+export async function regimePromoted(arc: RegimeArc) {
+  const files = arc.intermediate()
+  const intermediate = (await compileRights(files)).model!
+  let n = 950_000
+  const result = await promoteObject(files, arc.mapping(false), {
+    schemaPath: (file, schemaFile) => `schemas-of/${file}/${schemaFile}`,
+    newId: () => uuid(++n),
+  })
+  if (!result.ok)
+    throw new Error(`promotion failed: ${JSON.stringify(result.diagnostics)}`)
+  const promotedFiles = applyChanges(files, result.changes)
+  return {
+    intermediate,
+    promoted: (await compileRights(promotedFiles)).model!,
+    files: promotedFiles,
+    record: result.record!,
+  }
 }

@@ -281,26 +281,6 @@ async function reconcile(
       ],
     }
   }
-  // Каталог прав над промотованою таблицею — відмова до звірки фактів: запис
-  // могли дати промоцією у звичайний довідник, а каталогом прав його зробила
-  // пізніша правка, і `promote` цього не бачив (спека прав §4.7).
-  if (
-    model.contracts.membership.some((m) => m.objectId === objectId) ||
-    model.contracts.rightsCatalogs.some(
-      (c) => c.assignments.objectId === objectId
-    )
-  ) {
-    return {
-      ok: false,
-      diagnostics: [
-        error("plan.promotion-unsupported", {
-          objectId,
-          file,
-          reason: "rightsCatalog",
-        }),
-      ],
-    }
-  }
   const unitDifference = unitTablesDifference(record, before, model)
   if (unitDifference !== undefined) {
     return {

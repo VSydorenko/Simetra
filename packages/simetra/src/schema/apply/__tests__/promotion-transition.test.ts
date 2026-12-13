@@ -31,7 +31,6 @@ import {
   counterpartyMapping,
   promotionProject,
 } from "../../../compiler/__tests__/fixtures/promotion"
-import { regimeArcs } from "../../../compiler/__tests__/fixtures/rights"
 import { uuid } from "../../../compiler/__tests__/helpers"
 
 /**
@@ -589,40 +588,3 @@ describe("promotionTransition: unsupported promotions", () => {
     expect(verdict.facts.deleteSemantics).toEqual([incoming])
   })
 })
-
-describe.each(regimeArcs())(
-  "promotionTransition: a rights catalog over the $arc source table",
-  ({ intermediate, mapping, file, rightsData }) => {
-    // Запис промоції в звичайний довідник, а каталогом прав файл зробила
-    // правка після `promote`: план відмовляє сам, не покладаючись на
-    // відмову операції (спека прав §4.7).
-    it("refuses the promotion with a record from the plain catalog, the control passes", async () => {
-      const { before, after, afterFiles, record } = await promoted(
-        intermediate(),
-        mapping(false)
-      )
-      const control = await transition({
-        state: applied(before),
-        model: after,
-        records: [input(record)],
-      })
-      expect(codes(control)).toEqual([])
-      expect(control.status).toBe("promotion")
-      const rights = await compiled(
-        edit(afterFiles, file, (raw) => Object.assign(raw, rightsData))
-      )
-      const verdict = await transition({
-        state: applied(before),
-        model: rights,
-        records: [input(record)],
-      })
-      expect(verdict.status).toBe("refused")
-      expect(codes(verdict)).toEqual([["plan.promotion-unsupported", "error"]])
-      expect(verdict.diagnostics[0]!.params).toMatchObject({
-        objectId: record.objectId,
-        reason: "rightsCatalog",
-      })
-      // Дві компіляції проєкту прав і промоція — довше за типовий тайм-аут.
-    }, 30_000)
-  }
-)

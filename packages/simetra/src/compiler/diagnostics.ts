@@ -438,6 +438,7 @@ export const COMPILER_RULES = [
   "plan.rights-source-unknown-keys",
   "plan.rights-full-access-lost",
   "plan.rights-orphans",
+  "plan.rights-catalog-entry",
   "database.failed",
   "data.scope-unspecified",
   "roles.create-role-denied",

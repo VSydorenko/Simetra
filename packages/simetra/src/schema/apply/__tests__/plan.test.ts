@@ -52,6 +52,9 @@ import {
   policyDomain,
   promotableTag,
   promotedRights,
+  regimeArcs,
+  regimePromoted,
+  withRightsData,
   ROLE_FILE,
   rightsFiles,
   tagMapping,
@@ -684,6 +687,66 @@ describe("buildPlan", () => {
     }
   )
 })
+
+describe.each(regimeArcs())(
+  "buildPlan: an existing object becoming a $arc catalog",
+  (arc) => {
+    // Відмова — до ролей, витягу й тіні: двигун не кличеться зовсім
+    const noEngine = () =>
+      new Proxy({} as SchemaEngine, {
+        get: (_, name) => {
+          throw new Error(`no engine call expected: ${String(name)}`)
+        },
+      })
+    const plan = async (
+      before: CompiledModel,
+      desired: CompiledModel,
+      records: PromotionInput[]
+    ) => {
+      const target = await fakeTarget(before, { notCopies: [] })
+      return buildPlan(
+        noEngine(),
+        { reader: target.reader, scratch: emptyScratch },
+        desired,
+        { target: { url: "postgres://target" } },
+        records
+      )
+    }
+    const refusal = [
+      [
+        "plan.rights-catalog-entry",
+        "error",
+        { objectId: arc.objectId, kind: "Catalog", name: arc.name },
+      ],
+    ]
+
+    // Третє застосування: таблицю вже промотовано у звичайний довідник
+    // (друге), а каталогом прав його робить окрема зміна моделі
+    it("refuses the declaration over the plain catalog a promotion left", async () => {
+      const { promoted, files } = await regimePromoted(arc)
+      const desired = (await compileRights(withRightsData(files, arc))).model!
+      const outcome = await plan(promoted, desired, [])
+      expect(outcome.status).toBe("refused")
+      expect(
+        outcome.diagnostics.map((d) => [d.code, d.severity, d.params])
+      ).toEqual(refusal)
+    }, 30_000)
+
+    // Друге застосування: промоція, чий файл каталогом прав зробила правка
+    // після `promote`
+    it("refuses the promotion that makes the table a rights catalog", async () => {
+      const { intermediate, files, record } = await regimePromoted(arc)
+      const desired = (await compileRights(withRightsData(files, arc))).model!
+      const outcome = await plan(intermediate, desired, [
+        { record, file: `plans/${record.objectId}.promotion.json` },
+      ])
+      expect(outcome.status).toBe("refused")
+      expect(
+        outcome.diagnostics.map((d) => [d.code, d.severity, d.params])
+      ).toEqual(refusal)
+    }, 30_000)
+  }
+)
 
 describe("buildPlan: identity trigger lock", () => {
   // Гейт — над кроками обох шляхів плану: без промоції після класифікації,

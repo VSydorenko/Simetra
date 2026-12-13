@@ -7,6 +7,7 @@ import {
   sourceConditions,
   standardColumn,
   type AssignmentSourceContract,
+  type CompiledModel,
   type Contracts,
   type QualifiedName,
   type RightsLevelKey,
@@ -975,6 +976,61 @@ export async function readRightsSourceFacts(
     }
   )
   return { owners, unknownKeys, ...rights }
+}
+
+// Знімок marker читається вузько: лише id об'єктів і об'єкти каталогів прав.
+const entrySnapshot = z.looseObject({
+  objects: z.array(z.looseObject({ id: z.string() })),
+  contracts: z.looseObject({
+    membership: z.array(z.looseObject({ objectId: z.string() })),
+    rightsCatalogs: z.array(
+      z.looseObject({
+        assignments: z.looseObject({ objectId: z.string() }),
+      })
+    ),
+  }),
+})
+
+/**
+ * Каталоги, що судять правилом запису (спека прав §4.7, §7): об'єкт, який був у
+ * застосованій моделі, а в бажаній уперше стає довідником членства чи
+ * «Призначеннями ролей» (будь-якого рівня), — відмова до #752. Його наявні
+ * рядки правило запису службових користувачів ніколи не судило, хоч би якою
+ * дорогою (промоція, правка після неї, окреме застосування) об'єкт туди
+ * прийшов. Ключ — id об'єкта й контракти, не імена; порожня таблиця — теж
+ * відмова. Перше застосування (`applied` немає) нічого старого не має.
+ */
+export function rightsCatalogEntries(
+  model: Pick<CompiledModel, "objects" | "contracts">,
+  applied: unknown
+): EngineDiagnostic[] {
+  if (applied === undefined) return []
+  const old = entrySnapshot.parse(applied)
+  const existed = new Set(old.objects.map((o) => o.id))
+  const was = {
+    membership: new Set(old.contracts.membership.map((m) => m.objectId)),
+    assignments: new Set(
+      old.contracts.rightsCatalogs.map((c) => c.assignments.objectId)
+    ),
+  }
+  const entering = new Set([
+    ...model.contracts.membership
+      .map((m) => m.objectId)
+      .filter((id) => !was.membership.has(id)),
+    ...model.contracts.rightsCatalogs
+      .map((c) => c.assignments.objectId)
+      .filter((id) => !was.assignments.has(id)),
+  ])
+  return model.objects
+    .filter((o) => existed.has(o.id) && entering.has(o.id))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((o) =>
+      applyDiagnostic("plan.rights-catalog-entry", "error", {
+        objectId: o.id,
+        kind: o.kind,
+        name: o.name,
+      })
+    )
 }
 
 /**
