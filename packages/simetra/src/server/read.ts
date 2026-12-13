@@ -14,6 +14,7 @@ import {
   knownSchema,
   metadataRefSchema,
   readQuerySchema,
+  registerSource,
   decodeValues,
   type BaseCastType,
   type CommandError,
@@ -907,9 +908,7 @@ function buildRegisterPlan(
     columns = register.movements.columns
     key = register.movements.key
   } else {
-    const table = register.virtualTables.find(
-      (t) => t.kind === source.virtualTable
-    )
+    const table = registerSource(register, source)
     if (table === undefined) {
       return invalid("source.virtualTable", "structural")
     }

@@ -1,7 +1,9 @@
 import {
   jsonBytes,
+  keyColumnAttribute,
   LIMIT_REASONS,
   objectColumns,
+  registerSource,
   RESPONSE_BUDGET_BYTES,
   type CatalogIndex,
   type CommandError,
@@ -98,16 +100,13 @@ function isSourcePage(index: CatalogIndex, query: QueryShape): boolean {
   const register = index.registerById.get(query.register!)
   const source = query.source
   if (register === undefined || source === undefined) return false
-  const table =
-    source === "movements"
-      ? register.movements
-      : register.virtualTables.find((t) => t.kind === source.virtualTable)
+  const table = registerSource(register, source)
   if (table === undefined) return false
   if (table.key.length === 0 || query.where === undefined) return true
   const where = query.where
   return !table.key.every((column) => {
     const addressed =
-      table.columns.find((c) => c.pair?.typeColumn === column)?.column ?? column
+      keyColumnAttribute(table.columns, column)?.column ?? column
     return hasKeyCondition(where, addressed)
   })
 }

@@ -1,5 +1,6 @@
 import {
   objectColumns,
+  registerSource,
   type CatalogEntryAttribute,
   type DataRequest,
   type Filter,
@@ -247,11 +248,7 @@ function checkRegisterRead(
   const register = index.registerById.get(wire.register)
   if (register === undefined) return stale(wire.register)
   const { source } = wire
-  const columns =
-    source === "movements"
-      ? register.movements.columns
-      : register.virtualTables.find((t) => t.kind === source.virtualTable)
-          ?.columns
+  const columns = registerSource(register, source)?.columns
   if (columns === undefined) return stale(wire.register)
   // Документ-реєстратор — об'єкт каталогу: невідомий UUID мапінг назвав би
   // `unknown`, а після звірки це вже дефект сервера.

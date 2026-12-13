@@ -1,9 +1,11 @@
 import type { MetadataRef } from "../schemas/metadata-ref"
-import type {
-  CatalogEntry,
-  CatalogEntryAttribute,
-  CatalogEntryRegister,
-  CatalogEntrySection,
+import {
+  keyColumnAttribute,
+  registerSource,
+  type CatalogEntry,
+  type CatalogEntryAttribute,
+  type CatalogEntryRegister,
+  type CatalogEntrySection,
 } from "./catalog"
 import type {
   WireChange,
@@ -609,11 +611,11 @@ export function shortageKeyAttributes<
   }[]
 }): readonly A[] | undefined {
   const table = register.virtualTables.find((t) => t.kind === "balance")
-  return table?.columns.filter(
-    (c) =>
-      table.key.includes(c.column) ||
-      (c.pair !== undefined && table.key.includes(c.pair.typeColumn))
+  if (table === undefined) return undefined
+  const keyed = new Set(
+    table.key.map((column) => keyColumnAttribute(table.columns, column))
   )
+  return table.columns.filter((c) => keyed.has(c))
 }
 
 type WireShortage = NonNullable<WireCommandError["shortage"]>
@@ -935,9 +937,7 @@ function sourceColumns(
   register: CatalogEntryRegister,
   source: SourceShape
 ): readonly CatalogEntryAttribute[] | undefined {
-  if (source === "movements") return register.movements.columns
-  return register.virtualTables.find((t) => t.kind === source.virtualTable)
-    ?.columns
+  return registerSource(register, source)?.columns
 }
 
 /** `where` і `orderBy` мапляться за колонками цілі; решта запиту — як є. */

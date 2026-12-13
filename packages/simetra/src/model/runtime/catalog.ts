@@ -314,6 +314,44 @@ export const runtimeRegisterSchema = catalogEntryRegisterSchema.extend({
 })
 
 /**
+ * The table record a register read `source` names: the movements table, or
+ * the virtual table of that kind (`undefined` when the register has none).
+ */
+export function registerSource<M, V extends { readonly kind: string }>(
+  register: { readonly movements: M; readonly virtualTables: readonly V[] },
+  source: "movements"
+): M
+export function registerSource<M, V extends { readonly kind: string }>(
+  register: { readonly movements: M; readonly virtualTables: readonly V[] },
+  source: { readonly virtualTable: string }
+): V | undefined
+export function registerSource<M, V extends { readonly kind: string }>(
+  register: { readonly movements: M; readonly virtualTables: readonly V[] },
+  source: "movements" | { readonly virtualTable: string }
+): M | V | undefined
+export function registerSource<M, V extends { readonly kind: string }>(
+  register: { readonly movements: M; readonly virtualTables: readonly V[] },
+  source: "movements" | { readonly virtualTable: string }
+): M | V | undefined {
+  return source === "movements"
+    ? register.movements
+    : register.virtualTables.find((t) => t.kind === source.virtualTable)
+}
+
+/**
+ * The attribute a key column of a register table belongs to: the column
+ * itself, or the pair whose type column it is (a pair is addressed by its
+ * `column`). `undefined` when no attribute carries the column.
+ */
+export function keyColumnAttribute<
+  A extends { readonly column: string; readonly pair?: { typeColumn: string } },
+>(columns: readonly A[], column: string): A | undefined {
+  return columns.find(
+    (c) => c.column === column || c.pair?.typeColumn === column
+  )
+}
+
+/**
  * Самоузгодженість записів регістрів каталогу: ключі називають колонки своєї
  * таблиці, а віртуальна таблиця з параметром `recorder` має в рухах поле
  * реєстратора (пару), чиї цілі — об'єкти цього ж каталогу: інакше клієнт
@@ -333,12 +371,7 @@ export function registerIssues(
       columns: readonly { column: string; pair?: { typeColumn: string } }[],
       where: (string | number)[]
     ) => {
-      if (
-        key.every((k) =>
-          columns.some((c) => c.column === k || c.pair?.typeColumn === k)
-        )
-      )
-        return
+      if (key.every((k) => keyColumnAttribute(columns, k) !== undefined)) return
       ctx.addIssue({
         code: "custom",
         path: where,
