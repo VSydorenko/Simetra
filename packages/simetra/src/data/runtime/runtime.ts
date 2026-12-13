@@ -247,7 +247,7 @@ const isSessionChanged = (error: CommandError) =>
 /** Creates the data runtime of one user session (P4-B spec §6.1). */
 export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   const catalog = clientCatalogSchema.parse(options.catalog)
-  const index = catalogIndex(catalog.objects)
+  const index = catalogIndex(catalog.objects, catalog.registers)
   const { transport, subject, onSessionChanged } = options
   // Усі перевірки — до першої фабрики адаптера: відмова створення не лишає
   // по собі адаптерів із побічними діями.

@@ -2,6 +2,7 @@ import type { MetadataRef } from "../schemas/metadata-ref"
 import type {
   CatalogEntry,
   CatalogEntryAttribute,
+  CatalogEntryRegister,
   CatalogEntrySection,
 } from "./catalog"
 import type {
@@ -11,6 +12,7 @@ import type {
   WireReadPart,
   WireReadQuery,
   WireReadResult,
+  WireServerReadQuery,
 } from "./envelope"
 import type { CommandError, ErrorPathKind } from "./errors"
 import type { Operation } from "./operation"
@@ -22,6 +24,7 @@ import type {
   ReadQueryPart,
   ReadQueryValue,
   ReadQuery,
+  ServerReadQuery,
 } from "./read"
 import type { Change } from "./result"
 import {
@@ -34,6 +37,8 @@ import {
   WireDecodeError,
   WireEncodeError,
   decodeRow,
+  decodeValues,
+  encodeColumns,
   encodeRow,
   type LogicalRow,
   type WireRow,
@@ -54,20 +59,34 @@ import {
  * вхід — ключ ігнорується розбором в обох місцях.
  */
 
-/** Catalog entries by UUID and by `{ kind, name }`. */
+/**
+ * Catalog entries by UUID and by `{ kind, name }`; registers (the `registers`
+ * section) are indexed apart: a register is read, never written, so no
+ * object path takes one by mistake.
+ */
 export interface CatalogIndex {
   readonly byId: ReadonlyMap<string, CatalogEntry>
   readonly byRef: ReadonlyMap<string, CatalogEntry>
+  readonly registerById: ReadonlyMap<string, CatalogEntryRegister>
+  readonly registerByRef: ReadonlyMap<string, CatalogEntryRegister>
 }
 
 // Вид — закритий перелік без крапки, тож ключ однозначний.
 const refKey = (ref: MetadataRef) => `${ref.kind}.${ref.name}`
 
-/** Indexes catalog entries (runtime or client) for the mapping functions. */
-export function catalogIndex(objects: readonly CatalogEntry[]): CatalogIndex {
+/**
+ * Indexes catalog entries (runtime or client) and, when the catalog has the
+ * section, its registers for the mapping functions.
+ */
+export function catalogIndex(
+  objects: readonly CatalogEntry[],
+  registers: readonly CatalogEntryRegister[] = []
+): CatalogIndex {
   return {
     byId: new Map(objects.map((o) => [o.id, o])),
     byRef: new Map(objects.map((o) => [refKey(o), o])),
+    registerById: new Map(registers.map((r) => [r.id, r])),
+    registerByRef: new Map(registers.map((r) => [refKey(r), r])),
   }
 }
 
@@ -523,8 +542,13 @@ export function errorToWire(
   delete rest.shortage
   delete rest.section
   delete rest.id
+  // Регістр — не об'єкт каталогу: його шлях відносно джерела, а імена
+  // колонок джерел збігаються лише частково, тож шлях лишається логічним.
   const entry =
-    object === undefined ? undefined : index.byRef.get(refKey(object))
+    object === undefined
+      ? undefined
+      : (index.byRef.get(refKey(object)) ??
+        index.registerByRef.get(refKey(object)))
   const map = (kind: ErrorPathKind, p: string) =>
     entry === undefined ? p : pathToWire(index, entry.id, kind, p)
   return {
@@ -543,7 +567,10 @@ export function errorFromWire(
   error: WireCommandError
 ): CommandError {
   const { object, path, pathKind, attributes, ...rest } = error
-  const entry = object === undefined ? undefined : index.byId.get(object)
+  const entry =
+    object === undefined
+      ? undefined
+      : (index.byId.get(object) ?? index.registerById.get(object))
   const map = (kind: ErrorPathKind, p: string) =>
     entry === undefined ? p : pathFromWire(index, entry.id, kind, p)
   const common = {
@@ -638,6 +665,8 @@ const sectionTarget = (
 interface ReadWay {
   entry(index: CatalogIndex, object: unknown): CatalogEntry
   object(entry: CatalogEntry): unknown
+  register(index: CatalogIndex, register: unknown): CatalogEntryRegister
+  registerOut(register: CatalogEntryRegister): unknown
   section(entry: CatalogEntry, key: string): CatalogEntrySection
   sectionOut(section: CatalogEntrySection): string
   column(target: ReadTarget, key: string): ReadColumn
@@ -654,6 +683,10 @@ const toWire: ReadWay = {
     index.byRef.get(refKey(object as MetadataRef)) ??
     refuseUnknown({ object: refKey(object as MetadataRef) }),
   object: (entry) => entry.id,
+  register: (index, register) =>
+    index.registerByRef.get(refKey(register as MetadataRef)) ??
+    refuseUnknown({ object: refKey(register as MetadataRef) }),
+  registerOut: (register) => register.id,
   section: (entry, name) =>
     entry.tabularSections.find((s) => s.name === name) ??
     refuseUnknown({ object: entry.id, name }),
@@ -693,6 +726,10 @@ const fromWire: ReadWay = {
     index.byId.get(object as string) ??
     refuseUnknown({ object: object as string }),
   object: (entry) => ({ kind: entry.kind, name: entry.name }),
+  register: (index, register) =>
+    index.registerById.get(register as string) ??
+    refuseUnknown({ object: register as string }),
+  registerOut: (register) => ({ kind: register.kind, name: register.name }),
   section: (entry, id) =>
     entry.tabularSections.find((s) => s.id === id) ??
     refuseUnknown({ object: entry.id, section: id }),
@@ -792,11 +829,87 @@ type QueryShape = Partial<{
   include: string[]
 }>
 
-function readQueryMap(
+/** The `source` of a register read, as far as the mapping reads it. */
+type SourceShape =
+  | "movements"
+  | { virtualTable: string; recorder?: { object: unknown; id: string } }
+
+type RegisterShape = {
+  register: unknown
+  source: SourceShape
+  where?: Filter
+  orderBy?: { attribute: string }[]
+}
+
+/** Колонки джерела регістра; `undefined` — віртуальної таблиці немає. */
+function sourceColumns(
+  register: CatalogEntryRegister,
+  source: SourceShape
+): readonly CatalogEntryAttribute[] | undefined {
+  if (source === "movements") return register.movements.columns
+  return register.virtualTables.find((t) => t.kind === source.virtualTable)
+    ?.columns
+}
+
+/** `where` і `orderBy` мапляться за колонками цілі; решта запиту — як є. */
+function mapConditions(
+  query: Pick<QueryShape, "where" | "orderBy">,
+  target: ReadTarget,
+  way: ReadWay,
+  out: Row
+): void {
+  if (query.where !== undefined) {
+    out.where = filterMap(query.where, target, way, "where")
+  }
+  if (query.orderBy !== undefined) {
+    out.orderBy = query.orderBy.map((item) => ({
+      ...item,
+      attribute: way.columnOut(way.column(target, item.attribute)),
+    }))
+  }
+}
+
+function registerQueryMap(
   index: CatalogIndex,
-  query: QueryShape,
+  query: RegisterShape,
   way: ReadWay
 ): Row {
+  const register = way.register(index, query.register)
+  const columns =
+    sourceColumns(register, query.source) ??
+    refuseUnknown({
+      object: register.id,
+      name: (query.source as { virtualTable: string }).virtualTable,
+    })
+  // Поля без імен (`limit`, `offset`, `count`, параметри моменту) — як є.
+  const out: Row = { ...query, register: way.registerOut(register) }
+  const { source } = query
+  if (source !== "movements" && source.recorder !== undefined) {
+    // Документ-реєстратор — об'єкт каталогу: мітку виду для
+    // `p_recorder_type` сервер бере з його запису.
+    out.source = {
+      ...source,
+      recorder: {
+        ...source.recorder,
+        object: way.object(way.entry(index, source.recorder.object)),
+      },
+    }
+  }
+  mapConditions(
+    query,
+    { columns: attributeColumns(columns), where: { object: register.id } },
+    way,
+    out
+  )
+  return out
+}
+
+function readQueryMap(
+  index: CatalogIndex,
+  query: QueryShape | RegisterShape,
+  way: ReadWay
+): Row {
+  if ("register" in query) return registerQueryMap(index, query, way)
   const entry = way.entry(index, query.object)
   // Поля без імен (`id`, `owner`, `limit`, `offset`, `count`) — як є.
   const out: Row = { ...query, object: way.object(entry) }
@@ -811,15 +924,7 @@ function readQueryMap(
       way.sectionOut(way.section(entry, key))
     )
   }
-  if (query.where !== undefined) {
-    out.where = filterMap(query.where, target, way, "where")
-  }
-  if (query.orderBy !== undefined) {
-    out.orderBy = query.orderBy.map((item) => ({
-      ...item,
-      attribute: way.columnOut(way.column(target, item.attribute)),
-    }))
-  }
+  mapConditions(query, target, way, out)
   if (query.include !== undefined) {
     // `include` є лише в картці й списку об'єкта: ціль — шапка.
     const header = objectTarget(entry)
@@ -835,31 +940,60 @@ function readQueryMap(
  * UUID, names in `where`, `orderBy` and `include` physical columns, sections
  * their ids. Condition values: a version becomes integer text, an
  * enumeration its label, a pair `{ type: <target label>, id }`, a `bigint`
- * integer text; the rest stays as is. A name outside the catalog is
- * `unknown`; an untranslatable value is `invalid` with the logical path.
+ * integer text; the rest stays as is. A register read maps its register and
+ * `source.recorder.object` to UUIDs and the names of `where` and `orderBy` to
+ * the columns of its source; the moment parameters pass as they are. A name
+ * outside the catalog (a register or virtual table too) is `unknown`; an
+ * untranslatable value is `invalid` with the logical path.
  */
 export function readQueryToWire(
   index: CatalogIndex,
   query: ReadQuery
-): Mapped<WireReadQuery> {
+): Mapped<WireReadQuery>
+export function readQueryToWire(
+  index: CatalogIndex,
+  query: ServerReadQuery
+): Mapped<WireServerReadQuery>
+export function readQueryToWire(
+  index: CatalogIndex,
+  query: ServerReadQuery
+): Mapped<WireServerReadQuery> {
   return mapped(
-    () => readQueryMap(index, query as QueryShape, toWire) as WireReadQuery
+    () =>
+      readQueryMap(
+        index,
+        query as QueryShape | RegisterShape,
+        toWire
+      ) as WireServerReadQuery
   )
 }
 
 /**
  * Maps a wire read query to its logical form (server). An unknown object,
- * section id or column is `unknown`, never ignored; a version that is not
- * safe integer text, an unknown enumeration label or pair target label is
- * `invalid` with the logical path. Other values pass as they are, for
- * `runtime.read` to validate. Never throws.
+ * register, virtual table, section id or column is `unknown`, never ignored;
+ * a version that is not safe integer text, an unknown enumeration label or
+ * pair target label is `invalid` with the logical path. Other values pass as
+ * they are, for `runtime.read` to validate. Never throws.
  */
 export function readQueryFromWire(
   index: CatalogIndex,
   wire: WireReadQuery
-): Mapped<ReadQuery> {
+): Mapped<ReadQuery>
+export function readQueryFromWire(
+  index: CatalogIndex,
+  wire: WireServerReadQuery
+): Mapped<ServerReadQuery>
+export function readQueryFromWire(
+  index: CatalogIndex,
+  wire: WireServerReadQuery
+): Mapped<ServerReadQuery> {
   return mapped(
-    () => readQueryMap(index, wire as QueryShape, fromWire) as ReadQuery
+    () =>
+      readQueryMap(
+        index,
+        wire as QueryShape | RegisterShape,
+        fromWire
+      ) as ServerReadQuery
   )
 }
 
@@ -932,6 +1066,22 @@ function decodeLines(
     tabularSections: Object.fromEntries([[section.id, rows]]),
   })
   return (card.tabularSections as Record<string, LogicalRow[]>)[section.name]!
+}
+
+/**
+ * Колонки джерела регістра запиту; запит уже пройшов мапінг, тож невідоме —
+ * дефект.
+ */
+function registerRowColumns(
+  index: CatalogIndex,
+  query: Extract<ServerReadQuery, { register: unknown }>,
+  fail: (path: string) => Error
+): readonly CatalogEntryAttribute[] {
+  const register = index.registerByRef.get(refKey(query.register))
+  if (register === undefined) throw fail("register")
+  const columns = sourceColumns(register, query.source as SourceShape)
+  if (columns === undefined) throw fail("source")
+  return columns
 }
 
 /** Запис і ТЧ-ціль запиту; запит уже пройшов мапінг, тож невідоме — дефект. */
@@ -1026,10 +1176,23 @@ function decodeRowOrMarker(
  */
 export function readResultToWire(
   index: CatalogIndex,
-  query: ReadQuery,
+  query: ServerReadQuery,
   result: ReadQueryValue
 ): WireReadResult {
   if ("count" in result) return { ...result }
+  if ("register" in query) {
+    const columns = registerRowColumns(
+      index,
+      query,
+      (path) => new WireEncodeError(path)
+    )
+    // Рядок регістра — лише колонки джерела: ні маркерів, ні `included`.
+    const out: WireReadResult = {
+      rows: result.rows.map((row) => encodeColumns(columns, row as LogicalRow)),
+    }
+    if (result.more !== undefined) out.more = true
+    return out
+  }
   const { entry, section } = queryTarget(
     index,
     query,
@@ -1083,10 +1246,27 @@ export function readResultToWire(
  */
 export function readResultFromWire(
   index: CatalogIndex,
-  query: ReadQuery,
+  query: ServerReadQuery,
   wire: WireReadResult
 ): ReadQueryValue {
   if ("count" in wire) return { ...wire }
+  if ("register" in query) {
+    const columns = registerRowColumns(
+      index,
+      query,
+      (path) => new WireDecodeError(path)
+    )
+    // Один декодер з рядком об'єкта: `BigInt` лишається `bigint`, `Numeric`
+    // — рядком зі збереженим масштабом.
+    const out: ReadQueryValue = {
+      rows: wire.rows.map((row) => {
+        if (!isPlainObject(row)) throw new WireDecodeError("row")
+        return decodeValues(columns, row)
+      }),
+    }
+    if (wire.more !== undefined) out.more = true
+    return out
+  }
   const { entry, section } = queryTarget(
     index,
     query,

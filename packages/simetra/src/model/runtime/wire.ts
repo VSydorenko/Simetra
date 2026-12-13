@@ -107,6 +107,23 @@ function encodeValues(
   }
 }
 
+/**
+ * Encodes a row of columns that are not a catalog object's header (a register
+ * source row) by the same value rules as {@link encodeRow}: names become
+ * physical columns, a pair two columns, a `BigInt` integer text. Fields the
+ * columns do not name are dropped. Throws {@link WireEncodeError} as
+ * `encodeRow` does.
+ */
+export function encodeColumns(
+  attributes: readonly CatalogEntryAttribute[],
+  row: LogicalRow
+): WireRow {
+  if (!isPlainObject(row)) throw new WireEncodeError("row")
+  const out = new Map<string, unknown>()
+  encodeValues(attributes, row, "", out)
+  return Object.fromEntries(out)
+}
+
 function encodeDateTime(value: unknown, path: string): unknown {
   // Вхід приймає будь-який зсув і дріб, а дріт — лише фіксовану ширину UTC:
   // інакше порядок рядків на клієнті не збігався б із часовим.

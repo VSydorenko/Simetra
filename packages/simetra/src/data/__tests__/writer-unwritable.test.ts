@@ -126,3 +126,57 @@ describe("create and update refuse the values they cannot write", () => {
     }
   )
 })
+
+/*
+ * Регістр у каталозі T4 лише читається (Р-К5b-8): запис його імені — той
+ * самий `TypeError` до журналу й транспорту, що й ім'я поза каталогом, без
+ * окремої гілки в записувачі.
+ */
+describe("a register of the catalog is not writable", () => {
+  const STOCK = "AccumulationRegister.Stock"
+  async function openedWithRegister() {
+    const fake = createFakeSource({ objects, epoch: "e".repeat(64) })
+    seed(fake, 1, 1)
+    const base = testCatalog(objects)
+    const register = {
+      id: "00000000-0000-4000-8000-0000000000b1",
+      kind: "AccumulationRegister" as const,
+      name: "Stock",
+      kindLabel: "stock",
+      fields: [],
+      movements: {
+        columns: [task.attributes[0]!],
+        key: [task.attributes[0]!.column],
+      },
+      virtualTables: [],
+      readHash: "0".repeat(64),
+    }
+    const made = createTestRuntime({
+      fake,
+      catalog: { ...base, registers: [register] },
+    })
+    runtimes.push(made.runtime)
+    await settle()
+    const runs = () => made.wire.calls.filter((c) => c.request.type === "run")
+    return { writer: writerOf(made.runtime), runs }
+  }
+
+  it.each<[string, (w: ReturnType<typeof writerOf>) => unknown]>([
+    ["create", (w) => w.create(STOCK, { title: "t" })],
+    [
+      "update",
+      (w) => w.update(STOCK, key(1), { title: "t" }, { expectedVersion: 1 }),
+    ],
+    [
+      "markDeletion",
+      (w) => w.markDeletion(STOCK, key(1), true, { expectedVersion: 1 }),
+    ],
+    ["addLine", (w) => w.addLine(STOCK, key(1), "lines", key(2), {})],
+    ["removeLine", (w) => w.removeLine(STOCK, key(1), "lines", key(2))],
+  ])("%s is a synchronous TypeError and sends nothing", async (_, act) => {
+    const h = await openedWithRegister()
+    expect(() => act(h.writer)).toThrow(TypeError)
+    await settle()
+    expect(h.runs()).toHaveLength(0)
+  })
+})
