@@ -26,12 +26,12 @@ import { seedRuntimeActor, seedUnderMaintenance } from "./support/db"
 import { heldTarget } from "./tenant-creation.support"
 
 /**
- * Спільне для DB-кейсів рантайму проведення (К3, частина В): фікстура К3
- * частин А і Б плюс тестовий документ `Entry` з регістром залишків `LedgerBal`
+ * Спільне для DB-кейсів рантайму проведення: фікстура проведення
+ * плюс тестовий документ `Entry` з регістром залишків `LedgerBal`
  * (вимір кожного типу, що має пройти `ctx.balances` без втрат), ціль із
  * закоміченою моделлю й два актори одного тенанта: `w` проводить і править
  * (без `unpost`), `c` ще й скасовує проведення. Усе тестове — тут, а не у
- * спільній фікстурі К3: її дефолти бережуть тести частин А і Б.
+ * спільній фікстурі проведення: її дефолти бережуть інші тести.
  */
 
 const ref = (kind: string, name: string) => ({ kind, name })
@@ -183,7 +183,7 @@ ORDER BY 1
   }
 }
 
-/** Файли моделі рантайму проведення: К3, `Entry` і запит рухів `ReportNote`. */
+/** Файли моделі рантайму проведення: фікстура проведення, `Entry` і запит рухів `ReportNote`. */
 export async function postingRuntimeFiles(): Promise<Map<string, string>> {
   const note = reportNoteBlock()
   const entry = ledgerBlock()
@@ -203,7 +203,7 @@ export async function postingRuntimeFiles(): Promise<Map<string, string>> {
 
 /**
  * Ціль моделі рантайму проведення: `heldTarget` з дозволеною діагностикою
- * `rights.scope-kind-unread` (вид `crew` фікстури К3) і двома акторами
+ * `rights.scope-kind-unread` (вид `crew` фікстури проведення) і двома акторами
  * тенанта; тенант — `users.org`.
  */
 export const heldPostingTarget = () =>

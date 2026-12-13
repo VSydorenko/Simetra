@@ -31,9 +31,9 @@ import {
   tree,
 } from "./fixtures/sql-shape"
 
-// Привілейовані функції рухів документа (К3, спека «Документ» §5.4):
+// Привілейовані функції рухів документа (спека «Документ» §5.4):
 // `<doc>_post_movements` і `<doc>_unpost_movements`. Форму тіла перевіряє
-// дерево операторів, а не рядок; поведінку на базі доводить DB-набір 2.6.
+// дерево операторів, а не рядок; поведінку на базі доводить DB-набір.
 
 let model: CompiledModel
 beforeAll(async () => {
@@ -401,7 +401,7 @@ describe("<doc>_unpost_movements", () => {
   })
 })
 
-// К5b (Р-К5b-9, -11): `invalidate` регістра з каналом — у тій самій функції
+// Спека «Регістри» §5.3: `invalidate` регістра з каналом — у тій самій функції
 // рухів, після його `DELETE` і `INSERT`, за числом змінених рядків.
 const HOURS_ID = uuid(6530)
 const TURNOVER_ID = uuid(9820)
@@ -423,7 +423,7 @@ const oracleBranches = (m: CompiledModel) =>
       .sql.matchAll(/^ {4}WHEN '([0-9a-f-]+)'::uuid THEN /gm),
   ].map(([, id]) => id!)
 
-describe("функції рухів: invalidate регістра (К5b)", () => {
+describe("функції рухів: invalidate регістра", () => {
   it("post: лічильник після DELETE і INSERT кожного регістра з каналом, далі invalidate за ненульовим", () => {
     expect(tailOf(unitOf("post_movements").sql)).toEqual([
       `${del("report_note")};`,
@@ -475,7 +475,7 @@ describe("функції рухів: invalidate регістра (К5b)", () => 
     }
   })
 
-  it("періодичний регістр відомостей (зрізи без ключа) — без гілки й без виклику (Р-К5b-5)", async () => {
+  it("періодичний регістр відомостей (зрізи без ключа) — без гілки й без виклику (регістри §5.3)", async () => {
     const { model: sliced, diagnostics } = await compileRights(
       policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer(), {
         "information-registers/ReportNote/ReportNote.meta.json": {
@@ -548,7 +548,7 @@ describe("функції рухів: invalidate регістра (К5b)", () => 
   )
 })
 
-describe("документ-корінь свого виду скоупу — реєстратор (Р-К5b-10)", () => {
+describe("документ-корінь свого виду скоупу — реєстратор (документ §5.5)", () => {
   let root: CompiledModel
   beforeAll(async () => {
     const { model: compiled, diagnostics } = await compileRights(

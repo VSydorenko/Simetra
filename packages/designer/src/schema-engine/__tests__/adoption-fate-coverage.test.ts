@@ -27,7 +27,7 @@ import {
 } from "./fixtures/adoption-fate-literal"
 
 /**
- * Повнота корпусу прийому на рівні компіляції (И-ДП-6, доповнення до тесту
+ * Повнота корпусу прийому на рівні компіляції (доповнення до тесту
  * повноти DB-прогону в `round-trip.db.test.ts`): фікстури корпусу самі по
  * собі несуть кожен член запису долі, тож нова фікстура чи генератор без
  * фікстури червоніє тут ще до бази. Спостереження доводить лише DB-прогін.
@@ -68,7 +68,7 @@ describe("the adoption corpus carries every member of the fate record", () => {
   })
 
   it("the rights fixture carries the document command kernels", async () => {
-    // Ядра документа К2 (`<документ>_save`, `_mark_deletion`) — генератор
+    // Ядра команд документа (`<документ>_save`, `_mark_deletion`) — генератор
     // `catalogCommand`; без документа в фікстурі їх не спостерігала б відмова
     const model = await compiled(withCallGuard(rightsStorageFolder()))
     const documents = new Set(

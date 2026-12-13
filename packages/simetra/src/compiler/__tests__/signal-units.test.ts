@@ -117,7 +117,7 @@ describe("signal authorization units", () => {
     expect(ids).toContain(ORGANIZATION_ID)
     expect(ids).toContain(TASK_HOURS_ID)
     expect(ids).not.toContain(USERS_ID)
-    // Регістр — окрема гілка (Р-К5b-11), не сигнальний об'єкт: ключ рухів не
+    // Регістр — окрема гілка (спека «Регістри» §5.3), не сигнальний об'єкт: ключ рухів не
     // одна колонка `uuid`.
     expect(isSignalObject(model, TASK_HOURS_ID)).toBe(false)
     // Одне рішення для оракула й каталогу рантайму (спека П4-B §8.3); для
@@ -133,7 +133,7 @@ describe("signal authorization units", () => {
     expect(ids).toEqual(signal)
   })
 
-  it("a register channel: the kind and tenant of the movements table, a row-free read right of the register with a dimension (Р-К5b-11, -16)", () => {
+  it("a register channel: the kind and tenant of the movements table, a row-free read right of the register with a dimension (регістри §5.3, П4-B §8.3)", () => {
     const scope =
       "v_scope = ANY (ARRAY(SELECT public.org_member_member_scopes()))"
     const read = (fn: string, extra = "") =>
@@ -143,7 +143,7 @@ describe("signal authorization units", () => {
     )
   })
 
-  it("the shape rule refuses a register channel before the invalidate branch and keeps it out of the key (Р-К5b-11)", () => {
+  it("the shape rule refuses a register channel before the invalidate branch and keeps it out of the key (регістри §5.3)", () => {
     const lines = functionSql(SIGNAL_FUNCTIONS.payloadAllowed.name).split("\n")
     const parsed = lines.findIndex((l) =>
       l.startsWith("  v_parts := regexp_match(p_payload ->> 'channel', ")

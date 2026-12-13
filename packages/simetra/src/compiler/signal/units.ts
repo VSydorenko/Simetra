@@ -92,7 +92,7 @@ interface SignalFacts {
   readGrants: RightsCondition[]
   /**
    * Колонка єдиного ключа UUID основної таблиці. Немає — канал регістра
-   * (Р-К5b-11): ключ рухів не одна колонка `uuid`, рядкових змін канал не
+   * (спека «Регістри» §5.3): ключ рухів не одна колонка `uuid`, рядкових змін канал не
    * несе, а `invalidate` у нього пише лише привілейований шлях.
    */
   keyColumn?: string
@@ -220,7 +220,7 @@ function signalFacts(input: SignalInput): SignalFacts[] {
       { ...channel(access, main), keyColumn: main.primaryKey!.columns[0]! },
     ]
   })
-  // Регістр — окремою гілкою (Р-К5b-11): `isSignalObject` його не бере, бо
+  // Регістр — окремою гілкою (спека «Регістри» §5.3): `isSignalObject` його не бере, бо
   // ключ рухів — реєстратор і номер рядка, а канал несе лише `invalidate`.
   const registers = contracts.registers.flatMap((register): SignalFacts[] => {
     const access = registerChannelAccess(contracts.access, register)
@@ -361,7 +361,7 @@ function topicAllowedFunction(
  * `simetra.signal_payload_allowed(p_payload)` — умова політики `INSERT`
  * outbox (P4-B spec §8.3, Р15): канал за оракулом у режимі відправки, точна
  * форма `data` за `op`, `object` = об'єкт топіка, рівно один ключ з ім'ям
- * колонки ключа об'єкта й UUID; канал регістра — відмова (Р-К5b-11).
+ * колонки ключа об'єкта й UUID; канал регістра — відмова (спека «Регістри» §5.3).
  * Правило форми — лише тут. `id` у `data`
  * ставить тригер штампа до перевірки політики, а звіряє з рядком `CHECK`
  * таблиці, тож тут він не судиться. `SECURITY INVOKER`: імена колонок —
@@ -409,7 +409,7 @@ function payloadAllowedFunction(facts: readonly SignalFacts[]): string {
       `  v_parts := regexp_match(p_payload ->> 'channel', ${sqlLiteral(CHANGES_TOPIC)});`,
       // Канал регістра — до гілки `invalidate`, яка інакше пропустила б
       // `{ object, op }`: його пише лише функція рухів від власника, а роль
-      // команд не підробляє сигнал регістра (Р-К5b-11).
+      // команд не підробляє сигнал регістра (спека «Регістри» §5.3).
       ...(privileged.length === 0
         ? []
         : [

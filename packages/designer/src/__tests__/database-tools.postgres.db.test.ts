@@ -47,7 +47,7 @@ describe("sessions", () => {
 })
 
 /**
- * Межа `introspect` читає стан застосування цілі (спека П2 §9, И-ДП-3).
+ * Межа `introspect` читає стан застосування цілі (спека П2 §9).
  * DB-рівень: ознака бази Simetra — рядок marker, який пише лише справжнє
  * застосування, і читає його інструмент своїм підключенням.
  */
@@ -129,7 +129,7 @@ describe("introspect reads the apply state of the target", () => {
       const input = scratchInput(model)
       const dir = await freshProject()
       // Інакше перший план знищив би тригери механіки на app.users, тригери
-      // на таблиці ідентичності провайдера й шар «Користувачі» (проба #661)
+      // на таблиці ідентичності провайдера й шар «Користувачі» (спека П2 §9)
       const scratch = await call("introspect", input, options(dir, env))
       expect(projection(scratch)).toEqual([
         {

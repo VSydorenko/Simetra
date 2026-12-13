@@ -74,7 +74,7 @@ import {
 } from "../schema-engine/__tests__/function-checks.support"
 
 /**
- * Перевидання функцій раннером деплою (#679, спека промоції §7.2): після
+ * Перевидання функцій раннером деплою (спека промоції §7.2): після
  * кроків непорожнього плану кожна функція схем межі отримує новий кортеж
  * `pg_proc` у тій самій транзакції, а бажаний стан лишається тим самим.
  * DB-рівень: новий кортеж, його `xmin` і транзакцію зміни колонки видно лише
@@ -102,7 +102,7 @@ const APP_SQL = {
 
 /**
  * Довідник, чию колонку `note` змінює v2: розширення `varchar` змінює рядок
- * `pg_attribute`, але не текст жодної функції (оракул задачі 3a) — план без
+ * `pg_attribute`, але не текст жодної функції — план без
  * зміни функцій, саме той випадок, де без перевидання ніщо не оновило б
  * кортежі `pg_proc`.
  */
@@ -284,7 +284,7 @@ async function attributeRow(client: pg.Client, attnum: number) {
   return rows[0]!
 }
 
-describe("І1, І3, І4: the apply runner reissues every model function", () => {
+describe("the apply runner reissues every model function", () => {
   it("a non-empty plan gives every function a new pg_proc tuple in the transaction of the column change and leaves the desired state unchanged", async () => {
     const v1 = await reissueModel(40)
     const v2 = await reissueModel(80)
@@ -364,7 +364,7 @@ describe("І1, І3, І4: the apply runner reissues every model function", () => 
           expect.arrayContaining(Object.values(WITNESSES))
         )
 
-        // І1: змінені кортежі — рівно очікуваний набір; кожен той самий oid
+        // Змінені кортежі — рівно очікуваний набір; кожен той самий oid
         const reissued = [...after.values()]
           .filter((r) => before.get(r.name)?.xmin !== r.xmin)
           .map((r) => r.name)
@@ -387,7 +387,7 @@ describe("І1, І3, І4: the apply runner reissues every model function", () => 
         // новий кортеж не прийшов від кроку двигуна чи середовища
         expect(await witnessRows(client)).toEqual(witnessesBefore)
 
-        // І3: кожен новий кортеж — у транзакції зміни колонки
+        // Кожен новий кортеж — у транзакції зміни колонки
         expect(
           expected.filter(
             (name) => after.get(name)!.xmin !== attributeAfter.xmin
@@ -397,14 +397,14 @@ describe("І1, І3, І4: the apply runner reissues every model function", () => 
         await client.end()
       }
 
-      // І4: перевидання не змінило бажаного стану
+      // Перевидання не змінило бажаного стану
       expect((await planOn(url, v2)).status).toBe("unchanged")
     })
   }, 180_000)
 })
 
 /**
- * І2, вартова матриця теплої сесії (#679, задача 3): сесія пулу, що вже
+ * Вартова матриця теплої сесії (спека промоції §7.2): сесія пулу, що вже
  * виконала функцію моделі до деплою, після нього пише так само, як свіжа.
  * Кожна клітинка — справжнє застосування зміни моделі, що не чіпає цільової
  * функції (каталог і кроки плану це доводять). DB, бо кеш планів plpgsql
@@ -424,7 +424,7 @@ describe("І1, І3, І4: the apply runner reissues every model function", () => 
  *   таблиці на PG17 бере новий typmod після закоміченого
  *   `ALTER COLUMN TYPE`, тож у ядра `save` застарілого typmod немає;
  * - `post_movements` × зсув після того, як документ перестав писати у
- *   спільний регістр: шаблон К3 `SELECT n.* … FROM <регістр> n WHERE false`
+ *   спільний регістр: шаблон проведення `SELECT n.* … FROM <регістр> n WHERE false`
  *   читає саму таблицю, тож її `ALTER` сам скидає кешований план.
  *
  * Зміна typmod у всіх клітинках — ширша точність `numeric` з тим самим
@@ -505,7 +505,7 @@ const numeric = (id: number, name: string, precision: number) => ({
   scale: 2,
 })
 
-/** Шари матриці поверх фікстур `Gauge` і К3. */
+/** Шари матриці поверх фікстур `Gauge` і проведення. */
 function matrixLayer(v: Variant): Layer {
   return {
     [SHIFT_FILE]: {
@@ -527,7 +527,7 @@ function matrixLayer(v: Variant): Layer {
         text(67914, "gamma"),
       ],
     },
-    // Оборот К3 бере ту саму `spent`, що й `TaskHours.hours`: ширший ресурс
+    // Оборот проведення бере ту саму `spent`, що й `TaskHours.hours`: ширший ресурс
     // у кожному стані, щоб відмовляла лише клітинка, а не оборот
     [TURNOVER_FILE]: { resources: [numeric(9821, "hours", 14)] },
     [TASK_HOURS_FILE]: {
@@ -796,7 +796,7 @@ async function command(
   }
 }
 
-describe("І2: a warm pooled session writes after a deploy exactly like a fresh one", () => {
+describe("a warm pooled session writes after a deploy exactly like a fresh one", () => {
   let env: MatrixEnv
 
   beforeAll(async () => {
@@ -982,7 +982,7 @@ describe("І2: a warm pooled session writes after a deploy exactly like a fresh 
 })
 
 /**
- * Проба в'юх (Р-679-7, #679): в'юха застосунку з `SELECT *` над таблицею
+ * Проба в'юх (спека промоції §7.2): в'юха застосунку з `SELECT *` над таблицею
  * моделі зберігає розгорнутий список колонок, тож після зміни колонок моделі
  * її мусить замінити сам деплой. Генератори платформи `*` не пишуть, але
  * застосунок може. Тут доводиться поведінка двигуна на справжньому Postgres:
@@ -1036,7 +1036,7 @@ async function viewModel(
   return result.model!
 }
 
-describe("Р-679-7: an application view with SELECT * follows the table after a deploy", () => {
+describe("an application view with SELECT * follows the table after a deploy", () => {
   it("the view lists the new column set and a warm session reads fresh values", async () => {
     const v1 = await viewModel(true, false)
     const v2 = await viewModel(false, true)

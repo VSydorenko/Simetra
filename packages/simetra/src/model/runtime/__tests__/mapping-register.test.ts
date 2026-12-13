@@ -529,7 +529,7 @@ describe("register shortage: errorToWire / errorFromWire", () => {
   it("maps the register to its UUID, the resource and key to physical columns and wire values, and back", () => {
     const out = errorToWire(shortageIndex, logical)
     expect(out).toEqual(wire)
-    // Сувора схема відповіді обробника пропускає `shortage` (Р-К5b-12).
+    // Сувора схема відповіді обробника пропускає `shortage`.
     expect(wireCommandErrorSchema.parse(out)).toEqual(wire)
     expect(errorFromWire(shortageIndex, out)).toEqual(logical)
   })

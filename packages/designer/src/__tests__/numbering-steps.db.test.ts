@@ -23,8 +23,8 @@ import {
 import { inTarget, query } from "./support/db"
 
 /**
- * Кроки нумерації плану застосування на справжній цілі (нумерація §5.2,
- * Р-К1-9, К1 задача 4): наповнення реєстру номерів наявними рядками, засів
+ * Кроки нумерації плану застосування на справжній цілі (нумерація §5.2):
+ * наповнення реєстру номерів наявними рядками, засів
  * лічильника, прибирання реєстру зниклого об'єкта й відкіт плану, що об'єднує
  * дублі. Ціль — окрема база від `withDesiredShadow`; кожен кейс має власну.
  */
@@ -260,9 +260,9 @@ describe("numbering steps of the apply plan", () => {
     })
   })
 
-  // Кейс 11 (І7): дубль, який об'єднує зміна нумератора чи періодичності, валить
+  // Кейс 11: дубль, який об'єднує зміна нумератора чи періодичності, валить
   // крок наповнення самим індексом реєстру, і застосування відкочується цілком
-  it("case 11 (I7): a plan that merges duplicates into a numerator fails on the registry index and rolls back whole", async () => {
+  it("case 11: a plan that merges duplicates into a numerator fails on the registry index and rolls back whole", async () => {
     await inTarget(EMPTY, scope, async (url) => {
       const dir = await newProject()
       await writeMetadata(dir, {

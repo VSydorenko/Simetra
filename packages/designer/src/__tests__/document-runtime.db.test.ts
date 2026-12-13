@@ -21,13 +21,14 @@ import {
 } from "./tenant-creation.support"
 
 /**
- * Документ наскрізь через справжній рантайм T3 (К2 задача 8, Документ §5.11):
+ * Документ наскрізь через справжній рантайм T3 (Документ §5.11):
  * `run` створює й змінює документ з ТЧ, `read` читає картку, список і ТЧ
- * власника; інваріанти рівня T3 — ключ призначає клієнт (І6), префікс номера
- * не протікає між фазами й до учасника-творця кореня (І7), дубль номера дає
- * реєстр (І10). DB, бо ядро, тригер нумерації, RLS і `COMMIT` судить лише
+ * власника; інваріанти рівня T3 — ключ призначає клієнт, префікс номера
+ * не протікає між фазами й до учасника-творця кореня, дубль номера дає
+ * реєстр. DB, бо ядро, тригер нумерації, RLS і `COMMIT` судить лише
  * Postgres. `Task` лишається з типовою нумерацією документа: власний
- * нумерований вид потрібен І7 і І10, а друга фікстура лише подвоїла б ролі.
+ * нумерований вид потрібен префіксу й дублю номера, а друга фікстура лише
+ * подвоїла б ролі.
  */
 
 const TASK: MetadataRef = { kind: "Document", name: "Task" }
@@ -144,9 +145,9 @@ describe("document through the command runtime", () => {
     ])
   })
 
-  // І6 (T3-половина): ключ документа призначає клієнт, `create` без `id` не
+  // T3-половина: ключ документа призначає клієнт, `create` без `id` не
   // дістається бази — інакше ядро дало б рядок із ключем, якого T3 не знає
-  it("I6: a create without an id is command.invalid on the key", async () => {
+  it("a create without an id is command.invalid on the key", async () => {
     const commands = await rt()
     const withoutId = createTask()
     delete withoutId.id
@@ -158,9 +159,9 @@ describe("document through the command runtime", () => {
     })
   })
 
-  // І7: префікс належить корінню своєї фази; наступна фаза пакета його не
+  // Префікс належить корінню своєї фази; наступна фаза пакета його не
   // успадковує, а номер першої дістає префікс
-  it("I7: the prefix of the first create does not reach the number of the next one", async () => {
+  it("the prefix of the first create does not reach the number of the next one", async () => {
     const commands = await rt({
       "Document.Task": {
         beforeWrite: ({ ctx, draft }) =>
@@ -175,9 +176,9 @@ describe("document through the command runtime", () => {
     expect(await numberOf(SECOND)).toMatch(/^\d+$/)
   })
 
-  // І7, напрям «учасник творця»: префікс кореня не діє на рядок учасника, якого
-  // створює функція кореня з перемиканням контексту (Р-К2-8)
-  it("I7: the creator member row does not take the prefix of the root", async () => {
+  // Напрям «учасник творця»: префікс кореня не діє на рядок учасника, якого
+  // створює функція кореня з перемиканням контексту (спека «Нумерація» §5.3)
+  it("the creator member row does not take the prefix of the root", async () => {
     const commands = await rt({
       "Catalog.Organization": {
         beforeWrite: ({ draft }) => ({ ...draft, numberPrefix: "AB-" }),
@@ -196,8 +197,8 @@ describe("document through the command runtime", () => {
     expect(rows[0]!.member).toMatch(/^\d+$/)
   })
 
-  // І10: унікальність номера тримає реєстр, а не `UNIQUE` шапки
-  it("I10: a duplicate number is command.constraint unique on the number", async () => {
+  // Унікальність номера тримає реєстр, а не `UNIQUE` шапки
+  it("a duplicate number is command.constraint unique on the number", async () => {
     const commands = await rt()
     const number = task().numbering!.attribute
     await commands.run(writer(), createTask({ [number]: "DUP-1" }))

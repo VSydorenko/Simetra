@@ -8,8 +8,9 @@ screens, shell and tooling. It is meant for **any** business application; a
 first consumer extends the concept but never narrows it.
 
 This file holds only the stable rules every agent harness needs: boundaries,
-invariants, discipline. Current state comes from the code; design from the
-specs; how-to from skills. Claude Code specifics live in `CLAUDE.md`.
+invariants, discipline. Current state comes from the code; decisions from
+ADRs; the state of a mechanism from `docs/architecture/`; a change in progress
+from its spec; how-to from skills. Claude Code specifics live in `CLAUDE.md`.
 
 ## Language policy
 
@@ -23,16 +24,22 @@ specs; how-to from skills. Claude Code specifics live in `CLAUDE.md`.
 
 ## Sources of truth
 
-1. **Specs** — `docs/superpowers/specs/`: the platform spec
-   `2026-09-24-simetra-platform-design.md` and its sub-specs, the **how**. A
-   sub-spec refines the platform spec, never contradicts it silently. New specs
-   follow the agent-kit `spec` skill (glossary `docs/GLOSSARY.md`, ADRs
-   `docs/adr/`).
-2. **Code** — the real state. Code and spec disagree → a defect: fix the code
-   or amend the spec. Silent drift is not acceptable.
-3. **BRD** (`docs/BRD.md`) — what and for whom, no mechanisms; **ROADMAP** (`docs/ROADMAP.md`)
+1. **Long-lived docs** — decisions and their reasons in ADRs (`docs/adr/`),
+   the state of a whole mechanism that outlived its block in
+   `docs/architecture/` (one document per mechanism, not per tier or area),
+   terms in `docs/GLOSSARY.md`. A closed block moves a rule that lives only in
+   its plan or spec here (skill `agent-kit:close-block`).
+2. **Specs** — `docs/superpowers/specs/`: the platform spec
+   `2026-09-24-simetra-platform-design.md` and its sub-specs, the **how** of a
+   change while it is built. A sub-spec refines the platform spec, never
+   contradicts it silently. Until a mechanism has its architecture document,
+   its spec also holds the mechanism's state. New specs follow the agent-kit `spec`
+   skill.
+3. **Code** — the real state. Code and a doc disagree → a defect: fix the code
+   or amend the doc. Silent drift is not acceptable.
+4. **BRD** (`docs/BRD.md`) — what and for whom, no mechanisms; **ROADMAP** (`docs/ROADMAP.md`)
    — milestones. Status lives only in GitHub (skill `agent-kit:track`).
-4. `docs/research/` — background for past decisions, not rules.
+5. `docs/research/` — background for past decisions, not rules.
 
 A deviation from a spec is reported, never decided silently. A deviation
 approved mid-plan lands with its spec amendment in the same block; record the
@@ -210,7 +217,8 @@ Applies to this file, `CLAUDE.md`, skills, BRD, README and specs.
    or "updated on" footers; a past incident stays only as a rule.
 5. **Anchors without line numbers or SHAs;** run `doc anchors` after writing one.
    A code example only when the rule is unclear without it.
-6. **Three layers:** specs — what and why; skills — how to do a task; code —
+6. **Layers:** ADRs and architecture docs — what and why, for as long as it
+   holds; specs — a change while it is built; skills — how to do a task; code —
    the truth.
 
 ## Code research

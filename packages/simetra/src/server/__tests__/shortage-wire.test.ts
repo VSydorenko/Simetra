@@ -22,16 +22,16 @@ import type { RequestOrigin } from "../origin"
 import { session, setup } from "./harness"
 
 /**
- * І-7 (Р-К5b-12): `shortage` відмови проведення доходить до клієнта через
+ * `shortage` відмови проведення доходить до клієнта через
  * обробник даних — регістр UUID, ресурс і ключі фізичними колонками, значення
- * у формі передачі; клієнтський індекс повертає логічну форму. Рівень unit
- * (розвилка Q2 у m6-architect): мапінг — робота T0 у процесі, а відмова хука
+ * у формі передачі; клієнтський індекс повертає логічну форму. Рівень unit:
+ * мапінг — робота T0 у процесі, а відмова хука
  * відкочується до запису, тож вердикту Postgres тут немає. Каталог — з
- * компілятора (шар К3), не рукописний: оракул — літерали фізичних імен.
+ * компілятора (шар проведення), не рукописний: оракул — літерали фізичних імен.
  */
 
 // Ресурс у колонці з іншим ім'ям: інакше логічне ім'я на дроті не відрізнити
-// від фізичного (у шарі К3 `hours` лежить у `hours`).
+// від фізичного (у шарі проведення `hours` лежить у `hours`).
 const RESOURCE_COLUMN = {
   [TASK_HOURS_FILE]: {
     resources: [
@@ -56,7 +56,7 @@ const HTTP: RequestOrigin = {
   secFetchSite: "same-origin",
   expectedOrigin: "https://app.example",
 }
-// Хук будує каталог однією компіляцією домену політик із шаром К3.
+// Хук будує каталог однією компіляцією домену політик із шаром проведення.
 const COMPILE_TIMEOUT = 60_000
 
 let catalog: RuntimeCatalog
@@ -119,7 +119,7 @@ async function post(
   )
 }
 
-describe("shortage through the data handler (І-7)", () => {
+describe("shortage through the data handler", () => {
   it("puts the register UUID and physical columns on the wire; the client index maps them back", async () => {
     const response = await post(catalog, shortage)
     if (response.ok) throw new Error(JSON.stringify(response.value))
@@ -149,7 +149,7 @@ describe("shortage through the data handler (І-7)", () => {
 // Поліморфний вимір у ключі нестачі: одне логічне значення `{ type, id }`, на
 // дроті — дві фізичні колонки пари. Ключ, що назвав би пару двічі, відмовив
 // би повному логічному ключу ще в `ctx.reject`.
-describe("shortage of a register with a pair dimension (І-7)", () => {
+describe("shortage of a register with a pair dimension", () => {
   const PAIR_DIMENSION = {
     [TASK_HOURS_FILE]: {
       ...RESOURCE_COLUMN[TASK_HOURS_FILE],

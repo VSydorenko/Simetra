@@ -216,9 +216,9 @@ describe("document command core", () => {
 
   const later = "2031-02-03T04:05:06+00:00"
 
-  // І1: видимість судить Postgres під RLS користувача, а не власник. `w` не
+  // Видимість судить Postgres під RLS користувача, а не власник. `w` не
   // бачить жодної цілі, `wt` бачить усі свого тенанта
-  describe("visibility under RLS (І1)", () => {
+  describe("visibility under RLS", () => {
     it("update of an invisible row is no-right", async () => {
       expect(await run("w", { id: key("DB"), date: later }, "0")).toEqual(
         NO_RIGHT
@@ -313,9 +313,9 @@ describe("document command core", () => {
     })
   })
 
-  // І2: CAS за полями — після права над станом «до», з поточною версією в
+  // CAS за полями — після права над станом «до», з поточною версією в
   // `HINT`; без бази — звірка версії
-  describe("field CAS (І2)", () => {
+  describe("field CAS", () => {
     const conflict = (detail: string, hint: string): Refusal => ({
       code: E.conflict.errcode,
       message: E.conflict.message,
@@ -357,8 +357,8 @@ describe("document command core", () => {
     })
   })
 
-  // І3: повна заміна ТЧ чіпає рядки лише свого документа
-  it("tabular: a row absent from the array is removed, rows of another document stay (І3)", async () => {
+  // Повна заміна ТЧ чіпає рядки лише свого документа
+  it("tabular: a row absent from the array is removed, rows of another document stay", async () => {
     const added = randomUUID()
     const result = await save(
       "w",
@@ -381,7 +381,7 @@ describe("document command core", () => {
     })
   })
 
-  // І4: ядро не пише `posted` — ключ відхиляється на обох шляхах
+  // Ядро не пише `posted` — ключ відхиляється на обох шляхах
   it.each([
     ["update", () => run("w", { id: key("D1"), posted: true }, "current")],
     [
@@ -398,12 +398,12 @@ describe("document command core", () => {
           null
         ),
     ],
-  ] as const)("the posted key on %s is invalid (І4)", async (_, call) => {
+  ] as const)("the posted key on %s is invalid", async (_, call) => {
     expect(await call()).toEqual(INVALID("posted"))
   })
 
-  // І5: проведений документ не позначається на видалення
-  describe("markDeletion of a posted document (І5)", () => {
+  // Проведений документ не позначається на видалення
+  describe("markDeletion of a posted document", () => {
     // `P0001` обриває оператор атомарно: відмова до DML означає, що рядок не
     // змінився (`commandAs` відкочує точку, тож окремого читання не робимо)
     it("is refused by the posted pair", async () => {
@@ -422,8 +422,8 @@ describe("document command core", () => {
     })
   })
 
-  // І6, половина бази: ключ призначає викликач, `DEFAULT` немає
-  describe("client key (І6)", () => {
+  // Половина бази: ключ призначає викликач, `DEFAULT` немає
+  describe("client key", () => {
     it("save with an id creates the row with that id", async () => {
       const id = randomUUID()
       expect(

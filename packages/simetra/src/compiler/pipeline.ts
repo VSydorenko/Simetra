@@ -1060,7 +1060,7 @@ export async function runStages(
     )
   )
   // Нумерація — для кожного проєкту (імпорт і мігратор пишуть без команд);
-  // `command_current` для префікса є лише з функціями прав (Р-К1-7).
+  // `command_current` для префікса є лише з функціями прав.
   baseUnits.push(
     ...buildNumberingUnits(
       {
@@ -1161,7 +1161,7 @@ export async function runStages(
   // Оракул каналу, відправка сигналу й політика `INSERT` outbox — за тією
   // самою умовою, що ядро: сигнали шле лише воно (спека П4-B §8.2). Першими:
   // ядро кличе `simetra.signal`, а функції рухів — `simetra.signal_invalidate`
-  // (Р-К5b-9), і ребро `requires` бере її одиницю: збудовані після них, вони
+  // (спека «Регістри» §5.3), і ребро `requires` бере її одиницю: збудовані після них, вони
   // лишили б функції рухів без ребра.
   const signalUnits = buildSignalUnits({
     contracts: {

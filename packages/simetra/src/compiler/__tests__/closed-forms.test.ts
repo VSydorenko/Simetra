@@ -259,8 +259,8 @@ describe("kind module: closed forms only", () => {
       ],
       ["nonLiteral", plpgsqlBody(`PERFORM set_config(v_name, '{}', true);`)],
       ["setStatement", plpgsqlBody(`SET LOCAL ${C} = '{}';`)],
-      // Множина зачеплених ключів К4 — під тим самим префіксом платформи:
-      // підроблена множина звузила б контроль залишку К3.
+      // Множина зачеплених ключів підсумків — під тим самим префіксом платформи:
+      // підроблена множина звузила б контроль залишку.
       [
         "setConfig",
         plpgsqlBody(

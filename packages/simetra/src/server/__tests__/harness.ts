@@ -247,7 +247,7 @@ export function expectErrorObject(
     return
   }
   const { kind, name } = error.object
-  // Помилка читання регістра називає регістр (Р-К5b-1): шлях — відносно
+  // Помилка читання регістра називає регістр (`docs/architecture/registers.md`): шлях — відносно
   // джерела, правило ключа об'єкта до нього не застосовне.
   if (catalog.registers?.some((r) => r.kind === kind && r.name === name)) {
     return

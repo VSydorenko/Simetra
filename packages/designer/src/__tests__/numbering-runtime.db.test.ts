@@ -39,10 +39,10 @@ import {
 } from "./support/db"
 
 /**
- * Відмови нумерації крізь справжній рантайм команд (К1 задача 5): унікальність
+ * Відмови нумерації крізь справжній рантайм команд: унікальність
  * номера тримає лише реєстр, а `UNIQUE` шапки знято, тож `command.constraint`
  * `kind: "unique"` з реквізитом номера дає синтетичний запис каталогу
- * (Р-К1-13), а `command.invalid` `number-overflow` — тригер призначення.
+ * (спека «Нумерація» §5.3), а `command.invalid` `number-overflow` — тригер призначення.
  * DB-рівень, бо `errcode`, `CONSTRAINT`, `TABLE` і `COLUMN` помилки тригера й
  * їхній шлях крізь `mapDatabaseError` вирішує сервер. Два довідники ділять
  * нумератор: відмову дубля дає реєстр, а не таблиця одного довідника.
@@ -162,9 +162,9 @@ describe("numbering refusals through the command runtime", () => {
       values: { owner: env.user, ...values },
     })
 
-  // І5: на двох довідниках зі спільним нумератором таблиця другого не має
+  // На двох довідниках зі спільним нумератором таблиця другого не має
   // `UNIQUE` шапки, тож дубль відхиляє лише реєстр
-  it("I5: a duplicate code in another catalog of the numerator is command.constraint unique on the code", async () => {
+  it("a duplicate code in another catalog of the numerator is command.constraint unique on the code", async () => {
     await create(ALPHA, { code: "A1" })
     expect(await commandRefusal(create(BETA, { code: "A1" }))).toEqual({
       code: "command.constraint",

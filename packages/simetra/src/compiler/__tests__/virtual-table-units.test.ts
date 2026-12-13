@@ -176,7 +176,7 @@ describe("virtual tables generator: units", () => {
     ])
   })
 
-  // Ребра порядку створення — до трьох таблиць регістра (Р-К5a-8): тіло
+  // Ребра порядку створення — до трьох таблиць регістра (спека «Регістри» §5.2): тіло
   // функції читає їх, тож функція створюється після них.
   it.each([
     ["stock_balance", ["stock", "stock_turnovers_month", "stock_totals"]],
@@ -220,7 +220,7 @@ describe("virtual tables generator: units", () => {
 })
 
 describe("virtual tables generator: the body does not rely on search_path", () => {
-  // І5: тіло розбирається зі шляхом того, хто кличе.
+  // Тіло розбирається зі шляхом того, хто кличе.
   it.each(both())(
     "%s: every relation, function, operator, type and collation is qualified",
     (_, model) => {
@@ -253,7 +253,7 @@ describe("virtual tables generator: the body does not rely on search_path", () =
     ).toBeGreaterThan(0)
   })
 
-  // Р-К5a-4: умову на код ключа планувальник переносить у гілку `UNION ALL`
+  // Спека «Регістри» §5.2: умову на код ключа планувальник переносить у гілку `UNION ALL`
   // лише над голою колонкою; ключ результату — `key` контракту.
   it.each(both())(
     "%s: every arm projects the key as bare table columns",

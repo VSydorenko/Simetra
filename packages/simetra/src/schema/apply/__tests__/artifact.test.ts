@@ -559,7 +559,7 @@ describe("plan artifact", () => {
   })
 
   it("asks to rebuild a plan of the tenth format", async () => {
-    // Десятий формат не знав кроків нумерації (`origin: "numbering"`, Р-К1-9):
+    // Десятий формат не знав кроків нумерації (`origin: "numbering"`):
     // його раннер не виконав би їхнього блоку
     const artifact = await stampPlan(draft())
     const old: Record<string, unknown> = { ...artifact, format: 10 }

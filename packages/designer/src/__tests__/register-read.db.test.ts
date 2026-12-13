@@ -44,8 +44,8 @@ import {
 } from "./posting-runtime.support"
 
 /**
- * Серверне читання регістра наскрізь (спека «Регістри» §5.3, §5.5; план К5b,
- * І-1): джерела `TaskHours` — рухи й віртуальні таблиці — під RLS
+ * Серверне читання регістра наскрізь (спека «Регістри» §5.3, §5.5):
+ * джерела `TaskHours` — рухи й віртуальні таблиці — під RLS
  * користувача трьома дверима (`runtime.read`, пакет читання дроту, `ctx.read`)
  * і агентом. DB, бо вердикт виносять політики таблиць регістра, функції
  * віртуальних таблиць під роллю того, хто кличе, і `statement_timeout`.
@@ -366,9 +366,9 @@ const page = (source: unknown, where: object) =>
 const count = (source: unknown, where: object) =>
   ({ register: HOURS, source, where, count: true }) as Count
 
-// --- І-1 -------------------------------------------------------------------
+// --- RLS ---------------------------------------------------------------------
 
-describe("register read: І-1 under the user's RLS", () => {
+describe("register read under the user's RLS", () => {
   // Мутації: оператор регістра до перемикання ролі `readSetupStatement`
   // (роль входу); `ctx.read` регістра без claims.
   let shown: string[]

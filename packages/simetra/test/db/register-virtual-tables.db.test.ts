@@ -36,11 +36,11 @@ import {
 } from "./register-virtual-tables.support"
 
 /**
- * Коректність віртуальних таблиць регістрів накопичення К5a (спека
- * «Регістри» §5.2, кейси К-1…К-6): DB, бо доказ — що виконує сам Postgres
- * над тілами, які він інлайнить, і над підсумками, які веде тригер К4.
+ * Коректність віртуальних таблиць регістрів накопичення (спека
+ * «Регістри» §5.2): DB, бо доказ — що виконує сам Postgres
+ * над тілами, які він інлайнить, і над підсумками, які веде тригер.
  * Оракул — пряма сума рухів (`register-virtual-tables.support.ts`). Рухи пише
- * власник напряму (Р-К4-10).
+ * власник напряму.
  */
 
 const QTY = STOCK.resources[0]!
@@ -844,11 +844,11 @@ describe("register virtual tables: the measure type widens the resource type", (
   })
 })
 
-// Ш-3 (спека «Регістри» §5.5, швидкодія): залишок по тенанту на момент читає
+// Швидкодія (спека «Регістри» §5.5): залишок по тенанту на момент читає
 // гілку оборотів покривним індексом `turnovers_month` (місяць в умові
 // індексу), а гілку хвоста — індексом рухів з `period` в умові. Тип скану не
 // фіксується: тест у транзакції без `VACUUM`, карта видимості порожня.
-describe("register virtual tables: Ш-3 the balance of one tenant at a moment", () => {
+describe("register virtual tables: the balance of one tenant at a moment", () => {
   it("the turnovers branch reads the covering index by month, the tail reads the movements index by period", async () => {
     await withRollback(async (client) => {
       await deploy(client, registersK4(testProvider()))
@@ -872,7 +872,7 @@ describe("register virtual tables: Ш-3 the balance of one tenant at a moment", 
           "SELECT id FROM public.organization LIMIT 1"
         )
       ).rows[0]!.id
-      // Покривний індекс Р-К5a-9 — єдиний індекс `turnovers_month` з INCLUDE.
+      // Покривний індекс (спека «Регістри» §5.1) — єдиний індекс `turnovers_month` з INCLUDE.
       const covering = (
         await client.query<{ indexname: string }>(
           `SELECT indexname FROM pg_indexes

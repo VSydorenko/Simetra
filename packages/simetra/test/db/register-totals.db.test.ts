@@ -37,10 +37,10 @@ import {
 } from "./register-totals.support"
 
 /**
- * Тригер підсумків К4 на справжньому Postgres (спека «Регістри» §5.1): DB,
+ * Тригер підсумків на справжньому Postgres (спека «Регістри» §5.1): DB,
  * бо доказ — що виконує й планує сам рушій (таблиці переходу, `ON CONFLICT`
  * з `NULLS NOT DISTINCT`, налаштування транзакції, індекси виразу). Рухи
- * пише власник напряму (Р-К4-10): оболонки проведення К4 не будує.
+ * пише власник напряму: оболонки проведення не будує.
  */
 
 describe("register totals: deployed shape", () => {
@@ -1034,7 +1034,7 @@ describe("register totals: recalculate and verify", () => {
 
       // Псування власником: змінений підсумок, змінений оборот, видалений
       // рядок ключа з NULL, зайвий рядок; зайвий нульовий рядок рівний
-      // відсутньому (Р-К4-7) і розбіжністю не є.
+      // відсутньому (`docs/architecture/registers.md`) і розбіжністю не є.
       await client.query(
         "UPDATE public.stock_totals SET qty = 99 WHERE org_id = $1 AND label = 'x'",
         [org]

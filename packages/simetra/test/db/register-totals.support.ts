@@ -5,8 +5,8 @@ import { renderDesiredState } from "simetra/schema"
 import { expectClean } from "../../src/compiler/__tests__/helpers"
 
 /**
- * Помічники DB-тестів підсумків К4: розгортання фікстури, запис рухів
- * власником (Р-К4-10), множина зачеплених ключів і `verify` — спільні для
+ * Помічники DB-тестів підсумків: розгортання фікстури, запис рухів
+ * власником напряму, множина зачеплених ключів і `verify` — спільні для
  * тестів однієї сесії й паралельних сесій.
  */
 
@@ -56,7 +56,7 @@ export async function organization(client: pg.Client): Promise<string> {
   return rows[0]!.id
 }
 
-/** Проведений документ-реєстратор, вставлений власником (Р-К4-10). */
+/** Проведений документ-реєстратор, вставлений власником напряму. */
 export async function recorder(
   client: pg.Client,
   org: string

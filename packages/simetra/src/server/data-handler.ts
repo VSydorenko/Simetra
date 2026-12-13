@@ -296,8 +296,8 @@ export function createDataHandler(
     objects: Object.freeze(
       Object.fromEntries(catalog.objects.map((o) => [o.id, o.kernelHash]))
     ),
-    // Хеш форми читання регістра (Р-К5b-7): ним клієнт звіряє регістр, як
-    // об'єкт — `kernelHash`.
+    // Хеш форми читання регістра (спека «Регістри» §5.3): ним клієнт звіряє
+    // регістр, як об'єкт — `kernelHash`.
     ...(catalog.registers === undefined
       ? {}
       : {

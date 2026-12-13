@@ -335,7 +335,7 @@ describe("command transaction", () => {
       "expectedVersion",
     ],
     [
-      // Правило версії в пакеті (Р-К3-9): операція без версії й без попередньої
+      // Правило версії в пакеті (спека «Документ» §5.3): операція без версії й без попередньої
       // операції над ключем — `command.invalid` без шляху.
       "update without expectedVersion",
       { ...create, action: "update" },

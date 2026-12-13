@@ -25,7 +25,7 @@ import {
 } from "./rights-seed"
 
 /**
- * Нумерація в проєкті з функціями прав (нумерація §5.3, К1 задача 2): шлях
+ * Нумерація в проєкті з функціями прав (нумерація §5.3): шлях
  * ролі команд крізь `client_save`, префікс із `simetra.number_prefix` і запис
  * без контексту команди. Рівень DB, бо `SECURITY DEFINER` тригера, розбір
  * контексту `command_current` і порядок тригерів вирішує Postgres. Один
@@ -106,7 +106,7 @@ describe("numbering with the rights functions", () => {
     }
   }
 
-  // І2: тригер пише реєстр і лічильник від власника — роль команд не має
+  // Тригер пише реєстр і лічильник від власника — роль команд не має
   // жодного гранту на службові таблиці
   it("I2: a catalog row written by the command role gets a number and a registry row", async () => {
     const { row, refusal } = await createAs(randomUUID())
@@ -216,7 +216,7 @@ describe("numbering with the rights functions", () => {
     }
   })
 
-  // І6 / кейс 17: імпорт і мігратор пишуть без контексту команди
+  // Кейс 17: імпорт і мігратор пишуть без контексту команди
   it("case 17: a write without a command context gets a number; historical numbers move the counter", async () => {
     const client = tx.client()
     await client.query("SAVEPOINT import")
@@ -309,7 +309,7 @@ describe("numbering with the rights functions", () => {
       }
     )
   })
-  // І1: ролі профілю не мають жодного привілею на службові таблиці й
+  // Ролі профілю не мають жодного привілею на службові таблиці й
   // `EXECUTE` функцій обслуговування: їх кличе лише власник. Перевіряються
   // і каталог привілеїв за кожним типом, і сам виклик під роллю.
   describe.each([

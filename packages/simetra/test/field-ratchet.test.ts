@@ -103,7 +103,7 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
     `${kind}.tabularSections.attributes.load`,
     "a tabular section attribute is always eager (Рд25)",
   ]),
-  // Регістр накопичення читається серверним читанням (К5b), але лишається
+  // Регістр накопичення читається серверним читанням, але лишається
   // лише читаним: запису й `load`/`maxBytes` атрибута каталог не несе. Регістр
   // відомостей у каталог не входить (зрізи — поза М6), причина лишається старою.
   ...[

@@ -203,7 +203,7 @@ describe("totals generator: units", () => {
     )
   })
 
-  // Будівник предиката — одне правило для тригера й К3: лише каскадний корінь.
+  // Будівник предиката — одне правило для тригера й оболонки проведення: лише каскадний корінь.
   it.each([
     [
       "cascade object root",
@@ -330,7 +330,7 @@ describe("totals generator: units", () => {
   })
 })
 
-// --- Перерахунок і перевірка (Р-К4-6, Р-К4-12) -------------------------------
+// --- Перерахунок і перевірка (`docs/architecture/registers.md`, спека «Регістри» §5.1) -------------------------------
 
 describe("totals generator: recalculate and verify", () => {
   it.each([
@@ -648,7 +648,7 @@ describe("key code body: only immutable, session-independent builtins", () => {
   })
 })
 
-// --- Спільна проєкція рухів (Р-К5a-6, Р-К5a-7) ------------------------------
+// --- Спільна проєкція рухів (спека «Регістри» §5.2) ------------------------------
 
 describe("shared movement projection: fully qualified over bare columns", () => {
   it.each([
@@ -682,7 +682,7 @@ describe("shared movement projection: fully qualified over bare columns", () => 
     )
     expect(parsed.ok).toBe(true)
     expect(unqualified(parsed.ok && parsed.statements)).toEqual([])
-    // Ключ — голі колонки рухів: звуження за кодом ключа (Р-К5a-4).
+    // Ключ — голі колонки рухів: звуження за кодом ключа (спека «Регістри» §5.2).
     expect(projection.key.map((k) => k.value)).toEqual(
       projection.key.map((k) => `${alias}.${k.column}`)
     )
@@ -797,7 +797,7 @@ describe("stage 2: an accumulation register has resources", () => {
   })
 })
 
-// Р-К5b-6: похідне ім'я міри `balanceAndTurnovers` не затінює інше поле.
+// Спека «Регістри» §5.3: похідне ім'я міри `balanceAndTurnovers` не затінює інше поле.
 describe("stage 2: a measure name does not clash with another field", () => {
   const FILE = "accumulation-registers/Stock/Stock.meta.json"
   const clash = async (change: (stock: Record<string, unknown>) => void) => {

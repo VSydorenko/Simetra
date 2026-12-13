@@ -432,7 +432,7 @@ describe("checkCompatibility: a read part", () => {
   })
 })
 
-describe("checkCompatibility: a register read part (Р-К5b-7)", () => {
+describe("checkCompatibility: a register read part (Регістри §5.3)", () => {
   const registers = catalogIndex(
     registerCatalog.objects,
     registerCatalog.registers
