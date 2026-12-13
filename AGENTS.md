@@ -9,8 +9,8 @@ first consumer extends the concept but never narrows it.
 
 This file holds only the stable rules every agent harness needs: boundaries,
 invariants, discipline. Current state comes from the code; decisions from
-ADRs; the state of an area from `docs/architecture/`; a change in progress from
-its spec; how-to from skills. Claude Code specifics live in `CLAUDE.md`.
+ADRs; the state of a mechanism from `docs/architecture/`; a change in progress
+from its spec; how-to from skills. Claude Code specifics live in `CLAUDE.md`.
 
 ## Language policy
 
@@ -25,14 +25,15 @@ its spec; how-to from skills. Claude Code specifics live in `CLAUDE.md`.
 ## Sources of truth
 
 1. **Long-lived docs** — decisions and their reasons in ADRs (`docs/adr/`),
-   the state of an area that outlived its block in `docs/architecture/`,
+   the state of a whole mechanism that outlived its block in
+   `docs/architecture/` (one document per mechanism, not per tier or area),
    terms in `docs/GLOSSARY.md`. A closed block moves a rule that lives only in
    its plan or spec here (skill `agent-kit:close-block`).
 2. **Specs** — `docs/superpowers/specs/`: the platform spec
    `2026-09-24-simetra-platform-design.md` and its sub-specs, the **how** of a
    change while it is built. A sub-spec refines the platform spec, never
-   contradicts it silently. Until an area has its architecture document, its
-   spec also holds the area's state. New specs follow the agent-kit `spec`
+   contradicts it silently. Until a mechanism has its architecture document,
+   its spec also holds the mechanism's state. New specs follow the agent-kit `spec`
    skill.
 3. **Code** — the real state. Code and a doc disagree → a defect: fix the code
    or amend the doc. Silent drift is not acceptable.
