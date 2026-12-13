@@ -9,6 +9,7 @@ import {
 import { describe, expect, it } from "vitest"
 import { checkCompatibility } from "../compatibility"
 import { ID, link, orgMember, organization, region, sample } from "./fixtures"
+import { REGISTER_ID, registerCatalog } from "./register-fixtures"
 
 const catalog = runtimeCatalogSchema.parse({
   format: 1,
@@ -428,5 +429,97 @@ describe("checkCompatibility: a read part", () => {
     ],
   ])("%s — stale-client", (_, body, object) => {
     expect(checkCompatibility(index, body)).toStrictEqual(staleOf(object))
+  })
+})
+
+describe("checkCompatibility: a register read part (Р-К5b-7)", () => {
+  const registers = catalogIndex(
+    registerCatalog.objects,
+    registerCatalog.registers
+  )
+  const registerRead = (query: object) =>
+    part({
+      type: "query",
+      query: {
+        register: REGISTER_ID,
+        source: "movements",
+        limit: 10,
+        ...query,
+      },
+    })
+  const check = (query: object) =>
+    checkCompatibility(registers, registerRead(query))
+
+  it("passes the columns of its source: a pair by its column, sort by a key column", () => {
+    expect(
+      check({
+        where: {
+          and: [
+            {
+              attribute: "recorder_id",
+              op: "eq",
+              value: { type: "doc", id: ID },
+            },
+            { attribute: "item_id", op: "isNull" },
+          ],
+        },
+        orderBy: [{ attribute: "line_number", direction: "desc" }],
+      })
+    ).toBeUndefined()
+    expect(
+      check({
+        source: { virtualTable: "balance" },
+        where: { attribute: "qty", op: "gt", value: "0" },
+      })
+    ).toBeUndefined()
+  })
+
+  it.each<[string, object]>([
+    [
+      "a filter column of another source",
+      {
+        source: { virtualTable: "balance" },
+        where: { attribute: "line_number", op: "eq", value: 1 },
+      },
+    ],
+    [
+      "a sort column outside the source",
+      { orderBy: [{ attribute: "nope", direction: "asc" }] },
+    ],
+    [
+      "the type column of a pair",
+      { where: { attribute: "recorder_type", op: "eq", value: "doc" } },
+    ],
+    [
+      "a virtual table the register does not have",
+      {
+        source: { virtualTable: "turnovers", from: null, to: null },
+        limit: 10,
+      },
+    ],
+  ])("%s is stale-client with the register UUID", (_, query) => {
+    const index = catalogIndex(registerCatalog.objects, [
+      {
+        ...registerCatalog.registers![0]!,
+        virtualTables: registerCatalog.registers![0]!.virtualTables.filter(
+          (t) => t.kind !== "turnovers"
+        ),
+      },
+    ])
+    expect(checkCompatibility(index, registerRead(query))).toEqual(
+      staleOf(REGISTER_ID)
+    )
+  })
+
+  it("an unknown register UUID is stale-client with that UUID", () => {
+    expect(
+      checkCompatibility(
+        registers,
+        part({
+          type: "query",
+          query: { register: UNKNOWN, source: "movements", limit: 10 },
+        })
+      )
+    ).toEqual(staleOf(UNKNOWN))
   })
 })

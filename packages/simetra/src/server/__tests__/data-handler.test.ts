@@ -38,6 +38,13 @@ import {
   PREPARE,
 } from "./fixtures"
 import { HARNESS_EPOCH, session, setup, type Override } from "./harness"
+import {
+  REGISTER_ID,
+  doc,
+  otherDoc,
+  registerCatalog,
+  stock,
+} from "./register-fixtures"
 
 // Справжня звірка; кейс «`unknown` після звірки» підміняє один виклик.
 vi.mock("../compatibility", async (importOriginal) => {
@@ -1505,6 +1512,123 @@ describe("expectedValues in wire form", () => {
       pathKind: "expectedValues",
       object: link.id,
     })
+    expect(db.calls).toStrictEqual([])
+  })
+})
+
+describe("createDataHandler: a register read (Р-К5b-1, -7)", () => {
+  const registerHarness = async (override?: Override) => {
+    const { db, runtime } = await setup(override, { catalog: registerCatalog })
+    const log = vi.fn()
+    const handle = createDataHandler(runtime, { log })
+    return { db, handle, log }
+  }
+  const registerPart = (query: object) => ({
+    type: "query",
+    query: { register: REGISTER_ID, limit: 10, ...query },
+  })
+  const BALANCE = '"public"."stock_balance"('
+
+  it("a version part carries the readHash of every register", async () => {
+    const { handle } = await registerHarness()
+    const response = await handle(
+      session,
+      readItems([VERSION_PART]),
+      IN_PROCESS
+    )
+    expect(versionValueSchema.parse(partValueOf(response))).toMatchObject({
+      registers: { [REGISTER_ID]: stock.readHash },
+    })
+  })
+
+  it("a wire query reaches the builder in logical form; rows come back by physical columns", async () => {
+    const { db, handle } = await registerHarness((text) =>
+      text.includes(BALANCE)
+        ? {
+            rows: [
+              {
+                row: JSON.stringify({
+                  org_id: OTHER,
+                  item_id: ID,
+                  qty: "9007199254740993.5",
+                }),
+              },
+            ],
+          }
+        : undefined
+    )
+    const response = await handle(
+      session,
+      readItems([
+        registerPart({
+          source: {
+            virtualTable: "balance",
+            recorder: { object: doc.id, id: ID },
+          },
+          where: { attribute: "item_id", op: "eq", value: ID },
+          orderBy: [{ attribute: "qty", direction: "desc" }],
+        }),
+      ]),
+      IN_PROCESS
+    )
+    expect(partValueOf(response)).toStrictEqual({
+      rows: [{ org_id: OTHER, item_id: ID, qty: "9007199254740993.5" }],
+    })
+    const call = db.calls.find(
+      (c) => "text" in c && c.text.includes(BALANCE)
+    ) as { text: string; params: unknown[] } | undefined
+    expect(call?.params).toEqual([null, "doc", ID, null, ID, "10"])
+    expect(call?.text).toContain(
+      `WHERE t."item_id" = $5::uuid ORDER BY t."qty" DESC, t."org_id", t."item_id"`
+    )
+  })
+
+  it("a refusal of the builder names the register by its UUID on the wire", async () => {
+    const { db, handle, log } = await registerHarness()
+    const response = await handle(
+      session,
+      readItems([
+        registerPart({
+          source: {
+            virtualTable: "balance",
+            recorder: { object: otherDoc.id, id: ID },
+          },
+        }),
+      ]),
+      IN_PROCESS
+    )
+    expect(log).not.toHaveBeenCalled()
+    expect(itemsOf(response)).toStrictEqual([
+      {
+        ok: false,
+        error: {
+          code: "command.invalid",
+          object: REGISTER_ID,
+          path: "source.recorder.object",
+          pathKind: "structural",
+        },
+      },
+    ])
+    expect(db.calls.some((c) => "text" in c && c.text.includes("stock"))).toBe(
+      false
+    )
+  })
+
+  it("a register read of an unknown register UUID is stale-client before the runtime", async () => {
+    const { db, handle } = await registerHarness()
+    const response = await handle(
+      session,
+      readItems([
+        {
+          type: "query",
+          query: { register: UNKNOWN, source: "movements", limit: 10 },
+        },
+      ]),
+      IN_PROCESS
+    )
+    expect(itemsOf(response)).toStrictEqual([
+      { ok: false, error: { code: "command.stale-client", object: UNKNOWN } },
+    ])
     expect(db.calls).toStrictEqual([])
   })
 })

@@ -27,6 +27,7 @@ import {
   setupRoots,
 } from "./harness"
 import { ID, catalog, rootCatalog, sample } from "./fixtures"
+import { STOCK, registerCatalog } from "./register-fixtures"
 
 const OPTED_IN = { rightsWrite: true }
 const NO_RIGHTS = { rightsWrite: false }
@@ -197,6 +198,40 @@ describe("agent core read", () => {
       })
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(CommandFailure)
+  })
+
+  // Р-К5b-13: форма регістра йде тим самим входом серверного читання, що й
+  // форма об'єкта, — будівником T3 під правами користувача; bigint — текстом.
+  it("a register form reaches the T3 builder and returns its rows in JSON form", async () => {
+    const env = await setup(
+      (text) =>
+        text.includes('"public"."stock_balance"(')
+          ? {
+              rows: [
+                {
+                  row: JSON.stringify({
+                    org_id: ID,
+                    item_id: ID,
+                    qty: "9007199254740993",
+                  }),
+                },
+              ],
+            }
+          : undefined,
+      { catalog: registerCatalog }
+    )
+    const result = await createAgentCore({ runtime: env.runtime }).read(
+      session,
+      { register: STOCK, source: { virtualTable: "balance" }, limit: 5 }
+    )
+    expect(result).toEqual({
+      rows: [{ org: ID, item: ID, quantity: "9007199254740993" }],
+    })
+    expect(
+      env.db.calls.some(
+        (c) => "text" in c && c.text.includes('"public"."stock_balance"(')
+      )
+    ).toBe(true)
   })
 })
 

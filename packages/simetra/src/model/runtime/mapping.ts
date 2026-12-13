@@ -1095,7 +1095,7 @@ type WireReadQueryPart = Extract<WireReadPart, { type: "query" }>
  */
 export function readPartToWire(
   index: CatalogIndex,
-  part: ReadQueryPart
+  part: ReadQueryPart<ServerReadQuery>
 ): Mapped<WireReadQueryPart> {
   const query = readQueryToWire(index, part.query)
   if (!query.ok) return query
@@ -1106,7 +1106,7 @@ export function readPartToWire(
       query:
         part.known === undefined
           ? query.value
-          : ({ ...query.value, known: part.known } as WireReadQuery),
+          : ({ ...query.value, known: part.known } as WireServerReadQuery),
     },
   }
 }
@@ -1114,18 +1114,21 @@ export function readPartToWire(
 /**
  * Maps a wire read part to its logical form (server): `known` is taken off
  * the wire query and carried beside the logical one, which never has it;
- * the query maps as {@link readQueryFromWire} maps it. Never throws.
+ * the query maps as {@link readQueryFromWire} maps it, register forms
+ * included. `Q` — the forms the caller reads: the server passes
+ * `ServerReadQuery`; the default keeps the object forms of a T4 caller,
+ * which sends no register form before К6. Never throws.
  */
-export function readPartFromWire(
+export function readPartFromWire<Q extends ServerReadQuery = ReadQuery>(
   index: CatalogIndex,
   part: WireReadQueryPart
-): Mapped<ReadQueryPart> {
-  const { known, ...wire } = part.query as WireReadQuery & {
+): Mapped<ReadQueryPart<Q>> {
+  const { known, ...wire } = part.query as WireServerReadQuery & {
     known?: ReadQueryPart["known"]
   }
-  const query = readQueryFromWire(index, wire as WireReadQuery)
+  const query = readQueryFromWire(index, wire as WireServerReadQuery)
   if (!query.ok) return query
-  const value: ReadQueryPart = { type: "query", query: query.value }
+  const value: ReadQueryPart<Q> = { type: "query", query: query.value as Q }
   if (known !== undefined) value.known = known
   return { ok: true, value }
 }

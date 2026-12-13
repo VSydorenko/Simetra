@@ -14,7 +14,7 @@ import type {
   Operation,
   BalanceRow,
   PostingContext,
-  ReadQuery,
+  ServerReadQuery,
   ReadResultOf,
   RuntimeCatalog,
   RuntimeObject,
@@ -193,7 +193,7 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
         return frames.run({ ...frame, depth }, () => phase.runNested(operation))
       })) as HookContext["run"],
     // Форму результату задає форма запиту; `executeRead` будує її з плану.
-    read: <Q extends ReadQuery>(query: Q) =>
+    read: <Q extends ServerReadQuery>(query: Q) =>
       track(async () => {
         const prepared = prepareRead(tx.state.catalog, query)
         if ("error" in prepared) tx.abort(prepared.error)

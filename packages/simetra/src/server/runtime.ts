@@ -31,9 +31,9 @@ import {
   type ObjectModule,
   type Operation,
   type ProviderApiRoles,
-  type ReadPart,
+  type ServerReadPart,
   type ReadPartValue,
-  type ReadQuery,
+  type ServerReadQuery,
   type ReadResultOf,
   type ReadRightsPart,
   type RequestRolePurpose,
@@ -51,7 +51,7 @@ import {
   type ReconcileReport,
   type ReconcileSource,
 } from "./reconcile"
-import { logsDatabaseError, type ErrorPhase } from "./errors"
+import { logsDatabaseError, type ErrorPhase, type ReadTarget } from "./errors"
 import { invitationSecretHash } from "./invitation-secret"
 import { originRefused, type RequestOrigin } from "./origin"
 import { rejectNested } from "./hook-context"
@@ -241,7 +241,7 @@ export interface CommandRuntime {
    * Reads rows under the request role of the profile, or through the
    * fallback path (P4 spec §6.11); rejects with `CommandFailure`.
    */
-  read<Q extends ReadQuery>(
+  read<Q extends ServerReadQuery>(
     session: SessionClaims,
     query: Q
   ): Promise<ReadResultOf<Q>>
@@ -258,7 +258,7 @@ export interface CommandRuntime {
    */
   readParts(
     session: SessionClaims,
-    parts: readonly ReadPart[],
+    parts: readonly ServerReadPart[],
     options?: ReadPartsOptions
   ): Promise<ReadPartsResult>
   /**
@@ -909,7 +909,10 @@ export async function createCommandRuntime(
     },
     // Одиночне читання — пакет з однієї частини: та сама транзакційна
     // дисципліна; відмова частини — відмова читання.
-    read: async <Q extends ReadQuery>(session: SessionClaims, query: Q) => {
+    read: async <Q extends ServerReadQuery>(
+      session: SessionClaims,
+      query: Q
+    ) => {
       const { items } = await readParts(
         state,
         session,
@@ -1175,7 +1178,7 @@ function deepFreeze<T>(value: T): T {
 type RightsEntry = { index: number; rights: ReadRightsPart }
 /** Частина пакета після перевірки: запит із планом чи знімок прав. */
 type PlannedPart =
-  RightsEntry | { index: number; object: RuntimeObject; plan: ReadPlan }
+  RightsEntry | { index: number; object: ReadTarget; plan: ReadPlan }
 
 /** Відмова бази в читанні, уже змапована; будь-що інше в транзакції — аномалія. */
 class Refused {
@@ -1235,7 +1238,7 @@ function readRoleFor(state: RuntimeState, session: SessionClaims): string {
 async function readParts(
   state: RuntimeState,
   session: SessionClaims,
-  parts: readonly ReadPart[],
+  parts: readonly ServerReadPart[],
   options: ReadPartsOptions | undefined
 ): Promise<ReadPartsResult> {
   // До будь-якого I/O: друге з'єднання в хуку чекало б на замок своєї ж

@@ -1,0 +1,125 @@
+import {
+  runtimeCatalogSchema,
+  type RuntimeAttribute,
+  type RuntimeCatalog,
+  type RuntimeObject,
+  type RuntimeRegister,
+} from "simetra/model"
+import { catalog, commandObject } from "./fixtures"
+
+/**
+ * Каталог читання регістра (спека «Регістри» §5.3): залишковий регістр
+ * `Stock` зі скоупом, рухами (ключ — реєстратор-пара й номер рядка), `balance`
+ * (момент, реєстратор, `inclusive`), `turnovers` (діапазон) і віртуальною
+ * таблицею без ключа `balanceAndTurnovers` (регістр без скоупу й вимірів — одна
+ * колонка). Документ `Doc` пише рухи в `Stock`; `Other` — документ каталогу, що
+ * в нього не пише.
+ */
+
+export const REGISTER_ID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+export const STOCK = { kind: "AccumulationRegister" as const, name: "Stock" }
+export const DOC = { kind: "Document" as const, name: "Doc" }
+export const OTHER_DOC = { kind: "Document" as const, name: "Other" }
+
+const column = (
+  name: string,
+  physical: string,
+  type: RuntimeAttribute["type"],
+  pgType: string,
+  extra: Partial<RuntimeAttribute> = {}
+): RuntimeAttribute => ({
+  name,
+  column: physical,
+  type,
+  pgType,
+  castType: pgType.replace(/\(.*\)/, ""),
+  required: false,
+  insert: false,
+  update: false,
+  ...extra,
+})
+
+export const ORG = column("org", "org_id", "UUID", "uuid")
+export const ITEM = column("item", "item_id", "UUID", "uuid")
+export const QTY = column("quantity", "qty", "Numeric", "numeric(18,4)")
+export const RECORDER = column("recorder", "recorder_id", "Ref", "uuid", {
+  pair: {
+    typeColumn: "recorder_type",
+    targets: [{ object: DOC, label: "doc" }],
+  },
+})
+export const LINE = column("lineNumber", "line_number", "Integer", "integer")
+// Сума залишку — тип міри (`numeric` без точності): текстом у рядку.
+const SUM = column("quantity", "qty", "Numeric", "numeric")
+
+export const stock: RuntimeRegister = {
+  id: REGISTER_ID,
+  kind: "AccumulationRegister",
+  name: "Stock",
+  kindLabel: "stock",
+  registerType: "Balance",
+  fields: [
+    { ...ITEM, role: "dimension" },
+    { ...QTY, role: "resource" },
+  ],
+  movements: {
+    table: { schema: "public", name: "stock" },
+    columns: [ORG, RECORDER, LINE, ITEM, QTY],
+    key: ["recorder_type", "recorder_id", "line_number"],
+  },
+  virtualTables: [
+    {
+      kind: "balance",
+      function: { schema: "public", name: "stock_balance" },
+      parameters: ["at", "recorder", "inclusive"],
+      columns: [ORG, ITEM, SUM],
+      key: ["org_id", "item_id"],
+    },
+    {
+      kind: "turnovers",
+      function: { schema: "public", name: "stock_turnovers" },
+      parameters: ["from", "to"],
+      columns: [ORG, ITEM, SUM],
+      key: ["org_id", "item_id"],
+    },
+    {
+      kind: "balanceAndTurnovers",
+      function: { schema: "public", name: "stock_balance_and_turnovers" },
+      parameters: ["from", "to"],
+      columns: [SUM],
+      key: [],
+    },
+  ],
+  readHash: "0".repeat(64),
+}
+
+const postOf = (name: string, registers: readonly string[]) => ({
+  function: { schema: "public", name: `${name}_post` },
+  context: "post",
+  recorderForeignKeys: registers.map((registerId) => ({
+    registerId,
+    table: { schema: "public", name: "stock" },
+    name: "stock_recorder_fkey",
+  })),
+  registers: [],
+})
+
+const documentOf = (name: string, registers: readonly string[]) => {
+  const table = name.toLowerCase()
+  const base = commandObject({ name, table })
+  return {
+    ...base,
+    kind: "Document",
+    kindLabel: table,
+    operations: { ...base.operations, post: postOf(table, registers) },
+  } as RuntimeObject
+}
+
+export const doc = documentOf("Doc", [REGISTER_ID])
+export const otherDoc = documentOf("Other", [])
+
+export const registerCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
+  ...catalog,
+  objects: [...catalog.objects, doc, otherDoc],
+  registers: [stock],
+})

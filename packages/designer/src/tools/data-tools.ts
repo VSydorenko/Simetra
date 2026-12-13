@@ -13,7 +13,6 @@ import {
   type CommandError,
   type MetadataRef,
   type ReadCount,
-  type ReadQuery,
   type RuntimeCatalog,
   type SessionClaims,
   CommandFailure,
@@ -336,9 +335,7 @@ export const dataReadTool = defineTool({
       async (rt, session) =>
         (await createAgentCore({ runtime: rt }).read(
           session,
-          // Форми регістра до А4 відмовляє сервер (`command.invalid`), тож
-          // ядро агента лишається типізованим формами об'єкта.
-          input.query as ReadQuery
+          input.query
         )) as JsonReadResult
     )
   },

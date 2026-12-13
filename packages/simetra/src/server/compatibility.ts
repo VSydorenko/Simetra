@@ -70,8 +70,10 @@ const within = (record: object, allowed: ReadonlySet<string>): boolean =>
  * included), an unknown section id; for a query
  * part of `read` — a filter, sort or `include` column outside the regular
  * and lazy read lists (pair type columns excluded: a read never names them),
- * an unknown section id. Returns `command.stale-client` with the request's
- * object UUID, or `undefined` when compatible; one incompatible operation
+ * an unknown section id; for a register read part — an unknown register
+ * UUID or virtual table, a filter or sort column outside the columns of its
+ * source. Returns `command.stale-client` with the request's object (or
+ * register) UUID, or `undefined` when compatible; one incompatible operation
  * refuses the whole batch, a read part refuses only itself. Never throws on
  * hostile names.
  */
@@ -198,8 +200,7 @@ function checkRead(
   index: CatalogIndex,
   wire: WireServerReadQuery
 ): WireCommandError | undefined {
-  // Форми регістра звіряє А4; до нього — відмова, а не мовчазний пропуск.
-  if ("register" in wire) return stale(wire.register)
+  if ("register" in wire) return checkRegisterRead(index, wire)
   const query = wire as QueryShape
   const object = query.object!
   const contract = contractOf(index, object)
@@ -231,4 +232,35 @@ function checkRead(
     return stale(object)
   }
   return undefined
+}
+
+/**
+ * Звірка читання регістра (Р-К5b-7) — як об'єктна: невідомий UUID регістра,
+ * невідома віртуальна таблиця (як невідома ТЧ) чи колонка фільтра або
+ * сортування поза колонками джерела — `command.stale-client` з UUID регістра.
+ * Колонку мітки пари запит не називає: пару адресує її `column`.
+ */
+function checkRegisterRead(
+  index: CatalogIndex,
+  wire: Extract<WireServerReadQuery, { register: unknown }>
+): WireCommandError | undefined {
+  const register = index.registerById.get(wire.register)
+  if (register === undefined) return stale(wire.register)
+  const { source } = wire
+  const columns =
+    source === "movements"
+      ? register.movements.columns
+      : register.virtualTables.find((t) => t.kind === source.virtualTable)
+          ?.columns
+  if (columns === undefined) return stale(wire.register)
+  const addressable = new Set(columns.map((c) => c.column))
+  const named = [
+    ...(wire.where === undefined ? [] : filterColumns(wire.where, [])),
+    ...("orderBy" in wire ? (wire.orderBy ?? []) : []).map(
+      (item) => item.attribute
+    ),
+  ]
+  return named.every((column) => addressable.has(column))
+    ? undefined
+    : stale(wire.register)
 }

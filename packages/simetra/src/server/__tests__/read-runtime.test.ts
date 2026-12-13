@@ -43,6 +43,7 @@ import {
   statementTimeout,
   type Override,
 } from "./harness"
+import { STOCK as REGISTER_STOCK, registerCatalog } from "./register-fixtures"
 
 // Профіль без ролі запиту: таблиця T0 підмінна, щоб правило §6.11
 // перевірялося без гілки за іменем провайдера.
@@ -1717,5 +1718,55 @@ describe("CommandRuntime: частина rights", () => {
       error: { code: "command.unavailable", reason: "batch-budget" },
     })
     expect(db.calls).not.toContainEqual(cardOf(OTHER))
+  })
+})
+
+describe("CommandRuntime: a register read (Р-К5b-1)", () => {
+  const MOVEMENTS = '"public"."stock" t'
+  const movements = {
+    register: REGISTER_STOCK,
+    source: "movements" as const,
+    limit: 5,
+  }
+
+  it("runs the register statement under the request role, after the setup", async () => {
+    const { db, runtime } = await setup(
+      (text) => (text.includes(MOVEMENTS) ? { rows: [] } : undefined),
+      { catalog: registerCatalog }
+    )
+    expect(await runtime.read(session, movements)).toEqual({ rows: [] })
+    const [statement] = db.calls.filter(
+      (c) => "text" in c && c.text.includes(MOVEMENTS)
+    )
+    expect(db.calls).toEqual(read(statement as never, REQUEST_ROLE))
+  })
+
+  it("maps 57014 of a register read to command.timeout without logging", async () => {
+    const { runtime, log } = await setup(
+      (text) =>
+        text.includes(MOVEMENTS)
+          ? { error: { code: "57014", message: "canceling statement" } }
+          : undefined,
+      { catalog: registerCatalog }
+    )
+    expect(await failureOf(runtime.read(session, movements))).toEqual({
+      code: "command.timeout",
+    })
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  it("maps 42501 of a register read to rls with the register named", async () => {
+    const { runtime } = await setup(
+      (text) =>
+        text.includes(MOVEMENTS)
+          ? { error: { code: "42501", message: "permission denied" } }
+          : undefined,
+      { catalog: registerCatalog }
+    )
+    expect(await failureOf(runtime.read(session, movements))).toEqual({
+      code: "command.forbidden",
+      reason: "rls",
+      object: REGISTER_STOCK,
+    })
   })
 })

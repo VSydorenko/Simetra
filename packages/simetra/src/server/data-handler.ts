@@ -23,7 +23,8 @@ import {
   type DataResponse,
   type Mapped,
   type Operation,
-  type ReadPart,
+  type ServerReadPart,
+  type ServerReadQuery,
   type ReadPartValue,
   type SessionClaims,
   type VersionValue,
@@ -105,7 +106,7 @@ function mappingRefusal(
   object: string,
   error: CommandError
 ): WireCommandError {
-  const entry = index.byId.get(object)
+  const entry = index.byId.get(object) ?? index.registerById.get(object)
   return errorToWire(
     index,
     entry === undefined
@@ -295,6 +296,15 @@ export function createDataHandler(
     objects: Object.freeze(
       Object.fromEntries(catalog.objects.map((o) => [o.id, o.kernelHash]))
     ),
+    // Хеш форми читання регістра (Р-К5b-7): ним клієнт звіряє регістр, як
+    // об'єкт — `kernelHash`.
+    ...(catalog.registers === undefined
+      ? {}
+      : {
+          registers: Object.freeze(
+            Object.fromEntries(catalog.registers.map((r) => [r.id, r.readHash]))
+          ),
+        }),
   })
   const sink = options.log ?? ((error: unknown) => console.error(error))
   const log = (error: unknown) => {
@@ -327,7 +337,7 @@ export function createDataHandler(
   function slotOf(
     items: readonly unknown[],
     at: number
-  ): { slot: ReadSlot; part?: ReadPart } {
+  ): { slot: ReadSlot; part?: ServerReadPart } {
     let parsed: ReturnType<typeof wireReadPartSchema.safeParse>
     try {
       parsed = wireReadPartSchema.safeParse(items[at])
@@ -363,17 +373,16 @@ export function createDataHandler(
     }
     const stale = checkCompatibility(index, wire)
     if (stale !== undefined) return refused(stale)
-    // Сюди форма регістра не доходить (звірка її відмовила); звуження — для типу.
-    if ("register" in wire.query) {
-      return refused({
-        code: "command.stale-client",
-        object: wire.query.register,
-      })
-    }
-    const part = mappedOrRefused(readPartFromWire(index, wire))
+    const part = mappedOrRefused(readPartFromWire<ServerReadQuery>(index, wire))
     if ("refused" in part) {
-      const { object } = wire.query as { object: string }
-      return refused(mappingRefusal(index, object, part.refused))
+      const { query } = wire
+      return refused(
+        mappingRefusal(
+          index,
+          "register" in query ? query.register : query.object,
+          part.refused
+        )
+      )
     }
     return { slot: { query: wire.query }, part: part.value }
   }
@@ -383,7 +392,7 @@ export function createDataHandler(
     request: ReadRequest
   ): Promise<DataResponse> {
     const slots: ReadSlot[] = []
-    const parts: ReadPart[] = []
+    const parts: ServerReadPart[] = []
     request.items.forEach((_, at) => {
       const { slot, part } = slotOf(request.items, at)
       slots.push(slot)

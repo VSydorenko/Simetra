@@ -544,10 +544,14 @@ export function knownFormAllowed(query: object): boolean {
   )
 }
 
-/** A read query as one part of a `read` request, with the rows it knows. */
-export interface ReadQueryPart {
+/**
+ * A read query as one part of a `read` request, with the rows it knows. `Q`
+ * — the forms of the side: T4 reads object forms (registers from К6), the
+ * server every form; a register form never knows rows.
+ */
+export interface ReadQueryPart<Q extends ServerReadQuery = ReadQuery> {
   type: "query"
-  query: ReadQuery
+  query: Q
   known?: KnownVersions
 }
 
@@ -559,6 +563,9 @@ export interface ReadRightsPart {
 
 /** One part of a `read` request (P4-B spec §4.5), told apart by `type`. */
 export type ReadPart = ReadQueryPart | ReadRightsPart
+
+/** One part of a `read` request the server reads: object and register forms. */
+export type ServerReadPart = ReadQueryPart<ServerReadQuery> | ReadRightsPart
 
 /**
  * A row the server left out because the client holds it (P4-B spec §4.1):

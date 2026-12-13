@@ -10,8 +10,19 @@ import {
   type RuntimeCatalog,
   type RuntimeConstraint,
   type RuntimeObject,
+  type RuntimeRegister,
 } from "simetra/model"
 import type { DatabaseError } from "./port"
+
+/**
+ * The target of a server read (Р-К5b-1): a catalog object or an accumulation
+ * register, whose source the query names.
+ */
+export type ReadTarget = RuntimeObject | RuntimeRegister
+
+/** Whether a read target is a register: only a register entry has `movements`. */
+export const isRegister = (target: ReadTarget): target is RuntimeRegister =>
+  "movements" in target
 
 /** The phase a database error came from; `undefined` — `COMMIT`. */
 export type ErrorPhase =
@@ -22,7 +33,7 @@ export type ErrorPhase =
       /** Довідник членства фази створення кореня: його рядок пише ядро кореня. */
       membership?: RuntimeObject
     }
-  | { kind: "read"; object: RuntimeObject }
+  | { kind: "read"; object: ReadTarget }
 
 /** Значення причин запису T0: усе, крім `errcode` і `message`. */
 const valuesOf = (entry: Record<string, string>): readonly string[] =>
@@ -30,8 +41,8 @@ const valuesOf = (entry: Record<string, string>): readonly string[] =>
     .filter(([key]) => key !== "errcode" && key !== "message")
     .map(([, value]) => value)
 
-/** The reference of a catalog object, as an error names it. */
-export const refOf = (object: RuntimeObject): MetadataRef => ({
+/** The reference of a catalog object or register, as an error names it. */
+export const refOf = (object: ReadTarget): MetadataRef => ({
   kind: object.kind,
   name: object.name,
 })
@@ -44,7 +55,7 @@ export const refOf = (object: RuntimeObject): MetadataRef => ({
  */
 export function withObject(
   error: CommandError,
-  object: RuntimeObject
+  object: ReadTarget
 ): CommandError {
   if (error.object !== undefined) return error
   if (error.path === undefined && error.attributes === undefined) return error
@@ -108,7 +119,11 @@ function tableOf(
   name: string | undefined
 ): Table | undefined {
   if (name === undefined) return undefined
-  const own = phase === undefined ? [] : tablesOf(phase.object)
+  // Регістр таблиць об'єкта не має: його фаза шукає лише в каталозі.
+  const own =
+    phase === undefined || isRegister(phase.object)
+      ? []
+      : tablesOf(phase.object)
   const found = own.find((t) => t.name === name)
   if (found !== undefined) return found
   const all = catalog.objects.flatMap(tablesOf).filter((t) => t.name === name)
@@ -311,9 +326,12 @@ export function mapDatabaseError(
         : INTERNAL
     }
     case E.invalid.errcode:
+      // Читання регістра `22023` не шле: функції віртуальних таблиць не
+      // кидають відмов входу, тож така відповідь — аномалія.
       return message === E.invalid.message &&
         detail !== undefined &&
-        phase !== undefined
+        phase !== undefined &&
+        !isRegister(phase.object)
         ? // Шлях `22023` — відносно фази, і `creatorMember.` мапиться через
           // членство її об'єкта: `object` — об'єкт операції, не таблиці.
           withObject(
