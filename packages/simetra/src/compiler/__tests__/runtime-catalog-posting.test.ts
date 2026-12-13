@@ -452,9 +452,16 @@ describe("пара серед колонок віртуальної таблиц
   it("вимір-пара — один реквізит у порядку колонок; ключ лишає обидві фізичні колонки", async () => {
     const { model: k4, diagnostics } = await compile(registersK4())
     expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
-    const ledger = buildRuntimeCatalog(k4!).registers!.find(
-      (r) => r.id === LEDGER_ID
-    )!
+    const built = buildRuntimeCatalog(k4!)
+    // Інваріант схеми «колонка — одного реквізиту» (спека «Регістри» §5.3)
+    // скомпільований каталог із виміром-парою проходить. Фікстура K4 не має
+    // документа-реєстратора, тож інші відмови схеми тут очікувані й не
+    // перевіряються.
+    const columnIssues = (
+      runtimeCatalogSchema.safeParse(built).error?.issues ?? []
+    ).filter((i) => i.path.at(-1) === "columns")
+    expect(columnIssues).toEqual([])
+    const ledger = built.registers!.find((r) => r.id === LEDGER_ID)!
     const balance = ledger.virtualTables.find((t) => t.kind === "balance")!
     expect(balance.columns.map((c) => c.name)).toEqual([
       "org",

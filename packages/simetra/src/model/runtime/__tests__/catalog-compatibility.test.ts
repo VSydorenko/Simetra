@@ -279,6 +279,46 @@ describe("judgeCatalogCompatibility", () => {
       })),
       incompatible("registers", REGISTER_ID),
     ],
+    // Нова колонка чи ВТ застосованого несумісна і без зміни `readHash`:
+    // `fields` у хеш не входять, тож кожне правило має власний випадок, а не
+    // лише спільний з хешем.
+    [
+      "an applied virtual table column the host does not have",
+      base,
+      withVirtualTable("balance", (t) => ({
+        ...t,
+        columns: [...t.columns, extra({ insert: false, update: false })],
+      })),
+      incompatible("registers", REGISTER_ID),
+    ],
+    [
+      "an applied virtual table the host does not have",
+      base,
+      withRegister((r) => ({
+        ...r,
+        virtualTables: [
+          ...r.virtualTables,
+          {
+            ...r.virtualTables[0]!,
+            kind: "balanceAndTurnovers",
+            function: { schema: "public", name: "stock_balance_and_turnovers" },
+          },
+        ],
+      })),
+      incompatible("registers", REGISTER_ID),
+    ],
+    [
+      "an applied register field the host does not have",
+      base,
+      withRegister((r) => ({
+        ...r,
+        fields: [
+          ...r.fields,
+          { ...extra({ insert: false, update: false }), role: "attribute" },
+        ],
+      })),
+      incompatible("registers", REGISTER_ID),
+    ],
     [
       "a host object missing in the applied catalog",
       base,

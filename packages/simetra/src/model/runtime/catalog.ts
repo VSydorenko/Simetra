@@ -378,12 +378,31 @@ export function registerIssues(
         message: "key names a column the table does not have",
       })
     }
+    // Фізична колонка (сама чи колонка мітки пари) належить одному реквізиту:
+    // `keyColumnAttribute` бере перший збіг, тож повтор дав би ключ нестачі з
+    // двома реквізитами на одну колонку, а мапінг — неоднозначний рядок.
+    const columnIssue = (
+      columns: readonly { column: string; pair?: { typeColumn: string } }[],
+      where: (string | number)[]
+    ) => {
+      const physical = columns.flatMap((c) =>
+        c.pair === undefined ? [c.column] : [c.column, c.pair.typeColumn]
+      )
+      if (new Set(physical).size === physical.length) return
+      ctx.addIssue({
+        code: "custom",
+        path: where,
+        message: "a column belongs to more than one attribute",
+      })
+    }
+    columnIssue(register.movements.columns, at("movements", "columns"))
     keyIssue(
       register.movements.key,
       register.movements.columns,
       at("movements", "key")
     )
     register.virtualTables.forEach((table, t) => {
+      columnIssue(table.columns, at("virtualTables", t, "columns"))
       keyIssue(table.key, table.columns, at("virtualTables", t, "key"))
       if (!table.parameters.includes("recorder")) return
       const targets = register.movements.columns.flatMap(
