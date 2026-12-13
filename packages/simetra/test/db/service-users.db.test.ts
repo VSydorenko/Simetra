@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto"
-import type pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { canonicalSnapshot, type CompiledModel } from "simetra/compiler"
 import {
