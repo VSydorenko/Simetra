@@ -554,6 +554,9 @@ describe("ctx.reject with shortage", () => {
     ["a key column as the resource", { resource: "item" }],
     ["an unknown resource", { resource: "weight" }],
     ["a key without one of its columns", { key: { org: ORG } }],
+    // Та сама кількість, але чуже ім'я: `encodeColumns` мовчки відкидає
+    // невідоме ім'я, і на дріт пішов би неповний ключ.
+    ["a key with a wrong column name", { key: { org: ORG, zzz: ITEM } }],
     [
       "a key with a column beyond the key",
       { key: { org: ORG, item: ITEM, quantity: "1" } },
