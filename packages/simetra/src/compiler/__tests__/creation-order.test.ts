@@ -1037,9 +1037,9 @@ describe("creation order", () => {
       stock: "enabled",
       stock_totals: "enabled",
       stock_turnovers_month: "enabled",
-      // Таблиці платформи — у кожному проєкті: outbox сигналів (спека профілю
-      // `postgres` §5.1) і нумерація (нумерація §5.2: реєстр з RLS без
-      // політик, лічильник без RLS).
+      // Таблиці платформи — у кожному проєкті: outbox сигналів
+      // (`docs/architecture/realtime.md` «Outbox і споживач») і нумерація
+      // (нумерація §5.2: реєстр з RLS без політик, лічильник без RLS).
       number_counters: "off",
       numbers: "enabled",
       signal_outbox: "enabled",

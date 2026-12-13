@@ -319,7 +319,8 @@ export function defineRightsSignalCases(options: {
       ).toEqual(sorted(user("outsider")))
     })
 
-    // Сигнал транзакційний (§8.2): відкат прибирає рядок outbox.
+    // Сигнал транзакційний (реалтайм «Ядро команди»): відкат прибирає рядок
+    // outbox.
     it("a rolled back change leaves no outbox row", async () => {
       const client = tx.client()
       const after = await lastId(client)

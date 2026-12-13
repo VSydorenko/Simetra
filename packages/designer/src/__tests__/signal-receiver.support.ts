@@ -1231,7 +1231,8 @@ export function describeSignalReceiver(
               CONVERGE_MS + RIGHTS_JITTER_MS,
               `the snapshot was never re-read: ${JSON.stringify(x.port)}`
             )
-            // Знімок перечитав саме сигнал користувача (§8.2: вихід зі скоупу)
+            // Знімок перечитав саме сигнал користувача (реалтайм «Сигнали
+            // прав»: вихід зі скоупу)
             expect(
               x.port.slice(port).filter((e) => e.type === "signal")
             ).toMatchObject([

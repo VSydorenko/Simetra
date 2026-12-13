@@ -279,7 +279,8 @@ const consumer = object({
     partition_select_limit: int(1),
     partition_poll_interval: duration,
     partition_notification_channel: exactly(SIGNAL_NOTIFY_CHANNEL),
-    // Один інстанс тримає транзакцію розділу; решта не чекають (§5.3)
+    // Один інстанс тримає транзакцію розділу; решта не чекають (реалтайм
+    // «Outbox і споживач»)
     use_try_lock: exactly(true),
   }),
 })

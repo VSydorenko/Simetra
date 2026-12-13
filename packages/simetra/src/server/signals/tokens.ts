@@ -18,8 +18,7 @@ export interface PrivateJwk {
 /**
  * One signing key of the host. A new key is added to the JWKS first and signs
  * no earlier than 65 minutes after `addedAt`; `retiredAt` is when it stopped
- * signing, and it stays in the JWKS for 20 minutes more (postgres profile spec
- * §6.3).
+ * signing, and it stays in the JWKS for 20 minutes more (реалтайм «Токени»).
  */
 export interface SigningKey {
   kid: string
