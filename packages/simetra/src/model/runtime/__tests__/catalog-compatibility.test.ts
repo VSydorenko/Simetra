@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   runtimeAttributeSchema,
   runtimeObjectSchema,
+  runtimeRegisterSchema,
   runtimeSectionSchema,
   type RuntimeAttribute,
   type RuntimeCatalog,
@@ -12,7 +13,9 @@ import {
 import {
   ATTRIBUTE_COMPATIBILITY_RULES,
   OBJECT_COMPATIBILITY_RULES,
+  REGISTER_COMPATIBILITY_RULES,
   SECTION_COMPATIBILITY_RULES,
+  VIRTUAL_TABLE_COMPATIBILITY_RULES,
   judgeCatalogCompatibility,
   type CatalogCompatibility,
   type NestedFieldRule,
@@ -235,6 +238,33 @@ describe("judgeCatalogCompatibility", () => {
       withVirtualTable("balance", (t) => ({
         ...t,
         columns: t.columns.filter((c) => c.column !== "hours"),
+      })),
+      incompatible("registers", REGISTER_ID),
+    ],
+    // Регістр судиться як об'єкт (спека П4 §6.3): ім'я — рівністю.
+    [
+      "a renamed register",
+      base,
+      withRegister((r) => ({ ...r, name: "Balance" })),
+      incompatible("registers", REGISTER_ID),
+    ],
+    [
+      "another function of a virtual table with equal columns",
+      base,
+      withVirtualTable("balance", (t) => ({
+        ...t,
+        function: { schema: "public", name: "stock_balance_v2" },
+      })),
+      incompatible("registers", REGISTER_ID),
+    ],
+    [
+      "a host virtual table column with another type",
+      base,
+      withVirtualTable("balance", (t) => ({
+        ...t,
+        columns: t.columns.map((c) =>
+          c.column === "hours" ? { ...c, pgType: "bigint" } : c
+        ),
       })),
       incompatible("registers", REGISTER_ID),
     ],
@@ -528,12 +558,19 @@ describe("judgeCatalogCompatibility", () => {
         columns: [...t.columns, { ...t.columns[1]!, column: "extra" }],
       })),
     ],
-    // Контракт регістра — хеш форми читання й колонки (спека П4 §6.3): ім'я
-    // регістра в нього не входить, як і перейменування у `readHash`.
+    // Колонки джерела регістра — тим самим зіставленням, що й реквізити
+    // об'єкта (за іменем); джерело лише читається, тож нова колонка
+    // застосованого допустима, навіть обов'язкова.
     [
-      "a renamed register",
+      "an applied virtual table with a new required column",
       base,
-      withRegister((r) => ({ ...r, name: "Balance" })),
+      withVirtualTable("balance", (t) => ({
+        ...t,
+        columns: [
+          ...t.columns,
+          { ...t.columns[1]!, name: "cost", column: "cost", required: true },
+        ],
+      })),
     ],
     [
       "a new object constraint",
@@ -630,9 +667,17 @@ describe("nested rules cover every schema key", () => {
     ["object", runtimeObjectSchema.shape, OBJECT_COMPATIBILITY_RULES],
     ["section", runtimeSectionSchema.shape, SECTION_COMPATIBILITY_RULES],
     ["attribute", runtimeAttributeSchema.shape, ATTRIBUTE_COMPATIBILITY_RULES],
+    ["register", runtimeRegisterSchema.shape, REGISTER_COMPATIBILITY_RULES],
+    [
+      "virtual table",
+      runtimeRegisterSchema.shape.virtualTables.element.shape,
+      VIRTUAL_TABLE_COMPATIBILITY_RULES,
+    ],
   ])("%s", (_, shape, rules) => {
     const keys = Object.keys(shape)
-    expect(keys).toContain("name")
+    expect(keys).toContain(
+      rules === VIRTUAL_TABLE_COMPATIBILITY_RULES ? "kind" : "name"
+    )
     expect(Object.keys(rules).sort()).toEqual(keys.sort())
   })
 })
@@ -780,6 +825,44 @@ const ATTRIBUTE_CHANGES: {
   search: { search: "renamed_search" },
 }
 
+type VirtualTable = RuntimeRegister["virtualTables"][number]
+const [register] = registers
+
+const REGISTER_CHANGES: {
+  [
+    K in EqualKeys<typeof REGISTER_COMPATIBILITY_RULES>
+  ]: Partial<RuntimeRegister>
+} = {
+  id: { id: OTHER_ID },
+  kind: { kind: "InformationRegister" },
+  name: { name: "Balance" },
+  kindLabel: { kindLabel: "balance" },
+  registerType: { registerType: "Turnover" },
+  scopeKind: { scopeKind: OTHER_ID },
+  fields: { fields: [] },
+  // Серверна таблиця рухів — частина запису: інше джерело `movements`.
+  movements: {
+    movements: {
+      ...register!.movements,
+      table: { schema: "public", name: "stock_v2" },
+    },
+  },
+  readHash: { readHash: "1".repeat(64) },
+}
+
+// Зміна віртуальної таблиці `balance`; `kind` — інша таблиця, тож `balance`
+// хоста в застосованому немає.
+const VIRTUAL_TABLE_CHANGES: {
+  [
+    K in EqualKeys<typeof VIRTUAL_TABLE_COMPATIBILITY_RULES>
+  ]: Partial<VirtualTable>
+} = {
+  kind: { kind: "balanceAndTurnovers" },
+  function: { function: { schema: "public", name: "stock_balance_v2" } },
+  parameters: { parameters: [] },
+  key: { key: [] },
+}
+
 // Кожне правило «рівність» закріплене випадком: правило «не судиться» на будь-
 // якому ключі робить його випадок зеленим, тобто тест червоним.
 describe("every equal rule judges its field", () => {
@@ -795,6 +878,8 @@ describe("every equal rule judges its field", () => {
     ["object", OBJECT_COMPATIBILITY_RULES, OBJECT_CHANGES],
     ["section", SECTION_COMPATIBILITY_RULES, SECTION_CHANGES],
     ["attribute", ATTRIBUTE_COMPATIBILITY_RULES, ATTRIBUTE_CHANGES],
+    ["register", REGISTER_COMPATIBILITY_RULES, REGISTER_CHANGES],
+    ["virtual table", VIRTUAL_TABLE_COMPATIBILITY_RULES, VIRTUAL_TABLE_CHANGES],
   ])("every equal %s key has a change", (_, rules, changes) => {
     expect(Object.keys(changes)).toEqual(
       expect.arrayContaining(equalKeys(rules))
@@ -849,6 +934,46 @@ describe("every equal rule judges its field", () => {
         withSection((s) => ({ ...s, ...SECTION_CHANGES[key] }))
       )
     ).toEqual(incompatible("objects", OBJECT_ID))
+  })
+
+  it.each(keysOf(REGISTER_CHANGES))("register %s", (key) => {
+    expect(
+      judgeCatalogCompatibility(
+        base,
+        withRegister((r) => ({ ...r, ...REGISTER_CHANGES[key] }))
+      )
+    ).toEqual(incompatible("registers", REGISTER_ID))
+  })
+
+  it.each(keysOf(VIRTUAL_TABLE_CHANGES))("virtual table %s", (key) => {
+    expect(
+      judgeCatalogCompatibility(
+        base,
+        withVirtualTable("balance", (t) => ({
+          ...t,
+          ...VIRTUAL_TABLE_CHANGES[key],
+        }))
+      )
+    ).toEqual(incompatible("registers", REGISTER_ID))
+  })
+
+  it.each(keysOf(ATTRIBUTE_CHANGES))("virtual table column %s", (key) => {
+    expect(
+      judgeCatalogCompatibility(
+        base,
+        withVirtualTable("balance", (t) => ({
+          ...t,
+          // Колонка `hours` фікстури обов'язкова: зміна `required` — зняти.
+          columns: t.columns.map((c) =>
+            c.column !== "hours"
+              ? c
+              : key === "required"
+                ? { ...c, required: !c.required }
+                : { ...c, ...ATTRIBUTE_CHANGES[key] }
+          ),
+        }))
+      )
+    ).toEqual(incompatible("registers", REGISTER_ID))
   })
 
   it.each(keysOf(ATTRIBUTE_CHANGES))("header attribute %s", (key) => {

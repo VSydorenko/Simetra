@@ -101,9 +101,10 @@ const objects = (
 }
 
 /**
- * Контракт регістра (спека П4 §6.3, П4-B §10): запис хоста відомий, хеш форми
- * читання рівний, а колонки кожної віртуальної таблиці хоста — підмножина
- * колонок тієї самої таблиці застосованого; нові регістри допустимі.
+ * Контракт регістра (спека П4 §6.3): регістр судиться як об'єкт — кожен запис
+ * хоста є в застосованому за `id`, і його поля рівні за
+ * `REGISTER_COMPATIBILITY_RULES`, крім колонок віртуальних таблиць (⊆); нові
+ * регістри допустимі.
  */
 const registers = (
   host: readonly RuntimeRegister[] | undefined,
@@ -111,25 +112,14 @@ const registers = (
 ): Mismatch | undefined => {
   for (const register of host ?? []) {
     const match = applied?.find((a) => a.id === register.id)
-    if (match === undefined || !registerFits(register, match)) {
+    if (
+      match === undefined ||
+      !recordFits(register, match, REGISTER_COMPATIBILITY_RULES)
+    ) {
       return { id: register.id }
     }
   }
   return undefined
-}
-
-function registerFits(host: RuntimeRegister, applied: RuntimeRegister) {
-  if (host.readHash !== applied.readHash) return false
-  return host.virtualTables.every((table) => {
-    const match = applied.virtualTables.find((a) => a.kind === table.kind)
-    return (
-      match !== undefined &&
-      within(
-        table.columns.map((c) => c.column),
-        match.columns.map((c) => c.column)
-      )
-    )
-  })
 }
 
 /** A rule for every top-level catalog field, typed by that field. */
@@ -174,11 +164,14 @@ function judgeField<K extends keyof RuntimeCatalog>(
 }
 
 /**
- * The rule of a nested field of an object, section or attribute record:
- * `equal` is the default; `notJudged` — labels T3 never puts into SQL;
- * `contract` — the object contract (`kernelHash` and the `objectColumns`
- * lists); `columnLists` — judged only through those lists; `attributes`,
- * `tabularSections`, `constraints` — matched by identity.
+ * The rule of a nested field of an object, section, attribute, register or
+ * virtual table record: `equal` is the default; `notJudged` — labels T3
+ * never puts into SQL; `contract` — the object contract (`kernelHash` and
+ * the `objectColumns` lists); `columnLists` — judged only through those
+ * lists; `attributes`, `tabularSections`, `constraints`, `virtualTables` —
+ * matched by identity; `readColumns` — the columns of a read-only source,
+ * matched by identity as `attributes`, where a new column of the applied
+ * catalog is always allowed.
  */
 export type NestedFieldRule =
   | "equal"
@@ -188,6 +181,8 @@ export type NestedFieldRule =
   | "attributes"
   | "tabularSections"
   | "constraints"
+  | "virtualTables"
+  | "readColumns"
 
 /** The rules of the fields of a runtime catalog object. */
 export const OBJECT_COMPATIBILITY_RULES = {
@@ -267,6 +262,38 @@ export const ATTRIBUTE_COMPATIBILITY_RULES = {
   search: "equal",
 } as const satisfies Record<keyof RuntimeAttribute, NestedFieldRule>
 
+type VirtualTable = RuntimeRegister["virtualTables"][number]
+
+/**
+ * The rules of the fields of a runtime register (P4 spec §6.3): equality,
+ * `movements` with its server-only `table` included; virtual tables matched
+ * by kind.
+ */
+export const REGISTER_COMPATIBILITY_RULES = {
+  id: "equal",
+  kind: "equal",
+  name: "equal",
+  kindLabel: "equal",
+  registerType: "equal",
+  scopeKind: "equal",
+  fields: "equal",
+  movements: "equal",
+  virtualTables: "virtualTables",
+  readHash: "equal",
+} as const satisfies Record<keyof RuntimeRegister, NestedFieldRule>
+
+/**
+ * The rules of the fields of a virtual table of a register: equality, the
+ * columns ⊆ by the matcher of object attributes.
+ */
+export const VIRTUAL_TABLE_COMPATIBILITY_RULES = {
+  kind: "equal",
+  function: "equal",
+  parameters: "equal",
+  columns: "readColumns",
+  key: "equal",
+} as const satisfies Record<keyof VirtualTable, NestedFieldRule>
+
 // Перелік хоста — підмножина переліку застосованого.
 const within = (host: readonly string[], applied: readonly string[]) =>
   host.every((column) => applied.includes(column))
@@ -297,9 +324,14 @@ function contractFits(host: RuntimeObject, applied: RuntimeObject): boolean {
 const optionalForOldHost = (attribute: RuntimeAttribute): boolean =>
   !attribute.required && attribute.requiredOnPost !== true
 
+/**
+ * Реквізити (чи колонки джерела) хоста — у застосованому за іменем з рівним
+ * записом; новий у застосованому допустимий, коли `newFits`.
+ */
 function attributesFit(
   host: readonly RuntimeAttribute[],
-  applied: readonly RuntimeAttribute[]
+  applied: readonly RuntimeAttribute[],
+  newFits: (attribute: RuntimeAttribute) => boolean = optionalForOldHost
 ): boolean {
   for (const attribute of host) {
     const match = applied.find((a) => a.name === attribute.name)
@@ -312,9 +344,25 @@ function attributesFit(
   }
   return applied.every(
     (attribute) =>
-      host.some((h) => h.name === attribute.name) ||
-      optionalForOldHost(attribute)
+      host.some((h) => h.name === attribute.name) || newFits(attribute)
   )
+}
+
+// Джерело регістра лише читається: нова колонка застосованого старому хосту
+// нічого не зобов'язує писати.
+const readOnly = (): boolean => true
+
+function virtualTablesFit(
+  host: readonly VirtualTable[],
+  applied: readonly VirtualTable[]
+): boolean {
+  return host.every((table) => {
+    const match = applied.find((a) => a.kind === table.kind)
+    return (
+      match !== undefined &&
+      recordFits(table, match, VIRTUAL_TABLE_COMPATIBILITY_RULES)
+    )
+  })
 }
 
 function sectionsFit(
@@ -386,6 +434,24 @@ function recordFits<T extends object>(
           !constraintsFit(
             h[key] as RuntimeConstraint[],
             a[key] as RuntimeConstraint[]
+          )
+        ) {
+          return false
+        }
+        break
+      case "virtualTables":
+        if (
+          !virtualTablesFit(h[key] as VirtualTable[], a[key] as VirtualTable[])
+        ) {
+          return false
+        }
+        break
+      case "readColumns":
+        if (
+          !attributesFit(
+            h[key] as RuntimeAttribute[],
+            a[key] as RuntimeAttribute[],
+            readOnly
           )
         ) {
           return false
