@@ -93,6 +93,7 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
   // Р-F4-4: прапорець компілятор виводить тією самою умовою, що й читач
   // закріплення; правила над об'єктами каталогу тут немає.
   const requiresPin = options.runtimeCatalog.scopeKinds === true
+  const toolNames = new Set(options.catalog.tools.map((t) => t.name))
   const hashKey = crypto.subtle.importKey(
     "raw",
     options.inputHashKey as Uint8Array<ArrayBuffer>,
@@ -186,7 +187,24 @@ export function createMcpEntry(options: McpEntryOptions): McpEntry {
         resource: resourceUrl,
         extra: { [IDENTITY]: identity },
       }
-      return handler.fetch(request, { authInfo })
+      const unknown = await unknownToolCall(request, toolNames)
+      const started = Date.now()
+      const response = await handler.fetch(request, { authInfo })
+      if (unknown !== undefined) {
+        // Відповідь іде клієнтові одразу; код помилки подія бере з копії.
+        const copy = response.clone()
+        void (async () =>
+          emit(options.onAgentCall, {
+            time: new Date(started).toISOString(),
+            durationMs: Date.now() - started,
+            tool: unknown.name,
+            inputHash: await inputHash(hashKey, unknown.input),
+            status: "error",
+            ...(await errorCodeOf(copy)),
+            ...identityFields(identity),
+          }))().catch(() => {})
+      }
+      return response
     },
   }
 }
@@ -218,11 +236,7 @@ function buildServer(
           tool: tool.name,
           inputHash: await inputHash(hashKey, input),
           ...outcome(result),
-          sub: identity.claims.sub,
-          actor: identity.token.clientId,
-          ...(identity.token.pin === undefined
-            ? {}
-            : { pin: identity.token.pin }),
+          ...identityFields(identity),
         })
         // Тип `AgentMcpResult` уже має форму `CallToolResult`; копія потрібна
         // лише для індексної сигнатури типу SDK.
@@ -231,6 +245,67 @@ function buildServer(
     )
   }
   return server
+}
+
+function identityFields(
+  identity: AgentIdentity
+): Pick<AgentCallEvent, "sub" | "actor" | "pin"> {
+  return {
+    sub: identity.claims.sub,
+    actor: identity.token.clientId,
+    ...(identity.token.pin === undefined ? {} : { pin: identity.token.pin }),
+  }
+}
+
+// Ім'я поза каталогом SDK відхиляє до колбека `registerTool`, тож подію (§5.4)
+// дає вхід. Умова — доповнення до імен, зареєстрованих у `buildServer`: на
+// кожен виклик рівно одна подія, хоч би яку відмову дав SDK.
+async function unknownToolCall(
+  request: Request,
+  toolNames: ReadonlySet<string>
+): Promise<{ name: string; input: unknown } | undefined> {
+  if (request.method !== "POST") return undefined
+  let message: unknown
+  try {
+    message = await request.clone().json()
+  } catch {
+    return undefined
+  }
+  const { method, params } =
+    (message as { method?: unknown; params?: unknown } | null) ?? {}
+  if (method !== "tools/call" || typeof params !== "object" || params === null)
+    return undefined
+  const { name, arguments: input } = params as {
+    name?: unknown
+    arguments?: unknown
+  }
+  if (typeof name !== "string" || toolNames.has(name)) return undefined
+  // Вхід хешується так само, як у колбеку інструмента: SDK дає `{}` без входу.
+  return { name, input: input ?? {} }
+}
+
+// Код JSON-RPC помилки з відповіді SDK; легасі-нога відповідає SSE, модерна —
+// JSON.
+async function errorCodeOf(
+  response: Response
+): Promise<Pick<AgentCallEvent, "errorCode">> {
+  try {
+    const text = await response.text()
+    const json = (response.headers.get("content-type") ?? "").includes(
+      "event-stream"
+    )
+      ? text
+          .split("\n")
+          .filter((l) => l.startsWith("data: "))
+          .map((l) => l.slice(6))
+          .at(-1)
+      : text
+    const code = (JSON.parse(json ?? "null") as { error?: { code?: unknown } })
+      ?.error?.code
+    return typeof code === "number" ? { errorCode: String(code) } : {}
+  } catch {
+    return {}
+  }
 }
 
 // JSON Schema входу — з zod-схеми каталогу, а перевірку робить сам каталог:

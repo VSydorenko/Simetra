@@ -499,6 +499,51 @@ describe("the call event", () => {
     expect(JSON.stringify(event)).not.toContain(SENTINEL)
   })
 
+  // SDK відхиляє ім'я поза каталогом до колбека інструмента; подія — однаково
+  // одна (§5.4). `constructor` — ім'я з прототипу реєстру SDK.
+  for (const era of ERAS)
+    it.each(["no-such-tool", "constructor"])(
+      `${era}: an unknown tool %s gives one error event with the SDK's code`,
+      async (name) => {
+        const h = harness({ runtimeCatalog: scoped, token: good({ pin: PIN }) })
+        const response = await h.entry.fetch(
+          call(era, name, { value: SENTINEL })
+        )
+        const { error } = await body(response)
+        const code = (error as { code: number }).code
+        await vi.waitFor(() => expect(h.events).toHaveLength(1))
+        const [event] = h.events
+        expect(Object.keys(event!).sort()).toEqual([
+          "actor",
+          "durationMs",
+          "errorCode",
+          "inputHash",
+          "pin",
+          "status",
+          "sub",
+          "time",
+          "tool",
+        ])
+        expect(event).toMatchObject({
+          tool: name,
+          status: "error",
+          errorCode: String(code),
+          sub: "user-1",
+          actor: "https://client.example/cimd.json",
+          pin: PIN,
+          inputHash: createHmac("sha256", KEY)
+            .update(`{"value":"${SENTINEL}"}`)
+            .digest("hex"),
+        })
+        expect(new Date(event!.time).toISOString()).toBe(event!.time)
+        expect(event!.durationMs).toBeGreaterThanOrEqual(0)
+        expect(h.calls).toEqual([])
+        // Подія лишається одна й після того, як відповідь дочитано
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(h.events).toHaveLength(1)
+      }
+    )
+
   it("rows counts a page and status ok", async () => {
     const h = harness()
     await h.entry.fetch(
