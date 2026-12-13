@@ -549,6 +549,34 @@ describe("errors (Р-F3-9)", () => {
     expect(r.outcome).toBe("fix_input")
   })
 
+  // Р-К5b-13: `shortage` відмови `ctx.reject` іде агенту в логічній формі, а
+  // значення ключа `BigInt` — текстом, як у рядках успіху (`toJson`): інакше
+  // `renderResult` кидав би на `JSON.stringify`.
+  it("shortage з ключем bigint рендериться текстом цілого", async () => {
+    const shortage = {
+      register: { kind: "AccumulationRegister" as const, name: "Stock" },
+      resource: "quantity",
+      key: { batch: 9007199254740993n },
+    }
+    const f = fake({
+      run: () =>
+        new CommandFailure({
+          code: "command.rejected",
+          reason: "not-enough-stock",
+          shortage,
+        }),
+    })
+    const r = failed(
+      await f.tools.call(claims, "write", { operations: [update(CLIENT)] })
+    )
+    const text = agentResultToMcp(r).content[0].text
+    expect(JSON.parse(text).error).toEqual({
+      code: "command.rejected",
+      reason: "not-enough-stock",
+      shortage: { ...shortage, key: { batch: "9007199254740993" } },
+    })
+  })
+
   it("помилка читання теж CommandFailure у результаті", async () => {
     const f = fake()
     f.reads.length = 0

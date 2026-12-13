@@ -3,6 +3,7 @@ import {
   type CommandError,
   type CommandFailure,
 } from "simetra/model"
+import { toJson } from "./json"
 
 /** The catalog's own error codes, next to the `CommandError` codes of T0. */
 export const CATALOG_ERROR_CODES = [
@@ -158,5 +159,7 @@ export function failureError(failure: CommandFailure): AgentToolError {
   ]
     .filter((part) => part !== undefined)
     .join(" ")
-  return agentError(e.code, message, { error: e })
+  // `shortage` несе значення ключа за типом колонки, зокрема `bigint`: та сама
+  // конверсія, що в рядках успіху, інакше `renderResult` кинув би.
+  return agentError(e.code, message, { error: toJson(e) as CommandError })
 }
