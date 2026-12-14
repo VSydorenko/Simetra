@@ -77,7 +77,7 @@ const tableOf = (
 const columnOf = (table: PhysicalTable, name: string) =>
   table.columns.find((c) => c.name === name)
 
-describe("numbering rules (§5.1)", () => {
+describe("numbering rules (нумерація «Нумератор і призначення»)", () => {
   it.each<[string, Record<string, unknown>, [string, string, string]]>([
     [
       "numerator naming an object of another kind",

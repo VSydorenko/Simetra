@@ -180,7 +180,7 @@ describe("<doc>_post", () => {
       at(s, "perform", "SELECT public.task_report_post_movements(p_id)"),
       at(s, "execsql", SET_POSTED),
     ])
-    // Замок — `FOR UPDATE` (§5.6): `NO KEY UPDATE` не конфліктує з паралельним
+    // Замок — `FOR UPDATE` (проведення «Порядок замків»): `NO KEY UPDATE` не конфліктує з паралельним
     // збереженням ТЧ, а `post` має чекати його.
     expect(lockStrengths(s[locked]!.expressions[0]!.tree)).toEqual([
       "LCS_FORUPDATE",

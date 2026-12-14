@@ -550,7 +550,7 @@ describe("функції рухів: invalidate регістра", () => {
   )
 })
 
-describe("документ-корінь свого виду скоупу — реєстратор (документ §5.5)", () => {
+describe("документ-корінь свого виду скоупу — реєстратор (проведення «Події й читання для контролю»)", () => {
   let root: CompiledModel
   beforeAll(async () => {
     const { model: compiled, diagnostics } = await compileRights(

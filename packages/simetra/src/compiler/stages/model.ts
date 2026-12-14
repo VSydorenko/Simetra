@@ -803,7 +803,7 @@ class SnapshotBuilder {
     }
     this.addMembershipKey(main, object, scope)
     // Ціль складеного FK інваріанта реєстратора: рухи посилаються на пару
-    // `(id, posted)` шапки, тож вона мусить бути унікальною (спека §5.7).
+    // `(id, posted)` шапки, тож вона мусить бути унікальною (`docs/architecture/posting.md` «Інваріант реєстратора»).
     if (postsMovements(object.kind, data)) {
       // Те саме джерело, що й ціль FK реєстратора (`addRecorderInvariant`).
       const posted = postedColumnOf(object)

@@ -924,7 +924,7 @@ function rulesOf(schema: z.ZodType, input: unknown): string[] | "ok" {
   )
 }
 
-describe("numbering fields (§5.1)", () => {
+describe("numbering fields (нумерація «Нумератор і призначення»)", () => {
   const numerator = (more: Record<string, unknown> = {}) => ({
     kind: "Numerator",
     name: "Orders",

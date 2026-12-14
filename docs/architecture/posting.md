@@ -91,7 +91,7 @@ post]`; позначка проведеного — `[unpost, markDeletion]`.
 ставить ядро до події: відмова події відкочує рухи, а вкладений `update`
 свого документа з `ctx.run` — `reopen-without-post`.
 
-`ctx.balances(register, { at? })` (`packages/simetra/src/server/balance-check.ts`):
+`ctx.balances(register, { at? })` (`packages/simetra/src/server/hook-context.ts`):
 регістр з посилань документа; `at` — `"document"` (типово, «включно»),
 `"current"` чи `{ date }` з явним поясом. Контекст фази й виклик
 `<doc>_<reg>_balance_check` — одна одиниця черги. Функція відмовляє поза
@@ -105,7 +105,7 @@ post]`; позначка проведеного — `[unpost, markDeletion]`.
 дає `command.rejected`; T3 звіряє місце з каталогом (`shortageOf`,
 `packages/simetra/src/server/hook-context.ts`): регістр рухів документа, його
 ресурс, рівно колонки ключа віртуальної таблиці, інакше `command.internal`.
-На дроті — UUID регістра й фізичні колонки (`packages/simetra/src/model/runtime/mapping.ts`).
+У формі передачі — UUID регістра й фізичні колонки (`packages/simetra/src/model/runtime/mapping.ts`).
 Частину, яку клієнтський каталог не знає чи не декодує, `shortageFromWire`
 відкидає цілком: лишається `command.rejected` з `reason`, без `shortage`.
 Значень залишку платформа в помилку не кладе.
@@ -127,7 +127,7 @@ post]`; позначка проведеного — `[unpost, markDeletion]`.
 `recorder_posted` з `CHECK`, на кожну мітку `recorderTypes` генерована
 `rec_<мітка>` з FK `DEFERRABLE INITIALLY DEFERRED` на `(id, posted)` і
 `CHECK` міток. FK судить будь-якого автора на `COMMIT`; `23503` з ім'ям з
-`recorderForeignKeys` — `reopen-without-post`. `registerMovements` документа
+`recorderForeignKeys` (поле `PostingContract` у `packages/simetra/src/compiler/contracts.ts`) — `reopen-without-post`. `registerMovements` документа
 й `recorderTypes` регістра — один факт в обидва боки (`posting.recorder-*`,
 `register.recorder-types-empty`, `packages/simetra/src/compiler/stages/integrity.ts`).
 

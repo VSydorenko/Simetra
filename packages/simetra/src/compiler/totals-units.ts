@@ -141,7 +141,7 @@ interface KeyColumn {
 
 /**
  * Функція коду ключа (`docs/architecture/registers.md` «Таблиці й правила
- * компілятора», крок 5): `IMMUTABLE`, тож її беруть індекси виразу; не
+ * компілятора»): `IMMUTABLE`, тож її беруть індекси виразу; не
  * `STRICT` — `NULL` у вимірі теж дає код. Тіло — рядок під
  * `SET search_path = ''`, як у решти згенерованих `IMMUTABLE`.
  */
@@ -271,7 +271,7 @@ const TRANSITION: Record<TotalsOperation, string> = {
   UPDATE: "REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows",
   DELETE: "REFERENCING OLD TABLE AS old_rows",
 }
-// Новий рядок — зі знаком «+», старий — «−» (регістри «Тригер підсумків», крок 1).
+// Новий рядок — зі знаком «+», старий — «−» (регістри «Тригер підсумків»).
 const SOURCES: Record<TotalsOperation, readonly ("n" | "o")[]> = {
   INSERT: ["n"],
   UPDATE: ["o", "n"],
@@ -465,9 +465,9 @@ const RECEIPT = "'Receipt'"
 const EXPENSE = "'Expense'"
 
 /**
- * Upsert похідної таблиці (кроки 2–3): рядок на кожен зачеплений ключ,
+ * Upsert похідної таблиці: рядок на кожен зачеплений ключ,
  * навіть з нульовою дельтою (замок до `COMMIT`), у відсортованому порядку
- * ключа; змінені рядки з нульовими ресурсами — в `target` для кроку 4.
+ * ключа; змінені рядки з нульовими ресурсами — в `target` для видалення нульових рядків.
  */
 function upsert(options: {
   table: QualifiedName
@@ -503,7 +503,7 @@ function upsert(options: {
  * Кроки 2–3: upsert обертів, а для регістра залишків — і підсумків, по рядках
  * переходу `rows`. Єдиний рендер для тригера й слота попередніх замків проведення
  * (`docs/architecture/posting.md` «Привілейований шлях»): слот не має другого
- * автора підсумків, лише інші джерела рядків. `where` — умова кроку 0 (корінь
+ * автора підсумків, лише інші джерела рядків. `where` — умова пропуску ключів (корінь
  * скоупу, якого вже немає).
  */
 function aggregateUpserts(
@@ -565,7 +565,7 @@ function aggregateUpserts(
   return { statements, where }
 }
 
-/** Оператори однієї події: кроки 1–5 регістри «Тригер підсумків». */
+/** Оператори однієї події: регістри «Тригер підсумків». */
 function operationBody(
   shape: RegisterShape,
   operation: TotalsOperation,
@@ -596,10 +596,10 @@ function operationBody(
 export const SLOT_TARGET = "v_slot"
 
 /**
- * Слот попередніх замків `post` (проведення «Привілейований шлях», крок 4): ті самі
+ * Слот попередніх замків `post` (проведення «Привілейований шлях»): ті самі
  * upsert-и обертів і підсумків, що в тригера, з нульовою дельтою по множині
  * «ключі наявних рухів реєстратора» ∪ «ключі нових рядків» (`rows` — вираз
- * масиву рухів). Нульові рядки прибирає крок 4 тригера, не слот. Регістр без
+ * масиву рухів). Нульові рядки прибирає тригер, не слот. Регістр без
  * обертів (підпорядкований регістр відомостей) слота не має — `undefined`.
  */
 export function registerSlot(
@@ -862,7 +862,7 @@ const groupByKeys = (part: DerivedPart, alias: string) =>
 
 /**
  * Перебудова частини з активних рухів. Нульових рядків не вставляє — те
- * саме правило, що крок 4 тригера (`docs/architecture/registers.md`).
+ * саме правило, що в тригера (`docs/architecture/registers.md` «Тригер підсумків»).
  */
 function rebuild(shape: RegisterShape, part: DerivedPart): string {
   const sums = part.values.map(

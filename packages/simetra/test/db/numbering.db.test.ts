@@ -510,7 +510,7 @@ describe("numbering counter and registry in Postgres", () => {
     ["Year", "bundle", "HDR0000001", "HDR0000002"],
     ["None", "flat", "HDR0000011", "HDR0000012"],
   ])(
-    "case 10 (numbering §5.4): a header UPDATE of the number does not block a tabular section row insert (%s)",
+    "case 10 (нумерація «Порядок замків»): a header UPDATE of the number does not block a tabular section row insert (%s)",
     async (_, table, from, to) => {
       const holder = await connect()
       const writer = await connect()

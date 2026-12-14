@@ -26,7 +26,7 @@ Glossary: [`docs/GLOSSARY.md`](../../GLOSSARY.md) · ADR: [ADR-0155](../../adr/0
 
 Стан механізму — [Документ і проведення](../../architecture/posting.md) «Операції й пакет».
 
-«записати й провести» для об'єкта виду `fields` іде шляхом версії (К6a).
+У пакеті «записати й провести» для об'єкта виду `fields` іде шляхом версії (К6a).
 Власна дія (§5.10) лише додає свій опис операції до згортки (`OperationFacts`,
 `packages/simetra/src/server/batch-version.ts`).
 
