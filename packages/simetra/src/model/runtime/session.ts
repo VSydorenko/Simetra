@@ -56,6 +56,13 @@ export function serviceClaimsRefusal(
 }
 
 /**
+ * The form of the `principal_key` claim (principal keys spec §5.4): the
+ * lowercase hex `sha256` of a permanent key. One pattern for the claims
+ * schema and the SQL of the machine branch, so the two never disagree.
+ */
+export const PRINCIPAL_KEY_HASH_PATTERN = "^[0-9a-f]{64}$"
+
+/**
  * Claims of the verified session (P4 spec Рт19). Решта claims іде в базу як
  * є, тож схема їх не відкидає.
  */
@@ -77,7 +84,7 @@ export const sessionClaimsSchema = z
      */
     principal_key: z
       .string()
-      .regex(/^[0-9a-f]{64}$/)
+      .regex(new RegExp(PRINCIPAL_KEY_HASH_PATTERN))
       .optional(),
     /** The session of a system executor (principal keys spec §5.4). */
     system: z.literal(true).optional(),

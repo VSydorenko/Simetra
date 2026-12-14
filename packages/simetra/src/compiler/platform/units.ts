@@ -6,6 +6,7 @@ import {
   RICH_TEXT_WHITESPACE,
   SESSION_CLAIMS_SETTING,
   isObjectOrigin,
+  PRINCIPAL_KEY_HASH_PATTERN,
   PRINCIPAL_KEY_KINDS,
   type DatabaseProvider,
   type GrantPurpose,
@@ -463,7 +464,7 @@ function serviceBranches(
     "  IF v_claims ? 'principal_key' THEN",
     `    IF v_claims ? 'act' OR v_claims ? 'pin'${anonymous}`,
     "      OR jsonb_typeof(v_claims -> 'principal_key') IS DISTINCT FROM 'string'",
-    `      OR NOT ((v_claims ->> 'principal_key') ~ ${sqlLiteral(KEY_HASH_PATTERN)}) THEN`,
+    `      OR NOT ((v_claims ->> 'principal_key') ~ ${sqlLiteral(PRINCIPAL_KEY_HASH_PATTERN)}) THEN`,
     "      RETURN NULL;",
     "    END IF;",
     "    RETURN (",
@@ -495,9 +496,6 @@ function serviceBranches(
     "  END IF;",
   ]
 }
-
-/** Форма claim `principal_key`: hex `sha256` малими літерами, як у T0. */
-const KEY_HASH_PATTERN = "^[0-9a-f]{64}$"
 
 /**
  * Поточний користувач без «Користувачів» (спека користувачів §7):
