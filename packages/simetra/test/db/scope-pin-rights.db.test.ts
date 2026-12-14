@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type pg from "pg"
+import { compile } from "simetra/compiler"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   COMMAND_CORE_ERRORS,
@@ -15,6 +16,7 @@ import {
   ORG_ADMIN_ID,
   ORG_KIND_ID,
   PROJECT_WRITER_ID,
+  PROJECT_FILE,
   ROLE_FILE,
   TASK_VIEWER_ID,
   TENANT_OPERATOR_ID,
@@ -32,7 +34,7 @@ import {
   type Layer,
 } from "../../src/compiler/__tests__/fixtures/rights"
 import { REPORT_LINES_TABLE } from "../../src/compiler/__tests__/fixtures/posting-k3"
-import { uuid } from "../../src/compiler/__tests__/helpers"
+import { expectClean, uuid } from "../../src/compiler/__tests__/helpers"
 import { signUp } from "./auth"
 import {
   claimsFor,
@@ -52,14 +54,17 @@ import {
   assignmentRow,
   deploy,
   describeTransaction,
-  inMaintenance,
+  actorClaims,
   insert,
+  principalsLayer,
   profileLayer,
+  serviceUser,
 } from "./rights-seed"
 import {
   ORG_KIND,
   TEAM_KIND,
   deployPinDomain,
+  pinDomain,
   setOf,
   withPin,
 } from "./scope-pin.support"
@@ -933,27 +938,30 @@ describe("the scope pin on the pin-domain fixtures", () => {
   })
 })
 
-// Службовий актор (спека М9 §5.2, П4-F §5.1): claims службового користувача
-// `pin` не несуть, а якщо й несуть — закріплення лише звужує межу дослівного
-// виду, ніколи не розширює; відмову на рівні схеми дає ПМ2 (#708). Межа тут —
-// закрита обгортка під умовою рівня факту (`scopeSetSelect`): функція виду
-// дає службовому TA і TB, факт — лише TA. Людина з тими самими місцями —
-// контроль, що закріплення справді діє.
+// Службовий актор (спека М9 §5.2, спека ключів §5.4): без `pin` межа
+// дослівного виду — лише скоуп його факту, а службова сесія з `pin` — не
+// сесія (Р-ПМ2-4): `current_user_id()` — `NULL` під обома ролями, тож
+// закріплення нічого не відкриває. Межа тут — закрита обгортка під умовою
+// рівня факту (`scopeSetSelect`): функція виду дає службовому TA і TB, факт —
+// лише TA. Людина з тими самими місцями — контроль, що закріплення справді
+// діє.
 describe("the scope pin and a service actor", () => {
-  it("a stray pin only narrows a service actor's verbatim-kind boundary, never extends it, under the request role and the command role", async () => {
+  it("a service actor sees only the scope of its fact without a pin and is no user with a pin, under the request role and the command role", async () => {
     await withRollback(async (client) => {
-      const seed = await deployPinDomain(client, "snapshot")
-      const service = await signUp(client)
-      await inMaintenance(client, () =>
-        client.query(
-          "UPDATE public.users SET user_kind = 'machine' WHERE id = $1",
-          [service]
-        )
+      const files = pinDomain("snapshot")
+      const project = JSON.parse(files.get(PROJECT_FILE)!) as object
+      files.set(
+        PROJECT_FILE,
+        JSON.stringify({ ...project, ...principalsLayer()[PROJECT_FILE] })
       )
-      await client.query(
-        "INSERT INTO simetra.service_users (user_id, kind, scope_kind_id, scope, member) VALUES ($1, 'machine', $2, $3, $4)",
-        [service, TEAM_KIND, seed.teamA, randomUUID()]
-      )
+      const compiled = await compile(files)
+      expectClean(compiled, { allow: ["rights.scope-kind-unread"] })
+      const seed = await deployPinDomain(client, "snapshot", compiled.model!)
+      const service = await serviceUser(client, "machine", {
+        kind: TEAM_KIND,
+        scope: seed.teamA,
+        member: randomUUID(),
+      })
       for (const team of [seed.teamA, seed.teamB])
         await client.query(
           "INSERT INTO public.team_seat (id, description, user_id, team) VALUES (gen_random_uuid(), 'Seat', $1, $2)",
@@ -974,48 +982,46 @@ describe("the scope pin and a service actor", () => {
         if (!rows[0]!.granted)
           await client.query(`GRANT SELECT ON public.team TO ${grantee}`)
       }
-      const TEAMS = `SELECT ${setOf("SELECT t.id FROM public.team t")} AS teams`
-      const teamsOf = async (user: string, pin: string | undefined) => {
-        const asUser = await queryAs<{ teams: string[] }>(
-          client,
-          "user",
-          withPin(claimsFor("user", user), pin),
-          TEAMS
-        )
-        const asCommand = await commandAs<{ teams: string[] }>(
-          client,
-          withPin({ sub: user }, pin),
-          undefined,
-          TEAMS
-        )
+      const READ = `SELECT ${setOf("SELECT t.id FROM public.team t")} AS teams, simetra.current_user_id() AS me`
+      type Read = { teams: string[]; me: string | null }
+      const readOf = async (claims: Record<string, unknown>) => {
+        const asUser = await queryAs<Read>(client, "user", claims, READ)
+        const asCommand = await commandAs<Read>(client, claims, undefined, READ)
         return [
-          "rows" in asUser ? asUser.rows[0]!.teams : asUser,
-          "rows" in asCommand ? asCommand.rows[0]!.teams : asCommand,
+          "rows" in asUser ? asUser.rows[0]! : asUser,
+          "rows" in asCommand ? asCommand.rows[0]! : asCommand,
         ]
       }
       const pins = [undefined, seed.teamA, seed.teamB, seed.a, randomUUID()]
       const serviceActual: unknown[] = []
       const humanActual: unknown[] = []
       for (const pin of pins) {
-        serviceActual.push(await teamsOf(service, pin))
-        humanActual.push(await teamsOf(seed.user, pin))
+        serviceActual.push(await readOf(withPin(actorClaims(service), pin)))
+        humanActual.push(
+          (await readOf(withPin(claimsFor("user", seed.user), pin))).map((r) =>
+            "teams" in r ? r.teams : r
+          )
+        )
       }
-      const both = (teams: string[]) => [sorted(teams), sorted(teams)]
-      // Без закріплення — лише скоуп факту; із закріпленням — підмножина
-      // його, а закріплення на TB (місце без факту) не відкриває TB.
+      const both = (teams: string[], me: string | null) => [
+        { teams: sorted(teams), me },
+        { teams: sorted(teams), me },
+      ]
+      // Без закріплення — лише скоуп факту; із закріпленням — не сесія.
       expect(serviceActual).toEqual([
-        both([seed.teamA]),
-        both([seed.teamA]),
-        both([]),
-        both([]),
-        both([]),
+        both([seed.teamA], service),
+        both([], null),
+        both([], null),
+        both([], null),
+        both([], null),
       ])
+      const teams = (list: string[]) => [sorted(list), sorted(list)]
       expect(humanActual).toEqual([
-        both([seed.teamA, seed.teamB]),
-        both([seed.teamA]),
-        both([seed.teamB]),
-        both([]),
-        both([]),
+        teams([seed.teamA, seed.teamB]),
+        teams([seed.teamA]),
+        teams([seed.teamB]),
+        teams([]),
+        teams([]),
       ])
     })
   })

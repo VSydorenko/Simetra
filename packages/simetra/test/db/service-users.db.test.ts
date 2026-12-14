@@ -60,6 +60,8 @@ import {
   insert,
   profileLayer,
   type Seed,
+  actorClaims,
+  principalsLayer,
   serviceUser,
 } from "./rights-seed"
 
@@ -71,12 +73,12 @@ import {
  * лише Postgres, тож доказ — DB-рівня. Сценарії — у точці збереження
  * `commandSteps`, засів — у транзакції опису.
  *
- * Риштування ПМ1 (Р-ПМ1-1): службовий актор — рядок «Користувачів»
- * службового виду, рядок факту `simetra.service_users` і рядок
- * `simetra.identities` (його дає `signUp`); сесія — людською гілкою
- * `current_user_id()`. ПМ2 додає умову виду в людську гілку й замінює це
- * риштування на `principalSession`/`systemSession`; тест «службовий без
- * `identities` не розв'язується людською гілкою» лишається поряд.
+ * Службовий актор (Р-ПМ2-10) — рядок «Користувачів» службового виду без
+ * ідентичності провайдера й рядок факту `simetra.service_users`; сесія —
+ * службовою гілкою `current_user_id()` (`actorClaims`), яка є лише з
+ * `principals`. Тож випадки від службового актора — лише в половині «with
+ * principals» (Р-ПМ2-12); половина без `principals` судить ті самі правила
+ * від власника й сирим SQL, а службові claims там — `NULL`.
  */
 
 const MEMBER = "org_member"
@@ -147,14 +149,14 @@ describe.each([
     list: readonly CommandStep[],
     immediate = true
   ) =>
-    commandSteps(tx.client(), claimsFor("user", key(user)), list, {
+    commandSteps(tx.client(), actorClaims(key(user)), list, {
       immediate,
     })
   const as = async (user: string, sql: string) => {
     const result = await queryAs<{ v: unknown }>(
       tx.client(),
       "user",
-      claimsFor("user", key(user)),
+      actorClaims(key(user)),
       sql
     )
     if (!("rows" in result)) throw new Error(`query refused: ${result.code}`)
@@ -262,7 +264,14 @@ describe.each([
     })
     ids.G = await serviceUser(client, "system", "global")
     ids.N = await serviceUser(client, "machine", undefined)
-    ids.agent = await serviceUser(client, "agent", undefined)
+    // Агент — людська гілка: обліковий запис провайдера й вид `agent`.
+    ids.agent = await signUp(client)
+    await inMaintenance(client, () =>
+      client.query(
+        "UPDATE public.users SET user_kind = 'agent' WHERE id = $1",
+        [key("agent")]
+      )
+    )
     await member("agent@A", "agent")
     await member("X")
     await member("PI")
@@ -272,32 +281,44 @@ describe.each([
   }, 120_000)
   afterAll(() => tx.close())
 
-  it("resolves the scaffolded service actor, and not a service row without identities", async () => {
-    expect(await as("S", "SELECT simetra.current_user_id() AS v")).toBe(
-      key("S")
-    )
-    // Службовий рядок без `simetra.identities` людська гілка не розв'язує.
-    const bare = randomUUID()
-    const client = tx.client()
-    await client.query("SAVEPOINT bare")
-    try {
-      await inMaintenance(client, () =>
-        client.query(
-          "INSERT INTO public.users (id, description, user_kind) VALUES ($1, 'bare', 'machine')",
-          [bare]
+  if (principals)
+    it("resolves the scaffolded service actor, and not a service row without identities", async () => {
+      expect(await as("S", "SELECT simetra.current_user_id() AS v")).toBe(
+        key("S")
+      )
+      // Службовий рядок без `simetra.identities` людська гілка не розв'язує.
+      const bare = randomUUID()
+      const client = tx.client()
+      await client.query("SAVEPOINT bare")
+      try {
+        await inMaintenance(client, () =>
+          client.query(
+            "INSERT INTO public.users (id, description, user_kind) VALUES ($1, 'bare', 'machine')",
+            [bare]
+          )
         )
-      )
-      const result = await queryAs<{ v: unknown }>(
-        client,
-        "user",
-        claimsFor("user", bare),
-        "SELECT simetra.current_user_id() AS v"
-      )
-      expect(result).toEqual({ rows: [{ v: null }] })
-    } finally {
-      await client.query("ROLLBACK TO SAVEPOINT bare")
-    }
-  })
+        const result = await queryAs<{ v: unknown }>(
+          client,
+          "user",
+          claimsFor("user", bare),
+          "SELECT simetra.current_user_id() AS v"
+        )
+        expect(result).toEqual({ rows: [{ v: null }] })
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT bare")
+      }
+    })
+
+  // Без `principals` службових гілок немає (Р-ПМ2-12, І-ПМ2-7): сесія
+  // службового актора — `NULL`, а не він сам.
+  if (!principals)
+    it("gives service claims no user", async () => {
+      for (const user of ["S", "G"])
+        expect(
+          await as(user, "SELECT simetra.current_user_id() AS v"),
+          user
+        ).toBeNull()
+    })
 
   // І14: провізія облікового запису не прив'язує ідентичність до службового
   // рядка «Користувачів» без ідентичності — а саме такий рядок дає провізія
@@ -339,16 +360,17 @@ describe.each([
       `UPDATE public.${MEMBER} SET user_id = '${key(user)}' WHERE id = '${key(member)}'`
 
     // І1: факт є, але звичайне `update` — не провізія.
-    it("refuses an ordinary update filling a row with a service user", async () => {
-      const outcome = await steps("S1", [
-        {
-          context: context("update", MEMBER, key("P1")),
-          sql: fill("S1", "P1"),
-          asOwner: true,
-        },
-      ])
-      expect(outcome.refusal).toEqual(effect("user_id"))
-    })
+    if (principals)
+      it("refuses an ordinary update filling a row with a service user", async () => {
+        const outcome = await steps("S1", [
+          {
+            context: context("update", MEMBER, key("P1")),
+            sql: fill("S1", "P1"),
+            asOwner: true,
+          },
+        ])
+        expect(outcome.refusal).toEqual(effect("user_id"))
+      })
 
     // Виняток провізії: правило членства пропускає. Без `principals` пари
     // `provisionPrincipal` серед дій немає — контекст відмовляє раніше.
@@ -463,76 +485,79 @@ describe.each([
 
     // І4: самовставка, прийняття запрошення й творець кореня — усе це
     // вставка чи заповнення не під провізією.
-    it("refuses a service actor inserting itself", async () => {
-      const id = key("X5")
-      const outcome = await steps("S5", [
-        {
-          context: context("create", MEMBER, id),
-          sql: `INSERT INTO public.${MEMBER} (id, org_id, user_id) VALUES ('${id}', '${key("A")}', '${key("S5")}')`,
-          asOwner: true,
-        },
-      ])
-      expect(outcome.refusal).toEqual(effect("user_id"))
-    })
-
-    it("refuses a service actor accepting an invitation", async () => {
-      const secret = invitationSecret()
-      const issued = await steps("root", [
-        {
-          context: context("update", MEMBER, key("PI")),
-          sql: `SELECT public.${MEMBER}_invitation_issue($1, $2) AS r`,
-          params: [key("PI"), secret.hash],
-        },
-        {
-          check: (c) =>
-            c
-              .query(
-                "SELECT to_jsonb(i) AS row FROM simetra.invitations i WHERE i.member = $1",
-                [key("PI")]
-              )
-              .then((r) => r.rows),
-        },
-      ])
-      expect(issued.refusal).toBeUndefined()
-      const [record] = issued.completed[1] as { row: unknown }[]
-      // Запис — як закомічений видачею: прийняття в транзакції видачі
-      // відмовило б `rights-context`.
-      const client = tx.client()
-      await client.query("SAVEPOINT planted")
-      try {
-        await client.query(
-          "INSERT INTO simetra.invitations SELECT * FROM jsonb_populate_record(NULL::simetra.invitations, $1::jsonb)",
-          [JSON.stringify(record!.row)]
-        )
-        const outcome = await steps("S1", [
+    if (principals)
+      it("refuses a service actor inserting itself", async () => {
+        const id = key("X5")
+        const outcome = await steps("S5", [
           {
-            sql: "SELECT simetra.invitation_accept($1) AS r",
-            params: [secret.hash],
+            context: context("create", MEMBER, id),
+            sql: `INSERT INTO public.${MEMBER} (id, org_id, user_id) VALUES ('${id}', '${key("A")}', '${key("S5")}')`,
+            asOwner: true,
           },
         ])
         expect(outcome.refusal).toEqual(effect("user_id"))
-      } finally {
-        await client.query("ROLLBACK TO SAVEPOINT planted")
-      }
-    })
+      })
 
-    it("refuses a service actor as the creator of a root", async () => {
-      const root = key("R6")
-      const outcome = await steps("S6", [
-        {
-          context: context("create", "organization", root),
-          sql: "INSERT INTO public.organization (id) VALUES ($1)",
-          params: [root],
-          asOwner: true,
-        },
-        {
-          sql: "SELECT simetra.org_id_root_creator($1::uuid, $2::uuid, $3::jsonb)",
-          params: [root, key("X6"), JSON.stringify({})],
-          asOwner: true,
-        },
-      ])
-      expect(outcome.refusal).toEqual(effect("user_id"))
-    })
+    if (principals)
+      it("refuses a service actor accepting an invitation", async () => {
+        const secret = invitationSecret()
+        const issued = await steps("root", [
+          {
+            context: context("update", MEMBER, key("PI")),
+            sql: `SELECT public.${MEMBER}_invitation_issue($1, $2) AS r`,
+            params: [key("PI"), secret.hash],
+          },
+          {
+            check: (c) =>
+              c
+                .query(
+                  "SELECT to_jsonb(i) AS row FROM simetra.invitations i WHERE i.member = $1",
+                  [key("PI")]
+                )
+                .then((r) => r.rows),
+          },
+        ])
+        expect(issued.refusal).toBeUndefined()
+        const [record] = issued.completed[1] as { row: unknown }[]
+        // Запис — як закомічений видачею: прийняття в транзакції видачі
+        // відмовило б `rights-context`.
+        const client = tx.client()
+        await client.query("SAVEPOINT planted")
+        try {
+          await client.query(
+            "INSERT INTO simetra.invitations SELECT * FROM jsonb_populate_record(NULL::simetra.invitations, $1::jsonb)",
+            [JSON.stringify(record!.row)]
+          )
+          const outcome = await steps("S1", [
+            {
+              sql: "SELECT simetra.invitation_accept($1) AS r",
+              params: [secret.hash],
+            },
+          ])
+          expect(outcome.refusal).toEqual(effect("user_id"))
+        } finally {
+          await client.query("ROLLBACK TO SAVEPOINT planted")
+        }
+      })
+
+    if (principals)
+      it("refuses a service actor as the creator of a root", async () => {
+        const root = key("R6")
+        const outcome = await steps("S6", [
+          {
+            context: context("create", "organization", root),
+            sql: "INSERT INTO public.organization (id) VALUES ($1)",
+            params: [root],
+            asOwner: true,
+          },
+          {
+            sql: "SELECT simetra.org_id_root_creator($1::uuid, $2::uuid, $3::jsonb)",
+            params: [root, key("X6"), JSON.stringify({})],
+            asOwner: true,
+          },
+        ])
+        expect(outcome.refusal).toEqual(effect("user_id"))
+      })
   })
 
   // І5, І6: суб'єкт глобальних «Призначень ролей» — службовий лише свого рівня.
@@ -645,42 +670,43 @@ describe.each([
     const EVERY_USER =
       "SELECT count(*)::int AS v FROM simetra.rights_mine() WHERE level = 'everyUser'"
 
-    it("gives a human everyUser rows and a service user none, live and from the snapshot", async () => {
-      expect(await as("root", EVERY_USER)).toBeGreaterThan(0)
-      expect(await as("S", EVERY_USER)).toBe(0)
-      expect(await as("G", EVERY_USER)).toBe(0)
-      const client = tx.client()
-      for (const [user, positive] of [
-        ["root", true],
-        ["S", false],
-      ] as const) {
-        await client.query("SAVEPOINT snapshot")
-        try {
-          await setLocalSetting(
-            client,
-            SESSION_CLAIMS_SETTING,
-            JSON.stringify(claimsFor("user", key(user)))
-          )
-          await setLocalSetting(
-            client,
-            COMMAND_SETTING,
-            JSON.stringify(context("update", "users", key(user)))
-          )
-          await client.query(
-            "UPDATE public.users SET version = version WHERE false"
-          )
-          const { rows } = await client.query<{ n: number }>(
-            "SELECT count(*)::int AS n FROM simetra.rights_tx_header WHERE xid = txid_current() AND fact = 'rights'"
-          )
-          expect(rows).toEqual([{ n: 1 }])
-          const n = await as(user, EVERY_USER)
-          if (positive) expect(n).toBeGreaterThan(0)
-          else expect(n).toBe(0)
-        } finally {
-          await client.query("ROLLBACK TO SAVEPOINT snapshot")
+    if (principals)
+      it("gives a human everyUser rows and a service user none, live and from the snapshot", async () => {
+        expect(await as("root", EVERY_USER)).toBeGreaterThan(0)
+        expect(await as("S", EVERY_USER)).toBe(0)
+        expect(await as("G", EVERY_USER)).toBe(0)
+        const client = tx.client()
+        for (const [user, positive] of [
+          ["root", true],
+          ["S", false],
+        ] as const) {
+          await client.query("SAVEPOINT snapshot")
+          try {
+            await setLocalSetting(
+              client,
+              SESSION_CLAIMS_SETTING,
+              JSON.stringify(actorClaims(key(user)))
+            )
+            await setLocalSetting(
+              client,
+              COMMAND_SETTING,
+              JSON.stringify(context("update", "users", key(user)))
+            )
+            await client.query(
+              "UPDATE public.users SET version = version WHERE false"
+            )
+            const { rows } = await client.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM simetra.rights_tx_header WHERE xid = txid_current() AND fact = 'rights'"
+            )
+            expect(rows).toEqual([{ n: 1 }])
+            const n = await as(user, EVERY_USER)
+            if (positive) expect(n).toBeGreaterThan(0)
+            else expect(n).toBe(0)
+          } finally {
+            await client.query("ROLLBACK TO SAVEPOINT snapshot")
+          }
         }
-      }
-    })
+      })
 
     it("gives rights_detail_of no everyUser rows for a service user", async () => {
       const detail = async (user: string) =>
@@ -731,31 +757,32 @@ describe.each([
       expect(outcome.refusal).toBeUndefined()
     })
 
-    it("keeps the service holder a full-access holder in the escalation check", async () => {
-      const row = assignmentRow(key("X"), { archetype: ORG_ADMIN_ID })
-      const outcome = await steps("S", [
-        {
-          context: context("administerRights", ASSIGNMENTS, row.id),
-          sql: `INSERT INTO public.${ASSIGNMENTS} (id, org_id, subject, archetype) VALUES ($1, $2, $3, $4)`,
-          params: [row.id, key("A"), row.subject, row.archetype],
-          asOwner: true,
-        },
-        // Покриття ⊆ — носії знімка актора: службовий носій там лишається
-        // (`holderRows` з політикою `all` — факт без винятків).
-        {
-          check: (c) =>
-            c
-              .query(
-                "SELECT level, level_id, scope FROM simetra.rights_tx_holders WHERE xid = txid_current()"
-              )
-              .then((r) => r.rows),
-        },
-      ])
-      expect(outcome.refusal).toBeUndefined()
-      expect(outcome.completed[1]).toEqual([
-        { level: "scope", level_id: ORG_KIND_ID, scope: key("A") },
-      ])
-    })
+    if (principals)
+      it("keeps the service holder a full-access holder in the escalation check", async () => {
+        const row = assignmentRow(key("X"), { archetype: ORG_ADMIN_ID })
+        const outcome = await steps("S", [
+          {
+            context: context("administerRights", ASSIGNMENTS, row.id),
+            sql: `INSERT INTO public.${ASSIGNMENTS} (id, org_id, subject, archetype) VALUES ($1, $2, $3, $4)`,
+            params: [row.id, key("A"), row.subject, row.archetype],
+            asOwner: true,
+          },
+          // Покриття ⊆ — носії знімка актора: службовий носій там лишається
+          // (`holderRows` з політикою `all` — факт без винятків).
+          {
+            check: (c) =>
+              c
+                .query(
+                  "SELECT level, level_id, scope FROM simetra.rights_tx_holders WHERE xid = txid_current()"
+                )
+                .then((r) => r.rows),
+          },
+        ])
+        expect(outcome.refusal).toBeUndefined()
+        expect(outcome.completed[1]).toEqual([
+          { level: "scope", level_id: ORG_KIND_ID, scope: key("A") },
+        ])
+      })
   })
 })
 
@@ -783,7 +810,7 @@ describe("service users in adopted sources", () => {
         await setLocalSetting(
           client,
           SESSION_CLAIMS_SETTING,
-          JSON.stringify(claimsFor("user", key(user)))
+          JSON.stringify(actorClaims(key(user)))
         )
         await setLocalSetting(
           client,
@@ -802,7 +829,7 @@ describe("service users in adopted sources", () => {
       const result = await queryAs<{ v: unknown }>(
         client,
         "user",
-        claimsFor("user", key(user)),
+        actorClaims(key(user)),
         sql
       )
       if (!("rows" in result)) throw new Error(`query refused: ${result.code}`)
@@ -832,6 +859,7 @@ describe("service users in adopted sources", () => {
             },
           ],
           ...profileLayer()[PROJECT_FILE],
+          ...principalsLayer()[PROJECT_FILE],
         },
         [ROLE_FILE("Support")]: role(SUPPORT_ID, "Support", "global", {
           sourceKeys: [{ source: "globalGrants", key: ADOPTED_SUPPORT_KEY }],
@@ -1105,7 +1133,7 @@ describe("rights_explain caller visibility of a service actor (verbatim set func
     const result = await queryAs<{ v: unknown }>(
       tx.client(),
       "user",
-      claimsFor("user", key(user)),
+      actorClaims(key(user)),
       sql
     )
     if (!("rows" in result)) throw new Error(`query refused: ${result.code}`)
@@ -1113,7 +1141,9 @@ describe("rights_explain caller visibility of a service actor (verbatim set func
   }
 
   beforeAll(async () => {
-    const result = await compileRights(signalTopicDomain(profileLayer()))
+    const result = await compileRights(
+      signalTopicDomain(profileLayer(), principalsLayer())
+    )
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
     const client = await tx.open()
     await deploy(client, result.model!)

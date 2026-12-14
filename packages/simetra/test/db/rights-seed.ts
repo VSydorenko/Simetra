@@ -3,8 +3,10 @@ import pg from "pg"
 import type { CompiledModel } from "simetra/compiler"
 import {
   COMMAND_SETTING,
+  PROVIDER_IDENTITY_SOURCES,
   PROVIDER_OWNER_ROLES,
   RIGHTS_MAINTENANCE_SETTING,
+  type ServiceUserKind,
 } from "simetra/model"
 import { renderDesiredState } from "simetra/schema"
 import {
@@ -191,23 +193,29 @@ export async function inMaintenance<T>(
 export type ServiceLevel =
   { kind: string; scope: string; member: string } | "global" | undefined
 
+/** Claims сесій службових користувачів засіву за id (Р-ПМ2-10). */
+const serviceSessions = new Map<string, Record<string, unknown>>()
+
 /**
- * Службовий користувач за риштуванням ПМ1 (Р-ПМ1-1, замінює ПМ2): `signUp`
- * дає рядок «Користувачів» і `simetra.identities`, режим обслуговування ставить
- * службовий вид, а факт рівня пише власник — так, як його писатиме
- * `simetra.principal_provision`.
+ * Службовий користувач (Р-ПМ2-10): рядок «Користувачів» службового виду без
+ * ідентичності провайдера — його вставляє власник у режимі обслуговування, як
+ * провізія; факт рівня пише власник так, як його пише
+ * `simetra.principal_provision`. Сесія — службовою гілкою
+ * `current_user_id()` (спека ключів §5.4, `actorClaims`): `machine` — живий
+ * постійний ключ від власника, `system` — claim `system`. Обидві гілки є лише
+ * з `principals` проєкту (`principalsLayer`).
  */
 export async function serviceUser(
   client: pg.Client,
-  kind: "machine" | "system" | "agent",
+  kind: ServiceUserKind,
   level: ServiceLevel
 ): Promise<string> {
-  const id = await signUp(client)
+  const id = randomUUID()
   await inMaintenance(client, () =>
-    client.query("UPDATE public.users SET user_kind = $2 WHERE id = $1", [
-      id,
-      kind,
-    ])
+    client.query(
+      "INSERT INTO public.users (id, description, user_kind) VALUES ($1, $2, $3)",
+      [id, kind, kind]
+    )
   )
   if (level === "global")
     await client.query(
@@ -219,7 +227,26 @@ export async function serviceUser(
       "INSERT INTO simetra.service_users (user_id, kind, scope_kind_id, scope, member) VALUES ($1, $2, $3, $4, $5)",
       [id, kind, level.kind, level.scope, level.member]
     )
+  const anonymous = PROVIDER_IDENTITY_SOURCES[testProvider()].anonymousClaim
+  const session = {
+    sub: id,
+    ...(anonymous === null ? {} : { [anonymous]: false }),
+  }
+  serviceSessions.set(
+    id,
+    kind === "machine"
+      ? { ...session, principal_key: await principalKey(client, id) }
+      : { ...session, system: true }
+  )
   return id
+}
+
+/**
+ * Claims сесії користувача засіву: службова сесія того, кого засіяв
+ * `serviceUser`, інакше людська (`claimsFor("user", user)`).
+ */
+export function actorClaims(user: string): Record<string, unknown> {
+  return serviceSessions.get(user) ?? claimsFor("user", user)
 }
 
 /**

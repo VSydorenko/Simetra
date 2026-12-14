@@ -46,12 +46,14 @@ import {
   type Assignment,
   type Delta,
   type Seed,
+  actorClaims,
   assignmentRow,
   deploy,
   describeTransaction,
   inMaintenance,
   insert,
   orgDeltaRow,
+  principalsLayer,
   profileLayer,
   serviceUser,
 } from "./rights-seed"
@@ -316,7 +318,7 @@ function analysisQueries(
     const result = await queryAs<T>(
       tx.client(),
       "user",
-      claimsFor("user", key(user)),
+      actorClaims(key(user)),
       sql,
       params
     )
@@ -402,7 +404,8 @@ describe("rights analysis", () => {
         adminRoles(),
         secondScopeKind(),
         analysisRoles(),
-        profileLayer()
+        profileLayer(),
+        principalsLayer()
       )
     )
     expect(result.diagnostics).toEqual([])
@@ -426,7 +429,7 @@ describe("rights analysis", () => {
     if (id === undefined) throw new Error(`unknown seed key ${name}`)
     return id
   }
-  const claims = (user: string) => claimsFor("user", key(user))
+  const claims = (user: string) => actorClaims(key(user))
   const { as, explain, seenBy, equivalence } = analysisQueries(tx, key)
 
   const member = (user: string, kind: string, scope: string, m: string) =>
@@ -888,7 +891,9 @@ describe("rights analysis of service callers on a verbatim set function", () => 
   const { as, seenBy, equivalence } = analysisQueries(tx, key)
 
   beforeAll(async () => {
-    const result = await compileRights(signalTopicDomain(profileLayer()))
+    const result = await compileRights(
+      signalTopicDomain(profileLayer(), principalsLayer())
+    )
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
     model = result.model!
     const client = await tx.open()
