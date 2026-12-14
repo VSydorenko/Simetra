@@ -97,6 +97,7 @@ import {
   oldRereadFlags,
   PLACEMENT_EXCEPTIONS,
   placementCounters,
+  rereadException,
   resetPlacementCounters,
   sameTuple,
   shownValues,
@@ -3280,10 +3281,16 @@ async function runModelOn(
     for (const key of [...copy.keys.keys()])
       if (!composition.has(key)) copy.forget(key)
   }
-  /** The order of a sorted `full` view, as the old re-read judgement compares. */
-  const compareOf = (spec: ViewSpec) => {
+  /**
+   * The order of a sorted `full` view, as the old re-read judgement compares:
+   * none over the limit (`truncated`) — the old judgement keeps the server
+   * order there and compares no neighbours (`writer.ts::outOfPlace`).
+   */
+  const compareOf = (spec: ViewSpec, snap: ViewSnapshot) => {
     const entry = objectOf(spec.object).entry
-    return spec.kind === "full" && (spec.orderBy ?? []).length > 0
+    return spec.kind === "full" &&
+      snap.truncated !== true &&
+      (spec.orderBy ?? []).length > 0
       ? compareRows(
           spec.orderBy!,
           fieldInfoOf(entry),
@@ -3308,6 +3315,7 @@ async function runModelOn(
     if (event.kind === "reread") {
       copyOf(v).lastReread = {
         seq: ++placementSeq,
+        over: handles[v]!.getSnapshot().truncated === true,
         flags: oldRereadFlags({
           spec: SPECS[v]!,
           rows: handles[v]!.getSnapshot().rows,
@@ -3316,7 +3324,7 @@ async function runModelOn(
           ),
           created: copyOf(v).created,
           placed: copyOf(v).keys,
-          compare: compareOf(SPECS[v]!),
+          compare: compareOf(SPECS[v]!, handles[v]!.getSnapshot()),
           keyName: objectOf(SPECS[v]!.object).entry.keyName,
         }),
       }
@@ -3495,7 +3503,7 @@ async function runModelOn(
     const reread = copy.lastReread
     if (reread !== undefined && reread.seq > changed) {
       if (reread.flags || copy.created.has(key)) return undefined
-      return spec.kind === "full" ? "5" : "7"
+      return rereadException(spec, reread.over)
     }
     const masked = copy.masked.get(key)
     const back = masked?.back === changed ? masked.kind : undefined
@@ -4069,6 +4077,7 @@ async function runModelOn(
           }
           view.copy.lastReread = {
             seq: ++placementSeq,
+            over: next.view(spec).getSnapshot().truncated === true,
             flags: oldRereadFlags({
               spec,
               rows: next.view(spec).getSnapshot().rows,
@@ -4077,7 +4086,7 @@ async function runModelOn(
               ),
               created: view.copy.created,
               placed: view.copy.keys,
-              compare: compareOf(spec),
+              compare: compareOf(spec, next.view(spec).getSnapshot()),
               keyName: objectOf(spec.object).entry.keyName,
             }),
           }
@@ -4118,9 +4127,7 @@ async function runModelOn(
                 reread !== undefined && reread.seq > changed
                   ? reread.flags
                     ? undefined
-                    : spec.kind === "full"
-                      ? "5"
-                      : "7"
+                    : rereadException(spec, reread.over)
                   : by.other
                     ? "4"
                     : undefined

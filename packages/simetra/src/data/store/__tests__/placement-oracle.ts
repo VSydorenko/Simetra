@@ -9,6 +9,10 @@ import type { Key, RowView, Values, ViewSpec } from "../types"
  * не з полів ядра.
  */
 
+/** The exception of an old re-read that did not flag (§5.6 rows 5, 7). */
+export const rereadException = (spec: ViewSpec, over: boolean) =>
+  spec.kind === "full" ? (over ? "5-over" : "5") : "7"
+
 /** A tuple of the sort fields of a view, in `orderBy` order. */
 export type Tuple = readonly unknown[]
 
@@ -104,6 +108,10 @@ export const shownValues = (row: RowView): Values | undefined =>
 export const PLACEMENT_EXCEPTIONS = [
   "4",
   "5",
+  // Системне перечитування `full` понад межу не судить порядку (лише ключі,
+  // що випали зі сторінок): рядка §5.6 немає (5 — `full` у межі, 7 —
+  // вікно) — розвилка архітекторці задачі 3 B0 #796.
+  "5-over",
   "7",
   "9",
   "12/17",
@@ -191,8 +199,11 @@ export interface PlacementCopy {
     Key,
     { readonly kind: "hidden" | "removed"; back?: number }
   >
-  /** The last system re-read of the view and whether the old judgement flagged it. */
-  lastReread: { seq: number; flags: boolean } | undefined
+  /**
+   * The last system re-read of the view and whether the old judgement flagged
+   * it; `over` — a `full` view over the limit at its settle.
+   */
+  lastReread: { seq: number; flags: boolean; over: boolean } | undefined
   /** The key left the composition: its placement goes with it (§5.3). */
   forget(key: Key): void
 }
