@@ -20,6 +20,17 @@ export interface Draft<E> {
   numberPrefix?: string
 }
 
+/**
+ * An operation a hook may run through `ctx.run`: any but a principal key
+ * operation (principal keys spec §5.3).
+ */
+// Операції ключів — лише верхній рівень `run` (Р-ПМ2-8): ключ не йде в код
+// хука, а виняток хука платформа журналює. Тип не дає їх навіть назвати.
+export type HookOperation = Exclude<
+  Operation,
+  { action: "issuePrincipalKey" | "revokePrincipalKey" }
+>
+
 /** What a hook sees and may do within its phase (P4 spec §6.9). */
 export interface HookContext {
   readonly object: MetadataRef
@@ -34,17 +45,15 @@ export interface HookContext {
   readonly act?: { sub: string }
   /** The row of the phase. */
   run(
-    operation: Exclude<
-      Operation,
-      { action: "provisionPrincipal" | "revokePrincipalKey" }
-    >
+    operation: Exclude<HookOperation, { action: "provisionPrincipal" }>
   ): Promise<Record<string, unknown>>
   /**
    * The row of the phase; `null` for a rowless operation
-   * (`isRowlessOperation`): `provisionPrincipal` on the global level and
-   * `revokePrincipalKey`.
+   * (`isRowlessOperation`): `provisionPrincipal` on the global level. A hook
+   * never runs a principal key operation (principal keys spec §5.3): the
+   * phase refuses one at run time with `command.invalid`.
    */
-  run(operation: Operation): Promise<Record<string, unknown> | null>
+  run(operation: HookOperation): Promise<Record<string, unknown> | null>
   /**
    * Reads under the command role with the user's claims, in the command's
    * transaction: object forms and register forms.

@@ -1,5 +1,10 @@
 import { BATCH_MAX, CommandFailure, TABULAR_LINES_MAX } from "simetra/model"
-import type { HookContext, ObjectModule, Operation } from "simetra/model"
+import type {
+  HookContext,
+  HookOperation,
+  ObjectModule,
+  Operation,
+} from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { prepareRead } from "../read"
 import {
@@ -64,7 +69,7 @@ type Modules = Record<string, ObjectModule<object>>
 type Row = Record<string, unknown>
 
 const THIRD = "55555555-5555-4555-8555-555555555555"
-const rights = (id = OTHER, code = "R"): Operation => ({
+const rights = (id = OTHER, code = "R"): HookOperation => ({
   action: "create",
   object: RIGHTS,
   id,
@@ -91,7 +96,7 @@ const clientPhaseOf = (id: string) => [
 ]
 const clientPhase = clientPhaseOf(ID)
 // Вкладена фаза об'єкта застосунку — для кейсів черги й повтору.
-const createTicket = (id = OTHER, code = "R"): Operation => ({
+const createTicket = (id = OTHER, code = "R"): HookOperation => ({
   action: "create",
   object: TICKET,
   id,
@@ -1846,7 +1851,7 @@ describe("tabular section arrays", () => {
     tabularSections: sample.tabularSections,
   })
   const orderCatalog = { ...catalog, objects: [...catalog.objects, order] }
-  const update = (extra: object = {}): Operation =>
+  const update = (extra: object = {}): HookOperation =>
     ({
       action: "update",
       object: ORDER,
@@ -1854,7 +1859,7 @@ describe("tabular section arrays", () => {
       expectedVersion: 1,
       tabularSections: { lines: [{ ref: LINE }] },
       ...extra,
-    }) as Operation
+    }) as HookOperation
   const ids = (n: number) =>
     n === 0
       ? "'{}'::uuid[]"

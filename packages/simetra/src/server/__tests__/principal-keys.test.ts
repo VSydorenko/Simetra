@@ -4,7 +4,7 @@ import {
   type Operation,
   type RuntimeCatalog,
 } from "simetra/model"
-import { describe, expect, expectTypeOf, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { describeObject, summarizeObject } from "../agent/describe"
 import { agentWriteRefusal } from "../agent/write-refusal"
 import { inChain } from "../batch-version"
@@ -99,15 +99,14 @@ describe("key operations outside the version chain", () => {
 })
 
 describe("ctx.run and principal keys", () => {
-  it("types the row of revokePrincipalKey as nullable", () => {
+  // Р-ПМ2-8: операції ключів — лише верхній рівень `run`; жодна сигнатура
+  // `ctx.run` їх не приймає (тримає typecheck).
+  it("accepts no key operation in either signature", () => {
     const typed = (ctx: HookContext) => {
-      expectTypeOf(ctx.run(revoke)).resolves.toEqualTypeOf<Record<
-        string,
-        unknown
-      > | null>()
-      expectTypeOf(ctx.run(issue)).resolves.toEqualTypeOf<
-        Record<string, unknown>
-      >()
+      // @ts-expect-error — видачу хук не кличе: рядок ніс би ключ
+      void ctx.run(issue)
+      // @ts-expect-error — відкликання хук не кличе
+      void ctx.run(revoke)
     }
     expect(typed).toBeTypeOf("function")
   })
