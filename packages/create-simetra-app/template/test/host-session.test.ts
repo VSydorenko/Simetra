@@ -43,7 +43,7 @@ function captureOptions() {
 }
 
 describe("establishServerSession", () => {
-  it("makes a runtime of the session subject, invisible, with the options of §4.6", () => {
+  it("makes a runtime of the session subject, invisible, with the options", () => {
     const options = captureOptions()
     const { scope, context } = newScope()
     const transport = vi.fn()

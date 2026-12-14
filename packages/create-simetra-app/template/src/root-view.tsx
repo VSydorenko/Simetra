@@ -15,7 +15,10 @@ import type { HostScope } from "./host-scope"
 import { signOut } from "./session-actions"
 import { startClient } from "./visibility"
 
-/** `errorComponent` кореня: лише код, ніколи `message` (§4.2). */
+/**
+ * `errorComponent` кореня: лише код, ніколи `message`
+ * (`docs/architecture/host-template.md` «Server Function даних»).
+ */
 export function RootError({ error }: ErrorComponentProps) {
   return (
     <main role="alert" data-simetra-error={errorCode(error)}>

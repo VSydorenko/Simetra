@@ -16,7 +16,8 @@ beforeEach(async () => {
 })
 afterEach(() => vi.unstubAllEnvs())
 
-// Плагін Nitro виконується на старті сервера: виняток зупиняє процес (§4.1)
+// Плагін Nitro виконується на старті сервера: виняток зупиняє процес
+// (шаблон host-а «Будова»)
 describe("nitro startup plugin", () => {
   it("passes with a valid environment", () => {
     expect(() => startupPlugin()).not.toThrow()

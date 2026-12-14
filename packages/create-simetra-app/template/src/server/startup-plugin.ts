@@ -2,7 +2,8 @@ import { agentOauthKeys, appOrigin, authSecret, signalsConfig } from "./config"
 import { assertAuthStartable } from "./start-checks"
 import { signingKeyProblem } from "simetra/server/signals"
 
-// Відмова старту (§4.1). У production Nitro не імпортує SSR-entry при запуску:
+// Відмова старту (`docs/architecture/host-template.md` «Будова»). У
+// production Nitro не імпортує SSR-entry при запуску:
 // сервіс вантажиться лінивим `import()` на першому запиті, тож перевірка в
 // `src/server.ts` сама процес не зупинить. Плагін Nitro виконується в
 // `useNitroApp()` на завантаженні `node-server`: синхронний виняток тут —

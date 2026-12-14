@@ -73,7 +73,10 @@ interface Dehydrated {
   signalsUrl?: string
 }
 
-/** Фабрика на кожен запит (§4.6): рантайм і тримач живуть не довше запиту. */
+/**
+ * Фабрика на кожен запит (`docs/architecture/host-template.md` «Рантайм даних
+ * на сервері й у браузері»): рантайм і тримач живуть не довше запиту.
+ */
 export function getRouter() {
   const scope = createHostScope({
     toLogin: () => void router.navigate({ to: "/login", replace: true }),
@@ -130,7 +133,8 @@ export function getRouter() {
   })
 
   // Текст помилки loader-а чи `pg` (хост, роль) не має потрапити в дегідрований
-  // стан: до `dehydrate()` помилки збігів стають помилками лише з кодом (§4.2)
+  // стан: до `dehydrate()` помилки збігів стають помилками лише з кодом
+  // (шаблон host-а «Server Function даних»)
   const load = router.load.bind(router)
   router.load = async (options) => {
     try {

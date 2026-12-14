@@ -43,7 +43,7 @@ const GRANTED_IMPORTS = [
     grant: ALLOW.instrument,
     regex: "^#instrument$",
     message:
-      "#instrument is imported only by the points named in docs/architecture/host-template.md «Будова» (Дх9).",
+      "#instrument is imported only by the points named in the GRANTS of this file (docs/architecture/host-template.md «Лінт споживача», Дх9).",
   },
   {
     grant: ALLOW.ssrTransport,
@@ -137,7 +137,7 @@ const ENV_RUNTIME_URL = [
 ].map((selector) => ({
   selector,
   message:
-    "SIMETRA_RUNTIME_DATABASE_URL is read only by src/server/runtime.ts (§4.7).",
+    "SIMETRA_RUNTIME_DATABASE_URL is read only by src/server/runtime.ts (docs/architecture/host-template.md «Лінт споживача»).",
 }))
 const SESSION_SQL = [
   "Literal[value=/SET\\s+ROLE|set_config|simetra\\.|request\\.jwt\\.claims/i]",
@@ -145,20 +145,23 @@ const SESSION_SQL = [
 ].map((selector) => ({
   selector,
   message:
-    "Session SQL (SET ROLE, set_config, simetra.*, request.jwt.claims) lives only in src/server/runtime.ts (§4.7).",
+    "Session SQL (SET ROLE, set_config, simetra.*, request.jwt.claims) lives only in src/server/runtime.ts (docs/architecture/host-template.md «Лінт споживача»).",
 }))
 const DYNAMIC_LOADING = [
   {
     selector: "ImportExpression:not([source.type='Literal'])",
-    message: "A dynamic import() needs a literal argument (§4.7).",
+    message:
+      "A dynamic import() needs a literal argument (docs/architecture/host-template.md «Лінт споживача»).",
   },
   {
     selector: "ImportSpecifier[imported.name='createRequire']",
-    message: "createRequire is forbidden in src/ (§4.7).",
+    message:
+      "createRequire is forbidden in src/ (docs/architecture/host-template.md «Лінт споживача»).",
   },
   {
     selector: "CallExpression[callee.property.name='createRequire']",
-    message: "createRequire is forbidden in src/ (§4.7).",
+    message:
+      "createRequire is forbidden in src/ (docs/architecture/host-template.md «Лінт споживача»).",
   },
 ]
 

@@ -2,7 +2,7 @@
 
 Шаблон host-а — застосунок TanStack Start у
 `packages/create-simetra-app/template/`, який споживач копіює. Він з'єднує
-рантайм T3 з HTTP: серверний entry, одна Server Function даних, сесія Better
+рантайм команд T3 з HTTP: серверний entry, одна Server Function даних, сесія Better
 Auth, маршрути сигналів, SSR з рантаймом даних на запит. Безпеку даних тримає
 база (RLS під claims сесії); host відповідає за справжність claims і за
 власне походження запиту. Терміни — [глосарій](../GLOSSARY.md) «Інтерфейс і
@@ -11,11 +11,11 @@ host». Рішення й причини:
 - [ADR-0089](../adr/0089-host-template-package-and-session.md) — пакет шаблону, справжня dev-сесія, два шляхи транспорту, межа тіла на entry, оракул поза шаблоном;
 - [ADR-0062](../adr/0062-identity-provider-as-preset.md) — ідентичність `postgres` — Better Auth, claims формує host;
 - [ADR-0087](../adr/0087-postgres-profile-roles.md) — плагін `anonymous` увімкнено за профілем, екрана гостя немає;
-- [ADR-0074](../adr/0074-session-scoped-core-no-server-cache.md) — SSR — рантайм на запит; розрив сесії — виняток безпеки;
+- [ADR-0074](../adr/0074-session-scoped-core-no-server-cache.md) — SSR — рантайм даних на запит; розрив сесії — виняток безпеки;
 - [ADR-0088](../adr/0088-centrifugo-namespaces-tokens-port.md) — токени сигналів видає host через порт, JWKS публікує host;
 - [ADR-0122](../adr/0122-app-client-every-user-own-sign-in-methods.md) — способи входу й самореєстрація — налаштування host-а.
 
-Хости T5 і маршрути T6 — [П4-D](../superpowers/specs/2026-11-08-p4-d-hosts-design.md) §5–§6; вхід кодом, OAuth, запрошення й самореєстрація — [спека публічної частини](../superpowers/specs/2026-11-25-public-app-part-design.md) §5.5.
+Хости сторінки (T5) і маршрути T6 — [П4-D](../superpowers/specs/2026-11-08-p4-d-hosts-design.md) §5–§6; вхід кодом, OAuth, запрошення й самореєстрація — [спека публічної частини](../superpowers/specs/2026-11-25-public-app-part-design.md) §5.5.
 
 ## Будова
 
@@ -23,7 +23,7 @@ host». Рішення й причини:
 | --- | --- |
 | серверний entry: адреса клієнта, межа тіла, заголовки; вхід агента й OAuth перед Start | `server.ts` |
 | відмови старту | `server/config.ts`, `start-checks.ts`, `startup-plugin.ts` |
-| зв'язування рантайму: пул `simetra_runtime`, `createCommandRuntime`, `createDataHandler` | `server/runtime.ts` |
+| зв'язування рантайму команд: пул `simetra_runtime`, `createCommandRuntime`, `createDataHandler` | `server/runtime.ts` |
 | вартовий запиту й транспорт даних (`dataFn`, `ssrTransport`) | `server/request-guard.ts`, `data-fn.ts`, `data-request.ts`, `ssr-transport.ts` |
 | сесія: конфіг Better Auth, `verifySession`, читання сесії для SSR | `server/auth.ts`, `auth-db.ts`, `session.ts` |
 | сигнали: маршрути токенів і JWKS, клієнт токенів | `server/signal-routes.ts`, `routes/simetra/signals/`, `signal-tokens-client.ts` |
@@ -60,7 +60,7 @@ production, ключі входу агента, налаштування вхо�
 
 ## Server Function даних
 
-`dataFn` (`POST`) — транспорт клієнтського рантайму; кроки — у `handleDataRequest`
+`dataFn` (`POST`) — транспорт рантайму даних у браузері; кроки — у `handleDataRequest`
 (окремо, щоб `auth`, пул і каталог не потрапили в клієнтський пакет):
 
 1. вартовий `guardRequest`: походження з `Sec-Fetch-Site`, `Origin` і
@@ -113,8 +113,8 @@ dev-check` над тим самим DSN ([глосарій](../GLOSSARY.md) «Б
 проти `claims.sub` (розбіжність — 401 `session-changed` до гранту) і свіжий
 грант `runtime.authorizeChannels` на кожен запит ([Реалтайм](realtime.md)
 «Авторизація каналу», «Токени»). Статуси: 403 — походження, 401 — без сесії,
-анонім чи `session-changed`, 400 — тіло, 503 — немає зрілого ключа, 500 —
-решта, без тексту винятку. Без конфігу сигналів усі три маршрути — 404, клієнт
+без користувача, анонім чи `session-changed`, 400 — тіло, 503 — немає ключа
+підпису чи зрілого ключа, 500 — решта, без тексту винятку. Без конфігу сигналів усі три маршрути — 404, клієнт
 працює без каналу. Клієнт токенів на 401 замінює `RuntimeHolder` і йде на вхід, лише
 якщо `RuntimeHolder` досі тримає той самий `subject`; на 403 — лише `SignalAuthRefused`.
 
@@ -126,7 +126,7 @@ dev-check` над тим самим DSN ([глосарій](../GLOSSARY.md) «Б
 серверний транспорт і `centrifuge` у чужу збірку не потрапляють.
 
 - **Сервер.** `beforeLoad` кореня читає сесію в процесі, без правила
-  походження (запит — сама навігація). З сесією — рантайм суб'єкта з
+  походження (запит — сама навігація). З сесією — рантайм даних суб'єкта з
   `ssrTransport`, `visible: false`, без сигналів; `RuntimeHolder` — у контексті
   роутера для loader-ів T6. Закривається на `router.serverSsr.onCleanup`, не
   після `dehydrate`. Дегідроване — знімок рантайму й адреса Centrifugo з
@@ -166,8 +166,8 @@ dev-check` над тим самим DSN ([глосарій](../GLOSSARY.md) «Б
 2. Відмова походження передує будь-якому кроку з сесією — на `dataFn` і на
    маршрутах токенів.
 3. Перевірка сесії одна для розробки й production; production-збірка не має
-   dev-шляху ідентичності.
-4. Пул `simetra_runtime` — лише в зв'язуванні рантайму.
+   dev-шляху ідентичності й e2e-обв'язки.
+4. Пул `simetra_runtime` — лише в зв'язуванні рантайму команд.
 5. Рантайм даних на сервері — на запит; запит без сесії чи з анонімною сесією
    його не створює.
 

@@ -34,7 +34,7 @@ describe("getRouter", () => {
     expect(getRouter().options.context.data).toBeNull()
   })
 
-  it("sets the router options of §4.6", () => {
+  it("sets the router options", () => {
     const { options } = getRouter()
     expect(options.defaultStaleReloadMode).toBe("blocking")
     expect(options.defaultPendingMinMs).toBe(0)
