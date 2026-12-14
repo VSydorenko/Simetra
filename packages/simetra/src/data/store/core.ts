@@ -430,8 +430,8 @@ export interface CoreSession {
 export type { DefectFlag } from "./defects"
 
 /*
- * Проєкція стану свіжості `main` для діагностики (спека ядра синхронізації
- * ядро даних «Діагностика й оракули» «`sync()`»). Поле, якого `main` не має,
+ * Проєкція стану свіжості `main` для діагностики (ядро даних «Діагностика й
+ * оракули»). Поле, якого `main` не має,
  * відсутнє в типі, а не вигадане: зокрема причину польоту проєкція показує лише
  * для завантаження вигляду (`SyncFlight.cause`).
  */
@@ -2927,9 +2927,9 @@ export function createCore(options: {
           ?.refreshTokens === true
       services.rights.targetState = takeRefresh(services.rights.targetState)
       if (marked) receiver?.refreshTokens()
-      // Збій частини вже в журналі (`rights-failed`) — повтору немає (ядро
-      // даних «Кеш прав клієнта» «Свіжість»), крім вимоги після `create`
-      // кореня: її повтор — строк вимоги (§5.2).
+      // Збій частини вже в журналі (`rights-failed`) — повтору немає (спека
+      // ядра §5.14, рядок 6), крім вимоги після `create` кореня: її повтор —
+      // строк вимоги (§5.2).
       source
         .read([{ type: "rights" }], admitted.flight({ kind: "service" }))
         .catch(() => {})

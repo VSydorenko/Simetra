@@ -48,8 +48,8 @@ export type Flight = ReadRecord & {
   readonly caller?: Subset
   readonly lease?: WriteLease
   /**
-   * Вид польоту з таблиці («Осідання» ядра даних); ставить шлях, що знає свій
-   * вид.
+   * Вид польоту з `FLIGHT_KIND_RULES` (ядро даних «Осідання»); ставить шлях,
+   * що знає свій вид.
    */
   readonly kind?: FlightKind
   /**

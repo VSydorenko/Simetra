@@ -7,8 +7,8 @@ import type { ReadReason, SiteCode } from "./vocabulary"
  */
 
 /**
- * Види польоту, у порядку таблиці `docs/architecture/client-data.md`
- * «Осідання». */
+ * Види польоту, у порядку переліку `docs/architecture/client-data.md`
+ * «Осідання»; ця таблиця правил — єдине місце правил виду. */
 export const FLIGHT_KINDS = [
   "load",
   "page",
@@ -38,8 +38,7 @@ export type FailureCounts =
   | "by-reason" // ключі: вирішує причина, див. `KEYS_FAILURE`
 
 /**
- * Що робить збій ключів за причиною (ядро даних «Осідання», ряд «читання
- * ключів»). */
+ * Що робить збій ключів за причиною (ядро даних «Осідання»). */
 export type KeysFailure =
   | "composition-unconfirmed" // `signal`: «склад не підтверджено» й `needsRefresh`
   | "requirement-budget" // `requirement`: бюджет вимоги; хвіст нічого не ставить
@@ -55,8 +54,7 @@ export type DiscardedAnswer =
 
 export interface FlightKindRules {
   /**
-   * Причини, з якими польоти виду бувають (ядро даних «Осідання», колонка
-   * «Причини»). */
+   * Причини, з якими польоти виду бувають (ядро даних «Осідання»). */
   readonly reasons: readonly ReadReason[]
   readonly confirms: Confirms
   /** Успіх рухає строк і доказ вигляду. */

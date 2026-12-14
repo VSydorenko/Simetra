@@ -43,7 +43,7 @@ import {
  * Таблиця видів польоту (ядро даних «Осідання») судиться спекою; характеристику
  * `main` видалено за ADR-0153. Тут — лише її форма.
  */
-describe("flight kind table client-data «Осідання»", () => {
+describe("flight kind rules client-data «Осідання»", () => {
   it("has a row for exactly the five kinds", () => {
     expect(Object.keys(FLIGHT_KIND_RULES)).toEqual([...FLIGHT_KINDS])
   })
