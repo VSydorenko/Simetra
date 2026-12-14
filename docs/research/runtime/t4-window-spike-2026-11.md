@@ -2,10 +2,10 @@
 
 > **Статус:** звіт спайку для архітекторки П4-B. Гілка `spike/t4-window`
 > (від `spike/t4-ux` зі злитим `spike/t4-core`; у `main` не зливається).
-> Вхід: [рішення про рушій T4](2026-11-08-t4-engine-decision.md) §4,
-> зобов'язання 10 і 11; [спека П4-B](2026-11-05-p4-b-client-data-design.md)
-> §6.4; звіти [ядра](2026-11-08-t4-core-spike-report.md) і
-> [UX](2026-11-08-t4-ux-spike-report.md).
+> Вхід: [рішення про рушій T4](t4-engine-decision-2026-11.md) §4,
+> зобов'язання 10 і 11; [спека П4-B](../../superpowers/specs/2026-11-05-p4-b-client-data-design.md)
+> §6.4; звіти [ядра](t4-core-spike-2026-11.md) і
+> [UX](t4-ux-spike-2026-11.md).
 
 ## Питання й відповідь
 

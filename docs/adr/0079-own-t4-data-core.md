@@ -3,7 +3,7 @@
 Status: accepted 2026-11-08
 Supersedes: ADR-0022
 Decided by: architect (approved by owner)
-Spec: [рішення про рушій T4](../superpowers/specs/2026-11-08-t4-engine-decision.md) §1–§3; [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §6 (Рд5, Рд15, Рд21, Рд22 у §2); [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р35)
+Spec: [рішення про рушій T4](../research/runtime/t4-engine-decision-2026-11.md) §1–§3; [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §6 (Рд5, Рд15, Рд21, Рд22 у §2); [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р35)
 Doc: [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context
@@ -38,7 +38,7 @@ ADR-0022 поклав рушій колекцій T4 на TanStack DB за ад�
 
 - Моделі не збігаються: близько третини механізмів планів B3 були обходами RC,
   на них припала приблизно половина major і blocker аудитів, зокрема безпекові
-  «стан після `dispose()`» ([рішення](../superpowers/specs/2026-11-08-t4-engine-decision.md) §2 п. 1).
+  «стан після `dispose()`» ([рішення](../research/runtime/t4-engine-decision-2026-11.md) §2 п. 1).
 - Готової бібліотеки під «сервер — джерело правди + версія рядка +
   keyset-вікна + команди + RLS» немає: рушії синхронізації вимагають власного
   сервера чи реплікації, нормалізовані кеші не мають власності підмножин (§2 п. 2).
@@ -46,9 +46,9 @@ ADR-0022 поклав рушій колекцій T4 на TanStack DB за ад�
   переплетень, `full` на 5000 рядків — p95 4,7 мс у node, ≤ 5 мс у браузері,
   обсяг ядра близько 2,4 тис. рядків, оракул зелений у Chromium і WebKit
   на dev і production збірці, після SSR-гідратації нуль запитів даних
-  ([ядро](../superpowers/specs/2026-11-08-t4-core-spike-report.md),
-  [UX і SSR](../superpowers/specs/2026-11-08-t4-ux-spike-report.md),
-  [realtime](../superpowers/specs/2026-11-08-t4-realtime-spike-report.md)).
+  ([ядро](../research/runtime/t4-core-spike-2026-11.md),
+  [UX і SSR](../research/runtime/t4-ux-spike-2026-11.md),
+  [realtime](../research/runtime/t4-realtime-spike-2026-11.md)).
 - Клас «стан після `dispose()`» закриває будова: один шлях запису з токеном
   покоління й надгробки з епохою (§2 п. 4).
 - Колекція на зріз змушує вручну узгоджувати сусідні колекції; рядок у пам'яті
