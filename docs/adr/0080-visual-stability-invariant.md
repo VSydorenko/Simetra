@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-08
 Decided by: architect (approved by owner)
-Spec: [рішення про рушій T4](../superpowers/specs/2026-11-08-t4-engine-decision.md) §3.2–§3.3; [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §6.5 (Рд33, Рд23 у §2); [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р36)
+Spec: [рішення про рушій T4](../research/runtime/t4-engine-decision-2026-11.md) §3.2–§3.3; [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §6.5 (Рд33, Рд23 у §2); [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р36)
 
 ## Context
 
@@ -37,7 +37,7 @@ Spec: [рішення про рушій T4](../superpowers/specs/2026-11-08-t4-e
 - Оновлення всіх активних виглядів на кожен чужий новий рядок множило б запити
   з кількістю списків (Рд23).
 - Гарантію тримають тести, а не дисципліна авторів екранів: ядро й оракул у
-  Chromium і WebKit довели правило ([UX-звіт](../superpowers/specs/2026-11-08-t4-ux-spike-report.md)).
+  Chromium і WebKit довели правило ([UX-звіт](../research/runtime/t4-ux-spike-2026-11.md)).
 
 ## Rejected
 

@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-08
 Decided by: architect (approved by owner)
-Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §12 (Рд38, Рд45 у §2); [рішення про рушій T4](../superpowers/specs/2026-11-08-t4-engine-decision.md) §3.8; [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §11
+Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §12 (Рд38, Рд45 у §2); [рішення про рушій T4](../research/runtime/t4-engine-decision-2026-11.md) §3.8; [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §11
 Doc: [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context
@@ -31,9 +31,9 @@ Doc: [Ядро даних клієнта](../architecture/client-data.md)
 ## Why
 
 - Модельний тест знайшов на спайку дефекти, яких цільові тести не ловили
-  (Рд38); пройшов 20 тис. випадкових переплетень ([ядро](../superpowers/specs/2026-11-08-t4-core-spike-report.md)).
+  (Рд38); пройшов 20 тис. випадкових переплетень ([ядро](../research/runtime/t4-core-spike-2026-11.md)).
 - Оракул ловить заборонені кадри на навмисно зламаних реалізаціях;
-  мутаційний самотест обов'язковий ([UX-звіт](../superpowers/specs/2026-11-08-t4-ux-spike-report.md)).
+  мутаційний самотест обов'язковий ([UX-звіт](../research/runtime/t4-ux-spike-2026-11.md)).
 - Вимога власника 2026-11-08: мерехтіння ловить CI, а не ручний прогін;
   обов'язкова перевірка з фільтром шляхів на рівні `on.paths` не звітувала б
   і блокувала б PR, тож фільтр — усередині job (Рд45).

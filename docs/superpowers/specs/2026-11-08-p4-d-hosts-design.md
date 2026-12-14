@@ -112,7 +112,7 @@ chromium/webkit × production/dev і стиснення відповідей (§
 Ціль збірки зрізу — пресет Nitro `node-server` (еталонна ціль, e2e);
 збірка Vercel у CI — #210, розгортання на Vercel — #215. Обхід #8139,
 дедуплікація пакета під `link:` (`resolve.dedupe`) і перевірка версії Rolldown
-у дереві — за [звітом П0 (а)](2026-11-04-p0-a-host-report.md) («Рішення, що
+у дереві — за [звітом П0 (а)](../../research/runtime/p0-a-host-spike-2026-11.md) («Рішення, що
 пропонуються»).
 
 ### 4.2 Server Function даних

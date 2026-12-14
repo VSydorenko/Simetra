@@ -38,7 +38,7 @@ outbox → Centrifugo у `postgres`. Власник виходить із Supaba
 - Centrifugo дає `recovered` і історію та одну точку авторизації; Supabase
   Realtime — ні. Спайк: з `force_recovery` після короткого розриву віддано всі
   50 пропущених сигналів (`recovered: true`), рестарт — нова епоха, приймач
-  перечитує ([realtime-звіт](../superpowers/specs/2026-11-08-t4-realtime-spike-report.md)).
+  перечитує ([realtime-звіт](../research/runtime/t4-realtime-spike-2026-11.md)).
 - Centrifugo і Supabase Realtime — at-most-once, споживач outbox губить сигнал
   на нетимчасовій помилці; тому доставка не є умовою коректності (Рд37).
 - Один транспорт — одні тести й одна модель відмов (Рд10, Р39).

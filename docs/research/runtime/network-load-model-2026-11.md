@@ -14,9 +14,9 @@
   скоупах, політика RLS за множиною скоупів користувача, `EXPLAIN (ANALYZE,
   BUFFERS)` під роллю читача. Кількість операторів читання — з коду T3
   (`packages/simetra/src/server/runtime.ts`, `readRows`). Затримки — зі звітів
-  спайків ([realtime](../../superpowers/specs/2026-11-08-t4-realtime-spike-report.md),
-  [UI й SSR](../../superpowers/specs/2026-11-08-t4-ux-spike-report.md),
-  [вікно](../../superpowers/specs/2026-11-08-t4-window-spike-report.md)).
+  спайків ([realtime](t4-realtime-spike-2026-11.md),
+  [UI й SSR](t4-ux-spike-2026-11.md),
+  [вікно](t4-window-spike-2026-11.md)).
 - **Куди лягли рішення:** [спека П4-B](../../superpowers/specs/2026-11-05-p4-b-client-data-design.md)
   Рд39–Рд45, §4.1, §4.5, §6.7, §12, §13; [платформна
   спека](../../superpowers/specs/2026-09-24-simetra-platform-design.md) Р42.

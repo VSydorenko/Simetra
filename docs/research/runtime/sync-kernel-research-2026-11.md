@@ -173,7 +173,7 @@
 ## Джерела
 
 - **Код** на `main` d80f5346: `packages/simetra/src/data/store/` (`core.ts`, `subsets.ts`, `writer.ts`, `readers.ts`, `receiver.ts`, `overlay.ts`, `object-store.ts`, `section-store.ts`, `epoch.ts`, `session.ts`, `scheduler.ts`, `batcher.ts`, `source.ts`, `snapshot.ts`, `ssr.ts`, `rights.ts`), `packages/simetra/src/data/centrifugo/index.ts`, `packages/simetra/src/model/runtime/ports.ts`.
-- **Спеки:** [П4-B](../../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §6.1, §6.2, §6.5, §6.7, §7, §8.4, §8.5, §9.3, §11, §12; [рішення про рушій T4](../../superpowers/specs/2026-11-08-t4-engine-decision.md).
+- **Спеки:** [П4-B](../../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §6.1, §6.2, §6.5, §6.7, §7, §8.4, §8.5, §9.3, §11, §12; [рішення про рушій T4](t4-engine-decision-2026-11.md).
 - **GitHub:** #328, #350, #206, #208, #111, #338, #227, #229, #264, #189.
 - **Зовнішнє (2026-11-23):**
   - https://www.npmjs.com/package/@tanstack/query-core/v/5.108.3
