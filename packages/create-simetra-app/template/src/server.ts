@@ -21,8 +21,8 @@ import { serverHash } from "./server/runtime"
 // мають що перевіряти
 import "./server/data-fn"
 
-// Відмова старту (§4.1): хибне оточення має зупинити сервер при імпорті entry,
-// а не першим запитом
+// Відмова старту (`docs/architecture/host-template.md` «Будова»): хибне
+// оточення має зупинити сервер при імпорті entry, а не першим запитом
 appOrigin()
 authSecret()
 agentOauthKeys()
@@ -60,7 +60,8 @@ function socketAddress(request: Request): string | undefined {
 }
 
 /**
- * Адреса клієнта за `SIMETRA_CLIENT_IP_SOURCE` (§4.3): `socket` (за
+ * Адреса клієнта за `SIMETRA_CLIENT_IP_SOURCE` (шаблон host-а «Серверний
+ * entry»): `socket` (за
  * замовчуванням) чи ім'я заголовка довіреного проксі.
  */
 function clientAddress(request: Request): string | undefined {
@@ -94,7 +95,10 @@ function isAsset(request: Request): boolean {
   return new URL(request.url).pathname.startsWith("/assets/")
 }
 
-/** Кеш і безпекові заголовки неасетних відповідей (§4.4); `sign-out` чистить кеш клієнта. */
+/**
+ * Кеш і безпекові заголовки неасетних відповідей (шаблон host-а «Серверний
+ * entry»); `sign-out` чистить кеш клієнта.
+ */
 function decorate(request: Request, response: Response): Response {
   if (isAsset(request)) return response
   const headers = new Headers(response.headers)

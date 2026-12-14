@@ -38,7 +38,11 @@ export interface HostScope {
   readonly stale: StaleBanner
   /** Шина вкладок: вихід в одній вкладці гасить решту (П4-B §6.3). */
   readonly tabs: TabBus
-  /** Адреса Centrifugo із знімка сервера (П4-D §4.6); без неї клієнт працює без сигналів. */
+  /**
+   * Адреса Centrifugo із знімка сервера
+   * (`docs/architecture/host-template.md` «Рантайм даних на
+   * сервері й у браузері»); без неї клієнт працює без сигналів.
+   */
   signalsUrl: string | undefined
   /** Фабрика сигналів за адресою: лише клієнт (на сервері `centrifuge` не вантажиться). */
   readonly createSignals:

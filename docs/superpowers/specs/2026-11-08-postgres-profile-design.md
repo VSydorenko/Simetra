@@ -536,48 +536,11 @@ FK з «Користувачів» на `better_auth."user"` немає (як С
 
 ### 4.4 Claims із сесії
 
-Host реалізує порт `VerifySession` (`packages/simetra/src/model/runtime/session.ts`)
-над Better Auth:
+Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Сесія й claims».
 
-1. `auth.api.getSession({ headers })` → сесія чи `null`.
-2. `null` → `null` (запит без сесії).
-3. Інакше claims `{ sub: session.user.id, is_anonymous: session.user.isAnonymous === true }`.
-
-Правила:
-
-- `sub` — рядок uuid у нижньому регістрі; `simetra.current_user_id()` шукає
-  ідентичність за `(better-auth, sub)` і повертає `NULL` для аноніма й
-  недійсного користувача (С5).
-- `role`, `iss`, `aud` у claims не потрібні: роль ставить `runCommand` чи
-  читання (`SET LOCAL ROLE`), а не claim.
-- Act-as — claim `act` за С5; Better Auth його не дає, тож його ставить
-  лише агентний шлях платформи (П4-F).
-- Недійсність діє на наступному запиті: claims формуються на кожен запит,
-  а `current_user_id()` читає `invalid`.
-- Шаблон host-а не вмикає кеш сесії в cookie (`session.cookieCache`): з
-  ним відкликана чи забанена сесія жила б до `maxAge` кешу без звернення
-  до бази, зокрема на endpoint-ах токенів і файлів.
-
-**Анонімна сесія читає як гість.** Сесія аноніма Better Auth має `sub`, а
-політика `<t>_public_read` для ролі запиту користувача відкриває рядки будь-
-кому з цією роллю (платформна спека §6.8). Тому T3 обирає роль запиту за
-claim `anonymousClaim` пресету: значення `true` чи `"true"` → роль призначення
-`anonymous` (`simetra_anon`), `false` чи `"false"` — `user`; SQL судить так
-само (`->> … = 'true'`). **Відсутній claim — відмова:** профіль з
-`anonymousClaim` ≠ `null` вимагає claim, інакше читання й команда
-відмовляють `command.unauthenticated` до будь-якого I/O (адаптер host-а, що
-забув claim, інакше тихо дав би анонімові роль `user`). Правило діє на
-claims із суб'єктом (`sub`). Анонім бачить лише
-`publicRead: anon`, команди йому відмовляють (`current_user_id()` —
-`NULL`), токенів Centrifugo й endpoint-ів файлів він не отримує. Правило
-діє в T3 для обох профілів на дверях Server Function (на `supabase` роль
-входу рантайму — член `anon`); у `supabase` двері
+Правило вибору ролі за `anonymousClaim` діє в T3 для обох профілів на дверях Server Function (на `supabase` роль входу рантайму — член `anon`); у `supabase` двері
 PostgREST ставлять роль за claim `role` провайдера, і їх вирівнює окреме
 рішення архітекторки (§14).
-
-**Вплив на код:** запис пресету в `project.ts`; адаптер `verifySession`
-Better Auth — у шаблоні host-а (П4-D), не в `simetra`: пакет не залежить від
-`better-auth`.
 
 **Тест:** DB-тест провізії на стеку `postgres` з таблицею, створеною
 справжньою міграцією Better Auth закріпленої версії (не рукописним DDL):

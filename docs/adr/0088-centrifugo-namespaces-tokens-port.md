@@ -3,7 +3,7 @@
 Status: accepted 2026-11-08
 Decided by: architect
 Spec: [профіль `postgres`](../superpowers/specs/2026-11-08-postgres-profile-design.md) §5.3, §6, §7 (ПГ7–ПГ10)
-Doc: [Реалтайм](../architecture/realtime.md)
+Doc: [Реалтайм](../architecture/realtime.md), [Шаблон host-а](../architecture/host-template.md)
 
 ## Context
 

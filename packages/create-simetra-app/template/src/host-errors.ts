@@ -20,7 +20,8 @@ export function errorCode(error: unknown): string {
 /**
  * Роутер дегідрує помилку збігу разом з її `message` (ShallowErrorPlugin), а
  * текст помилки `pg` чи loader-а — хост, роль, запит — клієнту не належить
- * (§4.2). Тож помилка збігу замінюється помилкою з одним кодом.
+ * (`docs/architecture/host-template.md` «Server Function даних»). Тож
+ * помилка збігу замінюється помилкою з одним кодом.
  */
 export function codedError(code: string): Error {
   return new Error(code)

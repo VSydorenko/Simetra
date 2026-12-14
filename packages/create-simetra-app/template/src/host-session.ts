@@ -34,7 +34,9 @@ export function createHostRuntime(options: {
 
 /**
  * Рантайм клієнта суб'єкта: транспорт `dataFn`, початкова видимість з
- * `document`, сигнали лише коли сервер віддав адресу Centrifugo (П4-D §4.6).
+ * `document`, сигнали лише коли сервер віддав адресу Centrifugo
+ * (`docs/architecture/host-template.md` «Рантайм даних на сервері й у
+ * браузері»).
  */
 export function createClientRuntime(
   scope: HostScope,

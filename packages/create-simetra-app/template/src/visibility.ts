@@ -4,7 +4,9 @@ import { markHydrated } from "simetra/shell"
 type Target = Pick<EventTarget, "addEventListener" | "removeEventListener">
 
 /**
- * `suspend()` і `resume()` кличе host, бо T4 не читає `document` (§4.6).
+ * `suspend()` і `resume()` кличе host, бо T4 не читає `document`
+ * (`docs/architecture/host-template.md` «Рантайм даних на сервері й у
+ * браузері»).
  * Пар не рахуємо: подія може загубитися чи повторитися, рантайм це витримує
  * (`suspend` ідемпотентний, повтор `resume` протягом 1 с зливається). Кожного
  * разу береться поточний рантайм тримача: після заміни події йдуть новому.

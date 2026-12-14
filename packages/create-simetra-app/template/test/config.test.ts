@@ -295,7 +295,8 @@ describe("authSettings", () => {
     ["SIMETRA_SIGN_IN_METHODS", "password,", /SIMETRA_SIGN_IN_METHODS/],
     ["SIMETRA_SIGN_IN_METHODS", ",", /SIMETRA_SIGN_IN_METHODS/],
     // Типовий пароль дає лише відсутня змінна: порожній перелік — відмова
-    // старту (П4-D §4.1), а не мовчки ввімкнений пароль
+    // старту (`docs/architecture/host-template.md` «Будова»), а не мовчки
+    // ввімкнений пароль
     ["SIMETRA_SIGN_IN_METHODS", "", /SIMETRA_SIGN_IN_METHODS/],
     ["SIMETRA_SIGN_IN_METHODS", "  ", /SIMETRA_SIGN_IN_METHODS/],
     ["SIMETRA_SIGN_IN_METHODS", " , ", /SIMETRA_SIGN_IN_METHODS/],

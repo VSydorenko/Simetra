@@ -43,7 +43,7 @@ function captureOptions() {
 }
 
 describe("establishServerSession", () => {
-  it("makes a runtime of the session subject, invisible, with the options of §4.6", () => {
+  it("makes a runtime of the session subject, invisible, with the options", () => {
     const options = captureOptions()
     const { scope, context } = newScope()
     const transport = vi.fn()
@@ -64,7 +64,9 @@ describe("establishServerSession", () => {
     // Серверний рантайм не клієнтський: ні банера, ні входу
     expect(options[0]?.onStaleClient).toBeUndefined()
     expect(options[0]?.onSessionChanged).toBeUndefined()
-    // Сервер сигналів не збирає, навіть коли знає їхню адресу (П4-D §4.6)
+    // Сервер сигналів не збирає, навіть коли знає їхню адресу
+    // (`docs/architecture/host-template.md` «Рантайм даних на
+    // сервері й у браузері»)
     expect(options[0]?.signals).toBeUndefined()
     runtime?.dispose()
   })

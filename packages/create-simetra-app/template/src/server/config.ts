@@ -1,4 +1,5 @@
-// Конфіг сервера з оточення (спека П4-D §4.1). Усе читається під час виклику,
+// Конфіг сервера з оточення (`docs/architecture/host-template.md`
+// «Будова»). Усе читається під час виклику,
 // а не при імпорті: збірка й клієнтський бандл не мають падати без оточення.
 import { createPrivateKey, createPublicKey } from "node:crypto"
 import type { SigningKey } from "simetra/server/signals"
@@ -298,7 +299,7 @@ export function authSettings(): AuthSettings {
   }
   const rawMethods = process.env[METHODS_VARIABLE]
   // Типовий пароль — лише без змінної: порожній перелік дає пункт "" і
-  // відмову нижче (П4-D §4.1), а не мовчки ввімкнений пароль
+  // відмову нижче (шаблон host-а «Будова»), а не мовчки ввімкнений пароль
   const methods = new Set(
     (rawMethods ?? "password").split(",").map((item) => item.trim())
   )

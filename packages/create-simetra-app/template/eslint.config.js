@@ -1,4 +1,5 @@
-// Лінт споживача (спека П4-D §4.7). Код host-а, що володіє пулом
+// Лінт споживача (`docs/architecture/host-template.md` «Лінт споживача»).
+// Код host-а, що володіє пулом
 // `simetra_runtime`, — домен довіри `runCommand` (Рт6): лінт тут — гігієна
 // цього домену, а не межа безпеки. Він ловить випадкову помилку, а не
 // навмисний обхід.
@@ -30,19 +31,19 @@ const GRANTED_IMPORTS = [
     // Типи драйвера безпечні: пул не з'являється
     allowTypeImports: true,
     message:
-      "A Postgres driver is imported only by src/server/runtime.ts and src/server/auth-db.ts (P4-D spec §4.7).",
+      "A Postgres driver is imported only by src/server/runtime.ts and src/server/auth-db.ts (docs/architecture/host-template.md «Лінт споживача»).",
   },
   {
     grant: ALLOW.server,
     regex: "^simetra/server(?:/.*)?$",
     message:
-      "simetra/server is imported only by src/server/** (P4 spec Рт15, P4-D spec §4.7).",
+      "simetra/server is imported only by src/server/** (P4 spec Рт15, docs/architecture/host-template.md «Лінт споживача»).",
   },
   {
     grant: ALLOW.instrument,
     regex: "^#instrument$",
     message:
-      "#instrument is imported only by the points named in P4-D spec §4.1 (Дх9).",
+      "#instrument is imported only by the points named in the GRANTS of this file (docs/architecture/host-template.md «Лінт споживача», Дх9).",
   },
   {
     grant: ALLOW.ssrTransport,
@@ -136,7 +137,7 @@ const ENV_RUNTIME_URL = [
 ].map((selector) => ({
   selector,
   message:
-    "SIMETRA_RUNTIME_DATABASE_URL is read only by src/server/runtime.ts (§4.7).",
+    "SIMETRA_RUNTIME_DATABASE_URL is read only by src/server/runtime.ts (docs/architecture/host-template.md «Лінт споживача»).",
 }))
 const SESSION_SQL = [
   "Literal[value=/SET\\s+ROLE|set_config|simetra\\.|request\\.jwt\\.claims/i]",
@@ -144,20 +145,23 @@ const SESSION_SQL = [
 ].map((selector) => ({
   selector,
   message:
-    "Session SQL (SET ROLE, set_config, simetra.*, request.jwt.claims) lives only in src/server/runtime.ts (§4.7).",
+    "Session SQL (SET ROLE, set_config, simetra.*, request.jwt.claims) lives only in src/server/runtime.ts (docs/architecture/host-template.md «Лінт споживача»).",
 }))
 const DYNAMIC_LOADING = [
   {
     selector: "ImportExpression:not([source.type='Literal'])",
-    message: "A dynamic import() needs a literal argument (§4.7).",
+    message:
+      "A dynamic import() needs a literal argument (docs/architecture/host-template.md «Лінт споживача»).",
   },
   {
     selector: "ImportSpecifier[imported.name='createRequire']",
-    message: "createRequire is forbidden in src/ (§4.7).",
+    message:
+      "createRequire is forbidden in src/ (docs/architecture/host-template.md «Лінт споживача»).",
   },
   {
     selector: "CallExpression[callee.property.name='createRequire']",
-    message: "createRequire is forbidden in src/ (§4.7).",
+    message:
+      "createRequire is forbidden in src/ (docs/architecture/host-template.md «Лінт споживача»).",
   },
 ]
 
