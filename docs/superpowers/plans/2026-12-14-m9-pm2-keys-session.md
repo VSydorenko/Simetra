@@ -121,18 +121,57 @@
 
 ## Задачі
 
-| # | Задача | Модулі | Готово, коли | Після | Команда |
-| --- | --- | --- | --- | --- | --- |
-| 0 | Якорі й поправки спек | план; спеки ключів §5.3, §5.4; спека прав §7; план квитанцій Р-КВ-7 | `orient --plan` і `doc anchors` без розбіжностей (або розбіжність — розвилка); поправки Р-ПМ2-1…Р-ПМ2-7 внесено; `doc lint` зелений | — | `doc anchors`; `doc lint` |
-| 1 | T0: claims, операції, рядок видачі, коди, каталог | `model/runtime/session.ts` (і предикат відмов службових claims), `operation.ts`, `envelope.ts`, `result.ts`, `catalog.ts`, `errors.ts`, `core.ts` (`COMMAND_CORE_ERRORS`: `errcode` кодів бази, зразок `principalNotPending`); `server/agent/verbs.ts`, `write-refusal.ts`, `errors.ts` (вичерпні `AGENT_OUTCOMES`, `HINTS`); `server/batch-version.ts`; `server/phase.ts` — лише заглушки `internal` у вичерпному `switch` (зразок `provisionPrincipal`); `model/runtime/catalog-compatibility.ts` | unit: схема claims (типи, відмови І-ПМ2-4) з мутацією; операції й форма передачі; закрита множина рядків видачі Р-ПМ2-5 у `wireRunResultFor` (рядок видачі на чужій позиції — відмова); предикат «без рядка» — таблиця за дією: `revokePrincipalKey` з `user` і без — `null` прийнято, `provisionPrincipal` з `user` — ні (мутація: повернути спільне `op.user === undefined` → червоне); каталог: поля лише на «Користувачах»; `OPERATION_VERBS` ховає обидві; нові поля підпадають під `operations: "equal"` `OBJECT_COMPATIBILITY_RULES` без зміни коду — тест суду сумісності на них | 0 | `run-tests unit --changed` |
-| 2 | T1: таблиця, гілки `current_user_id()`, виняток знімка, міграція фікстур | `compiler/rights/admin-tables.ts`, `compiler/platform/units.ts`, `compiler/rights/snapshot-sources.ts`; `test/db/rights-seed.ts` і файли з `serviceUser(` (`rights-analysis`, `rights-functions`, `service-users`), `scope-pin-rights` (Р-ПМ2-12) та інші DB-тести, що ставлять `user_kind` службового (`grep` `user_kind` по `packages/simetra/test/db` і `packages/designer/src/__tests__`) | unit: форма таблиці (CHECK виду й довжини хешу, `UNIQUE`, індекс живих); форма гілок; аналіз джерел знімка приймає `current_user_id()` з `principal_keys` (причина `principalKeys`), без неї — `rights.snapshot-source-unknown`; DB: І-ПМ2-1…І-ПМ2-7 на рівні гілок; міграція І-ПМ2-12; шаблон перегенеровано | 1 | `run-tests unit --changed`; `run-tests db --filter packages/simetra/test/db/<файл>` для кожного зміненого DB-файлу |
-| 3 | T1: функції ключів і політика `keyIssuer` | `compiler/rights/holders.ts`, новий `principal-key-units.ts`, `principal-names.ts`, `compiler/runtime-catalog.ts`, `compiler/rights/reader-table.ts`, збирання одиниць прав | unit: тест політики `keyIssuer` (носій `machine` випадає, `system` лишається) з мутацією; форма п'яти функцій (`SECURITY DEFINER`, `search_path = ''`, `EXECUTE` лише `simetra_command`, замок рядка `simetra.service_users` першим кроком); каталог дає операції ключів лише з `principals`; страж `rights-readers` зелений наявними класами (Р-ПМ2-2); шаблон перегенеровано | 2 | `run-tests unit --changed` |
-| 4 | T3: операції й методи ключів | `server/phase.ts`, `server/hook-context.ts`, `server/runtime.ts`, `server/transaction.ts` (серіалізатор Р-ПМ2-13), `server/errors.ts` (мапінг кодів бази на публічні), `server/data-handler.ts`, `server/response-budget.ts`, модуль генерації ключа поряд із `server/invitation-secret.ts`; `packages/designer/src/tools/data-tools.ts` (`data-command` відмовляє `issuePrincipalKey` і `revokePrincipalKey` за будь-яких прапорців, як `issueInvitation`: ключ ліг би в результат, який читає модель) | DB (designer, зразок `principals-runtime.db.test.ts`): функціональні випадки рядка ПМ2 — видача (самовидача, ключ входу), вхід і перев'язка, сесія й `run` у скоупі принципала (чужого не видно, `createdBy` = принципал), відкликання (свій ключ, усі, `principal.own-session-key`, чужий `keyId` — `no-right`), `principalKeys` без хешу і з відмовою сторонньому актору, принципал іншого виду чи недійсний — `principal.not-machine`, нова видача ключа входу відкликає попередній, ключ входу після строку й повторне споживання — `principal.invalid-key`, `principalSession` з ключем входу — `principal.invalid-key`, видача носієм `fullAccess` в окремій транзакції без інших записів — успіх, `ctx.run` з операцією ключа — `command.invalid` (Р-ПМ2-8, мутація: прибрати відмову → червоне), кожен вхід T3 відмовляє службовим claims з `act` (Р-ПМ2-13), ключ не за форматом — без звернення до бази, `systemSession` для `machine`/`human` — `command.unauthenticated`, доступність Р-ПМ2-7, пакет реєстрації творцем кореня — одна транзакція; unit T3 для відмов до бази | 3 | `run-tests unit --changed`; `run-tests db --filter packages/designer/src/__tests__/<файл>` |
-| 5 | DB: матриця видавців, паралельність, скан ключа | нові DB-тести в `packages/simetra/test/db/` і `packages/designer/src/__tests__/` | матриця видавців (І-ПМ2-8): адміністратор без `fullAccess`, кастомна роль на архетипі з `fullAccess`, неактивне членство чи призначення, носій іншого скоупу чи глобального рівня, носій `system` (успіх), носій `machine`, службовий без рядка `simetra.service_users` — `no-right`; видавець втратив `fullAccess` до входу — вхід відмовляє; межа двох постійних ключів (третій — `principal.key-limit`; два сплилі — новий видається); паралельність І-ПМ2-11, видача/видача, І-ПМ2-14; І-ПМ2-13; відкрита транзакція принципала не блокує відкликання всіх; І-ПМ2-9; кожна мутація з таблиці інваріантів проведена й записана в звіті задачі | 4 | `run-tests db --filter <файл>` для кожного нового файлу |
+### Задача 0 — Якорі й поправки спек
+
+- **Модулі:** план; спеки ключів §5.3, §5.4; спека прав §7; план квитанцій Р-КВ-7
+- **Готово, коли:** `orient --plan` і `doc anchors` без розбіжностей (або розбіжність — розвилка); поправки Р-ПМ2-1…Р-ПМ2-7 внесено; `doc lint` зелений
+- **Після:** —
+- **Команда:** `doc anchors`; `doc lint`
+- **Інваріанти:** немає.
+
+### Задача 1 — T0: claims, операції, рядок видачі, коди, каталог
+
+- **Модулі:** `model/runtime/session.ts` (і предикат відмов службових claims), `operation.ts`, `envelope.ts`, `result.ts`, `catalog.ts`, `errors.ts`, `core.ts` (`COMMAND_CORE_ERRORS`: `errcode` кодів бази, зразок `principalNotPending`); `server/agent/verbs.ts`, `write-refusal.ts`, `errors.ts` (вичерпні `AGENT_OUTCOMES`, `HINTS`); `server/batch-version.ts`; `server/phase.ts` — лише заглушки `internal` у вичерпному `switch` (зразок `provisionPrincipal`); `model/runtime/catalog-compatibility.ts`
+- **Готово, коли:** unit: схема claims (типи, відмови І-ПМ2-4) з мутацією; операції й форма передачі; закрита множина рядків видачі Р-ПМ2-5 у `wireRunResultFor` (рядок видачі на чужій позиції — відмова); предикат «без рядка» — таблиця за дією: `revokePrincipalKey` з `user` і без — `null` прийнято, `provisionPrincipal` з `user` — ні (мутація: повернути спільне `op.user === undefined` → червоне); каталог: поля лише на «Користувачах»; `OPERATION_VERBS` ховає обидві; нові поля підпадають під `operations: "equal"` `OBJECT_COMPATIBILITY_RULES` без зміни коду — тест суду сумісності на них
+- **Після:** 0
+- **Команда:** `run-tests unit --changed`
+- **Інваріанти:** рядки розділу плану «Інваріанти безпеки», де колонка «Задача» містить 1; мутації з них — у звіті задачі.
+
+### Задача 2 — T1: таблиця, гілки `current_user_id()`, виняток знімка, міграція фікстур
+
+- **Модулі:** `compiler/rights/admin-tables.ts`, `compiler/platform/units.ts`, `compiler/rights/snapshot-sources.ts`; `test/db/rights-seed.ts` і файли з `serviceUser(` (`rights-analysis`, `rights-functions`, `service-users`), `scope-pin-rights` (Р-ПМ2-12) та інші DB-тести, що ставлять `user_kind` службового (`grep` `user_kind` по `packages/simetra/test/db` і `packages/designer/src/__tests__`)
+- **Готово, коли:** unit: форма таблиці (CHECK виду й довжини хешу, `UNIQUE`, індекс живих); форма гілок; аналіз джерел знімка приймає `current_user_id()` з `principal_keys` (причина `principalKeys`), без неї — `rights.snapshot-source-unknown`; DB: І-ПМ2-1…І-ПМ2-7 на рівні гілок; міграція І-ПМ2-12; шаблон перегенеровано
+- **Після:** 1
+- **Команда:** `run-tests unit --changed`; `run-tests db --filter packages/simetra/test/db/<файл>` для кожного зміненого DB-файлу
+- **Інваріанти:** рядки розділу плану «Інваріанти безпеки», де колонка «Задача» містить 2; мутації з них — у звіті задачі.
+
+### Задача 3 — T1: функції ключів і політика `keyIssuer`
+
+- **Модулі:** `compiler/rights/holders.ts`, новий `principal-key-units.ts`, `principal-names.ts`, `compiler/runtime-catalog.ts`, `compiler/rights/reader-table.ts`, збирання одиниць прав
+- **Готово, коли:** unit: тест політики `keyIssuer` (носій `machine` випадає, `system` лишається) з мутацією; форма п'яти функцій (`SECURITY DEFINER`, `search_path = ''`, `EXECUTE` лише `simetra_command`, замок рядка `simetra.service_users` першим кроком); каталог дає операції ключів лише з `principals`; страж `rights-readers` зелений наявними класами (Р-ПМ2-2); шаблон перегенеровано
+- **Після:** 2
+- **Команда:** `run-tests unit --changed`
+- **Інваріанти:** рядки розділу плану «Інваріанти безпеки», де колонка «Задача» містить 3; мутації з них — у звіті задачі.
+
+### Задача 4 — T3: операції й методи ключів
+
+- **Модулі:** `server/phase.ts`, `server/hook-context.ts`, `server/runtime.ts`, `server/transaction.ts` (серіалізатор Р-ПМ2-13), `server/errors.ts` (мапінг кодів бази на публічні), `server/data-handler.ts`, `server/response-budget.ts`, модуль генерації ключа поряд із `server/invitation-secret.ts`; `packages/designer/src/tools/data-tools.ts` (`data-command` відмовляє `issuePrincipalKey` і `revokePrincipalKey` за будь-яких прапорців, як `issueInvitation`: ключ ліг би в результат, який читає модель)
+- **Готово, коли:** DB (designer, зразок `principals-runtime.db.test.ts`): функціональні випадки рядка ПМ2 — видача (самовидача, ключ входу), вхід і перев'язка, сесія й `run` у скоупі принципала (чужого не видно, `createdBy` = принципал), відкликання (свій ключ, усі, `principal.own-session-key`, чужий `keyId` — `no-right`), `principalKeys` без хешу і з відмовою сторонньому актору, принципал іншого виду чи недійсний — `principal.not-machine`, нова видача ключа входу відкликає попередній, ключ входу після строку й повторне споживання — `principal.invalid-key`, `principalSession` з ключем входу — `principal.invalid-key`, видача носієм `fullAccess` в окремій транзакції без інших записів — успіх, `ctx.run` з операцією ключа — `command.invalid` (Р-ПМ2-8, мутація: прибрати відмову → червоне), кожен вхід T3 відмовляє службовим claims з `act` (Р-ПМ2-13), ключ не за форматом — без звернення до бази, `systemSession` для `machine`/`human` — `command.unauthenticated`, доступність Р-ПМ2-7, пакет реєстрації творцем кореня — одна транзакція; unit T3 для відмов до бази
+- **Після:** 3
+- **Команда:** `run-tests unit --changed`; `run-tests db --filter packages/designer/src/__tests__/<файл>`
+- **Інваріанти:** рядки розділу плану «Інваріанти безпеки», де колонка «Задача» містить 4; мутації з них — у звіті задачі.
+
+### Задача 5 — DB: матриця видавців, паралельність, скан ключа
+
+- **Модулі:** нові DB-тести в `packages/simetra/test/db/` і `packages/designer/src/__tests__/`
+- **Готово, коли:** матриця видавців (І-ПМ2-8): адміністратор без `fullAccess`, кастомна роль на архетипі з `fullAccess`, неактивне членство чи призначення, носій іншого скоупу чи глобального рівня, носій `system` (успіх), носій `machine`, службовий без рядка `simetra.service_users` — `no-right`; видавець втратив `fullAccess` до входу — вхід відмовляє; межа двох постійних ключів (третій — `principal.key-limit`; два сплилі — новий видається); паралельність І-ПМ2-11, видача/видача, І-ПМ2-14; І-ПМ2-13; відкрита транзакція принципала не блокує відкликання всіх; І-ПМ2-9; кожна мутація з таблиці інваріантів проведена й записана в звіті задачі
+- **Після:** 4
+- **Команда:** `run-tests db --filter <файл>` для кожного нового файлу
+- **Інваріанти:** рядки розділу плану «Інваріанти безпеки», де колонка «Задача» містить 5; мутації з них — у звіті задачі.
 
 Ваги: 0 — тривіальна; 1–5 — ризикові (ідентичність, права, SQL, транзакції).
 
-## Задача 0 — деталі
+## Деталі задачі 0
 
 - `orient --plan docs/superpowers/plans/2026-12-14-m9-pm2-keys-session.md` і `doc anchors` на гілці виконання. Розбіжність якоря з кодом, що змінює рішення, — розвилка архітекторці до коду.
 - Поправки: ключі §5.3 — Р-ПМ2-1 (назва `keyIssuer`, форма суду на видачі), Р-ПМ2-5 (рядок `revokePrincipalKey` — `null`), Р-ПМ2-7; ключі §5.4 — Р-ПМ2-3, Р-ПМ2-4 у таблиці гілок; прав §7 — `keyIssuer` у переліку політик і рядок Р-ПМ2-2 про функції ідентичності поза доменом стража; план квитанцій Р-КВ-7 — рядок видачі ключа (Р-ПМ2-6); спека принципалів §3, рядок ПМ2 — «ні в квитанції» переходить у #111 (Р-ПМ2-6); П4-B §4.5 — `revokePrincipalKey` у наборі позицій `null` (Р-ПМ2-5); ключі §5.3 — операції ключів лише верхнього рівня `run` (Р-ПМ2-8). Усі рішення затверджено.
