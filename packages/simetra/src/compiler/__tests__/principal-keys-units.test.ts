@@ -2,7 +2,9 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { PLATFORM_ROLES } from "simetra/model"
 import type { CompiledModel } from "simetra/compiler"
 import { loadPlpgsqlParser, type PlpgsqlParser } from "../sql/plpgsql"
+import { loadShapeParsers, tree } from "./fixtures/sql-shape"
 import {
+  ORG_KIND_ID,
   PROJECT_FILE,
   compileRights,
   withRoles,
@@ -37,6 +39,7 @@ let withKeys: CompiledModel
 let withoutKeys: CompiledModel
 beforeAll(async () => {
   plpgsql = await loadPlpgsqlParser()
+  await loadShapeParsers()
   const compiled = async (flag: boolean) => {
     const result = await compileRights(withRoles(project(flag)))
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
@@ -125,11 +128,15 @@ describe("principal key functions", () => {
   it.each([FUNCTIONS.put, FUNCTIONS.revoke])(
     "%s reads the actor after the lock and refuses a dead session as unauthenticated",
     (signature) => {
-      const { first, statements } = topLevel(sqlOf(withKeys, signature)!)
+      const { statements } = topLevel(sqlOf(withKeys, signature)!)
+      const lock = statements.findIndex((s) =>
+        /FOR NO KEY UPDATE/.test(queries(s))
+      )
       const actor = statements.findIndex(
         (s) => s.target?.variable === "v_actor"
       )
-      expect(actor).toBeGreaterThan(statements.indexOf(first))
+      expect(lock).toBeGreaterThanOrEqual(0)
+      expect(actor).toBeGreaterThan(lock)
       expect(queries(statements[actor]!)).toBe(
         "v_actor := (SELECT simetra.current_user_id())"
       )
@@ -160,6 +167,31 @@ describe("principal key functions", () => {
     ).toBe(withKeys.contracts.rightsCatalogs.length)
     for (const sql of [put, enroll]) expect(sql).not.toContain("'system'")
   })
+
+  // І-ПМ2-13: інший актор відкликає й читає ключі лише з `administerRights`
+  // рівня принципала — рука рівня з рядка `simetra.service_users` (`v_kind`,
+  // `v_scope`), правами початку транзакції, а не будь-якого рівня.
+  it.each([
+    [FUNCTIONS.revoke, /\n {2}ELSIF NOT (.*?) THEN\n/s],
+    [
+      FUNCTIONS.keysOf,
+      /IF v_actor IS DISTINCT FROM p_user AND NOT (.*?) THEN\n/s,
+    ],
+  ])(
+    "%s judges another actor by administerRights of the principal's level",
+    (signature, condition) => {
+      const ORG = `'${ORG_KIND_ID}'::uuid`
+      const arm = (assignments: string, level: string) =>
+        `EXISTS (SELECT 1 FROM simetra.rights_mine('administerRights', '${assignments}') g WHERE g.action = 'administerRights' AND g.object = '${assignments}' AND ${level})`
+      const found = condition.exec(sqlOf(withKeys, signature)!)?.[1]
+      expect(found).toBeDefined()
+      expect(tree(`SELECT ${found}`)).toEqual(
+        tree(
+          `SELECT ((v_kind IS NULL AND ${arm("global_role_assignments", "g.level = 'global'")}) OR (v_kind = ${ORG} AND ${arm("org_role_assignments", `g.level = 'scope' AND g.level_id = ${ORG} AND g.scope = v_scope`)}))`
+        )
+      )
+    }
+  )
 
   it("adds no key function without principals", () => {
     expect(
