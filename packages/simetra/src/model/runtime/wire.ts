@@ -7,10 +7,11 @@ import { normalDateTime } from "../schemas/value-type"
 import { INTEGER_TEXT, encodeItemValue, isPlainObject } from "./values"
 
 /**
- * Кодек форми передачі (спека П4-B §4.4): рядок рантайму за логічними
- * іменами ↔ рядок за фізичними колонками. Живе в T0, бо `encodeRow` кличе
- * T3, а `decodeRow` — обидва адаптери T4 (і T3 в обробнику конверта, §4.5): одна семантика
- * значень з обох боків.
+ * Кодек форми передачі (`docs/architecture/data-read.md` «Кодек»): рядок
+ * рантайму за логічними іменами ↔ рядок за фізичними колонками. Живе в T0, бо
+ * `encodeRow` кличе T3, а `decodeRow` — обидва адаптери T4 (і T3 в обробнику
+ * конверта, читання даних «Конверт і обробник»): одна семантика значень з обох
+ * боків.
  *
  * Ключі виходу беруться лише з каталогу, а не з даних, і збираються через
  * `Map` → `Object.fromEntries`: ключ `__proto__` чи `constructor` у рядку не
@@ -349,15 +350,15 @@ function decodeLine(
 
 /**
  * Decodes a raw row of any source (Server Function or PostgREST) into a
- * collection row by the catalog entry (P4-B spec §4.4): `BigInt` becomes a JS
- * `bigint`; the version and the line number accept only integer text and
- * become a safe integer; `DateTime` becomes UTC `YYYY-MM-DDTHH:MM:SS.ffffffZ`;
- * an enumeration label becomes the value's logical name and a pair
- * `{ type: "<Kind>.<Name>", id }`; `Numeric`, `Date`, `Bytes`, `Json` and
- * `Raw` stay as they are. A card's `tabularSections` are keyed by logical
- * name instead of section id. Unknown keys and sections are ignored so an
- * older client survives a model extension; so is an unknown enumeration
- * label or pair target, unless `options.strict` is set.
+ * collection row by the catalog entry (`docs/architecture/data-read.md`
+ * «Кодек»): `BigInt` becomes a JS `bigint`; the version and the line number
+ * accept only integer text and become a safe integer; `DateTime` becomes UTC
+ * `YYYY-MM-DDTHH:MM:SS.ffffffZ`; an enumeration label becomes the value's
+ * logical name and a pair `{ type: "<Kind>.<Name>", id }`; `Numeric`, `Date`,
+ * `Bytes`, `Json` and `Raw` stay as they are. A card's `tabularSections` are
+ * keyed by logical name instead of section id. Unknown keys and sections are
+ * ignored so an older client survives a model extension; so is an unknown
+ * enumeration label or pair target, unless `options.strict` is set.
  *
  * Throws {@link WireDecodeError} with the physical column for a value of the
  * wrong form, and with `strict` also for an unknown label or target.

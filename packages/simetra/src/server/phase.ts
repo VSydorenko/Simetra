@@ -172,8 +172,9 @@ function rootInput(
 ): { id: string; memberId?: string } | { error: CommandError } {
   const creation = rootCreateOf(catalog, object, op)
   if (op.action !== "create") return { id: op.id }
-  // Ключ запису в шляху — `keyName` (спека П4-B §4.0): структурне `id` на
-  // дроті не відрізнити від колонки ключа `id`.
+  // Ключ запису в шляху — `keyName` (`docs/architecture/data-read.md`
+  // «Дві форми»): структурне `id` на дроті не відрізнити від колонки ключа
+  // `id`.
   const key = invalid(object.keyName, "attribute")
   if (creation === undefined) {
     if (op.id === undefined) return { error: key }
@@ -293,8 +294,8 @@ function schemaRefusal(
       ...(object === undefined ? {} : { object: refOf(object) }),
     }
   }
-  // Сегмент `id` операції — її ключ (спека П4-B §4.0): за відомого об'єкта
-  // шлях називає `keyName`, як і решта помилок цього об'єкта.
+  // Сегмент `id` операції — її ключ (читання даних «Дві форми»): за відомого
+  // об'єкта шлях називає `keyName`, як і решта помилок цього об'єкта.
   const indexed = batch && typeof index === "number" && path.length > 1
   const segments = operationRefusalPath(
     indexed ? path.slice(1) : path,
@@ -801,7 +802,7 @@ async function beforeWrite(
   )
   // Ключ поза чернеткою членства — дефект `creatorMember` операції кореня:
   // і шлях, і `object` — її, а не довідника членства. `id` чернетки — ключ
-  // запису, тож у шляху — `keyName` (спека П4-B §4.0).
+  // запису, тож у шляху — `keyName` (читання даних «Дві форми»).
   return checkDraft(
     tx,
     phase.object,

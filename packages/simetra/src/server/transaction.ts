@@ -69,10 +69,13 @@ export interface RuntimeState {
   maxTabularLines: number
   /**
    * `statement_timeout` ceiling of a server read statement, ms; `ctx.read`
-   * sets none (P4-B spec §4.5).
+   * sets none (`docs/architecture/data-read.md` «Транзакція й пакет»).
    */
   readTimeout: number
-  /** Time budget of one server read transaction, all its parts, ms (P4-B spec §4.2). */
+  /**
+   * Time budget of one server read transaction, all its parts, ms
+   * (`docs/architecture/data-read.md` «Транзакція й пакет»).
+   */
   readBudgetMs: number
   /**
    * The request roles of reads by session kind: `user` `undefined` — the
@@ -146,8 +149,9 @@ const BEGIN = statement("BEGIN ISOLATION LEVEL READ COMMITTED")
 export const COMMIT = statement("COMMIT")
 const ROLLBACK = statement("ROLLBACK")
 /**
- * The row version epoch of the database (P4-B spec §4.5): the one statement
- * of a read transaction and of a command transaction alike.
+ * The row version epoch of the database (`docs/architecture/data-read.md`
+ * «Умовне читання й епоха версій»): the one statement of a read transaction and
+ * of a command transaction alike.
  */
 export const EPOCH = statement(
   `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(ROW_VERSION_EPOCH_FUNCTION_NAME)}() AS epoch`
@@ -208,11 +212,12 @@ const COMMAND_CLAIMS_TEXT =
   `pg_catalog.set_config('lock_timeout', $3, true), ` +
   `pg_catalog.set_config('idle_in_transaction_session_timeout', $4, true), ` +
   transactionTimeout("$4")
-// Налаштування транзакції читання — теж одним оператором (спека П4-B §4.2):
-// `set_config('role', …, true)` діє як `SET LOCAL ROLE`, тож роль — без
-// окремого кругового запиту. Роль — останньою: решту виразів обчислює ще
-// роль входу, як і claims команди до `SET LOCAL ROLE`. Епоху цей оператор
-// не читає: `EXECUTE` перевіряється на старті виконавця, ще під роллю входу.
+// Налаштування транзакції читання — теж одним оператором
+// (`docs/architecture/data-read.md` «Транзакція й пакет»): `set_config('role',
+// …, true)` діє як `SET LOCAL ROLE`, тож роль — без окремого кругового запиту.
+// Роль — останньою: решту виразів обчислює ще роль входу, як і claims команди
+// до `SET LOCAL ROLE`. Епоху цей оператор не читає: `EXECUTE` перевіряється на
+// старті виконавця, ще під роллю входу.
 const READ_SETUP_TEXT =
   `${CLAIMS_TEXT}, pg_catalog.set_config('statement_timeout', $2, true), ` +
   `${transactionTimeout("$3")}, pg_catalog.set_config('role', $4, true)`
@@ -302,11 +307,11 @@ export function terminalOf(
 }
 
 /**
- * Відмова бази в транзакції читання (спека П4-B §4.2). Сесію, закриту
- * запобіжником (`25P03`, `25P04`), — `command.timeout` і знищення з'єднання:
- * `ROLLBACK` слати нікуди. Повтору читання немає (§6.11 П4), тож `40001` —
- * за мапінгом, `command.internal`. `lost` — обірване з'єднання: решта частин
- * отримує `command.unavailable`, а не `batch-aborted`.
+ * Відмова бази в транзакції читання (читання даних «Транзакція й пакет»).
+ * Сесію, закриту запобіжником (`25P03`, `25P04`), — `command.timeout` і
+ * знищення з'єднання: `ROLLBACK` слати нікуди. Повтору читання немає (§6.11
+ * П4), тож `40001` — за мапінгом, `command.internal`. `lost` — обірване
+ * з'єднання: решта частин отримує `command.unavailable`, а не `batch-aborted`.
  */
 export function readRefusal(
   raw: unknown,
@@ -339,9 +344,9 @@ export function readRefusal(
 const READ_TIMEOUT_SLACK_MS = 250
 
 /**
- * Бюджет часу транзакції читання (спека П4-B §4.2) — за правилом
- * {@link Transaction} `budget`: стелю оператора ставить налаштування, а
- * залишок, менший за чинну межу більш ніж на `READ_TIMEOUT_SLACK_MS`, —
+ * Бюджет часу транзакції читання (читання даних «Транзакція й пакет») — за
+ * правилом {@link Transaction} `budget`: стелю оператора ставить налаштування,
+ * а залишок, менший за чинну межу більш ніж на `READ_TIMEOUT_SLACK_MS`, —
  * окремий оператор перед наступним.
  */
 export class ReadBudget {
