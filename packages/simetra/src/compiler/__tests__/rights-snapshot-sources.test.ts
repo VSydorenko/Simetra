@@ -499,6 +499,28 @@ describe("actor snapshot sources", () => {
     ])
   })
 
+  // Гілка принципала `current_user_id()` читає ключі (спека ключів §5.4):
+  // функція досяжна з голів фактів, а таблиця — виняток, не невідоме.
+  it("takes the principal keys read by current_user_id for an exemption", async () => {
+    const files = snapshotSourcesDomain()
+    const project = JSON.parse(files.get("project.meta.json")!) as object
+    files.set(
+      "project.meta.json",
+      JSON.stringify({
+        ...project,
+        database: { provider: "postgres" },
+        principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
+      })
+    )
+    const result = await compileRights(files)
+    expectClean(result, { allow: ["rights.adopted-source-writes"] })
+    const found = snapshotSources(inputOf(result.model!))
+    expect(
+      found.exempt.find((e) => named(e) === "simetra.principal_keys")?.reason
+    ).toBe("principalKeys")
+    expect(found.unknown).toEqual([])
+  })
+
   it("sees through a model view", async () => {
     const files = snapshotSourcesDomain()
     files.set(

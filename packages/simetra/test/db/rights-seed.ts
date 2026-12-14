@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import pg from "pg"
 import type { CompiledModel } from "simetra/compiler"
 import {
@@ -104,6 +104,55 @@ export async function insert(
 export const profileLayer = (): Layer => ({
   [PROJECT_FILE]: { database: { provider: testProvider() } },
 })
+
+/**
+ * Налаштування `principals` проєкту (спека М9 §5.2): службові гілки
+ * `current_user_id()` є лише з ним (спека ключів §5.4). Шар поверх
+ * `profileLayer()` — поля проєкту зливаються поштучно.
+ */
+export const principalsLayer = (): Layer => ({
+  [PROJECT_FILE]: {
+    principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
+  },
+})
+
+/** Стан рядка ключа принципала; типово — живий постійний ключ. */
+export interface PrincipalKeyRow {
+  kind?: "entry" | "permanent"
+  /** Строк від `now()` інтервалом Postgres; типово — день. */
+  expiresIn?: string
+  revoked?: boolean
+  /** Хеш ключа hex; типово — `sha256` випадкових 32 байтів. */
+  hash?: string
+}
+
+/**
+ * Рядок `simetra.principal_keys` від власника, як його писатиме видача
+ * (спека ключів §5.3, Р-ПМ2-10), — без функцій ключів. Повертає hex хешу:
+ * значення claim `principal_key` сесії цього ключа.
+ */
+export async function principalKey(
+  client: pg.Client,
+  user: string,
+  row: PrincipalKeyRow = {}
+): Promise<string> {
+  const hash =
+    row.hash ?? createHash("sha256").update(randomBytes(32)).digest("hex")
+  await client.query(
+    `INSERT INTO simetra.principal_keys (id, user_id, kind, secret_hash, issued_by, issued_at, expires_at, revoked_by, revoked_at)
+     VALUES ($1, $2, $3, decode($4, 'hex'), $2, now(), now() + $5::interval, $6, $7)`,
+    [
+      randomUUID(),
+      user,
+      row.kind ?? "permanent",
+      hash,
+      row.expiresIn ?? "1 day",
+      row.revoked === true ? user : null,
+      row.revoked === true ? new Date() : null,
+    ]
+  )
+  return hash
+}
 
 /**
  * `fn` під режимом обслуговування прав у тій самій транзакції. Режим діє лише
