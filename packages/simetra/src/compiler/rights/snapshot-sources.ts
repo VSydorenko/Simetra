@@ -37,6 +37,7 @@ export type SnapshotExemptReason =
   | "declared"
   | "identities"
   | "serviceUsers"
+  | "principalKeys"
   | "materializedView"
   | "snapshot"
 
@@ -117,8 +118,8 @@ type Classified =
  * класифікується: таблиця виду — джерело; подання моделі прозоре;
  * матеріалізоване подання — виняток, лише коли всі його базові відношення —
  * винятки; виняток — прийняті джерела й їхні таблиці ролей, `CustomTable`,
- * `simetra.identities`, незмінний факт `simetra.service_users`, таблиці
- * знімка. Решта — невідоме (fail-closed): тригер знімка на ньому не стоїть,
+ * `simetra.identities`, незмінний факт `simetra.service_users`, ключі
+ * принципала `simetra.principal_keys`, таблиці знімка. Решта — невідоме (fail-closed): тригер знімка на ньому не стоїть,
  * і зміна такого відношення змінила б факт повз знімок.
  */
 export function snapshotSources(input: SnapshotSourcesInput): SnapshotSources {
@@ -151,6 +152,12 @@ export function snapshotSources(input: SnapshotSourcesInput): SnapshotSources {
       // змінюється повз знімок (спека М9 §5.2).
       if (table.origin.part === "serviceUsers")
         return { kind: "exempt", table: name, reason: "serviceUsers" }
+      // Ключі принципала читає гілка принципала `current_user_id()`: зміну
+      // ключа посеред транзакції ловить знімок актора на COMMIT (спека ключів
+      // §5.4) — він бачить іншого користувача й відхиляє транзакцію, тож
+      // знімок фактів її не потребує.
+      if (table.origin.part === "principalKeys")
+        return { kind: "exempt", table: name, reason: "principalKeys" }
       if (snapshotTables.has(key(name)))
         return { kind: "exempt", table: name, reason: "snapshot" }
       return { kind: "unknown" }

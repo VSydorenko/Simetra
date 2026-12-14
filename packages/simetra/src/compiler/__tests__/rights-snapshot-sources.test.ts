@@ -457,6 +457,48 @@ describe("actor snapshot sources", () => {
     ])
   })
 
+  // Ключі принципала (спека ключів §5.4): виняток за походженням
+  // `principalKeys`; та сама таблиця без походження — невідома.
+  it("exempts the principal keys by their origin", () => {
+    const input = inputOf(model)
+    const shell = "LANGUAGE sql STABLE SET search_path = ''"
+    const generated = [
+      ...input.generated.filter(
+        (u) => u.name !== RIGHTS_FUNCTIONS.myScopesLive.name
+      ),
+      {
+        ...generatedUnit(
+          `CREATE FUNCTION simetra.rights_my_scopes_live() RETURNS SETOF uuid ${shell} AS $$ SELECT k.user_id FROM simetra.principal_keys k $$`,
+          PLATFORM_SCHEMA,
+          parse
+        ),
+        module: "fake",
+        generator: "rights" as const,
+      },
+    ]
+    const found = snapshotSources({ ...input, generated })
+    expect(
+      found.exempt.find((e) => named(e) === "simetra.principal_keys")?.reason
+    ).toBe("principalKeys")
+    expect(found.unknown).toEqual([])
+    const stripped = snapshotSources({
+      ...input,
+      generated,
+      physical: {
+        ...input.physical,
+        tables: input.physical.tables.map((t) =>
+          t.name === "principal_keys" && isObjectOrigin(t.origin)
+            ? { ...t, origin: { objectId: t.origin.objectId } }
+            : t
+        ),
+      },
+    })
+    expect(stripped.unknown.map((u) => [u.relation, u.fact])).toEqual([
+      ["simetra.principal_keys", "rights"],
+      ["simetra.principal_keys", "scopes"],
+    ])
+  })
+
   it("sees through a model view", async () => {
     const files = snapshotSourcesDomain()
     files.set(

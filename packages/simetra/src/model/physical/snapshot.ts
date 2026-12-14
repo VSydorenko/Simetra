@@ -49,6 +49,7 @@ export interface ObjectOrigin {
     | "invitations"
     | "invitationJournal"
     | "serviceUsers"
+    | "principalKeys"
 }
 
 /**

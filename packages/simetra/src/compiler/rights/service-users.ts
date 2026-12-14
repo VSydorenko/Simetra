@@ -20,6 +20,16 @@ export const SERVICE_USERS_TABLE = {
   name: "service_users",
 } as const satisfies QualifiedName
 
+/**
+ * Сховище ключів принципала (спека ключів §5.3): лише `sha256` ключа, без
+ * грантів ролям; пишуть лише функції платформи від власника, читає гілка
+ * принципала `current_user_id()`.
+ */
+export const PRINCIPAL_KEYS_TABLE = {
+  schema: PLATFORM_SCHEMA,
+  name: "principal_keys",
+} as const satisfies QualifiedName
+
 /** Перелік службових видів для `IN (…)` — зі сталої T0, а не літералами. */
 export function serviceKindsSql(): string {
   return SERVICE_USER_KINDS.map(sqlLiteral).join(", ")
