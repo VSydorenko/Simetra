@@ -1,21 +1,97 @@
 import { z } from "zod"
+import { PROVIDER_IDENTITY_SOURCES } from "../schemas/project"
+
+// Анонімні claims усіх провайдерів: схема провайдера не знає, а службова
+// сесія не буває анонімною в жодному з них (спека ключів §5.4).
+const ANONYMOUS_CLAIMS: readonly string[] = [
+  ...new Set(
+    Object.values(PROVIDER_IDENTITY_SOURCES).flatMap((source) =>
+      source.anonymousClaim === null ? [] : [source.anonymousClaim]
+    )
+  ),
+]
+
+// Наявність — за власним ключем зі значенням, як `?` у базі: `JSON.stringify`
+// відкидає `undefined`, а claim прототипу в базу не йде.
+const present = (claims: Readonly<Record<string, unknown>>, key: string) =>
+  Object.hasOwn(claims, key) && claims[key] !== undefined
+
+/**
+ * Why service claims (principal keys spec §5.4) are refused, with the claim
+ * that refuses them; `undefined` — not refused. A session with
+ * `principal_key` or `system` carries neither the other one, nor `act`, nor
+ * `pin`, nor the anonymous claim of a provider set to `true`. Judges raw
+ * claims, so the serializer of T3 calls it where the schema does not run.
+ */
+// Одна функція для схеми й серіалізатора T3 (Р-ПМ2-13). База дає `NULL` за
+// тих самих умов (Р-ПМ2-4): `current_pin()` читає `pin` будь-якого актора,
+// тож відмова схеми — не єдиний захист.
+export function serviceClaimsRefusal(
+  claims: Readonly<Record<string, unknown>>
+): { path: string; message: string } | undefined {
+  const machine = present(claims, "principal_key")
+  const system = present(claims, "system")
+  if (!machine && !system) return undefined
+  if (machine && system) {
+    return {
+      path: "system",
+      message: "principal_key and system exclude each other",
+    }
+  }
+  for (const key of ["act", "pin"]) {
+    if (present(claims, key)) {
+      return { path: key, message: `a service session carries no ${key}` }
+    }
+  }
+  for (const key of ANONYMOUS_CLAIMS) {
+    // Текстову форму база судить так само (`->> … = 'true'`), як і `sessionKind`.
+    if (
+      present(claims, key) &&
+      (claims[key] === true || claims[key] === "true")
+    ) {
+      return { path: key, message: "a service session is not anonymous" }
+    }
+  }
+  return undefined
+}
 
 /**
  * Claims of the verified session (P4 spec Рт19). Решта claims іде в базу як
  * є, тож схема їх не відкидає.
  */
-export const sessionClaimsSchema = z.looseObject({
-  sub: z.string().min(1),
-  act: z.looseObject({ sub: z.string().min(1) }).optional(),
-  /**
-   * Scope pin (P4-F spec §5.1): the id of the top-level scope value an agent
-   * token is narrowed to. Only the MCP entry adapter sets it; the human
-   * session verifier never does.
-   */
-  // `z.guid()`, а не `z.uuid()`: значення скоупу — UUID рядка Postgres, а
-  // Postgres приймає UUID без RFC-варіанта.
-  pin: z.guid().optional(),
-})
+export const sessionClaimsSchema = z
+  .looseObject({
+    sub: z.string().min(1),
+    act: z.looseObject({ sub: z.string().min(1) }).optional(),
+    /**
+     * Scope pin (P4-F spec §5.1): the id of the top-level scope value an agent
+     * token is narrowed to. Only the MCP entry adapter sets it; the human
+     * session verifier never does.
+     */
+    // `z.guid()`, а не `z.uuid()`: значення скоупу — UUID рядка Postgres, а
+    // Postgres приймає UUID без RFC-варіанта.
+    pin: z.guid().optional(),
+    /**
+     * The session of a machine principal (principal keys spec §5.4): the
+     * lowercase hex `sha256` of its permanent key, never the key itself.
+     */
+    principal_key: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    /** The session of a system executor (principal keys spec §5.4). */
+    system: z.literal(true).optional(),
+  })
+  .superRefine((claims, ctx) => {
+    const refusal = serviceClaimsRefusal(claims)
+    if (refusal !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: [refusal.path],
+        message: refusal.message,
+      })
+    }
+  })
 
 export type SessionClaims = z.infer<typeof sessionClaimsSchema>
 
