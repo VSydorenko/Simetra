@@ -19,15 +19,15 @@ Parent: [спека принципалів](2026-12-11-m9-principals-design.md) 
 
 - принципал не `machine` чи недійсний — `principal.not-machine`;
 - **актор — сам принципал** (самовидача): функція ще раз перевіряє, що постійний ключ його сесії живий (інакше `command.unauthenticated`), тож видача не переживає паралельного відкликання; два живі постійні ключі вже є — `principal.key-limit`; вставляє постійний ключ (`kind = 'permanent'`, `expires_at = now() + keyExpiresInDays`);
-- **актор інший**: актор — дієвий носій `fullAccess` рівня принципала (рівень із `simetra.service_users`; носій — призначення самого архетипу з `fullAccess`, активне, з дійсним користувачем; носій виду `system` теж рахується, носій `machine` — ні: крадіжка його ключа дала б ключі всіх принципалів рівня). Права беруться на початок транзакції: функція, як `invitation_put`, відмовляє, коли знімок транзакції належить іншому актору, бере знімок фактів `rights` актора, якщо його ще немає (`rightsSnapshotLines`), і читає `rights_tx_holders` актора; кеш `rights_tx_start` не заповнює, бо `<вид>_root_creator` пізніше в тій самій транзакції вимагає його порожнім. Інакше `no-right`. Функція відкликає попередній живий ключ входу принципала й вставляє новий ключ входу (`kind = 'entry'`, `expires_at = now() + entryKeyExpiresInHours`).
+- **актор інший**: актор — дієвий носій `fullAccess` рівня принципала (рівень із `simetra.service_users`; носій — призначення самого архетипу з `fullAccess`, активне, з дійсним користувачем; носій виду `system` теж рахується, носій `machine` — ні: крадіжка його ключа дала б ключі всіх принципалів рівня). Правило виду має єдиного власника — політику носіїв `keyIssuer` (спека прав §7): `principal_enroll` судить видавця живо рядками `holderRows` цієї політики з `fullAccess`, а `principal_key_put` — рядком `rights_tx_holders` актора на рівні принципала й предикатом політики на акторі (вид незмінний, тож предикат рівний живому й знімку); рукописної перевірки виду немає. Права беруться на початок транзакції: функція, як `invitation_put`, відмовляє, коли знімок транзакції належить іншому актору, бере знімок фактів `rights` актора, якщо його ще немає (`rightsSnapshotLines`), і читає `rights_tx_holders` актора; кеш `rights_tx_start` не заповнює, бо `<вид>_root_creator` пізніше в тій самій транзакції вимагає його порожнім. Інакше `no-right`. Функція відкликає попередній живий ключ входу принципала й вставляє новий ключ входу (`kind = 'entry'`, `expires_at = now() + entryKeyExpiresInHours`).
 
-Результат — `{ keyId, key, kind, expiresAt }` окремим варіантом рядка операції в результаті `run` і у формі передачі. Ключ не потрапляє ні в журнал, ні в лог, ні в текст помилки, ні в сигнали, ні в квитанцію `mutationId` ([спека П4-B](2026-11-05-p4-b-client-data-design.md) §7.4): квитанція несе `{ keyId, kind, expiresAt }`, повтор за нею ключа не повертає — видають новий.
+Результат — `{ keyId, key, kind, expiresAt }` (`key` — `smk_` і 43 символи base64url) окремим варіантом рядка операції в результаті `run` і у формі передачі: рядки видачі — закрита множина за дією. Відкликання рядка не має: `revokePrincipalKey` — позиція `null` ([спека П4-B](2026-11-05-p4-b-client-data-design.md) §4.5). Ключ не потрапляє ні в журнал, ні в лог, ні в текст помилки, ні в сигнали, ні в квитанцію `mutationId` ([спека П4-B](2026-11-05-p4-b-client-data-design.md) §7.4): квитанція несе `{ keyId, kind, expiresAt }`, повтор за нею ключа не повертає — видають новий.
 
 **Вхід** — `CommandRuntime.principalEnroll(entryKey: string): Promise<{ keyId, key, expiresAt, claims }>`. Ключ не за форматом — `principal.invalid-key` без звернення до бази. T3 рахує `sha256` ключа входу, генерує постійний ключ і в короткій транзакції під `simetra_command` без claims кличе `simetra.principal_enroll(p_entry_hash bytea, p_new_hash bytea) RETURNS uuid` (`SECURITY DEFINER`, `EXECUTE` лише `simetra_command`):
 
 1. знаходить рядок ключа входу з цим хешем і бере замок його принципала; рядка немає — `NULL`;
 2. після замка споживає ключ атомарно: `UPDATE … SET revoked_at = now(), revoked_by = <принципал> WHERE secret_hash = p_entry_hash AND kind = 'entry' AND revoked_at IS NULL AND expires_at > now() RETURNING user_id`; нуль рядків — `NULL`. Так два паралельні входи одним ключем дають рівно один постійний ключ, а вхід після відкликання всіх чи після нової видачі ключа входу — `NULL`;
-3. судить видавця знову за живим станом: він і далі дієвий носій `fullAccess` рівня принципала (та сама форма носія, що у видачі, над поточними рядками призначень і членства), а принципал — `machine` і не `invalid`; інакше `NULL`. Той самий суд ще раз стоїть на `COMMIT` ключем черги `issuer` (§5.6); цей ключ додає блок ПМ3, а не ПМ2;
+3. судить видавця знову за живим станом: він і далі дієвий носій `fullAccess` рівня принципала (політика `keyIssuer` над поточними рядками призначень і членства; функція суду — одна, її бере й ПМ3), а принципал — `machine` і не `invalid`; інакше `NULL`. Той самий суд ще раз стоїть на `COMMIT` ключем черги `issuer` (§5.6); цей ключ додає блок ПМ3, а не ПМ2;
 4. **перев'язує** принципала: відкликає всі його живі постійні ключі й вставляє один новий постійний ключ з `issued_by` = видавець ключа входу й `entry_key_id` = ключ входу. Вхід — завжди заміна, тож межа двох постійних ключів тримається, а повторний вхід видавця з новим ключем входу видно: законна система втрачає сесію;
 5. повертає id принципала.
 
@@ -37,7 +37,9 @@ Parent: [спека принципалів](2026-12-11-m9-principals-design.md) 
 
 **Читання** — `CommandRuntime.principalKeys(session, userId)`: коротка транзакція `READ ONLY` під `simetra_command` з claims сесії кличе `simetra.principal_keys_of(p_user uuid)` (`SECURITY DEFINER`, `STABLE`, `EXECUTE` лише `simetra_command`). Суд — як у відкликанні (сам принципал або `administerRights` рівня), сторонньому актору — `no-right`. Повертає `id`, `kind`, `issued_by`, `entry_key_id`, `issued_at`, `expires_at`, `revoked_by`, `revoked_at` без хешу.
 
-**Доступність.** Каталог рантайму дає «Користувачам» `operations.issuePrincipalKey` і `operations.revokePrincipalKey` лише з `principals`, незалежно від рівнів призначень. Без них T3 відмовляє операціям ключів, `principalEnroll` і `principalKeys` до бази (`command.invalid`), як `acceptInvitation` без запрошень.
+**Доступність.** Каталог рантайму дає «Користувачам» `operations.issuePrincipalKey` і `operations.revokePrincipalKey` лише з `principals`, незалежно від рівнів призначень. Без `operations.issuePrincipalKey` T3 відмовляє `command.invalid` до бази операціям ключів, `principalEnroll`, `principalKeys`, `principalSession` і `systemSession`, як `acceptInvitation` без запрошень: функцій ключів без `principals` немає (`42883`), а без «Користувачів» `sub` службової сесії пройшов би як є.
+
+**Лише верхній рівень `run`.** Операції ключів у `ctx.run` хука — `command.invalid`: ключ не йде в код хука, а виняток хука платформа журналює. Пакет реєстрації — один `run`.
 
 **Реєстрація зовнішньої системи.** Новий скоуп зовнішньої системи починає людина одним пакетом: корінь (творець із `fullAccess`), учасник і призначення, `provisionPrincipal`, `issuePrincipalKey` — результат несе ключ входу. Творець без `fullAccess` у своїй ролі чи делегований адміністратор готує учасника й провізує принципала, а ключ входу видає носій `fullAccess`. Ключ входу доставляє застосунок поза платформою (показ один раз, разовий код спарювання). Системний виконавець нового кореня не створює (правило членства) і в чужому скоупі ключів не видає. Допустимий вибір моделі застосунку — зовнішні системи як об'єкти одного скоупу-власника, а не корені: тоді системний виконавець із `fullAccess` цього скоупу провізує принципалів і видає ключі входу сам.
 
@@ -50,19 +52,21 @@ Parent: [спека принципалів](2026-12-11-m9-principals-design.md) 
 - `principal_key` — hex `sha256` постійного ключа (64 символи `[0-9a-f]`);
 - `system` — лише `true`.
 
-Обидва разом, кожне з `act` чи `pin` — відмова схеми. Claims службового користувача несуть claim анонімності провайдера зі значенням `false` (на `postgres` — `is_anonymous`).
+Обидва разом, кожне з `act` чи `pin` — відмова схеми. Те саме в базі: `act`, `pin` і claim анонімності `true` у службовій гілці дають `NULL`, бо `current_pin()` читає `pin` будь-якого актора. Claims службового користувача несуть claim анонімності провайдера зі значенням `false` (на `postgres` — `is_anonymous`).
 
 **`CommandRuntime.principalSession(key: string): Promise<SessionClaims>`.** Ключ не за форматом — `principal.invalid-key` без звернення до бази. Інакше T3 рахує `sha256` і в короткій транзакції `READ ONLY` під `simetra_command` кличе `simetra.principal_session(p_hash bytea) RETURNS uuid` (`SECURITY DEFINER`, `STABLE`, `EXECUTE` лише `simetra_command`): id принципала з живим постійним ключем (користувач `machine` і не `invalid`) або `NULL`. `NULL` — той самий `principal.invalid-key`. Результат — `{ sub: <id>, principal_key: <hex>, is_anonymous: false }`. Ключа T3 не тримає й не журналює.
 
 **`CommandRuntime.systemSession(userId: string): Promise<SessionClaims>`.** Результат — `{ sub: userId, system: true, is_anonymous: false }`. Перевірки виду в T3 немає: її робить база на кожному операторі. Метод — для коду host-а (служби платформи, власний код host-а), не для входів, які приймають запити ззовні.
 
-**`simetra.current_user_id()`** обирає гілку за claims і лишається `SECURITY DEFINER`, `STABLE`, `SET search_path = ''`:
+**`simetra.current_user_id()`** обирає гілку за наявністю ключа claims (форма `?`, як `current_pin`) і лишається `SECURITY DEFINER`, `STABLE`, `SET search_path = ''`:
 
 | Claims | Повертає | Інакше |
 | --- | --- | --- |
 | є `principal_key` | `user_id` живого постійного ключа з цим хешем, коли `sub` = цей `user_id` як текст, користувач `machine` і не `invalid`, claim `act` відсутній | `NULL` |
 | є `system` = `true` | id рядка «Користувачів» = `sub`, коли він `system` і не `invalid`, claim `act` відсутній | `NULL` |
 | немає жодного | наявна гілка: ідентичність провайдера + `sub`, користувач не `invalid`, тепер ще й вид `human` чи `agent` | `NULL` |
+
+Значення службового claim не тієї форми, обидва службові ключі разом чи будь-яка нерозібрана гілка — `NULL`. Охорона наявності службових ключів стоїть і в `subjectUserFunction` (проєкт без «Користувачів»). Генератор спільний для профілів, тож вихід `supabase` теж змінюється.
 
 Без `principals` службових гілок немає: claims із `principal_key` чи `system` дають `NULL`. Ключ входу сесії не дає. Пошук ключа — за унікальним `secret_hash`; обгортка `(select simetra.current_user_id())` рахує його раз на запит (С9).
 
