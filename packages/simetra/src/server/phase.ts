@@ -23,6 +23,7 @@ import {
   type RuntimeOperationTarget,
   type RuntimeSection,
   CommandFailure,
+  PRINCIPAL_KEY_KINDS,
 } from "simetra/model"
 import { decodeCoreRow as decodeCore } from "./decode"
 import {
@@ -50,6 +51,7 @@ import type { Statement, Transaction } from "./transaction"
 import { checkNumberPrefix } from "./number-prefix"
 import { encodeItem } from "./values"
 import { invitationSecretHash, newInvitationSecret } from "./invitation-secret"
+import { newPrincipalKey, principalKeyHash } from "./principal-key"
 import {
   OpVersion,
   inChain,
@@ -575,10 +577,10 @@ function callOf(
     // Провізію виконує окрема фаза (`runProvisionPhase`): сюди вона не доходить.
     case "provisionPrincipal":
       throw new Error("internal: provisionPrincipal outside its phase")
-    // Фази ключів дає задача 4 блоку ПМ2 (спека ключів §5.3).
+    // Ключі виконують окремі фази (`runKeyIssuePhase`, `runKeyRevokePhase`).
     case "issuePrincipalKey":
     case "revokePrincipalKey":
-      throw new Error(`internal: ${op.action} has no phase yet`)
+      throw new Error(`internal: ${op.action} outside its phase`)
   }
 }
 
@@ -767,6 +769,14 @@ async function runNested(
   } catch (error) {
     tx.abort(error instanceof CommandFailure ? error.error : invalid())
   }
+  // Ключі — лише верхній рівень `run` (Р-ПМ2-8): ключ не йде в код хука, а
+  // виняток хука платформа журналює.
+  if (op.action === "issuePrincipalKey" || op.action === "revokePrincipalKey") {
+    tx.abort({
+      ...invalid("action", "structural"),
+      object: { kind: op.object.kind, name: op.object.name },
+    })
+  }
   // `ctx.run` завжди суворий: опція виклику `run` його не вимикає. Носій
   // версій — свій: ланцюг вкладеного запуску зовнішнього не живить.
   return runPhase(tx, op, false, new Map())
@@ -856,6 +866,10 @@ export async function runPhase(
   if (op.action === "issueInvitation") return runIssuePhase(tx, found, op)
   if (op.action === "provisionPrincipal") {
     return runProvisionPhase(tx, found, op, chain)
+  }
+  if (op.action === "issuePrincipalKey") return runKeyIssuePhase(tx, found, op)
+  if (op.action === "revokePrincipalKey") {
+    return runKeyRevokePhase(tx, found, op)
   }
   const { object } = found
   // `delete`, `publish`, `unpublish` поза згорткою: версія — власна з дроту.
@@ -1195,20 +1209,89 @@ async function runIssuePhase(
     [contextOf(found, op), call],
     writePhase(object, op)
   )
-  const text = rows[0]?.r
-  let parsed: ReturnType<typeof issueCoreSchema.safeParse> | undefined
-  try {
-    parsed =
-      typeof text === "string"
-        ? issueCoreSchema.safeParse(JSON.parse(text))
-        : undefined
-  } catch {
-    parsed = undefined
-  }
+  const parsed = coreJson(issueCoreSchema, rows[0]?.r)
   // У журнал аномалії — без відповіді ядра: секрету в ній немає, але й
   // тексту бази журнал не потребує.
-  if (parsed?.success !== true) coreAnomaly(tx, object)
-  return { secret, expiresAt: parsed.data.expiresAt }
+  if (parsed === undefined) coreAnomaly(tx, object)
+  return { secret, expiresAt: parsed.expiresAt }
+}
+
+/** Текст `jsonb` ядра за схемою; не тієї форми — `undefined`. */
+function coreJson<T>(schema: z.ZodType<T>, text: unknown): T | undefined {
+  if (typeof text !== "string") return undefined
+  try {
+    const parsed = schema.safeParse(JSON.parse(text))
+    return parsed.success ? parsed.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Рядок ядра видачі ключа: id, вид і строк — ключа база не бачить. */
+const keyPutSchema = z.strictObject({
+  keyId: z.guid(),
+  kind: z.enum(PRINCIPAL_KEY_KINDS),
+  expiresAt: z.string().min(1),
+})
+
+/**
+ * Фаза видачі ключа принципала (спека ключів §5.3): як видача запрошення —
+ * без хуків, без запису в набір змін і без сигналу, бо рядка «Користувачів»
+ * вона не змінює. Ключ T3 генерує сам; база отримує лише його `sha256`, а
+ * ключ іде тільки в рядок результату. Вид ключа — постійний при самовидачі,
+ * ключ входу інакше — вирішує функція. Сесія з `act` — відмова до ядра;
+ * функція перевіряє те саме ще раз.
+ */
+async function runKeyIssuePhase(
+  tx: Transaction,
+  found: Target,
+  op: PreparedOperation
+): Promise<Record<string, unknown>> {
+  const { object, target } = found
+  if (tx.actClaim) tx.abort(actForbidden(op.object, "issuePrincipalKey"))
+  const key = newPrincipalKey()
+  const call: Statement = {
+    text: `SELECT ${fn(target)}($1::uuid, pg_catalog.decode($2, 'hex')) AS r`,
+    params: [op.id, await principalKeyHash(key)],
+  }
+  const { rows } = await tx.enqueue(
+    [contextOf(found, op), call],
+    writePhase(object, op)
+  )
+  const parsed = coreJson(keyPutSchema, rows[0]?.r)
+  // У журнал аномалії — без відповіді ядра й без ключа.
+  if (parsed === undefined) coreAnomaly(tx, object)
+  return {
+    keyId: parsed.keyId,
+    key,
+    kind: parsed.kind,
+    expiresAt: parsed.expiresAt,
+  }
+}
+
+/**
+ * Фаза відкликання ключів принципала (спека ключів §5.3): без хуків, без
+ * зміни й без сигналу; позиція результату — `null` (`ROWLESS_OPERATIONS`).
+ * Без `key` — усі живі ключі принципала. Сесія з `act` — відмова до ядра.
+ */
+async function runKeyRevokePhase(
+  tx: Transaction,
+  found: Target,
+  op: PreparedOperation & { action: "revokePrincipalKey" }
+): Promise<null> {
+  const { object, target } = found
+  if (tx.actClaim) tx.abort(actForbidden(op.object, op.action))
+  const call: Statement = {
+    text: `SELECT ${fn(target)}($1::uuid, $2::uuid) AS r`,
+    params: [op.id, op.key ?? null],
+  }
+  const { rows } = await tx.enqueue(
+    [contextOf(found, op), call],
+    writePhase(object, op)
+  )
+  // Функція `void`: рівно один рядок відповіді, інше — аномалія.
+  if (rows.length !== 1) coreAnomaly(tx, object)
+  return null
 }
 
 /**
@@ -1263,13 +1346,33 @@ async function runProvisionPhase(
 }
 
 /**
+ * Платформні дії, яких сесія з claim `act` не виконує (спека запрошень §4,
+ * спека принципалів §5.2, спека ключів §5.3): секрет, ключ чи службовий
+ * користувач лягли б у контекст агента, а ключами керує застосунок, не
+ * агент. Одне джерело для відмови до бази (`runCommand`) і для фаз.
+ */
+export const ACT_REFUSED_ACTIONS = [
+  "issueInvitation",
+  "provisionPrincipal",
+  "issuePrincipalKey",
+  "revokePrincipalKey",
+] as const satisfies readonly ObjectOperation[]
+
+export type ActRefusedAction = (typeof ACT_REFUSED_ACTIONS)[number]
+
+export const isActRefused = (
+  action: ObjectOperation
+): action is ActRefusedAction =>
+  (ACT_REFUSED_ACTIONS as readonly ObjectOperation[]).includes(action)
+
+/**
  * Відмова платформної дії в сесії з claim `act` (спека запрошень §4, крок 2;
  * спека принципалів §5.2, крок 1): секрет чи службовий користувач лягли б у
  * контекст агента.
  */
 export const actForbidden = (
   object: MetadataRef,
-  operation: "issueInvitation" | "provisionPrincipal"
+  operation: ActRefusedAction
 ): CommandError => ({
   code: "command.forbidden",
   object: { kind: object.kind, name: object.name },

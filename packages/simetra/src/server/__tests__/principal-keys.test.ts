@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import {
   runtimeCatalogSchema,
   type HookContext,
@@ -13,7 +14,18 @@ import { createDataHandler } from "../data-handler"
 import type { RequestOrigin } from "../origin"
 import { failureOf } from "./fake-database"
 import { ID, commandObject, rootCatalog } from "./fixtures"
-import { HARNESS_EPOCH, USER, create, session, setup } from "./harness"
+import {
+  COMMIT,
+  EPOCH,
+  HARNESS_EPOCH,
+  OPEN,
+  USER,
+  context,
+  create,
+  session,
+  setup,
+  type Override,
+} from "./harness"
 
 /**
  * Операції ключів принципала в T3 (спека ключів §5.3): агент їх не бачить і
@@ -46,6 +58,22 @@ const users = commandObject({
 const keysCatalog: RuntimeCatalog = runtimeCatalogSchema.parse({
   ...rootCatalog,
   objects: [...rootCatalog.objects, users],
+})
+
+/** Той самий каталог без `principals`: «Користувачі» без операцій ключів. */
+const withoutKeys: RuntimeCatalog = runtimeCatalogSchema.parse({
+  ...rootCatalog,
+  objects: [
+    ...rootCatalog.objects,
+    commandObject({
+      id: USERS_ID,
+      name: "Users",
+      table: "users",
+      scopeKindId: undefined,
+      scopeColumn: undefined,
+      signal: false,
+    }),
+  ],
 })
 
 const issue = {
@@ -247,4 +275,185 @@ describe("the key issue row through the data handler", () => {
     // Журнал — лише опис дефекту: рядок несе ключ.
     expect(log.mock.calls).toEqual([["issuePrincipalKey row of a wrong shape"]])
   })
+})
+
+// Фази ключів (спека ключів §5.3): видача — ключ генерує T3, у базу йде
+// лише `sha256`, ключ — тільки в рядку результату; відкликання — позиція
+// `null`. Ні набору змін, ні сигналу: рядка «Користувачів» вони не змінюють.
+describe("the key phases", () => {
+  const KEY_ID = "22222222-2222-4222-8222-222222222222"
+  const OTHER_KEY = "33333333-3333-4333-8333-333333333333"
+  const EXPIRES = "2026-12-15T10:00:00+00:00"
+  const put =
+    (kind = "entry"): Override =>
+    (text) =>
+      text.includes("principal_key_put")
+        ? {
+            rows: [
+              {
+                r: JSON.stringify({ keyId: KEY_ID, kind, expiresAt: EXPIRES }),
+              },
+            ],
+          }
+        : text.includes("principal_key_revoke")
+          ? { rows: [{ r: "" }] }
+          : undefined
+  const sha256 = (text: string) =>
+    createHash("sha256").update(text).digest("hex")
+  const putCall = (hash: string) => ({
+    text: `SELECT "simetra"."principal_key_put"($1::uuid, pg_catalog.decode($2, 'hex')) AS r`,
+    params: [ID, hash],
+  })
+
+  it.each(["entry", "permanent"])(
+    "issues a %s key: the database gets only its sha256, the row carries the key",
+    async (kind) => {
+      const { db, runtime, log } = await setup(put(kind), {
+        catalog: keysCatalog,
+      })
+      const result = await runtime.run(session, issue)
+      const row = result.rows[0] as { key: string }
+      expect(row).toEqual({
+        keyId: KEY_ID,
+        key: expect.stringMatching(/^smk_[A-Za-z0-9_-]{43}$/),
+        kind,
+        expiresAt: EXPIRES,
+      })
+      expect(db.calls).toEqual([
+        ...OPEN,
+        context("issuePrincipalKey", "users", ID),
+        putCall(sha256(row.key)),
+        EPOCH,
+        COMMIT,
+        { release: false },
+      ])
+      expect(JSON.stringify(db.calls)).not.toContain(row.key)
+      expect(result.changes).toEqual([])
+      expect(result.reconciliation).toEqual([null])
+      expect(log).not.toHaveBeenCalled()
+    }
+  )
+
+  it("issues a new key on every call", async () => {
+    const { runtime } = await setup(put(), { catalog: keysCatalog })
+    const first = await runtime.run(session, issue)
+    const second = await runtime.run(session, issue)
+    expect(first.rows[0]!.key).not.toBe(second.rows[0]!.key)
+  })
+
+  it("an issue answer of a wrong shape is command.internal, the key kept out of the log", async () => {
+    const { runtime, log } = await setup(
+      (text) =>
+        text.includes("principal_key_put")
+          ? { rows: [{ r: JSON.stringify({ keyId: KEY_ID }) }] }
+          : undefined,
+      { catalog: keysCatalog }
+    )
+    expect(await failureOf(runtime.run(session, issue))).toEqual({
+      code: "command.internal",
+    })
+    expect(log).toHaveBeenCalled()
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/smk_/)
+  })
+
+  it.each<[string, Operation, string | null]>([
+    ["one key", { ...revoke, key: OTHER_KEY }, OTHER_KEY],
+    ["every key", revoke, null],
+  ])("revokes %s with a null row and no change", async (_, op, key) => {
+    const { db, runtime } = await setup(put(), { catalog: keysCatalog })
+    const result = await runtime.run(session, op)
+    expect(result.rows).toEqual([null])
+    expect(result.changes).toEqual([])
+    expect(db.calls).toContainEqual({
+      text: `SELECT "simetra"."principal_key_revoke"($1::uuid, $2::uuid) AS r`,
+      params: [ID, key],
+    })
+  })
+
+  it.each([
+    ["principal.not-machine", issue],
+    ["principal.key-limit", issue],
+    ["principal.own-session-key", revoke],
+  ] as const)(
+    "maps %s of the function to its code on the Users object",
+    async (code, op) => {
+      const { runtime } = await setup(
+        (text) =>
+          text.includes("principal_key_")
+            ? { error: Object.assign(new Error(code), { code: "P0001" }) }
+            : undefined,
+        { catalog: keysCatalog }
+      )
+      expect(await failureOf(runtime.run(session, op))).toEqual({
+        code,
+        object: USERS,
+        operation: op.action,
+      })
+    }
+  )
+
+  // Р-ПМ2-7: без операцій ключів у каталозі (без `principals`) — відмова до
+  // бази, функцій ключів там немає.
+  it.each([issue, revoke])(
+    "$action without key operations in the catalog is command.invalid before the database",
+    async (op) => {
+      const { db, runtime } = await setup(undefined, {
+        catalog: withoutKeys,
+      })
+      expect(await failureOf(runtime.run(session, op))).toEqual({
+        code: "command.invalid",
+        path: "action",
+        pathKind: "structural",
+        object: USERS,
+      })
+      expect(db.calls).toEqual([])
+    }
+  )
+})
+
+// І-ПМ2-10: сесія з `act` ключів не видає й не відкликає — відмова до бази.
+describe("key operations in a session with act", () => {
+  const agentSession = { ...session, act: { sub: "agent-1" } }
+  it.each([issue, revoke])(
+    "$action is command.forbidden before the database",
+    async (op) => {
+      const { db, runtime } = await setup(undefined, { catalog: keysCatalog })
+      expect(await failureOf(runtime.run(agentSession, [create, op]))).toEqual({
+        code: "command.forbidden",
+        object: USERS,
+        operation: op.action,
+      })
+      expect(db.calls).toEqual([])
+    }
+  )
+})
+
+// Р-ПМ2-8: операції ключів — лише верхній рівень `run`; `ctx.run` хука
+// відмовляє `command.invalid` до функції ключів, і команда відкочується.
+describe("a key operation in ctx.run", () => {
+  it.each([issue, revoke])(
+    "$action is command.invalid before the key function",
+    async (op) => {
+      const { db, runtime } = await setup(undefined, {
+        catalog: keysCatalog,
+        objectModules: {
+          "Catalog.Client": {
+            async beforeWrite({ ctx, draft }) {
+              await ctx.run(op as never)
+              return draft
+            },
+          },
+        },
+      })
+      expect(await failureOf(runtime.run(session, create))).toEqual({
+        code: "command.invalid",
+        path: "action",
+        pathKind: "structural",
+        object: USERS,
+      })
+      expect(
+        db.calls.some((c) => "text" in c && c.text.includes("principal_key_"))
+      ).toBe(false)
+    }
+  )
 })

@@ -30,6 +30,7 @@ import { inCommand, outsideCommand, rejectNested } from "./hook-context"
 import type { Chain } from "./batch-version"
 import {
   actForbidden,
+  isActRefused,
   prepareInput,
   runPhase,
   type PreparedOperation,
@@ -1000,15 +1001,16 @@ export async function runCommand(
     })
   }
   const claims = claimsText(session, "service")
-  // Видача й провізія в сесії з `act` — відмова до бази (спека запрошень §4,
-  // крок 2; спека принципалів §5.2, крок 1): секрет чи службовий користувач
-  // лягли б у контекст агента. Фаза перевіряє те саме для `ctx.run`.
-  const refused = ops.find(
-    (op) =>
-      op.action === "issueInvitation" || op.action === "provisionPrincipal"
-  )
-  if (refused !== undefined && hasActClaim(claims)) {
-    throw new CommandFailure(actForbidden(refused.object, refused.action))
+  // Видача, провізія й ключі в сесії з `act` — відмова до бази (спека
+  // запрошень §4, крок 2; спека принципалів §5.2, крок 1; спека ключів
+  // §5.3): секрет, ключ чи службовий користувач лягли б у контекст агента.
+  // Фаза перевіряє те саме для `ctx.run`.
+  if (hasActClaim(claims)) {
+    for (const op of ops) {
+      if (isActRefused(op.action)) {
+        throw new CommandFailure(actForbidden(op.object, op.action))
+      }
+    }
   }
   // Знімок входу одразу й копія на кожну спробу: ні викликач після виклику,
   // ні невдала спроба не змінюють того, що виконує наступна. Id, які
