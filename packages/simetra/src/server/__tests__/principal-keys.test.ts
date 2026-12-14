@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import {
   runtimeCatalogSchema,
+  type CommandError,
   type HookContext,
   type Operation,
   type RuntimeCatalog,
@@ -15,13 +16,17 @@ import type { RequestOrigin } from "../origin"
 import { failureOf } from "./fake-database"
 import { ID, commandObject, rootCatalog } from "./fixtures"
 import {
+  BEGIN,
   COMMIT,
   EPOCH,
   HARNESS_EPOCH,
   OPEN,
+  ROLE,
   USER,
+  commandClaims,
   context,
   create,
+  readSetup,
   session,
   setup,
   type Override,
@@ -456,4 +461,253 @@ describe("a key operation in ctx.run", () => {
       ).toBe(false)
     }
   )
+})
+
+// Методи ключів (спека ключів §5.3, §5.4): форма ключа й доступність — до
+// бази; вхід фіксує будь-яку відповідь функції; ключ не йде ні в оператори,
+// крім свого хешу, ні в журнал.
+describe("the key methods", () => {
+  const ENTRY = `smk_${"E".repeat(43)}`
+  const KEY_ID = "22222222-2222-4222-8222-222222222222"
+  const EXPIRES = "2026-12-15T10:00:00+00:00"
+  const READ_ONLY = {
+    text: "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY",
+    params: [],
+  }
+  const sha256 = (text: string) =>
+    createHash("sha256").update(text).digest("hex")
+  // Claims без сесії: функції входу й сесії не судять актора.
+  const noClaims = () => {
+    const claims = commandClaims()
+    return { ...claims, params: ["", ...claims.params.slice(1)] }
+  }
+  const enrolled =
+    (r: string | null): Override =>
+    (text) =>
+      text.includes("principal_enroll") ? { rows: [{ r }] } : undefined
+  const enrollCall = (key: string) => ({
+    text: `SELECT "simetra"."principal_enroll"(pg_catalog.decode($1, 'hex'), pg_catalog.decode($2, 'hex')) AS r`,
+    params: [sha256(ENTRY), sha256(key)],
+  })
+  const ANSWER = JSON.stringify({
+    userId: USER,
+    keyId: KEY_ID,
+    expiresAt: EXPIRES,
+  })
+
+  it("enrolls: the entry key and the new key reach the database only as sha256", async () => {
+    const { db, runtime, log } = await setup(enrolled(ANSWER), {
+      catalog: keysCatalog,
+    })
+    const result = await runtime.principalEnroll(ENTRY)
+    expect(result).toEqual({
+      keyId: KEY_ID,
+      key: expect.stringMatching(/^smk_[A-Za-z0-9_-]{43}$/),
+      expiresAt: EXPIRES,
+      claims: {
+        sub: USER,
+        principal_key: sha256(result.key),
+        is_anonymous: false,
+      },
+    })
+    expect(result.key).not.toBe(ENTRY)
+    expect(db.calls).toEqual([
+      { connect: true },
+      BEGIN,
+      noClaims(),
+      ROLE,
+      enrollCall(result.key),
+      COMMIT,
+      { release: false },
+    ])
+    expect(JSON.stringify(db.calls)).not.toContain(result.key)
+    expect(JSON.stringify(db.calls)).not.toContain(ENTRY)
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  // Ключ входу одноразовий: спожитий у транзакції, де функція дала `NULL`
+  // (видавця понижено), він мусить лишитися спожитим — `COMMIT`, не відкат.
+  it("commits a NULL answer, then refuses with principal.invalid-key", async () => {
+    const { db, runtime } = await setup(enrolled(null), {
+      catalog: keysCatalog,
+    })
+    expect(await failureOf(runtime.principalEnroll(ENTRY))).toEqual({
+      code: "principal.invalid-key",
+    })
+    expect(db.calls.slice(-2)).toEqual([COMMIT, { release: false }])
+  })
+
+  it("rolls back an answer of a wrong shape as command.internal", async () => {
+    const { db, runtime, log } = await setup(
+      enrolled(JSON.stringify({ userId: USER })),
+      { catalog: keysCatalog }
+    )
+    expect(await failureOf(runtime.principalEnroll(ENTRY))).toEqual({
+      code: "command.internal",
+    })
+    expect(db.calls).not.toContainEqual(COMMIT)
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/smk_/)
+  })
+
+  it("gives the session of a permanent key from one READ ONLY transaction without claims", async () => {
+    const KEY = `smk_${"P".repeat(43)}`
+    const { db, runtime } = await setup(
+      (text) =>
+        text.includes("principal_session")
+          ? { rows: [{ id: USER }] }
+          : undefined,
+      { catalog: keysCatalog }
+    )
+    expect(await runtime.principalSession(KEY)).toEqual({
+      sub: USER,
+      principal_key: sha256(KEY),
+      is_anonymous: false,
+    })
+    expect(db.calls).toEqual([
+      { connect: true },
+      READ_ONLY,
+      { ...readSetup(), params: ["", "15000", "16000", "simetra_command"] },
+      {
+        text: `SELECT "simetra"."principal_session"(pg_catalog.decode($1, 'hex'))::text AS id`,
+        params: [sha256(KEY)],
+      },
+      COMMIT,
+      { release: false },
+    ])
+  })
+
+  it("a NULL session is principal.invalid-key", async () => {
+    const { runtime } = await setup(
+      (text) =>
+        text.includes("principal_session")
+          ? { rows: [{ id: null }] }
+          : undefined,
+      { catalog: keysCatalog }
+    )
+    expect(
+      await failureOf(runtime.principalSession(`smk_${"P".repeat(43)}`))
+    ).toEqual({ code: "principal.invalid-key" })
+  })
+
+  it("gives the system session without the database", async () => {
+    const { db, runtime } = await setup(undefined, { catalog: keysCatalog })
+    expect(await runtime.systemSession(USER)).toEqual({
+      sub: USER,
+      system: true,
+      is_anonymous: false,
+    })
+    expect(db.calls).toEqual([])
+  })
+
+  it.each([
+    ["no prefix", "E".repeat(47)],
+    ["a short key", "smk_short"],
+    ["a key with a padding", `smk_${"E".repeat(42)}=`],
+    ["not a string", 42],
+  ])(
+    "a key of no form (%s) is principal.invalid-key before the database",
+    async (_, key) => {
+      const { db, runtime } = await setup(undefined, { catalog: keysCatalog })
+      expect(await failureOf(runtime.principalEnroll(key as string))).toEqual({
+        code: "principal.invalid-key",
+      })
+      expect(await failureOf(runtime.principalSession(key as string))).toEqual({
+        code: "principal.invalid-key",
+      })
+      expect(db.calls).toEqual([])
+    }
+  )
+
+  // Р-ПМ2-7: без операцій ключів у каталозі — відмова до бази кожного
+  // методу: функцій немає, а `sub` службової сесії пройшов би як є.
+  it("every key method is command.invalid without key operations, before the database", async () => {
+    const { db, runtime } = await setup(undefined, { catalog: withoutKeys })
+    for (const call of [
+      () => runtime.principalEnroll(ENTRY),
+      () => runtime.principalSession(ENTRY),
+      () => runtime.systemSession(USER),
+      () => runtime.principalKeys(session, USER),
+    ])
+      expect(await failureOf(call())).toEqual({ code: "command.invalid" })
+    expect(db.calls).toEqual([])
+  })
+
+  describe("principalKeys", () => {
+    const record = {
+      id: KEY_ID,
+      kind: "permanent",
+      issuedBy: USER,
+      entryKeyId: null,
+      issuedAt: EXPIRES,
+      expiresAt: EXPIRES,
+      revokedBy: null,
+      revokedAt: null,
+    }
+    const listed: Override = (text) =>
+      text.includes("principal_keys_of")
+        ? { rows: [{ r: JSON.stringify(record) }] }
+        : undefined
+
+    it("reads the log under the command role with the session's claims", async () => {
+      const { db, runtime } = await setup(listed, { catalog: keysCatalog })
+      expect(await runtime.principalKeys(session, USER)).toEqual([record])
+      expect(db.calls[1]).toEqual(READ_ONLY)
+      expect(db.calls[2]).toEqual(readSetup("simetra_command"))
+      expect(db.calls[3]).toMatchObject({ params: [USER] })
+    })
+
+    it("maps a refusal of the function", async () => {
+      const { runtime } = await setup(
+        (text) =>
+          text.includes("principal_keys_of")
+            ? {
+                error: Object.assign(new Error("command.forbidden"), {
+                  code: "42501",
+                  detail: "no-right",
+                }),
+              }
+            : undefined,
+        { catalog: keysCatalog }
+      )
+      expect(await failureOf(runtime.principalKeys(session, USER))).toEqual({
+        code: "command.forbidden",
+        reason: "no-right",
+      })
+    })
+
+    it.each<[string, Record<string, unknown>, string, CommandError]>([
+      [
+        "a session with act",
+        { ...session, act: { sub: "agent-1" } },
+        USER,
+        { code: "command.forbidden" },
+      ],
+      [
+        "a session without sub",
+        { is_anonymous: false },
+        USER,
+        { code: "command.unauthenticated" },
+      ],
+      [
+        "a machine session with act",
+        { ...session, principal_key: "a".repeat(64), act: { sub: "agent-1" } },
+        USER,
+        { code: "command.unauthenticated" },
+      ],
+      [
+        "a user id that is no uuid",
+        session,
+        "user-1",
+        { code: "command.invalid" },
+      ],
+    ])("refuses %s before the database", async (_, claims, user, error) => {
+      const { db, runtime } = await setup(listed, { catalog: keysCatalog })
+      expect(
+        await failureOf(
+          runtime.principalKeys(claims as unknown as SessionClaims, user)
+        )
+      ).toEqual(error)
+      expect(db.calls).toEqual([])
+    })
+  })
 })

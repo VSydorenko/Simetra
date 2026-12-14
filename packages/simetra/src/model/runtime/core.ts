@@ -153,6 +153,15 @@ export const RIGHTS_REQUIRE_ERROR = {
  */
 export const INVITATION_ACCEPT_FUNCTION_NAME = "invitation_accept"
 
+/**
+ * The principal key functions in the `simetra` schema that T3 calls by name
+ * (principal keys spec §5.3, §5.4): T1 generates them only with
+ * `principals`; the issue and revoke functions come from the runtime catalog.
+ */
+export const PRINCIPAL_ENROLL_FUNCTION_NAME = "principal_enroll"
+export const PRINCIPAL_SESSION_FUNCTION_NAME = "principal_session"
+export const PRINCIPAL_KEYS_OF_FUNCTION_NAME = "principal_keys_of"
+
 /** Тригер ієрархії відмовляє поза `READ COMMITTED` (спека П4 §6.6). */
 export const HIERARCHY_ISOLATION_ERROR = {
   errcode: "0A000",

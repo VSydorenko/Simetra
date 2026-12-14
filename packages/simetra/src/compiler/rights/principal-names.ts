@@ -1,4 +1,9 @@
-import { PLATFORM_SCHEMA } from "simetra/model"
+import {
+  PLATFORM_SCHEMA,
+  PRINCIPAL_ENROLL_FUNCTION_NAME,
+  PRINCIPAL_KEYS_OF_FUNCTION_NAME,
+  PRINCIPAL_SESSION_FUNCTION_NAME,
+} from "simetra/model"
 import type { QualifiedName } from "../contracts"
 import { generatedTableFunctionName } from "./generated-names"
 
@@ -49,9 +54,15 @@ export const PRINCIPAL_KEY_PUT_FUNCTION = platformFunction("principal_key_put")
 export const PRINCIPAL_KEY_REVOKE_FUNCTION = platformFunction(
   "principal_key_revoke"
 )
-export const PRINCIPAL_KEYS_OF_FUNCTION = platformFunction("principal_keys_of")
-export const PRINCIPAL_ENROLL_FUNCTION = platformFunction("principal_enroll")
-export const PRINCIPAL_SESSION_FUNCTION = platformFunction("principal_session")
+export const PRINCIPAL_KEYS_OF_FUNCTION = platformFunction(
+  PRINCIPAL_KEYS_OF_FUNCTION_NAME
+)
+export const PRINCIPAL_ENROLL_FUNCTION = platformFunction(
+  PRINCIPAL_ENROLL_FUNCTION_NAME
+)
+export const PRINCIPAL_SESSION_FUNCTION = platformFunction(
+  PRINCIPAL_SESSION_FUNCTION_NAME
+)
 
 /**
  * Вид ключа черги перевірок прав на `COMMIT` (спека М9 §5.2, крок 3): права

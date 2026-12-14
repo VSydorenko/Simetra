@@ -12,6 +12,9 @@ import {
   STORAGE_FUNCTIONS,
   PROVIDER_API_ROLES,
   PROVIDER_IDENTITY_SOURCES,
+  PRINCIPAL_KEY_KINDS,
+  PRINCIPAL_KEYS_OF_FUNCTION_NAME,
+  PRINCIPAL_SESSION_FUNCTION_NAME,
   isAnonymousClaimValue,
   PROVIDER_LOGIN_ROLES,
   PROVIDER_OWNER_ROLES,
@@ -53,6 +56,11 @@ import {
 } from "./reconcile"
 import { logsDatabaseError, type ErrorPhase, type ReadTarget } from "./errors"
 import { invitationSecretHash } from "./invitation-secret"
+import {
+  isPrincipalKeyText,
+  newPrincipalKey,
+  principalKeyHash,
+} from "./principal-key"
 import { originRefused, type RequestOrigin } from "./origin"
 import { rejectNested } from "./hook-context"
 import {
@@ -98,8 +106,10 @@ import {
   releaseCommitted,
   runAccept,
   runCommand,
+  runEnroll,
   hasActClaim,
   claimsText,
+  NO_CLAIMS,
   FileAttachFailure,
   type LogEntry,
   type RuntimeState,
@@ -389,7 +399,83 @@ export interface CommandRuntime {
     session: SessionClaims,
     origin: RequestOrigin
   ): Promise<Workspace[]>
+  /**
+   * Enrolls a machine principal by its entry key (principal keys spec §5.3):
+   * consumes the entry key and rebinds the principal to one new permanent
+   * key — every live permanent key of it is revoked — in a short command
+   * transaction without claims. Rejects with `CommandFailure` before the
+   * database: `command.invalid` in a catalog without principal keys,
+   * `principal.invalid-key` for a key that is not `smk_` and 43 base64url
+   * characters. The database answer is committed whatever it is (a consumed
+   * entry key stays consumed), then an unknown, expired, consumed or revoked
+   * entry key and an issuer who no longer holds `fullAccess` at the
+   * principal's level alike are `principal.invalid-key`. The permanent key
+   * is in the result once and nowhere else.
+   */
+  principalEnroll(entryKey: string): Promise<PrincipalEnrollment>
+  /**
+   * The session claims of a machine principal by its permanent key
+   * (principal keys spec §5.4): `sub`, `principal_key` (the hex `sha256` of
+   * the key) and the provider's anonymous claim set to `false`. One
+   * `READ ONLY` transaction under the command role without claims. Rejects
+   * with `CommandFailure`: `command.invalid` without principal keys;
+   * `principal.invalid-key` for a key not of the form (before the
+   * database), unknown, revoked or expired, an entry key, or a principal
+   * that is not a valid `machine`.
+   */
+  principalSession(key: string): Promise<SessionClaims>
+  /**
+   * The session claims of a system executor (principal keys spec §5.4):
+   * `sub` = `userId`, `system: true` and the provider's anonymous claim set
+   * to `false`, without a database call. The database judges the kind on
+   * every statement: a `userId` that is not a valid `system` user gets
+   * `command.unauthenticated` from a command. For host code only, never for
+   * an entry that accepts requests from outside. Rejects with
+   * `command.invalid` without principal keys.
+   */
+  systemSession(userId: string): Promise<SessionClaims>
+  /**
+   * The key log of a principal, without hashes (principal keys spec §5.3):
+   * one `READ ONLY` transaction under the command role with the session's
+   * claims. The principal itself or an actor with `administerRights` at the
+   * principal's level reads it; anyone else gets `command.forbidden`
+   * `no-right`. Rejects with `CommandFailure` before the database:
+   * `command.invalid` without principal keys or for a `userId` that is not
+   * a UUID, `command.unauthenticated` for an invalid session,
+   * `command.forbidden` for a session with the `act` claim.
+   */
+  principalKeys(
+    session: SessionClaims,
+    userId: string
+  ): Promise<PrincipalKeyRecord[]>
 }
+
+/** The result of {@link CommandRuntime.principalEnroll}. */
+export interface PrincipalEnrollment {
+  keyId: string
+  /** The new permanent key: shown here once. */
+  key: string
+  /** The end of the key, as the database clock set it. */
+  expiresAt: string
+  /** The session claims of the key, as `principalSession` gives them. */
+  claims: SessionClaims
+}
+
+/** One key of {@link CommandRuntime.principalKeys}: never the key or its hash. */
+export type PrincipalKeyRecord = z.infer<typeof principalKeyRecordSchema>
+
+// Рядок журналу ключів у формі API (camelCase, як `keyId` рядка видачі);
+// строки — текстом `jsonb`, як `expiresAt` видачі.
+const principalKeyRecordSchema = z.strictObject({
+  id: z.guid(),
+  kind: z.enum(PRINCIPAL_KEY_KINDS),
+  issuedBy: z.guid(),
+  entryKeyId: z.guid().nullable(),
+  issuedAt: z.string().min(1),
+  expiresAt: z.string().min(1),
+  revokedBy: z.guid().nullable(),
+  revokedAt: z.string().min(1).nullable(),
+})
 
 /** The membership an accepted invitation created. */
 export interface AcceptedInvitation {
@@ -984,8 +1070,156 @@ export async function createCommandRuntime(
     acceptInvitation: (session, secret, origin) =>
       acceptInvitation(state, session, secret, origin),
     workspaces: (session, origin) => workspaces(state, session, origin),
+    principalEnroll: (entryKey) => principalEnroll(state, entryKey),
+    principalSession: (key) => principalSession(state, key),
+    systemSession: async (userId) => {
+      rejectNested()
+      requirePrincipalKeys(state)
+      return serviceSession(state, userId, { system: true })
+    },
+    principalKeys: (session, userId) => principalKeys(state, session, userId),
   }
   return runtime
+}
+
+/**
+ * Без операцій ключів у каталозі (Р-ПМ2-7) функцій ключів у базі немає
+ * (`42883`), а без «Користувачів» `sub` службової сесії пройшов би як є:
+ * методи й операції ключів відмовляють до бази.
+ */
+function requirePrincipalKeys(state: RuntimeState): void {
+  if (
+    !state.catalog.objects.some(
+      (o) => o.operations?.issuePrincipalKey !== undefined
+    )
+  ) {
+    throw new CommandFailure({ code: "command.invalid" })
+  }
+}
+
+const INVALID_KEY: CommandError = { code: "principal.invalid-key" }
+
+/**
+ * Claims службової сесії (спека ключів §5.4): claim анонімності провайдера —
+ * явно `false`, бо сесію без нього T3 відмовляє, а `true` — відмова
+ * службовим claims.
+ */
+function serviceSession(
+  state: RuntimeState,
+  sub: string,
+  service: { principal_key: string } | { system: true }
+): SessionClaims {
+  const anonymous =
+    PROVIDER_IDENTITY_SOURCES[state.catalog.provider].anonymousClaim
+  return {
+    sub,
+    ...service,
+    ...(anonymous === null ? {} : { [anonymous]: false }),
+  }
+}
+
+/**
+ * Вхід принципала (спека ключів §5.3): форма ключа — до бази; постійний
+ * ключ генерується раз, до спроб, — повтор після відкату бере той самий.
+ */
+async function principalEnroll(
+  state: RuntimeState,
+  entryKey: string
+): Promise<PrincipalEnrollment> {
+  rejectNested()
+  requirePrincipalKeys(state)
+  if (!isPrincipalKeyText(entryKey)) throw new CommandFailure(INVALID_KEY)
+  const key = newPrincipalKey()
+  const hash = await principalKeyHash(key)
+  const answer = await runEnroll(state, await principalKeyHash(entryKey), hash)
+  // Оракула «ключ був, але спожитий чи видавця понижено» немає.
+  if (answer === null) throw new CommandFailure(INVALID_KEY)
+  return {
+    keyId: answer.keyId,
+    key,
+    expiresAt: answer.expiresAt,
+    claims: serviceSession(state, answer.userId, { principal_key: hash }),
+  }
+}
+
+const PRINCIPAL_SESSION = `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(PRINCIPAL_SESSION_FUNCTION_NAME)}(pg_catalog.decode($1, 'hex'))::text AS id`
+
+/**
+ * Сесія принципала за постійним ключем (спека ключів §5.4): функція бази —
+ * без claims, під роллю команд (`EXECUTE` лише їй). Ключа T3 не тримає.
+ */
+async function principalSession(
+  state: RuntimeState,
+  key: string
+): Promise<SessionClaims> {
+  rejectNested()
+  requirePrincipalKeys(state)
+  if (!isPrincipalKeyText(key)) throw new CommandFailure(INVALID_KEY)
+  const hash = await principalKeyHash(key)
+  const user = await inShortTransaction(
+    state,
+    BEGIN_READ_ONLY,
+    [
+      readSetupStatement(
+        NO_CLAIMS,
+        state.readTimeout,
+        state.readBudgetMs + 1000,
+        PLATFORM_ROLES.command
+      ),
+    ],
+    async (send) => {
+      const { rows } = await send({ text: PRINCIPAL_SESSION, params: [hash] })
+      const id = rows[0]?.id
+      if (
+        rows.length !== 1 ||
+        (id !== null && !uuidSchema.safeParse(id).success)
+      )
+        throw new Error("principal_session answered no user id")
+      return id as string | null
+    }
+  )
+  if (user === null) throw new CommandFailure(INVALID_KEY)
+  return serviceSession(state, user, { principal_key: hash })
+}
+
+const PRINCIPAL_KEYS_OF = `SELECT pg_catalog.jsonb_build_object('id', k.id, 'kind', k.kind, 'issuedBy', k.issued_by, 'entryKeyId', k.entry_key_id, 'issuedAt', k.issued_at, 'expiresAt', k.expires_at, 'revokedBy', k.revoked_by, 'revokedAt', k.revoked_at)::text AS r FROM ${ident(PLATFORM_SCHEMA)}.${ident(PRINCIPAL_KEYS_OF_FUNCTION_NAME)}($1::uuid) k ORDER BY k.issued_at, k.id`
+
+/**
+ * Журнал ключів принципала (спека ключів §5.3): коротка транзакція `READ
+ * ONLY` під роллю команд з claims сесії; суд актора — у функції. Сесія з
+ * `act` ключів не читає (І-ПМ2-10): відмова до бази.
+ */
+async function principalKeys(
+  state: RuntimeState,
+  session: SessionClaims,
+  userId: string
+): Promise<PrincipalKeyRecord[]> {
+  rejectNested()
+  requirePrincipalKeys(state)
+  checkedKind(state.catalog.provider, session)
+  const claims = claimsText(session, "schema")
+  if (hasActClaim(claims)) throw new CommandFailure(FORBIDDEN)
+  if (!uuidSchema.safeParse(userId).success) {
+    throw new CommandFailure({ code: "command.invalid" })
+  }
+  return inShortTransaction(
+    state,
+    BEGIN_READ_ONLY,
+    [
+      readSetupStatement(
+        claims,
+        state.readTimeout,
+        state.readBudgetMs + 1000,
+        PLATFORM_ROLES.command
+      ),
+    ],
+    async (send) => {
+      const { rows } = await send({ text: PRINCIPAL_KEYS_OF, params: [userId] })
+      return rows.map((row) =>
+        principalKeyRecordSchema.parse(JSON.parse(String(row.r)))
+      )
+    }
+  )
 }
 
 // Сирий запит для правила походження: прийняття — запис, тож `inProcess`

@@ -4,6 +4,7 @@ import {
   PLATFORM_SCHEMA,
   CURRENT_USER_FUNCTION_NAME,
   INVITATION_ACCEPT_FUNCTION_NAME,
+  PRINCIPAL_ENROLL_FUNCTION_NAME,
   ROW_VERSION_EPOCH_FUNCTION_NAME,
   SESSION_CLAIMS_SETTING,
   SIGNAL_INVALIDATE_FUNCTION_NAME,
@@ -1067,34 +1068,52 @@ const acceptAnswerSchema = z.discriminatedUnion("outcome", [
 /** What `invitation_accept` answered in a committed transaction. */
 export type AcceptAnswer = z.infer<typeof acceptAnswerSchema>
 
+/** Відповідь `jsonb` функції за схемою; не тієї форми — `undefined`. */
+function jsonAnswer<A>(
+  schema: z.ZodType<A>,
+  text: unknown
+): { answer: A } | undefined {
+  if (typeof text !== "string") return undefined
+  try {
+    const parsed = schema.safeParse(JSON.parse(text))
+    return parsed.success ? { answer: parsed.data } : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
- * Прийняття запрошення у власній транзакції команди (спека запрошень §5):
- * claims, роль команд і одразу функція — жодного оператора, що взяв би
- * знімок актора раніше (функція тоді відмовила б `rights-context`). Кожна
- * відповідь функції фіксується: рядок `failed` журналу й лік спроб мусять
- * пережити відмову. Повтор — на серіалізації й взаємному блокуванні, як у
- * `run`; `hash` — hex `sha256` тексту секрету.
+ * Одна функція бази у власній транзакції команди: claims, роль команд і
+ * одразу функція — жодного оператора, що взяв би знімок актора раніше
+ * (функція прийняття тоді відмовила б `rights-context`). Кожна відповідь
+ * функції фіксується: рядок `failed` журналу запрошень, лік спроб і
+ * спожитий ключ входу мусять пережити відмову. Відповідь не тієї форми
+ * (`parse` дає `undefined`) — аномалія з відкатом. Повтор — на серіалізації
+ * й взаємному блокуванні, як у `run`.
  */
-export async function runAccept(
+async function runCommitted<A>(
   state: RuntimeState,
-  // Текст серіалізатора (`claimsText`): метод уже судив ним сесію.
   claims: string,
-  hash: string
-): Promise<AcceptAnswer> {
+  call: Statement,
+  parse: (text: unknown) => { answer: A } | undefined,
+  name: string
+): Promise<A> {
   rejectNested()
   const outcome = await runAttempts(state, (_, deadline) =>
-    acceptAttempt(state, claims, hash, deadline)
+    committedAttempt(state, claims, call, parse, name, deadline)
   )
   if ("terminal" in outcome) throw outcome.terminal.failure
   return outcome.answer
 }
 
-async function acceptAttempt(
+async function committedAttempt<A>(
   state: RuntimeState,
   claims: string,
-  hash: string,
+  call: Statement,
+  parse: (text: unknown) => { answer: A } | undefined,
+  name: string,
   deadline: number
-): Promise<Outcome<{ answer: AcceptAnswer }>> {
+): Promise<Outcome<{ answer: A }>> {
   let client: DatabaseClient
   try {
     client = await state.database.connect()
@@ -1110,32 +1129,75 @@ async function acceptAttempt(
     }
   }
   const tx: Transaction = new Transaction(client, state, deadline)
-  let answer: AcceptAnswer
+  let parsed: { answer: A } | undefined
   let tag: string
   try {
     await tx.enqueue([BEGIN])
     await tx.claims(claims)
     await tx.enqueue([COMMAND_ROLE])
-    const { rows } = await tx.enqueue([statement(ACCEPT_TEXT, hash)])
-    const text = rows[0]?.r
-    let parsed: ReturnType<typeof acceptAnswerSchema.safeParse> | undefined
-    try {
-      parsed =
-        typeof text === "string"
-          ? acceptAnswerSchema.safeParse(JSON.parse(text))
-          : undefined
-    } catch {
-      parsed = undefined
+    const { rows } = await tx.enqueue([call])
+    parsed = parse(rows[0]?.r)
+    if (parsed === undefined) {
+      tx.anomaly(new Error(`${name} answered no known outcome`))
     }
-    if (parsed?.success !== true) {
-      tx.anomaly(new Error("invitation_accept answered no known outcome"))
-    }
-    answer = parsed.data
     ;({ command: tag } = await tx.enqueue([COMMIT]))
   } catch (error) {
     return failedAttempt(tx, client, error)
   }
-  return committed(client, state, tag) ?? { answer }
+  return committed(client, state, tag) ?? parsed
+}
+
+/**
+ * Прийняття запрошення у власній транзакції команди (спека запрошень §5);
+ * `hash` — hex `sha256` тексту секрету.
+ */
+export function runAccept(
+  state: RuntimeState,
+  // Текст серіалізатора (`claimsText`): метод уже судив ним сесію.
+  claims: string,
+  hash: string
+): Promise<AcceptAnswer> {
+  return runCommitted(
+    state,
+    claims,
+    statement(ACCEPT_TEXT, hash),
+    (text) => jsonAnswer(acceptAnswerSchema, text),
+    INVITATION_ACCEPT_FUNCTION_NAME
+  )
+}
+
+const ENROLL_TEXT = `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(PRINCIPAL_ENROLL_FUNCTION_NAME)}(pg_catalog.decode($1, 'hex'), pg_catalog.decode($2, 'hex')) AS r`
+
+/** Відповідь `principal_enroll` (спека ключів §5.3, крок 5). */
+const enrollAnswerSchema = z.strictObject({
+  userId: z.guid(),
+  keyId: z.guid(),
+  expiresAt: z.string().min(1),
+})
+
+/** What `principal_enroll` answered in a committed transaction. */
+export type EnrollAnswer = z.infer<typeof enrollAnswerSchema>
+
+/**
+ * Вхід принципала (спека ключів §5.3) у власній транзакції команди без
+ * claims: функція не судить актора. `null` — ключ входу недійсний чи
+ * видавця понижено; транзакцію фіксують і тоді, бо ключ входу одноразовий:
+ * спожитий у ній ключ мусить лишитися спожитим. Хеші — hex `sha256`
+ * текстів ключа входу й нового постійного ключа.
+ */
+export function runEnroll(
+  state: RuntimeState,
+  entryHash: string,
+  newHash: string
+): Promise<EnrollAnswer | null> {
+  return runCommitted<EnrollAnswer | null>(
+    state,
+    NO_CLAIMS,
+    statement(ENROLL_TEXT, entryHash, newHash),
+    (text) =>
+      text === null ? { answer: null } : jsonAnswer(enrollAnswerSchema, text),
+    PRINCIPAL_ENROLL_FUNCTION_NAME
+  )
 }
 
 /**
