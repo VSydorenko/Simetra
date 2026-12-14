@@ -217,10 +217,10 @@ export interface ViewSnapshot {
   readonly hasNewRows: boolean
   readonly needsRefresh: boolean
   /**
-   * The object of the view is marked stale (P4-B spec §10): the server
-   * contract of its kernel differs from this build, no write to it passes.
-   * Sticky until the page reloads. Present only while true; not to be
-   * confused with a `stale` row.
+   * The object of the view is marked stale (`docs/architecture/client-data.md`
+   * «Звірка сумісності й контракт сесії»): the server contract of its kernel
+   * differs from this build, no write to it passes. Sticky until the page
+   * reloads. Present only while true; not to be confused with a `stale` row.
    */
   readonly isStale?: boolean
   /**
@@ -400,9 +400,10 @@ export interface CoreSnapshot {
   readonly sections: Readonly<Record<ObjectName, readonly SectionSnapshot[]>>
   readonly subsets: readonly SubsetSnapshot[]
   /**
-   * The rights snapshot the server rendered with (P4-B spec §6.6, §9.2), so
-   * `useCan` answers the same in the HTML and the first client frame. Only
-   * the user's own facts; absent when the server held none.
+   * The rights snapshot the server rendered with (P4-B spec §6.6,
+   * `docs/architecture/client-data.md` «Кеш прав клієнта» «Обчислювач»), so
+   * `useCan` answers the same in the HTML and the first client frame. Only the
+   * user's own facts; absent when the server held none.
    */
   readonly rights?: {
     readonly rightsVersion: string
@@ -483,7 +484,9 @@ export type CoreLogEntry =
   | { kind: "listener-failed"; error: unknown }
   | { kind: "removed-restored"; object: ObjectName; count: number }
   | { kind: "horizon-hidden"; object: ObjectName; count: number }
-  /** The `rights` part failed; the old snapshot stays (P4-B spec §9.3). */
+  /**
+   * The `rights` part failed; the old snapshot stays
+   * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Свіжість»). */
   | { kind: "rights-failed" }
   /**
    * The age of the oldest own mark of the signal receiver (`minVersion` or a
@@ -498,10 +501,11 @@ export type CoreLogEntry =
   | { kind: "revalidate-burst"; objects: number; views: number }
 
 /**
- * The rights snapshot of the session (P4-B spec §9.1) with the two epochs of
- * its order: `rightsEpoch` — `epochs.next()` when its `rights` part was
- * sent (a snapshot replaces the current one only with a larger one),
- * `appliedEpoch` — `epochs.next()` when the answer was applied.
+ * The rights snapshot of the session (`docs/architecture/client-data.md` «Кеш
+ * прав клієнта» «Знімок») with the two epochs of its order: `rightsEpoch` —
+ * `epochs.next()` when its `rights` part was sent (a snapshot replaces the
+ * current one only with a larger one), `appliedEpoch` — `epochs.next()` when
+ * the answer was applied.
  */
 export interface RightsState {
   readonly snapshot: RightsSnapshot

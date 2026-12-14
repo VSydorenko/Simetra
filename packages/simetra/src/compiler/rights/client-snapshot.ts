@@ -50,9 +50,9 @@ const RIGHTS_FIELDS = [
 ] as const
 
 /**
- * Генератор `rights_client_snapshot()` (P4-B spec §9.1): факти поточного
- * користувача для клієнта — `{ userId, scopeSets, rights, members,
- * heldContainers, dimensionValues }`. `SECURITY
+ * Генератор `rights_client_snapshot()` (`docs/architecture/client-data.md` «Кеш
+ * прав клієнта» «Знімок»): факти поточного користувача для клієнта — `{ userId,
+ * scopeSets, rights, members, heldContainers, dimensionValues }`. `SECURITY
  * INVOKER`: кличе лише публічні функції фактів, які роль запиту вже
  * виконує, тож нової definer-поверхні немає. Там, де є функції прав.
  */

@@ -121,7 +121,8 @@ function mount<T>(
 
 /**
  * Транспорт, що відповідає лише на `version`: kernelHash задачі дає тест,
- * тож інший хеш ставить об'єкту позначку stale-client (§6.4, §10).
+ * тож інший хеш ставить об'єкту позначку stale-client (§6.4,
+ * `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»).
  */
 const versionTransport =
   (kernelOfTask: () => string): DataTransport =>
@@ -538,7 +539,8 @@ describe("isStale", () => {
     })
     expect(list.last().isStale).toBe(true)
     expect(card.last().isStale).toBe(true)
-    // Позначка липка (§10): збіг kernelHash її не знімає до перезавантаження.
+    // Позначка липка (ядро даних «Звірка сумісності й контракт сесії»): збіг
+    // kernelHash її не знімає до перезавантаження.
     kernel = OBJECTS[0]!.kernelHash
     await act(async () => {
       core.requestVersion()
@@ -754,7 +756,8 @@ describe("useRow", () => {
     })
     const shown = card.last()
     expect(shown.isStale).toBe(true)
-    // Несумісний клієнт ховає рядок (спека П4-B §10): UI не читає його значень.
+    // Несумісний клієнт ховає рядок (ядро даних «Звірка сумісності й контракт
+    // сесії»): UI не читає його значень.
     expect(shown.row).toMatchObject({ hidden: true })
     expect(shown.needsRefresh).toBe(false)
     expect(shown.editable).toBe(false)
@@ -868,8 +871,8 @@ describe("useRow", () => {
   })
 })
 
-// П4-B §9.2: `useCan` — `useSyncExternalStore` над `DataRuntime.can` і
-// `onRightsChange`; знімок — лише ядра.
+// ядро даних «Кеш прав клієнта» «Обчислювач»: `useCan` — `useSyncExternalStore`
+// над `DataRuntime.can` і `onRightsChange`; знімок — лише ядра.
 describe("useCan", () => {
   const USER = "00000000-0000-4000-8000-0000000000a1"
   const right = (over: Partial<RightsRow> = {}): RightsRow => ({

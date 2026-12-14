@@ -1,8 +1,9 @@
 import type { ObjectName } from "../types"
 
 /*
- * Словник ядра синхронізації (спека ядра синхронізації §5.2, §5.3, §5.4,
- * Додаток Б): закриті переліки як дані. Назва, якої тут немає, не
+ * Словник ядра синхронізації (спека ядра синхронізації §5.2, §5.3, Додаток Б;
+ * `docs/architecture/client-data.md` «Політ читання»): закриті переліки як
+ * дані. Назва, якої тут немає, не
  * компілюється, тож походження читання не може вигадати причину чи код.
  * Модуль не залежить від решти сховища, крім типів: його беруть і шлюз
  * допуску, і діагностика.
@@ -64,7 +65,7 @@ export const REQUIREMENT_KINDS = [
 ] as const
 export type RequirementKind = (typeof REQUIREMENT_KINDS)[number]
 
-/** Види цілей читання (§5.4). */
+/** Види цілей читання (`docs/architecture/client-data.md` «Ціль і вимога»). */
 export const TARGET_KINDS = ["view", "page", "keys", "service"] as const
 export type TargetKind = (typeof TARGET_KINDS)[number]
 
@@ -125,8 +126,9 @@ export const TEST_SITE = "test" as const
 export type TestSite = typeof TEST_SITE
 
 /**
- * Наслідки проходу осідання (§5.5): закритий перелік. Спроба, що не дійшла до
- * запиту, названа одним із них і, за потреби, умовою допуску (`skip`).
+ * Наслідки проходу осідання (ядро даних «Осідання»): закритий перелік. Спроба,
+ * що не дійшла до запиту, названа одним із них і, за потреби, умовою допуску
+ * (`skip`).
  */
 export const SETTLE_OUTCOMES = [
   "applied",
@@ -138,7 +140,9 @@ export const SETTLE_OUTCOMES = [
 ] as const
 export type SettleOutcome = (typeof SETTLE_OUTCOMES)[number]
 
-/** Види спроби читання цілі «вигляд» (§5.5): завантаження, сторінка, системне перечитування. */
+/**
+ * Види спроби читання цілі «вигляд» (ядро даних «Осідання»): завантаження,
+ * сторінка, системне перечитування. */
 export const ATTEMPT_KINDS = ["load", "page", "reread"] as const
 export type AttemptKind = (typeof ATTEMPT_KINDS)[number]
 

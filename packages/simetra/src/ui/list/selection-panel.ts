@@ -75,8 +75,9 @@ export function SelectionPanel(props: {
     !isPurged && view.needsRefresh
       ? createElement(Button, { label: refreshList, onClick: view.refresh })
       : null,
-    // `isStale` хука — несумісний клієнт (П4-B §6.4, §10), не застарілість
-    // рядка: застарілий рядок показує власна комірка стану.
+    // `isStale` хука — несумісний клієнт (П4-B §6.4,
+    // `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»),
+    // не застарілість рядка: застарілий рядок показує власна комірка стану.
     view.isStale ? createElement("span", null, updateRequired) : null,
     createElement(
       "span",

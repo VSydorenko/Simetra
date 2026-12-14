@@ -262,9 +262,9 @@ export interface CommandRuntime {
     options?: ReadPartsOptions
   ): Promise<ReadPartsResult>
   /**
-   * The rights snapshot of the session's user and its `rightsVersion` (P4-B
-   * spec §9.1), read as a one-part batch: one `REPEATABLE READ READ ONLY`
-   * transaction, one statement under the request role. An anonymous session
+   * The rights snapshot of the session's user and its `rightsVersion`
+   * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Знімок»), read as
+   * a one-part batch: one `REPEATABLE READ READ ONLY` transaction, one statement under the request role. An anonymous session
    * with the profile's anonymous read role gets the empty snapshot without a
    * database call. Rejects with `CommandFailure`: `command.unauthenticated`
    * for an invalid session, or an anonymous one in a project without an
@@ -1273,7 +1273,8 @@ async function readParts(
         return
       }
       planned.push({ index, rights: part })
-      // Анонім до бази не йде (П4-B §9.1).
+      // Анонім до бази не йде (`docs/architecture/client-data.md` «Кеш прав
+      // клієнта» «Знімок»).
       if (!anonymous) statements += 1
       return
     }

@@ -14,7 +14,7 @@ import {
 import type { SettleOutcome, SiteCode } from "./vocabulary"
 
 /*
- * Прохід осідання (спека ядра синхронізації §5.5): одна область
+ * Прохід осідання (`docs/architecture/client-data.md` «Осідання»): одна область
  * запису над одним чи кількома польотами, кроки 1–9 в однаковому порядку для
  * всіх видів польоту. Прохід не знає рядків і сховищ: кроки, що їх пишуть,
  * дає шлях гачками, а відмінності `main` між точками — дані виду польоту
@@ -40,10 +40,10 @@ export interface SettleResult<D = unknown> {
 }
 
 /**
- * Гачки шляху за кроками §5.5. Крок 1 — `invalid`, 2 — `barrier`, 3 —
- * `refused` і `failureDetail`, 4 — `gate`, 5 — `apply`, 6 — `marks`, 7 —
- * `settleTarget`, 8 — `sweep`, 9 — `settled` і зняття оренди проходом.
- * Гачок, якого шлях не дає, — крок без дії.
+ * Гачки шляху за кроками ядро даних «Осідання». Крок 1 — `invalid`, 2 —
+ * `barrier`, 3 — `refused` і `failureDetail`, 4 — `gate`, 5 — `apply`, 6 —
+ * `marks`, 7 — `settleTarget`, 8 — `sweep`, 9 — `settled` і зняття оренди
+ * проходом. Гачок, якого шлях не дає, — крок без дії.
  */
 export interface SettleHooks<E extends SettleEntry, D = unknown> {
   /** Токен області запису: дочірній токен польоту чи токен сесії пачки. */

@@ -4314,8 +4314,10 @@ describe("the table of refusals of a write (§7.3)", () => {
     readonly state: "conflict" | "failed" | "unknown"
     /**
      * The state the row shows when it differs from the mutation's: a
-     * `stale-client` refusal marks the object (sticky, §10) and hides its
-     * rows, and `hidden` outranks the mutation state in the row view.
+     * `stale-client` refusal marks the object (sticky,
+     * `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»)
+     * and hides its rows, and `hidden` outranks the mutation state in the row
+     * view.
      */
     readonly shown?: "stale"
     /** The key is re-read by key after the refusal. */

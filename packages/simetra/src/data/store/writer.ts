@@ -433,7 +433,8 @@ export function createWriter(ctx: WriterContext, scope: Scope): Writer {
         else if (result === "written") rowViews.touch(o.name, row.key)
         else if (result === "inserted") {
           placeCreated(ctx, scope, o, row)
-          // Позначка `stale-client` (§10) ховала рядки, що були на її мить;
+          // Позначка `stale-client` (`docs/architecture/client-data.md` «Звірка
+          // сумісності й контракт сесії») ховала рядки, що були на її мить;
           // рядок власного створення, що осів після неї, ховає те саме правило:
           // слот у складі є, значень немає. Журнал і `settled` рядок усе одно
           // отримують — запис на сервері підтверджено.
@@ -926,7 +927,8 @@ async function readFullAgain(
       composition.every((key) => s.owned.has(key))
     if (included !== undefined && sameComposition)
       applyIncluded(ctx, scope, s, included, startEpoch)
-    // Банери ставить лише вид польоту, чия клітинка це каже (§5.5).
+    // Банери ставить лише вид польоту, чия клітинка це каже (ядро даних
+    // «Осідання»).
     if (banners && fresh) s.hasNewRows = true
     if (
       banners &&

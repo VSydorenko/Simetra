@@ -935,7 +935,9 @@ describe("runtime.preload", () => {
 // Не збігається з kernelHash фікстур (усі нулі).
 const BAD_HASH = "1".repeat(64)
 
-/** The raw value of a `read` request with one `version` part (spec §10). */
+/**
+ * The raw value of a `read` request with one `version` part
+ * (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»). */
 const versionAnswer = (
   snapshotHash: string,
   staleObjects: readonly CatalogEntry[] = []
@@ -986,7 +988,7 @@ function controlled(options: Partial<DataRuntimeOptions> = {}) {
   return { runtime, core: handle.core, send: handle.send, ...wire }
 }
 
-describe("version check and the stale mark (§10)", () => {
+describe("version check and the stale mark (client-data «Звірка сумісності й контракт сесії»)", () => {
   it("a changed serverHash asks for the version exactly once, and the answer asks for nothing", async () => {
     const t = controlled()
     const first = t.send(card())
@@ -1164,7 +1166,8 @@ describe("version check and the stale mark (§10)", () => {
         await settle()
         const before = t.calls.length
         // Знімка нового сервера ця відповідь не принесла: його треба
-        // перечитати (§9.3), а не чекати строку.
+        // перечитати (ядро даних «Кеш прав клієнта» «Свіжість»), а не чекати
+        // строку.
         t.respond(response)
         await settle()
         expect(t.calls.slice(before).map(partTypes).flat().sort()).toEqual([
@@ -1273,7 +1276,8 @@ describe("version check and the stale mark (§10)", () => {
     await ask(versionAnswer(SERVER_HASH, [OBJECTS[0]!]))
     expect(notified.mock.calls.length).toBe(seen)
     expect(onStaleClient).toHaveBeenCalledTimes(1)
-    // Розкатка по черзі: відповідь без розбіжності позначки не знімає (§10).
+    // Розкатка по черзі: відповідь без розбіжності позначки не знімає (ядро
+    // даних «Звірка сумісності й контракт сесії»).
     await ask(versionAnswer(SERVER_HASH))
     expect(handle.getSnapshot().isStale).toBe(true)
     await ask(versionAnswer(SERVER_HASH, [OBJECTS[0]!]))

@@ -4,6 +4,7 @@ Status: accepted 2026-11-30
 Decided by: owner
 Supersedes in part: [ADR-0101](0101-sync-kernel-before-other-client-blocks.md) (порядок блоків після SK-3)
 Spec: [спека ядра синхронізації](../superpowers/specs/2026-11-23-t4-sync-kernel-design.md) §3, §5.14
+Doc: [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context
 
