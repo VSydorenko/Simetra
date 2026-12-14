@@ -56,19 +56,59 @@
 
 ## Задачі
 
-| # | Задача | Файли | Готово, коли | Після | Перевірка |
-| --- | --- | --- | --- | --- | --- |
-| 0 | Звірка якорів і поправки спек | план; П4 §6.4, §6.9; П4-B §4.5, §7.1, §10; спека «Документ» §5.3 за потреби | `orient --plan` і `doc anchors` без розбіжностей. Поправки: П4 §6.9 — сервер повідомляє спосіб звірки у відповіді `run`, речення «клієнт його не знає й не потребує» переписане; П4-B §7.1 — форма 1 доказу за Р-645-4 (і Р-645-5, якщо затверджено), прибрані рядок «до #645 …» і «клієнтський каталог `beforeWrite` не знає»; речення про «одну повторну спробу версійного шляху» лишає поведінку, але виправляє причину; П4-B §10 — рядок Р-645-7 з #780. Р-645-6: записано, чи профіль пише в кілька об'єктів. | — | `doc anchors && doc lint` |
-| 1 | Контракт T0 | `model/runtime/envelope.ts`, `model/runtime/result.ts`, `server/batch-version.ts` (імпорт типу) | Схема й тип за Р-645-1, Р-645-2; тести схеми за І-3. | 0 | `run-tests unit --filter envelope` |
-| 2 | Сервер пише поле | `server/transaction.ts`, `server/data-handler.ts`, `server/response-budget.ts` | Результат несе `reconciliation` з `PreparedOperation`; дріт його передає й не урізає; unit-тести за І-2. | 1 | `run-tests unit --filter data-handler` і `--filter phase` |
-| 3 | DB-кейс сервера | наявний DB-тест designer з `objectModules` (напр. `designer/src/__tests__/posting-runtime.db.test.ts`) | `runtime.run`: `update` з `expectedValues` на об'єкті з `beforeWrite` → `"version"`, без нього → `"fields"`. | 2 | лише CI (`db`) |
-| 4 | Фейк і T4 читає поле | `data/store/testing/fake-source.ts`, `data/store/source.ts`, `data/store/overlay.ts` | Фейк віддає поле; `decodeRun` передає його; запис журналу тримає спосіб звірки; `inherit` за Р-645-4 (і Р-645-5). Тест черги з issue: `update` з `baseValues` на об'єкті з `beforeWrite`, потім `markDeletion` — без `conflict`, `markDeletion` шле `writtenVersion` попередника. Тести І-1, І-4, І-5. Коментарі `overlay.ts` про «клієнт не знає `beforeWrite`» виправлені. Мутація І-1 червонить тест черги (перевірено, рядок у PR). | 1 | `run-tests unit --filter overlay` і `--filter fake-source` |
-| 5 | Модель журналу | `data/store/__tests__/journal-model.ts`, `data/store/__tests__/model.test.ts` | Оракул і лічильники (а)–(г) за Р-645-6 і рядком під таблицею; закріплений прогін профілю запису утверджує кожен `> 0`. Мутації І-1, І-4 і І-5 червонять закріплений прогін (перевірено, рядок у PR). Перед задачею — `git merge origin/main`. | 4 | `run-tests unit --filter model` |
-| 6 | Фінал | — | `run-tests unit --changed` зелений; фінальне рев'ю (лінзи «data-layer», «чесність тестів», Opus); PR `pr-gate open --draft` з `Closes #645`. | 5 | `run-tests unit --changed` |
+### Задача 0 — Звірка якорів і поправки спек
 
-**Задача 5, обов'язково (рішення архітекторки).** Лічильник (г): ланка з `baseValues`, суджена `version`, перша спроба слала `writtenVersion` попередника, після `rebase` — іншу версію, і наступник слав версію викликача; `> 0` у закріпленому прогоні.
+- **Файли:** план; П4 §6.4, §6.9; П4-B §4.5, §7.1, §10; спека «Документ» §5.3 за потреби
+- **Готово, коли:** `orient --plan` і `doc anchors` без розбіжностей. Поправки: П4 §6.9 — сервер повідомляє спосіб звірки у відповіді `run`, речення «клієнт його не знає й не потребує» переписане; П4-B §7.1 — форма 1 доказу за Р-645-4 (і Р-645-5, якщо затверджено), прибрані рядок «до #645 …» і «клієнтський каталог `beforeWrite` не знає»; речення про «одну повторну спробу версійного шляху» лишає поведінку, але виправляє причину; П4-B §10 — рядок Р-645-7 з #780. Р-645-6: записано, чи профіль пише в кілька об'єктів.
+- **Після:** —
+- **Перевірка:** `doc anchors && doc lint`
 
-## Задача 0 — перевірка оновлення платформи
+### Задача 1 — Контракт T0
+
+- **Файли:** `model/runtime/envelope.ts`, `model/runtime/result.ts`, `server/batch-version.ts` (імпорт типу)
+- **Готово, коли:** Схема й тип за Р-645-1, Р-645-2; тести схеми за І-3.
+- **Після:** 0
+- **Перевірка:** `run-tests unit --filter envelope`
+
+### Задача 2 — Сервер пише поле
+
+- **Файли:** `server/transaction.ts`, `server/data-handler.ts`, `server/response-budget.ts`
+- **Готово, коли:** Результат несе `reconciliation` з `PreparedOperation`; дріт його передає й не урізає; unit-тести за І-2.
+- **Після:** 1
+- **Перевірка:** `run-tests unit --filter data-handler` і `--filter phase`
+
+### Задача 3 — DB-кейс сервера
+
+- **Файли:** наявний DB-тест designer з `objectModules` (напр. `designer/src/__tests__/posting-runtime.db.test.ts`)
+- **Готово, коли:** `runtime.run`: `update` з `expectedValues` на об'єкті з `beforeWrite` → `"version"`, без нього → `"fields"`.
+- **Після:** 2
+- **Перевірка:** лише CI (`db`)
+
+### Задача 4 — Фейк і T4 читає поле
+
+- **Файли:** `data/store/testing/fake-source.ts`, `data/store/source.ts`, `data/store/overlay.ts`
+- **Готово, коли:** Фейк віддає поле; `decodeRun` передає його; запис журналу тримає спосіб звірки; `inherit` за Р-645-4 (і Р-645-5). Тест черги з issue: `update` з `baseValues` на об'єкті з `beforeWrite`, потім `markDeletion` — без `conflict`, `markDeletion` шле `writtenVersion` попередника. Тести І-1, І-4, І-5. Коментарі `overlay.ts` про «клієнт не знає `beforeWrite`» виправлені. Мутація І-1 червонить тест черги (перевірено, рядок у PR).
+- **Після:** 1
+- **Перевірка:** `run-tests unit --filter overlay` і `--filter fake-source`
+
+### Задача 5 — Модель журналу
+
+- **Файли:** `data/store/__tests__/journal-model.ts`, `data/store/__tests__/model.test.ts`
+- **Готово, коли:** Оракул і лічильники (а)–(г) за Р-645-6 і рядком під таблицею; закріплений прогін профілю запису утверджує кожен `> 0`. Мутації І-1, І-4 і І-5 червонять закріплений прогін (перевірено, рядок у PR). Перед задачею — `git merge origin/main`.
+- **Після:** 4
+- **Перевірка:** `run-tests unit --filter model`
+
+- **Обов'язково (рішення архітекторки):** Лічильник (г): ланка з `baseValues`, суджена `version`, перша спроба слала `writtenVersion` попередника, після `rebase` — іншу версію, і наступник слав версію викликача; `> 0` у закріпленому прогоні.
+
+### Задача 6 — Фінал
+
+- **Файли:** —
+- **Готово, коли:** `run-tests unit --changed` зелений; фінальне рев'ю (лінзи «data-layer», «чесність тестів», Opus); PR `pr-gate open --draft` з `Closes #645`.
+- **Після:** 5
+- **Перевірка:** `run-tests unit --changed`
+
+
+## Перевірка оновлення платформи (результат задачі 0)
 
 Запит несе лише `kernels` (`kernelHashOf` — хеш форми ядра операцій, `compiler/runtime-catalog.ts`); `serverHash` — `snapshotHash` метаданих (`modelHash`, `compiler/canonical.ts`) без `PLATFORM_VERSION`. Отже, стара збірка T4 після оновлення платформи не дістає `stale-client` — випадок (б): issue #780, у #645 лише рядок П4-B §10.
 
