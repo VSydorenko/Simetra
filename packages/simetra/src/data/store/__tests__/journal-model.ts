@@ -246,6 +246,14 @@ export const writeCounters = {
   journalFull: 0,
   localJudged: 0,
   localUnjudged: 0,
+  /** (а) A proof accepted over a predecessor with `baseValues` (`beforeWrite` run). */
+  proofAccepted: 0,
+  /** (б) A proof refused over such a predecessor without `beforeWrite` (it settled `ok`, sent the successor's version). */
+  proofRefused: 0,
+  /** (в) A proof accepted through the chain of Р-645-5. */
+  proofChained: 0,
+  /** (г) A rebased link of the chain: its successor sent the caller's version. */
+  rebasedLinks: 0,
   /** Calls on a key the model could not tell free or busy (free or busy key). */
   unsureFree: 0,
   /** Calls that replaced a covered refusal on a key the model knows free. */
@@ -278,6 +286,10 @@ export function resetWriteCounters() {
   writeCounters.journalFull = 0
   writeCounters.localJudged = 0
   writeCounters.localUnjudged = 0
+  writeCounters.proofAccepted = 0
+  writeCounters.proofRefused = 0
+  writeCounters.proofChained = 0
+  writeCounters.rebasedLinks = 0
   writeCounters.unsureFree = 0
   writeCounters.freeReplace = 0
   writeCounters.removedErasures = 0
@@ -310,6 +322,8 @@ export interface WriteModelDeps {
   readonly violation: (message: string) => void
   /** The write profile: calls, the key queue and Ж1–Ж4. */
   readonly write: boolean
+  /** The fake of the run judges the version of tasks (`FakeSourceInit.beforeWrite`). */
+  readonly beforeWrite: boolean
   readonly index: CatalogIndex
   /** The model clock (ms). */
   readonly now: () => number
@@ -1023,45 +1037,114 @@ export function createWriteModel(deps: WriteModelDeps) {
     }
   }
 
+  /** The nearest predecessor of the call not cancelled before its start. */
+  const nearestOf = (made: WriteCall): WriteCall | undefined =>
+    made.before
+      .filter((p) => !made.recounted.has(p))
+      .sort((a, b) => b.seq - a.seq)[0]
+
+  /** The version the call's last `run` sent (after a `rebase` — the newer one). */
+  const sentOf = (call: WriteCall): number | undefined =>
+    current(call).runs[current(call).runs.length - 1]?.version
+
+  /**
+   * The base a settled call proves for its key queue (§7.1 «Черга ключа»):
+   * the version its chain of version-judged writes starts from. The oracle
+   * takes it from the run history — `runs`, `runVersion`, the settle result —
+   * and `deps.beforeWrite` of the fake, never from the core's journal.
+   * `chained` — a write with `baseValues` that continued the chain of its
+   * own predecessor (Р-645-5). `undefined` — it proves nothing: not `ok`, or
+   * a write with `baseValues` that the fake judged by fields.
+   */
+  const proofOf = (
+    p: WriteCall
+  ): { readonly base: number; readonly chained: boolean } | undefined => {
+    const settled = current(p)
+    const sent = sentOf(p)
+    if (
+      settled.result?.ok !== true ||
+      settled.runVersion === undefined ||
+      sent === undefined
+    )
+      return undefined
+    if (p.baseValues !== undefined) {
+      if (!deps.beforeWrite) return undefined
+      // База ланцюга — після осідання: версія, яку слав останній `run`, а
+      // не версія старту (перечитування й `rebase` її міняють).
+      const prev = nearestOf(p)
+      const prevProof = prev === undefined ? undefined : proofOf(prev)
+      return prev !== undefined &&
+        prevProof !== undefined &&
+        sent === current(prev).runVersion
+        ? { base: prevProof.base, chained: true }
+        : { base: sent, chained: false }
+    }
+    inheritedVersion(p)
+    const own = p.inherited
+    return {
+      base: own?.base !== undefined && sent === own.version ? own.base : sent,
+      chained: false,
+    }
+  }
+
+  /**
+   * (г) A write with `baseValues` judged by version whose first `run` sent
+   * the version its predecessor wrote and, after a `rebase`, another one: it
+   * proves only the version it finally sent, and its successor that sent the
+   * caller's version had no proof to inherit.
+   */
+  const rebasedLink = (base: WriteCall): boolean => {
+    const attempt = current(base)
+    const prev = nearestOf(base)
+    return (
+      deps.beforeWrite &&
+      base.baseValues !== undefined &&
+      attempt.result?.ok === true &&
+      attempt.runs.length > 1 &&
+      prev !== undefined &&
+      current(prev).runVersion !== undefined &&
+      attempt.runs[0]!.version === current(prev).runVersion &&
+      sentOf(base) !== attempt.runs[0]!.version
+    )
+  }
+
   /**
    * Версія шляху версії позаду власного попередника (§7.1 «Черга ключа»):
    * найближчий попередник виклику, не скасований до його старту, що осів
-   * `ok` з доведеною базою, — версія відповіді сервера на його запис.
-   * Немає такого (попередника нема, він відмовлений, без відповіді, з
-   * `baseValues` чи від іншої версії) — `undefined`: тоді версія
-   * викликача, і сервер судить її. Фіксується на старті виклику, як
-   * клітинки.
+   * `ok` з доведеною базою (`proofOf`), — версія відповіді сервера на його
+   * запис. Попередник з `baseValues` доводить базу лише в прогоні з
+   * `beforeWrite` фейка. Немає такого (попередника нема, він відмовлений,
+   * без відповіді, судився за полями чи від іншої версії) — `undefined`:
+   * тоді версія викликача, і сервер судить її. Фіксується на старті виклику,
+   * як клітинки.
    */
-  const inheritedVersion = (made: WriteCall): number | undefined => {
+  function inheritedVersion(made: WriteCall): number | undefined {
     if (made.inherited !== undefined) return made.inherited.version
     made.inherited = { version: undefined }
     if (made.action === "create" || made.baseValues !== undefined)
       return undefined
-    const nearest = made.before
-      .filter((p) => !made.recounted.has(p))
-      .sort((a, b) => b.seq - a.seq)[0]
-    // Попередник з `baseValues` версії не доводить: CAS за полями пропускає
-    // його й поверх чужої зміни інших полів.
-    if (nearest === undefined || nearest.baseValues !== undefined)
-      return undefined
-    const settled = current(nearest)
-    const sent = settled.runs[settled.runs.length - 1]?.version
-    if (settled.result?.ok !== true || settled.runVersion === undefined)
-      return undefined
-    // Доказ ланцюга: попередник ішов шляхом версії від версії, яку бачив
-    // викликач, сам чи через доведений ним ланцюг; інакше між ними міг бути
-    // чужий запис, і `conflict` сервера чесний.
-    inheritedVersion(nearest)
-    // База попередника рахується, лише коли його `run` слав успадковану
-    // версію; версія рядка звірених клітинок про проміжок не доводить нічого.
-    const base =
-      nearest.inherited?.base !== undefined &&
-      sent === nearest.inherited.version
-        ? nearest.inherited.base
-        : sent
-    if (base !== made.expectedVersion) return undefined
-    made.inherited = { version: settled.runVersion, base }
-    return settled.runVersion
+    const nearest = nearestOf(made)
+    if (nearest === undefined) return undefined
+    const proof = proofOf(nearest)
+    const wrote = current(nearest).runVersion
+    // (б) Без `beforeWrite` сервер судить `update` з `baseValues` за полями:
+    // його `ok` не доводить проміжку, хоч слав він саме версію наступника.
+    if (
+      nearest.baseValues !== undefined &&
+      !deps.beforeWrite &&
+      current(nearest).result?.ok === true &&
+      wrote !== undefined &&
+      sentOf(nearest) === made.expectedVersion
+    )
+      writeCounters.proofRefused++
+    if (proof === undefined || wrote === undefined) return undefined
+    if (proof.base !== made.expectedVersion) return undefined
+    made.inherited = { version: wrote, base: proof.base }
+    if (nearest.baseValues !== undefined) {
+      writeCounters.proofAccepted++
+      if (proof.chained) writeCounters.proofChained++
+    }
+    return wrote
   }
 
   /**
@@ -1104,6 +1187,15 @@ export function createWriteModel(deps: WriteModelDeps) {
     // `conflict` між своїми правками — він не чесний (§7.1 «Черга ключа»).
     const inherited =
       made.baseValues === undefined ? inheritedVersion(made) : undefined
+    if (
+      made.baseValues === undefined &&
+      made.action !== "create" &&
+      inherited === undefined &&
+      version === made.expectedVersion
+    ) {
+      const prev = nearestOf(made)
+      if (prev !== undefined && rebasedLink(prev)) writeCounters.rebasedLinks++
+    }
     if (op.action === "markDeletion") {
       // Позначка — за id і версією, без клітинок (§7.1): версія викликача чи
       // успадкована й дана позначка, навіть рівна поточній.

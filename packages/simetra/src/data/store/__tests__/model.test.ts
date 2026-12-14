@@ -2699,6 +2699,7 @@ async function runModelOn(
     serverRow: (key, at) => fake.row(TASK, key, at),
     violation: (message) => asyncViolations.push(message),
     write: write !== undefined,
+    beforeWrite: write?.beforeWrite === true,
     index: fake.index,
     now: () => clock,
     journalMax: WRITE_JOURNAL_MAX,
@@ -6285,9 +6286,61 @@ const property = (
  * Профіль запису: кроки сигналів, прав і запису разом, з правами й
  * приймачем; половина прогонів — над фейком з `beforeWrite` задач.
  */
+/**
+ * Сценарії черги ключа (#645): запис з `baseValues` (`P`), за ним запис з
+ * `baseValues` (`B`) і `markDeletion` (`S`) того самого ключа, відповіді `run`.
+ * Випадкові кроки доходять до цих переплетень рідше за один на тисячі
+ * прогонів, тож лічильники доказу (а)–(г) закріпленого прогону без них
+ * не набираються. Сценарій — частина тих самих кроків, не окремий режим:
+ * жоден крок моделі не знає про нього.
+ */
+const QUEUE_SCENARIOS: fc.Arbitrary<Step[]> = fc
+  .tuple(fc.nat(4), fc.constantFrom(0, 0, 1, 2))
+  .chain(([k, base]) => {
+    const write = (lazy: boolean): Step => ({
+      t: "write",
+      k,
+      lazy,
+      base,
+      based: true,
+      same: false,
+    })
+    const mark: Step = { t: "mark", k, mark: true, base: 0 }
+    const run: Step = { t: "run", pick: 0, how: "ok", at: 0 }
+    const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const ahead: Step = { t: "ahead", pick: 0, own: false }
+    return fc.constantFrom<Step[]>(
+      // (а), (б): `S` слав версію `P`; сервер з `beforeWrite` довів її.
+      [write(false), mark, run, run, run],
+      // (в): ланцюг `P` → `B` → `S`.
+      [write(false), write(false), mark, run, run, run, run],
+      // (г): `B` після `rebase` слав іншу версію, `S` — версію викликача.
+      [
+        write(false),
+        write(false),
+        mark,
+        run,
+        ahead,
+        answer,
+        answer,
+        run,
+        run,
+        run,
+      ]
+    )
+  })
+
 const writeProperty = (judge: boolean) =>
   fc.asyncProperty(
-    fc.array(WRITE_STEP, { minLength: 10, maxLength: 80, size: "max" }),
+    fc
+      .array(
+        fc.oneof(
+          { weight: 40, arbitrary: WRITE_STEP.map((s): Step[] => [s]) },
+          { weight: 3, arbitrary: QUEUE_SCENARIOS }
+        ),
+        { minLength: 10, maxLength: 80, size: "max" }
+      )
+      .map((groups) => groups.flat()),
     fc.boolean(),
     fc.constantFrom<Profile>("full", "scroll", "burial"),
     fc.boolean(),
@@ -6336,7 +6389,9 @@ const RIGHTS_BUDGET_MS = 600_000
  * судять О1–О4. `CORE_MODEL_RUNS` діє в обох режимах.
  */
 // Закріплено рішенням архітекторки 25.11: зелені на повному числі прогонів.
-const PINNED_SEEDS = { plain: 1, rights: 1, signals: 1, write: 1 } as const
+// Сид запису — 2, не 1: сценарії черги ключа (#645) зсунули шлях сида 1, і він
+// не набирав лічильника (г) повтору після `rebase`.
+const PINNED_SEEDS = { plain: 1, rights: 1, signals: 1, write: 2 } as const
 const searchOracles = process.env.CORE_MODEL_SEED === "random"
 const judgedRun = (profile: keyof typeof PINNED_SEEDS) =>
   searchOracles ? {} : { seed: PINNED_SEEDS[profile] }
@@ -6536,6 +6591,23 @@ describe("core model", () => {
       expect(
         writeCounters.fieldsRefusals,
         "no conflict fields from the fake's CAS (pinned)"
+      ).toBeGreaterThan(0)
+      // #645: доказ бази над попередником з `baseValues` (Р-645-4/5/6).
+      expect(
+        writeCounters.proofAccepted,
+        "no proof accepted over a based predecessor in a beforeWrite run (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.proofRefused,
+        "no proof refused over a based predecessor without beforeWrite (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.proofChained,
+        "no proof through the chain of Р-645-5 (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.rebasedLinks,
+        "no rebased link whose successor sent the caller's version (pinned)"
       ).toBeGreaterThan(0)
       // Ж3 бачив кожен стан виклику, Ж4 — межу журналу, а нове правило
       // судило локальну відмову над підтвердженим рядком.
