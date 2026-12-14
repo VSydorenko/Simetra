@@ -493,7 +493,10 @@ describe("wire schemas", () => {
       ["issuePrincipalKey", { action: "issuePrincipalKey" }],
       ["a provision on the membership catalog", member],
       // Дія з дроту — рядок: ім'я з прототипу запису не робить її безрядковою.
+      // `__defineGetter__` кидає на виклику з операцією, тож пошук у
+      // прототипі зламав би суд, а не лише дав хибну відповідь.
       ["constructor", { action: "constructor" }],
+      ["__defineGetter__", { action: "__defineGetter__" }],
     ])("refuses null at a %s position", (_, op) => {
       expect(ok([op], [null])).toBe(false)
     })
