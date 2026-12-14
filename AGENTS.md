@@ -142,7 +142,10 @@ For T0 and every tier that reads metadata:
    known-limitation line in its spec, not a test. The oracle is the spec,
    never "what `main` does now". A fork outside full rigor that one round
    does not settle becomes a known limitation with an issue; the block goes
-   on. How: skill `writing-tests`.
+   on. A defect class that comes back and shows in the form of code (a
+   forbidden import, call, name or SQL shape) gets a static rule — a lint
+   zone or a compiler diagnostic — not one more test per case; tests prove
+   behaviour. How: skill `writing-tests`.
 
 ## Commands and gates
 

@@ -70,6 +70,15 @@ touch it (§ 6).
 
 ## 2. Pick the cheapest level that proves it
 
+**A static rule before a test.** When a defect class shows in the form of
+code — a forbidden import, call, name, or a shape of generated SQL — and it
+comes back a second time, close the class with a static rule, not another
+test per case: an ESLint zone (`packages/simetra/eslint.*.js`) for
+TypeScript, a compiler diagnostic (`sql.*`, `plan.*`) for generated SQL.
+The rule gets one fixture catalog and a mutation (remove the rule → red).
+Tests then prove only behaviour that the form cannot show: what Postgres
+returns, refuses or locks.
+
 | Behaviour | Level |
 | --- | --- |
 | metamodel, compiler stages, contracts, diagnostics, rendered SQL text | unit (`*.test.ts`) |
