@@ -42,6 +42,17 @@
 - **Тестовий фейк:** `data/store/testing/fake-source.ts` віддає поле з тієї самої множини `beforeWrite`, з якої вже вирішує звірку (одне місце у фейку).
 - **MCP (`server/agent/tools.ts`):** результат `run` проходить як є; окремої обробки немає.
 
+## Механізми блоку
+
+| Концепт | Наявний механізм | Запит orient | Новий → задача |
+| --- | --- | --- | --- |
+| Спосіб звірки `update` (поля чи версія) | `server/phase.ts:prepareInput` → `PreparedOperation.reconciliation`; тип `Reconciliation` переїхав з `server/batch-version.ts` у T0 `model/runtime/envelope.ts`. Споживачі, що лише читають: `server/batch-version.ts` (ланцюг версій пакета), `server/transaction.ts` (результат). Тестовий фейк `data/store/testing/fake-source.ts` імітує сервер зі своєї множини `beforeWrite` — тестовий двійник, не друге джерело продукту. | `orient Reconciliation`; `git grep objectModules\[` — одне місце обчислення (`phase.ts`) | не новий; перенесення типу — задача 1, поле відповіді — задачі 1–2 |
+| Доказ бази черги ключа (форма 1, ланцюг) | `data/store/overlay.ts:inherit` (П4-B §7.1 «Черга ключа») | `orient inherit` — один викликач `begin()` | не новий; розширення правилом Р-645-4/5 — задача 4 |
+| Перевірка позиції результату `run` | `model/runtime/envelope.ts:wireRunResultFor` (сюди ж «без рядка» з ПМ2, #708) | `orient wireRunResultFor` — викликачі `data/store/source.ts`, `server/data-handler.ts` | не новий; позиція `reconciliation` — задача 1 |
+| Оракул моделі журналу (доказ версії) | `data/store/__tests__/journal-model.ts:inheritedVersion` | `orient inheritedVersion` — викликачі `judgeRun`, `judgeSettled` | не новий; правило й лічильники — задача 5 |
+
+Нових концептів немає.
+
 ## Інваріанти безпеки
 
 Тихий перезапис чужої зміни — клас «втрата даних», строгість повна.
