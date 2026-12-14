@@ -4,7 +4,10 @@ import { metadataRefSchema } from "../schemas/metadata-ref"
 import { strictMoment } from "./moment"
 import type { rightsValueSchema } from "./rights-snapshot"
 
-/** Operators of a filter condition (P4-B spec §4.1). */
+/**
+ * Operators of a filter condition (`docs/architecture/data-read.md`
+ * «Запит читання»).
+ */
 export const FILTER_OPERATORS = [
   "eq",
   "ne",
@@ -142,8 +145,9 @@ function located(
 }
 
 /**
- * A read filter tree (P4-B spec §4.1): `{ and }`, `{ or }`, `{ not }` and
- * `{ attribute, op, value? }`, bounded in depth, nodes and `in` values.
+ * A read filter tree (`docs/architecture/data-read.md` «Запит читання»): `{ and
+ * }`, `{ or }`, `{ not }` and `{ attribute, op, value? }`, bounded in depth,
+ * nodes and `in` values.
  */
 export const filterSchema: z.ZodType<Filter> = z.preprocess((value, ctx) => {
   if (!filterWithinLimits(value)) {
@@ -163,7 +167,10 @@ export const filterSchema: z.ZodType<Filter> = z.preprocess((value, ctx) => {
   return value
 }, nodeSchema)
 
-/** Upper bound of one server read page (P4-B spec §4.1). */
+/**
+ * Upper bound of one server read page (`docs/architecture/data-read.md`
+ * «Запит читання»).
+ */
 export const READ_LIMIT_MAX = 200
 /** Upper bound of `offset`; deeper pages go by keyset. */
 export const READ_OFFSET_MAX = 10_000
@@ -418,10 +425,10 @@ export function queryFormSchema<const F extends QueryForms>(forms: F) {
 }
 
 /**
- * A server read (P4-B spec §4.1): a card by id (with its tabular sections),
- * a page by filter tree, or a capped count; a card and a page may include the
- * rows of `Ref` targets. A tabular section is read as the lines of one owner,
- * a page or a count.
+ * A server read (`docs/architecture/data-read.md` «Запит читання»): a card by
+ * id (with its tabular sections), a page by filter tree, or a capped count; a
+ * card and a page may include the rows of `Ref` targets. A tabular section is
+ * read as the lines of one owner, a page or a count.
  */
 export const readQuerySchema = queryFormSchema([
   cardQuerySchema,
@@ -472,7 +479,10 @@ export type ReadResult = ReadRows | ReadCount
 /** The result shape of a query: a count query counts, any other reads rows. */
 export type ReadResultOf<Q> = Q extends { count: true } ? ReadCount : ReadRows
 
-/** Upper bound of parts in one `read` request (P4-B spec §4.5). */
+/**
+ * Upper bound of parts in one `read` request (`docs/architecture/data-read.md`
+ * «Конверт і обробник»).
+ */
 export const READ_BATCH_MAX = 16
 /**
  * Upper bound of database statements of the parts and `include` targets of
@@ -494,9 +504,10 @@ const knownVersionSchema = z
   })
 
 /**
- * Rows the client already holds, for a conditional read (P4-B spec §4.1):
- * the epoch they were read in and, position by position, a key and its
- * version. Only a part of a `read` request carries it, never `ReadQuery`.
+ * Rows the client already holds, for a conditional read
+ * (`docs/architecture/data-read.md` «Умовне читання й епоха версій»): the epoch
+ * they were read in and, position by position, a key and its version. Only a
+ * part of a `read` request carries it, never `ReadQuery`.
  */
 export const knownSchema = z
   .strictObject({
@@ -561,18 +572,21 @@ export interface ReadRightsPart {
   known?: string
 }
 
-/** One part of a `read` request (P4-B spec §4.5), told apart by `type`. */
+/**
+ * One part of a `read` request (`docs/architecture/data-read.md`
+ * «Конверт і обробник»), told apart by `type`.
+ */
 export type ReadPart = ReadQueryPart | ReadRightsPart
 
 /** One part of a `read` request the server reads: object and register forms. */
 export type ServerReadPart = ReadQueryPart<ServerReadQuery> | ReadRightsPart
 
 /**
- * A row the server left out because the client holds it (P4-B spec §4.1):
- * `known` — its position in the part's `known`; `copies` — the values of the
- * object's `copy` attributes by logical name, which the client cannot keep,
- * and, in a read with `include`, the values of the reference attributes it
- * lists.
+ * A row the server left out because the client holds it
+ * (`docs/architecture/data-read.md` «Умовне читання й епоха версій»): `known` —
+ * its position in the part's `known`; `copies` — the values of the object's
+ * `copy` attributes by logical name, which the client cannot keep, and, in a
+ * read with `include`, the values of the reference attributes it lists.
  */
 export interface KnownMarker {
   known: number

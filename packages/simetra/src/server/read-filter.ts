@@ -14,11 +14,11 @@ import { ident } from "./read"
 import { encodeParam } from "./values"
 
 /**
- * Фільтр-дерево запиту читання → умова SQL (спека П4-B §4.1, §4.2). Форму
- * дерева вже перевірив `filterSchema` T0; тут — проти каталогу: ім'я лише з
- * мапи колонок, оператор за типом, значення — тим самим кодуванням, що й
- * команда. Ідентифікатори — з каталогу через `ident`, значення — лише
- * зв'язаними параметрами.
+ * Фільтр-дерево запиту читання → умова SQL (`docs/architecture/data-read.md`
+ * «Запит читання»). Форму дерева вже перевірив `filterSchema` T0; тут — проти
+ * каталогу: ім'я лише з мапи колонок, оператор за типом, значення — тим самим
+ * кодуванням, що й команда. Ідентифікатори — з каталогу через `ident`, значення
+ * — лише зв'язаними параметрами.
  */
 
 /** A column a filter may name: from the catalog, never from the query. */
@@ -66,7 +66,7 @@ const refuse = (path: string, reason?: string): never => {
   })
 }
 
-/** Чи оператор має сенс для типу колонки (спека П4-B §4.1). */
+/** Чи оператор має сенс для типу колонки (читання даних «Запит читання»). */
 function allows(column: FilterColumn, op: FilterOperator): boolean {
   const attribute = column.attribute
   const pair = attribute?.pair !== undefined
@@ -225,8 +225,8 @@ function condition(
       ]
     }
     // Точна умова за повним значенням — один вираз для поля пошуку й без
-    // нього (спека П4-B §4.1). `ILIKE` тут не годиться — він не leakproof і
-    // під RLS індексом не стає.
+    // нього (читання даних «Запит читання»). `ILIKE` тут не годиться — він не
+    // leakproof і під RLS індексом не стає.
     const exact = around(searchNormalization, searchNormalization(name))
     if (column.attribute?.search === undefined) return exact
     // Нормалізована колонка несе лише обмежений префікс значення: умова за

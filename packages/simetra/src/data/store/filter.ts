@@ -82,8 +82,8 @@ export function fieldInfoOf(entry: CatalogEntry): FieldInfo {
 }
 
 /**
- * The collator of filter comparisons: the database collation locale (P4-B
- * spec §4.2). One per data runtime.
+ * The collator of filter comparisons: the database collation locale
+ * (`docs/architecture/data-read.md` «Запит читання»). One per data runtime.
  */
 export function filterCollator(): Intl.Collator {
   return new Intl.Collator("en-US")
@@ -409,8 +409,8 @@ function condition(
   }
   if (op === "contains" || op === "startsWith") {
     // Буквальний підрядок: для `contains` будівник екранує `%`, `_` і `\` у
-    // шаблоні `ILIKE`; `startsWith` іде як `starts_with` без шаблону (спека
-    // П4-B §4.1).
+    // шаблоні `ILIKE`; `startsWith` іде як `starts_with` без шаблону
+    // (`docs/architecture/data-read.md` «Запит читання»).
     const text = (
       operand(field, kind, notNull(value, valuePath), valuePath) as string
     ).toLowerCase()

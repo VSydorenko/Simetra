@@ -43,7 +43,9 @@ import {
 } from "./sync/flight"
 import type { Key, KnownSnapshot, ObjectName, ServerRow } from "./types"
 
-// Причини `command.unavailable` частини, яку сервер не виконав (П4-B §4.5).
+// Причини `command.unavailable` частини, яку сервер не виконав
+// (`docs/architecture/data-read.md` «Транзакція й пакет»,
+// «Конверт і обробник»).
 const BATCH_ABORTED = "batch-aborted"
 const BATCH_BUDGET = "batch-budget"
 
@@ -165,10 +167,10 @@ export interface CoreReadResult {
 }
 
 /**
- * What the core sends past the source adapters (P4-B spec §5.1): a write and
- * the catalog version go only through the data transport, whichever adapter
- * reads the object. Rejects with `CommandFailure` when the whole request is
- * refused.
+ * What the core sends past the source adapters
+ * (`docs/architecture/data-read.md` «Адаптер джерела»): a write and the catalog
+ * version go only through the data transport, whichever adapter reads the
+ * object. Rejects with `CommandFailure` when the whole request is refused.
  */
 export interface ServerPort {
   /** Sends one `run` request of one operation; resolves with the raw value. */
@@ -485,9 +487,10 @@ export function createCoreSource(
         const carried = carriedNames(entry, query)
         if (markers.some((row) => !carries(row, carried))) return internal()
       }
-      // Форма картки (П4-B §5.1): відповідь несе кожну ліниву колонку, а
-      // відсутнє значення — `null`. Рядок без ключа поля не можна записати:
-      // ядро вважало б картку неповною й читало б її без кінця (#640).
+      // Форма картки (читання даних «Запит читання»): відповідь несе кожну
+      // ліниву колонку, а відсутнє значення — `null`. Рядок без ключа поля не
+      // можна записати: ядро вважало б картку неповною й читало б її без кінця
+      // (#640).
       if (entry !== undefined && "id" in query) {
         const lazy = entry.attributes
           .filter((a) => a.load === "lazy")
@@ -791,7 +794,8 @@ export function createCoreSource(
         return mapped.value
       })
       // Адаптер обирається на кожну частину: застосунок може дати окреме
-      // джерело кожному об'єкту (§5.1); частини одного адаптера йдуть разом.
+      // джерело кожному об'єкту (читання даних «Адаптер джерела»); частини
+      // одного адаптера йдуть разом.
       const groups = new Map<SourceAdapter | null, number[]>()
       parts.forEach((part, slot) => {
         const object = objectOf(part)
@@ -880,10 +884,11 @@ export async function readOne(
 }
 
 /**
- * The row a partial marker stands for (P4-B spec §4.1): the held row with the
- * values of the `copy` attributes the marker carries. Only those attributes
- * are taken — key, version and the rest of `copies` are ignored, because a
- * defective server must not move a row's version through a marker.
+ * The row a partial marker stands for (`docs/architecture/data-read.md`
+ * «Умовне читання й епоха версій»): the held row with the values of the `copy`
+ * attributes the marker carries. Only those attributes are taken — key, version
+ * and the rest of `copies` are ignored, because a defective server must not
+ * move a row's version through a marker.
  */
 export function rowFromMarker(
   entry: CatalogEntry,

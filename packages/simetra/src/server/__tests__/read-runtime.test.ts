@@ -864,7 +864,8 @@ describe("CommandRuntime.readParts", () => {
   })
 
   it("reads with a null epoch and ignores known when the database has no epoch row", async () => {
-    // Для читання `NULL` законний (репліка, база без рядка епохи, П4-B §4.5):
+    // Для читання `NULL` законний (репліка, база без рядка епохи,
+    // `docs/architecture/data-read.md` «Умовне читання й епоха версій»):
     // відповідь повна, `known` не береться до уваги.
     const { db, runtime } = await setup((text, params) =>
       text.includes("row_version_epoch")

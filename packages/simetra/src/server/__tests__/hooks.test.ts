@@ -533,8 +533,9 @@ describe("draft of beforeWrite", () => {
       "lines.0.ref",
       "attribute",
     ],
-    // `id` чернетки — ключ запису: у шляху `keyName` (спека П4-B §4.0); це
-    // голова чернетки, а не реквізит, тож шлях структурний.
+    // `id` чернетки — ключ запису: у шляху `keyName`
+    // (`docs/architecture/data-read.md` «Дві форми»); це голова чернетки, а не
+    // реквізит, тож шлях структурний.
     ["an id", { id: OTHER }, "ref", "structural"],
     ["an undefined key", { values: undefined }, "values", "structural"],
   ])(

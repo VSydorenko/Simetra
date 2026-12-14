@@ -413,7 +413,8 @@ describe("command transaction", () => {
     [
       "delete without id",
       { action: "delete", object: CLIENT, expectedVersion: 1 },
-      // Ключ запису в шляху — `keyName` (спека П4-B §4.0), не структурне `id`.
+      // Ключ запису в шляху — `keyName` (`docs/architecture/data-read.md`
+      // «Дві форми»), не структурне `id`.
       "ref",
     ],
     [

@@ -1,12 +1,13 @@
 /**
- * The most bytes a request body may carry (P4-B spec §4.5), measured by
- * {@link jsonBytes}.
+ * The most bytes a request body may carry (`docs/architecture/data-read.md`
+ * «Інваріанти безпеки»), measured by {@link jsonBytes}.
  */
 export const PAYLOAD_MAX_BYTES = 4 * 1024 * 1024
 
 /**
- * The most bytes a response may carry (P4-B spec §4.5), measured by
- * {@link jsonBytes}; a page past it is cut, other reads are refused.
+ * The most bytes a response may carry (`docs/architecture/data-read.md`
+ * «Конверт і обробник»), measured by {@link jsonBytes}; a page past it is cut,
+ * other reads are refused.
  */
 export const RESPONSE_BUDGET_BYTES = 4 * 1024 * 1024
 

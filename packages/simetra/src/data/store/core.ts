@@ -199,9 +199,9 @@ export interface CoreSession {
    */
   preload(spec: ViewSpec, options?: { ttlMs?: number }): Promise<void>
   /**
-   * The list strategy of an object (P4-B spec §5.1, Рд19): what the runtime
-   * settings say, `window` by default. A host picks `full` or `window` forms
-   * by it.
+   * The list strategy of an object (`docs/architecture/data-read.md`
+   * «Адаптер джерела», Рд19): what the runtime settings say, `window` by
+   * default. A host picks `full` or `window` forms by it.
    */
   residencyOf(object: ObjectName): "full" | "window"
   /** The session token: invalid after `close`. */

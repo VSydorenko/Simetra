@@ -4,6 +4,7 @@ Status: accepted 2026-10-23
 Supersedes: ADR-0006
 Decided by: owner
 Spec: [спека профілів провайдера](../superpowers/specs/2026-10-23-provider-profiles-design.md) §2 (ПП2); [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р8, Р30); [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт13); [спека профілю postgres](../superpowers/specs/2026-11-08-postgres-profile-design.md) §9 (ПГ12)
+Doc: [Читання даних](../architecture/data-read.md)
 
 ## Context
 

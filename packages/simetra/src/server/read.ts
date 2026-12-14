@@ -63,7 +63,8 @@ export interface ReadStatement {
 }
 
 /**
- * A list or card statement with `known`, in parts (P4-B spec §4.1): whether
+ * A list or card statement with `known`, in parts
+ * (`docs/architecture/data-read.md` «Умовне читання й епоха версій»): whether
  * its rows may be markers depends on the epoch of the database, known only
  * inside the transaction, so {@link renderKnown} joins the parts at run time.
  */
@@ -185,9 +186,10 @@ function rowProjection(attributes: readonly RuntimeAttribute[]): string {
 }
 
 /**
- * Рядок списку — явний перелік звичайних колонок (спека П4-B §4.2): ні
- * `to_jsonb(t)`, що розпакував би з TOAST ліниві тіла, ні лінивої колонки з
- * текстовим приведенням. Ключі ті самі, що в картки, тож декодер один.
+ * Рядок списку — явний перелік звичайних колонок
+ * (`docs/architecture/data-read.md` «Запит читання»): ні `to_jsonb(t)`, що
+ * розпакував би з TOAST ліниві тіла, ні лінивої колонки з текстовим
+ * приведенням. Ключі ті самі, що в картки, тож декодер один.
  */
 function listProjection(object: RuntimeObject): string {
   return `${jsonbBuildObject([
@@ -201,10 +203,10 @@ function listProjection(object: RuntimeObject): string {
 const KNOWN_POSITION = "simetra_known.simetra_known_position - 1"
 
 /**
- * Маркер незмінного рядка (спека П4-B §4.1): позиція в `known`, а в об'єкта з
- * копіями чи з `include` — `{ $known, <колонки copy>, <колонки посилань
- * include> }` з тими самими приведеннями, що в рядку: копія змінюється без
- * версії, тож клієнт не може її тримати. Ключа в
+ * Маркер незмінного рядка (читання даних «Умовне читання й епоха версій»):
+ * позиція в `known`, а в об'єкта з копіями чи з `include` — `{ $known, <колонки
+ * copy>, <колонки посилань include> }` з тими самими приведеннями, що в рядку:
+ * копія змінюється без версії, тож клієнт не може її тримати. Ключа в
  * частковому маркері немає — цим його й відрізняє декодер. `undefined` —
  * колонка копії зветься `$known` і затерла б позицію: тоді читання повне.
  */
@@ -274,7 +276,7 @@ function linesOf(section: RuntimeSection, limit: string): string {
 /**
  * Колонка `tabular` — ТЧ за ім'ям таблиці — окремо від рядка шапки: колонка
  * власника з ім'ям `tabular` її не затирає. Власник і його ТЧ — один
- * оператор, тобто один знімок (спека П4-B §4.2).
+ * оператор, тобто один знімок (читання даних «Запит читання»).
  */
 const tabularColumn = (sections: readonly RuntimeSection[], limit: string) =>
   `${jsonbBuildObject(sections.map((s) => `${literal(s.table.name)}, ${linesOf(s, limit)}`))}::text AS tabular`
@@ -354,7 +356,7 @@ function attributeColumns(
   )
 }
 
-/** Чи колонка сортується: скаляр з порядком (спека П4-B §4.1). */
+/** Чи колонка сортується: скаляр з порядком (читання даних «Запит читання»). */
 const sortable = (column: FilterColumn) =>
   column.attribute?.array !== true &&
   column.attribute?.pair === undefined &&
@@ -497,8 +499,9 @@ function includeSteps(
 }
 
 /**
- * Builds the plan of a read form (P4-B spec §4.2) from the catalog and bound
- * parameters only; every refusal is `command.invalid` with its input path.
+ * Builds the plan of a read form (`docs/architecture/data-read.md`
+ * «Запит читання») from the catalog and bound parameters only; every refusal is
+ * `command.invalid` with its input path.
  */
 function buildReadPlan(
   catalog: RuntimeCatalog,
@@ -673,10 +676,11 @@ const knownIn = (
 
 /**
  * The statement of a plan in a transaction whose database epoch is
- * `dbEpoch` (P4-B spec §4.1): with `known` of that epoch, rows the client
- * holds at the same version come as markers; otherwise — and always for a
- * plan without `known` — the plain statement. `where`, RLS and order do not
- * change: the marker only replaces the projection of a row already selected.
+ * `dbEpoch` (`docs/architecture/data-read.md` «Умовне читання й епоха версій»):
+ * with `known` of that epoch, rows the client holds at the same version come as
+ * markers; otherwise — and always for a plan without `known` — the plain
+ * statement. `where`, RLS and order do not change: the marker only replaces the
+ * projection of a row already selected.
  */
 export function renderKnown(
   plan: ReadPlan,
@@ -709,9 +713,9 @@ export function renderKnown(
 }
 
 /**
- * Форми ТЧ (спека П4-B §4.1): «ТЧ власника» — рядок власника з його версією
- * й корельованим підзапитом ТЧ; сторінка й лічильник — над таблицею ТЧ тими
- * самими правилами, що й список об'єкта.
+ * Форми ТЧ (читання даних «Запит читання»): «ТЧ власника» — рядок власника з
+ * його версією й корельованим підзапитом ТЧ; сторінка й лічильник — над
+ * таблицею ТЧ тими самими правилами, що й список об'єкта.
  */
 function buildSectionPlan(
   object: RuntimeObject,
@@ -1238,10 +1242,10 @@ export function decidingIssue(error: z.ZodError): z.core.$ZodIssue | undefined {
 
 /**
  * Шлях відмови схеми операції — одна форма для логічного шару й конверта
- * (спека П4-B §4.0): перший сегмент шляху ТЧ — сама ТЧ, тож структурний
- * `tabularSections` прибирається, лише коли за ним щось лишається (хибний
- * сам контейнер зберігає шлях). Хибний ключ запису `tabularSections` форми
- * передачі (`invalid_key`, не UUID ТЧ) сегмент зберігає: без нього шлях
+ * (читання даних «Дві форми»): перший сегмент шляху ТЧ — сама ТЧ, тож
+ * структурний `tabularSections` прибирається, лише коли за ним щось лишається
+ * (хибний сам контейнер зберігає шлях). Хибний ключ запису `tabularSections`
+ * форми передачі (`invalid_key`, не UUID ТЧ) сегмент зберігає: без нього шлях
  * `<ключ>` виглядав би полем шапки. Шлях — від операції: індекс операції пакета
  * викликач відрізає сам і повертає, коли `object` назвати не може.
  */
@@ -1382,8 +1386,8 @@ const registerOf = (
 /**
  * Відмова схеми запиту: `object` — лише коли сирий `object` відомий каталогу
  * (читання — у `try`: геттер чи `Proxy` може кинути). Ключ картки `{ object,
- * id }` у шляху — `keyName` об'єкта (спека П4-B §4.0): структурне `id` на
- * дроті не відрізнити від колонки ключа `id`.
+ * id }` у шляху — `keyName` об'єкта (читання даних «Дві форми»): структурне
+ * `id` на дроті не відрізнити від колонки ключа `id`.
  */
 function readRefusal(
   catalog: RuntimeCatalog,

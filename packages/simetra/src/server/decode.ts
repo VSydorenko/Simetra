@@ -13,10 +13,11 @@ import {
 } from "simetra/model"
 
 /*
- * Адаптер рядка бази до форми передачі (спека П4-B §4.4): значення декодує
- * `decodeRow` T0, той самий, що й у клієнта, тож сервер і клієнт не
- * розходяться в семантиці. Тут лише те, чим рядок бази відрізняється від
- * дроту: ТЧ за `table.name` замість id ТЧ і цілі, які `jsonb` дає числом.
+ * Адаптер рядка бази до форми передачі (`docs/architecture/data-read.md`
+ * «Кодек»): значення декодує `decodeRow` T0, той самий, що й у клієнта, тож
+ * сервер і клієнт не розходяться в семантиці. Тут лише те, чим рядок бази
+ * відрізняється від дроту: ТЧ за `table.name` замість id ТЧ і цілі, які `jsonb`
+ * дає числом.
  */
 
 const internal = () => new CommandFailure({ code: "command.internal" })
@@ -96,8 +97,8 @@ export function decodeCoreRow(object: RuntimeObject, row: unknown): LogicalRow {
 /**
  * Decodes a read row: the head from the `row` column and, when the read asks
  * for them, sections already in wire form by section id. A key `tabular` of
- * the head is not sections: read sections come in a separate column (P4-B
- * spec §4.2).
+ * the head is not sections: read sections come in a separate column
+ * (`docs/architecture/data-read.md` «Запит читання»).
  */
 export function decodeReadRow(
   object: RuntimeObject,
@@ -110,11 +111,12 @@ export function decodeReadRow(
 }
 
 /**
- * Decodes a read row that may be a marker of a row the client holds (P4-B
- * spec §4.1) by the T0 rule `splitKnownMarker`: a marker's copies decode by
- * logical name; anything else is a row, as {@link decodeReadRow}.
- * `known` — the number of positions of the statement's `known`, 0 when it
- * had none: a position outside it is `command.internal`.
+ * Decodes a read row that may be a marker of a row the client holds
+ * (`docs/architecture/data-read.md` «Умовне читання й епоха версій») by the T0
+ * rule `splitKnownMarker`: a marker's copies decode by logical name; anything
+ * else is a row, as {@link decodeReadRow}. `known` — the number of positions of
+ * the statement's `known`, 0 when it had none: a position outside it is
+ * `command.internal`.
  */
 export function decodeReadRowOrMarker(
   object: RuntimeObject,

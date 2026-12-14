@@ -246,15 +246,15 @@ export interface CommandRuntime {
     query: Q
   ): Promise<ReadResultOf<Q>>
   /**
-   * Reads the parts in one `REPEATABLE READ READ ONLY` transaction (P4-B spec
-   * §4.2): every part sees the same snapshot. An invalid part fails alone,
-   * before the database; past the deadline a part and those after it fail
-   * with `command.timeout`; a database error fails its part, and those after
-   * it fail with `command.unavailable` `reason: "batch-aborted"` (or without
-   * a reason on a lost connection). Rejects with `CommandFailure` for the
-   * whole request: `command.unauthenticated`, `command.invalid`
-   * `reason: "batch-too-large"` over `READ_BATCH_MAX` parts or
-   * `READ_BATCH_STATEMENTS_MAX` statements.
+   * Reads the parts in one `REPEATABLE READ READ ONLY` transaction
+   * (`docs/architecture/data-read.md` «Транзакція й пакет»): every part sees
+   * the same snapshot. An invalid part fails alone, before the database; past
+   * the deadline a part and those after it fail with `command.timeout`; a
+   * database error fails its part, and those after it fail with
+   * `command.unavailable` `reason: "batch-aborted"` (or without a reason on a
+   * lost connection). Rejects with `CommandFailure` for the whole request:
+   * `command.unauthenticated`, `command.invalid` `reason: "batch-too-large"`
+   * over `READ_BATCH_MAX` parts or `READ_BATCH_STATEMENTS_MAX` statements.
    */
   readParts(
     session: SessionClaims,
@@ -1230,10 +1230,11 @@ function readRoleFor(state: RuntimeState, session: SessionClaims): string {
 }
 
 /**
- * Серверне читання (спека П4 §6.11, П4-B §4.2): усі частини — одна
- * транзакція `REPEATABLE READ READ ONLY` під роллю запиту, тож частини
- * бачать один знімок, а політики — рівно те, що PostgREST з тими самими
- * claims (інваріант 10). Без повтору: §6.11 його не передбачає.
+ * Серверне читання (спека П4 §6.11, `docs/architecture/data-read.md`
+ * «Транзакція й пакет»): усі частини — одна транзакція `REPEATABLE READ READ
+ * ONLY` під роллю запиту, тож частини бачать один знімок, а політики — рівно
+ * те, що PostgREST з тими самими claims (інваріант 10). Без повтору: §6.11 його
+ * не передбачає.
  */
 async function readParts(
   state: RuntimeState,

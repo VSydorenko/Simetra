@@ -44,9 +44,10 @@ import {
 import type { CommandRuntime } from "./runtime"
 
 /**
- * Обробник конверта передачі (спека П4-B §4.5): кроки 0–6 між T4 і рантаймом.
- * Обробник безстановий: індекс каталогу будується раз при створенні, а все
- * про запит — лише в аргументах виклику.
+ * Обробник конверта передачі (`docs/architecture/data-read.md`
+ * «Конверт і обробник»): кроки 0–6 між T4 і рантаймом. Обробник безстановий:
+ * індекс каталогу будується раз при створенні, а все про запит — лише в
+ * аргументах виклику.
  */
 
 type Request = DataRequest["request"]
@@ -209,14 +210,15 @@ function envelopeRefusal(
     }
   }
   // Сегмент `id` операції чи картки — ключ запису: шлях відмови називає
-  // `keyName` відомого об'єкта (спека П4-B §4.0). Шлях структурний, тож
-  // мапер його не змінить — логічне ім'я стає на дріт одразу.
+  // `keyName` відомого об'єкта (читання даних «Дві форми»). Шлях структурний,
+  // тож мапер його не змінить — логічне ім'я стає на дріт одразу.
   const entry = object === undefined ? undefined : index.byId.get(object)
   if (entry !== undefined && segments[0] === "id") {
     segments[0] = entry.keyName
   }
   // Шлях структурний, мапер його не торкнеться: ТЧ на дроті — вже логічне
-  // ім'я, як і в логічному шарі (спека П4-B §4.0: шлях однаковий в обох).
+  // ім'я, як і в логічному шарі (читання даних «Дві форми»: шлях однаковий в
+  // обох).
   const section =
     entry !== undefined && operation
       ? entry.tabularSections.find((s) => s.id === segments[0])
@@ -268,12 +270,12 @@ function runHeader(
 }
 
 /**
- * Creates the data handler of the transport (P4-B spec §4.5): checks the
- * request origin, the envelope, the session and the compatibility with the
- * runtime catalog, maps the wire form to the logical one, calls the runtime
- * and fits the encoded value into the response budget. Every response
- * carries `serverHash` — the catalog's `snapshotHash`. A `CommandFailure`
- * becomes an error value in wire form; any other exception is
+ * Creates the data handler of the transport (`docs/architecture/data-read.md`
+ * «Конверт і обробник»): checks the request origin, the envelope, the session
+ * and the compatibility with the runtime catalog, maps the wire form to the
+ * logical one, calls the runtime and fits the encoded value into the response
+ * budget. Every response carries `serverHash` — the catalog's `snapshotHash`. A
+ * `CommandFailure` becomes an error value in wire form; any other exception is
  * `command.internal` with no text and goes to `log` (default
  * `console.error`). The handler keeps no state between calls.
  */

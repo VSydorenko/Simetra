@@ -191,7 +191,9 @@ export function authOptions(
       useSecureCookies: origin.startsWith("https://"),
       defaultCookieAttributes: {
         httpOnly: true,
-        sameSite: "lax", // правило П4-B §4.5 спирається на Lax
+        // Правило `docs/architecture/data-read.md` «Інваріанти безпеки»
+        // спирається на Lax.
+        sameSite: "lax",
         secure: origin.startsWith("https://"),
       },
       // Лист коду йде після відповіді (`runInBackgroundOrAwait`,

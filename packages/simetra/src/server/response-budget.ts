@@ -21,8 +21,8 @@ import {
 import type { z } from "zod"
 
 /**
- * Бюджет відповіді (спека П4-B §4.1, крок 6 §4.5, Рд26). Міряється вся
- * відповідь `DataResponse`, як її серіалізує обробник —
+ * Бюджет відповіді (`docs/architecture/data-read.md` «Конверт і обробник»,
+ * Рд26). Міряється вся відповідь `DataResponse`, як її серіалізує обробник —
  * `{ ok: true, value, serverHash }`, — мірою `jsonBytes`. Розмір рахується
  * лінійно: база (відповідь без рядків і рядків `included`) — один раз, далі
  * кожен рядок — раз, з комами між елементами масиву.
@@ -309,16 +309,17 @@ const TOO_LARGE_ITEM: WireReadItem = {
 }
 
 /**
- * The response budget of a `read` request (P4-B spec §4.1, §4.5): measures
- * the whole `DataResponse` `{ ok: true, value: { epoch, items }, serverHash }`
- * as the handler serializes it. A part fits into what the outcomes before it,
- * the ready outcomes and a reserve for every part not yet run leave. A part
- * over that remainder: a page is cut to its longest non-empty prefix that
- * fits, with `more: true`; otherwise, if it would fit in a response alone,
- * it is `command.unavailable` `reason: "batch-budget"` (the client rereads it
- * apart). Either way the parts after it are `batch-budget` and `fit` answers
- * `"overflow"`. A part that does not fit even alone is `command.invalid`
- * `reason: "response-too-large"`, and the parts after it still run.
+ * The response budget of a `read` request (`docs/architecture/data-read.md`
+ * «Конверт і обробник»): measures the whole `DataResponse` `{ ok: true, value:
+ * { epoch, items }, serverHash }` as the handler serializes it. A part fits
+ * into what the outcomes before it, the ready outcomes and a reserve for every
+ * part not yet run leave. A part over that remainder: a page is cut to its
+ * longest non-empty prefix that fits, with `more: true`; otherwise, if it would
+ * fit in a response alone, it is `command.unavailable` `reason: "batch-budget"`
+ * (the client rereads it apart). Either way the parts after it are
+ * `batch-budget` and `fit` answers `"overflow"`. A part that does not fit even
+ * alone is `command.invalid` `reason: "response-too-large"`, and the parts
+ * after it still run.
  */
 export function fitParts(
   index: CatalogIndex,
@@ -437,7 +438,7 @@ export interface WireRunResult {
 const SECTIONS = "tabularSections"
 
 /**
- * Fits a `run` result into the response budget (P4-B spec §4.5 step 6):
+ * Fits a `run` result into the response budget (P4-B spec §4.5):
  * rows lose their lazy columns and tabular sections; if the whole
  * `DataResponse` still exceeds the budget, the result goes without `rows`
  * and the client rereads by key. A batch with `issueInvitation` keeps its

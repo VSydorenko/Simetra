@@ -92,10 +92,11 @@ export function searchColumnName(column: string): string {
 }
 
 /**
- * Normalization of a search value (P2 spec §5, "Поля пошуку"; P4-B §4.1):
- * both sides of the exact `startsWith` check over the full value, and the
- * base of the bounded `searchPrefixNormalization`. `expression` is SQL
- * already quoted by the caller.
+ * Normalization of a search value (P2 spec §5, "Поля пошуку";
+ * `docs/architecture/data-read.md` «Запит читання»): both sides of the exact
+ * `startsWith` check over the full value, and the base of the bounded
+ * `searchPrefixNormalization`. `expression` is SQL already quoted by the
+ * caller.
  */
 // Одне правило для компілятора, читання й зворотного генератора: розійдись
 // вирази — `startsWith` за полем пошуку і без нього дав би різні множини.
