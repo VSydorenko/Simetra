@@ -31,10 +31,6 @@ export const invitationIssueSchema = z.strictObject({
 
 export type InvitationIssue = z.infer<typeof invitationIssueSchema>
 
-/** Whether a result row is the row of `issueInvitation`, not a catalog row. */
-export const isInvitationIssue = (row: unknown): row is InvitationIssue =>
-  invitationIssueSchema.safeParse(row).success
-
 /** The kinds of a principal key (principal keys spec §5.3). */
 export const PRINCIPAL_KEY_KINDS = ["entry", "permanent"] as const
 

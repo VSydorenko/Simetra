@@ -1,4 +1,5 @@
 import {
+  issueRowSchemaOf,
   jsonBytes,
   keyColumnAttribute,
   LIMIT_REASONS,
@@ -441,9 +442,11 @@ const SECTIONS = "tabularSections"
  * Fits a `run` result into the response budget (P4-B spec §4.5):
  * rows lose their lazy columns and tabular sections; if the whole
  * `DataResponse` still exceeds the budget, the result goes without `rows`
- * and the client rereads by key. A batch with `issueInvitation` keeps its
- * rows instead: the issue row whole (its secret cannot be read again), every
- * catalog row cut to its key and version (invitations spec §4). A `null`
+ * and the client rereads by key. A batch with an issue operation
+ * (`ISSUE_ROW_SCHEMAS`: `issueInvitation`, `issuePrincipalKey`) keeps its
+ * rows instead: the issue row whole (its secret or key cannot be read
+ * again), every catalog row cut to its key and version (invitations spec §4,
+ * principal keys spec §5.3). A `null`
  * row — an operation without a visible row (principals spec §5.2) — is never
  * cut or re-encoded. `changes`, `epoch` and `reconciliation` always go. Row `i` belongs to `operations[i]`
  * (`CommandResult.rows` — one row per input operation, in input order).
@@ -482,9 +485,11 @@ export function fitRunResult(
     lazy.set(object, columns)
     return columns
   }
-  // Рядок видачі запрошення — не рядок каталогу (спека запрошень §4): його
-  // колонки не фільтруються, і бюджет його не урізає.
-  const issues = operations.map((op) => op.action === "issueInvitation")
+  // Рядок видачі — не рядок каталогу (спека запрошень §4, спека ключів
+  // §5.3): його колонки не фільтруються, і бюджет його не урізає.
+  const issues = operations.map(
+    (op) => issueRowSchemaOf(op.action) !== undefined
+  )
   // Позиція без рядка (`null`) іде як є: ні колонок, ні урізання в неї немає.
   const rows = result.rows.map((row, i) => {
     if (issues[i] || row === null) return row
@@ -498,7 +503,7 @@ export function fitRunResult(
   const value = { rows, changes, epoch, reconciliation }
   if (responseBytes(value, serverHash) <= RESPONSE_BUDGET_BYTES) return value
   if (!issues.includes(true)) return { changes, epoch, reconciliation }
-  // Секрет видачі не повторити (повторна видача — новий секрет), тож рядки
+  // Секрет чи ключ видачі не повторити (повторна видача — новий), тож рядки
   // лишаються на своїх позиціях: рядок каталогу — лише ключ і версія, тобто
   // неповний рядок, який ядро перечитує за ключем (спека П4-B §7.2), а рядок
   // видачі — цілий. Такий результат вміщується завжди: ≤ `BATCH_MAX` коротких

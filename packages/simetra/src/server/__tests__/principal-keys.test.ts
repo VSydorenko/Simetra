@@ -5,13 +5,15 @@ import {
   type RuntimeCatalog,
   type SessionClaims,
 } from "simetra/model"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { describeObject, summarizeObject } from "../agent/describe"
 import { agentWriteRefusal } from "../agent/write-refusal"
 import { inChain } from "../batch-version"
+import { createDataHandler } from "../data-handler"
+import type { RequestOrigin } from "../origin"
 import { failureOf } from "./fake-database"
 import { ID, commandObject, rootCatalog } from "./fixtures"
-import { USER, create, setup } from "./harness"
+import { HARNESS_EPOCH, USER, create, session, setup } from "./harness"
 
 /**
  * Операції ключів принципала в T3 (спека ключів §5.3): агент їх не бачить і
@@ -174,4 +176,75 @@ describe("service claims refused on every entry", () => {
       expect(db.calls).toEqual([])
     }
   )
+})
+
+// Р-ПМ2-5: рядок видачі ключа — з закритої множини рядків видачі; обробник
+// конверта не пускає його через кодек «Користувачів», а рядок не тієї форми —
+// дефект без ключа в журналі.
+describe("the key issue row through the data handler", () => {
+  const SAME_ORIGIN: RequestOrigin = {
+    secFetchSite: "same-origin",
+    origin: "https://app.example",
+    expectedOrigin: "https://app.example",
+  }
+  const KEY = `smk_${"K".repeat(43)}`
+  const issued = {
+    keyId: "11111111-1111-4111-8111-111111111111",
+    key: KEY,
+    kind: "entry",
+    expiresAt: "2026-12-14T10:00:00+00:00",
+  }
+  const request = {
+    subject: session.sub,
+    request: {
+      type: "run",
+      operation: { ...issue, object: users.id },
+      kernels: { [users.id]: users.kernelHash },
+    },
+  }
+  // Рантайм, що віддає рядок `row` без бази: обробник судить лише його.
+  const handlerWith = async (row: Record<string, unknown>) => {
+    const { runtime } = await setup(undefined, { catalog: keysCatalog })
+    const log = vi.fn()
+    const handle = createDataHandler(
+      {
+        ...runtime,
+        run: () =>
+          Promise.resolve({
+            rows: [row],
+            changes: [],
+            reconciliation: [null],
+            epoch: HARNESS_EPOCH,
+          }),
+      },
+      { log }
+    )
+    return { handle, log }
+  }
+
+  it("sends the issue row as it is, not as a row of the catalog", async () => {
+    const { handle, log } = await handlerWith(issued)
+    expect(await handle(session, request, SAME_ORIGIN)).toEqual({
+      ok: true,
+      value: {
+        rows: [issued],
+        changes: [],
+        epoch: HARNESS_EPOCH,
+        reconciliation: [null],
+      },
+      serverHash: keysCatalog.snapshotHash,
+    })
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  it("an issue row of a wrong shape is command.internal, the key kept out of the log", async () => {
+    const { handle, log } = await handlerWith({ ...issued, kind: "other" })
+    expect(await handle(session, request, SAME_ORIGIN)).toEqual({
+      ok: false,
+      error: { code: "command.internal" },
+      serverHash: keysCatalog.snapshotHash,
+    })
+    // Журнал — лише опис дефекту: рядок несе ключ.
+    expect(log.mock.calls).toEqual([["issuePrincipalKey row of a wrong shape"]])
+  })
 })

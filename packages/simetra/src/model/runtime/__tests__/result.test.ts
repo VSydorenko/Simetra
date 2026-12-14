@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
   invitationIssueSchema,
-  isInvitationIssue,
   isIssueRow,
   issueRowSchemaOf,
   principalKeyIssueSchema,
@@ -27,14 +26,6 @@ describe("invitationIssueSchema", () => {
     ["an extra field", { ...ISSUED, version: 1 }],
   ])("refuses %s", (_, value) => {
     expect(invitationIssueSchema.safeParse(value).success).toBe(false)
-  })
-})
-
-describe("isInvitationIssue", () => {
-  it("tells the row of an issue from a catalog row", () => {
-    expect(isInvitationIssue(ISSUED)).toBe(true)
-    expect(isInvitationIssue({ id: "x", version: 1 })).toBe(false)
-    expect(isInvitationIssue(null)).toBe(false)
   })
 })
 
