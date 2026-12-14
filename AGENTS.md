@@ -22,6 +22,15 @@ from its spec; how-to from skills. Claude Code specifics live in `CLAUDE.md`.
   harness (`AGENTS.md`, `CLAUDE.md`).
 - **Commits:** Conventional Commits prefix, description in Ukrainian.
 
+## Messages for agents
+
+The platform's consumers are mostly agents; people read the documentation.
+Every message a consumer sees — a thrown error, a refusal reason, a compiler
+diagnostic, a lint message, CLI output — states four things: what is wrong,
+the rule in one line, the exact fix (which API or field to use instead), and a
+stable code to search for. A new message follows this form; an existing one is
+brought to it when a change touches it.
+
 ## Sources of truth
 
 1. **Long-lived docs** — decisions and their reasons in ADRs (`docs/adr/`),
