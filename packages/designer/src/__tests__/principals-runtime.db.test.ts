@@ -223,7 +223,12 @@ describe("principal provision through the runtime", () => {
               ])
               expect(global).toEqual({
                 ok: true,
-                value: { rows: [null], changes: [], epoch: expect.any(String) },
+                value: {
+                  rows: [null],
+                  changes: [],
+                  epoch: expect.any(String),
+                  reconciliation: [null],
+                },
                 serverHash: catalog.snapshotHash,
               })
               expect(await userRow(executor)).toEqual([

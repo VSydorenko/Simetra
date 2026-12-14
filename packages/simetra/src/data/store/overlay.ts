@@ -7,6 +7,7 @@ import {
   type CatalogIndex,
   type CommandError,
   type Operation,
+  type Reconciliation,
 } from "simetra/model"
 import { DataError, type DataErrorCode } from "../errors"
 import { closedError, closedMutation, nextMutationId } from "./closed-mutation"
@@ -399,6 +400,19 @@ interface JournalEntry {
    * a version; `undefined` — the version it sent itself.
    */
   provedBase: number | undefined
+  /**
+   * How the server judged its `update` (§7.1 «Черга ключа»): the answer of the
+   * `run`, next to `writtenVersion`; `undefined` — no answer yet or not an
+   * `update`.
+   */
+  reconciliation: Reconciliation | null | undefined
+  /**
+   * Only an entry with `baseValues`: the version its nearest live predecessor
+   * wrote and the base that predecessor proved, taken at the start. It is no
+   * base yet: the chain base is computed after the entry settles, from the
+   * version it finally sent.
+   */
+  link: { readonly writtenVersion: number; readonly base: number } | undefined
   /** Cancelled by the user: a successor's cell no longer comes from it (K1). */
   cancelled: boolean
   /** The caller gave `baseValues`: `expectedValues` on the wire, one retry. */
@@ -1401,6 +1415,8 @@ export function createOverlay(deps: {
     // ключ без власника рядка не пише, а перечитування могло принести чужий
     // новіший рядок, який наступник шляху версії перекрив би (§7.1).
     entry.writtenVersion = row?.version ?? change?.version
+    entry.reconciliation = result.reconciliation
+    settleChain(entry, attempt)
     const prior = storedValues(entry)
     // Рядок `run` — без лінивих колонок (§4.5): змінене ліниве поле він не
     // підтверджує, тож власник отримує його з форми картки до осідання.
@@ -1652,8 +1668,9 @@ export function createOverlay(deps: {
     // Значень з відповіді немає, тож ключ перечитується; ключ без
     // власника перечитувати нема для кого.
     const owned = (objectOf(entry.object).rows.get(entry.key)?.owners ?? 0) > 0
-    // П4-B §7.1 «Конфлікт»: сервер з `beforeWrite` полів не звіряє, а клієнт про нього не
-    // знає — тож за відповіддю `version` спроба з базою має один повтор.
+    // П4-B §7.1 «Конфлікт»: сервер з `beforeWrite` полів не звіряє, а спосіб
+    // звірки клієнт дізнається лише з відповіді (`reconciliation`) — тож за
+    // відмовою `version` спроба з базою має один повтор.
     if (
       !local &&
       error.code === "command.conflict" &&
@@ -1754,43 +1771,78 @@ export function createOverlay(deps: {
   }
 
   /**
+   * The base a settled write of the key queue proves (§7.1 «Черга ключа»):
+   * the version its chain of version-judged writes starts from, `undefined` —
+   * it proves nothing. A write without `baseValues` went the version path
+   * from the version it sent, itself or through the chain it proved. A write
+   * with `baseValues` proves its base only when the server judged it by
+   * version (`beforeWrite`, ADR-0096): judged by fields, the server let it
+   * pass over a foreign change of the other fields, and its answer says
+   * nothing about the gap before it.
+   */
+  function proofOf(p: JournalEntry): number | undefined {
+    if (p.writtenVersion === undefined) return undefined
+    if (p.based)
+      return p.reconciliation === "version" ? p.provedBase : undefined
+    return p.provedBase !== undefined && p.attempt.version === p.expectedVersion
+      ? p.provedBase
+      : p.attempt.version
+  }
+
+  /** The nearest live predecessor of the key queue (§7.1). */
+  function nearestOf(entry: JournalEntry): JournalEntry | undefined {
+    return entry.before.find((p) => !p.cancelled && p.values !== undefined)
+  }
+
+  /**
+   * The chain base of an entry with `baseValues` (Р-645-5), computed when it
+   * settles `ok` and was judged by version, never at its start: the start,
+   * its re-read and `rebase` change `attempt.version`. The chain goes on only
+   * when the version it finally sent is the one its nearest predecessor
+   * wrote and that predecessor proved a base; else it proves just the version
+   * it sent.
+   */
+  function settleChain(entry: JournalEntry, attempt: Attempt) {
+    if (
+      !entry.based ||
+      entry.reconciliation !== "version" ||
+      entry.writtenVersion === undefined
+    )
+      return
+    const link = entry.link
+    entry.provedBase =
+      link !== undefined && attempt.version === link.writtenVersion
+        ? link.base
+        : attempt.version
+  }
+
+  /**
    * The version of the version path (§7.1 «Черга ключа»): a mutation
    * without `baseValues` that had a live predecessor at the call takes the
    * version the server answered for the write of the nearest one not
-   * cancelled — only with a proved base: that one went the version path (no
-   * `expectedValues`) from the version this caller saw, itself or through a
-   * chain it proved the same way. Otherwise — a predecessor refused, without
-   * an answer, with `baseValues` or from another version — the caller's
-   * version, which the server judges.
+   * cancelled — only with a proved base (`proofOf`): that one settled `ok`
+   * and went by version from the version this caller saw, itself or through
+   * a chain it proved the same way. Otherwise — a predecessor refused,
+   * without an answer or judged by fields — the caller's version, which the
+   * server judges. An entry with `baseValues` keeps its own version, but
+   * notes the link of the chain its own proof may continue.
    */
   function inherit(entry: JournalEntry) {
-    // З `baseValues` версію дає звірка клітинок, у дельти — `ownerVersion`.
-    if (entry.based || entry.delta !== undefined) return
-    const nearest = entry.before.find(
-      (p) => !p.cancelled && p.values !== undefined
-    )
-    // Попередник з `expectedValues` (CAS за полями) версії не доводить:
-    // сервер без `beforeWrite` пропускає його й поверх чужої зміни інших
-    // полів, тож версія його відповіді мовчки перекрила б її.
-    if (
-      nearest === undefined ||
-      nearest.based ||
-      nearest.writtenVersion === undefined
-    )
+    entry.link = undefined
+    // Дельта: версію дає `ownerVersion`.
+    if (entry.delta !== undefined) return
+    const nearest = nearestOf(entry)
+    if (nearest === undefined || nearest.writtenVersion === undefined) return
+    // Доказ попередника: ланцюг чи власна версія, що він слав. Повтор
+    // (`retry`) бере ту саму версію, як і клітинки.
+    const base = proofOf(nearest)
+    if (base === undefined) return
+    // З `baseValues` версію дає звірка клітинок; база ланцюга рахується
+    // після осідання, тож тут лише ланка.
+    if (entry.based) {
+      entry.link = { writtenVersion: nearest.writtenVersion, base }
       return
-    // Доказ ланцюга: попередник ішов шляхом версії від тієї самої версії,
-    // яку бачив викликач (сам чи через доведений ланцюг), тож чужого запису
-    // між нею й відповіддю не було. Інакше — версія викликача, і `conflict`
-    // сервера чесний. Повтор (`retry`) бере ту саму версію, як і клітинки.
-    // Доведена база попередника рахується, лише коли його `run` слав саме
-    // успадковану версію: з клітинками, звіреними з рядком перечитування, він
-    // шле версію того рядка, і його `ok` нічого не доводить про проміжок до
-    // неї.
-    const base =
-      nearest.provedBase !== undefined &&
-      nearest.attempt.version === nearest.expectedVersion
-        ? nearest.provedBase
-        : nearest.attempt.version
+    }
     if (base !== entry.expectedVersion) return
     entry.provedBase = base
     entry.expectedVersion = nearest.writtenVersion
@@ -2442,6 +2494,8 @@ export function createOverlay(deps: {
         cells,
         writtenVersion: undefined,
         provedBase: undefined,
+        reconciliation: undefined,
+        link: undefined,
         cancelled: false,
         state,
         error: undefined,
@@ -2523,6 +2577,8 @@ export function createOverlay(deps: {
           cells,
           writtenVersion: undefined,
           provedBase: undefined,
+          reconciliation: undefined,
+          link: undefined,
           cancelled: false,
           state,
           error: undefined,
@@ -2596,6 +2652,8 @@ export function createOverlay(deps: {
         cells: new Map(),
         writtenVersion: undefined,
         provedBase: undefined,
+        reconciliation: undefined,
+        link: undefined,
         cancelled: false,
         state: "pending",
         error: undefined,
@@ -2657,6 +2715,8 @@ export function createOverlay(deps: {
           cells: new Map(),
           writtenVersion: undefined,
           provedBase: undefined,
+          reconciliation: undefined,
+          link: undefined,
           cancelled: false,
           state,
           error: undefined,

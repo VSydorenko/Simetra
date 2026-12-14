@@ -1191,7 +1191,12 @@ describe("CoreSource: run and version", () => {
 
   it("sends the wire operation with the kernel hash of its object and decodes the answer", async () => {
     const p = port(() =>
-      Promise.resolve({ rows: [wireRow], changes: [wireChange], epoch: E })
+      Promise.resolve({
+        rows: [wireRow],
+        changes: [wireChange],
+        reconciliation: ["version"],
+        epoch: E,
+      })
     )
     expect(await over(p.server).run(update)).toStrictEqual({
       ok: true,
@@ -1204,6 +1209,7 @@ describe("CoreSource: run and version", () => {
         },
       ],
       changes: [{ ...wireChange, object: TASK }],
+      reconciliation: "version",
       epoch: E,
     })
     // Мітка перерахування, UUID об'єкта й хеш ядра лише цього об'єкта.
@@ -1226,7 +1232,12 @@ describe("CoreSource: run and version", () => {
   // бюджет», той перечитується): не декодується й не читається.
   it("passes the null row of a global provision to the caller as null, without a read", async () => {
     const p = port(() =>
-      Promise.resolve({ rows: [null], changes: [], epoch: E })
+      Promise.resolve({
+        rows: [null],
+        changes: [],
+        reconciliation: [null],
+        epoch: E,
+      })
     )
     const provision = {
       action: "provisionPrincipal" as const,
@@ -1239,6 +1250,7 @@ describe("CoreSource: run and version", () => {
       ok: true,
       rows: [null],
       changes: [],
+      reconciliation: null,
       epoch: E,
     })
     expect(p.runs.map((r) => r.operation?.action)).toEqual([
@@ -1248,11 +1260,18 @@ describe("CoreSource: run and version", () => {
   })
 
   it("gives no row for an answer without rows: the key is reread", async () => {
-    const p = port(() => Promise.resolve({ changes: [wireChange], epoch: E }))
+    const p = port(() =>
+      Promise.resolve({
+        changes: [wireChange],
+        reconciliation: ["fields"],
+        epoch: E,
+      })
+    )
     expect(await over(p.server).run(update)).toStrictEqual({
       ok: true,
       rows: [undefined],
       changes: [{ ...wireChange, object: TASK }],
+      reconciliation: "fields",
       epoch: E,
     })
   })
@@ -1366,6 +1385,7 @@ describe("CoreSource: run and version", () => {
           operation: "update",
         },
       ],
+      reconciliation: "version",
       epoch: E,
     })
     expect(await source.run(op)).toStrictEqual({
@@ -1377,6 +1397,35 @@ describe("CoreSource: run and version", () => {
       },
     })
   })
+
+  // #645: спосіб звірки приходить з відповіді сервера: `expectedValues` на
+  // об'єкті без `beforeWrite` — поля, з `beforeWrite` — версія.
+  it.each([
+    ["without beforeWrite", [], "fields"],
+    ["with beforeWrite", [TASK], "version"],
+  ] as const)(
+    "decodes how the fake judged an update with baseValues, %s",
+    async (_name, beforeWrite, expected) => {
+      const fake = createFakeSource({
+        objects: OBJECTS,
+        epoch: E,
+        beforeWrite,
+      })
+      const version = fake.insert(TASK, {
+        ref: K,
+        org: S,
+        title: "a",
+        notes: "n",
+      })
+      const done = await over(fake.server).run({
+        ...update,
+        expectedVersion: version,
+        values: { title: "b" },
+        expectedValues: { title: "a" },
+      })
+      expect(done).toMatchObject({ ok: true, reconciliation: expected })
+    }
+  )
 
   it("sends a rights part as it is and decodes its value, with or without a snapshot", async () => {
     const fake = createFakeSource({ objects: OBJECTS })
