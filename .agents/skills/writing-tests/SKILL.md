@@ -24,6 +24,10 @@ touch it (§ 6).
 ## 1. Prove behaviour, red first
 
 - Write the test before the change and see it fail for the reason you expect.
+  The evidence is `run-tests <level> --filter <file> --at <commit before the
+  fix>`; what each role proves, where a mutation runs and the words of a
+  verdict live in the agent-kit canonical text
+  "Test evidence" of the `landed-review` skill (kit ADR-0029).
 - A guard against data loss or a security hole (rights, promotion, apply,
   generated SQL) gets a test that a **mutation of the guard** turns red — one
   per guard, not one per syntactic variant of the same input.
@@ -33,9 +37,11 @@ touch it (§ 6).
   known-limitation line in its spec, not a test. The oracle is the spec,
   never "what `main` does now": a refactor proves itself with the existing
   behaviour tests, without a characterization copy of the old behaviour.
-- Run a mutation only on a committed tree and undo it with a reverse patch.
-  Never `git stash` (the stash is shared by every worktree) and never
-  `git checkout -- <file>` on a file with uncommitted work.
+- Run a mutation with `run-tests <level> --mutate … --filter …` (or
+  `--mutations <file.json>`): it mutates, runs and puts the file back, and its
+  `next:` line is the PR-table row. The implementer mutates in its task
+  worktree; a reviewer only in a `pr-gate scratch add` copy, never in a shared
+  tree. Never `git stash` (the stash is shared by every worktree).
 - The oracle is a literal, not the constant the mutation changes. A mutation
   that stays green may be equivalent: first check whether the form can tell
   the behaviours apart.
@@ -70,14 +76,14 @@ touch it (§ 6).
 
 ## 2. Pick the cheapest level that proves it
 
-**A static rule before a test.** When a defect class shows in the form of
-code — a forbidden import, call, name, or a shape of generated SQL — and it
-comes back a second time, close the class with a static rule, not another
-test per case: an ESLint zone (`packages/simetra/eslint.*.js`) for
-TypeScript, a compiler diagnostic (`sql.*`, `plan.*`) for generated SQL.
-The rule gets one fixture catalog and a mutation (remove the rule → red).
-Tests then prove only behaviour that the form cannot show: what Postgres
-returns, refuses or locks.
+**A shape rule before a test.** A defect class that comes back a second time
+and shows in the form of code is closed by a shape rule, not one more test per
+case (`AGENTS.md`, principle 8; the rule and its trigger: agent-kit
+`mechanism-review` skill, verdict reference, "Tools that close the class"). In Simetra the shape rule is an ESLint zone
+(`packages/simetra/eslint.*.js`) for TypeScript or a compiler diagnostic
+(`sql.*`, `plan.*`) for generated SQL; it gets one fixture catalog and a
+mutation (remove the rule → red). A test that scans source is the fallback
+only where neither can state the rule.
 
 | Behaviour | Level |
 | --- | --- |
@@ -206,8 +212,8 @@ passes an isolation audit; then it opts into `describe.concurrent`, capped by
 - the same metadata literal in more than one file;
 - more than a handful of near-identical `it` blocks (→ table);
 - a new DB test whose assertions read only compiler output (→ unit).
-- a test that pins old behaviour or scans source for forbidden forms outside
-  security, rights or data integrity.
+- a test that pins old behaviour, or scans source for a form an ESLint zone
+  or a compiler diagnostic could refuse (§ 2).
 
 None of these is forbidden; each needs a reason you could say in review.
 
@@ -224,9 +230,12 @@ not a side effect of a feature.
   they reuse or add builders instead of spelling metadata inline.
 - The `test-honesty` lens of `code-review` checks both questions: does the
   test prove the behaviour (mutation), and does its form follow § 2–§ 4.
-- A reviewer re-runs every mutation the implementer reports red, at the final
-  HEAD of the task: a claim is not evidence, and a later refactor can make a
-  reported-red test green again. A guard that lives in a trigger condition or
+- Reviewers check mutations by the role table of the kit canonical text
+  ("Test evidence"): the task-reviewer re-runs 2–3 from the report at the
+  task's final HEAD, the block reviewer mutates new invariants and paths
+  another layer masks; a claim without a `run-tests --mutate` row is not
+  evidence. A green mutation of one of two gates over one fact means "no
+  isolating case", never "dead". A guard that lives in a trigger condition or
   a security boundary needs a DB case; a review by reading misses an inverted
   condition.
 - A red `run-tests unit --changed`: name every failing file and re-run each
