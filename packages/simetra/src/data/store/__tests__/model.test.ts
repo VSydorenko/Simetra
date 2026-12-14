@@ -4285,7 +4285,11 @@ async function runModelOn(
         for (const note of placementNotes.splice(0)) placementFail(label, note)
         for (const [v, { copy, flagged }] of views) {
           const spec = SPECS[v]!
-          if (donor !== undefined && donor.form.spec === spec) continue
+          if (
+            donor !== undefined &&
+            JSON.stringify(donor.form.spec) === JSON.stringify(spec)
+          )
+            continue
           observeNext(v)
           const snap = next.view(spec).getSnapshot()
           if (snap.status === "error" || snap.status === "purged") continue
@@ -5345,10 +5349,14 @@ async function runModelOn(
       }
       case "markViews": {
         const spec = SPECS[s.v]!
+        // `needs` генератор тягне як і раніше (сиди й шляхи стабільні), але
+        // `needsRefresh: false` — мертва гілка продукту: жоден викликач ядра не
+        // знімає позначку без нового розміщення, і оракул розміщення хибно
+        // червонів би на недосяжному стані. Поле прибирає B3 (#799).
         commit((w) =>
           w.markViews(
             spec.object,
-            { needsRefresh: s.needs, hasNewRows: s.news },
+            { ...(s.needs ? { needsRefresh: true } : {}), hasNewRows: s.news },
             s.one ? spec : undefined
           )
         )
