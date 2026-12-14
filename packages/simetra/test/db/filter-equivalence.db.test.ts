@@ -126,9 +126,9 @@ async function seeded(client: pg.Client): Promise<Record<string, unknown>[]> {
   return read.rows
 }
 
-// Генеративні фільтри: глибина до 3, оператори §4.1, значення з фікстури, з
-// `%`, `_` і діакритикою, зрідка `NULL` чи значення чужого типу — відмови
-// теж мають збігтися.
+// Генеративні фільтри: глибина до 3, оператори `docs/architecture/data-read.md`
+// «Запит читання», значення з фікстури, з `%`, `_` і діакритикою, зрідка `NULL`
+// чи значення чужого типу — відмови теж мають збігтися.
 const attributes = [...Object.keys(FILTER_VALUES), "tags", "payload", "memo"]
 const anyValue = Object.values(FILTER_VALUES).flat()
 

@@ -12,8 +12,9 @@ import { asStackSuperuser, testRoleName, withRollback } from "./connection"
 import { testProvider } from "./profile"
 
 /**
- * Епоха версій бази й скидання після відновлення даних (спека П4-B §4.1).
- * Чому DB: `pg_control_*`, WAL і привілеї виконує сам Postgres. Розгортання —
+ * Епоха версій бази й скидання після відновлення даних
+ * (`docs/architecture/data-read.md` «Умовне читання й епоха версій»). Чому DB:
+ * `pg_control_*`, WAL і привілеї виконує сам Postgres. Розгортання —
  * `renderDesiredState` + `renderApplyState`, без двигуна.
  */
 

@@ -516,7 +516,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       size(entry, part) + includedSize(included(entry, query.include, part, at))
     let more = false
     if (!fits(total(rows))) {
-      // Читання за ключами не обрізається (§4.1); сторінка — найдовшим префіксом.
+      // Читання за ключами не обрізається (`docs/architecture/data-read.md`
+      // «Конверт і обробник»); сторінка — найдовшим префіксом.
       if (byKeys(where, entry.keyName)) throw tooLarge()
       let end = 0
       while (end < rows.length && fits(total(rows.slice(0, end + 1)))) end++
@@ -533,8 +534,9 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
   }
 
   /**
-   * Правило сервера (П4-B §4.1): рядок, версію якого клієнт уже має в тій
-   * самій епосі, іде маркером; частковий — коли в об'єкта є колонки `copy`.
+   * Правило сервера (читання даних «Умовне читання й епоха версій»): рядок,
+   * версію якого клієнт уже має в тій самій епосі, іде маркером; частковий —
+   * коли в об'єкта є колонки `copy`.
    */
   const withMarkers = (
     query: ReadQuery,

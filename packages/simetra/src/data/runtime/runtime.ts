@@ -145,15 +145,15 @@ export interface DataRuntimeOptions {
   /** The runtime journal (default `console.warn`); see {@link DataLogEntry}. */
   log?: (entry: DataLogEntry) => void
   /**
-   * Source adapters (P4-B spec §5.1). `override` maps a logical object name
-   * `"<kind>.<name>"` to a factory of its adapter; a name outside the catalog
-   * is a `TypeError`. Each factory is called once on creation with this
-   * runtime's `subject` and transport wrapper `send`: the adapter either
-   * reads through `send` (it sets `subject`) or checks the `sub` of its own
-   * credentials against `subject` itself (PostgREST adapter, §5.3). A
-   * `CommandFailure` `command.unauthenticated` `session-changed` from an
-   * override closes the runtime and calls `onSessionChanged` once, as the
-   * same response of the transport does.
+   * Source adapters (`docs/architecture/data-read.md` «Адаптер джерела»).
+   * `override` maps a logical object name `"<kind>.<name>"` to a factory of its
+   * adapter; a name outside the catalog is a `TypeError`. Each factory is
+   * called once on creation with this runtime's `subject` and transport wrapper
+   * `send`: the adapter either reads through `send` (it sets `subject`) or
+   * checks the `sub` of its own credentials against `subject` itself (PostgREST
+   * adapter, §5.3). A `CommandFailure` `command.unauthenticated`
+   * `session-changed` from an override closes the runtime and calls
+   * `onSessionChanged` once, as the same response of the transport does.
    */
   sources?: {
     override?: Readonly<
@@ -167,9 +167,10 @@ export interface DataRuntimeOptions {
     >
   }
   /**
-   * The list strategy per object (P4-B spec §5.1, Рд19): a map of logical
-   * names `"<kind>.<name>"` to `full` or `window`; an object not named is
-   * `window`. A name outside the catalog is a `TypeError`.
+   * The list strategy per object (`docs/architecture/data-read.md`
+   * «Адаптер джерела», Рд19): a map of logical names `"<kind>.<name>"` to
+   * `full` or `window`; an object not named is `window`. A name outside the
+   * catalog is a `TypeError`.
    */
   residency?: Readonly<Record<string, "full" | "window">>
   /** The row limit of a `full` view (default 5 000); overrides `limits.fullLimit`. */
@@ -373,7 +374,8 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   const send = async (request: RuntimeRequest): Promise<unknown> => {
     if (closedWith !== undefined) throw new CommandFailure(closedWith)
     const body: DataRequest = { subject, request }
-    // Та сама міра й той самий код, що в host-а (§4.5): межу хоста
+    // Та сама міра й той самий код, що в host-а
+    // (`docs/architecture/data-read.md` «Інваріанти безпеки»): межу хоста
     // ловить лише чужий клієнт.
     if (jsonBytes(body) > PAYLOAD_MAX_BYTES) {
       throw new CommandFailure({
@@ -479,7 +481,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     index,
     createReadLimiter(limits.readParallel),
     // Запис і версія каталогу — завжди Server Function, навіть коли об'єкт
-    // читає адаптер-перевизначення (§5.1).
+    // читає адаптер-перевизначення (читання даних «Адаптер джерела»).
     serverFunctionPort(send, serverFunction)
   )
   // Збій побудови ядра чи фабрик не лишає відкритого транспорту.

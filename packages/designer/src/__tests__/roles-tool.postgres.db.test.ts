@@ -406,7 +406,8 @@ describe("roles: the postgres profile cluster", () => {
     ).toEqual([])
 
     // Колляція ICU en-US у цілі й шаблоні, і копія шаблону її успадковує:
-    // так створюються тіні й теговані бази (спека П4-B §4.2)
+    // так створюються тіні й теговані бази (`docs/architecture/data-read.md`
+    // «Запит читання»)
     expect(
       await sql(
         undefined,

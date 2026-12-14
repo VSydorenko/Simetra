@@ -17,8 +17,9 @@ type Request = DataRequest["request"]
 type RunRequest = Extract<Request, { type: "run" }>
 
 /**
- * Звірка сумісності (спека П4-B §10, крок 3 обробника §4.5): запит форми
- * передачі проти каталогу сервера до перекладу й до бази.
+ * Звірка сумісності (спека П4-B §10, крок 4 обробника
+ * `docs/architecture/data-read.md` «Конверт і обробник»): запит форми передачі
+ * проти каталогу сервера до перекладу й до бази.
  *
  * Результат — помилка форми передачі, а не `CommandError`: невідомий UUID
  * об'єкта не має `MetadataRef`, а клієнту потрібен саме UUID із запиту для
@@ -122,8 +123,8 @@ function operationFits(
     op.action === "create" ? columns.insert : columns.update
   )
   if (op.values !== undefined && !within(op.values, header)) return false
-  // База CAS за полями — ті самі колонки зміни, що й `values` (спека П4-B
-  // §4.0): колонка поза переліком — застарілий клієнт так само.
+  // База CAS за полями — ті самі колонки зміни, що й `values` (читання даних
+  // «Дві форми»): колонка поза переліком — застарілий клієнт так само.
   if (
     op.action === "update" &&
     op.expectedValues !== undefined &&

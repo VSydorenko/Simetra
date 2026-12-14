@@ -3,6 +3,7 @@
 Status: accepted 2026-11-22
 Decided by: architect
 Spec: [спека П2](../superpowers/specs/2026-09-28-p2-metamodel-compiler-design.md) §5; [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §4.1, §4.2, Рд43
+Doc: [Читання даних](../architecture/data-read.md)
 
 ## Context
 

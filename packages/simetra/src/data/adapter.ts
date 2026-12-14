@@ -11,10 +11,10 @@ import type { DataRuntime } from "./runtime/runtime"
 import type { ServerPort } from "./store/source"
 
 /**
- * The Server Function source adapter (P4-B spec §5.2): the parts go through
- * the runtime transport wrapper as one `read` request; a failure of the whole
- * request is a `CommandFailure` of the same code, a failure of a part stays
- * in its item.
+ * The Server Function source adapter (`docs/architecture/data-read.md`
+ * «Адаптер джерела»): the parts go through the runtime transport wrapper as one
+ * `read` request; a failure of the whole request is a `CommandFailure` of the
+ * same code, a failure of a part stays in its item.
  */
 export function createServerFunctionAdapter(
   runtime: DataRuntime
@@ -39,7 +39,8 @@ export function serverFunctionAdapter(
   send: RuntimeHandle["send"]
 ): ServerFunctionAdapter {
   return {
-    // Сервер повертає `included` сам (§4.2).
+    // Сервер повертає `included` сам (`docs/architecture/data-read.md`
+    // «Запит читання»).
     capabilities: { include: true },
     async read(items) {
       const value = await send({ type: "read", items: [...items] })
@@ -57,9 +58,10 @@ export function serverFunctionAdapter(
 
 /**
  * The Server Function side of what never goes through a source adapter
- * (P4-B spec §5.1): a `run` request through the transport wrapper, and the
- * `read` of the same adapter, so that the core source can tell the objects it
- * serves and put the catalog `version` in their request.
+ * (`docs/architecture/data-read.md` «Адаптер джерела»): a `run` request through
+ * the transport wrapper, and the `read` of the same adapter, so that the core
+ * source can tell the objects it serves and put the catalog `version` in their
+ * request.
  */
 export function serverFunctionPort(
   send: RuntimeHandle["send"],
@@ -71,9 +73,9 @@ export function serverFunctionPort(
   }
 }
 
-// Таблиця вибору за профілем (§5.1): новий профіль у `DATABASE_PROVIDERS`
-// без рядка тут — помилка типів, тож вибір для нього робиться явно. Адаптер
-// PostgREST для `supabase` — рішення блоку B4.
+// Таблиця вибору за профілем (читання даних «Адаптер джерела»): новий профіль у
+// `DATABASE_PROVIDERS` без рядка тут — помилка типів, тож вибір для нього
+// робиться явно. Адаптер PostgREST для `supabase` — рішення блоку B4.
 const DEFAULT_SOURCE: Record<DatabaseProvider, "serverFunction"> = {
   supabase: "serverFunction",
   postgres: "serverFunction",

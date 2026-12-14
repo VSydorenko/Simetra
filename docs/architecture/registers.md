@@ -21,10 +21,10 @@
   над `ReadTarget` у `packages/simetra/src/server/errors.ts`).
 - Форма регістра не має `id`, `include` і ТЧ (`registerPageQuerySchema`,
   `registerCountQuerySchema` у `packages/simetra/src/model/runtime/read.ts`);
-  `known` на ній — відмова `known-form` (спека П4-B §4.1; `knownFormAllowed`
+  `known` на ній — відмова `known-form` ([Читання даних](data-read.md) «Умовне читання й епоха версій»; `knownFormAllowed`
   там само).
 - Порядок — члени `orderBy`, далі кожна колонка ключа джерела, якої в них
   немає, за зростанням (`sourceOrder` у `packages/simetra/src/server/read.ts`).
-- Для правила сторінки (спека П4-B §4.1) ключ — ключ джерела: читання за
+- Для правила сторінки ([Читання даних](data-read.md) «Конверт і обробник») ключ — ключ джерела: читання за
   ключами — лише коли кожна його колонка має `eq` чи `in` (`isSourcePage` у
   `packages/simetra/src/server/response-budget.ts`).

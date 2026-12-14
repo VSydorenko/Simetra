@@ -279,8 +279,9 @@ export function isDateTime(text: string): boolean {
     zoneHours <= 15 &&
     zoneMinutes < 60 &&
     // Рік 1–9999 в UTC: база запише й рік 10000, але `to_jsonb` у поясі
-    // сесії UTC дасть рядок, якого суворий декодер не прочитає (спека П4-B
-    // §4.4), — і для типового значення в DDL, і для входу команди.
+    // сесії UTC дасть рядок, якого суворий декодер не прочитає
+    // (`docs/architecture/data-read.md` «Кодек»), — і для типового значення в
+    // DDL, і для входу команди.
     normalDateTime(text) !== undefined
   )
 }

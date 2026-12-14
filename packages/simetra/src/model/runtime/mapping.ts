@@ -48,9 +48,10 @@ import {
 } from "./wire"
 
 /**
- * Мапінг «логічне ↔ фізичне» операції, помилки й набору змін (спека П4-B
- * §4.0). Типізований над спільною частиною запису, тож сервер мапить
- * каталогом рантайму, а T4 — клієнтським, тим самим кодом.
+ * Мапінг «логічне ↔ фізичне» операції, помилки й набору змін
+ * (`docs/architecture/data-read.md` «Дві форми»). Типізований над спільною
+ * частиною запису, тож сервер мапить каталогом рантайму, а T4 — клієнтським,
+ * тим самим кодом.
  *
  * Імена з даних не стають ключами напряму: вихід збирається через `Map` →
  * `Object.fromEntries`, а ім'я шукається перебором каталогу, тож `__proto__`
@@ -718,7 +719,10 @@ interface ReadColumn {
   column: string
   /** Реквізит каталогу; без нього — ключ, версія, власник чи номер рядка. */
   attribute?: CatalogEntryAttribute
-  /** Версія: логічна — `number`, у передачі — рядок цілого (§4.4). */
+  /**
+   * Версія: логічна — `number`, у передачі — рядок цілого (читання даних
+   * «Кодек»).
+   */
   version?: true
 }
 
@@ -1197,16 +1201,20 @@ function queryTarget(
 const isMarkerIndex = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 
-/** The key of a marker's position in a partial marker (P4-B spec §4.1). */
+/**
+ * The key of a marker's position in a partial marker
+ * (`docs/architecture/data-read.md` «Умовне читання й епоха версій»).
+ */
 export const KNOWN_MARKER = "$known"
 
 /**
- * The marker rule of a wire row of an object read (P4-B spec §4.1, Рд40),
- * shared by the client codec and the server decoder: an integer is a marker
- * at that position of `known`; an object with `$known` and without the key
- * column `keyColumn` is a partial marker with its copies in wire form.
- * Anything else is a row — `undefined` — even with a `$known` column: a row
- * always has its key. The position is returned as is; each side checks it.
+ * The marker rule of a wire row of an object read
+ * (`docs/architecture/data-read.md` «Умовне читання й епоха версій», Рд40),
+ * shared by the client codec and the server decoder: an integer is a marker at
+ * that position of `known`; an object with `$known` and without the key column
+ * `keyColumn` is a partial marker with its copies in wire form. Anything else
+ * is a row — `undefined` — even with a `$known` column: a row always has its
+ * key. The position is returned as is; each side checks it.
  */
 export function splitKnownMarker(
   keyColumn: string,

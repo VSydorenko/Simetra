@@ -121,7 +121,8 @@ describe("renderFilter", () => {
       `t."note_col" ILIKE $1::text`,
       ["%50\\%\\_\\\\%"],
     ],
-    // Без шаблону: `%`, `_` і `\` — літерали без екранування (спека П4-B §4.1).
+    // Без шаблону: `%`, `_` і `\` — літерали без екранування
+    // (`docs/architecture/data-read.md` «Запит читання»).
     [
       "startsWith with pattern characters",
       cond("code", "startsWith", "%_\\"),

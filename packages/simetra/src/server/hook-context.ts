@@ -186,7 +186,8 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
         if (depth > tx.state.maxDepth) tx.abort({ code: "command.depth" })
         // Глибина не обмежує ширини: хук у циклі інакше тримав би транзакцію
         // й замки на будь-якій кількості фаз. Лічаться лише фази `ctx.run`:
-        // межа вхідного пакета — окремий вхідний контракт (`BATCH_MAX` конверта, спека П4-B §4.5).
+        // межа вхідного пакета — окремий вхідний контракт (`BATCH_MAX`
+        // конверта, `docs/architecture/data-read.md` «Конверт і обробник»).
         if (++tx.nestedPhases > BATCH_MAX) {
           tx.abort({ code: "command.depth", reason: "phases" })
         }
