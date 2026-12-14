@@ -17,6 +17,14 @@ const present = (claims: Readonly<Record<string, unknown>>, key: string) =>
   Object.hasOwn(claims, key) && claims[key] !== undefined
 
 /**
+ * Whether a value of a provider's anonymous claim marks an anonymous session:
+ * `true` or `"true"`, as the database judges it (`->> … = 'true'`). One
+ * predicate for the session kind of T3 and the refusal of service claims.
+ */
+export const isAnonymousClaimValue = (value: unknown): boolean =>
+  value === true || value === "true"
+
+/**
  * Why service claims (principal keys spec §5.4) are refused, with the claim
  * that refuses them; `undefined` — not refused. A session with
  * `principal_key` or `system` carries neither the other one, nor `act`, nor
@@ -44,11 +52,7 @@ export function serviceClaimsRefusal(
     }
   }
   for (const key of ANONYMOUS_CLAIMS) {
-    // Текстову форму база судить так само (`->> … = 'true'`), як і `sessionKind`.
-    if (
-      present(claims, key) &&
-      (claims[key] === true || claims[key] === "true")
-    ) {
+    if (present(claims, key) && isAnonymousClaimValue(claims[key])) {
       return { path: key, message: "a service session is not anonymous" }
     }
   }

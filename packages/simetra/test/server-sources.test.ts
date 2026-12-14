@@ -94,6 +94,35 @@ describe("src/server sources", () => {
     expect(hits).toEqual([])
   })
 
+  // Р-ПМ2-13: claims сесії йдуть у базу лише через серіалізатор
+  // `claimsText` — він судить відмови службових claims (спека ключів §5.4).
+  // Серіалізація сесії повз нього — у `run`, читанні чи новому методі —
+  // пустила б службові claims з `act` чи `pin` до бази без відмови T3.
+  it("serializes session claims only in claimsText", () => {
+    const SESSION = /session|claims/i
+    const enclosing = (n: ts.Node): string | undefined => {
+      for (let p = n.parent; p !== undefined; p = p.parent)
+        if (ts.isFunctionDeclaration(p)) return p.name?.text
+      return undefined
+    }
+    const hits: string[] = []
+    for (const f of files) {
+      walk(parse(f), (n) => {
+        if (
+          ts.isCallExpression(n) &&
+          ts.isPropertyAccessExpression(n.expression) &&
+          ts.isIdentifier(n.expression.expression) &&
+          n.expression.expression.text === "JSON" &&
+          n.expression.name.text === "stringify" &&
+          n.arguments.some((a) => SESSION.test(a.getText())) &&
+          !(f === "transaction.ts" && enclosing(n) === "claimsText")
+        )
+          hits.push(`${f}: ${n.getText()}`)
+      })
+    }
+    expect(hits).toEqual([])
+  })
+
   // Функції сесії — лише `pg_catalog.<fn>`: з `search_path` пулера (його
   // міняє роль чи пулер) безкваліфіковане ім'я могло б розв'язатись у чужий
   // об'єкт. Перевірка — над текстом кожного літерала й шматка шаблону.

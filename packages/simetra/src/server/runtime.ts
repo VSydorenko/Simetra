@@ -12,6 +12,7 @@ import {
   STORAGE_FUNCTIONS,
   PROVIDER_API_ROLES,
   PROVIDER_IDENTITY_SOURCES,
+  isAnonymousClaimValue,
   PROVIDER_LOGIN_ROLES,
   PROVIDER_OWNER_ROLES,
   READ_BATCH_MAX,
@@ -23,7 +24,6 @@ import {
   invitationIssueSchema,
   judgeCatalogCompatibility,
   runtimeCatalogSchema,
-  sessionClaimsSchema,
   type CommandError,
   type CommandResult,
   type DatabaseProvider,
@@ -99,6 +99,7 @@ import {
   runAccept,
   runCommand,
   hasActClaim,
+  claimsText,
   FileAttachFailure,
   type LogEntry,
   type RuntimeState,
@@ -455,8 +456,8 @@ export function sessionKind(
     ? (claims as Record<string, unknown>)[claim]
     : undefined
   // Текстова форма — як судить SQL (`->> … = 'true'`): інакше SQL бачив би
-  // гостя під роллю користувача.
-  if (value === true || value === "true") return "anonymous"
+  // гостя під роллю користувача. Предикат — один із відмовою службових claims.
+  if (isAnonymousClaimValue(value)) return "anonymous"
   if (value === false || value === "false") return "user"
   // Відсутній claim — відмова, а не користувач: адаптер host-а, що забув
   // claim, інакше тихо дав би анонімові права користувача.
@@ -1027,7 +1028,7 @@ async function acceptInvitation(
   let claims: string
   try {
     kind = sessionKind(state.catalog.provider, session)
-    claims = claimsOf(session)
+    claims = claimsText(session, "schema")
   } catch (error) {
     // Claims, читання яких кидає, — збій викликача, а не відмова сесії.
     if (
@@ -1046,7 +1047,7 @@ async function acceptInvitation(
   }
   const answer = await runAccept(
     state,
-    session,
+    claims,
     await invitationSecretHash(secret)
   )
   switch (answer.outcome) {
@@ -1101,7 +1102,7 @@ async function workspaces(
   // запрошень творець кореня теж бачить свій скоуп.
   // Гість не учасник жодного скоупу: до бази не йде.
   if (checkedKind(state.catalog.provider, session) === "anonymous") return []
-  const claims = claimsOf(session)
+  const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
   const { catalog } = state
   return inShortTransaction(
@@ -1199,21 +1200,6 @@ const OVER_BUDGET: CommandError = {
   reason: "batch-budget",
 }
 
-/** Claims сесії текстом; без `sub` — відмова до бази (Рт8). */
-function claimsOf(session: SessionClaims): string {
-  try {
-    // Без `sub` політики бачили б анонімний запит, а не користувача: читання
-    // не йде в базу, як і команда без користувача (Рт8).
-    if (!sessionClaimsSchema.safeParse(session).success) {
-      throw new CommandFailure({ code: "command.unauthenticated" })
-    }
-    return JSON.stringify(session)
-  } catch (error) {
-    if (error instanceof CommandFailure) throw error
-    throw new CommandFailure(INTERNAL)
-  }
-}
-
 /**
  * Роль читання сесії: гість — роль `anonymous` профілю, і ніколи не роль
  * користувача чи команд; користувач — роль `user` чи запасний шлях.
@@ -1245,7 +1231,7 @@ async function readParts(
   // До будь-якого I/O: друге з'єднання в хуку чекало б на замок своєї ж
   // команди.
   rejectNested()
-  const claims = claimsOf(session)
+  const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
   // Межу частин тримає й конверт, але викликач у процесі його не проходить.
   if (parts.length > READ_BATCH_MAX) {
@@ -1564,7 +1550,7 @@ async function authorizeChannels(
   const requested = requestedChannels(channels)
   // Гість не має ні з'єднання, ні каналів (реалтайм «Токени»): до бази не йде.
   if (kind === "anonymous") return createChannelGrant(null, [])
-  const claims = claimsOf(session)
+  const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
   const { user, allowed } = await inShortTransaction(
     state,
@@ -1629,7 +1615,7 @@ async function checkUpload(
   if (object === undefined) return null
   const scope = scopeOf(object, input.scope)
   if (scope === undefined) return null
-  const claims = claimsOf(session)
+  const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
   const instance = await inShortTransaction(
     state,

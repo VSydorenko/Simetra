@@ -569,6 +569,27 @@ describe("attachFile input", () => {
     expect(db.calls).toEqual([])
   })
 
+  // Р-ПМ2-13, І-ПМ2-4: `attachFile` схеми не судить, але claims іде в базу
+  // лише через серіалізатор — службова сесія з `act` відмовлена до бази.
+  it.each([
+    ["a machine session with act", { principal_key: "a".repeat(64) }],
+    ["a system session with act", { system: true }],
+  ])(
+    "refuses %s with command.unauthenticated, without the database",
+    async (_, service) => {
+      const { db, runtime } = await make()
+      const error = await failureOf(
+        runtime.attachFile(
+          { ...session, ...service, act: { sub: "agent-1" } } as never,
+          input
+        )
+      )
+      expect(error.error).toEqual({ code: "command.unauthenticated" })
+      expect(error.commitUnknown).toBe(false)
+      expect(db.calls).toEqual([])
+    }
+  )
+
   it("wraps a throwing getter in fields into FileAttachFailure", async () => {
     const { db, runtime } = await make()
     const fields = {

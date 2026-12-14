@@ -3,13 +3,15 @@ import {
   type HookContext,
   type Operation,
   type RuntimeCatalog,
+  type SessionClaims,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
 import { describeObject, summarizeObject } from "../agent/describe"
 import { agentWriteRefusal } from "../agent/write-refusal"
 import { inChain } from "../batch-version"
+import { failureOf } from "./fake-database"
 import { ID, commandObject, rootCatalog } from "./fixtures"
-import { create } from "./harness"
+import { USER, create, setup } from "./harness"
 
 /**
  * Операції ключів принципала в T3 (спека ключів §5.3): агент їх не бачить і
@@ -110,4 +112,66 @@ describe("ctx.run and principal keys", () => {
     }
     expect(typed).toBeTypeOf("function")
   })
+})
+
+// Р-ПМ2-13, І-ПМ2-4: службові claims з `act`, `pin`, анонімністю `true` чи
+// обома службовими ключами відмовляє кожен вхід T3 до бази — і `run`, який
+// схеми не судить. Порт-фейк доводить, що з'єднання не відкрито.
+describe("service claims refused on every entry", () => {
+  const KEY = "a".repeat(64)
+  const PIN = "99999999-9999-4999-8999-999999999999"
+  const machine = { sub: USER, principal_key: KEY, is_anonymous: false }
+  const system = { sub: USER, system: true, is_anonymous: false }
+  const refused: [string, Record<string, unknown>][] = [
+    ["a machine session with act", { ...machine, act: { sub: "agent-1" } }],
+    ["a machine session with pin", { ...machine, pin: PIN }],
+    ["an anonymous machine session", { ...machine, is_anonymous: true }],
+    ["a system session with act", { ...system, act: { sub: "agent-1" } }],
+    ["a system session with pin", { ...system, pin: PIN }],
+    ["an anonymous system session", { ...system, is_anonymous: "true" }],
+    ["both service claims", { ...machine, system: true }],
+  ]
+  const asSession = (claims: Record<string, unknown>) =>
+    claims as unknown as SessionClaims
+
+  it.each(refused)(
+    "run refuses %s with command.unauthenticated before the database",
+    async (_, claims) => {
+      const { db, runtime } = await setup()
+      expect(await failureOf(runtime.run(asSession(claims), create))).toEqual({
+        code: "command.unauthenticated",
+      })
+      expect(db.calls).toEqual([])
+    }
+  )
+
+  // Опора: та сама сесія без порушення доходить до бази — відмову дала не
+  // форма сесії загалом.
+  it.each([
+    ["a machine session", machine],
+    ["a system session", system],
+  ])("run sends %s to the database", async (_, claims) => {
+    const { db, runtime } = await setup()
+    await runtime.run(asSession(claims), create)
+    expect(db.calls[0]).toEqual({ connect: true })
+  })
+
+  it.each(refused.filter(([, c]) => c.is_anonymous === false))(
+    "a read refuses %s with command.unauthenticated before the database",
+    async (_, claims) => {
+      const { db, runtime } = await setup()
+      expect(
+        await failureOf(
+          runtime.read(asSession(claims), {
+            object: { kind: "Catalog", name: "Client" },
+            id: ID,
+          })
+        )
+      ).toEqual({ code: "command.unauthenticated" })
+      expect(
+        await failureOf(runtime.authorizeChannels(asSession(claims), []))
+      ).toEqual({ code: "command.unauthenticated" })
+      expect(db.calls).toEqual([])
+    }
+  )
 })

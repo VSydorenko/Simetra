@@ -21,6 +21,8 @@ import {
   type SessionClaims,
   CommandFailure,
   isPlainObject,
+  serviceClaimsRefusal,
+  sessionClaimsSchema,
   versionEpochSchema,
 } from "simetra/model"
 import { logsDatabaseError, mapDatabaseError, type ErrorPhase } from "./errors"
@@ -935,6 +937,45 @@ export function hasActClaim(claims: string | undefined): boolean {
   }
 }
 
+const UNAUTHENTICATED: CommandError = { code: "command.unauthenticated" }
+
+/**
+ * Claims, яких немає: функції ключів, що не судять актора (вхід, сесія за
+ * ключем), кличуть під роллю команд без сесії; `current_user_id()` читає
+ * порожнє налаштування як `NULL` (спека ключів §5.3, §5.4).
+ */
+export const NO_CLAIMS = ""
+
+/**
+ * Claims сесії текстом для бази — єдиний серіалізатор T3 (Р-ПМ2-13):
+ * жоден інший код `server/` claims не серіалізує. Відмови службових claims
+ * (`serviceClaimsRefusal`, спека ключів §5.4) судить завжди, і над тим
+ * текстом, який отримає база, а не над об'єктом: `toJSON` чи геттер дали б
+ * базі інше. `schema` — ще й повний суд `sessionClaimsSchema` (читання й
+ * методи; без `sub` політики бачили б анонімний запит, Рт8); `run`,
+ * `attachFile` і прийняття схеми не судять — анонімна команда йде, як
+ * була, і її судить `current_user_id()`. Відмова — `command.unauthenticated`
+ * до бази; claims, читання яких кидає, — `command.internal`.
+ */
+export function claimsText(
+  session: SessionClaims,
+  judge: "schema" | "service"
+): string {
+  try {
+    if (judge === "schema" && !sessionClaimsSchema.safeParse(session).success)
+      throw new CommandFailure(UNAUTHENTICATED)
+    const text: unknown = JSON.stringify(session)
+    if (typeof text !== "string") throw new CommandFailure(INTERNAL)
+    const sent: unknown = JSON.parse(text)
+    if (isPlainObject(sent) && serviceClaimsRefusal(sent) !== undefined)
+      throw new CommandFailure(UNAUTHENTICATED)
+    return text
+  } catch (error) {
+    if (error instanceof CommandFailure) throw error
+    throw new CommandFailure(INTERNAL)
+  }
+}
+
 /** A command: validation, attempts with retry, then `afterCommit` (§6.5). */
 export async function runCommand(
   state: RuntimeState,
@@ -958,12 +999,7 @@ export async function runCommand(
       object: withDeletes.object,
     })
   }
-  let claims: string
-  try {
-    claims = JSON.stringify(session)
-  } catch {
-    throw new CommandFailure(INTERNAL)
-  }
+  const claims = claimsText(session, "service")
   // Видача й провізія в сесії з `act` — відмова до бази (спека запрошень §4,
   // крок 2; спека принципалів §5.2, крок 1): секрет чи службовий користувач
   // лягли б у контекст агента. Фаза перевіряє те саме для `ctx.run`.
@@ -1039,16 +1075,11 @@ export type AcceptAnswer = z.infer<typeof acceptAnswerSchema>
  */
 export async function runAccept(
   state: RuntimeState,
-  session: SessionClaims,
+  // Текст серіалізатора (`claimsText`): метод уже судив ним сесію.
+  claims: string,
   hash: string
 ): Promise<AcceptAnswer> {
   rejectNested()
-  let claims: string
-  try {
-    claims = JSON.stringify(session)
-  } catch {
-    throw new CommandFailure(INTERNAL)
-  }
   const outcome = await runAttempts(state, (_, deadline) =>
     acceptAttempt(state, claims, hash, deadline)
   )
@@ -1119,12 +1150,7 @@ export async function runAttach(
 ): Promise<CommandResult> {
   rejectNested()
   const ops = prepareInput(state.catalog, operation, state)
-  let claims: string
-  try {
-    claims = JSON.stringify(session)
-  } catch {
-    throw new CommandFailure(INTERNAL)
-  }
+  const claims = claimsText(session, "service")
   const snapshot = structuredClone(ops)
   const act =
     typeof session.act?.sub === "string" ? { sub: session.act.sub } : undefined
