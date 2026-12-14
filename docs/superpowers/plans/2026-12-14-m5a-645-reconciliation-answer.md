@@ -1,0 +1,78 @@
+# План #645: спосіб звірки у відповіді `run` — доказ черги ключа для `beforeWrite`
+
+- **Статус:** чернетка; приймає `client-data-architect`.
+- **Issue:** #645 (віха М5a). Гілка `issue-645-beforewrite-flag`.
+- **Якорі після інших блоків:** ПМ2 (#708, сесія `m9-pm2`) змінює `model/runtime/envelope.ts` (предикат «без рядка» стає таблицею дія → умова). Перед задачею 5 — `git merge origin/main`; логіку «без рядка» не чіпати.
+- **Лише CI:** рівень `db` (профіль `ci: true`) — задача 3 запускає свій DB-кейс лише в CI. Локально — `run-tests unit --filter <файл>`, наприкінці `run-tests unit --changed`. Жодна задача не закінчується повним локальним прогоном.
+- **Заборони:** не зупиняти спільний стек; не застосовувати SQL до живої бази.
+
+## Мета / Архітектура / Спека
+
+**Мета.** Наступник шляху версії (`markDeletion`, `update` без `baseValues`) позаду `update` з `baseValues` на об'єкті з `beforeWrite` успадковує версію відповіді попередника, а не дістає хибний серверний `conflict`.
+
+**Архітектура.** Як сервер судив `update` (за версією чи за полями), знає лише T3: `prepareInput` (`server/phase.ts`) обчислює `PreparedOperation.reconciliation` з `objectModules`. Цей факт іде без змін далі: `CommandResult` → дріт `run` → результат ядра T4 → запис журналу. Форма 1 доказу (`inherit` в `data/store/overlay.ts`) приймає попередника з `baseValues`, якого сервер судив за версією. Клієнтський каталог не змінюється. Рішення архітекторки — варіант Б (відповідь на розвилку 14.12).
+
+**Спека.** П4-B §7.1 («Черга ключа», «Конфлікт»), §10; П4 §6.9 («Хуки й CAS за полями»), §6.4 (результат); спека «Документ» §5.3 (вид звірки); ADR-0096.
+
+## Глобальні обмеження
+
+- Контракт записувача (`DataWriter`), стан спроби й хуки — без змін. Повтор версійного шляху (`rebase` на відмову `version`) — без змін.
+- Без шимів сумісності: поле дроту обов'язкове.
+- Джерело факту — лише `PreparedOperation.reconciliation`. Друге обчислення з `objectModules` (у `data-handler`, T4 чи тестовому фейку поза його ініціалізацією) заборонене.
+- Подія `EventSubscription` `beforeWrite` (`compiler/subscription-units.ts`) — не джерело.
+- Наявні тести лишаються зеленими. Тест, що міняє очікування, — лише той, що утверджував відоме обмеження #645; кожен такий — рядок у тілі PR.
+
+## Рішення
+
+| # | Рішення | Вплив на спеку |
+| --- | --- | --- |
+| Р-645-1 | Тип `Reconciliation` (`"fields" \| "version"`) переїжджає з `server/batch-version.ts` у T0 (`model/runtime/envelope.ts`, zod-схема + `z.infer`). T3 і T4 імпортують його звідти. | П4 §6.4 — перелік контрактів T0 |
+| Р-645-2 | `CommandResult` (T0 `model/runtime/result.ts`) і `wireRunResultSchema` отримують обов'язкове поле `reconciliation`: масив за позиціями операцій. Позиція `update` — `"fields"` чи `"version"`, позиція будь-якої іншої дії — `null`. `wireRunResultFor` відмовляє, коли довжина не дорівнює числу операцій, на позиції `update` стоїть `null` або на позиції іншої дії — значення. Поле не урізається бюджетом відповіді (`fitRunResult`), як `changes`. | П4 §6.4, §6.9; П4-B §4.5 (форма результату `run`) |
+| Р-645-3 | T3 бере значення лише з `PreparedOperation.reconciliation` (`server/transaction.ts` збирає його поряд з `rows`). `update` без `expectedValues` — `"version"`. | П4 §6.9 |
+| Р-645-4 | Форма 1 доказу (`inherit`): попередник з `baseValues` доводить базу, коли сервер судив його `"version"`. Попередник `"fields"` не доводить, як і тепер. Решта умов доказу не змінюється: `ok`, `writtenVersion`, слав саме версію, яку бачив викликач наступника (`attempt.version`; після `rebase` — версія перечитаного рядка, тож доказу немає). | П4-B §7.1 «Черга ключа» |
+| Р-645-5 (на затвердження) | Ланцюг через попередників з `baseValues`. Запис з `baseValues`, суджений `"version"`, отримує доведену базу (`provedBase`), коли його `attempt.version` дорівнює `writtenVersion` найближчого попередника, а той сам довів базу за тим самим правилом. Без цього автозбереження «`update`(base) → `update`(base) → `markDeletion`» лишає хибний `conflict`. Альтернатива — рядок відомого обмеження з окремим issue. | П4-B §7.1 «Черга ключа» (ланцюг) |
+| Р-645-6 | Модель журналу: оракул (`journal-model.ts` `inheritedVersion`) бере `beforeWrite` з налаштування фейку (`FakeSourceInit.beforeWrite`), а не з відповіді. Генератор профілю запису обирає `beforeWrite` для кожного записуваного об'єкта окремо, тож один прогін несе обидва види. Якщо профіль пише лише в один об'єкт, лишається вибір на прогін, і задача 0 це фіксує. | немає |
+| Р-645-7 | Стара вкладка T4 після оновлення платформи побачить нове поле як дефект сервера, а не `stale-client`. Це загальна прогалина еволюції дроту (#780), а не #645. Окремого механізму в #645 немає; у П4-B §10 — рядок відомого обмеження з посиланням на #780. | П4-B §10 |
+
+## Інтерфейси
+
+- **T0 → T3, T4:** `reconciliationSchema` і `Reconciliation`; `CommandResult.reconciliation: (Reconciliation | null)[]`; `wireRunResultSchema.reconciliation` з тією самою формою; позиційна перевірка в `wireRunResultFor`.
+- **T3 пише:** `server/transaction.ts` (результат спроби), `server/data-handler.ts` (дріт), `server/response-budget.ts` (`WireRunResult`, `fitRunResult` — поле проходить як є).
+- **T4 читає:** `data/store/source.ts` `decodeRun` → результат ядра (`CoreRunResult`) → запис журналу в `overlay.ts` (поряд з `writtenVersion`) → `inherit`.
+- **Тестовий фейк:** `data/store/testing/fake-source.ts` віддає поле з тієї самої множини `beforeWrite`, з якої вже вирішує звірку (одне місце у фейку).
+- **MCP (`server/agent/tools.ts`):** результат `run` проходить як є; окремої обробки немає.
+
+## Інваріанти безпеки
+
+Тихий перезапис чужої зміни — клас «втрата даних», строгість повна.
+
+| Інваріант | Тест, що червоніє на дефекті | Мутація |
+| --- | --- | --- |
+| І-1. Попередник з `baseValues`, суджений за полями, версії не доводить: наступник шле версію викликача. | Тест черги T4: об'єкт без `beforeWrite`, `update`(base) осів `ok`, між версією викликача й відповіддю — чужа зміна іншого поля; `markDeletion` шле версію викликача й дістає `conflict`. Плюс модель журналу (прогони без `beforeWrite`). | `inherit` ігнорує `reconciliation` і приймає будь-якого попередника з `baseValues`. |
+| І-2. Сервер повідомляє `"version"` лише тоді, коли справді судив за версією. | Unit T3 (`phase.test.ts` чи `data-handler.test.ts`): `update` з `expectedValues` без `beforeWrite` → `"fields"`; з `beforeWrite` → `"version"`; без `expectedValues` → `"version"`. DB-кейс задачі 3: те саме через `runtime.run`. | `reconciliation` у результаті — стала `"version"`. |
+| І-3. Позиція поля відповідає операції. | Тест схеми: `null` на позиції `update`, значення на позиції іншої дії, інша довжина, відсутнє поле — відмова розбору. | `wireRunResultFor` не перевіряє позицію. |
+| І-4. Доказ після `rebase` не виникає. | Тест черги T4: `update`(base) на `beforeWrite` дістав `version`, `rebase`, `ok` з новою версією; наступник шле версію викликача. | `inherit` бере `expectedVersion` запису замість `attempt.version`. |
+
+## Задачі
+
+| # | Задача | Файли | Готово, коли | Після | Перевірка |
+| --- | --- | --- | --- | --- | --- |
+| 0 | Звірка якорів і поправки спек | план; П4 §6.4, §6.9; П4-B §4.5, §7.1, §10; спека «Документ» §5.3 за потреби | `orient --plan` і `doc anchors` без розбіжностей. Поправки: П4 §6.9 — сервер повідомляє спосіб звірки у відповіді `run`, речення «клієнт його не знає й не потребує» переписане; П4-B §7.1 — форма 1 доказу за Р-645-4 (і Р-645-5, якщо затверджено), прибрані рядок «до #645 …» і «клієнтський каталог `beforeWrite` не знає»; речення про «одну повторну спробу версійного шляху» лишає поведінку, але виправляє причину; П4-B §10 — рядок Р-645-7 з #780. Р-645-6: записано, чи профіль пише в кілька об'єктів. | — | `doc anchors && doc lint` |
+| 1 | Контракт T0 | `model/runtime/envelope.ts`, `model/runtime/result.ts`, `server/batch-version.ts` (імпорт типу) | Схема й тип за Р-645-1, Р-645-2; тести схеми за І-3. | 0 | `run-tests unit --filter envelope` |
+| 2 | Сервер пише поле | `server/transaction.ts`, `server/data-handler.ts`, `server/response-budget.ts` | Результат несе `reconciliation` з `PreparedOperation`; дріт його передає й не урізає; unit-тести за І-2. | 1 | `run-tests unit --filter data-handler` і `--filter phase` |
+| 3 | DB-кейс сервера | наявний DB-тест designer з `objectModules` (напр. `designer/src/__tests__/posting-runtime.db.test.ts`) | `runtime.run`: `update` з `expectedValues` на об'єкті з `beforeWrite` → `"version"`, без нього → `"fields"`. | 2 | лише CI (`db`) |
+| 4 | Фейк і T4 читає поле | `data/store/testing/fake-source.ts`, `data/store/source.ts`, `data/store/overlay.ts` | Фейк віддає поле; `decodeRun` передає його; запис журналу тримає спосіб звірки; `inherit` за Р-645-4 (і Р-645-5). Тест черги з issue: `update` з `baseValues` на об'єкті з `beforeWrite`, потім `markDeletion` — без `conflict`, `markDeletion` шле `writtenVersion` попередника. Тести І-1, І-4. Коментарі `overlay.ts` про «клієнт не знає `beforeWrite`» виправлені. Мутація І-1 червонить тест черги (перевірено, рядок у PR). | 1 | `run-tests unit --filter overlay` і `--filter fake-source` |
+| 5 | Модель журналу | `data/store/__tests__/journal-model.ts`, `data/store/__tests__/model.test.ts` | Оракул і генератор за Р-645-6; профіль `WRITE_ENTRIES` дає обидва види об'єктів; мутація І-1 червонить модель на якомусь сиді (сид — у PR). Перед задачею — `git merge origin/main`. | 4 | `run-tests unit --filter model` |
+| 6 | Фінал | — | `run-tests unit --changed` зелений; фінальне рев'ю (лінзи «data-layer», «чесність тестів», Opus); PR `pr-gate open --draft` з `Closes #645`. | 5 | `run-tests unit --changed` |
+
+## Задача 0 — перевірка оновлення платформи
+
+Запит несе лише `kernels` (`kernelHashOf` — хеш форми ядра операцій, `compiler/runtime-catalog.ts`); `serverHash` — `snapshotHash` метаданих (`modelHash`, `compiler/canonical.ts`) без `PLATFORM_VERSION`. Отже, стара збірка T4 після оновлення платформи не дістає `stale-client` — випадок (б): issue #780, у #645 лише рядок П4-B §10.
+
+## Задачі власника
+
+немає
+
+## Підсумок аудиту
+
+(після аудиту)
