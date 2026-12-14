@@ -16,8 +16,8 @@ export class AgentWriteRefused extends Error {
  * so an adapter can call it before opening a pool. It refuses when any
  * operation of the batch (not only the first) touches a rights system catalog
  * (its operations have the `administerRights` context), creates a scope root
- * with a creator, issues an invitation or provisions a service user. An
- * object outside the catalog is
+ * with a creator, issues an invitation, provisions a service user, or issues
+ * or revokes a principal key. An object outside the catalog is
  * skipped: the runtime schema rejects it. Without `rightsWrite` the refusal
  * comes before the database.
  */
@@ -38,6 +38,11 @@ export function agentWriteRefusal(
   for (const op of batch) {
     if (op.action === "issueInvitation") return { object: op.object }
     if (op.action === "provisionPrincipal") return { object: op.object }
+    // Ключ принципала — вхід службового користувача з його правами; спека
+    // ключів §5.3 називає видачу, відкликання тут — та сама гілка: ключами
+    // керує застосунок, а не агент.
+    if (op.action === "issuePrincipalKey") return { object: op.object }
+    if (op.action === "revokePrincipalKey") return { object: op.object }
     const object = catalog.objects.find(
       (o) => o.kind === op.object.kind && o.name === op.object.name
     )

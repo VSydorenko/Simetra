@@ -572,6 +572,10 @@ function callOf(
     // Провізію виконує окрема фаза (`runProvisionPhase`): сюди вона не доходить.
     case "provisionPrincipal":
       throw new Error("internal: provisionPrincipal outside its phase")
+    // Фази ключів дає задача 4 блоку ПМ2 (спека ключів §5.3).
+    case "issuePrincipalKey":
+    case "revokePrincipalKey":
+      throw new Error(`internal: ${op.action} has no phase yet`)
   }
 }
 

@@ -22,12 +22,21 @@ export const OPERATION_VERBS: Readonly<Record<ObjectOperation, AgentVerb>> = {
   // Запобіжник запису агента судить провізію явною гілкою (Р-ПМ1-10);
   // `describe` її не показує.
   provisionPrincipal: "write",
+  // Ключі принципала запобіжник запису агента судить явною гілкою (спека
+  // ключів §5.3); `describe` їх не показує.
+  issuePrincipalKey: "write",
+  revokePrincipalKey: "write",
 }
 
 // Провізію агентові не показують (спека принципалів §5.2): агентська сесія
 // її однаково не виконає (`act`), а «Користувачі» без інших операцій
-// показали б дієслово запису.
-const HIDDEN: ReadonlySet<ObjectOperation> = new Set(["provisionPrincipal"])
+// показали б дієслово запису. Ключі — тим паче: ключ ліг би в контекст
+// агента (спека ключів §5.3).
+const HIDDEN: ReadonlySet<ObjectOperation> = new Set([
+  "provisionPrincipal",
+  "issuePrincipalKey",
+  "revokePrincipalKey",
+])
 
 /**
  * Операції рантайму, які об'єкт каталогу має й агентові показують, у порядку

@@ -180,6 +180,21 @@ describe("wire schemas", () => {
       },
     ],
     [
+      "an issuePrincipalKey",
+      true,
+      { action: "issuePrincipalKey", object: OBJECT_ID, id: ID },
+    ],
+    [
+      "a revokePrincipalKey of one key",
+      true,
+      { action: "revokePrincipalKey", object: OBJECT_ID, id: ID, key: ID },
+    ],
+    [
+      "a revokePrincipalKey by object reference",
+      false,
+      { action: "revokePrincipalKey", object: REF, id: ID },
+    ],
+    [
       "a publish without a version",
       false,
       { action: "publish", object: OBJECT_ID, id: ID },

@@ -61,6 +61,21 @@ export const COMMAND_CORE_ERRORS = {
     errcode: "P0001",
     message: "principal.not-pending",
   },
+  // Функції ключів принципала (спека ключів §5.3): та сама форма. Невдалий
+  // вхід і сесія відмов не кидають — повертають `NULL`, і T3 дає
+  // `principal.invalid-key` без коду бази.
+  principalNotMachine: {
+    errcode: "P0001",
+    message: "principal.not-machine",
+  },
+  principalKeyLimit: {
+    errcode: "P0001",
+    message: "principal.key-limit",
+  },
+  principalOwnSessionKey: {
+    errcode: "P0001",
+    message: "principal.own-session-key",
+  },
   // Відмова проведеного документа (спека «Документ» §5.7, §5.1): `mark_deletion` на
   // рядку зі станом «проведено»; оболонка проведення ділить пару з `post` і тригером
   // незмінності. `P0001` — той самий `errcode`, що й `command.conflict`, тож T3

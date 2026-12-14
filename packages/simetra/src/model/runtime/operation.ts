@@ -23,6 +23,10 @@ export const OBJECT_OPERATIONS = [
   // Провізія службового користувача (спека принципалів §5.2): дописано в
   // кінець з тієї ж причини.
   "provisionPrincipal",
+  // Видача й відкликання ключів принципала (спека ключів §5.3): дописано в
+  // кінець з тієї ж причини.
+  "issuePrincipalKey",
+  "revokePrincipalKey",
 ] as const
 
 export type ObjectOperation = (typeof OBJECT_OPERATIONS)[number]
@@ -47,6 +51,10 @@ export const OPERATION_EVENTS: Readonly<
   unpost: "undoPosting",
   // Хуків об'єкта провізія не виконує: вона не пише значень клієнта.
   provisionPrincipal: undefined,
+  // Ключі живуть у `simetra.principal_keys`, а не в рядку об'єкта: хуків
+  // «Користувачів» операції ключів не виконують.
+  issuePrincipalKey: undefined,
+  revokePrincipalKey: undefined,
 }
 
 // `z.guid()`, а не `z.uuid()`: Postgres приймає UUID без RFC-варіанта.
@@ -241,6 +249,20 @@ export const operationSchema = z.discriminatedUnion("action", [
     user: rowIdSchema.optional(),
     kind: z.enum(SERVICE_USER_KINDS),
     description: z.string(),
+  }),
+  // Ключі принципала (спека ключів §5.3): об'єкт — «Користувачі», `id` —
+  // принципал. Версії немає: рядок «Користувачів» операція не змінює.
+  z.strictObject({
+    action: z.literal("issuePrincipalKey"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+  }),
+  // Без `key` — відкликання всіх живих ключів принципала обох видів.
+  z.strictObject({
+    action: z.literal("revokePrincipalKey"),
+    object: metadataRefSchema,
+    id: rowIdSchema,
+    key: rowIdSchema.optional(),
   }),
 ])
 

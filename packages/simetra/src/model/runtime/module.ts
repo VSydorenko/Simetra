@@ -34,11 +34,15 @@ export interface HookContext {
   readonly act?: { sub: string }
   /** The row of the phase. */
   run(
-    operation: Exclude<Operation, { action: "provisionPrincipal" }>
+    operation: Exclude<
+      Operation,
+      { action: "provisionPrincipal" | "revokePrincipalKey" }
+    >
   ): Promise<Record<string, unknown>>
   /**
    * The row of the phase; `null` for a rowless operation
-   * (`isRowlessOperation`): `provisionPrincipal` on the global level.
+   * (`isRowlessOperation`): `provisionPrincipal` on the global level and
+   * `revokePrincipalKey`.
    */
   run(operation: Operation): Promise<Record<string, unknown> | null>
   /**
