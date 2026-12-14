@@ -90,6 +90,21 @@ import {
 import { trackViews } from "./view-facts"
 import { statusSourceOf } from "../mutation-status"
 import {
+  emptyCopy,
+  acceptsFilter,
+  judgeKey,
+  observeCopy,
+  oldRereadFlags,
+  placementCounters,
+  resetPlacementCounters,
+  sameTuple,
+  shownValues,
+  showTuple,
+  tupleOf,
+  type PlacementCopy,
+  type PlacementSource,
+} from "./placement-oracle"
+import {
   createWriteModel,
   resetWriteCounters,
   unseenJournalStates,
@@ -198,18 +213,6 @@ const SCROLL = SPECS.flatMap((spec, v) => (spec.kind === "full" ? [] : [v]))
 const WINDOWS = SPECS.flatMap((spec, v) => (spec.kind === "window" ? [v] : []))
 const isList = (spec: ViewSpec) =>
   spec.kind === "keys" || spec.kind === "full" || spec.kind === "window"
-/**
- * The local filter of a `full` or `window` view: `title >=` its value (the
- * only filter `SPECS` uses); a view without one accepts every row.
- */
-const acceptsTitle = (spec: ViewSpec, values: Values) => {
-  const where =
-    spec.kind === "full" || spec.kind === "window"
-      ? (spec.where as { value: unknown } | undefined)
-      : undefined
-  return where === undefined || String(values.title) >= String(where.value)
-}
-
 const channel = (object: ObjectName, scope: string) =>
   channelTopic({
     kind: "changes",
@@ -1826,6 +1829,7 @@ async function runModelOn(
       subs[v] = handles[v]!.subscribe(() => {
         frames++
         checkFrame(v)
+        if (isPlaced(SPECS[v]!) && closed === undefined) observe(v)
       })
     } catch (error) {
       if (!(error instanceof DataError) || error.code !== "data.views-limit")
@@ -1897,19 +1901,16 @@ async function runModelOn(
       return {
         keys: snapshot.rows.map((r) => r.key),
         needsRefresh: snapshot.needsRefresh,
-        // Профіль запису: показане поле сортування — база суду власного
-        // запису (§6.5); рядок без значень (`removed`, `hidden`) її не дає.
-        titles:
+        // Профіль запису: показані значення — база суду власного запису
+        // (§6.5); рядок без значень (`removed`, `hidden`) її не дає.
+        shown:
           write === undefined
             ? undefined
             : new Map(
-                snapshot.rows.flatMap((r) =>
-                  r.state === "removed" ||
-                  r.hidden === true ||
-                  !Object.hasOwn(r.values, "title")
-                    ? []
-                    : [[r.key, r.values.title] as const]
-                )
+                snapshot.rows.flatMap((r) => {
+                  const values = shownValues(r)
+                  return values === undefined ? [] : [[r.key, values] as const]
+                })
               ),
         // Номер завантаження в польоті й номер останнього, що почалось.
         flight:
@@ -2902,12 +2903,12 @@ async function runModelOn(
     // Власний `create` пише рядок, якого ще немає; скоуп — з його
     // значень.
     const made = held.arrived?.bound?.call
-    // База суду власного запису: показане поле сортування в
-    // мить відповіді `run` виклику, до того, як вона ляже, — там ядро бере
-    // значення сховища перед записом (`prior`). Остання відповідь виклику
-    // належить спробі, що його підтверджує (повтор, другий `run` версії).
+    // База суду власного запису: показані значення в мить відповіді `run`
+    // виклику, до того, як вона ляже, — там ядро бере значення сховища перед
+    // записом (`prior`). Остання відповідь виклику належить спробі, що його
+    // підтверджує (повтор, другий `run` версії).
     if (made !== undefined && made.action !== "create" && k !== undefined)
-      runTitles.set(made, titleBefore(lists(), k))
+      runBases.set(made, baseBefore(lists(), k))
     const creating = made?.action === "create"
     if (k === undefined || (!creating && !live(TASK, k))) {
       refuse({ code: "command.forbidden" })
@@ -3025,6 +3026,9 @@ async function runModelOn(
     // осідання, до будь-якої наступної події, тож «першим» судиться саме
     // там, а не на перевірці кроку.
     let atSettle: Map<number, readonly Key[]> | undefined
+    // Вигляди, де рядок створення в мить осідання видимий (§5.3: значення
+    // розміщення — лише з видимого слота).
+    const shownAt = new Set<number>()
     const source = statusSourceOf(mutation)
     const stop = source?.subscribe(() => {
       if (source!.status().state !== "settled" || atSettle !== undefined) return
@@ -3036,12 +3040,19 @@ async function runModelOn(
             : []
         )
       )
+      if (closed === undefined)
+        for (const [v, spec] of SPECS.entries())
+          if (isPlaced(spec))
+            for (const row of handles[v]!.getSnapshot().rows)
+              if (row.key === made.key && shownValues(row) !== undefined)
+                shownAt.add(v)
     })
     void mutation.settled.then((result) => {
       stop?.()
       if (!result.ok) return
       const row = result.rows[0]
       ownPlaced.push({ key: made.key, row })
+      if (closed === undefined) placeCreated(made.key, row, shownAt)
       if (atSettle === undefined)
         asyncViolations.push(
           `${made.key}: own create settled ok with no settle notification`
@@ -3135,6 +3146,426 @@ async function runModelOn(
     return { t: "hide", org: false, k: at }
   }
 
+  // ── Розміщення рядка (спека #792 §5.3; B0 #796, Р-796-1, Р-796-2) ──
+  // Власна копія значень розміщення кожного `full`/`window` вигляду. Мить
+  // осідання завантаження, сторінки чи перечитування модель бере з події
+  // «осіло» спроби (`watchAttempts`): прохід осідання кличе її синхронно
+  // одразу після `commit`, тож публічний знімок у слухачі — саме «слот одразу
+  // після запису». Події дають лише мить; значення — зі знімка, з відповіді
+  // фейка й з історії моделі, предикат — з дзеркала журналу.
+  const copies: PlacementCopy[] = SPECS.map(() => emptyCopy())
+  const isPlaced = (spec: ViewSpec) =>
+    spec.kind === "full" || spec.kind === "window"
+  const viewOf = (targetId: number) =>
+    SPECS.findIndex(
+      (spec) => internals.registry.find(spec)?.targetId === targetId
+    )
+  /** The copy of the view's subset now: a new subset starts empty. */
+  const copyOf = (v: number) => {
+    const copy = copies[v]!
+    const owner = internals.registry.find(SPECS[v]!)
+    if (copy.owner !== owner) {
+      copies[v] = emptyCopy()
+      copies[v]!.owner = owner
+    }
+    return copies[v]!
+  }
+  // Лічильник подій розміщення: порядок зміни видимих значень, осідань і
+  // перечитувань у межах кроку.
+  let placementSeq = 0
+  /**
+   * Рядки відповіді, які спроба вигляду прочитала (частини її запитів у
+   * журналі фейка, без читань за ключем): ключ → значення сервера тієї
+   * версії; маркер `known` — значення версії, яку він підтвердив.
+   */
+  const answeredRows = (attempt: number, object: ObjectName) => {
+    const journals = new Set(
+      reads.events.flatMap((e) => (e.attempt === attempt ? [e.journal] : []))
+    )
+    const ref = objectOf(object).ref
+    const rows = new Map<Key, Values>()
+    for (const entry of fake.log) {
+      const q = entry.query
+      if (!journals.has(entry.request) || entry.response === undefined) continue
+      if (q === undefined || "tabularSection" in q || "id" in q) continue
+      if (q.object.kind !== ref.kind || q.object.name !== ref.name) continue
+      if (keysOf(q).length > 0) continue
+      const result = readResultFromWire(
+        fake.index,
+        q,
+        entry.response
+      ) as ReadRows
+      for (const row of result.rows) {
+        const marker =
+          "ref" in row ? undefined : (row as { known: number }).known
+        const key = (
+          marker === undefined ? row.ref : entry.known?.keys[marker]
+        ) as Key | undefined
+        const version =
+          marker === undefined
+            ? (row.version as number)
+            : Number(entry.known?.versions[marker])
+        if (key === undefined) continue
+        const values = fake.row(object, key, version)?.values
+        if (values !== undefined) rows.set(key, values)
+      }
+    }
+    return rows
+  }
+  /**
+   * Видимі значення складу вигляду проти останніх побачених: зміна кортежу
+   * дістає мітку порядку; ключ без видимих значень запам'ятовує, чим його
+   * сховано (`hidden` чи `removed`) — рядки 13–14 §5.6. Кличуть кадр
+   * слухача, осідання спроби вигляду й перевірка кроку.
+   */
+  const observe = (v: number) => {
+    placementCounters.sources["made-visible"] += observeCopy(
+      copyOf(v),
+      SPECS[v]!,
+      handles[v]!.getSnapshot().rows,
+      () => ++placementSeq
+    )
+  }
+  /**
+   * Завантаження чи сторінка вигляду осіли застосуванням: значення розміщення
+   * за таблицею §5.3. `full` у межі — видимі значення знімка (склад
+   * побудовано за ними); сторінка вікна й `full` понад межу — рядок
+   * відповіді, якщо слот одразу після запису видимий. Завантаження — дія
+   * користувача: ставить кожен ключ складу заново; сторінка, що
+   * приєднується, — лише ключі, яких склад ще не мав (повторний прихід
+   * значень не змінює).
+   */
+  const placeSettled = (v: number, kind: "load" | "page", attempt: number) => {
+    const spec = SPECS[v]!
+    const copy = copyOf(v)
+    const snap = handles[v]!.getSnapshot()
+    const windowed = spec.kind === "window" || snap.truncated === true
+    const source: PlacementSource = !windowed
+      ? "full-load"
+      : spec.kind === "window"
+        ? "window-page"
+        : "full-over"
+    const answer = windowed ? answeredRows(attempt, spec.object) : undefined
+    const composition = new Set(snap.rows.map((r) => r.key))
+    if (kind === "load") {
+      copy.keys.clear()
+      copy.created.clear()
+      copy.lastReread = undefined
+    }
+    for (const row of snap.rows) {
+      if (copy.keys.has(row.key)) continue
+      const shown = shownValues(row)
+      const answered = answer?.get(row.key)
+      if (windowed && shown !== undefined && answered === undefined)
+        // Ключ, що став у склад сторінкою без свого рядка відповіді, —
+        // шлях, якого таблиця §5.3 не знає.
+        placementNotes.push(
+          `view ${v}: ${row.key} joined by a ${kind} without its answer row`
+        )
+      const values = shown === undefined ? undefined : (answered ?? shown)
+      const tuple = values === undefined ? undefined : tupleOf(spec, values)
+      copy.keys.set(row.key, tuple)
+      copy.masked.delete(row.key)
+      copy.placedAt.set(row.key, {
+        source,
+        seq: ++placementSeq,
+        // Рядок відповіді, який сховище вже тримає новішим (рядки 12, 17).
+        stale: tuple !== undefined && !sameTuple(tuple, tupleOf(spec, shown!)),
+      })
+      if (tuple !== undefined) placementCounters.sources[source]++
+    }
+    for (const key of [...copy.keys.keys()])
+      if (!composition.has(key)) copy.forget(key)
+  }
+  /** The order of a sorted `full` view, as the old re-read judgement compares. */
+  const compareOf = (spec: ViewSpec) => {
+    const entry = objectOf(spec.object).entry
+    return spec.kind === "full" && (spec.orderBy ?? []).length > 0
+      ? compareRows(
+          spec.orderBy!,
+          fieldInfoOf(entry),
+          entry.keyName,
+          filterCollator()
+        )
+      : undefined
+  }
+  /** The last old judgement of an own write per key: its queue base and judged row. */
+  const ownJudgedAt = new Map<
+    Key,
+    { seq: number; base: Values; values: Values }
+  >()
+  /** Знахідки оракула поза кроком (слухач): їх судить перевірка кроку. */
+  const placementNotes: string[] = []
+  inspect.watchAttempts((event) => {
+    if (event.phase !== "settled" || event.outcome !== "applied") return
+    if (closed !== undefined) return
+    const v = viewOf(event.target.id)
+    if (v < 0 || !isPlaced(SPECS[v]!)) return
+    observe(v)
+    if (event.kind === "reread") {
+      copyOf(v).lastReread = {
+        seq: ++placementSeq,
+        flags: oldRereadFlags({
+          spec: SPECS[v]!,
+          rows: handles[v]!.getSnapshot().rows,
+          answered: new Set(
+            answeredRows(event.attempt, SPECS[v]!.object).keys()
+          ),
+          created: copyOf(v).created,
+          placed: copyOf(v).keys,
+          compare: compareOf(SPECS[v]!),
+          keyName: objectOf(SPECS[v]!.object).entry.keyName,
+        }),
+      }
+      return
+    }
+    placeSettled(v, event.kind, event.attempt)
+  })
+  /**
+   * Власне створення (§5.3: підтверджений рядок створення), лише коли слот
+   * у мить осідання видимий. `shown` — вигляди, у складі яких ключ стояв
+   * видимим у мить осідання.
+   */
+  const placeCreated = (
+    key: Key,
+    row: ServerRow | undefined,
+    shown: ReadonlySet<number>
+  ) => {
+    for (const [v, spec] of SPECS.entries()) {
+      if (!isPlaced(spec) || spec.object !== TASK) continue
+      const copy = copyOf(v)
+      if (!handles[v]!.getSnapshot().rows.some((r) => r.key === key)) continue
+      if (copy.keys.has(key)) continue
+      const tuple =
+        row !== undefined && shown.has(v)
+          ? tupleOf(spec, row.values)
+          : undefined
+      copy.keys.set(key, tuple)
+      copy.created.add(key)
+      copy.placedAt.set(key, {
+        seq: ++placementSeq,
+        stale: false,
+        source: "own-create",
+      })
+      if (tuple !== undefined) placementCounters.sources["own-create"]++
+    }
+  }
+
+  /**
+   * Предикат B1 «власна мутація чи відкладений суд» (Р-796-2): виклик ключа в
+   * журналі моделі чи суд власного запису, що ще не настав; `unsure` —
+   * модель не відрізняє перечитування підтвердження від іншого читання ключа.
+   * У профілях без запису — хибний.
+   */
+  const predicateOf = (key: Key): boolean | "unsure" => {
+    if (write === undefined) return false
+    if (writes.liveKeys().includes(key)) return true
+    if (!ownJudges.has(key)) return false
+    return writes.ownJudgeState(key) === "unsure" ? "unsure" : true
+  }
+  /**
+   * Чим прийшла показана версія ключа (журнал доставок моделі й журнал
+   * фейка): `run` — відповідь власного запису; `key` — читання за ключем чи
+   * ціль `include` (§5.6 рядок 4); `list` — завантаження, сторінка чи
+   * перечитування іншого вигляду (у рядку 4 не назване — див. звіт B0).
+   */
+  const deliveredBy = (object: ObjectName, key: Key, version: number) => {
+    const by = {
+      run: runDelivered.has(`${id(object, key)}\u0000${version}`),
+      key: false,
+      list: false,
+    }
+    const ref = objectOf(object).ref
+    for (const d of deliveries.get(id(object, key)) ?? []) {
+      if (d.rows.get(key) !== version) continue
+      const q = fake.log[d.index]?.query
+      if (q === undefined) continue
+      if ("id" in q || keysOf(q).length > 0 || q.object.name !== ref.name)
+        by.key = true
+      else by.list = true
+    }
+    return by
+  }
+
+  /** `deliveredBy` over the reads of a hydrated core (`mine` of `rehydrate`). */
+  const deliveredIn = (
+    entries: readonly FakeReadLog[],
+    object: ObjectName,
+    key: Key,
+    version: number
+  ) => {
+    const by = { key: false, list: false }
+    const ref = objectOf(object).ref
+    for (const entry of entries) {
+      const q = entry.query
+      if (q === undefined || entry.response === undefined) continue
+      if ("tabularSection" in q) continue
+      const result = readResultFromWire(
+        fake.index,
+        q,
+        entry.response
+      ) as ReadRows
+      const rows = [
+        ...(q.object.name === ref.name ? result.rows : []),
+        ...Object.values(result.included ?? {}).flat(),
+      ]
+      if (!rows.some((r) => r.ref === key && r.version === version)) continue
+      if ("id" in q || keysOf(q).length > 0 || q.object.name !== ref.name)
+        by.key = true
+      else by.list = true
+    }
+    return by
+  }
+
+  /**
+   * Винятки старого коду (до B2) — закритий перелік, кожен — рядок §5.6
+   * (лишились ті, що прогони показали); B2 знімає їх усі. Ключ не на своєму
+   * місці, а знімок без ознаки:
+   * - рядки 12, 17 — значення розміщення з рядка відповіді сторінки, який
+   *   сховище вже тримало новішим, і видимі значення відтоді не змінювались;
+   * - системне перечитування вигляду судило видимі значення після їхньої
+   *   зміни, і старий суд (`oldRereadFlags`) не ставив ознаки: рядок 5 —
+   *   `full` за сусідами, рядок 7 — ключ у сторінках вікна; власне створення
+   *   поза старим судом (рядок 11) прогони не показали — винятку немає;
+   * - жодне системне перечитування ще не судило зміни: рядок 14 — ключ
+   *   повернувся з `removed`; рядки 9 і 13 — значення приніс власний запис
+   *   (13 — над схованим рядком), а суд черги ще не настав чи його база
+   *   дорівнює підтвердженому рядку; рядок 4 — читання за ключем чи ціль
+   *   `include`; `4-list` — завантаження, сторінка чи перечитування іншого
+   *   вигляду (рядок 4 його не називає — розвилка у звіті B0).
+   * Перечитування, яке за старим судом мало поставити ознаку, винятку не дає.
+   */
+  const exceptionOf = (
+    v: number,
+    key: Key,
+    version: number,
+    cond: 1 | 2
+  ): string | undefined => {
+    const copy = copyOf(v)
+    const changed = copy.shown.get(key)!.seq
+    const placed = copy.placedAt.get(key)
+    if (cond === 1 && placed?.stale === true && changed <= placed.seq)
+      return "12/17"
+    const reread = copy.lastReread
+    if (reread !== undefined && reread.seq > changed) {
+      if (reread.flags || copy.created.has(key)) return undefined
+      return SPECS[v]!.kind === "full" ? "5" : "7"
+    }
+    const masked = copy.masked.get(key)
+    if (masked === "removed") return "14"
+    const by = deliveredBy(SPECS[v]!.object, key, version)
+    if (predicateOf(key) !== false || by.run) {
+      // Суд черги вже настав після зміни: старий суд ставив ознаку, коли
+      // фільтр приймає рядок, а кортеж бази черги інший, — тоді винятку немає.
+      const old = ownJudgedAt.get(key)
+      const spec = SPECS[v]!
+      if (
+        predicateOf(key) === false &&
+        old !== undefined &&
+        old.seq > changed &&
+        acceptsFilter(spec, old.values) &&
+        !sameTuple(tupleOf(spec, old.base), tupleOf(spec, old.values))
+      )
+        return undefined
+      return masked === "hidden" ? "13" : "9"
+    }
+    if (by.key) return "4"
+    if (by.list) return "4-list"
+    return undefined
+  }
+
+  /**
+   * Оракул розміщення (спека §5.1): після кроку кожен живий підписаний
+   * `full`/`window` вигляд, у складі якого є ключ не на своєму місці за
+   * §5.3, має `needsRefresh`. Вимогливе судження (Р-796-5) — лише коли
+   * знімок перед кроком ознаки не мав і жоден виняток не діє.
+   */
+  const placement = (
+    label: string,
+    before: ReturnType<typeof lists>,
+    after: ReturnType<typeof lists>,
+    judged: ReadonlyMap<Key, OwnJudge & { due: boolean }>
+  ) => {
+    for (const note of placementNotes.splice(0)) placementFail(label, note)
+    if (closed !== undefined) return
+    // Старий суд власного запису (`judgeOwnRow`, рядок 9 §5.6), що настав на
+    // кроці: база черги проти підтвердженого рядка.
+    for (const [key, judge] of judged)
+      if (
+        judge.due &&
+        judge.sure &&
+        judge.base !== undefined &&
+        judge.values !== undefined
+      )
+        ownJudgedAt.set(key, {
+          seq: ++placementSeq,
+          base: judge.base.values,
+          values: judge.values,
+        })
+    for (const [v, spec] of SPECS.entries()) {
+      if (!isPlaced(spec)) continue
+      observe(v)
+      const copy = copyOf(v)
+      const snap = handles[v]!.getSnapshot()
+      const composition = new Set(snap.rows.map((r) => r.key))
+      // Ключ, що вийшов зі складу, забирає значення розміщення (§5.3).
+      for (const key of [...copy.keys.keys()])
+        if (!composition.has(key)) copy.forget(key)
+      for (const key of composition)
+        if (!copy.keys.has(key))
+          placementFail(
+            label,
+            `view ${v}: ${key} in the composition by a path the model does not place`
+          )
+      const was = before[v]
+      const seen = after[v]
+      if (seen === undefined || was === undefined) continue
+      if (was.subset !== seen.subset) continue
+      for (const row of snap.rows) {
+        const shown = shownValues(row)
+        if (shown === undefined || row.state === "removed") continue
+        for (const out of judgeKey(
+          spec,
+          copy.keys.get(row.key),
+          shown,
+          predicateOf(row.key)
+        )) {
+          if (out.cond === 2 && out.unsure) {
+            placementCounters.unsure++
+            continue
+          }
+          const row56 = exceptionOf(v, row.key, row.version, out.cond)
+          if (row56 !== undefined) {
+            // Спрацювання — лише коли виняток справді затуляє відсутню ознаку.
+            if (!snap.needsRefresh)
+              placementCounters.exceptions[row56] =
+                (placementCounters.exceptions[row56] ?? 0) + 1
+            continue
+          }
+          if (!was.needsRefresh)
+            countDemand(out.cond, copy.placedAt.get(row.key))
+          if (snap.needsRefresh) continue
+          placementFail(
+            label,
+            out.cond === 1
+              ? `view ${v}: ${row.key} placed by ${showTuple(out.placed)}, shows ${showTuple(out.shown)}, no needsRefresh`
+              : `view ${v}: ${row.key} out of the filter without an own write, no needsRefresh`
+          )
+        }
+      }
+    }
+  }
+  const countDemand = (
+    cond: 1 | 2,
+    placed: { readonly source: PlacementSource } | undefined
+  ) => {
+    if (cond === 1) placementCounters.demanded1++
+    else placementCounters.demanded2++
+    if (placed !== undefined) placementCounters.demandedBy[placed.source]++
+  }
+  const placementFail = (label: string, message: string) =>
+    fail(label, `placement: ${message}`)
+
   const lean = profile !== "full"
   const plan = lean ? steps.map((s) => leanStep(s, profile)) : steps
   if (rights) setGrant(FULL_GRANT)
@@ -3150,6 +3581,7 @@ async function runModelOn(
     subs[second] = handles[second]!.subscribe(() => {
       frames++
       checkFrame(second)
+      if (isPlaced(SPECS[second]!)) observe(second)
     })
     // Читання доходить до фейка мікрозадачею збирача: спершу `flush`.
     for (let i = 0; i < 50; i++) {
@@ -3243,7 +3675,7 @@ async function runModelOn(
         (spec.kind === "full" || spec.kind === "window") &&
         spec.object === TASK &&
         row !== undefined &&
-        acceptsTitle(spec, row.values)
+        acceptsFilter(spec, row.values)
       const count = keys.filter((k) => k === key).length
       if (!accepts) {
         if (count > 0)
@@ -3289,34 +3721,32 @@ async function runModelOn(
    * підтвердженим рядком власного `update` чи `markDeletion` чекає мить, коли
    * черга ключа спорожніла й на ньому немає нерозв'язаної відмови. `values` —
    * останній підтверджений рядок (`undefined` — модель його не бачить);
-   * `title` — поле сортування в знімку перед першим підтвердженням черги
-   * (`undefined` — невідоме); `sure` — жодне стирання ключа (`purge`,
+   * `base` — показані значення перед першим підтвердженням черги
+   * (`undefined` — невідомі); `sure` — жодне стирання ключа (`purge`,
    * `removed`) не могло скасувати суд після останнього підтвердження.
    */
   interface OwnJudge {
     values: Values | undefined
-    title?: { readonly value: unknown }
+    base?: { readonly values: Values }
     sure: boolean
   }
   const ownJudges = new Map<Key, OwnJudge>()
 
-  /** The shown sort field of the key in the snapshot before the step. */
-  const titleBefore = (before: ReturnType<typeof lists>, key: Key) => {
+  /** The shown values of the key in the snapshot before the step. */
+  const baseBefore = (before: ReturnType<typeof lists>, key: Key) => {
     for (const b of before) {
-      if (b?.titles?.has(key) === true) return { value: b.titles.get(key) }
+      const values = b?.shown?.get(key)
+      if (values !== undefined) return { values }
     }
     return undefined
   }
 
   /**
-   * Показане поле сортування ключа в мить останньої відповіді `run` виклику
+   * Показані значення ключа в мить останньої відповіді `run` виклику
    * (`undefined` — рядок не показано): база суду, якщо його підтвердження
    * перше в прогоні черги (§6.5, `confirmed()` ядра).
    */
-  const runTitles = new Map<
-    WriteCall,
-    { readonly value: unknown } | undefined
-  >()
+  const runBases = new Map<WriteCall, { readonly values: Values } | undefined>()
 
   /**
    * Перевірка кроку: факти моделі запису за крок — підтвердження, стирання й
@@ -3334,18 +3764,18 @@ async function runModelOn(
       const judge = ownJudges.get(key)
       if (judge === undefined) {
         // Перше підтвердження прогону черги фіксує базу, як `confirmed()`
-        // ядра: поле, показане в мить
+        // ядра: значення, показані в мить
         // відповіді `run` саме цього виклику. Рядок, схований тоді, бази не
         // дає — ядро поле сортування не судить (§6.5); підтвердження, рядка
         // якого модель не бачить, — теж. До #691: між відповіддю `run` і
         // підтвердженням читання за ключем може принести чужу зміну поля
         // сортування без `needsRefresh` (позначка — лише з перечитуванням
         // вигляду, відхилення від §6.5); модель цей шлях не судить.
-        const title =
+        const base =
           sure && values !== undefined && call !== undefined
-            ? runTitles.get(call)
+            ? runBases.get(call)
             : undefined
-        ownJudges.set(key, { values, sure, ...(title && { title }) })
+        ownJudges.set(key, { values, sure, ...(base && { base }) })
         continue
       }
       judge.values = values
@@ -3355,7 +3785,7 @@ async function runModelOn(
       const judge = ownJudges.get(key)
       if (judge === undefined) continue
       judge.sure = false
-      delete judge.title
+      delete judge.base
     }
     for (const [key, judge] of ownJudges) {
       const state = writes.ownJudgeState(key)
@@ -3370,8 +3800,8 @@ async function runModelOn(
    * Підтверджений рядок власного запису, якого фільтр живого `full` чи
    * `window` задач не приймає, виходить зі складу в мить суду — дія
    * користувача (§6.5); поки черга ключа не спорожніла чи відмова чекає
-   * користувача, він лишається. Прийнятий рядок зі зміненим полем
-   * сортування стоїть на місці, а вигляд отримує `needsRefresh`. Вимагає
+   * користувача, він лишається. Прийнятий рядок стоїть на місці; його поле
+   * сортування судить оракул розміщення. Вимагає
    * лише суд, певний за записами моделі; невідомий рядок нічого не виправдовує.
    * Повертає склад до кроку без рядків, що вийшли виправдано.
    */
@@ -3393,7 +3823,7 @@ async function runModelOn(
       const strict = judge.due && judge.sure
       const stays = seen.keys.includes(key)
       const title = String(values.title)
-      if (!acceptsTitle(spec, values)) {
+      if (!acceptsFilter(spec, values)) {
         if (stays) {
           if (strict)
             fail(
@@ -3405,21 +3835,9 @@ async function runModelOn(
         gone.add(key)
         ownJudges.delete(key)
         if (strict) writeCounters.ownLeft++
-        continue
       }
-      const sorted = spec.orderBy?.some((o) => o.attribute === "title")
-      if (
-        strict &&
-        stays &&
-        sorted === true &&
-        judge.title !== undefined &&
-        !Object.is(judge.title.value, values.title) &&
-        !seen.needsRefresh
-      )
-        fail(
-          label,
-          `view ${v}: the own write of ${key} moved the sort field «${String(judge.title.value)}» → «${title}», no needsRefresh`
-        )
+      // Прийнятий рядок зі зміненим полем сортування судить оракул
+      // розміщення (`placement`): база черги — старий суд, рядок 9 §5.6.
     }
     return gone.size === 0
       ? b
@@ -3442,6 +3860,8 @@ async function runModelOn(
     const after = lists()
     const placed = ownPlaced.splice(0)
     const judged = ownJudged()
+    // Оракул розміщення судить, як О1–О4: закріплені сиди чи пошук.
+    if (judge) placement(label, before, after, judged)
     before.forEach((was, v) => {
       const seen = after[v]
       if (was === undefined || seen === undefined) return
@@ -3529,6 +3949,137 @@ async function runModelOn(
 
   const commit = (fn: Parameters<CoreSession["commit"]>[0]) => {
     core.commit(fn, core.token())
+  }
+
+  /**
+   * Значення розміщення виглядів гідратованого ядра й суд після звірки:
+   * перечитування звірки судить старий суд (`oldRereadFlags`), як у
+   * основному ядрі; ключ не на своєму місці без ознаки — лише з винятком
+   * рядків 5, 7 §5.6 чи рядка 4, коли значення до суду принесло інше
+   * читання ядра. Предикат хибний: журнал гідратованого ядра порожній.
+   */
+  function placeHydrated(held: readonly Subset[], next: CoreSession) {
+    const nextRegistry = coreInternals(next).registry
+    const views = new Map<number, { copy: PlacementCopy; flagged: boolean }>()
+    for (const sub of held) {
+      const v = SPECS.findIndex(
+        (spec) => JSON.stringify(spec) === JSON.stringify(sub.form.spec)
+      )
+      const spec = SPECS[v]!
+      if (!isPlaced(spec) || staled.has(spec.object)) continue
+      const copy = emptyCopy()
+      const snap = next.view(spec).getSnapshot()
+      for (const row of snap.rows) {
+        const shown = shownValues(row)
+        copy.keys.set(
+          row.key,
+          shown === undefined ? undefined : tupleOf(spec, shown)
+        )
+        copy.placedAt.set(row.key, {
+          seq: ++placementSeq,
+          stale: false,
+          source: "hydration",
+        })
+        if (shown !== undefined) placementCounters.sources.hydration++
+      }
+      observeCopy(copy, spec, snap.rows, () => ++placementSeq)
+      views.set(v, { copy, flagged: snap.needsRefresh })
+    }
+    const observeNext = (v: number) =>
+      (placementCounters.sources["made-visible"] += observeCopy(
+        views.get(v)!.copy,
+        SPECS[v]!,
+        next.view(SPECS[v]!).getSnapshot().rows,
+        () => ++placementSeq
+      ))
+    return {
+      watch: (source: Pick<typeof inspect, "watchAttempts">) =>
+        source.watchAttempts((event) => {
+          if (event.phase !== "settled" || event.outcome !== "applied") return
+          const v = SPECS.findIndex(
+            (spec) => nextRegistry.find(spec)?.targetId === event.target.id
+          )
+          const view = views.get(v)
+          if (view === undefined) return
+          observeNext(v)
+          const spec = SPECS[v]!
+          if (event.kind !== "reread") {
+            // Завантаження чи сторінка в гідратованому ядрі — шлях, якого
+            // звірка не має: модель його не ставить.
+            placementNotes.push(
+              `after hydrate: view ${v} ${event.kind} applied`
+            )
+            return
+          }
+          view.copy.lastReread = {
+            seq: ++placementSeq,
+            flags: oldRereadFlags({
+              spec,
+              rows: next.view(spec).getSnapshot().rows,
+              answered: new Set(
+                answeredRows(event.attempt, spec.object).keys()
+              ),
+              created: view.copy.created,
+              placed: view.copy.keys,
+              compare: compareOf(spec),
+              keyName: objectOf(spec.object).entry.keyName,
+            }),
+          }
+        }),
+      judge(
+        label: string,
+        donor: Subset | undefined,
+        mine: readonly FakeReadLog[]
+      ) {
+        for (const note of placementNotes.splice(0)) placementFail(label, note)
+        for (const [v, { copy, flagged }] of views) {
+          const spec = SPECS[v]!
+          if (donor !== undefined && donor.form.spec === spec) continue
+          observeNext(v)
+          const snap = next.view(spec).getSnapshot()
+          if (snap.status === "error" || snap.status === "purged") continue
+          for (const row of snap.rows) {
+            const shown = shownValues(row)
+            if (shown === undefined || row.state === "removed") continue
+            if (!copy.keys.has(row.key)) continue
+            for (const out of judgeKey(
+              spec,
+              copy.keys.get(row.key),
+              shown,
+              false
+            )) {
+              const reread = copy.lastReread
+              const changed = copy.shown.get(row.key)!.seq
+              const by = deliveredIn(mine, spec.object, row.key, row.version)
+              const row56 =
+                reread !== undefined && reread.seq > changed
+                  ? reread.flags
+                    ? undefined
+                    : spec.kind === "full"
+                      ? "5"
+                      : "7"
+                  : by.key
+                    ? "4"
+                    : by.list
+                      ? "4-list"
+                      : undefined
+              if (row56 !== undefined) {
+                if (!snap.needsRefresh)
+                  placementCounters.exceptions[row56] =
+                    (placementCounters.exceptions[row56] ?? 0) + 1
+                continue
+              }
+              if (!flagged) countDemand(out.cond, copy.placedAt.get(row.key))
+              if (snap.needsRefresh) continue
+              placementFail(
+                label,
+                `after hydrate: view ${v}: ${row.key} ${out.cond === 1 ? `placed by ${showTuple(out.placed)}, shows ${showTuple(out.shown)}` : "out of the filter"}, no needsRefresh`
+              )
+            }
+          }
+        }
+      },
+    }
   }
 
   /**
@@ -3642,6 +4193,12 @@ async function runModelOn(
           )
           return [next.view(SPECS[v]!).subscribe(() => {})]
         })
+      // Гідратація — місце розміщення (§5.3): значення розміщення — рядок
+      // гідратованого знімка; слот без рядка (`hidden`, `removed`) їх не має,
+      // доки читання не зробить його видимим. Звірку нового ядра судить той
+      // самий оракул (лише в судженому прогоні, як О1–О4).
+      const hydrated = judge ? placeHydrated(held, next) : undefined
+      const stopHydrated = hydrated?.watch(nextInspect)
       const unsubscribe = subscribeHeld(false)
       next.endHydration()
       // Картка над рядком, який тримає лише непідписаний гідрований список
@@ -3677,6 +4234,8 @@ async function runModelOn(
       for (let round = 0; round < 20; round++) await flush()
       const after = nextInspect.violations()
       if (after.length > 0) fail(label, `after reconcile: ${after.join("; ")}`)
+      stopHydrated?.()
+      hydrated?.judge(label, donor, mine)
       for (const sub of held) {
         if (sub === donor) continue
         const v = SPECS.findIndex(
@@ -6151,7 +6710,7 @@ async function runModelOn(
         const shown = snap.rows.map((r) => r.key)
         const expected = [...KEYS, ...writes.ownKeys()].filter((k) => {
           const row = fake.row(TASK, k)
-          return row !== undefined && acceptsTitle(spec, row.values)
+          return row !== undefined && acceptsFilter(spec, row.values)
         })
         if ([...shown].sort().join() !== [...expected].sort().join())
           fail(where, `composition ${shown.join()} ≠ server ${expected.join()}`)
@@ -6405,6 +6964,34 @@ const RIGHTS_BUDGET_MS = 600_000
 // не набирав лічильника (г) повтору після `rebase`.
 const PINNED_SEEDS = { plain: 1, rights: 1, signals: 1, write: 2 } as const
 const searchOracles = process.env.CORE_MODEL_SEED === "random"
+/**
+ * Оракул розміщення судив, а не мовчав (Р-796-5): вимогливе судження умови 1,
+ * кожне джерело розміщення профілю й кожен виняток старого коду, який
+ * закріплений прогін профілю показав. Умова 2, `full` понад межу й вигляд
+ * `ORG` досяжні лише з виглядами задачі 3 B0; винятки рядків 7, 12/17 і 13 —
+ * реплеї в регресіях.
+ */
+const assertPlacementJudged = (
+  profile: string,
+  sources: readonly PlacementSource[],
+  exceptions: readonly string[]
+) => {
+  if (searchOracles) return
+  expect(
+    placementCounters.demanded1,
+    `no demanding placement judgement of condition 1 (${profile})`
+  ).toBeGreaterThan(0)
+  for (const source of sources)
+    expect(
+      placementCounters.sources[source],
+      `no placement by ${source} (${profile})`
+    ).toBeGreaterThan(0)
+  for (const row of exceptions)
+    expect(
+      placementCounters.exceptions[row] ?? 0,
+      `the placement exception of row ${row} never fired (${profile})`
+    ).toBeGreaterThan(0)
+}
 const judgedRun = (profile: keyof typeof PINNED_SEEDS) =>
   searchOracles ? {} : { seed: PINNED_SEEDS[profile] }
 
@@ -6436,6 +7023,7 @@ describe("core model", () => {
       o2Checks = 0
       o3Checks = 0
       idleChecks = 0
+      resetPlacementCounters()
       pinnedRandom = !searchOracles
       try {
         await fc.assert(property(), {
@@ -6448,6 +7036,11 @@ describe("core model", () => {
       }
       assertEvaluated(o2Checks, "the plain property")
       assertO3Evaluated(o3Checks, "the plain property")
+      assertPlacementJudged(
+        "plain",
+        ["full-load", "window-page", "hydration", "made-visible"],
+        ["4", "4-list", "5", "14"]
+      )
       expect(idleChecks, "no step in an idle window (plain)").toBeGreaterThan(0)
     },
     BUDGET_MS
@@ -6479,6 +7072,7 @@ describe("core model", () => {
       o2Checks = 0
       o3Checks = 0
       idleChecks = 0
+      resetPlacementCounters()
       pinnedRandom = !searchOracles
       try {
         await fc.assert(property([], true, true), {
@@ -6491,6 +7085,11 @@ describe("core model", () => {
       }
       assertEvaluated(o2Checks, "the rights property")
       assertO3Evaluated(o3Checks, "the rights property")
+      assertPlacementJudged(
+        "rights",
+        ["full-load", "window-page", "hydration", "made-visible"],
+        []
+      )
       expect(idleChecks, "no step in an idle window (rights)").toBeGreaterThan(
         0
       )
@@ -6524,6 +7123,7 @@ describe("core model", () => {
       o2Checks = 0
       o3Checks = 0
       idleChecks = 0
+      resetPlacementCounters()
       pinnedRandom = !searchOracles
       try {
         await fc.assert(property([], true, true, true), {
@@ -6536,6 +7136,11 @@ describe("core model", () => {
       }
       assertEvaluated(o2Checks, "the signals property")
       assertO3Evaluated(o3Checks, "the signals property")
+      assertPlacementJudged(
+        "signals",
+        ["full-load", "window-page", "hydration", "made-visible"],
+        ["4", "5"]
+      )
       expect(idleChecks, "no step in an idle window (signals)").toBeGreaterThan(
         0
       )
@@ -6574,6 +7179,7 @@ describe("core model", () => {
       o3Checks = 0
       idleChecks = 0
       resetWriteCounters()
+      resetPlacementCounters()
       pinnedRandom = !searchOracles
       try {
         await fc.assert(writeProperty(true), {
@@ -6586,6 +7192,11 @@ describe("core model", () => {
       }
       assertEvaluated(o2Checks, "the write property")
       assertO3Evaluated(o3Checks, "the write property")
+      assertPlacementJudged(
+        "write",
+        ["full-load", "window-page", "own-create", "made-visible"],
+        ["5", "9"]
+      )
       expect(idleChecks, "no step in an idle window (write)").toBeGreaterThan(0)
       // Ж1–Ж2 судили свої стани: поле, рівне базі, і повтор версійного шляху.
       expect(
@@ -7485,6 +8096,40 @@ describe("core model regressions", () => {
           `${reach} was never judged`
         ).toBeGreaterThan(0)
       }
+    },
+    BUDGET_MS
+  )
+
+  // Винятки оракула розміщення, яких закріплені сиди профілів не досягають
+  // (§5.6 рядки 7, 12/17 і 13; Р-796-5): прогони сиду бюджету часу
+  // (`TIME_BUDGET_SEED`), де старий код їх справді показав. Бюджет часу судить
+  // ті самі прогони з кількістю, що залежить від швидкості машини, тож без
+  // цих винятків він червонів би нестабільно; спрацювання тут — доказ, що
+  // виняток не мертвий.
+  it.each([
+    { row: "7", path: "111" },
+    { row: "12/17", path: "150" },
+    { row: "13", path: "297" },
+  ])(
+    "the old code needs the placement exception of row $row (§5.6)",
+    async ({ row, path }) => {
+      resetPlacementCounters()
+      pinnedRandom = true
+      try {
+        await fc.assert(property(), {
+          seed: 20261127,
+          path,
+          numRuns: 1,
+          endOnFailure: true,
+          ...interruptWithin(BUDGET_MS),
+        })
+      } finally {
+        pinnedRandom = false
+      }
+      expect(
+        placementCounters.exceptions[row] ?? 0,
+        `the exception of row ${row} never fired`
+      ).toBeGreaterThan(0)
     },
     BUDGET_MS
   )
