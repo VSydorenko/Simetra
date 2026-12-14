@@ -17,7 +17,7 @@ type Request = DataRequest["request"]
 type RunRequest = Extract<Request, { type: "run" }>
 
 /**
- * Звірка сумісності (спека П4-B §10, крок 4 обробника
+ * Звірка сумісності (спека П4-B §10, крок 3 обробника
  * `docs/architecture/data-read.md` «Конверт і обробник»): запит форми передачі
  * проти каталогу сервера до перекладу й до бази.
  *

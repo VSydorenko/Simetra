@@ -75,7 +75,7 @@ export function serverFunctionPort(
 
 // Таблиця вибору за профілем (читання даних «Адаптер джерела»): новий профіль у
 // `DATABASE_PROVIDERS` без рядка тут — помилка типів, тож вибір для нього
-// робиться явно. Адаптер PostgREST для `supabase` — рішення блоку B4.
+// робиться явно. Адаптера PostgREST немає: профіль `supabase` заморожено.
 const DEFAULT_SOURCE: Record<DatabaseProvider, "serverFunction"> = {
   supabase: "serverFunction",
   postgres: "serverFunction",
@@ -83,7 +83,7 @@ const DEFAULT_SOURCE: Record<DatabaseProvider, "serverFunction"> = {
 
 /**
  * Picks the source adapter: the application override, otherwise the default
- * of the database profile (Server Function for every profile until B4).
+ * of the database profile (Server Function for every profile).
  */
 export function selectSource(options: {
   profile: DatabaseProvider

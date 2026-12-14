@@ -150,8 +150,7 @@ export interface DataRuntimeOptions {
    * adapter; a name outside the catalog is a `TypeError`. Each factory is
    * called once on creation with this runtime's `subject` and transport wrapper
    * `send`: the adapter either reads through `send` (it sets `subject`) or
-   * checks the `sub` of its own credentials against `subject` itself (PostgREST
-   * adapter, §5.3). A `CommandFailure` `command.unauthenticated`
+   * checks the `sub` of its own credentials against `subject` itself. A `CommandFailure` `command.unauthenticated`
    * `session-changed` from an override closes the runtime and calls
    * `onSessionChanged` once, as the same response of the transport does.
    */
@@ -330,7 +329,7 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
   }
 
   // `session-changed` з будь-якого шляху — відповідь транспорту чи відмова
-  // адаптера-перевизначення, що сам звіряє `sub` (§5.3): спершу закрити,
+  // адаптера-перевизначення, що сам звіряє `sub`: спершу закрити,
   // потім колбек — host у колбеку створює рантайм нового користувача, і
   // старий на цей момент уже не відповідає нікому. Колбек — один раз: після
   // першого закриття решта відмов сюди не доходить. Обидва шляхи кличуть це

@@ -181,7 +181,7 @@ const tree = (depth: number): fc.Arbitrary<Filter> =>
 describe("T4 filter evaluator against the T3 read builder", () => {
   it("selects the same keys as the builder on fixtures and generated filters", async () => {
     await withRollback(async (client) => {
-      // Обчислювач порівнює рядки колатором en-US — колляцією бази (§4.2).
+      // Обчислювач порівнює рядки колатором en-US — колляцією бази (читання даних «Запит читання»).
       const { rows: collation } = await client.query(
         "SELECT datlocprovider AS provider, datlocale AS locale" +
           " FROM pg_database WHERE datname = current_database()"

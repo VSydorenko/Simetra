@@ -435,7 +435,7 @@ export interface WireRunResult {
 const SECTIONS = "tabularSections"
 
 /**
- * Fits a `run` result into the response budget (P4-B spec §4.5 step 6):
+ * Fits a `run` result into the response budget (P4-B spec §4.5):
  * rows lose their lazy columns and tabular sections; if the whole
  * `DataResponse` still exceeds the budget, the result goes without `rows`
  * and the client rereads by key. A batch with `issueInvitation` keeps its
