@@ -7,6 +7,7 @@ import {
   RESPONSE_BUDGET_BYTES,
   type CatalogIndex,
   type CommandError,
+  type Reconciliation,
   type Filter,
   type WireChange,
   type WireCommandError,
@@ -428,6 +429,8 @@ export interface WireRunResult {
   changes: WireChange[]
   /** The row version epoch of the command transaction (`CommandResult.epoch`). */
   epoch: string | null
+  /** Per operation position: `update` — its reconciliation, other actions — `null`. */
+  reconciliation: (Reconciliation | null)[]
 }
 
 // Ключ ТЧ закодованого рядка (`encodeRow`): рядок `run` їх не несе (Рд27).
@@ -441,7 +444,7 @@ const SECTIONS = "tabularSections"
  * rows instead: the issue row whole (its secret cannot be read again), every
  * catalog row cut to its key and version (invitations spec §4). A `null`
  * row — an operation without a visible row (principals spec §5.2) — is never
- * cut or re-encoded. `changes` and `epoch` always go. Row `i` belongs to `operations[i]`
+ * cut or re-encoded. `changes`, `epoch` and `reconciliation` always go. Row `i` belongs to `operations[i]`
  * (`CommandResult.rows` — one row per input operation, in input order).
  *
  * `changes` never exceed the budget: there are at most `BATCH_MAX` batch
@@ -459,6 +462,7 @@ export function fitRunResult(
     rows: (WireRow | null)[]
     changes: WireChange[]
     epoch: string | null
+    reconciliation: (Reconciliation | null)[]
   },
   serverHash: string
 ): WireRunResult {
@@ -489,10 +493,10 @@ export function fitRunResult(
     )
   })
   // Епоха — у мірі, як у читанні: вона частина відповіді, що серіалізується.
-  const { changes, epoch } = result
-  const value = { rows, changes, epoch }
+  const { changes, epoch, reconciliation } = result
+  const value = { rows, changes, epoch, reconciliation }
   if (responseBytes(value, serverHash) <= RESPONSE_BUDGET_BYTES) return value
-  if (!issues.includes(true)) return { changes, epoch }
+  if (!issues.includes(true)) return { changes, epoch, reconciliation }
   // Секрет видачі не повторити (повторна видача — новий секрет), тож рядки
   // лишаються на своїх позиціях: рядок каталогу — лише ключ і версія, тобто
   // неповний рядок, який ядро перечитує за ключем (спека П4-B §7.2), а рядок
@@ -510,5 +514,6 @@ export function fitRunResult(
     }),
     changes,
     epoch,
+    reconciliation,
   }
 }
