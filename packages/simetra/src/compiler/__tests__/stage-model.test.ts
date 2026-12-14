@@ -785,7 +785,8 @@ describe("stage 3: physical snapshot", () => {
       "period timestamp with time zone",
       "recorder_type text",
       "recorder_id uuid",
-      // Інваріант реєстратора стоїть одразу за парою (спека «Документ» §5.7).
+      // Інваріант реєстратора стоїть одразу за парою
+      // (`docs/architecture/posting.md` «Інваріант реєстратора»).
       "recorder_posted boolean",
       "rec_sale uuid",
       "line_number integer",
@@ -1354,8 +1355,9 @@ describe("stage 3: physical snapshot", () => {
     expect(JSON.stringify(backward)).toBe(JSON.stringify(forward))
   })
 
-  // Спека «Нумерація» §5.4: ні збереженої колонки періоду, ні унікального індексу номера на
-  // таблиці шапки: унікальність тримає реєстр номерів (`simetra.numbers`)
+  // `docs/architecture/numbering.md` «Лічильник і реєстр номерів»: ні
+  // збереженої колонки періоду, ні унікального індексу номера на таблиці шапки:
+  // унікальність тримає реєстр номерів (`simetra.numbers`)
   it.each(["Year", "Quarter", "Month", "Day", "None"] as const)(
     "document with %s periodicity has no number period column and no unique on the header",
     async (numberPeriodicity) => {
@@ -1373,7 +1375,8 @@ describe("stage 3: physical snapshot", () => {
           c.generated?.expression.includes("date_trunc")
         )
       ).toBe(false)
-      // Єдиний UNIQUE шапки — ціль FK рухів реєстратора (спека «Документ» §5.7).
+      // Єдиний UNIQUE шапки — ціль FK рухів реєстратора (проведення «Інваріант
+      // реєстратора»).
       expect(table.uniques.map((u) => u.columns)).toEqual([["id", "posted"]])
       expect(
         searchIndexes(table).filter((i) =>

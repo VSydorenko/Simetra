@@ -11,8 +11,9 @@ import {
   writeRoles,
 } from "./fixtures/rights"
 
-// Документ — вид з `commandWrites` (спека «Документ» §5.1): ядро команд, гранти й запис
-// каталогу рантайму той самі, що в довідника, але без `<doc>_delete` (спека «Документ» §5.1).
+// Документ — вид з `commandWrites` (`docs/architecture/posting.md` «Ядро
+// документа»): ядро команд, гранти й запис каталогу рантайму той самі, що в
+// довідника, але без `<doc>_delete` (проведення «Ядро документа»).
 let model: CompiledModel
 let contract: CatalogCommandContract
 beforeAll(async () => {
@@ -50,7 +51,8 @@ describe("document command core", () => {
   })
 
   it("keeps posted_at and posted_by_id out of the p_item keys of both paths", () => {
-    // Їх пише лише ядро post (спека Документ §5.1, §5.7), не `save`.
+    // Їх пише лише ядро post (проведення «Ядро документа», «Незмінність
+    // проведеного»), не `save`.
     for (const column of ["posted_at", "posted_by_id"]) {
       expect(contract.createKeys).not.toContain(column)
       expect(contract.updateKeys).not.toContain(column)

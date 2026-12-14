@@ -62,7 +62,7 @@ const NUMERIC_SELECT = `SELECT '${ITEM}'::uuid, t.id, '${SHARED}'::uuid, NULL::u
 const INSERT =
   "INSERT INTO simetra.numbers (object, row_id, numerator, scope, period, number, uniq)"
 
-describe("renderNumbersRebuild (нумерація §5.2)", () => {
+describe("renderNumbersRebuild (нумерація «Обслуговування»)", () => {
   it("takes the table of the object, then the registry, deletes the rows of the object and selects them again with the shared select", () => {
     expect(renderNumbersRebuild(plain, INVOICE)).toBe(
       [

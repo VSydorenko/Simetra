@@ -282,10 +282,11 @@ export const CREW_KEEPER_ID = uuid(9895)
 
 /**
  * Документ-корінь `Crew` — реєстратор регістра залишків `CrewStock` свого
- * виду скоупу (спека «Документ» §5.5): носій рухів, звуження `balance_check` і
- * скоуп `invalidate` — id самого документа. Вид `crew` отримує членство
- * (`CrewMember`) і системні довідники прав, а роль `CrewKeeper` — проведення
- * `Crew` і читання `CrewStock`, тож корінь проводить користувач через ядро.
+ * виду скоупу (`docs/architecture/posting.md` «Події й читання для контролю»):
+ * носій рухів, звуження `balance_check` і скоуп `invalidate` — id самого
+ * документа. Вид `crew` отримує членство (`CrewMember`) і системні довідники
+ * прав, а роль `CrewKeeper` — проведення `Crew` і читання `CrewStock`, тож
+ * корінь проводить користувач через ядро.
  */
 export function crewStockLayer(): Layer {
   const crewStock = ref("AccumulationRegister", "CrewStock")

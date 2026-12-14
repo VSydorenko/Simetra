@@ -22,8 +22,9 @@ import {
 } from "./helpers"
 
 /**
- * Нумератор і його призначення (нумерація §5.1): правила компілятора,
- * ефективний нумератор і те, що від нього залежить у знімку й контрактах.
+ * Нумератор і його призначення (`docs/architecture/numbering.md` «Нумератор і
+ * призначення»): правила компілятора, ефективний нумератор і те, що від нього
+ * залежить у знімку й контрактах.
  */
 
 const ORDERS = "numerators/Orders/Orders.meta.json"
@@ -193,7 +194,7 @@ describe("numbering rules (§5.1)", () => {
 })
 
 describe("effective numerator", () => {
-  it("a shared numerator sets the column type of every object it is assigned to (нумерація §5.1)", async () => {
+  it("a shared numerator sets the column type of every object it is assigned to (нумерація «Нумератор і призначення»)", async () => {
     const result = await physical({
       [ORDERS]: numerator("Orders", { numberType: "Number", numberLength: 12 }),
       [INVOICE]: document("Invoice", { numerator: SHARED }),
@@ -218,7 +219,7 @@ describe("effective numerator", () => {
     ).toBe("character varying(20)")
   })
 
-  it("a shared numerator sets maxLength of the runtime catalog attribute and the entity field (нумерація §5.1)", async () => {
+  it("a shared numerator sets maxLength of the runtime catalog attribute and the entity field (нумерація «Нумератор і призначення»)", async () => {
     // Довідник з ядром команд: каталог рантайму будується лише для таких.
     const { model, diagnostics } = await compileRights(
       policyDomain(writeRoles(), commandCoreLayer(), {
@@ -279,18 +280,22 @@ describe("effective numerator", () => {
       { numberType: "Number", numberLength: 18 },
       "bigint",
     ],
-  ])("column type of %s (нумерація §5.1)", async (_name, settings, logical) => {
-    const result = await physical({
-      [INVOICE]: document("Invoice", { numbering: settings }),
-    })
-    expect(
-      columnOf(tableOf(result.model!.physical.tables, "invoice"), "number")
-        ?.type
-    ).toBe(logical)
-  })
+  ])(
+    "column type of %s (нумерація «Нумератор і призначення»)",
+    async (_name, settings, logical) => {
+      const result = await physical({
+        [INVOICE]: document("Invoice", { numbering: settings }),
+      })
+      expect(
+        columnOf(tableOf(result.model!.physical.tables, "invoice"), "number")
+          ?.type
+      ).toBe(logical)
+    }
+  )
 
-  // Спека «Нумерація» §5.4: унікальність номера тримає реєстр номерів за ефективним
-  // нумератором, а таблиця шапки не має ні `UNIQUE`, ні колонки періоду
+  // нумерація «Лічильник і реєстр номерів»: унікальність номера тримає реєстр
+  // номерів за ефективним нумератором, а таблиця шапки не має ні `UNIQUE`, ні
+  // колонки періоду
   it.each([true, false])(
     "the header has no UNIQUE and no period column whatever the unique flag of the effective numerator (%s)",
     async (unique) => {
@@ -301,7 +306,8 @@ describe("effective numerator", () => {
       })
       const { tables } = result.model!.physical
       for (const name of ["invoice", "receipt"]) {
-        // Єдиний UNIQUE шапки — ціль FK рухів реєстратора (спека «Документ» §5.7).
+        // Єдиний UNIQUE шапки — ціль FK рухів реєстратора
+        // (`docs/architecture/posting.md` «Інваріант реєстратора»).
         expect(tableOf(tables, name).uniques.map((u) => u.columns)).toEqual([
           ["id", "posted"],
         ])

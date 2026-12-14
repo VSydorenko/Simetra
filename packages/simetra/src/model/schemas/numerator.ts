@@ -29,7 +29,10 @@ export interface NumberingSettings {
   autonumber: boolean
 }
 
-/** Типові значення неявного власного нумератора кожного виду (спека нумерації §5.1). */
+/**
+ * Типові значення неявного власного нумератора кожного виду
+ * (`docs/architecture/numbering.md` «Нумератор і призначення»).
+ */
 export const NUMBERING_DEFAULTS = {
   Document: {
     type: "String",

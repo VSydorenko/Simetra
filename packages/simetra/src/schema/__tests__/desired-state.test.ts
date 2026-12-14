@@ -263,7 +263,8 @@ describe("renderDesiredState", () => {
       .filter((i) => i >= 0)
     expect(wrapperIndex).toBeGreaterThan(-1)
     // Обгортка читає таблиці документа (шапку й ТЧ), не регістра: таблиця
-    // рухів з індексом коду ключа може стати й пізніше (спека «Регістри» §5.1).
+    // рухів з індексом коду ключа може стати й пізніше
+    // (`docs/architecture/registers.md` «Таблиці й правила компілятора»).
     for (const name of ["sale", "goods"]) {
       const at = state.statements.findIndex(
         (s) => s.kind === "table" && s.object.endsWith(`.${name}`)

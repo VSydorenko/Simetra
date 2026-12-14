@@ -40,8 +40,9 @@ export interface HookPhase {
   /** Новий на кожну фазу: дані хуків не переходять у фазу `ctx.run` і в повтор. */
   additionalProperties: Map<string, unknown>
   /**
-   * `ctx.balances` фази проведення (одиниця «контекст + виклик», спека
-   * документа §5.5); немає в інших фаз. Аргументи — як їх передав хук.
+   * `ctx.balances` фази проведення (одиниця «контекст + виклик»,
+   * `docs/architecture/posting.md` «Події й читання для контролю»); немає в
+   * інших фаз. Аргументи — як їх передав хук.
    */
   balances?(register: unknown, options: unknown): Promise<BalanceRow[]>
   /** Validates and runs a phase started by `ctx.run`. */
@@ -261,11 +262,11 @@ function contextOf(tx: Transaction, phase: HookPhase, scope: Scope) {
 }
 
 /**
- * `shortage` of `ctx.reject` checked against the catalog (document spec §5.5):
- * a register the document moves (`post.recorderForeignKeys`) with a `balance`
- * virtual table, a resource of that register, exactly the key columns of the
- * table and values those columns carry. Anything else is `undefined`, a hook
- * anomaly.
+ * `shortage` of `ctx.reject` checked against the catalog
+ * (`docs/architecture/posting.md` «Події й читання для контролю»): a register
+ * the document moves (`post.recorderForeignKeys`) with a `balance` virtual
+ * table, a resource of that register, exactly the key columns of the table and
+ * values those columns carry. Anything else is `undefined`, a hook anomaly.
  */
 // Хук JS може передати що завгодно: тип `Shortage` тут нічого не гарантує, а
 // хибне місце нестачі на дроті назвало б клієнту не той регістр чи ключ.

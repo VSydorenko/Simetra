@@ -106,8 +106,9 @@ export const wireCommandErrorSchema = z
       .strictObject({ catalog: z.string(), applied: z.string().nullable() })
       .optional(),
     role: z.string().optional(),
-    // Місце нестачі `ctx.reject` (спека «Регістри» §5.3): регістр — UUID, ресурс і ключі —
-    // фізичні колонки, значення — у формі передачі.
+    // Місце нестачі `ctx.reject` (`docs/architecture/posting.md` «Події й
+    // читання для контролю»): регістр — UUID, ресурс і ключі — фізичні колонки,
+    // значення — у формі передачі.
     shortage: z
       .strictObject({
         register: wireObjectSchema,

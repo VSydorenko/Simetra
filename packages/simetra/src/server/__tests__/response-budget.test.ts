@@ -801,7 +801,7 @@ describe("fitParts: частина rights", () => {
   })
 })
 
-describe("fitParts: a register source page (Регістри §5.3)", () => {
+describe("fitParts: a register source page (регістри «Серверне читання»)", () => {
   const registers = catalogIndex(
     registerCatalog.objects,
     registerCatalog.registers

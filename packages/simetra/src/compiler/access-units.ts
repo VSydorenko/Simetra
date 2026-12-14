@@ -499,7 +499,8 @@ function clipUtf8(text: string, limit: number): string {
  * користувач завжди (рядки обмежують політики), ролі `publicRead` — з ним,
  * роль команд (спека П4 §6.2) — кожну таблицю з RLS. Одне правило й для
  * `EXECUTE` функцій, які PostgreSQL кличе, коли ці ролі читають чи пишуть
- * таблицю (функція коду ключа регістра, спека «Регістри» §5.1).
+ * таблицю (функція коду ключа регістра, `docs/architecture/registers.md`
+ * «Таблиці й правила компілятора»).
  */
 export function tableReaders(
   contract: Pick<AccessContract, "publicRead">
@@ -655,7 +656,7 @@ export function isSignalObject(
 
 /**
  * The access contract of a register's movements table when the register
- * takes a change channel (P4-C registers spec §5.3): the movements table has
+ * takes a change channel (`docs/architecture/registers.md` «Сигнал»): the movements table has
  * an access contract, and the register has virtual tables, each with a key —
  * a register with slices or with no virtual table has none. The one entry for
  * the channel oracle and the signal of the movement functions.
@@ -665,7 +666,7 @@ export function registerChannelAccess(
   register: RegisterContract
 ): AccessContract | undefined {
   // Канал регістра — для того самого запису, що читається з каталогу
-  // (спека «Регістри» §5.3): лише віртуальні таблиці з ключем, тож зрізи сюди не входять.
+  // (регістри «Сигнал»): лише віртуальні таблиці з ключем, тож зрізи сюди не входять.
   const { virtualTables } = register
   if (
     virtualTables.length === 0 ||

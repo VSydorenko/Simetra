@@ -172,9 +172,11 @@ describe("stage 3: register keys", () => {
           "recorder_id",
         ],
       },
-      // Частковий індекс FK інваріанта реєстратора (спека документа §5.7).
+      // Частковий індекс FK інваріанта реєстратора
+      // (`docs/architecture/posting.md` «Інваріант реєстратора»).
       { name: "stock_rec_sale_idx", keys: ["rec_sale"] },
-      // Код ключа регістра залишків з межею моменту (спека «Регістри» §5.1).
+      // Код ключа регістра залишків з межею моменту
+      // (`docs/architecture/registers.md` «Таблиці й правила компілятора»).
       {
         name: "stock_stock_simetra_key_code_period_recorder_type_recorder__idx",
         keys: [

@@ -31,9 +31,10 @@ import {
   tree,
 } from "./fixtures/sql-shape"
 
-// Привілейовані функції рухів документа (спека «Документ» §5.4):
-// `<doc>_post_movements` і `<doc>_unpost_movements`. Форму тіла перевіряє
-// дерево операторів, а не рядок; поведінку на базі доводить DB-набір.
+// Привілейовані функції рухів документа (`docs/architecture/posting.md`
+// «Привілейований шлях»): `<doc>_post_movements` і `<doc>_unpost_movements`.
+// Форму тіла перевіряє дерево операторів, а не рядок; поведінку на базі
+// доводить DB-набір.
 
 let model: CompiledModel
 beforeAll(async () => {
@@ -401,8 +402,9 @@ describe("<doc>_unpost_movements", () => {
   })
 })
 
-// Спека «Регістри» §5.3: `invalidate` регістра з каналом — у тій самій функції
-// рухів, після його `DELETE` і `INSERT`, за числом змінених рядків.
+// `docs/architecture/registers.md` «Сигнал»: `invalidate` регістра з каналом —
+// у тій самій функції рухів, після його `DELETE` і `INSERT`, за числом змінених
+// рядків.
 const HOURS_ID = uuid(6530)
 const TURNOVER_ID = uuid(9820)
 const NOTE_ID = uuid(9830)
@@ -475,7 +477,7 @@ describe("функції рухів: invalidate регістра", () => {
     }
   })
 
-  it("періодичний регістр відомостей (зрізи без ключа) — без гілки й без виклику (регістри §5.3)", async () => {
+  it("періодичний регістр відомостей (зрізи без ключа) — без гілки й без виклику (регістри «Серверне читання»)", async () => {
     const { model: sliced, diagnostics } = await compileRights(
       policyDomain(writeRoles(), commandCoreLayer(), postingK3Layer(), {
         "information-registers/ReportNote/ReportNote.meta.json": {

@@ -1141,10 +1141,10 @@ export function describeReferenceDomain(): void {
 }
 
 /**
- * Інваріант реєстратора (спека документа §5.7) у знімку компілятора — та сама
- * форма, яку повертає витяг designer: інакше кожен план бачив би зміну
- * генерованої колонки, часткового індексу чи `CHECK`. Реєструється з файлу
- * профілю `postgres`.
+ * Інваріант реєстратора (`docs/architecture/posting.md` «Інваріант
+ * реєстратора») у знімку компілятора — та сама форма, яку повертає витяг
+ * designer: інакше кожен план бачив би зміну генерованої колонки, часткового
+ * індексу чи `CHECK`. Реєструється з файлу профілю `postgres`.
  */
 export function describeRecorderInvariant(): void {
   describe("the recorder invariant of the snapshot is what the extract returns", () => {

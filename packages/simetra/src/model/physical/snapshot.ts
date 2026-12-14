@@ -213,8 +213,9 @@ export interface PhysicalColumn {
    * каталогу рантайму, за яким читання `startsWith` бере індекс.
    *
    * `recorderGuard` — колонка інваріанта реєстратора таблиці рухів
-   * (`recorder_posted`, `rec_<мітка>`; спека документа §5.7): її значення
-   * дає DEFAULT чи генерація бази, а рух його не задає й клієнт не бачить.
+   * (`recorder_posted`, `rec_<мітка>`; `docs/architecture/posting.md`
+   * «Інваріант реєстратора»): її значення дає DEFAULT чи генерація бази, а рух
+   * його не задає й клієнт не бачить.
    */
   origin: {
     elementId?: string

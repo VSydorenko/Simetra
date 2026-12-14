@@ -32,10 +32,10 @@ export function periodFrom(value: string, unit: string, zone: string): string {
 
 /**
  * Той самий вираз, що `periodFrom`, але кожна функція й тип зі схемою: для
- * тіл, що не спираються на `search_path` (спека «Регістри» §5.2 —
- * віртуальні таблиці й спільна проєкція рухів). `AT TIME ZONE` парсер сам
- * перетворює на `pg_catalog.timezone`. Значення те саме, що в `periodFrom`,
- * тож місяць тут і в ключі похідної таблиці збігається.
+ * тіл, що не спираються на `search_path` (`docs/architecture/registers.md`
+ * «Віртуальні таблиці» — віртуальні таблиці й спільна проєкція рухів). `AT TIME
+ * ZONE` парсер сам перетворює на `pg_catalog.timezone`. Значення те саме, що в
+ * `periodFrom`, тож місяць тут і в ключі похідної таблиці збігається.
  */
 export function qualifiedPeriodFrom(
   value: string,

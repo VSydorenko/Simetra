@@ -1272,8 +1272,9 @@ const SEARCH_FIELD_CODES = {
 } as const satisfies Record<SearchFieldProblem, RuleCode>
 
 /**
- * Правила нумерації між об'єктами (нумерація §5.1). Форму поля, його
- * взаємовиключність з `numbering` і довжину числа судить схема T0.
+ * Правила нумерації між об'єктами (`docs/architecture/numbering.md` «Нумератор
+ * і призначення»). Форму поля, його взаємовиключність з `numbering` і довжину
+ * числа судить схема T0.
  */
 function checkNumbering(
   objects: readonly ParsedObject[],
