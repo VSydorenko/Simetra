@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest"
-import {
-  chainStep,
-  type OperationFacts,
-  type Reconciliation,
-} from "../batch-version"
+import type { Reconciliation } from "simetra/model"
+import { chainStep, type OperationFacts } from "../batch-version"
 
 /**
  * Перебір згортки версій (спека «Документ» §5.3): усі пакети до трьох

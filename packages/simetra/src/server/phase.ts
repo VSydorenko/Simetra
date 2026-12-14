@@ -17,6 +17,7 @@ import {
   type ObjectModule,
   type ObjectOperation,
   type Operation,
+  type Reconciliation,
   type RuntimeCatalog,
   type RuntimeObject,
   type RuntimeOperationTarget,
@@ -57,7 +58,6 @@ import {
   factsOf,
   ownVersion,
   type Chain,
-  type Reconciliation,
 } from "./batch-version"
 
 /** The catalog entries an operation addresses. */
