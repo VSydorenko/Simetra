@@ -242,6 +242,22 @@ export async function serviceUser(
 }
 
 /**
+ * Рядок `simetra.identities` від власника для користувача засіву: ідентичність
+ * провайдера з `sub` = id, як після реєстрації. Службовому її не дає ні
+ * провізія, ні `serviceUser`; з нею людська гілка `current_user_id()` мусить
+ * відмовити видом, а не відсутністю ідентичності (І-ПМ2-3).
+ */
+export async function identityOf(
+  client: pg.Client,
+  user: string
+): Promise<void> {
+  await client.query(
+    "INSERT INTO simetra.identities (provider, subject, user_id) VALUES ($1, $2, $3)",
+    [PROVIDER_IDENTITY_SOURCES[testProvider()].providerKey, user, user]
+  )
+}
+
+/**
  * Claims сесії користувача засіву: службова сесія того, кого засіяв
  * `serviceUser`, інакше людська (`claimsFor("user", user)`).
  */

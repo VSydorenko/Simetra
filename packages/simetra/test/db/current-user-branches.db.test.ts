@@ -17,6 +17,7 @@ import { testProvider } from "./profile"
 import {
   deploy,
   describeTransaction,
+  identityOf,
   inMaintenance,
   principalKey,
   principalsLayer,
@@ -124,6 +125,10 @@ describe("current_user_id branches with principals", () => {
     ids.kMi = await principalKey(client, key("Mi"))
     ids.Yi = await serviceUser(client, "system", undefined)
     ids.Hi = await signUp(client)
+    // Службові рядки з ідентичністю провайдера, яку вставив власник.
+    ids.Mx = await serviceUser(client, "machine", undefined)
+    ids.Yx = await serviceUser(client, "system", undefined)
+    for (const user of ["Mx", "Yx"]) await identityOf(client, key(user))
     for (const user of ["Mi", "Yi", "Hi"]) await invalidate(client, key(user))
   }, 120_000)
   afterAll(() => tx.close())
@@ -166,6 +171,8 @@ describe("current_user_id branches with principals", () => {
     ],
     ["system: the subject of a human", () => system(key("H")), null],
     ["system: the subject of a machine", () => system(key("M")), null],
+    ["human: a machine with an identity", () => human(key("Mx")), null],
+    ["human: a system executor with an identity", () => human(key("Yx")), null],
     // І-ПМ2-4: claims, яких службова сесія не несе.
     [
       "machine: with act",
@@ -227,6 +234,17 @@ describe("current_user_id branches with principals", () => {
     [
       "system false with the subject of a human",
       () => human(key("H"), { system: false }),
+      null,
+    ],
+    // Значення `system` не `true` — `NULL` і для справжнього системного.
+    [
+      "system: false with the subject of a system executor",
+      () => system(key("Y"), { system: false }),
+      null,
+    ],
+    [
+      "system: a string with the subject of a system executor",
+      () => system(key("Y"), { system: "true" }),
       null,
     ],
     [

@@ -1,6 +1,7 @@
 import {
   PLATFORM_SCHEMA,
   SERVICE_USER_KINDS,
+  USER_KINDS,
   quoteIdent,
   type PhysicalSnapshot,
 } from "simetra/model"
@@ -33,6 +34,18 @@ export const PRINCIPAL_KEYS_TABLE = {
 /** Перелік службових видів для `IN (…)` — зі сталої T0, а не літералами. */
 export function serviceKindsSql(): string {
   return SERVICE_USER_KINDS.map(sqlLiteral).join(", ")
+}
+
+/**
+ * Перелік видів людської гілки `current_user_id()` для `IN (…)` (спека ключів
+ * §5.4): решта видів T0 поза службовими — `human` і `agent`.
+ */
+export function humanKindsSql(): string {
+  return USER_KINDS.filter(
+    (kind) => !(SERVICE_USER_KINDS as readonly string[]).includes(kind)
+  )
+    .map(sqlLiteral)
+    .join(", ")
 }
 
 /**

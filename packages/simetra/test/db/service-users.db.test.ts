@@ -61,6 +61,7 @@ import {
   profileLayer,
   type Seed,
   actorClaims,
+  identityOf,
   principalsLayer,
   serviceUser,
 } from "./rights-seed"
@@ -318,6 +319,27 @@ describe.each([
           await as(user, "SELECT simetra.current_user_id() AS v"),
           user
         ).toBeNull()
+    })
+
+  // Умова виду людської гілки діє й без `principals` (Р-ПМ2-12, І-ПМ2-3):
+  // службовий рядок з ідентичністю провайдера, яку вставив власник, людською
+  // гілкою не входить.
+  if (!principals)
+    it("gives human claims of a service row with an identity no user", async () => {
+      const client = tx.client()
+      await client.query("SAVEPOINT identity")
+      try {
+        await identityOf(client, key("S"))
+        const result = await queryAs<{ v: unknown }>(
+          client,
+          "user",
+          claimsFor("user", key("S")),
+          "SELECT simetra.current_user_id() AS v"
+        )
+        expect(result).toEqual({ rows: [{ v: null }] })
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT identity")
+      }
     })
 
   // І14: провізія облікового запису не прив'язує ідентичність до службового

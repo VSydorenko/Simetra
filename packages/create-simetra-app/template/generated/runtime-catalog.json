@@ -1,7 +1,7 @@
 {
   "format": 1,
   "platformVersion": "0.2.0",
-  "snapshotHash": "2e56799054166c903845cd8011ca62e93eb52d47eca0240c0b7d8e35bc86ce55",
+  "snapshotHash": "6245a3507c001a6ee51eb71a39adf4004779b194534aad46391bc5dbf54cec71",
   "provider": "postgres",
   "rightsSnapshot": true,
   "selfSignUp": true,

@@ -340,6 +340,7 @@ describe("platform layer", () => {
     WHERE i.provider = 'supabase'
       AND i.subject = v_subject
       AND NOT u.invalid
+      AND u.user_kind IN ('human', 'agent')
   );`)
       )
     )
@@ -407,6 +408,7 @@ describe("platform layer", () => {
     WHERE i.provider = 'better-auth'
       AND i.subject = v_subject
       AND NOT u.invalid
+      AND u.user_kind IN ('human', 'agent')
   );`)
       )
     )

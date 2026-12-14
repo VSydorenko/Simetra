@@ -24,7 +24,11 @@ import {
 import { compareStrings } from "../diagnostics"
 import { dollarTag } from "../movement-functions"
 import { hasSessionUser } from "../rights/functions"
-import { PRINCIPAL_KEYS_TABLE, isServiceUserSql } from "../rights/service-users"
+import {
+  PRINCIPAL_KEYS_TABLE,
+  humanKindsSql,
+  isServiceUserSql,
+} from "../rights/service-users"
 import type { CreationNode } from "../sql/dependencies"
 import type { SqlParser } from "../sql/parse"
 import { executeGrants, grantRole } from "../sql/execute-grants"
@@ -385,10 +389,10 @@ export function platformSchemaGrants(provider: DatabaseProvider): string[] {
  * Поточний користувач (спека користувачів §7, спека ключів §5.4). Гілку
  * обирає наявність службового ключа claims (форма `?`, як у `current_pin`):
  * `principal_key` — принципал-машина за живим постійним ключем, `system` —
- * системний виконавець, жодного — людська гілка (ідентичність провайдера й
- * `sub`). Лише дійсний користувач; інакше `NULL`. `sub` порівнюється як
- * текст чи приводиться лише після перевірки форми, тож `sub`, що не є uuid,
- * дає `NULL` без помилки. Без `principals` службових гілок немає, а claims із
+ * системний виконавець, жодного — людська гілка (ідентичність провайдера,
+ * `sub` і вид `human` чи `agent`). Лише дійсний користувач; інакше `NULL`.
+ * `sub` порівнюється як текст чи приводиться лише після перевірки форми, тож
+ * `sub`, що не є uuid, дає `NULL` без помилки. Без `principals` службових гілок немає, а claims із
  * службовим ключем дають `NULL`, а не людину.
  */
 function currentUserFunction(
@@ -409,6 +413,9 @@ function currentUserFunction(
     `    WHERE i.provider = ${sqlLiteral(source.providerKey)}`,
     "      AND i.subject = v_subject",
     `      AND NOT u.${quoteIdent(users.invalidColumn)}`,
+    // Службовий рядок людською гілкою не входить навіть з ідентичністю
+    // (спека ключів §5.4): лише своїми гілками, з `principals` чи без.
+    `      AND u.${quoteIdent(users.kindColumn)} IN (${humanKindsSql()})`,
     "  );",
     "END",
   ])
