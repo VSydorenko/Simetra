@@ -252,6 +252,14 @@ describe("current_user_id branches with principals", () => {
       () => human(key("H"), { system: "true" }),
       null,
     ],
+    // `sub` не uuid чи без `sub` — `NULL`, а не помилка приведення, що
+    // звалила б увесь запит.
+    ["system: a subject that is not a uuid", () => system("not-a-uuid"), null],
+    [
+      "system: without a subject",
+      () => ({ system: true, [ANONYMOUS]: false }),
+      null,
+    ],
   ]
 
   it.each(cases)("%s", async (_, claims, expected) => {

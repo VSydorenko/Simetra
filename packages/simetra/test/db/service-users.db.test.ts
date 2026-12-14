@@ -381,18 +381,19 @@ describe.each([
     const fill = (user: string, member: string): string =>
       `UPDATE public.${MEMBER} SET user_id = '${key(user)}' WHERE id = '${key(member)}'`
 
-    // І1: факт є, але звичайне `update` — не провізія.
-    if (principals)
-      it("refuses an ordinary update filling a row with a service user", async () => {
-        const outcome = await steps("S1", [
-          {
-            context: context("update", MEMBER, key("P1")),
-            sql: fill("S1", "P1"),
-            asOwner: true,
-          },
-        ])
-        expect(outcome.refusal).toEqual(effect("user_id"))
-      })
+    // І1: факт є, але звичайне `update` — не провізія. Оракул — суб'єкт
+    // рядка, а не актор: без `principals` службової сесії немає, тож
+    // заповнює `root`.
+    it("refuses an ordinary update filling a row with a service user", async () => {
+      const outcome = await steps(principals ? "S1" : "root", [
+        {
+          context: context("update", MEMBER, key("P1")),
+          sql: fill("S1", "P1"),
+          asOwner: true,
+        },
+      ])
+      expect(outcome.refusal).toEqual(effect("user_id"))
+    })
 
     // Виняток провізії: правило членства пропускає. Без `principals` пари
     // `provisionPrincipal` серед дій немає — контекст відмовляє раніше.
@@ -506,19 +507,19 @@ describe.each([
     })
 
     // І4: самовставка, прийняття запрошення й творець кореня — усе це
-    // вставка чи заповнення не під провізією.
-    if (principals)
-      it("refuses a service actor inserting itself", async () => {
-        const id = key("X5")
-        const outcome = await steps("S5", [
-          {
-            context: context("create", MEMBER, id),
-            sql: `INSERT INTO public.${MEMBER} (id, org_id, user_id) VALUES ('${id}', '${key("A")}', '${key("S5")}')`,
-            asOwner: true,
-          },
-        ])
-        expect(outcome.refusal).toEqual(effect("user_id"))
-      })
+    // вставка чи заповнення не під провізією. Самовставку судить суб'єкт
+    // рядка: без `principals` той самий рядок вставляє `root`.
+    it("refuses a service actor inserting itself", async () => {
+      const id = key("X5")
+      const outcome = await steps(principals ? "S5" : "root", [
+        {
+          context: context("create", MEMBER, id),
+          sql: `INSERT INTO public.${MEMBER} (id, org_id, user_id) VALUES ('${id}', '${key("A")}', '${key("S5")}')`,
+          asOwner: true,
+        },
+      ])
+      expect(outcome.refusal).toEqual(effect("user_id"))
+    })
 
     if (principals)
       it("refuses a service actor accepting an invitation", async () => {
