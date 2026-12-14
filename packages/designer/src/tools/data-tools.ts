@@ -384,6 +384,23 @@ export const dataCommandTool = defineTool({
         refusal:
           "data-command never runs provisionPrincipal: a service user enables rights. Provision service users in the application.",
       }
+    // Ключ принципала ліг би в результат, який читає модель (спека ключів
+    // §5.3): ні видачі, ні відкликання тут за жодних прапорців — ключами
+    // керує застосунок.
+    if (
+      input.operations.some(
+        (op) =>
+          op.action === "issuePrincipalKey" ||
+          op.action === "revokePrincipalKey"
+      )
+    )
+      return {
+        ok: false,
+        changes: [],
+        diagnostics: [],
+        refusal:
+          "data-command never runs issuePrincipalKey or revokePrincipalKey: a principal key would reach the model. Manage principal keys in the application.",
+      }
     const compiled = await compileDir(ctx.dir)
     if ("failed" in compiled) return compiled.failed
     const { model } = compiled
