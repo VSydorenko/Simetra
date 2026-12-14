@@ -42,8 +42,8 @@ post]`, `[create, post]`, `[unpost, markDeletion]` (`docs/architecture/posting.m
 ## Rejected
 
 - Вхід за іменем дії замість типізованих методів — `payload` втрачає точну
-  типізацію (`baseValues` поля, `creatorMember`), а T5 і так кличе лише
-  `perform`.
+  типізацію (`baseValues` поля, `creatorMember`), а модуль команд T5 і так
+  кличе лише `perform` (хук поля автозбереження — типізований `update`).
 - Методи на кожну дію з переліком команд у T4 — два публічні шляхи пакета, а
   перелік дублює розв'язувач команд T5.
 - Назва `act` — у глосарії це claim агента (act-as).
@@ -54,5 +54,6 @@ post]`, `[create, post]`, `[unpost, markDeletion]` (`docs/architecture/posting.m
 блок К6a ([П4-C](../superpowers/specs/2026-12-05-p4-c-posting-design.md) §3).
 Не додавати публічного `batch(ops)` і не збирати масив операцій поза
 функцією пакета: це закриває правило форми (П4-B §7.1 «Пакет команди»).
-Грубий `useCan` не бачить права `unpost` у пакеті `[unpost, markDeletion]`;
-точне — рядковий обчислювач #589.
+Грубий `useCan` не бачить права `unpost`, потрібного пакетам `[unpost,
+markDeletion]` і `[update, post]` над проведеним документом; точне —
+рядковий обчислювач #589.
