@@ -2,15 +2,18 @@ import { z } from "zod"
 import { PLATFORM_SCHEMA } from "../schemas/pg-schema"
 
 /**
- * The outbox the Centrifugo consumer reads (postgres profile spec §5.1): a
- * platform table of the schema `simetra` in every project.
+ * The outbox the Centrifugo consumer reads (`docs/architecture/realtime.md`
+ * «Outbox і споживач»): a platform table of the schema `simetra` in every
+ * project.
  */
 export const SIGNAL_OUTBOX = {
   schema: PLATFORM_SCHEMA,
   name: "signal_outbox",
 } as const
 
-/** The `NOTIFY` channel the consumer listens on (postgres profile spec §5.3). */
+/**
+ * The `NOTIFY` channel the consumer listens on (реалтайм «Outbox і споживач»).
+ */
 export const SIGNAL_NOTIFY_CHANNEL = "simetra_signal_outbox"
 
 /**
@@ -40,11 +43,11 @@ export const SIGNAL_INVALIDATE_FUNCTION_NAME = "signal_invalidate"
 export const SIGNAL_TOPIC_ALLOWED_FUNCTION_NAME = "signal_topic_allowed"
 
 /**
- * The default signal merge threshold of the command runtime (P4-B spec §8.2),
- * set by the `bench:signals` benchmark. The threshold + 1 (the `invalidate`)
- * must fit the history of the Centrifugo namespace `simetra` (postgres
- * profile spec §6.1); the config generator of `@simetrajs/designer` is tested
- * against it.
+ * The default signal merge threshold of the command runtime (реалтайм
+ * «Злиття»), set by the `bench:signals` benchmark. The threshold + 1 (the
+ * `invalidate`) must fit the history of the Centrifugo namespace `simetra`
+ * (реалтайм «Простори Centrifugo»); the config generator of
+ * `@simetrajs/designer` is tested against it.
  */
 export const SIGNAL_MERGE_THRESHOLD = 90
 
@@ -131,7 +134,7 @@ export const invalidateSignalSchema = z.strictObject({
 
 /**
  * Tells the client that its rights changed. No version: the client re-reads
- * the rights snapshot on every rights signal (P4-B spec §8.1, §9.3).
+ * the rights snapshot on every rights signal (реалтайм «Формат сигналу», §9.3).
  */
 export const rightsSignalSchema = z.strictObject({
   op: z.literal("rights"),

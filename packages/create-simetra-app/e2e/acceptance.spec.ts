@@ -40,7 +40,10 @@ test.describe.configure({ mode: "serial" })
 const CLIENT = runtimeCatalog.objects.find((o) => o.name === "Client")!.id
 /** Канал змін нескоупленого `Client`: `simetra:<вид скоупу>:<скоуп>:<об'єкт>`. */
 const CLIENT_CHANNEL = `simetra:${ZERO_UUID}:${ZERO_UUID}:${CLIENT}`
-/** Канал прав одного користувача (П4-B §8.2). */
+/**
+ * Канал прав одного користувача (`docs/architecture/realtime.md`
+ * «Сигнали прав»).
+ */
 const userChannel = (id: string) => `simetra-user:${id}`
 const ASSIGNMENTS = { kind: "Catalog", name: "GlobalRoleAssignments" } as const
 /** Значення засіяних рядків A (`seed.mjs`): код `C…` і опис `Client N`. */

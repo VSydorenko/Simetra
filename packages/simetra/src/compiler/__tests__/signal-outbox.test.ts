@@ -14,9 +14,9 @@ import { bodyShape, loadShapeParsers, nodes, tree } from "./fixtures/sql-shape"
 import { catalog, metaFiles, project, uuid } from "./helpers"
 
 /**
- * Outbox сигналів (спека профілю `postgres` §5.1–§5.2): таблиця знімка з
- * платформним походженням і одиниці шару — у кожному проєкті, гранти — за
- * профілем провайдера.
+ * Outbox сигналів (`docs/architecture/realtime.md` «Outbox і споживач»):
+ * таблиця знімка з платформним походженням і одиниці шару — у кожному проєкті,
+ * гранти — за профілем провайдера.
  */
 
 beforeAll(loadShapeParsers)
@@ -93,8 +93,8 @@ describe("signal outbox", () => {
     expect(exprTree(checkOf(model, "size"))).toEqual(
       exprTree(`octet_length(payload::text) <= ${SIGNAL_PAYLOAD_MAX_BYTES}`)
     )
-    // Прив'язка до `id` (профіль §5.1) — обидва ключі, кожен рядком; під `IS TRUE`:
-    // `NULL` відсутнього ключа не пропускає рядок
+    // Прив'язка до `id` (реалтайм «Outbox і споживач») — обидва ключі, кожен
+    // рядком; під `IS TRUE`: `NULL` відсутнього ключа не пропускає рядок
     expect(exprTree(checkOf(model, "id"))).toEqual(
       exprTree(
         "(jsonb_typeof(payload -> 'idempotency_key') = 'string'" +

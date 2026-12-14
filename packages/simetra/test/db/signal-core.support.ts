@@ -44,7 +44,8 @@ import {
 } from "./rights-seed"
 
 /**
- * Сигнал ядра команд на справжньому Postgres (спека П4-B §8.2): чи пропускає політика outbox рядок, який пише
+ * Сигнал ядра команд на справжньому Postgres (`docs/architecture/realtime.md`
+ * «Outbox і споживач»): чи пропускає політика outbox рядок, який пише
  * `simetra.signal` під роллю команд, що бачить RLS після DML і чи відкат
  * забирає рядок, — вирішує Postgres, компілятор бачить лише текст.
  */
@@ -102,9 +103,9 @@ const changeRow = (
 })
 
 /**
- * Очікуваний сигнал прав користувача (§8.2): команда, що змінює факт прав
- * (призначення, членство), дає його тригером таблиці фактів — `data` рівно
- * `{ id, op }`.
+ * Очікуваний сигнал прав користувача (реалтайм «Сигнали прав»): команда, що
+ * змінює факт прав (призначення, членство), дає його тригером таблиці фактів —
+ * `data` рівно `{ id, op }`.
  */
 const userRightsRow = (userId: string) => ({
   id: expect.stringMatching(/^[1-9][0-9]*$/) as unknown as string,
@@ -115,7 +116,10 @@ const userRightsRow = (userId: string) => ({
   },
 })
 
-/** `id`, `data.id` і ключ ідемпотентності — той самий id рядка (П4-B §8.1, §8.2). */
+/**
+ * `id`, `data.id` і ключ ідемпотентності — той самий id рядка (реалтайм
+ * «Формат сигналу», реалтайм «Ядро команди»).
+ */
 const sameIds = (rows: OutboxRow[]) =>
   rows.every(
     (r) => r.payload.data.id === r.id && r.payload.idempotency_key === r.id
@@ -160,9 +164,9 @@ export function defineSignalCoreCases(options: {
     }, 120_000)
     afterAll(() => tx.close())
 
-    // П4-B §8.2: `EXECUTE` на відправці — лише роль команд; ні `PUBLIC`,
-    // ні ролі запиту провайдера, ні споживач. Живу відмову ролей запиту
-    // показує `signal-topic-allowed`.
+    // реалтайм «Outbox і споживач»: `EXECUTE` на відправці — лише роль команд;
+    // ні `PUBLIC`, ні ролі запиту провайдера, ні споживач. Живу відмову ролей
+    // запиту показує `signal-topic-allowed`.
     it("grants EXECUTE on signal and signal_invalidate only to the command role", async () => {
       const { rows } = await tx.client().query<{ fn: string; role: string }>(
         `SELECT p.proname AS fn, coalesce(r.rolname, 'PUBLIC') AS role
@@ -296,8 +300,8 @@ export function defineSignalCoreCases(options: {
       })
       await client.query("SET CONSTRAINTS ALL IMMEDIATE")
       await client.query("SET CONSTRAINTS ALL DEFERRED")
-      // Засів пише факти прав, і їхні тригери кладуть сигнали прав (§8.2):
-      // кейси судять рівно рядки своєї команди.
+      // Засів пише факти прав, і їхні тригери кладуть сигнали прав (реалтайм
+      // «Сигнали прав»): кейси судять рівно рядки своєї команди.
       await client.query(`DELETE FROM ${OUTBOX}`)
     }, 120_000)
     afterAll(() => tx.close())
@@ -401,8 +405,9 @@ export function defineSignalCoreCases(options: {
       ])
     })
 
-    // Відправку судить лише скоуп (§8.3): писар без права каналу (лише
-    // контейнер P1) свій сигнал шле, інакше той мовчки зник би для всіх.
+    // Відправку судить лише скоуп (реалтайм «Авторизація каналу»): писар без
+    // права каналу (лише контейнер P1) свій сигнал шле, інакше той мовчки зник
+    // би для всіх.
     it("a writer with only a container role signals into its scope", async () => {
       const before = await currentVersion(TICKET_TABLE, key("KR"))
       const [, after, rows] = succeeded(
@@ -446,8 +451,9 @@ export function defineSignalCoreCases(options: {
       ])
     })
 
-    // Версія з послідовності (§8.1): повторне створення того самого ключа
-    // не повертає старої версії, і клієнт не відкине сигнал як застарілий.
+    // Версія з послідовності (реалтайм «Формат сигналу»): повторне створення
+    // того самого ключа не повертає старої версії, і клієнт не відкине сигнал
+    // як застарілий.
     it("delete and re-creation of the same key signal a greater version", async () => {
       const before = await currentVersion(ASSIGNMENTS, key("X"))
       const [, , rows] = succeeded(
@@ -593,7 +599,7 @@ export function defineSignalCoreCases(options: {
     it.each([
       ["the rights op", withArg(5, () => "rights")],
       ["the invalidate op with keys", withArg(5, () => "invalidate")],
-      // «Користувачі» гілки оракула не мають (§8.3).
+      // «Користувачі» гілки оракула не мають (реалтайм «Авторизація каналу»).
       ["a non-signal object", withArg(0, () => objectIdOf(model, "users"))],
       [
         "an invented key name",
@@ -652,8 +658,8 @@ export function defineSignalCoreCases(options: {
       })
       await client.query("SET CONSTRAINTS ALL IMMEDIATE")
       await client.query("SET CONSTRAINTS ALL DEFERRED")
-      // Засів пише факти прав, і їхні тригери кладуть сигнали прав (§8.2):
-      // кейси судять рівно рядки своєї команди.
+      // Засів пише факти прав, і їхні тригери кладуть сигнали прав (реалтайм
+      // «Сигнали прав»): кейси судять рівно рядки своєї команди.
       await client.query(`DELETE FROM ${OUTBOX}`)
     }, 120_000)
     afterAll(() => tx.close())
@@ -669,8 +675,9 @@ export function defineSignalCoreCases(options: {
         ).rows[0]!.v,
     })
 
-    // Канал кореня — його власний скоуп (§8.3): сигнал доходить, лише якщо
-    // множина скоупів творця бачить новий корінь у тій самій транзакції.
+    // Канал кореня — його власний скоуп (реалтайм «Канали»): сигнал доходить,
+    // лише якщо множина скоупів творця бачить новий корінь у тій самій
+    // транзакції.
     it("create_root signals create into the channel of the new root", async () => {
       const root = randomUUID()
       const completed = succeeded(
@@ -685,8 +692,9 @@ export function defineSignalCoreCases(options: {
         ])
       )
       const [, version, rows] = completed as [unknown, string, OutboxRow[]]
-      // Про новий скоуп творця повідомляє канал прав користувача (§8.2):
-      // функція гранту пише його членство й призначення — по рядку на оператор.
+      // Про новий скоуп творця повідомляє канал прав користувача (реалтайм
+      // «Сигнали прав»): функція гранту пише його членство й призначення — по
+      // рядку на оператор.
       expect(rows).toEqual([
         userRightsRow(ids.creator!),
         userRightsRow(ids.creator!),

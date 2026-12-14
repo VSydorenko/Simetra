@@ -367,7 +367,8 @@ export async function demoUp(): Promise<number> {
     ),
   })
   return withStand(signals, async () => {
-    // Новий ключ і `kid` на кожен запуск (спека профілю `postgres` §6.3): жодного ключа в git
+    // Новий ключ і `kid` на кожен запуск (`docs/architecture/realtime.md`
+    // «Токени»): жодного ключа в git
     const keys = await generateSigningKeys()
     const server = startServer(
       appServerEnv({

@@ -16,7 +16,8 @@ export default function startupPlugin(): void {
   assertAuthStartable()
   const signals = signalsConfig()
   if (signals === undefined) return
-  // Штатна фаза ротації — не помилка конфігу, а попередження (профіль §6.3)
+  // Штатна фаза ротації — не помилка конфігу, а попередження
+  // (`docs/architecture/realtime.md` «Токени»)
   const problem = signingKeyProblem(signals.keys)
   if (problem !== undefined) {
     console.warn(

@@ -3737,14 +3737,14 @@ export const TASK_OWN_READER_ID = uuid(9702)
 export const ANNOUNCEMENT_OWN_READER_ID = uuid(9703)
 
 /**
- * Домен оракула каналу сигналу (спека П4-B §8.3) поверх `policyDomain` і
- * `writeRoles` (`Bulletin` з `publicRead`, контейнерна `ProjectWriter`):
- * вид `org` з дослівною функцією множини, що відсікає організацію з
- * позначкою видалення, хоч членство й права в ній лишаються; `Announcement`
- * з носієм власності за автором. Ролі: `SignalReader` рівня скоупу —
- * `read@any` кореня `Organization` і нескоупленого `Announcement`;
- * `TaskOwnReader` — лише `read@own` задач; глобальна
- * `AnnouncementOwnReader` — лише `read@own` оголошень.
+ * Домен оракула каналу сигналу (`docs/architecture/realtime.md`
+ * «Авторизація каналу») поверх `policyDomain` і `writeRoles` (`Bulletin` з
+ * `publicRead`, контейнерна `ProjectWriter`): вид `org` з дослівною функцією
+ * множини, що відсікає організацію з позначкою видалення, хоч членство й права
+ * в ній лишаються; `Announcement` з носієм власності за автором. Ролі:
+ * `SignalReader` рівня скоупу — `read@any` кореня `Organization` і
+ * нескоупленого `Announcement`; `TaskOwnReader` — лише `read@own` задач;
+ * глобальна `AnnouncementOwnReader` — лише `read@own` оголошень.
  */
 export function signalTopicDomain(...layers: Layer[]): Map<string, string> {
   const files = policyDomain(writeRoles(), signalTopicLayer(), ...layers)

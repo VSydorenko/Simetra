@@ -56,8 +56,9 @@ export function createCentrifugoTransport(
     (event: { channel: string; recovered: boolean }) => void
   >()
   let closed = false
-  // Відмови токена з'єднання поспіль: скидає лише успішне з'єднання клієнта,
-  // бо `subscribed` каналу не доводить, що новий токен з'єднання видано (§8.5).
+  // Відмови токена з'єднання поспіль: скидає лише успішне з'єднання клієнта, бо
+  // `subscribed` каналу не доводить, що новий токен з'єднання видано
+  // (`docs/architecture/realtime.md` «Порт каналу (T0)»).
   let refusals = 0
 
   // Відмову host-а клієнт розуміє лише як `UnauthorizedError`: тоді він не

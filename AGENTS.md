@@ -30,9 +30,9 @@ from its spec; how-to from skills. Claude Code specifics live in `CLAUDE.md`.
    terms in `docs/GLOSSARY.md`. A closed block moves a rule that lives only in
    its plan or spec here (skill `agent-kit:close-block`).
 2. **Specs** — `docs/superpowers/specs/`: the platform spec
-   `2026-09-24-simetra-platform-design.md` and its sub-specs, the **how** of a
-   change while it is built. A sub-spec refines the platform spec, never
-   contradicts it silently. Until a mechanism has its architecture document,
+   `2026-09-24-simetra-platform-design.md` and its sub-specs, the **what** of a
+   change as state while it is built. A sub-spec refines the platform spec,
+   never contradicts it silently. Until a mechanism has its mechanism document,
    its spec also holds the mechanism's state. New specs follow the agent-kit `spec`
    skill.
 3. **Code** — the real state. Code and a doc disagree → a defect: fix the code
@@ -217,7 +217,7 @@ Applies to this file, `CLAUDE.md`, skills, BRD, README and specs.
    or "updated on" footers; a past incident stays only as a rule.
 5. **Anchors without line numbers or SHAs;** run `doc anchors` after writing one.
    A code example only when the rule is unclear without it.
-6. **Layers:** ADRs and architecture docs — what and why, for as long as it
+6. **Layers:** ADRs and mechanism documents — what and why, for as long as it
    holds; specs — a change while it is built; skills — how to do a task; code —
    the truth.
 

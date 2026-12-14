@@ -3,6 +3,7 @@
 Status: accepted 2026-11-18
 Decided by: architect (М4)
 Spec: [профіль postgres](../superpowers/specs/2026-11-08-postgres-profile-design.md) §5.1; [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §6.4; [П2](../superpowers/specs/2026-09-28-p2-metamodel-compiler-design.md) §8.6; [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §13 (B3-5)
+Doc: [Реалтайм](../architecture/realtime.md)
 
 ## Context
 

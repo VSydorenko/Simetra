@@ -85,8 +85,9 @@ export interface RuntimeState {
   /** `lock_timeout` of a command transaction, ms. */
   lockTimeoutMs: number
   /**
-   * Signal phases of a command transaction, `ctx.run` included, after which
-   * the rest of the transaction runs in signal merge mode (P4-B spec §8.2).
+   * Signal phases of a command transaction, `ctx.run` included, after which the
+   * rest of the transaction runs in signal merge mode
+   * (`docs/architecture/realtime.md` «Злиття»).
    */
   signalMergeThreshold: number
 }
@@ -227,7 +228,7 @@ export const readSetupStatement = (
   role: string
 ) =>
   statement(READ_SETUP_TEXT, claims, String(statementMs), String(guardMs), role)
-/** Режим злиття сигналів до кінця транзакції (спека П4-B §8.2). */
+/** Режим злиття сигналів до кінця транзакції (реалтайм «Злиття»). */
 const MERGE_MODE = statement(
   `SELECT pg_catalog.set_config(${literal(SIGNAL_MODE_SETTING)}, ${literal(SIGNAL_MERGE_MODE)}, true)`
 )
@@ -513,7 +514,7 @@ export class Transaction {
   }
 
   /**
-   * Лічить фазу, ядро якої щойно стало в чергу (спека П4-B §8.2), коли
+   * Лічить фазу, ядро якої щойно стало в чергу (реалтайм «Злиття»), коли
    * `signals` — ядро фази шле сигнал (див. `phaseSignals` у `phase.ts`):
    * `true` — фаза йде вже в режимі злиття, і ядро сигналу не шле.
    * Фаза, що доводить лік до порогу, ще шле свій сигнал; режим ставиться
@@ -542,7 +543,7 @@ export class Transaction {
    * `invalidate` пари (скоуп, об'єкт) у режимі злиття — один на пару, на
    * фазі, а не перед `COMMIT`: пізніша фаза могла б вивести писаря зі
    * скоупу, і режим відправки відхилив би сигнал. Пара — з каталогу й рядка
-   * ядра (П4-B §8.2): нескоуплений об'єкт — `ZERO_UUID`.
+   * ядра (реалтайм «Злиття»): нескоуплений об'єкт — `ZERO_UUID`.
    */
   async invalidate(
     object: RuntimeObject,

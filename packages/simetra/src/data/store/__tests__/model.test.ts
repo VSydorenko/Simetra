@@ -5371,7 +5371,8 @@ async function runModelOn(
         if (!signals) break
         const object = s.org ? ORG : TASK
         let target = s.org ? ORG_KEYS[s.k % 2]! : KEYS[s.k]!
-        // Версія до зміни: `delete` несе версію стану «до» (§8.1).
+        // Версія до зміни: `delete` несе версію стану «до»
+        // (`docs/architecture/realtime.md` «Формат сигналу»).
         let base =
           fake.row(object, target)?.version ?? lastSent.get(id(object, target))
         if (s.change && object === TASK && closed === undefined) {

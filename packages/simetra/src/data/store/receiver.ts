@@ -689,8 +689,9 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
 
   // ------------------------------------------------------------ розбір
 
-  // Повідомлення каналу змін (§8.1): розібране схемою прийнятого повідомлення
-  // — схема відправки `id` не несе й не пропустила б жодного.
+  // Повідомлення каналу змін (`docs/architecture/realtime.md`
+  // «Формат сигналу»): розібране схемою прийнятого повідомлення — схема
+  // відправки `id` не несе й не пропустила б жодного.
   const onSignal = (topic: string, payload: unknown) => {
     if (stopped || !held.has(topic)) return
     // Сигнал каналу прав (будь-яке тіло, і нерозібране) — вимога знімка з
@@ -709,7 +710,8 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const object: ObjectName = `${entry.kind}.${entry.name}`
     // Пара сигналу — скоуп каналу; нескоуплений об'єкт скоупу не має.
     const scope = entry.scopeColumn === undefined ? null : channel.scope
-    // Нерозібране — `invalidate` об'єкта топіка: сумісність уперед (§8.1).
+    // Нерозібране — `invalidate` об'єкта топіка: сумісність уперед (реалтайм
+    // «Формат сигналу»).
     const invalidate = () =>
       collect((batch) => {
         objectBatch(batch, object).invalidate.add(scope)

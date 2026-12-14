@@ -25,9 +25,10 @@ import { acceptDebt, catalog, metaFiles, project, uuid } from "./helpers"
 import { bodyShape, loadShapeParsers, tree } from "./fixtures/sql-shape"
 
 /**
- * Генератор `signal` (спека П4-B §8.2, §8.3): оракул каналу, правило форми
- * сигналу й політика `INSERT` outbox. Що Postgres з ними робить — DB-тест
- * `signal-topic-allowed`; тут — текст і гранти, які дає компілятор.
+ * Генератор `signal` (`docs/architecture/realtime.md` «Ядро команди»,
+ * «Авторизація каналу»): оракул каналу, правило форми сигналу й політика
+ * `INSERT` outbox. Що Postgres з ними робить — DB-тест `signal-topic-allowed`;
+ * тут — текст і гранти, які дає компілятор.
  */
 
 const USERS_ID = uuid(6003)
@@ -61,7 +62,7 @@ beforeAll(async () => {
 })
 
 describe("signal authorization units", () => {
-  it("grants EXECUTE on the topic oracle only to the command and user roles, the shape rule and the senders only to the command role (П4-B §8.2, §8.3)", () => {
+  it("grants EXECUTE on the topic oracle only to the command and user roles, the shape rule and the senders only to the command role (реалтайм «Ядро команди», «Авторизація каналу»)", () => {
     const roles = PROVIDER_API_ROLES.supabase
     const topic = "simetra.signal_topic_allowed(text, boolean)"
     const payload = "simetra.signal_payload_allowed(jsonb)"
@@ -72,7 +73,8 @@ describe("signal authorization units", () => {
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${roles.service};`,
       `GRANT EXECUTE ON FUNCTION ${fn} TO ${COMMAND};`,
     ]
-    // Сигнали прав (П4-B §8.2): `EXECUTE` нікому, зокрема ролі команд.
+    // Сигнали прав (реалтайм «Сигнали прав»): `EXECUTE` нікому, зокрема ролі
+    // команд.
     const nobody = (fn: string) => [
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM PUBLIC;`,
       `REVOKE EXECUTE ON FUNCTION ${fn} FROM ${roles.anonymous};`,
@@ -120,8 +122,9 @@ describe("signal authorization units", () => {
     // Регістр — окрема гілка (спека «Регістри» §5.3), не сигнальний об'єкт: ключ рухів не
     // одна колонка `uuid`.
     expect(isSignalObject(model, TASK_HOURS_ID)).toBe(false)
-    // Одне рішення для оракула й каталогу рантайму (спека П4-B §8.3); для
-    // регістра — той самий факт, що й виклик у функціях рухів.
+    // Одне рішення для оракула й каталогу рантайму (реалтайм
+    // «Сигнальний об'єкт»); для регістра — той самий факт, що й виклик у
+    // функціях рухів.
     const signal = [
       ...[...new Set(model.contracts.access.map((a) => a.objectId))].filter(
         (id) => isSignalObject(model, id)
@@ -133,7 +136,7 @@ describe("signal authorization units", () => {
     expect(ids).toEqual(signal)
   })
 
-  it("a register channel: the kind and tenant of the movements table, a row-free read right of the register with a dimension (регістри §5.3, П4-B §8.3)", () => {
+  it("a register channel: the kind and tenant of the movements table, a row-free read right of the register with a dimension (регістри §5.3, реалтайм «Авторизація каналу»)", () => {
     const scope =
       "v_scope = ANY (ARRAY(SELECT public.org_member_member_scopes()))"
     const read = (fn: string, extra = "") =>
@@ -266,7 +269,7 @@ describe("signal authorization units", () => {
     )
   })
 
-  // Режим відкритий за замовчуванням (спека П4-B §8.2): гасить лише точне
+  // Режим відкритий за замовчуванням (реалтайм «Злиття»): гасить лише точне
   // значення злиття, а не будь-яке непорожнє.
   it("signal returns without an insert only on the exact merge mode, then writes one outbox row", () => {
     const shape = bodyShape(functionSql(SIGNAL_FUNCTIONS.signal.name))
@@ -309,9 +312,9 @@ describe("signal authorization units", () => {
     )
   })
 
-  // Форму рядка outbox сигналу прав судить сама функція (П4-B §8.2): її пише власник
-  // повз політику; кожне правило — окрема відмова `22023` до вставки, без
-  // перевірки режиму злиття.
+  // Форму рядка outbox сигналу прав судить сама функція (реалтайм
+  // «Сигнали прав»): її пише власник повз політику; кожне правило — окрема
+  // відмова `22023` до вставки, без перевірки режиму злиття.
   it("signal_rights refuses a null kind, a null scope and mixed zeros before one outbox row", () => {
     const zero = "'00000000-0000-0000-0000-000000000000'::uuid"
     const shape = bodyShape(functionSql(SIGNAL_FUNCTIONS.rights.name))

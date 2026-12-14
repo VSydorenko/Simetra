@@ -93,8 +93,8 @@ import {
  */
 
 const MINUTE = 60_000
-// TTL токена каналу за спекою профілю §6.2; короткий токен підписано
-// годинником порту так, щоб до `exp` лишалося кілька секунд
+// TTL токена каналу за `docs/architecture/realtime.md` «Токени»; короткий токен
+// підписано годинником порту так, щоб до `exp` лишалося кілька секунд
 const CHANNEL_TTL_MS = 5 * MINUTE
 const REFRESH_LEAD_MS = 15_000
 // Скільки чекається подія, якої не має бути
@@ -379,8 +379,9 @@ export function describeSignalReceiver(
         object: objectId(),
       })
 
-    // Відмова host-а рівно за П4-B §8.5: `signals.no-user` гранту без користувача й
-    // канал поза грантом; решта помилок (мережа, 5xx) — не відмова
+    // Відмова host-а рівно за реалтайм «Порт каналу (T0)»: `signals.no-user`
+    // гранту без користувача й канал поза грантом; решта помилок (мережа, 5xx)
+    // — не відмова
     const refusalOf = (error: unknown): never => {
       if (error instanceof SignalTokenError && error.code === "signals.no-user")
         throw new SignalAuthRefused()
@@ -869,7 +870,7 @@ export function describeSignalReceiver(
       })
       // Короткий токен — лише першому токену каналу змін; сигнали прав
       // загублено, тож поновлює лише сам SDK (сигнал користувача поновив би всі
-      // токени раніше, П4-B §8.3).
+      // токени раніше, реалтайм «Токени»).
       const c = client(person, {
         channelPort: (call, channel) =>
           call === 0 && channel === channelOf(a) ? short : tokens,
@@ -1200,9 +1201,9 @@ export function describeSignalReceiver(
           expect(delivery(signals[0]!, committed)).toBeLessThan(
             SIGNAL_DELIVERY_BOUND_MS
           )
-          // Поновлення — один раз, у старті читання знімка (П4-B §8.3): кожен
-          // утримуваний канал прав; далі — приєднання каналу змін за новим
-          // знімком
+          // Поновлення — один раз, у старті читання знімка (реалтайм «Токени»):
+          // кожен утримуваний канал прав; далі — приєднання каналу змін за
+          // новим знімком
           expect(x.channelCalls.slice(calls)).toEqual([
             ...rightsChannelsOf(c, candidate),
             ticketsOf(c),
@@ -1230,7 +1231,8 @@ export function describeSignalReceiver(
               CONVERGE_MS + RIGHTS_JITTER_MS,
               `the snapshot was never re-read: ${JSON.stringify(x.port)}`
             )
-            // Знімок перечитав саме сигнал користувача (§8.2: вихід зі скоупу)
+            // Знімок перечитав саме сигнал користувача (реалтайм «Сигнали
+            // прав»: вихід зі скоупу)
             expect(
               x.port.slice(port).filter((e) => e.type === "signal")
             ).toMatchObject([

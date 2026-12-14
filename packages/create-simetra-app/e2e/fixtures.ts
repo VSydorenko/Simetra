@@ -327,7 +327,8 @@ async function bringUp(
       }),
     })
     cleanups.push(() => stand.down())
-    // Новий ключ і `kid` на прогін (спека профілю `postgres` §6.3): жодного ключа в git
+    // Новий ключ і `kid` на прогін (`docs/architecture/realtime.md` «Токени»):
+    // жодного ключа в git
     const keys = await generateSigningKeys()
     signals = { wsUrl: stand.wsUrl, kid: keys.kid, keysJson: keys.json }
   }

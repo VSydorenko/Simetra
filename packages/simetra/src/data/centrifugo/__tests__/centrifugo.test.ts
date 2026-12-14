@@ -2,16 +2,16 @@ import type { SignalError } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 /*
- * Транспорт Centrifugo (спека П4-B §8.5) над фейковим
- * клієнтом `centrifuge`. Фейк повторює лише ту поведінку SDK 5.8.0, на яку
- * спирається адаптер (`build/index.mjs`): `UnauthorizedError` з `getToken`
+ * Транспорт Centrifugo (`docs/architecture/realtime.md` «Порт каналу (T0)») над
+ * фейковим клієнтом `centrifuge`. Фейк повторює лише ту поведінку SDK 5.8.0, на
+ * яку спирається адаптер (`build/index.mjs`): `UnauthorizedError` з `getToken`
  * підписки — `unsubscribed` з кодом `unauthorized` без повтору
  * (`Subscription._handleTokenError` → `_failUnauthorized`); інша помилка —
- * подія `error` і повтор за backoff; підписка з закешованим токеном
- * `getToken` не кличе (`_canSubscribeWithoutGettingToken`); `UnauthorizedError`
- * з `getToken` з'єднання — `disconnected` з кодом `unauthorized`
- * (`Centrifuge._failUnauthorized`), токен з'єднання клієнт тримає, доки його
- * не скинуто (`setToken`, `_startReconnecting`: `needTokenRefresh`); push
+ * подія `error` і повтор за backoff; підписка з закешованим токеном `getToken`
+ * не кличе (`_canSubscribeWithoutGettingToken`); `UnauthorizedError` з
+ * `getToken` з'єднання — `disconnected` з кодом `unauthorized`
+ * (`Centrifuge._failUnauthorized`), токен з'єднання клієнт тримає, доки його не
+ * скинуто (`setToken`, `_startReconnecting`: `needTokenRefresh`); push
  * `unsubscribe` < 2500 — зняття, інакше — повторна підписка
  * (`_handleUnsubscribe`); 5xx поновлення живої підписки чи з'єднання — `error`
  * без зміни стану (`Subscription._refresh`, `Centrifuge._refresh`); розрив

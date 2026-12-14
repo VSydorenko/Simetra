@@ -43,10 +43,11 @@ import { bodyShape, loadShapeParsers, tree } from "./fixtures/sql-shape"
 import { acceptDebt, catalog, expectClean, metaFiles, project } from "./helpers"
 
 /**
- * Генератор тригерів сигналу прав (спека П4-B §8.2 «Сигнали прав»): на кожну модельну
- * таблицю фактів з аналізу джерел знімка — операторний AFTER-тригер, що кличе
- * `signal_rights` чи `signal_user_rights`. Що Postgres з ними робить —
- * DB-тест `rights-signals`; тут — множина таблиць, канали й форма одиниць.
+ * Генератор тригерів сигналу прав (`docs/architecture/realtime.md`
+ * «Сигнали прав»): на кожну модельну таблицю фактів з аналізу джерел знімка —
+ * операторний AFTER-тригер, що кличе `signal_rights` чи `signal_user_rights`.
+ * Що Postgres з ними робить — DB-тест `rights-signals`; тут — множина таблиць,
+ * канали й форма одиниць.
  */
 
 let parse: SqlParser
@@ -69,8 +70,9 @@ beforeAll(async () => {
   sources = await compiled(snapshotSourcesDomain(), {
     allow: ["rights.adopted-source-writes"],
   })
-  // Функції прав без жодного довідника прав: членство й «Користувачі» —
-  // таблиці фактів і без знімка актора (П4-B §8.2: умова — «проєкт має функції прав»).
+  // Функції прав без жодного довідника прав: членство й «Користувачі» — таблиці
+  // фактів і без знімка актора (реалтайм «Сигнали прав»: умова —
+  // «проєкт має функції прав»).
   noCatalogs = await compiled(
     rightsFiles({
       [ROLE_FILE("Everyone")]: role(EVERYONE_ID, "Everyone", "everyUser"),
@@ -147,8 +149,9 @@ const generatorOf = (model: CompiledModel) =>
   })
 
 describe("rights signal triggers: the set of tables", () => {
-  // Тест повноти (П4-B §8.2): кожне джерело фактів аналізу — тригер або названий
-  // виняток генератора, і нічого понад це. Винятки — рукописна мапа.
+  // Тест повноти (реалтайм «Сигнали прав»): кожне джерело фактів аналізу —
+  // тригер або названий виняток генератора, і нічого понад це. Винятки —
+  // рукописна мапа.
   it.each([
     ["the policy domain", () => policy, {}],
     [
@@ -191,7 +194,7 @@ describe("rights signal triggers: the set of tables", () => {
     ])
   })
 
-  // П4-B §8.6 «Факти дослівних функцій»: таблиця, яку з фактів читає лише дослівна
+  // реалтайм «Відомі обмеження»: таблиця, яку з фактів читає лише дослівна
   // функція, — джерело знімка актора з тригером знімка, але без тригера
   // сигналу прав; ознаку дає справжній аналіз, а не підставлений прапорець.
   it("keeps the actor snapshot trigger on a verbatim-only table and gives it no rights signal trigger", () => {
@@ -224,8 +227,8 @@ describe("rights signal triggers: the set of tables", () => {
     }
   })
 
-  // П4-B §8.6 «Факти прийнятих джерел прав», `adoptedOnly`: контейнер, чиї призначення є лише в прийнятому джерелі,
-  // — форма відома, а каналу немає.
+  // реалтайм «Відомі обмеження», `adoptedOnly`: контейнер, чиї призначення є
+  // лише в прийнятому джерелі, — форма відома, а каналу немає.
   it("names a container whose assignments are only adopted adoptedOnly", async () => {
     const result = await compileRights(polymorphicGrantsDomain())
     expectClean(result, { allow: ["rights.adopted-source-writes"] })
@@ -285,7 +288,8 @@ describe("rights signal triggers: the set of tables", () => {
     for (const table of adopted) expect(tables, table).not.toContain(table)
   })
 
-  // П4-B §8.2, `rights.signal-source-unknown`: факт, який генерований код читає з таблиці невідомої форми, — помилка.
+  // реалтайм «Сигнали прав», `rights.signal-source-unknown`: факт, який
+  // генерований код читає з таблиці невідомої форми, — помилка.
   it("reports a facts table of an unknown shape instead of skipping it", () => {
     const analysis = sourcesOf(sources)
     const zone = analysis.sources.find(
@@ -483,7 +487,8 @@ describe("rights signal triggers: channels", () => {
   })
 
   // Призначення — у канал користувача, не скоупу: учасник нового скоупу на
-  // канал скоупу ще не підписаний (§8.2).
+  // канал скоупу ще не підписаний (`docs/architecture/realtime.md` «Сигнали
+  // прав»).
   it("a scope-level assignment signals the user of its member, a global one its subject", () => {
     expectBranches(
       policy,
@@ -544,8 +549,9 @@ describe("rights signal triggers: channels", () => {
     })
   })
 
-  // Контейнер прав (П4-B §8.2): поява, зникнення чи зміна носія скоупу контейнера — суб'єктам
-  // призначень рівня контейнера на ньому, одним оператором.
+  // Контейнер прав (реалтайм «Сигнали прав»): поява, зникнення чи зміна носія
+  // скоупу контейнера — суб'єктам призначень рівня контейнера на ньому, одним
+  // оператором.
   it("a rights container signals the subjects of container-level assignments on changed containers", () => {
     const changed: Record<Op, string> = {
       INSERT: "SELECT n.id AS container FROM new_rows n",
@@ -646,7 +652,8 @@ describe("adoptedFacts in the runtime and client catalogs", () => {
     }
   })
 
-  // Призначення будь-якого рівня — зокрема контейнера (П4-B §8.2, канал за зміною).
+  // Призначення будь-якого рівня — зокрема контейнера (реалтайм «Сигнали прав»,
+  // канал за зміною).
   it("counts an adopted assignment source of the container level alone", async () => {
     const files = policyDomain(writeRoles(), {
       "project.meta.json": {

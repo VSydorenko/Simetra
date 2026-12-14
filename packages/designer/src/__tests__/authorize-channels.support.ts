@@ -33,12 +33,13 @@ import {
 
 /**
  * `runtime.authorizeChannels` над ціллю, розгорнутою справжніми `plan` +
- * `apply` (спека П4-B §8.3; профіль §6.2): суб'єкт гранту —
- * `current_user_id()` під claims сесії, а канал у гранті — лише той, який
- * оракул `signal_topic_allowed(c, false)` пропускає під роллю запиту.
- * Видимість скоупу й права судить Postgres — порт-фейк unit-тестів T3 цього
- * не доводить. Відповідь звіряється з оракулом, спитаним напряму на кожному
- * каналі набору, і з явними очікуваннями: свій канал є, чужий скоуп відсіяно.
+ * `apply` (`docs/architecture/realtime.md` «Авторизація каналу»; реалтайм
+ * «Токени»): суб'єкт гранту — `current_user_id()` під claims сесії, а канал у
+ * гранті — лише той, який оракул `signal_topic_allowed(c, false)` пропускає під
+ * роллю запиту. Видимість скоупу й права судить Postgres — порт-фейк
+ * unit-тестів T3 цього не доводить. Відповідь звіряється з оракулом, спитаним
+ * напряму на кожному каналі набору, і з явними очікуваннями: свій канал є,
+ * чужий скоуп відсіяно.
  */
 
 const TOPIC_SQL = `SELECT ${quoteIdent(SIGNAL_FUNCTIONS.topicAllowed.schema)}.${quoteIdent(SIGNAL_FUNCTIONS.topicAllowed.name)}($1, false) AS v`
@@ -128,7 +129,10 @@ export function describeAuthorizeChannels(): void {
       GLOBAL_RIGHTS,
       "not-a-channel",
     ]
-    /** Канали прав учасника скоупу `scope` (П4-B §8.3): без умови права. */
+    /**
+     * Канали прав учасника скоупу `scope` (реалтайм «Авторизація каналу»): без
+     * умови права.
+     */
     const rightsOf = (user: string, scope: string) => [
       userChannel(user),
       rightsChannel(scope),
@@ -190,8 +194,9 @@ export function describeAuthorizeChannels(): void {
       expect(grant.channels).toEqual(await oracle(reader.session, list))
     })
 
-    // Канали прав — межа тенанта, не право (П4-B §8.3): учасник без
-    // права читання дізнається про зміну своїх прав, каналів змін не має.
+    // Канали прав — межа тенанта, не право (реалтайм «Авторизація каналу»):
+    // учасник без права читання дізнається про зміну своїх прав, каналів змін
+    // не має.
     it("a member without a read right: the user, only the rights channels", async () => {
       const member = own.people.member!
       const list = channels(member.user)

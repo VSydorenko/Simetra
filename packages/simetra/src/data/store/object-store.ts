@@ -180,9 +180,9 @@ export function lazyFieldStale(e: RowEntry, field: string): boolean {
 }
 
 /**
- * The change channel of a row (§8.3): `channelTopic` of the scope kind, the
- * row's stored scope and the object id; an unscoped object takes
- * `ZERO_UUID` for both the kind and the scope.
+ * The change channel of a row (`docs/architecture/realtime.md` «Канали»):
+ * `channelTopic` of the scope kind, the row's stored scope and the object id;
+ * an unscoped object takes `ZERO_UUID` for both the kind and the scope.
  */
 export function channelOf(entry: CatalogEntry): (e: RowEntry) => string {
   const scoped = entry.scopeColumn !== undefined

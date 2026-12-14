@@ -1041,7 +1041,8 @@ export async function runStages(
     scopeSetFunctions,
   }
   // Під функціями прав, а не лише під знімком актора: та сама множина дає
-  // таблиці фактів тригерам сигналу прав (спека П4-B §8.2).
+  // таблиці фактів тригерам сигналу прав (`docs/architecture/realtime.md`
+  // «Сигнали прав»).
   const rightsFunctions = hasRightsFunctions(
     { roles, users, membershipSources: sources.membershipSources },
     stage1.project.database.provider
@@ -1158,11 +1159,11 @@ export async function runStages(
         plpgsql,
       })
     : []
-  // Оракул каналу, відправка сигналу й політика `INSERT` outbox — за тією
-  // самою умовою, що ядро: сигнали шле лише воно (спека П4-B §8.2). Першими:
+  // Оракул каналу, відправка сигналу й політика `INSERT` outbox — за тією самою
+  // умовою, що ядро: сигнали шле лише воно (реалтайм «Ядро команди»). Першими:
   // ядро кличе `simetra.signal`, а функції рухів — `simetra.signal_invalidate`
-  // (спека «Регістри» §5.3), і ребро `requires` бере її одиницю: збудовані після них, вони
-  // лишили б функції рухів без ребра.
+  // (спека «Регістри» §5.3), і ребро `requires` бере її одиницю: збудовані
+  // після них, вони лишили б функції рухів без ребра.
   const signalUnits = buildSignalUnits({
     contracts: {
       access,
@@ -1221,7 +1222,8 @@ export async function runStages(
     plpgsql,
   })
   // Тригери сигналу прав — на кожну таблицю фактів з аналізу джерел (спека
-  // П4-B §8.2); кличуть функції сигналів прав генератора `signal`.
+  // реалтайм «Сигнали прав»); кличуть функції сигналів прав генератора
+  // `signal`.
   const rightsSignals = rightsFunctions
     ? buildRightsSignalUnits({
         contracts: {

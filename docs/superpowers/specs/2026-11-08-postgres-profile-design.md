@@ -44,11 +44,11 @@
 | ПГ3 | **Кластерні ролі створює один крок `simetra roles` від суперкористувача;** далі `simetra_owner` суперкористувача не потребує (§3.4) | [ADR-0087](../../adr/0087-postgres-profile-roles.md) |
 | ПГ4 | **Пресет ідентичності Better Auth** — запис даних `PROVIDER_IDENTITY_SOURCES.postgres`: схема `better_auth`, таблиця `user`, ключ `id` типу uuid, імена `name` → `email`, анонімність `isAnonymous`, без м'якого видалення, ключ провайдера `better-auth` (§4) | [ADR-0062](../../adr/0062-identity-provider-as-preset.md) |
 | ПГ5 | **Claims із сесії Better Auth формує host:** `{ sub: user.id, is_anonymous }`; JWT для бази немає, claims ставить `set_config` (§4.4) | [ADR-0062](../../adr/0062-identity-provider-as-preset.md) |
-| ПГ6 | **Outbox — `simetra.signal_outbox` у форматі споживача Centrifugo**, один розділ, `id bigserial`, тригер `NOTIFY` рівня оператора; однакова в обох профілях (§5) | [ADR-0083](../../adr/0083-realtime-one-transport-outbox-centrifugo.md) |
-| ПГ7 | **Споживач outbox — логін `simetra_signals`** з `SELECT` і `DELETE` лише на outbox через групову роль `simetra_signal_consumer` (членство `SET`, роль ставить `ALTER ROLE … SET role`); обидва DSN споживача — пряме з'єднання або пулер у сесійному режимі, transaction-режим заборонено (§5.3) | [ADR-0088](../../adr/0088-centrifugo-namespaces-tokens-port.md) |
-| ПГ8 | **Простори Centrifugo `simetra`, `simetra-rights`, `simetra-user`** з історією й `force_recovery`; клієнт не публікує, не читає історію й не підписується без токена (§6) | [ADR-0088](../../adr/0088-centrifugo-namespaces-tokens-port.md) |
-| ПГ9 | **Токени Centrifugo — EdDSA (Ed25519), ключі через JWKS host-а**, з `kid` і правилом перекриття під час ротації; TTL токена каналу 5 хв, з'єднання — 15 хв (§6.3) | [ADR-0088](../../adr/0088-centrifugo-namespaces-tokens-port.md) |
-| ПГ10 | **Порт сервера сигналів вузький — лише видача токенів** (з'єднання, канал) і JWKS; публікації йдуть через outbox, присутності немає (§7) | [ADR-0088](../../adr/0088-centrifugo-namespaces-tokens-port.md) |
+| ПГ6 | **Outbox — `simetra.signal_outbox` у форматі споживача Centrifugo**, один розділ, `id bigserial`, тригер `NOTIFY` рівня оператора; однакова в обох профілях ([Реалтайм](../../architecture/realtime.md) «Outbox і споживач») | [ADR-0083](../../adr/0083-realtime-one-transport-outbox-centrifugo.md) |
+| ПГ7 | **Споживач outbox — логін `simetra_signals`** з `SELECT` і `DELETE` лише на outbox через групову роль `simetra_signal_consumer` (членство `SET`, роль ставить `ALTER ROLE … SET role`); обидва DSN споживача — пряме з'єднання або пулер у сесійному режимі, transaction-режим заборонено ([Реалтайм](../../architecture/realtime.md) «Outbox і споживач») | [ADR-0088](../../adr/0088-centrifugo-namespaces-tokens-port.md) |
+| ПГ8 | **Простори Centrifugo `simetra`, `simetra-rights`, `simetra-user`** з історією й `force_recovery`; клієнт не публікує, не читає історію й не підписується без токена ([Реалтайм](../../architecture/realtime.md) «Простори Centrifugo», «Токени») | [ADR-0088](../../adr/0088-centrifugo-namespaces-tokens-port.md) |
+| ПГ9 | **Токени Centrifugo — EdDSA (Ed25519), ключі через JWKS host-а**, з `kid` і правилом перекриття під час ротації; TTL токена каналу 5 хв, з'єднання — 15 хв ([Реалтайм](../../architecture/realtime.md) «Токени») | [ADR-0088](../../adr/0088-centrifugo-namespaces-tokens-port.md) |
+| ПГ10 | **Порт сервера сигналів вузький — лише видача токенів** (з'єднання, канал) і JWKS; публікації йдуть через outbox, присутності немає ([Реалтайм](../../architecture/realtime.md) «Порт сервера сигналів») | [ADR-0088](../../adr/0088-centrifugo-namespaces-tokens-port.md) |
 | ПГ11 | **Порт сховища файлів** `FileStore` (put, get, delete) зі структурним адаптером S3; файл — рядок об'єкта з властивістю `storage`; ключ виводиться з id об'єкта й рядка (`o/<об'єкт>/<id>`) і в рядку не зберігається; розмір і тип пише лише платформа — тригер вкладення із запису `simetra.file_attach`, який кличе лише роль `simetra_files` (§3.1, §8); облік обсягу — тригер у транзакції запису рядка (§8) | [ADR-0060](../../adr/0060-files-row-plus-store-port.md) |
 | ПГ12 | **Перехідного PostgREST у `postgres` немає.** Джерело читання — лише Server Function (ПП2) (§9) | [ADR-0058](../../adr/0058-read-source-by-profile.md) |
 | ПГ13 | **Стек розробки й CI `postgres` — docker compose:** Postgres 17 (образ репо з pgTAP і `plpgsql_check`), Garage; Centrifugo у стеку немає (§10.1); команди `pnpm db:pg:*`; DB-тести типово йдуть на ньому; стек `supabase` заморожено — лише ручний прогін (§10, ADR-0117) | [ADR-0063](../../adr/0063-tests-without-provider-cli.md) |
@@ -192,7 +192,7 @@
 Генератор грантів (`tableGrants`, `executeGrants`) працює за призначенням,
 тож у `postgres` він видає ті самі гранти, що й у `supabase`, але
 отримувачам `simetra_user` і `simetra_anon`. Окремого коду профілю немає.
-Додаткові гранти профілю — лише для outbox (§5.2).
+Додаткові гранти профілю — лише для outbox ([Реалтайм](../../architecture/realtime.md) «Outbox і споживач»).
 
 ### 3.3 Власник з `BYPASSRLS`
 
@@ -589,313 +589,37 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
 
 ## 5. Outbox і споживач
 
-Ця частина однакова для обох профілів: Centrifugo читає outbox і з бази
-Supabase.
+Стан механізму — [Реалтайм](../../architecture/realtime.md) «Outbox і споживач».
 
 ### 5.1 Таблиця
 
-```sql
-CREATE TABLE simetra.signal_outbox (
-  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  method     text NOT NULL CHECK (method = 'publish'),
-  payload    jsonb NOT NULL,
-  partition  integer NOT NULL DEFAULT 0 CHECK (partition = 0),
-  created_at timestamptz NOT NULL DEFAULT now()
-);
-```
-
-- Колонки — рівно формат споживача Centrifugo (`id`, `method`, `payload`,
-  `partition`, `created_at`); імена й типи змінювати не можна. `id` —
-  identity `ALWAYS`: значення ставить лише база, а вставка в identity-колонку
-  не потребує прав на її послідовність.
-- Форма `payload` закрита на рівні бази: `CHECK` — рівно ключі `channel`,
-  `data`, `idempotency_key`; `channel` відповідає формі топіків П4-B
-  (`^simetra(-rights|-user)?:[0-9a-f:-]+$`); `idempotency_key` =
-  `data->>'id'` = `id` рядка (його вписує тригер штампа `BEFORE INSERT`:
-  роль команд свого `id` не бачить); текст `payload` — не більше 1024
-  октетів. Інакше вставка в outbox могла б додати поля запиту
-  публікації Centrifugo (`skip_history`, `b64data`, `tags`) чи чужий ключ
-  ідемпотентності. Політику `INSERT` режиму відправки П4-B будує над
-  `payload->>'channel'`: окремої колонки `topic` у формі споживача немає.
-- `id` з послідовності дає порядок вибірки споживача (`ORDER BY id`). Це
-  порядок вставки, а не коміту; приймачу порядок не потрібен, бо показ рухає
-  версія рядка (звіт спайку realtime, вимога 2).
-- Один розділ: `num_partitions = 1`, `CHECK (partition = 0)`.
-- `payload` — запит публікації Centrifugo:
-  `{ "channel": <топік>, "data": <повідомлення>, "idempotency_key": <id повідомлення> }`.
-  Форму `data` і топіка задає П4-B (схема прийнятого повідомлення з верхнім
-  `id`). Ця спека додає лише `idempotency_key` = `data->>'id'`: якщо
-  споживач опублікував подію, а `DELETE` не закомітився, повтор не дасть
-  дубля в історії каналу.
-- Таблиця — таблиця фізичного знімка з платформним походженням без об'єкта
-  (`origin: { part: "signalOutbox" }`): її несе знімок кожного проєкту,
-  тож хеш, порядок створення, `explain` і межа звірки бачать її разом із
-  моделлю. Тригери, гранти, політики й `prune` — одиниці платформного шару в
-  схемі `simetra`; власник — `simetra_owner` (у `supabase` — роль
-  застосування).
+Стан механізму — [Реалтайм](../../architecture/realtime.md) «Outbox і споживач».
 
 ### 5.2 Гранти, RLS, `NOTIFY`
 
-- `ENABLE ROW LEVEL SECURITY`, без `FORCE`.
-- `simetra_command`: `INSERT (method, payload)`; прав на послідовність `id`
-  не треба (identity). Це названий виняток із правила «ролі застосунку не мають грантів на
-  таблиці `simetra`» (С1, платформна спека §6.7): сигнал пише функція
-  `SECURITY INVOKER` від ролі команд (П4-B). Політику `INSERT` у режимі
-  відправки задає П4-B; іншого запису в outbox у ролей застосунку немає.
-- `simetra_signal_consumer`: `USAGE` на схему `simetra`, `SELECT` і `DELETE`
-  на таблицю й політики `signal_outbox_consumer_select` і
-  `signal_outbox_consumer_delete` (`USING (true)`, `TO simetra_signal_consumer`).
-  Жодного іншого гранту в схемі `simetra`; це другий названий виняток із
-  того самого правила.
-- Ролі запиту, `PUBLIC` і сервісна роль — нічого.
-- `NOTIFY`: тригер `AFTER INSERT … FOR EACH STATEMENT` кличе
-  `pg_notify('simetra_signal_outbox', '0')`. Рівень оператора, а не рядка:
-  команда з кількома сигналами дає одне сповіщення; Postgres і так зводить
-  однакові сповіщення транзакції в одне. Сповіщення доходить після коміту.
-- Advisory lock транзакції споживача (`pg_advisory_xact_lock(hashtext(…))`)
-  прав не потребує.
-
-**Поведінка споживача (Centrifugo v6, факти з коду й документації):**
-
-- транзакція на пачку в `READ COMMITTED`: замок розділу → `SELECT id,
-  method, payload, partition … WHERE partition = $1 ORDER BY id LIMIT $2` →
-  публікація → `DELETE … WHERE id = ANY($1)` → `COMMIT`;
-- `FOR UPDATE` не використовується, тож `UPDATE` не потрібен;
-- тимчасова помилка публікації (коди 100 і 111) — пачка обривається,
-  непублікована подія лишається й повторюється;
-- нетимчасова помилка (наприклад 107, некоректний запит) — подію
-  позначено обробленою, сигнал губиться (ПП3).
-
-**Втрата публікації.** Сигнал може загубитись: нетимчасова помилка, рестарт
-Centrifugo з рушієм у пам'яті, обрив сокета без recovery. Коректність на
-доставці не стоїть: приймач перечитує активні вигляди після кожного
-приєднання без `recovered`, на фокус і видимість вкладки й з обмеженим
-інтервалом (рішення T4 §3.6 і §4, зобов'язання 4; максимальний час збіжності
-задає П4-B). Транспорт додає одне: метрика найстаршого `created_at` в outbox
-і лічильник помилок споживача (§11). Нетимчасова помилка в нашій формі —
-дефект генератора: unit-тест схеми `payload` її запобігає.
-
-**Ріст таблиці.** Поки Centrifugo лежить, outbox росте; після старту
-споживач публікує накопичене. Такі сигнали шкоди не роблять (ідемпотентні),
-лише зайві перечитування. Платформа дає функцію
-`simetra.signal_outbox_prune(p_older_than interval)` для оператора
-(`EXECUTE` лише власнику); розкладу в ядрі немає (Р27).
+Стан механізму — [Реалтайм](../../architecture/realtime.md) «Outbox і споживач».
 
 ### 5.3 З'єднання споживача
 
-| Параметр Centrifugo | Значення |
-| --- | --- |
-| `dsn` | логін `simetra_signals`; пряме з'єднання або пулер у **сесійному** режимі |
-| `partition_notification_dsn` | пряме з'єднання (для `LISTEN`) |
-| `partition_notification_channel` | `simetra_signal_outbox` |
-| `outbox_table_name` | `simetra.signal_outbox` |
-| `num_partitions` | `1` |
-| `partition_select_limit` | `100` (типове) |
-| `partition_poll_interval` | `300ms` (типове; страховка, коли `LISTEN` обірвано) |
-| `use_try_lock` | `true` (лише один інстанс тримає транзакцію; решта не чекають) |
-
-- Transaction-режим пулера заборонено для обох DSN: `LISTEN` потребує
-  власного з'єднання, а драйвер споживача (pgx) типово готує оператори.
-- **Supabase.** Пряме з'єднання з базою проєкту (порт 5432 хоста бази) або
-  Supavisor у сесійному режимі; `simetra_signals` створює `roles` від ролі
-  `postgres`. Локальний стек дає пряме з'єднання на порту бази.
-- Рівно один інстанс Centrifugo на застосунок (ПП3). Рушій історії й
-  підписок — пам'ять інстансу (§6.1), тож другий інстанс, що читає той
-  самий outbox, забирав би сигнали, яких клієнти першого не отримають.
-  Кілька інстансів — лише зі спільним рушієм (Redis), окремим рішенням
-  (§14). `use_try_lock` лишається: короткий перекрив під час
-  перезапуску не тримає транзакцію.
-
-**Вплив на код:** таблиця outbox і одиниці її тригерів, грантів, політик
-споживача й функції `prune` — `packages/simetra/src/compiler/platform/outbox.ts`
-(одиниці підключає шар платформи, таблицю — знімок кожного проєкту); тіла
-`signal`, `signal_invalidate`, `signal_rights` і `signal_user_rights` для
-outbox — за цією формою (П4-B §8.2). Канали `simetra-rights:` і
-`simetra-user:` у `signal_topic_allowed` у режимі відправки — завжди
-`false`; у режимі підписки їх судить П4-B §8.3.
-
-**Тести:**
-
-- unit T1: DDL таблиці дорівнює формату споживача; `payload` сигналу
-  проходить схему запиту публікації (`channel`, `data`, `idempotency_key`);
-  тригер — рівня оператора;
-- DB: `simetra_signals` читає й видаляє рядки, але не вставляє й не
-  оновлює; не читає жодної іншої таблиці `simetra` і схем застосунку;
-  `simetra_command` вставляє, але не читає й не видаляє; `simetra_user` —
-  нічого; одне сповіщення на команду з кількома сигналами; `ROLLBACK` —
-  ні рядка, ні сповіщення;
-- стенд (Centrifugo в контейнері, §10.4): сигнал команди доходить у канал
-  з `LISTEN` (гейт: p95 менше за половину такту опитування; ціль ≤ 50 мс
-  p95 без мережі міряє `bench:signals`); з обірваним `LISTEN` — за такт
-  опитування; логін `simetra_signals` з грантами лише цієї спеки працює
-  (доказ «лише `SELECT` і `DELETE`» на справжньому споживачі).
+Стан механізму — [Реалтайм](../../architecture/realtime.md) «Outbox і споживач».
 
 ## 6. Centrifugo
 
 ### 6.1 Конфіг
 
-Шаблон конфігу (v6) генерує інструмент designer за проєктом; оператор
-підставляє секрети середовищем.
-
-```json
-{
-  "client": {
-    "allowed_origins": ["<origin застосунку>"],
-    "token": {
-      "jwks_public_endpoint": "<jwksUrl — вхід генератора>",
-      "audience": "centrifugo:<project.name>",
-      "issuer": "<origin host-а>"
-    },
-    "recovery_max_publication_limit": 300
-  },
-  "channel": {
-    "max_length": 255,
-    "without_namespace": {},
-    "namespaces": [
-      { "name": "simetra",        "history_size": 100, "history_ttl": "300s", "history_meta_ttl": "24h", "force_recovery": true },
-      { "name": "simetra-rights", "history_size": 20,  "history_ttl": "300s", "history_meta_ttl": "24h", "force_recovery": true },
-      { "name": "simetra-user",   "history_size": 20,  "history_ttl": "300s", "history_meta_ttl": "24h", "force_recovery": true }
-    ]
-  },
-  "consumers": [ { "enabled": true, "name": "simetra_outbox", "type": "postgresql", "postgresql": { "…": "§5.3" } } ],
-  "http_api": { "disabled": true },
-  "health": { "enabled": true },
-  "log": { "level": "info" }
-}
-```
-
-Правила:
-
-- `jwksUrl` — вхід генератора, не шаблон: шлях на host-і — константа
-  `SIGNALS_JWKS_PATH`, за якою host монтує маршрут. Окремого id застосунку
-  немає, тож `audience` будується з `project.name`.
-- Простір Centrifugo — частина топіка до першої `:`; топіки П4-B
-  (`simetra:…`, `simetra-rights:…`, `simetra-user:…`) лягають у три простори
-  без зміни формату.
-- Клієнт не публікує, не читає історії вручну, не бачить присутності й не
-  підписується без токена каналу: у просторах немає `allow_publish_for_*`,
-  `allow_history_for_*`, `allow_presence_for_*`, `allow_subscribe_for_*`.
-  Анонімного підключення немає.
-- Простір без імені не має жодного дозволу: канал поза трьома просторами
-  недосяжний.
-- Шаблон перевіряє unit-тест: немає `client.insecure`, `admin`,
-  анонімного підключення й жодного `allow_*_for_*`; `http_api.disabled` —
-  `true`; `audience` і `issuer` задано. Конфіг стендів (demo, e2e, доставка) будується
-  тим самим генератором, лише з адресами стенду; файлів конфігу Centrifugo в
-  стеках немає.
-- `client.presence_update_interval` — `5s`, `client.expired_sub_close_delay` —
-  `25s`, `client.expired_close_delay` — `25s`: вони задають межі відкликання
-  підписки й з'єднання (§6.2). Білий список приймає їх лише не більшими за ці
-  значення — більше значення відсунуло б межу за число спеки.
-- `channel.max_length` — `CENTRIFUGO_CHANNEL_MAX` (255), `health.enabled` —
-  `true` (від нього залежить перевірка готовності стенду), `log.level` — `"info"`;
-  білий список приймає лише ці значення.
-- `http_api` вимкнено: публікація йде лише з outbox. Оператор, якому
-  потрібен API, вмикає його лише у внутрішній мережі з ключем.
-- **Розмір історії.** `history_size` 100 на канал змін покриває типовий
-  сплеск команди в межах `history_ttl`; пропуск понад
-  `recovery_max_publication_limit` чи понад історію дає `recovered: false`
-  і перечитування — це коректно (звіт спайку realtime, вимога 4). Поріг
-  злиття обмежено зверху історією: типовий поріг + 1 (`invalidate`) ≤
-  `history_size` простору `simetra`; числа й бенчмарк — П4-B §8.2 «Сплеск».
-- Рушій — пам'ять (один інстанс). Рестарт — нова епоха, клієнти
-  перечитують. Redis-рушій для кількох інстансів — поза першим випуском.
+Стан механізму — [Реалтайм](../../architecture/realtime.md) «Простори Centrifugo».
 
 ### 6.2 Токени
 
-| Токен | Claims | TTL | Хто видає |
-| --- | --- | --- | --- |
-| з'єднання | `sub` = id користувача з `authorizeChannels` (`current_user_id()`), не сирий `claims.sub`; `aud`, `iss`, `exp` | 15 хв | endpoint host-а після `verifySession`; без сесії, для аноніма й коли `current_user_id()` = `NULL` (недійсний користувач) — 401 |
-| каналу | `sub`, `channel`, `aud`, `iss`, `exp` | 5 хв | endpoint host-а: `runtime.authorizeChannels` (П4-B) повертає дозволені канали, порт підписує токен на кожен |
-
-- Межа відкликання підписки — TTL токена каналу + `client.expired_sub_close_delay`
-  (25 с) + `client.presence_update_interval` (5 с) = 5 хв 30 с: Centrifugo
-  перевіряє строк підписки лише на такті присутності клієнта. Обидва ключі
-  генератор пише явно (§6.1), не покладаючись на типові значення образу.
-  З'єднання закривається власним таймером строку: TTL токена з'єднання +
-  `client.expired_close_delay` (25 с; ключ пишеться явно, §6.1).
-- Клієнт оновлює обидва токени колбеком `getToken` SDK до `exp`; відмова
-  авторизації каналу — `auth` порту каналу без автоповтору (П4-B).
-- Відкликане право перестає тримати підписку щонайпізніше через межу
-  відкликання (5 хв 30 с): на оновленні `signal_topic_allowed` поверне `false`. Сигнал прав
-  (П4-B) змушує чесного клієнта перепідписатись раніше. Через короткий TTL
-  обмеження Supabase «кеш авторизації на час з'єднання» тут не діє.
-- Анонім сигналів не отримує (як §8.6 П4-B).
-- Сигнал прав користувача змушує клієнт одразу оновити токени каналів, а
-  втрачене право закриває підписку на клієнті, не чекаючи TTL (П4-B).
-
-**Серверного примусового відписування немає.** Рішення: на відкликання
-права сервер не кличе `unsubscribe` чи `disconnect` Centrifugo. Причини:
-
-1. Клієнт, що не реагує на сигнал прав, тримає підписку щонайдовше до межі
-   відкликання (5 хв 30 с). За цей час він бачить лише id і версії рядків, без
-   даних; перечитування під RLS їх відсіює.
-2. Той самий клас залишку П4-B уже приймає назавжди для обсягів `own` і
-   вимірних прав (Р-4, §8.6 П4-B). Страховка закривала б 5 хвилин залишку,
-   який в інших випадках прийнято без строку.
-3. Відписування в момент відкликання потребувало б другого шляху з бази до
-   Centrifugo. База не відрізняє дешево втрату права від здобуття, тож
-   відписування на кожну зміну прав рвало б з'єднання й давало повне
-   перечитування без потреби.
-
-Якщо страховка знадобиться, шлях уже є: той самий outbox приймає метод
-`disconnect` сервера Centrifugo (`{ user }`, `user` = `sub` токена
-з'єднання = id користувача), і його пише та сама транзакція, що й сигнал
-прав користувача. Тоді `CHECK (method = 'publish')` розширюється рівно до
-`disconnect`. Це окреме рішення, не перший випуск.
+Стан механізму — [Реалтайм](../../architecture/realtime.md) «Токени».
 
 ### 6.3 Підпис і ротація
 
-- Алгоритм — EdDSA (Ed25519, `kty: OKP`); ключ — WebCrypto, без залежності.
-  Кожен токен має `kid`.
-- `aud` — `centrifugo:<project.name>` (окремого id застосунку немає), `iss` — origin host-а; Centrifugo
-  перевіряє обидва (`client.token.audience`, `client.token.issuer`), тож
-  токен іншого застосунку чи середовища не приймається.
-- Host публікує JWKS на шляху `SIGNALS_JWKS_PATH` (`/simetra/signals/jwks`); Centrifugo v6 кешує ключі
-  5 хв і на невідомому `kid` перечитує JWKS не частіше ніж раз на 5 с
-  (`internal/jwks/manager.go`, `_defaultTTL`, `_defaultRefetchInterval`); ключ,
-  прибраний з JWKS, перестає прийматися не пізніше ніж за 5 хв. Centrifugo бере JWKS лише за внутрішньою адресою host-а або через
-  TLS: підміна відповіді JWKS дала б токен на будь-який канал.
-- **Ротація:** (1) новий ключ додається в JWKS; (2) підпис новим ключем
-  починається не раніше ніж через 1 год 5 хв (свідомо консервативний запас над кешем JWKS у 5 хв, а не величина, виведена з кешу); (3) старий ключ лишається в
-  JWKS ще 20 хв після останнього підпису (найдовший TTL плюс запас), потім
-  зникає. Правило не залежить від того, чи перечитує Centrifugo JWKS на
-  невідомому `kid`. Підписує найновіший невідставлений ключ з `addedAt ≤ now
-  − 65 хв`; найстаріший невідставлений ключ підписує замість нього лише на
-  першому запуску (жоден ключ не має `retiredAt`), а після будь-якої
-  відставки без такого зрілого ключа підпис відмовляє з
-  `signals.no-mature-key`.
-- Компрометація ключа: ключ прибирають з JWKS одразу й перезапускають
-  Centrifugo (скидає кеш). Клієнти перепідключаються з новими токенами,
-  нова епоха дає перечитування.
-- Приватні ключі — секрет host-а (змінні середовища, формат JWK); JWKS
-  містить лише публічні. Dev- і e2e-ключ (`pnpm demo`, прогін e2e) генерується на кожен запуск з новим `kid`; закомічених приватних ключів немає.
+Стан механізму — [Реалтайм](../../architecture/realtime.md) «Токени».
 
 ## 7. Порт сервера сигналів
 
-```text
-SignalTokens = {
-  connectionToken(grant: ChannelGrant): Promise<{ token, expiresAt }>,
-  channelTokens(grant: ChannelGrant): Promise<{ channel, token, expiresAt }[]>,
-  jwks(): JsonWebKeySet
-}
-```
-
-- Порт і адаптер Centrifugo — у T3, підшлях `simetra/server/signals`:
-  WebCrypto, без драйвера й без SDK, тож шлях запиту лишається переносним
-  (ПП7). Адаптер будує claims за §6.2 і підписує ключами з опцій.
-- Endpoint-и токенів і JWKS — у шаблоні host-а (П4-D) над портом і
-  `runtime.authorizeChannels` (П4-B).
-- Публікації з сервера, присутності й примусового від'єднання порт не має.
-  Їх додасть окреме рішення разом зі споживачем, якому вони потрібні.
-- Клієнтську реалізацію порту каналу над SDK `centrifuge` задає П4-B; ця
-  спека вимагає лише, щоб вона була одна для обох профілів і брала токени
-  з endpoint-ів §6.2.
-
-**Тест:** unit — claims і `kid`, перевірка підпису публічним ключем з JWKS,
-`exp`; стенд — Centrifugo приймає токен з JWKS host-а, відхиляє чужий
-канал, прострочений токен і токен невідомого `kid`; ротація за правилом
-§6.3 без розриву підписок.
+Стан механізму — [Реалтайм](../../architecture/realtime.md) «Порт сервера сигналів».
 
 ## 8. Файли: Garage і порт сховища
 
@@ -1360,7 +1084,7 @@ FileStore = {
 
 ### 10.4 Стенд сигналів
 
-Тести транспорту (§5.3, §7) піднімають власний контейнер Centrifugo на
+Тести транспорту ([Реалтайм](../../architecture/realtime.md) «Outbox і споживач», «Порт сервера сигналів») піднімають власний контейнер Centrifugo на
 прогін: споживач дивиться на теговану базу тесту, а не на базу стека.
 Помічник стенду переноситься з гілки `spike/t4-realtime`
 (`packages/simetra/test/realtime/stand.ts` там) у тест-інфру з тегом
@@ -1503,7 +1227,7 @@ pnpm db:stop
 | **ПГ-1. Стек і тест-інфра** | `docker/` (образ, compose, конфіги, ініціалізація Garage); `pnpm db:pg:*`, `test:db:pg`; stack-guard за профілем (замок, адреси, знімок, контейнери й бакети); Vitest-раннер pgTAP; набір базового стану `postgres` (версія, доступні розширення, налаштування стека, відсутність схем Supabase; ролі й шаблон `simetra_template` — з ПГ-2); проєкт `db-supabase` і перенесення в нього тестів, прив'язаних до Supabase; CI: рядки `supabase-bound` у наявній матриці `db` і job `db-postgres` (§10.6); текст `AGENTS.md` на затвердження | обидва стеки стартують своїми командами; наявний `db` і `db-supabase` зелені на `supabase`; базовий стан `postgres` зелений через Vitest-раннер; прогін, перерваний SIGINT, не лишає ні баз, ні контейнерів, ні бакетів; CI зелений | — | М3. Перший екран |
 | **ПГ-2. Провайдер у схемному рушії** (два блоки: ПГ-2a — рушій, ролі, шаблон, тест-інфра; ПГ-2b — переведення наявних DB-тестів, CI, `AGENTS.md`; ролей `simetra_signals` і `simetra_signal_consumer` блок не створює, їх приносить ПГ-4) | `postgres` у `DATABASE_PROVIDERS` і мапах за таблицею §4.2; споживачі `PROVIDER_SCHEMAS.supabase` і `SUPABASE_*` — за `scope.provider`; `renderProviderSeed(provider)`; профіль pg-delta `simetra-postgres`; запис пресету §4.1 (тип `Record<DatabaseProvider, …>` його вимагає); ролі §3 з `LOGIN_ROLE_PARENTS` і власником бази; `plpgsql_check` у цілі й шаблон `simetra_template`; власна провізія тіні й копії з шаблону (§3.5); `service: null`; гейт `plan.owner-not-bypassrls`; таблиця ідентичності в тестах — справжня міграція Better Auth закріпленої версії; переведення проєкту `db` на стек `postgres` і тестів — на дані профілю; теговані бази, `SET ROLE` і claims у Vitest-раннері pgTAP (§10.5); CI-job `db` на стеку `postgres` і окремий job `db-supabase` (рядки `supabase-bound` з ПГ-1) | проєкт `db` зелений на `postgres` від ролі з атрибутами власника, `db-supabase` — на `supabase`; каталожний гейт бачить у чужих схемах лише розширення й тригери провізії; тест ролей §3.1 зелений | ПГ-1 | М3. Перший екран |
 | **ПГ-3. Ідентичність** | адресні гранти `better_auth` у `roles` (§4.2), зокрема перенесення тимчасових грантів `USAGE`/`TRIGGER` з `pnpm db:pg:start` у `roles` з тестом на тегованому кластері; `pnpm db:roles`; `plan.identity-table-missing`, `plan.identity-trigger-locked`; `command.privileged-login` замість `runtime.privileged-login`; вибір ролі читання за `anonymousClaim`; адаптер `verifySession` — у шаблоні host-а (П4-D) | DB-тести §4.4 на таблиці справжньої міграції зелені (міграція через `search_path = better_auth`, без `schemaName`, створює таблиці саме там); план від `simetra_owner` ставить тригери провізії на `better_auth."user"`, а крок зняття тригера відмовляє `plan.identity-trigger-locked`; анонімна сесія читає лише `publicRead: anon`; `runCommand` і читання з claims Better Auth дають той самий `current_user_id()`, що й на `supabase` | ПГ-2 | М3. Перший екран |
-| **ПГ-4. Outbox, споживач, токени** | ролі `simetra_signals` і `simetra_signal_consumer` в обох профілях (дані T0, `LOGIN_ROLE_PARENTS.signals`, `roles`); таблиця, гранти, політики споживача, `NOTIFY`, `prune`; конфіг Centrifugo з designer; `simetra/server/signals` (порт, EdDSA, JWKS); стенд сигналів у тест-інфрі; разом із B2 П4-B — тіла `signal` і `signal_invalidate`, `signal_topic_allowed`, `signal_payload_allowed` і `authorizeChannels` | `supabase/roles.sql` і `supabase/tests/provider-base-state.test.sql` знають `simetra_signal_consumer` і `simetra_signals`; тести §5.3 і §7 зелені в обох профілях; на стенді доведено фактом: `simetra.signal_outbox` зі схемою в `outbox_table_name`, `partition_notification_dsn`, `use_try_lock`, вхід `simetra_signals` з налаштуванням ролі; сигнал команди доходить, чужий канал, прострочений токен і токен з чужим `aud` відхилено; JWKS з ключем Ed25519 (`OKP`) приймається; ротація без розриву; `realtime` у стеку `supabase` вимкнено | ПГ-3, B1e, B3-4 П4-B (у `main`); частина B — ще #173. Сигнали прав і канали прав у підписці — B6 | М4. Realtime і права на клієнті |
+| **ПГ-4. Outbox, споживач, токени** | ролі `simetra_signals` і `simetra_signal_consumer` в обох профілях (дані T0, `LOGIN_ROLE_PARENTS.signals`, `roles`); таблиця, гранти, політики споживача, `NOTIFY`, `prune`; конфіг Centrifugo з designer; `simetra/server/signals` (порт, EdDSA, JWKS); стенд сигналів у тест-інфрі; разом із B2 П4-B — тіла `signal` і `signal_invalidate`, `signal_topic_allowed`, `signal_payload_allowed` і `authorizeChannels` | `supabase/roles.sql` і `supabase/tests/provider-base-state.test.sql` знають `simetra_signal_consumer` і `simetra_signals`; тести [Реалтайм](../../architecture/realtime.md) «Outbox і споживач» і «Порт сервера сигналів» зелені в обох профілях; на стенді доведено фактом: `simetra.signal_outbox` зі схемою в `outbox_table_name`, `partition_notification_dsn`, `use_try_lock`, вхід `simetra_signals` з налаштуванням ролі; сигнал команди доходить, чужий канал, прострочений токен і токен з чужим `aud` відхилено; JWKS з ключем Ed25519 (`OKP`) приймається; ротація без розриву; `realtime` у стеку `supabase` вимкнено | ПГ-3, B1e, B3-4 П4-B (у `main`); частина B — ще #173. Сигнали прав і канали прав у підписці — B6 | М4. Realtime і права на клієнті |
 | **ПГ-5. Сховище файлів** | властивість `storage` у T0 з мапінгом; стандартні реквізити виду; облік і межа обсягу; `FileStore`, `fromS3Client`; endpoint-и й звірка в шаблоні host-а; видалення порожнього бакета тегу в прибиральнику stack-guard (§10.3), прибирання своїх об'єктів тестами | тести §8 зелені на стеку `postgres` з Garage | ПГ-3 (ідентичність у тестах), П4-D (host) | М5. Повні екрани довідника |
 
 ПГ-5 не залежить від ПГ-4 і може йти паралельно з ним після ПГ-3.
@@ -1535,6 +1259,6 @@ pnpm db:stop
 | Окремий сервер тіней (`shadowBase`) у профілі `postgres` | у блоці ПГ-2a не підтримано: `roles`, план і застосування відмовляють `plan.shadow-base-unsupported`; підтримка — окреме рішення після першої міграції споживача |
 | Керовані Postgres (RDS, Neon, Azure) не завжди дають створити роль з `BYPASSRLS` | перша ціль `postgres` — власний сервер; для керованого провайдера — окремий пресет після перевірки його атрибутів ролей |
 | Кілька інстансів Centrifugo з рушієм Redis | після першого випуску, коли знадобиться доступність; токени не змінюються, а споживач outbox працює на одному інстансі під advisory lock, публікуючи в спільний рушій |
-| Примусове від'єднання при недійсності користувача | TTL токенів (§6.2) вважаємо достатнім; HTTP API `disconnect` — з першою вимогою |
-| Числа історії (`history_size`, `history_ttl`) | **Закрито:** `history_size` 100; поріг злиття 90 (П4-B §8.2) |
+| Примусове від'єднання при недійсності користувача | TTL токенів ([Реалтайм](../../architecture/realtime.md) «Токени») вважаємо достатнім; HTTP API `disconnect` — з першою вимогою |
+| Числа історії (`history_size`, `history_ttl`) | **Закрито:** `history_size` 100; поріг злиття 90 (`SIGNAL_MERGE_THRESHOLD`, `packages/simetra/src/model/runtime/signal.ts`) |
 | Двері PostgREST у `supabase` ставлять анонімній сесії роль `authenticated` за claim `role` провайдера, а Server Function — роль гостя (§4.4) | **Закрито** (рішення архітекторки 2026-11-08): анонімна сесія — гість в обох дверях. У `supabase` функції прав трактують claim `is_anonymous` як гостя й тоді, коли роль запиту — `authenticated`. Реалізація — блок B4 П4-B (адаптер PostgREST); до B4 дверей PostgREST для аноніма немає |
