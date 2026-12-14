@@ -4,6 +4,7 @@ import {
   USER_KINDS,
   quoteIdent,
   type PhysicalSnapshot,
+  type ServiceUserKind,
 } from "simetra/model"
 import { qualified, type QualifiedName, type UsersContract } from "../contracts"
 import { sqlLiteral } from "../stages/model"
@@ -70,12 +71,39 @@ export function isServiceUserSql(
   user: string,
   kinds?: string
 ): string {
-  const key = `su.${quoteIdent(users.keyColumn)}`
   const kind = `su.${quoteIdent(users.kindColumn)}`
-  const match =
+  return userOfKindSql(
+    users,
+    user,
     kinds === undefined
       ? `${kind} IN (${serviceKindsSql()})`
       : `${kind} = ANY (${kinds})`
+  )
+}
+
+/**
+ * Whether `user` (an SQL expression) is a machine principal of the Users
+ * catalog — the predicate of the holder policy `keyIssuer` (rights spec §7,
+ * principal keys spec §5.3).
+ */
+export function isMachineUserSql(
+  users: Pick<UsersContract, "table" | "keyColumn" | "kindColumn">,
+  user: string
+): string {
+  const machine: ServiceUserKind = "machine"
+  return userOfKindSql(
+    users,
+    user,
+    `su.${quoteIdent(users.kindColumn)} = ${sqlLiteral(machine)}`
+  )
+}
+
+function userOfKindSql(
+  users: Pick<UsersContract, "table" | "keyColumn" | "kindColumn">,
+  user: string,
+  match: string
+): string {
+  const key = `su.${quoteIdent(users.keyColumn)}`
   return `EXISTS (SELECT 1 FROM ${qualified(users.table)} su WHERE ${key} = ${user} AND ${match})`
 }
 
