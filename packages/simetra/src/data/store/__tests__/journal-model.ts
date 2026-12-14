@@ -177,6 +177,8 @@ export interface WriteCall {
    * started, like the cells; `undefined` version — the caller's.
    */
   inherited?: { readonly version: number | undefined; readonly base?: number }
+  /** (г) is counted once per call, not per `run` of it. */
+  rebasedCounted?: boolean
 }
 
 /** The write methods of the write profile. */
@@ -1194,7 +1196,14 @@ export function createWriteModel(deps: WriteModelDeps) {
       version === made.expectedVersion
     ) {
       const prev = nearestOf(made)
-      if (prev !== undefined && rebasedLink(prev)) writeCounters.rebasedLinks++
+      if (
+        prev !== undefined &&
+        made.rebasedCounted !== true &&
+        rebasedLink(prev)
+      ) {
+        made.rebasedCounted = true
+        writeCounters.rebasedLinks++
+      }
     }
     if (op.action === "markDeletion") {
       // Позначка — за id і версією, без клітинок (§7.1): версія викликача чи
