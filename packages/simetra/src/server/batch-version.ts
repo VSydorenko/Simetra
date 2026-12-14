@@ -1,14 +1,12 @@
-import type { ObjectOperation, Operation } from "simetra/model"
+import type { ObjectOperation, Operation, Reconciliation } from "simetra/model"
 
 /*
- * Версія в пакеті (спека документа §5.3, ADR-0157): один носій на `run` і
- * одна чиста згортка, яку читають і `prepareInput` (рання відмова), і фази
- * (відмова-страховка). Лише тут читається власний `expectedVersion`
- * операції; фази беруть версію через `OpVersion`.
+ * Версія в пакеті (`docs/architecture/posting.md` «Операції й пакет»,
+ * ADR-0157): один носій на `run` і одна чиста згортка, яку читають і
+ * `prepareInput` (рання відмова), і фази (відмова-страховка). Лише тут
+ * читається власний `expectedVersion` операції; фази беруть версію через
+ * `OpVersion`.
  */
-
-/** Вид звірки операції: `fields` — CAS за значеннями, версії ядро не звіряє. */
-export type Reconciliation = "fields" | "version"
 
 /** Опис операції для згортки; власну дію (К7) додає лише новий опис. */
 export interface OperationFacts {

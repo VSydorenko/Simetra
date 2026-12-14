@@ -134,7 +134,8 @@ describe("platform layer", () => {
     })
     // Таблиці схеми платформи без «Користувачів» — outbox сигналів
     // (`docs/architecture/realtime.md` «Outbox і споживач») і службові таблиці
-    // нумерації (нумерація §5.2), що є в кожному проєкті.
+    // нумерації (`docs/architecture/numbering.md` «Лічильник і реєстр
+    // номерів»), що є в кожному проєкті.
     expect(
       model.physical.tables
         .filter((t) => t.schema === PLATFORM_SCHEMA)

@@ -4,6 +4,7 @@ Status: accepted 2026-12-05
 Decided by: architect (власник доручив рішення архітекторці 2026-12-05 після дослідження)
 Supersedes in part: [ADR-0017](0017-posting-shell-numbering-first-save-and-post.md) (команда `saveAndPost`, контракт оболонки `unpost` → `save` → `post` і тригер незмінності з транзакційним прапорцем оболонки)
 Spec: [частина «Документ і проведення»](../superpowers/specs/2026-12-05-p4-c-document-design.md) §5.3, §5.5, §5.7
+Doc: [Документ і проведення](../architecture/posting.md)
 
 ## Context
 

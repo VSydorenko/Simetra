@@ -228,7 +228,8 @@ describe("the rights deadline of the snapshot", () => {
   })
 })
 
-// Спека ядра §5.8, П4-B §9.2: утримувач `can` — інтерес службової цілі.
+// Спека ядра §5.8, `docs/architecture/client-data.md` «Кеш прав клієнта»
+// «Свіжість»: утримувач `can` — інтерес службової цілі.
 describe("the interest of a can holder", () => {
   it("an empty store with a holder keeps the interval; without it, none", async () => {
     const h = build()
@@ -456,7 +457,7 @@ describe("the service parts of endHydration", () => {
   })
 })
 
-describe("the rights requirement after a root create settles (§9.3)", () => {
+describe("the rights requirement after a root create settles (client-data «Кеш прав клієнта» «Свіжість»)", () => {
   const orgRoot: CatalogEntry = {
     ...org,
     rootCreate: true,

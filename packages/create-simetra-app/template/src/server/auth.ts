@@ -131,8 +131,9 @@ function closedAuthPaths(options: BetterAuthOptions): string[] {
 }
 
 /**
- * Конфіг Better Auth шаблону (спека П4-D §4.3, Р-D5-3). Окрема функція від
- * пула, походження, налаштувань входу й транспорту — щоб тест читав таблицю
+ * Конфіг Better Auth шаблону (`docs/architecture/host-template.md`
+ * «Сесія й claims», Р-D5-3). Окрема функція від пула, походження,
+ * налаштувань входу й транспорту — щоб тест читав таблицю
  * опцій рядок за рядком без бази. `session.cookieCache` свідомо відсутній: кеш
  * cookie тримав би відкликану сесію до закінчення кешу. `account.accountLinking`
  * не задається: неявне зв'язування OAuth вимагає перевіреної адреси запису
@@ -233,7 +234,10 @@ type GetSession = (args: { headers: Headers }) => Promise<{
 /** Claims сесії застосунку; `sub` — UUID користувача нижнім регістром. */
 export type AppClaims = { sub: string; is_anonymous: boolean }
 
-/** Адаптер сесії → claims (спека профілю §4.4); `sub` — нижнім регістром. */
+/**
+ * Адаптер сесії → claims (шаблон host-а «Сесія й claims»); `sub` — нижнім
+ * регістром.
+ */
 export function createVerifySession(getSession: GetSession) {
   return async (headers: Headers): Promise<AppClaims | null> => {
     const session = await getSession({ headers })

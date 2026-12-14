@@ -2,7 +2,7 @@
 
 Status: accepted 2026-10-23
 Decided by: owner
-Spec: [спека профілів провайдера](../superpowers/specs/2026-10-23-provider-profiles-design.md) §2 (ПП7); [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р33); [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт17); [звіт спайку П0 (а)](../superpowers/specs/2026-11-04-p0-a-host-report.md)
+Spec: [спека профілів провайдера](../superpowers/specs/2026-10-23-provider-profiles-design.md) §2 (ПП7); [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р33); [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт17); [звіт спайку П0 (а)](../research/runtime/p0-a-host-spike-2026-11.md)
 
 ## Context
 

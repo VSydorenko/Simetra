@@ -157,9 +157,10 @@ describe("carrier copy locks", () => {
     }
   })
 
-  // Спека документа §5.7: правило стану проведеного читає шапку з `FOR KEY
-  // SHARE`, тож зміна ключової колонки `posted` (`FOR UPDATE`, паралельний
-  // `post`) змушує запис ТЧ чекати. Це друга половина попереднього кейсу.
+  // `docs/architecture/posting.md` «Незмінність проведеного»: правило стану
+  // проведеного читає шапку з `FOR KEY SHARE`, тож зміна ключової колонки
+  // `posted` (`FOR UPDATE`, паралельний `post`) змушує запис ТЧ чекати. Це
+  // друга половина попереднього кейсу.
   it("writing a tabular row waits for a parallel post of the owner (FOR UPDATE)", async () => {
     const first = await session(url)
     const second = await session(url)
@@ -196,9 +197,10 @@ describe("carrier copy locks", () => {
       )
       const secondPid = rows[0]!.pid
       await second.query("BEGIN")
-      // `FOR NO KEY UPDATE` — те, що бере збереження шапки (спека документа
-      // §5.7): `FOR UPDATE` бере лише зміна ключової колонки `posted`, і тоді
-      // запис ТЧ чекає за `FOR KEY SHARE` правила стану проведеного.
+      // `FOR NO KEY UPDATE` — те, що бере збереження шапки (проведення
+      // «Незмінність проведеного»): `FOR UPDATE` бере лише зміна ключової
+      // колонки `posted`, і тоді запис ТЧ чекає за `FOR KEY SHARE` правила
+      // стану проведеного.
       await second.query(
         "SELECT id FROM public.task WHERE id = $1 FOR NO KEY UPDATE",
         [ids.task]

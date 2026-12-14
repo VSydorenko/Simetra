@@ -2,8 +2,9 @@ import { z } from "zod"
 import { versionEpochSchema } from "./read"
 
 /**
- * Рядок `rights_mine()` у camelCase (P4-B spec §9.1). `level` і `extent` —
- * рядки без переліку: новий рівень чи обсяг не валить схему на клієнті.
+ * Рядок `rights_mine()` у camelCase (`docs/architecture/client-data.md` «Кеш
+ * прав клієнта» «Знімок»). `level` і `extent` — рядки без переліку: новий
+ * рівень чи обсяг не валить схему на клієнті.
  */
 export const rightsRowSchema = z.strictObject({
   level: z.string(),
@@ -19,9 +20,9 @@ export const rightsRowSchema = z.strictObject({
 export type RightsRow = z.infer<typeof rightsRowSchema>
 
 /**
- * Скільки значень одного виміру несе знімок (P4-B spec §9.1). Знімок
- * повертається цілим на кожну зміну моїх фактів, тож його розмір має межу;
- * понад неї — перші за порядком, `truncated` і `digest`.
+ * Скільки значень одного виміру несе знімок (ядро даних «Кеш прав клієнта»
+ * «Знімок»). Знімок повертається цілим на кожну зміну моїх фактів, тож його
+ * розмір має межу; понад неї — перші за порядком, `truncated` і `digest`.
  */
 export const RIGHTS_DIMENSION_VALUES_MAX = 1000
 
@@ -70,8 +71,9 @@ export const rightsHeldContainerSchema = z.strictObject({
 export type RightsHeldContainer = z.infer<typeof rightsHeldContainerSchema>
 
 /**
- * Знімок прав поточного користувача (P4-B spec §9.1): лише його факти.
- * Анонім і недійсний користувач — усі масиви порожні, `userId: null`.
+ * Знімок прав поточного користувача (ядро даних «Кеш прав клієнта» «Знімок»):
+ * лише його факти. Анонім і недійсний користувач — усі масиви порожні, `userId:
+ * null`.
  */
 export const rightsSnapshotSchema = z.strictObject({
   userId: z.guid().nullable(),
@@ -98,8 +100,8 @@ export const rightsValueSchema = z.strictObject({
 export type RightsValue = z.infer<typeof rightsValueSchema>
 
 /**
- * Ім'я функції знімка в схемі `simetra` (P4-B spec §9.1): T1 її генерує, T3
- * кличе, а імпортує лише `simetra/model`.
+ * Ім'я функції знімка в схемі `simetra` (ядро даних «Кеш прав клієнта»
+ * «Знімок»): T1 її генерує, T3 кличе, а імпортує лише `simetra/model`.
  */
 export const RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME = "rights_client_snapshot"
 

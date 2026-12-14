@@ -3,6 +3,7 @@
 Status: accepted 2026-12-05
 Decided by: owner
 Spec: [частина «Документ і проведення»](../superpowers/specs/2026-12-05-p4-c-document-design.md) §5.4, §6; [спека прав](../superpowers/specs/2026-10-17-rights-design.md) §5.3
+Doc: [Документ і проведення](../architecture/posting.md)
 
 ## Context
 

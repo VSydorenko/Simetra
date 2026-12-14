@@ -42,10 +42,11 @@ import {
  * Відмови нумерації крізь справжній рантайм команд: унікальність
  * номера тримає лише реєстр, а `UNIQUE` шапки знято, тож `command.constraint`
  * `kind: "unique"` з реквізитом номера дає синтетичний запис каталогу
- * (спека «Нумерація» §5.3), а `command.invalid` `number-overflow` — тригер призначення.
- * DB-рівень, бо `errcode`, `CONSTRAINT`, `TABLE` і `COLUMN` помилки тригера й
- * їхній шлях крізь `mapDatabaseError` вирішує сервер. Два довідники ділять
- * нумератор: відмову дубля дає реєстр, а не таблиця одного довідника.
+ * (`docs/architecture/numbering.md` «Тригери нумерації»), а `command.invalid`
+ * `number-overflow` — тригер призначення. DB-рівень, бо `errcode`,
+ * `CONSTRAINT`, `TABLE` і `COLUMN` помилки тригера й їхній шлях крізь
+ * `mapDatabaseError` вирішує сервер. Два довідники ділять нумератор: відмову
+ * дубля дає реєстр, а не таблиця одного довідника.
  */
 
 const ALPHA: MetadataRef = { kind: "Catalog", name: "Alpha" }

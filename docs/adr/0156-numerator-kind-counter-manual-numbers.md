@@ -4,6 +4,7 @@ Status: accepted 2026-12-05
 Decided by: owner
 Supersedes in part: [ADR-0017](0017-posting-shell-numbering-first-save-and-post.md) (період номера як генерована колонка; ключ лічильника)
 Spec: [частина «Нумерація»](../superpowers/specs/2026-12-05-p4-c-numbering-design.md) §5
+Doc: [Нумерація](../architecture/numbering.md)
 
 ## Context
 

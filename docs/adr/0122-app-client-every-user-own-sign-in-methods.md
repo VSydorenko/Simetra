@@ -4,6 +4,7 @@ Status: accepted 2026-11-25
 Decided by: owner
 Amended 2026-11-26: keyed hash (HMAC-SHA-256 on the auth secret) instead of plain SHA-256 — reason: `"hashed"` is an unsalted SHA-256, so a leaked verification table would let the 10^6 codes be brute-forced offline
 Spec: [публічна частина застосунку](../superpowers/specs/2026-11-25-public-app-part-design.md) §5.5
+Doc: [Шаблон host-а](../architecture/host-template.md)
 
 ## Context
 

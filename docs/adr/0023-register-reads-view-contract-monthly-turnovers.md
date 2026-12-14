@@ -3,6 +3,7 @@
 Status: accepted 2026-09-30
 Decided by: owner
 Spec: [платформна спека](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р20, Р26), §4; [спека П2](../superpowers/specs/2026-09-28-p2-metamodel-compiler-design.md) §2 (М20), §7; [спека «Платформа в Postgres»](../superpowers/specs/2026-10-01-platform-in-postgres-design.md) §6
+Doc: [Регістри накопичення](../architecture/registers.md)
 
 ## Context
 

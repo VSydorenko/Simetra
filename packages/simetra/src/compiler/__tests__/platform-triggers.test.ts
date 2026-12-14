@@ -84,7 +84,8 @@ beforeAll(async () => {
     expectClean(result)
     models.push(result.model!)
   }
-  // Тригери підсумків регістрів накопичення (спека «Регістри» §5.1)
+  // Тригери підсумків регістрів накопичення (`docs/architecture/registers.md`
+  // «Тригер підсумків»)
   const registers = await compile(registersK4())
   expectClean(registers, { allow: ["rights.scope-kind-unread"] })
   models.push(registers.model!)

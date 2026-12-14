@@ -967,6 +967,7 @@ describe("createDataHandler: steps 4–6", () => {
         }),
       ],
       epoch: HARNESS_EPOCH,
+      reconciliation: [null],
     })
     expect(calls.run).toBe(1)
   })
@@ -1123,7 +1124,12 @@ describe("createDataHandler: steps 4–6", () => {
       "run rows do not match the operations",
       {
         run: () =>
-          Promise.resolve({ rows: [], changes: [], epoch: HARNESS_EPOCH }),
+          Promise.resolve({
+            rows: [],
+            changes: [],
+            epoch: HARNESS_EPOCH,
+            reconciliation: [],
+          }),
       },
       runOf(createClient),
     ],
@@ -1187,7 +1193,12 @@ describe("createDataHandler: steps 4–6", () => {
       {
         ...runtime,
         run: () =>
-          Promise.resolve({ rows: [row], changes: [], epoch: RUN_EPOCH }),
+          Promise.resolve({
+            rows: [row],
+            changes: [],
+            epoch: RUN_EPOCH,
+            reconciliation: [null],
+          }),
       },
       { log }
     )
@@ -1202,6 +1213,7 @@ describe("createDataHandler: steps 4–6", () => {
       rows: [{ id: ID, version: "1", code_col: "A" }],
       changes: [],
       epoch: RUN_EPOCH,
+      reconciliation: [null],
     })
     expect(log).not.toHaveBeenCalled()
   })
@@ -1516,7 +1528,7 @@ describe("expectedValues in wire form", () => {
   })
 })
 
-describe("createDataHandler: a register read (Регістри §5.3)", () => {
+describe("createDataHandler: a register read (регістри «Серверне читання»)", () => {
   const registerHarness = async (override?: Override) => {
     const { db, runtime } = await setup(override, { catalog: registerCatalog })
     const log = vi.fn()

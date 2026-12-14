@@ -10,10 +10,10 @@ import type { ResolvedReference } from "./stages/identity"
 export type EffectiveNumberings = ReadonlyMap<string, EffectiveNumbering>
 
 /**
- * Ефективний нумератор одного об'єкта (нумерація §5.1): власний — налаштування
- * самого об'єкта (ключ — його id), спільний — переданий `Numerator`.
- * `undefined` — нумерації немає, чи спільний нумератор не розв'язано (причину
- * вже назвала стадія 2 чи 4).
+ * Ефективний нумератор одного об'єкта (`docs/architecture/numbering.md`
+ * «Нумератор і призначення»): власний — налаштування самого об'єкта (ключ —
+ * його id), спільний — переданий `Numerator`. `undefined` — нумерації немає, чи
+ * спільний нумератор не розв'язано (причину вже назвала стадія 2 чи 4).
  */
 export function resolveNumbering(
   kind: MetadataKind,

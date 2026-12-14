@@ -134,7 +134,7 @@ describe("KIND_REGISTRY", () => {
     ).toBeDefined()
   })
 
-  it("conditionalPublicRead is true only for Catalog (Документ §5.1)", () => {
+  it("conditionalPublicRead is true only for Catalog (проведення «Ядро документа»)", () => {
     expect(
       Object.fromEntries(
         METADATA_KINDS.map((k) => [k, KIND_REGISTRY[k].conditionalPublicRead])
@@ -998,7 +998,8 @@ describe("numbering assignment and standard columns", () => {
   })
 
   // Ні колонки періоду, ні індексу за номером у стандартних колонках
-  // документа: період рахує реєстр номерів (спека «Нумерація» §5.4)
+  // документа: період рахує реєстр номерів (`docs/architecture/numbering.md`
+  // «Лічильник і реєстр номерів»)
   it("the effective numerator sets the type; the standard columns carry no period column", () => {
     const own = KIND_REGISTRY.Document.standardColumns(doc(), undefined)
     expect(column(own, "number")?.type).toEqual({ type: "String", length: 11 })
@@ -1024,7 +1025,7 @@ describe("numbering assignment and standard columns", () => {
     ["Number", 10, { type: "BigInt" }],
     ["Number", 18, { type: "BigInt" }],
   ])(
-    "a %s numerator of %i is the %o column (спека «Нумерація» §5.1)",
+    "a %s numerator of %i is the %o column (нумерація «Нумератор і призначення»)",
     (type, length, expected) => {
       const columns = KIND_REGISTRY.Catalog.standardColumns(
         catalogSchema.parse({

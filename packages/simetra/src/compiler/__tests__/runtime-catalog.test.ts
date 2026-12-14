@@ -210,7 +210,8 @@ describe("CompiledModel.catalogCommands", () => {
 })
 
 describe("buildRuntimeCatalog", () => {
-  // Спека «Нумерація» §5.3: поле виводить компілятор з контракту нумерації, руками його не задають
+  // `docs/architecture/numbering.md` «Тригери нумерації»: поле виводить
+  // компілятор з контракту нумерації, руками його не задають
   it("names the number attribute of every object with numbering, and no other object", () => {
     const numbered = model.contracts.numbering.map((c) => c.objectId)
     expect(numbered.length).toBeGreaterThan(0)

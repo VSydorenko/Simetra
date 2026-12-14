@@ -1,15 +1,12 @@
 import { describe, expect, it } from "vitest"
-import {
-  chainStep,
-  type OperationFacts,
-  type Reconciliation,
-} from "../batch-version"
+import type { Reconciliation } from "simetra/model"
+import { chainStep, type OperationFacts } from "../batch-version"
 
 /**
- * Перебір згортки версій (спека «Документ» §5.3): усі пакети до трьох
- * операцій над одним ключем. Оракул — окрема модель рядка з версіями, а не
- * сама згортка: жодна операція, що пише, не виконується на версії, не
- * звіреній у цьому ланцюгу.
+ * Перебір згортки версій (`docs/architecture/posting.md` «Операції й пакет»):
+ * усі пакети до трьох операцій над одним ключем. Оракул — окрема модель рядка з
+ * версіями, а не сама згортка: жодна операція, що пише, не виконується на
+ * версії, не звіреній у цьому ланцюгу.
  */
 
 const CLIENT_VERSION = 10

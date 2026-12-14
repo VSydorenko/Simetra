@@ -315,17 +315,18 @@ export interface CoreSession {
    */
   close(reason: CloseReason): void
   /**
-   * Asks the server for the catalog version (P4-B spec §10) and re-marks the
-   * stale objects by the answer. Single-flight with one tail: calls before the
-   * request goes out (one microtask) make one request, calls while it flies
-   * make exactly one more after it.
+   * Asks the server for the catalog version (`docs/architecture/client-data.md`
+   * «Звірка сумісності й контракт сесії») and re-marks the stale objects by the
+   * answer. Single-flight with one tail: calls before the request goes out (one
+   * microtask) make one request, calls while it flies make exactly one more
+   * after it.
    */
   requestVersion(): void
   /**
-   * Asks the server for the rights snapshot (P4-B spec §9.3) with the
-   * `rightsVersion` the core holds. Single-flight with one tail, as
-   * {@link CoreSession.requestVersion}. Does nothing when the client catalog
-   * has no `rightsSnapshot`.
+   * Asks the server for the rights snapshot (`docs/architecture/client-data.md`
+   * «Кеш прав клієнта» «Свіжість») with the `rightsVersion` the core holds.
+   * Single-flight with one tail, as {@link CoreSession.requestVersion}. Does
+   * nothing when the client catalog has no `rightsSnapshot`.
    */
   requestRights(): void
   /**
@@ -334,11 +335,12 @@ export interface CoreSession {
    */
   rights(): RightsState | undefined
   /**
-   * The coarse rights answer for `action` on `object` (P4-B spec §9.2) from
-   * the held snapshot: `unknown` without one and for a scope whose root
-   * create is still waiting for its snapshot. A closed core is judged by the
-   * runtime, which answers `unknown`. Throws `TypeError` on an object outside
-   * the catalog.
+   * The coarse rights answer for `action` on `object`
+   * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Обчислювач») from
+   * the held snapshot: `unknown` without one and for a scope whose root create
+   * is still waiting for its snapshot. A closed core is judged by the runtime,
+   * which answers `unknown`. Throws `TypeError` on an object outside the
+   * catalog.
    */
   can(action: string, object: ObjectName, options?: CanOptions): CanAnswer
   /**
@@ -375,11 +377,12 @@ export interface CoreSession {
   ): void
   /**
    * Internal, for the runtime and the write journal: the one entry of the
-   * sticky `stale-client` mark (P4-B spec §10), whatever the cause of the
-   * refusal. On the transition only: hides every row of the object and of its
-   * owners' sections (`Writer.hide`), makes its views `isStale`, stops its
-   * reads, calls `onStaleClient(object)` once and asks for the version. A
-   * mark already set, or a closed core, does nothing.
+   * sticky `stale-client` mark (`docs/architecture/client-data.md` «Звірка
+   * сумісності й контракт сесії»), whatever the cause of the refusal. On the
+   * transition only: hides every row of the object and of its owners' sections
+   * (`Writer.hide`), makes its views `isStale`, stops its reads, calls
+   * `onStaleClient(object)` once and asks for the version. A mark already set,
+   * or a closed core, does nothing.
    */
   staleClient(object: ObjectName): void
   /**
@@ -427,10 +430,10 @@ export interface CoreSession {
 export type { DefectFlag } from "./defects"
 
 /*
- * Проєкція стану свіжості `main` для діагностики (спека ядра синхронізації
- * §5.13 «`sync()`»). Поле, якого `main` не має, відсутнє в типі, а не
- * вигадане: зокрема причину польоту проєкція показує лише для завантаження
- * вигляду (`SyncFlight.cause`).
+ * Проєкція стану свіжості `main` для діагностики (ядро даних «Діагностика й
+ * оракули»). Поле, якого `main` не має,
+ * відсутнє в типі, а не вигадане: зокрема причину польоту проєкція показує лише
+ * для завантаження вигляду (`SyncFlight.cause`).
  */
 
 /** A target `main` keeps freshness state for. */
@@ -460,7 +463,9 @@ export interface SyncRequirement {
   readonly attempt?: number
 }
 
-/** The kind of a read (spec §5.5): load, page, system re-read, keys, service. */
+/**
+ * The kind of a read (`docs/architecture/client-data.md` «Осідання»): load,
+ * page, system re-read, keys, service. */
 export type SyncFlightKind = "load" | "page" | "reread" | "keys" | "service"
 
 /** A read of the target in flight. */
@@ -595,9 +600,9 @@ export interface CoreInspection {
   watchReads(listener: (event: ReadEvent) => void): () => void
   /**
    * Subscribes to the attempts to read a view: "started" (with the origin) and
-   * "settled" with one outcome of the closed list of spec §5.5, both with the
-   * opaque target id of `sync()`. Any number of listeners; the result
-   * unsubscribes.
+   * "settled" with one outcome of the closed list of
+   * `docs/architecture/client-data.md` «Осідання», both with the opaque target
+   * id of `sync()`. Any number of listeners; the result unsubscribes.
    */
   watchAttempts(listener: (event: AttemptEvent) => void): () => void
   /**
@@ -822,22 +827,23 @@ export function createCore(options: {
     overlay.mutationOf(object, key, e)
   )
   const dirtySections = new Map<ObjectName, Set<Key>>()
-  // Липка позначка «застарілий» об'єкта (§10): її ставить кожна відмова
-  // `stale-client` і відповідь `version`, знімає лише перезавантаження;
-  // `dirtyObjects` — об'єкти, чия позначка змінилась у цьому commit.
+  // Липка позначка «застарілий» об'єкта (ядро даних «Звірка сумісності й
+  // контракт сесії»): її ставить кожна відмова `stale-client` і відповідь
+  // `version`, знімає лише перезавантаження; `dirtyObjects` — об'єкти, чия
+  // позначка змінилась у цьому commit.
   const staleObjects = new Set<ObjectName>()
   const dirtyObjects = new Set<ObjectName>()
-  // Читання несумісного об'єкта (§10) ядро не шле й не приймає: клієнт не
-  // може перевірити його права, тож і відповідь, що вже летить, нічого не
-  // пише. Відмова — той самий `stale-client`, що дав би сервер.
-  // Збирач (§6.7) стоїть під цим фільтром: через нього йдуть усі читання, а
-  // значення `version` відповіді застосовується до видачі її частин даних.
-  // Умову `closed` шлюз судить за токеном сесії: він недійсний уже
-  // з `closing`, а `closedSnapshot` — лише публічний знімок. `stale-object` —
-  // липка позначка `staleObjects`: той самий предикат судить `admit`
-  // і пізню відмову `dispatch`, збирача й джерела. `discard-bound` — межа
-  // відкинутих сесії; позначка вигляду `EPOCH_UNAVAILABLE` — стан
-  // відмови цілі, не умова.
+  // Читання несумісного об'єкта (ядро даних «Звірка сумісності й контракт
+  // сесії») ядро не шле й не приймає: клієнт не може перевірити його права, тож
+  // і відповідь, що вже летить, нічого не пише. Відмова — той самий
+  // `stale-client`, що дав би сервер. Збирач (§6.7) стоїть під цим фільтром:
+  // через нього йдуть усі читання, а значення `version` відповіді
+  // застосовується до видачі її частин даних. Умову `closed` шлюз судить за
+  // токеном сесії: він недійсний уже з `closing`, а `closedSnapshot` — лише
+  // публічний знімок. `stale-object` — липка позначка `staleObjects`: той самий
+  // предикат судить `admit` і пізню відмову `dispatch`, збирача й джерела.
+  // `discard-bound` — межа відкинутих сесії; позначка вигляду
+  // `EPOCH_UNAVAILABLE` — стан відмови цілі, не умова.
   const gate = createGate({
     token: () => session.token(),
     staleObject: (object) => staleObjects.has(object),
@@ -994,9 +1000,10 @@ export function createCore(options: {
         },
       }
     }
-    // Несумісна ціль `include` (§10) не просить `include`: ціль — не об'єкт
-    // частини, її мітку звіряємо окремо; рядки, що вже прийшли,
-    // відкидає `applyIncluded` на мить застосування.
+    // Несумісна ціль `include` (ядро даних «Звірка сумісності й контракт
+    // сесії») не просить `include`: ціль — не об'єкт частини, її мітку звіряємо
+    // окремо; рядки, що вже прийшли, відкидає `applyIncluded` на мить
+    // застосування.
     const targetOf = (part: (typeof parts)[number], attribute: string) => {
       if (part.type !== "query") return undefined
       const { kind, name } = part.query.object
@@ -1101,7 +1108,8 @@ export function createCore(options: {
     return { items }
   }
 
-  // Знімок прав сесії (П4-B §6.2 правило 4, §9.3; спека ядра §5.8): правило прав — стан і `known` частини в
+  // Знімок прав сесії (П4-B §6.2 правило 4, ядро даних «Кеш прав клієнта»
+  // «Свіжість»; спека ядра §5.8): правило прав — стан і `known` частини в
   // польоті; її політ, хвіст, епоха й мить відправки — запис службової цілі.
   const rightsEnabled = options.rightsSnapshot === true
   let rights: RightsState | undefined
@@ -1127,9 +1135,10 @@ export function createCore(options: {
   // нього пари R не судяться; ключ — лише R, не вид скоупу.
   const rootExceptions = new Map<string, number>()
 
-  // Слухачі відповіді `can` (§9.2): сповіщення — поза `commit`, бо слухач
-  // host-а може читати й писати ядро. Зміна всередині `commit` (виняток R
-  // при осіданні кореня) лише позначається й сповіщається на flush.
+  // Слухачі відповіді `can` (ядро даних «Кеш прав клієнта» «Обчислювач»):
+  // сповіщення — поза `commit`, бо слухач host-а може читати й писати ядро.
+  // Зміна всередині `commit` (виняток R при осіданні кореня) лише позначається
+  // й сповіщається на flush.
   const rightsListeners = new Set<() => void>()
   let rightsChanged = false
   const notifyRights = () => {
@@ -1672,7 +1681,8 @@ export function createCore(options: {
   const ops: StoreOps = {
     put(scope, o, row, readEpoch, lazyRead) {
       // Читання, що вже закінчилось і чекає свого `commit` (вікно після
-      // `include`), не вносить значень несумісного об'єкта (§10).
+      // `include`), не вносить значень несумісного об'єкта (ядро даних «Звірка
+      // сумісності й контракт сесії»).
       if (staleObjects.has(o.name)) return "rejected"
       const result = o.rows.put(scope, row, readEpoch, lazyRead)
       if (result !== "rejected") {
@@ -1896,7 +1906,8 @@ export function createCore(options: {
             for (const row of required(rows, "its answer")) {
               got.add(row.key)
               // Ключ без запису — і перший запис без колонки скоупу (П11),
-              // недосяжний: проєкція завжди несе scopeColumn (§10).
+              // недосяжний: проєкція завжди несе scopeColumn (ядро даних
+              // «Звірка сумісності й контракт сесії»).
               if ((o.rows.get(row.key)?.owners ?? 0) > 0)
                 ops.put(scope, o, row, readEpoch, false)
             }
@@ -2093,8 +2104,8 @@ export function createCore(options: {
     cause: ReadCause,
     views?: ReadonlySet<Subset>
   ) {
-    // Несумісний об'єкт не читається (§10): строк йому не ставимо — запит
-    // умови шлюзу для таймера.
+    // Несумісний об'єкт не читається (ядро даних «Звірка сумісності й контракт
+    // сесії»): строк йому не ставимо — запит умови шлюзу для таймера.
     if (gate.staleObject(object)) return
     const at = now() + delayMs
     const held = scheduled.get(object) ?? {}
@@ -2276,9 +2287,9 @@ export function createCore(options: {
   session.onSwitch(() => {
     for (const o of objects.values()) {
       for (const key of o.rows.keys()) rowViews.touch(o.name, key)
-      // Несумісний об'єкт не перечитується (§10): його вигляди лишаються в
-      // стані `isStale`, а не переходять в `error`. Строк R1 — запит умови
-      // шлюзу для таймера.
+      // Несумісний об'єкт не перечитується (ядро даних «Звірка сумісності й
+      // контракт сесії»): його вигляди лишаються в стані `isStale`, а не
+      // переходять в `error`. Строк R1 — запит умови шлюзу для таймера.
       if (gate.staleObject(o.name)) continue
       if (scheduled.get(o.name)?.whole !== undefined) continue
       if (!activeViews(writerContext, o.name).some((v) => v.visible)) continue
@@ -2738,12 +2749,12 @@ export function createCore(options: {
     }
   }
 
-  // Липка позначка «застарілий» (§10): єдиний вхід — і `version`, і відмова
-  // `stale-client` частини читання чи запису. Позначка не знімається до
-  // перезавантаження: клієнт не може перевірити права несумісного об'єкта,
-  // тож закриває його, а не показує. Значення рядків і ТЧ їхніх власників
-  // ховає наявний `Writer.hide`; повернути їх може лише читання, а читань
-  // об'єкта більше немає (`source` вище).
+  // Липка позначка «застарілий» (ядро даних «Звірка сумісності й контракт
+  // сесії»): єдиний вхід — і `version`, і відмова `stale-client` частини
+  // читання чи запису. Позначка не знімається до перезавантаження: клієнт не
+  // може перевірити права несумісного об'єкта, тож закриває його, а не показує.
+  // Значення рядків і ТЧ їхніх власників ховає наявний `Writer.hide`; повернути
+  // їх може лише читання, а читань об'єкта більше немає (`source` вище).
   const markStale = (scope: Scope, o: ObjectState): boolean => {
     if (staleObjects.has(o.name)) return false
     staleObjects.add(o.name)
@@ -2908,15 +2919,17 @@ export function createCore(options: {
     if (!isPermit(admitted)) return
     if (!inFlight(services.rights.targetState)) {
       // Старт польоту, що виконує вимогу з позначкою сигналу користувача,
-      // поновлює токени каналів раз (П4-B §9.3): межа частоти — single-flight і
-      // джитер вимоги; політ, що вже летів, позначки не бере.
+      // поновлює токени каналів раз (ядро даних «Кеш прав клієнта» «Свіжість»):
+      // межа частоти — single-flight і джитер вимоги; політ, що вже летів,
+      // позначки не бере.
       const marked =
         requirementOf(services.rights.targetState, "rights-unconfirmed")
           ?.refreshTokens === true
       services.rights.targetState = takeRefresh(services.rights.targetState)
       if (marked) receiver?.refreshTokens()
-      // Збій частини вже в журналі (`rights-failed`) — повтору немає (П4-B §9.3),
-      // крім вимоги після `create` кореня: її повтор — строк вимоги (§5.2).
+      // Збій частини вже в журналі (`rights-failed`) — повтору немає (спека
+      // ядра §5.14, рядок 6), крім вимоги після `create` кореня: її повтор —
+      // строк вимоги (§5.2).
       source
         .read([{ type: "rights" }], admitted.flight({ kind: "service" }))
         .catch(() => {})
@@ -2943,9 +2956,10 @@ export function createCore(options: {
     if (services.includes("version")) core.requestVersion()
     if (services.includes("rights")) requestRightsFor(rightsCause)
     for (const o of objects.values()) {
-      // Несумісний об'єкт не читається (§10): шлюз відмовляє кожному його
-      // вигляду в `revalidate` (R2, R5, R6), тож вигляди лишаються `isStale`,
-      // а не переходять в `error`.
+      // Несумісний об'єкт не читається (ядро даних «Звірка сумісності й
+      // контракт сесії»): шлюз відмовляє кожному його вигляду в `revalidate`
+      // (R2, R5, R6), тож вигляди лишаються `isStale`, а не переходять в
+      // `error`.
       if (
         !activeViews(writerContext, o.name).some((v) => v.visible) &&
         !(snapshotViews !== undefined && holdsAny(o, snapshotViews))
@@ -3018,11 +3032,13 @@ export function createCore(options: {
     serverHash(hash, parts) {
       const changed = lastHash !== undefined && hash !== lastHash
       lastHash = hash
-      // Знімок прав слідує за `version` (П4-B §9.3): одна мікрозадача — один запит, а
-      // відповідь з частиною `version` нового запиту не запускає нічого (§10),
-      // тож два хеші, що чергуються, не дають пінг-понгу. Знімок відповіді з
-      // частиною `rights` уже від нового сервера: другий запит `rights` за
-      // ним (хвіст частини в польоті) був би зайвим.
+      // Знімок прав слідує за `version` (ядро даних «Кеш прав клієнта»
+      // «Свіжість»): одна мікрозадача — один запит, а відповідь з частиною
+      // `version` нового запиту не запускає нічого (ядро даних «Звірка
+      // сумісності й контракт сесії»), тож два хеші, що чергуються, не дають
+      // пінг-понгу. Знімок відповіді з частиною `rights` уже від нового
+      // сервера: другий запит `rights` за ним (хвіст частини в польоті) був би
+      // зайвим.
       if (changed && !parts.version) {
         core.requestVersion()
         if (!parts.rights) core.requestRights()
@@ -3383,9 +3399,9 @@ export function createCore(options: {
     ...(fields.dueCause === undefined ? {} : { dueCause: fields.dueCause }),
   })
 
-  // Обіцянку чи умову судить кожна вимога окремо (§5.3, §5.13): політ, що
-  // обіцяє одну, нічого не каже про пізнішу. Ціль має умову, лише коли її має
-  // кожна вимога; `promised` — лише коли всі обіцяні.
+  // Обіцянку чи умову судить кожна вимога окремо (§5.3, ядро даних «Діагностика
+  // й оракули»): політ, що обіцяє одну, нічого не каже про пізнішу. Ціль має
+  // умову, лише коли її має кожна вимога; `promised` — лише коли всі обіцяні.
   const deferralOf = (
     conditions: readonly (SyncDeferral | undefined)[]
   ): SyncDeferral | undefined =>

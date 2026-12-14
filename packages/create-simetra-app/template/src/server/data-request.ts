@@ -16,7 +16,8 @@ async function respond(
   envelope: unknown
 ): Promise<DataResponse> {
   try {
-    // Походження й сесія — спільний вартовий (П4-D Дх12)
+    // Походження й сесія — спільний вартовий
+    // (`docs/architecture/host-template.md` «Server Function даних»)
     const guard = await guardRequest(request, envelope)
     if (!guard.ok) {
       return refusal(

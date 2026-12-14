@@ -111,7 +111,7 @@ export function registersK4(
     // Реєстратори без автонумерації: тести цієї фікстури судять замки
     // підсумків, а не нумерацію. Автонумерований документ тримає рядок
     // лічильника до `COMMIT`, тож паралельні сесії стали б у чергу ще на
-    // створенні реєстратора (Нумерація §5.6).
+    // створенні реєстратора (`docs/architecture/numbering.md` «Порядок замків»).
     "documents/Sale/Sale.meta.json": document("Sale", {
       scope: "org",
       numbering: { autonumber: false },

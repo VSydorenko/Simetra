@@ -107,7 +107,8 @@ describe("tenant creation through runtime.run", () => {
     }
   )
 
-  // Автонумерований корінь: паралельність обмежена лічильником (Нумерація §5.6)
+  // Автонумерований корінь: паралельність обмежена лічильником
+  // (`docs/architecture/numbering.md` «Порядок замків»)
   describe.each([DIRECT_PORT])("numbered root through %s", (_, port) => {
     numberedRootCases(target, port)
   })

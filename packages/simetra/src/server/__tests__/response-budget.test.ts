@@ -11,6 +11,7 @@ import {
   type WireReadQuery,
   type WireReadResult,
   type WireServerReadQuery,
+  type Reconciliation,
   type WireRow,
 } from "simetra/model"
 import { describe, expect, it } from "vitest"
@@ -547,7 +548,12 @@ describe("fitRunResult", () => {
         tabularSections: { [SECTION]: [] },
       },
     ]
-    const result = { rows, changes: [change(1), change(2)], epoch: EPOCH }
+    const result = {
+      rows,
+      changes: [change(1), change(2)],
+      epoch: EPOCH,
+      reconciliation: ["fields", "version"] as Reconciliation[],
+    }
     expect(
       fitRunResult(index, [update(link.id), update(sample.id)], result, HASH)
     ).toStrictEqual({
@@ -557,6 +563,7 @@ describe("fitRunResult", () => {
       ],
       changes: result.changes,
       epoch: EPOCH,
+      reconciliation: result.reconciliation,
     })
   })
 
@@ -567,10 +574,10 @@ describe("fitRunResult", () => {
       fitRunResult(
         index,
         [update(link.id)],
-        { rows, changes, epoch: EPOCH },
+        { rows, changes, epoch: EPOCH, reconciliation: ["fields"] },
         HASH
       )
-    ).toStrictEqual({ changes, epoch: EPOCH })
+    ).toStrictEqual({ changes, epoch: EPOCH, reconciliation: ["fields"] })
   })
 
   it("епоха входить у міру відповіді", () => {
@@ -589,18 +596,23 @@ describe("fitRunResult", () => {
       fitRunResult(
         index,
         [update(link.id)],
-        { rows, changes: [], epoch: EPOCH },
+        { rows, changes: [], epoch: EPOCH, reconciliation: ["version"] },
         HASH
       )
-    ).toStrictEqual({ changes: [], epoch: EPOCH })
+    ).toStrictEqual({ changes: [], epoch: EPOCH, reconciliation: ["version"] })
     expect(
       fitRunResult(
         index,
         [update(link.id)],
-        { rows, changes: [], epoch: null },
+        { rows, changes: [], epoch: null, reconciliation: ["version"] },
         HASH
       )
-    ).toStrictEqual({ rows, changes: [], epoch: null })
+    ).toStrictEqual({
+      rows,
+      changes: [],
+      epoch: null,
+      reconciliation: ["version"],
+    })
   })
 
   // Рядок видачі запрошення (спека запрошень §4, крок 5): секрет не повторити,
@@ -623,17 +635,23 @@ describe("fitRunResult", () => {
         { id: uuid(7), version: "4", code: "y" },
       ]
       const changes = [change(1), change(2)]
+      const reconciliation: (Reconciliation | null)[] = [
+        "version",
+        null,
+        "fields",
+      ]
       expect(
         fitRunResult(
           index,
           [update(link.id), issue, update(link.id)],
-          { rows, changes, epoch: EPOCH },
+          { rows, changes, epoch: EPOCH, reconciliation },
           HASH
         )
       ).toStrictEqual({
         rows: [{ id: ID, version: "2" }, issued, { id: uuid(7), version: "4" }],
         changes,
         epoch: EPOCH,
+        reconciliation,
       })
     })
 
@@ -645,10 +663,15 @@ describe("fitRunResult", () => {
         fitRunResult(
           index,
           [{ ...issue, object: link.id }],
-          { rows: [row], changes: [], epoch: EPOCH },
+          { rows: [row], changes: [], epoch: EPOCH, reconciliation: [null] },
           HASH
         )
-      ).toStrictEqual({ rows: [row], changes: [], epoch: EPOCH })
+      ).toStrictEqual({
+        rows: [row],
+        changes: [],
+        epoch: EPOCH,
+        reconciliation: [null],
+      })
     })
   })
 
@@ -658,10 +681,15 @@ describe("fitRunResult", () => {
       fitRunResult(
         index,
         [update(link.id)],
-        { rows, changes: [], epoch: EPOCH },
+        { rows, changes: [], epoch: EPOCH, reconciliation: ["version"] },
         HASH
       )
-    ).toStrictEqual({ rows: [{ id: ID }], changes: [], epoch: EPOCH })
+    ).toStrictEqual({
+      rows: [{ id: ID }],
+      changes: [],
+      epoch: EPOCH,
+      reconciliation: ["version"],
+    })
   })
 
   it.each<[string, WireOperation[], WireRow[]]>([
@@ -674,7 +702,12 @@ describe("fitRunResult", () => {
     ["об'єкт поза каталогом", [update(uuid(4242))], [{ id: ID }]],
   ])("%s — виняток (дефект сервера)", (_, operations, rows) => {
     expect(() =>
-      fitRunResult(index, operations, { rows, changes: [], epoch: EPOCH }, HASH)
+      fitRunResult(
+        index,
+        operations,
+        { rows, changes: [], epoch: EPOCH, reconciliation: [] },
+        HASH
+      )
     ).toThrow()
   })
 
@@ -694,10 +727,15 @@ describe("fitRunResult", () => {
     const value = fitRunResult(
       index,
       [],
-      { rows: [], changes, epoch: EPOCH },
+      { rows: [], changes, epoch: EPOCH, reconciliation: [] },
       HASH
     )
-    expect(value).toStrictEqual({ rows: [], changes, epoch: EPOCH })
+    expect(value).toStrictEqual({
+      rows: [],
+      changes,
+      epoch: EPOCH,
+      reconciliation: [],
+    })
     expect(responseSize({ changes, epoch: EPOCH })).toBeLessThan(
       RESPONSE_BUDGET_BYTES / 10
     )
@@ -801,7 +839,7 @@ describe("fitParts: частина rights", () => {
   })
 })
 
-describe("fitParts: a register source page (Регістри §5.3)", () => {
+describe("fitParts: a register source page (регістри «Серверне читання»)", () => {
   const registers = catalogIndex(
     registerCatalog.objects,
     registerCatalog.registers

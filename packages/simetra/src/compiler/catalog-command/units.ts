@@ -1108,7 +1108,7 @@ interface CoreParts {
    * за дією функції (спека П4 §6.6): зміна — `NO KEY UPDATE`, видалення — `UPDATE`.
    * `byFields` — `save`: заданий `p_expected_values` заміняє перевірку версії
    * перевіркою полів. `versionOptional` — `lock`: без `p_expected_version`
-   * версію не звіряють (спека документа §5.3, операція виду `fields`).
+   * версію не звіряють (`docs/architecture/posting.md` «Операції й пакет», операція виду `fields`).
    */
   lockedOld: (
     root: string,
@@ -2229,7 +2229,7 @@ function publicationFunction(
 }
 
 /**
- * Ядра оболонки проведення документа (спека документа §5.4): `post`,
+ * Ядра оболонки проведення документа (проведення «Ядра проведення»): `post`,
  * `unpost`, `lock` і `reopen` на тих самих частинах, що й решта ядер. Є лише
  * в документа, який проводить рухи (`contract.posting`).
  */
@@ -2265,7 +2265,7 @@ function postingKernels(
   ]
 }
 
-/** Колонки стану проведення шапки: `posted`, коли й ким (спека §5.8). */
+/** Колонки стану проведення шапки: `posted`, коли й ким (проведення «Незмінність проведеного»). */
 function postingColumns(contract: CatalogCommandContract, parts: CoreParts) {
   const { table } = contract
   const posted = q(
@@ -2284,7 +2284,7 @@ function postingColumns(contract: CatalogCommandContract, parts: CoreParts) {
   }
   return {
     posted,
-    // Без довідника користувачів `posted_by_id` немає (спека §5.8).
+    // Без довідника користувачів `posted_by_id` немає (проведення «Незмінність проведеного»).
     at: standard("postedAt"),
     by: standard("postedBy"),
     mark: q(
@@ -2315,7 +2315,7 @@ function emptyCondition(
 }
 
 /**
- * Обов'язкові при проведенні реквізити рядків ТЧ (спека §5.4, крок 4): CHECK
+ * Обов'язкові при проведенні реквізити рядків ТЧ (проведення «Ядра проведення»): CHECK
  * рядка не знає, чи проведена шапка, тож ядро перевіряє само. Відмова — `23502`
  * з `TABLE` і `COLUMN` реквізиту та `DETAIL` — номером першого порожнього
  * рядка (`mapDatabaseError` береться за таблицю й колонку; номер рядка
@@ -2340,11 +2340,11 @@ function requiredOnPostLines(contract: CatalogCommandContract): string[] {
 }
 
 /**
- * `<t>_post`, `<t>_unpost` і `<t>_reopen` (спека §5.4, §5.3): перехід
- * `posted` на скелеті `publish`. Замок `FOR UPDATE` (§5.6): `post` бере його
- * ще до привілейованої функції рухів. Стан — до права, як у спеці (причину
+ * `<t>_post`, `<t>_unpost` і `<t>_reopen` (проведення «Ядра проведення», «Операції й пакет»): перехід
+ * `posted` на скелеті `publish`. Замок `FOR UPDATE` (проведення «Порядок замків»): `post` бере його
+ * ще до привілейованої функції рухів. Стан — до права, як у проведення «Порядок замків» (причину
  * `posted` бачить лише той, хто пройшов замок під RLS). `reopen` — той самий
- * перехід `unpost` без рухів: їх тримає відкладений FK реєстратора (§5.7).
+ * перехід `unpost` без рухів: їх тримає відкладений FK реєстратора (проведення «Інваріант реєстратора»).
  */
 function postingStateFunction(
   contract: CatalogCommandContract,
@@ -2355,7 +2355,7 @@ function postingStateFunction(
   const { table, key, posting } = contract
   const root = "p_id"
   const post = kind === "post"
-  // Контекст і право `reopen` — дії `unpost` (спека §5.3).
+  // Контекст і право `reopen` — дії `unpost` (проведення «Операції й пакет»).
   const action = post ? "post" : "unpost"
   const columns = postingColumns(contract, parts)
   const movements = post
@@ -2432,7 +2432,7 @@ function postingStateFunction(
 }
 
 /**
- * `<t>_lock` (спека §5.3): ядро фази замка з контекстом `update` — `FOR NO KEY
+ * `<t>_lock` (проведення «Операції й пакет»): ядро фази замка з контекстом `update` — `FOR NO KEY
  * UPDATE` під RLS, версія (без `p_expected_version` не звіряється: T3 так
  * викликає лише операцію виду `fields`), право `update`; рядок повертає без
  * змін.

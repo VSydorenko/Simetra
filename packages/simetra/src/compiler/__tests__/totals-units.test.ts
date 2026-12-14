@@ -330,7 +330,8 @@ describe("totals generator: units", () => {
   })
 })
 
-// --- Перерахунок і перевірка (`docs/architecture/registers.md`, спека «Регістри» §5.1) -------------------------------
+// --- Перерахунок і перевірка (`docs/architecture/registers.md`, регістри
+// «Перерахунок і перевірка») -------------------------------
 
 describe("totals generator: recalculate and verify", () => {
   it.each([
@@ -648,7 +649,7 @@ describe("key code body: only immutable, session-independent builtins", () => {
   })
 })
 
-// --- Спільна проєкція рухів (спека «Регістри» §5.2) ------------------------------
+// --- Спільна проєкція рухів (регістри «Віртуальні таблиці») ------------------------------
 
 describe("shared movement projection: fully qualified over bare columns", () => {
   it.each([
@@ -682,7 +683,7 @@ describe("shared movement projection: fully qualified over bare columns", () => 
     )
     expect(parsed.ok).toBe(true)
     expect(unqualified(parsed.ok && parsed.statements)).toEqual([])
-    // Ключ — голі колонки рухів: звуження за кодом ключа (спека «Регістри» §5.2).
+    // Ключ — голі колонки рухів: звуження за кодом ключа (регістри «Віртуальні таблиці»).
     expect(projection.key.map((k) => k.value)).toEqual(
       projection.key.map((k) => `${alias}.${k.column}`)
     )
@@ -797,7 +798,7 @@ describe("stage 2: an accumulation register has resources", () => {
   })
 })
 
-// Спека «Регістри» §5.3: похідне ім'я міри `balanceAndTurnovers` не затінює інше поле.
+// регістри «Каталог рантайму»: похідне ім'я міри `balanceAndTurnovers` не затінює інше поле.
 describe("stage 2: a measure name does not clash with another field", () => {
   const FILE = "accumulation-registers/Stock/Stock.meta.json"
   const clash = async (change: (stock: Record<string, unknown>) => void) => {

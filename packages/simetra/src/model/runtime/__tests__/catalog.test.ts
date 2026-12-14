@@ -483,8 +483,9 @@ describe("runtimeSectionSchema", () => {
   })
 })
 
-// Запис регістра (спека «Регістри» §5.3): обидва каталоги несуть його; схема
-// перевіряє самоузгодженість (ключі, реєстратор), решта — форма.
+// Запис регістра (`docs/architecture/registers.md` «Каталог рантайму»): обидва
+// каталоги несуть його; схема перевіряє самоузгодженість (ключі, реєстратор),
+// решта — форма.
 describe("register entries of the catalogs", () => {
   const doc = {
     ...catalogEntry({ name: "Doc", kind: "Document", kindLabel: "doc" }),

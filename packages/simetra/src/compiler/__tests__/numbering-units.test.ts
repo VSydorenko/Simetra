@@ -226,7 +226,7 @@ const ARGS_INVOICE = `'${INVOICE}', 'String', '11', 'year', 'UTC', 'number', 'da
 const TYPE_INVOICE = "'character varying(11)'"
 const REGISTRY_INVOICE = `'${INVOICE}', '${INVOICE}', 'String', 'year', 'UTC', 'number', 'date', '', 'id', 'true', 'invoice_number_unique', 'character varying(11)'`
 
-describe("numbering functions and triggers (нумерація §5.3)", () => {
+describe("numbering functions and triggers (нумерація «Тригери нумерації»)", () => {
   it("the shared assignment function takes the next counter value, refuses an overflow before lpad and reads columns only from to_jsonb(NEW)", () => {
     expect(bodyShape(shared(plain, "number_assign").sql)).toEqual(
       bodyShape(expectedFunction("simetra.number_assign", ASSIGN))
@@ -413,7 +413,7 @@ describe("numbering functions and triggers (нумерація §5.3)", () => {
   })
 })
 
-describe("reseed function (нумерація §5.2)", () => {
+describe("reseed function (нумерація «Обслуговування»)", () => {
   const reseed = (model: CompiledModel) =>
     model.sqlUnits.find(
       (u) => u.identity === "function:simetra.number_counter_reseed(uuid,uuid)"
@@ -534,7 +534,7 @@ describe("recognition by form (reverse generation without the model)", () => {
   })
 })
 
-describe("the unique refusal of a number in the runtime catalog (нумерація §5.3)", () => {
+describe("the unique refusal of a number in the runtime catalog (нумерація «Тригери нумерації»)", () => {
   it("the main table gets a synthetic unique entry named by the contract, on the number column", () => {
     const catalog = buildRuntimeCatalog(rights)
     const withNumbering = catalog.objects.flatMap((o) => {

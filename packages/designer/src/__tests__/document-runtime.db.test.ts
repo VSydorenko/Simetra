@@ -177,7 +177,8 @@ describe("document through the command runtime", () => {
   })
 
   // Напрям «учасник творця»: префікс кореня не діє на рядок учасника, якого
-  // створює функція кореня з перемиканням контексту (спека «Нумерація» §5.3)
+  // створює функція кореня з перемиканням контексту
+  // (`docs/architecture/numbering.md` «Префікс»)
   it("the creator member row does not take the prefix of the root", async () => {
     const commands = await rt({
       "Catalog.Organization": {

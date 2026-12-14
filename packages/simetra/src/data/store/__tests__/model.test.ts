@@ -128,7 +128,8 @@ const TITLES = ["a", "m", "t", "z"]
 const REVALIDATE_MS = 2_000
 // Інтервал перевірки свіжості поточного прогону: за замовчуванням `REVALIDATE_MS`;
 // прогін самотесту «хвиля приєднання не читає» бере інтервал, набагато більший за
-// джитер приєднання, щоб такт не підміняв хвилю (спека §5.13, О3).
+// джитер приєднання, щоб такт не підміняв хвилю
+// (`docs/architecture/client-data.md` «Діагностика й оракули», О3).
 let runInterval = REVALIDATE_MS
 // Межа свіжості `resume()` — менша за кроки `time`: частина виглядів старша
 // за неї, частина молодша.
@@ -223,7 +224,8 @@ const CHANNELS = [
   channel(ORG, T),
 ]
 
-// ── Знімок прав (спека П4-B §6.2 правило 4, §9.3) ──
+// ── Знімок прав (спека П4-B §6.2 правило 4, ядро даних «Кеш прав клієнта»
+// «Свіжість») ──
 const USER = "00000000-0000-4000-8000-0000000000a1"
 const OTHER_USER = "00000000-0000-4000-8000-0000000000a2"
 // Обидва об'єкти моделі під договором прав: прохід і бар'єр судять і задачі,
@@ -1743,9 +1745,9 @@ async function runModelOn(
       ? id(object, k)
       : `${id(object, k)}\u0000${String(e.versionEpoch)}`
   }
-  // Об'єкти з липкою позначкою `stale-client` (§10) і довжина журналу
-  // запитів у мить позначки: відтоді запитів об'єкта не буде, а його рядки
-  // нічого не показують до кінця прогону.
+  // Об'єкти з липкою позначкою `stale-client` (ядро даних «Звірка сумісності й
+  // контракт сесії») і довжина журналу запитів у мить позначки: відтоді запитів
+  // об'єкта не буде, а його рядки нічого не показують до кінця прогону.
   const staled = new Map<ObjectName, number>()
   let closed:
     { frames: number; sent: number; snapshot: ViewSnapshot } | undefined
@@ -2623,7 +2625,8 @@ async function runModelOn(
     // Сесія після межі відкинутих відповідей не читає; власник
     // `removed` рядків не показує, і читання ТЧ їх не поверне.
     if (inspect.versionEpochs().unavailable) return
-    // Несумісний об'єкт не перечитується взагалі (§10).
+    // Несумісний об'єкт не перечитується взагалі (ядро даних «Звірка сумісності
+    // й контракт сесії»).
     if (staled.has(TASK)) return
     const header = objectOf(TASK).rows.get(spec.owner)
     if (header?.removed !== undefined) return
@@ -2699,6 +2702,7 @@ async function runModelOn(
     serverRow: (key, at) => fake.row(TASK, key, at),
     violation: (message) => asyncViolations.push(message),
     write: write !== undefined,
+    beforeWrite: write?.beforeWrite === true,
     index: fake.index,
     now: () => clock,
     journalMax: WRITE_JOURNAL_MAX,
@@ -4532,8 +4536,9 @@ async function runModelOn(
         if (fake.epoch !== null) primaryEpoch = fake.epoch
         break
       case "update": {
-        // Запис у несумісний об'єкт відмовляється без транспорту (§10):
-        // модель `run` тут нічого не чекає, а відмову перевіряє `ssr.test.ts`.
+        // Запис у несумісний об'єкт відмовляється без транспорту (ядро даних
+        // «Звірка сумісності й контракт сесії»): модель `run` тут нічого не
+        // чекає, а відмову перевіряє `ssr.test.ts`.
         if (staled.has(TASK)) break
         const k = KEYS[s.k]!
         const stored = objectOf(TASK).rows.get(k)
@@ -5536,7 +5541,7 @@ async function runModelOn(
       outage--
     }
     if (tickStep && core.freshness.lastTickAt() !== tickAtStart) tickReads++
-    // О4 (спека ядра синхронізації §5.13): вікно спокою прихованої вкладки.
+    // О4 (ядро даних «Діагностика й оракули»): вікно спокою прихованої вкладки.
     // Крок без дій — плин часу; відкриває вікно крок, після якого вкладка
     // прихована, запису в польоті немає і запитів без відповіді теж.
     const idleProblem = judge
@@ -5546,7 +5551,8 @@ async function runModelOn(
         })
       : undefined
     if (idleProblem !== undefined) fail(label, idleProblem)
-    // О2 (§5.13): обіцянки й докази вимог у стані спокою.
+    // О2 (ядро даних «Діагностика й оракули»): обіцянки й докази вимог у стані
+    // спокою.
     const o2Before = o2.evaluated()
     // `sync()` обходить сховище: лише у спокої, коли О2 щось судить.
     const quietNow = fake.pending.length === 0 && fake.inFlight === 0
@@ -5788,7 +5794,7 @@ async function runModelOn(
   if (closed === undefined) await converge()
 
   /**
-   * О3 (спека §5.13): вкладка видима, без `refresh()` і
+   * О3 (ядро даних «Діагностика й оракули»): вкладка видима, без `refresh()` і
    * `revalidate`, іде час моделі; кожен видимий вигляд, чия межа минула, мусить
    * показувати правду сервера. Межу кожної зміни рахує оракул за причиною.
    */
@@ -6285,9 +6291,68 @@ const property = (
  * Профіль запису: кроки сигналів, прав і запису разом, з правами й
  * приймачем; половина прогонів — над фейком з `beforeWrite` задач.
  */
+/**
+ * Сценарії черги ключа (#645): запис з `baseValues` (`P`), за ним запис з
+ * `baseValues` (`B`) і `markDeletion` (`S`) того самого ключа, відповіді `run`.
+ * Випадкові кроки доходять до цих переплетень рідше за один на тисячі
+ * прогонів, тож лічильники доказу (а)–(г) закріпленого прогону без них
+ * не набираються. Сценарій — частина тих самих кроків, не окремий режим:
+ * жоден крок моделі не знає про нього.
+ */
+const QUEUE_SCENARIOS: fc.Arbitrary<Step[]> = fc
+  .tuple(fc.nat(4), fc.constantFrom(0, 0, 1, 2))
+  .chain(([k, base]) => {
+    const write = (lazy: boolean): Step => ({
+      t: "write",
+      k,
+      lazy,
+      base,
+      based: true,
+      same: false,
+    })
+    const mark: Step = { t: "mark", k, mark: true, base: 0 }
+    const run: Step = { t: "run", pick: 0, how: "ok", at: 0 }
+    const answer: Step = { t: "answer", pick: 0, how: "ok", at: 0 }
+    const ahead: Step = { t: "ahead", pick: 0, own: false }
+    return fc.constantFrom<Step[]>(
+      // (а), (б): `S` слав версію `P`; сервер з `beforeWrite` довів її.
+      [write(false), mark, run, run, run],
+      // (в): ланцюг `P` → `B` → `S`.
+      [write(false), write(false), mark, run, run, run, run],
+      // (г): `B` після `rebase` слав іншу версію, `S` — версію викликача.
+      [
+        write(false),
+        write(false),
+        mark,
+        run,
+        ahead,
+        answer,
+        answer,
+        run,
+        run,
+        run,
+      ]
+    )
+  })
+
 const writeProperty = (judge: boolean) =>
   fc.asyncProperty(
-    fc.array(WRITE_STEP, { minLength: 10, maxLength: 80, size: "max" }),
+    // Сценарії черги ключа — лише в судженому прогоні (закріпленому й
+    // ручному пошуку `CORE_MODEL_SEED=random`): вони виводять на світло дефект
+    // позначки `needsRefresh` поля сортування (#791), що валить випадковий
+    // прогін без сида. Виправлять #791 — сценарії
+    // повернуться й у випадковий профіль.
+    judge
+      ? fc
+          .array(
+            fc.oneof(
+              { weight: 40, arbitrary: WRITE_STEP.map((s): Step[] => [s]) },
+              { weight: 3, arbitrary: QUEUE_SCENARIOS }
+            ),
+            { minLength: 10, maxLength: 80, size: "max" }
+          )
+          .map((groups) => groups.flat())
+      : fc.array(WRITE_STEP, { minLength: 10, maxLength: 80, size: "max" }),
     fc.boolean(),
     fc.constantFrom<Profile>("full", "scroll", "burial"),
     fc.boolean(),
@@ -6336,7 +6401,9 @@ const RIGHTS_BUDGET_MS = 600_000
  * судять О1–О4. `CORE_MODEL_RUNS` діє в обох режимах.
  */
 // Закріплено рішенням архітекторки 25.11: зелені на повному числі прогонів.
-const PINNED_SEEDS = { plain: 1, rights: 1, signals: 1, write: 1 } as const
+// Сид запису — 2, не 1: сценарії черги ключа (#645) зсунули шлях сида 1, і він
+// не набирав лічильника (г) повтору після `rebase`.
+const PINNED_SEEDS = { plain: 1, rights: 1, signals: 1, write: 2 } as const
 const searchOracles = process.env.CORE_MODEL_SEED === "random"
 const judgedRun = (profile: keyof typeof PINNED_SEEDS) =>
   searchOracles ? {} : { seed: PINNED_SEEDS[profile] }
@@ -6537,6 +6604,23 @@ describe("core model", () => {
         writeCounters.fieldsRefusals,
         "no conflict fields from the fake's CAS (pinned)"
       ).toBeGreaterThan(0)
+      // #645: доказ бази над попередником з `baseValues` (Р-645-4/5/6).
+      expect(
+        writeCounters.proofAccepted,
+        "no proof accepted over a based predecessor in a beforeWrite run (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.proofRefused,
+        "no proof refused over a based predecessor without beforeWrite (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.proofChained,
+        "no proof through the chain of Р-645-5 (pinned)"
+      ).toBeGreaterThan(0)
+      expect(
+        writeCounters.rebasedLinks,
+        "no rebased link whose successor sent the caller's version (pinned)"
+      ).toBeGreaterThan(0)
       // Ж3 бачив кожен стан виклику, Ж4 — межу журналу, а нове правило
       // судило локальну відмову над підтвердженим рядком.
       expect(unseenJournalStates(), "Ж3 states never seen (pinned)").toEqual([])
@@ -6626,10 +6710,10 @@ describe("the time budget of a property", () => {
 describe("core model regressions", () => {
   // Ж4 (сид 1, прогін 617): позначка
   // stale-client лягла, поки перечитування підтвердження відмови чекало
-  // обмежувача читань. Ядро більше не шле читань застарілого об'єкта (§10):
-  // перечитування осідає локальною відмовою без запиту, і наступник черги
-  // стартує. Модель вважала перечитування певним (`pending`), бо фейк
-  // жодного читання ключа не бачив.
+  // обмежувача читань. Ядро більше не шле читань застарілого об'єкта (ядро
+  // даних «Звірка сумісності й контракт сесії»): перечитування осідає локальною
+  // відмовою без запиту, і наступник черги стартує. Модель вважала
+  // перечитування певним (`pending`), бо фейк жодного читання ключа не бачив.
   it("a confirming re-read of a stale-client object does not hold the key queue by the model", async () => {
     const steps: Step[] = [
       { t: "rights", what: "lose", object: 0, scope: 0 },
@@ -6930,7 +7014,8 @@ describe("core model regressions", () => {
   })
   // `run` власного `create` летить, об'єкт стає `stale-client`, відповідь `ok` кладе
   // новий рядок першим у живе вікно. Позначка ховає значення всіх рядків
-  // об'єкта (§10), тож і цей рядок — схований слот без значень.
+  // об'єкта (ядро даних «Звірка сумісності й контракт сесії»), тож і цей рядок
+  // — схований слот без значень.
   it("hides the values of a row an own create placed after stale-client", async () => {
     const steps: Step[] = [
       { t: "sub", v: 11 },
@@ -7729,9 +7814,10 @@ const CAUGHT_BY: Partial<Record<DefectFlag, RegExp>> = {
   // Межу О2 (читання не пізніше кінця паузи повтору) доводить її самотест: у
   // прогоні модель читає вигляд іншим шляхом (такт), і борг О2 закривається ним.
   "discard-no-retry": /^o3: view \d+ past its bound/,
-  // Читання повз шлюз (мутація «читання повз шлюз», §5.13): політ шляху K3 підроблено, події в
-  // нього немає, тож частин запиту журналу більше за події (запит без жодної
-  // події, чи пакет з іншими частинами) — лише О1.
+  // Читання повз шлюз (мутація «читання повз шлюз», ядро даних «Діагностика й
+  // оракули»): політ шляху K3 підроблено, події в нього немає, тож частин
+  // запиту журналу більше за події (запит без жодної події, чи пакет з іншими
+  // частинами) — лише О1.
   "read-bypasses-gate": /^end: O1: request \d+: \d+ parts, (no|\d+) events/,
   // Той самий дефект з польотом тестового входу: запис у реєстрі є, шлюзу сесії
   // немає — події немає, лише О1.
@@ -7989,9 +8075,9 @@ describe("core model self-check", () => {
     await modelRun(runModel(steps, false, "full", [], true, true, true))
   })
 
-  // О3 (§5.13): хвиля приєднання не читає. Профіль з інтервалом набагато
-  // більшим за джитер: такт не підміняє хвилю, тож лише хвиля виправляє рядок,
-  // який сервер змінив до приєднання.
+  // О3 (ядро даних «Діагностика й оракули»): хвиля приєднання не читає. Профіль
+  // з інтервалом набагато більшим за джитер: такт не підміняє хвилю, тож лише
+  // хвиля виправляє рядок, який сервер змінив до приєднання.
   it(
     "turns red with the defect rejoin-wave-no-read (a long interval)",
     async () => {

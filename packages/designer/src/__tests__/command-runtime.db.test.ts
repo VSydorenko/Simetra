@@ -319,6 +319,48 @@ describe("command runtime over the engine target", () => {
     })
   })
 
+  // Відповідь `run` каже, яким шляхом сервер звіряв кожен `update` (#645): ось що з
+  // `PreparedOperation` доходить до дроту через справжній `server/transaction.ts`.
+  // Позиція не-`update` — `null`; з `expectedValues` без модуля — "fields", з `beforeWrite` — "version".
+  it("run reports reconciliation by operation position: version with beforeWrite, fields without", async () => {
+    const plain = await runtime(fromPgPool(env.direct))
+    const hooked = await runtime(fromPgPool(env.direct), {
+      objectModules: {
+        [MODULE_KEY]: defineObjectModule({
+          beforeWrite: ({ draft }) => draft,
+        }) as ObjectModule<object>,
+      },
+    })
+    const id = randomUUID()
+    const created = await plain.run(
+      env.me.session,
+      createGauge(id, { amount: "1" })
+    )
+    expect(created.reconciliation).toEqual([null])
+    const update = (
+      version: number,
+      amount: string,
+      was: string
+    ): Operation => ({
+      action: "update",
+      object: GAUGE,
+      id,
+      expectedVersion: version,
+      values: { amount },
+      expectedValues: { amount: was },
+    })
+    const first = await plain.run(
+      env.me.session,
+      update(created.rows[0]!.version as number, "2", "1")
+    )
+    expect(first.reconciliation).toEqual(["fields"])
+    const second = await hooked.run(
+      env.me.session,
+      update(first.rows[0]!.version as number, "3", "2")
+    )
+    expect(second.reconciliation).toEqual(["version"])
+  })
+
   // Відмову ядра фази `ctx.run` дає Postgres; перехоплена хуком, вона однаково
   // завершує команду відкатом (спека П4 §7.2).
   it("a hook that catches the ctx.run refusal: the command fails with it, no afterCommit, nothing written", async () => {

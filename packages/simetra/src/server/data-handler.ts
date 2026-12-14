@@ -298,8 +298,8 @@ export function createDataHandler(
     objects: Object.freeze(
       Object.fromEntries(catalog.objects.map((o) => [o.id, o.kernelHash]))
     ),
-    // Хеш форми читання регістра (спека «Регістри» §5.3): ним клієнт звіряє
-    // регістр, як об'єкт — `kernelHash`.
+    // Хеш форми читання регістра (`docs/architecture/registers.md` «Каталог
+    // рантайму»): ним клієнт звіряє регістр, як об'єкт — `kernelHash`.
     ...(catalog.registers === undefined
       ? {}
       : {
@@ -499,17 +499,18 @@ export function createDataHandler(
     const value = fitRunResult(
       index,
       operations,
-      { rows, changes: changes.value, epoch: result.epoch },
+      {
+        rows,
+        changes: changes.value,
+        epoch: result.epoch,
+        reconciliation: result.reconciliation,
+      },
       serverHash
     )
     // Рядок видачі й позиція без рядка — на позиціях своїх операцій: клієнт
     // розбирає результат тією самою схемою.
-    if (
-      operations.some(
-        (op) => op.action === "issueInvitation" || isRowlessOperation(op)
-      ) &&
-      !wireRunResultFor(operations).safeParse(value).success
-    ) {
+    // `reconciliation` — теж за позиціями операцій, тож перевірка безумовна.
+    if (!wireRunResultFor(operations).safeParse(value).success) {
       throw new Defect("run result does not match its operations")
     }
     return { ok: true, value, serverHash }

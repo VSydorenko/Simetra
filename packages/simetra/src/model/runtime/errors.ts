@@ -171,8 +171,9 @@ interface CommandErrorFields {
   id?: string
   role?: string
   /**
-   * `ctx.reject` of a posting event (document spec §5.5); on the wire the
-   * register is its UUID, the resource and the key are physical columns.
+   * `ctx.reject` of a posting event (`docs/architecture/posting.md` «Події й
+   * читання для контролю»); on the wire the register is its UUID, the resource
+   * and the key are physical columns.
    */
   shortage?: Shortage
 }

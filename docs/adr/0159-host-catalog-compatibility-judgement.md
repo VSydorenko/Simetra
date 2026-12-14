@@ -4,6 +4,7 @@ Status: accepted 2026-12-11
 Decided by: architect (головна архітекторка; власник 2026-12-11 — «сумісність, а не рівність»)
 Supersedes in part: [ADR-0066](0066-runtime-catalog-hash.md) (звірка хешу знімка з `simetra.marker` при створенні рантайму)
 Spec: [спека П4](../superpowers/specs/2026-10-26-p4-runtime-design.md) §5 (Рт11), §6.3; [спека М2p](../superpowers/specs/2026-12-11-m2p-host-compatibility-design.md) §5.1
+Doc: [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context
 

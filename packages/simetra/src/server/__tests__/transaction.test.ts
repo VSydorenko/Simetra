@@ -91,6 +91,7 @@ describe("command transaction", () => {
         },
       ],
       epoch: VERSION_EPOCH,
+      reconciliation: [null],
     })
   })
 
@@ -234,6 +235,69 @@ describe("command transaction", () => {
     ])
   })
 
+  // П4 §6.9: результат несе вид звірки з `PreparedOperation.reconciliation`,
+  // за позиціями операцій; не-`update` — `null`.
+  describe("reconciliation of the result", () => {
+    const row = (text: string) =>
+      text.includes("mark_deletion")
+        ? { rows: [{ r: coreRow(OTHER, 4) }] }
+        : text.endsWith("AS r")
+          ? { rows: [{ r: coreRow(ID, 3) }] }
+          : undefined
+    const withBase: Operation = {
+      action: "update",
+      object: CLIENT,
+      id: ID,
+      expectedVersion: 2,
+      values: { code: "B" },
+      expectedValues: { code: "A" },
+    }
+    const withoutBase: Operation = {
+      action: "update",
+      object: CLIENT,
+      id: ID,
+      expectedVersion: 2,
+      values: { code: "B" },
+    }
+
+    it("update with expectedValues and no beforeWrite is fields", async () => {
+      const { runtime } = await setup(row)
+      const result = await runtime.run(session, withBase)
+      expect(result.reconciliation).toEqual(["fields"])
+    })
+
+    it("update with expectedValues and a beforeWrite hook is version", async () => {
+      const { runtime } = await setup(row, {
+        objectModules: {
+          "Catalog.Client": { beforeWrite: ({ draft }) => draft },
+        },
+      })
+      const result = await runtime.run(session, withBase)
+      expect(result.reconciliation).toEqual(["version"])
+    })
+
+    it("update without expectedValues is version", async () => {
+      const { runtime } = await setup(row)
+      const result = await runtime.run(session, withoutBase)
+      expect(result.reconciliation).toEqual(["version"])
+    })
+
+    it("another action is null, by position", async () => {
+      const { runtime } = await setup(row)
+      const result = await runtime.run(session, [
+        withBase,
+        {
+          action: "markDeletion",
+          object: CLIENT,
+          id: OTHER,
+          expectedVersion: 3,
+          mark: true,
+        },
+      ])
+      expect(result.reconciliation).toEqual(["fields", null])
+    })
+  })
+
   it("calls delete with the id and the version", async () => {
     const { db, runtime } = await setup()
     await runtime.run(session, {
@@ -335,8 +399,9 @@ describe("command transaction", () => {
       "expectedVersion",
     ],
     [
-      // Правило версії в пакеті (спека «Документ» §5.3): операція без версії й без попередньої
-      // операції над ключем — `command.invalid` без шляху.
+      // Правило версії в пакеті (`docs/architecture/posting.md` «Операції й
+      // пакет»): операція без версії й без попередньої операції над ключем —
+      // `command.invalid` без шляху.
       "update without expectedVersion",
       { ...create, action: "update" },
       undefined,
@@ -931,6 +996,7 @@ describe("scope root creation", () => {
         },
       ],
       epoch: HARNESS_EPOCH,
+      reconciliation: [null],
     })
   })
 

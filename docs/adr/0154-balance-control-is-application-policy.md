@@ -3,6 +3,7 @@
 Status: accepted 2026-12-05
 Decided by: owner
 Spec: [спека П4-C](../superpowers/specs/2026-12-05-p4-c-posting-design.md) §1, §3; [частина «Регістри»](../superpowers/specs/2026-12-05-p4-c-registers-design.md) §5.1, §5.2; [частина «Документ і проведення»](../superpowers/specs/2026-12-05-p4-c-document-design.md) §5.5
+Doc: [Документ і проведення](../architecture/posting.md), [Регістри накопичення](../architecture/registers.md)
 
 ## Context
 

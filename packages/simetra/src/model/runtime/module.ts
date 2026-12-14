@@ -61,17 +61,21 @@ export interface HookContext {
   read<Q extends ServerReadQuery>(query: Q): Promise<ReadResultOf<Q>>
   /**
    * Refuses the command with `command.rejected`, `reason` = `code`. `shortage`
-   * names the register key and resource that fell short (document spec §5.5).
-   * T3 checks it against the catalog: a register the document moves with a
-   * `balance` virtual table, a resource of that register, and exactly the
-   * key columns of the table, with values of their types. Any other
-   * `shortage` is a hook anomaly (`command.internal`).
+   * names the register key and resource that fell short
+   * (`docs/architecture/posting.md` «Події й читання для контролю»). T3 checks
+   * it against the catalog: a register the document moves with a `balance`
+   * virtual table, a resource of that register, and exactly the key columns of
+   * the table, with values of their types. Any other `shortage` is a hook
+   * anomaly (`command.internal`).
    */
   reject(code: string, options?: RejectOptions): never
   afterCommit(fn: () => unknown): void
 }
 
-/** What a rejection of the application points at (document spec §5.5). */
+/**
+ * What a rejection of the application points at (`docs/architecture/posting.md`
+ * «Події й читання для контролю»).
+ */
 export interface Shortage {
   register: MetadataRef
   /** Logical name of the resource of the register. */
@@ -86,7 +90,10 @@ export interface RejectOptions {
   shortage?: Shortage
 }
 
-/** Where `ctx.balances` reads the balance (document spec §5.5). */
+/**
+ * Where `ctx.balances` reads the balance (`docs/architecture/posting.md` «Події
+ * й читання для контролю»).
+ */
 export type BalanceMoment = "document" | "current" | { date: string }
 
 /** A balance row: logical names of the virtual table, values by catalog type. */
@@ -115,9 +122,9 @@ export interface ObjectModule<E extends object = Record<string, unknown>> {
     draft: Draft<E>
   }): Draft<E> | Promise<Draft<E>>
   onWrite?(args: { ctx: HookContext; row: E }): void | Promise<void>
-  /** Проведення документа (спека документа §5.5). */
+  /** Проведення документа (проведення «Події й читання для контролю»). */
   posting?(args: { ctx: PostingContext; row: E }): void | Promise<void>
-  /** Скасування проведення (спека документа §5.5). */
+  /** Скасування проведення (проведення «Події й читання для контролю»). */
   undoPosting?(args: { ctx: PostingContext; row: E }): void | Promise<void>
 }
 

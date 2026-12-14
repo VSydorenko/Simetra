@@ -17,9 +17,10 @@ type Request = DataRequest["request"]
 type RunRequest = Extract<Request, { type: "run" }>
 
 /**
- * Звірка сумісності (спека П4-B §10, крок 3 обробника
- * `docs/architecture/data-read.md` «Конверт і обробник»): запит форми передачі
- * проти каталогу сервера до перекладу й до бази.
+ * Звірка сумісності (`docs/architecture/client-data.md` «Звірка сумісності й
+ * контракт сесії», крок 3 обробника `docs/architecture/data-read.md` «Конверт і
+ * обробник»): запит форми передачі проти каталогу сервера до перекладу й до
+ * бази.
  *
  * Результат — помилка форми передачі, а не `CommandError`: невідомий UUID
  * об'єкта не має `MetadataRef`, а клієнту потрібен саме UUID із запиту для
@@ -66,10 +67,10 @@ const within = (record: object, allowed: ReadonlySet<string>): boolean =>
 
 /**
  * Checks a request in wire form against the server catalog before mapping
- * (P4-B spec §10): an unknown object UUID; for `run` — a missing or
- * different `kernelHash` of any operation's object, a column outside the
- * insert or update list of the action (`expectedValues` of an update
- * included), an unknown section id; for a query
+ * (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»): an
+ * unknown object UUID; for `run` — a missing or different `kernelHash` of any
+ * operation's object, a column outside the insert or update list of the action
+ * (`expectedValues` of an update included), an unknown section id; for a query
  * part of `read` — a filter, sort or `include` column outside the regular
  * and lazy read lists (pair type columns excluded: a read never names them),
  * an unknown section id; for a register read part — an unknown register
@@ -237,10 +238,11 @@ function checkRead(
 }
 
 /**
- * Звірка читання регістра (спека «Регістри» §5.3) — як об'єктна: невідомий UUID регістра,
- * невідома віртуальна таблиця (як невідома ТЧ) чи колонка фільтра або
- * сортування поза колонками джерела — `command.stale-client` з UUID регістра.
- * Колонку мітки пари запит не називає: пару адресує її `column`.
+ * Звірка читання регістра (client-data «Звірка сумісності й контракт сесії») —
+ * як об'єктна: невідомий UUID регістра, невідома віртуальна таблиця (як
+ * невідома ТЧ) чи колонка фільтра або сортування поза колонками джерела —
+ * `command.stale-client` з UUID регістра. Колонку мітки пари запит не називає:
+ * пару адресує її `column`.
  */
 function checkRegisterRead(
   index: CatalogIndex,

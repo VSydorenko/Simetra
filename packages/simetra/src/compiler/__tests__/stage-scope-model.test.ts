@@ -561,7 +561,7 @@ describe("stage 3: scope", () => {
     })
     expect(stock.uniques).toEqual([])
     // Пара реєстратора FK не має; FK на шапку документа ставить лише
-    // `rec_<мітка>` (спека «Документ» §5.7).
+    // `rec_<мітка>` (`docs/architecture/posting.md` «Інваріант реєстратора»).
     expect(stock.foreignKeys).toEqual([
       expect.objectContaining({
         name: "stock_org_id_counterparty_id_fkey",
@@ -789,9 +789,10 @@ const uniqueText = (name: string, physicalName: string) =>
   attribute(name, { physicalName, type: "String", length: 20, unique: true })
 
 describe("stage 3: numbering uniqueness in scope", () => {
-  // Спека «Нумерація» §5.4: унікальність номера й коду тримає реєстр номерів, на таблиці
-  // шапки в скоупі лишається лише `UNIQUE (org_id, id)` складених FK (і
-  // `UNIQUE (id, posted)` документа — ціль FK рухів)
+  // `docs/architecture/numbering.md` «Лічильник і реєстр номерів»: унікальність
+  // номера й коду тримає реєстр номерів, на таблиці шапки в скоупі лишається
+  // лише `UNIQUE (org_id, id)` складених FK (і `UNIQUE (id, posted)` документа
+  // — ціль FK рухів)
   it.each([
     [
       "document",
@@ -809,7 +810,7 @@ describe("stage 3: numbering uniqueness in scope", () => {
       const physical = await compileScoped(entries)
       expect(uniquesOf(tableOf(physical, table))).toEqual(
         table === "invoice"
-          ? // Документ ще й `UNIQUE (id, posted)` — ціль FK рухів (спека «Документ» §5.7).
+          ? // Документ ще й `UNIQUE (id, posted)` — ціль FK рухів (проведення «Інваріант реєстратора»).
             [
               ["id", "posted"],
               ["org_id", "id"],
@@ -1088,7 +1089,8 @@ describe("stage 3: scope indexes", () => {
         ],
       },
       { name: "stock_org_id_period_idx", keys: ["org_id", "period"] },
-      // Код ключа (спека «Регістри» §5.1) — носій скоупу першим аргументом.
+      // Код ключа (`docs/architecture/registers.md` «Таблиці й правила
+      // компілятора») — носій скоупу першим аргументом.
       {
         name: "stock_stock_simetra_key_code_period_recorder_type_recorder__idx",
         keys: [

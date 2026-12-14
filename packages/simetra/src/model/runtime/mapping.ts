@@ -599,8 +599,9 @@ export function errorFromWire(
 
 /**
  * The key attributes of a register's `balance` virtual table: the columns a
- * `shortage` key names (document spec §5.5). A pair counts once, by its
- * logical name. `undefined` when the register has no `balance` table.
+ * `shortage` key names (`docs/architecture/posting.md` «Події й читання для
+ * контролю»). A pair counts once, by its logical name. `undefined` when the
+ * register has no `balance` table.
  */
 export function shortageKeyAttributes<
   A extends CatalogEntryAttribute,
@@ -621,9 +622,9 @@ export function shortageKeyAttributes<
 
 type WireShortage = NonNullable<WireCommandError["shortage"]>
 
-// Сервер: `ctx.reject` уже звірив `shortage` з каталогом (спека «Регістри» §5.3), тож
-// невідомий регістр чи ресурс тут — дефект; виняток обробник віддає як
-// `command.internal`, а не як відмову без місця нестачі.
+// Сервер: `ctx.reject` уже звірив `shortage` з каталогом (проведення «Події й
+// читання для контролю»), тож невідомий регістр чи ресурс тут — дефект; виняток
+// обробник віддає як `command.internal`, а не як відмову без місця нестачі.
 function shortageToWire(index: CatalogIndex, shortage: Shortage): WireShortage {
   const register = index.registerByRef.get(refKey(shortage.register))
   const key =

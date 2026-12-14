@@ -28,9 +28,10 @@ import { postingK3Layer } from "./fixtures/posting-k3"
 import { LEDGER_ID, registersK4 } from "./fixtures/registers-k4"
 import { uuid } from "./helpers"
 
-// Запис регістра й операції проведення в серверному каталозі рантайму (спека
-// «Документ» §5.5): розділ `registers`, `operations.post/unpost`,
-// `update.lock`, `unpost.reopen`; клієнтський каталог їх не несе.
+// Запис регістра й операції проведення в серверному каталозі рантайму
+// (`docs/architecture/posting.md` «Ядро документа»): розділ `registers`,
+// `operations.post/unpost`, `update.lock`, `unpost.reopen`; клієнтський каталог
+// їх не несе.
 
 let model: CompiledModel
 let catalog: RuntimeCatalog
@@ -50,9 +51,10 @@ const entry = (name: string) => catalog.objects.find((o) => o.name === name)!
 const report = () => entry("TaskReport")
 
 describe("розділ registers", () => {
-  // Спека «Регістри» §5.3: запис — за контрактом доступу рухів і віртуальними таблицями з
-  // ключем; регістр відомостей без зрізів (`ReportNote`) віртуальних таблиць не
-  // має, тож запису й каналу не має — той самий предикат, що в оракула каналу.
+  // `docs/architecture/registers.md` «Каталог рантайму»: запис — за контрактом
+  // доступу рухів і віртуальними таблицями з ключем; регістр відомостей без
+  // зрізів (`ReportNote`) віртуальних таблиць не має, тож запису й каналу не
+  // має — той самий предикат, що в оракула каналу.
   it("запис є за фактами контракту (доступ рухів і віртуальні таблиці), не за видом: TaskHours і TaskTurnover, без ReportNote", () => {
     expect(catalog.registers?.map((r) => r.name)).toEqual([
       "TaskHours",
@@ -166,8 +168,8 @@ describe("розділ registers", () => {
     ])
   })
 
-  // Спека «Регістри» §5.3: міра має власну колонку й логічне ім'я у стилі проєкту; `balance`
-  // і `turnovers` лишають ім'я ресурсу.
+  // регістри «Каталог рантайму»: міра має власну колонку й логічне ім'я у стилі
+  // проєкту; `balance` і `turnovers` лишають ім'я ресурсу.
   it("balanceAndTurnovers: ім'я міри — <ресурс><Міра>, колонка — фізична <ресурс>_<міра>, тип — суми", () => {
     const hours = catalog.registers!.find((r) => r.id === HOURS)!
     const table = hours.virtualTables.find(
@@ -314,8 +316,9 @@ describe("розділ registers", () => {
   })
 })
 
-// Спека «Регістри» §5.3: хеш форми читання міняє зміна типу ресурсу й не міняє перейменування
-// (логічні імена в хеш не входять, форма передачі називає фізичні колонки).
+// регістри «Каталог рантайму»: хеш форми читання міняє зміна типу ресурсу й не
+// міняє перейменування (логічні імена в хеш не входять, форма передачі називає
+// фізичні колонки).
 describe("readHash запису регістра", () => {
   const TURNOVER_FILE =
     "accumulation-registers/TaskTurnover/TaskTurnover.meta.json"
@@ -453,7 +456,7 @@ describe("пара серед колонок віртуальної таблиц
     const { model: k4, diagnostics } = await compile(registersK4())
     expect(diagnostics.filter((d) => d.severity === "error")).toEqual([])
     const built = buildRuntimeCatalog(k4!)
-    // Інваріант схеми «колонка — одного реквізиту» (спека «Регістри» §5.3)
+    // Інваріант схеми «колонка — одного реквізиту» (регістри «Каталог рантайму»)
     // скомпільований каталог із виміром-парою проходить. Фікстура K4 не має
     // документа-реєстратора, тож інші відмови схеми тут очікувані й не
     // перевіряються.

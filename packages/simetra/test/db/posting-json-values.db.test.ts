@@ -6,8 +6,9 @@ import { postingSession } from "./posting.support"
 
 /**
  * Рядок рухів `post_movements` збирається поле за полем, а не через JSON
- * (спека документа §5.4): значення `Json` доходять до таблиці рухів без змін.
- * Окрема база: запит `TaskHours` тут блок SQL, а регістр має два вимірі `Json`.
+ * (`docs/architecture/posting.md` «Привілейований шлях»): значення `Json`
+ * доходять до таблиці рухів без змін. Окрема база: запит `TaskHours` тут блок
+ * SQL, а регістр має два вимірі `Json`.
  */
 
 const session = postingSession("json_values", [jsonValuesBlock()])

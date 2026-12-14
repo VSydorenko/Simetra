@@ -188,8 +188,9 @@ export async function readIncluded(
           })
           return [object, { keys, rows }] as const
         } catch (error) {
-          // Ціль несумісна (`stale-client`, §10): її значень немає й не буде, а
-          // вигляд власника лишається живим. Без ключів ціль не «зникає»:
+          // Ціль несумісна (`stale-client`, `docs/architecture/client-data.md`
+          // «Звірка сумісності й контракт сесії»): її значень немає й не буде,
+          // а вигляд власника лишається живим. Без ключів ціль не «зникає»:
           // відсутні ключі стали б `removed`.
           if (
             error instanceof CommandFailure &&

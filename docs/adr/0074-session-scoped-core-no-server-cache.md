@@ -3,7 +3,7 @@
 Status: accepted 2026-11-05
 Decided by: architect
 Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §6.6 (Рд13, Рд31, Рд36 у §2); [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §2 (Р41); [П4-D](../superpowers/specs/2026-11-08-p4-d-hosts-design.md) §2 (Дх14)
-Doc: [Читання даних](../architecture/data-read.md)
+Doc: [Читання даних](../architecture/data-read.md), [Шаблон host-а](../architecture/host-template.md)
 
 ## Context
 
@@ -38,7 +38,7 @@ Doc: [Читання даних](../architecture/data-read.md)
   інвалідації; Postgres уже кешує сторінки (Рд31).
 - Тотожність знімка не дає даним іншого суб'єкта чи старих прав пережити
   гідратацію (Рд36). Підтверджено спайком UI/SSR: після гідратації немає запиту
-  даних і зміни DOM ([звіт](../superpowers/specs/2026-11-08-t4-ux-spike-report.md)).
+  даних і зміни DOM ([звіт](../research/runtime/t4-ux-spike-2026-11.md)).
 - T4 закриває рантайм лише на `session-changed`; вихід в іншій вкладці лишив би
   рядки на спільному комп'ютері до перезавантаження (Дх14).
 

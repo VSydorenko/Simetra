@@ -76,8 +76,9 @@ export const COMMAND_CORE_ERRORS = {
     errcode: "P0001",
     message: "principal.own-session-key",
   },
-  // Відмова проведеного документа (спека «Документ» §5.7, §5.1): `mark_deletion` на
-  // рядку зі станом «проведено»; оболонка проведення ділить пару з `post` і тригером
+  // Відмова проведеного документа (`docs/architecture/posting.md` «Незмінність
+  // проведеного», «Ядро документа»): `mark_deletion` на рядку зі станом
+  // «проведено»; оболонка проведення ділить пару з `post` і тригером
   // незмінності. `P0001` — той самий `errcode`, що й `command.conflict`, тож T3
   // мапить пару окремою гілкою до `switch` за кодом і повідомленням разом.
   posted: {
@@ -85,7 +86,7 @@ export const COMMAND_CORE_ERRORS = {
     message: "document.posted",
     reason: "posted",
   },
-  // Відмови станів ядер `post` і `unpost` (спека «Документ» §5.4, §5.9): та
+  // Відмови станів ядер `post` і `unpost` (проведення «Ядра проведення»): та
   // сама форма й `errcode`, що в `posted`; T3 мапить їх у `command.invalid`
   // з `reason`.
   notPosted: {
@@ -98,7 +99,7 @@ export const COMMAND_CORE_ERRORS = {
     message: "document.deletion-marked",
     reason: "deletion-marked",
   },
-  // Обов'язковий при проведенні реквізит рядка ТЧ (§5.4, крок 4): справжній
+  // Обов'язковий при проведенні реквізит рядка ТЧ (проведення «Ядра проведення»): справжній
   // `23502` з `TABLE` і `COLUMN`, як у відмови сховища, тож наявна гілка
   // мапінгу `23502` бачить таблицю й колонку; `DETAIL` — номер рядка ТЧ.
   requiredOnPost: {
@@ -117,9 +118,10 @@ export const COMMAND_CORE_ERRORS = {
 } as const
 
 /**
- * Відмови нумерації (нумерація §5.3): тригер призначення номера кидає
- * `errcode` з `MESSAGE`, а T3 мапить його в `command.invalid` з `reason`.
- * Одна константа для генератора тригера (T1) і мапінгу (T3).
+ * Відмови нумерації (`docs/architecture/numbering.md` «Тригери нумерації»):
+ * тригер призначення номера кидає `errcode` з `MESSAGE`, а T3 мапить його в
+ * `command.invalid` з `reason`. Одна константа для генератора тригера (T1) і
+ * мапінгу (T3).
  */
 export const NUMBERING_ERRORS = {
   errcode: "22023",
@@ -151,8 +153,9 @@ export const HIERARCHY_ISOLATION_ERROR = {
 } as const
 
 /**
- * Читання для контролю залишку відмовляє поза `READ COMMITTED` (спека
- * «Документ» §5.5): знімок транзакції не бачив би закоміченого до замка.
+ * Читання для контролю залишку відмовляє поза `READ COMMITTED` (проведення
+ * «Події й читання для контролю»): знімок транзакції не бачив би закоміченого
+ * до замка.
  */
 export const BALANCE_CHECK_ISOLATION_ERROR = {
   errcode: "0A000",
