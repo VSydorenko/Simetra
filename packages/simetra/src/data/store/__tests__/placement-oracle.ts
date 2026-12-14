@@ -95,6 +95,23 @@ export const shownValues = (row: RowView): Values | undefined =>
     ? undefined
     : row.values
 
+/**
+ * The closed list of old-code exceptions of the placement oracle, each a row
+ * of §5.6 (B2 removes them all). When the list is empty, every placement
+ * source must give a demanding judgement in its pinned run (Р-796-5): the
+ * per-source assertion turns on by itself.
+ */
+export const PLACEMENT_EXCEPTIONS = [
+  "4",
+  "5",
+  "7",
+  "9",
+  "12/17",
+  "13",
+  "14",
+] as const
+export type PlacementException = (typeof PLACEMENT_EXCEPTIONS)[number]
+
 /** Where a placement came from (the table «Місце розміщення», §5.3). */
 export type PlacementSource =
   | "full-load"
@@ -164,8 +181,16 @@ export interface PlacementCopy {
   >
   /** The last visible tuple of each key and the order mark of its change. */
   readonly shown: Map<Key, { tuple: Tuple; seq: number }>
-  /** A placed key seen without visible values since, and why (§5.6 rows 13, 14). */
-  readonly masked: Map<Key, "hidden" | "removed">
+  /**
+   * A placed key seen without visible values, and why (§5.6 rows 13, 14);
+   * `back` — the order mark of its visible tuple when it showed values again.
+   * Only the divergence it came back with is the masked one: a later change
+   * of the tuple drops the mark.
+   */
+  readonly masked: Map<
+    Key,
+    { readonly kind: "hidden" | "removed"; back?: number }
+  >
   /** The last system re-read of the view and whether the old judgement flagged it. */
   lastReread: { seq: number; flags: boolean } | undefined
   /** The key left the composition: its placement goes with it (§5.3). */
@@ -281,7 +306,8 @@ export function oldRereadFlags(sight: RereadSight): boolean {
 /**
  * The visible values of a view's composition against the last seen: a changed
  * tuple takes a new order mark; a placed key seen without visible values
- * remembers what masked it (§5.6 rows 13, 14); a key placed without visible
+ * remembers what masked it until a change after its return (§5.6 rows 13,
+ * 14); a key placed without visible
  * values that shows them now takes them as its placement values — the values
  * the read brought (§5.3, the last row of the table). Returns how many keys
  * took their placement so.
@@ -297,7 +323,9 @@ export function observeCopy(
     const shown = shownValues(row)
     if (shown === undefined) {
       if (copy.keys.get(row.key) !== undefined)
-        copy.masked.set(row.key, row.state === "removed" ? "removed" : "hidden")
+        copy.masked.set(row.key, {
+          kind: row.state === "removed" ? "removed" : "hidden",
+        })
       continue
     }
     const tuple = tupleOf(spec, shown)
@@ -314,6 +342,11 @@ export function observeCopy(
     const last = copy.shown.get(row.key)
     if (last === undefined || !sameTuple(last.tuple, tuple))
       copy.shown.set(row.key, { tuple, seq: mark() })
+    const masked = copy.masked.get(row.key)
+    const seq = copy.shown.get(row.key)!.seq
+    if (masked !== undefined && masked.back === undefined) masked.back = seq
+    else if (masked !== undefined && masked.back !== seq)
+      copy.masked.delete(row.key)
   }
   return madeVisible
 }

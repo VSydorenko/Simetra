@@ -95,13 +95,16 @@ import {
   judgeKey,
   observeCopy,
   oldRereadFlags,
+  PLACEMENT_EXCEPTIONS,
   placementCounters,
   resetPlacementCounters,
   sameTuple,
   shownValues,
   showTuple,
+  sortFields,
   tupleOf,
   type PlacementCopy,
+  type PlacementException,
   type PlacementSource,
 } from "./placement-oracle"
 import {
@@ -3364,46 +3367,69 @@ async function runModelOn(
     return writes.ownJudgeState(key) === "unsure" ? "unsure" : true
   }
   /**
-   * Чим прийшла показана версія ключа (журнал доставок моделі й журнал
-   * фейка): `run` — відповідь власного запису; `key` — читання за ключем чи
-   * ціль `include` (§5.6 рядок 4); `list` — завантаження, сторінка чи
-   * перечитування іншого вигляду (у рядку 4 не назване — див. звіт B0).
+   * Спроба, якій належить частина журналу фейка: подія читання з тим самим
+   * запитом і тим самим місцем частини серед частин-запитів даних (як
+   * `settleJournalViolations`).
    */
-  const deliveredBy = (object: ObjectName, key: Key, version: number) => {
-    const by = {
-      run: runDelivered.has(`${id(object, key)}\u0000${version}`),
-      key: false,
-      list: false,
+  const attemptOfPart = (entry: FakeReadLog) => {
+    const parts = fake.log.filter((p) => p.request === entry.request)
+    const at = parts.indexOf(entry)
+    const request = fake.requestParts[entry.request]
+    let slot = 0
+    for (const event of reads.events) {
+      if (event.journal !== entry.request) continue
+      const mine = slot++
+      if (request?.[mine]?.type !== "query") continue
+      const queries = request
+        .slice(0, mine)
+        .filter((p) => p.type === "query").length
+      if (queries === at) return event.attempt
     }
-    const ref = objectOf(object).ref
-    for (const d of deliveries.get(id(object, key)) ?? []) {
-      if (d.rows.get(key) !== version) continue
-      const q = fake.log[d.index]?.query
-      if (q === undefined) continue
-      if ("id" in q || keysOf(q).length > 0 || q.object.name !== ref.name)
-        by.key = true
-      else by.list = true
-    }
-    return by
+    return undefined
   }
-
-  /** `deliveredBy` over the reads of a hydrated core (`mine` of `rehydrate`). */
-  const deliveredIn = (
-    entries: readonly FakeReadLog[],
+  /** The view (index of `SPECS`, -1 — none) whose attempt read the part. */
+  const viewOfPart = (
+    entry: FakeReadLog,
+    registry: typeof internals.registry
+  ) => {
+    const attempt = attemptOfPart(entry)
+    const start = reads.attempts.find(
+      (a) => a.attempt === attempt && a.phase === "started"
+    )
+    return start === undefined
+      ? -1
+      : SPECS.findIndex(
+          (spec) => registry.find(spec)?.targetId === start.target.id
+        )
+  }
+  /**
+   * Чим прийшла показана версія ключа вигляду `v` (журнал доставок моделі й
+   * журнал фейка): `run` — відповідь власного запису; `other` — читання за
+   * ключем, ціль `include` чи список іншого вигляду (рядок 4 §5.6; читання
+   * іншого вигляду — поправка рядка 4, яку вносить архітекторка). Власна
+   * сторінка, завантаження й перечитування вигляду — не рядок 4.
+   */
+  const deliveredBy = (
+    v: number,
+    entries: readonly (FakeReadLog | undefined)[],
+    registry: typeof internals.registry,
     object: ObjectName,
     key: Key,
     version: number
   ) => {
-    const by = { key: false, list: false }
+    const by = {
+      run: runDelivered.has(`${id(object, key)}\u0000${version}`),
+      other: false,
+    }
     const ref = objectOf(object).ref
     for (const entry of entries) {
-      const q = entry.query
-      if (q === undefined || entry.response === undefined) continue
+      const q = entry?.query
+      if (q === undefined || entry!.response === undefined) continue
       if ("tabularSection" in q) continue
       const result = readResultFromWire(
         fake.index,
         q,
-        entry.response
+        entry!.response
       ) as ReadRows
       const rows = [
         ...(q.object.name === ref.name ? result.rows : []),
@@ -3411,16 +3437,26 @@ async function runModelOn(
       ]
       if (!rows.some((r) => r.ref === key && r.version === version)) continue
       if ("id" in q || keysOf(q).length > 0 || q.object.name !== ref.name)
-        by.key = true
-      else by.list = true
+        by.other = true
+      else {
+        const reader = viewOfPart(entry!, registry)
+        if (reader >= 0 && reader !== v) by.other = true
+      }
     }
     return by
   }
+  /** The reads of the core that delivered this version of the key. */
+  const deliveriesOf = (object: ObjectName, key: Key, version: number) =>
+    (deliveries.get(id(object, key)) ?? []).flatMap((d) =>
+      d.rows.get(key) === version ? [fake.log[d.index]] : []
+    )
 
   /**
-   * Винятки старого коду (до B2) — закритий перелік, кожен — рядок §5.6
-   * (лишились ті, що прогони показали); B2 знімає їх усі. Ключ не на своєму
-   * місці, а знімок без ознаки:
+   * Винятки старого коду (до B2) — закритий перелік `PLACEMENT_EXCEPTIONS`,
+   * кожен — рядок §5.6 (лишились ті, що прогони показали); B2 знімає їх
+   * усі. Ключ не на своєму місці, а знімок без ознаки:
+   * - старий суд власного запису настав після зміни й мав поставити ознаку
+   *   (фільтр приймає рядок, кортеж бази черги інший) — винятку немає;
    * - рядки 12, 17 — значення розміщення з рядка відповіді сторінки, який
    *   сховище вже тримало новішим, і видимі значення відтоді не змінювались;
    * - системне перечитування вигляду судило видимі значення після їхньої
@@ -3428,11 +3464,11 @@ async function runModelOn(
    *   `full` за сусідами, рядок 7 — ключ у сторінках вікна; власне створення
    *   поза старим судом (рядок 11) прогони не показали — винятку немає;
    * - жодне системне перечитування ще не судило зміни: рядок 14 — ключ
-   *   повернувся з `removed`; рядки 9 і 13 — значення приніс власний запис
-   *   (13 — над схованим рядком), а суд черги ще не настав чи його база
-   *   дорівнює підтвердженому рядку; рядок 4 — читання за ключем чи ціль
-   *   `include`; `4-list` — завантаження, сторінка чи перечитування іншого
-   *   вигляду (рядок 4 його не називає — розвилка у звіті B0).
+   *   повернувся з `removed` з цією розбіжністю; рядки 9 і 13 — значення
+   *   приніс власний запис, суд черги ще не настав чи його база дорівнює
+   *   підтвердженому рядку (13 — розбіжність, з якою ключ повернувся з
+   *   `hidden`); рядок 4 — читання за ключем, ціль `include` чи список
+   *   іншого вигляду.
    * Перечитування, яке за старим судом мало поставити ознаку, винятку не дає.
    */
   const exceptionOf = (
@@ -3440,38 +3476,41 @@ async function runModelOn(
     key: Key,
     version: number,
     cond: 1 | 2
-  ): string | undefined => {
+  ): PlacementException | undefined => {
     const copy = copyOf(v)
+    const spec = SPECS[v]!
     const changed = copy.shown.get(key)!.seq
+    const old = ownJudgedAt.get(key)
+    if (
+      predicateOf(key) === false &&
+      old !== undefined &&
+      old.seq > changed &&
+      acceptsFilter(spec, old.values) &&
+      !sameTuple(tupleOf(spec, old.base), tupleOf(spec, old.values))
+    )
+      return undefined
     const placed = copy.placedAt.get(key)
     if (cond === 1 && placed?.stale === true && changed <= placed.seq)
       return "12/17"
     const reread = copy.lastReread
     if (reread !== undefined && reread.seq > changed) {
       if (reread.flags || copy.created.has(key)) return undefined
-      return SPECS[v]!.kind === "full" ? "5" : "7"
+      return spec.kind === "full" ? "5" : "7"
     }
     const masked = copy.masked.get(key)
-    if (masked === "removed") return "14"
-    const by = deliveredBy(SPECS[v]!.object, key, version)
-    if (predicateOf(key) !== false || by.run) {
-      // Суд черги вже настав після зміни: старий суд ставив ознаку, коли
-      // фільтр приймає рядок, а кортеж бази черги інший, — тоді винятку немає.
-      const old = ownJudgedAt.get(key)
-      const spec = SPECS[v]!
-      if (
-        predicateOf(key) === false &&
-        old !== undefined &&
-        old.seq > changed &&
-        acceptsFilter(spec, old.values) &&
-        !sameTuple(tupleOf(spec, old.base), tupleOf(spec, old.values))
-      )
-        return undefined
-      return masked === "hidden" ? "13" : "9"
-    }
-    if (by.key) return "4"
-    if (by.list) return "4-list"
-    return undefined
+    const back = masked?.back === changed ? masked.kind : undefined
+    if (back === "removed") return "14"
+    const by = deliveredBy(
+      v,
+      deliveriesOf(spec.object, key, version),
+      internals.registry,
+      spec.object,
+      key,
+      version
+    )
+    if (predicateOf(key) !== false || by.run)
+      return back === "hidden" ? "13" : "9"
+    return by.other ? "4" : undefined
   }
 
   /**
@@ -3488,6 +3527,9 @@ async function runModelOn(
   ) => {
     for (const note of placementNotes.splice(0)) placementFail(label, note)
     if (closed !== undefined) return
+    // Спершу кожна зміна кроку дістає мітку, і лише потім — суд черги: зміна,
+    // яку побачила лише перевірка кроку, лягла до суду, а не після нього.
+    for (const [v, spec] of SPECS.entries()) if (isPlaced(spec)) observe(v)
     // Старий суд власного запису (`judgeOwnRow`, рядок 9 §5.6), що настав на
     // кроці: база черги проти підтвердженого рядка.
     for (const [key, judge] of judged)
@@ -3504,7 +3546,6 @@ async function runModelOn(
         })
     for (const [v, spec] of SPECS.entries()) {
       if (!isPlaced(spec)) continue
-      observe(v)
       const copy = copyOf(v)
       const snap = handles[v]!.getSnapshot()
       const composition = new Set(snap.rows.map((r) => r.key))
@@ -3816,11 +3857,11 @@ async function runModelOn(
     if (spec.kind !== "full" && spec.kind !== "window") return b
     if (judged.size === 0 || spec.object !== TASK) return b
     const gone = new Set<Key>()
-    for (const [key, judge] of judged) {
-      const values = judge.values
+    for (const [key, own] of judged) {
+      const values = own.values
       if (!b.keys.includes(key) || values === undefined) continue
       if (!Object.hasOwn(values, "title")) continue
-      const strict = judge.due && judge.sure
+      const strict = own.due && own.sure
       const stays = seen.keys.includes(key)
       const title = String(values.title)
       if (!acceptsFilter(spec, values)) {
@@ -3835,9 +3876,24 @@ async function runModelOn(
         gone.add(key)
         ownJudges.delete(key)
         if (strict) writeCounters.ownLeft++
+        continue
       }
-      // Прийнятий рядок зі зміненим полем сортування судить оракул
-      // розміщення (`placement`): база черги — старий суд, рядок 9 §5.6.
+      // Прийнятий рядок зі зміненим полем сортування в судженому прогоні
+      // судить оракул розміщення (`placement`, рядок 9 §5.6); прогін без
+      // нього (випадкові сиди) судить тут за старим судом черги.
+      if (
+        !judge &&
+        strict &&
+        stays &&
+        own.base !== undefined &&
+        sortFields(spec).length > 0 &&
+        !sameTuple(tupleOf(spec, own.base.values), tupleOf(spec, values)) &&
+        !seen.needsRefresh
+      )
+        fail(
+          label,
+          `view ${v}: the own write of ${key} moved the sort field ${showTuple(tupleOf(spec, own.base.values))} → ${showTuple(tupleOf(spec, values))}, no needsRefresh`
+        )
     }
     return gone.size === 0
       ? b
@@ -4050,7 +4106,14 @@ async function runModelOn(
             )) {
               const reread = copy.lastReread
               const changed = copy.shown.get(row.key)!.seq
-              const by = deliveredIn(mine, spec.object, row.key, row.version)
+              const by = deliveredBy(
+                v,
+                mine,
+                nextRegistry,
+                spec.object,
+                row.key,
+                row.version
+              )
               const row56 =
                 reread !== undefined && reread.seq > changed
                   ? reread.flags
@@ -4058,11 +4121,9 @@ async function runModelOn(
                     : spec.kind === "full"
                       ? "5"
                       : "7"
-                  : by.key
+                  : by.other
                     ? "4"
-                    : by.list
-                      ? "4-list"
-                      : undefined
+                    : undefined
               if (row56 !== undefined) {
                 if (!snap.needsRefresh)
                   placementCounters.exceptions[row56] =
@@ -6974,7 +7035,7 @@ const searchOracles = process.env.CORE_MODEL_SEED === "random"
 const assertPlacementJudged = (
   profile: string,
   sources: readonly PlacementSource[],
-  exceptions: readonly string[]
+  exceptions: readonly PlacementException[]
 ) => {
   if (searchOracles) return
   expect(
@@ -6991,6 +7052,14 @@ const assertPlacementJudged = (
       placementCounters.exceptions[row] ?? 0,
       `the placement exception of row ${row} never fired (${profile})`
     ).toBeGreaterThan(0)
+  // Поки старий код має винятки, ключі більшості джерел закриває виняток;
+  // коли B2 зніме останній, кожне джерело мусить дати вимогливе судження.
+  if ((PLACEMENT_EXCEPTIONS as readonly string[]).length === 0)
+    for (const source of sources)
+      expect(
+        placementCounters.demandedBy[source],
+        `no demanding placement judgement of a key placed by ${source} (${profile})`
+      ).toBeGreaterThan(0)
 }
 const judgedRun = (profile: keyof typeof PINNED_SEEDS) =>
   searchOracles ? {} : { seed: PINNED_SEEDS[profile] }
@@ -7039,7 +7108,7 @@ describe("core model", () => {
       assertPlacementJudged(
         "plain",
         ["full-load", "window-page", "hydration", "made-visible"],
-        ["4", "4-list", "5", "14"]
+        ["4", "5", "14"]
       )
       expect(idleChecks, "no step in an idle window (plain)").toBeGreaterThan(0)
     },
@@ -7284,7 +7353,19 @@ describe("the time budget of a property", () => {
     (steps, preloaded, profile) => {
       started++
       return modelRun(
-        runModel(steps, preloaded, profile).finally(() => {
+        // Без О1–О4 й оракула розміщення: кількість прогонів тут залежить від
+        // швидкості машини, а судять лише закріплені сиди.
+        runModel(
+          steps,
+          preloaded,
+          profile,
+          [],
+          true,
+          false,
+          false,
+          REVALIDATE_MS,
+          false
+        ).finally(() => {
           finished++
         })
       )
