@@ -254,7 +254,8 @@ const registerVirtualTableKindSchema = z.enum(VIRTUAL_TABLE_KINDS)
  * `fields` — реквізити регістра за роллю; `movements` — колонки таблиці рухів
  * і ключ рядка (реєстратор, номер рядка); віртуальна таблиця несе власні
  * колонки результату й ключ групування. `readHash` — хеш форми читання, за
- * яким клієнт звіряє сумісність (спека П4-B §10).
+ * яким клієнт звіряє сумісність (`docs/architecture/client-data.md` «Звірка
+ * сумісності й контракт сесії»).
  */
 export const catalogEntryRegisterSchema = z.strictObject({
   id: z.guid(),

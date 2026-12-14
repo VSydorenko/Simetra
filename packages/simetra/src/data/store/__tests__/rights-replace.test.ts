@@ -2660,8 +2660,9 @@ const inspectRows = (core: CoreSession) =>
     0
   )
 
-// П4-B §9.2: грубий `can` ядра читає лише знімок `core.rights()`.
-describe("the coarse can of the core (§9.2)", () => {
+// `docs/architecture/client-data.md` «Кеш прав клієнта» «Обчислювач»: грубий
+// `can` ядра читає лише знімок `core.rights()`.
+describe("the coarse can of the core (client-data «Кеш прав клієнта» «Обчислювач»)", () => {
   it("unknown before the first snapshot; a replacement changes the answer and notifies outside commit", async () => {
     const h = harness()
     expect(h.core.can("read", TASK, { scope: S })).toBe("unknown")

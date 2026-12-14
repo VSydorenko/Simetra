@@ -22,9 +22,9 @@ import { hasFixedBody } from "../sql/units"
 import { catalog, metaFiles, project } from "./helpers"
 
 /**
- * Генератор `rights_client_snapshot()` (спека П4-B §9.1): текст і гранти, які
- * дає компілятор. Що функція повертає під claims — DB-тест
- * `rights-client-snapshot`.
+ * Генератор `rights_client_snapshot()` (`docs/architecture/client-data.md` «Кеш
+ * прав клієнта» «Знімок»): текст і гранти, які дає компілятор. Що функція
+ * повертає під claims — DB-тест `rights-client-snapshot`.
  */
 
 const NAME = RIGHTS_CLIENT_SNAPSHOT_FUNCTION_NAME

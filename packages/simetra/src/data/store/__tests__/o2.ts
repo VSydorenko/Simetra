@@ -7,7 +7,7 @@ import type { FakeReadLog, FakeSource } from "../testing/fake-source"
 import type { StampedEvent } from "./oracles"
 
 /*
- * Оракул О2 (спека ядра синхронізації §5.13).
+ * Оракул О2 (`docs/architecture/client-data.md` «Діагностика й оракули»).
  * `sync()` каже, що ядро обіцяє; дотримання обіцянки судять незалежні
  * спостереження: події `watchReads`/`watchAttempts` і журнал фейкового
  * джерела. Поля `Subset` і `ReaderTarget` оракул не бачить.

@@ -231,10 +231,12 @@ export interface ReadOptions {
    */
   readonly ownFlight?: (flight: Flight) => boolean
   /**
-   * The late refusal of the gate (`stale-object`, P4-B spec §10): asked for
-   * each part at the start of its limiter task, after grouping. A part of an
-   * object it names goes out as `command.stale-client` without a request.
-   * Without it (a source called directly by a test) no part is refused.
+   * The late refusal of the gate (`stale-object`,
+   * `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»):
+   * asked for each part at the start of its limiter task, after grouping. A
+   * part of an object it names goes out as `command.stale-client` without a
+   * request. Without it (a source called directly by a test) no part is
+   * refused.
    */
   readonly staleObject?: (object: ObjectName) => boolean
 }
@@ -521,9 +523,10 @@ export function createCoreSource(
   const objectOf = (part: CorePart): MetadataRef | undefined =>
     part.type === "query" ? part.query.object : undefined
 
-  // Пізня відмова шлюзу (`stale-client`, §10): частина, що вже
-  // стоїть у черзі обмежувача, не йде на сервер, коли дійде черга. Липкість
-  // дає позначка ядра, власної множини джерело не тримає.
+  // Пізня відмова шлюзу (`stale-client`, ядро даних «Звірка сумісності й
+  // контракт сесії»): частина, що вже стоїть у черзі обмежувача, не йде на
+  // сервер, коли дійде черга. Липкість дає позначка ядра, власної множини
+  // джерело не тримає.
   const isRefused = (
     part: CorePart,
     staleObject: ReadOptions["staleObject"]

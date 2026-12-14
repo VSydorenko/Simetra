@@ -9,8 +9,8 @@ import { ident } from "./read"
 
 /**
  * Частина `rights` пакета читання (`docs/architecture/data-read.md`
- * «Конверт і обробник», П4-B §9.1): знімок прав поточного користувача й його
- * відбиток `rightsVersion`.
+ * «Конверт і обробник», `docs/architecture/client-data.md` «Кеш прав клієнта»
+ * «Знімок»): знімок прав поточного користувача й його відбиток `rightsVersion`.
  */
 
 /** Оператор знімка: функцію T1 судить роль запиту, як і політики читання. */
@@ -19,7 +19,9 @@ export const RIGHTS_SNAPSHOT_STATEMENT = {
   params: [] as readonly string[],
 }
 
-/** Знімок аноніма й недійсного користувача: без звернення до бази (П4-B §9.1). */
+/**
+ * Знімок аноніма й недійсного користувача: без звернення до бази (ядро даних
+ * «Кеш прав клієнта» «Знімок»). */
 export const ANONYMOUS_SNAPSHOT: RightsSnapshot = Object.freeze({
   userId: null,
   scopeSets: [],

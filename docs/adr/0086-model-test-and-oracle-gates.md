@@ -3,6 +3,7 @@
 Status: accepted 2026-11-08
 Decided by: architect (approved by owner)
 Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §12 (Рд38, Рд45 у §2); [рішення про рушій T4](../superpowers/specs/2026-11-08-t4-engine-decision.md) §3.8; [платформна](../superpowers/specs/2026-09-24-simetra-platform-design.md) §11
+Doc: [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context
 

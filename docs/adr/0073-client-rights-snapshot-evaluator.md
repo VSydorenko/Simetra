@@ -3,6 +3,7 @@
 Status: accepted 2026-11-05
 Decided by: architect
 Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §9 (Рд11 у §2)
+Doc: [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context
 

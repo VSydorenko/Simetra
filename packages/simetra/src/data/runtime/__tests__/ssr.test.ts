@@ -35,8 +35,10 @@ import {
 } from "../runtime"
 
 /*
- * Знімок рантайму, гідрація й звірка (спека П4-B §6.6, §10). Транспорт — міст до фейкового сервера, що вміє відповісти
- * `stale-client` об'єкта (частиною читання, записом чи відповіддю `version`).
+ * Знімок рантайму, гідрація й звірка (спека П4-B §6.6,
+ * `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»).
+ * Транспорт — міст до фейкового сервера, що вміє відповісти `stale-client`
+ * об'єкта (частиною читання, записом чи відповіддю `version`).
  */
 
 const BAD_HASH = "1".repeat(64)
@@ -683,7 +685,7 @@ describe("the reconciliation after hydration", () => {
   })
 })
 
-describe("a stale-client object is closed until reload (spec §10)", () => {
+describe("a stale-client object is closed until reload (client-data «Звірка сумісності й контракт сесії»)", () => {
   type Cause = "refused part" | "version answer" | "refused write"
 
   /** A hydrated runtime over views of TASK and ORG, with the cause armed. */
