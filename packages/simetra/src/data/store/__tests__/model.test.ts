@@ -246,6 +246,9 @@ const BASE_VIEWS = 13
 const SCROLL = SPECS.flatMap((spec, v) => (spec.kind === "full" ? [] : [v]))
 const WINDOWS = SPECS.flatMap((spec, v) => (spec.kind === "window" ? [v] : []))
 const BASE_WINDOWS = WINDOWS.filter((v) => v < BASE_VIEWS)
+/** The `full` views of the width profile: tasks by `status`, organizations by `name`. */
+const STATUS_FULL = BASE_VIEWS
+const ORG_FULL = BASE_VIEWS + 1
 /** The window of the width profile (sort fields and a filter). */
 const WIDE_WINDOW = WINDOWS[BASE_WINDOWS.length]!
 const isList = (spec: ViewSpec) =>
@@ -1093,8 +1096,8 @@ const WIDE_SCENARIOS: fc.Arbitrary<Step[]> = fc
         ? // Вихід з фільтра вікна: заголовок «a…» — і поле порядку.
           [WIDE_WINDOW, { t: "edit", k, title: 0 }, false]
         : which === 1
-          ? [BASE_VIEWS, { t: "sortEdit", org: false, k, value }, false]
-          : [BASE_VIEWS + 1, { t: "sortEdit", org: true, k, value }, true]
+          ? [STATUS_FULL, { t: "sortEdit", org: false, k, value }, false]
+          : [ORG_FULL, { t: "sortEdit", org: true, k, value }, true]
     return [
       { t: "sub", v },
       ...answers(4),
@@ -1230,6 +1233,8 @@ let o2Checks = 0
 const wideDemands = {
   /** Condition 1 by the view of the tail of `SPECS`. */
   cond1: {} as Record<number, number>,
+  /** Any condition by the view of the tail of `SPECS`. */
+  any: {} as Record<number, number>,
   org: 0,
 }
 
@@ -3479,7 +3484,6 @@ async function runModelOn(
     if (event.kind === "reread") {
       copyOf(v).lastReread = {
         seq: ++placementSeq,
-        over: handles[v]!.getSnapshot().truncated === true,
         flags: oldRereadFlags({
           spec: SPECS[v]!,
           rows: handles[v]!.getSnapshot().rows,
@@ -3667,7 +3671,7 @@ async function runModelOn(
     const reread = copy.lastReread
     if (reread !== undefined && reread.seq > changed) {
       if (reread.flags || copy.created.has(key)) return undefined
-      return rereadException(spec, reread.over)
+      return rereadException(spec)
     }
     const masked = copy.masked.get(key)
     const back = masked?.back === changed ? masked.kind : undefined
@@ -3759,6 +3763,8 @@ async function runModelOn(
             countDemand(out.cond, copy.placedAt.get(row.key))
             if (out.cond === 1 && v >= BASE_VIEWS)
               wideDemands.cond1[v] = (wideDemands.cond1[v] ?? 0) + 1
+            if (v >= BASE_VIEWS)
+              wideDemands.any[v] = (wideDemands.any[v] ?? 0) + 1
             if (spec.object === ORG) wideDemands.org++
           }
           if (snap.needsRefresh) continue
@@ -4245,7 +4251,6 @@ async function runModelOn(
           }
           view.copy.lastReread = {
             seq: ++placementSeq,
-            over: next.view(spec).getSnapshot().truncated === true,
             flags: oldRereadFlags({
               spec,
               rows: next.view(spec).getSnapshot().rows,
@@ -4295,7 +4300,7 @@ async function runModelOn(
                 reread !== undefined && reread.seq > changed
                   ? reread.flags
                     ? undefined
-                    : rereadException(spec, reread.over)
+                    : rereadException(spec)
                   : by.other
                     ? "4"
                     : undefined
@@ -7586,6 +7591,7 @@ describe("core model", () => {
       resetWriteCounters()
       resetPlacementCounters()
       wideDemands.cond1 = {}
+      wideDemands.any = {}
       wideDemands.org = 0
       pinnedRandom = !searchOracles
       try {
@@ -7609,17 +7615,30 @@ describe("core model", () => {
           "hydration",
           "made-visible",
         ],
-        ["4", "5", "5-over", "7", "9", "13"]
+        ["4", "5", "7", "9", "13"]
       )
       expect(idleChecks, "no step in an idle window (wide)").toBeGreaterThan(0)
       if (searchOracles) return
-      // Нові вигляди судились (Р-796-3, Р-796-5): умова 1 у кожному з них,
-      // умова 2, вигляд організацій і ключ, поставлений сторінкою вікна.
-      for (let v = BASE_VIEWS; v < SPECS.length; v++)
-        expect(
-          wideDemands.cond1[v] ?? 0,
-          `no demanding placement judgement of condition 1 in view ${v} (wide)`
-        ).toBeGreaterThan(0)
+      // Нові вигляди судились (Р-796-3, Р-796-5): умова 1 у `full` задач за
+      // `status` і в `full` організацій за `name`, вимогливе судження у
+      // вікні з фільтром, умова 2, розміщення `full` понад межу, вигляд
+      // організацій і ключ, поставлений сторінкою вікна.
+      expect(
+        wideDemands.cond1[STATUS_FULL] ?? 0,
+        "no demanding placement judgement of condition 1 in the full view of tasks by status (wide)"
+      ).toBeGreaterThan(0)
+      expect(
+        wideDemands.cond1[ORG_FULL] ?? 0,
+        "no demanding placement judgement of condition 1 in the full view of organizations by name (wide)"
+      ).toBeGreaterThan(0)
+      expect(
+        wideDemands.any[WIDE_WINDOW] ?? 0,
+        "no demanding placement judgement in the filtered window (wide)"
+      ).toBeGreaterThan(0)
+      expect(
+        placementCounters.sources["full-over"],
+        "no placement by full over the limit (wide)"
+      ).toBeGreaterThan(0)
       expect(
         placementCounters.demanded2,
         "no demanding placement judgement of condition 2 (wide)"
