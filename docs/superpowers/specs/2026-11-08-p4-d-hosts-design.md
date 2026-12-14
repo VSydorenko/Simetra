@@ -72,7 +72,7 @@ chromium/webkit × production/dev і стиснення відповідей (§
 | Дх6 | **Підписи — логічні імена; колонки списку — не ліниві атрибути шапки в порядку каталогу.** Нового поля метаданих (представлення, колонки, `title` у клієнтському каталозі, `residency`) зріз не вводить. Стратегію списку задають налаштування рантайму даних (Рд19) | `title` і переклади — одна робота з локаллю; поле колонок — частина декларації хостів сторінок решти П4-D | немає |
 | Дх7 | **Два шляхи транспорту, розділені будовою.** Клієнтський рантайм шле конверт через одну Server Function даних (`dataFn`); вона завжди передає обробнику факти HTTP-запиту. Серверний рантайм під час SSR кличе обробник з `{ inProcess: true }` через серверну функцію `ssrTransport` у `src/server/ssr-transport.ts`, обгорнуту `createServerOnlyFn` (виклик на клієнті кидає виняток), а не `createServerFn`. Літерал `inProcess` і `createServerFn` поруч з ним лінт дозволяє лише там, де названо (§4.7) | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | закриває вимогу «правильність розрізнення — тест шаблону» спеки П4-B §4.5 |
 | Дх8 | **Межу тіла й заголовки ставить серверний entry шаблону.** `src/server.ts` обгортає обробник Start: кожне тіло не-`GET`/`HEAD` запиту понад межу відмовлено до розбору (за `Content-Length`, а без нього — потоком-лічильником); `Content-Encoding` тіла, відмінний від `identity`, — відмова; кожна неасетна відповідь — `Cache-Control: no-store`, HTML — `private, no-store` і `Vary: Cookie` | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | закриває рядок «Як host обмежує тіло Server Function» спеки П4-B §14.3 для `node-server` |
-| Дх9 | **Оракул лишається в `packages/test-host`** — вхід `exports` `test-host/oracle` (записувач, правила, обв'язка Playwright). E2e шаблону лежать поза застосунком, у `packages/create-simetra-app/e2e/`, і лише вони беруть `test-host/oracle`; `template/` не залежить від `test-host` навіть у devDependencies. Інструментування e2e-збірки (лічильник транспорту, обгортка порту, журнал Server Function, глобали обв'язки) підставляє e2e-конфіг Vite аліасом модуля `#instrument`; у шаблоні цей модуль — порожня реалізація без тестових посилань. Тест: дерево `template/` і його `package.json` не містять посилань на `test-host`, `frame-oracle` і `simetra/*/testing` (рішення архітекторки 2026-11-08) | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | спека П4-B §12 — оракул як гейт шаблону (Додаток А) |
+| Дх9 | **Оракул лишається в `packages/test-host`** — вхід `exports` `test-host/oracle` (записувач, правила, обв'язка Playwright). E2e шаблону лежать поза застосунком, у `packages/create-simetra-app/e2e/`, і лише вони беруть `test-host/oracle`; `template/` не залежить від `test-host` навіть у devDependencies. Інструментування e2e-збірки (лічильник транспорту, обгортка порту, журнал Server Function, глобали обв'язки) підставлятиме e2e-конфіг Vite аліасом модуля `#instrument` — його будує блок якості B3-10 (#210); до нього e2e-збірка бере той самий порожній модуль, що й production. У шаблоні цей модуль — порожня реалізація без тестових посилань. Тест: дерево `template/` і його `package.json` не містять посилань на `test-host`, `frame-oracle` і `simetra/*/testing` (рішення архітекторки 2026-11-08) | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | спека П4-B §12 — оракул як гейт шаблону (Додаток А) |
 | Дх10 | **Хости сторінок T5 стоять на публічному API T4 і нічого не знають про host.** `ListHost` і `CardHost` беруть хуки з `simetra/data/react`, `VirtualList` — з `simetra/ui`, навігацію — через інтерфейс адаптера навігації T5. Маршрути з одного рядка — T6 на TanStack Router; рантайм loader бере з контексту роутера (§6) | Р16: T5 не імпортує роутера й host-фреймворку; критерій «один рядок» тримає T6 | немає |
 | Дх11 | **Плагін `anonymous` увімкнено за профілем, екрана гостя немає.** Шаблон вмикає плагін, бо від нього залежать колонка `isAnonymous` і тригер провізії (спека профілю §4.1). Анонімна сесія для маршрутів з даними — як відсутність сесії: рантайму даних немає, перенаправлення на вхід | [ADR-0087](../../adr/0087-postgres-profile-roles.md) | немає |
 | Дх12 | **Маршрути сигналів — у шаблоні host-а:** `GET` JWKS, `POST connection-token` і `POST channel-tokens` під `/simetra/signals/`. Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Маршрути сигналів». | Серверна половина — маршрути шаблону `src/server/signal-routes.ts`; вимкнений режим лишає наявні розгортання без Centrifugo незмінними | немає |
@@ -87,7 +87,7 @@ chromium/webkit × production/dev і стиснення відповідей (§
 | `packages/simetra/src/shell` (`simetra/shell`) | T6 | `entityListRoute`, `entityCardRoute`, адаптер навігації `routerNavigation` | T5, `@tanstack/react-router` |
 | `packages/simetra/src/server` | T3 | експорт `checkRequestOrigin` (§4.2) | — |
 | `packages/create-simetra-app/template` | застосунок | маршрути, фабрика роутера, серверний entry, Server Function даних, SSR-транспорт, сесія Better Auth, зв'язування рантайму, метадані `Client` і `Country`, скрипти, лінт споживача, порожній `src/instrument.ts` | `simetra/*`, TanStack Start, `better-auth`, `pg` |
-| `packages/create-simetra-app/e2e` | тести шаблону | сценарії оракула, бюджети, безпекові кейси, e2e-конфіг Vite з аліасом `#instrument`, фікстури бази | `@playwright/test`, `pg`; з B3-10 спеки П4-B — `test-host/oracle`, `simetra/data/testing` |
+| `packages/create-simetra-app/e2e` | тести шаблону | сценарії оракула, бюджети, безпекові кейси, e2e-конфіг Vite з аліасом `#instrument` (з B3-10, #210), фікстури бази | `@playwright/test`, `pg`; з B3-10 спеки П4-B — `test-host/oracle`, `simetra/data/testing` |
 
 - Нові залежності T5 і T6 — необов'язкові peer входів `./ui` і `./shell` з
   точним dev-піном (як `@tanstack/react-virtual` у B3-3). `@tanstack/react-form`
@@ -127,8 +127,8 @@ chromium/webkit × production/dev і стиснення відповідей (§
 
 Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Серверний entry».
 
-**Виняток — завантаження файлу** (`POST /api/files/$object`, спека профілю
-`postgres` §8): `limitBody` його не застосовує, межею служить `maxBytes`
+**Виняток — завантаження файлу** (будують ПГ-5 Б #128 і «Файли в картці» #491; у коді маршруту й винятку ще немає) (`POST /api/files/$object`, спека профілю
+`postgres` §8): `limitBody` його не застосовуватиме, межею служить `maxBytes`
 об'єкта (відповідь 413 до читання тіла); сире тіло йде потоком у
 `FileStore.put`, метадані — в заголовку `X-Simetra-File` за суворою
 схемою.
@@ -353,8 +353,8 @@ Server Function з результатом дає лише **e2e-збірка**
 
 ### 8.1 Оракул заборонених кадрів
 
-Оракул (Дх9) біжить на e2e-збірці шаблону в Chromium і WebKit, у
-production- і dev-режимі, проти справжньої бази стеку `postgres`
+Оракул (Дх9) з блоком якості B3-10 (#210) біжить на e2e-збірці шаблону в Chromium і WebKit, у
+production- і dev-режимі; до нього e2e шаблону біжать лише в Chromium на production-збірці (`MATRIX` у `packages/create-simetra-app/e2e/playwright.config.ts`), проти справжньої бази стеку `postgres`
 (`pnpm db:pg:start`) з тегованою базою прогону (`AGENTS.md`, правила
 стеку). Сценарії:
 
@@ -393,7 +393,7 @@ DOM і журнал Server Function з точним результатом). З�
 Бюджети спеки П4-B §12 для сценаріїв 1–4, 8 і 9 (рядки `resume()`):
 лічильник транспорту T4 у клієнті (`simetra/data/testing`), звірений з
 мережевим журналом Playwright, і обгортка порту бази T3 у зв'язуванні
-рантайму. **E2e-збірка** — збірка шаблону з e2e-конфігом Vite
+рантайму. **E2e-збірка** (з B3-10, #210) — збірка шаблону з e2e-конфігом Vite
 (`packages/create-simetra-app/e2e/vite.e2e.ts`), який аліасом `#instrument`
 підставляє лічильник, обгортку порту, журнал Server Function і глобали
 обв'язки. Production-збірка бере порожній `src/instrument.ts`; тест складу
