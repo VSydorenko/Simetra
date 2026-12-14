@@ -240,13 +240,14 @@ function definer(
 /**
  * `simetra.principal_key_put(p_user, p_hash)` (спека ключів §5.3): єдиний
  * писар виданих ключів. Після замка: сесія з `act` — `no-right` (ключ ліг би
- * в контекст агента); принципал не `machine` чи недійсний —
- * `principal.not-machine`; без рядка `simetra.service_users` — `no-right`.
- * Самовидача — постійний ключ у межі двох живих; інший актор — носій
- * `fullAccess` рівня принципала правами початку транзакції (як
- * `invitation_put`: знімок факту `rights` тим самим тілом, що тригер знімка,
- * кеш `rights_tx_start` не заповнюється) і предикат `keyIssuer` — тоді
- * попередній живий ключ входу відкликається, а новий вставляється.
+ * в контекст агента); без рядка `simetra.service_users` — `no-right`; інший
+ * актор, ніж сам принципал, — носій `fullAccess` рівня принципала правами
+ * початку транзакції (як `invitation_put`: знімок факту `rights` тим самим
+ * тілом, що тригер знімка, кеш `rights_tx_start` не заповнюється) і предикат
+ * `keyIssuer`, інакше `no-right`. Лише після суду — принципал не `machine` чи
+ * недійсний: `principal.not-machine`. Самовидача — постійний ключ у межі
+ * двох живих; інакше попередній живий ключ входу відкликається, а новий
+ * вставляється.
  * Повертає `{ keyId, kind, expiresAt }` — ключа база не бачить.
  */
 export function principalKeyPutFunction(input: PrincipalKeyInput): string {
@@ -257,11 +258,25 @@ export function principalKeyPutFunction(input: PrincipalKeyInput): string {
     "v_fact := FOUND;",
     ...ifThen(ACT_CLAIM_SQL, noRight),
     ...ACTOR,
+    ...ifThen("NOT v_fact", noRight),
+    // Суд актора — до виду принципала (як `principal.not-pending` провізії):
+    // інакше актор без права дізнавався б, чи uuid — дійсна машина.
+    "IF v_actor IS DISTINCT FROM p_user THEN",
+    ...[
+      // Знімок іншого актора в транзакції — та сама відмова, що в тригера
+      // знімка.
+      ...ifThen(
+        `EXISTS (SELECT 1 FROM ${qualified(SNAPSHOT_TABLES.header)} h WHERE h.xid = txid_current() AND h.actor IS DISTINCT FROM v_actor)`,
+        refusal(E.forbidden.rightsContext)
+      ),
+      ...rightsSnapshotLines(input.contracts, input.physical, input.style),
+      ...ifThen(`NOT (${snapshotIssuer(input)})`, noRight),
+    ].map((line) => `  ${line}`),
+    "END IF;",
     ...ifThen(
       `NOT ${isMachine(input.users, "p_user")}`,
       raise(E.principalNotMachine)
     ),
-    ...ifThen("NOT v_fact", noRight),
     "IF v_actor = p_user THEN",
     ...[
       ...ifThen(
@@ -279,13 +294,6 @@ export function principalKeyPutFunction(input: PrincipalKeyInput): string {
       result(PERMANENT),
     ].map((line) => `  ${line}`),
     "END IF;",
-    // Знімок іншого актора в транзакції — та сама відмова, що в тригера знімка.
-    ...ifThen(
-      `EXISTS (SELECT 1 FROM ${qualified(SNAPSHOT_TABLES.header)} h WHERE h.xid = txid_current() AND h.actor IS DISTINCT FROM v_actor)`,
-      refusal(E.forbidden.rightsContext)
-    ),
-    ...rightsSnapshotLines(input.contracts, input.physical, input.style),
-    ...ifThen(`NOT (${snapshotIssuer(input)})`, noRight),
     `UPDATE ${keys} k SET revoked_at = now(), revoked_by = v_actor WHERE k.user_id = p_user AND k.kind = ${sqlLiteral(ENTRY)} AND ${liveKeyConditions("k").join(" AND ")};`,
     ...insertKey({
       user: "p_user",

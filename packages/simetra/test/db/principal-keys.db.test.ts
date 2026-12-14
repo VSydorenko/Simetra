@@ -17,6 +17,7 @@ import {
   assignmentRow,
   deploy,
   describeTransaction,
+  inMaintenance,
   insert,
   principalsLayer,
   profileLayer,
@@ -43,6 +44,7 @@ const PROJECT: Layer = {
   },
 }
 
+const notMachine: Refusal = { code: "P0001", message: "principal.not-machine" }
 const noRight: Refusal = {
   code: "42501",
   message: "command.forbidden",
@@ -79,6 +81,21 @@ describe("principal key functions", () => {
       scope: ids.A,
       member: randomUUID(),
     })
+    // Принципали рівня A не того виду: системний виконавець і недійсна
+    // машина. Людина без членства — актор без прав.
+    const atA = () => ({
+      kind: ORG_KIND_ID,
+      scope: ids.A!,
+      member: randomUUID(),
+    })
+    ids.Y = await serviceUser(client, "system", atA())
+    ids.Mi = await serviceUser(client, "machine", atA())
+    await inMaintenance(client, () =>
+      client.query("UPDATE public.users SET invalid = true WHERE id = $1", [
+        ids.Mi,
+      ])
+    )
+    ids.stranger = await signUp(client)
     await client.query("SET CONSTRAINTS ALL IMMEDIATE")
     await client.query("SET CONSTRAINTS ALL DEFERRED")
   }, 120_000)
@@ -104,7 +121,46 @@ describe("principal key functions", () => {
     expect(rows).toEqual(roles.map((role) => ({ role, any: false })))
   })
 
-  // І-ПМ2-10: сесія з `act` ключів не видає, не відкликає й не читає — і в
+  // Р-ПМ2-1, раунд 1: вид принципала судиться після суду актора, як
+  // `principal.not-pending` провізії (ПМ1 §5.2, крок 2). Актор без права не
+  // дізнається, чи uuid — дійсна машина: людина, невідомий uuid і службовий
+  // іншого виду — однаково `no-right`; `principal.not-machine` чує лише носій
+  // `fullAccess` рівня.
+  it.each([
+    ["an actor without rights, a human", "stranger", "root", noRight],
+    ["an actor without rights, an unknown uuid", "stranger", "ghost", noRight],
+    [
+      "an actor without rights, a system executor of A",
+      "stranger",
+      "Y",
+      noRight,
+    ],
+    ["a full-access holder of A, a human", "root", "root", noRight],
+    [
+      "a full-access holder of A, a system executor of A",
+      "root",
+      "Y",
+      notMachine,
+    ],
+    [
+      "a full-access holder of A, an invalid machine of A",
+      "root",
+      "Mi",
+      notMachine,
+    ],
+  ] as const)("principal_key_put: %s", async (_, actor, principal, refusal) => {
+    expect(
+      await commandAs(
+        tx.client(),
+        claimsFor("user", ids[actor]!),
+        undefined,
+        "SELECT simetra.principal_key_put($1, decode($2, 'hex')) AS v",
+        { params: [ids[principal] ?? randomUUID(), hash()] }
+      )
+    ).toEqual(refusal)
+  })
+
+  // І-ПМ2-10: сесія з `act`  // І-ПМ2-10: сесія з `act` ключів не видає, не відкликає й не читає — і в
   // базі, а не лише у фазі T3.
   it.each([
     [
