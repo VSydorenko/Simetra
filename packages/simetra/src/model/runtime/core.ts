@@ -76,6 +76,13 @@ export const COMMAND_CORE_ERRORS = {
     errcode: "P0001",
     message: "principal.own-session-key",
   },
+  // Сесія без дійсного користувача посеред транзакції (спека ключів §5.3):
+  // ключ сесії помер, поки функція ключів чекала на замку принципала. Та
+  // сама форма, що в `principal.*`; T3 мапить її в `command.unauthenticated`.
+  unauthenticated: {
+    errcode: "P0001",
+    message: "command.unauthenticated",
+  },
   // Відмова проведеного документа (`docs/architecture/posting.md` «Незмінність
   // проведеного», «Ядро документа»): `mark_deletion` на рядку зі станом
   // «проведено»; оболонка проведення ділить пару з `post` і тригером

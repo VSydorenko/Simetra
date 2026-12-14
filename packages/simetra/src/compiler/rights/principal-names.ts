@@ -28,6 +28,31 @@ export const PRINCIPAL_PROVISION_FUNCTION = {
   name: "principal_provision",
 } as const satisfies QualifiedName
 
+const platformFunction = (name: string) =>
+  ({ schema: PLATFORM_SCHEMA, name }) as const satisfies QualifiedName
+
+/**
+ * Чи є в проєкті ключі принципала (спека ключів §5.3): лише з `principals` і
+ * «Користувачами», незалежно від рівнів призначень. Одне рішення для
+ * генератора функцій і каталогу рантайму: каталог не обіцяє функції, якої
+ * немає.
+ */
+export function hasPrincipalKeys(
+  principals: object | undefined,
+  users: object | undefined
+): boolean {
+  return principals !== undefined && users !== undefined
+}
+
+/** Функції ключів принципала (спека ключів §5.3, §5.4) — одна кожна на проєкт. */
+export const PRINCIPAL_KEY_PUT_FUNCTION = platformFunction("principal_key_put")
+export const PRINCIPAL_KEY_REVOKE_FUNCTION = platformFunction(
+  "principal_key_revoke"
+)
+export const PRINCIPAL_KEYS_OF_FUNCTION = platformFunction("principal_keys_of")
+export const PRINCIPAL_ENROLL_FUNCTION = platformFunction("principal_enroll")
+export const PRINCIPAL_SESSION_FUNCTION = platformFunction("principal_session")
+
 /**
  * Вид ключа черги перевірок прав на `COMMIT` (спека М9 §5.2, крок 3): права
  * живих призначень провізованого учасника ⊆ прав актора на початок

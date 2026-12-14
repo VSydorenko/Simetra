@@ -7,7 +7,6 @@ import {
   SESSION_CLAIMS_SETTING,
   isObjectOrigin,
   PRINCIPAL_KEY_HASH_PATTERN,
-  PRINCIPAL_KEY_KINDS,
   type DatabaseProvider,
   type GrantPurpose,
   type IdentityNameSource,
@@ -29,6 +28,7 @@ import {
   PRINCIPAL_KEYS_TABLE,
   humanKindsSql,
   isServiceUserSql,
+  machineKeyUserLines,
 } from "../rights/service-users"
 import type { CreationNode } from "../sql/dependencies"
 import type { SqlParser } from "../sql/parse"
@@ -454,9 +454,7 @@ function serviceBranches(
     source.anonymousClaim === null
       ? ""
       : ` OR v_claims ->> ${sqlLiteral(source.anonymousClaim)} = 'true'`
-  const machine: ServiceUserKind = "machine"
   const system: ServiceUserKind = "system"
-  const permanent: (typeof PRINCIPAL_KEY_KINDS)[number] = "permanent"
   return [
     "  IF v_claims ? 'principal_key' AND v_claims ? 'system' THEN",
     "    RETURN NULL;",
@@ -468,16 +466,11 @@ function serviceBranches(
     "      RETURN NULL;",
     "    END IF;",
     "    RETURN (",
-    "      SELECT k.user_id",
-    `      FROM ${qualified(PRINCIPAL_KEYS_TABLE)} k`,
-    `      JOIN ${qualified(users.table)} u ON ${user(users.keyColumn)} = k.user_id`,
-    "      WHERE k.secret_hash = decode(v_claims ->> 'principal_key', 'hex')",
-    `        AND k.kind = ${sqlLiteral(permanent)}`,
-    "        AND k.revoked_at IS NULL",
-    "        AND k.expires_at > now()",
-    "        AND k.user_id::text = v_subject",
-    `        AND ${user(users.kindColumn)} = ${sqlLiteral(machine)}`,
-    `        AND NOT ${user(users.invalidColumn)}`,
+    ...machineKeyUserLines(
+      users,
+      "decode(v_claims ->> 'principal_key', 'hex')",
+      ["k.user_id::text = v_subject"]
+    ).map((line) => `      ${line}`),
     "    );",
     "  END IF;",
     "  IF v_claims ? 'system' THEN",

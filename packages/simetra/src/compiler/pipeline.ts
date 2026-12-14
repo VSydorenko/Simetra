@@ -1295,6 +1295,9 @@ export async function runStages(
       attributeCase: stage1.project.naming.attributeCase,
       provider: stage1.project.database.provider,
       module,
+      ...(stage1.project.principals === undefined
+        ? {}
+        : { principals: stage1.project.principals }),
       pinReader: hasPinReader(stage1.project),
       units: [...baseUnits, ...signalUnits],
       parse,

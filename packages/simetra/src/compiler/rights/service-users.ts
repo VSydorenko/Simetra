@@ -4,6 +4,7 @@ import {
   USER_KINDS,
   quoteIdent,
   type PhysicalSnapshot,
+  type PRINCIPAL_KEY_KINDS,
   type ServiceUserKind,
 } from "simetra/model"
 import { qualified, type QualifiedName, type UsersContract } from "../contracts"
@@ -139,4 +140,41 @@ export function hasServiceUsersTable(
   physical: Pick<PhysicalSnapshot, "tables">
 ): boolean {
   return physical.tables.some((table) => table.origin.part === "serviceUsers")
+}
+
+/** Живий ключ рядка `alias` (спека ключів §5.3): не відкликаний і не сплилий. */
+export function liveKeyConditions(alias: string): string[] {
+  return [`${alias}.revoked_at IS NULL`, `${alias}.expires_at > now()`]
+}
+
+/**
+ * Рядок ключа сесії принципала-машини (спека ключів §5.4): `SELECT k.user_id`
+ * живого постійного ключа з хешем `hash` (SQL-вираз `bytea`) дійсного
+ * користувача `machine`. Одне джерело для машинної гілки `current_user_id()`
+ * і `simetra.principal_session`; `extra` — умови викликача (порівняння `sub`).
+ */
+export function machineKeyUserLines(
+  users: Pick<
+    UsersContract,
+    "table" | "keyColumn" | "kindColumn" | "invalidColumn"
+  >,
+  hash: string,
+  extra: readonly string[]
+): string[] {
+  const user = (column: string) => `u.${quoteIdent(column)}`
+  const machine: ServiceUserKind = "machine"
+  const permanent: (typeof PRINCIPAL_KEY_KINDS)[number] = "permanent"
+  return [
+    "SELECT k.user_id",
+    `FROM ${qualified(PRINCIPAL_KEYS_TABLE)} k`,
+    `JOIN ${qualified(users.table)} u ON ${user(users.keyColumn)} = k.user_id`,
+    `WHERE k.secret_hash = ${hash}`,
+    ...[
+      `k.kind = ${sqlLiteral(permanent)}`,
+      ...liveKeyConditions("k"),
+      ...extra,
+      `${user(users.kindColumn)} = ${sqlLiteral(machine)}`,
+      `NOT ${user(users.invalidColumn)}`,
+    ].map((condition) => `  AND ${condition}`),
+  ]
 }
