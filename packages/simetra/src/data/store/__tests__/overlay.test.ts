@@ -5096,6 +5096,80 @@ describe("the version of a key queue successor on the version path (§7.1)", () 
     expect(h.fake.row(TASK, K)!.values.deletionMark).not.toBe(true)
   })
 
+  /**
+   * #645 (І-4): `rebase` змінює версію спроби з базою, тож база ланцюга
+   * рахується з остаточної `attempt.version`, а не з версії старту.
+   */
+  it("a rebased update(base) proves its final version, not the one it started with: the mark sends the caller's and gets the server's conflict", async () => {
+    const h = harness(undefined, { beforeWrite: [TASK] })
+    const { version } = await mounted(h)
+    let runs = 0
+    h.port.before = () => {
+      // Чужа зміна іншого поля між стартом спроби й її `run`.
+      if (runs++ === 0) h.fake.edit(TASK, K, { notes: "theirs" })
+    }
+    const first = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    const mark = h.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+    })
+    expect((await first.settled).ok).toBe(true)
+    expect(await mark.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    // Перша спроба й повтор від версії рядка після чужої зміни; позначка — від
+    // версії викликача, не успадкованої.
+    expect(sent(h).map((op) => [op.action, op.expectedVersion])).toEqual([
+      ["update", version],
+      ["update", version + 1],
+      ["markDeletion", version],
+    ])
+    expect(h.fake.row(TASK, K)!.values.deletionMark).not.toBe(true)
+  })
+
+  it("the chain: a rebased link after an ok predecessor does not continue the chain — the mark sends the caller's version", async () => {
+    const h = harness(undefined, { beforeWrite: [TASK] })
+    const { version } = await mounted(h)
+    let runs = 0
+    h.port.before = () => {
+      // Чужа зміна перед другим `run`: ланка шле версію запису попередника.
+      if (runs++ === 1) h.fake.edit(TASK, K, { notes: "theirs" })
+    }
+    const p = h.core.update(
+      TASK,
+      K,
+      { title: "a" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    const b = h.core.update(
+      TASK,
+      K,
+      { title: "b" },
+      { expectedVersion: version, baseValues: { title: "t1" } }
+    )
+    const mark = h.core.markDeletion(TASK, K, true, {
+      expectedVersion: version,
+    })
+    expect((await p.settled).ok).toBe(true)
+    expect((await b.settled).ok).toBe(true)
+    expect(await mark.settled).toMatchObject({
+      ok: false,
+      error: { code: "command.conflict", reason: "version" },
+    })
+    expect(sent(h).map((op) => [op.action, op.expectedVersion])).toEqual([
+      ["update", version],
+      ["update", version + 1],
+      ["update", version + 2],
+      ["markDeletion", version],
+    ])
+    expect(h.fake.row(TASK, K)!.values.deletionMark).not.toBe(true)
+  })
+
   it("a predecessor sent from another version than the caller saw proves nothing: the caller's version", async () => {
     const h = harness()
     const { version } = await mounted(h)
