@@ -1,6 +1,6 @@
 # План #645: спосіб звірки у відповіді `run` — доказ черги ключа для `beforeWrite`
 
-- **Статус:** чернетка; приймає `client-data-architect`.
+- **Статус:** прийнято `client-data-architect` (Р-645-5 затверджено).
 - **Issue:** #645 (віха М5a). Гілка `issue-645-beforewrite-flag`.
 - **Якорі після інших блоків:** ПМ2 (#708, сесія `m9-pm2`) змінює `model/runtime/envelope.ts` (предикат «без рядка» стає таблицею дія → умова). Перед задачею 5 — `git merge origin/main`; логіку «без рядка» не чіпати.
 - **Лише CI:** рівень `db` (профіль `ci: true`) — задача 3 запускає свій DB-кейс лише в CI. Локально — `run-tests unit --filter <файл>`, наприкінці `run-tests unit --changed`. Жодна задача не закінчується повним локальним прогоном.
@@ -63,10 +63,10 @@
 | 2 | Сервер пише поле | `server/transaction.ts`, `server/data-handler.ts`, `server/response-budget.ts` | Результат несе `reconciliation` з `PreparedOperation`; дріт його передає й не урізає; unit-тести за І-2. | 1 | `run-tests unit --filter data-handler` і `--filter phase` |
 | 3 | DB-кейс сервера | наявний DB-тест designer з `objectModules` (напр. `designer/src/__tests__/posting-runtime.db.test.ts`) | `runtime.run`: `update` з `expectedValues` на об'єкті з `beforeWrite` → `"version"`, без нього → `"fields"`. | 2 | лише CI (`db`) |
 | 4 | Фейк і T4 читає поле | `data/store/testing/fake-source.ts`, `data/store/source.ts`, `data/store/overlay.ts` | Фейк віддає поле; `decodeRun` передає його; запис журналу тримає спосіб звірки; `inherit` за Р-645-4 (і Р-645-5). Тест черги з issue: `update` з `baseValues` на об'єкті з `beforeWrite`, потім `markDeletion` — без `conflict`, `markDeletion` шле `writtenVersion` попередника. Тести І-1, І-4, І-5. Коментарі `overlay.ts` про «клієнт не знає `beforeWrite`» виправлені. Мутація І-1 червонить тест черги (перевірено, рядок у PR). | 1 | `run-tests unit --filter overlay` і `--filter fake-source` |
-| 5 | Модель журналу | `data/store/__tests__/journal-model.ts`, `data/store/__tests__/model.test.ts` | Оракул і лічильники (а)–(в) за Р-645-6; закріплений прогін профілю запису утверджує кожен `> 0`. Мутації І-1, І-4 і І-5 червонять закріплений прогін (перевірено, рядок у PR). Перед задачею — `git merge origin/main`. | 4 | `run-tests unit --filter model` |
+| 5 | Модель журналу | `data/store/__tests__/journal-model.ts`, `data/store/__tests__/model.test.ts` | Оракул і лічильники (а)–(г) за Р-645-6 і рядком під таблицею; закріплений прогін профілю запису утверджує кожен `> 0`. Мутації І-1, І-4 і І-5 червонять закріплений прогін (перевірено, рядок у PR). Перед задачею — `git merge origin/main`. | 4 | `run-tests unit --filter model` |
 | 6 | Фінал | — | `run-tests unit --changed` зелений; фінальне рев'ю (лінзи «data-layer», «чесність тестів», Opus); PR `pr-gate open --draft` з `Closes #645`. | 5 | `run-tests unit --changed` |
 
-**Нотатка виконавцю (задача 5).** Бажано лічильник (г): ланка з `baseValues`, суджена `version`, перша спроба слала `writtenVersion` попередника, після `rebase` — іншу версію, і наступник слав версію викликача; `> 0` у закріпленому прогоні.
+**Задача 5, обов'язково (рішення архітекторки).** Лічильник (г): ланка з `baseValues`, суджена `version`, перша спроба слала `writtenVersion` попередника, після `rebase` — іншу версію, і наступник слав версію викликача; `> 0` у закріпленому прогоні.
 
 ## Задача 0 — перевірка оновлення платформи
 
