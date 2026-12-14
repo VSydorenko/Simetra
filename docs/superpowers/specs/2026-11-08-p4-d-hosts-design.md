@@ -72,10 +72,10 @@ chromium/webkit × production/dev і стиснення відповідей (§
 | Дх6 | **Підписи — логічні імена; колонки списку — не ліниві атрибути шапки в порядку каталогу.** Нового поля метаданих (представлення, колонки, `title` у клієнтському каталозі, `residency`) зріз не вводить. Стратегію списку задають налаштування рантайму даних (Рд19) | `title` і переклади — одна робота з локаллю; поле колонок — частина декларації хостів сторінок решти П4-D | немає |
 | Дх7 | **Два шляхи транспорту, розділені будовою.** Клієнтський рантайм шле конверт через одну Server Function даних (`dataFn`); вона завжди передає обробнику факти HTTP-запиту. Серверний рантайм під час SSR кличе обробник з `{ inProcess: true }` через серверну функцію `ssrTransport` у `src/server/ssr-transport.ts`, обгорнуту `createServerOnlyFn` (виклик на клієнті кидає виняток), а не `createServerFn`. Літерал `inProcess` і `createServerFn` поруч з ним лінт дозволяє лише там, де названо (§4.7) | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | закриває вимогу «правильність розрізнення — тест шаблону» спеки П4-B §4.5 |
 | Дх8 | **Межу тіла й заголовки ставить серверний entry шаблону.** `src/server.ts` обгортає обробник Start: кожне тіло не-`GET`/`HEAD` запиту понад межу відмовлено до розбору (за `Content-Length`, а без нього — потоком-лічильником); `Content-Encoding` тіла, відмінний від `identity`, — відмова; кожна неасетна відповідь — `Cache-Control: no-store`, HTML — `private, no-store` і `Vary: Cookie` | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | закриває рядок «Як host обмежує тіло Server Function» спеки П4-B §14.3 для `node-server` |
-| Дх9 | **Оракул лишається в `packages/test-host`** — вхід `exports` `test-host/oracle` (записувач, правила, обв'язка Playwright). E2e шаблону лежать поза застосунком, у `packages/create-simetra-app/e2e/`, і лише вони беруть `test-host/oracle`; `template/` не залежить від `test-host` навіть у devDependencies. Інструментування e2e-збірки (лічильник транспорту, обгортка порту, журнал Server Function, глобали обв'язки) підставляє e2e-конфіг Vite аліасом модуля `#instrument`; у шаблоні цей модуль — порожня реалізація без тестових посилань. Тест: дерево `template/` і його `package.json` не містять посилань на `test-host`, `frame-oracle` і `simetra/*/testing` (рішення архітекторки 2026-11-08) | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | спека П4-B §12 — оракул як гейт шаблону (Додаток А) |
+| Дх9 | **Оракул лишається в `packages/test-host`** — вхід `exports` `test-host/oracle` (записувач, правила, обв'язка Playwright). E2e шаблону лежать поза застосунком, у `packages/create-simetra-app/e2e/`, і лише вони беруть `test-host/oracle`; `template/` не залежить від `test-host` навіть у devDependencies. Інструментування e2e-збірки (лічильник транспорту, обгортка порту, журнал Server Function, глобали обв'язки) підставлятиме e2e-конфіг Vite аліасом модуля `#instrument` — його будує блок якості B3-10 (#210); до нього e2e-збірка бере той самий порожній модуль, що й production. У шаблоні цей модуль — порожня реалізація без тестових посилань. Тест: дерево `template/` і його `package.json` не містять посилань на `test-host`, `frame-oracle` і `simetra/*/testing` (рішення архітекторки 2026-11-08) | [ADR-0089](../../adr/0089-host-template-package-and-session.md) | спека П4-B §12 — оракул як гейт шаблону (Додаток А) |
 | Дх10 | **Хости сторінок T5 стоять на публічному API T4 і нічого не знають про host.** `ListHost` і `CardHost` беруть хуки з `simetra/data/react`, `VirtualList` — з `simetra/ui`, навігацію — через інтерфейс адаптера навігації T5. Маршрути з одного рядка — T6 на TanStack Router; рантайм loader бере з контексту роутера (§6) | Р16: T5 не імпортує роутера й host-фреймворку; критерій «один рядок» тримає T6 | немає |
 | Дх11 | **Плагін `anonymous` увімкнено за профілем, екрана гостя немає.** Шаблон вмикає плагін, бо від нього залежать колонка `isAnonymous` і тригер провізії (спека профілю §4.1). Анонімна сесія для маршрутів з даними — як відсутність сесії: рантайму даних немає, перенаправлення на вхід | [ADR-0087](../../adr/0087-postgres-profile-roles.md) | немає |
-| Дх12 | **Маршрути сигналів — D5.** Порт T3 `SignalTokens` (`connectionToken`, `channelTokens`, `jwks`) і `runtime.authorizeChannels(session, channels) → ChannelGrant { subject, channels }` (порт підписує лише цей грант) є в `main`. Шаблон несе три HTTP-маршрути під `/simetra/signals/`: `GET` JWKS на `SIGNALS_JWKS_PATH` (публічний, без перевірки походження й сесії: його читає Centrifugo сервер-сервер, лише публічні ключі), `POST connection-token` і `POST channel-tokens`. Маршрути токенів проходять той самий вартовий запиту, що й `dataFn` (походження → сесія), і на кожному запиті кличуть `runtime.authorizeChannels`; грант і токени не кешуються. Обидва запити токенів несуть `subject` транспорту, а маршрут після вартового звіряє його з `claims.sub` перевіреної сесії, як `dataFn`: розбіжність дає 401 `{ reason: "session-changed" }` ще до `authorizeChannels`, і токена немає. Клієнт на цю відмову повідомляє `SignalAuthRefused` і замінює тримача лише тоді, коли той досі тримає той самий `subject`; 401 без причини він обробляє як Дх14. Так вхід іншого користувача в сусідній вкладці не дає старому ядру з'єднання з каналами нового суб'єкта. Інші відмови маршрутів токенів: 403 — походження (до сесії), 400 — тіло, 503 — немає зрілого ключа підпису (`signals.no-signing-key`, `signals.no-mature-key`), 500 — решта, без тексту винятку. На 403 клієнт повідомляє `SignalAuthRefused` без заміни тримача. Без сесії й для аноніма — 401 на обох маршрутах токенів (анонім сигналів не отримує, [Реалтайм](../../architecture/realtime.md) «Токени»). Сигнали — опційна частина конфігу: `SIMETRA_SIGNALS_URL` і `SIMETRA_SIGNALS_KEYS` задають обидві або жодної; без них маршрути відповідають 404, а клієнт працює без каналу сигналів (свіжість — `resume()` й інтервал). Клієнтський приймач сигналів дає B5b | Серверна половина — маршрути шаблону `src/server/signal-routes.ts`; вимкнений режим лишає наявні розгортання без Centrifugo незмінними | немає |
+| Дх12 | **Маршрути сигналів — у шаблоні host-а:** `GET` JWKS, `POST connection-token` і `POST channel-tokens` під `/simetra/signals/`. Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Маршрути сигналів». | Серверна половина — маршрути шаблону `src/server/signal-routes.ts`; вимкнений режим лишає наявні розгортання без Centrifugo незмінними | немає |
 | Дх13 | **Тексти станів і дій T5 — ключі мінімального каталогу повідомлень `en`/`uk` у T5**; типова локаль — `en`; тести перевіряють ключ і текст `en` | `AGENTS.md`: усе, що читає споживач, — англійською; платформна §9: компоненти тримають ключі, каталоги — `uk`/`en`; повні переклади — решта П4-D, а ключі не доведеться переписувати | немає |
 | Дх14 | **Розрив сесії поза поточною вкладкою — виняток безпеки.** Обгортка транспорту шаблону на `command.unauthenticated` без `reason` кличе заміну рантайму тримачем (`purge`) і переходить на вхід; на виході шаблон шле `Clear-Site-Data: "cache"` | [ADR-0074](../../adr/0074-session-scoped-core-no-server-cache.md) | немає |
 
@@ -87,7 +87,7 @@ chromium/webkit × production/dev і стиснення відповідей (§
 | `packages/simetra/src/shell` (`simetra/shell`) | T6 | `entityListRoute`, `entityCardRoute`, адаптер навігації `routerNavigation` | T5, `@tanstack/react-router` |
 | `packages/simetra/src/server` | T3 | експорт `checkRequestOrigin` (§4.2) | — |
 | `packages/create-simetra-app/template` | застосунок | маршрути, фабрика роутера, серверний entry, Server Function даних, SSR-транспорт, сесія Better Auth, зв'язування рантайму, метадані `Client` і `Country`, скрипти, лінт споживача, порожній `src/instrument.ts` | `simetra/*`, TanStack Start, `better-auth`, `pg` |
-| `packages/create-simetra-app/e2e` | тести шаблону | сценарії оракула, бюджети, безпекові кейси, e2e-конфіг Vite з аліасом `#instrument`, фікстури бази | `@playwright/test`, `pg`; з B3-10 спеки П4-B — `test-host/oracle`, `simetra/data/testing` |
+| `packages/create-simetra-app/e2e` | тести шаблону | сценарії оракула, бюджети, безпекові кейси, e2e-конфіг Vite з аліасом `#instrument` (з B3-10, #210), фікстури бази | `@playwright/test`, `pg`; з B3-10 спеки П4-B — `test-host/oracle`, `simetra/data/testing` |
 
 - Нові залежності T5 і T6 — необов'язкові peer входів `./ui` і `./shell` з
   точним dev-піном (як `@tanstack/react-virtual` у B3-3). `@tanstack/react-form`
@@ -107,34 +107,7 @@ chromium/webkit × production/dev і стиснення відповідей (§
 
 ### 4.1 Будова застосунку
 
-Застосунок шаблону — проєкт TanStack Start зі штатними опціями (спека П4-B
-§6.6, Р41).
-
-| Файл (у `template/`) | Роль |
-| --- | --- |
-| `simetra.config.ts`, `metadata/` | проєкт профілю `postgres`; довідники `Client` (стандартні `description` і `code` за налаштуваннями виду, `country: Ref → Country`, ТЧ `contacts` з `name` і `phone`) і `Country` (стандартні `description` і `code`); індекс `description` дає реєстр виду (B1d); роль з `extent: "own"` над `Client` наявною моделлю прав (носій власності — посилання `owner` на каталог користувачів профілю), тож два користувачі бачать різні рядки `Client` і e2e доводить ізоляцію значень між суб'єктами (§8.3). Ролі демо: `ClientOwner` (`everyUser`, `own`), `ClientReader` (глобальна, відкличне читання `Client` і `Country` з обсягом `any`) і `Administrator` (глобальна, `fullAccess`; актор команди прав); усі три — демо-засів, `strip-demo` їх прибирає |
-| `generated/` | `runtime-catalog.json`, `client-catalog.json`, браузерний каталог і файл типів імен коду ([модель інтерфейсу](2026-11-26-ui-model-design.md) §5.2) з `compile --out`; комітяться, тест свіжості |
-| `src/server/runtime.ts` | **зв'язування рантайму**: пул `simetra_runtime` на рівні модуля (Рт17) з DSN `SIMETRA_RUNTIME_DATABASE_URL`, `createCommandRuntime({ database: fromPgPool(pool), catalog, defer })`, `createDataHandler` |
-| `src/server/auth-db.ts` | пул Better Auth з DSN `SIMETRA_AUTH_DATABASE_URL` (роль `simetra_auth`, власник схеми `better_auth`) |
-| `src/server/auth.ts` | конфіг Better Auth (§4.3) і `verifySession` |
-| `src/server/defer.ts` | `defer` — фонова робота через `waitUntil` запиту; окремий модуль, бо `auth.ts` імпортують і поза Nitro (фікстура e2e), а `runtime.ts` тягне рантайм і каталог |
-| `src/server/start-checks.ts` | відмови старту входу (`assertAuthStartable`), спільні для `startupPlugin` і `src/server.ts` (§4.1) |
-| `src/server/sign-in-code-slot.ts` | слот надсилання коду на адресу в `hooks.before` (§4.3, спека публічної частини §5.5) |
-| `src/server/mail.ts`, `src/server/mail-dev.ts` | порт пошти й шов застосунку `appMailTransport()`; транспорт розробки поза production (спека публічної частини §5.5) |
-| `src/server/login-methods.ts`, `src/server/login-methods-fn.ts` | способи входу для екрана — лише прапорці й ідентифікатори провайдерів, без секретів; серверна функція `/login` |
-| `src/server/origin.ts` | факти походження й канонічне походження застосунку |
-| `src/server/data-fn.ts` | одна Server Function даних (§4.2) |
-| `src/server/data-request.ts` | `handleDataRequest`: кроки §4.2 винесено з файлу Server Function, щоб `auth`, пул і каталог рантайму не потрапляли в клієнтський пакет |
-| `src/server/ssr-transport.ts` | `ssrTransport` (Дх7) |
-| `src/server/session.ts` | читання сесії в процесі для `beforeLoad` кореня на сервері; лише `createServerOnlyFn`, тож `auth` і `pg` не потрапляють у клієнтський граф. HTTP-шляху до сесії немає: клієнт її не опитує |
-| `src/routes/api/auth/$.ts` | маршрут Better Auth |
-| `src/server.ts` | серверний entry (Дх8, §4.4, §4.5) |
-| `src/router.tsx` | фабрика роутера з рантаймом на запит і тримачем (§4.6) |
-| `src/client.tsx` | `hydrateRoot` під `StrictMode`, `onRecoverableError` у журнал |
-| `src/routes/` | корінь із сесією, вхід, маршрути з одного рядка (§6) |
-| `scripts/` | `db-setup`, `dev-user`, `seed` (§4.3) |
-| `eslint.config.js` | лінт споживача (§4.7) |
-| `src/instrument.ts` | порожні точки інструментування (`wrapTransport`, `wrapDatabase`, `onDataResponse`, `markHydrated`); e2e-збірка підміняє модуль аліасом (Дх9); імпортувати його можуть лише `router.tsx`, `client.tsx`, `data-transport.ts` (`wrapTransport`), `server/runtime.ts`, `server/data-fn.ts` і `server/data-request.ts` (правило лінту) |
+Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Будова».
 
 Ціль збірки зрізу — пресет Nitro `node-server` (еталонна ціль, e2e);
 збірка Vercel у CI — #210, розгортання на Vercel — #215. Обхід #8139,
@@ -142,136 +115,25 @@ chromium/webkit × production/dev і стиснення відповідей (§
 у дереві — за [звітом П0 (а)](2026-11-04-p0-a-host-report.md) («Рішення, що
 пропонуються»).
 
-**Конфіг сервера.** `SIMETRA_APP_ORIGIN` — канонічне походження застосунку
-(схема, хост, порт без шляху); на старті сервер перевіряє, що значення
-канонічне (`new URL(v).origin === v`), інакше відмовляє стартувати.
-`BETTER_AUTH_SECRET` у production обов'язковий: без нього — відмова старту.
-Налаштування входу — env, розбирає `config.ts` під час виклику:
-`SIMETRA_SIGN_UP` (`closed`, типово, чи `open`), `SIMETRA_SIGN_IN_METHODS`
-(перелік через кому з `password`, `email-code` і ідентифікаторів провайдерів
-OAuth; типово `password`), для провайдера `<id>` —
-`SIMETRA_OAUTH_<ID>_CLIENT_ID` і `SIMETRA_OAUTH_<ID>_CLIENT_SECRET` через
-`requiredEnv`; перелік провайдерів шаблону — стала в `config.ts`, застосунок
-розширює її. Відмова старту (у `startupPlugin` і на верхньому рівні
-`src/server.ts`, як для `appOrigin` і `authSecret`): невідоме значення, порожній
-перелік чи провайдер без пари змінних; `SIMETRA_SIGN_UP=open`, а в каталозі
-рантайму немає `selfSignUp`; `email-code` у production, а `appMailTransport()`
-дає `undefined`. `SIMETRA_SIGNALS_KEYS` — JSON-масив ключів підпису (`kid`,
-`privateJwk`, `addedAt`, `retiredAt?`); невалідний масив чи ключ (не JSON, не
-Ed25519, повтор `kid`, дата не ISO 8601, `x` не відповідає `d`) — відмова старту
-в `startupPlugin` і на верхньому рівні `src/server.ts`, як для `appOrigin`. Стан
-ротації «ключ відставлено, наступник ще не зрілий» — не відмова старту, а
-попередження в журналі; підпис у цій фазі відмовляє з `signals.no-mature-key`
-([Реалтайм](../../architecture/realtime.md) «Токени»), маршрути токенів відповідають 503.
-
 ### 4.2 Server Function даних
 
-Одна Server Function даних (`dataFn`, `POST`) — транспорт клієнтського
-рантайму (`DataTransport`, спека П4-B §4.5). Порядок кроків:
-
-1. **Походження першим.** Факти `{ secFetchSite, origin, expectedOrigin }`
-   з заголовків запиту й `SIMETRA_APP_ORIGIN` (ніколи з `Host` чи
-   `X-Forwarded-*`); `checkRequestOrigin` T3 (зріз експортує її з
-   `simetra/server`) відмовляє — `command.forbidden` `origin` без кроку
-   далі: міжсайтовий запит не доходить і до `getSession`, яка може
-   продовжити сесію записом у базу й `Set-Cookie`.
-2. `verifySession(headers)` (§4.3); `null` чи анонімна сесія — відповідь
-   `command.unauthenticated` без виклику обробника.
-3. `handler(claims, request, origin)` — обробник ще раз застосовує правило
-   походження першим кроком, далі конверт, `subject`, сумісність (спека
-   П4-B §4.5).
-4. Відповідь `DataResponse` — як є; виняток поза обробником —
-   `command.internal` без тексту й запис у журнал host-а.
-
-Server Function не читає cookies сама, не ставить ролей і не торкається
-пулу. Серверний рантайм даних цієї функції не кличе (Дх7).
-
-**Серверні функції й loader-и не віддають тексту помилки.** Читання сесії
-ловить виняток і повертає `null`; `errorComponent` кореня в
-production показує лише код; помилка `pg` (хост, роль) клієнту не
-серіалізується — ні в розмітці, ні в дегідрованому стані роутера: помилку
-`beforeLoad` і loader-ів на сервері шаблон замінює помилкою лише з кодом.
+Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Server Function даних».
 
 ### 4.3 Сесія Better Auth
 
-Конфіг шаблону — за спекою профілю `postgres` §4.1 і §4.4:
-
-| Опція | Значення |
-| --- | --- |
-| база | пул `auth-db.ts` з опцією з'єднання `options=-c search_path=better_auth`, без `database.schemaName`; `advanced.database.generateId: "uuid"`. Зі `schemaName` Better Auth шле `CREATE SCHEMA IF NOT EXISTS`, а Postgres вимагає `CREATE` на базу ще до `IF NOT EXISTS` (перевірено на стеку); другий шар — налаштування `search_path` ролі `simetra_auth`, яке ставить `roles` (спека профілю §4.1) |
-| `baseURL` | `SIMETRA_APP_ORIGIN` |
-| `trustedOrigins` | `[SIMETRA_APP_ORIGIN]` |
-| `secret` | `BETTER_AUTH_SECRET` (§4.1) |
-| `emailAndPassword` | `{ enabled: <password у SIMETRA_SIGN_IN_METHODS>, disableSignUp: true, requireEmailVerification: true }` за будь-якого `signUp` (Дх4); `emailVerification.sendVerificationEmail` не задається, тож вхід паролем на запис з `emailVerified: false` — `403` |
-| плагіни | `anonymous` (Дх11); `emailOTP` — лише з `email-code` (§5.5 спеки публічної частини: `disableSignUp: signUp === "closed"`, `allowedAttempts: 5`, `expiresIn: 600`, `storeOTP: { hash }`, `rateLimit: { window: 60, max: 3 }`, лист — через порт пошти) |
-| `socialProviders` | кожен увімкнений провайдер: `{ clientId, clientSecret, disableSignUp: signUp === "closed" }` у опціях провайдера; `account.accountLinking` не задається |
-| `user.validateUserInfo` | відмовляє створенню запису з `emailVerified !== true` для будь-якого способу |
-| `disabledPaths` | усі шляхи пробного екземпляра `betterAuth(<ті самі опції без disabledPaths>).api` мінус закріплений перелік відкритих шляхів і `:`-шляхи (§5.5 спеки публічної частини); endpoint без екрана (зокрема `/sign-in/anonymous`) лише плодить рядки `better_auth.user` |
-| `advanced.backgroundTasks.handler` | `defer` шаблону (`defer.ts`) |
-| `hooks.before` | слот надсилання коду на `/email-otp/send-verification-otp` (§5.5 спеки публічної частини) |
-| `session.cookieCache` | вимкнено |
-| `rateLimit` | `{ enabled: true, storage: "database" }`; окреме правило для `/sign-in/email` |
-| IP клієнта | `advanced.ipAddress.ipAddressHeaders: ["x-simetra-client-ip"]`: серверний entry видаляє клієнтське значення цього заголовка й ставить своє — з адреси сокета на `node-server` без проксі, з заголовка довіреного проксі за проксі й на Vercel; джерело задає конфіг сервера `SIMETRA_CLIENT_IP_SOURCE` (`socket` чи ім'я заголовка проксі), без значення — `socket`. Без адреси клієнта Better Auth рахував би всіх клієнтів одним лічильником на шлях, і перебір паролів блокував би вхід усім |
-| cookie | `HttpOnly`, `SameSite=Lax`, `Secure` для `https` (правило П4-B §4.5 спирається на `Lax`) |
-
-Адаптер `verifySession` над `auth.api.getSession({ headers })` — за §4.4
-профілю: `null` → `null`; інакше `{ sub: user.id, is_anonymous:
-user.isAnonymous === true }`, `sub` — нижнім регістром. `is_anonymous` —
-завжди булеве значення, ніколи не пропущене: профіль з `anonymousClaim` ≠
-`null` вимагає claim аноніма в запиті з суб'єктом: відсутній claim — відмова, а не роль `user`.
-
-**Межа зі ПГ-3** (узгоджує архітекторка з автором ПГ-3):
-
-| ПГ-3 | Зріз П4-D |
-| --- | --- |
-| адресні гранти `better_auth` у `roles`, діагностики `plan.identity-table-missing` і `plan.identity-trigger-locked`, тригер провізії, вибір ролі читання за `anonymousClaim` у T3, DB-тести провізії на таблиці справжньої міграції; пін тест-залежності — ПГ-2a, пін рантайм-залежності шаблону — П4-D, ПГ-3 пін лише вживає | конфіг Better Auth шаблону, адаптер `verifySession`, маршрут Better Auth, форма входу, `db-setup`, `dev-user`, e2e входу й сесії |
-
-**База розробника** (`db-setup`), порядок спеки профілю §4.2: `simetra roles`
-від суперкористувача стеку (створює `simetra_auth` і схему `better_auth`) →
-міграція Better Auth (`npx auth migrate` від `simetra_auth` через пул з
-`search_path=better_auth`) → повторний
-`simetra roles` (адресні гранти на `better_auth."user"`) → `simetra apply`
-від `simetra_owner`.
-
-**Dev-користувач** (Дх4). `dev-user` — скрипт поза `src/`:
-
-- запобіжник — та сама семантика, що guard даних designer
-  (`packages/designer/src/io/data.ts`): ознака `simetra.environment =
-  'development'` рівня бази (`ALTER DATABASE … SET`), а не сесійне
-  `options=-c …` чи налаштування ролі, і хост бази loopback; інакше відмова;
-- запобіжник і власний екземпляр Better Auth з дозволеною реєстрацією
-  працюють на одному об'єкті `Pool` з одного DSN; запобіжник — до першого
-  запису; пароль — випадковий, друкується один раз, не пишеться ні у
-  файл, ні в репозиторій;
-- повторний запуск для наявного користувача змінює пароль через внутрішній
-  адаптер Better Auth (точне API — за піном ПГ-2a).
+Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Сесія й claims».
 
 ### 4.4 Серверний entry
 
-`src/server.ts` (`createServerEntry`) обгортає обробник Start (Дх8):
+Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Серверний entry».
 
-- **Межа тіла.** Тіло не-`GET`/`HEAD` запиту: `Content-Length` понад межу тіла
-  конверта (стала T0 B1b-2, орієнтир 4 МБ) — відповідь `command.invalid` з
-  `reason: "payload-too-large"` без виклику Start; без `Content-Length` — тіло
-  обгорнуто потоком-лічильником (`duplex: "half"`), який на межі кидає
-  сентинел-помилку; entry ловить її й відповідає тією самою відмовою.
-  `Content-Encoding` тіла, відмінний від `identity`, — `command.invalid`.
-  Маршрут, що тіла не читає, його й не розбирає: межа захищає розбір JSON
-  (спека П4-B §4.5), тож попереднього читання всього тіла entry не робить.
-  **Виняток — завантаження файлу** (`POST /api/files/$object`, спека профілю
-  `postgres` §8): `limitBody` його не застосовує, межею служить `maxBytes`
-  об'єкта (відповідь 413 до читання тіла); сире тіло йде потоком у
-  `FileStore.put`, метадані — в заголовку `X-Simetra-File` за суворою
-  схемою.
-- **Адреса клієнта.** Entry видаляє вхідний `x-simetra-client-ip` і ставить
-  власне значення (§4.3).
-- **Кеш.** Кожна неасетна відповідь — `Cache-Control: no-store`; HTML —
-  `Cache-Control: private, no-store` і `Vary: Cookie` (Р41).
-- **Безпекові заголовки** зрізу — ті, що не залежать від оформлення:
-  `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`,
-  `Content-Security-Policy: frame-ancestors 'none'`. Повна CSP — з
-  оформленням; вона враховує вимогу до `frame-src` з
-  [налаштувань інтерфейсу](2026-11-26-ui-settings-design.md) §5.9.
+**Виняток — завантаження файлу** (будують ПГ-5 Б #128 і «Файли в картці» #491; у коді маршруту й винятку ще немає) (`POST /api/files/$object`, спека профілю
+`postgres` §8): `limitBody` його не застосовуватиме, межею служить `maxBytes`
+об'єкта (відповідь 413 до читання тіла); сире тіло йде потоком у
+`FileStore.put`, метадані — в заголовку `X-Simetra-File` за суворою
+схемою.
+
+Повна CSP — з оформленням; вона враховує вимогу до `frame-src` з [налаштувань інтерфейсу](2026-11-26-ui-settings-design.md) §5.9.
 
 ### 4.5 Стиснення
 
@@ -286,82 +148,11 @@ user.isAnonymous === true }`, `sub` — нижнім регістром. `is_ano
 
 ### 4.6 Рантайм даних і SSR
 
-За спекою П4-B §6.6, лише штатні опції TanStack Start:
-
-- **Сервер.** Фабрика роутера на кожен запит; `beforeLoad` кореня бере claims
-  читанням сесії в процесі. Без сесії чи з анонімною сесією рантайму
-  даних немає (Дх11). З сесією — `createDataRuntime({ catalog, transport:
-  ssrTransport, subject: claims.sub, residency, strict, log })`; рантайм і
-  тримач ідуть у контекст роутера (`context.data`), звідки їх беруть
-  loader-и маршрутів T6 (`preload(spec)`). `router.options.dehydrate` віддає
-  знімок з тотожністю. Серверний рантайм закривається після завершення
-  відповіді (`router.serverSsr.onCleanup`), шляхи помилок включно, а не відразу
-  після `dehydrate`: рендер ще читає його.
-- **Клієнт.** `router.options.hydrate` створює рантайм суб'єкта знімка з
-  транспортом `dataFn` через `RuntimeHolder.hydrateFrom` до першого рендера;
-  ефект кореня один раз кличе `endHydration()`; звірка після гідратації —
-  один запит `read` з частиною `version`, а до B5b знімок не має
-  `rightsVersion`, тож той самий запит несе й частини `revalidate` видимих
-  виглядів знімка (спека П4-B §6.6, звірка B3-6): права, відкликані між
-  рендером і гідратацією, прибирає саме це перечитування. Це один запит:
-  частина `version` і перечитування видимих виглядів та підмножин знімка з
-  `known`. Сигнали — лише на клієнті: серверний рантайм створюється без
-  `signals`, і серверна збірка не несе модуля `centrifuge`. Адресу Centrifugo
-  (`SIMETRA_SIGNALS_URL`) сервер віддає клієнту в дегідрованих даних кореня
-  разом із суб'єктом, а не змінною збірки: одна збірка працює в різних
-  розгортаннях. Ключів підпису клієнт не бачить. Без адреси клієнтський
-  рантайм створюється без `signals`.
-- **Колбеки рантайму:** `onSessionChanged` і обгортка транспорту з Дх14 —
-  заміна рантайму тримачем і перехід на вхід; `onStaleClient` — банер
-  «потрібне оновлення застосунку» в слоті кореня (запис вимикає `isStale`
-  хуків); `log` — журнал host-а; `strict: true` у dev-збірці, `false` у
-  production (спека П4-B §6.1).
-- **Опції роутера:** `defaultStaleReloadMode: 'blocking'`, `defaultPendingMs`
-  великий, `defaultPendingMinMs: 0`, маршрути з даними — `ssr: true`.
-- **Вихід і зміна користувача** — тримач замінює рантайм (виняток безпеки,
-  спека П4-B §6.5).
-- **`residency`:** `Country` — `full`, `Client` — `window` (Рд19).
-- **`suspend()`, `resume()` і інтервал.** Обидва кличе host, бо T4 не читає
-  `document` (спека П4-B §6.1): на `visibilitychange` зі станом `hidden`
-  клієнт шаблону кличе `runtime.suspend()` поточного рантайму тримача (таймер
-  свіжості зупиняється), на видимість і `focus` — `runtime.resume()`. Пара
-  викликів не гарантується (подія може загубитися чи повторитися), і рантайм
-  це витримує, тож host не рахує пар; повторний `resume()` від
-  `visibilitychange` і `focus` протягом 1 с рантайм зливає сам. Початковий
-  стан host передає під час створення: клієнт — `createDataRuntime({ visible:
-  !document.hidden })`, бо вкладка, відкрита у фоні, `suspend()` не отримує;
-  серверний рантайм — `visible: false`. Поріг `resumeMinIntervalMs`, `revalidate` лише видимих виглядів і звірку
-  `version` на фокусі дає блок T4 B5a (рішення архітекторки 2026-11-08); один
-  таймер інтервалу на рантайм — планувальник свіжості (П4-B §8.4). Звірка прав на фокусі — B5b
-  (рядок B5 спеки П4-B §13).
-  Серверний рантайм `resume()` не кличе (закриття — у пункті «Сервер»). Клієнт сесію
-  не опитує; межа затримки в іншій вкладці — перший запит даних (див. сценарій
-  10); тримач на клієнті змінюють форма входу й вихід.
-- **`defer`** — на кожен виклик бере `waitUntil` поточного запиту з контексту
-  запиту Nitro, а не захоплює функцію першого запиту: рантайм на рівні модуля
-  живе довше за запит (Рт17).
+Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Рантайм даних на сервері й у браузері».
 
 ### 4.7 Лінт споживача
 
-Код host-а, що володіє пулом `simetra_runtime`, — домен довіри `runCommand`
-(Рт6). **Лінт — гігієна цього домену, а не межа безпеки:** він ловить
-випадкову помилку, а не навмисний обхід. Правила `eslint.config.js` шаблону,
-кожне з негативним тестом:
-
-- `pg` і будь-який драйвер Postgres у `src/` імпортують лише
-  `src/server/runtime.ts` і `src/server/auth-db.ts`; `test/` і `scripts/`
-  поза правилом;
-- змінну `SIMETRA_RUNTIME_DATABASE_URL` читає лише `runtime.ts`;
-- рядкові літерали й шаблони з `SET ROLE`, `set_config`, `simetra.` чи
-  `request.jwt.claims` у `src/` поза `runtime.ts` — помилка;
-- `createRequire` і динамічний `import()` з нелітеральним аргументом у `src/`
-  — помилка;
-- `simetra/server` імпортує лише `src/server/**`; клієнтський код його не
-  імпортує — межу збірки тримає та сама декларація серверних входів (Рт15);
-- літерал `inProcess` — лише в `src/server/ssr-transport.ts`; `createServerFn`
-  у `ssr-transport.ts` і `router.tsx` — помилка; `ssr-transport.ts` імпортує
-  лише `src/router.tsx` (Дх7);
-- `template/` не імпортує `test-host` і `simetra/*/testing`; модуль `#instrument` імпортують лише точки, названі в §4.1 (Дх9).
+Стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Лінт споживача».
 
 Спільний пакет правил для застосунків поза шаблоном — решта П4-D.
 
@@ -562,8 +353,8 @@ Server Function з результатом дає лише **e2e-збірка**
 
 ### 8.1 Оракул заборонених кадрів
 
-Оракул (Дх9) біжить на e2e-збірці шаблону в Chromium і WebKit, у
-production- і dev-режимі, проти справжньої бази стеку `postgres`
+Оракул (Дх9) з блоком якості B3-10 (#210) біжить на e2e-збірці шаблону в Chromium і WebKit, у
+production- і dev-режимі; до нього e2e шаблону біжать лише в Chromium на production-збірці (`MATRIX` у `packages/create-simetra-app/e2e/playwright.config.ts`), проти справжньої бази стеку `postgres`
 (`pnpm db:pg:start`) з тегованою базою прогону (`AGENTS.md`, правила
 стеку). Сценарії:
 
@@ -602,7 +393,7 @@ DOM і журнал Server Function з точним результатом). З�
 Бюджети спеки П4-B §12 для сценаріїв 1–4, 8 і 9 (рядки `resume()`):
 лічильник транспорту T4 у клієнті (`simetra/data/testing`), звірений з
 мережевим журналом Playwright, і обгортка порту бази T3 у зв'язуванні
-рантайму. **E2e-збірка** — збірка шаблону з e2e-конфігом Vite
+рантайму. **E2e-збірка** (з B3-10, #210) — збірка шаблону з e2e-конфігом Vite
 (`packages/create-simetra-app/e2e/vite.e2e.ts`), який аліасом `#instrument`
 підставляє лічильник, обгортку порту, журнал Server Function і глобали
 обв'язки. Production-збірка бере порожній `src/instrument.ts`; тест складу
@@ -671,13 +462,8 @@ DOM і журнал Server Function з точним результатом). З�
 
 ## 9. Інваріанти зрізу
 
-1. `inProcess` ніколи не доходить до обробника з HTTP-шляху (Дх7).
-2. Відмова походження передує будь-якому кроку з сесією (§4.2).
-3. Перевірка сесії одна для dev і production; production-збірка не містить
-   dev-шляху ідентичності й e2e-обв'язки (Дх4, §8.2).
-4. Пул `simetra_runtime` — лише в зв'язуванні рантайму (§4.7).
-5. Рантайм даних на сервері — на запит; запит без сесії чи з анонімною
-   сесією його не створює.
+Пункти 1–5: стан механізму — [Шаблон host-а](../../architecture/host-template.md) «Інваріанти», нумерація та сама.
+
 6. Хост сторінки T5 не імпортує роутера, Start, `better-auth` і `simetra/server`.
 7. Відмова збереження не прибирає правок чернетки; виняток безпеки, зокрема
    розрив сесії в іншій вкладці, прибирає дані й чернетку одним кадром.

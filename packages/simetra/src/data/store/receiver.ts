@@ -60,9 +60,10 @@ export const MAX_BATCH_MS = 2000
 /** Джитер приєднання: одна хвиля перечитує свої об'єкти за строком у цьому вікні. */
 export const REJOIN_JITTER_MS = 2000
 /**
- * The jitter window of a rights signal (P4-B spec §9.3): the snapshot read it
- * requires is due at a uniform moment in `[0, RIGHTS_JITTER_MS)` after the
- * signal, so one rights change does not make every tab read at once.
+ * The jitter window of a rights signal (`docs/architecture/client-data.md` «Кеш
+ * прав клієнта» «Свіжість»): the snapshot read it requires is due at a uniform
+ * moment in `[0, RIGHTS_JITTER_MS)` after the signal, so one rights change does
+ * not make every tab read at once.
  */
 export const RIGHTS_JITTER_MS = 2000
 /** Вікно дедуплікації: стільки останніх `id` повідомлень. */
@@ -101,7 +102,10 @@ export interface ReceiverContext {
    * `refreshTokens` marks a signal of the user channel.
    */
   requireRights(placed: { jitter: boolean; refreshTokens: boolean }): void
-  /** The core's `requestVersion` (a refusal without a channel, §10). */
+  /**
+   * The core's `requestVersion` (a refusal without a channel,
+   * `docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»).
+   */
   requestVersion(): void
   /** The transport refused the connection for good: the runtime closes. */
   connectionRefused(): void
@@ -565,8 +569,9 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     }
     // Друга відмова токена з'єднання поспіль: транспорт не відновиться.
     if (error.final === true) return ctx.connectionRefused()
-    // Відмова без каналу — токен з'єднання: `version` звіряє користувача (§10),
-    // N відмов однієї мікрозадачі — один запит.
+    // Відмова без каналу — токен з'єднання: `version` звіряє користувача (ядро
+    // даних «Звірка сумісності й контракт сесії»), N відмов однієї мікрозадачі
+    // — один запит.
     if (error.channel === undefined) return ctx.requestVersion()
     const slot = held.get(error.channel)
     if (slot === undefined) return
@@ -1021,10 +1026,11 @@ export function createReceiver(ctx: ReceiverContext): Receiver {
     const requested: ObjectName[] = []
     const burstObjects: ObjectName[] = []
     for (const [object, signals] of batch) {
-      // Несумісний об'єкт (§10): читання ключів судить шлюз (K1, K2) у
-      // `startJob`; гілки прихованої вкладки й цілого об'єкта стереже
-      // іменована перевірка — вона береже не читання, а позначки виглядів,
-      // строк, сплеск і діагностику (рішення архітекторки 25.11).
+      // Несумісний об'єкт (ядро даних «Звірка сумісності й контракт сесії»):
+      // читання ключів судить шлюз (K1, K2) у `startJob`; гілки прихованої
+      // вкладки й цілого об'єкта стереже іменована перевірка — вона береже не
+      // читання, а позначки виглядів, строк, сплеск і діагностику (рішення
+      // архітекторки 25.11).
       const stale = writer.isStale(object)
       const o = writer.objectOf(object)
       const views = activeViews(writer, object)

@@ -33,16 +33,17 @@ import {
 } from "../sync/vocabulary"
 
 /*
- * Таблиця видів польоту (спека ядра синхронізації §5.5) — дані:
+ * Таблиця видів польоту (`docs/architecture/client-data.md` «Осідання») — дані:
  * кожен вид × кожна колонка названі дослівно, щоб зміну клітинки було видно в
- * цьому файлі, а не лише в таблиці. Поля польоту §5.4 — у кінці.
+ * цьому файлі, а не лише в таблиці. Поля польоту (ядро даних «Політ читання») —
+ * у кінці.
  */
 
 /*
- * Таблиця видів польоту (§5.5) судиться спекою; характеристику `main`
- * видалено за ADR-0153. Тут — лише її форма.
+ * Таблиця видів польоту (ядро даних «Осідання») судиться спекою; характеристику
+ * `main` видалено за ADR-0153. Тут — лише її форма.
  */
-describe("flight kind table §5.5", () => {
+describe("flight kind rules client-data «Осідання»", () => {
   it("has a row for exactly the five kinds", () => {
     expect(Object.keys(FLIGHT_KIND_RULES)).toEqual([...FLIGHT_KINDS])
   })
@@ -59,7 +60,7 @@ describe("Evidence", () => {
   })
 })
 
-describe("flight fields §5.4 filled by admit", () => {
+describe("flight fields client-data «Політ читання» filled by admit", () => {
   const OPEN = { valid: true } as const
   const admitted = (
     state: Parameters<typeof createGate>[0],

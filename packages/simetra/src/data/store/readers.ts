@@ -123,7 +123,10 @@ export interface ReaderContextBase {
   readonly log: (entry: CoreLogEntry) => void
   readonly ops: StoreOps
   objectOf(name: ObjectName): ObjectState
-  /** Whether the object is marked stale-client (§10): nothing of it is written. */
+  /**
+   * Whether the object is marked stale-client
+   * (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»):
+   * nothing of it is written. */
   isStale(object: ObjectName): boolean
 }
 
@@ -143,15 +146,17 @@ export interface ReaderHost extends ReaderContextBase {
 export type WithSource<C, S> = Omit<C, "source"> & { readonly source: S }
 
 /**
- * The owner of a freshness record (sync kernel spec §5.6): a view, or a
- * service part of the core. The static settle guard anchors the record field
- * here, so every owner of a record is held by the same rules.
+ * The owner of a freshness record (`docs/architecture/client-data.md` «Стан
+ * цілі»): a view, or a service part of the core. The static settle guard
+ * anchors the record field here, so every owner of a record is held by the same
+ * rules.
  */
 export interface TargetOwner {
   /**
-   * The freshness record of the target (sync kernel spec §5.6): requirements,
-   * proof, flights, deadline and visibility. Only a transition of
-   * `sync/target-state.ts` produces a new value; the owner stores it.
+   * The freshness record of the target (`docs/architecture/client-data.md`
+   * «Стан цілі»): requirements, proof, flights, deadline and visibility. Only a
+   * transition of `sync/target-state.ts` produces a new value; the owner stores
+   * it.
    */
   targetState: TargetState
 }
@@ -329,9 +334,10 @@ export function applyIncluded(
   const { ops } = ctx
   const next = new Map<ObjectName, Set<Key>>()
   for (const [name, { keys, rows }] of included) {
-    // Несумісна ціль (§10) — на мить застосування, а не лише запиту: вона
-    // могла стати такою, поки відповідь летіла. Нічого не пишемо, ключі не
-    // стають `removed`, утримане лишається за виглядом.
+    // Несумісна ціль (ядро даних «Звірка сумісності й контракт сесії») — на
+    // мить застосування, а не лише запиту: вона могла стати такою, поки
+    // відповідь летіла. Нічого не пишемо, ключі не стають `removed`, утримане
+    // лишається за виглядом.
     if (ctx.isStale(name)) {
       next.set(name, s.included.get(name) ?? new Set<Key>())
       continue

@@ -254,7 +254,8 @@ const registerVirtualTableKindSchema = z.enum(VIRTUAL_TABLE_KINDS)
  * `fields` — реквізити регістра за роллю; `movements` — колонки таблиці рухів
  * і ключ рядка (реєстратор, номер рядка); віртуальна таблиця несе власні
  * колонки результату й ключ групування. `readHash` — хеш форми читання, за
- * яким клієнт звіряє сумісність (спека П4-B §10).
+ * яким клієнт звіряє сумісність (`docs/architecture/client-data.md` «Звірка
+ * сумісності й контракт сесії»).
  */
 export const catalogEntryRegisterSchema = z.strictObject({
   id: z.guid(),
@@ -669,8 +670,8 @@ export const runtimeObjectSchema = catalogEntrySchema
  * platform puts no trigger on an adopted table, so these facts send no rights
  * signal and refresh on the interval. `membershipKinds` — scope kinds with an
  * adopted membership source; `assignments` — an adopted assignment source of
- * any level. The client rights evaluator answers `unknown` for what depends on
- * them.
+ * any level. The coarse client rights evaluator does not read this marker yet
+ * and answers `true`/`false` for what depends on them (#589).
  */
 export const catalogAdoptedFactsSchema = z.strictObject({
   membershipKinds: z.array(z.guid()),

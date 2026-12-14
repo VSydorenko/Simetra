@@ -3,6 +3,7 @@
 Status: accepted 2026-11-08
 Decided by: architect
 Spec: [профіль `postgres`](../superpowers/specs/2026-11-08-postgres-profile-design.md) §3 (ПГ1–ПГ3); [П4-D](../superpowers/specs/2026-11-08-p4-d-hosts-design.md) §2 (Дх11)
+Doc: [Шаблон host-а](../architecture/host-template.md)
 
 ## Context
 

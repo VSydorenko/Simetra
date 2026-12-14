@@ -34,7 +34,8 @@ const PUBLIC_PATHS = new Set(["/", "/login", "/accept-invitation"])
 
 // Сесію й рантайм кореня встановлює `host.establish`; значення `beforeLoad`
 // дегідрується, тому він нічого не повертає (текст його помилок і тримач у
-// дегідрований стан не йдуть, §4.2).
+// дегідрований стан не йдуть, `docs/architecture/host-template.md`
+// «Server Function даних»).
 export const Route = createRootRouteWithContext<AppRouterContext>()({
   beforeLoad: async ({ context, location }) => {
     await context.host.establish(context)

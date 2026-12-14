@@ -2,7 +2,9 @@
 
 Status: accepted 2026-11-05
 Decided by: architect
+Amended 2026-12-14: ключ кешу — відбиток `rightsVersion` (sha-256 канонічного тексту знімка `rights_mine()`), а не версії прав скоупів: знімок версій скоупів не несе, а відбиток рухає будь-яка зміна знімка; свіжість — сигнали прав скоупу й користувача, без змін. Код: `packages/simetra/src/compiler/rights/client-snapshot.ts`.
 Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §9 (Рд11 у §2)
+Doc: [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context
 

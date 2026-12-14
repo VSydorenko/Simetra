@@ -93,7 +93,7 @@ function storedHash(secret: string | undefined) {
   return store.hash as (otp: string) => Promise<string>
 }
 
-describe("Better Auth config (spec P4-D 4.3)", () => {
+describe("Better Auth config (host-template.md «Сесія й claims»)", () => {
   it.each(["closed", "open"] as const)(
     "password never signs up and needs a verified email at signUp %s",
     (signUp) => {

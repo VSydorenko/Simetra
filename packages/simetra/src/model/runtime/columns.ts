@@ -54,7 +54,8 @@ export interface WriteField {
  * not among them: the id and `expectedVersion` carry them. The server checks
  * the columns of a request by these fields (`objectColumns`), and the client
  * refuses any other name in `values` as a caller error before the transport,
- * so both judge by one list (P4-B spec §7.1, §10).
+ * so both judge by one list (P4-B spec §7.1, `docs/architecture/client-data.md`
+ * «Звірка сумісності й контракт сесії»).
  */
 export function headerWriteFields(
   entry: CatalogEntry,

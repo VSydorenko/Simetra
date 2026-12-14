@@ -1,4 +1,5 @@
-// Авторизація маршрутів сигналів (П4-D Дх12) на
+// Авторизація маршрутів сигналів (`docs/architecture/host-template.md`
+// «Маршрути сигналів») на
 // production-збірці з увімкненими сигналами: фікстура дає власний Centrifugo і
 // ключ підпису, згенерований на прогін. Кожен кейс відмови несе дійсний cookie
 // (або доводить саме відсутність сесії), тож відмова — правило маршруту, а не
@@ -358,7 +359,7 @@ test.describe("request budget with signals", () => {
   })
 })
 
-// Сигнали — обидві змінні або жодної (П4-D Дх12)
+// Сигнали — обидві змінні або жодної (шаблон host-а «Будова»)
 test.describe("server start: signals are all or nothing", () => {
   test("signing keys without a signals url stop the server", async ({
     app,

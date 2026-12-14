@@ -85,17 +85,18 @@ export interface DataRuntime {
    */
   resume(): void
   /**
-   * The coarse rights answer (P4-B spec §9.2) for `action` (a vocabulary
-   * word or the id of a custom action) on `object` (`"<Kind>.<Name>"`): `true`
-   * — a grant with the extent `any` acts in `options.scope`; `false` — for
-   * `read`, no read grant acts in the scope; for another action, the user
-   * has no grant row of that action at all; or the scope is outside the
-   * user's scope set; `"unknown"` — the answer depends on the row (`own`, a
-   * dimension, a container), on a boundary the snapshot does not describe,
-   * or there is no snapshot yet. A host shows an `"unknown"` action as
-   * available: the database is the barrier. `options.row` is accepted and
-   * not read yet. After `dispose()` every call answers `"unknown"`, for any
-   * `object`; before it, throws `TypeError` on an object outside the catalog.
+   * The coarse rights answer (`docs/architecture/client-data.md` «Кеш прав
+   * клієнта» «Обчислювач») for `action` (a vocabulary word or the id of a
+   * custom action) on `object` (`"<Kind>.<Name>"`): `true` — a grant with the
+   * extent `any` acts in `options.scope`; `false` — for `read`, no read grant
+   * acts in the scope; for another action, the user has no grant row of that
+   * action at all; or the scope is outside the user's scope set; `"unknown"` —
+   * the answer depends on the row (`own`, a dimension, a container), on a
+   * boundary the snapshot does not describe, or there is no snapshot yet. A
+   * host shows an `"unknown"` action as available: the database is the barrier.
+   * `options.row` is accepted and not read yet. After `dispose()` every call
+   * answers `"unknown"`, for any `object`; before it, throws `TypeError` on an
+   * object outside the catalog.
    */
   can(action: string, object: string, options?: CanOptions): CanAnswer
   /**
@@ -136,8 +137,9 @@ export interface DataRuntimeOptions {
   /**
    * Called once per object, on its transition to stale (its kernel differs
    * from the server's or a part of a read or write is refused
-   * `command.stale-client`; P4-B spec §10). It only offers a reload: the runtime never reloads itself,
-   * so unsaved forms of other objects are not lost.
+   * `command.stale-client`; `docs/architecture/client-data.md` «Звірка
+   * сумісності й контракт сесії»). It only offers a reload: the runtime never
+   * reloads itself, so unsaved forms of other objects are not lost.
    */
   onStaleClient?: (object: string) => void
   /** The initial `visible` of the runtime (default `true`). */
@@ -401,7 +403,8 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     // рантайму не запускає `version`. Відповідь з частиною `version` хеш лише
     // оновлює, а зі знімком прав, що справді прийшов, не просить його вдруге:
     // він уже від сервера з новим хешем. Відмова чи збій частини `rights`
-    // знімка не несуть — його перечитує хвіст за частиною в польоті (§9.3).
+    // знімка не несуть — його перечитує хвіст за частиною в польоті (ядро даних
+    // «Кеш прав клієнта» «Свіжість»).
     const seen = () => {
       if (typeof response.serverHash === "string")
         core.serverHash(response.serverHash, {
@@ -423,9 +426,10 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
     throw new CommandFailure(error)
   }
 
-  // Відмова всього `read` — `stale-client` (запит старого розгортання, §10):
-  // об'єкт відмови, а без нього — кожен об'єкт частин запиту. Викликається
-  // лише після перевірки закриття, як і `staleParts`.
+  // Відмова всього `read` — `stale-client` (запит старого розгортання, ядро
+  // даних «Звірка сумісності й контракт сесії»): об'єкт відмови, а без нього —
+  // кожен об'єкт частин запиту. Викликається лише після перевірки закриття, як
+  // і `staleParts`.
   const staleRead = (request: RuntimeRequest, error: CommandError) => {
     if (request.type !== "read" || error.code !== "command.stale-client") return
     if (error.object !== undefined) {
@@ -443,8 +447,8 @@ export function createDataRuntime(options: DataRuntimeOptions): DataRuntime {
 
   // Відмова частини `read` — `stale-client`, хоч би яка причина (колонка поза
   // переліком, невідомий об'єкт, інший kernelHash): сервер причини не несе, тож
-  // ядро ставить липку позначку об'єкта (§10). Викликається лише після
-  // перевірки закриття.
+  // ядро ставить липку позначку об'єкта (ядро даних «Звірка сумісності й
+  // контракт сесії»). Викликається лише після перевірки закриття.
   const staleParts = (request: RuntimeRequest, value: unknown) => {
     if (request.type !== "read" || typeof value !== "object" || value === null)
       return

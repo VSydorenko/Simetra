@@ -3,6 +3,7 @@
 Status: accepted 2026-11-23
 Decided by: architect
 Spec: [спека ядра синхронізації](../superpowers/specs/2026-11-23-t4-sync-kernel-design.md) §5.3, §5.4
+Doc: [Ядро даних клієнта](../architecture/client-data.md)
 
 ## Context
 

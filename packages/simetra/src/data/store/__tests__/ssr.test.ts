@@ -1013,7 +1013,8 @@ describe("the rights part of SSR", () => {
     // Частина `rights` і читання одного пакета.
     expect(fake.requests).toEqual([5])
     expect(snapshot.subsets.length).toBeGreaterThan(0)
-    // Знімок, з яким сервер рендерив, — для `useCan` першого кадру (§9.2).
+    // Знімок, з яким сервер рендерив, — для `useCan` першого кадру
+    // (`docs/architecture/client-data.md` «Кеш прав клієнта» «Обчислювач»).
     expect(snapshot.rights).toEqual({
       rightsVersion: fake.rightsVersion,
       snapshot: fake.rightsSnapshot,

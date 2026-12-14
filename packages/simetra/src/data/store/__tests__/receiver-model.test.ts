@@ -765,7 +765,8 @@ async function runOn(
     await settle()
     closeWindows()
     check(`step ${i}`)
-    // О2 (§5.13): обіцянки й докази вимог у стані спокою.
+    // О2 (`docs/architecture/client-data.md` «Діагностика й оракули»): обіцянки
+    // й докази вимог у стані спокою.
     const before = o2.evaluated()
     const problem = o2.step({
       now: clock,

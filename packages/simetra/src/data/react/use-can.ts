@@ -4,11 +4,11 @@ import { useHolder } from "./provider"
 
 /**
  * The coarse rights answer for `action` on `object` (`"<Kind>.<Name>"`), as
- * `DataRuntime.can` gives it (P4-B spec §9.2): `true`, `false` or
- * `"unknown"` — show an `"unknown"` action as available, the database is
- * the barrier. Re-renders only when the answer changes. While mounted, the
- * runtime keeps the rights snapshot fresh and reads it when there is none.
- * `"unknown"` without a live runtime.
+ * `DataRuntime.can` gives it (`docs/architecture/client-data.md` «Кеш прав
+ * клієнта» «Обчислювач»): `true`, `false` or `"unknown"` — show an `"unknown"`
+ * action as available, the database is the barrier. Re-renders only when the
+ * answer changes. While mounted, the runtime keeps the rights snapshot fresh
+ * and reads it when there is none. `"unknown"` without a live runtime.
  */
 export function useCan(
   action: string,

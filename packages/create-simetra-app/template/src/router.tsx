@@ -33,8 +33,9 @@ const establishSession = createIsomorphicFn()
     return Promise.resolve()
   })
 
-// Сервер сигналів не збирає (П4-D §4.6): клієнтська гілка — єдине місце, що тягне
-// `centrifuge`, а компілятор Start прибирає її із серверної збірки
+// Сервер сигналів не збирає (`docs/architecture/host-template.md`
+// «Рантайм даних на сервері й у браузері»): клієнтська гілка — єдине місце,
+// що тягне `centrifuge`, а компілятор Start прибирає її із серверної збірки
 const signalsFactory = createIsomorphicFn()
   .server(
     (
@@ -47,7 +48,8 @@ const signalsFactory = createIsomorphicFn()
 let signalsUrlCache: string | undefined
 
 /**
- * Адреса Centrifugo лише для SSR (П4-D §4.6): ключів підпису клієнт не бачить ніколи.
+ * Адреса Centrifugo лише для SSR (шаблон host-а «Рантайм даних на сервері й у
+ * браузері»): ключів підпису клієнт не бачить ніколи.
  * Конфіг перевірено на старті, тож розбір і звірка ключів на кожен `dehydrate`
  * зайві: адреса береться один раз на процес.
  */
@@ -71,7 +73,10 @@ interface Dehydrated {
   signalsUrl?: string
 }
 
-/** Фабрика на кожен запит (§4.6): рантайм і тримач живуть не довше запиту. */
+/**
+ * Фабрика на кожен запит (`docs/architecture/host-template.md` «Рантайм даних
+ * на сервері й у браузері»): рантайм і тримач живуть не довше запиту.
+ */
 export function getRouter() {
   const scope = createHostScope({
     toLogin: () => void router.navigate({ to: "/login", replace: true }),
@@ -128,7 +133,8 @@ export function getRouter() {
   })
 
   // Текст помилки loader-а чи `pg` (хост, роль) не має потрапити в дегідрований
-  // стан: до `dehydrate()` помилки збігів стають помилками лише з кодом (§4.2)
+  // стан: до `dehydrate()` помилки збігів стають помилками лише з кодом
+  // (шаблон host-а «Server Function даних»)
   const load = router.load.bind(router)
   router.load = async (options) => {
     try {

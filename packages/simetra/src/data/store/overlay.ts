@@ -554,13 +554,17 @@ export function createOverlay(deps: {
   rowViews: RowViews
   /** `CoreSession.commit`: the writer is the only way to write the store. */
   commit(fn: (writer: Writer) => void, token: GenerationToken): boolean
-  /** Whether the object is marked stale-client: no write passes (§10). */
+  /**
+   * Whether the object is marked stale-client: no write passes
+   * (`docs/architecture/client-data.md` «Звірка сумісності й контракт сесії»).
+   */
   isStale(object: ObjectName): boolean
   /** A server refusal `stale-client`: `onStaleClient` and a `version` request. */
   staleClient(object: ObjectName): void
   /**
    * Inside the settle `commit` of a scope kind root `create`: puts the rights
-   * snapshot requirement on the service target (P4-B §9.3).
+   * snapshot requirement on the service target
+   * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Свіжість»).
    */
   requireRights(): void
   /**
@@ -1287,8 +1291,9 @@ export function createOverlay(deps: {
                 values,
                 ...expected,
               }
-    // Позначений об'єкт запису не приймає (§10): відмова без транспорту, і
-    // без `onStaleClient` — відповіді сервера не було.
+    // Позначений об'єкт запису не приймає (ядро даних «Звірка сумісності й
+    // контракт сесії»): відмова без транспорту, і без `onStaleClient` —
+    // відповіді сервера не було.
     if (admitted.answer === "refuse-state" && admitted.code !== undefined) {
       queueMicrotask(() =>
         onResult(
@@ -1560,11 +1565,11 @@ export function createOverlay(deps: {
               created: true,
             }
           )
-    // Після write-back, за будь-якого результату — вимога знімка прав (§9.3, §6.2
-    // правило 4): права на новий корінь чи їхня відсутність приходять лише
-    // знімком. Читання — по виході з `commit`: область запису транспорту не
-    // кличе; на прихованій вкладці таймер не спрацював би, а вимогу шлюз
-    // допускає (§5.2).
+    // Після write-back, за будь-якого результату — вимога знімка прав (ядро
+    // даних «Кеш прав клієнта» «Свіжість», §6.2 правило 4): права на новий
+    // корінь чи їхня відсутність приходять лише знімком. Читання — по виході з
+    // `commit`: область запису транспорту не кличе; на прихованій вкладці
+    // таймер не спрацював би, а вимогу шлюз допускає (§5.2).
     if (entry.root) {
       deps.requireRights()
       outbox.push(() => deps.readRights())

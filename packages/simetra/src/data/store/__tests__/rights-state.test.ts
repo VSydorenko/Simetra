@@ -4,8 +4,9 @@ import type { RightsState, ViewSpec } from "../types"
 import { TASK, key, seed, settle, setup, watch } from "./core-support"
 
 /*
- * Знімок прав як стан сесії ядра (спека П4-B §9.1, §9.3):
- * частина `rights` у пакеті, `requestRights` single-flight, `rights-failed`.
+ * Знімок прав як стан сесії ядра (`docs/architecture/client-data.md` «Кеш прав
+ * клієнта» «Знімок», «Свіжість»): частина `rights` у пакеті, `requestRights`
+ * single-flight, `rights-failed`.
  */
 
 const USER = "00000000-0000-4000-8000-0000000000a1"

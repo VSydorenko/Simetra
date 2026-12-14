@@ -628,7 +628,8 @@ describe("request roles of the run profile", () => {
     })
   })
 
-  // Спека профілю §4.4: роль ставить сервер, а не claim
+  // `docs/architecture/host-template.md` «Сесія й claims»: роль ставить
+  // сервер, а не claim
   it("postgres: claims carry sub and is_anonymous, no role", () => {
     vi.stubEnv(PROVIDER_ENV, "postgres")
     expect(claimsFor("user", "u1")).toEqual({ sub: "u1", is_anonymous: false })

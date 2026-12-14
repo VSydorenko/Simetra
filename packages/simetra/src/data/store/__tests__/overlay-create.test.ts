@@ -503,8 +503,9 @@ describe("create with a client id (§7.1, invariant 19)", () => {
   })
 
   // Вимога знімка й виняток бар'єра — лише для кореня виду скоупу (§6.2
-  // правило 4, §9.3): звичайне створення прав не перечитує, а його id не
-  // стає скоупом, пари якого знімок не судить.
+  // правило 4, `docs/architecture/client-data.md` «Кеш прав клієнта»
+  // «Свіжість»): звичайне створення прав не перечитує, а його id не стає
+  // скоупом, пари якого знімок не судить.
   it("a non-root create settles with no rights requirement or read and no root exception", async () => {
     const h = harness()
     await opened(h, [full()])

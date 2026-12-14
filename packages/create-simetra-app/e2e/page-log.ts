@@ -445,7 +445,10 @@ export interface ReadAfterFrame {
   reactionMs?: number
 }
 
-/** Межа читання-реакції на кадр прав: `RIGHTS_JITTER_MS` (П4-B §9.3) і вікно пачкування. */
+/**
+ * Межа читання-реакції на кадр прав: `RIGHTS_JITTER_MS`
+ * (`docs/architecture/client-data.md` «Кеш прав клієнта» «Свіжість») і вікно
+ * пачкування. */
 export const RIGHTS_REACTION_MS = RIGHTS_JITTER_MS + MAX_BATCH_MS
 
 export type ReadAfterFrameVerdict =

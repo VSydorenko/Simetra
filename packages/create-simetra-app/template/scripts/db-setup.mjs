@@ -1,4 +1,5 @@
-// База розробника (спека П4-D §4.3, порядок спеки профілю `postgres` §4.2):
+// База розробника (`docs/architecture/host-template.md` «Сесія й claims»,
+// порядок спеки профілю `postgres` §4.2):
 // `simetra roles` від суперкористувача → міграція Better Auth від
 // `simetra_auth` → повторний `simetra roles` (адресні гранти на
 // `better_auth."user"`) → `simetra plan` і `simetra apply` від `simetra_owner`.
