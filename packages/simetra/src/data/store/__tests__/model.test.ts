@@ -13,6 +13,7 @@ import {
   ORGANIZATION_ID,
   OBJECT_ID,
   SCOPE_KIND_ID,
+  catalogEntryAttribute,
   catalogRights,
 } from "../../../model/runtime/__tests__/entries"
 import {
@@ -142,6 +143,8 @@ const KEYS = [key(1), key(2), key(3), key(4), key(5)]
 const [K1, K2, K3, K4, K5] = KEYS as [Key, Key, Key, Key, Key]
 const ORG_KEYS = [S, T]
 const TITLES = ["a", "m", "t", "z"]
+// Значення переліку `status` задачі (поле сортування профілю ширини).
+const STATUSES = [null, "Open", "Closed"] as const
 
 // Розкид перечитування після перемикання епохи — у межах кроків `time`.
 const REVALIDATE_MS = 2_000
@@ -211,10 +214,40 @@ const SPECS: readonly ViewSpec[] = [
     orderBy: [{ attribute: "title", direction: "asc" }],
   },
   { kind: "window", object: TASK, include: ["org"] },
+  // Ширина оракула розміщення (B0 #796, Р-796-3) — лише в профілі ширини
+  // (`WideRun`): старі профілі хвоста не бачать, і їхні сиди та шляхи
+  // регресій не зсуваються. `full` задач за іншим полем, `full` організацій
+  // за їхнім локальним полем сортування, вікно з двома полями порядку й
+  // фільтром за другим (вихід з фільтра — і зміна кортежу, і випадіння зі
+  // сторінок перечитування).
+  {
+    kind: "full",
+    object: TASK,
+    orderBy: [{ attribute: "status", direction: "asc" }],
+  },
+  {
+    kind: "full",
+    object: ORG,
+    orderBy: [{ attribute: "name", direction: "desc" }],
+  },
+  {
+    kind: "window",
+    object: TASK,
+    where: { attribute: "title", op: "gte", value: "m" },
+    orderBy: [
+      { attribute: "status", direction: "asc" },
+      { attribute: "title", direction: "desc" },
+    ],
+  },
 ]
+/** Вигляди старих профілів: хвіст `SPECS` — лише профіль ширини. */
+const BASE_VIEWS = 13
 /** Вигляди прокрутки: списки й картки без `full` (він тримає все). */
 const SCROLL = SPECS.flatMap((spec, v) => (spec.kind === "full" ? [] : [v]))
 const WINDOWS = SPECS.flatMap((spec, v) => (spec.kind === "window" ? [v] : []))
+const BASE_WINDOWS = WINDOWS.filter((v) => v < BASE_VIEWS)
+/** The window of the width profile (sort fields and a filter). */
+const WIDE_WINDOW = WINDOWS[BASE_WINDOWS.length]!
 const isList = (spec: ViewSpec) =>
   spec.kind === "keys" || spec.kind === "full" || spec.kind === "window"
 const channel = (object: ObjectName, scope: string) =>
@@ -237,9 +270,16 @@ const USER = "00000000-0000-4000-8000-0000000000a1"
 const OTHER_USER = "00000000-0000-4000-8000-0000000000a2"
 // Обидва об'єкти моделі під договором прав: прохід і бар'єр судять і задачі,
 // і цілі `include`.
+// Організація моделі має поле сортування (Р-796-3) — локально тут, не в
+// `core-support.ts`: вигляд `full` організацій судить оракул розміщення.
+const ORG_ENTRY: CatalogEntry = {
+  ...org,
+  attributes: [catalogEntryAttribute({ name: "name", column: "name" })],
+}
+const OBJECTS: readonly CatalogEntry[] = [task, ORG_ENTRY]
 const RIGHTS_OBJECTS: readonly CatalogEntry[] = [
   { ...task, rights: catalogRights() },
-  { ...org, rights: catalogRights() },
+  { ...ORG_ENTRY, rights: catalogRights() },
 ]
 const LABELS: Readonly<Record<ObjectName, string>> = {
   [TASK]: "task",
@@ -348,6 +388,9 @@ type Step =
   | { t: "visible"; v: number; on: boolean }
   | { t: "answer"; pick: number; how: How; at: number }
   | { t: "edit"; k: number; title: number }
+  // Профіль ширини: чужа зміна поля сортування нових виглядів — `status`
+  // задачі чи `name` організації (`org`).
+  | { t: "sortEdit"; org: boolean; k: number; value: number }
   | { t: "delete"; k: number }
   | { t: "gap"; k: number; remove: boolean }
   | { t: "move"; k: number }
@@ -454,7 +497,7 @@ type Step =
   | { t: "connAuth"; final: boolean }
   | { t: "refreshTokens" }
 
-const view = fc.nat(SPECS.length - 1)
+const view = fc.nat(BASE_VIEWS - 1)
 const k = fc.nat(KEYS.length - 1)
 const one = <T extends Step["t"]>(t: T) => fc.constant(t)
 
@@ -504,7 +547,7 @@ const STEP_ENTRIES: fc.WeightedArbitrary<Step>[] = [
     weight: 8,
     arbitrary: fc.record({
       t: one("page"),
-      w: fc.nat(WINDOWS.length - 1),
+      w: fc.nat(BASE_WINDOWS.length - 1),
       dir: fc.constantFrom<"after" | "before">("after", "after", "before"),
     }),
   },
@@ -973,6 +1016,96 @@ const WRITE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
 ]
 const WRITE_STEP: fc.Arbitrary<Step> = fc.oneof(...WRITE_ENTRIES)
 
+/**
+ * Профіль ширини оракула розміщення (B0 #796, Р-796-3): кроки запису (з ним
+ * предикат B1 і `unsure`) плюс утримання виглядів хвоста `SPECS`, сторінка
+ * вікна хвоста, системне перечитування й чужа зміна полів сортування нових
+ * виглядів. Окремий набір, а не `STEP_ENTRIES`: генератори старих профілів,
+ * їхні закріплені сиди й шляхи регресій не зсуваються.
+ */
+const wideView = fc.integer({ min: BASE_VIEWS, max: SPECS.length - 1 })
+const WIDE_ENTRIES: fc.WeightedArbitrary<Step>[] = [
+  ...WRITE_ENTRIES,
+  { weight: 30, arbitrary: fc.record({ t: one("sub"), v: wideView }) },
+  {
+    weight: 10,
+    arbitrary: fc.record({
+      t: one("unsub"),
+      v: wideView,
+      release: fc.boolean(),
+    }),
+  },
+  {
+    weight: 10,
+    arbitrary: fc.record({
+      t: one("refresh"),
+      v: wideView,
+      showNew: fc.boolean(),
+    }),
+  },
+  {
+    weight: 10,
+    arbitrary: fc.record({
+      t: one("page"),
+      w: fc.constant(BASE_WINDOWS.length),
+      dir: fc.constantFrom<"after" | "before">("after", "after", "before"),
+    }),
+  },
+  {
+    weight: 10,
+    arbitrary: fc.record({
+      t: one("revalidate"),
+      org: fc.boolean(),
+      visibleOnly: fc.boolean(),
+    }),
+  },
+  {
+    weight: 24,
+    arbitrary: fc.record({
+      t: one("sortEdit"),
+      org: fc.boolean(),
+      k,
+      value: fc.nat(11),
+    }),
+  },
+]
+const WIDE_STEP: fc.Arbitrary<Step> = fc.oneof(...WIDE_ENTRIES)
+/**
+ * Спрямовані сценарії профілю ширини, як `QUEUE_SCENARIOS`: вигляд хвоста
+ * завантажено, чужа зміна поля його порядку чи фільтра, системне
+ * перечитування й відповіді. Випадкові кроки рідко складають їх самі, а
+ * вимогливе судження ключа, що випав зі сторінок перечитування вікна зі
+ * зміненим кортежем, без них недосяжне (Р-796-5). Сценарій — ті самі кроки,
+ * жоден крок моделі не знає про нього.
+ */
+const WIDE_SCENARIOS: fc.Arbitrary<Step[]> = fc
+  .tuple(k, fc.nat(11), fc.nat(2))
+  .map(([k, value, which]) => {
+    const answers = (n: number): Step[] =>
+      Array.from({ length: n }, () => ({
+        t: "answer",
+        pick: 0,
+        how: "ok",
+        at: 0,
+      }))
+    const [v, change, org]: [number, Step, boolean] =
+      which === 0
+        ? // Вихід з фільтра вікна: заголовок «a…» — і поле порядку.
+          [WIDE_WINDOW, { t: "edit", k, title: 0 }, false]
+        : which === 1
+          ? [BASE_VIEWS, { t: "sortEdit", org: false, k, value }, false]
+          : [BASE_VIEWS + 1, { t: "sortEdit", org: true, k, value }, true]
+    return [
+      { t: "sub", v },
+      ...answers(4),
+      change,
+      { t: "revalidate", org, visibleOnly: false },
+      ...answers(6),
+    ]
+  })
+/** `fullLimit` of a width run over the limit: the tasks of `full` exceed it. */
+const WIDE_FULL_LIMIT = 3
+
 /** One read the model delivered: what it carried, by its arrival index. */
 interface Delivery {
   readonly index: number
@@ -1039,7 +1172,8 @@ function leanStep(s: Step, profile: Profile): Step {
     (s.t === "sub" || s.t === "churn" || s.t === "preload") &&
     SPECS[s.v]!.kind === "full"
   )
-    return { ...s, v: s.v === 5 ? 7 : 8 }
+    // Профіль ширини: `full` хвоста — вікно хвоста (той самий фільтр і порядок).
+    return { ...s, v: s.v >= BASE_VIEWS ? WIDE_WINDOW : s.v === 5 ? 7 : 8 }
   if (s.t === "purgeKey" || s.t === "purgeScope")
     return { ...s, org: profile === "scroll" }
   return s
@@ -1087,6 +1221,17 @@ let idleChecks = 0
 
 /** Станів спокою з вимогою, які О2 оцінив за прогони: без них О2 порожній. */
 let o2Checks = 0
+
+/**
+ * Вимогливі судження оракула розміщення за виглядами профілю ширини (Р-796-5,
+ * задача 3 B0 #796): умова 1 у виглядах хвоста `SPECS` і будь-яка умова у
+ * виглядах організацій — окремо від загальних лічильників.
+ */
+const wideDemands = {
+  /** Condition 1 by the view of the tail of `SPECS`. */
+  cond1: {} as Record<number, number>,
+  org: 0,
+}
 
 /** Що О3 бачив у прогоні, який він зачервонив: самотест мутації «хвиля приєднання не читає». */
 let o3Report:
@@ -1157,6 +1302,11 @@ const seededRandom = () => {
 interface WriteRun {
   /** The fake judges the version of tasks, not their fields (ADR-0096). */
   readonly beforeWrite: boolean
+  /**
+   * The width profile of the placement oracle (B0 #796, Р-796-3): the tail of
+   * `SPECS` and, when given, a small `fullLimit` (`full` over the limit).
+   */
+  readonly wide?: { readonly fullLimit?: number }
 }
 
 async function runModel(
@@ -1222,6 +1372,10 @@ async function runModelOn(
   write: WriteRun | undefined,
   opened: (core: CoreSession, reads: ReadCollector) => void
 ) {
+  const wide = write?.wide !== undefined
+  const fullLimit = write?.wide?.fullLimit
+  // Прокрутка старих профілів — без хвоста `SPECS` (їхні шляхи не зсуваються).
+  const scroll = wide ? SCROLL : SCROLL.filter((v) => v < BASE_VIEWS)
   // Канал сигналів: приймач ядра тримає його лише зі знімком прав.
   const transport = createFakeSignalTransport()
   // Порт запису моделі: кожен `run` тримається, доки крок `run` не відповість
@@ -1300,7 +1454,12 @@ async function runModelOn(
     limits:
       write === undefined
         ? LIMITS
-        : { ...LIMITS, journalMax: WRITE_JOURNAL_MAX },
+        : {
+            ...LIMITS,
+            journalMax: WRITE_JOURNAL_MAX,
+            ...(fullLimit === undefined ? {} : { fullLimit }),
+          },
+    objects: OBJECTS,
     mode: "manual",
     // Сервер судить версію задач: хибна версія спроби мала б наслідок.
     ...(write?.beforeWrite === true ? { beforeWrite: [TASK] } : {}),
@@ -1631,7 +1790,10 @@ async function runModelOn(
   })
 
   // Сервер: дві організації (скоупи), чотири задачі в двох скоупах, ТЧ K1.
-  for (const org of ORG_KEYS) fake.insert(ORG, { ref: org })
+  // Поле сортування організацій (Р-796-3): по обидва боки одна від одної.
+  ORG_KEYS.forEach((org, i) =>
+    fake.insert(ORG, { ref: org, name: i === 0 ? "m" : "t" })
+  )
   KEYS.slice(0, 4).forEach((k, i) =>
     fake.insert(TASK, {
       ref: k,
@@ -1639,7 +1801,9 @@ async function runModelOn(
       title: `t${i + 1}`,
       notes: `n${i + 1}`,
       // Рядок повний для списочної форми: без цього ключ не йшов би в `known`.
-      status: null,
+      // Профіль ширини: різні `status`, щоб його зміна переставляла рядок у
+      // вигляді, впорядкованому за ним (старі профілі — `null`, як були).
+      status: wide ? STATUSES[(i + 1) % STATUSES.length]! : null,
       subject: null,
     })
   )
@@ -3591,8 +3755,12 @@ async function runModelOn(
                 (placementCounters.exceptions[row56] ?? 0) + 1
             continue
           }
-          if (!was.needsRefresh)
+          if (!was.needsRefresh) {
             countDemand(out.cond, copy.placedAt.get(row.key))
+            if (out.cond === 1 && v >= BASE_VIEWS)
+              wideDemands.cond1[v] = (wideDemands.cond1[v] ?? 0) + 1
+            if (spec.object === ORG) wideDemands.org++
+          }
           if (snap.needsRefresh) continue
           placementFail(
             label,
@@ -4220,7 +4388,7 @@ async function runModelOn(
         }
       ),
       index: fake.index,
-      limits: LIMITS,
+      limits: fullLimit === undefined ? LIMITS : { ...LIMITS, fullLimit },
       log: (entry) => {
         if (entry.kind === "listener-failed") errors.push(entry.error)
       },
@@ -4813,7 +4981,7 @@ async function runModelOn(
         break
       case "churn": {
         const order = s.scroll
-          ? SCROLL.map((_, i) => SCROLL[(s.v + i) % SCROLL.length]!)
+          ? scroll.map((_, i) => scroll[(s.v + i) % scroll.length]!)
           : [s.v]
         userViews = new Set(order)
         for (const v of order) {
@@ -4955,6 +5123,19 @@ async function runModelOn(
         if (live(TASK, KEYS[s.k]!))
           fake.edit(TASK, KEYS[s.k]!, { title: `${TITLES[s.title]}${n}` })
         break
+      case "sortEdit": {
+        const object = s.org ? ORG : TASK
+        const target = s.org ? ORG_KEYS[s.k % 2]! : KEYS[s.k]!
+        if (!live(object, target)) break
+        fake.edit(
+          object,
+          target,
+          s.org
+            ? { name: `${TITLES[s.value % TITLES.length]}${n}` }
+            : { status: STATUSES[s.value % STATUSES.length] }
+        )
+        break
+      }
       case "delete":
         if (live(TASK, KEYS[s.k]!)) {
           fake.remove(TASK, KEYS[s.k]!)
@@ -6742,7 +6923,8 @@ async function runModelOn(
           fail(where, `${spec.object}/${k}: on the server, view shows none`)
       }
       if (spec.kind === "window") {
-        // Після `refresh` вікно — перша сторінка серверного порядку.
+        // Після `refresh` вікно — перша сторінка серверного порядку серед
+        // рядків, що проходять фільтр.
         const entry = fake.index.byRef.get(TASK)!
         const compare = compareRows(
           spec.orderBy ?? [],
@@ -6754,7 +6936,9 @@ async function runModelOn(
         const expected = [...KEYS, ...writes.ownKeys()]
           .flatMap((k) => {
             const row = fake.row(TASK, k)
-            return row === undefined ? [] : [row.values]
+            return row === undefined || !acceptsFilter(spec, row.values)
+              ? []
+              : [row.values]
           })
           .sort(compare)
           .slice(0, LIMITS.windowPage)
@@ -6776,8 +6960,10 @@ async function runModelOn(
         // Склад `full` — рядки сервера, що проходять фільтр (рядок, що
         // зник із сервера, склад уже прибрав перезавантаження).
         const shown = snap.rows.map((r) => r.key)
-        const expected = [...KEYS, ...writes.ownKeys()].filter((k) => {
-          const row = fake.row(TASK, k)
+        const keys =
+          spec.object === TASK ? [...KEYS, ...writes.ownKeys()] : ORG_KEYS
+        const expected = keys.filter((k) => {
+          const row = fake.row(spec.object, k)
           return row !== undefined && acceptsFilter(spec, row.values)
         })
         if ([...shown].sort().join() !== [...expected].sort().join())
@@ -6962,6 +7148,45 @@ const QUEUE_SCENARIOS: fc.Arbitrary<Step[]> = fc
     )
   })
 
+/**
+ * Профіль ширини (Р-796-3): кроки `WIDE_STEP` над профілем запису; половина
+ * прогонів — з малою `fullLimit` (`full` понад межу).
+ */
+const wideProperty = () =>
+  fc.asyncProperty(
+    fc
+      .array(
+        fc.oneof(
+          { weight: 40, arbitrary: WIDE_STEP.map((s): Step[] => [s]) },
+          { weight: 3, arbitrary: WIDE_SCENARIOS }
+        ),
+        { minLength: 10, maxLength: 80, size: "max" }
+      )
+      .map((groups) => groups.flat()),
+    fc.boolean(),
+    fc.constantFrom<Profile>("full", "scroll", "burial"),
+    fc.boolean(),
+    fc.boolean(),
+    (steps, preloaded, profile, beforeWrite, over) =>
+      modelRun(
+        runModel(
+          steps,
+          preloaded,
+          profile,
+          [],
+          true,
+          true,
+          true,
+          REVALIDATE_MS,
+          true,
+          {
+            beforeWrite,
+            wide: over ? { fullLimit: WIDE_FULL_LIMIT } : {},
+          }
+        )
+      )
+  )
+
 const writeProperty = (judge: boolean) =>
   fc.asyncProperty(
     // Сценарії черги ключа — лише в судженому прогоні (закріпленому й
@@ -7030,7 +7255,13 @@ const RIGHTS_BUDGET_MS = 600_000
 // Закріплено рішенням архітекторки 25.11: зелені на повному числі прогонів.
 // Сид запису — 2, не 1: сценарії черги ключа (#645) зсунули шлях сида 1, і він
 // не набирав лічильника (г) повтору після `rebase`.
-const PINNED_SEEDS = { plain: 1, rights: 1, signals: 1, write: 2 } as const
+const PINNED_SEEDS = {
+  plain: 1,
+  rights: 1,
+  signals: 1,
+  write: 2,
+  wide: 1,
+} as const
 const searchOracles = process.env.CORE_MODEL_SEED === "random"
 /**
  * Оракул розміщення судив, а не мовчав (Р-796-5): вимогливе судження умови 1,
@@ -7338,6 +7569,68 @@ describe("core model", () => {
       expect(
         writeCounters.typeErrors,
         "no caller error thrown (pinned)"
+      ).toBeGreaterThan(0)
+    },
+    RIGHTS_BUDGET_MS
+  )
+
+  // Профіль ширини оракула розміщення (B0 #796, Р-796-3, Р-796-5): нові
+  // вигляди хвоста `SPECS` судяться, а умова 2, `full` понад межу, вигляд
+  // організацій і ключ сторінки вікна дають вимогливі судження.
+  it(
+    "judges the placement oracle over the wide views (pinned seed)",
+    async () => {
+      o2Checks = 0
+      o3Checks = 0
+      idleChecks = 0
+      resetWriteCounters()
+      resetPlacementCounters()
+      wideDemands.cond1 = {}
+      wideDemands.org = 0
+      pinnedRandom = !searchOracles
+      try {
+        await fc.assert(wideProperty(), {
+          numRuns: WRITE_RUNS,
+          ...judgedRun("wide"),
+          ...interruptWithin(RIGHTS_BUDGET_MS),
+        })
+      } finally {
+        pinnedRandom = false
+      }
+      assertEvaluated(o2Checks, "the wide property")
+      assertO3Evaluated(o3Checks, "the wide property")
+      assertPlacementJudged(
+        "wide",
+        [
+          "full-load",
+          "window-page",
+          "full-over",
+          "own-create",
+          "hydration",
+          "made-visible",
+        ],
+        ["4", "5", "5-over", "7", "9", "13"]
+      )
+      expect(idleChecks, "no step in an idle window (wide)").toBeGreaterThan(0)
+      if (searchOracles) return
+      // Нові вигляди судились (Р-796-3, Р-796-5): умова 1 у кожному з них,
+      // умова 2, вигляд організацій і ключ, поставлений сторінкою вікна.
+      for (let v = BASE_VIEWS; v < SPECS.length; v++)
+        expect(
+          wideDemands.cond1[v] ?? 0,
+          `no demanding placement judgement of condition 1 in view ${v} (wide)`
+        ).toBeGreaterThan(0)
+      expect(
+        placementCounters.demanded2,
+        "no demanding placement judgement of condition 2 (wide)"
+      ).toBeGreaterThan(0)
+      expect(
+        wideDemands.org,
+        "no demanding placement judgement in a view of organizations (wide)"
+      ).toBeGreaterThan(0)
+      expect(
+        placementCounters.demandedBy["window-page"],
+        "no demanding placement judgement of a key placed by a window page (wide)"
       ).toBeGreaterThan(0)
     },
     RIGHTS_BUDGET_MS
