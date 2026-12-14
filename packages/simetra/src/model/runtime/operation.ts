@@ -16,8 +16,9 @@ export const OBJECT_OPERATIONS = [
   // Видача запрошення (спека запрошень §4): не змінює рядка, тож у набір
   // змін не входить; лише каталог рантайму каже, на якому об'єкті вона є.
   "issueInvitation",
-  // Проведення й скасування проведення (спека документа §5.2): лише версія
-  // рядка, без значень; дописано в кінець з тієї ж причини, що й вище.
+  // Проведення й скасування проведення (`docs/architecture/posting.md`
+  // «Операції й пакет»): лише версія рядка, без значень; дописано в кінець з
+  // тієї ж причини, що й вище.
   "post",
   "unpost",
   // Провізія службового користувача (спека принципалів §5.2): дописано в
@@ -53,7 +54,7 @@ export const OPERATION_EVENTS: Readonly<
 const rowIdSchema = z.guid()
 const expectedVersionSchema = z.int().min(1)
 // Версія необов'язкова там, де операція може йти без CAS за версією
-// (спека документа §5.2): `update`, `markDeletion`, `post`, `unpost`.
+// (проведення «Операції й пакет»): `update`, `markDeletion`, `post`, `unpost`.
 const optionalVersionSchema = expectedVersionSchema.optional()
 const valuesSchema = z.record(z.string(), z.unknown())
 /**

@@ -1449,7 +1449,8 @@ describe("hook context", () => {
           (k) => k !== "mark" || mark !== undefined
         )
         // `balances` є в кожному `ctx` часу виконання (поза проведенням —
-        // зловживання), а типом дається лише проведенню (спека документа §5.5).
+        // зловживання), а типом дається лише проведенню
+        // (`docs/architecture/posting.md` «Події й читання для контролю»).
         expect(Reflect.ownKeys(ctx).sort()).toEqual(
           [...expected, "balances"].sort()
         )

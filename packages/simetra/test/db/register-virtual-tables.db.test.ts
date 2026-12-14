@@ -36,8 +36,8 @@ import {
 } from "./register-virtual-tables.support"
 
 /**
- * Коректність віртуальних таблиць регістрів накопичення (спека
- * «Регістри» §5.2): DB, бо доказ — що виконує сам Postgres
+ * Коректність віртуальних таблиць регістрів накопичення (`docs/architecture/registers.md`
+ * «Віртуальні таблиці»): DB, бо доказ — що виконує сам Postgres
  * над тілами, які він інлайнить, і над підсумками, які веде тригер.
  * Оракул — пряма сума рухів (`register-virtual-tables.support.ts`). Рухи пише
  * власник напряму.
@@ -844,7 +844,7 @@ describe("register virtual tables: the measure type widens the resource type", (
   })
 })
 
-// Швидкодія (спека «Регістри» §5.5): залишок по тенанту на момент читає
+// Швидкодія (регістри «Таблиці й правила компілятора», ADR-0164): залишок по тенанту на момент читає
 // гілку оборотів покривним індексом `turnovers_month` (місяць в умові
 // індексу), а гілку хвоста — індексом рухів з `period` в умові. Тип скану не
 // фіксується: тест у транзакції без `VACUUM`, карта видимості порожня.
@@ -872,7 +872,8 @@ describe("register virtual tables: the balance of one tenant at a moment", () =>
           "SELECT id FROM public.organization LIMIT 1"
         )
       ).rows[0]!.id
-      // Покривний індекс (спека «Регістри» §5.1) — єдиний індекс `turnovers_month` з INCLUDE.
+      // Покривний індекс (`docs/architecture/registers.md` «Таблиці й правила
+      // компілятора») — єдиний індекс `turnovers_month` з INCLUDE.
       const covering = (
         await client.query<{ indexname: string }>(
           `SELECT indexname FROM pg_indexes

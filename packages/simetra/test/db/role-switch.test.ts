@@ -42,14 +42,16 @@ const ALLOWED_SETTINGS = [
   "jit",
   SESSION_CLAIMS_SETTING,
   COMMAND_SETTING,
-  // Префікс номера ставить T3 разом із контекстом команди (спека «Нумерація» §5.3).
+  // Префікс номера ставить T3 разом із контекстом команди
+  // (`docs/architecture/numbering.md` «Префікс»).
   NUMBER_PREFIX_SETTING,
   RIGHTS_MAINTENANCE_SETTING,
   // Режим злиття сигналів ставить і скидає T3 (`docs/architecture/realtime.md`
   // «Злиття»).
   SIGNAL_MODE_SETTING,
-  // Множину зачеплених ключів пише тригер підсумків (спека «Регістри» §5.1):
-  // літерал — у знімку його тексту в totals-units.test.ts.
+  // Множину зачеплених ключів пише тригер підсумків
+  // (`docs/architecture/registers.md` «Тригер підсумків»): літерал — у знімку
+  // його тексту в totals-units.test.ts.
   TOUCHED_KEYS_SETTING,
 ]
 
@@ -59,8 +61,8 @@ const SETTING_CONSTANTS = [
   "COMMAND_SETTING",
   "NUMBER_PREFIX_SETTING",
   "RIGHTS_MAINTENANCE_SETTING",
-  // Тригер підсумків пише множину, а DB-тест підсумків її скидає (спека «Регістри»
-  // §5.1).
+  // Тригер підсумків пише множину, а DB-тест підсумків її скидає (регістри
+  // «Тригер підсумків»).
   "TOUCHED_KEYS_SETTING",
 ]
 

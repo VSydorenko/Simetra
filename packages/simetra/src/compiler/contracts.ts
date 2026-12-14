@@ -80,7 +80,10 @@ export interface PostingContract {
   documentId: string
   /** Мітка виду документа — значення, яке оболонка пише в `recorder_type`. */
   kindLabel: string
-  /** Ядра команд оболонки (спека документа §5.4): `<doc>_post(p_id uuid)` тощо. */
+  /**
+   * Ядра команд оболонки (`docs/architecture/posting.md` «Ядра проведення»):
+   * `<doc>_post(p_id uuid)` тощо.
+   */
   post: QualifiedName
   unpost: QualifiedName
   lock: QualifiedName
@@ -88,7 +91,7 @@ export interface PostingContract {
   /**
    * Привілейовані функції рухів: ядро `post` кличе `postMovements`, яка
    * бере попередні замки ключів, видаляє старі рухи й пише нові; `unpost` —
-   * `unpostMovements` (спека «Документ» §5.4).
+   * `unpostMovements` (проведення «Привілейований шлях»).
    */
   postMovements: QualifiedName
   unpostMovements: QualifiedName
@@ -112,9 +115,9 @@ export interface PostingContract {
     source: "query" | "constructor"
     function: QualifiedName
     /**
-     * `<doc>_<reg>_balance_check` — читання для контролю залишку (спека «Документ» §5.5).
-     * Є лише за фактами контракту регістра: віртуальна таблиця `balance` і
-     * код ключа `keyCode`, не за видом регістра.
+     * `<doc>_<reg>_balance_check` — читання для контролю залишку (проведення
+     * «Події й читання для контролю»). Є лише за фактами контракту регістра:
+     * віртуальна таблиця `balance` і код ключа `keyCode`, не за видом регістра.
      */
     balanceCheck?: QualifiedName
   }[]
@@ -150,9 +153,10 @@ export interface VirtualTableContract {
   kind: VirtualTableKind
   function: QualifiedName
   /**
-   * `balance` (формула B, спека «Регістри» §5.2): `totals` мінус `turnovers_month` місяців
-   * після місяця моменту мінус активні рухи місяця моменту після межі. Межа
-   * (спека «Регістри» §5.2) — строге доповнення: реєстратор заданий, коли не `NULL` обидва
+   * `balance` (формула B, `docs/architecture/registers.md` «Віртуальні
+   * таблиці»): `totals` мінус `turnovers_month` місяців після місяця моменту
+   * мінус активні рухи місяця моменту після межі. Межа (регістри «Віртуальні
+   * таблиці») — строге доповнення: реєстратор заданий, коли не `NULL` обидва
    * `p_recorder_type` і `p_recorder_id`. Без реєстратора — залишок на `p_at`
    * включно (хвіст: `period > p_at`); з ним — залишок до кортежу `(period,
    * recorder_type, recorder_id) < (p_at, p_recorder_type, p_recorder_id)`
@@ -178,7 +182,7 @@ export interface VirtualTableContract {
   }[]
   /**
    * Колонки ключа результату (носій скоупу, виміри) у порядку аргументів
-   * функції коду ключа (спека «Регістри» §5.2); є в кожній віртуальній таблиці регістра
+   * функції коду ключа (регістри «Віртуальні таблиці»); є в кожній віртуальній таблиці регістра
    * накопичення. Читач пише над результатом `<keyCode>(<key>) = ANY(<коди>)`.
    */
   key?: string[]
@@ -286,9 +290,9 @@ export interface PredefinedSeedContract {
 }
 
 /**
- * Нумерація першим записом (нумерація §5.5): номер призначає база тригером
- * при першому записі. Генератор тригерів і кроків плану читає лише цей
- * контракт і фізичний знімок.
+ * Нумерація першим записом (`docs/architecture/numbering.md` «План
+ * застосування»): номер призначає база тригером при першому записі. Генератор
+ * тригерів і кроків плану читає лише цей контракт і фізичний знімок.
  */
 export interface NumberingContract {
   objectId: string
@@ -807,7 +811,7 @@ const VIRTUAL_TABLES: Record<
     label: "balance",
     // Реєстратор межує залишок кортежем `(period, recorder_type,
     // recorder_id)`: без `p_inclusive` — до документа без його рухів (так
-    // читає проведення), з ним — разом із ними (спека «Регістри» §5.2).
+    // читає проведення), з ним — разом із ними (регістри «Віртуальні таблиці»).
     parameters: [
       { name: "p_at", type: TIMESTAMP },
       { name: "p_recorder_type", type: "text" },
@@ -846,7 +850,7 @@ const ACCUMULATION_KINDS: ReadonlySet<VirtualTableKind> = new Set([
 ])
 
 /**
- * Тип міри віртуальної таблиці (спека «Регістри» §5.2) — розширений тип
+ * Тип міри віртуальної таблиці (регістри «Віртуальні таблиці») — розширений тип
  * ресурсу, однаковий для всіх мір: сума оборотів за багато місяців, залишок
  * на минулий момент (його ніколи не було в `totals`) і проміжні суми формули
  * B виходять за тип ресурсу. Ресурс регістра накопичення — `Integer` чи
@@ -1177,7 +1181,7 @@ export function derivedFunctions(
       `language state check of ${table.schema}.${table.name}`
     )
   }
-  // Функція тригера підсумків і функція коду ключа (спека «Регістри» §5.1) —
+  // Функція тригера підсумків і функція коду ключа (регістри «Таблиці й правила компілятора») —
   // згенеровані одиниці з іменами від таблиці рухів, як функції ієрархії.
   // Код ключа лише рахує текст з аргументів, тож SQL застосунку його кличе.
   for (const object of objects) {
@@ -1200,7 +1204,7 @@ export function derivedFunctions(
       )
     }
   }
-  // Функція незмінності проведеного (спека документа §5.7): одна на таблицю
+  // Функція незмінності проведеного (проведення «Незмінність проведеного»): одна на таблицю
   // шапки, ТЧ чи рухів, ім'я від таблиці.
   for (const { table } of postedTables(physical, objects)) {
     const object = byId.get(table.origin.objectId)
@@ -1320,9 +1324,9 @@ export function derivedFunctions(
       description: `movement query of ${document.name} into ${register.name}`,
       movementQuery: true,
     })
-    // Читання для контролю (спека «Документ» §5.5) — з надлишком, як обгортка: чи має регістр
-    // `balance` і код ключа, тут ще не зважується, зайве резервування лише
-    // звужує простір імен.
+    // Читання для контролю (проведення «Події й читання для контролю») — з
+    // надлишком, як обгортка: чи має регістр `balance` і код ключа, тут ще не
+    // зважується, зайве резервування лише звужує простір імен.
     result.push({
       schema: documentTable.schema,
       name: balanceCheckName(documentTable, registerTable),

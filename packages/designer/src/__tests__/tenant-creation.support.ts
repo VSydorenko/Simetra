@@ -77,7 +77,7 @@ export const MEMBER_KEY = "Catalog.OrgMember"
 /**
  * Корінь без автонумерації: ці моделі судять права й замки, а не нумерацію.
  * Автонумерований корінь тримає рядок лічильника до `COMMIT`, тож паралельні
- * створення стають у чергу (Нумерація §5.6).
+ * створення стають у чергу (`docs/architecture/numbering.md` «Порядок замків»).
  */
 const plainRoot: Layer = {
   "catalogs/Organization/Organization.meta.json": {
@@ -792,8 +792,8 @@ export function parallelCases(target: Targets, port: Port): void {
 /**
  * Автонумерований корінь: другий творець чекає на рядок лічильника першого,
  * поки той не закомітиться, і бере наступний номер. Це не `command.busy` — він
- * лише коли транзакція довша за `lock_timeout` (Нумерація §5.6). Окрема ціль:
- * інші моделі файлу знімають автонумерацію кореня.
+ * лише коли транзакція довша за `lock_timeout` (нумерація «Порядок замків»).
+ * Окрема ціль: інші моделі файлу знімають автонумерацію кореня.
  */
 export function numberedRootCases(target: Targets, port: Port): void {
   let env: Env

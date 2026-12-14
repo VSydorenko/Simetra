@@ -90,7 +90,8 @@ export function rootCreatorFunction(facts: RootCreatorFacts): string {
   const { membership: m, assignments: a } = facts
   // Префікс — налаштування фази кореня: перемикання контексту на учасника чи
   // призначення скидає його тим самим оператором, інакше тригер нумерації
-  // дав би рядкові учасника префікс кореня (спека «Нумерація» §5.3).
+  // дав би рядкові учасника префікс кореня (`docs/architecture/numbering.md`
+  // «Префікс»).
   const context = (action: string, label: string, root: string) =>
     `PERFORM set_config(${sqlLiteral(COMMAND_SETTING)}, jsonb_build_object('action', ${sqlLiteral(action)}, 'object', ${sqlLiteral(label)}, 'root', ${root})::text, true), set_config(${sqlLiteral(NUMBER_PREFIX_SETTING)}, '', true);`
   const forced: Record<string, string> = {

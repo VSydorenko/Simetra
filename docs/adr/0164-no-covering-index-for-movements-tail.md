@@ -3,6 +3,7 @@
 Status: accepted 2026-12-13
 Decided by: architect (m6-architect; власник погодив)
 Spec: [частина «Регістри»](../superpowers/specs/2026-12-05-p4-c-registers-design.md) §5.1, «Індекс оборотів»; §5.2
+Doc: [Регістри накопичення](../architecture/registers.md)
 
 ## Context
 

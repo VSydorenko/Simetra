@@ -46,10 +46,11 @@ const UPDATE_LABEL = "simetra_number_registry_update"
 const TRUNCATE_LABEL = "simetra_number_registry_truncate"
 
 /**
- * Спільні функції тригерів нумерації (спека «Нумерація» §5.3): тіло фіксоване платформою й не
- * залежить від моделі, факти контракту йдуть у аргументах тригера
- * (`TG_ARGV`). Тому з'єднання з нуля впізнає тригери за формою, як
- * `simetra.touch()`, а функції в теку не потрапляють.
+ * Спільні функції тригерів нумерації (`docs/architecture/numbering.md` «Тригери
+ * нумерації»): тіло фіксоване платформою й не залежить від моделі, факти
+ * контракту йдуть у аргументах тригера (`TG_ARGV`). Тому з'єднання з нуля
+ * впізнає тригери за формою, як `simetra.touch()`, а функції в теку не
+ * потрапляють.
  */
 export const NUMBER_ASSIGN_FUNCTION: QualifiedName = {
   schema: PLATFORM_SCHEMA,
@@ -60,7 +61,7 @@ export const NUMBER_REGISTRY_FUNCTION: QualifiedName = {
   name: "number_registry",
 }
 
-/** Імена сім'ї тригерів `numbering` на основній таблиці (нумерація §5.3). */
+/** Імена сім'ї тригерів `numbering` на основній таблиці (нумерація «Тригери нумерації»). */
 export function numberingNames(table: QualifiedName): {
   assign: string
   registry: string
@@ -485,7 +486,7 @@ export function renderNumberingFunctions(
 }
 
 /**
- * Перезасів лічильника (нумерація §5.2): фіксована функція платформи,
+ * Перезасів лічильника (нумерація «Обслуговування»): фіксована функція платформи,
  * `SECURITY DEFINER` з порожнім `search_path`, `EXECUTE` — нікому, кличе лише
  * власник. Перевірка й перебудова реєстру — разовий SQL з моделі (T2,
  * `renderNumbersVerify`/`renderNumbersRebuild`), у базі їх немає.
@@ -697,7 +698,7 @@ export function numberingKindOf(
 }
 
 /**
- * Одиниці сім'ї `numbering` (нумерація §5.3): спільні функції, коли в проєкті
+ * Одиниці сім'ї `numbering` (нумерація «Тригери нумерації»): спільні функції, коли в проєкті
  * є нумерація, і тригери на основну таблицю кожного об'єкта з нею. Тригер є
  * для будь-якого автора запису й у режимі імпорту: нумерація — інваріант бази.
  * Призначення є лише за `autonumber`.

@@ -115,10 +115,11 @@ export interface CatalogCommandContract {
   predefinedColumn?: string
   versionColumn: string
   /**
-   * Оболонка проведення документа (спека документа §5.4): ядра `post`,
-   * `unpost`, `lock`, `reopen` і функції рухів, які кличуть перші два, та ТЧ
-   * з обов'язковими при проведенні реквізитами. Ті самі факти, що й
-   * `PostingContract`: контракт будується вже після SQL, а ядро — до нього.
+   * Оболонка проведення документа (`docs/architecture/posting.md` «Ядра
+   * проведення»): ядра `post`, `unpost`, `lock`, `reopen` і функції рухів, які
+   * кличуть перші два, та ТЧ з обов'язковими при проведенні реквізитами. Ті
+   * самі факти, що й `PostingContract`: контракт будується вже після SQL, а
+   * ядро — до нього.
    */
   posting?: {
     functions: ReturnType<typeof postingFunctions>

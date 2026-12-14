@@ -520,8 +520,8 @@ class SnapshotBuilder {
   private readonly carrierHosts: CarrierHost[] = []
   private readonly bindings = new Map<string, ObjectBinding>()
   /**
-   * Таблиці рухів з парою реєстратора: інваріант реєстратора (спека документа
-   * §5.7) добудовується в `finish`, коли основні таблиці документів уже є.
+   * Таблиці рухів з парою реєстратора: інваріант реєстратора (`docs/architecture/posting.md`
+   * «Інваріант реєстратора») добудовується в `finish`, коли основні таблиці документів уже є.
    */
   private readonly recorderHosts: {
     table: PendingTable
@@ -751,7 +751,7 @@ class SnapshotBuilder {
           documents: this.standardTargets(recorderColumn, object),
         })
       }
-      // Код ключа (спека «Регістри» §5.1) — лише регістр залишків: читання
+      // Код ключа (`docs/architecture/registers.md` «Таблиці й правила компілятора») — лише регістр залишків: читання
       // для контролю залишку звужує за ним рухи й обидві похідні таблиці.
       const keyCode = registerKeys.totals
         ? keyCodeExpression(
@@ -803,7 +803,7 @@ class SnapshotBuilder {
     }
     this.addMembershipKey(main, object, scope)
     // Ціль складеного FK інваріанта реєстратора: рухи посилаються на пару
-    // `(id, posted)` шапки, тож вона мусить бути унікальною (спека §5.7).
+    // `(id, posted)` шапки, тож вона мусить бути унікальною (`docs/architecture/posting.md` «Інваріант реєстратора»).
     if (postsMovements(object.kind, data)) {
       // Те саме джерело, що й ціль FK реєстратора (`addRecorderInvariant`).
       const posted = postedColumnOf(object)
@@ -983,7 +983,7 @@ class SnapshotBuilder {
    * наявності), UNIQUE NULLS NOT DISTINCT ключа запису і, де їх вимагає вид,
    * індекси рухів `(носій, виміри…, period, recorder_type, recorder_id)` та
    * `(носій, period)`. Реєстратор у кінці індексу: межа `balance` з
-   * реєстратором (спека «Регістри» §5.2) читає рухи за впорядкованою трійкою
+   * реєстратором (регістри «Віртуальні таблиці») читає рухи за впорядкованою трійкою
    * `(period, recorder_type, recorder_id)`. Покриті префіксом ключів індекси
    * відкидає materializeIndexes.
    */
@@ -1125,7 +1125,7 @@ class SnapshotBuilder {
         )
       )
     }
-    // Покривний індекс гілки оборотів (спека «Регістри» §5.1): читання по тенанту й місяцю
+    // Покривний індекс гілки оборотів (регістри «Таблиці й правила компілятора»): читання по тенанту й місяцю
     // бере виміри й ресурси з індексу, не звертаючись до таблиці.
     const monthColumns = columnsOf.get(month) ?? []
     table.indexes.push({
@@ -1490,7 +1490,7 @@ class SnapshotBuilder {
   }
 
   /**
-   * Інваріант реєстратора (спека документа §5.7): `recorder_posted` з
+   * Інваріант реєстратора (`docs/architecture/posting.md` «Інваріант реєстратора»): `recorder_posted` з
    * `CHECK`, на кожну мітку документа з `recorderTypes` — збережена
    * генерована `rec_<мітка>` (її значення — `recorder_id` лише для цієї
    * мітки), відкладений складений FK `(rec_<мітка>, recorder_posted)` на
@@ -2256,8 +2256,8 @@ const NONEMPTY_LABEL = "nonempty"
 const ARRAY_SHAPE_LABEL = "shape"
 
 /**
- * Вимір-масив регістра накопичення одновимірний з нижньою межею 1 (спека
- * «Регістри» §5.1): код ключа кодує масив поелементно без меж, тож лише так
+ * Вимір-масив регістра накопичення одновимірний з нижньою межею 1 (регістри
+ * «Таблиці й правила компілятора»): код ключа кодує масив поелементно без меж, тож лише так
  * він ін'єктивний. `NULL` і порожній масив проходять (`array_lower` дає
  * `NULL`).
  */

@@ -205,10 +205,11 @@ export const runtimeOperationTargetSchema = z.strictObject({
 })
 
 /**
- * `post` документа (спека документа §5.4, §5.5): імена відкладених FK реєстратора
- * (T3 мапить `23503` з таким іменем у `reopen-without-post`) і регістри з
- * читанням для контролю. Обидва переліки йдуть у `kernelHash` разом з рештою
- * `operations`: перейменування чи нова функція — інший контракт ядра.
+ * `post` документа (`docs/architecture/posting.md` «Ядра проведення», «Події й
+ * читання для контролю»): імена відкладених FK реєстратора (T3 мапить `23503` з
+ * таким іменем у `reopen-without-post`) і регістри з читанням для контролю.
+ * Обидва переліки йдуть у `kernelHash` разом з рештою `operations`:
+ * перейменування чи нова функція — інший контракт ядра.
  */
 export const runtimePostTargetSchema = runtimeOperationTargetSchema.extend({
   recorderForeignKeys: z.array(
@@ -230,7 +231,7 @@ export const runtimePostTargetSchema = runtimeOperationTargetSchema.extend({
 /** SHA-256 hex of the canonical form of a canonical form (an entry's operations, a register read form). */
 export const kernelHashSchema = z.string().regex(/^[0-9a-f]{64}$/)
 
-/** Роль поля регістра: вимір, ресурс чи реквізит (спека «Регістри» §5.3). */
+/** Роль поля регістра: вимір, ресурс чи реквізит (`docs/architecture/registers.md` «Каталог рантайму»). */
 export const registerFieldRoleSchema = z.enum([
   "dimension",
   "resource",
@@ -249,7 +250,7 @@ export const registerParameterSchema = z.enum([
 const registerVirtualTableKindSchema = z.enum(VIRTUAL_TABLE_KINDS)
 
 /**
- * Запис регістра спільної частини каталогу (спека «Регістри» §5.3): усе, що
+ * Запис регістра спільної частини каталогу (регістри «Каталог рантайму»): усе, що
  * треба мапінгу запиту й рядка, будівнику й декодеру, крім імен функцій SQL.
  * `fields` — реквізити регістра за роллю; `movements` — колонки таблиці рухів
  * і ключ рядка (реєстратор, номер рядка); віртуальна таблиця несе власні
@@ -604,7 +605,7 @@ export const runtimeObjectSchema = catalogEntrySchema
         create: runtimeOperationTargetSchema
           .extend({ root: runtimeRootCreateSchema.optional() })
           .optional(),
-        // `lock` — ядро фази замка документа (спека документа §5.4).
+        // `lock` — ядро фази замка документа (проведення «Ядра проведення»).
         update: runtimeOperationTargetSchema
           .extend({ lock: runtimeOperationTargetSchema.optional() })
           .optional(),

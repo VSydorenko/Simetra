@@ -4,9 +4,10 @@ import type { AttributeCase } from "simetra/model"
 export const MEASURES = ["opening", "receipt", "expense", "closing"] as const
 
 /**
- * Логічне ім'я міри `balanceAndTurnovers` (спека «Регістри» §5.3): ім'я ресурсу й міра в
- * стилі реквізитів проєкту — `quantityOpening` чи `quantity_opening`. Одна
- * функція для каталогу й діагностики збігу імен, щоб вони не розійшлися.
+ * Логічне ім'я міри `balanceAndTurnovers` (`docs/architecture/registers.md`
+ * «Каталог рантайму»): ім'я ресурсу й міра в стилі реквізитів проєкту —
+ * `quantityOpening` чи `quantity_opening`. Одна функція для каталогу й
+ * діагностики збігу імен, щоб вони не розійшлися.
  */
 export function measureLogicalName(
   resource: string,

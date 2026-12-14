@@ -97,9 +97,10 @@ export function routineLanguage(tree: Node): string | undefined {
 
 /**
  * Чи `CREATE FUNCTION` — `LANGUAGE sql STABLE`, не `SECURITY DEFINER` і без
- * жодної опції `SET`: форма функції віртуальної таблиці (спека «Регістри»
- * §5.2), яку Postgres інлайнить у запит, а тіло розбирає зі шляхом того,
- * хто кличе, і з його правами.
+ * жодної опції `SET`: форма функції віртуальної таблиці
+ * (`docs/architecture/registers.md` «Віртуальні таблиці»), яку Postgres
+ * інлайнить у запит, а тіло розбирає зі шляхом того, хто кличе, і з його
+ * правами.
  */
 export function isInvokerSqlWithoutSettings(tree: unknown): boolean {
   const fn = createFunction(tree as Node)

@@ -67,8 +67,8 @@ describe("assertPinnedSearchPath", () => {
     ).toThrow(/^internal: /)
   })
 
-  // Виняток функцій віртуальних таблиць (спека «Регістри» §5.2): за формою
-  // функції, а не за генератором.
+  // Виняток функцій віртуальних таблиць (`docs/architecture/registers.md`
+  // «Віртуальні таблиці»): за формою функції, а не за генератором.
   const virtualTable = (sql: string): SqlUnit => ({
     ...unit(sql),
     generator: "virtualTables",

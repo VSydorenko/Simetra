@@ -493,7 +493,8 @@ describe("rights contract", () => {
         expect(header).not.toBe("all")
         expect(header).toContain("assignee_id")
         expect(header).not.toContain("posted")
-        // Колонки, які пише дія-перехід, теж поза «all» (спека «Документ» §5.7).
+        // Колонки, які пише дія-перехід, теж поза «all»
+        // (`docs/architecture/posting.md` «Незмінність проведеного»).
         expect(header).not.toContain("posted_at")
         expect(header).not.toContain("posted_by_id")
         expect(header).not.toContain("id")

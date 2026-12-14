@@ -48,7 +48,7 @@ import {
 
 /**
  * Безпека, інлайнинг і інтерфейс віртуальних таблиць регістрів
- * накопичення (спека «Регістри» §5.2, §5.5):
+ * накопичення (`docs/architecture/registers.md` «Віртуальні таблиці»):
  * DB, бо доказ — що Postgres сам робить з функцією: чи інлайнить її, під чиїм
  * RLS читає три таблиці, за яким шляхом розв'язує імена тіла й які індекси
  * бере в загальному плані. Оракул — пряма сума рухів
@@ -757,7 +757,8 @@ describe("register virtual tables: a reader under RLS narrows by dimensions", ()
           /'[^']+'::uuid/
         )
 
-      // Спека «Регістри» §5.1: функція коду не leakproof — під RLS вона лише фільтр.
+      // регістри «Тригер підсумків»: функція коду не leakproof — під RLS вона
+      // лише фільтр.
       const keyCode = `public.${HOURS_TABLES.movements}_simetra_key_code`
       const code = (
         await client.query<{ code: string }>(

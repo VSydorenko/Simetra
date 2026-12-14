@@ -12,8 +12,9 @@ import { OPEN, context, session, setup, type Override } from "./harness"
 
 /**
  * Події `posting` і `undoPosting`, `ctx.balances`, `ctx.reject` з `shortage`
- * (спека документа §5.5). Рівень unit: доводиться порядок і параметри
- * операторів та вердикти T3, а не робота `balance_check` у базі.
+ * (`docs/architecture/posting.md` «Події й читання для контролю»). Рівень unit:
+ * доводиться порядок і параметри операторів та вердикти T3, а не робота
+ * `balance_check` у базі.
  */
 
 const DOC = { kind: "Document" as const, name: "Doc" }
@@ -34,7 +35,8 @@ const operations: RuntimeObject["operations"] = {
   post: {
     ...target("post", "post"),
     // Регістр рухів документа — лише `Stock`: `Foreign` у каталозі є, але
-    // документ у нього не пише (місце нестачі `ctx.reject`, спека «Документ» §5.5).
+    // документ у нього не пише (місце нестачі `ctx.reject`, проведення «Події й
+    // читання для контролю»).
     recorderForeignKeys: [
       {
         registerId: STOCK,

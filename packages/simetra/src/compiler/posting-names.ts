@@ -10,7 +10,7 @@ import { generatedTableFunctionName } from "./rights/generated-names"
 import type { ParsedObject } from "./stages/files"
 import { mainTableIn, postedColumnOf } from "./stages/model"
 
-// Імена й добір таблиць сім'ї `posted` (спека документа §5.7). Листовий щодо
+// Імена й добір таблиць сім'ї `posted` (`docs/architecture/posting.md` «Інваріант реєстратора»). Листовий щодо
 // генератора: імена потрібні й генератору, й реєстру платформних тригерів, й
 // резервуванню імен функцій стадії 4.
 
@@ -43,7 +43,7 @@ export function postingNames(table: QualifiedName): {
 }
 
 /**
- * Читання для контролю залишку `<doc>_<reg>_balance_check` (спека «Документ» §5.5): ім'я від
+ * Читання для контролю залишку `<doc>_<reg>_balance_check` (проведення «Події й читання для контролю»): ім'я від
  * таблиць документа й регістра, як обгортка запиту рухів; спільне для
  * контракту й резервування імен стадії 4.
  */

@@ -1516,7 +1516,7 @@ describe("expectedValues in wire form", () => {
   })
 })
 
-describe("createDataHandler: a register read (Регістри §5.3)", () => {
+describe("createDataHandler: a register read (регістри «Серверне читання»)", () => {
   const registerHarness = async (override?: Override) => {
     const { db, runtime } = await setup(override, { catalog: registerCatalog })
     const log = vi.fn()

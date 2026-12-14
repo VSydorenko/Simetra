@@ -247,9 +247,10 @@ const registerColumn = (
   catalogEntryAttribute({ name, column, type: "UUID", ...overrides })
 
 /**
- * Записи регістра за прикладом спеки «Регістри» §5.3: залишковий регістр з
- * рухами, `balance` (з реєстратором) і `turnovers`. Реєстратор — пара, ціль —
- * документ `Doc`: його запис додає тест у `objects` (`recorderDocument`).
+ * Записи регістра за прикладом `docs/architecture/registers.md` «Каталог
+ * рантайму»: залишковий регістр з рухами, `balance` (з реєстратором) і
+ * `turnovers`. Реєстратор — пара, ціль — документ `Doc`: його запис додає тест
+ * у `objects` (`recorderDocument`).
  */
 const registerParts = () => {
   const movements = [

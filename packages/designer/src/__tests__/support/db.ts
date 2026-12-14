@@ -86,9 +86,10 @@ export function outboxSql(model: CompiledModel): string {
 
 /**
  * Statements of the desired state of `model` that create the numbering tables
- * of the platform (the counter and the registry with its unique index; the
- * numbering spec §5.2), in creation order. They are in every project, so a
- * target built from raw SQL as an applied database adds them with these.
+ * of the platform (the counter and the registry with its unique index; see
+ * `docs/architecture/numbering.md` «Лічильник і реєстр номерів»), in creation
+ * order. They are in every project, so a target built from raw SQL as an
+ * applied database adds them with these.
  */
 export function numberingSql(model: CompiledModel): string {
   const objects = new Set([

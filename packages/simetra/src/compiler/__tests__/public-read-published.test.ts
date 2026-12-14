@@ -267,7 +267,8 @@ describe("rules of the conditional publicRead (Р-D1-13)", () => {
     },
     {
       // Документ має ядро команд, але опублікований рядок незмінний за
-      // Документом §5.1: умовне публічне читання йому заборонене фактом виду.
+      // `docs/architecture/posting.md` «Ядро документа»: умовне публічне
+      // читання йому заборонене фактом виду.
       case: "a kind with command writes whose rows are immutable once published",
       files: () =>
         withRoles({
@@ -365,7 +366,7 @@ describe("rights.public-read-published-read (Р-D1-13)", () => {
   })
 })
 
-describe("rights.public-read-published-immutable (спека «Документ» §5.1)", () => {
+describe("rights.public-read-published-immutable (проведення «Ядро документа»)", () => {
   it("fires for a kind with command writes but without the conditional publicRead fact", () => {
     // Через файли недосяжне до задачі, що вмикає `commandWrites` у документа:
     // факт підміняємо на довіднику, а контекст — мінімальний виклик перевірки.
