@@ -394,8 +394,67 @@ describe("wire schemas", () => {
     })
   })
 
-  // Р-ПМ1-9: `null` — «рядка, видимого клієнту, немає», лише на позиції
-  // провізії глобального рівня (без `user`); деінде — дефект сервера.
+  // Р-ПМ2-5: рядки видачі — закрита множина за дією; рядок видачі на чужій
+  // позиції — відмова.
+  describe("wireRunResultFor: the issuePrincipalKey row", () => {
+    const KEY = `smk_${"A".repeat(43)}`
+    const issued = {
+      keyId: ID,
+      key: KEY,
+      kind: "permanent",
+      expiresAt: "2026-12-07T10:00:00+00:00",
+    }
+    const invitation = {
+      secret: "A".repeat(43),
+      expiresAt: "2026-12-07T10:00:00+00:00",
+    }
+    const catalogRow = { id: ID, version_col: "1" }
+    const result = (rows?: unknown[]) => ({
+      ...(rows === undefined ? {} : { rows }),
+      changes: [],
+      epoch: EPOCH,
+    })
+    const ok = (operations: { action: string }[], rows?: unknown[]) =>
+      wireRunResultFor(operations).safeParse(result(rows)).success
+
+    it("takes the key row at the position of its operation", () => {
+      const ops = [{ action: "update" }, { action: "issuePrincipalKey" }]
+      const value = result([catalogRow, issued])
+      expect(wireRunResultFor(ops).parse(value)).toEqual(value)
+    })
+
+    it.each<[string, unknown]>([
+      ["a catalog row", catalogRow],
+      ["an invitation row", invitation],
+      ["a key without its prefix", { ...issued, key: "A".repeat(43) }],
+      ["an extra field", { ...issued, version: "1" }],
+    ])("refuses %s at an issuePrincipalKey position", (_, row) => {
+      expect(ok([{ action: "issuePrincipalKey" }], [row])).toBe(false)
+    })
+
+    it("refuses a result without rows for an issuePrincipalKey", () => {
+      expect(ok([{ action: "issuePrincipalKey" }])).toBe(false)
+    })
+
+    it.each(["update", "issueInvitation", "revokePrincipalKey"])(
+      "refuses a key row at an %s position",
+      (action) => {
+        expect(ok([{ action }], [issued])).toBe(false)
+      }
+    )
+
+    it("does not put the refused key into an issue", () => {
+      const bad = { ...issued, key: "smk_KEY-SHOULD-NOT-LEAK" }
+      const parsed = wireRunResultFor([
+        { action: "issuePrincipalKey" },
+      ]).safeParse(result([bad]))
+      expect(JSON.stringify(parsed.error?.issues)).not.toContain("LEAK")
+    })
+  })
+
+  // Р-ПМ1-9, Р-ПМ2-5: `null` — «рядка, видимого клієнту, немає», лише на
+  // позиції операції з таблиці «дія → умова»: провізії глобального рівня
+  // (без `user`) і відкликання ключа (завжди); деінде — дефект сервера.
   describe("wireRunResultFor: the null position", () => {
     const catalogRow = { id: ID, version_col: "1" }
     const global = { action: "provisionPrincipal" }
@@ -414,11 +473,27 @@ describe("wire schemas", () => {
       expect(ok([{ action: "create" }, global], [catalogRow, null])).toBe(true)
     })
 
+    // Відкликання `user` не має, а рядка не має завжди: спільна умова
+    // `user === undefined` відмовила б тут.
+    it.each<[string, { action: string; user?: string }]>([
+      ["without a user", { action: "revokePrincipalKey" }],
+      ["with a user", { action: "revokePrincipalKey", user: ID }],
+    ])("takes null at the position of a revokePrincipalKey %s", (_, op) => {
+      expect(ok([{ action: "create" }, op], [catalogRow, null])).toBe(true)
+    })
+
+    it("refuses a row at the position of a revokePrincipalKey", () => {
+      expect(ok([{ action: "revokePrincipalKey" }], [catalogRow])).toBe(false)
+    })
+
     it.each<[string, { action: string; user?: string }]>([
       ["create", { action: "create" }],
       ["update", { action: "update" }],
       ["issueInvitation", { action: "issueInvitation" }],
+      ["issuePrincipalKey", { action: "issuePrincipalKey" }],
       ["a provision on the membership catalog", member],
+      // Дія з дроту — рядок: ім'я з прототипу запису не робить її безрядковою.
+      ["constructor", { action: "constructor" }],
     ])("refuses null at a %s position", (_, op) => {
       expect(ok([op], [null])).toBe(false)
     })
