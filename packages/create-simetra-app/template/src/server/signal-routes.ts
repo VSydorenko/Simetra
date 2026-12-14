@@ -72,7 +72,8 @@ async function parseBody(request: Request): Promise<Parsed> {
 /**
  * Спільний хід обох маршрутів токенів: вимкнено → 404, вартовий (походження →
  * сесія), тіло, збіг `subject` із `claims.sub` (П4-D Дх12) і лише тоді свіжа
- * авторизація каналів (П4-B §8.3) та підпис над її грантом.
+ * авторизація каналів (`docs/architecture/realtime.md` «Авторизація каналу») та
+ * підпис над її грантом.
  */
 async function handleTokens(
   request: Request,
@@ -98,7 +99,8 @@ async function handleTokens(
       return failure(400, "invalid")
     }
     const runtime = await getRuntime()
-    // Грант на кожен запит (П4-B §8.3); `sub` токена бере порт із гранту, не з `claims.sub`
+    // Грант на кожен запит (реалтайм «Авторизація каналу»); `sub` токена бере
+    // порт із гранту, не з `claims.sub`
     const grant = await runtime.authorizeChannels(
       guard.claims,
       channels as string[]

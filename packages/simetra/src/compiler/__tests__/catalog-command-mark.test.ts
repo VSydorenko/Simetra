@@ -286,7 +286,8 @@ describe("<t>_delete", () => {
       target: { variable: "v_count" },
     })
     expect(ifAt(shape, "v_count = 0", remove + 2)).toBe(remove + 2)
-    // Сигнал — версія й скоуп стану «до» (спека П4-B §8.2): рядка вже немає.
+    // Сигнал — версія й скоуп стану «до» (`docs/architecture/realtime.md`
+    // «Ядро команди»): рядка вже немає.
     expect(shape[remove + 4]!.type).toBe("perform")
     expect(shape[remove + 4]!.expressions[0]!.tree).toEqual(
       tree(

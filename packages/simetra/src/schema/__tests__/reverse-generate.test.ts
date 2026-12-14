@@ -285,7 +285,8 @@ describe("reverseGenerate", () => {
     "%s: the signal outbox and its units are the platform's, adoption from scratch writes none of them",
     async (provider) => {
       // База, до якої застосовано Simetra, завжди несе outbox сигналів: прийом
-      // з нуля не описує його теці (спека профілю `postgres` §5.1)
+      // з нуля не описує його теці (`docs/architecture/realtime.md`
+      // «Outbox і споживач»)
       const compiled = await compile(
         metaFiles({
           "project.meta.json": project({ database: { provider } }),

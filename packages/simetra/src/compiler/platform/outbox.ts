@@ -38,7 +38,10 @@ export const SIGNAL_OUTBOX_TRIGGERS = {
   notify: "simetra_signal_outbox_notify",
 } as const
 
-/** Політики споживача Centrifugo (спека профілю `postgres` §5.2). */
+/**
+ * Політики споживача Centrifugo (`docs/architecture/realtime.md`
+ * «Outbox і споживач»).
+ */
 export const SIGNAL_OUTBOX_POLICIES = {
   select: "signal_outbox_consumer_select",
   delete: "signal_outbox_consumer_delete",
@@ -52,7 +55,7 @@ const CHANNEL_PATTERN = "^simetra(-rights|-user)?:[0-9a-f:-]+$"
 
 /**
  * `simetra.signal_outbox` — таблиця знімка з платформним походженням без
- * об'єкта (спека профілю `postgres` §5.1): вона є в кожному проєкті, бо
+ * об'єкта (реалтайм «Outbox і споживач»): вона є в кожному проєкті, бо
  * сигнал пише будь-яка команда сигнального об'єкта. Колонки — рівно формат
  * споживача Centrifugo. `id` — identity `ALWAYS`: значення ставить лише база,
  * а вставка в identity-колонку не потребує прав на послідовність, тож роль
@@ -141,7 +144,7 @@ export function signalOutboxTable(): PhysicalTable {
 }
 
 /**
- * Об'єкти outbox поза таблицею (спека профілю `postgres` §5.2): тригер
+ * Об'єкти outbox поза таблицею (реалтайм «Outbox і споживач»): тригер
  * штампа `BEFORE INSERT` рівня рядка, `NOTIFY` `AFTER INSERT` рівня
  * оператора (команда з кількома сигналами — одне сповіщення), гранти,
  * політики споживача й `prune`. Гранти: роль команд — лише `INSERT (method,

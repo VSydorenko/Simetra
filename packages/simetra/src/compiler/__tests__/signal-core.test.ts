@@ -25,9 +25,10 @@ import {
 import { bodyShape, loadShapeParsers, nodes, tree } from "./fixtures/sql-shape"
 
 /**
- * Виклик сигналу в ядрі команд (спека П4-B §8.2): де саме в тілі стоїть
- * `PERFORM simetra.signal(…)`, з якими аргументами і в яких об'єктів його
- * немає. Що з ним робить Postgres — DB-тест `signal-core`.
+ * Виклик сигналу в ядрі команд (`docs/architecture/realtime.md`
+ * «Ядро команди»): де саме в тілі стоїть `PERFORM simetra.signal(…)`, з якими
+ * аргументами і в яких об'єктів його немає. Що з ним робить Postgres — DB-тест
+ * `signal-core`.
  */
 
 let parse: SqlParser
@@ -231,8 +232,8 @@ describe("command core: the signal call", () => {
     )
   })
 
-  // П4-B §8.2: у моделі оператора актор нового скоупу не читає, і режим
-  // відправки відхилив би сигнал — разом із командою.
+  // реалтайм «Ядро команди»: у моделі оператора актор нового скоупу не читає, і
+  // режим відправки відхилив би сигнал — разом із командою.
   it("create_root of the operator model has no signal call", () => {
     expect(
       hasSignal(sqlOf(roots, "branch_create_root(jsonb,jsonb,uuid)"))
@@ -256,9 +257,9 @@ describe("command core: the signal call", () => {
   })
 })
 
-// Одне джерело (спека П4-B §8.3): ознака `signal` каталогу рантайму — рівно
-// наявність виклику в ядрі, над справжнім доменом прикладу й над доменом з
-// обома моделями створення кореня (з творцем і без).
+// Одне джерело (реалтайм «Сигнальний об'єкт»): ознака `signal` каталогу
+// рантайму — рівно наявність виклику в ядрі, над справжнім доменом прикладу й
+// над доменом з обома моделями створення кореня (з творцем і без).
 describe("the signal flag of the runtime catalog", () => {
   it.each([
     ["the reference domain", () => compile(readReferenceDomain()), false],

@@ -763,9 +763,10 @@ export function createCore(options: {
    */
   rightsSnapshot?: boolean
   /**
-   * The signal transport of the runtime's subject (P4-B spec §8.5); with
-   * `rightsSnapshot` the core creates the signal receiver over it. The
-   * runtime owns the transport and closes it; the core only unsubscribes.
+   * The signal transport of the runtime's subject
+   * (`docs/architecture/realtime.md` «Порт каналу (T0)»); with `rightsSnapshot`
+   * the core creates the signal receiver over it. The runtime owns the
+   * transport and closes it; the core only unsubscribes.
    */
   signals?: SignalTransport
   /** Called, outside any `commit`, when a snapshot replaces the current one. */

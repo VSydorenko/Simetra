@@ -73,9 +73,9 @@ export default defineConfig({
       {
         extends: true,
         test: {
-          // Бенчмарк порогу злиття сигналів (спека П4-B §8.2): стек postgres і
-          // його сторож, як у `db`, але поза `test:db` і CI — результат є
-          // замірами машини
+          // Бенчмарк порогу злиття сигналів (`docs/architecture/realtime.md`
+          // «Злиття»): стек postgres і його сторож, як у `db`, але поза
+          // `test:db` і CI — результат є замірами машини
           name: "bench",
           include: ["test/bench/**/*.bench.db.ts"],
           exclude: ["**/node_modules/**", "**/dist/**"],

@@ -539,8 +539,9 @@ export const catalogEntrySchema = z.strictObject({
    */
   kernelHash: kernelHashSchema,
   /**
-   * Whether the object takes a change signal (P4-B spec §8.3): a single
-   * `uuid` key and no read boundary but the tenant one.
+   * Whether the object takes a change signal (`docs/architecture/realtime.md`
+   * «Сигнальний об'єкт»): a single `uuid` key and no read boundary but the
+   * tenant one.
    */
   signal: z.boolean(),
   /**
@@ -664,12 +665,12 @@ export const runtimeObjectSchema = catalogEntrySchema
   })
 
 /**
- * Rights facts that come from adopted tables (P4-B spec §8.2): the platform
- * puts no trigger on an adopted table, so these facts send no rights signal
- * and refresh on the interval. `membershipKinds` — scope kinds with an
+ * Rights facts that come from adopted tables (реалтайм «Сигнали прав»): the
+ * platform puts no trigger on an adopted table, so these facts send no rights
+ * signal and refresh on the interval. `membershipKinds` — scope kinds with an
  * adopted membership source; `assignments` — an adopted assignment source of
- * any level. The client rights evaluator answers `unknown` for what depends
- * on them.
+ * any level. The client rights evaluator answers `unknown` for what depends on
+ * them.
  */
 export const catalogAdoptedFactsSchema = z.strictObject({
   membershipKinds: z.array(z.guid()),

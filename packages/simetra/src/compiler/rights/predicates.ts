@@ -239,11 +239,11 @@ export const judgedByRow = (predicate: RightsPredicate): boolean =>
   predicate.extent === "as_container"
 
 /**
- * The row-free form of an action's right (P4-B spec §8.3): the grant part of
- * each scope-level predicate of `rightsPredicates` — the scope sets of `any`,
- * `own` and a dimension, or `has_right` with the same extents for an unscoped
- * object. No "mine" condition and no container: a container right does not
- * reach a whole scope.
+ * The row-free form of an action's right (`docs/architecture/realtime.md`
+ * «Авторизація каналу»): the grant part of each scope-level predicate of
+ * `rightsPredicates` — the scope sets of `any`, `own` and a dimension, or
+ * `has_right` with the same extents for an unscoped object. No "mine" condition
+ * and no container: a container right does not reach a whole scope.
  */
 export function rowFreeGrants(
   contract: RightsContract,

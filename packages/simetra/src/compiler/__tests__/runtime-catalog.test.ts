@@ -749,8 +749,9 @@ describe("buildRuntimeCatalog: signal", () => {
       (o) => o.name === "Organization"
     )
     expect(organization?.signal).toBe(true)
-    // Пара `invalidate` кореня в T3 (П4-B §8.2) — колонка скоупу каталогу;
-    // носій сигналу ядра — та сама колонка з `origin.scopeKindId`: ключ.
+    // Пара `invalidate` кореня в T3 (`docs/architecture/realtime.md`
+    // «Ядро команди») — колонка скоупу каталогу; носій сигналу ядра — та сама
+    // колонка з `origin.scopeKindId`: ключ.
     expect(organization?.scopeColumn).toBe(organization?.key)
   })
 

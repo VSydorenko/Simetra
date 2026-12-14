@@ -157,7 +157,8 @@ describe("signal schemas", () => {
     expect(changeSignalSchema.safeParse(value).success).toBe(ok)
   })
 
-  // Клієнт версій прав не порівнює (П4-B §8.1): поле версії — зайве поле.
+  // Клієнт версій прав не порівнює (`docs/architecture/realtime.md`
+  // «Формат сигналу»): поле версії — зайве поле.
   it("refuses a version on a rights signal", () => {
     expect(
       rightsSignalSchema.safeParse({ ...rights, row_ver: 7 }).success

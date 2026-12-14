@@ -18,9 +18,10 @@ export function rightsSignalFunctionName(table: QualifiedName): QualifiedName {
 }
 
 /**
- * Тригери сигналу прав таблиці фактів (спека П4-B §8.2) за подіями. Тригери
- * операторні й `AFTER`, тож із рядковими `BEFORE` платформи не
- * перемежовуються й спільного префікса групи не потребують.
+ * Тригери сигналу прав таблиці фактів (`docs/architecture/realtime.md`
+ * «Сигнали прав») за подіями. Тригери операторні й `AFTER`, тож із рядковими
+ * `BEFORE` платформи не перемежовуються й спільного префікса групи не
+ * потребують.
  */
 export function rightsSignalTriggerNames(
   table: QualifiedName

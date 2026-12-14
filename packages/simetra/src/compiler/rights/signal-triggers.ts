@@ -55,11 +55,12 @@ export interface RightsSignalInput {
 
 /**
  * Чому таблиця фактів тригера сигналу прав не має: `verbatimFunction` — її
- * читає лише дослівна функція (П4-B §8.6 «Факти дослівних функцій»); `adoptedOnly` — форма відома, але її
- * факти доходять до прав лише через прийняті джерела (контейнер без
- * довідників прав моделі). Факти обох класів свіжіють за строком знімка прав
- * клієнта (П4-B §8.2, §8.4: `rightsAt + I`), межа — `I` плюс одне читання;
- * `I` — `DEFAULT_CORE_LIMITS.revalidateIntervalMs` (`src/data/store/types.ts`).
+ * читає лише дослівна функція (`docs/architecture/realtime.md`
+ * «Відомі обмеження»); `adoptedOnly` — форма відома, але її факти доходять до
+ * прав лише через прийняті джерела (контейнер без довідників прав моделі).
+ * Факти обох класів свіжіють за строком знімка прав клієнта (реалтайм
+ * «Сигнали прав», П4-B §8.4: `rightsAt + I`), межа — `I` плюс одне читання; `I`
+ * — `DEFAULT_CORE_LIMITS.revalidateIntervalMs` (`src/data/store/types.ts`).
  */
 export type RightsSignalExemptReason = "verbatimFunction" | "adoptedOnly"
 
@@ -81,8 +82,8 @@ const TRANSITION: Record<RightsSignalOperation, string> = {
   UPDATE: "REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows",
   DELETE: "REFERENCING OLD TABLE AS old_rows",
 }
-// Старі й нові рядки (П4-B §8.2): переміщення між скоупами чи зміна
-// користувача сповіщає обидва боки.
+// Старі й нові рядки (реалтайм «Сигнали прав»): переміщення між скоупами чи
+// зміна користувача сповіщає обидва боки.
 const ROWS: Record<RightsSignalOperation, readonly Alias[]> = {
   INSERT: ["n"],
   UPDATE: ["o", "n"],
@@ -298,10 +299,10 @@ function shapesOf(table: ObjectTable, input: RightsSignalInput): Shape[] {
 }
 
 /**
- * Контейнер прав (П4-B §8.2): права дають призначення рівня контейнера моделі, тож
- * поява й зникнення рядка контейнера чи зміна його носія скоупу змінюють
- * права їхніх суб'єктів. Прийняті джерела призначень сигналу не мають
- * (§4.7, межа `adoptedFacts`).
+ * Контейнер прав (реалтайм «Сигнали прав»): права дають призначення рівня
+ * контейнера моделі, тож поява й зникнення рядка контейнера чи зміна його носія
+ * скоупу змінюють права їхніх суб'єктів. Прийняті джерела призначень сигналу не
+ * мають (§4.7, межа `adoptedFacts`).
  */
 function containerShape(
   table: ObjectTable,
@@ -372,7 +373,7 @@ function callsOf(channels: Channels): string[] {
 }
 
 /**
- * Тригери сигналу прав (спека П4-B §8.2): AFTER-тригер оператора з
+ * Тригери сигналу прав (реалтайм «Сигнали прав»): AFTER-тригер оператора з
  * таблицями переходу на кожну модельну таблицю фактів з аналізу джерел
  * знімка. Функція — `SECURITY DEFINER` від власника з `row_security = off`:
  * рядок outbox пише власник, для якого outbox без `FORCE` політики не судить,
@@ -404,7 +405,7 @@ export function buildRightsSignalUnits(
       // Чий факт змінився, знає лише тіло дослівної функції — свіжість
       // за строком знімка прав (`I`, див. `RightsSignalExemptReason`);
       // невідома форма генерованого читання — помилка
-      // `rights.signal-source-unknown` (П4-B §8.2).
+      // `rights.signal-source-unknown` (реалтайм «Сигнали прав»).
       if (source.verbatimOnly)
         exempt.push({ table: nameOf(table), reason: "verbatimFunction" })
       else unknown.push({ table: nameOf(table), facts: source.facts })

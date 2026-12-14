@@ -297,7 +297,7 @@ function dataPurity(kind) {
               message: store
                 ? "T4 purity: src/data/store imports only ./…, simetra/model and zod; no react and no @tanstack/* (P4-B spec §3)."
                 : kind === "centrifugo"
-                  ? "T4 purity: src/data/centrifugo imports only ./…, simetra/model, zod, react and centrifuge; no @tanstack/* (P4-B spec §8.5)."
+                  ? "T4 purity: src/data/centrifugo imports only ./…, simetra/model, zod, react and centrifuge; no @tanstack/* (`docs/architecture/realtime.md` «Порт каналу (T0)»)."
                   : "T4 purity: src/data imports only ./…, simetra/model, zod and react; centrifuge only in src/data/centrifugo; no @tanstack/* (P4-B spec §3).",
             },
             {
@@ -315,7 +315,7 @@ function dataPurity(kind) {
                     regex:
                       "^(?:(?:\\./(?:\\.\\./)*|(?:\\.\\./)+)(?:(?:src/)?data/)?centrifugo(?:/|$))",
                     message:
-                      "T4 purity: only src/data/centrifugo imports its own folder; a relative centrifugo/… elsewhere pulls centrifuge into simetra/data (P4-B spec §8.5).",
+                      "T4 purity: only src/data/centrifugo imports its own folder; a relative centrifugo/… elsewhere pulls centrifuge into simetra/data (`docs/architecture/realtime.md` «Порт каналу (T0)»).",
                   },
                 ]),
             {

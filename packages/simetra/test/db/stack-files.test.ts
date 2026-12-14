@@ -281,8 +281,9 @@ const STACK_PROJECT_NAME = (
 ).name
 
 // Конфіг Centrifugo стендів (demo, e2e) — вихід генератора з адресами host-а
-// (профіль §6.1, §10.1): host `pnpm demo` на 127.0.0.1:3000 дає і JWKS, і origin; ім'я проєкту
-// (аудиторія токена) — файл проєкту стека. Файла конфігу в стеку немає
+// (`docs/architecture/realtime.md` «Простори Centrifugo», профіль §10.1): host
+// `pnpm demo` на 127.0.0.1:3000 дає і JWKS, і origin; ім'я проєкту (аудиторія
+// токена) — файл проєкту стека. Файла конфігу в стеку немає
 describe("the Centrifugo config of the stands", () => {
   const config: unknown = centrifugoConfig({
     projectName: STACK_PROJECT_NAME,
@@ -313,7 +314,7 @@ describe("the Centrifugo config of the stands", () => {
     expect(centrifugoConfigRefusals(config)).toEqual([])
   })
 
-  // Межа відкликання (спека профілю §6.2) не залежить від типового значення
+  // Межа відкликання (реалтайм «Токени») не залежить від типового значення
   // образу: такт присутності й затримки закриття підписки та з'єднання — у
   // конфігу
   it("pins the revocation bound: the presence tick and the expiry close delays", () => {

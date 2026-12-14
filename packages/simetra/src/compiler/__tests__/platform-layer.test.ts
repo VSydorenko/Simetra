@@ -124,8 +124,8 @@ describe("platform layer", () => {
       "catalogs/Currency/Currency.meta.json": catalog("Currency"),
     })
     // Таблиці схеми платформи без «Користувачів» — outbox сигналів
-    // (спека профілю `postgres` §5.1) і службові таблиці нумерації
-    // (нумерація §5.2), що є в кожному проєкті.
+    // (`docs/architecture/realtime.md` «Outbox і споживач») і службові таблиці
+    // нумерації (нумерація §5.2), що є в кожному проєкті.
     expect(
       model.physical.tables
         .filter((t) => t.schema === PLATFORM_SCHEMA)
@@ -290,7 +290,7 @@ describe("platform layer", () => {
           )
           if (!grantees.includes(PLATFORM_ROLES.command)) continue
           // Названий виняток — `INSERT (method, payload)` на outbox сигналів
-          // (спека профілю `postgres` §5.2); решта — контракт доступу.
+          // (реалтайм «Outbox і споживач»); решта — контракт доступу.
           expect(unit.generator, unit.identity).toBe(
             unit.name === `${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`
               ? "signalOutbox"

@@ -584,8 +584,9 @@ export function readBoundaries(
   contract: AccessContract,
   visibleUsers: boolean
 ): readonly ReadBoundary[] {
-  // Одне джерело для політик читання й ознаки сигналу (спека П4-B §8.3):
-  // інакше ознака могла б розійтися з тим, що насправді обмежує читання.
+  // Одне джерело для політик читання й ознаки сигналу
+  // (`docs/architecture/realtime.md` «Сигнальний об'єкт»): інакше ознака могла
+  // б розійтися з тим, що насправді обмежує читання.
   const boundaries: ReadBoundary[] = []
   // Умовний `publicRead` межу лишає: чернетку бачить лише свій тенант, а
   // опублікований рядок межа пропускає лівим диз'юнктом (`buildAccessUnits`).
@@ -597,8 +598,8 @@ export function readBoundaries(
 }
 
 /**
- * Whether an object takes a change signal (P4-B spec §8.3): its key is a
- * single `uuid` column and no read boundary other than the tenant one
+ * Whether an object takes a change signal (реалтайм «Сигнальний об'єкт»): its
+ * key is a single `uuid` column and no read boundary other than the tenant one
  * restricts its rows.
  */
 export function signalObject(
@@ -626,7 +627,8 @@ export function isSignalObject(
   },
   objectId: string
 ): boolean {
-  // Той самий вхід пише виклик сигналу в ядрі, тож рішення одне (§8.3).
+  // Той самий вхід пише виклик сигналу в ядрі, тож рішення одне (реалтайм
+  // «Сигнальний об'єкт»).
   const main = mainTableOf(model.physical, objectId)
   if (main === undefined) return false
   // Без контракту доступу (RLS вимкнено) політик немає, і межу читання не

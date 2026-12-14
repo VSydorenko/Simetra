@@ -359,8 +359,8 @@ export function buildCatalogCommandUnits(
   }
   // Ядро кореня кличе перевірку членства й функцію гранту цього генератора.
   const known = [...input.units, ...units]
-  // Ознаку `signal` каталогу рантайму й виклик сигналу вирішує одне
-  // джерело — `isSignalObject` (спека П4-B §8.3).
+  // Ознаку `signal` каталогу рантайму й виклик сигналу вирішує одне джерело —
+  // `isSignalObject` (`docs/architecture/realtime.md` «Сигнальний об'єкт»).
   const signalModel = {
     physical: input.physical,
     contracts,
@@ -828,7 +828,10 @@ interface CoreFacts {
   access: AccessContract | undefined
   attributeCase: AttributeCase
   authorLink: (link: CarrierLink) => boolean
-  /** Сигнальний об'єкт (спека П4-B §8.3); немає — ядро сигналу не шле. */
+  /**
+   * Сигнальний об'єкт (реалтайм «Сигнальний об'єкт»); немає — ядро сигналу не
+   * шле.
+   */
   signal: SignalTarget | undefined
 }
 
@@ -1096,8 +1099,8 @@ interface CoreParts {
     reason: string
   ) => string[]
   /**
-   * `PERFORM simetra.signal(…)` рядка `row` (спека П4-B §8.2): ключ і скоуп —
-   * з `row`, версія — вираз `version`; несигнальний об'єкт — нічого.
+   * `PERFORM simetra.signal(…)` рядка `row` (реалтайм «Ядро команди»): ключ і
+   * скоуп — з `row`, версія — вираз `version`; несигнальний об'єкт — нічого.
    */
   signal: (row: string, op: string, version: string) => string[]
   /**
@@ -1345,7 +1348,7 @@ function saveFunction(
       ...indent(updateBranch),
       "END IF;",
       ...tabularLines(contract, scope, ownScopeKind),
-      // Після DML шапки й ТЧ, з версією «після» (спека П4-B §8.2).
+      // Після DML шапки й ТЧ, з версією «після» (реалтайм «Ядро команди»).
       ...parts.signal(
         "v_row",
         `CASE WHEN p_expected_version IS NULL THEN ${signalOp("create")} ELSE ${signalOp("update")} END`,
@@ -2002,9 +2005,10 @@ function createRootFunction(
           "v_member",
           "v_member_version"
         )),
-    // Останнім кроком і лише з творцем (П4-B §8.2): у моделі оператора
-    // актор нового скоупу не бачить, і режим відправки відхилив би сигнал.
-    // Версія — з налаштування механіки: `INSERT` кореня — без `RETURNING`.
+    // Останнім кроком і лише з творцем (реалтайм «Ядро команди»): у моделі
+    // оператора актор нового скоупу не бачить, і режим відправки відхилив би
+    // сигнал. Версія — з налаштування механіки: `INSERT` кореня — без
+    // `RETURNING`.
     ...(creator === undefined
       ? []
       : parts.signal("v_in", signalOp("create"), "v_root_version::bigint")),
@@ -2493,7 +2497,7 @@ function deleteFunction(
     // Відкликання права між замком і `DELETE` — нуль рядків, відмова.
     "GET DIAGNOSTICS v_count = ROW_COUNT;",
     ...ifThen("v_count = 0", [noRight]),
-    // Версія й скоуп — стану «до»: рядка вже немає (спека П4-B §8.2).
+    // Версія й скоуп — стану «до»: рядка вже немає (реалтайм «Ядро команди»).
     ...parts.signal(
       "v_old",
       signalOp("delete"),
@@ -2608,8 +2612,8 @@ function principalProvisionMemberFunction(
     ),
     `PERFORM ${relation(PRINCIPAL_PROVISION_FUNCTION)}(${root}, p_user, p_kind, p_description);`,
     `SELECT * INTO v_row FROM ${relation(table)} r WHERE r.${q(key)} = ${root};`,
-    // Рядок змінила функція провізії, тож сигнал зміни (спека П4-B §8.2)
-    // дає ядро — з версією «після», як `update` довідника.
+    // Рядок змінила функція провізії, тож сигнал зміни (реалтайм
+    // «Ядро команди») дає ядро — з версією «після», як `update` довідника.
     ...parts.signal(
       "v_row",
       signalOp("update"),
@@ -2655,7 +2659,9 @@ function principalProvisionUsersFunction(
   )
 }
 
-/** Операція сигналу зміни рядка (схема відправки T0, спека П4-B §8.1). */
+/**
+ * Операція сигналу зміни рядка (схема відправки T0, реалтайм «Формат сигналу»).
+ */
 const signalOp = (op: ChangeSignal["op"]) => sqlLiteral(op)
 
 function must<T>(value: T | undefined): T {
