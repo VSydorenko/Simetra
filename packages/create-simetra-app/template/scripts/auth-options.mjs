@@ -7,7 +7,7 @@ import { anonymous, emailOTP } from "better-auth/plugins"
 /**
  * Опція з'єднання, що ставить схему Better Auth: зі `database.schemaName`
  * Better Auth шле `CREATE SCHEMA IF NOT EXISTS`, а Postgres вимагає `CREATE` на
- * базу ще до `IF NOT EXISTS` (спека П4-D §4.3).
+ * базу ще до `IF NOT EXISTS`.
  */
 export const AUTH_SEARCH_PATH = "-c search_path=better_auth"
 

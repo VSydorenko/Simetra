@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url"
 import { ESLint } from "eslint"
 import { beforeAll, describe, expect, it } from "vitest"
 
-// Негативні тести лінту споживача (спека П4-D §4.7): кожне правило має кейс
+// Негативні тести лінту споживача (`docs/architecture/host-template.md`
+// «Лінт споживача»): кожне правило має кейс
 // «відмовляє» і парний кейс «дозволено», щоб правило не позеленіло порожнім.
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
 const eslint = new ESLint({ cwd: ROOT })

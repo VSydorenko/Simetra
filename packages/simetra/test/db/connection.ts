@@ -782,9 +782,9 @@ export function testRoleFor(purpose: ApiRolePurpose): string | null {
 /**
  * Claims запиту призначення `purpose`, як їх дає сесія провайдера: на
  * `supabase` — з claim `role` (за ним PostgREST обирає роль), на `postgres` —
- * без `role`, з `is_anonymous` (спека профілю §4.4: роль ставить сервер, а не
- * claim). `sub` — id облікового запису, коли сесія є (`null` — claim є, але
- * порожній).
+ * без `role`, з `is_anonymous` (`docs/architecture/host-template.md`
+ * «Сесія й claims»: роль ставить сервер, а не claim). `sub` — id облікового
+ * запису, коли сесія є (`null` — claim є, але порожній).
  */
 export function claimsFor(
   purpose: ApiRolePurpose,

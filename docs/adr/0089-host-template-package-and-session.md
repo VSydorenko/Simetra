@@ -3,6 +3,7 @@
 Status: accepted 2026-11-08
 Decided by: architect
 Spec: [П4-D](../superpowers/specs/2026-11-08-p4-d-hosts-design.md) §2 (Дх2–Дх4, Дх7–Дх9)
+Doc: [Шаблон host-а](../architecture/host-template.md)
 
 ## Context
 

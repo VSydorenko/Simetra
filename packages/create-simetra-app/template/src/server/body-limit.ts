@@ -17,8 +17,9 @@ export function bodyExceeded(request: Request): boolean {
 }
 
 /**
- * Межа тіла не-`GET`/`HEAD` запиту до розбору (спека П4-D §4.4). Шлях не
- * впливає: межа діє однаково на кожен маршрут, зокрема `/api/auth/*`.
+ * Межа тіла не-`GET`/`HEAD` запиту до розбору
+ * (`docs/architecture/host-template.md` «Серверний entry»). Шлях не впливає:
+ * межа діє однаково на кожен маршрут, зокрема `/api/auth/*`.
  * `Content-Length` понад межу й `Content-Encoding`, відмінний від `identity`,
  * кидають `BodyTooLarge` до читання тіла; решту рахує потік, який на межі
  * обриває читання тим самим сентинелом (chunked чи неправдивий

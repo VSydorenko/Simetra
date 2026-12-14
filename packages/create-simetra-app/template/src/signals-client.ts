@@ -1,4 +1,5 @@
-// Сигнали клієнта (П4-D §4.6). Окремий модуль: `centrifuge` тягне лише він, а
+// Сигнали клієнта (`docs/architecture/host-template.md` «Рантайм даних на
+// сервері й у браузері»). Окремий модуль: `centrifuge` тягне лише він, а
 // кореневий роутер викликає його у клієнтській гілці `createIsomorphicFn`, тож
 // серверна збірка модуля не несе.
 import { createCentrifugoTransport } from "simetra/data/centrifugo"

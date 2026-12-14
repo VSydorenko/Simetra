@@ -1,4 +1,5 @@
-// Лінт споживача (спека П4-D §4.7). Код host-а, що володіє пулом
+// Лінт споживача (`docs/architecture/host-template.md` «Лінт споживача»).
+// Код host-а, що володіє пулом
 // `simetra_runtime`, — домен довіри `runCommand` (Рт6): лінт тут — гігієна
 // цього домену, а не межа безпеки. Він ловить випадкову помилку, а не
 // навмисний обхід.
@@ -30,19 +31,19 @@ const GRANTED_IMPORTS = [
     // Типи драйвера безпечні: пул не з'являється
     allowTypeImports: true,
     message:
-      "A Postgres driver is imported only by src/server/runtime.ts and src/server/auth-db.ts (P4-D spec §4.7).",
+      "A Postgres driver is imported only by src/server/runtime.ts and src/server/auth-db.ts (docs/architecture/host-template.md «Лінт споживача»).",
   },
   {
     grant: ALLOW.server,
     regex: "^simetra/server(?:/.*)?$",
     message:
-      "simetra/server is imported only by src/server/** (P4 spec Рт15, P4-D spec §4.7).",
+      "simetra/server is imported only by src/server/** (P4 spec Рт15, docs/architecture/host-template.md «Лінт споживача»).",
   },
   {
     grant: ALLOW.instrument,
     regex: "^#instrument$",
     message:
-      "#instrument is imported only by the points named in P4-D spec §4.1 (Дх9).",
+      "#instrument is imported only by the points named in docs/architecture/host-template.md «Будова» (Дх9).",
   },
   {
     grant: ALLOW.ssrTransport,

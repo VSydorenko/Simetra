@@ -1,4 +1,5 @@
-// Обробники маршрутів сигналів (П4-D Дх12), виділені з файлових маршрутів
+// Обробники маршрутів сигналів (`docs/architecture/host-template.md`
+// «Маршрути сигналів»), виділені з файлових маршрутів
 // для тесту без рантайму Start (як `handleDataRequest`). Файл маршруту лише
 // передає запит: так маршрут не тягне в клієнтський граф `auth`, пул і рантайм.
 import { CommandFailure } from "simetra/model"
@@ -15,7 +16,10 @@ function failure(status: number, reason: string): Response {
   return Response.json({ reason }, { status })
 }
 
-/** Сигнали вимкнені (П4-D Дх12): маршрути не існують, нічого не читається. */
+/**
+ * Сигнали вимкнені (шаблон host-а «Маршрути сигналів»): маршрути не існують,
+ * нічого не читається.
+ */
 function off(): Response {
   return new Response(null, { status: 404 })
 }
@@ -71,7 +75,8 @@ async function parseBody(request: Request): Promise<Parsed> {
 
 /**
  * Спільний хід обох маршрутів токенів: вимкнено → 404, вартовий (походження →
- * сесія), тіло, збіг `subject` із `claims.sub` (П4-D Дх12) і лише тоді свіжа
+ * сесія), тіло, збіг `subject` із `claims.sub` (шаблон host-а «Маршрути
+ * сигналів») і лише тоді свіжа
  * авторизація каналів (`docs/architecture/realtime.md` «Авторизація каналу») та
  * підпис над її грантом.
  */

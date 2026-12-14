@@ -352,7 +352,8 @@ describe("platform users layer on Better Auth", () => {
       user: await current({ sub: id, is_anonymous: false }),
       // Анонім не провізований — ідентичності, з якої читає функція, немає
       anonymous: await current({ sub: guest, is_anonymous: true }),
-      // Ключ claim — `sub` у нижньому регістрі (спека профілю §4.4)
+      // Ключ claim — `sub` у нижньому регістрі
+      // (`docs/architecture/host-template.md` «Сесія й claims»)
       upperCase: await current({ SUB: id, is_anonymous: false }),
     }).toEqual({
       user: { rows: [{ u: id }] },
