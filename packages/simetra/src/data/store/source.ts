@@ -24,6 +24,7 @@ import {
   type Operation,
   type ReadQuery,
   type ReadRows,
+  type Reconciliation,
   type RightsValue,
   type SourceAdapter,
   type VersionValue,
@@ -197,6 +198,11 @@ export type CoreRunResult =
       ok: true
       rows: (ServerRow | undefined | null)[]
       changes: Change[]
+      /**
+       * How the server judged the `update` of the operation (`"fields"` or
+       * `"version"`); `null` for any other action.
+       */
+      reconciliation: Reconciliation | null
       epoch: string
     }
   | { ok: false; error: CommandError }
@@ -689,17 +695,30 @@ export function createCoreSource(
     const parsed = wireRunResultFor([operation]).safeParse(value)
     if (!parsed.success) return internal()
     const { rows, changes, epoch } = parsed.data
+    const reconciliation = parsed.data.reconciliation[0] ?? null
     const mapped = changesFromWire(index, changes)
     if (!mapped.ok) return internal()
     // Без `rows` — відповідь понад бюджет: рядок ядро перечитує за ключем.
     if (rows === undefined) {
-      return { ok: true, rows: [undefined], changes: mapped.value, epoch }
+      return {
+        ok: true,
+        rows: [undefined],
+        changes: mapped.value,
+        reconciliation,
+        epoch,
+      }
     }
     if (rows.length !== 1) return internal()
     // Операція без рядка, видимого клієнту (спека принципалів §5.2): ні
     // write-back, ні перечитування — читати нема чого.
     if (rows[0] === null) {
-      return { ok: true, rows: [null], changes: mapped.value, epoch }
+      return {
+        ok: true,
+        rows: [null],
+        changes: mapped.value,
+        reconciliation,
+        epoch,
+      }
     }
     const id = "id" in operation ? operation.id : undefined
     try {
@@ -708,7 +727,13 @@ export function createCoreSource(
       if (id !== undefined && row.key.toLowerCase() !== id.toLowerCase()) {
         return internal()
       }
-      return { ok: true, rows: [row], changes: mapped.value, epoch }
+      return {
+        ok: true,
+        rows: [row],
+        changes: mapped.value,
+        reconciliation,
+        epoch,
+      }
     } catch (error) {
       if (error instanceof WireDecodeError || error instanceof CommandFailure) {
         return internal()

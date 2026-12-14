@@ -21,6 +21,7 @@ import {
   type ReadQueryValue,
   type ReadQuery,
   type ReadRows,
+  type Reconciliation,
   type RightsSnapshot,
   type WireReadParts,
   type WireReadResult,
@@ -581,7 +582,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
     object: FakeObject,
     id: Key,
     version: number,
-    operation: "create" | "update" | "markDeletion"
+    operation: "create" | "update" | "markDeletion",
+    reconciliation: Reconciliation | null = null
   ) => {
     const entry = entryOf(object)
     const values = valueAt(tableOf(object).get(id)!, version)!
@@ -606,6 +608,8 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
           operation,
         },
       ],
+      // Спосіб звірки `update` — той самий суд, що й у `runWrite` (`byFields`).
+      reconciliation: [reconciliation],
       epoch: fake.epoch,
     }
   }
@@ -728,7 +732,13 @@ export function createFakeSource(init: FakeSourceInit): FakeSource {
       })
       lines.set(id, history)
     }
-    return answerOf(op.object, op.id, version, "update")
+    return answerOf(
+      op.object,
+      op.id,
+      version,
+      "update",
+      byFields ? "fields" : "version"
+    )
   }
 
   const rightsReads: (string | undefined)[] = []
