@@ -3475,8 +3475,18 @@ async function runModelOn(
   >()
   /** Знахідки оракула поза кроком (слухач): їх судить перевірка кроку. */
   const placementNotes: string[] = []
+  /**
+   * Вигляд кожної спроби на мить її старту: підписку, яку крок `churn`
+   * відпустив і звільнив, реєстр уже не знає, а її читання — читання іншого
+   * вигляду (рядок 4 §5.6).
+   */
+  const startedBy = new Map<number, number>()
   inspect.watchAttempts((event) => {
-    if (event.phase !== "settled" || event.outcome !== "applied") return
+    if (event.phase === "started") {
+      startedBy.set(event.attempt, viewOf(event.target.id))
+      return
+    }
+    if (event.outcome !== "applied") return
     if (closed !== undefined) return
     const v = viewOf(event.target.id)
     if (v < 0 || !isPlaced(SPECS[v]!)) return
@@ -3572,11 +3582,14 @@ async function runModelOn(
     const start = reads.attempts.find(
       (a) => a.attempt === attempt && a.phase === "started"
     )
-    return start === undefined
-      ? -1
-      : SPECS.findIndex(
-          (spec) => registry.find(spec)?.targetId === start.target.id
-        )
+    if (start === undefined) return -1
+    const now = SPECS.findIndex(
+      (spec) => registry.find(spec)?.targetId === start.target.id
+    )
+    // Підмножину спроби вже звільнено: її вигляд — з мить старту.
+    return now >= 0 || registry !== internals.registry
+      ? now
+      : (startedBy.get(start.attempt) ?? -1)
   }
   /**
    * Чим прийшла показана версія ключа вигляду `v` (журнал доставок моделі й
@@ -8533,6 +8546,25 @@ describe("core model regressions", () => {
     },
     BUDGET_MS
   )
+
+  // Пошук `CORE_MODEL_SEED=random` (B0 #796, задача 3): чужа зміна поля
+  // сортування дійшла до `full` 5 сторінкою завантаження вигляду 6, який
+  // крок `churn` підписав, відпустив і звільнив у тому самому кроці. Це
+  // читання іншого вигляду (рядок 4 §5.6); реєстр звільненої підмножини вже
+  // не знав, і оракул розміщення не впізнавав доставки.
+  it("judges a read of a view released by `churn` as a read of another view (row 4, seed -1329336161)", async () => {
+    resetPlacementCounters()
+    await fc.assert(property(), {
+      seed: -1329336161,
+      path: "29:4:1:5:14:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5:5",
+      endOnFailure: true,
+      ...interruptWithin(BUDGET_MS),
+    })
+    expect(
+      placementCounters.exceptions["4"] ?? 0,
+      "the exception of row 4 never fired"
+    ).toBeGreaterThan(0)
+  })
 
   // #114: вигляд із `needsRefresh` від механізму свіжості стає видимим
   // після межі відкинутих — перехід у видимість не читає (§6.2).
