@@ -334,6 +334,7 @@ describe("agent core JSON values", () => {
           rows: [{ big: BIG }],
           changes: [],
           epoch: "e",
+          reconciliation: [null],
         }),
       },
     })
@@ -349,6 +350,7 @@ describe("agent core JSON values", () => {
       rows: [{ big: "9007199254740993" }],
       changes: [],
       epoch: "e",
+      reconciliation: [null],
     })
   })
 })
@@ -372,7 +374,12 @@ describe("agent core describe allow-list", () => {
       runtime: {
         catalog: labelled,
         read: async () => ({ rows: [] }),
-        run: async () => ({ rows: [], changes: [], epoch: "e" }),
+        run: async () => ({
+          rows: [],
+          changes: [],
+          epoch: "e",
+          reconciliation: [],
+        }),
       },
     })
 

@@ -499,17 +499,18 @@ export function createDataHandler(
     const value = fitRunResult(
       index,
       operations,
-      { rows, changes: changes.value, epoch: result.epoch },
+      {
+        rows,
+        changes: changes.value,
+        epoch: result.epoch,
+        reconciliation: result.reconciliation,
+      },
       serverHash
     )
     // Рядок видачі й позиція без рядка — на позиціях своїх операцій: клієнт
     // розбирає результат тією самою схемою.
-    if (
-      operations.some(
-        (op) => op.action === "issueInvitation" || isRowlessOperation(op)
-      ) &&
-      !wireRunResultFor(operations).safeParse(value).success
-    ) {
+    // `reconciliation` — теж за позиціями операцій, тож перевірка безумовна.
+    if (!wireRunResultFor(operations).safeParse(value).success) {
       throw new Defect("run result does not match its operations")
     }
     return { ok: true, value, serverHash }

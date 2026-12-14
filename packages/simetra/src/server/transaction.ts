@@ -764,7 +764,16 @@ async function attempt(
   const refused = committed(client, state, tag)
   if (refused !== undefined) return refused
   return {
-    result: { rows, changes: tx.changes, epoch },
+    // Єдине джерело — `PreparedOperation.reconciliation` (`prepareInput`);
+    // позиція не-`update` — `null` (спека П4 §6.9).
+    result: {
+      rows,
+      changes: tx.changes,
+      epoch,
+      reconciliation: ops.map((op) =>
+        op.action === "update" ? op.reconciliation : null
+      ),
+    },
     afterCommit: tx.afterCommit,
   }
 }
