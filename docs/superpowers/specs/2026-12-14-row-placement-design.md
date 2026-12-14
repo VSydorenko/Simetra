@@ -133,6 +133,47 @@ Mechanisms touched: ядро даних T4 — склад і стан вигля
 
 ## Додаток А. Інвентар (заповнює B0)
 
-| Шлях чи місце складу | Точка | Причина | Що вирішує зараз |
+Складено з коду `packages/simetra/src/data/store`; перелік перераховується пошуком викликів `ObjectStore.put`, `ObjectStore.writeBack`, `ObjectStore.restore` і присвоєнь `layout`, `layoutSet`, `window`. Поза переліком лишається сховище рядків ТЧ (`SectionStore.put`, `restore`): значення шапки воно не кладе, а значення розміщення живе в шапці власника. Вигляди `keys`, `card`, `section` складу `full`/`window` не мають і значень розміщення не матимуть (§5.3 — лише `full`/`window`).
+
+Усі записи значень рядка проходять через `core.ts::ops.put` (читання) чи `ops.restore` (гідратація); `Writer.writeBack` кличе сховище напряму. Жоден з них не вирішує ознаку «не на своєму місці»: її сьогодні вирішують лише `writer.ts::readFullAgain`, `writer.ts::readWindowAgain` і `writer.ts::judgeOwnRow` (останній — лише за `before` черги). Колонка «Що вирішує зараз» називає це, а де рішення немає — рядок §5.6, що його додає.
+
+### А.1 Шляхи, що кладуть значення рядка в сховище
+
+| Шлях | Точка | Причина | Що вирішує зараз |
 | --- | --- | --- | --- |
-| (з коду, B0) | | | |
+| завантаження `full` у межі | `readers.ts::readFull` (`ops.put` у циклі `kept`) | перше завантаження, `refresh()`, `showNew()`, повтор, завантаження після `purge` | значення лягають у сховище; склад будує `fullLayout` (А.2); ознаку не ставить (завантаження її знімає) |
+| сторінка вікна; `full` понад межу | `readers.ts::writePage` (`ops.put` для кожного рядка відповіді), `readers.ts::readWindowFirst`, `readers.ts::readWindowMore`, `readers.ts::readFull` (гілка `over`) | перша сторінка, `loadAfter`/`loadBefore`, повтор сторінки за вимогою «склад не підтверджено» | рядок, чий `put` відхилено без слота, лише вимагає підтвердження (`requireDropped`); ознаку не ставить |
+| вигляд `keys` | `readers.ts::readKeysForm` | завантаження | значення лягають; склад — оголошені ключі |
+| картка | `readers.ts::readCard` (`put` з `lazyRead`) | завантаження картки; ключ картки може лежати у складі `full`/`window` | ознаки не ставить (§5.6 №4) |
+| шапка власника ТЧ | `readers.ts::readSection` | завантаження ТЧ несе шапку | ознаки не ставить (§5.6 №4) |
+| цілі `include` | `readers.ts::applyIncluded` (кличуть завантаження, сторінка, `readFullAgain`, `readWindowAgain`, перечитування картки) | цілі `include` читання вигляду | ознаки не ставить (§5.6 №4) |
+| пакет приймача | `writer.ts::patchRows` через `Writer.apply` (`receiver.ts`, задача пакета) | сигнал про зміну рядка, чужа зміна | пише лише ключі з власником; ознаки не ставить (§5.6 №4, №10) |
+| перечитування ключа | `writer.ts::patchRows` через `writer.ts::rereadKey` (підтвердження власного запису, `rereadKey` черги ключа) | «Перечитування за ключем» §7.2 крок 4 | ознаки не ставить (§5.6 №4); після осідання `overlay.ts::reread` кличе `confirmed` — суд власного запису |
+| хвіст | `core.ts::runTail` (`ops.put` у `settleTail`; дефектна гілка `settleBypassingPass`) | ключі, що їх сховище поставило на перечитування (`drainTail`) | ознаки не ставить (§5.6 №4) |
+| системне перечитування `full` | `writer.ts::readFullAgain` | `revalidate`, тик, звірка | `outOfPlace` (фільтр і порядок сусідів, `placed` звільняє) і `moved` (ключі, що випали з відповіді й знайшлись за ключем); лише для виду польоту з `banners` (§5.6 №5, №6, №8) |
+| системне перечитування вікна | `writer.ts::readWindowAgain` | `revalidate`, тик, звірка | ключі, що випали зі сторінок: `inPlace` за курсором межі і `placed`; ключі в сторінках не судяться, фільтр не діє (§5.6 №7) |
+| системне перечитування `keys` і картки | `writer.ts::applyKeys` | `revalidate` | ознаки не ставить (§5.6 №4) |
+| системне перечитування ТЧ | `writer.ts::writeAgain` → `readers.ts::readFormWrite` → `readSection` | `revalidate` | як шапка власника ТЧ вище |
+| `ObjectStore.writeBack`, `update`/`markDeletion` | `overlay.ts::onResult` через `Writer.writeBack` | рядок результату `run` власного запису | `written` лише торкає ключ; суд — по спорожнінні черги (`overlay.ts::judgeIfDone` → `Writer.judgeOwn` → `writer.ts::judgeOwnRow`: вихід з фільтра виймає ключ зі складу, зміна поля сортування відносно `before` черги ставить `needsRefresh`) (§5.6 №9) |
+| `ObjectStore.writeBack`, дельта ТЧ | `overlay.ts::finishDelta` | рядок шапки результату дельти | як рядок вище |
+| `ObjectStore.writeBack`, створення | `overlay.ts::settleCreate` → `writer.ts::createWriter` (`inserted`) → `writer.ts::placeCreated` | рядок результату `create` | вставлений рядок стає першим у кожному виді `full`/`window`, чий фільтр його приймає (А.2); ознаки не ставить |
+| `ObjectStore.restore` | `ssr.ts::applySnapshot` через `core.ts::ops.restore` | гідратація знімка в порожнє ядро | слот (рядок, `hidden`, `removed`) без власника; склад ставить `adopt` (А.2); ознаки не ставить |
+
+Стан слота без нових значень (`hidden`, `removed`, зняття позначки) міняють `Writer.hide`, `Writer.hideByHorizon`, `ops.remove` (`readers.ts::missed`, `writer.ts::removeKeys`, `readFullAgain`, `readWindowAgain`, `applyKeys`, `core.ts::runTail`) і `put`, що зняв `hidden`/`removed` (`object-store.ts::clearMarks`). Складу вони не чіпають: ключ `removed` лишається на місці, `hidden` не показує значень.
+
+### А.2 Місця, що присвоюють склад `full`/`window`
+
+| Місце | Точка | Причина | Що вирішує зараз |
+| --- | --- | --- | --- |
+| завантаження `full` у межі | `readers.ts::fullLayout` → `readers.ts::setLayout` у `readFull`; скидає `placed` | завантаження, `refresh()`, `showNew()` | склад за видимим рядком сховища, а ключ без видимих значень — за рядком відповіді; фільтр і сортування локальні; `removed` лишається на старому індексі. Значень розміщення немає |
+| перша сторінка / нова серія вікна | `readers.ts::writePage` (`replace`), `readers.ts::setLayout(keysOfPages)`; скидає `placed` | `readFull` понад межу, `readWindowFirst` | серверний порядок відповіді; ключі, чий слот видимий чи ні, лягають однаково |
+| сторінка, що приєднується | `readers.ts::writePage` (`append`/`prepend`, повтор за `instead`) | `readWindowMore` | лише рядки, яких вікно ще не тримає; рядок, що вже в складі, значення оновлює, місця не міняє |
+| вигляд `keys` | `readers.ts::readKeysForm` (`setLayout`); `writer.ts::rebuildLayout` лише під дефектом `reread-changes-layout` | завантаження | оголошені ключі; поза §5.3 |
+| власне створення | `writer.ts::placeCreated` → `writer.ts::placeFirst` | `overlay.ts::settleCreate` | ключ першим (першої сторінки вікна), ключ, що вже в складі, не міняється; додає ключ у `placed` |
+| вихід власного запису з фільтра | `writer.ts::judgeOwnRow` (виймає з `layout`, `window`, `placed`, `owned`) | `overlay.ts::judgeIfDone` | вирішує журнал за значеннями суду; склад зберігає ключ, чий фільтр приймає |
+| `purge` | `writer.ts::forget` (`layout`, `window`) | прибрання пари чи ключів | ключ зникає зі складу; `placed` не чистить |
+| гідратація | `subsets.ts::adopt` (`layout`, `window`) | `ssr.ts::applySnapshot` | склад і сторінки зі знімка, лише ключі з власником; `placed` порожня |
+| закриття ядра | `subsets.ts::close` | `close` ядра | склад очищено (`layout = []`, `window` скинуто) |
+| створення вигляду | `subsets.ts::acquire` (початкові `layout`, `layoutSet`, `window`) | новий вигляд | порожній склад; картка — свій ключ |
+
+Читання, що не міняють складу: `writer.ts::readFullAgain` і `writer.ts::readWindowAgain` пишуть значення й ставлять `hasNewRows` та `needsRefresh`, але `layout` лишають; склад міняє лише дефект самотесту `reread-changes-layout`.
