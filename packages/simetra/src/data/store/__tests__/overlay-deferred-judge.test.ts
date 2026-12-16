@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { coreInternals } from "../core"
 import type { RowViews } from "../snapshot"
 import type { RowMutation, ViewHandle, ViewSpec } from "../types"
-import { S, TASK, settle, watch } from "./core-support"
+import { S, TASK, isKeys, settle, watch } from "./core-support"
 import {
   K,
   harness,
@@ -10,6 +10,7 @@ import {
   mounted,
   rowOf,
   shown,
+  withoutRows,
   type Harness,
 } from "./overlay-harness"
 
@@ -263,25 +264,28 @@ describe("a new mutation on a queue that holds only a judge", () => {
 })
 
 describe("an erased write that settles later sets no judge (Р-797-5)", () => {
-  it("the confirmation re-read of an erased update judges nothing", async () => {
+  it("the run answer of an update erased by `removed` judges nothing", async () => {
     const h = harness()
-    const { version } = await mounted(h)
+    const { card, version } = await mounted(h)
+    const sorted = await sortedView(h)
     h.port.hold = true
     const m = h.core.update(
       TASK,
       K,
       { title: "new" },
-      { expectedVersion: version }
+      { expectedVersion: version, baseValues: { title: "t1" } }
     )
     await settle()
-    h.core.commit((w) => w.purge(TASK, { keys: [K] }), h.core.token())
-    // Новий вигляд повертає ключ у сховище після `purge`; `run` A відповість
-    // рядком, який надгробок не пустить, — А осяде через перечитування.
-    const sorted = await sortedView(h)
-    expect(sorted.getSnapshot().rows).toHaveLength(1)
+    // Ключ пішов у `removed` (права), поки `run` у польоті: A стерто.
+    h.fake.setVisibleScopes([])
+    card.refresh()
+    await settle()
+    expect(rowOf(card).state).toBe("removed")
+    h.fake.setVisibleScopes(undefined)
+    h.port.hold = false
     h.port.release()
     await settle()
-    expect(await m.settled).toEqual({ ok: true, rows: [undefined] })
+    expect((await m.settled).ok).toBe(true)
     await settle()
     expect(h.inspect.ownPending(TASK, K)).toBe(false)
     expect(needsRefresh(sorted)).toBe(false)
