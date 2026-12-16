@@ -60,7 +60,7 @@ describe("principalKeyIssueSchema", () => {
   })
 })
 
-// Закрита множина рядків видачі за дією (Р-ПМ2-5).
+// Закрита множина рядків видачі за дією (спека ключів §5.3).
 describe("issue rows by action", () => {
   it.each<[string, unknown, boolean]>([
     ["issueInvitation", ISSUED, true],

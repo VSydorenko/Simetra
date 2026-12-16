@@ -24,8 +24,8 @@ export interface Draft<E> {
  * An operation a hook may run through `ctx.run`: any but a principal key
  * operation (principal keys spec §5.3).
  */
-// Операції ключів — лише верхній рівень `run` (Р-ПМ2-8): ключ не йде в код
-// хука, а виняток хука платформа журналює. Тип не дає їх навіть назвати.
+// Операції ключів — лише верхній рівень `run` (спека ключів §5.3): ключ не йде
+// в код хука, а виняток хука платформа журналює. Тип не дає їх навіть назвати.
 export type HookOperation = Exclude<
   Operation,
   { action: "issuePrincipalKey" | "revokePrincipalKey" }
