@@ -31,7 +31,7 @@ import type {
 } from "./transaction"
 
 /** Відмова, якою завершиться спроба: повтор, знищення з'єднання. */
-export interface Terminal {
+interface Terminal {
   failure: CommandFailure
   retry: boolean
   destroy: boolean
@@ -45,10 +45,10 @@ export interface Terminal {
 }
 
 // Серіалізація й взаємне блокування: повтор усієї транзакції (§6.5).
-export const RETRY_CODES = new Set(["40001", "40P01"])
+const RETRY_CODES = new Set(["40001", "40P01"])
 // Запобіжники простою (`idle_in_transaction_session_timeout`) і транзакції
 // (`transaction_timeout`): сервер уже закрив сесію `FATAL`-ом.
-export const SESSION_TIMEOUT_CODES = new Set(["25P03", "25P04"])
+const SESSION_TIMEOUT_CODES = new Set(["25P03", "25P04"])
 // Взаємне блокування повторюється з паузою: дві транзакції, що одночасно
 // повторили той самий порядок замків, знову зійшлися б у ньому. Джитер
 // розводить їх у часі. `40001` — без паузи: конфлікт знімку не залежить від
@@ -57,7 +57,7 @@ const DEADLOCK = "40P01"
 const DEADLOCK_PAUSE_BASE_MS = 20
 
 /** Пауза перед повтором після `n`-ї невдалої спроби, мс. */
-export function pauseOf(code: string | undefined, n: number): number {
+function pauseOf(code: string | undefined, n: number): number {
   if (code !== DEADLOCK) return 0
   const step = DEADLOCK_PAUSE_BASE_MS * 2 ** (n - 1)
   return step + Math.random() * step
@@ -70,13 +70,13 @@ export const statement = (text: string, ...params: (string | null)[]) => ({
 })
 export const TIMEOUT: CommandError = { code: "command.timeout" }
 // Стеля одного оператора команди (спека П4-B §7.1, Ф6).
-export const STATEMENT_CEILING_MS = 30_000
+const STATEMENT_CEILING_MS = 30_000
 // Значення — зв'язаним параметром: текстовий `SET` не приймає `$1`.
-export const STATEMENT_TIMEOUT =
+const STATEMENT_TIMEOUT =
   "SELECT pg_catalog.set_config('statement_timeout', $1, true)"
 // Мілісекунди межі: округлення вгору й ≥ 1 — `statement_timeout = 0` вимкнув
 // би межу зовсім.
-export const timeoutMs = (remaining: number) =>
+const timeoutMs = (remaining: number) =>
   Math.max(1, Math.ceil(remaining))
 
 export const COMMIT = statement("COMMIT")
@@ -87,7 +87,7 @@ const ROLLBACK = statement("ROLLBACK")
 // і рівність CAS за полями не залежать від налаштувань ролі входу чи бази
 // (`extra_float_digits` < 1 округлював би число). Перелік — лише з T0:
 // друга копія розійшлась би з оболонкою голови.
-export const CLAIMS_TEXT =
+const CLAIMS_TEXT =
   `SELECT pg_catalog.set_config(${literal(SESSION_CLAIMS_SETTING)}, $1, true), ` +
   PINNED_SESSION_SETTINGS.map(
     ({ name, value }) =>
@@ -95,7 +95,7 @@ export const CLAIMS_TEXT =
   ).join(", ")
 // `transaction_timeout` є лише з PostgreSQL 17; умова — у самому SQL, щоб
 // не питати версію окремо.
-export const transactionTimeout = (param: string) =>
+const transactionTimeout = (param: string) =>
   `CASE WHEN pg_catalog.current_setting('server_version_num')::int >= 170000 ` +
   `THEN pg_catalog.set_config('transaction_timeout', ${param}, true) END`
 // Межі часу команди — у тому самому операторі claims, без кругового запиту
@@ -104,7 +104,7 @@ export const transactionTimeout = (param: string) =>
 // Режим злиття сигналів скидається тут же: значення з
 // `ALTER ROLE … SET` ролі входу інакше гасило б сигнал на фазу з першої фази.
 // Порожній рядок — не режим злиття: `simetra.signal` гасить лише точне значення.
-export const COMMAND_CLAIMS_TEXT =
+const COMMAND_CLAIMS_TEXT =
   `${CLAIMS_TEXT}, pg_catalog.set_config(${literal(SIGNAL_MODE_SETTING)}, '', true), ` +
   `pg_catalog.set_config('statement_timeout', $2, true), ` +
   `pg_catalog.set_config('lock_timeout', $3, true), ` +
@@ -116,7 +116,7 @@ export const COMMAND_CLAIMS_TEXT =
 // Роль — останньою: решту виразів обчислює ще роль входу, як і claims команди
 // до `SET LOCAL ROLE`. Епоху цей оператор не читає: `EXECUTE` перевіряється на
 // старті виконавця, ще під роллю входу.
-export const READ_SETUP_TEXT =
+const READ_SETUP_TEXT =
   `${CLAIMS_TEXT}, pg_catalog.set_config('statement_timeout', $2, true), ` +
   `${transactionTimeout("$3")}, pg_catalog.set_config('role', $4, true)`
 /**
@@ -138,7 +138,7 @@ export const readSetupStatement = (
  * прийшла на `COMMIT`, уже надісланий базі; `deletes` — об'єкти фаз
  * `delete` спроби, для відкладеного `23503` на `COMMIT` (спека П4 §6.10).
  */
-export function terminalOf(
+function terminalOf(
   raw: unknown,
   state: RuntimeState,
   phase: ErrorPhase | undefined,
@@ -202,7 +202,7 @@ export function terminalOf(
  * П4), тож `40001` — за мапінгом, `command.internal`. `lost` — обірване
  * з'єднання: решта частин отримує `command.unavailable`, а не `batch-aborted`.
  */
-export function readRefusal(
+function readRefusal(
   raw: unknown,
   state: RuntimeState,
   phase: ErrorPhase | undefined,
@@ -223,14 +223,14 @@ export function readRefusal(
 }
 
 /** `SET LOCAL ROLE` на роль команд — і в транзакції створення рантайму. */
-export const COMMAND_ROLE = statement(
+const COMMAND_ROLE = statement(
   `SET LOCAL ROLE ${ident(PLATFORM_ROLES.command)}`
 )
 /**
  * `SET LOCAL ROLE` на роль сховища файлів: рантайм доводить членство на
  * старті (`inspect`), а не на першому завантаженні (спека профілю postgres §8.2).
  */
-export const FILES_ROLE = statement(
+const FILES_ROLE = statement(
   `SET LOCAL ROLE ${ident(PLATFORM_ROLES.files)}`
 )
 
@@ -250,7 +250,7 @@ const READ_TIMEOUT_SLACK_MS = 250
  * а залишок, менший за чинну межу більш ніж на `READ_TIMEOUT_SLACK_MS`, —
  * окремий оператор перед наступним.
  */
-export class ReadBudget {
+class ReadBudget {
   /** `statement_timeout` оператора налаштування, мс. */
   readonly setup: number
   private statementTimeout: number
@@ -313,7 +313,7 @@ export async function endFailed(
  * клієнт повторив би. `destroy` — тег відповіді не `COMMIT`: з'єднання не
  * повертається в пул.
  */
-export function releaseCommitted(
+function releaseCommitted(
   client: DatabaseClient,
   log: (entry: LogEntry) => void,
   destroy = false
@@ -411,7 +411,7 @@ const MODES = {
   },
 } satisfies Record<TransactionMode, ModeRow>
 
-export type QueryResult = Awaited<ReturnType<DatabaseClient["query"]>>
+type QueryResult = Awaited<ReturnType<DatabaseClient["query"]>>
 
 /** Оператор тіла: фаза (якщо є) іде в мапер режиму. */
 export type Send = (
@@ -844,7 +844,7 @@ class Transaction {
 export type { Transaction }
 
 /** Конфігурація режиму `write`: claims, роль, дедлайн спроб і ознака команди. */
-export interface WriteConfig {
+interface WriteConfig {
   claims: ClaimsText
   role: ShellRole
   /** Один абсолютний дедлайн `runAttempts` на всі спроби. */
@@ -854,7 +854,7 @@ export interface WriteConfig {
 }
 
 /** Конфігурація режимів читання: claims і роль запиту (чи сховища). */
-export interface ReadConfig {
+interface ReadConfig {
   claims: ClaimsText
   role: string
 }
@@ -944,7 +944,7 @@ async function inReadTransaction<T>(
 }
 
 /** Звідки оболонка бере порт і журнал: стан рантайму чи, для `start`, опції. */
-export interface ShellSource {
+interface ShellSource {
   database: CommandDatabase
   log: (entry: LogEntry) => void
 }
