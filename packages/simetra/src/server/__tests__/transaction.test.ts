@@ -6,8 +6,8 @@ import {
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createCommandRuntime } from "../runtime"
+import { readSetupStatement } from "../db-transaction"
 import {
-  readSetupStatement,
   runAfterCommit,
   Transaction,
   type ClaimsText,
