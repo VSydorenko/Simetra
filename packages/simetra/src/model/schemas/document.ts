@@ -8,6 +8,7 @@ import {
 } from "./rights"
 import { attributeSchema } from "./attribute"
 import { compositeIndexesSchema } from "./composite-index"
+import { saveModeSchema } from "./save-mode"
 import { searchSchema } from "./search"
 import { tabularSectionSchema } from "./tabular-section"
 import { physicalNameSchema } from "./identity"
@@ -153,6 +154,7 @@ export const documentSchema = z
       description: "Composite indexes over the document attributes.",
     }),
     search: searchSchema.optional(),
+    saveMode: saveModeSchema.optional(),
   })
   .superRefine((document, ctx) => {
     if (document.numerator === undefined || document.numbering === undefined)

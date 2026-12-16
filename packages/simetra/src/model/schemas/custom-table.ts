@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { saveModeSchema } from "./save-mode"
 import { searchSchema } from "./search"
 import { appSchemaNameSchema } from "./pg-schema"
 import {
@@ -438,6 +439,7 @@ export const customTableSchema = z.strictObject({
       "Row-level security of the table: off, enabled, or forced (applies to the table owner too).",
   }),
   search: searchSchema.optional(),
+  saveMode: saveModeSchema.optional(),
 })
 
 export type CustomTable = z.infer<typeof customTableSchema>
