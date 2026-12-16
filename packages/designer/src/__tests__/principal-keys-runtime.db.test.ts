@@ -125,6 +125,27 @@ function remember(key: string): string {
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 
+// І-ПМ2-9: ключ і його `sha256` не друкує й червоний прогін. Матчери
+// бачать мітку замість кожного ключа й хешу — однакову для одного секрету;
+// форму ключа судить окремий булевий вираз.
+const KEY_FORM = /^smk_[A-Za-z0-9_-]{43}$/
+const HASH_FORM = /^[0-9a-f]{64}$/
+const labels = new Map<string, string>()
+const label = (secret: string): string => {
+  if (!labels.has(secret))
+    labels.set(
+      secret,
+      `<${KEY_FORM.test(secret) ? "key" : "secret"}#${labels.size}>`
+    )
+  return labels.get(secret)!
+}
+const hidden = (value: unknown): unknown =>
+  JSON.parse(JSON.stringify(value) ?? "null", (_, v: unknown) =>
+    typeof v === "string" && (KEY_FORM.test(v) || HASH_FORM.test(v))
+      ? label(v)
+      : v
+  )
+
 /** Claims сесії принципала за хешем ключа — так їх збирає `principalSession`. */
 const machineClaims = (user: string, hash: string): SessionClaims => ({
   sub: user,
@@ -310,7 +331,8 @@ describe("principal keys through the runtime", () => {
       .slice(before)
       .filter((s) => s.text.startsWith("BEGIN"))
     expect(begins).toHaveLength(2)
-    expect(reg.response).toEqual({
+    expect(KEY_FORM.test(reg.entry.key)).toBe(true)
+    expect(hidden(reg.response)).toEqual({
       ok: true,
       value: {
         rows: [
@@ -319,7 +341,7 @@ describe("principal keys through the runtime", () => {
           expect.any(Object),
           {
             keyId: expect.any(String),
-            key: expect.stringMatching(/^smk_[A-Za-z0-9_-]{43}$/),
+            key: label(reg.entry.key),
             kind: "entry",
             expiresAt: expect.any(String),
           },
@@ -328,18 +350,21 @@ describe("principal keys through the runtime", () => {
         epoch: expect.any(String),
         reconciliation: [null, null, null, null],
       },
-      serverHash: env.catalog.snapshotHash,
+      serverHash: hidden(env.catalog.snapshotHash),
     })
 
     const enrolled = await enroll(commands, reg.entry.key)
     const claims = machineClaims(reg.principal, sha256(enrolled.key))
-    expect(enrolled).toEqual({
+    expect(KEY_FORM.test(enrolled.key)).toBe(true)
+    expect(hidden(enrolled)).toEqual({
       keyId: expect.any(String),
-      key: expect.stringMatching(/^smk_[A-Za-z0-9_-]{43}$/),
+      key: label(enrolled.key),
       expiresAt: expect.any(String),
-      claims,
+      claims: hidden(claims),
     })
-    expect(await commands.principalSession(enrolled.key)).toEqual(claims)
+    expect(hidden(await commands.principalSession(enrolled.key))).toEqual(
+      hidden(claims)
+    )
 
     // `run` у скоупі принципала: автор — принципал; задачу чужої
     // організації він не бачить.
@@ -400,7 +425,7 @@ describe("principal keys through the runtime", () => {
     const first = await enroll(commands, reg.entry.key)
     const claims = first.claims
     const second = await issued(commands, claims, reg.principal)
-    expect(second).toMatchObject({ kind: "permanent" })
+    expect(second.kind).toBe("permanent")
     const secondClaims = await commands.principalSession(second.key)
     expect(
       await refusal(commands.run(claims, issue(reg.principal)))
@@ -415,10 +440,14 @@ describe("principal keys through the runtime", () => {
         object: USERS,
         operation: "revokePrincipalKey",
       })
-    // Чужий `keyId` — той самий `no-right`, що й будь-який невідомий.
+    // Чужий `keyId` — живий ключ іншого принципала: `no-right`, і той ключ
+    // лишається живим.
+    const other = await register(commands)
+    const otherKey = await enroll(commands, other.entry.key)
     expect(
-      await refusal(commands.run(claims, revoke(reg.principal, randomUUID())))
-    ).toMatchObject(NO_RIGHT)
+      await refusal(commands.run(claims, revoke(reg.principal, otherKey.keyId)))
+    ).toEqual(NO_RIGHT)
+    await commands.run(otherKey.claims, createTask(other.org))
 
     const done = await commands.run(claims, revoke(reg.principal, second.keyId))
     expect(done.rows).toEqual([null])
@@ -443,7 +472,7 @@ describe("principal keys through the runtime", () => {
     const reg = await register(commands)
     // Видача носієм `fullAccess` окремою транзакцією без інших записів.
     const next = await issued(commands, sessionOf(reg.founder), reg.principal)
-    expect(next).toMatchObject({ kind: "entry" })
+    expect(next.kind).toBe("entry")
     expect(await refusal(commands.principalEnroll(reg.entry.key))).toEqual(
       INVALID_KEY
     )
@@ -455,6 +484,16 @@ describe("principal keys through the runtime", () => {
       await refusal(
         commands.run(
           machineClaims(reg.principal, sha256(next.key)),
+          createTask(reg.org)
+        )
+      )
+    ).toEqual(UNAUTHENTICATED)
+
+    // І-ПМ2-1: хеш, якого немає в жодному рядку ключів.
+    expect(
+      await refusal(
+        commands.run(
+          machineClaims(reg.principal, sha256(randomUUID())),
           createTask(reg.org)
         )
       )
@@ -477,6 +516,35 @@ describe("principal keys through the runtime", () => {
     expect(
       await refusal(commands.run(enrolled.claims, createTask(reg.org)))
     ).toEqual(UNAUTHENTICATED)
+  }, 120_000)
+
+  // Перев'язка (спека ключів §5.3, крок 4): вхід принципала, що вже має
+  // живі постійні ключі, відкликає їх усі — живий лише новий ключ, тож
+  // підміна видна: законна система втрачає сесію.
+  it("rebinds on enrollment: every live permanent key is revoked, only the new one lives", async () => {
+    const commands = await rt()
+    const reg = await register(commands)
+    const first = await enroll(commands, reg.entry.key)
+    const second = await issued(commands, first.claims, reg.principal)
+    const entry = await issued(commands, sessionOf(reg.founder), reg.principal)
+    const rebound = await enroll(commands, entry.key)
+
+    for (const key of [first.key, second.key])
+      expect(await refusal(commands.principalSession(key))).toEqual(INVALID_KEY)
+    expect(
+      await refusal(commands.run(first.claims, createTask(reg.org)))
+    ).toEqual(UNAUTHENTICATED)
+    await commands.run(rebound.claims, createTask(reg.org))
+    const live = (
+      await commands.principalKeys(sessionOf(reg.founder), reg.principal)
+    ).filter((k) => k.kind === "permanent" && k.revokedAt === null)
+    expect(live).toEqual([
+      expect.objectContaining({
+        id: rebound.keyId,
+        entryKeyId: entry.keyId,
+        issuedBy: reg.founder,
+      }),
+    ])
   }, 120_000)
 
   // Видавця понижено між видачею й входом: вхід — `principal.invalid-key`,
@@ -608,7 +676,7 @@ describe("principal keys through the runtime", () => {
     expect(
       await refusal(watched.principalKeys(service, reg.principal))
     ).toEqual(UNAUTHENTICATED)
-    expect(recorded.statements.slice(before)).toEqual([])
+    expect(hidden(recorded.statements.slice(before))).toEqual([])
   }, 120_000)
 
   // Р-ПМ2-8: ключ не йде в код хука — операція ключа в `ctx.run` відмовлена,
