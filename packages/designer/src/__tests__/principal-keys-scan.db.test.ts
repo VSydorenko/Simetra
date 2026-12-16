@@ -34,11 +34,12 @@ import {
  * Після кожного кроку життя ключа — видача, вхід, сесія, самовидача,
  * відмови й відкликання — текст кожного рядка кожної таблиці бази (outbox
  * сигналів теж) не несе ні ключа входу, ні постійного ключа в жодному
- * кодуванні; журнал рантайму й відмови — теж. DB, бо ключ генерує T3, а
- * лягти він міг би в будь-яку таблицю, яку пишуть Postgres-функції й
- * тригери; порт-фейк цього не доводить. Хеш ключа в `simetra.principal_keys`
- * лежить законно: сканер його не шукає, але бачить — контроль, що скан
- * читає й колонки `bytea`.
+ * кодуванні; журнал рантайму й відмови — теж. Хеш ключа лежить законно лише
+ * в `simetra.principal_keys`: у кожній іншій таблиці скан шукає і його
+ * (хеш не потрапляє ні в сигнал, ні в журнал прав), а в `principal_keys`
+ * бачить — контроль, що скан читає й колонки `bytea`. DB, бо ключ генерує
+ * T3, а лягти він чи його хеш могли б у будь-яку таблицю, яку пишуть
+ * Postgres-функції й тригери; порт-фейк цього не доводить.
  */
 
 const MEMBER: MetadataRef = { kind: "Catalog", name: "OrgMember" }
@@ -86,7 +87,7 @@ const secretOf = (key: string): InvitationSecret => ({
 /**
  * Кодування ключа, у яких його шукає скан бази: текст, текст як `bytea`
  * (hex UTF-8) і 32 байти після префікса в hex, base64 і base64url. Хешу
- * тут немає — він лежить у `simetra.principal_keys` законно.
+ * тут немає: його скан шукає окремо, поза `simetra.principal_keys`.
  */
 const keyForms = (key: string): string[] => {
   const bytes = Buffer.from(key.slice("smk_".length), "base64url")
@@ -109,7 +110,7 @@ async function databaseText(): Promise<Map<string, string>> {
       ORDER BY 1`
   )
   expect(tables.map((t) => t.name)).toEqual(
-    expect.arrayContaining(["simetra.principal_keys", OUTBOX])
+    expect.arrayContaining([PRINCIPAL_KEYS, OUTBOX])
   )
   const parts = new Map<string, string>()
   for (const { name } of tables) {
@@ -122,28 +123,42 @@ async function databaseText(): Promise<Map<string, string>> {
 }
 
 const OUTBOX = `${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`
+const PRINCIPAL_KEYS = "simetra.principal_keys"
+
+/** Hex `sha256` ключа — форма, у якій `bytea` хешу дає текст рядка. */
+const hashHex = (key: string) => createHash("sha256").update(key).digest("hex")
 
 const keys: string[] = []
 const exposed: unknown[] = []
 
-/** Скан після кроку: жодного ключа в базі; хеш останнього ключа — є. */
+/**
+ * Скан після кроку: жодного ключа в базі й жодного хешу ключа поза
+ * `simetra.principal_keys`; хеш останнього ключа в ній — є.
+ */
 async function expectNoKeyInDatabase(step: string): Promise<void> {
   const tables = await databaseText()
-  const text = [...tables].map(([name, rows]) => `${name}: ${rows}`).join("\n")
+  const outside = [...tables]
+    .filter(([name]) => name !== PRINCIPAL_KEYS)
+    .map(([name, rows]) => `${name}: ${rows}`)
+    .join("\n")
   // Outbox сигналів скан читає з даними: пакет реєстрації пише сигнали
   // учасника, тож порожня таблиця означала б, що скан її не бачить.
   expect(tables.get(OUTBOX), `${step}: the signal outbox holds rows`).not.toBe(
     ""
   )
   // Мітка кроку — у тексті очікування: червоний прогін не друкує ключа.
-  const found = keys.flatMap((key, i) =>
-    keyForms(key).some((form) => text.includes(form)) ? [`key#${i}`] : []
-  )
+  const found = keys.flatMap((key, i) => [
+    ...(keyForms(key).some((form) =>
+      [...tables.values()].some((rows) => rows.includes(form))
+    )
+      ? [`key#${i}`]
+      : []),
+    ...(outside.includes(hashHex(key)) ? [`hash#${i}`] : []),
+  ])
   expect({ step, found }).toEqual({ step, found: [] })
-  const last = keys.at(-1)!
   expect(
-    text.includes(createHash("sha256").update(last).digest("hex")),
-    `${step}: the scan reads the hash column of simetra.principal_keys`
+    tables.get(PRINCIPAL_KEYS)!.includes(hashHex(keys.at(-1)!)),
+    `${step}: the scan reads the hash column of ${PRINCIPAL_KEYS}`
   ).toBe(true)
 }
 
