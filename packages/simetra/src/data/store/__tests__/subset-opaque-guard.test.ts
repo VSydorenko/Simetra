@@ -645,7 +645,12 @@ describe("model tests treat Subset and ReaderTarget as opaque", () => {
   it("the entries and their helpers are found", () => {
     for (const e of ENTRY) expect(existsSync(e)).toBe(true)
     expect(ENTRY.map((f) => relative(import.meta.dirname, f))).toEqual(
-      expect.arrayContaining(["model.test.ts", "receiver-model.test.ts"])
+      expect.arrayContaining([
+        "model.test.ts",
+        "model-regressions.test.ts",
+        "model-self-check.test.ts",
+        "receiver-model.test.ts",
+      ])
     )
     expect(helpers).toEqual(expect.arrayContaining(ENTRY))
     for (const h of ["core-model.ts", "core-support.ts"])
