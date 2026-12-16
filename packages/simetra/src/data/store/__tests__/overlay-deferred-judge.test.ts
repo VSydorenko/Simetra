@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { coreInternals } from "../core"
 import type { RowViews } from "../snapshot"
 import type { RowMutation, ViewHandle, ViewSpec } from "../types"
-import { S, TASK, isKeys, settle, watch } from "./core-support"
+import { S, TASK, settle, watch } from "./core-support"
 import {
   K,
   harness,
@@ -10,7 +10,6 @@ import {
   mounted,
   rowOf,
   shown,
-  withoutRows,
   type Harness,
 } from "./overlay-harness"
 
@@ -264,31 +263,50 @@ describe("a new mutation on a queue that holds only a judge", () => {
 })
 
 describe("an erased write that settles later sets no judge (Р-797-5)", () => {
-  it("the run answer of an update erased by `removed` judges nothing", async () => {
+  it("the run answer of an update erased by `removed` leaves no judge: a refusal of the successor, cancelled, leaves the predicate false", async () => {
     const h = harness()
     const { card, version } = await mounted(h)
-    const sorted = await sortedView(h)
     h.port.hold = true
-    const m = h.core.update(
+    const a = h.core.update(
       TASK,
       K,
       { title: "new" },
       { expectedVersion: version, baseValues: { title: "t1" } }
     )
     await settle()
-    // Ключ пішов у `removed` (права), поки `run` у польоті: A стерто.
+    // Ключ пішов у `removed` (права), поки `run` A у польоті: A стерто.
     h.fake.setVisibleScopes([])
     card.refresh()
     await settle()
     expect(rowOf(card).state).toBe("removed")
     h.fake.setVisibleScopes(undefined)
-    h.port.hold = false
+    // Наступник стоїть за A; після осідання A він стартує, а A суду не лишає.
+    const c = h.core.update(
+      TASK,
+      K,
+      { notes: "x" },
+      { expectedVersion: version, baseValues: { notes: "body 1" } }
+    )
+    await settle()
     h.port.release()
     await settle()
-    expect((await m.settled).ok).toBe(true)
+    expect((await a.settled).ok).toBe(true)
+    h.port.hold = false
+    h.port.refuse = forbidden
+    holdReads(h.fake)
+    h.port.release()
+    expect((await c.settled).ok).toBe(false)
+    h.port.refuse = undefined
     await settle()
+    // Передумова: відмова C ще чекає користувача, перечитування утримане.
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
+    expect(h.inspect.ownPending(TASK, K)).toBe(true)
+    mutationOf(card).cancel!()
+    await settle()
+    expect(h.inspect.mutations()).toEqual([])
+    expect(h.inspect.keyBusy(TASK, K)).toBe(true)
     expect(h.inspect.ownPending(TASK, K)).toBe(false)
-    expect(needsRefresh(sorted)).toBe(false)
+    await release(h)
     expect(h.inspect.violations()).toEqual([])
   })
 })
