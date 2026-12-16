@@ -1261,7 +1261,7 @@ describe("pinned session settings", () => {
     for (const setting of pinned) expect(claims?.text).toContain(setting)
   })
 
-  // Р-ПМ2-13: приймач claims бере лише текст серіалізатора — сирий текст
+  // Приймач claims бере лише текст серіалізатора — сирий текст
   // чи обгортка повз `claimsText` не проходять typecheck.
   it("accepts claims only from the serializer", () => {
     const bypass = (session: unknown) => {

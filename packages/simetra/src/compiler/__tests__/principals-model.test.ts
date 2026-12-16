@@ -392,8 +392,8 @@ describe("runtime catalog operations.provisionPrincipal", () => {
   })
 })
 
-// Ключі принципала (спека ключів §5.3, Р-ПМ2-7): обидві операції — лише на
-// «Користувачах» і лише з `principals`, незалежно від рівнів призначень;
+// Ключі принципала (спека ключів §5.3, «Доступність»): обидві операції — лише
+// на «Користувачах» і лише з `principals`, незалежно від рівнів призначень;
 // функції проєкту, контекст — сама дія.
 describe("runtime catalog principal key operations", () => {
   const keyHolders = (catalog: RuntimeCatalog) =>

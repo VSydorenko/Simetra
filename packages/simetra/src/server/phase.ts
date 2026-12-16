@@ -770,8 +770,8 @@ async function runNested(
   } catch (error) {
     tx.abort(error instanceof CommandFailure ? error.error : invalid())
   }
-  // Ключі — лише верхній рівень `run` (Р-ПМ2-8): ключ не йде в код хука, а
-  // виняток хука платформа журналює.
+  // Ключі — лише верхній рівень `run` (спека ключів §5.3): ключ не йде в код
+  // хука, а виняток хука платформа журналює.
   if (op.action === "issuePrincipalKey" || op.action === "revokePrincipalKey") {
     tx.abort({
       ...invalid("action", "structural"),

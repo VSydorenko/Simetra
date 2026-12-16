@@ -12,7 +12,7 @@ import { expectClean } from "./helpers"
 // Політика видів носіїв (спека прав §7, таблиця політик; І7 ПМ1b): `all`
 // рахує носіїв усіх видів, `nonService` — без службових (`machine`,
 // `system`), `keyIssuer` — без `machine`, а `system` лишається (спека ключів
-// §5.3, Р-ПМ2-1); зріз `fullAccess` і `container` — над тими самими рядками.
+// §5.3); зріз `fullAccess` і `container` — над тими самими рядками.
 
 let domain: CompiledModel
 beforeAll(async () => {

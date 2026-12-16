@@ -569,7 +569,7 @@ describe("attachFile input", () => {
     expect(db.calls).toEqual([])
   })
 
-  // Р-ПМ2-13, І-ПМ2-4: `attachFile` схеми не судить, але claims іде в базу
+  // `attachFile` схеми не судить, але claims іде в базу
   // лише через серіалізатор — службова сесія з `act` відмовлена до бази.
   it.each([
     ["a machine session with act", { principal_key: "a".repeat(64) }],
