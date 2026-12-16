@@ -13,6 +13,7 @@ import { inCommand } from "./hook-context"
 import {
   destroysConnection,
   normalizeError,
+  type CommandDatabase,
   type DatabaseClient,
   type DatabaseError,
 } from "./port"
@@ -371,9 +372,9 @@ export async function runAttempts<R extends object>(
  * Режими оболонки (спека П4 §6.5): закрита таблиця, ключ — об'єднання
  * літералів. `write` — команда й короткі записи; `read` — читання поза
  * знімком; `snapshot` — де кілька операторів мусять бачити один знімок
- * (§6.11).
+ * (§6.11); `start` — створення рантайму, до якого стану рантайму ще немає.
  */
-export type TransactionMode = "write" | "read" | "snapshot"
+export type TransactionMode = "write" | "read" | "snapshot" | "start"
 
 /** Ролі, на які тіло перемикається через `asRole`: закритий перелік. */
 export type ShellRole = "command" | "files"
@@ -397,6 +398,10 @@ const MODES = {
   },
   snapshot: {
     begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+    writes: false,
+  },
+  start: {
+    begin: "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY",
     writes: false,
   },
 } satisfies Record<TransactionMode, ModeRow>
@@ -469,16 +474,53 @@ export function shellDefect(text: string): string | undefined {
     : `statement text starts with "${head.split(/\s+/).slice(0, 2).join(" ")}": transaction control and session state belong to the transaction shell (db-transaction.ts), the body sends none`
 }
 
+/** Мапер режиму: помилка порту → відмова спроби. */
+type Mapper = (
+  raw: unknown,
+  phase: ErrorPhase | undefined,
+  commitSent: boolean,
+  error?: DatabaseError
+) => Terminal
+
 const readTerminal = (
   raw: unknown,
   state: RuntimeState,
-  phase: ErrorPhase | undefined
+  phase: ErrorPhase | undefined,
+  error: DatabaseError = normalizeError(raw)
 ): Terminal => {
-  const refusal = readRefusal(raw, state, phase)
+  const refusal = readRefusal(raw, state, phase, error)
   return {
     failure: new CommandFailure(refusal.error),
     retry: false,
     destroy: refusal.destroy,
+  }
+}
+
+/**
+ * Мапер режиму `start`: каталогу ще немає, тож відмова — лише утрата
+ * (`command.unavailable`), запобіжник сесії (`command.timeout` зі знищенням,
+ * `ROLLBACK` слати нікуди) чи `command.internal`.
+ */
+const startTerminal = (
+  raw: unknown,
+  log: (entry: LogEntry) => void,
+  error: DatabaseError = normalizeError(raw)
+): Terminal => {
+  if (!error.connectionLost && SESSION_TIMEOUT_CODES.has(error.code ?? "")) {
+    return {
+      failure: new CommandFailure(TIMEOUT),
+      retry: false,
+      destroy: true,
+    }
+  }
+  const mapped: CommandError = {
+    code: error.connectionLost ? "command.unavailable" : "command.internal",
+  }
+  if (logsDatabaseError(error, mapped)) log({ kind: "database", error: raw })
+  return {
+    failure: new CommandFailure(mapped),
+    retry: false,
+    destroy: destroysConnection(error),
   }
 }
 
@@ -498,9 +540,10 @@ class ShellQueue {
 
   constructor(
     private readonly client: DatabaseClient,
-    private readonly state: RuntimeState,
+    private readonly log: (entry: LogEntry) => void,
     private readonly row: ModeRow,
-    private readonly deadline: number
+    private readonly deadline: number,
+    private readonly map: Mapper
   ) {}
 
   useReadBudget(budget: ReadBudget): void {
@@ -556,9 +599,7 @@ class ShellQueue {
       } catch (raw) {
         // Режими читання відповідь на `COMMIT` не судять: значення стоїть.
         if (!this.row.writes) throw raw
-        throw this.fail(
-          terminalOf(raw, this.state, undefined, true, normalizeError(raw))
-        )
+        throw this.fail(this.map(raw, undefined, true))
       }
     })
     this.tail = result.catch(() => undefined)
@@ -601,7 +642,7 @@ class ShellQueue {
   private vet(text: string): void {
     const defect = shellDefect(text)
     if (defect === undefined) return
-    this.state.log({ kind: "database", error: new Error(defect) })
+    this.log({ kind: "database", error: new Error(defect) })
     throw this.fail({
       failure: new CommandFailure(INTERNAL),
       retry: false,
@@ -648,17 +689,7 @@ class ShellQueue {
     try {
       return await this.client.query(text, params)
     } catch (raw) {
-      throw this.fail(
-        this.row.writes
-          ? terminalOf(
-              raw,
-              this.state,
-              phase,
-              this.commitSent,
-              normalizeError(raw)
-            )
-          : readTerminal(raw, this.state, phase)
-      )
+      throw this.fail(this.map(raw, phase, this.commitSent))
     }
   }
 }
@@ -711,17 +742,17 @@ export function inTransaction<T>(
 /** Звільнення після `COMMIT`; тег не `COMMIT` — відмова й знищення з'єднання. */
 function committedTag(
   client: DatabaseClient,
-  state: RuntimeState,
+  log: (entry: LogEntry) => void,
   tag: string
 ): boolean {
   if (tag === "COMMIT") {
-    releaseCommitted(client, state.log)
+    releaseCommitted(client, log)
     return true
   }
   // Перервана транзакція відповідає на `COMMIT` тегом `ROLLBACK`: це доводить,
   // що якийсь оператор упав, а стан з'єднання невідомий.
-  state.log({ kind: "database", error: new Error(`COMMIT answered ${tag}`) })
-  releaseCommitted(client, state.log, true)
+  log({ kind: "database", error: new Error(`COMMIT answered ${tag}`) })
+  releaseCommitted(client, log, true)
   return false
 }
 
@@ -733,26 +764,77 @@ async function inReadTransaction<T>(
 ): Promise<T> {
   // Бюджет — на всю транзакцію разом із чеканням з'єднання, як і в команди.
   const deadline = performance.now() + state.readBudgetMs
+  return inReadOnly(
+    state,
+    row,
+    deadline,
+    (raw, phase, _commitSent, error) => readTerminal(raw, state, phase, error),
+    async (queue) => {
+      const budget = new ReadBudget(deadline, state.readTimeout)
+      await queue.run(
+        readSetupStatement(
+          claims,
+          budget.setup,
+          state.readBudgetMs + 1000,
+          role
+        ),
+        undefined,
+        true
+      )
+      queue.useReadBudget(budget)
+    },
+    body
+  )
+}
+
+/** Звідки оболонка бере порт і журнал: стан рантайму чи, для `start`, опції. */
+export interface ShellSource {
+  database: CommandDatabase
+  log: (entry: LogEntry) => void
+}
+
+/**
+ * Створення рантайму (спека П4 §6.5): транзакція `READ ONLY` без
+ * налаштувань. Тіло першим оператором шле гейт фактів ролі входу, роль
+ * перемикає лише через `asRole` після нього. Значення — як у режимах читання
+ * (Р-368-6); відмова — `CommandFailure`.
+ */
+export function inStartTransaction<T>(
+  source: ShellSource,
+  body: (tx: ShellBody) => Promise<T>
+): Promise<T> {
+  return inReadOnly(
+    source,
+    MODES.start,
+    Infinity,
+    (raw, _phase, _commitSent, error) => startTerminal(raw, source.log, error),
+    async () => {},
+    body
+  )
+}
+
+/** Спільне тіло режимів без запису: `read`, `snapshot`, `start`. */
+async function inReadOnly<T>(
+  source: ShellSource,
+  row: ModeRow,
+  deadline: number,
+  map: Mapper,
+  prepare: (queue: ShellQueue) => Promise<void>,
+  body: (tx: ShellBody) => Promise<T>
+): Promise<T> {
   let client: DatabaseClient
   try {
-    client = await state.database.connect()
+    client = await source.database.connect()
   } catch (raw) {
-    throw new CommandFailure(
-      readRefusal(raw, state, undefined, normalizeError(raw, true)).error
-    )
+    throw map(raw, undefined, false, normalizeError(raw, true)).failure
   }
-  const queue = new ShellQueue(client, state, row, deadline)
+  const { log } = source
+  const queue = new ShellQueue(client, log, row, deadline, map)
   let value: T | undefined
   let thrown: { error: unknown } | undefined
   try {
     await queue.run(statement(row.begin), undefined, true)
-    const budget = new ReadBudget(deadline, state.readTimeout)
-    await queue.run(
-      readSetupStatement(claims, budget.setup, state.readBudgetMs + 1000, role),
-      undefined,
-      true
-    )
-    queue.useReadBudget(budget)
+    await prepare(queue)
     value = await body(queue.body())
   } catch (error) {
     thrown = { error }
@@ -761,14 +843,13 @@ async function inReadTransaction<T>(
   await queue.settled()
   if (queue.terminal !== undefined) {
     // Значення не стоїть і тоді, коли тіло перехопило відмову оператора.
-    await endFailed(client, queue.terminal.destroy, state.log)
+    await endFailed(client, queue.terminal.destroy, log)
     throw queue.terminal.failure
   }
   if (thrown !== undefined) {
     const { error } = thrown
-    if (!(error instanceof CommandFailure))
-      state.log({ kind: "database", error })
-    await endFailed(client, false, state.log)
+    if (!(error instanceof CommandFailure)) log({ kind: "database", error })
+    await endFailed(client, false, log)
     throw error instanceof CommandFailure ? error : new CommandFailure(INTERNAL)
   }
   let tag: string
@@ -777,14 +858,10 @@ async function inReadTransaction<T>(
   } catch (raw) {
     // Транзакція лише читала: збій `COMMIT` значення не скасовує, з'єднання
     // завершується за долею, яку назвав мапер.
-    await endFailed(
-      client,
-      readRefusal(raw, state, undefined).destroy,
-      state.log
-    )
+    await endFailed(client, map(raw, undefined, false).destroy, log)
     return value as T
   }
-  if (!committedTag(client, state, tag)) throw new CommandFailure(INTERNAL)
+  if (!committedTag(client, log, tag)) throw new CommandFailure(INTERNAL)
   return value as T
 }
 
@@ -808,7 +885,14 @@ async function inWriteTransaction<T>(
       ),
     }
   }
-  const queue = new ShellQueue(client, state, row, deadline)
+  const queue = new ShellQueue(
+    client,
+    state.log,
+    row,
+    deadline,
+    (raw, phase, commitSent, error = normalizeError(raw)) =>
+      terminalOf(raw, state, phase, commitSent, error)
+  )
   let value: { value: T } | undefined
   let tag = ""
   try {
@@ -859,7 +943,7 @@ async function inWriteTransaction<T>(
     await endFailed(client, terminal.destroy, state.log)
     return { terminal }
   }
-  if (!committedTag(client, state, tag)) {
+  if (!committedTag(client, state.log, tag)) {
     return {
       terminal: {
         failure: new CommandFailure(INTERNAL),

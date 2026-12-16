@@ -35,6 +35,7 @@ const NAMES: [string, string][] = [
   ["simetra.command'", "context"],
   ["AS provider_login", "login facts"],
   ["pg_has_role", "member"],
+  ["AS function_exists", "applied facts"],
   ["applied_runtime_catalog", "applied catalog"],
   ["current_user_id", "current user"],
   ["row_version_epoch", "epoch"],
@@ -196,11 +197,15 @@ const inspectPath: Path = {
     "login facts",
     "member",
     "member",
+    "member",
     "role:simetra_files",
     "role:simetra_command",
+    "applied facts",
     "applied catalog",
   ],
   failBody: "applied catalog",
+  onShell: true,
+  keepsValue: true,
   async observe(fault) {
     const db = fakeDatabase({
       query: (text, params) =>
@@ -615,19 +620,14 @@ describe.each(PATHS)("transaction path: $name", (path) => {
     expect(observed.log).toEqual([[{ kind: "database", error: lost }]])
   })
 
-  // `inspect` бере 25P03 за помилку без утрати (`command.internal` з
-  // `ROLLBACK`) — розвилка архітекторці, див. звіт; клітинка пропущена.
-  it.skipIf(path.name === "inspect")(
-    "25P03 in the body: command.timeout, destroy without ROLLBACK, not logged",
-    async () => {
-      const observed = await path.observe({
-        over: failing(path.failBody, idle),
-      })
-      expect(observed.verdict).toBe("command.timeout")
-      expect(observed.calls).toEqual([...bodyThroughFail(path), ...DESTROYED])
-      expect(observed.log).toEqual([])
-    }
-  )
+  it("25P03 in the body: command.timeout, destroy without ROLLBACK, not logged", async () => {
+    const observed = await path.observe({
+      over: failing(path.failBody, idle),
+    })
+    expect(observed.verdict).toBe("command.timeout")
+    expect(observed.calls).toEqual([...bodyThroughFail(path), ...DESTROYED])
+    expect(observed.log).toEqual([])
+  })
 
   it("COMMIT throws a lost connection: the commit outcome is unknown, destroy without ROLLBACK, logged", async () => {
     const observed = await path.observe({

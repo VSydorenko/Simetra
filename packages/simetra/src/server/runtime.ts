@@ -54,7 +54,7 @@ import {
   type ReconcileReport,
   type ReconcileSource,
 } from "./reconcile"
-import { logsDatabaseError, type ErrorPhase, type ReadTarget } from "./errors"
+import { type ErrorPhase, type ReadTarget } from "./errors"
 import { invitationSecretHash } from "./invitation-secret"
 import {
   isPrincipalKeyText,
@@ -64,7 +64,6 @@ import {
 import { originRefused, type RequestOrigin } from "./origin"
 import { rejectNested } from "./hook-context"
 import {
-  destroysConnection,
   normalizeError,
   type CommandDatabase,
   type DatabaseClient,
@@ -92,10 +91,9 @@ import {
   type UploadLimits,
 } from "./files"
 import {
-  COMMAND_ROLE,
   COMMIT,
-  FILES_ROLE,
   ReadBudget,
+  inStartTransaction,
   inTransaction,
   runAttempts,
   type Send,
@@ -104,6 +102,7 @@ import {
   readRefusal,
   readSetupStatement,
   releaseCommitted,
+  statement,
 } from "./db-transaction"
 import {
   CURRENT_USER,
@@ -595,7 +594,6 @@ function checkModules(
   }
 }
 
-const BEGIN_READ_ONLY = "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY"
 // Читання частин: один знімок на всі; транзакція лише для читання на цьому
 // рівні помилок серіалізації не дає (Рд41).
 const BEGIN_READ = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
@@ -671,17 +669,20 @@ function privilegedReason(
   return LOGIN_FACT_REASONS.find(([column]) => row[column] === "t")?.[1] ?? null
 }
 
-const MEMBER =
-  "SELECT pg_catalog.pg_has_role(session_user, $1, 'SET') AS member"
+// Членство в ролі — факт, а не відповідь на помилку: відсутня роль дає
+// `false` (`COALESCE` над порожнім підзапитом), а не `42704`, тож другої
+// транзакції немає. `SET` — вимога `SET LOCAL ROLE`, а не наслідування.
+const MEMBER = `SELECT COALESCE((SELECT pg_catalog.pg_has_role(session_user, r.oid, 'SET')
+            FROM pg_catalog.pg_roles r WHERE r.rolname = $1), false) AS member`
+// Застосований каталог — факти про схему й функцію, а не `3F000`/`42883`.
+// `to_regprocedure` без `USAGE` на схемі кидає `42501`, тож `pg_namespace` і
+// `pg_proc`; виклик функції — лише коли вона є.
+const APPLIED_FACTS = `SELECT
+  EXISTS (SELECT FROM pg_catalog.pg_namespace n WHERE n.nspname = $1) AS schema_exists,
+  EXISTS (SELECT FROM pg_catalog.pg_proc p
+          JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = $1 AND p.proname = $2 AND p.pronargs = 0) AS function_exists`
 const APPLIED_CATALOG = `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(APPLIED_RUNTIME_CATALOG_FUNCTION_NAME)}() AS applied`
-// Без схеми платформи (`3F000`) модель не застосована; база без функції
-// каталогу (`42883`) застосована до правила суду — обидва випадки відмова
-// старту з причиною, а не збій.
-const NO_PLATFORM_SCHEMA = "3F000"
-const UNDEFINED_FUNCTION = "42883"
-// `pg_has_role` на ролі, якої немає в базі.
-const UNDEFINED_OBJECT = "42704"
-const INSUFFICIENT_PRIVILEGE = "42501"
 // Межі повтору, глибини й часу читання — помилка конфігурації host-а, як і
 // каталог; 0 для часу вимкнув би межу, тож теж відмова.
 const limitSchema = z.int().min(1).optional()
@@ -693,10 +694,12 @@ const maxTabularLinesSchema = z.int().min(1).max(TABULAR_LINES_MAX).optional()
 const budgetSchema = z.int().min(1000).optional()
 
 /**
- * Створення рантайму — одна транзакція `READ ONLY`: факти ролі входу,
- * членство в кожній ролі запиту профілю, роль команд, застосований каталог
- * рантайму. `applied` — відповідь функції каталогу як є (`jsonb` текстом);
- * `null` — рядка marker немає, `undefined` — функції немає (`42883`).
+ * Створення рантайму — одна транзакція `READ ONLY` на оболонці (режим
+ * `start`): факти ролі входу, членство в кожній ролі запиту профілю й у ролі
+ * сховища, роль команд, застосований каталог рантайму. `applied` — відповідь
+ * функції каталогу як є (`jsonb` текстом); `null` — рядка marker немає чи
+ * схеми платформи немає, `undefined` — функції немає. Керування через
+ * помилки немає: кожна відповідь — факт запиту.
  */
 async function inspect(
   database: CommandDatabase,
@@ -707,111 +710,71 @@ async function inspect(
   members: Record<RequestRolePurpose, boolean>
   applied: string | null | undefined
 }> {
-  const fail = (raw: unknown, error = normalizeError(raw)): CommandFailure => {
-    const mapped: CommandError = {
-      code: error.connectionLost ? "command.unavailable" : "command.internal",
-    }
-    if (logsDatabaseError(error, mapped)) log({ kind: "database", error: raw })
-    return new CommandFailure(mapped)
+  const anomaly = (what: string): CommandFailure => {
+    log({
+      kind: "database",
+      error: new Error(`runtime check answered ${what}`),
+    })
+    return new CommandFailure({ code: "command.internal" })
   }
-  let client: DatabaseClient
-  try {
-    client = await database.connect()
-  } catch (raw) {
-    throw fail(raw, normalizeError(raw, true))
-  }
-  let step = BEGIN_READ_ONLY
-  // Роль, членство в якій перевіряє поточний крок.
-  let checking: RequestRolePurpose | undefined
-  // Ролі без членства за замовчуванням: його доводить лише відповідь бази.
-  const members: Record<RequestRolePurpose, boolean> = {
-    user: false,
-    anonymous: false,
-  }
-  try {
-    await client.query(BEGIN_READ_ONLY, [])
-    // Першим оператором кожної транзакції, і повтору теж: привілейована роль
-    // входу відмовляє раніше, ніж рантайм щось про базу вирішив.
-    step = LOGIN_FACTS
+  return inStartTransaction({ database, log }, async ({ send, asRole }) => {
+    // Першим оператором: привілейована роль входу відмовляє раніше, ніж
+    // рантайм щось про базу вирішив.
     const facts = (
-      await client.query(LOGIN_FACTS, loginFactsParams(catalog.provider))
+      await send(statement(LOGIN_FACTS, ...loginFactsParams(catalog.provider)))
     ).rows[0]
     const reason = privilegedReason(facts)
+    if (reason === undefined) throw anomaly("no login facts")
     if (reason !== null) {
-      await endFailed(client, false, log)
-      if (reason === undefined) {
-        log({
-          kind: "database",
-          error: new Error("runtime check answered no login facts"),
-        })
-        throw new CommandFailure({ code: "command.internal" })
-      }
       throw new CommandFailure({ code: "command.privileged-login", reason })
+    }
+    const isMember = async (role: string) =>
+      (await send(statement(MEMBER, role))).rows[0]?.member === "t"
+    // Ролі без членства за замовчуванням: його доводить лише відповідь бази.
+    const members: Record<RequestRolePurpose, boolean> = {
+      user: false,
+      anonymous: false,
     }
     for (const [purpose, role] of Object.entries(roles) as [
       RequestRolePurpose,
       string,
     ][]) {
-      step = MEMBER
-      checking = purpose
-      members[purpose] =
-        (await client.query(MEMBER, [role])).rows[0]?.member === "t"
+      members[purpose] = await isMember(role)
     }
     // Роль сховища: без членства рантайм не стартує, а не падає на першому
     // завантаженні (І20). Першою, бо `SET LOCAL ROLE` замінює поточну роль, а
     // каталог далі читає роль команд.
-    step = FILES_ROLE.text
-    await client.query(FILES_ROLE.text, FILES_ROLE.params)
-    step = COMMAND_ROLE.text
-    await client.query(COMMAND_ROLE.text, COMMAND_ROLE.params)
-    step = APPLIED_CATALOG
-    const applied = (await client.query(APPLIED_CATALOG, [])).rows[0]?.applied
-    step = COMMIT.text
-    const { command } = await client.query(COMMIT.text, COMMIT.params)
-    releaseCommitted(client, log)
-    // Функція повертає рядок завжди (`NULL` без marker): відповідь без рядка
-    // чи не текстом — аномалія, а не «не застосовано».
-    if (
-      command !== "COMMIT" ||
-      (typeof applied !== "string" && applied !== null)
-    ) {
-      log({
-        kind: "database",
-        error: new Error(`runtime check answered ${command}`),
-      })
-      throw new CommandFailure({ code: "command.internal" })
-    }
-    return { members, applied }
-  } catch (raw) {
-    if (raw instanceof CommandFailure) throw raw
-    const error = normalizeError(raw)
-    await endFailed(client, destroysConnection(error), log)
-    if (step === APPLIED_CATALOG && error.code === NO_PLATFORM_SCHEMA) {
-      return { members, applied: null }
-    }
-    if (step === APPLIED_CATALOG && error.code === UNDEFINED_FUNCTION) {
-      return { members, applied: undefined }
-    }
-    // Брак членства `simetra_files`: названа відмова з роллю, а не `internal`
-    if (step === FILES_ROLE.text && error.code === INSUFFICIENT_PRIVILEGE) {
+    if (!(await isMember(PLATFORM_ROLES.files))) {
       throw new CommandFailure({
         code: "command.read-role-missing",
         role: PLATFORM_ROLES.files,
       })
     }
-    if (step === MEMBER && error.code === UNDEFINED_OBJECT) {
-      // Ролі запиту в базі немає — членства в ній теж; транзакція перервана,
-      // тож решту ролей і каталог читає друга, уже без цієї ролі.
-      const rest = { ...roles }
-      delete rest[checking!]
-      const second = await inspect(database, catalog, rest, log)
-      return {
-        members: { ...second.members, [checking!]: false },
-        applied: second.applied,
-      }
+    await asRole("files")
+    await asRole("command")
+    const present = (
+      await send(
+        statement(
+          APPLIED_FACTS,
+          PLATFORM_SCHEMA,
+          APPLIED_RUNTIME_CATALOG_FUNCTION_NAME
+        )
+      )
+    ).rows[0]
+    const known = (v: unknown) => v === "t" || v === "f"
+    if (!known(present?.schema_exists) || !known(present?.function_exists)) {
+      throw anomaly("no catalog facts")
     }
-    throw fail(raw, error)
-  }
+    if (present!.schema_exists === "f") return { members, applied: null }
+    if (present!.function_exists === "f") return { members, applied: undefined }
+    const applied = (await send(statement(APPLIED_CATALOG))).rows[0]?.applied
+    // Функція повертає рядок завжди (`NULL` без marker): відповідь без рядка
+    // чи не текстом — аномалія, а не «не застосовано».
+    if (typeof applied !== "string" && applied !== null) {
+      throw anomaly("no catalog")
+    }
+    return { members, applied }
+  })
 }
 
 /**

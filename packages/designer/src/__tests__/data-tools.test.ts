@@ -97,6 +97,9 @@ function answer(
 ): Answer {
   if (text.includes("applied_runtime_catalog"))
     return { rows: [{ applied: JSON.stringify({ catalog: applied }) }] }
+  // Факти про схему й функцію каталогу: база застосована.
+  if (text.includes("AS function_exists"))
+    return { rows: [{ schema_exists: "t", function_exists: "t" }] }
   // Факти ролі входу рантайму — раніше за членство: той самий `pg_has_role`
   // у тексті; роль входу без жодного привілею.
   if (text.includes("AS provider_login"))
