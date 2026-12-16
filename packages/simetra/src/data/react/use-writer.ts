@@ -3,7 +3,17 @@ import type { DataWriter } from "../data-writer"
 import { runtimeHandleOf } from "../runtime/handle"
 import { closedMutation } from "../store/closed-mutation"
 import { useHolder } from "./provider"
-import type { CloseReason } from "../store/types"
+import type { CloseReason, PerformTarget } from "../store/types"
+
+function closedPerform(reason: CloseReason): DataWriter["perform"] {
+  const perform = (_object: string, _action: string, target: PerformTarget) =>
+    Array.isArray(target)
+      ? target.map(() => closedMutation(reason))
+      : closedMutation(reason)
+  // Перевантаження інтерфейсу пов'язують тип цілі з типом результату; одна
+  // реалізація їх не виражає.
+  return perform as DataWriter["perform"]
+}
 
 const closedWriters = new Map<CloseReason, DataWriter>()
 
@@ -20,6 +30,8 @@ function closedWriter(reason: CloseReason): DataWriter {
       update: () => closedMutation(reason),
       create: () => closedMutation(reason),
       markDeletion: () => closedMutation(reason),
+      // Без каталогу перевірок немає: одна закрита мутація на ціль.
+      perform: closedPerform(reason),
       addLine: () => closedMutation(reason),
       updateLine: () => closedMutation(reason),
       removeLine: () => closedMutation(reason),

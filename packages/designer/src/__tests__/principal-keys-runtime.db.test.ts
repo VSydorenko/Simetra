@@ -56,7 +56,7 @@ import {
  * DB, бо суд видавця, замок принципала, гілки `current_user_id()`, RLS і
  * фіксацію спожитого ключа вирішує Postgres — порт-фейк unit-тестів цього не
  * доводить. Ключі шукаються в журналі рантайму, журналі обробника й кожній
- * відмові (І-ПМ2-9).
+ * відмові (спека ключів §5.3: ключ лежить лише в результаті).
  */
 
 const MEMBER: MetadataRef = { kind: "Catalog", name: "OrgMember" }
@@ -125,7 +125,7 @@ function remember(key: string): string {
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 
-// І-ПМ2-9: ключ і його `sha256` не друкує й червоний прогін. Матчери
+// Ключ і його `sha256` не друкує й червоний прогін. Матчери
 // бачать мітку замість кожного ключа й хешу — однакову для одного секрету;
 // форму ключа судить окремий булевий вираз.
 const KEY_FORM = /^smk_[A-Za-z0-9_-]{43}$/
@@ -452,7 +452,7 @@ describe("principal keys through the runtime", () => {
     const done = await commands.run(claims, revoke(reg.principal, second.keyId))
     expect(done.rows).toEqual([null])
     expect(done.changes).toEqual([])
-    // І-ПМ2-1: відкликаний ключ сесії не дає — наступний `run` відмовлено.
+    // Відкликаний ключ сесії не дає — наступний `run` відмовлено.
     expect(await refusal(commands.principalSession(second.key))).toEqual(
       INVALID_KEY
     )
@@ -479,7 +479,7 @@ describe("principal keys through the runtime", () => {
     expect(await refusal(commands.principalSession(next.key))).toEqual(
       INVALID_KEY
     )
-    // І-ПМ2-1: claims з хешем ключа входу сесії не дають.
+    // Claims з хешем ключа входу сесії не дають.
     expect(
       await refusal(
         commands.run(
@@ -489,7 +489,7 @@ describe("principal keys through the runtime", () => {
       )
     ).toEqual(UNAUTHENTICATED)
 
-    // І-ПМ2-1: хеш, якого немає в жодному рядку ключів.
+    // Хеш, якого немає в жодному рядку ключів.
     expect(
       await refusal(
         commands.run(
@@ -510,7 +510,7 @@ describe("principal keys through the runtime", () => {
       INVALID_KEY
     )
 
-    // І-ПМ2-1: сплилий постійний ключ — наступний `run` відмовлено.
+    // Сплилий постійний ключ — наступний `run` відмовлено.
     await commands.run(enrolled.claims, createTask(reg.org))
     await expire(enrolled.keyId)
     expect(
@@ -585,8 +585,8 @@ describe("principal keys through the runtime", () => {
     )
   }, 120_000)
 
-  // Р-ПМ2-1, раунд 1 задачі 3: вид принципала судиться лише після суду
-  // актора. І-ПМ2-5: недійсний користувач — `NULL` у кожній гілці.
+  // Вид принципала судиться лише після суду актора (спека ключів §5.3);
+  // недійсний користувач — `NULL` у кожній гілці (§5.4).
   it("kinds and validity: not-machine for a full-access holder, no-right for an actor without rights, unauthenticated for invalid users", async () => {
     const commands = await rt()
     const reg = await register(commands)
@@ -644,7 +644,7 @@ describe("principal keys through the runtime", () => {
       )
   }, 120_000)
 
-  // І-ПМ2-10, Р-ПМ2-13: сесія з `act` ключів не видає, не відкликає й не
+  // Сесія з `act` ключів не видає, не відкликає й не
   // читає, а службові claims з `act` не проходять жодного входу — усе до
   // бази.
   it("refuses act before the database on every key entry", async () => {
@@ -679,7 +679,7 @@ describe("principal keys through the runtime", () => {
     expect(hidden(recorded.statements.slice(before))).toEqual([])
   }, 120_000)
 
-  // Р-ПМ2-8: ключ не йде в код хука — операція ключа в `ctx.run` відмовлена,
+  // Ключ не йде в код хука — операція ключа в `ctx.run` відмовлена,
   // і команда відкочена разом із рядком хука.
   it("refuses a key operation in ctx.run with command.invalid", async () => {
     const reg = await register(await rt())
@@ -709,7 +709,7 @@ describe("principal keys through the runtime", () => {
     ).toHaveLength(1)
   }, 120_000)
 
-  // І-ПМ2-9: ключ, ключ входу й їхній `sha256` — ні в журналах, ні у
+  // Ключ, ключ входу й їхній `sha256` — ні в журналах, ні у
   // відмовах. Останнім: шукає в усьому, що зібрали кейси файлу.
   it("leaks no key into the logs or the refusals", () => {
     expect(keys.length).toBeGreaterThan(0)

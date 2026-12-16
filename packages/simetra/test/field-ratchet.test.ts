@@ -124,10 +124,11 @@ const EXCEPTIONS: Record<string, string> = Object.fromEntries([
   ].map(([kind, reason]) => [`${kind}.attributes.maxBytes`, reason]),
   // `principals` (спека М9 §5.2) — лише профіль `postgres`, а kitchen sink
   // працює на `supabase`, де ключ — помилка `principals.profile`; другої
-  // фікстури ратчет не має. Строки ключів ПМ1 лише валідує схемою.
+  // фікстури ратчет не має. Строки ключів читають функції ключів лише на
+  // `postgres`.
   ["project.principals", "principals.profile on the supabase kitchen sink"],
-  ["project.principals.keyExpiresInDays", "read by ПМ2 (keys)"],
-  ["project.principals.entryKeyExpiresInHours", "read by ПМ2 (keys)"],
+  ["project.principals.keyExpiresInDays", "read by principal keys"],
+  ["project.principals.entryKeyExpiresInHours", "read by principal keys"],
 ])
 
 /**
