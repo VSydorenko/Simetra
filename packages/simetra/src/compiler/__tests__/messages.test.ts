@@ -117,6 +117,19 @@ describe("messages catalog", () => {
     )
   })
 
+  it("saveMode.reopen-autosave states the rule and the fix in both locales", () => {
+    const entry = MESSAGES["saveMode.reopen-autosave"]
+    const params = { kind: "Document", object: "Invoice" }
+    expect(entry.en(params)).toBe(
+      'Document "Invoice" posts movements and has saveMode "autosave"'
+    )
+    for (const locale of ["en", "uk"] as const) {
+      const hint = entry.hint?.[locale]
+      expect(hint, locale).toContain("reopen-without-post")
+      expect(hint, locale).toContain('saveMode: "explicit"')
+    }
+  })
+
   it("localize returns uk text", () => {
     const d = diagnostic("identity.id-missing", "a.meta.json", "/id")
     expect(d.message).toBe("id is missing")

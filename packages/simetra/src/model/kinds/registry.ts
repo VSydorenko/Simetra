@@ -3,6 +3,7 @@ import {
   type Search,
   type SearchMode,
 } from "../schemas/search"
+import { DEFAULT_SAVE_MODE, type SaveMode } from "../schemas/save-mode"
 import type { CustomTable } from "../schemas/custom-table"
 import type { MetadataKind } from "../schemas/metadata-kind"
 import { accumulationRegisterKind } from "./accumulation-register"
@@ -167,4 +168,16 @@ export function effectiveSearch(
   const fields = obj.search?.fields ?? def.defaultFields(obj)
   if (fields.length === 0) return undefined
   return { fields, mode: obj.search?.mode ?? DEFAULT_SEARCH_MODE }
+}
+
+/**
+ * Effective save mode of an object, the single source for the compiler and the
+ * client catalog: the object's own `saveMode`, else the kind's default from the
+ * registry, else `explicit`.
+ */
+export function effectiveSaveMode(
+  kind: MetadataKind,
+  obj: { saveMode?: SaveMode | undefined }
+): SaveMode {
+  return obj.saveMode ?? KIND_REGISTRY[kind].saveMode ?? DEFAULT_SAVE_MODE
 }

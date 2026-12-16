@@ -1376,6 +1376,14 @@
       },
       "additionalProperties": false,
       "description": "Search fields and mode of the object."
+    },
+    "saveMode": {
+      "type": "string",
+      "enum": [
+        "autosave",
+        "explicit"
+      ],
+      "description": "Save mode of the object card: autosave (writes on change) or explicit (a Save action); the kind's default when omitted."
     }
   },
   "required": [

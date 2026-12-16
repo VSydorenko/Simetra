@@ -251,6 +251,7 @@ export const COMPILER_RULES = [
   "search.field-ref",
   "search.field-generated",
   "search.field-rich-text",
+  "saveMode.reopen-autosave",
   "catalog.owner-kind",
   "register.recorder-kind",
   "register.dimension-json",
