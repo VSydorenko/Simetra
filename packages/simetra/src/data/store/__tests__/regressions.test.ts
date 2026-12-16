@@ -266,6 +266,7 @@ describe("close clears the service maps", () => {
       scheduledObjects: 0,
       schedulerTimers: 0,
       journal: 0,
+      journalQueues: 0,
       sectionOwners: 0,
       sectionOwnerVersions: 0,
     })

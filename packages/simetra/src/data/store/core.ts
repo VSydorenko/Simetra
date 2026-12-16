@@ -579,6 +579,8 @@ export interface CoreInspection {
     schedulerTimers: number
     /** Mutations in the journal plus attempts not yet settled. */
     journal: number
+    /** Key queues of the journal index, with or without a mutation. */
+    journalQueues: number
     /** Section store maps, summed over objects. */
     sectionOwners: number
     sectionOwnerVersions: number
@@ -634,6 +636,8 @@ export interface CoreInspection {
   mutations(): JournalInspection[]
   /** Whether an attempt holds the key: a new mutation of it waits in its queue. */
   keyBusy(object: ObjectName, key: Key): boolean
+  /** Whether the key holds an own mutation or an own write awaiting its judge. */
+  ownPending(object: ObjectName, key: Key): boolean
   /** The plans the scheduler made (calls of one turn merge into one). */
   schedulerPlans(): number
   /** The earliest due time the scheduler would plan; `undefined` — no target. */
@@ -3772,6 +3776,7 @@ export function createCore(options: {
     sync: syncState,
     mutations: () => overlay.entries(),
     keyBusy: (object, key) => overlay.keyBusy(object, key),
+    ownPending: (object, key) => overlay.ownPending(object, key),
     schedulerPlans: () => scheduler.plans(),
     schedulerDueAt: schedulerDue,
     scheduledDue: () =>
@@ -3808,6 +3813,7 @@ export function createCore(options: {
         scheduledObjects: scheduled.size,
         schedulerTimers: scheduler.timers(),
         journal: overlay.size(),
+        journalQueues: overlay.queues(),
         sectionOwners: sections.reduce((n, x) => n + x.owners, 0),
         sectionOwnerVersions: sections.reduce((n, x) => n + x.ownerVersions, 0),
       }
