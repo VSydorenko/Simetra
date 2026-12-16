@@ -48,7 +48,7 @@ describe("saveMode.reopen-autosave", () => {
     ).toEqual([])
   })
 
-  it("повідомлення називає об'єкт, правило й виправлення", async () => {
+  it("параметри діагностики називають вид і об'єкт", async () => {
     const result = await compile(
       metaFiles({
         "project.meta.json": project(),
@@ -58,8 +58,7 @@ describe("saveMode.reopen-autosave", () => {
     const d = result.diagnostics.find(
       (x) => x.code === "saveMode.reopen-autosave"
     )!
-    expect(d.message).toContain('"Invoice"')
-    expect(d.hint).toContain('saveMode: "explicit"')
+    expect(d.params).toEqual({ kind: "Document", object: "Invoice" })
   })
 })
 
