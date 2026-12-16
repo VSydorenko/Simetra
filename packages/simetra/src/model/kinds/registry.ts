@@ -44,6 +44,7 @@ export {
   provisionPrincipalUsersAction,
   STANDARD_ACTIONS,
   actionRequires,
+  markDeletionAction,
   closeRequires,
   transitionWrittenColumns,
   type ActionEffects,
