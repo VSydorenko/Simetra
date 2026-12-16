@@ -1795,7 +1795,7 @@ export function createOverlay(deps: {
   }
 
   /**
-   * The chain base of an entry with `baseValues` (Р-645-5), computed when it
+   * The chain base of an entry with `baseValues`, computed when it
    * settles `ok` and was judged by version, never at its start: the start,
    * its re-read and `rebase` change `attempt.version`. The chain goes on only
    * when the version it finally sent is the one its nearest predecessor

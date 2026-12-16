@@ -290,7 +290,7 @@ describe("core model", () => {
         writeCounters.fieldsRefusals,
         "no conflict fields from the fake's CAS (pinned)"
       ).toBeGreaterThan(0)
-      // #645: доказ бази над попередником з `baseValues` (Р-645-4/5/6).
+      // Доказ бази над попередником з `baseValues` (client-data.md «Черга ключа запису й доказ бази», «Діагностика й оракули»).
       expect(
         writeCounters.proofAccepted,
         "no proof accepted over a based predecessor in a beforeWrite run (pinned)"
@@ -301,7 +301,7 @@ describe("core model", () => {
       ).toBeGreaterThan(0)
       expect(
         writeCounters.proofChained,
-        "no proof through the chain of Р-645-5 (pinned)"
+        "no proof through the chain of a proven predecessor (pinned)"
       ).toBeGreaterThan(0)
       expect(
         writeCounters.rebasedLinks,

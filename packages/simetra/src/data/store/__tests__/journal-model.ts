@@ -252,7 +252,7 @@ export const writeCounters = {
   proofAccepted: 0,
   /** (б) A proof refused over such a predecessor without `beforeWrite` (it settled `ok`, sent the successor's version). */
   proofRefused: 0,
-  /** (в) A proof accepted through the chain of Р-645-5. */
+  /** (в) A proof accepted through the chain of a proven predecessor. */
   proofChained: 0,
   /** (г) A rebased link of the chain: its successor sent the caller's version. */
   rebasedLinks: 0,
@@ -1059,7 +1059,7 @@ export function createWriteModel(deps: WriteModelDeps) {
    * takes it from the run history — `runs`, `runVersion`, the settle result —
    * and `deps.beforeWrite` of the fake, never from the core's journal.
    * `chained` — a write with `baseValues` that continued the chain of its
-   * own predecessor (Р-645-5). `undefined` — it proves nothing: not `ok`, or
+   * own predecessor. `undefined` — it proves nothing: not `ok`, or
    * a write with `baseValues` that the fake judged by fields.
    */
   const proofOf = (

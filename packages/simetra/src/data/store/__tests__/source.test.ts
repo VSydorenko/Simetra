@@ -1398,7 +1398,7 @@ describe("CoreSource: run and version", () => {
     })
   })
 
-  // #645: спосіб звірки приходить з відповіді сервера: `expectedValues` на
+  // Спосіб звірки приходить з відповіді сервера: `expectedValues` на
   // об'єкті без `beforeWrite` — поля, з `beforeWrite` — версія.
   it.each([
     ["without beforeWrite", [], "fields"],

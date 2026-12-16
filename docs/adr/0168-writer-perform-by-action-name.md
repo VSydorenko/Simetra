@@ -2,7 +2,7 @@
 
 Status: accepted 2026-12-14
 Decided by: architect
-Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §7.1 «Форма API», «Пакет команди»
+Spec: [П4-B](../superpowers/specs/2026-11-05-p4-b-client-data-design.md) §7.1 «Пакет команди»; [client-data.md](../architecture/client-data.md) «Запис»
 
 ## Context
 
