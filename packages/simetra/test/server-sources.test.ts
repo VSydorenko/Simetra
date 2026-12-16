@@ -134,6 +134,50 @@ describe("src/server sources", () => {
     ])
   })
 
+  // Р-ПМ2-13, друга половина: тип на приймачах обходить твердження, що
+  // гасить перевірку (`as never`, `as any`, тип із `Parameters<…>`
+  // приймача), тож у `src/server` таких тверджень немає зовсім, а сесію
+  // серіалізує лише `claimsText`.
+  it("has no type assertion that silences the claims type", () => {
+    const ESCAPE = /^(never|any)$|Parameters</
+    const hits: string[] = []
+    for (const f of files) {
+      walk(parse(f), (n) => {
+        if (
+          (ts.isAsExpression(n) || ts.isTypeAssertionExpression(n)) &&
+          ESCAPE.test(n.type.getText())
+        )
+          hits.push(`${f}: ${n.getText()}`)
+      })
+    }
+    expect(hits).toEqual([])
+  })
+
+  it("serializes session claims only in claimsText", () => {
+    const SESSION = /session|claims/i
+    const enclosing = (n: ts.Node): string | undefined => {
+      for (let p = n.parent; p !== undefined; p = p.parent)
+        if (ts.isFunctionDeclaration(p)) return p.name?.text
+      return undefined
+    }
+    const hits: string[] = []
+    for (const f of files) {
+      walk(parse(f), (n) => {
+        if (
+          ts.isCallExpression(n) &&
+          ts.isPropertyAccessExpression(n.expression) &&
+          ts.isIdentifier(n.expression.expression) &&
+          n.expression.expression.text === "JSON" &&
+          n.expression.name.text === "stringify" &&
+          n.arguments.some((a) => SESSION.test(a.getText())) &&
+          !(f === "transaction.ts" && enclosing(n) === "claimsText")
+        )
+          hits.push(`${f}: ${n.getText()}`)
+      })
+    }
+    expect(hits).toEqual([])
+  })
+
   // Функції сесії — лише `pg_catalog.<fn>`: з `search_path` пулера (його
   // міняє роль чи пулер) безкваліфіковане ім'я могло б розв'язатись у чужий
   // об'єкт. Перевірка — над текстом кожного літерала й шматка шаблону.
