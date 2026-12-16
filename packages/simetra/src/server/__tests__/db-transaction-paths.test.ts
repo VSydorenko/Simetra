@@ -43,6 +43,9 @@ const NAMES: [string, string][] = [
   ["storage_pending_left", "pending"],
   ['_save"(', "core"],
   ["signal_topic_allowed", "channels"],
+  ["principal_session", "principal session"],
+  ["storage_instance_ensure", "ensure"],
+  ["lock_timeout', $2", "limits"],
   ['FROM "public"."rights_role"', "read"],
 ]
 
@@ -437,12 +440,82 @@ const attachPath: Path = {
   ),
 }
 
+// Коротке читання: `principalSession` (режим `read`, без claims).
+const KEY = `smk_${"P".repeat(43)}`
+const shortReadPath: Path = {
+  name: "short read (principalSession)",
+  begin: BEGIN_READ_ONLY,
+  setup: ["claims"],
+  body: ["principal session"],
+  failBody: "principal session",
+  observe: onRuntime(
+    {
+      catalog: keysCatalog,
+      defaults: (text) =>
+        text.includes("principal_session")
+          ? { rows: [{ id: USER }] }
+          : undefined,
+    },
+    (runtime) => runtime.principalSession(KEY)
+  ),
+}
+
+// Короткий запис: `ensureInstanceRow` — друга транзакція створення рантайму
+// зі `storage` (першу, `inspect`, клітинка не ламає й з журналу не чекає).
+const ensurePath: Path = {
+  name: "short write (ensureInstanceRow)",
+  begin: BEGIN_WRITE,
+  setup: ["limits", "role:simetra_files"],
+  body: ["ensure"],
+  failBody: "ensure",
+  async observe(fault) {
+    let connects = 0
+    const db = fakeDatabase({
+      query: (text, params) =>
+        (connects >= 2 ? fault.over?.(text, params) : undefined) ??
+        answer(text, storageCatalog),
+      connect: (index) =>
+        index >= 1 && fault.connect !== undefined
+          ? { error: fault.connect }
+          : undefined,
+    })
+    const database = {
+      async connect() {
+        connects++
+        const client = await db.database.connect()
+        if (connects < 2 || fault.release === undefined) return client
+        return {
+          query: client.query.bind(client),
+          release(destroy?: boolean) {
+            client.release(destroy)
+            if (destroy !== true) throw fault.release
+          },
+        }
+      },
+    }
+    const log = vi.fn()
+    const verdict = await verdictOf(
+      createCommandRuntime({ database, catalog: storageCatalog, log })
+    )
+    // Виклики другого з'єднання: перше — `inspect`.
+    const connectAt = db.calls.flatMap((c, i) => ("connect" in c ? [i] : []))
+    const second = connectAt[1]!
+    return {
+      calls: labelsOf(db.calls.slice(second)),
+      log: log.mock.calls,
+      verdict,
+    }
+  },
+}
+
 // --- клітинки ----------------------------------------------------------------
 
 const PATHS = [
   inspectPath,
   readPartsPath,
   shortPath,
+  shortReadPath,
+  ensurePath,
   runPath,
   enrollPath,
   attachPath,
