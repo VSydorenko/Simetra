@@ -30,6 +30,7 @@ import {
 } from "./guard-units"
 import { holderPolicyAdmits } from "./holders"
 import { ACT_CLAIM_SQL, SESSION_KEY_HASH_SQL } from "./invitation-put-units"
+import { ifThen, readCommittedOnly } from "../plpgsql-text"
 import {
   PRINCIPAL_ENROLL_FUNCTION,
   PRINCIPAL_KEY_PUT_FUNCTION,
@@ -77,28 +78,18 @@ const noRight = refusal(E.forbidden.noRight)
 const unauthenticated = raise(E.unauthenticated)
 const keys = qualified(PRINCIPAL_KEYS_TABLE)
 
-const ifThen = (condition: string, then: string) => [
-  `IF ${condition} THEN`,
-  `  ${then}`,
-  "END IF;",
-]
-
 /**
  * Лише `READ COMMITTED` (І-ПМ2-14): у `REPEATABLE READ` знімок фіксований, і
  * актор чи ключ входу після замка не бачили б закоміченого відкликання чи
- * перев'язки, на яку замок чекав. Перевірка — до замка: відмова не чекає на
- * чужу транзакцію. Команди T3 завжди йдуть у `READ COMMITTED`; це захист від
- * сирого SQL під роллю команд.
+ * перев'язки, на яку замок чекав. Команди T3 завжди йдуть у
+ * `READ COMMITTED`; це захист від сирого SQL під роллю команд.
  */
-const READ_COMMITTED_ONLY = ifThen(
-  "current_setting('transaction_isolation') <> 'read committed'",
-  raise(PRINCIPAL_KEY_ISOLATION_ERROR)
-)
+const READ_COMMITTED_ONLY = readCommittedOnly(PRINCIPAL_KEY_ISOLATION_ERROR)
 
 /**
- * Замок принципала (спека ключів §5.3) — перший оператор кожної функції, що
- * пише його ключі: видачі, вхід і відкликання одного принципала йдуть одна
- * за одною. Рівень принципала — з того самого рядка, не з аргументу.
+ * Замок принципала (спека ключів §5.3) — перший оператор після стража
+ * ізоляції в кожній функції, що пише його ключі: видачі, вхід і відкликання
+ * одного принципала йдуть одна за одною. Рівень принципала — з того самого рядка, не з аргументу.
  */
 const LOCK = `SELECT f.scope_kind_id, f.scope INTO v_kind, v_scope FROM ${qualified(SERVICE_USERS_TABLE)} f WHERE f.user_id = p_user FOR NO KEY UPDATE;`
 
@@ -110,7 +101,7 @@ const LOCK = `SELECT f.scope_kind_id, f.scope INTO v_kind, v_scope FROM ${qualif
  */
 const ACTOR = [
   `v_actor := ${CURRENT_USER};`,
-  ...ifThen("v_actor IS NULL", unauthenticated),
+  ...ifThen("v_actor IS NULL", [unauthenticated]),
 ]
 
 /** Рядок ключа `k` — живий постійний принципала `user`. */
@@ -288,9 +279,9 @@ export function principalKeyPutFunction(input: PrincipalKeyInput): string {
     ...READ_COMMITTED_ONLY,
     LOCK,
     "v_fact := FOUND;",
-    ...ifThen(ACT_CLAIM_SQL, noRight),
+    ...ifThen(ACT_CLAIM_SQL, [noRight]),
     ...ACTOR,
-    ...ifThen("NOT v_fact", noRight),
+    ...ifThen("NOT v_fact", [noRight]),
     // Суд актора — до виду принципала (як `principal.not-pending` провізії):
     // інакше актор без права дізнавався б, чи uuid — дійсна машина.
     "IF v_actor IS DISTINCT FROM p_user THEN",
@@ -299,21 +290,20 @@ export function principalKeyPutFunction(input: PrincipalKeyInput): string {
       // знімка.
       ...ifThen(
         `EXISTS (SELECT 1 FROM ${qualified(SNAPSHOT_TABLES.header)} h WHERE h.xid = txid_current() AND h.actor IS DISTINCT FROM v_actor)`,
-        refusal(E.forbidden.rightsContext)
+        [refusal(E.forbidden.rightsContext)]
       ),
       ...rightsSnapshotLines(input.contracts, input.physical, input.style),
-      ...ifThen(`NOT (${snapshotIssuer(input)})`, noRight),
+      ...ifThen(`NOT (${snapshotIssuer(input)})`, [noRight]),
     ].map((line) => `  ${line}`),
     "END IF;",
-    ...ifThen(
-      `NOT ${isLiveMachineUserSql(input.users, "p_user")}`,
-      raise(E.principalNotMachine)
-    ),
+    ...ifThen(`NOT ${isLiveMachineUserSql(input.users, "p_user")}`, [
+      raise(E.principalNotMachine),
+    ]),
     "IF v_actor = p_user THEN",
     ...[
       ...ifThen(
         `(SELECT count(*) FROM ${keys} k WHERE ${livePermanent("p_user")}) >= 2`,
-        raise(E.principalKeyLimit)
+        [raise(E.principalKeyLimit)]
       ),
       ...insertKey({
         user: "p_user",
@@ -368,22 +358,22 @@ export function principalKeyRevokeFunction(input: PrincipalKeyInput): string {
     ...READ_COMMITTED_ONLY,
     LOCK,
     "v_fact := FOUND;",
-    ...ifThen(ACT_CLAIM_SQL, noRight),
+    ...ifThen(ACT_CLAIM_SQL, [noRight]),
     ...ACTOR,
-    ...ifThen("NOT v_fact", noRight),
+    ...ifThen("NOT v_fact", [noRight]),
     ...ifThen(
       `p_key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${keys} k WHERE ${key})`,
-      noRight
+      [noRight]
     ),
     "IF v_actor = p_user THEN",
     ...[
       ...ifThen(
         `p_key IS NULL OR EXISTS (SELECT 1 FROM ${keys} k WHERE ${key} AND encode(k.secret_hash, 'hex') = ${SESSION_KEY_HASH_SQL})`,
-        raise(E.principalOwnSessionKey)
+        [raise(E.principalOwnSessionKey)]
       ),
       ...ifThen(
         `NOT EXISTS (SELECT 1 FROM ${keys} k WHERE ${key} AND k.kind = ${sqlLiteral(PERMANENT)})`,
-        noRight
+        [noRight]
       ),
     ].map((line) => `  ${line}`),
     `ELSIF NOT ${administerAtLevel(input.levels)} THEN`,
@@ -408,13 +398,13 @@ export function principalKeyRevokeFunction(input: PrincipalKeyInput): string {
  */
 export function principalKeysOfFunction(input: PrincipalKeyInput): string {
   const lines = [
-    ...ifThen(ACT_CLAIM_SQL, noRight),
+    ...ifThen(ACT_CLAIM_SQL, [noRight]),
     ...ACTOR,
     `SELECT f.scope_kind_id, f.scope INTO v_kind, v_scope FROM ${qualified(SERVICE_USERS_TABLE)} f WHERE f.user_id = p_user;`,
-    ...ifThen("NOT FOUND", noRight),
+    ...ifThen("NOT FOUND", [noRight]),
     ...ifThen(
       `v_actor IS DISTINCT FROM p_user AND NOT ${administerAtLevel(input.levels)}`,
-      noRight
+      [noRight]
     ),
     "RETURN QUERY",
     `SELECT k.id, k.kind, k.issued_by, k.entry_key_id, k.issued_at, k.expires_at, k.revoked_by, k.revoked_at FROM ${keys} k WHERE k.user_id = p_user ORDER BY k.issued_at, k.id;`,
@@ -451,8 +441,8 @@ export function principalSessionFunction(
 
 /**
  * `simetra.principal_enroll(p_entry_hash, p_new_hash)` (спека ключів §5.3,
- * «Вхід»): кличе T3 без claims. Замок принципала ключа входу першим
- * оператором; ключ входу споживає атомарний `UPDATE` живого рядка, тож два
+ * «Вхід»): кличе T3 без claims. Замок принципала ключа входу — першим
+ * оператором після стража ізоляції; ключ входу споживає атомарний `UPDATE` живого рядка, тож два
  * паралельні входи дають один постійний ключ, а вхід після відкликання чи
  * нової видачі — `NULL`. Видавця судить знову живим станом (`keyIssuer`,
  * той самий суддя, що бере ПМ3), принципал — `machine` і дійсний. Вхід
@@ -464,13 +454,13 @@ export function principalEnrollFunction(input: PrincipalKeyInput): string {
   const lines = [
     ...READ_COMMITTED_ONLY,
     `SELECT f.user_id, f.scope_kind_id, f.scope INTO v_user, v_kind, v_scope FROM ${qualified(SERVICE_USERS_TABLE)} f JOIN ${keys} k ON k.user_id = f.user_id WHERE k.secret_hash = p_entry_hash FOR NO KEY UPDATE OF f;`,
-    ...ifThen("NOT FOUND", "RETURN NULL;"),
+    ...ifThen("NOT FOUND", ["RETURN NULL;"]),
     `UPDATE ${keys} k SET revoked_at = now(), revoked_by = v_user WHERE k.secret_hash = p_entry_hash AND k.kind = ${sqlLiteral(ENTRY)} AND ${liveKeyConditions("k").join(" AND ")}`,
     "RETURNING k.id, k.issued_by INTO v_entry, v_issuer;",
-    ...ifThen("NOT FOUND", "RETURN NULL;"),
+    ...ifThen("NOT FOUND", ["RETURN NULL;"]),
     ...ifThen(
       `NOT ${isLiveMachineUserSql(input.users, "v_user")} OR NOT ${entryKeyIssuerJudge(input, "v_issuer")}`,
-      "RETURN NULL;"
+      ["RETURN NULL;"]
     ),
     `UPDATE ${keys} k SET revoked_at = now(), revoked_by = v_user WHERE ${livePermanent("v_user")};`,
     ...insertKey({

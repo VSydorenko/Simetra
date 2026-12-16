@@ -28,6 +28,7 @@ import type {
 } from "../contracts"
 import { compareStrings } from "../diagnostics"
 import { hierarchyLockSql } from "../hierarchy-units"
+import { ifThen, indent } from "../plpgsql-text"
 import { CURRENT_USER } from "../membership-functions"
 import { CURRENT_PIN } from "../platform/names"
 import { isSignalObject, tenantBoundary } from "../access-units"
@@ -123,15 +124,6 @@ const conflict = (detail: string, hint?: string) =>
   `RAISE EXCEPTION USING ERRCODE = '${E.conflict.errcode}', MESSAGE = '${E.conflict.message}', DETAIL = '${detail}'` +
   (hint === undefined ? "" : `, HINT = ${hint}`) +
   ";"
-
-export const indent = (lines: readonly string[], depth = 1) =>
-  lines.map((line) => `${"  ".repeat(depth)}${line}`)
-
-export const ifThen = (condition: string, then: readonly string[]) => [
-  `IF ${condition} THEN`,
-  ...indent(then),
-  "END IF;",
-]
 
 const textArray = (values: readonly string[]) =>
   `ARRAY[${values.map(sqlLiteral).join(", ")}]::text[]`
