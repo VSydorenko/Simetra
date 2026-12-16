@@ -147,6 +147,23 @@ describe("principal keys: concurrency on the principal lock", () => {
     }
   }
 
+  /** Ще один живий постійний ключ принципала від власника; id рядка. */
+  async function committedKey(user: string): Promise<string> {
+    const client = await db.connect()
+    try {
+      await client.query("BEGIN")
+      const hex = await principalKey(client, user)
+      const { rows } = await client.query<{ id: string }>(
+        "SELECT id FROM simetra.principal_keys WHERE secret_hash = decode($1, 'hex')",
+        [hex]
+      )
+      await client.query("COMMIT")
+      return rows[0]!.id
+    } finally {
+      await client.end()
+    }
+  }
+
   /** Транзакція команди з claims `claims` під роллю команд. */
   const begin = async (
     client: pg.Client,
@@ -338,6 +355,27 @@ describe("principal keys: concurrency on the principal lock", () => {
       unauthenticated
     )
     expect(await live(p.id)).toEqual([{ kind: "permanent", hash: rebound }])
+  }, 30_000)
+
+  // І-ПМ2-14, відкликання: актор після замка. Сам принципал відкликає свій
+  // інший постійний ключ, поки відкликання всіх тримає замок: після замка
+  // його сесія мертва — `command.unauthenticated`, а не тиха відповідь.
+  it("a principal's own revoke waiting behind revoke-all is unauthenticated", async () => {
+    const p = await principal()
+    const other = await committedKey(p.id)
+    await begin(first, root())
+    expect(await answer(first, REVOKE_ALL, [p.id])).toEqual({ r: "" })
+    await begin(second, actorClaims(p.id))
+    expect(
+      await contend(() =>
+        answer(
+          second,
+          "SELECT simetra.principal_key_revoke($1, $2)::text AS r",
+          [p.id, other]
+        )
+      )
+    ).toEqual(unauthenticated)
+    expect(await live(p.id)).toEqual([])
   }, 30_000)
 
   // І-ПМ2-14, зворотний порядок: відкликання всіх, що чекало на видачу
