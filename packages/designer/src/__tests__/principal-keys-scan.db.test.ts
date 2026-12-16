@@ -1,0 +1,233 @@
+import { createHash, randomUUID } from "node:crypto"
+import { inspect } from "node:util"
+import pg from "pg"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import {
+  CommandFailure,
+  type MetadataRef,
+  type Operation,
+  type SessionClaims,
+} from "simetra/model"
+import { fromPgPool, type CommandRuntime } from "simetra/server"
+import {
+  PROJECT_FILE,
+  leaksSecret,
+  policyDomain,
+  profileLayer,
+  tenantSelfService,
+  type InvitationSecret,
+} from "../../../simetra/test/support"
+import { asSuperuser, sessionOf } from "./support/db"
+import {
+  createOrganization,
+  heldLogin,
+  heldTarget,
+  objectOf,
+  runtime,
+  user,
+  type Env,
+} from "./tenant-creation.support"
+
+/**
+ * І-ПМ2-9: ключ принципала лежить лише в результаті (спека ключів §5.3).
+ * Після кожного кроку життя ключа — видача, вхід, сесія, самовидача,
+ * відмови й відкликання — текст кожного рядка кожної таблиці бази (outbox
+ * сигналів теж) не несе ні ключа входу, ні постійного ключа в жодному
+ * кодуванні; журнал рантайму й відмови — теж. DB, бо ключ генерує T3, а
+ * лягти він міг би в будь-яку таблицю, яку пишуть Postgres-функції й
+ * тригери; порт-фейк цього не доводить. Хеш ключа в `simetra.principal_keys`
+ * лежить законно: сканер його не шукає, але бачить — контроль, що скан
+ * читає й колонки `bytea`.
+ */
+
+const MEMBER: MetadataRef = { kind: "Catalog", name: "OrgMember" }
+const USERS: MetadataRef = { kind: "Catalog", name: "Users" }
+const PRINCIPALS = { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 }
+
+const target = heldTarget(
+  () =>
+    policyDomain(tenantSelfService(), profileLayer(), {
+      [PROJECT_FILE]: { principals: PRINCIPALS },
+      "catalogs/Organization/Organization.meta.json": {
+        numbering: { autonumber: false },
+      },
+    }),
+  async () => ({})
+)
+let url = ""
+const login = heldLogin(() => url, "principal_keys_scan", false)
+let env: Env
+let scanner: pg.Client
+
+beforeAll(async () => {
+  const opened = await target.open()
+  url = opened.url
+  env = { ...opened, ...(await login.open()) }
+  scanner = new pg.Client({ connectionString: asSuperuser(url) })
+  await scanner.connect()
+}, 180_000)
+afterAll(async () => {
+  try {
+    await scanner?.end()
+    await login.close()
+  } finally {
+    await target.close()
+  }
+}, 60_000)
+
+/** Ключ у формі пошуку `leaksSecret`: байти після `smk_`, текст і хеш. */
+const secretOf = (key: string): InvitationSecret => ({
+  bytes: Buffer.from(key.slice("smk_".length), "base64url"),
+  text: key,
+  hash: createHash("sha256").update(key).digest(),
+})
+
+/**
+ * Кодування ключа, у яких його шукає скан бази: текст, текст як `bytea`
+ * (hex UTF-8) і 32 байти після префікса в hex, base64 і base64url. Хешу
+ * тут немає — він лежить у `simetra.principal_keys` законно.
+ */
+const keyForms = (key: string): string[] => {
+  const bytes = Buffer.from(key.slice("smk_".length), "base64url")
+  return [
+    key,
+    Buffer.from(key).toString("hex"),
+    ...(["hex", "base64", "base64url"] as const).map((e) => bytes.toString(e)),
+  ]
+}
+
+/** Текст усіх рядків усіх таблиць бази цілі (поза каталогами Postgres). */
+async function databaseText(): Promise<string> {
+  const { rows: tables } = await scanner.query<{ name: string }>(
+    `SELECT format('%I.%I', n.nspname, c.relname) AS name
+       FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('r', 'p')
+        AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+        AND n.nspname NOT LIKE 'pg\\_toast%'
+        AND n.nspname NOT LIKE 'pg\\_temp%'
+      ORDER BY 1`
+  )
+  expect(tables.map((t) => t.name)).toContain("simetra.principal_keys")
+  const parts: string[] = []
+  for (const { name } of tables) {
+    const { rows } = await scanner.query<{ t: string | null }>(
+      `SELECT string_agg(r::text, E'\\n') AS t FROM ${name} r`
+    )
+    parts.push(`${name}: ${rows[0]?.t ?? ""}`)
+  }
+  return parts.join("\n")
+}
+
+const keys: string[] = []
+const exposed: unknown[] = []
+
+/** Скан після кроку: жодного ключа в базі; хеш останнього ключа — є. */
+async function expectNoKeyInDatabase(step: string): Promise<void> {
+  const text = await databaseText()
+  // Мітка кроку — у тексті очікування: червоний прогін не друкує ключа.
+  const found = keys.flatMap((key, i) =>
+    keyForms(key).some((form) => text.includes(form)) ? [`key#${i}`] : []
+  )
+  expect({ step, found }).toEqual({ step, found: [] })
+  const last = keys.at(-1)!
+  expect(
+    text.includes(createHash("sha256").update(last).digest("hex")),
+    `${step}: the scan reads the hash column of simetra.principal_keys`
+  ).toBe(true)
+}
+
+async function refusal(work: Promise<unknown>): Promise<string> {
+  try {
+    await work
+  } catch (error) {
+    exposed.push(error)
+    if (error instanceof CommandFailure) return error.error.code
+    throw error
+  }
+  throw new Error("expected a CommandFailure")
+}
+
+const issue = (principal: string): Operation => ({
+  action: "issuePrincipalKey",
+  object: USERS,
+  id: principal,
+})
+
+describe("principal keys leave no trace outside the result", () => {
+  it("scans every table, the log and the refusals after every step of a key's life", async () => {
+    const commands: CommandRuntime = await runtime(
+      env,
+      fromPgPool(env.direct),
+      { log: (entry) => exposed.push(entry) }
+    )
+    const founder = await user(env)
+    const organization = objectOf(env, {
+      kind: "Catalog",
+      name: "Organization",
+    })
+    const created = await commands.run(sessionOf(founder), createOrganization())
+    const org = created.rows[0]![organization.keyName] as string
+    const member = randomUUID()
+    const principal = randomUUID()
+    const registered = await commands.run(sessionOf(founder), [
+      { action: "create", object: MEMBER, id: member, values: { org } },
+      {
+        action: "provisionPrincipal",
+        object: MEMBER,
+        id: member,
+        user: principal,
+        kind: "machine",
+        description: "Robot",
+      },
+      issue(principal),
+    ])
+    const entry = (registered.rows[2] as { key: string }).key
+    keys.push(entry)
+    exposed.push(registered.changes)
+    await expectNoKeyInDatabase("issue")
+
+    const enrolled = await commands.principalEnroll(entry)
+    keys.push(enrolled.key)
+    await expectNoKeyInDatabase("enroll")
+
+    const claims: SessionClaims = await commands.principalSession(enrolled.key)
+    await expectNoKeyInDatabase("session")
+
+    const second = await commands.run(claims, issue(principal))
+    const own = second.rows[0] as { keyId: string; key: string }
+    keys.push(own.key)
+    exposed.push(second.changes)
+    await expectNoKeyInDatabase("self-issue")
+
+    // Відмови з ключем у вході: спожитий ключ входу й постійний ключ замість
+    // ключа входу.
+    expect(await refusal(commands.principalEnroll(entry))).toBe(
+      "principal.invalid-key"
+    )
+    expect(await refusal(commands.principalEnroll(own.key))).toBe(
+      "principal.invalid-key"
+    )
+    await expectNoKeyInDatabase("refusals")
+
+    await commands.run(claims, {
+      action: "revokePrincipalKey",
+      object: USERS,
+      id: principal,
+      key: own.keyId,
+    })
+    await commands.run(sessionOf(founder), {
+      action: "revokePrincipalKey",
+      object: USERS,
+      id: principal,
+    })
+    expect(await refusal(commands.principalSession(enrolled.key))).toBe(
+      "principal.invalid-key"
+    )
+    await expectNoKeyInDatabase("revoke")
+
+    expect(exposed.length).toBeGreaterThan(0)
+    expect(
+      leaksSecret(inspect(exposed, { depth: 10 }), keys.map(secretOf))
+    ).toBe(false)
+  }, 180_000)
+})
