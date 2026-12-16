@@ -5,11 +5,13 @@ import {
   PLATFORM_VERSION,
   VIRTUAL_TABLE_KINDS,
   effectiveMaxBytes,
+  effectiveSaveMode,
   isObjectTable,
   quoteIdent,
   type LocalizedString,
   type MetadataRef,
   type PhysicalTable,
+  type SaveMode,
   type CatalogRightsCarrier,
   type CatalogRightsSet,
   type CatalogRole,
@@ -651,6 +653,10 @@ function runtimeObject(
     ...storageOf(object),
     ...rightsOf(object.id, header, contract, facts),
     ...presentationOf(block, fields),
+    saveMode: effectiveSaveMode(
+      object.kind,
+      object.data as { saveMode?: SaveMode }
+    ),
     ...(scope?.origin.scopeKindId === undefined
       ? {}
       : { scopeKindId: scope.origin.scopeKindId, scopeColumn: scope.name }),

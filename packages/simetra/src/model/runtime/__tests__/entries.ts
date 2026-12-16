@@ -158,6 +158,7 @@ const objectBase = () => ({
   scopeColumn: "org_id",
   kernelHash: KERNEL_HASH,
   signal: true,
+  saveMode: "autosave" as const,
 })
 
 /** An attribute of the shared catalog part; the default is a `String`. */

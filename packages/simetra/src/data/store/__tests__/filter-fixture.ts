@@ -48,6 +48,7 @@ export const filterObject: RuntimeObject = runtimeObjectSchema.parse({
   versionName: "version",
   kernelHash: "0".repeat(64),
   signal: false,
+  saveMode: "autosave",
   attributes: [
     attr("name", "String", "character varying(20)", "character varying", {
       maxLength: 20,

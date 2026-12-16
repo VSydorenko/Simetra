@@ -207,6 +207,9 @@ export const OBJECT_COMPATIBILITY_RULES = {
   storage: "equal",
   rights: "equal",
   presentation: "notJudged",
+  // T3 режим у SQL не кладе: старий хост лише покаже старий режим картки,
+  // а повторне відкриття судить `operations`.
+  saveMode: "notJudged",
   membership: "equal",
   numbering: "equal",
   title: "notJudged",

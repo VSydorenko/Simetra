@@ -684,6 +684,14 @@ describe("judgeCatalogCompatibility", () => {
         })),
       })),
     ],
+    [
+      "another saveMode of an object (T3 does not put it into SQL)",
+      base,
+      withObject((o) => ({
+        ...o,
+        saveMode: o.saveMode === "autosave" ? "explicit" : "autosave",
+      })),
+    ],
   ])("%s is compatible", (_, host, applied) => {
     expect(judgeCatalogCompatibility(host, applied)).toEqual({
       status: "compatible",

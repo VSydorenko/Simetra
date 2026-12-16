@@ -78,6 +78,7 @@ const entryOf = (o: RuntimeObject): CatalogEntry => ({
   ...present("storage", o.storage),
   ...present("rights", o.rights),
   ...present("presentation", o.presentation),
+  saveMode: o.saveMode,
   attributes: o.attributes.map(attributeOf),
   tabularSections: o.tabularSections.map(sectionOf),
 })
