@@ -906,7 +906,9 @@ const RED_CLASSES: readonly RedClass[] = [
   {
     id: "journal by event (П10): body exception not logged after a recorded refusal",
     covers: (e, _lazy, o, x) =>
-      e.exit === "threw-other" && onlyMissing(o, x, BODY_ERROR),
+      e.exit === "threw-other" &&
+      x.row === "В2" &&
+      onlyMissing(o, x, BODY_ERROR),
   },
   {
     id: "A1 (12): operator through .then",
