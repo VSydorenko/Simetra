@@ -37,7 +37,8 @@ type Kind = "ok" | "sqlstate" | "no-sqlstate" | "lost" | "25P03" | "25P04"
 type CommitAnswer =
   "tag-COMMIT" | "tag-ROLLBACK" | "lost" | "sqlstate" | "no-sqlstate" | "25P03"
 type RollbackAnswer = "tag-ROLLBACK" | "tag-other" | "throw"
-type Clock = "in-budget" | "exhausted"
+/** `write`: бюджет на виході тіла — цілий, частково витрачений (нижча межа), вичерпаний. */
+type Clock = "in-budget" | "partial" | "exhausted"
 
 /** Виміри, що задають прогін наперед. */
 interface Eager {
@@ -118,7 +119,7 @@ const lateMethodsOf = (mode: Mode): readonly LateMethod[] =>
   isWrite(mode) ? ["send", "asRole", "abort", "close"] : ["send", "asRole"]
 // Час — вимір лише `write`: межа бюджету перед `COMMIT` є лише там (В5).
 const clocksOf = (mode: Mode): readonly Clock[] =>
-  isWrite(mode) ? ["in-budget", "exhausted"] : ["in-budget"]
+  isWrite(mode) ? ["in-budget", "partial", "exhausted"] : ["in-budget"]
 // Порядок має вибір там, де після виходу тіла дві події чекають одночасно.
 const seedsOf = (state: OpState): readonly number[] =>
   state === "late" || state === "then" ? [1, 2, 3, 4, 5, 6] : [1]
@@ -194,6 +195,8 @@ type Result =
 interface Post {
   what: string
   at: number
+  /** Мітка спільної шкали подій (виклики, відповіді, вихід тіла, дії тіла). */
+  tick: number
   afterExit: boolean
   afterShell: boolean
 }
@@ -207,6 +210,10 @@ interface Observed {
   /** Скільки інших операторів чекали відповіді, коли пішов цей (індекс журналу). */
   unanswered: Record<number, number>
   posts: Post[]
+  /** Мітки шкали: виклик порту й доставка відповіді (індекс журналу), вихід тіла. */
+  callTick: Record<number, number>
+  answerTick: Record<number, number>
+  exitTick: number | undefined
   bodyExit: number | undefined
   shellExit: number | undefined
   result: Result | undefined
@@ -297,6 +304,9 @@ async function enter(
 }
 
 const BUDGET_MS = 60_000
+// Залишок 20 с — нижче за стелю оператора 30 с: перед наступним оператором
+// (чи `COMMIT`) іде нижча межа (`prelude`).
+const PARTIAL_MS = 40_000
 const noop = () => undefined
 /** Вичерпати всі мікрозадачі: оболонка доходить до наступного чекання порту. */
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -323,6 +333,10 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   const answers: Record<number, string> = {}
   const texts: Record<number, string> = {}
   const unanswered: Record<number, number> = {}
+  const callTick: Record<number, number> = {}
+  const answerTick: Record<number, number> = {}
+  let tick = 0
+  let exitTick: number | undefined
   const arrivals = new Map<string, () => void>()
   const arrived = (label: string) =>
     new Promise<void>((resolve) => arrivals.set(label, resolve))
@@ -362,19 +376,22 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
           const label = labelOf(text)
           texts[index] = text
           unanswered[index] = db.pending.length - 1
+          callTick[index] = tick++
           const answer = answerOf(label)
           answers[index] =
             "error" in answer
               ? `throw:${Object.entries(ERRORS).find(([, v]) => v === answer.error)![0]}`
               : `tag:${answer.command ?? text.split(" ")[0]}`
           arrivals.get(label)?.()
-          void scheduler
-            .schedule(Promise.resolve(), label)
-            .then(() => entry.answer(answer))
+          void scheduler.schedule(Promise.resolve(), label).then(() => {
+            answerTick[index] = tick++
+            entry.answer(answer)
+          })
           return promise
         },
         release(destroy?: boolean) {
           unanswered[db.calls.length] = db.pending.length
+          callTick[db.calls.length] = tick++
           client.release(destroy)
           if (read("releaseThrows")) throw RELEASE_ERROR
         },
@@ -411,6 +428,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     posts.push({
       what,
       at: db.calls.length,
+      tick: tick++,
       afterExit: exited,
       afterShell: result !== undefined,
     })
@@ -463,7 +481,9 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
       }
     }
     if (e.clock === "exhausted") vi.advanceTimersByTime(BUDGET_MS)
+    if (e.clock === "partial") vi.advanceTimersByTime(PARTIAL_MS)
     bodyExit = db.calls.length
+    exitTick = tick++
     exited = true
     if (e.state === "late") {
       // Збережена ручка діє пізніше — коли саме, вирішує планувальник.
@@ -533,6 +553,9 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     texts,
     unanswered,
     posts,
+    callTick,
+    answerTick,
+    exitTick,
     bodyExit,
     shellExit,
     result,
@@ -550,8 +573,24 @@ interface Expected {
   row: Row
   result: { value: unknown } | { code: string; commitUnknown: boolean }
   calls: string[]
+  /**
+   * Нижча межа (`prelude`) перед кроком кінця з цим індексом — може бути, а
+   * може й ні: послідовність Р-368-10 не каже, чи крок 3 (прелюдія) іде,
+   * коли пам'ять чи ознака вже вирішили відмову.
+   */
+  optionalPreludeAt?: number
   /** Записи журналу, яких вирок вимагає. */
   logs: unknown[]
+}
+
+/** Журнал порту збігається з вироком (з необов'язковою прелюдією). */
+function sameCalls(o: Observed, x: Expected): boolean {
+  const actual = o.calls.join(" ")
+  if (actual === x.calls.join(" ")) return true
+  if (x.optionalPreludeAt === undefined) return false
+  const withPrelude = [...x.calls]
+  withPrelude.splice(x.optionalPreludeAt, 0, "prelude")
+  return actual === withPrelude.join(" ")
 }
 
 const BEGIN: Record<Mode, string> = {
@@ -614,10 +653,16 @@ function model(e: Eager, lazy: Lazy, o: Observed): Expected {
   const calls = ["connect"]
   const logs: unknown[] = []
   if (lazy.releaseThrows && e.site !== "connect") logs.push(RELEASE_ERROR)
+  // `write` з частково витраченим бюджетом: перед першим оператором після
+  // виходу тіла (чи перед `COMMIT`) — нижча межа.
+  const lowered = isWrite(e.mode) && e.clock === "partial"
+  let preludeSent = false
+  let optionalPreludeAt: number | undefined
   const fail = (row: Row, code: string, commitUnknown = false): Expected => ({
     row,
     result: { code, commitUnknown },
     calls,
+    optionalPreludeAt,
     logs,
   })
   const rollback = () => {
@@ -633,6 +678,9 @@ function model(e: Eager, lazy: Lazy, o: Observed): Expected {
     destroy ||= refusal.destroy
   }
   const end = (row: Row, code: string) => {
+    if (lowered && e.exit === "returned" && !preludeSent) {
+      optionalPreludeAt = calls.length
+    }
     if (destroy) calls.push("destroy")
     else rollback()
     return fail(row, code)
@@ -689,7 +737,13 @@ function model(e: Eager, lazy: Lazy, o: Observed): Expected {
       if (returned) {
         if (isWrite(e.mode) && e.clock === "exhausted") {
           record({ code: "command.timeout", destroy: false })
-        } else xAnswer()
+        } else {
+          if (lowered) {
+            calls.push("prelude")
+            preludeSent = true
+          }
+          xAnswer()
+        }
       }
       break
     case "late":
@@ -711,6 +765,7 @@ function model(e: Eager, lazy: Lazy, o: Observed): Expected {
   if (isWrite(e.mode) && e.clock === "exhausted") {
     return end("В5", "command.timeout")
   }
+  if (lowered && !preludeSent) calls.push("prelude")
   calls.push("COMMIT")
   const value = { row: "В6" as Row, result: { value: "value" }, calls, logs }
   switch (lazy.commit) {
@@ -878,7 +933,7 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
       `result ${JSON.stringify(o.result)}, expected ${JSON.stringify(x.result)} (${x.row})`
     )
   }
-  if (o.calls.join(" ") !== x.calls.join(" ")) {
+  if (!sameCalls(o, x)) {
     flag(
       "verdict",
       `port [${o.calls.join(", ")}], expected [${x.calls.join(", ")}] (${x.row})`
@@ -897,53 +952,92 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
 // --- перебір -----------------------------------------------------------------
 
 /**
- * Клас червоних комбінацій на `fc3a34bb9` (звіт задачі 9): ознаки — лише
- * виміри комбінації, перший збіг за порядком переліку. Тест класу — `it.fails`:
- * він червоніє, щойно клас стане зеленим, і тоді стає звичайним `it`.
+ * Клас червоних комбінацій на `fc3a34bb9` (звіт задачі 9): перший збіг за
+ * порядком переліку. Ознаки — виміри комбінації й, де клас залежить від
+ * порядку чи має одну відому форму, спостереження: клас не накриває жодного
+ * зеленого прогону (окремий тест), тож новий дефект у тій самій комбінації
+ * лишається видимим, поки форма його відхилення інша. Тест класу —
+ * `it.fails`: він червоніє, щойно клас стане зеленим, і тоді стає звичайним `it`.
  */
 interface RedClass {
   id: string
-  covers(e: Eager, lazy: Lazy): boolean
+  covers(e: Eager, lazy: Lazy, o: Observed, x: Expected): boolean
 }
+const codeOf = (o: Observed) =>
+  o.result !== undefined && "code" in o.result ? o.result.code : undefined
+/** Відхилення лише в коді результату: порт і решта — як за вироком. */
+const onlyCode = (o: Observed, x: Expected, code: string) =>
+  codeOf(o) === code && sameCalls(o, x)
+const lateSend = (e: Eager) =>
+  e.state === "late" && (e.late === "send" || e.late === "asRole")
+const DESTROY_KINDS: ReadonlySet<Kind> = new Set([
+  "no-sqlstate",
+  "lost",
+  "25P03",
+  "25P04",
+])
 const RED_CLASSES: readonly RedClass[] = [
-  // Питання до В1: відмова `connect()` з SQLSTATE — мапер чи `command.unavailable`.
+  // Питання П1 до В1: відмова `connect()` з SQLSTATE — мапер чи `command.unavailable`.
   {
     id: "open: connect refused with a SQLSTATE",
-    covers: (e) => e.site === "connect",
+    covers: (e, lazy, o) =>
+      e.site === "connect" &&
+      ["sqlstate", "25P03", "25P04"].includes(lazy.kind) &&
+      o.calls.join(" ") === "connect",
   },
-  // Пізня дія ручки, що не оператор (`abort`, `close`): її код займає пам'ять.
+  // П3: пізня дія ручки, що не оператор (`abort`, `close`), до межі — її код
+  // займає пам'ять замість ознаки «тіло лишило роботу».
   {
     id: "late abort/close of a closed handle",
-    covers: (e) =>
-      e.state === "late" && (e.late === "abort" || e.late === "close"),
+    covers: (e, _lazy, o, x) =>
+      e.state === "late" &&
+      (e.late === "abort" || e.late === "close") &&
+      e.exit === "returned" &&
+      lateBeforeBoundary(o) &&
+      onlyCode(o, x, LATE_FAILURE.code),
   },
-  // Питання до порядку В4/В5: ознака «тіло лишило роботу» і вичерпаний бюджет.
+  // П2: порядок В4/В5 — ознака «тіло лишило роботу» і вичерпаний бюджет.
   {
     id: "left-work flag vs exhausted budget",
-    covers: (e) =>
+    covers: (e, _lazy, o, x) =>
       isWrite(e.mode) &&
       e.clock === "exhausted" &&
       e.exit === "returned" &&
-      (e.state === "late" || e.state === "then"),
+      (e.state === "then" || lateSend(e)) &&
+      lateBeforeBoundary(o) &&
+      onlyCode(o, x, "command.timeout"),
   },
-  { id: "A1: operator through .then", covers: (e) => e.state === "then" },
+  {
+    id: "A1: operator through .then",
+    covers: (e) =>
+      e.state === "then" && (e.exit === "returned" || !isWrite(e.mode)),
+  },
   {
     id: "A2: late send after a throwing body",
-    covers: (e) => e.state === "late" && e.exit !== "returned",
+    covers: (e) => lateSend(e) && e.exit !== "returned" && !isWrite(e.mode),
   },
   {
     id: "(12): late send after a returned body",
-    covers: (e) => e.state === "late",
+    covers: (e, _lazy, o) =>
+      lateSend(e) && e.exit === "returned" && lateBeforeBoundary(o),
   },
   {
     id: "write: body exception recorded before the drain",
-    covers: (e) =>
-      isWrite(e.mode) && e.exit.startsWith("threw") && e.state === "in-flight",
+    covers: (e, lazy) =>
+      isWrite(e.mode) &&
+      e.exit.startsWith("threw") &&
+      e.state === "in-flight" &&
+      lazy.kind !== "ok" &&
+      // Та сама відмова, що й виняток тіла (`command.internal`, без знищення).
+      !(e.exit === "threw-other" && lazy.kind === "sqlstate"),
   },
   {
     id: "write: destroy flag lost after the first refusal",
-    covers: (e) =>
-      isWrite(e.mode) && e.exit === "abort" && e.state === "in-flight",
+    covers: (e, lazy) =>
+      isWrite(e.mode) &&
+      e.exit === "abort" &&
+      e.state === "in-flight" &&
+      DESTROY_KINDS.has(lazy.kind),
   },
   {
     id: "read: queued operator runs after a throwing body",
@@ -952,11 +1046,12 @@ const RED_CLASSES: readonly RedClass[] = [
   },
   {
     id: "(14): host log calls the runtime",
-    covers: (e, lazy) => isWrite(e.mode) && lazy.hostLog,
+    covers: (e, lazy, o) =>
+      isWrite(e.mode) && lazy.hostLog && codeOf(o) === "command.nested",
   },
 ]
-const classOf = (e: Eager, lazy: Lazy) =>
-  RED_CLASSES.find((c) => c.covers(e, lazy))?.id
+const classOf = (e: Eager, lazy: Lazy, o: Observed, x: Expected) =>
+  RED_CLASSES.find((c) => c.covers(e, lazy, o, x))?.id
 
 interface Red {
   property: Property
@@ -1049,7 +1144,13 @@ beforeAll(async () => {
       const x = model(e, lazy, o)
       runs.push({ e, lazy, o, x })
       for (const red of check(e, lazy, o, x)) {
-        reds.push({ ...red, e, lazy, row: x.row, redClass: classOf(e, lazy) })
+        reds.push({
+          ...red,
+          e,
+          lazy,
+          row: x.row,
+          redClass: classOf(e, lazy, o, x),
+        })
       }
     })
   }
@@ -1084,6 +1185,22 @@ describe("the end of a transaction (Р-368-10): every combination of the product
     ).toEqual([])
   })
 
+  it("a red class covers no green run", () => {
+    const red = new Set(reds.map((r) => r.lazy))
+    const green = runs.filter(
+      (r) => !red.has(r.lazy) && classOf(r.e, r.lazy, r.o, r.x) !== undefined
+    )
+    expect(
+      green
+        .slice(0, 20)
+        .map(
+          (r) =>
+            `${classOf(r.e, r.lazy, r.o, r.x)}: ${JSON.stringify(r.e)} ${JSON.stringify(r.lazy)}`
+        ),
+      `${green.length} green`
+    ).toEqual([])
+  })
+
   // Червоні на базі класи: кожен має контрприклад; тест стане червоним, коли
   // клас позеленіє (тоді — звичайний `it`).
   it.fails.each(RED_CLASSES.map((c) => c.id))("red class: %s", (id) => {
@@ -1107,9 +1224,34 @@ describe("the end of a transaction (Р-368-10): every combination of the product
     ] as const) {
       reached(row, (r) => r.x.row === row)
     }
-    for (const state of STATES) {
-      reached(state, (r) => r.e.site === "body" && r.e.state === state)
+    // Стан оператора — за шкалою подій журналу, а не за назвою виміру.
+    const x = (r: Run) => r.o.calls.indexOf("x")
+    const exit = (r: Run) => r.o.exitTick ?? Infinity
+    const posted = (r: Run, what: string) =>
+      r.o.posts.find((p) => p.what === what)
+    const states: Record<OpState, (r: Run) => boolean> = {
+      none: (r) =>
+        r.e.site === "body" && r.o.exitTick !== undefined && !posted(r, "x"),
+      done: (r) => x(r) >= 0 && r.o.answerTick[x(r)]! < exit(r),
+      "in-flight": (r) =>
+        x(r) >= 0 &&
+        r.o.callTick[x(r)]! < exit(r) &&
+        r.o.answerTick[x(r)]! > exit(r),
+      queued: (r) =>
+        posted(r, "x")?.afterExit === false && r.o.callTick[x(r)]! > exit(r),
+      late: (r) => r.o.posts.some((p) => p.what.startsWith("late:")),
+      then: (r) => posted(r, "x")?.afterExit === true,
     }
+    for (const state of STATES) {
+      reached(
+        `operator state ${state}`,
+        (r) => r.e.state === state && states[state](r)
+      )
+    }
+    reached(
+      "a lower statement timeout before the next statement or COMMIT",
+      (r) => r.o.calls.includes("prelude")
+    )
     for (const mode of MODES) {
       for (const late of lateMethodsOf(mode)) {
         const lateRuns = (r: Run) =>
