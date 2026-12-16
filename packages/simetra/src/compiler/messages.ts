@@ -1137,6 +1137,14 @@ export const MESSAGES: Readonly<Record<RuleCode, MessageEntry>> = {
       uk: "Шукати можна лише за реквізитами String і Text.",
     },
   },
+  "saveMode.reopen-autosave": {
+    en: (p) => `${p.kind} "${p.object}" is posted and has saveMode "autosave"`,
+    uk: (p) => `${p.kind} "${p.object}" проводиться й має saveMode "autosave"`,
+    hint: {
+      en: 'A posted object is reopened by an explicit action, so it cannot save every edit by itself. Set saveMode: "explicit" on the object.',
+      uk: "Проведений об'єкт повторно відкривається явною дією, тож не може зберігати кожну правку сам. Задайте в об'єкта saveMode: \"explicit\".",
+    },
+  },
   "type.max-bytes-type": {
     en: () =>
       "maxBytes applies only to Text, Json, RichText, Bytes or an array",
