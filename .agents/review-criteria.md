@@ -73,6 +73,7 @@ not name has an open fate — the owner decides). Two rule sets follow from that
 | compiler is the only door (*target*) | code below the compiler reads raw `*.meta.json`; a second loader or validation path beside the compiler | spec §2 (Р3), §5 |
 | JSON/module line (*target*) | executable behaviour placed in JSON, or tool-editable facts buried in module code | spec §4 |
 | no dual code path | "old + new" mechanisms live in parallel, a migration left half done, dead code left behind | `AGENTS.md` |
+| messages for agents | a new or changed consumer-facing message (error, refusal reason, diagnostic, lint, CLI) lacks one of: what is wrong, the rule, the exact fix, a stable code | `AGENTS.md` "Messages for agents" |
 | no investment in a dead path | new features or abstractions added to a package spec §14 slates for deletion, unless the task asked for it; fixes that keep gates green are fine | spec §14 |
 
 ### Lens `data-layer`
