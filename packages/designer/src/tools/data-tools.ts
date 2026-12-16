@@ -6,8 +6,10 @@ import {
   type Diagnostic,
 } from "simetra/compiler"
 import {
+  ACT_REFUSED_ACTIONS,
   batchSchema,
   readQuerySchema,
+  type ActRefusedAction,
   type Batch,
   type Change,
   type CommandError,
@@ -353,6 +355,26 @@ export const dataReadTool = defineTool({
   },
 })
 
+/**
+ * The refusal of `data-command` for every action an agent never runs
+ * (`ACT_REFUSED_ACTIONS`).
+ */
+// `Record` за типом набору T0: нова дія там без тексту відмови тут не
+// збирається, тож мовчки пройти через designer вона не може.
+// Секрет запрошення й ключ принципала лягли б у результат, який читає модель
+// (спека запрошень §4, крок 2; спека ключів §5.3); провізія — запис прав, який
+// вмикає права принципала (спека принципалів §5.2, Р-ПМ1-10).
+const PRINCIPAL_KEY_REFUSAL =
+  "data-command never runs issuePrincipalKey or revokePrincipalKey: a principal key would reach the model. Manage principal keys in the application."
+const DATA_COMMAND_REFUSALS: Readonly<Record<ActRefusedAction, string>> = {
+  issueInvitation:
+    "data-command never runs issueInvitation: the secret would reach the model. Issue invitations in the application.",
+  provisionPrincipal:
+    "data-command never runs provisionPrincipal: a service user enables rights. Provision service users in the application.",
+  issuePrincipalKey: PRINCIPAL_KEY_REFUSAL,
+  revokePrincipalKey: PRINCIPAL_KEY_REFUSAL,
+}
+
 export const dataCommandTool = defineTool({
   name: "data-command",
   description:
@@ -363,43 +385,19 @@ export const dataCommandTool = defineTool({
   data: "write",
   destructive: false,
   async run(ctx, input): Promise<RunOutcome<DataCommandData, "read">> {
-    // Секрет запрошення ліг би в результат, який читає модель (спека
-    // запрошень §4, крок 2): видачі тут немає за жодних прапорців, і відмова —
-    // до компіляції й з'єднання.
-    if (input.operations.some((op) => op.action === "issueInvitation"))
-      return {
-        ok: false,
-        changes: [],
-        diagnostics: [],
-        refusal:
-          "data-command never runs issueInvitation: the secret would reach the model. Issue invitations in the application.",
-      }
-    // Провізія службового користувача — запис прав, який вмикає права
-    // принципала (спека принципалів §5.2, Р-ПМ1-10): лише застосунок, не модель.
-    if (input.operations.some((op) => op.action === "provisionPrincipal"))
-      return {
-        ok: false,
-        changes: [],
-        diagnostics: [],
-        refusal:
-          "data-command never runs provisionPrincipal: a service user enables rights. Provision service users in the application.",
-      }
-    // Ключ принципала ліг би в результат, який читає модель (спека ключів
-    // §5.3): ні видачі, ні відкликання тут за жодних прапорців — ключами
-    // керує застосунок.
-    if (
-      input.operations.some(
-        (op) =>
-          op.action === "issuePrincipalKey" ||
-          op.action === "revokePrincipalKey"
-      )
+    // Дії, яких агент не виконує (`ACT_REFUSED_ACTIONS`), тут відмовлені за
+    // будь-яких прапорців і до компіляції й з'єднання. Перевірка йде за
+    // порядком набору, тож відмова пакета з кількома такими діями не залежить
+    // від їхнього порядку в пакеті.
+    const refused = ACT_REFUSED_ACTIONS.find((action) =>
+      input.operations.some((op) => op.action === action)
     )
+    if (refused !== undefined)
       return {
         ok: false,
         changes: [],
         diagnostics: [],
-        refusal:
-          "data-command never runs issuePrincipalKey or revokePrincipalKey: a principal key would reach the model. Manage principal keys in the application.",
+        refusal: DATA_COMMAND_REFUSALS[refused],
       }
     const compiled = await compileDir(ctx.dir)
     if ("failed" in compiled) return compiled.failed

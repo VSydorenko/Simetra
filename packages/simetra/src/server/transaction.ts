@@ -21,6 +21,7 @@ import {
   type RuntimeObject,
   type SessionClaims,
   CommandFailure,
+  isActRefused,
   isPlainObject,
   serviceClaimsRefusal,
   sessionClaimsSchema,
@@ -32,7 +33,6 @@ import type { Chain } from "./batch-version"
 import {
   actForbidden,
   coreJson,
-  isActRefused,
   prepareInput,
   runPhase,
   type PreparedOperation,

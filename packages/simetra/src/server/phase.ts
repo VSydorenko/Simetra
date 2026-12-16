@@ -9,6 +9,7 @@ import {
   isWithinType,
   metadataRefSchema,
   operationSchema,
+  type ActRefusedAction,
   type CommandContext,
   type CommandError,
   type ErrorPathKind,
@@ -1351,26 +1352,6 @@ async function runProvisionPhase(
   if (rows.length !== 1 || rows[0]!.r !== null) coreAnomaly(tx, object)
   return null
 }
-
-/**
- * Платформні дії, яких сесія з claim `act` не виконує (спека запрошень §4,
- * спека принципалів §5.2, спека ключів §5.3): секрет, ключ чи службовий
- * користувач лягли б у контекст агента, а ключами керує застосунок, не
- * агент. Одне джерело для відмови до бази (`runCommand`) і для фаз.
- */
-export const ACT_REFUSED_ACTIONS = [
-  "issueInvitation",
-  "provisionPrincipal",
-  "issuePrincipalKey",
-  "revokePrincipalKey",
-] as const satisfies readonly ObjectOperation[]
-
-export type ActRefusedAction = (typeof ACT_REFUSED_ACTIONS)[number]
-
-export const isActRefused = (
-  action: ObjectOperation
-): action is ActRefusedAction =>
-  (ACT_REFUSED_ACTIONS as readonly ObjectOperation[]).includes(action)
 
 /**
  * Відмова платформної дії в сесії з claim `act` (спека запрошень §4, крок 2;

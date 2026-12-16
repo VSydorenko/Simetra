@@ -33,6 +33,30 @@ export const OBJECT_OPERATIONS = [
 export type ObjectOperation = (typeof OBJECT_OPERATIONS)[number]
 
 /**
+ * Platform actions an agent never runs (invitations spec §4, principals spec
+ * §5.2, principal keys spec §5.3): a session with the `act` claim is refused
+ * before the database, the agent rights-write guard refuses them without
+ * `rightsWrite`, and the designer's `data-command` refuses them always.
+ */
+// Секрет, ключ чи службовий користувач лягли б у контекст агента, а ключами
+// й провізією керує застосунок. Один набір для T3 і designer: нова така дія —
+// рядок тут, і designer без тексту відмови для неї не збирається.
+export const ACT_REFUSED_ACTIONS = [
+  "issueInvitation",
+  "provisionPrincipal",
+  "issuePrincipalKey",
+  "revokePrincipalKey",
+] as const satisfies readonly ObjectOperation[]
+
+export type ActRefusedAction = (typeof ACT_REFUSED_ACTIONS)[number]
+
+/** Whether an agent never runs the action (`ACT_REFUSED_ACTIONS`). */
+export const isActRefused = (
+  action: ObjectOperation
+): action is ActRefusedAction =>
+  (ACT_REFUSED_ACTIONS as readonly ObjectOperation[]).includes(action)
+
+/**
  * The object-module event an operation raises; `undefined` — none. Подію
  * визначає операція, а не дія контексту: на довідниках прав дія —
  * `administerRights` і для запису, і для видалення.
