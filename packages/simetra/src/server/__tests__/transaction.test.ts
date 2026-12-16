@@ -1,4 +1,5 @@
 import {
+  CommandFailure,
   PINNED_SESSION_SETTINGS,
   runtimeCatalogSchema,
   type CommandError,
@@ -6,10 +7,10 @@ import {
 } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createCommandRuntime } from "../runtime"
-import { readSetupStatement } from "../db-transaction"
+import { inTransaction, readSetupStatement } from "../db-transaction"
 import {
+  NO_CLAIMS,
   runAfterCommit,
-  Transaction,
   type ClaimsText,
   type RuntimeState,
 } from "../transaction"
@@ -532,7 +533,9 @@ describe("command transaction", () => {
     expect(db.calls).toEqual([...attempt, ...attempt, ...attempt])
   })
 
-  it("fails when COMMIT answers ROLLBACK", async () => {
+  // Тег `≠ COMMIT` доводить, що якийсь оператор упав, а стан з'єднання
+  // невідомий: знищення, не повернення в пул (Р-368-7 (7)).
+  it("fails when COMMIT answers ROLLBACK and destroys the connection", async () => {
     let commits = 0
     // Перший `COMMIT` — транзакція створення рантайму.
     const { db, runtime, log } = await setup((text) =>
@@ -547,11 +550,35 @@ describe("command transaction", () => {
       createCall,
       EPOCH,
       COMMIT,
-      { release: false },
+      { release: true },
     ])
     expect(log).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "database" })
     )
+  })
+
+  // Кадр команди — на весь проміжок `BEGIN`…`COMMIT` (Р-368-5): хост-журнал,
+  // який кличе `run` саме під час відповіді на `COMMIT`, — вкладений виклик.
+  it("a host log called while COMMIT is answered runs in the frame of the command: command.nested", async () => {
+    let commits = 0
+    // Перший `COMMIT` — транзакція створення рантайму.
+    const { runtime, log } = await setup((text) =>
+      text === "COMMIT" && commits++ > 0
+        ? {
+            error: Object.assign(new Error("read ECONNRESET"), {
+              code: "ECONNRESET",
+            }),
+          }
+        : undefined
+    )
+    const nested: unknown[] = []
+    log.mockImplementation(() => {
+      nested.push(runtime.run(session, create).catch((error: unknown) => error))
+    })
+    await failureOf(runtime.run(session, create))
+    expect(await Promise.all(nested)).toEqual([
+      new CommandFailure({ code: "command.nested" }),
+    ])
   })
 
   // Запобіжники бази судять кінцевий стан, тож їхня відмова приходить
@@ -1552,36 +1579,63 @@ describe("retry pause", () => {
 })
 
 describe("statement queue", () => {
+  const WRITE = { claims: NO_CLAIMS, role: "command" as const }
+  const stateOf = (db: ReturnType<typeof fakeDatabase>) =>
+    ({
+      database: db.database,
+      catalog,
+      log: () => {},
+      budgetMs: 60_000,
+      lockTimeoutMs: 5_000,
+      maxAttempts: 1,
+    }) as unknown as RuntimeState
+
   it("closes at the first failure: later units never reach the port", async () => {
     const db = fakeDatabase({
       query: (text): Answer =>
         text === "first" ? { error: { code: "XX000", message: "x" } } : {},
     })
-    const connection = await db.database.connect()
-    const state = { catalog, log: () => {} } as unknown as RuntimeState
-    const tx = new Transaction(connection, state, Infinity)
-    const first = tx.enqueue([{ text: "first", params: [] }])
-    const second = tx.enqueue([{ text: "second", params: [] }])
-    expect((await failureOf(first)).code).toBe("command.internal")
-    expect((await failureOf(second)).code).toBe("command.internal")
-    expect(db.calls).toEqual([{ connect: true }, { text: "first", params: [] }])
+    const outcome = await inTransaction(
+      stateOf(db),
+      "write",
+      { ...WRITE, deadline: Infinity, command: { active: true } },
+      async (tx) => {
+        const first = tx.enqueue([{ text: "first", params: [] }])
+        const second = tx.enqueue([{ text: "second", params: [] }])
+        expect((await failureOf(first)).code).toBe("command.internal")
+        expect((await failureOf(second)).code).toBe("command.internal")
+      }
+    )
+    expect(outcome).toEqual({
+      terminal: expect.objectContaining({
+        failure: new CommandFailure({ code: "command.internal" }),
+      }),
+    })
+    const texts = db.calls.flatMap((c) => ("text" in c ? [c.text] : []))
+    expect(texts).toContain("first")
+    expect(texts).not.toContain("second")
+    expect(texts).not.toContain("COMMIT")
+    expect(texts.at(-1)).toBe("ROLLBACK")
   })
 
   it("runs units one after another", async () => {
-    const db = fakeDatabase({ query: () => undefined })
-    const connection = await db.database.connect()
-    const tx = new Transaction(
-      connection,
-      { catalog } as unknown as RuntimeState,
-      Infinity
+    const mine = new Set(["a", "b", "c"])
+    const db = fakeDatabase({
+      query: (text) => (mine.has(text) ? undefined : {}),
+    })
+    const done = inTransaction(
+      stateOf(db),
+      "write",
+      { ...WRITE, deadline: Infinity, command: { active: true } },
+      (tx) =>
+        Promise.all([
+          tx.enqueue([
+            { text: "a", params: [] },
+            { text: "b", params: [] },
+          ]),
+          tx.enqueue([{ text: "c", params: [] }]),
+        ])
     )
-    const done = Promise.all([
-      tx.enqueue([
-        { text: "a", params: [] },
-        { text: "b", params: [] },
-      ]),
-      tx.enqueue([{ text: "c", params: [] }]),
-    ])
     for (const expected of ["a", "b", "c"]) {
       const query = await db.next()
       expect(db.pending.map((q) => q.text)).toEqual([expected])

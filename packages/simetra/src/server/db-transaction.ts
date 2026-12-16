@@ -1,9 +1,14 @@
 import {
   PINNED_SESSION_SETTINGS,
   PLATFORM_ROLES,
+  PLATFORM_SCHEMA,
   SESSION_CLAIMS_SETTING,
+  SIGNAL_INVALIDATE_FUNCTION_NAME,
+  SIGNAL_MERGE_MODE,
   SIGNAL_MODE_SETTING,
+  ZERO_UUID,
   CommandFailure,
+  type Change,
   type CommandError,
   type CommandResult,
   type RuntimeObject,
@@ -479,7 +484,8 @@ type Mapper = (
   raw: unknown,
   phase: ErrorPhase | undefined,
   commitSent: boolean,
-  error?: DatabaseError
+  error?: DatabaseError,
+  deletes?: readonly RuntimeObject[]
 ) => Terminal
 
 const readTerminal = (
@@ -524,13 +530,52 @@ const startTerminal = (
   }
 }
 
+/** Оператор черги: текст і зв'язані параметри. */
+interface Unit {
+  text: string
+  params: readonly (string | null)[]
+}
+
+/** Режим злиття сигналів до кінця транзакції (реалтайм «Злиття»). */
+const MERGE_MODE = statement(
+  `SELECT pg_catalog.set_config(${literal(SIGNAL_MODE_SETTING)}, ${literal(SIGNAL_MERGE_MODE)}, true)`
+)
+const INVALIDATE_TEXT = `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(SIGNAL_INVALIDATE_FUNCTION_NAME)}($1::uuid, $2::uuid, $3::uuid)`
+
 /**
- * Черга операторів однієї транзакції: послідовна, пам'ятає першу відмову, і
- * лише вона вирішує результат. `COMMIT` — окрема дія черги, тіло її не
- * досягає.
+ * Єдина черга операторів транзакції: послідовна, пам'ятає першу відмову, і
+ * лише вона вирішує результат. `COMMIT` — приватна дія черги, ні тіло, ні
+ * фаза її не досягають. Поля спроби команди (`changes`, `user`, сигнали) —
+ * дані тієї самої черги: друга черга поруч розійшлася б із першою в пам'яті
+ * відмов і в межі `COMMIT`.
  */
-class ShellQueue {
+class Transaction {
   terminal: Terminal | undefined
+  readonly changes: Change[] = []
+  readonly afterCommit: (() => unknown)[] = []
+  /** The current user of the attempt (step 4 of §6.5). */
+  user = ""
+  act: { sub: string } | undefined
+  /**
+   * Claims сесії несуть ключ `act` за будь-якого значення — правило SQL
+   * (`claims ? 'act'`), а не лише `act` з рядковим `sub`.
+   */
+  actClaim = false
+  /** Фази, які вже почав `ctx.run` у цій спробі (межа `BATCH_MAX`, Ф1). */
+  nestedPhases = 0
+  /**
+   * Сигнальні фази спроби до режиму злиття. Лік — на спробу: повтор після
+   * `40001` починає нову транзакцію, а з нею й налаштування режиму.
+   */
+  private signalPhases = 0
+  private signalMerge = false
+  /** Пари (об'єкт, скоуп), які вже отримали `invalidate` у режимі злиття. */
+  private readonly invalidated = new Set<string>()
+  /**
+   * Об'єкти фаз `delete` спроби: відкладений `23503` приходить на `COMMIT`
+   * без фази, а відмова `referenced` мусить діяти й там (спека П4 §6.10).
+   */
+  private readonly deletes = new Set<RuntimeObject>()
   private tail: Promise<unknown> = Promise.resolve()
   /** Межу `COMMIT` пройдено: далі черга закрита, а відмови не займають `terminal`. */
   private commitSent = false
@@ -543,52 +588,80 @@ class ShellQueue {
     private readonly log: (entry: LogEntry) => void,
     private readonly row: ModeRow,
     private readonly deadline: number,
-    private readonly map: Mapper
+    private readonly map: Mapper,
+    /** Стан рантайму; `undefined` лише в режимі `start`. */
+    private readonly runtime: RuntimeState | undefined
   ) {}
 
-  useReadBudget(budget: ReadBudget): void {
-    this.readBudget = budget
-  }
-
-  useStatementTimeout(ms: number): void {
-    this.statementTimeout = ms
-  }
-
-  /** Тіло транзакції: відправник і `asRole`. */
-  body(): ShellBody {
-    return {
-      send: (statement, phase) => this.run(statement, phase, false),
-      asRole: async (role) => {
-        await this.run(ROLE_STATEMENTS[role], undefined, true)
-      },
+  get state(): RuntimeState {
+    if (this.runtime === undefined) {
+      throw new Error("the start transaction has no runtime state yet")
     }
+    return this.runtime
   }
 
-  /** Оператор після попередніх; `trusted` — власні оператори оболонки. */
-  run(
-    unit: { text: string; params: readonly (string | null)[] },
+  /** Оператор тіла: відправник. */
+  readonly send: Send = (unit, phase) => this.enqueue([unit], phase)
+
+  /** Єдиний спосіб перемкнути роль у тілі; роль — із закритого переліку. */
+  readonly asRole = async (role: ShellRole): Promise<void> => {
+    await this.#enqueue([ROLE_STATEMENTS[role]], undefined, true)
+  }
+
+  /** Обмежений вигляд для режимів читання: лише відправник і `asRole`. */
+  body(): ShellBody {
+    return { send: this.send, asRole: this.asRole }
+  }
+
+  /**
+   * Одиниця черги — оператор чи неподільна пара: іде після попередніх, а
+   * результат — останнього оператора.
+   */
+  enqueue(unit: readonly Unit[], phase?: ErrorPhase): Promise<QueryResult> {
+    return this.#enqueue(unit, phase, false)
+  }
+
+  #enqueue(
+    unit: readonly Unit[],
     phase: ErrorPhase | undefined,
     trusted: boolean
   ): Promise<QueryResult> {
+    if (phase?.kind === "write" && phase.operation === "delete") {
+      this.deletes.add(phase.object)
+    }
     const result = this.tail.then(async () => {
-      this.refuseIfFailed()
-      if (this.commitSent) throw new CommandFailure(INTERNAL)
-      if (!trusted) this.vet(unit.text)
-      await this.prelude(phase)
-      // Прелюдія могла чекати: відмова, що настала за цей час, закрила чергу.
-      this.refuseIfFailed()
-      return this.query(unit.text, unit.params, phase)
+      let last: QueryResult = { rows: [], command: "" }
+      for (const { text, params } of unit) {
+        this.refuseIfFailed()
+        if (this.commitSent) throw new CommandFailure(INTERNAL)
+        if (!trusted) this.vet(text)
+        await this.prelude(phase)
+        // Прелюдія могла чекати: відмова, що настала за цей час, закрила чергу.
+        this.refuseIfFailed()
+        last = await this.query(text, params, phase)
+      }
+      return last
     })
     this.tail = result.catch(() => undefined)
     return result
   }
 
+  /** Оператор оболонки (налаштування, `BEGIN`): без перевірки голови. */
+  static own(queue: Transaction, unit: Unit): Promise<QueryResult> {
+    return queue.#enqueue([unit], undefined, true)
+  }
+
+  /** Межа `COMMIT` і відповідь на нього: лише оболонка. */
+  static commit(queue: Transaction): Promise<QueryResult> {
+    return queue.#commit()
+  }
+
   /**
-   * `COMMIT` — приватна дія черги. Межа відмов — одна синхронна точка після
-   * прелюдії бюджету: перевірка пам'яті відмов і `commitSent` без `await`
-   * між ними; відмова до неї — `COMMIT` не йде, лише `ROLLBACK`.
+   * Межа відмов — одна синхронна точка після прелюдії бюджету: перевірка
+   * пам'яті відмов і `commitSent` без `await` між ними; відмова до неї —
+   * `COMMIT` не йде, лише `ROLLBACK`.
    */
-  commit(): Promise<QueryResult> {
+  #commit(): Promise<QueryResult> {
     const result = this.tail.then(async () => {
       this.refuseIfFailed()
       if (this.row.writes) await this.prelude(undefined)
@@ -599,11 +672,75 @@ class ShellQueue {
       } catch (raw) {
         // Режими читання відповідь на `COMMIT` не судять: значення стоїть.
         if (!this.row.writes) throw raw
-        throw this.fail(this.map(raw, undefined, true))
+        throw this.fail(
+          this.map(raw, undefined, true, undefined, [...this.deletes])
+        )
       }
     })
     this.tail = result.catch(() => undefined)
     return result
+  }
+
+  useReadBudget(budget: ReadBudget): void {
+    this.readBudget = budget
+  }
+
+  useStatementTimeout(ms: number): void {
+    this.statementTimeout = ms
+  }
+
+  /**
+   * Лічить фазу, ядро якої щойно стало в чергу (реалтайм «Злиття»), коли
+   * `signals` — ядро фази шле сигнал (див. `phaseSignals` у `phase.ts`):
+   * `true` — фаза йде вже в режимі злиття, і ядро сигналу не шле.
+   * Фаза, що доводить лік до порогу, ще шле свій сигнал; режим ставиться
+   * одразу за її ядром, до будь-якої наступної фази, й більше не знімається.
+   * Лік синхронний із чергою: паралельні `ctx.run` хука лічаться в тому
+   * порядку, в якому їхні ядра йдуть до бази. Повертає й обіцянку оператора
+   * режиму, щоб фаза дочекалася його відмови.
+   */
+  signalPhase(
+    signals: boolean,
+    phase: ErrorPhase
+  ): { merged: boolean; switched?: Promise<unknown> } {
+    if (!signals) return { merged: false }
+    if (this.signalMerge) return { merged: true }
+    if (++this.signalPhases < this.state.signalMergeThreshold) {
+      return { merged: false }
+    }
+    this.signalMerge = true
+    const switched = this.enqueue([MERGE_MODE], phase)
+    // Відмову ядра фаза бачить першою; ця обіцянка тоді лишилася б без обробника.
+    switched.catch(() => undefined)
+    return { merged: false, switched }
+  }
+
+  /**
+   * `invalidate` пари (скоуп, об'єкт) у режимі злиття — один на пару, на
+   * фазі, а не перед `COMMIT`: пізніша фаза могла б вивести писаря зі
+   * скоупу, і режим відправки відхилив би сигнал. Пара — з каталогу й рядка
+   * ядра (реалтайм «Злиття»): нескоуплений об'єкт — `ZERO_UUID`.
+   */
+  async invalidate(
+    object: RuntimeObject,
+    scope: unknown,
+    phase: ErrorPhase
+  ): Promise<void> {
+    const scopeId = typeof scope === "string" ? scope : ZERO_UUID
+    const pair = `${object.id}:${scopeId}`
+    if (this.invalidated.has(pair)) return
+    this.invalidated.add(pair)
+    await this.enqueue(
+      [
+        statement(
+          INVALIDATE_TEXT,
+          object.id,
+          object.scopeKindId ?? ZERO_UUID,
+          scopeId
+        ),
+      ],
+      phase
+    )
   }
 
   /** Перша відмова вирішує транзакцію; наступні її не змінюють. */
@@ -621,12 +758,22 @@ class ShellQueue {
     return this.commitSent ? terminal.failure : this.fail(terminal)
   }
 
+  /** Відмова спроби не від бази. */
   abort(error: CommandError): never {
     throw this.close({
       failure: new CommandFailure(error),
       retry: false,
       destroy: false,
     })
+  }
+
+  /**
+   * Аномалія — відповідь бази не тієї форми чи непередбачений виняток:
+   * `command.internal`, повна помилка — у журнал.
+   */
+  anomaly(error: unknown): never {
+    this.log({ kind: "database", error })
+    this.abort(INTERNAL)
   }
 
   /** Чекає, поки жоден оператор не виконується. */
@@ -694,6 +841,8 @@ class ShellQueue {
   }
 }
 
+export type { Transaction }
+
 /** Конфігурація режиму `write`: claims, роль, дедлайн спроб і ознака команди. */
 export interface WriteConfig {
   claims: ClaimsText
@@ -719,7 +868,7 @@ export function inTransaction<T>(
   state: RuntimeState,
   mode: "write",
   config: WriteConfig,
-  body: (tx: ShellBody) => Promise<T>
+  body: (tx: Transaction) => Promise<T>
 ): Promise<Outcome<{ value: T }>>
 export function inTransaction<T>(
   state: RuntimeState,
@@ -731,12 +880,19 @@ export function inTransaction<T>(
   state: RuntimeState,
   mode: TransactionMode,
   config: WriteConfig | ReadConfig,
-  body: (tx: ShellBody) => Promise<T>
+  body: (tx: Transaction) => Promise<T>
 ): Promise<Outcome<{ value: T }> | T> {
   const row: ModeRow = MODES[mode]
+  // Перевантаження тримають зв'язок: `write` дає тілу саму чергу, а решта —
+  // лише відправник; реалізація їх не розрізняє.
   return row.writes
     ? inWriteTransaction(state, row, config as WriteConfig, body)
-    : inReadTransaction(state, row, config as ReadConfig, body)
+    : inReadTransaction(
+        state,
+        row,
+        config as ReadConfig,
+        body as (tx: ShellBody) => Promise<T>
+      )
 }
 
 /** Звільнення після `COMMIT`; тег не `COMMIT` — відмова й знищення з'єднання. */
@@ -771,19 +927,19 @@ async function inReadTransaction<T>(
     (raw, phase, _commitSent, error) => readTerminal(raw, state, phase, error),
     async (queue) => {
       const budget = new ReadBudget(deadline, state.readTimeout)
-      await queue.run(
+      await Transaction.own(
+        queue,
         readSetupStatement(
           claims,
           budget.setup,
           state.readBudgetMs + 1000,
           role
-        ),
-        undefined,
-        true
+        )
       )
       queue.useReadBudget(budget)
     },
-    body
+    body,
+    state
   )
 }
 
@@ -809,7 +965,8 @@ export function inStartTransaction<T>(
     Infinity,
     (raw, _phase, _commitSent, error) => startTerminal(raw, source.log, error),
     async () => {},
-    body
+    body,
+    undefined
   )
 }
 
@@ -819,8 +976,9 @@ async function inReadOnly<T>(
   row: ModeRow,
   deadline: number,
   map: Mapper,
-  prepare: (queue: ShellQueue) => Promise<void>,
-  body: (tx: ShellBody) => Promise<T>
+  prepare: (queue: Transaction) => Promise<void>,
+  body: (tx: ShellBody) => Promise<T>,
+  runtime: RuntimeState | undefined
 ): Promise<T> {
   let client: DatabaseClient
   try {
@@ -829,11 +987,11 @@ async function inReadOnly<T>(
     throw map(raw, undefined, false, normalizeError(raw, true)).failure
   }
   const { log } = source
-  const queue = new ShellQueue(client, log, row, deadline, map)
+  const queue = new Transaction(client, log, row, deadline, map, runtime)
   let value: T | undefined
   let thrown: { error: unknown } | undefined
   try {
-    await queue.run(statement(row.begin), undefined, true)
+    await Transaction.own(queue, statement(row.begin))
     await prepare(queue)
     value = await body(queue.body())
   } catch (error) {
@@ -854,7 +1012,7 @@ async function inReadOnly<T>(
   }
   let tag: string
   try {
-    ;({ command: tag } = await queue.commit())
+    ;({ command: tag } = await Transaction.commit(queue))
   } catch (raw) {
     // Транзакція лише читала: збій `COMMIT` значення не скасовує, з'єднання
     // завершується за долею, яку назвав мапер.
@@ -869,7 +1027,7 @@ async function inWriteTransaction<T>(
   state: RuntimeState,
   row: ModeRow,
   { claims, role, deadline, command }: WriteConfig,
-  body: (tx: ShellBody) => Promise<T>
+  body: (tx: Transaction) => Promise<T>
 ): Promise<Outcome<{ value: T }>> {
   let client: DatabaseClient
   try {
@@ -885,13 +1043,14 @@ async function inWriteTransaction<T>(
       ),
     }
   }
-  const queue = new ShellQueue(
+  const queue = new Transaction(
     client,
     state.log,
     row,
     deadline,
-    (raw, phase, commitSent, error = normalizeError(raw)) =>
-      terminalOf(raw, state, phase, commitSent, error)
+    (raw, phase, commitSent, error = normalizeError(raw), deletes) =>
+      terminalOf(raw, state, phase, commitSent, error, deletes),
+    state
   )
   let value: { value: T } | undefined
   let tag = ""
@@ -899,28 +1058,27 @@ async function inWriteTransaction<T>(
     // Кадр команди — на весь проміжок `BEGIN`…`COMMIT`: виклик рантайму з
     // нього (хост-`log`, хук) — `command.nested` (спека П4 §6.5).
     await inCommand({ command, tx: queue, depth: 0 }, async () => {
-      await queue.run(statement(row.begin), undefined, true)
+      await Transaction.own(queue, statement(row.begin))
       // `statement_timeout` — від залишку бюджету: повтор після витраченого
       // часу не отримує повної стелі.
       const ms = timeoutMs(
         Math.min(STATEMENT_CEILING_MS, deadline - performance.now())
       )
-      await queue.run(
+      await Transaction.own(
+        queue,
         statement(
           COMMAND_CLAIMS_TEXT,
           claims,
           String(ms),
           String(state.lockTimeoutMs),
           String(state.budgetMs + 1000)
-        ),
-        undefined,
-        true
+        )
       )
       queue.useStatementTimeout(ms)
-      await queue.run(ROLE_STATEMENTS[role], undefined, true)
-      value = { value: await body(queue.body()) }
+      await queue.asRole(role)
+      value = { value: await body(queue) }
       await queue.settled()
-      ;({ command: tag } = await queue.commit())
+      ;({ command: tag } = await Transaction.commit(queue))
     })
   } catch (error) {
     // Відмова черги вже записана; решта — виняток тіла чи аномалія.

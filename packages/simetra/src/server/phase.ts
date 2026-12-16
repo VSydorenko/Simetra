@@ -48,7 +48,8 @@ import {
   literal,
   operationRefusalPath,
 } from "./read"
-import type { Statement, Transaction } from "./transaction"
+import type { Transaction } from "./db-transaction"
+import type { Statement } from "./transaction"
 import { checkNumberPrefix } from "./number-prefix"
 import { encodeItem } from "./values"
 import { invitationSecretHash, newInvitationSecret } from "./invitation-secret"

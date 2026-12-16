@@ -31,7 +31,7 @@ import {
   prepareInput,
   type PreparedOperation,
 } from "../phase"
-import type { Transaction } from "../transaction"
+import type { Transaction } from "../db-transaction"
 
 /**
  * Версія в пакеті й фази документа (`docs/architecture/posting.md` «Операції й

@@ -4,18 +4,12 @@ import {
   INVITATION_ACCEPT_FUNCTION_NAME,
   PRINCIPAL_ENROLL_FUNCTION_NAME,
   ROW_VERSION_EPOCH_FUNCTION_NAME,
-  SIGNAL_INVALIDATE_FUNCTION_NAME,
-  SIGNAL_MERGE_MODE,
-  SIGNAL_MODE_SETTING,
   STORAGE_ERRORS,
   STORAGE_FUNCTIONS,
-  ZERO_UUID,
-  type Change,
   type CommandError,
   type CommandResult,
   type ObjectModule,
   type RuntimeCatalog,
-  type RuntimeObject,
   type SessionClaims,
   CommandFailure,
   isActRefused,
@@ -24,9 +18,9 @@ import {
   sessionClaimsSchema,
   versionEpochSchema,
 } from "simetra/model"
-import type { ErrorPhase } from "./errors"
-import { inCommand, outsideCommand, rejectNested } from "./hook-context"
+import { outsideCommand, rejectNested } from "./hook-context"
 import type { Chain } from "./batch-version"
+import type { Transaction } from "./db-transaction"
 import {
   actForbidden,
   coreJson,
@@ -34,30 +28,15 @@ import {
   runPhase,
   type PreparedOperation,
 } from "./phase"
+import type { CommandDatabase } from "./port"
 import {
-  normalizeError,
-  type CommandDatabase,
-  type DatabaseClient,
-} from "./port"
-import {
-  COMMAND_CLAIMS_TEXT,
-  COMMAND_ROLE,
-  COMMIT,
-  FILES_ROLE,
   INTERNAL,
-  STATEMENT_CEILING_MS,
-  STATEMENT_TIMEOUT,
-  TIMEOUT,
-  endFailed,
-  releaseCommitted,
+  inTransaction,
   runAttempts,
   statement,
-  terminalOf,
-  timeoutMs,
   type Outcome,
-  type Terminal,
 } from "./db-transaction"
-import { ident, literal } from "./read"
+import { ident } from "./read"
 import { z } from "zod"
 
 /** One bound statement of the transaction. */
@@ -113,9 +92,6 @@ export interface RuntimeState {
   signalMergeThreshold: number
 }
 
-type QueryResult = Awaited<ReturnType<DatabaseClient["query"]>>
-
-const BEGIN = statement("BEGIN ISOLATION LEVEL READ COMMITTED")
 /**
  * The row version epoch of the database (`docs/architecture/data-read.md`
  * «Умовне читання й епоха версій»): the one statement of a read transaction and
@@ -141,238 +117,10 @@ export function epochOf(
   return parsed.data
 }
 
-/** Режим злиття сигналів до кінця транзакції (реалтайм «Злиття»). */
-const MERGE_MODE = statement(
-  `SELECT pg_catalog.set_config(${literal(SIGNAL_MODE_SETTING)}, ${literal(SIGNAL_MERGE_MODE)}, true)`
-)
-const INVALIDATE_TEXT = `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(SIGNAL_INVALIDATE_FUNCTION_NAME)}($1::uuid, $2::uuid, $3::uuid)`
 /** `current_user_id()` of the session claims: the command and `authorizeChannels` alike. */
 export const CURRENT_USER = statement(
   `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(CURRENT_USER_FUNCTION_NAME)}() AS user_id`
 )
-
-/**
- * One attempt of a command on one connection: the statement queue.
- * Одиниця черги — оператор чи неподільна пара; перша відмова
- * закриває чергу, і далі порт отримує лише `ROLLBACK`.
- */
-export class Transaction {
-  terminal: Terminal | undefined
-  readonly changes: Change[] = []
-  readonly afterCommit: (() => unknown)[] = []
-  /** The current user of the attempt (step 4 of §6.5). */
-  user = ""
-  act: { sub: string } | undefined
-  /**
-   * Claims сесії несуть ключ `act` за будь-якого значення — правило SQL
-   * (`claims ? 'act'`), а не лише `act` з рядковим `sub`.
-   */
-  actClaim = false
-  /** Фази, які вже почав `ctx.run` у цій спробі (межа `BATCH_MAX`, Ф1). */
-  nestedPhases = 0
-  /**
-   * Сигнальні фази спроби до режиму злиття. Лік — на спробу: повтор після
-   * `40001` починає нову транзакцію, а з нею й налаштування режиму.
-   */
-  private signalPhases = 0
-  private signalMerge = false
-  /** Пари (об'єкт, скоуп), які вже отримали `invalidate` у режимі злиття. */
-  private readonly invalidated = new Set<string>()
-  private tail: Promise<unknown> = Promise.resolve()
-  /**
-   * `statement_timeout` у силі, мс; `undefined` — до claims: поза транзакцією
-   * `set_config(…, true)` нічого не дає, а claims ставить його сам.
-   */
-  private statementTimeout: number | undefined
-  /** `COMMIT` надіслано: обрив далі — невідомий результат, не відкат. */
-  private commitSent = false
-  /**
-   * Об'єкти фаз `delete` спроби: відкладений `23503` приходить на `COMMIT`
-   * без фази, а відмова `referenced` мусить діяти й там (спека П4 §6.10).
-   */
-  private readonly deletes = new Set<RuntimeObject>()
-
-  /** `deadline` — мітка `performance.now()`, до якої має завершитися `run`. */
-  constructor(
-    private readonly client: DatabaseClient,
-    readonly state: RuntimeState,
-    private readonly deadline: number
-  ) {}
-
-  /** Runs a unit after the previous ones; resolves to its last result. */
-  enqueue(
-    unit: readonly Statement[],
-    phase?: ErrorPhase
-  ): Promise<QueryResult> {
-    if (phase?.kind === "write" && phase.operation === "delete") {
-      this.deletes.add(phase.object)
-    }
-    const result = this.tail.then(async () => {
-      let last: QueryResult = { rows: [], command: "" }
-      for (const { text, params } of unit) {
-        if (this.terminal !== undefined) throw this.terminal.failure
-        await this.budget(phase)
-        // Після бюджету й прелюдії: їхні відмови ще до `COMMIT`.
-        if (text === COMMIT.text) this.commitSent = true
-        last = await this.send(text, params, phase)
-      }
-      return last
-    })
-    this.tail = result.catch(() => undefined)
-    return result
-  }
-
-  /**
-   * Claims команди з межами часу; `statement_timeout` — від залишку бюджету,
-   * тож повтор після витраченого часу не отримує повної стелі.
-   */
-  async claims(claims: ClaimsText): Promise<void> {
-    const ms = timeoutMs(
-      Math.min(STATEMENT_CEILING_MS, this.deadline - performance.now())
-    )
-    const guard = String(this.state.budgetMs + 1000)
-    await this.enqueue([
-      statement(
-        COMMAND_CLAIMS_TEXT,
-        claims,
-        String(ms),
-        String(this.state.lockTimeoutMs),
-        guard
-      ),
-    ])
-    this.statementTimeout = ms
-  }
-
-  /**
-   * Перевірка бюджету перед оператором (єдина точка — `enqueue`): вичерпаний
-   * залишок — `command.timeout` без оператора; залишок, менший за чинну
-   * межу, — спершу нижча межа. Ціна — ще один круговий запит на оператор в
-   * останні 30 с бюджету.
-   */
-  private async budget(phase: ErrorPhase | undefined): Promise<void> {
-    const remaining = this.deadline - performance.now()
-    if (remaining <= 1) {
-      throw this.close({
-        failure: new CommandFailure(TIMEOUT),
-        retry: false,
-        destroy: false,
-      })
-    }
-    // Порівняння в цілих мілісекундах межі: дробовий залишок інакше завжди
-    // менший за своє ж округлення вгору й слав би прелюдію щоразу.
-    const ms = timeoutMs(remaining)
-    if (this.statementTimeout === undefined || ms >= this.statementTimeout) {
-      return
-    }
-    await this.send(STATEMENT_TIMEOUT, [String(ms)], phase)
-    this.statementTimeout = ms
-  }
-
-  private async send(
-    text: string,
-    params: readonly (string | null)[],
-    phase: ErrorPhase | undefined
-  ): Promise<QueryResult> {
-    try {
-      return await this.client.query(text, params)
-    } catch (raw) {
-      const deletes = text === COMMIT.text ? [...this.deletes] : []
-      throw this.close(
-        terminalOf(
-          raw,
-          this.state,
-          phase,
-          this.commitSent,
-          normalizeError(raw),
-          deletes
-        )
-      )
-    }
-  }
-
-  /**
-   * Лічить фазу, ядро якої щойно стало в чергу (реалтайм «Злиття»), коли
-   * `signals` — ядро фази шле сигнал (див. `phaseSignals` у `phase.ts`):
-   * `true` — фаза йде вже в режимі злиття, і ядро сигналу не шле.
-   * Фаза, що доводить лік до порогу, ще шле свій сигнал; режим ставиться
-   * одразу за її ядром, до будь-якої наступної фази, й більше не знімається.
-   * Лік синхронний із чергою: паралельні `ctx.run` хука лічаться в тому
-   * порядку, в якому їхні ядра йдуть до бази. Повертає й обіцянку оператора
-   * режиму, щоб фаза дочекалася його відмови.
-   */
-  signalPhase(
-    signals: boolean,
-    phase: ErrorPhase
-  ): { merged: boolean; switched?: Promise<unknown> } {
-    if (!signals) return { merged: false }
-    if (this.signalMerge) return { merged: true }
-    if (++this.signalPhases < this.state.signalMergeThreshold) {
-      return { merged: false }
-    }
-    this.signalMerge = true
-    const switched = this.enqueue([MERGE_MODE], phase)
-    // Відмову ядра фаза бачить першою; ця обіцянка тоді лишилася б без обробника.
-    switched.catch(() => undefined)
-    return { merged: false, switched }
-  }
-
-  /**
-   * `invalidate` пари (скоуп, об'єкт) у режимі злиття — один на пару, на
-   * фазі, а не перед `COMMIT`: пізніша фаза могла б вивести писаря зі
-   * скоупу, і режим відправки відхилив би сигнал. Пара — з каталогу й рядка
-   * ядра (реалтайм «Злиття»): нескоуплений об'єкт — `ZERO_UUID`.
-   */
-  async invalidate(
-    object: RuntimeObject,
-    scope: unknown,
-    phase: ErrorPhase
-  ): Promise<void> {
-    const scopeId = typeof scope === "string" ? scope : ZERO_UUID
-    const pair = `${object.id}:${scopeId}`
-    if (this.invalidated.has(pair)) return
-    this.invalidated.add(pair)
-    await this.enqueue(
-      [
-        statement(
-          INVALIDATE_TEXT,
-          object.id,
-          object.scopeKindId ?? ZERO_UUID,
-          scopeId
-        ),
-      ],
-      phase
-    )
-  }
-
-  /** Closes the queue; the first failure decides the attempt. */
-  close(terminal: Terminal): CommandFailure {
-    this.terminal ??= terminal
-    return terminal.failure
-  }
-
-  /** Fails the attempt with a non-database error. */
-  abort(error: CommandError): never {
-    throw this.close({
-      failure: new CommandFailure(error),
-      retry: false,
-      destroy: false,
-    })
-  }
-
-  /**
-   * Fails the attempt with `command.internal` for an anomaly — a database
-   * answer of the wrong shape or an unexpected exception — and logs it.
-   */
-  anomaly(error: unknown): never {
-    this.state.log({ kind: "database", error })
-    this.abort(INTERNAL)
-  }
-
-  /** Resolves once no unit is running. */
-  settled(): Promise<unknown> {
-    return this.tail
-  }
-}
 
 /**
  * Вкладення файлу в спробі `attachFile`: запис про розмір і тип
@@ -391,7 +139,7 @@ const PENDING_LEFT = statement(
   `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(STORAGE_FUNCTIONS.pendingLeft)}() AS pending`
 )
 
-/** Кроки 1–7 транзакції команди (спека П4 §6.5). */
+/** Кроки 4–7 транзакції команди (спека П4 §6.5); 1–3 і `COMMIT` — оболонка. */
 async function attempt(
   state: RuntimeState,
   command: { active: boolean },
@@ -402,64 +150,48 @@ async function attempt(
   fullTabularArrays: boolean,
   attach?: AttachStep
 ): Promise<Outcome> {
-  let client: DatabaseClient
-  try {
-    client = await state.database.connect()
-  } catch (raw) {
-    return {
-      terminal: terminalOf(
-        raw,
-        state,
-        undefined,
-        false,
-        normalizeError(raw, true)
-      ),
-    }
-  }
-  // Явний тип: виклики `never` звужують типи лише так.
-  const tx: Transaction = new Transaction(client, state, deadline)
-  tx.act = act
-  tx.actClaim = hasActClaim(claims)
-  const rows: (Record<string, unknown> | null)[] = []
-  let epoch = ""
-  let tag: string
-  try {
-    tag = await inCommand({ command, tx, depth: 0 }, async () => {
-      await tx.enqueue([BEGIN])
-      await tx.claims(claims)
-      await tx.enqueue([COMMAND_ROLE])
-      const { rows: users } = await tx.enqueue([CURRENT_USER])
+  const actClaim = hasActClaim(claims)
+  const outcome = await inTransaction(
+    state,
+    "write",
+    { claims, role: "command", deadline, command },
+    async (tx: Transaction) => {
+      tx.act = act
+      tx.actClaim = actClaim
+      const { rows: users } = await tx.send(CURRENT_USER)
       const user = users[0]?.user_id
       // Без дійсного користувача — жодної фази (Рт8).
       if (user == null) tx.abort({ code: "command.unauthenticated" })
       if (typeof user !== "string") tx.anomaly(new Error("user id is not text"))
       tx.user = user
       if (attach !== undefined) {
-        // Роль сховища — лише на цей оператор (Р17): `COMMAND_ROLE` у тій самій
-        // одиниці черги повертає роль команд, тож фаза `create` і хуки
-        // виконуються під нею. Відмова закриває чергу, і далі йде лише `ROLLBACK`.
-        await tx.enqueue([
-          FILES_ROLE,
+        // Роль сховища — лише на цей оператор (Р17): фаза `create` і хуки
+        // виконуються під роллю команд. Відмова закриває чергу, і далі йде
+        // лише `ROLLBACK`.
+        await tx.asRole("files")
+        await tx.send(
           statement(
             ATTACH_TEXT,
             attach.object,
             attach.id,
             String(attach.size),
             attach.type
-          ),
-          COMMAND_ROLE,
-        ])
+          )
+        )
+        await tx.asRole("command")
       }
       // Носій версій пакета — на спробу: повтор починає з порожнього.
       const chain: Chain = new Map()
+      const rows: (Record<string, unknown> | null)[] = []
       for (const op of ops) {
         rows.push(await runPhase(tx, op, fullTabularArrays, chain))
       }
       if (attach !== undefined) {
         // Запис, який не забрав тригер вкладення, означає, що `create` не
         // вставив рядок цього файлу: відкат, а не зафіксований облік без рядка.
-        const { rows: left } = await tx.enqueue([FILES_ROLE, PENDING_LEFT])
-        await tx.enqueue([COMMAND_ROLE])
+        await tx.asRole("files")
+        const { rows: left } = await tx.send(PENDING_LEFT)
+        await tx.asRole("command")
         if (left[0]?.pending === "t") {
           tx.abort({
             code: "command.rejected",
@@ -475,7 +207,7 @@ async function attempt(
       // транзакції, тож версії результату належать саме прочитаній епосі
       // (§7.2 п. 3, §7.4). Прочитана до записів, вона могла б змінитися між
       // оператором і записом.
-      const { rows: epochRows } = await tx.enqueue([EPOCH])
+      const { rows: epochRows } = await tx.send(EPOCH)
       let read: string | null = null
       try {
         read = epochOf(epochRows)
@@ -487,70 +219,22 @@ async function attempt(
       // застосування — там команда не пише. Відкат до `COMMIT`: відповідь
       // клієнтові мусить збігатися з долею транзакції.
       if (read === null) tx.anomaly(new Error("row version epoch is missing"))
-      epoch = read
-      return (await tx.enqueue([COMMIT])).command
-    })
-  } catch (error) {
-    return failedAttempt(tx, client, error)
-  }
-  const refused = committed(client, state, tag)
-  if (refused !== undefined) return refused
-  return {
-    // Єдине джерело — `PreparedOperation.reconciliation` (`prepareInput`);
-    // позиція не-`update` — `null` (спека П4 §6.9).
-    result: {
-      rows,
-      changes: tx.changes,
-      epoch,
-      reconciliation: ops.map((op) =>
-        op.action === "update" ? op.reconciliation : null
-      ),
-    },
-    afterCommit: tx.afterCommit,
-  }
-}
-
-/** Невдала спроба: відмова черги чи непередбачений виняток — завершення з'єднання. */
-async function failedAttempt(
-  tx: Transaction,
-  client: DatabaseClient,
-  error: unknown
-): Promise<{ terminal: Terminal }> {
-  // Непередбачений виняток (не відмова черги) — теж термінальний.
-  if (tx.terminal === undefined) {
-    if (error instanceof CommandFailure) {
-      tx.close({ failure: error, retry: false, destroy: false })
-    } else {
-      try {
-        tx.anomaly(error)
-      } catch {
-        // відмову вже записано в `tx.terminal`
+      return {
+        // Єдине джерело — `PreparedOperation.reconciliation` (`prepareInput`);
+        // позиція не-`update` — `null` (спека П4 §6.9).
+        result: {
+          rows,
+          changes: tx.changes,
+          epoch: read,
+          reconciliation: ops.map((op) =>
+            op.action === "update" ? op.reconciliation : null
+          ),
+        },
+        afterCommit: tx.afterCommit,
       }
     }
-  }
-  await tx.settled()
-  const terminal = tx.terminal!
-  await endFailed(client, terminal.destroy, tx.state.log)
-  return { terminal }
-}
-
-/** Звільнення після `COMMIT`; тег, що не `COMMIT`, — відмова, а не успіх. */
-function committed(
-  client: DatabaseClient,
-  state: RuntimeState,
-  tag: string
-): { terminal: Terminal } | undefined {
-  releaseCommitted(client, state.log)
-  if (tag === "COMMIT") return undefined
-  // Перервана транзакція відповідає на `COMMIT` тегом `ROLLBACK`: це не успіх.
-  state.log({ kind: "database", error: new Error(`COMMIT answered ${tag}`) })
-  return {
-    terminal: {
-      failure: new CommandFailure(INTERNAL),
-      retry: false,
-      destroy: false,
-    },
-  }
+  )
+  return "terminal" in outcome ? outcome : outcome.value
 }
 
 /**
@@ -783,53 +467,38 @@ async function runCommitted<A>(
   name: string
 ): Promise<A> {
   rejectNested()
-  const outcome = await runAttempts(state, (_, deadline) =>
-    committedAttempt(state, claims, call, parse, name, deadline)
+  const outcome = await runAttempts(state, (command, deadline) =>
+    committedAttempt(state, command, claims, call, parse, name, deadline)
   )
   if ("terminal" in outcome) throw outcome.terminal.failure
-  return outcome.answer
+  return outcome.value
 }
 
-async function committedAttempt<A>(
+function committedAttempt<A>(
   state: RuntimeState,
+  command: { active: boolean },
   claims: ClaimsText,
   call: Statement,
   parse: (text: unknown) => A | undefined,
   name: string,
   deadline: number
-): Promise<Outcome<{ answer: A }>> {
-  let client: DatabaseClient
-  try {
-    client = await state.database.connect()
-  } catch (raw) {
-    return {
-      terminal: terminalOf(
-        raw,
-        state,
-        undefined,
-        false,
-        normalizeError(raw, true)
-      ),
+): Promise<Outcome<{ value: A }>> {
+  return inTransaction(
+    state,
+    "write",
+    { claims, role: "command", deadline, command },
+    async ({ send }) => {
+      // Функція — першим оператором тіла: жоден оператор не бере знімок
+      // актора раніше (інакше прийняття відмовило б `rights-context`).
+      const { rows } = await send(call)
+      const answer = parse(rows[0]?.r)
+      // Відповідь не тієї форми — аномалія з відкатом, не зафіксована відмова.
+      if (answer === undefined) {
+        throw new Error(`${name} answered no known outcome`)
+      }
+      return answer
     }
-  }
-  const tx: Transaction = new Transaction(client, state, deadline)
-  let parsed: { answer: A } | undefined
-  let tag: string
-  try {
-    await tx.enqueue([BEGIN])
-    await tx.claims(claims)
-    await tx.enqueue([COMMAND_ROLE])
-    const { rows } = await tx.enqueue([call])
-    const answer = parse(rows[0]?.r)
-    parsed = answer === undefined ? undefined : { answer }
-    if (parsed === undefined) {
-      tx.anomaly(new Error(`${name} answered no known outcome`))
-    }
-    ;({ command: tag } = await tx.enqueue([COMMIT]))
-  } catch (error) {
-    return failedAttempt(tx, client, error)
-  }
-  return committed(client, state, tag) ?? parsed
+  )
 }
 
 /**

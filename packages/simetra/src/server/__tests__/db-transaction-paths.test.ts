@@ -92,8 +92,6 @@ interface Path {
   body: string[]
   /** Оператор тіла, на якому ламаємо; решта тіла до нього виконується. */
   failBody: string
-  /** Шлях на оболонці `db-transaction.ts` (Р-368-6, Р-368-7 (7)): тег ≠ `COMMIT` — знищення. */
-  onShell?: true
   /** Транзакція читання: збій `COMMIT` значення не скасовує (Р-368-6, Р-368-7 (6)). */
   keepsValue?: true
   observe(fault: Fault): Promise<Observed>
@@ -204,7 +202,6 @@ const inspectPath: Path = {
     "applied catalog",
   ],
   failBody: "applied catalog",
-  onShell: true,
   keepsValue: true,
   async observe(fault) {
     const db = fakeDatabase({
@@ -231,7 +228,6 @@ const readPartsPath: Path = {
   setup: ["claims", "epoch"],
   body: ["read"],
   failBody: "read",
-  onShell: true,
   keepsValue: true,
   observe: onRuntime(
     {
@@ -273,7 +269,6 @@ const shortPath: Path = {
   setup: ["claims"],
   body: ["current user", "channels"],
   failBody: "channels",
-  onShell: true,
   keepsValue: true,
   observe: onRuntime(
     {
@@ -461,7 +456,6 @@ const shortReadPath: Path = {
   setup: ["claims"],
   body: ["principal session"],
   failBody: "principal session",
-  onShell: true,
   keepsValue: true,
   observe: onRuntime(
     {
@@ -483,7 +477,6 @@ const ensurePath: Path = {
   setup: ["claims", "role:simetra_files"],
   body: ["ensure"],
   failBody: "ensure",
-  onShell: true,
   async observe(fault) {
     let connects = 0
     const db = fakeDatabase({
@@ -653,7 +646,7 @@ describe.each(PATHS)("transaction path: $name", (path) => {
     expect(observed.calls).toEqual([
       ...through(path, "body"),
       "COMMIT",
-      path.onShell ? "destroy" : "release",
+      "destroy",
     ])
     expect(observed.log).toEqual([
       [{ kind: "database", error: expect.any(Error) }],

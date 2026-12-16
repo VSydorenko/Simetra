@@ -23,7 +23,7 @@ import type {
 import { withObject } from "./errors"
 import type { PreparedOperation } from "./phase"
 import { executeRead, prepareRead } from "./read"
-import type { Transaction } from "./transaction"
+import type { Transaction } from "./db-transaction"
 
 /** The async context of a running command: its attempt and phase depth. */
 export interface Frame {
