@@ -517,7 +517,7 @@ describe("CommandRuntime.read", () => {
     expect(log.mock.calls).toEqual([[{ kind: "database", error: raw }]])
   })
 
-  it("keeps the rows of a COMMIT answered ROLLBACK and logs it", async () => {
+  it("refuses a COMMIT answered ROLLBACK as command.internal, destroys the connection and logs it", async () => {
     // Відповідь діє лише на читання: створення рантайму теж має `COMMIT`.
     let armed = false
     const { db, runtime, log } = await setup((text, params) =>
@@ -526,13 +526,10 @@ describe("CommandRuntime.read", () => {
         : rows(text, params)
     )
     armed = true
-    expect(await runtime.read(session, { object: RIGHTS, id: OTHER })).toEqual({
-      rows: [
-        { ref: OTHER, version: 2, code: "R" },
-        { ref: ID, version: 3, code: "R" },
-      ],
-    })
-    expect(db.calls).toEqual(read(byId, REQUEST_ROLE))
+    expect(
+      await failureOf(runtime.read(session, { object: RIGHTS, id: OTHER }))
+    ).toEqual({ code: "command.internal" })
+    expect(db.calls).toEqual([...opened(), byId, COMMIT, { release: true }])
     expect(log.mock.calls).toEqual([
       [{ kind: "database", error: expect.any(Error) }],
     ])

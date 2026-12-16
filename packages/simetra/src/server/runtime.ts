@@ -54,7 +54,7 @@ import {
   type ReconcileReport,
   type ReconcileSource,
 } from "./reconcile"
-import { type ErrorPhase, type ReadTarget } from "./errors"
+import { type ReadTarget } from "./errors"
 import { invitationSecretHash } from "./invitation-secret"
 import {
   isPrincipalKeyText,
@@ -63,11 +63,7 @@ import {
 } from "./principal-key"
 import { originRefused, type RequestOrigin } from "./origin"
 import { rejectNested } from "./hook-context"
-import {
-  normalizeError,
-  type CommandDatabase,
-  type DatabaseClient,
-} from "./port"
+import { type CommandDatabase } from "./port"
 import {
   executeRead,
   ident,
@@ -91,17 +87,12 @@ import {
   type UploadLimits,
 } from "./files"
 import {
-  COMMIT,
-  ReadBudget,
+  BudgetExpired,
   inStartTransaction,
   inTransaction,
   runAttempts,
   type Send,
   type ShellBody,
-  endFailed,
-  readRefusal,
-  readSetupStatement,
-  releaseCommitted,
   statement,
 } from "./db-transaction"
 import {
@@ -596,7 +587,6 @@ function checkModules(
 
 // Читання частин: один знімок на всі; транзакція лише для читання на цьому
 // рівні помилок серіалізації не дає (Рд41).
-const BEGIN_READ = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
 // Факти ролі входу судять `session_user`, а не ім'я: `'MEMBER'` бачить саму
 // роль і будь-яке членство, зокрема без успадкування — `SET ROLE` однаково
 // дає владу ролі. Відсутня роль дає `false`, а не `42704`: підзапити з
@@ -1364,13 +1354,6 @@ type RightsEntry = { index: number; rights: ReadRightsPart }
 type PlannedPart =
   RightsEntry | { index: number; object: ReadTarget; plan: ReadPlan }
 
-/** Відмова бази в читанні, уже змапована; будь-що інше в транзакції — аномалія. */
-class Refused {
-  constructor(readonly refusal: ReturnType<typeof readRefusal>) {}
-}
-
-// Дедлайн перед оператором частини: транзакція ціла, частина не виконана.
-const EXPIRED = Symbol("expired")
 const TIMEOUT: CommandError = { code: "command.timeout" }
 const INTERNAL: CommandError = { code: "command.internal" }
 const UNAVAILABLE: CommandError = { code: "command.unavailable" }
@@ -1470,12 +1453,6 @@ async function readParts(
       items[index] = { ok: false, error }
     }
   }
-  const refusalOf = (error: unknown) => {
-    if (error instanceof Refused) return error.refusal
-    // Відповідь не тієї форми: транзакцію відкочено, назовні — лише код.
-    state.log({ kind: "database", error })
-    return { error: INTERNAL, destroy: false, lost: false }
-  }
   // Значення частини `rights` з уже відомого знімка; `true` — бюджет відповіді
   // зупинив пакет після неї.
   const placeRights = async (
@@ -1498,124 +1475,99 @@ async function readParts(
     }
     return { epoch: null, items }
   }
-  // Бюджет — на всю транзакцію разом із чеканням з'єднання, як і в команди.
-  const deadline = performance.now() + state.readBudgetMs
-  let client: DatabaseClient
+  // Частини, що вже мають значення в `items`, — до кінця тіла; після нього
+  // значення стоїть лише з відповіддю `COMMIT`.
+  let epoch: string | null = null
+  let started = false
+  let completed = false
   try {
-    client = await state.database.connect()
-  } catch (raw) {
-    rest(0, readRefusal(raw, state, undefined, normalizeError(raw, true)).error)
-    return { epoch: null, items }
-  }
-  // Фаза читання — лише для операторів будівника: `22P02` там — вхід клієнта.
-  const send = async (
-    statement: { text: string; params: readonly (string | null)[] },
-    phase?: ErrorPhase
-  ) => {
-    try {
-      return await client.query(statement.text, statement.params)
-    } catch (raw) {
-      throw new Refused(readRefusal(raw, state, phase))
-    }
-  }
-  let budget: ReadBudget
-  let epoch: string | null
-  try {
-    await send({ text: BEGIN_READ, params: [] })
-    budget = new ReadBudget(deadline, state.readTimeout)
-    await send(
-      readSetupStatement(claims, budget.setup, state.readBudgetMs + 1000, role)
-    )
-    // Епоху бази знає лише транзакція: проєкцію з `known` будівник рендерить
-    // після цього оператора. Окремим оператором під роллю читання: `EXECUTE`
-    // функції перевіряється на старті виконавця, а в операторі налаштування
-    // роль ще — роль входу.
-    epoch = epochOf((await send(EPOCH)).rows)
-  } catch (error) {
-    // Жодна частина не виконана: збій прелюдії — помилка кожної.
-    const refusal = refusalOf(error)
-    await endFailed(client, refusal.destroy, state.log)
-    rest(0, refusal.error)
-    return { epoch: null, items }
-  }
-  const runIn = async (
-    statement: { text: string; params: readonly (string | null)[] },
-    phase?: ErrorPhase
-  ) => {
-    const step = budget.next()
-    if (step === "expired") throw EXPIRED
-    if (step !== undefined) await send(step)
-    return (await send(statement, phase)).rows
-  }
-  const run: ReadStatementRunner = (statement, target) =>
-    runIn(statement, { kind: "read", object: target })
-  for (const [n, entry] of planned.entries()) {
-    const { index } = entry
-    try {
-      if ("rights" in entry) {
-        let snapshot = ANONYMOUS_SNAPSHOT
-        if (!anonymous) {
-          const rows = await runIn(RIGHTS_SNAPSHOT_STATEMENT)
+    await inTransaction(
+      state,
+      "snapshot",
+      { claims, role },
+      async ({ send }) => {
+        // Епоху бази знає лише транзакція: проєкцію з `known` будівник рендерить
+        // після неї. Окремим оператором під роллю читання: `EXECUTE` функції
+        // перевіряється на старті виконавця, а в операторі налаштування
+        // роль ще — роль входу.
+        epoch = epochOf((await send(EPOCH)).rows)
+        started = true
+        // Фаза читання — лише для операторів будівника: `22P02` там — вхід клієнта.
+        const run: ReadStatementRunner = async (statement, target) =>
+          (await send(statement, { kind: "read", object: target })).rows
+        for (const [n, entry] of planned.entries()) {
+          const { index } = entry
           try {
-            snapshot = snapshotFromRows(rows)
+            if ("rights" in entry) {
+              let snapshot = ANONYMOUS_SNAPSHOT
+              if (!anonymous) {
+                const rows = (await send(RIGHTS_SNAPSHOT_STATEMENT)).rows
+                try {
+                  snapshot = snapshotFromRows(rows)
+                } catch (error) {
+                  // Функція відповіла не тим, що обіцяє схема: дефект бази чи
+                  // версій, не вхід клієнта. Транзакція ціла — частина лише
+                  // собі відмовляє.
+                  state.log({ kind: "database", error })
+                  items[index] = { ok: false, error: INTERNAL }
+                  continue
+                }
+              }
+              if (await placeRights(index, entry.rights, snapshot)) {
+                rest(n + 1, OVER_BUDGET)
+                break
+              }
+              continue
+            }
+            const { object, plan } = entry
+            // Рядки декодуються до `COMMIT`: з них оператор `include` бере id.
+            const value = await executeRead(object, plan, run, epoch)
+            // Відмова частини без бази (`tabular-too-large`) транзакції не рве.
+            if ("error" in value) {
+              items[index] = { ok: false, error: value.error }
+              continue
+            }
+            items[index] = { ok: true, value }
+            if (options?.fit?.(index, value) === "overflow") {
+              rest(n + 1, OVER_BUDGET)
+              break
+            }
           } catch (error) {
-            // Функція відповіла не тим, що обіцяє схема: дефект бази чи
-            // версій, не вхід клієнта. Транзакція ціла — частина лише
-            // собі відмовляє.
-            state.log({ kind: "database", error })
-            items[index] = { ok: false, error: INTERNAL }
-            continue
+            // Дедлайн: транзакція ціла, виконані частини лишають результати;
+            // значення пропущеного оператора тіло не підставляє.
+            if (error instanceof BudgetExpired) {
+              rest(n, TIMEOUT)
+              break
+            }
+            // Помилка бази скасовує транзакцію (точок збереження немає): частина —
+            // зі своєю помилкою, наступні — без виконання. Оболонка вже
+            // запам'ятала відмову оператора й відкотить транзакцію; не відмова
+            // бази (рядок не тієї форми) оболонка внесе в журнал сама.
+            const failure =
+              error instanceof CommandFailure ? error.error : INTERNAL
+            items[index] = { ok: false, error: failure }
+            rest(
+              n + 1,
+              failure.code === "command.unavailable" ? UNAVAILABLE : ABORTED
+            )
+            throw error
           }
         }
-        if (await placeRights(index, entry.rights, snapshot)) {
-          rest(n + 1, OVER_BUDGET)
-          break
-        }
-        continue
+        completed = true
       }
-      const { object, plan } = entry
-      // Рядки декодуються до `COMMIT`: з них оператор `include` бере id.
-      const value = await executeRead(object, plan, run, epoch)
-      // Відмова частини без бази (`tabular-too-large`) транзакції не рве.
-      if ("error" in value) {
-        items[index] = { ok: false, error: value.error }
-        continue
-      }
-      items[index] = { ok: true, value }
-      if (options?.fit?.(index, value) === "overflow") {
-        rest(n + 1, OVER_BUDGET)
-        break
-      }
-    } catch (error) {
-      // Дедлайн: транзакція ціла, виконані частини лишають результати.
-      if (error === EXPIRED) {
-        rest(n, TIMEOUT)
-        break
-      }
-      // Помилка бази скасовує транзакцію (точок збереження немає): частина —
-      // зі своєю помилкою, наступні — без виконання.
-      const refusal = refusalOf(error)
-      items[index] = { ok: false, error: refusal.error }
-      rest(n + 1, refusal.lost ? UNAVAILABLE : ABORTED)
-      await endFailed(client, refusal.destroy, state.log)
-      return { epoch, items }
-    }
-  }
-  // Транзакція лише читає, а кожна частина вже отримала рядки свого знімка:
-  // збій `COMMIT` (і обрив з'єднання) результатів не скасовує — з'єднання
-  // лише завершується як після відмови.
-  let tag: string
-  try {
-    ;({ command: tag } = await send(COMMIT))
+    )
   } catch (error) {
-    await endFailed(client, refusalOf(error).destroy, state.log)
-    return { epoch, items }
-  }
-  releaseCommitted(client, state.log)
-  // `ROLLBACK` на `COMMIT` — аномалія (перервану транзакцію відкочує
-  // гілка відмови частини): у журнал, результати лишаються.
-  if (tag !== "COMMIT") {
-    state.log({ kind: "database", error: new Error(`COMMIT answered ${tag}`) })
+    // Відмова до першої частини (з'єднання, налаштування, епоха): жодна частина
+    // не виконана, помилка кожної.
+    if (!started) {
+      rest(0, error instanceof CommandFailure ? error.error : INTERNAL)
+      return { epoch: null, items }
+    }
+    // Відмова оператора частини: частини вже записані тілом.
+    if (!completed) return { epoch, items }
+    // Тіло скінчилось, а `COMMIT` відповів не `COMMIT`: жодне значення не стоїть.
+    rest(0, INTERNAL)
+    return { epoch: null, items }
   }
   return { epoch, items }
 }

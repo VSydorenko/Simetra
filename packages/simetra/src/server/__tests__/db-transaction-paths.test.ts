@@ -231,6 +231,7 @@ const readPartsPath: Path = {
   setup: ["claims", "epoch"],
   body: ["read"],
   failBody: "read",
+  onShell: true,
   keepsValue: true,
   observe: onRuntime(
     {
@@ -644,13 +645,11 @@ describe.each(PATHS)("transaction path: $name", (path) => {
     expect(observed.log).toEqual([[{ kind: "database", error: lost }]])
   })
 
-  it("COMMIT answers ROLLBACK: not a success; shell paths destroy the connection, the read batch keeps its rows; logged once", async () => {
+  it("COMMIT answers ROLLBACK: not a success; the connection is destroyed; logged once", async () => {
     const observed = await path.observe({
       over: (text) => (text === "COMMIT" ? { command: "ROLLBACK" } : undefined),
     })
-    expect(observed.verdict).toBe(
-      path.name === "readParts" ? "ok" : "command.internal"
-    )
+    expect(observed.verdict).toBe("command.internal")
     expect(observed.calls).toEqual([
       ...through(path, "body"),
       "COMMIT",

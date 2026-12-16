@@ -626,6 +626,22 @@ describe("createDataHandler: steps 4–6", () => {
     expect(db.calls).toStrictEqual([])
   })
 
+  it("COMMIT answered ROLLBACK refuses every part: the batch refusal outranks the decided parts", async () => {
+    // Відповідь діє лише на читання пакета: створення рантайму теж має `COMMIT`.
+    let armed = false
+    const { db, handle } = await harness((text, params) =>
+      armed && text === "COMMIT"
+        ? { command: "ROLLBACK" }
+        : regionRows(text, params)
+    )
+    armed = true
+    const items = itemsOf(await handle(session, readOf({}), IN_PROCESS))
+    expect(items).toStrictEqual([
+      { ok: false, error: { code: "command.internal" } },
+    ])
+    expect(db.calls.at(-1)).toStrictEqual({ release: true })
+  })
+
   it("read under inProcess returns wire rows", async () => {
     const { calls, handle } = await harness(regionRows)
     const value = valueOf(await handle(session, readOf({}), IN_PROCESS))
