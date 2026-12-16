@@ -664,3 +664,19 @@ export type WritableReason =
 
 /** The answer of `CoreSession.writable`: `"ok"` or the first reason. */
 export type WritableAnswer = "ok" | WritableReason
+
+/** The target of `DataWriter.perform`: one row, a new row, or a selection. */
+export type PerformTarget =
+  | { readonly key: Key; readonly expectedVersion: number }
+  | { readonly new: true; readonly creatorMember?: Values }
+  | readonly { readonly key: Key; readonly expectedVersion: number }[]
+
+/**
+ * The payload of `DataWriter.perform`; a field the action does not take is
+ * ignored.
+ */
+export interface PerformPayload {
+  readonly values?: Values
+  readonly tabularSections?: unknown
+  readonly mark?: boolean
+}

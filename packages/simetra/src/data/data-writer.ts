@@ -7,7 +7,14 @@ import type {
   UpdateLineOptions,
   UpdateOptions,
 } from "./store/overlay"
-import type { Key, Mutation, ObjectName, Values } from "./store/types"
+import type {
+  Key,
+  Mutation,
+  ObjectName,
+  PerformPayload,
+  PerformTarget,
+  Values,
+} from "./store/types"
 
 /**
  * The write API of the data runtime (P4-B spec §7.1). Each call is one
@@ -113,6 +120,45 @@ export interface DataWriter {
     options: MarkDeletionOptions
   ): Mutation
   /**
+   * Performs a standard action by name (P4-B spec §7.1 «Пакет команди»):
+   * `update` and `markDeletion` take a row `{ key, expectedVersion }` or an
+   * array of rows, `create` takes `{ new: true, creatorMember? }`. The action
+   * goes to the method of the same name with the target and the payload
+   * (`values` for `update` and `create`, `mark` for `markDeletion`); a payload
+   * field the action does not take is ignored. A row target gives one
+   * {@link Mutation}, an array gives `readonly Mutation[]` in the order of the
+   * targets, each an independent mutation of its own key; an empty array gives
+   * `[]`. Every target of a selection is validated before the first mutation
+   * starts, so a synchronous error never leaves half of a selection running.
+   * `markDeletion` settles `{ ok: true, rows: [undefined] }` locally, without
+   * the transport, only when the row is confirmed, already has the requested
+   * mark and the key has no own mutation; otherwise it sends a `run` as the
+   * method does. Throws synchronously, before the transport, only for a
+   * caller error. A `TypeError` states a stable code in its text: an object
+   * outside the catalog (`data.perform-unknown-object`), a name that is not a
+   * standard action (`data.perform-unknown-action`; custom actions arrive
+   * with #816), a standard action the writer does not perform
+   * (`data.perform-not-performable`), `delete` until #208
+   * (`data.perform-delete-pending`), an action given a target of the wrong
+   * form (`data.perform-target-mismatch`), `markDeletion` without a boolean
+   * `mark` (`data.perform-mark-required`), and `tabularSections` in
+   * `update` or `create` until #806 (`data.perform-tabular-sections-pending`).
+   * `DataError` `data.version-required` for an `expectedVersion` that is not
+   * a safe integer of at least 1; it is thrown before the `noop` decision.
+   */
+  perform(
+    object: ObjectName,
+    action: string,
+    target: Extract<PerformTarget, readonly unknown[]>,
+    payload?: PerformPayload
+  ): readonly Mutation[]
+  perform(
+    object: ObjectName,
+    action: string,
+    target: Exclude<PerformTarget, readonly unknown[]>,
+    payload?: PerformPayload
+  ): Mutation
+  /**
    * Adds one line to a tabular section of the owner row: `line` is the new
    * line's id (the client gives it, `crypto.randomUUID`), `values` its
    * attributes. A line delta is a mutation of the owner key: it waits in the
@@ -193,6 +239,7 @@ export function createWriter(core: CoreSession): DataWriter {
     create: (object, values, options) => core.create(object, values, options),
     markDeletion: (object, id, mark, options) =>
       core.markDeletion(object, id, mark, options),
+    perform: core.perform,
     addLine: (object, owner, section, line, values) =>
       core.addLine(object, owner, section, line, values),
     updateLine: (object, owner, section, line, values, options) =>
