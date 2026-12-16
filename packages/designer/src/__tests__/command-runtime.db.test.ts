@@ -817,6 +817,71 @@ describe("command runtime over the engine target", () => {
     )
   })
 
+  // І-368-6: гейт — перший оператор, роль до нього не перемикається. Вхід,
+  // привілейований і без членства в ролі команд, дістає `privileged-login`, а
+  // не `internal` від відмови `SET LOCAL ROLE`.
+  it("login gate: a privileged login without the command role is privileged-login, not internal", async () => {
+    await withRuntimeLogin(
+      env.login,
+      [owner],
+      async (login) => {
+        expect(await gate(login)).toEqual(privileged("owner"))
+      },
+      "gate_nocmd"
+    )
+  })
+
+  // І-368-7: членство доводить факт `pg_has_role(…, 'SET')`, а не помилка
+  // `SET LOCAL ROLE`; грант без `SET` — `false` в тій самій транзакції.
+  it("membership of the request role with SET FALSE is read-role-missing, and readFallback replaces it", async () => {
+    await withRuntimeLogin(
+      env.login,
+      [PLATFORM_ROLES.command, REQUEST_ROLE],
+      async (login) => {
+        const role = decodeURIComponent(new URL(login).username)
+        const su = await superuserClient(new URL(login).pathname.slice(1))
+        try {
+          await su.query(
+            `revoke ${quoteIdent(REQUEST_ROLE)} from ${quoteIdent(role)}`
+          )
+          await su.query(
+            `grant ${quoteIdent(REQUEST_ROLE)} to ${quoteIdent(role)} with inherit true, set false`
+          )
+        } finally {
+          await su.end()
+        }
+        const pool = new pg.Pool({ connectionString: login })
+        try {
+          expect(await refusal(runtime(fromPgPool(pool)))).toEqual({
+            code: "command.read-role-missing",
+            role: REQUEST_ROLE,
+          })
+          await expect(
+            runtime(fromPgPool(pool), { readFallback: true })
+          ).resolves.toHaveProperty("run")
+        } finally {
+          await pool.end()
+        }
+      },
+      "set_false"
+    )
+  })
+
+  it("a login without membership in the files role is read-role-missing with that role", async () => {
+    await withRuntimeLogin(
+      env.login,
+      [PLATFORM_ROLES.command, REQUEST_ROLE],
+      async (login) => {
+        expect(await gate(login)).toEqual({
+          code: "command.read-role-missing",
+          role: PLATFORM_ROLES.files,
+        })
+      },
+      "nofiles",
+      { withoutFiles: true }
+    )
+  })
+
   it("login gate: the simetra_runtime form of the login role creates the runtime", async () => {
     await expect(runtime(fromPgPool(env.direct))).resolves.toHaveProperty("run")
   })
