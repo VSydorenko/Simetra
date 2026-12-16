@@ -61,6 +61,28 @@ export const COMMAND_CORE_ERRORS = {
     errcode: "P0001",
     message: "principal.not-pending",
   },
+  // Функції ключів принципала (спека ключів §5.3): та сама форма. Невдалий
+  // вхід і сесія відмов не кидають — повертають `NULL`, і T3 дає
+  // `principal.invalid-key` без коду бази.
+  principalNotMachine: {
+    errcode: "P0001",
+    message: "principal.not-machine",
+  },
+  principalKeyLimit: {
+    errcode: "P0001",
+    message: "principal.key-limit",
+  },
+  principalOwnSessionKey: {
+    errcode: "P0001",
+    message: "principal.own-session-key",
+  },
+  // Сесія без дійсного користувача посеред транзакції (спека ключів §5.3):
+  // ключ сесії помер, поки функція ключів чекала на замку принципала. Та
+  // сама форма, що в `principal.*`; T3 мапить її в `command.unauthenticated`.
+  unauthenticated: {
+    errcode: "P0001",
+    message: "command.unauthenticated",
+  },
   // Відмова проведеного документа (`docs/architecture/posting.md` «Незмінність
   // проведеного», «Ядро документа»): `mark_deletion` на рядку зі станом
   // «проведено»; оболонка проведення ділить пару з `post` і тригером
@@ -131,10 +153,30 @@ export const RIGHTS_REQUIRE_ERROR = {
  */
 export const INVITATION_ACCEPT_FUNCTION_NAME = "invitation_accept"
 
+/**
+ * The principal key functions in the `simetra` schema that T3 calls by name
+ * (principal keys spec §5.3, §5.4): T1 generates them only with
+ * `principals`; the issue and revoke functions come from the runtime catalog.
+ */
+export const PRINCIPAL_ENROLL_FUNCTION_NAME = "principal_enroll"
+export const PRINCIPAL_SESSION_FUNCTION_NAME = "principal_session"
+export const PRINCIPAL_KEYS_OF_FUNCTION_NAME = "principal_keys_of"
+
 /** Тригер ієрархії відмовляє поза `READ COMMITTED` (спека П4 §6.6). */
 export const HIERARCHY_ISOLATION_ERROR = {
   errcode: "0A000",
   message: "hierarchy.isolation",
+} as const
+
+/**
+ * Писарі ключів принципала (`principal_key_put`, `principal_key_revoke`,
+ * `principal_enroll`) відмовляють поза `READ COMMITTED` (спека ключів §5.3):
+ * замок принципала серіалізує їх лише тоді, коли оператор після замка
+ * бачить закомічене відкликання чи перев'язку.
+ */
+export const PRINCIPAL_KEY_ISOLATION_ERROR = {
+  errcode: "0A000",
+  message: "principal-key.isolation",
 } as const
 
 /**

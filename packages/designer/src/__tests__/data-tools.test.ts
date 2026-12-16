@@ -542,6 +542,37 @@ describe("data tools", TOOL_PIPELINE, () => {
     }
   )
 
+  // Спека ключів §5.3: ключ принципала ліг би в результат, який читає
+  // модель, — ні видачі, ні відкликання за жодних прапорців.
+  it.each([
+    ["issuePrincipalKey", { allowRightsWrite: false }],
+    ["issuePrincipalKey", { allowRightsWrite: true }],
+    ["revokePrincipalKey", { allowRightsWrite: false }],
+    ["revokePrincipalKey", { allowRightsWrite: true }],
+  ] as const)(
+    "refuses %s before compiling and opening the data: %j",
+    async (action, flags) => {
+      const stub = stubData()
+      const r = await invoke(
+        dataCommandTool,
+        {
+          operations: [
+            {
+              action,
+              object: { kind: "Catalog", name: "Users" },
+              id: ID,
+            },
+          ],
+        },
+        { ...options(stub.resource), ...flags }
+      )
+      expect(r).toMatchObject({ ok: false, refusal: { reason: "refused" } })
+      expect(r.refusal!.message).toContain(action)
+      expect(r).not.toHaveProperty("data")
+      expect(stub.counts.open).toBe(0)
+    }
+  )
+
   // Скоуп не вибрано: діагностика замість даних, і жоден оператор команди
   // до бази не доходить — пакет не виконано.
   it("refuses a create without scope when the user has none, before the command", async () => {

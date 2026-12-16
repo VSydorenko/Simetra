@@ -4,6 +4,7 @@ import {
   PLATFORM_SCHEMA,
   CURRENT_USER_FUNCTION_NAME,
   INVITATION_ACCEPT_FUNCTION_NAME,
+  PRINCIPAL_ENROLL_FUNCTION_NAME,
   ROW_VERSION_EPOCH_FUNCTION_NAME,
   SESSION_CLAIMS_SETTING,
   SIGNAL_INVALIDATE_FUNCTION_NAME,
@@ -20,7 +21,10 @@ import {
   type RuntimeObject,
   type SessionClaims,
   CommandFailure,
+  isActRefused,
   isPlainObject,
+  serviceClaimsRefusal,
+  sessionClaimsSchema,
   versionEpochSchema,
 } from "simetra/model"
 import { logsDatabaseError, mapDatabaseError, type ErrorPhase } from "./errors"
@@ -28,6 +32,7 @@ import { inCommand, outsideCommand, rejectNested } from "./hook-context"
 import type { Chain } from "./batch-version"
 import {
   actForbidden,
+  coreJson,
   prepareInput,
   runPhase,
   type PreparedOperation,
@@ -227,7 +232,7 @@ const READ_SETUP_TEXT =
  * the read role.
  */
 export const readSetupStatement = (
-  claims: string,
+  claims: ClaimsText,
   statementMs: number,
   guardMs: number,
   role: string
@@ -454,7 +459,7 @@ export class Transaction {
    * Claims команди з межами часу; `statement_timeout` — від залишку бюджету,
    * тож повтор після витраченого часу не отримує повної стелі.
    */
-  async claims(claims: string): Promise<void> {
+  async claims(claims: ClaimsText): Promise<void> {
     const ms = timeoutMs(
       Math.min(STATEMENT_CEILING_MS, this.deadline - performance.now())
     )
@@ -663,7 +668,7 @@ const PENDING_LEFT = statement(
 async function attempt(
   state: RuntimeState,
   command: { active: boolean },
-  claims: string,
+  claims: ClaimsText,
   act: { sub: string } | undefined,
   ops: readonly PreparedOperation[],
   deadline: number,
@@ -935,6 +940,56 @@ export function hasActClaim(claims: string | undefined): boolean {
   }
 }
 
+const UNAUTHENTICATED: CommandError = { code: "command.unauthenticated" }
+
+declare const CLAIMS_BRAND: unique symbol
+
+/**
+ * Claims text that only the T3 serializer produces (`claimsText`,
+ * `NO_CLAIMS`): every statement that sets the session claims accepts only
+ * this type, so a claims text built past the serializer is a type error.
+ */
+// Р-ПМ2-13: правило «один серіалізатор» тримає компілятор на приймачах, а не
+// пошук форми виклику: обгортка чи інше ім'я параметра його не обійдуть.
+export type ClaimsText = string & { readonly [CLAIMS_BRAND]: true }
+
+/**
+ * Claims, яких немає: функції ключів, що не судять актора (вхід, сесія за
+ * ключем), кличуть під роллю команд без сесії; `current_user_id()` читає
+ * порожнє налаштування як `NULL` (спека ключів §5.3, §5.4).
+ */
+export const NO_CLAIMS = "" as ClaimsText
+
+/**
+ * Claims сесії текстом для бази — єдиний серіалізатор T3 (Р-ПМ2-13):
+ * жоден інший код `server/` claims не серіалізує. Відмови службових claims
+ * (`serviceClaimsRefusal`, спека ключів §5.4) судить завжди, і над тим
+ * текстом, який отримає база, а не над об'єктом: `toJSON` чи геттер дали б
+ * базі інше. `schema` — ще й повний суд `sessionClaimsSchema` (читання й
+ * методи; без `sub` політики бачили б анонімний запит, Рт8); `run`,
+ * `attachFile` і прийняття схеми не судять — анонімна команда йде, як
+ * була, і її судить `current_user_id()`. Відмова — `command.unauthenticated`
+ * до бази; claims, читання яких кидає, — `command.internal`.
+ */
+export function claimsText(
+  session: SessionClaims,
+  judge: "schema" | "service"
+): ClaimsText {
+  try {
+    if (judge === "schema" && !sessionClaimsSchema.safeParse(session).success)
+      throw new CommandFailure(UNAUTHENTICATED)
+    const text: unknown = JSON.stringify(session)
+    if (typeof text !== "string") throw new CommandFailure(INTERNAL)
+    const sent: unknown = JSON.parse(text)
+    if (isPlainObject(sent) && serviceClaimsRefusal(sent) !== undefined)
+      throw new CommandFailure(UNAUTHENTICATED)
+    return text as ClaimsText
+  } catch (error) {
+    if (error instanceof CommandFailure) throw error
+    throw new CommandFailure(INTERNAL)
+  }
+}
+
 /** A command: validation, attempts with retry, then `afterCommit` (§6.5). */
 export async function runCommand(
   state: RuntimeState,
@@ -958,21 +1013,17 @@ export async function runCommand(
       object: withDeletes.object,
     })
   }
-  let claims: string
-  try {
-    claims = JSON.stringify(session)
-  } catch {
-    throw new CommandFailure(INTERNAL)
-  }
-  // Видача й провізія в сесії з `act` — відмова до бази (спека запрошень §4,
-  // крок 2; спека принципалів §5.2, крок 1): секрет чи службовий користувач
-  // лягли б у контекст агента. Фаза перевіряє те саме для `ctx.run`.
-  const refused = ops.find(
-    (op) =>
-      op.action === "issueInvitation" || op.action === "provisionPrincipal"
-  )
-  if (refused !== undefined && hasActClaim(claims)) {
-    throw new CommandFailure(actForbidden(refused.object, refused.action))
+  const claims = claimsText(session, "service")
+  // Видача, провізія й ключі в сесії з `act` — відмова до бази (спека
+  // запрошень §4, крок 2; спека принципалів §5.2, крок 1; спека ключів
+  // §5.3): секрет, ключ чи службовий користувач лягли б у контекст агента.
+  // Фаза перевіряє те саме для `ctx.run`.
+  if (hasActClaim(claims)) {
+    for (const op of ops) {
+      if (isActRefused(op.action)) {
+        throw new CommandFailure(actForbidden(op.object, op.action))
+      }
+    }
   }
   // Знімок входу одразу й копія на кожну спробу: ні викликач після виклику,
   // ні невдала спроба не змінюють того, що виконує наступна. Id, які
@@ -1030,38 +1081,37 @@ const acceptAnswerSchema = z.discriminatedUnion("outcome", [
 export type AcceptAnswer = z.infer<typeof acceptAnswerSchema>
 
 /**
- * Прийняття запрошення у власній транзакції команди (спека запрошень §5):
- * claims, роль команд і одразу функція — жодного оператора, що взяв би
- * знімок актора раніше (функція тоді відмовила б `rights-context`). Кожна
- * відповідь функції фіксується: рядок `failed` журналу й лік спроб мусять
- * пережити відмову. Повтор — на серіалізації й взаємному блокуванні, як у
- * `run`; `hash` — hex `sha256` тексту секрету.
+ * Одна функція бази у власній транзакції команди: claims, роль команд і
+ * одразу функція — жодного оператора, що взяв би знімок актора раніше
+ * (функція прийняття тоді відмовила б `rights-context`). Кожна відповідь
+ * функції фіксується: рядок `failed` журналу запрошень, лік спроб і
+ * спожитий ключ входу мусять пережити відмову. Відповідь не тієї форми
+ * (`parse` дає `undefined`) — аномалія з відкатом. Повтор — на серіалізації
+ * й взаємному блокуванні, як у `run`.
  */
-export async function runAccept(
+async function runCommitted<A>(
   state: RuntimeState,
-  session: SessionClaims,
-  hash: string
-): Promise<AcceptAnswer> {
+  claims: ClaimsText,
+  call: Statement,
+  parse: (text: unknown) => A | undefined,
+  name: string
+): Promise<A> {
   rejectNested()
-  let claims: string
-  try {
-    claims = JSON.stringify(session)
-  } catch {
-    throw new CommandFailure(INTERNAL)
-  }
   const outcome = await runAttempts(state, (_, deadline) =>
-    acceptAttempt(state, claims, hash, deadline)
+    committedAttempt(state, claims, call, parse, name, deadline)
   )
   if ("terminal" in outcome) throw outcome.terminal.failure
   return outcome.answer
 }
 
-async function acceptAttempt(
+async function committedAttempt<A>(
   state: RuntimeState,
-  claims: string,
-  hash: string,
+  claims: ClaimsText,
+  call: Statement,
+  parse: (text: unknown) => A | undefined,
+  name: string,
   deadline: number
-): Promise<Outcome<{ answer: AcceptAnswer }>> {
+): Promise<Outcome<{ answer: A }>> {
   let client: DatabaseClient
   try {
     client = await state.database.connect()
@@ -1077,32 +1127,75 @@ async function acceptAttempt(
     }
   }
   const tx: Transaction = new Transaction(client, state, deadline)
-  let answer: AcceptAnswer
+  let parsed: { answer: A } | undefined
   let tag: string
   try {
     await tx.enqueue([BEGIN])
     await tx.claims(claims)
     await tx.enqueue([COMMAND_ROLE])
-    const { rows } = await tx.enqueue([statement(ACCEPT_TEXT, hash)])
-    const text = rows[0]?.r
-    let parsed: ReturnType<typeof acceptAnswerSchema.safeParse> | undefined
-    try {
-      parsed =
-        typeof text === "string"
-          ? acceptAnswerSchema.safeParse(JSON.parse(text))
-          : undefined
-    } catch {
-      parsed = undefined
+    const { rows } = await tx.enqueue([call])
+    const answer = parse(rows[0]?.r)
+    parsed = answer === undefined ? undefined : { answer }
+    if (parsed === undefined) {
+      tx.anomaly(new Error(`${name} answered no known outcome`))
     }
-    if (parsed?.success !== true) {
-      tx.anomaly(new Error("invitation_accept answered no known outcome"))
-    }
-    answer = parsed.data
     ;({ command: tag } = await tx.enqueue([COMMIT]))
   } catch (error) {
     return failedAttempt(tx, client, error)
   }
-  return committed(client, state, tag) ?? { answer }
+  return committed(client, state, tag) ?? parsed
+}
+
+/**
+ * Прийняття запрошення у власній транзакції команди (спека запрошень §5);
+ * `hash` — hex `sha256` тексту секрету.
+ */
+export function runAccept(
+  state: RuntimeState,
+  // Текст серіалізатора (`claimsText`): метод уже судив ним сесію.
+  claims: ClaimsText,
+  hash: string
+): Promise<AcceptAnswer> {
+  return runCommitted(
+    state,
+    claims,
+    statement(ACCEPT_TEXT, hash),
+    (text) => coreJson(acceptAnswerSchema, text),
+    INVITATION_ACCEPT_FUNCTION_NAME
+  )
+}
+
+const ENROLL_TEXT = `SELECT ${ident(PLATFORM_SCHEMA)}.${ident(PRINCIPAL_ENROLL_FUNCTION_NAME)}(pg_catalog.decode($1, 'hex'), pg_catalog.decode($2, 'hex')) AS r`
+
+/** Відповідь `principal_enroll` (спека ключів §5.3, крок 5). */
+const enrollAnswerSchema = z.strictObject({
+  userId: z.guid(),
+  keyId: z.guid(),
+  expiresAt: z.string().min(1),
+})
+
+/** What `principal_enroll` answered in a committed transaction. */
+export type EnrollAnswer = z.infer<typeof enrollAnswerSchema>
+
+/**
+ * Вхід принципала (спека ключів §5.3) у власній транзакції команди без
+ * claims: функція не судить актора. `null` — ключ входу недійсний чи
+ * видавця понижено; транзакцію фіксують і тоді, бо ключ входу одноразовий:
+ * спожитий у ній ключ мусить лишитися спожитим. Хеші — hex `sha256`
+ * текстів ключа входу й нового постійного ключа.
+ */
+export function runEnroll(
+  state: RuntimeState,
+  entryHash: string,
+  newHash: string
+): Promise<EnrollAnswer | null> {
+  return runCommitted<EnrollAnswer | null>(
+    state,
+    NO_CLAIMS,
+    statement(ENROLL_TEXT, entryHash, newHash),
+    (text) => (text === null ? null : coreJson(enrollAnswerSchema, text)),
+    PRINCIPAL_ENROLL_FUNCTION_NAME
+  )
 }
 
 /**
@@ -1119,12 +1212,7 @@ export async function runAttach(
 ): Promise<CommandResult> {
   rejectNested()
   const ops = prepareInput(state.catalog, operation, state)
-  let claims: string
-  try {
-    claims = JSON.stringify(session)
-  } catch {
-    throw new CommandFailure(INTERNAL)
-  }
+  const claims = claimsText(session, "service")
   const snapshot = structuredClone(ops)
   const act =
     typeof session.act?.sub === "string" ? { sub: session.act.sub } : undefined

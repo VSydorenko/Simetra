@@ -6,7 +6,7 @@ import {
   dataRequestSchema,
   encodeRow,
   errorToWire,
-  isInvitationIssue,
+  issueRowSchemaOf,
   isRowlessOperation,
   LIMIT_REASONS,
   operationFromWire,
@@ -483,11 +483,13 @@ export function createDataHandler(
       }
       if (row === null)
         throw new Defect("a null row of an operation with a row")
-      // Рядок видачі — не рядок каталогу (спека запрошень §4): секрет іде як
-      // є, без кодека. У дефект — лише опис: рядок несе секрет.
-      if (operations[i]?.action === "issueInvitation") {
-        if (!isInvitationIssue(row)) {
-          throw new Defect("issueInvitation row of a wrong shape")
+      // Рядок видачі — не рядок каталогу (спека запрошень §4, спека ключів
+      // §5.3): секрет чи ключ іде як є, без кодека. У дефект — лише дія:
+      // рядок несе секрет.
+      const issue = op === undefined ? undefined : issueRowSchemaOf(op.action)
+      if (issue !== undefined) {
+        if (!issue.safeParse(row).success) {
+          throw new Defect(`${op!.action} row of a wrong shape`)
         }
         return row
       }

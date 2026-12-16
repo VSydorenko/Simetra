@@ -626,6 +626,11 @@ export const runtimeObjectSchema = catalogEntrySchema
         // за глобального рівня призначень, лише з `principals` (спека
         // принципалів §5.2).
         provisionPrincipal: runtimeOperationTargetSchema.optional(),
+        // Лише на «Користувачах» і лише з `principals`, незалежно від рівнів
+        // призначень (спека ключів §5.3); обидві разом: за видачею T3 судить
+        // доступність усіх операцій і методів ключів.
+        issuePrincipalKey: runtimeOperationTargetSchema.optional(),
+        revokePrincipalKey: runtimeOperationTargetSchema.optional(),
       })
       .optional(),
     constraints: z.array(runtimeConstraintSchema),
@@ -778,6 +783,28 @@ export const runtimeCatalogSchema = z
           path: ["objects", index, "operations", "provisionPrincipal"],
           message:
             "provisionPrincipal needs a membership catalog or the Users catalog",
+        })
+      }
+      // Ключі — лише на «Користувачах». Каталог їх не позначає, тож T0
+      // відсікає скоупований об'єкт і довідник членства (на ньому провізія
+      // є, а ключів немає); решту факту дає компілятор.
+      const issue = object.operations?.issuePrincipalKey !== undefined
+      const revoke = object.operations?.revokePrincipalKey !== undefined
+      if (
+        (issue || revoke) &&
+        (object.membership !== undefined || object.scopeColumn !== undefined)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["objects", index, "operations"],
+          message: "principal key operations need the Users catalog",
+        })
+      }
+      if (issue !== revoke) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["objects", index, "operations"],
+          message: "issuePrincipalKey and revokePrincipalKey come together",
         })
       }
       const membership = object.operations?.create?.root?.membership

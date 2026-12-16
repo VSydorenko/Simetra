@@ -10,6 +10,7 @@ import {
   readSetupStatement,
   runAfterCommit,
   Transaction,
+  type ClaimsText,
   type RuntimeState,
 } from "../transaction"
 import { fakeDatabase, failureOf, type Answer } from "./fake-database"
@@ -1260,8 +1261,30 @@ describe("pinned session settings", () => {
     for (const setting of pinned) expect(claims?.text).toContain(setting)
   })
 
+  // Р-ПМ2-13: приймач claims бере лише текст серіалізатора — сирий текст
+  // чи обгортка повз `claimsText` не проходять typecheck.
+  it("accepts claims only from the serializer", () => {
+    const bypass = (session: unknown) => {
+      // @ts-expect-error — сирий текст claims не є ClaimsText
+      readSetupStatement(JSON.stringify(session), 1, 2, "simetra_command")
+      readSetupStatement(
+        // @ts-expect-error — обгортка повз серіалізатор
+        ((s: unknown) => JSON.stringify(s) as string)(session),
+        1,
+        2,
+        "simetra_command"
+      )
+    }
+    expect(bypass).toBeTypeOf("function")
+  })
+
   it("the read setup statement sets every pinned setting locally", () => {
-    const { text } = readSetupStatement("{}", 1, 2, "simetra_command")
+    const { text } = readSetupStatement(
+      "{}" as ClaimsText,
+      1,
+      2,
+      "simetra_command"
+    )
     for (const setting of pinned) expect(text).toContain(setting)
   })
 })

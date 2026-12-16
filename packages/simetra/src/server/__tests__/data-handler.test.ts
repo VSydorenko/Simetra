@@ -160,6 +160,10 @@ function counted(runtime: CommandRuntime) {
     rebindFileStore: (store) => runtime.rebindFileStore(store),
     acceptInvitation: (...args) => runtime.acceptInvitation(...args),
     workspaces: (...args) => runtime.workspaces(...args),
+    principalEnroll: (...args) => runtime.principalEnroll(...args),
+    principalSession: (...args) => runtime.principalSession(...args),
+    systemSession: (...args) => runtime.systemSession(...args),
+    principalKeys: (...args) => runtime.principalKeys(...args),
   }
   return { runtime: wrapped, calls }
 }

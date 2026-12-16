@@ -75,6 +75,14 @@ const CONFLICT_REASONS = valuesOf(E.conflict)
 const CONTEXT_DETAILS = valuesOf(E.context)
 const INVALID_REASONS = valuesOf(E.invalid)
 const INTERNAL: CommandError = { code: "command.internal" }
+// Відмови з власним `MESSAGE` під `P0001`, де `MESSAGE` — публічний код.
+const PHASE_REFUSALS = [
+  E.invitationNotPending,
+  E.principalNotPending,
+  E.principalNotMachine,
+  E.principalKeyLimit,
+  E.principalOwnSessionKey,
+] as const
 
 /** Таблиця каталогу: основна об'єкта чи ТЧ (тоді шляхи — `<ТЧ>.<реквізит>`). */
 interface Table {
@@ -243,33 +251,28 @@ export function mapDatabaseError(
       ? INTERNAL
       : { code: "command.rejected", reason: `storage.${reason}` }
   }
-  // Відмова видачі (спека запрошень §4): той самий `P0001`, що й конфлікт,
-  // тож лише за парою код + повідомлення, до `switch`.
-  if (
-    code === E.invitationNotPending.errcode &&
-    message === E.invitationNotPending.message
-  ) {
-    return phase?.kind === "write"
-      ? {
-          code: "invitation.not-pending",
-          object: refOf(phase.object),
-          operation: phase.operation,
-        }
-      : { code: "invitation.not-pending" }
+  // Відмови платформних дій за рядком учасника чи принципала (спека
+  // запрошень §4, спека принципалів §5.2, спека ключів §5.3): той самий
+  // `P0001`, що й конфлікт, тож лише за парою код + повідомлення, до
+  // `switch`. Повідомлення й є публічним кодом.
+  for (const refusal of PHASE_REFUSALS) {
+    if (code === refusal.errcode && message === refusal.message) {
+      return phase?.kind === "write"
+        ? {
+            code: refusal.message,
+            object: refOf(phase.object),
+            operation: phase.operation,
+          }
+        : { code: refusal.message }
+    }
   }
-  // Провізія учасника, що вже не очікує (спека принципалів §5.2): та сама
-  // форма, що й у видачі.
+  // Ключ сесії помер, поки функція ключів чекала на замку принципала (спека
+  // ключів §5.3): та сама відмова, що й сесія без користувача на початку.
   if (
-    code === E.principalNotPending.errcode &&
-    message === E.principalNotPending.message
+    code === E.unauthenticated.errcode &&
+    message === E.unauthenticated.message
   ) {
-    return phase?.kind === "write"
-      ? {
-          code: "principal.not-pending",
-          object: refOf(phase.object),
-          operation: phase.operation,
-        }
-      : { code: "principal.not-pending" }
+    return { code: "command.unauthenticated" }
   }
   // Відмови нумерації мають той самий `errcode`, що й `command.invalid`, але
   // власні `MESSAGE`: чужий `MESSAGE` (зокрема `numbering.config` зламаних
@@ -468,7 +471,8 @@ export function mapDatabaseError(
           }
     }
     default:
-      // `0A000` `hierarchy.isolation` і `balance-check.isolation` — вади
+      // `0A000` `hierarchy.isolation`, `balance-check.isolation` і
+      // `principal-key.isolation` — вади
       // платформи, не відмова користувача, і все непередбачене.
       return INTERNAL
   }

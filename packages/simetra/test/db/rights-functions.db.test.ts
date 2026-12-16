@@ -44,12 +44,14 @@ import { TASK, scopeKindModel, seedScopeKind } from "./rights-functions.support"
 import {
   type Delta,
   type Seed,
+  actorClaims,
   assignmentRow,
   describeTransaction,
   inMaintenance,
   insert,
   orgDeltaRow,
   outcome,
+  principalsLayer,
   profileLayer,
   serviceUser,
   set,
@@ -485,20 +487,25 @@ describe("dimension value function of a service user", () => {
       await queryAs<{ v: unknown }>(
         tx.client(),
         "user",
-        claimsFor("user", key(user)),
+        actorClaims(key(user)),
         sql
       )
     )
 
   beforeAll(async () => {
-    const files = signalTopicDomain(dimensionFunction(), profileLayer(), {
-      [ROLE_FILE("RegionReader")]: role(
-        REGION_READER_ID,
-        "RegionReader",
-        { scopeKind: "org" },
-        { grants: [grant(TASK, ["read"], { dimension: "region" })] }
-      ),
-    })
+    const files = signalTopicDomain(
+      dimensionFunction(),
+      profileLayer(),
+      principalsLayer(),
+      {
+        [ROLE_FILE("RegionReader")]: role(
+          REGION_READER_ID,
+          "RegionReader",
+          { scopeKind: "org" },
+          { grants: [grant(TASK, ["read"], { dimension: "region" })] }
+        ),
+      }
+    )
     files.set(
       "sql/public/region.sql",
       `CREATE FUNCTION public.region_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' ${pinnedSettingsClause()} AS $$ SELECT r.id FROM public.region r $$;`

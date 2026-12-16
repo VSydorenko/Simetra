@@ -56,6 +56,10 @@ export const AGENT_OUTCOMES: Readonly<Record<AgentErrorCode, AgentOutcome>> = {
   "invitation.rate-limited": "retry",
   "invitation.not-pending": "ask_user",
   "principal.not-pending": "ask_user",
+  "principal.not-machine": "ask_user",
+  "principal.key-limit": "ask_user",
+  "principal.own-session-key": "ask_user",
+  "principal.invalid-key": "ask_user",
   "catalog.invalid-input": "fix_input",
   "catalog.unknown-tool": "fix_input",
   "catalog.unknown-object": "fix_input",
@@ -106,6 +110,13 @@ const HINTS: Readonly<Record<AgentErrorCode, string>> = {
     "The member already has a user or is marked for deletion, so no invitation can be issued. Ask the user to choose another member.",
   "principal.not-pending":
     "The member already has a user or is marked for deletion, so no service user can be provisioned. Ask the user to choose another member.",
+  "principal.not-machine":
+    "The user is not a valid machine principal, so it has no keys. Ask the user to choose another user.",
+  "principal.key-limit":
+    "The principal already has the most live permanent keys. Ask the user to revoke one first.",
+  "principal.own-session-key":
+    "A session may not revoke its own key. Ask the user to revoke it from another session.",
+  "principal.invalid-key": "The key is not valid. Ask the user for a new key.",
   "catalog.invalid-input":
     "The input does not match the tool schema. Fix the field named in path and resend.",
   "catalog.unknown-tool": "There is no such tool. Use one of the listed tools.",

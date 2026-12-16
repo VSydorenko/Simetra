@@ -1,6 +1,7 @@
 import {
   runtimeCatalogSchema,
   type ObjectModule,
+  type HookOperation,
   type Operation,
   type RuntimeObject,
 } from "simetra/model"
@@ -131,7 +132,7 @@ const upd = (extra: object = {}, version: number | null = 10) =>
     values: { code: "B" },
     ...(version === null ? {} : { expectedVersion: version }),
     ...extra,
-  }) as Operation
+  }) as HookOperation
 const act = (action: "post" | "unpost" | "markDeletion", version?: number) =>
   ({
     action,
