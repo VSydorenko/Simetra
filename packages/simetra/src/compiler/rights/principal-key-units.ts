@@ -264,8 +264,8 @@ function definer(
 }
 
 /**
- * `simetra.principal_key_put(p_user, p_hash)` (спека ключів §5.3): єдиний
- * писар виданих ключів. Після замка: сесія з `act` — `no-right` (ключ ліг би
+ * `simetra.principal_key_put(p_user, p_hash)` (спека ключів §5.3): єдина
+ * функція видачі ключа. Після замка: сесія з `act` — `no-right` (ключ ліг би
  * в контекст агента); без рядка `simetra.service_users` — `no-right`; інший
  * актор, ніж сам принципал, — носій `fullAccess` рівня принципала правами
  * початку транзакції (як `invitation_put`: знімок факту `rights` тим самим
