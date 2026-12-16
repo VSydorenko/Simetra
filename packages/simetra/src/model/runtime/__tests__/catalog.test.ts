@@ -396,6 +396,52 @@ describe("operations.provisionPrincipal", () => {
   })
 })
 
+// Ключі принципала — лише на «Користувачах» (спека ключів §5.3): на відміну
+// від провізії, довідник членства їх не має. Обидві операції — разом.
+describe("operations.issuePrincipalKey and revokePrincipalKey", () => {
+  const key = runtimeObject().operations!.create!
+  const withKeys = (
+    extra: Partial<RuntimeObject>,
+    keys: { issue?: boolean; revoke?: boolean } = { issue: true, revoke: true }
+  ): RuntimeObject => ({
+    ...runtimeObject(),
+    ...extra,
+    operations: {
+      ...runtimeObject().operations,
+      ...(keys.issue === true ? { issuePrincipalKey: key } : {}),
+      ...(keys.revoke === true ? { revokePrincipalKey: key } : {}),
+    },
+  })
+  const catalogOf = (objects: RuntimeObject[]) => ({
+    format: 1,
+    platformVersion: "0.0.0-test",
+    scopeKinds: false,
+    snapshotHash: "hash-1",
+    provider: "postgres",
+    objects,
+  })
+  const users = { scopeColumn: undefined }
+
+  it.each<[string, RuntimeObject, boolean]>([
+    ["an unscoped object (Users)", withKeys(users), true],
+    [
+      "a membership catalog",
+      withKeys({ membership: { userColumn: "user" }, scopeColumn: "org" }),
+      false,
+    ],
+    [
+      "an unscoped membership catalog",
+      withKeys({ membership: { userColumn: "user" }, scopeColumn: undefined }),
+      false,
+    ],
+    ["a scoped object", withKeys({ scopeColumn: "org" }), false],
+    ["issue without revoke", withKeys(users, { issue: true }), false],
+    ["revoke without issue", withKeys(users, { revoke: true }), false],
+  ])("%s", (_, object, ok) => {
+    expect(runtimeCatalogSchema.safeParse(catalogOf([object])).success).toBe(ok)
+  })
+})
+
 describe("runtimeSectionSchema", () => {
   const section = runtimeObject().tabularSections[0]!
   const parentKey = section.constraints[0]!

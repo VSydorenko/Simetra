@@ -31,17 +31,56 @@ export const invitationIssueSchema = z.strictObject({
 
 export type InvitationIssue = z.infer<typeof invitationIssueSchema>
 
-/** Whether a result row is the row of `issueInvitation`, not a catalog row. */
-export const isInvitationIssue = (row: unknown): row is InvitationIssue =>
-  invitationIssueSchema.safeParse(row).success
+/** The kinds of a principal key (principal keys spec §5.3). */
+export const PRINCIPAL_KEY_KINDS = ["entry", "permanent"] as const
+
+/**
+ * The result row of `issuePrincipalKey` (principal keys spec §5.3): the key
+ * is shown here once and nowhere else — a permanent key when a principal
+ * issues it to itself, an entry key otherwise.
+ */
+// Ключ — `smk_` і base64url 32 байтів без доповнення: форма відхиляє рядок,
+// що не є ключем, як і секрет запрошення.
+export const principalKeyIssueSchema = z.strictObject({
+  keyId: z.guid(),
+  key: z.string().regex(/^smk_[A-Za-z0-9_-]{43}$/),
+  kind: z.enum(PRINCIPAL_KEY_KINDS),
+  expiresAt: z.string().min(1),
+})
+
+export type PrincipalKeyIssue = z.infer<typeof principalKeyIssueSchema>
+
+/**
+ * The issue rows by action (principal keys spec §5.3): the closed set of
+ * result rows that are not catalog rows. Every other operation returns a
+ * catalog row or none.
+ */
+// Одне джерело для `wireRunResultFor`, обробника даних і бюджету відповіді:
+// нова видача — рядок тут, а не ще одна гілка за ім'ям дії.
+export const ISSUE_ROW_SCHEMAS = {
+  issueInvitation: invitationIssueSchema,
+  issuePrincipalKey: principalKeyIssueSchema,
+} as const satisfies Partial<Record<ObjectOperation, z.ZodType>>
+
+/** The schema of the issue row of an action; `undefined` — it has none. */
+export const issueRowSchemaOf = (action: string): z.ZodType | undefined =>
+  Object.hasOwn(ISSUE_ROW_SCHEMAS, action)
+    ? ISSUE_ROW_SCHEMAS[action as keyof typeof ISSUE_ROW_SCHEMAS]
+    : undefined
+
+/** Whether a row has the shape of any issue row. */
+export const isIssueRow = (row: unknown): boolean =>
+  Object.values(ISSUE_ROW_SCHEMAS).some(
+    (schema) => schema.safeParse(row).success
+  )
 
 /** The outcome of a command. */
 export interface CommandResult {
   /**
-   * One row per input operation, in input order: a catalog row, the
-   * `InvitationIssue` of an `issueInvitation` (told apart by
-   * `isInvitationIssue` for the operation's position), or `null` for an
-   * operation without a row visible to its actor (`isRowlessOperation`).
+   * One row per input operation, in input order: a catalog row, the issue
+   * row of an issue operation (`ISSUE_ROW_SCHEMAS`, told apart by the
+   * operation's position), or `null` for an operation without a row visible
+   * to its actor (`isRowlessOperation`).
    */
   rows: (Record<string, unknown> | null)[]
   /** Every phase, `ctx.run` included, in the order the core was called. */

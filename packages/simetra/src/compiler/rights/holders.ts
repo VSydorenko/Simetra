@@ -20,6 +20,7 @@ import { standardColumn } from "../standard-column"
 import { RIGHTS_FUNCTIONS, sourceConditions } from "./functions"
 import {
   hasServiceUsersTable,
+  isMachineUserSql,
   isServiceUserSql,
   serviceLevelFilter,
 } from "./service-users"
@@ -80,6 +81,10 @@ function sourceFilter(
 const HOLDER_POLICIES = {
   all: undefined,
   nonService: isServiceUserSql,
+  // Принципал-машина ключів не видає (спека ключів §5.3, Р-ПМ2-1): крадіжка
+  // її ключа дала б ключі всіх принципалів рівня. Системний виконавець —
+  // код host-а, а не ключ ззовні, — лишається.
+  keyIssuer: isMachineUserSql,
 } as const satisfies Record<
   string,
   | ((users: Parameters<typeof isServiceUserSql>[0], actor: string) => string)
@@ -87,6 +92,25 @@ const HOLDER_POLICIES = {
 >
 
 export type HolderPolicy = keyof typeof HOLDER_POLICIES
+
+type PolicyUsers = Parameters<typeof isServiceUserSql>[0]
+
+/**
+ * The policy `policy` as a predicate on the actor `actor` (an SQL
+ * expression): the one owner of the kind rule for a caller that holds holder
+ * rows already judged by kind elsewhere (the actor snapshot counts holders
+ * under `all`). `true` for a policy that leaves nobody out or without Users.
+ */
+export function holderPolicyAdmits(
+  policy: HolderPolicy,
+  users: PolicyUsers | undefined,
+  actor: string
+): string {
+  const excluded = HOLDER_POLICIES[policy]
+  return excluded === undefined || users === undefined
+    ? "true"
+    : `NOT ${excluded(users, actor)}`
+}
 
 /**
  * The slice of `holderRows`: `fullAccess` keeps holders of a `fullAccess`
@@ -125,14 +149,14 @@ export function holderRows(
     attributeCase,
     container
   )
-  const excluded = HOLDER_POLICIES[policy]
   const { users } = contracts
   // Колонка виду — зі знімка, а не з контракту: T2 судить і застосовану
   // модель, контракт якої колонки виду не несе.
   const rows =
-    excluded === undefined || users === undefined
+    HOLDER_POLICIES[policy] === undefined || users === undefined
       ? base
-      : `SELECT h.scope, h.actor, h.archetype${container ? ", h.container" : ""} FROM (${base}) h WHERE NOT ${excluded(
+      : `SELECT h.scope, h.actor, h.archetype${container ? ", h.container" : ""} FROM (${base}) h WHERE ${holderPolicyAdmits(
+          policy,
           {
             table: users.table,
             keyColumn: users.keyColumn,

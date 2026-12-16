@@ -16,6 +16,7 @@ import { definerTrigger } from "./rights/definer"
 import { executeGrants } from "./sql/execute-grants"
 import type { SqlParser } from "./sql/parse"
 import { generatedUnit, type SqlUnit } from "./sql/units"
+import { indent, readCommittedOnly } from "./plpgsql-text"
 import type { ParsedObject } from "./stages/files"
 import { findStandardColumn } from "./standard-column"
 import { fieldForeignKey, sqlLiteral } from "./stages/model"
@@ -200,9 +201,7 @@ function hierarchyBody({ table, parent, key }: HierarchyTable): string {
     // знімок фіксований, і після замка обхід не бачить закоміченого
     // переміщення; SSI ловить гонку лише між двома `SERIALIZABLE`. Перевірка
     // — до замка: відмова не чекає на чужу транзакцію.
-    "  IF current_setting('transaction_isolation') <> 'read committed' THEN",
-    `    RAISE EXCEPTION USING ERRCODE = '${HIERARCHY_ISOLATION_ERROR.errcode}', MESSAGE = '${HIERARCHY_ISOLATION_ERROR.message}';`,
-    "  END IF;",
+    ...indent(readCommittedOnly(HIERARCHY_ISOLATION_ERROR)),
     `  IF NEW.${q(parent)} = NEW.${q(key)} THEN`,
     `    ${invalid}`,
     "  END IF;",

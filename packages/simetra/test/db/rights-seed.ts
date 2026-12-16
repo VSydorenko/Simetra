@@ -1,10 +1,12 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import pg from "pg"
 import type { CompiledModel } from "simetra/compiler"
 import {
   COMMAND_SETTING,
+  PROVIDER_IDENTITY_SOURCES,
   PROVIDER_OWNER_ROLES,
   RIGHTS_MAINTENANCE_SETTING,
+  type ServiceUserKind,
 } from "simetra/model"
 import { renderDesiredState } from "simetra/schema"
 import {
@@ -106,6 +108,58 @@ export const profileLayer = (): Layer => ({
 })
 
 /**
+ * Налаштування `principals` проєкту (спека М9 §5.2): службові гілки
+ * `current_user_id()` є лише з ним (спека ключів §5.4). Шар поверх
+ * `profileLayer()` — поля проєкту зливаються поштучно.
+ */
+export const principalsLayer = (): Layer => ({
+  [PROJECT_FILE]: {
+    principals: { keyExpiresInDays: 90, entryKeyExpiresInHours: 24 },
+  },
+})
+
+/** Стан рядка ключа принципала; типово — живий постійний ключ. */
+export interface PrincipalKeyRow {
+  kind?: "entry" | "permanent"
+  /** Строк від `now()` інтервалом Postgres; типово — день. */
+  expiresIn?: string
+  revoked?: boolean
+  /** Хеш ключа hex; типово — `sha256` випадкових 32 байтів. */
+  hash?: string
+  /** Видавець ключа; типово — сам принципал. */
+  issuedBy?: string
+}
+
+/**
+ * Рядок `simetra.principal_keys` від власника, як його писатиме видача
+ * (спека ключів §5.3, Р-ПМ2-10), — без функцій ключів. Повертає hex хешу:
+ * значення claim `principal_key` сесії цього ключа.
+ */
+export async function principalKey(
+  client: pg.Client,
+  user: string,
+  row: PrincipalKeyRow = {}
+): Promise<string> {
+  const hash =
+    row.hash ?? createHash("sha256").update(randomBytes(32)).digest("hex")
+  await client.query(
+    `INSERT INTO simetra.principal_keys (id, user_id, kind, secret_hash, issued_by, issued_at, expires_at, revoked_by, revoked_at)
+     VALUES ($1, $2, $3, decode($4, 'hex'), $8, now(), now() + $5::interval, $6, $7)`,
+    [
+      randomUUID(),
+      user,
+      row.kind ?? "permanent",
+      hash,
+      row.expiresIn ?? "1 day",
+      row.revoked === true ? user : null,
+      row.revoked === true ? new Date() : null,
+      row.issuedBy ?? user,
+    ]
+  )
+  return hash
+}
+
+/**
  * `fn` під режимом обслуговування прав у тій самій транзакції. Режим діє лише
  * для входу власника функцій прав (`session_user = current_user`), а на
  * адресі тестів профілю `postgres` `session_user` — суперкористувач, тож
@@ -142,23 +196,29 @@ export async function inMaintenance<T>(
 export type ServiceLevel =
   { kind: string; scope: string; member: string } | "global" | undefined
 
+/** Claims сесій службових користувачів засіву за id (Р-ПМ2-10). */
+const serviceSessions = new Map<string, Record<string, unknown>>()
+
 /**
- * Службовий користувач за риштуванням ПМ1 (Р-ПМ1-1, замінює ПМ2): `signUp`
- * дає рядок «Користувачів» і `simetra.identities`, режим обслуговування ставить
- * службовий вид, а факт рівня пише власник — так, як його писатиме
- * `simetra.principal_provision`.
+ * Службовий користувач (Р-ПМ2-10): рядок «Користувачів» службового виду без
+ * ідентичності провайдера — його вставляє власник у режимі обслуговування, як
+ * провізія; факт рівня пише власник так, як його пише
+ * `simetra.principal_provision`. Сесія — службовою гілкою
+ * `current_user_id()` (спека ключів §5.4, `actorClaims`): `machine` — живий
+ * постійний ключ від власника, `system` — claim `system`. Обидві гілки є лише
+ * з `principals` проєкту (`principalsLayer`).
  */
 export async function serviceUser(
   client: pg.Client,
-  kind: "machine" | "system" | "agent",
+  kind: ServiceUserKind,
   level: ServiceLevel
 ): Promise<string> {
-  const id = await signUp(client)
+  const id = randomUUID()
   await inMaintenance(client, () =>
-    client.query("UPDATE public.users SET user_kind = $2 WHERE id = $1", [
-      id,
-      kind,
-    ])
+    client.query(
+      "INSERT INTO public.users (id, description, user_kind) VALUES ($1, $2, $3)",
+      [id, kind, kind]
+    )
   )
   if (level === "global")
     await client.query(
@@ -170,7 +230,42 @@ export async function serviceUser(
       "INSERT INTO simetra.service_users (user_id, kind, scope_kind_id, scope, member) VALUES ($1, $2, $3, $4, $5)",
       [id, kind, level.kind, level.scope, level.member]
     )
+  const anonymous = PROVIDER_IDENTITY_SOURCES[testProvider()].anonymousClaim
+  const session = {
+    sub: id,
+    ...(anonymous === null ? {} : { [anonymous]: false }),
+  }
+  serviceSessions.set(
+    id,
+    kind === "machine"
+      ? { ...session, principal_key: await principalKey(client, id) }
+      : { ...session, system: true }
+  )
   return id
+}
+
+/**
+ * Рядок `simetra.identities` від власника для користувача засіву: ідентичність
+ * провайдера з `sub` = id, як після реєстрації. Службовому її не дає ні
+ * провізія, ні `serviceUser`; з нею людська гілка `current_user_id()` мусить
+ * відмовити видом, а не відсутністю ідентичності (І-ПМ2-3).
+ */
+export async function identityOf(
+  client: pg.Client,
+  user: string
+): Promise<void> {
+  await client.query(
+    "INSERT INTO simetra.identities (provider, subject, user_id) VALUES ($1, $2, $3)",
+    [PROVIDER_IDENTITY_SOURCES[testProvider()].providerKey, user, user]
+  )
+}
+
+/**
+ * Claims сесії користувача засіву: службова сесія того, кого засіяв
+ * `serviceUser`, інакше людська (`claimsFor("user", user)`).
+ */
+export function actorClaims(user: string): Record<string, unknown> {
+  return serviceSessions.get(user) ?? claimsFor("user", user)
 }
 
 /**

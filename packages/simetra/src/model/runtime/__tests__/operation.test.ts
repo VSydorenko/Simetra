@@ -18,7 +18,7 @@ const OBJECT = { kind: "Catalog", name: "Organization" }
  */
 describe("operationSchema", () => {
   // `envelope.ts` розбирає варіанти за позицією: нові — лише в кінці.
-  it("appends publish, unpublish, issueInvitation, post, unpost and provisionPrincipal: earlier variants keep their positions", () => {
+  it("appends publish, unpublish, issueInvitation, post, unpost, provisionPrincipal, issuePrincipalKey and revokePrincipalKey: earlier variants keep their positions", () => {
     expect(OBJECT_OPERATIONS).toEqual([
       "create",
       "update",
@@ -30,6 +30,8 @@ describe("operationSchema", () => {
       "post",
       "unpost",
       "provisionPrincipal",
+      "issuePrincipalKey",
+      "revokePrincipalKey",
     ])
     expect(operationSchema.options.map((o) => o.shape.action.value)).toEqual([
       "create",
@@ -42,6 +44,8 @@ describe("operationSchema", () => {
       "post",
       "unpost",
       "provisionPrincipal",
+      "issuePrincipalKey",
+      "revokePrincipalKey",
     ])
     expect(OPERATION_EVENTS.publish).toBe("write")
     expect(OPERATION_EVENTS.unpublish).toBe("write")
@@ -51,6 +55,56 @@ describe("operationSchema", () => {
     expect(OPERATION_EVENTS.unpost).toBe("undoPosting")
     // Провізія значень клієнта не пише: хуків об'єкта не піднімає.
     expect(OPERATION_EVENTS.provisionPrincipal).toBeUndefined()
+    // Ключі живуть поза рядком «Користувачів»: хуків немає.
+    expect(OPERATION_EVENTS.issuePrincipalKey).toBeUndefined()
+    expect(OPERATION_EVENTS.revokePrincipalKey).toBeUndefined()
+  })
+
+  // Спека ключів §5.3: принципал за `id`, `key` — лише у відкликанні.
+  it.each<[string, unknown, boolean]>([
+    ["an issue", { action: "issuePrincipalKey", object: OBJECT, id: ID }, true],
+    [
+      "an issue with a key",
+      { action: "issuePrincipalKey", object: OBJECT, id: ID, key: ID },
+      false,
+    ],
+    [
+      "an issue with a version",
+      {
+        action: "issuePrincipalKey",
+        object: OBJECT,
+        id: ID,
+        expectedVersion: 1,
+      },
+      false,
+    ],
+    [
+      "an issue without an id",
+      { action: "issuePrincipalKey", object: OBJECT },
+      false,
+    ],
+    [
+      "a revoke of every key",
+      { action: "revokePrincipalKey", object: OBJECT, id: ID },
+      true,
+    ],
+    [
+      "a revoke of one key",
+      { action: "revokePrincipalKey", object: OBJECT, id: ID, key: ID },
+      true,
+    ],
+    [
+      "a revoke of a key that is not a UUID",
+      { action: "revokePrincipalKey", object: OBJECT, id: ID, key: "k1" },
+      false,
+    ],
+    [
+      "a revoke with a user",
+      { action: "revokePrincipalKey", object: OBJECT, id: ID, user: ID },
+      false,
+    ],
+  ])("principal keys: %s", (_, op, ok) => {
+    expect(operationSchema.safeParse(op).success).toBe(ok)
   })
 
   // `user` необов'язковий: чи він потрібен, залежить від об'єкта (довідник

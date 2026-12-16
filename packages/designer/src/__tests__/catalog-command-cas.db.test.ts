@@ -10,7 +10,10 @@ import {
 import { COMMAND_SETTING, PLATFORM_ROLES } from "simetra/model"
 import { buildPlan, executePlan } from "simetra/schema"
 import { createApplyDatabase, createPgDeltaEngine } from "../schema-engine"
-import { readSetupStatement } from "../../../simetra/src/server/transaction"
+import {
+  readSetupStatement,
+  type ClaimsText,
+} from "../../../simetra/src/server/transaction"
 import {
   GAUGE_TABLE,
   claimsFor,
@@ -81,7 +84,7 @@ async function saveSteps(
   await session.query("BEGIN")
   try {
     const setup = readSetupStatement(
-      JSON.stringify(claimsFor("user", env.actor.user)),
+      JSON.stringify(claimsFor("user", env.actor.user)) as ClaimsText,
       15_000,
       16_000,
       PLATFORM_ROLES.command

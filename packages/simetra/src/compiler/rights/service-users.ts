@@ -1,8 +1,11 @@
 import {
   PLATFORM_SCHEMA,
   SERVICE_USER_KINDS,
+  USER_KINDS,
   quoteIdent,
   type PhysicalSnapshot,
+  type PRINCIPAL_KEY_KINDS,
+  type ServiceUserKind,
 } from "simetra/model"
 import { qualified, type QualifiedName, type UsersContract } from "../contracts"
 import { sqlLiteral } from "../stages/model"
@@ -20,9 +23,31 @@ export const SERVICE_USERS_TABLE = {
   name: "service_users",
 } as const satisfies QualifiedName
 
+/**
+ * Сховище ключів принципала (спека ключів §5.3): лише `sha256` ключа, без
+ * грантів ролям; пишуть лише функції платформи від власника, читає гілка
+ * принципала `current_user_id()`.
+ */
+export const PRINCIPAL_KEYS_TABLE = {
+  schema: PLATFORM_SCHEMA,
+  name: "principal_keys",
+} as const satisfies QualifiedName
+
 /** Перелік службових видів для `IN (…)` — зі сталої T0, а не літералами. */
 export function serviceKindsSql(): string {
   return SERVICE_USER_KINDS.map(sqlLiteral).join(", ")
+}
+
+/**
+ * Перелік видів людської гілки `current_user_id()` для `IN (…)` (спека ключів
+ * §5.4): решта видів T0 поза службовими — `human` і `agent`.
+ */
+export function humanKindsSql(): string {
+  return USER_KINDS.filter(
+    (kind) => !(SERVICE_USER_KINDS as readonly string[]).includes(kind)
+  )
+    .map(sqlLiteral)
+    .join(", ")
 }
 
 /**
@@ -47,12 +72,39 @@ export function isServiceUserSql(
   user: string,
   kinds?: string
 ): string {
-  const key = `su.${quoteIdent(users.keyColumn)}`
   const kind = `su.${quoteIdent(users.kindColumn)}`
-  const match =
+  return userOfKindSql(
+    users,
+    user,
     kinds === undefined
       ? `${kind} IN (${serviceKindsSql()})`
       : `${kind} = ANY (${kinds})`
+  )
+}
+
+/**
+ * Whether `user` (an SQL expression) is a machine principal of the Users
+ * catalog — the predicate of the holder policy `keyIssuer` (rights spec §7,
+ * principal keys spec §5.3).
+ */
+export function isMachineUserSql(
+  users: Pick<UsersContract, "table" | "keyColumn" | "kindColumn">,
+  user: string
+): string {
+  const machine: ServiceUserKind = "machine"
+  return userOfKindSql(
+    users,
+    user,
+    `su.${quoteIdent(users.kindColumn)} = ${sqlLiteral(machine)}`
+  )
+}
+
+function userOfKindSql(
+  users: Pick<UsersContract, "table" | "keyColumn" | "kindColumn">,
+  user: string,
+  match: string
+): string {
+  const key = `su.${quoteIdent(users.keyColumn)}`
   return `EXISTS (SELECT 1 FROM ${qualified(users.table)} su WHERE ${key} = ${user} AND ${match})`
 }
 
@@ -88,4 +140,68 @@ export function hasServiceUsersTable(
   physical: Pick<PhysicalSnapshot, "tables">
 ): boolean {
   return physical.tables.some((table) => table.origin.part === "serviceUsers")
+}
+
+/** Живий ключ рядка `alias` (спека ключів §5.3): не відкликаний і не сплилий. */
+export function liveKeyConditions(alias: string): string[] {
+  return [`${alias}.revoked_at IS NULL`, `${alias}.expires_at > now()`]
+}
+
+/**
+ * Рядок ключа сесії принципала-машини (спека ключів §5.4): `SELECT k.user_id`
+ * живого постійного ключа з хешем `hash` (SQL-вираз `bytea`) дійсного
+ * користувача `machine`. Одне джерело для машинної гілки `current_user_id()`
+ * і `simetra.principal_session`; `extra` — умови викликача (порівняння `sub`).
+ */
+export function machineKeyUserLines(
+  users: LiveMachineUsers,
+  hash: string,
+  extra: readonly string[]
+): string[] {
+  const permanent: (typeof PRINCIPAL_KEY_KINDS)[number] = "permanent"
+  return [
+    "SELECT k.user_id",
+    `FROM ${qualified(PRINCIPAL_KEYS_TABLE)} k`,
+    `JOIN ${qualified(users.table)} u ON u.${quoteIdent(users.keyColumn)} = k.user_id`,
+    `WHERE k.secret_hash = ${hash}`,
+    ...[
+      `k.kind = ${sqlLiteral(permanent)}`,
+      ...liveKeyConditions("k"),
+      ...extra,
+      ...liveMachineConditions(users, "u"),
+    ].map((condition) => `  AND ${condition}`),
+  ]
+}
+
+type LiveMachineUsers = Pick<
+  UsersContract,
+  "table" | "keyColumn" | "kindColumn" | "invalidColumn"
+>
+
+/**
+ * Рядок `alias` «Користувачів» — дійсний принципал-машина (спека ключів
+ * §5.3, §5.4): вид `machine` і не `invalid`. Одне правило для машинної гілки
+ * `current_user_id()`, сесії принципала, видачі й входу.
+ */
+function liveMachineConditions(users: LiveMachineUsers, alias: string) {
+  const machine: ServiceUserKind = "machine"
+  return [
+    `${alias}.${quoteIdent(users.kindColumn)} = ${sqlLiteral(machine)}`,
+    `NOT ${alias}.${quoteIdent(users.invalidColumn)}`,
+  ]
+}
+
+/**
+ * Whether `user` (an SQL expression) is a live machine principal of the
+ * Users catalog: of kind `machine` and not invalid (principal keys spec
+ * §5.3) — the same rule as the session branch of `current_user_id()`.
+ */
+export function isLiveMachineUserSql(
+  users: LiveMachineUsers,
+  user: string
+): string {
+  return `EXISTS (SELECT 1 FROM ${qualified(users.table)} u WHERE ${[
+    `u.${quoteIdent(users.keyColumn)} = ${user}`,
+    ...liveMachineConditions(users, "u"),
+  ].join(" AND ")})`
 }

@@ -718,6 +718,52 @@ describe("judgeCatalogCompatibility", () => {
       incompatible("platformVersion")
     )
   })
+
+  // Операції ключів (спека ключів §5.3) — поля `operations`, тож їх судить
+  // наявне правило `equal` без нового коду судді. Об'єкт — форми
+  // «Користувачів» (без скоупу): інакше схема відхилила б бік, і суддя
+  // відповів би `format`, а не `objects`.
+  describe("principal key operations", () => {
+    const keyTarget = (name: string) => ({
+      function: { schema: "simetra", name },
+      context: "administerRights",
+    })
+    const users = (
+      operations: Partial<RuntimeObject["operations"]> = {
+        issuePrincipalKey: keyTarget("principal_key_put"),
+        revokePrincipalKey: keyTarget("principal_key_revoke"),
+      }
+    ) =>
+      withObject((o) => ({
+        ...o,
+        scopeColumn: undefined,
+        operations: { ...o.operations, ...operations },
+      }))
+    const plain = withObject((o) => ({ ...o, scopeColumn: undefined }))
+
+    it("passes the same key operations", () => {
+      expect(judgeCatalogCompatibility(users(), users())).toEqual({
+        status: "compatible",
+      })
+    })
+
+    it.each<[string, RuntimeCatalog, RuntimeCatalog]>([
+      ["the host has them, the applied catalog does not", users(), plain],
+      ["only the applied catalog has them", plain, users()],
+      [
+        "another revoke function",
+        users(),
+        users({
+          issuePrincipalKey: keyTarget("principal_key_put"),
+          revokePrincipalKey: keyTarget("principal_key_drop"),
+        }),
+      ],
+    ])("%s is incompatible", (_, host, applied) => {
+      expect(judgeCatalogCompatibility(host, applied)).toEqual(
+        incompatible("objects", OBJECT_ID)
+      )
+    })
+  })
 })
 
 // Новий ключ схеми без правила — червоний тест (І-7): типове правило — рівність,

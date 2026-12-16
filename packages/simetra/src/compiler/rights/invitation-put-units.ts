@@ -52,6 +52,13 @@ const PENDING_TABLE = {
  */
 export const ACT_CLAIM_SQL = `coalesce(nullif(current_setting(${sqlLiteral(SESSION_CLAIMS_SETTING)}, true), '')::jsonb ? 'act', false)`
 
+/**
+ * Hex `sha256` ключа сесії принципала з claims (спека ключів §5.4) —
+ * `principal.own-session-key` відкликання: функції ключів читають claims лише
+ * іменованими фрагментами (Р-ПМ2-11). Не той формат чи немає — `NULL`.
+ */
+export const SESSION_KEY_HASH_SQL = `(nullif(current_setting(${sqlLiteral(SESSION_CLAIMS_SETTING)}, true), '')::jsonb ->> 'principal_key')`
+
 /** Вид ключа черги перевірок прав видачі (спека запрошень §4, крок 4). */
 const INVITATION_PENDING_KIND = "invitation"
 
