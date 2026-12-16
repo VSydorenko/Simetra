@@ -18,7 +18,10 @@ import {
   type PlanArtifact,
 } from "simetra/schema"
 import { createApplyDatabase } from "../schema-engine"
-import { readSetupStatement } from "../../../simetra/src/server/transaction"
+import {
+  readSetupStatement,
+  type ClaimsText,
+} from "../../../simetra/src/server/transaction"
 import {
   TASK_HOURS_FILE,
   TASK_WRITER_ID,
@@ -781,7 +784,7 @@ async function command(
   await client.query("BEGIN")
   try {
     const setup = readSetupStatement(
-      JSON.stringify(claimsFor("user", user)),
+      JSON.stringify(claimsFor("user", user)) as ClaimsText,
       15_000,
       16_000,
       PLATFORM_ROLES.command

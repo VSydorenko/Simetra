@@ -94,33 +94,44 @@ describe("src/server sources", () => {
     expect(hits).toEqual([])
   })
 
-  // Р-ПМ2-13: claims сесії йдуть у базу лише через серіалізатор
-  // `claimsText` — він судить відмови службових claims (спека ключів §5.4).
-  // Серіалізація сесії повз нього — у `run`, читанні чи новому методі —
-  // пустила б службові claims з `act` чи `pin` до бази без відмови T3.
-  it("serializes session claims only in claimsText", () => {
-    const SESSION = /session|claims/i
-    const enclosing = (n: ts.Node): string | undefined => {
-      for (let p = n.parent; p !== undefined; p = p.parent)
+  // Р-ПМ2-13: claims сесії йдуть у базу лише через серіалізатор. Приймачі
+  // claims беруть лише `ClaimsText`, тож обхід серіалізатора — помилка типу;
+  // єдиний законний вхід у тип — твердження `as ClaimsText` у самому
+  // серіалізаторі (`claimsText`) і в `NO_CLAIMS`.
+  it("asserts ClaimsText only in claimsText and NO_CLAIMS", () => {
+    const owner = (n: ts.Node): string | undefined => {
+      for (let p = n.parent; p !== undefined; p = p.parent) {
         if (ts.isFunctionDeclaration(p)) return p.name?.text
+        if (ts.isVariableDeclaration(p) && ts.isIdentifier(p.name))
+          return p.name.text
+      }
       return undefined
     }
     const hits: string[] = []
+    const seen: string[] = []
     for (const f of files) {
       walk(parse(f), (n) => {
         if (
-          ts.isCallExpression(n) &&
-          ts.isPropertyAccessExpression(n.expression) &&
-          ts.isIdentifier(n.expression.expression) &&
-          n.expression.expression.text === "JSON" &&
-          n.expression.name.text === "stringify" &&
-          n.arguments.some((a) => SESSION.test(a.getText())) &&
-          !(f === "transaction.ts" && enclosing(n) === "claimsText")
-        )
-          hits.push(`${f}: ${n.getText()}`)
+          (ts.isAsExpression(n) || ts.isTypeAssertionExpression(n)) &&
+          n.type.getText().includes("ClaimsText")
+        ) {
+          const where = `${f}: ${owner(n)}`
+          if (
+            f === "transaction.ts" &&
+            ["claimsText", "NO_CLAIMS"].includes(owner(n) ?? "")
+          )
+            seen.push(where)
+          else hits.push(`${where}: ${n.getText()}`)
+        }
       })
     }
     expect(hits).toEqual([])
+    // Опора: правило бачить обидва законні місця, тобто справді знаходить
+    // твердження типу.
+    expect(seen.sort()).toEqual([
+      "transaction.ts: NO_CLAIMS",
+      "transaction.ts: claimsText",
+    ])
   })
 
   // Функції сесії — лише `pg_catalog.<fn>`: з `search_path` пулера (його

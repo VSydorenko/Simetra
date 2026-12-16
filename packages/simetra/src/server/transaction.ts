@@ -231,7 +231,7 @@ const READ_SETUP_TEXT =
  * the read role.
  */
 export const readSetupStatement = (
-  claims: string,
+  claims: ClaimsText,
   statementMs: number,
   guardMs: number,
   role: string
@@ -458,7 +458,7 @@ export class Transaction {
    * Claims команди з межами часу; `statement_timeout` — від залишку бюджету,
    * тож повтор після витраченого часу не отримує повної стелі.
    */
-  async claims(claims: string): Promise<void> {
+  async claims(claims: ClaimsText): Promise<void> {
     const ms = timeoutMs(
       Math.min(STATEMENT_CEILING_MS, this.deadline - performance.now())
     )
@@ -667,7 +667,7 @@ const PENDING_LEFT = statement(
 async function attempt(
   state: RuntimeState,
   command: { active: boolean },
-  claims: string,
+  claims: ClaimsText,
   act: { sub: string } | undefined,
   ops: readonly PreparedOperation[],
   deadline: number,
@@ -941,12 +941,23 @@ export function hasActClaim(claims: string | undefined): boolean {
 
 const UNAUTHENTICATED: CommandError = { code: "command.unauthenticated" }
 
+declare const CLAIMS_BRAND: unique symbol
+
+/**
+ * Claims text that only the T3 serializer produces (`claimsText`,
+ * `NO_CLAIMS`): every statement that sets the session claims accepts only
+ * this type, so a claims text built past the serializer is a type error.
+ */
+// Р-ПМ2-13: правило «один серіалізатор» тримає компілятор на приймачах, а не
+// пошук форми виклику: обгортка чи інше ім'я параметра його не обійдуть.
+export type ClaimsText = string & { readonly [CLAIMS_BRAND]: true }
+
 /**
  * Claims, яких немає: функції ключів, що не судять актора (вхід, сесія за
  * ключем), кличуть під роллю команд без сесії; `current_user_id()` читає
  * порожнє налаштування як `NULL` (спека ключів §5.3, §5.4).
  */
-export const NO_CLAIMS = ""
+export const NO_CLAIMS = "" as ClaimsText
 
 /**
  * Claims сесії текстом для бази — єдиний серіалізатор T3 (Р-ПМ2-13):
@@ -962,7 +973,7 @@ export const NO_CLAIMS = ""
 export function claimsText(
   session: SessionClaims,
   judge: "schema" | "service"
-): string {
+): ClaimsText {
   try {
     if (judge === "schema" && !sessionClaimsSchema.safeParse(session).success)
       throw new CommandFailure(UNAUTHENTICATED)
@@ -971,7 +982,7 @@ export function claimsText(
     const sent: unknown = JSON.parse(text)
     if (isPlainObject(sent) && serviceClaimsRefusal(sent) !== undefined)
       throw new CommandFailure(UNAUTHENTICATED)
-    return text
+    return text as ClaimsText
   } catch (error) {
     if (error instanceof CommandFailure) throw error
     throw new CommandFailure(INTERNAL)
@@ -1093,7 +1104,7 @@ function jsonAnswer<A>(
  */
 async function runCommitted<A>(
   state: RuntimeState,
-  claims: string,
+  claims: ClaimsText,
   call: Statement,
   parse: (text: unknown) => { answer: A } | undefined,
   name: string
@@ -1108,7 +1119,7 @@ async function runCommitted<A>(
 
 async function committedAttempt<A>(
   state: RuntimeState,
-  claims: string,
+  claims: ClaimsText,
   call: Statement,
   parse: (text: unknown) => { answer: A } | undefined,
   name: string,
@@ -1154,7 +1165,7 @@ async function committedAttempt<A>(
 export function runAccept(
   state: RuntimeState,
   // Текст серіалізатора (`claimsText`): метод уже судив ним сесію.
-  claims: string,
+  claims: ClaimsText,
   hash: string
 ): Promise<AcceptAnswer> {
   return runCommitted(

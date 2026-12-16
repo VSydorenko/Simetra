@@ -111,6 +111,7 @@ import {
   claimsText,
   NO_CLAIMS,
   FileAttachFailure,
+  type ClaimsText,
   type LogEntry,
   type RuntimeState,
 } from "./transaction"
@@ -1259,7 +1260,7 @@ async function acceptInvitation(
   // `act` — одна відмова `command.forbidden` до бази; агент від імені
   // користувача не приймає, і база перевіряє те саме.
   let kind: ReturnType<typeof sessionKind>
-  let claims: string
+  let claims: ClaimsText
   try {
     kind = sessionKind(state.catalog.provider, session)
     claims = claimsText(session, "schema")

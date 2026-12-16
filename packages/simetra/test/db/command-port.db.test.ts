@@ -8,7 +8,10 @@ import {
   type DatabaseClient,
 } from "../../src/server/port"
 import { decodeCoreRow } from "../../src/server/decode"
-import { readSetupStatement } from "../../src/server/transaction"
+import {
+  readSetupStatement,
+  type ClaimsText,
+} from "../../src/server/transaction"
 import { testDatabaseUrl, withSessionOptions } from "./connection"
 
 /**
@@ -74,7 +77,12 @@ afterAll(async () => {
 async function step2(client: DatabaseClient): Promise<void> {
   const role = (await client.query("SELECT current_user AS r")).rows[0]!
     .r as string
-  const { text, params } = readSetupStatement("{}", 15_000, 16_000, role)
+  const { text, params } = readSetupStatement(
+    "{}" as ClaimsText,
+    15_000,
+    16_000,
+    role
+  )
   await client.query(text, params)
 }
 
