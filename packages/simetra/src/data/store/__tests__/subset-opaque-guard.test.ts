@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
@@ -15,9 +15,35 @@ import { describe, expect, it } from "vitest"
  */
 
 const STORE = join(import.meta.dirname, "..")
-const ENTRY = ["model.test.ts", "receiver-model.test.ts"].map((f) =>
-  join(import.meta.dirname, f)
-)
+
+/** Модулі моделі: кожен тест, що їх імпортує, — вхід сторожа (Р-817-3). */
+const MODEL_MODULES = new Set(["./core-model", "./core-model-steps"])
+
+/** Входи виводяться з імпортів, а не з ручного списку: новий файл моделі не випадає зі сторожа. */
+function deriveEntries(dir: string): string[] {
+  const derived = readdirSync(dir)
+    .filter(
+      (f) => f.endsWith(".test.ts") && f !== "subset-opaque-guard.test.ts"
+    )
+    .filter((f) => {
+      const sf = ts.createSourceFile(
+        f,
+        readFileSync(join(dir, f), "utf8"),
+        ts.ScriptTarget.ES2022
+      )
+      return sf.statements.some(
+        (s) =>
+          ts.isImportDeclaration(s) &&
+          ts.isStringLiteral(s.moduleSpecifier) &&
+          MODEL_MODULES.has(s.moduleSpecifier.text.replace(/\.ts$/, ""))
+      )
+    })
+  return [...new Set([...derived, "receiver-model.test.ts"])]
+    .sort()
+    .map((f) => join(dir, f))
+}
+
+const ENTRY = deriveEntries(import.meta.dirname)
 
 /** Властивості за власником: дозволені (не свіжість) і заборонені (стан цілі). */
 const FIELDS = {
@@ -618,8 +644,17 @@ describe("model tests treat Subset and ReaderTarget as opaque", () => {
 
   it("the entries and their helpers are found", () => {
     for (const e of ENTRY) expect(existsSync(e)).toBe(true)
+    expect(ENTRY.map((f) => relative(import.meta.dirname, f))).toEqual(
+      expect.arrayContaining([
+        "model.test.ts",
+        "model-regressions.test.ts",
+        "model-self-check.test.ts",
+        "receiver-model.test.ts",
+      ])
+    )
     expect(helpers).toEqual(expect.arrayContaining(ENTRY))
-    expect(helpers.some((f) => f.endsWith("core-support.ts"))).toBe(true)
+    for (const h of ["core-model.ts", "core-support.ts"])
+      expect(helpers.some((f) => f.endsWith(`/${h}`))).toBe(true)
   })
 
   it("every property of Subset and ReaderTarget is classified, every listed name exists", () => {
