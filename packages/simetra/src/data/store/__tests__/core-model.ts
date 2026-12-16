@@ -6041,7 +6041,7 @@ export async function runModelOn(
 // значення — помилка, а не тихі нуль прогонів, що виглядали б зеленим гейтом.
 // Закріплені прогони стають зеленими від 75 прогонів (60 — ще ні): 150 — з
 // удвічі запасом. Повний прогін: `CORE_MODEL_RUNS=10000
-// CORE_SELF_CHECK_RUNS=10000 pnpm --filter simetra test model.test`.
+// CORE_SELF_CHECK_RUNS=10000 pnpm --filter simetra test model`.
 export function runsFromEnv(
   name: string,
   raw: string | undefined,
