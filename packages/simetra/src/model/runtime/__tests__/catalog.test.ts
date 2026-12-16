@@ -293,7 +293,8 @@ describe("runtimeCatalogSchema", () => {
 
   it("rejects an entry without saveMode or with an unknown one", () => {
     expect(catalogEntrySchema.safeParse(catalogEntry()).success).toBe(true)
-    const { saveMode: _, ...without } = catalogEntry()
+    const without: Record<string, unknown> = { ...catalogEntry() }
+    delete without.saveMode
     expect(catalogEntrySchema.safeParse(without).success).toBe(false)
     expect(
       catalogEntrySchema.safeParse(catalogEntry({ saveMode: "later" as never }))
