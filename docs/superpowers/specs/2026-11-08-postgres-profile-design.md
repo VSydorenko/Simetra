@@ -83,9 +83,10 @@
     призначення» (тип `PlatformRolePurpose` і фільтр `callersOfRole`) стає
     однією сталою T0. `LOGIN_ROLE_PARENTS.runtime` дістає `files`
     (`INHERIT FALSE, SET TRUE`): `supabase/roles.sql` — адитивно, `postgres`
-    — `simetra roles`; `inspect()` доводить `SET LOCAL ROLE simetra_files`,
-    як для `simetra_command`, тож рантайм без цього членства не
-    стартує;
+    — `simetra roles`; `inspect()` доводить членство фактом
+    `pg_has_role(session_user, <роль>, 'SET')` через `pg_roles` (відсутня
+    роль — `false`, без керування через помилки й другої транзакції), як для
+    `simetra_command`, тож рантайм без цього членства не стартує;
   - `PLATFORM_LOGIN_ROLES` дістає `signals: "simetra_signals"` (в обох
     профілях);
   - нова мапа T0 `LOGIN_ROLE_PARENTS` — дозволені батьки кожної ролі входу
@@ -741,7 +742,8 @@ pg-delta `simetra-postgres`: заглушка `better_auth."user"` у тіні �
   - **прив'язка бази й бакета.** `simetra.storage_instance` — безумовна
     платформна таблиця стану з одним рядком випадкового uuid (рядок створює рантайм
     при старті, коли в каталозі є об'єкти зі `storage`: коротка транзакція на
-    запис під `simetra_files`, `simetra.storage_instance_ensure()` з `ON
+    запис під `simetra_files` (режим `write` оболонки T3 з повтором
+    `40001`/`40P01`, спека П4 §6.5), `simetra.storage_instance_ensure()` з `ON
     CONFLICT DO NOTHING`, безпечна для паралельного старту кількох процесів;
     стан застосування лишається чистим DDL), що переживає
     повторне застосування й видалення всіх об'єктів зі `storage`. Маркер
