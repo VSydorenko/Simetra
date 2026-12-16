@@ -76,8 +76,7 @@ const STATEMENT_TIMEOUT =
   "SELECT pg_catalog.set_config('statement_timeout', $1, true)"
 // Мілісекунди межі: округлення вгору й ≥ 1 — `statement_timeout = 0` вимкнув
 // би межу зовсім.
-const timeoutMs = (remaining: number) =>
-  Math.max(1, Math.ceil(remaining))
+const timeoutMs = (remaining: number) => Math.max(1, Math.ceil(remaining))
 
 export const COMMIT = statement("COMMIT")
 const ROLLBACK = statement("ROLLBACK")
@@ -230,9 +229,7 @@ const COMMAND_ROLE = statement(
  * `SET LOCAL ROLE` на роль сховища файлів: рантайм доводить членство на
  * старті (`inspect`), а не на першому завантаженні (спека профілю postgres §8.2).
  */
-const FILES_ROLE = statement(
-  `SET LOCAL ROLE ${ident(PLATFORM_ROLES.files)}`
-)
+const FILES_ROLE = statement(`SET LOCAL ROLE ${ident(PLATFORM_ROLES.files)}`)
 
 /**
  * Перевищення дедлайну чинною межею оператора читання, яке ще терпимо, мс.
