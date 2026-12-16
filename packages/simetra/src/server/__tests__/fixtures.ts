@@ -77,6 +77,7 @@ export const sample: RuntimeObject = runtimeObjectSchema.parse({
   versionName: "version",
   kernelHash: kernelHashOf(sampleOperations),
   signal: true,
+  saveMode: "autosave",
   attributes: [
     attr("code", "String", { maxLength: 3 }),
     attr("note", "Text"),
@@ -171,6 +172,7 @@ export function commandObject(
     versionColumn: "version",
     versionName: "version",
     signal: true,
+    saveMode: "autosave",
     scopeKindId: "00000000-0000-4000-8000-0000000000aa",
     scopeColumn: "company_id",
     attributes: [

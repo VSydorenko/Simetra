@@ -34,6 +34,12 @@ export {
 } from "./pg-schema"
 export { tabularSectionSchema, type TabularSection } from "./tabular-section"
 export {
+  DEFAULT_SAVE_MODE,
+  SAVE_MODES,
+  saveModeSchema,
+  type SaveMode,
+} from "./save-mode"
+export {
   DEFAULT_SEARCH_MODE,
   SEARCH_MODES,
   searchSchema,

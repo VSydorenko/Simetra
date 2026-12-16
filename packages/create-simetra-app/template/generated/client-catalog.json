@@ -116,6 +116,7 @@
       "presentation": {
         "attribute": "description"
       },
+      "saveMode": "autosave",
       "attributes": [
         {
           "name": "code",
@@ -310,6 +311,7 @@
       "presentation": {
         "attribute": "description"
       },
+      "saveMode": "autosave",
       "attributes": [
         {
           "name": "code",
@@ -410,6 +412,7 @@
       "presentation": {
         "attribute": "description"
       },
+      "saveMode": "autosave",
       "attributes": [
         {
           "name": "code",
@@ -543,6 +546,7 @@
       "presentation": {
         "attribute": "description"
       },
+      "saveMode": "autosave",
       "attributes": [
         {
           "name": "code",
@@ -750,6 +754,7 @@
       "presentation": {
         "attribute": "description"
       },
+      "saveMode": "autosave",
       "attributes": [
         {
           "name": "code",
