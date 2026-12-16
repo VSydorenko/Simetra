@@ -8,6 +8,7 @@ import {
   PROJECT_FILE,
   ROLE_FILE,
   TENANT_ADMIN_ID,
+  adoptedSourcesDomain,
   compileRights,
   grant,
   objects,
@@ -158,19 +159,23 @@ describe("principal key judgement matrix", () => {
         assignmentRow(ids[user]!, { archetype })
       )
     // Службові носії `OrgAdmin` A: системний виконавець і машина з фактом
-    // рівня A, і системний виконавець без рядка `simetra.service_users`.
+    // рівня A; системні виконавці з фактом іншого рівня (скоуп B,
+    // глобальний) і без рядка `simetra.service_users`. Членство в A не свого
+    // рівня досяжне лише в обхід тригерів — засів у режимі обслуговування.
     for (const [key, kind, level] of [
-      ["SA", "system", true],
-      ["MA", "machine", true],
-      ["SN", "system", false],
+      ["SA", "system", "A"],
+      ["MA", "machine", "A"],
+      ["SB", "system", "B"],
+      ["SG", "system", "global"],
+      ["SN", "system", undefined],
     ] as const) {
       const memberId = randomUUID()
       ids[key] = await serviceUser(
         client,
         kind,
-        level
-          ? { kind: ORG_KIND_ID, scope: ids.A!, member: memberId }
-          : undefined
+        level === "global" || level === undefined
+          ? level
+          : { kind: ORG_KIND_ID, scope: ids[level]!, member: memberId }
       )
       await inMaintenance(client, () =>
         client.query(
@@ -183,6 +188,14 @@ describe("principal key judgement matrix", () => {
         ...assignmentRow(memberId, { archetype: ORG_ADMIN_ID }),
       })
     }
+    // `GlobalFull` системному виконавцю глобального рівня (видавець
+    // глобального принципала) і рівня A (не видавець: рядок факту — A).
+    for (const key of ["SG", "SA"])
+      await insert(
+        client,
+        GLOBAL_ASSIGNMENTS,
+        assignmentRow(ids[key]!, { archetype: GLOBAL_FULL_ID })
+      )
     // Принципали: P і Q — машини рівня A, PG — машина глобального рівня, N —
     // машина без рядка `simetra.service_users`.
     for (const key of ["P", "Q"])
@@ -258,6 +271,8 @@ describe("principal key judgement matrix", () => {
     ["a custom role of A on a full-access archetype", "custom", false],
     ["a deletion-marked full-access assignment of A", "marked", false],
     ["a machine holding full access at A", "MA", false],
+    ["a system executor with a service_users row of scope B", "SB", false],
+    ["a system executor with a global service_users row", "SG", false],
     ["a system executor without a service_users row", "SN", false],
   ] as const)("issuer: %s", (_, issuer, admitted) => {
     it("issues an entry key to a machine of A only when admitted", async () => {
@@ -279,6 +294,8 @@ describe("principal key judgement matrix", () => {
   it.each([
     ["a full-access holder of the global level", "gFull", true],
     ["a full-access holder of A", "root", false],
+    ["a global system executor holding GlobalFull", "SG", true],
+    ["a system executor of A holding GlobalFull", "SA", false],
   ] as const)(
     "issuer of a global principal: %s",
     async (_, issuer, admitted) => {
@@ -385,4 +402,89 @@ describe("principal key judgement matrix", () => {
       await client.query("ROLLBACK TO SAVEPOINT limit_case")
     }
   })
+})
+
+/**
+ * Неактивне членство (рядок матриці І-ПМ2-8): довідник членства платформи
+ * поля активності не має, тож активність членства є лише в прийнятому
+ * джерелі (`active` джерела `members`). Носій `OrgAdmin` A з неактивним
+ * рядком джерела видавцем не є ні на видачі, ні на вході; той самий носій з
+ * активним рядком — є.
+ */
+describe("principal key issuers through an adopted membership source", () => {
+  const tx = describeTransaction()
+  const ids: Seed = {}
+
+  beforeAll(async () => {
+    const result = await compileRights(adoptedSourcesDomain(PROJECT))
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const client = await tx.open()
+    await deploy(client, result.model!)
+    ids.A = randomUUID()
+    await insert(client, "organization", { id: ids.A })
+    for (const [user, active] of [
+      ["active", true],
+      ["inactive", false],
+    ] as const) {
+      ids[user] = await signUp(client)
+      const row = randomUUID()
+      await insert(client, "membership", {
+        id: row,
+        org_id: ids.A,
+        user_id: ids[user],
+        is_active: active,
+      })
+      await insert(client, ASSIGNMENTS, {
+        org_id: ids.A,
+        ...assignmentRow(row, { archetype: ORG_ADMIN_ID }),
+      })
+    }
+    ids.P = await serviceUser(client, "machine", {
+      kind: ORG_KIND_ID,
+      scope: ids.A,
+      member: randomUUID(),
+    })
+    await client.query("SET CONSTRAINTS ALL IMMEDIATE")
+    await client.query("SET CONSTRAINTS ALL DEFERRED")
+  }, 120_000)
+  afterAll(() => tx.close())
+
+  const hash = () => createHash("sha256").update(randomBytes(32)).digest("hex")
+
+  it.each([
+    ["an active membership row", "active", true],
+    ["an inactive membership row", "inactive", false],
+  ] as const)(
+    "a full-access holder of A with %s",
+    async (_, issuer, admitted) => {
+      const client = tx.client()
+      expect(
+        await commandAs(
+          client,
+          claimsFor("user", ids[issuer]!),
+          undefined,
+          "SELECT simetra.principal_key_put($1, decode($2, 'hex')) ->> 'kind' AS v",
+          { params: [ids.P, hash()] }
+        )
+      ).toEqual(admitted ? { rows: [{ v: "entry" }] } : noRight)
+      await client.query("SAVEPOINT enroll_case")
+      try {
+        const entry = await principalKey(client, ids.P!, {
+          kind: "entry",
+          issuedBy: ids[issuer]!,
+        })
+        expect(
+          await commandAs(
+            client,
+            {},
+            undefined,
+            "SELECT simetra.principal_enroll(decode($1, 'hex'), decode($2, 'hex')) ->> 'userId' AS v",
+            { params: [entry, hash()] }
+          )
+        ).toEqual({ rows: [{ v: admitted ? ids.P : null }] })
+      } finally {
+        await client.query("ROLLBACK TO SAVEPOINT enroll_case")
+      }
+    }
+  )
 })
