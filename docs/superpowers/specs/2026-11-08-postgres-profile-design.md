@@ -157,8 +157,8 @@
   - Групова роль для зовнішніх логінів не вводиться: сторонній член ролі
     платформи — відмова гейта ролей (`plan.platform-role-shape`), а `CONNECT`
     через членство діє лише з `INHERIT`.
-  - Покроковий опис для споживача — `docs/external-writer.md` шаблону
-    застосунку (блок Б3 [спеки М2p](2026-12-11-m2p-host-compatibility-design.md)).
+  - Покроковий опис для споживача — `packages/create-simetra-app/template/docs/external-writer.md`
+    (шаблон застосунку) (блок Б3 [спеки М2p](2026-12-11-m2p-host-compatibility-design.md)).
 
 **Тип `ProviderApiRoles`.** Поле `service` стає `string | null`. Генератор
 грантів пропускає отримувача `null`: функції множини скоупу й сесії не
