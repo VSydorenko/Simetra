@@ -242,6 +242,8 @@ export interface Overlay {
   close(reason: CloseReason): void
   /** Mutations in the journal plus attempts not yet settled (inspection). */
   size(): number
+  /** Key queues the journal index holds, with or without a mutation (inspection). */
+  queues(): number
   /** The mutations in the journal, each key queue in order (inspection). */
   entries(): JournalInspection[]
   /**
@@ -2847,6 +2849,8 @@ export function createOverlay(deps: {
     },
 
     size: () => count + unsettled.size,
+
+    queues: () => [...journal.values()].reduce((n, byKey) => n + byKey.size, 0),
 
     keyBusy: (object, key) => queueOf(object, key)?.busy !== undefined,
 

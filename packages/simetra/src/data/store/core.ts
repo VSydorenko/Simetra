@@ -560,6 +560,8 @@ export interface CoreInspection {
     schedulerTimers: number
     /** Mutations in the journal plus attempts not yet settled. */
     journal: number
+    /** Key queues of the journal index, with or without a mutation. */
+    journalQueues: number
     /** Section store maps, summed over objects. */
     sectionOwners: number
     sectionOwnerVersions: number
@@ -3782,6 +3784,7 @@ export function createCore(options: {
         scheduledObjects: scheduled.size,
         schedulerTimers: scheduler.timers(),
         journal: overlay.size(),
+        journalQueues: overlay.queues(),
         sectionOwners: sections.reduce((n, x) => n + x.owners, 0),
         sectionOwnerVersions: sections.reduce((n, x) => n + x.ownerVersions, 0),
       }

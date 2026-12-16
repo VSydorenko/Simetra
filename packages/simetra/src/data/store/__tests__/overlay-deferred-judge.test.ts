@@ -316,7 +316,10 @@ describe("a queue with no mutation, no attempt and no judge is forgotten (Р-797
     "after the judge (%s) nothing of the key is left in the journal",
     async (how) => {
       const h = harness()
+      const queues = h.inspect.serviceSizes().journalQueues
       const { card, sorted } = await behindRefusal(h, false)
+      // Передумова: черга ключа в журналі є.
+      expect(h.inspect.serviceSizes().journalQueues).toBe(queues + 1)
       expect(h.inspect.keyBusy(TASK, K)).toBe(false)
       if (how === "cancel") mutationOf(card).cancel!()
       else {
@@ -331,6 +334,7 @@ describe("a queue with no mutation, no attempt and no judge is forgotten (Р-797
       expect(h.inspect.keyBusy(TASK, K)).toBe(false)
       expect(h.inspect.mutations()).toEqual([])
       expect(h.inspect.serviceSizes().journal).toBe(0)
+      expect(h.inspect.serviceSizes().journalQueues).toBe(queues)
     }
   )
 
@@ -349,14 +353,17 @@ describe("a queue with no mutation, no attempt and no judge is forgotten (Р-797
     "%s: a queue with only a judge is gone once the held attempt is released",
     async (_, purge) => {
       const h = harness()
+      const queues = h.inspect.serviceSizes().journalQueues
       const { card } = await behindRefusal(h, true)
       mutationOf(card).cancel!()
       await settle()
+      expect(h.inspect.serviceSizes().journalQueues).toBe(queues + 1)
       purge(h)
       await release(h)
       expect(h.inspect.ownPending(TASK, K)).toBe(false)
       expect(h.inspect.keyBusy(TASK, K)).toBe(false)
       expect(h.inspect.serviceSizes().journal).toBe(0)
+      expect(h.inspect.serviceSizes().journalQueues).toBe(queues)
     }
   )
 })
