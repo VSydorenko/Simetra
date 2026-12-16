@@ -204,6 +204,8 @@ interface Observed {
   answers: Record<number, string>
   /** Повний текст оператора з тим самим індексом журналу. */
   texts: Record<number, string>
+  /** Скільки інших операторів чекали відповіді, коли пішов цей (індекс журналу). */
+  unanswered: Record<number, number>
   posts: Post[]
   bodyExit: number | undefined
   shellExit: number | undefined
@@ -320,6 +322,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
   })
   const answers: Record<number, string> = {}
   const texts: Record<number, string> = {}
+  const unanswered: Record<number, number> = {}
   const arrivals = new Map<string, () => void>()
   const arrived = (label: string) =>
     new Promise<void>((resolve) => arrivals.set(label, resolve))
@@ -358,6 +361,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
           const entry = db.pending.at(-1)!
           const label = labelOf(text)
           texts[index] = text
+          unanswered[index] = db.pending.length - 1
           const answer = answerOf(label)
           answers[index] =
             "error" in answer
@@ -370,6 +374,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
           return promise
         },
         release(destroy?: boolean) {
+          unanswered[db.calls.length] = db.pending.length
           client.release(destroy)
           if (read("releaseThrows")) throw RELEASE_ERROR
         },
@@ -526,6 +531,7 @@ async function runOnce(e: Eager, lazy: Lazy): Promise<Observed> {
     calls: db.calls.map(labelOfCall),
     answers,
     texts,
+    unanswered,
     posts,
     bodyExit,
     shellExit,
@@ -772,6 +778,9 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
     for (const i of releases) {
       if (o.calls[i] !== "release") continue
       if (unknown) flag("I-368-11", "connection of unknown state pooled")
+      if (o.unanswered[i]! > 0) {
+        flag("I-368-11", "pooled with a statement still unanswered")
+      }
       const previous = queries.filter((q) => q.index < i).at(-1)
       const proven =
         previous !== undefined &&
@@ -854,6 +863,15 @@ function check(e: Eager, lazy: Lazy, o: Observed, x: Expected) {
 
   // Вирок Р-368-10: результат, послідовність порту, обов'язкові записи журналу.
   if (o.stuck) flag("verdict", "the shell never settled")
+  // Одна послідовна черга й злив до долі з'єднання (кроки 2, 6).
+  for (const [index, count] of Object.entries(o.unanswered)) {
+    if (count > 0) {
+      flag(
+        "verdict",
+        `${o.calls[+index]} while ${count} statement(s) unanswered`
+      )
+    }
+  }
   if (JSON.stringify(o.result) !== JSON.stringify(x.result)) {
     flag(
       "verdict",
