@@ -29,7 +29,7 @@ import type { Transaction } from "./transaction"
 export interface Frame {
   /** Знімається, коли команда завершилась: далі виклики — не вкладені. */
   readonly command: { active: boolean }
-  readonly tx: Transaction
+  readonly tx: Pick<Transaction, "abort" | "close">
   readonly depth: number
 }
 

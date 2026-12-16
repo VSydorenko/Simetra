@@ -1,0 +1,402 @@
+import { CommandFailure } from "simetra/model"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  endFailed,
+  inTransaction,
+  shellDefect,
+  type ShellBody,
+} from "../db-transaction"
+import { rejectNested } from "../hook-context"
+import { NO_CLAIMS, type RuntimeState } from "../transaction"
+import { fakeDatabase, type Answer } from "./fake-database"
+import { catalog } from "./fixtures"
+
+/**
+ * Оболонка транзакції сервера (план #368, задача 3): правила, які шляхи
+ * рантайму самі не показують. Оракул — спека П4 §6.5, §6.10; інваріанти
+ * І-368-1…І-368-5, І-368-8, І-368-10.
+ */
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["performance"] })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+const dbError = { code: "53200", message: "out of memory" }
+const lost = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })
+
+function stateOf(
+  query: (text: string) => Answer | undefined = () => undefined
+) {
+  const db = fakeDatabase({ query: (text) => query(text) ?? {} })
+  const log = vi.fn()
+  const state = {
+    database: db.database,
+    catalog,
+    log,
+    readTimeout: 15_000,
+    readBudgetMs: 15_000,
+    budgetMs: 60_000,
+    lockTimeoutMs: 5_000,
+  } as unknown as RuntimeState
+  return { db, log, state }
+}
+const labels = (calls: readonly object[]) =>
+  calls.map((c) =>
+    "connect" in c
+      ? "connect"
+      : "release" in c
+        ? c.release
+          ? "destroy"
+          : "release"
+        : (c as { text: string }).text.slice(0, 16)
+  )
+const READ = { claims: NO_CLAIMS, role: "simetra_command" }
+const SELECT = { text: "SELECT 1", params: [] }
+const settled = async (promise: Promise<unknown>) =>
+  promise.then(
+    (value) => ({ value }),
+    (error: unknown) => ({ error })
+  )
+const codeOf = (outcome: { value?: unknown; error?: unknown }) =>
+  outcome.error instanceof CommandFailure ? outcome.error.error.code : undefined
+
+describe("modes read and snapshot", () => {
+  it.each(["read", "snapshot"] as const)(
+    "%s: a body that catches the refusal of an operator still gets the refusal, not its default (I-368-4)",
+    async (mode) => {
+      const { db, state } = stateOf((text) =>
+        text === "SELECT 1" ? { error: dbError } : undefined
+      )
+      const result = await settled(
+        inTransaction(state, mode, READ, async ({ send }) => {
+          try {
+            await send(SELECT)
+          } catch {
+            // тіло підставляє значення за замовчуванням
+          }
+          return "default"
+        })
+      )
+      expect(result).not.toHaveProperty("value")
+      expect(codeOf(result)).toBe("command.internal")
+      expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
+      expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(
+        false
+      )
+    }
+  )
+
+  it("an operator the body left unfinished is drained: its refusal decides, the value does not stand", async () => {
+    const { db, state } = stateOf((text) =>
+      text === "SELECT 1" ? { error: dbError } : undefined
+    )
+    const result = await settled(
+      inTransaction(state, "read", READ, async ({ send }) => {
+        void send(SELECT).catch(() => undefined)
+        return "done"
+      })
+    )
+    expect(codeOf(result)).toBe("command.internal")
+    expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
+  })
+
+  it.each(["read", "snapshot"] as const)(
+    "%s: a tag other than COMMIT is command.internal and the connection is destroyed, not returned to the pool (I-368-2)",
+    async (mode) => {
+      const { db, state, log } = stateOf((text) =>
+        text === "COMMIT" ? { command: "ROLLBACK" } : undefined
+      )
+      const result = await settled(
+        inTransaction(state, mode, READ, async ({ send }) => {
+          await send(SELECT)
+          return "value"
+        })
+      )
+      expect(codeOf(result)).toBe("command.internal")
+      expect(db.calls.at(-1)).toEqual({ release: true })
+      expect(log).toHaveBeenCalledWith({
+        kind: "database",
+        error: new Error("COMMIT answered ROLLBACK"),
+      })
+    }
+  )
+
+  it("a COMMIT answered with a SQLSTATE keeps the value; the connection ends through ROLLBACK", async () => {
+    const { db, state } = stateOf((text) =>
+      text === "COMMIT"
+        ? { error: { code: "40001", message: "serialization" } }
+        : undefined
+    )
+    const result = await settled(
+      inTransaction(state, "read", READ, async ({ send }) => {
+        await send(SELECT)
+        return "value"
+      })
+    )
+    expect(result).toEqual({ value: "value" })
+    expect(labels(db.calls).slice(-3)).toEqual([
+      "COMMIT",
+      "ROLLBACK",
+      "release",
+    ])
+  })
+
+  it("a lost connection on COMMIT keeps the value; the connection is destroyed", async () => {
+    const { db, state } = stateOf((text) =>
+      text === "COMMIT" ? { error: lost } : undefined
+    )
+    const result = await settled(
+      inTransaction(state, "read", READ, async () => "value")
+    )
+    expect(result).toEqual({ value: "value" })
+    expect(labels(db.calls).slice(-2)).toEqual(["COMMIT", "destroy"])
+  })
+
+  it("the queue is closed after COMMIT: a leaked sender reaches no connection", async () => {
+    const { db, state } = stateOf()
+    let leaked: ShellBody["send"] | undefined
+    await inTransaction(state, "read", READ, async ({ send }) => {
+      leaked = send
+      return 1
+    })
+    const before = db.calls.length
+    expect(codeOf(await settled(leaked!(SELECT)))).toBe("command.internal")
+    expect(db.calls).toHaveLength(before)
+  })
+
+  it("asRole switches to the role of the closed list in the body", async () => {
+    const { db, state } = stateOf()
+    await inTransaction(state, "read", READ, async ({ asRole }) => {
+      await asRole("files")
+    })
+    expect(db.calls.map((c) => ("text" in c ? c.text : ""))).toContain(
+      'SET LOCAL ROLE "simetra_files"'
+    )
+  })
+
+  it("a body that throws a CommandFailure refuses with it, rolled back and not logged", async () => {
+    const { db, state, log } = stateOf()
+    const failure = new CommandFailure({ code: "command.forbidden" })
+    const result = await settled(
+      inTransaction(state, "read", READ, async () => {
+        throw failure
+      })
+    )
+    expect(result).toEqual({ error: failure })
+    expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  it("a body that throws anything else is command.internal, logged", async () => {
+    const { state, log } = stateOf()
+    const boom = new Error("boom")
+    const result = await settled(
+      inTransaction(state, "read", READ, async () => {
+        throw boom
+      })
+    )
+    expect(codeOf(result)).toBe("command.internal")
+    expect(log).toHaveBeenCalledWith({ kind: "database", error: boom })
+  })
+})
+
+describe("the statement sender refuses shell verbs (I-368-9)", () => {
+  it.each([
+    "COMMIT",
+    "  begin",
+    "SELECT 1; COMMIT",
+    "SELECT 1;\nSAVEPOINT a",
+    "/* note */ ROLLBACK",
+    "-- note\nEND",
+    "SET statement_timeout = 1",
+    "RESET ALL",
+    "DISCARD ALL",
+    "LISTEN x",
+    "PREPARE TRANSACTION 'x'",
+    "DECLARE c CURSOR FOR SELECT 1",
+    "CREATE TEMP TABLE t (a int)",
+    "START TRANSACTION",
+    "RELEASE a",
+    "ABORT",
+  ])("%j is a shell defect", (text) => {
+    expect(shellDefect(text)).toBeDefined()
+  })
+
+  it.each([
+    "SELECT 1",
+    "SELECT 'a; COMMIT'",
+    'SELECT "x;y" FROM t',
+    "SET LOCAL x = 1",
+    "SELECT pg_catalog.set_config('a', 'b', true)",
+    "WITH c AS (SELECT 1) SELECT * FROM c",
+    "SELECT 1;",
+  ])("%j is not", (text) => {
+    expect(shellDefect(text)).toBeUndefined()
+  })
+
+  it("a composed COMMIT never reaches the port: command.internal, rolled back, logged", async () => {
+    const { db, state, log } = stateOf()
+    const result = await settled(
+      inTransaction(state, "read", READ, async ({ send }) => {
+        await send({ text: "SELECT 1; COMMIT", params: [] })
+      })
+    )
+    expect(codeOf(result)).toBe("command.internal")
+    expect(
+      db.calls.some((c) => "text" in c && c.text.includes("SELECT 1; COMMIT"))
+    ).toBe(false)
+    expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
+    expect(log).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("mode write", () => {
+  const WRITE = (command = { active: true }, deadline = 60_000) => ({
+    claims: NO_CLAIMS,
+    role: "files" as const,
+    deadline,
+    command,
+  })
+
+  it("returns the value only after the COMMIT tag; another tag is internal and destroys the connection (I-368-3)", async () => {
+    const { db, state } = stateOf((text) =>
+      text === "COMMIT" ? { command: "ROLLBACK" } : undefined
+    )
+    const outcome = await inTransaction(state, "write", WRITE(), async () => 1)
+    expect(outcome).toEqual({
+      terminal: expect.objectContaining({
+        failure: new CommandFailure({ code: "command.internal" }),
+        destroy: true,
+      }),
+    })
+    expect(db.calls.at(-1)).toEqual({ release: true })
+  })
+
+  it("a lost connection after COMMIT was sent is unavailable with commitUnknown, even when a late call refused in the meantime (I-368-3, I-368-10)", async () => {
+    const nested: unknown[] = []
+    const { db, state, log } = stateOf((text) =>
+      text === "COMMIT" ? { error: lost } : undefined
+    )
+    // Журнал, який кличе рантайм у проміжку `BEGIN`…`COMMIT`: той самий
+    // асинхронний контекст — вкладений виклик.
+    log.mockImplementation(() => {
+      try {
+        rejectNested()
+      } catch (error) {
+        nested.push(error)
+      }
+    })
+    const outcome = await inTransaction(state, "write", WRITE(), async () => 1)
+    expect(nested).toEqual([new CommandFailure({ code: "command.nested" })])
+    expect(outcome).toEqual({
+      terminal: expect.objectContaining({
+        failure: new CommandFailure({ code: "command.unavailable" }),
+        commitUnknown: true,
+        destroy: true,
+      }),
+    })
+    expect(db.calls.at(-1)).toEqual({ release: true })
+  })
+
+  it("a call refused before the COMMIT boundary sends only ROLLBACK (I-368-10)", async () => {
+    const { db, state } = stateOf()
+    const outcome = await inTransaction(
+      state,
+      "write",
+      WRITE(),
+      async ({ send }) => {
+        await send(SELECT)
+        rejectNested()
+      }
+    )
+    expect(outcome).toEqual({
+      terminal: expect.objectContaining({
+        failure: new CommandFailure({ code: "command.nested" }),
+        retry: false,
+      }),
+    })
+    expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
+    expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(false)
+  })
+
+  it("an exhausted budget before COMMIT is command.timeout without commitUnknown and without COMMIT", async () => {
+    const { db, state } = stateOf()
+    const outcome = await inTransaction(
+      state,
+      "write",
+      WRITE(),
+      async ({ send }) => {
+        await send(SELECT)
+        vi.advanceTimersByTime(60_000)
+      }
+    )
+    expect(outcome).toEqual({
+      terminal: expect.objectContaining({
+        failure: new CommandFailure({ code: "command.timeout" }),
+      }),
+    })
+    expect(outcome).not.toHaveProperty("terminal.commitUnknown")
+    expect(db.calls.some((c) => "text" in c && c.text === "COMMIT")).toBe(false)
+  })
+
+  it("the frame of the command is the whole span: a call from the body is command.nested", async () => {
+    const { state } = stateOf()
+    const outcome = await inTransaction(
+      state,
+      "write",
+      WRITE(),
+      async ({ send }) => {
+        await send(SELECT)
+        await Promise.resolve().then(() => rejectNested())
+      }
+    )
+    expect(outcome).toEqual({
+      terminal: expect.objectContaining({
+        failure: new CommandFailure({ code: "command.nested" }),
+      }),
+    })
+  })
+})
+
+describe("endFailed", () => {
+  const client = (answer: () => Promise<{ command: string }>) => {
+    const calls: unknown[] = []
+    return {
+      calls,
+      client: {
+        query: async () => answer().then((r) => ({ rows: [], ...r })),
+        release: (destroy?: boolean) => {
+          calls.push(destroy ?? false)
+          if (destroy !== true) throw new Error("already released")
+        },
+      },
+    }
+  }
+
+  it("a ROLLBACK tag proves the rollback: one release attempt; its exception goes to the journal, not outward", async () => {
+    const { calls, client: c } = client(async () => ({ command: "ROLLBACK" }))
+    const log = vi.fn()
+    await endFailed(c, false, log)
+    expect(calls).toEqual([false])
+    expect(log).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ["another tag", async () => ({ command: "COMMIT" })],
+    ["a throw", () => Promise.reject(new Error("gone"))],
+  ])("%s on ROLLBACK destroys the connection", async (_, answer) => {
+    const { calls, client: c } = client(answer)
+    await endFailed(c, false, vi.fn())
+    expect(calls).toEqual([true])
+  })
+
+  it("a lost connection is destroyed without ROLLBACK", async () => {
+    const query = vi.fn()
+    const release = vi.fn()
+    await endFailed({ query, release }, true, vi.fn())
+    expect(query).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledWith(true)
+  })
+})

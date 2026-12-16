@@ -92,16 +92,20 @@ import {
   type UploadLimits,
 } from "./files"
 import {
+  COMMAND_ROLE,
   COMMIT,
+  FILES_ROLE,
   ReadBudget,
+  inTransaction,
+  runAttempts,
+  type Send,
+  type ShellBody,
   endFailed,
   readRefusal,
   readSetupStatement,
   releaseCommitted,
 } from "./db-transaction"
 import {
-  COMMAND_ROLE,
-  FILES_ROLE,
   CURRENT_USER,
   EPOCH,
   epochOf,
@@ -734,7 +738,7 @@ async function inspect(
     ).rows[0]
     const reason = privilegedReason(facts)
     if (reason !== null) {
-      await endFailed(client, false)
+      await endFailed(client, false, log)
       if (reason === undefined) {
         log({
           kind: "database",
@@ -781,7 +785,7 @@ async function inspect(
   } catch (raw) {
     if (raw instanceof CommandFailure) throw raw
     const error = normalizeError(raw)
-    await endFailed(client, destroysConnection(error))
+    await endFailed(client, destroysConnection(error), log)
     if (step === APPLIED_CATALOG && error.code === NO_PLATFORM_SCHEMA) {
       return { members, applied: null }
     }
@@ -1159,18 +1163,11 @@ async function principalSession(
   requirePrincipalKeys(state)
   if (!isPrincipalKeyText(key)) throw new CommandFailure(INVALID_KEY)
   const hash = await principalKeyHash(key)
-  const user = await inShortTransaction(
+  const user = await inTransaction(
     state,
-    BEGIN_READ_ONLY,
-    [
-      readSetupStatement(
-        NO_CLAIMS,
-        state.readTimeout,
-        state.readBudgetMs + 1000,
-        PLATFORM_ROLES.command
-      ),
-    ],
-    async (send) => {
+    "read",
+    { claims: NO_CLAIMS, role: PLATFORM_ROLES.command },
+    async ({ send }) => {
       const { rows } = await send({ text: PRINCIPAL_SESSION, params: [hash] })
       const id = rows[0]?.id
       if (
@@ -1205,18 +1202,11 @@ async function principalKeys(
   if (!uuidSchema.safeParse(userId).success) {
     throw new CommandFailure({ code: "command.invalid" })
   }
-  return inShortTransaction(
+  return inTransaction(
     state,
-    BEGIN_READ_ONLY,
-    [
-      readSetupStatement(
-        claims,
-        state.readTimeout,
-        state.readBudgetMs + 1000,
-        PLATFORM_ROLES.command
-      ),
-    ],
-    async (send) => {
+    "read",
+    { claims, role: PLATFORM_ROLES.command },
+    async ({ send }) => {
       const { rows } = await send({ text: PRINCIPAL_KEYS_OF, params: [userId] })
       return rows.map((row) =>
         principalKeyRecordSchema.parse(JSON.parse(String(row.r)))
@@ -1342,18 +1332,11 @@ async function workspaces(
   const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
   const { catalog } = state
-  return inShortTransaction(
+  return inTransaction(
     state,
-    BEGIN_READ,
-    [
-      readSetupStatement(
-        claims,
-        state.readTimeout,
-        state.readBudgetMs + 1000,
-        role
-      ),
-    ],
-    async (send) => {
+    "snapshot",
+    { claims, role },
+    async ({ send }) => {
       const { rows } = await send(MY_SCOPES)
       const out: Workspace[] = []
       for (const row of rows) {
@@ -1588,7 +1571,7 @@ async function readParts(
   } catch (error) {
     // Жодна частина не виконана: збій прелюдії — помилка кожної.
     const refusal = refusalOf(error)
-    await endFailed(client, refusal.destroy)
+    await endFailed(client, refusal.destroy, state.log)
     rest(0, refusal.error)
     return { epoch: null, items }
   }
@@ -1651,7 +1634,7 @@ async function readParts(
       const refusal = refusalOf(error)
       items[index] = { ok: false, error: refusal.error }
       rest(n + 1, refusal.lost ? UNAVAILABLE : ABORTED)
-      await endFailed(client, refusal.destroy)
+      await endFailed(client, refusal.destroy, state.log)
       return { epoch, items }
     }
   }
@@ -1662,7 +1645,7 @@ async function readParts(
   try {
     ;({ command: tag } = await send(COMMIT))
   } catch (error) {
-    await endFailed(client, refusalOf(error).destroy)
+    await endFailed(client, refusalOf(error).destroy, state.log)
     return { epoch, items }
   }
   releaseCommitted(client, state.log)
@@ -1713,62 +1696,6 @@ function requestedChannels(channels: readonly string[]): string[] {
   return [...new Set(channels)].sort()
 }
 
-type Send = (statement: {
-  text: string
-  params: readonly (string | null)[]
-}) => Promise<{ rows: Record<string, unknown>[]; command: string }>
-
-/**
- * Коротка транзакція рантайму поза командою: з'єднання, `begin`, оператори
- * налаштування, тіло й `COMMIT`. Відмова бази — `CommandFailure` за мапінгом
- * читання, відповідь не тієї форми (кидок тіла) — `command.internal` у
- * журнал; значення віддається лише з зафіксованої транзакції. Спільне для
- * `authorizeChannels` і `checkUpload`.
- */
-async function inShortTransaction<T>(
-  state: RuntimeState,
-  begin: string,
-  setup: readonly { text: string; params: readonly (string | null)[] }[],
-  body: (send: Send) => Promise<T>
-): Promise<T> {
-  let client: DatabaseClient
-  try {
-    client = await state.database.connect()
-  } catch (raw) {
-    throw new CommandFailure(readRefusal(raw, state, undefined).error)
-  }
-  const send: Send = async (statement) => {
-    try {
-      return await client.query(statement.text, statement.params)
-    } catch (raw) {
-      throw new Refused(readRefusal(raw, state, undefined))
-    }
-  }
-  let value: T
-  let tag: string
-  try {
-    await send({ text: begin, params: [] })
-    for (const statement of setup) await send(statement)
-    value = await body(send)
-    ;({ command: tag } = await send(COMMIT))
-  } catch (error) {
-    if (error instanceof Refused) {
-      await endFailed(client, error.refusal.destroy)
-      throw new CommandFailure(error.refusal.error)
-    }
-    state.log({ kind: "database", error })
-    await endFailed(client, false)
-    throw new CommandFailure(INTERNAL)
-  }
-  releaseCommitted(client, state.log)
-  // Значення — лише з зафіксованої транзакції: інакше воно не доведене.
-  if (tag !== "COMMIT") {
-    state.log({ kind: "database", error: new Error(`COMMIT answered ${tag}`) })
-    throw new CommandFailure(INTERNAL)
-  }
-  return value
-}
-
 /**
  * Дозвіл каналів сигналів (реалтайм «Токени»): єдиний
  * виробник `ChannelGrant`. Користувача дає `current_user_id()` під claims
@@ -1789,18 +1716,11 @@ async function authorizeChannels(
   if (kind === "anonymous") return createChannelGrant(null, [])
   const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
-  const { user, allowed } = await inShortTransaction(
+  const { user, allowed } = await inTransaction(
     state,
-    BEGIN_READ,
-    [
-      readSetupStatement(
-        claims,
-        state.readTimeout,
-        state.readBudgetMs + 1000,
-        role
-      ),
-    ],
-    async (send) => {
+    "snapshot",
+    { claims, role },
+    async ({ send }) => {
       const users = (await send(CURRENT_USER)).rows
       const id = users[0]?.user_id
       if (users.length !== 1 || (typeof id !== "string" && id !== null)) {
@@ -1854,18 +1774,11 @@ async function checkUpload(
   if (scope === undefined) return null
   const claims = claimsText(session, "schema")
   const role = readRoleFor(state, session)
-  const instance = await inShortTransaction(
+  const instance = await inTransaction(
     state,
-    BEGIN_READ_ONLY,
-    [
-      readSetupStatement(
-        claims,
-        state.readTimeout,
-        state.readBudgetMs + 1000,
-        role
-      ),
-    ],
-    async (send) => {
+    "read",
+    { claims, role },
+    async ({ send, asRole }) => {
       const { rows } = await send({
         text: UPLOAD_HEADROOM,
         params: [object.id, scope],
@@ -1880,7 +1793,7 @@ async function checkUpload(
       // промоція чи відновлення живого процесу не лишає застарілого значення.
       // `SET LOCAL ROLE` перевіряє членство користувача сесії, а не поточну
       // роль запиту, тож роль запиту нічого нового не отримує.
-      await send(FILES_ROLE)
+      await asRole("files")
       return readInstance(send)
     }
   )
@@ -1903,79 +1816,77 @@ const ROW_PAGE = `SELECT t.id::text AS id FROM ${ident(PLATFORM_SCHEMA)}.${ident
 
 /** `pg_is_in_recovery()` у `READ ONLY` транзакції: репліка чи відновлення. */
 function inRecovery(state: RuntimeState): Promise<boolean> {
-  return inShortTransaction(
-    state,
-    BEGIN_READ_ONLY,
-    [INSTANCE_LIMITS(state)],
-    async (send) => {
-      const { rows } = await send({ text: IN_RECOVERY, params: [] })
-      const value = rows[0]?.recovery
-      if (rows.length !== 1 || (value !== "t" && value !== "f"))
-        throw new Error("pg_is_in_recovery answered no boolean")
-      return value === "t"
-    }
-  )
+  return inTransaction(state, "read", STORAGE_READ, async ({ send }) => {
+    const { rows } = await send({ text: IN_RECOVERY, params: [] })
+    const value = rows[0]?.recovery
+    if (rows.length !== 1 || (value !== "t" && value !== "f"))
+      throw new Error("pg_is_in_recovery answered no boolean")
+    return value === "t"
+  })
 }
 
 /** Сторона бази звірки: кожен виклик — коротка `READ ONLY` транзакція під роллю сховища. */
 function reconcileSource(state: RuntimeState): ReconcileSource {
   const ids = async (text: string, params: (string | null)[]) =>
-    inShortTransaction(
-      state,
-      BEGIN_READ_ONLY,
-      [INSTANCE_LIMITS(state), FILES_ROLE],
-      async (send) => {
-        const { rows } = await send({ text, params })
-        return rows.map((row) => {
-          if (!uuidSchema.safeParse(row.id).success)
-            throw new Error("storage function answered no uuid")
-          return row.id as string
-        })
-      }
-    )
+    inTransaction(state, "read", STORAGE_READ, async ({ send }) => {
+      const { rows } = await send({ text, params })
+      return rows.map((row) => {
+        if (!uuidSchema.safeParse(row.id).success)
+          throw new Error("storage function answered no uuid")
+        return row.id as string
+      })
+    })
   return {
     inRecovery: () => inRecovery(state),
     // Відбиток читається щоразу заново (кешу немає): промоція репліки чи
     // відновлення мінять його під живим процесом
     instance: () => fileInstance(state),
     sweepPending: () =>
-      inShortTransaction(
-        state,
-        BEGIN_WRITE,
-        [INSTANCE_LIMITS(state), FILES_ROLE],
-        async (send) => {
-          const { rows } = await send({ text: PENDING_SWEEP, params: [] })
-          const n = Number(rows[0]?.n)
-          if (rows.length !== 1 || !Number.isSafeInteger(n) || n < 0)
-            throw new Error("storage_pending_sweep answered no count")
-          return n
-        }
-      ),
+      inShortWrite(state, async ({ send }) => {
+        const { rows } = await send({ text: PENDING_SWEEP, params: [] })
+        const n = Number(rows[0]?.n)
+        if (rows.length !== 1 || !Number.isSafeInteger(n) || n < 0)
+          throw new Error("storage_pending_sweep answered no count")
+        return n
+      }),
     now: () =>
-      inShortTransaction(
-        state,
-        BEGIN_READ_ONLY,
-        [INSTANCE_LIMITS(state)],
-        async (send) => {
-          const { rows } = await send({ text: DB_NOW, params: [] })
-          const ms = Number(rows[0]?.ms)
-          if (rows.length !== 1 || !Number.isFinite(ms))
-            throw new Error("now() answered no time")
-          return ms
-        }
-      ),
+      inTransaction(state, "read", STORAGE_READ, async ({ send }) => {
+        const { rows } = await send({ text: DB_NOW, params: [] })
+        const ms = Number(rows[0]?.ms)
+        if (rows.length !== 1 || !Number.isFinite(ms))
+          throw new Error("now() answered no time")
+        return ms
+      }),
     rowsExist: async (object, list) =>
       new Set(await ids(ROWS_EXIST, [object, textArray(list)])),
     rowPage: (object, after) => ids(ROW_PAGE, [object, after]),
   }
 }
 
-const BEGIN_WRITE = "BEGIN ISOLATION LEVEL READ COMMITTED"
-// Межі часу — як у інших транзакцій рантайму.
-const INSTANCE_LIMITS = (state: RuntimeState) => ({
-  text: "SELECT pg_catalog.set_config('statement_timeout', $1, true), pg_catalog.set_config('lock_timeout', $2, true)",
-  params: [String(state.readTimeout), String(state.lockTimeoutMs)],
-})
+// Короткі читання сховища (стан відновлення, час бази, екземпляр, звірка) —
+// без claims, під роллю сховища (спека П4 §6.11).
+const STORAGE_READ = { claims: NO_CLAIMS, role: PLATFORM_ROLES.files }
+
+/**
+ * Короткий запис сховища: режим `write` із повтором на `40001`/`40P01` і
+ * налаштуваннями команди без claims (спека П4 §6.5); значення — лише після
+ * `COMMIT`.
+ */
+async function inShortWrite<T>(
+  state: RuntimeState,
+  body: (tx: ShellBody) => Promise<T>
+): Promise<T> {
+  const outcome = await runAttempts(state, (command, deadline) =>
+    inTransaction(
+      state,
+      "write",
+      { claims: NO_CLAIMS, role: "files", deadline, command },
+      body
+    )
+  )
+  if ("terminal" in outcome) throw outcome.terminal.failure
+  return outcome.value
+}
 
 /**
  * Рядок прив'язки бази до бакета створюється один раз при старті, коли в
@@ -1984,14 +1895,9 @@ const INSTANCE_LIMITS = (state: RuntimeState) => ({
  * NOTHING`). Результату рантайм не тримає: відбиток читає `checkUpload`.
  */
 async function ensureInstanceRow(state: RuntimeState): Promise<void> {
-  await inShortTransaction(
-    state,
-    BEGIN_WRITE,
-    [INSTANCE_LIMITS(state), FILES_ROLE],
-    async (send) => {
-      await send({ text: INSTANCE_ENSURE, params: [] })
-    }
-  )
+  await inShortWrite(state, async ({ send }) => {
+    await send({ text: INSTANCE_ENSURE, params: [] })
+  })
 }
 
 const NO_BINDING = new FileStoreError(
@@ -2025,11 +1931,11 @@ async function readInstance(send: Send): Promise<string | null> {
  */
 async function fileInstance(state: RuntimeState): Promise<string> {
   rejectNested()
-  const instance = await inShortTransaction(
+  const instance = await inTransaction(
     state,
-    BEGIN_READ_ONLY,
-    [INSTANCE_LIMITS(state), FILES_ROLE],
-    readInstance
+    "read",
+    STORAGE_READ,
+    ({ send }) => readInstance(send)
   )
   if (instance === null) throw NO_BINDING
   return instance

@@ -91,6 +91,10 @@ interface Path {
   body: string[]
   /** Оператор тіла, на якому ламаємо; решта тіла до нього виконується. */
   failBody: string
+  /** Шлях на оболонці `db-transaction.ts` (Р-368-6, Р-368-7 (7)): тег ≠ `COMMIT` — знищення. */
+  onShell?: true
+  /** Транзакція читання: збій `COMMIT` значення не скасовує (Р-368-6, Р-368-7 (6)). */
+  keepsValue?: true
   observe(fault: Fault): Promise<Observed>
 }
 
@@ -222,6 +226,7 @@ const readPartsPath: Path = {
   setup: ["claims", "epoch"],
   body: ["read"],
   failBody: "read",
+  keepsValue: true,
   observe: onRuntime(
     {
       catalog,
@@ -262,6 +267,8 @@ const shortPath: Path = {
   setup: ["claims"],
   body: ["current user", "channels"],
   failBody: "channels",
+  onShell: true,
+  keepsValue: true,
   observe: onRuntime(
     {
       catalog,
@@ -448,6 +455,8 @@ const shortReadPath: Path = {
   setup: ["claims"],
   body: ["principal session"],
   failBody: "principal session",
+  onShell: true,
+  keepsValue: true,
   observe: onRuntime(
     {
       catalog: keysCatalog,
@@ -465,9 +474,10 @@ const shortReadPath: Path = {
 const ensurePath: Path = {
   name: "short write (ensureInstanceRow)",
   begin: BEGIN_WRITE,
-  setup: ["limits", "role:simetra_files"],
+  setup: ["claims", "role:simetra_files"],
   body: ["ensure"],
   failBody: "ensure",
+  onShell: true,
   async observe(fault) {
     let connects = 0
     const db = fakeDatabase({
@@ -556,8 +566,6 @@ const DESTROYED = ["destroy"]
 // Позначки відмови команди: `attachFile` додає прапор невідомого `COMMIT`.
 const code = (path: Path, value: string, commitUnknown = false) =>
   path.name === "attachFile" && commitUnknown ? `${value}+commitUnknown` : value
-/** Уся відповідь розбору пакета читання лишає результат частини. */
-const readsOnly = (path: Path) => path.name === "readParts"
 
 describe.each(PATHS)("transaction path: $name", (path) => {
   it("connect refused: command.unavailable, one connect call, the error logged", async () => {
@@ -626,7 +634,7 @@ describe.each(PATHS)("transaction path: $name", (path) => {
       over: (text) => (text === "COMMIT" ? { error: lost } : undefined),
     })
     expect(observed.verdict).toBe(
-      readsOnly(path) ? "ok" : code(path, "command.unavailable", true)
+      path.keepsValue ? "ok" : code(path, "command.unavailable", true)
     )
     expect(observed.calls).toEqual([
       ...through(path, "body"),
@@ -636,15 +644,17 @@ describe.each(PATHS)("transaction path: $name", (path) => {
     expect(observed.log).toEqual([[{ kind: "database", error: lost }]])
   })
 
-  it("COMMIT answers ROLLBACK: not a success for the writer, rows kept for the read batch; logged once, connection released", async () => {
+  it("COMMIT answers ROLLBACK: not a success; shell paths destroy the connection, the read batch keeps its rows; logged once", async () => {
     const observed = await path.observe({
       over: (text) => (text === "COMMIT" ? { command: "ROLLBACK" } : undefined),
     })
-    expect(observed.verdict).toBe(readsOnly(path) ? "ok" : "command.internal")
+    expect(observed.verdict).toBe(
+      path.name === "readParts" ? "ok" : "command.internal"
+    )
     expect(observed.calls).toEqual([
       ...through(path, "body"),
       "COMMIT",
-      "release",
+      path.onShell ? "destroy" : "release",
     ])
     expect(observed.log).toEqual([
       [{ kind: "database", error: expect.any(Error) }],

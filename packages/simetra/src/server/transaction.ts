@@ -1,5 +1,4 @@
 import {
-  PLATFORM_ROLES,
   PLATFORM_SCHEMA,
   CURRENT_USER_FUNCTION_NAME,
   INVITATION_ACCEPT_FUNCTION_NAME,
@@ -42,7 +41,9 @@ import {
 } from "./port"
 import {
   COMMAND_CLAIMS_TEXT,
+  COMMAND_ROLE,
   COMMIT,
+  FILES_ROLE,
   INTERNAL,
   STATEMENT_CEILING_MS,
   STATEMENT_TIMEOUT,
@@ -140,17 +141,6 @@ export function epochOf(
   return parsed.data
 }
 
-/** `SET LOCAL ROLE` на роль команд — і в транзакції створення рантайму. */
-export const COMMAND_ROLE = statement(
-  `SET LOCAL ROLE ${ident(PLATFORM_ROLES.command)}`
-)
-/**
- * `SET LOCAL ROLE` на роль сховища файлів: рантайм доводить членство на
- * старті (`inspect`), а не на першому завантаженні (спека профілю postgres §8.2).
- */
-export const FILES_ROLE = statement(
-  `SET LOCAL ROLE ${ident(PLATFORM_ROLES.files)}`
-)
 /** Режим злиття сигналів до кінця транзакції (реалтайм «Злиття»). */
 const MERGE_MODE = statement(
   `SELECT pg_catalog.set_config(${literal(SIGNAL_MODE_SETTING)}, ${literal(SIGNAL_MERGE_MODE)}, true)`
@@ -540,7 +530,7 @@ async function failedAttempt(
   }
   await tx.settled()
   const terminal = tx.terminal!
-  await endFailed(client, terminal.destroy)
+  await endFailed(client, terminal.destroy, tx.state.log)
   return { terminal }
 }
 
