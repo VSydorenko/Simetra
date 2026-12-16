@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { inspect } from "node:util"
 import {
   runtimeCatalogSchema,
   type CommandError,
@@ -36,6 +37,41 @@ import {
  * Операції ключів принципала в T3 (спека ключів §5.3): агент їх не бачить і
  * не виконує, а версій рядка вони не звіряють.
  */
+
+// І-ПМ2-9: ключ і його `sha256` не друкує й червоний прогін. Матчери
+// порівнюють значення, де кожен ключ і хеш замінено міткою, однаковою для
+// одного секрету; форму ключа судить окремий булевий вираз.
+const KEY_FORM = /^smk_[A-Za-z0-9_-]{43}$/
+const HASH_FORM = /^[0-9a-f]{64}$/
+const labels = new Map<string, string>()
+const hidden = (value: unknown): unknown =>
+  JSON.parse(JSON.stringify(value), (_, v: unknown) => {
+    if (typeof v !== "string" || !(KEY_FORM.test(v) || HASH_FORM.test(v)))
+      return v
+    if (!labels.has(v))
+      labels.set(v, `<${KEY_FORM.test(v) ? "key" : "hash"}#${labels.size}>`)
+    return labels.get(v)
+  })
+// Журнал рантайму цілим: `inspect` показує `message`, `cause` і `stack`
+// помилки, яких `JSON.stringify` не бачить.
+const logged = (log: { mock: { calls: unknown[][] } }) =>
+  inspect(log.mock.calls, { depth: 10 })
+const ANY_KEY = /smk_[A-Za-z0-9_-]{43}/
+/** Параметр `n` оператора, що кличе `fn`: так тест бачить хеш, який пішов у базу. */
+function paramOf(calls: readonly unknown[], fn: string, n: number): string {
+  const call = calls.find(
+    (c): c is { text: string; params: string[] } =>
+      typeof c === "object" &&
+      c !== null &&
+      "text" in c &&
+      typeof c.text === "string" &&
+      c.text.includes(fn)
+  )
+  const value = call?.params[n]
+  if (typeof value !== "string" || !HASH_FORM.test(value))
+    throw new Error(`no hash parameter of ${fn}`)
+  return value
+}
 
 const USERS_ID = "00000000-0000-4000-8000-000000000020"
 const USERS = { kind: "Catalog" as const, name: "Users" }
@@ -318,21 +354,21 @@ describe("the key phases", () => {
       })
       const result = await runtime.run(session, issue)
       const row = result.rows[0] as { key: string }
-      expect(row).toEqual({
-        keyId: KEY_ID,
-        key: expect.stringMatching(/^smk_[A-Za-z0-9_-]{43}$/),
-        kind,
-        expiresAt: EXPIRES,
-      })
-      expect(db.calls).toEqual([
-        ...OPEN,
-        context("issuePrincipalKey", "users", ID),
-        putCall(sha256(row.key)),
-        EPOCH,
-        COMMIT,
-        { release: false },
-      ])
-      expect(JSON.stringify(db.calls)).not.toContain(row.key)
+      expect(KEY_FORM.test(row.key)).toBe(true)
+      expect(hidden(row)).toEqual(
+        hidden({ keyId: KEY_ID, key: row.key, kind, expiresAt: EXPIRES })
+      )
+      expect(hidden(db.calls)).toEqual(
+        hidden([
+          ...OPEN,
+          context("issuePrincipalKey", "users", ID),
+          putCall(sha256(row.key)),
+          EPOCH,
+          COMMIT,
+          { release: false },
+        ])
+      )
+      expect(JSON.stringify(db.calls).includes(row.key)).toBe(false)
       expect(result.changes).toEqual([])
       expect(result.reconciliation).toEqual([null])
       expect(log).not.toHaveBeenCalled()
@@ -343,11 +379,11 @@ describe("the key phases", () => {
     const { runtime } = await setup(put(), { catalog: keysCatalog })
     const first = await runtime.run(session, issue)
     const second = await runtime.run(session, issue)
-    expect(first.rows[0]!.key).not.toBe(second.rows[0]!.key)
+    expect(first.rows[0]!.key === second.rows[0]!.key).toBe(false)
   })
 
   it("an issue answer of a wrong shape is command.internal, the key kept out of the log", async () => {
-    const { runtime, log } = await setup(
+    const { db, runtime, log } = await setup(
       (text) =>
         text.includes("principal_key_put")
           ? { rows: [{ r: JSON.stringify({ keyId: KEY_ID }) }] }
@@ -357,8 +393,11 @@ describe("the key phases", () => {
     expect(await failureOf(runtime.run(session, issue))).toEqual({
       code: "command.internal",
     })
-    expect(log).toHaveBeenCalled()
-    expect(JSON.stringify(log.mock.calls)).not.toMatch(/smk_/)
+    const text = logged(log)
+    // Журнал видно: аномалія ядра в ньому є, а ключа й хешу — немає.
+    expect(text.includes("does not match the catalog")).toBe(true)
+    expect(ANY_KEY.test(text)).toBe(false)
+    expect(text.includes(paramOf(db.calls, "principal_key_put", 1))).toBe(false)
   })
 
   it.each<[string, Operation, string | null]>([
@@ -500,28 +539,33 @@ describe("the key methods", () => {
       catalog: keysCatalog,
     })
     const result = await runtime.principalEnroll(ENTRY)
-    expect(result).toEqual({
-      keyId: KEY_ID,
-      key: expect.stringMatching(/^smk_[A-Za-z0-9_-]{43}$/),
-      expiresAt: EXPIRES,
-      claims: {
-        sub: USER,
-        principal_key: sha256(result.key),
-        is_anonymous: false,
-      },
-    })
-    expect(result.key).not.toBe(ENTRY)
-    expect(db.calls).toEqual([
-      { connect: true },
-      BEGIN,
-      noClaims(),
-      ROLE,
-      enrollCall(result.key),
-      COMMIT,
-      { release: false },
-    ])
-    expect(JSON.stringify(db.calls)).not.toContain(result.key)
-    expect(JSON.stringify(db.calls)).not.toContain(ENTRY)
+    expect(KEY_FORM.test(result.key)).toBe(true)
+    expect(result.key === ENTRY).toBe(false)
+    expect(hidden(result)).toEqual(
+      hidden({
+        keyId: KEY_ID,
+        key: result.key,
+        expiresAt: EXPIRES,
+        claims: {
+          sub: USER,
+          principal_key: sha256(result.key),
+          is_anonymous: false,
+        },
+      })
+    )
+    expect(hidden(db.calls)).toEqual(
+      hidden([
+        { connect: true },
+        BEGIN,
+        noClaims(),
+        ROLE,
+        enrollCall(result.key),
+        COMMIT,
+        { release: false },
+      ])
+    )
+    const sent = JSON.stringify(db.calls)
+    expect(sent.includes(result.key) || sent.includes(ENTRY)).toBe(false)
     expect(log).not.toHaveBeenCalled()
   })
 
@@ -546,7 +590,16 @@ describe("the key methods", () => {
       code: "command.internal",
     })
     expect(db.calls).not.toContainEqual(COMMIT)
-    expect(JSON.stringify(log.mock.calls)).not.toMatch(/smk_/)
+    const text = logged(log)
+    expect(text.includes("principal_enroll answered no known outcome")).toBe(
+      true
+    )
+    expect(ANY_KEY.test(text)).toBe(false)
+    for (const hash of [
+      sha256(ENTRY),
+      paramOf(db.calls, "principal_enroll", 1),
+    ])
+      expect(text.includes(hash)).toBe(false)
   })
 
   it("gives the session of a permanent key from one READ ONLY transaction without claims", async () => {
@@ -558,22 +611,22 @@ describe("the key methods", () => {
           : undefined,
       { catalog: keysCatalog }
     )
-    expect(await runtime.principalSession(KEY)).toEqual({
-      sub: USER,
-      principal_key: sha256(KEY),
-      is_anonymous: false,
-    })
-    expect(db.calls).toEqual([
-      { connect: true },
-      READ_ONLY,
-      { ...readSetup(), params: ["", "15000", "16000", "simetra_command"] },
-      {
-        text: `SELECT "simetra"."principal_session"(pg_catalog.decode($1, 'hex'))::text AS id`,
-        params: [sha256(KEY)],
-      },
-      COMMIT,
-      { release: false },
-    ])
+    expect(hidden(await runtime.principalSession(KEY))).toEqual(
+      hidden({ sub: USER, principal_key: sha256(KEY), is_anonymous: false })
+    )
+    expect(hidden(db.calls)).toEqual(
+      hidden([
+        { connect: true },
+        READ_ONLY,
+        { ...readSetup(), params: ["", "15000", "16000", "simetra_command"] },
+        {
+          text: `SELECT "simetra"."principal_session"(pg_catalog.decode($1, 'hex'))::text AS id`,
+          params: [sha256(KEY)],
+        },
+        COMMIT,
+        { release: false },
+      ])
+    )
   })
 
   it("a NULL session is principal.invalid-key", async () => {
