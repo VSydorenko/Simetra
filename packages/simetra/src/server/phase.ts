@@ -1216,8 +1216,15 @@ async function runIssuePhase(
   return { secret, expiresAt: parsed.expiresAt }
 }
 
-/** Текст `jsonb` ядра за схемою; не тієї форми — `undefined`. */
-function coreJson<T>(schema: z.ZodType<T>, text: unknown): T | undefined {
+/**
+ * Текст `jsonb` ядра чи функції платформи за схемою; не тієї форми —
+ * `undefined`. Одне правило розбору для фаз і для функцій у власній
+ * транзакції (`transaction.ts`).
+ */
+export function coreJson<T>(
+  schema: z.ZodType<T>,
+  text: unknown
+): T | undefined {
   if (typeof text !== "string") return undefined
   try {
     const parsed = schema.safeParse(JSON.parse(text))

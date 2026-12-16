@@ -31,6 +31,7 @@ import { inCommand, outsideCommand, rejectNested } from "./hook-context"
 import type { Chain } from "./batch-version"
 import {
   actForbidden,
+  coreJson,
   isActRefused,
   prepareInput,
   runPhase,
@@ -1079,20 +1080,6 @@ const acceptAnswerSchema = z.discriminatedUnion("outcome", [
 /** What `invitation_accept` answered in a committed transaction. */
 export type AcceptAnswer = z.infer<typeof acceptAnswerSchema>
 
-/** Відповідь `jsonb` функції за схемою; не тієї форми — `undefined`. */
-function jsonAnswer<A>(
-  schema: z.ZodType<A>,
-  text: unknown
-): { answer: A } | undefined {
-  if (typeof text !== "string") return undefined
-  try {
-    const parsed = schema.safeParse(JSON.parse(text))
-    return parsed.success ? { answer: parsed.data } : undefined
-  } catch {
-    return undefined
-  }
-}
-
 /**
  * Одна функція бази у власній транзакції команди: claims, роль команд і
  * одразу функція — жодного оператора, що взяв би знімок актора раніше
@@ -1106,7 +1093,7 @@ async function runCommitted<A>(
   state: RuntimeState,
   claims: ClaimsText,
   call: Statement,
-  parse: (text: unknown) => { answer: A } | undefined,
+  parse: (text: unknown) => A | undefined,
   name: string
 ): Promise<A> {
   rejectNested()
@@ -1121,7 +1108,7 @@ async function committedAttempt<A>(
   state: RuntimeState,
   claims: ClaimsText,
   call: Statement,
-  parse: (text: unknown) => { answer: A } | undefined,
+  parse: (text: unknown) => A | undefined,
   name: string,
   deadline: number
 ): Promise<Outcome<{ answer: A }>> {
@@ -1147,7 +1134,8 @@ async function committedAttempt<A>(
     await tx.claims(claims)
     await tx.enqueue([COMMAND_ROLE])
     const { rows } = await tx.enqueue([call])
-    parsed = parse(rows[0]?.r)
+    const answer = parse(rows[0]?.r)
+    parsed = answer === undefined ? undefined : { answer }
     if (parsed === undefined) {
       tx.anomaly(new Error(`${name} answered no known outcome`))
     }
@@ -1172,7 +1160,7 @@ export function runAccept(
     state,
     claims,
     statement(ACCEPT_TEXT, hash),
-    (text) => jsonAnswer(acceptAnswerSchema, text),
+    (text) => coreJson(acceptAnswerSchema, text),
     INVITATION_ACCEPT_FUNCTION_NAME
   )
 }
@@ -1205,8 +1193,7 @@ export function runEnroll(
     state,
     NO_CLAIMS,
     statement(ENROLL_TEXT, entryHash, newHash),
-    (text) =>
-      text === null ? { answer: null } : jsonAnswer(enrollAnswerSchema, text),
+    (text) => (text === null ? null : coreJson(enrollAnswerSchema, text)),
     PRINCIPAL_ENROLL_FUNCTION_NAME
   )
 }
