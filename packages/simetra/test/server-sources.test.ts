@@ -3,13 +3,31 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
+import { outlivesTransaction } from "../src/compiler/sql/builtin-exclusions"
+import {
+  PORT_FILE,
+  ROLE_SWITCH_FORM,
+  RULES_FILE,
+  SESSION_HEAD,
+  SETTING_CONSTANTS,
+  SHELL_FILE,
+  SHELL_ONLY_SETTINGS,
+  SUBSTITUTION_CLOSE,
+  SUBSTITUTION_OPEN,
+  TEST_ONLY_NAMES,
+  TX_HEAD,
+  headsOf,
+  sessionDefects,
+} from "../src/server/session-rules"
 import {
   DATABASE_PROVIDERS,
   PROVIDER_API_ROLES,
   PROVIDER_LOGIN_ROLES,
 } from "simetra/model"
 
-const SERVER = join(dirname(fileURLToPath(import.meta.url)), "../src/server")
+const HERE = dirname(fileURLToPath(import.meta.url))
+const SERVER = join(HERE, "../src/server")
+const REPO = join(HERE, "../../..")
 
 // Production-код T3 — уся тека `src/server` рекурсивно (`signals/` уже є);
 // `__tests__` не входить (фікстури можуть називати провайдера). Шляхи —
@@ -310,11 +328,12 @@ describe("src/server sources", () => {
   // перевірка відправника (`shellDefect`) — літерал-страж його не бачить, а
   // рядок у лапках `$$…$$` не бачать обидва (відома межа `shellDefect`).
   describe("transaction shell (db-transaction.ts)", () => {
-    const SHELL = "db-transaction.ts"
-    const PORT = "port.ts"
+    const SHELL = SHELL_FILE
+    const PORT = PORT_FILE
     const outside = files.filter((f) => f !== SHELL && f !== PORT)
 
-    // Текст SQL літерала чи шаблону; підстановка шаблону — \uE000.
+    // Текст SQL літерала чи шаблону; підстановка шаблону входить як
+    // `\uE000вираз\uE001` (таблиця правил не розбирає її всередині).
     const sqlText = (n: ts.Node): string | undefined => {
       // Літерал у позиції типу (`"abort" | "close"`) — не текст оператора.
       if (n.parent !== undefined && ts.isLiteralTypeNode(n.parent))
@@ -324,93 +343,98 @@ describe("src/server sources", () => {
       if (ts.isTemplateExpression(n))
         return (
           n.head.text +
-          n.templateSpans.map((s) => "\uE000" + s.literal.text).join("")
+          n.templateSpans
+            .map(
+              (s) =>
+                SUBSTITUTION_OPEN +
+                s.expression.getText() +
+                SUBSTITUTION_CLOSE +
+                s.literal.text
+            )
+            .join("")
         )
       return undefined
     }
-    // Голова тексту й голова після кожного `;` поза лапками.
-    const headsOf = (text: string): string[] => {
-      const heads: string[] = []
-      let quote: string | undefined
-      let start = 0
-      for (let i = 0; i <= text.length; i++) {
-        const ch = text[i]
-        if (quote !== undefined) {
-          if (ch === quote) quote = undefined
-        } else if (ch === "'" || ch === '"') quote = ch
-        else if (ch === ";" || i === text.length) {
-          heads.push(
-            text
-              .slice(start, i)
-              .replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, "")
-          )
-          start = i + 1
-        }
+    const shellHits = (text: string): string[] =>
+      sessionDefects(text, outlivesTransaction)
+    const sub = (expression: string) =>
+      SUBSTITUTION_OPEN + expression + SUBSTITUTION_CLOSE
+
+    // Імена, під якими файл бере `name` з будь-якого модуля: перейменований
+    // імпорт (`import { name as other }`) теж називає його.
+    const namesOf = (sf: ts.SourceFile, name: string): Set<string> => {
+      const names = new Set([name])
+      for (const st of sf.statements) {
+        const bindings = ts.isImportDeclaration(st)
+          ? st.importClause?.namedBindings
+          : undefined
+        if (bindings !== undefined && ts.isNamedImports(bindings))
+          for (const e of bindings.elements)
+            if ((e.propertyName ?? e.name).text === name) names.add(e.name.text)
       }
-      return heads
+      return names
     }
-    const TX_HEAD =
-      /^(?:begin|start\s+transaction|commit|end|rollback|abort|savepoint|release|prepare\s+transaction)\b/i
-    const SESSION_HEAD =
-      /^(?:set(?!\s+local\b)|reset|discard|listen|prepare|declare|create\s+temp(?:orary)?)\b/i
-    // Аргументи першого виклику `set_config(` у тексті: [] — виклику немає,
-    // undefined — дужки не закрито в цьому вузлі.
-    const setConfigCalls = (text: string): (string[] | undefined)[] => {
-      const calls: (string[] | undefined)[] = []
-      const re = /set_config\(/gi
-      for (let m = re.exec(text); m !== null; m = re.exec(text)) {
-        const args: string[] = []
-        let depth = 0
-        let quote: string | undefined
-        let cur = ""
-        let closed = false
-        for (let i = m.index + m[0].length; i < text.length; i++) {
-          const ch = text[i]!
-          if (quote !== undefined) {
-            if (ch === quote) quote = undefined
-          } else if (ch === "'" || ch === '"') quote = ch
-          else if (ch === "(") depth++
-          else if (ch === ")" && depth === 0) {
-            args.push(cur.trim())
-            closed = true
-            break
-          } else if (ch === ")") depth--
-          else if (ch === "," && depth === 0) {
-            args.push(cur.trim())
-            cur = ""
-            continue
-          }
-          cur += ch
-        }
-        calls.push(closed ? args : undefined)
-      }
-      return calls
+    // Вживання `name` (під будь-яким іменем) поза самим імпортом.
+    const usesOf = (sf: ts.SourceFile, name: string): ts.Identifier[] => {
+      const names = namesOf(sf, name)
+      const found: ts.Identifier[] = []
+      walk(sf, (n) => {
+        if (
+          ts.isIdentifier(n) &&
+          names.has(n.text) &&
+          !ts.isImportSpecifier(n.parent)
+        )
+          found.push(n)
+      })
+      return found
     }
-    // Законний виклик: перший аргумент — літерал імені чи підстановка (не
-    // `$n`), третій — `true` (дія до кінця транзакції).
-    const badSetConfig = (text: string): string[] =>
-      setConfigCalls(text).flatMap((args) =>
-        args !== undefined &&
-        args.length === 3 &&
-        /^(?:'[^']*'|\uE000)$/.test(args[0]!) &&
-        args[2] === "true"
-          ? []
-          : [text.slice(0, 80)]
+    // Роль і налаштування claims — лише в оболонці: форма перемикання ролі в
+    // тексті, ім'я сталої claims чи її значення в літералі.
+    const SHELL_ONLY_CONSTANTS = ["SESSION_CLAIMS_SETTING"]
+    const shellOnlyHits = (sf: ts.SourceFile): ("role" | "claims")[] => {
+      const found: ("role" | "claims")[] = []
+      walk(sf, (n) => {
+        const text = sqlText(n)
+        if (text !== undefined && ROLE_SWITCH_FORM.test(text))
+          found.push("role")
+        if (
+          (ts.isIdentifier(n) && SHELL_ONLY_CONSTANTS.includes(n.text)) ||
+          (text !== undefined &&
+            SHELL_ONLY_SETTINGS.some((setting) => text.includes(setting)))
+        )
+          found.push("claims")
+      })
+      return found
+    }
+    // Імена «лише тести»: продовий код їх не бере (під жодним іменем).
+    const testOnlyHits = (sf: ts.SourceFile): string[] =>
+      TEST_ONLY_NAMES.flatMap((name) =>
+        usesOf(sf, name).map((n) => n.getText())
       )
-    const shellHits = (text: string): string[] => [
-      ...headsOf(text)
-        .filter((h) => SESSION_HEAD.test(h))
-        .map((h) => `session state: ${h.slice(0, 40)}`),
-      ...(/pg_(?:try_)?advisory_(?:lock|unlock)/i.test(text)
-        ? [`session advisory lock: ${text.slice(0, 40)}`]
-        : []),
-      ...badSetConfig(text).map((t) => `set_config: ${t}`),
-    ]
+    const fixture = (text: string) =>
+      ts.createSourceFile("fixture.ts", text, ts.ScriptTarget.Latest, true)
 
     it("knows its anchors: the shell and the port exist, the rules see their legitimate places", () => {
       expect(files).toContain(SHELL)
       expect(files).toContain(PORT)
       expect(outside.length).toBeGreaterThan(5)
+    })
+
+    it("pins the rule table by literal: widening an exception changes this file", () => {
+      expect([SHELL_FILE, PORT_FILE, RULES_FILE]).toEqual([
+        "db-transaction.ts",
+        "port.ts",
+        "session-rules.ts",
+      ])
+      expect(SHELL_ONLY_SETTINGS).toEqual(["request.jwt.claims"])
+      expect(SETTING_CONSTANTS).toEqual([
+        "SESSION_CLAIMS_SETTING",
+        "COMMAND_SETTING",
+        "NUMBER_PREFIX_SETTING",
+        "RIGHTS_MAINTENANCE_SETTING",
+        "TOUCHED_KEYS_SETTING",
+      ])
+      expect(TEST_ONLY_NAMES).toEqual(["readSetupStatement"])
     })
 
     it("classifies statement heads (the rules are not green on an empty set)", () => {
@@ -426,12 +450,15 @@ describe("src/server sources", () => {
         "SAVEPOINT a",
         "RELEASE a",
         "abort",
+        // голова після підстановки з лапками всередині
+        `SELECT ${sub("a ? 'x;y' : 'z'")}; COMMIT`,
       ])
         expect(tx(t), t).toBe(true)
       for (const t of [
         "SELECT 'a; COMMIT'",
         "SELECT 1",
         "WITH x AS (SELECT 1) SELECT 1",
+        `SELECT ${sub("a ? 'x;COMMIT' : 'z'")}`,
       ])
         expect(tx(t), t).toBe(false)
       for (const t of [
@@ -442,19 +469,79 @@ describe("src/server sources", () => {
         "PREPARE p AS SELECT 1",
         "DECLARE c CURSOR FOR SELECT 1",
         "CREATE TEMP TABLE t (a int)",
+      ])
+        expect(
+          headsOf(t).some((h) => SESSION_HEAD.test(h)),
+          t
+        ).toBe(true)
+      for (const t of [
+        // сесійні замки й інші функції класу «переживає транзакцію»
         "SELECT pg_advisory_lock(1)",
+        "SELECT pg_catalog.pg_try_advisory_lock (1)",
+        "SELECT pg_advisory_unlock_all()",
+        "SELECT setseed(0.5)",
+        "SELECT currval('s')",
+        "SELECT LASTVAL()",
+        // `set_config`: не `true`, `$n` першим, два аргументи, пробіл перед дужкою
         "SELECT pg_catalog.set_config('a', 'b', false)",
         "SELECT pg_catalog.set_config($1, 'b', true)",
         "SELECT pg_catalog.set_config('a', $1)",
+        "SELECT pg_catalog.set_config ($1, 'b', false)",
+        "SELECT pg_catalog.set_config\n('a', 'b', false)",
+        `SELECT pg_catalog.set_config (${sub("x")}, $1, false)`,
       ])
         expect(shellHits(t), t).not.toEqual([])
       for (const t of [
         "SET LOCAL ROLE x",
         "SELECT pg_advisory_xact_lock(1)",
+        "SELECT nextval('s')",
+        "SELECT 'pg_advisory_lock(1)'",
         "SELECT pg_catalog.set_config('a', $1, true)",
-        "SELECT pg_catalog.set_config(\uE000, $1, true)",
+        "SELECT pg_catalog.set_config ('a', $1, true)",
+        `SELECT pg_catalog.set_config(${sub("literal(name)")}, $1, true)`,
       ])
         expect(shellHits(t), t).toEqual([])
+    })
+
+    it("sees a renamed import and a role or claims mention in fixtures", () => {
+      const renamed = fixture(
+        'import { inStartTransaction as go } from "./db-transaction"\ngo(a)'
+      )
+      expect(usesOf(renamed, "inStartTransaction").map((n) => n.text)).toEqual([
+        "go",
+      ])
+      expect(
+        usesOf(
+          fixture('import { x as y } from "./m"\ny()'),
+          "inStartTransaction"
+        )
+      ).toEqual([])
+      expect(shellOnlyHits(fixture("q(`SET LOCAL ROLE ${role}`)"))).toEqual([
+        "role",
+      ])
+      expect(
+        shellOnlyHits(fixture("q(`SELECT set_config ('role', $1, true)`)"))
+      ).toEqual(["role"])
+      expect(shellOnlyHits(fixture("q('request.jwt.claims')"))).toEqual([
+        "claims",
+      ])
+      expect(
+        shellOnlyHits(
+          fixture("q(`SELECT set_config('request.jwt.claims', $1, true)`)")
+        )
+      ).toEqual(["claims"])
+      expect(shellOnlyHits(fixture("use(SESSION_CLAIMS_SETTING)"))).toEqual([
+        "claims",
+      ])
+      expect(shellOnlyHits(fixture("q('SELECT 1')"))).toEqual([])
+      expect(
+        testOnlyHits(
+          fixture(
+            'import { readSetupStatement as r } from "./db-transaction"\nr()'
+          )
+        )
+      ).toEqual(["r"])
+      expect(testOnlyHits(fixture("const a = 1"))).toEqual([])
     })
 
     // (а) Керувати з'єднанням — лише оболонка й порт.
@@ -549,7 +636,7 @@ describe("src/server sources", () => {
           const text = sqlText(n)
           if (text === undefined) return
           for (const h of shellHits(text)) hits.push(`${f}: ${h}`)
-          if (/set_config\(/i.test(text)) anchor++
+          if (/set_config\s*\(/i.test(text)) anchor++
         })
       }
       expect(hits).toEqual([])
@@ -561,21 +648,53 @@ describe("src/server sources", () => {
       const hits: string[] = []
       const seen: string[] = []
       for (const f of files) {
-        walk(parse(f), (n) => {
-          const text = sqlText(n)
-          const role =
-            text !== undefined &&
-            /set\s+local\s+role|set_config\(\s*'role'/i.test(text)
-          const claims =
-            ts.isIdentifier(n) && n.text === "SESSION_CLAIMS_SETTING"
-          if (!role && !claims) return
-          if (f === SHELL) seen.push(role ? "role" : "claims")
-          else hits.push(`${f}: ${n.getText().slice(0, 60)}`)
-        })
+        const found = shellOnlyHits(parse(f))
+        if (f === SHELL) seen.push(...found)
+        else if (f !== RULES_FILE)
+          hits.push(...found.map((what) => `${f}: ${what}`))
       }
       expect(hits).toEqual([])
       expect(seen).toContain("role")
       expect(seen).toContain("claims")
+    })
+
+    it("(d) takes the test-only names only from tests", () => {
+      // Продовий код обох пакетів: теки тестів і файли `*.test.*` не входять.
+      const production = (dir: string): string[] =>
+        readdirSync(join(REPO, dir), { withFileTypes: true }).flatMap((e) => {
+          const rel = `${dir}/${e.name}`
+          if (e.isDirectory())
+            return ["node_modules", "dist", "__tests__", "test"].includes(
+              e.name
+            )
+              ? []
+              : production(rel)
+          return /\.tsx?$/.test(e.name) && !/\.test\./.test(e.name) ? [rel] : []
+        })
+      const sources = ["packages/simetra/src", "packages/designer/src"].flatMap(
+        production
+      )
+      const owner = `packages/simetra/src/server/${SHELL}`
+      const own = `packages/simetra/src/server/${RULES_FILE}`
+      const hits: string[] = []
+      for (const f of sources) {
+        if (f === owner || f === own) continue
+        const sf = ts.createSourceFile(
+          f,
+          readFileSync(join(REPO, f), "utf8"),
+          ts.ScriptTarget.Latest,
+          true
+        )
+        hits.push(...testOnlyHits(sf).map((n) => `${f}: ${n}`))
+      }
+      expect(hits).toEqual([])
+      // Опора: назва справді експортується оболонкою й вживається в її тестах.
+      expect(sources).toContain(owner)
+      expect(
+        readFileSync(join(SERVER, SHELL), "utf8").includes(
+          `export const ${TEST_ONLY_NAMES[0]}`
+        )
+      ).toBe(true)
     })
 
     // (д) Створення рантайму й порожні claims — закритий перелік.
@@ -604,22 +723,20 @@ describe("src/server sources", () => {
       const startSeen: string[] = []
       const claimsSeen = new Set<string>()
       for (const f of files) {
-        walk(parse(f), (n) => {
-          if (!ts.isIdentifier(n)) return
-          if (n.text === "inStartTransaction" && f !== SHELL) {
-            if (ts.isImportSpecifier(n.parent)) return
-            if (f === "runtime.ts" && owner(n) === "inspect") startSeen.push(f)
-            else hits.push(`${f}: inStartTransaction in ${owner(n)}`)
-          }
-          if (n.text === "NO_CLAIMS" && f !== SHELL) {
-            if (ts.isImportSpecifier(n.parent)) return
-            const where = `${f}: ${owner(n)}`
-            if (ts.isVariableDeclaration(n.parent) && n.parent.name === n)
-              return // оголошення сталої
-            if (where in NO_CLAIMS_OWNERS) claimsSeen.add(where)
-            else hits.push(where)
-          }
-        })
+        if (f === SHELL) continue
+        const sf = parse(f)
+        // Вживання за ім'ям у модулі-джерелі: `import { x as y }` не ховає.
+        for (const n of usesOf(sf, "inStartTransaction")) {
+          if (f === "runtime.ts" && owner(n) === "inspect") startSeen.push(f)
+          else hits.push(`${f}: inStartTransaction in ${owner(n)}`)
+        }
+        for (const n of usesOf(sf, "NO_CLAIMS")) {
+          const where = `${f}: ${owner(n)}`
+          if (ts.isVariableDeclaration(n.parent) && n.parent.name === n)
+            continue // оголошення сталої
+          if (where in NO_CLAIMS_OWNERS) claimsSeen.add(where)
+          else hits.push(where)
+        }
       }
       expect(hits).toEqual([])
       expect(startSeen).toHaveLength(1)
@@ -647,8 +764,6 @@ describe("src/server sources", () => {
         statement: "конструктор оператора тіла",
         readSetupStatement:
           "лише тести: DB-тести designer відтворюють налаштування читання",
-        endFailed: "лише тести: модульні тести оболонки",
-        shellDefect: "лише тести: модульні тести перевірки відправника",
       }
       const sf = parse(SHELL)
       const exported: string[] = []

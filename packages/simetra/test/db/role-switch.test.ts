@@ -17,6 +17,7 @@ import {
 } from "simetra/model"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
+import { SETTING_CONSTANTS, SHELL_FILE } from "../../src/server/session-rules"
 
 const REPO = fileURLToPath(new URL("../../../../", import.meta.url))
 
@@ -55,16 +56,9 @@ const ALLOWED_SETTINGS = [
   TOUCHED_KEYS_SETTING,
 ]
 
-/** Сталі налаштувань, дозволені підстановкою першим аргументом `set_config`. */
-const SETTING_CONSTANTS = [
-  "SESSION_CLAIMS_SETTING",
-  "COMMAND_SETTING",
-  "NUMBER_PREFIX_SETTING",
-  "RIGHTS_MAINTENANCE_SETTING",
-  // Тригер підсумків пише множину, а DB-тест підсумків її скидає (регістри
-  // «Тригер підсумків»).
-  "TOUCHED_KEYS_SETTING",
-]
+// Сталі налаштувань, дозволені підстановкою першим аргументом `set_config`,
+// — `SETTING_CONSTANTS` таблиці правил `src/server/session-rules.ts`; тут їх
+// закріплює літерал (тест «the rule table» нижче).
 
 /** Файли, де `set_config($1` — форма помічника, а не обхід переліку. */
 const PARAMETER_SETTING_FILES = [
@@ -167,8 +161,10 @@ const ROLE_SWITCH_EXCEPTIONS: Exception[] = [
     reason: "the list of forbidden settings (role, session_authorization)",
   },
   {
-    file: "packages/simetra/src/server/transaction.ts",
-    reason: "SET LOCAL ROLE of the command role",
+    // Місце ролі в `src/server` — з таблиці правил, не з другої копії.
+    file: `packages/simetra/src/server/${SHELL_FILE}`,
+    reason:
+      "the transaction shell: SET LOCAL ROLE of the command role, the settings of the mode rows",
   },
   {
     file: "packages/simetra/src/schema/apply/settings.ts",
@@ -201,9 +197,13 @@ const ROLE_SWITCH_EXCEPTIONS: Exception[] = [
     "packages/simetra/src/schema/apply/__tests__/platform-roles.test.ts",
     "packages/simetra/src/schema/apply/__tests__/postgres-cluster.test.ts",
     "packages/simetra/src/schema/apply/__tests__/state.test.ts",
+    "packages/simetra/src/server/__tests__/db-transaction-oracle.test.ts",
+    "packages/simetra/src/server/__tests__/db-transaction-paths.test.ts",
+    "packages/simetra/src/server/__tests__/db-transaction.test.ts",
     "packages/simetra/src/server/__tests__/harness.ts",
     "packages/simetra/src/server/__tests__/runtime.test.ts",
     "packages/designer/src/schema-engine/__tests__/read-only.test.ts",
+    "packages/simetra/test/server-sources.test.ts",
   ].map((file) => ({ file, reason: EXPECTED_SQL })),
   // DB-тести, прив'язані до стека
   {
@@ -641,6 +641,35 @@ describe("the options parameter of the test URL", () => {
 
   it("names no exception without a match in its file", () => {
     expect(check(hits, OPTIONS_EXCEPTIONS).stale).toEqual([])
+  })
+})
+
+describe("the rule table", () => {
+  // Перелік стала з таблиці читає й страж джерел; розширення змінює цей файл.
+  it("pins the setting constants and the place of the role", () => {
+    expect(SETTING_CONSTANTS).toEqual([
+      "SESSION_CLAIMS_SETTING",
+      "COMMAND_SETTING",
+      "NUMBER_PREFIX_SETTING",
+      "RIGHTS_MAINTENANCE_SETTING",
+      "TOUCHED_KEYS_SETTING",
+    ])
+    expect(SHELL_FILE).toBe("db-transaction.ts")
+    expect(
+      ROLE_SWITCH_EXCEPTIONS.map((e) => e.file).filter((f) =>
+        f.startsWith("packages/simetra/src/server/")
+      )
+    ).toContain("packages/simetra/src/server/db-transaction.ts")
+  })
+
+  it("takes a constant of the table as the first argument of set_config, not another one", () => {
+    const sample = (first: string) =>
+      parse(
+        "packages/simetra/test/db/sample.db.test.ts",
+        `await client.query(\`SELECT pg_catalog.set_config (\${${first}}, $1, true)\`)\n`
+      )
+    expect(roleSwitchHitsOf(sample("literal(COMMAND_SETTING)"))).toEqual([])
+    expect(roleSwitchHitsOf(sample("literal(name)"))).toHaveLength(1)
   })
 })
 

@@ -23,6 +23,7 @@ import {
   type DatabaseError,
 } from "./port"
 import { ident, literal } from "./read"
+import { headsOf, isShellHead } from "./session-rules"
 import type {
   ClaimsText,
   LogEntry,
@@ -283,7 +284,7 @@ class ReadBudget {
  * з'єднання невідомий) — знищення. Звільнення — рівно одна спроба: виняток
  * звільнення — лише в журнал, а не назовні й не друге звільнення.
  */
-export async function endFailed(
+async function endFailed(
   client: DatabaseClient,
   destroy: boolean,
   log: (entry: LogEntry) => void
@@ -431,46 +432,14 @@ export class BudgetExpired extends CommandFailure {
   }
 }
 
-// Голова оператора (і після кожного `;` поза лапками): керування
-// транзакцією й сесійний стан належать оболонці, тіло їх не шле. Складений
-// текст `SELECT 1; COMMIT` літерал-страж не бачить, а ця перевірка бачить.
-const SHELL_HEAD =
-  /^(?:begin|start\s+transaction|commit|end|rollback|abort|savepoint|release|prepare|set(?!\s+local\b)|reset|discard|listen|declare|create\s+temp(?:orary)?)\b/i
-
-/** Початок оператора без пробілів і коментарів. */
-function bareHead(segment: string): string {
-  let rest = segment.trimStart()
-  for (;;) {
-    if (rest.startsWith("--")) {
-      const end = rest.indexOf("\n")
-      rest = end === -1 ? "" : rest.slice(end + 1).trimStart()
-    } else if (rest.startsWith("/*")) {
-      const end = rest.indexOf("*/")
-      rest = end === -1 ? "" : rest.slice(end + 2).trimStart()
-    } else return rest
-  }
-}
-
 /**
  * Вада оболонки в тексті оператора тіла: голова (чи голова після `;` поза
- * лапками) — дієслово керування транзакцією чи сесійного стану.
+ * лапками) — дієслово керування транзакцією чи сесійного стану. Перелік голів
+ * — таблиця `session-rules.ts`, спільна з обома статичними стражами; складений
+ * текст `SELECT 1; COMMIT` літерал-страж не бачить, а ця перевірка бачить.
  */
-export function shellDefect(text: string): string | undefined {
-  let quote: string | undefined
-  let start = 0
-  const heads: string[] = []
-  for (let i = 0; i <= text.length; i++) {
-    const ch = text[i]
-    if (quote !== undefined) {
-      if (ch === quote) quote = undefined
-    } else if (ch === "'" || ch === '"') {
-      quote = ch
-    } else if (ch === ";" || i === text.length) {
-      heads.push(bareHead(text.slice(start, i)))
-      start = i + 1
-    }
-  }
-  const head = heads.find((h) => SHELL_HEAD.test(h))
+function shellDefect(text: string): string | undefined {
+  const head = headsOf(text).find(isShellHead)
   return head === undefined
     ? undefined
     : `statement text starts with "${head.split(/\s+/).slice(0, 2).join(" ")}": transaction control and session state belong to the transaction shell (db-transaction.ts), the body sends none`

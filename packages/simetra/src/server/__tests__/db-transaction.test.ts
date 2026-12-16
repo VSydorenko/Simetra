@@ -1,11 +1,6 @@
 import { CommandFailure } from "simetra/model"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  endFailed,
-  inTransaction,
-  shellDefect,
-  type ShellBody,
-} from "../db-transaction"
+import { inTransaction, type ShellBody } from "../db-transaction"
 import { rejectNested } from "../hook-context"
 import { NO_CLAIMS, type RuntimeState } from "../transaction"
 import { fakeDatabase, type Answer } from "./fake-database"
@@ -202,6 +197,18 @@ describe("modes read and snapshot", () => {
   })
 })
 
+/** Одне виконання оператора тіла через `inTransaction`: що побачив порт. */
+async function sentThroughShell(text: string) {
+  const { db, state, log } = stateOf()
+  const result = await settled(
+    inTransaction(state, "read", READ, async ({ send }) => {
+      await send({ text, params: [] })
+    })
+  )
+  const reached = db.calls.some((c) => "text" in c && c.text === text)
+  return { db, log, result, reached }
+}
+
 describe("the statement sender refuses shell verbs (I-368-9)", () => {
   it.each([
     "COMMIT",
@@ -220,8 +227,10 @@ describe("the statement sender refuses shell verbs (I-368-9)", () => {
     "START TRANSACTION",
     "RELEASE a",
     "ABORT",
-  ])("%j is a shell defect", (text) => {
-    expect(shellDefect(text)).toBeDefined()
+  ])("%j never reaches the port: command.internal", async (text) => {
+    const { result, reached } = await sentThroughShell(text)
+    expect(reached).toBe(false)
+    expect(codeOf(result)).toBe("command.internal")
   })
 
   it.each([
@@ -232,8 +241,10 @@ describe("the statement sender refuses shell verbs (I-368-9)", () => {
     "SELECT pg_catalog.set_config('a', 'b', true)",
     "WITH c AS (SELECT 1) SELECT * FROM c",
     "SELECT 1;",
-  ])("%j is not", (text) => {
-    expect(shellDefect(text)).toBeUndefined()
+  ])("%j reaches the port", async (text) => {
+    const { result, reached } = await sentThroughShell(text)
+    expect(reached).toBe(true)
+    expect(result).toHaveProperty("value")
   })
 
   it("a composed COMMIT never reaches the port: command.internal, rolled back, logged", async () => {
@@ -425,43 +436,67 @@ describe("mode write", () => {
   })
 })
 
-describe("endFailed", () => {
-  const client = (answer: () => Promise<{ command: string }>) => {
-    const calls: unknown[] = []
-    return {
-      calls,
-      client: {
-        query: async () => answer().then((r) => ({ rows: [], ...r })),
+describe("the end of a failed attempt (through inTransaction)", () => {
+  // Порт, чиє звільнення без знищення кидає: виняток іде в журнал.
+  const throwingRelease = (db: ReturnType<typeof stateOf>["db"]) => ({
+    connect: async () => {
+      const client = await db.database.connect()
+      return {
+        query: client.query.bind(client),
         release: (destroy?: boolean) => {
-          calls.push(destroy ?? false)
+          client.release(destroy)
           if (destroy !== true) throw new Error("already released")
         },
-      },
-    }
-  }
+      }
+    },
+  })
+  const failing = (state: RuntimeState) =>
+    settled(
+      inTransaction(state, "read", READ, async ({ send }) => {
+        await send(SELECT)
+      })
+    )
 
   it("a ROLLBACK tag proves the rollback: one release attempt; its exception goes to the journal, not outward", async () => {
-    const { calls, client: c } = client(async () => ({ command: "ROLLBACK" }))
-    const log = vi.fn()
-    await endFailed(c, false, log)
-    expect(calls).toEqual([false])
-    expect(log).toHaveBeenCalledTimes(1)
+    const { db, state, log } = stateOf((text) =>
+      text === "SELECT 1" ? { error: dbError } : undefined
+    )
+    const result = await failing({ ...state, database: throwingRelease(db) })
+    expect(codeOf(result)).toBe("command.internal")
+    expect(labels(db.calls).slice(-2)).toEqual(["ROLLBACK", "release"])
+    expect(db.calls.filter((c) => "release" in c)).toHaveLength(1)
+    expect(log).toHaveBeenCalledWith({
+      kind: "database",
+      error: new Error("already released"),
+    })
   })
 
   it.each([
-    ["another tag", async () => ({ command: "COMMIT" })],
-    ["a throw", () => Promise.reject(new Error("gone"))],
+    ["another tag", { command: "COMMIT" }],
+    ["a throw", { error: new Error("gone") }],
   ])("%s on ROLLBACK destroys the connection", async (_, answer) => {
-    const { calls, client: c } = client(answer)
-    await endFailed(c, false, vi.fn())
-    expect(calls).toEqual([true])
+    const { db, state } = stateOf((text) =>
+      text === "SELECT 1"
+        ? { error: dbError }
+        : text === "ROLLBACK"
+          ? answer
+          : undefined
+    )
+    await failing(state)
+    expect(db.calls.slice(-2)).toEqual([
+      { text: "ROLLBACK", params: [] },
+      { release: true },
+    ])
   })
 
   it("a lost connection is destroyed without ROLLBACK", async () => {
-    const query = vi.fn()
-    const release = vi.fn()
-    await endFailed({ query, release }, true, vi.fn())
-    expect(query).not.toHaveBeenCalled()
-    expect(release).toHaveBeenCalledWith(true)
+    const { db, state } = stateOf((text) =>
+      text === "SELECT 1" ? { error: lost } : undefined
+    )
+    await failing(state)
+    expect(db.calls.some((c) => "text" in c && c.text === "ROLLBACK")).toBe(
+      false
+    )
+    expect(db.calls.at(-1)).toEqual({ release: true })
   })
 })
