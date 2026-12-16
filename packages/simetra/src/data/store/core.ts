@@ -107,6 +107,7 @@ import {
   type SignalRead,
 } from "./receiver"
 import { createScheduler } from "./scheduler"
+import { createPerform } from "./perform"
 import { HIDDEN_TAB } from "./sync/admission"
 import {
   createRegistry,
@@ -150,6 +151,8 @@ import {
   type ServerRow,
   type Mutation,
   type ObjectName,
+  type PerformPayload,
+  type PerformTarget,
   type RightsState,
   type Values,
   type ViewHandle,
@@ -250,6 +253,22 @@ export interface CoreSession {
     mark: boolean,
     options: MarkDeletionOptions
   ): Mutation
+  /**
+   * Performs a standard action by name (P4-B spec §7.1 «Пакет команди»): the
+   * contract is the one of `DataWriter.perform` (`data/data-writer.ts`).
+   */
+  perform(
+    object: ObjectName,
+    action: string,
+    target: Exclude<PerformTarget, readonly unknown[]>,
+    payload?: PerformPayload
+  ): Mutation
+  perform(
+    object: ObjectName,
+    action: string,
+    target: Extract<PerformTarget, readonly unknown[]>,
+    payload?: PerformPayload
+  ): readonly Mutation[]
   /**
    * Starts a line delta of a tabular section (P4-B spec §7.1 «Дельта
    * рядка»). The contract, the synchronous errors included, is the one of
@@ -2977,6 +2996,15 @@ export function createCore(options: {
   const holdsAny = (o: ObjectState, views: ReadonlySet<Subset>) =>
     [...views].some((s) => s.form.object === o)
 
+  const perform = createPerform({
+    // `overlay` оголошено нижче: до першого виклику `perform` воно вже є.
+    get overlay() {
+      return overlay
+    },
+    object: (name) => objects.get(name),
+    epoch: () => session.versions.current(),
+  })
+
   const core: CoreSession = {
     subject: options.subject,
     freshness: {
@@ -3193,6 +3221,7 @@ export function createCore(options: {
       overlay.create(object, values, createOptions),
     markDeletion: (object, key, mark, markOptions) =>
       overlay.markDeletion(object, key, mark, markOptions),
+    perform: perform as CoreSession["perform"],
     addLine: (object, owner, section, line, values) =>
       overlay.addLine(object, owner, section, line, values),
     updateLine: (object, owner, section, line, values, lineOptions) =>

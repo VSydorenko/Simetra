@@ -27,6 +27,8 @@ export type {
   Mutation,
   MutationResult,
   MutationState,
+  PerformPayload,
+  PerformTarget,
   RowMutation,
   ServerRow,
 } from "./store/types"
