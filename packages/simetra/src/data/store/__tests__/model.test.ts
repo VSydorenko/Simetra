@@ -97,6 +97,7 @@ import {
   observeCopy,
   oldRereadFlags,
   PLACEMENT_EXCEPTIONS,
+  excused,
   placementCounters,
   rereadException,
   resetPlacementCounters,
@@ -3708,7 +3709,9 @@ async function runModelOn(
    * Оракул розміщення (спека §5.1): після кроку кожен живий підписаний
    * `full`/`window` вигляд, у складі якого є ключ не на своєму місці за
    * §5.3, має `needsRefresh`. Вимогливе судження (Р-796-5) — лише коли
-   * знімок перед кроком ознаки не мав і жоден виняток не діє.
+   * знімок перед кроком ознаки не мав і жоден виняток не діє. Діє лише
+   * виняток із `PLACEMENT_EXCEPTIONS` (`excused`): гілка, чий рядок B2 зняв з
+   * переліку, вимагає ознаки, навіть якщо сама лишилась у коді.
    */
   const placement = (
     label: string,
@@ -3767,7 +3770,7 @@ async function runModelOn(
             continue
           }
           const row56 = exceptionOf(v, row.key, row.version, out.cond)
-          if (row56 !== undefined) {
+          if (excused(row56)) {
             // Спрацювання — лише коли виняток справді затуляє відсутню ознаку.
             if (!snap.needsRefresh)
               placementCounters.exceptions[row56] =
@@ -4323,7 +4326,7 @@ async function runModelOn(
                   : by.other
                     ? "4"
                     : undefined
-              if (row56 !== undefined) {
+              if (excused(row56)) {
                 if (!snap.needsRefresh)
                   placementCounters.exceptions[row56] =
                     (placementCounters.exceptions[row56] ?? 0) + 1

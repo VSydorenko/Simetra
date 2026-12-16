@@ -121,6 +121,17 @@ export const PLACEMENT_EXCEPTIONS: readonly PlacementException[] = [
   "14",
 ]
 
+/**
+ * Whether an old-code exception still excuses a misplaced key: only a label
+ * on `PLACEMENT_EXCEPTIONS` does. A label off the list is a demanding
+ * judgement, so removing a row from the list turns its branch of the oracle
+ * on even while the branch itself stays.
+ */
+export const excused = (
+  label: PlacementException | undefined
+): label is PlacementException =>
+  label !== undefined && PLACEMENT_EXCEPTIONS.includes(label)
+
 /** Where a placement came from (the table «Місце розміщення», §5.3). */
 export type PlacementSource =
   | "full-load"
