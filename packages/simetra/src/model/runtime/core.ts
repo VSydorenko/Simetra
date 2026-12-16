@@ -169,6 +169,17 @@ export const HIERARCHY_ISOLATION_ERROR = {
 } as const
 
 /**
+ * Писарі ключів принципала (`principal_key_put`, `principal_key_revoke`,
+ * `principal_enroll`) відмовляють поза `READ COMMITTED` (спека ключів §5.3):
+ * замок принципала серіалізує їх лише тоді, коли оператор після замка
+ * бачить закомічене відкликання чи перев'язку.
+ */
+export const PRINCIPAL_KEY_ISOLATION_ERROR = {
+  errcode: "0A000",
+  message: "principal-key.isolation",
+} as const
+
+/**
  * Читання для контролю залишку відмовляє поза `READ COMMITTED` (проведення
  * «Події й читання для контролю»): знімок транзакції не бачив би закоміченого
  * до замка.

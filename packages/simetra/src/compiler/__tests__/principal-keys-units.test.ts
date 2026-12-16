@@ -110,14 +110,30 @@ describe("principal key functions", () => {
     })
   })
 
-  // Замок принципала — перший оператор кожного писаря ключів: видачі, вхід і
+  // Замок принципала — перший запит кожного писаря ключів: видачі, вхід і
   // відкликання одного принципала йдуть одна за одною (спека ключів §5.3).
+  // Перед ним лише відмова поза `READ COMMITTED` (перенесене з рев'ю задачі
+  // 3, п. 2): після замка оператор мусить бачити закомічене.
   it.each([FUNCTIONS.put, FUNCTIONS.revoke, FUNCTIONS.enroll])(
-    "%s locks the service_users row of the principal first",
+    "%s refuses outside READ COMMITTED, then locks the service_users row of the principal",
     (signature) => {
-      const { first } = topLevel(sqlOf(withKeys, signature)!)
-      expect(first.type).toBe("execsql")
-      expect(queries(first)).toMatch(
+      const { first, statements } = topLevel(sqlOf(withKeys, signature)!)
+      expect(first.type).toBe("if")
+      expect(queries(first)).toBe(
+        "current_setting('transaction_isolation') <> 'read committed'"
+      )
+      expect(sqlOf(withKeys, signature)).toContain(
+        "IF current_setting('transaction_isolation') <> 'read committed' THEN\n    RAISE EXCEPTION USING ERRCODE = '0A000', MESSAGE = 'principal-key.isolation';\n  END IF;\n"
+      )
+      // `first` — інший об'єкт, ніж елемент `statements`: наступний оператор
+      // шукається за текстом.
+      const guard = statements.findIndex(
+        (s) => s.type === "if" && queries(s) === queries(first)
+      )
+      expect(guard).toBeGreaterThanOrEqual(0)
+      const lock = statements[guard + 1]!
+      expect(lock.type).toBe("execsql")
+      expect(queries(lock)).toMatch(
         /FROM simetra\.service_users f .*FOR NO KEY UPDATE( OF f)?$/
       )
     }

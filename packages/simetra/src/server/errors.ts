@@ -471,7 +471,8 @@ export function mapDatabaseError(
           }
     }
     default:
-      // `0A000` `hierarchy.isolation` і `balance-check.isolation` — вади
+      // `0A000` `hierarchy.isolation`, `balance-check.isolation` і
+      // `principal-key.isolation` — вади
       // платформи, не відмова користувача, і все непередбачене.
       return INTERNAL
   }

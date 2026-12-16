@@ -360,6 +360,43 @@ describe("principal keys: concurrency on the principal lock", () => {
     30_000
   )
 
+  // Замок серіалізує ключі лише в `READ COMMITTED`: після очікування
+  // наступний оператор бачить закомічене. У `REPEATABLE READ` знімок
+  // фіксований, тож писарі ключів відмовляють до замка; та сама функція в
+  // `READ COMMITTED` проходить.
+  it.each<
+    [
+      string,
+      (
+        id: string,
+        entry: string
+      ) => [string, unknown[], Record<string, unknown>],
+    ]
+  >([
+    ["principal_key_put", (id) => [PUT, [id, hash()], root()]],
+    ["principal_key_revoke", (id) => [REVOKE_ALL, [id], root()]],
+    ["principal_enroll", (_, entry) => [ENROLL, [entry, hash()], {}]],
+  ])(
+    "%s refuses outside READ COMMITTED",
+    async (_, call) => {
+      const p = await principal()
+      const [sql, params, claims] = call(p.id, p.entry)
+      try {
+        await begin(first, claims, "REPEATABLE READ")
+        expect(await answer(first, sql, params)).toEqual({
+          code: "0A000",
+          message: "principal-key.isolation",
+        })
+        await first.query("ROLLBACK")
+        await begin(first, claims)
+        expect(await answer(first, sql, params)).not.toHaveProperty("code")
+      } finally {
+        await first.query("ROLLBACK").catch(() => undefined)
+      }
+    },
+    30_000
+  )
+
   // Ролі застосунку рядка `simetra.service_users` не бачать і не замикають
   // (спека ключів §5.3): відкрита транзакція принципала, навіть із замком
   // його рядка «Користувачів», відкликання всіх не блокує. `lock_timeout`

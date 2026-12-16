@@ -1,5 +1,6 @@
 import {
   COMMAND_CORE_ERRORS,
+  PRINCIPAL_KEY_ISOLATION_ERROR,
   ZERO_UUID,
   type AttributeCase,
   type PhysicalSnapshot,
@@ -81,6 +82,18 @@ const ifThen = (condition: string, then: string) => [
   `  ${then}`,
   "END IF;",
 ]
+
+/**
+ * Лише `READ COMMITTED` (І-ПМ2-14): у `REPEATABLE READ` знімок фіксований, і
+ * актор чи ключ входу після замка не бачили б закоміченого відкликання чи
+ * перев'язки, на яку замок чекав. Перевірка — до замка: відмова не чекає на
+ * чужу транзакцію. Команди T3 завжди йдуть у `READ COMMITTED`; це захист від
+ * сирого SQL під роллю команд.
+ */
+const READ_COMMITTED_ONLY = ifThen(
+  "current_setting('transaction_isolation') <> 'read committed'",
+  raise(PRINCIPAL_KEY_ISOLATION_ERROR)
+)
 
 /**
  * Замок принципала (спека ключів §5.3) — перший оператор кожної функції, що
@@ -272,6 +285,7 @@ export function principalKeyPutFunction(input: PrincipalKeyInput): string {
   const result = (kind: string) =>
     `RETURN jsonb_build_object('keyId', v_id, 'kind', ${sqlLiteral(kind)}, 'expiresAt', v_expires);`
   const lines = [
+    ...READ_COMMITTED_ONLY,
     LOCK,
     "v_fact := FOUND;",
     ...ifThen(ACT_CLAIM_SQL, noRight),
@@ -351,6 +365,7 @@ export function principalKeyPutFunction(input: PrincipalKeyInput): string {
 export function principalKeyRevokeFunction(input: PrincipalKeyInput): string {
   const key = "k.id = p_key AND k.user_id = p_user"
   const lines = [
+    ...READ_COMMITTED_ONLY,
     LOCK,
     "v_fact := FOUND;",
     ...ifThen(ACT_CLAIM_SQL, noRight),
@@ -447,6 +462,7 @@ export function principalSessionFunction(
  */
 export function principalEnrollFunction(input: PrincipalKeyInput): string {
   const lines = [
+    ...READ_COMMITTED_ONLY,
     `SELECT f.user_id, f.scope_kind_id, f.scope INTO v_user, v_kind, v_scope FROM ${qualified(SERVICE_USERS_TABLE)} f JOIN ${keys} k ON k.user_id = f.user_id WHERE k.secret_hash = p_entry_hash FOR NO KEY UPDATE OF f;`,
     ...ifThen("NOT FOUND", "RETURN NULL;"),
     `UPDATE ${keys} k SET revoked_at = now(), revoked_by = v_user WHERE k.secret_hash = p_entry_hash AND k.kind = ${sqlLiteral(ENTRY)} AND ${liveKeyConditions("k").join(" AND ")}`,
