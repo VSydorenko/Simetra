@@ -154,27 +154,54 @@ export function liveKeyConditions(alias: string): string[] {
  * і `simetra.principal_session`; `extra` — умови викликача (порівняння `sub`).
  */
 export function machineKeyUserLines(
-  users: Pick<
-    UsersContract,
-    "table" | "keyColumn" | "kindColumn" | "invalidColumn"
-  >,
+  users: LiveMachineUsers,
   hash: string,
   extra: readonly string[]
 ): string[] {
-  const user = (column: string) => `u.${quoteIdent(column)}`
-  const machine: ServiceUserKind = "machine"
   const permanent: (typeof PRINCIPAL_KEY_KINDS)[number] = "permanent"
   return [
     "SELECT k.user_id",
     `FROM ${qualified(PRINCIPAL_KEYS_TABLE)} k`,
-    `JOIN ${qualified(users.table)} u ON ${user(users.keyColumn)} = k.user_id`,
+    `JOIN ${qualified(users.table)} u ON u.${quoteIdent(users.keyColumn)} = k.user_id`,
     `WHERE k.secret_hash = ${hash}`,
     ...[
       `k.kind = ${sqlLiteral(permanent)}`,
       ...liveKeyConditions("k"),
       ...extra,
-      `${user(users.kindColumn)} = ${sqlLiteral(machine)}`,
-      `NOT ${user(users.invalidColumn)}`,
+      ...liveMachineConditions(users, "u"),
     ].map((condition) => `  AND ${condition}`),
   ]
+}
+
+type LiveMachineUsers = Pick<
+  UsersContract,
+  "table" | "keyColumn" | "kindColumn" | "invalidColumn"
+>
+
+/**
+ * Рядок `alias` «Користувачів» — дійсний принципал-машина (спека ключів
+ * §5.3, §5.4): вид `machine` і не `invalid`. Одне правило для машинної гілки
+ * `current_user_id()`, сесії принципала, видачі й входу.
+ */
+function liveMachineConditions(users: LiveMachineUsers, alias: string) {
+  const machine: ServiceUserKind = "machine"
+  return [
+    `${alias}.${quoteIdent(users.kindColumn)} = ${sqlLiteral(machine)}`,
+    `NOT ${alias}.${quoteIdent(users.invalidColumn)}`,
+  ]
+}
+
+/**
+ * Whether `user` (an SQL expression) is a live machine principal of the
+ * Users catalog: of kind `machine` and not invalid (principal keys spec
+ * §5.3) — the same rule as the session branch of `current_user_id()`.
+ */
+export function isLiveMachineUserSql(
+  users: LiveMachineUsers,
+  user: string
+): string {
+  return `EXISTS (SELECT 1 FROM ${qualified(users.table)} u WHERE ${[
+    `u.${quoteIdent(users.keyColumn)} = ${user}`,
+    ...liveMachineConditions(users, "u"),
+  ].join(" AND ")})`
 }

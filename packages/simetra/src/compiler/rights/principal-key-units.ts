@@ -1,11 +1,10 @@
 import {
   COMMAND_CORE_ERRORS,
   ZERO_UUID,
-  quoteIdent,
   type AttributeCase,
   type PhysicalSnapshot,
   type PRINCIPAL_KEY_KINDS,
-  type ServiceUserKind,
+  type Project,
 } from "simetra/model"
 import {
   qualified,
@@ -40,11 +39,11 @@ import {
 import {
   PRINCIPAL_KEYS_TABLE,
   SERVICE_USERS_TABLE,
+  isLiveMachineUserSql,
   liveKeyConditions,
   machineKeyUserLines,
 } from "./service-users"
 
-const q = quoteIdent
 const E = COMMAND_CORE_ERRORS
 
 /** Рівень прав, на якому живе принципал: довідник рівня й мітка його «Призначень ролей». */
@@ -55,10 +54,7 @@ export interface PrincipalKeyLevel {
 }
 
 /** Строки ключів — налаштування `principals` проєкту (спека ключів §5.3). */
-export interface PrincipalKeyExpiry {
-  keyExpiresInDays: number
-  entryKeyExpiresInHours: number
-}
+export type PrincipalKeyExpiry = NonNullable<Project["principals"]>
 
 export interface PrincipalKeyInput {
   levels: readonly PrincipalKeyLevel[]
@@ -71,7 +67,6 @@ export interface PrincipalKeyInput {
 
 const ENTRY: (typeof PRINCIPAL_KEY_KINDS)[number] = "entry"
 const PERMANENT: (typeof PRINCIPAL_KEY_KINDS)[number] = "permanent"
-const MACHINE: ServiceUserKind = "machine"
 
 const raise = (error: { errcode: string; message: string }) =>
   `RAISE EXCEPTION USING ERRCODE = '${error.errcode}', MESSAGE = '${error.message}';`
@@ -209,9 +204,6 @@ function insertKey(key: {
   ]
 }
 
-const isMachine = (users: UsersContract, user: string) =>
-  `EXISTS (SELECT 1 FROM ${qualified(users.table)} u WHERE u.${q(users.keyColumn)} = ${user} AND u.${q(users.kindColumn)} = ${sqlLiteral(MACHINE)} AND NOT u.${q(users.invalidColumn)})`
-
 function definer(
   signature: string,
   returns: string,
@@ -274,7 +266,7 @@ export function principalKeyPutFunction(input: PrincipalKeyInput): string {
     ].map((line) => `  ${line}`),
     "END IF;",
     ...ifThen(
-      `NOT ${isMachine(input.users, "p_user")}`,
+      `NOT ${isLiveMachineUserSql(input.users, "p_user")}`,
       raise(E.principalNotMachine)
     ),
     "IF v_actor = p_user THEN",
@@ -435,7 +427,7 @@ export function principalEnrollFunction(input: PrincipalKeyInput): string {
     "RETURNING k.id, k.issued_by INTO v_entry, v_issuer;",
     ...ifThen("NOT FOUND", "RETURN NULL;"),
     ...ifThen(
-      `NOT ${isMachine(input.users, "v_user")} OR NOT ${entryKeyIssuerJudge(input, "v_issuer")}`,
+      `NOT ${isLiveMachineUserSql(input.users, "v_user")} OR NOT ${entryKeyIssuerJudge(input, "v_issuer")}`,
       "RETURN NULL;"
     ),
     `UPDATE ${keys} k SET revoked_at = now(), revoked_by = v_user WHERE ${livePermanent("v_user")};`,
