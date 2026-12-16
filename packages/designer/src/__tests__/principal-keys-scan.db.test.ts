@@ -97,8 +97,8 @@ const keyForms = (key: string): string[] => {
   ]
 }
 
-/** Текст усіх рядків усіх таблиць бази цілі (поза каталогами Postgres). */
-async function databaseText(): Promise<string> {
+/** Текст рядків кожної таблиці бази цілі (поза каталогами Postgres). */
+async function databaseText(): Promise<Map<string, string>> {
   const { rows: tables } = await scanner.query<{ name: string }>(
     `SELECT format('%I.%I', n.nspname, c.relname) AS name
        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -109,27 +109,32 @@ async function databaseText(): Promise<string> {
       ORDER BY 1`
   )
   expect(tables.map((t) => t.name)).toEqual(
-    expect.arrayContaining([
-      "simetra.principal_keys",
-      `${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`,
-    ])
+    expect.arrayContaining(["simetra.principal_keys", OUTBOX])
   )
-  const parts: string[] = []
+  const parts = new Map<string, string>()
   for (const { name } of tables) {
     const { rows } = await scanner.query<{ t: string | null }>(
       `SELECT string_agg(r::text, E'\\n') AS t FROM ${name} r`
     )
-    parts.push(`${name}: ${rows[0]?.t ?? ""}`)
+    parts.set(name, rows[0]?.t ?? "")
   }
-  return parts.join("\n")
+  return parts
 }
+
+const OUTBOX = `${SIGNAL_OUTBOX.schema}.${SIGNAL_OUTBOX.name}`
 
 const keys: string[] = []
 const exposed: unknown[] = []
 
 /** Скан після кроку: жодного ключа в базі; хеш останнього ключа — є. */
 async function expectNoKeyInDatabase(step: string): Promise<void> {
-  const text = await databaseText()
+  const tables = await databaseText()
+  const text = [...tables].map(([name, rows]) => `${name}: ${rows}`).join("\n")
+  // Outbox сигналів скан читає з даними: пакет реєстрації пише сигнали
+  // учасника, тож порожня таблиця означала б, що скан її не бачить.
+  expect(tables.get(OUTBOX), `${step}: the signal outbox holds rows`).not.toBe(
+    ""
+  )
   // Мітка кроку — у тексті очікування: червоний прогін не друкує ключа.
   const found = keys.flatMap((key, i) =>
     keyForms(key).some((form) => text.includes(form)) ? [`key#${i}`] : []
